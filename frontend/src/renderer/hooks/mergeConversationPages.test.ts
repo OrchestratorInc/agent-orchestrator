@@ -32,10 +32,12 @@ describe("mergeConversationPages", () => {
 			turnId: "t1",
 			sequence: 2,
 			revision: 2,
-			activityKind: "command",
+			activityKind: "file_change",
 			status: "completed",
-			summary: "go test ./...",
-			detail: { command: "go test ./...", output: "ok" },
+			summary: "Edited app.ts",
+			detail: {
+				files: [{ path: "src/app.ts", status: "modified", additions: 4, deletions: 1 }],
+			},
 			createdAt: "2026-12-01T10:01:00Z",
 		};
 		const streamingReply: ConversationMessage = {
@@ -45,13 +47,18 @@ describe("mergeConversationPages", () => {
 			sequence: 3,
 			revision: 1,
 			role: "assistant",
-			origin: "agent",
+			origin: "provider",
 			text: "Hello",
 			content: [],
 			streaming: true,
 			createdAt: "2026-12-01T10:01:05Z",
 		};
-		const t1 = { id: "t1", state: "running" as const, requestedAt: "2026-12-01T10:01:00Z" };
+		const t1 = {
+			id: "t1",
+			state: "running" as const,
+			requestedAt: "2026-12-01T10:01:00Z",
+			plan: { explanation: "step 1", steps: [{ text: "run tests", status: "in_progress" as const }] },
+		};
 		const prior: ConversationSnapshot = {
 			...chatFixtureEmpty,
 			turns: [{ id: "t0", state: "completed", requestedAt: "2026-12-01T10:00:00Z" }, t1],
@@ -62,9 +69,17 @@ describe("mergeConversationPages", () => {
 		};
 		const tail: ConversationSnapshot = {
 			...chatFixtureEmpty,
-			turns: [{ ...t1 }],
+			turns: [{
+				...t1,
+				plan: { explanation: "step 1", steps: [{ text: "run tests", status: "in_progress" as const }] },
+			}],
 			items: [
-				{ ...liveStep, detail: { ...liveStep.detail } },
+				{
+					...liveStep,
+					detail: {
+						files: [{ path: "src/app.ts", status: "modified", additions: 4, deletions: 1 }],
+					},
+				},
 				{ ...streamingReply, revision: 2, text: "Hello world" },
 			],
 			oldestSequence: 2,

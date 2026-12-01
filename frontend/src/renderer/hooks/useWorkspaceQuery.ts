@@ -1380,7 +1380,7 @@ export function useWorkspaceScope(projectId?: string, sessionId?: string, hostId
 	const local = useQuery({ ...workspaceQueryOptions, select: selectLocalScope, enabled: !hostId });
 	const remote = useQuery({ queryKey: remoteWorkspaceQueryKey(hostId ?? ""), queryFn: () => fetchRemoteWorkspaces(hostId ?? ""), select: selectLocalScope, enabled: Boolean(hostId) });
 	// Only subscribe to cloud queries when this scope is not already resolved locally.
-	const needsCloudLookup = !hostId && local.data === undefined;
+	const needsCloudLookup = !hostId && !(local.data?.project || local.data?.session);
 	const cloud = useCloudProjectsQuery({ enabled: needsCloudLookup, subscribed: needsCloudLookup });
 	const cloudSessions = useCloudSessionsQuery({ enabled: needsCloudLookup, subscribed: needsCloudLookup });
 	const { org, ready } = useCloudOrg();

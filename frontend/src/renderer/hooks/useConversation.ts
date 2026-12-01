@@ -497,19 +497,33 @@ export function remoteConversationFloor(page: ConversationSnapshot): number {
 	return floor;
 }
 
+function deepEqualValue(a: unknown, b: unknown): boolean {
+	if (Object.is(a, b)) return true;
+	if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+	if (Array.isArray(a)) {
+		if (!Array.isArray(b) || a.length !== b.length) return false;
+		for (let i = 0; i < a.length; i++) {
+			if (!deepEqualValue(a[i], b[i])) return false;
+		}
+		return true;
+	}
+	if (Array.isArray(b)) return false;
+	const aObj = a as Record<string, unknown>;
+	const bObj = b as Record<string, unknown>;
+	const aKeys = Object.keys(aObj);
+	const bKeys = Object.keys(bObj);
+	if (aKeys.length !== bKeys.length) return false;
+	for (const key of aKeys) {
+		if (!Object.prototype.hasOwnProperty.call(bObj, key) || !deepEqualValue(aObj[key], bObj[key])) return false;
+	}
+	return true;
+}
+
 function shallowEqualRecord(
 	a: Record<string, unknown> | undefined,
 	b: Record<string, unknown> | undefined,
 ): boolean {
-	if (a === b) return true;
-	if (!a || !b) return false;
-	const aKeys = Object.keys(a);
-	const bKeys = Object.keys(b);
-	if (aKeys.length !== bKeys.length) return false;
-	for (const key of aKeys) {
-		if (!Object.prototype.hasOwnProperty.call(b, key) || a[key] !== b[key]) return false;
-	}
-	return true;
+	return deepEqualValue(a, b);
 }
 
 function sameDecisions(a: DecisionOption[] | undefined, b: DecisionOption[] | undefined): boolean {
@@ -2907,15 +2921,55 @@ function applyQueuedTurnOrderToPages(
 	};
 }
 
-const mergedPairCache = new WeakMap<ConversationSnapshot, WeakMap<ConversationSnapshot, ConversationSnapshot>>();
+const olderAggregateCache = new WeakMap<ConversationSnapshot, { tailPages: ConversationSnapshot[]; merged: ConversationSnapshot }>();
 
-function mergeTwoConversationPages(live: ConversationSnapshot, older: ConversationSnapshot): ConversationSnapshot {
-	let byLive = mergedPairCache.get(older);
-	const cached = byLive?.get(live);
-	if (cached) return cached;
+function mergePagesList(pages: ConversationSnapshot[]): ConversationSnapshot {
+	const live = pages[0]!;
+	if (pages.length === 1) return live;
+	const items = new Map<string, ConversationItem>();
+	const turns = new Map<string, ConversationSnapshot["turns"][number]>();
+	const deliveries = new Map<string, NonNullable<ConversationSnapshot["batchedDeliveries"]>[number]>();
+	for (let i = pages.length - 1; i >= 0; i--) {
+		const page = pages[i]!;
+		for (const item of page.items) items.set(`${item.kind}:${item.id}`, item);
+		for (const turn of page.turns) turns.set(turn.id, turn);
+		for (const delivery of page.batchedDeliveries ?? []) deliveries.set(delivery.turnId, delivery);
+	}
+	const oldest = pages[pages.length - 1] ?? live;
+	return {
+		...live,
+		oldestSequence: oldest.oldestSequence,
+		hasMoreBefore: oldest.hasMoreBefore,
+		items: [...items.values()].sort((a, b) => a.sequence - b.sequence),
+		turns: [...turns.values()].sort((a, b) => a.requestedAt.localeCompare(b.requestedAt)),
+		batchedDeliveries: deliveries.size > 0 ? [...deliveries.values()] : undefined,
+	};
+}
 
-	let result: ConversationSnapshot;
-	// Fast path: older page ends strictly before live page starts and neither carries batched deliveries.
+function getOlderPagesAggregate(olderPages: ConversationSnapshot[]): ConversationSnapshot {
+	if (olderPages.length === 1) return olderPages[0]!;
+	const newestOlder = olderPages[0]!;
+	const cached = olderAggregateCache.get(newestOlder);
+	if (
+		cached &&
+		cached.tailPages.length === olderPages.length &&
+		cached.tailPages.every((page, idx) => page === olderPages[idx])
+	) {
+		return cached.merged;
+	}
+	const merged = mergePagesList(olderPages);
+	olderAggregateCache.set(newestOlder, { tailPages: olderPages, merged });
+	return merged;
+}
+
+/** Merge the newest live page with any older pages loaded on demand. */
+export function mergeConversationPages(pages: ConversationSnapshot[]): ConversationSnapshot | undefined {
+	const live = pages[0];
+	if (!live) return undefined;
+	if (pages.length === 1) return live;
+
+	const older = getOlderPagesAggregate(pages.slice(1));
+	// Fast path: older aggregate ends strictly before live page starts and neither carries batched deliveries.
 	const olderLast = older.items.length > 0 ? older.items[older.items.length - 1]!.sequence : -Infinity;
 	const liveFirst = live.items.length > 0 ? live.items[0]!.sequence : Infinity;
 	if (olderLast < liveFirst && !older.batchedDeliveries?.length && !live.batchedDeliveries?.length) {
@@ -2933,7 +2987,7 @@ function mergeTwoConversationPages(live: ConversationSnapshot, older: Conversati
 			}
 		}
 		if (!turnsSorted) mergedTurns.sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
-		result = {
+		return {
 			...live,
 			oldestSequence: older.oldestSequence,
 			hasMoreBefore: older.hasMoreBefore,
@@ -2941,45 +2995,8 @@ function mergeTwoConversationPages(live: ConversationSnapshot, older: Conversati
 			turns: mergedTurns,
 			batchedDeliveries: undefined,
 		};
-	} else {
-		const items = new Map<string, ConversationItem>();
-		const turns = new Map<string, ConversationSnapshot["turns"][number]>();
-		const deliveries = new Map<string, NonNullable<ConversationSnapshot["batchedDeliveries"]>[number]>();
-		for (const page of [older, live]) {
-			for (const item of page.items) items.set(`${item.kind}:${item.id}`, item);
-			for (const turn of page.turns) turns.set(turn.id, turn);
-			for (const delivery of page.batchedDeliveries ?? []) deliveries.set(delivery.turnId, delivery);
-		}
-		result = {
-			...live,
-			oldestSequence: older.oldestSequence,
-			hasMoreBefore: older.hasMoreBefore,
-			items: [...items.values()].sort((a, b) => a.sequence - b.sequence),
-			turns: [...turns.values()].sort((a, b) => a.requestedAt.localeCompare(b.requestedAt)),
-			batchedDeliveries: deliveries.size > 0 ? [...deliveries.values()] : undefined,
-		};
 	}
-
-	if (!byLive) {
-		byLive = new WeakMap();
-		mergedPairCache.set(older, byLive);
-	}
-	byLive.set(live, result);
-	return result;
-}
-
-/** Merge the newest live page with any older pages loaded on demand. */
-export function mergeConversationPages(pages: ConversationSnapshot[]): ConversationSnapshot | undefined {
-	const live = pages[0];
-	if (!live) return undefined;
-	if (pages.length === 1) return live;
-	// Fold oldest-to-newest using WeakMap pair caching so older pages (pages[1..N])
-	// are merged once and reused across every streaming update to pages[0].
-	let acc = pages[pages.length - 1]!;
-	for (let i = pages.length - 2; i >= 0; i--) {
-		acc = mergeTwoConversationPages(pages[i]!, acc);
-	}
-	return acc;
+	return mergePagesList([live, older]);
 }
 
 function toMessage(wire: WireMessage): ConversationMessage {
