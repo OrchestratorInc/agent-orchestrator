@@ -22463,14 +22463,6 @@ components:
           description: Display name.
           maxLength: 64
           type: string
-        oauthClientId:
-          description: Client ID of your own OAuth app, for a server that does not
-            let apps register themselves.
-          type: string
-        oauthClientSecret:
-          description: Client secret of your own OAuth app. An empty value keeps the
-            stored one.
-          type: string
         presetId:
           description: Catalog entry this connector came from.
           type: string
@@ -22531,9 +22523,6 @@ components:
           description: Tool names start with this.
           type: string
         name:
-          type: string
-        oauthClientId:
-          description: Client ID of the user's own OAuth app, when one is set.
           type: string
         presetId:
           type: string

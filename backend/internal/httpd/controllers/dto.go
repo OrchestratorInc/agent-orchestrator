@@ -3107,9 +3107,6 @@ type ConnectorRequest struct {
 	Auth      string            `json:"auth,omitempty" enum:"none,oauth,header" description:"Sign-in of a server URL."`
 	ProjectID *string           `json:"projectId,omitempty" description:"Project that gets the connector. Omit for all projects."`
 	Enabled   *bool             `json:"enabled,omitempty" description:"Whether new sessions get the connector."`
-
-	OAuthClientID     string `json:"oauthClientId,omitempty" description:"Client ID of your own OAuth app, for a server that does not let apps register themselves."`
-	OAuthClientSecret string `json:"oauthClientSecret,omitempty" description:"Client secret of your own OAuth app. An empty value keeps the stored one."`
 }
 
 // ConnectorStatusDetail names the failed step of the last test.
@@ -3120,27 +3117,26 @@ type ConnectorStatusDetail struct {
 
 // ConnectorResponse is one connector without its environment and header values. Arguments of a command are returned as stored.
 type ConnectorResponse struct {
-	ID            string                 `json:"id"`
-	Key           string                 `json:"key" description:"Tool names start with this."`
-	Name          string                 `json:"name"`
-	PresetID      string                 `json:"presetId,omitempty"`
-	Transport     string                 `json:"transport" enum:"http,stdio"`
-	URL           string                 `json:"url,omitempty" description:"Server URL. Each value of its query string reads ***."`
-	Command       string                 `json:"command,omitempty"`
-	Args          []string               `json:"args"`
-	EnvKeys       []string               `json:"envKeys" description:"Names of the stored environment values."`
-	HeaderKeys    []string               `json:"headerKeys" description:"Names of the stored headers."`
-	Auth          string                 `json:"auth" enum:"none,oauth,header"`
-	OAuthClientID string                 `json:"oauthClientId,omitempty" description:"Client ID of the user's own OAuth app, when one is set."`
-	SignedIn      bool                   `json:"signedIn" description:"Whether a sign-in token is stored."`
-	ProjectID     *string                `json:"projectId,omitempty" description:"Absent when the connector is for all projects."`
-	Enabled       bool                   `json:"enabled"`
-	Status        string                 `json:"status" enum:"unchecked,connected,needs_signin,unavailable"`
-	StatusDetail  *ConnectorStatusDetail `json:"statusDetail,omitempty"`
-	Tools         []string               `json:"tools"`
-	CheckedAt     *time.Time             `json:"checkedAt,omitempty"`
-	CreatedAt     time.Time              `json:"createdAt"`
-	UpdatedAt     time.Time              `json:"updatedAt"`
+	ID           string                 `json:"id"`
+	Key          string                 `json:"key" description:"Tool names start with this."`
+	Name         string                 `json:"name"`
+	PresetID     string                 `json:"presetId,omitempty"`
+	Transport    string                 `json:"transport" enum:"http,stdio"`
+	URL          string                 `json:"url,omitempty" description:"Server URL. Each value of its query string reads ***."`
+	Command      string                 `json:"command,omitempty"`
+	Args         []string               `json:"args"`
+	EnvKeys      []string               `json:"envKeys" description:"Names of the stored environment values."`
+	HeaderKeys   []string               `json:"headerKeys" description:"Names of the stored headers."`
+	Auth         string                 `json:"auth" enum:"none,oauth,header"`
+	SignedIn     bool                   `json:"signedIn" description:"Whether a sign-in token is stored."`
+	ProjectID    *string                `json:"projectId,omitempty" description:"Absent when the connector is for all projects."`
+	Enabled      bool                   `json:"enabled"`
+	Status       string                 `json:"status" enum:"unchecked,connected,needs_signin,unavailable"`
+	StatusDetail *ConnectorStatusDetail `json:"statusDetail,omitempty"`
+	Tools        []string               `json:"tools"`
+	CheckedAt    *time.Time             `json:"checkedAt,omitempty"`
+	CreatedAt    time.Time              `json:"createdAt"`
+	UpdatedAt    time.Time              `json:"updatedAt"`
 }
 
 // ListConnectorsResponse is the body of GET /api/v1/connectors.

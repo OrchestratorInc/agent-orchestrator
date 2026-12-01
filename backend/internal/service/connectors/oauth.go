@@ -271,13 +271,6 @@ func (s *Service) handlerConfig(rec *record, pending *signIn, pageReady chan<- s
 			return source, nil
 		},
 	}
-	if rec.OAuthClientID != "" {
-		cfg.PreregisteredClient = &oauthex.ClientCredentials{ClientID: rec.OAuthClientID}
-		if rec.OAuthClientSecret != "" {
-			cfg.PreregisteredClient.ClientSecretAuth = &oauthex.ClientSecretAuth{ClientSecret: rec.OAuthClientSecret}
-		}
-		return cfg
-	}
 	cfg.DynamicClientRegistrationConfig = &auth.DynamicClientRegistrationConfig{Metadata: &oauthex.ClientRegistrationMetadata{
 		ClientName:              clientName,
 		RedirectURIs:            []string{s.CallbackURL()},

@@ -269,19 +269,6 @@ func TestStoredSecretsDoNotFollowAnAddressToAnotherHost(t *testing.T) {
 	if records, _ := readFile(svc.path); records[0].URL != moved.URL || records[0].Headers["Authorization"] != "Bearer b" {
 		t.Fatalf("records = %+v", records)
 	}
-
-	own, err := svc.Create(ctx, Input{Name: "own", Transport: TransportHTTP, URL: "https://own.example.com/mcp", Auth: AuthOAuth, OAuthClientID: "client", OAuthClientSecret: "secret"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	next := Input{Name: "own", Transport: TransportHTTP, URL: "https://own.example.com/v2/mcp", Auth: AuthOAuth, OAuthClientID: "client"}
-	if _, err := svc.Update(ctx, own.ID, next); err != nil {
-		t.Fatalf("a new path on the same host = %v", err)
-	}
-	next.URL = "https://elsewhere.example.com/mcp"
-	if _, err := svc.Update(ctx, own.ID, next); errCode(err) != "INVALID_CONNECTOR_CLIENT" {
-		t.Fatalf("a new host without the client secret = %v", err)
-	}
 }
 
 func TestAQueryNameWithoutAValueStaysAsItIs(t *testing.T) {

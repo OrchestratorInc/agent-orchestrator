@@ -71,9 +71,6 @@ export function ConnectorDialog({ connector, preset, onClose, onSaved }: {
 	const [command, setCommand] = useState(connector?.transport === "stdio" ? joinCommandLine([connector.command ?? "", ...connector.args]) : "");
 	const [env, setEnv] = useState((connector?.envKeys ?? []).map((envKey) => `${envKey}=`).join("\n"));
 	const [projectId, setProjectId] = useState(connector?.projectId ?? ALL_PROJECTS);
-	const [ownApp, setOwnApp] = useState(Boolean(connector?.oauthClientId));
-	const [clientId, setClientId] = useState(connector?.oauthClientId ?? "");
-	const [clientSecret, setClientSecret] = useState("");
 	const [chosen, setChosen] = useState<ReadonlySet<string>>(() => new Set());
 	const [typed, setTyped] = useState<Record<string, Record<string, string>>>({});
 
@@ -94,7 +91,6 @@ export function ConnectorDialog({ connector, preset, onClose, onSaved }: {
 					const kept = (connector?.headerKeys ?? []).filter((name) => name !== first || name === headerName.trim());
 					input.headers = { ...Object.fromEntries(kept.map((name) => [name, ""])), [headerName.trim()]: headerValue };
 				}
-				if (auth === "oauth" && ownApp && clientId.trim()) Object.assign(input, { oauthClientId: clientId.trim(), oauthClientSecret: clientSecret });
 			} else {
 				Object.assign(input, { transport: "stdio", command: argv[0] ?? "", args: argv.slice(1), env: envValues ?? {} });
 			}
@@ -242,20 +238,6 @@ export function ConnectorDialog({ connector, preset, onClose, onSaved }: {
 													onChange={(event) => setHeaderValue(event.target.value)}
 												/>
 											</div>
-										) : null}
-										{auth === "oauth" ? (
-											<>
-												<label className="flex items-center gap-2.5 text-control text-settings-label">
-													<Checkbox checked={ownApp} onCheckedChange={(next) => setOwnApp(next === true)} />
-													{t("settings.connectors.dialog.ownApp")}
-												</label>
-												{ownApp ? (
-													<div className="grid grid-cols-2 gap-2">
-														<Input aria-label={t("settings.connectors.dialog.clientId")} placeholder={t("settings.connectors.dialog.clientId")} className="font-mono text-xs" value={clientId} onChange={(event) => setClientId(event.target.value)} />
-														<Input aria-label={t("settings.connectors.dialog.clientSecret")} placeholder={connector?.oauthClientId ? t("settings.connectors.dialog.keepValue") : t("settings.connectors.dialog.clientSecret")} type="password" autoComplete="off" className="font-mono text-xs" value={clientSecret} onChange={(event) => setClientSecret(event.target.value)} />
-													</div>
-												) : null}
-											</>
 										) : null}
 									</>
 								) : (

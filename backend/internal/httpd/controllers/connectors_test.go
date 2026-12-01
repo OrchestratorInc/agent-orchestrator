@@ -79,15 +79,15 @@ func TestConnectorRoutesHideStoredValues(t *testing.T) {
 	if status, body := connectorCall(t, srv, http.MethodPatch, "/api/v1/connectors/scoped", `{"transport":"http","url":"https://scoped.example.com/v2/mcp","projectId":""}`); status != http.StatusOK || strings.Contains(body, `"projectId":"p1"`) {
 		t.Fatalf("an edit to all projects = %d %s", status, body)
 	}
-	if status, body := connectorCall(t, srv, http.MethodPost, "/api/v1/connectors", `{"name":"own","transport":"http","url":"https://own.example.com/mcp","auth":"oauth","oauthClientId":"client-9","oauthClientSecret":"hidden-secret"}`); status != http.StatusCreated {
-		t.Fatalf("create with an own client = %d %s", status, body)
+	if status, body := connectorCall(t, srv, http.MethodPost, "/api/v1/connectors", `{"name":"signin","transport":"http","url":"https://signin.example.com/mcp","auth":"oauth"}`); status != http.StatusCreated {
+		t.Fatalf("create with automatic sign-in = %d %s", status, body)
 	}
-	if status, body := connectorCall(t, srv, http.MethodPatch, "/api/v1/connectors/own", `{"name":"Own (work)"}`); status != http.StatusOK ||
-		!strings.Contains(body, `"oauthClientId":"client-9"`) || !strings.Contains(body, `"name":"Own (work)"`) || !strings.Contains(body, `"auth":"oauth"`) {
+	if status, body := connectorCall(t, srv, http.MethodPatch, "/api/v1/connectors/signin", `{"name":"Signin (work)"}`); status != http.StatusOK ||
+		!strings.Contains(body, `"name":"Signin (work)"`) || !strings.Contains(body, `"auth":"oauth"`) {
 		t.Fatalf("an edit of the name only = %d %s", status, body)
 	}
-	if status, body := connectorCall(t, srv, http.MethodPatch, "/api/v1/connectors/own", `{"auth":"header","headers":{"Authorization":"Bearer hidden-value"}}`); status != http.StatusOK ||
-		!strings.Contains(body, `"auth":"header"`) || strings.Contains(body, `client-9`) {
+	if status, body := connectorCall(t, srv, http.MethodPatch, "/api/v1/connectors/signin", `{"auth":"header","headers":{"Authorization":"Bearer hidden-value"}}`); status != http.StatusOK ||
+		!strings.Contains(body, `"auth":"header"`) {
 		t.Fatalf("an edit of the sign-in only = %d %s", status, body)
 	}
 	if status, body := connectorCall(t, srv, http.MethodPatch, "/api/v1/connectors/scoped", `{"enabled":false,"name":"Scoped v2"}`); status != http.StatusOK ||

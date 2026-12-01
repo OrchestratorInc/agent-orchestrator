@@ -307,7 +307,7 @@ func (r *record) public() Connector {
 		ID: r.ID, Key: r.Key, Name: r.Name, PresetID: r.PresetID, Transport: r.Transport,
 		URL: r.URL, Command: r.Command, Args: slices.Clone(r.Args),
 		EnvKeys: slices.Sorted(maps.Keys(r.Env)), HeaderKeys: slices.Sorted(maps.Keys(r.Headers)),
-		Auth: r.Auth, OwnClientID: r.OAuthClientID, SignedIn: r.OAuth != nil, ProjectID: r.ProjectID, Enabled: r.Enabled,
+		Auth: r.Auth, SignedIn: r.OAuth != nil, ProjectID: r.ProjectID, Enabled: r.Enabled,
 		Status: r.Status, StatusStep: r.StatusStep, StatusError: r.StatusError, Tools: slices.Clone(r.Tools),
 		CheckedAt: r.CheckedAt, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 	}
@@ -315,8 +315,7 @@ func (r *record) public() Connector {
 
 func sameTarget(a, b record) bool {
 	return a.Transport == b.Transport && a.URL == b.URL && a.Command == b.Command && slices.Equal(a.Args, b.Args) &&
-		a.Auth == b.Auth && maps.Equal(a.Env, b.Env) && maps.Equal(a.Headers, b.Headers) &&
-		a.OAuthClientID == b.OAuthClientID && a.OAuthClientSecret == b.OAuthClientSecret
+		a.Auth == b.Auth && maps.Equal(a.Env, b.Env) && maps.Equal(a.Headers, b.Headers)
 }
 
 func normalize(in Input, old record) (record, error) {
@@ -386,19 +385,6 @@ func normalizeHTTP(in Input, old, rec record) (record, error) {
 			return record{}, invalid("INVALID_CONNECTOR_HEADERS", "Type the header value again for the new server")
 		}
 		return record{}, invalid("INVALID_CONNECTOR_HEADERS", "Header sign-in needs at least one header with a value")
-	}
-	rec.OAuthClientID = strings.TrimSpace(in.OAuthClientID)
-	if rec.OAuthClientID != "" {
-		if rec.Auth != AuthOAuth || len(rec.OAuthClientID) > maxValueBytes || len(in.OAuthClientSecret) > maxValueBytes {
-			return record{}, invalid("INVALID_CONNECTOR_CLIENT", "Your own OAuth app needs automatic sign-in and a valid client ID")
-		}
-		rec.OAuthClientSecret = in.OAuthClientSecret
-		if rec.OAuthClientSecret == "" && rec.OAuthClientID == old.OAuthClientID && old.OAuthClientSecret != "" {
-			if moved {
-				return record{}, invalid("INVALID_CONNECTOR_CLIENT", "Type the client secret again for the new server")
-			}
-			rec.OAuthClientSecret = old.OAuthClientSecret
-		}
 	}
 	return rec, nil
 }

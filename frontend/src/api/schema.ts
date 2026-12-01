@@ -7693,10 +7693,6 @@ export interface components {
             key?: string;
             /** @description Display name. */
             name?: string;
-            /** @description Client ID of your own OAuth app, for a server that does not let apps register themselves. */
-            oauthClientId?: string;
-            /** @description Client secret of your own OAuth app. An empty value keeps the stored one. */
-            oauthClientSecret?: string;
             /** @description Catalog entry this connector came from. */
             presetId?: string;
             /** @description Project that gets the connector. Omit for all projects. */
@@ -7727,8 +7723,6 @@ export interface components {
             /** @description Tool names start with this. */
             key: string;
             name: string;
-            /** @description Client ID of the user's own OAuth app, when one is set. */
-            oauthClientId?: string;
             presetId?: string;
             /** @description Absent when the connector is for all projects. */
             projectId?: null | string;

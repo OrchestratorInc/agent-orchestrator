@@ -442,7 +442,7 @@ func TestATokenIsNotSavedOnAnAddressTheSignInDidNotStartFor(t *testing.T) {
 		t.Fatal(err)
 	}
 	started, _ := svc.snapshot(created.ID)
-	started.OAuthClientID = "an-older-client"
+	started.URL = "https://older.example.com/mcp"
 	err = svc.saveToken(&started, &oauth2.Config{ClientID: "client-1"}, &oauth2.Token{AccessToken: "access-1"})
 	if errCode(err) != "CONNECTOR_SIGNIN_STALE" {
 		t.Fatalf("save on a changed address = %v", err)

@@ -341,9 +341,6 @@ func (c *ConnectorsController) update(w http.ResponseWriter, r *http.Request) {
 		if in.Transport == "" {
 			in.Transport, in.URL, in.Auth = current.Transport, cmp.Or(in.URL, current.URL), cmp.Or(in.Auth, current.Auth)
 			in.Command, in.PresetID = cmp.Or(in.Command, current.Command), cmp.Or(in.PresetID, current.PresetID)
-			if in.Auth == connectors.AuthOAuth {
-				in.OAuthClientID = cmp.Or(in.OAuthClientID, current.OwnClientID)
-			}
 			if in.Args == nil {
 				in.Args = current.Args
 			}
@@ -553,7 +550,6 @@ func connectorInput(req *ConnectorRequest) connectors.Input {
 		Key: req.Key, Name: req.Name, PresetID: req.PresetID,
 		Transport: connectors.Transport(req.Transport), URL: req.URL, Command: req.Command, Args: req.Args,
 		Env: req.Env, Headers: req.Headers, Auth: connectors.Auth(req.Auth), Enabled: req.Enabled,
-		OAuthClientID: req.OAuthClientID, OAuthClientSecret: req.OAuthClientSecret,
 	}
 	if req.ProjectID != nil {
 		in.ProjectID = *req.ProjectID
@@ -565,7 +561,7 @@ func connectorResponse(c *connectors.Connector) ConnectorResponse {
 	out := ConnectorResponse{
 		ID: c.ID, Key: c.Key, Name: c.Name, PresetID: c.PresetID, Transport: string(c.Transport),
 		URL: connectors.MaskedURL(c.URL), Command: c.Command, Args: nonNil(c.Args), EnvKeys: nonNil(c.EnvKeys), HeaderKeys: nonNil(c.HeaderKeys),
-		Auth: string(c.Auth), OAuthClientID: c.OwnClientID, SignedIn: c.SignedIn,
+		Auth: string(c.Auth), SignedIn: c.SignedIn,
 		Enabled: c.Enabled, Status: string(c.Status), Tools: nonNil(c.Tools),
 		CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt,
 	}

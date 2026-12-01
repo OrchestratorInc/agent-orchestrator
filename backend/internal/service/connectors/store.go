@@ -36,10 +36,7 @@ type record struct {
 	CheckedAt   time.Time         `json:"checkedAt,omitzero"`
 	CreatedAt   time.Time         `json:"createdAt"`
 	UpdatedAt   time.Time         `json:"updatedAt"`
-
-	OAuthClientID     string      `json:"oauthClientId,omitempty"`
-	OAuthClientSecret string      `json:"oauthClientSecret,omitempty"`
-	OAuth             *oauthToken `json:"oauth,omitempty"`
+	OAuth       *oauthToken       `json:"oauth,omitempty"`
 }
 
 type oauthToken struct {
