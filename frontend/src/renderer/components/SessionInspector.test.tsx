@@ -391,7 +391,7 @@ beforeEach(() => {
   navigateMock.mockReset();
   patchMock.mockReset();
   postMock.mockReset();
-  useUiStore.setState({ developerMode: false, prView: false, inspectorSessions: {}, settingsModal: null });
+  useUiStore.setState({ developerMode: false, prView: false, modularSidebar: false, inspectorSessions: {}, settingsModal: null });
   putMock.mockReset();
   mockCommonGets();
   patchMock.mockResolvedValue({
@@ -7557,5 +7557,91 @@ describe("SessionInspector without the PR view", () => {
         body: { prUrl: "https://example.com/pr/7", expectedHeadSha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
       }),
     );
+  });
+});
+
+describe("SessionInspector modular sidebar", () => {
+  it.each([
+    ["off", { developerMode: false, modularSidebar: false }, ["Summary", "Files", "Reviews", "Browser"]],
+    ["on without Developer mode", { developerMode: false, modularSidebar: true }, ["Summary", "Files", "Reviews", "Browser"]],
+    ["off in Developer mode", { developerMode: true, modularSidebar: false }, ["Summary", "Files", "Reviews", "Browser", "Device"]],
+  ])("keeps classic static inspector tabs when Modular sidebar is %s", (_label, flags, expectedTabs) => {
+    useUiStore.setState(flags);
+    renderWithQuery(<SessionInspector session={session([], { outputType: "pr" })} />);
+
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(expectedTabs);
+    expect(screen.queryByTestId("inspector-add-tab")).not.toBeInTheDocument();
+  });
+
+  it("shows pinned Summary with closable modular tabs and + New tab launcher when Modular sidebar is enabled in Developer mode", async () => {
+    useUiStore.setState({ developerMode: true, modularSidebar: true });
+    renderWithQuery(<SessionInspector session={session([], { outputType: "pr" })} />);
+
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["Summary"]);
+    expect(screen.getByTestId("inspector-add-tab")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByTestId("inspector-add-tab"));
+    expect(screen.getByTestId("inspector-tab-new")).toBeInTheDocument();
+    expect(screen.getByTestId("inspector-launcher-item-reviews")).toBeInTheDocument();
+    expect(screen.getByTestId("inspector-launcher-item-files")).toBeInTheDocument();
+    expect(screen.getByTestId("inspector-launcher-item-browser")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByTestId("inspector-launcher-item-reviews"));
+    expect(screen.queryByTestId("inspector-tab-new")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["Summary", "Reviews"]);
+
+    await userEvent.click(screen.getByRole("button", { name: "Close Reviews" }));
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["Summary"]);
+    expect(screen.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("closes the New tab launcher when launcherDismissSignal changes", async () => {
+    useUiStore.setState({ developerMode: true, modularSidebar: true });
+    const onLauncherOpenChange = vi.fn();
+    const inspector = (signal: number) => (
+      <SessionInspector launcherDismissSignal={signal} onLauncherOpenChange={onLauncherOpenChange} session={session([], { outputType: "pr" })} />
+    );
+    const { queryClient, rerender } = renderWithQuery(inspector(0));
+
+    await userEvent.click(screen.getByTestId("inspector-add-tab"));
+    expect(screen.getByTestId("inspector-launcher-item-files")).toBeInTheDocument();
+    onLauncherOpenChange.mockClear();
+
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <TooltipProvider>{inspector(1)}</TooltipProvider>
+      </QueryClientProvider>,
+    );
+    expect(screen.queryByTestId("inspector-launcher-item-files")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("inspector-tab-new")).not.toBeInTheDocument();
+    expect(onLauncherOpenChange).toHaveBeenLastCalledWith(false);
+  });
+
+  it("keeps the New tab launcher open when an unavailable view falls back to Summary", async () => {
+    useUiStore.setState({ developerMode: true, modularSidebar: true });
+    const onViewChange = vi.fn();
+    const inspector = (view: "sideChat" | "summary", withSideChat: boolean) => (
+      <SessionInspector
+        onViewChange={onViewChange}
+        session={session([], { outputType: "pr" })}
+        sideChatView={withSideChat ? <div>side chat</div> : undefined}
+        view={view}
+      />
+    );
+    const { queryClient, rerender } = renderWithQuery(inspector("sideChat", true));
+    const wrap = (node: ReactNode) => (
+      <QueryClientProvider client={queryClient}>
+        <TooltipProvider>{node}</TooltipProvider>
+      </QueryClientProvider>
+    );
+
+    await userEvent.click(screen.getByTestId("inspector-add-tab"));
+    expect(screen.getByTestId("inspector-tab-launcher")).toBeInTheDocument();
+
+    // Side chat stops being available: the inspector falls back to Summary on its own.
+    rerender(wrap(inspector("sideChat", false)));
+    expect(onViewChange).toHaveBeenLastCalledWith("summary");
+    rerender(wrap(inspector("summary", false)));
+    expect(screen.getByTestId("inspector-tab-launcher")).toBeInTheDocument();
   });
 });
