@@ -233,6 +233,27 @@ func TestAccountTransitionRollsBackToTheOldAccountWhenTheTargetFails(t *testing.
 	}
 }
 
+func TestAccountTransitionRecordsItsRollbackAfterAWriterStall(t *testing.T) {
+	manager, store, runtime, _, accounts, _ := newAccountTransitionManager(t, domain.SessionModeTUI)
+	runtime.createErrSequence = []error{errors.New("claude exited: not logged in"), nil}
+	store.busyTerminalWrites = 3
+
+	transition, err := manager.StartAccountTransition(context.Background(), "session-1", "acct-b", domain.SessionInterfaceTransitionDrain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settled := awaitTransition(t, store, transition.ID)
+	if settled.Phase != domain.SessionInterfaceTransitionFailed || settled.ErrorCode != "TARGET_RESUME_FAILED" {
+		t.Fatalf("transition = %s %s %s, want failed after rollback", settled.Phase, settled.ErrorCode, settled.ErrorDetail)
+	}
+	if got := accounts.boundTo("session-1"); got != "device-claude" {
+		t.Fatalf("binding = %q, want unchanged device-claude", got)
+	}
+	if runtime.created != 1 {
+		t.Fatalf("created = %d, want the restored source", runtime.created)
+	}
+}
+
 // Everything that can fail without touching the conversation is checked while
 // the old agent still runs, so a bad target never stops it.
 func TestAccountTransitionPreflightFailureLeavesTheAgentRunning(t *testing.T) {

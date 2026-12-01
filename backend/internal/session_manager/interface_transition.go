@@ -24,9 +24,12 @@ const (
 	interfaceTransitionStepLimit          = 45 * time.Second
 	interfaceDeliveryRetry                = 2 * time.Second
 	interfaceDeliveryIdlePoll             = 30 * time.Second
+	interfaceTransitionWriteRetry         = 100 * time.Millisecond
+	interfaceTransitionWriteRetryMax      = 2 * time.Second
 )
 
 var (
+	errTransitionStateWrite      = errors.New("interface transition state write failed")
 	errDrainQuiescenceUnverified = errors.New("the Orchestrator daemon could not verify that the terminal was idle after the latest input. The source interface was left untouched; retry after the terminal settles")
 	errDrainDecisionPending      = errors.New("the Orchestrator daemon found a provider decision waiting in Terminal. The source interface was left untouched; answer it in Terminal and retry, or choose Cancel request and switch")
 )
@@ -1667,12 +1670,37 @@ func (m *Manager) moveInterfaceTransitionWithNativeID(
 	if !ok {
 		return ports.ErrChatUnsupported
 	}
+	wait := interfaceTransitionWriteRetry
+	for retrying := false; ; retrying = true {
+		err := m.tryMoveInterfaceTransition(store, id, next, nativeConversationID, errorCode, errorDetail)
+		if !errors.Is(err, errTransitionStateWrite) {
+			if retrying && err == nil {
+				m.logger.Info("interface transition: state recorded after retrying", "transition", id, "phase", next)
+			}
+			return err
+		}
+		if !retrying {
+			m.logger.Warn("interface transition: state write failed; retrying until it is recorded",
+				"transition", id, "phase", next, "error", err)
+		}
+		time.Sleep(wait)
+		wait = min(2*wait, interfaceTransitionWriteRetryMax)
+	}
+}
+
+func (m *Manager) tryMoveInterfaceTransition(
+	store interfaceTransitionStore,
+	id string,
+	next domain.SessionInterfaceTransitionPhase,
+	nativeConversationID string,
+	errorCode, errorDetail string,
+) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	for attempt := 0; attempt < 4; attempt++ {
 		current, ok, err := store.GetSessionInterfaceTransition(ctx, id)
 		if err != nil {
-			return err
+			return fmt.Errorf("%w: %w", errTransitionStateWrite, err)
 		}
 		if !ok {
 			return ErrNotFound
@@ -1694,7 +1722,7 @@ func (m *Manager) moveInterfaceTransitionWithNativeID(
 				nativeConversationID, errorCode, errorDetail, m.clock())
 		}
 		if err != nil {
-			return err
+			return fmt.Errorf("%w: %w", errTransitionStateWrite, err)
 		}
 		if moved {
 			return nil
