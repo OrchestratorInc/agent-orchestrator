@@ -1,0 +1,400 @@
+package sessionmanager
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionenv"
+)
+
+// botFakeStore adds bot reads to the shared fakeStore.
+type botFakeStore struct {
+	*fakeStore
+	bots  map[domain.BotID]domain.Bot
+	repos map[domain.BotID][]domain.BotRepo
+}
+
+func (s *botFakeStore) GetBot(_ context.Context, id domain.BotID) (domain.Bot, bool, error) {
+	bot, ok := s.bots[id]
+	return bot, ok, nil
+}
+
+func (s *botFakeStore) ListBotRepos(_ context.Context, id domain.BotID) ([]domain.BotRepo, error) {
+	return s.repos[id], nil
+}
+
+func (s *botFakeStore) GetBotRepoByName(_ context.Context, id domain.BotID, name string) (domain.BotRepo, bool, error) {
+	for _, repo := range s.repos[id] {
+		if repo.Name == name {
+			return repo, true, nil
+		}
+	}
+	return domain.BotRepo{}, false, nil
+}
+
+type botFixture struct {
+	m        *Manager
+	st       *botFakeStore
+	rt       *fakeRuntime
+	ws       *fakeWorkspace
+	chat     *recordingLauncher
+	dataDir  string
+	web, api string
+}
+
+// newBotFixture is a manager with one bot, bot-1, that has two real git repos.
+func newBotFixture(t *testing.T) *botFixture {
+	t.Helper()
+	f := &botFixture{dataDir: t.TempDir(), web: newManagerGitRepo(t), api: newManagerGitRepo(t)}
+	f.st = &botFakeStore{
+		fakeStore: newFakeStore(),
+		bots: map[domain.BotID]domain.Bot{
+			"bot-1": {
+				ID: "bot-1", OwnerID: domain.LocalBotOwnerID, Name: "Sentry Fixer", Color: "blue",
+				Objective: "Fix Sentry errors",
+				Settings: domain.BotSettings{
+					Version:      domain.BotSettingsVersion,
+					Orchestrator: domain.RoleOverride{Harness: domain.HarnessClaudeCode},
+					Rules:        "Never push to main.",
+				},
+				Runtime: domain.BotRuntimeLocal,
+			},
+		},
+		repos: map[domain.BotID][]domain.BotRepo{
+			"bot-1": {
+				{ID: "repo-web", BotID: "bot-1", Name: "web", Path: f.web, DefaultBranch: "main",
+					Setup: domain.BotRepoSetup{Env: map[string]string{"FROM_REPO": "1", sessionenv.EnvBotID: "spoofed"}}},
+				{ID: "repo-api", BotID: "bot-1", Name: "api", Path: f.api, DefaultBranch: "main"},
+			},
+		},
+	}
+	f.rt = &fakeRuntime{}
+	f.ws = &fakeWorkspace{}
+	f.chat = &recordingLauncher{}
+	lookPath := func(string) (string, error) { return "/bin/true", nil }
+	f.m = New(Deps{Runtime: f.rt, Agents: fakeAgents{}, Workspace: f.ws, Store: f.st, Messenger: &fakeMessenger{}, Chat: f.chat,
+		Lifecycle: &fakeLCM{store: f.st.fakeStore}, LookPath: lookPath, DataDir: f.dataDir})
+	return f
+}
+
+func (f *botFixture) folder(id domain.SessionID) string {
+	return filepath.Join(f.dataDir, domain.BotsDirName, "bot-1", string(id))
+}
+
+func (f *botFixture) spawnHome(t *testing.T) domain.SessionRecord {
+	t.Helper()
+	home, _, _, err := f.m.Spawn(context.Background(), ports.SpawnConfig{Kind: domain.KindBot, BotID: "bot-1", DisplayName: "Sentry Fixer", DisplayNameExplicit: true})
+	if err != nil {
+		t.Fatalf("spawn home: %v", err)
+	}
+	return home
+}
+
+func (f *botFixture) spawnWorker(t *testing.T, home domain.SessionRecord, repos ...string) domain.SessionRecord {
+	t.Helper()
+	worker, _, _, err := f.m.Spawn(context.Background(), ports.SpawnConfig{
+		Kind: domain.KindWorker, ParentSessionID: home.ID, BotRepoNames: repos, Prompt: "Fix the login crash",
+	})
+	if err != nil {
+		t.Fatalf("spawn worker: %v", err)
+	}
+	return worker
+}
+
+func headOf(t *testing.T, dir string) string {
+	t.Helper()
+	return strings.TrimSpace(runManagerGit(t, dir, "rev-parse", "--abbrev-ref", "HEAD"))
+}
+
+func TestBotHomeRunsInItsOwnFolderWithReadOnlyRepoCopies(t *testing.T) {
+	f := newBotFixture(t)
+	home := f.spawnHome(t)
+
+	rec := f.st.sessions[home.ID]
+	if rec.Kind != domain.KindBot || rec.BotID != "bot-1" || rec.ProjectID != "" || rec.BotRepoID != "" {
+		t.Fatalf("home record = kind %q bot %q project %q repo %q", rec.Kind, rec.BotID, rec.ProjectID, rec.BotRepoID)
+	}
+	folder := f.folder(home.ID)
+	if rec.Metadata.WorkspacePath != folder || rec.Metadata.Branch != "" {
+		t.Fatalf("home folder = %q branch %q, want %q and no branch", rec.Metadata.WorkspacePath, rec.Metadata.Branch, folder)
+	}
+	for _, name := range []string{"web", "api"} {
+		if got := headOf(t, filepath.Join(folder, name)); got != "HEAD" {
+			t.Fatalf("home copy of %s is on %q, want detached", name, got)
+		}
+	}
+	if f.ws.createCount != 0 {
+		t.Fatalf("the project workspace was used %d times for a bot session", f.ws.createCount)
+	}
+	if domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat || len(f.chat.started) != 1 {
+		t.Fatalf("home mode = %q, chat starts = %d; a bot is always a chat", rec.Mode, len(f.chat.started))
+	}
+	start := f.chat.started[0]
+	if start.WorkspacePath != folder || start.ProjectID != "" {
+		t.Fatalf("chat started in %q for project %q", start.WorkspacePath, start.ProjectID)
+	}
+	if got := start.Env[sessionenv.EnvBotID]; got != "bot-1" {
+		t.Fatalf("%s = %q, want bot-1 (repo env must not override it)", sessionenv.EnvBotID, got)
+	}
+
+	prompt := start.SystemPrompt
+	for _, want := range []string{"## Orchestrator Bot", "Sentry Fixer", "ao spawn --repo", "## How You Talk", "Fix Sentry errors", "`web`", "`api`", "Never push to main."} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("bot prompt missing %q:\n%s", want, prompt)
+		}
+	}
+	for _, unwanted := range []string{f.web, f.api, "Keeping the User Oriented"} {
+		if strings.Contains(prompt, unwanted) {
+			t.Errorf("bot prompt has %q:\n%s", unwanted, prompt)
+		}
+	}
+}
+
+func TestBotWorkerGetsItsOwnBranchInEachNamedRepo(t *testing.T) {
+	f := newBotFixture(t)
+	home := f.spawnHome(t)
+	worker := f.spawnWorker(t, home, "web", "api", "web")
+
+	rec := f.st.sessions[worker.ID]
+	if rec.BotID != "bot-1" || rec.BotRepoID != "" || rec.ParentSessionID != home.ID || rec.ProjectID != "" {
+		t.Fatalf("worker record = bot %q repo %q parent %q project %q", rec.BotID, rec.BotRepoID, rec.ParentSessionID, rec.ProjectID)
+	}
+	branch := f.m.botWorkerBranch(worker.ID)
+	folder := f.folder(worker.ID)
+	if rec.Metadata.WorkspacePath != folder || rec.Metadata.Branch != branch {
+		t.Fatalf("worker folder %q branch %q", rec.Metadata.WorkspacePath, rec.Metadata.Branch)
+	}
+	for _, name := range []string{"web", "api"} {
+		if got := headOf(t, filepath.Join(folder, name)); got != branch {
+			t.Fatalf("%s worktree is on %q, want %q", name, got, branch)
+		}
+	}
+	start := f.chat.started[len(f.chat.started)-1]
+	if start.Env["FROM_REPO"] != "1" || start.Env[sessionenv.EnvBotID] != "bot-1" {
+		t.Fatalf("worker env = %v", start.Env)
+	}
+	for _, want := range []string{"## Bot Worker", "`web`, `api` repos", "ao report", "--done", "--needs-input", "Never push to main.", "## How You Talk"} {
+		if !strings.Contains(start.SystemPrompt, want) {
+			t.Errorf("worker prompt missing %q:\n%s", want, start.SystemPrompt)
+		}
+	}
+	if strings.Contains(start.SystemPrompt, "## Orchestrator Bot") || strings.Contains(start.SystemPrompt, "ao send") {
+		t.Errorf("worker prompt has home instructions:\n%s", start.SystemPrompt)
+	}
+	if got := f.chat.turns[len(f.chat.turns)-1]; !strings.Contains(got, "Fix the login crash") {
+		t.Fatalf("opening prompt = %q", got)
+	}
+
+	single := f.spawnWorker(t, home, "api")
+	if got := f.st.sessions[single.ID].BotRepoID; got != "repo-api" {
+		t.Fatalf("single-repo worker repo = %q, want repo-api", got)
+	}
+	if _, err := os.Stat(filepath.Join(f.folder(single.ID), "web")); !os.IsNotExist(err) {
+		t.Fatalf("single-repo worker got a repo it did not name: %v", err)
+	}
+}
+
+func TestBotSpawnRefusals(t *testing.T) {
+	f := newBotFixture(t)
+	home := f.spawnHome(t)
+
+	cases := []struct {
+		name string
+		cfg  ports.SpawnConfig
+		want error
+	}{
+		{"no repo", ports.SpawnConfig{Kind: domain.KindWorker, ParentSessionID: home.ID}, ErrBotSpawnNeedsRepo},
+		{"other repo", ports.SpawnConfig{Kind: domain.KindWorker, ParentSessionID: home.ID, BotRepoNames: []string{"secrets"}}, ErrBotRepoNotAllowed},
+		{"repo outside a bot", ports.SpawnConfig{Kind: domain.KindWorker, BotRepoNames: []string{"web"}}, ErrBotRepoOutsideBot},
+		{"bot with project", ports.SpawnConfig{Kind: domain.KindWorker, ProjectID: "mer", BotID: "bot-1", BotRepoNames: []string{"web"}}, ErrBotSpawnInvalid},
+		{"home with repo", ports.SpawnConfig{Kind: domain.KindBot, BotID: "bot-1", BotRepoNames: []string{"web"}}, ErrBotSpawnInvalid},
+		{"own branch", ports.SpawnConfig{Kind: domain.KindWorker, ParentSessionID: home.ID, BotRepoNames: []string{"web"}, Branch: "mine"}, ErrBotSpawnInvalid},
+		{"orchestrator kind", ports.SpawnConfig{Kind: domain.KindOrchestrator, BotID: "bot-1"}, ErrBotSpawnInvalid},
+		{"terminal", ports.SpawnConfig{Kind: domain.KindWorker, ParentSessionID: home.ID, BotRepoNames: []string{"web"}, RequestedMode: domain.SessionModeTUI}, ErrBotChatOnly},
+		{"fork", ports.SpawnConfig{Kind: domain.KindWorker, Fork: &ports.SpawnFork{SourceSessionID: home.ID}}, ErrBotSessionUnsupported},
+		{"unknown bot", ports.SpawnConfig{Kind: domain.KindBot, BotID: "nope"}, domain.ErrBotNotFound},
+	}
+	before := len(f.st.sessions)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, _, err := f.m.Spawn(context.Background(), tc.cfg)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("err = %v, want %v", err, tc.want)
+			}
+		})
+	}
+	if len(f.st.sessions) != before {
+		t.Fatalf("refused spawns left %d session rows", len(f.st.sessions)-before)
+	}
+	_, _, _, err := f.m.Spawn(context.Background(), ports.SpawnConfig{Kind: domain.KindWorker, ParentSessionID: home.ID, BotRepoNames: []string{"secrets"}})
+	if err == nil || !strings.Contains(err.Error(), "web, api") {
+		t.Fatalf("err = %v, want the bot's repo names", err)
+	}
+}
+
+func TestBotSpawnNeedsAnAgent(t *testing.T) {
+	f := newBotFixture(t)
+	bot := f.st.bots["bot-1"]
+	bot.Settings.Orchestrator = domain.RoleOverride{}
+	f.st.bots["bot-1"] = bot
+	if _, _, _, err := f.m.Spawn(context.Background(), ports.SpawnConfig{Kind: domain.KindBot, BotID: "bot-1"}); !errors.Is(err, ErrBotNeedsAgent) {
+		t.Fatalf("err = %v, want ErrBotNeedsAgent", err)
+	}
+}
+
+func TestBotWorkerKillRemovesItsFolderAndRestoreBringsItBack(t *testing.T) {
+	f := newBotFixture(t)
+	home := f.spawnHome(t)
+	worker := f.spawnWorker(t, home, "web", "api")
+	folder := f.folder(worker.ID)
+	branch := f.m.botWorkerBranch(worker.ID)
+	runManagerGit(t, filepath.Join(folder, "web"), "-c", "user.email=a@b", "-c", "user.name=t", "commit", "--allow-empty", "-m", "work")
+
+	if _, err := f.m.Kill(context.Background(), worker.ID); err != nil {
+		t.Fatalf("kill worker: %v", err)
+	}
+	if !f.st.sessions[worker.ID].IsTerminated {
+		t.Fatal("worker not terminated")
+	}
+	if _, err := os.Stat(folder); !os.IsNotExist(err) {
+		t.Fatalf("worker folder still there after kill: %v", err)
+	}
+	// Committed work stays on the branch.
+	runManagerGit(t, f.web, "rev-parse", "--verify", "refs/heads/"+branch)
+
+	starts := len(f.chat.started)
+	if _, err := f.m.RestoreWithMode(context.Background(), worker.ID); err != nil {
+		t.Fatalf("restore worker: %v", err)
+	}
+	for _, name := range []string{"web", "api"} {
+		if got := headOf(t, filepath.Join(folder, name)); got != branch {
+			t.Fatalf("restored %s is on %q, want %q", name, got, branch)
+		}
+	}
+	if len(f.chat.started) != starts+1 {
+		t.Fatalf("restore started %d chats", len(f.chat.started)-starts)
+	}
+	resumed := f.chat.started[len(f.chat.started)-1]
+	if resumed.ProviderConversationID == "" || resumed.WorkspacePath != folder || resumed.Env[sessionenv.EnvBotID] != "bot-1" {
+		t.Fatalf("restore did not resume the conversation in the folder: %+v", resumed)
+	}
+	if f.st.sessions[worker.ID].IsTerminated {
+		t.Fatal("restored worker still terminated")
+	}
+}
+
+func TestBotWorkerKillKeepsUncommittedWork(t *testing.T) {
+	f := newBotFixture(t)
+	home := f.spawnHome(t)
+	worker := f.spawnWorker(t, home, "web")
+	wip := filepath.Join(f.folder(worker.ID), "web", "wip.txt")
+	if err := os.WriteFile(wip, []byte("wip"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	freed, err := f.m.Kill(context.Background(), worker.ID)
+	if err != nil || freed {
+		t.Fatalf("kill dirty worker: freed %v err %v", freed, err)
+	}
+	if !f.st.sessions[worker.ID].IsTerminated {
+		t.Fatal("dirty worker not terminated")
+	}
+	if _, err := os.Stat(wip); err != nil {
+		t.Fatalf("uncommitted work lost: %v", err)
+	}
+}
+
+func TestBotHomeKillKeepsItsCopiesUntilTheBotGoes(t *testing.T) {
+	f := newBotFixture(t)
+	home := f.spawnHome(t)
+	if _, err := f.m.Kill(context.Background(), home.ID); err != nil {
+		t.Fatalf("kill home: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(f.folder(home.ID), "web")); err != nil {
+		t.Fatalf("home copies removed on kill: %v", err)
+	}
+	runManagerGit(t, f.web, "-c", "user.email=a@b", "-c", "user.name=t", "commit", "--allow-empty", "-m", "newer")
+	if _, err := f.m.RestoreWithMode(context.Background(), home.ID); err != nil {
+		t.Fatalf("restore home: %v", err)
+	}
+	want := strings.TrimSpace(runManagerGit(t, f.web, "rev-parse", "main"))
+	if got := strings.TrimSpace(runManagerGit(t, filepath.Join(f.folder(home.ID), "web"), "rev-parse", "HEAD")); got != want {
+		t.Fatalf("restored home copy at %s, want the default branch at %s", got, want)
+	}
+}
+
+func TestBotSessionsRefuseTerminalsAndSwitches(t *testing.T) {
+	f := newBotFixture(t)
+	if _, _, _, err := f.m.Spawn(context.Background(), ports.SpawnConfig{Kind: domain.KindBot, BotID: "bot-1", RequestedMode: domain.SessionModeTUI}); !errors.Is(err, ErrBotChatOnly) {
+		t.Fatalf("terminal home spawn err = %v, want ErrBotChatOnly", err)
+	}
+	home := f.spawnHome(t)
+	if _, err := f.m.StartInterfaceTransition(context.Background(), home.ID, domain.SessionModeTUI,
+		domain.SessionInterfaceTransitionDrain, domain.SessionInterfaceTransitionHistoryStrict); !errors.Is(err, ErrBotChatOnly) {
+		t.Fatalf("switching a bot session to a terminal: err = %v, want ErrBotChatOnly", err)
+	}
+	if got := f.st.sessions[home.ID].Mode; domain.NormalizeSessionMode(got) != domain.SessionModeChat {
+		t.Fatalf("home mode after refused switch = %q", got)
+	}
+
+	// No fallback to a terminal when Chat is unavailable: the spawn fails.
+	noChat := newBotFixture(t)
+	noChat.m.chat = nil
+	if _, _, _, err := noChat.m.Spawn(context.Background(), ports.SpawnConfig{Kind: domain.KindBot, BotID: "bot-1"}); err == nil {
+		t.Fatal("home spawn without Chat succeeded")
+	}
+	if noChat.rt.created != 0 {
+		t.Fatalf("home spawn without Chat started %d terminals", noChat.rt.created)
+	}
+}
+
+func TestBotSessionRuntimeEnvCarriesTheBot(t *testing.T) {
+	f := newBotFixture(t)
+	home := f.spawnHome(t)
+	env, err := f.m.SessionRuntimeEnv(context.Background(), f.st.sessions[home.ID])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if env[sessionenv.EnvBotID] != "bot-1" || env["FROM_REPO"] != "1" {
+		t.Fatalf("runtime env = %v", env)
+	}
+}
+
+func TestBotContextUpdateReplacesFocusReposAndRules(t *testing.T) {
+	msg := BotContextUpdate(
+		domain.Bot{Name: "b", Objective: "Keep CI green", Settings: domain.BotSettings{Rules: "Small PRs."}},
+		[]domain.BotRepo{{Name: "web", Path: "/src/web", DefaultBranch: "main"}},
+	)
+	for _, want := range []string{"replaces", "## Focus\nKeep CI green", "`web` (default branch `main`)", "## Rules\nSmall PRs."} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("update missing %q:\n%s", want, msg)
+		}
+	}
+	if strings.Contains(msg, "/src/web") {
+		t.Errorf("update names the user's clone:\n%s", msg)
+	}
+	if empty := BotContextUpdate(domain.Bot{Name: "b"}, nil); !strings.Contains(empty, "None yet") || strings.Contains(empty, "## Focus") {
+		t.Errorf("empty update = %q", empty)
+	}
+}
+
+func TestBotHomeIsNeverHibernatedForIdling(t *testing.T) {
+	idle := domain.SessionRecord{
+		Kind: domain.KindBot, Mode: domain.SessionModeChat, ProvisionState: domain.SessionProvisionReady,
+		Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: time.Now()},
+		Metadata: domain.SessionMetadata{ProviderConversationID: "conv"},
+	}
+	if idle.EligibleForChatHibernation() {
+		t.Fatal("an idle bot home session is eligible for hibernation")
+	}
+	idle.Kind = domain.KindWorker
+	if !idle.EligibleForChatHibernation() {
+		t.Fatal("fixture is not otherwise eligible; the check above proves nothing")
+	}
+}

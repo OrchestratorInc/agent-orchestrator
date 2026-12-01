@@ -577,7 +577,10 @@ func (s *Service) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 		return domain.Session{}, 0, 0, refuseAt(errid.ServiceSessionClientRequestKindCheckCauses, errid.ServiceSessionCauseRequestInvalid,
 			apierr.Invalid("CLIENT_REQUEST_WORKER_REQUIRED", "clientRequestId is supported for worker sessions only", nil))
 	}
-	if cfg.ProjectID == "" && cfg.Kind != domain.KindWorker {
+	// A bot's home session is the one project-less non-worker, and only the
+	// daemon names a bot: no API input sets BotID.
+	botHome := cfg.Kind == domain.KindBot && cfg.BotID != ""
+	if cfg.ProjectID == "" && cfg.Kind != domain.KindWorker && !botHome {
 		return domain.Session{}, 0, 0, refuseAt(errid.ServiceSessionStandaloneKindCheckCauses, errid.ServiceSessionCauseRequestInvalid,
 			apierr.Invalid("STANDALONE_WORKER_REQUIRED", "Standalone sessions must be workers", nil))
 	}
@@ -1674,6 +1677,9 @@ func (s *Service) Rename(ctx context.Context, id domain.SessionID, displayName s
 	if rec.Kind == domain.KindOrchestrator {
 		return apierr.Invalid("ORCHESTRATOR_RENAME_UNSUPPORTED", "The project orchestrator cannot be renamed", nil)
 	}
+	if rec.Kind == domain.KindBot {
+		return apierr.Invalid("BOT_RENAME_UNSUPPORTED", "Rename the bot instead of its home session", nil)
+	}
 	renamed, err := s.store.RenameSession(ctx, id, displayName, time.Now().UTC())
 	if err != nil {
 		wrapped := fmt.Errorf("rename %s: %w", id, err)
@@ -2013,7 +2019,7 @@ func matchesSessionFilter(rec domain.SessionRecord, filter ListFilter) bool {
 			return false
 		}
 	case domain.KindWorker:
-		if rec.Kind == domain.KindOrchestrator {
+		if rec.Kind == domain.KindOrchestrator || rec.Kind == domain.KindBot {
 			return false
 		}
 	}
@@ -2258,6 +2264,9 @@ func mapSessionError(err error) error {
 	case errors.Is(err, sessionmanager.ErrInterfaceProviderHistoryRecoveryUnavailable):
 		return apierr.Conflict("PROVIDER_HISTORY_RECOVERY_UNAVAILABLE",
 			"Provider history can be used only after Orchestrator identifies a legacy text-only mismatch", nil)
+	case errors.Is(err, sessionmanager.ErrBotChatOnly):
+		return apierr.Conflict("BOT_CHAT_ONLY",
+			"A bot's sessions run in Chat only; they cannot switch to a terminal", nil)
 	case errors.Is(err, sessionmanager.ErrInterfaceAlreadySelected):
 		return apierr.Conflict("INTERFACE_ALREADY_SELECTED",
 			"The session is already using the requested interface", nil)

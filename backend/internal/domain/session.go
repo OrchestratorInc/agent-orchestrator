@@ -658,7 +658,8 @@ type SessionProvisionStep struct {
 // still checks live provider work and view leases under its controller gate.
 func (s SessionRecord) EligibleForChatHibernation() bool {
 	return NormalizeSessionMode(s.Mode) == SessionModeChat &&
-		s.Kind != KindOrchestrator &&
+		// Orchestrators and bot home sessions stay awake: workers report to them.
+		s.Kind != KindOrchestrator && s.Kind != KindBot &&
 		!s.IsTerminated && !s.IsTaskPreparation && s.ProvisionState.WithDefault() == SessionProvisionReady &&
 		s.HibernatedAt == nil && s.Activity.State == ActivityIdle &&
 		!s.Activity.LastActivityAt.IsZero() &&

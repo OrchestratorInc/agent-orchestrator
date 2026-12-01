@@ -47,6 +47,9 @@ func (m *Manager) StartAccountTransition(
 	if !found {
 		return domain.SessionInterfaceTransition{}, ErrNotFound
 	}
+	if m.isBotSession(rec) {
+		return domain.SessionInterfaceTransition{}, errBotSession("switch account", id)
+	}
 	if rec.IsTerminated {
 		return domain.SessionInterfaceTransition{}, ErrTerminated
 	}
