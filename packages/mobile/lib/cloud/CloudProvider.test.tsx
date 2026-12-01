@@ -343,13 +343,19 @@ describe("CloudProvider", () => {
 		expect(fixtures.forgetAccountState).toHaveBeenLastCalledWith("u2");
 	});
 
-	it("signs an expired session out without the push removal it has no token for", async () => {
+	// No token, so the registration can't be removed: signing out would leave
+	// the account's notifications coming. The person decides, knowing that.
+	it("asks before signing an expired session out with its notifications still on", async () => {
 		await mount();
 		fixtures.accountState = { kind: "expired", account: { id: "u1", email: "u@example.com" } };
-		await act(async () => { await latest!.signOut(); });
+		await act(async () => { await expect(latest!.signOut()).rejects.toMatchObject({ name: "CloudPushRemovalError", expired: true }); });
+		expect(fixtures.unregister).not.toHaveBeenCalled();
+		expect(fixtures.signOutOfAccount).not.toHaveBeenCalled();
+		await act(async () => { await latest!.signOut({ keepPush: true }); });
 		expect(fixtures.unregister).not.toHaveBeenCalled();
 		expect(fixtures.signOutOfAccount).toHaveBeenCalledOnce();
 	});
+
 
 	// WorkOS ending the session is not the person leaving: their drafts wait
 	// for them to sign in again, and go only if someone else signs in instead.

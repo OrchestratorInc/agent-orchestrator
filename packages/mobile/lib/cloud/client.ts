@@ -81,8 +81,15 @@ const ARTIFACT_SHA256_HEADER = "X-AO-Artifact-SHA256";
 const WORKER_TIMEOUT_MS = 45_000;
 // Until the event stream's headers arrive; the stream itself runs under its signal.
 const STREAM_OPEN_TIMEOUT_MS = 30_000;
-// A whole attachment going up, on a phone link.
-const UPLOAD_TIMEOUT_MS = 120_000;
+/**
+ * How long an attachment may take to go up: by its size, at a weak phone
+ * link's pace (about 400 kbit/s up) plus a minute to answer, never under two
+ * minutes, and at most the daemon's own upload limit. A fixed limit failed a
+ * large file on a slow link as "couldn't reach Orchestrator Cloud".
+ */
+export function uploadTimeoutMs(bytes: number): number {
+	return Math.min(11 * 60_000, Math.max(2 * 60_000, 60_000 + Math.ceil(bytes / 50_000) * 1_000));
+}
 
 function seg(value: string): string {
 	return encodeURIComponent(value);
@@ -300,7 +307,7 @@ export function createCloudClient(options: CloudClientOptions) {
 					headers: { Authorization: `Bearer ${token}`, Accept: "application/json", "Content-Type": input.contentType || "application/octet-stream", [ARTIFACT_SHA256_HEADER]: input.sha256 },
 					body: input.bytes as unknown as BodyInit,
 					signal: input.signal,
-					timeoutMs: UPLOAD_TIMEOUT_MS,
+					timeoutMs: uploadTimeoutMs(input.bytes.byteLength),
 					fetch: nativeFetch,
 				}, async (response) => {
 					answered = true;

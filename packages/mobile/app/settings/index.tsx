@@ -139,6 +139,14 @@ export default function SettingsScreen() {
 		}).catch((error: unknown) => {
 			// Signing out anyway leaves the account's notifications coming until
 			// the phone signs in again, so it is the person's call.
+			if (error instanceof CloudPushRemovalError && error.expired) {
+				Alert.alert("Sign in to turn off notifications", "Your session expired, so Orchestrator Cloud can't be told to stop this account's notifications on this phone.", [
+					{ text: "Cancel", style: "cancel" },
+					{ text: "Sign in again", onPress: () => signIn() },
+					{ text: "Sign out anyway", style: "destructive", onPress: () => signOut({ keepPush: true }) },
+				]);
+				return;
+			}
 			if (error instanceof CloudPushRemovalError) {
 				Alert.alert("Couldn't turn off Cloud notifications", "This phone may keep getting this account's notifications until you sign in again.", [
 					{ text: "Cancel", style: "cancel" },

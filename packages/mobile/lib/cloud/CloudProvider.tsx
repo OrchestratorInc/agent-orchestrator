@@ -96,9 +96,12 @@ const NO_CHAT_HARNESSES: readonly string[] = [];
 /** Sign-out stopped because Orchestrator Cloud would have kept pushing to this phone. */
 export class CloudPushRemovalError extends Error {
 	readonly code: string = "CLOUD_PUSH_REMOVAL_ERROR";
-	constructor() {
+	/** The session expired: there is no token to remove the registration with until the person signs in again. */
+	readonly expired: boolean;
+	constructor({ expired = false }: { expired?: boolean } = {}) {
 		super("Orchestrator Cloud couldn't be told to stop sending this account's notifications to this phone.");
 		this.name = "CloudPushRemovalError";
+		this.expired = expired;
 	}
 }
 
@@ -422,13 +425,15 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		// bounded by the client's timeout): the DELETE must not overtake it.
 		await withDeadline(pushRegistration.current, PUSH_REGISTRATION_WAIT_MS).catch(() => {});
 		if (pushSent.current.sent) await pushRegistration.current;
-		// An expired session has no token to remove the registration with: the
-		// phone stops hearing from that account when it next signs in.
-		const removed = getAccountState().kind === "expired" || await unregisterCloudPush(client);
+		// An expired session has no token to remove the registration with, so
+		// signing out would leave the account's notifications coming: the
+		// person signs in again first, or signs out anyway knowing that.
+		const expired = getAccountState().kind === "expired";
+		const removed = !expired && await unregisterCloudPush(client);
 		if (!removed && !keepPush) {
 			// Still signed in: a later connect may register again.
 			signingOut.current = false;
-			throw new CloudPushRemovalError();
+			throw new CloudPushRemovalError({ expired });
 		}
 		await signOutOfAccount();
 		await clearAccountHosts().catch(() => {});

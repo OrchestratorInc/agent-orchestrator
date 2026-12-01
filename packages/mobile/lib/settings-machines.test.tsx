@@ -18,7 +18,8 @@ const fixtures = vi.hoisted(() => ({
 	accountListeners: new Set<() => void>(),
 	signIn: vi.fn(async (): Promise<unknown> => null),
 	syncAccountHosts: vi.fn(async (): Promise<unknown> => undefined),
-	signOut: vi.fn(async () => {}),
+	signOut: vi.fn(async (_options?: unknown) => {}),
+	CloudPushRemovalError: undefined as unknown as new (options?: { expired?: boolean }) => Error,
 	clearAccountHosts: vi.fn(async () => {}),
 	reloadConfig: vi.fn(async (): Promise<unknown> => null),
 	hostStates: [] as { hostId: string; reach: { phase: "unknown" | "connecting" | "connected" | "offline"; attempting: boolean }; connection: "closed" | "connecting" | "open"; loading: boolean }[],
@@ -98,10 +99,20 @@ vi.mock("./account", async () => {
 vi.mock("./accountHosts", () => ({ clearAccountHosts: fixtures.clearAccountHosts, syncAccountHosts: (...args: unknown[]) => fixtures.syncAccountHosts(...(args as [])) }));
 // Signed out of Orchestrator Cloud: its row stays out of the machine list. Its
 // sign-out is the account's, then forgetting the account's machines.
-vi.mock("./cloud/CloudProvider", () => ({ useCloud: () => ({
-	status: "signed-out", connections: [], connectionsLoaded: false,
-	signOut: async () => { await fixtures.signOut(); await fixtures.clearAccountHosts(); },
-}) }));
+vi.mock("./cloud/CloudProvider", () => {
+	class CloudPushRemovalError extends Error {
+		readonly expired: boolean;
+		constructor({ expired = false }: { expired?: boolean } = {}) { super("push removal"); this.expired = expired; }
+	}
+	fixtures.CloudPushRemovalError = CloudPushRemovalError;
+	return {
+		CloudPushRemovalError,
+		useCloud: () => ({
+			status: "signed-out", connections: [], connectionsLoaded: false,
+			signOut: async (options?: { keepPush?: boolean }) => { await fixtures.signOut(options); await fixtures.clearAccountHosts(); },
+		}),
+	};
+});
 vi.mock("./config", () => ({ isConfigured: () => false }));
 vi.mock("./hosts", () => ({ activeHost: async () => fixtures.hosts[0], loadHosts: async () => fixtures.hosts }));
 vi.mock("./haptics", () => ({ haptics: { tap: vi.fn(), select: fixtures.select, success: vi.fn(), error: vi.fn() } }));
@@ -426,6 +437,23 @@ describe("Settings", () => {
 		fixtures.signIn.mockImplementation(async () => person);
 		await act(async () => { row.props.onPress(); });
 		expect(fixtures.signIn).toHaveBeenCalledOnce();
+	});
+
+	// An expired session can't turn off its Cloud notifications: Sign out says
+	// so and offers to sign in again first, or to sign out anyway.
+	it("offers to sign in again before signing an expired session out", async () => {
+		fixtures.accountState = { kind: "expired", account: { email: "me@example.com", name: "Prasad Ware" } };
+		fixtures.signOut.mockImplementationOnce(async (options?: unknown) => { if (!(options as { keepPush?: boolean } | undefined)?.keepPush) throw new fixtures.CloudPushRemovalError({ expired: true }); });
+		const root = await renderSettings();
+		act(() => row(root, "Sign out").props.onPress());
+		await act(async () => { fixtures.alert.mock.calls.at(-1)![2][1].onPress(); });
+		const [title, , buttons] = fixtures.alert.mock.calls.at(-1)!;
+		expect(title).toBe("Sign in to turn off notifications");
+		expect(buttons.map((button: { text: string }) => button.text)).toEqual(["Cancel", "Sign in again", "Sign out anyway"]);
+		await act(async () => { buttons[1].onPress(); });
+		expect(fixtures.signIn).toHaveBeenCalledOnce();
+		await act(async () => { buttons[2].onPress(); });
+		expect(fixtures.signOut).toHaveBeenLastCalledWith({ keepPush: true });
 	});
 
 	it("keeps a signed-in person's row a plain row", async () => {

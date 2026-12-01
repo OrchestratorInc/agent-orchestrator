@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { collectPages, createCloudClient } from "./client";
+import { collectPages, createCloudClient, uploadTimeoutMs } from "./client";
 import { CloudAuthError, CloudError, cloudErrorMessage, isPlanRefusal, planResetCopy } from "./errors";
 
 type Call = { url: string; init: RequestInit };
@@ -225,6 +225,26 @@ describe("cloud client deadlines", () => {
 		const { client } = harness(() => new Response(body, { status: 200 }));
 		const stream = await client.openEventStream("o", "s", { after: 0, signal: new AbortController().signal });
 		expect(stream.body).toBe(body);
+	});
+
+	// A 25 MB file over weak LTE takes minutes: the limit grows with the file,
+	// up to the daemon's 11 minutes, rather than failing it at two.
+	it("gives a large upload as long as a slow link needs", async () => {
+		expect(uploadTimeoutMs(1_000)).toBe(120_000);
+		expect(uploadTimeoutMs(25_000_000)).toBe(560_000);
+		expect(uploadTimeoutMs(500_000_000)).toBe(660_000);
+		vi.useFakeTimers();
+		try {
+			const { client } = harness(() => stalled(200));
+			let error: unknown = "pending";
+			void client.uploadAttachment("o", "s", { name: "big.zip", bytes: new Uint8Array(25_000_000), sha256: "x", contentType: "application/zip" }).catch((cause: unknown) => { error = cause; });
+			await vi.advanceTimersByTimeAsync(121_000);
+			expect(error).toBe("pending");
+			await vi.advanceTimersByTimeAsync(440_000);
+			expect(error).toBeInstanceOf(CloudError);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("gives up on an upload whose answer never finishes", async () => {
