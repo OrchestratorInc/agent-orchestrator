@@ -49,6 +49,11 @@ export function networkEntryFor(session: BrowserSessionEntry): BrowserEntry {
   return agentEntry(session);
 }
 
+const pendingNetworkStarts = new WeakMap<
+  BrowserSessionEntry,
+  Promise<Record<string, unknown>>
+>();
+
 export async function startNetworkCapture(
   session: BrowserSessionEntry,
   entry: BrowserEntry,
@@ -57,36 +62,47 @@ export async function startNetworkCapture(
   // (background throttling) must hear about it.
   onExpired?: () => void,
 ): Promise<unknown> {
+  const pending = pendingNetworkStarts.get(session);
+  if (pending) {
+    const status = await pending;
+    return { ...status, alreadyActive: true };
+  }
   const existing = networkEntryFor(session);
   if (existing.networkCapture?.active) {
     return { ...networkCaptureStatus(existing), alreadyActive: true };
   }
-  if (existing !== entry) disposeNetworkCapture(existing, "restarted");
-  disposeNetworkCapture(entry, "restarted");
-  await ensureDebugger(entry);
-  await entry.view.webContents.debugger.sendCommand("Network.enable");
-  const activeAfterAwait = networkEntryFor(session);
-  if (activeAfterAwait.networkCapture?.active) {
-    return { ...networkCaptureStatus(activeAfterAwait), alreadyActive: true };
+  const startPromise = (async (): Promise<Record<string, unknown>> => {
+    if (existing !== entry) disposeNetworkCapture(existing, "restarted");
+    disposeNetworkCapture(entry, "restarted");
+    await ensureDebugger(entry);
+    await entry.view.webContents.debugger.sendCommand("Network.enable");
+    const started = Date.now();
+    const capture: BrowserNetworkCapture = {
+      active: true,
+      tabId: entry.tabId,
+      startedAt: new Date(started).toISOString(),
+      expiresAt: new Date(started + durationSeconds * 1_000).toISOString(),
+      maxEntries: MAX_NETWORK_REQUESTS,
+      nextSequence: 1,
+      requests: [],
+      byRequestId: new Map(),
+    };
+    capture.timer = setTimeout(() => {
+      if (entry.networkCapture !== capture) return;
+      void stopNetworkCapture(entry, "expired").finally(() => onExpired?.());
+    }, durationSeconds * 1_000);
+    entry.networkCapture = capture;
+    session.networkTabId = entry.tabId;
+    return networkCaptureStatus(entry);
+  })();
+  pendingNetworkStarts.set(session, startPromise);
+  try {
+    return await startPromise;
+  } finally {
+    if (pendingNetworkStarts.get(session) === startPromise) {
+      pendingNetworkStarts.delete(session);
+    }
   }
-  const started = Date.now();
-  const capture: BrowserNetworkCapture = {
-    active: true,
-    tabId: entry.tabId,
-    startedAt: new Date(started).toISOString(),
-    expiresAt: new Date(started + durationSeconds * 1_000).toISOString(),
-    maxEntries: MAX_NETWORK_REQUESTS,
-    nextSequence: 1,
-    requests: [],
-    byRequestId: new Map(),
-  };
-  capture.timer = setTimeout(() => {
-    if (entry.networkCapture !== capture) return;
-    void stopNetworkCapture(entry, "expired").finally(() => onExpired?.());
-  }, durationSeconds * 1_000);
-  entry.networkCapture = capture;
-  session.networkTabId = entry.tabId;
-  return networkCaptureStatus(entry);
 }
 
 export function networkCaptureStatus(entry: BrowserEntry): Record<string, unknown> {
