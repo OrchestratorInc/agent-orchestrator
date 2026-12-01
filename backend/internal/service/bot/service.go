@@ -78,6 +78,9 @@ type Deps struct {
 	Repos    RepoInspector
 	Folders  Folders
 	Logger   *slog.Logger
+	// GH runs the gh CLI in a folder when a GitHub remote is created. Nil
+	// runs the real gh.
+	GH func(ctx context.Context, dir string, args ...string) (string, error)
 	// Clock and NewID default to the wall clock and random UUIDs.
 	Clock func() time.Time
 	NewID func() string
@@ -89,6 +92,7 @@ type Service struct {
 	sessions Sessions
 	repos    RepoInspector
 	folders  Folders
+	git      folderGit
 	logger   *slog.Logger
 	clock    func() time.Time
 	newID    func() string
@@ -101,6 +105,7 @@ func New(deps Deps) *Service {
 		sessions: deps.Sessions,
 		repos:    deps.Repos,
 		folders:  deps.Folders,
+		git:      folderGit{gh: deps.GH},
 		logger:   deps.Logger,
 		clock:    deps.Clock,
 		newID:    deps.NewID,
@@ -116,6 +121,9 @@ func New(deps Deps) *Service {
 	}
 	if s.repos == nil {
 		s.repos = GitRepos{}
+	}
+	if s.git.gh == nil {
+		s.git.gh = ghOutput
 	}
 	return s
 }
