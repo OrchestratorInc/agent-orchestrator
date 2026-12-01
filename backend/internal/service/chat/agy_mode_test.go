@@ -179,7 +179,8 @@ func TestAgyACPModeListStaysOutOfTheComposer(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if tc.wantMode == false && stored.Settings.ApprovalMode != domain.PermissionModeAuto {
+			// agy acp's accept-edits echo and the separate server's yolo both keep Auto.
+			if stored.Settings.ApprovalMode != domain.PermissionModeAuto {
 				t.Fatalf("stored approval = %q, want auto", stored.Settings.ApprovalMode)
 			}
 		})
