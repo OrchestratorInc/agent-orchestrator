@@ -189,20 +189,21 @@ export default function SettingsScreen() {
 				    in, who it is, as the desktop's account row shows them. */}
 				<SettingsSection title="Account">
 					{person ? (
+						// WorkOS ended the session: the person and their machines stay, and
+						// their row says so and is the way back (one row, not two).
 						<SettingsAccountRow
 							name={accountName(person)}
 							email={person.name ? person.email : undefined}
 							avatar={<AccountAvatar account={person} size={ACCOUNT_AVATAR_SIZE} />}
-							loading={signingOut}
+							status={expired ? { label: "Session expired", tone: "bad" } : undefined}
+							action={expired ? "Sign in" : undefined}
+							onPress={expired ? signIn : undefined}
+							loading={signingOut || (expired && signingIn)}
 							testID="settings-account"
 						/>
 					) : (
 						<SettingsButtonRow icon="account" label="Sign in to Orchestrator" loading={accountState.kind === "loading" || signingIn} onPress={signIn} testID="settings-sign-in" />
 					)}
-					{/* WorkOS ended the session: the person and their machines stay. */}
-					{expired ? (
-						<SettingsButtonRow icon="account" label="Sign in again" value="Session expired" tone="bad" loading={signingIn} onPress={signIn} testID="settings-sign-in-again" />
-					) : null}
 					{person ? (
 						<SettingsButtonRow icon="signOut" label="Sign out" destructive disabled={signingIn || signingOut} onPress={() => confirmSignOut(() => signOut())} testID="settings-sign-out" />
 					) : null}

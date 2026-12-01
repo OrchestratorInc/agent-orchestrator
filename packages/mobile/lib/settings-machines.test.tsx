@@ -413,18 +413,27 @@ describe("Settings", () => {
 
 	// WorkOS ended the session: the person and their machines stay, and the
 	// account asks to be signed in again instead of reading as signed out.
-	it("asks an expired session to sign in again, keeping the person", async () => {
+	it("asks an expired session to sign in again from the person's own row", async () => {
 		const person = { email: "me@example.com", name: "Prasad Ware" };
 		fixtures.accountState = { kind: "expired", account: person };
 		const root = await renderSettings();
 		const account = section(root, "Account");
 		const rows = account.findAll((node) => ["SettingsAccountRow", "SettingsButtonRow"].includes(node.type as unknown as string));
-		expect(rows.map((node) => node.props.label ?? node.props.name)).toEqual(["Prasad Ware", "Sign in again", "Sign out"]);
-		expect(row(root, "Sign in again").props).toMatchObject({ value: "Session expired", tone: "bad" });
+		// One row for the person and the way back, not a second "Sign in again" row.
+		expect(rows.map((node) => node.props.label ?? node.props.name)).toEqual(["Prasad Ware", "Sign out"]);
+		const row = account.findByType("SettingsAccountRow" as never);
+		expect(row.props).toMatchObject({ status: { label: "Session expired", tone: "bad" }, action: "Sign in" });
 		fixtures.signIn.mockImplementation(async () => person);
-		await act(async () => { row(root, "Sign in again").props.onPress(); });
+		await act(async () => { row.props.onPress(); });
 		expect(fixtures.signIn).toHaveBeenCalledOnce();
 	});
+
+	it("keeps a signed-in person's row a plain row", async () => {
+		fixtures.account = { email: "me@example.com", name: "Prasad Ware" };
+		const root = await renderSettings();
+		expect(root.findByType("SettingsAccountRow" as never).props).toMatchObject({ status: undefined, action: undefined, onPress: undefined });
+	});
+
 
 	// Settings is the first page of its own stack on iOS, so it adds the back
 	// chevron UIKit wouldn't draw there (lib/StackRootBack). Android's header
