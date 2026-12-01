@@ -667,12 +667,18 @@ func (m *Manager) RemoveBotFolders(ctx context.Context, bot domain.BotID) error 
 				kept++
 				// The bot row goes next; keep the folder's cleanup steps so a
 				// later cleanup still runs them.
-				if src, srcErr := m.sessionSource(ctx, rec); srcErr == nil {
-					if err := m.botWorkspace().CheckFolder(src.Folder); err != nil {
-						m.logger.Warn("bot delete: not saving cleanup steps of a kept folder", "sessionID", rec.ID, "error", err)
-					} else if err := savePendingBotCleanup(src); err != nil {
-						m.logger.Warn("bot delete: save cleanup steps of a kept folder", "sessionID", rec.ID, "error", err)
-					}
+				// If they cannot be saved the delete stops here, before the bot
+				// row goes, so it can be retried.
+				src, srcErr := m.sessionSource(ctx, rec)
+				if srcErr != nil {
+					return fmt.Errorf("load cleanup steps of session %s: %w", rec.ID, srcErr)
+				}
+				if err := m.botWorkspace().CheckFolder(src.Folder); err != nil {
+					// Teardown refuses this folder every time, so it is never
+					// removed without its steps; nothing to save for later.
+					m.logger.Warn("bot delete: not saving cleanup steps of a kept folder", "sessionID", rec.ID, "error", err)
+				} else if err := savePendingBotCleanup(src); err != nil {
+					return fmt.Errorf("save cleanup steps of session %s: %w", rec.ID, err)
 				}
 				m.logger.Warn("bot delete: worker folder kept", "bot", bot, "sessionID", rec.ID, "reason", refusal.reason)
 				if recErr := m.recordWorkspaceCleanupResult(ctx, rec, refusal, false); recErr != nil {

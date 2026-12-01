@@ -880,3 +880,30 @@ func TestBotRestoreRefusesASymlinkedFolderBeforeWriting(t *testing.T) {
 		t.Fatalf("restore wrote outside the bots folder: %v", entries)
 	}
 }
+
+// If a kept folder's cleanup steps cannot be saved, the bot delete stops
+// before the bot row goes, so it can be retried without losing them.
+func TestBotDeleteStopsWhenCleanupStepsCannotBeSaved(t *testing.T) {
+	f := newBotFixture(t)
+	ctx := context.Background()
+	f.st.repos["bot-1"][0].Setup.PreRemove = []string{"false"}
+	home := f.spawnHome(t)
+	worker := f.spawnWorker(t, home, "web")
+	for _, id := range []domain.SessionID{home.ID, worker.ID} {
+		if _, err := f.m.Kill(ctx, id); err != nil {
+			t.Fatalf("kill %s: %v", id, err)
+		}
+	}
+	// A read-only bot folder makes saving the steps beside the folder fail.
+	botDir := filepath.Dir(f.folder(worker.ID))
+	if err := os.Chmod(botDir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(botDir, 0o750) })
+	if err := f.m.RemoveBotFolders(ctx, "bot-1"); err == nil {
+		t.Fatal("bot delete went on although the kept folder's cleanup steps were not saved")
+	}
+	if _, err := os.Stat(f.folder(worker.ID)); err != nil {
+		t.Fatalf("worker folder removed: %v", err)
+	}
+}
