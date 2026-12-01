@@ -26,10 +26,10 @@ func TestSanitizeControlChars(t *testing.T) {
 
 func TestCapSingleLine(t *testing.T) {
 	tests := []struct {
-		name     string
-		in       string
-		max      int
-		want     string
+		name string
+		in   string
+		max  int
+		want string
 	}{
 		{name: "short unchanged", in: "hello", max: 10, want: "hello"},
 		{name: "capped with ellipsis", in: "abcde", max: 3, want: "abc…"},
