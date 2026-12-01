@@ -422,10 +422,11 @@ func (m *Manager) failAsyncChatSpawn(ctx context.Context, id domain.SessionID, c
 	defer cancel()
 	// The 201 has already gone out, so the request logger never sees this.
 	// The harness id is only a diagnostic tag. Its read gets its own short
-	// deadline so a blocked store cannot spend the rollback budget that the
+	// deadline, taken from the caller rather than the rollback context, so a
+	// blocked store cannot spend the budget that the
 	// stop and failure-state writes below need.
 	var agent domain.AgentHarness
-	lookupCtx, cancelLookup := context.WithTimeout(cleanupCtx, 2*time.Second)
+	lookupCtx, cancelLookup := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	if rec, ok, err := m.store.GetSession(lookupCtx, id); err == nil && ok {
 		agent = rec.Harness
 	}
