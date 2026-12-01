@@ -1420,29 +1420,9 @@ func (c *SessionsController) getWorkspaceFile(w http.ResponseWriter, r *http.Req
 }
 
 func (c *SessionsController) updateWorkspaceFile(w http.ResponseWriter, r *http.Request) {
-	if c.Svc == nil {
-		apispec.NotImplemented(w, r, "PUT", "/api/v1/sessions/{sessionId}/workspace/file")
-		return
-	}
-	var in UpdateWorkspaceFileRequest
-	if err := decodeJSON(r, &in); err != nil {
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
-		return
-	}
-	if strings.TrimSpace(in.Path) == "" {
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "WORKSPACE_PATH_REQUIRED", "path is required", nil)
-		return
-	}
-	file, err := c.Svc.UpdateWorkspaceFile(r.Context(), sessionID(r), sessionsvc.UpdateWorkspaceFileInput{
-		Path:                    in.Path,
-		Content:                 in.Content,
-		ExpectedFileFingerprint: strings.TrimSpace(in.ExpectedFileFingerprint),
+	c.updateSessionTextFile(w, r, "/api/v1/sessions/{sessionId}/workspace/file", func(ctx context.Context, id domain.SessionID, input sessionsvc.UpdateWorkspaceFileInput) (sessionsvc.WorkspaceFileDetail, error) {
+		return c.Svc.UpdateWorkspaceFile(ctx, id, input)
 	})
-	if err != nil {
-		envelope.WriteError(w, r, err)
-		return
-	}
-	envelope.WriteJSON(w, http.StatusOK, workspaceFileResponse(file))
 }
 
 func (c *SessionsController) getMemoryFile(w http.ResponseWriter, r *http.Request) {
@@ -1464,8 +1444,19 @@ func (c *SessionsController) getMemoryFile(w http.ResponseWriter, r *http.Reques
 }
 
 func (c *SessionsController) updateMemoryFile(w http.ResponseWriter, r *http.Request) {
+	c.updateSessionTextFile(w, r, "/api/v1/sessions/{sessionId}/memory/file", func(ctx context.Context, id domain.SessionID, input sessionsvc.UpdateWorkspaceFileInput) (sessionsvc.WorkspaceFileDetail, error) {
+		return c.Svc.UpdateMemoryFile(ctx, id, input)
+	})
+}
+
+func (c *SessionsController) updateSessionTextFile(
+	w http.ResponseWriter,
+	r *http.Request,
+	route string,
+	update func(ctx context.Context, id domain.SessionID, input sessionsvc.UpdateWorkspaceFileInput) (sessionsvc.WorkspaceFileDetail, error),
+) {
 	if c.Svc == nil {
-		apispec.NotImplemented(w, r, "PUT", "/api/v1/sessions/{sessionId}/memory/file")
+		apispec.NotImplemented(w, r, "PUT", route)
 		return
 	}
 	var in UpdateWorkspaceFileRequest
@@ -1477,7 +1468,7 @@ func (c *SessionsController) updateMemoryFile(w http.ResponseWriter, r *http.Req
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "WORKSPACE_PATH_REQUIRED", "path is required", nil)
 		return
 	}
-	file, err := c.Svc.UpdateMemoryFile(r.Context(), sessionID(r), sessionsvc.UpdateWorkspaceFileInput{
+	file, err := update(r.Context(), sessionID(r), sessionsvc.UpdateWorkspaceFileInput{
 		Path:                    in.Path,
 		Content:                 in.Content,
 		ExpectedFileFingerprint: strings.TrimSpace(in.ExpectedFileFingerprint),
