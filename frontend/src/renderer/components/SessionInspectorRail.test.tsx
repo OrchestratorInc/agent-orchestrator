@@ -128,7 +128,8 @@ describe("SessionInspectorRail session navigation", () => {
 		const { rerender, container } = render(renderShared(false, true, true));
 		const gap = container.querySelector('[data-slot="inspector-gap"]') as HTMLElement;
 		const panel = screen.getByTestId("panel-inspector");
-		expect(gap.style.width).toBe("316px");
+		// Quick Details floats: the gap (which also narrows the topbar) stays 0.
+		expect(gap.style.width).toBe("0px");
 		expect(panel.style.width).toBe("316px");
 		expect(panel).toHaveAttribute("data-rail-mode", "quick-details");
 		expect(panel).toHaveAttribute("data-rail-state", "expanded");
@@ -143,7 +144,8 @@ describe("SessionInspectorRail session navigation", () => {
 
 		// Returning to Quick Details settles the inspector on width transitionend (not transform).
 		rerender(renderShared(false, true, false));
-		expect(gap.style.width).toBe("316px");
+		// Quick Details floats: the gap (which also narrows the topbar) stays 0.
+		expect(gap.style.width).toBe("0px");
 		expect(panel.style.width).toBe("316px");
 		expect(panel).toHaveAttribute("data-rail-mode", "quick-details");
 		expect(panel).toHaveAttribute("data-rail-state", "expanded");

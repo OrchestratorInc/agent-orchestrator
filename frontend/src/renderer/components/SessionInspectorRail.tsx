@@ -121,8 +121,10 @@ export function SessionInspectorRail({
 		return Number.isFinite(gap) && gap > 0 ? panel.getBoundingClientRect().left + gap / 2 : null;
 	}, []);
 	const railExpanded = isOpen || quickDetailsOpen;
-	const railReservesSpace = isOpen || quickDetailsDocked;
-	useAncestorFlag(gapRef, ".session-split", "data-inspector-expanded", railReservesSpace);
+	// Quick Details floats below the topbar, so only the full inspector takes a
+	// column out of the session (topbar included). A docked Quick Details card
+	// reserves its room on the content below the topbar instead (SessionView).
+	useAncestorFlag(gapRef, ".session-split", "data-inspector-expanded", isOpen);
 	const minWidth = useCallback(() => {
 		const split = splitRef.current;
 		if (!split || split.clientWidth <= 0) return sizing.minWidth;
@@ -234,7 +236,7 @@ export function SessionInspectorRail({
 
 	const inspectorWidth = `var(${inspectorWidthVar}, ${sizing.defaultWidth}px)`;
 	const quickDetailsWidth = `${quickDetailsWidthPx}px`;
-	const gapWidth = isOpen ? inspectorWidth : quickDetailsDocked ? quickDetailsWidth : 0;
+	const gapWidth = isOpen ? inspectorWidth : 0;
 	const panelWidth = isOpen
 		? inspectorWidth
 		: quickDetailsOpen

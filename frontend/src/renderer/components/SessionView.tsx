@@ -3107,7 +3107,12 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							data-testid="session-topbar-host"
 						/>
 						{!session?.cloud && !chatShowsApprovals ? <SessionApprovalDock sessionId={sessionId} hostId={hostId} /> : null}
-						<div className="relative flex min-h-0 flex-1 overflow-hidden">
+						<div
+							className="relative flex min-h-0 flex-1 overflow-hidden"
+							data-slot="session-content"
+							// A docked Quick Details card makes room below the topbar only.
+							style={hasInspector && isQuickDetailsVisible && canDockQuickDetails ? { paddingRight: QUICK_DETAILS_RESERVE_PX } : undefined}
+						>
 							<div
 								className="relative min-h-0 min-w-0 flex-1"
 								data-split-group={shownGroup?.id}

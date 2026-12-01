@@ -2989,6 +2989,13 @@ body.is-resizing-x [data-slot="inspector-container"] {
 		border-left-color 160ms ease-out;
 }
 
+/* A docked Quick Details card reserves room on the content below the topbar
+ * (never the topbar itself), riding the same spring as the rail. */
+.session-split:has(> [data-slot="inspector-gap"][data-motion="animated"]) [data-slot="session-content"] {
+	transition: padding-right var(--session-inspector-motion-duration, 300ms)
+		var(--session-inspector-motion-easing, ease-out);
+}
+
 /* Opening a settled (display: none) rail has no before-change style. */
 @starting-style {
 	[data-slot="inspector-container"][data-motion="animated"][data-rail-state="expanded"] {
