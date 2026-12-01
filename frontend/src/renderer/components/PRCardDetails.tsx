@@ -6,6 +6,7 @@ import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { prChecksUrl, prCheckState } from "../lib/pr-display";
 import { cn } from "../lib/utils";
 import { ProductExternalLink } from "./ProductExternalLink";
+import { Pressable } from "./ui/pressable";
 
 type Check = SessionPRSummary["ci"]["checks"][number];
 
@@ -108,15 +109,14 @@ function PRChecksFold({ checks, checksUrl, defaultOpen, state }: { checks: Check
 	const [open, setOpen] = useState(defaultOpen);
 	return (
 		<section aria-label={t(`pr.checks.count.${state}`, { count: checks.length })} className="min-w-0" data-state={state}>
-			<button
+			<Pressable
 				aria-expanded={open}
-				className="inline-flex min-w-0 items-center gap-1 rounded-sm text-caption text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+				className="inline-flex min-w-0 items-center gap-1 rounded-sm text-caption text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
 				onClick={() => setOpen((value) => !value)}
-				type="button"
 			>
 				<span className="tabular-nums">{t(`pr.checks.count.${state}`, { count: checks.length })}</span>
-				<ChevronDown aria-hidden="true" className={cn("size-icon-2xs shrink-0 transition-transform", open && "rotate-180")} />
-			</button>
+				<ChevronDown aria-hidden="true" className={cn("size-icon-2xs shrink-0", open && "rotate-180")} />
+			</Pressable>
 			{open ? <PRCheckList checks={checks} checksUrl={checksUrl} className="mt-1" /> : null}
 		</section>
 	);
@@ -169,7 +169,7 @@ export function PRConflictFiles({ pr }: { pr: SessionPRSummary }) {
 	return (
 		<ul className="m-0 flex min-w-0 list-none flex-col gap-1 p-0 text-xs leading-4" data-testid="pr-conflict-files">
 			{files.slice(0, PR_CONFLICT_FILES_SHOWN).map((file) => {
-				const path = <span className="min-w-0 truncate font-mono">{file.path}</span>;
+				const path = <span className="min-w-0 truncate">{file.path}</span>;
 				return (
 					<li className="flex min-w-0 items-center gap-2 text-muted-foreground" key={file.path}>
 						<FileWarning aria-hidden="true" className="size-icon-xs shrink-0 text-error" />

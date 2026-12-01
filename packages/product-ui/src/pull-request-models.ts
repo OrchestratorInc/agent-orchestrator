@@ -94,8 +94,12 @@ export type PRCardPresentation = {
 	readinessSignals?: PRCardSignal[];
 };
 
-/** One small count beside the readiness line; `label` says it in words, for its tooltip and screen readers. */
-export type PRCardSignal = { key: "comments" | "approvals"; count: number; tone: PRDisplayTone; label: string };
+/**
+ * One small count beside the readiness line; `label` says it in words, for its
+ * tooltip and screen readers. `of` turns the count into progress ("1/2"), for
+ * approvals still owed by the people asked to review.
+ */
+export type PRCardSignal = { key: "comments" | "approvals"; count: number; of?: number; tone: PRDisplayTone; label: string };
 
 /** The person behind a pull request AO opened through its GitHub App. */
 export type PROpener = {

@@ -248,7 +248,8 @@ export function prCardPresentation(pr: SessionPRSummary, options: { noChecks?: b
 export function readinessSignals(pr: SessionPRSummary): PRCardSignal[] {
 	const signals: PRCardSignal[] = [];
 	const unresolved = pr.review.unresolvedThreadCount ?? pr.review.unresolvedBy.reduce((sum, reviewer) => sum + reviewer.count, 0);
-	if (unresolved > 0) signals.push({ key: "comments", count: unresolved, tone: "warning", label: appI18n.t("inspector.unresolvedCount", { count: unresolved }) });
+	// Open threads are review back-and-forth, not a fault: the count stays muted.
+	if (unresolved > 0) signals.push({ key: "comments", count: unresolved, tone: "neutral", label: appI18n.t("inspector.unresolvedCount", { count: unresolved }) });
 	const { approvedBy, changesRequestedBy } = latestReviewers(pr.review.reviews);
 	const decision = pr.review.decision;
 	const approvedLine = approvedBy.length > 0 ? appI18n.t("pr.review.approvedBy", { names: approvedBy.join(", ") }) : undefined;
@@ -256,7 +257,9 @@ export function readinessSignals(pr: SessionPRSummary): PRCardSignal[] {
 		const label = changesRequestedBy.length > 0 ? appI18n.t("pr.review.changesRequestedBy", { names: changesRequestedBy.join(", ") }) : appI18n.t("pr.review.changesRequested");
 		signals.push({ key: "approvals", count: approvedBy.length, tone: "error", label: [label, approvedLine].filter(Boolean).join(" · ") });
 	} else if (decision === "review_required") {
-		signals.push({ key: "approvals", count: approvedBy.length, tone: "warning", label: [appI18n.t("pr.card.reviewRequired"), approvedLine].filter(Boolean).join(" · ") });
+		// "1/2" against the people asked, as the Review row counts it; a bare count when nobody is listed.
+		const asked = askedReviewerCount(pr, approvedBy);
+		signals.push({ key: "approvals", count: approvedBy.length, ...(asked > 0 ? { of: asked } : {}), tone: "warning", label: [appI18n.t("pr.card.reviewRequired"), approvedLine].filter(Boolean).join(" · ") });
 	} else if (decision === "approved" || approvedBy.length > 0) {
 		signals.push({ key: "approvals", count: Math.max(1, approvedBy.length), tone: "success", label: approvedLine ?? appI18n.t("pr.review.approved") });
 	}
@@ -457,6 +460,15 @@ export function prChecksTally(pr: SessionPRSummary): PRChecksTally | undefined {
 }
 
 /**
+ * The people a review is owed by: those who approved plus those still asked.
+ * GitHub drops a reviewer from the requested list once they review.
+ */
+function askedReviewerCount(pr: SessionPRSummary, approvedBy: string[]): number {
+	const waiting = (pr.requestedReviewers ?? []).filter((reviewer) => !approvedBy.includes(reviewer.login)).length;
+	return approvedBy.length + waiting;
+}
+
+/**
  * The review row says what happened on the PR. With no review rule GitHub's
  * decision is empty, and "No review required" would only describe the repo,
  * so that case shows the reviews themselves, or that there are none yet.
@@ -480,9 +492,7 @@ function reviewReadinessRow(pr: SessionPRSummary): PRCardStatus {
 	}
 	if (decision === "review_required") {
 		// How many of the people asked have approved; who they are is in the full PR view.
-		// GitHub drops a reviewer from the requested list once they review.
-		const waiting = (pr.requestedReviewers ?? []).filter((reviewer) => !approvedBy.includes(reviewer.login)).length;
-		const asked = approvedBy.length + waiting;
+		const asked = askedReviewerCount(pr, approvedBy);
 		const value = asked > 0 ? appI18n.t("pr.fact.approvedOf", { approved: approvedBy.length, total: asked }) : appI18n.t("pr.fact.required");
 		return row(appI18n.t("pr.card.reviewRequired"), "review", undefined, "pending", value);
 	}

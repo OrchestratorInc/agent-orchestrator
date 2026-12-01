@@ -565,13 +565,13 @@ const signalIcon = { comments: MessageSquareIcon, approvals: UserCheckIcon };
  */
 function ReadinessSignals({ signals }: { signals: PRCardSignal[] }) {
 	return (
-		<span className="ml-auto flex shrink-0 items-center gap-2.5" data-testid="pr-readiness-signals">
+		<span className="ml-auto flex shrink-0 items-center gap-2" data-testid="pr-readiness-signals">
 			{signals.map((signal) => {
 				const Icon = signalIcon[signal.key];
 				return (
 					<span className={`${rowStateClass} ${cn("inline-flex items-center gap-1 tabular-nums", toneClass[signal.tone])}`} data-signal={signal.key} key={signal.key} title={signal.label}>
 						<Icon className="size-icon-xs shrink-0" />
-						<span aria-hidden="true">{signal.count}</span>
+						<span aria-hidden="true">{signal.of === undefined ? signal.count : `${signal.count}/${signal.of}`}</span>
 						<span className="sr-only">{signal.label}</span>
 					</span>
 				);

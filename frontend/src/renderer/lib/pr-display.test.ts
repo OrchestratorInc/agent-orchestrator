@@ -639,7 +639,7 @@ describe("readinessSignals", () => {
 	});
 
 	it("counts unresolved comments, falling back to the reviewers' counts", () => {
-		expect(readinessSignals(review({ unresolvedThreadCount: 2 }))).toEqual([{ key: "comments", count: 2, tone: "warning", label: "2 unresolved comments" }]);
+		expect(readinessSignals(review({ unresolvedThreadCount: 2 }))).toEqual([{ key: "comments", count: 2, tone: "neutral", label: "2 unresolved comments" }]);
 		expect(readinessSignals(review({ unresolvedBy: [{ reviewerId: "lin", count: 3, links: [] }] }))[0]).toMatchObject({ key: "comments", count: 3 });
 		expect(readinessSignals(review({ unresolvedThreadCount: 0, resolvedBy: [{ reviewerId: "lin", count: 4, links: [] }] }))).toEqual([]);
 	});
@@ -648,7 +648,16 @@ describe("readinessSignals", () => {
 		expect(readinessSignals(review({ decision: "approved", reviews: [approved("lin")] }))).toEqual([{ key: "approvals", count: 1, tone: "success", label: "Approved by lin" }]);
 		expect(readinessSignals(review({ decision: "review_required", reviews: [approved("lin")] }))[0]).toMatchObject({ count: 1, tone: "warning" });
 		expect(readinessSignals(review({ decision: "review_required" }))[0]).toMatchObject({ count: 0, tone: "warning" });
+		expect(readinessSignals(review({ decision: "review_required" }))[0]).not.toHaveProperty("of");
 		expect(readinessSignals(review({ decision: "changes_requested", reviews: [{ reviewerId: "sam", verdict: "changes_requested", submittedAt: "2026-10-20T10:00:00Z", autoInjectReview: false }] }))[0]).toMatchObject({ count: 0, tone: "error", label: "Changes requested by sam" });
+	});
+
+	it("counts approvals against the people asked while a review is required", () => {
+		const required = (requestedReviewers: { login: string }[], reviews: ReturnType<typeof approved>[] = []) =>
+			summary({ requestedReviewers, review: { decision: "review_required", hasUnresolvedHumanComments: false, unresolvedBy: [], reviews } });
+		expect(readinessSignals(required([{ login: "ada" }, { login: "linus" }]))[0]).toMatchObject({ key: "approvals", count: 0, of: 2 });
+		// A reviewer still listed after approving counts once.
+		expect(readinessSignals(required([{ login: "lin" }, { login: "ada" }], [approved("lin")]))[0]).toMatchObject({ count: 1, of: 2 });
 	});
 
 	it("puts them on the card's presentation only when there is something to say", () => {
