@@ -513,3 +513,24 @@ func TestBotReplaceReposSwapsPaths(t *testing.T) {
 		t.Fatalf("after swap: %+v", got)
 	}
 }
+
+// A new bot cannot start out linked to a session: none can belong to it yet.
+func TestBotInsertRefusesAHomeSession(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	if err := s.InsertBot(ctx, sampleBot("b-1", "Bot 1"), nil); err != nil {
+		t.Fatal(err)
+	}
+	other, err := s.CreateSession(ctx, botSession("b-1", domain.KindBot))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bot := sampleBot("b-2", "Bot 2")
+	bot.HomeSessionID = other.ID
+	if err := s.InsertBot(ctx, bot, nil); !errors.Is(err, domain.ErrBotSessionNotOwned) {
+		t.Fatalf("insert with another bot's session: err = %v, want ErrBotSessionNotOwned", err)
+	}
+	if _, found, err := s.GetBot(ctx, "b-2"); err != nil || found {
+		t.Fatalf("refused bot was stored: found=%v err=%v", found, err)
+	}
+}

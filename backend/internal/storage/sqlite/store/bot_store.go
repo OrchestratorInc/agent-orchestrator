@@ -19,6 +19,10 @@ import (
 // domain.ErrBotNameExists; duplicate repo names or paths report
 // domain.ErrBotRepoNameExists or domain.ErrBotRepoPathExists.
 func (s *Store) InsertBot(ctx context.Context, bot domain.Bot, repos []domain.BotRepo) error {
+	if bot.HomeSessionID != "" {
+		// No session can belong to a bot that does not exist yet.
+		return fmt.Errorf("insert bot %s with home session %s: %w", bot.ID, bot.HomeSessionID, domain.ErrBotSessionNotOwned)
+	}
 	settings, err := marshalBotSettings(bot.Settings)
 	if err != nil {
 		return err
@@ -40,16 +44,15 @@ func (s *Store) InsertBot(ctx context.Context, bot domain.Bot, repos []domain.Bo
 		ownerID = domain.LocalBotOwnerID
 	}
 	if err := q.InsertBot(ctx, gen.InsertBotParams{
-		ID:            bot.ID,
-		OwnerID:       ownerID,
-		Name:          bot.Name,
-		Color:         bot.Color,
-		Objective:     bot.Objective,
-		Settings:      settings,
-		Runtime:       runtime,
-		HomeSessionID: optionalID(bot.HomeSessionID),
-		CreatedAt:     bot.CreatedAt,
-		UpdatedAt:     bot.UpdatedAt,
+		ID:        bot.ID,
+		OwnerID:   ownerID,
+		Name:      bot.Name,
+		Color:     bot.Color,
+		Objective: bot.Objective,
+		Settings:  settings,
+		Runtime:   runtime,
+		CreatedAt: bot.CreatedAt,
+		UpdatedAt: bot.UpdatedAt,
 	}); err != nil {
 		if isSQLiteUnique(err) {
 			return domain.ErrBotNameExists

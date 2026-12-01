@@ -113,27 +113,28 @@ func (q *Queries) GetSessionBot(ctx context.Context, id domain.SessionID) (*doma
 const insertBot = `-- name: InsertBot :exec
 
 INSERT INTO bots (
-    id, owner_id, name, color, objective, settings, runtime, home_session_id,
+    id, owner_id, name, color, objective, settings, runtime,
     created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertBotParams struct {
-	ID            domain.BotID
-	OwnerID       string
-	Name          string
-	Color         string
-	Objective     string
-	Settings      string
-	Runtime       domain.BotRuntime
-	HomeSessionID *domain.SessionID
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
+	ID        domain.BotID
+	OwnerID   string
+	Name      string
+	Color     string
+	Objective string
+	Settings  string
+	Runtime   domain.BotRuntime
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // Bots (local) and the repos each bot owns. Bots are unrelated to projects.
 // Names are unique per owner; duplicates surface as domain.ErrBotNameExists
 // in the store. There is no archive: a bot is deleted.
+// A new bot has no home session yet: no session can belong to it before its
+// row exists. SetBotHomeSession links one later.
 func (q *Queries) InsertBot(ctx context.Context, arg InsertBotParams) error {
 	_, err := q.db.ExecContext(ctx, insertBot,
 		arg.ID,
@@ -143,7 +144,6 @@ func (q *Queries) InsertBot(ctx context.Context, arg InsertBotParams) error {
 		arg.Objective,
 		arg.Settings,
 		arg.Runtime,
-		arg.HomeSessionID,
 		arg.CreatedAt,
 		arg.UpdatedAt,
 	)

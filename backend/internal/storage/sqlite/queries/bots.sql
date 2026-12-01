@@ -3,10 +3,12 @@
 -- in the store. There is no archive: a bot is deleted.
 
 -- name: InsertBot :exec
+-- A new bot has no home session yet: no session can belong to it before its
+-- row exists. SetBotHomeSession links one later.
 INSERT INTO bots (
-    id, owner_id, name, color, objective, settings, runtime, home_session_id,
+    id, owner_id, name, color, objective, settings, runtime,
     created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: GetBot :one
 SELECT * FROM bots WHERE id = ?;
