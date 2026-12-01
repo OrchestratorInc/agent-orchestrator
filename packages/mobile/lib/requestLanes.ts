@@ -26,8 +26,10 @@ import { LANE_LIMIT } from "./requestLaneLimit";
  * (their deadline, too, starts when they go out). That leaves one connection
  * for a read and one for an action however many are started, and the lane's
  * room shrinks by each long request running, so the native stack is never
- * asked for more than it runs. Lanes are keyed by host name, as the native
- * limit is.
+ * asked for more than it runs. A message with images ("upload") is long too,
+ * but it is the user's: it goes out at once, never waiting for a Setup to end,
+ * and is counted with the long requests. Lanes are keyed by host name, as the
+ * native limit is.
  *
  * Free of React Native imports so it can be unit-tested.
  */
@@ -41,8 +43,11 @@ export function laneKey(url: string): string {
 }
 
 export type RequestPriority = "action" | "background";
-/** How a request waits in its lane: a read or an action, or "long" (one that runs for minutes). */
-export type LanePlace = RequestPriority | "long";
+/**
+ * How a request waits in its lane: a read or an action; "long", one that runs
+ * for minutes; or "upload", the user's own long request, which never waits.
+ */
+export type LanePlace = RequestPriority | "long" | "upload";
 
 /** Anything but a read is something the user did: a send, a steer, an approval. */
 export function requestPriority(method: string | undefined): RequestPriority {
@@ -68,9 +73,10 @@ export function createRequestLanes(limit = LANE_LIMIT) {
 	// Long requests leave a read and an action a connection each.
 	const longLimit = Math.max(1, limit - 2);
 	// Reads leave one slot free for an action; each long request running leaves
-	// one fewer, never below that read and that action (longLimit sees to it).
+	// one fewer, never below that read and that action (longLimit sees to it,
+	// uploads aside).
 	const room = (priority: RequestPriority, lane: Lane) => priority === "action"
-		? Math.max(1, limit - lane.long)
+		? Math.max(Math.min(2, limit), limit - lane.long)
 		: Math.max(1, limit - lane.long - 1);
 	const idle = (lane: Lane) => lane.active === 0 && lane.long === 0 && lane.queue.length === 0 && lane.longQueue.length === 0;
 	const startWaiting = (key: string, lane: Lane) => {
@@ -84,13 +90,13 @@ export function createRequestLanes(limit = LANE_LIMIT) {
 		return () => {
 			if (released) return;
 			released = true;
-			if (place === "long") lane.long--;
+			if (place === "long" || place === "upload") lane.long--;
 			else lane.active--;
 			startWaiting(key, lane);
 		};
 	};
 	const occupy = (lane: Lane, place: LanePlace) => {
-		if (place === "long") lane.long++;
+		if (place === "long" || place === "upload") lane.long++;
 		else lane.active++;
 	};
 	return {
@@ -99,7 +105,7 @@ export function createRequestLanes(limit = LANE_LIMIT) {
 			const lane = laneFor(key);
 			if (priority === "long") {
 				if (lane.long >= longLimit || lane.longQueue.length > 0) return null;
-			} else {
+			} else if (priority !== "upload") {
 				const ahead = priority === "action" ? lane.queue.some((other) => other.priority === "action") : lane.queue.length > 0;
 				if (lane.active >= room(priority, lane) || ahead) return null;
 			}
@@ -120,7 +126,8 @@ export function createRequestLanes(limit = LANE_LIMIT) {
 		 */
 		wait(key: string, priority: LanePlace, signal: AbortSignal | null | undefined, abortError: () => Error): Promise<() => void> {
 			const lane = laneFor(key);
-			const queue = priority === "long" ? lane.longQueue : lane.queue;
+			// An upload never waits (take always lets it out); if asked, it waits as a long request would.
+			const queue = priority === "long" || priority === "upload" ? lane.longQueue : lane.queue;
 			return new Promise((resolve, reject) => {
 				const waiter: Waiter = {
 					priority,

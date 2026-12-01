@@ -93,13 +93,27 @@ it("keeps reads going while messages with images upload", async () => {
 	expect(board).toBe("answered");
 });
 
-it("gives up on a message with images when the machine goes to sleep", async () => {
+// On a slow uplink a message's images fill the link, and a small identity check
+// behind them answers late. Given up on after two late checks, a message whose
+// images were still going up failed as unreachable.
+it("keeps uploading a message with images while the machine's checks answer late", async () => {
 	const image = { uri: "file:///a.jpg", mimeType: "image/jpeg", base64: "AAAA" };
-	machineAsleep = true;
+	identityRoundTripMs = SETUP_LIVENESS_TIMEOUT_MS + 1_000;
 	let outcome: unknown;
 	void sendConversationMessage(config, "s1", { text: "look", clientMessageId: "m1", attachments: [image] } as never).then(() => { outcome = "sent"; }, (error: unknown) => { outcome = error; });
-	await vi.advanceTimersByTimeAsync(SETUP_LIVENESS_MISSES * (SETUP_LIVENESS_INTERVAL_MS + SETUP_LIVENESS_TIMEOUT_MS));
-	expect(outcome).toBeInstanceOf(Error);
+	await vi.advanceTimersByTimeAsync(3 * (SETUP_LIVENESS_INTERVAL_MS + SETUP_LIVENESS_TIMEOUT_MS));
+	expect(outcome).toBeUndefined();
+	expect(started.filter((line) => line.endsWith("/identity"))).toEqual([]);
+});
+
+// A message with images is the user's: it goes out at once beside running
+// Setups instead of waiting for one to end.
+it("sends a message with images at once while Setups fill the long-request room", async () => {
+	const image = { uri: "file:///a.jpg", mimeType: "image/jpeg", base64: "AAAA" };
+	for (let i = 0; i < LANE_LIMIT; i++) void restoreSession(config, `busy${i}`).catch(() => undefined);
+	void sendConversationMessage(config, "s1", { text: "look", clientMessageId: "m1", attachments: [image] } as never).catch(() => undefined);
+	await vi.advanceTimersByTimeAsync(0);
+	expect(started).toContain("POST /api/v1/sessions/s1/conversation/messages");
 });
 
 // Every Setup on a machine asks it the same question; one check each crowded

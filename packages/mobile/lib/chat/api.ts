@@ -564,12 +564,13 @@ export async function streamGlobalConversationEvents(
 
 /**
  * A message with images uploads them inside its request, for minutes on a slow
- * link: like a Setup (which uploads a spawn's images the same way), it is a
- * long request, counted beside the lane rather than holding a slot reads need,
- * and given up on once the machine stops answering instead of after 11 minutes.
+ * link. It is counted with the long requests rather than holding a slot reads
+ * need, but goes out at once, never waiting for a Setup to end ("upload"). It
+ * gets no liveness check: on a slow uplink the images fill the link and the
+ * small identity checks answer late, which would fail a message still going up.
  */
 function uploadOptions(attachments: readonly unknown[] | undefined): [number | undefined, RequestLaneOptions | undefined] {
-	return attachments?.length ? [ATTACHMENT_REQUEST_TIMEOUT_MS, { priority: "long", whileHostAnswers: true }] : [undefined, undefined];
+	return attachments?.length ? [ATTACHMENT_REQUEST_TIMEOUT_MS, { priority: "upload" }] : [undefined, undefined];
 }
 
 function conversationPath(sessionId: string, suffix = ""): string {

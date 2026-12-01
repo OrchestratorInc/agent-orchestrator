@@ -54,8 +54,9 @@ export type RequestOptions = RequestInit & {
 	 * reads; "background" (the default for a read; pass it for a POST the app
 	 * makes on its own) waits its turn; "immediate" (the reconnect's own probes)
 	 * goes out at once but is counted; "long" (a request that runs for minutes:
-	 * a Setup, a device boot, a clone, an upload) runs only while a read and an
-	 * action still have a connection beside it, and otherwise waits its turn.
+	 * a Setup, a device boot, a clone) runs only while a read and an action
+	 * still have a connection beside it, and otherwise waits its turn; "upload"
+	 * (a message with images) goes out at once, counted as long.
 	 */
 	lanePriority?: LanePlace | "immediate";
 	/** False for a request that must not hold a slot: a long-lived stream, or one on its own native client. Defaults to !stream. */

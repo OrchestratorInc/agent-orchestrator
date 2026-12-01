@@ -130,4 +130,21 @@ describe("request lanes", () => {
 		held.forEach((release) => release());
 		expect(lanes.take("m", "long")).not.toBeNull();
 	});
+
+	// A message with images is the user's: it never waits behind Setups, but it
+	// is counted, so reads and actions beside it keep to what the stack runs.
+	it("starts an upload at once whatever long requests run, and counts it", () => {
+		const lanes = createRequestLanes(4);
+		lanes.take("m", "long");
+		lanes.take("m", "long");
+		expect(lanes.take("m", "long")).toBeNull();
+		const upload = lanes.take("m", "upload");
+		expect(upload).not.toBeNull();
+		expect(lanes.take("m", "long")).toBeNull();
+		expect(lanes.take("m", "background")).not.toBeNull();
+		expect(lanes.take("m", "background")).toBeNull();
+		expect(lanes.take("m", "action")).not.toBeNull();
+		expect(lanes.take("m", "action")).toBeNull();
+		upload!();
+	});
 });

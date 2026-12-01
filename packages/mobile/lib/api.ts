@@ -544,7 +544,7 @@ export class ApiError extends Error {
 }
 
 /** A request's place in its host's lane (requestLanes.ts); see req. */
-export type RequestLaneOptions = { priority?: RequestPriority | "long"; whileHostAnswers?: boolean };
+export type RequestLaneOptions = { priority?: RequestPriority | "long" | "upload"; whileHostAnswers?: boolean };
 
 // `priority` overrides the method's place in the host's lane (requestLanes.ts):
 // a POST the app makes on its own, such as the chat's viewing heartbeat, is
