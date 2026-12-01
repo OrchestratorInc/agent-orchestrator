@@ -465,7 +465,9 @@ export const SETUP_LIVENESS_MISSES = 2;
 async function hostAnswers(cfg: ServerConfig): Promise<boolean> {
 	try {
 		// The answer, body included, inside the liveness timeout (lib/request.ts).
-		return await request(`${httpBase(cfg)}${API}/identity`, { method: "GET", timeoutMs: SETUP_LIVENESS_TIMEOUT_MS }, async (res) => {
+		// Out at once whatever the lane holds (counted, like the endpoint race's
+		// identity probes): queued behind reads, a sleeping machine was never noticed.
+		return await request(`${httpBase(cfg)}${API}/identity`, { method: "GET", timeoutMs: SETUP_LIVENESS_TIMEOUT_MS, lanePriority: "immediate" }, async (res) => {
 			if (!res.ok) return false;
 			const body = await res.json() as { hostId?: unknown };
 			const hostId = typeof body?.hostId === "string" ? body.hostId : "";
@@ -528,10 +530,16 @@ export class ApiError extends Error {
 	}
 }
 
+/** A request's place in its host's lane (requestLanes.ts); see req. */
+export type RequestLaneOptions = { priority?: RequestPriority; lanes?: boolean };
+
 // `priority` overrides the method's place in the host's lane (requestLanes.ts):
 // a POST the app makes on its own, such as the chat's viewing heartbeat, is
-// "background" and leaves the slot kept for what the user does.
-async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutMs = REQUEST_TIMEOUT_MS, options?: { whileHostAnswers?: boolean; priority?: RequestPriority }): Promise<Response> {
+// "background" and leaves the slot kept for what the user does. `lanes: false`
+// keeps a request that runs for minutes (a Setup, a device boot, a clone) out
+// of the lane altogether: holding a slot that long, a few of them left reads
+// none.
+async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutMs = REQUEST_TIMEOUT_MS, options?: RequestLaneOptions & { whileHostAnswers?: boolean }): Promise<Response> {
 	const url = `${httpBase(cfg)}${path}`;
 	// Without a timeout a sleeping/unreachable host (common over Tailscale) hangs
 	// the call for the OS TCP timeout (~75-120s), or forever on Android, freezing
@@ -560,6 +568,7 @@ async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutM
 			signal: controller.signal,
 			timeoutMs,
 			lanePriority: options?.priority,
+			lanes: options?.lanes,
 			onDispatch: () => { startedAt = Date.now(); startedIn = requestStartedIn(); },
 			headers: {
 				...authHeaders(cfg),
@@ -638,11 +647,11 @@ async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutM
 
 /** A request that runs the project's Setup: waits as long as the daemon does, while the machine answers. */
 function setupReq(cfg: ServerConfig, path: string, init?: RequestInit): Promise<Response> {
-	return req(cfg, path, init, SETUP_REQUEST_TIMEOUT_MS, { whileHostAnswers: true });
+	return req(cfg, path, init, SETUP_REQUEST_TIMEOUT_MS, { whileHostAnswers: true, lanes: false });
 }
 
 /** Shared authenticated JSON request boundary for focused mobile feature modules. */
-export function apiRequest(cfg: ServerConfig, path: string, init?: RequestInit, timeoutMs?: number, options?: { priority?: RequestPriority }): Promise<Response> {
+export function apiRequest(cfg: ServerConfig, path: string, init?: RequestInit, timeoutMs?: number, options?: RequestLaneOptions): Promise<Response> {
 	return req(cfg, path, init, timeoutMs, options);
 }
 
@@ -854,7 +863,7 @@ export async function getSessionDevice(cfg: ServerConfig, id: string, init?: Pic
 
 /** Leases (and boots, when it is off) a device for the session. */
 export async function openSessionDevice(cfg: ServerConfig, id: string, device: { deviceId: string; platform: "ios" | "android" }): Promise<SessionDeviceLease | null> {
-	const res = await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/open`, { method: "POST", body: JSON.stringify(device) }, DEVICE_OPEN_TIMEOUT_MS);
+	const res = await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/open`, { method: "POST", body: JSON.stringify(device) }, DEVICE_OPEN_TIMEOUT_MS, { lanes: false });
 	const data = await res.json();
 	return (data?.lease ?? null) as SessionDeviceLease | null;
 }

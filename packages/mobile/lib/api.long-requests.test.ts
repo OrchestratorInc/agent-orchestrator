@@ -1,0 +1,75 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { initializeFolder, prepareClone } from "./localProject/api";
+import { apiRequest, openSessionDevice, restoreSession, SETUP_LIVENESS_INTERVAL_MS, SETUP_LIVENESS_MISSES, SETUP_LIVENESS_TIMEOUT_MS } from "./api";
+import { LANE_LIMIT, laneKey, requestLanes } from "./requestLanes";
+
+vi.mock("@react-native-async-storage/async-storage", () => ({ default: { getItem: vi.fn(), setItem: vi.fn(), removeItem: vi.fn() } }));
+vi.mock("expo-secure-store", () => ({ getItemAsync: vi.fn(), setItemAsync: vi.fn(), deleteItemAsync: vi.fn() }));
+
+// A Setup (spawn, restore, resume, an orchestrator start) runs inside its
+// request for up to 32 minutes. Counted in the host's lane, a few of them took
+// every slot reads may use: the board, the conversation and the menus waited in
+// the queue with no deadline, and so did the identity check that gives up on a
+// Setup whose machine went to sleep, so those Setups waited the full 32 minutes.
+let machines = 0;
+let config: { host: string; httpPort: string; muxPort: string; password: string; hostId: string };
+let started: string[];
+let machineAsleep: boolean;
+
+beforeEach(() => {
+	vi.useFakeTimers(); started = []; machineAsleep = false;
+	config = { host: `long${++machines}.test`, httpPort: "3011", muxPort: "3011", password: "secret", hostId: "h1" };
+	vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+		const path = new URL(url).pathname;
+		started.push(`${init?.method ?? "GET"} ${path}`);
+		return new Promise<Response>((resolve, reject) => {
+			init?.signal?.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })));
+			// A Setup runs on; everything else answers at once, unless the machine sleeps.
+			if (/\/(restore|device\/open|clone\/prepare|initialize)$/.test(path) || machineAsleep) return;
+			resolve(new Response(path.endsWith("/identity") ? JSON.stringify({ hostId: "h1" }) : "{}", { status: 200 }));
+		});
+	}));
+});
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+it("keeps reads and the machine check going while Setups run", async () => {
+	const setups = Array.from({ length: LANE_LIMIT }, (_, i) => restoreSession(config, `s${i}`).then(() => "done", (error: unknown) => error));
+	await vi.advanceTimersByTimeAsync(0);
+	expect(started.filter((line) => line.endsWith("/restore"))).toHaveLength(LANE_LIMIT);
+
+	let board: unknown;
+	void apiRequest(config, "/api/v1/sessions").then(() => { board = "answered"; });
+	await vi.advanceTimersByTimeAsync(0);
+	expect(board).toBe("answered");
+
+	await vi.advanceTimersByTimeAsync(SETUP_LIVENESS_INTERVAL_MS);
+	expect(started.filter((line) => line.endsWith("/identity")).length).toBeGreaterThanOrEqual(LANE_LIMIT);
+
+	// The machine goes to sleep: the Setups give up after the missed checks, not 32 minutes.
+	machineAsleep = true;
+	await vi.advanceTimersByTimeAsync(SETUP_LIVENESS_MISSES * (SETUP_LIVENESS_INTERVAL_MS + SETUP_LIVENESS_TIMEOUT_MS));
+	const ended = await Promise.all(setups);
+	expect(ended.every((result) => result instanceof Error)).toBe(true);
+});
+
+it("keeps a device boot, a clone and a folder set-up out of the lane too", async () => {
+	void openSessionDevice(config, "s1", { deviceId: "d1", platform: "ios" }).catch(() => undefined);
+	void openSessionDevice(config, "s2", { deviceId: "d2", platform: "android" }).catch(() => undefined);
+	void prepareClone(config, { remoteUrl: "https://example.test/r.git", destinationParent: "/tmp" }).catch(() => undefined);
+	for (let i = 0; i < LANE_LIMIT; i++) void initializeFolder(config, `/tmp/p${i}`).catch(() => undefined);
+	let board: unknown;
+	void apiRequest(config, "/api/v1/sessions").then(() => { board = "answered"; });
+	await vi.advanceTimersByTimeAsync(0);
+	expect(board).toBe("answered");
+});
+
+// Whatever fills the lane (a burst of reads on a slow link, sends with
+// attachments still uploading), the check that the Setup's machine is still
+// there goes out on time.
+it("sends the machine check at once when the lane is full", async () => {
+	const holds = Array.from({ length: LANE_LIMIT }, () => requestLanes.hold(laneKey(`http://${config.host}:3011`)));
+	void restoreSession(config, "s1").catch(() => undefined);
+	await vi.advanceTimersByTimeAsync(SETUP_LIVENESS_INTERVAL_MS);
+	expect(started).toContain("GET /api/v1/identity");
+	holds.forEach((release) => release());
+});
