@@ -1,0 +1,358 @@
+// Package botrepos lays out a bot session's folder: bots/<bot>/<session>,
+// with one git worktree per repo the session uses, at
+// bots/<bot>/<session>/<repo>. It is the bot sessions' own workspace and
+// shares nothing with project workspaces: one repo and several repos take the
+// same path, and nothing here knows about projects.
+//
+// A worker's worktree is on its own branch. A home session's worktrees are
+// read-only copies: detached at the repo's default branch, never on a branch
+// of their own.
+package botrepos
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
+)
+
+// ErrDirty reports a worktree with uncommitted changes that a non-forced
+// remove refused to throw away.
+var ErrDirty = errors.New("worktree has uncommitted changes")
+
+// Repo is one repo a bot session works in.
+type Repo struct {
+	// Name is the folder inside the session folder and what `ao spawn --repo`
+	// names.
+	Name string
+	// Path is the local clone the worktree is cut from.
+	Path string
+	// Ref is where the worktree starts: the default branch, or a caller's
+	// branch. Empty starts from the clone's HEAD.
+	Ref string
+	// Branch is the worker's own branch. Empty makes a detached, read-only
+	// copy (the home session's).
+	Branch string
+}
+
+// Placed is a repo's worktree once it exists.
+type Placed struct {
+	Repo
+	// Dir is the worktree: <session folder>/<name>.
+	Dir string
+}
+
+// Workspace manages bot session folders under one root, <data>/bots.
+type Workspace struct {
+	root string
+	git  string
+}
+
+// New returns a Workspace rooted at root, the folder that holds every bot's
+// folder.
+func New(root string) *Workspace {
+	return &Workspace{root: filepath.Clean(root), git: "git"}
+}
+
+// Root is the folder that holds every bot's folder.
+func (w *Workspace) Root() string { return w.root }
+
+// BotDir is one bot's folder.
+func (w *Workspace) BotDir(bot string) (string, error) {
+	if err := checkName(bot); err != nil {
+		return "", fmt.Errorf("bot id: %w", err)
+	}
+	return filepath.Join(w.root, bot), nil
+}
+
+// SessionDir is one bot session's folder.
+func (w *Workspace) SessionDir(bot, session string) (string, error) {
+	dir, err := w.BotDir(bot)
+	if err != nil {
+		return "", err
+	}
+	if err := checkName(session); err != nil {
+		return "", fmt.Errorf("session id: %w", err)
+	}
+	return filepath.Join(dir, session), nil
+}
+
+// Ensure creates folder and a worktree per repo inside it. A worktree that is
+// already there is kept as it is, so Ensure also restores a session whose
+// folder or some of whose worktrees went missing.
+func (w *Workspace) Ensure(ctx context.Context, folder string, repos []Repo) ([]Placed, error) {
+	if err := w.inside(folder); err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(folder, 0o750); err != nil {
+		return nil, fmt.Errorf("create session folder: %w", err)
+	}
+	placed := make([]Placed, 0, len(repos))
+	for _, repo := range repos {
+		dir, err := w.ensureRepo(ctx, folder, repo)
+		if err != nil {
+			return placed, fmt.Errorf("repo %s: %w", repo.Name, err)
+		}
+		placed = append(placed, Placed{Repo: repo, Dir: dir})
+	}
+	return placed, nil
+}
+
+func (w *Workspace) ensureRepo(ctx context.Context, folder string, repo Repo) (string, error) {
+	if err := checkName(repo.Name); err != nil {
+		return "", fmt.Errorf("repo name: %w", err)
+	}
+	if !filepath.IsAbs(repo.Path) {
+		return "", errors.New("repo path must be absolute")
+	}
+	dir := filepath.Join(folder, repo.Name)
+	if _, err := os.Stat(dir); err == nil {
+		if !w.isWorktreeOf(ctx, dir, repo.Path) {
+			return "", fmt.Errorf("%s is in the way: it is not a worktree of %s", dir, repo.Path)
+		}
+		return dir, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	// A worktree folder deleted by hand leaves its registration behind,
+	// which would refuse a new worktree at the same path.
+	_, _ = w.run(ctx, repo.Path, "worktree", "prune")
+	args := []string{"worktree", "add"}
+	switch {
+	case repo.Branch == "":
+		args = append(args, "--detach", dir)
+		if repo.Ref != "" {
+			args = append(args, repo.Ref)
+		}
+	case w.branchExists(ctx, repo.Path, repo.Branch):
+		// Restoring a worker: its branch outlived its worktree.
+		args = append(args, dir, repo.Branch)
+	default:
+		args = append(args, "-b", repo.Branch, dir)
+		if repo.Ref != "" {
+			args = append(args, repo.Ref)
+		}
+	}
+	if _, err := w.run(ctx, repo.Path, args...); err != nil {
+		return "", err
+	}
+	return dir, nil
+}
+
+// Refresh moves read-only copies to their repo's Ref, so a home session reads
+// current code. Worktrees on a branch of their own are left alone. It uses
+// local refs only and never contacts a remote.
+func (w *Workspace) Refresh(ctx context.Context, folder string, repos []Repo) error {
+	if err := w.inside(folder); err != nil {
+		return err
+	}
+	var errs []error
+	for _, repo := range repos {
+		if repo.Branch != "" || repo.Ref == "" {
+			continue
+		}
+		dir := filepath.Join(folder, repo.Name)
+		if _, err := w.run(ctx, dir, "checkout", "--detach", "--force", repo.Ref); err != nil {
+			errs = append(errs, fmt.Errorf("repo %s: %w", repo.Name, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// RemoveRepo removes one repo's worktree from a session folder. Without force
+// a worktree with uncommitted changes is kept and ErrDirty returned. A
+// missing worktree is not an error.
+func (w *Workspace) RemoveRepo(ctx context.Context, folder string, repo Repo, force bool) error {
+	if err := w.inside(folder); err != nil {
+		return err
+	}
+	if err := checkName(repo.Name); err != nil {
+		return fmt.Errorf("repo name: %w", err)
+	}
+	dir := filepath.Join(folder, repo.Name)
+	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+		_, _ = w.run(ctx, repo.Path, "worktree", "prune")
+		return nil
+	}
+	return w.removeWorktree(ctx, dir, force)
+}
+
+// Destroy removes a session folder: each worktree in it, then the folder.
+// Without force a worktree with uncommitted changes stops it with ErrDirty,
+// leaving the folder in place.
+func (w *Workspace) Destroy(ctx context.Context, folder string, force bool) error {
+	if err := w.inside(folder); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(folder)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, entry := range entries {
+		dir := filepath.Join(folder, entry.Name())
+		if !entry.IsDir() || !isWorktreeDir(dir) {
+			continue
+		}
+		if err := w.removeWorktree(ctx, dir, force); err != nil {
+			if !force && errors.Is(err, ErrDirty) {
+				return err
+			}
+			errs = append(errs, err)
+		}
+	}
+	if err := errors.Join(errs...); err != nil {
+		return err
+	}
+	return os.RemoveAll(folder)
+}
+
+// DestroyBot force-removes a bot's whole folder: every session folder in it,
+// with their worktrees unregistered from the repos they came from.
+func (w *Workspace) DestroyBot(ctx context.Context, bot string) error {
+	dir, err := w.BotDir(bot)
+	if err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, entry := range entries {
+		if entry.IsDir() {
+			if err := w.Destroy(ctx, filepath.Join(dir, entry.Name()), true); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
+}
+
+// removeWorktree unregisters a worktree from its repo and deletes it. A
+// worktree whose repo is gone is deleted from disk all the same.
+func (w *Workspace) removeWorktree(ctx context.Context, dir string, force bool) error {
+	repo, err := w.repoOf(ctx, dir)
+	if err != nil {
+		// The repo it came from is gone; there is nothing to unregister.
+		if !force {
+			return fmt.Errorf("%s: %w", dir, err)
+		}
+		return os.RemoveAll(dir)
+	}
+	if !force {
+		status, err := w.run(ctx, dir, "status", "--porcelain")
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(status) != "" {
+			return fmt.Errorf("%s: %w", dir, ErrDirty)
+		}
+	}
+	args := []string{"worktree", "remove", dir}
+	if force {
+		args = []string{"worktree", "remove", "--force", "--force", dir}
+	}
+	if _, err := w.run(ctx, repo, args...); err != nil {
+		if !force {
+			return err
+		}
+		if rmErr := os.RemoveAll(dir); rmErr != nil {
+			return errors.Join(err, rmErr)
+		}
+		_, _ = w.run(ctx, repo, "worktree", "prune")
+	}
+	return nil
+}
+
+// repoOf is the main checkout a worktree belongs to.
+func (w *Workspace) repoOf(ctx context.Context, dir string) (string, error) {
+	common, err := w.run(ctx, dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return "", err
+	}
+	return filepath.Dir(filepath.Clean(strings.TrimSpace(common))), nil
+}
+
+// isWorktreeOf reports whether dir is a worktree of repo. A folder git cannot
+// read is not one.
+func (w *Workspace) isWorktreeOf(ctx context.Context, dir, repo string) bool {
+	if !isWorktreeDir(dir) {
+		return false
+	}
+	owner, err := w.repoOf(ctx, dir)
+	return err == nil && samePath(owner, repo)
+}
+
+// HasBranch reports whether repo has a local branch named branch. A worker's
+// repos are the bot repos that have its branch.
+func (w *Workspace) HasBranch(ctx context.Context, repo, branch string) bool {
+	return branch != "" && w.branchExists(ctx, repo, branch)
+}
+
+func (w *Workspace) branchExists(ctx context.Context, repo, branch string) bool {
+	_, err := w.run(ctx, repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
+	return err == nil
+}
+
+// inside refuses a folder outside the root, so a bad id can never point
+// a removal elsewhere.
+func (w *Workspace) inside(folder string) error {
+	rel, err := filepath.Rel(w.root, filepath.Clean(folder))
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return fmt.Errorf("%s is not inside %s", folder, w.root)
+	}
+	return nil
+}
+
+func (w *Workspace) run(ctx context.Context, dir string, args ...string) (string, error) {
+	cmd := aoprocess.CommandContext(ctx, w.git, append([]string{"-C", dir}, args...)...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return "", fmt.Errorf("git %s: %s", args[0], msg)
+		}
+		return "", fmt.Errorf("git %s: %w", args[0], err)
+	}
+	return string(out), nil
+}
+
+// isWorktreeDir reports a linked worktree: its .git is a file, not a folder.
+func isWorktreeDir(dir string) bool {
+	info, err := os.Lstat(filepath.Join(dir, ".git"))
+	return err == nil && info.Mode().IsRegular()
+}
+
+func checkName(name string) error {
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) || filepath.Base(name) != name {
+		return fmt.Errorf("invalid name %q", name)
+	}
+	return nil
+}
+
+// samePath compares two folders after resolving symlinks, so /tmp and
+// /private/tmp on macOS match.
+func samePath(a, b string) bool {
+	ra, errA := filepath.EvalSymlinks(a)
+	rb, errB := filepath.EvalSymlinks(b)
+	if errA != nil || errB != nil {
+		return filepath.Clean(a) == filepath.Clean(b)
+	}
+	return ra == rb
+}
