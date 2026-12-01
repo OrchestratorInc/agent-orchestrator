@@ -23576,7 +23576,7 @@ components:
     CreateBotRequest:
       properties:
         color:
-          description: Palette token, such as violet.
+          description: Palette token, such as violet. Defaults to blue.
           maxLength: 32
           type: string
         name:
@@ -23594,7 +23594,6 @@ components:
           $ref: '#/components/schemas/BotSettings'
       required:
       - name
-      - color
       type: object
     CreateConversationSideChatRequest:
       properties:

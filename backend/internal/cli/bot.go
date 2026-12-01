@@ -64,7 +64,7 @@ type botRepoRequestDTO struct {
 
 type botCreateDTO struct {
 	Name      string              `json:"name"`
-	Color     string              `json:"color"`
+	Color     string              `json:"color,omitempty"`
 	Objective string              `json:"objective,omitempty"`
 	Settings  *botSettingsDTO     `json:"settings,omitempty"`
 	Repos     []botRepoRequestDTO `json:"repos,omitempty"`
@@ -132,9 +132,6 @@ func newBotCreateCommand(ctx *commandContext) *cobra.Command {
 			if name == "" {
 				return usageError{errors.New("bot name is required")}
 			}
-			if strings.TrimSpace(color) == "" {
-				return usageError{errors.New("--color is required, for example --color violet")}
-			}
 			home, err := knownAgentFlag(agent)
 			if err != nil {
 				return err
@@ -178,7 +175,7 @@ func newBotCreateCommand(ctx *commandContext) *cobra.Command {
 	f := cmd.Flags()
 	f.StringArrayVar(&repos, "repo", nil, "Path of a local git repository the bot works on (repeatable)")
 	f.StringVar(&objective, "objective", "", "What the bot is for")
-	f.StringVar(&color, "color", "", "Color token, for example violet (required)")
+	f.StringVar(&color, "color", "", "Color token, for example violet (default: blue)")
 	f.StringVar(&agent, "agent", "", "Agent for the home session and workers, for example claude-code")
 	f.StringVar(&workerAgent, "worker-agent", "", "Agent for workers when it differs from --agent")
 	f.BoolVar(&jsonOutput, "json", false, "Print JSON")
