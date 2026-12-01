@@ -60,12 +60,14 @@ export const CALM_SEPARATOR_HEIGHT_PX = 26;
 // don't rest on colour alone.
 export const AO_PIERRE_CALM_CSS = `
 :host {
+	--diffs-dark-addition-color: #46c374;
+	--diffs-dark-deletion-color: #dc4633;
 	--diffs-bg-addition-override: light-dark(
 		color-mix(in lab, var(--diffs-bg) 93%, var(--diffs-addition-base)),
-		color-mix(in lab, var(--diffs-bg) 88%, var(--diffs-addition-base)));
+		color-mix(in srgb, var(--diffs-bg) 88%, var(--diffs-addition-base)));
 	--diffs-bg-deletion-override: light-dark(
 		color-mix(in lab, var(--diffs-bg) 93%, var(--diffs-deletion-base)),
-		color-mix(in lab, var(--diffs-bg) 87%, var(--diffs-deletion-base)));
+		color-mix(in srgb, var(--diffs-bg) 88%, var(--diffs-deletion-base)));
 	--diffs-bg-addition-number-override: var(--diffs-bg-addition-override);
 	--diffs-bg-deletion-number-override: var(--diffs-bg-deletion-override);
 	--diffs-bg-addition-emphasis-override: rgb(from var(--diffs-addition-base) r g b / 0.26);
