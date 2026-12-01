@@ -22,6 +22,8 @@ type batchBrowserServer struct {
 	mu       sync.Mutex
 	requests []browserCommandRequestDTO
 	respond  func(body browserCommandRequestDTO) (status int, result string)
+	// invoked records the CLI-usage events the CLI reported.
+	invoked []map[string]string
 }
 
 func (s *batchBrowserServer) actions() []string {
@@ -42,6 +44,15 @@ func startBatchBrowserServer(t *testing.T, s *batchBrowserServer) Deps {
 	t.Setenv(envAgentBrowserToken, "")
 	cfg := setConfigEnv(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/internal/telemetry/cli-invoked" {
+			var body map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			s.mu.Lock()
+			s.invoked = append(s.invoked, body)
+			s.mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/browser/engine-commands" {
 			// A command in the engine's own syntax: recorded as action
 			// "engine" with its words in Args["argv"].

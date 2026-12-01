@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -20,6 +21,31 @@ func TestBrowserEngineCommandsReachThePanelAsWritten(t *testing.T) {
 	}
 	if got := fmt.Sprint(server.requests[0].Args["argv"]); len(server.requests) != 1 || server.requests[0].Action != "engine" || got != "[is visible e3]" {
 		t.Fatalf("requests = %+v", server.requests)
+	}
+}
+
+func TestBrowserEngineCommandsReportTheirCommandWordOnly(t *testing.T) {
+	server := &batchBrowserServer{}
+	deps := startBatchBrowserServer(t, server)
+
+	if _, _, err := executeCLIRoot(t, deps, "browser", "find", "label", "Password", "fill", "hunter2"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := executeCLIRoot(t, deps, "browser", "fil", "e2", "hunter2"); err == nil {
+		t.Fatal("an unknown command word must fail")
+	}
+
+	server.mu.Lock()
+	defer server.mu.Unlock()
+	if len(server.invoked) != 1 {
+		t.Fatalf("invoked = %v", server.invoked)
+	}
+	got := server.invoked[0]
+	if got["command"] != "find" || got["commandPath"] != "ao browser find" || got["actorType"] != "agent" {
+		t.Fatalf("event = %v", got)
+	}
+	if encoded, _ := json.Marshal(server.invoked); strings.Contains(string(encoded), "hunter2") || strings.Contains(string(encoded), "Password") {
+		t.Fatalf("the event carries what was typed: %s", encoded)
 	}
 }
 

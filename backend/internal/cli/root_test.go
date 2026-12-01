@@ -167,15 +167,15 @@ func TestCLIInvocationActorType(t *testing.T) {
 		byName[cmd.Name()] = cmd
 	}
 
-	if got := cliInvocationActorType(byName["hooks"]); got != "agent" {
+	if got := cliInvocationActorType(byName["hooks"].CommandPath()); got != "agent" {
 		t.Fatalf("hooks actor = %q, want agent", got)
 	}
-	if got := cliInvocationActorType(byName["status"]); got != "user" {
+	if got := cliInvocationActorType(byName["status"].CommandPath()); got != "user" {
 		t.Fatalf("status actor without session env = %q, want user", got)
 	}
 
 	t.Setenv("AO_SESSION_ID", "ao-session-1")
-	if got := cliInvocationActorType(byName["status"]); got != "agent" {
+	if got := cliInvocationActorType(byName["status"].CommandPath()); got != "agent" {
 		t.Fatalf("status actor with session env = %q, want agent", got)
 	}
 }
