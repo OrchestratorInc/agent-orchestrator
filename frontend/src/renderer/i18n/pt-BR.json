@@ -5687,6 +5687,7 @@
 	"bots.sidebar.title": "Bots",
 	"bots.sidebar.open": "Abrir {{name}}",
 	"bots.sidebar.fromYou": "Você: {{text}}",
+	"bots.sidebar.actions": "Ações do bot {{name}}",
 	"bots.board.filter": "Filtrar por bot",
 	"bots.board.chip": "{{name}} ({{count}})",
 	"bots.board.startedBy": "Iniciada por {{name}}",

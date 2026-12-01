@@ -10,9 +10,6 @@ vi.mock("../../hooks/useBots", async (importOriginal) => ({
 	useUpdateBot: () => ({ mutate: update, isPending: false, error: null, reset: vi.fn() }),
 	useReplaceBotRepos: () => ({ mutateAsync: replace, isPending: false, error: null }),
 }));
-vi.mock("./DeleteBotDialog", () => ({
-	DeleteBotDialog: ({ open, bot }: { open: boolean; bot: { name: string } }) => (open ? <div role="alertdialog">Delete {bot.name}?</div> : null),
-}));
 vi.mock("./BotSessionList", () => ({ BotSessionList: () => <p>sessions</p> }));
 vi.mock("./BotRepoAdder", () => ({
 	BotRepoAdder: ({ onAdd }: { onAdd: (path: string) => void }) => <button type="button" onClick={() => onAdd("/src/new")}>Add repo</button>,
@@ -90,10 +87,8 @@ describe("BotPanel", () => {
 		expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
 	});
 
-	it("asks before deleting the bot", async () => {
+	it("leaves deleting the bot to its sidebar row", () => {
 		render(<BotPanel bot={bot} />);
-		expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-		await userEvent.click(screen.getByRole("button", { name: "Delete bot" }));
-		expect(screen.getByRole("alertdialog")).toHaveTextContent("Delete Bot 3?");
+		expect(screen.queryByRole("button", { name: "Delete bot" })).not.toBeInTheDocument();
 	});
 });

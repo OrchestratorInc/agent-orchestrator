@@ -1,4 +1,4 @@
-import { Bot as BotIcon, Trash2, X } from "@/components/app-icons";
+import { Bot as BotIcon, X } from "@/components/app-icons";
 import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { type Bot, botRepoInputs, useReplaceBotRepos, useUpdateBot } from "../../hooks/useBots";
@@ -12,7 +12,6 @@ import { BotColorPicker } from "./BotColorPicker";
 import { BotMascot } from "./BotMascot";
 import { BotRepoAdder } from "./BotRepoAdder";
 import { BotSessionList } from "./BotSessionList";
-import { DeleteBotDialog } from "./DeleteBotDialog";
 
 function Section({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
 	return (
@@ -157,11 +156,11 @@ function ReposSection({ bot }: { bot: Bot }) {
  * A bot's right panel: who it is (mascot, name, colour), the repos it works
  * in, the sessions it started, and its objective. Every field saves as it
  * changes, so quick create's defaults are each one step from being changed.
+ * Deleting the bot is the sidebar row's, as removing a project is.
  */
 export function BotPanel({ bot }: { bot: Bot }) {
 	const { t } = useTranslation();
 	const update = useUpdateBot();
-	const [deleting, setDeleting] = useState(false);
 	const agent = bot.settings.orchestrator?.agent || bot.settings.worker?.agent;
 	return (
 		<div className="flex flex-col gap-6 p-4">
@@ -183,13 +182,6 @@ export function BotPanel({ bot }: { bot: Bot }) {
 					<InfoRow icon={BotIcon} label={agentLabel(agent)} />
 				</Section>
 			) : null}
-			<div>
-				<Button variant="destructive-ghost" size="sm" onClick={() => setDeleting(true)}>
-					<Trash2 aria-hidden="true" />
-					{t("bots.delete.action")}
-				</Button>
-			</div>
-			<DeleteBotDialog bot={bot} open={deleting} onOpenChange={setDeleting} />
 		</div>
 	);
 }
