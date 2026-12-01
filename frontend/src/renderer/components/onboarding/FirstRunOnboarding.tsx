@@ -44,6 +44,7 @@ import { useCloudSession } from "../../lib/cloud-session";
 import { noteSignInSource } from "../../lib/cloud-telemetry";
 import type { OnboardingStep } from "../../lib/onboarding-steps";
 import {
+	apiErrorCode,
 	beginOnboardingRun,
 	completeOnboardingRun,
 	ensureOnboardingStepViewed,
@@ -1133,7 +1134,8 @@ function ToolsStep({ onNext, onSkip, login }: {
 				startedAt: Date.now(),
 			});
 		} catch (error) {
-			finishOnboardingAction("agent_sign_in", "failed", { target: agentId, reason: "start_failed" });
+			// useStartAgentAuth throws the API body wrapped as the Error's cause.
+			finishOnboardingAction("agent_sign_in", "failed", { target: agentId, reason: "start_failed", errorCode: apiErrorCode(error instanceof Error ? error.cause : error) });
 			setAuthError(error instanceof Error ? error.message : String(error));
 		}
 	};
