@@ -499,7 +499,18 @@ export async function completeSignInFromCallback(url: string, { coldStart = fals
 		const generation = ++accountGeneration;
 		refreshing = null;
 		const session = await authenticate({ grant_type: "authorization_code", code, code_verifier: match.verifier });
-		const account = await mutateCredentials(async () => generation === accountGeneration && owns() ? saveAccount(session, generation) : null);
+		const account = await mutateCredentials(async () => {
+			if (generation !== accountGeneration || !owns()) return null;
+			const previous = await SecureStore.getItemAsync(STORE_KEY);
+			const saved = await saveAccount(session, generation);
+			if (owns()) return saved;
+			// Cancelled while it was being written: put back what was there, inside
+			// this same write, so the cancel reads the account as it was.
+			if (previous === null) await SecureStore.deleteItemAsync(STORE_KEY);
+			else await SecureStore.setItemAsync(STORE_KEY, previous);
+			if (generation === accountGeneration) { accessToken = null; accessTokenExpiresAt = 0; }
+			return null;
+		});
 		if (!account) return null;
 		setState({ kind: "signed-in", account });
 		emit({ type: "sign-in", result: "succeeded" });

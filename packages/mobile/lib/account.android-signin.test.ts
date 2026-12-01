@@ -8,7 +8,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 
 const secure = vi.hoisted(() => new Map<string, string>());
 /** Holds an async step open while set: the PKCE digest, or a SecureStore read. */
-const gates = vi.hoisted(() => ({ digest: null as null | Promise<void>, read: null as null | Promise<void> }));
+const gates = vi.hoisted(() => ({ digest: null as null | Promise<void>, read: null as null | Promise<void>, saveSession: null as null | Promise<void> }));
 const platform = vi.hoisted(() => ({ OS: "android" }));
 const browser = vi.hoisted(() => ({ openAuthSessionAsync: vi.fn(), openBrowserAsync: vi.fn(), dismissBrowser: vi.fn() }));
 
@@ -30,7 +30,7 @@ vi.mock("expo-crypto", () => {
 vi.mock("expo-web-browser", () => browser);
 vi.mock("expo-secure-store", () => ({
 	getItemAsync: vi.fn(async (key: string) => { if (gates.read) await gates.read; return secure.get(key) ?? null; }),
-	setItemAsync: vi.fn(async (key: string, value: string) => void secure.set(key, value)),
+	setItemAsync: vi.fn(async (key: string, value: string) => { if (key === "ao.account.session" && gates.saveSession) await gates.saveSession; secure.set(key, value); }),
 	deleteItemAsync: vi.fn(async (key: string) => void secure.delete(key)),
 }));
 vi.mock("./telemetry/uiUsageRegistry", () => ({ reportOpenedBy: vi.fn(), sessionTargetInPath: () => undefined }));
@@ -72,6 +72,7 @@ beforeEach(() => {
 	exchanges.length = 0;
 	gates.digest = null;
 	gates.read = null;
+	gates.saveSession = null;
 	platform.OS = "android";
 	vi.stubGlobal("fetch", workos());
 	// What expo-web-browser's Android polyfill reports when the person comes back
@@ -413,4 +414,25 @@ it("stops waiting for the browser once a callback matches, and lets Continue joi
 	expect(continued).toMatchObject({ state: "resolved", value: PERSON });
 	expect(account.getAccountState()).toEqual({ kind: "signed-in", account: PERSON });
 	expect(exchanges).toHaveLength(1);
+});
+
+// Cancel landing while the session is being written: the write is undone
+// before Cancel reads the account back, so the person is not signed in.
+it("undoes a session saved while the person cancelled", async () => {
+	const { account, redirectSystemPath } = await load();
+	const signingIn = track(account.signInToAccount());
+	await flush();
+	const write = deferred();
+	gates.saveSession = write.promise;
+	redirectSystemPath({ path: callback(opened().at(-1)!.searchParams.get("state")!), initial: false });
+	await flush();
+	const cancelling = account.cancelSignIn();
+	gates.saveSession = null;
+	write.resolve();
+	await cancelling;
+	await flush();
+	expect(signingIn).toMatchObject({ state: "resolved", value: null });
+	expect(account.getAccountState()).toEqual({ kind: "signed-out" });
+	expect(secure.has("ao.account.session")).toBe(false);
+	await expect(account.getAccountAccessToken()).resolves.toBeNull();
 });
