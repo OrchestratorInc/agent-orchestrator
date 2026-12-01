@@ -196,15 +196,34 @@ func TestResumedChildFirstSeenLateReadsItsFirstRun(t *testing.T) {
 	j.write("main", strings.ReplaceAll(wirePrompt, "%s", "0"), strings.ReplaceAll(wireLaunch, "%s", "0"), wireSpawned, wireDone, resumeLaunch, resumed)
 	secondRun := strings.Replace(childCall, `"call_4"`, `"call_6"`, 1)
 	j.write("agent-0", childPrompt, childCall, childResult, childEnd, childPrompt, secondRun)
-	var ids []string
-	for _, update := range j.reader().Read(context.Background()) {
-		if update.ToolCall != nil {
-			ids = append(ids, string(update.ToolCall.ToolCallId))
+	got := summarize(t, j.reader().Read(context.Background()))
+	// Each run files under its own launch: the first stops at the second's prompt.
+	want := []string{
+		"call subagent-tool:agent-0:call_4 under 0:call_2",
+		"update subagent-tool:agent-0:call_4 under 0:call_2",
+		"call subagent-handback:agent-0:1 under 0:call_2",
+		"call subagent-tool:agent-0:call_6 under 0:call_3",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("updates = %q; want %q", got, want)
+	}
+}
+
+// summarize names each update by its kind, id and launch.
+func summarize(t *testing.T, updates []acpsdk.SessionUpdate) []string {
+	t.Helper()
+	var out []string
+	for _, update := range updates {
+		switch {
+		case update.ToolCall != nil:
+			out = append(out, "call "+string(update.ToolCall.ToolCallId)+" under "+parentOf(t, update.ToolCall.Meta))
+		case update.ToolCallUpdate != nil:
+			out = append(out, "update "+string(update.ToolCallUpdate.ToolCallId)+" under "+parentOf(t, update.ToolCallUpdate.Meta))
+		case update.AgentMessageChunk != nil:
+			out = append(out, "message "+*update.AgentMessageChunk.MessageId+" under "+parentOf(t, update.AgentMessageChunk.Meta))
 		}
 	}
-	if !slices.Contains(ids, "subagent-tool:agent-0:call_4") || !slices.Contains(ids, "subagent-tool:agent-0:call_6") {
-		t.Fatalf("tool calls = %v; want both runs, the first from its own prompt", ids)
-	}
+	return out
 }
 
 func TestALineTooLongToReadDoesNotHideTheLastPrompt(t *testing.T) {
@@ -267,5 +286,81 @@ func TestABackgroundResumeIsNotFiledUnderTheEarlierLaunch(t *testing.T) {
 	got := reader.Read(context.Background())
 	if len(got) != 1 || got[0].ToolCall == nil || got[0].ToolCall.ToolCallId != "subagent-tool:agent-0:c3" || parentOf(t, got[0].ToolCall.Meta) != "0:call_4" {
 		t.Fatalf("foreground resume = %+v; want only its own step, under call_4", got)
+	}
+}
+
+func TestABackgroundResumeReadInTheSamePollIsNotFiledUnderTheEarlierLaunch(t *testing.T) {
+	j := newJournal(t)
+	launch := func(call string) string {
+		return strings.Replace(strings.ReplaceAll(wireLaunch, "%s", "0"), `"call_2"`, `"`+call+`"`, 1)
+	}
+	background := strings.Replace(strings.Replace(wireSpawned, `"parentToolCallId":"call_2"`, `"parentToolCallId":"call_3"`, 1),
+		`"runInBackground":false`, `"runInBackground":true`, 1)
+	call := func(id string) string { return strings.Replace(childCall, `"call_4"`, `"`+id+`"`, 1) }
+	// The foreground run under call_2 ends and the same child resumes in the
+	// background under call_3, all before the reader first looks.
+	j.write("main", strings.ReplaceAll(wirePrompt, "%s", "0"), launch("call_2"), wireSpawned, wireDone, launch("call_3"), background)
+	j.write("agent-0", childPrompt, call("c1"), childPrompt, call("c2"))
+	reader := j.reader()
+	got := summarize(t, reader.Read(context.Background()))
+	want := []string{"call subagent-tool:agent-0:c1 under 0:call_2", "call subagent-handback:agent-0:1 under 0:call_2"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("updates = %q; want only the foreground run, %q", got, want)
+	}
+	// The background run ends; a foreground resume under call_4 files only its own step.
+	j.write("main", wireDone, launch("call_4"), strings.Replace(wireSpawned, `"parentToolCallId":"call_2"`, `"parentToolCallId":"call_4"`, 1))
+	j.write("agent-0", childPrompt, call("c3"))
+	got = summarize(t, reader.Read(context.Background()))
+	if want := []string{"call subagent-tool:agent-0:c3 under 0:call_4"}; !slices.Equal(got, want) {
+		t.Fatalf("updates = %q; want %q", got, want)
+	}
+}
+
+// endsAfter is a context that ends after its Err has been checked n times.
+type endsAfter struct {
+	context.Context
+	n int
+}
+
+func (c *endsAfter) Err() error {
+	if c.n <= 0 {
+		return context.Canceled
+	}
+	c.n--
+	return nil
+}
+
+func TestAJournalScanStopsInsideALongLine(t *testing.T) {
+	j := newJournal(t)
+	long := `{"type":"context.append_loop_event","agentId":"agent-0","event":{"type":"content.part","part":{"type":"text","text":"` +
+		strings.Repeat("x", 16*scanJournalHead) + `"}}}`
+	j.write("agent-0", long)
+	// One check before the line and one inside it: the scan stops there.
+	if _, ok := scanJournal(&endsAfter{Context: context.Background(), n: 2}, filepath.Join(j.dir("agent-0"), "wire.jsonl")); ok {
+		t.Fatal("the scan finished; want it stopped inside the long line once its context ended")
+	}
+}
+
+func TestAReadCutShortFilesTheRestNextTime(t *testing.T) {
+	write := func(j *journal) {
+		j.write("main", strings.ReplaceAll(wirePrompt, "%s", "0"), strings.ReplaceAll(wireLaunch, "%s", "0"), wireSpawned, wireDone)
+		j.write("agent-0", childPrompt, childCall, childResult, childText, childEnd)
+	}
+	whole := newJournal(t)
+	write(whole)
+	want := summarize(t, whole.reader().Read(context.Background()))
+	if len(want) != 4 {
+		t.Fatalf("an uncut read = %q; want call, result, message, hand-back", want)
+	}
+	// Wherever the first read's context ends, the next read files the rest, once.
+	for checks := range 40 {
+		j := newJournal(t)
+		write(j)
+		reader := j.reader()
+		got := summarize(t, reader.Read(&endsAfter{Context: context.Background(), n: checks}))
+		got = append(got, summarize(t, reader.Read(context.Background()))...)
+		if !slices.Equal(got, want) {
+			t.Fatalf("cut after %d checks: updates = %q; want %q", checks, got, want)
+		}
 	}
 }
