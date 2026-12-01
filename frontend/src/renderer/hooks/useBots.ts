@@ -38,11 +38,16 @@ async function getBot(botId: string, signal?: AbortSignal): Promise<Bot> {
 	return data.bot;
 }
 
+/** The bots list query, for callers that fetch it outside a component (quick create). */
+export const botsQueryOptions = {
+	queryKey: botsQueryKey,
+	queryFn: ({ signal }: { signal?: AbortSignal }) => listBots(signal),
+};
+
 /** Every bot, oldest first as the daemon lists them. */
 export function useBots(enabled = true) {
 	return useQuery({
-		queryKey: botsQueryKey,
-		queryFn: ({ signal }) => listBots(signal),
+		...botsQueryOptions,
 		enabled,
 		refetchInterval: enabled ? BOTS_REFETCH_MS : false,
 	});
@@ -81,17 +86,15 @@ export function useBotSessions(botId: string | undefined, parentSessionId?: stri
 	});
 }
 
-function useBotMutation<TInput>(mutationFn: (input: TInput) => Promise<Bot | void>) {
+function useBotMutation<TInput>(mutationFn: (input: TInput) => Promise<Bot>) {
 	const queryClient = useQueryClient();
 	return useMutation({
 		mutationFn,
 		onSuccess: (bot) => {
-			if (bot) {
-				queryClient.setQueryData(botQueryKey(bot.id), bot);
-				queryClient.setQueryData<Bot[]>(botsQueryKey, (bots) =>
-					bots ? (bots.some((item) => item.id === bot.id) ? bots.map((item) => (item.id === bot.id ? bot : item)) : [...bots, bot]) : bots,
-				);
-			}
+			queryClient.setQueryData(botQueryKey(bot.id), bot);
+			queryClient.setQueryData<Bot[]>(botsQueryKey, (bots) =>
+				bots ? (bots.some((item) => item.id === bot.id) ? bots.map((item) => (item.id === bot.id ? bot : item)) : [...bots, bot]) : bots,
+			);
 			return queryClient.invalidateQueries({ queryKey: botsQueryKey });
 		},
 	});
