@@ -158,9 +158,10 @@ func (r *acpRelay) snapshot() *ACPState {
 	return &state
 }
 
-// captureAvailableCommands keeps the latest available_commands_update. ACP
-// updates replace the whole catalog, so only the last one matters.
-func (r *acpRelay) captureAvailableCommands(method string, params json.RawMessage) {
+// captureSessionUpdate keeps the latest available_commands_update and, during
+// a prompt, the turn's open tool calls. ACP updates replace the whole command
+// catalog, so only the last one matters.
+func (r *acpRelay) captureSessionUpdate(method string, params json.RawMessage) {
 	if method != "session/update" {
 		return
 	}
@@ -169,40 +170,29 @@ func (r *acpRelay) captureAvailableCommands(method string, params json.RawMessag
 		Update    struct {
 			SessionUpdate     string          `json:"sessionUpdate"`
 			AvailableCommands json.RawMessage `json:"availableCommands"`
+			ToolCallID        string          `json:"toolCallId"`
+			Status            *string         `json:"status"`
 		} `json:"update"`
 	}
-	if json.Unmarshal(params, &notification) != nil ||
-		notification.Update.SessionUpdate != "available_commands_update" ||
-		notification.SessionID == "" {
-		return
-	}
-	r.availableCommands = append(json.RawMessage(nil), notification.Update.AvailableCommands...)
-	r.availableCommandsSession = notification.SessionID
-}
-
-func (r *acpRelay) trackToolCall(method string, params json.RawMessage) {
-	if method != "session/update" {
-		return
-	}
-	var notification struct {
-		Update struct {
-			SessionUpdate string  `json:"sessionUpdate"`
-			ToolCallID    string  `json:"toolCallId"`
-			Status        *string `json:"status"`
-		} `json:"update"`
-	}
-	if json.Unmarshal(params, &notification) != nil || notification.Update.ToolCallID == "" {
+	if json.Unmarshal(params, &notification) != nil {
 		return
 	}
 	update := notification.Update
-	if update.SessionUpdate != "tool_call" && update.SessionUpdate != "tool_call_update" {
-		return
-	}
-	switch {
-	case update.Status == nil && update.SessionUpdate == "tool_call_update":
-	case update.Status != nil && (*update.Status == "completed" || *update.Status == "failed"):
-		delete(r.openToolCalls, update.ToolCallID)
-	default:
+	switch update.SessionUpdate {
+	case "available_commands_update":
+		if notification.SessionID != "" {
+			r.availableCommands = append(json.RawMessage(nil), update.AvailableCommands...)
+			r.availableCommandsSession = notification.SessionID
+		}
+	case "tool_call", "tool_call_update":
+		if !r.state.ActivePrompt || update.ToolCallID == "" ||
+			update.Status == nil && update.SessionUpdate == "tool_call_update" {
+			return
+		}
+		if update.Status != nil && (*update.Status == "completed" || *update.Status == "failed") {
+			delete(r.openToolCalls, update.ToolCallID)
+			return
+		}
 		r.openToolCalls[update.ToolCallID] = struct{}{}
 	}
 }
@@ -461,9 +451,8 @@ func (r *acpRelay) providerFrame(
 			}
 			return rewritten, true, nil
 		}
-		r.captureAvailableCommands(method, envelope["params"])
+		r.captureSessionUpdate(method, envelope["params"])
 		if r.state.ActivePrompt {
-			r.trackToolCall(method, envelope["params"])
 			eventID := r.newEventID()
 			injectMeta(envelope, ACPEventIDMetaKey, eventID)
 			rewritten := marshalFrame(envelope, frame)
