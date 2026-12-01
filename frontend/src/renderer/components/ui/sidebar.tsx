@@ -171,6 +171,22 @@ function Sidebar({
 	const gapRef = React.useRef<HTMLDivElement>(null);
 	const containerRef = React.useRef<HTMLDivElement>(null);
 	useSidebarChromeGeometry(!isMobile && side === "left" && collapsible !== "none", gapRef, containerRef, collapsible === "rail");
+	// A rail's clip rides the gap's spring in the same frame, so a toggle that
+	// reverses mid-flight turns both together; a CSS clip transition would
+	// replay its reversal in a fraction of its duration and snap ahead.
+	const followRailClip = React.useCallback((latest: { width?: string | number }) => {
+		const container = containerRef.current;
+		if (!container) return;
+		let width = Number.parseFloat(String(latest.width));
+		if (!Number.isFinite(width)) width = gapRef.current?.getBoundingClientRect().width ?? Number.NaN;
+		if (!Number.isFinite(width)) return;
+		const covered = container.offsetWidth - width;
+		if (covered > 0.5) container.style.clipPath = `inset(0 ${covered}px 0 0)`;
+		else container.style.removeProperty("clip-path");
+	}, []);
+	const releaseRailClip = React.useCallback(() => {
+		containerRef.current?.style.removeProperty("clip-path");
+	}, []);
 
 	if (collapsible === "none") {
 		return (
@@ -258,6 +274,8 @@ function Sidebar({
 				initial={false}
 				animate={{ width: gapTargetWidth }}
 				transition={activeTransition}
+				onUpdate={collapsible === "rail" ? followRailClip : undefined}
+				onAnimationComplete={collapsible === "rail" ? releaseRailClip : undefined}
 				className="relative shrink-0 bg-transparent"
 			/>
 			{/* Offcanvas open/close rides a Motion x-transform so the whole shell
@@ -444,7 +462,7 @@ function SidebarGroupLabel({
 			data-slot="sidebar-group-label"
 			data-sidebar="group-label"
 			className={cn(
-				"flex h-control-form shrink-0 items-center rounded-md px-2 text-xs font-medium text-sidebar-foreground/70 outline-hidden transition-[margin,opacity] duration-200 ease-linear [&>svg]:size-icon-base [&>svg]:shrink-0",
+				"flex h-control-form shrink-0 items-center rounded-md px-2 text-xs font-medium text-sidebar-foreground/70 outline-hidden transition-[margin,opacity] duration-moderate ease-linear [&>svg]:size-icon-base [&>svg]:shrink-0",
 				"group-data-[collapsible=icon]:-mt-8 group-data-[collapsible=icon]:opacity-0",
 				className,
 			)}

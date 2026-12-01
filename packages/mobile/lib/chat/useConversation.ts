@@ -48,6 +48,7 @@ import { withAttachmentReferences } from "./messageAttachments";
 import { isEmptyTurnOptionCatalog, loadTurnOptionCatalog } from "./turnOptionsCatalog";
 import { rememberedTurnOptions, rememberTurnOptions, type TurnOptions } from "./lastTurnOptions";
 import { NOT_PAIRED_ACTION_COPY, RECONNECTING_ACTION_COPY } from "../connectionError";
+import { timeConnectionWait, type ConnectionWaitAction } from "../telemetry/connectionWaits";
 import { excerptDraftText } from "./responseQuotes";
 import { clearPendingSend, needsAttachmentRecovery, pendingSendKey, readPendingSend, reservePendingSend } from "./pendingSend";
 
@@ -191,11 +192,11 @@ export function useMobileConversation(
 	// The connection an action goes over: the verified one, or the one the
 	// machine's running check finds. Used to throw "Still reconnecting… try
 	// again" here, and a second tap a moment later worked.
-	const connection = useCallback(async (): Promise<ServerConfig> => {
+	const connection = useCallback(async (action: ConnectionWaitAction = "other"): Promise<ServerConfig> => {
 		if (cfg) return cfg;
 		const wait = waitForConnectionRef.current;
 		if (!machine || !wait) throw new Error(offline);
-		const found = await wait();
+		const found = await timeConnectionWait(action, () => wait());
 		// Another machine was selected while this waited: not this conversation's.
 		if (machineIdentity(found) !== machineRef.current) throw new Error(RECONNECTING_ACTION_COPY);
 		return found;
@@ -580,7 +581,7 @@ export function useMobileConversation(
 				// already reserved, so it stays, waiting, and fails as before.
 				setPendingSendsFor(pendingKey, (old) => upsertPending(old, { ...pending, state: "waiting", error: undefined }));
 				try {
-					route = await connection();
+					route = await connection(pending.kind === "steer" ? "steer" : "send");
 				} catch (cause) {
 					const message = conversationActionError(cause);
 					setPendingSendsFor(pendingKey, (old) => upsertPending(old, { ...pending, state: "failed", error: message }));
@@ -652,7 +653,7 @@ export function useMobileConversation(
 		setPendingSendsFor(key, (old) => upsertPending(old, waiting));
 		let found: ServerConfig;
 		try {
-			found = await connection();
+			found = await connection(waiting.kind === "steer" ? "steer" : "send");
 		} catch (cause) {
 			restore();
 			throw cause;

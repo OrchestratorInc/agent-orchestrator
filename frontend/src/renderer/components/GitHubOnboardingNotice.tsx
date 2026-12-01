@@ -204,7 +204,7 @@ export function GitHubLoginTerminal({ login }: { login: GitHubLogin }) {
 					<div className="flex min-h-9 items-center justify-between gap-3 border-b border-[var(--color-border-import-modal)] bg-[var(--color-bg-import-modal)] px-3 py-1.5">
 						<div className="min-w-0">
 							<p className="truncate text-xs font-medium text-[var(--color-text-import-title)]">{terminal.title}</p>
-							<p className="truncate text-[11px] text-[var(--color-text-import-muted)]">
+							<p className="truncate text-caption text-[var(--color-text-import-muted)]">
 								{t(login.loginEnded ? "startup.githubLoginStopped" : "startup.githubLoginRunning")}
 							</p>
 						</div>

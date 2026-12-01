@@ -536,6 +536,8 @@ func TestProviderSwitchQueuedBehindAnotherStartsFromItsResult(t *testing.T) {
 func TestProviderSwitchRestoredTargetKeepsItsHandoffNote(t *testing.T) {
 	h, _, driver := newEditHarness(t, false)
 	ctx := context.Background()
+	completeTurn(t, h, "prior context", "provider-turn-1")
+	awaitIdleWithMessages(t, h, 2)
 	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode}); err != nil {
 		t.Fatalf("SwitchProvider: %v", err)
 	}
@@ -711,6 +713,8 @@ func TestProviderSwitchTargetPermissionMode(t *testing.T) {
 func TestProviderSwitchStartsATargetThatRunsOnlyBypassedWithPermissionsBypassed(t *testing.T) {
 	h, _, driver := newEditHarness(t, false)
 	ctx := context.Background()
+	completeTurn(t, h, "prior turn", "provider-turn-1")
+	awaitIdleWithMessages(t, h, 2)
 	if _, err := h.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{
 		ApprovalMode: domain.PermissionModeAuto,
 	}); err != nil {
@@ -747,6 +751,8 @@ func TestProviderSwitchStartsATargetThatRunsOnlyBypassedWithPermissionsBypassed(
 func TestResumeStartsAnUnansweredSwitchBranchFresh(t *testing.T) {
 	h, _, _ := newEditHarness(t, false)
 	ctx := context.Background()
+	completeTurn(t, h, "prior turn", "provider-turn-1")
+	awaitIdleWithMessages(t, h, 2)
 	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode}); err != nil {
 		t.Fatalf("SwitchProvider: %v", err)
 	}
@@ -1099,6 +1105,7 @@ func TestSwitchFromAnExitedAgentStartsItToHandOver(t *testing.T) {
 func TestSwitchFromAnAgentThatCannotStartHandsOverFromTheStoredTranscript(t *testing.T) {
 	h, _, driver := newEditHarness(t, false)
 	ctx := context.Background()
+	completeTurn(t, h, "prior turn", "provider-turn-1")
 	before, _, err := h.st.GetSession(ctx, testSession)
 	if err != nil {
 		t.Fatal(err)
@@ -1347,5 +1354,278 @@ func TestProviderSwitchRecordsTheAgentChoiceOnlyWhenTheAgentChanged(t *testing.T
 	}
 	if got := choices.count(); got != 1 {
 		t.Fatalf("recorded %d choices after picking the running agent, want 1", got)
+	}
+}
+
+func TestProviderSwitchBeforeFirstMessageIsSilent(t *testing.T) {
+	h, _, driver := newEditHarness(t, false)
+	ctx := context.Background()
+
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
+		TargetHarness:  domain.HarnessClaudeCode,
+		Model:          "claude-target-model",
+		Effort:         "high",
+		IdempotencyKey: "silent-initial-switch",
+	}); err != nil {
+		t.Fatalf("SwitchProvider: %v", err)
+	}
+	if prompt := lastStart(driver).SystemPrompt; strings.Contains(prompt, domain.HandoffNotePrefix) {
+		t.Fatalf("initial switch injected a handoff note into an untouched chat: %q", prompt)
+	}
+	conversation, err := h.st.ConversationForSession(ctx, testSession)
+	if err != nil {
+		t.Fatalf("ConversationForSession: %v", err)
+	}
+	snapshot, err := h.st.LoadConversationSnapshot(ctx, conversation.ID)
+	if err != nil {
+		t.Fatalf("LoadConversationSnapshot: %v", err)
+	}
+	if snapshot.ActiveBranch.HandoffNote != "" {
+		t.Fatalf("active branch handoff note = %q, want empty", snapshot.ActiveBranch.HandoffNote)
+	}
+	var initialDetail struct {
+		Event  string `json:"event"`
+		Silent bool   `json:"silent"`
+	}
+	foundInitial := false
+	for _, activity := range snapshot.Activities {
+		if activity.RequestID == "silent-initial-switch" && json.Unmarshal(activity.Detail, &initialDetail) == nil && initialDetail.Event == "provider_switch" {
+			foundInitial = true
+			break
+		}
+	}
+	if !foundInitial || !initialDetail.Silent {
+		t.Fatalf("untouched chat switch marker = found:%v detail:%+v; want silent=true", foundInitial, initialDetail)
+	}
+	project, found, err := h.st.GetProject(ctx, string(testProject))
+	if err != nil || !found || project.Config.Orchestrator.Harness != domain.HarnessClaudeCode || project.Config.Orchestrator.AgentConfig.Model != "claude-target-model" {
+		t.Fatalf("switched orchestrator defaults = %+v, found=%v, err=%v", project.Config.Orchestrator, found, err)
+	}
+
+	// Once a turn has happened on the chosen agent, a later switch records both
+	// the handoff note and the provider_switch marker.
+	driver.mu.Lock()
+	claude := driver.fresh
+	driver.mu.Unlock()
+	turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "hello", ClientMessageID: "msg-1"})
+	if err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	claude.emit(
+		ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: turn.ProviderTurnID},
+		ports.ChatEvent{Kind: ports.ChatEventMessageCompleted, ProviderTurnID: turn.ProviderTurnID, ProviderItemID: "reply-1", Text: "hi there"},
+		ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: turn.ProviderTurnID, TurnState: domain.TurnStateCompleted},
+	)
+	awaitIdleWithMessages(t, h, 2)
+
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
+		TargetHarness:  domain.HarnessOpenCode,
+		IdempotencyKey: "second-switch-after-turn",
+	}); err != nil {
+		t.Fatalf("second SwitchProvider: %v", err)
+	}
+	if prompt := lastStart(driver).SystemPrompt; !strings.Contains(prompt, domain.HandoffNotePrefix) || !strings.Contains(prompt, "hello") {
+		t.Fatalf("switch after a turn missed handoff note: %q", prompt)
+	}
+	after, err := h.st.LoadConversationSnapshot(ctx, conversation.ID)
+	if err != nil {
+		t.Fatalf("LoadConversationSnapshot after second switch: %v", err)
+	}
+	foundVisible := false
+	for _, activity := range after.Activities {
+		if activity.RequestID == "second-switch-after-turn" && strings.HasSuffix(activity.ID, ":provider-switch") {
+			var detail struct {
+				Silent bool `json:"silent"`
+			}
+			if err := json.Unmarshal(activity.Detail, &detail); err != nil {
+				t.Fatalf("unmarshal second switch marker: %v", err)
+			}
+			if detail.Silent {
+				t.Fatalf("switch after a turn recorded silent=true: %+v", activity)
+			}
+			foundVisible = true
+			break
+		}
+	}
+	if !foundVisible {
+		t.Fatalf("switch after a turn did not record a visible provider_switch marker: %+v", after.Activities)
+	}
+}
+
+func TestSwitchProviderAndSendBeforeFirstMessageHasNoSwitchMarker(t *testing.T) {
+	h, _, driver := newEditHarness(t, false)
+	ctx := context.Background()
+
+	_, switched, err := h.svc.SwitchProviderAndSend(ctx, testSession, domain.ProviderSwitchRequest{
+		TargetHarness:  domain.HarnessClaudeCode,
+		IdempotencyKey: "initial-send-switch",
+	}, ports.ChatUserMessage{Text: "hello", ClientMessageID: "first-msg"})
+	if err != nil || !switched {
+		t.Fatalf("SwitchProviderAndSend: switched=%v err=%v", switched, err)
+	}
+	if prompt := lastStart(driver).SystemPrompt; strings.Contains(prompt, domain.HandoffNotePrefix) {
+		t.Fatalf("initial SwitchProviderAndSend injected a handoff note: %q", prompt)
+	}
+	snapshot, err := h.svc.Snapshot(ctx, testSession)
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	if snapshot.Harness != domain.HarnessClaudeCode {
+		t.Fatalf("harness = %q, want claude-code", snapshot.Harness)
+	}
+	for _, activity := range snapshot.Activities {
+		if strings.HasSuffix(activity.ID, ":provider-switch") {
+			var detail struct {
+				Silent bool `json:"silent"`
+			}
+			if err := json.Unmarshal(activity.Detail, &detail); err != nil || !detail.Silent {
+				t.Fatalf("untouched SwitchProviderAndSend recorded a non-silent provider_switch activity: %+v", activity)
+			}
+		}
+	}
+	driver.mu.Lock()
+	sent := driver.fresh.sentMessages()
+	driver.mu.Unlock()
+	if len(sent) != 1 || sent[0].Text != "hello" {
+		t.Fatalf("sent messages = %+v, want [hello]", sent)
+	}
+}
+
+func TestSilentInitialSwitchToPiRestoresAutoPermissionsWhenLeavingPi(t *testing.T) {
+	h, _, driver := newEditHarness(t, false)
+	ctx := context.Background()
+	if _, err := h.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{
+		ApprovalMode: domain.PermissionModeAuto,
+	}); err != nil {
+		t.Fatalf("SetTurnSettings: %v", err)
+	}
+	driver.mu.Lock()
+	driver.onlyMode = ports.PermissionModeBypassPermissions
+	driver.mu.Unlock()
+
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
+		TargetHarness:  domain.HarnessPi,
+		IdempotencyKey: "silent-to-pi",
+	}); err != nil {
+		t.Fatalf("SwitchProvider to Pi: %v", err)
+	}
+	if prompt := lastStart(driver).SystemPrompt; strings.Contains(prompt, domain.HandoffNotePrefix) {
+		t.Fatalf("silent switch to Pi injected a handoff note: %q", prompt)
+	}
+	if got := lastStart(driver).Permissions; got != ports.PermissionModeBypassPermissions {
+		t.Fatalf("Pi permissions = %q, want bypass-permissions", got)
+	}
+	snapshot, err := h.svc.Snapshot(ctx, testSession)
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	var silentDetail struct {
+		Event              string               `json:"event"`
+		Silent             bool                 `json:"silent"`
+		PermissionMode     ports.PermissionMode `json:"permissionMode"`
+		ChatPermissionMode ports.PermissionMode `json:"chatPermissionMode"`
+	}
+	foundSilent := false
+	for _, activity := range snapshot.Activities {
+		if json.Unmarshal(activity.Detail, &silentDetail) == nil && silentDetail.Event == "provider_switch" {
+			foundSilent = true
+			break
+		}
+	}
+	if !foundSilent || !silentDetail.Silent || silentDetail.ChatPermissionMode != ports.PermissionModeAuto {
+		t.Fatalf("silent permission marker = found:%v detail:%+v; want silent=true chatPermissionMode=auto", foundSilent, silentDetail)
+	}
+
+	// Leaving Pi must restore the chat's original auto permission mode.
+	driver.mu.Lock()
+	driver.onlyMode = ""
+	driver.mu.Unlock()
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
+		TargetHarness:  domain.HarnessClaudeCode,
+		IdempotencyKey: "leave-pi",
+	}); err != nil {
+		t.Fatalf("SwitchProvider from Pi to Claude Code: %v", err)
+	}
+	if got := lastStart(driver).Permissions; got != ports.PermissionModeAuto {
+		t.Fatalf("permissions after leaving Pi = %q, want auto", got)
+	}
+}
+
+func TestSilentSwitchChainDoesNotRestoreStaleBypassPermissionMode(t *testing.T) {
+	h, _, driver := newEditHarness(t, false)
+	ctx := context.Background()
+	if _, err := h.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{
+		ApprovalMode: domain.PermissionModeBypassPermissions,
+	}); err != nil {
+		t.Fatalf("SetTurnSettings: %v", err)
+	}
+
+	// 1. Untouched chat in bypass switches to Kimi, which refuses bypass and starts in default.
+	driver.mu.Lock()
+	driver.refusedMode = ports.PermissionModeBypassPermissions
+	driver.mu.Unlock()
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
+		TargetHarness: domain.HarnessKimi, IdempotencyKey: "chain-1",
+	}); err != nil {
+		t.Fatalf("step 1 (to kimi): %v", err)
+	}
+	if got := lastStart(driver).Permissions; got != ports.PermissionModeDefault {
+		t.Fatalf("step 1 permissions = %q, want default", got)
+	}
+
+	// 2. Switch Kimi -> OpenCode (accepts bypass, so bypass is restored).
+	driver.mu.Lock()
+	driver.refusedMode = ""
+	driver.mu.Unlock()
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
+		TargetHarness: domain.HarnessOpenCode, IdempotencyKey: "chain-2",
+	}); err != nil {
+		t.Fatalf("step 2 (to opencode): %v", err)
+	}
+	if got := lastStart(driver).Permissions; got != ports.PermissionModeBypassPermissions {
+		t.Fatalf("step 2 permissions = %q, want bypass-permissions", got)
+	}
+
+	// 3. User explicitly picks default and switches OpenCode -> Kimi.
+	driver.mu.Lock()
+	driver.refusedMode = ports.PermissionModeBypassPermissions
+	driver.mu.Unlock()
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
+		TargetHarness: domain.HarnessKimi, PermissionMode: domain.PermissionModeDefault, IdempotencyKey: "chain-3",
+	}); err != nil {
+		t.Fatalf("step 3 (to kimi default): %v", err)
+	}
+	if got := lastStart(driver).Permissions; got != ports.PermissionModeDefault {
+		t.Fatalf("step 3 permissions = %q, want default", got)
+	}
+
+	// 4. Switch Kimi -> Claude Code: must stay in the user's chosen default, not restore stale bypass from step 1.
+	driver.mu.Lock()
+	driver.refusedMode = ""
+	driver.mu.Unlock()
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
+		TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "chain-4",
+	}); err != nil {
+		t.Fatalf("step 4 (to claude): %v", err)
+	}
+	if got := lastStart(driver).Permissions; got != ports.PermissionModeDefault {
+		t.Fatalf("step 4 permissions = %q, want default (must not restore stale bypass)", got)
+	}
+}
+
+func awaitIdleWithMessages(t *testing.T, h *harness, wantMessages int) {
+	t.Helper()
+	ctx := context.Background()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if snapshot, err := h.svc.Snapshot(ctx, testSession); err == nil &&
+			len(snapshot.Messages) >= wantMessages &&
+			snapshot.Controller == ports.ChatControllerReady {
+			return
+		}
+		if time.Now().After(deadline) {
+			snapshot, _ := h.svc.Snapshot(ctx, testSession)
+			t.Fatalf("chat never settled idle with %d messages; last had %d messages, controller=%s",
+				wantMessages, len(snapshot.Messages), snapshot.Controller)
+		}
 	}
 }

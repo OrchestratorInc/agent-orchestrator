@@ -50,6 +50,10 @@ type providerSwitchActivityDetail struct {
 	// chat's own when the target cannot run in it, for a later switch to go back to.
 	PermissionMode     ports.PermissionMode `json:"permissionMode,omitempty"`
 	ChatPermissionMode ports.PermissionMode `json:"chatPermissionMode,omitempty"`
+	// Silent hides the marker from the transcript when an untouched chat switched
+	// before its first message, while keeping the newest marker aligned with the
+	// current agent for permission-mode restoration.
+	Silent bool `json:"silent,omitempty"`
 }
 
 // SwitchProvider performs an idle-only Chat-to-Chat handoff. It retains the
@@ -372,6 +376,10 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 	if err != nil {
 		return err
 	}
+	hasPrior, err := s.hasPriorConversation(ctx, conversation, activeBranch, noteInput.Turns)
+	if err != nil {
+		return err
+	}
 	beginHandoff := func(ctx context.Context) (domain.ProviderSwitchResult, error) {
 		return domain.ProviderSwitchResult{}, source.BeginIdleBranchHandoff(ctx)
 	}
@@ -402,11 +410,15 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 	sourceModel := cmp.Or(source.Settings().Model, record.Metadata.Model)
 	operationCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), nativeEditHandoffLimit)
 	defer cancel()
-	// The source is idle, so list the changed files while it stops.
-	changedFiles := make(chan []string, 1)
-	go func() {
-		changedFiles <- handoffChangedFiles(operationCtx, record.Metadata.WorkspacePath, record.Metadata.DiffBaseSHA)
-	}()
+	// The source is idle, so list the changed files while it stops when there is
+	// a prior conversation to hand over.
+	var changedFiles chan []string
+	if hasPrior {
+		changedFiles = make(chan []string, 1)
+		go func() {
+			changedFiles <- handoffChangedFiles(operationCtx, record.Metadata.WorkspacePath, record.Metadata.DiffBaseSHA)
+		}()
+	}
 	// restore brings a stopped source back, or the session would sit idle with
 	// no provider behind it.
 	restore := func(err error) error {
@@ -424,8 +436,11 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 		return err
 	}
 	stopped := time.Since(stopStarted)
-	noteInput.ChangedFiles = <-changedFiles
-	handoffNote := domain.BuildHandoffNote(noteInput)
+	var handoffNote string
+	if hasPrior {
+		noteInput.ChangedFiles = <-changedFiles
+		handoffNote = domain.BuildHandoffNote(noteInput)
+	}
 	noteReady := time.Since(stopStarted)
 
 	targetCfg := cloneStartConfig(startCfg)
@@ -447,6 +462,7 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 		harness: source.harness, model: sourceModel,
 		autoCompactWindow: targetCfg.ProviderSwitch.AutoCompactWindow,
 		permissions:       permissions, chatPermissions: chatPermissions,
+		recordMarker: hasPrior,
 	})
 
 	// The context reading is the outgoing model's; the target reports its own.
