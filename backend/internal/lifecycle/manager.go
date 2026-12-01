@@ -1436,6 +1436,10 @@ func (m *Manager) applyToolPrecedenceLocked(id domain.SessionID, harness domain.
 		if harness == domain.HarnessCopilot && s.ToolUseID == "" && s.ToolName == "" {
 			if name, ok := f.takeCopilotPendingName(); ok {
 				s.ToolName = name
+			} else if len(f.copilotPending) > 0 {
+				// Several tools await a decision and this prompt is one of
+				// them: an earlier prompt's tool must not lift it on its post.
+				f.blockedCandidates = nil
 			}
 		}
 		isOpenCode := harness == domain.HarnessOpenCode || harness == domain.HarnessOpenCodeV2

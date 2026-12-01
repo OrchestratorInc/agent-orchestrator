@@ -104,3 +104,27 @@ func TestToolPrecedence_CopilotBlockResolvesOnTheNextBusyFrame(t *testing.T) {
 		t.Fatalf("state after the observer's busy frame = %q, want active", got)
 	}
 }
+
+// A prompt for tool A was answered and A is still running when another,
+// unattributable prompt appears (two tools pending). A's post must not lift the
+// new prompt's block: it was A's dialog that closed, not this one.
+func TestToolPrecedence_CopilotUnattributedPromptOutlivesAnEarlierToolsPost(t *testing.T) {
+	m, st, _ := newManager()
+	seedCopilot(st, "mer-1")
+	copilotHook(t, m, "mer-1", "pre-tool-use", "", "bash", "call_bash")
+	copilotHook(t, m, "mer-1", "permission-pending", "", "bash", "")
+	copilotHook(t, m, "mer-1", "notification", copilotPermissionPrompt, "", "")
+	copilotHook(t, m, "mer-1", "pre-tool-use", "", "edit", "call_edit")
+	copilotHook(t, m, "mer-1", "permission-pending", "", "edit", "")
+	copilotHook(t, m, "mer-1", "pre-tool-use", "", "create", "call_create")
+	copilotHook(t, m, "mer-1", "permission-pending", "", "create", "")
+	copilotHook(t, m, "mer-1", "notification", copilotPermissionPrompt, "", "")
+	copilotHook(t, m, "mer-1", "post-tool-use", "", "bash", "call_bash")
+	if got := stateOf(st, "mer-1"); got != domain.ActivityBlocked {
+		t.Fatalf("after the earlier tool's post: state = %q, want blocked while the new prompt is open", got)
+	}
+	copilotHook(t, m, "mer-1", "stop", "", "", "")
+	if got := stateOf(st, "mer-1"); got != domain.ActivityIdle {
+		t.Fatalf("after stop: state = %q, want idle", got)
+	}
+}
