@@ -31,7 +31,7 @@ being listed in the contract layer does not make their prose drift-proof.
 | [docs/documentation-coverage.md](documentation-coverage.md) | Public-manual coverage, release baseline, and unverified hands-on paths.     |
 | [docs/adr/](adr/)                                           | Architecture decision records: why a boundary exists, not just what it is.   |
 | https://docs.orchestrator.inc                                          | Published product documentation for end users.                               |
-| [frontend/src/docs/content/](../frontend/src/docs/content/)  | MDX sources for the public manual; `meta.json` files preserve navigation and order. |
+| [website/content/](../website/content/)  | MDX sources for the public manual; `meta.json` files preserve navigation and order. |
 
 These documents explain intent and rationale. They are reviewed by people and
 are not machine-checked, so treat them as the _why_ and confirm the _what_
@@ -80,7 +80,7 @@ covered by tests rather than a generator. See "API contract changes" in
 ## Where to add new documentation
 
 - A user needs it to use the product: https://docs.orchestrator.inc (source under
-  `frontend/src/docs/content/`).
+  `website/content/`).
 - A contributor needs it to change the code: `docs/`, and add a row to
   [docs/README.md](README.md).
 - An agent needs it to operate safely in the repo: `AGENTS.md`.
