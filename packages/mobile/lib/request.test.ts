@@ -126,3 +126,12 @@ it("does not read an answer that comes after its caller was released", async () 
 	expect(read).not.toHaveBeenCalled();
 	expect(cancelBody).toHaveBeenCalledOnce();
 });
+
+// Only an accepted stream keeps the tie: one that failed to open lets go.
+it("lets go of its caller's signal when a stream fails to open", async () => {
+	const controller = new AbortController();
+	const remove = vi.spyOn(controller.signal, "removeEventListener");
+	const fetch = vi.fn(async () => { throw new TypeError("Network request failed"); });
+	await expect(request("https://example.test/events", { signal: controller.signal, stream: true, fetch: fetch as unknown as typeof globalThis.fetch })).rejects.toThrow(TypeError);
+	expect(remove.mock.calls.filter(([type]) => type === "abort")).toHaveLength(2);
+});

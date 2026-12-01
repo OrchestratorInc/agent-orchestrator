@@ -66,6 +66,7 @@ export async function request<T = Response>(
 	const controller = new AbortController();
 	let timedOut = false;
 	let released = false;
+	let accepted = false;
 	let settle!: (error: Error) => void;
 	const stopped = new Promise<never>((_resolve, reject) => { settle = (error) => { released = true; reject(error); }; });
 	// The request stops with its caller; a stream's body, still running after
@@ -84,7 +85,9 @@ export async function request<T = Response>(
 				void response.body?.cancel().catch(() => {});
 				throw abortError();
 			}
-			return read(response);
+			const result = await read(response);
+			accepted = !released;
+			return result;
 		})()]);
 	} catch (error) {
 		if (signal?.aborted) throw abortError();
@@ -93,7 +96,8 @@ export async function request<T = Response>(
 	} finally {
 		clearTimeout(timer);
 		signal?.removeEventListener("abort", cancel);
-		if (!stream) signal?.removeEventListener("abort", forward);
+		// Only an accepted stream keeps its tie to the caller.
+		if (!(stream && accepted)) signal?.removeEventListener("abort", forward);
 		// The losing branch of the race may still reject; nobody awaits it now.
 		stopped.catch(() => {});
 	}

@@ -87,6 +87,11 @@ export default function SettingsScreen() {
 	const { show: showToast } = toast;
 	const [loaded, setLoaded] = useState(false);
 	const accountState = useAccountState();
+	// Each sign-in's machine sync belongs to that sign-in: a sign-out, or a
+	// later sign-in, leaves an earlier one's result behind.
+	const signInRun = useRef(0);
+	const signedOut = accountState.kind === "signed-out";
+	useEffect(() => { if (signedOut) signInRun.current++; }, [signedOut]);
 	const [signingOut, setSigningOut] = useState(false);
 	const cloud = useCloud();
 	// Signed in (a token refresh under way changes nothing here), and the person
@@ -118,12 +123,14 @@ export default function SettingsScreen() {
 	// over and reconnecting run behind it: an unreachable machine takes many
 	// seconds to give up on, and the store's periodic account sync tries again.
 	function signIn() {
+		const run = ++signInRun.current;
 		void signInToAccount().then((value) => {
 			if (!value) return;
-			// Sign-out stays open meanwhile: a sync ending after it is dropped.
+			// Sign-out stays open meanwhile: a sync ending after it, or after
+			// another sign-in began, is dropped.
 			const stillSignedIn = () => {
 				const now = getAccountState();
-				return (now.kind === "signed-in" || now.kind === "refreshing") && now.account.id === value.id;
+				return run === signInRun.current && (now.kind === "signed-in" || now.kind === "refreshing") && now.account.id === value.id;
 			};
 			void syncAccountHosts(value).then(async () => {
 				if (!stillSignedIn()) return;

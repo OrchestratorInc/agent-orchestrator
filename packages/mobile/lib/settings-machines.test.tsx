@@ -445,6 +445,32 @@ describe("Settings", () => {
 		expect(fixtures.reloadConfig).not.toHaveBeenCalled();
 	});
 
+	// Out and back in as the same person: the first sign-in's sync, ending
+	// last, is from before the sign-out and is dropped too.
+	it("drops a sign-in's machine sync once the person signed out and back in", async () => {
+		const person = { id: "u1", email: "me@example.com", name: "Prasad Ware" };
+		const syncs: (() => void)[] = [];
+		fixtures.signIn.mockImplementation(async () => {
+			fixtures.account = person;
+			fixtures.accountState = { kind: "signed-in", account: person };
+			for (const listener of fixtures.accountListeners) listener();
+			return person;
+		});
+		fixtures.syncAccountHosts.mockImplementation(() => new Promise<void>((resolve) => { syncs.push(resolve); }));
+		const root = await renderSettings();
+		await act(async () => { row(root, "Sign in to Orchestrator").props.onPress(); });
+		await act(async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); });
+		fixtures.account = null as never;
+		fixtures.accountState = { kind: "signed-out" };
+		await act(async () => { for (const listener of fixtures.accountListeners) listener(); });
+		await act(async () => { row(root, "Sign in to Orchestrator").props.onPress(); });
+		await act(async () => { syncs[1]!(); for (let i = 0; i < 10; i++) await Promise.resolve(); });
+		expect(fixtures.reloadConfig).toHaveBeenCalledOnce();
+		fixtures.reloadConfig.mockClear();
+		await act(async () => { syncs[0]!(); for (let i = 0; i < 10; i++) await Promise.resolve(); });
+		expect(fixtures.reloadConfig).not.toHaveBeenCalled();
+	});
+
 	// WorkOS ended the session: the person and their machines stay, and the
 	// account asks to be signed in again instead of reading as signed out.
 	it("asks an expired session to sign in again from the person's own row", async () => {
