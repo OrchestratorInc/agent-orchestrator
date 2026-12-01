@@ -286,6 +286,7 @@ var safeErrorCodes = map[string]struct{}{
 	"MOBILE_REMOTE_ACCESS":                {},
 	"MOBILE_REQUIRE_DEVICE_CREDENTIALS":   {},
 	"MOBILE_SECURE_PAIRING":               {},
+	"MOBILE_TAILSCALE":                    {},
 	"MOVE_GIT_FAILED":                     {},
 	"MOVE_UNSUPPORTED":                    {},
 	"ORCHESTRATOR_REPLACEMENT_UNVERIFIED": {},
