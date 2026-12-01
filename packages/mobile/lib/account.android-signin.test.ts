@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Signing in on Android happens in a Custom Tab, outside the app: to read an
 // email code the person leaves for their mail app and comes back however they
@@ -521,4 +521,79 @@ it("says a sign-in failed when its matched attempt can't be consumed", async () 
 	expect(signingIn.state).toBe("rejected");
 	expect(account.getAccountState()).toMatchObject({ kind: "sign-in-failed" });
 	expect(exchanges).toHaveLength(0);
+});
+
+// ---- Review: attempt clocks, iOS at launch, unknown callbacks ----------------
+
+// Taking an attempt back up (Sign in after a cancel, or Continue) starts its
+// 15 minutes again: an email code finished just after the first 15 still signs in.
+describe("an attempt taken back up", () => {
+	afterEach(() => { vi.useRealTimers(); });
+
+	it("signs in after a cancel and a re-open that cross the first 15 minutes", async () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		vi.setSystemTime(new Date("2026-12-01T10:00:00Z"));
+		const { account, redirectSystemPath } = await load();
+		void account.signInToAccount();
+		await flush();
+		const state = opened().at(-1)!.searchParams.get("state")!;
+		vi.setSystemTime(new Date("2026-12-01T10:14:00Z"));
+		await account.cancelSignIn();
+		const again = track(account.signInToAccount());
+		await flush();
+		expect(opened().at(-1)!.searchParams.get("state")).toBe(state);
+		vi.setSystemTime(new Date("2026-12-01T10:16:00Z"));
+		redirectSystemPath({ path: callback(state), initial: false });
+		await flush();
+		expect(again).toMatchObject({ state: "resolved", value: PERSON });
+	});
+
+	it("signs in after Continue crosses the first 15 minutes", async () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		vi.setSystemTime(new Date("2026-12-01T10:00:00Z"));
+		const { account, redirectSystemPath } = await load();
+		const signingIn = track(account.signInToAccount());
+		await flush();
+		const state = opened().at(-1)!.searchParams.get("state")!;
+		vi.setSystemTime(new Date("2026-12-01T10:14:00Z"));
+		void account.signInToAccount({ resume: true });
+		await flush();
+		vi.setSystemTime(new Date("2026-12-01T10:16:00Z"));
+		redirectSystemPath({ path: callback(state), initial: false });
+		await flush();
+		expect(signingIn).toMatchObject({ state: "resolved", value: PERSON });
+	});
+});
+
+// An iOS auth session can't outlive the app: an attempt left by one that was
+// killed with the sheet open is not a sign-in waiting in the browser.
+it("does not reopen iOS as waiting for the browser after the app was killed mid sign-in", async () => {
+	platform.OS = "ios";
+	{
+		browser.openAuthSessionAsync.mockImplementationOnce(() => new Promise(() => {}));
+		const { account } = await load();
+		void account.signInToAccount();
+		await flush();
+	}
+	vi.resetModules();
+	const { account } = await load();
+	await expect(account.loadAccountState()).resolves.toEqual({ kind: "signed-out" });
+});
+
+// A callback no attempt knows (another app firing the scheme, a long-expired
+// tab) says the sign-in didn't finish, but leaves the live attempt: its tab
+// can still finish it.
+it("keeps the live attempt when an unknown callback fails the sign-in", async () => {
+	const { account, redirectSystemPath } = await load();
+	const first = track(account.signInToAccount());
+	await flush();
+	const state = opened().at(-1)!.searchParams.get("state")!;
+	redirectSystemPath({ path: callback("someone-else"), initial: false });
+	await flush();
+	expect(first.state).toBe("rejected");
+	expect(account.getAccountState().kind).toBe("sign-in-failed");
+	redirectSystemPath({ path: callback(state), initial: false });
+	await flush();
+	expect(account.getAccountState()).toEqual({ kind: "signed-in", account: PERSON });
+	expect(exchanges).toHaveLength(1);
 });

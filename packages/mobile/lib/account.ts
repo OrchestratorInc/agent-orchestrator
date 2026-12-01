@@ -221,7 +221,8 @@ export function loadAccountState(): Promise<AccountState> {
 		const stored = await readStored();
 		// A sign-in still open in the browser when the app was closed or
 		// reclaimed: its callback can still arrive, so it is still signing in.
-		const waiting = (!stored || stored.expired) && (await liveAttempts()).length > 0;
+		// Android only: an iOS auth session can't outlive the app.
+		const waiting = Platform.OS === "android" && (!stored || stored.expired) && (await liveAttempts()).length > 0;
 		const next: AccountState = waiting ? { kind: "signing-in", ...(stored ? { account: person(stored) } : {}), waitingForBrowser: true } : stateFrom(stored);
 		if (generation === accountGeneration && state.kind !== "signing-in" && state.kind !== "sign-in-failed") setState(next);
 		return state;
@@ -388,15 +389,19 @@ async function startAttempt(owns: () => boolean): Promise<Attempt | null> {
 }
 
 /**
- * Android: the attempt whose Custom Tab may still be open, to open again: the
- * browser shows that tab, not a new page. A cancelled one is taken back up.
+ * The latest attempt, taken back up to open again: Continue (a live one), or
+ * on Android a new Sign in, since the browser shows that attempt's tab rather
+ * than a new page (a cancelled one included). Its 15 minutes start again, so
+ * an email code finished just after the first 15 still signs in.
  */
-async function reopenAttempt(): Promise<Attempt | undefined> {
+async function takeUpAttempt({ includeCancelled }: { includeCancelled: boolean }): Promise<Attempt | undefined> {
 	return mutateCredentials(async () => {
 		const attempts = await readAttempts();
-		const latest = attempts.at(-1);
-		if (latest?.cancelled) await writeAttempts(attempts.map((attempt) => attempt === latest ? { ...attempt, cancelled: undefined } : attempt));
-		return latest ? { ...latest, cancelled: undefined } : undefined;
+		const latest = (includeCancelled ? attempts : attempts.filter((attempt) => !attempt.cancelled)).at(-1);
+		if (!latest) return undefined;
+		const taken: Attempt = { state: latest.state, verifier: latest.verifier, url: latest.url, createdAt: Date.now() };
+		await writeAttempts(attempts.map((attempt) => attempt === latest ? taken : attempt));
+		return taken;
 	});
 }
 
@@ -419,7 +424,7 @@ export async function signInToAccount({ resume = false }: { resume?: boolean } =
 	const before = state;
 	setState({ kind: "signing-in", ...(shownPerson(before) ? { account: shownPerson(before)! } : {}) });
 	try {
-		const latest = resume ? (await liveAttempts()).at(-1) : Platform.OS === "android" ? await reopenAttempt() : undefined;
+		const latest = resume ? await takeUpAttempt({ includeCancelled: false }) : Platform.OS === "android" ? await takeUpAttempt({ includeCancelled: true }) : undefined;
 		const attempt = latest ?? await startAttempt(owns);
 		if (!attempt || !owns()) return ending.promise;
 		if (Platform.OS === "android") {
@@ -449,8 +454,8 @@ export async function cancelSignIn(): Promise<void> {
 	settleSignIn({ account: null });
 }
 
-async function failSignIn(error: unknown): Promise<void> {
-	await mutateCredentials(clearAttempts).catch(() => {});
+async function failSignIn(error: unknown, { keepAttempts = false }: { keepAttempts?: boolean } = {}): Promise<void> {
+	if (!keepAttempts) await mutateCredentials(clearAttempts).catch(() => {});
 	const shown = shownPerson(state);
 	const message = error instanceof Error ? error.message : "Orchestrator sign-in failed. Try again.";
 	setState({ kind: "sign-in-failed", ...(shown ? { account: shown } : {}), message });
@@ -496,7 +501,10 @@ export async function completeSignInFromCallback(url: string, { coldStart = fals
 		if (completing.has(attemptState)) return null;
 		// The URL a cold start reads can be an old callback the activity kept
 		// (plugins/withAndroidKeepNewIntent): that is no sign-in failing.
-		if (!coldStart && (state.kind === "signing-in" || waiter)) await failSignIn(new AoError("ACCOUNT_SIGN_IN_UNVERIFIED", "This sign-in couldn't be verified. Try again."));
+		// Otherwise the sign-in says so, but keeps its live attempts: a callback
+		// another app fired, or a long-expired tab's, must not take the real tab
+		// down with it.
+		if (!coldStart && (state.kind === "signing-in" || waiter)) await failSignIn(new AoError("ACCOUNT_SIGN_IN_UNVERIFIED", "This sign-in couldn't be verified. Try again."), { keepAttempts: true });
 		return null;
 	}
 	// Back from the browser with the sign-in: no longer waiting for it.
