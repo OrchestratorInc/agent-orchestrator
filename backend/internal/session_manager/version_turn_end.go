@@ -51,7 +51,7 @@ func (m *Manager) SessionTurnEnded(rec domain.SessionRecord) {
 	}
 	id := rec.ID
 	time.AfterFunc(policy.MinIdle+time.Second, func() {
-		ctx, cancel := context.WithTimeout(m.versionContext(), 2*time.Minute)
+		ctx, cancel := context.WithTimeout(m.versionContext(), versionMoveWakeTimeout+time.Minute)
 		defer cancel()
 		current, err := m.getRecord(ctx, id)
 		if err != nil || current.StaleBinary == nil || current.Activity.State != domain.ActivityIdle {
