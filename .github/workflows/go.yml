@@ -232,3 +232,35 @@ jobs:
       # the backend-core job (go test -race). Only schema.ts needs checking here.
       - name: Check for schema.ts drift
         run: git diff --exit-code -- frontend/src/api/schema.ts
+
+      # The generator validates the registry before it writes anything, so this
+      # step is also the uncached registry check. TestRegistryIsValid covers the
+      # same rules, but go test can serve a cached pass: the registry lives
+      # outside the Go module, where the test cache does not look.
+      - name: Validate the registry and regenerate error ID constants
+        run: npm run errid
+
+      - name: Check for error ID constant drift
+        run: |
+          git diff --exit-code -- backend/pkg/errid packages/shared/telemetry/error-ids
+          test -z "$(git ls-files --others --exclude-standard -- backend/pkg/errid packages/shared/telemetry/error-ids)"
+
+      # An ID means the same thing forever, so nothing the base branch's
+      # registry holds may be removed, renumbered or renamed. Retiring an entry
+      # is the only way out. Registry validity itself is a Go test in
+      # backend/cmd/generrid.
+      - name: Check that no error ID was removed or renumbered
+        if: github.base_ref != ''
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git fetch --no-tags --depth=1 origin "${BASE_REF}"
+          if ! git cat-file -e "FETCH_HEAD:contracts/errors/ids.json" 2>/dev/null; then
+            echo "The base branch has no error ID registry yet; nothing to compare."
+            exit 0
+          fi
+          git show "FETCH_HEAD:contracts/errors/ids.json" > "${RUNNER_TEMP}/base-error-ids.json"
+          cd backend && go run ./cmd/generrid -root .. -check -base "${RUNNER_TEMP}/base-error-ids.json"
+
+      - name: Check for hand-typed error IDs
+        run: scripts/check-hand-typed-error-ids.sh

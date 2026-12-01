@@ -3,6 +3,7 @@ import { ApiError, apiRequest } from "./api";
 import type { ServerConfig } from "./config";
 import { QUOTA_CRITICAL_PERCENT, QUOTA_WARN_PERCENT, resetLabel } from "./chat/conversationChrome";
 import type { PickerOption } from "./NativePickerList";
+import { createReadMemo } from "./reuseOnReturn";
 
 const API = "/api/v1/agents/accounts";
 const READ_TIMEOUT_MS = 50_000;
@@ -17,6 +18,8 @@ export type AgentAccount = {
 	device?: boolean;
 	orgId?: string;
 	orgName?: string;
+	/** On the CLI's own login: the saved account signed in as the same login. */
+	sameLoginAs?: string;
 	signedIn: boolean;
 	default: boolean;
 	/** An API key account's own name. */
@@ -43,6 +46,19 @@ export function agentAccountProvider(harness?: string): AgentAccountProvider | u
 export function agentAccountName(account: Pick<AgentAccount, "email" | "provider">): string {
 	if (account.email) return account.email;
 	return account.provider === "claude" ? "OAuth token" : "Codex CLI login";
+}
+
+/**
+ * Lists a login once: the CLI's own login and the saved account signed in as
+ * it are one login. `keepId`, the account shown as chosen, stays whichever of
+ * the two it is, and its twin goes.
+ */
+export function oneRowPerLogin<T extends Pick<AgentAccount, "id" | "sameLoginAs">>(accounts: readonly T[], keepId?: string): T[] {
+	const ids = new Set(accounts.map((account) => account.id));
+	const keptTwin = accounts.find((account) => account.id === keepId)?.sameLoginAs;
+	return accounts.filter((account) => account.id === keepId
+		? true
+		: account.id !== keptTwin && !(account.sameLoginAs && ids.has(account.sameLoginAs)));
 }
 
 type LabelPeer = Pick<AgentAccount, "id" | "email" | "orgId" | "orgName">;
@@ -126,8 +142,9 @@ export async function moveSessionAgentAccount(cfg: ServerConfig, sessionId: stri
 	});
 }
 
-/** `mark` draws each row's avatar, given the account. */
-export function agentAccountOptions(accounts: readonly AgentAccount[], mark?: (account: AgentAccount) => PickerOption["mark"], nowMs = Date.now()): PickerOption[] {
+/** `mark` draws each row's avatar, given the account. `keepId` is the account shown as chosen (see `oneRowPerLogin`). */
+export function agentAccountOptions(all: readonly AgentAccount[], keepId?: string, mark?: (account: AgentAccount) => PickerOption["mark"], nowMs = Date.now()): PickerOption[] {
+	const accounts = oneRowPerLogin(all, keepId);
 	return accounts.map((account) => {
 		const usage = account.signedIn ? agentAccountUsageSummary(account, nowMs) : undefined;
 		const detail = [!account.signedIn ? "Signed out" : account.default ? "Default" : undefined, usage].filter(Boolean).join(" · ");
@@ -161,6 +178,11 @@ export function useAgentAccounts(cfg: ServerConfig | null | undefined, harness: 
 	const cfgKey = cfg ? JSON.stringify(cfg) : "";
 	const scope = JSON.stringify([cfgKey, provider ?? "", sessionId ?? ""]);
 	const [loaded, setLoaded] = useState<{ scope: string; accounts: AgentAccount[]; current?: string }>();
+	// A connection that only came back (an app switch) does not read again what
+	// this scope read a moment ago (see reuseOnReturn.ts); a reload still does.
+	const [read] = useState(() => createReadMemo());
+	const loadedRef = useRef(loaded);
+	loadedRef.current = loaded;
 	const [attempt, setAttempt] = useState(0);
 	const failures = useRef(0);
 	const cfgRef = useRef(cfg);
@@ -171,12 +193,15 @@ export function useAgentAccounts(cfg: ServerConfig | null | undefined, harness: 
 	useEffect(() => {
 		const cfg = cfgRef.current;
 		if (!cfg || !provider) return;
+		const key = `${scope}|${String(reloadKey ?? "")}`;
+		if (read.fresh(key) && loadedRef.current?.scope === scope) return;
 		let cancelled = false;
 		let retry: ReturnType<typeof setTimeout> | undefined;
 		Promise.all([getAgentAccounts(cfg, provider), sessionId ? getSessionAgentAccount(cfg, sessionId, provider) : undefined])
 			.then(([list, id]) => {
 				if (cancelled) return;
 				failures.current = 0;
+				read.mark(key);
 				setLoaded({ scope, accounts: list, current: id });
 			})
 			.catch((error) => {
@@ -185,7 +210,7 @@ export function useAgentAccounts(cfg: ServerConfig | null | undefined, harness: 
 				retry = setTimeout(() => setAttempt((n) => n + 1), delay);
 			});
 		return () => { cancelled = true; clearTimeout(retry); };
-	}, [attempt, provider, reloadKey, scope, sessionId]);
+	}, [attempt, provider, read, reloadKey, scope, sessionId]);
 	/** Undefined when there is nothing to read, or the scope changed while it read. */
 	const reload = useCallback(async () => {
 		const cfg = cfgRef.current;
