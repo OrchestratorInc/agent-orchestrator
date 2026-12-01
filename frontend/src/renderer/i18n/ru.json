@@ -3942,7 +3942,6 @@
 	"chat.startup.status.running": "Выполняется",
 	"chat.startup.status.done": "Готово",
 	"chat.startup.status.failed": "Ошибка",
-	"chat.startup.saved": "Ваши сообщения сохранены здесь и будут отправлены при повторной попытке.",
 	"chat.startup.retry": "Повторить запуск",
 	"chat.startup.retrying": "Повторная попытка",
 	"chat.edit.label": "Редактировать сообщение",

@@ -879,6 +879,7 @@ type fakeAgent struct {
 	configNotFound      bool // SetSessionConfigOption returns -32601
 	configErr           error
 	newSessionUpdates   []acpsdk.SessionUpdate
+	newErr              error // NewSession answers with this error
 	options             map[string]string
 	newConfig           []acpsdk.SessionConfigOption
 	setConfig           []acpsdk.SessionConfigOption
@@ -1147,7 +1148,11 @@ func (a *fakeAgent) NewSession(ctx context.Context, params acpsdk.NewSessionRequ
 	a.mu.Lock()
 	a.newParams = params
 	updates := append([]acpsdk.SessionUpdate(nil), a.newSessionUpdates...)
+	newErr := a.newErr
 	a.mu.Unlock()
+	if newErr != nil {
+		return acpsdk.NewSessionResponse{}, newErr
+	}
 	for _, update := range updates {
 		if err := a.conn.SessionUpdate(ctx, acpsdk.SessionNotification{SessionId: "claude-session-1", Update: update}); err != nil {
 			return acpsdk.NewSessionResponse{}, err

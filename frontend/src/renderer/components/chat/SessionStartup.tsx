@@ -99,7 +99,6 @@ export function SessionStartup({
 					{error ? <p className="text-xs leading-snug text-muted-foreground">{error}</p> : null}
 					{errorDetail ? <StartupErrorDetail detail={errorDetail} /> : null}
 					<ErrorIdNote errorId={errorId} />
-					<p className="text-xs leading-snug text-muted-foreground">{t("chat.startup.saved")}</p>
 					{onRetry ? (
 						<Button type="button" size="sm" variant="secondary" onClick={onRetry} disabled={retrying}>
 							{retrying ? t("chat.startup.retrying") : retryLabel ?? t("chat.startup.retry")}
