@@ -32,7 +32,7 @@ func TestLaunchCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	settingsPath := filepath.Join(dataDir, "agent-runtime", "qodercli", "ao-session-1", "settings.json")
+	settingsPath := filepath.Join(dataDir, "agent-runtime", "qodercli", SessionUUID("ao-session-1"), "settings.json")
 	want := []string{
 		"/opt/qodercli",
 		"--session-id", SessionUUID("ao-session-1"),
@@ -159,18 +159,24 @@ func TestRestoreFallsBackToDerivedUUID(t *testing.T) {
 	}
 }
 
-func TestRestoreRefusesNonUUIDResumeTarget(t *testing.T) {
-	_, ok, err := newTestPlugin().GetRestoreCommand(context.Background(), ports.RestoreConfig{
+func TestRestoreFallsBackWhenMetadataIsNotUUID(t *testing.T) {
+	cmd, ok, err := newTestPlugin().GetRestoreCommand(context.Background(), ports.RestoreConfig{
 		Session: ports.SessionRef{
 			ID:       "ao-session-3",
 			Metadata: map[string]string{ports.MetadataKeyAgentSessionID: "1"},
 		},
 	})
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || !ok || !containsPair(cmd, "--resume", SessionUUID("ao-session-3")) {
+		t.Fatalf("restore should use derived UUID, got %v, %v, %v", cmd, ok, err)
 	}
-	if ok {
-		t.Fatal("a session-list index must never be resumed as a conversation")
+}
+
+func TestRestoreRefusesNonUUIDWithoutSessionID(t *testing.T) {
+	cmd, ok, err := newTestPlugin().GetRestoreCommand(context.Background(), ports.RestoreConfig{
+		Session: ports.SessionRef{Metadata: map[string]string{ports.MetadataKeyAgentSessionID: "1"}},
+	})
+	if err != nil || ok || len(cmd) != 0 {
+		t.Fatalf("restore without a usable ID = %v, %v, %v", cmd, ok, err)
 	}
 }
 
@@ -232,7 +238,7 @@ func TestSettingsArgWritesUnderDataDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := filepath.Join(dataDir, "agent-runtime", "qodercli", "ao_session_1", "settings.json")
+	want := filepath.Join(dataDir, "agent-runtime", "qodercli", SessionUUID("ao/session/1"), "settings.json")
 	if got != want {
 		t.Fatalf("settings arg = %q, want %q", got, want)
 	}
@@ -296,4 +302,78 @@ func containsSeq(cmd, want []string) bool {
 		}
 	}
 	return false
+}
+
+func TestSettingsIsolationAndCleanup(t *testing.T) {
+	dir := t.TempDir()
+	a, err := SettingsArg(dir, "Worker-A", "/work/first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := SettingsArg(dir, "worker-a", "/work/second")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.EqualFold(a, b) {
+		t.Fatal("session paths alias on a case-insensitive filesystem")
+	}
+	if err := CleanupSettings(dir, "Worker-A"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Dir(a)); !os.IsNotExist(err) {
+		t.Fatalf("cleaned directory still exists: %v", err)
+	}
+	if _, err := os.Stat(b); err != nil {
+		t.Fatalf("sibling settings lost: %v", err)
+	}
+	if err := CleanupSettings(dir, "Worker-A"); err != nil {
+		t.Fatalf("repeat cleanup: %v", err)
+	}
+}
+
+func TestManagedSettingsWriteErrorsAreNotInline(t *testing.T) {
+	d := t.TempDir()
+	f := filepath.Join(d, "file")
+	if err := os.WriteFile(f, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, root := range []string{f, filepath.Join(d, "blocked")} {
+		if root != f {
+			p := sessionSettingsDir(root, "s1")
+			if err := os.MkdirAll(filepath.Join(p, "settings.json"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		arg, err := SettingsArg(root, "s1", "/work")
+		if err == nil || arg != "" {
+			t.Fatalf("expected explicit write failure, got %q, %v", arg, err)
+		}
+	}
+}
+
+func TestAppendSystemPromptRejectsDirectory(t *testing.T) {
+	if _, err := appendSystemPrompt(nil, t.TempDir(), "inline"); err == nil {
+		t.Fatal("expected non-regular prompt file to be rejected")
+	}
+}
+
+func TestQoderAuthProbeRequiresExplicitStatus(t *testing.T) {
+	for _, payload := range []string{`{"error":"unavailable"}`, `{"logged_in":null}`, `{"logged_in":"false"}`} {
+		if got, ok := authStatusFromOutput([]byte(payload)); got != ports.AgentAuthStatusUnknown || ok {
+			t.Fatalf("status from %s = %v, %v", payload, got, ok)
+		}
+	}
+	for _, name := range qoderAuthEnvVars {
+		t.Setenv(name, "")
+	}
+	if got := effectiveAuthStatus(ports.AgentAuthStatusUnauthorized); got != ports.AgentAuthStatusUnauthorized {
+		t.Fatalf("without credential = %v", got)
+	}
+	t.Setenv(qoderAuthEnvVars[0], "test-placeholder")
+	if got := effectiveAuthStatus(ports.AgentAuthStatusUnauthorized); got != ports.AgentAuthStatusUnknown {
+		t.Fatalf("with credential = %v", got)
+	}
+	if got := effectiveAuthStatus(ports.AgentAuthStatusAuthorized); got != ports.AgentAuthStatusAuthorized {
+		t.Fatalf("positive probe with credential = %v", got)
+	}
 }

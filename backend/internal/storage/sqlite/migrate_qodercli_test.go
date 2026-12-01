@@ -7,7 +7,7 @@ import (
 	"github.com/pressly/goose/v3"
 )
 
-const qoderCLIMigrationVersion int64 = 20261031120000000
+const qoderCLIMigrationVersion int64 = 20261201111900000
 
 // TestMigrationQoderCLIAllowsAndReversesTheHarness mirrors the hermes coverage:
 // the new harness must be insertable, an unknown harness must still be rejected,
@@ -57,5 +57,28 @@ func TestMigrationQoderCLIAllowsAndReversesTheHarness(t *testing.T) {
 	var integrity string
 	if err := db.QueryRow(`PRAGMA integrity_check`).Scan(&integrity); err != nil || integrity != "ok" {
 		t.Fatalf("integrity after downgrade = %q, %v", integrity, err)
+	}
+}
+
+func TestQoderCLIRepairMatchesMigration(t *testing.T) {
+	const baseline = 20261028124744441
+	migrated := openMigratedDatabaseCopy(t, 215)
+	repaired := openMigratedDatabaseCopy(t, 215)
+	upTo(t, migrated, baseline)
+	upTo(t, repaired, baseline)
+	upTo(t, migrated, qoderCLIMigrationVersion)
+	if err := reconcileHarnessConstraint(repaired); err != nil {
+		t.Fatalf("repair harness constraint: %v", err)
+	}
+	var want, got string
+	const query = `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'sessions'`
+	if err := migrated.QueryRow(query).Scan(&want); err != nil {
+		t.Fatal(err)
+	}
+	if err := repaired.QueryRow(query).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Fatalf("repair and migration produced different sessions schemas:\nmigration %s\nrepair %s", want, got)
 	}
 }

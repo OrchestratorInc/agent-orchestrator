@@ -37,3 +37,17 @@ func notificationType(payload []byte) string {
 	_ = json.Unmarshal(payload, &parsed)
 	return parsed.NotificationType
 }
+
+// IsElicitationResolution identifies notifications which may only move a
+// waiting session back to active, rather than starting a new turn.
+func IsElicitationResolution(event string, payload []byte) bool {
+	if event != "notification" {
+		return false
+	}
+	switch notificationType(payload) {
+	case "elicitation_response", "elicitation_complete":
+		return true
+	default:
+		return false
+	}
+}

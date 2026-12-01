@@ -21,6 +21,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/memcode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/modelcatalog"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/qodercli"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -2468,7 +2469,7 @@ func sessionPrefix(project domain.ProjectRecord) string {
 // rollbackSpawnSeedRow.
 func (m *Manager) markSpawnFailedTerminated(ctx context.Context, id domain.SessionID) {
 	_ = m.lcm.MarkTerminated(ctx, id)
-	m.cleanupSystemPromptDir(id)
+	m.cleanupSessionLaunchFiles(id)
 }
 
 // markSpawnFailedTerminatedWithoutWorkspace parks a spawn failure after the
@@ -2495,7 +2496,7 @@ func (m *Manager) markSpawnFailedTerminatedWithoutWorkspace(ctx context.Context,
 // fails, fall back to parking it terminated so a phantom row never looks live.
 func (m *Manager) rollbackSpawnSeedRow(ctx context.Context, id domain.SessionID) {
 	if deleted, err := m.store.DeleteSession(ctx, id); err == nil && deleted {
-		m.cleanupSystemPromptDir(id)
+		m.cleanupSessionLaunchFiles(id)
 		m.cleanupAttachments(ctx, id)
 		return
 	}
@@ -2519,7 +2520,7 @@ func (m *Manager) rollbackSpawn(ctx context.Context, id domain.SessionID) (delet
 		return false, false, fmt.Errorf("rollback %s: %w", id, err)
 	}
 	if deleted {
-		m.cleanupSystemPromptDir(id)
+		m.cleanupSessionLaunchFiles(id)
 		m.cleanupAttachments(ctx, id)
 		return true, false, nil
 	}
@@ -2590,7 +2591,7 @@ func (m *Manager) recordTermination(ctx context.Context, id domain.SessionID, dr
 	if err := m.lcm.MarkTerminated(ctx, id); err != nil {
 		return fmt.Errorf("kill %s: %w", id, errors.Join(err, markerErr))
 	}
-	m.cleanupSystemPromptDir(id)
+	m.cleanupSessionLaunchFiles(id)
 	if markerErr != nil {
 		return fmt.Errorf("kill %s: clear restore marker: %w", id, markerErr)
 	}
@@ -3558,7 +3559,7 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 	}
 	systemPromptFile, err := m.prepareSystemPromptFile(rec.ID, rec.Harness, systemPrompt)
 	if err != nil {
-		m.cleanupSystemPromptDir(rec.ID)
+		m.cleanupSessionLaunchFiles(rec.ID)
 		return RestoreResult{}, relaunchFailed("system prompt file", fmt.Errorf("%s %s: system prompt file: %w", operation, rec.ID, err))
 	}
 
@@ -3654,11 +3655,11 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 			systemPrompt, systemPromptFile, agentConfig, rec.Kind, rec.Harness, m.dataDir, env)
 	}
 	if err != nil {
-		m.cleanupSystemPromptDir(rec.ID)
+		m.cleanupSessionLaunchFiles(rec.ID)
 		return RestoreResult{}, relaunchFailed("launch command", fmt.Errorf("%s %s: %w", operation, rec.ID, err))
 	}
 	if requireNativeHistory && !forceFresh && mode != RestoreModeNative {
-		m.cleanupSystemPromptDir(rec.ID)
+		m.cleanupSessionLaunchFiles(rec.ID)
 		return RestoreResult{}, fmt.Errorf("%s %s: %w", operation, rec.ID, ErrNotResumable)
 	}
 	launchCfg := ports.LaunchConfig{
@@ -3677,12 +3678,12 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 	if delivery == ports.PromptDeliveryAfterStart && mode != RestoreModeNative {
 		afterStartPrompt, err = buildAfterStartPrompt(ctx, agent, launchCfg)
 		if err != nil {
-			m.cleanupSystemPromptDir(rec.ID)
+			m.cleanupSessionLaunchFiles(rec.ID)
 			return RestoreResult{}, relaunchFailed("after-start prompt", fmt.Errorf("%s %s: after-start prompt: %w", operation, rec.ID, err))
 		}
 	}
 	if err := m.validateAgentBinary(argv); err != nil {
-		m.cleanupSystemPromptDir(rec.ID)
+		m.cleanupSessionLaunchFiles(rec.ID)
 		return RestoreResult{}, relaunchFailed("agent binary", fmt.Errorf("%s %s: %w", operation, rec.ID, err))
 	}
 	m.augmentRuntimePATHForLaunchBinary(ctx, env, argv)
@@ -3693,21 +3694,21 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 		argv, err = m.wrapAgentProcessWithLaunchID(agent, rec.ID, env, argv, launchID, true)
 	}
 	if err != nil {
-		m.cleanupSystemPromptDir(rec.ID)
+		m.cleanupSessionLaunchFiles(rec.ID)
 		return RestoreResult{}, relaunchFailed("supervisor", fmt.Errorf("%s %s: supervisor: %w", operation, rec.ID, err))
 	}
 	if err := m.prepareRuntimeLaunch(ctx, agent, rec.ID, ws.Path, systemPrompt, systemPromptFile, agentConfig, env); err != nil {
-		m.cleanupSystemPromptDir(rec.ID)
+		m.cleanupSessionLaunchFiles(rec.ID)
 		return RestoreResult{}, relaunchFailed("runtime preparation", fmt.Errorf("%s %s: runtime preparation: %w", operation, rec.ID, err))
 	}
 	if err := m.lcm.PrepareLaunch(rec.ID, launchID); err != nil {
-		m.cleanupSystemPromptDir(rec.ID)
+		m.cleanupSessionLaunchFiles(rec.ID)
 		return RestoreResult{}, relaunchFailed("prepare launch", fmt.Errorf("%s %s: prepare launch: %w", operation, rec.ID, err))
 	}
 	defer m.lcm.CancelLaunch(rec.ID, launchID)
 	releaseCodexAdmission, err := m.acquireCodexControllerAdmission(ctx, rec.Harness)
 	if err != nil {
-		m.cleanupSystemPromptDir(rec.ID)
+		m.cleanupSessionLaunchFiles(rec.ID)
 		return RestoreResult{}, relaunchFailed("controller admission", fmt.Errorf("%s %s: %w", operation, rec.ID, err))
 	}
 	defer releaseCodexAdmission()
@@ -3724,7 +3725,7 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 		handle, err = m.restartRuntime(ctx, *restartHandle, runtimeCfg)
 	}
 	if err != nil {
-		m.cleanupSystemPromptDir(rec.ID)
+		m.cleanupSessionLaunchFiles(rec.ID)
 		return RestoreResult{}, relaunchFailed("runtime", fmt.Errorf("%s %s: runtime: %w", operation, rec.ID, agentlaunch.RedactError(err, project.Config.Env)))
 	}
 	// A runtime accepting Restart only proves that its supervisor was created.
@@ -3781,7 +3782,7 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 	}
 	if err := m.lcm.MarkSpawned(ctx, rec.ID, metadata); err != nil {
 		m.destroySpawnRuntimeAfterFailure(ctx, handle)
-		m.cleanupSystemPromptDir(rec.ID)
+		m.cleanupSessionLaunchFiles(rec.ID)
 		return RestoreResult{}, relaunchFailed("record launch", fmt.Errorf("%s %s: completed: %w", operation, rec.ID, err))
 	}
 	if initialization != nil {
@@ -3805,7 +3806,7 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 				_ = m.lcm.MarkTerminated(cleanupCtx, rec.ID)
 				cancel()
 			}
-			m.cleanupSystemPromptDir(rec.ID)
+			m.cleanupSessionLaunchFiles(rec.ID)
 			return RestoreResult{}, relaunchFailed("deliver prompt", fmt.Errorf("%s %s: deliver prompt: %w", operation, rec.ID, err))
 		}
 	}
@@ -5487,7 +5488,7 @@ func (m *Manager) Cleanup(ctx context.Context, project domain.ProjectID) (Cleanu
 		ws := workspaceInfo(rec)
 		if ws.Path == "" {
 			m.cleanupAgentWorkspace(ctx, rec, "")
-			m.cleanupSystemPromptDir(rec.ID)
+			m.cleanupSessionLaunchFiles(rec.ID)
 			continue
 		}
 		// Runtime teardown is keyed on the terminated session's own handle, not
@@ -5506,7 +5507,7 @@ func (m *Manager) Cleanup(ctx context.Context, project domain.ProjectID) (Cleanu
 			result.Skipped = append(result.Skipped, CleanupSkip{SessionID: rec.ID, Reason: reason})
 			continue
 		}
-		m.cleanupSystemPromptDir(rec.ID)
+		m.cleanupSessionLaunchFiles(rec.ID)
 		if reclaim == ports.WorkspaceReclaimAlreadyAbsent {
 			result.AlreadyGone = append(result.AlreadyGone, rec.ID)
 			continue
@@ -6194,7 +6195,11 @@ const artifactOutputPrompt = "## Artifact Output\n\n" +
 	"Do not commit the artifact deliverable to the git workspace. Do not push or open a PR/MR unless a later direct human instruction or authorized orchestrator scope update explicitly authorizes one in this same session. " +
 	"If the artifact request is unclear, ask the user what it should contain before writing it."
 
-func (m *Manager) cleanupSystemPromptDir(id domain.SessionID) {
+func (m *Manager) cleanupSessionLaunchFiles(id domain.SessionID) {
+	if err := qodercli.CleanupSettings(m.dataDir, string(id)); err != nil {
+		m.logger.Warn("qodercli settings cleanup failed", "session", id, "err", err)
+	}
+
 	dir := m.systemPromptDir(id)
 	if dir == "" {
 		return

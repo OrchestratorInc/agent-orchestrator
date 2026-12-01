@@ -267,7 +267,7 @@ func (m *Manager) cleanupTaskPreparation(ctx context.Context, prep *taskPreparat
 
 func (m *Manager) discardClaimedTaskPreparation(ctx context.Context, prep *taskPreparation) {
 	prep.cancel()
-	defer m.cleanupSystemPromptDir(prep.record.ID)
+	defer m.cleanupSessionLaunchFiles(prep.record.ID)
 	if err := m.cleanupTaskPreparation(ctx, prep); err != nil {
 		m.logger.Warn("claimed task preparation cleanup failed", "sessionID", prep.record.ID, "error", err)
 		m.taskPreparationsMu.Lock()

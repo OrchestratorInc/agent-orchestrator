@@ -115,47 +115,54 @@ func SettingsJSON(workspacePath string) (string, error) {
 	return string(encoded), nil
 }
 
-// SettingsArg returns the value AO passes to --settings: the path of an
-// AO-owned settings file when a data dir is available, otherwise the inline
-// JSON.
-//
-// Qoder CLI accepts either form, but it materializes an inline payload into a
-// content-addressed file in the shared system temp dir — one file per distinct
-// payload, never cleaned up. Writing the file ourselves under AO's data dir
-// keeps AO-owned state under AO's own root. A data dir that cannot be written
-// falls back to the inline form, which still launches.
+// SettingsArg writes settings below AO's data directory. Direct callers without
+// a managed data directory can use inline JSON, but managed launches must report
+// write errors instead of leaving unmanaged Qoder temporary files.
 func SettingsArg(dataDir, sessionKey, workspacePath string) (string, error) {
 	payload, err := SettingsJSON(workspacePath)
 	if err != nil {
 		return "", err
 	}
-	dir := strings.TrimSpace(dataDir)
-	key := safeSessionKey(sessionKey)
-	if dir == "" || key == "" {
+	dir := sessionSettingsDir(dataDir, sessionKey)
+	if dir == "" {
+		if strings.TrimSpace(dataDir) != "" {
+			return "", fmt.Errorf("qodercli: session ID required for managed settings")
+		}
 		return payload, nil
 	}
-	settingsDir := filepath.Join(dir, "agent-runtime", "qodercli", key)
-	if err := os.MkdirAll(settingsDir, 0o700); err == nil {
-		path := filepath.Join(settingsDir, "settings.json")
-		if err := os.WriteFile(path, []byte(payload), 0o600); err == nil {
-			return path, nil
-		}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", fmt.Errorf("qodercli: create settings directory: %w", err)
 	}
-	return payload, nil
+	path := filepath.Join(dir, "settings.json")
+	if err := os.WriteFile(path, []byte(payload), 0o600); err != nil {
+		return "", fmt.Errorf("qodercli: write settings: %w", err)
+	}
+	return path, nil
 }
 
-// safeSessionKey keeps an id usable as a single path segment.
-func safeSessionKey(sessionID string) string {
-	var b strings.Builder
-	for _, r := range strings.TrimSpace(sessionID) {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_', r == '.':
-			b.WriteRune(r)
-		default:
-			b.WriteByte('_')
-		}
+func sessionSettingsDir(dataDir, sessionID string) string {
+	if strings.TrimSpace(dataDir) == "" || strings.TrimSpace(sessionID) == "" {
+		return ""
 	}
-	return strings.Trim(b.String(), "._")
+	// The deterministic UUID keeps names portable without lossy sanitization
+	// or case-only differences on Windows.
+	return filepath.Join(dataDir, "agent-runtime", "qodercli", SessionUUID(sessionID))
+}
+
+// CleanupSettings removes only AO's managed file and its directory. An
+// unexpected file in the directory is deliberately left alone.
+func CleanupSettings(dataDir, sessionID string) error {
+	dir := sessionSettingsDir(dataDir, sessionID)
+	if dir == "" {
+		return nil
+	}
+	if err := os.Remove(filepath.Join(dir, "settings.json")); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if err := os.Remove(dir); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
 }
 
 // trustDirectories lists the workspace under both the path AO knows and its

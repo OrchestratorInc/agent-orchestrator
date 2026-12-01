@@ -621,6 +621,11 @@ retryProjection:
 		m.mu.Unlock()
 		return fmt.Errorf("%w: %s", ports.ErrSessionNotFound, id)
 	}
+	// A late Qoder response must not reopen a turn that already stopped.
+	if rec.Harness == domain.HarnessQoderCLI && s.Event == "elicitation-resolved" && rec.Activity.State != domain.ActivityWaitingInput {
+		m.mu.Unlock()
+		return nil
+	}
 	observedRevision := rec.Revision
 	now := m.clock()
 	if rec.IsTerminated {

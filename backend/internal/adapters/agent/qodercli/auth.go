@@ -37,21 +37,24 @@ func (p *Plugin) AuthStatus(ctx context.Context) (ports.AgentAuthStatus, error) 
 	probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 
-	out, err := aoprocess.CommandContext(probeCtx, binary, "status", "-o", "json").CombinedOutput()
+	out, _ := aoprocess.CommandContext(probeCtx, binary, "status", "-o", "json").CombinedOutput()
 	if probeCtx.Err() != nil {
 		return ports.AgentAuthStatusUnknown, probeCtx.Err()
 	}
 	if status, ok := authStatusFromOutput(out); ok {
-		if status == ports.AgentAuthStatusUnauthorized && hasCredentialEnv() {
-			return ports.AgentAuthStatusUnknown, nil
-		}
-		return status, nil
+		return effectiveAuthStatus(status), nil
 	}
 	// An unfamiliar non-zero result is not affirmative evidence of missing
 	// credentials. Keep this advisory probe unknown and let launch report the
 	// authoritative failure.
-	_ = err
 	return ports.AgentAuthStatusUnknown, nil
+}
+
+func effectiveAuthStatus(status ports.AgentAuthStatus) ports.AgentAuthStatus {
+	if status == ports.AgentAuthStatusUnauthorized && hasCredentialEnv() {
+		return ports.AgentAuthStatusUnknown
+	}
+	return status
 }
 
 func hasCredentialEnv() bool {
@@ -70,12 +73,12 @@ func authStatusFromOutput(out []byte) (ports.AgentAuthStatus, bool) {
 		return ports.AgentAuthStatusUnknown, false
 	}
 	var status struct {
-		LoggedIn bool `json:"logged_in"`
+		LoggedIn *bool `json:"logged_in"`
 	}
-	if json.Unmarshal(out[start:end+1], &status) != nil {
+	if json.Unmarshal(out[start:end+1], &status) != nil || status.LoggedIn == nil {
 		return ports.AgentAuthStatusUnknown, false
 	}
-	if status.LoggedIn {
+	if *status.LoggedIn {
 		return ports.AgentAuthStatusAuthorized, true
 	}
 	return ports.AgentAuthStatusUnauthorized, true

@@ -187,7 +187,7 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	}
 
 	agentSessionID := strings.TrimSpace(cfg.Session.Metadata[ports.MetadataKeyAgentSessionID])
-	if agentSessionID == "" && cfg.Session.ID != "" {
+	if !isUUID(agentSessionID) && cfg.Session.ID != "" {
 		agentSessionID = SessionUUID(cfg.Session.ID)
 	}
 	// A non-UUID resume argument is read as an index into the recent-session
