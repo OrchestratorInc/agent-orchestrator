@@ -136,13 +136,14 @@ func (f *fakeSessions) Restore(_ context.Context, id domain.SessionID) error {
 
 type fakeFolders struct {
 	events    *[]string
+	syncErr   error
 	removeErr error
 	removed   []domain.BotID
 }
 
 func (f *fakeFolders) SyncBotHome(_ context.Context, home domain.SessionID) error {
 	*f.events = append(*f.events, "sync "+string(home))
-	return nil
+	return f.syncErr
 }
 
 func (f *fakeFolders) RemoveBotFolders(_ context.Context, id domain.BotID) error {
@@ -556,5 +557,27 @@ func TestCreateNamesTheBotWhenUndoingItFails(t *testing.T) {
 	}
 	if bots, _ := svc.List(ctx); len(bots) != 0 {
 		t.Fatalf("listed %d bots after the cleanup finished", len(bots))
+	}
+}
+
+// A request is not sent when the home session's repo copies cannot be synced,
+// so the caller can fix the repo and retry without queuing it twice.
+func TestInvokeStopsWhenTheHomeCopiesCannotBeSynced(t *testing.T) {
+	svc, _, sessions, folders := newTestServiceWithFolders(t)
+	ctx := context.Background()
+	bot, err := svc.Create(ctx, CreateInput{Name: "b", Color: "blue", Repos: []RepoInput{{Path: "/src/web"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	folders.syncErr = errors.New("web: worktree add failed")
+	if err := svc.Invoke(ctx, bot.ID, InvokeInput{Message: "fix it"}); !errors.Is(err, folders.syncErr) {
+		t.Fatalf("Invoke err = %v, want the sync error", err)
+	}
+	if got := sessions.sent[bot.HomeSessionID]; len(got) != 0 {
+		t.Fatalf("request sent despite the failed sync: %q", got)
+	}
+	// Saving repos still succeeds; the sync there stays best effort.
+	if _, err := svc.ReplaceRepos(ctx, bot.ID, []RepoInput{{Path: "/src/web"}}); err != nil {
+		t.Fatalf("ReplaceRepos with a failing sync: %v", err)
 	}
 }

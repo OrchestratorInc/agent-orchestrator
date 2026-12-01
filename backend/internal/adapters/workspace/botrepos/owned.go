@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 )
 
 // ownedFile records, in a session folder, what Orchestrator put there, so a
@@ -20,9 +21,32 @@ const SetupMarkerPrefix = ".setup-pending-"
 type owned struct {
 	// Repos are the worktrees Ensure placed, by name.
 	Repos map[string]bool `json:"repos"`
-	// Files are the other entries Orchestrator made while preparing the
-	// folder for its agent, such as hook and skill folders.
+	// Files are the other paths Orchestrator made while preparing the folder
+	// for its agent, such as hook and skill folders and every file in them,
+	// relative to the folder with forward slashes.
 	Files map[string]bool `json:"files"`
+}
+
+// stray returns the first path under the top-level entry name that
+// Orchestrator did not record, or "" when it made all of it. Symlinks are not
+// followed.
+func (o owned) stray(folder, name string) (string, error) {
+	var found string
+	err := filepath.WalkDir(filepath.Join(folder, name), func(path string, _ os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(folder, path)
+		if err != nil {
+			return err
+		}
+		if !o.Files[filepath.ToSlash(rel)] {
+			found = rel
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	return found, err
 }
 
 func readOwned(folder string) (owned, error) {
@@ -82,35 +106,35 @@ func sortedNames(set map[string]bool) []string {
 }
 
 // Track runs prepare, which writes Orchestrator's own files into a session
-// folder (the agent's hooks, settings and skills), and records every entry it
-// added to the folder's top level, so Destroy can remove them later. Entries
-// that were already there are not claimed. They are recorded even when
-// prepare fails partway.
+// folder (the agent's hooks, settings and skills), and records every path it
+// added, at any depth, so Destroy can remove them later and keep anything the
+// agent added beside or inside them. Paths that were already there are not
+// claimed. They are recorded even when prepare fails partway.
 func (w *Workspace) Track(folder string, prepare func() error) error {
 	if err := w.inside(folder); err != nil {
 		return err
 	}
-	before, err := topLevelNames(folder)
+	before, err := preparedPaths(folder)
 	if err != nil {
 		return err
 	}
 	prepareErr := prepare()
-	after, err := topLevelNames(folder)
+	after, err := preparedPaths(folder)
 	if err != nil {
 		return errors.Join(prepareErr, err)
 	}
 	var added []string
-	for name := range after {
-		if !before[name] && name != ownedFile {
-			added = append(added, name)
+	for path := range after {
+		if !before[path] {
+			added = append(added, path)
 		}
 	}
 	if len(added) == 0 {
 		return prepareErr
 	}
 	if err := updateOwned(folder, func(o *owned) {
-		for _, name := range added {
-			o.Files[name] = true
+		for _, path := range added {
+			o.Files[path] = true
 		}
 	}); err != nil {
 		return errors.Join(prepareErr, err)
@@ -118,14 +142,41 @@ func (w *Workspace) Track(folder string, prepare func() error) error {
 	return prepareErr
 }
 
-func topLevelNames(folder string) (map[string]bool, error) {
+// preparedPaths lists every path in folder that preparing an agent could have
+// made, relative and with forward slashes. Repos (any top-level folder with a
+// .git) and Orchestrator's own bookkeeping are skipped. Symlinks are listed,
+// not followed.
+func preparedPaths(folder string) (map[string]bool, error) {
 	entries, err := os.ReadDir(folder)
 	if err != nil {
 		return nil, err
 	}
-	names := make(map[string]bool, len(entries))
+	paths := map[string]bool{}
 	for _, entry := range entries {
-		names[entry.Name()] = true
+		name := entry.Name()
+		if name == ownedFile || strings.HasPrefix(name, SetupMarkerPrefix) {
+			continue
+		}
+		top := filepath.Join(folder, name)
+		if entry.IsDir() {
+			if _, err := os.Lstat(filepath.Join(top, ".git")); err == nil {
+				continue
+			}
+		}
+		err := filepath.WalkDir(top, func(path string, _ os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			rel, err := filepath.Rel(folder, path)
+			if err != nil {
+				return err
+			}
+			paths[filepath.ToSlash(rel)] = true
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
 	}
-	return names, nil
+	return paths, nil
 }

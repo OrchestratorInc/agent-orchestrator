@@ -181,12 +181,7 @@ type botSpawn struct {
 // caller: it comes from the parent session, so a session can only start work
 // for its own bot.
 func (m *Manager) isBotSpawn(ctx context.Context, cfg *ports.SpawnConfig) (bool, error) {
-	if cfg.ProjectID != "" {
-		if cfg.BotID != "" || cfg.Kind == domain.KindBot {
-			return false, fmt.Errorf("%w: a bot session has no project", ErrBotSpawnInvalid)
-		}
-		return false, nil
-	}
+	// A bot session is never forked, into a project or anywhere else.
 	if cfg.Fork != nil && cfg.Fork.SourceSessionID != "" {
 		source, ok, err := m.store.GetSession(ctx, cfg.Fork.SourceSessionID)
 		if err != nil {
@@ -195,6 +190,12 @@ func (m *Manager) isBotSpawn(ctx context.Context, cfg *ports.SpawnConfig) (bool,
 		if ok && m.isBotSession(source) {
 			return false, fmt.Errorf("fork: %w", ErrBotSessionUnsupported)
 		}
+	}
+	if cfg.ProjectID != "" {
+		if cfg.BotID != "" || cfg.Kind == domain.KindBot {
+			return false, fmt.Errorf("%w: a bot session has no project", ErrBotSpawnInvalid)
+		}
+		return false, nil
 	}
 	if cfg.ParentSessionID != "" {
 		parent, ok, err := m.store.GetSession(ctx, cfg.ParentSessionID)
@@ -218,6 +219,10 @@ func (m *Manager) isBotSpawn(ctx context.Context, cfg *ports.SpawnConfig) (bool,
 			return false, ErrBotRepoOutsideBot
 		}
 		return false, nil
+	}
+	if cfg.Kind != domain.KindBot && cfg.ParentSessionID == "" {
+		// A worker's bot comes from its parent, never from the caller alone.
+		return false, fmt.Errorf("%w: a bot worker starts from its bot's home session", ErrBotSpawnInvalid)
 	}
 	return true, nil
 }

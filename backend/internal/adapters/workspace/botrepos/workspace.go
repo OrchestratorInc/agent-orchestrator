@@ -109,8 +109,9 @@ func (w *Workspace) Ensure(ctx context.Context, folder string, repos []Repo) ([]
 	return placed, nil
 }
 
-// Reconcile removes the worktrees in folder that repos no longer describe: a
-// name that was dropped, or a name confirmed to point at another clone. A
+// Reconcile removes the worktrees Orchestrator placed in folder that repos no
+// longer describe: a name that was dropped, or a name confirmed to point at
+// another clone. Worktrees it did not place are left alone. A
 // copy whose identity cannot be read is kept. It never forces: a copy with
 // uncommitted changes is kept and reported. It is for a home session's
 // copies, so Ensure can then lay out the current repos. Folders that are not
@@ -126,6 +127,10 @@ func (w *Workspace) Reconcile(ctx context.Context, folder string, repos []Repo) 
 	if err != nil {
 		return err
 	}
+	ledger, err := readOwned(folder)
+	if err != nil {
+		return err
+	}
 	source := make(map[string]string, len(repos))
 	for _, repo := range repos {
 		source[repo.Name] = repo.Path
@@ -133,7 +138,8 @@ func (w *Workspace) Reconcile(ctx context.Context, folder string, repos []Repo) 
 	var errs []error
 	for _, entry := range entries {
 		dir := filepath.Join(folder, entry.Name())
-		if !entry.IsDir() || !isWorktreeDir(dir) {
+		// Only copies Orchestrator placed: a worktree the agent made is its own.
+		if !ledger.Repos[entry.Name()] || !entry.IsDir() || !isWorktreeDir(dir) {
 			continue
 		}
 		if path, ok := source[entry.Name()]; ok {
@@ -318,6 +324,13 @@ func (w *Workspace) ownedWorktrees(ctx context.Context, folder string, entries [
 			}
 			worktrees = append(worktrees, dir)
 		case owned.Files[name]:
+			// Everything below an entry Orchestrator made must be its too:
+			// the agent may have written its own files inside it.
+			if stray, err := owned.stray(folder, name); err != nil {
+				return nil, err
+			} else if stray != "" {
+				return nil, fmt.Errorf("%s was not put there by Orchestrator: %w", filepath.Join(folder, stray), ErrDirty)
+			}
 		default:
 			return nil, fmt.Errorf("%s was not put there by Orchestrator: %w", dir, ErrDirty)
 		}
@@ -467,11 +480,28 @@ func (w *Workspace) branchExists(ctx context.Context, repo, branch string) bool 
 }
 
 // inside refuses a folder outside the root, so a bad id can never point
-// a removal elsewhere.
+// a removal elsewhere. Agents work in these folders, so a folder (or a folder
+// above it, up to the root) replaced by a symlink is refused too: it could
+// lead a removal or a new worktree outside the root. The root itself may be
+// reached through a symlink.
 func (w *Workspace) inside(folder string) error {
 	rel, err := filepath.Rel(w.root, filepath.Clean(folder))
 	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
 		return fmt.Errorf("%s is not inside %s", folder, w.root)
+	}
+	path := w.root
+	for _, part := range strings.Split(rel, string(filepath.Separator)) {
+		path = filepath.Join(path, part)
+		info, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%s is a symlink; bot folders must be real folders inside %s", path, w.root)
+		}
 	}
 	return nil
 }

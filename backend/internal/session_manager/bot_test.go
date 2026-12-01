@@ -18,11 +18,15 @@ import (
 // botFakeStore adds bot reads to the shared fakeStore.
 type botFakeStore struct {
 	*fakeStore
-	bots  map[domain.BotID]domain.Bot
-	repos map[domain.BotID][]domain.BotRepo
+	bots      map[domain.BotID]domain.Bot
+	repos     map[domain.BotID][]domain.BotRepo
+	getBotErr error
 }
 
 func (s *botFakeStore) GetBot(_ context.Context, id domain.BotID) (domain.Bot, bool, error) {
+	if s.getBotErr != nil {
+		return domain.Bot{}, false, s.getBotErr
+	}
 	bot, ok := s.bots[id]
 	return bot, ok, nil
 }
@@ -221,6 +225,8 @@ func TestBotSpawnRefusals(t *testing.T) {
 		{"terminal", ports.SpawnConfig{Kind: domain.KindWorker, ParentSessionID: home.ID, BotRepoNames: []string{"web"}, RequestedMode: domain.SessionModeTUI}, ErrBotChatOnly},
 		{"fork", ports.SpawnConfig{Kind: domain.KindWorker, Fork: &ports.SpawnFork{SourceSessionID: home.ID}}, ErrBotSessionUnsupported},
 		{"unknown bot", ports.SpawnConfig{Kind: domain.KindBot, BotID: "nope"}, domain.ErrBotNotFound},
+		{"project fork of a bot session", ports.SpawnConfig{Kind: domain.KindWorker, ProjectID: "mer", Fork: &ports.SpawnFork{SourceSessionID: home.ID}}, ErrBotSessionUnsupported},
+		{"worker without a parent", ports.SpawnConfig{Kind: domain.KindWorker, BotID: "bot-1", BotRepoNames: []string{"web"}}, ErrBotSpawnInvalid},
 		{"another bot's parent", ports.SpawnConfig{Kind: domain.KindWorker, BotID: "bot-2", ParentSessionID: home.ID, BotRepoNames: []string{"web"}}, ErrBotSpawnInvalid},
 	}
 	before := len(f.st.sessions)
@@ -685,5 +691,89 @@ func TestBotTeardownKeepsTheAgentsWorkAtTheFolderRoot(t *testing.T) {
 	}
 	if _, err := os.Stat(f.folder(home.ID)); !os.IsNotExist(err) {
 		t.Fatalf("home folder kept: %v", err)
+	}
+}
+
+// A bot session on an agent whose only permission mode is its default gets
+// that mode, not AO's Auto, unless permissions were chosen.
+func TestBotSpawnKeepsADefaultOnlyAgentsPermissionMode(t *testing.T) {
+	f := newBotFixture(t)
+	f.chat.permissionModes = []ports.PermissionMode{ports.PermissionModeDefault}
+	got, err := f.m.botAgentConfig(context.Background(), ports.SpawnConfig{Harness: domain.HarnessClaudeCode}, domain.RoleOverride{})
+	if err != nil || got.Permissions != ports.PermissionModeDefault {
+		t.Fatalf("implicit permissions = %q, %v; want default", got.Permissions, err)
+	}
+	got, err = f.m.botAgentConfig(context.Background(), ports.SpawnConfig{Harness: domain.HarnessClaudeCode,
+		AgentConfig: ports.AgentConfig{Permissions: ports.PermissionModeAuto}}, domain.RoleOverride{})
+	if err != nil || got.Permissions != ports.PermissionModeAuto {
+		t.Fatalf("chosen permissions = %q, %v; want auto kept", got.Permissions, err)
+	}
+}
+
+// A worker whose repo cleanup step failed at kill keeps its folder, and a bot
+// delete runs the step again instead of removing the folder without it.
+func TestBotDeleteRerunsAFailedCleanupStep(t *testing.T) {
+	f := newBotFixture(t)
+	ctx := context.Background()
+	block := filepath.Join(t.TempDir(), "block")
+	if err := os.WriteFile(block, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ran := filepath.Join(t.TempDir(), "ran")
+	f.st.repos["bot-1"][0].Setup.PreRemove = []string{"test ! -e '" + block + "' && touch '" + ran + "'"}
+	home := f.spawnHome(t)
+	worker := f.spawnWorker(t, home, "web")
+	folder := f.folder(worker.ID)
+	for _, id := range []domain.SessionID{home.ID, worker.ID} {
+		if _, err := f.m.Kill(ctx, id); err != nil {
+			t.Fatalf("kill %s: %v", id, err)
+		}
+	}
+	if _, err := os.Stat(folder); err != nil {
+		t.Fatalf("worker folder removed although its cleanup step failed: %v", err)
+	}
+	if err := f.m.RemoveBotFolders(ctx, "bot-1"); err != nil {
+		t.Fatalf("remove bot folders: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(folder, "web")); err != nil {
+		t.Fatalf("bot delete removed a folder whose cleanup step still fails: %v", err)
+	}
+	if _, err := os.Stat(f.folder(home.ID)); !os.IsNotExist(err) {
+		t.Fatalf("home folder kept: %v", err)
+	}
+
+	if err := os.Remove(block); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.m.RemoveBotFolders(ctx, "bot-1"); err != nil {
+		t.Fatalf("remove bot folders again: %v", err)
+	}
+	if _, err := os.Stat(ran); err != nil {
+		t.Fatalf("cleanup step did not run before removal: %v", err)
+	}
+	if _, err := os.Stat(filepath.Dir(folder)); !os.IsNotExist(err) {
+		t.Fatalf("bot folder still there: %v", err)
+	}
+}
+
+// A worker's folder is kept when its bot cannot be read, since its repos'
+// cleanup steps could not run; only a deleted bot's folder goes without them.
+func TestBotCleanupKeepsTheFolderWhenTheBotCannotBeRead(t *testing.T) {
+	f := newBotFixture(t)
+	ctx := context.Background()
+	home := f.spawnHome(t)
+	worker := f.spawnWorker(t, home, "web")
+	rec := f.st.sessions[worker.ID]
+	f.st.getBotErr = errors.New("database is locked")
+	if _, refusal := f.m.cleanupBotOne(ctx, rec); refusal != refusedTeardownFailed {
+		t.Fatalf("refusal = %+v, want teardown failed", refusal)
+	}
+	if _, err := os.Stat(f.folder(worker.ID)); err != nil {
+		t.Fatalf("folder removed: %v", err)
+	}
+	f.st.getBotErr = nil
+	delete(f.st.bots, "bot-1")
+	if _, refusal := f.m.cleanupBotOne(ctx, rec); refusal.refused() {
+		t.Fatalf("cleanup of a deleted bot's worker refused: %+v", refusal)
 	}
 }

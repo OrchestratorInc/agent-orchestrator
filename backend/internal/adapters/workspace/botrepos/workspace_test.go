@@ -511,3 +511,104 @@ func TestDestroyKeepsAReplacedWorktree(t *testing.T) {
 		t.Fatalf("the agent's repo was removed: %v", err)
 	}
 }
+
+// A file the agent writes inside a folder Orchestrator prepared is the
+// agent's work too.
+func TestDestroyKeepsAgentFilesInsidePreparedFolders(t *testing.T) {
+	ctx := context.Background()
+	web := newRepo(t, "web")
+	w := New(filepath.Join(t.TempDir(), "bots"))
+	folder, _ := w.SessionDir("bot-1", "s-1")
+	if _, err := w.Ensure(ctx, folder, []Repo{{Name: "web", Path: web, Ref: "main", Branch: "w"}}); err != nil {
+		t.Fatal(err)
+	}
+	settings := filepath.Join(folder, ".claude", "settings.json")
+	if err := w.Track(folder, func() error {
+		if err := os.MkdirAll(filepath.Dir(settings), 0o750); err != nil {
+			return err
+		}
+		return os.WriteFile(settings, []byte("{}"), 0o600)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Orchestrator's own file changing is fine; a new file is the agent's.
+	if err := os.WriteFile(settings, []byte(`{"x":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	command := filepath.Join(folder, ".claude", "commands", "deploy.md")
+	if err := os.MkdirAll(filepath.Dir(command), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(command, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Destroy(ctx, folder, false); !errors.Is(err, ErrDirty) {
+		t.Fatalf("Destroy with an agent file inside .claude: %v", err)
+	}
+	if _, err := os.Stat(command); err != nil {
+		t.Fatalf("agent file removed: %v", err)
+	}
+	if err := os.RemoveAll(filepath.Dir(command)); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Destroy(ctx, folder, false); err != nil {
+		t.Fatalf("Destroy with only Orchestrator's files: %v", err)
+	}
+}
+
+// Reconcile drops only the copies Orchestrator placed; a worktree the agent
+// added itself stays.
+func TestReconcileLeavesWorktreesTheAgentMade(t *testing.T) {
+	ctx := context.Background()
+	web := newRepo(t, "web")
+	w := New(filepath.Join(t.TempDir(), "bots"))
+	folder, _ := w.SessionDir("bot-1", "home")
+	if _, err := w.Ensure(ctx, folder, []Repo{{Name: "web", Path: web, Ref: "main"}}); err != nil {
+		t.Fatal(err)
+	}
+	investigation := filepath.Join(folder, "investigation")
+	git(t, web, "worktree", "add", "--detach", investigation, "main")
+	if err := w.Reconcile(ctx, folder, nil); err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(folder, "web")); !os.IsNotExist(err) {
+		t.Fatalf("dropped copy still there: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(investigation, ".git")); err != nil {
+		t.Fatalf("the agent's worktree was removed: %v", err)
+	}
+}
+
+// A session folder replaced by a symlink is refused, so nothing is placed or
+// removed outside the root through it.
+func TestSymlinkedSessionFolderIsRefused(t *testing.T) {
+	ctx := context.Background()
+	web := newRepo(t, "web")
+	w := New(filepath.Join(t.TempDir(), "bots"))
+	folder, _ := w.SessionDir("bot-1", "s-1")
+	if err := os.MkdirAll(filepath.Dir(folder), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	keep := filepath.Join(outside, "keep.txt")
+	if err := os.WriteFile(keep, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, folder); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Ensure(ctx, folder, []Repo{{Name: "web", Path: web, Ref: "main", Branch: "w"}}); err == nil {
+		t.Fatal("Ensure through a symlinked session folder succeeded")
+	}
+	for _, force := range []bool{false, true} {
+		if err := w.Destroy(ctx, folder, force); err == nil {
+			t.Fatalf("Destroy(force=%v) through a symlinked session folder succeeded", force)
+		}
+	}
+	if _, err := os.Stat(keep); err != nil {
+		t.Fatalf("file outside the root removed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(outside, "web")); !os.IsNotExist(err) {
+		t.Fatalf("worktree placed outside the root: %v", err)
+	}
+}

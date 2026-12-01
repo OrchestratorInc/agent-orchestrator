@@ -308,7 +308,12 @@ func (s *Service) ReplaceRepos(ctx context.Context, id domain.BotID, in []RepoIn
 	if err != nil {
 		return nil, err
 	}
-	s.syncHome(ctx, bot)
+	// The repos are already saved; a stopped home session gets its copies
+	// when it next starts, and the next invocation syncs again, so a failure
+	// here is only logged.
+	if err := s.syncHome(ctx, bot); err != nil {
+		s.logger.Warn("bot home: sync repo copies", "bot", bot.ID, "session", bot.HomeSessionID, "error", err)
+	}
 	s.sendContext(ctx, bot, stored)
 	return stored, nil
 }
@@ -343,15 +348,15 @@ func (s *Service) remove(ctx context.Context, id domain.BotID) error {
 }
 
 // syncHome brings a running home session's repo copies in line with the
-// bot's repos. A stopped home session gets them when it next starts, so a
-// failure is only logged.
-func (s *Service) syncHome(ctx context.Context, bot domain.Bot) {
+// bot's repos.
+func (s *Service) syncHome(ctx context.Context, bot domain.Bot) error {
 	if s.folders == nil || bot.HomeSessionID == "" {
-		return
+		return nil
 	}
 	if err := s.folders.SyncBotHome(ctx, bot.HomeSessionID); err != nil {
-		s.logger.Warn("bot home: sync repo copies", "bot", bot.ID, "session", bot.HomeSessionID, "error", err)
+		return fmt.Errorf("sync the repo copies of bot %s: %w", bot.ID, err)
 	}
+	return nil
 }
 
 // killSessions kills a bot's live sessions. The home session goes first so it

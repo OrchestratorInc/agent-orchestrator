@@ -58,8 +58,10 @@ func (s *Service) Invoke(ctx context.Context, id domain.BotID, in InvokeInput) e
 		if err := s.sessions.Restore(ctx, home); err != nil {
 			return fmt.Errorf("start the home session of bot %s: %w", id, err)
 		}
-	} else {
-		s.syncHome(ctx, bot)
+	} else if err := s.syncHome(ctx, bot); err != nil {
+		// Not sent: the bot would work from stale copies, and a retry after
+		// fixing the repo must not queue the request twice.
+		return err
 	}
 	return s.sessions.Send(ctx, home, invocationText(message, in), nil)
 }

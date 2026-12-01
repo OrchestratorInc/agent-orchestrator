@@ -71,6 +71,13 @@ func (m *Manager) cleanupBotOne(ctx context.Context, rec domain.SessionRecord) (
 		defer release()
 	}
 	src, srcErr := m.sessionSource(ctx, rec)
+	if srcErr != nil && !errors.Is(srcErr, domain.ErrBotNotFound) {
+		// Without the bot's repos their cleanup steps cannot run; keep the
+		// folder so a later cleanup runs them. Only a deleted bot's folder is
+		// removed without them, as there is nothing left to read them from.
+		m.logger.Warn("bot cleanup: cannot load the bot's repos; keeping the folder", "sessionID", rec.ID, "error", srcErr)
+		return ports.WorkspaceReclaimRemoved, refusedTeardownFailed
+	}
 	if srcErr == nil {
 		if err := m.runBotPreRemove(src); err != nil {
 			m.logger.Warn("bot cleanup: repo cleanup step failed; keeping the folder", "sessionID", rec.ID, "error", err)
@@ -526,29 +533,70 @@ func (m *Manager) SyncBotHome(ctx context.Context, id domain.SessionID) error {
 	return nil
 }
 
-// RemoveBotFolders removes a deleted bot's folder: every session folder in it,
-// with their worktrees unregistered from the bot's repos. As when a session is
-// archived, nothing is forced: a folder with uncommitted changes stays for
-// `ao session cleanup` to retry, and the delete goes on. Branches stay in the
-// repos. The caller has ended the bot's sessions first.
+// RemoveBotFolders removes a bot's folder when the bot is deleted, the way
+// archiving removes a session's: each worker's folder goes through the same
+// cleanup as a kill, running its repos' cleanup steps again, so a folder whose
+// steps failed or that holds uncommitted work is kept. Each kept folder is
+// recorded on its session for `ao session cleanup`, and the bot folder stays
+// around them. The home session's copies and folders no session owns are
+// removed last, never forced.
 func (m *Manager) RemoveBotFolders(ctx context.Context, bot domain.BotID) error {
-	kept, err := m.botWorkspace().DestroyBot(ctx, string(bot))
-	for _, k := range kept {
-		m.logger.Warn("bot delete: session folder kept", "bot", bot, "folder", k.Folder, "error", k.Err)
-		// Record why on the session that owns the folder (the folder is named
-		// after it), so `ao session cleanup` retries it. A home session's kill
-		// recorded nothing to clean, since its folder waited for this delete.
-		rec, ok, getErr := m.store.GetSession(ctx, domain.SessionID(filepath.Base(k.Folder)))
-		if getErr != nil || !ok {
+	dir, err := m.botWorkspace().BotDir(string(bot))
+	if err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	kept := 0
+	for _, entry := range entries {
+		if !entry.IsDir() {
 			continue
 		}
-		refusal := refusedTeardownFailed
-		if errors.Is(k.Err, botrepos.ErrDirty) {
-			refusal = refusedDirty
+		folder := filepath.Join(dir, entry.Name())
+		rec, ok, getErr := m.store.GetSession(ctx, domain.SessionID(entry.Name()))
+		if getErr != nil {
+			return fmt.Errorf("load session %s: %w", entry.Name(), getErr)
 		}
-		if recErr := m.recordWorkspaceCleanupResult(ctx, rec, refusal, false); recErr != nil {
-			m.logger.Warn("record kept bot session folder", "sessionID", rec.ID, "error", recErr)
+		if ok && rec.Kind != domain.KindBot && rec.Metadata.WorkspacePath != "" {
+			if _, refusal := m.cleanupBotOne(ctx, rec); refusal.refused() {
+				kept++
+				m.logger.Warn("bot delete: worker folder kept", "bot", bot, "sessionID", rec.ID, "reason", refusal.reason)
+				if recErr := m.recordWorkspaceCleanupResult(ctx, rec, refusal, false); recErr != nil {
+					m.logger.Warn("record kept bot session folder", "sessionID", rec.ID, "error", recErr)
+				}
+				continue
+			}
+			m.recordSettledWorkspaceCleanup(ctx, rec, domain.DispositionRemoved)
+			continue
+		}
+		// The home session's copies, or a folder no session owns.
+		if err := m.botWorkspace().Destroy(ctx, folder, false); err != nil {
+			kept++
+			m.logger.Warn("bot delete: session folder kept", "bot", bot, "folder", folder, "error", err)
+			if !ok {
+				continue
+			}
+			// A home session's kill recorded nothing to clean, since its
+			// folder waited for this delete; record why it is kept so
+			// `ao session cleanup` retries it.
+			refusal := refusedTeardownFailed
+			if errors.Is(err, botrepos.ErrDirty) {
+				refusal = refusedDirty
+			}
+			if recErr := m.recordWorkspaceCleanupResult(ctx, rec, refusal, false); recErr != nil {
+				m.logger.Warn("record kept bot session folder", "sessionID", rec.ID, "error", recErr)
+			}
 		}
 	}
+	if kept > 0 {
+		// The bot folder stays around the kept folders.
+		return nil
+	}
+	_, err = m.botWorkspace().DestroyBot(ctx, string(bot))
 	return err
 }
