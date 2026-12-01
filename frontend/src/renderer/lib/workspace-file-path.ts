@@ -56,17 +56,27 @@ function fileBasename(path: string): string {
 	return slash >= 0 ? path.slice(slash + 1) : path;
 }
 
-function matchesPathSuffix(normalized: string, candidate: string): boolean {
-	if (candidate.endsWith(`/${normalized}`)) return true;
-	if (!normalized.endsWith(`/${candidate}`)) return false;
-	const prefix = normalized.slice(0, normalized.length - candidate.length - 1);
-	// Reject shell commands such as `vitest run ./src/a.ts`, `cat /repo/src/a.ts`,
-	// or space-separated absolute paths while still allowing absolute paths whose
-	// parent directories contain spaces.
+function isValidPathPrefix(normalized: string, prefix: string): boolean {
+	// Reject shell commands such as `vitest run src/a.tsx src/b.tsx`,
+	// `vitest run ./src/a.ts`, `cat /repo/src/a.ts`, or space-separated
+	// absolute paths while still allowing absolute paths whose parent
+	// directories contain spaces.
 	if (isAbsoluteFileReference(normalized)) {
 		return !/\s(?:\/|\.(?:\/|$))/.test(prefix);
 	}
 	return !/\s/.test(prefix);
+}
+
+function matchesPathSuffix(normalized: string, candidate: string): boolean {
+	if (candidate.endsWith(`/${normalized}`)) return true;
+	if (!normalized.endsWith(`/${candidate}`)) return false;
+	const prefix = normalized.slice(0, normalized.length - candidate.length - 1);
+	return isValidPathPrefix(normalized, prefix);
+}
+
+function allowsBasenameFallback(normalized: string): boolean {
+	const slash = normalized.lastIndexOf("/");
+	return slash < 0 || isValidPathPrefix(normalized, normalized.slice(0, slash));
 }
 
 /** Resolve a file reference only when it identifies a known workspace file. */
@@ -84,7 +94,7 @@ export function findWorkspaceFilePath(
 	const suffixes = paths.filter((path) => matchesPathSuffix(normalized, normalizeWorkspacePath(path)));
 	if (suffixes.length === 1) return suffixes[0];
 
-	if (normalized.includes("/")) return undefined;
+	if (!allowsBasenameFallback(normalized)) return undefined;
 
 	const base = fileBasename(normalized);
 	const byBase = paths.filter((path) => fileBasename(normalizeWorkspacePath(path)) === base);
@@ -122,7 +132,7 @@ export function createWorkspaceFileLookup(paths: readonly string[]): (reference:
 		const candidates = index.byBasename.get(fileBasename(normalized)) ?? [];
 		const suffixes = candidates.filter(({ normalized: candidate }) => matchesPathSuffix(normalized, candidate));
 		if (suffixes.length === 1) return suffixes[0]?.path;
-		if (normalized.includes("/")) return undefined;
+		if (!allowsBasenameFallback(normalized)) return undefined;
 		return candidates.length === 1 ? candidates[0]?.path : undefined;
 	};
 	return (reference) => {
