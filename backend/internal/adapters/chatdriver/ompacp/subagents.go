@@ -24,8 +24,11 @@ import (
 //     exitCode, output, error?, aborted?};
 //   - async: {state, jobId} for a run in the background.
 //
-// The rewrite marks the launch, turns each tool a child reports into a step
-// under it, and each child's result into its report.
+// The rewrite marks a one-task call as the launch, turns each tool its child
+// reports into a step under it, and the child's result into its report. A
+// batch is one call for several children, each with its own steps and result,
+// so each child gets a launch of its own instead (see batchChild), and the
+// batch call stays an ordinary tool call.
 
 const (
 	// launchTool is the name the renderer lists as a launch.
@@ -39,6 +42,22 @@ type ompLaunch struct {
 	steps    map[string]bool
 	reported map[string]bool
 	count    int
+	// batch is a call with tasks: its children are launches of their own,
+	// by child id, filed in the order they first appear.
+	batch    bool
+	children map[string]*batchChild
+	order    []string
+	// background is set once the async state says the call runs on after it
+	// returns; ended once the call itself has completed or failed.
+	background bool
+	ended      acpsdk.ToolCallStatus
+}
+
+// batchChild is one child of a batch, filed as a launch of its own named by
+// the batch call and the child's id.
+type batchChild struct {
+	id      string
+	settled bool
 }
 
 // subagentRewriter is one conversation's rewrite. It is called in wire order
@@ -57,7 +76,13 @@ func (r *subagentRewriter) rewrite(update acpsdk.SessionUpdate) []acpsdk.Session
 	switch {
 	case update.ToolCall != nil:
 		call := update.ToolCall
-		if input, ok := call.RawInput.(map[string]any); ok && isTaskInput(input) {
+		input, ok := call.RawInput.(map[string]any)
+		if !ok {
+			break
+		}
+		if isBatchInput(input) {
+			r.add(string(call.ToolCallId)).batch = true
+		} else if isTaskInput(input) {
 			r.add(string(call.ToolCallId))
 			call.Meta = withClaude(call.Meta, map[string]any{"toolName": launchTool})
 		}
@@ -70,46 +95,141 @@ func (r *subagentRewriter) rewrite(update acpsdk.SessionUpdate) []acpsdk.Session
 		}
 		details := taskDetails(call.RawOutput)
 		if details == nil {
+			if launch.batch && call.Status != nil {
+				return append([]acpsdk.SessionUpdate{update}, r.endBatch(id, launch, *call.Status)...)
+			}
 			break
 		}
 		out := []acpsdk.SessionUpdate{update}
 		if async, ok := details["async"].(map[string]any); ok {
 			if state, _ := async["state"].(string); state == "running" {
 				// A background run: its launch settles before its children do.
-				call.Meta = withClaude(call.Meta, map[string]any{"toolName": launchTool, "background": true})
+				launch.background = true
+				if !launch.batch {
+					call.Meta = withClaude(call.Meta, map[string]any{"toolName": launchTool, "background": true})
+				}
+			}
+		}
+		if launch.batch {
+			// The children are in their own rows; the batch call keeps only
+			// what the tool says to the model.
+			text := contentText(call.RawOutput)
+			call.RawOutput = nil
+			if text != "" {
+				call.RawOutput = text
 			}
 		}
 		for _, entry := range list(details["progress"]) {
-			out = append(out, r.progressSteps(id, launch, entry)...)
+			parent, filed := r.parentOf(id, launch, entry)
+			out = append(out, filed...)
+			out = append(out, r.progressSteps(parent, launch, entry)...)
 		}
 		for _, entry := range list(details["results"]) {
-			if report, ok := r.result(id, launch, entry); ok {
-				out = append(out, report)
-			}
+			parent, filed := r.parentOf(id, launch, entry)
+			out = append(out, filed...)
+			out = append(out, r.result(parent, launch, entry)...)
+		}
+		if launch.batch && call.Status != nil {
+			out = append(out, r.endBatch(id, launch, *call.Status)...)
 		}
 		return out
 	}
 	return []acpsdk.SessionUpdate{update}
 }
 
-func (r *subagentRewriter) add(id string) {
-	if r.launches[id] != nil {
-		return
+func (r *subagentRewriter) add(id string) *ompLaunch {
+	if launch := r.launches[id]; launch != nil {
+		return launch
 	}
 	if len(r.order) >= maxLaunches {
 		delete(r.launches, r.order[0])
 		r.order = r.order[1:]
 	}
-	r.launches[id] = &ompLaunch{steps: map[string]bool{}, reported: map[string]bool{}}
+	launch := &ompLaunch{steps: map[string]bool{}, reported: map[string]bool{}, children: map[string]*batchChild{}}
+	r.launches[id] = launch
 	r.order = append(r.order, id)
+	return launch
+}
+
+// parentOf is the launch a progress or result entry files under: the call
+// itself for one task, or the child's own launch in a batch, filed the first
+// time the child appears. A child seen only after its batch call ended starts
+// settled the way the call ended.
+func (r *subagentRewriter) parentOf(callID string, launch *ompLaunch, entry map[string]any) (string, []acpsdk.SessionUpdate) {
+	if !launch.batch {
+		return callID, nil
+	}
+	child, _ := entry["id"].(string)
+	if child == "" {
+		return "", nil
+	}
+	childID := childLaunchID(callID, child)
+	if launch.children[child] != nil {
+		return childID, nil
+	}
+	state := &batchChild{id: child}
+	launch.children[child] = state
+	launch.order = append(launch.order, child)
+	title := strings.TrimSpace(stringOf(entry["description"]))
+	task := strings.TrimSpace(stringOf(entry["task"]))
+	if title == "" {
+		title, _, _ = strings.Cut(task, "\n")
+	}
+	if title == "" {
+		title = child
+	}
+	input := map[string]any{"description": title}
+	if agent := strings.TrimSpace(stringOf(entry["agent"])); agent != "" {
+		input["subagent_type"] = agent
+	}
+	if task != "" {
+		input["prompt"] = task
+	}
+	status := acpsdk.ToolCallStatusInProgress
+	claude := map[string]any{"toolName": launchTool}
+	if launch.ended != "" {
+		state.settled = true
+		status = launch.ended
+		if launch.background {
+			claude["background"] = true
+		}
+	}
+	start := acpsdk.StartToolCall(acpsdk.ToolCallId(childID), title,
+		acpsdk.WithStartKind(acpsdk.ToolKindOther), acpsdk.WithStartStatus(status), acpsdk.WithStartRawInput(input))
+	start.ToolCall.Meta = map[string]any{"claudeCode": claude}
+	return childID, []acpsdk.SessionUpdate{start}
+}
+
+// endBatch settles, once the batch call has completed or failed, each child
+// launch that has not reported: the way the call ended, or, for a background
+// run, completed as a background launch that waits for its report.
+func (r *subagentRewriter) endBatch(callID string, launch *ompLaunch, status acpsdk.ToolCallStatus) []acpsdk.SessionUpdate {
+	if launch.ended != "" || (status != acpsdk.ToolCallStatusCompleted && status != acpsdk.ToolCallStatusFailed) {
+		return nil
+	}
+	launch.ended = status
+	var out []acpsdk.SessionUpdate
+	for _, child := range launch.order {
+		state := launch.children[child]
+		if state.settled {
+			continue
+		}
+		state.settled = true
+		settle := acpsdk.UpdateToolCall(acpsdk.ToolCallId(childLaunchID(callID, child)), acpsdk.WithUpdateStatus(status))
+		if launch.background {
+			settle.ToolCallUpdate.Meta = map[string]any{"claudeCode": map[string]any{"background": true}}
+		}
+		out = append(out, settle)
+	}
+	return out
 }
 
 // progressSteps are the tools one child has reported that are not filed yet,
-// as steps under the launch. recentTools is a window: a call already filed is
+// as steps under its launch. recentTools is a window: a call already filed is
 // told by its child, tool, arguments, intent and end time.
 func (r *subagentRewriter) progressSteps(launchID string, launch *ompLaunch, entry map[string]any) []acpsdk.SessionUpdate {
 	child, _ := entry["id"].(string)
-	if child == "" {
+	if child == "" || launchID == "" {
 		return nil
 	}
 	var out []acpsdk.SessionUpdate
@@ -148,13 +268,20 @@ func (r *subagentRewriter) progressSteps(launchID string, launch *ompLaunch, ent
 	return out
 }
 
-// result is one child's report once it has ended, once.
-func (r *subagentRewriter) result(launchID string, launch *ompLaunch, entry map[string]any) (acpsdk.SessionUpdate, bool) {
+// result is one child's report once it has ended, once. A batch child's
+// launch completes with it, so the child reads as done while the rest of its
+// batch still works.
+func (r *subagentRewriter) result(launchID string, launch *ompLaunch, entry map[string]any) []acpsdk.SessionUpdate {
 	child, _ := entry["id"].(string)
-	if child == "" || launch.reported[child] {
-		return acpsdk.SessionUpdate{}, false
+	if child == "" || launchID == "" || launch.reported[child] {
+		return nil
 	}
 	launch.reported[child] = true
+	var out []acpsdk.SessionUpdate
+	if state := launch.children[child]; state != nil && !state.settled {
+		state.settled = true
+		out = append(out, acpsdk.UpdateToolCall(acpsdk.ToolCallId(launchID), acpsdk.WithUpdateStatus(acpsdk.ToolCallStatusCompleted)))
+	}
 	report, _ := entry["output"].(string)
 	report = strings.TrimSpace(report)
 	status := acpsdk.ToolCallStatusCompleted
@@ -179,16 +306,42 @@ func (r *subagentRewriter) result(launchID string, launch *ompLaunch, entry map[
 	handback := acpsdk.StartToolCall(acpsdk.ToolCallId("subagent-handback:"+launchID+":"+child), handbackTool,
 		acpsdk.WithStartKind(acpsdk.ToolKindOther), acpsdk.WithStartStatus(status), acpsdk.WithStartRawInput(input))
 	handback.ToolCall.Meta = map[string]any{"claudeCode": map[string]any{"parentToolUseId": launchID, "toolName": handbackTool}}
-	return handback, true
+	return append(out, handback)
 }
 
-// isTaskInput tells the task tool by its work: one task, or a batch of them.
+// childLaunchID names a batch child's launch by its batch call and child id.
+func childLaunchID(callID, child string) string {
+	return "subagent:" + callID + ":" + child
+}
+
+// isTaskInput tells the task tool's one-task form by its work.
 func isTaskInput(input map[string]any) bool {
-	if task, ok := input["task"].(string); ok && strings.TrimSpace(task) != "" {
-		return true
-	}
+	task, ok := input["task"].(string)
+	return ok && strings.TrimSpace(task) != ""
+}
+
+// isBatchInput tells the task tool's batch form: a non-empty list of tasks.
+func isBatchInput(input map[string]any) bool {
 	tasks, ok := input["tasks"].([]any)
 	return ok && len(tasks) > 0
+}
+
+func stringOf(value any) string {
+	text, _ := value.(string)
+	return text
+}
+
+// contentText is the text the task tool's result gives the model: its
+// content blocks, {type: "text", text}.
+func contentText(rawOutput any) string {
+	output, _ := rawOutput.(map[string]any)
+	var parts []string
+	for _, block := range list(output["content"]) {
+		if text := strings.TrimSpace(stringOf(block["text"])); text != "" {
+			parts = append(parts, text)
+		}
+	}
+	return strings.Join(parts, "\n\n")
 }
 
 func taskDetails(rawOutput any) map[string]any {
