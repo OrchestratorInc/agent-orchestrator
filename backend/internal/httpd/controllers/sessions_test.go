@@ -5985,3 +5985,55 @@ func TestSessionsAPI_PreviewArtifactNamesResolvedPath(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionsAPI_ListFiltersByBotAndParent(t *testing.T) {
+	svc := newFakeSessionService()
+	srv := newSessionTestServer(t, svc)
+
+	body, status, _ := doRequest(t, srv, "GET", "/api/v1/sessions?botId=bot-1&parentSessionId=home-1", "")
+	if status != http.StatusOK {
+		t.Fatalf("GET sessions = %d, want 200; body=%s", status, body)
+	}
+	if f := svc.lastListFilter; f.BotID != "bot-1" || f.ParentSessionID != "home-1" {
+		t.Fatalf("filter = %+v, want bot-1 / home-1", f)
+	}
+}
+
+func TestSessionsAPI_SpawnPassesBotRepoNames(t *testing.T) {
+	svc := newFakeSessionService()
+	srv := newSessionTestServer(t, svc)
+
+	body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/sessions",
+		`{"kind":"worker","parentSessionId":"home-1","repos":["web","api"],"prompt":"ship it"}`)
+	if status != http.StatusCreated {
+		t.Fatalf("spawn = %d, want 201; body=%s", status, body)
+	}
+	got := svc.lastSpawn
+	if got.ParentSessionID != "home-1" || len(got.BotRepoNames) != 2 || got.BotRepoNames[0] != "web" || got.BotRepoNames[1] != "api" {
+		t.Fatalf("spawn config = parent %q repos %v, want home-1 [web api]", got.ParentSessionID, got.BotRepoNames)
+	}
+	if got.BotID != "" {
+		t.Fatalf("spawn config BotID = %q; the API never names a bot", got.BotID)
+	}
+}
+
+func TestSessionsAPI_SessionCarriesBotAndParent(t *testing.T) {
+	svc := newFakeSessionService()
+	sess := svc.sessions["ao-1"]
+	sess.BotID = "bot-1"
+	sess.ParentSessionID = "home-1"
+	sess.BotRepoID = "repo-1"
+	svc.sessions["ao-1"] = sess
+	srv := newSessionTestServer(t, svc)
+
+	body, status, _ := doRequest(t, srv, "GET", "/api/v1/sessions/ao-1", "")
+	if status != http.StatusOK {
+		t.Fatalf("GET session = %d, want 200; body=%s", status, body)
+	}
+	if !strings.Contains(string(body), `"botId":"bot-1"`) || !strings.Contains(string(body), `"parentSessionId":"home-1"`) {
+		t.Fatalf("session body lacks botId/parentSessionId: %s", body)
+	}
+	if strings.Contains(string(body), "repo-1") {
+		t.Fatalf("session body exposes the bot repo id: %s", body)
+	}
+}

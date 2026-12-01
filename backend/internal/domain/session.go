@@ -440,12 +440,12 @@ type SessionRecord struct {
 	AutomationLaunchCompleted bool `json:"-"`
 	// BotID is set on every session a bot starts, including its home session.
 	// Bot sessions have no project.
-	BotID BotID `json:"-"`
+	BotID BotID `json:"botId,omitempty"`
 	// BotRepoID is which of the bot's repos the session works in. Empty for
 	// the home session, a scratch session, or after the repo was removed.
 	BotRepoID BotRepoID `json:"-"`
 	// ParentSessionID is the session that started this one.
-	ParentSessionID SessionID `json:"-"`
+	ParentSessionID SessionID `json:"parentSessionId,omitempty"`
 	// ClientRequestID binds one manual task creation attempt to its durable row.
 	// A retry may return this row only after ClientRequestCommitted is set.
 	ClientRequestID        string       `json:"-"`

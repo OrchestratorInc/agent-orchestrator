@@ -28,7 +28,9 @@ func (r *recordingBotSessions) Send(_ context.Context, id domain.SessionID, mess
 	return nil
 }
 
-func (r *recordingBotSessions) Kill(context.Context, domain.SessionID) (bool, error) { return true, nil }
+func (r *recordingBotSessions) Kill(context.Context, domain.SessionID) (bool, error) {
+	return true, nil
+}
 
 func (r *recordingBotSessions) Restore(_ context.Context, id domain.SessionID) (sessionsvc.RestoreOutcome, error) {
 	r.restored = append(r.restored, id)
