@@ -899,6 +899,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			void captureRendererEvent("ao.orchestrators.spawned", {
 				project_id: workspace.id,
 				source,
+				session_id: spawnData.session.id,
 			});
 			const sessionId = spawnData.session.id;
 			// Publish before navigating so Chat does not wait for a list refresh.

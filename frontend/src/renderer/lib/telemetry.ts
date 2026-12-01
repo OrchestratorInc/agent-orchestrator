@@ -128,6 +128,37 @@ export function reserveCapture(name: string, now = Date.now()): boolean {
 // ceiling applies to them.
 const DAILY_SLOT_EVENTS = new Set(["ao.surfaces.viewed", "ao.features.first_used", "ao.ui.rage_clicked"]);
 
+// Session lifecycle events each describe one session's start, so the
+// per-minute cap would drop a heavy user's real burst of orchestrator starts.
+// They are instead sent once per session (a repeat, such as opening an
+// orchestrator that is already running, is dropped) under a higher daily
+// ceiling, matching the daemon's RateLimitedSink.UseSessionLifecycle.
+export const SESSION_LIFECYCLE_EVENTS = new Set(["ao.orchestrators.spawned", "ao.orchestrators.spawn_failed"]);
+export const SESSION_LIFECYCLE_EVENTS_PER_NAME_PER_DAY = 2_000;
+// A week covers a session that is opened again days after it started.
+const SESSION_DEDUPE_RETENTION_MS = 7 * DAY_MS;
+const sessionLifecycleKeys = new Map<string, number>();
+let sessionLifecyclePrunedAt = 0;
+
+/**
+ * Reserves a session lifecycle capture. sessionKey is the event's
+ * session_id_hash; without one only the daily ceiling applies.
+ */
+export function reserveSessionLifecycleCapture(name: string, sessionKey: unknown, now = Date.now()): boolean {
+	const key = typeof sessionKey === "string" && sessionKey !== "" ? `${name}\u0000${sessionKey}` : undefined;
+	if (key !== undefined && sessionLifecycleKeys.has(key)) return false;
+	if (!reserveWindow(dayWindows, name, now, DAY_MS, SESSION_LIFECYCLE_EVENTS_PER_NAME_PER_DAY)) return false;
+	if (key === undefined) return true;
+	sessionLifecycleKeys.set(key, now);
+	if (now - sessionLifecyclePrunedAt >= 60 * MINUTE_MS) {
+		sessionLifecyclePrunedAt = now;
+		for (const [seen, at] of sessionLifecycleKeys) {
+			if (now - at >= SESSION_DEDUPE_RETENTION_MS) sessionLifecycleKeys.delete(seen);
+		}
+	}
+	return true;
+}
+
 type PendingUpdateDay = { day: string; failure_count: number };
 
 type UpdateFailureState = {
@@ -878,6 +909,33 @@ export async function hashedTelemetryID(value: unknown): Promise<string | undefi
 	return sha256Hex(trimmed);
 }
 
+/** project_key's length in hex characters: the whole digest, as session_id_hash. */
+const PROJECT_KEY_LENGTH = 64;
+const PROJECT_KEY_PATTERN = /^[0-9a-f]{64}$/;
+
+/**
+ * project_key is the project grouping the renderer, the daemon and AO Cloud
+ * compute the same way (the daemon's projectKey in adapters/telemetry), so one
+ * project groups under one value whichever process sent the event: the
+ * unsalted SHA-256 hex digest of the trimmed project ID.
+ * contracts/telemetry/project-key.json pins the result for both.
+ */
+export async function projectKey(value: unknown): Promise<string | undefined> {
+	const key = (await hashedTelemetryID(value))?.slice(0, PROJECT_KEY_LENGTH);
+	return key && PROJECT_KEY_PATTERN.test(key) ? key : undefined;
+}
+
+/**
+ * The project hashes an event carries: project_id_hash, kept for continuity,
+ * and project_key beside it. Both are the same digest in the renderer.
+ */
+async function projectHashProperties(projectId: unknown): Promise<TelemetryProperties> {
+	const hash = await hashedTelemetryID(projectId);
+	if (!hash) return {};
+	const key = await projectKey(projectId);
+	return key ? { project_id_hash: hash, project_key: key } : { project_id_hash: hash };
+}
+
 function sanitizePostHogValue(value: unknown): unknown {
 	if (typeof value === "string") return sanitizeSensitiveString(value);
 	if (Array.isArray(value)) return value.map((item) => sanitizePostHogValue(item));
@@ -922,10 +980,7 @@ async function sanitizeRendererContextProperties(properties?: TelemetryPropertie
 	if (typeof properties?.unhandled === "boolean") {
 		safe.unhandled = properties.unhandled;
 	}
-	const projectIDHash = await hashedTelemetryID(properties?.project_id);
-	if (projectIDHash) {
-		safe.project_id_hash = projectIDHash;
-	}
+	Object.assign(safe, await projectHashProperties(properties?.project_id));
 	const sessionIDHash = await hashedTelemetryID(properties?.session_id);
 	if (sessionIDHash) {
 		safe.session_id_hash = sessionIDHash;
@@ -986,8 +1041,7 @@ async function sanitizeCloudFunnelProperties(event: string, properties?: Telemet
 		case "ao.renderer.cloud_session_ready":
 		case "ao.renderer.cloud_session_failed": {
 			safe.provider = enumValue(properties?.provider, CLOUD_PROVIDERS, "other");
-			const projectIDHash = await hashedTelemetryID(properties?.project_id);
-			if (projectIDHash) safe.project_id_hash = projectIDHash;
+			Object.assign(safe, await projectHashProperties(properties?.project_id));
 			if (event !== "ao.renderer.cloud_project_created") {
 				safe.session_kind = enumValue(properties?.session_kind, CLOUD_SESSION_KINDS, "other");
 			}
@@ -1166,8 +1220,7 @@ export async function sanitizeRendererProperties(
 		case "ao.sessions.kill_failed":
 		case "ao.settings.saved":
 		case "ao.renderer.settings_save_failed": {
-			const projectIDHash = await hashedTelemetryID(properties?.project_id);
-			if (projectIDHash) safe.project_id_hash = projectIDHash;
+			Object.assign(safe, await projectHashProperties(properties?.project_id));
 			if ((event === "ao.tasks.create_failed" || event === "ao.tasks.created") && properties?.scope === "standalone") {
 				safe.scope = "standalone";
 			}
@@ -1177,8 +1230,7 @@ export async function sanitizeRendererProperties(
 		case "ao.renderer.cloud_orchestrator_spawn_failed": {
 			// Cloud orchestrator spawns are the adoption signal for the hosted
 			// offering's core loop; only a hashed project id rides along.
-			const cloudProjectIDHash = await hashedTelemetryID(properties?.project_id);
-			if (cloudProjectIDHash) safe.project_id_hash = cloudProjectIDHash;
+			Object.assign(safe, await projectHashProperties(properties?.project_id));
 			break;
 		}
 		case "ao.renderer.cloud_workers_viewed":
@@ -1193,8 +1245,12 @@ export async function sanitizeRendererProperties(
 			break;
 		case "ao.orchestrators.spawned":
 		case "ao.orchestrators.spawn_failed": {
-			const projectIDHash = await hashedTelemetryID(properties?.project_id);
-			if (projectIDHash) safe.project_id_hash = projectIDHash;
+			Object.assign(safe, await projectHashProperties(properties?.project_id));
+			// The orchestrator session a spawn answered with. It joins the daemon's
+			// ao.sessions.spawned and keys the once-per-session limit
+			// (reserveSessionLifecycleCapture).
+			const sessionIDHash = await hashedTelemetryID(properties?.session_id);
+			if (sessionIDHash) safe.session_id_hash = sessionIDHash;
 			if (typeof properties?.source === "string" && ORCHESTRATOR_SPAWN_SOURCE_SET.has(properties.source)) safe.source = properties.source;
 			if (event === "ao.orchestrators.spawn_failed") {
 				if (typeof properties?.error_code === "string" && /^[A-Z0-9_]+$/.test(properties.error_code)) safe.error_code = properties.error_code;
@@ -1208,8 +1264,7 @@ export async function sanitizeRendererProperties(
 		case "ao.renderer.automation_create_failed": {
 			// Which kind of automation a prompt describes stays on the machine;
 			// only the schedule shape and a size band ride along.
-			const projectIDHash = await hashedTelemetryID(properties?.project_id);
-			if (projectIDHash) safe.project_id_hash = projectIDHash;
+			Object.assign(safe, await projectHashProperties(properties?.project_id));
 			if (typeof properties?.schedule_preset === "string" && AUTOMATION_SCHEDULE_PRESET_SET.has(properties.schedule_preset)) {
 				safe.schedule_preset = properties.schedule_preset;
 			}
@@ -1300,8 +1355,7 @@ export async function sanitizeRendererProperties(
 			break;
 		}
 		case "ao.editor.opened": {
-			const projectIDHash = await hashedTelemetryID(properties?.project_id);
-			if (projectIDHash) safe.project_id_hash = projectIDHash;
+			Object.assign(safe, await projectHashProperties(properties?.project_id));
 			if (typeof properties?.editor_id === "string" && EDITOR_ID_SET.has(properties.editor_id)) {
 				safe.editor_id = properties.editor_id;
 			}
@@ -1311,8 +1365,7 @@ export async function sanitizeRendererProperties(
 			break;
 		}
 		case "ao.renderer.open_in_editor_failed": {
-			const projectIDHash = await hashedTelemetryID(properties?.project_id);
-			if (projectIDHash) safe.project_id_hash = projectIDHash;
+			Object.assign(safe, await projectHashProperties(properties?.project_id));
 			break;
 		}
 		case "ao.renderer.session_state_unknown":
@@ -1710,6 +1763,8 @@ export async function captureRendererEvent(event: string, properties?: Record<st
 		if (!reserveRouteViewCapture(telemetryStorage(), surface)) return false;
 	} else if (DAILY_SLOT_EVENTS.has(event)) {
 		if (!reserveWindow(dayWindows, event, Date.now(), DAY_MS, EVENTS_PER_NAME_PER_DAY)) return false;
+	} else if (SESSION_LIFECYCLE_EVENTS.has(event)) {
+		if (!reserveSessionLifecycleCapture(event, sanitizedProperties.session_id_hash)) return false;
 	} else if (event !== "ao.updates.failed" && !reserveCapture(onboardingRateLimitKey(event, sanitizedProperties) ?? event)) {
 		return false;
 	}

@@ -63,6 +63,21 @@ describe("initTelemetry recovery", () => {
 		expect(posthogStub.capture.mock.calls.some(([event]) => legacy.has(String(event)))).toBe(false);
 	});
 
+	it("sends a burst of orchestrator starts in full, once per session", async () => {
+		const captureRendererEvent = await initializedUpdateCapture();
+		for (let i = 0; i < 50; i += 1) {
+			expect(await captureRendererEvent("ao.orchestrators.spawned", { project_id: "my-app", source: "sidebar", session_id: `orch-${i}` })).toBe(true);
+		}
+		// Opening an orchestrator that is already running is not another start.
+		expect(await captureRendererEvent("ao.orchestrators.spawned", { project_id: "my-app", source: "sidebar", session_id: "orch-0" })).toBe(false);
+		const spawns = posthogStub.capture.mock.calls.filter(([event]) => event === "ao.orchestrators.spawned");
+		expect(spawns).toHaveLength(50);
+		const { projectKey } = await import("./telemetry");
+		expect(spawns[0]?.[1]?.project_key).toBe(await projectKey("my-app"));
+		expect(spawns[0]?.[1]?.session_id_hash).toMatch(/^[0-9a-f]{64}$/);
+		expect(JSON.stringify(spawns[0]?.[1])).not.toContain("orch-0");
+	});
+
 	it("sends an onboarding event from a closing window at once by sendBeacon, sanitized", async () => {
 		await initializedUpdateCapture();
 		const { captureRendererEventOnUnload } = await import("./telemetry");

@@ -101,6 +101,7 @@ describe("spawnOrchestrator", () => {
 		expect(captureMock).toHaveBeenCalledWith("ao.orchestrators.spawned", {
 			project_id: "proj",
 			source: "sidebar",
+			session_id: "proj-7",
 		});
 	});
 

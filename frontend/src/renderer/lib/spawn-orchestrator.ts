@@ -86,7 +86,7 @@ export async function spawnOrchestrator(
 			);
 		}
 
-		void captureRendererEvent("ao.orchestrators.spawned", { project_id: projectId, source });
+		void captureRendererEvent("ao.orchestrators.spawned", { project_id: projectId, source, session_id: data.orchestrator.id });
 		return data.orchestrator.id;
 	} catch (err) {
 		void captureRendererEvent("ao.orchestrators.spawn_failed", {

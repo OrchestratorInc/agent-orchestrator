@@ -1,7 +1,13 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { PostHog } from "posthog-js/dist/module.full.no-external";
 import {
+	SESSION_LIFECYCLE_EVENTS,
+	SESSION_LIFECYCLE_EVENTS_PER_NAME_PER_DAY,
 	automationPromptLengthBucket,
+	projectKey,
+	reserveSessionLifecycleCapture,
 	buildPostHogConfig,
 	resumePostHogAfterOptIn,
 	stopPostHogForOptOut,
@@ -473,7 +479,7 @@ describe("telemetry sanitizers", () => {
 			display_name: "Nightly CI triage",
 		});
 
-		expect(Object.keys(props).sort()).toEqual(["project_id_hash", "prompt_length_bucket", "schedule_preset"]);
+		expect(Object.keys(props).sort()).toEqual(["project_id_hash", "project_key", "prompt_length_bucket", "schedule_preset"]);
 		expect(props.schedule_preset).toBe("weekly");
 		expect(props.prompt_length_bucket).toBe("m");
 		expect(props.project_id_hash).toMatch(/^[0-9a-f]{64}$/);
@@ -657,7 +663,7 @@ describe("telemetry sanitizers", () => {
 				title: "raw user text",
 				error: "raw error with /Users/alice/path",
 			});
-			expect(Object.keys(props)).toEqual(["project_id_hash"]);
+			expect(Object.keys(props).sort()).toEqual(["project_id_hash", "project_key"]);
 		}
 		expect(await sanitizeRendererProperties("ao.tasks.create_failed", { scope: "standalone", title: "raw" })).toEqual({
 			scope: "standalone",
@@ -722,7 +728,7 @@ describe("telemetry sanitizers", () => {
 			provider_kind: "local",
 			spawn_reason: "board",
 		});
-		expect(Object.keys(props).sort()).toEqual(["project_id_hash", "source"]);
+		expect(Object.keys(props).sort()).toEqual(["project_id_hash", "project_key", "source"]);
 		expect(props.source).toBe("board");
 
 		const badSource = await sanitizeRendererProperties("ao.orchestrators.spawn_failed", {
@@ -754,7 +760,7 @@ describe("telemetry sanitizers", () => {
 				project_id: "demo-project",
 				source,
 			});
-			expect(Object.keys(props).sort()).toEqual(["project_id_hash", "source"]);
+			expect(Object.keys(props).sort()).toEqual(["project_id_hash", "project_key", "source"]);
 			expect(props.source).toBe(source);
 		}
 	});
@@ -790,7 +796,7 @@ describe("telemetry sanitizers", () => {
 			editor_id: "vscode",
 			target_kind: "editor",
 		});
-		expect(Object.keys(props).sort()).toEqual(["editor_id", "project_id_hash", "target_kind"]);
+		expect(Object.keys(props).sort()).toEqual(["editor_id", "project_id_hash", "project_key", "target_kind"]);
 		expect(props.editor_id).toBe("vscode");
 		expect(props.target_kind).toBe("editor");
 
@@ -810,7 +816,7 @@ describe("telemetry sanitizers", () => {
 			editor_id: "cursor",
 			target_kind: "editor",
 		});
-		expect(Object.keys(props).sort()).toEqual(["editor_id", "project_id_hash", "target_kind"]);
+		expect(Object.keys(props).sort()).toEqual(["editor_id", "project_id_hash", "project_key", "target_kind"]);
 		expect(props.editor_id).toBe("cursor");
 		expect(props.target_kind).toBe("editor");
 	});
@@ -821,7 +827,7 @@ describe("telemetry sanitizers", () => {
 			// Never part of the contract; must not leak through.
 			error: "EDITOR_LAUNCH_FAILED: Could not launch VS Code",
 		});
-		expect(Object.keys(props)).toEqual(["project_id_hash"]);
+		expect(Object.keys(props).sort()).toEqual(["project_id_hash", "project_key"]);
 	});
 
 	it("allowlists ao.setup.checked to booleans, bounded counts and registry ids", async () => {
@@ -922,6 +928,71 @@ describe("reserveCapture", () => {
 		}
 		expect(reserveCapture(name, start)).toBe(false);
 		expect(reserveCapture(name, start + 24 * 60 * 60_000)).toBe(true);
+	});
+});
+
+describe("session lifecycle captures", () => {
+	it("sends a burst of 50 orchestrator starts in one minute", () => {
+		const start = 30_000_000;
+		let allowed = 0;
+		for (let i = 0; i < 50; i += 1) {
+			if (reserveSessionLifecycleCapture("ao.orchestrators.spawned", `burst-session-${i}`, start + i)) allowed += 1;
+		}
+		expect(allowed).toBe(50);
+		expect(SESSION_LIFECYCLE_EVENTS.has("ao.orchestrators.spawn_failed")).toBe(true);
+	});
+
+	it("drops a repeat for the same session", () => {
+		const start = 31_000_000;
+		expect(reserveSessionLifecycleCapture("ao.orchestrators.spawned", "repeat-session", start)).toBe(true);
+		expect(reserveSessionLifecycleCapture("ao.orchestrators.spawned", "repeat-session", start + 3 * 24 * 60 * 60_000)).toBe(false);
+		// The same session's other lifecycle event is its own key.
+		expect(reserveSessionLifecycleCapture("ao.orchestrators.spawn_failed", "repeat-session", start)).toBe(true);
+	});
+
+	it("still holds the daily ceiling, with or without a session", () => {
+		const name = "ao.orchestrators.spawn_failed";
+		const start = 500_000_000;
+		let allowed = 0;
+		for (let i = 0; i < SESSION_LIFECYCLE_EVENTS_PER_NAME_PER_DAY + 10; i += 1) {
+			if (reserveSessionLifecycleCapture(name, i % 2 === 0 ? `cap-session-${i}` : undefined, start + i)) allowed += 1;
+		}
+		expect(allowed).toBe(SESSION_LIFECYCLE_EVENTS_PER_NAME_PER_DAY);
+		expect(reserveSessionLifecycleCapture(name, "cap-next-day", start + 24 * 60 * 60_000 + 1)).toBe(true);
+	});
+
+	it("keys orchestrator starts by the hashed session and carries project_key", async () => {
+		const props = await sanitizeRendererProperties("ao.orchestrators.spawned", {
+			project_id: "my-app", source: "sidebar", session_id: "ao-orchestrator-1",
+		});
+		expect(Object.keys(props).sort()).toEqual(["project_id_hash", "project_key", "session_id_hash", "source"]);
+		expect(props.session_id_hash).toMatch(/^[0-9a-f]{64}$/);
+		expect(props.project_key).toBe("4c9a75cca717efb68c856f26ba8250737f44e6980d33193c94fa0b8e9cd7618c");
+	});
+});
+
+describe("project_key", () => {
+	// The daemon test reads the same file (adapters/telemetry/project_key_test.go).
+	const fixture = JSON.parse(readFileSync(resolve(__dirname, "../../../../contracts/telemetry/project-key.json"), "utf8")) as {
+		cases: { projectId: string; expected: string | null }[];
+	};
+
+	it("matches the shared daemon fixture", async () => {
+		expect(fixture.cases.length).toBeGreaterThan(0);
+		for (const { projectId, expected } of fixture.cases) {
+			expect(await projectKey(projectId)).toBe(expected ?? undefined);
+		}
+	});
+
+	it("rides beside project_id_hash on every event that carries one", async () => {
+		const cloud = await sanitizeRendererProperties("ao.renderer.cloud_session_ready", {
+			project_id: "3f2b5c1e-8d4a-4b6e-9c2f-1a7d3e5b9c04", provider: "freestyle", session_kind: "worker",
+		});
+		expect(cloud.project_key).toBe("9a5850e06e0fa6ebaa4c3a96bd674b951264df4d23aa69bef536a77af0cea23d");
+		expect(cloud.project_id_hash).toBe(cloud.project_key);
+		const exception = await sanitizeRendererExceptionProperties(new Error("x"), { project_id: "my-app" });
+		expect(exception.project_key).toBe("4c9a75cca717efb68c856f26ba8250737f44e6980d33193c94fa0b8e9cd7618c");
+		expect(await sanitizeRendererProperties("ao.projects.added", { project_id: "   " })).toEqual({});
 	});
 });
 
