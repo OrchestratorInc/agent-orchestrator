@@ -74,6 +74,7 @@ import { isDialogOrMenuOpen } from "../lib/dom-selectors";
 import { LOCAL_HOST } from "../lib/hosts";
 import { isMacPlatform } from "../lib/platform";
 import { revealSessionSearchMatch } from "../lib/session-search-reveal";
+import { isBotSession } from "../lib/bots";
 import { PALETTE_SESSION_SEARCH_LIMIT, usePaletteSessionSearch, useSessionSearchIndexStatus } from "../hooks/usePaletteSessionSearch";
 import { useConnectedHosts } from "../hooks/useHostConnection";
 import { useMachineSearchRows } from "../hooks/useMachineSearchRows";
@@ -375,7 +376,14 @@ export const CommandPalette = memo(function CommandPalette() {
 		remote: remoteSessionSearch,
 		limit: PALETTE_SESSION_SEARCH_LIMIT,
 	});
-	const sessionSearchHits = sessionSearchRows.rows;
+	// A bot's sessions appear only under their bot, so search leaves them out.
+	const localBotSessionIds = useMemo(() => new Set(workspaces
+		.filter((workspace) => !workspace.hostId && workspace.kind !== "cloud")
+		.flatMap((workspace) => workspace.sessions.filter(isBotSession).map((session) => session.id))), [workspaces]);
+	const sessionSearchHits = useMemo(
+		() => sessionSearchRows.rows.filter((hit) => hit.hostId || !localBotSessionIds.has(hit.sessionId)),
+		[sessionSearchRows.rows, localBotSessionIds],
+	);
 	// Machines are named as soon as their reason is known: one that is offline
 	// does not wait for a slow one to time out.
 	const sessionSearchMachinesNotSearched = useMemo(
@@ -676,7 +684,7 @@ export const CommandPalette = memo(function CommandPalette() {
 		() => {
 			if (!chatSearchEnabled) return [];
 			const hits = [
-				...(chatSearchQuery.data?.results ?? []).filter((hit) => findLocalChatWorkspace(hit.sessionId)),
+				...(chatSearchQuery.data?.results ?? []).filter((hit) => findLocalChatWorkspace(hit.sessionId) && !localBotSessionIds.has(hit.sessionId ?? "")),
 				...(cloudReady ? cloudChatSearchQuery.data?.results ?? [] : []).filter((hit) => findCloudChatWorkspace(hit.sessionId)),
 			];
 			return buildChatSearchCommands(hits, t, (hit) => {
@@ -688,7 +696,7 @@ export const CommandPalette = memo(function CommandPalette() {
 				};
 			});
 		},
-		[currentProjectId, chatSearchEnabled, chatSearchQuery.data, cloudChatSearchQuery.data, cloudReady, findChatWorkspace, findCloudChatWorkspace, findLocalChatWorkspace, t],
+		[currentProjectId, chatSearchEnabled, chatSearchQuery.data, localBotSessionIds, cloudChatSearchQuery.data, cloudReady, findChatWorkspace, findCloudChatWorkspace, findLocalChatWorkspace, t],
 	);
 	// Session-text rows are only shown once the query has settled, so a row the
 	// person is about to press cannot be replaced by a later response.

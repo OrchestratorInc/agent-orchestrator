@@ -121,7 +121,6 @@ export function sessionsBoardLabels(t: TFunction): BoardColumnLabels {
 
 export function BoardSessionCardAdapter({
 	backgroundTasks,
-	botFace,
 	me,
 	participants,
 	memory,
@@ -134,8 +133,6 @@ export function BoardSessionCardAdapter({
 	session,
 }: {
 	backgroundTasks?: ReactNode;
-	/** The face of the bot that started this session, shown above its title. */
-	botFace?: ReactNode;
 	/** Live reading of the session's process tree, for the card's resource chip. */
 	memory?: SessionMemoryReading;
 	/** Colour for the chip; neutral unless this card is part of the fix. */
@@ -156,7 +153,6 @@ export function BoardSessionCardAdapter({
 	return (
 		<DesktopSessionCard
 			footer={backgroundTasks}
-			tag={botFace}
 			me={me}
 			participants={participants}
 			memory={memory}
@@ -281,7 +277,6 @@ function DesktopSessionCard({
 	selected,
 	session,
 	still = false,
-	tag,
 }: {
 	action?: ReactNode;
 	branchAction?: ReactNode;
@@ -304,7 +299,6 @@ function DesktopSessionCard({
 	participants?: readonly SessionPerson[];
 	me?: string;
 	still?: boolean;
-	tag?: ReactNode;
 }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
@@ -454,7 +448,7 @@ function DesktopSessionCard({
 				url: prBrowserUrl(pr),
 			}))}
 			renderAvatar={(provider) => <AgentAvatar provider={provider} />}
-			tag={tag ?? (session.cloud?.requestedBy ? <SessionOwnerTag session={session} /> : undefined)}
+			tag={session.cloud?.requestedBy ? <SessionOwnerTag session={session} /> : undefined}
 			session={
 				hideTerminatedStatus
 					? hideTerminatedCardStatus(toBoardSessionPresentation(session, issue))
