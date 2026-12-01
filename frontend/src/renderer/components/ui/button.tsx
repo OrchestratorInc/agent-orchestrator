@@ -7,7 +7,11 @@ import { cn } from "../../lib/utils";
 // See DESIGN.md → Buttons.
 //
 // - Filled variants use an inset bevel and a faint outer shadow. Pressing
-//   deepens the background without moving the button.
+//   deepens the background without moving the button. Interface v2 keeps
+//   depth for primary only (`button-pro`: a light top edge, a faint bottom
+//   edge and a 1px drop shadow; hover thins the fill and a press nudges it
+//   down 1px) and draws every other filled variant flat (styles.css,
+//   "Filled buttons (Interface v2)").
 // - Ghost-family variants (ghost, quiet, destructive-ghost) share the sidebar
 //   row's hover pill: a fill inset 4px that grows to the button's edge on hover
 //   or keyboard focus. The inset animates on entry and resets instantly on exit. While the button
@@ -34,9 +38,9 @@ const buttonVariants = cva(
 		variants: {
 			variant: {
 				/** The one main action in a region. Accent fill. */
-				primary: "button-raised button-classic button-classic-contrast button-emphasis [--button-color:var(--primary)] text-primary-foreground",
+				primary: "button-raised button-pro button-emphasis [--button-color:var(--primary)] text-primary-foreground",
 				/** Brand-blue fill for a decision the turn is waiting on (approve, open link). */
-				accent: "button-raised button-classic button-emphasis [--button-color:var(--color-brand-logo)] text-logo-accent-foreground",
+				accent: "button-raised button-emphasis [--button-color:var(--color-brand-logo)] text-logo-accent-foreground",
 				/** Quiet filled surface for secondary actions. */
 				secondary:
 					"button-raised [--button-color:var(--secondary)] text-secondary-foreground",

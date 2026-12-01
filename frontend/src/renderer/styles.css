@@ -7837,176 +7837,60 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .button-raised:is(.settings-
 	--button-face: color-mix(in oklab, var(--button-color), #fff 10%);
 }
 
-/*!
- * The classic button rules below are adapted from Radix Themes, with values
- * from Radix Colors.
- * https://github.com/radix-ui/themes/blob/main/packages/radix-ui-themes/src/components/_internal/base-button.css
- * https://github.com/radix-ui/colors
- *
- * Radix Themes: MIT License, Copyright (c) 2023 WorkOS
- * Radix Colors: MIT License, Copyright (c) 2021 Radix
- *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to deal
- * in the Software without restriction, including without limitation the rights
- * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be included in all
- * copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
- * SOFTWARE.
- */
-
-/* Filled buttons. Primary and accent (`button-classic`) are the Radix Themes
- * classic button (@radix-ui/themes 3.3.0,
- * src/components/_internal/base-button.css; licence above), with its slate,
- * black and white alpha scales (@radix-ui/colors 3.0.0) inlined. Accent is
- * the plain classic button with its fill as `--accent-9`; primary (near white in dark, near black in
- * light) is its high-contrast form, with the fill as `--accent-12`. Radix's
- * one-step hover colour (`--accent-10`) is the fill 6% towards the contrast
- * end. The 1px border is dropped (the classic button draws its edge as an
- * inset ring); heights are fixed, so only the width loses 2px. Every other
- * filled button (secondary, destructive, triggers, ad hoc raised controls) is
- * flat: its face and a faint edge. */
-html[data-new-desktop-ui] .button-raised:not(.button-classic) {
+/* Filled buttons (Interface v2). Only the solid primary (`button-pro`) is
+ * drawn with depth: a light inner edge along the top, a faint one along the
+ * bottom and a 1px drop shadow; hover thins its fill to 80% and a press
+ * nudges it down 1px. Every other filled button (accent, secondary,
+ * destructive, triggers) is flat: its face and a faint edge. */
+html[data-new-desktop-ui] .button-raised {
 	border-color: color-mix(in oklch, var(--color-text-primary) 4%, transparent);
+	box-shadow: none;
+}
+
+html[data-new-desktop-ui] .button-pro {
+	border-color: transparent;
+	box-shadow:
+		inset 0 1px 0 0 color-mix(in srgb, #fff 35%, transparent),
+		inset 0 -1px 0 0 color-mix(in srgb, var(--color-foreground) 8%, transparent),
+		0 1px 2px 0 color-mix(in srgb, var(--color-foreground) 6%, transparent);
+}
+
+/* Reduced motion keeps the button's own `motion-reduce:transition-none`. */
+@media (prefers-reduced-motion: no-preference) {
+	html[data-new-desktop-ui] .button-pro {
+		transition-property: background-color, border-color, color, box-shadow, opacity, translate;
+		transition-duration: 150ms;
+	}
+}
+
+@media (hover: hover) {
+	html[data-new-desktop-ui] .button-pro:hover:not(:disabled, [aria-disabled="true"]) {
+		--button-face: color-mix(in oklab, var(--button-color) 80%, transparent);
+	}
+}
+
+html[data-new-desktop-ui] .button-pro:is(:active, [aria-pressed="true"], [data-active="true"]):not(:disabled, [aria-disabled="true"]) {
+	--button-face: color-mix(in oklab, var(--button-color) 80%, transparent);
+}
+
+html[data-new-desktop-ui] .button-pro:not([aria-haspopup]):active:not(:disabled, [aria-disabled="true"]) {
+	translate: 0 1px;
+}
+
+html[data-new-desktop-ui] .button-raised:is(:disabled, [aria-disabled="true"]) {
 	box-shadow: none;
 }
 
 /* Dropdown triggers keep their quieter 2% edge: this repeats the trigger rule
  * above so it lands after the general one, which otherwise wins on order. */
-html[data-new-desktop-ui] .button-raised:not(.button-classic):is(.settings-option-trigger, [data-slot="select-trigger"], [aria-haspopup="menu"], [aria-haspopup="listbox"], [role="combobox"]) {
+html[data-new-desktop-ui] .button-raised:is(.settings-option-trigger, [data-slot="select-trigger"], [aria-haspopup="menu"], [aria-haspopup="listbox"], [role="combobox"]) {
 	border-color: color-mix(in oklch, var(--color-text-primary) 2%, transparent);
 }
 
 /* In dark the trigger's face is itself a light tint, and any edge on top of it
  * adds up into a ring, so the face alone draws the shape. */
-html[data-new-desktop-ui]:not([data-theme="light"]) .button-raised:not(.button-classic):is(.settings-option-trigger, [aria-haspopup="menu"], [aria-haspopup="listbox"], [role="combobox"]):not([data-slot="select-trigger"]) {
+html[data-new-desktop-ui]:not([data-theme="light"]) .button-raised:is(.settings-option-trigger, [aria-haspopup="menu"], [aria-haspopup="listbox"], [role="combobox"]):not([data-slot="select-trigger"]) {
 	border-color: transparent;
-}
-
-html[data-new-desktop-ui] .button-classic {
-	--accent-9: var(--button-color);
-	--accent-10: color-mix(in oklab, var(--button-color), #000 6%);
-	--gray-a2: #00005506;
-	--gray-a3: #0000330f;
-	--gray-a4: #00002d17;
-	--gray-a5: #0009321f;
-	--gray-a7: #00062e32;
-	--rx-classic-after-inset: 2px;
-	--rx-classic-shadow-top:
-		inset 0 0 0 1px var(--gray-a4),
-		inset 0 -2px 1px var(--gray-a3);
-	--rx-classic-shadow-bottom:
-		inset 0 4px 2px -2px #ffffffb3,
-		inset 0 2px 1px -1px #ffffffb3;
-	--rx-classic-hc-hover-filter: contrast(0.88) saturate(1.1) brightness(1.1);
-	position: relative;
-	z-index: 0;
-	border-width: 0;
-	background-color: var(--accent-9);
-	background-image:
-		linear-gradient(to bottom, transparent 50%, var(--gray-a4)),
-		linear-gradient(to bottom, transparent 50%, var(--accent-9) 80%);
-	box-shadow:
-		var(--rx-classic-shadow-top),
-		inset 0 0 0 1px var(--accent-9),
-		var(--rx-classic-shadow-bottom);
-}
-
-html[data-new-desktop-ui]:not([data-theme="light"]) .button-classic {
-	--accent-10: color-mix(in oklab, var(--button-color), #fff 6%);
-	--gray-a2: #d8f4f609;
-	--gray-a3: #ddeaf814;
-	--gray-a4: #d3edf81d;
-	--gray-a5: #d9edfe25;
-	--gray-a7: #d9edff40;
-	--rx-classic-after-inset: 1px;
-	--rx-classic-shadow-top:
-		inset 0 0 0 1px #ffffff1a,
-		inset 0 4px 2px -2px #ffffff26,
-		inset 0 1px 1px #fff6,
-		inset 0 -1px 1px #0006;
-	--rx-classic-shadow-bottom: 0 0 transparent;
-	--rx-classic-hc-hover-filter: contrast(0.88) saturate(1.3) brightness(1.14);
-}
-
-html[data-new-desktop-ui] .button-classic::after {
-	content: "";
-	position: absolute;
-	inset: 0;
-	z-index: -1;
-	border-radius: inherit;
-	pointer-events: none;
-	border: var(--rx-classic-after-inset) solid transparent;
-	background-clip: content-box;
-	background-color: inherit;
-	background-image: linear-gradient(#0000000d, transparent, #ffffff1a);
-	box-shadow: inset 0 2px 3px -1px #fff3;
-}
-
-html[data-new-desktop-ui] .button-classic-contrast::after {
-	background-image: linear-gradient(#00000026, transparent, #ffffff1a);
-}
-
-@media (hover: hover) {
-	html[data-new-desktop-ui] .button-classic:not(.button-classic-contrast):hover:not(:disabled, [aria-disabled="true"])::after {
-		background-color: var(--accent-10);
-		background-image: linear-gradient(#0000001a -15%, transparent, #ffffff26);
-	}
-
-	html[data-new-desktop-ui] .button-classic-contrast:hover:not(:disabled, [aria-disabled="true"]) {
-		filter: var(--rx-classic-hc-hover-filter);
-	}
-
-	html[data-new-desktop-ui] .button-classic-contrast:hover:not(:disabled, [aria-disabled="true"])::after {
-		background-color: var(--accent-9);
-		background-image: linear-gradient(#0000004d, transparent, #ffffff1a);
-	}
-}
-
-html[data-new-desktop-ui] .button-classic:not(.button-classic-contrast)[data-state="open"]::after {
-	background-color: var(--accent-10);
-	background-image: linear-gradient(#0000001a -15%, transparent, #ffffff26);
-}
-
-/* Pressed is softer than Radix's: the resting edge stays, the top highlight
- * goes and a light shade settles over the face. The high-contrast primary
- * dims or lifts 4% instead of Radix's contrast filter. */
-html[data-new-desktop-ui] .button-classic:is(:active, [aria-pressed="true"], [data-active="true"]):not([data-state="open"], :disabled, [aria-disabled="true"]) {
-	box-shadow:
-		var(--rx-classic-shadow-top),
-		inset 0 0 0 1px var(--accent-9);
-}
-
-html[data-new-desktop-ui] .button-classic:is(:active, [aria-pressed="true"], [data-active="true"]):not([data-state="open"], :disabled, [aria-disabled="true"])::after {
-	box-shadow: none;
-	background-image: linear-gradient(#0000000f, transparent 70%);
-}
-
-html[data-new-desktop-ui] .button-classic-contrast:is(:active, [aria-pressed="true"], [data-active="true"]):not([data-state="open"], :disabled, [aria-disabled="true"]) {
-	filter: brightness(0.96);
-}
-
-html[data-new-desktop-ui]:not([data-theme="light"]) .button-classic-contrast:is(:active, [aria-pressed="true"], [data-active="true"]):not([data-state="open"], :disabled, [aria-disabled="true"]) {
-	filter: brightness(0.94);
-}
-
-html[data-new-desktop-ui] .button-classic:is(:disabled, [aria-disabled="true"]) {
-	background-image: none;
-	box-shadow: var(--rx-classic-shadow-top), var(--rx-classic-shadow-bottom);
-}
-
-html[data-new-desktop-ui] .button-classic:is(:disabled, [aria-disabled="true"])::after {
-	content: none;
 }
 
 /* The composer: an 18px corner (20px with the flag off) and 10px of padding
@@ -8512,14 +8396,14 @@ html[data-new-desktop-ui] :is([data-slot="textarea"], textarea.settings-field-co
 /* A dropdown field is a field, not a raised button: its face is the field
  * fill, so hover and open still brighten it from there, and it takes the
  * field edge over the dropdown triggers' 2% one. */
-html[data-new-desktop-ui] .button-raised:not(.button-classic)[data-slot="select-trigger"] {
+html[data-new-desktop-ui] .button-raised[data-slot="select-trigger"] {
 	--button-color: var(--field-fill);
 	border-color: var(--field-edge);
 	color: var(--foreground);
 	font-weight: var(--font-weight-normal);
 }
 
-html[data-new-desktop-ui] .button-raised:not(.button-classic)[data-slot="select-trigger"]:focus-visible {
+html[data-new-desktop-ui] .button-raised[data-slot="select-trigger"]:focus-visible {
 	border-color: var(--field-edge-focus);
 	outline: none;
 }
