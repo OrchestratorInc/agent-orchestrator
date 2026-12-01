@@ -3745,7 +3745,6 @@
 	"chat.startup.status.running": "进行中",
 	"chat.startup.status.done": "已完成",
 	"chat.startup.status.failed": "失败",
-	"chat.startup.saved": "你的消息已保存在这里，重试时会发送。",
 	"chat.startup.retry": "重试启动",
 	"chat.startup.retrying": "正在重试",
 	"chat.edit.label": "编辑消息",

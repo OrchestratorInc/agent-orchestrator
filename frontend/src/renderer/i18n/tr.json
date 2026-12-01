@@ -3784,7 +3784,6 @@
 	"chat.startup.status.running": "Devam ediyor",
 	"chat.startup.status.done": "Tamamlandı",
 	"chat.startup.status.failed": "Başarısız",
-	"chat.startup.saved": "Mesajlarınız burada saklanır ve yeniden denerseniz gönderilir.",
 	"chat.startup.retry": "Başlatmayı yeniden dene",
 	"chat.startup.retrying": "Yeniden deneniyor",
 	"chat.edit.label": "İletiyi düzenle",
