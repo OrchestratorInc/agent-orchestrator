@@ -153,6 +153,15 @@ func parseProviderSnapshot(raw []byte, piRules bool) ports.AgentModelCatalog {
 }
 
 func parseProviderModelRecords(raw []byte, provider string, piRules bool) []ports.AgentModelInfo {
+	return parseModelRecordsWithEfforts(raw, provider, func(r map[string]any) []string {
+		return piThinkingLevels(r, piRules)
+	})
+}
+
+// parseModelRecordsWithEfforts is the shared record parser for all provider
+// catalogs. effortFn extracts effort levels from a raw record; callers supply
+// their own function so Pi/OpenCode rules and OMP rules stay independent.
+func parseModelRecordsWithEfforts(raw []byte, provider string, effortFn func(map[string]any) []string) []ports.AgentModelInfo {
 	var records []map[string]any
 	if json.Unmarshal(raw, &records) != nil {
 		var keyed map[string]map[string]any
@@ -189,7 +198,7 @@ func parseProviderModelRecords(raw []byte, provider string, piRules bool) []port
 		}
 		// These native catalogs store unqualified model IDs, including org/model.
 		models = append(models, ports.AgentModelInfo{ID: modelProvider + "/" + id, Label: label, Provider: modelProvider,
-			ContextWindow: catalogContextWindow(record), Inputs: catalogInputs(record), Efforts: piThinkingLevels(record, piRules)})
+			ContextWindow: catalogContextWindow(record), Inputs: catalogInputs(record), Efforts: effortFn(record)})
 	}
 	return models
 }
@@ -251,41 +260,11 @@ func ompProviderCatalog(ctx context.Context, path string) ports.AgentModelCatalo
 // thinking levels, keeping it separate from the Pi/OpenCode path so changes to
 // piThinkingLevels do not affect OMP and vice versa.
 func parseOMPModelRecords(raw []byte) []ports.AgentModelInfo {
-	var records []map[string]any
-	if json.Unmarshal(raw, &records) != nil {
-		var keyed map[string]map[string]any
-		if json.Unmarshal(raw, &keyed) != nil {
-			return nil
-		}
-		records = make([]map[string]any, 0, len(keyed))
-		for id, record := range keyed {
-			if record == nil {
-				continue
-			}
-			if firstString(record, "id") == "" {
-				record["id"] = id
-			}
-			records = append(records, record)
-		}
-	}
-	models := make([]ports.AgentModelInfo, 0, len(records))
-	for _, record := range records {
-		id := firstString(record, "id")
-		if id == "" {
-			continue
-		}
-		modelProvider := firstString(record, "provider")
-		if modelProvider == "" {
-			continue
-		}
-		label := firstString(record, "name", "label")
-		if label == "" {
-			label = id
-		}
-		models = append(models, ports.AgentModelInfo{ID: modelProvider + "/" + id, Label: label, Provider: modelProvider,
-			ContextWindow: catalogContextWindow(record), Inputs: catalogInputs(record), Efforts: ompRecordEfforts(record)})
-	}
-	return models
+	// OMP records carry their own provider field (not a catalog key), so pass ""
+	// as the provider and let parseModelRecordsWithEfforts fall back to the
+	// record's own provider field. Use ompRecordEfforts, not piThinkingLevels,
+	// so changes to Pi's level logic never affect OMP.
+	return parseModelRecordsWithEfforts(raw, "", ompRecordEfforts)
 }
 
 // ompRecordEfforts extracts thinking effort levels from an OMP model record.
@@ -321,12 +300,13 @@ func ompRecordEfforts(record map[string]any) []string {
 		}
 	}
 	// Fall back to the legacy thinkingLevelMap present on Pi-based OMP records.
+	// max is not part of the thinkingLevelMap convention, so it is never emitted
+	// here; that level only comes from the thinking.efforts path above.
 	levels, mapped := record["thinkingLevelMap"].(map[string]any)
 	if !mapped {
 		// No thinking.efforts and no thinkingLevelMap: no known levels.
 		// Return nil so the picker offers nothing rather than inventing levels
-		// OMP may not support (matches main's parseProviderModelRecords with
-		// piRules=false, and #8512's unlisted-record behaviour).
+		// OMP may not support (matches parseProviderModelRecords with piRules=false).
 		return nil
 	}
 	var efforts []string

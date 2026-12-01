@@ -1365,6 +1365,10 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// provider default instead of advertising a level it never launched with.
 	// Pi, Prime Agent, and OMP also validate against the model catalog so a
 	// stale level is cleared instead of reaching --thinking.
+	// The effort conditions apply to all harnesses: resolveTUIAgentConfig calls
+	// resolveAgentConfig which clears effort for harnesses that do not support it,
+	// so non-effort harnesses with an inherited effort reach this gate, resolve
+	// it to empty, and store the corrected config durably.
 	if mode == domain.SessionModeTUI && (cfg.Harness == domain.HarnessClaudeCode || cfg.Harness == domain.HarnessCodex || strings.TrimSpace(cfg.AgentConfig.Effort) != "" || strings.TrimSpace(agentConfig.Effort) != "") {
 		checked := BeginSpawnStep(ctx, SpawnStepModelCheck)
 		resolved, err := m.resolveTUIAgentConfig(ctx, cfg, project.Config, agentConfig)
