@@ -43,7 +43,7 @@ import type {
 import { STANDALONE_WORKSPACE_ID } from "../types/workspace";
 import { noPRDetails } from "../lib/pr-display";
 
-const { cloudCpMock, getMock, navigateMock, patchMock, putMock, postMock } = vi.hoisted(
+const { cloudCpMock, getMock, sessionHostMock, navigateMock, patchMock, putMock, postMock } = vi.hoisted(
   () => ({
     cloudCpMock: {
       cancelSessionReviews: vi.fn(),
@@ -61,6 +61,7 @@ const { cloudCpMock, getMock, navigateMock, patchMock, putMock, postMock } = vi.
       updateSessionPreferences: vi.fn(),
     },
     getMock: vi.fn(),
+    sessionHostMock: vi.fn(),
     navigateMock: vi.fn(),
     patchMock: vi.fn(),
     putMock: vi.fn(),
@@ -116,7 +117,15 @@ vi.mock("../hooks/useCloudCp", async (importOriginal) => {
 
 vi.mock("../lib/host-clients", async (importOriginal) => ({
   ...await importOriginal<typeof import("../lib/host-clients")>(),
-  clientForSessionHost: () => ({ GET: getMock, POST: postMock, PATCH: patchMock, PUT: putMock }),
+  clientForSessionHost: (hostId?: string) => ({
+    GET: (path: string, ...rest: unknown[]) => {
+      sessionHostMock(hostId, path);
+      return getMock(path, ...rest);
+    },
+    POST: postMock,
+    PATCH: patchMock,
+    PUT: putMock,
+  }),
   clientForHost: () => ({ GET: getMock, POST: postMock, PATCH: patchMock, PUT: putMock }),
 }));
 
@@ -444,11 +453,14 @@ describe("SessionInspector tabs", () => {
       expect(await screen.findByRole("tab", { name: "Background tasks" })).toHaveAttribute("aria-selected", "true");
     });
 
-    it("never polls this daemon for a session on another host", async () => {
+    it("reads a remote chat's tasks from its own host", async () => {
       respondWithTask();
+      sessionHostMock.mockClear();
       renderWithQuery(<SessionInspector hostId="box-a" session={session([], { mode: "chat" })} />);
-      await screen.findByRole("tab", { name: "Summary" });
-      expect(getMock.mock.calls.some(([path]) => String(path).includes("/background-tasks"))).toBe(false);
+      expect(await screen.findByRole("tab", { name: "Background tasks" })).toBeVisible();
+      const tasksPath = "/api/v1/sessions/{sessionId}/background-tasks";
+      expect(sessionHostMock).toHaveBeenCalledWith("box-a", tasksPath);
+      expect(sessionHostMock).not.toHaveBeenCalledWith(undefined, tasksPath);
     });
   });
 
@@ -1399,6 +1411,18 @@ describe("SessionInspector PR section", () => {
     ] as [Partial<SessionPRSummary>, string][])("names what is blocking the merge: %#", async (facts, label) => {
       servePRTab(prSummary(7, "open", { url: "https://example.com/pr/7", ...facts }));
       expect(within(await screen.findByTestId("pr-tab-side")).getByText(label)).toBeInTheDocument();
+    });
+
+    it("says a ready PR only a maintainer can merge is ready for a maintainer, with no pass mark", async () => {
+      servePRTab(prSummary(7, "open", { url: "https://example.com/pr/7", mergeAccess: { permission: "read", via: "none" } }));
+      const side = within(await screen.findByTestId("pr-tab-side"));
+      expect(side.getByText("Ready for a maintainer")).toBeInTheDocument();
+      expect(side.queryByText("Ready to merge")).not.toBeInTheDocument();
+    });
+
+    it("says Ready to merge when the person can merge it", async () => {
+      servePRTab(prSummary(7, "open", { url: "https://example.com/pr/7", mergeAccess: { permission: "write", via: "ao" } }));
+      expect(within(await screen.findByTestId("pr-tab-side")).getByText("Ready to merge")).toBeInTheDocument();
     });
 
     it("counts passed checks beside their label, leaving skipped ones out", async () => {
@@ -4646,6 +4670,48 @@ describe("SessionInspector summary reviews", () => {
     expect(screen.getAllByRole("status", { name: "Sent to agent" })).toHaveLength(2);
   });
 
+  it("marks only the comments that fit in the message as sent", async () => {
+    serveProviderPR(prSummary(3, "open", {
+      threads: Array.from({ length: 60 }, (_, index) => mayaThread(`PRRT_${index}`, `src/file-${index}.ts`, index + 1, `Fix number ${index}.`)),
+    }));
+
+    renderWithQuery(<SessionInspector session={session([pr(3, "open")])} />);
+    await openReviewsSection();
+
+    await commentRowWith("Fix number 0.");
+    await userEvent.click(screen.getByRole("button", { name: "Pull request actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Send all open to agent" }));
+    await waitFor(() => expect(postCallsFor("/api/v1/sessions/{sessionId}/send")).toHaveLength(1));
+    const message = postCallsFor("/api/v1/sessions/{sessionId}/send")[0]![1].body.message as string;
+    const listed = message.match(/^\d+\. @maya · /gm) ?? [];
+    expect(listed.length).toBeGreaterThan(0);
+    expect(listed.length).toBeLessThan(60);
+    expect(message).toContain(`…and ${60 - listed.length} more open comments`);
+    await waitFor(() => expect(screen.getAllByRole("status", { name: "Sent to agent" })).toHaveLength(listed.length));
+    // The ones left out stay unsent, so Send all is still offered for them.
+    await userEvent.click(screen.getByRole("button", { name: "Pull request actions" }));
+    expect(await screen.findByRole("menuitem", { name: "Send all open to agent" })).toBeInTheDocument();
+  });
+
+  it("sends a chat session every open comment whole, since its messages have no size limit", async () => {
+    serveProviderPR(prSummary(3, "open", {
+      threads: Array.from({ length: 60 }, (_, index) => mayaThread(`PRRT_${index}`, `src/file-${index}.ts`, index + 1, `Fix number ${index}.`)),
+    }));
+
+    renderWithQuery(<SessionInspector session={session([pr(3, "open")], { mode: "chat" })} />);
+    await openReviewsSection();
+
+    await commentRowWith("Fix number 0.");
+    await userEvent.click(screen.getByRole("button", { name: "Pull request actions" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Send all open to agent" }));
+    await waitFor(() => expect(postCallsFor("/api/v1/sessions/{sessionId}/conversation/messages")).toHaveLength(1));
+    expect(postCallsFor("/api/v1/sessions/{sessionId}/send")).toHaveLength(0);
+    const text = postCallsFor("/api/v1/sessions/{sessionId}/conversation/messages")[0]![1].body.text as string;
+    expect(text.match(/^\d+\. @maya · /gm)).toHaveLength(60);
+    expect(text).not.toContain("more open comments");
+    await waitFor(() => expect(screen.getAllByRole("status", { name: "Sent to agent" })).toHaveLength(60));
+  });
+
   it("leaves an approval folded and out of Send all", async () => {
     serveProviderPR(prSummary(3, "open", {
       threads: [mayaThread("PRRT_1", "src/a.ts", 3, "First fix.")],
@@ -6691,6 +6757,71 @@ describe("SessionInspector branch summary", () => {
     });
     expect(await screen.findByRole("button", { name: "Committing and pushing…" })).toBeDisabled();
     expect(screen.queryByText(/agent/i)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["acme/demo#42", "acme/demo#42", "https://gitlab.local:8443/acme/demo/-/issues/42"],
+    ["https://github.com/acme/demo/issues/42", "acme/demo#42", "https://github.com/acme/demo/issues/42"],
+    ["https://gitlab.local:8443/group/sub/demo/-/issues/7", "group/sub/demo#7", "https://gitlab.local:8443/group/sub/demo/-/issues/7"],
+  ])("links manual issue %s in the inspector", async (issueId, label, url) => {
+    mockGitState({});
+    const respond = getMock.getMockImplementation()!;
+    getMock.mockImplementation(async (path: string) => path === "/api/v1/projects/{id}"
+      ? { data: { status: "ok", project: { repo: "https://gitlab.local:8443/group/sub/demo.git", config: { trackerIntake: { provider: "gitlab" } } } } }
+      : respond(path));
+    renderWithQuery(<SessionInspector session={session([], { issueId })} />);
+    const issue = await screen.findByRole("link", { name: `Issue: ${label}` });
+    expect(issue).toHaveAttribute("href", url);
+    expect(issue).toHaveAttribute("target", "_blank");
+  });
+
+  it.each(["#7", "7", "https://gitlab.local/group/sub/demo/-/issues/7"])("leaves %s unlinked in the inspector", async (issueId) => {
+    mockGitState({});
+    const respond = getMock.getMockImplementation()!;
+    getMock.mockImplementation(async (path: string) => path === "/api/v1/projects/{id}"
+      ? { data: { status: "ok", project: { repo: "https://gitlab.local:8443/group/sub/demo.git", config: { trackerIntake: { provider: "gitlab" } } } } }
+      : respond(path));
+    renderWithQuery(<SessionInspector session={session([], { issueId })} />);
+    expect(await branch().findByText("feat/ns")).toBeInTheDocument();
+    expect(branch().queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["github:acme/demo#42", "Intake issue: acme/demo#42", "https://github.com/acme/demo/issues/42"],
+    ["group/sub/demo#7", "Issue: group/sub/demo#7", "https://gitlab.local:8443/group/sub/demo/-/issues/7"],
+  ])("links issue %s in the default inspector", async (issueId, label, url) => {
+    useUiStore.setState({ developerMode: false, prView: false });
+    mockGitState({});
+    const respond = getMock.getMockImplementation()!;
+    getMock.mockImplementation(async (path: string) => path === "/api/v1/projects/{id}"
+      ? { data: { status: "ok", project: { repo: "https://gitlab.local:8443/group/sub/demo.git", config: { trackerIntake: { provider: "gitlab" } } } } }
+      : respond(path));
+    renderWithQuery(<SessionInspector session={session([], { issueId })} />);
+    const issue = await branch().findByRole("link", { name: label });
+    expect(issue).toHaveAttribute("href", url);
+  });
+
+  it.each([false, true])("links an issue before an imported session is resumed (PR view=%s)", async (prView) => {
+    useUiStore.setState({ developerMode: prView, prView });
+    mockGitState({});
+    renderWithQuery(<SessionInspector session={session([], { needsResume: true, issueId: "github:acme/demo#42" })} />);
+    const issue = await screen.findByRole("link", { name: "Intake issue: acme/demo#42" });
+    expect(issue).toHaveAttribute("href", "https://github.com/acme/demo/issues/42");
+    expect(branch().queryByText("feat/ns")).not.toBeInTheDocument();
+  });
+
+  it("links an intake issue above the branch and leaves a typed task id plain", () => {
+    mockGitState({});
+    const view = renderWithQuery(<SessionInspector session={session([], { issueId: "gitlab:acme/platform/api#7@gitlab.internal" })} />);
+
+    const issue = branch().getByRole("link", { name: "Intake issue: acme/platform/api#7" });
+    expect(issue).toHaveAttribute("href", "https://gitlab.internal/acme/platform/api/-/issues/7");
+    expect(issue).toHaveAttribute("target", "_blank");
+    expect(branch().getByText("feat/ns")).toBeInTheDocument();
+    view.unmount();
+
+    renderWithQuery(<SessionInspector session={session([], { issueId: "Fix the login redirect" })} />);
+    expect(branch().queryByRole("link")).not.toBeInTheDocument();
   });
 
   it("opens a status row to its files in place, opens a file's diff, and opens the Files tab from View all changes", async () => {

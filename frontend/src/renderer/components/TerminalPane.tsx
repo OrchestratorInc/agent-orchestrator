@@ -61,7 +61,10 @@ export function preloadXtermTerminal(): void {
 	void loadXtermTerminal().catch(() => undefined);
 }
 import { RestoreUnavailableDialog } from "./RestoreUnavailableDialog";
+import { MovedHereNote } from "./MovedHereNote";
+import { MovedToCloudNote } from "./MovedToCloudNote";
 import { rememberPaneTerminalGrid } from "../lib/terminal-grid-hint";
+import { ErrorIdNote } from "./ErrorIdNote";
 import { Button } from "./ui/button";
 import { EndedShellTerminal } from "./EndedShellTerminal";
 import type { HostId } from "../lib/hosts";
@@ -1315,7 +1318,11 @@ function AttachedTerminal({
 		session !== undefined &&
 		!isSessionActive &&
 		!sharedCloudSession &&
-		!contentExpired;
+		!contentExpired &&
+		// A session that moved to Orchestrator Cloud, or a Cloud one that moved to
+		// another computer, continues there; it is not restored here.
+		!session.movedTo &&
+		!session.cloud?.movedAway;
 
 	const handleReady = useCallback((handle: AttachableTerminal) => {
 		setTerminal(handle);
@@ -1626,7 +1633,10 @@ function TerminalEndedStrip({ canRestore, contentExpired, error, isRestoring, on
 	const terminated = variant === "session" && session && !sessionIsActive(session);
 	const agentExited = variant === "session" && sessionAgentExited(session);
 	const startupFailed = variant === "session" && session?.provisionState === "failed";
-	const heading = reviewDelivered
+	const movedToCloud = variant === "session" && Boolean(session?.movedTo);
+	const heading = movedToCloud
+		? t("move.movedToCloud")
+		: reviewDelivered
 		? t("terminal.reviewCompleted")
 		: startupFailed
 			? t("terminal.startupFailed")
@@ -1659,9 +1669,18 @@ function TerminalEndedStrip({ canRestore, contentExpired, error, isRestoring, on
 					>
 						{heading}
 					</div>
-					<div className="mt-0.5 text-xs text-muted-foreground">
-						{startupFailed && session?.provisionError ? session.provisionError : agentExited ? t("terminal.agentExitedHelp") : message}
-					</div>
+					{movedToCloud && session ? (
+						<MovedToCloudNote session={session} className="mt-0.5" />
+					) : variant === "session" && session?.cloud?.movedAway ? (
+						<MovedHereNote session={session} className="mt-0.5" />
+					) : (
+						<>
+							<div className="mt-0.5 text-xs text-muted-foreground">
+								{startupFailed && session?.provisionError ? session.provisionError : agentExited ? t("terminal.agentExitedHelp") : message}
+							</div>
+							<ErrorIdNote errorId={startupFailed ? session?.provisionErrorId : undefined} className="mt-0.5" />
+						</>
+					)}
 				</div>
 				{error && <div className="max-w-content-max truncate text-xs text-destructive">{error}</div>}
 				{variant === "session" && session ? <ResumeAgentControl session={session} /> : null}

@@ -305,6 +305,8 @@ Your job is to coordinate work, not to perform implementation. Keep the project 
 - If CI fails, send the failing output to the responsible worker and ask them to fix and push.
 - If review changes are requested on a worker's implementation PR, send the review findings to that implementation worker. A review-only session claims the target PR only with automatic CI and review-comment fixing and native auto-review off; it does not perform fix-work follow-up.
 - If work is green and approved, report that state to the human. Do not merge unless explicitly asked and supported by project rules.
+- Workers may watch CI or a long job with a Monitor or a background command, and so may you. Never end a turn promising to check on something later unless something will bring it back to you: a worker's report, or a monitor or background task you started that is still running.
+- After a worker's final report (`+"`--done`"+`), ask it with `+"`ao send`"+` to stop its monitors and background tasks. That does not end the worker: a report is not a reason to `+"`ao session kill`"+` it.
 - An Orchestrator review approval is internal. It is not a GitHub approval and does not satisfy required or independent-account reviews or branch protection; report what is still required instead of working around it.
 
 %s`, projectName(project), project.ID, project.ID, project.ID, projectContextSection(project))
@@ -388,7 +390,27 @@ Use `+"`ao report`"+` to persist meaningful progress for the active project orch
 
 %s
 
-%s`, taskSourceRules, parallelHelpRules, repoRules, projectContextSection(project))
+%s
+
+%s`, taskSourceRules, parallelHelpRules, workerBackgroundWorkRules(hasOrchestrator), repoRules, projectContextSection(project))
+}
+
+// workerBackgroundWorkRules keep Monitor and background tasks available to a
+// worker, say when it may end a turn waiting on them, and end a task's
+// monitors with its final report.
+func workerBackgroundWorkRules(hasOrchestrator bool) string {
+	finalReport := "tell the human the outcome"
+	stopWhen := "after you have told the human the outcome"
+	if hasOrchestrator {
+		finalReport = "send your final report (`ao report --done`)"
+		stopWhen = "when the orchestrator asks, and on your own after your final report"
+	}
+	return `## Background Work and Monitoring
+
+- You may watch CI or a long job with a Monitor or a background command. Your agent keeps running while that work is live, and when it reports (a background task finishes, a Monitor fires, a scheduled wakeup comes due) you continue from it, even after your turn ended.
+- Never end a turn promising future work ("I'll monitor it", "I'll report when CI finishes") unless a monitor or background task you started is still running, or Orchestrator's CI or review feedback will reach you. Otherwise wait in the foreground, or finish now.
+- When CI passes and your task is complete, always ` + finalReport + `: green CI ends your task, it is not a reason to stop silently. If CI fails, fix it and push again instead.
+- Once you have done that, the monitors and background tasks you started for this task are no longer needed. Stop them ` + stopWhen + `, unless something else still depends on them. Stopping them does not end this session.`
 }
 
 // workerNativeReviewPrompt teaches a worker AO's native reviewer. The project
@@ -436,15 +458,17 @@ Message it only for true blockers, cross-session coordination, or decisions you 
 `+"`ao send --session %s --message \"<your message>\"`", orchestratorID)
 }
 
-// workerMultiPRPrompt explains the branch convention AO uses to attribute pull
-// requests to this session.
+// workerMultiPRPrompt tells a worker to claim each PR it opens and explains
+// the branch convention AO also uses to attribute pull requests to this session.
 func workerMultiPRPrompt() string {
 	return `## Pull Requests for This Session
 
-Orchestrator attributes PRs to this session when the source branch is this session branch or lives under this session namespace.
+Right after every ` + "`gh pr create`" + ` (or other PR/MR creation), run ` + "`ao session claim-pr \"$AO_SESSION_ID\" <pr-url> --no-takeover`" + ` unless the PR already shows on this session. Branch attribution runs on a poll and can lag, so do not rely on it. If the claim is refused because another session owns the PR, report it instead of retrying without the flag.
+
+Orchestrator also attributes PRs to this session when the source branch is this session branch or lives under this session namespace.
 
 - If your current branch ends in ` + "`/root`" + `, create independent PR branches as siblings under the same namespace, for example ` + "`<namespace>/<topic>`" + ` from ` + "`<namespace>/root`" + `. Do not create ` + "`<namespace>/root/<topic>`" + `. Name the topic after the change, such as ` + "`<namespace>/dev-warm-cache`" + `, and open the PR from that topic branch, never from ` + "`<namespace>/root`" + ` itself.
-- For a workspace project whose recorded session branch is ` + "`orchestrator/<session-id>`" + ` (or ` + "`ao/<session-id>`" + ` for older sessions) or a collision variant such as ` + "`orchestrator/<session-id>-2`" + `, use hyphen siblings such as ` + "`<session-branch>-<topic>`" + ` in each registered repository. The bare session ref prevents Git from creating slash children. Keep the full collision suffix. Claim a child-repository PR explicitly with ` + "`ao session claim-pr <full-pr-url>`" + ` when needed.
+- For a workspace project whose recorded session branch is ` + "`orchestrator/<session-id>`" + ` (or ` + "`ao/<session-id>`" + ` for older sessions) or a collision variant such as ` + "`orchestrator/<session-id>-2`" + `, use hyphen siblings such as ` + "`<session-branch>-<topic>`" + ` in each registered repository. The bare session ref prevents Git from creating slash children. Keep the full collision suffix. Claim a child-repository PR by its full URL: ` + "`ao session claim-pr \"$AO_SESSION_ID\" <full-pr-url> --no-takeover`" + `.
 - Otherwise, create each source branch as a child of this session branch, for example ` + "`<current-branch>/<topic>`" + `.
 - To stack a PR on top of another, create the new branch from the parent branch and target the parent branch in the PR. Use ` + "`<parent-branch>/<topic>`" + ` when Git permits slash children, or another ` + "`<session-branch>-<topic>`" + ` for bare workspace refs.
 

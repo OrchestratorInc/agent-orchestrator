@@ -1216,6 +1216,81 @@ func TestProjectConversationFreshContextRebindWritesResetBoundaryAtomically(t *t
 	}
 }
 
+func TestReplacementOrchestratorDoesNotInheritTheQueueHold(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "project-held")
+
+	firstRecord := sampleRecord("project-held")
+	firstRecord.Kind = domain.KindOrchestrator
+	firstRecord.Mode = domain.SessionModeChat
+	first, err := s.CreateSession(ctx, firstRecord)
+	if err != nil {
+		t.Fatalf("create first orchestrator: %v", err)
+	}
+	conversation, err := s.CreateConversation(ctx, "project-held-conversation", domain.ConversationScopeProject,
+		"project-held", first.ID, histClock)
+	if err != nil {
+		t.Fatalf("create project conversation: %v", err)
+	}
+	if _, err := s.AppendUserMessage(ctx, conversation.ID, first.ID, "gen-1", domain.ConversationMessage{
+		ID: "limited-message", Text: "finish this task", Origin: domain.MessageOriginHuman,
+	}, "limited-turn", histClock.Add(time.Second)); err != nil {
+		t.Fatalf("append limited prompt: %v", err)
+	}
+	if _, err := s.AppendUserMessage(ctx, conversation.ID, first.ID, "gen-1", domain.ConversationMessage{
+		ID: "late-message", Text: "one more thing", Origin: domain.MessageOriginHuman,
+	}, "late-turn", histClock.Add(time.Second)); err != nil {
+		t.Fatalf("append late prompt: %v", err)
+	}
+	if err := s.BindTurnToProvider(ctx, "late-turn", "provider-late", histClock.Add(time.Second)); err != nil {
+		t.Fatalf("start late prompt: %v", err)
+	}
+	const refusal = "You've hit your session limit · resets 12pm (Asia/Calcutta)"
+	if err := s.SettleTurnByID(ctx, "limited-turn", domain.TurnStateFailed, refusal, histClock.Add(2*time.Second)); err != nil {
+		t.Fatalf("settle limited prompt: %v", err)
+	}
+	if held, err := s.ConversationQueueHeld(ctx, conversation.ID, histClock); err != nil || !held {
+		t.Fatalf("queue held = %v, %v after the usage limit", held, err)
+	}
+	if _, err := s.CreateProjectConversationWithContextReset(ctx, "unused-same-owner", "project-held", first.ID,
+		domain.ConversationActivity{
+			ID: "same-owner-reset", Kind: domain.ActivityKindSystem, Status: domain.ActivityStatusCompleted,
+			Summary:        "Agent context reset.",
+			ProviderItemID: domain.ConversationContextResetProviderItemID(first.ID),
+		}, histClock.Add(2*time.Second)); err != nil {
+		t.Fatalf("rebind to the same orchestrator: %v", err)
+	}
+	if held, err := s.ConversationQueueHeld(ctx, conversation.ID, histClock); err != nil || !held {
+		t.Fatalf("queue held = %v, %v after the same orchestrator rebound", held, err)
+	}
+
+	secondRecord := sampleRecord("project-held")
+	secondRecord.Kind = domain.KindOrchestrator
+	secondRecord.Mode = domain.SessionModeChat
+	second, err := s.CreateSession(ctx, secondRecord)
+	if err != nil {
+		t.Fatalf("create replacement orchestrator: %v", err)
+	}
+	if _, err := s.CreateProjectConversationAdoptingQueue(ctx, "unused-held-conversation", "project-held", second.ID,
+		domain.ConversationActivity{
+			ID: "context-reset", Kind: domain.ActivityKindSystem, Status: domain.ActivityStatusCompleted,
+			Summary:        "Agent context reset.",
+			ProviderItemID: domain.ConversationContextResetProviderItemID(second.ID),
+		}, histClock.Add(3*time.Second)); err != nil {
+		t.Fatalf("rebind to replacement: %v", err)
+	}
+	if held, err := s.ConversationQueueHeld(ctx, conversation.ID, histClock); err != nil || held {
+		t.Fatalf("queue held = %v, %v after a replacement orchestrator took over", held, err)
+	}
+	if err := s.SettleTurnByID(ctx, "late-turn", domain.TurnStateFailed, refusal, histClock.Add(4*time.Second)); err != nil {
+		t.Fatalf("settle late prompt: %v", err)
+	}
+	if held, err := s.ConversationQueueHeld(ctx, conversation.ID, histClock); err != nil || held {
+		t.Fatalf("queue held = %v, %v after the replaced orchestrator's late usage limit", held, err)
+	}
+}
+
 func TestQueuedTurnPromotionReservationPreservesTheOtherQueueOrder(t *testing.T) {
 	s, session, conversation := conversationFixture(t)
 	ctx := context.Background()
@@ -1897,6 +1972,41 @@ func TestCleanupOwnedControllerWorkIsGenerationFenced(t *testing.T) {
 		t.Fatalf("owned CleanupOwnedControllerWork: owned=%v err=%v", owned, err)
 	}
 	assertCleanupState(domain.TurnStateFailed, domain.ActivityStatusFailed)
+}
+
+func TestSettleOrphanedTurnsFailsTurnlessCompaction(t *testing.T) {
+	s, session, conversation := conversationFixture(t)
+	ctx := context.Background()
+	for _, activity := range []domain.ConversationActivity{
+		{ID: "cycle-compaction", Kind: domain.ActivityKindSystem, Status: domain.ActivityStatusRunning,
+			Summary: "Compacting conversation", Detail: []byte(`{"event":"compaction"}`), ProviderItemID: "cycle-compaction-item"},
+		{ID: "cycle-tool", Kind: domain.ActivityKindCommand, Status: domain.ActivityStatusRunning,
+			Summary: "Run", ProviderItemID: "cycle-tool-item"},
+	} {
+		if err := s.UpsertActivity(ctx, conversation, "", activity, histClock); err != nil {
+			t.Fatalf("UpsertActivity(%s): %v", activity.ID, err)
+		}
+	}
+
+	if err := s.SettleOrphanedTurns(ctx, session, histClock.Add(time.Minute)); err != nil {
+		t.Fatalf("SettleOrphanedTurns: %v", err)
+	}
+	snapshot, err := s.LoadConversationSnapshot(ctx, conversation)
+	if err != nil {
+		t.Fatalf("LoadConversationSnapshot: %v", err)
+	}
+	states := map[string]domain.ActivityStatus{}
+	for _, activity := range snapshot.Activities {
+		states[activity.ID] = activity.Status
+	}
+	// Nothing settles a compaction row with no turn once its controller is gone.
+	if states["cycle-compaction"] != domain.ActivityStatusFailed {
+		t.Errorf("turn-less compaction = %q, want failed", states["cycle-compaction"])
+	}
+	// Other turn-less rows settle by their own updates, as before.
+	if states["cycle-tool"] != domain.ActivityStatusRunning {
+		t.Errorf("turn-less tool = %q, want running", states["cycle-tool"])
+	}
 }
 
 func TestCleanupOwnedControllerWorkOnlySettlesReboundSessionWork(t *testing.T) {
