@@ -1728,7 +1728,7 @@ describe("Sidebar", () => {
 		expect(screen.getByLabelText("Archive session")).toHaveProperty("tabIndex", 0);
 	});
 
-	it("fades the message age out in favor of the overlaid hover actions", () => {
+	it("fades the message age out and narrows the title for the hover actions", () => {
 		const lastUserMessageAt = "2026-06-29T23:55:00Z";
 		renderSidebar({
 			workspaces: [{ ...workspace, sessions: [{ ...session, lastUserMessageAt }] }],
@@ -1741,7 +1741,7 @@ describe("Sidebar", () => {
 		const time = actions?.querySelector("time");
 
 		expect(openSession).toHaveClass("pr-[36px]");
-		expect(openSession).not.toHaveClass(
+		expect(openSession).toHaveClass(
 			"group-hover/session-row:pr-sidebar-project-actions",
 			"focus-visible-in-session-row:pr-sidebar-project-actions",
 		);
