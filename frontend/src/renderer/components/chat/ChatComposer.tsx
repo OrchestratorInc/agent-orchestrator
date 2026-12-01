@@ -3081,7 +3081,7 @@ export const ChatComposer = memo(function ChatComposer({
 											alignOffset={addMenuBox?.shift}
 											avoidCollisions={false}
 											style={addMenuBox ? { width: addMenuBox.width } : undefined}
-											className="chat-settings-menu max-w-none text-[12px]!"
+											className="chat-settings-menu max-w-none text-label!"
 										>
 											<OptionMenuLabel>Add</OptionMenuLabel>
 											<ComposerMenuRow

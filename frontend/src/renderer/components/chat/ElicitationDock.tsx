@@ -663,7 +663,7 @@ function FormField({
 								<span
 									aria-hidden="true"
 									className={cn(
-										"mt-px grid size-[18px] shrink-0 place-items-center rounded-[5px] border text-[10px] font-medium leading-none tabular-nums transition-colors",
+										"mt-px grid size-[18px] shrink-0 place-items-center rounded-[5px] border text-micro font-medium leading-none tabular-nums transition-colors",
 										checked
 											? "border-logo-accent bg-logo-accent text-logo-accent-foreground"
 											: "border-border-strong text-muted-foreground group-hover:text-foreground",
@@ -765,7 +765,7 @@ function FormField({
 				{/* The field itself is borderless here and global CSS strips rings from
 				    the focused element, so the row carries focus like a choice row does. */}
 				<div className="mx-2 mt-0.5 flex min-w-0 items-center gap-3 rounded-lg px-2 py-1 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/40">
-					<span aria-hidden="true" className="grid size-[18px] shrink-0 place-items-center rounded-[5px] border text-[10px] font-medium leading-none tabular-nums transition-colors border-border-strong text-muted-foreground">
+					<span aria-hidden="true" className="grid size-[18px] shrink-0 place-items-center rounded-[5px] border text-micro font-medium leading-none tabular-nums transition-colors border-border-strong text-muted-foreground">
 						0
 					</span>
 					<label htmlFor={id} className="sr-only">

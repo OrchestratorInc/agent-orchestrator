@@ -602,7 +602,7 @@ export function ProviderSwitchMarker({ activity }: { activity: ConversationActiv
 			? t("agentSwitch.switchedFromTo", { from: agentLabel(detail?.sourceHarness ?? ""), to: agentLabel(detail?.targetHarness ?? "") })
 			: t("agentSwitch.switched");
 	return (
-		<div role="separator" aria-label={label} aria-busy={switching || undefined} className="flex min-w-0 items-center gap-3 py-2 text-[11px] text-muted-foreground">
+		<div role="separator" aria-label={label} aria-busy={switching || undefined} className="flex min-w-0 items-center gap-3 py-2 text-caption text-muted-foreground">
 			<span aria-hidden="true" className="h-px min-w-4 flex-1 bg-border" />
 			<div className="flex min-w-0 items-center">
 				<span className={cn("inline-block shrink-0", switching ? "chat-working-shimmer" : undefined)}>
@@ -3770,7 +3770,7 @@ function ProjectSetupRow({ activity }: { activity: ConversationActivity }) {
 			</div>
 			{hint ? <p className="pl-6 text-xs text-muted-foreground">{hint}</p> : null}
 			{output && expanded ? (
-				<pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded bg-background/60 px-2.5 py-2 font-mono text-[12px] leading-5 text-muted-foreground select-text">{output}</pre>
+				<pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded bg-background/60 px-2.5 py-2 font-mono text-label leading-5 text-muted-foreground select-text">{output}</pre>
 			) : null}
 		</div>
 	);

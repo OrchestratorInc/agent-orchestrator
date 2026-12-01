@@ -69,7 +69,14 @@ html[data-window-translucent="true"]::view-transition-old(root) {
 	--text-sm: var(--font-size-md);
 	--text-base: var(--font-size-md);
 
+	/* Size-only twins of text-xs/text-sm: Tailwind's own keys also set a line-height. */
+	--text-label: var(--font-size-sm);
+	--text-body: var(--font-size-md);
+
 	/* Typography — token-named half-steps (text-control = dense 13px chrome) */
+	--text-glyph-xs: var(--font-size-glyph-xs);
+	--text-nano: var(--font-size-nano);
+	--text-glyph: var(--font-size-glyph);
 	--text-micro: var(--font-size-xs);
 	--text-2xs: var(--font-size-2xs);
 	--text-caption: var(--font-size-caption);
@@ -79,6 +86,7 @@ html[data-window-translucent="true"]::view-transition-old(root) {
 	--text-brand: var(--font-size-brand);
 	--text-subtitle: var(--font-size-subtitle);
 	--text-heading-sm: var(--font-size-heading-sm);
+	--text-dialog-title: var(--font-size-dialog-title);
 	--text-heading: var(--font-size-heading);
 	--text-heading-lg: var(--font-size-heading-lg);
 
@@ -1619,7 +1627,7 @@ button.settings-row-bar {
 }
 
 @utility import-title {
-	font-size: 20px;
+	font-size: var(--font-size-import-title);
 	font-weight: 700;
 	line-height: 1.75rem;
 	color: var(--color-text-import-title);
@@ -2459,7 +2467,7 @@ html[data-new-desktop-ui] .chat-tree.chat-tree-updates {
 	display: flex;
 	flex-direction: column;
 	gap: 3px;
-	font-size: 12px;
+	font-size: var(--font-size-sm);
 	line-height: 16px;
 }
 .quota-tip-title {
@@ -2477,7 +2485,7 @@ html[data-new-desktop-ui] .chat-tree.chat-tree-updates {
 }
 .quota-tip-meta {
 	color: var(--color-muted-foreground);
-	font-size: 11.5px;
+	font-size: var(--font-size-sm-md);
 	font-variant-numeric: tabular-nums;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -3345,7 +3353,7 @@ html.sidebar-reordering * {
    a tagged message's dashed box, a focused steer), so they lay out alike. */
 .cursor-chat-timeline .cursor-chat-human-message,
 .cursor-chat-timeline .chat-bubble {
-	font-size: 14px;
+	font-size: var(--font-size-md);
 }
 
 /* The dock is layout only. The composer paints its own surface, so a filled
@@ -3357,7 +3365,7 @@ html.sidebar-reordering * {
 }
 
 .cursor-chat-composer textarea {
-	font-size: 16px !important;
+	font-size: var(--font-size-composer-input) !important;
 }
 
 /* FLIP docking uses transform only so the move stays on the compositor. */
@@ -4453,7 +4461,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	height: 24px;
 	padding: 0 8px;
 	border-radius: 6px;
-	font-size: 12.5px;
+	font-size: var(--font-size-md-sm);
 	line-height: 1;
 	color: var(--fg-muted);
 	transition:
@@ -4533,7 +4541,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 }
 
 .topbar-identity-sep {
-	font-size: 12px;
+	font-size: var(--font-size-sm);
 	line-height: 1;
 	color: var(--fg-passive);
 }
@@ -4546,7 +4554,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	border: 1px solid var(--border);
 	border-radius: 6px;
 	padding: 0 8px;
-	font-size: 10px;
+	font-size: var(--font-size-xs);
 	font-weight: 600;
 	line-height: 1;
 	letter-spacing: 0.05em;
@@ -4570,7 +4578,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	align-items: center;
 	gap: 5px;
 	font-family: var(--font-mono);
-	font-size: 10.5px;
+	font-size: var(--font-size-2xs);
 	line-height: 1;
 	color: var(--fg-passive);
 }
@@ -4605,7 +4613,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	min-width: 0;
 	padding: 7px 6px;
 	border-radius: 7px;
-	font-size: 11.5px;
+	font-size: var(--font-size-sm-md);
 	font-weight: 600;
 	color: var(--fg-passive);
 	cursor: pointer;
@@ -4715,7 +4723,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	border: 1px solid var(--border);
 	background: var(--bg-1);
 	padding: 0 8px;
-	font-size: 11px;
+	font-size: var(--font-size-caption);
 	color: var(--fg-muted);
 	transition:
 		background var(--duration-fast) var(--ease-out),
@@ -4744,7 +4752,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	border: 1px solid color-mix(in srgb, var(--green) 34%, transparent);
 	background: color-mix(in srgb, var(--green) 9%, transparent);
 	padding: 0 9px;
-	font-size: 11px;
+	font-size: var(--font-size-caption);
 	font-weight: 700;
 	color: #8bdc75;
 	text-transform: uppercase;
@@ -4759,7 +4767,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-	font-size: 13px;
+	font-size: var(--font-size-base);
 	font-weight: 650;
 	color: var(--fg);
 }
@@ -4848,7 +4856,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	border-radius: var(--radius-md);
 	background: var(--color-interactive-active);
 	font-family: var(--font-family-base);
-	font-size: 12px;
+	font-size: var(--font-size-sm);
 	transition:
 		border-color var(--duration-fast) var(--ease-out),
 		box-shadow var(--duration-fast) var(--ease-out);
@@ -4955,7 +4963,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	align-items: center;
 	justify-content: space-between;
 	margin-bottom: 11px;
-	font-size: 10.5px;
+	font-size: var(--font-size-2xs);
 	font-weight: 600;
 	text-transform: uppercase;
 	letter-spacing: 0.09em;
@@ -4963,7 +4971,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 }
 
 .inspector-section__link {
-	font-size: 11px;
+	font-size: var(--font-size-caption);
 	font-weight: 500;
 	text-transform: none;
 	letter-spacing: 0;
@@ -4975,7 +4983,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 }
 
 .inspector-empty {
-	font-size: 12px;
+	font-size: var(--font-size-sm);
 	color: var(--fg-muted);
 	line-height: 1.5;
 }
@@ -4992,7 +5000,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-	font-size: 12.5px;
+	font-size: var(--font-size-md-sm);
 	font-weight: 500;
 	color: var(--fg);
 }
@@ -5014,7 +5022,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	align-items: center;
 	gap: 8px;
 	font-family: var(--font-mono);
-	font-size: 13px;
+	font-size: var(--font-size-base);
 	font-weight: 700;
 	color: var(--fg);
 }
@@ -5035,7 +5043,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 
 .reviewer-kicker span:last-child {
 	font-family: var(--font-sans);
-	font-size: 11.5px;
+	font-size: var(--font-size-sm-md);
 	font-weight: 500;
 	color: var(--fg-passive);
 }
@@ -5046,7 +5054,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	border: 1px solid color-mix(in srgb, var(--red) 28%, transparent);
 	background: color-mix(in srgb, var(--red) 8%, transparent);
 	padding: 8px 10px;
-	font-size: 11.5px;
+	font-size: var(--font-size-sm-md);
 	line-height: 1.45;
 	color: var(--red);
 }
@@ -5057,7 +5065,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	border: 1px solid color-mix(in srgb, var(--green) 28%, transparent);
 	background: color-mix(in srgb, var(--green) 8%, transparent);
 	padding: 8px 10px;
-	font-size: 11.5px;
+	font-size: var(--font-size-sm-md);
 	line-height: 1.45;
 	color: var(--green);
 }
@@ -5094,7 +5102,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	align-items: center;
 	gap: 8px;
 	font-family: var(--font-mono);
-	font-size: 12.5px;
+	font-size: var(--font-size-md-sm);
 	font-weight: 600;
 	color: var(--fg);
 }
@@ -5125,7 +5133,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-	font-size: 12px;
+	font-size: var(--font-size-sm);
 	font-weight: 650;
 	color: var(--fg-muted);
 }
@@ -5140,7 +5148,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	overflow: hidden;
 	border-radius: 6px;
 	padding: 0 8px;
-	font-size: 10.5px;
+	font-size: var(--font-size-2xs);
 	font-weight: 650;
 	line-height: 1;
 	white-space: nowrap;
@@ -5196,7 +5204,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	border: 1px solid var(--border);
 	background: var(--bg-2);
 	padding: 0 10px;
-	font-size: 12px;
+	font-size: var(--font-size-sm);
 	font-weight: 650;
 	color: var(--fg-muted);
 	white-space: nowrap;
@@ -5308,7 +5316,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	align-items: baseline;
 	column-gap: 6px;
 	row-gap: 2px;
-	font-size: 12px;
+	font-size: var(--font-size-sm);
 	font-weight: 650;
 	color: var(--fg);
 }
@@ -5338,13 +5346,13 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 .reviewer-row__number {
 	grid-column: 1;
 	font-family: var(--font-mono);
-	font-size: 11px;
+	font-size: var(--font-size-caption);
 	color: var(--fg-passive);
 }
 
 .reviewer-row__verdict {
 	white-space: nowrap;
-	font-size: 11px;
+	font-size: var(--font-size-caption);
 	font-weight: 650;
 	color: var(--fg-muted);
 }
@@ -5391,7 +5399,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	align-items: center;
 	gap: 10px;
 	padding: 6px 2px;
-	font-size: 12.5px;
+	font-size: var(--font-size-md-sm);
 }
 
 .inspector-kv__k {
@@ -5410,7 +5418,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 
 .inspector-kv__v--mono {
 	font-family: var(--font-mono);
-	font-size: 11.5px;
+	font-size: var(--font-size-sm-md);
 }
 
 @container (max-width: 300px) {
@@ -5516,7 +5524,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 }
 
 .inspector-timeline__et {
-	font-size: 12px;
+	font-size: var(--font-size-sm);
 	color: var(--fg);
 	line-height: 1.45;
 }
@@ -5535,7 +5543,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 }
 
 .inspector-timeline__ets {
-	font-size: 10.5px;
+	font-size: var(--font-size-2xs);
 	color: var(--fg-passive);
 	font-family: var(--font-mono);
 	margin-top: 2px;
@@ -6343,7 +6351,7 @@ html[data-shell-linux] body > .files-popout-overlay {
 	border-radius: var(--radius-md);
 	background: var(--color-interactive-active);
 	font-family: var(--font-family-base);
-	font-size: 12px;
+	font-size: var(--font-size-sm);
 	text-align: center;
 	transition:
 		border-color var(--duration-fast) var(--ease-out),
@@ -6439,7 +6447,7 @@ html[data-shell-linux] body > .files-popout-overlay {
 	padding: 20px;
 	text-align: center;
 	font-family: var(--font-mono);
-	font-size: 12px;
+	font-size: var(--font-size-sm);
 	color: var(--fg-passive);
 	pointer-events: none;
 }
@@ -6455,7 +6463,7 @@ html[data-shell-linux] body > .files-popout-overlay {
 	border-radius: 7px;
 	background: color-mix(in srgb, var(--red) 8%, var(--bg));
 	color: var(--red);
-	font-size: 12px;
+	font-size: var(--font-size-sm);
 }
 
 /* Native composition keeps the browser page in an Electron
@@ -7399,7 +7407,7 @@ body.is-pane-dragging webview {
 	background: color-mix(in oklch, var(--background) 90%, transparent);
 	box-shadow: 0 0 0 1px color-mix(in oklch, var(--primary) 32%, transparent);
 	color: var(--foreground);
-	font-size: 12px;
+	font-size: var(--font-size-sm);
 	line-height: 16px;
 	text-overflow: ellipsis;
 	white-space: nowrap;

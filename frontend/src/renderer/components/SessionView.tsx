@@ -492,7 +492,7 @@ function CloudPausedStatus({ stage }: { stage: "paused" | "paused_by_coder" }) {
 			aria-live="polite"
 			className={cn(
 				"absolute right-3 top-3 z-20 flex h-7 items-center gap-2 rounded-sm border px-2.5",
-				"bg-background/92 font-mono text-[11px] tracking-tight shadow-sm backdrop-blur-sm",
+				"bg-background/92 font-mono text-caption tracking-tight shadow-sm backdrop-blur-sm",
 				"border-border/80 text-foreground",
 			)}
 			data-cloud-lifecycle-stage={stage}

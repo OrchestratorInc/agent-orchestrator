@@ -182,7 +182,7 @@ export function SessionInspectorShellView({
 									// Same corner count as the notification bell (NotificationCenter).
 									<span
 										aria-hidden="true"
-										className="pointer-events-none absolute right-px top-px z-[2] grid h-3 min-w-3 place-items-center rounded-full bg-accent-strong px-0.5 font-mono text-[7px] font-semibold leading-none text-accent-foreground shadow-sm ring-1 ring-background"
+										className="pointer-events-none absolute right-px top-px z-[2] grid h-3 min-w-3 place-items-center rounded-full bg-accent-strong px-0.5 font-mono text-glyph-xs font-semibold leading-none text-accent-foreground shadow-sm ring-1 ring-background"
 									>
 										{tab.count > 99 ? "99+" : tab.count}
 									</span>
@@ -463,7 +463,7 @@ export function InspectorPullRequestCardView({
 					className={cn(
 						"inline-flex h-5 shrink-0 items-center justify-center gap-1 overflow-hidden whitespace-nowrap rounded-full border border-transparent px-2 py-0.5 text-xs font-medium transition-[background-color,border-color,color,box-shadow] focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 [&>svg]:pointer-events-none [&>svg]:size-3",
 						"border-border text-foreground hover:bg-muted",
-						"h-5 px-1.5 text-[9px] leading-none font-medium",
+						"h-5 px-1.5 text-glyph leading-none font-medium",
 						prStateTone[pr.state],
 					)}
 					data-slot="badge"
@@ -808,7 +808,7 @@ function ReviewSourceLabel({
 					className={cn(
 						"inline-flex h-5 shrink-0 items-center justify-center gap-1 overflow-hidden whitespace-nowrap rounded-full border border-transparent px-2 py-0.5 text-xs font-medium transition-[background-color,border-color,color,box-shadow] focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 [&>svg]:pointer-events-none [&>svg]:size-3",
 						"border-border text-foreground hover:bg-muted",
-						"h-4 px-1.5 text-[9px] leading-none text-passive",
+						"h-4 px-1.5 text-glyph leading-none text-passive",
 					)}
 					data-slot="badge"
 				>

@@ -818,7 +818,7 @@ function Reviewers({ authors }: { authors: readonly string[] }) {
 			<span className="mr-1 inline-flex items-center gap-0.5 align-[-3px]">
 				{authors.slice(0, SHOWN_AVATARS).map((author) => <PRAvatar key={author} name={author} bot={isBot(author)} size="sm" />)}
 				{more > 0 ? (
-					<span aria-hidden="true" className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-muted px-1 text-[10px] font-medium tabular-nums text-muted-foreground">
+					<span aria-hidden="true" className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-muted px-1 text-micro font-medium tabular-nums text-muted-foreground">
 						+{more}
 					</span>
 				) : null}
@@ -1267,7 +1267,7 @@ export function ArtifactCommentsLine({ batch, createdAt, queued }: { batch: Arti
 						<ol className="mb-1 ml-auto mt-0.5 w-full max-w-lg divide-y divide-border overflow-hidden rounded-lg bg-card">
 							{batch.comments.map((comment, index) => (
 								<li key={index} className="flex min-w-0 gap-2.5 px-3 py-2 text-xs">
-									<span aria-hidden="true" className="mt-0.5 flex size-[18px] shrink-0 items-center justify-center rounded-full bg-logo-accent text-[10px] font-semibold text-logo-accent-foreground tabular-nums">{index + 1}</span>
+									<span aria-hidden="true" className="mt-0.5 flex size-[18px] shrink-0 items-center justify-center rounded-full bg-logo-accent text-micro font-semibold text-logo-accent-foreground tabular-nums">{index + 1}</span>
 									<div className="min-w-0 flex-1">
 										{placeLabel(comment.place) ? <p className="truncate text-caption text-muted-foreground">{placeLabel(comment.place)}</p> : null}
 										<p className="whitespace-pre-wrap break-words text-foreground">{comment.feedback}</p>
