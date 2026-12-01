@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { initializeFolder, prepareClone } from "./localProject/api";
+import { sendConversationMessage, stageConversationAttachments } from "./chat/api";
 import { apiRequest, openSessionDevice, restoreSession, SETUP_LIVENESS_INTERVAL_MS, SETUP_LIVENESS_MISSES, SETUP_LIVENESS_TIMEOUT_MS } from "./api";
 import { LANE_LIMIT, laneKey, requestLanes } from "./requestLanes";
 
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: { getItem: vi.fn(), setItem: vi.fn(), removeItem: vi.fn() } }));
+vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
 vi.mock("expo-secure-store", () => ({ getItemAsync: vi.fn(), setItemAsync: vi.fn(), deleteItemAsync: vi.fn() }));
 
 // A Setup (spawn, restore, resume, an orchestrator start) runs inside its
@@ -25,7 +27,7 @@ beforeEach(() => {
 		return new Promise<Response>((resolve, reject) => {
 			init?.signal?.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })));
 			// A Setup runs on; everything else answers at once, unless the machine sleeps.
-			if (/\/(restore|device\/open|clone\/prepare|initialize)$/.test(path) || machineAsleep) return;
+			if (/\/(restore|device\/open|clone\/prepare|initialize|attachments)$/.test(path) || new Headers(init?.headers).has("X-AO-Attachment-Upload") || machineAsleep) return;
 			resolve(new Response(path.endsWith("/identity") ? JSON.stringify({ hostId: "h1" }) : "{}", { status: 200 }));
 		});
 	}));
@@ -72,4 +74,26 @@ it("sends the machine check at once when the lane is full", async () => {
 	await vi.advanceTimersByTimeAsync(SETUP_LIVENESS_INTERVAL_MS);
 	expect(started).toContain("GET /api/v1/identity");
 	holds.forEach((release) => release());
+});
+
+// A message with images uploads them in its request, for up to 11 minutes.
+// Like a Setup, it is long: counted beside the queue, not holding a read's
+// slot, and given up on when the machine stops answering.
+it("keeps reads going while messages with images upload", async () => {
+	const image = { uri: "file:///a.jpg", mimeType: "image/jpeg", base64: "AAAA" };
+	for (let i = 0; i < LANE_LIMIT; i++) void sendConversationMessage(config, "s1", { text: "look", clientMessageId: `m${i}`, attachments: [image] } as never).catch(() => undefined);
+	void stageConversationAttachments(config, "s1", [image] as never).catch(() => undefined);
+	let board: unknown;
+	void apiRequest(config, "/api/v1/sessions").then(() => { board = "answered"; });
+	await vi.advanceTimersByTimeAsync(0);
+	expect(board).toBe("answered");
+});
+
+it("gives up on a message with images when the machine goes to sleep", async () => {
+	const image = { uri: "file:///a.jpg", mimeType: "image/jpeg", base64: "AAAA" };
+	machineAsleep = true;
+	let outcome: unknown;
+	void sendConversationMessage(config, "s1", { text: "look", clientMessageId: "m1", attachments: [image] } as never).then(() => { outcome = "sent"; }, (error: unknown) => { outcome = error; });
+	await vi.advanceTimersByTimeAsync(SETUP_LIVENESS_MISSES * (SETUP_LIVENESS_INTERVAL_MS + SETUP_LIVENESS_TIMEOUT_MS));
+	expect(outcome).toBeInstanceOf(Error);
 });

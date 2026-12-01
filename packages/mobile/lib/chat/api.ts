@@ -1,5 +1,5 @@
 import { fetch as expoFetch } from "expo/fetch";
-import { ApiError, ATTACHMENT_REQUEST_TIMEOUT_MS, apiRequest } from "../api";
+import { ApiError, ATTACHMENT_REQUEST_TIMEOUT_MS, apiRequest, type RequestLaneOptions } from "../api";
 import { authHeaders, httpBase, type ServerConfig } from "../config";
 import { resolveDefaultChoices } from "./turnSettingsModel";
 import type {
@@ -182,7 +182,7 @@ export async function sendConversationMessage(
 		method: "POST",
 		headers: input.attachments?.length ? { "X-AO-Attachment-Upload": "1" } : undefined,
 		body: JSON.stringify(input),
-	}, input.attachments?.length ? ATTACHMENT_REQUEST_TIMEOUT_MS : undefined);
+	}, ...uploadOptions(input.attachments));
 	return (await res.json()) as SendMessageResult;
 }
 
@@ -210,7 +210,7 @@ export async function switchProviderAndSend(
 			idempotencyKey: message.clientMessageId,
 			message,
 		}),
-	}, message.attachments?.length ? ATTACHMENT_REQUEST_TIMEOUT_MS : undefined);
+	}, ...uploadOptions(message.attachments));
 	const data = (await res.json()) as { message?: SendMessageResult };
 	return data.message ?? { duplicate: true };
 }
@@ -407,7 +407,7 @@ export async function stageConversationAttachments(
 	const res = await apiRequest(cfg, `${API}/sessions/${encodeURIComponent(sessionId)}/attachments`, {
 		method: "POST",
 		body: JSON.stringify({ attachments }),
-	}, ATTACHMENT_REQUEST_TIMEOUT_MS);
+	}, ...uploadOptions(attachments));
 	const body = (await res.json()) as { paths?: string[] };
 	return body.paths ?? [];
 }
@@ -560,6 +560,16 @@ export async function streamGlobalConversationEvents(
 		reader.releaseLock();
 	}
 	return cursor;
+}
+
+/**
+ * A message with images uploads them inside its request, for minutes on a slow
+ * link: like a Setup (which uploads a spawn's images the same way), it is a
+ * long request, counted beside the lane rather than holding a slot reads need,
+ * and given up on once the machine stops answering instead of after 11 minutes.
+ */
+function uploadOptions(attachments: readonly unknown[] | undefined): [number | undefined, RequestLaneOptions | undefined] {
+	return attachments?.length ? [ATTACHMENT_REQUEST_TIMEOUT_MS, { priority: "long", whileHostAnswers: true }] : [undefined, undefined];
 }
 
 function conversationPath(sessionId: string, suffix = ""): string {

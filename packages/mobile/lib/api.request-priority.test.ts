@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { apiRequest } from "./api";
+import { apiRequest, restoreSession } from "./api";
 import { fetchAdvertisedEndpoints } from "./connectRuntime";
 import { LANE_LIMIT } from "./requestLanes";
 import { UnreachableError } from "./connectionError";
@@ -132,4 +132,19 @@ it("counts the reconnect's own requests, so the send still goes out at once", as
 	expect(sent).toBe(true);
 	await vi.advanceTimersByTimeAsync(30_000);
 	await Promise.all(refreshes);
+});
+
+// A Setup holds a native connection for its whole run, outside the queue. Not
+// counted, the queue let its full limit out beside two of them, more than the
+// native stack runs, and the message waited in the native queue again.
+it("sends a message at once after a return while Setups are running", async () => {
+	void restoreSession(config, "a").catch(() => undefined);
+	void restoreSession(config, "b").catch(() => undefined);
+	await vi.advanceTimersByTimeAsync(0);
+	for (const path of burst) void apiRequest(config, path).catch(() => undefined);
+	let sent = false;
+	void apiRequest(config, "/api/v1/sessions/s1/conversation/messages", { method: "POST", body: "{}" }).then(() => { sent = true; });
+	await vi.advanceTimersByTimeAsync(ROUND_TRIP_MS);
+	expect(sent).toBe(true);
+	await vi.advanceTimersByTimeAsync(30_000);
 });

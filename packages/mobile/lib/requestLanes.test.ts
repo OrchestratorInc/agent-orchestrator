@@ -86,4 +86,38 @@ describe("request lanes", () => {
 		expect(laneKey("https://Mac.Tail1234.ts.net/api")).toBe("mac.tail1234.ts.net");
 		expect(laneKey("http://[fe80::1]:3011/x")).toBe("[fe80::1]");
 	});
+
+	// A Setup, a device boot or a clone holds a native connection for minutes
+	// outside the queue. Counted, it shrinks what the queue lets out so the
+	// native stack is not asked for more than it runs; but reads always keep one
+	// slot and actions one more, however many of them run.
+	it("counts long requests toward the limit without taking the last read and action slots", () => {
+		const lanes = createRequestLanes(4);
+		const setups = [lanes.holdLong("m"), lanes.holdLong("m")];
+		expect(lanes.take("m", "background")).not.toBeNull();
+		expect(lanes.take("m", "background")).toBeNull();
+		expect(lanes.take("m", "action")).not.toBeNull();
+		expect(lanes.take("m", "action")).toBeNull();
+		// Two more: still one read and one action.
+		const more = [lanes.holdLong("other"), lanes.holdLong("other"), lanes.holdLong("other"), lanes.holdLong("other")];
+		expect(lanes.take("other", "background")).not.toBeNull();
+		expect(lanes.take("other", "background")).toBeNull();
+		expect(lanes.take("other", "action")).not.toBeNull();
+		more.forEach((release) => release());
+		expect(lanes.take("other", "background")).not.toBeNull();
+		setups.forEach((release) => release());
+	});
+
+	it("starts a waiting read when a long request ends", async () => {
+		const lanes = createRequestLanes(3);
+		const setup = lanes.holdLong("m");
+		lanes.take("m", "background");
+		let started = false;
+		void lanes.wait("m", "background", undefined, abortError).then(() => { started = true; });
+		await Promise.resolve();
+		expect(started).toBe(false);
+		setup();
+		await Promise.resolve();
+		expect(started).toBe(true);
+	});
 });

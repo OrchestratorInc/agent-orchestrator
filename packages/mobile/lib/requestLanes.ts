@@ -18,7 +18,9 @@ import { LANE_LIMIT } from "./requestLaneLimit";
  * Requests that must not wait, the reconnect's own (identity probes, the
  * endpoint refresh, the device-token exchange), go to the native stack beside
  * the queue but are counted in it (`hold`), so the queue knows how many native
- * connections are really free. Lanes are keyed by host name, as the native
+ * connections are really free. Requests that run for minutes (a Setup, a device
+ * boot, a clone, a message with images) also go out at once and are counted
+ * (`holdLong`), without ever taking the last slots reads and actions need. Lanes are keyed by host name, as the native
  * limit is.
  *
  * Free of React Native imports so it can be unit-tested.
@@ -41,24 +43,30 @@ export function requestPriority(method: string | undefined): RequestPriority {
 }
 
 type Waiter = { priority: RequestPriority; start: () => void };
-type Lane = { active: number; queue: Waiter[] };
+// `long`: requests that run for minutes beside the queue (holdLong).
+type Lane = { active: number; long: number; queue: Waiter[] };
 
 export function createRequestLanes(limit = LANE_LIMIT) {
 	const lanes = new Map<string, Lane>();
 	const laneFor = (key: string): Lane => {
 		let lane = lanes.get(key);
 		if (!lane) {
-			lane = { active: 0, queue: [] };
+			lane = { active: 0, long: 0, queue: [] };
 			lanes.set(key, lane);
 		}
 		return lane;
 	};
-	// Reads leave one slot free for an action.
-	const room = (priority: RequestPriority) => priority === "action" ? limit : Math.max(1, limit - 1);
+	// Reads leave one slot free for an action. Long requests use native
+	// connections too, so each leaves one fewer, but never the last read's slot
+	// or the action's beside it: a few Setups must not stop the screen.
+	const room = (priority: RequestPriority, lane: Lane) => priority === "action"
+		? Math.max(Math.min(2, limit), limit - lane.long)
+		: Math.max(1, limit - lane.long - 1);
+	const idle = (lane: Lane) => lane.active === 0 && lane.long === 0 && lane.queue.length === 0;
 	const startWaiting = (key: string, lane: Lane) => {
 		// Actions wait ahead of every read, so the head is always the next to go.
-		while (lane.queue.length > 0 && lane.active < room(lane.queue[0].priority)) lane.queue.shift()!.start();
-		if (lane.active === 0 && lane.queue.length === 0) lanes.delete(key);
+		while (lane.queue.length > 0 && lane.active < room(lane.queue[0].priority, lane)) lane.queue.shift()!.start();
+		if (idle(lane)) lanes.delete(key);
 	};
 	const releaser = (key: string, lane: Lane) => {
 		let released = false;
@@ -74,7 +82,7 @@ export function createRequestLanes(limit = LANE_LIMIT) {
 		take(key: string, priority: RequestPriority): (() => void) | null {
 			const lane = laneFor(key);
 			const ahead = priority === "action" ? lane.queue.some((other) => other.priority === "action") : lane.queue.length > 0;
-			if (lane.active >= room(priority) || ahead) return null;
+			if (lane.active >= room(priority, lane) || ahead) return null;
 			lane.active++;
 			return releaser(key, lane);
 		},
@@ -83,6 +91,22 @@ export function createRequestLanes(limit = LANE_LIMIT) {
 			const lane = laneFor(key);
 			lane.active++;
 			return releaser(key, lane);
+		},
+		/**
+		 * Counts a request that goes out now and runs for minutes (a Setup, a
+		 * device boot, a clone, an upload): it leaves the lane fewer slots, never
+		 * fewer than one read and one action. Release it when it is done.
+		 */
+		holdLong(key: string): () => void {
+			const lane = laneFor(key);
+			lane.long++;
+			let released = false;
+			return () => {
+				if (released) return;
+				released = true;
+				lane.long--;
+				startWaiting(key, lane);
+			};
 		},
 		/**
 		 * Waits for a slot: an action goes ahead of every read still waiting, and
@@ -104,7 +128,7 @@ export function createRequestLanes(limit = LANE_LIMIT) {
 					const at = lane.queue.indexOf(waiter);
 					if (at < 0) return;
 					lane.queue.splice(at, 1);
-					if (lane.active === 0 && lane.queue.length === 0) lanes.delete(key);
+					if (idle(lane)) lanes.delete(key);
 					reject(abortError());
 				};
 				signal?.addEventListener("abort", onAbort);

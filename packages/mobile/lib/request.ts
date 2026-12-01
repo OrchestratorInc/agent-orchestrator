@@ -53,9 +53,11 @@ export type RequestOptions = RequestInit & {
 	 * anything but a read) has a slot kept for it and goes ahead of waiting
 	 * reads; "background" (the default for a read; pass it for a POST the app
 	 * makes on its own) waits its turn; "immediate" (the reconnect's own probes)
-	 * goes out at once but is counted.
+	 * goes out at once but is counted; "long" (a request that runs for minutes:
+	 * a Setup, a device boot, a clone, an upload) goes out at once and is counted
+	 * without ever taking the last read's or action's slot.
 	 */
-	lanePriority?: RequestPriority | "immediate";
+	lanePriority?: RequestPriority | "immediate" | "long";
 	/** False for a request that must not hold a slot: a long-lived stream, or one on its own native client. Defaults to !stream. */
 	lanes?: boolean;
 	/** Called when the request leaves its lane and goes out; its deadline runs from here. */
@@ -87,6 +89,7 @@ export async function request<T = Response>(
 	if (lanes) {
 		const lane = laneKey(input);
 		if (priority === "immediate") release = requestLanes.hold(lane);
+		else if (priority === "long") release = requestLanes.holdLong(lane);
 		else {
 			const place = priority ?? requestPriority(init.method);
 			release = requestLanes.take(lane, place) ?? await requestLanes.wait(lane, place, signal, abortError);

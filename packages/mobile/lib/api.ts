@@ -531,15 +531,16 @@ export class ApiError extends Error {
 }
 
 /** A request's place in its host's lane (requestLanes.ts); see req. */
-export type RequestLaneOptions = { priority?: RequestPriority; lanes?: boolean };
+export type RequestLaneOptions = { priority?: RequestPriority | "long"; whileHostAnswers?: boolean };
 
 // `priority` overrides the method's place in the host's lane (requestLanes.ts):
 // a POST the app makes on its own, such as the chat's viewing heartbeat, is
-// "background" and leaves the slot kept for what the user does. `lanes: false`
-// keeps a request that runs for minutes (a Setup, a device boot, a clone) out
-// of the lane altogether: holding a slot that long, a few of them left reads
-// none.
-async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutMs = REQUEST_TIMEOUT_MS, options?: RequestLaneOptions & { whileHostAnswers?: boolean }): Promise<Response> {
+// "background" and leaves the slot kept for what the user does. "long" is for
+// a request that runs for minutes (a Setup, a device boot, a clone, a message
+// with images): it goes out at once, counted so the native stack is not asked
+// for more than it runs, but never holding a slot reads need (requestLanes.ts).
+// `whileHostAnswers` gives up on it once the machine stops answering.
+async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutMs = REQUEST_TIMEOUT_MS, options?: RequestLaneOptions): Promise<Response> {
 	const url = `${httpBase(cfg)}${path}`;
 	// Without a timeout a sleeping/unreachable host (common over Tailscale) hangs
 	// the call for the OS TCP timeout (~75-120s), or forever on Android, freezing
@@ -568,7 +569,6 @@ async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutM
 			signal: controller.signal,
 			timeoutMs,
 			lanePriority: options?.priority,
-			lanes: options?.lanes,
 			onDispatch: () => { startedAt = Date.now(); startedIn = requestStartedIn(); },
 			headers: {
 				...authHeaders(cfg),
@@ -647,7 +647,7 @@ async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutM
 
 /** A request that runs the project's Setup: waits as long as the daemon does, while the machine answers. */
 function setupReq(cfg: ServerConfig, path: string, init?: RequestInit): Promise<Response> {
-	return req(cfg, path, init, SETUP_REQUEST_TIMEOUT_MS, { whileHostAnswers: true, lanes: false });
+	return req(cfg, path, init, SETUP_REQUEST_TIMEOUT_MS, { whileHostAnswers: true, priority: "long" });
 }
 
 /** Shared authenticated JSON request boundary for focused mobile feature modules. */
@@ -863,7 +863,7 @@ export async function getSessionDevice(cfg: ServerConfig, id: string, init?: Pic
 
 /** Leases (and boots, when it is off) a device for the session. */
 export async function openSessionDevice(cfg: ServerConfig, id: string, device: { deviceId: string; platform: "ios" | "android" }): Promise<SessionDeviceLease | null> {
-	const res = await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/open`, { method: "POST", body: JSON.stringify(device) }, DEVICE_OPEN_TIMEOUT_MS, { lanes: false });
+	const res = await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/open`, { method: "POST", body: JSON.stringify(device) }, DEVICE_OPEN_TIMEOUT_MS, { priority: "long" });
 	const data = await res.json();
 	return (data?.lease ?? null) as SessionDeviceLease | null;
 }
