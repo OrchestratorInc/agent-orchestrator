@@ -1,0 +1,147 @@
+/**
+ * The bots API (`/api/v1/bots`) and a bot's sessions, for every bot surface.
+ *
+ * Bots are local and have no project. Their data changes through these
+ * mutations or through the bot itself (the sessions it starts), so lists poll
+ * on a short interval and every mutation refetches what it changed.
+ */
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { components } from "../../api/schema";
+import { apiClient } from "../lib/api-client";
+
+export type Bot = components["schemas"]["BotResponse"];
+export type BotRepo = components["schemas"]["BotRepoResponse"];
+export type BotRepoInput = components["schemas"]["BotRepoRequest"];
+export type BotSettings = components["schemas"]["BotSettings"];
+export type CreateBotInput = components["schemas"]["CreateBotRequest"];
+export type UpdateBotInput = components["schemas"]["UpdateBotRequest"];
+export type BotSession = components["schemas"]["ControllersSessionView"];
+
+export const botsQueryKey = ["bots"] as const;
+export const botQueryKey = (botId: string) => ["bots", botId] as const;
+export const botSessionsQueryKey = (botId: string, parentSessionId?: string) =>
+	["bots", botId, "sessions", parentSessionId ?? ""] as const;
+
+const BOTS_REFETCH_MS = 15_000;
+const BOT_SESSIONS_REFETCH_MS = 5_000;
+
+async function listBots(signal?: AbortSignal): Promise<Bot[]> {
+	const { data, error } = await apiClient.GET("/api/v1/bots", { signal });
+	if (error) throw error;
+	return data?.bots ?? [];
+}
+
+async function getBot(botId: string, signal?: AbortSignal): Promise<Bot> {
+	const { data, error } = await apiClient.GET("/api/v1/bots/{botId}", { params: { path: { botId } }, signal });
+	if (error) throw error;
+	return data.bot;
+}
+
+/** Every bot, oldest first as the daemon lists them. */
+export function useBots(enabled = true) {
+	return useQuery({
+		queryKey: botsQueryKey,
+		queryFn: ({ signal }) => listBots(signal),
+		enabled,
+		refetchInterval: enabled ? BOTS_REFETCH_MS : false,
+	});
+}
+
+/** One bot with its repos. Seeded from the list when it is already loaded. */
+export function useBot(botId: string | undefined) {
+	const queryClient = useQueryClient();
+	return useQuery({
+		queryKey: botQueryKey(botId ?? ""),
+		queryFn: ({ signal }) => getBot(botId as string, signal),
+		enabled: Boolean(botId),
+		refetchInterval: botId ? BOTS_REFETCH_MS : false,
+		initialData: () => queryClient.getQueryData<Bot[]>(botsQueryKey)?.find((bot) => bot.id === botId),
+	});
+}
+
+/**
+ * The sessions a bot started, from `GET /sessions?botId=&parentSessionId=`,
+ * with the daemon's derived status. With parentSessionId only the sessions
+ * that session started; the bot's home session is never included.
+ */
+export function useBotSessions(botId: string | undefined, parentSessionId?: string) {
+	return useQuery({
+		queryKey: botSessionsQueryKey(botId ?? "", parentSessionId),
+		queryFn: async ({ signal }) => {
+			const { data, error } = await apiClient.GET("/api/v1/sessions", {
+				params: { query: { botId: botId as string, ...(parentSessionId ? { parentSessionId } : {}) } },
+				signal,
+			});
+			if (error) throw error;
+			return (data?.sessions ?? []).filter((session) => session.kind !== "bot");
+		},
+		enabled: Boolean(botId),
+		refetchInterval: botId ? BOT_SESSIONS_REFETCH_MS : false,
+	});
+}
+
+function useBotMutation<TInput>(mutationFn: (input: TInput) => Promise<Bot | void>) {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn,
+		onSuccess: (bot) => {
+			if (bot) {
+				queryClient.setQueryData(botQueryKey(bot.id), bot);
+				queryClient.setQueryData<Bot[]>(botsQueryKey, (bots) =>
+					bots ? (bots.some((item) => item.id === bot.id) ? bots.map((item) => (item.id === bot.id ? bot : item)) : [...bots, bot]) : bots,
+				);
+			}
+			return queryClient.invalidateQueries({ queryKey: botsQueryKey });
+		},
+	});
+}
+
+/** Creates a bot and its home session. */
+export function useCreateBot() {
+	return useBotMutation(async (input: CreateBotInput) => {
+		const { data, error } = await apiClient.POST("/api/v1/bots", { body: input });
+		if (error) throw error;
+		return data.bot;
+	});
+}
+
+/** Changes a bot's name, colour, objective or settings. Omitted fields stay. */
+export function useUpdateBot() {
+	return useBotMutation(async ({ botId, ...body }: UpdateBotInput & { botId: string }) => {
+		const { data, error } = await apiClient.PATCH("/api/v1/bots/{botId}", { params: { path: { botId } }, body });
+		if (error) throw error;
+		return data.bot;
+	});
+}
+
+/** Replaces a bot's repos as a whole. A repo kept by name keeps its id. */
+export function useReplaceBotRepos() {
+	return useBotMutation(async ({ botId, repos }: { botId: string; repos: BotRepoInput[] }) => {
+		const { data, error } = await apiClient.PUT("/api/v1/bots/{botId}/repos", { params: { path: { botId } }, body: { repos } });
+		if (error) throw error;
+		return data.bot;
+	});
+}
+
+/** Deletes a bot: every session stops, its folder and row go. Sessions stay in history. */
+export function useDeleteBot() {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: async (botId: string) => {
+			const { error } = await apiClient.DELETE("/api/v1/bots/{botId}", { params: { path: { botId } } });
+			if (error) throw error;
+			return botId;
+		},
+		onSuccess: (botId) => {
+			queryClient.setQueryData<Bot[]>(botsQueryKey, (bots) => bots?.filter((bot) => bot.id !== botId));
+			queryClient.removeQueries({ queryKey: botQueryKey(botId) });
+			return queryClient.invalidateQueries({ queryKey: botsQueryKey });
+		},
+	});
+}
+
+/** A bot's repos as the PUT body expects them, keeping each repo's name and setup. */
+export function botRepoInputs(repos: readonly BotRepo[]): BotRepoInput[] {
+	return repos.map((repo) => ({ name: repo.name, path: repo.path, setup: repo.setup }));
+}
