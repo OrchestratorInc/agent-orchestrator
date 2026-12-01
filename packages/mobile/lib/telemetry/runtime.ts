@@ -17,6 +17,8 @@ import {
 	MOBILE_TELEMETRY_DISABLED,
 } from "./config";
 import { MOBILE_EVENTS } from "./events";
+import { accountTelemetry } from "./accountEvents";
+import type { AccountEvent } from "../account";
 import { checkRateLimit, mergeRateState, type RateLimitState } from "./rateLimit";
 import { createDesktopIdentitySync } from "./identitySync";
 import { createMobileTelemetry, type MobileTelemetry } from "./telemetry";
@@ -239,6 +241,12 @@ export async function trackFeature<T>(
 		telemetry?.capture(MOBILE_EVENTS.featureUsed, { feature, outcome: "failed", ...context });
 		throw error;
 	}
+}
+
+/** Reports a sign-in outcome or a sign-out with its reason (see accountEvents.ts). */
+export function trackAccountEvent(event: AccountEvent): void {
+	const { name, properties } = accountTelemetry(event);
+	telemetry?.capture(name, properties);
 }
 
 // ---- Launch timing ----------------------------------------------------------

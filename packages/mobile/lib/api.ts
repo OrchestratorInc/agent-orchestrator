@@ -10,11 +10,11 @@ import { captureMobileApiError, httpCategory } from "./sentry";
 import { reportRequestTimed, requestStartedIn, transportOf } from "./telemetry/uiUsageRegistry";
 import { noteRequestAnswered } from "./answeredRequests";
 import { UnreachableError } from "./connectionError";
-import { AoError } from "../../shared/telemetry/ao-error";
 import type { AttentionLevel } from "./theme";
 import type { ApprovalMode } from "./spawnApproval";
 import type { ChatSkill } from "./chat/types";
 import { parseErrorId, type ErrorId } from "../../shared/telemetry/error-id";
+import { isAbortError, isTimeoutError, request } from "./request";
 
 // ---- Types (subset of AO's DashboardSession we use on the phone) ------------
 
@@ -462,25 +462,17 @@ export const SETUP_LIVENESS_MISSES = 2;
  * it), so a refusal here is never a supported daemon's "not found".
  */
 async function hostAnswers(cfg: ServerConfig): Promise<boolean> {
-	const probe = new AbortController();
-	const timer = setTimeout(() => probe.abort(), SETUP_LIVENESS_TIMEOUT_MS);
 	try {
-		const res = await Promise.race([
-			fetch(`${httpBase(cfg)}${API}/identity`, { method: "GET", signal: probe.signal }),
-			new Promise<never>((_resolve, reject) => probe.signal.addEventListener("abort", () => reject(new AoError("HOST_LIVENESS_TIMEOUT", "liveness timeout")))),
-		]);
-		if (!res.ok) return false;
-		const body = await Promise.race([
-			res.json() as Promise<{ hostId?: unknown }>,
-			new Promise<never>((_resolve, reject) => probe.signal.addEventListener("abort", () => reject(new AoError("HOST_LIVENESS_TIMEOUT", "liveness timeout")))),
-		]);
-		const hostId = typeof body?.hostId === "string" ? body.hostId : "";
-		// The same machine, when the phone knows which one it is talking to.
-		return hostId !== "" && (!cfg.hostId || hostId === cfg.hostId);
+		// The answer, body included, inside the liveness timeout (lib/request.ts).
+		return await request(`${httpBase(cfg)}${API}/identity`, { method: "GET", timeoutMs: SETUP_LIVENESS_TIMEOUT_MS }, async (res) => {
+			if (!res.ok) return false;
+			const body = await res.json() as { hostId?: unknown };
+			const hostId = typeof body?.hostId === "string" ? body.hostId : "";
+			// The same machine, when the phone knows which one it is talking to.
+			return hostId !== "" && (!cfg.hostId || hostId === cfg.hostId);
+		});
 	} catch {
 		return false;
-	} finally {
-		clearTimeout(timer);
 	}
 }
 
@@ -538,19 +530,15 @@ export class ApiError extends Error {
 async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutMs = REQUEST_TIMEOUT_MS, options?: { whileHostAnswers?: boolean }): Promise<Response> {
 	const url = `${httpBase(cfg)}${path}`;
 	// Without a timeout a sleeping/unreachable host (common over Tailscale) hangs
-	// the call for the OS TCP timeout (~75-120s), freezing Kill/send and the poll.
-	const controller = new AbortController();
+	// the call for the OS TCP timeout (~75-120s), or forever on Android, freezing
+	// Kill/send and the poll. lib/request.ts bounds it and honours init.signal.
 	const abortError = () => Object.assign(new Error("Request cancelled"), { name: "AbortError" });
 	if (init?.signal?.aborted) throw abortError();
+	// The request's one signal: the caller leaving, or (whileHostAnswers) losing
+	// the machine, which ends the request the way its timeout would: unreachable.
+	const controller = new AbortController();
 	const cancel = () => controller.abort();
 	init?.signal?.addEventListener("abort", cancel);
-	let rejectAbort!: () => void;
-	const aborted = new Promise<never>((_resolve, reject) => {
-		rejectAbort = () => reject(abortError());
-		controller.signal.addEventListener("abort", rejectAbort);
-	});
-	const timer = setTimeout(cancel, timeoutMs);
-	// Losing the machine ends the request the way its timeout would: unreachable.
 	const stopWatching = options?.whileHostAnswers ? watchHost(cfg, cancel) : undefined;
 	let received: Response | undefined;
 	let bodyText = "";
@@ -561,24 +549,25 @@ async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutM
 	try {
 		const installId = cachedInstallId();
 		const startedAt = Date.now();
-		await Promise.race([aborted, (async () => {
-			received = await fetch(url, {
-				...init,
-				signal: controller.signal,
-				headers: {
-					...authHeaders(cfg),
-					"Content-Type": "application/json",
-					...(installId ? { "X-AO-Install-Id": installId } : {}),
-					...(init?.headers ?? {}),
-				},
-			});
+		await request(url, {
+			...init,
+			signal: controller.signal,
+			timeoutMs,
+			headers: {
+				...authHeaders(cfg),
+				"Content-Type": "application/json",
+				...(installId ? { "X-AO-Install-Id": installId } : {}),
+				...(init?.headers ?? {}),
+			},
+		}, async (response) => {
+			received = response;
 			noteRequestAnswered(startedAt);
 			headersMs = Date.now() - startedAt;
 			// This boundary serves finite JSON responses, not SSE or downloads.
 			// Finish loading here so writes with no body consumer also release their
 			// timer, and /sessions cannot fan out while its body is still stalled.
-			bodyText = await received.text();
-		})()]);
+			bodyText = await response.text();
+		});
 	} catch (e) {
 		// Leaving a screen/host is not a connectivity failure. The poll owner
 		// invalidates its result before cancelling the shared request lifecycle.
@@ -586,7 +575,7 @@ async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutM
 		if (received && !received.ok) {
 			// Headers already prove an auth/contract failure even if its optional
 			// error envelope stalls. Never turn a 401 into a retryable timeout.
-		} else if ((e as { name?: string })?.name === "AbortError") {
+		} else if (isTimeoutError(e) || isAbortError(e)) {
 			// Timed out reaching the host (commonly a sleeping Tailscale peer).
 			captureMobileApiError(apiOperation(init?.method, path), "timeout", undefined, undefined, undefined, cfg.hostId, transportOf(cfg.endpointKind));
 			reportRequestTimed(null, transportOf(cfg.endpointKind), false, startedIn);
@@ -597,10 +586,8 @@ async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutM
 			throw new UnreachableError("offline", { cause: e });
 		}
 	} finally {
-		clearTimeout(timer);
 		stopWatching?.();
 		init?.signal?.removeEventListener("abort", cancel);
-		controller.signal.removeEventListener("abort", rejectAbort);
 	}
 	const res = received!;
 	// Once per answered request, by the kind of connection it went over. Timeouts

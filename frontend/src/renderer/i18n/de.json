@@ -3763,7 +3763,6 @@
 	"chat.startup.status.running": "Läuft",
 	"chat.startup.status.done": "Erledigt",
 	"chat.startup.status.failed": "Fehlgeschlagen",
-	"chat.startup.saved": "Ihre Nachrichten sind hier gespeichert und werden gesendet, wenn Sie es erneut versuchen.",
 	"chat.startup.retry": "Start wiederholen",
 	"chat.startup.retrying": "Wird wiederholt",
 	"chat.edit.label": "Nachricht bearbeiten",

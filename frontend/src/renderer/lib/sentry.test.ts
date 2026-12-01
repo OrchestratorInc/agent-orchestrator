@@ -112,6 +112,15 @@ it("tags a failed onboarding install with its cause", () => {
 	expect(capture.mock.calls.at(-1)?.[0].tags).not.toHaveProperty("cause");
 });
 
+it("tags a failed onboarding install with the method it ran", () => {
+	captureOnboardingFailureToSentry("agent_install", "install_failed", "opencode", "network", "winget");
+	expect(capture.mock.calls.at(-1)?.[0].tags).toMatchObject({ code: "agent_install:install_failed", target: "opencode", cause: "network", install_method: "winget" });
+	captureOnboardingFailureToSentry("agent_install", "interrupted", "codex", undefined, "npm");
+	expect(capture.mock.calls.at(-1)?.[0].tags).toMatchObject({ code: "agent_install:interrupted", install_method: "npm" });
+	captureOnboardingFailureToSentry("gh_install", "install_failed", "gh");
+	expect(capture.mock.calls.at(-1)?.[0].tags).not.toHaveProperty("install_method");
+});
+
 it("does not report onboarding setup states", () => {
 	for (const reason of ["not_signed_in", "unsupported", "documentation"] as const) captureOnboardingFailureToSentry("agent_sign_in", reason);
 	expect(capture).not.toHaveBeenCalled();

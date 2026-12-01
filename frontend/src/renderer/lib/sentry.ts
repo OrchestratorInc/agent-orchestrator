@@ -3,7 +3,7 @@
 import { classifyError, type ClassifyInput, type Triage } from "../../shared/observability";
 import { SAFE_APP_ASSET, SAFE_FUNCTION, safeSentryExceptionType, safeSentryFunctionName } from "../../shared/sentry-config";
 import { isExpectedSentryError, sentryErrorCode } from "../../../../packages/shared/telemetry/ao-error";
-import { onboardingFailureCode, ONBOARDING_SENTRY_REASONS, type OnboardingAction, type OnboardingFailureCause, type OnboardingFailureReason } from "../../shared/onboarding-failures";
+import { onboardingFailureCode, ONBOARDING_SENTRY_REASONS, type OnboardingAction, type OnboardingFailureCause, type OnboardingFailureReason, type OnboardingInstallMethod } from "../../shared/onboarding-failures";
 import { aoBridge } from "./bridge";
 import { onboardingSentryFlow } from "./onboarding-flow";
 import type { RendererTelemetryCaptureInput } from "../../shared/telemetry-policy";
@@ -110,10 +110,10 @@ export function captureApiErrorToSentry(operation: string, category: string, sta
  * this platform) are not sent. Electron main's consent gate and daily caps
  * decide whether it leaves the machine.
  */
-export function captureOnboardingFailureToSentry(action: OnboardingAction, reason: OnboardingFailureReason, target?: string, cause?: OnboardingFailureCause): void {
+export function captureOnboardingFailureToSentry(action: OnboardingAction, reason: OnboardingFailureReason, target?: string, cause?: OnboardingFailureCause, installMethod?: OnboardingInstallMethod): void {
 	if (!ONBOARDING_SENTRY_REASONS.has(reason)) return;
 	const meta: CaptureMeta = { category: "onboarding", code: onboardingFailureCode(action, reason) };
 	const triage = classifyError(meta);
-	const tags = { ...tagsFor(meta, triage), flow: "onboarding", ...(target ? { target } : {}), ...(reason === "install_failed" && cause ? { cause } : {}) };
+	const tags = { ...tagsFor(meta, triage), flow: "onboarding", ...(target ? { target } : {}), ...(reason === "install_failed" && cause ? { cause } : {}), ...(installMethod ? { install_method: installMethod } : {}) };
 	forwardCapture({ kind: "message", message: "Onboarding action failed", level: triage.level, tags });
 }

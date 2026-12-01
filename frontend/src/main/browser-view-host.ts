@@ -427,6 +427,7 @@ type BrowserWebContents = Pick<
   ) => void;
   closeDevTools?: () => void;
   close?: () => void;
+  isDestroyed?: () => boolean;
   isFocused?: () => boolean;
   setBackgroundThrottling?: (allowed: boolean) => void;
   isCurrentlyAudible?: () => boolean;
@@ -734,6 +735,16 @@ type BrowserEntry = {
   challenge?: { host: string; at: number; count: number; timer?: ReturnType<typeof setTimeout> };
   /** Chromium may throttle this tab's timers and frames (see syncBackgroundThrottling). */
   backgroundThrottled?: boolean;
+  /** Pending timer to freeze this hidden, idle, non-localhost tab via CDP Page.setWebLifecycleState. */
+  freezeTimer?: ReturnType<typeof setTimeout>;
+  /** True while this tab is frozen via CDP Page.setWebLifecycleState("frozen"). */
+  lifecycleFrozen?: boolean;
+  /** Number of in-flight CDP Page.setWebLifecycleState commands on this tab. */
+  lifecycleCommandsInFlight?: number;
+  /** True when the current debugger attachment was opened by setTabLifecycleFrozen. */
+  debuggerAttachedByLifecycle?: boolean;
+  /** True once ensureDebugger has claimed this tab's debugger attachment. */
+  debuggerClaimed?: boolean;
   favicon?: string;
   // URL of the favicon currently applied to `favicon` (fetch succeeded).
   faviconSourceUrl?: string;
@@ -1190,12 +1201,85 @@ export function createBrowserViewHost(
     if (isBrowserIdle(session))
       session.idleWaiters.splice(0).forEach((wake) => wake());
   };
+  const HIDDEN_TAB_FREEZE_DELAY_MS = 60_000;
+  const isLoopbackTabUrl = (rawUrl: string | undefined): boolean => {
+    if (!rawUrl) return false;
+    try {
+      const host = new URL(rawUrl).hostname.toLowerCase();
+      return (
+        host === "localhost" ||
+        host === "::1" ||
+        host === "[::1]" ||
+        host.endsWith(".localhost") ||
+        /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)
+      );
+    } catch {
+      return false;
+    }
+  };
+  const clearTabFreezeTimer = (entry: BrowserEntry): void => {
+    if (entry.freezeTimer) {
+      clearTimeout(entry.freezeTimer);
+      entry.freezeTimer = undefined;
+    }
+  };
+  const setTabLifecycleFrozen = (entry: BrowserEntry, frozen: boolean): void => {
+    clearTabFreezeTimer(entry);
+    if (frozen === Boolean(entry.lifecycleFrozen)) return;
+    const contents = entry.view.webContents;
+    const debug = contents?.debugger;
+    if (!debug || contents.isDestroyed?.()) {
+      entry.lifecycleFrozen = false;
+      return;
+    }
+    if (frozen) {
+      if (contents.isCurrentlyAudible?.() === true) return;
+      if (isLoopbackTabUrl(contents.getURL?.())) return;
+      if (debug.isAttached?.() || entry.debuggerClaimed) return;
+    }
+    const attachedHere = !debug.isAttached?.();
+    if (attachedHere) {
+      try {
+        debug.attach?.("1.3");
+        entry.debuggerClaimed = false;
+        entry.debuggerAttachedByLifecycle = true;
+      } catch {
+        return;
+      }
+    }
+    entry.lifecycleFrozen = frozen;
+    entry.lifecycleCommandsInFlight = (entry.lifecycleCommandsInFlight ?? 0) + 1;
+    void Promise.resolve(
+      debug.sendCommand?.("Page.setWebLifecycleState", { state: frozen ? "frozen" : "active" }),
+    )
+      .catch(() => {
+        entry.lifecycleFrozen = !frozen;
+      })
+      .finally(() => {
+        entry.lifecycleCommandsInFlight = Math.max(0, (entry.lifecycleCommandsInFlight ?? 1) - 1);
+        if (
+          entry.debuggerAttachedByLifecycle &&
+          entry.lifecycleCommandsInFlight === 0 &&
+          !entry.debuggerClaimed &&
+          !contents.isDestroyed?.() &&
+          debug.isAttached?.()
+        ) {
+          entry.debuggerAttachedByLifecycle = false;
+          try {
+            debug.detach?.();
+          } catch {
+            // Best-effort cleanup if the view was torn down mid-command.
+          }
+        }
+      });
+  };
   // Tabs start unthrottled so agents can drive pages nobody is looking at. A
   // session whose panel is hidden and that nothing is using keeps every page's
   // timers, animations and polling at full speed for as long as it stays open,
-  // so let Chromium throttle it then (and, after five hidden minutes, apply
-  // its intensive throttling). Agent commands, browser operations, the mobile
-  // stream, network capture, DevTools and audible tabs keep pages unthrottled.
+  // so let Chromium throttle it then (and, after 60 hidden seconds, freeze
+  // non-localhost tabs via CDP Page.setWebLifecycleState to reclaim CPU/RAM).
+  // Agent commands, browser operations, the mobile stream, network capture,
+  // DevTools and audible tabs keep pages unthrottled and active.
   const syncBackgroundThrottling = (session: BrowserSessionEntry): void => {
     const throttle =
       !session.visible &&
@@ -1208,9 +1292,21 @@ export function createBrowserViewHost(
       if (!contents?.setBackgroundThrottling) continue;
       try {
         const allowed = throttle && contents.isCurrentlyAudible?.() !== true;
-        if ((entry.backgroundThrottled ?? false) === allowed) continue;
-        contents.setBackgroundThrottling(allowed);
-        entry.backgroundThrottled = allowed;
+        if ((entry.backgroundThrottled ?? false) !== allowed) {
+          contents.setBackgroundThrottling(allowed);
+          entry.backgroundThrottled = allowed;
+        }
+        if (allowed) {
+          if (!entry.lifecycleFrozen && !entry.freezeTimer) {
+            entry.freezeTimer = setTimeout(() => {
+              entry.freezeTimer = undefined;
+              if (entry.backgroundThrottled) setTabLifecycleFrozen(entry, true);
+            }, HIDDEN_TAB_FREEZE_DELAY_MS);
+            entry.freezeTimer.unref?.();
+          }
+        } else {
+          setTabLifecycleFrozen(entry, false);
+        }
       } catch {
         // The page is being torn down; its throttling no longer matters.
       }
@@ -3585,6 +3681,8 @@ export function createBrowserViewHost(
   };
 
   const destroyTabView = (entry: BrowserEntry): void => {
+    clearTabFreezeTimer(entry);
+    entry.lifecycleFrozen = false;
     clearSiteChallenge(entry);
     entry.stopKeepalive?.();
     applyBrowserViewBounds(entry.view, OFFSCREEN_BOUNDS, false);
@@ -7133,6 +7231,7 @@ function vaultCdp(entry: BrowserEntry): { sendCommand(method: string, params?: R
 }
 
 async function ensureDebugger(entry: BrowserEntry): Promise<void> {
+  entry.debuggerClaimed = true;
   await entry.ready;
   const debug = entry.view.webContents.debugger;
   if (!debug)
