@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -2822,6 +2823,7 @@ func TestInterfaceTransitionChatToTUIFailsBeforeBackgroundWorkWhenArmFails(t *te
 	if getErr != nil || !found {
 		t.Fatalf("latest failed transition: found=%v err=%v", found, getErr)
 	}
+	latest = awaitTransition(t, store, latest.ID)
 	if latest.Phase != domain.SessionInterfaceTransitionFailed || latest.ErrorCode != "SOURCE_FENCE_FAILED" {
 		t.Fatalf("transition = %+v, want failed SOURCE_FENCE_FAILED", latest)
 	}
@@ -3472,5 +3474,35 @@ func TestRetainUnconfirmedTargetStopsRetryingWhenRecoveryEnds(t *testing.T) {
 	}
 	if got := store.transitions[transition.ID]; got.Phase != domain.SessionInterfaceTransitionTargetStarting {
 		t.Fatalf("phase = %s, want the transition still fenced", got.Phase)
+	}
+}
+
+func TestInterfaceTransitionArmFailureReturnsWhileTheDatabaseIsBusy(t *testing.T) {
+	manager, store, _, chat, _ := newTransitionManager(t, domain.SessionModeChat)
+	chat.armErr = errors.New("arm Chat dispatch gate: context canceled")
+	var busy atomic.Int32
+	busy.Store(3)
+	store.advanceErr = func(next domain.SessionInterfaceTransitionPhase) error {
+		if next.Terminal() && busy.Add(-1) >= 0 {
+			return sqliteCodeError(5)
+		}
+		return nil
+	}
+
+	_, err := manager.StartInterfaceTransition(
+		context.Background(), "session-1", domain.SessionModeTUI,
+		domain.SessionInterfaceTransitionInterrupt, domain.SessionInterfaceTransitionHistoryStrict)
+	if err == nil || !strings.Contains(err.Error(), "context canceled") {
+		t.Fatalf("start transition error = %v, want the arm failure", err)
+	}
+	latest, found, getErr := store.GetLatestSessionInterfaceTransition(context.Background(), "session-1")
+	if getErr != nil || !found {
+		t.Fatalf("latest transition: found=%v err=%v", found, getErr)
+	}
+	if latest.Phase.Terminal() {
+		t.Fatalf("phase = %s, want the failure still being recorded after the request returned", latest.Phase)
+	}
+	if settled := awaitTransition(t, store, latest.ID); settled.ErrorCode != "SOURCE_FENCE_FAILED" {
+		t.Fatalf("transition = %s %s, want failed SOURCE_FENCE_FAILED", settled.Phase, settled.ErrorCode)
 	}
 }

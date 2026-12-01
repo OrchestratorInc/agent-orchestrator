@@ -293,19 +293,14 @@ func (m *Manager) launchInterfaceTransition(ctx context.Context, transition doma
 		handoff, ok := m.chat.(chatHandoffLauncher)
 		if !ok {
 			err := ErrInterfaceHandoffUnsupported
-			_ = m.finishInterfaceTransition(transition.ID, domain.SessionInterfaceTransitionFailed,
-				"SOURCE_FENCE_FAILED", err.Error())
+			m.recordSourceFenceFailure(ctx, transition, err)
 			return err
 		}
 		// This is the acceptance boundary visible to the caller. The transition
 		// must not return while a Chat completion can still promote queued work;
 		// target preflight and provider cancellation happen asynchronously later.
 		if err := handoff.ArmChatHandoff(ctx, transition.SessionID, transition.Policy); err != nil {
-			finishErr := m.finishInterfaceTransition(transition.ID,
-				domain.SessionInterfaceTransitionFailed, "SOURCE_FENCE_FAILED", err.Error())
-			if finishErr != nil {
-				return errors.Join(err, fmt.Errorf("record source fence failure: %w", finishErr))
-			}
+			m.recordSourceFenceFailure(ctx, transition, err)
 			return err
 		}
 	}
@@ -317,6 +312,16 @@ func (m *Manager) launchInterfaceTransition(ctx context.Context, transition doma
 	m.transitionMu.Unlock()
 	go m.runInterfaceTransition(runCtx, transition, run)
 	return nil
+}
+
+func (m *Manager) recordSourceFenceFailure(ctx context.Context, transition domain.SessionInterfaceTransition, cause error) {
+	writeCtx := context.WithoutCancel(ctx)
+	go func() {
+		if err := m.moveInterfaceTransitionWithNativeID(writeCtx, transition.ID,
+			domain.SessionInterfaceTransitionFailed, "", "SOURCE_FENCE_FAILED", cause.Error()); err != nil {
+			m.logger.Error("interface transition: record source fence failure", "transition", transition.ID, "error", err)
+		}
+	}()
 }
 
 func providerHistoryRecoveryAuthorized(
