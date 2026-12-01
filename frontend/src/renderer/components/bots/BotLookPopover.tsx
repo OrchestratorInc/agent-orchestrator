@@ -1,3 +1,4 @@
+import { Pencil } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { botLookToken, parseBotLook } from "../../lib/bot-palette";
 import { cn } from "../../lib/utils";
@@ -8,7 +9,7 @@ import { BotColorPicker } from "./BotColorPicker";
 import { BotMascot, type BotMascotSize } from "./BotMascot";
 
 /**
- * The bot's mascot; clicking it opens the character
+ * The bot's mascot with a pencil badge; clicking it opens the character
  * carousel and the colours in a popover. Each pick saves at once, as the
  * rest of the bot's details do.
  */
@@ -35,9 +36,12 @@ export function BotLookPopover({ name, look, onChange, size = "lg", mascotClassN
 							type="button"
 							disabled={disabled}
 							aria-label={label}
-							className={cn("flex shrink-0 rounded-xl p-1.5 outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring/60 disabled:pointer-events-none", className)}
+							className={cn("relative flex shrink-0 rounded-xl p-1.5 outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring/60 disabled:pointer-events-none", className)}
 						>
 							<BotMascot color={look} size={size} className={mascotClassName} />
+							<span aria-hidden="true" className="absolute -right-0.5 -bottom-0.5 flex size-5 items-center justify-center rounded-full bg-secondary text-foreground ring-2 ring-background">
+								<Pencil className="size-3" />
+							</span>
 						</button>
 					</PopoverTrigger>
 				</TooltipTrigger>

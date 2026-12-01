@@ -61,7 +61,7 @@ function BotOnboardingDialog() {
 				settings: botAgentSettings(agent),
 			});
 			closeBotOnboarding();
-			await openBot(bot.id, true);
+			await openBot(bot.id);
 		} catch (err) {
 			setError(apiErrorMessage(err, t("bots.createFailed")));
 		}
@@ -70,7 +70,7 @@ function BotOnboardingDialog() {
 	return (
 		<DialogContent className="max-w-[29rem] gap-5 px-5 pt-4 pb-5">
 			<DialogHeader>
-				<DialogTitle className="text-md">{t("bots.onboarding.identityTitle")}</DialogTitle>
+				<DialogTitle className="text-md">{t("bots.onboarding.pickTitle")}</DialogTitle>
 			</DialogHeader>
 			<div className="flex flex-col items-center gap-3.5">
 				<BotCharacterPicker color={look} value={character} onChange={setCharacter} />
@@ -88,6 +88,7 @@ function BotOnboardingDialog() {
 			</div>
 			{error ? <p role="alert" className="text-sm text-error">{error}</p> : null}
 			<DialogFooter className="flex-row justify-end">
+				<Button variant="ghost" disabled={busy} onClick={closeBotOnboarding}>{t("bots.cancel")}</Button>
 				<Button variant="primary" disabled={busy || agentLoading || !name.trim()} onClick={() => void submit()}>{t("bots.onboarding.create")}</Button>
 			</DialogFooter>
 		</DialogContent>
