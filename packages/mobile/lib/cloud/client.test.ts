@@ -206,7 +206,7 @@ describe("cloud client", () => {
 describe("cloud client deadlines", () => {
 	const stalled = (status: number) => ({ ok: status < 400, status, headers: new Headers(), text: () => new Promise<string>(() => {}) }) as unknown as Response;
 
-	it("gives up on an event stream whose refusal never finishes", async () => {
+	it("gives up on an event stream whose refusal never finishes, as that refusal", async () => {
 		vi.useFakeTimers();
 		try {
 			const { client } = harness(() => stalled(503));
@@ -214,7 +214,8 @@ describe("cloud client deadlines", () => {
 			void client.openEventStream("o", "s", { after: 0, signal: new AbortController().signal }).catch((cause: unknown) => { error = cause; });
 			await vi.advanceTimersByTimeAsync(30_000);
 			expect(error).toBeInstanceOf(CloudError);
-			expect(cloudErrorMessage(error)).toMatch(/reach Orchestrator Cloud/);
+			expect(error).toMatchObject({ status: 503 });
+			expect(cloudErrorMessage(error)).toMatch(/failed \(503\)/);
 		} finally {
 			vi.useRealTimers();
 		}
@@ -232,6 +233,25 @@ describe("cloud client deadlines", () => {
 			await vi.advanceTimersByTimeAsync(60_000);
 			expect(outcomes).toHaveLength(2);
 			for (const error of outcomes) expect(error).toBeInstanceOf(CloudAuthError);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	// Any refusal's status is in its headers: a body that stalls loses only
+	// its detail, not what the refusal was.
+	it("keeps a refusal's status and retry-after when its body never finishes", async () => {
+		vi.useFakeTimers();
+		try {
+			const forbidden = harness(() => stalled(403));
+			const limited = harness(() => ({ ...stalled(429), headers: new Headers({ "retry-after": "30" }) }) as unknown as Response);
+			const outcomes: unknown[] = [];
+			void forbidden.client.listProjects("o").catch((cause: unknown) => { outcomes[0] = cause; });
+			void limited.client.uploadAttachment("o", "s", { name: "a.txt", contentType: "text/plain", bytes: new Uint8Array(1), sha256: "x" } as never).catch((cause: unknown) => { outcomes[1] = cause; });
+			await vi.advanceTimersByTimeAsync(5 * 60_000);
+			expect(outcomes[0]).toMatchObject({ status: 403 });
+			expect(forbidden.onForbidden).toHaveBeenCalledOnce();
+			expect(outcomes[1]).toMatchObject({ status: 429, retryAfterMs: 30_000 });
 		} finally {
 			vi.useRealTimers();
 		}
