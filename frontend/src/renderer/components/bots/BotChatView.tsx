@@ -2,7 +2,8 @@ import { useNavigate } from "@tanstack/react-router";
 import { ListTodo, PanelRight } from "@/components/app-icons";
 import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { type Bot, useBot, useBotLastMessage, useBotSessions, useUpdateBot } from "../../hooks/useBots";
+import { useLeaveBot } from "../../hooks/useBotReturnPlace";
+import { type Bot, isBotNotFound, useBot, useBotLastMessage, useBotSessions, useUpdateBot } from "../../hooks/useBots";
 import { useBotsExperience } from "../../hooks/useBotsExperience";
 import { useSettings } from "../../hooks/useSettings";
 import { useWorkspaceSession } from "../../hooks/useWorkspaceQuery";
@@ -26,26 +27,31 @@ const SIZING = { ...inspectorSizing("summary"), storageKey: "ao.bots.panelWidthP
 /**
  * Hides the sidebar while `active` (a bot's first page) and brings it back
  * once that ends, if this page was what hid it. Opening the sidebar by hand
- * in between is left alone.
+ * in between is left alone. It reads the sidebar's latest state from a ref and
+ * runs only when `active` changes (and on leaving): the shell's setOpen toggles,
+ * and a stale one run on every sidebar change shut the sidebar again right
+ * after the user opened it.
  */
 function useSidebarHiddenWhile(active: boolean) {
-	const { open, setOpen } = useSidebar();
+	const sidebar = useSidebar();
+	const latest = useRef(sidebar);
+	latest.current = sidebar;
 	const hidIt = useRef(false);
-	const openRef = useRef(open);
-	openRef.current = open;
 	useEffect(() => {
-		if (active && openRef.current && !hidIt.current) {
+		const { open, setOpen } = latest.current;
+		if (active && open && !hidIt.current) {
 			hidIt.current = true;
 			setOpen(false);
 		}
 		if (!active && hidIt.current) {
 			hidIt.current = false;
-			setOpen(true);
+			if (!open) setOpen(true);
 		}
-	}, [active, setOpen]);
+	}, [active]);
 	useEffect(() => () => {
-		if (hidIt.current) setOpen(true);
-	}, [setOpen]);
+		const { open, setOpen } = latest.current;
+		if (hidIt.current && !open) setOpen(true);
+	}, []);
 }
 
 function BotHeader({ bot }: { bot: Bot }) {
@@ -92,6 +98,13 @@ export function BotChatView({ botId, panelOpen, onPanelOpenChange }: {
 	}, [enabled, navigate, settingsLoaded]);
 
 	const { data: bot, error, isLoading } = useBot(enabled ? botId : undefined);
+	// A bot that is gone (deleted, or a stale link) sends the user back where they were.
+	const gone = !bot && isBotNotFound(error);
+	const leaveBot = useLeaveBot();
+	useEffect(() => {
+		if (gone) void leaveBot();
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- leave once when the bot turns out to be gone
+	}, [gone]);
 	const homeSessionId = bot?.homeSessionId ?? "";
 	const { data: home } = useWorkspaceSession(homeSessionId, undefined, Boolean(homeSessionId));
 	const lastMessage = useBotLastMessage(enabled && homeSessionId ? homeSessionId : undefined);
@@ -111,6 +124,7 @@ export function BotChatView({ botId, panelOpen, onPanelOpenChange }: {
 
 	if (!enabled) return null;
 	if (!bot) {
+		if (gone) return null;
 		if (isLoading) return <Notice>{t("bots.loading")}</Notice>;
 		return <Notice alert>{error ? apiErrorMessage(error, t("bots.loadFailed")) : t("bots.loadFailed")}</Notice>;
 	}

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useOpenBot } from "../../hooks/useBotCreation";
+import { useRememberPlaceBeforeBots } from "../../hooks/useBotReturnPlace";
 import { useBots, useCreateBot } from "../../hooks/useBots";
 import { useBotsExperience } from "../../hooks/useBotsExperience";
 import { botAgentSettings, useDefaultBotAgent } from "../../hooks/useDefaultBotAgent";
@@ -19,9 +20,11 @@ import { BotColorPicker } from "./BotColorPicker";
  * character, its colour and a name. Create bot makes it and opens its page,
  * where the first message gets it going; repos and the objective come later.
  * Mounted once in the shell; opened by openBotOnboarding(). Never shown while
- * the Bots Experience is off.
+ * the Bots Experience is off. Being always mounted, it also remembers where the
+ * user was before a bot's page, for leaving a bot that is gone.
  */
 export function BotOnboarding() {
+	useRememberPlaceBeforeBots();
 	const open = useBotOnboardingStore((state) => state.open);
 	const enabled = useBotsExperience();
 	if (!enabled) return null;

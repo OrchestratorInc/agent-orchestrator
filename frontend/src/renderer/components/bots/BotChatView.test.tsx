@@ -3,11 +3,12 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot } from "../../hooks/useBots";
 
-const { state, navigate, surface, update, setSidebarOpen } = vi.hoisted(() => ({
+const { state, navigate, surface, update, sidebar, leaveBot } = vi.hoisted(() => ({
 	state: {
 		enabled: true,
 		settings: {} as object | undefined,
 		bot: undefined as Bot | undefined,
+		error: null as object | null,
 		home: undefined as object | undefined,
 		last: { isSuccess: true, data: { text: "Started 2 sessions.", fromUser: false } } as { isSuccess: boolean; data: object | null },
 		sessions: [] as object[],
@@ -15,19 +16,22 @@ const { state, navigate, surface, update, setSidebarOpen } = vi.hoisted(() => ({
 	navigate: vi.fn(),
 	surface: vi.fn(),
 	update: vi.fn(),
-	setSidebarOpen: vi.fn(),
+	sidebar: { open: true, setOpen: vi.fn() },
+	leaveBot: vi.fn(),
 }));
 
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
 vi.mock("../../hooks/useBotsExperience", () => ({ useBotsExperience: () => state.enabled }));
 vi.mock("../../hooks/useSettings", () => ({ useSettings: () => ({ settings: state.settings }) }));
-vi.mock("../../hooks/useBots", () => ({
-	useBot: (id?: string) => ({ data: id ? state.bot : undefined, isLoading: false, error: null }),
+vi.mock("../../hooks/useBotReturnPlace", () => ({ useLeaveBot: () => leaveBot }));
+vi.mock("../../hooks/useBots", async (importOriginal) => ({
+	isBotNotFound: (await importOriginal<typeof import("../../hooks/useBots")>()).isBotNotFound,
+	useBot: (id?: string) => ({ data: id ? state.bot : undefined, isLoading: false, error: state.error }),
 	useBotLastMessage: () => state.last,
 	useBotSessions: () => ({ data: state.sessions }),
 	useUpdateBot: () => ({ mutate: update, isPending: false }),
 }));
-vi.mock("../ui/sidebar", () => ({ useSidebar: () => ({ open: true, setOpen: setSidebarOpen }) }));
+vi.mock("../ui/sidebar", () => ({ useSidebar: () => ({ open: sidebar.open, setOpen: sidebar.setOpen }) }));
 vi.mock("../../hooks/useWorkspaceQuery", () => ({ useWorkspaceSession: () => ({ data: state.home }) }));
 vi.mock("../chat/SessionChatSurface", () => ({
 	SessionChatSurface: (props: { session: { id: string } }) => {
@@ -77,7 +81,10 @@ describe("BotChatView", () => {
 		navigate.mockReset();
 		surface.mockReset();
 		update.mockReset();
-		setSidebarOpen.mockReset();
+		leaveBot.mockReset();
+		sidebar.open = true;
+		sidebar.setOpen = vi.fn();
+		state.error = null;
 		state.enabled = true;
 		state.settings = {};
 		state.bot = bot;
@@ -116,11 +123,37 @@ describe("BotChatView", () => {
 	it("keeps the first message as the objective when the bot has none, and leaves the page", () => {
 		state.last = { isSuccess: true, data: null };
 		render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
-		expect(setSidebarOpen).toHaveBeenLastCalledWith(false);
+		expect(sidebar.setOpen).toHaveBeenLastCalledWith(false);
+		sidebar.open = false;
 		act(() => lastSurface().onMessageSent?.("  Keep CI green  "));
 		expect(update).toHaveBeenCalledWith({ botId: "b1", objective: "Keep CI green" });
 		expect(screen.getByRole("button", { name: "overview" })).toBeInTheDocument();
-		expect(setSidebarOpen).toHaveBeenLastCalledWith(true);
+		expect(sidebar.setOpen).toHaveBeenLastCalledWith(true);
+	});
+
+	it("lets the sidebar be opened by hand on the bot's page, and leaves it open", () => {
+		state.last = { isSuccess: true, data: null };
+		const hide = sidebar.setOpen;
+		const { rerender } = render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
+		expect(hide).toHaveBeenCalledExactlyOnceWith(false);
+		// The shell hands out a new setOpen on every change, closed and then opened by hand.
+		sidebar.open = false;
+		const whileClosed = (sidebar.setOpen = vi.fn());
+		rerender(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
+		sidebar.open = true;
+		const whileOpen = (sidebar.setOpen = vi.fn());
+		rerender(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
+		expect(hide).toHaveBeenCalledTimes(1);
+		expect(whileClosed).not.toHaveBeenCalled();
+		expect(whileOpen).not.toHaveBeenCalled();
+	});
+
+	it("goes back where the user was when the bot is gone, with no loading or error line", () => {
+		state.bot = undefined;
+		state.error = { code: "BOT_NOT_FOUND", message: "Bot not found" };
+		const { container } = render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
+		expect(leaveBot).toHaveBeenCalledTimes(1);
+		expect(container).toBeEmptyDOMElement();
 	});
 
 	it("leaves an existing objective alone", () => {

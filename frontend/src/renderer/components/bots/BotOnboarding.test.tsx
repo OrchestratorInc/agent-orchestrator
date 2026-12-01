@@ -19,6 +19,7 @@ vi.mock("../../hooks/useDefaultBotAgent", async (importOriginal) => ({
 	useDefaultBotAgent: () => ({ agent: state.agent, loading: false }),
 }));
 vi.mock("../../hooks/useBotCreation", () => ({ useOpenBot: () => openBot }));
+vi.mock("../../hooks/useBotReturnPlace", () => ({ useRememberPlaceBeforeBots: () => undefined }));
 
 import { useBotOnboardingStore } from "../../stores/bot-onboarding-store";
 import { TooltipProvider } from "../ui/tooltip";
