@@ -159,8 +159,8 @@ func (r *acpRelay) snapshot() *ACPState {
 }
 
 // captureSessionUpdate keeps the latest available_commands_update and, during
-// a prompt, the turn's open tool calls. ACP updates replace the whole command
-// catalog, so only the last one matters.
+// a prompt, the tool calls the turn started that have not finished. ACP updates
+// replace the whole command catalog, so only the last one matters.
 func (r *acpRelay) captureSessionUpdate(method string, params json.RawMessage) {
 	if method != "session/update" {
 		return
@@ -185,15 +185,16 @@ func (r *acpRelay) captureSessionUpdate(method string, params json.RawMessage) {
 			r.availableCommandsSession = notification.SessionID
 		}
 	case "tool_call", "tool_call_update":
-		if !r.state.ActivePrompt || update.ToolCallID == "" ||
-			update.Status == nil && update.SessionUpdate == "tool_call_update" {
+		if !r.state.ActivePrompt || update.ToolCallID == "" {
 			return
 		}
 		if update.Status != nil && (*update.Status == "completed" || *update.Status == "failed") {
 			delete(r.openToolCalls, update.ToolCallID)
 			return
 		}
-		r.openToolCalls[update.ToolCallID] = struct{}{}
+		if update.SessionUpdate == "tool_call" {
+			r.openToolCalls[update.ToolCallID] = struct{}{}
+		}
 	}
 }
 

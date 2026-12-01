@@ -534,8 +534,9 @@ func TestACPRelayStallWatchdogWaitsOnARunningTool(t *testing.T) {
 	})
 	relayClientFrame(t, relay, append(ack, '\n'), 1)
 	relayClientFrame(t, relay, []byte(`{"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{"sessionId":"session-live","prompt":[]}}`+"\n"), 1)
+	relayProviderFrame(t, relay, []byte(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session-live","update":{"sessionUpdate":"tool_call_update","toolCallId":"orphan","status":"in_progress"}}}`+"\n"), 1, true)
 	if frames := failStalled(t, relay, 1, time.Now().Add(2*promptStallTimeout)); frames.provider == nil {
-		t.Fatal("a tool left open by the previous turn kept the watchdog off")
+		t.Fatal("a tool from the previous turn kept the watchdog off")
 	}
 }
 
