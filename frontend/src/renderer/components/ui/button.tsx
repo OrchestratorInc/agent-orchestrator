@@ -7,11 +7,7 @@ import { cn } from "../../lib/utils";
 // See DESIGN.md → Buttons.
 //
 // - Filled variants use an inset bevel and a faint outer shadow. Pressing
-//   deepens the background without moving the button. Interface v2 gives
-//   depth to the solid coloured fills only (primary, accent, destructive:
-//   `button-pro`, a light top edge, a faint bottom edge and a 1px drop
-//   shadow; hover thins the fill and a press nudges it down 1px) and draws
-//   secondary flat (styles.css, "Filled buttons (Interface v2)").
+//   deepens the background without moving the button.
 // - Ghost-family variants (ghost, quiet, destructive-ghost) share the sidebar
 //   row's hover pill: a fill inset 4px that grows to the button's edge on hover
 //   or keyboard focus. The inset animates on entry and resets instantly on exit. While the button
@@ -38,9 +34,9 @@ const buttonVariants = cva(
 		variants: {
 			variant: {
 				/** The one main action in a region. Accent fill. */
-				primary: "button-raised button-pro button-emphasis [--button-color:var(--primary)] text-primary-foreground",
+				primary: "button-raised button-classic button-classic-contrast button-emphasis [--button-color:var(--primary)] text-primary-foreground",
 				/** Brand-blue fill for a decision the turn is waiting on (approve, open link). */
-				accent: "button-raised button-pro button-emphasis [--button-color:var(--color-brand-logo)] text-logo-accent-foreground",
+				accent: "button-raised button-classic button-emphasis [--button-color:var(--color-brand-logo)] text-logo-accent-foreground",
 				/** Quiet filled surface for secondary actions. */
 				secondary:
 					"button-raised [--button-color:var(--secondary)] text-secondary-foreground",
@@ -52,7 +48,7 @@ const buttonVariants = cva(
 				/** Ghost that rests muted and brightens on hover — toolbar and row actions. */
 				quiet: `border-0 text-muted-foreground hover:text-foreground focus-visible:text-foreground ${GHOST_PILL_CLASS}`,
 				/** Danger fill for irreversible actions. */
-				destructive: "button-raised button-pro [--button-color:var(--color-danger-strong)] text-white",
+				destructive: "button-raised button-classic [--button-color:var(--color-danger-strong)] text-white",
 				/** Quiet action with a red-tinted hover pill — remove, delete, kill. */
 				"destructive-ghost": `border-0 text-muted-foreground hover:text-destructive focus-visible:text-destructive ${GHOST_PILL_CLASS} before:bg-destructive/12 active:before:bg-destructive/20 aria-pressed:before:bg-destructive/20 data-[state=open]:before:bg-destructive/20 data-[active=true]:before:bg-destructive/20`,
 				/** Inline text action. Inherits color and font size; ignores size. */
