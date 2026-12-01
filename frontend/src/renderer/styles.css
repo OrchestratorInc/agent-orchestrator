@@ -7897,17 +7897,20 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .button-raised:is(.settings-
  * SOFTWARE.
  */
 
-/* Filled buttons. Primary and accent (`button-classic`) are the Radix Themes
+/* Filled buttons. Primary, accent and destructive (`button-classic`) are the Radix Themes
  * classic button (@radix-ui/themes 3.3.0,
  * src/components/_internal/base-button.css; licence above), with its slate,
  * black and white alpha scales (@radix-ui/colors 3.0.0) inlined. Accent is
  * the plain classic button with its fill as `--accent-9`; primary (near white in dark, near black in
  * light) is its high-contrast form, with the fill as `--accent-12`. Radix's
  * one-step hover colour (`--accent-10`) is the fill 6% towards the contrast
- * end. The 1px border is dropped (the classic button draws its edge as an
- * inset ring); heights are fixed, so only the width loses 2px. Every other
- * filled button (secondary, destructive, triggers, ad hoc raised controls) is
- * flat: its face and a faint edge. */
+ * end. Destructive is the plain classic button too, on its red. The edge is
+ * thinner than Radix's: the inner face sits 1px in (0.5px in dark) instead
+ * of 2px (1px), and the outer rings are 0.5px instead of 1px. The 1px border
+ * is dropped (the classic button draws its edge as an inset ring); heights
+ * are fixed, so only the width loses 2px. Every other filled button
+ * (secondary, triggers, ad hoc raised controls) is flat: its face and a
+ * faint edge. */
 html[data-new-desktop-ui] .button-raised:not(.button-classic) {
 	border-color: color-mix(in oklch, var(--color-text-primary) 4%, transparent);
 	box-shadow: none;
@@ -7933,9 +7936,9 @@ html[data-new-desktop-ui] .button-classic {
 	--gray-a4: #00002d17;
 	--gray-a5: #0009321f;
 	--gray-a7: #00062e32;
-	--rx-classic-after-inset: 2px;
+	--rx-classic-after-inset: 1px;
 	--rx-classic-shadow-top:
-		inset 0 0 0 1px var(--gray-a4),
+		inset 0 0 0 0.5px var(--gray-a4),
 		inset 0 -2px 1px var(--gray-a3);
 	--rx-classic-shadow-bottom:
 		inset 0 4px 2px -2px #ffffffb3,
@@ -7950,7 +7953,7 @@ html[data-new-desktop-ui] .button-classic {
 		linear-gradient(to bottom, transparent 50%, var(--accent-9) 80%);
 	box-shadow:
 		var(--rx-classic-shadow-top),
-		inset 0 0 0 1px var(--accent-9),
+		inset 0 0 0 0.5px var(--accent-9),
 		var(--rx-classic-shadow-bottom);
 }
 
@@ -7961,9 +7964,9 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .button-classic {
 	--gray-a4: #d3edf81d;
 	--gray-a5: #d9edfe25;
 	--gray-a7: #d9edff40;
-	--rx-classic-after-inset: 1px;
+	--rx-classic-after-inset: 0.5px;
 	--rx-classic-shadow-top:
-		inset 0 0 0 1px #ffffff1a,
+		inset 0 0 0 0.5px #ffffff1a,
 		inset 0 4px 2px -2px #ffffff26,
 		inset 0 1px 1px #fff6,
 		inset 0 -1px 1px #0006;
@@ -8016,7 +8019,7 @@ html[data-new-desktop-ui] .button-classic:not(.button-classic-contrast)[data-sta
 html[data-new-desktop-ui] .button-classic:is(:active, [aria-pressed="true"], [data-active="true"]):not([data-state="open"], :disabled, [aria-disabled="true"]) {
 	box-shadow:
 		var(--rx-classic-shadow-top),
-		inset 0 0 0 1px var(--accent-9);
+		inset 0 0 0 0.5px var(--accent-9);
 }
 
 html[data-new-desktop-ui] .button-classic:is(:active, [aria-pressed="true"], [data-active="true"]):not([data-state="open"], :disabled, [aria-disabled="true"])::after {
