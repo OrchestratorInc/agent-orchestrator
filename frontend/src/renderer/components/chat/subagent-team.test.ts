@@ -288,10 +288,40 @@ describe("readSubagent", () => {
 		expect(agent.report).toBe("Only README.md.");
 	});
 
-	it("says unknown, not done, when a background launch's child never reported", () => {
+	it("says unknown, not done, when a background launch's child never reported and no run is open", () => {
 		const agent = readSubagent(grokLaunch("a"), [step("a1", "tool-a")], false);
 		expect(agent.state).toBe("unknown");
 		expect(agent.report).toBeUndefined();
+	});
+
+	const run = (id: string, status: ConversationActivity["status"], createdAt: string) =>
+		step(id, "tool-a", { activityKind: "mcp_tool", summary: "SubagentRun", status, createdAt, detail: { providerToolName: "SubagentRun" } });
+
+	it("keeps a background child working between its tool calls while its run is open", () => {
+		const thinking = readSubagent(grokLaunch("a"), [run("r1", "running", at(1)), step("a1", "tool-a")], false);
+		expect(thinking).toMatchObject({ state: "working" });
+		expect(thinking.endedAt).toBeUndefined();
+		expect(thinking.steps.map((item) => item.id)).toEqual(["a1"]);
+		// A stopped controller leaves nothing working on the child.
+		expect(readSubagent(grokLaunch("a"), [run("r1", "running", at(1))], false, true).state).toBe("unknown");
+	});
+
+	it("is done once its run ended with a report", () => {
+		const agent = readSubagent(
+			grokLaunch("a"),
+			[run("r1", "completed", at(1)), step("a1", "tool-a"), handback("h", "tool-a", "Only README.md.")],
+			false,
+		);
+		expect(agent).toMatchObject({ state: "done", report: "Only README.md." });
+		expect(agent.steps.map((item) => item.id)).toEqual(["a1"]);
+	});
+
+	it("reads a run after the latest report as working, and as unknown once it ended without one", () => {
+		const first = [run("r1", "completed", at(1)), handback("h1", "tool-a", "Only README.md.", at(5))];
+		expect(readSubagent(grokLaunch("a"), [...first, run("r2", "running", at(7))], false).state).toBe("working");
+		const lost = readSubagent(grokLaunch("a"), [...first, run("r2", "failed", at(7))], false);
+		expect(lost.state).toBe("unknown");
+		expect(lost.report).toBeUndefined();
 	});
 
 	it("reads a failed or cancelled hand-back as failed or stopped", () => {

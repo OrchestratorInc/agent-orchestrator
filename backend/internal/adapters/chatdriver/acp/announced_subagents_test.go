@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"sync"
 	"testing"
+	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
@@ -177,6 +178,21 @@ func TestGrokBackgroundSubagentFilesOnTheTurnThatLaunchedIt(t *testing.T) {
 	if launchDetail["providerToolName"] != "Task" || launchDetail["background"] != true {
 		t.Fatalf("launch detail = %v; want a background Task launch", launchDetail)
 	}
+	// The child's run opens under the launch with no turn, so the turn settling
+	// does not end it, and keeps the conversation from hibernating.
+	var runOpened ports.ChatEvent
+	for _, e := range seen {
+		if e.Summary == announcedRunTool {
+			runOpened = e
+		}
+	}
+	if runOpened.Kind != ports.ChatEventActivityStarted || runOpened.ActivityStatus != domain.ActivityStatusRunning ||
+		runOpened.ProviderTurnID != "" || detailOf(runOpened)["parentProviderItemId"] != launchItem {
+		t.Fatalf("run = %+v %v; want it running under the launch, on no turn", runOpened, detailOf(runOpened))
+	}
+	if ok, err := conv.CanHibernate(context.Background()); err != nil || ok {
+		t.Fatalf("CanHibernate with the child's run open = %v, %v; want false", ok, err)
+	}
 
 	// The turn has ended; the background child works now.
 	ctx := context.Background()
@@ -193,9 +209,14 @@ func TestGrokBackgroundSubagentFilesOnTheTurnThatLaunchedIt(t *testing.T) {
 	raw(t, grokFinished(parent, "child-1", "completed", "Only README.md."))
 
 	late := collectUntil(t, opened.Events(), func(e ports.ChatEvent) bool { return e.Summary == announcedHandbackTool })
-	var step, response, handback ports.ChatEvent
+	var step, response, handback, ended ports.ChatEvent
 	for _, e := range late {
 		switch {
+		case e.Summary == announcedRunTool:
+			if handback.Summary != "" {
+				t.Fatal("the run must end before its hand-back is filed")
+			}
+			ended = e
 		case e.Summary == "List directory" && e.Kind == ports.ChatEventActivityCompleted:
 			step = e
 		case e.Summary == announcedResponseSummary:
@@ -217,6 +238,93 @@ func TestGrokBackgroundSubagentFilesOnTheTurnThatLaunchedIt(t *testing.T) {
 	input, _ := detailOf(handback)["input"].(map[string]any)
 	if handback.ActivityStatus != domain.ActivityStatusCompleted || input["message"] != "Only README.md." {
 		t.Fatalf("hand-back = %+v %v; want Grok's own report", handback, input)
+	}
+	if ended.ProviderItemID != runOpened.ProviderItemID || ended.ActivityStatus != domain.ActivityStatusCompleted {
+		t.Fatalf("run end = %+v; want the run that opened, completed", ended)
+	}
+	if ok, err := conv.CanHibernate(context.Background()); err != nil || !ok {
+		t.Fatalf("CanHibernate once the child finished = %v, %v; want true", ok, err)
+	}
+}
+
+// Each run of a child is a SubagentRun row under its launch, open from
+// subagent_spawned to subagent_finished, and a background task. A grandchild's
+// run is part of its parent child's, so it gets the task but no row.
+func TestGrokChildRunIsOpenFromSpawnToFinish(t *testing.T) {
+	conv := announcedTestConversation("turn-1", 8)
+	launch := func(id, description string) {
+		tool := newToolStateFromCall(grokSpawnCall(id, description).ToolCall)
+		conv.tools[id] = tool
+		conv.noteAnnouncedLaunch(tool, "turn-1")
+	}
+	notify := func(frame map[string]any) {
+		t.Helper()
+		encoded, _ := json.Marshal(frame["params"])
+		if !conv.announcedSubagentNotification(encoded) {
+			t.Fatalf("not handled: %s", encoded)
+		}
+	}
+	run := func(e ports.ChatEvent, want domain.ActivityStatus) {
+		t.Helper()
+		var detail map[string]any
+		_ = json.Unmarshal(e.Detail, &detail)
+		if e.Summary != announcedRunTool || detail["providerToolName"] != announcedRunTool || e.ActivityStatus != want ||
+			e.ProviderTurnID != "" || detail["parentProviderItemId"] != conv.providerItemID("call_a") {
+			t.Fatalf("run = %+v %v; want it %s under call_a, on no turn", e, detail, want)
+		}
+	}
+	active := func() bool { return conv.backgroundObserved.Active(time.Now(), staleBackgroundTask) }
+
+	launch("call_a", "Read the docs")
+	notify(grokSpawned("parent", "child-a", "Read the docs"))
+	first := nextEvent(t, conv.events)
+	run(first, domain.ActivityStatusRunning)
+	// The same run announced again opens nothing new.
+	notify(grokSpawned("parent", "child-a", "Read the docs"))
+	notify(grokSpawned("child-a", "grandchild", "Look closer"))
+	if len(conv.events) != 0 {
+		t.Fatalf("a repeated announcement or a grandchild opened a row: %+v", nextEvent(t, conv.events))
+	}
+	if !active() {
+		t.Fatal("an open run must keep the conversation from hibernating")
+	}
+
+	notify(grokFinished("child-a", "grandchild", "completed", "Closer look done."))
+	if e := nextEvent(t, conv.events); e.Summary != announcedHandbackTool {
+		t.Fatalf("grandchild finish = %+v, want only its hand-back", e)
+	}
+	notify(grokFinished("parent", "child-a", "failed", ""))
+	ended := nextEvent(t, conv.events)
+	run(ended, domain.ActivityStatusFailed)
+	if ended.ProviderItemID != first.ProviderItemID {
+		t.Fatalf("run end %q, want the run that opened, %q", ended.ProviderItemID, first.ProviderItemID)
+	}
+	if handback := nextEvent(t, conv.events); handback.Summary != announcedHandbackTool || handback.ActivityStatus != domain.ActivityStatusFailed {
+		t.Fatalf("then = %+v, want the failed hand-back", handback)
+	}
+	if active() {
+		t.Fatal("no run is open; the conversation may hibernate")
+	}
+
+	// Resumed under a new launch: a run of its own, which a resume before it
+	// finished ends as stopped.
+	launch("call_b", "Read the docs again")
+	resumed := grokSpawned("parent", "child-a", "Read the docs again")
+	resumed["params"].(map[string]any)["update"].(map[string]any)["attempt_id"] = "at2.child-a"
+	notify(resumed)
+	second := nextEvent(t, conv.events)
+	if second.Kind != ports.ChatEventActivityStarted || second.ProviderItemID == first.ProviderItemID {
+		t.Fatalf("second run = %+v; want a new run", second)
+	}
+	launch("call_c", "Once more")
+	again := grokSpawned("parent", "child-a", "Once more")
+	again["params"].(map[string]any)["update"].(map[string]any)["attempt_id"] = "at3.child-a"
+	notify(again)
+	if stopped := nextEvent(t, conv.events); stopped.ProviderItemID != second.ProviderItemID || stopped.ActivityStatus != domain.ActivityStatusCancelled {
+		t.Fatalf("unfinished run on resume = %+v; want it stopped", stopped)
+	}
+	if third := nextEvent(t, conv.events); third.Kind != ports.ChatEventActivityStarted || third.ProviderItemID == second.ProviderItemID {
+		t.Fatalf("third run = %+v; want a new run", third)
 	}
 }
 
@@ -288,6 +396,9 @@ func TestGrokFinishEndsTheRunWhateverItsStatus(t *testing.T) {
 		if !conv.announcedSubagentNotification(encoded) {
 			t.Fatalf("%s: not handled", test.status)
 		}
+		if run := nextEvent(t, conv.events); run.Summary != announcedRunTool || run.ActivityStatus != test.want {
+			t.Fatalf("%s: run = %+v, want it ended as %s", test.status, run, test.want)
+		}
 		handback := nextEvent(t, conv.events)
 		var detail map[string]any
 		_ = json.Unmarshal(handback.Detail, &detail)
@@ -313,6 +424,9 @@ func TestGrokFinishSettlesToolsTheChildLeftOpen(t *testing.T) {
 		tool.ProviderItemID != conv.providerItemID("subagent-tool:"+lengthPrefixedTuple("child", "t1")) {
 		t.Fatalf("open tool = %+v, want it settled as cancelled", tool)
 	}
+	if run := nextEvent(t, conv.events); run.Summary != announcedRunTool {
+		t.Fatalf("then = %+v, want the run's end", run)
+	}
 	if handback := nextEvent(t, conv.events); handback.Summary != announcedHandbackTool {
 		t.Fatalf("then = %+v, want the hand-back", handback)
 	}
@@ -336,8 +450,12 @@ func TestGrokGrandchildHandbackIsNotItsParentsReport(t *testing.T) {
 		if !conv.announcedSubagentNotification(encoded) {
 			t.Fatalf("%s: not handled", child)
 		}
+		event := nextEvent(t, conv.events)
+		if event.Summary == announcedRunTool {
+			event = nextEvent(t, conv.events)
+		}
 		var detail map[string]any
-		_ = json.Unmarshal(nextEvent(t, conv.events).Detail, &detail)
+		_ = json.Unmarshal(event.Detail, &detail)
 		return detail
 	}
 	if detail := read("grandchild"); detail["nestedHandback"] != true {

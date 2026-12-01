@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
@@ -36,6 +37,13 @@ import (
 // launched the child, whether or not that turn has ended, so a background
 // child's work lands with its launch. The launch is matched to
 // the announcement by claimAnnouncedLaunchLocked.
+//
+// Each run of a child is also a SubagentRun row under its launch, from
+// subagent_spawned to subagent_finished. It is how the chat knows the child is
+// working while none of its tool calls runs, and the open run counts as a
+// background task, so the conversation does not hibernate under it. The row
+// carries no turn: settling the turn that launched the child, which a
+// background launch's turn does before the child works, must not end it.
 
 // AnnouncedSubagents is a binding's knowledge of subagents its agent announces
 // over ACP. Launch is required.
@@ -82,7 +90,7 @@ type announcedChild struct {
 	// dropped.
 	turn string
 	// run names the child's current run: the agent's attempt id, else the
-	// child's session.
+	// child's session. The run is open until finished is set.
 	run string
 	// tools are the child's open tool calls.
 	tools map[string]*toolState
@@ -112,9 +120,11 @@ const (
 	maxAnnouncedChildren = 256
 	maxAnnouncedLaunches = 256
 
-	// announcedHandbackTool and announcedResponseSummary are the names the chat
-	// reads as a child's report and as what it said.
+	// announcedHandbackTool, announcedRunTool and announcedResponseSummary are
+	// the names the chat reads as a child's report, as one run of it, and as what
+	// it said.
 	announcedHandbackTool    = "SubagentHandback"
+	announcedRunTool         = "SubagentRun"
 	announcedResponseSummary = "Subagent response"
 )
 
@@ -210,8 +220,11 @@ func (c *conversation) announcedSubagentNotification(raw json.RawMessage) bool {
 		return true
 	}
 	if update.Type == announcedSpawned {
-		c.registerAnnouncedChildLocked(update.Child, notification.SessionID, parentChild, update.SubagentID, update.Description, update.Attempt)
+		events := c.registerAnnouncedChildLocked(update.Child, notification.SessionID, parentChild, update.SubagentID, update.Description, update.Attempt)
 		c.mu.Unlock()
+		for _, event := range events {
+			c.emit(event)
+		}
 		return true
 	}
 	child := c.announced[update.Child]
@@ -233,13 +246,16 @@ func (c *conversation) announcedSubagentNotification(raw json.RawMessage) bool {
 	if toolStatus == domain.ActivityStatusCompleted {
 		toolStatus = domain.ActivityStatusCancelled
 	}
-	events := make([]ports.ChatEvent, 0, len(child.tools)+1)
+	events := make([]ports.ChatEvent, 0, len(child.tools)+2)
 	for _, id := range slices.Sorted(maps.Keys(child.tools)) {
 		snapshot := *child.tools[id]
 		snapshot.status = acpsdk.ToolCallStatusFailed
 		event := c.announcedToolEventLocked(child, update.Child, &snapshot, true)
 		event.ActivityStatus = toolStatus
 		events = append(events, event)
+	}
+	if !child.finished {
+		events = append(events, c.closeAnnouncedRunLocked(child, update.Child, status)...)
 	}
 	events = append(events, c.announcedHandback(child, update.Child, status, report))
 	child.tools, child.message, child.said = nil, "", ""
@@ -254,9 +270,15 @@ func (c *conversation) announcedSubagentNotification(raw json.RawMessage) bool {
 	return true
 }
 
-// registerAnnouncedChildLocked follows a child by the launch that started it.
-// The caller holds mu.
-func (c *conversation) registerAnnouncedChildLocked(childID, parentSession string, parentChild *announcedChild, subagentID, description, attempt string) {
+// registerAnnouncedChildLocked follows a child by the launch that started it,
+// and returns the events that open its run. The caller holds mu and emits them
+// once it lets go.
+func (c *conversation) registerAnnouncedChildLocked(childID, parentSession string, parentChild *announcedChild, subagentID, description, attempt string) []ports.ChatEvent {
+	run := cmp.Or(attempt, childID)
+	if child := c.announced[childID]; child != nil && attempt != "" && child.run == run && !child.finished {
+		// The run in progress, announced again.
+		return nil
+	}
 	var launch, turn, parent string
 	if parentChild != nil {
 		// A grandchild files under the launch of the child that started it, where
@@ -268,26 +290,94 @@ func (c *conversation) registerAnnouncedChildLocked(childID, parentSession strin
 		launch, turn = claimed.id, claimed.turn
 	}
 	if launch == "" {
-		return
+		return nil
 	}
-	run := cmp.Or(attempt, childID)
 	if child := c.announced[childID]; child != nil {
-		// Resumed: its next run reports under its new launch.
+		// Resumed: its next run reports under its new launch. A run the agent
+		// never said finished ends here, so its launch stops reading as working.
+		var events []ports.ChatEvent
+		if !child.finished {
+			events = c.closeAnnouncedRunLocked(child, childID, domain.ActivityStatusCancelled)
+		}
 		child.launch, child.turn, child.run, child.parent = launch, turn, run, parent
 		child.tools, child.message, child.said, child.finished = nil, "", "", false
-		return
+		return append(events, c.openAnnouncedRunLocked(child, childID, description)...)
 	}
 	if len(c.announced) >= maxAnnouncedChildren {
 		c.reclaimFinishedChildrenLocked()
 		if len(c.announced) >= maxAnnouncedChildren {
-			return
+			return nil
 		}
 	}
 	if c.announced == nil {
 		c.announced = map[string]*announcedChild{}
 	}
-	c.announced[childID] = &announcedChild{launch: launch, parent: parent, turn: turn, run: run}
+	child := &announcedChild{launch: launch, parent: parent, turn: turn, run: run}
+	c.announced[childID] = child
+	return c.openAnnouncedRunLocked(child, childID, description)
 }
+
+// openAnnouncedRunLocked opens a child's run: a SubagentRun row under its
+// launch and a background task. A grandchild gets the task only: its run is
+// part of its parent child's, whose launch it files under. Nothing opens for a
+// child announced outside a turn (a history replay), whose work is dropped. The
+// caller holds mu.
+func (c *conversation) openAnnouncedRunLocked(child *announcedChild, session, description string) []ports.ChatEvent {
+	if child.turn == "" {
+		return nil
+	}
+	now := time.Now()
+	c.backgroundObserved.Update(ports.ChatBackgroundTask{
+		ID: announcedTaskID(session), RunID: child.run, Kind: "agent",
+		Description: description, State: "running", StartedAt: &now,
+	}, now)
+	if child.parent != "" {
+		return nil
+	}
+	return []ports.ChatEvent{c.announcedRunEvent(child, session, domain.ActivityStatusRunning)}
+}
+
+// closeAnnouncedRunLocked ends a child's run with the status its hand-back
+// carries. The caller holds mu.
+func (c *conversation) closeAnnouncedRunLocked(child *announcedChild, session string, status domain.ActivityStatus) []ports.ChatEvent {
+	if child.turn == "" {
+		return nil
+	}
+	state := "completed"
+	switch status {
+	case domain.ActivityStatusFailed:
+		state = "failed"
+	case domain.ActivityStatusCancelled:
+		state = "stopped"
+	}
+	c.backgroundObserved.Finish(announcedTaskID(session), state, time.Now())
+	if child.parent != "" {
+		return nil
+	}
+	return []ports.ChatEvent{c.announcedRunEvent(child, session, status)}
+}
+
+// announcedRunEvent opens or ends one run of a child under its launch. It
+// carries no turn: the child runs on its own clock. The caller holds mu.
+func (c *conversation) announcedRunEvent(child *announcedChild, session string, status domain.ActivityStatus) ports.ChatEvent {
+	detail, _ := json.Marshal(map[string]any{
+		"parentProviderItemId": c.providerItemID(child.launch),
+		"providerToolName":     announcedRunTool,
+	})
+	event := ports.ChatEvent{
+		Kind:           ports.ChatEventActivityCompleted,
+		ProviderItemID: c.providerItemID("subagent-run:" + lengthPrefixedTuple(session, child.run)),
+		ActivityKind:   domain.ActivityKindMCPTool, ActivityStatus: status,
+		Summary: announcedRunTool, Detail: detail,
+	}
+	if status == domain.ActivityStatusRunning {
+		event.Kind = ports.ChatEventActivityStarted
+	}
+	return event
+}
+
+// announcedTaskID names a child's run among the conversation's background tasks.
+func announcedTaskID(session string) string { return "announced-subagent:" + session }
 
 // reclaimFinishedChildrenLocked drops the children whose runs have ended,
 // except one that started a child still running, whose announcements arrive on
@@ -377,6 +467,10 @@ func (c *conversation) routeAnnouncedChild(params acpsdk.SessionNotification) bo
 	if child == nil {
 		c.mu.Unlock()
 		return false
+	}
+	if child.turn != "" && !child.finished {
+		// Each thing the child does keeps its run from reading as stale.
+		c.backgroundObserved.Update(ports.ChatBackgroundTask{ID: announcedTaskID(session), RunID: child.run, State: "running"}, time.Now())
 	}
 	var event *ports.ChatEvent
 	update := params.Update
