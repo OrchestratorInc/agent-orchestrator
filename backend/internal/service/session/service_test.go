@@ -4129,6 +4129,29 @@ func TestToAPIErrorMapsWorkspaceBranchSentinels(t *testing.T) {
 	}
 }
 
+// The launch probe checks the session's bound account credential, which the
+// account service injects over any project value, so the message names the
+// account, not the project.
+func TestAgentAuthRequiredNamesTheSessionAccount(t *testing.T) {
+	const want = "The agent is installed but this session's account credential was rejected"
+	cases := []struct {
+		name string
+		err  error
+	}{
+		{"spawn", fmt.Errorf("spawn: %w", ports.ErrAgentAuthRequired)},
+		{"relaunch", &sessionmanager.RelaunchError{Step: "chat start", Err: fmt.Errorf(
+			"resume agent mer-1: resume chat: %w: persistent ACP host: %w", ports.ErrChatDriverUnavailable, ports.ErrAgentAuthRequired)}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var e *apierr.Error
+			if !errors.As(toAPIError(tc.err), &e) || e.Code != "AGENT_AUTH_REQUIRED" || e.Message != want {
+				t.Fatalf("mapped = %#v, want AGENT_AUTH_REQUIRED %q", e, want)
+			}
+		})
+	}
+}
+
 // TestToSpawnAPIErrorMapsProjectNotARepo covers #8905: a registered project
 // (or workspace root) whose .git was deleted surfaces a typed error naming the
 // folder and how to recover, not git's raw exit 128.
