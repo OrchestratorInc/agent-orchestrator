@@ -13,7 +13,7 @@ import { AppLink } from "./AppLink";
 import { buildReviewBlocks, type ReviewComment, type ReviewPRBlock } from "../lib/review-comments";
 import { reviewCommentsWorkerMessage, reviewCommentWorkerMessage } from "../../../../packages/shared/review/review-messages";
 import { ReviewCommentsSection, type ReviewCommentActions } from "./review/ReviewComments";
-import { ArtifactThumbnail } from "./ArtifactThumbnail";
+import { ArtifactTileThumbnail } from "./ArtifactSnapshotThumbnail";
 import type { ArtifactRow } from "../lib/artifacts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -1683,8 +1683,6 @@ function ClassicPRSummaryCard({
 const ARTIFACT_PREVIEW_MIN_WIDTH = 88;
 const ARTIFACT_PREVIEW_GAP = 8;
 const ARTIFACT_PREVIEW_MAX = 4;
-/** Fills a 5:4 preview tile with a page laid out 1000 wide. */
-const ARTIFACT_PREVIEW_PAGE_HEIGHT = 800;
 const ARTIFACT_ROWS_COLLAPSED = 3;
 
 /**
@@ -1782,7 +1780,7 @@ function ArtifactPreviewTile({
 			title={artifact.path}
 		>
 			<span className="relative block aspect-[5/4] overflow-hidden rounded-md bg-[var(--solid-muted,var(--muted))] ring-1 ring-border transition-shadow group-hover:ring-foreground/20 group-focus-visible:ring-foreground/20">
-				<ArtifactThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} pageHeight={ARTIFACT_PREVIEW_PAGE_HEIGHT} previewLive={previewLive} row={row} />
+				<ArtifactTileThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} previewLive={previewLive} row={row} />
 			</span>
 			<span className="flex min-w-0 flex-col">
 				<span className="truncate text-caption font-medium leading-4 text-foreground">{artifact.name}</span>
