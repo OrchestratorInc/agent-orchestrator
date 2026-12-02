@@ -244,7 +244,8 @@ func newBotDeleteCommand(ctx *commandContext) *cobra.Command {
 		Long: "Delete a bot by id or name. Every session of the bot is stopped (home session first), " +
 			"the bot's folder under the data directory is removed, then the bot and its repo list. " +
 			"As when archiving a session, a session folder with uncommitted changes is kept, inside the bot's folder. " +
-			"The sessions stay in history and branches stay in your repos. Bots are never archived.",
+			"The sessions stay in history and branches stay in your repos. Bots are never archived. " +
+			"The bot disappears at once; stopping its sessions and removing its folder finish in the background.",
 		Args: usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			bot, err := ctx.resolveBot(cmd.Context(), args[0])
@@ -266,7 +267,7 @@ func newBotDeleteCommand(ctx *commandContext) *cobra.Command {
 			if err := ctx.doJSONPathWithHeadersAndTimeout(cmd.Context(), http.MethodDelete, "/api/v1/bots/"+url.PathEscape(bot.ID), nil, nil, nil, 0); err != nil {
 				return err
 			}
-			_, err = fmt.Fprintf(out, "deleted bot %s %q (session folders with uncommitted changes, if any, were kept)\n", bot.ID, bot.Name)
+			_, err = fmt.Fprintf(out, "deleted bot %s %q; its sessions are stopping in the background (session folders with uncommitted changes, if any, are kept)\n", bot.ID, bot.Name)
 			return err
 		},
 	}
