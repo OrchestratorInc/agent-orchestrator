@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"time"
@@ -253,7 +254,8 @@ func (s *Service) Repos(ctx context.Context, id domain.BotID) ([]domain.BotRepo,
 }
 
 // Update changes a bot's definition. When its objective or settings change,
-// the running home session is told instead of restarted.
+// the home session hears it with the user's next message; nothing is sent
+// to it now and it is not restarted.
 func (s *Service) Update(ctx context.Context, id domain.BotID, in UpdateInput) (domain.Bot, error) {
 	bot, err := s.Get(ctx, id)
 	if err != nil {
@@ -284,7 +286,7 @@ func (s *Service) Update(ctx context.Context, id domain.BotID, in UpdateInput) (
 		return domain.Bot{}, domain.ErrBotNotFound
 	}
 	if contextChanged(before, bot) {
-		s.sendContext(ctx, bot, nil)
+		s.markContext(bot)
 	}
 	return bot, nil
 }
@@ -314,7 +316,7 @@ func (s *Service) ReplaceRepos(ctx context.Context, id domain.BotID, in []RepoIn
 	if err := s.syncHome(ctx, bot); err != nil {
 		s.logger.Warn("bot home: sync repo copies", "bot", bot.ID, "session", bot.HomeSessionID, "error", err)
 	}
-	s.sendContext(ctx, bot, stored)
+	s.markContext(bot)
 	return stored, nil
 }
 
@@ -384,35 +386,69 @@ func (s *Service) killSessions(ctx context.Context, id domain.BotID) error {
 	return nil
 }
 
-// sendContext tells a running home session about its new context. A home
-// session that is not running gets the same context from its system prompt
-// when it next starts, so a failed delivery is only logged.
-func (s *Service) sendContext(ctx context.Context, bot domain.Bot, repos []domain.BotRepo) {
-	if bot.HomeSessionID == "" {
+// contextMarks is the session manager's record of a bot's settings changes
+// its home session has not heard yet. Folders provides it when wired with the
+// session manager.
+type contextMarks interface {
+	MarkBotContextPending(bot domain.BotID) error
+	PendingBotContext(bot domain.BotID) (string, error)
+	ClearBotContextPending(bot domain.BotID, token string) error
+}
+
+func (s *Service) marks() contextMarks {
+	marks, _ := s.folders.(contextMarks)
+	return marks
+}
+
+// markContext records that the bot's settings changed. The home session is
+// never sent a message for it: the change rides on the user's next message
+// (see PrepareTurnContext), and a home session that starts again reads it from
+// its system prompt.
+func (s *Service) markContext(bot domain.Bot) {
+	marks := s.marks()
+	if marks == nil || bot.HomeSessionID == "" {
 		return
 	}
-	if repos == nil {
-		var err error
-		if repos, err = s.store.ListBotRepos(ctx, bot.ID); err != nil {
-			s.logger.Warn("bot context: list repos", "bot", bot.ID, "error", err)
-			return
-		}
-	}
-	message := sessionmanager.BotContextUpdate(bot, repos)
-	if err := s.sessions.Send(ctx, bot.HomeSessionID, message, nil); err != nil {
-		s.logger.Info("bot context: home session not reachable; it reads the new context when it next starts",
-			"bot", bot.ID, "session", bot.HomeSessionID, "error", err)
+	if err := marks.MarkBotContextPending(bot.ID); err != nil {
+		s.logger.Warn("bot context: record pending update", "bot", bot.ID, "error", err)
 	}
 }
 
-// contextChanged reports whether anything the bot's prompt shows changed.
-// Name and color are only the bot's look.
+// PrepareTurnContext gives a bot's home session its pending settings change,
+// to ride on the user's next message as hidden context. It is rendered from
+// the bot as it is now, so several changes arrive as one. accept settles it
+// once the message is recorded. Any other session has nothing to add.
+func (s *Service) PrepareTurnContext(ctx context.Context, id domain.SessionID) (string, func(context.Context) error, error) {
+	marks := s.marks()
+	if marks == nil {
+		return "", nil, nil
+	}
+	rec, found, err := s.store.GetSession(ctx, id)
+	if err != nil || !found || rec.Kind != domain.KindBot || rec.BotID == "" {
+		return "", nil, err
+	}
+	bot, found, err := s.store.GetBot(ctx, rec.BotID)
+	if err != nil || !found || bot.HomeSessionID != id {
+		return "", nil, err
+	}
+	token, err := marks.PendingBotContext(bot.ID)
+	if err != nil || token == "" {
+		return "", nil, err
+	}
+	repos, err := s.store.ListBotRepos(ctx, bot.ID)
+	if err != nil {
+		return "", nil, err
+	}
+	accept := func(context.Context) error { return marks.ClearBotContextPending(bot.ID, token) }
+	return sessionmanager.BotContextUpdate(bot, repos), accept, nil
+}
+
+// contextChanged reports whether the bot's objective or any of its settings
+// changed (rules, role, agents and anything settings gain later), so the home
+// session hears it with the user's next message. Name and color are only the
+// bot's look.
 func contextChanged(before, after domain.Bot) bool {
-	return before.Objective != after.Objective ||
-		before.Settings.Rules != after.Settings.Rules ||
-		before.Settings.AskBeforeSessions != after.Settings.AskBeforeSessions ||
-		before.Settings.Role != after.Settings.Role ||
-		before.Settings.RoleDetail != after.Settings.RoleDetail
+	return before.Objective != after.Objective || !reflect.DeepEqual(before.Settings, after.Settings)
 }
 
 // authorize is the one access check every bot read and write goes through.

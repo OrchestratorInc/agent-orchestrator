@@ -908,6 +908,37 @@ func TestBotDeleteStopsWhenCleanupStepsCannotBeSaved(t *testing.T) {
 	}
 }
 
+// A bot's pending settings change is kept on disk, so it survives a restart,
+// and is cleared only by the delivery that read it.
+func TestBotContextPendingSurvivesARestart(t *testing.T) {
+	f := newBotFixture(t)
+	if err := f.m.MarkBotContextPending("bot-1"); err != nil {
+		t.Fatal(err)
+	}
+	restarted := New(Deps{Runtime: f.rt, Agents: fakeAgents{}, Workspace: f.ws, Store: f.st, Messenger: &fakeMessenger{}, Chat: f.chat,
+		Lifecycle: &fakeLCM{store: f.st.fakeStore}, LookPath: func(string) (string, error) { return "/bin/true", nil }, DataDir: f.dataDir})
+	token, err := restarted.PendingBotContext("bot-1")
+	if err != nil || token == "" {
+		t.Fatalf("pending after restart = %q, %v", token, err)
+	}
+	if err := restarted.MarkBotContextPending("bot-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := restarted.ClearBotContextPending("bot-1", token); err != nil {
+		t.Fatal(err)
+	}
+	newer, err := restarted.PendingBotContext("bot-1")
+	if err != nil || newer == "" || newer == token {
+		t.Fatalf("a newer change was cleared by an older delivery: %q, %v", newer, err)
+	}
+	if err := restarted.ClearBotContextPending("bot-1", newer); err != nil {
+		t.Fatal(err)
+	}
+	if left, err := restarted.PendingBotContext("bot-1"); err != nil || left != "" {
+		t.Fatalf("pending after delivery = %q, %v", left, err)
+	}
+}
+
 func TestBotHomeGreetingNamesRoleAndFocus(t *testing.T) {
 	for _, bot := range []domain.Bot{
 		{Name: "Ship", Objective: "Keep main green"},
