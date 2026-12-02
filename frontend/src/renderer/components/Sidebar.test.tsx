@@ -5818,4 +5818,26 @@ describe("Sidebar pins in their home group", () => {
 		expect(rowNames()).toEqual(["Open child task", "Open parent task"]);
 		expect(useViewPreferencesStore.getState().sessionTree).toBe(false);
 	});
+
+	it("nests sessions under the orchestrator that started them, archived or not, as a tree", () => {
+		act(() => useViewPreferencesStore.getState().setSessionTree(true));
+		renderSidebar({
+			workspaces: [{
+				...workspace,
+				sessions: [
+					{ ...session, id: "proj-1-orch", kind: "orchestrator", title: "old orchestrator", status: "terminated", isTerminated: true, createdAt: "2026-06-01T00:00:00Z", updatedAt: "2026-06-01T00:00:00Z" },
+					{ ...session, id: "proj-1-2", title: "spawned task", parentSessionId: "proj-1-orch", createdAt: "2026-06-02T00:00:00Z", updatedAt: "2026-06-03T00:00:00Z" },
+					{ ...session, id: "proj-1-3", title: "own task", createdAt: "2026-06-02T00:00:00Z", updatedAt: "2026-06-02T00:00:00Z" },
+				],
+			}],
+		});
+		const list = screen.getByTestId("session-list-proj-1");
+		const rowNames = within(list).getAllByRole("button", { name: /^Open / }).map((row) => row.getAttribute("aria-label"));
+		expect(rowNames).toEqual(["Open old orchestrator", "Open spawned task", "Open own task"]);
+		expect(screen.getByRole("button", { name: "Open spawned task" }).closest("li")!.style.paddingInlineStart).toContain("12px");
+		const orchestratorRow = screen.getByRole("button", { name: "Open old orchestrator" }).closest("li")!;
+		expect(within(orchestratorRow).queryByLabelText("Archive session")).not.toBeInTheDocument();
+		act(() => useViewPreferencesStore.getState().setSessionTree(false));
+	});
 });
+

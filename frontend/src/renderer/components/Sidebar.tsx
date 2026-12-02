@@ -1858,14 +1858,13 @@ const ProjectItem = memo(function ProjectItem({
 	const [sessionOrder, setSessionOrder] = useGroupOrder(visibleSessions);
 	// Pinned sessions lead the project's own list; the rest float attention
 	// until the user drags an order of their own.
-	// As a tree, each session follows the session that started it.
+	// As a tree, each session follows the session that started it, with the
+	// orchestrator or archived session that started it shown as its parent.
 	const sessionTree = useViewPreferencesStore((state) => state.sessionTree);
 	const { sessions, sessionDepths } = useMemo(() => {
 		const ordered = orderGroupSessions(visibleSessions, sessionOrder, (rest) => floatAttention(rest, sessionOrder.pinned.length + sessionOrder.rest.length > 0));
-		if (!sessionTree) return { sessions: ordered, sessionDepths: undefined };
-		const rows = nestInOrder(ordered);
-		return { sessions: rows.map((row) => row.session), sessionDepths: new Map(rows.map((row) => [row.session.id, row.depth])) };
-	}, [sessionOrder, sessionTree, visibleSessions]);
+		return sessionTree ? treeRows(ordered, workspace.sessions) : { sessions: ordered, sessionDepths: undefined };
+	}, [sessionOrder, sessionTree, visibleSessions, workspace.sessions]);
 	const pinnedCount = leadingPinnedCount(sessions);
 	// Publish the order shown here so keyboard navigation follows it.
 	useEffect(() => {
@@ -2756,7 +2755,11 @@ function ScratchpadSection({
 	);
 	const [sessionOrder, setSessionOrder] = useGroupOrder(visibleSessions);
 	// Projectless pinned sessions lead this list, as a project's lead its own.
-	const sessions = useMemo(() => orderGroupSessions(visibleSessions, sessionOrder), [sessionOrder, visibleSessions]);
+	const sessionTree = useViewPreferencesStore((state) => state.sessionTree);
+	const { sessions, sessionDepths } = useMemo(() => {
+		const ordered = orderGroupSessions(visibleSessions, sessionOrder);
+		return sessionTree ? treeRows(ordered, workspace.sessions) : { sessions: ordered, sessionDepths: undefined };
+	}, [sessionOrder, sessionTree, visibleSessions, workspace.sessions]);
 	const pinnedCount = leadingPinnedCount(sessions);
 	// Publish the order shown here so keyboard navigation follows it.
 	const scratchpadKey = sessionUiKey(workspace.id, workspace.hostId);
@@ -2903,6 +2906,8 @@ function ScratchpadSection({
 						activeSessionId={selection.activeSessionId}
 						indented={false}
 						cloudBadge
+						// A tree keeps its own order, so it lists plain rows nested by depth.
+						depths={sessionDepths}
 						onReorder={commitSessionOrder}
 						onKilled={handleSessionKilled}
 						onOpen={openSession}
@@ -3495,15 +3500,19 @@ const SessionRow = memo(function SessionRow({
 				</Pressable>
 			</div>
 			{/* The timestamp is stable at the right edge. Pin and kill use label
-			    space while idle, then reveal without changing the row footprint. */}
-			<SessionActions
-				active={active}
-				archiveOpen={archiveOpen}
-				isDragging={isDragging}
-				onArchiveOpenChange={setArchiveOpen}
-				onKilled={onKilled}
-				session={session}
-			/>
+			    space while idle, then reveal without changing the row footprint.
+			    An archived row is only the tree's parent for live ones: nothing to
+			    pin or archive. */}
+			{session.isTerminated ? null : (
+				<SessionActions
+					active={active}
+					archiveOpen={archiveOpen}
+					isDragging={isDragging}
+					onArchiveOpenChange={setArchiveOpen}
+					onKilled={onKilled}
+					session={session}
+				/>
+			)}
 		</div>
 	);
 
@@ -3518,7 +3527,8 @@ const SessionRow = memo(function SessionRow({
 					rowBody
 				) : (
 					<SidebarMenuSubItem
-						className={cn(tree ? "sidebar-tree-item" : indented && "pl-0.5")}
+						// An archived row is only the tree's parent for live ones, so it sits back.
+						className={cn(tree ? "sidebar-tree-item" : indented && "pl-0.5", session.isTerminated && "opacity-60")}
 						ref={preview.rowRef}
 						style={depthStyle}
 						{...preview.triggerProps}
@@ -3556,7 +3566,7 @@ const SessionRow = memo(function SessionRow({
 			{contextMenuOpen ? (
 				<ContextMenuContent className="w-48">
 					{/* Archiving is the owner workspace's; a guest's archive would always be refused. */}
-					<SessionContextMenuItems onArchive={session.cloud?.shared ? undefined : () => setArchiveOpen(true)} onRename={beginRename} session={session} />
+					<SessionContextMenuItems onArchive={session.cloud?.shared || session.isTerminated ? undefined : () => setArchiveOpen(true)} onRename={beginRename} session={session} />
 				</ContextMenuContent>
 			) : null}
 		</ContextMenu>
@@ -4204,6 +4214,12 @@ function ShowMoreRow({
 			<span className="relative z-[1] truncate">{t(expanded ? "shell.showLess" : "shell.showMore")}</span>
 		</button>
 	);
+}
+
+/** A list's rows as a tree, with each row's depth for its indent. */
+function treeRows(ordered: WorkspaceSession[], context: WorkspaceSession[]) {
+	const rows = nestInOrder(ordered, context);
+	return { sessions: rows.map((row) => row.session), sessionDepths: new Map(rows.map((row) => [row.session.id, row.depth])) };
 }
 
 /** List or Tree, as VS Code offers it: the button names the other layout. */
