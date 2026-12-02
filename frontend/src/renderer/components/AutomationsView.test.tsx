@@ -93,6 +93,24 @@ vi.mock("../hooks/useAutomations", async (importOriginal) => ({
 	useAutomationRuns: () => ({ data: mocks.runs, isLoading: false, error: mocks.runsError }),
 }));
 vi.mock("../hooks/useProviderConnections", () => ({ useProviderConnections: () => ({ data: mocks.providerConnections }) }));
+// AO Cloud's own model list for the account, as the control plane answers it: the same for each agent here.
+vi.mock("../hooks/useCloudModelCatalog", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../hooks/useCloudModelCatalog")>();
+	const catalog = { models: [
+		{ id: "cloud-pro", displayName: "Cloud Pro", default: true, efforts: ["low", "medium", "high"], defaultEffort: "medium" },
+		{ id: "cloud-lite", displayName: "Cloud Lite", default: false, efforts: ["low", "high"], defaultEffort: "low" },
+	] };
+	return {
+		...actual,
+		useCloudModelCatalog: ({ orgId, enabled }: { orgId?: string; agent: string; enabled: boolean }) => {
+			const active = enabled && Boolean(orgId);
+			return { catalog: active ? catalog : undefined, gap: undefined, loading: false, isFetching: false, query: { refetch: vi.fn() } };
+		},
+		useCloudAgentCatalogOptions: (orgId?: string) => (agent: string) => orgId
+			? { queryKey: ["cloud-models", orgId, agent], queryFn: async () => catalog, select: (listed: typeof catalog) => actual.cloudCatalogAsAgentCatalog(agent, listed) }
+			: undefined,
+	};
+});
 vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ chatHarnesses: ["claude-code", "codex", "cursor"] }) }));
 vi.mock("../hooks/useCloudAutomations", async (importOriginal) => ({
 	...await importOriginal<typeof import("../hooks/useCloudAutomations")>(),
@@ -1533,12 +1551,70 @@ describe("AO Cloud automations", () => {
 		await openBlankCreate(user);
 		const dialog = screen.getByRole("dialog", { name: "New automation" });
 		await runOnCloud(user, dialog);
-		// The composer's agent, model and effort picker is this computer's: AO Cloud runs the agent's default model.
-		expect(within(dialog).queryByRole("button", { name: PICKER })).not.toBeInTheDocument();
-		const agent = within(dialog).getByRole("button", { name: /^Agent:/ });
-		expect(agent).toHaveTextContent("Codex");
-		await user.click(agent);
-		expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Codex"]);
+		// The same agent, model and effort picker as on This computer, its rail only the agents logged in to AO Cloud.
+		expect(within(dialog).queryByRole("button", { name: /^Agent:/ })).not.toBeInTheDocument();
+		expect(within(dialog).getByRole("button", { name: PICKER })).toHaveTextContent("Codex");
+		await openPicker(user, dialog);
+		const rail = screen.getByRole("radiogroup", { name: "Agents" });
+		expect(within(rail).getByRole("radio", { name: /Codex/ })).toBeChecked();
+		expect(within(rail).queryByRole("radio", { name: /Claude Code|Cursor/ })).not.toBeInTheDocument();
+	});
+
+	it("picks a cloud automation's model and effort from AO Cloud's list, in the local picker", async () => {
+		const user = userEvent.setup();
+		mocks.cloudAvailable = true;
+		mocks.createCloud.mockReset();
+		mocks.createCloud.mockResolvedValue({});
+		renderView();
+		await openBlankCreate(user);
+		const dialog = screen.getByRole("dialog", { name: "New automation" });
+		await runOnCloud(user, dialog);
+		await chooseProject(user, dialog, "Cloud app");
+		await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "Nightly debt");
+		await user.type(within(dialog).getByRole("textbox", { name: "Prompt" }), "List the top 10 debt items.");
+		await setTime(user, dialog, "0700");
+		// AO Cloud's models for the account, not this computer's.
+		await openPicker(user, dialog);
+		expect(await screen.findByRole("menuitemradio", { name: /^Cloud Lite/ })).toBeInTheDocument();
+		expect(screen.queryByRole("menuitemradio", { name: /^GPT-5/ })).not.toBeInTheDocument();
+		await choose(user, dialog, "Model", /^Cloud Lite/);
+		await choose(user, dialog, "Effort", "High");
+		await user.click(within(dialog).getByRole("button", { name: "Create automation" }));
+		await waitFor(() => expect(mocks.createCloud).toHaveBeenCalled());
+		expect(mocks.createCloud.mock.calls[0][0]).toMatchObject({ projectId: "cloud-1", harness: "claude-code", model: "cloud-lite", reasoningEffort: "high", mode: "trusted" });
+	});
+
+	it("creates a cloud automation on the agent's default model and effort when none is picked", async () => {
+		const user = userEvent.setup();
+		mocks.cloudAvailable = true;
+		mocks.createCloud.mockReset();
+		mocks.createCloud.mockResolvedValue({});
+		renderView();
+		await openBlankCreate(user);
+		const dialog = screen.getByRole("dialog", { name: "New automation" });
+		await runOnCloud(user, dialog);
+		await fillCloudForm(user, dialog, "Cloud app", "Nightly debt", "List the top 10 debt items.");
+		await waitFor(() => expect(mocks.createCloud).toHaveBeenCalled());
+		const body = mocks.createCloud.mock.calls[0][0];
+		expect(body).not.toHaveProperty("model");
+		expect(body).not.toHaveProperty("reasoningEffort");
+	});
+
+	it("opens a cloud automation's edit on its saved model and effort, and saves only a changed effort", async () => {
+		const user = userEvent.setup();
+		mocks.cloudAvailable = true;
+		mocks.cloudAutomations = [{ ...cloudAutomation, model: "cloud-lite", reasoningEffort: "low", canEdit: true, runAs: { userId: "u1", displayName: "Me" } }];
+		mocks.updateCloud.mockReset();
+		mocks.updateCloud.mockResolvedValue({});
+		renderView();
+		const details = await openCloudDetails(user, "Nightly debt");
+		await user.click(within(details).getByRole("button", { name: "Edit Nightly debt" }));
+		const dialog = screen.getByRole("dialog", { name: "Edit automation" });
+		expect(within(dialog).getByRole("button", { name: PICKER })).toHaveTextContent("Cloud Lite");
+		await choose(user, dialog, "Effort", "High");
+		await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+		await waitFor(() => expect(mocks.updateCloud).toHaveBeenCalledTimes(1));
+		expect(mocks.updateCloud).toHaveBeenCalledWith({ id: "c1", body: { reasoningEffort: "high" } });
 	});
 
 	it("asks for an agent login when none is connected to AO Cloud", async () => {
