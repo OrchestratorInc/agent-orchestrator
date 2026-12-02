@@ -20249,6 +20249,15 @@ components:
           items:
             $ref: '#/components/schemas/DomainReviewerConfig'
           type: array
+        role:
+          enum:
+          - orchestrator
+          - specialist
+          - quick
+          - custom
+          type: string
+        roleDetail:
+          type: string
         rules:
           type: string
         version:

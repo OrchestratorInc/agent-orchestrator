@@ -6835,6 +6835,9 @@ export interface components {
             autoReview?: boolean;
             orchestrator?: components["schemas"]["RoleOverride"];
             reviewers?: components["schemas"]["DomainReviewerConfig"][];
+            /** @enum {string} */
+            role?: "orchestrator" | "specialist" | "quick" | "custom";
+            roleDetail?: string;
             rules?: string;
             version: number;
             worker?: components["schemas"]["RoleOverride"];

@@ -410,7 +410,9 @@ func (s *Service) sendContext(ctx context.Context, bot domain.Bot, repos []domai
 func contextChanged(before, after domain.Bot) bool {
 	return before.Objective != after.Objective ||
 		before.Settings.Rules != after.Settings.Rules ||
-		before.Settings.AskBeforeSessions != after.Settings.AskBeforeSessions
+		before.Settings.AskBeforeSessions != after.Settings.AskBeforeSessions ||
+		before.Settings.Role != after.Settings.Role ||
+		before.Settings.RoleDetail != after.Settings.RoleDetail
 }
 
 // authorize is the one access check every bot read and write goes through.

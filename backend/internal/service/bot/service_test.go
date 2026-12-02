@@ -594,3 +594,32 @@ func TestInvokeStopsWhenTheHomeCopiesCannotBeSynced(t *testing.T) {
 		t.Fatalf("ReplaceRepos with a failing sync: %v", err)
 	}
 }
+
+func TestUpdateSendsContextWhenRoleChanges(t *testing.T) {
+	svc, _, sessions := newTestService(t)
+	ctx := context.Background()
+	bot, err := svc.Create(ctx, CreateInput{Name: "b", Repos: []RepoInput{{Path: "/src/web"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := bot.Settings
+	settings.Role = domain.BotRoleSpecialist
+	settings.RoleDetail = "Fix flaky tests"
+	updated, err := svc.Update(ctx, bot.ID, UpdateInput{Settings: &settings})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Settings.Role != domain.BotRoleSpecialist || updated.Settings.RoleDetail != "Fix flaky tests" {
+		t.Fatalf("settings = %+v", updated.Settings)
+	}
+	msgs := sessions.sent[bot.HomeSessionID]
+	if len(msgs) != 1 || !strings.Contains(msgs[0], "You are a Specialist. Your one job: Fix flaky tests") {
+		t.Fatalf("context messages = %q", msgs)
+	}
+	bad := updated.Settings
+	bad.Role = domain.BotRoleCustom
+	bad.RoleDetail = ""
+	if _, err := svc.Update(ctx, bot.ID, UpdateInput{Settings: &bad}); !errors.Is(err, domain.ErrInvalidBotSettings) {
+		t.Fatalf("custom role without text err = %v", err)
+	}
+}

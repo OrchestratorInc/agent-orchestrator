@@ -20,6 +20,8 @@ type botPromptContext struct {
 	Repos []domain.BotRepo
 	// Worked are the repos a worker works in; empty for the home session.
 	Worked []string
+	// Home is set for the bot's home session, the only one with a role.
+	Home bool
 }
 
 // botContextProvider renders one piece of a bot's context, or "" for none.
@@ -29,6 +31,7 @@ type botContextProvider func(botPromptContext) string
 // botContextProviders are rendered in order into both bot templates and into
 // the context update a running home session receives.
 var botContextProviders = []botContextProvider{
+	botRoleContext,
 	botObjectiveContext,
 	botReposContext,
 	botRulesContext,
@@ -42,6 +45,38 @@ func botContextSections(c botPromptContext) []string {
 		}
 	}
 	return sections
+}
+
+// botRoleContext describes every role and says which one the bot has. Only
+// the home session gets it: workers do one task whatever the role. The role
+// only shapes the prompt; the daemon does not route by it.
+func botRoleContext(c botPromptContext) string {
+	if !c.Home {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("## Your Role\n")
+	b.WriteString("- Orchestrator: plan the goal, split it into sessions across your repos and keep them in step.\n")
+	b.WriteString("- Specialist: work your one job, a session per task, with no plan across sessions.\n")
+	b.WriteString("- Quick helper: run each request as a single worker session, with no plan.\n\n")
+	detail := strings.TrimSpace(c.Bot.Settings.RoleDetail)
+	switch c.Bot.Settings.Role {
+	case domain.BotRoleOrchestrator:
+		b.WriteString("You are an Orchestrator.")
+	case domain.BotRoleSpecialist:
+		if detail == "" {
+			b.WriteString("You are a Specialist. Your job is not set yet; ask the user for it.")
+		} else {
+			b.WriteString("You are a Specialist. Your one job: " + detail)
+		}
+	case domain.BotRoleQuick:
+		b.WriteString("You are a Quick helper.")
+	case domain.BotRoleCustom:
+		b.WriteString("The user set your role in their own words. Follow it:\n" + detail)
+	default:
+		b.WriteString("No role is set. For each task, work in the role that fits it, until the user sets one.")
+	}
+	return b.String()
 }
 
 func botObjectiveContext(c botPromptContext) string {
@@ -91,7 +126,7 @@ func botVerbosityContract() string {
 // sessions and never edits code itself.
 func botHomeTemplate(c botPromptContext) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "## Who You Are\n\nYou are %s. You coordinate work on your repos: you split it into tasks and start a worker session for each. You do not edit code yourself.\n\n", c.Bot.Name)
+	fmt.Fprintf(&b, "## Who You Are\n\nYou are %s. You get work done on your repos by starting worker sessions. You do not edit code yourself.\n\n", c.Bot.Name)
 	b.WriteString(botGreetingRule(c))
 	b.WriteString("\n\n## How You Work\n")
 	b.WriteString("- This folder holds a read-only copy of each of your repos (`./<repo>`), at its default branch. Read them to plan and to answer questions. Never edit, commit or check out branches in them.\n")
@@ -107,14 +142,11 @@ func botHomeTemplate(c botPromptContext) string {
 }
 
 // botGreetingRule tells the home session how to answer a greeting or "who
-// are you": its name and focus, or what it does when it has no focus, then
-// an offer to help.
+// are you": its name, its role (or what it does with none) and focus, then
+// an offer to help. It points at the Your Role section rather than copying
+// the role, so it stays right after a role change reaches a running session.
 func botGreetingRule(c botPromptContext) string {
-	what := "your focus (the Focus section below)"
-	if strings.TrimSpace(c.Bot.Objective) == "" {
-		what = "what you do: you take tasks on your repos, split them up and start a session for each"
-	}
-	return fmt.Sprintf("When someone says hi or asks who you are, answer in two or three lines: say you are %s, then %s, then say they can ask you anything about your repos or give you a task.", c.Bot.Name, what)
+	return fmt.Sprintf("When someone says hi or asks who you are, answer in two or three lines: say you are %s, then your role from Your Role (with no role set, what you do: you take tasks on your repos and start a session for each) and your focus if one is set, then say they can ask you anything about your repos or give you a task.", c.Bot.Name)
 }
 
 // botWorkerTemplate is the template for sessions a bot starts: the task
@@ -147,6 +179,7 @@ func botWorkerTemplate(c botPromptContext) string {
 // every session gets.
 func buildBotSystemPromptText(kind domain.SessionKind, c botPromptContext, timeZone string, additional []string) string {
 	sections := make([]string, 0, 12)
+	c.Home = kind == domain.KindBot
 	if kind == domain.KindBot {
 		sections = append(sections, botHomeTemplate(c))
 	} else {
@@ -198,7 +231,7 @@ func (m *Manager) botSystemPrompt(ctx context.Context, src SessionSource, id dom
 // botContextUpdate is what a running home session receives when its
 // objective, repos or rules change, instead of being restarted.
 func botContextUpdate(c botPromptContext) string {
-	sections := append([]string{"Your settings changed. This replaces the earlier focus, repos and rules. No reply needed."}, botContextSections(c)...)
+	sections := append([]string{"Your settings changed. This replaces the earlier role, focus, repos and rules. No reply needed."}, botContextSections(c)...)
 	return strings.Join(sections, "\n\n")
 }
 
@@ -207,5 +240,5 @@ func botContextUpdate(c botPromptContext) string {
 // restarted or restored home session reads the same context from its system
 // prompt, which is rebuilt from the bot as it is then.
 func BotContextUpdate(bot domain.Bot, repos []domain.BotRepo) string {
-	return botContextUpdate(botPromptContext{Bot: bot, Repos: repos})
+	return botContextUpdate(botPromptContext{Bot: bot, Repos: repos, Home: true})
 }

@@ -908,18 +908,58 @@ func TestBotDeleteStopsWhenCleanupStepsCannotBeSaved(t *testing.T) {
 	}
 }
 
-func TestBotHomeGreetingNamesFocusOrDefaultWork(t *testing.T) {
-	withFocus := botHomeTemplate(botPromptContext{Bot: domain.Bot{Name: "Ship", Objective: "Keep main green"}})
-	for _, want := range []string{"You are Ship.", "say you are Ship, then your focus", "ask you anything about your repos or give you a task"} {
-		if !strings.Contains(withFocus, want) {
-			t.Errorf("home prompt with a focus missing %q:\n%s", want, withFocus)
+func TestBotHomeGreetingNamesRoleAndFocus(t *testing.T) {
+	for _, bot := range []domain.Bot{
+		{Name: "Ship", Objective: "Keep main green"},
+		{Name: "Ship"},
+		{Name: "Ship", Settings: domain.BotSettings{Role: domain.BotRoleQuick}},
+	} {
+		home := botHomeTemplate(botPromptContext{Bot: bot, Home: true})
+		for _, want := range []string{
+			"You are Ship.",
+			"say you are Ship, then your role from Your Role",
+			"with no role set, what you do: you take tasks on your repos",
+			"your focus if one is set",
+			"ask you anything about your repos or give you a task",
+		} {
+			if !strings.Contains(home, want) {
+				t.Errorf("home prompt missing %q:\n%s", want, home)
+			}
+		}
+		if strings.Contains(home, "Orchestrator bot") || strings.Contains(home, "## Orchestrator Bot") {
+			t.Errorf("home prompt should not call the bot an Orchestrator bot:\n%s", home)
 		}
 	}
-	noFocus := botHomeTemplate(botPromptContext{Bot: domain.Bot{Name: "Ship"}})
-	if !strings.Contains(noFocus, "then what you do: you take tasks on your repos") || strings.Contains(noFocus, "your focus") {
-		t.Errorf("home prompt without a focus should name the default work:\n%s", noFocus)
+}
+
+func TestBotRolePromptVariants(t *testing.T) {
+	all := []string{"## Your Role", "- Orchestrator: plan the goal", "- Specialist: work your one job", "- Quick helper: run each request as a single worker session"}
+	cases := []struct {
+		settings domain.BotSettings
+		want     string
+	}{
+		{domain.BotSettings{}, "No role is set. For each task, work in the role that fits it, until the user sets one."},
+		{domain.BotSettings{Role: domain.BotRoleOrchestrator}, "You are an Orchestrator."},
+		{domain.BotSettings{Role: domain.BotRoleSpecialist, RoleDetail: "Fix flaky tests"}, "You are a Specialist. Your one job: Fix flaky tests"},
+		{domain.BotSettings{Role: domain.BotRoleSpecialist}, "You are a Specialist. Your job is not set yet; ask the user for it."},
+		{domain.BotSettings{Role: domain.BotRoleQuick}, "You are a Quick helper."},
+		{domain.BotSettings{Role: domain.BotRoleCustom, RoleDetail: "Review every PR for security"}, "The user set your role in their own words. Follow it:\nReview every PR for security"},
 	}
-	if strings.Contains(withFocus+noFocus, "Orchestrator") {
-		t.Errorf("home prompt should not call the bot an Orchestrator bot")
+	for _, tc := range cases {
+		c := botPromptContext{Bot: domain.Bot{Name: "Ship", Settings: tc.settings}}
+		home := buildBotSystemPromptText(domain.KindBot, c, "", nil)
+		for _, want := range append(all, tc.want, "your role from Your Role") {
+			if !strings.Contains(home, want) {
+				t.Errorf("role %q: home prompt missing %q:\n%s", tc.settings.Role, want, home)
+			}
+		}
+		update := BotContextUpdate(c.Bot, nil)
+		if !strings.Contains(update, tc.want) || !strings.Contains(update, "earlier role") {
+			t.Errorf("role %q: context update missing the role:\n%s", tc.settings.Role, update)
+		}
+		worker := buildBotSystemPromptText(domain.KindWorker, botPromptContext{Bot: c.Bot, Worked: []string{"web"}}, "", nil)
+		if strings.Contains(worker, "## Your Role") {
+			t.Errorf("role %q: worker prompt has the role section:\n%s", tc.settings.Role, worker)
+		}
 	}
 }

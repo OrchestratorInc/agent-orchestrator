@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -26,6 +27,30 @@ type botSettingsDTO struct {
 	AutoReview        bool       `json:"autoReview,omitempty"`
 	Rules             string     `json:"rules,omitempty"`
 	AskBeforeSessions int        `json:"askBeforeSessions,omitempty"`
+	Role              string     `json:"role,omitempty"`
+	RoleDetail        string     `json:"roleDetail,omitempty"`
+}
+
+// botRoles are the values --role takes; the daemon checks them again.
+var botRoles = []string{"orchestrator", "specialist", "quick", "custom"}
+
+// botRoleFlags checks --role and --role-detail.
+func botRoleFlags(role, detail string) (string, string, error) {
+	role = strings.ToLower(strings.TrimSpace(role))
+	detail = strings.TrimSpace(detail)
+	if role == "" {
+		if detail != "" {
+			return "", "", usageError{errors.New("--role-detail needs --role specialist or --role custom")}
+		}
+		return "", "", nil
+	}
+	if !slices.Contains(botRoles, role) {
+		return "", "", usageError{fmt.Errorf("--role must be one of %s", strings.Join(botRoles, ", "))}
+	}
+	if role == "custom" && detail == "" {
+		return "", "", usageError{errors.New("--role custom needs --role-detail describing the role")}
+	}
+	return role, detail, nil
 }
 
 type botRepoDTO struct {
@@ -118,14 +143,16 @@ func newBotListCommand(ctx *commandContext) *cobra.Command {
 
 func newBotCreateCommand(ctx *commandContext) *cobra.Command {
 	var repos []string
-	var objective, color, agent, workerAgent string
+	var objective, color, agent, workerAgent, role, roleDetail string
 	var jsonOutput bool
 	cmd := &cobra.Command{
 		Use:   "create <name>",
 		Short: "Create a bot and start its home session",
 		Long: "Create a bot with its repos and start its home chat session.\n\n" +
 			"--repo takes the path of a local git repository and can be repeated. Workers name a repo by its folder name with `ao spawn --repo`.\n" +
-			"--agent is the agent for the home session and for workers; --worker-agent overrides it for workers. One of them is required.",
+			"--agent is the agent for the home session and for workers; --worker-agent overrides it for workers. One of them is required.\n" +
+			"--role is how the bot works: orchestrator, specialist, quick or custom. Without it the bot picks the role that fits each task. " +
+			"--role-detail is a specialist's one job, or the text of a custom role.",
 		Args: usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := strings.TrimSpace(args[0])
@@ -143,8 +170,12 @@ func newBotCreateCommand(ctx *commandContext) *cobra.Command {
 			if home == "" && worker == "" {
 				return usageError{errors.New("--agent or --worker-agent is required: a bot needs an agent to start its home session")}
 			}
+			role, roleDetail, err := botRoleFlags(role, roleDetail)
+			if err != nil {
+				return err
+			}
 			body := botCreateDTO{Name: name, Color: strings.TrimSpace(color), Objective: objective}
-			settings := botSettingsDTO{Orchestrator: botRoleDTO{Agent: home}, Worker: botRoleDTO{Agent: home}}
+			settings := botSettingsDTO{Orchestrator: botRoleDTO{Agent: home}, Worker: botRoleDTO{Agent: home}, Role: role, RoleDetail: roleDetail}
 			if worker != "" {
 				settings.Worker.Agent = worker
 			}
@@ -175,6 +206,8 @@ func newBotCreateCommand(ctx *commandContext) *cobra.Command {
 	f := cmd.Flags()
 	f.StringArrayVar(&repos, "repo", nil, "Path of a local git repository the bot works on (repeatable)")
 	f.StringVar(&objective, "objective", "", "What the bot is for")
+	f.StringVar(&role, "role", "", "How the bot works: orchestrator, specialist, quick or custom (default: picks per task)")
+	f.StringVar(&roleDetail, "role-detail", "", "A specialist's one job, or the text of a custom role")
 	f.StringVar(&color, "color", "", "Color token, for example violet (default: blue)")
 	f.StringVar(&agent, "agent", "", "Agent for the home session and workers, for example claude-code")
 	f.StringVar(&workerAgent, "worker-agent", "", "Agent for workers when it differs from --agent")
@@ -270,6 +303,8 @@ func writeBot(cmd *cobra.Command, bot botDTO) error {
 		{"ID", bot.ID},
 		{"Name", bot.Name},
 		{"Color", bot.Color},
+		{"Role", botRoleLabel(bot.Settings.Role)},
+		{"Role detail", orDash(bot.Settings.RoleDetail)},
 		{"Objective", orDash(bot.Objective)},
 		{"Home session", orDash(bot.HomeSessionID)},
 		{"Agent", orDash(bot.Settings.Orchestrator.Agent)},
@@ -314,4 +349,15 @@ func orDash(s string) string {
 		return "-"
 	}
 	return s
+}
+
+// botRoleLabel is how ao bot show names a role.
+func botRoleLabel(role string) string {
+	switch role {
+	case "":
+		return "- (picks per task)"
+	case "quick":
+		return "quick helper"
+	}
+	return role
 }

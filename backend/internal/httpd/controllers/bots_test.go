@@ -160,6 +160,32 @@ func TestBotsAPI_CreatePassesDefinitionAndRepos(t *testing.T) {
 	}
 }
 
+func TestBotsAPI_RolePassesThroughSettings(t *testing.T) {
+	svc := newFakeBotService()
+	bot := svc.bots["bot-1"]
+	bot.Settings.Role = domain.BotRoleSpecialist
+	bot.Settings.RoleDetail = "Fix flaky tests"
+	svc.bots["bot-1"] = bot
+	srv := newBotTestServer(t, svc)
+
+	body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/bots",
+		`{"name":"Ship","settings":{"role":"custom","roleDetail":"Review every PR"}}`)
+	if status != http.StatusCreated {
+		t.Fatalf("POST /bots = %d; body=%s", status, body)
+	}
+	if svc.created.Settings.Role != domain.BotRoleCustom || svc.created.Settings.RoleDetail != "Review every PR" {
+		t.Fatalf("create settings = %+v", svc.created.Settings)
+	}
+	body, status, _ = doRequest(t, srv, http.MethodGet, "/api/v1/bots/bot-1", "")
+	if status != http.StatusOK || !strings.Contains(string(body), `"role":"specialist"`) || !strings.Contains(string(body), `"roleDetail":"Fix flaky tests"`) {
+		t.Fatalf("GET bot = %d; body=%s", status, body)
+	}
+	body, status, _ = doRequest(t, srv, http.MethodPatch, "/api/v1/bots/bot-1", `{"settings":{"role":"quick"}}`)
+	if status != http.StatusOK || svc.updated.Settings == nil || svc.updated.Settings.Role != domain.BotRoleQuick {
+		t.Fatalf("PATCH role = %d %s; update = %+v", status, body, svc.updated.Settings)
+	}
+}
+
 func TestBotsAPI_CreateRejectsUnknownFieldsAndBadJSON(t *testing.T) {
 	srv := newBotTestServer(t, newFakeBotService())
 	for _, raw := range []string{`{"name":"Ship","color":"violet","projectId":"p"}`, `{`} {
