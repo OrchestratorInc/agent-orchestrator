@@ -23,6 +23,9 @@ type SpawnConfig struct {
 	// AutomationRunID makes one scheduled occurrence idempotent across daemon
 	// restarts. Ordinary interactive spawns leave this unset.
 	AutomationRunID *domain.AutomationRunID
+	// AutomationID is the schedule behind AutomationRunID. It keeps one
+	// automation's failures from pausing another's automatic starts.
+	AutomationID domain.AutomationID
 	// ClientRequestID and hash identify one optional interactive create request.
 	ClientRequestID   string
 	ClientRequestHash string
