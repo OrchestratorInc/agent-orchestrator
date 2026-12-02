@@ -75,6 +75,19 @@ func gitCause(err error) errid.Cause {
 	case has("could not resolve host", "could not resolve hostname", "connection refused", "connection reset",
 		"network is unreachable", "failed to connect", "unable to access", "no route to host", "could not read from remote repository"):
 		return errid.CauseNetwork
+	// git reports the OS's refusal of a write in its own output, so the typed
+	// error holds only its exit status. Same fragments as gitworktree's
+	// classifyGitFailure, which also survive the user's locale.
+	case has("no space left on device", "disk quota exceeded", "not enough space on the disk"):
+		return errid.CauseDiskFull
+	case has("read-only file system"):
+		return errid.CauseReadOnly
+	case has("permission denied", "operation not permitted", "access is denied"):
+		return errid.CausePermissionDenied
+	case has(" is corrupt", "index file corrupt", "bad object ", "bad signature"):
+		return errid.CauseDataCorrupt
+	case has(".lock", "is locked", "could not lock"):
+		return errid.CauseLocked
 	}
 	return typed
 }

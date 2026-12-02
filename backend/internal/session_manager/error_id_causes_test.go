@@ -139,3 +139,16 @@ type closedTerminalRuntime struct{ *renderedReadinessRuntime }
 func (closedTerminalRuntime) IsAlive(context.Context, ports.RuntimeHandle) (bool, error) {
 	return false, nil
 }
+
+// A workspace step with no place of its own still reaches the client with an
+// ID, named by its OS fact.
+func TestWorkspaceCreateCatchesUnplacedSteps(t *testing.T) {
+	m, _, _, ws := newManager()
+	_, statErr := os.Stat(filepath.Join(t.TempDir(), "gone"))
+	ws.createErr = statErr
+	_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker})
+	if !errors.Is(err, ErrWorkspaceCreate) {
+		t.Fatalf("err = %v, want ErrWorkspaceCreate", err)
+	}
+	requireCauseID(t, "missing folder", err, errid.SessionManagerWorkspaceCreateNotFound)
+}

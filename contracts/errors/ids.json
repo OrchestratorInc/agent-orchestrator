@@ -1800,6 +1800,63 @@
                   "status": "active"
                 }
               ]
+            },
+            {
+              "number": 36,
+              "name": "WorkspaceCreate",
+              "file": "manager.go",
+              "meaning": "Creating the session's workspace failed in a step with no place of its own (workspace kind lookup, fork, scratch or multi-repo setup)",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 4,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 6,
+                  "shared": true
+                },
+                {
+                  "number": 7,
+                  "shared": true
+                },
+                {
+                  "number": 10,
+                  "shared": true
+                },
+                {
+                  "number": 11,
+                  "shared": true
+                },
+                {
+                  "number": 12,
+                  "shared": true
+                },
+                {
+                  "number": 13,
+                  "shared": true
+                },
+                {
+                  "number": 17,
+                  "shared": true
+                }
+              ]
             }
           ]
         },
@@ -6315,6 +6372,10 @@
                   "shared": true
                 },
                 {
+                  "number": 17,
+                  "shared": true
+                },
+                {
                   "number": 28,
                   "name": "NotARepo",
                   "meaning": "The project folder is not a git repository",
@@ -6512,6 +6573,10 @@
                   "shared": true
                 },
                 {
+                  "number": 17,
+                  "shared": true
+                },
+                {
                   "number": 28,
                   "name": "NotARepo",
                   "meaning": "The project folder is not a git repository",
@@ -6587,6 +6652,10 @@
                 },
                 {
                   "number": 13,
+                  "shared": true
+                },
+                {
+                  "number": 17,
                   "shared": true
                 },
                 {
@@ -6695,6 +6764,10 @@
                   "shared": true
                 },
                 {
+                  "number": 4,
+                  "shared": true
+                },
+                {
                   "number": 5,
                   "shared": true
                 },
@@ -6720,6 +6793,10 @@
                 },
                 {
                   "number": 15,
+                  "shared": true
+                },
+                {
+                  "number": 17,
                   "shared": true
                 },
                 {

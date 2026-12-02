@@ -284,3 +284,22 @@ func TestGitCauseOrder(t *testing.T) {
 		}
 	}
 }
+
+// A multi-repo workspace's steps reach the same places as a single repo's.
+func TestCreateWorkspaceProjectPlacesAttachTheirErrorID(t *testing.T) {
+	ctx := context.Background()
+	f := newErrorIDFixture(t)
+	project := func(root string, repos ...ports.WorkspaceProjectRepoConfig) ports.WorkspaceProjectConfig {
+		return ports.WorkspaceProjectConfig{ProjectID: "proj", SessionID: "s1", Kind: domain.KindWorker,
+			Branch: "ao/x", BaseBranch: "main", RootRepoPath: root, Repos: repos}
+	}
+
+	_, err := f.ws.CreateWorkspaceProject(ctx, project(filepath.Join(t.TempDir(), "gone")))
+	requireID(t, "root missing", err, errid.WorkspaceGitworktreeWorktreeListNotFound)
+
+	notARepo := t.TempDir()
+	_, err = f.ws.CreateWorkspaceProject(ctx, project(f.repo, ports.WorkspaceProjectRepoConfig{
+		Name: "child", RepoPath: notARepo, RelativePath: "child",
+	}))
+	requireID(t, "child not a repository", err, errid.WorkspaceGitworktreeWorktreeListNotARepo)
+}

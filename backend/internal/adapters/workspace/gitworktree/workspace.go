@@ -454,14 +454,14 @@ func (w *Workspace) rollbackPreparedAdd(ctx context.Context, info ports.Workspac
 // suffixed branch that is free in every repo is selected and used everywhere.
 func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.WorkspaceProjectConfig) (ports.WorkspaceProjectInfo, error) {
 	if err := validateWorkspaceProjectConfig(cfg); err != nil {
-		return ports.WorkspaceProjectInfo{}, err
+		return ports.WorkspaceProjectInfo{}, atPlace(errid.WorkspaceGitworktreeConfigValidateCauses, err)
 	}
 	rootRepo, err := physicalAbs(cfg.RootRepoPath)
 	if err != nil {
-		return ports.WorkspaceProjectInfo{}, fmt.Errorf("gitworktree: root repo path: %w", err)
+		return ports.WorkspaceProjectInfo{}, atPlace(errid.WorkspaceGitworktreeRepoResolveCauses, fmt.Errorf("gitworktree: root repo path: %w", err))
 	}
 	if err := w.enableWorktreeConfig(ctx, rootRepo); err != nil {
-		return ports.WorkspaceProjectInfo{}, err
+		return ports.WorkspaceProjectInfo{}, atPlace(errid.WorkspaceGitworktreeWorktreeConfigEnableCauses, err)
 	}
 	rootPath, err := w.managedPath(ports.WorkspaceConfig{
 		ProjectID:     cfg.ProjectID,
@@ -471,7 +471,7 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 		Branch:        firstNonEmpty(cfg.Branch, defaultSessionBranchName(cfg.SessionID)),
 	})
 	if err != nil {
-		return ports.WorkspaceProjectInfo{}, err
+		return ports.WorkspaceProjectInfo{}, atPlace(errid.WorkspaceGitworktreePathBuildCauses, err)
 	}
 	repos := make([]workspaceProjectRepo, 0, len(cfg.Repos)+1)
 	repos = append(repos, workspaceProjectRepo{
@@ -483,18 +483,18 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 	for _, child := range cfg.Repos {
 		repoPath, err := physicalAbs(child.RepoPath)
 		if err != nil {
-			return ports.WorkspaceProjectInfo{}, fmt.Errorf("gitworktree: child repo %q path: %w", child.Name, err)
+			return ports.WorkspaceProjectInfo{}, atPlace(errid.WorkspaceGitworktreeRepoResolveCauses, fmt.Errorf("gitworktree: child repo %q path: %w", child.Name, err))
 		}
 		if err := w.enableWorktreeConfig(ctx, repoPath); err != nil {
-			return ports.WorkspaceProjectInfo{}, fmt.Errorf("gitworktree: child repo %q: %w", child.Name, err)
+			return ports.WorkspaceProjectInfo{}, atPlace(errid.WorkspaceGitworktreeWorktreeConfigEnableCauses, fmt.Errorf("gitworktree: child repo %q: %w", child.Name, err))
 		}
 		rel, err := cleanRelativePath(child.RelativePath)
 		if err != nil {
-			return ports.WorkspaceProjectInfo{}, fmt.Errorf("gitworktree: child repo %q: %w", child.Name, err)
+			return ports.WorkspaceProjectInfo{}, atPlace(errid.WorkspaceGitworktreePathBuildCauses, fmt.Errorf("gitworktree: child repo %q: %w", child.Name, err))
 		}
 		outPath, err := w.validateManagedPath(filepath.Join(rootPath, filepath.FromSlash(rel)))
 		if err != nil {
-			return ports.WorkspaceProjectInfo{}, fmt.Errorf("gitworktree: child repo %q path: %w", child.Name, err)
+			return ports.WorkspaceProjectInfo{}, atPlace(errid.WorkspaceGitworktreePathBuildCauses, fmt.Errorf("gitworktree: child repo %q path: %w", child.Name, err))
 		}
 		repos = append(repos, workspaceProjectRepo{
 			name:         child.Name,
@@ -511,22 +511,22 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 	for i, repo := range repos {
 		records, err := w.listRecords(ctx, repo.repoPath)
 		if err != nil {
-			return ports.WorkspaceProjectInfo{}, err
+			return ports.WorkspaceProjectInfo{}, atPlace(errid.WorkspaceGitworktreeWorktreeListCauses, err)
 		}
 		record, ok := findWorktree(records, repo.outputPath)
 		if !ok {
 			continue
 		}
 		if record.Branch != requestedBranch {
-			return ports.WorkspaceProjectInfo{}, fmt.Errorf(
+			return ports.WorkspaceProjectInfo{}, errid.Wrap(errid.ForCause(errid.WorkspaceGitworktreeExistingWorktreeCheckCauses, errid.CauseAlreadyExists), fmt.Errorf(
 				"gitworktree: managed path %q already contains branch %q, want %q",
 				repo.outputPath, record.Branch, requestedBranch,
-			)
+			))
 		}
 		recovering = true
 		missing, err := registeredWorktreeDirMissing(record)
 		if err != nil {
-			return ports.WorkspaceProjectInfo{}, err
+			return ports.WorkspaceProjectInfo{}, atPlace(errid.WorkspaceGitworktreeStaleRegistrationCheckCauses, err)
 		}
 		if !missing {
 			existing[i] = struct{}{}
@@ -536,7 +536,7 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 	if !recovering {
 		branch, err = w.workspaceProjectBranch(ctx, repos, requestedBranch, cfg.FreshBranch, cfg.RequireNewBranch)
 		if err != nil {
-			return ports.WorkspaceProjectInfo{}, err
+			return ports.WorkspaceProjectInfo{}, atPlace(errid.WorkspaceGitworktreeNewBranchCheckCauses, err)
 		}
 	}
 	// Resolve every repository base before creating the first worktree. Besides
@@ -552,7 +552,7 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 		if i == 0 {
 			refs, err := w.resolveWorkspaceRootRefs(ctx, repos[i].repoPath, repos[i].baseBranch)
 			if err != nil {
-				return ports.WorkspaceProjectInfo{}, fmt.Errorf("gitworktree: resolve workspace repo %q base: %w", repos[i].name, err)
+				return ports.WorkspaceProjectInfo{}, atPlace(errid.WorkspaceGitworktreeBaseRefsResolveCauses, fmt.Errorf("gitworktree: resolve workspace repo %q base: %w", repos[i].name, err))
 			}
 			repos[i].seedRef = refs.seedRef
 			repos[i].baseRef = refs.baseRef
@@ -562,7 +562,7 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 			repos[i].seedRef = repos[i].baseRef
 			requestedRef := "origin/" + branch
 			if exists, err := w.refExists(ctx, repos[i].repoPath, requestedRef); err != nil {
-				return ports.WorkspaceProjectInfo{}, fmt.Errorf("gitworktree: inspect workspace repo %q requested branch: %w", repos[i].name, err)
+				return ports.WorkspaceProjectInfo{}, atPlace(errid.WorkspaceGitworktreeRemoteBranchCheckCauses, fmt.Errorf("gitworktree: inspect workspace repo %q requested branch: %w", repos[i].name, err))
 			} else if exists {
 				repos[i].seedRef = requestedRef
 			}
@@ -570,7 +570,7 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 		}
 		refs, err := w.resolveWorktreeRefs(ctx, remoteCtx, repos[i].repoPath, branch, repos[i].baseBranch)
 		if err != nil {
-			return ports.WorkspaceProjectInfo{}, fmt.Errorf("gitworktree: resolve workspace repo %q base: %w", repos[i].name, err)
+			return ports.WorkspaceProjectInfo{}, atPlace(errid.WorkspaceGitworktreeBaseRefsResolveCauses, fmt.Errorf("gitworktree: resolve workspace repo %q base: %w", repos[i].name, err))
 		}
 		repos[i].seedRef = refs.seedRef
 		repos[i].baseRef = refs.baseRef
@@ -596,7 +596,7 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 		if cfg.FreshBranch {
 			localBranch, err := w.refExists(ctx, repo.repoPath, "refs/heads/"+branch)
 			if err != nil {
-				return fail(err)
+				return fail(atPlace(errid.WorkspaceGitworktreeLocalBranchCheckCauses, err))
 			}
 			if localBranch {
 				// A recovered branch may already contain user commits. Only a SHA
@@ -605,7 +605,7 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 			} else {
 				creationSHA, err = w.revParse(ctx, repo.repoPath, repo.seedRef)
 				if err != nil {
-					return fail(err)
+					return fail(atPlace(errid.WorkspaceGitworktreeStartPointResolveCauses, err))
 				}
 			}
 		}
@@ -615,6 +615,7 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 			SessionID: cfg.SessionID, ProjectID: cfg.ProjectID, RelativePath: repo.relativePath,
 		}
 		baseSHA, err := w.revParse(ctx, repo.repoPath, repo.baseRef)
+		err = atPlace(errid.WorkspaceGitworktreeBaseRefsResolveCauses, err)
 		if err == nil {
 			info.BaseSHA = baseSHA
 			if _, ok := existing[repoIndex]; !ok {

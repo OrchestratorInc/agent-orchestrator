@@ -1648,7 +1648,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			m.discardClaimedTaskPreparation(cleanupCtx, prep)
 			cancel()
 			m.cleanupArtifactDir(id)
-			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrWorkspaceCreate, err)
+			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrWorkspaceCreate, atPlace(errid.SessionManagerWorkspaceCreateCauses, err))
 		}
 		// A preparation that failed on its own is not the spawn's failure: the
 		// worktree is created afresh below, which records its own outcome.
@@ -1670,7 +1670,8 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			m.rollbackSpawnSeedRowAfterFailure(ctx, id)
 			m.cleanupArtifactDir(id)
 		}
-		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrWorkspaceCreate, err)
+		// Steps with their own places keep their deeper IDs.
+		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrWorkspaceCreate, atPlace(errid.SessionManagerWorkspaceCreateCauses, err))
 	}
 	// Per-project workspace provisioning: symlink shared files, copy the files
 	// .worktreeinclude names, then run any post-create commands (e.g.

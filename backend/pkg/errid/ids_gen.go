@@ -539,6 +539,32 @@ const (
 	SessionManagerBrowserVerifierPersistSessionDeleted ID = "1108003546"
 	// Recording the chat controller's browser capability before its start failed. Another chat controller took the session while AO prepared its environment.
 	SessionManagerBrowserVerifierPersistControllerOwnerChanged ID = "1108003548"
+	// Creating the session's workspace failed in a step with no place of its own (workspace kind lookup, fork, scratch or multi-repo setup). Cause unknown.
+	SessionManagerWorkspaceCreate ID = "1108003600"
+	// Creating the session's workspace failed in a step with no place of its own (workspace kind lookup, fork, scratch or multi-repo setup). The operation did not finish in the time allowed.
+	SessionManagerWorkspaceCreateTimeout ID = "1108003601"
+	// Creating the session's workspace failed in a step with no place of its own (workspace kind lookup, fork, scratch or multi-repo setup). The operation was stopped on purpose before it finished.
+	SessionManagerWorkspaceCreateCancelled ID = "1108003602"
+	// Creating the session's workspace failed in a step with no place of its own (workspace kind lookup, fork, scratch or multi-repo setup). The OS refused access to a file, folder or action.
+	SessionManagerWorkspaceCreatePermissionDenied ID = "1108003603"
+	// Creating the session's workspace failed in a step with no place of its own (workspace kind lookup, fork, scratch or multi-repo setup). The file or disk can be read but not written.
+	SessionManagerWorkspaceCreateReadOnly ID = "1108003604"
+	// Creating the session's workspace failed in a step with no place of its own (workspace kind lookup, fork, scratch or multi-repo setup). There is no free space or quota left on the disk.
+	SessionManagerWorkspaceCreateDiskFull ID = "1108003605"
+	// Creating the session's workspace failed in a step with no place of its own (workspace kind lookup, fork, scratch or multi-repo setup). A file path is longer than the OS allows.
+	SessionManagerWorkspaceCreatePathTooLong ID = "1108003606"
+	// Creating the session's workspace failed in a step with no place of its own (workspace kind lookup, fork, scratch or multi-repo setup). A file or folder that should exist does not.
+	SessionManagerWorkspaceCreateNotFound ID = "1108003607"
+	// Creating the session's workspace failed in a step with no place of its own (workspace kind lookup, fork, scratch or multi-repo setup). A lock is held by another process or a stale lock file remains.
+	SessionManagerWorkspaceCreateLocked ID = "1108003610"
+	// Creating the session's workspace failed in a step with no place of its own (workspace kind lookup, fork, scratch or multi-repo setup). A program AO needs to run is not installed or not on the PATH.
+	SessionManagerWorkspaceCreateBinaryMissing ID = "1108003611"
+	// Creating the session's workspace failed in a step with no place of its own (workspace kind lookup, fork, scratch or multi-repo setup). A child process was ended by a signal.
+	SessionManagerWorkspaceCreateKilled ID = "1108003612"
+	// Creating the session's workspace failed in a step with no place of its own (workspace kind lookup, fork, scratch or multi-repo setup). A child process exited with a failure status.
+	SessionManagerWorkspaceCreateExitedNonZero ID = "1108003613"
+	// Creating the session's workspace failed in a step with no place of its own (workspace kind lookup, fork, scratch or multi-repo setup). A database or data file on the disk is damaged or is not the format AO expects.
+	SessionManagerWorkspaceCreateDataCorrupt ID = "1108003617"
 	// The chat start was given a workspace path that is not absolute. Cause unknown.
 	ChatdriverAcpWorkspacePathCheck ID = "1200000100"
 	// The chat start was given a workspace path that is not absolute. The start request is malformed.
@@ -1903,6 +1929,8 @@ const (
 	GitdefaultInitialBranchRecordKilled ID = "1422000212"
 	// Recording a new repository's default branch in its git config failed. A child process exited with a failure status.
 	GitdefaultInitialBranchRecordExitedNonZero ID = "1422000213"
+	// Recording a new repository's default branch in its git config failed. A database or data file on the disk is damaged or is not the format AO expects.
+	GitdefaultInitialBranchRecordDataCorrupt ID = "1422000217"
 	// Recording a new repository's default branch in its git config failed. The project folder is not a git repository.
 	GitdefaultInitialBranchRecordNotARepo ID = "1422000228"
 	// Choosing the repository's primary remote failed. Cause unknown.
@@ -1979,6 +2007,8 @@ const (
 	GitdefaultCachedHeadRecordKilled ID = "1422000712"
 	// Saving the remote's default branch as its cached HEAD failed. A child process exited with a failure status.
 	GitdefaultCachedHeadRecordExitedNonZero ID = "1422000713"
+	// Saving the remote's default branch as its cached HEAD failed. A database or data file on the disk is damaged or is not the format AO expects.
+	GitdefaultCachedHeadRecordDataCorrupt ID = "1422000717"
 	// Saving the remote's default branch as its cached HEAD failed. The project folder is not a git repository.
 	GitdefaultCachedHeadRecordNotARepo ID = "1422000728"
 	// Using the default branch AO recorded for a repository with no remote failed. Cause unknown.
@@ -2009,6 +2039,8 @@ const (
 	GitdefaultRecordedDefaultBackfillKilled ID = "1422000912"
 	// Recording the default branch of a repository AO created earlier failed. A child process exited with a failure status.
 	GitdefaultRecordedDefaultBackfillExitedNonZero ID = "1422000913"
+	// Recording the default branch of a repository AO created earlier failed. A database or data file on the disk is damaged or is not the format AO expects.
+	GitdefaultRecordedDefaultBackfillDataCorrupt ID = "1422000917"
 	// Recording the default branch of a repository AO created earlier failed. The project folder is not a git repository.
 	GitdefaultRecordedDefaultBackfillNotARepo ID = "1422000928"
 	// Asking the remote for its default branch in a background refresh failed. Cause unknown.
@@ -2049,6 +2081,8 @@ const (
 	GitdefaultRefreshFetchCancelled ID = "1422001202"
 	// Fetching the remote's new default branch in a background refresh failed. The OS refused access to a file, folder or action.
 	GitdefaultRefreshFetchPermissionDenied ID = "1422001203"
+	// Fetching the remote's new default branch in a background refresh failed. The file or disk can be read but not written.
+	GitdefaultRefreshFetchReadOnly ID = "1422001204"
 	// Fetching the remote's new default branch in a background refresh failed. There is no free space or quota left on the disk.
 	GitdefaultRefreshFetchDiskFull ID = "1422001205"
 	// Fetching the remote's new default branch in a background refresh failed. A lock is held by another process or a stale lock file remains.
@@ -2063,6 +2097,8 @@ const (
 	GitdefaultRefreshFetchNetwork ID = "1422001214"
 	// Fetching the remote's new default branch in a background refresh failed. The account with an outside service is signed out or its sign-in expired.
 	GitdefaultRefreshFetchNotSignedIn ID = "1422001215"
+	// Fetching the remote's new default branch in a background refresh failed. A database or data file on the disk is damaged or is not the format AO expects.
+	GitdefaultRefreshFetchDataCorrupt ID = "1422001217"
 	// Fetching the remote's new default branch in a background refresh failed. The remote repository does not exist or cannot be read.
 	GitdefaultRefreshFetchRemoteNotFound ID = "1422001227"
 	// Fetching the remote's new default branch in a background refresh failed. The project folder is not a git repository.
@@ -2741,6 +2777,8 @@ var (
 	SessionManagerAutomationPriorLaunchCheckCauses = Causes{0: SessionManagerAutomationPriorLaunchCheck, SessionManagerCauseAutomationLaunchIncomplete: SessionManagerAutomationPriorLaunchCheckAutomationLaunchIncomplete}
 	// Recording the chat controller's browser capability before its start failed.
 	SessionManagerBrowserVerifierPersistCauses = Causes{0: SessionManagerBrowserVerifierPersist, CauseTimeout: SessionManagerBrowserVerifierPersistTimeout, CauseCancelled: SessionManagerBrowserVerifierPersistCancelled, CausePermissionDenied: SessionManagerBrowserVerifierPersistPermissionDenied, CauseReadOnly: SessionManagerBrowserVerifierPersistReadOnly, CauseDiskFull: SessionManagerBrowserVerifierPersistDiskFull, CauseLocked: SessionManagerBrowserVerifierPersistLocked, CauseDataCorrupt: SessionManagerBrowserVerifierPersistDataCorrupt, SessionManagerCauseSessionDeleted: SessionManagerBrowserVerifierPersistSessionDeleted, SessionManagerCauseControllerOwnerChanged: SessionManagerBrowserVerifierPersistControllerOwnerChanged}
+	// Creating the session's workspace failed in a step with no place of its own (workspace kind lookup, fork, scratch or multi-repo setup).
+	SessionManagerWorkspaceCreateCauses = Causes{0: SessionManagerWorkspaceCreate, CauseTimeout: SessionManagerWorkspaceCreateTimeout, CauseCancelled: SessionManagerWorkspaceCreateCancelled, CausePermissionDenied: SessionManagerWorkspaceCreatePermissionDenied, CauseReadOnly: SessionManagerWorkspaceCreateReadOnly, CauseDiskFull: SessionManagerWorkspaceCreateDiskFull, CausePathTooLong: SessionManagerWorkspaceCreatePathTooLong, CauseNotFound: SessionManagerWorkspaceCreateNotFound, CauseLocked: SessionManagerWorkspaceCreateLocked, CauseBinaryMissing: SessionManagerWorkspaceCreateBinaryMissing, CauseKilled: SessionManagerWorkspaceCreateKilled, CauseExitedNonZero: SessionManagerWorkspaceCreateExitedNonZero, CauseDataCorrupt: SessionManagerWorkspaceCreateDataCorrupt}
 	// The chat start was given a workspace path that is not absolute.
 	ChatdriverAcpWorkspacePathCheckCauses = Causes{0: ChatdriverAcpWorkspacePathCheck, ChatdriverAcpCauseInvalidRequest: ChatdriverAcpWorkspacePathCheckInvalidRequest}
 	// Checking the chat start's model, effort and permission settings failed.
@@ -2914,7 +2952,7 @@ var (
 	// Reading the branch a new repository starts on failed.
 	GitdefaultInitialBranchReadCauses = Causes{0: GitdefaultInitialBranchRead, CauseTimeout: GitdefaultInitialBranchReadTimeout, CauseCancelled: GitdefaultInitialBranchReadCancelled, CauseBinaryMissing: GitdefaultInitialBranchReadBinaryMissing, CauseKilled: GitdefaultInitialBranchReadKilled, CauseExitedNonZero: GitdefaultInitialBranchReadExitedNonZero, GitdefaultCauseNotARepo: GitdefaultInitialBranchReadNotARepo}
 	// Recording a new repository's default branch in its git config failed.
-	GitdefaultInitialBranchRecordCauses = Causes{0: GitdefaultInitialBranchRecord, CauseTimeout: GitdefaultInitialBranchRecordTimeout, CauseCancelled: GitdefaultInitialBranchRecordCancelled, CausePermissionDenied: GitdefaultInitialBranchRecordPermissionDenied, CauseReadOnly: GitdefaultInitialBranchRecordReadOnly, CauseDiskFull: GitdefaultInitialBranchRecordDiskFull, CauseLocked: GitdefaultInitialBranchRecordLocked, CauseBinaryMissing: GitdefaultInitialBranchRecordBinaryMissing, CauseKilled: GitdefaultInitialBranchRecordKilled, CauseExitedNonZero: GitdefaultInitialBranchRecordExitedNonZero, GitdefaultCauseNotARepo: GitdefaultInitialBranchRecordNotARepo}
+	GitdefaultInitialBranchRecordCauses = Causes{0: GitdefaultInitialBranchRecord, CauseTimeout: GitdefaultInitialBranchRecordTimeout, CauseCancelled: GitdefaultInitialBranchRecordCancelled, CausePermissionDenied: GitdefaultInitialBranchRecordPermissionDenied, CauseReadOnly: GitdefaultInitialBranchRecordReadOnly, CauseDiskFull: GitdefaultInitialBranchRecordDiskFull, CauseLocked: GitdefaultInitialBranchRecordLocked, CauseBinaryMissing: GitdefaultInitialBranchRecordBinaryMissing, CauseKilled: GitdefaultInitialBranchRecordKilled, CauseExitedNonZero: GitdefaultInitialBranchRecordExitedNonZero, CauseDataCorrupt: GitdefaultInitialBranchRecordDataCorrupt, GitdefaultCauseNotARepo: GitdefaultInitialBranchRecordNotARepo}
 	// Choosing the repository's primary remote failed.
 	GitdefaultRemoteSelectCauses = Causes{0: GitdefaultRemoteSelect, CauseTimeout: GitdefaultRemoteSelectTimeout, CauseCancelled: GitdefaultRemoteSelectCancelled, CauseBinaryMissing: GitdefaultRemoteSelectBinaryMissing, CauseKilled: GitdefaultRemoteSelectKilled, CauseExitedNonZero: GitdefaultRemoteSelectExitedNonZero, GitdefaultCauseNoPrimaryRemote: GitdefaultRemoteSelectNoPrimaryRemote, GitdefaultCauseDefaultRemoteMissing: GitdefaultRemoteSelectDefaultRemoteMissing, GitdefaultCauseNotARepo: GitdefaultRemoteSelectNotARepo}
 	// Reading the default branch from local repository data found none.
@@ -2924,17 +2962,17 @@ var (
 	// Asking the remote for its default branch failed and no cached default was left.
 	GitdefaultLiveDefaultResolveCauses = Causes{0: GitdefaultLiveDefaultResolve, CauseTimeout: GitdefaultLiveDefaultResolveTimeout, CauseCancelled: GitdefaultLiveDefaultResolveCancelled, CauseBinaryMissing: GitdefaultLiveDefaultResolveBinaryMissing, CauseKilled: GitdefaultLiveDefaultResolveKilled, CauseExitedNonZero: GitdefaultLiveDefaultResolveExitedNonZero, CauseNetwork: GitdefaultLiveDefaultResolveNetwork, CauseNotSignedIn: GitdefaultLiveDefaultResolveNotSignedIn, GitdefaultCauseNoRemoteHead: GitdefaultLiveDefaultResolveNoRemoteHead, GitdefaultCauseInvalidBranch: GitdefaultLiveDefaultResolveInvalidBranch, GitdefaultCauseRemoteNotFound: GitdefaultLiveDefaultResolveRemoteNotFound, GitdefaultCauseNotARepo: GitdefaultLiveDefaultResolveNotARepo}
 	// Saving the remote's default branch as its cached HEAD failed.
-	GitdefaultCachedHeadRecordCauses = Causes{0: GitdefaultCachedHeadRecord, CauseTimeout: GitdefaultCachedHeadRecordTimeout, CauseCancelled: GitdefaultCachedHeadRecordCancelled, CausePermissionDenied: GitdefaultCachedHeadRecordPermissionDenied, CauseReadOnly: GitdefaultCachedHeadRecordReadOnly, CauseDiskFull: GitdefaultCachedHeadRecordDiskFull, CauseLocked: GitdefaultCachedHeadRecordLocked, CauseBinaryMissing: GitdefaultCachedHeadRecordBinaryMissing, CauseKilled: GitdefaultCachedHeadRecordKilled, CauseExitedNonZero: GitdefaultCachedHeadRecordExitedNonZero, GitdefaultCauseNotARepo: GitdefaultCachedHeadRecordNotARepo}
+	GitdefaultCachedHeadRecordCauses = Causes{0: GitdefaultCachedHeadRecord, CauseTimeout: GitdefaultCachedHeadRecordTimeout, CauseCancelled: GitdefaultCachedHeadRecordCancelled, CausePermissionDenied: GitdefaultCachedHeadRecordPermissionDenied, CauseReadOnly: GitdefaultCachedHeadRecordReadOnly, CauseDiskFull: GitdefaultCachedHeadRecordDiskFull, CauseLocked: GitdefaultCachedHeadRecordLocked, CauseBinaryMissing: GitdefaultCachedHeadRecordBinaryMissing, CauseKilled: GitdefaultCachedHeadRecordKilled, CauseExitedNonZero: GitdefaultCachedHeadRecordExitedNonZero, CauseDataCorrupt: GitdefaultCachedHeadRecordDataCorrupt, GitdefaultCauseNotARepo: GitdefaultCachedHeadRecordNotARepo}
 	// Using the default branch AO recorded for a repository with no remote failed.
 	GitdefaultRecordedDefaultResolveCauses = Causes{0: GitdefaultRecordedDefaultResolve, GitdefaultCauseNoRecordedDefault: GitdefaultRecordedDefaultResolveNoRecordedDefault, GitdefaultCauseInvalidBranch: GitdefaultRecordedDefaultResolveInvalidBranch, GitdefaultCauseRefMissing: GitdefaultRecordedDefaultResolveRefMissing}
 	// Recording the default branch of a repository AO created earlier failed.
-	GitdefaultRecordedDefaultBackfillCauses = Causes{0: GitdefaultRecordedDefaultBackfill, CauseTimeout: GitdefaultRecordedDefaultBackfillTimeout, CauseCancelled: GitdefaultRecordedDefaultBackfillCancelled, CausePermissionDenied: GitdefaultRecordedDefaultBackfillPermissionDenied, CauseReadOnly: GitdefaultRecordedDefaultBackfillReadOnly, CauseDiskFull: GitdefaultRecordedDefaultBackfillDiskFull, CauseLocked: GitdefaultRecordedDefaultBackfillLocked, CauseBinaryMissing: GitdefaultRecordedDefaultBackfillBinaryMissing, CauseKilled: GitdefaultRecordedDefaultBackfillKilled, CauseExitedNonZero: GitdefaultRecordedDefaultBackfillExitedNonZero, GitdefaultCauseNotARepo: GitdefaultRecordedDefaultBackfillNotARepo}
+	GitdefaultRecordedDefaultBackfillCauses = Causes{0: GitdefaultRecordedDefaultBackfill, CauseTimeout: GitdefaultRecordedDefaultBackfillTimeout, CauseCancelled: GitdefaultRecordedDefaultBackfillCancelled, CausePermissionDenied: GitdefaultRecordedDefaultBackfillPermissionDenied, CauseReadOnly: GitdefaultRecordedDefaultBackfillReadOnly, CauseDiskFull: GitdefaultRecordedDefaultBackfillDiskFull, CauseLocked: GitdefaultRecordedDefaultBackfillLocked, CauseBinaryMissing: GitdefaultRecordedDefaultBackfillBinaryMissing, CauseKilled: GitdefaultRecordedDefaultBackfillKilled, CauseExitedNonZero: GitdefaultRecordedDefaultBackfillExitedNonZero, CauseDataCorrupt: GitdefaultRecordedDefaultBackfillDataCorrupt, GitdefaultCauseNotARepo: GitdefaultRecordedDefaultBackfillNotARepo}
 	// Asking the remote for its default branch in a background refresh failed.
 	GitdefaultRefreshHeadLookupCauses = Causes{0: GitdefaultRefreshHeadLookup, CauseTimeout: GitdefaultRefreshHeadLookupTimeout, CauseCancelled: GitdefaultRefreshHeadLookupCancelled, CauseBinaryMissing: GitdefaultRefreshHeadLookupBinaryMissing, CauseKilled: GitdefaultRefreshHeadLookupKilled, CauseExitedNonZero: GitdefaultRefreshHeadLookupExitedNonZero, CauseNetwork: GitdefaultRefreshHeadLookupNetwork, CauseNotSignedIn: GitdefaultRefreshHeadLookupNotSignedIn, GitdefaultCauseNoRemoteHead: GitdefaultRefreshHeadLookupNoRemoteHead, GitdefaultCauseRemoteNotFound: GitdefaultRefreshHeadLookupRemoteNotFound, GitdefaultCauseNotARepo: GitdefaultRefreshHeadLookupNotARepo}
 	// The default branch a remote named in a background refresh is not a valid branch name.
 	GitdefaultRefreshBranchValidateCauses = Causes{0: GitdefaultRefreshBranchValidate, CauseTimeout: GitdefaultRefreshBranchValidateTimeout, CauseCancelled: GitdefaultRefreshBranchValidateCancelled, GitdefaultCauseInvalidBranch: GitdefaultRefreshBranchValidateInvalidBranch}
 	// Fetching the remote's new default branch in a background refresh failed.
-	GitdefaultRefreshFetchCauses = Causes{0: GitdefaultRefreshFetch, CauseTimeout: GitdefaultRefreshFetchTimeout, CauseCancelled: GitdefaultRefreshFetchCancelled, CausePermissionDenied: GitdefaultRefreshFetchPermissionDenied, CauseDiskFull: GitdefaultRefreshFetchDiskFull, CauseLocked: GitdefaultRefreshFetchLocked, CauseBinaryMissing: GitdefaultRefreshFetchBinaryMissing, CauseKilled: GitdefaultRefreshFetchKilled, CauseExitedNonZero: GitdefaultRefreshFetchExitedNonZero, CauseNetwork: GitdefaultRefreshFetchNetwork, CauseNotSignedIn: GitdefaultRefreshFetchNotSignedIn, GitdefaultCauseRemoteNotFound: GitdefaultRefreshFetchRemoteNotFound, GitdefaultCauseNotARepo: GitdefaultRefreshFetchNotARepo}
+	GitdefaultRefreshFetchCauses = Causes{0: GitdefaultRefreshFetch, CauseTimeout: GitdefaultRefreshFetchTimeout, CauseCancelled: GitdefaultRefreshFetchCancelled, CausePermissionDenied: GitdefaultRefreshFetchPermissionDenied, CauseReadOnly: GitdefaultRefreshFetchReadOnly, CauseDiskFull: GitdefaultRefreshFetchDiskFull, CauseLocked: GitdefaultRefreshFetchLocked, CauseBinaryMissing: GitdefaultRefreshFetchBinaryMissing, CauseKilled: GitdefaultRefreshFetchKilled, CauseExitedNonZero: GitdefaultRefreshFetchExitedNonZero, CauseNetwork: GitdefaultRefreshFetchNetwork, CauseNotSignedIn: GitdefaultRefreshFetchNotSignedIn, CauseDataCorrupt: GitdefaultRefreshFetchDataCorrupt, GitdefaultCauseRemoteNotFound: GitdefaultRefreshFetchRemoteNotFound, GitdefaultCauseNotARepo: GitdefaultRefreshFetchNotARepo}
 	// The session ID cannot name a ConPTY host.
 	RuntimeConptySessionIDCheckCauses = Causes{0: RuntimeConptySessionIDCheck, RuntimeConptyCauseInvalidRequest: RuntimeConptySessionIDCheckInvalidRequest}
 	// The terminal start request has no workspace path.

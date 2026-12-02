@@ -55,7 +55,18 @@ func TestPlacesAttachTheirErrorID(t *testing.T) {
 	t.Run("InitialBranchRecord", func(t *testing.T) {
 		repo := localRepo(t, "main")
 		err := New("", failing("config --local", "error: could not lock config file .git/config: File exists")).RecordInitialBranch(ctx, repo)
-		requireID(t, "config locked", err, errid.GitdefaultInitialBranchRecordExitedNonZero)
+		requireID(t, "config locked", err, errid.GitdefaultInitialBranchRecordLocked)
+
+		if runtime.GOOS != "windows" && os.Geteuid() != 0 {
+			// Real git cannot lock the config of a repository whose .git is read-only.
+			repo := localRepo(t, "main")
+			gitDir := filepath.Join(repo, ".git")
+			if err := os.Chmod(gitDir, 0o555); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(gitDir, 0o755) })
+			requireID(t, "read-only .git", New("", nil).RecordInitialBranch(ctx, repo), errid.GitdefaultInitialBranchRecordPermissionDenied)
+		}
 	})
 
 	t.Run("RemoteSelect", func(t *testing.T) {
@@ -145,7 +156,7 @@ func TestPlacesAttachTheirErrorID(t *testing.T) {
 		repo := localRepo(t, legacyDefaultBranch)
 		runGit(t, repo, "commit", "--allow-empty", "--amend", "-m", legacyWorkspaceCommitSubject)
 		_, err := New("", failing("config --local "+ManagedDefaultConfigKey+" main", "error: could not lock config file")).Resolve(ctx, ctx, repo)
-		requireID(t, "backfill write", err, errid.GitdefaultRecordedDefaultBackfillExitedNonZero)
+		requireID(t, "backfill write", err, errid.GitdefaultRecordedDefaultBackfillLocked)
 	})
 
 	t.Run("RefreshHeadLookup", func(t *testing.T) {
