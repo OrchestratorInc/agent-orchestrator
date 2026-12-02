@@ -1,0 +1,238 @@
+package session
+
+import (
+	"context"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/automation"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+	sqlitestore "github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
+)
+
+// restartLab is one SQLite store that outlives the session services built
+// over it, as the database outlives a daemon restart.
+type restartLab struct {
+	store    *sqlitestore.Store
+	now      time.Time
+	fc       *fakeCommander
+	attempts int
+}
+
+func newRestartLab(t *testing.T) *restartLab {
+	t.Helper()
+	lab := &restartLab{store: sqlitetest.MustOpen(t), now: time.Date(2026, 11, 27, 4, 0, 0, 0, time.UTC)}
+	if err := lab.store.UpsertProject(t.Context(), domain.ProjectRecord{ID: "mer", Path: t.TempDir(), RegisteredAt: lab.now, Config: domain.ProjectConfig{AgentConfig: domain.AgentConfig{Model: "old-model"}}}); err != nil {
+		t.Fatal(err)
+	}
+	lab.fc = &fakeCommander{spawnHook: func(context.Context) { lab.attempts++ }, spawnErr: fmt.Errorf("spawn: %w", sessionmanager.ErrWorkspaceCreate)}
+	return lab
+}
+
+// daemon builds a fresh session service, with a fresh breaker, over the store.
+func (lab *restartLab) daemon() *Service {
+	return NewWithDeps(Deps{Manager: lab.fc, Store: lab.store, Clock: func() time.Time { return lab.now }})
+}
+
+// start runs one automatic start a scheduler tick after the last.
+func (lab *restartLab) start(t *testing.T, svc *Service) error {
+	t.Helper()
+	lab.now = lab.now.Add(15 * time.Second)
+	_, _, _, err := svc.Spawn(t.Context(), intakeStart)
+	return err
+}
+
+func (lab *restartLab) project(t *testing.T) domain.ProjectRecord {
+	t.Helper()
+	project, ok, err := lab.store.GetProject(t.Context(), "mer")
+	if err != nil || !ok {
+		t.Fatalf("project = %v, %v", ok, err)
+	}
+	return project
+}
+
+func TestAutoSpawnPauseSurvivesDaemonRestart(t *testing.T) {
+	lab := newRestartLab(t)
+	svc := lab.daemon()
+	for i := 0; i < autoSpawnFailureLimit; i++ {
+		_ = lab.start(t, svc)
+	}
+	if err := lab.start(t, svc); spawnCode(err) != "AUTO_SPAWN_PAUSED" {
+		t.Fatalf("before restart = %v, want AUTO_SPAWN_PAUSED", err)
+	}
+	pausedAt := lab.now.Add(-15 * time.Second)
+
+	// Restart: a new service and breaker over the same database.
+	svc = lab.daemon()
+	pauses := svc.AutoSpawnPauses(t.Context(), lab.project(t))
+	if len(pauses) != 1 || pauses[0].ErrorCode != "WORKSPACE_CREATE_FAILED" || pauses[0].Failures != autoSpawnFailureLimit || !pauses[0].PausedAt.Equal(pausedAt) {
+		t.Fatalf("pauses right after restart = %+v, want the WORKSPACE_CREATE_FAILED pause from %s", pauses, pausedAt)
+	}
+	for i := 0; i < 5; i++ {
+		if err := lab.start(t, svc); spawnCode(err) != "AUTO_SPAWN_PAUSED" {
+			t.Fatalf("start %d after restart = %v, want AUTO_SPAWN_PAUSED", i+1, err)
+		}
+	}
+	if lab.attempts != autoSpawnFailureLimit {
+		t.Fatalf("attempts = %d after restart, want %d: a restart must not grant new tries", lab.attempts, autoSpawnFailureLimit)
+	}
+
+	// The original cooldown, not a new one from the restart, admits one probe.
+	lab.now = pausedAt.Add(autoSpawnCooldown - 15*time.Second)
+	if err := lab.start(t, svc); spawnCode(err) != "WORKSPACE_CREATE_FAILED" || lab.attempts != autoSpawnFailureLimit+1 {
+		t.Fatalf("probe at the cooldown = %v after %d attempts, want one real attempt", err, lab.attempts)
+	}
+	if err := lab.start(t, svc); spawnCode(err) != "AUTO_SPAWN_PAUSED" || lab.attempts != autoSpawnFailureLimit+1 {
+		t.Fatalf("after the failed probe = %v after %d attempts, want paused again", err, lab.attempts)
+	}
+
+	// The repause is stored too.
+	svc = lab.daemon()
+	if err := lab.start(t, svc); spawnCode(err) != "AUTO_SPAWN_PAUSED" || lab.attempts != autoSpawnFailureLimit+1 {
+		t.Fatalf("after a second restart = %v after %d attempts, want paused", err, lab.attempts)
+	}
+}
+
+func TestAutoSpawnRestartMidProbeWaitsAFullCooldown(t *testing.T) {
+	lab := newRestartLab(t)
+	svc := lab.daemon()
+	for i := 0; i < autoSpawnFailureLimit; i++ {
+		_ = lab.start(t, svc)
+	}
+	lab.now = lab.now.Add(autoSpawnCooldown)
+	key := autoSpawnKey{project: "mer", model: "old-model", kind: domain.KindWorker}
+	if _, pause := svc.autoSpawns.begin(key, autoSpawnSettings(lab.project(t)), true, lab.now); pause != nil {
+		t.Fatalf("probe refused: %+v", pause)
+	}
+	probeAt := lab.now
+
+	// The daemon stops while the probe is starting; its outcome is lost.
+	svc = lab.daemon()
+	if err := lab.start(t, svc); spawnCode(err) != "AUTO_SPAWN_PAUSED" {
+		t.Fatalf("after restart mid-probe = %v, want paused", err)
+	}
+	lab.now = probeAt.Add(autoSpawnCooldown - 15*time.Second)
+	before := lab.attempts
+	if err := lab.start(t, svc); spawnCode(err) != "WORKSPACE_CREATE_FAILED" || lab.attempts != before+1 {
+		t.Fatalf("probe a cooldown after the lost one = %v, want one real attempt", err)
+	}
+}
+
+func TestAutoSpawnFailureCountSurvivesDaemonRestart(t *testing.T) {
+	lab := newRestartLab(t)
+	svc := lab.daemon()
+	for i := 0; i < autoSpawnFailureLimit-1; i++ {
+		_ = lab.start(t, svc)
+	}
+	svc = lab.daemon()
+	if err := lab.start(t, svc); spawnCode(err) != "WORKSPACE_CREATE_FAILED" {
+		t.Fatalf("third failure = %v", err)
+	}
+	if err := lab.start(t, svc); spawnCode(err) != "AUTO_SPAWN_PAUSED" || lab.attempts != autoSpawnFailureLimit {
+		t.Fatalf("after %d failures across a restart = %v, want AUTO_SPAWN_PAUSED", lab.attempts, err)
+	}
+}
+
+func TestAutoSpawnStoredStreakEndsOnSuccessOrSettingsChange(t *testing.T) {
+	pause := func(t *testing.T) *restartLab {
+		lab := newRestartLab(t)
+		svc := lab.daemon()
+		for i := 0; i < autoSpawnFailureLimit; i++ {
+			_ = lab.start(t, svc)
+		}
+		return lab
+	}
+	stored := func(t *testing.T, lab *restartLab) int {
+		rows, err := lab.store.ListAutoSpawnStreaks(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(rows)
+	}
+
+	t.Run("manual success", func(t *testing.T) {
+		lab := pause(t)
+		svc := lab.daemon()
+		lab.fc.spawnErr = nil
+		if _, _, _, err := svc.Spawn(t.Context(), manualStart); err != nil {
+			t.Fatalf("manual start = %v", err)
+		}
+		if n := stored(t, lab); n != 0 {
+			t.Fatalf("stored streaks after a manual success = %d, want 0", n)
+		}
+		lab.fc.spawnErr = fmt.Errorf("spawn: %w", sessionmanager.ErrWorkspaceCreate)
+		if err := lab.start(t, lab.daemon()); spawnCode(err) == "AUTO_SPAWN_PAUSED" {
+			t.Fatal("a cleared pause came back after a restart")
+		}
+	})
+
+	t.Run("settings change", func(t *testing.T) {
+		lab := pause(t)
+		project := lab.project(t)
+		project.Config.AgentConfig.Model = "new-model"
+		if err := lab.store.UpsertProject(t.Context(), project); err != nil {
+			t.Fatal(err)
+		}
+		svc := lab.daemon()
+		if pauses := svc.AutoSpawnPauses(t.Context(), project); len(pauses) != 0 {
+			t.Fatalf("pauses after a settings change = %+v", pauses)
+		}
+		if n := stored(t, lab); n != 0 {
+			t.Fatalf("stored streaks after a settings change = %d, want 0", n)
+		}
+	})
+}
+
+func TestAutoSpawnStaleStreaksArePrunedOnStart(t *testing.T) {
+	lab := newRestartLab(t)
+	svc := lab.daemon()
+	for i := 0; i < autoSpawnFailureLimit-1; i++ {
+		_ = lab.start(t, svc)
+	}
+	lab.now = lab.now.Add(autoSpawnStaleAfter + time.Minute)
+	svc = lab.daemon()
+	svc.AutoSpawnPauses(t.Context(), lab.project(t))
+	if rows, err := lab.store.ListAutoSpawnStreaks(t.Context()); err != nil || len(rows) != 0 {
+		t.Fatalf("streak idle for a day = %+v, %v; want pruned", rows, err)
+	}
+	// A pruned streak starts over.
+	for i := 0; i < autoSpawnFailureLimit-1; i++ {
+		if err := lab.start(t, svc); spawnCode(err) == "AUTO_SPAWN_PAUSED" {
+			t.Fatal("a pruned streak still counted")
+		}
+	}
+}
+
+// The lab from the issue: a schedule whose worktree cannot be created, then
+// a daemon restart. The restarted scheduler must make no new real attempt.
+func TestScheduledRunMakesNoAttemptsAfterRestartWhilePaused(t *testing.T) {
+	ctx := context.Background()
+	lab := newRestartLab(t)
+	ids := 0
+	newID := func() string { ids++; return fmt.Sprint(ids) }
+	clock := func() time.Time { return lab.now }
+	if _, err := lab.store.CreateAutomation(ctx, domain.Automation{
+		ID: "automation-1", ProjectID: "mer", DisplayName: "Minutely", Prompt: "Review", Kind: domain.KindWorker,
+		RRuleText: "DTSTART:20261127T040000Z\nRRULE:FREQ=MINUTELY", Timezone: "UTC", Enabled: true, NextRunAt: lab.now, CreatedAt: lab.now, UpdatedAt: lab.now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	run := func(ticks int) {
+		scheduler := automation.New(automation.Deps{Store: lab.store, Spawner: lab.daemon(), Clock: clock, NewID: newID})
+		for tick := 0; tick < ticks; tick++ {
+			_ = scheduler.Tick(ctx, lab.now)
+			lab.now = lab.now.Add(15 * time.Second)
+		}
+	}
+	run(20)
+	if lab.attempts != autoSpawnFailureLimit {
+		t.Fatalf("attempts before restart = %d, want %d", lab.attempts, autoSpawnFailureLimit)
+	}
+	run(20)
+	if lab.attempts != autoSpawnFailureLimit {
+		t.Fatalf("attempts after restart = %d, want still %d", lab.attempts, autoSpawnFailureLimit)
+	}
+}
