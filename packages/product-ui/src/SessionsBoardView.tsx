@@ -457,7 +457,7 @@ export function SessionCardView({
 					: listSelection
 						? // The list draws the one selection; it switches instantly.
 							"group relative w-full rounded-lg border border-border text-left"
-						: "group relative w-full rounded-lg border border-border text-left transition-[background-color,box-shadow,transform] duration-[120ms] ease-out",
+						: "group relative w-full rounded-lg border border-border text-left transition-[background-color,box-shadow,transform] duration-fast ease-out",
 				!still && ((session.plainSurface ? undefined : badge.cardClassName) ?? "border-border bg-surface"),
 				interactive &&
 					(listSelection
