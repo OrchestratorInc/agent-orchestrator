@@ -316,6 +316,7 @@ var shippedMigrations = map[int64]string{
 	20261130152106684: "20261130152106684_bots_schema_vocabulary.sql",
 	20261130152106924: "20261130152106924_bots.sql",
 	20261201214435151: "20261201214435151_add_query_and_fk_indexes.sql",
+	20261202121620709: "20261202121620709_chat_attachment_reclaimed_image_refs.sql",
 }
 
 // burnedVersion reports version numbers that must never be (re)used: they
@@ -350,6 +351,10 @@ func burnedVersion(v int64) bool {
 		// 20261127064704491 was the usage CHECK repair's number before main's
 		// 20261127085740884 landed below it.
 		v == 20261127064704491 ||
+		// 20261128124615916 and 20261201105807521 were the staged-image lease
+		// triggers' numbers before main's 20261129095254135 and
+		// 20261201214435151 landed below them.
+		v == 20261128124615916 || v == 20261201105807521 ||
 		// 20261101115405806 was the turn lineage indexes' draft number, and
 		// 20261126084920915 its number before main's 20261126154409684 landed
 		// below it.
