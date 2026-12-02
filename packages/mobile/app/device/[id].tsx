@@ -14,7 +14,6 @@ import { DeviceStreamView } from "../../modules/device-stream";
 import { useDeviceQuality } from "../../lib/deviceQuality";
 import { haptics } from "../../lib/haptics";
 import { hostRouteMatches } from "../../lib/hostRoute";
-import { SegmentedControl } from "../../lib/segmented-control";
 import { startSerialPoll } from "../../lib/session/serialPoll";
 import { SettingsButtonRow, SettingsForm, SettingsSection } from "../../lib/SettingsForm";
 import { HostScope, useApp } from "../../lib/store";
@@ -426,7 +425,7 @@ function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, o
 
 	return <View style={styles.screen}>
 		<StatusBar hidden animated />
-		<View style={[styles.stage, { paddingTop: insets.top + PILL_HEIGHT + space.lg + (named ? SWITCHER_HEIGHT + space.sm : 0), paddingBottom: Math.max(insets.bottom, space.md) + CAPSULE_HEIGHT + space.lg }]}>
+		<View style={[styles.stage, { paddingTop: insets.top + PILL_HEIGHT + space.lg, paddingBottom: Math.max(insets.bottom, space.md) + CAPSULE_HEIGHT + space.lg }]}>
 			{/* The frame stays whatever the device is doing: AO starting it, asleep, or
 			    live. Never unmounted: React Native reuses the native stream view, and a
 			    reused one connected but drew nothing. An empty url stops the stream
@@ -520,32 +519,34 @@ function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, o
 				)}
 			</MenuView>
 		</View>
-		{/* One of each platform: which is shown, under the pill. */}
-		{named ? (
-			<View style={[styles.switcher, { top: insets.top + PILL_HEIGHT + space.md }]}>
-				<SegmentedControl
-					label="Device"
-					onChange={onShow}
-					options={(["ios", "android"] as const).filter((key) => leases.some((l) => l.device.platform === key)).map((key) => ({ value: key, label: key === "ios" ? "iOS" : "Android" }))}
-					testID="device-platform"
-					value={device.platform}
-					width={200}
-				/>
-			</View>
-		) : null}
 		{notice ? <Text accessibilityRole="alert" numberOfLines={2} style={[styles.notice, { bottom: Math.max(insets.bottom, space.md) + CAPSULE_HEIGHT + space.sm }]}>{notice}</Text> : null}
-		<View style={[styles.capsule, { bottom: Math.max(insets.bottom, space.md) }]}>
-			{buttons.map(({ button, icon, label }, index) => <Pressable key={button} accessibilityRole="button" accessibilityLabel={label} disabled={!live} onPress={() => press(button)} style={({ pressed }) => [styles.capsuleButton, index > 0 && styles.capsuleDivider, (!live || pressed) && styles.dimmed]}>
-				<Feather name={icon} size={iconSize.sm} color={t.textPrimary} />
-				<Text style={styles.capsuleLabel}>{label}</Text>
-			</Pressable>)}
+		{/* The bottom row: with one of each platform, which is shown sits beside
+		    the device's own buttons (icons only then, so the row fits a small
+		    phone), and the device keeps the height a row of its own would take. */}
+		<View style={[styles.bottomRow, { bottom: Math.max(insets.bottom, space.md) }]}>
+			{named ? (
+				<View style={styles.capsule} testID="device-platform">
+					{(["ios", "android"] as const).filter((key) => leases.some((l) => l.device.platform === key)).map((key) => {
+						const selected = key === device.platform;
+						return <Pressable key={key} accessibilityHint="Shows this device" accessibilityRole="button" accessibilityState={{ selected }} hitSlop={4} onPress={() => { if (selected) return; haptics.select(); onShow(key); }} style={styles.platformButton}>
+							<View style={[styles.platformFace, selected && styles.platformSelected]}>
+								<Text style={[styles.capsuleLabel, !selected && styles.platformIdle]}>{key === "ios" ? "iOS" : "Android"}</Text>
+							</View>
+						</Pressable>;
+					})}
+				</View>
+			) : null}
+			<View style={styles.capsule}>
+				{buttons.map(({ button, icon, label }, index) => <Pressable key={button} accessibilityRole="button" accessibilityLabel={label} disabled={!live} onPress={() => press(button)} style={({ pressed }) => [styles.capsuleButton, named && styles.capsuleIconButton, index > 0 && styles.capsuleDivider, (!live || pressed) && styles.dimmed]}>
+					<Feather name={icon} size={iconSize.sm} color={t.textPrimary} />
+					{named ? null : <Text style={styles.capsuleLabel}>{label}</Text>}
+				</Pressable>)}
+			</View>
 		</View>
 	</View>;
 }
 
 const PILL_HEIGHT = 52;
-/** The platform switch's height: SwiftUI's segmented Picker, Material's 48dp segmented buttons. */
-const SWITCHER_HEIGHT = Platform.OS === "android" ? 48 : 32;
 const CAPSULE_HEIGHT = 48;
 
 const makeStyles = (t: Theme) => StyleSheet.create({
@@ -567,9 +568,15 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	title: { ...type.headline, color: t.textPrimary },
 	subtitle: { ...type.caption1, color: t.textSecondary },
 	pillIcon: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: t.bgSurface },
-	switcher: { position: "absolute", left: 0, right: 0, alignItems: "center" },
-	capsule: { position: "absolute", alignSelf: "center", height: CAPSULE_HEIGHT, flexDirection: "row", alignItems: "center", borderRadius: CAPSULE_HEIGHT / 2, borderCurve: "continuous", overflow: "hidden", backgroundColor: t.bgElevated, borderWidth: StyleSheet.hairlineWidth, borderColor: t.borderDefault },
+	bottomRow: { position: "absolute", left: space.md, right: space.md, flexDirection: "row", justifyContent: "center", alignItems: "center", gap: space.sm },
+	capsule: { height: CAPSULE_HEIGHT, flexDirection: "row", alignItems: "center", borderRadius: CAPSULE_HEIGHT / 2, borderCurve: "continuous", overflow: "hidden", backgroundColor: t.bgElevated, borderWidth: StyleSheet.hairlineWidth, borderColor: t.borderDefault },
 	capsuleButton: { height: CAPSULE_HEIGHT, flexDirection: "row", alignItems: "center", gap: space.xs, paddingHorizontal: space.lg },
+	capsuleIconButton: { paddingHorizontal: space.md + space.xs },
+	// The selected platform takes the Done button's inner surface, inset like it.
+	platformButton: { height: CAPSULE_HEIGHT, justifyContent: "center", paddingHorizontal: space.xs },
+	platformFace: { height: CAPSULE_HEIGHT - space.sm, paddingHorizontal: space.md, borderRadius: (CAPSULE_HEIGHT - space.sm) / 2, borderCurve: "continuous", alignItems: "center", justifyContent: "center" },
+	platformSelected: { backgroundColor: t.bgSurface },
+	platformIdle: { color: t.textSecondary },
 	capsuleDivider: { borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: t.borderDefault },
 	capsuleLabel: { ...type.caption1, color: t.textPrimary },
 	notice: { ...type.footnote, position: "absolute", left: space.xl, right: space.xl, textAlign: "center", color: t.red },
