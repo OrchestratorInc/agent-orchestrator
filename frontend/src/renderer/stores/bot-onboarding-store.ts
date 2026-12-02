@@ -11,7 +11,7 @@ export const useBotOnboardingStore = create<BotOnboardingState>((set) => ({
 	setOpen: (open) => set({ open }),
 }));
 
-/** Opens the guided bot onboarding (name and colour, repos, objective). */
+/** Opens the first-bot pop-up (character, colour and name). */
 export function openBotOnboarding() {
 	useBotOnboardingStore.getState().setOpen(true);
 }

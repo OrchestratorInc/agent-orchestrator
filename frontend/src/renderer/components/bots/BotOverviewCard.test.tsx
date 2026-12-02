@@ -25,16 +25,28 @@ describe("BotOverviewCard", () => {
 		state.sessions = [];
 	});
 
-	it("leaves out lines with nothing in them", () => {
-		render(<BotOverviewCard bot={{ ...bot, objective: "Keep CI green" }} onOpen={vi.fn()} />);
-		expect(screen.getByRole("button", { name: /Objective/ })).toHaveTextContent("Keep CI green");
+	it("asks for a repo, in the waiting colour, when the bot has none", () => {
+		render(<BotOverviewCard bot={bot} onOpen={vi.fn()} />);
+		expect(screen.getByRole("button", { name: /Repos/ })).toHaveTextContent("Add one to start");
+		expect(screen.getByText("Add one to start")).toHaveClass("text-status-needs-you");
 		expect(screen.queryByRole("button", { name: /Sessions/ })).not.toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: /Repos/ })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /Role/ })).not.toBeInTheDocument();
 	});
 
-	it("shows nothing at all when the bot has no sessions, repos or objective", () => {
-		const { container } = render(<BotOverviewCard bot={bot} onOpen={vi.fn()} />);
-		expect(container).toBeEmptyDOMElement();
+	it("shows the role with its detail in place of an objective, and opens the panel at it", async () => {
+		const onOpen = vi.fn();
+		render(<BotOverviewCard bot={{ ...bot, objective: "Old objective", settings: { version: 1, role: "specialist", roleDetail: "Review pull requests" } }} onOpen={onOpen} />);
+		const role = screen.getByRole("button", { name: /Role/ });
+		expect(role).toHaveTextContent("Specialist");
+		expect(role).toHaveTextContent("Review pull requests");
+		expect(screen.queryByText("Old objective")).not.toBeInTheDocument();
+		await userEvent.click(role);
+		expect(onOpen).toHaveBeenCalledWith("role");
+	});
+
+	it("names a role of the user's own by their words", () => {
+		render(<BotOverviewCard bot={{ ...bot, settings: { version: 1, role: "custom", roleDetail: "Release captain" } }} onOpen={vi.fn()} />);
+		expect(screen.getByRole("button", { name: /Role/ })).toHaveTextContent("Release captain");
 	});
 
 	it("opens the details at the line that was clicked", async () => {

@@ -9,6 +9,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
 import { apiClient, apiErrorCode } from "../lib/api-client";
+import { forgetBotSetup } from "../lib/bot-setup";
 import { latestBotMessagePreview, type BotMessagePreview } from "../lib/bot-message-preview";
 
 export type Bot = components["schemas"]["BotResponse"];
@@ -177,6 +178,7 @@ export function useDeleteBot() {
 			return botId;
 		},
 		onSuccess: (botId) => {
+			forgetBotSetup(botId);
 			queryClient.setQueryData<Bot[]>(botsQueryKey, (bots) => bots?.filter((bot) => bot.id !== botId));
 			queryClient.removeQueries({ queryKey: botQueryKey(botId) });
 			return queryClient.invalidateQueries({ queryKey: botsQueryKey });

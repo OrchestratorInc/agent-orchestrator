@@ -18,7 +18,7 @@ import { BotColorPicker } from "./BotColorPicker";
 /**
  * The first bot starts here: a pop-up over whatever the user was on, with the
  * character, its colour and a name. Create bot makes it and opens its page,
- * where the first message gets it going; repos and the objective come later.
+ * where it asks its role and repos.
  * Mounted once in the shell; opened by openBotOnboarding(). Never shown while
  * the Bots Experience is off. Being always mounted, it also remembers where the
  * user was before a bot's page, for leaving a bot that is gone.
@@ -59,7 +59,6 @@ function BotOnboardingDialog() {
 			const bot = await create.mutateAsync({
 				name: name.trim(),
 				color: look,
-				objective: "",
 				repos: [],
 				settings: botAgentSettings(agent),
 			});

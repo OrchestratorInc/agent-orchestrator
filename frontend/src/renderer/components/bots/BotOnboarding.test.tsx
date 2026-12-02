@@ -38,7 +38,7 @@ describe("BotOnboarding", () => {
 
 	it("picks a character, colour and name in a pop-up, then opens the new bot's page with the panel closed", async () => {
 		render(<BotOnboarding />);
-		expect(screen.getByRole("dialog", { name: "Name your bot" })).toBeInTheDocument();
+		expect(screen.getByRole("dialog", { name: "Pick your bot" })).toBeInTheDocument();
 		expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Bot 2");
 		expect(screen.getByRole("textbox", { name: "Name" })).toHaveFocus();
 		expect(screen.getByText("Conductor")).toBeInTheDocument();
@@ -49,7 +49,6 @@ describe("BotOnboarding", () => {
 		expect(create).toHaveBeenCalledWith({
 			name: "Bot 2",
 			color: "teal.drummer",
-			objective: "",
 			repos: [],
 			settings: { version: 1, orchestrator: { agent: "claude-code" }, worker: { agent: "claude-code" } },
 		});

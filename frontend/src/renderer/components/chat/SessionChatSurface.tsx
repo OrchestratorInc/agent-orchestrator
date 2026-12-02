@@ -136,7 +136,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	welcomeLead,
 	welcomePrompts,
 	composerTray,
-	onMessageSent,
+	timelineStart,
 }: {
 	/**
 	 * Keeps only the timeline items this returns true for, such as a bot's chat
@@ -151,8 +151,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	welcomePrompts?: boolean;
 	/** A tray tucked under the composer while the chat is empty, such as a bot's repos. */
 	composerTray?: ReactNode;
-	/** Called with the text of each message once the daemon has taken it. */
-	onMessageSent?: (text: string) => void;
+	/** Shown before the first message, such as a bot's setup answers. */
+	timelineStart?: ReactNode;
 	/** The switch to the terminal view, for states without the tab strip and its menu, and its error. */
 	interfaceSwitch?: { control: ReactNode; errorNotice?: ReactNode };
 	sideChatContainer?: HTMLDivElement | null;
@@ -809,6 +809,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				welcomeLead={welcomeLead}
 				welcomePrompts={welcomePrompts}
 				composerTray={composerTray}
+				timelineStart={timelineStart}
 				sessionRole={session.kind}
 				session={session}
 				onSessionRenamed={onSessionRenamed}
@@ -888,11 +889,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 					};
 					// A new message replaces an earlier switch's failure.
 					clearSwitchError();
-					if (!pendingSwitch) {
-						const sent = await sendWhenReady(message);
-						onMessageSent?.(text);
-						return sent;
-					}
+					if (!pendingSwitch) return sendWhenReady(message);
 					// The bar shows the mode the agent will start in only once its modes are known
 					// (Pi runs only with permissions bypassed); nothing goes before then.
 					if (!pendingPermissionModes) {

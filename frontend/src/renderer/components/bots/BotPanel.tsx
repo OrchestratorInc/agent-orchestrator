@@ -5,6 +5,7 @@ import { type Bot, botRepoInputs, useReplaceBotRepos, useUpdateBot } from "../..
 import { agentLabel } from "../../lib/agent-options";
 import { apiErrorMessage } from "../../lib/api-client";
 import { BOT_CHARACTER_LABEL_KEYS, parseBotLook } from "../../lib/bot-palette";
+import { BOT_ROLE_LABEL_KEYS, BOT_ROLES, type BotRole, botRoleOf, botRoleTakesDetail, botSettingsWithRole } from "../../lib/bot-role";
 import { InfoRow } from "../InspectorInfoRow";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -66,48 +67,71 @@ function NameField({ bot }: { bot: Bot }) {
 	);
 }
 
-function ObjectiveSection({ bot }: { bot: Bot }) {
+function RoleSection({ bot }: { bot: Bot }) {
 	const { t } = useTranslation();
 	const update = useUpdateBot();
+	const current = botRoleOf(bot);
 	const [editing, setEditing] = useState(false);
-	const [draft, setDraft] = useState(bot.objective ?? "");
-	const objective = bot.objective?.trim() ?? "";
+	const [role, setRole] = useState<BotRole | undefined>(current.role);
+	const [detail, setDetail] = useState(current.detail);
 	const start = () => {
-		setDraft(bot.objective ?? "");
+		setRole(current.role);
+		setDetail(current.detail);
 		update.reset();
 		setEditing(true);
 	};
-	const save = () => update.mutate({ botId: bot.id, objective: draft.trim() }, { onSuccess: () => setEditing(false) });
+	const save = () => {
+		if (!role) return;
+		update.mutate(
+			{ botId: bot.id, settings: botSettingsWithRole(bot, role, detail) },
+			{ onSuccess: () => setEditing(false) },
+		);
+	};
+	const label = current.role === "custom" ? current.detail : current.role ? t(BOT_ROLE_LABEL_KEYS[current.role]) : "";
 	return (
 		<Section
-			id="bot-panel-objective"
-			title={t("bots.objective")}
-			action={!editing && objective ? <Button variant="ghost" size="xs" onClick={start}>{t("bots.edit")}</Button> : undefined}
+			id="bot-panel-role"
+			title={t("bots.overview.role")}
+			action={!editing && current.role ? <Button variant="ghost" size="xs" onClick={start}>{t("bots.edit")}</Button> : undefined}
 		>
 			{editing ? (
 				<div className="flex flex-col gap-2">
-					<Textarea
-						aria-label={t("bots.objective")}
-						value={draft}
-						maxLength={4096}
-						autoFocus
-						placeholder={t("bots.objectivePlaceholder")}
-						onChange={(event) => setDraft(event.target.value)}
-						onKeyDown={(event) => {
-							if (event.key === "Escape") setEditing(false);
-							if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) save();
-						}}
-					/>
+					<div role="group" aria-label={t("bots.overview.role")} className="flex flex-wrap gap-1">
+						{BOT_ROLES.map((option) => (
+							<Button key={option} variant={role === option ? "secondary" : "ghost"} size="sm" aria-pressed={role === option} onClick={() => setRole(option)}>
+								{t(BOT_ROLE_LABEL_KEYS[option])}
+							</Button>
+						))}
+					</div>
+					{botRoleTakesDetail(role) ? (
+						<Textarea
+							aria-label={t("bots.role.detail")}
+							value={detail}
+							maxLength={4096}
+							placeholder={role === "specialist" ? t("bots.setup.jobPlaceholder") : t("bots.setup.otherPlaceholder")}
+							onChange={(event) => setDetail(event.target.value)}
+							onKeyDown={(event) => {
+								if (event.key === "Escape") setEditing(false);
+								if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) save();
+							}}
+						/>
+					) : null}
 					<ErrorText error={update.error ? apiErrorMessage(update.error, t("bots.saveFailed")) : undefined} />
 					<div className="flex justify-end gap-2">
 						<Button variant="ghost" size="sm" onClick={() => setEditing(false)} disabled={update.isPending}>{t("bots.cancel")}</Button>
-						<Button variant="primary" size="sm" onClick={save} disabled={update.isPending}>{t("bots.save")}</Button>
+						<Button variant="primary" size="sm" onClick={save} disabled={update.isPending || !role || (role === "custom" && !detail.trim())}>{t("bots.save")}</Button>
 					</div>
 				</div>
-			) : objective ? (
-				<p className="whitespace-pre-wrap text-sm text-foreground">{objective}</p>
+			) : current.role ? (
+				<div className="flex flex-col gap-0.5">
+					<p className="text-sm text-foreground">{label}</p>
+					{current.role !== "custom" && current.detail ? <p className="whitespace-pre-wrap text-sm text-muted-foreground">{current.detail}</p> : null}
+				</div>
 			) : (
-				<Button variant="link" size="sm" className="self-start px-0" onClick={start}>{t("bots.addObjective")}</Button>
+				<div className="flex flex-col items-start gap-1">
+					<p className="text-sm text-muted-foreground">{t("bots.role.none")}</p>
+					<Button variant="link" size="sm" className="px-0" onClick={start}>{t("bots.role.choose")}</Button>
+				</div>
 			)}
 		</Section>
 	);
@@ -158,7 +182,7 @@ function ReposSection({ bot }: { bot: Bot }) {
 /**
  * A bot's details, in the same right rail as a session's: its look and name
  * at the top (the look opens the character and colour picker), then its repos,
- * the sessions it started, its objective and its agent. Every field saves as it
+ * the sessions it started, its role and its agent. Every field saves as it
  * changes. `focus` scrolls to the section the overview card was opened at.
  */
 export function BotPanel({ bot, focus }: { bot: Bot; focus?: BotPanelSection }) {
@@ -189,7 +213,7 @@ export function BotPanel({ bot, focus }: { bot: Bot; focus?: BotPanelSection }) 
 			<Section id="bot-panel-sessions" title={t("bots.sessions.title")}>
 				<BotSessionList botId={bot.id} homeSessionId={bot.homeSessionId} />
 			</Section>
-			<ObjectiveSection bot={bot} />
+			<RoleSection bot={bot} />
 			{agent ? (
 				<Section title={t("bots.agent")}>
 					<InfoRow icon={BotIcon} label={agentLabel(agent)} />

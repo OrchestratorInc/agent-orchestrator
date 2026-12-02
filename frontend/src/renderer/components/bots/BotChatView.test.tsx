@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot } from "../../hooks/useBots";
@@ -10,7 +10,7 @@ const { state, navigate, surface, update, sidebar, leaveBot } = vi.hoisted(() =>
 		bot: undefined as Bot | undefined,
 		error: null as object | null,
 		home: undefined as object | undefined,
-		last: { isSuccess: true, data: { text: "Started 2 sessions.", fromUser: false } } as { isSuccess: boolean; data: object | null },
+		last: { isSuccess: true, data: { text: "Started 2 sessions.", fromUser: false } } as { isSuccess: boolean; isPending?: boolean; data: object | null },
 		sessions: [] as object[],
 	},
 	navigate: vi.fn(),
@@ -48,14 +48,22 @@ vi.mock("../SessionInspectorRail", async (importOriginal) => ({
 	SessionInspectorRail: ({ isOpen, children }: { isOpen: boolean; children: React.ReactNode }) => (isOpen ? <div data-testid="rail">{children}</div> : null),
 }));
 vi.mock("./BotPanel", () => ({ BotPanel: ({ bot, focus }: { bot: Bot; focus?: string }) => <div data-testid="panel">{bot.name} {focus}</div> }));
-vi.mock("./BotOverviewCard", async (importOriginal) => ({
-	botOverviewHasContent: (await importOriginal<typeof import("./BotOverviewCard")>()).botOverviewHasContent,
+vi.mock("./BotOverviewCard", () => ({
 	BotOverviewCard: ({ onOpen }: { onOpen: (section: string) => void }) => <button type="button" onClick={() => onOpen("repos")}>overview</button>,
+}));
+vi.mock("./BotSetup", () => ({
+	BotSetup: ({ onRecord }: { onRecord: (record: object) => void }) => (
+		<div data-testid="setup">
+			<button type="button" onClick={() => onRecord({ role: { role: "quick" }, repos: { names: ["web"] }, done: true })}>finish setup</button>
+		</div>
+	),
+	BotSetupRecords: () => <ol data-testid="records" />,
 }));
 vi.mock("./BotLookPopover", () => ({ BotLookPopover: () => <span>look</span> }));
 vi.mock("./BotRepoTray", () => ({ BotRepoTray: () => <span>tray</span> }));
 
 import { isBotChatItemVisible } from "../../lib/bot-chat";
+import { resetBotSetupCache } from "../../lib/bot-setup";
 import { BotChatView } from "./BotChatView";
 
 const bot: Bot = {
@@ -73,7 +81,7 @@ const bot: Bot = {
 	updatedAt: "2026-11-01T00:00:00Z",
 };
 
-type SurfaceProps = { welcomeHeading?: string; welcomePrompts?: boolean; composerTray?: unknown; onMessageSent?: (text: string) => void };
+type SurfaceProps = { welcomeHeading?: string; welcomePrompts?: boolean; composerTray?: unknown; timelineStart?: unknown };
 const lastSurface = () => surface.mock.lastCall?.[0] as SurfaceProps;
 
 describe("BotChatView", () => {
@@ -91,14 +99,15 @@ describe("BotChatView", () => {
 		state.home = { id: "home-1" };
 		state.last = { isSuccess: true, data: { text: "Started 2 sessions.", fromUser: false } };
 		state.sessions = [];
+		window.localStorage.clear();
+		resetBotSetupCache();
 	});
 
-	it("shows no overview card or button while there is nothing to sum up", () => {
-		state.bot = { ...bot, repos: [], objective: "" };
+	it("shows the overview card on a set-up bot even with no repos, for its prompt to add one", () => {
+		state.bot = { ...bot, repos: [] };
 		render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
-		expect(screen.queryByRole("button", { name: "overview" })).not.toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Hide overview" })).not.toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Bot details" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "overview" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Hide overview" })).toBeInTheDocument();
 	});
 
 	it("shows the home session's chat under the bot's mascot, name and repos, filtered by origin, with the overview card", () => {
@@ -111,24 +120,53 @@ describe("BotChatView", () => {
 		expect(screen.queryByTestId("panel")).not.toBeInTheDocument();
 	});
 
-	it("gives the empty chat the bot's page: its question, no sample prompts and the repo tray", () => {
+	it("sets a new bot up on its page, with the sidebar hidden, and none of it goes to the chat", () => {
 		state.last = { isSuccess: true, data: null };
 		render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
-		expect(lastSurface()).toMatchObject({ welcomeHeading: "What should this bot take on?", welcomePrompts: false });
-		expect(lastSurface().composerTray).toBeTruthy();
+		expect(screen.getByTestId("setup")).toBeInTheDocument();
+		expect(surface).not.toHaveBeenCalled();
+		expect(sidebar.setOpen).toHaveBeenLastCalledWith(false);
 		expect(screen.queryByRole("button", { name: "overview" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Hide overview" })).not.toBeInTheDocument();
+		expect(JSON.parse(window.localStorage.getItem("ao.bots.setup.b1") ?? "null")).toEqual({});
 	});
 
-	it("keeps the first message as the objective when the bot has none, and leaves the page", () => {
+	it("turns the page into the chat once setup is done, with the answers at the top of the thread", async () => {
 		state.last = { isSuccess: true, data: null };
 		render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
-		expect(sidebar.setOpen).toHaveBeenLastCalledWith(false);
 		sidebar.open = false;
-		act(() => lastSurface().onMessageSent?.("  Keep CI green  "));
-		expect(update).toHaveBeenCalledWith({ botId: "b1", objective: "Keep CI green" });
-		expect(screen.getByRole("button", { name: "overview" })).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "finish setup" }));
+		expect(screen.queryByTestId("setup")).not.toBeInTheDocument();
+		expect(screen.getByTestId("chat")).toHaveTextContent("home-1");
+		expect(lastSurface()).toMatchObject({ welcomeHeading: "What should this bot take on?", welcomePrompts: false });
+		expect(lastSurface().composerTray).toBeTruthy();
+		render(<>{lastSurface().timelineStart as React.ReactNode}</>);
+		expect(screen.getByTestId("records")).toBeInTheDocument();
 		expect(sidebar.setOpen).toHaveBeenLastCalledWith(true);
+		expect(screen.getByRole("button", { name: "overview" })).toBeInTheDocument();
+	});
+
+	it("reopens a half-answered setup on its page even after the chat has messages", () => {
+		window.localStorage.setItem("ao.bots.setup.b1", JSON.stringify({ role: { role: "orchestrator" } }));
+		render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
+		expect(screen.getByTestId("setup")).toBeInTheDocument();
+	});
+
+	it("opens a bot that already has a role on its chat, without setup", () => {
+		state.last = { isSuccess: true, data: null };
+		state.bot = { ...bot, settings: { version: 1, role: "orchestrator" } };
+		render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
+		expect(screen.queryByTestId("setup")).not.toBeInTheDocument();
+		expect(screen.getByTestId("chat")).toBeInTheDocument();
+		expect(lastSurface().timelineStart).toBeUndefined();
+	});
+
+	it("waits for the chat's first read before choosing between setup and chat", () => {
+		state.last = { isSuccess: false, isPending: true, data: null } as typeof state.last;
+		render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
+		expect(screen.queryByTestId("setup")).not.toBeInTheDocument();
+		expect(surface).not.toHaveBeenCalled();
+		expect(screen.getByRole("status")).toHaveTextContent("Loading bot…");
 	});
 
 	it("lets the sidebar be opened by hand on the bot's page, and leaves it open", () => {
@@ -156,19 +194,21 @@ describe("BotChatView", () => {
 		expect(container).toBeEmptyDOMElement();
 	});
 
-	it("leaves an existing objective alone", () => {
-		state.bot = { ...bot, objective: "Ship releases" };
-		render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
-		act(() => lastSurface().onMessageSent?.("Also triage issues"));
-		expect(update).not.toHaveBeenCalled();
-	});
-
 	it("hides and shows the overview card from the header", async () => {
 		render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
 		await userEvent.click(screen.getByRole("button", { name: "Hide overview" }));
 		expect(screen.queryByRole("button", { name: "overview" })).not.toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: "Show overview" }));
 		expect(screen.getByRole("button", { name: "overview" })).toBeInTheDocument();
+	});
+
+	it("keeps the overview card hidden after a reload once hidden", async () => {
+		const { unmount } = render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
+		await userEvent.click(screen.getByRole("button", { name: "Hide overview" }));
+		unmount();
+		render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
+		expect(screen.queryByRole("button", { name: "overview" })).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Show overview" })).toBeInTheDocument();
 	});
 
 	it("opens the details from the header button or at a section from the card, not from the name", async () => {

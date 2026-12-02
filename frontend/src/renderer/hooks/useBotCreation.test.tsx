@@ -48,14 +48,14 @@ describe("bot creation entry", () => {
 		expect(create).not.toHaveBeenCalled();
 	});
 
-	it("quick creates with defaults after that, and opens its page with the panel closed", async () => {
+	it("quick creates with defaults after that, with no repo (its page asks), and opens its page with the panel closed", async () => {
 		state.bots = [{ id: "b1", name: "Bot 1", color: "red", repos: [repo] }];
 		const { result } = renderHook(() => useStartBotCreation(), { wrapper });
 		await act(() => result.current.start());
 		expect(create).toHaveBeenCalledWith({
 			name: "Bot 2",
 			color: "orange",
-			repos: [{ path: "/src/web" }],
+			repos: [],
 			settings: { version: 1, orchestrator: { agent: "codex" }, worker: { agent: "codex" } },
 		});
 		expect(navigate).toHaveBeenCalledWith({ to: "/bots/$botId", params: { botId: "new-bot" }, search: {} });

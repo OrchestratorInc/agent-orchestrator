@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { botColorVar, nextBotColor } from "./bot-palette";
-import { formatBotRowTime, isBotSession, lastUsedBotRepoPath, nextBotName, quickBotDefaults } from "./bots";
-
-const repo = (path: string, addedAt: string) => ({ id: path, name: path, path, addedAt, setup: {} });
+import { formatBotRowTime, isBotSession, nextBotName, quickBotDefaults } from "./bots";
 
 describe("quick create defaults", () => {
 	it("names the next bot after the count, skipping taken names", () => {
@@ -19,22 +17,8 @@ describe("quick create defaults", () => {
 		expect(nextBotColor([...all, "red"])).toBe("orange");
 	});
 
-	it("takes the repo most recently added to any bot", () => {
-		expect(lastUsedBotRepoPath([])).toBeUndefined();
-		const bots = [
-			{ repos: [repo("/a", "2026-11-01T00:00:00Z"), repo("/b", "2026-11-03T00:00:00Z")] },
-			{ repos: [repo("/c", "2026-11-02T00:00:00Z")] },
-		];
-		expect(lastUsedBotRepoPath(bots)).toBe("/b");
-	});
-
-	it("combines the defaults", () => {
-		expect(quickBotDefaults([{ name: "Bot 1", color: "red", repos: [repo("/x", "2026-11-01T00:00:00Z")] }])).toEqual({
-			name: "Bot 2",
-			color: "orange",
-			repos: [{ path: "/x" }],
-		});
-		expect(quickBotDefaults([]).repos).toEqual([]);
+	it("combines the defaults, with no repo: the bot's page asks for one", () => {
+		expect(quickBotDefaults([{ name: "Bot 1", color: "red" }])).toEqual({ name: "Bot 2", color: "orange", repos: [] });
 	});
 
 	it("paints known colours from the account tokens", () => {

@@ -463,6 +463,8 @@ export interface ChatWorkspaceProps {
 	promptSuggestion?: ComposerPromptSuggestion;
 	/** Drawn after the last turn, above the prompt spacer: the session's pending browser approval. */
 	timelineEnd?: ReactNode;
+	/** Drawn before the first turn, such as a bot's setup answers. */
+	timelineStart?: ReactNode;
 	/** Renderer-owned state identity; the snapshot's sessionId remains the daemon wire ID. */
 	uiSessionId?: string;
 	/** Durable draft owner for a conversation that is not a worker session. */
@@ -917,6 +919,7 @@ function ChatWorkspaceContent({
 	snapshot,
 	promptSuggestion,
 	timelineEnd,
+	timelineStart,
 	sessionTitle,
 	sessionRole = "worker",
 	assetBaseUrl,
@@ -2542,6 +2545,7 @@ function ChatWorkspaceContent({
 								{conversationEmpty ? <ForkTextCopyNotice /> : null}
 								<Timeline
 									shownAt={panelShownAt}
+									timelineStart={timelineStart}
 									timelineEnd={timelineEnd}
 							onAddToSideChat={onAddToSideChat}
 									subagentPanel={subagentPanel}
@@ -3632,6 +3636,7 @@ function minimapCrowdsText(track: HTMLElement, content: HTMLElement): boolean {
  * this behavior while keeping its own composer.
  */
 export function Timeline({
+	timelineStart,
 	timelineEnd,
 	onAddToSideChat,
 	subagentPanel,
@@ -3690,6 +3695,8 @@ export function Timeline({
 	findRequest,
 	onFindRequestHandled,
 }: {
+	/** Shown before the first message once the oldest messages are loaded, such as a bot's setup answers. */
+	timelineStart?: ReactNode;
 	timelineEnd?: ReactNode;
 	/** The agent controller is really gone; a turn still marked running settles with an unknown outcome. */
 	controllerStopped?: boolean;
@@ -6243,6 +6250,7 @@ export function Timeline({
 							</Button>
 						</div>
 					) : null}
+					{hasOlder ? null : timelineStart}
 					<div ref={virtualContent} className={virtualized ? "relative w-full" : "contents"}
 						style={virtualized ? { height: virtualHeight } : undefined}>
 					{renderedGroups.map(({ group, row, index }) => {

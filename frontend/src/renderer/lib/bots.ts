@@ -10,25 +10,15 @@ export function nextBotName(bots: readonly Pick<Bot, "name">[], prefix = "Bot"):
 	}
 }
 
-/** The repo most recently added to any bot: what quick create gives a new bot. */
-export function lastUsedBotRepoPath(bots: readonly Pick<Bot, "repos">[]): string | undefined {
-	let latest: { path: string; at: number } | undefined;
-	for (const bot of bots) {
-		for (const repo of bot.repos) {
-			const at = Date.parse(repo.addedAt);
-			if (!latest || (Number.isFinite(at) && at > latest.at)) latest = { path: repo.path, at: Number.isFinite(at) ? at : 0 };
-		}
-	}
-	return latest?.path;
-}
-
-/** Quick create's defaults: the next name, the next unused colour and the last-used repo. */
-export function quickBotDefaults(bots: readonly Pick<Bot, "name" | "color" | "repos">[]) {
-	const repoPath = lastUsedBotRepoPath(bots);
+/**
+ * Quick create's defaults: the next name and the next unused colour. Repos
+ * are asked on the bot's page, with the last-used repo offered first.
+ */
+export function quickBotDefaults(bots: readonly Pick<Bot, "name" | "color">[]) {
 	return {
 		name: nextBotName(bots),
 		color: nextBotColor(bots.map((bot) => bot.color)),
-		repos: repoPath ? [{ path: repoPath }] : [],
+		repos: [],
 	};
 }
 

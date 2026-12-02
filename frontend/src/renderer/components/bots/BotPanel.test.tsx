@@ -78,19 +78,35 @@ describe("BotPanel", () => {
 		expect(replace).toHaveBeenLastCalledWith({ botId: "b1", repos: [] });
 	});
 
-	it("offers an objective when there is none, and saves it", async () => {
+	it("offers a role when there is none, and saves it", async () => {
 		render(<BotPanel bot={bot} />);
-		await userEvent.click(screen.getByRole("button", { name: "Add an objective" }));
-		await userEvent.type(screen.getByRole("textbox", { name: "Objective" }), "Ship the release");
+		expect(screen.getByRole("region", { name: "Role" })).toHaveTextContent("No role yet.");
+		await userEvent.click(screen.getByRole("button", { name: "Choose a role" }));
+		await userEvent.click(screen.getByRole("button", { name: "Orchestrator" }));
 		await userEvent.click(screen.getByRole("button", { name: "Save" }));
-		expect(update).toHaveBeenCalledWith({ botId: "b1", objective: "Ship the release" }, expect.anything());
+		expect(update).toHaveBeenCalledWith({ botId: "b1", settings: { version: 1, role: "orchestrator" } }, expect.anything());
 	});
 
-	it("edits an existing objective", async () => {
-		render(<BotPanel bot={{ ...bot, objective: "Keep CI green" }} />);
-		expect(screen.getByText("Keep CI green")).toBeInTheDocument();
+	it("edits a specialist's job, and needs words for a role of the user's own", async () => {
+		render(<BotPanel bot={{ ...bot, settings: { version: 1, rules: "Be brief", role: "specialist", roleDetail: "Keep CI green" } }} />);
+		const role = screen.getByRole("region", { name: "Role" });
+		expect(role).toHaveTextContent("Specialist");
+		expect(role).toHaveTextContent("Keep CI green");
 		await userEvent.click(screen.getByRole("button", { name: "Edit" }));
-		expect(screen.getByRole("textbox", { name: "Objective" })).toHaveValue("Keep CI green");
+		const detail = screen.getByRole("textbox", { name: "Details" });
+		expect(detail).toHaveValue("Keep CI green");
+		await userEvent.clear(detail);
+		await userEvent.type(detail, "Review pull requests");
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		expect(update).toHaveBeenLastCalledWith({ botId: "b1", settings: { version: 1, rules: "Be brief", role: "specialist", roleDetail: "Review pull requests" } }, expect.anything());
+		await userEvent.click(screen.getByRole("button", { name: "Something else" }));
+		await userEvent.clear(screen.getByRole("textbox", { name: "Details" }));
+		expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+	});
+
+	it("shows no objective any more", () => {
+		render(<BotPanel bot={{ ...bot, objective: "Old objective" }} />);
+		expect(screen.queryByText("Old objective")).not.toBeInTheDocument();
 	});
 
 	it("shows the bot's agent read-only", () => {

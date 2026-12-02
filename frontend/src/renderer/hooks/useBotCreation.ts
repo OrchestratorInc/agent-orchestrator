@@ -18,8 +18,7 @@ export function useOpenBot() {
 
 /**
  * Quick create: a bot with defaults (the next "Bot N", the next unused colour,
- * the last-used repo, the default agent, no objective), then its page, with
- * the right panel closed.
+ * the default agent), then its page, where it asks its role and repos.
  */
 export function useQuickCreateBot() {
 	const { t } = useTranslation();
