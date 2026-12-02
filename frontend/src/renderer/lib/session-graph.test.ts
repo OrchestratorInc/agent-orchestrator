@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { WorkspaceSession } from "../types/workspace";
-import { sessionForest, type SessionTreeNode } from "./session-graph";
+import { nestInOrder, sessionForest, type SessionTreeNode } from "./session-graph";
 
 function session(id: string, createdAt: string, overrides: Partial<WorkspaceSession> = {}): WorkspaceSession {
 	return { id, title: id, createdAt, workspaceId: "p1", workspaceName: "p", provider: "claude-code", status: "working", updatedAt: createdAt, prs: [], ...overrides };
@@ -26,5 +26,18 @@ describe("sessionForest", () => {
 			["orphan", []],
 		]);
 		expect(links).toBe(3);
+	});
+});
+
+describe("nestInOrder", () => {
+	it("puts each child after its parent and keeps the given order among siblings", () => {
+		const rows = nestInOrder([
+			session("c", "2026-01-01T00:03:00Z", { parentSessionId: "a" }),
+			session("a", "2026-01-01T00:01:00Z"),
+			session("b", "2026-01-01T00:02:00Z", { parentSessionId: "a" }),
+			session("d", "2026-01-01T00:04:00Z", { parentSessionId: "b" }),
+			session("e", "2026-01-01T00:05:00Z", { parentSessionId: "not-listed" }),
+		]);
+		expect(rows.map(({ session, depth }) => [session.id, depth])).toEqual([["a", 0], ["c", 1], ["b", 1], ["d", 2], ["e", 0]]);
 	});
 });
