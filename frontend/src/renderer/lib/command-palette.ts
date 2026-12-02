@@ -1123,25 +1123,16 @@ export function displayGroups(
 	// Rank local groups by their strongest selectable match so the selected row
 	// sits at the top of the list; ties follow SEARCH_GROUP_ORDER.
 	const groups = groupCommands(visibleForQuery(local, query), t)
-		.map((group) => ({
-			...group,
-			items: [...group.items]
+		.map((group) => {
+			const ranked = group.items
 				.map((item, index) => ({ item, index, score: matchScore(query, item) }))
-				.sort((a, b) => Number(Boolean(a.item.disabled)) - Number(Boolean(b.item.disabled)) || b.score - a.score || a.index - b.index)
-				.map((entry) => entry.item),
-		}))
-		.sort((a, b) => groupTopScore(b, query) - groupTopScore(a, query) || searchGroupRank(a.id) - searchGroupRank(b.id));
+				.sort((a, b) => Number(Boolean(a.item.disabled)) - Number(Boolean(b.item.disabled)) || b.score - a.score || a.index - b.index);
+			const topScore = ranked[0] && !ranked[0].item.disabled ? ranked[0].score : 0;
+			return { group: { ...group, items: ranked.map((entry) => entry.item) }, topScore };
+		})
+		.sort((a, b) => b.topScore - a.topScore || searchGroupRank(a.group.id) - searchGroupRank(b.group.id))
+		.map((entry) => entry.group);
 	return [...groups, ...searchGroups];
-}
-
-function groupTopScore(group: DisplayGroup, query: string): number {
-	let best = 0;
-	for (const item of group.items) {
-		if (item.disabled) continue;
-		const score = matchScore(query, item);
-		if (score > best) best = score;
-	}
-	return best;
 }
 
 const SEARCH_GROUP_ORDER: CommandGroupId[] = ["session", "current", "global", "settings", "attention", "sessions", "projects", "prs"];

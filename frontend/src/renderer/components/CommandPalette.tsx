@@ -285,11 +285,8 @@ export const CommandPalette = memo(function CommandPalette() {
 		return () => window.clearTimeout(timer);
 	}, [isOpen, otherMachinesConnected, query, view.mode]);
 
-	const activeFileTarget = view.mode === "file-search"
-		? view.target
-		: view.mode === "root"
-			? currentFileTarget
-			: undefined;
+	// Workspace file search lives in Go to file (Cmd+P), not the root Cmd+K list.
+	const activeFileTarget = view.mode === "file-search" ? view.target : undefined;
 	const normalizedFileQuery = debouncedQuery.trim();
 	const normalizedSessionQuery = debouncedSessionQuery.trim();
 	const fileSearchEnabled = isOpen
@@ -708,7 +705,7 @@ export const CommandPalette = memo(function CommandPalette() {
 			: rootItems;
 		// A message the session-text group already lists is not repeated as a chat row.
 		const settledChatItems = withoutChatHitsCoveredBySessionSearch(chatItems, sessionSearchItems);
-		const commandGroups = displayGroups([...shownRootItems, ...rootContextItems, ...fileItems, ...settledChatItems], query, t);
+		const commandGroups = displayGroups([...shownRootItems, ...rootContextItems, ...settledChatItems], query, t);
 		// Recents are a jumping-off point, so they sit last, capped, and skip
 		// sessions Needs attention already lists. Once a query is typed, transcript
 		// matches follow the commands and sessions, ahead of files and chats.
@@ -1283,8 +1280,7 @@ export const CommandPalette = memo(function CommandPalette() {
 						? (fileSearchSession?.title ?? t("command.sessionFallback"))
 						: "";
 	const typedQuery = query.trim();
-	const fileSearchActive = view.mode === "file-search"
-		|| (view.mode === "root" && Boolean(activeFileTarget) && typedQuery.length >= PALETTE_FILE_SEARCH_MIN_CHARS);
+	const fileSearchActive = view.mode === "file-search";
 	const searchCatchingUp = typedQuery.length >= PALETTE_FILE_SEARCH_MIN_CHARS
 		&& normalizedFileQuery !== typedQuery
 		&& (view.mode === "root" || view.mode === "file-search");
@@ -1310,12 +1306,12 @@ export const CommandPalette = memo(function CommandPalette() {
 	const selectedItem = visibleItems.find((item) => item.id === value);
 	const scopeSessionTitle = view.mode === "file-search"
 		? (fileSearchSession?.title ?? t("command.sessionFallback"))
-		: view.mode === "root" && activeFileTarget
-			? (currentSession?.title ?? t("command.sessionFallback"))
-			: undefined;
+		: undefined;
 	const scope = view.mode === "root"
-		? [scopeSessionTitle ? t("command.scopeFiles", { session: scopeSessionTitle }) : null, t("command.scopeChats")].filter(Boolean).join(" · ")
-		: "";
+		? t("command.scopeChats")
+		: scopeSessionTitle
+			? t("command.scopeFiles", { session: scopeSessionTitle })
+			: "";
 	// Nested views keep the bar as it is: Back takes the search glyph's place,
 	// so the field never moves.
 	const backButton = view.mode === "root" ? undefined : (
