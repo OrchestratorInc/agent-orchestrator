@@ -2720,6 +2720,8 @@
 	"terminal.shellExited": "このシェルは終了しました。タブを閉じるか、新しいターミナルを開いてください。",
 	"terminal.shellEnded": "ターミナルは終了しました",
 	"terminal.reopenShell": "ターミナルを再度開く",
+	"terminal.shellOpenFailed": "このターミナルを開けませんでした",
+	"terminal.retryOpenShell": "再試行",
 	"terminal.shellAria": "シェルターミナル",
 	"terminal.startingSession": "セッションを開始中",
 	"terminal.tabsAria": "開いているターミナル",

@@ -67,6 +67,7 @@ import { rememberPaneTerminalGrid } from "../lib/terminal-grid-hint";
 import { ErrorIdNote } from "./ErrorIdNote";
 import { Button } from "./ui/button";
 import { EndedShellTerminal } from "./EndedShellTerminal";
+import { FailedShellTerminal } from "./FailedShellTerminal";
 import type { HostId } from "../lib/hosts";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { captureRendererException } from "../lib/telemetry";
@@ -841,6 +842,9 @@ export function TerminalPane({
 		terminalTarget.kind === "shell"
 			? shellTerminalsQuery.data?.find((shell) => shell.handleId === terminalTarget.handleId && shell.endedAt)
 			: undefined;
+	const failedShell = isOptimisticShell
+		? shellTerminalsQuery.data?.find((shell) => shell.handleId === terminalTarget.handleId && shell.openError !== undefined)
+		: undefined;
 	const cache = useContext(TerminalCacheContext);
 	// Subscribe to this session's terminal-reset nonce so a restore (which bumps
 	// it) re-renders the pane and recomputes the descriptor/mux key below, forcing
@@ -912,6 +916,8 @@ export function TerminalPane({
 	// rather than surfacing a separate loading state or attaching xterm to a
 	// handle that cannot exist yet.
 	if (isOptimisticShell) {
+		// Its create request failed: say why, rather than an empty surface.
+		if (failedShell) return <FailedShellTerminal hostId={shellHostId} shell={failedShell} />;
 		return (
 			<div
 				aria-label={t("terminal.shellAria")}

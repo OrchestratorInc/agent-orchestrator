@@ -2766,6 +2766,8 @@
 	"terminal.shellExited": "Este shell finalizó. Cierra la pestaña o abre un nuevo terminal.",
 	"terminal.shellEnded": "Terminal finalizado",
 	"terminal.reopenShell": "Volver a abrir el terminal",
+	"terminal.shellOpenFailed": "No se pudo abrir este terminal",
+	"terminal.retryOpenShell": "Reintentar",
 	"terminal.shellAria": "Terminal de shell",
 	"terminal.startingSession": "Iniciando sesión",
 	"terminal.tabsAria": "Terminales abiertos",

@@ -3216,6 +3216,8 @@
 	"terminal.shellExited": "This shell exited. Close the tab, or open a new terminal.",
 	"terminal.shellEnded": "Terminal ended",
 	"terminal.reopenShell": "Reopen terminal",
+	"terminal.shellOpenFailed": "Couldn't open this terminal",
+	"terminal.retryOpenShell": "Try again",
 	"terminal.shellAria": "Shell terminal",
 	"terminal.startingSession": "Starting session",
 	"terminal.tabsAria": "Open terminals",

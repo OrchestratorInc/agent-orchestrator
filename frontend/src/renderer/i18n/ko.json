@@ -2720,6 +2720,8 @@
 	"terminal.shellExited": "이 셸이 종료되었습니다. 탭을 닫거나 새 터미널을 여세요.",
 	"terminal.shellEnded": "터미널이 종료됨",
 	"terminal.reopenShell": "터미널 다시 열기",
+	"terminal.shellOpenFailed": "이 터미널을 열 수 없습니다",
+	"terminal.retryOpenShell": "다시 시도",
 	"terminal.shellAria": "셸 터미널",
 	"terminal.startingSession": "세션 시작 중",
 	"terminal.tabsAria": "열린 터미널",

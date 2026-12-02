@@ -3268,6 +3268,8 @@
 	"terminal.shellExited": "Оболочка завершила работу. Закройте вкладку или откройте новый терминал.",
 	"terminal.shellEnded": "Терминал завершён",
 	"terminal.reopenShell": "Открыть терминал снова",
+	"terminal.shellOpenFailed": "Не удалось открыть этот терминал",
+	"terminal.retryOpenShell": "Повторить",
 	"terminal.shellAria": "Терминал оболочки",
 	"terminal.startingSession": "Запуск сессии",
 	"terminal.tabsAria": "Открытые терминалы",

@@ -2779,6 +2779,8 @@
 	"terminal.shellExited": "此 shell 已退出。可关闭标签页，或打开新终端。",
 	"terminal.shellEnded": "终端已结束",
 	"terminal.reopenShell": "重新打开终端",
+	"terminal.shellOpenFailed": "无法打开此终端",
+	"terminal.retryOpenShell": "重试",
 	"terminal.shellAria": "Shell 终端",
 	"terminal.startingSession": "正在启动会话",
 	"terminal.tabsAria": "打开的终端",
