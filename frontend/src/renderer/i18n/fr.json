@@ -4572,7 +4572,7 @@
 	"remote.enableDescription": "Affiche sur cette machine les projets et sessions d'autres machines.",
 	"remote.thisComputer": "Cet ordinateur",
 	"remote.shareThisComputer": "Autoriser l’accès depuis vos appareils",
-	"remote.shareThisComputerDescription": "Vos appareils connectés peuvent ouvrir cet ordinateur. Cloudflare peut lire le trafic.",
+	"remote.shareThisComputerDescription": "Les appareils connectés à votre compte peuvent ouvrir cet ordinateur depuis n'importe où.",
 	"remote.shareThisComputerOn": "Vos appareils voient cet ordinateur sous le nom {{name}}.",
 	"remote.shareThisComputerStarting": "Démarrage de l’accès à distance…",
 	"remote.shareThisComputerNeedsCloudflared": "Installez cloudflared pour que vos appareils puissent joindre cet ordinateur.",

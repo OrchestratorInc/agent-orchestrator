@@ -4459,7 +4459,7 @@
 	"remote.enableDescription": "Zeigt Projekte und Sitzungen anderer Computer auf diesem Computer an.",
 	"remote.thisComputer": "Dieser Computer",
 	"remote.shareThisComputer": "Zugriff von Ihren Geräten erlauben",
-	"remote.shareThisComputerDescription": "Ihre angemeldeten Geräte können diesen Computer öffnen. Cloudflare kann den Datenverkehr lesen.",
+	"remote.shareThisComputerDescription": "Mit Ihrem Konto angemeldete Geräte können diesen Computer von überall öffnen.",
 	"remote.shareThisComputerOn": "Ihre Geräte sehen diesen Computer als {{name}}.",
 	"remote.shareThisComputerStarting": "Fernzugriff wird gestartet…",
 	"remote.shareThisComputerNeedsCloudflared": "Installieren Sie cloudflared, damit Ihre Geräte diesen Computer erreichen können.",

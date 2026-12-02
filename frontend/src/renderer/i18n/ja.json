@@ -4459,7 +4459,7 @@
 	"remote.enableDescription": "他のマシンのプロジェクトとセッションをこのマシンに表示します。",
 	"remote.thisComputer": "このコンピューター",
 	"remote.shareThisComputer": "自分のデバイスからのアクセスを許可",
-	"remote.shareThisComputerDescription": "サインイン済みのデバイスからこのコンピューターを開けます。通信は Cloudflare が読み取れます。",
+	"remote.shareThisComputerDescription": "アカウントにサインインしているデバイスから、どこからでもこのコンピューターを開けます。",
 	"remote.shareThisComputerOn": "デバイスにはこのコンピューターが {{name}} として表示されます。",
 	"remote.shareThisComputerStarting": "リモートアクセスを開始しています…",
 	"remote.shareThisComputerNeedsCloudflared": "デバイスからこのコンピューターに接続するには cloudflared をインストールしてください。",

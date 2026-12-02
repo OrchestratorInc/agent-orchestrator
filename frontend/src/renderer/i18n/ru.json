@@ -4623,7 +4623,7 @@
 	"remote.enableDescription": "Показывать проекты и сессии других компьютеров на этом компьютере.",
 	"remote.thisComputer": "Этот компьютер",
 	"remote.shareThisComputer": "Разрешить доступ с ваших устройств",
-	"remote.shareThisComputerDescription": "Ваши устройства со входом в аккаунт могут открывать этот компьютер. Cloudflare может читать трафик.",
+	"remote.shareThisComputerDescription": "Устройства, на которых выполнен вход в ваш аккаунт, могут открывать этот компьютер откуда угодно.",
 	"remote.shareThisComputerOn": "Ваши устройства видят этот компьютер как {{name}}.",
 	"remote.shareThisComputerStarting": "Запуск удалённого доступа…",
 	"remote.shareThisComputerNeedsCloudflared": "Установите cloudflared, чтобы ваши устройства могли подключаться к этому компьютеру.",

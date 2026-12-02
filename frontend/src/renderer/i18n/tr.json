@@ -4443,7 +4443,7 @@
 	"remote.enableDescription": "Diğer makinelerdeki projeleri ve oturumları bu makinede gösterin.",
 	"remote.thisComputer": "Bu bilgisayar",
 	"remote.shareThisComputer": "Cihazlarınızdan erişime izin ver",
-	"remote.shareThisComputerDescription": "Oturum açmış cihazlarınız bu bilgisayarı açabilir. Cloudflare trafiği okuyabilir.",
+	"remote.shareThisComputerDescription": "Hesabınızda oturum açmış cihazlar bu bilgisayarı her yerden açabilir.",
 	"remote.shareThisComputerOn": "Cihazlarınız bu bilgisayarı {{name}} olarak görüyor.",
 	"remote.shareThisComputerStarting": "Uzaktan erişim başlatılıyor…",
 	"remote.shareThisComputerNeedsCloudflared": "Cihazlarınızın bu bilgisayara ulaşabilmesi için cloudflared yükleyin.",
