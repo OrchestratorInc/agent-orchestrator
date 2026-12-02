@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -86,8 +87,11 @@ func TestMigrationReceiptsAdvanceWhenAMigrationRuns(t *testing.T) {
 // usageRebuild turns foreign keys off to rebuild usage_bindings and usage_sources.
 const usageRebuild = 20261103030401452
 
-// Orphaned rows are reported, never a reason to refuse the open.
-func TestOpenReportsRowsLeftWithoutAParentAfterMigrating(t *testing.T) {
+// openWithOrphansAcrossTheUsageRebuild opens a database one migration before
+// the usage rebuild, holding three orphaned rows, so Open applies the rebuild
+// and starts the check.
+func openWithOrphansAcrossTheUsageRebuild(t *testing.T) *Store {
+	t.Helper()
 	dir := t.TempDir()
 	db := openMigratedDatabaseCopyAt(t, dir, versionBefore(t, usageRebuild), noForeignKeysDSN)
 	mustExec(t, db, `INSERT INTO model_usage_events (binding_id, usage_source_id, provider_id, model_id, usage_measurement_kind, source_event_key)
@@ -96,12 +100,17 @@ func TestOpenReportsRowsLeftWithoutAParentAfterMigrating(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-
 	store, err := Open(dir)
 	if err != nil {
 		t.Fatalf("Open must not refuse a database with orphaned rows: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
+	return store
+}
+
+// Orphaned rows are reported, never a reason to refuse the open.
+func TestOpenReportsRowsLeftWithoutAParentAfterMigrating(t *testing.T) {
+	store := openWithOrphansAcrossTheUsageRebuild(t)
 	// The check reads every table, not only the ones the rebuild wrote.
 	want := []ForeignKeyViolation{
 		{Table: "model_usage_events", Parent: "usage_bindings", Rows: 1},
@@ -118,6 +127,24 @@ func TestOpenReportsRowsLeftWithoutAParentAfterMigrating(t *testing.T) {
 		}
 	case <-time.After(30 * time.Second):
 		t.Fatal("the open that applied the usage rebuild never reported the orphaned rows")
+	}
+}
+
+// The daemon closes its telemetry sink after stopping the check, so no report
+// may arrive once StopForeignKeyCheck returns.
+func TestNoForeignKeyReportAfterTheCheckStops(t *testing.T) {
+	store := openWithOrphansAcrossTheUsageRebuild(t)
+	var stopped, late atomic.Bool
+	store.SetForeignKeyViolationObserver(func([]ForeignKeyViolation) {
+		if stopped.Load() {
+			late.Store(true)
+		}
+	})
+	store.StopForeignKeyCheck()
+	stopped.Store(true)
+	time.Sleep(time.Second)
+	if late.Load() {
+		t.Fatal("the check reported after StopForeignKeyCheck returned")
 	}
 }
 

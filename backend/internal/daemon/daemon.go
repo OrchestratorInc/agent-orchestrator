@@ -340,6 +340,8 @@ func Run(buildVersion string) (retErr error) {
 	recordSlowWriteLocks(store, telemetrySink)
 	recordForeignKeyViolations(store, telemetrySink)
 	defer func() { _ = telemetrySink.Close(context.Background()) }()
+	// The check reports through the sink, so it stops before the sink closes.
+	defer store.StopForeignKeyCheck()
 	installID := ""
 	if telemetryIdentity != nil {
 		installID = telemetryIdentity.Snapshot().InstallID

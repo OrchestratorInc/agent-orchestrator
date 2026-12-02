@@ -251,7 +251,7 @@ func (s *Store) Close() error {
 	if s.stopTimestampRepair != nil {
 		s.stopTimestampRepair()
 	}
-	s.stopForeignKeyCheck()
+	s.StopForeignKeyCheck()
 	err := s.writeDB.Close()
 	if e := s.readDB.Close(); e != nil && err == nil {
 		err = e

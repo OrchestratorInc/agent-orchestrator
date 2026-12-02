@@ -132,9 +132,11 @@ func (s *Store) SetForeignKeyViolationObserver(observe func([]ForeignKeyViolatio
 	}
 }
 
-// stopForeignKeyCheck cancels a running check and waits for it, so Close never
-// blocks behind a full-database read.
-func (s *Store) stopForeignKeyCheck() {
+// StopForeignKeyCheck cancels a running check and waits for it, so Close never
+// blocks behind a full-database read. Once it returns, the observer is not
+// called again; a caller whose observer reports elsewhere stops the check
+// before closing that destination.
+func (s *Store) StopForeignKeyCheck() {
 	s.foreignKeys.mu.Lock()
 	stop := s.foreignKeys.stop
 	s.foreignKeys.mu.Unlock()
