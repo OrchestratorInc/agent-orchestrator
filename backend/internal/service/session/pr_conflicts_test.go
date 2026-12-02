@@ -311,9 +311,6 @@ func TestPRConflictFilesNeverRemembersAFatalGitError(t *testing.T) {
 // the same second leave a loose ref the same size (41 bytes) and the same
 // mtime. Git moves a ref by renaming a lock file over it, so the file is new.
 func TestRefStampSeesARefMovedWithinOneMtimeTick(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the stamp carries no file identity on Windows")
-	}
 	root := t.TempDir()
 	ref := filepath.Join(root, ".git", "refs", "remotes", "origin", "main")
 	if err := os.MkdirAll(filepath.Dir(ref), 0o755); err != nil {

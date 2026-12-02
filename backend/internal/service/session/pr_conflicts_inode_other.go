@@ -1,9 +1,9 @@
-//go:build !unix
+//go:build !unix && !windows
 
 package session
 
 import "io/fs"
 
-// fileIdentity is empty where os.Stat reports no inode; the stamp then relies
-// on modification time and size.
-func fileIdentity(fs.FileInfo) string { return "" }
+// fileIdentity has no inode or file index to read here, so refStamp reports
+// the layout unreadable and nothing is reused.
+func fileIdentity(string, fs.FileInfo) (string, bool) { return "", false }
