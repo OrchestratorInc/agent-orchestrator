@@ -38029,6 +38029,8 @@ components:
       type: object
     SessionPRFacts:
       properties:
+        additions:
+          type: integer
         ci:
           enum:
           - unknown
@@ -38036,6 +38038,8 @@ components:
           - passing
           - failing
           type: string
+        deletions:
+          type: integer
         mergeability:
           enum:
           - unknown
