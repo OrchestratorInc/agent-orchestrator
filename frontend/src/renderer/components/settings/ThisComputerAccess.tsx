@@ -70,7 +70,7 @@ export function ThisComputerAccess() {
 
 	const current = status.data;
 	const record = current ? accountHosts.data?.find((host) => host.hostId === current.hostId) : undefined;
-	const on = Boolean(current?.enabled && !current.noPublicTunnel && record);
+	const on = Boolean(current?.enabled && (current.useTailscale || !current.noPublicTunnel) && record);
 	const loaded = current !== undefined && accountHosts.data !== undefined;
 	const loadError = [status.error, accountHosts.error].find((cause) => cause instanceof Error)?.message ?? "";
 
@@ -89,6 +89,13 @@ export function ThisComputerAccess() {
 				const started = await apiClient.POST("/api/v1/mobile/enable");
 				if (started.error || !started.data) throw apiErrorException(started.error);
 				password = started.data.password ?? "";
+			}
+			if (before.useTailscale) {
+				const tailnet = (await fetchMobileStatus()).securePairing;
+				if (!tailnet?.active) throw new Error(t("mobile.useTailscale.stopped"));
+				({ hostId, added } = await linkThisComputer(cloudBaseUrl, accountId, before.hostId ?? "", password, { url: `https://${tailnet.host}` }));
+				shared = true;
+				return;
 			}
 			// remote-access then moves the tunnel to the fixed address the link gave this computer. When
 			// AO Cloud cannot give it one, it is listed at the quick tunnel's address below, as before.
@@ -138,12 +145,12 @@ export function ThisComputerAccess() {
 	};
 
 	// Linked but not reachable: still starting, or the connector has failed.
-	const unreachable = on && current !== undefined && !tunnelUrl(current);
+	const unreachable = on && current !== undefined && !current.useTailscale && !tunnelUrl(current);
 	const tunnelError = unreachable ? current?.tunnel?.lastError ?? "" : "";
 	let description = t("remote.shareThisComputerDescription");
 	if (pending === true || (unreachable && !tunnelError)) description = t("remote.shareThisComputerStarting");
 	else if (on && record) description = t("remote.shareThisComputerOn", { name: record.label });
-	else if (current?.useTailscale) description = t("remote.shareThisComputerOffForTailscale", "Turning this on turns off Use Tailscale.");
+	else if (current?.useTailscale) description = t("remote.shareThisComputerDescriptionTailscale", "Devices signed in to your account can open this computer over your tailnet.");
 	const shownError = error || tunnelError || loadError;
 
 	return (

@@ -4449,7 +4449,7 @@
 	"remote.shareThisComputerNeedsCloudflared": "Install cloudflared so your devices can reach this computer.",
 	"remote.shareThisComputerTimeout": "Remote access did not start. Try again.",
 	"remote.shareThisComputerFailed": "Could not change access from your devices.",
-	"remote.shareThisComputerOffForTailscale": "Turning this on turns off Use Tailscale.",
+	"remote.shareThisComputerDescriptionTailscale": "Devices signed in to your account can open this computer over your tailnet.",
 	"remote.savedHosts": "Saved hosts",
 	"remote.loadingHosts": "Loading saved hosts…",
 	"remote.emptyHosts": "No hosts yet. Add one below.",

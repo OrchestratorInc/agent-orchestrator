@@ -4465,7 +4465,7 @@
 	"remote.shareThisComputerNeedsCloudflared": "デバイスからこのコンピューターに接続するには cloudflared をインストールしてください。",
 	"remote.shareThisComputerTimeout": "リモートアクセスを開始できませんでした。もう一度お試しください。",
 	"remote.shareThisComputerFailed": "デバイスからのアクセスを変更できませんでした。",
-	"remote.shareThisComputerOffForTailscale": "オンにすると「Tailscale を使用」がオフになります。",
+	"remote.shareThisComputerDescriptionTailscale": "アカウントにサインインしているデバイスから、tailnet 経由でこのコンピューターを開けます。",
 	"remote.savedHosts": "保存済みホスト",
 	"remote.loadingHosts": "保存済みホストを読み込み中…",
 	"remote.emptyHosts": "ホストがありません。下から追加してください。",

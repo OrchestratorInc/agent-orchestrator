@@ -4449,7 +4449,7 @@
 	"remote.shareThisComputerNeedsCloudflared": "Cihazlarınızın bu bilgisayara ulaşabilmesi için cloudflared yükleyin.",
 	"remote.shareThisComputerTimeout": "Uzaktan erişim başlatılamadı. Yeniden deneyin.",
 	"remote.shareThisComputerFailed": "Cihazlarınızdan erişim ayarı değiştirilemedi.",
-	"remote.shareThisComputerOffForTailscale": "Bunu açmak \"Tailscale kullan\" seçeneğini kapatır.",
+	"remote.shareThisComputerDescriptionTailscale": "Hesabınızda oturum açmış cihazlar bu bilgisayarı tailnet'iniz üzerinden açabilir.",
 	"remote.savedHosts": "Kayıtlı makineler",
 	"remote.loadingHosts": "Kayıtlı makineler yükleniyor…",
 	"remote.emptyHosts": "Henüz makine yok. Aşağıdan ekleyin.",

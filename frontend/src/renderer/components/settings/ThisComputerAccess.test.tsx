@@ -15,6 +15,7 @@ const fake = vi.hoisted(() => {
 	const TOKEN = "0f".repeat(32);
 	const TUNNEL = "quiet-river.trycloudflare.com";
 	const FIXED = "h-0d483066194a12a5dc17.useao.dev";
+	const TAILNET = "mac.tail1234.ts.net";
 	const daemon = {
 		enabled: false,
 		password: "",
@@ -66,7 +67,7 @@ const fake = vi.hoisted(() => {
 			port: daemon.enabled ? 3011 : 0,
 			password: daemon.enabled ? daemon.password : "",
 			warning: "Traffic on this connection is not encrypted. Only use it on a network you trust.",
-			securePairing: { enabled: false, available: false, active: false, host: "", port: 0, reason: "" },
+			securePairing: { enabled: daemon.useTailscale, available: daemon.useTailscale, active: daemon.enabled && daemon.useTailscale, host: daemon.useTailscale ? TAILNET : "", port: daemon.enabled && daemon.useTailscale ? 443 : 0, reason: "" },
 			keepAwake: { supported: true, enabled: false, active: false, hasBattery: false },
 		};
 	};
@@ -84,7 +85,7 @@ const fake = vi.hoisted(() => {
 			case "/api/v1/mobile/enable":
 				daemon.enabled = true;
 				daemon.password = `pw-${++daemon.passwordsIssued}`;
-				daemon.noPublicTunnel = false;
+				daemon.noPublicTunnel = daemon.useTailscale;
 				return { data: snapshot() };
 			case "/api/v1/mobile/remote-access":
 				if (daemon.enabled) daemon.noPublicTunnel = false;
@@ -155,7 +156,7 @@ const fake = vi.hoisted(() => {
 		}
 		return reply(405);
 	};
-	return { HOST_ID, TOKEN, TUNNEL, FIXED, daemon, cloud, log, tokenRequests, readStatus, post, cloudRequest, computerName: "Dhruv’s Mac mini" };
+	return { HOST_ID, TOKEN, TUNNEL, FIXED, TAILNET, daemon, cloud, log, tokenRequests, readStatus, post, cloudRequest, computerName: "Dhruv’s Mac mini" };
 });
 
 vi.mock("../../lib/api-client", () => ({
@@ -213,7 +214,7 @@ afterEach(() => {
 	fake.computerName = "Dhruv’s Mac mini";
 });
 
-it("shows the same Use Tailscale switch, and turning it on turns access from your devices off", async () => {
+it("shows the same Use Tailscale switch, and turning it on keeps access from your devices on", async () => {
 	Object.assign(fake.daemon, { enabled: true, password: "pw-1", linked: true });
 	fake.cloud.hosts.set(fake.HOST_ID, { label: "Dhruv’s Mac mini", url: `https://${fake.FIXED}:443`, token: fake.TOKEN });
 	renderAccess();
@@ -224,11 +225,25 @@ it("shows the same Use Tailscale switch, and turning it on turns access from you
 
 	fireEvent.click(tailscale);
 
-	await waitFor(() => expect(access).toHaveAttribute("aria-checked", "false"));
-	expect(tailscale).toHaveAttribute("aria-checked", "true");
-	expect(screen.getByText("Turning this on turns off Use Tailscale.")).toBeVisible();
-	expect(screen.queryByText(/from anywhere/)).toBeNull();
+	await waitFor(() => expect(tailscale).toHaveAttribute("aria-checked", "true"));
+	expect(access).toHaveAttribute("aria-checked", "true");
+	expect(screen.getByText("Your devices see this computer as Dhruv’s Mac mini.")).toBeVisible();
 	expect(fake.log).toContain("/api/v1/mobile/tailscale");
+});
+
+it("lists this computer at its tailnet address while Use Tailscale is on, with no tunnel", async () => {
+	Object.assign(fake.daemon, { useTailscale: true, noPublicTunnel: true });
+	renderAccess();
+	const toggle = await readySwitch();
+	expect(screen.getByText("Devices signed in to your account can open this computer over your tailnet.")).toBeVisible();
+
+	fireEvent.click(toggle);
+
+	expect(await screen.findByText("Your devices see this computer as Dhruv’s Mac mini.")).toBeVisible();
+	expect(toggle).toHaveAttribute("aria-checked", "true");
+	expect(fake.cloud.hosts.get(fake.HOST_ID)).toEqual({ label: "Dhruv’s Mac mini", url: `https://${fake.TAILNET}`, token: fake.TOKEN });
+	expect(fake.log).not.toContain("/api/v1/mobile/remote-access");
+	expect(fake.daemon.tunnelHost).toBe("");
 });
 
 it("links this computer once remote access is on, and its tunnel moves to its fixed address", async () => {

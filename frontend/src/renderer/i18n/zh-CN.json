@@ -4447,7 +4447,7 @@
 	"remote.shareThisComputerNeedsCloudflared": "请安装 cloudflared，让你的设备可以访问这台电脑。",
 	"remote.shareThisComputerTimeout": "远程访问未能启动。请重试。",
 	"remote.shareThisComputerFailed": "无法更改设备的访问设置。",
-	"remote.shareThisComputerOffForTailscale": "开启后会关闭“使用 Tailscale”。",
+	"remote.shareThisComputerDescriptionTailscale": "已登录你账户的设备可以通过你的 tailnet 打开这台电脑。",
 	"remote.savedHosts": "已保存的主机",
 	"remote.loadingHosts": "正在加载已保存的主机…",
 	"remote.emptyHosts": "还没有主机。请在下方添加。",
