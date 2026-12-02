@@ -1011,6 +1011,7 @@ func TestSessionSetParent(t *testing.T) {
 		{ID: "mer-0", ProjectID: "mer", Kind: domain.KindOrchestrator},
 		{ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker},
 		{ID: "mer-2", ProjectID: "mer", Kind: domain.KindWorker, ParentSessionID: "mer-1"},
+		{ID: "mer-5", ProjectID: "mer", Kind: domain.KindWorker},
 	} {
 		st.sessions[rec.ID] = rec
 	}
@@ -1023,7 +1024,7 @@ func TestSessionSetParent(t *testing.T) {
 		return fmt.Sprint(err)
 	}
 
-	if _, err := svc.SetParent(ctx, "mer-1", "mer-0"); err != nil || st.sessions["mer-1"].ParentSessionID != "mer-0" {
+	if _, err := svc.SetParent(ctx, "mer-1", "mer-5"); err != nil || st.sessions["mer-1"].ParentSessionID != "mer-5" {
 		t.Fatalf("set parent: err=%v parent=%q", err, st.sessions["mer-1"].ParentSessionID)
 	}
 	for _, tc := range []struct {
@@ -1031,15 +1032,16 @@ func TestSessionSetParent(t *testing.T) {
 	}{
 		{"itself", "mer-1", "mer-1", "PARENT_SESSION_CYCLE"},
 		{"an orchestrator", "mer-0", "mer-2", "ORCHESTRATOR_HAS_NO_PARENT"},
+		{"under an orchestrator", "mer-2", "mer-0", "PARENT_IS_ORCHESTRATOR"},
 		{"a session it started", "mer-1", "mer-2", "PARENT_SESSION_CYCLE"},
 		{"unknown parent", "mer-1", "ghost-1", "PARENT_SESSION_NOT_FOUND"},
-		{"unknown session", "ghost-1", "mer-0", "SESSION_NOT_FOUND"},
+		{"unknown session", "ghost-1", "mer-5", "SESSION_NOT_FOUND"},
 	} {
 		if _, err := svc.SetParent(ctx, domain.SessionID(tc.id), domain.SessionID(tc.parent)); code(err) != tc.want {
 			t.Errorf("%s: err=%v, want %s", tc.name, err, tc.want)
 		}
 	}
-	if st.sessions["mer-1"].ParentSessionID != "mer-0" {
+	if st.sessions["mer-1"].ParentSessionID != "mer-5" {
 		t.Fatalf("a refused change moved the parent to %q", st.sessions["mer-1"].ParentSessionID)
 	}
 	if _, err := svc.SetParent(ctx, "mer-1", ""); err != nil || st.sessions["mer-1"].ParentSessionID != "" {
@@ -6468,7 +6470,7 @@ func TestSettleChildrenForArchive(t *testing.T) {
 	seed := func() *fakeStore {
 		st := newFakeStore()
 		for _, rec := range []domain.SessionRecord{
-			{ID: "orch", Kind: domain.KindOrchestrator},
+			{ID: "orch", Kind: domain.KindWorker},
 			{ID: "lead", Kind: domain.KindWorker, ParentSessionID: "orch"},
 			{ID: "w1", Kind: domain.KindWorker, ParentSessionID: "lead"},
 			{ID: "w1a", Kind: domain.KindWorker, ParentSessionID: "w1"},

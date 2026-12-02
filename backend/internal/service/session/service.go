@@ -1810,8 +1810,8 @@ func (s *Service) SetAutoInjectCI(ctx context.Context, id domain.SessionID, auto
 
 // SetParent records which session started id, for a session created before
 // spawns recorded it. An empty parent clears the link. The parent must exist
-// and must not be id or one of the sessions id started, and an orchestrator,
-// the root of its project's tree, takes none.
+// and must not be id or one of the sessions id started. An orchestrator stands
+// for its project, so it neither takes a parent nor is one.
 func (s *Service) SetParent(ctx context.Context, id, parent domain.SessionID) (domain.Session, error) {
 	var link *domain.SessionID
 	if parent != "" {
@@ -1835,6 +1835,9 @@ func (s *Service) SetParent(ctx context.Context, id, parent domain.SessionID) (d
 					return domain.Session{}, apierr.NotFound("PARENT_SESSION_NOT_FOUND", "Unknown parent session")
 				}
 				break
+			}
+			if ancestor == parent && rec.Kind == domain.KindOrchestrator {
+				return domain.Session{}, apierr.Invalid("PARENT_IS_ORCHESTRATOR", "An orchestrator stands for its project, so the sessions it starts have no parent", map[string]any{"parentSessionId": parent})
 			}
 			ancestor = rec.ParentSessionID
 		}

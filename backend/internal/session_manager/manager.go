@@ -1238,9 +1238,11 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		if err != nil {
 			return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
 		}
-		if !parentFound {
+		if !parentFound || isOrchestrator {
 			// An AO_SESSION_ID this daemon does not know (another data dir) is
-			// ignored, and not recorded as a parent the row cannot reference.
+			// ignored, and an orchestrator stands for its project, so the
+			// sessions it starts sit at the project's top level: neither is
+			// recorded as the parent.
 			cfg.ParentSessionID = ""
 		}
 		if sameProject {
@@ -2452,7 +2454,7 @@ func containsString(values []string, value string) bool {
 // inheritedSpawnPermissions identifies an in-project parent and derives a
 // worker override only from an orchestrator. Saved Chat settings take precedence
 // over the orchestrator's starting permission mode. found reports whether the
-// parent exists at all, in any project.
+// parent exists at all, and isOrchestrator whether it is one, in any project.
 func (m *Manager) inheritedSpawnPermissions(ctx context.Context, projectID domain.ProjectID, parentID domain.SessionID) (permission domain.PermissionMode, isOrchestrator, sameProject, found bool, err error) {
 	parent, ok, err := m.store.GetSession(ctx, parentID)
 	if err != nil {
@@ -2462,7 +2464,7 @@ func (m *Manager) inheritedSpawnPermissions(ctx context.Context, projectID domai
 		return "", false, false, false, nil
 	}
 	if parent.ProjectID != projectID {
-		return "", false, false, true, nil
+		return "", parent.Kind == domain.KindOrchestrator, false, true, nil
 	}
 	if parent.Kind != domain.KindOrchestrator {
 		// AO_SESSION_ID is available in every session, not only orchestrators.
