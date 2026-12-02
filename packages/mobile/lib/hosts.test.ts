@@ -449,6 +449,22 @@ describe("adopting an identity", () => {
 		expect(secure.has("ao.hostFallbackToken.")).toBe(false);
 	});
 
+	// The adopted id is written to storage after the credentials are copied. If
+	// that write fails the record still has no id, so its credentials must
+	// still be under the empty id.
+	it("keeps a machine's credentials when saving its adopted id fails", async () => {
+		const AsyncStorage = (await import("@react-native-async-storage/async-storage")).default;
+		const { saveHost, adoptHostIdentity, loadHosts } = await mod();
+		await saveHost({ id: "", name: "A", platform: "", endpoints: [lan("192.168.1.42")], token: "pw", fallbackToken: "fallback", lastConnected: 1 });
+
+		vi.mocked(AsyncStorage.setItem).mockRejectedValueOnce(new Error("storage full"));
+		await expect(adoptHostIdentity("", "h_a")).rejects.toThrow("storage full");
+
+		const hosts = await loadHosts();
+		expect(hosts).toHaveLength(1);
+		expect(hosts[0]).toMatchObject({ id: "", token: "pw", fallbackToken: "fallback" });
+	});
+
 	// Replaced by another machine saved without an id: an edit or a forget of
 	// the first must leave that machine, and its token, alone.
 	it("changes nothing for a machine read without an id once it was replaced", async () => {

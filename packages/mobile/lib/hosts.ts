@@ -94,10 +94,10 @@ async function writeStored(hosts: StoredHost[]): Promise<void> {
 // Several hosts can reconnect together. Serialize read-modify-write so one
 // host's endpoint refresh cannot overwrite another's update.
 let pendingWrite: Promise<void> = Promise.resolve();
-function mutateStored(change: (hosts: StoredHost[]) => StoredHost[] | Promise<StoredHost[]>, afterWrite?: () => void): Promise<void> {
+function mutateStored(change: (hosts: StoredHost[]) => StoredHost[] | Promise<StoredHost[]>, afterWrite?: () => void | Promise<void>): Promise<void> {
 	const write = pendingWrite.then(async () => {
 		await writeStored(await change(await readStored()));
-		afterWrite?.();
+		await afterWrite?.();
 	});
 	pendingWrite = write.then(() => {}, () => {});
 	return write;
@@ -451,20 +451,22 @@ export async function updateHeldHostAppearance(held: Pick<Host, "id" | "unidenti
 export async function adoptHostIdentity(oldId: string, hostId: string): Promise<void> {
 	if (oldId !== "" || hostId === "") return;
 
-	// Read and moved inside the serialized step, so a save of the same machine
-	// (saveHeldHost) lands entirely before or after the move.
+	// Moved inside the serialized step, so a save of the same machine
+	// (saveHeldHost) lands entirely before or after the move. The credentials
+	// are copied before the record takes the new id and removed from the empty
+	// id only once it has: a failed write leaves the record and its credentials
+	// where they were.
+	const moved: string[] = [];
 	await mutateStored(async (stored) => {
 		if (!stored.some((h) => h.id === "")) return stored;
-		const token = await SecureStore.getItemAsync(tokenKey(""));
-		if (token) {
-			await SecureStore.setItemAsync(tokenKey(hostId), token);
-			await SecureStore.deleteItemAsync(tokenKey(""));
-		}
-		const fallbackToken = await SecureStore.getItemAsync(fallbackTokenKey(""));
-		if (fallbackToken) {
-			await SecureStore.setItemAsync(fallbackTokenKey(hostId), fallbackToken);
-			await SecureStore.deleteItemAsync(fallbackTokenKey(""));
+		for (const key of [tokenKey, fallbackTokenKey]) {
+			const value = await SecureStore.getItemAsync(key(""));
+			if (!value) continue;
+			await SecureStore.setItemAsync(key(hostId), value);
+			moved.push(key(""));
 		}
 		return stored.map((h) => (h.id === "" ? { ...h, id: hostId } : h));
+	}, async () => {
+		for (const key of moved) await SecureStore.deleteItemAsync(key);
 	});
 }
