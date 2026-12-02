@@ -1722,6 +1722,7 @@ type SessionPRThread struct {
 	ID       string             `json:"id"`
 	Path     string             `json:"path,omitempty"`
 	Line     int                `json:"line,omitempty"`
+	Side     string             `json:"side,omitempty" description:"LEFT when line counts in the old file (a comment on a deleted line); otherwise it counts in the new one."`
 	Resolved bool               `json:"resolved"`
 	Comments []SessionPRComment `json:"comments"`
 }
@@ -1939,7 +1940,7 @@ func newSessionPRThreads(in []contract.PullRequestThread) []SessionPRThread {
 		if comments == nil {
 			comments = []SessionPRComment{}
 		}
-		out = append(out, SessionPRThread{ID: th.ID, Path: th.Path, Line: th.Line, Resolved: th.Resolved, Comments: comments})
+		out = append(out, SessionPRThread{ID: th.ID, Path: th.Path, Line: th.Line, Side: th.Side, Resolved: th.Resolved, Comments: comments})
 	}
 	return out
 }

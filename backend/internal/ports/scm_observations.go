@@ -346,6 +346,10 @@ type SCMReviewThreadObservation struct {
 	Path string
 	// Line is the line number the thread is anchored to when supplied.
 	Line int
+	// Side is "LEFT" when Line counts in the old file (a comment on a deleted
+	// line), and empty otherwise. Left out of the JSON when empty: the review
+	// hash reads this struct, and an unchanged thread must keep its hash.
+	Side string `json:",omitempty"`
 	// Resolved is true when the provider marks the thread resolved.
 	Resolved bool
 	// IsBot is true when the thread's comments are all/primarily bot-authored.
