@@ -1,4 +1,3 @@
-import { AoError } from "../../../shared/telemetry/ao-error";
 import { ApprovalOverlay } from "../approvals/ApprovalOverlay";
 import { decideCloudApproval, listCloudApprovals } from "../approvals/cloudApprovals";
 import { APPROVAL_POLL_MS } from "../approvals/localApprovals";
