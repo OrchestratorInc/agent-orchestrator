@@ -24,6 +24,9 @@ func TestApprovalNotificationNeverCarriesTheSummary(t *testing.T) {
 	store := &recordingStore{}
 	mgr := notify.New(notify.Deps{Store: store})
 	n := approvalnotify.New(mgr, func(string) (string, domain.ProjectID) { return "Checkout flow", "" }, nil)
+	// This test checks what the push carries, not the delay before it: with
+	// the default 5 s hold it raced its own 5 s wait.
+	n.Delay = 0
 	gate.Observe(n.Observe)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
