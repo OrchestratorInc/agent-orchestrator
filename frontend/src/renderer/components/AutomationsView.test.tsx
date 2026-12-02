@@ -110,7 +110,8 @@ vi.mock("../hooks/useCloudModelCatalog", async (importOriginal) => {
 			return { catalog: active && !gap ? catalog : undefined, gap, loading: false, isFetching: false, query: { refetch: vi.fn() } };
 		},
 		useCloudAgentCatalogOptions: (orgId?: string) => (agent: string) => orgId
-			? { queryKey: ["cloud-models", orgId, agent], queryFn: async () => catalog, select: (listed: typeof catalog) => actual.cloudCatalogAsAgentCatalog(agent, listed) }
+			// An unreadable list is unreadable on the agent rail too.
+			? { queryKey: ["cloud-models", orgId, agent], queryFn: async () => { if (mocks.cloudCatalogGap) throw new Error("model list unavailable"); return catalog; }, select: (listed: typeof catalog) => actual.cloudCatalogAsAgentCatalog(agent, listed) }
 			: undefined,
 	};
 });
