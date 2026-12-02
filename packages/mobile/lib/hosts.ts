@@ -403,11 +403,20 @@ async function changeHeldHost(held: Pick<Host, "id" | "unidentifiedKey">, change
  */
 export async function saveHeldHost(held: Pick<Host, "id" | "unidentifiedKey">, edited: Host): Promise<string | null> {
 	const { token, fallbackToken, ...fields } = edited;
-	const id = await changeHeldHost(held, (host) => ({ ...fields, id: host.id, unidentifiedKey: host.unidentifiedKey }));
+	let id: string | null = null;
+	// The credentials are written in the same serialized step that resolves the
+	// machine's id: adoptHostIdentity moves them in its own step, so it can't
+	// move the old token over these or delete them half-way.
+	await mutateStored(async (stored) => {
+		const found = followHostId(held, stored);
+		if (found === null || !stored.some((host) => host.id === found)) return stored;
+		id = found;
+		await writeSecret(tokenKey(found), token);
+		await writeSecret(fallbackTokenKey(found), fallbackToken);
+		return stored.map((host) => host.id === found ? { ...fields, id: host.id, unidentifiedKey: host.unidentifiedKey } : host);
+	});
 	if (id === null) return null;
 	endpointRevisions.set(id, hostEndpointRevision(id) + 1);
-	await writeSecret(tokenKey(id), token);
-	await writeSecret(fallbackTokenKey(id), fallbackToken);
 	pairSavedChatMachines(savedConversationMachines({ ...edited, id }));
 	return id;
 }
@@ -442,20 +451,20 @@ export async function updateHeldHostAppearance(held: Pick<Host, "id" | "unidenti
 export async function adoptHostIdentity(oldId: string, hostId: string): Promise<void> {
 	if (oldId !== "" || hostId === "") return;
 
-	const token = (await SecureStore.getItemAsync(tokenKey(""))) ?? "";
-	let adopted = false;
-	await mutateStored((stored) => {
-		adopted = stored.some((h) => h.id === "");
+	// Read and moved inside the serialized step, so a save of the same machine
+	// (saveHeldHost) lands entirely before or after the move.
+	await mutateStored(async (stored) => {
+		if (!stored.some((h) => h.id === "")) return stored;
+		const token = await SecureStore.getItemAsync(tokenKey(""));
+		if (token) {
+			await SecureStore.setItemAsync(tokenKey(hostId), token);
+			await SecureStore.deleteItemAsync(tokenKey(""));
+		}
+		const fallbackToken = await SecureStore.getItemAsync(fallbackTokenKey(""));
+		if (fallbackToken) {
+			await SecureStore.setItemAsync(fallbackTokenKey(hostId), fallbackToken);
+			await SecureStore.deleteItemAsync(fallbackTokenKey(""));
+		}
 		return stored.map((h) => (h.id === "" ? { ...h, id: hostId } : h));
 	});
-	if (!adopted) return;
-	if (token) {
-		await SecureStore.setItemAsync(tokenKey(hostId), token);
-		await SecureStore.deleteItemAsync(tokenKey(""));
-	}
-	const fallbackToken = await SecureStore.getItemAsync(fallbackTokenKey(""));
-	if (fallbackToken) {
-		await SecureStore.setItemAsync(fallbackTokenKey(hostId), fallbackToken);
-		await SecureStore.deleteItemAsync(fallbackTokenKey(""));
-	}
 }

@@ -429,6 +429,26 @@ describe("adopting an identity", () => {
 		expect(secure.has("ao.hostToken.")).toBe(false);
 	});
 
+	// The machine adopts its id while an edit of it saves: the token the edit
+	// saved must end up under the adopted id, not be moved over or deleted.
+	it("keeps an edit's token when the machine adopts its id during the save", async () => {
+		const { saveHost, adoptHostIdentity, loadHosts, saveHeldHost } = await mod();
+		await saveHost({ id: "", name: "A", platform: "", endpoints: [lan("192.168.1.42")], token: "old-pw", lastConnected: 1 });
+		const [held] = await loadHosts();
+
+		const [saved] = await Promise.all([
+			saveHeldHost(held, { ...held, token: "new-pw", fallbackToken: "new-fallback" }),
+			adoptHostIdentity("", "h_a"),
+		]);
+
+		expect(saved).not.toBeNull();
+		const hosts = await loadHosts();
+		expect(hosts).toHaveLength(1);
+		expect(hosts[0]).toMatchObject({ id: "h_a", token: "new-pw", fallbackToken: "new-fallback" });
+		expect(secure.has("ao.hostToken.")).toBe(false);
+		expect(secure.has("ao.hostFallbackToken.")).toBe(false);
+	});
+
 	// Replaced by another machine saved without an id: an edit or a forget of
 	// the first must leave that machine, and its token, alone.
 	it("changes nothing for a machine read without an id once it was replaced", async () => {
