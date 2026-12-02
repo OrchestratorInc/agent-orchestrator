@@ -53,7 +53,8 @@ type providerSwitchActivityDetail struct {
 	// Silent hides the marker from the transcript when an untouched chat switched
 	// before its first message, while keeping the newest marker aligned with the
 	// current agent for permission-mode restoration.
-	Silent bool `json:"silent,omitempty"`
+	Silent       bool   `json:"silent,omitempty"`
+	ResumeTurnID string `json:"resumeTurnId,omitempty"`
 }
 
 // SwitchProvider performs an idle-only Chat-to-Chat handoff. It retains the
@@ -67,6 +68,9 @@ func (s *Service) SwitchProvider(ctx context.Context, id domain.SessionID, reque
 // SwitchProviderReport switches as SwitchProvider does and reports what it stopped
 // on the way. Picks for the agent already running are applied to it in place.
 func (s *Service) SwitchProviderReport(ctx context.Context, id domain.SessionID, request domain.ProviderSwitchRequest) (domain.ProviderSwitchResult, error) {
+	if strings.TrimSpace(request.ResumeTurnID) != "" {
+		return domain.ProviderSwitchResult{}, &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: "resuming on another agent requires a message sent with the switch"}
+	}
 	unlock, err := s.lockProviderSwitch(ctx, id)
 	if err != nil {
 		return domain.ProviderSwitchResult{}, err
@@ -104,6 +108,13 @@ func (s *Service) SwitchProviderAndSend(ctx context.Context, id domain.SessionID
 	delivered, err := s.messageDelivered(ctx, id, msg.ClientMessageID)
 	if err != nil {
 		return turn, false, err
+	}
+	request.ResumeTurnID = strings.TrimSpace(request.ResumeTurnID)
+	if request.ResumeTurnID != "" {
+		msg, err = s.resumeSwitchMessage(ctx, id, request, msg, delivered)
+		if err != nil {
+			return turn, false, err
+		}
 	}
 	if !delivered {
 		// A retry after the switch went through finds the target already active,

@@ -411,6 +411,96 @@ func TestResumeOnAnotherAgentHandsOverAFirstRequestThatHitTheLimit(t *testing.T)
 	}
 }
 
+func TestResumeOnAnotherAgentReplaysSavedRequest(t *testing.T) {
+	const middle = "unique requirement: keep the billing schema backward compatible"
+	image := ports.ChatContent{Type: "image", Data: "aGk=", MIMEType: "image/png"}
+	for _, tc := range []struct {
+		name    string
+		text    string
+		content []ports.ChatContent
+	}{
+		{name: "image only", content: []ports.ChatContent{image}},
+		{name: "long text", text: strings.Repeat("a", 3000) + middle + strings.Repeat("b", 3000)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, _, driver := newEditHarness(t, false, ports.ChatCapabilityImages)
+			ctx := context.Background()
+			limited, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+				Text: tc.text, Content: tc.content, Origin: domain.MessageOriginHuman,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: limited.ProviderTurnID},
+				ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: limited.ProviderTurnID,
+					TurnState: domain.TurnStateFailed, Err: errors.New(timedUsageLimit)})
+			failedTurnSnapshot(t, h, limited.ID)
+
+			request := domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, ResumeTurnID: limited.ID, IdempotencyKey: "replay-switch"}
+			message := ports.ChatUserMessage{Text: "Carry on with the unfinished request.", Origin: domain.MessageOriginHuman, ClientMessageID: "replay-resume"}
+			if _, switched, err := h.svc.SwitchProviderAndSend(ctx, testSession, request, message); err != nil || !switched {
+				t.Fatalf("resume = switched %v, %v", switched, err)
+			}
+			driver.mu.Lock()
+			target := driver.fresh
+			driver.mu.Unlock()
+			sent := target.sentMessages()
+			if len(sent) != 1 {
+				t.Fatalf("target received %d messages, want one", len(sent))
+			}
+			if tc.text != "" && !strings.Contains(sent[0].Text, tc.text) {
+				t.Fatalf("target did not receive the full request, including its middle requirement: %q", sent[0].Text)
+			}
+			if len(tc.content) > 0 && !slices.ContainsFunc(sent[0].Content, func(block ports.ChatContent) bool {
+				return block.Type == image.Type && block.Data == image.Data && block.MIMEType == image.MIMEType
+			}) {
+				t.Fatalf("target did not receive the saved image: %+v", sent[0].Content)
+			}
+			if _, switched, err := h.svc.SwitchProviderAndSend(ctx, testSession, request, message); err != nil || !switched {
+				t.Fatalf("duplicate resume = switched %v, %v", switched, err)
+			}
+			if got := len(target.sentMessages()); got != 1 {
+				t.Fatalf("duplicate resume delivered %d messages, want one", got)
+			}
+		})
+	}
+}
+
+func TestResumeOnAnotherAgentRefusesUnsupportedImageBeforeSwitch(t *testing.T) {
+	h, _, driver := newEditHarness(t, false)
+	ctx := context.Background()
+	caps := productionCaps()
+	caps[ports.ChatCapabilityImages] = true
+	h.conv.setCapabilities(caps)
+	limited, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Origin: domain.MessageOriginHuman,
+		Content: []ports.ChatContent{{Type: "image", Data: "aGk=", MIMEType: "image/png"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: limited.ProviderTurnID},
+		ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: limited.ProviderTurnID,
+			TurnState: domain.TurnStateFailed, Err: errors.New(timedUsageLimit)})
+	failedTurnSnapshot(t, h, limited.ID)
+	_, switched, err := h.svc.SwitchProviderAndSend(ctx, testSession,
+		domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, ResumeTurnID: limited.ID},
+		ports.ChatUserMessage{Text: "Carry on.", ClientMessageID: "unsupported-image"})
+	var refusal *domain.ProviderSwitchError
+	if switched || !errors.As(err, &refusal) || refusal.Kind != domain.ProviderSwitchRefusalUnsupported || !strings.Contains(err.Error(), "image attachments are unsupported") {
+		t.Fatalf("unsupported image resume = switched %v, %v; want explicit refusal", switched, err)
+	}
+	if record, found, err := h.st.GetSession(ctx, testSession); err != nil || !found || record.Harness != domain.HarnessCodex {
+		t.Fatalf("session = %+v, found %v, %v; want source unchanged", record, found, err)
+	}
+	driver.mu.Lock()
+	starts := driver.startCalls
+	driver.mu.Unlock()
+	if starts != 1 {
+		t.Fatalf("started %d agents, want only the original source", starts)
+	}
+}
+
 // A switch that does not resume anything hands over only what finished.
 func TestPlainProviderSwitchLeavesTheLimitedRequestOutOfTheNote(t *testing.T) {
 	h, _, driver := newEditHarness(t, false)

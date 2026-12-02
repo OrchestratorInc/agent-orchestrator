@@ -81,6 +81,81 @@ func (s *Service) unfinishedRequest(ctx context.Context, conversationID, turnID 
 	return request, nil
 }
 
+// resumeSwitchMessage reconstructs the actual request independently of the
+// bounded handoff note. Use the saved delivery blocks and the target's probed
+// capabilities before switching, so unsupported attachments cannot be lost.
+// A delivered client message is reconstructed the same way for idempotent
+// retries, without needing the original provider branch to still be active.
+func (s *Service) resumeSwitchMessage(ctx context.Context, id domain.SessionID, request domain.ProviderSwitchRequest, msg ports.ChatUserMessage, delivered bool) (ports.ChatUserMessage, error) {
+	refuse := func(detail string, cause error) (ports.ChatUserMessage, error) {
+		return msg, &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: detail, Cause: cause}
+	}
+	if msg.Continuation {
+		return refuse("resuming a usage-limited request requires a plain message", nil)
+	}
+	conversation, err := s.store.ConversationForSession(ctx, id)
+	if err != nil {
+		return msg, err
+	}
+	prompt, err := s.store.RetryPrompt(ctx, conversation.ID, request.ResumeTurnID)
+	if errors.Is(err, domain.ErrNoConversationTurn) {
+		return refuse("the request to resume is no longer available; send a new instruction", err)
+	}
+	if err != nil {
+		return msg, fmt.Errorf("read the saved request to resume: %w", err)
+	}
+	// Reconstruct even on a duplicate to preserve the original client payload
+	// hash. No capability probe is necessary for a message already accepted.
+	caps := ports.ChatCapabilities{
+		ports.ChatCapabilityImages:          true,
+		ports.ChatCapabilityEmbeddedContext: true,
+		ports.ChatCapabilityResourceLinks:   true,
+	}
+	if !delivered {
+		record, err := s.requireChatSession(ctx, id)
+		if err != nil {
+			return msg, err
+		}
+		if record.Harness == request.TargetHarness {
+			// A retry may find the target already active after an unanswered
+			// switch-and-send. Only the matching Resume handoff authorizes it.
+			marker, found := s.latestSwitchMarker(ctx, conversation.ID)
+			if !found || marker.BranchID != conversation.ActiveBranchID || marker.ResumeTurnID != request.ResumeTurnID {
+				return refuse("the request to resume no longer belongs to this switch; send a new instruction", nil)
+			}
+		}
+		driver, err := s.drivers.Driver(request.TargetHarness)
+		if err != nil {
+			return refuse("the selected agent cannot accept the saved request", err)
+		}
+		caps, err = s.driverCapabilities(ctx, request.TargetHarness, driver)
+		if err != nil {
+			return refuse("cannot check whether the selected agent accepts the saved request", err)
+		}
+	}
+	content, err := retryPromptContent(prompt.DeliveryContentJSON, caps)
+	if err != nil {
+		return refuse(fmt.Sprintf("cannot resume the saved request on %s: %v", request.TargetHarness, err), err)
+	}
+	text := cmp.Or(prompt.ProviderInputText, prompt.Text)
+	if prompt.Continuation {
+		if original := continuedRequest(prompt.DeliveryContentJSON); original != "" {
+			text = original
+		}
+	}
+	if strings.TrimSpace(text) == "" && len(content) == 0 {
+		return refuse("the request to resume has no content; send a new instruction", nil)
+	}
+	if strings.TrimSpace(text) != "" {
+		msg.Text += "\n\nFull unfinished request:\n" + text
+	}
+	msg.Content = append(content, msg.Content...)
+	if err := validateFileReferenceContent(msg, string(id)); err != nil {
+		return refuse(fmt.Sprintf("cannot resume the saved attachments: %v", err), err)
+	}
+	return msg, nil
+}
+
 // continuedRequest is the original request a Continue prompt quotes in its
 // internal context block, or "" when it has none.
 func continuedRequest(deliveryContentJSON string) string {

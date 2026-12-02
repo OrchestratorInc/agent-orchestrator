@@ -96,6 +96,7 @@ func (s *Service) commitProviderSwitch(
 			TargetAutoCompactWindow: source.autoCompactWindow,
 			PermissionMode:          source.permissions,
 			Silent:                  !source.recordMarker,
+			ResumeTurnID:            request.ResumeTurnID,
 		}
 		if source.chatPermissions != source.permissions {
 			marker.ChatPermissionMode = source.chatPermissions
