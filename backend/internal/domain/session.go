@@ -486,7 +486,8 @@ type SessionRecord struct {
 	// commit. A seed carrying AutomationRunID alone is not proof that its
 	// workspace/controller launch completed.
 	AutomationLaunchCompleted bool `json:"-"`
-	// ParentSessionID is the session that started this one.
+	// ParentSessionID is the session that started this one. Empty for a
+	// session a person started, or after the parent was deleted.
 	ParentSessionID SessionID `json:"parentSessionId,omitempty"`
 	// StartedByUser marks a worker the user started themselves, not an orchestrator, issue intake or a
 	// schedule. Orchestrator V2 saves its reports without delivering them.
