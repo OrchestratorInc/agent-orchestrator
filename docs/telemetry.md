@@ -1776,8 +1776,8 @@ that waitlist as described in the [privacy policy](https://orchestrator.inc/priv
   `ao.orchestrators.spawned` and `ao.orchestrators.spawn_failed`) are instead
   sent at most once per session and event name, with a ceiling of 2,000 per
   event name per day, so a burst of real session starts is counted in full.
-  An event that names no session (such as a start that failed before its
-  session existed) has only the daily ceiling. See
+  Start failures and cancellations name no session, so they have only the
+  daily ceiling. See
   [PostHog cost controls](posthog-cost-controls.md).
 - Remote HTTP 5xx events contain only a count and rollup window. The minute
   rollup and daily rate limit bound them. Reportable HTTP errors still go to

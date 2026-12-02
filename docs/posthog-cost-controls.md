@@ -292,12 +292,17 @@ limit instead:
 
 - No per-minute cap.
 - At most one export per session and event name: the limiter remembers the
-  session's hash for a week and drops a repeat. Opening an orchestrator that
-  is already running therefore does not count as another start, and a retried
-  start that fails again under the same session counts once.
-- A ceiling of 2,000 per event name per install per day, as the runaway
-  backstop. An event that names no session (a start that failed before its
-  session existed) has only this ceiling.
+  session's hash for a week, in memory, and drops a repeat. Opening an
+  orchestrator that is already running in the same window therefore does not
+  count as another start. The memory starts empty when the daemon or the
+  window restarts; `ao.sessions.ended` is also claimed once per session in the
+  database, and the other names are sent once by the code that sends them.
+- A ceiling of 2,000 per event name per day, as the runaway backstop, counted
+  per daemon run and per desktop window like the other caps. Start failures
+  and cancellations (`ao.sessions.spawn_failed`,
+  `ao.sessions.spawn_cancelled`, `ao.orchestrators.spawn_failed`) name no
+  session, so they are never deduplicated: a start retried in a loop that
+  keeps failing is counted on every attempt, up to this ceiling.
 
 Every other event name keeps its limits.
 
