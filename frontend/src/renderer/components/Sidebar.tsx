@@ -1847,8 +1847,9 @@ const ProjectItem = memo(function ProjectItem({
 				? ("unread" as const)
 				: null;
 	const { sessions: ordered, setSessionOrder, sessionLimit } = useSidebarGroup(visibleSessions, SIDEBAR_PROJECT_SESSION_LIMIT, "project");
-	// As a tree, each session follows the session that started it, with the
-	// orchestrator or archived session that started it shown as its parent.
+	// As a tree, each session follows the session that started it, an archived
+	// one included. The project row stands for its orchestrators, so a session
+	// an orchestrator started sits directly under it.
 	const sessionTree = useViewPreferencesStore((state) => state.sessionTree);
 	const { sessions, sessionDepths, stackPlacement } = useMemo(() => {
 		if (!sessionTree) {
@@ -4271,9 +4272,13 @@ function ShowMoreRow({
 	);
 }
 
-/** A list's rows as a tree, with each row's depth for its indent. */
+/**
+ * A list's rows as a tree, with each row's depth for its indent. Unlisted
+ * ancestors come from `context`, except orchestrators: the project row already
+ * stands for them.
+ */
 function treeRows(ordered: WorkspaceSession[], context: WorkspaceSession[]) {
-	const rows = nestInOrder(ordered, context);
+	const rows = nestInOrder(ordered, context.filter((session) => !isOrchestratorSession(session)));
 	return { sessions: rows.map((row) => row.session), sessionDepths: new Map(rows.map((row) => [row.session.id, row.depth])) };
 }
 
