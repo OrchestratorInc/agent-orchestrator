@@ -2,4 +2,4 @@
 
 package chat_test
 
-const settingsPropertyChecks = "2"
+const settingsPropertyChecks = "3"

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"os"
 	"testing"
 	"time"
 
@@ -16,20 +17,15 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 )
 
-// Each input builds a SQLite-backed harness (~0.4 s, ~13 s under -race), so each
-// boundary checks settingsPropertyChecks inputs unless -rapid.checks is given.
-func init() {
-	if err := flag.Set("rapid.checks", settingsPropertyChecks); err != nil {
-		panic(err)
-	}
-}
-
 // Whatever settings a conversation was last given, every boundary that
 // relaunches its provider (an edited message replayed into a fresh provider
 // conversation, one forked natively, or an activated branch) starts the
 // replacement with them, and the picker shows them afterwards. Guards
 // c3e7a1dc1e (#8713) and e768bd2533 (#8998).
 func TestConversationSettingsSurviveEveryRelaunch(t *testing.T) {
+	// Each input builds its own SQLite-backed harness (~0.4 s, ~3 s under
+	// -race), so each boundary checks settingsPropertyChecks inputs.
+	limitRapidChecks(t, settingsPropertyChecks)
 	for _, boundary := range []string{"edit-replay", "edit-fork", "branch"} {
 		t.Run(boundary, func(t *testing.T) {
 			rapid.Check(t, func(rt *rapid.T) { settingsSurviveRelaunch(t, rt, boundary) })
@@ -138,6 +134,25 @@ func settingsSurviveRelaunch(t *testing.T, rt *rapid.T, boundary string) {
 	if shown.Model != want.Model || shown.ReasoningEffort != want.ReasoningEffort || shown.ApprovalMode != want.ApprovalMode {
 		rt.Fatalf("%s: picker shows %+v, want the conversation's %+v", boundary, shown, want)
 	}
+}
+
+// limitRapidChecks sets -rapid.checks for the calling test only. rapid's flags
+// are process-wide, so setting it in init() would cap every rapid test in the
+// package. A count asked for with -rapid.checks or RAPID_CHECKS is kept.
+func limitRapidChecks(t *testing.T, checks string) {
+	t.Helper()
+	f := flag.Lookup("rapid.checks")
+	if f == nil || f.Value.String() != f.DefValue || os.Getenv("RAPID_CHECKS") != "" {
+		return
+	}
+	if err := flag.Set("rapid.checks", checks); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := flag.Set("rapid.checks", f.DefValue); err != nil {
+			t.Error(err)
+		}
+	})
 }
 
 func awaitSettingsSnapshot(rt *rapid.T, h *harness, pred func(store.ConversationSnapshot) bool) {
