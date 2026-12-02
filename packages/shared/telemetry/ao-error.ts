@@ -1,7 +1,21 @@
+import type { ErrorId } from "./error-id";
+
+export interface AoErrorOptions extends ErrorOptions {
+	/** The error ID of the place this error is created at. */
+	errorId?: ErrorId;
+}
+
+// The property exists only on an error that was given an ID, so an error
+// without one has the same shape as before.
+export interface AoError {
+	readonly errorId?: ErrorId;
+}
+
 // Application errors carry a stable code independent of their display text.
 export class AoError extends Error {
-	constructor(readonly code: string, message: string, options?: ErrorOptions) {
+	constructor(readonly code: string, message: string, options?: AoErrorOptions) {
 		super(message, options);
+		if (options?.errorId) (this as { errorId?: ErrorId }).errorId = options.errorId;
 	}
 }
 

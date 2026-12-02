@@ -91,7 +91,7 @@ export function BuildInfoTooltip({ children }: { children: React.ReactNode }) {
               {channelLabel}
             </span>
             {version ? (
-              <span className="truncate font-mono text-[11px] text-muted-foreground">
+              <span className="truncate font-mono text-caption text-muted-foreground">
                 v{version}
               </span>
             ) : null}
@@ -101,7 +101,7 @@ export function BuildInfoTooltip({ children }: { children: React.ReactNode }) {
             // (the tooltip ignores the pointer, so a title attribute could never reveal it).
             <div className="flex items-start gap-1.5 border-t border-border pt-2 text-muted-foreground">
               <GitBranch aria-hidden="true" className="mt-px size-3 shrink-0" />
-              <span className="min-w-0 font-mono text-[11px] [overflow-wrap:anywhere]">{DEV_BUILD_INFO.branch}</span>
+              <span className="min-w-0 font-mono text-caption [overflow-wrap:anywhere]">{DEV_BUILD_INFO.branch}</span>
             </div>
           ) : null}
         </div>

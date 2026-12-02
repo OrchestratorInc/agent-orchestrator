@@ -79,3 +79,25 @@ func TestEffortFlagSupportedRunsVersion(t *testing.T) {
 		t.Fatal("a missing binary reported a known version")
 	}
 }
+
+func TestProbeEffortFlagResolvesTheInstalledCLI(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a POSIX shell script as the fake Kiro CLI")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "kiro-cli"), []byte("#!/bin/sh\necho \"kiro-cli 2.5.0\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	t.Setenv("HOME", t.TempDir())
+
+	if supported, known, version := ProbeEffortFlag(context.Background()); supported || !known || version != "2.5.0" {
+		t.Fatalf("ProbeEffortFlag = %v, %v, %q; want known, unsupported, 2.5.0", supported, known, version)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, known, _ := ProbeEffortFlag(ctx); known {
+		t.Fatal("an unresolvable binary reported a known version")
+	}
+}
