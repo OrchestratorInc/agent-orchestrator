@@ -148,12 +148,53 @@ type Service struct {
 	providerSwitches   sync.Map // domain.SessionID -> chan struct{}, one switch at a time
 	terminalSwitcher   TerminalProviderSwitcher
 	agentChoices       AgentChoiceRecorder
+	turnContext        TurnContext
 }
 
 // SetReportCoordinator installs the report piggyback hook after daemon wiring
 // has constructed both services.
 func (s *Service) SetReportCoordinator(coordinator *reportsvc.Coordinator) {
 	s.reports = coordinator
+}
+
+// TurnContext adds context the session should know about to the user's next
+// message, without a turn of its own: a bot's changed settings, say. Text is
+// empty when there is nothing to add. accept is called once the message is
+// recorded; until then the context stays pending, so a refused message does
+// not lose it.
+type TurnContext interface {
+	PrepareTurnContext(ctx context.Context, id domain.SessionID) (text string, accept func(context.Context) error, err error)
+}
+
+// SetTurnContext installs the hidden turn-context hook after daemon wiring has
+// constructed both services.
+func (s *Service) SetTurnContext(provider TurnContext) {
+	s.turnContext = provider
+}
+
+// The turn-context envelope trails the user's message, after any worker
+// reports, and is hidden from the timeline like them.
+const (
+	turnContextOpen  = "<ao-bot-context>"
+	turnContextClose = "</ao-bot-context>"
+)
+
+// withTurnContext appends pending turn context to a message the user sent.
+// The context only rides along: failing to read it never blocks the message.
+func (s *Service) withTurnContext(ctx context.Context, id domain.SessionID, msg *ports.ChatUserMessage) func(context.Context) error {
+	if s.turnContext == nil || !domain.UserSentMessage(msg.Origin, msg.SenderSessionID, msg.AuthoredByUser) {
+		return nil
+	}
+	text, accept, err := s.turnContext.PrepareTurnContext(ctx, id)
+	if err != nil {
+		s.log.Warn("chat: read pending turn context", "session", id, "error", err)
+		return nil
+	}
+	if strings.TrimSpace(text) == "" {
+		return nil
+	}
+	msg.Text += "\n\n" + turnContextOpen + "\n" + text + "\n" + turnContextClose
+	return accept
 }
 
 // controllerGate serializes start/stop for one session without making provider
@@ -1678,6 +1719,7 @@ func (s *Service) Send(
 		}
 		msg.Text = reports.AppendToUserMessage(msg.Text)
 	}
+	acceptTurnContext := s.withTurnContext(ctx, id, &msg)
 	var turn domain.ConversationTurn
 	if record.ProvisionState.IsProvisioning() || record.HibernatedAt != nil || behindAccountMove {
 		// Keep messages on the durable queue until provisioning finishes so a
@@ -1731,6 +1773,12 @@ func (s *Service) Send(
 		}
 		if err := s.reports.AcceptPiggyback(ctx, reports); err != nil {
 			return domain.ConversationTurn{}, fmt.Errorf("acknowledge worker reports: %w", err)
+		}
+	}
+	if acceptTurnContext != nil && turn.ID != "" {
+		// A retried client message (no new turn) leaves the context pending.
+		if err := acceptTurnContext(ctx); err != nil {
+			s.log.Warn("chat: settle delivered turn context", "session", id, "error", err)
 		}
 	}
 	return turn, nil

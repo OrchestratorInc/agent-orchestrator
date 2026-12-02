@@ -135,6 +135,8 @@ func (f *fakeSessions) Restore(_ context.Context, id domain.SessionID) error {
 }
 
 type fakeFolders struct {
+	pending   map[domain.BotID]string
+	marks     int
 	events    *[]string
 	syncErr   error
 	removeErr error
@@ -144,6 +146,26 @@ type fakeFolders struct {
 func (f *fakeFolders) SyncBotHome(_ context.Context, home domain.SessionID) error {
 	*f.events = append(*f.events, "sync "+string(home))
 	return f.syncErr
+}
+
+func (f *fakeFolders) MarkBotContextPending(bot domain.BotID) error {
+	if f.pending == nil {
+		f.pending = map[domain.BotID]string{}
+	}
+	f.marks++
+	f.pending[bot] = fmt.Sprintf("token-%d", f.marks)
+	return nil
+}
+
+func (f *fakeFolders) PendingBotContext(bot domain.BotID) (string, error) {
+	return f.pending[bot], nil
+}
+
+func (f *fakeFolders) ClearBotContextPending(bot domain.BotID, token string) error {
+	if f.pending[bot] == token {
+		delete(f.pending, bot)
+	}
+	return nil
 }
 
 func (f *fakeFolders) RemoveBotFolders(_ context.Context, id domain.BotID) error {
@@ -295,8 +317,10 @@ func TestCreateDeletesBotWhenHomeSessionFails(t *testing.T) {
 	}
 }
 
-func TestUpdateSendsContextOnlyWhenPromptChanges(t *testing.T) {
-	svc, _, sessions := newTestService(t)
+// A settings change never messages the home session or starts a turn: it
+// waits for the user's next message, which carries the latest settings once.
+func TestUpdateWaitsForTheNextMessageAndOnlyWhenPromptChanges(t *testing.T) {
+	svc, _, sessions, folders := newTestServiceWithFolders(t)
 	ctx := context.Background()
 	bot, err := svc.Create(ctx, CreateInput{Name: "b", Color: "blue", Repos: []RepoInput{{Path: "/src/web"}}})
 	if err != nil {
@@ -306,24 +330,61 @@ func TestUpdateSendsContextOnlyWhenPromptChanges(t *testing.T) {
 	if _, err := svc.Update(ctx, bot.ID, UpdateInput{Color: &color}); err != nil {
 		t.Fatal(err)
 	}
-	if len(sessions.sent[bot.HomeSessionID]) != 0 {
-		t.Fatalf("color change sent context: %v", sessions.sent)
+	if text, _, err := svc.PrepareTurnContext(ctx, bot.HomeSessionID); err != nil || text != "" {
+		t.Fatalf("color change left context %q, %v", text, err)
 	}
-	objective := "Keep CI green"
-	updated, err := svc.Update(ctx, bot.ID, UpdateInput{Objective: &objective})
-	if err != nil {
+	for _, objective := range []string{"Fix flaky tests", "Keep CI green"} {
+		if _, err := svc.Update(ctx, bot.ID, UpdateInput{Objective: &objective}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(sessions.sent[bot.HomeSessionID]) != 0 {
+		t.Fatalf("settings change sent a message: %q", sessions.sent[bot.HomeSessionID])
+	}
+	text, accept, err := svc.PrepareTurnContext(ctx, bot.HomeSessionID)
+	if err != nil || !strings.Contains(text, "Keep CI green") || strings.Contains(text, "Fix flaky tests") || !strings.Contains(text, "`web`") {
+		t.Fatalf("next message context = %q, %v; want the latest settings once", text, err)
+	}
+	if err := accept(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if updated.Color != "red" || updated.Objective != objective {
-		t.Fatalf("updated = %+v", updated)
+	if text, _, _ := svc.PrepareTurnContext(ctx, bot.HomeSessionID); text != "" {
+		t.Fatalf("delivered context still pending: %q", text)
 	}
-	msgs := sessions.sent[bot.HomeSessionID]
-	if len(msgs) != 1 || !strings.Contains(msgs[0], "Keep CI green") || !strings.Contains(msgs[0], "`web`") {
-		t.Fatalf("context messages = %q", msgs)
+	if len(folders.pending) != 0 {
+		t.Fatalf("pending = %v", folders.pending)
 	}
 	bad := ""
 	if _, err := svc.Update(ctx, bot.ID, UpdateInput{Name: &bad}); !errors.Is(err, domain.ErrInvalidBotName) {
 		t.Fatalf("empty name err = %v", err)
+	}
+}
+
+// A change made while an update is on its way is not cleared with it.
+func TestAChangeDuringDeliveryStaysPending(t *testing.T) {
+	svc, _, _ := newTestService(t)
+	ctx := context.Background()
+	bot, err := svc.Create(ctx, CreateInput{Name: "b", Color: "blue", Repos: []RepoInput{{Path: "/src/web"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := "First"
+	if _, err := svc.Update(ctx, bot.ID, UpdateInput{Objective: &first}); err != nil {
+		t.Fatal(err)
+	}
+	_, accept, err := svc.PrepareTurnContext(ctx, bot.HomeSessionID)
+	if err != nil || accept == nil {
+		t.Fatalf("prepare: %v", err)
+	}
+	second := "Second"
+	if _, err := svc.Update(ctx, bot.ID, UpdateInput{Objective: &second}); err != nil {
+		t.Fatal(err)
+	}
+	if err := accept(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if text, _, _ := svc.PrepareTurnContext(ctx, bot.HomeSessionID); !strings.Contains(text, "Second") {
+		t.Fatalf("change made during delivery lost: %q", text)
 	}
 }
 
@@ -345,13 +406,18 @@ func TestReplaceReposKeepsIDsOfKeptRepos(t *testing.T) {
 	if repos[1].Name != "docs" || repos[1].ID == before[1].ID {
 		t.Fatalf("new repo = %+v", repos[1])
 	}
-	msgs := sessions.sent[bot.HomeSessionID]
-	if len(msgs) != 1 || !strings.Contains(msgs[0], "`docs`") || strings.Contains(msgs[0], "`api`") {
-		t.Fatalf("context messages = %q", msgs)
+	// Adding a repo is a plain call: the copies are synced, and nothing is
+	// sent to the home session.
+	if got := strings.Join(*sessions.events, ","); got != "sync home-1" {
+		t.Fatalf("events = %s; want only the copy sync, no message", got)
 	}
-	// The home session's copies change before it is told about them.
-	if got := strings.Join(*sessions.events, ","); got != "sync home-1,send home-1" {
-		t.Fatalf("events = %s", got)
+	text, _, err := svc.PrepareTurnContext(ctx, bot.HomeSessionID)
+	if err != nil || !strings.Contains(text, "`docs`") || strings.Contains(text, "`api`") {
+		t.Fatalf("next message context = %q, %v", text, err)
+	}
+	// Only the home session carries it.
+	if text, _, _ := svc.PrepareTurnContext(ctx, "someone-else"); text != "" {
+		t.Fatalf("another session got the bot's context: %q", text)
 	}
 }
 
@@ -579,5 +645,32 @@ func TestInvokeStopsWhenTheHomeCopiesCannotBeSynced(t *testing.T) {
 	// Saving repos still succeeds; the sync there stays best effort.
 	if _, err := svc.ReplaceRepos(ctx, bot.ID, []RepoInput{{Path: "/src/web"}}); err != nil {
 		t.Fatalf("ReplaceRepos with a failing sync: %v", err)
+	}
+}
+
+// Any settings change, not only the objective, waits silently for the user's
+// next message.
+func TestASettingsChangeWaitsForTheNextMessage(t *testing.T) {
+	svc, _, sessions := newTestService(t)
+	ctx := context.Background()
+	bot, err := svc.Create(ctx, CreateInput{Name: "b", Color: "blue", Repos: []RepoInput{{Path: "/src/web"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := bot.Settings
+	settings.Rules = "Never push to main."
+	if _, err := svc.Update(ctx, bot.ID, UpdateInput{Settings: &settings}); err != nil {
+		t.Fatal(err)
+	}
+	settings.Worker = domain.RoleOverride{Harness: domain.HarnessCodex}
+	if _, err := svc.Update(ctx, bot.ID, UpdateInput{Settings: &settings}); err != nil {
+		t.Fatal(err)
+	}
+	if len(sessions.sent[bot.HomeSessionID]) != 0 {
+		t.Fatalf("settings change sent a message: %q", sessions.sent[bot.HomeSessionID])
+	}
+	text, _, err := svc.PrepareTurnContext(ctx, bot.HomeSessionID)
+	if err != nil || !strings.Contains(text, "Never push to main.") {
+		t.Fatalf("next message context = %q, %v", text, err)
 	}
 }

@@ -183,15 +183,17 @@ func (m *Manager) botSystemPrompt(ctx context.Context, src SessionSource, id dom
 	return buildBotSystemPromptText(src.Kind, src.promptContext(all), userTimeZone(ctx, m.dataDir), additional), nil
 }
 
-// botContextUpdate is what a running home session receives when its
-// objective, repos or rules change, instead of being restarted.
+// botContextUpdate is what a running home session gets, with the user's next
+// message, after its objective, repos or rules changed, instead of being
+// restarted.
 func botContextUpdate(c botPromptContext) string {
-	sections := append([]string{"Your settings changed. This replaces the earlier focus, repos and rules. No reply needed."}, botContextSections(c)...)
+	sections := append([]string{"Your settings changed since your last turn. This replaces the earlier focus, repos and rules."}, botContextSections(c)...)
 	return strings.Join(sections, "\n\n")
 }
 
-// BotContextUpdate is the note a running home session receives when its
-// bot's objective, repos or rules change, instead of being restarted. A
+// BotContextUpdate is the note a running home session gets, as hidden context
+// on the user's next message, after its bot's objective, repos or rules
+// changed, instead of being restarted. A
 // restarted or restored home session reads the same context from its system
 // prompt, which is rebuilt from the bot as it is then.
 func BotContextUpdate(bot domain.Bot, repos []domain.BotRepo) string {
