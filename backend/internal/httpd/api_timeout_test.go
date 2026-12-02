@@ -512,9 +512,10 @@ func TestResumeAgentRouteUsesExtendedTimeout(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatalf("POST resume-agent status = %d, want 200; body=%s", response.Code, response.Body.String())
 	}
+	want := 2*ports.ChatStartLimit + time.Minute
 	budget := <-svc.resumeBudget
-	if budget < 9*time.Minute || budget > 10*time.Minute {
-		t.Fatalf("resume-agent budget = %s, want about 10 minutes", budget)
+	if budget < want-time.Minute || budget > want {
+		t.Fatalf("resume-agent budget = %s, want about %s", budget, want)
 	}
 }
 
@@ -534,8 +535,9 @@ func TestResumeAgentRouteExtendsBudgetForSetup(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatalf("POST resume-agent status = %d, want 200; body=%s", response.Code, response.Body.String())
 	}
-	if budget := <-svc.resumeBudget; budget < 29*time.Minute || budget > 30*time.Minute {
-		t.Fatalf("resume-agent budget with 20 minutes of Setup = %s, want about 30 minutes", budget)
+	want := 2*ports.ChatStartLimit + time.Minute + 20*time.Minute
+	if budget := <-svc.resumeBudget; budget < want-time.Minute || budget > want {
+		t.Fatalf("resume-agent budget with 20 minutes of Setup = %s, want about %s", budget, want)
 	}
 }
 
