@@ -2575,16 +2575,27 @@ function commandFileRead(activity: ConversationActivity): FileRead | undefined {
 	if (!file || file.startsWith("-") || /['"]/.test(file)) return undefined;
 	const flags = args.slice(0, -1).join(" ");
 	let start: number | undefined;
+	// How many lines a range asked for (`head -N`, `sed -n 'A,Bp'`), to check its numbers by.
+	let expected: number | undefined;
 	if (binary === "cat" && (flags === "" || flags === "-n")) start = 1;
 	// nl numbers its own lines, which readFileLines takes as given.
 	else if (binary === "nl" && /^(?:|-ba|-b a)$/.test(flags)) start = undefined;
-	else if (binary === "head" && /^(?:|-\d+|-n ?\d+)$/.test(flags)) start = 1;
-	else if (binary === "sed") {
-		const range = /^-n (\d+)(?:,\d+)?p$/.exec(flags);
+	else if (binary === "head" && /^(?:|-\d+|-n ?\d+)$/.test(flags)) {
+		start = 1;
+		expected = Number(/\d+/.exec(flags)?.[0] ?? 10);
+	} else if (binary === "sed") {
+		const range = /^-n (\d+)(?:,(\d+))?p$/.exec(flags);
 		if (!range) return undefined;
 		start = Number(range[1]);
+		const end = range[2] === undefined ? start : Number(range[2]);
+		expected = end >= start ? end - start + 1 : 1;
 	} else return undefined;
-	const lines = readFileLines(detail.output, start);
+	let lines = readFileLines(detail.output, start);
+	if (!lines) return undefined;
+	// A harness trims the blank lines an output starts and ends with, so a range that
+	// came back short may have lost its first lines, and counting from its start would
+	// number every line after them wrong. Without all its lines, it shows unnumbered.
+	if (expected !== undefined && lines.lines.length !== expected) lines = readFileLines(detail.output);
 	if (!lines) return undefined;
 	return { path: file, label: fileCardPath(file, { cwd: detail.cwd }), file: lines };
 }

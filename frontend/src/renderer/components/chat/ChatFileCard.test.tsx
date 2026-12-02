@@ -108,6 +108,28 @@ describe("file cards in the timeline", () => {
 		expect(document.querySelector('[data-chat-file-card="read"]')).not.toBeNull();
 	});
 
+	it("leaves a range's lines unnumbered when the output came back short of the range", () => {
+		const open = (command: string, output: string) => {
+			const view = render(<ActivityRow activity={activity({ summary: "read", detail: { command, output, exitCode: 0 } })} />);
+			fireEvent.click(screen.getAllByRole("button")[0]!);
+			const text = document.querySelector('[data-chat-file-card="read"]')?.textContent;
+			view.unmount();
+			return text;
+		};
+		// docs/PLAN.md is "# Plan", a blank line, then this one. The harness trimmed the
+		// blank line 2 off the front, so numbering this line 2 would be wrong.
+		const trimmed = open("sed -n '2,3p' docs/PLAN.md", "Shipping rules for the demo shop.");
+		expect(trimmed).toContain("Shipping rules for the demo shop.");
+		expect(trimmed).not.toMatch(/\dShipping/);
+		// A range that came back whole keeps its numbers.
+		expect(open("sed -n '2,3p' docs/PLAN.md", "\nShipping rules for the demo shop.\n")).toMatch(/2\s*3Shipping rules/);
+		expect(open("head -3 README.md", "# Demo\nA shop.\nShipping rules.\n")).toContain("1# Demo2A shop.3Shipping rules.");
+		// Short of its count: unnumbered, not counted from 1.
+		const short = open("head -n 3 README.md", "A shop.\nShipping rules.\n");
+		expect(short).toContain("A shop.");
+		expect(short).not.toMatch(/\dA shop/);
+	});
+
 	it("shows sed -n's lines numbered from where it started, and a piped read as a command", () => {
 		const { unmount } = render(
 			<ActivityRow
