@@ -28,7 +28,7 @@ func testReviewer(help, version string) *Reviewer {
 
 // signInReviewer answers `agy models` with the given output and error.
 func signInReviewer(models string, modelsErr error) *Reviewer {
-	r := testReviewer(strings.Join(requiredFlags, "\n"), "1.1.9")
+	r := testReviewer(strings.Join(requiredFlags, "\n"), "1.5.18")
 	base := r.run
 	r.run = func(ctx context.Context, env map[string]string, binary string, args ...string) ([]byte, error) {
 		if slices.Equal(args, []string{"models"}) {
@@ -72,7 +72,7 @@ func TestReviewCommandSignInProbe(t *testing.T) {
 func TestReviewCommandSignInProbeUsesProjectEnv(t *testing.T) {
 	const gateway = "AGY_LLM_GATEWAY_URL"
 	var probeEnv map[string]string
-	r := testReviewer(strings.Join(requiredFlags, "\n"), "1.1.9")
+	r := testReviewer(strings.Join(requiredFlags, "\n"), "1.5.18")
 	base := r.run
 	r.run = func(ctx context.Context, env map[string]string, binary string, args ...string) ([]byte, error) {
 		if slices.Equal(args, []string{"models"}) {
@@ -124,7 +124,7 @@ func TestReviewCommandPreflightShapeOnlyResolvesBinary(t *testing.T) {
 
 func TestReviewCommandLaunchesHostTrustedInteractiveTUI(t *testing.T) {
 	dataDir := t.TempDir()
-	spec, err := testReviewer(strings.Join(requiredFlags, "\n"), "1.1.9").ReviewCommand(context.Background(), ports.ReviewInvocation{
+	spec, err := testReviewer(strings.Join(requiredFlags, "\n"), "1.5.18").ReviewCommand(context.Background(), ports.ReviewInvocation{
 		DataDir:          dataDir,
 		ReviewerID:       "review-worker-1",
 		TaskPromptRoot:   "/ao/prompts/worker/reviewer",
@@ -136,7 +136,7 @@ func TestReviewCommandLaunchesHostTrustedInteractiveTUI(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantPrompt := "Read and follow the reviewer system instructions at `/ao/prompts/worker/reviewer/system.md`, then Read and follow `/ao/task.md`."
-	want := []string{"/opt/agy/bin/agy", "--sandbox", "--add-dir", "/worker", "--add-dir", "/ao/prompts/worker/reviewer", "--prompt-interactive", wantPrompt}
+	want := []string{"/opt/agy/bin/agy", "--sandbox", "--mode", "auto", "--add-dir", "/worker", "--add-dir", "/ao/prompts/worker/reviewer", "--prompt-interactive", wantPrompt}
 	if !slices.Equal(spec.Argv, want) || spec.WorkingDirectory != "/worker" {
 		t.Fatalf("spec = %+v, want argv %#v", spec, want)
 	}
@@ -158,31 +158,28 @@ func TestReviewCommandPassesConfiguredModel(t *testing.T) {
 		Prompt:         "Read and follow `/ao/task.md`.",
 	}
 	inv.Config.Model = "  gemini-3-pro  "
-	spec, err := testReviewer(strings.Join(requiredFlags, "\n"), "1.1.9").ReviewCommand(context.Background(), inv)
+	inv.Config.Permissions = domain.PermissionModeBypassPermissions
+	spec, err := testReviewer(strings.Join(requiredFlags, "\n"), "1.5.18").ReviewCommand(context.Background(), inv)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"/opt/agy/bin/agy", "--sandbox", "--model", "gemini-3-pro", "--add-dir", "/worker", "--add-dir", "/ao/prompts/worker/reviewer", "--prompt-interactive", "Read and follow `/ao/task.md`."}
+	want := []string{"/opt/agy/bin/agy", "--sandbox", "--mode", "auto", "--model", "gemini-3-pro", "--add-dir", "/worker", "--add-dir", "/ao/prompts/worker/reviewer", "--prompt-interactive", "Read and follow `/ao/task.md`."}
 	if !slices.Equal(spec.Argv, want) {
 		t.Fatalf("argv = %#v, want %#v", spec.Argv, want)
 	}
 }
 
-func TestInteractiveArgvModelAndApprovalFlags(t *testing.T) {
+func TestInteractiveArgvModelFlag(t *testing.T) {
 	for _, tc := range []struct {
-		config domain.AgentConfig
-		want   []string
+		model string
+		want  []string
 	}{
-		{domain.AgentConfig{}, []string{"agy", "--sandbox", "--prompt-interactive", "p"}},
-		{domain.AgentConfig{Model: "   "}, []string{"agy", "--sandbox", "--prompt-interactive", "p"}},
-		{domain.AgentConfig{Model: "gemini-3-flash"}, []string{"agy", "--sandbox", "--model", "gemini-3-flash", "--prompt-interactive", "p"}},
-		{domain.AgentConfig{Permissions: domain.PermissionModeDefault}, []string{"agy", "--sandbox", "--prompt-interactive", "p"}},
-		{domain.AgentConfig{Permissions: domain.PermissionModeAuto}, []string{"agy", "--sandbox", "--mode", "auto", "--prompt-interactive", "p"}},
-		{domain.AgentConfig{Permissions: domain.PermissionModeAcceptEdits, Model: "m"}, []string{"agy", "--sandbox", "--mode", "accept-edits", "--model", "m", "--prompt-interactive", "p"}},
-		{domain.AgentConfig{Permissions: domain.PermissionModeBypassPermissions}, []string{"agy", "--sandbox", "--dangerously-skip-permissions", "--prompt-interactive", "p"}},
+		{"", []string{"agy", "--sandbox", "--mode", "auto", "--prompt-interactive", "p"}},
+		{"   ", []string{"agy", "--sandbox", "--mode", "auto", "--prompt-interactive", "p"}},
+		{"gemini-3-flash", []string{"agy", "--sandbox", "--mode", "auto", "--model", "gemini-3-flash", "--prompt-interactive", "p"}},
 	} {
-		if got := interactiveArgv("agy", "", "", tc.config, "p"); !slices.Equal(got, tc.want) {
-			t.Errorf("interactiveArgv(%+v) = %#v, want %#v", tc.config, got, tc.want)
+		if got := interactiveArgv("agy", "", "", tc.model, "p"); !slices.Equal(got, tc.want) {
+			t.Errorf("interactiveArgv(model=%q) = %#v, want %#v", tc.model, got, tc.want)
 		}
 	}
 }
@@ -375,8 +372,8 @@ func assertOnboardingComplete(t *testing.T, path string) map[string]json.RawMess
 }
 
 func TestInteractiveArgvIsPermanentTUIOnly(t *testing.T) {
-	argv := interactiveArgv("agy", "/worker", "/ao/prompts", domain.AgentConfig{}, "Read and follow `/ao/task.md`.")
-	want := []string{"agy", "--sandbox", "--add-dir", "/worker", "--add-dir", "/ao/prompts", "--prompt-interactive", "Read and follow `/ao/task.md`."}
+	argv := interactiveArgv("agy", "/worker", "/ao/prompts", "", "Read and follow `/ao/task.md`.")
+	want := []string{"agy", "--sandbox", "--mode", "auto", "--add-dir", "/worker", "--add-dir", "/ao/prompts", "--prompt-interactive", "Read and follow `/ao/task.md`."}
 	if !slices.Equal(argv, want) {
 		t.Fatalf("argv = %#v, want %#v", argv, want)
 	}
@@ -389,16 +386,16 @@ func TestInteractiveArgvIsPermanentTUIOnly(t *testing.T) {
 
 func TestCompatibilityProbeRequiresCurrentInteractiveSurface(t *testing.T) {
 	help := strings.Join(requiredFlags, "\n")
-	r := testReviewer(help, "1.1.9")
+	r := testReviewer(help, "1.5.18")
 	if err := r.verifyCompatibility(context.Background(), "/opt/agy/bin/agy", map[string]string{"HOME": "/ao/profile"}); err != nil {
 		t.Fatalf("verifyCompatibility: %v", err)
 	}
 
-	missing := testReviewer(strings.Replace(help, "--prompt-interactive", "", 1), "1.1.9")
+	missing := testReviewer(strings.Replace(help, "--prompt-interactive", "", 1), "1.5.18")
 	if err := missing.verifyCompatibility(context.Background(), "/opt/agy/bin/agy", nil); err == nil || !strings.Contains(err.Error(), "--prompt-interactive") {
 		t.Fatalf("missing flag err = %v", err)
 	}
-	old := testReviewer(help, "1.1.5")
+	old := testReviewer(help, "1.4.3")
 	if err := old.verifyCompatibility(context.Background(), "/opt/agy/bin/agy", nil); err == nil || !strings.Contains(err.Error(), minimumVersion) {
 		t.Fatalf("old version err = %v", err)
 	}
@@ -435,7 +432,7 @@ func TestVersionAtLeast(t *testing.T) {
 		got  string
 		want bool
 	}{{"1.1.6", true}, {"v1.1.9", true}, {"1.2.0", true}, {"2.0.0", true}, {"1.1.5", false}, {"invalid", false}} {
-		if got := versionAtLeast(tc.got, minimumVersion); got != tc.want {
+		if got := versionAtLeast(tc.got, "1.1.6"); got != tc.want {
 			t.Errorf("versionAtLeast(%q) = %v, want %v", tc.got, got, tc.want)
 		}
 	}

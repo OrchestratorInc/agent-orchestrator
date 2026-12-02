@@ -23,12 +23,13 @@ import (
 // HarnessID identifies the Agy reviewer adapter.
 const HarnessID domain.ReviewerHarness = "agy"
 
-const minimumVersion = "1.1.6"
+// Agy's auto mode needs 1.3.5 on macOS and Linux and 1.4.4 on Windows.
+const minimumVersion = "1.4.4"
 
 // HostTrustWarning documents the authority retained by Agy's interactive TUI.
 const HostTrustWarning = "experimental host-trusted reviewer: Agy sandbox mode is not OS isolation and its built-in tools retain host authority"
 
-var requiredFlags = []string{"--agent", "--conversation", "--prompt-interactive", "--sandbox"}
+var requiredFlags = []string{"--agent", "--conversation", "--mode", "--prompt-interactive", "--sandbox"}
 
 // Reviewer describes Agy's host-trusted interactive lifecycle.
 type Reviewer struct {
@@ -93,7 +94,7 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 		prompt = "Read and follow the reviewer system instructions at `" + filepath.ToSlash(inv.SystemPromptFile) + "`, then " + prompt
 	}
 	return ports.ReviewCommandSpec{
-		Argv:             interactiveArgv(binary, inv.WorkspacePath, inv.TaskPromptRoot, inv.Config, prompt),
+		Argv:             interactiveArgv(binary, inv.WorkspacePath, inv.TaskPromptRoot, inv.Config.Model, prompt),
 		Env:              envVars,
 		WorkingDirectory: inv.WorkspacePath,
 	}, nil
@@ -299,11 +300,13 @@ func writePrivateJSON(path string, value any) error {
 	return os.Rename(tmp.Name(), path)
 }
 
-func interactiveArgv(binary, workspacePath, promptRoot string, config domain.AgentConfig, prompt string) []string {
-	argv := append([]string{binary, "--sandbox"}, agentagy.PermissionArgs(config.Permissions)...)
+func interactiveArgv(binary, workspacePath, promptRoot, model, prompt string) []string {
+	// Agy's default and accept-edits modes ask before every shell command, which
+	// nobody answers in the reviewer pane. Auto runs them in Agy's terminal sandbox.
+	argv := []string{binary, "--sandbox", "--mode", "auto"}
 	// Mirror the Agy worker launcher: pass the configured model, and omit the
 	// flag when unset so Agy falls back to its own default (#8919).
-	if model := strings.TrimSpace(config.Model); model != "" {
+	if model = strings.TrimSpace(model); model != "" {
 		argv = append(argv, "--model", model)
 	}
 	if strings.TrimSpace(workspacePath) != "" {
