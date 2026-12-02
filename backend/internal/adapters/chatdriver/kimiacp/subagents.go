@@ -546,8 +546,8 @@ func (s journalScan) lastPrompt() int64 {
 }
 
 // runPromptOffset is where a child's journal starts the run after priorRuns
-// earlier ones, or its end when that run is not written yet; false when ctx
-// ended before the scan did.
+// earlier ones, or its end when that run is not written yet; false when the
+// scan did not finish.
 func runPromptOffset(ctx context.Context, path string, priorRuns int) (int64, bool) {
 	scan, ok := scanJournal(ctx, path)
 	if !ok {
@@ -564,13 +564,14 @@ func runPromptOffset(ctx context.Context, path string, priorRuns int) (int64, bo
 const scanJournalHead = 64 << 10
 
 // scanJournal finds a journal's prompts and spawns, and reports whether it
-// finished before ctx ended. A line of any length is stepped over, so one past
-// maxWireLine never hides the prompts after it. A missing file has none.
+// finished: not when ctx ended first or the journal could not be read. A line
+// of any length is stepped over, so one past maxWireLine never hides the
+// prompts after it. A missing file has none.
 func scanJournal(ctx context.Context, path string) (journalScan, bool) {
 	var scan journalScan
-	file, err := os.Open(path)
+	file, err := openWire(path)
 	if err != nil {
-		return scan, true
+		return scan, errors.Is(err, fs.ErrNotExist)
 	}
 	defer func() { _ = file.Close() }()
 	reader := bufio.NewReaderSize(file, scanJournalHead)
@@ -604,7 +605,7 @@ func scanJournal(ctx context.Context, path string) (journalScan, bool) {
 		if err != nil {
 			// The last chunk is a line still being written, if any.
 			scan.end = start
-			return scan, true
+			return scan, errors.Is(err, io.EOF)
 		}
 	}
 }

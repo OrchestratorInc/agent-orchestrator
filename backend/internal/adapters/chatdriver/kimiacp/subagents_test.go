@@ -468,3 +468,38 @@ func TestAChildJournalUnreadableAtItsEndFilesTheRestOnce(t *testing.T) {
 		}
 	}
 }
+
+func TestAChildJournalScanThatCannotReadIsRetried(t *testing.T) {
+	defer func(open func(string) (*os.File, error)) { openWire = open }(openWire)
+	for _, fail := range []struct {
+		name string
+		open func(dir string) (*os.File, error)
+	}{
+		{"open", func(string) (*os.File, error) { return nil, os.ErrPermission }},
+		// A directory opens, then fails to read.
+		{"read", os.Open},
+	} {
+		j := newJournal(t)
+		// The child ran in an earlier turn, then resumes in this one under call_3.
+		resumeLaunch := strings.ReplaceAll(strings.Replace(wireLaunch, `"call_2"`, `"call_3"`, 1), "%s", "1")
+		resumed := strings.Replace(wireSpawned, `"parentToolCallId":"call_2"`, `"parentToolCallId":"call_3"`, 1)
+		j.write("main", strings.ReplaceAll(wirePrompt, "%s", "0"), strings.ReplaceAll(wireLaunch, "%s", "0"), wireSpawned, wireDone,
+			strings.ReplaceAll(wirePrompt, "%s", "1"), resumeLaunch, resumed)
+		j.write("agent-0", childPrompt, childCall, childResult, childEnd, childPrompt, strings.Replace(childCall, `"call_4"`, `"call_6"`, 1))
+		child := filepath.Join(j.dir("agent-0"), "wire.jsonl")
+		broken := true
+		openWire = func(name string) (*os.File, error) {
+			if name == child && broken {
+				return fail.open(j.dir("agent-0"))
+			}
+			return os.Open(name)
+		}
+		reader := j.reader()
+		got := summarize(t, reader.Read(context.Background()))
+		broken = false
+		got = append(got, summarize(t, reader.Read(context.Background()))...)
+		if want := []string{"call subagent-tool:agent-0:call_6 under 1:call_3"}; !slices.Equal(got, want) {
+			t.Fatalf("%s fails: updates = %q; want only this turn's run, %q", fail.name, got, want)
+		}
+	}
+}
