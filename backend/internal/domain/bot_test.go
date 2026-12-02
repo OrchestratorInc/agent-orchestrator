@@ -76,13 +76,15 @@ func TestBotSettingsRole(t *testing.T) {
 	}{
 		{"unset", BotSettings{}, true},
 		{"orchestrator", BotSettings{Role: BotRoleOrchestrator}, true},
-		{"specialist without job", BotSettings{Role: BotRoleSpecialist}, true},
-		{"specialist with job", BotSettings{Role: BotRoleSpecialist, RoleDetail: "Fix flaky tests"}, true},
+		{"specialist was removed", BotSettings{Role: "specialist"}, false},
+		{"specialist with job was removed", BotSettings{Role: "specialist", RoleDetail: "Fix flaky tests"}, false},
+		{"detail on orchestrator", BotSettings{Role: BotRoleOrchestrator, RoleDetail: "x"}, false},
+		{"detail without role", BotSettings{RoleDetail: "x"}, false},
 		{"quick", BotSettings{Role: BotRoleQuick}, true},
 		{"custom", BotSettings{Role: BotRoleCustom, RoleDetail: "Review every PR"}, true},
 		{"custom without text", BotSettings{Role: BotRoleCustom, RoleDetail: "  "}, false},
 		{"unknown", BotSettings{Role: "manager"}, false},
-		{"detail too long", BotSettings{Role: BotRoleSpecialist, RoleDetail: long}, false},
+		{"detail too long", BotSettings{Role: BotRoleCustom, RoleDetail: long}, false},
 	}
 	for _, tc := range cases {
 		err := tc.s.Validate()
@@ -90,8 +92,24 @@ func TestBotSettingsRole(t *testing.T) {
 			t.Errorf("%s: err = %v, want ok=%v", tc.name, err, tc.ok)
 		}
 	}
-	got := BotSettings{Role: " specialist ", RoleDetail: "  Fix flaky tests\n"}.Normalize()
-	if got.Role != BotRoleSpecialist || got.RoleDetail != "Fix flaky tests" {
+	got := BotSettings{Role: " custom ", RoleDetail: "  Fix flaky tests\n"}.Normalize()
+	if got.Role != BotRoleCustom || got.RoleDetail != "Fix flaky tests" {
 		t.Fatalf("normalized = %+v", got)
+	}
+}
+
+// Settings an earlier daemon stored are cleaned of what is no longer
+// accepted, so they validate again.
+func TestBotSettingsWithoutRetired(t *testing.T) {
+	cases := []struct{ in, want BotSettings }{
+		{BotSettings{Role: "specialist", RoleDetail: "Fix flaky tests"}, BotSettings{}},
+		{BotSettings{Role: BotRoleOrchestrator, RoleDetail: "x"}, BotSettings{Role: BotRoleOrchestrator}},
+		{BotSettings{Role: BotRoleCustom, RoleDetail: "Review PRs"}, BotSettings{Role: BotRoleCustom, RoleDetail: "Review PRs"}},
+	}
+	for _, tc := range cases {
+		got := tc.in.WithoutRetired()
+		if got.Role != tc.want.Role || got.RoleDetail != tc.want.RoleDetail || got.Validate() != nil {
+			t.Errorf("WithoutRetired(%+v) = %+v (valid: %v), want %+v", tc.in, got, got.Validate(), tc.want)
+		}
 	}
 }

@@ -20,6 +20,11 @@ import (
 // can take minutes; a failed one is tried again after a while.
 var deleteRetries = []time.Duration{0, 10 * time.Second, time.Minute, 5 * time.Minute}
 
+// deleteAttemptTimeout bounds one attempt, so a hung session teardown fails
+// the attempt (and is retried, or shows the bot again) instead of keeping the
+// bot hidden until the daemon restarts.
+const deleteAttemptTimeout = 10 * time.Minute
+
 // Deletes serves the bot API with deletes that return at once. Delete marks
 // the bot as deleting and runs Service.Delete in the background: the bot drops
 // out of List straight away and can no longer be read or edited, while its
@@ -33,25 +38,35 @@ var deleteRetries = []time.Duration{0, 10 * time.Second, time.Minute, 5 * time.M
 // straight away. A bot that shows again gets its name back, or the name with
 // a number when a new bot has taken it.
 type Deletes struct {
-	svc     *Service
-	dir     string
-	ctx     context.Context
-	logger  *slog.Logger
-	retries []time.Duration
+	svc            *Service
+	dir            string
+	ctx            context.Context
+	logger         *slog.Logger
+	retries        []time.Duration
+	attemptTimeout time.Duration
 
 	mu       sync.Mutex
 	deleting map[domain.BotID]bool
-	running  sync.WaitGroup
+	// resumable are the deletes left from an earlier run, with each bot's own
+	// name, until Resume starts them.
+	resumable map[domain.BotID]string
+	running   sync.WaitGroup
+	// creating is held (shared) by every create in flight. A bot with no home
+	// session yet may be one of them; a delete of such a bot waits for them,
+	// so it never lands between the bot's row and its home session.
+	creating sync.RWMutex
 }
 
-// NewDeletes wraps svc. dir holds one empty file per bot being deleted; ctx
-// is the daemon's, and its end pauses deletes until the next start. Deletes
-// left from an earlier run start again here.
+// NewDeletes wraps svc. dir holds one file per bot being deleted, holding
+// the bot's own name; ctx is the daemon's, and its end pauses deletes until
+// the next start. Bots whose delete was left from an earlier run stay hidden
+// from here on; Resume carries their deletes on.
 func NewDeletes(ctx context.Context, svc *Service, dir string, logger *slog.Logger) (*Deletes, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	d := &Deletes{svc: svc, dir: dir, ctx: ctx, logger: logger, retries: deleteRetries, deleting: map[domain.BotID]bool{}}
+	d := &Deletes{svc: svc, dir: dir, ctx: ctx, logger: logger, retries: deleteRetries, attemptTimeout: deleteAttemptTimeout,
+		deleting: map[domain.BotID]bool{}, resumable: map[domain.BotID]string{}}
 	entries, err := os.ReadDir(dir)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("read bot deletes: %w", err)
@@ -68,10 +83,23 @@ func NewDeletes(ctx context.Context, svc *Service, dir string, logger *slog.Logg
 		if err != nil {
 			d.logger.Warn("bot delete: read its name", "bot", id, "error", err)
 		}
-		d.logger.Info("bot delete: resuming", "bot", id)
-		d.start(id, string(name))
+		d.resumable[id] = string(name)
 	}
 	return d, nil
+}
+
+// Resume carries on the deletes left from an earlier run. The daemon calls it
+// once the session manager has reconciled the sessions it found at startup,
+// so a delete never races that reconcile for the same sessions.
+func (d *Deletes) Resume() {
+	d.mu.Lock()
+	left := d.resumable
+	d.resumable = map[domain.BotID]string{}
+	d.mu.Unlock()
+	for id, name := range left {
+		d.logger.Info("bot delete: resuming", "bot", id)
+		d.start(id, name)
+	}
 }
 
 // Delete marks the bot as deleting, frees its name, and ends its sessions
@@ -86,6 +114,12 @@ func (d *Deletes) Delete(ctx context.Context, id domain.BotID) error {
 		return nil
 	}
 	bot, err := d.svc.Get(ctx, id)
+	if err == nil && bot.HomeSessionID == "" {
+		// Possibly a create still in flight: let it finish, then look again.
+		// A bot still without a home session is one whose create failed.
+		d.waitForCreates()
+		bot, err = d.svc.Get(ctx, id)
+	}
 	if err != nil {
 		d.unclaim(id)
 		return err
@@ -106,6 +140,13 @@ func (d *Deletes) Delete(ctx context.Context, id domain.BotID) error {
 	}
 	d.start(id, bot.Name)
 	return nil
+}
+
+// waitForCreates returns once every create in flight has returned: taking
+// the write lock waits for them, and nothing needs to hold it after that.
+func (d *Deletes) waitForCreates() {
+	d.creating.Lock()
+	d.creating.Unlock() //nolint:gocritic,staticcheck // an empty critical section is the wait
 }
 
 // deletingBotName is the name a bot holds while it is being deleted. Bot ids
@@ -151,7 +192,9 @@ func (d *Deletes) run(id domain.BotID, name string) {
 			}
 		}
 		started := time.Now()
-		err := d.svc.Delete(d.ctx, id)
+		attemptCtx, cancel := context.WithTimeout(d.ctx, d.attemptTimeout)
+		err := d.svc.Delete(attemptCtx, id)
+		cancel()
 		if err == nil || errors.Is(err, domain.ErrBotNotFound) {
 			d.logger.Info("bot delete: done", "bot", id, "took", time.Since(started))
 			d.finish(id)
@@ -264,8 +307,10 @@ func (d *Deletes) Repos(ctx context.Context, id domain.BotID) ([]domain.BotRepo,
 	return d.svc.Repos(ctx, id)
 }
 
-// Create adds a bot.
+// Create adds a bot. A delete of the bot waits until Create has returned.
 func (d *Deletes) Create(ctx context.Context, in CreateInput) (domain.Bot, error) {
+	d.creating.RLock()
+	defer d.creating.RUnlock()
 	return d.svc.Create(ctx, in)
 }
 

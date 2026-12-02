@@ -150,12 +150,12 @@ func TestBotHomeRunsInItsOwnFolderWithReadOnlyRepoCopies(t *testing.T) {
 	}
 
 	prompt := start.SystemPrompt
-	for _, want := range []string{"## Who You Are", "You are Sentry Fixer.", "When someone says hi or asks who you are", "your focus", "Sentry Fixer", "ao spawn --repo", "## How You Talk", "Fix Sentry errors", "`web`", "`api`", "Never push to main."} {
+	for _, want := range []string{"## Who You Are", "You are Sentry Fixer.", "When someone says hi or asks who you are", "Sentry Fixer", "ao spawn --repo", "## How You Talk", "`web`", "`api`", "Never push to main."} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("bot prompt missing %q:\n%s", want, prompt)
 		}
 	}
-	for _, unwanted := range []string{f.web, f.api, "Keeping the User Oriented", "Orchestrator bot", "Orchestrator Bot"} {
+	for _, unwanted := range []string{f.web, f.api, "Keeping the User Oriented", "Orchestrator bot", "Orchestrator Bot", "## Focus", "Fix Sentry errors"} {
 		if strings.Contains(prompt, unwanted) {
 			t.Errorf("bot prompt has %q:\n%s", unwanted, prompt)
 		}
@@ -375,20 +375,22 @@ func TestBotSessionRuntimeEnvCarriesTheBot(t *testing.T) {
 	}
 }
 
-func TestBotContextUpdateReplacesFocusReposAndRules(t *testing.T) {
+func TestBotContextUpdateReplacesRoleReposAndRules(t *testing.T) {
 	msg := BotContextUpdate(
-		domain.Bot{Name: "b", Objective: "Keep CI green", Settings: domain.BotSettings{Rules: "Small PRs."}},
+		domain.Bot{Name: "b", Objective: "Keep CI green", Settings: domain.BotSettings{Role: domain.BotRoleQuick, Rules: "Small PRs."}},
 		[]domain.BotRepo{{Name: "web", Path: "/src/web", DefaultBranch: "main"}},
 	)
-	for _, want := range []string{"replaces", "## Focus\nKeep CI green", "`web` (default branch `main`)", "## Rules\nSmall PRs."} {
+	for _, want := range []string{"replaces the earlier role, repos and rules", "## Your Role: Quick tasks", "`web` (default branch `main`)", "## Rules\nSmall PRs."} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("update missing %q:\n%s", want, msg)
 		}
 	}
-	if strings.Contains(msg, "/src/web") {
-		t.Errorf("update names the user's clone:\n%s", msg)
+	for _, unwanted := range []string{"/src/web", "## Focus", "Keep CI green"} {
+		if strings.Contains(msg, unwanted) {
+			t.Errorf("update has %q:\n%s", unwanted, msg)
+		}
 	}
-	if empty := BotContextUpdate(domain.Bot{Name: "b"}, nil); !strings.Contains(empty, "None yet") || strings.Contains(empty, "## Focus") {
+	if empty := BotContextUpdate(domain.Bot{Name: "b"}, nil); !strings.Contains(empty, "None yet") || !strings.Contains(empty, "No role is set yet") {
 		t.Errorf("empty update = %q", empty)
 	}
 }
@@ -939,7 +941,7 @@ func TestBotContextPendingSurvivesARestart(t *testing.T) {
 	}
 }
 
-func TestBotHomeGreetingNamesRoleAndFocus(t *testing.T) {
+func TestBotHomeGreetingNamesRole(t *testing.T) {
 	for _, bot := range []domain.Bot{
 		{Name: "Ship", Objective: "Keep main green"},
 		{Name: "Ship"},
@@ -950,47 +952,124 @@ func TestBotHomeGreetingNamesRoleAndFocus(t *testing.T) {
 			"You are Ship.",
 			"say you are Ship, then your role from Your Role",
 			"with no role set, what you do: you take tasks on your repos",
-			"your focus if one is set",
 			"ask you anything about your repos or give you a task",
 		} {
 			if !strings.Contains(home, want) {
 				t.Errorf("home prompt missing %q:\n%s", want, home)
 			}
 		}
-		if strings.Contains(home, "Orchestrator bot") || strings.Contains(home, "## Orchestrator Bot") {
-			t.Errorf("home prompt should not call the bot an Orchestrator bot:\n%s", home)
+		for _, unwanted := range []string{"Orchestrator bot", "## Orchestrator Bot", "focus", "Keep main green"} {
+			if strings.Contains(home, unwanted) {
+				t.Errorf("home prompt has %q:\n%s", unwanted, home)
+			}
 		}
 	}
 }
 
+// Each role is its own template. Every home prompt keeps the shared base
+// (who it is, repos, rules, how it talks) and none has the old Focus block
+// or the removed Specialist role.
 func TestBotRolePromptVariants(t *testing.T) {
-	all := []string{"## Your Role", "- Orchestrator: plan the goal", "- Specialist: work your one job", "- Quick helper: run each request as a single worker session"}
+	base := []string{"## Who You Are", "your role from Your Role", "## Repos", "## Rules\nSmall PRs.", "## How You Talk"}
 	cases := []struct {
+		name     string
 		settings domain.BotSettings
-		want     string
+		want     []string
+		unwanted []string
 	}{
-		{domain.BotSettings{}, "No role is set. For each task, work in the role that fits it, until the user sets one."},
-		{domain.BotSettings{Role: domain.BotRoleOrchestrator}, "You are an Orchestrator."},
-		{domain.BotSettings{Role: domain.BotRoleSpecialist, RoleDetail: "Fix flaky tests"}, "You are a Specialist. Your one job: Fix flaky tests"},
-		{domain.BotSettings{Role: domain.BotRoleSpecialist}, "You are a Specialist. Your job is not set yet; ask the user for it."},
-		{domain.BotSettings{Role: domain.BotRoleQuick}, "You are a Quick helper."},
-		{domain.BotSettings{Role: domain.BotRoleCustom, RoleDetail: "Review every PR for security"}, "The user set your role in their own words. Follow it:\nReview every PR for security"},
+		{
+			name:     "orchestrator",
+			settings: domain.BotSettings{Role: domain.BotRoleOrchestrator},
+			want: []string{
+				"## Your Role: Orchestrator",
+				"You are the human-facing orchestrator for your repos (listed under Repos).",
+				"Keep the work on your repos moving",
+				"## Operating Rules", "Never ever make code changes directly in the orchestrator session.",
+				"## Core Commands", "- `ao session ls --mine` - list the sessions you started",
+				"`ao spawn --repo <name> --name \"<label>\" --prompt \"<clear worker task>\"`", "Repeat `--repo` for work that spans repos",
+				"`ao session interrupt <session-id>`", "`ao review trigger <worker-session-id>`",
+				"## Coordination Workflow", "1. Inspect current state with `ao session ls --mine`.",
+				"## Review and CI Workflow", "supported by your rules",
+				"read-only copy of each of your repos", "self-contained prompt", "Reports since your previous turn",
+			},
+			unwanted: []string{"ao status", "--project", "--issue", "claim-pr", "ao://sessions", "## In-App Session Links", "## How You Work", "Quick tasks"},
+		},
+		{
+			name:     "quick",
+			settings: domain.BotSettings{Role: domain.BotRoleQuick},
+			want:     []string{"## Your Role: Quick tasks", "one worker each", "answer it yourself from the read-only copies", "suggest switching this bot to Orchestrator", "Never edit code yourself.", "## How You Work", "ao spawn --repo <name>"},
+			unwanted: []string{"## Operating Rules", "## Core Commands"},
+		},
+		{
+			name:     "custom",
+			settings: domain.BotSettings{Role: domain.BotRoleCustom, RoleDetail: "Only review open PRs; never start coding work"},
+			want:     []string{"## Your Role\nThe user set your role in their own words. Follow it, within the rules here", "Only review open PRs; never start coding work", "## How You Work"},
+			unwanted: []string{"## Operating Rules", "Quick tasks", "No role is set"},
+		},
+		{
+			name:     "unset",
+			settings: domain.BotSettings{},
+			want:     []string{"## Your Role\nNo role is set yet.", "A small, single task: start one worker", "work as an orchestrator. Write a short plan first", "Mention once that the user can set a role", "## How You Work"},
+			unwanted: []string{"## Operating Rules", "Quick tasks"},
+		},
+		{
+			// A bot stored before Specialist was removed reads as no role.
+			name:     "legacy specialist",
+			settings: domain.BotSettings{Role: domain.BotRole("specialist"), RoleDetail: "Fix flaky tests"},
+			want:     []string{"No role is set yet."},
+			unwanted: []string{"Fix flaky tests"},
+		},
+		{
+			name:     "session limit",
+			settings: domain.BotSettings{Role: domain.BotRoleOrchestrator, AskBeforeSessions: 3},
+			want:     []string{"## Session Limit\nAsk the user before starting more than 3 sessions for one request."},
+		},
 	}
 	for _, tc := range cases {
-		c := botPromptContext{Bot: domain.Bot{Name: "Ship", Settings: tc.settings}}
+		tc.settings.Rules = "Small PRs."
+		c := botPromptContext{Bot: domain.Bot{Name: "Ship", Objective: "Old focus", Settings: tc.settings}, Repos: []domain.BotRepo{{Name: "web"}}}
 		home := buildBotSystemPromptText(domain.KindBot, c, "", nil)
-		for _, want := range append(all, tc.want, "your role from Your Role") {
+		for _, want := range append(append([]string{}, base...), tc.want...) {
 			if !strings.Contains(home, want) {
-				t.Errorf("role %q: home prompt missing %q:\n%s", tc.settings.Role, want, home)
+				t.Errorf("%s: home prompt missing %q:\n%s", tc.name, want, home)
 			}
 		}
-		update := BotContextUpdate(c.Bot, nil)
-		if !strings.Contains(update, tc.want) || !strings.Contains(update, "earlier role") {
-			t.Errorf("role %q: context update missing the role:\n%s", tc.settings.Role, update)
+		for _, unwanted := range append([]string{"## Focus", "Old focus", "Specialist", "specialist"}, tc.unwanted...) {
+			if strings.Contains(home, unwanted) {
+				t.Errorf("%s: home prompt has %q:\n%s", tc.name, unwanted, home)
+			}
+		}
+		update := BotContextUpdate(c.Bot, c.Repos)
+		if !strings.Contains(update, tc.want[0]) || !strings.Contains(update, "earlier role") {
+			t.Errorf("%s: context update missing the role:\n%s", tc.name, update)
 		}
 		worker := buildBotSystemPromptText(domain.KindWorker, botPromptContext{Bot: c.Bot, Worked: []string{"web"}}, "", nil)
-		if strings.Contains(worker, "## Your Role") {
-			t.Errorf("role %q: worker prompt has the role section:\n%s", tc.settings.Role, worker)
+		if strings.Contains(worker, "## Your Role") || strings.Contains(worker, "## Operating Rules") {
+			t.Errorf("%s: worker prompt has the role section:\n%s", tc.name, worker)
+		}
+	}
+}
+
+// The bot Orchestrator and the project orchestrator share their text: every
+// shared command and rule line reads the same in both.
+func TestBotOrchestratorSharesTheProjectOrchestratorText(t *testing.T) {
+	project := orchestratorSystemPrompt(promptProject{ID: "proj-1", Name: "Proj", Repo: "org/repo"})
+	bot := botOrchestratorRole()
+	shared := append(append(append([]string{}, orchestratorInspectCommands...), orchestratorSpawnRules...), orchestratorControlCommands...)
+	shared = append(shared,
+		"- For every implementation, fix, test, or PR update task, always spawn or redirect a worker session; do not perform the task in the orchestrator session.",
+		"- If a worker is stuck, first use `ao session interrupt <session-id>`",
+		"6. Route CI failures and review comments back to the responsible worker.",
+		"- An Orchestrator review approval is internal.",
+	)
+	for _, line := range shared {
+		if !strings.Contains(project, line) || !strings.Contains(bot, line) {
+			t.Errorf("line not shared by both prompts: %q", line)
+		}
+	}
+	for _, projectOnly := range []string{"`ao status`", "`ao session claim-pr", "## In-App Session Links", "--no-takeover --review"} {
+		if !strings.Contains(project, projectOnly) {
+			t.Errorf("project orchestrator lost %q", projectOnly)
 		}
 	}
 }
@@ -1025,6 +1104,11 @@ func TestBotHomeAsyncReturnsBeforeItsAgentStarts(t *testing.T) {
 	if stored.ProvisionState != domain.SessionProvisionReady || len(f.chat.started) != 1 {
 		t.Fatalf("after the background start: state %q, started %d", stored.ProvisionState, len(f.chat.started))
 	}
+	// What was sent while it started (the first message, worker reports)
+	// waited in the chat queue; the start delivers it.
+	if len(f.chat.drained) != 1 || f.chat.drained[0] != home.ID {
+		t.Fatalf("drained = %v, want the home session's queue once", f.chat.drained)
+	}
 	if _, err := os.Stat(filepath.Join(f.folder(home.ID), "web")); err != nil {
 		t.Fatalf("repo copy missing after the background start: %v", err)
 	}
@@ -1054,6 +1138,81 @@ func TestBotHomeAsyncStartFailureShowsOnTheSessionAndRetries(t *testing.T) {
 	retried := f.st.sessions[home.ID]
 	if retried.ProvisionState != domain.SessionProvisionReady || retried.ProvisionError != "" || len(f.chat.started) != 2 {
 		t.Fatalf("after retry: state %q error %q started %d", retried.ProvisionState, retried.ProvisionError, len(f.chat.started))
+	}
+	if len(f.chat.drained) != 1 || f.chat.drained[0] != home.ID {
+		t.Fatalf("drained = %v, want the retry to deliver the queue", f.chat.drained)
+	}
+}
+
+// A queue that cannot be delivered fails the start, kept for Retry.
+func TestBotHomeAsyncFailsWhenItsQueueCannotBeDelivered(t *testing.T) {
+	f := newBotFixture(t)
+	deferred := deferredBackground(f.m)
+	f.chat.drainErr = errors.New("provider rejected queued turn")
+	home := f.spawnHomeAsync(t)
+	(*deferred)[0]()
+	failed := f.st.sessions[home.ID]
+	if failed.ProvisionState != domain.SessionProvisionFailed || !strings.Contains(failed.ProvisionError, "provider rejected queued turn") || failed.IsTerminated {
+		t.Fatalf("after a failed delivery: state %q error %q terminated %v", failed.ProvisionState, failed.ProvisionError, failed.IsTerminated)
+	}
+}
+
+// A failed start whose agent is up anyway only needs its queue delivered.
+func TestBotHomeRetryWithALiveAgentDeliversTheQueue(t *testing.T) {
+	f := newBotFixture(t)
+	deferred := deferredBackground(f.m)
+	f.chat.drainErr = errors.New("provider rejected queued turn")
+	home := f.spawnHomeAsync(t)
+	(*deferred)[0]()
+	f.chat.drainErr = nil
+	f.chat.live = true
+	if _, err := f.m.ResumeAgentWithMode(context.Background(), home.ID); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if got := f.st.sessions[home.ID].ProvisionState; got != domain.SessionProvisionReady || len(f.chat.started) != 1 || len(f.chat.drained) != 2 {
+		t.Fatalf("after retry: state %q, started %d, drained %v", got, len(f.chat.started), f.chat.drained)
+	}
+}
+
+// Deleting a bot while a Retry of its home start runs: the kill cancels the
+// retry and waits for it, and a second retry meanwhile is refused.
+func TestBotHomeKillCancelsARetry(t *testing.T) {
+	f := newBotFixture(t)
+	deferred := deferredBackground(f.m)
+	f.chat.startErr = errors.New("provider refused the session")
+	home := f.spawnHomeAsync(t)
+	(*deferred)[0]()
+	f.chat.startErr = nil
+	blocked := &startBlockedUntilCancelled{recordingLauncher: f.chat, entered: make(chan struct{})}
+	f.m.chat = blocked
+
+	retried := make(chan error, 1)
+	go func() {
+		_, err := f.m.ResumeAgentWithMode(context.Background(), home.ID)
+		retried <- err
+	}()
+	select {
+	case <-blocked.entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("retry never reached the agent")
+	}
+	rec := f.st.sessions[home.ID]
+	if _, err := f.m.retryFailedBotStart(context.Background(), rec); !errors.Is(err, ErrResumeInProgress) {
+		t.Fatalf("second retry err = %v, want resume in progress", err)
+	}
+	if _, err := f.m.Kill(context.Background(), home.ID); err != nil {
+		t.Fatalf("kill during retry: %v", err)
+	}
+	select {
+	case err := <-retried:
+		if err == nil {
+			t.Fatal("a cancelled retry reported success")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("retry still running after the kill returned")
+	}
+	if stored := f.st.sessions[home.ID]; !stored.IsTerminated || stored.ProvisionState == domain.SessionProvisionReady {
+		t.Fatalf("after kill: terminated %v, state %q", stored.IsTerminated, stored.ProvisionState)
 	}
 }
 
