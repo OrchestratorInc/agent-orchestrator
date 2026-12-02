@@ -309,9 +309,6 @@ function SessionInspectorRailHost({
 	children,
 	onPanelVisibleChange,
 	onRestoreSessionLayout,
-	quickDetailsDocked,
-	quickDetailsOpen,
-	quickDetailsWidthPx,
 	renderQuickDetails,
 	restoreMinWidth,
 	sizing,
@@ -323,10 +320,7 @@ function SessionInspectorRailHost({
 	children: ReactNode;
 	onPanelVisibleChange: (visible: boolean) => void;
 	onRestoreSessionLayout: () => void;
-	quickDetailsDocked?: boolean;
-	quickDetailsOpen?: boolean;
-	quickDetailsWidthPx?: number;
-	/** The Quick Details card the rail hosts, given whether the full inspector is open. */
+	/** The floating Quick Details card, rendered under the rail, given whether the full inspector is open. */
 	renderQuickDetails?: (inspectorOpen: boolean) => ReactNode;
 	restoreMinWidth?: number;
 	sizing: InspectorSizing;
@@ -380,9 +374,6 @@ function SessionInspectorRailHost({
 			isOpen={isOpen}
 			onCloseAnimationComplete={handleCloseAnimationComplete}
 			quickDetails={renderQuickDetails?.(isOpen)}
-			quickDetailsDocked={quickDetailsDocked}
-			quickDetailsOpen={quickDetailsOpen}
-			quickDetailsWidthPx={quickDetailsWidthPx}
 			restoreMinWidth={restoreMinWidth}
 			sizing={sizing}
 			settledClosed={!isOpen && settledClosed}
@@ -793,6 +784,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const quickDetailsShown = useUiStore((state) =>
 		modularSidebarEnabled(state) && state.isQuickDetailsOpen && !inspectorIsOpen(state.inspectorSessions, uiSessionId),
 	);
+	// Wanted even while the inspector covers it, so its room can hand over to
+	// the rail's column.
+	const quickDetailsWanted = useUiStore((state) => modularSidebarEnabled(state) && state.isQuickDetailsOpen);
 	const [sideChatContainer, setSideChatContainer] = useState<HTMLDivElement | null>(null);
 	const sideChatsAvailable = useSideChatsAvailable(session, hostId);
 	const [subagentContainer, setSubagentContainer] = useState<HTMLDivElement | null>(null);
@@ -3281,8 +3275,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 						<div
 							className="relative flex min-h-0 flex-1 overflow-hidden"
 							data-slot="session-content"
-							// A docked Quick Details card makes room below the topbar only.
-							style={hasInspector && isQuickDetailsVisible && canDockQuickDetails ? { paddingRight: QUICK_DETAILS_RESERVE_PX } : undefined}
+							// A docked Quick Details card makes room below the topbar only
+							// (styles.css pads this while the rail is closed; the rail trades
+							// it for its own column frame by frame across a handover).
+							data-quick-details-docked={hasInspector && quickDetailsWanted && canDockQuickDetails ? "" : undefined}
+							style={{ "--quick-details-reserve": `${QUICK_DETAILS_RESERVE_PX}px` } as CSSProperties}
 						>
 							<div
 								className="relative min-h-0 min-w-0 flex-1"
@@ -3645,6 +3642,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 								<SessionQuickDetailsFloatingPanel
 									embedded
 									inspectorOpen={inspectorOpen}
+									// Back the moment the sidebar starts closing, one layer under
+									// it, so the sweep uncovers it in place.
 									isOpen={isQuickDetailsVisible}
 									maxHeight={`calc(100% - var(--size-toolbar) - ${QUICK_DETAILS_INSET_PX * 2}px)`}
 									onDismiss={handleCloseQuickDetails}
@@ -3667,9 +3666,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 								</SessionQuickDetailsFloatingPanel>
 							) : undefined
 						}
-						quickDetailsDocked={isQuickDetailsVisible && canDockQuickDetails}
-						quickDetailsOpen={isQuickDetailsVisible}
-						quickDetailsWidthPx={QUICK_DETAILS_RESERVE_PX}
 						restoreMinWidth={
 							sizing.mode === "browser" ? (browserEntryWidthFloorRef.current ?? undefined) : undefined
 						}

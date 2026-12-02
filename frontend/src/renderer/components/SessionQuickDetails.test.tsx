@@ -478,7 +478,7 @@ describe("SessionQuickDetailsFloatingPanel and SessionQuickDetailsTrigger", () =
 		);
 
 		expect(card).toHaveAttribute("data-state", "collapsed");
-		expect(card).toHaveAttribute("data-motion", "animated");
+		expect(card).toHaveAttribute("data-motion", "instant");
 		expect(card).toHaveAttribute("data-transition", "handover");
 
 		// Closing the right sidebar returns to quick details in handover mode too.
@@ -499,7 +499,7 @@ describe("SessionQuickDetailsFloatingPanel and SessionQuickDetailsTrigger", () =
 		);
 
 		expect(card).toHaveAttribute("data-state", "expanded");
-		expect(card).toHaveAttribute("data-motion", "animated");
+		expect(card).toHaveAttribute("data-motion", "instant");
 		expect(card).toHaveAttribute("data-transition", "handover");
 
 		// Closing quick details on its own (inspector stays closed) uses slide mode.

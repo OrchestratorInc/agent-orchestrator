@@ -246,7 +246,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 					{showBranch && branch ? (
 						<button
 							aria-label={t("command.copyBranch")}
-							className="mt-1 inline-flex max-w-full min-w-0 items-center gap-2 rounded-sm font-mono text-xs text-passive hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+							className="mt-1 inline-flex max-w-full min-w-0 items-center gap-2 rounded-sm text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
 							onClick={() => copyToClipboard(branch)}
 							title={branch}
 							type="button"
@@ -295,7 +295,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 						<FileDiff aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground group-hover:text-foreground" />
 						<span className="truncate font-medium">{t("quickDetails.changes")}</span>
 						{diff.files > 0 && (diff.additions > 0 || diff.deletions > 0) ? (
-							<span className="shrink-0 text-xs text-passive group-hover:text-muted-foreground">
+							<span className="shrink-0 text-xs text-muted-foreground group-hover:text-foreground">
 								{t("quickDetails.filesChanged", { count: diff.files })}
 							</span>
 						) : null}
@@ -306,7 +306,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 							{diff.deletions > 0 ? <span className="text-error">-{numberFormat.format(diff.deletions)}</span> : null}
 						</span>
 					) : (
-						<span className="shrink-0 text-xs text-passive group-hover:text-muted-foreground">
+						<span className="shrink-0 text-xs text-muted-foreground group-hover:text-foreground">
 							{diff.files > 0
 								? t("quickDetails.filesChanged", { count: diff.files })
 								: diff.loaded
@@ -548,7 +548,9 @@ function useQuickDetailsMotion(sessionKey: string, isOpen: boolean, inspectorOpe
 			sessionKey,
 			isOpen,
 			inspectorOpen,
-			animate: sameSession && (visibilityChanged ? true : motionState.animate),
+			// Handing over with the right sidebar is instant: the card hides the
+			// frame the sidebar opens and is back the frame it closes.
+			animate: sameSession && (visibilityChanged ? !inspectorChanged : motionState.animate),
 			transition:
 				sameSession && visibilityChanged
 					? inspectorChanged
