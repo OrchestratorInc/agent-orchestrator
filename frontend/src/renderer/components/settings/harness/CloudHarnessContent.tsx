@@ -135,7 +135,7 @@ function CloudHarnessPages({ connections, focusAgentId, onDetailChange, orgId, s
 			</HarnessDetailRow>
 		</HarnessDetailGroup> : null}
 		{/* With accounts the list logs in: it opens on adding one while there is none. */}
-		{agentAccounts ? <CloudAgentAccountsPanel key={agentId} agent={agentId} addFirst={!selectedConnected}
+		{agentAccounts ? <CloudAgentAccountsPanel key={agentId} agent={agentId} addFirst
 			onLoginPendingChange={(pending) => setPendingLoginAgent((current) => pending ? agentId : current === agentId ? null : current)} />
 			// As on the local Account card, the login takes the status row's place while it is open.
 			: <HarnessDetailGroup title={t("settings.harness.account")}>
