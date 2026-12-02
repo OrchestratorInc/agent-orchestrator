@@ -46,6 +46,7 @@ import { useRemoteUnpinStore } from "../stores/remote-unpin-store";
 import { sessionUiKey } from "../lib/hosts";
 import { resetPRTabs, usePRTabs } from "../lib/pr-tabs";
 import { useLeaveShareSupportStore } from "../lib/leave-share";
+import { useViewPreferencesStore } from "../stores/view-preferences-store";
 
 type DragOverTestEvent = {
 	active: {
@@ -5790,5 +5791,30 @@ describe("Sidebar pins in their home group", () => {
 		mount([scratchpad([worker("adhoc-1", "loose note", 9), worker("adhoc-2", "pinned note", 1, 1)])], []);
 		expect(screen.queryByTestId(`session-list-${STANDALONE_WORKSPACE_ID}`)).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Open pinned note" })).not.toBeInTheDocument();
+	});
+
+	it("lists a project's sessions as a tree, each under the session that started it, from the Projects header", async () => {
+		const user = userEvent.setup();
+		renderSidebar({
+			workspaces: [{
+				...workspace,
+				sessions: [
+					{ ...session, id: "proj-1-1", title: "parent task", createdAt: "2026-06-01T00:00:00Z", updatedAt: "2026-06-01T00:00:00Z" },
+					{ ...session, id: "proj-1-2", title: "child task", parentSessionId: "proj-1-1", createdAt: "2026-06-02T00:00:00Z", updatedAt: "2026-06-02T00:00:00Z" },
+				],
+			}],
+		});
+		const rowNames = () => within(screen.getByTestId("session-list-proj-1")).getAllByRole("button", { name: /^Open / }).map((row) => row.getAttribute("aria-label"));
+		expect(rowNames()).toEqual(["Open child task", "Open parent task"]);
+
+		await user.click(screen.getByRole("button", { name: "View as tree" }));
+		expect(rowNames()).toEqual(["Open parent task", "Open child task"]);
+		const childRow = screen.getByRole("button", { name: "Open child task" }).closest("li")!;
+		expect(childRow.style.paddingInlineStart).toContain("12px");
+		expect(useViewPreferencesStore.getState().sessionTree).toBe(true);
+
+		await user.click(screen.getByRole("button", { name: "View as list" }));
+		expect(rowNames()).toEqual(["Open child task", "Open parent task"]);
+		expect(useViewPreferencesStore.getState().sessionTree).toBe(false);
 	});
 });

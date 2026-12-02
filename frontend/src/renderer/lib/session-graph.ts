@@ -37,3 +37,26 @@ export function sessionForest(sessions: WorkspaceSession[]): { roots: SessionTre
 	roots.sort((a, b) => Number(b.children.length > 0) - Number(a.children.length > 0) || byCreated(a, b));
 	return { roots, links };
 }
+
+/**
+ * `sessions` in tree order: each child right after its parent, siblings in
+ * their given order, with each one's depth. A session whose parent is not in
+ * the list is a root.
+ */
+export function nestInOrder(sessions: WorkspaceSession[]): { session: WorkspaceSession; depth: number }[] {
+	const listed = new Set(sessions.map((session) => session.id));
+	const children = new Map<string | undefined, WorkspaceSession[]>();
+	for (const session of sessions) {
+		const parent = session.parentSessionId && listed.has(session.parentSessionId) ? session.parentSessionId : undefined;
+		children.set(parent, [...(children.get(parent) ?? []), session]);
+	}
+	const rows: { session: WorkspaceSession; depth: number }[] = [];
+	const visit = (parent: string | undefined, depth: number) => {
+		for (const session of children.get(parent) ?? []) {
+			rows.push({ session, depth });
+			visit(session.id, depth + 1);
+		}
+	};
+	visit(undefined, 0);
+	return rows;
+}
