@@ -153,13 +153,18 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 			}
 			authDuration := time.Since(authStarted)
 			var models []ports.AgentModelInfo
+			configuredOnly := false
 			modelsStarted := time.Now()
 			if _, preserve := claudeACPModelConfig(cfg.Env); !preserve {
 				var modelErr error
 				modelCtx, cancel := context.WithTimeout(ctx, agentcreds.DefaultTimeout)
 				models, modelErr = claudecode.ProviderModels(modelCtx, claudeBinary, cfg.WorkspacePath, cfg.Env)
 				cancel()
-				if modelErr != nil && log != nil {
+				if errors.Is(modelErr, ports.ErrAgentModelDiscoveryNoListing) {
+					models = claudeConfiguredModels(ctx, cfg.WorkspacePath, cfg.Env)
+					configuredOnly = len(models) > 0
+				}
+				if modelErr != nil && len(models) == 0 && log != nil {
 					log.Debug("Claude provider model discovery unavailable; using ACP defaults", "error", modelErr)
 				}
 			}
@@ -168,7 +173,14 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 					"authDuration", authDuration, "modelsDuration", time.Since(modelsStarted))
 			}
 			aliases.record(cfg.SessionID, models)
-			env := claudeACPLaunchEnv(cfg.Env, claudeBinary, cfg.Model, models)
+			selected := cfg.Model
+			if selected == "" && configuredOnly {
+				// The configured model of a gateway that lists none is the
+				// model the session runs; name it as such so Claude Code can
+				// select an ID outside its own catalog.
+				selected = models[0].ID
+			}
+			env := claudeACPLaunchEnv(cfg.Env, claudeBinary, selected, models)
 			return acpdriver.Launch{
 				Command: runtimeLaunch.command,
 				Args:    runtimeLaunch.args,
@@ -368,6 +380,20 @@ func claudeNestedMap(meta map[string]any, key string) map[string]any {
 	}
 	value, _ := meta[key].(map[string]any)
 	return value
+}
+
+// claudeConfiguredModels is the model list of a Claude provider that serves
+// requests but lists no models, such as a gateway without a models endpoint:
+// only the model configured for it (a custom endpoint's default, or
+// ANTHROPIC_MODEL in Claude settings), marked as the default. Offering Claude
+// Code's own aliases there would let a session pick a model the gateway does
+// not serve. A native alias is left to Claude Code; none configured is nil.
+func claudeConfiguredModels(ctx context.Context, workingDir string, env map[string]string) []ports.AgentModelInfo {
+	model := strings.TrimSpace(agentcreds.ResolveClaudeSettings(ctx, workingDir, env, agentcreds.ResolveOptions{}).Model)
+	if model == "" || isClaudeNativeModelAlias(model) {
+		return nil
+	}
+	return []ports.AgentModelInfo{{ID: model, Label: model, IsDefault: true}}
 }
 
 // claudeACPLaunchEnv gives claude-agent-acp the same provider model IDs AO

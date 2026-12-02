@@ -463,6 +463,11 @@ func discoverClaudeCatalog(
 		return base, errors.New("claude-code model discovery is unavailable")
 	}
 	models, err := list(ctx, request)
+	if errors.Is(err, ports.ErrAgentModelDiscoveryNoListing) {
+		if configured, ok := claudeConfiguredOnlyCatalog(ctx, request); ok {
+			return configured, nil
+		}
+	}
 	if err != nil {
 		return base, fmt.Errorf("claude-code model discovery: %w", err)
 	}
@@ -477,6 +482,24 @@ func discoverClaudeCatalog(
 	base.SelectionMode = ports.ModelSelectionCatalog
 	base.Source = "provider"
 	return base, nil
+}
+
+// claudeConfiguredOnlyCatalog is the catalog of a provider that serves
+// requests but lists no models, such as a gateway without a models endpoint:
+// the model configured for it (a custom endpoint's default, or ANTHROPIC_MODEL
+// in Claude settings) is the one model it is known to serve, so it is offered
+// as the default instead of an error and an empty picker. Other model IDs can
+// still be typed. Without a configured model there is nothing to offer.
+func claudeConfiguredOnlyCatalog(ctx context.Context, request ports.AgentModelDiscoveryRequest) (ports.AgentModelCatalog, bool) {
+	settings := agentcreds.ResolveClaudeSettings(ctx, request.WorkingDir, request.Env, agentcreds.ResolveOptions{})
+	model := strings.TrimSpace(settings.Model)
+	if model == "" {
+		return ports.AgentModelCatalog{}, false
+	}
+	base := Manual(request.AgentID)
+	base.Models = []ports.AgentModelInfo{{ID: model, Label: model, IsDefault: true}}
+	base.Source = "configured"
+	return base, true
 }
 
 func applyClaudeConfiguredDefault(models []ports.AgentModelInfo, configured string) []ports.AgentModelInfo {
