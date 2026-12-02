@@ -1,6 +1,9 @@
-import { type ReactElement, useEffect, useId, useState } from "react";
+import { type ReactElement, useContext, useEffect, useId, useState } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { sessionArtifacts, sessionDeliverables, type WorkspaceSession } from "../types/workspace";
+import { sessionArtifacts, sessionDeliverables, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
+import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
+import { isArchivedSession } from "../lib/standalone-archive";
 import { sessionPublishedCheck, type PublishedCheck } from "../lib/unpublish-artifacts";
 import { usePublishedLinkCount } from "../hooks/usePublishedLinkCount";
 import { useSettings } from "../hooks/useSettings";
@@ -8,7 +11,30 @@ import { useHostShareLinks } from "./ShareArtifactPopover";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Checkbox } from "./ui/checkbox";
 
-export type SessionArchiveChoice = { deleteArtifacts: boolean };
+export type SessionArchiveChoice = {
+	deleteArtifacts: boolean;
+	/** For the live sessions it started: move them up to its parent, or archive them too. */
+	children?: "reparent" | "archive";
+};
+
+/**
+ * How many live sessions descend from `session`, and its parent's title, from
+ * this computer's cached sessions. A remote or cloud session offers no choice.
+ */
+function useLiveDescendants(session?: WorkspaceSession): { count: number; parentTitle?: string } {
+	const queryClient = useContext(QueryClientContext);
+	if (!session || session.hostId || session.cloud || !queryClient) return { count: 0 };
+	const all = (queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKey) ?? []).flatMap((workspace) => workspace.sessions);
+	const seen = new Set([session.id]);
+	for (let frontier = [session.id]; frontier.length > 0;) {
+		frontier = all
+			.filter((candidate) => candidate.parentSessionId !== undefined && frontier.includes(candidate.parentSessionId) && !seen.has(candidate.id) && !isArchivedSession(candidate))
+			.map((candidate) => candidate.id);
+		for (const id of frontier) seen.add(id);
+	}
+	const parentTitle = session.parentSessionId ? all.find((candidate) => candidate.id === session.parentSessionId)?.title : undefined;
+	return { count: seen.size - 1, parentTitle };
+}
 
 // Archiving is reversible — the session moves to the board's Archive section and
 // can be restored from there — so this reuses the shared confirm modal without
@@ -58,11 +84,17 @@ function SessionArchiveDialogModal({
 }) {
 	const { t } = useTranslation();
 	const checkboxId = useId();
+	const childrenCheckboxId = useId();
 	const [deleteArtifacts, setDeleteArtifacts] = useState(false);
-	// Every open starts from keeping the artifacts.
+	const [archiveChildren, setArchiveChildren] = useState(false);
+	// Every open starts from keeping the artifacts and moving the sessions it started up.
 	useEffect(() => {
-		if (open) setDeleteArtifacts(false);
+		if (open) {
+			setDeleteArtifacts(false);
+			setArchiveChildren(false);
+		}
 	}, [open]);
+	const descendants = useLiveDescendants(session);
 	// A cloud session's teardown is restorable too — the control plane keeps its
 	// conversation and work so it can be re-provisioned later.
 	const isCloud = session?.cloud !== undefined;
@@ -80,7 +112,7 @@ function SessionArchiveDialogModal({
 				confirmLabel={t("confirm.confirm")}
 				description={body}
 				destructive={deleting}
-				onConfirm={() => onConfirm({ deleteArtifacts: deleting })}
+				onConfirm={() => onConfirm({ deleteArtifacts: deleting, ...(descendants.count > 0 ? { children: archiveChildren ? "archive" : "reparent" } : {}) })}
 				onOpenChange={onOpenChange}
 				open={open}
 				title={t("archive.dialog")}
@@ -101,6 +133,24 @@ function SessionArchiveDialogModal({
 								{t("archive.deleteArtifactsHint", { count: artifactCount })}
 								{otherFiles ? ` ${t("archive.deleteArtifactsFiles")}` : null}
 								{session?.hostId ? <HostPublishedNote session={session} /> : published.lookup.length > 0 ? <LookedUpPublishedNote check={published} /> : <PublishedNote count={published.known} />}
+							</p>
+						</div>
+					</div>
+				) : null}
+				{descendants.count > 0 ? (
+					<div className="flex items-start gap-2">
+						<Checkbox
+							id={childrenCheckboxId}
+							className="mt-0.5"
+							checked={archiveChildren}
+							onCheckedChange={(next) => setArchiveChildren(next === true)}
+						/>
+						<div className="min-w-0 text-control leading-5">
+							<label htmlFor={childrenCheckboxId} className="text-foreground">
+								{t("archive.archiveChildren", { count: descendants.count })}
+							</label>
+							<p className="text-settings-muted">
+								{descendants.parentTitle ? t("archive.childrenMoveUp", { parent: descendants.parentTitle }) : t("archive.childrenMoveTop")}
 							</p>
 						</div>
 					</div>

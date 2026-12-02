@@ -48,6 +48,8 @@ import (
 )
 
 type fakeSessionService struct {
+	// archiveChildren records each kill's "session:choice".
+	archiveChildren       []string
 	restorePicks          sessionsvc.RestoreSettings
 	artifactsRegistered   []string
 	artifactsWorkingDir   string
@@ -380,6 +382,11 @@ func (f *fakeSessionService) SetAutoInjectCI(_ context.Context, id domain.Sessio
 	s.AutoInjectCI = autoInject
 	f.sessions[id] = s
 	return s, nil
+}
+
+func (f *fakeSessionService) SettleChildrenForArchive(_ context.Context, id domain.SessionID, choice string) error {
+	f.archiveChildren = append(f.archiveChildren, string(id)+":"+choice)
+	return nil
 }
 
 func (f *fakeSessionService) SetParent(_ context.Context, id, parent domain.SessionID) (domain.Session, error) {
@@ -996,6 +1003,17 @@ func TestSessionsAPI_GetExposesParentSessionID(t *testing.T) {
 		if parent != "" && got != string(parent) {
 			t.Fatalf("parentSessionId = %v, want %q", got, parent)
 		}
+	}
+}
+
+func TestSessionsAPI_KillPassesTheChildrenChoice(t *testing.T) {
+	svc := newFakeSessionService()
+	srv := newSessionTestServer(t, svc)
+	if body, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions/ao-1/kill", `{"children":"reparent"}`); status != http.StatusOK {
+		t.Fatalf("kill = %d: %s", status, body)
+	}
+	if len(svc.archiveChildren) != 1 || svc.archiveChildren[0] != "ao-1:reparent" {
+		t.Fatalf("children choices = %v, want ao-1:reparent", svc.archiveChildren)
 	}
 }
 

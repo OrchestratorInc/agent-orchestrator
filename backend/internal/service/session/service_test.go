@@ -6428,6 +6428,56 @@ func (f *fakeCommander) RequestKill(ctx context.Context, id domain.SessionID) (s
 	return sessionmanager.KillResult{Freed: freed}, err
 }
 
+func TestSettleChildrenForArchive(t *testing.T) {
+	ctx := context.Background()
+	seed := func() *fakeStore {
+		st := newFakeStore()
+		for _, rec := range []domain.SessionRecord{
+			{ID: "orch", Kind: domain.KindOrchestrator},
+			{ID: "lead", Kind: domain.KindWorker, ParentSessionID: "orch"},
+			{ID: "w1", Kind: domain.KindWorker, ParentSessionID: "lead"},
+			{ID: "w1a", Kind: domain.KindWorker, ParentSessionID: "w1"},
+			{ID: "done", Kind: domain.KindWorker, ParentSessionID: "lead", IsTerminated: true},
+		} {
+			rec.ProjectID = "mer"
+			st.sessions[rec.ID] = rec
+		}
+		return st
+	}
+	parentOf := func(st *fakeStore, id domain.SessionID) domain.SessionID { return st.sessions[id].ParentSessionID }
+
+	st := seed()
+	if err := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: st}).SettleChildrenForArchive(ctx, "lead", ArchiveChildrenReparent); err != nil {
+		t.Fatal(err)
+	}
+	if parentOf(st, "w1") != "orch" || parentOf(st, "w1a") != "w1" || parentOf(st, "done") != "lead" {
+		t.Fatalf("after reparent: w1=%q w1a=%q done=%q, want only the live child moved up to orch",
+			parentOf(st, "w1"), parentOf(st, "w1a"), parentOf(st, "done"))
+	}
+
+	st = seed()
+	if err := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: st}).SettleChildrenForArchive(ctx, "orch", ArchiveChildrenReparent); err != nil || parentOf(st, "lead") != "" {
+		t.Fatalf("a root's child: parent=%q err=%v, want the top level", parentOf(st, "lead"), err)
+	}
+
+	cmd := &fakeCommander{}
+	if err := NewWithDeps(Deps{Manager: cmd, Store: seed()}).SettleChildrenForArchive(ctx, "lead", ArchiveChildrenArchive); err != nil {
+		t.Fatal(err)
+	}
+	if want := []domain.SessionID{"w1", "w1a"}; !slices.Equal(cmd.killed, want) {
+		t.Fatalf("archived = %v, want every live descendant %v", cmd.killed, want)
+	}
+
+	cmd = &fakeCommander{}
+	if err := NewWithDeps(Deps{Manager: cmd, Store: seed()}).SettleChildrenForArchive(ctx, "lead", ""); err != nil || len(cmd.killed) != 0 {
+		t.Fatalf("no choice: killed=%v err=%v, want nothing done", cmd.killed, err)
+	}
+	var api *apierr.Error
+	if err := NewWithDeps(Deps{Manager: cmd, Store: seed()}).SettleChildrenForArchive(ctx, "lead", "orphan"); !errors.As(err, &api) || api.Code != "INVALID_ARCHIVE_CHILDREN" {
+		t.Fatalf("unknown choice: err=%v, want INVALID_ARCHIVE_CHILDREN", err)
+	}
+}
+
 func TestArchiveFlushesPendingUsageSummary(t *testing.T) {
 	st := newFakeStore()
 	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker}
