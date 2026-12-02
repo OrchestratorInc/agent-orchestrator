@@ -29,7 +29,7 @@ export function useKeysWithPickers(field: RefObject<TextInput | null>, switches:
  * whose `focus()` then returns before reaching native; keyboard-controller
  * asks the focused field itself to show them.
  */
-function showKeys(input: TextInput | null): void {
+export function showKeys(input: TextInput | null): void {
 	if (input?.isFocused()) KeyboardController.setFocusTo("current");
 	else input?.focus();
 }

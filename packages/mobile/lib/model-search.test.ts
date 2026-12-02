@@ -7,6 +7,7 @@ vi.mock("./AgentLogo", () => ({ AgentLogo: "AgentLogo" }));
 vi.mock("./AppSymbol", () => ({ AppSymbol: "AppSymbol" }));
 vi.mock("./haptics", () => ({ haptics: { select: () => {} } }));
 vi.mock("./ThemeProvider", () => ({ useTheme: () => ({}), useThemeState: () => ({ scheme: "light" }), useThemedStyles: () => ({}) }));
+vi.mock("./useKeysWithPickers", () => ({ showKeys: () => {} }));
 
 import type { WheelAgent } from "./chat/useChatModelWheel";
 import { firstPickable, matchModels } from "./model-search";

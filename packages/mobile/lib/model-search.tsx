@@ -1,6 +1,6 @@
 import Star from "lucide-react-native/icons/star";
-import { useEffect, useMemo, useState } from "react";
-import { Modal, Pressable, SectionList, StyleSheet, Text, TextInput, View } from "react-native";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Modal, Platform, Pressable, SectionList, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AgentLogo } from "./AgentLogo";
 import { AppSymbol } from "./AppSymbol";
@@ -11,6 +11,7 @@ import { textSelectionColors } from "./textSelection";
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles, useThemeState } from "./ThemeProvider";
 import { font, iconSize, radius, space, type } from "./tokens";
+import { showKeys } from "./useKeysWithPickers";
 
 /*
  * The model picker's search: a page of its own over the chat, its field
@@ -73,14 +74,20 @@ export function ModelSearchSheet({ visible, agents, chosenAgent, chosenModel, ag
 	useEffect(() => { if (visible) setQuery(""); }, [visible]);
 	const sections = useMemo(() => matchModels(agents, query, chosenAgent, agentsLocked), [agents, query, chosenAgent, agentsLocked]);
 	const pick = (agent: string, model: string) => { haptics.select(); onPick(agent, model); };
+	// On Android the page is a dialog window of its own: autoFocus gives its
+	// field the caret before that window has the focus, so the keys stay down.
+	// Once the page is showing, the field asks for them again.
+	const field = useRef<TextInput>(null);
+	const onShow = Platform.OS === "android" ? () => showKeys(field.current) : undefined;
 
 	return (
-		<Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose} onDismiss={onDismissed} statusBarTranslucent>
+		<Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose} onDismiss={onDismissed} onShow={onShow} statusBarTranslucent>
 			<View style={[styles.page, { paddingTop: insets.top + space.sm }]} testID="model-search">
 				<View style={styles.bar}>
 					<View style={styles.field}>
 						<AppSymbol name="search" size={iconSize.sm} color={t.textTertiary} />
 						<TextInput
+							ref={field}
 							autoFocus
 							onChangeText={setQuery}
 							placeholder="Search models"
