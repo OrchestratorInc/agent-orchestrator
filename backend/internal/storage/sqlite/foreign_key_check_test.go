@@ -154,7 +154,7 @@ func TestShippedForeignKeyOffMigrationsAreUnderstood(t *testing.T) {
 			t.Fatal(err)
 		}
 		writes := readMigrationWrites(string(src))
-		up, _, _ := strings.Cut(strings.ToLower(string(src)), "-- +goose down")
+		up := strings.ToLower(upSection(string(src)))
 		if mentions := strings.Contains(strings.ReplaceAll(up, " ", ""), "foreign_keys=off"); mentions != writes.foreignKeysOff {
 			t.Errorf("%s: foreign keys off = %v, but its Up SQL says otherwise", entry.Name(), writes.foreignKeysOff)
 		}
@@ -221,6 +221,11 @@ DELETE FROM e;
 	}
 	if writes := readMigrationWrites("PRAGMA foreign_keys=ON;\nDELETE FROM a;"); writes.foreignKeysOff {
 		t.Fatalf("foreign keys stay on: %+v", writes)
+	}
+	// Goose reads annotations only from whole lines, so this Up section goes on.
+	inline := readMigrationWrites("-- +goose Up\nSELECT 1; -- +goose Down is below\nPRAGMA foreign_keys=OFF;\nDELETE FROM a;\n--  +goose DOWN\nDELETE FROM b;\n")
+	if !inline.foreignKeysOff || !reflect.DeepEqual(inline.tables, []string{"a"}) {
+		t.Fatalf("an inline Down comment must not end the Up section: %+v", inline)
 	}
 	if writes := readMigrationWrites("PRAGMA foreign_keys=OFF;\nINSERT INTO a VALUES ('unterminated);"); !writes.foreignKeysOff || writes.understood {
 		t.Fatalf("an unterminated literal must fall back to the full check: %+v", writes)

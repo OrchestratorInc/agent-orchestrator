@@ -207,11 +207,7 @@ type migrationWrites struct {
 }
 
 func readMigrationWrites(src string) migrationWrites {
-	up := src
-	if i := strings.Index(strings.ToLower(src), "-- +goose down"); i >= 0 {
-		up = src[:i]
-	}
-	tokens, ok := tokenizeSQL(up)
+	tokens, ok := tokenizeSQL(upSection(src))
 	if !ok {
 		// An unterminated quote or comment: assume the worst.
 		return migrationWrites{foreignKeysOff: true}
@@ -232,6 +228,24 @@ func readMigrationWrites(src string) migrationWrites {
 		}
 	}
 	return out
+}
+
+// upSection returns a migration's SQL before its Down annotation. Like goose,
+// it reads an annotation only from a whole line starting with "--", so the
+// words in an inline comment do not end the Up section.
+func upSection(src string) string {
+	offset := 0
+	for _, line := range strings.SplitAfter(src, "\n") {
+		text := strings.TrimRight(line, "\r\n")
+		if strings.HasPrefix(text, "--") && strings.Contains(text, "+goose") {
+			annotation := strings.Replace(strings.ReplaceAll(text, "--", ""), "+goose", "", 1)
+			if strings.EqualFold(strings.TrimSpace(annotation), "down") {
+				return src[:offset]
+			}
+		}
+		offset += len(line)
+	}
+	return src
 }
 
 type sqlToken struct {
