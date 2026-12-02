@@ -79,6 +79,28 @@ Releases before these commands name them `ao remote-host status`, `enable`,
 no `ao login` or `ao hosts`. Newer releases still accept `ao remote-host` for
 now and print the new name.
 
+### Orchestrator Cloud
+
+`ao cloud` works with AO Cloud directly, without the desktop app or the local
+daemon, so it also runs on a VM or over SSH.
+
+| Command | What it does |
+| --- | --- |
+| `ao cloud login [--qr] [--org <org>]` | Sign in with a code you approve on any device. |
+| `ao cloud logout` | Forget this CLI's sign-in. |
+| `ao cloud whoami` | Show the user, active organization and AO Cloud URL. |
+| `ao cloud org ls` / `org use <org>` | List organizations; set the active one by id or slug. |
+| `ao cloud agent spawn --harness <h> <prompt>` | Start a standalone agent (no project or repository). `--model`, `--effort`, `--name`, `--approval-mode`, `--provider`, `--wait`. |
+| `ao cloud session ls [--project <id>] [--limit N]` | List cloud sessions, newest first. |
+| `ao cloud session get/send/kill <sessionId>` | Show, message or stop a cloud session. |
+
+Every command takes `--json`, `--org <org>` (for one call) and `--cloud-url`.
+The URL is `--cloud-url`, else `AO_CLOUD_URL`, else the daemon's AO Cloud
+setting, else `https://api.aoagents.dev`. The sign-in is kept in
+`cloud-cli-auth.json` (mode 0600) under the AO state dir, apart from `ao login`'s and the desktop
+app's, and is renewed automatically. It is bound to the AO Cloud it was made
+for: a command pointed at another URL is refused until you sign in there.
+
 ### Report a problem
 
 `ao triage` collects bounded, redacted diagnostics and opens Claude Code
