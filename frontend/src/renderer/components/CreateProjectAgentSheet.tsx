@@ -224,7 +224,7 @@ export function CreateProjectAgentSheet({
 								: t("createProject.setupProject")
 						}
 					/>
-					{preparedClonePath ? <p className="px-4 pt-3 text-[12px] text-muted-foreground">{t("createProject.cloneReady", { path: preparedClonePath })}</p> : null}
+					{preparedClonePath ? <p className="px-4 pt-3 text-label text-muted-foreground">{t("createProject.cloneReady", { path: preparedClonePath })}</p> : null}
 					<ProjectSetupFormView
 						alert={
 							sheetError

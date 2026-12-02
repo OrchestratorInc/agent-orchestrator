@@ -34,8 +34,10 @@ function DaemonFailureContent({ status }: { status: DaemonStatus }) {
 	const details = status.details?.trim();
 	const hint = slowStartup ? "" : daemonFailureHint(status, t);
 	const title = slowStartup ? t("daemon.title.notReady") : daemonFailureTitle(status, t);
+	// Restarting the same build cannot open a database a newer one migrated.
 	const canRestart =
 		!slowStartup &&
+		status.exitReason !== "schema_newer" &&
 		(status.code === "not_ready" ||
 			// The binary can come back (an installer finishing, antivirus restoring it).
 			status.code === "binary_missing" ||

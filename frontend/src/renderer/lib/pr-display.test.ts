@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import type { PullRequestFacts, SessionBranchState, WorkspaceSession } from "../types/workspace";
 import {
+	readinessSignals,
 	noPRDetails,
 	prBrowserUrl,
 	prCanMerge,
@@ -522,15 +523,15 @@ describe("merge readiness rows", () => {
 
 	it("splits the conflicts and review rows the way the checks row reads: what it is about, then where it stands", () => {
 		const facts = (pr: SessionPRSummary) => prCardPresentation(pr).readinessRows?.filter((row) => row.key !== "ci").map((row) => row.fact);
+		// No conflicts, no row: it shows only when there is something to say.
 		expect(facts(summary({ review: { decision: "review_required", hasUnresolvedHumanComments: false, unresolvedBy: [] } }))).toEqual([
-			{ title: "Conflicts", value: "None", state: "passed" },
 			{ title: "Review", value: "Required", state: "pending" },
 		]);
 		expect(facts(summary({
 			mergeability: { state: "conflicting", reasons: [], prUrl: "", conflictFiles: [] },
 			review: { decision: "approved", hasUnresolvedHumanComments: false, unresolvedBy: [], reviews: [reviewEntry("grace", "approved")] },
 		}))).toEqual([
-			{ title: "Conflicts", value: "Conflicts with the base branch", state: "failed" },
+			{ title: "Conflicts", value: "Found", state: "failed" },
 			{ title: "Review", value: "Approved by grace", state: "passed" },
 		]);
 		expect(facts(summary({
@@ -542,10 +543,20 @@ describe("merge readiness rows", () => {
 		]);
 	});
 
-	it("always shows conflicts, checks and review, saying no reviews yet instead of no review required", () => {
+	it("shows checks and review, leaving out conflicts when there are none, and says no reviews yet instead of no review required", () => {
 		const pr = summary({ review: { decision: "none", hasUnresolvedHumanComments: false, unresolvedBy: [] } });
-		expect(labels(pr)).toEqual(["No conflicts", "Checks passing", "No reviews yet"]);
-		expect(prCardPresentation(pr).readinessRows?.[2]).toMatchObject({ tone: "passive" });
+		expect(labels(pr)).toEqual(["Checks passing", "No reviews yet"]);
+		expect(prCardPresentation(pr).readinessRows?.[1]).toMatchObject({ tone: "passive" });
+	});
+
+	it("counts the approvals against the people asked to review", () => {
+		const value = (pr: SessionPRSummary) => prCardPresentation(pr).readinessRows?.find((row) => row.key === "review")?.fact?.value;
+		const required = (over: Partial<SessionPRSummary>) => summary({ review: { decision: "review_required", hasUnresolvedHumanComments: false, unresolvedBy: [], reviews: [reviewEntry("grace", "approved")] }, ...over });
+		expect(value(required({ requestedReviewers: [{ login: "linus" }] }))).toBe("1 of 2 approved");
+		// GitHub drops a reviewer from the requested list once they review; one still listed counts once.
+		expect(value(required({ requestedReviewers: [{ login: "grace" }, { login: "linus" }] }))).toBe("1 of 2 approved");
+		expect(value(required({ requestedReviewers: [] }))).toBe("1 of 1 approved");
+		expect(value(summary({ requestedReviewers: [{ login: "linus" }, { login: "ada" }], review: { decision: "review_required", hasUnresolvedHumanComments: false, unresolvedBy: [] } }))).toBe("0 of 2 approved");
 	});
 
 	it("says what is still unknown while GitHub is computing", () => {
@@ -559,27 +570,28 @@ describe("merge readiness rows", () => {
 		expect(prCardPresentation(pr).readinessRows?.[1]?.href).toBeUndefined();
 	});
 
-	it("counts the checks at each state, worst first, for the checks row", () => {
+	it("says the checks row as one figure: the failures, else how many of the checks have passed", () => {
 		const check = (name: string, status: "passed" | "failed" | "skipped" | "cancelled" | "queued" | "in_progress" | "unknown") => ({ name, status });
+		// While they run: passed out of all but skipped, with the running glyph.
 		const running = summary({
 			ci: { autoInjectCI: true, state: "pending", failingChecks: [], checks: [check("test", "passed"), check("lint", "skipped"), check("build", "in_progress"), check("e2e", "queued")] },
 		});
-		expect(prChecksTally(running)).toEqual({
-			title: "Checks",
-			counts: [
-				{ state: "running", count: 1, label: "1 running" },
-				{ state: "pending", count: 1, label: "1 pending" },
-				{ state: "passed", count: 1, label: "1 passed" },
-				{ state: "skipped", count: 1, label: "1 skipped" },
-			],
-		});
+		expect(prChecksTally(running)).toEqual({ title: "Checks", counts: [{ state: "running", count: 1, label: "1/3 passed" }] });
 		const row = prCardPresentation(running, {}).readinessRows?.find((status) => status.key === "ci");
-		expect(row?.checks?.counts.map((count) => count.label)).toEqual(["1 running", "1 pending", "1 passed", "1 skipped"]);
-		// A cancelled run counts as failed, and a check GitHub hasn't reported waits with the queued ones.
+		expect(row?.checks?.counts.map((count) => count.label)).toEqual(["1/3 passed"]);
+		// Only queued: the pending glyph.
+		const queued = summary({ ci: { autoInjectCI: true, state: "pending", failingChecks: [], checks: [check("e2e", "queued")] } });
+		expect(prChecksTally(queued)?.counts).toEqual([{ state: "pending", count: 0, label: "0/1 passed" }]);
+		// A failure says only the failures; a cancelled run counts as failed.
 		const failing = summary({
 			ci: { autoInjectCI: true, state: "failing", failingChecks: [], checks: [check("test", "passed"), check("format", "failed"), check("e2e", "cancelled"), check("docs", "unknown")] },
 		});
-		expect(prChecksTally(failing)?.counts.map((count) => [count.state, count.count])).toEqual([["failed", 2], ["pending", 1], ["passed", 1]]);
+		expect(prChecksTally(failing)?.counts.map((count) => [count.state, count.label])).toEqual([["failed", "2 failing"]]);
+		// All done and green: the passes, skipped left out.
+		const green = summary({ ci: { autoInjectCI: true, state: "passing", failingChecks: [], checks: [check("test", "passed"), check("lint", "skipped")] } });
+		expect(prChecksTally(green)?.counts.map((count) => count.label)).toEqual(["1 passed"]);
+		const skipped = summary({ ci: { autoInjectCI: true, state: "passing", failingChecks: [], checks: [check("lint", "skipped")] } });
+		expect(prChecksTally(skipped)?.counts.map((count) => count.label)).toEqual(["1 skipped"]);
 		expect(prChecksTally(summary({ ci: { autoInjectCI: true, state: "unknown", failingChecks: [], checks: [] } }))).toBeUndefined();
 	});
 
@@ -592,7 +604,7 @@ describe("merge readiness rows", () => {
 				reviews: [reviewEntry("ada", "changes_requested", "2026-06-14T00:00:00Z"), reviewEntry("ada", "approved"), reviewEntry("lin", "changes_requested")],
 			},
 		});
-		expect(labels(pr)).toEqual(["No conflicts", "Checks passing", "Changes requested by lin"]);
+		expect(labels(pr)).toEqual(["Checks passing", "Changes requested by lin"]);
 	});
 
 	it("keeps a voluntary review when no review is required", () => {
@@ -612,6 +624,44 @@ describe("merge readiness rows", () => {
 	it("shows a merge conflict in the conflicts row", () => {
 		const pr = summary({ mergeability: { state: "conflicting", reasons: [], prUrl: "https://github.com/acme/repo/pull/7" } });
 		expect(prCardPresentation(pr).readinessRows?.[0]).toMatchObject({ label: "Merge conflict", tone: "error" });
+	});
+});
+
+describe("readinessSignals", () => {
+	const review = (over: Partial<SessionPRSummary["review"]>) => summary({ review: { decision: "none", hasUnresolvedHumanComments: false, unresolvedBy: [], ...over } });
+	const approved = (reviewerId: string) => ({ reviewerId, verdict: "approved" as const, submittedAt: "2026-10-20T10:00:00Z", autoInjectReview: false });
+
+	it("says nothing with no open comments and no reviews", () => {
+		expect(readinessSignals(review({}))).toEqual([]);
+	});
+
+	it("counts unresolved comments, falling back to the reviewers' counts", () => {
+		expect(readinessSignals(review({ unresolvedThreadCount: 2 }))).toEqual([{ key: "comments", count: 2, tone: "neutral", label: "2 unresolved comments" }]);
+		expect(readinessSignals(review({ unresolvedBy: [{ reviewerId: "lin", count: 3, links: [] }] }))[0]).toMatchObject({ key: "comments", count: 3 });
+		expect(readinessSignals(review({ unresolvedThreadCount: 0, resolvedBy: [{ reviewerId: "lin", count: 4, links: [] }] }))).toEqual([]);
+	});
+
+	it("counts approvals, in the colour of where the review stands", () => {
+		expect(readinessSignals(review({ decision: "approved", reviews: [approved("lin")] }))).toEqual([{ key: "approvals", count: 1, tone: "success", label: "Approved by lin" }]);
+		// Approved with no reviews loaded: no count is made up.
+		expect(readinessSignals(review({ decision: "approved" }))).toEqual([]);
+		expect(readinessSignals(review({ decision: "review_required", reviews: [approved("lin")] }))[0]).toMatchObject({ count: 1, tone: "review" });
+		expect(readinessSignals(review({ decision: "review_required" }))[0]).toMatchObject({ count: 0, tone: "review" });
+		expect(readinessSignals(review({ decision: "review_required" }))[0]).not.toHaveProperty("of");
+		expect(readinessSignals(review({ decision: "changes_requested", reviews: [{ reviewerId: "sam", verdict: "changes_requested", submittedAt: "2026-10-20T10:00:00Z", autoInjectReview: false }] }))[0]).toMatchObject({ count: 0, tone: "error", label: "Changes requested by sam" });
+	});
+
+	it("counts approvals against the people asked while a review is required", () => {
+		const required = (requestedReviewers: { login: string }[], reviews: ReturnType<typeof approved>[] = []) =>
+			summary({ requestedReviewers, review: { decision: "review_required", hasUnresolvedHumanComments: false, unresolvedBy: [], reviews } });
+		expect(readinessSignals(required([{ login: "ada" }, { login: "linus" }]))[0]).toMatchObject({ key: "approvals", count: 0, of: 2 });
+		// A reviewer still listed after approving counts once.
+		expect(readinessSignals(required([{ login: "lin" }, { login: "ada" }], [approved("lin")]))[0]).toMatchObject({ count: 1, of: 2 });
+	});
+
+	it("puts them on the card's presentation only when there is something to say", () => {
+		expect(prCardPresentation(review({ decision: "approved", reviews: [approved("lin")] })).readinessSignals).toHaveLength(1);
+		expect(prCardPresentation(review({})).readinessSignals).toBeUndefined();
 	});
 });
 

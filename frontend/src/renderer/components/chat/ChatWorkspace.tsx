@@ -1,4 +1,5 @@
 import { useTelemetrySurface } from "../../lib/ui-usage-telemetry";
+import { useModularSidebarEnabled } from "../../lib/modular-sidebar";
 import type { ChatExcerptSnapshot } from "../../../shared/chat-excerpt";
 import { excerptSizeError } from "../../../shared/chat-excerpt";
 import { captureExcerptSnapshot, captureExcerptTurn } from "../../lib/chat-excerpt-snapshot";
@@ -209,6 +210,7 @@ import {
 	WorkerUpdateRows,
 	workerUpdatesOf,
 } from "./WorkerUpdates";
+import { cssEase, EASE_DRAWER, EASE_OUT, MOTION_MS, MOTION_S } from "@/lib/motion";
 import { AutomationMessage, ChatReviewerProvider, pullRequestBursts, pullRequestFeedbackOf, ReplacedNotice, reviewBursts, SteeredBrowserFeedback, steeredBrowserFeedback, SteeredPullRequestEvent, type PullRequestRef } from "./AutomationMessage";
 import { samePullRequest } from "../../../../../packages/shared/chat/pull-request-automation";
 import { accountFailure, turnStanding, turnUpdates } from "./background-turns";
@@ -1585,17 +1587,27 @@ function ChatWorkspaceContent({
 		else releaseCarriedArtifactComments(carried);
 		if (outcome !== "unknown" && messageId) carriedByMessage.current.delete(messageId);
 	}, []);
-	const handleComposerSend = useCallback(
-		async (text: string, attachments?: Parameters<NonNullable<typeof onSend>>[1], clientMessageId?: string, retainedContent?: number[], excerpts?: ChatDraftExcerptReference[], fileReferences?: ChatFileReference[], displayText?: string, mentions?: ComposerMention[]) => {
-			if (queueEdit) {
+	const sendWithRoute = useStableCallback(
+		async (
+			capturedQueueEdit: typeof queueEdit,
+			text: string,
+			attachments?: Parameters<NonNullable<typeof onSend>>[1],
+			clientMessageId?: string,
+			retainedContent?: number[],
+			excerpts?: ChatDraftExcerptReference[],
+			fileReferences?: ChatFileReference[],
+			displayText?: string,
+			mentions?: ComposerMention[],
+		) => {
+			if (capturedQueueEdit) {
 				if (!onEditQueuedTurn) {
 					throw new Error("chat.draft.queueUnavailable");
 				}
-				if (!queueEdit.clientMessageId && !queuedMessages.some((entry) => entry.turnId === queueEdit.turnId)) {
+				if (!capturedQueueEdit.clientMessageId && !queuedMessages.some((entry) => entry.turnId === capturedQueueEdit.turnId)) {
 					throw new Error("chat.draft.queueMissing");
 				}
 				const currentEdit = queueEditRef.current;
-				if (!currentEdit || currentEdit.turnId !== queueEdit.turnId || currentEdit.ownerId !== queueEdit.ownerId) {
+				if (!currentEdit || currentEdit.turnId !== capturedQueueEdit.turnId || currentEdit.ownerId !== capturedQueueEdit.ownerId) {
 					throw new Error("chat.draft.queueReplaced");
 				}
 				const prepared = updateQueueDraft({
@@ -1606,12 +1618,12 @@ function ChatWorkspaceContent({
 				}, currentEdit.revision);
 				if (!prepared.ok || !prepared.draft.queuedEdit) throw new Error("chat.draft.queuePrepareFailed");
 				try {
-					await onEditQueuedTurn(queueEdit.turnId, text, {
+					await onEditQueuedTurn(capturedQueueEdit.turnId, text, {
 						clientMessageId: prepared.draft.queuedEdit.clientMessageId,
 						...(attachments?.length ? { attachments } : {}),
 						...(mentions?.length ? { mentions } : {}),
-						retainedContent: queueEdit.attachments === undefined ? undefined : retainedContent,
-						expectedRevision: queueEdit.expectedRevision,
+						retainedContent: capturedQueueEdit.attachments === undefined ? undefined : retainedContent,
+						expectedRevision: capturedQueueEdit.expectedRevision,
 					});
 				} catch (error) {
 					// These outcomes follow the daemon's atomic receipt lookup, so even
@@ -1631,7 +1643,7 @@ function ChatWorkspaceContent({
 					}
 					throw error;
 				}
-				if (queueEditRef.current?.ownerId === queueEdit.ownerId) {
+				if (queueEditRef.current?.ownerId === capturedQueueEdit.ownerId) {
 					if (!updateQueueDraft(undefined, prepared.draft.queuedEdit.revision).ok) throw new Error("chat.draft.queueClearFailed");
 				}
 				return;
@@ -1657,9 +1669,24 @@ function ChatWorkspaceContent({
 			if (sent !== SENT_OUTSIDE_TRANSCRIPT) setComposerSends((count) => count + 1);
 			return sent;
 		},
-		[carryComments, draftScope, onEditQueuedTurn, onSend, nativeImages, queueEdit, queuedMessages, settleCarried, snapshot.sessionId, updateQueueDraft],
+	);
+	// Capture queueEdit when the send closure is bound so opening a queued edit during
+	// async attachment preparation cannot redirect an ordinary send into that edit.
+	const handleComposerSend = useCallback(
+		(
+			text: string,
+			attachments?: Parameters<NonNullable<typeof onSend>>[1],
+			clientMessageId?: string,
+			retainedContent?: number[],
+			excerpts?: ChatDraftExcerptReference[],
+			fileReferences?: ChatFileReference[],
+			displayText?: string,
+			mentions?: ComposerMention[],
+		) => sendWithRoute(queueEdit, text, attachments, clientMessageId, retainedContent, excerpts, fileReferences, displayText, mentions),
+		[queueEdit, sendWithRoute],
 	);
 	const stableInterrupt = useStableCallback(onInterrupt);
+	const stableContinueTurn = useStableCallback(onContinueTurn);
 	const stableSteer = useStableCallback(onSteer);
 	const beginQueuedEdit = useCallback(
 		(turnId: string, text: string) => {
@@ -1756,7 +1783,7 @@ function ChatWorkspaceContent({
 		},
 		[carryComments, latestSequence, settleCarried, stableSteer, steerEchoTarget, steerSessionId],
 	);
-	const acceptedClientMessageIds = useMemo(
+	const acceptedClientMessageIdsNow = useMemo(
 		() =>
 			new Set(
 				snapshot.items.flatMap((item) => {
@@ -1774,6 +1801,7 @@ function ChatWorkspaceContent({
 			),
 		[snapshot.items],
 	);
+	const acceptedClientMessageIds = useStableSet(acceptedClientMessageIdsNow);
 	// Tell the tour once the chat holds something this composer sent, whether
 	// its answer came back, was lost and recovered, or it went in as a steer.
 	// A send the chat never shows (a refused steer, a bare /btw) doesn't count.
@@ -2012,7 +2040,7 @@ function ChatWorkspaceContent({
 	const nearQuota = useStableValue(nearQuotaWindow(snapshot.rateLimits));
 	// The running agent's limit; a pending switch names another agent, so the sign steps aside.
 	const runningQuota = agentSwitch?.pending ? undefined : nearQuota;
-	const quotaSign = runningQuota ? <QuotaSign quota={runningQuota} /> : null;
+	const quotaSign = useMemo(() => (runningQuota ? <QuotaSign quota={runningQuota} /> : null), [runningQuota]);
 	// A reroute describes the model it was recorded against; once the user picks a
 	// different model it no longer says anything about the next turn.
 	const currentModelReroute =
@@ -2101,6 +2129,43 @@ function ChatWorkspaceContent({
 			stableSettings,
 			compactsAt,
 		],
+	);
+	const canPlanMode = can(snapshot, "plan_mode");
+	const composerSettingsSlot = useMemo(
+		() =>
+			draftSettings ?? (
+				<>
+					{agentSwitch ? null : <ContextMeter usage={stableUsage} compactsAt={compactsAt} onCompact={meterCompact} compactBlockedReason={meterCompactBlocked} />}
+					{/* Normally right of the model control; with no settings bar, beside the ring. */}
+					{composerSettings ? null : quotaSign}
+					<QuotaStatus quota={runningQuota} />
+					{/* Shown so the chat reads as itself, but nothing runs its picks until it is restored. */}
+					{terminated && composerSettings ? <div inert className="contents">{composerSettings}</div> : composerSettings}
+				</>
+			),
+		[draftSettings, agentSwitch, stableUsage, compactsAt, meterCompact, meterCompactBlocked, composerSettings, quotaSign, runningQuota, terminated],
+	);
+	const composerAddMenuItems = useMemo(
+		() =>
+			agentSwitch && !terminated ? (
+				<ComposerModeItems
+					configOptions={configOptions ?? []}
+					settings={stableSettings}
+					nativePlan={canPlanMode}
+					onChange={newWorkDisabled ? undefined : onChooseSettings}
+					onChangeConfigOption={newWorkDisabled ? undefined : onChooseConfigOption}
+					disabled={configOptionPending || controllerTransitioning}
+				/>
+			) : undefined,
+		[agentSwitch, terminated, configOptions, stableSettings, canPlanMode, newWorkDisabled, onChooseSettings, onChooseConfigOption, configOptionPending, controllerTransitioning],
+	);
+	const composerTrayBand = useMemo(
+		() => (chatLogin.band ? <ChatLoginBand {...chatLogin.band} /> : undefined),
+		[chatLogin.band],
+	);
+	const composerContextChip = useMemo(
+		() => (artifactComments ? <ArtifactCommentsChip {...artifactComments} /> : undefined),
+		[artifactComments],
 	);
 	const composerApproval = useMemo(
 		() =>
@@ -2338,7 +2403,7 @@ function ChatWorkspaceContent({
 		dock.style.transition = "none";
 		dock.style.transform = `translateY(${dy}px)`;
 		void dock.offsetHeight;
-		dock.style.transition = "transform 500ms cubic-bezier(0.22, 1, 0.36, 1)";
+		dock.style.transition = "transform var(--duration-slow) var(--ease-out)";
 		dock.style.transform = "translateY(0)";
 
 		const onEnd = (event: TransitionEvent) => {
@@ -2631,7 +2696,7 @@ function ChatWorkspaceContent({
 							<div
 								data-empty={conversationEmpty || undefined}
 								data-chat-column="composer"
-								className={cn("mx-auto flex w-full max-w-3xl flex-col gap-2 transition-[max-width] duration-500 ease-out data-[empty]:max-w-2xl", commentColumn && [COMMENT_COLUMN_CLASS, COMMENT_EMPTY_COLUMN_CLASS])}
+								className={cn("mx-auto flex w-full max-w-3xl flex-col gap-2 transition-[max-width] duration-slow ease-out data-[empty]:max-w-2xl", commentColumn && [COMMENT_COLUMN_CLASS, COMMENT_EMPTY_COLUMN_CLASS])}
 							>
 								{discarded > 0 ? <RolledBackNotice count={discarded} /> : null}
 								{limitedTurn?.usageLimit && retryControl ? (
@@ -2691,8 +2756,8 @@ function ChatWorkspaceContent({
 										<p className="py-3 text-sm text-muted-foreground" role="status">{t("sessionImport.terminalArchive")}</p>
 									) : <ChatComposer
 										notice={composerNotice}
-										trayBand={chatLogin.band ? <ChatLoginBand {...chatLogin.band} /> : undefined}
-										contextChip={artifactComments ? <ArtifactCommentsChip {...artifactComments} /> : undefined}
+										trayBand={composerTrayBand}
+										contextChip={composerContextChip}
 										onSelectAnnotation={navigateToAnnotation}
 										focusRef={composerFocusRef}
 										key={`${draftScopeKey}:${draftPersistenceAvailable ? "saved" : "memory"}:${queueEdit ? `${queueEdit.turnId}:${queueEdit.ownerId ?? queueEdit.expectedRevision ?? "legacy"}` : "composer"}`}
@@ -2727,26 +2792,10 @@ function ChatWorkspaceContent({
 										onQueuedRetainedAttachmentsChange={changeQueuedRetainedAttachments}
 										onInterrupt={turn && !newWorkDisabled && !openingStarting && !accountMoveQueues ? stableInterrupt : undefined}
 										stopping={stoppingTurn}
-										onContinue={canContinue && !queueEdit && !openingStarting ? onContinueTurn : undefined}
+										onContinue={canContinue && !queueEdit && !openingStarting ? stableContinueTurn : undefined}
 										commandError={queueDraftError ?? (queueEdit && !queueEdit.clientMessageId && !queuedMessages.some((entry) => entry.turnId === queueEdit.turnId) ? "chat.draft.queueMissing" : commandError)}
-										settings={draftSettings ?? <>
-											{agentSwitch ? null : <ContextMeter usage={snapshot.usage} compactsAt={compactsAt} onCompact={meterCompact} compactBlockedReason={meterCompactBlocked} />}
-											{/* Normally right of the model control; with no settings bar, beside the ring. */}
-											{composerSettings ? null : quotaSign}
-											<QuotaStatus quota={runningQuota} />
-											{/* Shown so the chat reads as itself, but nothing runs its picks until it is restored. */}
-											{terminated && composerSettings ? <div inert className="contents">{composerSettings}</div> : composerSettings}
-										</>}
-										addMenuItems={agentSwitch && !terminated ? (
-											<ComposerModeItems
-												configOptions={configOptions ?? []}
-												settings={stableSettings}
-												nativePlan={can(snapshot, "plan_mode")}
-												onChange={newWorkDisabled ? undefined : onChooseSettings}
-												onChangeConfigOption={newWorkDisabled ? undefined : onChooseConfigOption}
-												disabled={configOptionPending || controllerTransitioning}
-											/>
-										) : undefined}
+										settings={composerSettingsSlot}
+										addMenuItems={composerAddMenuItems}
 										busy={busy}
 										willQueue={Boolean(turn) || sentTurnPending || startupQueues || accountMoveQueues}
 										queuePlaceholder={
@@ -3594,9 +3643,9 @@ const READER_INTENT_HOLD_MS = 250;
 /** A settled turn holds the reader's view still this long while its rows re-measure. */
 const SETTLE_HOLD_MS = 400;
 /** A settled turn's rows slide from where the reader last saw them for this long. */
-const SETTLE_SLIDE_MS = 240;
+const SETTLE_SLIDE_MS = MOTION_MS.slow;
 /** The same ease-out the turn's other settle motion ("Worked for" fading in) uses. */
-const SETTLE_EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
+const SETTLE_EASE = cssEase(EASE_OUT);
 /**
  * A reader who nudges the view up a little and then stops has paused, not left.
  * After this long with no further input, while the turn is still live and they are
@@ -3614,20 +3663,22 @@ const CHAT_TURN_GAP = 18;
 const CHAT_INITIAL_VIEWPORT_HEIGHT = 800;
 /**
  * Space the minimap needs between the text column and its track. The hovered
- * dash grows 7px past the track's left edge; the rest keeps it off the text.
+ * dash grows 7px past the track's right edge; the rest keeps it off the text.
  */
 const MINIMAP_TEXT_CLEARANCE_PX = 16;
 
 /**
- * Whether the minimap, in the timeline's right gutter, would sit over the
+ * Whether the minimap, in the timeline's gutter, would sit over the
  * centered text column: the chat is too narrow for both.
  */
-function minimapCrowdsText(track: HTMLElement, content: HTMLElement): boolean {
+function minimapCrowdsText(track: HTMLElement, content: HTMLElement, side: "left" | "right"): boolean {
 	const trackRect = track.getBoundingClientRect();
 	const contentRect = content.getBoundingClientRect();
 	// Not laid out yet: nothing on screen to overlap.
 	if (!trackRect.width || !contentRect.width) return false;
-	return trackRect.left - contentRect.right < MINIMAP_TEXT_CLEARANCE_PX;
+	return side === "left"
+		? contentRect.left - trackRect.right < MINIMAP_TEXT_CLEARANCE_PX
+		: trackRect.left - contentRect.right < MINIMAP_TEXT_CLEARANCE_PX;
 }
 
 /**
@@ -3774,6 +3825,7 @@ export function Timeline({
 	onFindRequestHandled?: ChatWorkspaceProps["onFindRequestHandled"];
 }) {
 	useTelemetrySurface("chat");
+	const minimapSide = useModularSidebarEnabled() ? "left" : "right";
 	const findSurface = useRef<HTMLDivElement>(null);
 	const scroller = useRef<HTMLDivElement>(null);
 	const pauseFindFollow = useRef<() => void>(() => {});
@@ -3932,6 +3984,50 @@ export function Timeline({
 		if (node && node.scrollHeight - node.scrollTop - node.clientHeight <= 2) setPinnedNow(true);
 	}, [find.open, setPinnedNow]);
 	const [activityDisclosureOverrides, setActivityDisclosureOverrides] = useState<Record<string, boolean>>({});
+	const turnDisclosureCacheRef = useRef(new Map<string, Readonly<Record<string, boolean>>>());
+	const disclosureOverrideEntries = useMemo(
+		() => Object.entries(activityDisclosureOverrides),
+		[activityDisclosureOverrides],
+	);
+	const disclosureOverridesForTurn = (turn: TimelineGroup): Readonly<Record<string, boolean>> => {
+		if (disclosureOverrideEntries.length === 0) return EMPTY_DISCLOSURE_OVERRIDES;
+		const prefix = `${turn.key}:`;
+		let itemPrefixes: Set<string> | undefined;
+		let matched: Record<string, boolean> | undefined;
+		let count = 0;
+		for (const [key, value] of disclosureOverrideEntries) {
+			let belongs = key === turn.key || key.startsWith(prefix);
+			if (!belongs && workerUpdates) {
+				if (!itemPrefixes) {
+					itemPrefixes = new Set(turn.items.map(itemKey));
+				}
+				const base = key.endsWith(":reports")
+					? key.slice(0, -":reports".length)
+					: key.endsWith(":waiting")
+						? key.slice(0, -":waiting".length)
+						: key;
+				belongs = itemPrefixes.has(base);
+			}
+			if (belongs) {
+				matched ??= {};
+				matched[key] = value;
+				count++;
+			}
+		}
+		if (!matched || count === 0) {
+			turnDisclosureCacheRef.current.delete(turn.key);
+			return EMPTY_DISCLOSURE_OVERRIDES;
+		}
+		const prev = turnDisclosureCacheRef.current.get(turn.key);
+		if (prev) {
+			const prevKeys = Object.keys(prev);
+			if (prevKeys.length === count && prevKeys.every((k) => prev[k] === matched![k])) {
+				return prev;
+			}
+		}
+		turnDisclosureCacheRef.current.set(turn.key, matched);
+		return matched;
+	};
 	const onActivityDisclosureChange = useCallback((key: string, open: boolean) => {
 		setActivityDisclosureOverrides((current) => ({ ...current, [key]: open }));
 	}, []);
@@ -4421,7 +4517,7 @@ export function Timeline({
 		const crowdsText = () => {
 			const track = scrollTrack.current;
 			const content = scrollContent.current;
-			return Boolean(minimapEnabled && track && content && minimapCrowdsText(track, content));
+			return Boolean(minimapEnabled && track && content && minimapCrowdsText(track, content, minimapSide));
 		};
 		setCrowded(crowdsText());
 		const node = scroller.current;
@@ -4432,7 +4528,7 @@ export function Timeline({
 		});
 		observer.observe(node);
 		return () => observer.disconnect();
-	}, [minimapEnabled]);
+	}, [minimapEnabled, minimapSide]);
 	// The chat works these out once, for its login band too. A page find jumped to
 	// brings turns of its own, and a side chat passes none: then they are worked out here.
 	const retryableTurns = useMemo(
@@ -4837,10 +4933,33 @@ export function Timeline({
 	// The brief that started this chat reads as working from the moment it was
 	// sent, through the agent connecting, until its turn settles.
 	const openingPending = Boolean(openingStartedAt) && !openingTurnSettled(snapshot, controllerStopped);
-	const batchedReports = useMemo(
-		() => workerUpdates ? placeBatchedReports(snapshot.batchedDeliveries ?? [], snapshot.items) : NO_BATCHED_REPORTS,
-		[snapshot.batchedDeliveries, snapshot.items, workerUpdates],
-	);
+	const prevBatchedReports = useRef<BatchedReports>(NO_BATCHED_REPORTS);
+	const batchedReports = useMemo(() => {
+		const next = workerUpdates ? placeBatchedReports(snapshot.batchedDeliveries ?? [], snapshot.items) : NO_BATCHED_REPORTS;
+		const prev = prevBatchedReports.current;
+		if (prev === next) return prev;
+		if (prev.moved.size === next.moved.size && prev.under.size === next.under.size) {
+			let same = true;
+			for (const id of prev.moved) {
+				if (!next.moved.has(id)) {
+					same = false;
+					break;
+				}
+			}
+			if (same) {
+				for (const [id, list] of prev.under) {
+					const nextList = next.under.get(id);
+					if (!nextList || nextList.length !== list.length || nextList.some((u, i) => u !== list[i])) {
+						same = false;
+						break;
+					}
+				}
+			}
+			if (same) return prev;
+		}
+		prevBatchedReports.current = next;
+		return next;
+	}, [snapshot.batchedDeliveries, snapshot.items, workerUpdates]);
 	const workerUpdateIndex = useWorkerUpdateIndex(workerUpdates ? snapshot.items : undefined);
 	const endedSpawns = useEndedSpawns(workerUpdates ? snapshot.items : undefined);
 	const runKeys = useRef<ReadonlyMap<string, string>>(new Map());
@@ -6288,7 +6407,7 @@ export function Timeline({
 									workerUpdates={workerUpdates}
 									startup={turn.key === startupGroupKey ? rowStartup : undefined}
 									onSelectAnnotation={selectAnnotation}
-									activityDisclosureOverrides={activityDisclosureOverrides}
+									activityDisclosureOverrides={disclosureOverridesForTurn(turn)}
 									onActivityDisclosureChange={onActivityDisclosureChange}
 									sessionId={snapshot.sessionId}
 									apiBaseUrl={apiBaseUrl}
@@ -6299,7 +6418,7 @@ export function Timeline({
 									onOpenArtifact={onOpenArtifact ? openArtifact : undefined}
 									retry={retry}
 									onEditHumanMessage={canEditHumanMessage ? editHumanMessage : undefined}
-									messageEdit={messageEdit}
+									messageEdit={turnEditing(turn, messageEdit) ? messageEdit : undefined}
 									onStartMessageEdit={stableStartMessageEdit}
 									onUpdateMessageEdit={updateMessageEdit}
 									onCancelMessageEdit={cancelMessageEdit}
@@ -6429,6 +6548,7 @@ export function Timeline({
 					role="scrollbar"
 					data-testid="chat-conversation-minimap"
 					data-crowded={minimapCrowdedRef.current}
+					data-minimap-side={minimapSide}
 					tabIndex={minimapEnabled && !minimapCrowdedRef.current ? 0 : -1}
 					aria-hidden={minimapCrowdedRef.current}
 				aria-label="Conversation scrollbar"
@@ -6454,7 +6574,8 @@ export function Timeline({
 				onBlur={() => setHoveredMarker(null)}
 				onPointerLeave={() => setHoveredMarker(null)}
 					className={cn(
-						"group/scroll absolute inset-y-3 right-1 z-10 w-6 touch-none rounded-full outline-none focus-visible:ring-1 focus-visible:ring-logo-accent/60",
+						"group/scroll absolute inset-y-3 z-10 w-6 touch-none rounded-full outline-none focus-visible:ring-1 focus-visible:ring-logo-accent/60",
+						minimapSide === "left" ? "left-1" : "right-1",
 						minimapRevealed && "transition-opacity",
 						minimapEnabled && !minimapCrowdedRef.current
 							? "cursor-pointer opacity-100"
@@ -6502,7 +6623,10 @@ export function Timeline({
 				previews[hoveredMarker] ? (
 					<div
 						role="tooltip"
-						className="chat-scroll-preview pointer-events-none absolute right-full z-20 mr-3 w-80 rounded-xl border border-(--color-border-overlay) bg-raised px-3.5 py-3 shadow-(--shadow-popover)"
+						className={cn(
+							"chat-scroll-preview pointer-events-none absolute z-20 w-80 rounded-xl border border-(--color-border-overlay) bg-raised px-3.5 py-3 shadow-(--shadow-popover)",
+							minimapSide === "left" ? "left-full ml-3" : "right-full mr-3",
+						)}
 						style={{
 							top: `clamp(4rem, ${scrollbar.markers[hoveredMarker].top}px, calc(100% - 4rem))`,
 						}}
@@ -6644,7 +6768,7 @@ function LiveRowPresence({ reducedMotion, className, children, ref }: {
 		// A script animation, as motion's exit was: restoreSettle hides the row for
 		// a moment as the turn settles, which would cancel a CSS transition.
 		const fade = duration > 0 && typeof row.current?.animate === "function"
-			? row.current.animate([{ opacity: 1 }, { opacity: 0 }], { duration, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "forwards" })
+			? row.current.animate([{ opacity: 1 }, { opacity: 0 }], { duration, easing: cssEase(EASE_OUT), fill: "forwards" })
 			: undefined;
 		const timer = window.setTimeout(() => remove.current?.(), duration);
 		return () => {
@@ -6664,7 +6788,7 @@ function LiveRowPresence({ reducedMotion, className, children, ref }: {
 	);
 }
 
-const LIVE_ROW_EXIT_MS = 120;
+const LIVE_ROW_EXIT_MS = MOTION_MS.fast;
 
 /**
  * One turn, and the memo boundary that keeps a poll from re-rendering the whole
@@ -6930,6 +7054,9 @@ const TurnGroup = memo(function TurnGroup({
 			/>
 		);
 	};
+	const handleTurnRollback = useCallback(() => {
+		if (group.turnId) onRollback(group.turnId);
+	}, [onRollback, group.turnId]);
 	const renderSingleRun = (run: TimelineRun, beforeActions?: ReactNode) => (
 		<TimelineItem
 			key={run.key}
@@ -6965,7 +7092,7 @@ const TurnGroup = memo(function TurnGroup({
 			live={group.live}
 			onRollback={
 				canRollback && !endsWithOutcome && run.items[0]?.id === copyableMessageId
-					? () => onRollback(group.turnId as string)
+					? handleTurnRollback
 					: undefined
 			}
 			rollbackDisabled={rollbackDisabled}
@@ -7105,7 +7232,7 @@ const TurnGroup = memo(function TurnGroup({
 					// when the reader returns; its fade would only start then.
 					initial={pageHidden() ? false : { opacity: 0 }}
 					animate={{ opacity: 1 }}
-					transition={{ duration: reducedMotion ? 0 : 0.24, ease: [0.22, 1, 0.36, 1] }}
+					transition={{ duration: reducedMotion ? 0 : MOTION_S.slow, ease: EASE_OUT }}
 					data-turn-worked=""
 				>
 					<TurnWorkSummary
@@ -7219,7 +7346,7 @@ function TurnLiveStatus({ blocked }: { blocked?: boolean }) {
 	);
 }
 
-function TimelineItem({
+const TimelineItem = memo(function TimelineItem({
 	item,
 	harness,
 	sessionId,
@@ -7426,7 +7553,7 @@ function TimelineItem({
 		return plan ? <TurnPlan plan={plan} /> : <ActivityRow activity={item} />;
 	}
 	return <ActivityRow activity={item} />;
-}
+});
 
 /* -------------------------------------------------------------------------- */
 /* identity                                                                    */
@@ -8855,6 +8982,7 @@ function isNoticeItem(item: ConversationItem | undefined): boolean {
 }
 
 const NO_BATCHED_REPORTS: BatchedReports = { under: new Map(), moved: new Set() };
+const EMPTY_DISCLOSURE_OVERRIDES: Readonly<Record<string, boolean>> = Object.freeze({});
 
 /**
  * What a turn reads of the timeline-wide flags, so a send or steer redraws only
@@ -8975,7 +9103,7 @@ const WELCOME_PROMPTS = {
 type WelcomeKind = keyof typeof WELCOME_PROMPTS;
 
 /** The heading settling into the space the sample prompts leave: a soft deceleration. */
-const WELCOME_SETTLE = { duration: 0.34, ease: [0.32, 0.72, 0, 1] } as const;
+const WELCOME_SETTLE = { duration: MOTION_S.panel, ease: EASE_DRAWER } as const;
 
 /**
  * An empty chat's heading and sample requests, standing on the composer's top
@@ -9054,7 +9182,7 @@ function WelcomeStack({ heading, lead, showPrompts = true, promptsOpen: promptsW
 				// The `/` and `@` menus open where the heading stands, so it steps aside for them.
 				// Anchored on the composer box alone: a group-has variant would restyle the app
 				// on every DOM change (style-invalidation.test.ts).
-				className="mb-5 text-center text-2xl font-normal tracking-tight text-foreground transition-opacity duration-150 ease-out motion-reduce:transition-none [[data-chat-composer-box]:has([data-composer-suggest-menu])>*>&]:opacity-0 sm:text-3xl"
+				className="mb-5 text-center text-2xl font-normal tracking-tight text-foreground transition-opacity duration-normal ease-out motion-reduce:transition-none [[data-chat-composer-box]:has([data-composer-suggest-menu])>*>&]:opacity-0 sm:text-3xl"
 			>
 				{heading}
 			</motion.h1>
@@ -9071,9 +9199,9 @@ function WelcomeStack({ heading, lead, showPrompts = true, promptsOpen: promptsW
 						className="pointer-events-auto absolute inset-x-0 bottom-0"
 						initial={{ opacity: 0, y: promptsHeight }}
 						// Rise with the heading, on the heading's curve, fading in a little behind it.
-						animate={{ opacity: 1, y: 0, transition: reducedMotion ? { duration: 0 } : { y: WELCOME_SETTLE, opacity: { duration: 0.24, delay: 0.06, ease: [0.23, 1, 0.32, 1] } } }}
+						animate={{ opacity: 1, y: 0, transition: reducedMotion ? { duration: 0 } : { y: WELCOME_SETTLE, opacity: { duration: MOTION_S.slow, delay: 0.06, ease: EASE_OUT } } }}
 						// Sink with the heading; the fade finishes before they reach the composer.
-						exit={{ opacity: 0, y: promptsHeight, transition: reducedMotion ? { duration: 0 } : { y: WELCOME_SETTLE, opacity: { duration: 0.2, ease: [0.4, 0, 1, 1] } } }}
+						exit={{ opacity: 0, y: promptsHeight, transition: reducedMotion ? { duration: 0 } : { y: WELCOME_SETTLE, opacity: { duration: MOTION_S.moderate, ease: EASE_OUT } } }}
 					>
 						<ul aria-label={t(label)} className="flex flex-wrap justify-center gap-2 pb-4">
 							{chips(onPick)}

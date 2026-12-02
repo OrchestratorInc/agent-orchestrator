@@ -195,7 +195,7 @@ export function SideComposer({
 									{draft.attachments.map((file, index) => (
 										<li
 											key={file.id}
-											className="flex items-center gap-1.5 rounded border border-border px-2 py-1 text-[11px]"
+											className="flex items-center gap-1.5 rounded border border-border px-2 py-1 text-caption"
 										>
 											{file.name}
 											<Button
@@ -217,7 +217,7 @@ export function SideComposer({
 									{files.map((file, index) => (
 										<li
 											key={`${file.name}-${index}`}
-											className="flex items-center gap-1.5 rounded border border-border bg-background px-2 py-1 text-[11px]"
+											className="flex items-center gap-1.5 rounded border border-border bg-background px-2 py-1 text-caption"
 										>
 											<span className="max-w-[120px] truncate" title={file.name}>
 												{file.name}

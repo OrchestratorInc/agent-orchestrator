@@ -89,6 +89,7 @@ import { landAfterSetup } from "./FirstTaskFunnel";
 import { agentRowState, closeLoginWorkflow, InstallDocsLink, InstallProblem, InstallProgress, useAgentInstalls, useGhInstall, useLoginLifetime, useOnboardingLogin, useVerifyWhileSigningIn, verifyAgentSignIn, type AgentRowState } from "./ToolInstalls";
 import { PreviewStage, type PreviewCard, type ScenePage } from "./OnboardingPreviews";
 import { SchematicPhoneScreen, SchematicScene, type SceneFocus } from "./OnboardingSchematic";
+import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
 // Four pages: what Orchestrator is (with its three-part story playing in the
 // preview), the optional account, the tools a worker needs (GitHub CLI and a
@@ -119,7 +120,7 @@ const SUGGESTED_AGENTS = ["claude-code", "codex"];
 // Where to get the GitHub CLI when it can't be installed from here.
 const GITHUB_CLI_URL = "https://cli.github.com/";
 // --duration-normal and --ease-out, for motion's JS-driven transitions.
-const FADE = { duration: 0.15, ease: [0.23, 1, 0.32, 1] } as const;
+const FADE = { duration: MOTION_S.normal, ease: EASE_OUT } as const;
 /** The copy column's width beside the stage. */
 const COPY_WIDTH = 520;
 
@@ -136,7 +137,7 @@ const CI_POINT = 2;
 /** How far the welcome's other steps recede while one plays. */
 const INACTIVE_POINT_OPACITY = 0.35;
 /** The welcome's steps come up and recede on this curve. */
-const CAPTION_EASE = [0.23, 1, 0.32, 1] as const;
+const CAPTION_EASE = EASE_OUT;
 /** How long each part of the story holds before the next plays. */
 const POINT_HOLD_MS = [4200, 3800, 10200] as const;
 /** The order the example work settles (task indexes), a beat apart, in the CI
