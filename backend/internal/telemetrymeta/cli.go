@@ -24,6 +24,7 @@ var routineInternalCLICommands = []string{
 	"ao status",
 	"ao session ls",
 	"ao session top",
+	"ao session tree",
 	"ao session get",
 	"ao session history",
 	"ao project ls",
