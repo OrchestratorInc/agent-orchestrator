@@ -721,3 +721,19 @@ func TestRoleChangeRidesOnTheNextMessage(t *testing.T) {
 		t.Fatalf("custom role without text err = %v", err)
 	}
 }
+
+// Create does not wait for the home session's agent: it asks for an async
+// spawn and answers with the home session as soon as it exists.
+func TestCreateStartsTheHomeAgentInTheBackground(t *testing.T) {
+	svc, _, fake := newTestService(t)
+	bot, err := svc.Create(context.Background(), CreateInput{Name: "Ship", Repos: []RepoInput{{Path: "/src/web"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.spawned) != 1 || !fake.spawned[0].Async || fake.spawned[0].Kind != domain.KindBot {
+		t.Fatalf("home spawn = %+v, want one async bot spawn", fake.spawned)
+	}
+	if bot.HomeSessionID == "" {
+		t.Fatal("create answered without the home session id")
+	}
+}

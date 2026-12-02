@@ -108,7 +108,7 @@ the report. Re-running skips rows that already exist.
 | `ao cue create/list`                | `POST/GET /api/v1/projects/{id}/cues`         |
 | `ao bot ls` / `ao bot show <bot>`   | `GET /api/v1/bots`; `show` takes an id or a name |
 | `ao bot create <name> --agent <a> [--color <c>] [--worker-agent <a>] [--repo <path>]... [--role orchestrator\|specialist\|quick\|custom] [--role-detail <text>] [--objective <text>]` | `POST /api/v1/bots`; starts the bot's home session. Without `--role` the bot picks the role that fits each task; `--role-detail` is a specialist's job or a custom role's text |
-| `ao bot delete <bot> [--yes]`       | `DELETE /api/v1/bots/{id}`; stops the bot's sessions and removes its folder, keeping session folders with uncommitted changes (bots are never archived) |
+| `ao bot delete <bot> [--yes]`       | `DELETE /api/v1/bots/{id}`; the bot disappears at once, then its sessions are stopped and its folder removed in the background, keeping session folders with uncommitted changes (bots are never archived) |
 | `ao spawn`                          | Targeted launch ensure, then `POST /api/v1/sessions` |
 | `ao spawn --repo <name>...`         | Inside a bot's session: `POST /api/v1/sessions` with `repos` and the calling session as parent; no project |
 | `ao session ls`                     | `GET /api/v1/sessions` plus per-session PR summaries; shows branch, PR, CI, review, unresolved threads, activity, and age. `--mine` (inside a bot's session) adds `parentSessionId=$AO_SESSION_ID`. |

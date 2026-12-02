@@ -926,6 +926,10 @@ func Run(buildVersion string) (retErr error) {
 	if err != nil {
 		return err
 	}
+	botDeletes, err := wireBotDeletes(ctx, botSvc, cfg.DataDir, log)
+	if err != nil {
+		return err
+	}
 	defer func() {
 		stop()
 		<-botReportsDone
@@ -1453,7 +1457,7 @@ func Run(buildVersion string) (retErr error) {
 		Directories:        fsbrowsersvc.New(),
 		ShellTerminals:     shellTermSvc,
 		PaneTerminals:      shellTermSvc,
-		Bots:               botSvc,
+		Bots:               botDeletes,
 		Cues:               cuesvc.New(cuesvc.Deps{Store: store, Sessions: sessionSvc, Terminals: shellTermSvc}),
 		AgentAuth:          agentAuthSvc,
 		GitHub:             newGitHubStatusService(githubpat.New(cfg.DataDir), prReader),

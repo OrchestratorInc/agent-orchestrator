@@ -194,11 +194,14 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (domain.Bot, error
 	if err := s.store.InsertBot(ctx, bot, repos); err != nil {
 		return domain.Bot{}, err
 	}
+	// Async: the bot answers once its home session exists; the session shows
+	// as starting until its agent is up, and as failed, for Retry, if it can't.
 	home, _, _, err := s.sessions.Spawn(ctx, ports.SpawnConfig{
 		Kind:                domain.KindBot,
 		BotID:               bot.ID,
 		DisplayName:         bot.Name,
 		DisplayNameExplicit: true,
+		Async:               true,
 	})
 	if err != nil {
 		return domain.Bot{}, s.abandon(ctx, bot.ID, err)
