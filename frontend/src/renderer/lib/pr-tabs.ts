@@ -1,6 +1,7 @@
 import { useCallback, useSyncExternalStore } from "react";
-import { useUiStore } from "../stores/ui-store";
+import { useUiStore, type InspectorView } from "../stores/ui-store";
 import { modularSidebarEnabled } from "./modular-sidebar";
+import { samePRUrl } from "./pr-display";
 
 /** The part of a PR's tab to show: its top (the description), or its comments. */
 export type PRTabSection = "summary" | "comments";
@@ -16,7 +17,7 @@ export type PRTabsState = {
 	active: string | null;
 	/** What the last open asked to show, and a count so asking twice scrolls again. */
 	request?: { url: string; section: PRTabSection; key: number };
-	/** The PR the right sidebar's PR tab shows (the modular sidebar's home for a PR), and what it was asked to show. */
+	/** The PR last asked for in the right sidebar (the modular sidebar's home for PRs, one tab each), and what it was asked to show. */
 	sidebar?: { url: string; section: PRTabSection; key: number };
 };
 
@@ -62,9 +63,21 @@ export function openPR(sessionKey: string, url: string, section: PRTabSection = 
 		openPRTab(sessionKey, url, section);
 		return;
 	}
-	showPRInSidebar(sessionKey, url, section);
-	ui.openInspectorTab(sessionKey, "pr");
+	// The same PR already open under another spelling of its URL keeps its tab.
+	const view = ui.inspectorSessions[sessionKey]?.openTabs?.find((tab) => samePRUrl(prSidebarUrl(tab), url)) ?? prSidebarView(url);
+	showPRInSidebar(sessionKey, prSidebarUrl(view)!, section);
+	ui.openInspectorTab(sessionKey, view);
 	ui.setInspectorOpen(sessionKey, true);
+}
+
+/** The right sidebar's tab id for a PR: each PR opens in a tab of its own. */
+export function prSidebarView(url: string): InspectorView {
+	return `pr:${url}`;
+}
+
+/** The PR a right-sidebar tab shows, if it is a PR's tab. */
+export function prSidebarUrl(view: InspectorView | undefined): string | undefined {
+	return view?.startsWith("pr:") ? view.slice("pr:".length) : undefined;
 }
 
 export function activatePRTab(sessionKey: string, url: string): void {

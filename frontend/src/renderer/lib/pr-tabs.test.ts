@@ -25,8 +25,21 @@ describe("openPR", () => {
 		act(() => { openPR("s1", url, "comments"); });
 		expect(tabs.result.current.open).toEqual([]);
 		expect(tabs.result.current.sidebar).toMatchObject({ url, section: "comments" });
-		expect(useUiStore.getState().inspectorSessions.s1).toMatchObject({ isOpen: true, view: "pr" });
-		expect(useUiStore.getState().inspectorSessions.s1?.openTabs).toContain("pr");
+		expect(useUiStore.getState().inspectorSessions.s1).toMatchObject({ isOpen: true, view: `pr:${url}` });
+		expect(useUiStore.getState().inspectorSessions.s1?.openTabs).toContain(`pr:${url}`);
+	});
+
+	it("opens each PR in a sidebar tab of its own, reusing one already open", () => {
+		useUiStore.setState({ developerMode: true, modularSidebar: true });
+		const other = "https://github.com/org/repo/pull/8";
+		act(() => { openPR("s1", url); });
+		act(() => { openPR("s1", other); });
+		expect(useUiStore.getState().inspectorSessions.s1).toMatchObject({ view: `pr:${other}` });
+		// The same PR under another spelling of its URL goes back to its tab.
+		act(() => { openPR("s1", `${url}?tab=files`); });
+		const state = useUiStore.getState().inspectorSessions.s1;
+		expect(state?.view).toBe(`pr:${url}`);
+		expect(state?.openTabs?.filter((tab) => tab.startsWith("pr:"))).toEqual([`pr:${url}`, `pr:${other}`]);
 	});
 
 	it("asks again each time, so the sidebar's PR returns to the part asked for", () => {

@@ -317,7 +317,10 @@ describe("SessionQuickDetailsPanel", () => {
 			fireEvent.click(rows[index]);
 			expect(tabs.result.current.sidebar?.url).toBe(`https://github.com/org/repo/pull/${number}`);
 		}
-		expect(useUiStore.getState().inspectorSessions["sess-1"]).toMatchObject({ isOpen: true, view: "pr" });
+		// Each PR opens in a sidebar tab of its own; the last one clicked is in front.
+		const inspector = useUiStore.getState().inspectorSessions["sess-1"];
+		expect(inspector).toMatchObject({ isOpen: true, view: "pr:https://github.com/org/repo/pull/138" });
+		expect(inspector?.openTabs).toEqual(expect.arrayContaining([141, 142, 138].map((number) => `pr:https://github.com/org/repo/pull/${number}`)));
 		expect(openExternalMock).not.toHaveBeenCalled();
 	});
 

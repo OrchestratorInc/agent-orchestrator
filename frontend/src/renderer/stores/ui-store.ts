@@ -85,7 +85,8 @@ export type SettingsModal =
 
 /** Worker detail view toggles — Changes (Git rail) is the default. */
 export type WorkbenchTab = "changes" | "files" | "terminal";
-export type InspectorView = "summary" | "reviews" | "browser" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "task" | "pr";
+/** A tab's id: a panel, or one pull request's own tab (`pr:<url>`), so several can be open at once. */
+export type InspectorView = "summary" | "reviews" | "browser" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "task" | "pr" | `pr:${string}`;
 
 /**
  * A background task listed in the side panel's Background tasks tab. `task` is

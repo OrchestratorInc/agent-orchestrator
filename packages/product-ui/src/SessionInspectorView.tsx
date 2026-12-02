@@ -41,7 +41,7 @@ import { UserAvatar } from "./UserAvatar";
 
 // Usage telemetry names for each inspector view: the desktop's
 // `inspector_<name>` surfaces and `inspector.tab_<name>` controls.
-const INSPECTOR_TELEMETRY_NAMES: Record<InspectorView, string> = {
+const INSPECTOR_TELEMETRY_NAMES: Record<InspectorPanel, string> = {
 	summary: "summary",
 	reviews: "reviews",
 	browser: "browser",
@@ -54,7 +54,15 @@ const INSPECTOR_TELEMETRY_NAMES: Record<InspectorView, string> = {
 	pr: "pr",
 };
 
-export type InspectorView = "summary" | "reviews" | "browser" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "task" | "pr";
+/** The kinds of panel the inspector can show. */
+export type InspectorPanel = "summary" | "reviews" | "browser" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "task" | "pr";
+/** A tab's id: a panel, or one pull request's own tab (`pr:<url>`), so several can be open at once. */
+export type InspectorView = InspectorPanel | `pr:${string}`;
+
+/** The panel a tab shows: every `pr:<url>` tab is a "pr" panel. */
+export function inspectorViewKind(view: InspectorView): InspectorPanel {
+	return view.startsWith("pr:") ? "pr" : view as InspectorPanel;
+}
 
 export type InspectorTab = {
 	badge?: boolean;
@@ -263,6 +271,7 @@ export function SessionInspectorShellView({
 	const [draggingTab, setDraggingTab] = useState(false);
 	const prefersReducedMotion = Boolean(useReducedMotion());
 	const modular = launcherTabs !== undefined;
+	const activeKind = inspectorViewKind(activeView);
 	const launcherOpen = modular && (launcherOpenProp ?? internalLauncherOpen);
 	const newTabOpen = modular && ((newTabOpenProp ?? internalNewTabOpen) || launcherOpen);
 	const setLauncherOpen = (next: boolean) => {
@@ -412,7 +421,7 @@ export function SessionInspectorShellView({
 											<button
 												aria-label={tab.label}
 												aria-selected={selected}
-												data-telemetry-id={`inspector.tab_${INSPECTOR_TELEMETRY_NAMES[tab.id]}`}
+												data-telemetry-id={`inspector.tab_${INSPECTOR_TELEMETRY_NAMES[inspectorViewKind(tab.id)]}`}
 												className={cn(
 													"inline-flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 text-control leading-none outline-none in-data-dragging:cursor-grabbing!",
 													closable ? "pl-2 pr-1.5" : "px-2",
@@ -602,7 +611,7 @@ export function SessionInspectorShellView({
 								key={tab.id}
 								type="button"
 								role="tab"
-								data-telemetry-id={`inspector.tab_${INSPECTOR_TELEMETRY_NAMES[tab.id]}`}
+								data-telemetry-id={`inspector.tab_${INSPECTOR_TELEMETRY_NAMES[inspectorViewKind(tab.id)]}`}
 								aria-selected={activeView === tab.id}
 								tabIndex={activeView === tab.id ? 0 : -1}
 								className={cn(
@@ -663,18 +672,18 @@ export function SessionInspectorShellView({
 					inspectorBodyBaseClass,
 					!isVisible && "invisible pointer-events-none",
 					launcherOpen && "flex flex-col overflow-y-auto p-0",
-					!launcherOpen && activeView !== "browser" && activeView !== "files" && activeView !== "sideChat" && activeView !== "subagents" && activeView !== "artifacts" && activeView !== "task" && activeView !== "device" && activeView !== "pr" && inspectorScrollableBodyClass,
+					!launcherOpen && activeKind !== "browser" && activeKind !== "files" && activeKind !== "sideChat" && activeKind !== "subagents" && activeKind !== "artifacts" && activeKind !== "task" && activeKind !== "device" && activeKind !== "pr" && inspectorScrollableBodyClass,
 					// Read-only details opt out of the app-wide `user-select: none` so they can be copied.
-					!launcherOpen && (activeView === "summary" || activeView === "reviews" || activeView === "pr") && "select-text",
+					!launcherOpen && (activeKind === "summary" || activeKind === "reviews" || activeKind === "pr") && "select-text",
 					// The PR view scrolls itself, under its own sticky tabs.
-					!launcherOpen && (activeView === "sideChat" || activeView === "subagents" || activeView === "artifacts" || activeView === "task" || activeView === "device" || activeView === "pr") && "p-0 overflow-hidden",
+					!launcherOpen && (activeKind === "sideChat" || activeKind === "subagents" || activeKind === "artifacts" || activeKind === "task" || activeKind === "device" || activeKind === "pr") && "p-0 overflow-hidden",
 					!launcherOpen && activeView === "browser" &&
 						!browserPoppedOut &&
 						"session-inspector__body--browser p-0 overflow-hidden [&>[role=tabpanel]]:border-0 [&>[role=tabpanel]]:rounded-none",
 					!launcherOpen && activeView === "files" && "p-0 overflow-hidden [&>[role=tabpanel]]:h-full",
 				)}
 				inert={!isVisible}
-				data-telemetry-surface={`inspector_${INSPECTOR_TELEMETRY_NAMES[activeView]}`}
+				data-telemetry-surface={`inspector_${INSPECTOR_TELEMETRY_NAMES[activeKind]}`}
 			>
 				{launcherOpen ? (
 					<div
@@ -736,7 +745,7 @@ export function SessionInspectorShellView({
 						{activeView === "files" ? filesView : null}
 						{activeView === "artifacts" ? artifactsView : null}
 						{activeView === "task" ? taskView : null}
-						{activeView === "pr" ? prView : null}
+						{activeKind === "pr" ? prView : null}
 					</>
 				)}
 			</div>
