@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"testing"
+	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
@@ -218,5 +219,57 @@ func TestChildReasoningWithoutIDsStaysApart(t *testing.T) {
 		if launch == conv.providerItemID("launch-a") && conv.thoughts[id] != "Thinking.Thinking." {
 			t.Fatalf("launch-a reasoning = %q; want both of its chunks", conv.thoughts[id])
 		}
+	}
+}
+
+// A child's reasoning between turns opens a provider cycle. A turn that starts
+// detaches the cycle and settles its reasoning, which keeps its launch, as does
+// a delta that arrives after the detach.
+func TestChildReasoningInACycleKeepsItsLaunchWhenTheCycleSettles(t *testing.T) {
+	setProviderCycleWaits(t, time.Hour, time.Hour)
+	conv := rewriteTestConversation(nil)
+	conv.activeTurn = ""
+	think := acpsdk.UpdateAgentThoughtText("Thinking.")
+	think.AgentThoughtChunk.Meta = map[string]any{"claudeCode": map[string]any{"parentToolUseId": "launch"}}
+	if err := conv.processUpdate(acpsdk.SessionNotification{SessionId: "s", Update: think}); err != nil {
+		t.Fatal(err)
+	}
+	for len(conv.events) > 0 {
+		<-conv.events
+	}
+	conv.mu.Lock()
+	cycle := conv.detachProviderCycleLocked()
+	conv.mu.Unlock()
+	if cycle == nil {
+		t.Fatal("a child's reasoning between turns opens a cycle")
+	}
+	conv.cycleStateMu.Lock()
+	conv.emitEndedCycle(cycle)
+	conv.cycleStateMu.Unlock()
+	var ids []string
+	for id := range cycle.settled.thoughts {
+		ids = append(ids, id)
+	}
+	if len(ids) != 1 {
+		t.Fatalf("settled thoughts = %v", cycle.settled.thoughts)
+	}
+	// The parent the detach carried, not the delta's, files the late completion.
+	_, lateSettle := conv.appendItemText(cycle, itemThought, ids[0], "", " More.")
+	conv.emitSettledCycle(lateSettle)
+	var completions int
+	for len(conv.events) > 0 {
+		e := <-conv.events
+		if e.Kind != ports.ChatEventActivityCompleted || e.ActivityKind != domain.ActivityKindReasoning {
+			continue
+		}
+		completions++
+		var detail map[string]any
+		_ = json.Unmarshal(e.Detail, &detail)
+		if detail["parentProviderItemId"] != conv.providerItemID("launch") {
+			t.Fatalf("cycle reasoning completed as %+v %v; want it still under its launch", e, detail)
+		}
+	}
+	if completions != 2 {
+		t.Fatalf("reasoning completions = %d; want the cycle's and the late delta's", completions)
 	}
 }

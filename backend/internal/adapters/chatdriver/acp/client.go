@@ -883,21 +883,16 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 			c.sealUnnamed(cycle, turnID, true, false, emit)
 			id = c.resolveStreamItemID(cycle, turnID, itemTurn, itemThought, update.AgentThoughtChunk.MessageId, emit)
 		}
-		existed, late := c.appendItemText(cycle, itemThought, id, "", delta)
+		parentID := c.providerItemID(parent)
+		// A child's reasoning files under its launch, also once settled.
+		existed, late := c.appendItemText(cycle, itemThought, id, parentID, delta)
 		defer c.emitSettledCycle(late)
 		if !existed {
 			started := ports.ChatEvent{Kind: ports.ChatEventActivityStarted, ProviderTurnID: turnID,
 				ProviderItemID: id, ActivityKind: domain.ActivityKindReasoning,
 				ActivityStatus: domain.ActivityStatusRunning, Summary: "Reasoning"}
-			if parent != "" {
-				// A child's reasoning files under its launch, also once settled.
-				started.Detail, _ = json.Marshal(map[string]any{"parentProviderItemId": c.providerItemID(parent)})
-				c.mu.Lock()
-				if c.thoughtParents == nil {
-					c.thoughtParents = map[string]string{}
-				}
-				c.thoughtParents[id] = c.providerItemID(parent)
-				c.mu.Unlock()
+			if parentID != "" {
+				started.Detail = reasoningDetail(parentID)
 			}
 			emit(started)
 		}

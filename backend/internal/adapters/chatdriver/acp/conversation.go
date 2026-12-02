@@ -2397,7 +2397,7 @@ func (c *conversation) settleOpenItems(turnID string, keepOpen map[string]bool, 
 			ActivityStatus: activityStatus, Summary: "Reasoning", Text: text}
 		if parent := thoughtParents[id]; parent != "" {
 			// The completion's detail replaces the start's, so it keeps the link.
-			event.Detail, _ = json.Marshal(map[string]any{"parentProviderItemId": parent})
+			event.Detail = reasoningDetail(parent)
 		}
 		c.emit(event)
 	}
