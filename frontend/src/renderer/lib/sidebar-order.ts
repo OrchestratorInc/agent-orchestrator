@@ -92,6 +92,13 @@ export function orderGroupSessions(
 	return [...applyOrder(pinned, idOf, order.pinned, "start"), ...arrangeRest(applyOrder(rest, idOf, order.rest, "start"))];
 }
 
+/**
+ * `sessionOrders` key the Sessions list publishes under while it is not grouped
+ * by project (flat or by folder): every listed session's `sessionUiKey`, in the
+ * order shown. Keyboard navigation then follows that list instead.
+ */
+export const FLAT_SESSION_ORDER_KEY = "@sidebar/flat";
+
 export type SidebarNavSession = {
 	sessionId: string;
 	projectId: string;
@@ -168,7 +175,15 @@ export function buildSidebarSessionOrder({
 	for (const workspace of remoteWorkspaces) {
 		for (const session of listedSessions(workspace, sessionOrders)) add(session, workspace);
 	}
-	return entries;
+	const flatOrder = sessionOrders?.[FLAT_SESSION_ORDER_KEY];
+	if (!flatOrder) return entries;
+	// Flat or folder view: walk the rows in the order shown. Sessions that view
+	// does not list (inside a collapsed folder) are skipped.
+	const byKey = new Map(entries.map((entry) => [sessionUiKey(entry.sessionId, entry.hostId), entry]));
+	return flatOrder.flatMap((key) => {
+		const entry = byKey.get(key);
+		return entry ? [entry] : [];
+	});
 }
 
 function pinnedTime(session: WorkspaceSession): number {

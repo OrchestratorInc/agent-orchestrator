@@ -36,6 +36,7 @@ import { sessionReadKey, useSessionReadStore } from "../stores/session-read-stor
 import { useUiStore } from "../stores/ui-store";
 import { aoBridge } from "../lib/bridge";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
+import { useSidebarViewStore } from "../stores/sidebar-view-store";
 import { useSessionImportStore } from "../stores/session-import-store";
 import { sessionInterfaceTransitionQueryKey } from "../hooks/useSessionInterfaceTransition";
 import { resetSessionPreviewWarmth } from "../hooks/useSessionPreviewHover";
@@ -555,6 +556,7 @@ beforeEach(() => {
 	window.localStorage.clear();
 	useSessionReadStore.setState({ baseline: Date.now(), readAt: {} });
 	useSidebarOrderStore.setState({ projectOrder: [], pendingCreatedProjectIds: [], pinnedProjectIds: [], sessionOrders: {} });
+	useSidebarViewStore.setState({ groupBy: "projects", density: "compact", folders: [], collapsedFolderIds: [], editingFolderId: null });
 	useSessionImportStore.setState({ importedCounts: {} });
 	dragEnds.clear();
 	dragOvers.clear();
@@ -1041,8 +1043,8 @@ describe("Sidebar", () => {
 		const content = document.querySelector('[data-sidebar="content"]');
 		expect(content).toHaveClass("overflow-y-auto", "scrollbar-none");
 		expect(content).not.toHaveClass("project-sidebar-scrollbar");
-		// Section headers stay put: only each section's own list scrolls.
-		expect(screen.getByTestId("sidebar-projects-scroller")).not.toContainElement(screen.getByText("Projects"));
+		// The Sessions header stays put: only the lists under it scroll.
+		expect(screen.getByTestId("sidebar-projects-scroller")).not.toContainElement(screen.getByRole("button", { name: "Sessions" }));
 	});
 
 	it("starts the orchestrator of a project with no orchestrator agent instead of opening settings", async () => {
@@ -1209,7 +1211,8 @@ describe("Sidebar", () => {
 		expect(request?.nonce ?? 0).toBeGreaterThan(before);
 	});
 
-	it("opens the standalone board from the Scratchpad archived sessions action", () => {
+	it("opens the standalone board from the Sessions menu's Archived sessions item", async () => {
+		const user = userEvent.setup();
 		renderSidebar({
 			workspaces: [
 				{
@@ -1232,15 +1235,12 @@ describe("Sidebar", () => {
 			],
 		});
 
-		const archiveAction = screen.getByRole("button", { name: "Archived sessions" }).closest("[data-scratchpad-archive-action]");
-		expect(archiveAction).toHaveClass("opacity-0", "scale-[0.8]");
-		fireEvent.click(screen.getByRole("button", { name: "Archived sessions" }));
+		await user.click(screen.getByRole("button", { name: "Sessions options" }));
+		await user.click(await screen.findByRole("menuitem", { name: "Archived sessions" }));
 
 		expect(navigateMock).toHaveBeenCalledWith({ to: "/sessions" });
-		// The archive button doesn't toggle the section; its wrapper's padding does.
-		expect(screen.getByRole("button", { name: "Scratchpad" })).toHaveAttribute("aria-expanded", "true");
-		fireEvent.click(archiveAction as HTMLElement);
-		expect(screen.getByRole("button", { name: "Scratchpad" })).toHaveAttribute("aria-expanded", "false");
+		// The menu button doesn't toggle the list.
+		expect(screen.getByRole("button", { name: "Sessions" })).toHaveAttribute("aria-expanded", "true");
 	});
 
 	it("opens a new ad hoc agent directly from the ad hoc row action", async () => {
@@ -1298,16 +1298,16 @@ describe("Sidebar", () => {
 			],
 		});
 
-		// Section header, not a project row.
-		expect(screen.getByRole("button", { name: "Scratchpad" })).toBeInTheDocument();
+		// Listed under the Sessions header, not as a project row.
+		expect(screen.getByRole("button", { name: "Sessions" })).toBeInTheDocument();
 		expect(document.querySelector(`li[data-project-id="${STANDALONE_WORKSPACE_ID}"]`)).toBeNull();
 		const section = document.querySelector("[data-scratchpad-section]")!;
 		expect(section).toContainElement(screen.getByText("baby"));
-		expect(section).toHaveClass("mb-2", "min-h-0");
+		expect(section).toHaveClass("mb-1", "min-h-0");
 		expect(screen.queryByRole("button", { name: /show (more|fewer) agents/i })).not.toBeInTheDocument();
 		expect(screen.getByTestId("sidebar-projects-scroller")).not.toContainElement(screen.getByText("baby"));
-		// Sessions sits above Projects, so standalone agents are found first.
-		expect(section.compareDocumentPosition(screen.getByRole("button", { name: "Projects" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		// Projectless agents sit above the projects, so they are found first.
+		expect(section.compareDocumentPosition(screen.getByTestId("sidebar-projects-scroller")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 	});
 
 	it("optically centers the Project and Scratchpad header add icons", () => {
@@ -1532,11 +1532,11 @@ describe("Sidebar", () => {
 			],
 		});
 
-		const section = document.querySelector("[data-scratchpad-section]") as HTMLElement;
-		expect(within(section).getByRole("button", { name: "Sessions" })).toBeInTheDocument();
-		expect(within(section).queryByText("Refused start")).toBeNull();
+		const header = document.querySelector("[data-sessions-header]") as HTMLElement;
+		expect(within(header).getByRole("button", { name: "Sessions" })).toBeInTheDocument();
+		expect(within(document.querySelector("[data-scratchpad-section]") as HTMLElement).queryByText("Refused start")).toBeNull();
 		expect(document.querySelector('li[data-project-id="agent-refused"]')).toBeNull();
-		await user.click(within(section).getByRole("button", { name: "Open a new agent" }));
+		await user.click(within(header).getByRole("button", { name: "Open a new agent" }));
 		expect(useUiStore.getState().newTaskRequest?.projectId).toBe(STANDALONE_WORKSPACE_ID);
 	});
 
@@ -1556,10 +1556,10 @@ describe("Sidebar", () => {
 			],
 		});
 
-		await user.click(screen.getByRole("button", { name: "Scratchpad" }));
+		await user.click(screen.getByRole("button", { name: "Sessions" }));
 		expect(screen.queryByText("baby")).not.toBeInTheDocument();
 
-		await user.click(screen.getByRole("button", { name: "Scratchpad" }));
+		await user.click(screen.getByRole("button", { name: "Sessions" }));
 		expect(screen.getByText("baby")).toBeInTheDocument();
 	});
 
@@ -1577,7 +1577,7 @@ describe("Sidebar", () => {
 			},
 		];
 		renderSidebar({ workspaces });
-		await user.click(screen.getByRole("button", { name: "Scratchpad" }));
+		await user.click(screen.getByRole("button", { name: "Sessions" }));
 		const saved = window.localStorage.getItem("ao.sidebar.sections");
 		expect(JSON.parse(saved ?? "null")).toMatchObject({ scratchpad: false });
 		cleanup();
@@ -2928,6 +2928,7 @@ describe("Sidebar", () => {
 			["Pin session", "P"],
 			["Fork session", "F"],
 			["Move to Orchestrator Cloud…", null],
+			["Move to folder", null],
 			["Archive session", "A"],
 		]);
 		expect(label(renameItem)).toBe("Rename");
@@ -3239,7 +3240,7 @@ describe("Sidebar", () => {
 
 		const section = document.querySelector<HTMLElement>("[data-scratchpad-section]")!;
 		expect(section).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Scratchpad" })).toBeVisible();
+		expect(screen.getByRole("button", { name: "Sessions" })).toBeVisible();
 		expect(section).toContainElement(screen.getByText("adhoc one"));
 		// Both sections sit in auto-sized grid rows: each takes its content height,
 		// spare space goes to whichever needs it, and a tie splits the column evenly.
@@ -3278,24 +3279,24 @@ describe("Sidebar", () => {
 		expect(scroller).toHaveClass("overflow-y-auto");
 	});
 
-	it("collapses the project list from the Projects header", async () => {
+	it("collapses the whole list, projects included, from the Sessions header", async () => {
 		const user = userEvent.setup();
 		renderSidebar();
 
-		await user.click(screen.getByRole("button", { name: "Projects" }));
-		expect(screen.getByRole("button", { name: "Projects" })).toHaveAttribute("aria-expanded", "false");
+		await user.click(screen.getByRole("button", { name: "Sessions" }));
+		expect(screen.getByRole("button", { name: "Sessions" })).toHaveAttribute("aria-expanded", "false");
 		expect(screen.queryByTestId("sidebar-projects-scroller")).not.toBeInTheDocument();
 		expect(screen.queryByText("Project One")).not.toBeInTheDocument();
 
-		await user.click(screen.getByRole("button", { name: "Projects" }));
-		expect(screen.getByRole("button", { name: "Projects" })).toHaveAttribute("aria-expanded", "true");
+		await user.click(screen.getByRole("button", { name: "Sessions" }));
+		expect(screen.getByRole("button", { name: "Sessions" })).toHaveAttribute("aria-expanded", "true");
 		expect(screen.getByText("Project One")).toBeInTheDocument();
 		expect(screen.getByTestId("sidebar-projects-scroller")).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: /Show (more|fewer) projects/ })).not.toBeInTheDocument();
 
 		// The row's own padding beside the trailing + toggles it as well.
-		await user.click(screen.getByRole("button", { name: "Projects" }).parentElement as HTMLElement);
-		expect(screen.getByRole("button", { name: "Projects" })).toHaveAttribute("aria-expanded", "false");
+		await user.click(screen.getByRole("button", { name: "Sessions" }).parentElement as HTMLElement);
+		expect(screen.getByRole("button", { name: "Sessions" })).toHaveAttribute("aria-expanded", "false");
 	});
 
 	it("keeps the project list capped behind Show more while the sidebar is toggled off", () => {
@@ -3313,12 +3314,12 @@ describe("Sidebar", () => {
 		expect(screen.getByRole("button", { hidden: true, name: /more projects/ })).toBeInTheDocument();
 	});
 
-	it("does not reopen a closed Projects section when the sidebar is toggled off and on", async () => {
+	it("does not reopen a closed Sessions list when the sidebar is toggled off and on", async () => {
 		const user = userEvent.setup();
 		renderSidebar();
 
-		await user.click(screen.getByRole("button", { name: "Projects" }));
-		expect(screen.getByRole("button", { name: "Projects" })).toHaveAttribute("aria-expanded", "false");
+		await user.click(screen.getByRole("button", { name: "Sessions" }));
+		expect(screen.getByRole("button", { name: "Sessions" })).toHaveAttribute("aria-expanded", "false");
 		await waitFor(() => expect(screen.queryByText(workspace.name)).not.toBeInTheDocument());
 
 		await user.click(screen.getByRole("button", { name: "Collapse sidebar" }));
@@ -3326,7 +3327,7 @@ describe("Sidebar", () => {
 		expect(screen.queryByText(workspace.name)).not.toBeInTheDocument();
 		await user.click(screen.getAllByRole("button", { hidden: true, name: "Expand sidebar" })[0]);
 
-		expect(screen.getByRole("button", { name: "Projects" })).toHaveAttribute("aria-expanded", "false");
+		expect(screen.getByRole("button", { name: "Sessions" })).toHaveAttribute("aria-expanded", "false");
 		expect(screen.queryByText(workspace.name)).not.toBeInTheDocument();
 	});
 
@@ -4715,7 +4716,7 @@ describe("Sidebar", () => {
 		// The ad hoc group is its own section, never a row in the project list.
 		expect(labels()).toEqual(["Alpha", "Bravo"]);
 		expect(document.querySelector(`li[data-project-id="${STANDALONE_WORKSPACE_ID}"]`)).toBeNull();
-		expect(screen.getByRole("button", { name: "Scratchpad" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Sessions" })).toBeInTheDocument();
 
 		const bravoRow = document.querySelector('[data-project-drag-row][data-project-id="bravo"]')!;
 		const alphaTarget = document.querySelector('li[data-project-drop-target][data-project-id="alpha"]')!;
@@ -5038,29 +5039,29 @@ describe("Sidebar active-session reveal", () => {
 		expect(screen.getByLabelText("Toggle Project One sessions")).toHaveAttribute("aria-expanded", "true");
 	});
 
-	it("keeps a closed Scratchpad closed when a project's orchestrator opens", async () => {
+	it("keeps a closed Sessions list closed when a project's orchestrator opens", async () => {
 		window.localStorage.setItem("ao.sidebar.sections", JSON.stringify({ scratchpad: false }));
 		const { go } = mount([workspace.id]);
-		expect(screen.getByRole("button", { name: "Scratchpad" })).toHaveAttribute("aria-expanded", "false");
+		expect(screen.getByRole("button", { name: "Sessions" })).toHaveAttribute("aria-expanded", "false");
 
 		go(orchestrator.id);
 		await act(async () => {
 			await new Promise((resolve) => setTimeout(resolve, 50));
 		});
 
-		expect(screen.getByRole("button", { name: "Scratchpad" })).toHaveAttribute("aria-expanded", "false");
+		expect(screen.getByRole("button", { name: "Sessions" })).toHaveAttribute("aria-expanded", "false");
 		expect(screen.queryByText("scratch note")).not.toBeInTheDocument();
 		expect(JSON.parse(window.localStorage.getItem("ao.sidebar.sections") ?? "null")).toMatchObject({ scratchpad: false });
 	});
 
-	it("reopens a closed Scratchpad, not Projects, to reveal an active Scratchpad session", async () => {
-		window.localStorage.setItem("ao.sidebar.sections", JSON.stringify({ projects: false, scratchpad: false }));
+	it("reopens the closed Sessions list to reveal an active projectless session", async () => {
+		window.localStorage.setItem("ao.sidebar.sections", JSON.stringify({ scratchpad: false }));
 		const { go } = mount([workspace.id]);
 
 		go(scratch.id, null);
 
 		expect(await screen.findByLabelText("Open scratch note")).toHaveAttribute("aria-current", "page");
-		expect(screen.getByRole("button", { name: "Projects" })).toHaveAttribute("aria-expanded", "false");
+		expect(screen.getByRole("button", { name: "Sessions" })).toHaveAttribute("aria-expanded", "true");
 	});
 
 	it("expands the collapsed project and scrolls the active row into view when the session changes", async () => {
@@ -5077,15 +5078,15 @@ describe("Sidebar active-session reveal", () => {
 		expect(scroll.mock.contexts.at(-1)).toBe(row);
 	});
 
-	it("reopens a closed Projects section to reveal the active session", async () => {
+	it("reopens the closed Sessions list to reveal the active project session", async () => {
 		const user = userEvent.setup();
 		const { go } = mount([workspace.id]);
-		await user.click(screen.getByRole("button", { name: "Projects" }));
-		expect(screen.getByRole("button", { name: "Projects" })).toHaveAttribute("aria-expanded", "false");
+		await user.click(screen.getByRole("button", { name: "Sessions" }));
+		expect(screen.getByRole("button", { name: "Sessions" })).toHaveAttribute("aria-expanded", "false");
 
 		go(session.id);
 
-		await waitFor(() => expect(screen.getByRole("button", { name: "Projects" })).toHaveAttribute("aria-expanded", "true"));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Sessions" })).toHaveAttribute("aria-expanded", "true"));
 		expect(await screen.findByLabelText("Open fix login")).toHaveAttribute("aria-current", "page");
 	});
 
@@ -5515,5 +5516,118 @@ describe("Sidebar pins in their home group", () => {
 		mount([scratchpad([worker("adhoc-1", "loose note", 9), worker("adhoc-2", "pinned note", 1, 1)])], []);
 		expect(screen.queryByTestId(`session-list-${STANDALONE_WORKSPACE_ID}`)).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Open pinned note" })).not.toBeInTheDocument();
+	});
+});
+
+describe("Sessions view menu (group by, density, folders)", () => {
+	const adhoc: WorkspaceSummary = {
+		id: STANDALONE_WORKSPACE_ID,
+		name: "Sessions",
+		kind: STANDALONE_PROJECT_KIND,
+		path: "",
+		sessions: [
+			{ ...session, id: "adhoc-1", title: "baby", workspaceId: STANDALONE_WORKSPACE_ID, workspaceName: "Sessions", lastInteractionAt: "2026-06-02T00:00:00Z" },
+		],
+	};
+	const project: WorkspaceSummary = { ...workspace, sessions: [{ ...session, lastInteractionAt: "2026-06-01T00:00:00Z" }] };
+	const flatTitles = () =>
+		Array.from(
+			screen.getByTestId("session-list-flat").querySelectorAll("[data-session-row] button[aria-label^='Open ']"),
+			(node) => node.getAttribute("aria-label"),
+		);
+
+	it("lists every session in one recency list with Group by None, and keeps projects in the top nav", async () => {
+		const user = userEvent.setup();
+		useSidebarViewStore.setState({ groupBy: "none" });
+		renderSidebar({ workspaces: [project, adhoc] });
+
+		expect(flatTitles()).toEqual(["Open baby", "Open fix login"]);
+		expect(document.querySelector("[data-project-label]")).toBeNull();
+
+		await user.click(screen.getByRole("button", { name: "Open fix login" }));
+		expect(navigateMock).toHaveBeenCalledWith({
+			to: "/projects/$projectId/sessions/$sessionId",
+			params: { projectId: "proj-1", sessionId: "proj-1-1" },
+		});
+
+		await user.click(screen.getByRole("button", { name: "Projects" }));
+		await user.click(await screen.findByRole("menuitem", { name: "Project One" }));
+		expect(navigateMock).toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" } });
+	});
+
+	it("switches the grouping from the ⋯ menu and saves it", async () => {
+		const user = userEvent.setup();
+		renderSidebar({ workspaces: [project, adhoc] });
+		expect(screen.getByTestId("sidebar-projects-scroller")).toBeInTheDocument();
+
+		await user.click(screen.getByRole("button", { name: "Sessions options" }));
+		await user.click(await screen.findByRole("menuitem", { name: /Group by/ }));
+		fireEvent.click(await screen.findByRole("menuitemradio", { name: "None" }));
+
+		expect(useSidebarViewStore.getState().groupBy).toBe("none");
+		expect(window.localStorage.getItem("ao.sidebar.group-by")).toBe(JSON.stringify("none"));
+		expect(await screen.findByTestId("session-list-flat")).toBeInTheDocument();
+		expect(screen.queryByTestId("sidebar-projects-scroller")).not.toBeInTheDocument();
+	});
+
+	it("files a session into a new folder from its menu, names it, and collapses it", async () => {
+		const user = userEvent.setup();
+		useSidebarViewStore.setState({ groupBy: "none" });
+		renderSidebar({ workspaces: [project, adhoc] });
+
+		fireEvent.contextMenu(screen.getByRole("button", { name: "Open fix login" }));
+		await user.click(await screen.findByRole("menuitem", { name: "Move to folder" }));
+		fireEvent.click(await screen.findByRole("menuitem", { name: "New folder" }));
+
+		const view = useSidebarViewStore.getState();
+		expect(view.groupBy).toBe("folders");
+		const folder = view.folders[0]!;
+		expect(folder.sessionKeys).toEqual(["proj-1-1"]);
+
+		const input = await screen.findByRole("textbox", { name: "Folder name" });
+		await user.clear(input);
+		await user.type(input, "Launch{Enter}");
+		expect(useSidebarViewStore.getState().folders[0]?.name).toBe("Launch");
+
+		const group = document.querySelector<HTMLElement>(`[data-sidebar-folder="${folder.id}"]`)!;
+		expect(within(group).getByRole("button", { name: "Open fix login" })).toBeInTheDocument();
+		// Unfiled sessions stay above the folders.
+		expect(flatTitles()).toEqual(["Open baby"]);
+
+		await user.click(within(group).getByRole("button", { name: "Launch" }));
+		expect(within(group).queryByRole("button", { name: "Open fix login" })).not.toBeInTheDocument();
+		expect(useSidebarViewStore.getState().collapsedFolderIds).toEqual([folder.id]);
+	});
+
+	it("files a dragged session into the folder it is dropped on", () => {
+		useSidebarViewStore.setState({ groupBy: "folders", folders: [{ id: "f-1", name: "Launch", sessionKeys: [] }] });
+		renderSidebar({ workspaces: [project, adhoc] });
+
+		const row = screen.getByRole("button", { name: "Open baby" }).closest("li")!;
+		expect(row).toHaveAttribute("draggable", "true");
+		const data = new Map<string, string>();
+		const dataTransfer = {
+			types: ["application/x-ao-sidebar-session"],
+			setData: (type: string, value: string) => data.set(type, value),
+			getData: (type: string) => data.get(type) ?? "",
+			effectAllowed: "",
+			dropEffect: "",
+		};
+		fireEvent.dragStart(row, { dataTransfer });
+		const folder = document.querySelector<HTMLElement>('[data-sidebar-folder="f-1"]')!;
+		fireEvent.dragEnter(folder, { dataTransfer });
+		fireEvent.drop(folder, { dataTransfer });
+
+		expect(useSidebarViewStore.getState().folders[0]?.sessionKeys).toEqual(["adhoc-1"]);
+		expect(within(folder).getByRole("button", { name: "Open baby" })).toBeInTheDocument();
+	});
+
+	it("adds the project and agent on a second line in the Detailed density", () => {
+		useSidebarViewStore.setState({ groupBy: "none", density: "detailed" });
+		renderSidebar({ workspaces: [project, adhoc] });
+
+		const row = screen.getByRole("button", { name: "Open fix login" });
+		expect(row.querySelector("[data-session-detail]")).toHaveTextContent("Project One");
+		expect(row.closest("[data-session-row]")?.querySelector("[data-session-agent-logo]")).toBeInTheDocument();
 	});
 });
