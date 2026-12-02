@@ -7645,6 +7645,32 @@ describe("SessionInspector modular sidebar", () => {
     expect(screen.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true");
   });
 
+  it("lists Computer use in the New tab launcher with its new-step dot, so a closed tab can come back", async () => {
+    useUiStore.setState({ developerMode: true, modularSidebar: true });
+    const respond = commonGetsResponder([], "", []);
+    getMock.mockImplementation(async (path: string) =>
+      path === "/api/v1/computer-use/sessions/{sessionId}/timeline"
+        ? { data: { entries: [{ id: "c1", at: "2026-11-16T09:00:00Z", tool: "click", ok: true, screenshots: [] }] } }
+        : respond(path),
+    );
+    const worker = session([], { outputType: "pr" });
+    act(() => useUiStore.getState().setComputerUseUnseen(sessionUiKey(worker.id, undefined), true));
+    renderWithQuery(<SessionInspector session={worker} />);
+
+    await userEvent.click(screen.getByTestId("inspector-add-tab"));
+    const item = await screen.findByTestId("inspector-launcher-item-computerUse");
+    expect(item.querySelector(".bg-primary")).not.toBeNull();
+
+    await userEvent.click(item);
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["Summary", "Computer use"]);
+    expect(screen.getByTestId("computer-use-panel")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Close Computer use" }));
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["Summary"]);
+    await userEvent.click(screen.getByTestId("inspector-add-tab"));
+    expect(screen.getByTestId("inspector-launcher-item-computerUse")).toBeInTheDocument();
+  });
+
   it("closes the New tab launcher when launcherDismissSignal changes", async () => {
     useUiStore.setState({ developerMode: true, modularSidebar: true });
     const onLauncherOpenChange = vi.fn();

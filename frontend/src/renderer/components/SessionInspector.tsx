@@ -160,7 +160,8 @@ type ReviewerSurface = components["schemas"]["DomainReviewerSurface"];
 
 export type { InspectorView } from "@aoagents/product-ui";
 
-const LAUNCHER_ORDER: readonly InspectorView[] = ["browser", "files", "reviews", "device", "artifacts", "sideChat", "subagents", "task"];
+// Computer use is listed only once the session has made a call (availableViewDefs).
+const LAUNCHER_ORDER: readonly InspectorView[] = ["browser", "files", "reviews", "device", "computerUse", "artifacts", "sideChat", "subagents", "task"];
 
 const VIEW_DEFS: {
 	id: InspectorView;
@@ -516,7 +517,7 @@ export const SessionInspector = memo(function SessionInspector({
 		.map((id) => availableById.get(id))
 		.filter((entry): entry is (typeof VIEW_DEFS)[number] => entry !== undefined)
 		.map((entry) => ({
-			badge: (entry.id === "browser" && browserUnseen) || (entry.id === "artifacts" && artifactsUnseen),
+			badge: (entry.id === "browser" && browserUnseen) || (entry.id === "artifacts" && artifactsUnseen) || (entry.id === "computerUse" && computerUseUnseen),
 			count:
 				entry.id === "files"
 					? filesChangedCount
