@@ -28,6 +28,8 @@ import {
 	Copy,
 	LayoutGrid,
 	Layers,
+	List,
+	ListTree,
 	Package,
 	Gauge,
 	LogIn,
@@ -169,6 +171,8 @@ import { Input } from "./ui/input";
 import { useUiStore } from "../stores/ui-store";
 import { useLeaveShareSupported } from "../lib/leave-share";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
+import { useViewPreferencesStore } from "../stores/view-preferences-store";
+import { nestInOrder } from "../lib/session-graph";
 import { useSessionImportStore } from "../stores/session-import-store";
 import { isSessionUnread, sessionReadKey, useSessionReadStore, useSessionUnread } from "../stores/session-read-store";
 import { useOrchestratorReplyState } from "../stores/orchestrator-reply-store";
@@ -1428,7 +1432,8 @@ export const Sidebar = memo(function Sidebar({
 								label={orchestratorMode === "v2" ? t("shell.orchestrators") : t("shell.projects")}
 								open={projectsOpen}
 								onToggle={() => toggleSection("projects", projectsOpen, setProjectsOpen)}
-								trailing={
+								trailing={<>
+									<SessionLayoutToggle />
 									<CreateProjectButton
 										existingProjectPaths={existingProjectPaths}
 										remoteHosts={remoteHosts}
@@ -1439,7 +1444,7 @@ export const Sidebar = memo(function Sidebar({
 										onInitializeProject={onInitializeProject}
 										onOpenExistingProject={openExistingProject}
 									/>
-								}
+								</>}
 							/>
 						</div>
 						{workspaceError ? (
@@ -1839,8 +1844,18 @@ const ProjectItem = memo(function ProjectItem({
 			: projectHasUnread
 				? ("unread" as const)
 				: null;
-	const { sessions: orderedSessions, setSessionOrder, sessionLimit } = useSidebarGroup(visibleSessions, SIDEBAR_PROJECT_SESSION_LIMIT, "project");
-	const { ordered: sessions, placement: stackPlacement } = useMemo(() => nestStackedSessions(orderedSessions), [orderedSessions]);
+	const { sessions: ordered, setSessionOrder, sessionLimit } = useSidebarGroup(visibleSessions, SIDEBAR_PROJECT_SESSION_LIMIT, "project");
+	// As a tree, each session follows the session that started it.
+	const sessionTree = useViewPreferencesStore((state) => state.sessionTree);
+	const { sessions, sessionDepths, stackPlacement } = useMemo(() => {
+		if (!sessionTree) {
+			// As a list, a stacked PR's session follows the session it is based on.
+			const { ordered: stacked, placement } = nestStackedSessions(ordered);
+			return { sessions: stacked, sessionDepths: undefined, stackPlacement: placement };
+		}
+		const rows = nestInOrder(ordered);
+		return { sessions: rows.map((row) => row.session), sessionDepths: new Map(rows.map((row) => [row.session.id, row.depth])), stackPlacement: undefined };
+	}, [ordered, sessionTree]);
 	// Publish the order shown here so keyboard navigation follows it.
 	useEffect(() => {
 		const sessionIds = sessions.map((session) => session.id);
@@ -2567,6 +2582,8 @@ const ProjectItem = memo(function ProjectItem({
 								stackPlacement={stackPlacement}
 								sessionIds={listedSessionIds}
 								activeSessionId={selection.activeSessionId}
+								// A tree keeps its own order, so it lists plain rows nested by depth.
+								depths={sessionDepths}
 								tree
 								onReorder={commitSessionOrder}
 								onKilled={handleSessionKilled}
@@ -3061,6 +3078,7 @@ function SessionReorderList({
 	tree = false,
 	cloudBadge = false,
 	stackPlacement,
+	depths,
 	onReorder,
 	onKilled,
 	onOpen,
@@ -3077,6 +3095,9 @@ function SessionReorderList({
 	/** Badge Cloud sessions, in a list (the Scratchpad) that mixes them with local ones. */
 	cloudBadge?: boolean;
 	stackPlacement?: ReadonlyMap<string, SidebarStackPlacement>;
+	/** As a tree: how far each row nests under the session that started it.
+	 *  A tree keeps its own order, so its rows are not draggable. */
+	depths?: ReadonlyMap<string, number>;
 	onReorder: (next: string[] | null) => void;
 	onKilled?: (session: WorkspaceSession) => void;
 	onOpen: (sessionId: string) => void;
@@ -3134,6 +3155,26 @@ function SessionReorderList({
 		setDropTransitionDisabledId(null);
 	}, [endListDrag]);
 
+	if (depths) {
+		return (
+			<SidebarMenuSub className={className} data-testid={testId}>
+				{sessions.map((session) => (
+					<SessionRow
+						key={session.id}
+						session={session}
+						active={activeSessionId === session.id}
+						cloud={cloudBadge && Boolean(session.cloud)}
+						indented={indented}
+						tree={tree}
+						depth={depths.get(session.id)}
+						onKilled={onKilled}
+						onOpen={() => onOpen(session.id)}
+					/>
+				))}
+			</SidebarMenuSub>
+		);
+	}
+
 	return (
 		<DndContext
 			collisionDetection={closestCenter}
@@ -3186,6 +3227,7 @@ const SessionRow = memo(function SessionRow({
 	cloud = false,
 	indented = true,
 	tree = false,
+	depth = 0,
 	insideSortableItem = false,
 	isListDraggingRef,
 	onKilled,
@@ -3201,6 +3243,8 @@ const SessionRow = memo(function SessionRow({
 	indented?: boolean;
 	/** A project tree row: the rail sits in its indent and the pill starts after the arm. */
 	tree?: boolean;
+	/** Levels under the session that started it, when the sessions show as a tree. */
+	depth?: number;
 	/** True when the caller (`SortableSessionRow`) already rendered the outer `<li>`. */
 	insideSortableItem?: boolean;
 	isListDraggingRef?: React.RefObject<boolean>;
@@ -3312,6 +3356,10 @@ const SessionRow = memo(function SessionRow({
 	}, [rename.begin, renamable]);
 	// Owned here so both the hover Archive button and the context menu open the same confirm.
 	const [archiveOpen, setArchiveOpen] = useState(false);
+	// A nested row starts 12px further in per level, on top of its usual inset.
+	const depthStyle = depth > 0
+		? { paddingInlineStart: `calc(${tree ? "var(--tree-indent)" : indented ? "0.125rem" : "0px"} + ${depth * 12}px)` }
+		: undefined;
 
 	if (rename.isEditing) {
 		const editor = (
@@ -3353,7 +3401,7 @@ const SessionRow = memo(function SessionRow({
 		);
 		return insideSortableItem
 			? editor
-			: <SidebarMenuSubItem className={cn(tree ? "sidebar-tree-item" : indented && "pl-0.5")}>{editor}</SidebarMenuSubItem>;
+			: <SidebarMenuSubItem className={cn(tree ? "sidebar-tree-item" : indented && "pl-0.5")} style={depthStyle}>{editor}</SidebarMenuSubItem>;
 	}
 
 	const rowBody = (
@@ -3513,6 +3561,7 @@ const SessionRow = memo(function SessionRow({
 					<SidebarMenuSubItem
 						className={cn(tree ? "sidebar-tree-item" : indented && "pl-0.5")}
 						ref={preview.rowRef}
+						style={depthStyle}
 						{...preview.triggerProps}
 					>
 						{rowBody}
@@ -4195,6 +4244,24 @@ function ShowMoreRow({
 			<NavRowHighlight />
 			<span className="relative z-[1] truncate">{t(expanded ? "shell.showLess" : "shell.showMore")}</span>
 		</Pressable>
+	);
+}
+
+/** List or Tree, as VS Code offers it: the button names the other layout. */
+function SessionLayoutToggle() {
+	const { t } = useTranslation();
+	const tree = useViewPreferencesStore((state) => state.sessionTree);
+	const setTree = useViewPreferencesStore((state) => state.setSessionTree);
+	const label = tree ? t("shell.viewSessionsAsList") : t("shell.viewSessionsAsTree");
+	return (
+		<Tooltip>
+			<TooltipTrigger asChild>
+				<Button aria-label={label} className={ROW_ACTION_BUTTON_CLASS} data-telemetry-id="sidebar.session_layout" onClick={() => setTree(!tree)} size="icon-xs" type="button" variant="quiet">
+					{tree ? <List aria-hidden="true" /> : <ListTree aria-hidden="true" />}
+				</Button>
+			</TooltipTrigger>
+			<TooltipContent>{label}</TooltipContent>
+		</Tooltip>
 	);
 }
 
