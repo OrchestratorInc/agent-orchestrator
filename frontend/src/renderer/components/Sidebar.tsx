@@ -1830,8 +1830,9 @@ const ProjectItem = memo(function ProjectItem({
 	const isProjectProvisioning = useUiStore((state) => state.provisioningProjectIds.has(projectKey));
 	const projectActive = dashboardActive || orchestratorActive || (activeProjectMatches && isProjectProvisioning);
 	const isProjectRestarting = useUiStore((state) => state.restartingProjectIds.has(projectKey));
-	// The session tree rail is part of Interface v2; off, the list keeps its indent.
-	const tree = useUiStore(newDesktopUiEnabled);
+	// Grouped sessions sit flush under their project's label, drawn exactly like
+	// the ungrouped list: no tree rail and no indent.
+	const tree = false;
 	const requestNewTask = useUiStore((state) => state.requestNewTask);
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const projectIsDragging = isDragged;
@@ -2252,11 +2253,10 @@ const ProjectItem = memo(function ProjectItem({
 									className={cn(
 										NAV_ROW_CLASS,
 										NAV_ROW_HIGHLIGHT_HOST_CLASS,
-										// Same 32px row, gap, and icon size as Search/Automations and the
-										// Projects header so icons and labels share one left edge.
-										SIDEBAR_ROW_CLASS,
+										// A small group label over its sessions, not a row of its own.
+										"h-7 gap-2 text-caption font-medium text-passive [&_svg]:size-icon-md",
 										!workspace.hostId && "cursor-grab active:cursor-grabbing",
-										isPinned ? "pr-sidebar-project-actions-pinned" : "pr-sidebar-project-actions",
+										isPinned ? "pr-sidebar-project-header-actions-pinned" : "pr-sidebar-project-header-actions",
 										"transition-none",
 										projectIsDragging && "!cursor-grabbing",
 										projectDragInProgress && "hover:text-muted-foreground active:text-muted-foreground",
@@ -2269,7 +2269,7 @@ const ProjectItem = memo(function ProjectItem({
 		    optically indenting these icons relative to the header. */}
 									<span
 										aria-hidden="true"
-										className="relative z-[1] inline-flex size-icon-md shrink-0 translate-y-px items-center justify-center group-data-[collapsible=icon]:hidden"
+										className="relative z-[1] hidden size-icon-md shrink-0 translate-y-px items-center justify-center"
 										data-expanded={expanded ? "" : undefined}
 										data-project-folder-visual=""
 									>
@@ -2337,18 +2337,6 @@ const ProjectItem = memo(function ProjectItem({
 								</SidebarMenuButton>
 								{/* Folder disclosure toggle: sibling of the nav button, absolutely positioned over
 	    the icon area so it intercepts clicks there without nesting buttons. */}
-								<Pressable
-									data-telemetry-id="sidebar.project_toggle"
-									aria-label={t("shell.toggleProject", {
-										name: nameWithHost,
-									})}
-									aria-expanded={expanded}
-									className="absolute inset-y-0 left-0 z-10 w-9 cursor-pointer bg-transparent group-data-[collapsible=icon]:hidden"
-									data-project-folder=""
-									tabIndex={-1}
-									onClick={onFolderClick}
-									type="button"
-								/>
 							</div>
 							{/* Per-project actions: orchestrator and kebab menu. Outside the row's
 		navigation surface so their own presses stay independent. */}
@@ -2364,6 +2352,19 @@ const ProjectItem = memo(function ProjectItem({
 								onClick={(event) => event.stopPropagation()}
 								onPointerDown={(event) => event.stopPropagation()}
 							>
+								<Button
+									size="icon-xs"
+									variant="quiet"
+									data-telemetry-id="sidebar.project_toggle"
+									aria-label={t("shell.toggleProject", { name: nameWithHost })}
+									aria-expanded={expanded}
+									className={HOVER_ACTION_CLASS}
+									data-project-folder=""
+									onClick={onFolderClick}
+									type="button"
+								>
+									<ChevronRight aria-hidden="true" className={cn("transition-[rotate] duration-normal ease-out motion-reduce:transition-none", expanded && "rotate-90")} />
+								</Button>
 								{isPinned ? (
 									<Tooltip>
 										<TooltipTrigger asChild>
@@ -2497,12 +2498,13 @@ const ProjectItem = memo(function ProjectItem({
 								testId={`session-list-${projectKey}`}
 								className={cn(
 									"mx-0 translate-x-0 gap-px border-l-0 px-0 pt-1",
-									tree ? "ml-0" : "ml-3.5",
+									"ml-0",
 									hiddenSessionCount > 0 ? "pb-px" : "pb-1",
 								)}
 								sessions={listedSessions}
 								sessionIds={listedSessionIds}
 								activeSessionId={selection.activeSessionId}
+								indented={false}
 								plain={projectDragInProgress}
 								tree={tree}
 								onReorder={commitSessionOrder}
@@ -2512,9 +2514,9 @@ const ProjectItem = memo(function ProjectItem({
 							{hiddenSessionCount > 0 ? (
 								// Its label starts on the status-dot column; in the tree it is the
 								// last leaf, so the rail's elbow ends on it.
-								<div className={tree ? "sidebar-tree-item" : "pl-4"} data-tree-more={tree ? "" : undefined}>
+								<div className={tree ? "sidebar-tree-item" : undefined} data-tree-more={tree ? "" : undefined}>
 									<ShowMoreRow
-										className={tree ? cn("px-2", TREE_ROW_HIT_CLASS) : "px-3"}
+										className={tree ? cn("px-2", TREE_ROW_HIT_CLASS) : undefined}
 										expanded={showAllSessions}
 										label={
 											showAllSessions

@@ -1661,13 +1661,14 @@ describe("Sidebar", () => {
 		expect(screen.getByLabelText("Project actions for Project One")).toBeInTheDocument();
 	});
 
-	it("keeps project row actions in the keyboard tab order without a duplicate disclosure stop", () => {
+	it("keeps project row actions, the collapse chevron included, in the keyboard tab order", () => {
 		renderSidebar({ workspaces: [{ ...workspace, sessions: [session] }] });
 
 		const disclosure = screen.getByLabelText("Toggle Project One sessions");
 		expect(disclosure.tagName).toBe("BUTTON");
-		// The overlay folder button duplicates the project row's tab stop.
-		expect(disclosure).toHaveProperty("tabIndex", -1);
+		// The chevron is the label's own collapse button, beside its other actions.
+		expect(disclosure.closest("[data-project-actions]")).not.toBeNull();
+		expect(disclosure).toHaveProperty("tabIndex", 0);
 		expect(screen.getByLabelText("Spawn Project One orchestrator")).toHaveProperty("tabIndex", 0);
 		expect(screen.getByLabelText("Project actions for Project One")).toHaveProperty("tabIndex", 0);
 		expect(screen.getByLabelText("Pin session")).toHaveProperty("tabIndex", 0);
@@ -1715,17 +1716,16 @@ describe("Sidebar", () => {
 			"opacity-100",
 			"focus-visible-in-session-row:opacity-0",
 		);
-		// Without Interface v2 a project's rows keep their plain indent.
-		expect(openSession).toHaveClass("pl-1.5");
-		expect(openSession.closest("li")).toHaveClass("pl-0.5");
-		expect(openSession.closest(".sidebar-tree")).toBeNull();
-		// Under Interface v2 they sit in its tree: the rail fills the indent and the
-		// pill starts after the arm, with the indent still pressable.
-		act(() => useUiStore.setState({ developerMode: true, newDesktopUi: true }));
-		const treeSession = screen.getByLabelText("Open fix login");
-		expect(treeSession).toHaveClass("pl-0.5", "before:w-(--tree-indent)");
-		expect(treeSession.closest("li")).toHaveClass("sidebar-tree-item");
-		expect(treeSession.closest(".sidebar-tree")).not.toHaveAttribute("data-tree-more");
+		// A project's rows sit flush under its label, drawn like the ungrouped
+		// list: no indent and no tree rail, with or without Interface v2.
+		for (const newDesktopUi of [false, true]) {
+			act(() => useUiStore.setState({ developerMode: newDesktopUi, newDesktopUi }));
+			const row = screen.getByLabelText("Open fix login");
+			expect(row).toHaveClass("pl-1.5");
+			expect(row.closest("li")).not.toHaveClass("pl-0.5");
+			expect(row.closest("li")).not.toHaveClass("sidebar-tree-item");
+			expect(row.closest(".sidebar-tree")).toBeNull();
+		}
 		act(() => useUiStore.setState({ newDesktopUi: false }));
 	});
 
@@ -3035,10 +3035,11 @@ describe("Sidebar", () => {
 		const actionCluster = screen.getByLabelText("Project actions for Project One").parentElement;
 
 		if (!projectRow) throw new Error("Project row button not found");
-		expect(projectRow).toHaveClass("pr-sidebar-project-actions");
+		expect(projectRow).toHaveClass("pr-sidebar-project-header-actions");
 		expect(actionCluster).toHaveAttribute("data-project-actions");
 		expect(actionCluster).toHaveClass("right-1", "gap-0.5");
-		expect(within(actionCluster as HTMLElement).getAllByRole("button")).toHaveLength(2);
+		// Collapse, orchestrator and the project menu.
+		expect(within(actionCluster as HTMLElement).getAllByRole("button")).toHaveLength(3);
 		expect(screen.getByLabelText("Project actions for Project One")).not.toHaveClass("opacity-0");
 	});
 
@@ -3113,10 +3114,10 @@ describe("Sidebar", () => {
 		expect(screen.queryByText("Agent 7")).not.toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Show 3 more agents" })).toBeInTheDocument();
 		expect(list.closest(".sidebar-tree")).toBeNull();
-		// Under Interface v2, Show more is the tree's last leaf, so the rail's elbow ends on it.
+		// No tree under Interface v2 either: Show more is a plain row under the list.
 		act(() => useUiStore.setState({ developerMode: true, newDesktopUi: true }));
-		expect(list.closest(".sidebar-tree")).toHaveAttribute("data-tree-more", "");
-		expect(screen.getByRole("button", { name: "Show 3 more agents" }).closest(".sidebar-tree-item")).toHaveAttribute("data-tree-more", "");
+		expect(list.closest(".sidebar-tree")).toBeNull();
+		expect(screen.getByRole("button", { name: "Show 3 more agents" }).closest(".sidebar-tree-item")).toBeNull();
 		act(() => useUiStore.setState({ newDesktopUi: false }));
 
 		await user.click(screen.getByRole("button", { name: "Show 3 more agents" }));
