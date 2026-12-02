@@ -1,5 +1,6 @@
 import { useEffect, type RefObject } from "react";
 import { Keyboard, type TextInput } from "react-native";
+import { KeyboardController } from "react-native-keyboard-controller";
 import type { EffortSliderSwitch } from "./useEffortSlider";
 
 /**
@@ -14,10 +15,21 @@ export function useKeysWithPickers(field: RefObject<TextInput | null>, switches:
 			let wasOpen = picker.isOpen();
 			return picker.subscribe(() => {
 				const open = picker.isOpen();
-				if (open && !wasOpen && !Keyboard.isVisible()) field.current?.focus();
+				if (open && !wasOpen && !Keyboard.isVisible()) showKeys(field.current);
 				wasOpen = open;
 			});
 		});
 		return () => { for (const off of unsubscribe) off(); };
 	}, [field, ...switches]); // eslint-disable-line react-hooks/exhaustive-deps
+}
+
+/**
+ * Puts the keys up for the field. A field that still has the focus (Back hid
+ * the keys and left the caret in it) is no focus change to React Native,
+ * whose `focus()` then returns before reaching native; keyboard-controller
+ * asks the focused field itself to show them.
+ */
+function showKeys(input: TextInput | null): void {
+	if (input?.isFocused()) KeyboardController.setFocusTo("current");
+	else input?.focus();
 }
