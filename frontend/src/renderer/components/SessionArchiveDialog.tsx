@@ -150,7 +150,7 @@ function SessionArchiveDialogModal({
 								{t("archive.archiveChildren", { count: descendants.count })}
 							</label>
 							<p className="text-settings-muted">
-								{descendants.parentTitle ? t("archive.childrenMoveUp", { parent: descendants.parentTitle }) : t("archive.childrenMoveTop")}
+								{descendants.parentTitle ? t("archive.childrenMoveUp", { parent: descendants.parentTitle }) : t("archive.childrenStay")}
 							</p>
 						</div>
 					</div>

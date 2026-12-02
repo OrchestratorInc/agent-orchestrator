@@ -387,8 +387,9 @@ func newSessionKillCommand(ctx *commandContext) *cobra.Command {
 		Long: `Terminate (archive) a session.
 
 --children decides what happens to the live sessions it started: "reparent"
-moves them up to its parent (or the top level), "archive" archives every live
-descendant too. Without it they stay linked to the archived session.`,
+moves them up to its parent (a session with no parent keeps them), "archive"
+archives every live descendant too. Without it they stay linked to the
+archived session.`,
 		Args: oneSessionIDArg,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if children != "" && children != "reparent" && children != "archive" {

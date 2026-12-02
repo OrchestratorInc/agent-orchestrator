@@ -109,3 +109,12 @@ test("asks what happens to the live sessions it started: they move up unless arc
 	await userEvent.click(screen.getByRole("button", { name: "Confirm, archive session" }));
 	expect(onConfirm).toHaveBeenLastCalledWith({ deleteArtifacts: false, children: "archive" });
 });
+
+test("keeps a session's children under it when it has no parent to move them to", () => {
+	const session = (id: string, extra: Partial<WorkspaceSession> = {}) =>
+		({ ...cloudSession, cloud: undefined, artifactFiles: [], id, title: id, ...extra }) as WorkspaceSession;
+	const client = new QueryClient();
+	client.setQueryData(["workspaces"], [{ id: "project-1", name: "Project", path: "/p", kind: "single_repo", sessions: [session("root"), session("child", { parentSessionId: "root" })] }]);
+	render(<QueryClientProvider client={client}><SessionArchiveDialog open onOpenChange={vi.fn()} onConfirm={vi.fn()} session={session("root")} trigger={<span />} /></QueryClientProvider>);
+	expect(screen.getByText("Otherwise they stay under it.")).toBeInTheDocument();
+});

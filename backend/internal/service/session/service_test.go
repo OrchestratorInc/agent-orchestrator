@@ -996,6 +996,7 @@ func TestSessionSetParent(t *testing.T) {
 		name, id, parent, want string
 	}{
 		{"itself", "mer-1", "mer-1", "PARENT_SESSION_CYCLE"},
+		{"an orchestrator", "mer-0", "mer-2", "ORCHESTRATOR_HAS_NO_PARENT"},
 		{"a session it started", "mer-1", "mer-2", "PARENT_SESSION_CYCLE"},
 		{"unknown parent", "mer-1", "ghost-1", "PARENT_SESSION_NOT_FOUND"},
 		{"unknown session", "ghost-1", "mer-0", "SESSION_NOT_FOUND"},
@@ -6455,9 +6456,11 @@ func TestSettleChildrenForArchive(t *testing.T) {
 			parentOf(st, "w1"), parentOf(st, "w1a"), parentOf(st, "done"))
 	}
 
+	// A root has nowhere to move its children to: they keep their link rather
+	// than lose who started them.
 	st = seed()
-	if err := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: st}).SettleChildrenForArchive(ctx, "orch", ArchiveChildrenReparent); err != nil || parentOf(st, "lead") != "" {
-		t.Fatalf("a root's child: parent=%q err=%v, want the top level", parentOf(st, "lead"), err)
+	if err := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: st}).SettleChildrenForArchive(ctx, "orch", ArchiveChildrenReparent); err != nil || parentOf(st, "lead") != "orch" {
+		t.Fatalf("a root's child: parent=%q err=%v, want it kept under orch", parentOf(st, "lead"), err)
 	}
 
 	cmd := &fakeCommander{}
