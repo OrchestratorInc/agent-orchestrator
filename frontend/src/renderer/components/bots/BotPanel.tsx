@@ -108,7 +108,7 @@ function RoleSection({ bot }: { bot: Bot }) {
 							aria-label={t("bots.role.detail")}
 							value={detail}
 							maxLength={4096}
-							placeholder={role === "specialist" ? t("bots.setup.jobPlaceholder") : t("bots.setup.otherPlaceholder")}
+							placeholder={t("bots.setup.otherPlaceholder")}
 							onChange={(event) => setDetail(event.target.value)}
 							onKeyDown={(event) => {
 								if (event.key === "Escape") setEditing(false);
