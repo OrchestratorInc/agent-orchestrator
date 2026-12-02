@@ -10,13 +10,18 @@ vi.mock("./ArtifactThumbnail", () => ({
 	ArtifactThumbnail: ({ pageHeight }: { pageHeight?: number }) => <div data-testid="live-thumbnail" data-page-height={pageHeight} data-preview-state={mocks.state} />,
 }));
 
-const observers: Array<(entries: Array<{ isIntersecting: boolean }>) => void> = [];
+const observers: FakeObserver[] = [];
+/** Like IntersectionObserver, it reports only while it observes: a disconnected one is quiet until it observes again. */
 class FakeObserver {
-	constructor(private readonly callback: (entries: Array<{ isIntersecting: boolean }>) => void) {}
+	observing = false;
+	constructor(readonly callback: (entries: Array<{ isIntersecting: boolean }>) => void) {}
 	observe() {
-		observers.push(this.callback);
+		this.observing = true;
+		if (!observers.includes(this)) observers.push(this);
 	}
-	disconnect() {}
+	disconnect() {
+		this.observing = false;
+	}
 }
 
 function row(overrides: Partial<ArtifactRow> = {}): ArtifactRow {
@@ -37,7 +42,9 @@ function miss(container: HTMLElement) {
 	fireEvent.error(container.querySelector("img")!);
 }
 
-const scrollIntoView = (visible = true) => act(() => observers.forEach((callback) => callback([{ isIntersecting: visible }])));
+const scrollIntoView = (visible = true) => act(() => observers.forEach((observer) => {
+	if (observer.observing) observer.callback([{ isIntersecting: visible }]);
+}));
 
 beforeEach(() => {
 	vi.useFakeTimers();
@@ -222,6 +229,18 @@ describe("ArtifactTileThumbnail", () => {
 		await act(() => vi.advanceTimersByTimeAsync(1_000));
 		expect(mocks.request).toHaveBeenCalledTimes(2);
 		expect(container.querySelector("img")?.getAttribute("src")).toMatch(/z=5%3A4&r=1$/);
+	});
+
+	it("stops asking after a few retries for a page that never renders", async () => {
+		mocks.request.mockResolvedValue(false);
+		const { container } = render(<ArtifactTileThumbnail previewLive={false} row={page("broken.html")} />);
+		miss(container);
+		for (let round = 0; round < 6; round++) {
+			scrollIntoView();
+			await act(() => vi.advanceTimersByTimeAsync(62_000));
+		}
+		// The first ask and three more, then the card keeps its icon until it remounts.
+		expect(mocks.request).toHaveBeenCalledTimes(4);
 	});
 
 	it("hands the live page to the next tile when the live one goes", () => {

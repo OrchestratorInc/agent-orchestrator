@@ -13,6 +13,12 @@ import { ArtifactThumbnail } from "./ArtifactThumbnail";
  * a scroll that only passes a card still asks for none.
  */
 const SNAPSHOT_AFTER_MS = 500;
+/**
+ * How many times a card on screen asks again for a snapshot that did not render. Enough for a
+ * render that timed out once to succeed; a page that never renders stops costing the hidden
+ * window a render a minute.
+ */
+const MAX_RETRIES = 3;
 
 /** Listeners by key, so a change to one snapshot re-renders only the cards that show it. */
 function keyedSignal() {
@@ -202,6 +208,7 @@ function PendingThumbnail({ row, previewLive, live, job, url }: { row: ArtifactR
 		if (!element) return;
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		let retry: ReturnType<typeof setTimeout> | undefined;
+		let retries = 0;
 		let disposed = false;
 		const check = () => {
 			if (live) {
@@ -217,9 +224,11 @@ function PendingThumbnail({ row, previewLive, live, job, url }: { row: ArtifactR
 			observer.disconnect();
 			// No image (the render failed, or a full queue dropped it): ask again once main's retry
 			// delay has passed and the card is still in view, so a card showing the icon does not
-			// keep it until it remounts.
+			// keep it until it remounts; a few times only.
 			const askAgain = () => {
-				if (!disposed) retry = setTimeout(() => observer.observe(element), ARTIFACT_SNAPSHOT_RETRY_MS + 1_000);
+				if (disposed || retries >= MAX_RETRIES) return;
+				retries++;
+				retry = setTimeout(() => observer.observe(element), ARTIFACT_SNAPSHOT_RETRY_MS + 1_000);
 			};
 			void aoBridge.artifactSnapshot.request(job).then((ok) => {
 				if (ok) void snapshotRendered(url);
