@@ -26,6 +26,12 @@ import (
 // A turn is written to one of the two stores only, so merging never repeats it.
 // A session that has never been in Chat simply has no conversation.
 func (s *Service) SessionTurns(ctx context.Context, id domain.SessionID) ([]domain.HandoffTurn, error) {
+	return s.sessionTurns(ctx, id, false)
+}
+
+// sessionTurns is SessionTurns that, with includeFailed, also lists the Chat
+// turns the provider ended with an error.
+func (s *Service) sessionTurns(ctx context.Context, id domain.SessionID, includeFailed bool) ([]domain.HandoffTurn, error) {
 	var turns []domain.HandoffTurn
 	conversation, err := s.store.ConversationForSession(ctx, id)
 	switch {
@@ -37,7 +43,7 @@ func (s *Service) SessionTurns(ctx context.Context, id domain.SessionID) ([]doma
 		if readErr != nil {
 			return nil, fmt.Errorf("load conversation %s turns: %w", conversation.ID, readErr)
 		}
-		turns = chatHandoffTurns(rows.Turns, rows.Messages, rows.Activities)
+		turns = chatTurns(rows.Turns, rows.Messages, rows.Activities, includeFailed)
 	}
 	stored, err := s.store.ListTerminalTurns(ctx, id)
 	if err != nil {
@@ -57,6 +63,15 @@ func (s *Service) SessionTurns(ctx context.Context, id domain.SessionID) ([]doma
 // first source's. Sequences are the conversation's, so an edit's new branch,
 // whose turns come after the marker of the agent it runs on, is credited too.
 func chatHandoffTurns(turns []domain.ConversationTurn, messages []domain.ConversationMessage, activities []domain.ConversationActivity) []domain.HandoffTurn {
+	return chatTurns(turns, messages, activities, false)
+}
+
+// chatTurns is chatHandoffTurns that, with includeFailed, also keeps each turn
+// the provider ended with an error, marked failed with the provider's error
+// text. A failed turn may have no response, so only its request is required.
+// The history command lists them so a refused request (a billing or quota
+// error, say) is not mistaken for one that never ran.
+func chatTurns(turns []domain.ConversationTurn, messages []domain.ConversationMessage, activities []domain.ConversationActivity, includeFailed bool) []domain.HandoffTurn {
 	type marker struct {
 		sequence int64
 		target   domain.AgentHarness
@@ -85,11 +100,19 @@ func chatHandoffTurns(turns []domain.ConversationTurn, messages []domain.Convers
 	}
 	type exchange struct {
 		user, assistant *domain.ConversationMessage
+		failed          bool
+		errorMessage    string
 	}
 	exchanges := make(map[string]*exchange, len(turns))
 	for _, turn := range turns {
-		if turn.State == domain.TurnStateCompleted && turn.RolledBackAt == nil {
+		if turn.RolledBackAt != nil {
+			continue
+		}
+		switch {
+		case turn.State == domain.TurnStateCompleted:
 			exchanges[turn.ID] = &exchange{}
+		case includeFailed && turn.State == domain.TurnStateFailed:
+			exchanges[turn.ID] = &exchange{failed: true, errorMessage: strings.TrimSpace(turn.ErrorMessage)}
 		}
 	}
 	for index := range messages {
@@ -112,14 +135,21 @@ func chatHandoffTurns(turns []domain.ConversationTurn, messages []domain.Convers
 	}
 	complete := make([]*exchange, 0, len(exchanges))
 	for _, pair := range exchanges {
-		if pair.user != nil && pair.assistant != nil && strings.TrimSpace(pair.user.Text) != "" {
+		if pair.user != nil && (pair.assistant != nil || pair.failed) && strings.TrimSpace(pair.user.Text) != "" {
 			complete = append(complete, pair)
 		}
 	}
 	sort.Slice(complete, func(i, j int) bool { return complete[i].user.Sequence < complete[j].user.Sequence })
 	out := make([]domain.HandoffTurn, 0, len(complete))
 	for _, pair := range complete {
-		out = append(out, domain.HandoffTurn{UserRequest: pair.user.Text, AgentResponse: pair.assistant.Text, At: pair.user.CreatedAt, Harness: answeredBy(pair.user.Sequence)})
+		turn := domain.HandoffTurn{
+			UserRequest: pair.user.Text, At: pair.user.CreatedAt, Harness: answeredBy(pair.user.Sequence),
+			Failed: pair.failed, ErrorMessage: pair.errorMessage,
+		}
+		if pair.assistant != nil {
+			turn.AgentResponse = pair.assistant.Text
+		}
+		out = append(out, turn)
 	}
 	return out
 }
@@ -248,14 +278,15 @@ func (s *Service) handoffArtifacts(ctx context.Context, record domain.SessionRec
 
 // SessionHistory returns one page of a session's turns, newest first, with the
 // total number AO holds. It backs `ao session history`, which lets the agent
-// that took over read what the handoff note left out.
+// that took over read what the handoff note left out. Unlike the note, it lists
+// failed turns with their error, so a request the provider refused shows up.
 func (s *Service) SessionHistory(ctx context.Context, id domain.SessionID, offset, limit int) ([]domain.HandoffTurn, int, error) {
 	if _, found, err := s.sessions.GetSession(ctx, id); err != nil {
 		return nil, 0, err
 	} else if !found {
 		return nil, 0, ports.ErrSessionNotFound
 	}
-	turns, err := s.SessionTurns(ctx, id)
+	turns, err := s.sessionTurns(ctx, id, true)
 	if err != nil {
 		return nil, 0, err
 	}
