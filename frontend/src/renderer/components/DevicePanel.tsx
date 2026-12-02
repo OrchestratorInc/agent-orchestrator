@@ -4,7 +4,8 @@ import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { Ban, ChevronLeft, CircleAlert, Ellipsis, GalleryHorizontal, House, LoaderCircle, Smartphone, Square } from "@/components/app-icons";
 import { AndroidIcon, AppleIcon } from "./icons";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
+import { Tabs, TabsList, TabsTrigger } from "./ui/tabs";
 import type { components } from "../../api/schema";
 import { apiClient, getApiBaseUrl } from "../lib/api-client";
 import { apiErrorException } from "../lib/api-error-exception";
@@ -35,10 +36,15 @@ async function fetchDeviceStatus(): Promise<DeviceStatus> {
 	return data;
 }
 
-async function fetchSessionDevice(sessionId: string): Promise<DeviceLease | null> {
+/** The session's devices, at most one per platform: oldest first, and the most recently opened. */
+type SessionDevices = { lease: DeviceLease | null; leases: DeviceLease[] };
+
+async function fetchSessionDevice(sessionId: string): Promise<SessionDevices> {
 	const { data, error } = await apiClient.GET("/api/v1/sessions/{sessionId}/device", { params: { path: { sessionId } } });
 	if (error || !data) throw apiErrorException(error, "device lease unavailable");
-	return data.lease ?? null;
+	const lease = data.lease ?? null;
+	// A daemon from before two devices per session sends only the lease.
+	return { lease, leases: data.leases ?? (lease ? [lease] : []) };
 }
 
 /** Whether device support is on, checked rarely: nothing about a session's device is worth polling while it is off. */
@@ -59,12 +65,22 @@ function useDeviceSupportOn(enabled: boolean) {
  * failure is reported, so a dead daemon must not be hammered).
  */
 export function useSessionDevice(sessionId: string, enabled: boolean, watching = false) {
+	return useSessionDevicesQuery(sessionId, enabled, watching, (held) => held.lease);
+}
+
+/** Every device the session holds, for the Device tab's switcher. */
+function useSessionDevices(sessionId: string, enabled: boolean, watching = false) {
+	return useSessionDevicesQuery(sessionId, enabled, watching, (held) => held);
+}
+
+function useSessionDevicesQuery<T>(sessionId: string, enabled: boolean, watching: boolean, select: (held: SessionDevices) => T) {
 	const supportOn = useDeviceSupportOn(enabled);
 	return useQuery({
 		queryKey: sessionDeviceQueryKey(sessionId),
 		queryFn: () => fetchSessionDevice(sessionId),
 		enabled: enabled && supportOn === true,
-		refetchInterval: (query) => (query.state.status === "error" ? 30_000 : watching || query.state.data ? 2_000 : 10_000),
+		refetchInterval: (query) => (query.state.status === "error" ? 30_000 : watching || query.state.data?.lease ? 2_000 : 10_000),
+		select,
 	});
 }
 
@@ -89,7 +105,16 @@ export function DevicePanel({ isActive, sessionId }: { isActive: boolean; sessio
 		enabled: isActive,
 		refetchInterval: (query) => (query.state.data?.state === "installing" ? 1_000 : 5_000),
 	});
-	const lease = useSessionDevice(sessionId, isActive, true);
+	const held = useSessionDevices(sessionId, isActive, true);
+	const leases = held.data?.leases ?? [];
+	const newest = held.data?.lease ?? null;
+	// Which of two devices the tab shows: the one the user switched to, until a
+	// device is opened anew (by them or an agent), which is shown then.
+	const newestKey = newest ? `${newest.device.platform}:${newest.openedAt}` : "";
+	const [picked, setPicked] = useState<{ platform: DevicePlatform; newestKey: string }>();
+	const shown = (picked?.newestKey === newestKey ? leases.find((l) => l.device.platform === picked.platform) : undefined) ?? newest;
+	// The other platform's picker, opened from the live device's menu.
+	const [adding, setAdding] = useState<DevicePlatform>();
 	// Where the user is in the tab: choosing a platform, its devices, or its setup guide.
 	const [view, setView] = useState<DeviceView>({ kind: "choose" });
 	// Nothing can run yet, so there are no tools to install: Set up (or Retry
@@ -97,7 +122,7 @@ export function DevicePanel({ isActive, sessionId }: { isActive: boolean; sessio
 	// guides instead.
 	const [exploring, setExploring] = useState(false);
 	// Releasing a device goes back to that platform's list, not the chooser.
-	const leasedPlatform = lease.data?.device.platform;
+	const leasedPlatform = shown?.device.platform;
 	useEffect(() => {
 		if (leasedPlatform) setView({ kind: "devices", platform: leasedPlatform });
 	}, [leasedPlatform]);
@@ -128,10 +153,10 @@ export function DevicePanel({ isActive, sessionId }: { isActive: boolean; sessio
 	// Why the last start failed, kept across retries so the info mark does not
 	// blink: no room right now (NO_DEVICE_ROOM) is waited out, anything else is
 	// a failure that waits for Start.
-	const [startProblem, setStartProblem] = useState<{ reason: string; waitForRoom: boolean }>();
+	const [startProblem, setStartProblem] = useState<{ platform: DevicePlatform; reason: string; waitForRoom: boolean }>();
 	// Running, by this start or another client's: a wait for room is over, and a
 	// later stop (shut down outside AO) must ask for Start, not start it again.
-	const leaseBooted = lease.data?.device.booted === true;
+	const leaseBooted = leases.some((l) => l.device.platform === startProblem?.platform && l.device.booted);
 	// Also when a refusal lands after the device is already up (a slow open).
 	useEffect(() => {
 		if (leaseBooted && startProblem) setStartProblem(undefined);
@@ -144,21 +169,30 @@ export function DevicePanel({ isActive, sessionId }: { isActive: boolean; sessio
 			});
 			if (error) throw apiErrorException(error);
 		},
-		onError: (error) => setStartProblem({ reason: error.message, waitForRoom: errorCode(error) === "NO_DEVICE_ROOM" }),
-		onSuccess: () => setStartProblem(undefined),
+		onError: (error, device) => setStartProblem({ platform: device.platform, reason: error.message, waitForRoom: errorCode(error) === "NO_DEVICE_ROOM" }),
+		onSuccess: () => {
+			setStartProblem(undefined);
+			setAdding(undefined);
+		},
 		onSettled: refresh,
 	});
 	const release = useMutation({
-		mutationFn: async (shutdown: boolean) => {
-			const { error } = await apiClient.POST("/api/v1/sessions/{sessionId}/device/close", { params: { path: { sessionId } }, body: shutdown ? { shutdown: true } : {} });
+		mutationFn: async ({ platform, shutdown }: { platform: DevicePlatform; shutdown: boolean }) => {
+			const { error } = await apiClient.POST("/api/v1/sessions/{sessionId}/device/close", {
+				params: { path: { sessionId } },
+				body: shutdown ? { platform, shutdown: true } : { platform },
+			});
 			if (error) throw apiErrorException(error);
 		},
 		// Given back: the lease is gone now, not when the next poll says so (a
 		// cached sleeping lease would be woken again by the tab), and why its
 		// last start failed belongs to it, not the next.
-		onSuccess: () => {
-			queryClient.setQueryData(sessionDeviceQueryKey(sessionId), null);
-			setStartProblem(undefined);
+		onSuccess: (_, { platform }) => {
+			queryClient.setQueryData<SessionDevices>(sessionDeviceQueryKey(sessionId), (old) => {
+				const left = (old?.leases ?? []).filter((l) => l.device.platform !== platform);
+				return { lease: left.at(-1) ?? null, leases: left };
+			});
+			setStartProblem((problem) => (problem?.platform === platform ? undefined : problem));
 		},
 		onSettled: refresh,
 	});
@@ -167,9 +201,45 @@ export function DevicePanel({ isActive, sessionId }: { isActive: boolean; sessio
 	// stream from: show how to turn support on rather than a device that never
 	// loads. Until the status arrives, a held device shows straight away.
 	const supportOff = status.data !== undefined && (!status.data.enabled || status.data.state === "off");
-	if (lease.data && !supportOff) {
-		const held = lease.data;
-		return <DeviceLive error={release.error?.message} isActive={onScreen} lease={held} onRelease={(shutdown) => release.mutate(shutdown)} onStart={() => open.mutate(held.device)} releasing={release.isPending} sessionId={sessionId} startError={startProblem?.reason} starting={open.isPending} waitingForRoom={startProblem?.waitForRoom === true} />;
+	// Adding the other platform's device: its picker, with Back to the live one.
+	if (adding && shown && status.data?.state === "ready") {
+		return (
+			<DevicePicker
+				error={open.error?.message}
+				onBack={() => setAdding(undefined)}
+				onOpen={(device) => open.mutate(device)}
+				opening={open.isPending ? open.variables?.id : undefined}
+				platform={adding}
+				sessionId={sessionId}
+				status={status.data}
+			/>
+		);
+	}
+	if (shown && !supportOff) {
+		const live = shown;
+		const platform = live.device.platform;
+		const problem = startProblem?.platform === platform ? startProblem : undefined;
+		// The platform the session could add a device of: runnable here and not held yet.
+		const addable = status.data?.state === "ready" ? status.data.platforms.find((p) => p.available && !leases.some((l) => l.device.platform === p.platform))?.platform : undefined;
+		return (
+			<DeviceLive
+				addable={addable}
+				error={release.error?.message}
+				isActive={onScreen}
+				key={platform}
+				lease={live}
+				leases={leases}
+				onAdd={setAdding}
+				onRelease={(shutdown) => release.mutate({ platform, shutdown })}
+				onShow={(next) => setPicked({ platform: next, newestKey })}
+				onStart={() => open.mutate(live.device)}
+				releasing={release.isPending}
+				sessionId={sessionId}
+				startError={problem?.reason}
+				starting={open.isPending && open.variables?.platform === platform}
+				waitingForRoom={problem?.waitForRoom === true}
+			/>
+		);
 	}
 	if (status.isPending) return <PanelMessage>{t("device.loading")}</PanelMessage>;
 	if (status.isError) {
@@ -502,10 +572,14 @@ function errorCode(error: unknown): string | undefined {
 }
 
 function DeviceLive({
+	addable,
 	error,
 	isActive,
 	lease,
+	leases,
+	onAdd,
 	onRelease,
+	onShow,
 	onStart,
 	releasing,
 	sessionId,
@@ -513,11 +587,17 @@ function DeviceLive({
 	starting,
 	waitingForRoom,
 }: {
+	/** A platform the session holds no device of yet and this machine runs. */
+	addable?: DevicePlatform;
 	/** A failed release or shutdown: said beside the controls, not swallowed. */
 	error?: string;
 	isActive: boolean;
 	lease: DeviceLease;
+	/** Every device the session holds; with two, the header switches between them. */
+	leases: DeviceLease[];
+	onAdd: (platform: DevicePlatform) => void;
 	onRelease: (shutdown: boolean) => void;
+	onShow: (platform: DevicePlatform) => void;
 	onStart: () => void;
 	releasing: boolean;
 	sessionId: string;
@@ -666,7 +746,7 @@ function DeviceLive({
 		// it already), is said rather than pressed a second time.
 		if (platform === "ios" && (button === "recents" || button === "home")) {
 			void apiClient
-				.POST("/api/v1/sessions/{sessionId}/device/button", { params: { path: { sessionId } }, body: { button } })
+				.POST("/api/v1/sessions/{sessionId}/device/button", { params: { path: { sessionId } }, body: { button, platform } })
 				.then(({ error }) => {
 					if (!error) return;
 					if (error.code === "DEVICE_BUTTON_UNSUPPORTED") viaSocket();
@@ -690,6 +770,23 @@ function DeviceLive({
 			{/* The phone's layout: the device's name and OS, and one menu for what an
 			    icon cannot say (giving the device back, powering it off). */}
 			<div className="flex min-h-10 shrink-0 items-center gap-2 border-b border-border px-3">
+				{leases.length > 1 ? (
+					<Tabs onValueChange={(next) => onShow(next as DevicePlatform)} value={platform}>
+						<TabsList aria-label={t("device.switcher")}>
+							{(["ios", "android"] as const)
+								.filter((key) => leases.some((l) => l.device.platform === key))
+								.map((key) => {
+									const { icon: Logo, name } = platformMeta[key];
+									return (
+										<TabsTrigger key={key} value={key}>
+											<Logo aria-hidden="true" className="size-icon-sm" />
+											{t(name)}
+										</TabsTrigger>
+									);
+								})}
+						</TabsList>
+					</Tabs>
+				) : null}
 				<div className="min-w-0 flex-1">
 					<p className="truncate text-sm text-foreground">{device.name}</p>
 					{device.version ? <p className="truncate text-xs text-muted-foreground">{device.version}</p> : null}
@@ -701,6 +798,12 @@ function DeviceLive({
 						</Button>
 					</DropdownMenuTrigger>
 					<DropdownMenuContent align="end">
+						{addable ? (
+							<>
+								<DropdownMenuItem onSelect={() => onAdd(addable)}>{t("device.addPlatform", { platform: t(platformMeta[addable].name) })}</DropdownMenuItem>
+								<DropdownMenuSeparator />
+							</>
+						) : null}
 						<DropdownMenuItem disabled={releasing} onSelect={() => onRelease(false)}>{t("device.release")}</DropdownMenuItem>
 						<DropdownMenuItem disabled={releasing} onSelect={() => onRelease(true)} variant="destructive">{t("device.shutdown")}</DropdownMenuItem>
 					</DropdownMenuContent>

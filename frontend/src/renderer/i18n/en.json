@@ -1148,6 +1148,8 @@
 	"device.shutdown": "Shut down device",
 	"device.start": "Start",
 	"device.options": "Device options",
+	"device.switcher": "Session devices",
+	"device.addPlatform": "Add {{platform}} device",
 	"device.screenAlt": "{{name}} screen",
 	"device.connecting": "Connecting…",
 	"device.reconnecting": "Reconnecting…",
