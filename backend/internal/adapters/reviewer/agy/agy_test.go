@@ -395,7 +395,7 @@ func TestCompatibilityProbeRequiresCurrentInteractiveSurface(t *testing.T) {
 	if err := missing.verifyCompatibility(context.Background(), "/opt/agy/bin/agy", nil); err == nil || !strings.Contains(err.Error(), "--prompt-interactive") {
 		t.Fatalf("missing flag err = %v", err)
 	}
-	old := testReviewer(help, "1.4.3")
+	old := testReviewer(help, "1.3.4")
 	if err := old.verifyCompatibility(context.Background(), "/opt/agy/bin/agy", nil); err == nil || !strings.Contains(err.Error(), minimumVersion) {
 		t.Fatalf("old version err = %v", err)
 	}
@@ -423,6 +423,14 @@ func TestHostTrustWarningIsExplicit(t *testing.T) {
 	for _, phrase := range []string{"host-trusted", "not OS isolation", "built-in tools"} {
 		if !strings.Contains(HostTrustWarning, phrase) {
 			t.Fatalf("warning %q missing %q", HostTrustWarning, phrase)
+		}
+	}
+}
+
+func TestMinimumVersionForPlatform(t *testing.T) {
+	for goos, want := range map[string]string{"darwin": "1.3.5", "linux": "1.3.5", "windows": "1.4.4"} {
+		if got := minimumVersionFor(goos); got != want {
+			t.Errorf("minimumVersionFor(%q) = %q, want %q", goos, got, want)
 		}
 	}
 }

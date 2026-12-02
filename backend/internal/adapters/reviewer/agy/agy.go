@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -23,8 +24,15 @@ import (
 // HarnessID identifies the Agy reviewer adapter.
 const HarnessID domain.ReviewerHarness = "agy"
 
-// Agy's auto mode needs 1.3.5 on macOS and Linux and 1.4.4 on Windows.
-const minimumVersion = "1.4.4"
+var minimumVersion = minimumVersionFor(runtime.GOOS)
+
+// minimumVersionFor returns the first Agy release with auto mode on goos.
+func minimumVersionFor(goos string) string {
+	if goos == "windows" {
+		return "1.4.4"
+	}
+	return "1.3.5"
+}
 
 // HostTrustWarning documents the authority retained by Agy's interactive TUI.
 const HostTrustWarning = "experimental host-trusted reviewer: Agy sandbox mode is not OS isolation and its built-in tools retain host authority"
