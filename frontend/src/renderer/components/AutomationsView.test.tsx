@@ -1636,7 +1636,25 @@ describe("AO Cloud automations", () => {
 		expect(save).toBeEnabled();
 		await user.click(save);
 		await waitFor(() => expect(mocks.updateCloud).toHaveBeenCalledTimes(1));
-		expect(mocks.updateCloud.mock.calls[0][0]).toMatchObject({ id: "c1", body: { displayName: "Nightly debt v2" } });
+		expect(mocks.updateCloud).toHaveBeenCalledWith({ id: "c1", body: { displayName: "Nightly debt v2" } });
+	});
+
+	it("keeps a saved effort the default model does not list when an edit changes only the name", async () => {
+		const user = userEvent.setup();
+		mocks.cloudAvailable = true;
+		// No model pin: the default (Cloud Pro: low, medium, high) does not offer "minimal", so the picker clears it on its own.
+		mocks.cloudAutomations = [{ ...cloudAutomation, reasoningEffort: "minimal", canEdit: true, runAs: { userId: "u1", displayName: "Me" } }];
+		mocks.updateCloud.mockReset();
+		mocks.updateCloud.mockResolvedValue({});
+		renderView();
+		const details = await openCloudDetails(user, "Nightly debt");
+		await user.click(within(details).getByRole("button", { name: "Edit Nightly debt" }));
+		const dialog = screen.getByRole("dialog", { name: "Edit automation" });
+		await user.type(within(dialog).getByRole("textbox", { name: "Name" }), " v2");
+		await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+		await waitFor(() => expect(mocks.updateCloud).toHaveBeenCalledTimes(1));
+		// That clear is no change of the person's: the save sends no tuning, so it rebinds nothing it did not change.
+		expect(mocks.updateCloud).toHaveBeenCalledWith({ id: "c1", body: { displayName: "Nightly debt v2" } });
 	});
 
 	it("opens a cloud automation's edit on its saved model and effort, and saves only a changed effort", async () => {

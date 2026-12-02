@@ -1139,6 +1139,10 @@ function AutomationFormDialog({
 	// Off, a cloud run's session stays (paused while idle) and the next run continues in it.
 	const [deleteSessionOnComplete, setDeleteSessionOnComplete] = useState(false);
 	const [modelValid, setModelValid] = useState(true);
+	// Whether the person picked a cloud automation's agent, model or effort: the
+	// picker clearing a saved effort on its own is no change, so an untouched
+	// save sends no tuning (any change rebinds who it runs as).
+	const [cloudTuningTouched, setCloudTuningTouched] = useState(false);
 	const [schedule, setSchedule] = useState<ScheduleFields>(() => ({
 		preset: "daily",
 		time: nowLocalHHMM(),
@@ -1192,6 +1196,7 @@ function AutomationFormDialog({
 		setEffort(automation?.effort ?? (cloudAutomation?.reasoningEffort === "default" ? "" : cloudAutomation?.reasoningEffort) ?? "");
 		setDeleteSessionOnComplete(cloudAutomation?.deleteSessionOnComplete ?? false);
 		setModelValid(true);
+		setCloudTuningTouched(false);
 		setCalling(automation?.trigger === "call");
 		setHookSecret("");
 		setHookHeader(automation?.hookSignatureHeader ?? "");
@@ -1278,6 +1283,7 @@ function AutomationFormDialog({
 		if (!next) return;
 		setHarness(next.harness);
 		setModel(""); setMode(""); setEffort(""); setModelValid(true);
+		setCloudTuningTouched(true);
 		// The model and effort picked with the agent are its own: the reset on an agent change must keep them.
 		if (previousHarness.current) previousHarness.current.harness = next.harness;
 		if (next.model) {
@@ -1301,9 +1307,7 @@ function AutomationFormDialog({
 	// AO Cloud validates a model at the harness boundary and runs the agent's
 	// default in place of one it lacks, so a cloud form is held only by a model or
 	// effort the person changed: never by an unreadable list or a saved pick.
-	const cloudTuningUnchanged = isCloud
-		&& model === (cloudAutomation?.model ?? "")
-		&& effort === ((cloudAutomation?.reasoningEffort === "default" ? "" : cloudAutomation?.reasoningEffort) ?? "");
+	const cloudTuningUnchanged = isCloud && !cloudTuningTouched;
 	const tuningBlocks = !modelValid && !cloudTuningUnchanged;
 	// The agent the picker shows: AO Cloud's (one logged in to AO Cloud), or this computer's.
 	const pickerHarness = isCloud ? cloudHarness ?? "" : selectedHarness;
@@ -1385,8 +1389,8 @@ function AutomationFormDialog({
 					...(!cloudAutomation || prompt !== cloudAutomation.prompt ? { prompt } : {}),
 					...(!cloudAutomation || cloudHarness !== cloudAutomation.harness ? { harness: cloudHarness } : {}),
 					// A new one omits the agent's defaults; an edit sends a changed model ("" returns to the default).
-					...((cloudAutomation ? model !== (cloudAutomation.model ?? "") : model) ? { model } : {}),
-					...((cloudAutomation ? cloudEffort !== (cloudAutomation.reasoningEffort ?? "default") : cloudEffort !== "default") ? { reasoningEffort: cloudEffort } : {}),
+					...((cloudAutomation ? cloudTuningTouched && model !== (cloudAutomation.model ?? "") : model) ? { model } : {}),
+					...((cloudAutomation ? cloudTuningTouched && cloudEffort !== (cloudAutomation.reasoningEffort ?? "default") : cloudEffort !== "default") ? { reasoningEffort: cloudEffort } : {}),
 					...(scheduleChanged ? { rrule: nextRRule } : {}),
 					// Compared with the default it opened with, so an unchanged save never rebinds.
 					...(!cloudAutomation || deleteSessionOnComplete !== (cloudAutomation.deleteSessionOnComplete ?? false) ? { deleteSessionOnComplete } : {}),
@@ -1531,9 +1535,10 @@ function AutomationFormDialog({
 										model={model}
 										mode=""
 										effort={effort}
-										onModelChange={setModel}
+										onModelChange={(value) => { setModel(value); setCloudTuningTouched(true); }}
 										onModeChange={() => {}}
-										onEffortChange={setEffort}
+										onEffortChange={(value) => { setEffort(value); setCloudTuningTouched(true); }}
+										onEffortReset={setEffort}
 										onValidityChange={setModelValid}
 										agentSwitch={{ projectId, cloudOrgId, harnessView: "cloud", agents: cloudHarnessOptions.map((option) => ({ id: option.value, label: option.label })), disabled: busy, onPendingChange: switchAgent }}
 									/>
