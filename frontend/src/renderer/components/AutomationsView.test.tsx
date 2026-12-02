@@ -1553,7 +1553,8 @@ describe("AO Cloud automations", () => {
 		await runOnCloud(user, dialog);
 		// The same agent, model and effort picker as on This computer, its rail only the agents logged in to AO Cloud.
 		expect(within(dialog).queryByRole("button", { name: /^Agent:/ })).not.toBeInTheDocument();
-		expect(within(dialog).getByRole("button", { name: PICKER })).toHaveTextContent("Codex");
+		// Its chip names AO Cloud's default model for the agent, as the local one names this computer's.
+		expect(within(dialog).getByRole("button", { name: PICKER })).toHaveTextContent("Cloud Pro");
 		await openPicker(user, dialog);
 		const rail = screen.getByRole("radiogroup", { name: "Agents" });
 		expect(within(rail).getByRole("radio", { name: /Codex/ })).toBeChecked();
