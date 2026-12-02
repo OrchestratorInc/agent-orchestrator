@@ -21,8 +21,9 @@ type RecentlyOpenedState = {
 	 * Returns what changed, or null when nothing could be saved.
 	 */
 	record: (key: string | null, entry: RecentSharedArtifact) => { added: boolean; evicted: boolean } | null;
-	remove: (linkId: string) => void;
-	/** Removes these links (the ones shown), keeping any others; returns how many left. */
+	/** Removes one link; false, with the list as it was, when that could not be saved. */
+	remove: (linkId: string) => boolean;
+	/** Removes these links (the ones shown), keeping any others; returns how many left: none when that could not be saved. */
 	clear: (linkIds: ReadonlySet<string>) => number;
 };
 
@@ -34,11 +35,15 @@ function readStored(key: string): RecentSharedArtifact[] {
 	}
 }
 
-function writeStored(key: string, entries: readonly RecentSharedArtifact[]): void {
+/** Whether the list was saved: storage can be full or unavailable. */
+function writeStored(key: string, entries: readonly RecentSharedArtifact[]): boolean {
 	try {
 		if (entries.length === 0) window.localStorage.removeItem(key);
 		else window.localStorage.setItem(key, serializeRecent(entries));
-	} catch {}
+		return true;
+	} catch {
+		return false;
+	}
 }
 
 /**
@@ -53,23 +58,24 @@ export const useRecentlyOpenedStore = create<RecentlyOpenedState>((set, get) => 
 	record: (key, entry) => {
 		if (!key) return null;
 		const result = upsertRecent(readStored(key), entry);
-		writeStored(key, result.entries);
+		if (!writeStored(key, result.entries)) return null;
 		if (get().key === key) set({ entries: result.entries });
 		return { added: result.added, evicted: result.evicted };
 	},
 	remove: (linkId) => {
 		const { key } = get();
-		if (!key) return;
+		if (!key) return false;
 		const entries = removeRecent(readStored(key), linkId);
-		writeStored(key, entries);
+		if (!writeStored(key, entries)) return false;
 		set({ entries });
+		return true;
 	},
 	clear: (linkIds) => {
 		const { key } = get();
 		if (!key) return 0;
 		const stored = readStored(key);
 		const entries = stored.filter((entry) => !linkIds.has(entry.linkId));
-		writeStored(key, entries);
+		if (!writeStored(key, entries)) return 0;
 		set({ entries });
 		return stored.length - entries.length;
 	},

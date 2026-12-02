@@ -146,15 +146,36 @@ describe("SharedArtifactThumbnail", () => {
 		}
 	});
 
-	it("asks nothing again for a card that draws nothing live", async () => {
+	it("draws a page named like an image as the page its type says it is", async () => {
+		mocks.view.mockResolvedValue({ linkId: "roadmap", name: "report.png", contentType: "text/html", size: 1, updatedAt: "", contentUrl: "https://roadmap.share.test/" });
+		const { container } = renderThumbnail("report.png", "text/html");
+		await waitFor(() => expect(container.querySelector("iframe")).toHaveAttribute("src", "https://roadmap.share.test/"));
+		expect(container.querySelector("img")).toBeNull();
+	});
+
+	it("draws an image stored without its type by its name", async () => {
+		mocks.view.mockResolvedValue({ linkId: "roadmap", name: "chart.png", contentType: "application/octet-stream", size: 1, updatedAt: "", contentUrl: "https://roadmap.share.test/" });
+		const { container } = renderThumbnail("chart.png", "application/octet-stream");
+		await waitFor(() => expect(container.querySelector("img")).toHaveAttribute("src", "https://roadmap.share.test/"));
+	});
+
+	it("asks nothing again for a loaded page that lost its live slot", async () => {
 		vi.useFakeTimers({ toFake: ["Date"] });
 		try {
-			const { container } = renderThumbnail("plan.html", "text/html", false);
+			mocks.view.mockResolvedValue({ linkId: "roadmap", name: "plan.html", contentType: "text/html", size: 1, updatedAt: "", contentUrl: "https://roadmap.share.test/" });
+			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			const { container, rerender } = renderThumbnail("plan.html", "text/html", true, client);
+			await waitFor(() => expect(container.querySelector("iframe")).not.toBeNull());
+			rerender(
+				<QueryClientProvider client={client}>
+					<SharedArtifactThumbnail previewLive={false} row={row("plan.html", "text/html")} />
+				</QueryClientProvider>,
+			);
 			act(() => mocks.sight.forEach((callback) => callback([{ isIntersecting: false }])));
 			vi.setSystemTime(Date.now() + 11 * 60_000);
 			act(() => mocks.sight.forEach((callback) => callback([{ isIntersecting: true }])));
 			expect(container.querySelector("iframe")).toBeNull();
-			expect(mocks.view).not.toHaveBeenCalled();
+			expect(mocks.view).toHaveBeenCalledTimes(1);
 		} finally {
 			vi.useRealTimers();
 		}

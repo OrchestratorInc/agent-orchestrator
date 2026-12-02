@@ -16,7 +16,8 @@ const VIEW_STALE_MS = 5 * 60_000;
 function isSharedImage(row: ArtifactRow): boolean {
 	const type = row.shared?.contentType?.split(";")[0]?.trim().toLowerCase() ?? "";
 	if (type.startsWith("image/")) return true;
-	return isRasterImagePath(row.name) || isSvgPath(row.name);
+	const untyped = type === "" || type === "application/octet-stream" || type === "binary/octet-stream";
+	return untyped && (isRasterImagePath(row.name) || isSvgPath(row.name));
 }
 
 /**

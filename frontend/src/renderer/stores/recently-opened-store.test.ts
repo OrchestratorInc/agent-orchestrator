@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { recentStorageKey, type RecentSharedArtifact } from "../lib/recently-opened-artifacts";
 import { useRecentlyOpenedStore } from "./recently-opened-store";
 
@@ -75,5 +75,24 @@ describe("recently opened store", () => {
 		store.record(ONE, entry("hidden", "2030-01-02T00:00:00Z"));
 		expect(store.clear(new Set(["shown"]))).toBe(1);
 		expect(useRecentlyOpenedStore.getState().entries.map((item) => item.linkId)).toEqual(["hidden"]);
+	});
+
+	it("reports nothing saved or removed, and keeps the list, when storage fails", () => {
+		const store = useRecentlyOpenedStore.getState();
+		store.load(ONE);
+		store.record(ONE, entry("a", "2030-01-01T00:00:00Z"));
+		const setItem = vi.spyOn(window.localStorage, "setItem").mockImplementation(() => { throw new Error("full"); });
+		const removeItem = vi.spyOn(window.localStorage, "removeItem").mockImplementation(() => { throw new Error("unavailable"); });
+		try {
+			expect(store.record(ONE, entry("b", "2030-01-02T00:00:00Z"))).toBeNull();
+			expect(store.remove("a")).toBe(false);
+			expect(store.clear(new Set(["a"]))).toBe(0);
+			expect(useRecentlyOpenedStore.getState().entries.map((item) => item.linkId)).toEqual(["a"]);
+		} finally {
+			setItem.mockRestore();
+			removeItem.mockRestore();
+		}
+		expect(store.remove("a")).toBe(true);
+		expect(useRecentlyOpenedStore.getState().entries).toEqual([]);
 	});
 });

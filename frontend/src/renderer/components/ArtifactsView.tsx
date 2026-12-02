@@ -435,7 +435,7 @@ export function ArtifactsView() {
 	}, [recentCards, recentFolded, cards]);
 	const [confirmingRecentClear, setConfirmingRecentClear] = useState(false);
 	const removeRecent = (linkId: string) => {
-		useRecentlyOpenedStore.getState().remove(linkId);
+		if (!useRecentlyOpenedStore.getState().remove(linkId)) return;
 		void captureRendererEvent("ao.artifacts.recent_removed", { action: "remove", count: 1 });
 	};
 	const clearRecent = () => {
@@ -799,7 +799,6 @@ export function ArtifactsView() {
 			<ConfirmDialog
 				confirmLabel={t("artifacts.recentlyOpened.clear")}
 				description={t("artifacts.recentlyOpened.clearConfirmDescription")}
-				destructive
 				onConfirm={clearRecent}
 				onOpenChange={setConfirmingRecentClear}
 				open={confirmingRecentClear}
