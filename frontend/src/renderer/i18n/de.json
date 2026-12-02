@@ -713,6 +713,7 @@
 	"board.view.lanes": "Spalten",
 	"board.view.graph": "Graph",
 	"board.view.gantt": "Gantt",
+	"board.graph.fit": "An Ansicht anpassen",
 	"board.graph.noLinks": "Hier hat noch keine Sitzung eine andere gestartet",
 	"home.folderMissing": "Ordner fehlt",
 	"introChat.title": "Erste Schritte",

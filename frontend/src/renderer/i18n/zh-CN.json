@@ -713,6 +713,7 @@
 	"board.view.lanes": "泳道",
 	"board.view.graph": "关系图",
 	"board.view.gantt": "甘特图",
+	"board.graph.fit": "适合视图",
 	"board.graph.noLinks": "还没有会话启动过其他会话",
 	"home.folderMissing": "文件夹缺失",
 	"introChat.title": "开始使用",

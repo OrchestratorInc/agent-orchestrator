@@ -726,6 +726,7 @@
 	"board.view.lanes": "Colonnes",
 	"board.view.graph": "Graphe",
 	"board.view.gantt": "Gantt",
+	"board.graph.fit": "Ajuster à la vue",
 	"board.graph.noLinks": "Aucune session n’en a encore lancé une autre",
 	"home.folderMissing": "Dossier manquant",
 	"introChat.title": "Premiers pas",

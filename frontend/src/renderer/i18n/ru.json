@@ -698,6 +698,7 @@
 	"board.view.lanes": "Колонки",
 	"board.view.graph": "Граф",
 	"board.view.gantt": "Гант",
+	"board.graph.fit": "Уместить в окне",
 	"board.graph.noLinks": "Пока ни одна сессия не запустила другую",
 	"home.folderMissing": "Папка не найдена",
 	"introChat.title": "Начало работы",

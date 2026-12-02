@@ -713,6 +713,7 @@
 	"board.view.lanes": "レーン",
 	"board.view.graph": "グラフ",
 	"board.view.gantt": "ガント",
+	"board.graph.fit": "全体を表示",
 	"board.graph.noLinks": "他のセッションを開始したセッションはまだありません",
 	"home.folderMissing": "フォルダがありません",
 	"introChat.title": "はじめに",

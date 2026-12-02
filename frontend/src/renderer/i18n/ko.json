@@ -713,6 +713,7 @@
 	"board.view.lanes": "레인",
 	"board.view.graph": "그래프",
 	"board.view.gantt": "간트",
+	"board.graph.fit": "화면에 맞추기",
 	"board.graph.noLinks": "아직 다른 세션을 시작한 세션이 없습니다",
 	"home.folderMissing": "폴더가 없습니다",
 	"introChat.title": "시작하기",
