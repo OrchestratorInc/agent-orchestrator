@@ -31,15 +31,24 @@ function read(path: string, overrides: Record<string, unknown> = {}): Conversati
 
 describe("toolImagePath", () => {
 	it("names an image a step read inside the workspace, relative to it", () => {
-		expect(toolImagePath(read(`${WT}/.ao/attachments/shot.png`))).toBe(".ao/attachments/shot.png");
-		expect(toolImagePath(read("docs/pricing.jpg"))).toBe("docs/pricing.jpg");
-		expect(toolImagePath(read("/repo/app/logo.svg", { cwd: "/repo" }))).toBe("app/logo.svg");
+		expect(toolImagePath(read(`${WT}/.ao/attachments/shot.png`), "shop-1")).toBe(".ao/attachments/shot.png");
+		expect(toolImagePath(read("docs/pricing.jpg"), "shop-1")).toBe("docs/pricing.jpg");
+		expect(toolImagePath(read("/repo/app/logo.svg", { cwd: "/repo" }), "shop-1")).toBe("app/logo.svg");
+	});
+
+	it("names a path from the workspace root when the step ran in a subfolder", () => {
+		expect(toolImagePath(read("shot.png", { cwd: `${WT}/frontend` }), "shop-1")).toBe("frontend/shot.png");
+		expect(toolImagePath(read(`${WT}/frontend/shot.png`, { cwd: `${WT}/frontend` }), "shop-1")).toBe("frontend/shot.png");
+	});
+
+	it("names nothing for an image in another session's worktree", () => {
+		expect(toolImagePath(read("/Users/me/.ao/data/worktrees/shop/shop-2/shot.png"), "shop-1")).toBeUndefined();
 	});
 
 	it("names nothing for a text read, a file outside the workspace, or an unfinished step", () => {
-		expect(toolImagePath(read(`${WT}/a.png`, { content: [{ type: "content", content: { type: "text", text: "x" } }] }))).toBeUndefined();
-		expect(toolImagePath(read("/tmp/elsewhere.png"))).toBeUndefined();
-		expect(toolImagePath({ ...read(`${WT}/a.png`), status: "running" } as ConversationActivity)).toBeUndefined();
+		expect(toolImagePath(read(`${WT}/a.png`, { content: [{ type: "content", content: { type: "text", text: "x" } }] }), "shop-1")).toBeUndefined();
+		expect(toolImagePath(read("/tmp/elsewhere.png"), "shop-1")).toBeUndefined();
+		expect(toolImagePath({ ...read(`${WT}/a.png`), status: "running" } as ConversationActivity, "shop-1")).toBeUndefined();
 	});
 });
 

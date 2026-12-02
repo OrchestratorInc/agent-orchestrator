@@ -127,7 +127,7 @@ export function unwrapShellCommand(command: string): string {
 }
 
 /** Programs that only steer or narrate a file step: they neither make one nor stop one. */
-const FILE_STEP_NOISE = new Set(["cd", "pushd", "popd", "export", "set", "unset", "true", ":", "echo", "printf", "pwd", "wc", "sort", "uniq", "cut", "tr", "xargs", "sleep"]);
+const FILE_STEP_NOISE = new Set(["cd", "pushd", "popd", "export", "set", "unset", "true", ":", "echo", "printf", "pwd", "wc", "sort", "uniq", "cut", "tr", "sleep"]);
 const FILE_STEP_READERS = new Set(["cat", "bat", "batcat", "nl", "less", "more", "tac", "head", "tail"]);
 const FILE_STEP_SEARCHERS = new Set(["grep", "egrep", "fgrep", "rgrep", "rg", "ag", "ack", "fd", "fdfind"]);
 /** Flags whose next word is a value, not the file or folder a reader or lister names. */

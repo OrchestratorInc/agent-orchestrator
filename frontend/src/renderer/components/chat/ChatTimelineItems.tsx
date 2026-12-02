@@ -2363,8 +2363,10 @@ function GenericActivityRow({
 	const reducedMotion = useReducedMotion();
 	const Icon = activityIcon[activity.activityKind] ?? SquareTerminal;
 	const files = fileChangeFiles(activity);
-	const { label, path, icon: stepIconName, command: commandTitle } = splitSummary(activity);
-	const commandTitled = Boolean(commandTitle);
+	const { label, path, pathTitle, icon: stepIconName, command: commandTitle } = splitSummary(activity);
+	// A command too long for its row, or on several lines, is cut there: the row then
+	// opens onto its `$` line, which shows the whole of it.
+	const commandTitled = Boolean(commandTitle) && !commandIsCut(commandTitle);
 	const hasBody = genericActivityHasBody(activity, commandTitled);
 	// A command that is not a file step reads as itself, with the terminal mark.
 	const StepMark = stepIcon[commandTitle ? "run" : stepIconName ?? "run"];
@@ -2451,6 +2453,7 @@ function GenericActivityRow({
 				) : compactSummary && commandTitle ? (
 					<span
 						data-command-title=""
+						title={commandTitle}
 						className="activity-row-label min-w-0 truncate font-mono text-xs text-muted-foreground"
 					>
 						{commandTitle}
@@ -2464,7 +2467,7 @@ function GenericActivityRow({
 							<ActivityTitle text={label} />
 						</strong>
 						{" "}
-						<StepTarget text={path} />
+						<StepTarget text={path} title={pathTitle} />
 					</span>
 				) : (
 					// A provider that titles a command with the command line itself (agy and
@@ -2582,6 +2585,11 @@ function GenericActivityRow({
  * with no patch has nothing: the header already named the file. Multi-file edits
  * open onto a list, and a lone patch onto the diff itself.
  */
+/** A command its one-line row can't show whole: on several lines, or long. */
+function commandIsCut(command: string | undefined): boolean {
+	return Boolean(command && (command.includes("\n") || command.length > 72));
+}
+
 function genericActivityHasBody(activity: ConversationActivity, commandTitled = false): boolean {
 	const detail = activity.detail;
 	const files = fileChangeFiles(activity);
@@ -3306,7 +3314,7 @@ function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 							{tool}
 						</strong>
 						{" "}
-						<StepTarget text={step.target} />
+						<StepTarget text={step.target} title={step.targetTitle} />
 					</span>
 				) : (
 					<strong
@@ -3314,6 +3322,7 @@ function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 							"activity-row-label min-w-0 truncate text-control font-normal",
 							failed ? "text-destructive" : "text-muted-foreground",
 						)}
+						title={tool}
 					>
 						<span>{tool}</span>
 					</strong>
@@ -3431,6 +3440,7 @@ function AOToolRow({ view }: { view: AOToolView }) {
 						"activity-row-label min-w-0 truncate text-control font-normal",
 						failed ? "text-destructive" : "text-muted-foreground",
 					)}
+					title={view.label}
 				>
 					<span>{view.label}</span>
 				</strong>
@@ -4511,6 +4521,8 @@ function ResolvedApprovalRow({
 	const outcome = resolvedApprovalOutcome(activity.status, decision, detail?.resolvedBy, decisionKind);
 
 	const Mark = outcome.success ? ShieldCheck : ShieldX;
+	// The row cuts a long command; its title has the whole of it, and where it ran.
+	const title = detail?.cwd ? `${command}\n${detail.cwd}` : command;
 	// A step row like a command's: its mark, what was decided, and the command.
 	return (
 		<div className="group/cmdrow flex min-w-0 items-center">
@@ -4518,7 +4530,7 @@ function ResolvedApprovalRow({
 				<Mark aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground/70" />
 				<span className="flex min-w-0 items-baseline gap-2">
 					<span className="activity-row-label shrink-0 text-control text-muted-foreground">{outcome.label}</span>
-					<span className="activity-row-target min-w-0 truncate font-mono text-xs text-muted-foreground">{command}</span>
+					<span className="activity-row-target min-w-0 truncate font-mono text-xs text-muted-foreground" title={title}>{command}</span>
 				</span>
 			</div>
 		</div>
@@ -4930,9 +4942,19 @@ function FileLocationLabel({
  * What a command step acted on, after its verb: a file, a pattern, a PR number.
  * Styled like a file edit's name. A shortened target keeps the whole one in a tooltip.
  */
-function StepTarget({ text }: { text: string }) {
-	// No tooltip: a row's text is there to scan.
-	return <span className="activity-row-target min-w-0 truncate text-control text-foreground/65 outline-none" title="">{text}</span>;
+function StepTarget({ text, title }: { text: string; title?: string }) {
+	const label = <span className="activity-row-target min-w-0 truncate text-control text-foreground/65 outline-none" title="">{text}</span>;
+	// Only a shortened or cut target gets a tooltip: the row's text is there to scan, and
+	// one that is shown whole needs nothing repeating it.
+	if ((!title || title === text) && text.length <= 48) return label;
+	return (
+		<Tooltip>
+			<TooltipTrigger asChild>{label}</TooltipTrigger>
+			<TooltipContent side="top" className="max-w-[min(28rem,90vw)] font-mono text-caption font-normal">
+				{shortenPaths(title ?? text)}
+			</TooltipContent>
+		</Tooltip>
+	);
 }
 
 function fileLocationLabel(path: string, oldPath?: string): string {

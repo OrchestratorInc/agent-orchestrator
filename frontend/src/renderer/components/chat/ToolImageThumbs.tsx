@@ -16,8 +16,8 @@ import { AttachmentLightbox } from "./AttachmentLightbox";
 
 const IMAGE_PATH = /\.(?:png|jpe?g|gif|webp|avif|bmp|svg)$/i;
 
-/** The workspace-relative path of the image a tool call read, when it read one inside the session's workspace. */
-export function toolImagePath(activity: ConversationActivity): string | undefined {
+/** The workspace-relative path of the image a tool call read, when it read one inside this session's workspace. */
+export function toolImagePath(activity: ConversationActivity, sessionId: string): string | undefined {
 	if (activity.activityKind !== "mcp_tool" || activity.status !== "completed") return undefined;
 	const detail = activity.detail;
 	if (!detail || !Array.isArray(detail.content) || !JSON.stringify(detail.content).includes('"type":"image"')) return undefined;
@@ -28,24 +28,39 @@ export function toolImagePath(activity: ConversationActivity): string | undefine
 		(value): value is string => typeof value === "string" && value !== "",
 	);
 	if (!path || !IMAGE_PATH.test(path)) return undefined;
-	return workspaceRelative(path, detail.cwd);
+	return workspaceRelative(path, detail.cwd, sessionId);
 }
 
-/** A path as the workspace names it: relative already, under the step's folder, or under an Orchestrator worktree. */
-function workspaceRelative(path: string, cwd: string | undefined): string | undefined {
+/** An Orchestrator worktree path: its root, the session it belongs to, and the rest. */
+const AO_WORKTREE = /^.*\/\.ao\/(?:[^/]+\/)*worktrees\/[^/]+\/([^/]+)(?:\/(.*))?$/;
+
+/**
+ * A path as this session's workspace names it, from its root. Another session's
+ * worktree has files of the same names, so only this session's is taken. A relative
+ * path is relative to the step's folder, which may be a subfolder of the workspace.
+ */
+function workspaceRelative(path: string, cwd: string | undefined, sessionId: string): string | undefined {
 	const normalized = path.replace(/\\/g, "/");
-	if (!normalized.startsWith("/") && !/^[A-Za-z]:\//.test(normalized)) return normalized.replace(/^\.\//, "");
-	const root = cwd?.replace(/\\/g, "/").replace(/\/$/, "");
-	if (root && normalized.startsWith(`${root}/`)) return normalized.slice(root.length + 1);
-	// ~/.ao/…/worktrees/<project>/<session>/<path>
-	return /\/\.ao\/(?:[^/]+\/)*worktrees\/[^/]+\/[^/]+\/(.+)$/.exec(normalized)?.[1];
+	const dir = cwd?.replace(/\\/g, "/").replace(/\/$/, "");
+	const inWorktree = dir ? AO_WORKTREE.exec(dir) : null;
+	// Where the step ran, within this session's worktree ("" at its root).
+	const sub = inWorktree && inWorktree[1] === sessionId ? (inWorktree[2] ?? "") : undefined;
+	if (!normalized.startsWith("/") && !/^[A-Za-z]:\//.test(normalized)) {
+		const relative = normalized.replace(/^\.\//, "");
+		return sub ? `${sub}/${relative}` : relative;
+	}
+	const own = AO_WORKTREE.exec(normalized);
+	if (own) return own[1] === sessionId && own[2] ? own[2] : undefined;
+	// A step outside an Orchestrator worktree ran in the workspace itself.
+	if (dir && !inWorktree && normalized.startsWith(`${dir}/`)) return normalized.slice(dir.length + 1);
+	return undefined;
 }
 
 /** Up to `max` of the images these steps read, once each. */
-function toolImagePaths(activities: readonly ConversationActivity[], max: number): string[] {
+function toolImagePaths(activities: readonly ConversationActivity[], sessionId: string, max: number): string[] {
 	const paths: string[] = [];
 	for (const activity of activities) {
-		const path = toolImagePath(activity);
+		const path = toolImagePath(activity, sessionId);
 		if (path && !paths.includes(path)) paths.push(path);
 		if (paths.length === max) break;
 	}
@@ -72,7 +87,7 @@ export function ToolImageThumbsRow({
 }) {
 	const sessionId = useChatSessionId();
 	const cloud = Boolean(useChatArtifactFiles()?.cloud);
-	const paths = sessionId && !cloud ? toolImagePaths(activities, max) : [];
+	const paths = sessionId && !cloud ? toolImagePaths(activities, sessionId, max) : [];
 	if (paths.length === 0) return <>{children(false)}</>;
 	return (
 		// The line past the pictures is the row's too, as it is for a row without them.
