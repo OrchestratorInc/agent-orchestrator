@@ -16,7 +16,7 @@ import { useCallback, useRef, useState, type ReactElement, type ReactNode } from
 import { useTranslation } from "react-i18next";
 import { cn } from "../../lib/utils";
 import { formatTokenCount } from "../../lib/format-token-count";
-import { ChevronsDownUp } from "../app-icons";
+import { ScrollText } from "../app-icons";
 import { Button } from "../ui/button";
 import { HoverCard, HoverCardContent, HoverCardTrigger, useHoverCardDismiss } from "../ui/hover-card";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
@@ -345,7 +345,7 @@ function CompactButton({
 					}
 				}}
 			>
-				<ChevronsDownUp aria-hidden="true" className="size-icon-sm text-muted-foreground" />
+				<ScrollText aria-hidden="true" className="size-icon-sm text-muted-foreground" />
 				{pending ? t("contextMeter.compacting") : t("contextMeter.compactNow")}
 			</Button>
 			{blockedReason ? (
