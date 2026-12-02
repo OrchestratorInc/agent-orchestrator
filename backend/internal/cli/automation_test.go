@@ -308,3 +308,116 @@ func TestAutomationIntentMetadataWireContract(t *testing.T) {
 		t.Fatalf("update request=%#v", requests)
 	}
 }
+
+func TestAutomationCreateSendsModelAndEffort(t *testing.T) {
+	cfg := setConfigEnv(t)
+	server, capture := automationServer(t, http.StatusCreated, `{"automation":{"id":"automation-1","displayName":"Morning","nextRunAt":"2026-08-26T03:30:00Z"}}`)
+	writeRunFileFor(t, cfg, server)
+	if _, stderr, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }, Now: func() time.Time { return time.Now() }}, "automation", "create", "--project", "demo", "--name", "Morning", "--prompt", "Review", "--cron", "0 9 * * *", "--timezone", "Asia/Calcutta", "--model", " gpt-5.6-sol ", "--effort", " high "); err != nil {
+		t.Fatalf("create: %v stderr=%s", err, stderr)
+	}
+	var body map[string]any
+	if err := json.Unmarshal(capture.body, &body); err != nil {
+		t.Fatal(err)
+	}
+	if body["model"] != "gpt-5.6-sol" || body["effort"] != "high" {
+		t.Fatalf("body=%s", capture.body)
+	}
+}
+
+func TestAutomationCreateOmitsUnsetModelAndEffort(t *testing.T) {
+	cfg := setConfigEnv(t)
+	server, capture := automationServer(t, http.StatusCreated, `{"automation":{"id":"automation-1","displayName":"Morning","nextRunAt":"2026-08-26T03:30:00Z"}}`)
+	writeRunFileFor(t, cfg, server)
+	if _, stderr, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }, Now: func() time.Time { return time.Now() }}, "automation", "create", "--project", "demo", "--name", "Morning", "--prompt", "Review", "--cron", "0 9 * * *", "--timezone", "Asia/Calcutta"); err != nil {
+		t.Fatalf("create: %v stderr=%s", err, stderr)
+	}
+	var body map[string]any
+	if err := json.Unmarshal(capture.body, &body); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := body["model"]; ok {
+		t.Fatalf("model sent without --model: body=%s", capture.body)
+	}
+	if _, ok := body["effort"]; ok {
+		t.Fatalf("effort sent without --effort: body=%s", capture.body)
+	}
+}
+
+// update sends model/effort only when the flag is given, so an omitted flag
+// keeps the stored value and an empty value clears it to the agent default.
+func TestAutomationUpdateModelAndEffort(t *testing.T) {
+	cases := []struct {
+		name       string
+		args       []string
+		wantModel  any
+		wantEffort any
+	}{
+		{name: "set", args: []string{"--model", " sonnet ", "--effort", " low "}, wantModel: "sonnet", wantEffort: "low"},
+		{name: "keep when omitted", args: []string{"--name", "Renamed"}, wantModel: nil, wantEffort: nil},
+		{name: "set model only keeps effort", args: []string{"--model", "opus"}, wantModel: "opus", wantEffort: nil},
+		{name: "clear", args: []string{"--model", "", "--effort", ""}, wantModel: "", wantEffort: ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := setConfigEnv(t)
+			server, capture := automationServer(t, http.StatusOK, `{"automation":{"id":"automation-1","displayName":"Morning"}}`)
+			writeRunFileFor(t, cfg, server)
+			args := append([]string{"automation", "update", "automation-1"}, tc.args...)
+			if _, stderr, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, args...); err != nil {
+				t.Fatalf("update: %v stderr=%s", err, stderr)
+			}
+			if capture.method != http.MethodPatch {
+				t.Fatalf("method=%s", capture.method)
+			}
+			var body map[string]any
+			if err := json.Unmarshal(capture.body, &body); err != nil {
+				t.Fatal(err)
+			}
+			for key, want := range map[string]any{"model": tc.wantModel, "effort": tc.wantEffort} {
+				got, ok := body[key]
+				if want == nil {
+					if ok {
+						t.Fatalf("%s sent when omitted: body=%s", key, capture.body)
+					}
+					continue
+				}
+				if !ok || got != want {
+					t.Fatalf("%s=%v (present=%t), want %q: body=%s", key, got, ok, want, capture.body)
+				}
+			}
+		})
+	}
+}
+
+func TestAutomationGetPrintsModelAndEffort(t *testing.T) {
+	cases := []struct {
+		name, response string
+		want, absent   []string
+	}{
+		{name: "scheduled with both", response: `{"automation":{"id":"automation-1","displayName":"Morning","rrule":"FREQ=DAILY","timezone":"UTC","model":"gpt-5.6-sol","effort":"high"}}`, want: []string{"Model: gpt-5.6-sol\n", "Effort: high\n", "Prompt: "}},
+		{name: "called with model only", response: `{"automation":{"id":"automation-1","displayName":"Triage","trigger":"call","hookKey":"k1","model":"sonnet"}}`, want: []string{"Model: sonnet\n"}, absent: []string{"Effort:"}},
+		{name: "unset", response: `{"automation":{"id":"automation-1","displayName":"Morning","rrule":"FREQ=DAILY","timezone":"UTC"}}`, absent: []string{"Model:", "Effort:"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := setConfigEnv(t)
+			server, _ := automationServer(t, http.StatusOK, tc.response)
+			writeRunFileFor(t, cfg, server)
+			out, stderr, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "automation", "get", "automation-1")
+			if err != nil {
+				t.Fatalf("get: %v stderr=%s", err, stderr)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(out, want) {
+					t.Fatalf("output=%s, missing %q", out, want)
+				}
+			}
+			for _, absent := range tc.absent {
+				if strings.Contains(out, absent) {
+					t.Fatalf("output=%s, unexpected %q", out, absent)
+				}
+			}
+		})
+	}
+}
