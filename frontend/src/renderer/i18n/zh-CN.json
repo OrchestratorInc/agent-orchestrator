@@ -6142,5 +6142,11 @@
 	"quickDetails.filesChanged_one": "{{count}} 个文件",
 	"quickDetails.filesChanged_other": "{{count}} 个文件",
 	"quickDetails.viewAll": "查看全部",
-	"quickDetails.actions": "会话操作"
+	"quickDetails.actions": "会话操作",
+	"standalone.placement.question": "这个代理应在哪里运行？",
+	"standalone.placement.localDesc": "在这台电脑的草稿板中运行",
+	"standalone.placement.cloudDesc": "托管沙盒，无需仓库",
+	"createProject.cloudStartStandaloneAgent": "改为启动独立代理",
+	"newTask.cloudStandaloneSignedOut": "登录 AO Cloud 以启动云端独立代理。",
+	"newTask.cloudStandaloneUnavailable": "AO Cloud 尚未为你的组织提供独立代理。"
 }

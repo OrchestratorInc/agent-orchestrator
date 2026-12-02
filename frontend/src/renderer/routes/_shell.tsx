@@ -24,6 +24,7 @@ import { HarnessUpdateNotice } from "../components/HarnessUpdateNotice";
 import { TrayRuntime } from "../components/TrayRuntime";
 import { SharedWithYouNotifier } from "../components/teams/SharedWithYouNotifier";
 import { NewTaskNavigator } from "../components/NewTaskNavigator";
+import { StandaloneAgentPlacement } from "../components/StandaloneAgentPlacement";
 import { FirstRunOnboarding } from "../components/onboarding/FirstRunOnboarding";
 import { projectDefaultsConfig, readProjectDefaults, remoteProjectDefaults, type ProjectDefaults } from "../lib/project-defaults";
 import { FirstTaskFunnel } from "../components/onboarding/FirstTaskFunnel";
@@ -1749,6 +1750,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 					</div>
 				) : null}
 				<NewTaskNavigator />
+				<StandaloneAgentPlacement />
 				<FirstRunOnboarding />
 				<FirstTaskFunnel />
 				<ArchiveModalHost />

@@ -6351,5 +6351,11 @@
 	"quickDetails.filesChanged_many": "{{count}} archivos",
 	"quickDetails.filesChanged_other": "{{count}} archivos",
 	"quickDetails.viewAll": "Ver todo",
-	"quickDetails.actions": "Acciones de la sesión"
+	"quickDetails.actions": "Acciones de la sesión",
+	"standalone.placement.question": "¿Dónde debe ejecutarse este agente?",
+	"standalone.placement.localDesc": "Se ejecuta aquí, en tu bloc de notas",
+	"standalone.placement.cloudDesc": "Un sandbox alojado, sin repositorio",
+	"createProject.cloudStartStandaloneAgent": "Iniciar un agente independiente",
+	"newTask.cloudStandaloneSignedOut": "Inicia sesión en AO Cloud para iniciar un agente independiente en la nube.",
+	"newTask.cloudStandaloneUnavailable": "AO Cloud aún no ofrece agentes independientes para tu organización."
 }

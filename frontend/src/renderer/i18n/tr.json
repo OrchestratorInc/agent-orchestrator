@@ -6140,5 +6140,11 @@
 	"quickDetails.filesChanged_one": "{{count}} dosya",
 	"quickDetails.filesChanged_other": "{{count}} dosya",
 	"quickDetails.viewAll": "Tümünü gör",
-	"quickDetails.actions": "Oturum eylemleri"
+	"quickDetails.actions": "Oturum eylemleri",
+	"standalone.placement.question": "Bu aracı nerede çalışsın?",
+	"standalone.placement.localDesc": "Burada, karalama defterinizde çalışır",
+	"standalone.placement.cloudDesc": "Barındırılan bir sandbox, depo gerekmez",
+	"createProject.cloudStartStandaloneAgent": "Bunun yerine bağımsız bir aracı başlat",
+	"newTask.cloudStandaloneSignedOut": "Bağımsız bir Cloud aracısı başlatmak için AO Cloud'da oturum açın.",
+	"newTask.cloudStandaloneUnavailable": "AO Cloud henüz kuruluşunuz için bağımsız aracılar sunmuyor."
 }

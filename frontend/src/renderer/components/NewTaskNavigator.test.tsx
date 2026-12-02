@@ -133,6 +133,14 @@ describe("NewTaskNavigator", () => {
 		expect(navigateMock).toHaveBeenCalledTimes(2);
 	});
 
+	it("opens a new Cloud standalone agent at once, without waiting for the Cloud lists", () => {
+		cloudLists.state = "loading";
+		renderNavigator();
+		act(() => useUiStore.getState().requestNewTask(CLOUD_STANDALONE_WORKSPACE_ID));
+		expect(navigateMock).toHaveBeenCalledTimes(1);
+		expect(navigateMock).toHaveBeenLastCalledWith(expect.objectContaining({ to: "/new", search: { project: CLOUD_STANDALONE_WORKSPACE_ID, host: undefined } }));
+	});
+
 	it("waits right after start-up too, before the Cloud lists have started, then places the request", () => {
 		cloudLists.state = "notStarted";
 		const view = renderNavigator();

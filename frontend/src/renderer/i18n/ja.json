@@ -6160,5 +6160,11 @@
 	"quickDetails.filesChanged_one": "{{count}}件のファイル",
 	"quickDetails.filesChanged_other": "{{count}}件のファイル",
 	"quickDetails.viewAll": "すべて表示",
-	"quickDetails.actions": "セッション操作"
+	"quickDetails.actions": "セッション操作",
+	"standalone.placement.question": "このエージェントをどこで実行しますか？",
+	"standalone.placement.localDesc": "このコンピューターのスクラッチパッドで実行",
+	"standalone.placement.cloudDesc": "ホスト型サンドボックス。リポジトリは不要",
+	"createProject.cloudStartStandaloneAgent": "代わりにスタンドアロンエージェントを開始",
+	"newTask.cloudStandaloneSignedOut": "Cloud のスタンドアロンエージェントを開始するには AO Cloud にサインインしてください。",
+	"newTask.cloudStandaloneUnavailable": "AO Cloud はまだこの組織でスタンドアロンエージェントを提供していません。"
 }

@@ -6160,5 +6160,11 @@
 	"quickDetails.filesChanged_one": "{{count}} Datei",
 	"quickDetails.filesChanged_other": "{{count}} Dateien",
 	"quickDetails.viewAll": "Alle anzeigen",
-	"quickDetails.actions": "Sitzungsaktionen"
+	"quickDetails.actions": "Sitzungsaktionen",
+	"standalone.placement.question": "Wo soll dieser Agent laufen?",
+	"standalone.placement.localDesc": "Läuft hier, in deinem Notizblock",
+	"standalone.placement.cloudDesc": "Eine gehostete Sandbox, kein Repository nötig",
+	"createProject.cloudStartStandaloneAgent": "Stattdessen einen eigenständigen Agenten starten",
+	"newTask.cloudStandaloneSignedOut": "Melde dich bei AO Cloud an, um einen eigenständigen Cloud-Agenten zu starten.",
+	"newTask.cloudStandaloneUnavailable": "AO Cloud bietet für deine Organisation noch keine eigenständigen Agenten an."
 }

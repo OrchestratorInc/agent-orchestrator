@@ -72,7 +72,7 @@ import { sessionNameFromBrief } from "../lib/report-problem";
 import { useUiStore } from "../stores/ui-store";
 import { ModelCatalogNotice } from "./ModelCatalogNotice";
 import { CLOUD_STANDALONE_WORKSPACE_ID, STANDALONE_WORKSPACE_ID, toAgentProvider } from "../types/workspace";
-import { CODER_PROVIDER, projectSandboxProvider } from "../lib/cloud-offering";
+import { CODER_PROVIDER, projectSandboxProvider, STANDALONE_AGENTS_FEATURE } from "../lib/cloud-offering";
 import { type EffortAvailability } from "./settings/EffortPicker";
 import { COMPOSER_MENU_WIDTH, TaskEffortPicker, TaskModelPicker } from "./TaskModelControls";
 import { useModelTuning } from "./settings/ModelTuningControls";
@@ -312,7 +312,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// Cloud vs local is decided here and nowhere else: a cloud project routes task
 	// creation to the control plane (which provisions a sandbox), while a local
 	// project keeps the existing daemon flow untouched.
-	const { client: cloudClient, baseUrl: cloudBaseUrl, userId: cloudUserId } = useCloudCp();
+	const { client: cloudClient, baseUrl: cloudBaseUrl, userId: cloudUserId, ready: cloudReady } = useCloudCp();
 	const { org: cloudOrg } = useCloudOrg();
 	const cloudOffering = useCloudOffering();
 	const cloudProjects = useCloudProjectsQuery();
@@ -335,6 +335,14 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const createCloudTask = useCallback(
 		async (input: CreateTaskInput): Promise<string> => {
 			try {
+				// A Cloud standalone agent needs a signed-in Cloud account whose
+				// organization starts them; say which is missing rather than failing late.
+				if (isCloudStandalone && (!cloudReady || !cloudOrg?.id)) {
+					throw new TaskCreateError(t("newTask.cloudStandaloneSignedOut"), "CLOUD_SIGNED_OUT");
+				}
+				if (isCloudStandalone && cloudOffering.loaded && !cloudOffering.features.includes(STANDALONE_AGENTS_FEATURE)) {
+					throw new TaskCreateError(t("newTask.cloudStandaloneUnavailable"), "STANDALONE_AGENTS_UNAVAILABLE");
+				}
 				const files = input.attachments ?? [];
 				// Files ride the first message of a Chat session, in a project
 				// (createCloudChatSessionWithFiles) or of its own (createCloudChatAgentWithFiles),
@@ -442,7 +450,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 				throw err instanceof Error ? err : new Error(t("newTask.unableToStart"));
 			}
 		},
-		[cloudBaseUrl, cloudClient, cloudOffering.chatHarnesses, cloudOffering.maxAttachmentBytes, cloudOrg, cloudUserId, isCloudStandalone, queryClient, t],
+		[cloudBaseUrl, cloudClient, cloudOffering.chatHarnesses, cloudOffering.features, cloudOffering.loaded, cloudOffering.maxAttachmentBytes, cloudOrg, cloudReady, cloudUserId, isCloudStandalone, queryClient, t],
 	);
 
 	const createDaemonTask = useCallback(

@@ -16,6 +16,7 @@ import { cn } from "../lib/utils";
 import { useUiStore } from "../stores/ui-store";
 import {
 	STANDALONE_PROJECT_KIND,
+	CLOUD_STANDALONE_WORKSPACE_ID,
 	STANDALONE_WORKSPACE_ID,
 	type WorkspaceSummary,
 } from "../types/workspace";
@@ -154,6 +155,7 @@ function HomePageContent() {
 	const navigate = useNavigate();
 	const { t } = useTranslation();
 	const requestNewTask = useUiStore((state) => state.requestNewTask);
+	const requestStandaloneAgent = useUiStore((state) => state.requestStandaloneAgent);
 	const { cloneProject, createProject, daemonStatus, initializeProjectRepository, workspaceStartupState } =
 		useShell();
 	const { blocked: requirementsBlocked } = useSystemRequirementsGate();
@@ -246,7 +248,7 @@ function HomePageContent() {
 								<HomeActionCard
 									icon={<MessageSquarePlus />}
 									label={t("home.newStandaloneAgent")}
-									onClick={() => requestNewTask(STANDALONE_WORKSPACE_ID)}
+									onClick={() => requestStandaloneAgent()}
 								/>
 							)}
 						</div>
@@ -284,6 +286,7 @@ function HomePageContent() {
 					onCloneProject={cloneProject}
 					onCreateProject={createProject}
 					onCreateStandaloneAgent={() => requestNewTask(STANDALONE_WORKSPACE_ID)}
+					onCreateCloudStandaloneAgent={() => requestNewTask(CLOUD_STANDALONE_WORKSPACE_ID)}
 					onInitializeProject={initializeProjectRepository}
 					onOpenExistingProject={openExistingProject}
 					sourceSignal={sourceSignal}

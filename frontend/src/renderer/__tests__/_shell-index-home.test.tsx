@@ -100,7 +100,7 @@ const standaloneSession = (overrides: Partial<WorkspaceSession>): WorkspaceSessi
 
 beforeEach(() => {
 	vi.restoreAllMocks();
-	useUiStore.setState({ developerMode: false, newTaskRequest: null });
+	useUiStore.setState({ developerMode: false, newTaskRequest: null, standaloneAgentRequest: null });
 	routeMocks.navigate.mockReset();
 	routeMocks.workspaces = [];
 	routeMocks.createProjectFlowProps = null;
@@ -154,7 +154,7 @@ describe("shell index route", () => {
 		render(<HomePage />);
 
 		fireEvent.click(screen.getByRole("button", { name: "Start a standalone agent" }));
-		expect(useUiStore.getState().newTaskRequest?.projectId).toBe(STANDALONE_WORKSPACE_ID);
+		expect(useUiStore.getState().standaloneAgentRequest).not.toBeNull();
 		expect(screen.queryByRole("button", { name: "Clone to the cloud" })).not.toBeInTheDocument();
 	});
 

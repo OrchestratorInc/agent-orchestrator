@@ -6160,5 +6160,11 @@
 	"quickDetails.filesChanged_one": "파일 {{count}}개",
 	"quickDetails.filesChanged_other": "파일 {{count}}개",
 	"quickDetails.viewAll": "모두 보기",
-	"quickDetails.actions": "세션 작업"
+	"quickDetails.actions": "세션 작업",
+	"standalone.placement.question": "이 에이전트를 어디서 실행할까요?",
+	"standalone.placement.localDesc": "이 컴퓨터의 스크래치패드에서 실행",
+	"standalone.placement.cloudDesc": "호스팅된 샌드박스, 저장소 불필요",
+	"createProject.cloudStartStandaloneAgent": "대신 독립형 에이전트 시작",
+	"newTask.cloudStandaloneSignedOut": "Cloud 독립형 에이전트를 시작하려면 AO Cloud에 로그인하세요.",
+	"newTask.cloudStandaloneUnavailable": "AO Cloud는 아직 조직에 독립형 에이전트를 제공하지 않습니다."
 }
