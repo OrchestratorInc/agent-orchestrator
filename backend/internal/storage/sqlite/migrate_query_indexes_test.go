@@ -50,7 +50,7 @@ func TestIndexedQueriesAvoidFullTableScans(t *testing.T) {
 				  AND model_usage_events.created_at < ?2
 				ORDER BY model_usage_events.id`,
 			args:      []any{"2026-01-01 00:00:00 +0000 UTC", "2026-01-02 00:00:00 +0000 UTC"},
-			wantMatch: "idx_model_usage_events_created_at",
+			wantMatch: "SEARCH model_usage_events USING ",
 			forbid:    []string{"SCAN model_usage_events"},
 		},
 		{
@@ -60,7 +60,7 @@ func TestIndexedQueriesAvoidFullTableScans(t *testing.T) {
 				JOIN usage_bindings b ON b.id = e.binding_id
 				WHERE e.created_at >= ?1 AND b.harness IN ('claude-code', 'codex')`,
 			args:      []any{"2026-01-01 00:00:00"},
-			wantMatch: "idx_model_usage_events_created_at",
+			wantMatch: "SEARCH e USING ",
 			forbid:    []string{"SCAN e"},
 		},
 		{
@@ -70,28 +70,28 @@ func TestIndexedQueriesAvoidFullTableScans(t *testing.T) {
 				WHERE day >= CAST(?1 AS TEXT)
 				ORDER BY day, account_id, model_id`,
 			args:      []any{"2026-01-01"},
-			wantMatch: "idx_deleted_session_account_usage_day",
+			wantMatch: "SEARCH deleted_session_account_usage USING ",
 			forbid:    []string{"SCAN deleted_session_account_usage", "USE TEMP B-TREE FOR ORDER BY"},
 		},
 		{
 			name:      "ListPRStateTimes uses covering state index",
 			query:     `SELECT session_id, state_changed_at, updated_at FROM pr WHERE pr_state = ?`,
 			args:      []any{"open"},
-			wantMatch: "idx_pr_state_session",
+			wantMatch: "SEARCH pr USING COVERING INDEX ",
 			forbid:    []string{"SCAN pr"},
 		},
 		{
 			name:      "CountActivePRsByNumber uses pr number index",
 			query:     `SELECT COUNT(*) FROM pr WHERE number = ? AND pr_state NOT IN ('merged', 'closed')`,
 			args:      []any{42},
-			wantMatch: "idx_pr_number",
+			wantMatch: "SEARCH pr USING ",
 			forbid:    []string{"SCAN pr"},
 		},
 		{
 			name:      "DeletePRAliasReviewRuns uses pr_url index",
 			query:     `DELETE FROM review_run WHERE pr_url = ?`,
 			args:      []any{"https://github.com/o/r/pull/1"},
-			wantMatch: "idx_review_run_pr_url",
+			wantMatch: "SEARCH review_run USING ",
 			forbid:    []string{"SCAN review_run"},
 		},
 		{
@@ -100,61 +100,68 @@ func TestIndexedQueriesAvoidFullTableScans(t *testing.T) {
 				WHERE session_id = ?
 				ORDER BY created_at DESC`,
 			args:      []any{"s1"},
-			wantMatch: "idx_review_run_session_created",
-			forbid:    []string{"USE TEMP B-TREE FOR ORDER BY"},
+			wantMatch: "SEARCH review_run USING ",
+			forbid:    []string{"SCAN review_run", "USE TEMP B-TREE FOR ORDER BY"},
+		},
+		{
+			name:      "DeleteSessionReviewRuns stays indexed after dropping redundant idx_review_run_session",
+			query:     `DELETE FROM review_run WHERE session_id = ?`,
+			args:      []any{"s1"},
+			wantMatch: "SEARCH review_run USING ",
+			forbid:    []string{"SCAN review_run"},
 		},
 		{
 			name:      "MovePRAliasReviewState uses review pr_url index",
 			query:     `UPDATE review SET pr_url = ?1 WHERE pr_url = ?2`,
 			args:      []any{"https://github.com/o/r/pull/2", "https://github.com/o/r/pull/1"},
-			wantMatch: "idx_review_pr_url",
+			wantMatch: "SEARCH review USING ",
 			forbid:    []string{"SCAN review"},
 		},
 		{
 			name:      "MovePRAliasNotifications uses notifications pr_url index",
 			query:     `UPDATE notifications SET pr_url = ?1 WHERE pr_url = ?2`,
 			args:      []any{"https://github.com/o/r/pull/2", "https://github.com/o/r/pull/1"},
-			wantMatch: "idx_notifications_pr_url",
+			wantMatch: "SEARCH notifications USING ",
 			forbid:    []string{"SCAN notifications"},
 		},
 		{
 			name:      "GetNotificationBySourceKey uses source dedupe index",
 			query:     `SELECT id FROM notifications WHERE source_key = ? AND source_key <> '' LIMIT 1`,
 			args:      []any{"key-1"},
-			wantMatch: "idx_notifications_source_dedupe",
+			wantMatch: "SEARCH notifications USING ",
 			forbid:    []string{"SCAN notifications"},
 		},
 		{
 			name:      "GetClientRequestSession uses client request index",
 			query:     `SELECT id FROM sessions WHERE client_request_id = ? AND client_request_id <> ''`,
 			args:      []any{"req-1"},
-			wantMatch: "idx_sessions_client_request",
+			wantMatch: "SEARCH sessions USING ",
 			forbid:    []string{"SCAN sessions"},
 		},
 		{
 			name:      "HasAwakeAgentActivity uses live state index",
 			query:     `SELECT EXISTS(SELECT 1 FROM sessions WHERE is_terminated = 0 AND activity_state = 'active')`,
-			wantMatch: "idx_sessions_live_state",
+			wantMatch: "SEARCH sessions USING ",
 			forbid:    []string{"SCAN sessions"},
 		},
 		{
 			name:      "FindProjectByPath uses path index",
 			query:     `SELECT id FROM projects WHERE path = ? AND archived_at IS NULL`,
 			args:      []any{"/tmp/repo"},
-			wantMatch: "idx_projects_path",
+			wantMatch: "SEARCH projects USING ",
 			forbid:    []string{"SCAN projects"},
 		},
 		{
 			name:      "ListFinalizingUsageSourceIDs avoids scanning all usage_sources",
 			query:     `SELECT us.id FROM usage_sources us JOIN usage_bindings ub ON ub.id = us.binding_id WHERE ub.state = 'finalizing' ORDER BY us.id`,
-			wantMatch: "idx_usage_bindings_state",
+			wantMatch: "SEARCH ub USING ",
 			forbid:    []string{"SCAN us"},
 		},
 		{
 			name:      "PruneChatAttachmentTombstones uses reclaimed index",
 			query:     `DELETE FROM chat_attachment_leases WHERE reclaimed_at_ms IS NOT NULL AND reclaimed_at_ms < ?`,
 			args:      []any{int64(1000)},
-			wantMatch: "idx_chat_attachment_leases_reclaimed",
+			wantMatch: "SEARCH chat_attachment_leases USING ",
 			forbid:    []string{"SCAN chat_attachment_leases"},
 		},
 		{
@@ -163,7 +170,7 @@ func TestIndexedQueriesAvoidFullTableScans(t *testing.T) {
 				ORDER BY s.created_at DESC, s.id
 				LIMIT ? OFFSET ?`,
 			args:      []any{25, 0},
-			wantMatch: "idx_sessions_created_at",
+			wantMatch: "SCAN s USING ",
 			forbid:    []string{"USE TEMP B-TREE FOR ORDER BY"},
 		},
 		{
@@ -173,7 +180,7 @@ func TestIndexedQueriesAvoidFullTableScans(t *testing.T) {
 				WHERE (t.handled_by_session_id = ?1 OR c.session_id = ?1 OR c.current_session_id = ?1)
 				  AND t.state IN ('queued', 'running')`,
 			args:      []any{"s1"},
-			wantMatch: "idx_conversation_turns_active_state",
+			wantMatch: "SEARCH t USING ",
 			forbid:    []string{"SCAN t\n", "SCAN t "},
 		},
 	}
@@ -192,6 +199,13 @@ func TestIndexedQueriesAvoidFullTableScans(t *testing.T) {
 			}
 		})
 	}
+	var redundantCount int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_review_run_session'`).Scan(&redundantCount); err != nil {
+		t.Fatal(err)
+	}
+	if redundantCount != 0 {
+		t.Errorf("expected redundant idx_review_run_session to be dropped, got count=%d", redundantCount)
+	}
 }
 
 func TestSearchDBEnsureIndexesOnReopen(t *testing.T) {
@@ -204,14 +218,19 @@ func TestSearchDBEnsureIndexesOnReopen(t *testing.T) {
 		t.Fatalf("Close: %v", err)
 	}
 
-	// Simulate an existing v1 search.db created before the new indexes existed.
+	// Simulate an existing v1 search.db created before the new indexes existed
+	// (still carrying the legacy single-column idx_session_search_docs_session).
 	sdb, err := sql.Open("sqlite", searchDatabaseURI(dir)+searchPragmas)
 	if err != nil {
 		t.Fatalf("open search.db: %v", err)
 	}
-	if _, err := sdb.Exec(`DROP INDEX IF EXISTS idx_session_search_sources_session; DROP INDEX IF EXISTS idx_session_search_docs_session_seq;`); err != nil {
+	if _, err := sdb.Exec(`
+		DROP INDEX IF EXISTS idx_session_search_sources_session;
+		DROP INDEX IF EXISTS idx_session_search_docs_session_seq;
+		CREATE INDEX IF NOT EXISTS idx_session_search_docs_session ON session_search_docs (session_id);
+	`); err != nil {
 		_ = sdb.Close()
-		t.Fatalf("drop new search indexes: %v", err)
+		t.Fatalf("prepare legacy search indexes: %v", err)
 	}
 	_ = sdb.Close()
 
@@ -236,10 +255,17 @@ func TestSearchDBEnsureIndexesOnReopen(t *testing.T) {
 			t.Errorf("expected search index %s to exist after reopen, got count=%d", name, count)
 		}
 	}
+	var legacyCount int
+	if err := sdb.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_session_search_docs_session'`).Scan(&legacyCount); err != nil {
+		t.Fatal(err)
+	}
+	if legacyCount != 0 {
+		t.Errorf("expected redundant idx_session_search_docs_session to be dropped after reopen, got count=%d", legacyCount)
+	}
 
 	plan := queryPlan(t, sdb, `DELETE FROM session_search_sources WHERE session_id = ?`, "s1")
-	if joined := strings.Join(plan, "\n"); !strings.Contains(joined, "idx_session_search_sources_session") {
-		t.Errorf("expected DELETE FROM session_search_sources to use idx_session_search_sources_session, got:\n%s", joined)
+	if joined := strings.Join(plan, "\n"); !strings.Contains(joined, "SEARCH session_search_sources USING ") || strings.Contains(joined, "SCAN session_search_sources") {
+		t.Errorf("expected DELETE FROM session_search_sources to use an index, got:\n%s", joined)
 	}
 }
 

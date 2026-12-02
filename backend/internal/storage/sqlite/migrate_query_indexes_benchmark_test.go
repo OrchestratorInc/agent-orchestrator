@@ -1,3 +1,5 @@
+//go:build sqlite_bench
+
 package sqlite
 
 import (
@@ -15,6 +17,7 @@ import (
 
 // BenchmarkQueryIndexes measures the hot SQLite queries targeted by
 // migration 20261201214435151 and search.db indexes against a populated database.
+// Run with: go test -tags=sqlite_bench -bench=BenchmarkQueryIndexes -benchmem -benchtime=500ms -run=^$ ./internal/storage/sqlite
 func BenchmarkQueryIndexes(b *testing.B) {
 	ctx := context.Background()
 	dir := b.TempDir()

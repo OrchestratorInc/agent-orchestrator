@@ -262,7 +262,6 @@ var createSearchSchema = []string{
     fingerprint INTEGER NOT NULL DEFAULT 0,
     UNIQUE (source_key, doc_key, kind)
 )`,
-	`CREATE INDEX idx_session_search_docs_session ON session_search_docs (session_id)`,
 	`CREATE INDEX idx_session_search_docs_session_seq ON session_search_docs (session_id, seq DESC)`,
 	// The text, compressed (searchtext.Encode), apart from the metadata that
 	// ranking scans; hash skips rewriting an unchanged document's index row.
@@ -319,6 +318,9 @@ END`,
 
 var searchSchemaIndexes = []string{
 	`CREATE INDEX IF NOT EXISTS idx_session_search_docs_session_seq ON session_search_docs (session_id, seq DESC)`,
+	// Superseded by idx_session_search_docs_session_seq; dropped only after the
+	// replacement index above is created.
+	`DROP INDEX IF EXISTS idx_session_search_docs_session`,
 	`CREATE INDEX IF NOT EXISTS idx_session_search_sources_session ON session_search_sources (session_id)`,
 }
 

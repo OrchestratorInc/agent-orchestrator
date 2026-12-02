@@ -21,6 +21,8 @@ CREATE INDEX idx_review_run_pr_url
 
 CREATE INDEX idx_review_run_session_created
     ON review_run (session_id, created_at DESC);
+-- Superseded by idx_review_run_session_created, whose leading column is session_id.
+DROP INDEX IF EXISTS idx_review_run_session;
 
 CREATE INDEX idx_review_pr_url
     ON review (pr_url);
@@ -97,6 +99,8 @@ DROP INDEX IF EXISTS idx_notifications_pr_url;
 DROP INDEX IF EXISTS idx_notifications_project;
 DROP INDEX IF EXISTS idx_review_pr_url;
 DROP INDEX IF EXISTS idx_review_run_session_created;
+CREATE INDEX IF NOT EXISTS idx_review_run_session
+    ON review_run (session_id);
 DROP INDEX IF EXISTS idx_review_run_pr_url;
 DROP INDEX IF EXISTS idx_pr_number;
 DROP INDEX IF EXISTS idx_pr_state_session;
