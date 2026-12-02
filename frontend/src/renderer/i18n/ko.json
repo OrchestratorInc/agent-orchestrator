@@ -710,7 +710,7 @@
 	"command.searching": "검색 중…",
 	"command.scopeFiles": "{{session}}의 파일",
 	"command.scopeChats": "모든 채팅",
-	"command.searchEverywherePlaceholder": "세션, 파일, 채팅, 명령 검색",
+	"command.searchEverywherePlaceholder": "세션, 채팅, 명령 검색",
 	"command.goToFile": "파일로 이동",
 	"command.navigate": "이동",
 	"command.back": "뒤로",

@@ -707,7 +707,7 @@
 	"command.searching": "Searching…",
 	"command.scopeFiles": "Files in {{session}}",
 	"command.scopeChats": "All chats",
-	"command.searchEverywherePlaceholder": "Search sessions, files, chats and commands",
+	"command.searchEverywherePlaceholder": "Search sessions, chats and commands",
 	"command.goToFile": "Go to file",
 	"command.navigate": "Navigate",
 	"command.back": "Back",

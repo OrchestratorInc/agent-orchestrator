@@ -710,7 +710,7 @@
 	"command.searching": "検索中…",
 	"command.scopeFiles": "{{session}} のファイル",
 	"command.scopeChats": "すべてのチャット",
-	"command.searchEverywherePlaceholder": "セッション、ファイル、チャット、コマンドを検索",
+	"command.searchEverywherePlaceholder": "セッション、チャット、コマンドを検索",
 	"command.goToFile": "ファイルへ移動",
 	"command.navigate": "移動",
 	"command.back": "戻る",
