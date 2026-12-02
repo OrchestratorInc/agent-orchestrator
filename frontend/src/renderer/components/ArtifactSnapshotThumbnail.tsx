@@ -38,8 +38,11 @@ function keyedSignal() {
 // query so no failed load is reused. Every card showing the URL follows it, so all swap together.
 const statuses = new Map<string, "missing" | "ready">();
 const statusSignal = keyedSignal();
-// A rendered image that then failed to load: not swapped to again, so a card cannot flip between it and its live preview.
-const broken = new Set<string>();
+// How often a rendered image then failed to load. A render after that (the cache pruned the file)
+// swaps the cards back, but only a few times, so an image that keeps failing cannot flip them
+// between it and the live preview.
+const breaks = new Map<string, number>();
+const MAX_BREAKS = 2;
 
 function setStatus(url: string, status: "missing" | "ready") {
 	if (statuses.get(url) === status) return;
@@ -48,13 +51,15 @@ function setStatus(url: string, status: "missing" | "ready") {
 }
 
 function snapshotMissing(url: string) {
-	if (statuses.get(url) === "ready") broken.add(url);
+	if (statuses.get(url) === "ready") breaks.set(url, (breaks.get(url) ?? 0) + 1);
 	setStatus(url, "missing");
 }
 
+const gaveUp = (url: string) => (breaks.get(url) ?? 0) >= MAX_BREAKS;
+
 /** Swaps every card for the URL to its image, once the image is decoded, so none goes blank while it loads. */
 async function snapshotRendered(url: string) {
-	if (broken.has(url) || statuses.get(url) === "ready") return;
+	if (gaveUp(url) || statuses.get(url) === "ready") return;
 	try {
 		const image = new Image();
 		image.src = `${url}&r=1`;
@@ -62,7 +67,7 @@ async function snapshotRendered(url: string) {
 	} catch {
 		// The cards' own <img>s report a load that fails.
 	}
-	if (!broken.has(url)) setStatus(url, "ready");
+	if (!gaveUp(url)) setStatus(url, "ready");
 }
 
 // Which card may draw an HTML artifact live while it has no snapshot: the first to ask, then the

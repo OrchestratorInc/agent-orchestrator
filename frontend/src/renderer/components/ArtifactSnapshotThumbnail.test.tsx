@@ -183,6 +183,28 @@ describe("ArtifactTileThumbnail", () => {
 		expect(screen.queryByTestId("live-thumbnail")).toBeNull();
 	});
 
+	it("swaps the tiles back after a shown image breaks and is rendered again, but not without end", async () => {
+		const { container } = render(<Tiles path="pruned.html" />);
+		const shown = () => [...container.querySelectorAll("img")].map((image) => image.getAttribute("src"));
+		const renderAgain = async () => {
+			scrollIntoView();
+			await act(() => vi.advanceTimersByTimeAsync(2_000));
+		};
+		miss(container);
+		await renderAgain();
+		expect(shown()).toHaveLength(2);
+		// The cache pruned the file: the image fails, and a fresh render swaps both tiles back.
+		miss(container);
+		expect(screen.getAllByTestId("live-thumbnail")).toHaveLength(1);
+		await renderAgain();
+		expect(shown()).toHaveLength(2);
+		// An image that fails every time stops being swapped to.
+		miss(container);
+		await renderAgain();
+		expect(shown()).toHaveLength(0);
+		expect(screen.getAllByTestId("live-thumbnail")).toHaveLength(1);
+	});
+
 	it("hands the live page to the next tile when the live one goes", () => {
 		const { container, rerender } = render(<Tiles path="handoff.html" />);
 		miss(container);
