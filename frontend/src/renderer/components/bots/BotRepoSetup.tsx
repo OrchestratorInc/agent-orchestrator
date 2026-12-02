@@ -1,7 +1,7 @@
 import { Check } from "@/components/app-icons";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { type BotRepoCheck, type BotRepoSetupResult, useApplyBotRepoSetup, useBotRepoPlan } from "../../hooks/useBots";
+import { type Bot, type BotRepoCheck, type BotRepoSetupResult, botRepoInputs, checkBotRepo, useApplyBotRepoSetup, useBotRepoPlan } from "../../hooks/useBots";
 import { apiErrorMessage } from "../../lib/api-client";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
@@ -17,6 +17,38 @@ export type BotRepoToSetUp = { path: string; check: BotRepoCheck };
 const LEFT_OUT_SHOWN = 6;
 
 type Visibility = "private" | "public";
+
+/**
+ * Adding one folder to a bot that already exists (side panel, composer tray):
+ * a ready folder is saved at once; one that isn't gets a setup card
+ * (`element`) and is saved once it's set up. `setRepos` saves the bot's
+ * whole repo list.
+ */
+export function useBotRepoAdd(bot: Bot, setRepos: (repos: ReturnType<typeof botRepoInputs>) => Promise<unknown>): {
+	add: (path: string) => Promise<void>;
+	settingUp: boolean;
+	element: ReactNode;
+} {
+	const [toSetUp, setToSetUp] = useState<BotRepoToSetUp[]>();
+	const add = async (path: string) => {
+		setToSetUp(undefined);
+		const check = await checkBotRepo(path);
+		if (check.ready) await setRepos([...botRepoInputs(bot.repos), { path }]);
+		else setToSetUp([{ path, check }]);
+	};
+	const element = toSetUp ? (
+		<BotRepoSetupQueue
+			items={toSetUp}
+			onReady={() => {
+				const [item] = toSetUp;
+				setToSetUp(undefined);
+				if (item) void setRepos([...botRepoInputs(bot.repos), { path: item.path }]).catch(() => undefined);
+			}}
+			onPickOther={() => setToSetUp(undefined)}
+		/>
+	) : null;
+	return { add, settingUp: Boolean(toSetUp), element };
+}
 
 /**
  * Picked folders that aren't ready to join a bot, one setup card at a time:
