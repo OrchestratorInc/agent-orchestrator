@@ -10,6 +10,7 @@
 import { useState } from "react";
 import type { ConversationActivity } from "../../types/conversation";
 import { cn } from "../../lib/utils";
+import { mediaCrossOrigin } from "../../lib/file-media";
 import { useChatArtifactFiles, useChatImageSrc, useChatSessionId } from "./chat-image-source";
 
 const IMAGE_PATH = /\.(?:png|jpe?g|gif|webp|avif|bmp|svg)$/i;
@@ -64,6 +65,9 @@ function ToolImageThumb({ path }: { path: string }) {
 	if (!src || failed) return null;
 	return (
 		<img
+			// The daemon serves workspace files only to the app's own requests, so ask as the
+			// chat's other images do; a plain image request is refused.
+			crossOrigin={mediaCrossOrigin(src)}
 			src={src}
 			alt=""
 			loading="lazy"

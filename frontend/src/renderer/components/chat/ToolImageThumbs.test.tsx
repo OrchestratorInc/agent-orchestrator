@@ -47,6 +47,15 @@ describe("ToolImageThumbs", () => {
 		expect(sources).toEqual(["a.png", "b.png", "c.png"]);
 	});
 
+	it("asks the local daemon for each image as the app does, which a plain image request is refused", () => {
+		const { container } = render(
+			<ChatImageSourceProvider sessionId="shop-1" assetBaseUrl="http://127.0.0.1:3002">
+				<ToolImageThumbs activities={[read(`${WT}/a.png`)]} />
+			</ChatImageSourceProvider>,
+		);
+		expect(container.querySelector("img")).toHaveAttribute("crossorigin", "anonymous");
+	});
+
 	it("draws nothing outside a session's chat", () => {
 		const { container } = render(<ToolImageThumbs activities={[read(`${WT}/a.png`)]} />);
 		expect(container.querySelector("img")).toBeNull();
