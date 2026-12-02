@@ -27299,6 +27299,8 @@ components:
           type: string
         harness:
           type: string
+        unfinished:
+          type: boolean
         userRequest:
           type: string
       required:
