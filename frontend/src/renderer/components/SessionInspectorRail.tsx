@@ -174,6 +174,10 @@ export function SessionInspectorRail({
 	const gapWidth = isOpen ? inspectorWidth : "0px";
 	const panelWidth = inspectorWidth;
 	const railMode = isOpen ? "inspector" : "closed";
+	// The width cap holds until a close has swept away: dropped on the toggle, a
+	// saved width wider than the cap would jump the panel (and the sweep's start)
+	// out toward the chat for the first frames of the close.
+	const widthCapped = isOpen || !railSettledClosed;
 	// The panel never moves: it sits at its open position and a clip sweeps
 	// across it from the right, so the content is revealed in place like the
 	// left sidebar's rail. Two springs run together frame by frame: the gap (the
@@ -287,7 +291,7 @@ export function SessionInspectorRail({
 		{quickDetails}
 		<div
 			aria-hidden="true"
-			className={cn("relative shrink-0", isOpen && "max-w-(--session-inspector-max-width)")}
+			className={cn("relative shrink-0", widthCapped && "max-w-(--session-inspector-max-width)")}
 			data-motion={motionMode}
 			data-rail-mode={railMode}
 			data-slot="inspector-gap"
@@ -298,7 +302,7 @@ export function SessionInspectorRail({
 			aria-hidden={containerHidden}
 			className={cn(
 				"absolute inset-y-0 right-0 z-chrome flex h-full flex-col overflow-visible [clip-path:inset(0_0_0_-2px)] border-l border-border-strong bg-background",
-				isOpen && "max-w-(--session-inspector-max-width)",
+				widthCapped && "max-w-(--session-inspector-max-width)",
 			)}
 			data-motion={motionMode}
 			data-panel=""
