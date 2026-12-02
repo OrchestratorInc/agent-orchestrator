@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
 )
@@ -58,6 +59,15 @@ func TestHostNeverReachableNamesTheRootCause(t *testing.T) {
 		return ch
 	}
 	running := make(chan error)
+	// The Wait goroutine delivers the exit a moment after the window closed.
+	exitsLate := func(err error) <-chan error {
+		ch := make(chan error, 1)
+		go func() {
+			time.Sleep(hostExitGrace / 4)
+			ch <- err
+		}()
+		return ch
+	}
 
 	for name, tc := range map[string]struct {
 		stopped  errid.Cause
@@ -67,6 +77,7 @@ func TestHostNeverReachableNamesTheRootCause(t *testing.T) {
 	}{
 		"still running":           {exited: running, want: errid.ChatdriverPersistenthostHostStartWaitHostStillStarting},
 		"exited with no failure":  {exited: exitedWith(nil), want: errid.ChatdriverPersistenthostHostStartWaitHostExited},
+		"exit delivered late":     {exited: exitsLate(nil), want: errid.ChatdriverPersistenthostHostStartWaitHostExited},
 		"exited, unknown status":  {exited: exitedWith(errors.New("wait failed")), want: errid.ChatdriverPersistenthostHostStartWaitHostExited},
 		"caller deadline first":   {stopped: errid.CauseTimeout, exited: running, want: errid.ChatdriverPersistenthostHostStartWaitTimeout},
 		"host recorded its step":  {exited: exitedWith(nil), reported: errid.ChatdriverPersistenthostProviderStartBinaryMissing, want: errid.ChatdriverPersistenthostProviderStartBinaryMissing},

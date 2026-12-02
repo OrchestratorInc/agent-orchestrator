@@ -44,6 +44,10 @@ const (
 	// After the provider exits, its output gets this long before the pipes are
 	// closed on a descendant that still holds them.
 	providerPipeDrainDelay = 2 * time.Second
+	// The host's exit status reaches the daemon from its Wait goroutine. A host
+	// that exited just before the start window closed gets this long to deliver
+	// it, so it is not mistaken for one still starting.
+	hostExitGrace = 100 * time.Millisecond
 )
 
 // Protocol selects the provider-wire behavior owned by the host.
@@ -442,7 +446,7 @@ func hostNeverReachable(cfg Config, stopped errid.Cause, hostExited <-chan error
 	select {
 	case exitErr = <-hostExited:
 		exited = true
-	default:
+	case <-time.After(hostExitGrace):
 	}
 	inner := lastErr
 	if reported, ok := takeStartFailure(cfg.DataDir, cfg.SessionID); ok && inner != nil {
