@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { ChevronDown, ExternalLink, KeyRound, LoaderCircle, UserRound } from "@/components/app-icons";
-import { Trans, useTranslation } from "react-i18next";
+import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -13,21 +13,16 @@ import { cloudAgentAccountsQueryKey } from "../../hooks/useCloudAgentAccounts";
 import { providerConnectionsQueryKey } from "../../hooks/useProviderConnections";
 import { aoBridge } from "../../lib/bridge";
 import type { CloudCpAddAgentAccountRequest } from "../../lib/cloud-cp";
-import { KEY_FIELD_CLASS } from "./providerKeyUi";
+import { KEY_FIELD_CLASS, KeyWarning } from "./providerKeyUi";
 
-const BROWSER_LOGIN = "browser_login";
-const SETUP_TOKEN_STEPS = [
-	"cloudCredential.setupTokenStep1",
-	"cloudCredential.setupTokenStep2",
-	"cloudCredential.setupTokenStep3",
 ] as const;
 
 // The cloud harnesses and the ways each can log in. Browser login is the
 // default where the harness has one: the desktop app runs the agent CLI's own
 // login locally and securely sends the resulting credential to the control
 // plane, so no token is pasted or displayed. Pasting a Claude setup token or a
-// provider API key remains available as a fallback; each API key links to the
-// page where it is created. OpenCode is multi-provider, so its credential type
+// provider API key remains available as a fallback, entered as the local key form
+// takes one. OpenCode is multi-provider, so its credential type
 // doubles as the provider the worker injects the key for. Method names and
 // placeholders are translated whole; only the provider brand is inserted.
 export type CloudHarness = (typeof CLOUD_AGENT_PROVIDERS)[number];
@@ -35,29 +30,27 @@ export type CloudHarness = (typeof CLOUD_AGENT_PROVIDERS)[number];
 type LoginMethod =
 	| { value: string; kind: "browser"; provider: "Anthropic" | "ChatGPT" }
 	| { value: string; kind: "setupToken" }
-	| { value: string; kind: "apiKey"; provider: string; help: { site: string; url: string } };
+	| { value: string; kind: "apiKey"; provider: string };
 
-const ANTHROPIC_KEY_HELP = { site: "console.anthropic.com", url: "https://console.anthropic.com/settings/keys" };
-const OPENAI_KEY_HELP = { site: "platform.openai.com", url: "https://platform.openai.com/api-keys" };
 
 const CLOUD_LOGIN_METHODS: Record<CloudHarness, readonly LoginMethod[]> = {
 	"claude-code": [
 		{ value: BROWSER_LOGIN, kind: "browser", provider: "Anthropic" },
 		{ value: "oauth_token", kind: "setupToken" },
-		{ value: "api_key", kind: "apiKey", provider: "Anthropic", help: ANTHROPIC_KEY_HELP },
+		{ value: "api_key", kind: "apiKey", provider: "Anthropic" },
 	],
 	codex: [
 		{ value: BROWSER_LOGIN, kind: "browser", provider: "ChatGPT" },
-		{ value: "api_key", kind: "apiKey", provider: "OpenAI", help: OPENAI_KEY_HELP },
+		{ value: "api_key", kind: "apiKey", provider: "OpenAI" },
 	],
 	cursor: [
-		{ value: "api_key", kind: "apiKey", provider: "Cursor", help: { site: "cursor.com/dashboard", url: "https://cursor.com/dashboard?tab=integrations" } },
+		{ value: "api_key", kind: "apiKey", provider: "Cursor" },
 	],
 	opencode: [
-		{ value: "opencode_api_key", kind: "apiKey", provider: "OpenCode", help: { site: "opencode.ai/auth", url: "https://opencode.ai/auth" } },
-		{ value: "anthropic_api_key", kind: "apiKey", provider: "Anthropic", help: ANTHROPIC_KEY_HELP },
-		{ value: "openai_api_key", kind: "apiKey", provider: "OpenAI", help: OPENAI_KEY_HELP },
-		{ value: "openrouter_api_key", kind: "apiKey", provider: "OpenRouter", help: { site: "openrouter.ai/keys", url: "https://openrouter.ai/keys" } },
+		{ value: "opencode_api_key", kind: "apiKey", provider: "OpenCode" },
+		{ value: "anthropic_api_key", kind: "apiKey", provider: "Anthropic" },
+		{ value: "openai_api_key", kind: "apiKey", provider: "OpenAI" },
+		{ value: "openrouter_api_key", kind: "apiKey", provider: "OpenRouter" },
 	],
 };
 
@@ -114,9 +107,11 @@ export function CloudHarnessLoginPanel({ agent, account, onClose, onPendingChang
 		method.kind === "browser"
 			? method.provider === "Anthropic" ? t("cloudCredential.loginWithAnthropic") : t("cloudCredential.loginWithChatGPT")
 			: method.kind === "setupToken" ? t("cloudCredential.method.setupToken") : t("cloudCredential.method.apiKey", { provider: method.provider });
-	const placeholder = (method: LoginMethod) => method.kind === "apiKey"
-		? t("cloudCredential.pasteApiKey", { provider: method.provider })
-		: t("cloudCredential.pasteSetupToken");
+	// The local key form's placeholders: the key's own shape where it has one.
+	const placeholder = (method: LoginMethod) => method.kind === "setupToken" ? t("settings.harness.loginUi.setupTokenPlaceholder")
+		: method.kind === "apiKey" && method.provider === "Anthropic" ? t("settings.harness.loginUi.claudeKeyPlaceholder")
+		: method.kind === "apiKey" && method.provider === "OpenAI" ? t("settings.harness.loginUi.openaiKeyPlaceholder")
+		: t("cloudCredential.pasteApiKey", { provider: method.kind === "apiKey" ? method.provider : "" });
 	const browserHint = agent === "claude-code" ? t("cloudCredential.anthropicLoginDescription") : t("cloudCredential.chatgptLoginDescription");
 	const canSubmit = !busy && openMethod !== null && secret.trim() !== "";
 
@@ -280,23 +275,8 @@ export function CloudHarnessLoginPanel({ agent, account, onClose, onPendingChang
 											{t("settings.harness.loginUi.save")}
 										</Button>
 									</div>
-									{method.kind === "apiKey" ? <p className={cn(hintClass, "col-start-2")}>
-										<Trans
-											i18nKey="cloudCredential.apiKeyHelp"
-											components={{
-												link: <Button type="button" variant="link" className="text-settings-label" onClick={() => void aoBridge.app.openExternal(method.help.url)}>{method.help.site}</Button>,
-											}}
-										/>
-									</p> : null}
-									{method.kind === "setupToken" ? <ol className={cn(hintClass, "col-start-2 list-decimal space-y-0.5 pl-4")}>
-										{SETUP_TOKEN_STEPS.map((key) => <li key={key}>
-											<Trans
-												i18nKey={key}
-												values={{ command: "claude setup-token", prefix: "sk-ant-oat" }}
-												components={{ code: <code className="rounded bg-muted px-1 py-px font-mono text-caption text-settings-label" /> }}
-											/>
-										</li>)}
-									</ol> : null}
+									{/* As the local key form: a Claude API key bills the API account, not the subscription. */}
+									{agent === "claude-code" && method.kind === "apiKey" ? <KeyWarning className="col-start-2">{t("settings.agentAccounts.apiKeyBilling")}</KeyWarning> : null}
 									{error ? <p role="alert" className="col-start-2 text-xs leading-4 text-error">{error}</p> : null}
 								</div> : null}
 							</div>;

@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -161,26 +161,33 @@ describe("CloudHarnessLoginPanel", () => {
 		expect(await screen.findByRole("alert")).toHaveTextContent("Claude sign-in did not complete.");
 	});
 
-	it("explains how to get a setup token when pasting one", async () => {
+	it("takes a setup token as the local key form does, with no steps to follow", async () => {
 		const user = userEvent.setup();
 		renderPanel();
 		await user.click(screen.getByRole("button", { name: "Setup token" }));
 
-		expect(screen.getByText("claude setup-token")).toBeInTheDocument();
-		expect(screen.getByText("sk-ant-oat")).toBeInTheDocument();
-		expect(screen.getByLabelText("Setup token")).toHaveAttribute("placeholder", "Paste your setup token");
+		expect(screen.getByLabelText("Setup token")).toHaveAttribute("placeholder", "sk-ant-oat01-…");
+		expect(screen.queryByText("claude setup-token")).toBeNull();
+		expect(screen.queryByRole("list")).toBeNull();
 		expect(screen.getByRole("button", { name: "Log in with Anthropic" })).toBeInTheDocument();
 	});
 
-	it("says which API key to paste and links to where it is created", async () => {
+	it("takes an API key as the local key form does: the key's shape, no link, and the billing note for Claude", async () => {
 		const user = userEvent.setup();
 		renderPanel("codex");
 		await user.click(screen.getByRole("button", { name: "OpenAI API key" }));
+		expect(screen.getByLabelText("API key")).toHaveAttribute("placeholder", "sk-…");
+		expect(screen.queryByText(/then paste it here/)).toBeNull();
+		expect(screen.queryByRole("button", { name: "platform.openai.com" })).toBeNull();
+		expect(screen.queryByText(/billed per token/)).toBeNull();
+	});
 
-		expect(screen.getByPlaceholderText("Paste your OpenAI API key")).toBeInTheDocument();
-		expect(screen.getByText(/then paste it here/)).toHaveTextContent("Create a key at platform.openai.com, then paste it here.");
-		await user.click(screen.getByRole("button", { name: "platform.openai.com" }));
-		expect(bridgeMocks.openExternal).toHaveBeenCalledWith("https://platform.openai.com/api-keys");
+	it("warns that a Claude API key bills the API account", async () => {
+		const user = userEvent.setup();
+		renderPanel();
+		await user.click(screen.getByRole("button", { name: "Anthropic API key" }));
+		expect(screen.getByLabelText("API key")).toHaveAttribute("placeholder", "sk-ant-…");
+		expect(screen.getByText(/billed per token to your API account/)).toBeInTheDocument();
 	});
 
 	it("lets OpenCode connect a key for any of its providers", async () => {
@@ -197,12 +204,13 @@ describe("CloudHarnessLoginPanel", () => {
 
 	it("translates method names and placeholders whole, inserting only the provider brand", async () => {
 		await appI18n.changeLanguage("de");
-		const user = userEvent.setup();
 		renderPanel();
-		await user.click(screen.getByRole("button", { name: "Setup-Token" }));
-		expect(screen.getByPlaceholderText("Füge dein Setup-Token ein")).toBeInTheDocument();
-		await user.click(screen.getByRole("button", { name: "Anthropic-API-Schlüssel" }));
-		expect(screen.getByPlaceholderText("Füge deinen Anthropic-API-Schlüssel ein")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Setup-Token" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Anthropic-API-Schlüssel" })).toBeInTheDocument();
+		// A key with no shape of its own keeps the translated, brand-only placeholder.
+		cleanup();
+		renderPanel("cursor");
+		expect(screen.getByPlaceholderText("Füge deinen Cursor-API-Schlüssel ein")).toBeInTheDocument();
 	});
 
 	it("saves a pasted Cursor API key as the user's personal connection", async () => {
@@ -254,7 +262,7 @@ describe("CloudHarnessLoginPanel", () => {
 		renderPanel("claude-code", { id: "account-2", credentialType: "api_key" });
 		// An API key account: no browser login or setup token, which the
 		// control plane would refuse as another kind of login.
-		expect(screen.getByPlaceholderText("Paste your Anthropic API key")).toBeTruthy();
+		expect(screen.getByPlaceholderText("sk-ant-…")).toBeTruthy();
 		expect(screen.queryByRole("button", { name: "Log in with Anthropic" })).toBeNull();
 		expect(screen.queryByText("Or use")).toBeNull();
 	});
