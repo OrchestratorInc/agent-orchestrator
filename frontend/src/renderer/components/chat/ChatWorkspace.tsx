@@ -3609,6 +3609,8 @@ function ControllerBanner({
  * an unbounded history in every snapshot response.
  */
 const CHAT_VIRTUALIZE_THRESHOLD = 20;
+/** Resizes closer together than this are one run (a panel animating), sharing one anchor. */
+const RESIZE_RUN_MS = 250;
 /** How long the welcome heading takes to fade out on the first send. */
 const WELCOME_FADE_MS = 150;
 /** Opening a chat snaps to the end for this long while rows measure and history arrives. */
@@ -3887,6 +3889,11 @@ export function Timeline({
 	const viewportSize = useRef<{ width: number; height: number } | undefined>(undefined);
 	// `offset`: how far the anchored row's bottom edge sat below the view's bottom.
 	const viewportResize = useRef<{ anchor?: { key: string | number | bigint; offset: number } } | undefined>(undefined);
+	// One anchor for a whole run of resizes (a side panel's open or close sends one
+	// per frame). Each frame's rows are already re-measured at the new width before
+	// the next capture, so re-capturing every frame would compound their reflow
+	// into drift; the anchor the reader left holds until the run ends or they scroll.
+	const resizeRunAnchor = useRef<{ anchor: { key: string | number | bigint; offset: number }; at: number } | undefined>(undefined);
 	const promptSpacer = useRef<HTMLDivElement>(null);
 	const scrollTrack = useRef<HTMLDivElement>(null);
 	const drag = useRef<{
@@ -5056,12 +5063,16 @@ export function Timeline({
 			// node already has its new height, so measure the bottom the reader saw
 			// (a view that had no height yet had no bottom to keep: use the new one).
 			const seenHeight = previous.height > 0 ? previous.height : next.height;
-			const row = instance.getVirtualItemForOffset(bottomAnchorProbe(node.scrollTop, seenHeight));
-			viewportResize.current = {
-				anchor: !pinnedRef.current && row
-					? { key: row.key, offset: bottomAnchorOffset(row.end, node.scrollTop, seenHeight) }
-					: undefined,
-			};
+			const now = performance.now();
+			const run = resizeRunAnchor.current;
+			let anchor = run && now - run.at < RESIZE_RUN_MS ? run.anchor : undefined;
+			if (!anchor) {
+				const row = instance.getVirtualItemForOffset(bottomAnchorProbe(node.scrollTop, seenHeight));
+				anchor = row ? { key: row.key, offset: bottomAnchorOffset(row.end, node.scrollTop, seenHeight) } : undefined;
+			}
+			if (pinnedRef.current) anchor = undefined;
+			resizeRunAnchor.current = anchor ? { anchor, at: now } : undefined;
+			viewportResize.current = { anchor };
 		}
 		viewportSize.current = next;
 	}, []);
@@ -6084,7 +6095,11 @@ export function Timeline({
 		// (so a small nudge up is not pulled straight back). A scroll that only clamps
 		// to the end after content shrank is not the reader leaving.
 		// Any scroll of the reader's own ends a settled turn's hold on their row.
-		if (!isOwnScroll(top)) releaseSettleHold();
+		if (!isOwnScroll(top)) {
+			releaseSettleHold();
+			// The reader moved: the next resize anchors where they are now.
+			resizeRunAnchor.current = undefined;
+		}
 		if (isOwnScroll(top) || findPausedFollow.current) {
 			// Ours: no change.
 		} else if (distance >= 64 || (movedUp && distance > 2)) {
