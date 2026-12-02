@@ -382,6 +382,16 @@ func (f *fakeSessionService) SetAutoInjectCI(_ context.Context, id domain.Sessio
 	return s, nil
 }
 
+func (f *fakeSessionService) SetParent(_ context.Context, id, parent domain.SessionID) (domain.Session, error) {
+	s, ok := f.sessions[id]
+	if !ok {
+		return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+	}
+	s.ParentSessionID = parent
+	f.sessions[id] = s
+	return s, nil
+}
+
 func (f *fakeSessionService) Pin(_ context.Context, id domain.SessionID) (domain.Session, error) {
 	s, ok := f.sessions[id]
 	if !ok {
@@ -986,6 +996,30 @@ func TestSessionsAPI_GetExposesParentSessionID(t *testing.T) {
 		if parent != "" && got != string(parent) {
 			t.Fatalf("parentSessionId = %v, want %q", got, parent)
 		}
+	}
+}
+
+func TestSessionsAPI_SetParent(t *testing.T) {
+	svc := newFakeSessionService()
+	srv := newSessionTestServer(t, svc)
+	body, status, _ := doRequest(t, srv, "PATCH", "/api/v1/sessions/ao-1/parent", `{"parentSessionId":" ao-0 "}`)
+	if status != http.StatusOK {
+		t.Fatalf("PATCH = %d: %s", status, body)
+	}
+	var response struct {
+		Session struct {
+			ParentSessionID string `json:"parentSessionId"`
+		} `json:"session"`
+	}
+	mustJSON(t, body, &response)
+	if response.Session.ParentSessionID != "ao-0" {
+		t.Fatalf("parentSessionId = %q, want ao-0", response.Session.ParentSessionID)
+	}
+	if body, status, _ = doRequest(t, srv, "PATCH", "/api/v1/sessions/ao-1/parent", `{}`); status != http.StatusBadRequest || !strings.Contains(string(body), "PARENT_SESSION_ID_REQUIRED") {
+		t.Fatalf("missing field = %d: %s", status, body)
+	}
+	if body, status, _ = doRequest(t, srv, "PATCH", "/api/v1/sessions/ao-1/parent", `{"parentSessionId":""}`); status != http.StatusOK || svc.sessions["ao-1"].ParentSessionID != "" {
+		t.Fatalf("clear = %d: %s", status, body)
 	}
 }
 

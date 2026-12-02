@@ -2948,3 +2948,33 @@ func TestSessionOwnerSkipsTaskPreparationRows(t *testing.T) {
 		t.Fatalf("owner on a task preparation: ok=%v err=%v", ok, err)
 	}
 }
+
+func TestSetSessionParentRoundTrips(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	seedProject(t, s, "mer")
+	parent, err := s.CreateSession(ctx, sampleRecord("mer"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := s.CreateSession(ctx, sampleRecord("mer"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []domain.SessionID{parent.ID, ""} {
+		var link *domain.SessionID
+		if want != "" {
+			link = &want
+		}
+		if ok, err := s.SetSessionParent(ctx, child.ID, link, time.Now().UTC()); err != nil || !ok {
+			t.Fatalf("set parent %q: ok=%v err=%v", want, ok, err)
+		}
+		got, _, err := s.GetSession(ctx, child.ID)
+		if err != nil || got.ParentSessionID != want {
+			t.Fatalf("parent = %q, want %q (err %v)", got.ParentSessionID, want, err)
+		}
+	}
+	if ok, err := s.SetSessionParent(ctx, "ghost-1", nil, time.Now().UTC()); err != nil || ok {
+		t.Fatalf("unknown session: ok=%v err=%v", ok, err)
+	}
+}

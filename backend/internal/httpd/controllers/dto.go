@@ -1406,6 +1406,13 @@ type SetSessionAutoInjectReviewResponse struct {
 	Session          SessionView      `json:"session"`
 }
 
+// SetSessionParentRequest records which session started this one, for a
+// session created before spawns recorded it. An empty parentSessionId clears
+// the link.
+type SetSessionParentRequest struct {
+	ParentSessionID domain.SessionID `json:"parentSessionId"`
+}
+
 // SetSessionAutoInjectCIRequest updates automatic CI delivery for a session
 // and every PR currently owned by it.
 type SetSessionAutoInjectCIRequest struct {

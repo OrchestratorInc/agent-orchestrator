@@ -49,6 +49,7 @@ type Store interface {
 	SetSessionOwner(ctx context.Context, id domain.SessionID, ownerID, ownerName string, updatedAt time.Time) (bool, error)
 	SetSessionAutoInjectReview(ctx context.Context, id domain.SessionID, autoInject bool, updatedAt time.Time) (bool, error)
 	SetSessionAutoInjectCI(ctx context.Context, id domain.SessionID, autoInject bool, updatedAt time.Time) (bool, error)
+	SetSessionParent(ctx context.Context, id domain.SessionID, parent *domain.SessionID, updatedAt time.Time) (bool, error)
 	SetSessionPinned(ctx context.Context, id domain.SessionID, isPinned bool, pinnedAt *time.Time, updatedAt time.Time) (bool, error)
 	SetSessionReviewerConfig(ctx context.Context, id domain.SessionID, harness domain.ReviewerHarness, config domain.AgentConfig, updatedAt time.Time) (bool, error)
 	SetSessionAutoReview(ctx context.Context, id domain.SessionID, enabled bool, updatedAt time.Time) (bool, error)
@@ -1800,6 +1801,42 @@ func (s *Service) SetAutoInjectCI(ctx context.Context, id domain.SessionID, auto
 	updated, err := s.store.SetSessionAutoInjectCI(ctx, id, autoInject, time.Now().UTC())
 	if err != nil {
 		return domain.Session{}, errors.Errorf("set auto-inject CI %s: %w", id, err)
+	}
+	if !updated {
+		return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+	}
+	return s.Get(ctx, id)
+}
+
+// SetParent records which session started id, for a session created before
+// spawns recorded it. An empty parent clears the link. The parent must exist
+// and must not be id or one of the sessions id started.
+func (s *Service) SetParent(ctx context.Context, id, parent domain.SessionID) (domain.Session, error) {
+	var link *domain.SessionID
+	if parent != "" {
+		seen := map[domain.SessionID]bool{}
+		for ancestor := parent; ancestor != "" && !seen[ancestor]; {
+			if ancestor == id {
+				return domain.Session{}, apierr.Invalid("PARENT_SESSION_CYCLE", "A session cannot be its own ancestor", map[string]any{"sessionId": id, "parentSessionId": parent})
+			}
+			seen[ancestor] = true
+			rec, ok, err := s.store.GetSession(ctx, ancestor)
+			if err != nil {
+				return domain.Session{}, fmt.Errorf("set parent %s: %w", id, err)
+			}
+			if !ok {
+				if ancestor == parent {
+					return domain.Session{}, apierr.NotFound("PARENT_SESSION_NOT_FOUND", "Unknown parent session")
+				}
+				break
+			}
+			ancestor = rec.ParentSessionID
+		}
+		link = &parent
+	}
+	updated, err := s.store.SetSessionParent(ctx, id, link, s.now())
+	if err != nil {
+		return domain.Session{}, fmt.Errorf("set parent %s: %w", id, err)
 	}
 	if !updated {
 		return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")

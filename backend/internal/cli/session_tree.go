@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -86,4 +87,57 @@ func writeSessionTree(out io.Writer, sessions []sessionDTO, current string) erro
 		return nil
 	}
 	return walk("", "")
+}
+
+type sessionSetParentRequest struct {
+	ParentSessionID string `json:"parentSessionId"`
+}
+
+func newSessionSetParentCommand(ctx *commandContext) *cobra.Command {
+	var clear, jsonOut bool
+	cmd := &cobra.Command{
+		Use:   "set-parent <id> [<parent-id>]",
+		Short: "Record which session started a session",
+		Long: `Record which session started <id>, for a session created before spawns
+recorded it. The parent must exist and must not be <id> or a session <id>
+started. --clear removes the link.`,
+		Args: func(_ *cobra.Command, args []string) error {
+			switch {
+			case clear && len(args) != 1:
+				return usageError{errors.New("set-parent --clear takes one session id")}
+			case !clear && len(args) != 2:
+				return usageError{errors.New("set-parent takes a session id and its parent's id, or --clear")}
+			}
+			return nil
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id, err := normalizeSessionID(args[0])
+			if err != nil {
+				return err
+			}
+			parent := ""
+			if !clear {
+				if parent, err = normalizeSessionID(args[1]); err != nil {
+					return err
+				}
+			}
+			var res sessionResponse
+			if err := ctx.patchJSON(cmd.Context(), "sessions/"+url.PathEscape(id)+"/parent", sessionSetParentRequest{ParentSessionID: parent}, &res); err != nil {
+				return err
+			}
+			if jsonOut {
+				return writeJSON(cmd.OutOrStdout(), res)
+			}
+			if parent == "" {
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s has no parent\n", id)
+			} else {
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s parent: %s\n", id, parent)
+			}
+			return err
+		},
+	}
+	f := cmd.Flags()
+	f.BoolVar(&clear, "clear", false, "Remove the session's parent")
+	f.BoolVar(&jsonOut, "json", false, "Output as JSON")
+	return cmd
 }
