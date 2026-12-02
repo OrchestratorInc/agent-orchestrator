@@ -292,6 +292,7 @@ var shippedMigrations = map[int64]string{
 	20261121120000000: "20261121120000000_pr_merge_queue.sql",
 	20261123085539604: "20261123085539604_conversation_queue_hold.sql",
 	20261123090620327: "20261123090620327_automation_scratchpad_project.sql",
+	20261123180000000: "20261123180000000_browser_approval_notifications.sql",
 	20261124173817272: "20261124173817272_review_run_github_review_id_index.sql",
 	20261124180709139: "20261124180709139_review_reviewer_handle_index.sql",
 	20261124180938781: "20261124180938781_review_chat_active_index.sql",
@@ -309,9 +310,13 @@ var shippedMigrations = map[int64]string{
 	20261128072745042: "20261128072745042_conversation_turn_lineage_indexes.sql",
 	20261128100000000: "20261128100000000_chat_attachment_leases.sql",
 	20261128110000000: "20261128110000000_agent_limit_reading_org.sql",
+	20261128170539000: "20261128170539000_pr_review_thread_side.sql",
 	20261129095254135: "20261129095254135_session_provision_error_id.sql",
 	20261130123509238: "20261130123509238_allow_agy_limit_readings.sql",
-	20261201105807521: "20261201105807521_chat_attachment_reclaimed_image_refs.sql",
+	20261130152106684: "20261130152106684_bots_schema_vocabulary.sql",
+	20261130152106924: "20261130152106924_bots.sql",
+	20261201214435151: "20261201214435151_add_query_and_fk_indexes.sql",
+	20261202121620709: "20261202121620709_chat_attachment_reclaimed_image_refs.sql",
 }
 
 // burnedVersion reports version numbers that must never be (re)used: they
@@ -346,9 +351,10 @@ func burnedVersion(v int64) bool {
 		// 20261127064704491 was the usage CHECK repair's number before main's
 		// 20261127085740884 landed below it.
 		v == 20261127064704491 ||
-		// 20261128124615916 was the staged-image lease triggers' number before
-		// main's 20261129095254135 landed below it.
-		v == 20261128124615916 ||
+		// 20261128124615916 and 20261201105807521 were the staged-image lease
+		// triggers' numbers before main's 20261129095254135 and
+		// 20261201214435151 landed below them.
+		v == 20261128124615916 || v == 20261201105807521 ||
 		// 20261101115405806 was the turn lineage indexes' draft number, and
 		// 20261126084920915 its number before main's 20261126154409684 landed
 		// below it.
