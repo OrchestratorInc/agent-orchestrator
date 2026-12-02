@@ -374,6 +374,7 @@ func (r *Runtime) Create(ctx context.Context, cfg ports.RuntimeConfig) (ports.Ru
 		if !created {
 			_ = os.Remove(envFile)
 		}
+		_ = os.Remove(launchEndPath(envFile))
 	}()
 	launchCmd := buildLaunchCommand(cfg, envFile, r.shell)
 	// The launch command and sourced environment file use POSIX syntax. The
@@ -423,8 +424,12 @@ func (r *Runtime) Create(ctx context.Context, cfg ports.RuntimeConfig) (ports.Ru
 		return ports.RuntimeHandle{}, r.failedCreatedRuntime(handle, atPlace(errid.RuntimeTmuxSessionVerifyCauses, fmt.Errorf("tmux runtime: verify session %s: %w", id, err)))
 	}
 	if !alive {
-		return ports.RuntimeHandle{}, r.failedCreatedRuntime(handle, atCause(errid.RuntimeTmuxSessionVerifyCauses, errid.RuntimeTmuxCauseAgentExitedEarly,
-			fmt.Errorf("tmux runtime: session %s exited before ready", id)))
+		// The launch shell's record of why it stopped is deeper than "ended".
+		var ended error = fmt.Errorf("tmux runtime: session %s exited before ready", id)
+		if recorded, ok := takeLaunchEnd(envFile); ok {
+			ended = errid.Wrap(recorded, ended)
+		}
+		return ports.RuntimeHandle{}, r.failedCreatedRuntime(handle, atCause(errid.RuntimeTmuxSessionVerifyCauses, errid.RuntimeTmuxCauseSessionEndedUnrecorded, ended))
 	}
 	created = true
 	return handle, nil
@@ -1747,9 +1752,13 @@ func shellQuote(s string) string {
 // tokens. The shell reads envFile and deletes it before running argv.
 func buildLaunchCommand(cfg ports.RuntimeConfig, envFile, userShell string) string {
 	var b strings.Builder
-	b.WriteString("cd ")
-	b.WriteString(shellQuote(cfg.WorkspacePath))
-	b.WriteString(" || exit; ")
+	// A step that stops the shell before the agent's session is ready leaves
+	// its ID beside the env file for the runtime (see takeLaunchEnd).
+	end := shellQuote(launchEndPath(envFile))
+	dir := shellQuote(cfg.WorkspacePath)
+	b.WriteString("cd " + dir + " || { ao_s=$?; if [ -d " + dir + " ]; then " +
+		recordLaunchEnd(errid.RuntimeTmuxPaneWorkdirEnterPermissionDenied, end) + "; else " +
+		recordLaunchEnd(errid.RuntimeTmuxPaneWorkdirEnterNotFound, end) + "; fi; exit $ao_s; }; ")
 	if _, configured := cfg.Env["NO_COLOR"]; !configured {
 		// The daemon may be launched from another agent or CI environment that
 		// sets NO_COLOR for its own captured output. Do not leak that ambient
@@ -1760,6 +1769,11 @@ func buildLaunchCommand(cfg ports.RuntimeConfig, envFile, userShell string) stri
 	file := shellQuote(envFile)
 	// A file that cannot be read must not start the agent without its
 	// environment (AO_SESSION_ID, PATH, keys).
+	// A POSIX shell exits at once when "." cannot read its file, so the file is
+	// checked first, while the shell can still record why.
+	b.WriteString("[ -r " + file + " ] || { if [ -e " + file + " ]; then " +
+		recordLaunchEnd(errid.RuntimeTmuxPaneEnvLoadPermissionDenied, end) + "; else " +
+		recordLaunchEnd(errid.RuntimeTmuxPaneEnvLoadNotFound, end) + "; fi; rm -f " + file + "; exit 1; }; ")
 	b.WriteString(". " + file + " || { rm -f " + file + "; exit 1; }; rm -f " + file + "; ")
 	// Quote each argv word so spaces inside a word are preserved.
 	parts := make([]string, len(cfg.Argv))
@@ -1771,7 +1785,10 @@ func buildLaunchCommand(cfg ports.RuntimeConfig, envFile, userShell string) stri
 		// Let the tmux session disappear as soon as its one backend-owned command
 		// completes. The terminal mux then emits `exited`, which drives exact
 		// post-command work such as Codex account verification.
-		b.WriteString(`; exit $?`)
+		// 128 and above is the shell's report of a signal.
+		b.WriteString("; ao_s=$?; if [ $ao_s -eq 0 ]; then " + recordLaunchEnd(errid.RuntimeTmuxCommandExitCommandExitedClean, end) +
+			"; elif [ $ao_s -gt 128 ]; then " + recordLaunchEnd(errid.RuntimeTmuxCommandExitKilled, end) +
+			"; else " + recordLaunchEnd(errid.RuntimeTmuxCommandExitExitedNonZero, end) + "; fi; exit $ao_s")
 	} else if cfg.Env["AO_SUPERVISED_PROCESS"] == "1" {
 		// cat consumes and discards any input that arrived while the supervised
 		// child was exiting. Runtime Restart/Destroy replaces or kills the pane.

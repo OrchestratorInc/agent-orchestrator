@@ -7487,6 +7487,18 @@
                 {
                   "number": 13,
                   "shared": true
+                },
+                {
+                  "number": 22,
+                  "name": "DuplicateSession",
+                  "meaning": "tmux already has a session with the agent's session name",
+                  "status": "active"
+                },
+                {
+                  "number": 23,
+                  "name": "ServerUnreachable",
+                  "meaning": "AO could not reach the tmux server: no server, a refused socket, or a server that exited",
+                  "status": "active"
                 }
               ]
             },
@@ -7524,6 +7536,18 @@
                 {
                   "number": 13,
                   "shared": true
+                },
+                {
+                  "number": 23,
+                  "name": "ServerUnreachable",
+                  "meaning": "AO could not reach the tmux server: no server, a refused socket, or a server that exited",
+                  "status": "active"
+                },
+                {
+                  "number": 24,
+                  "name": "SessionGone",
+                  "meaning": "The new tmux session had already ended when AO configured it",
+                  "status": "active"
                 }
               ]
             },
@@ -7561,6 +7585,18 @@
                 {
                   "number": 13,
                   "shared": true
+                },
+                {
+                  "number": 23,
+                  "name": "ServerUnreachable",
+                  "meaning": "AO could not reach the tmux server: no server, a refused socket, or a server that exited",
+                  "status": "active"
+                },
+                {
+                  "number": 24,
+                  "name": "SessionGone",
+                  "meaning": "The new tmux session had already ended when AO configured it",
+                  "status": "active"
                 }
               ]
             },
@@ -7598,6 +7634,18 @@
                 {
                   "number": 13,
                   "shared": true
+                },
+                {
+                  "number": 23,
+                  "name": "ServerUnreachable",
+                  "meaning": "AO could not reach the tmux server: no server, a refused socket, or a server that exited",
+                  "status": "active"
+                },
+                {
+                  "number": 24,
+                  "name": "SessionGone",
+                  "meaning": "The new tmux session had already ended when AO configured it",
+                  "status": "active"
                 }
               ]
             },
@@ -7635,6 +7683,18 @@
                 {
                   "number": 13,
                   "shared": true
+                },
+                {
+                  "number": 23,
+                  "name": "ServerUnreachable",
+                  "meaning": "AO could not reach the tmux server: no server, a refused socket, or a server that exited",
+                  "status": "active"
+                },
+                {
+                  "number": 24,
+                  "name": "SessionGone",
+                  "meaning": "The new tmux session had already ended when AO configured it",
+                  "status": "active"
                 }
               ]
             },
@@ -7672,6 +7732,18 @@
                 {
                   "number": 13,
                   "shared": true
+                },
+                {
+                  "number": 23,
+                  "name": "ServerUnreachable",
+                  "meaning": "AO could not reach the tmux server: no server, a refused socket, or a server that exited",
+                  "status": "active"
+                },
+                {
+                  "number": 24,
+                  "name": "SessionGone",
+                  "meaning": "The new tmux session had already ended when AO configured it",
+                  "status": "active"
                 }
               ]
             },
@@ -7714,6 +7786,75 @@
                   "number": 21,
                   "name": "AgentExitedEarly",
                   "meaning": "The agent's tmux session ended before it was ready",
+                  "status": "retired"
+                },
+                {
+                  "number": 23,
+                  "name": "ServerUnreachable",
+                  "meaning": "AO could not reach the tmux server: no server, a refused socket, or a server that exited",
+                  "status": "active"
+                },
+                {
+                  "number": 26,
+                  "name": "SessionEndedUnrecorded",
+                  "meaning": "The tmux session ended before it was ready and its launch shell left no record of why",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 13,
+              "name": "PaneWorkdirEnter",
+              "file": "tmux.go",
+              "meaning": "The launch shell in the new tmux pane could not enter the workspace",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 7,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 14,
+              "name": "PaneEnvLoad",
+              "file": "tmux.go",
+              "meaning": "The launch shell in the new tmux pane could not load the agent's environment file",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 7,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 15,
+              "name": "CommandExit",
+              "file": "tmux.go",
+              "meaning": "A command run to completion in the new tmux pane ended before the session was ready",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 12,
+                  "shared": true
+                },
+                {
+                  "number": 13,
+                  "shared": true
+                },
+                {
+                  "number": 25,
+                  "name": "CommandExitedClean",
+                  "meaning": "The command ended with a success status",
                   "status": "active"
                 }
               ]

@@ -332,6 +332,8 @@ func TestSessionStartPlacesReachTheHTTPBody(t *testing.T) {
 		}},
 		{"RuntimeTmux", sessionmanager.ErrRuntimeCreate, "RUNTIME_CREATE_FAILED", []errid.Causes{
 			errid.RuntimeTmuxSessionNameCheckCauses, errid.RuntimeTmuxWorkspaceCheckCauses, errid.RuntimeTmuxLaunchCommandCheckCauses, errid.RuntimeTmuxEnvKeysCheckCauses, errid.RuntimeTmuxLaunchEnvWriteCauses, errid.RuntimeTmuxSessionNewCauses, errid.RuntimeTmuxPaneDirVerifyCauses, errid.RuntimeTmuxStatusSetCauses, errid.RuntimeTmuxMouseSetCauses, errid.RuntimeTmuxWindowSizeSetCauses, errid.RuntimeTmuxDetachOnDestroySetCauses, errid.RuntimeTmuxSessionVerifyCauses,
+			// Recorded by the pane's launch shell and adopted by SessionVerify.
+			errid.RuntimeTmuxPaneWorkdirEnterCauses, errid.RuntimeTmuxPaneEnvLoadCauses, errid.RuntimeTmuxCommandExitCauses,
 		}},
 		{"RuntimeConpty", sessionmanager.ErrRuntimeCreate, "RUNTIME_CREATE_FAILED", []errid.Causes{
 			errid.RuntimeConptySessionIDCheckCauses, errid.RuntimeConptyWorkspaceCheckCauses, errid.RuntimeConptyArgvCheckCauses, errid.RuntimeConptyExistingSessionCheckCauses, errid.RuntimeConptyOwnershipInspectCauses, errid.RuntimeConptyOwnershipReserveCauses, errid.RuntimeConptyHostSpawnCauses, errid.RuntimeConptyHostRegisterCauses,

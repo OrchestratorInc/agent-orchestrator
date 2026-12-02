@@ -549,7 +549,7 @@ func TestCreateLaunchCommandContainsKeepAliveShell(t *testing.T) {
 	if !strings.Contains(launchCmd, `exec "$SHELL" -i; else exec '/bin/sh' -i`) {
 		t.Fatalf("launch command missing keep-alive shell: %q", launchCmd)
 	}
-	if !strings.HasPrefix(launchCmd, "cd '/tmp/ws' || exit; ") {
+	if !strings.HasPrefix(launchCmd, "cd '/tmp/ws' || { ao_s=$?; ") || !strings.Contains(launchCmd, "exit $ao_s; }; ") {
 		t.Fatalf("launch command missing cwd guard: %q", launchCmd)
 	}
 	if !strings.Contains(launchCmd, "'myagent'") {
@@ -605,7 +605,7 @@ func TestCreateCommandTerminalExitsWhenCommandCompletes(t *testing.T) {
 	}
 	args := fr.calls[0].args
 	launchCmd := args[len(args)-1]
-	if !strings.HasSuffix(launchCmd, "; exit $?") {
+	if !strings.HasSuffix(launchCmd, "; fi; exit $ao_s") {
 		t.Fatalf("command terminal launch = %q, want command exit propagation", launchCmd)
 	}
 	if strings.Contains(launchCmd, `exec "$SHELL" -i`) || strings.Contains(launchCmd, `exec cat >/dev/null`) {
