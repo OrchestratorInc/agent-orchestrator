@@ -191,15 +191,13 @@ export function SessionInspectorRail({
 		// the rail is closed). Across a handover the rail's column and that room
 		// trade width frame by frame, so the chat's edge sits at whichever is
 		// wider and moves once, instead of one shrinking while the other grows.
-		const dockedContent = splitRef.current?.querySelector<HTMLElement>(
-			'[data-slot="session-content"][data-quick-details-docked]',
-		);
+		const content = splitRef.current?.querySelector<HTMLElement>('[data-slot="session-content"]');
 		if (!animate) {
 			const sweeping = springRef.current !== null;
 			springRef.current = null;
 			restOpenRef.current = isOpen;
 			gap.style.width = gapWidth;
-			splitRef.current?.querySelector<HTMLElement>('[data-slot="session-content"]')?.style.removeProperty("padding-right");
+			content?.style.removeProperty("padding-right");
 			splitRef.current?.querySelector<HTMLElement>('[data-slot="quick-details-card"]')?.style.removeProperty("clip-path");
 			panel.style.removeProperty("clip-path");
 			if (sweeping) gap.dispatchEvent(new Event(INSPECTOR_SWEEP_END, { bubbles: true }));
@@ -220,25 +218,30 @@ export function SessionInspectorRail({
 		// in at the very end. Clipping one split gap further in keeps it there
 		// for the whole sweep; at rest the fill already starts there.
 		const splitGap = Number.parseFloat(getComputedStyle(panel).getPropertyValue("--split-panel-gap")) || 0;
-		const reserve = dockedContent
-			? Number.parseFloat(getComputedStyle(dockedContent).getPropertyValue("--quick-details-reserve")) || 0
+		const reserve = content
+			? Number.parseFloat(getComputedStyle(content).getPropertyValue("--quick-details-reserve")) || 0
 			: 0;
 		// The rail's fill can be translucent (window translucency), so a Quick
 		// Details card beneath it would show through. Clip the card at the rail's
 		// visible edge each frame: it shows only where the sweep has uncovered it.
-		// Both boxes hold still during the sweep, so measure them once.
+		// The rail's box holds still; the card can still be sliding, so it is read
+		// each frame, before this frame's writes.
 		const card = splitRef.current?.querySelector<HTMLElement>('[data-slot="quick-details-card"]');
-		const cardRight = card?.getBoundingClientRect().right ?? 0;
 		const panelLeft = panel.getBoundingClientRect().left;
 		const paint = () => {
+			const cardRight = card?.getBoundingClientRect().right;
 			gap.style.width = `${springs.gap.x}px`;
-			if (card) {
+			if (card && cardRight !== undefined) {
 				const railEdge = panelLeft + (full - springs.reveal.x) + splitGap;
 				const hidden = cardRight - railEdge;
 				if (hidden > 0) card.style.clipPath = `inset(0 ${hidden}px 0 0)`;
 				else card.style.removeProperty("clip-path");
 			}
-			if (dockedContent) dockedContent.style.paddingRight = `${Math.max(0, reserve - springs.gap.x)}px`;
+			// Read each frame: Quick Details turned off mid-sweep gives its room
+			// back at once instead of holding it until the sweep lands.
+			if (content?.hasAttribute("data-quick-details-docked")) {
+				content.style.paddingRight = `${Math.max(0, reserve - springs.gap.x)}px`;
+			} else content?.style.removeProperty("padding-right");
 			const covered = full - springs.reveal.x;
 			// Fully open, the clip sits 2px out for the resize line, like the class's.
 			// Barely swept, the open clip holds explicitly: cleared, a closing rail

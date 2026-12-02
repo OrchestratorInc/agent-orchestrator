@@ -308,6 +308,15 @@ describe("SessionInspectorRail session navigation", () => {
 			frames.flush(120);
 			expect(content.style.paddingRight).toBe("");
 			expect(card.style.clipPath).toBe("");
+
+			// Quick Details turned off mid-sweep gives its room back at once.
+			rerender(renderSplit(true));
+			frames.flush(4);
+			expect(content.style.paddingRight).not.toBe("");
+			content.removeAttribute("data-quick-details-docked");
+			frames.flush(1);
+			expect(content.style.paddingRight).toBe("");
+			frames.flush(120);
 		} finally {
 			computed.mockRestore();
 			frames.restore();
