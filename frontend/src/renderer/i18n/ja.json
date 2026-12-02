@@ -5526,6 +5526,8 @@
 	"bots.setup.jobPlaceholder": "仕事を説明してください",
 	"bots.setup.later": "あとで追加",
 	"bots.setup.lastUsed": "最近使用",
+	"bots.setup.yourRepos": "あなたのリポジトリ",
+	"bots.setup.pickMore": "複数選択できます。",
 	"bots.setup.change": "変更",
 	"bots.setup.answers": "セットアップの回答",
 	"bots.setup.job.bugs": "届いたバグを修正する",

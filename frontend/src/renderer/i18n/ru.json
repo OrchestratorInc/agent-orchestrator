@@ -5808,6 +5808,8 @@
 	"bots.setup.jobPlaceholder": "Опишите задачу",
 	"bots.setup.later": "Добавить позже",
 	"bots.setup.lastUsed": "Недавно использованный",
+	"bots.setup.yourRepos": "Ваши репозитории",
+	"bots.setup.pickMore": "Можно выбрать несколько.",
 	"bots.setup.change": "Изменить",
 	"bots.setup.answers": "Ответы настройки",
 	"bots.setup.job.bugs": "Исправлять ошибки по мере появления",

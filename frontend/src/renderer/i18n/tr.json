@@ -5973,6 +5973,8 @@
 	"bots.setup.jobPlaceholder": "İşi açıklayın",
 	"bots.setup.later": "Sonra ekle",
 	"bots.setup.lastUsed": "Son kullanılan",
+	"bots.setup.yourRepos": "Depolarınız",
+	"bots.setup.pickMore": "Birden fazla seçebilirsiniz.",
 	"bots.setup.change": "Değiştir",
 	"bots.setup.answers": "Kurulum yanıtları",
 	"bots.setup.job.bugs": "Hataları geldikçe düzelt",

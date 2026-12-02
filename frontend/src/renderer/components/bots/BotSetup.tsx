@@ -1,5 +1,5 @@
 import { Check } from "@/components/app-icons";
-import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { type Bot, botRepoInputs, useBots, useReplaceBotRepos, useUpdateBot } from "../../hooks/useBots";
 import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
@@ -63,13 +63,16 @@ function SetupRecord({ record, step, onChange, disabled }: {
 	return (
 		<li className="flex flex-col items-stretch gap-1.5" data-setup-record={step}>
 			<p className="text-sm text-muted-foreground">{question}</p>
-			<div className="flex items-center justify-end gap-2">
+			<div className="flex min-w-0 items-center gap-2">
+				<span className="flex min-w-0 max-w-[80%] items-center gap-2 rounded-lg bg-muted px-2.5 py-1.5 text-sm text-foreground">
+					<Check aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+					<span className="min-w-0 truncate">{answer}</span>
+				</span>
 				{onChange ? (
 					<Button variant="quiet" size="xs" className="text-muted-foreground" disabled={disabled} onClick={onChange}>
 						{t("bots.setup.change")}
 					</Button>
 				) : null}
-				<span className="max-w-[80%] rounded-2xl bg-muted px-3 py-1.5 text-sm text-foreground">{answer}</span>
 			</div>
 		</li>
 	);
@@ -102,6 +105,7 @@ type Choice = {
 	label: string;
 	hint?: string;
 	badge?: string;
+	/** Set on a choice that toggles (a repo): listed after the lettered choices, with a check box. */
 	checked?: boolean;
 	/** Opens a field for the user's own words. */
 	field?: { placeholder: string; onSubmit: (text: string) => void };
@@ -111,9 +115,15 @@ type Choice = {
 function ChoiceBody({ letter, choice }: { letter: string; choice: Choice }) {
 	return (
 		<>
-			<span aria-hidden="true" className="flex size-6 shrink-0 items-center justify-center rounded-md border border-border text-xs font-medium text-muted-foreground">
-				{choice.checked ? <Check className="size-3.5 text-foreground" /> : letter}
-			</span>
+			{choice.checked === undefined ? (
+				<span aria-hidden="true" className="flex size-6 shrink-0 items-center justify-center rounded-md border border-border text-xs font-medium text-muted-foreground">{letter}</span>
+			) : (
+				<span aria-hidden="true" className="flex size-6 shrink-0 items-center justify-center">
+					<span className={cn("flex size-4 items-center justify-center rounded border", choice.checked ? "border-foreground bg-foreground text-background" : "border-border")}>
+						{choice.checked ? <Check className="size-3" /> : null}
+					</span>
+				</span>
+			)}
 			<span className="flex min-w-0 flex-1 flex-col">
 				<span className="flex min-w-0 items-center gap-2 text-sm text-foreground">
 					<span className="truncate">{choice.label}</span>
@@ -134,15 +144,21 @@ const choiceClass = (active: boolean) =>
 /**
  * One open question as a card of lettered choices. Answer by click, by the
  * letter key, or with the arrows and Enter. A choice with a field opens it in
- * place; Enter there saves it and Escape closes it.
+ * place; Enter there saves it and Escape closes it. Choices that toggle (repos)
+ * come after the lettered ones, under `listLabel`, with `listHint` below them.
  */
-function QuestionCard({ question, choices, busy, error, footer }: {
+function QuestionCard({ question, choices: given, busy, error, footer, listLabel, listHint }: {
 	question: string;
 	choices: Choice[];
 	busy: boolean;
 	error?: string;
 	footer?: ReactNode;
+	listLabel?: string;
+	listHint?: string;
 }) {
+	const lettered = given.filter((choice) => choice.checked === undefined);
+	const toggles = given.filter((choice) => choice.checked !== undefined);
+	const choices = [...lettered, ...toggles];
 	const cardRef = useRef<HTMLDivElement>(null);
 	const [active, setActive] = useState(0);
 	const [fieldOpen, setFieldOpen] = useState<string>();
@@ -168,7 +184,7 @@ function QuestionCard({ question, choices, busy, error, footer }: {
 	const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
 		if (event.target instanceof HTMLInputElement || event.metaKey || event.ctrlKey || event.altKey) return;
 		const letter = LETTERS.indexOf(event.key.toUpperCase());
-		if (event.key.length === 1 && letter >= 0 && letter < choices.length) {
+		if (event.key.length === 1 && letter >= 0 && letter < lettered.length) {
 			event.preventDefault();
 			choose(letter);
 		} else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -194,6 +210,9 @@ function QuestionCard({ question, choices, busy, error, footer }: {
 			<p className="px-1 text-sm font-medium text-foreground">{question}</p>
 			<ul className="flex flex-col gap-0.5">
 				{choices.map((choice, index) => {
+					const heading = index === lettered.length && listLabel ? (
+						<li aria-hidden="true" className="px-2.5 pt-3 pb-1 text-xs font-medium text-muted-foreground">{listLabel}</li>
+					) : null;
 					const letter = LETTERS[index] ?? "";
 					if (choice.field && fieldOpen === choice.id) {
 						const submit = () => {
@@ -228,7 +247,9 @@ function QuestionCard({ question, choices, busy, error, footer }: {
 						);
 					}
 					return (
-						<li key={choice.id}>
+						<Fragment key={choice.id}>
+						{heading}
+						<li>
 							<button
 								type="button"
 								disabled={busy}
@@ -240,9 +261,11 @@ function QuestionCard({ question, choices, busy, error, footer }: {
 								<ChoiceBody letter={letter} choice={choice} />
 							</button>
 						</li>
+						</Fragment>
 					);
 				})}
 			</ul>
+			{listHint ? <p className="px-2.5 text-xs text-muted-foreground">{listHint}</p> : null}
 			{error ? <p role="alert" className="px-1 text-sm text-error">{error}</p> : null}
 			{footer ? <div className="flex justify-end px-1">{footer}</div> : null}
 		</div>
@@ -353,6 +376,9 @@ export function BotSetup({ bot, record, onRecord }: {
 	} else if (step === "repos") {
 		const shown = [...candidates, ...added.filter((repo) => !candidates.some((candidate) => candidate.path === repo.path)).map((repo) => ({ ...repo, lastUsed: false }))];
 		choices = [
+			{ id: "folder", label: t("bots.repos.openFolder"), onChoose: adding.openFolder },
+			{ id: "clone", label: t("bots.repos.clone"), onChoose: adding.openClone },
+			{ id: "later", label: t("bots.setup.later"), onChoose: reposLater },
 			...shown.map((repo): Choice => ({
 				id: repo.path,
 				label: repo.name,
@@ -361,9 +387,6 @@ export function BotSetup({ bot, record, onRecord }: {
 				checked: picked.includes(repo.path),
 				onChoose: () => setPicked((current) => (current.includes(repo.path) ? current.filter((path) => path !== repo.path) : [...current, repo.path])),
 			})),
-			{ id: "folder", label: t("bots.repos.openFolder"), onChoose: adding.openFolder },
-			{ id: "clone", label: t("bots.repos.clone"), onChoose: adding.openClone },
-			{ id: "later", label: t("bots.setup.later"), onChoose: reposLater },
 		];
 		footer = (
 			<Button variant="primary" size="sm" disabled={busy || picked.length === 0} onClick={() => void setRepos(picked)}>
@@ -397,6 +420,8 @@ export function BotSetup({ bot, record, onRecord }: {
 							busy={busy}
 							error={error}
 							footer={footer}
+							listLabel={step === "repos" ? t("bots.setup.yourRepos") : undefined}
+							listHint={step === "repos" && picked.length > 0 ? t("bots.setup.pickMore") : undefined}
 						/>
 					) : null}
 					{adding.elements}

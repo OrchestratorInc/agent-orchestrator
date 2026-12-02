@@ -83,15 +83,15 @@ describe("BotSetup", () => {
 		expect(within(answers).getByRole("button", { name: "Change" })).toBeInTheDocument();
 		const card = screen.getByRole("group", { name: "Which repos should I work in?" });
 		const choices = within(card).getAllByRole("button").map((button) => button.textContent);
-		expect(choices[0]).toContain("web");
-		expect(choices[0]).toContain("Last used");
-		expect(choices[1]).toContain("api");
-		expect(choices.slice(2)).toEqual([
+		expect(choices[3]).toContain("web");
+		expect(choices[3]).toContain("Last used");
+		expect(choices[4]).toContain("api");
+		expect(choices.slice(0, 3)).toEqual([
 			expect.stringContaining("Open a local folder"),
 			expect.stringContaining("Clone a repo"),
 			expect.stringContaining("Add later"),
-			"Continue",
 		]);
+		expect(choices.at(-1)).toBe("Continue");
 	});
 
 	it("lets any role pick several repos, from the list and a local folder, then Continue", async () => {
@@ -114,7 +114,7 @@ describe("BotSetup", () => {
 		await userEvent.click(within(card).getByRole("button", { name: /Clone a repo/ }));
 		expect(openClone).toHaveBeenCalledTimes(1);
 		card.focus();
-		await userEvent.keyboard("d");
+		await userEvent.keyboard("b");
 		expect(openClone).toHaveBeenCalledTimes(2);
 	});
 
@@ -151,6 +151,28 @@ describe("BotSetup", () => {
 	it("has no answer field below the question card", () => {
 		render(<Harness />);
 		expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+	});
+
+	it("keeps the letters on the repo actions and lists the repos after them, saying more can be picked", async () => {
+		render(<Harness initial={{ role: { role: "quick" } }} />);
+		const card = screen.getByRole("group", { name: "Which repos should I work in?" });
+		const rows = within(card).getAllByRole("button").map((button) => button.textContent ?? "");
+		expect(rows.slice(0, 3)).toEqual(["AOpen a local folder", "BClone a repo", "CAdd later"]);
+		expect(rows[3]).toMatch(/web/);
+		expect(within(card).getByText("Your repos")).toBeInTheDocument();
+		expect(within(card).queryByText("You can pick more than one.")).not.toBeInTheDocument();
+		await userEvent.click(within(card).getByRole("button", { name: /web/ }));
+		expect(within(card).getAllByRole("button")[0]).toHaveTextContent("AOpen a local folder");
+		expect(within(card).getByText("You can pick more than one.")).toBeInTheDocument();
+		await userEvent.keyboard("c");
+		expect(latest).toMatchObject({ repos: { later: true } });
+	});
+
+	it("shows an answer on the left, before its Change", () => {
+		render(<Harness initial={{ role: { role: "orchestrator" } }} />);
+		const answer = screen.getByRole("list", { name: "Setup answers" }).querySelector("[data-setup-record='role'] div");
+		expect(answer?.firstElementChild).toHaveTextContent("Orchestrator");
+		expect(answer?.lastElementChild).toHaveTextContent("Change");
 	});
 
 	it("lets an orchestrator pick several repos, add another, then Continue", async () => {

@@ -5526,6 +5526,8 @@
 	"bots.setup.jobPlaceholder": "일을 설명하세요",
 	"bots.setup.later": "나중에 추가",
 	"bots.setup.lastUsed": "최근 사용",
+	"bots.setup.yourRepos": "내 저장소",
+	"bots.setup.pickMore": "여러 개를 선택할 수 있습니다.",
 	"bots.setup.change": "변경",
 	"bots.setup.answers": "설정 답변",
 	"bots.setup.job.bugs": "들어오는 버그 수정",

@@ -5508,6 +5508,8 @@
 	"bots.setup.jobPlaceholder": "描述工作",
 	"bots.setup.later": "稍后添加",
 	"bots.setup.lastUsed": "最近使用",
+	"bots.setup.yourRepos": "你的仓库",
+	"bots.setup.pickMore": "可以选择多个。",
 	"bots.setup.change": "更改",
 	"bots.setup.answers": "设置回答",
 	"bots.setup.job.bugs": "随时修复出现的 bug",

@@ -5526,6 +5526,8 @@
 	"bots.setup.jobPlaceholder": "Beschreibe die Aufgabe",
 	"bots.setup.later": "Später hinzufügen",
 	"bots.setup.lastUsed": "Zuletzt verwendet",
+	"bots.setup.yourRepos": "Deine Repos",
+	"bots.setup.pickMore": "Du kannst mehrere auswählen.",
 	"bots.setup.change": "Ändern",
 	"bots.setup.answers": "Einrichtungsantworten",
 	"bots.setup.job.bugs": "Fehler beheben, sobald sie auftreten",

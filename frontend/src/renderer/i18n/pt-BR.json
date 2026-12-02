@@ -5698,6 +5698,8 @@
 	"bots.setup.jobPlaceholder": "Descreva a tarefa",
 	"bots.setup.later": "Adicionar depois",
 	"bots.setup.lastUsed": "Usado por último",
+	"bots.setup.yourRepos": "Seus repos",
+	"bots.setup.pickMore": "Você pode escolher mais de um.",
 	"bots.setup.change": "Alterar",
 	"bots.setup.answers": "Respostas da configuração",
 	"bots.setup.job.bugs": "Corrigir bugs conforme aparecem",
