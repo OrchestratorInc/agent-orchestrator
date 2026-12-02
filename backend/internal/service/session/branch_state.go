@@ -19,11 +19,12 @@ type branchStateWriter interface {
 const branchStateRemote = "origin"
 
 type branchTarget struct {
-	rec      domain.SessionRecord
-	branch   string // empty on a detached HEAD
-	head     string // detached HEAD commit
-	baseRefs []string
-	baseSHA  string
+	rec           domain.SessionRecord
+	branch        string // empty on a detached HEAD
+	head          string // detached HEAD commit
+	baseRefs      []string
+	baseSHA       string
+	defaultBranch string
 }
 
 // ReconcileBranchStates refreshes every live session's persisted branch facts.
@@ -94,11 +95,12 @@ func (s *Service) reconcileBranchStates(ctx context.Context, writer branchStateW
 			continue
 		}
 		repos[commonDir] = append(repos[commonDir], branchTarget{
-			rec:      rec,
-			branch:   branch,
-			head:     head,
-			baseRefs: branchBaseRefs(rec.Metadata.DiffBaseRef, defaultBranchForProject(project.rec, project.ok)),
-			baseSHA:  strings.TrimSpace(rec.Metadata.DiffBaseSHA),
+			rec:           rec,
+			branch:        branch,
+			head:          head,
+			baseRefs:      branchBaseRefs(rec.Metadata.DiffBaseRef, defaultBranchForProject(project.rec, project.ok)),
+			baseSHA:       strings.TrimSpace(rec.Metadata.DiffBaseSHA),
+			defaultBranch: defaultBranchForProject(project.rec, project.ok),
 		})
 	}
 	if full {
@@ -142,7 +144,12 @@ func (s *Service) reconcileBranchTarget(ctx context.Context, writer branchStateW
 		}
 	}
 	rec := target.rec
-	fingerprint := target.branch + " " + local + " " + remote + " " + base + " " + baseRef
+	prs, err := s.workspaceComparePRs(ctx, rec.ID)
+	if err != nil {
+		return err
+	}
+	pr, hasPR := selectWorkspaceComparePR(prs, target.defaultBranch)
+	fingerprint := target.branch + " " + local + " " + remote + " " + base + " " + baseRef + " " + pr.BaseSHA + " " + pr.HeadSHA + " " + pr.TargetBranch
 	if rec.BranchState != nil && s.branchTips[rec.ID] == fingerprint {
 		return nil
 	}
@@ -175,6 +182,19 @@ func (s *Service) reconcileBranchTarget(ctx context.Context, writer branchStateW
 			return nil
 		}
 		state.Commits = commits
+	}
+	if hasPR {
+		// Match the Files tab's ancestry-validated base selection. A fork's
+		// tracking ref can lag the PR target by thousands of mainline commits;
+		// those inherited commits are not this session's work.
+		compare := resolveWorkspaceCompare(ctx, root, base, "", target.defaultBranch, prs)
+		if compare.Mode == WorkspaceCompareBase {
+			commits, ok := gitRevListCount(ctx, root, compare.BaseSHA+".."+local)
+			if !ok {
+				return nil
+			}
+			state.Commits = commits
+		}
 	}
 	switch remote {
 	case "":

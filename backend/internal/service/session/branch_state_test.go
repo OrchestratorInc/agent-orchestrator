@@ -91,6 +91,54 @@ func TestReconcileSessionBranchStateTracksCommitsAndPushes(t *testing.T) {
 	}
 }
 
+// The fork's main can be far behind the upstream PR target even when every
+// commit on the feature branch has already been pushed.
+func TestReconcileBranchStateUsesPRTargetWithStaleFork(t *testing.T) {
+	repo := newPushableRepo(t)
+	forkBase := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
+	commitFile(t, repo, "upstream-a.go")
+	commitFile(t, repo, "upstream-b.go")
+	upstreamBase := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
+	runGit(t, repo, "checkout", "-b", "feat/x")
+	commitFile(t, repo, "task.go")
+	runGit(t, repo, "push", "-u", "origin", "feat/x")
+	head := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
+	st := &branchStateStore{fakeStore: newFakeStore()}
+	st.sessions["s1"] = domain.SessionRecord{ID: "s1", Metadata: domain.SessionMetadata{
+		WorkspacePath: repo, DiffBaseRef: "origin/main", DiffBaseSHA: forkBase,
+	}}
+	svc := &Service{store: st}
+	check := func(want int) {
+		t.Helper()
+		if err := svc.ReconcileSessionBranchState(context.Background(), "s1"); err != nil {
+			t.Fatal(err)
+		}
+		got := st.sessions["s1"].BranchState
+		if got == nil || got.Commits != want || got.Unpushed != 0 || got.RemoteBranch != "origin/feat/x" {
+			t.Fatalf("branch state = %+v, want %d commits pushed", got, want)
+		}
+	}
+	check(3)
+	// Only PR facts change: cached git tips must not hide the corrected count.
+	st.prs["s1"] = []domain.PullRequest{{BaseSHA: upstreamBase, HeadSHA: head, TargetBranch: "main"}}
+	check(1)
+	writes := st.writes
+	check(1)
+	if st.writes != writes {
+		t.Fatal("unchanged PR facts rewrote branch state")
+	}
+	// A newer provider base also invalidates the cache without moving local refs.
+	st.prs["s1"][0].BaseSHA = head
+	check(0)
+	// Missing PR objects must fall back to the locally available comparison.
+	st.prs["s1"][0].BaseSHA = strings.Repeat("f", 40)
+	check(3)
+	// Once the local base catches up, a stale provider snapshot cannot inflate it.
+	runGit(t, repo, "update-ref", "refs/remotes/origin/main", upstreamBase)
+	st.prs["s1"][0].BaseSHA = forkBase
+	check(1)
+}
+
 func TestReconcileBranchStatesFollowsTheWorktreeBranch(t *testing.T) {
 	repo := newPushableRepo(t)
 	worktree := filepath.Join(t.TempDir(), "wt")
