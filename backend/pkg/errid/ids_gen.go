@@ -2199,6 +2199,10 @@ const (
 	RuntimeConptyHostSpawnKilled ID = "1500000712"
 	// Starting the PTY host process for the agent failed. A child process exited with a failure status.
 	RuntimeConptyHostSpawnExitedNonZero ID = "1500000713"
+	// Starting the PTY host process for the agent failed. The PTY host process ended with a success status before it was ready, with no failure of its own recorded.
+	RuntimeConptyHostSpawnHostExitedClean ID = "1500000722"
+	// Starting the PTY host process for the agent failed. The PTY host process was still running but not ready when the wait ended.
+	RuntimeConptyHostSpawnHostStillStarting ID = "1500000723"
 	// Recording the started PTY host for the session failed. Cause unknown.
 	RuntimeConptyHostRegister ID = "1500000800"
 	// Recording the started PTY host for the session failed. The operation did not finish in the time allowed.
@@ -2211,6 +2215,20 @@ const (
 	RuntimeConptyHostRegisterDiskFull ID = "1500000805"
 	// Recording the started PTY host for the session failed. A lock is held by another process or a stale lock file remains.
 	RuntimeConptyHostRegisterLocked ID = "1500000810"
+	// The PTY host could not open its loopback listener. Cause unknown.
+	RuntimeConptyHostListen ID = "1500000900"
+	// The PTY host could not open its loopback listener. The OS refused access to a file, folder or action.
+	RuntimeConptyHostListenPermissionDenied ID = "1500000903"
+	// The PTY host could not open its loopback listener. A file, folder or port is held open by another process.
+	RuntimeConptyHostListenInUse ID = "1500000909"
+	// The PTY host could not start the agent's command in a terminal. Cause unknown.
+	RuntimeConptyHostPTYOpen ID = "1500001000"
+	// The PTY host could not start the agent's command in a terminal. The OS refused access to a file, folder or action.
+	RuntimeConptyHostPTYOpenPermissionDenied ID = "1500001003"
+	// The PTY host could not start the agent's command in a terminal. A file or folder that should exist does not.
+	RuntimeConptyHostPTYOpenNotFound ID = "1500001007"
+	// The PTY host could not start the agent's command in a terminal. A program AO needs to run is not installed or not on the PATH.
+	RuntimeConptyHostPTYOpenBinaryMissing ID = "1500001011"
 	// Starting a terminal attach process under a PTY failed. Cause unknown.
 	RuntimePtyexecSpawn ID = "1502000100"
 	// Starting a terminal attach process under a PTY failed. The operation did not finish in the time allowed.
@@ -2713,6 +2731,10 @@ const (
 const (
 	// The terminal start request is malformed.
 	RuntimeConptyCauseInvalidRequest Cause = 20
+	// The PTY host process ended with a success status before it was ready, with no failure of its own recorded.
+	RuntimeConptyCauseHostExitedClean Cause = 22
+	// The PTY host process was still running but not ready when the wait ended.
+	RuntimeConptyCauseHostStillStarting Cause = 23
 )
 
 // RuntimeRuntimeselect causes.
@@ -3036,9 +3058,13 @@ var (
 	// Reserving PTY host ownership for the session failed.
 	RuntimeConptyOwnershipReserveCauses = Causes{0: RuntimeConptyOwnershipReserve, CauseTimeout: RuntimeConptyOwnershipReserveTimeout, CauseCancelled: RuntimeConptyOwnershipReserveCancelled, CausePermissionDenied: RuntimeConptyOwnershipReservePermissionDenied, CauseDiskFull: RuntimeConptyOwnershipReserveDiskFull, CauseLocked: RuntimeConptyOwnershipReserveLocked}
 	// Starting the PTY host process for the agent failed.
-	RuntimeConptyHostSpawnCauses = Causes{0: RuntimeConptyHostSpawn, CauseTimeout: RuntimeConptyHostSpawnTimeout, CauseCancelled: RuntimeConptyHostSpawnCancelled, CausePermissionDenied: RuntimeConptyHostSpawnPermissionDenied, CauseNotFound: RuntimeConptyHostSpawnNotFound, CauseBinaryMissing: RuntimeConptyHostSpawnBinaryMissing, CauseKilled: RuntimeConptyHostSpawnKilled, CauseExitedNonZero: RuntimeConptyHostSpawnExitedNonZero}
+	RuntimeConptyHostSpawnCauses = Causes{0: RuntimeConptyHostSpawn, CauseTimeout: RuntimeConptyHostSpawnTimeout, CauseCancelled: RuntimeConptyHostSpawnCancelled, CausePermissionDenied: RuntimeConptyHostSpawnPermissionDenied, CauseNotFound: RuntimeConptyHostSpawnNotFound, CauseBinaryMissing: RuntimeConptyHostSpawnBinaryMissing, CauseKilled: RuntimeConptyHostSpawnKilled, CauseExitedNonZero: RuntimeConptyHostSpawnExitedNonZero, RuntimeConptyCauseHostExitedClean: RuntimeConptyHostSpawnHostExitedClean, RuntimeConptyCauseHostStillStarting: RuntimeConptyHostSpawnHostStillStarting}
 	// Recording the started PTY host for the session failed.
 	RuntimeConptyHostRegisterCauses = Causes{0: RuntimeConptyHostRegister, CauseTimeout: RuntimeConptyHostRegisterTimeout, CauseCancelled: RuntimeConptyHostRegisterCancelled, CausePermissionDenied: RuntimeConptyHostRegisterPermissionDenied, CauseDiskFull: RuntimeConptyHostRegisterDiskFull, CauseLocked: RuntimeConptyHostRegisterLocked}
+	// The PTY host could not open its loopback listener.
+	RuntimeConptyHostListenCauses = Causes{0: RuntimeConptyHostListen, CausePermissionDenied: RuntimeConptyHostListenPermissionDenied, CauseInUse: RuntimeConptyHostListenInUse}
+	// The PTY host could not start the agent's command in a terminal.
+	RuntimeConptyHostPTYOpenCauses = Causes{0: RuntimeConptyHostPTYOpen, CausePermissionDenied: RuntimeConptyHostPTYOpenPermissionDenied, CauseNotFound: RuntimeConptyHostPTYOpenNotFound, CauseBinaryMissing: RuntimeConptyHostPTYOpenBinaryMissing}
 	// Starting a terminal attach process under a PTY failed.
 	RuntimePtyexecSpawnCauses = Causes{0: RuntimePtyexecSpawn, CauseTimeout: RuntimePtyexecSpawnTimeout, CauseCancelled: RuntimePtyexecSpawnCancelled, CausePermissionDenied: RuntimePtyexecSpawnPermissionDenied, CauseNotFound: RuntimePtyexecSpawnNotFound, CauseBinaryMissing: RuntimePtyexecSpawnBinaryMissing}
 	// Starting the agent's terminal failed in both the direct PTY host and the tmux fallback.

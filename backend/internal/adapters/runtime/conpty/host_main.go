@@ -4,6 +4,8 @@
 package conpty
 
 import (
+	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
+
 	"context"
 	"fmt"
 	"io"
@@ -35,6 +37,11 @@ func RunHost(args []string, stdout io.Writer) int {
 		return 1
 	}
 
+	// Where to record a failed startup step for the daemon; the agent's own
+	// environment never carries it.
+	startFailure := os.Getenv(hostStartFailureEnv)
+	_ = os.Unsetenv(hostStartFailureEnv)
+
 	sessionID := args[0]
 	cwd := args[1]
 	shellCmd := args[2]
@@ -55,6 +62,7 @@ func RunHost(args []string, stdout io.Writer) int {
 	// Bind before creating the PTY so we can report READY atomically.
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
+		recordHostStartFailure(startFailure, errid.RuntimeConptyHostListenCauses, err)
 		fmt.Fprintf(os.Stderr, "pty-host [%s]: listen: %v\n", sessionID, err)
 		return 1
 	}
@@ -79,6 +87,7 @@ func RunHost(args []string, stdout io.Writer) int {
 	} else {
 		pty, err = newConPTY(cwd, shellCmd, shellArgs, cols, rows)
 		if err != nil {
+			recordHostStartFailure(startFailure, errid.RuntimeConptyHostPTYOpenCauses, err)
 			_ = ln.Close()
 			fmt.Fprintf(os.Stderr, "pty-host [%s]: newConPTY: %v\n", sessionID, err)
 			return 1

@@ -74,7 +74,8 @@ func defaultSpawnHost(ctx context.Context, sessionID, cwd string, argv []string,
 
 	cmd := exec.CommandContext(ctx, exe, args...) //nolint:forbidigo // detached ConPTY host requires specialized creation flags
 	cmd.Dir = cwd
-	cmd.Env = merged
+	startFailure := newHostStartFailurePath()
+	cmd.Env = append(merged, hostStartFailureEnv+"="+startFailure)
 
 	// Windows process-creation flags: detached + hidden console.
 	// ponytail: DETACHED_PROCESS puts the child in its own console; without it
@@ -139,19 +140,32 @@ func defaultSpawnHost(ctx context.Context, sessionID, cwd string, argv []string,
 	select {
 	case r := <-readyC:
 		if r.err != nil {
-			pid, err := cleanupStartedHostFailure(cmd.Process.Pid, r.err, cmd.Process.Kill)
+			// How the host ended is read before the kill below can change it.
+			exited, exitErr := waitWithin(waitOnce(cmd), hostExitGrace)
+			pid, err := cleanupStartedHostFailure(cmd.Process.Pid, hostStartFailure(r.err, exited, exitErr, startFailure), cmd.Process.Kill)
 			return "", pid, err
 		}
+		_ = os.Remove(startFailure)
 		// Unref: detach stdout so the child is not blocked, then release reference
 		// so our process can exit while the child keeps running.
 		stdout.Close()
 		cmd.Process.Release() // nolint: errcheck - best-effort detach
 		return r.addr, cmd.Process.Pid, nil
 	case <-timer.C:
-		pid, err := cleanupStartedHostFailure(cmd.Process.Pid, fmt.Errorf("conpty spawn: pty-host startup timeout (%s)", spawnReadyTimeout), cmd.Process.Kill)
+		exited, exitErr := waitWithin(waitOnce(cmd), 0)
+		pid, err := cleanupStartedHostFailure(cmd.Process.Pid, hostStartFailure(
+			fmt.Errorf("conpty spawn: pty-host startup timeout (%s)", spawnReadyTimeout), exited, exitErr, startFailure), cmd.Process.Kill)
 		return "", pid, err
 	case <-ctx.Done():
 		pid, err := cleanupStartedHostFailure(cmd.Process.Pid, ctx.Err(), cmd.Process.Kill)
 		return "", pid, err
 	}
+}
+
+// waitOnce collects the host's exit in the background, once; the result is
+// read when the host failed to start.
+func waitOnce(cmd *exec.Cmd) <-chan error {
+	waited := make(chan error, 1)
+	go func() { waited <- cmd.Wait() }()
+	return waited
 }

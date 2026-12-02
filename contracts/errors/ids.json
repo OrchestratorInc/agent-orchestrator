@@ -7128,6 +7128,18 @@
                 {
                   "number": 13,
                   "shared": true
+                },
+                {
+                  "number": 22,
+                  "name": "HostExitedClean",
+                  "meaning": "The PTY host process ended with a success status before it was ready, with no failure of its own recorded",
+                  "status": "active"
+                },
+                {
+                  "number": 23,
+                  "name": "HostStillStarting",
+                  "meaning": "The PTY host process was still running but not ready when the wait ended",
+                  "status": "active"
                 }
               ]
             },
@@ -7156,6 +7168,44 @@
                 },
                 {
                   "number": 10,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 9,
+              "name": "HostListen",
+              "file": "host_main.go",
+              "meaning": "The PTY host could not open its loopback listener",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 9,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 10,
+              "name": "HostPTYOpen",
+              "file": "host_main.go",
+              "meaning": "The PTY host could not start the agent's command in a terminal",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 7,
+                  "shared": true
+                },
+                {
+                  "number": 11,
                   "shared": true
                 }
               ]

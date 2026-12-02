@@ -35,7 +35,8 @@ func defaultSpawnHost(ctx context.Context, sessionID, cwd string, argv []string,
 	// must survive cancellation of the request that created it.
 	cmd := exec.Command(exe, args...) //nolint:forbidigo // detached PTY host must outlive request cancellation
 	cmd.Dir = cwd
-	cmd.Env = merged
+	startFailure := newHostStartFailurePath()
+	cmd.Env = append(merged, hostStartFailureEnv+"="+startFailure)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 
 	// Use explicit files instead of Cmd.StdoutPipe or a non-file Stderr writer.
@@ -63,6 +64,10 @@ func defaultSpawnHost(ctx context.Context, sessionID, cwd string, argv []string,
 		return "", 0, fmt.Errorf("%s pty spawn: start: %w", runtime.GOOS, err)
 	}
 	_ = childStdout.Close()
+	// One wait for the host's whole life: it reaps the host if it exits while
+	// this daemon runs, and keeps its exit status when it fails to start.
+	waited := make(chan error, 1)
+	go func() { waited <- cmd.Wait() }()
 
 	type readyResult struct {
 		addr string
@@ -94,22 +99,28 @@ func defaultSpawnHost(ctx context.Context, sessionID, cwd string, argv []string,
 	select {
 	case result := <-readyC:
 		if result.err != nil {
-			stopFailedUnixSpawn(cmd, stdout, stderrFile)
-			return "", 0, result.err
+			// How the host ended is read before the kill below can change it.
+			exited, exitErr := waitWithin(waited, hostExitGrace)
+			stopFailedUnixSpawn(cmd, stdout, stderrFile, waited, exited)
+			return "", 0, hostStartFailure(result.err, exited, exitErr, startFailure)
 		}
 		pid := cmd.Process.Pid
 		_ = stdout.Close()
 		_ = stderrFile.Close()
-		// Reap the host if it exits while this daemon is still running. Waiting
-		// in a goroutine does not tie the child's lifetime to the parent; Setsid
+		_ = os.Remove(startFailure)
+		// The wait above reaps the host if it exits while this daemon is still
+		// running. It does not tie the child's lifetime to the parent; Setsid
 		// still lets it survive daemon exit, after which init/launchd adopts it.
-		go func() { _ = cmd.Wait() }()
 		return result.addr, pid, nil
 	case <-timer.C:
-		stopFailedUnixSpawn(cmd, stdout, stderrFile)
-		return "", 0, fmt.Errorf("%s pty spawn: pty-host startup timeout (%s)", runtime.GOOS, spawnReadyTimeout)
+		exited, exitErr := waitWithin(waited, 0)
+		stopFailedUnixSpawn(cmd, stdout, stderrFile, waited, exited)
+		return "", 0, hostStartFailure(fmt.Errorf("%s pty spawn: pty-host startup timeout (%s)", runtime.GOOS, spawnReadyTimeout),
+			exited, exitErr, startFailure)
 	case <-ctx.Done():
-		stopFailedUnixSpawn(cmd, stdout, stderrFile)
+		exited, _ := waitWithin(waited, 0)
+		stopFailedUnixSpawn(cmd, stdout, stderrFile, waited, exited)
+		_ = os.Remove(startFailure)
 		return "", 0, ctx.Err()
 	}
 }
@@ -123,11 +134,11 @@ func readUnixSpawnDiagnostics(stderr *os.File) string {
 	return string(buf[:n])
 }
 
-func stopFailedUnixSpawn(cmd *exec.Cmd, stdout, stderr *os.File) {
+func stopFailedUnixSpawn(cmd *exec.Cmd, stdout, stderr *os.File, waited <-chan error, exited bool) {
 	_ = stdout.Close()
 	_ = stderr.Close()
-	if cmd.Process != nil {
+	if cmd.Process != nil && !exited {
 		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
+		<-waited
 	}
 }
