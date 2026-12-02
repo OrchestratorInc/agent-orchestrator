@@ -117,7 +117,7 @@ ao automation update <id> [flags]
 | `--enabled bool` | Enable or disable future dispatch |
 | `--json` | Print JSON |
 
-At least one update flag is required. Omitted flags keep their current values. Changing `--harness` clears the stored model and effort unless `--model` or `--effort` is passed in the same command. A schedule cannot become a called automation, or the reverse. `--rrule` and `--cron` are mutually exclusive.
+At least one update flag is required. Omitted flags keep their current values. Changing `--harness` clears the stored model and effort. To set either one for the new harness, pass `--model` or `--effort` in the same command; a field you do not pass stays cleared. A schedule cannot become a called automation, or the reverse. `--rrule` and `--cron` are mutually exclusive.
 
 ---
 
