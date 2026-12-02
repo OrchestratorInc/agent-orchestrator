@@ -205,10 +205,20 @@ const timeFormatter = new Intl.DateTimeFormat(undefined, {
 	minute: "2-digit",
 	hourCycle: "h23",
 });
-const dateFormatter = new Intl.DateTimeFormat(undefined, {
+const dateTimeFormatter = new Intl.DateTimeFormat(undefined, {
 	month: "short",
 	day: "numeric",
+	hour: "2-digit",
+	minute: "2-digit",
+	hourCycle: "h23",
+});
+const yearDateTimeFormatter = new Intl.DateTimeFormat(undefined, {
 	year: "numeric",
+	month: "short",
+	day: "numeric",
+	hour: "2-digit",
+	minute: "2-digit",
+	hourCycle: "h23",
 });
 
 const ORIGIN_REPORT_COLLAPSE_AT = 600;
@@ -1322,7 +1332,7 @@ export function formatMessageTimestamp(iso: string, now = new Date()): string {
 	const daysAgo = Math.round((today - messageDay) / 86_400_000);
 	if (daysAgo === 0) return timeFormatter.format(parsed);
 	if (daysAgo === 1) return `Yesterday · ${timeFormatter.format(parsed)}`;
-	return dateFormatter.format(parsed);
+	return (parsed.getFullYear() === now.getFullYear() ? dateTimeFormatter : yearDateTimeFormatter).format(parsed);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1756,7 +1766,7 @@ function AutomationMessageFrame({
 			<div className="mb-1.5 flex min-w-0 items-center gap-2 text-xs font-medium text-muted-foreground">
 				<CircleAlert aria-hidden="true" className="size-3.5 shrink-0 text-logo-accent" />
 				<span className="min-w-0 truncate">{label}</span>
-				<span className="ml-auto shrink-0 font-normal tabular-nums">{formatTime(createdAt)}</span>
+				<span className="ml-auto shrink-0 font-normal tabular-nums">{formatMessageTimestamp(createdAt)}</span>
 			</div>
 			{children}
 		</div>

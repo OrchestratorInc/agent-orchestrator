@@ -400,7 +400,7 @@ function WorkerUpdateRow({ update, initiallyOpen = false }: { update: WorkerUpda
 						<span className={cn("shrink-0", attention && "font-medium text-status-needs-you")}>{state.label}</span>
 					) : null}
 					<span className="min-w-0 flex-1 truncate transition-colors group-hover:text-foreground">{headline}</span>
-					<span className="shrink-0 tabular-nums">{formatTime(update.createdAt)}</span>
+					<span className="shrink-0 tabular-nums">{formatMessageTimestamp(update.createdAt)}</span>
 					<ChevronRight
 						aria-hidden="true"
 						className={cn("size-3 shrink-0 transition-transform motion-reduce:transition-none", open && "rotate-90")}
@@ -693,7 +693,7 @@ function SenderRow({ avatar, createdAt, body, queued, children }: { avatar: Reac
 			<Folded watch={body}>
 				{/* The name and time float into the message's first line; the rest wraps under the name. */}
 				<span className="float-right ml-3 text-xs leading-[calc(var(--chat-readable-font-size)*1.58)] tabular-nums text-muted-foreground">
-					{formatTime(createdAt)}
+					{formatMessageTimestamp(createdAt)}
 				</span>
 				{children}
 				<AgentProse text={body} />
