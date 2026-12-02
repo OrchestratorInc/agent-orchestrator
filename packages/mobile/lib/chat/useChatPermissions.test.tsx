@@ -4,7 +4,7 @@ import type { ChatConfigOption, ConversationSnapshot } from "./types";
 
 vi.mock("react-native", () => ({ BackHandler: { addEventListener: () => ({ remove: () => {} }) }, Keyboard: { addListener: () => ({ remove: () => {} }) } }));
 
-import { useChatPermissions } from "./useChatPermissions";
+import { permissionChoices, useChatPermissions } from "./useChatPermissions";
 
 const snapshot = (over: Partial<ConversationSnapshot> = {}): ConversationSnapshot => ({
 	conversationId: "c",
@@ -77,5 +77,21 @@ describe("chat permissions", () => {
 	it("is busy while the conversation cannot take a change", () => {
 		render({ disabled: true });
 		expect(permissions.busy).toBe(true);
+	});
+
+	// Don't Ask refuses what is not allowed: AO has no mode for it, and it must
+	// not share Manual's hand, so it is marked to take its own icon.
+	it("marks Claude's Don't Ask, and only it, as refusing", () => {
+		const options: ChatConfigOption[] = [{ id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "default", choices: [
+			{ value: "default", name: "Manual", permissionMode: "default" },
+			{ value: "dontAsk", name: "Don't Ask" },
+			{ value: "bypassPermissions", name: "Bypass Permissions", permissionMode: "bypass-permissions" },
+		] }];
+		const { choices } = permissionChoices(snapshot({ capabilities: ["config_options"] }), [], options);
+		expect(choices.map((choice) => [choice.value, Boolean(choice.refuses), choice.look])).toEqual([
+			["default", false, "default"],
+			["dontAsk", true, undefined],
+			["bypassPermissions", false, "bypass-permissions"],
+		]);
 	});
 });

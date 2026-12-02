@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useRef } from "react";
+import { isDontAskChoice } from "../../../shared/chat/config-options";
 import type { PermissionChoice } from "../permission-picker";
 import { useEffortSliderSwitch } from "../useEffortSlider";
 import { approvalLook } from "./approvalCopy";
@@ -28,6 +29,7 @@ export function permissionChoices(snapshot: Pick<ConversationSnapshot, "harness"
 		description: choice.description,
 		selected: choice.selected,
 		look: choice.permissionMode ? approvalLook(snapshot.harness, choice.permissionMode) : undefined,
+		refuses: !choice.permissionMode && isDontAskChoice({ value: choice.value, name: choice.label }),
 		permissionMode: choice.permissionMode,
 	})) ?? [];
 	return { row, choices };

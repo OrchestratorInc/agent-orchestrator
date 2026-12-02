@@ -228,6 +228,16 @@ export function resolveImplicitChoice<O extends ConfigOption>(option: O): O {
 }
 
 /** Ask is an execution mode only when the same option advertises Agent; otherwise it is an approval policy. */
+/**
+ * Claude's Don't Ask: it refuses whatever is not already allowed and never
+ * asks. AO has no mode for it, so it carries no permission mode, yet it is the
+ * opposite of Manual, whose hand it would otherwise share: both clients give
+ * it a mark of its own.
+ */
+export function isDontAskChoice(choice: Pick<ConfigChoice, "name" | "value">): boolean {
+	return /^dont[\s_-]?ask$/i.test(choice.value.trim()) || /^don['’]?t ask$/i.test(choice.name.trim());
+}
+
 export function executionChoiceValues(choices: ConfigChoice[]): Set<string> {
 	const values = new Set<string>();
 	const hasAgent = choices.some((choice) => executionChoiceMatches(choice, "agent"));

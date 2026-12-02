@@ -2,6 +2,7 @@ import Hand from "lucide-react-native/icons/hand";
 import PencilLine from "lucide-react-native/icons/pencil-line";
 import ShieldAlert from "lucide-react-native/icons/shield-alert";
 import ShieldCheck from "lucide-react-native/icons/shield-check";
+import ShieldX from "lucide-react-native/icons/shield-x";
 import { memo, useEffect, useRef, type ComponentType } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { Pressable } from "react-native-gesture-handler";
@@ -35,6 +36,8 @@ export type PermissionChoice = {
 	selected: boolean;
 	/** The mode whose icon and colour it takes (see approvalLook); none for an agent's own tier. */
 	look?: ApprovalMode;
+	/** Claude's Don't Ask, which refuses what is not allowed: its own mark, not Manual's hand (isDontAskChoice). */
+	refuses?: boolean;
 };
 
 // Every button this tall: a full thumb's press, whatever its name.
@@ -60,8 +63,9 @@ export function permissionGridHeight(count: number): number {
 
 type LucideIcon = ComponentType<{ size?: number; color?: string; strokeWidth?: number }>;
 
-/** Desktop's permission icons: asking first, accepting edits, approving routine actions, never asking. */
-function permissionIcon(look: ApprovalMode | undefined): LucideIcon {
+/** Desktop's permission icons: asking first, accepting edits, approving routine actions, never asking, refusing what is not allowed. */
+function permissionIcon(look: ApprovalMode | undefined, refuses?: boolean): LucideIcon {
+	if (refuses) return ShieldX;
 	if (look === "bypass-permissions") return ShieldAlert;
 	if (look === "accept-edits") return PencilLine;
 	if (look === "auto") return ShieldCheck;
@@ -88,7 +92,7 @@ export function PermissionPickerButton({ slider, choices, disabled, onPress, tes
 	const t = useTheme();
 	const open = useEffortSliderSwitchOpen(slider) && !disabled && choices.length > 0;
 	const current = choices.find((choice) => choice.selected);
-	const Icon = permissionIcon(current?.look);
+	const Icon = permissionIcon(current?.look, current?.refuses);
 	// Once per physical touch, and still for a screen reader (see useTouchDownPress).
 	const press = useTouchDownPress(() => {
 		haptics.tap();
@@ -174,7 +178,7 @@ export function PermissionPicker({ choices, onChoose, visible = true }: { choice
 				{rows.map((pair) => (
 					<View key={pair[0].value} style={styles.row}>
 						{pair.map((choice) => {
-							const Icon = permissionIcon(choice.look);
+							const Icon = permissionIcon(choice.look, choice.refuses);
 							const warning = warns(choice.look);
 							return (
 								<Pressable

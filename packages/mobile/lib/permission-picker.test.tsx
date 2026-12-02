@@ -33,6 +33,7 @@ vi.mock("lucide-react-native/icons/hand", () => ({ default: "Hand" }));
 vi.mock("lucide-react-native/icons/pencil-line", () => ({ default: "PencilLine" }));
 vi.mock("lucide-react-native/icons/shield-alert", () => ({ default: "ShieldAlert" }));
 vi.mock("lucide-react-native/icons/shield-check", () => ({ default: "ShieldCheck" }));
+vi.mock("lucide-react-native/icons/shield-x", () => ({ default: "ShieldX" }));
 vi.mock("./ThemeProvider", () => ({ useTheme: () => fixtures.theme, useThemedStyles: (make: (theme: object) => object) => make(fixtures.theme) }));
 vi.mock("./haptics", () => ({ haptics: { tap: fixtures.tap, select: fixtures.select } }));
 vi.mock("./composer-overlay", async () => {
@@ -104,6 +105,13 @@ describe("permission picker", () => {
 	it("draws an agent's own tier, which maps to no mode, as asking", () => {
 		act(() => { renderer = create(<PermissionPicker choices={[{ value: "plan", label: "Plan", selected: true }]} onChoose={() => {}} />); });
 		expect(all("Hand")).toHaveLength(1);
+	});
+
+	// Don't Ask refuses what is not allowed: not Manual's hand, a mark of its own.
+	it("draws Claude's Don't Ask with its own mark, not asking's hand", () => {
+		act(() => { renderer = create(<PermissionPicker choices={[{ value: "default", label: "Manual", selected: false, look: "default" }, { value: "dontAsk", label: "Don't Ask", selected: true, refuses: true }]} onChoose={() => {}} />); });
+		expect(all("Hand")).toHaveLength(1);
+		expect(all("ShieldX")).toHaveLength(1);
 	});
 
 	it("chooses a mode, ticking only on a change, and never on the touch that opened it", () => {

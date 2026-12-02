@@ -19,7 +19,7 @@
 
 import { uiUsage, useTelemetrySurface } from "../../lib/ui-usage-telemetry";
 import { Fragment, useMemo, useState, type FocusEvent, type ReactNode } from "react";
-import { Check, ChevronDown, Hand, ListTodo, PencilLine, ShieldAlert, ShieldCheck, SlidersHorizontal, TriangleAlert, type AppIcon } from "@/components/app-icons";
+import { Check, ChevronDown, Hand, ListTodo, PencilLine, ShieldAlert, ShieldCheck, ShieldX, SlidersHorizontal, TriangleAlert, type AppIcon } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import {
 	OptionMenu,
@@ -57,6 +57,7 @@ import {
 	optionIsEnabled,
 	partitionConfigOptions,
 	toggleValue,
+	isDontAskChoice,
 } from "../../../../../packages/shared/chat/config-options";
 import type {
 	ApprovalMode,
@@ -602,7 +603,7 @@ export function TurnSettingsBar({
 								disabled={optionDisabled}
 								onChange={(value) => applyOption(shownModeOption.id, value)}
 								footer={rememberAction}
-								leadIcon={unified ? permissionIcon(shownModeOption.choices.find((choice) => choice.value === shownModeOption.currentValue)?.permissionMode) : undefined}
+								leadIcon={unified ? modeChoiceIcon(shownModeOption.choices.find((choice) => choice.value === shownModeOption.currentValue)) : undefined}
 								showCaret
 							/>
 						) : showApprovalMode && onChange ? (
@@ -1177,6 +1178,7 @@ function ConfigOptionPicker({
 					<PermissionRow
 						key={choice.value}
 						mode={choice.permissionMode}
+						refuses={!choice.permissionMode && isDontAskChoice(choice)}
 						title={choice.name}
 						description={choice.description}
 						active={choice.value === option.currentValue}
@@ -1339,16 +1341,24 @@ function permissionLook(harness: string | undefined, mode: ApprovalMode): Approv
 	return mode === "default" ? "bypass-permissions" : mode === "accept-edits" ? "default" : mode;
 }
 
-function permissionIcon(mode: ApprovalMode | undefined): AppIcon {
+/** `refuses`: Claude's Don't Ask, which refuses what is not allowed and so takes its own mark, not Manual's hand. */
+function permissionIcon(mode: ApprovalMode | undefined, refuses?: boolean): AppIcon {
+	if (refuses) return ShieldX;
 	if (mode === "bypass-permissions") return ShieldAlert;
 	if (mode === "accept-edits") return PencilLine;
 	if (mode === "auto") return ShieldCheck;
 	return Hand;
 }
 
+/** An agent's own mode choice's icon: its AO mode's, or Don't Ask's own. */
+function modeChoiceIcon(choice: ChatConfigOption["choices"][number] | undefined): AppIcon {
+	return permissionIcon(choice?.permissionMode, Boolean(choice && !choice.permissionMode && isDontAskChoice(choice)));
+}
+
 /** One permission mode: what it is called, what it lets the agent do, and whether it is on. */
 function PermissionRow({
 	mode,
+	refuses,
 	title,
 	description,
 	active,
@@ -1356,6 +1366,8 @@ function PermissionRow({
 	onSelect,
 }: {
 	mode?: ApprovalMode;
+	/** An agent's mode that refuses what is not allowed (isDontAskChoice). */
+	refuses?: boolean;
 	title: string;
 	description?: string;
 	active: boolean;
@@ -1363,7 +1375,7 @@ function PermissionRow({
 	disabled?: boolean;
 	onSelect: () => void;
 }) {
-	const Icon = permissionIcon(mode);
+	const Icon = permissionIcon(mode, refuses);
 	const unrestricted = mode === "bypass-permissions";
 	return (
 		<OptionMenuItem active={active} radio disabled={disabled} onSelect={onSelect} className="items-start gap-3 whitespace-normal">
