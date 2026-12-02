@@ -2477,3 +2477,52 @@ func TestShortenedRecordAgreesWithMarkerTextInTheBrief(t *testing.T) {
 		t.Fatal("a different brief agrees with the record")
 	}
 }
+
+func TestTaskStartPrintsWhatItPicked(t *testing.T) {
+	d := newTaskDaemon(t)
+	d.set("GET /api/v1/projects/repo", 200, `{"project":{"id":"repo","path":"/tmp/repo","config":{"agentConfig":{"effort":"high"},"worker":{"agent":"claude-code","agentConfig":{"model":"opus"}}}}}`)
+	d.set("POST /api/v1/orchestrators/delegate", 202, `{"ok":true,"workerId":"repo-1"}`)
+	d.set("GET /api/v1/sessions/repo-1", 200, `{"session":{"id":"repo-1","harness":"claude-code","model":"opus","effort":"high","mode":"chat","provisionState":"provisioning"}}`)
+
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "start", "fix calc", "--project", "repo", "--worker")
+	if err != nil {
+		t.Fatalf("exit = %d: %v", ExitCode(err), err)
+	}
+	want := "  sessions: repo-1\n  agent: claude-code (project worker agent)\n  model: opus (project worker model)\n  effort: high (project effort)\n"
+	if !strings.HasSuffix(out, want) {
+		t.Fatalf("stdout = %q, want suffix %q", out, want)
+	}
+
+	out, _, err = executeCLI(t, fakeClockDeps(), "task", "start", "fix calc", "--project", "repo", "--worker", "--json")
+	if err != nil {
+		t.Fatalf("exit = %d: %v", ExitCode(err), err)
+	}
+	decodeTaskResult(t, out)
+
+	cfg := &projectConfig{
+		AgentConfig:  agentConfig{Model: "sonnet"},
+		Worker:       roleOverride{Agent: "claude-code", AgentConfig: agentConfig{Model: "opus", Effort: "high"}},
+		Orchestrator: roleOverride{AgentConfig: agentConfig{Effort: "low"}},
+	}
+	cases := []struct {
+		name string
+		sess taskSession
+		cfg  *projectConfig
+		opts taskStartOptions
+		want []string
+	}{
+		{"flag agent skips the worker role's model", taskSession{Harness: "codex", Model: "opus"}, cfg, taskStartOptions{worker: true, agent: "codex"},
+			[]string{"agent: codex (--agent)", "model: opus", "effort: agent default"}},
+		{"project model", taskSession{Harness: "codex", Model: "sonnet"}, cfg, taskStartOptions{worker: true, agent: "codex"},
+			[]string{"agent: codex (--agent)", "model: sonnet (project model)", "effort: agent default"}},
+		{"orchestrator role without an agent", taskSession{Harness: "codex", Effort: "low"}, cfg, taskStartOptions{},
+			[]string{"agent: codex", "model: agent default", "effort: low (project orchestrator effort)"}},
+		{"no project config", taskSession{Harness: "codex", Model: "gpt"}, nil, taskStartOptions{},
+			[]string{"agent: codex", "model: gpt", "effort: agent default"}},
+	}
+	for _, tc := range cases {
+		if got := taskPicks(tc.sess, tc.cfg, tc.opts); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: picks = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}

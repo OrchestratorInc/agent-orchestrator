@@ -96,6 +96,7 @@ type taskResult struct {
 	waitInterrupted bool
 	// unread marks a status synthesized without a successful read (not printed).
 	unread bool
+	picks  []string
 }
 
 // taskExitError carries a task outcome's exit code to the process entrypoint.
@@ -181,7 +182,9 @@ func newTaskStartCommand(ctx *commandContext) *cobra.Command {
 			// A result already settled as "submitted, not confirmed" (exit 4)
 			// carries its own instructions; a wait would replace them.
 			if opts.wait && !res.waitTimedOut && (res.Status == taskStatusStarting || res.Status == taskStatusQueued || res.Status == taskStatusRunning) {
+				picks := res.picks
 				res = ctx.waitTask(runCtx, res, opts.timeout)
+				res.picks = picks
 			}
 			return writeTaskResult(cmd, res, opts.json)
 		},
@@ -407,6 +410,11 @@ func writeTaskResult(cmd *cobra.Command, res taskResult, asJSON bool) error {
 				return err
 			}
 		}
+		for _, pick := range res.picks {
+			if _, err := fmt.Fprintf(out, "  %s\n", pick); err != nil {
+				return err
+			}
+		}
 		if res.Fix != "" {
 			if _, err := fmt.Fprintf(out, "  fix: %s\n", res.Fix); err != nil {
 				return err
@@ -452,7 +460,46 @@ func (c *commandContext) startTask(ctx context.Context, brief string, opts taskS
 		return failedTask("", nil, err.Error(), ""), nil
 	}
 	res := c.createTask(ctx, project, brief, opts)
+	if !opts.json && len(res.SessionIDs) > 0 {
+		if sess, err := c.fetchTaskSession(ctx, res.SessionIDs[0]); err == nil {
+			res.picks = taskPicks(sess, project.Config, opts)
+		}
+	}
 	return res, nil
+}
+
+func taskPicks(sess taskSession, cfg *projectConfig, opts taskStartOptions) []string {
+	if cfg == nil {
+		cfg = &projectConfig{}
+	}
+	role, name := cfg.Orchestrator, "orchestrator"
+	if opts.worker {
+		role, name = cfg.Worker, "worker"
+	}
+	agent := sess.Harness
+	switch {
+	case strings.TrimSpace(opts.agent) != "":
+		agent += " (--agent)"
+	case role.Agent == sess.Harness:
+		agent += " (project " + name + " agent)"
+	}
+	roleApplies := role.Agent == "" || role.Agent == sess.Harness
+	pick := func(what, value, roleValue, projectValue string) string {
+		switch {
+		case value == "":
+			value = "agent default"
+		case roleApplies && value == roleValue:
+			value += " (project " + name + " " + what + ")"
+		case value == projectValue:
+			value += " (project " + what + ")"
+		}
+		return what + ": " + value
+	}
+	return []string{
+		"agent: " + agent,
+		pick("model", sess.Model, role.AgentConfig.Model, cfg.AgentConfig.Model),
+		pick("effort", sess.Effort, role.AgentConfig.Effort, cfg.AgentConfig.Effort),
+	}
 }
 
 func (c *commandContext) createTask(ctx context.Context, project projectDetails, brief string, opts taskStartOptions) taskResult {
@@ -750,6 +797,8 @@ type taskSession struct {
 	ID             string    `json:"id"`
 	CreatedAt      time.Time `json:"createdAt"`
 	Harness        string    `json:"harness"`
+	Model          string    `json:"model"`
+	Effort         string    `json:"effort"`
 	Mode           string    `json:"mode"`
 	IsTerminated   bool      `json:"isTerminated"`
 	ProvisionState string    `json:"provisionState"`
