@@ -1539,7 +1539,8 @@ describe("Sidebar", () => {
 		expect(within(section).queryByText("Refused start")).toBeNull();
 		expect(document.querySelector('li[data-project-id="agent-refused"]')).toBeNull();
 		await user.click(within(section).getByRole("button", { name: "Open a new agent" }));
-		expect(useUiStore.getState().newTaskRequest?.projectId).toBe(STANDALONE_WORKSPACE_ID);
+		// The standalone chooser (Local or Cloud) takes it from here.
+		expect(useUiStore.getState().standaloneAgentRequest).toMatchObject({ hostId: undefined });
 	});
 
 	it("collapses the Scratchpad section from its header", async () => {
