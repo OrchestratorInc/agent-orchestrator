@@ -611,7 +611,8 @@ New (`historical: false`) PR outcomes add:
   they also carry `$os`, `platform` and `arch`, whichever client launched the
   daemon.
 - `surface` is `desktop`, `mobile`, or `cli`, as above.
-- `created_by` is `user`, `orchestrator` (an orchestrator ran `ao spawn`),
+- `created_by` is `user` (including an automation a person ran with Run
+  now), `orchestrator` (an orchestrator ran `ao spawn`),
   `scheduled` (an automation's schedule), or `automation` (issue intake, or a
   worker session starting another session). It is stored in the local
   database next to the session. Sessions created before this was recorded

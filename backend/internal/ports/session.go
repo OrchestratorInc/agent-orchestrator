@@ -28,7 +28,8 @@ type SpawnConfig struct {
 	AutomationID domain.AutomationID
 	// ManualStart marks an automation run a person started just now (Run
 	// now). The automatic-start pause neither refuses it nor counts its
-	// failure, as for any other manual start.
+	// failure, as for any other manual start, and telemetry reports it as
+	// created by the user rather than the schedule.
 	ManualStart bool
 	// ClientRequestID and hash identify one optional interactive create request.
 	ClientRequestID   string
