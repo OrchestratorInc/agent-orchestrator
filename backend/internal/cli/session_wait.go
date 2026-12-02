@@ -72,18 +72,18 @@ session and wait for its reply, use ` + "`ao send --wait`" + `: a message can re
 the agent after ` + "`ao send`" + ` returns, so a wait started then can see the
 idle state from before the message.
 
-Exit codes: 0 the agent finished its turn, exited or was terminated; 5 the
-session waits for an answer or an approval; 124 no session settled before
---timeout; 4 refused by the grant; 1 the session failed to start, its agent
-reports no activity, the daemon could not verify it after a restart, or any
-other failure.`,
+Exit codes: 0 the agent finished its turn or exited; 3 the session waits for
+an answer or an approval; 4 no session settled before --timeout; 5 refused by
+the grant; 1 the session was terminated or failed to start, its agent reports
+no activity, the daemon could not verify it after a restart, or any other
+failure.`,
 		Args: usageArgs(cobra.MinimumNArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return ctx.waitForSessions(cmd, args, opts)
 		},
 	}
 	f := cmd.Flags()
-	f.DurationVar(&opts.timeout, "timeout", 10*time.Minute, "Give up after this long and exit 124")
+	f.DurationVar(&opts.timeout, "timeout", 10*time.Minute, "Give up after this long and exit 4")
 	f.DurationVar(&opts.interval, "interval", 2*time.Second, "Time between checks")
 	f.BoolVar(&opts.json, "json", false, "Output as JSON")
 	return cmd
@@ -188,6 +188,8 @@ func (c *commandContext) waitForSessions(cmd *cobra.Command, ids []string, opts 
 			switch state {
 			case "needs_input":
 				return exitError{code: exitNeedsInput, err: fmt.Errorf("%s waits for an answer", id)}
+			case "terminated":
+				return fmt.Errorf("%s was terminated", id)
 			case "failed":
 				return fmt.Errorf("%s failed to start", id)
 			case "unverified":

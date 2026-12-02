@@ -393,7 +393,7 @@ Only `read` is a hard limit. A token that can start or message a session can hav
 
 Inside a session, `AO_TOKEN` is not used: the session is the caller, so a token exported in your shell profile does not change the sessions the app starts.
 
-Exit codes a script can branch on: `3` unknown action, `4` refused by the limit or the token, `5` a session waits for an answer, `124` a wait timed out.
+Exit codes mean the same in every command: `0` done, `1` failed, `2` wrong usage or an unknown action, `3` a person must act (a session waits for an answer), `4` still going when the wait ended (do not start it again), `5` refused by the limit or the token. A wait on a session that was terminated exits `1`.
 
 The limit covers calls to the daemon. It does not confine a process that runs as your OS user, and an agent's permission mode stays separate.
 

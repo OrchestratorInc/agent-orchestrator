@@ -297,7 +297,8 @@ func (c *commandContext) doJSONPathWithHeadersAndTimeout(
 
 func identifyCaller(req *http.Request) error {
 	callerID := callerSession()
-	if token := strings.TrimSpace(os.Getenv(agentTokenEnv)); token != "" && callerID == "" && req.Header.Get("Authorization") == "" {
+	if raw := os.Getenv(agentTokenEnv); raw != "" && callerID == "" && req.Header.Get("Authorization") == "" {
+		token := strings.TrimSpace(raw)
 		if !strings.HasPrefix(token, access.TokenPrefix) {
 			return exitError{code: exitRefused, err: fmt.Errorf("%s is not an agent token: it must start with %s", agentTokenEnv, access.TokenPrefix)}
 		}

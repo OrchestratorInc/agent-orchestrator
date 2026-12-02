@@ -189,11 +189,11 @@ ao session wait <id>... [--timeout 10m] [--interval 2s] [--json]
 
 | Code | Meaning | What to do next |
 |---|---|---|
-| 0 | The agent finished its turn (`idle`), exited or was terminated | Read the result with `ao session get <id> --transcript N` |
-| 5 | The session waits for an answer or an approval (`needs_input`) | Read the question in the transcript, then answer it or ask the user |
-| 124 | No session settled before `--timeout` | Wait again, or report that it is still working |
-| 1 | The session failed to start (`failed`), its agent reports no activity (`no_signal`), the daemon could not verify it after a restart (`unverified`), or the daemon call failed | Read the error; do not wait again |
-| 4 | Your grant does not allow reading that session | Tell the user; do not retry |
+| 0 | The agent finished its turn (`idle`) or exited | Read the result with `ao session get <id> --transcript N` |
+| 3 | The session waits for an answer or an approval (`needs_input`) | Read the question in the transcript, then answer it or ask the user |
+| 4 | No session settled before `--timeout` | Wait again, or report that it is still working |
+| 1 | The session was terminated (`terminated`) or failed to start (`failed`), its agent reports no activity (`no_signal`), the daemon could not verify it after a restart (`unverified`), or the daemon call failed | Read the error; do not wait again |
+| 5 | Your grant does not allow reading that session | Tell the user; do not retry |
 
 `--json` prints `{"sessionId","state","status","waitedSeconds"}`.
 

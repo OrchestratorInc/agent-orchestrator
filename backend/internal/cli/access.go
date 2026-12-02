@@ -327,7 +327,7 @@ func (c *commandContext) catalogAction(ctx context.Context, id string) (accessAc
 	err := c.getJSON(ctx, "access/actions/"+url.PathEscape(id), &res)
 	var apiErr apiResponseError
 	if errors.As(err, &apiErr) && apiErr.ErrorBody.Code == "ACTION_NOT_FOUND" {
-		return accessActionDTO{}, exitError{code: exitNotFound, err: fmt.Errorf("unknown action %q: the catalog has no such action; run `ao actions ls`", id)}
+		return accessActionDTO{}, exitError{code: 2, err: fmt.Errorf("unknown action %q: the catalog has no such action; run `ao actions ls`", id)}
 	}
 	return res.Action, err
 }
@@ -417,7 +417,7 @@ keys that name a path or query parameter go there, and the rest form the JSON
 body. ` + "`ao actions show <action>`" + ` prints the shape. The daemon applies the same
 grant check as for a typed command.
 
-Exit codes: 0 done, 2 wrong usage, 3 unknown action, 4 refused by the grant or
+Exit codes: 0 done, 2 wrong usage or unknown action, 5 refused by the grant or
 the token, 1 any other failure.`,
 		Example: `  ao call session.list --input '{"project":"api"}'
   ao call session.spawn --input '{"projectId":"api","prompt":"Review PR 512"}'
