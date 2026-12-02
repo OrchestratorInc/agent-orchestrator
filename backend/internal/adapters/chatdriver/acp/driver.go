@@ -966,7 +966,17 @@ func (d *Driver) resumeSession(
 		conv.discard()
 		return nil, fmt.Errorf("%w: configure ACP session: %w", ports.ErrChatResumeFailed, usageLimitedOr(err))
 	}
-	if err := conv.applyTurnSettings(ctx, ports.ChatTurnSettings{Model: cfg.Model, Effort: cfg.Effort, Approval: cfg.Permissions}); err != nil {
+	settings := ports.ChatTurnSettings{Model: cfg.Model, Effort: cfg.Effort, Approval: cfg.Permissions}
+	err = conv.applyTurnSettings(ctx, settings)
+	if err != nil && settings.Effort != "" && isACPInvalidParams(err) {
+		// A saved effort the model no longer offers (OpenCode names efforts after
+		// a model's variants, which a provider can rename) must not make the
+		// conversation unrecoverable: resume on the model's own default instead.
+		d.log.Warn("acp resume: saved effort rejected; resuming without it", "sessionID", cfg.SessionID, "effort", settings.Effort, "error", err)
+		settings.Effort = ""
+		err = conv.applyTurnSettings(ctx, settings)
+	}
+	if err != nil {
 		if !errors.Is(err, ErrACPSetterUnsupported) {
 			conv.discard()
 			return nil, fmt.Errorf("%w: configure ACP session: %w", ports.ErrChatResumeFailed, usageLimitedOr(err))
