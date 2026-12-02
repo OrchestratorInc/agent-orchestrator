@@ -10,10 +10,12 @@ import { captureMobileApiError, httpCategory } from "./sentry";
 import { reportRequestTimed, requestStartedIn, transportOf } from "./telemetry/uiUsageRegistry";
 import { noteRequestAnswered } from "./answeredRequests";
 import { UnreachableError } from "./connectionError";
-import { AoError } from "../../shared/telemetry/ao-error";
 import type { AttentionLevel } from "./theme";
 import type { ApprovalMode } from "./spawnApproval";
 import type { ChatSkill } from "./chat/types";
+import { parseErrorId, type ErrorId } from "../../shared/telemetry/error-id";
+import { isAbortError, isTimeoutError, request } from "./request";
+import type { RequestPriority } from "./requestLanes";
 
 // ---- Types (subset of AO's DashboardSession we use on the phone) ------------
 
@@ -130,6 +132,8 @@ export type DashboardSession = {
 	needsResume?: boolean;
 	provisionState?: "provisioning" | "ready" | "failed";
 	provisionError?: string;
+	/** The error ID of a failed start, when the daemon knows it: ten digits. Absent from older daemons. */
+	provisionErrorId?: string;
 	/** The daemon's start-up stages while a Chat session provisions. Absent from older daemons. */
 	provisionSteps?: SessionProvisionStep[];
 	/** Set while the task's generated branch name is on the way; keep `branch` private meanwhile. */
@@ -284,6 +288,8 @@ type WireSession = {
 	needsResume?: boolean;
 	provisionState?: "provisioning" | "ready" | "failed";
 	provisionError?: string;
+	/** The error ID of a failed start, when the daemon knows it: ten digits. Absent from older daemons. */
+	provisionErrorId?: string;
 	provisionSteps?: SessionProvisionStep[];
 	branchNaming?: boolean;
 	status?: string | null;
@@ -393,6 +399,7 @@ function mapSession(s: WireSession): DashboardSession {
 		...(s.needsResume === true ? { needsResume: true } : {}),
 		provisionState: s.provisionState,
 		provisionError: s.provisionError,
+		provisionErrorId: s.provisionErrorId,
 		provisionSteps: s.provisionSteps?.length ? s.provisionSteps : undefined,
 		branchNaming: !!s.branchNaming,
 		isPinned: !!s.isPinned,
@@ -455,26 +462,33 @@ export const SETUP_LIVENESS_MISSES = 2;
  * Every daemon the phone connects to serves this (the endpoint race requires
  * it), so a refusal here is never a supported daemon's "not found".
  */
-async function hostAnswers(cfg: ServerConfig): Promise<boolean> {
-	const probe = new AbortController();
-	const timer = setTimeout(() => probe.abort(), SETUP_LIVENESS_TIMEOUT_MS);
+// One check per machine at a time: every Setup running on it asks the same
+// question, and a check each would crowd the connections the Setups leave.
+const hostChecksInFlight = new Map<string, Promise<boolean>>();
+
+function hostAnswers(cfg: ServerConfig): Promise<boolean> {
+	const key = `${httpBase(cfg)}\n${cfg.hostId ?? ""}`;
+	const pending = hostChecksInFlight.get(key);
+	if (pending) return pending;
+	const check = askHost(cfg).finally(() => hostChecksInFlight.delete(key));
+	hostChecksInFlight.set(key, check);
+	return check;
+}
+
+async function askHost(cfg: ServerConfig): Promise<boolean> {
 	try {
-		const res = await Promise.race([
-			fetch(`${httpBase(cfg)}${API}/identity`, { method: "GET", signal: probe.signal }),
-			new Promise<never>((_resolve, reject) => probe.signal.addEventListener("abort", () => reject(new AoError("HOST_LIVENESS_TIMEOUT", "liveness timeout")))),
-		]);
-		if (!res.ok) return false;
-		const body = await Promise.race([
-			res.json() as Promise<{ hostId?: unknown }>,
-			new Promise<never>((_resolve, reject) => probe.signal.addEventListener("abort", () => reject(new AoError("HOST_LIVENESS_TIMEOUT", "liveness timeout")))),
-		]);
-		const hostId = typeof body?.hostId === "string" ? body.hostId : "";
-		// The same machine, when the phone knows which one it is talking to.
-		return hostId !== "" && (!cfg.hostId || hostId === cfg.hostId);
+		// The answer, body included, inside the liveness timeout (lib/request.ts).
+		// Out at once whatever the lane holds (counted, like the endpoint race's
+		// identity probes): queued behind reads, a sleeping machine was never noticed.
+		return await request(`${httpBase(cfg)}${API}/identity`, { method: "GET", timeoutMs: SETUP_LIVENESS_TIMEOUT_MS, lanePriority: "immediate" }, async (res) => {
+			if (!res.ok) return false;
+			const body = await res.json() as { hostId?: unknown };
+			const hostId = typeof body?.hostId === "string" ? body.hostId : "";
+			// The same machine, when the phone knows which one it is talking to.
+			return hostId !== "" && (!cfg.hostId || hostId === cfg.hostId);
+		});
 	} catch {
 		return false;
-	} finally {
-		clearTimeout(timer);
 	}
 }
 
@@ -520,56 +534,70 @@ export class ApiError extends Error {
 		// The daemon's human-readable message alone, without the status prefix.
 		// Screens render this (via userFacingError), never `message`.
 		readonly detail?: string,
+		// The daemon's error ID: ten digits naming the place and cause of the
+		// failure. Absent when the daemon sent none, as an older daemon does.
+		readonly errorId?: ErrorId,
 	) {
 		super(message);
 		this.name = "ApiError";
 	}
 }
 
-async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutMs = REQUEST_TIMEOUT_MS, options?: { whileHostAnswers?: boolean }): Promise<Response> {
+/** A request's place in its host's lane (requestLanes.ts); see req. */
+export type RequestLaneOptions = { priority?: RequestPriority | "long" | "upload"; whileHostAnswers?: boolean };
+
+// `priority` overrides the method's place in the host's lane (requestLanes.ts):
+// a POST the app makes on its own, such as the chat's viewing heartbeat, is
+// "background" and leaves the slot kept for what the user does. "long" is for
+// a request that runs for minutes (a Setup, a device boot, a clone, a message
+// with images): it goes out at once, counted so the native stack is not asked
+// for more than it runs, but never holding a slot reads need (requestLanes.ts).
+// `whileHostAnswers` gives up on it once the machine stops answering.
+async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutMs = REQUEST_TIMEOUT_MS, options?: RequestLaneOptions): Promise<Response> {
 	const url = `${httpBase(cfg)}${path}`;
 	// Without a timeout a sleeping/unreachable host (common over Tailscale) hangs
-	// the call for the OS TCP timeout (~75-120s), freezing Kill/send and the poll.
-	const controller = new AbortController();
+	// the call for the OS TCP timeout (~75-120s), or forever on Android, freezing
+	// Kill/send and the poll. lib/request.ts bounds it and honours init.signal.
 	const abortError = () => Object.assign(new Error("Request cancelled"), { name: "AbortError" });
 	if (init?.signal?.aborted) throw abortError();
+	// The request's one signal: the caller leaving, or (whileHostAnswers) losing
+	// the machine, which ends the request the way its timeout would: unreachable.
+	const controller = new AbortController();
 	const cancel = () => controller.abort();
 	init?.signal?.addEventListener("abort", cancel);
-	let rejectAbort!: () => void;
-	const aborted = new Promise<never>((_resolve, reject) => {
-		rejectAbort = () => reject(abortError());
-		controller.signal.addEventListener("abort", rejectAbort);
-	});
-	const timer = setTimeout(cancel, timeoutMs);
-	// Losing the machine ends the request the way its timeout would: unreachable.
 	const stopWatching = options?.whileHostAnswers ? watchHost(cfg, cancel) : undefined;
 	let received: Response | undefined;
 	let bodyText = "";
 	// Time to the answer's headers, reported once the request's outcome is known.
 	let headersMs = 0;
-	// A background while this is in flight leaves it out of the timings.
-	const startedIn = requestStartedIn();
+	// A background while this is in flight leaves it out of the timings. Both
+	// are taken again when the request leaves its lane: time in the queue is
+	// not the machine's.
+	let startedIn = requestStartedIn();
 	try {
 		const installId = cachedInstallId();
-		const startedAt = Date.now();
-		await Promise.race([aborted, (async () => {
-			received = await fetch(url, {
-				...init,
-				signal: controller.signal,
-				headers: {
-					...authHeaders(cfg),
-					"Content-Type": "application/json",
-					...(installId ? { "X-AO-Install-Id": installId } : {}),
-					...(init?.headers ?? {}),
-				},
-			});
+		let startedAt = Date.now();
+		await request(url, {
+			...init,
+			signal: controller.signal,
+			timeoutMs,
+			lanePriority: options?.priority,
+			onDispatch: () => { startedAt = Date.now(); startedIn = requestStartedIn(); },
+			headers: {
+				...authHeaders(cfg),
+				"Content-Type": "application/json",
+				...(installId ? { "X-AO-Install-Id": installId } : {}),
+				...(init?.headers ?? {}),
+			},
+		}, async (response) => {
+			received = response;
 			noteRequestAnswered(startedAt);
 			headersMs = Date.now() - startedAt;
 			// This boundary serves finite JSON responses, not SSE or downloads.
 			// Finish loading here so writes with no body consumer also release their
 			// timer, and /sessions cannot fan out while its body is still stalled.
-			bodyText = await received.text();
-		})()]);
+			bodyText = await response.text();
+		});
 	} catch (e) {
 		// Leaving a screen/host is not a connectivity failure. The poll owner
 		// invalidates its result before cancelling the shared request lifecycle.
@@ -577,7 +605,7 @@ async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutM
 		if (received && !received.ok) {
 			// Headers already prove an auth/contract failure even if its optional
 			// error envelope stalls. Never turn a 401 into a retryable timeout.
-		} else if ((e as { name?: string })?.name === "AbortError") {
+		} else if (isTimeoutError(e) || isAbortError(e)) {
 			// Timed out reaching the host (commonly a sleeping Tailscale peer).
 			captureMobileApiError(apiOperation(init?.method, path), "timeout", undefined, undefined, undefined, cfg.hostId, transportOf(cfg.endpointKind));
 			reportRequestTimed(null, transportOf(cfg.endpointKind), false, startedIn);
@@ -588,10 +616,8 @@ async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutM
 			throw new UnreachableError("offline", { cause: e });
 		}
 	} finally {
-		clearTimeout(timer);
 		stopWatching?.();
 		init?.signal?.removeEventListener("abort", cancel);
-		controller.signal.removeEventListener("abort", rejectAbort);
 	}
 	const res = received!;
 	// Once per answered request, by the kind of connection it went over. Timeouts
@@ -602,11 +628,13 @@ async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutM
 		let detail = "";
 		let code: string | undefined;
 		let requestId: string | undefined;
+		let errorId: ErrorId | undefined;
 		try {
 			const body = JSON.parse(bodyText);
 			detail = body?.message ?? body?.error ?? "";
 			code = typeof body?.code === "string" ? body.code : undefined;
 			requestId = typeof body?.requestId === "string" ? body.requestId : undefined;
+			errorId = parseErrorId(body?.errorId);
 		} catch {
 			/* ignore */
 		}
@@ -620,6 +648,7 @@ async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutM
 			code,
 			requestId,
 			detail || undefined,
+			errorId,
 		);
 	}
 	// Keep the existing Response interface for callers; the network body is
@@ -631,12 +660,12 @@ async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutM
 
 /** A request that runs the project's Setup: waits as long as the daemon does, while the machine answers. */
 function setupReq(cfg: ServerConfig, path: string, init?: RequestInit): Promise<Response> {
-	return req(cfg, path, init, SETUP_REQUEST_TIMEOUT_MS, { whileHostAnswers: true });
+	return req(cfg, path, init, SETUP_REQUEST_TIMEOUT_MS, { whileHostAnswers: true, priority: "long" });
 }
 
 /** Shared authenticated JSON request boundary for focused mobile feature modules. */
-export function apiRequest(cfg: ServerConfig, path: string, init?: RequestInit, timeoutMs?: number): Promise<Response> {
-	return req(cfg, path, init, timeoutMs);
+export function apiRequest(cfg: ServerConfig, path: string, init?: RequestInit, timeoutMs?: number, options?: RequestLaneOptions): Promise<Response> {
+	return req(cfg, path, init, timeoutMs, options);
 }
 
 // ---- Reads ------------------------------------------------------------------
@@ -847,7 +876,7 @@ export async function getSessionDevice(cfg: ServerConfig, id: string, init?: Pic
 
 /** Leases (and boots, when it is off) a device for the session. */
 export async function openSessionDevice(cfg: ServerConfig, id: string, device: { deviceId: string; platform: "ios" | "android" }): Promise<SessionDeviceLease | null> {
-	const res = await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/open`, { method: "POST", body: JSON.stringify(device) }, DEVICE_OPEN_TIMEOUT_MS);
+	const res = await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/open`, { method: "POST", body: JSON.stringify(device) }, DEVICE_OPEN_TIMEOUT_MS, { priority: "long" });
 	const data = await res.json();
 	return (data?.lease ?? null) as SessionDeviceLease | null;
 }
@@ -1258,7 +1287,7 @@ export async function registerPushDevice(
 	await req(cfg, `${API}/push/devices`, {
 		method: "POST",
 		body: JSON.stringify({ ...device, installId }),
-	});
+	}, undefined, { priority: "background" });
 }
 
 // Announce this device's identity to the daemon with no push token, so the
@@ -1274,7 +1303,7 @@ export async function announceDevice(
 	await req(cfg, `${API}/push/devices`, {
 		method: "POST",
 		body: JSON.stringify(device),
-	});
+	}, undefined, { priority: "background" });
 }
 
 // Unregister this device's push token (best-effort on disconnect/unpair). The
@@ -1326,7 +1355,8 @@ export type NotificationType =
 	| "pr_merged"
 	| "pr_closed_unmerged"
 	| "review_completed"
-	| "review_changes_requested";
+	| "review_changes_requested"
+	| "browser_approval";
 
 export type NotificationRecord = {
 	id: string;

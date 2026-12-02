@@ -984,7 +984,12 @@ function SpawnedAgentRow({ spawn }: { spawn: SpawnedWorker }) {
 					href={href}
 					// Above the row, so the card never covers the worker under it. A start that
 					// failed says why on the card, since the row shows only its state.
-					preview={{ side: "top", align: "start", detail: session?.provisionState === "failed" ? session.provisionError : undefined }}
+					preview={{
+						side: "top",
+						align: "start",
+						detail: session?.provisionState === "failed" ? session.provisionError : undefined,
+						errorId: session?.provisionState === "failed" ? session.provisionErrorId : undefined,
+					}}
 					className={SPAWN_LINK_CLASS}
 				>
 					{content}

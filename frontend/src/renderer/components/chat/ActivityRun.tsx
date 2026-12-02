@@ -14,7 +14,7 @@
  * Only a call that failed shows without being asked for, under the line that folds it.
  */
 
-import { useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { memo, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { ChevronRight, Loader2, RunKindEdit, RunKindExecute, RunKindFetch, RunKindOther, RunKindRead, RunKindSearch } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
@@ -31,8 +31,9 @@ import {
 import { aoActionName, isFailedSpawn, mergeFailedSpawns, summarizeAOActions } from "./activity-action";
 import { activityCommandStep, activityToolStep, isExploratoryTool, type CommandStep } from "./activity-step";
 import { fileChangeFiles, type ConversationActivity } from "../../types/conversation";
+import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
-export function ActivityRun({
+export const ActivityRun = memo(function ActivityRun({
 	activities: recorded,
 	disclosureKey,
 	disclosureOverrides,
@@ -98,7 +99,7 @@ export function ActivityRun({
 		<motion.div
 			initial={reducedMotion || !entering ? false : { opacity: 0 }}
 			animate={{ opacity: 1 }}
-			transition={{ duration: reducedMotion ? 0 : 0.2, ease: [0.22, 1, 0.36, 1] }}
+			transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 			className="flex flex-col"
 		>
 			<ToolImageThumbsRow activities={activities} onToggle={() => updateOverride(disclosureKey ?? "", !open)}>
@@ -164,7 +165,7 @@ export function ActivityRun({
 						initial={{ height: 0, opacity: 0 }}
 						animate={{ height: "auto", opacity: 1 }}
 						exit={{ height: 0, opacity: 0 }}
-						transition={{ duration: reducedMotion ? 0 : 0.2, ease: [0.22, 1, 0.36, 1] }}
+						transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 						className="overflow-hidden"
 					>
 						<div className="chat-tree flex flex-col gap-1 pt-1">
@@ -187,7 +188,20 @@ export function ActivityRun({
 			<FailedCalls activities={activities} folded={!open} />
 		</motion.div>
 	);
-}
+}, (prev, next) => {
+	if (
+		prev.disclosureKey !== next.disclosureKey ||
+		prev.disclosureOverrides !== next.disclosureOverrides ||
+		prev.onDisclosureChange !== next.onDisclosureChange ||
+		prev.activities.length !== next.activities.length
+	) {
+		return false;
+	}
+	for (let i = 0; i < prev.activities.length; i++) {
+		if (prev.activities[i] !== next.activities[i]) return false;
+	}
+	return true;
+});
 
 /**
  * The calls that failed, kept on screen while the disclosure holding them is folded.
@@ -204,7 +218,7 @@ function FailedCalls({ activities, folded }: { activities: ConversationActivity[
 					initial={{ height: 0, opacity: 0 }}
 					animate={{ height: "auto", opacity: 1 }}
 					exit={{ height: 0, opacity: 0 }}
-					transition={{ duration: reducedMotion ? 0 : 0.16, ease: [0.22, 1, 0.36, 1] }}
+					transition={{ duration: reducedMotion ? 0 : MOTION_S.normal, ease: EASE_OUT }}
 					className="overflow-hidden"
 				>
 					<div className="flex flex-col gap-1 pt-1">
@@ -359,7 +373,7 @@ function ActivitySubgroup({
 						initial={{ height: 0, opacity: 0 }}
 						animate={{ height: "auto", opacity: 1 }}
 						exit={{ height: 0, opacity: 0 }}
-						transition={{ duration: reducedMotion ? 0 : 0.16, ease: [0.22, 1, 0.36, 1] }}
+						transition={{ duration: reducedMotion ? 0 : MOTION_S.normal, ease: EASE_OUT }}
 						className="overflow-hidden"
 					>
 						<div className="chat-tree flex flex-col gap-1">
@@ -497,7 +511,7 @@ function NestedAgentRun({ nodes }: { nodes: ActivityNode[] }) {
 						initial={{ height: 0, opacity: 0 }}
 						animate={{ height: "auto", opacity: 1 }}
 						exit={{ height: 0, opacity: 0 }}
-						transition={{ duration: reducedMotion ? 0 : 0.16, ease: [0.22, 1, 0.36, 1] }}
+						transition={{ duration: reducedMotion ? 0 : MOTION_S.normal, ease: EASE_OUT }}
 						className="chat-tree border-t border-border/70"
 					>
 					{nodes.map((node) => <ActivityTree key={node.activity.id} node={node} />)}

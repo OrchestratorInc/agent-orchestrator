@@ -287,7 +287,7 @@ function DevicePage({
 				) : null}
 				{icon ? <span aria-hidden="true" className="mb-4 flex text-muted-foreground">{icon}</span> : null}
 				<h3 className="settings-dialog-title">{title}</h3>
-				{description ? <p className="mt-1 text-[13px] leading-5 text-pretty text-muted-foreground">{description}</p> : null}
+				{description ? <p className="mt-1 text-control leading-5 text-pretty text-muted-foreground">{description}</p> : null}
 				<div className={cn("mt-5", fill && "flex flex-1 flex-col")}>{children}</div>
 			</div>
 		</div>
@@ -351,8 +351,8 @@ function PlatformChooser({ onChoose, platforms }: { onChoose: (platform: DeviceP
 							{StateIcon ? <StateIcon aria-hidden="true" className={cn("absolute top-3 right-3 size-icon-base", tone)} /> : null}
 							<Logo aria-hidden="true" className="size-10 text-muted-foreground transition-colors duration-fast group-hover:text-foreground" />
 							<span className="min-w-0">
-								<span className="block text-[15px] font-medium text-foreground">{t(name)}</span>
-								<span className="mt-1 block text-pretty text-[12px] leading-5 text-muted-foreground">{state === "ready" ? t(hint) : t(label)}</span>
+								<span className="block text-subtitle font-medium text-foreground">{t(name)}</span>
+								<span className="mt-1 block text-pretty text-label leading-5 text-muted-foreground">{state === "ready" ? t(hint) : t(label)}</span>
 							</span>
 						</Pressable>
 					);
@@ -400,8 +400,8 @@ function PlatformGuide({ checking, onBack, onCheck, platform }: { checking: bool
 					<ol className="w-full divide-y divide-border overflow-hidden rounded-md bg-settings-row text-left">
 						{steps.map((step, index) => (
 							<li className="flex gap-3 px-3 py-2.5" key={step}>
-								<span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded-full bg-interactive-active text-[11px] font-medium text-muted-foreground tabular-nums">{index + 1}</span>
-								<span className="min-w-0 text-[13px] leading-5 text-foreground">{step}</span>
+								<span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded-full bg-interactive-active text-caption font-medium text-muted-foreground tabular-nums">{index + 1}</span>
+								<span className="min-w-0 text-control leading-5 text-foreground">{step}</span>
 							</li>
 						))}
 					</ol>

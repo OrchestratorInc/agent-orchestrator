@@ -12,6 +12,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/ownership"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
 )
 
 // errCapture is a request-scoped slot WriteError records the raw service error
@@ -87,6 +88,9 @@ type APIError struct {
 	RequestID      string          `json:"requestId,omitempty"`
 	Details        map[string]any  `json:"details,omitempty"`
 	ReportingOwner ownership.Owner `json:"reporting_owner,omitempty" enum:"http"`
+	// ErrorID is the 10-digit ID of the place and cause the failure came from,
+	// when one was attached (pkg/errid). It is omitted when there is none.
+	ErrorID string `json:"errorId,omitempty" pattern:"^[1-9][0-9]{9}$" description:"The 10-digit ID of the place and cause this failure came from, when the daemon knows it. Shown to people grouped, as 1-418-0001-21."`
 }
 
 // WriteJSON serialises v as JSON with the given status.
@@ -144,8 +148,11 @@ func StreamError(r *http.Request, err error) APIError {
 func errorEnvelope(r *http.Request, err error) (int, APIError) {
 	captureError(r, err)
 	reportingOwner := ownership.OwnerOf(err)
+	errorID, _ := errid.Of(err)
 	body := func(status int, kind, code, message string, details map[string]any) (int, APIError) {
-		return status, newAPIError(r, kind, code, message, details, reportingOwner)
+		apiErr := newAPIError(r, kind, code, message, details, reportingOwner)
+		apiErr.ErrorID = errorID.String()
+		return status, apiErr
 	}
 	var e *apierr.Error
 	if errors.As(err, &e) {
