@@ -6893,7 +6893,7 @@ func (m *Manager) isWorkspaceInUse(ctx context.Context, projectID domain.Project
 // confirmed closed, so reclaiming would pull the ground out from under it.
 func (m *Manager) cleanupOne(ctx context.Context, rec domain.SessionRecord, ws ports.WorkspaceInfo) (ports.WorkspaceReclaim, cleanupRefusal) {
 	if m.isBotSession(rec) {
-		return m.cleanupBotOne(ctx, rec)
+		return m.cleanupBotSession(ctx, rec, ws.ReleaseAgentState)
 	}
 	{
 		release := m.acquireWorkspaceGate(rec.ProjectID)

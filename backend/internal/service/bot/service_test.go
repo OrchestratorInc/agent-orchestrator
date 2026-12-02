@@ -737,3 +737,34 @@ func TestCreateStartsTheHomeAgentInTheBackground(t *testing.T) {
 		t.Fatal("create answered without the home session id")
 	}
 }
+
+// A bot made without repos takes one later: the same bot and home session,
+// with the home folder synced and the repo carried on the next message.
+func TestBotWithoutReposTakesARepoLater(t *testing.T) {
+	svc, store, sessions := newTestService(t)
+	ctx := context.Background()
+	bot, err := svc.Create(ctx, CreateInput{Name: "b"})
+	if err != nil {
+		t.Fatalf("Create without repos: %v", err)
+	}
+	if len(store.repos[bot.ID]) != 0 || bot.HomeSessionID == "" {
+		t.Fatalf("repo-less bot = %+v repos %v", bot, store.repos[bot.ID])
+	}
+	repos, err := svc.ReplaceRepos(ctx, bot.ID, []RepoInput{{Path: "/src/web"}})
+	if err != nil {
+		t.Fatalf("add a repo: %v", err)
+	}
+	if len(repos) != 1 || repos[0].Name != "web" {
+		t.Fatalf("repos = %+v", repos)
+	}
+	if len(sessions.spawned) != 1 || store.bots[bot.ID].HomeSessionID != bot.HomeSessionID {
+		t.Fatalf("adding a repo started %d sessions; home %q -> %q", len(sessions.spawned), bot.HomeSessionID, store.bots[bot.ID].HomeSessionID)
+	}
+	if got := strings.Join(*sessions.events, ","); got != "sync home-1" {
+		t.Fatalf("events = %s; want only the copy sync", got)
+	}
+	text, _, err := svc.PrepareTurnContext(ctx, bot.HomeSessionID)
+	if err != nil || !strings.Contains(text, "`web`") {
+		t.Fatalf("next message context = %q, %v", text, err)
+	}
+}
