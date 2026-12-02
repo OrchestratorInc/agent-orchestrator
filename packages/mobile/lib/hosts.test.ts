@@ -488,6 +488,33 @@ describe("adopting an identity", () => {
 		expect(host).toMatchObject({ id: "h_a", endpoints: [lan("192.168.1.42")], token: "pw-a", fallbackToken: "fallback-a" });
 	});
 
+	// A connect can save a new device token while an edit writes its
+	// credentials. If that edit then rolls back, the newer token must survive.
+	it("keeps a token saved during an edit that rolls back", async () => {
+		const AsyncStorage = (await import("@react-native-async-storage/async-storage")).default;
+		const SecureStore = await import("expo-secure-store");
+		const { saveHost, loadHosts, saveHeldHost, updateHostToken } = await mod();
+		await saveHost({ id: "h_a", name: "A", platform: "", endpoints: [lan("192.168.1.42")], token: "pw-a", lastConnected: 1 });
+		const [held] = await loadHosts();
+
+		let tokenUpdate: Promise<void> | undefined;
+		const write = vi.mocked(SecureStore.setItemAsync).getMockImplementation()!;
+		vi.mocked(SecureStore.setItemAsync).mockImplementation(async (key: string, value: string) => {
+			if (key === "ao.hostToken.h_a" && value === "pw-b") tokenUpdate ??= updateHostToken("h_a", "device-token");
+			return write(key, value);
+		});
+		vi.mocked(AsyncStorage.setItem).mockRejectedValueOnce(new Error("storage full"));
+		try {
+			await expect(saveHeldHost(held, { ...held, token: "pw-b" })).rejects.toThrow("storage full");
+			await tokenUpdate;
+		} finally {
+			vi.mocked(SecureStore.setItemAsync).mockImplementation(write);
+		}
+
+		const [host] = await loadHosts();
+		expect(host.token).toBe("device-token");
+	});
+
 	// The adopted id is written to storage after the credentials are copied. If
 	// that write fails the record still has no id, so its credentials must
 	// still be under the empty id.

@@ -163,9 +163,15 @@ export async function saveHost(host: Host): Promise<void> {
 	pairSavedChatMachines(savedConversationMachines(host));
 }
 
-export async function updateHostToken(id: string, token: string, fallbackToken?: string): Promise<void> {
-	await writeSecret(tokenKey(id), token);
-	await writeSecret(fallbackTokenKey(id), fallbackToken);
+/** Queued with the other credential writes: an edit rolling back its own
+ * credentials can't restore an older token over this one. */
+export function updateHostToken(id: string, token: string, fallbackToken?: string): Promise<void> {
+	const write = pendingWrite.then(async () => {
+		await writeSecret(tokenKey(id), token);
+		await writeSecret(fallbackTokenKey(id), fallbackToken);
+	});
+	pendingWrite = write.then(() => {}, () => {});
+	return write;
 }
 
 /** Rename a pairing without rewriting its credential or discovered endpoints. */
