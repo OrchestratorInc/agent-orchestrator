@@ -92,6 +92,7 @@ describe("ChatMarkdown", () => {
 	it("uses current file and browser handlers after a parent refresh", async () => {
 		const before = vi.fn();
 		const after = vi.fn();
+		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
 		const paths = ["src/app.ts"];
 		const content = <ChatMarkdown text={"Open `src/app.ts:12` or [website](https://example.com)."} />;
 		const view = render(<ChatLinkProvider workspacePaths={paths} onFileOpen={before} onLinkOpen={before}>{content}</ChatLinkProvider>);
@@ -100,7 +101,8 @@ describe("ChatMarkdown", () => {
 		await userEvent.click(screen.getByRole("link", { name: "website" }));
 		expect(before).not.toHaveBeenCalled();
 		expect(after).toHaveBeenCalledWith("src/app.ts", 12);
-		expect(after).toHaveBeenCalledWith("https://example.com");
+		expect(openExternal).toHaveBeenCalledWith("https://example.com");
+		openExternal.mockRestore();
 	});
 
 	it("updates file links when their catalog or opening capability changes", () => {
@@ -345,7 +347,7 @@ describe("ChatMarkdown", () => {
 		expect(link.getAttribute("rel")).toContain("noreferrer");
 	});
 
-	it("routes a plain web-link click to the AO Browser handler", async () => {
+	it("routes a plain web-link click to the system browser", async () => {
 		const user = userEvent.setup();
 		const onLinkOpen = vi.fn();
 		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
@@ -353,8 +355,8 @@ describe("ChatMarkdown", () => {
 
 		await user.click(screen.getByRole("link", { name: "the issue" }));
 
-		expect(onLinkOpen).toHaveBeenCalledWith("https://example.com/i/1");
-		expect(openExternal).not.toHaveBeenCalled();
+		expect(openExternal).toHaveBeenCalledWith("https://example.com/i/1");
+		expect(onLinkOpen).not.toHaveBeenCalled();
 		openExternal.mockRestore();
 	});
 
@@ -442,8 +444,8 @@ describe("ChatMarkdown", () => {
 		expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Copy path"]);
 		await userEvent.click(screen.getByRole("menuitem", { name: "Copy path" }));
 		await userEvent.click(screen.getByRole("link", { name: "issue" }));
-		expect(onLinkOpen).toHaveBeenCalledExactlyOnceWith("https://example.com/i/1");
-		expect(openExternal).not.toHaveBeenCalled();
+		expect(openExternal).toHaveBeenCalledExactlyOnceWith("https://example.com/i/1");
+		expect(onLinkOpen).not.toHaveBeenCalled();
 		openExternal.mockRestore();
 	});
 
@@ -619,6 +621,7 @@ describe("ChatMarkdown", () => {
 	it("opens links while streaming, as once settled", async () => {
 		const onSessionLinkOpen = vi.fn();
 		const onLinkOpen = vi.fn();
+		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
 		const { container } = renderWithQueries(<ChatLinkProvider onSessionLinkOpen={onSessionLinkOpen} onLinkOpen={onLinkOpen}><ChatMarkdown streaming text="[open](ao://sessions/project/session), ao://sessions/project/other and [site](https://example.com)" /></ChatLinkProvider>);
 		expect(screen.getByRole("link", { name: "site" })).toHaveAttribute("href", "https://example.com");
 		expect(container.querySelector("[data-link-favicon]")).toBeInTheDocument();
@@ -627,7 +630,9 @@ describe("ChatMarkdown", () => {
 		await user.click(screen.getByRole("link", { name: "open" }));
 		expect(onSessionLinkOpen).toHaveBeenCalledWith("ao://sessions/project/session");
 		await user.click(screen.getByRole("link", { name: "site" }));
-		expect(onLinkOpen).toHaveBeenCalledWith("https://example.com");
+		expect(openExternal).toHaveBeenCalledWith("https://example.com");
+		expect(onLinkOpen).not.toHaveBeenCalled();
+		openExternal.mockRestore();
 	});
 
 	it("shows a finished image while streaming and still escapes raw HTML", () => {

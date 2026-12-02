@@ -2921,24 +2921,29 @@ describe("XtermTerminal", () => {
 		expect(onInput).toHaveBeenLastCalledWith("\x1b[5~", "wheel");
 	});
 
-	it("routes web links to the AO browser and does not open the system browser", () => {
+	it("routes web links to the system browser", () => {
 		const open = vi.spyOn(window, "open").mockReturnValue(null);
 		const onLinkOpen = vi.fn();
+		const openExternal = vi.fn().mockResolvedValue(undefined);
+		window.ao!.app.openExternal = openExternal;
 		render(<XtermTerminal onLinkOpen={onLinkOpen} theme="dark" />);
 
-		// A left-click on an http(s) link is reported to the parent (which shows it
-		// in the AO Browser panel); it must NOT spawn a system-browser window.
+		// A left-click on an http(s) link goes to the OS browser; the AO Browser
+		// remains the terminal context menu's own item.
 		expect(state.linkHandler).toBeTypeOf("function");
 		state.linkHandler!({} as MouseEvent, "https://example.com");
 
-		expect(onLinkOpen).toHaveBeenCalledWith("https://example.com");
+		expect(openExternal).toHaveBeenCalledWith("https://example.com");
+		expect(onLinkOpen).not.toHaveBeenCalled();
 		expect(open).not.toHaveBeenCalled();
 		open.mockRestore();
 	});
 
-	it("routes OSC 8 web links to the AO browser without a system-browser window", () => {
+	it("routes OSC 8 web links to the system browser without a new window", () => {
 		const open = vi.spyOn(window, "open").mockReturnValue(null);
 		const onLinkOpen = vi.fn();
+		const openExternal = vi.fn().mockResolvedValue(undefined);
+		window.ao!.app.openExternal = openExternal;
 		render(<XtermTerminal onLinkOpen={onLinkOpen} theme="dark" />);
 		const oscLinkHandler = state.lastTerminal!.options.linkHandler as {
 			activate: (event: MouseEvent, uri: string) => void;
@@ -2946,7 +2951,8 @@ describe("XtermTerminal", () => {
 
 		oscLinkHandler.activate({} as MouseEvent, "http://localhost:3000");
 
-		expect(onLinkOpen).toHaveBeenCalledWith("http://localhost:3000");
+		expect(openExternal).toHaveBeenCalledWith("http://localhost:3000");
+		expect(onLinkOpen).not.toHaveBeenCalled();
 		expect(open).not.toHaveBeenCalled();
 		open.mockRestore();
 	});

@@ -836,7 +836,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 			if (!terminalHasFocus(host)) return;
 			callbacksRef.current.onChangeFontSize?.(delta);
 		});
-		const activateLink = (event: MouseEvent, uri: string) => {
+		const activateLink = (_event: MouseEvent, uri: string) => {
 			// The link is being followed: its preview has done its job.
 			linkPreviewControlsRef.current.hide(true);
 			// Open on a plain click even while the pane tracks the mouse, like web
@@ -846,17 +846,12 @@ export function XtermTerminal(props: XtermTerminalProps) {
 				callbacksRef.current.onSessionLinkOpen?.(uri);
 				return;
 			}
-			// Left-click on a web link opens it inside the AO Browser panel (the
-			// parent decides how). Non-web schemes (mailto:, etc.) still go to the OS
-			// via the main process's window-open handler. Right-click to open a web
-			// link in the system browser instead — see the context menu below. Cmd-click
-			// follows the same escape hatch as links in the Chat surface.
+			// Left-click on a web link opens it in the system browser, so a site
+			// signed in there stays signed in. The AO Browser is offered from the
+			// context menu instead. Non-web schemes (mailto:, etc.) go to the OS
+			// via the main process's window-open handler.
 			if (isWebLink(uri)) {
-				if (event.altKey || event.metaKey) {
-					void openLinkInSystemBrowser(uri);
-					return;
-				}
-				callbacksRef.current.onLinkOpen?.(uri);
+				void openLinkInSystemBrowser(uri);
 				return;
 			}
 			window.open(uri, "_blank", "noopener");
@@ -2516,7 +2511,6 @@ export function XtermTerminal(props: XtermTerminalProps) {
 					<LinkPreviewHoverCard
 						url={linkPreview.url}
 						query={linkPreviewQuery}
-						onBrowserOpen={props.onLinkOpen}
 						portalContainer={contextMenuPortalContainer}
 						onPointerEnter={() => linkPreviewControlsRef.current.cancelHide()}
 						onPointerLeave={() => linkPreviewControlsRef.current.hide()}

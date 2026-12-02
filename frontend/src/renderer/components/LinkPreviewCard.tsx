@@ -157,13 +157,12 @@ type OpenLinkProps = {
 	onClick: (event: React.MouseEvent<HTMLAnchorElement>) => void;
 };
 
-function openLinkProps(url: string, onBrowserOpen?: (url: string) => void): OpenLinkProps {
+function openLinkProps(url: string): OpenLinkProps {
 	return {
 		href: url,
 		onClick: (event) => {
 			event.preventDefault();
-			if (onBrowserOpen && !event.ctrlKey && !event.metaKey && !event.altKey) onBrowserOpen(url);
-			else void openLinkInSystemBrowser(url);
+			void openLinkInSystemBrowser(url);
 		},
 	};
 }
@@ -200,14 +199,13 @@ export function LinkPreviewCardLoading({ url }: { url: string }) {
 }
 
 /** Where the link goes, for when the page offers nothing to preview. */
-export function LinkPreviewFallback({ url, preview, onBrowserOpen }: {
+export function LinkPreviewFallback({ url, preview }: {
 	url: string;
 	preview?: LinkPreview;
-	onBrowserOpen?: (url: string) => void;
 }) {
 	const { t } = useTranslation();
 	const { domain, path } = parseLink(preview?.url || url);
-	const linkProps = openLinkProps(url, onBrowserOpen);
+	const linkProps = openLinkProps(url);
 	return (
 		<div data-testid="link-preview-fallback" className={cn(BODY_CLASS, "flex-col gap-0.5")}>
 			<LinkPreviewDomain domain={domain} faviconUrl={preview?.faviconUrl} faviconDarkUrl={preview?.faviconDarkUrl} linkProps={linkProps} status={t("artifactLink.noPreview")} />
@@ -216,13 +214,12 @@ export function LinkPreviewFallback({ url, preview, onBrowserOpen }: {
 	);
 }
 
-export function LinkPreviewCard({ url, preview, onBrowserOpen }: {
+export function LinkPreviewCard({ url, preview }: {
 	url: string;
 	preview: LinkPreview;
-	onBrowserOpen?: (url: string) => void;
 }) {
-	const linkProps = openLinkProps(url, onBrowserOpen);
-	if (!preview.title && !preview.description) return <LinkPreviewFallback url={url} preview={preview} onBrowserOpen={onBrowserOpen} />;
+	const linkProps = openLinkProps(url);
+	if (!preview.title && !preview.description) return <LinkPreviewFallback url={url} preview={preview} />;
 	return (
 		<div data-testid="link-preview-card" className={BODY_CLASS}>
 			<div className="min-w-0 flex-1 space-y-0.5">
@@ -244,19 +241,18 @@ export function LinkPreviewCard({ url, preview, onBrowserOpen }: {
 }
 
 /** The hover overlay for a web link: settles into content or the compact fallback. */
-export function LinkPreviewHoverCard({ url, query, onBrowserOpen, ...contentProps }: Omit<ComponentProps<typeof HoverCardContent>, "children"> & {
+export function LinkPreviewHoverCard({ url, query, ...contentProps }: Omit<ComponentProps<typeof HoverCardContent>, "children"> & {
 	url: string;
 	query: { data?: LinkPreview; isPending: boolean };
-	onBrowserOpen?: (url: string) => void;
 }) {
 	return (
 		<HoverCardContent collisionPadding={8} {...contentProps} className="w-64">
 			{query.data ? (
-				<LinkPreviewCard url={url} preview={query.data} onBrowserOpen={onBrowserOpen} />
+				<LinkPreviewCard url={url} preview={query.data} />
 			) : query.isPending ? (
 				<LinkPreviewCardLoading url={url} />
 			) : (
-				<LinkPreviewFallback url={url} onBrowserOpen={onBrowserOpen} />
+				<LinkPreviewFallback url={url} />
 			)}
 		</HoverCardContent>
 	);
