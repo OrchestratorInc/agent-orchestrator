@@ -184,6 +184,13 @@ jobs:
         working-directory: backend
         run: go vet ./...
 
+      # The test shards run with -race, where the board reducers' enumeration
+      # only checks a smoke sample. Without -race the full default space and
+      # its lane phrase golden take a few seconds.
+      - name: Enumerate board reducers
+        working-directory: backend
+        run: go test -count=1 ./pkg/contract
+
       - name: golangci-lint
         # v8 of the action drives golangci-lint v2 (the schema this config uses);
         # the v6 action speaks v1 CLI flags and errors against a v2 binary.

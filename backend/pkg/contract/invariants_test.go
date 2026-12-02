@@ -6,7 +6,8 @@ package contract
 // cover every value; TestKanbanEnumRepresentativesAreSound fails if kanban.go
 // starts naming another. Times collapse to the two classes the reducer tells
 // apart. By default sessions are a covering subset of flag sets, and
-// AO_CONTRACT_EXHAUSTIVE=1 enumerates every session class.
+// AO_CONTRACT_EXHAUSTIVE=1 enumerates every session class. Under -race only a
+// smoke sample runs; CI's lint job runs the full default space without it.
 
 import (
 	"fmt"
@@ -35,6 +36,23 @@ var (
 )
 
 func exhaustiveRun() bool { return os.Getenv(exhaustiveEnv) != "" }
+
+// smokeRun reports whether the enumerations are thinned: the reducers are
+// single-goroutine, so the race detector finds nothing in them and only makes
+// the full space about 13 times slower.
+func smokeRun() bool { return raceBuild && !exhaustiveRun() }
+
+// smokeSample keeps every stride-th item in a smoke run.
+func smokeSample[T any](items []T, stride int) []T {
+	if !smokeRun() {
+		return items
+	}
+	out := make([]T, 0, len(items)/stride+1)
+	for i := 0; i < len(items); i += stride {
+		out = append(out, items[i])
+	}
+	return out
+}
 
 // enumClass lists the constants the reducer names for one enum field, and one it never names.
 type enumClass struct {
@@ -417,8 +435,8 @@ func forEachParallel[T, S any](items []T, newState func() S, fn func(S, T)) []S 
 }
 
 func TestKanbanReducerInvariants(t *testing.T) {
-	sessions := sessionClasses()
-	prs := prClasses()
+	sessions := smokeSample(sessionClasses(), 5)
+	prs := smokeSample(prClasses(), 97)
 	start := time.Now()
 	states := forEachParallel(sessions, newKanbanTally, func(tally *kanbanTally, s sessionClass) {
 		facts := s.facts()
@@ -440,6 +458,10 @@ func TestKanbanReducerInvariants(t *testing.T) {
 		if total.failures[i] > 0 {
 			t.Errorf("%q fails in %d cases; first: %s", property.name, total.failures[i], total.examples[i])
 		}
+	}
+	if smokeRun() {
+		t.Log("smoke sample under -race: the lane phrase golden is checked without -race")
+		return
 	}
 	checkPhraseGolden(t, total.reachable)
 }
@@ -549,7 +571,7 @@ func TestKanbanPlacementIgnoresPROrder(t *testing.T) {
 		{SessionFacts: SessionFacts{Activity: ActivityBlocked, HasSignal: true, LastActivityAt: invNow}, AutoInjectReview: true},
 		{SessionFacts: SessionFacts{Activity: ActivityIdle, HasSignal: true, LastActivityAt: invNow}, HumanPromptAt: invNow.Add(-time.Minute)},
 	}
-	base := pairPRs()
+	base := smokeSample(pairPRs(), 7)
 	type tally struct {
 		pairs, differ int64
 		example       string
@@ -642,16 +664,17 @@ func TestSCMStatusIsTotalAndIgnoresPROrder(t *testing.T) {
 		example       string
 	}
 	start := time.Now()
-	indexes := make([]int, len(prs))
+	paired := smokeSample(prs, 7)
+	indexes := make([]int, len(paired))
 	for i := range indexes {
 		indexes[i] = i
 	}
 	states := forEachParallel(indexes, func() *tally { return &tally{} }, func(tl *tally, i int) {
 		ab, ba := make([]PRFacts, 2), make([]PRFacts, 2)
 		for _, shape := range shapes {
-			a := prs[i]
+			a := paired[i]
 			a.URL, a.SourceBranch, a.TargetBranch = "https://github.com/o/r/pull/1", shape[0], shape[1]
-			for _, other := range prs {
+			for _, other := range paired {
 				b := other
 				b.URL, b.SourceBranch, b.TargetBranch = "https://github.com/o/r/pull/2", shape[2], shape[3]
 				ab[0], ab[1], ba[0], ba[1] = a, b, b, a
