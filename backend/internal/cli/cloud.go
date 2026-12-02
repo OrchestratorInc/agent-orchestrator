@@ -44,7 +44,7 @@ func newCloudCommand(ctx *commandContext) *cobra.Command {
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
-	cmd.PersistentFlags().StringVar(&flags.cloudURL, "cloud-url", "", "Orchestrator Cloud API URL (default: $AO_CLOUD_URL, then the daemon's setting, then "+defaultCloudURL+")")
+	cmd.PersistentFlags().StringVar(&flags.cloudURL, "cloud-url", "", "Orchestrator Cloud API URL. login defaults to $AO_CLOUD_URL, then the daemon's setting, then "+defaultCloudURL+"; other commands use the URL you signed in to and refuse a different one")
 	cmd.PersistentFlags().StringVar(&flags.org, "org", "", "Organization id or slug to use instead of the active one")
 	cmd.PersistentFlags().BoolVar(&flags.json, "json", false, "Print JSON")
 	cmd.AddCommand(newCloudLoginCommand(ctx, flags))
