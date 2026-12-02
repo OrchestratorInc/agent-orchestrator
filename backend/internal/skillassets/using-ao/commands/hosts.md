@@ -1,4 +1,4 @@
-# ao login, ao hosts
+# ao login, ao hosts, ao remote
 
 Sign this machine in to the user's Orchestrator account, list the account's
 machines, run commands on one of them, and let the user's other devices reach
@@ -7,50 +7,49 @@ this machine.
 ## Syntax
 
 ```
-ao login [--label NAME] [--no-qr]
+ao login [--no-qr]
 ao logout
 ao hosts
-ao hosts status [--show-password]
-ao hosts share on [--tunnel-only | --tunnel]
-ao hosts share off
-ao hosts pair
-ao hosts devices
-ao hosts devices revoke <ID> | --all
-ao hosts require-credentials on|off
 ao <task|session|project|send|orchestrator|pr|review|automation|cue|search> ... --host NAME
+ao remote [--show-password]
+ao remote on [--lan | --lan-only] [--label NAME] [--no-qr]
+ao remote off
+ao remote pair
+ao remote devices
+ao remote devices revoke <ID> | --all
 ```
 
 ## Commands
 
 | Command | What it does |
 |---|---|
-| `login` | Print a sign-in link and a QR code, and wait up to 5 minutes for the user to sign in from any device. If this machine already shares remote access through a tunnel, it is also added to the account with a fixed `https://h-….useao.dev` address. Safe to run again: the same account keeps its credential and the name it set, unless `--label` gives a new one. |
+| `login` | Print a sign-in link and a QR code, and wait up to 5 minutes for the user to sign in from any device. Then `hosts` and `--host` work. It does not add this machine to the account; `remote on` does. |
 | `logout` | Forget this machine's sign-in. The machine stays on the account. |
-| `hosts` | List the account's machines. Needs `login` first. |
+| `hosts` | List the account's machines with `online` or `offline`. Needs `login` first. |
 | `--host NAME` | Run the command on one of the account's machines, by name or ID from `hosts`. |
-| `hosts status` | Show this machine's host ID, addresses, and whether the address is fixed. `--show-password` also prints the pairing password. |
-| `hosts share on` | Turn on the authenticated remote listener. `--tunnel-only` serves it only through a Cloudflare tunnel; `--tunnel` keeps the LAN listener too. Prints a one-time pairing code. When this machine is signed in, a tunnel also adds it to the account. |
-| `hosts share off` | Turn off remote access. Sessions keep running. |
-| `hosts pair` | Print the address and a one-time pairing code. One device can use the code, within 10 minutes; it gets its own token. |
-| `hosts devices` | List what can reach this machine: devices with their own token, phones still on the pairing password, and the linked account's devices as one shared row. |
-| `hosts devices revoke` | Revoke one device by its ID, or with `--all` every device, the pairing password and the account link. |
-| `hosts require-credentials` | `on` stops accepting the pairing password, so only device tokens and the account token work. |
+| `remote` | Show whether remote access is on, this machine's host ID and addresses, and whether the address is fixed. `--show-password` also prints the pairing password. |
+| `remote on` | Serve this machine through a Cloudflare tunnel and add it to the account with a fixed `https://h-….useao.dev` address. Signs in first when needed, like `login`. `--lan` also opens it on the local network; `--lan-only` opens only the local network and needs no account. `--label` names the machine on the user's devices. Prints a one-time pairing code. Safe to run again. |
+| `remote off` | Turn off remote access. Sessions keep running, and the sign-in stays. |
+| `remote pair` | Print the address and a one-time pairing code. One device can use the code, within 10 minutes; it gets its own token. |
+| `remote devices` | List what can reach this machine: devices with their own token, phones still on the pairing password, and the linked account's devices as one shared row. |
+| `remote devices revoke` | Revoke one device by its ID, or with `--all` every device and the pairing password. After `--all`, a signed-in machine is added back to the account. |
 
-Releases before these commands name them `ao remote-host link`, `status`,
-`enable`, `disable`, `pair`, `devices` and `require-device-credentials`. On a
-machine where `ao hosts --help` fails, use those names; there `remote-host link`
-also turns on tunnel-only access.
+Releases before these commands name them `ao remote-host status`, `enable`,
+`disable`, `link`, `pair` and `devices`, and have no `ao login` or `ao hosts`.
+On a machine where `ao remote --help` fails, use those names; there
+`remote-host link` also turns on tunnel-only access. Newer releases still accept
+`ao remote-host` for now and print the new name.
 
 ## Rules
 
-- Never write anywhere the `Pairing code:` line from `share on`, `pair` or the
+- Never write anywhere the `Pairing code:` line from `remote on`, `pair` or the
   installer, or a `Password:` line from an older release. Give a pairing code
   only to the user who asked to pair a device. `status` does not print the
   password; do not pass `--show-password`.
 - The user must open the sign-in link themselves. Give them the link and the
   code it shows; never sign in for them.
-- `login` blocks until the sign-in finishes. Without a terminal, run it in the
-  background and read its log.
+- `login` and `remote on` block until the sign-in finishes. Without a terminal,
+  run them in the background and read the log.
 
 ## Set up a fresh VM over SSH
 
@@ -85,12 +84,12 @@ non-root user with `sudo`. No inbound ports.
    If the user's network does not allow a Cloudflare tunnel, end it with
    `bash -s -- --lan` instead and skip steps 3 to 6. The user then reaches the VM
    over a VPN or trusted LAN and adds it in **Settings → Remote hosts → Add
-   host** with the `Address:` and code from `~/.local/bin/ao hosts pair`.
+   host** with the `Address:` and code from `~/.local/bin/ao remote pair`.
 
 3. Start the sign-in in the background, then read the link:
 
    ```bash
-   ssh USER@HOST 'nohup ~/.local/bin/ao login --no-qr > ~/.ao/link.log 2>&1 < /dev/null & sleep 5; cat ~/.ao/link.log'
+   ssh USER@HOST 'nohup ~/.local/bin/ao remote on --no-qr > ~/.ao/link.log 2>&1 < /dev/null & sleep 5; cat ~/.ao/link.log'
    ```
 
 4. Give the user the `https://…/device?user_code=…` link and its code. Ask them
@@ -99,7 +98,8 @@ non-root user with `sudo`. No inbound ports.
 
 5. When they confirm, read the log again. Success is
    `Linked "<name>" to <email>.` or `already linked`, then
-   `Address: https://h-….useao.dev`. If it says the link expired, repeat step 3.
+   `Address: https://h-….useao.dev`. Do not repeat its `Pairing code:` line. If
+   it says the link expired, repeat step 3.
 
 6. Remove the log: `ssh USER@HOST 'rm -f ~/.ao/link.log'`.
 
@@ -123,9 +123,9 @@ while its window is open.
 
 | Symptom | Fix |
 |---|---|
-| Not listed on the user's desktop | The Orchestrator window must be open and signed in to the same account. On the host, `hosts status` shows `Fixed address`. |
-| `login` says to run `hosts share on` | The machine does not share through a tunnel yet. Run the command it names; while signed in, that adds the machine to the account. |
+| Not listed on the user's desktop | The Orchestrator window must be open and signed in to the same account. On the host, `ao remote` shows `Fixed address`. |
+| `login` says to run `remote on` | `login` only signs in. Run `ao remote on` to add this machine to the account. |
 | Listed but does not connect, on a desktop that paired by hand earlier | The host's password changed since. The user removes the host in **Settings → Remote hosts**; it comes back with the account's credential within 30 seconds. |
-| Link expired | Run `ao login` again. |
+| Link expired | Run `ao remote on` again. |
 
 Full guide: [docs/self-hosted-remote.md](https://github.com/OrchestratorInc/agent-orchestrator/blob/main/docs/self-hosted-remote.md).

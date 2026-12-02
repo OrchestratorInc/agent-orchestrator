@@ -39,46 +39,45 @@ Product commands use daemon HTTP routes. The offline `ao triage` and `ao import`
 | `ao completion <shell>`       | Generate completions for `bash`, `zsh`, `fish`, or `powershell`.                                                                  |
 | `ao version` / `ao --version` | Print build metadata.                                                                                                             |
 | `ao daemon`                   | Run the daemon in the foreground (normally supervised by the desktop app or an OS service manager).                               |
-| `ao login` / `ao logout` | Sign in to your Orchestrator account from another device, or forget that sign-in. |
-| `ao hosts` | List your account's machines; `--host NAME` runs `task`, `session`, `project`, `send`, `orchestrator`, `pr`, `review`, `automation`, `cue` or `search` on one of them. |
-| `ao hosts status`, `ao hosts share on\|off` | Inspect or toggle this machine's authenticated remote listener through the local daemon. |
+| `ao login` / `ao logout` | Sign in to your Orchestrator account from this machine, or forget that sign-in. |
+| `ao hosts` | List your account's machines and whether each is online; `--host NAME` runs `task`, `session`, `project`, `send`, `orchestrator`, `pr`, `review`, `automation`, `cue` or `search` on one of them. |
+| `ao remote`, `ao remote on\|off` | Show, turn on, or turn off this machine's authenticated remote access through the local daemon. |
 
 For a self-hosted machine, use the [host setup command](../self-hosted-remote.md)
 to install the daemon with its Claude Chat runtime and start the OS user
-service. With `cloudflared` installed, setup `--tunnel` calls `ao hosts share on
---tunnel-only`: its authenticated listener binds only to loopback. At a
-terminal it then runs `ao login`; otherwise, or when the sign-in
-does not finish, it prints the host ID, address, and a one-time pairing code for
-**Settings → Remote hosts** on another desktop. Direct
-`ao hosts share on --tunnel` keeps both LAN and Cloudflare access for users
-who deliberately want both. Check `ao hosts status` when the HTTPS
-address is ready.
-Running `share on` again prints the current details and a new pairing code
-without rotating the password. `ao hosts pair` prints another code,
-`ao hosts devices` lists and revokes paired devices, and
-`ao hosts require-credentials on` stops accepting the password. The LAN
-listener uses plain HTTP; do not publish its port directly to the internet.
-Cloudflare terminates tunnel TLS and can see its traffic. Until the machine is
-linked to an account, by `ao login` or a signed-in desktop adding
-it, it uses a quick tunnel whose address changes on restart; once linked, it
-moves to a fixed address.
+service. With `cloudflared` installed, setup `--tunnel` turns on tunnel-only
+access: its authenticated listener binds only to loopback. At a terminal it
+then runs `ao remote on`; otherwise, or when the sign-in does not finish, it
+prints the host ID, address, and a one-time pairing code for
+**Settings → Remote hosts** on another desktop. Until the machine is linked to
+an account, it uses a quick tunnel whose address changes on restart.
+
+`ao remote on` serves this machine through a Cloudflare tunnel and adds it to
+your account, signing in first when needed. Once linked, it moves to a fixed
+address, and every device signed in to the account lists it within about 30
+seconds. `--lan` keeps the LAN listener too; `--lan-only` serves only the LAN
+and needs no account. `--label` sets the name devices show (default: the name
+the account already has for the machine, else the hostname). Running it again
+prints the current details and a new pairing code without rotating the
+password. `ao remote pair` prints another code, and `ao remote devices` lists
+and revokes paired devices. The LAN listener uses plain HTTP; do not publish
+its port directly to the internet. Cloudflare terminates tunnel TLS and can see
+its traffic.
 
 `ao login` prints a sign-in link and a QR code, then waits up to 5
 minutes. Open the link on any device, check that it shows the same code, and
 sign in. The CLI keeps the sign-in in `cli-login.json` in the data directory
 (mode 0600), so `ao hosts` and `--host` can reach the account's machines; `ao
-logout` deletes it. If this machine already shares through a tunnel, it also
-joins the account, and every device signed in to it lists the machine within
-about 30 seconds. Otherwise `login` names the `ao hosts share on` command to run;
-while signed in, that command adds the machine. `--label` sets the name devices
-show (default: the name the account already has for the machine, else the
-hostname); `--no-qr` prints only the link. Run it again to move the machine to
-another account. An agent without a terminal runs it in the background and
-reads its output; see
-[Set up a VM as an agent](../self-hosted-remote.md#set-up-a-vm-as-an-agent).
+logout` deletes it. `login` does not add this machine to the account; `ao
+remote on` does. To move the machine to another account, sign in to that one
+with `ao login`, then run `ao remote on`. `--no-qr` prints only the link. An
+agent without a terminal runs these in the background and reads their output;
+see [Set up a VM as an agent](../self-hosted-remote.md#set-up-a-vm-as-an-agent).
 
-Releases before these commands name them `ao remote-host link`, `status`,
-`enable`, `disable`, `pair`, `devices` and `require-device-credentials`.
+Releases before these commands name them `ao remote-host status`, `enable`,
+`disable`, `link`, `pair`, `devices` and `require-device-credentials`, and have
+no `ao login` or `ao hosts`. Newer releases still accept `ao remote-host` for
+now and print the new name.
 
 ### Report a problem
 

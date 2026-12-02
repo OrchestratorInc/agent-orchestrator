@@ -4274,7 +4274,7 @@
 	"remote.emptyHosts": "Henüz makine yok. Aşağıdan ekleyin.",
 	"remote.editHost": "{{label}} makinesini düzenle",
 	"remote.removeHost": "{{label}} makinesini kaldır",
-	"remote.setupHint": "Adresini ve tek kullanımlık eşleştirme kodunu almak için diğer makinede ao hosts pair komutunu çalıştırın. Uzaktan erişim kapalıysa önce ao hosts share on komutunu çalıştırın; makinenin ağı dışından erişmek için --tunnel ekleyin.",
+	"remote.setupHint": "Adresini ve tek kullanımlık eşleştirme kodunu almak için diğer makinede ao remote pair komutunu çalıştırın. Uzaktan erişim kapalıysa önce o makinede ao remote on komutunu çalıştırın.",
 	"remote.keepPassword": "Geçerli parolayı korumak için boş bırakın",
 	"remote.saving": "Kaydediliyor…",
 	"remote.saveHost": "Makineyi kaydet",

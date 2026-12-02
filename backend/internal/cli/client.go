@@ -424,7 +424,7 @@ func (c *commandContext) resolveHost(ctx context.Context, refresh bool) (account
 	case !refresh:
 		return c.resolveHost(ctx, true)
 	case len(named) == 1:
-		return accountHost{}, fmt.Errorf("%s has no address yet; run `ao hosts status` on it", named[0].Label)
+		return accountHost{}, fmt.Errorf("%s has no address yet; run `ao remote` on it", named[0].Label)
 	}
 	return accountHost{}, fmt.Errorf("no machine named %q on your account; run `ao hosts`", c.host)
 }

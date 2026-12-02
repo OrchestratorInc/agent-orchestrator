@@ -4400,7 +4400,7 @@
 	"remote.emptyHosts": "Aucun hôte pour le moment. Ajoutez-en un ci-dessous.",
 	"remote.editHost": "Modifier {{label}}",
 	"remote.removeHost": "Supprimer {{label}}",
-	"remote.setupHint": "Exécutez ao hosts pair sur l’autre machine pour obtenir son adresse et un code d’appairage à usage unique. Si l’accès à distance est désactivé, exécutez d’abord ao hosts share on ; ajoutez --tunnel pour y accéder hors de son réseau.",
+	"remote.setupHint": "Exécutez ao remote pair sur l’autre machine pour obtenir son adresse et un code d’appairage à usage unique. Si l’accès à distance est désactivé, exécutez d’abord ao remote on sur cette machine.",
 	"remote.keepPassword": "Laissez vide pour conserver le mot de passe actuel",
 	"remote.saving": "Enregistrement…",
 	"remote.saveHost": "Enregistrer l’hôte",

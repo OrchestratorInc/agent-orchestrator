@@ -31,10 +31,10 @@ printf '%s\n' '#!/bin/sh' 'case "$1" in' \
 	'      TEST_AO_STATE=ready TEST_AO_EXE="$TEST_AO_HOST_ROOT/current/resources/daemon/ao"' \
 	'    fi' \
 	'    printf '\''{"state":"%s","executablePath":"%s"}\n'\'' "${TEST_AO_STATE:-stopped}" "${TEST_AO_EXE:-}" ;;' \
-	'  hosts|login|remote-host)' \
-	'    [ "$1" != remote-host ] && [ -n "${TEST_AO_LEGACY:-}" ] && exit 1' \
-	'    [ "$1" = login ] && set -- hosts link "${2:-}"' \
-	'    [ "${2:-}" = share ] && set -- hosts enable' \
+	'  remote|remote-host)' \
+	'    [ "$1" = remote ] && [ -n "${TEST_AO_LEGACY:-}" ] && exit 1' \
+	'    [ "$1" = remote ] && [ -z "${2:-}" ] && set -- remote status' \
+	'    [ "$1" = remote ] && [ "$2" = on ] && set -- remote link "${3:-}"' \
 	'    if [ -n "${TEST_AO_TUNNEL_PAIRING:-}" ]; then' \
 	'      case "$2" in' \
 	'        enable) if [ "$TEST_AO_TUNNEL_PAIRING" = unavailable ]; then' \
@@ -574,7 +574,7 @@ PY
 			grep -q '^Address: https://example.trycloudflare.com:443$' "$tmp/out" || { cat "$tmp/out" >&2; exit 1; }
 			awk '/^Address: https:\/\/example.trycloudflare.com:443$/ { address = NR } /^Password: test-secret$/ { password = NR } END { exit !(address && password > address + 1) }' "$tmp/out" || { cat "$tmp/out" >&2; exit 1; }
 			grep -q 'On your laptop: Settings → Remote hosts → Add host' "$tmp/out" || { cat "$tmp/out" >&2; exit 1; }
-			grep -q 'The host is not linked to an Orchestrator account. To link it, run: .* login$' "$tmp/out" || { cat "$tmp/out" >&2; exit 1; }
+			grep -q 'The host is not linked to an Orchestrator account. To link it, run: .* remote on$' "$tmp/out" || { cat "$tmp/out" >&2; exit 1; }
 			TEST_SERVICE_PATH_CAPTURE="$tmp/service-path" "$tmp/host/run-daemon.sh"
 			[[ ":$(<"$tmp/service-path"):" == *":$tmp/host/current/resources/acp-runtime/node/bin:"* ]] || {
 				printf '%s\n' 'daemon service PATH omits bundled Node' >&2; exit 1;
@@ -583,7 +583,7 @@ PY
 			# A release with pairing codes shows a code, not the password.
 			[[ "$result" == 0 ]] || { cat "$tmp/out" >&2; exit 1; }
 			awk '/^Address: https:\/\/example.trycloudflare.com:443$/ { address = NR } /^Pairing code: fresh-code$/ { code = NR } END { exit !(address && code > address + 1) }' "$tmp/out" || { cat "$tmp/out" >&2; exit 1; }
-			grep -q 'For another, run: .* hosts pair$' "$tmp/out" || { cat "$tmp/out" >&2; exit 1; }
+			grep -q 'For another, run: .* remote pair$' "$tmp/out" || { cat "$tmp/out" >&2; exit 1; }
 			! grep -q 'stale-code\|^Password' "$tmp/out" || { cat "$tmp/out" >&2; exit 1; }
 		elif [[ "$1" == tunnel-pairing-legacy ]]; then
 			[[ "$result" == 0 ]] || { cat "$tmp/out" >&2; exit 1; }

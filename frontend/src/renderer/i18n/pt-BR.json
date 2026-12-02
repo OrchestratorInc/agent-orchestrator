@@ -4400,7 +4400,7 @@
 	"remote.emptyHosts": "Ainda não há hosts. Adicione um abaixo.",
 	"remote.editHost": "Editar {{label}}",
 	"remote.removeHost": "Remover {{label}}",
-	"remote.setupHint": "Execute ao hosts pair na outra máquina para obter o endereço e um código de pareamento de uso único. Se o acesso remoto estiver desativado, execute antes ao hosts share on; adicione --tunnel para acessar fora da rede dela.",
+	"remote.setupHint": "Execute ao remote pair na outra máquina para obter o endereço e um código de pareamento de uso único. Se o acesso remoto estiver desativado, execute antes ao remote on nela.",
 	"remote.keepPassword": "Deixe em branco para manter a senha atual",
 	"remote.saving": "Salvando…",
 	"remote.saveHost": "Salvar host",
