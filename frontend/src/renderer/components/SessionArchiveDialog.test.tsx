@@ -76,3 +76,36 @@ test("counts artifacts as the lists show them, and says the delete takes their o
 	expect(screen.getByRole("checkbox", { name: "Also delete 2 artifacts" })).toBeInTheDocument();
 	expect(screen.getByText(/Other files in their folder go too\./)).toBeInTheDocument();
 });
+
+test("asks what happens to the live sessions it started: they move up unless archived too", async () => {
+	const session = (id: string, extra: Partial<WorkspaceSession> = {}) =>
+		({ ...cloudSession, cloud: undefined, artifactFiles: [], id, title: id, ...extra }) as WorkspaceSession;
+	const client = new QueryClient();
+	client.setQueryData(["workspaces"], [{
+		id: "project-1", name: "Project", path: "/p", kind: "single_repo",
+		sessions: [
+			session("orchestrator"),
+			session("lead", { parentSessionId: "orchestrator" }),
+			session("w1", { parentSessionId: "lead" }),
+			session("w1a", { parentSessionId: "w1" }),
+			session("done", { parentSessionId: "lead", isTerminated: true }),
+		],
+	}]);
+	const lead = session("lead", { parentSessionId: "orchestrator" });
+	const onConfirm = vi.fn();
+	const { rerender } = render(
+		<QueryClientProvider client={client}><SessionArchiveDialog open onOpenChange={vi.fn()} onConfirm={onConfirm} session={lead} trigger={<span />} /></QueryClientProvider>,
+	);
+
+	const dialog = screen.getByRole("dialog", { name: "Are you sure you want to archive this session?" });
+	expect(within(dialog).getByText("Otherwise they move up under orchestrator.")).toBeInTheDocument();
+	await userEvent.click(within(dialog).getByRole("button", { name: "Confirm, archive session" }));
+	expect(onConfirm).toHaveBeenLastCalledWith({ deleteArtifacts: false, children: "reparent" });
+
+	rerender(<QueryClientProvider client={client}><SessionArchiveDialog open={false} onOpenChange={vi.fn()} onConfirm={onConfirm} session={lead} trigger={<span />} /></QueryClientProvider>);
+	rerender(<QueryClientProvider client={client}><SessionArchiveDialog open onOpenChange={vi.fn()} onConfirm={onConfirm} session={lead} trigger={<span />} /></QueryClientProvider>);
+	// Two live descendants; the terminated child is not counted.
+	await userEvent.click(screen.getByRole("checkbox", { name: "Also archive the sessions it started (2)" }));
+	await userEvent.click(screen.getByRole("button", { name: "Confirm, archive session" }));
+	expect(onConfirm).toHaveBeenLastCalledWith({ deleteArtifacts: false, children: "archive" });
+});

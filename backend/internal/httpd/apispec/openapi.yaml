@@ -29960,6 +29960,11 @@ components:
       properties:
         callerSessionId:
           type: string
+        children:
+          enum:
+          - reparent
+          - archive
+          type: string
         deleteArtifacts:
           type: boolean
       type: object
