@@ -14720,6 +14720,11 @@ paths:
         schema:
           description: Session identifier, e.g. project-1.
           type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersRestoreSessionRequest'
       responses:
         "200":
           content:
@@ -14727,6 +14732,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/RestoreSessionResponse'
           description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
         "404":
           content:
             application/json:
@@ -21808,6 +21819,19 @@ components:
           type: boolean
       required:
       - ok
+      type: object
+    ControllersRestoreSessionRequest:
+      properties:
+        effort:
+          description: Reasoning effort to restore on; empty keeps the saved one when
+            the model offers it. Control characters are removed and surrounding whitespace
+            trimmed, then a value over 256 bytes is refused with 400 RESTORE_PICK_TOO_LONG.
+          type: string
+        model:
+          description: Model to restore on; empty keeps the saved one. Control characters
+            are removed and surrounding whitespace trimmed, then a value over 256
+            bytes is refused with 400 RESTORE_PICK_TOO_LONG.
+          type: string
       type: object
     ControllersReviewerMemoryResponse:
       properties:
