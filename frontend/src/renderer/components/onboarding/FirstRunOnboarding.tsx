@@ -18,6 +18,7 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import type { MessageKey } from "../../i18n";
 import { useAgentAuthPlans, useStartAgentAuth } from "../../hooks/useAgentAuth";
+import { useDocumentFlag } from "../../hooks/useElementFlag";
 import {
 	type AgentReadiness,
 	agentReadinessQueryKey,
@@ -27,14 +28,14 @@ import {
 } from "../../hooks/useAgentReadinessQuery";
 import { useCloudGate } from "../../hooks/useCloudGate";
 import { useCloudLocalAuth } from "../../hooks/useCloudLocalAuth";
-import { useMigrationOffer } from "../../hooks/useMigrationOffer";
 import {
 	githubAuthRequirementQueryOptions,
 	systemRequirementsQueryKey,
 	useGitHubAuthRequirement,
 	useSystemRequirementsGate,
 } from "../../hooks/useSystemRequirementsGate";
-import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
+import { useCloudOrg } from "../../hooks/useCloudOrg";
+import { useCloudProjectsQuery, useSharedCloudWorkspacesQuery, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import type { AgentId } from "../../lib/agent-options";
 import { DEFAULT_AGENT_PRIORITY_RANK, defaultProjectAgents, preferredAgentList } from "../../lib/agent-select-options";
 import { toReviewerHarnessId } from "../../lib/reviewer-harnesses";
@@ -46,6 +47,7 @@ import { useCloudSession } from "../../lib/cloud-session";
 import { noteSignInSource } from "../../lib/cloud-telemetry";
 import type { OnboardingStep } from "../../lib/onboarding-steps";
 import {
+	apiErrorCode,
 	beginOnboardingRun,
 	completeOnboardingRun,
 	ensureOnboardingStepViewed,
@@ -87,6 +89,7 @@ import { landAfterSetup } from "./FirstTaskFunnel";
 import { agentRowState, closeLoginWorkflow, InstallDocsLink, InstallProblem, InstallProgress, useAgentInstalls, useGhInstall, useLoginLifetime, useOnboardingLogin, useVerifyWhileSigningIn, verifyAgentSignIn, type AgentRowState } from "./ToolInstalls";
 import { PreviewStage, type PreviewCard, type ScenePage } from "./OnboardingPreviews";
 import { SchematicPhoneScreen, SchematicScene, type SceneFocus } from "./OnboardingSchematic";
+import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
 // Four pages: what Orchestrator is (with its three-part story playing in the
 // preview), the optional account, the tools a worker needs (GitHub CLI and a
@@ -117,7 +120,7 @@ const SUGGESTED_AGENTS = ["claude-code", "codex"];
 // Where to get the GitHub CLI when it can't be installed from here.
 const GITHUB_CLI_URL = "https://cli.github.com/";
 // --duration-normal and --ease-out, for motion's JS-driven transitions.
-const FADE = { duration: 0.15, ease: [0.23, 1, 0.32, 1] } as const;
+const FADE = { duration: MOTION_S.normal, ease: EASE_OUT } as const;
 /** The copy column's width beside the stage. */
 const COPY_WIDTH = 520;
 
@@ -134,7 +137,7 @@ const CI_POINT = 2;
 /** How far the welcome's other steps recede while one plays. */
 const INACTIVE_POINT_OPACITY = 0.35;
 /** The welcome's steps come up and recede on this curve. */
-const CAPTION_EASE = [0.23, 1, 0.32, 1] as const;
+const CAPTION_EASE = EASE_OUT;
 /** How long each part of the story holds before the next plays. */
 const POINT_HOLD_MS = [4200, 3800, 10200] as const;
 /** The order the example work settles (task indexes), a beat apart, in the CI
@@ -173,7 +176,14 @@ function storeStep(step: Step | null) {
 export function FirstRunOnboarding() {
 	const { daemonStatus } = useShell();
 	const workspaceQuery = useWorkspaceQuery();
-	const migrationOffer = useMigrationOffer();
+	// The workspace query reports only the local list as loaded. Cloud projects,
+	// own and shared, count as projects too, so wait for them while they load; a signed-out
+	// (disabled) or failed cloud query does not hold onboarding back.
+	// The own-project query stays disabled until the organization resolves, so
+	// that lookup is waited on first.
+	const cloudOrg = useCloudOrg();
+	const cloudProjects = useCloudProjectsQuery();
+	const sharedWorkspaces = useSharedCloudWorkspacesQuery();
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const [status, setStatus] = useState<"loading" | "pending" | "seen">("loading");
@@ -190,7 +200,9 @@ export function FirstRunOnboarding() {
 	const ready =
 		(usesPreviewWorkspaceData || daemonStatus.state === "ready") &&
 		workspaceQuery.isSuccess &&
-		(usesPreviewWorkspaceData || !migrationOffer.isPending);
+		!cloudOrg.isLoading &&
+		!cloudProjects.isLoading &&
+		!sharedWorkspaces.isLoading;
 
 	useEffect(() => {
 		let mounted = true;
@@ -210,14 +222,14 @@ export function FirstRunOnboarding() {
 
 	useEffect(() => {
 		if (status !== "pending" || !ready || open) return;
-		if (projectCount > 0 || migrationOffer.data?.show) {
+		if (projectCount > 0) {
 			// A run left open on an earlier launch ends here, for the person.
 			supersedeOnboardingRun();
 			markSeen();
 			return;
 		}
 		setOpen(true);
-	}, [migrationOffer.data?.show, open, projectCount, ready, status]);
+	}, [open, projectCount, ready, status]);
 
 	// Developer mode's Replay onboarding: start again from the first page,
 	// whatever the first-run flag and the projects say.
@@ -455,6 +467,7 @@ function OnboardingFlow({ runKind, onFinish, onStepChange }: { runKind: Onboardi
 		return {};
 	}
 	const toolAgents = useToolAgents();
+	useDocumentFlag("data-first-run-onboarding", !settingsAside);
 	const scene = (
 		<OnboardingScene
 			step={step}
@@ -1235,7 +1248,8 @@ function ToolsStep({ onNext, onSkip, login }: {
 				startedAt: Date.now(),
 			});
 		} catch (error) {
-			finishOnboardingAction("agent_sign_in", "failed", { target: agentId, reason: "start_failed" });
+			// useStartAgentAuth throws the API body wrapped as the Error's cause.
+			finishOnboardingAction("agent_sign_in", "failed", { target: agentId, reason: "start_failed", errorCode: apiErrorCode(error instanceof Error ? error.cause : error) });
 			setAuthError(error instanceof Error ? error.message : String(error));
 		}
 	};

@@ -418,10 +418,21 @@ func (m *Manager) failAsyncChatSpawn(ctx context.Context, id domain.SessionID, c
 	// ctx is the start's own budget: a stage it killed is a timeout.
 	cause = classifySpawnError(ctx, RelabelSpawnTimeout(cause, ctx))
 	m.logger.Error("spawn: asynchronous chat start failed", "sessionID", id, "error", cause)
+	// The 201 has already gone out, so the request logger never sees this.
+	// The harness id is only a diagnostic tag. Its read gets its own short
+	// deadline, taken from the caller rather than the rollback context, so a
+	// blocked store cannot spend the budget that the
+	// stop and failure-state writes below need.
+	var agent domain.AgentHarness
+	lookupCtx, cancelLookup := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	if rec, ok, err := m.store.GetSession(lookupCtx, id); err == nil && ok {
+		agent = rec.Harness
+	}
+	cancelLookup()
+	// Started after the lookup so recovery keeps its full rollback budget.
 	cleanupCtx, cancel := spawnRollbackContext(ctx)
 	defer cancel()
-	// The 201 has already gone out, so the request logger never sees this.
-	captureBackgroundFault(cleanupCtx, cause, "chat_spawn", "")
+	captureBackgroundFaultFor(cleanupCtx, cause, "chat_spawn", "", agent)
 	m.stopChatBestEffort(cleanupCtx, id)
 	// A failed Setup step already explains itself; the spawn stage prefix is noise.
 	message := cause.Error()

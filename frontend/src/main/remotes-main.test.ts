@@ -607,6 +607,25 @@ describe("registerRemotesIpc", () => {
 		await expect(ipc.invoke("remotes:list")).resolves.toHaveLength(2);
 	});
 
+	// The Cloud proxy rejects an unreachable Cloud as an expected IPC error
+	// carrying fetch's own "fetch failed". Host sync still shows its own message,
+	// while an expected error that is not a dropped connection passes through.
+	it.each([
+		["unreachable", new ExpectedIpcError("fetch failed", { cause: Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } }) }), "Orchestrator Cloud did not answer the host sync."],
+		["expected", new ExpectedIpcError("Sign in to Orchestrator Cloud to use remote hosts."), "Sign in to Orchestrator Cloud to use remote hosts."],
+	])("explains a host sync the Cloud proxy rejected as %s", async (_name, rejection, message) => {
+		const ipc = fakeIpc();
+		registerRemotes(ipc.ipcMain, {
+			file: await tempFile(), registry: new RemoteRegistry(async () => { throw new Error("unused"); }), requireAccount: signedIn,
+			cloudRequest: () => Promise.reject(rejection),
+		});
+		for (const channel of ["remotes:syncAccountHosts", "remotes:linkAccountHost"]) {
+			const error = await ipc.invoke(channel, channel.endsWith("Hosts") ? TEST_ACCOUNT : "http://192.0.2.1:1").then(() => null, (cause: unknown) => cause);
+			expect(error).toBeInstanceOf(ExpectedIpcError);
+			expect((error as Error).message).toBe(message);
+		}
+	});
+
 	it.each(["silent", "unreachable"])("gives up on an AO Cloud that is %s without holding other handlers", async (state) => {
 		let signal: AbortSignal | undefined;
 		const ipc = fakeIpc();

@@ -29,8 +29,8 @@ import {
 	type SubagentState,
 } from "./subagent-team";
 import type { ConversationActivity } from "../../types/conversation";
+import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
-const EASE_OUT = [0.22, 1, 0.36, 1] as const;
 /** At most this many avatars stack in the header; the count says the rest. */
 const STACKED_AVATARS = 3;
 /**
@@ -101,7 +101,7 @@ export function SubagentTeam({
 			data-testid="subagent-team"
 			initial={reducedMotion ? false : { opacity: 0, y: 4 }}
 			animate={{ opacity: 1, y: 0 }}
-			transition={{ duration: reducedMotion ? 0 : 0.2, ease: EASE_OUT }}
+			transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 			className="flex min-w-0 flex-col"
 		>
 			<button
@@ -149,7 +149,7 @@ export function SubagentTeam({
 						initial={{ height: 0, opacity: 0 }}
 						animate={{ height: "auto", opacity: 1 }}
 						exit={{ height: 0, opacity: 0 }}
-						transition={{ duration: reducedMotion ? 0 : 0.2, ease: EASE_OUT }}
+						transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 						className="overflow-hidden"
 					>
 						{/* Plain rows on the chat's canvas, working or finished: only the spinner and the
@@ -164,7 +164,7 @@ export function SubagentTeam({
 											initial={reducedMotion ? false : { opacity: 0, y: 4 }}
 											animate={{ opacity: 1, y: 0 }}
 											exit={{ opacity: 0 }}
-											transition={{ duration: reducedMotion ? 0 : 0.2, ease: EASE_OUT }}
+											transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 											className="min-w-0"
 										>
 											{openSubagent ? (
@@ -322,7 +322,7 @@ function InlineSubagentRow({
 						initial={{ height: 0, opacity: 0 }}
 						animate={{ height: "auto", opacity: 1 }}
 						exit={{ height: 0, opacity: 0 }}
-						transition={{ duration: reducedMotion ? 0 : 0.18, ease: EASE_OUT }}
+						transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 						className="overflow-hidden"
 					>
 						{/* Indented to the row's text: its padding, the mark, and the gap after it. */}
@@ -366,10 +366,10 @@ export function SubagentAvatar({ harness, state, centered = false }: { harness?:
 				{state === "working" || state === "failed" ? (
 					<motion.span
 						key={state}
-						initial={reducedMotion ? false : { scale: 0, opacity: 0 }}
+						initial={reducedMotion ? false : { scale: 0.95, opacity: 0 }}
 						animate={{ scale: 1, opacity: 1 }}
-						exit={reducedMotion ? { opacity: 0, transition: { duration: 0 } } : { scale: 0, opacity: 0 }}
-						transition={{ duration: reducedMotion ? 0 : 0.15, ease: EASE_OUT }}
+						exit={reducedMotion ? { opacity: 0, transition: { duration: 0 } } : { scale: 0.95, opacity: 0 }}
+						transition={{ duration: reducedMotion ? 0 : MOTION_S.normal, ease: EASE_OUT }}
 						className={cn(
 							"absolute -bottom-0.5 -right-0.5 size-1.5 rounded-full ring-1 ring-background",
 							state === "working" ? "bg-status-working" : "bg-destructive",
@@ -425,7 +425,7 @@ export function StateGlyph({ state }: { state: SubagentState }) {
 						initial={reducedMotion ? false : { opacity: 0, scale: 0.8 }}
 						animate={{ opacity: 1, scale: 1 }}
 						exit={reducedMotion ? { opacity: 0, transition: { duration: 0 } } : { opacity: 0, scale: 0.8 }}
-						transition={{ duration: reducedMotion ? 0 : 0.16, ease: EASE_OUT }}
+						transition={{ duration: reducedMotion ? 0 : MOTION_S.normal, ease: EASE_OUT }}
 						className="flex items-center"
 					>
 						{glyph}

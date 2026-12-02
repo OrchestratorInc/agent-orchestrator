@@ -3,6 +3,7 @@ import type { TFunction } from "i18next";
 import { appI18n } from "../i18n";
 
 export function daemonFailureMessage(status: DaemonStatus, t: TFunction = appI18n.t): string {
+	if (status.exitReason === "schema_newer") return t("daemon.message.schemaNewer");
 	// Prefer the daemon-provided English diagnostic when present.
 	if (status.message) return status.message;
 	if (status.state === "starting") return t("daemon.message.starting");
@@ -10,6 +11,7 @@ export function daemonFailureMessage(status: DaemonStatus, t: TFunction = appI18
 }
 
 export function daemonFailureTitle(status: DaemonStatus, t: TFunction = appI18n.t): string {
+	if (status.exitReason === "schema_newer") return t("daemon.title.schemaNewer");
 	switch (status.code) {
 		case "not_ready":
 		case "port_unconfirmed":
