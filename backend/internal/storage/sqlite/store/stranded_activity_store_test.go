@@ -274,7 +274,7 @@ func TestSettleStrandedActivitiesFailsADetachedChildsRunningRows(t *testing.T) {
 	}
 	child := `{"parentProviderItemId":"call_launch"}`
 	upsert("subagent-message", domain.ActivityStatusRunning, child)
-	upsert("subagent-run", domain.ActivityStatusRunning, child)
+	upsert("subagent-run", domain.ActivityStatusRunning, `{"parentProviderItemId":"call_launch","providerToolName":"SubagentRun"}`)
 	upsert("subagent-read", domain.ActivityStatusCompleted, child)
 	upsert("loose-step", domain.ActivityStatusRunning, `{}`)
 	if err := s.SettleTurn(ctx, conversation, "provider-turn-parent", domain.TurnStateCompleted, "", histClock); err != nil {
@@ -297,6 +297,54 @@ func TestSettleStrandedActivitiesFailsADetachedChildsRunningRows(t *testing.T) {
 		if got != want {
 			t.Fatalf("%s = %q, want %q", id, got, want)
 		}
+	}
+}
+
+// A controller that reconnects live to the same provider starts with the same
+// cleanup. A child whose launch has a run (SubagentRun) is one only the earlier
+// controller could end, so its rows are failed. A child with no run, such as
+// Claude Code's background subagent stepping in a provider cycle, is still
+// filed by the reconnected controller, which ends its step when the child's
+// next update arrives, so its running step is left running.
+func TestSettleStrandedActivitiesOnLiveReconnectFailsOnlyChildrenWithARun(t *testing.T) {
+	s, _, conversation := conversationFixture(t)
+	ctx := context.Background()
+	upsert := func(id string, status domain.ActivityStatus, detail string) {
+		t.Helper()
+		if err := s.UpsertActivity(ctx, conversation, "", domain.ConversationActivity{
+			ID: id, Kind: domain.ActivityKindMCPTool, Status: status, Summary: id,
+			ProviderItemID: id, Detail: []byte(detail),
+		}, histClock); err != nil {
+			t.Fatalf("upsert %s: %v", id, err)
+		}
+	}
+	read := func(id string) domain.ActivityStatus {
+		t.Helper()
+		got, found, err := s.ActivityStatusByProviderItem(ctx, conversation, id)
+		if err != nil || !found {
+			t.Fatalf("read %s: found=%v err=%v", id, found, err)
+		}
+		return got
+	}
+	upsert("tracked-run", domain.ActivityStatusRunning, `{"parentProviderItemId":"call_tracked","providerToolName":"SubagentRun"}`)
+	upsert("tracked-step", domain.ActivityStatusRunning, `{"parentProviderItemId":"call_tracked"}`)
+	upsert("cycle-step", domain.ActivityStatusRunning, `{"parentProviderItemId":"call_cycle","nestedAgent":true}`)
+
+	if err := s.SettleStrandedActivities(ctx, conversation, histClock.Add(time.Minute)); err != nil {
+		t.Fatalf("SettleStrandedActivities: %v", err)
+	}
+	for id, want := range map[string]domain.ActivityStatus{
+		"tracked-run":  domain.ActivityStatusFailed,
+		"tracked-step": domain.ActivityStatusFailed,
+		"cycle-step":   domain.ActivityStatusRunning,
+	} {
+		if got := read(id); got != want {
+			t.Fatalf("%s after a live reconnect's cleanup = %q, want %q", id, got, want)
+		}
+	}
+	upsert("cycle-step", domain.ActivityStatusCompleted, `{"parentProviderItemId":"call_cycle","nestedAgent":true}`)
+	if got := read("cycle-step"); got != domain.ActivityStatusCompleted {
+		t.Fatalf("cycle step after the reconnected controller filed its end = %q, want completed", got)
 	}
 }
 
