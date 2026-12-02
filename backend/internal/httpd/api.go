@@ -381,7 +381,9 @@ func (a *API) Register(root chi.Router) {
 					// A clone downloads the whole repository inside the request,
 					// which takes minutes for a large repository.
 					if pattern := chi.RouteContext(req.Context()).RoutePattern(); pattern == "/api/v1/projects/clone" ||
-						pattern == "/api/v1/projects/clone/prepare" || pattern == "/api/v1/projects/clone/prepare/stream" {
+						pattern == "/api/v1/projects/clone/prepare" || pattern == "/api/v1/projects/clone/prepare/stream" ||
+						// Setting up a bot repo pushes the whole folder to GitHub.
+						pattern == "/api/v1/bots/repos/apply" || pattern == "/api/v1/bots/repos/apply/stream" {
 						clone.ServeHTTP(w, req)
 						return
 					}

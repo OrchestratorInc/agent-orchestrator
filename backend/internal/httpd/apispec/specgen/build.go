@@ -722,6 +722,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersBotRepoCheckEnvelope":      "BotRepoCheckEnvelope",
 	"ControllersBotRepoPlanEnvelope":       "BotRepoPlanEnvelope",
 	"ControllersBotRepoSetupEnvelope":      "BotRepoSetupEnvelope",
+	"ControllersBotRepoSetupStreamEvent":   "BotRepoSetupStreamEvent",
 	// httpd/controllers — PR wire envelopes
 	"ControllersMergePRRequest":             "MergePRRequest",
 	"ControllersPRStackLayerResponse":       "PRStackLayerResponse",

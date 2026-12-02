@@ -2,9 +2,12 @@ package controllers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/http"
+	"sync"
 
 	"github.com/go-chi/chi/v5"
 
@@ -24,6 +27,7 @@ type BotFolderService interface {
 	CheckRepo(ctx context.Context, path string) (botsvc.RepoCheck, error)
 	PlanRepoSetup(ctx context.Context, in botsvc.RepoSetupInput) (botsvc.RepoPlan, error)
 	ApplyRepoSetup(ctx context.Context, in botsvc.RepoSetupInput) (botsvc.RepoSetupResult, error)
+	ApplyRepoSetupWithProgress(ctx context.Context, in botsvc.RepoSetupInput, onProgress func(botsvc.RepoSetupProgress)) (botsvc.RepoSetupResult, error)
 }
 
 // BotFoldersController owns /bots/folders: what a picked folder is, making an
@@ -40,6 +44,68 @@ func (c *BotFoldersController) Register(r chi.Router) {
 	r.Post("/bots/repos/check", c.checkRepo)
 	r.Post("/bots/repos/plan", c.planRepo)
 	r.Post("/bots/repos/apply", c.applyRepo)
+	r.Post("/bots/repos/apply/stream", c.applyRepoStream)
+}
+
+// BotRepoSetupStreamEvent is the data of one server-sent event on
+// POST /bots/repos/apply/stream. Exactly one field is set: progress events
+// arrive as each step starts and finishes, and the last event carries the
+// result or the error envelope the JSON route would have returned.
+type BotRepoSetupStreamEvent struct {
+	Progress *botsvc.RepoSetupProgress `json:"progress,omitempty"`
+	Result   *botsvc.RepoSetupResult   `json:"result,omitempty"`
+	Error    *envelope.APIError        `json:"error,omitempty"`
+}
+
+// applyRepoStream runs the same setup as applyRepo and reports each step as a
+// server-sent event while it runs, so the setup card can show its progress.
+func (c *BotFoldersController) applyRepoStream(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/bots/repos/apply/stream")
+		return
+	}
+	var req botsvc.RepoSetupInput
+	if !decodeBotBody(w, r, &req) {
+		return
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		envelope.WriteAPIError(w, r, http.StatusInternalServerError, "internal", "SSE_UNSUPPORTED", "Streaming is not supported by this server", nil)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	flusher.Flush()
+
+	var mu sync.Mutex
+	done := false
+	send := func(event BotRepoSetupStreamEvent, final bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		if done {
+			return
+		}
+		done = final
+		data, err := json.Marshal(event)
+		if err != nil {
+			return
+		}
+		if _, err := fmt.Fprintf(w, "data: %s\n\n", data); err != nil {
+			return
+		}
+		flusher.Flush()
+	}
+	result, err := c.Svc.ApplyRepoSetupWithProgress(r.Context(), req, func(progress botsvc.RepoSetupProgress) {
+		send(BotRepoSetupStreamEvent{Progress: &progress}, false)
+	})
+	if err != nil {
+		apiErr := envelope.StreamError(r, apierr.KeepID(botFolderAPIError(err, botsvc.FolderFacts{}), err))
+		send(BotRepoSetupStreamEvent{Error: &apiErr}, true)
+		return
+	}
+	send(BotRepoSetupStreamEvent{Result: &result}, true)
 }
 
 // BotRepoCheckEnvelope wraps what a picked folder needs before a bot can use it.

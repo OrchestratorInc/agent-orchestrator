@@ -113,6 +113,15 @@ type RepoPlan struct {
 	LeftOut       []RepoFileGroup `json:"leftOut"`
 	// Gitignore is the .gitignore that will be added; empty when none.
 	Gitignore string `json:"gitignore,omitempty"`
+	// Steps are the setup steps Apply will run, in order (the ids of
+	// RepoSetupStep), so the app can show them before and while they run.
+	Steps []string `json:"steps"`
+}
+
+// RepoSetupProgress is one step of a running Apply starting or finishing.
+type RepoSetupProgress struct {
+	Step  string `json:"step" enum:"git_init,gitignore,first_commit,github_created,pushed"`
+	State string `json:"state" enum:"running,done"`
 }
 
 // RepoSetupStep is one thing Apply did.
@@ -174,27 +183,59 @@ func (s *Service) PlanRepoSetup(ctx context.Context, in RepoSetupInput) (RepoPla
 	if err != nil {
 		return RepoPlan{}, err
 	}
-	plan := RepoPlan{Repository: repository, Private: private, Included: []RepoFileGroup{}, LeftOut: []RepoFileGroup{}}
+	plan := RepoPlan{Repository: repository, Private: private, Included: []RepoFileGroup{}, LeftOut: []RepoFileGroup{}, Steps: []string{}}
+	withRemote := func() RepoPlan {
+		if facts.OriginURL == "" {
+			plan.Steps = append(plan.Steps, "github_created", "pushed")
+		}
+		return plan
+	}
 	if facts.Kind == FolderRepo {
-		return plan, nil
+		return withRemote(), nil
 	}
 	plan.NewCommit = true
 	if wantGitignore(in) && !facts.HasGitignore {
 		plan.Gitignore = facts.SuggestedGitignore
 	}
+	if facts.Kind != FolderUnborn {
+		plan.Steps = append(plan.Steps, "git_init")
+	}
+	if plan.Gitignore != "" {
+		plan.Steps = append(plan.Steps, "gitignore")
+	}
+	plan.Steps = append(plan.Steps, "first_commit")
 	if facts.Kind == FolderEmpty {
-		return plan, nil
+		return withRemote(), nil
 	}
 	if err := previewCommit(ctx, facts, plan.Gitignore, &plan); err != nil {
 		return RepoPlan{}, err
 	}
-	return plan, nil
+	return withRemote(), nil
 }
 
 // ApplyRepoSetup runs an option: Git with a first commit on main if the
 // folder has none, then a new GitHub repository as its origin, pushed. A
 // folder that is ready already is left as it is.
 func (s *Service) ApplyRepoSetup(ctx context.Context, in RepoSetupInput) (RepoSetupResult, error) {
+	return s.ApplyRepoSetupWithProgress(ctx, in, nil)
+}
+
+// ApplyRepoSetupWithProgress is ApplyRepoSetup reporting each step as it
+// starts and finishes (onProgress may be nil).
+func (s *Service) ApplyRepoSetupWithProgress(ctx context.Context, in RepoSetupInput, onProgress func(RepoSetupProgress)) (RepoSetupResult, error) {
+	current := ""
+	onStep := func(step string) {
+		if onProgress == nil {
+			return
+		}
+		if current != "" {
+			onProgress(RepoSetupProgress{Step: current, State: "done"})
+		}
+		current = step
+		if step != "" {
+			onProgress(RepoSetupProgress{Step: step, State: "running"})
+		}
+	}
 	check, facts, err := s.git.checkRepo(ctx, in.Path)
 	if err != nil {
 		return RepoSetupResult{}, err
@@ -208,7 +249,7 @@ func (s *Service) ApplyRepoSetup(ctx context.Context, in RepoSetupInput) (RepoSe
 	}
 	steps := []RepoSetupStep{}
 	if facts.Kind != FolderRepo {
-		init := InitFolderInput{Path: facts.Path, Confirm: true}
+		init := InitFolderInput{Path: facts.Path, Confirm: true, onStep: onStep}
 		gitignore := ""
 		if wantGitignore(in) && !facts.HasGitignore && facts.SuggestedGitignore != "" {
 			gitignore = facts.SuggestedGitignore
@@ -232,7 +273,7 @@ func (s *Service) ApplyRepoSetup(ctx context.Context, in RepoSetupInput) (RepoSe
 	}
 	if facts.OriginURL == "" {
 		owner, name, _ := strings.Cut(repository, "/")
-		if _, err := s.SetRemote(ctx, RemoteInput{Path: facts.Path, GitHub: &GitHubRemote{Owner: owner, Name: name, Private: &private}}); err != nil {
+		if _, err := s.SetRemote(ctx, RemoteInput{Path: facts.Path, GitHub: &GitHubRemote{Owner: owner, Name: name, Private: &private}, onStep: onStep}); err != nil {
 			return RepoSetupResult{Steps: steps}, err
 		}
 		visibility := "private"
@@ -244,6 +285,7 @@ func (s *Service) ApplyRepoSetup(ctx context.Context, in RepoSetupInput) (RepoSe
 			RepoSetupStep{ID: "github_created", Detail: visibility},
 			RepoSetupStep{ID: "pushed", Detail: branch})
 	}
+	onStep("")
 	after, _, err := s.git.checkRepo(ctx, facts.Path)
 	if err != nil {
 		return RepoSetupResult{Steps: steps}, err

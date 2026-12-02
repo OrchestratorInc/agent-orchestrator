@@ -1,12 +1,13 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { BotRepoCheck, BotRepoPlan, BotRepoSetupInput, BotRepoSetupResult } from "../../hooks/useBots";
+import type { BotRepoCheck, BotRepoPlan, BotRepoSetupInput, BotRepoSetupProgress, BotRepoSetupResult } from "../../hooks/useBots";
 
-const { plans, apply, state } = vi.hoisted(() => ({
+const { plans, apply, openExternal, state } = vi.hoisted(() => ({
 	plans: vi.fn(),
 	apply: vi.fn(),
-	state: { plan: undefined as BotRepoPlan | undefined, pending: false },
+	openExternal: vi.fn(),
+	state: { plan: undefined as BotRepoPlan | undefined },
 }));
 
 vi.mock("../../hooks/useBots", () => ({
@@ -14,8 +15,15 @@ vi.mock("../../hooks/useBots", () => ({
 		plans(input, enabled);
 		return { data: enabled ? state.plan : undefined, isError: false, error: null };
 	},
-	useApplyBotRepoSetup: () => ({ mutate: apply, isPending: state.pending }),
+	applyBotRepoSetup: apply,
 }));
+vi.mock("@tanstack/react-query", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@tanstack/react-query")>()),
+	useQueryClient: () => ({ invalidateQueries: vi.fn() }),
+}));
+vi.mock("../../lib/bridge", () => ({ aoBridge: { app: { openExternal } } }));
+
+type Apply = (input: BotRepoSetupInput, onProgress: (progress: BotRepoSetupProgress) => void) => Promise<BotRepoSetupResult>;
 
 import { BotRepoSetupQueue } from "./BotRepoSetup";
 
@@ -54,7 +62,7 @@ describe("BotRepoSetupQueue", () => {
 	beforeEach(() => {
 		plans.mockReset();
 		apply.mockReset();
-		state.pending = false;
+		openExternal.mockReset();
 		state.plan = {
 			repository: "me/scratch",
 			private: true,
@@ -64,6 +72,7 @@ describe("BotRepoSetupQueue", () => {
 			included: [{ name: "src", dir: true, files: 200 }],
 			leftOut: [{ name: "node_modules", dir: true, files: 900 }, { name: ".env.local", dir: false, files: 1, secret: true }],
 			gitignore: "node_modules/\n.env.local\n",
+			steps: ["git_init", "gitignore", "first_commit", "github_created", "pushed"],
 		};
 	});
 
@@ -103,14 +112,56 @@ describe("BotRepoSetupQueue", () => {
 		await userEvent.click(within(review).getByRole("button", { name: "Create and push" }));
 		expect(apply).toHaveBeenCalledWith(
 			{ path: "/src/scratch", option: "create_github", owner: "me", name: "proto", private: true, gitignore: false },
-			expect.anything(),
+			expect.any(Function),
 		);
 		expect(onReady).not.toHaveBeenCalled();
 	});
 
-	it("sets up several folders one at a time, keeps a record of each, then reports ready", async () => {
-		apply.mockImplementation((input: BotRepoSetupInput, { onSuccess }: { onSuccess: (result: BotRepoSetupResult) => void }) =>
-			onSuccess(pushed(input.path, input.name ?? "", `${input.owner}/${input.name}`)));
+	it("ticks off each step as the daemon reports it, then shows the done card", async () => {
+		let report: (progress: BotRepoSetupProgress) => void = () => undefined;
+		let finish: (result: BotRepoSetupResult) => void = () => undefined;
+		apply.mockImplementation(((_input, onProgress) => {
+			report = onProgress;
+			return new Promise<BotRepoSetupResult>((resolve) => { finish = resolve; });
+		}) as Apply);
+		const onReady = vi.fn();
+		render(<BotRepoSetupQueue items={[{ path: "/src/scratch", check: notGit("/src/scratch", "scratch") }]} onReady={onReady} onPickOther={vi.fn()} />);
+		await userEvent.keyboard("a");
+		await userEvent.click(screen.getByRole("button", { name: "Create and push" }));
+
+		const running = screen.getByRole("group", { name: "Setting up scratch…" });
+		const state = () => [...running.querySelectorAll("[data-step]")].map((row) => `${row.getAttribute("data-step")}:${row.getAttribute("data-state")}`);
+		expect(state()).toEqual(["git_init:pending", "gitignore:pending", "first_commit:pending", "github_created:pending", "pushed:pending"]);
+		expect(running).toHaveTextContent("Set up Git in /src/scratch");
+		expect(running).toHaveTextContent("Create me/scratch on GitHub · private");
+		expect(running).toHaveTextContent("First commit · 214 files");
+
+		act(() => {
+			report({ step: "git_init", state: "running" });
+			report({ step: "git_init", state: "done" });
+			report({ step: "gitignore", state: "running" });
+		});
+		expect(state()).toEqual(["git_init:done", "gitignore:running", "first_commit:pending", "github_created:pending", "pushed:pending"]);
+		expect(onReady).not.toHaveBeenCalled();
+
+		await act(async () => finish(pushed("/src/scratch", "scratch", "me/scratch")));
+		const done = screen.getByRole("group", { name: "scratch is on GitHub" });
+		expect(done).toHaveTextContent("Done");
+		expect([...done.querySelectorAll("[data-step]")].map((row) => row.textContent)).toEqual([
+			"Set up Git in /src/scratch",
+			"Added .gitignore",
+			"First commit · 214 files",
+			"Created me/scratch on GitHub · private",
+			"Pushed main",
+		]);
+		expect(done).toHaveTextContent("Any bot can use scratch now");
+		await userEvent.click(within(done).getByRole("button", { name: "Open on GitHub" }));
+		expect(openExternal).toHaveBeenCalledWith("https://github.com/me/scratch");
+		expect(onReady).toHaveBeenCalledTimes(1);
+	});
+
+	it("sets up several folders one at a time, keeps each done card, then reports ready", async () => {
+		apply.mockImplementation((async (input) => pushed(input.path, input.name ?? "", `${input.owner}/${input.name}`)) as Apply);
 		const onReady = vi.fn();
 		render(
 			<BotRepoSetupQueue
@@ -124,24 +175,45 @@ describe("BotRepoSetupQueue", () => {
 		);
 		await userEvent.keyboard("a");
 		await userEvent.click(screen.getByRole("button", { name: "Create and push" }));
-		expect(screen.getByText("scratch is on GitHub")).toBeInTheDocument();
-		expect(screen.getByText("me/scratch")).toBeInTheDocument();
-		expect(screen.getByText("Made it a Git repo on main · Added a .gitignore · Committed 214 files · Created me/scratch, private · Pushed main")).toBeInTheDocument();
+		expect(await screen.findByRole("group", { name: "scratch is on GitHub" })).toBeInTheDocument();
 		expect(onReady).not.toHaveBeenCalled();
 		expect(screen.getByRole("group", { name: "notes isn't a Git repo yet, and it isn't on GitHub." })).toBeInTheDocument();
 
 		await userEvent.keyboard("a");
 		await userEvent.click(screen.getByRole("button", { name: "Create and push" }));
+		expect(await screen.findByRole("group", { name: "notes is on GitHub" })).toBeInTheDocument();
 		expect(onReady).toHaveBeenCalledTimes(1);
 	});
 
-	it("keeps the review open with the daemon's reason when pushing fails", async () => {
-		apply.mockImplementation((_input: BotRepoSetupInput, { onError }: { onError: (error: unknown) => void }) =>
-			onError({ code: "BOT_FOLDER_REMOTE_CREATE_FAILED", message: "gh: name already exists on this account" }));
+	it("marks the step that failed, shows the daemon's reason, and can try again or go back", async () => {
+		apply.mockImplementationOnce((async (_input, onProgress) => {
+			onProgress({ step: "git_init", state: "running" });
+			onProgress({ step: "git_init", state: "done" });
+			onProgress({ step: "github_created", state: "running" });
+			throw { code: "BOT_FOLDER_REMOTE_CREATE_FAILED", message: "gh: name already exists on this account" };
+		}) as Apply);
 		render(<BotRepoSetupQueue items={[{ path: "/src/scratch", check: notGit("/src/scratch", "scratch") }]} onReady={vi.fn()} onPickOther={vi.fn()} />);
 		await userEvent.keyboard("a");
 		await userEvent.click(screen.getByRole("button", { name: "Create and push" }));
-		expect(screen.getByRole("alert")).toHaveTextContent("gh: name already exists on this account");
+		const failed = await screen.findByRole("group", { name: "Couldn't finish setting up scratch" });
+		expect(within(failed).getByRole("alert")).toHaveTextContent("gh: name already exists on this account");
+		expect(failed.querySelector("[data-step='git_init']")).toHaveAttribute("data-state", "done");
+		expect(failed.querySelector("[data-step='github_created']")).toHaveAttribute("data-state", "failed");
+
+		apply.mockImplementationOnce((async (input) => pushed(input.path, "scratch", "me/scratch")) as Apply);
+		await userEvent.click(within(failed).getByRole("button", { name: "Try again" }));
+		expect(await screen.findByRole("group", { name: "scratch is on GitHub" })).toBeInTheDocument();
+		expect(apply).toHaveBeenCalledTimes(2);
+	});
+
+	it("goes back to the review from a failed setup", async () => {
+		apply.mockImplementation((async () => {
+			throw { code: "BOT_FOLDER_REMOTE_PUSH_FAILED", message: "push rejected" };
+		}) as Apply);
+		render(<BotRepoSetupQueue items={[{ path: "/src/scratch", check: notGit("/src/scratch", "scratch") }]} onReady={vi.fn()} onPickOther={vi.fn()} />);
+		await userEvent.keyboard("a");
+		await userEvent.click(screen.getByRole("button", { name: "Create and push" }));
+		await userEvent.click(await screen.findByRole("button", { name: "Back" }));
 		expect(screen.getByRole("group", { name: "Review before pushing scratch" })).toBeInTheDocument();
 	});
 

@@ -1479,6 +1479,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/bots/repos/apply/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run a setup option for a folder, streaming each step as a server-sent event; the last event carries the result or the error */
+        post: operations["applyBotRepoSetupStream"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/bots/repos/check": {
         parameters: {
             query?: never;
@@ -6976,6 +6993,7 @@ export interface components {
             newCommit: boolean;
             private: boolean;
             repository: string;
+            steps: string[];
         };
         BotRepoPlanEnvelope: {
             plan: components["schemas"]["BotRepoPlan"];
@@ -7016,6 +7034,12 @@ export interface components {
             path: string;
             private?: null | boolean;
         };
+        BotRepoSetupProgress: {
+            /** @enum {string} */
+            state: "running" | "done";
+            /** @enum {string} */
+            step: "git_init" | "gitignore" | "first_commit" | "github_created" | "pushed";
+        };
         BotRepoSetupResult: {
             check: components["schemas"]["BotRepoCheck"];
             repository?: string;
@@ -7026,6 +7050,11 @@ export interface components {
             detail?: string;
             /** @enum {string} */
             id: "git_init" | "gitignore" | "first_commit" | "github_created" | "pushed";
+        };
+        BotRepoSetupStreamEvent: {
+            error?: components["schemas"]["APIError"];
+            progress?: components["schemas"]["BotRepoSetupProgress"];
+            result?: components["schemas"]["BotRepoSetupResult"];
         };
         BotResponse: {
             color: string;
@@ -16681,6 +16710,48 @@ export interface operations {
             };
             /** @description Not Implemented */
             501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    applyBotRepoSetupStream: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BotRepoSetupInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["BotRepoSetupStreamEvent"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

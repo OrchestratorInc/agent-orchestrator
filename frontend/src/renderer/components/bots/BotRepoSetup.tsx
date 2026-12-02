@@ -1,8 +1,21 @@
-import { Check } from "@/components/app-icons";
+import { Check, Circle, LoaderCircle, X } from "@/components/app-icons";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { type Bot, type BotRepoCheck, type BotRepoSetupResult, botRepoInputs, checkBotRepo, useApplyBotRepoSetup, useBotRepoPlan } from "../../hooks/useBots";
+import { useQueryClient } from "@tanstack/react-query";
+import {
+	applyBotRepoSetup,
+	type Bot,
+	type BotRepoCheck,
+	type BotRepoPlan,
+	type BotRepoSetupProgress,
+	type BotRepoSetupResult,
+	botRepoInputs,
+	checkBotRepo,
+	useBotRepoPlan,
+} from "../../hooks/useBots";
 import { apiErrorMessage } from "../../lib/api-client";
+import { aoBridge } from "../../lib/bridge";
+import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Input } from "../ui/input";
@@ -77,7 +90,11 @@ export function BotRepoSetupQueue({ items, onReady, onPickOther }: {
 		<div className="flex flex-col gap-4" data-bot-repo-setup="">
 			{done.length ? (
 				<ol className="flex flex-col gap-4">
-					{done.map(({ item, result }) => <RepoSetupRecord key={item.path} item={item} result={result} />)}
+					{done.map(({ item, result }) => (
+						<li key={item.path} data-bot-repo-setup-done={item.path}>
+							<RepoSetupStepsCard name={item.check.name} state="done" rows={doneRows(item, result)} url={result.url} />
+						</li>
+					))}
 				</ol>
 			) : null}
 			{current ? (
@@ -92,42 +109,126 @@ export function BotRepoSetupQueue({ items, onReady, onPickOther }: {
 	);
 }
 
-function useStepLabel() {
-	const { t } = useTranslation();
-	return (step: BotRepoSetupResult["steps"][number], repository: string) => {
-		switch (step.id) {
-			case "git_init":
-				return t("bots.repoSetup.step.gitInit");
-			case "gitignore":
-				return t("bots.repoSetup.step.gitignore");
-			case "first_commit":
-				return t("bots.repoSetup.step.firstCommit", { count: Number(step.detail) || 0 });
-			case "github_created":
-				return step.detail === "public"
-					? t("bots.repoSetup.step.createdPublic", { repository })
-					: t("bots.repoSetup.step.createdPrivate", { repository });
-			case "pushed":
-				return t("bots.repoSetup.step.pushed", { branch: step.detail || "main" });
-		}
-	};
+type StepId = BotRepoSetupProgress["step"];
+type StepState = "pending" | "running" | "done" | "failed";
+type StepRow = { id: StepId; state: StepState; label: StepLabel };
+/** A step's wording: what it will do (`todo`) and what it did (`done`). */
+type StepLabel = { key: StepLabelKey; todoKey?: StepLabelKey; values: Record<string, string | number> };
+type StepLabelKey =
+	| "bots.repoSetup.step.gitInit"
+	| "bots.repoSetup.step.gitignore"
+	| "bots.repoSetup.step.gitignoreTodo"
+	| "bots.repoSetup.step.firstCommit"
+	| "bots.repoSetup.step.firstCommitEmpty"
+	| "bots.repoSetup.step.createdPrivate"
+	| "bots.repoSetup.step.createdPublic"
+	| "bots.repoSetup.step.createPrivateTodo"
+	| "bots.repoSetup.step.createPublicTodo"
+	| "bots.repoSetup.step.pushed"
+	| "bots.repoSetup.step.pushTodo";
+
+/** How a step reads, from what's known of it: the plan before it runs, the result once it has. */
+function stepLabel(id: StepId, known: { path: string; repository: string; files: number; isPrivate: boolean; branch?: string }): StepLabel {
+	switch (id) {
+		case "git_init":
+			return { key: "bots.repoSetup.step.gitInit", values: { path: known.path } };
+		case "gitignore":
+			return { key: "bots.repoSetup.step.gitignore", todoKey: "bots.repoSetup.step.gitignoreTodo", values: {} };
+		case "first_commit":
+			return known.files === 0
+				? { key: "bots.repoSetup.step.firstCommitEmpty", values: {} }
+				: { key: "bots.repoSetup.step.firstCommit", values: { count: known.files } };
+		case "github_created":
+			return known.isPrivate
+				? { key: "bots.repoSetup.step.createdPrivate", todoKey: "bots.repoSetup.step.createPrivateTodo", values: { repository: known.repository } }
+				: { key: "bots.repoSetup.step.createdPublic", todoKey: "bots.repoSetup.step.createPublicTodo", values: { repository: known.repository } };
+		case "pushed":
+			return { key: "bots.repoSetup.step.pushed", todoKey: "bots.repoSetup.step.pushTodo", values: { branch: known.branch || "main" } };
+	}
 }
 
-/** A folder that's been set up, drawn like an answered setup question. */
-function RepoSetupRecord({ item, result }: { item: BotRepoToSetUp; result: BotRepoSetupResult }) {
+/** The steps a finished setup ran, as it reported them. */
+function doneRows(item: BotRepoToSetUp, result: BotRepoSetupResult): StepRow[] {
+	const detail = (id: StepId) => result.steps.find((step) => step.id === id)?.detail ?? "";
+	const known = {
+		path: detail("git_init") || item.path,
+		repository: result.repository ?? item.check.name,
+		files: Number(detail("first_commit")) || 0,
+		isPrivate: detail("github_created") !== "public",
+		branch: detail("pushed"),
+	};
+	return result.steps.map((step) => ({ id: step.id, state: "done", label: stepLabel(step.id, known) }));
+}
+
+const STEP_IDS: readonly StepId[] = ["git_init", "gitignore", "first_commit", "github_created", "pushed"];
+const isStepId = (id: string): id is StepId => (STEP_IDS as readonly string[]).includes(id);
+
+/** The steps a setup is about to run or is running, from its plan and the progress so far. */
+function runRows(path: string, plan: BotRepoPlan, progress: Partial<Record<StepId, StepState>>): StepRow[] {
+	const known = { path, repository: plan.repository, files: plan.includedFiles, isPrivate: plan.private };
+	return plan.steps.filter(isStepId).map((id) => ({ id, state: progress[id] ?? "pending", label: stepLabel(id, known) }));
+}
+
+function StepIcon({ state }: { state: StepState }) {
+	const className = "size-3.5 shrink-0";
+	if (state === "done") return <Check aria-hidden="true" className={cn(className, "text-success")} />;
+	if (state === "running") return <LoaderCircle aria-hidden="true" className={cn(className, "animate-spin text-muted-foreground motion-reduce:animate-none")} />;
+	if (state === "failed") return <X aria-hidden="true" className={cn(className, "text-error")} />;
+	return <Circle aria-hidden="true" className={cn(className, "text-muted-foreground/60")} />;
+}
+
+/**
+ * A setup's steps as a checklist card: while it runs, each step ticks off as
+ * the daemon reports it; once done, "<name> is on GitHub" with every step
+ * and a link to the repository.
+ */
+function RepoSetupStepsCard({ name, state, rows, url, error, footer }: {
+	name: string;
+	state: "running" | "done" | "failed";
+	rows: StepRow[];
+	url?: string;
+	error?: string;
+	footer?: ReactNode;
+}) {
 	const { t } = useTranslation();
-	const stepLabel = useStepLabel();
-	const repository = result.repository ?? item.check.name;
+	const title = state === "done"
+		? t("bots.repoSetup.done", { name })
+		: state === "failed"
+			? t("bots.repoSetup.failedTitle", { name })
+			: t("bots.repoSetup.settingUp", { name });
 	return (
-		<li className="flex flex-col items-stretch gap-1.5" data-bot-repo-setup-done={item.path}>
-			<p className="text-sm text-muted-foreground">{t("bots.repoSetup.done", { name: item.check.name })}</p>
-			<span className="flex w-fit min-w-0 max-w-[80%] items-center gap-2 rounded-lg bg-muted px-2.5 py-1.5 text-sm text-foreground">
-				<Check aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-				<span className="min-w-0 truncate font-mono">{repository}</span>
-			</span>
-			{result.steps.length ? (
-				<p className="text-xs text-muted-foreground">{result.steps.map((step) => stepLabel(step, repository)).join(" · ")}</p>
+		<div
+			role="group"
+			aria-label={title}
+			aria-busy={state === "running" || undefined}
+			className="flex flex-col overflow-hidden rounded-xl border border-border bg-card"
+			data-bot-repo-setup-steps={state}
+		>
+			<div className="flex items-center justify-between gap-3 px-4 py-3">
+				<p className="min-w-0 truncate text-sm font-medium text-foreground">{title}</p>
+				{state === "done" ? <span className="shrink-0 text-xs text-success">{t("bots.repoSetup.doneBadge")}</span> : null}
+			</div>
+			<ol className="flex flex-col gap-2 border-t border-border px-4 py-3" aria-label={t("bots.repoSetup.steps")}>
+				{rows.map((row) => (
+					<li key={row.id} className={cn("flex min-w-0 items-center gap-2.5 text-sm", row.state === "pending" ? "text-muted-foreground" : "text-foreground")} data-step={row.id} data-state={row.state}>
+						<StepIcon state={row.state} />
+						<span className="min-w-0 truncate">{t(row.state === "done" ? row.label.key : (row.label.todoKey ?? row.label.key), row.label.values)}</span>
+					</li>
+				))}
+			</ol>
+			{error ? <p role="alert" className="border-t border-border px-4 py-3 text-sm text-error">{error}</p> : null}
+			{state === "done" ? (
+				<div className="flex items-center justify-between gap-3 border-t border-border px-4 py-2.5 text-xs text-muted-foreground">
+					<span className="min-w-0 truncate">{t("bots.repoSetup.readyNote", { name })}</span>
+					{url ? (
+						<Button variant="link" size="sm" className="shrink-0 text-xs" onClick={() => void aoBridge.app.openExternal(url)}>
+							{t("bots.repoSetup.openOnGitHub")}
+						</Button>
+					) : null}
+				</div>
 			) : null}
-		</li>
+			{footer ? <div className="flex justify-end gap-2 border-t border-border px-4 py-2.5">{footer}</div> : null}
+		</div>
 	);
 }
 
@@ -184,7 +285,9 @@ function RepoReviewCard({ item, onBack, onDone }: {
 	const [gitignore, setGitignore] = useState(true);
 	const [suggested, setSuggested] = useState<string>();
 	const [error, setError] = useState<string>();
-	const apply = useApplyBotRepoSetup();
+	// Set while Create and push runs, and after it fails: each step's state as the daemon reports it.
+	const [run, setRun] = useState<{ plan: BotRepoPlan; progress: Partial<Record<StepId, StepState>>; failed?: string }>();
+	const queryClient = useQueryClient();
 	const input = { path: item.path, option: "create_github", owner: owner.trim(), name: name.trim(), private: visibility === "private", gitignore };
 	const plan = useBotRepoPlan(input, Boolean(input.owner && input.name));
 	const cardRef = useRef<HTMLDivElement>(null);
@@ -193,15 +296,50 @@ function RepoReviewCard({ item, onBack, onDone }: {
 		if (plan.data?.gitignore) setSuggested(plan.data.gitignore);
 	}, [plan.data?.gitignore]);
 
-	const submit = () => {
+	const submit = async () => {
+		const planned = plan.data;
+		if (!planned) return;
 		setError(undefined);
-		apply.mutate(input, {
-			onSuccess: (result) => (result.check.ready ? onDone(result) : setError(t("bots.repoSetup.applyFailed"))),
-			onError: (err) => setError(apiErrorMessage(err, t("bots.repoSetup.applyFailed"))),
-		});
+		setRun({ plan: planned, progress: {} });
+		const onProgress = (event: BotRepoSetupProgress) =>
+			setRun((current) => current && { ...current, progress: { ...current.progress, [event.step]: event.state } });
+		try {
+			const result = await applyBotRepoSetup(input, onProgress);
+			if (!result.check.ready) throw new Error(t("bots.repoSetup.applyFailed"));
+			onDone(result);
+		} catch (err) {
+			const message = apiErrorMessage(err, t("bots.repoSetup.applyFailed"));
+			setRun((current) => current && {
+				...current,
+				failed: message,
+				progress: Object.fromEntries(Object.entries(current.progress).map(([id, state]) => [id, state === "running" ? "failed" : state])),
+			});
+			// Some steps may have run: the next preview starts from where the folder is now.
+			void queryClient.invalidateQueries({ queryKey: ["bots", "repo-plan"] });
+		}
 	};
-	const busy = apply.isPending;
+	const busy = Boolean(run);
 	const shown = plan.data;
+
+	if (run) {
+		const rows = runRows(item.path, run.plan, run.progress);
+		return run.failed ? (
+			<RepoSetupStepsCard
+				name={check.name}
+				state="failed"
+				rows={rows}
+				error={run.failed}
+				footer={
+					<>
+						<Button variant="quiet" size="sm" onClick={() => setRun(undefined)}>{t("bots.repoSetup.back")}</Button>
+						<Button variant="primary" size="sm" onClick={() => void submit()}>{t("bots.repoSetup.retry")}</Button>
+					</>
+				}
+			/>
+		) : (
+			<RepoSetupStepsCard name={check.name} state="running" rows={rows} />
+		);
+	}
 	const leftOut = shown?.leftOut ?? [];
 	const ignoreLines = suggested?.split("\n").filter(Boolean) ?? [];
 
@@ -312,8 +450,8 @@ function RepoReviewCard({ item, onBack, onDone }: {
 			{error ? <p role="alert" className="px-1 text-sm text-error">{error}</p> : null}
 			<div className="flex justify-end gap-2 px-1">
 				<Button variant="quiet" size="sm" disabled={busy} onClick={onBack}>{t("bots.repoSetup.back")}</Button>
-				<Button variant="primary" size="sm" disabled={busy || !input.owner || !input.name} onClick={submit}>
-					{busy ? t("bots.repoSetup.applying") : t("bots.repoSetup.apply")}
+				<Button variant="primary" size="sm" disabled={!shown || plan.isError || !input.owner || !input.name} onClick={() => void submit()}>
+					{t("bots.repoSetup.apply")}
 				</Button>
 			</div>
 		</div>

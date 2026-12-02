@@ -234,13 +234,48 @@ export function useBotRepoPlan(input: BotRepoSetupInput, enabled: boolean) {
 	});
 }
 
-/** Runs a setup option (git init, first commit, GitHub repo, push) and checks the folder again. */
-export function useApplyBotRepoSetup() {
-	return useMutation({
-		mutationFn: async (input: BotRepoSetupInput) => {
-			const { data, error } = await apiClient.POST("/api/v1/bots/repos/apply", { body: input });
-			if (error) throw error;
-			return data.result;
-		},
-	});
+export type BotRepoSetupProgress = components["schemas"]["BotRepoSetupProgress"];
+type BotRepoSetupStreamEvent = components["schemas"]["BotRepoSetupStreamEvent"];
+
+/**
+ * Runs a setup option (git init, first commit, GitHub repo, push) and checks
+ * the folder again, calling `onProgress` as each step starts and finishes.
+ * A daemon without the streaming route runs it in one call, with no progress.
+ */
+export async function applyBotRepoSetup(
+	input: BotRepoSetupInput,
+	onProgress: (progress: BotRepoSetupProgress) => void,
+): Promise<BotRepoSetupResult> {
+	const { data: stream, error, response } = await apiClient.POST("/api/v1/bots/repos/apply/stream", { body: input, parseAs: "stream" });
+	if (!response || response.status === 404 || response.status === 405 || !(stream instanceof ReadableStream)) {
+		if (error && response && response.status !== 404 && response.status !== 405) throw error;
+		const { data, error: applyError } = await apiClient.POST("/api/v1/bots/repos/apply", { body: input });
+		if (applyError) throw applyError;
+		return data.result;
+	}
+	if (error) throw error;
+	const reader = stream.pipeThrough(new TextDecoderStream()).getReader();
+	let buffered = "";
+	try {
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			buffered += value;
+			let boundary = buffered.indexOf("\n\n");
+			while (boundary >= 0) {
+				const frame = buffered.slice(0, boundary);
+				buffered = buffered.slice(boundary + 2);
+				boundary = buffered.indexOf("\n\n");
+				const data = frame.split("\n").filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trimStart()).join("\n");
+				if (!data) continue;
+				const event = JSON.parse(data) as BotRepoSetupStreamEvent;
+				if (event.error) throw event.error;
+				if (event.result) return event.result;
+				if (event.progress) onProgress(event.progress);
+			}
+		}
+	} finally {
+		void reader.cancel().catch(() => undefined);
+	}
+	throw new Error("The setup ended without a result");
 }

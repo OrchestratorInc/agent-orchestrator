@@ -3996,6 +3996,38 @@ paths:
         push), then check it again
       tags:
       - bots
+  /api/v1/bots/repos/apply/stream:
+    post:
+      operationId: applyBotRepoSetupStream
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BotRepoSetupInput'
+        required: true
+      responses:
+        "200":
+          content:
+            text/event-stream:
+              schema:
+                $ref: '#/components/schemas/BotRepoSetupStreamEvent'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: Run a setup option for a folder, streaming each step as a server-sent
+        event; the last event carries the result or the error
+      tags:
+      - bots
   /api/v1/bots/repos/check:
     post:
       operationId: checkBotRepo
@@ -20651,6 +20683,10 @@ components:
           type: boolean
         repository:
           type: string
+        steps:
+          items:
+            type: string
+          type: array
       required:
       - repository
       - private
@@ -20659,6 +20695,7 @@ components:
       - includedBytes
       - included
       - leftOut
+      - steps
       type: object
     BotRepoPlanEnvelope:
       properties:
@@ -20755,6 +20792,25 @@ components:
       - path
       - option
       type: object
+    BotRepoSetupProgress:
+      properties:
+        state:
+          enum:
+          - running
+          - done
+          type: string
+        step:
+          enum:
+          - git_init
+          - gitignore
+          - first_commit
+          - github_created
+          - pushed
+          type: string
+      required:
+      - step
+      - state
+      type: object
     BotRepoSetupResult:
       properties:
         check:
@@ -20785,6 +20841,15 @@ components:
           type: string
       required:
       - id
+      type: object
+    BotRepoSetupStreamEvent:
+      properties:
+        error:
+          $ref: '#/components/schemas/APIError'
+        progress:
+          $ref: '#/components/schemas/BotRepoSetupProgress'
+        result:
+          $ref: '#/components/schemas/BotRepoSetupResult'
       type: object
     BotResponse:
       properties:

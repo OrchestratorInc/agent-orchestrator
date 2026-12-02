@@ -59,6 +59,15 @@ func (f *fakeBotFolders) ApplyRepoSetup(_ context.Context, in botsvc.RepoSetupIn
 	return f.result, f.err
 }
 
+func (f *fakeBotFolders) ApplyRepoSetupWithProgress(_ context.Context, in botsvc.RepoSetupInput, onProgress func(botsvc.RepoSetupProgress)) (botsvc.RepoSetupResult, error) {
+	f.called, f.setup = "apply-stream", in
+	for _, step := range f.plan.Steps {
+		onProgress(botsvc.RepoSetupProgress{Step: step, State: "running"})
+		onProgress(botsvc.RepoSetupProgress{Step: step, State: "done"})
+	}
+	return f.result, f.err
+}
+
 func newBotFolderTestServer(t *testing.T, svc controllers.BotFolderService) *httptest.Server {
 	t.Helper()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -190,5 +199,43 @@ func TestBotsAPI_AddingANotReadyFolderIsAConflictWithItsGaps(t *testing.T) {
 	body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/bots", `{"name":"B","repos":[{"path":"/src/proto"}]}`)
 	if status != http.StatusConflict || !strings.Contains(string(body), "BOT_REPO_NOT_READY") || !strings.Contains(string(body), "not_git") {
 		t.Fatalf("create = %d %s", status, body)
+	}
+}
+
+func TestBotReposAPI_ApplyStreamSendsStepsThenResult(t *testing.T) {
+	svc := &fakeBotFolders{
+		plan:   botsvc.RepoPlan{Steps: []string{"git_init", "pushed"}},
+		result: botsvc.RepoSetupResult{Repository: "me/proto", Check: botsvc.RepoCheck{Path: "/src/proto", Name: "proto", Ready: true}},
+	}
+	srv := newBotFolderTestServer(t, svc)
+	resp, err := http.Post(srv.URL+"/api/v1/bots/repos/apply/stream", "application/json", strings.NewReader(`{"path":"/src/proto","option":"create_github","owner":"me"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+		t.Fatalf("status %d %s", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+	body, _ := io.ReadAll(resp.Body)
+	var events []controllers.BotRepoSetupStreamEvent
+	for _, frame := range strings.Split(strings.TrimSpace(string(body)), "\n\n") {
+		var event controllers.BotRepoSetupStreamEvent
+		mustJSON(t, []byte(strings.TrimPrefix(frame, "data: ")), &event)
+		events = append(events, event)
+	}
+	if len(events) != 5 || events[0].Progress == nil || events[0].Progress.Step != "git_init" || events[0].Progress.State != "running" ||
+		events[3].Progress == nil || events[3].Progress.State != "done" || events[4].Result == nil || events[4].Result.Repository != "me/proto" {
+		t.Fatalf("events = %s", body)
+	}
+
+	svc.err = botsvc.ErrRemoteCreateFailed
+	resp, err = http.Post(srv.URL+"/api/v1/bots/repos/apply/stream", "application/json", strings.NewReader(`{"path":"/src/proto","option":"create_github","owner":"me"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ = io.ReadAll(resp.Body)
+	if !strings.Contains(string(body), "BOT_FOLDER_REMOTE_CREATE_FAILED") {
+		t.Fatalf("error stream = %s", body)
 	}
 }

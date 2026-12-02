@@ -282,3 +282,50 @@ func TestAddingABotRepoNeedsItReady(t *testing.T) {
 		t.Fatalf("replace keeping a held local repo: %v", err)
 	}
 }
+
+func TestApplyRepoSetupReportsEachPlannedStep(t *testing.T) {
+	isolateGit(t)
+	gh := newFakeGitHub(t)
+	svc, _ := newSetupService(t, gh)
+	ctx := context.Background()
+	dir := mkdir(t, filepath.Join(t.TempDir(), "proto"))
+	writeFile(t, filepath.Join(dir, "main.go"), "package main\n")
+	writeFile(t, filepath.Join(dir, ".env"), "KEY=1\n")
+	in := RepoSetupInput{Path: dir, Option: OptionCreateGitHub, Owner: "acme"}
+
+	plan, err := svc.PlanRepoSetup(ctx, in)
+	if err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	if got := strings.Join(plan.Steps, ","); got != "git_init,gitignore,first_commit,github_created,pushed" {
+		t.Fatalf("plan steps = %s", got)
+	}
+	var events []string
+	res, err := svc.ApplyRepoSetupWithProgress(ctx, in, func(p RepoSetupProgress) { events = append(events, p.Step+":"+p.State) })
+	if err != nil || !res.Check.Ready {
+		t.Fatalf("apply = %+v, %v", res, err)
+	}
+	var want []string
+	for _, step := range plan.Steps {
+		want = append(want, step+":running", step+":done")
+	}
+	if strings.Join(events, ",") != strings.Join(want, ",") {
+		t.Fatalf("events = %v, want %v", events, want)
+	}
+
+	// A repo without an origin only gets the GitHub steps; with no gitignore wanted, no gitignore step.
+	lib := mkdir(t, filepath.Join(t.TempDir(), "lib"))
+	runGit(t, lib, "init", "-q", "-b", "main")
+	runGit(t, lib, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x")
+	libPlan, err := svc.PlanRepoSetup(ctx, RepoSetupInput{Path: lib, Option: OptionCreateGitHub, Owner: "acme"})
+	if err != nil || strings.Join(libPlan.Steps, ",") != "github_created,pushed" {
+		t.Fatalf("lib plan = %+v, %v", libPlan.Steps, err)
+	}
+	no := false
+	other := mkdir(t, filepath.Join(t.TempDir(), "other"))
+	writeFile(t, filepath.Join(other, ".env"), "KEY=1\n")
+	otherPlan, err := svc.PlanRepoSetup(ctx, RepoSetupInput{Path: other, Option: OptionCreateGitHub, Owner: "acme", Gitignore: &no})
+	if err != nil || strings.Join(otherPlan.Steps, ",") != "git_init,first_commit,github_created,pushed" {
+		t.Fatalf("other plan = %+v, %v", otherPlan.Steps, err)
+	}
+}

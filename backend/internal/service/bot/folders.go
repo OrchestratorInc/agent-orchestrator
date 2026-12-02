@@ -77,6 +77,9 @@ type InitFolderInput struct {
 	// initial commit: the suggestion as the user accepted or edited it. It is
 	// refused if the folder already has a .gitignore.
 	Gitignore *string `json:"gitignore,omitempty"`
+	// onStep, when set, hears each setup step (git_init, gitignore,
+	// first_commit) as it starts.
+	onStep func(step string)
 }
 
 // RemoteInput gives a bot-ready repo an origin remote. Exactly one of URL and
@@ -85,6 +88,8 @@ type RemoteInput struct {
 	Path   string        `json:"path"`
 	URL    string        `json:"url,omitempty"`
 	GitHub *GitHubRemote `json:"github,omitempty"`
+	// onStep, when set, hears github_created and pushed as each starts.
+	onStep func(step string)
 }
 
 // GitHubRemote creates a new GitHub repository with the gh CLI, makes it the
@@ -348,7 +353,13 @@ func (g folderGit) initFolder(ctx context.Context, in InitFolderInput, inBotData
 		}
 	}()
 
+	step := func(id string) {
+		if in.onStep != nil {
+			in.onStep(id)
+		}
+	}
 	if madeGit {
+		step("git_init")
 		if _, err := gitOutput(ctx, path, "init", "--quiet", "-b", domain.DefaultBranchName); err != nil {
 			return facts, fmt.Errorf("%w: init: %w", errFolderInitGitFailure, err)
 		}
@@ -357,6 +368,7 @@ func (g folderGit) initFolder(ctx context.Context, in InitFolderInput, inBotData
 		return facts, fmt.Errorf("%w: %w", errFolderInitGitFailure, err)
 	}
 	if in.Gitignore != nil && strings.TrimSpace(*in.Gitignore) != "" {
+		step("gitignore")
 		content := *in.Gitignore
 		if !strings.HasSuffix(content, "\n") {
 			content += "\n"
@@ -366,6 +378,7 @@ func (g folderGit) initFolder(ctx context.Context, in InitFolderInput, inBotData
 		}
 		wroteGitignore = true
 	}
+	step("first_commit")
 	if facts.Kind != FolderEmpty {
 		if _, err := gitOutput(ctx, path, "add", "-A"); err != nil {
 			return facts, fmt.Errorf("%w: stage files: %w", errFolderInitGitFailure, err)
@@ -425,11 +438,17 @@ func (g folderGit) setRemote(ctx context.Context, in RemoteInput) (FolderFacts, 
 		visibility = "--public"
 	}
 	repository := owner + "/" + name
+	if in.onStep != nil {
+		in.onStep("github_created")
+	}
 	if _, err := g.gh(ctx, path, "repo", "create", repository, visibility); err != nil {
 		return facts, fmt.Errorf("%w: %w", ErrRemoteCreateFailed, err)
 	}
 	if _, err := gitOutput(ctx, path, "remote", "add", "origin", "https://github.com/"+repository+".git"); err != nil {
 		return facts, fmt.Errorf("add origin remote: %w", err)
+	}
+	if in.onStep != nil {
+		in.onStep("pushed")
 	}
 	push := aoprocess.CommandContext(ctx, "git", "-C", path, "push", "--quiet", "-u", "origin", "HEAD")
 	push.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")

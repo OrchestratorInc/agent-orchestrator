@@ -60,5 +60,16 @@ func botFolderOperations() []operation {
 			reqBody: botsvc.RepoSetupInput{},
 			resps:   append([]respUnit{{http.StatusOK, controllers.BotRepoSetupEnvelope{}}}, setupErrs...),
 		},
+		{
+			method: http.MethodPost, path: "/api/v1/bots/repos/apply/stream", id: "applyBotRepoSetupStream", tag: "bots",
+			summary: "Run a setup option for a folder, streaming each step as a server-sent event; the last event carries the result or the error",
+			reqBody: botsvc.RepoSetupInput{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.BotRepoSetupStreamEvent{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+			},
+			contentTypes: map[int]string{http.StatusOK: "text/event-stream"},
+		},
 	}
 }
