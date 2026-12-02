@@ -408,9 +408,15 @@ export function useTaskLaunch({ projectId, hostId }: {
 							{ idempotencyKey: input.clientRequestId })
 						: await cloudClient.createStandaloneAgent(orgId, body, createOptions);
 					seedCreatedStandaloneAgent(queryClient, cloudBaseUrl, orgId, created.project);
-					// The seed adds nothing to a list still loading, and a read already under
-					// way may answer without the agent: read the list again.
-					void queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
+					// The seed adds nothing to a list still loading, and a read that started
+					// before the create may answer without the agent. An invalidation alone
+					// would reuse that read when the list has no data yet, so cancel it (which
+					// restores the list as it was when it started), seed again, and read anew.
+					const startedProject = created.project;
+					void queryClient.cancelQueries({ queryKey: cloudProjectsQueryKey }).then(() => {
+						seedCreatedStandaloneAgent(queryClient, cloudBaseUrl, orgId, startedProject);
+						return queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
+					});
 					rememberStandaloneAgent(created.session.id, created.project.id);
 					session = created.session;
 				} else if (files.length > 0) {
