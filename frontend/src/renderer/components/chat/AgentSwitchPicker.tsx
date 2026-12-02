@@ -47,7 +47,7 @@ import {
 import { Switch } from "../ui/switch";
 import { CloseButton } from "../ui/close-button";
 import { Pressable } from "../ui/pressable";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, useShortcutKeys } from "../ui/tooltip";
 import { ModelMenuChoices } from "./ModelMenuChoices";
 import { ProviderMark } from "./ProviderMark";
 import { AccountChip, ProviderMarkWithAccount } from "../AccountBadge";
@@ -270,6 +270,10 @@ export function AgentModelPicker({
 	onCloseAutoFocus?: (event: Event) => void;
 }) {
 	const { t } = useTranslation();
+	// The chip's own shortcut, named in its hover title. A Radix tooltip here
+	// would take over the menu trigger's data-state, which its open look uses.
+	const pickerKeys = useShortcutKeys(terminal ? undefined : "model-picker");
+	const pickerShortcut = pickerKeys ? (pickerKeys.every((key) => key.length === 1) ? pickerKeys.join("") : pickerKeys.join("+")) : undefined;
 	const { pending, onPendingChange, projectId, hostId } = agentSwitch;
 	const cloudCatalogOptions = useCloudAgentCatalogOptions(agentSwitch.cloudOrgId);
 	// Each agent's model list: Cloud's for a Cloud task, else this computer's.
@@ -639,7 +643,7 @@ export function AgentModelPicker({
 				onPointerEnter={warmCatalogs}
 				onFocus={warmCatalogs}
 				aria-label={terminal ? t("agentSwitch.terminalAgent") : t("agentSwitch.pickerLabel")}
-				title={title ?? (terminal ? t("agentSwitch.switchAnother") : t("agentSwitch.pickerLabel"))}
+				title={title ?? (terminal ? t("agentSwitch.switchAnother") : pickerShortcut ? `${t("agentSwitch.pickerLabel")} (${pickerShortcut})` : t("agentSwitch.pickerLabel"))}
 				className={cn(TRIGGER_CLASS, terminal ? "w-full justify-start" : undefined)}
 				showCaret={false}
 				data-shortcut-target={terminal ? undefined : "model-picker"}
