@@ -42,6 +42,7 @@ const cloudMocks = vi.hoisted(() => ({
 	getSession: vi.fn(),
 	getInterfaceTransition: vi.fn(),
 	startInterfaceTransition: vi.fn(),
+	resolveFileReference: vi.fn(),
 	chatProps: vi.fn(),
 }));
 const billing = vi.hoisted(() => ({ offering: { selfServeBilling: true, canManageBilling: true }, plan: "starter", limit: 15 as number | undefined }));
@@ -452,6 +453,21 @@ describe("CloudSessionChatSurface", () => {
 		view.rerender(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, isTerminated: true, cloud: { orgId: "org-1" } }} /></QueryClientProvider>);
 		expect(cloudMocks.chatProps.mock.lastCall?.[0].onStageAttachments).toBeUndefined();
 	});
+	it("resolves sent file references through the control plane and opens them through the session view", async () => {
+		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
+		cloudMocks.listChatModels.mockResolvedValue({ models: [] });
+		cloudMocks.resolveFileReference.mockReset().mockResolvedValue({ state: "unchanged" });
+		const onOpenFileAnnotation = vi.fn();
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface onOpenFileAnnotation={onOpenFileAnnotation} session={{ ...session, cloud: { orgId: "org-1" } }} /></QueryClientProvider>);
+		const props = cloudMocks.chatProps.mock.lastCall?.[0];
+		expect(props.onOpenFileAnnotation).toBe(onOpenFileAnnotation);
+		expect(props.fileAnnotationResolver.queryKey).toEqual(["file-annotation-source", "cloud", cloudSetup.baseUrl, "org-1", session.id]);
+		const ref = captureFileReference({ path: "cloud.ts", side: "file", line: 1, endLine: 1, lines: [{ kind: "context", oldNo: 1, newNo: 1, text: "x" }] }, session.id);
+		await expect(props.fileAnnotationResolver.resolve(ref)).resolves.toEqual({ state: "unchanged" });
+		expect(cloudMocks.resolveFileReference).toHaveBeenCalledWith("org-1", session.id, expect.objectContaining({ id: ref.id, path: "cloud.ts" }), { signal: undefined });
+	});
+
 	it("reports an accepted send as waiting for its turn until the chat reads its event, for that session only", async () => {
 		const userMessage = { sessionId: session.id, sequence: 7, type: "chat.user_message", payload: { text: "Ship it", turnId: "turn-sent" }, createdAt: "2026-09-22T00:01:00Z" } satisfies CloudCpClientEvent;
 		cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
@@ -2106,7 +2122,8 @@ describe("CloudSessionChatSurface", () => {
 		expect(props().session).toMatchObject({
 			provisionState: "failed",
 			provisionSteps: [{ id: "worktree", status: "done" }, { id: "setup", status: "running" }, { id: "agent", status: "pending" }],
-			provisionError: "Setup step 1 failed: exit status 1. Output: could not reach registry",
+			provisionError: "Setup step 1 failed: exit status 1.",
+			provisionErrorDetail: "could not reach registry",
 		});
 		// No agent runs until a retry prepares the workspace, so the composer waits as local's does.
 		expect(props().snapshot.controller.state).toBe("stopped");
@@ -3058,6 +3075,45 @@ describe("CloudSessionChatSurface", () => {
 		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].commandError).toBe("cancel failed"));
 	});
 
+	// Stop cancels a turn; cancelling one the control plane still has queued ends
+	// it as deleted, so the message a parked session's failure card promised to
+	// send on retry was gone. A message no worker has taken is never stoppable,
+	// and a session no worker is coming for keeps it queued.
+	describe("a message no worker has taken", () => {
+		const queuedOnly: CloudCpClientEvent[] = [
+			{ sessionId: session.id, sequence: 1, type: "chat.user_message", payload: { text: "Continue", turnId: "turn-q" }, createdAt: session.updatedAt },
+		];
+		const parked = { ...session, runtimeConnected: false, cloud: { orgId: "org-1", desiredState: "running", observedState: "terminated", runtimeState: "terminated", startupError: { code: "worker_never_started", message: "The worker never started.", at: session.updatedAt } } } satisfies WorkspaceSession;
+		const starting = { ...session, runtimeConnected: false, cloud: { orgId: "org-1", desiredState: "running", observedState: "bootstrapping" } } satisfies WorkspaceSession;
+
+		it("stays queued while no worker is coming for it", () => {
+			expect(toSnapshot(parked, queuedOnly).turns).toEqual([expect.objectContaining({ id: "turn-q", state: "queued" })]);
+			expect(toSnapshot({ ...parked, cloud: { orgId: "org-1", desiredState: "paused", observedState: "stopped" } }, queuedOnly).turns[0].state).toBe("queued");
+			expect(toSnapshot({ ...parked, cloud: { orgId: "org-1" } }, queuedOnly).turns[0].state).toBe("queued");
+			// Archived, even with a worker still reported connected on a running sandbox.
+			expect(toSnapshot({ ...session, isTerminated: true, runtimeConnected: true, cloud: { orgId: "org-1", desiredState: "running", observedState: "running" } }, queuedOnly).turns[0].state).toBe("queued");
+		});
+
+		it("reads as the request being worked on while the session starts, but cannot be stopped", async () => {
+			expect(toSnapshot(starting, queuedOnly).turns).toEqual([expect.objectContaining({ id: "turn-q", state: "running", unclaimed: true })]);
+			cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events: queuedOnly, hasMore: false, nextAfter: 1 });
+			cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [] });
+			cloudMocks.cancelTurn.mockReset();
+			cloudMocks.chatProps.mockClear();
+			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+			render(
+				<QueryClientProvider client={queryClient}>
+					<CloudSessionChatSurface session={starting} />
+				</QueryClientProvider>,
+			);
+			await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.turns[0]).toMatchObject({ id: "turn-q", state: "running", unclaimed: true }));
+			const props = cloudMocks.chatProps.mock.lastCall?.[0];
+			expect(props.onInterrupt).toBeUndefined();
+			expect(props.onSteer).toBeUndefined();
+			expect(cloudMocks.cancelTurn).not.toHaveBeenCalled();
+		});
+	});
+
 	it("appends only newer events without duplicating replayed pages", () => {
 		const event = (sequence: number): CloudCpClientEvent => ({
 			sessionId: session.id,
@@ -3916,6 +3972,22 @@ describe("cloudStartupChecklist", () => {
 	it("shows no checklist while a new Freestyle session's worker connects: its composer shimmers instead", () => {
 		const starting = { ...session, mode: "chat" as const, runtimeConnected: false, cloud: { orgId: "org-1", sandboxProvider: "freestyle", desiredState: "running", observedState: "bootstrapping" } };
 		expect(cloudStartupChecklist(starting, [], undefined, false)).toBeUndefined();
+	});
+
+	it("keeps a failed checkout's detail apart from its message, so git's output shows as printed", () => {
+		const detail = "fatal: Unable to create '/workspace/repository/.git/index.lock': File exists.\n\nRepository state:\n/workspace/repository: on main";
+		const failed = cloudStartupChecklist(session, [], {
+			phase: "failed", code: "repository_checkout_failed", at: "2026-11-28T10:00:00Z",
+			message: "A git lock file was left behind by an interrupted git command, and AO couldn't remove it.", detail,
+		}, false);
+		expect(failed).toMatchObject({
+			provisionState: "failed",
+			provisionError: "A git lock file was left behind by an interrupted git command, and AO couldn't remove it.",
+			provisionErrorDetail: detail,
+		});
+		expect(failed?.provisionSteps?.find((step) => step.id === "worktree")?.status).toBe("running");
+		const withoutDetail = cloudStartupChecklist(session, [], { phase: "failed", code: "agent_start_failed", at: "2026-11-28T10:00:00Z", message: "AO couldn't start the coding agent." }, false);
+		expect(withoutDetail).not.toHaveProperty("provisionErrorDetail");
 	});
 });
 

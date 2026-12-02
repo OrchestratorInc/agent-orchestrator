@@ -65,6 +65,21 @@ type AgentAccountProviderCLI interface {
 	LaunchEnv(home string) map[string]string
 }
 
+// AgentAccountProbe holds identity and limits returned by one CLI probe.
+type AgentAccountProbe struct {
+	Identity    domain.AgentAccountIdentityCheck
+	IdentityErr error
+	Limits      *domain.AgentAccountLimits
+	LimitsErr   error
+}
+
+// AgentAccountCombinedReader is an optional interface implemented by providers
+// whose CLI returns sign-in status and usage limits in a single command (so a
+// refresh does not launch the CLI twice).
+type AgentAccountCombinedReader interface {
+	ReadAccount(ctx context.Context, home string) AgentAccountProbe
+}
+
 // AgentAccountStore persists accounts, the default per provider, and which
 // account each session uses.
 type AgentAccountStore interface {

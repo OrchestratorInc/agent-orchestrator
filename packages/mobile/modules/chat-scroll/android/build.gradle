@@ -1,0 +1,20 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'ao.mobile'
+version = '1.0.0'
+
+android {
+  namespace "ao.mobile.chatscroll"
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+  }
+}
+
+dependencies {
+  // The Fabric mount listener and the scroll view it pins.
+  implementation "com.facebook.react:react-android"
+}
