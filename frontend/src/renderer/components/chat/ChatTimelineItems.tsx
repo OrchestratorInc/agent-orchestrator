@@ -2740,7 +2740,7 @@ function CommandExploreBody({ activity, showCommand = true }: { activity: Conver
 							/>
 						</div>
 					) : null}
-					{detail?.output ? <CommandOutput activity={activity} embedded state={outputState} /> : null}
+					{detail?.output ? <CommandOutputView activity={activity} embedded state={outputState} /> : null}
 				</div>
 			) : null}
 		</div>
@@ -2828,7 +2828,13 @@ function useCommandOutput(activity: ConversationActivity) {
 
 type CommandOutputState = ReturnType<typeof useCommandOutput>;
 
-function CommandOutput({
+/** A command's output that reads its own text, for a row with no box header sharing it. */
+function CommandOutput({ activity, embedded = false }: { activity: ConversationActivity; embedded?: boolean }) {
+	const state = useCommandOutput(activity);
+	return <CommandOutputView activity={activity} embedded={embedded} state={state} />;
+}
+
+function CommandOutputView({
 	activity,
 	embedded = false,
 	state,
@@ -2836,15 +2842,14 @@ function CommandOutput({
 	activity: ConversationActivity;
 	/** Inside the explore card: no second bordered surface. */
 	embedded?: boolean;
-	/** The output as its box's header copies it, when the box owns it. */
-	state?: CommandOutputState;
+	/** The output as read once by the caller, which may also copy it. */
+	state: CommandOutputState;
 }) {
 	const pre = useRef<HTMLPreElement>(null);
 	const detail = activity.detail;
 	// A remote page carries only the head and tail of a long output; outputBytes is its full size.
 	const cutBytes = typeof detail?.outputBytes === "number" ? detail.outputBytes : undefined;
-	const own = useCommandOutput(activity);
-	const { text: output, wholeOutput, loading, showWhole, canFetch } = state ?? own;
+	const { text: output, wholeOutput, loading, showWhole, canFetch } = state;
 	// A scroll container still lays out all its text. Bound both a single long
 	// line and newline-heavy logs before Chromium measures the expanding row.
 	const preview = useMemo(() => {
@@ -3549,7 +3554,7 @@ function ToolDiffCode({ text }: { text: string }) {
 				copyText={text}
 				copyLabel="Copy output"
 			/>
-			<div className="max-h-64 overflow-auto px-0 pt-1 pb-3 font-mono text-caption leading-[1.55]">
+			<div className="max-h-64 overflow-auto px-0 pt-1 pb-3 font-mono text-xs leading-[1.55]">
 				{ text.split("\n").map((line, index) => {
 					const kind = line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : "context";
 					const marker = kind === "add" ? "+" : kind === "del" ? "-" : " ";
