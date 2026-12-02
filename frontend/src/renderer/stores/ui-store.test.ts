@@ -308,6 +308,22 @@ describe("cloud review cleanup", () => {
 		expect(useUiStore.getState()).toBe(state);
 	});
 
+	it("clears Computer use's new-step dot when its tab opens, either way", () => {
+		useUiStore.setState({ inspectorSessions: {} });
+		const store = useUiStore.getState();
+		store.initializeInspectorSession("sess-cu", false, true);
+
+		store.setComputerUseUnseen("sess-cu", true);
+		store.openInspectorTab("sess-cu", "computerUse");
+		expect(useUiStore.getState().inspectorSessions["sess-cu"]?.computerUseUnseen).toBe(false);
+		expect(useUiStore.getState().inspectorSessions["sess-cu"]?.openTabs).toEqual(["summary", "computerUse"]);
+
+		store.setInspectorView("sess-cu", "summary");
+		store.setComputerUseUnseen("sess-cu", true);
+		store.setInspectorView("sess-cu", "computerUse");
+		expect(useUiStore.getState().inspectorSessions["sess-cu"]?.computerUseUnseen).toBe(false);
+	});
+
 	it("manages modular inspector tabs with Summary always pinned first", () => {
 		useUiStore.setState({ inspectorSessions: {} });
 		const store = useUiStore.getState();
