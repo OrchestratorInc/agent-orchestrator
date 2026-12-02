@@ -98,6 +98,17 @@ describe("KeyboardShortcutsDialog", () => {
 		expect(screen.getByText("Toggle inspector")).toBeInTheDocument();
 		expect(screen.queryByText("Go back")).toBeNull();
 
+		search("Cmd+Shift+B");
+		expect(screen.getByText("Toggle inspector")).toBeInTheDocument();
+		expect(screen.queryByText("Go back")).toBeNull();
+
+		// A "+" on its own is the plus key, not a separator to drop.
+		for (const query of ["+", "⌘+", "plus"]) {
+			search(query);
+			expect(screen.getByText("Terminal text size"), query).toBeInTheDocument();
+			expect(screen.queryByText("Go back"), query).toBeNull();
+		}
+
 		search("panels");
 		expect(screen.getByText("Toggle terminal")).toBeInTheDocument();
 		expect(screen.queryByText("Go back")).toBeNull();

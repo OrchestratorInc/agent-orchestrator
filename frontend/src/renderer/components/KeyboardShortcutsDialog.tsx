@@ -62,10 +62,22 @@ function isMacPlatform(): boolean {
 	return platform.toLowerCase().includes("mac");
 }
 
-/** Spells modifiers one way, so "cmd b", "⌘B" and "command+b" find the same row. */
+/**
+ * Spells modifiers one way, so "cmd b", "⌘B" and "command+b" find the same row.
+ * A "+" between keys joins them; a "+" on its own or last ("+", "⌘+", "ctrl++")
+ * is the plus key, found as "plus".
+ */
 function searchText(value: string): string {
-	return value.toLowerCase().replace(/command|cmd|⌘/g, " meta ").replace(/control|ctrl|⌃/g, " ctrl ")
-		.replace(/option|opt|alt|⌥/g, " alt ").replace(/shift|⇧/g, " shift ").replace(/\+/g, " ").trim();
+	// The plus key is read before modifiers are spelled out, which adds spaces.
+	return value.toLowerCase()
+		// Spoken chords ("Command + B") join with " + ".
+		.replace(/\s\+\s/g, " ")
+		.replace(/\+\+/g, " plus ")
+		.replace(/^\+|(?<=\s)\+|\+(?=\s|$)/g, " plus ")
+		.replace(/\+/g, " ")
+		.replace(/command|cmd|⌘/g, " meta ").replace(/control|ctrl|⌃/g, " ctrl ")
+		.replace(/option|opt|alt|⌥/g, " alt ").replace(/shift|⇧/g, " shift ")
+		.trim();
 }
 
 function rowHaystack(row: ShortcutRow, sectionTitle: string): string {
