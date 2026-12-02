@@ -117,7 +117,7 @@ func TestOpenCodeV2ACPProviderHelper(t *testing.T) {
 			_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":%s},"authMethods":[],%s"agentInfo":{"name":"OpenCode","version":%q}}}`+"\n", request.ID, sessionCaps, meta, os.Getenv("AO_TEST_OPENCODE_VERSION"))
 		case "session/prompt":
 			if !steering {
-				_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":{}}`+"\n", request.ID)
+				_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}`+"\n", request.ID)
 				continue
 			}
 			heldPrompt = request.ID
@@ -478,6 +478,7 @@ func TestConsecutivePlanTurnsKeepTheProviderInPlanMode(t *testing.T) {
 
 func waitForTurnCompleted(ctx context.Context, t *testing.T, conversation ports.ChatConversation) {
 	t.Helper()
+	completed := false
 	for {
 		select {
 		case event := <-conversation.Events():
@@ -486,11 +487,20 @@ func waitForTurnCompleted(ctx context.Context, t *testing.T, conversation ports.
 					_ = acknowledger.AcknowledgeProviderEvent(ctx, event.ProviderEventID)
 				}
 			}
-			if event.Kind == ports.ChatEventTurnCompleted {
+			switch event.Kind {
+			case ports.ChatEventTurnCompleted:
 				if event.TurnState != domain.TurnStateCompleted {
 					t.Fatalf("turn state = %q (%v)", event.TurnState, event.Err)
 				}
-				return
+				completed = true
+			case ports.ChatEventControllerState:
+				// finishPrompt emits the completion before it clears activeTurn and
+				// then announces readiness. Sending the next turn on completion alone
+				// races that cleanup and is refused with "already has a turn in
+				// flight"; ready means the turn is actually released.
+				if completed && event.ControllerState == ports.ChatControllerReady {
+					return
+				}
 			}
 		case <-ctx.Done():
 			t.Fatal("turn never completed")
