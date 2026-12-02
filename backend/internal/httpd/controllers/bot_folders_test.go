@@ -23,6 +23,10 @@ type fakeBotFolders struct {
 	init    botsvc.InitFolderInput
 	remote  botsvc.RemoteInput
 	called  string
+	check   botsvc.RepoCheck
+	plan    botsvc.RepoPlan
+	result  botsvc.RepoSetupResult
+	setup   botsvc.RepoSetupInput
 }
 
 func (f *fakeBotFolders) InspectFolder(_ context.Context, path string) (botsvc.FolderFacts, error) {
@@ -38,6 +42,21 @@ func (f *fakeBotFolders) InitFolder(_ context.Context, in botsvc.InitFolderInput
 func (f *fakeBotFolders) SetRemote(_ context.Context, in botsvc.RemoteInput) (botsvc.FolderFacts, error) {
 	f.called, f.remote = "remote", in
 	return f.facts, f.err
+}
+
+func (f *fakeBotFolders) CheckRepo(_ context.Context, path string) (botsvc.RepoCheck, error) {
+	f.called, f.inspect = "check", path
+	return f.check, f.err
+}
+
+func (f *fakeBotFolders) PlanRepoSetup(_ context.Context, in botsvc.RepoSetupInput) (botsvc.RepoPlan, error) {
+	f.called, f.setup = "plan", in
+	return f.plan, f.err
+}
+
+func (f *fakeBotFolders) ApplyRepoSetup(_ context.Context, in botsvc.RepoSetupInput) (botsvc.RepoSetupResult, error) {
+	f.called, f.setup = "apply", in
+	return f.result, f.err
 }
 
 func newBotFolderTestServer(t *testing.T, svc controllers.BotFolderService) *httptest.Server {
@@ -124,5 +143,52 @@ func TestBotFoldersAPI_NotWired(t *testing.T) {
 	_, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/bots/folders/inspect", `{"path":"/x"}`)
 	if status != http.StatusNotImplemented {
 		t.Fatalf("status = %d", status)
+	}
+}
+
+func TestBotReposAPI_CheckPlanApply(t *testing.T) {
+	svc := &fakeBotFolders{
+		check: botsvc.RepoCheck{Path: "/src/proto", Name: "proto", Gaps: []botsvc.RepoGap{{ID: botsvc.GapNotGit, Options: []botsvc.RepoOption{{ID: botsvc.OptionCreateGitHub, Recommended: true}, {ID: botsvc.OptionPickOther}}}}, Owners: []string{"me"}},
+		plan:  botsvc.RepoPlan{Repository: "me/proto", Private: true, NewCommit: true, IncludedFiles: 2},
+		result: botsvc.RepoSetupResult{Steps: []botsvc.RepoSetupStep{{ID: "pushed", Detail: "main"}}, Repository: "me/proto",
+			Check: botsvc.RepoCheck{Path: "/src/proto", Name: "proto", Ready: true}},
+	}
+	srv := newBotFolderTestServer(t, svc)
+
+	body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/bots/repos/check", `{"path":"/src/proto"}`)
+	var check controllers.BotRepoCheckEnvelope
+	mustJSON(t, body, &check)
+	if status != http.StatusOK || svc.inspect != "/src/proto" || check.Check.Gaps[0].ID != botsvc.GapNotGit || check.Check.Owners[0] != "me" {
+		t.Fatalf("check = %d %s", status, body)
+	}
+
+	body, status, _ = doRequest(t, srv, http.MethodPost, "/api/v1/bots/repos/plan", `{"path":"/src/proto","option":"create_github","owner":"me","private":true}`)
+	var plan controllers.BotRepoPlanEnvelope
+	mustJSON(t, body, &plan)
+	if status != http.StatusOK || svc.setup.Option != botsvc.OptionCreateGitHub || svc.setup.Owner != "me" || plan.Plan.Repository != "me/proto" {
+		t.Fatalf("plan = %d %s (%+v)", status, body, svc.setup)
+	}
+
+	body, status, _ = doRequest(t, srv, http.MethodPost, "/api/v1/bots/repos/apply", `{"path":"/src/proto","option":"create_github","owner":"me"}`)
+	var applied controllers.BotRepoSetupEnvelope
+	mustJSON(t, body, &applied)
+	if status != http.StatusOK || svc.called != "apply" || !applied.Result.Check.Ready {
+		t.Fatalf("apply = %d %s", status, body)
+	}
+
+	svc.err = botsvc.ErrRepoOptionInvalid
+	body, status, _ = doRequest(t, srv, http.MethodPost, "/api/v1/bots/repos/apply", `{"path":"/src/proto","option":"pick_other"}`)
+	if status != http.StatusBadRequest || !strings.Contains(string(body), "BOT_REPO_OPTION_INVALID") {
+		t.Fatalf("bad option = %d %s", status, body)
+	}
+}
+
+func TestBotsAPI_AddingANotReadyFolderIsAConflictWithItsGaps(t *testing.T) {
+	svc := newFakeBotService()
+	svc.err = &botsvc.RepoNotReadyError{Path: "/src/proto", Gaps: []botsvc.RepoGapID{botsvc.GapNotGit}}
+	srv := newBotTestServer(t, svc)
+	body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/bots", `{"name":"B","repos":[{"path":"/src/proto"}]}`)
+	if status != http.StatusConflict || !strings.Contains(string(body), "BOT_REPO_NOT_READY") || !strings.Contains(string(body), "not_git") {
+		t.Fatalf("create = %d %s", status, body)
 	}
 }

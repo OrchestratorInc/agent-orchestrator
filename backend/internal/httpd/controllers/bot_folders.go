@@ -21,6 +21,9 @@ type BotFolderService interface {
 	InspectFolder(ctx context.Context, path string) (botsvc.FolderFacts, error)
 	InitFolder(ctx context.Context, in botsvc.InitFolderInput) (botsvc.FolderFacts, error)
 	SetRemote(ctx context.Context, in botsvc.RemoteInput) (botsvc.FolderFacts, error)
+	CheckRepo(ctx context.Context, path string) (botsvc.RepoCheck, error)
+	PlanRepoSetup(ctx context.Context, in botsvc.RepoSetupInput) (botsvc.RepoPlan, error)
+	ApplyRepoSetup(ctx context.Context, in botsvc.RepoSetupInput) (botsvc.RepoSetupResult, error)
 }
 
 // BotFoldersController owns /bots/folders: what a picked folder is, making an
@@ -34,6 +37,79 @@ func (c *BotFoldersController) Register(r chi.Router) {
 	r.Post("/bots/folders/inspect", c.inspect)
 	r.Post("/bots/folders/init", c.init)
 	r.Post("/bots/folders/remote", c.remote)
+	r.Post("/bots/repos/check", c.checkRepo)
+	r.Post("/bots/repos/plan", c.planRepo)
+	r.Post("/bots/repos/apply", c.applyRepo)
+}
+
+// BotRepoCheckEnvelope wraps what a picked folder needs before a bot can use it.
+type BotRepoCheckEnvelope struct {
+	Check botsvc.RepoCheck `json:"check"`
+}
+
+// BotRepoPlanEnvelope wraps a setup option's preview.
+type BotRepoPlanEnvelope struct {
+	Plan botsvc.RepoPlan `json:"plan"`
+}
+
+// BotRepoSetupEnvelope wraps what a setup option did.
+type BotRepoSetupEnvelope struct {
+	Result botsvc.RepoSetupResult `json:"result"`
+}
+
+// checkRepo says whether a picked folder can be added to a bot as it is, and
+// if not, what it lacks and the ways to fix it.
+func (c *BotFoldersController) checkRepo(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/bots/repos/check")
+		return
+	}
+	var req BotFolderPathRequest
+	if !decodeBotBody(w, r, &req) {
+		return
+	}
+	check, err := c.Svc.CheckRepo(r.Context(), req.Path)
+	if err != nil {
+		envelope.WriteError(w, r, apierr.KeepID(botFolderAPIError(err, botsvc.FolderFacts{}), err))
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, BotRepoCheckEnvelope{Check: check})
+}
+
+// planRepo previews a setup option; it changes nothing.
+func (c *BotFoldersController) planRepo(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/bots/repos/plan")
+		return
+	}
+	var req botsvc.RepoSetupInput
+	if !decodeBotBody(w, r, &req) {
+		return
+	}
+	plan, err := c.Svc.PlanRepoSetup(r.Context(), req)
+	if err != nil {
+		envelope.WriteError(w, r, apierr.KeepID(botFolderAPIError(err, botsvc.FolderFacts{}), err))
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, BotRepoPlanEnvelope{Plan: plan})
+}
+
+// applyRepo runs a setup option, then checks the folder again.
+func (c *BotFoldersController) applyRepo(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/bots/repos/apply")
+		return
+	}
+	var req botsvc.RepoSetupInput
+	if !decodeBotBody(w, r, &req) {
+		return
+	}
+	result, err := c.Svc.ApplyRepoSetup(r.Context(), req)
+	if err != nil {
+		envelope.WriteError(w, r, apierr.KeepID(botFolderAPIError(err, botsvc.FolderFacts{}), err))
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, BotRepoSetupEnvelope{Result: result})
 }
 
 // BotFolderPathRequest names a folder on this machine.
@@ -166,6 +242,8 @@ func botFolderAPIError(err error, facts botsvc.FolderFacts) error {
 		return apierr.Conflict("BOT_FOLDER_NOT_A_REPO", err.Error(), details)
 	case errors.Is(err, botsvc.ErrFolderUnsafe):
 		return apierr.Invalid("BOT_FOLDER_UNSAFE", err.Error(), nil)
+	case errors.Is(err, botsvc.ErrRepoOptionInvalid):
+		return apierr.Invalid("BOT_REPO_OPTION_INVALID", err.Error(), nil)
 	case errors.Is(err, botsvc.ErrRemoteInvalid):
 		return apierr.Invalid("BOT_FOLDER_REMOTE_INVALID", err.Error(), nil)
 	case errors.Is(err, botsvc.ErrRemoteCreateFailed):

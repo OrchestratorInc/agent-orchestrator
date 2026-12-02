@@ -1,0 +1,473 @@
+package bot
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+// A folder is added to a bot only when it is ready: a Git repo with a commit
+// and an origin remote. CheckRepo says what a picked folder still needs (its
+// gaps) and the ways to fix each one (options); PlanRepoSetup previews an
+// option and ApplyRepoSetup runs it. The user drives all of it from setup
+// cards; the bot never sees setup, and nothing about it is stored.
+
+// RepoGapID is one thing a folder lacks before a bot can use it.
+type RepoGapID string
+
+const (
+	// GapNotGit is a folder that is not a Git repo with a commit yet.
+	GapNotGit RepoGapID = "not_git"
+	// GapNoRemote is a Git repo with no origin remote: work could not be
+	// pushed or reviewed in a PR.
+	GapNoRemote RepoGapID = "no_remote"
+)
+
+// RepoOptionID is one way to fix a gap.
+type RepoOptionID string
+
+const (
+	// OptionCreateGitHub sets up Git if needed, creates a GitHub repository
+	// and pushes to it.
+	OptionCreateGitHub RepoOptionID = "create_github"
+	// OptionPickOther drops the folder for another one. The app handles it;
+	// there is nothing to apply.
+	OptionPickOther RepoOptionID = "pick_other"
+)
+
+// RepoInputField is one field an option asks for.
+type RepoInputField struct {
+	// ID is owner, name or visibility.
+	ID string `json:"id"`
+	// Kind tells the app how to draw it: owner (a pick from Owners, or text),
+	// text, or choice (from Choices).
+	Kind    string   `json:"kind" enum:"owner,text,choice"`
+	Default string   `json:"default,omitempty"`
+	Choices []string `json:"choices,omitempty"`
+}
+
+// RepoOption is a fix the user can pick.
+type RepoOption struct {
+	ID          RepoOptionID     `json:"id" enum:"create_github,pick_other"`
+	Recommended bool             `json:"recommended,omitempty"`
+	Inputs      []RepoInputField `json:"inputs,omitempty"`
+}
+
+// RepoGap is one missing thing with its fixes.
+type RepoGap struct {
+	ID      RepoGapID    `json:"id" enum:"not_git,no_remote"`
+	Options []RepoOption `json:"options"`
+}
+
+// RepoCheck is what a picked folder needs before it can be added to a bot.
+type RepoCheck struct {
+	Path string `json:"path"`
+	// Name is the name the repo gets in the bot, and the default GitHub name.
+	Name  string    `json:"name"`
+	Ready bool      `json:"ready"`
+	Gaps  []RepoGap `json:"gaps,omitempty"`
+	// Owners are the GitHub accounts a new repository can go under (the
+	// signed-in user first, then their organizations). Empty when GitHub could
+	// not be asked; the app then asks for the owner as text.
+	Owners []string `json:"owners,omitempty"`
+}
+
+// RepoSetupInput runs or previews one option for a folder.
+type RepoSetupInput struct {
+	Path   string       `json:"path"`
+	Option RepoOptionID `json:"option"`
+	Owner  string       `json:"owner,omitempty"`
+	Name   string       `json:"name,omitempty"`
+	// Private defaults to true.
+	Private *bool `json:"private,omitempty"`
+	// Gitignore adds the suggested .gitignore before the first commit
+	// (default true). The review shows it, so it is never written unseen.
+	Gitignore *bool `json:"gitignore,omitempty"`
+}
+
+// RepoFileGroup is one top-level entry of a folder in a commit preview.
+type RepoFileGroup struct {
+	Name  string `json:"name"`
+	Dir   bool   `json:"dir"`
+	Files int    `json:"files"`
+	// Secret marks an entry that likely holds keys (.env and the like).
+	Secret bool `json:"secret,omitempty"`
+}
+
+// RepoPlan previews an option: where the repository goes and what the first
+// commit holds.
+type RepoPlan struct {
+	Repository string `json:"repository"`
+	Private    bool   `json:"private"`
+	// NewCommit is false when the folder is already a repo and only the
+	// remote is added.
+	NewCommit     bool            `json:"newCommit"`
+	IncludedFiles int             `json:"includedFiles"`
+	IncludedBytes int64           `json:"includedBytes"`
+	Included      []RepoFileGroup `json:"included"`
+	LeftOut       []RepoFileGroup `json:"leftOut"`
+	// Gitignore is the .gitignore that will be added; empty when none.
+	Gitignore string `json:"gitignore,omitempty"`
+}
+
+// RepoSetupStep is one thing Apply did.
+type RepoSetupStep struct {
+	// ID is git_init, gitignore, first_commit, github_created or pushed.
+	ID     string `json:"id" enum:"git_init,gitignore,first_commit,github_created,pushed"`
+	Detail string `json:"detail,omitempty"`
+}
+
+// RepoSetupResult is what Apply did, and the folder's check afterwards.
+type RepoSetupResult struct {
+	Steps      []RepoSetupStep `json:"steps"`
+	Repository string          `json:"repository,omitempty"`
+	URL        string          `json:"url,omitempty"`
+	Check      RepoCheck       `json:"check"`
+}
+
+// ErrBotRepoNotReady refuses adding a folder that still has gaps.
+var ErrBotRepoNotReady = errors.New("this folder isn't ready for a bot yet")
+
+// RepoNotReadyError is ErrBotRepoNotReady with the folder's gaps.
+type RepoNotReadyError struct {
+	Path string
+	Gaps []RepoGapID
+}
+
+func (e *RepoNotReadyError) Error() string {
+	gaps := make([]string, 0, len(e.Gaps))
+	for _, gap := range e.Gaps {
+		gaps = append(gaps, string(gap))
+	}
+	return fmt.Sprintf("%s: %s (%s)", ErrBotRepoNotReady, e.Path, strings.Join(gaps, ", "))
+}
+
+func (e *RepoNotReadyError) Unwrap() error { return ErrBotRepoNotReady }
+
+// ErrRepoOptionInvalid is an option that does not fix any of the folder's gaps.
+var ErrRepoOptionInvalid = errors.New("that option doesn't apply to this folder")
+
+// CheckRepo says what a picked folder needs before it can be added to a bot.
+// A folder that can never be one (inside another repo, holding repos, too
+// broad) is refused with an error instead of offered a fix.
+func (s *Service) CheckRepo(ctx context.Context, path string) (RepoCheck, error) {
+	check, _, err := s.git.checkRepo(ctx, path)
+	if err != nil || check.Ready {
+		return check, err
+	}
+	check.Owners = s.git.githubOwners(ctx)
+	return check, nil
+}
+
+// PlanRepoSetup previews an option for a folder. It changes nothing.
+func (s *Service) PlanRepoSetup(ctx context.Context, in RepoSetupInput) (RepoPlan, error) {
+	check, facts, err := s.git.checkRepo(ctx, in.Path)
+	if err != nil {
+		return RepoPlan{}, err
+	}
+	repository, private, err := githubTarget(check, in)
+	if err != nil {
+		return RepoPlan{}, err
+	}
+	plan := RepoPlan{Repository: repository, Private: private, Included: []RepoFileGroup{}, LeftOut: []RepoFileGroup{}}
+	if facts.Kind == FolderRepo {
+		return plan, nil
+	}
+	plan.NewCommit = true
+	if wantGitignore(in) && !facts.HasGitignore {
+		plan.Gitignore = facts.SuggestedGitignore
+	}
+	if facts.Kind == FolderEmpty {
+		return plan, nil
+	}
+	if err := previewCommit(ctx, facts, plan.Gitignore, &plan); err != nil {
+		return RepoPlan{}, err
+	}
+	return plan, nil
+}
+
+// ApplyRepoSetup runs an option: Git with a first commit on main if the
+// folder has none, then a new GitHub repository as its origin, pushed. A
+// folder that is ready already is left as it is.
+func (s *Service) ApplyRepoSetup(ctx context.Context, in RepoSetupInput) (RepoSetupResult, error) {
+	check, facts, err := s.git.checkRepo(ctx, in.Path)
+	if err != nil {
+		return RepoSetupResult{}, err
+	}
+	if check.Ready {
+		return RepoSetupResult{Steps: []RepoSetupStep{}, Check: check}, nil
+	}
+	repository, private, err := githubTarget(check, in)
+	if err != nil {
+		return RepoSetupResult{}, err
+	}
+	steps := []RepoSetupStep{}
+	if facts.Kind != FolderRepo {
+		init := InitFolderInput{Path: facts.Path, Confirm: true}
+		gitignore := ""
+		if wantGitignore(in) && !facts.HasGitignore && facts.SuggestedGitignore != "" {
+			gitignore = facts.SuggestedGitignore
+			init.Gitignore = &gitignore
+		}
+		if _, err := s.InitFolder(ctx, init); err != nil {
+			return RepoSetupResult{}, err
+		}
+		if facts.Kind != FolderUnborn {
+			steps = append(steps, RepoSetupStep{ID: "git_init", Detail: facts.Path})
+		}
+		if gitignore != "" {
+			steps = append(steps, RepoSetupStep{ID: "gitignore"})
+		}
+		files, _ := gitOutput(ctx, facts.Path, "ls-files")
+		steps = append(steps, RepoSetupStep{ID: "first_commit", Detail: fmt.Sprint(countLines(files))})
+		facts, err = s.git.inspectFolder(ctx, facts.Path)
+		if err != nil {
+			return RepoSetupResult{}, err
+		}
+	}
+	if facts.OriginURL == "" {
+		owner, name, _ := strings.Cut(repository, "/")
+		if _, err := s.SetRemote(ctx, RemoteInput{Path: facts.Path, GitHub: &GitHubRemote{Owner: owner, Name: name, Private: &private}}); err != nil {
+			return RepoSetupResult{Steps: steps}, err
+		}
+		visibility := "private"
+		if !private {
+			visibility = "public"
+		}
+		branch, _ := gitOutput(ctx, facts.Path, "symbolic-ref", "--short", "HEAD")
+		steps = append(steps,
+			RepoSetupStep{ID: "github_created", Detail: visibility},
+			RepoSetupStep{ID: "pushed", Detail: branch})
+	}
+	after, _, err := s.git.checkRepo(ctx, facts.Path)
+	if err != nil {
+		return RepoSetupResult{Steps: steps}, err
+	}
+	return RepoSetupResult{
+		Steps:      steps,
+		Repository: repository,
+		URL:        "https://github.com/" + repository,
+		Check:      after,
+	}, nil
+}
+
+// RepoGaps is the add-time check the bot service runs on a folder it does not
+// hold yet: nil when the folder is ready.
+func (GitRepos) RepoGaps(ctx context.Context, path string) ([]RepoGapID, error) {
+	check, _, err := folderGit{}.checkRepo(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	gaps := make([]RepoGapID, 0, len(check.Gaps))
+	for _, gap := range check.Gaps {
+		gaps = append(gaps, gap.ID)
+	}
+	return gaps, nil
+}
+
+func (g folderGit) checkRepo(ctx context.Context, path string) (RepoCheck, FolderFacts, error) {
+	facts, err := g.inspectFolder(ctx, path)
+	if err != nil {
+		return RepoCheck{}, FolderFacts{}, err
+	}
+	check := RepoCheck{Path: facts.Path, Name: repoNameFromPath(facts.Path)}
+	switch facts.Kind {
+	case FolderRepo:
+		if facts.OriginURL != "" {
+			check.Ready = true
+			return check, facts, nil
+		}
+		check.Gaps = []RepoGap{{ID: GapNoRemote, Options: repoOptions(check.Name)}}
+	case FolderEmpty, FolderFiles, FolderUnborn:
+		if err := checkFolderSafe(facts.Path); err != nil {
+			return RepoCheck{}, facts, err
+		}
+		if len(facts.NestedRepos) > 0 {
+			return RepoCheck{}, facts, fmt.Errorf("%w: %s", ErrFolderNestedRepos, strings.Join(facts.NestedRepos, ", "))
+		}
+		check.Gaps = []RepoGap{{ID: GapNotGit, Options: repoOptions(check.Name)}}
+	default:
+		return RepoCheck{}, facts, fmt.Errorf("%w: it is %s", ErrFolderNotInitable, facts.Kind)
+	}
+	return check, facts, nil
+}
+
+func repoOptions(name string) []RepoOption {
+	return []RepoOption{
+		{ID: OptionCreateGitHub, Recommended: true, Inputs: []RepoInputField{
+			{ID: "owner", Kind: "owner"},
+			{ID: "name", Kind: "text", Default: name},
+			{ID: "visibility", Kind: "choice", Default: "private", Choices: []string{"private", "public"}},
+		}},
+		{ID: OptionPickOther},
+	}
+}
+
+// githubOwners lists the accounts a repository can be created under. A gh
+// that is missing or signed out gives none.
+func (g folderGit) githubOwners(ctx context.Context) []string {
+	login, err := g.gh(ctx, "", "api", "user", "--jq", ".login")
+	if err != nil || strings.TrimSpace(login) == "" {
+		return nil
+	}
+	owners := []string{strings.TrimSpace(login)}
+	if orgs, err := g.gh(ctx, "", "api", "user/orgs", "--jq", ".[].login"); err == nil {
+		for _, org := range strings.Split(orgs, "\n") {
+			if org = strings.TrimSpace(org); org != "" {
+				owners = append(owners, org)
+			}
+		}
+	}
+	return owners
+}
+
+// githubTarget validates the create_github option for a folder with a gap.
+func githubTarget(check RepoCheck, in RepoSetupInput) (string, bool, error) {
+	if in.Option != OptionCreateGitHub || len(check.Gaps) == 0 {
+		return "", false, ErrRepoOptionInvalid
+	}
+	owner := strings.TrimSpace(in.Owner)
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		name = check.Name
+	}
+	if !githubNamePart(owner) || !githubNamePart(name) {
+		return "", false, ErrRemoteInvalid
+	}
+	private := in.Private == nil || *in.Private
+	return owner + "/" + name, private, nil
+}
+
+func wantGitignore(in RepoSetupInput) bool { return in.Gitignore == nil || *in.Gitignore }
+
+// previewCommit lists what a first commit of the folder would hold and leave
+// out, honouring its own ignore rules, the user's global ones and the
+// .gitignore that would be added. It uses a throwaway Git directory, so the
+// folder is not touched.
+func previewCommit(ctx context.Context, facts FolderFacts, gitignore string, plan *RepoPlan) error {
+	tmp, err := os.MkdirTemp("", "ao-bot-repo-plan-")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(tmp) }()
+	gitDir := filepath.Join(facts.Path, ".git")
+	if facts.Kind != FolderUnborn {
+		gitDir = filepath.Join(tmp, "git")
+		if _, err := gitOutput(ctx, tmp, "init", "--quiet", "--bare", gitDir); err != nil {
+			return fmt.Errorf("preview the first commit: %w", err)
+		}
+	}
+	excludes := filepath.Join(tmp, "exclude")
+	if err := os.WriteFile(excludes, []byte(gitignore), 0o600); err != nil {
+		return err
+	}
+	list := func(extra ...string) ([]string, error) {
+		args := append([]string{"--git-dir=" + gitDir, "--work-tree=" + facts.Path, "ls-files", "-z", "--others", "--exclude-standard", "--exclude-from=" + excludes}, extra...)
+		out, err := gitRaw(ctx, facts.Path, args...)
+		if err != nil {
+			return nil, fmt.Errorf("preview the first commit: %w", err)
+		}
+		var paths []string
+		for _, p := range strings.Split(out, "\x00") {
+			if p != "" {
+				paths = append(paths, p)
+			}
+		}
+		return paths, nil
+	}
+	included, err := list()
+	if err != nil {
+		return err
+	}
+	ignored, err := list("--ignored", "--directory")
+	if err != nil {
+		return err
+	}
+	groups := map[string]*RepoFileGroup{}
+	for _, rel := range included {
+		top, rest, dir := strings.Cut(rel, "/")
+		_ = rest
+		group := groups[top]
+		if group == nil {
+			group = &RepoFileGroup{Name: top, Dir: dir, Secret: secretName(top)}
+			groups[top] = group
+		}
+		group.Files++
+		plan.IncludedFiles++
+		if info, err := os.Lstat(filepath.Join(facts.Path, filepath.FromSlash(rel))); err == nil {
+			plan.IncludedBytes += info.Size()
+		}
+	}
+	plan.Included = sortedGroups(groups)
+	left := map[string]*RepoFileGroup{}
+	for _, rel := range ignored {
+		top, _, dir := strings.Cut(strings.TrimSuffix(rel, "/"), "/")
+		dir = dir || strings.HasSuffix(rel, "/")
+		group := left[top]
+		if group == nil {
+			group = &RepoFileGroup{Name: top, Dir: dir, Secret: secretName(top)}
+			left[top] = group
+		}
+		group.Files += countFiles(filepath.Join(facts.Path, filepath.FromSlash(strings.TrimSuffix(rel, "/"))))
+	}
+	plan.LeftOut = sortedGroups(left)
+	return nil
+}
+
+// countFiles counts the files under path, stopping at a bound so a huge
+// ignored folder (node_modules) cannot stall the preview.
+func countFiles(path string) int {
+	const bound = 100_000
+	info, err := os.Lstat(path)
+	if err != nil {
+		return 0
+	}
+	if !info.IsDir() {
+		return 1
+	}
+	n := 0
+	_ = filepath.WalkDir(path, func(_ string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return nil //nolint:nilerr // an unreadable entry is just not counted
+		}
+		if !entry.IsDir() {
+			n++
+			if n >= bound {
+				return filepath.SkipAll
+			}
+		}
+		return nil
+	})
+	return n
+}
+
+func sortedGroups(groups map[string]*RepoFileGroup) []RepoFileGroup {
+	out := make([]RepoFileGroup, 0, len(groups))
+	for _, group := range groups {
+		out = append(out, *group)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Dir != out[j].Dir {
+			return out[i].Dir
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out
+}
+
+func secretName(name string) bool {
+	lower := strings.ToLower(name)
+	return strings.HasPrefix(lower, ".env") || strings.HasSuffix(lower, ".pem") || strings.HasSuffix(lower, ".key")
+}
+
+func countLines(s string) int {
+	if strings.TrimSpace(s) == "" {
+		return 0
+	}
+	return strings.Count(strings.TrimRight(s, "\n"), "\n") + 1
+}

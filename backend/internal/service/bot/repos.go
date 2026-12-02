@@ -65,6 +65,13 @@ func ghOutput(ctx context.Context, dir string, args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
+// gitRaw is gitOutput without trimming, for -z output.
+func gitRaw(ctx context.Context, dir string, args ...string) (string, error) {
+	cmd := aoprocess.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	out, err := cmd.Output()
+	return string(out), err
+}
+
 func gitOutput(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd := aoprocess.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
 	out, err := cmd.Output()

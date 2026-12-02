@@ -5,6 +5,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+	botsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/bot"
 )
 
 // botFolderOperations declares /bots/folders: what a picked folder is, making
@@ -18,6 +19,7 @@ func botFolderOperations() []operation {
 		return out
 	}
 	ok := respUnit{http.StatusOK, controllers.BotFolderEnvelope{}}
+	setupErrs := errs(http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusConflict, http.StatusInternalServerError, http.StatusNotImplemented)
 	return []operation{
 		{
 			method: http.MethodPost, path: "/api/v1/bots/folders/inspect", id: "inspectBotFolder", tag: "bots",
@@ -39,6 +41,24 @@ func botFolderOperations() []operation {
 			reqBody: controllers.SetBotFolderRemoteRequest{},
 			resps: append([]respUnit{ok},
 				errs(http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusConflict, http.StatusInternalServerError, http.StatusNotImplemented)...),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/bots/repos/check", id: "checkBotRepo", tag: "bots",
+			summary: "Say whether a picked folder can be added to a bot, and if not what it lacks and how to fix it",
+			reqBody: controllers.BotFolderPathRequest{},
+			resps:   append([]respUnit{{http.StatusOK, controllers.BotRepoCheckEnvelope{}}}, setupErrs...),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/bots/repos/plan", id: "planBotRepoSetup", tag: "bots",
+			summary: "Preview a setup option for a folder: the repository and the first commit; changes nothing",
+			reqBody: botsvc.RepoSetupInput{},
+			resps:   append([]respUnit{{http.StatusOK, controllers.BotRepoPlanEnvelope{}}}, setupErrs...),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/bots/repos/apply", id: "applyBotRepoSetup", tag: "bots",
+			summary: "Run a setup option for a folder (Git, first commit, GitHub repository, push), then check it again",
+			reqBody: botsvc.RepoSetupInput{},
+			resps:   append([]respUnit{{http.StatusOK, controllers.BotRepoSetupEnvelope{}}}, setupErrs...),
 		},
 	}
 }

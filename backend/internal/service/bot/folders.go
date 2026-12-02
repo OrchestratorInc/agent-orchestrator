@@ -286,6 +286,13 @@ func suggestGitignore(present map[string]bool) string {
 			lines = append(lines, hint.line)
 		}
 	}
+	// Local env files (.env.local, .env.production) usually hold keys too.
+	for name := range present {
+		if strings.HasPrefix(name, ".env.") {
+			lines = append(lines, ".env.*")
+			break
+		}
+	}
 	if len(lines) == 0 {
 		return ""
 	}

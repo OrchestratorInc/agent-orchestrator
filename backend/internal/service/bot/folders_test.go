@@ -397,13 +397,11 @@ func TestSetRemoteRefreshesBotRepoOrigin(t *testing.T) {
 	if _, err := svc.InitFolder(ctx, InitFolderInput{Path: dir}); err != nil {
 		t.Fatal(err)
 	}
-	bot, err := svc.Create(ctx, CreateInput{Name: "B", Color: "blue", Repos: []RepoInput{{Path: dir}}})
-	if err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-	before := store.repos[bot.ID][0]
-	if before.OriginURL != "" || before.DefaultBranch != domain.DefaultBranchName {
-		t.Fatalf("repo before = %+v", before)
+	// A repo held from before the add-time check, with no origin yet.
+	bot := domain.Bot{ID: "bot-1", OwnerID: domain.LocalBotOwnerID, Name: "B", HomeSessionID: "home-1"}
+	before := domain.BotRepo{ID: "repo-1", BotID: bot.ID, Name: "app", Path: dir, DefaultBranch: domain.DefaultBranchName}
+	if err := store.InsertBot(ctx, bot, []domain.BotRepo{before}); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := svc.SetRemote(ctx, RemoteInput{Path: dir, URL: "https://example.com/app.git"}); err != nil {
 		t.Fatalf("SetRemote: %v", err)

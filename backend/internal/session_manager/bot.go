@@ -11,12 +11,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/botrepos"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
 // Bot session errors. Each is phrased so a bot can relay it to the user.
@@ -295,9 +297,33 @@ func (m *Manager) allowedBotRepos(ctx context.Context, bots botStore, botID doma
 		if !found {
 			return nil, m.botRepoError(ctx, bots, botID, ErrBotRepoNotAllowed, name)
 		}
+		if err := checkBotRepoFolder(ctx, repo); err != nil {
+			return nil, err
+		}
 		repos = append(repos, repo)
 	}
 	return repos, nil
+}
+
+// ErrBotRepoBroken reports a bot repo whose folder is gone or is no longer a
+// Git repo with a commit, so no worktree can be cut from it.
+var ErrBotRepoBroken = errors.New("repo is no longer usable")
+
+// checkBotRepoFolder turns a repo that broke after it was added (moved,
+// deleted, its .git removed) into one clear error the bot can relay, before
+// any folder or row is made for the worker.
+func checkBotRepoFolder(ctx context.Context, repo domain.BotRepo) error {
+	broken := func(why string) error {
+		return fmt.Errorf("%w: %q %s (%s). Remove it and add it again in the bot's side panel", ErrBotRepoBroken, repo.Name, why, repo.Path)
+	}
+	if info, err := os.Stat(repo.Path); err != nil || !info.IsDir() {
+		return broken("is missing")
+	}
+	cmd := aoprocess.CommandContext(ctx, "git", "-C", repo.Path, "rev-parse", "--verify", "--quiet", "HEAD")
+	if err := cmd.Run(); err != nil {
+		return broken("is no longer a Git repo with a commit")
+	}
+	return nil
 }
 
 // botRepoError names the bot's repos so the bot can correct itself.
