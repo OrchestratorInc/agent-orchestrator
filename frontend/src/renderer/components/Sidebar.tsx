@@ -3501,9 +3501,9 @@ const SessionRow = memo(function SessionRow({
 			</div>
 			{/* The timestamp is stable at the right edge. Pin and kill use label
 			    space while idle, then reveal without changing the row footprint.
-			    An archived row is only the tree's parent for live ones: nothing to
-			    pin or archive. */}
-			{session.isTerminated ? null : (
+			    An archived row is only the tree's parent for live ones, and an
+			    orchestrator is archived from its own view, not by a slip on a row. */}
+			{session.isTerminated || isOrchestratorSession(session) ? null : (
 				<SessionActions
 					active={active}
 					archiveOpen={archiveOpen}
@@ -3566,7 +3566,7 @@ const SessionRow = memo(function SessionRow({
 			{contextMenuOpen ? (
 				<ContextMenuContent className="w-48">
 					{/* Archiving is the owner workspace's; a guest's archive would always be refused. */}
-					<SessionContextMenuItems onArchive={session.cloud?.shared || session.isTerminated ? undefined : () => setArchiveOpen(true)} onRename={beginRename} session={session} />
+					<SessionContextMenuItems onArchive={session.cloud?.shared || session.isTerminated || isOrchestratorSession(session) ? undefined : () => setArchiveOpen(true)} onRename={beginRename} session={session} />
 				</ContextMenuContent>
 			) : null}
 		</ContextMenu>

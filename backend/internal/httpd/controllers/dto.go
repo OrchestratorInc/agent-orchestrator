@@ -1526,8 +1526,9 @@ type InterfaceTransitionNoticeAckResponse struct {
 type KillSessionRequest struct {
 	DeleteArtifacts bool `json:"deleteArtifacts,omitempty"`
 	// Children says what happens to the live sessions this one started:
-	// "reparent" moves them up to its parent (or the top level), "archive"
-	// archives every live descendant too. Omitted leaves them linked to it.
+	// "reparent" moves them up to its parent (a session with no parent keeps
+	// them), "archive" archives every live descendant too. Omitted leaves them
+	// linked to it.
 	Children string `json:"children,omitempty" enum:"reparent,archive"`
 	// CallerSessionID is supplied by `ao session kill` inside an AO session.
 	// The session that spawned the killed one shows the termination in its

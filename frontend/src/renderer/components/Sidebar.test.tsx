@@ -5839,5 +5839,23 @@ describe("Sidebar pins in their home group", () => {
 		expect(within(orchestratorRow).queryByLabelText("Archive session")).not.toBeInTheDocument();
 		act(() => useViewPreferencesStore.getState().setSessionTree(false));
 	});
+
+	it("offers no archive on a live orchestrator's tree row, so a slip cannot archive it", () => {
+		act(() => useViewPreferencesStore.getState().setSessionTree(true));
+		renderSidebar({
+			workspaces: [{
+				...workspace,
+				sessions: [
+					{ ...session, id: "proj-1-orch", kind: "orchestrator", title: "live orchestrator", createdAt: "2026-06-01T00:00:00Z" },
+					{ ...session, id: "proj-1-2", title: "spawned task", parentSessionId: "proj-1-orch", createdAt: "2026-06-02T00:00:00Z" },
+				],
+			}],
+		});
+		const orchestratorRow = screen.getByRole("button", { name: "Open live orchestrator" }).closest("li")!;
+		expect(within(orchestratorRow).queryByLabelText("Archive session")).not.toBeInTheDocument();
+		const workerRow = screen.getByRole("button", { name: "Open spawned task" }).closest("li")!;
+		expect(within(workerRow).getByLabelText("Archive session")).toBeInTheDocument();
+		act(() => useViewPreferencesStore.getState().setSessionTree(false));
+	});
 });
 

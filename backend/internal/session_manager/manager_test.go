@@ -1968,6 +1968,18 @@ func TestSpawn_IgnoresNonOrchestratorParent(t *testing.T) {
 	}
 }
 
+// An orchestrator is the root of its project's tree, so a spawn from inside
+// another session records no parent for it.
+func TestSeedRecordGivesAnOrchestratorNoParent(t *testing.T) {
+	now := time.Now()
+	if got := seedRecord(ports.SpawnConfig{Kind: domain.KindOrchestrator, ParentSessionID: "mer-3"}, domain.ProjectConfig{}, now).ParentSessionID; got != "" {
+		t.Fatalf("orchestrator parent = %q, want none", got)
+	}
+	if got := seedRecord(ports.SpawnConfig{Kind: domain.KindWorker, ParentSessionID: "mer-3"}, domain.ProjectConfig{}, now).ParentSessionID; got != "mer-3" {
+		t.Fatalf("worker parent = %q, want mer-3", got)
+	}
+}
+
 // `ao spawn` inside a session sends AO_SESSION_ID as the parent. The child's
 // row records it; an id this daemon does not know is dropped, not rejected.
 func TestSpawn_PersistsParentSessionID(t *testing.T) {

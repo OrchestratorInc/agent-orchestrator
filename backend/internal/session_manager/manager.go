@@ -7321,10 +7321,16 @@ func resolveTerminateOnPRMerge(cfg ports.SpawnConfig, projectConfig domain.Proje
 }
 
 func seedRecordWithDefault(cfg ports.SpawnConfig, projectConfig domain.ProjectConfig, defaultPolicy *bool, now time.Time) domain.SessionRecord {
+	// An orchestrator is the root of its project's tree, even when another
+	// session ran the spawn that started it.
+	parent := cfg.ParentSessionID
+	if cfg.Kind == domain.KindOrchestrator {
+		parent = ""
+	}
 	return domain.SessionRecord{
 		ProjectID:           cfg.ProjectID,
 		IssueID:             cfg.IssueID,
-		ParentSessionID:     cfg.ParentSessionID,
+		ParentSessionID:     parent,
 		AutomationRunID:     cfg.AutomationRunID,
 		ClientRequestID:     cfg.ClientRequestID,
 		ClientRequestHash:   cfg.ClientRequestHash,

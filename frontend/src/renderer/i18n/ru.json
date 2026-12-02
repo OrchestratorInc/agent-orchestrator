@@ -3696,7 +3696,7 @@
 	"archive.deleteArtifactsFiles": "Остальные файлы в их папке тоже удаляются.",
 	"archive.archiveChildren": "Также архивировать запущенные ею сессии ({{count}})",
 	"archive.childrenMoveUp": "Иначе они перейдут под {{parent}}.",
-	"archive.childrenMoveTop": "Иначе они перейдут на верхний уровень.",
+	"archive.childrenStay": "Иначе они останутся под ней.",
 	"archive.deleteArtifactsPublished_one": "{{count}} публичная ссылка перестанет работать.",
 	"archive.deleteArtifactsPublished_few": "{{count}} публичные ссылки перестанут работать.",
 	"archive.deleteArtifactsPublished_many": "{{count}} публичных ссылок перестанут работать.",

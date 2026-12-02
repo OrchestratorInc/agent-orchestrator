@@ -3658,7 +3658,7 @@
 	"archive.deleteArtifactsFiles": "Other files in their folder go too.",
 	"archive.archiveChildren": "Also archive the sessions it started ({{count}})",
 	"archive.childrenMoveUp": "Otherwise they move up under {{parent}}.",
-	"archive.childrenMoveTop": "Otherwise they move to the top level.",
+	"archive.childrenStay": "Otherwise they stay under it.",
 	"archive.deleteArtifactsPublished_one": "{{count}} public link will stop working.",
 	"archive.deleteArtifactsPublished_other": "{{count}} public links will stop working.",
 	"links.stillLive_one": "{{count}} public link still works",

@@ -1810,10 +1810,16 @@ func (s *Service) SetAutoInjectCI(ctx context.Context, id domain.SessionID, auto
 
 // SetParent records which session started id, for a session created before
 // spawns recorded it. An empty parent clears the link. The parent must exist
-// and must not be id or one of the sessions id started.
+// and must not be id or one of the sessions id started, and an orchestrator,
+// the root of its project's tree, takes none.
 func (s *Service) SetParent(ctx context.Context, id, parent domain.SessionID) (domain.Session, error) {
 	var link *domain.SessionID
 	if parent != "" {
+		if rec, ok, err := s.store.GetSession(ctx, id); err != nil {
+			return domain.Session{}, fmt.Errorf("set parent %s: %w", id, err)
+		} else if ok && rec.Kind == domain.KindOrchestrator {
+			return domain.Session{}, apierr.Invalid("ORCHESTRATOR_HAS_NO_PARENT", "An orchestrator is the root of its project and has no parent", map[string]any{"sessionId": id})
+		}
 		seen := map[domain.SessionID]bool{}
 		for ancestor := parent; ancestor != "" && !seen[ancestor]; {
 			if ancestor == id {
@@ -1847,7 +1853,8 @@ func (s *Service) SetParent(ctx context.Context, id, parent domain.SessionID) (d
 // What archiving a session does with the live sessions it started.
 const (
 	// ArchiveChildrenReparent moves each live child up to the archived
-	// session's own parent, or to the top level.
+	// session's own parent. A session with no parent keeps its children: there
+	// is nowhere to move them, and unlinking them would lose who started them.
 	ArchiveChildrenReparent = "reparent"
 	// ArchiveChildrenArchive archives every live descendant with it.
 	ArchiveChildrenArchive = "archive"
@@ -1878,12 +1885,11 @@ func (s *Service) SettleChildrenForArchive(ctx context.Context, id domain.Sessio
 		}
 	}
 	if choice == ArchiveChildrenReparent {
-		var link *domain.SessionID
-		if grandparent != "" {
-			link = &grandparent
+		if grandparent == "" {
+			return nil
 		}
 		for _, child := range children[id] {
-			if _, err := s.store.SetSessionParent(ctx, child, link, s.now()); err != nil {
+			if _, err := s.store.SetSessionParent(ctx, child, &grandparent, s.now()); err != nil {
 				return fmt.Errorf("move %s up from %s: %w", child, id, err)
 			}
 		}

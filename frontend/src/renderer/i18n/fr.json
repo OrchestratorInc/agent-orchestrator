@@ -3147,7 +3147,7 @@
 	"archive.deleteArtifactsFiles": "Les autres fichiers de leur dossier sont aussi supprimés.",
 	"archive.archiveChildren": "Archiver aussi les sessions qu’elle a lancées ({{count}})",
 	"archive.childrenMoveUp": "Sinon, elles remontent sous {{parent}}.",
-	"archive.childrenMoveTop": "Sinon, elles remontent au premier niveau.",
+	"archive.childrenStay": "Sinon, elles restent dessous.",
 	"archive.deleteArtifactsPublished_one": "{{count}} lien public cessera de fonctionner.",
 	"archive.deleteArtifactsPublished_many": "{{count}} liens publics cesseront de fonctionner.",
 	"archive.deleteArtifactsPublished_other": "{{count}} liens publics cesseront de fonctionner.",

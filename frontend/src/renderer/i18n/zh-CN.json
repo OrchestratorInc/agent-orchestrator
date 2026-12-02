@@ -3147,7 +3147,7 @@
 	"archive.deleteArtifactsFiles": "其所在文件夹中的其他文件也会一并删除。",
 	"archive.archiveChildren": "同时归档它启动的会话（{{count}}）",
 	"archive.childrenMoveUp": "否则它们会移到 {{parent}} 之下。",
-	"archive.childrenMoveTop": "否则它们会移到最上层。",
+	"archive.childrenStay": "否则它们留在它之下。",
 	"archive.deleteArtifactsPublished_one": "{{count}} 个公开链接将失效。",
 	"archive.deleteArtifactsPublished_other": "{{count}} 个公开链接将失效。",
 	"links.stillLive_one": "{{count}} 个公开链接仍然有效",

@@ -367,7 +367,8 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 			onOpen={() => openSession(session)}
 			onOpenArtifact={(path) => openSessionArtifact(session, path)}
 			onOpenArtifacts={() => openSessionArtifacts(session)}
-			onTerminate={!hostId || connected ? ({ deleteArtifacts, children }) => terminateSession.mutate({ ...session, deleteArtifacts, children }) : undefined}
+			// An orchestrator in the graph or Gantt is archived from its own view, not by a slip on a card.
+			onTerminate={(!hostId || connected) && !isOrchestratorSession(session) ? ({ deleteArtifacts, children }) => terminateSession.mutate({ ...session, deleteArtifacts, children }) : undefined}
 			onShare={canShareSession(session) ? () => {
 				setShareTarget(session);
 				setShareOpen(true);

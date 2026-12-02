@@ -3147,7 +3147,7 @@
 	"archive.deleteArtifactsFiles": "También se eliminan los demás archivos de su carpeta.",
 	"archive.archiveChildren": "Archivar también las sesiones que inició ({{count}})",
 	"archive.childrenMoveUp": "Si no, pasan a depender de {{parent}}.",
-	"archive.childrenMoveTop": "Si no, pasan al nivel superior.",
+	"archive.childrenStay": "Si no, se quedan bajo ella.",
 	"archive.deleteArtifactsPublished_one": "{{count}} enlace público dejará de funcionar.",
 	"archive.deleteArtifactsPublished_many": "{{count}} enlaces públicos dejarán de funcionar.",
 	"archive.deleteArtifactsPublished_other": "{{count}} enlaces públicos dejarán de funcionar.",

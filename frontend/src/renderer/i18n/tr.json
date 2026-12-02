@@ -3658,7 +3658,7 @@
 	"archive.deleteArtifactsFiles": "Klasörlerindeki diğer dosyalar da silinir.",
 	"archive.archiveChildren": "Başlattığı oturumları da arşivle ({{count}})",
 	"archive.childrenMoveUp": "Aksi halde {{parent}} altına taşınırlar.",
-	"archive.childrenMoveTop": "Aksi halde en üst düzeye taşınırlar.",
+	"archive.childrenStay": "Aksi halde onun altında kalırlar.",
 	"archive.deleteArtifactsPublished_one": "{{count}} herkese açık bağlantı artık çalışmayacak.",
 	"archive.deleteArtifactsPublished_other": "{{count}} herkese açık bağlantı artık çalışmayacak.",
 	"links.stillLive_one": "{{count}} herkese açık bağlantı hâlâ çalışıyor",

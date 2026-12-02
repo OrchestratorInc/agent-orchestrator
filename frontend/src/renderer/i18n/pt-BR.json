@@ -3147,7 +3147,7 @@
 	"archive.deleteArtifactsFiles": "Os outros arquivos da pasta também são excluídos.",
 	"archive.archiveChildren": "Arquivar também as sessões que ela iniciou ({{count}})",
 	"archive.childrenMoveUp": "Caso contrário, elas sobem para {{parent}}.",
-	"archive.childrenMoveTop": "Caso contrário, elas vão para o nível superior.",
+	"archive.childrenStay": "Caso contrário, elas ficam sob ela.",
 	"archive.deleteArtifactsPublished_one": "{{count}} link público vai parar de funcionar.",
 	"archive.deleteArtifactsPublished_many": "{{count}} links públicos vão parar de funcionar.",
 	"archive.deleteArtifactsPublished_other": "{{count}} links públicos vão parar de funcionar.",
