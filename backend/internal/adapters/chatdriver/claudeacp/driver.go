@@ -27,6 +27,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/agentcreds"
@@ -174,7 +175,7 @@ func New(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) ports.Cha
 			}
 			aliases.record(cfg.SessionID, models)
 			selected := cfg.Model
-			if selected == "" && configuredOnly {
+			if selected == "" && configuredOnly && models[0].IsDefault {
 				// The configured model of a gateway that lists none is the
 				// model the session runs; name it as such so Claude Code can
 				// select an ID outside its own catalog.
@@ -384,16 +385,27 @@ func claudeNestedMap(meta map[string]any, key string) map[string]any {
 
 // claudeConfiguredModels is the model list of a Claude provider that serves
 // requests but lists no models, such as a gateway without a models endpoint:
-// only the model configured for it (a custom endpoint's default, or
-// ANTHROPIC_MODEL in Claude settings), marked as the default. Offering Claude
-// Code's own aliases there would let a session pick a model the gateway does
-// not serve. A native alias is left to Claude Code; none configured is nil.
+// the model configured for it (a custom endpoint's default, or
+// ANTHROPIC_MODEL in Claude settings), marked as the default, then the model
+// IDs the user added to the endpoint. Offering Claude Code's own aliases there
+// would let a session pick a model the gateway does not serve, so a native
+// alias is left out; with no other model the list is nil and Claude Code
+// keeps its own picker.
 func claudeConfiguredModels(ctx context.Context, workingDir string, env map[string]string) []ports.AgentModelInfo {
-	model := strings.TrimSpace(agentcreds.ResolveClaudeSettings(ctx, workingDir, env, agentcreds.ResolveOptions{}).Model)
-	if model == "" || isClaudeNativeModelAlias(model) {
-		return nil
+	configured := strings.TrimSpace(agentcreds.ResolveClaudeSettings(ctx, workingDir, env, agentcreds.ResolveOptions{}).Model)
+	ids := []string{configured}
+	ids = append(ids, strings.Split(env[harnessendpoint.ClaudeModelListEnv], ",")...)
+	var models []ports.AgentModelInfo
+	seen := map[string]bool{}
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] || isClaudeNativeModelAlias(id) {
+			continue
+		}
+		seen[id] = true
+		models = append(models, ports.AgentModelInfo{ID: id, Label: id, IsDefault: id == configured})
 	}
-	return []ports.AgentModelInfo{{ID: model, Label: model, IsDefault: true}}
+	return models
 }
 
 // claudeACPLaunchEnv gives claude-agent-acp the same provider model IDs AO

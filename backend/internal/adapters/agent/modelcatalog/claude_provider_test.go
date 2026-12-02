@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -312,5 +313,26 @@ func TestClaudeCatalogKeepsOtherFailuresWithAConfiguredModel(t *testing.T) {
 	}
 	if catalog, err := discoverClaudeCatalog(context.Background(), request, list); err == nil {
 		t.Fatalf("catalog = %+v, want the discovery failure kept", catalog)
+	}
+}
+
+// The model IDs added to a custom endpoint that lists none are offered after
+// its default.
+func TestClaudeCatalogOffersTheAddedModelsOfAnUnlistedGateway(t *testing.T) {
+	request := claudeRequest(t)
+	request.Env = map[string]string{
+		"ANTHROPIC_BASE_URL": "https://gateway.example.com", "ANTHROPIC_MODEL": "added-2",
+		harnessendpoint.ClaudeModelListEnv: "added-1,added-2",
+	}
+	list := func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.AgentModelInfo, error) {
+		return nil, ports.ErrAgentModelDiscoveryNoListing
+	}
+	catalog, err := discoverClaudeCatalog(context.Background(), request, list)
+	if err != nil {
+		t.Fatalf("discoverClaudeCatalog: %v", err)
+	}
+	if len(catalog.Models) != 2 || catalog.Models[0].ID != "added-2" || !catalog.Models[0].IsDefault ||
+		catalog.Models[1].ID != "added-1" || catalog.Models[1].IsDefault {
+		t.Fatalf("models = %+v, want the default then the added model", catalog.Models)
 	}
 }

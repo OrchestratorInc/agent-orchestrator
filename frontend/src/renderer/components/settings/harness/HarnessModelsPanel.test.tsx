@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
 		models: Array<{ id: string; label: string; isDefault?: boolean }>;
 		allowCustom?: boolean;
 		customModelEntry?: "direct" | "configured" | "none";
+		source?: string;
 	} | undefined,
 }));
 afterEach(() => { h.catalog = undefined; });
@@ -104,5 +105,70 @@ describe("HarnessModelsPanel", () => {
 		);
 		expect(await screen.findByRole("switch", { name: /GPT-5.4/ })).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: /the default model$/ })).not.toBeInTheDocument();
+	});
+
+	const unlistedEndpoint = (model?: string, models?: string[]) => ({ configured: true, hasApiKey: true, baseUrl: "https://gateway.example.com", authStyles: ["bearer" as const], defaultAuthStyle: "bearer" as const, supportsModel: true, model, models });
+	const renderUnlisted = (customEndpoint: ReturnType<typeof unlistedEndpoint>) => render(
+		<QueryClientProvider client={new QueryClient()}>
+			<HarnessModelsPanel agentId="claude-code" hostId="host-a" installed needsLogin={false} onOpenAccount={() => {}} customEndpoint={customEndpoint} />
+		</QueryClientProvider>,
+	);
+
+	it("adds a model ID to an endpoint that lists none, saving the whole list", async () => {
+		h.catalog = { source: "configured", models: [{ id: "gateway-large", label: "gateway-large", isDefault: true }, { id: "gateway-small", label: "gateway-small" }] };
+		endpoint.set.mockClear();
+		renderUnlisted(unlistedEndpoint("gateway-large", ["gateway-small"]));
+		expect(await screen.findByText("This endpoint doesn't list its models. Add the model IDs from your provider's docs.")).toBeInTheDocument();
+		const field = screen.getByLabelText("Add a model ID");
+		const add = screen.getByRole("button", { name: "Add" });
+		expect(add).toBeDisabled();
+		// Model IDs are one word: spaces and commas never reach the field.
+		await userEvent.type(field, " gateway tiny, ");
+		expect(field).toHaveValue("gatewaytiny");
+		await userEvent.click(add);
+		await waitFor(() => expect(endpoint.set).toHaveBeenCalledWith("claude-code",
+			{ baseUrl: "https://gateway.example.com", models: ["gateway-large", "gateway-small", "gatewaytiny"] }, "host-a"));
+	});
+
+	it("does not add a model ID the endpoint already has", async () => {
+		h.catalog = { source: "configured", models: [{ id: "gateway-large", label: "gateway-large", isDefault: true }] };
+		renderUnlisted(unlistedEndpoint("gateway-large"));
+		await userEvent.type(await screen.findByLabelText("Add a model ID"), "gateway-large");
+		expect(screen.getByRole("button", { name: "Add" })).toBeDisabled();
+	});
+
+	it("removes an added model but never the default", async () => {
+		h.catalog = { source: "configured", models: [{ id: "gateway-large", label: "gateway-large", isDefault: true }, { id: "gateway-small", label: "gateway-small" }] };
+		endpoint.set.mockClear();
+		renderUnlisted(unlistedEndpoint("gateway-large", ["gateway-small"]));
+		const remove = await screen.findByRole("button", { name: "Remove gateway-small" });
+		expect(screen.queryByRole("button", { name: "Remove gateway-large" })).not.toBeInTheDocument();
+		await userEvent.click(remove);
+		await waitFor(() => expect(endpoint.set).toHaveBeenCalledWith("claude-code",
+			{ baseUrl: "https://gateway.example.com", models: ["gateway-large"] }, "host-a"));
+	});
+
+	it("keeps the previous default when another added model becomes the default", async () => {
+		h.catalog = { source: "configured", models: [{ id: "gateway-large", label: "gateway-large", isDefault: true }, { id: "gateway-small", label: "gateway-small" }] };
+		endpoint.set.mockClear();
+		renderUnlisted(unlistedEndpoint("gateway-large", ["gateway-small"]));
+		await userEvent.click(await screen.findByRole("button", { name: "Make gateway-small the default model" }));
+		await waitFor(() => expect(endpoint.set).toHaveBeenCalledWith("claude-code",
+			{ baseUrl: "https://gateway.example.com", model: "gateway-small", models: ["gateway-large", "gateway-small"] }, "host-a"));
+	});
+
+	it("asks for a model ID instead of reporting no models when the endpoint has none yet", async () => {
+		h.catalog = { models: [] };
+		renderUnlisted(unlistedEndpoint());
+		expect(await screen.findByLabelText("Add a model ID")).toBeInTheDocument();
+		expect(screen.queryByText("This harness reported no models.")).not.toBeInTheDocument();
+	});
+
+	it("offers no model ID entry when the endpoint lists its models", async () => {
+		h.catalog = { source: "provider", models: [{ id: "gateway-large", label: "gateway-large", isDefault: true }, { id: "gateway-small", label: "gateway-small" }] };
+		renderUnlisted(unlistedEndpoint("gateway-large"));
+		expect(await screen.findByRole("button", { name: "Make gateway-small the default model" })).toBeInTheDocument();
+		expect(screen.queryByLabelText("Add a model ID")).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /^Remove/ })).not.toBeInTheDocument();
 	});
 });

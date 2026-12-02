@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, LoaderCircle, Search } from "@/components/app-icons";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { setAgentEndpoint, useRefreshAfterEndpointChange, type AgentEndpointStatus } from "../../../hooks/useAgentEndpoint";
 import { agentModelsQueryOptions } from "../../../hooks/useAgentModelsQuery";
@@ -12,7 +12,9 @@ import { groupModelProviders } from "../../../lib/model-providers";
 import { collapseModelVariants, listsModelVariants } from "../../../lib/model-variants";
 import { cn } from "../../../lib/utils";
 import { Button } from "../../ui/button";
+import { Input } from "../../ui/input";
 import { Switch } from "../../ui/switch";
+import { KEY_FIELD_CLASS } from "../providerKeyUi";
 import { SettingsOptionMenu } from "../SettingsOptionMenu";
 import { HARNESS_CARD_CLASS, HARNESS_CARD_ROW_CLASS, HarnessStatusDot } from "./harness-ui";
 
@@ -28,7 +30,8 @@ export const MULTI_PROVIDER_HARNESSES = new Set<string>([
 
 /** The harness catalog, browsed by provider. With a custom endpoint saved,
  * the catalog is the endpoint's own model list, and any model in it can be
- * made the default every session of the harness starts with. */
+ * made the default every session of the harness starts with. An endpoint that
+ * lists no models offers the model IDs the user adds here instead. */
 export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onOpenAccount, customEndpoint }: {
 	agentId: AgentId;
 	hostId?: string;
@@ -96,15 +99,40 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 	const [defaultChange, setDefaultChange] = useState<{ scope: string; id?: string; error?: string }>();
 	const pendingDefault = defaultChange?.scope === scope ? defaultChange.id : undefined;
 	const defaultError = defaultChange?.scope === scope ? defaultChange.error : undefined;
-	const makeDefault = async (id: string) => {
-		if (!customEndpoint?.baseUrl || pendingDefault) return;
-		setDefaultChange({ scope, id });
+	// An endpoint that lists no models offers the models saved with it: its
+	// default, then the IDs the user added. Each change saves that whole list,
+	// so a new default never drops the previous one.
+	const endpointUnlisted = endpointDefaults && (catalog.data?.source === "configured" || (!catalog.isPending && !catalog.data?.models?.length));
+	const endpointModelIds = useMemo(() => [...new Set([customEndpoint?.model, ...(customEndpoint?.models ?? [])]
+		.map((id) => id?.trim() ?? "").filter(Boolean))], [customEndpoint?.model, customEndpoint?.models]);
+	const saveEndpointModels = async (pending: string, change: { model?: string; models?: string[] }, failed: string): Promise<boolean> => {
+		if (!customEndpoint?.baseUrl || pendingDefault) return false;
+		setDefaultChange({ scope, id: pending });
 		try {
-			await setAgentEndpoint(agentId, { baseUrl: customEndpoint.baseUrl, model: id }, hostId);
+			await setAgentEndpoint(agentId, { baseUrl: customEndpoint.baseUrl, ...change }, hostId);
 			await refreshEndpoint(agentId);
 			setDefaultChange(undefined);
+			return true;
 		} catch (cause) {
-			setDefaultChange({ scope, error: cause instanceof Error ? cause.message : t("settings.harness.models.makeDefaultFailed") });
+			setDefaultChange({ scope, error: cause instanceof Error ? cause.message : failed });
+			return false;
+		}
+	};
+	const makeDefault = (id: string) => saveEndpointModels(id,
+		endpointUnlisted ? { model: id, models: endpointModelIds } : { model: id }, t("settings.harness.models.makeDefaultFailed"));
+	const removeEndpointModel = (id: string) => saveEndpointModels(`remove:${id}`,
+		{ models: endpointModelIds.filter((model) => model !== id) }, t("settings.harness.models.saveModelsFailed"));
+	// Model IDs are one word: spaces and commas never reach the field.
+	const addModelFieldId = useId();
+	const [modelDraft, setModelDraft] = useState<{ scope: string; value: string }>();
+	const typedModel = modelDraft?.scope === scope ? modelDraft.value : "";
+	const canAddModel = !pendingDefault && typedModel !== "" && !endpointModelIds.includes(typedModel);
+	const addEndpointModel = async () => {
+		if (!canAddModel) return;
+		const added = typedModel;
+		if (await saveEndpointModels(`add:${added}`, { models: [...endpointModelIds, added] }, t("settings.harness.models.saveModelsFailed"))) {
+			// Clear only the draft this save added; another may have been typed since.
+			setModelDraft((draft) => draft?.scope === scope && draft.value === added ? undefined : draft);
 		}
 	};
 	const initialModel = allModels?.find((model) => model.isDefault);
@@ -200,6 +228,7 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 					onClick={() => setModelsEnabled(bulkModelIds, false, keptOnId)}>{t("settings.harness.models.disableAll")}</Button>
 			</span> : null}
 		</div>
+		{endpointUnlisted ? <p className="shrink-0 text-xs text-settings-muted">{t("settings.harness.models.endpointUnlisted")}</p> : null}
 		{disabledModelsError ? <p role="alert" className="text-xs text-error">{disabledModelsError}</p> : null}
 		{defaultError ? <p role="alert" className="text-xs text-error">{defaultError}</p> : null}
 		{providerModels.length > MODELS_PAGE_SIZE ? <label data-field="search" className="flex h-8 shrink-0 items-center gap-2 rounded-md border border-(--color-border-settings-input) bg-(--color-bg-settings-input) px-2.5">
@@ -208,8 +237,9 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 				className="min-w-0 flex-1 bg-transparent text-sm text-settings-label outline-none placeholder:text-settings-muted"
 				placeholder={t("settings.models.searchPlaceholder")} value={modelSearch} onChange={(event) => { setModelSearch(event.target.value); setPage(0); }} />
 		</label> : null}
-		{error ? <p role="alert" className="text-xs text-error">{error}</p> : null}
+		{error && !endpointUnlisted ? <p role="alert" className="text-xs text-error">{error}</p> : null}
 		{catalog.isPending ? null
+			: !models.length && endpointUnlisted && !normalizedModelSearch ? null
 			: !models.length ? <p className="px-3 py-6 text-center text-sm text-settings-muted">{t(normalizedModelSearch ? "settings.options.noMatches" : acceptsDirectModel ? "settings.harness.models.directEntry" : "settings.harness.models.empty", { agent })}</p>
 			: <ul className={cn(HARNESS_CARD_CLASS, "settings-thin-scrollbar min-h-0 flex-initial overflow-y-auto overscroll-contain")} tabIndex={0} aria-label={t("settings.harness.models.title")}>
 				{visibleModels.map((model) => <li key={model.id} className={cn(HARNESS_CARD_ROW_CLASS, "shrink-0 gap-4")}>
@@ -231,6 +261,14 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 						{pendingDefault === model.id ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : null}
 						{t("settings.harness.models.makeDefault")}
 					</Button> : null}
+					{endpointUnlisted && !model.isDefault && endpointModelIds.includes(model.id) ? <Button type="button" size="xs" variant="destructive-ghost"
+						className="shrink-0"
+						aria-label={t("settings.harness.models.removeModelFor", { model: agentModelDisplayLabel(agentId, model.label) })}
+						disabled={Boolean(pendingDefault)}
+						onClick={() => void removeEndpointModel(model.id)}>
+						{pendingDefault === `remove:${model.id}` ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : null}
+						{t("settings.harness.models.removeModel")}
+					</Button> : null}
 					{model.efforts?.length ? <span className="shrink-0 text-right text-xs text-settings-muted">
 						{t("settings.harness.models.efforts", { levels: model.efforts.join(" · ") })}
 					</span> : null}
@@ -242,6 +280,19 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 					/> : null}
 				</li>)}
 			</ul>}
+		{endpointUnlisted ? <form className="flex shrink-0 flex-col gap-1.5" data-endpoint-model-entry=""
+			onSubmit={(event) => { event.preventDefault(); void addEndpointModel(); }}>
+			<label htmlFor={addModelFieldId} className="block text-xs leading-4 text-settings-muted">{t("settings.harness.models.addModelLabel")}</label>
+			<div className="flex min-w-0 items-center gap-2">
+				<Input id={addModelFieldId} className={`${KEY_FIELD_CLASS} min-w-0 flex-1`} value={typedModel} disabled={Boolean(pendingDefault)}
+					autoComplete="off" spellCheck={false} maxLength={256}
+					onChange={(event) => setModelDraft({ scope, value: event.target.value.replace(/[\s,]/g, "") })} />
+				<Button type="submit" variant="secondary" disabled={!canAddModel}>
+					{pendingDefault?.startsWith("add:") ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : null}
+					{t("settings.harness.models.addModel")}
+				</Button>
+			</div>
+		</form> : null}
 		{pageCount > 1 ? <nav className="flex shrink-0 items-center justify-end gap-2 text-xs text-settings-muted" aria-label={t("settings.harness.models.pagination")}>
 			<span className="tabular-nums">{t("settings.harness.models.pageRange", { start: pageStart + 1, end: pageStart + visibleModels.length, total: models.length })}</span>
 			<Button type="button" size="icon-sm" variant="ghost" aria-label={t("settings.harness.models.previousPage")} disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>

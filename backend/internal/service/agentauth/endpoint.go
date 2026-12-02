@@ -128,6 +128,10 @@ func (s *Service) completeEndpointInput(ctx context.Context, agentID string, in 
 	}
 	if needModel && len(models) > 0 {
 		in.Model = models[0]
+	} else if needModel && len(in.Models) > 0 {
+		// An endpoint that lists nothing defaults to the first model the user
+		// added for it.
+		in.Model = strings.TrimSpace(in.Models[0])
 	}
 	return nil
 }

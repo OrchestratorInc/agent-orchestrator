@@ -16,6 +16,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -822,5 +823,22 @@ func TestClaudeACPLaunchEnvLimitsAnUnlistedGatewayToItsModel(t *testing.T) {
 	}
 	if env["ANTHROPIC_CUSTOM_MODEL_OPTION"] != "gateway-model" {
 		t.Fatalf("ANTHROPIC_CUSTOM_MODEL_OPTION = %q, want the gateway's model", env["ANTHROPIC_CUSTOM_MODEL_OPTION"])
+	}
+}
+
+// The model IDs added to the endpoint follow its default, so a session can
+// switch among them, and Claude Code's aliases stay out even then.
+func TestClaudeConfiguredModelsIncludeTheAddedModels(t *testing.T) {
+	isolateClaudeSettings(t)
+	env := map[string]string{
+		"ANTHROPIC_BASE_URL": "https://gateway.example.com", "ANTHROPIC_MODEL": "added-2",
+		harnessendpoint.ClaudeModelListEnv: "added-1,opus,added-2",
+	}
+	want := []ports.AgentModelInfo{
+		{ID: "added-2", Label: "added-2", IsDefault: true},
+		{ID: "added-1", Label: "added-1"},
+	}
+	if got := claudeConfiguredModels(context.Background(), t.TempDir(), env); !reflect.DeepEqual(got, want) {
+		t.Fatalf("models = %+v, want %+v", got, want)
 	}
 }
