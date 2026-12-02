@@ -2847,6 +2847,12 @@
                   "name": "PermissionModeUnsupported",
                   "meaning": "The agent cannot run chat with the requested permission mode",
                   "status": "active"
+                },
+                {
+                  "number": 28,
+                  "name": "CapabilityMissing",
+                  "meaning": "The agent lacks a capability the requested permission mode needs",
+                  "status": "active"
                 }
               ]
             },
@@ -2866,11 +2872,23 @@
                   "shared": true
                 },
                 {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 4,
+                  "shared": true
+                },
+                {
                   "number": 5,
                   "shared": true
                 },
                 {
                   "number": 10,
+                  "shared": true
+                },
+                {
+                  "number": 17,
                   "shared": true
                 },
                 {
@@ -2897,6 +2915,14 @@
                   "shared": true
                 },
                 {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 4,
+                  "shared": true
+                },
+                {
                   "number": 5,
                   "shared": true
                 },
@@ -2905,9 +2931,19 @@
                   "shared": true
                 },
                 {
+                  "number": 17,
+                  "shared": true
+                },
+                {
                   "number": 27,
                   "name": "SessionNotFound",
                   "meaning": "The session no longer exists",
+                  "status": "active"
+                },
+                {
+                  "number": 30,
+                  "name": "ConversationChanged",
+                  "meaning": "The conversation changed under the start: another writer moved it since the start read it",
                   "status": "active"
                 }
               ]
@@ -2928,11 +2964,23 @@
                   "shared": true
                 },
                 {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 4,
+                  "shared": true
+                },
+                {
                   "number": 5,
                   "shared": true
                 },
                 {
                   "number": 10,
+                  "shared": true
+                },
+                {
+                  "number": 17,
                   "shared": true
                 },
                 {
@@ -2959,11 +3007,23 @@
                   "shared": true
                 },
                 {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 4,
+                  "shared": true
+                },
+                {
                   "number": 5,
                   "shared": true
                 },
                 {
                   "number": 10,
+                  "shared": true
+                },
+                {
+                  "number": 17,
                   "shared": true
                 },
                 {
@@ -2990,11 +3050,23 @@
                   "shared": true
                 },
                 {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 4,
+                  "shared": true
+                },
+                {
                   "number": 5,
                   "shared": true
                 },
                 {
                   "number": 10,
+                  "shared": true
+                },
+                {
+                  "number": 17,
                   "shared": true
                 },
                 {
@@ -3010,7 +3082,15 @@
               "name": "CompactionConfig",
               "file": "service.go",
               "meaning": "Turning off OpenCode auto-compaction in its launch config failed",
-              "status": "active"
+              "status": "active",
+              "causes": [
+                {
+                  "number": 29,
+                  "name": "ConfigContentInvalid",
+                  "meaning": "The project's inline OpenCode config is not a JSON object",
+                  "status": "active"
+                }
+              ]
             },
             {
               "number": 11,
@@ -3028,11 +3108,23 @@
                   "shared": true
                 },
                 {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 4,
+                  "shared": true
+                },
+                {
                   "number": 5,
                   "shared": true
                 },
                 {
                   "number": 10,
+                  "shared": true
+                },
+                {
+                  "number": 17,
                   "shared": true
                 },
                 {
@@ -3067,6 +3159,12 @@
                   "name": "PermissionModeUnsupported",
                   "meaning": "The agent cannot run chat with the requested permission mode",
                   "status": "active"
+                },
+                {
+                  "number": 28,
+                  "name": "CapabilityMissing",
+                  "meaning": "The agent lacks a capability the requested permission mode needs",
+                  "status": "active"
                 }
               ]
             },
@@ -3086,11 +3184,23 @@
                   "shared": true
                 },
                 {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 4,
+                  "shared": true
+                },
+                {
                   "number": 5,
                   "shared": true
                 },
                 {
                   "number": 10,
+                  "shared": true
+                },
+                {
+                  "number": 17,
                   "shared": true
                 },
                 {
@@ -3223,6 +3333,24 @@
                 {
                   "number": 15,
                   "shared": true
+                },
+                {
+                  "number": 31,
+                  "name": "ModeNotConfirmed",
+                  "meaning": "The agent did not confirm the mode AO restored",
+                  "status": "active"
+                },
+                {
+                  "number": 32,
+                  "name": "ConfigOptionsUnsupported",
+                  "meaning": "The agent's chat connection has no session config options",
+                  "status": "active"
+                },
+                {
+                  "number": 33,
+                  "name": "OptionRejected",
+                  "meaning": "The agent does not offer a setting AO asked for",
+                  "status": "active"
                 }
               ]
             },
@@ -3242,11 +3370,23 @@
                   "shared": true
                 },
                 {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 4,
+                  "shared": true
+                },
+                {
                   "number": 5,
                   "shared": true
                 },
                 {
                   "number": 10,
+                  "shared": true
+                },
+                {
+                  "number": 17,
                   "shared": true
                 },
                 {
@@ -3273,11 +3413,23 @@
                   "shared": true
                 },
                 {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 4,
+                  "shared": true
+                },
+                {
                   "number": 5,
                   "shared": true
                 },
                 {
                   "number": 10,
+                  "shared": true
+                },
+                {
+                  "number": 17,
                   "shared": true
                 },
                 {
@@ -3304,11 +3456,23 @@
                   "shared": true
                 },
                 {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 4,
+                  "shared": true
+                },
+                {
                   "number": 5,
                   "shared": true
                 },
                 {
                   "number": 10,
+                  "shared": true
+                },
+                {
+                  "number": 17,
                   "shared": true
                 },
                 {
@@ -3337,6 +3501,24 @@
                 {
                   "number": 15,
                   "shared": true
+                },
+                {
+                  "number": 31,
+                  "name": "ModeNotConfirmed",
+                  "meaning": "The agent did not confirm the mode AO restored",
+                  "status": "active"
+                },
+                {
+                  "number": 32,
+                  "name": "ConfigOptionsUnsupported",
+                  "meaning": "The agent's chat connection has no session config options",
+                  "status": "active"
+                },
+                {
+                  "number": 33,
+                  "name": "OptionRejected",
+                  "meaning": "The agent does not offer a setting AO asked for",
+                  "status": "active"
                 }
               ]
             },
@@ -3356,6 +3538,14 @@
                   "shared": true
                 },
                 {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 4,
+                  "shared": true
+                },
+                {
                   "number": 5,
                   "shared": true
                 },
@@ -3364,10 +3554,288 @@
                   "shared": true
                 },
                 {
+                  "number": 17,
+                  "shared": true
+                },
+                {
                   "number": 24,
                   "name": "RecoveryInconclusive",
                   "meaning": "An earlier chat host may still own the session and AO could not safely replace it",
                   "status": "active"
+                },
+                {
+                  "number": 27,
+                  "name": "SessionNotFound",
+                  "meaning": "The session no longer exists",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 22,
+              "name": "HistoryCheckpointRead",
+              "file": "service.go",
+              "meaning": "Reading the session's native history checkpoint before a resume failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 4,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 10,
+                  "shared": true
+                },
+                {
+                  "number": 17,
+                  "shared": true
+                },
+                {
+                  "number": 27,
+                  "name": "SessionNotFound",
+                  "meaning": "The session no longer exists",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 23,
+              "name": "HistoryCheckpointVerify",
+              "file": "service.go",
+              "meaning": "The conversation's native history checkpoint does not match what is being resumed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 40,
+                  "name": "HistoryIdentityMismatch",
+                  "meaning": "The conversation's checkpoint names a different native thread than the one being resumed",
+                  "status": "active"
+                },
+                {
+                  "number": 41,
+                  "name": "HistoryBoundaryUnsettled",
+                  "meaning": "The stored conversation ended mid-turn, so its last exchange cannot be matched safely",
+                  "status": "active"
+                },
+                {
+                  "number": 42,
+                  "name": "HistoryTextMismatch",
+                  "meaning": "The agent's history does not contain the last prompt or answer AO recorded",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 24,
+              "name": "ProviderHandleCheck",
+              "file": "service.go",
+              "meaning": "The conversation branch records another provider handle than the session resumes",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 39,
+                  "name": "HandleMismatch",
+                  "meaning": "The stored provider conversation handle does not match the one the agent returned or the branch records",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 25,
+              "name": "ResumedHandleCheck",
+              "file": "service.go",
+              "meaning": "The agent resumed a different provider conversation than AO asked for",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 39,
+                  "name": "HandleMismatch",
+                  "meaning": "The stored provider conversation handle does not match the one the agent returned or the branch records",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 26,
+              "name": "ResumeAdmissionCheck",
+              "file": "service.go",
+              "meaning": "The resumed conversation cannot run with the session's permission mode",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 23,
+                  "name": "PermissionModeUnsupported",
+                  "meaning": "The agent cannot run chat with the requested permission mode",
+                  "status": "active"
+                },
+                {
+                  "number": 24,
+                  "name": "RecoveryInconclusive",
+                  "meaning": "An earlier chat host may still own the session and AO could not safely replace it",
+                  "status": "active"
+                },
+                {
+                  "number": 28,
+                  "name": "CapabilityMissing",
+                  "meaning": "The agent lacks a capability the requested permission mode needs",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 27,
+              "name": "LiveSnapshotLoad",
+              "file": "service.go",
+              "meaning": "Loading the conversation before reconnecting to a live agent failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 4,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 10,
+                  "shared": true
+                },
+                {
+                  "number": 17,
+                  "shared": true
+                },
+                {
+                  "number": 24,
+                  "name": "RecoveryInconclusive",
+                  "meaning": "An earlier chat host may still own the session and AO could not safely replace it",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 28,
+              "name": "NativeHistoryImport",
+              "file": "service.go",
+              "meaning": "Importing the agent's own history into the conversation failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 24,
+                  "name": "RecoveryInconclusive",
+                  "meaning": "An earlier chat host may still own the session and AO could not safely replace it",
+                  "status": "active"
+                },
+                {
+                  "number": 40,
+                  "name": "HistoryIdentityMismatch",
+                  "meaning": "The conversation's checkpoint names a different native thread than the one being resumed",
+                  "status": "active"
+                },
+                {
+                  "number": 41,
+                  "name": "HistoryBoundaryUnsettled",
+                  "meaning": "The stored conversation ended mid-turn, so its last exchange cannot be matched safely",
+                  "status": "active"
+                },
+                {
+                  "number": 42,
+                  "name": "HistoryTextMismatch",
+                  "meaning": "The agent's history does not contain the last prompt or answer AO recorded",
+                  "status": "active"
+                },
+                {
+                  "number": 43,
+                  "name": "HistoryUnavailable",
+                  "meaning": "The agent returned no readable history for the conversation",
+                  "status": "active"
+                },
+                {
+                  "number": 44,
+                  "name": "HistoryLoadFailed",
+                  "meaning": "The agent could not replay the stored conversation",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 29,
+              "name": "NativeHistoryProject",
+              "file": "service.go",
+              "meaning": "Recording the imported history in the conversation failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 4,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 10,
+                  "shared": true
+                },
+                {
+                  "number": 17,
+                  "shared": true
                 },
                 {
                   "number": 27,

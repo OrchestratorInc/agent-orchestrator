@@ -588,10 +588,10 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		}
 		rec, found, err := s.sessions.GetSession(ctx, cfg.SessionID)
 		if err != nil {
-			return nil, fmt.Errorf("read native history checkpoint: %w", err)
+			return nil, atPlace(errid.ServiceChatHistoryCheckpointReadCauses, fmt.Errorf("read native history checkpoint: %w", err))
 		}
 		if !found {
-			return nil, ports.ErrSessionNotFound
+			return nil, atPlace(errid.ServiceChatHistoryCheckpointReadCauses, ports.ErrSessionNotFound)
 		}
 		importingHistory = rec.NeedsImportResume()
 		nativeEvidence = rec.Metadata.NativeCheckpointEvidence
@@ -687,18 +687,18 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	if nativeEvidence != "" {
 		for _, mismatch := range replayCheckpoint.hardMismatches {
 			if mismatch == ports.ChatHistoryMismatchNativeIdentity {
-				return nil, &ports.ChatHistoryUnsettledError{Dimensions: replayCheckpoint.hardMismatches}
+				return nil, atPlace(errid.ServiceChatHistoryCheckpointVerifyCauses, &ports.ChatHistoryUnsettledError{Dimensions: replayCheckpoint.hardMismatches})
 			}
 		}
 		verifier, ok := driver.(ports.NativeCheckpointVerifier)
 		if !ok {
-			return nil, &ports.ChatHistoryUnsettledError{Dimensions: []ports.ChatHistoryMismatchDimension{ports.ChatHistoryMismatchUnsettledBoundary}}
+			return nil, atPlace(errid.ServiceChatHistoryCheckpointVerifyCauses, &ports.ChatHistoryUnsettledError{Dimensions: []ports.ChatHistoryMismatchDimension{ports.ChatHistoryMismatchUnsettledBoundary}})
 		}
 		boundary, verifyErr := verifyNativeCheckpoint(ctx, verifier, ports.NativeCheckpointRequest{
 			ProviderConversationID: cfg.ProviderConversationID, Env: cfg.Env, Evidence: nativeEvidence,
 		})
 		if verifyErr != nil {
-			return nil, verifyErr
+			return nil, atPlace(errid.ServiceChatHistoryCheckpointVerifyCauses, verifyErr)
 		}
 		// The provider proved every retained observation against exact native
 		// ancestry. Replace the hook-inferred text pair, not AO's high-water gate
@@ -782,14 +782,14 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		conversation, err = s.store.ConversationForSession(ctx, handoff.PreviousSessionID)
 		if err == nil && (conversation.ID != handoff.ConversationID ||
 			conversation.ActiveBranchID != handoff.PreviousBranchID || conversation.LatestSequence != handoff.PreviousSequence) {
-			err = errors.New("native Chat handoff conversation changed")
+			err = withChatFact(errid.ServiceChatCauseConversationChanged, errors.New("native Chat handoff conversation changed"))
 		}
 	} else if providerSwitch := cfg.ProviderSwitch; providerSwitch != nil {
 		conversation, err = s.store.ConversationForSession(ctx, cfg.SessionID)
 		if err == nil && (conversation.ID != providerSwitch.ConversationID ||
 			conversation.ActiveBranchID != providerSwitch.SourceBranchID ||
 			conversation.LatestSequence != providerSwitch.SourceSequence) {
-			err = errors.New("provider switch conversation changed")
+			err = withChatFact(errid.ServiceChatCauseConversationChanged, errors.New("provider switch conversation changed"))
 		}
 	} else if freshProjectContext && firstController {
 		// What the user typed while this orchestrator provisioned waits in a
@@ -910,8 +910,9 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			activeBranch.ProviderConversationID != cfg.ProviderConversationID {
 			// Retrying cannot change either handle, so this is a resume failure
 			// the user must act on, not an internal error.
-			return nil, fmt.Errorf("%w: active conversation branch provider handle %q does not match session handle %q",
-				ports.ErrChatResumeFailed, activeBranch.ProviderConversationID, cfg.ProviderConversationID)
+			return nil, atCause(errid.ServiceChatProviderHandleCheckCauses, errid.ServiceChatCauseHandleMismatch,
+				fmt.Errorf("%w: active conversation branch provider handle %q does not match session handle %q",
+					ports.ErrChatResumeFailed, activeBranch.ProviderConversationID, cfg.ProviderConversationID))
 		}
 	}
 	// A new conversation starts with the Fast mode and auto-compaction picked
@@ -956,7 +957,8 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	if compactionOff {
 		env, err := withOpenCodeAutoCompactOff(cfg.Env)
 		if err != nil {
-			return nil, atPlace(errid.ServiceChatCompactionConfigCauses, err)
+			// The only failure is the project's own inline config.
+			return nil, atPlace(errid.ServiceChatCompactionConfigCauses, withChatFact(errid.ServiceChatCauseConfigContentInvalid, err))
 		}
 		cfg.Env = env
 	}
@@ -1072,10 +1074,10 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		returned := conv.ProviderConversationID()
 		if !freshIfMissing || liveReconnect || returned == "" {
 			_ = cleanupUnpublishedConversation(conv, false)
-			return nil, fmt.Errorf(
+			return nil, atCause(errid.ServiceChatResumedHandleCheckCauses, errid.ServiceChatCauseHandleMismatch, fmt.Errorf(
 				"resumed provider conversation handle %q does not match requested handle %q",
 				returned, cfg.ProviderConversationID,
-			)
+			))
 		}
 		// The provider never persisted the requested conversation and started a
 		// fresh one in its place. ControllerReady rebinds the session to it.
@@ -1110,10 +1112,11 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		}
 		if err := chatAdmissionError(driver, cfg.Harness, caps, cfg.Permissions); err != nil {
 			if cleanupErr := cleanupUnpublishedConversation(conv, false); cleanupErr != nil {
-				return nil, fmt.Errorf("%w: admission rejected and host shutdown failed: %w",
-					ports.ErrChatRecoveryInconclusive, errors.Join(err, cleanupErr))
+				return nil, atCause(errid.ServiceChatResumeAdmissionCheckCauses, errid.ServiceChatCauseRecoveryInconclusive,
+					fmt.Errorf("%w: admission rejected and host shutdown failed: %w",
+						ports.ErrChatRecoveryInconclusive, errors.Join(err, cleanupErr)))
 			}
-			return nil, err
+			return nil, atPlace(errid.ServiceChatResumeAdmissionCheckCauses, err)
 		}
 	}
 	if freshReplacement {
@@ -1136,12 +1139,14 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	if liveReconnect {
 		if s.reader == nil {
 			_ = cleanupUnpublishedConversation(conv, false)
-			return nil, fmt.Errorf("%w: durable conversation snapshot is unavailable", ports.ErrChatRecoveryInconclusive)
+			return nil, atPlace(errid.ServiceChatLiveSnapshotLoadCauses, fmt.Errorf("%w: durable conversation snapshot is unavailable", ports.ErrChatRecoveryInconclusive))
 		}
 		liveRows, err = s.reader.LoadConversationSnapshot(ctx, conversation.ID)
 		if err != nil {
 			_ = cleanupUnpublishedConversation(conv, false)
-			return nil, fmt.Errorf("%w: load live conversation before reconnect: %w", ports.ErrChatRecoveryInconclusive, err)
+			// The store's own fact comes first; inconclusive is what is left.
+			return nil, atCause(errid.ServiceChatLiveSnapshotLoadCauses, firstCause(errid.SharedCause(err), errid.ServiceChatCauseRecoveryInconclusive),
+				fmt.Errorf("%w: load live conversation before reconnect: %w", ports.ErrChatRecoveryInconclusive, err))
 		}
 	}
 	if owner.Kind == domain.ConversationOwnerReview && !liveReconnect {
@@ -1187,7 +1192,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			}
 		} else if err := s.claimChatController(ctx, cfg.SessionID, generation, liveReconnect); err != nil {
 			_ = cleanupUnpublishedConversation(conv, cfg.ProviderConversationID == "")
-			return nil, atPlace(errid.ServiceChatControllerClaimCauses, fmt.Errorf("claim chat controller: %w", err))
+			return nil, atPlace(errid.ServiceChatControllerClaimCauses, s.claimFailure(ctx, cfg.SessionID, fmt.Errorf("claim chat controller: %w", err)))
 		}
 	}
 	if liveReconnect {
@@ -1281,7 +1286,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			existing, err = s.reader.LoadConversationSnapshot(ctx, conversation.ID)
 			if err != nil {
 				_ = cleanupUnpublishedConversation(conv, false)
-				return nil, fmt.Errorf("load conversation before native history import: %w", err)
+				return nil, atPlace(errid.ServiceChatNativeHistoryImportCauses, fmt.Errorf("load conversation before native history import: %w", err))
 			}
 		}
 		retained := existing
@@ -1326,10 +1331,10 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		}
 		if historyErr != nil {
 			if cleanupErr := cleanupUnpublishedConversation(conv, false); cleanupErr != nil && (cfg.HistoryMode == ports.ChatHistoryRequired) {
-				return nil, fmt.Errorf("%w: failed history target shutdown: %w",
-					ports.ErrChatRecoveryInconclusive, errors.Join(historyErr, cleanupErr))
+				return nil, atPlace(errid.ServiceChatNativeHistoryImportCauses, fmt.Errorf("%w: failed history target shutdown: %w",
+					ports.ErrChatRecoveryInconclusive, errors.Join(historyErr, cleanupErr)))
 			}
-			return nil, historyErr
+			return nil, atPlace(errid.ServiceChatNativeHistoryImportCauses, historyErr)
 		}
 		events, err = s.withoutInheritedHistory(ctx, conv, activeBranch, retained, events)
 		if err != nil {
@@ -1374,7 +1379,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			}
 		} else if err := controller.projectNativeHistory(ctx, events); err != nil {
 			_ = cleanupUnpublishedConversation(conv, false)
-			return nil, err
+			return nil, atPlace(errid.ServiceChatNativeHistoryProjectCauses, err)
 		}
 	}
 	var commitModelAfterActivation func(context.Context) error
@@ -3089,7 +3094,21 @@ func restoreOpenCodeMode(ctx context.Context, conv ports.ChatConversation, mode 
 			return nil
 		}
 	}
-	return fmt.Errorf("restore OpenCode mode %q: provider did not confirm selected mode", mode)
+	return withChatFact(errid.ServiceChatCauseModeNotConfirmed,
+		fmt.Errorf("restore OpenCode mode %q: provider did not confirm selected mode", mode))
+}
+
+// claimFailure names a failed controller claim. The store reports a session
+// that disappeared during the start only as text, so the session is looked up:
+// gone is SessionNotFound; a store failure keeps its own cause.
+func (s *Service) claimFailure(ctx context.Context, id domain.SessionID, err error) error {
+	if errid.SharedCause(err) != 0 || s.sessions == nil {
+		return err
+	}
+	if _, found, readErr := s.sessions.GetSession(ctx, id); readErr == nil && !found {
+		return withChatFact(errid.ServiceChatCauseSessionNotFound, err)
+	}
+	return err
 }
 
 // explicitModeApproval applies a mode the user picked through the config-option

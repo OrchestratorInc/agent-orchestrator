@@ -817,16 +817,24 @@ const (
 	ServiceChatAdmissionCheckIncompatible ID = "1215000422"
 	// The chat driver cannot start the session as asked. The agent cannot run chat with the requested permission mode.
 	ServiceChatAdmissionCheckPermissionModeUnsupported ID = "1215000423"
+	// The chat driver cannot start the session as asked. The agent lacks a capability the requested permission mode needs.
+	ServiceChatAdmissionCheckCapabilityMissing ID = "1215000428"
 	// Reading the session before starting its chat controller failed. Cause unknown.
 	ServiceChatSessionRead ID = "1215000500"
 	// Reading the session before starting its chat controller failed. The operation did not finish in the time allowed.
 	ServiceChatSessionReadTimeout ID = "1215000501"
 	// Reading the session before starting its chat controller failed. The operation was stopped on purpose before it finished.
 	ServiceChatSessionReadCancelled ID = "1215000502"
+	// Reading the session before starting its chat controller failed. The OS refused access to a file, folder or action.
+	ServiceChatSessionReadPermissionDenied ID = "1215000503"
+	// Reading the session before starting its chat controller failed. The file or disk can be read but not written.
+	ServiceChatSessionReadReadOnly ID = "1215000504"
 	// Reading the session before starting its chat controller failed. There is no free space or quota left on the disk.
 	ServiceChatSessionReadDiskFull ID = "1215000505"
 	// Reading the session before starting its chat controller failed. A lock is held by another process or a stale lock file remains.
 	ServiceChatSessionReadLocked ID = "1215000510"
+	// Reading the session before starting its chat controller failed. A database or data file on the disk is damaged or is not the format AO expects.
+	ServiceChatSessionReadDataCorrupt ID = "1215000517"
 	// Reading the session before starting its chat controller failed. The session no longer exists.
 	ServiceChatSessionReadSessionNotFound ID = "1215000527"
 	// Opening the session's conversation failed. Cause unknown.
@@ -835,22 +843,36 @@ const (
 	ServiceChatConversationOpenTimeout ID = "1215000601"
 	// Opening the session's conversation failed. The operation was stopped on purpose before it finished.
 	ServiceChatConversationOpenCancelled ID = "1215000602"
+	// Opening the session's conversation failed. The OS refused access to a file, folder or action.
+	ServiceChatConversationOpenPermissionDenied ID = "1215000603"
+	// Opening the session's conversation failed. The file or disk can be read but not written.
+	ServiceChatConversationOpenReadOnly ID = "1215000604"
 	// Opening the session's conversation failed. There is no free space or quota left on the disk.
 	ServiceChatConversationOpenDiskFull ID = "1215000605"
 	// Opening the session's conversation failed. A lock is held by another process or a stale lock file remains.
 	ServiceChatConversationOpenLocked ID = "1215000610"
+	// Opening the session's conversation failed. A database or data file on the disk is damaged or is not the format AO expects.
+	ServiceChatConversationOpenDataCorrupt ID = "1215000617"
 	// Opening the session's conversation failed. The session no longer exists.
 	ServiceChatConversationOpenSessionNotFound ID = "1215000627"
+	// Opening the session's conversation failed. The conversation changed under the start: another writer moved it since the start read it.
+	ServiceChatConversationOpenConversationChanged ID = "1215000630"
 	// Repairing an unfinished conversation edit failed. Cause unknown.
 	ServiceChatEditRepair ID = "1215000700"
 	// Repairing an unfinished conversation edit failed. The operation did not finish in the time allowed.
 	ServiceChatEditRepairTimeout ID = "1215000701"
 	// Repairing an unfinished conversation edit failed. The operation was stopped on purpose before it finished.
 	ServiceChatEditRepairCancelled ID = "1215000702"
+	// Repairing an unfinished conversation edit failed. The OS refused access to a file, folder or action.
+	ServiceChatEditRepairPermissionDenied ID = "1215000703"
+	// Repairing an unfinished conversation edit failed. The file or disk can be read but not written.
+	ServiceChatEditRepairReadOnly ID = "1215000704"
 	// Repairing an unfinished conversation edit failed. There is no free space or quota left on the disk.
 	ServiceChatEditRepairDiskFull ID = "1215000705"
 	// Repairing an unfinished conversation edit failed. A lock is held by another process or a stale lock file remains.
 	ServiceChatEditRepairLocked ID = "1215000710"
+	// Repairing an unfinished conversation edit failed. A database or data file on the disk is damaged or is not the format AO expects.
+	ServiceChatEditRepairDataCorrupt ID = "1215000717"
 	// Repairing an unfinished conversation edit failed. The session no longer exists.
 	ServiceChatEditRepairSessionNotFound ID = "1215000727"
 	// Loading the conversation's active branch failed. Cause unknown.
@@ -859,10 +881,16 @@ const (
 	ServiceChatBranchLoadTimeout ID = "1215000801"
 	// Loading the conversation's active branch failed. The operation was stopped on purpose before it finished.
 	ServiceChatBranchLoadCancelled ID = "1215000802"
+	// Loading the conversation's active branch failed. The OS refused access to a file, folder or action.
+	ServiceChatBranchLoadPermissionDenied ID = "1215000803"
+	// Loading the conversation's active branch failed. The file or disk can be read but not written.
+	ServiceChatBranchLoadReadOnly ID = "1215000804"
 	// Loading the conversation's active branch failed. There is no free space or quota left on the disk.
 	ServiceChatBranchLoadDiskFull ID = "1215000805"
 	// Loading the conversation's active branch failed. A lock is held by another process or a stale lock file remains.
 	ServiceChatBranchLoadLocked ID = "1215000810"
+	// Loading the conversation's active branch failed. A database or data file on the disk is damaged or is not the format AO expects.
+	ServiceChatBranchLoadDataCorrupt ID = "1215000817"
 	// Loading the conversation's active branch failed. The session no longer exists.
 	ServiceChatBranchLoadSessionNotFound ID = "1215000827"
 	// Reading the conversation's running turns before a start failed. Cause unknown.
@@ -871,24 +899,38 @@ const (
 	ServiceChatRunningTurnsReadTimeout ID = "1215000901"
 	// Reading the conversation's running turns before a start failed. The operation was stopped on purpose before it finished.
 	ServiceChatRunningTurnsReadCancelled ID = "1215000902"
+	// Reading the conversation's running turns before a start failed. The OS refused access to a file, folder or action.
+	ServiceChatRunningTurnsReadPermissionDenied ID = "1215000903"
+	// Reading the conversation's running turns before a start failed. The file or disk can be read but not written.
+	ServiceChatRunningTurnsReadReadOnly ID = "1215000904"
 	// Reading the conversation's running turns before a start failed. There is no free space or quota left on the disk.
 	ServiceChatRunningTurnsReadDiskFull ID = "1215000905"
 	// Reading the conversation's running turns before a start failed. A lock is held by another process or a stale lock file remains.
 	ServiceChatRunningTurnsReadLocked ID = "1215000910"
+	// Reading the conversation's running turns before a start failed. A database or data file on the disk is damaged or is not the format AO expects.
+	ServiceChatRunningTurnsReadDataCorrupt ID = "1215000917"
 	// Reading the conversation's running turns before a start failed. The session no longer exists.
 	ServiceChatRunningTurnsReadSessionNotFound ID = "1215000927"
 	// Turning off OpenCode auto-compaction in its launch config failed. Cause unknown.
 	ServiceChatCompactionConfig ID = "1215001000"
+	// Turning off OpenCode auto-compaction in its launch config failed. The project's inline OpenCode config is not a JSON object.
+	ServiceChatCompactionConfigConfigContentInvalid ID = "1215001029"
 	// Saving the settings of a fork's first start failed. Cause unknown.
 	ServiceChatForkSettingsRecord ID = "1215001100"
 	// Saving the settings of a fork's first start failed. The operation did not finish in the time allowed.
 	ServiceChatForkSettingsRecordTimeout ID = "1215001101"
 	// Saving the settings of a fork's first start failed. The operation was stopped on purpose before it finished.
 	ServiceChatForkSettingsRecordCancelled ID = "1215001102"
+	// Saving the settings of a fork's first start failed. The OS refused access to a file, folder or action.
+	ServiceChatForkSettingsRecordPermissionDenied ID = "1215001103"
+	// Saving the settings of a fork's first start failed. The file or disk can be read but not written.
+	ServiceChatForkSettingsRecordReadOnly ID = "1215001104"
 	// Saving the settings of a fork's first start failed. There is no free space or quota left on the disk.
 	ServiceChatForkSettingsRecordDiskFull ID = "1215001105"
 	// Saving the settings of a fork's first start failed. A lock is held by another process or a stale lock file remains.
 	ServiceChatForkSettingsRecordLocked ID = "1215001110"
+	// Saving the settings of a fork's first start failed. A database or data file on the disk is damaged or is not the format AO expects.
+	ServiceChatForkSettingsRecordDataCorrupt ID = "1215001117"
 	// Saving the settings of a fork's first start failed. The session no longer exists.
 	ServiceChatForkSettingsRecordSessionNotFound ID = "1215001127"
 	// The chat driver cannot start the session with the conversation's settings. Cause unknown.
@@ -899,16 +941,24 @@ const (
 	ServiceChatAdmissionRecheckIncompatible ID = "1215001222"
 	// The chat driver cannot start the session with the conversation's settings. The agent cannot run chat with the requested permission mode.
 	ServiceChatAdmissionRecheckPermissionModeUnsupported ID = "1215001223"
+	// The chat driver cannot start the session with the conversation's settings. The agent lacks a capability the requested permission mode needs.
+	ServiceChatAdmissionRecheckCapabilityMissing ID = "1215001228"
 	// Saving the conversation's initial settings failed. Cause unknown.
 	ServiceChatSettingsRecord ID = "1215001300"
 	// Saving the conversation's initial settings failed. The operation did not finish in the time allowed.
 	ServiceChatSettingsRecordTimeout ID = "1215001301"
 	// Saving the conversation's initial settings failed. The operation was stopped on purpose before it finished.
 	ServiceChatSettingsRecordCancelled ID = "1215001302"
+	// Saving the conversation's initial settings failed. The OS refused access to a file, folder or action.
+	ServiceChatSettingsRecordPermissionDenied ID = "1215001303"
+	// Saving the conversation's initial settings failed. The file or disk can be read but not written.
+	ServiceChatSettingsRecordReadOnly ID = "1215001304"
 	// Saving the conversation's initial settings failed. There is no free space or quota left on the disk.
 	ServiceChatSettingsRecordDiskFull ID = "1215001305"
 	// Saving the conversation's initial settings failed. A lock is held by another process or a stale lock file remains.
 	ServiceChatSettingsRecordLocked ID = "1215001310"
+	// Saving the conversation's initial settings failed. A database or data file on the disk is damaged or is not the format AO expects.
+	ServiceChatSettingsRecordDataCorrupt ID = "1215001317"
 	// Saving the conversation's initial settings failed. The session no longer exists.
 	ServiceChatSettingsRecordSessionNotFound ID = "1215001327"
 	// Preparing the chat controller's launch environment failed. Cause unknown.
@@ -959,16 +1009,28 @@ const (
 	ServiceChatOpenCodeModeRestoreCancelled ID = "1215001602"
 	// Restoring OpenCode's saved mode after the start failed. The account with an outside service is signed out or its sign-in expired.
 	ServiceChatOpenCodeModeRestoreNotSignedIn ID = "1215001615"
+	// Restoring OpenCode's saved mode after the start failed. The agent did not confirm the mode AO restored.
+	ServiceChatOpenCodeModeRestoreModeNotConfirmed ID = "1215001631"
+	// Restoring OpenCode's saved mode after the start failed. The agent's chat connection has no session config options.
+	ServiceChatOpenCodeModeRestoreConfigOptionsUnsupported ID = "1215001632"
+	// Restoring OpenCode's saved mode after the start failed. The agent does not offer a setting AO asked for.
+	ServiceChatOpenCodeModeRestoreOptionRejected ID = "1215001633"
 	// Reconciling the conversation's sign-in state failed. Cause unknown.
 	ServiceChatAuthReconcile ID = "1215001700"
 	// Reconciling the conversation's sign-in state failed. The operation did not finish in the time allowed.
 	ServiceChatAuthReconcileTimeout ID = "1215001701"
 	// Reconciling the conversation's sign-in state failed. The operation was stopped on purpose before it finished.
 	ServiceChatAuthReconcileCancelled ID = "1215001702"
+	// Reconciling the conversation's sign-in state failed. The OS refused access to a file, folder or action.
+	ServiceChatAuthReconcilePermissionDenied ID = "1215001703"
+	// Reconciling the conversation's sign-in state failed. The file or disk can be read but not written.
+	ServiceChatAuthReconcileReadOnly ID = "1215001704"
 	// Reconciling the conversation's sign-in state failed. There is no free space or quota left on the disk.
 	ServiceChatAuthReconcileDiskFull ID = "1215001705"
 	// Reconciling the conversation's sign-in state failed. A lock is held by another process or a stale lock file remains.
 	ServiceChatAuthReconcileLocked ID = "1215001710"
+	// Reconciling the conversation's sign-in state failed. A database or data file on the disk is damaged or is not the format AO expects.
+	ServiceChatAuthReconcileDataCorrupt ID = "1215001717"
 	// Reconciling the conversation's sign-in state failed. The session no longer exists.
 	ServiceChatAuthReconcileSessionNotFound ID = "1215001727"
 	// Claiming the session's chat controller failed. Cause unknown.
@@ -977,10 +1039,16 @@ const (
 	ServiceChatControllerClaimTimeout ID = "1215001801"
 	// Claiming the session's chat controller failed. The operation was stopped on purpose before it finished.
 	ServiceChatControllerClaimCancelled ID = "1215001802"
+	// Claiming the session's chat controller failed. The OS refused access to a file, folder or action.
+	ServiceChatControllerClaimPermissionDenied ID = "1215001803"
+	// Claiming the session's chat controller failed. The file or disk can be read but not written.
+	ServiceChatControllerClaimReadOnly ID = "1215001804"
 	// Claiming the session's chat controller failed. There is no free space or quota left on the disk.
 	ServiceChatControllerClaimDiskFull ID = "1215001805"
 	// Claiming the session's chat controller failed. A lock is held by another process or a stale lock file remains.
 	ServiceChatControllerClaimLocked ID = "1215001810"
+	// Claiming the session's chat controller failed. A database or data file on the disk is damaged or is not the format AO expects.
+	ServiceChatControllerClaimDataCorrupt ID = "1215001817"
 	// Claiming the session's chat controller failed. The session no longer exists.
 	ServiceChatControllerClaimSessionNotFound ID = "1215001827"
 	// Settling a queued message batch left uncertain by an earlier controller failed. Cause unknown.
@@ -989,10 +1057,16 @@ const (
 	ServiceChatQueuedBatchSettleTimeout ID = "1215001901"
 	// Settling a queued message batch left uncertain by an earlier controller failed. The operation was stopped on purpose before it finished.
 	ServiceChatQueuedBatchSettleCancelled ID = "1215001902"
+	// Settling a queued message batch left uncertain by an earlier controller failed. The OS refused access to a file, folder or action.
+	ServiceChatQueuedBatchSettlePermissionDenied ID = "1215001903"
+	// Settling a queued message batch left uncertain by an earlier controller failed. The file or disk can be read but not written.
+	ServiceChatQueuedBatchSettleReadOnly ID = "1215001904"
 	// Settling a queued message batch left uncertain by an earlier controller failed. There is no free space or quota left on the disk.
 	ServiceChatQueuedBatchSettleDiskFull ID = "1215001905"
 	// Settling a queued message batch left uncertain by an earlier controller failed. A lock is held by another process or a stale lock file remains.
 	ServiceChatQueuedBatchSettleLocked ID = "1215001910"
+	// Settling a queued message batch left uncertain by an earlier controller failed. A database or data file on the disk is damaged or is not the format AO expects.
+	ServiceChatQueuedBatchSettleDataCorrupt ID = "1215001917"
 	// Settling a queued message batch left uncertain by an earlier controller failed. The session no longer exists.
 	ServiceChatQueuedBatchSettleSessionNotFound ID = "1215001927"
 	// Preparing agy's opening model failed. Cause unknown.
@@ -1003,20 +1077,132 @@ const (
 	ServiceChatAgyModelPrepareCancelled ID = "1215002002"
 	// Preparing agy's opening model failed. The account with an outside service is signed out or its sign-in expired.
 	ServiceChatAgyModelPrepareNotSignedIn ID = "1215002015"
+	// Preparing agy's opening model failed. The agent did not confirm the mode AO restored.
+	ServiceChatAgyModelPrepareModeNotConfirmed ID = "1215002031"
+	// Preparing agy's opening model failed. The agent's chat connection has no session config options.
+	ServiceChatAgyModelPrepareConfigOptionsUnsupported ID = "1215002032"
+	// Preparing agy's opening model failed. The agent does not offer a setting AO asked for.
+	ServiceChatAgyModelPrepareOptionRejected ID = "1215002033"
 	// Recording the started chat controller on the session failed. Cause unknown.
 	ServiceChatControllerReadyNotify ID = "1215002100"
 	// Recording the started chat controller on the session failed. The operation did not finish in the time allowed.
 	ServiceChatControllerReadyNotifyTimeout ID = "1215002101"
 	// Recording the started chat controller on the session failed. The operation was stopped on purpose before it finished.
 	ServiceChatControllerReadyNotifyCancelled ID = "1215002102"
+	// Recording the started chat controller on the session failed. The OS refused access to a file, folder or action.
+	ServiceChatControllerReadyNotifyPermissionDenied ID = "1215002103"
+	// Recording the started chat controller on the session failed. The file or disk can be read but not written.
+	ServiceChatControllerReadyNotifyReadOnly ID = "1215002104"
 	// Recording the started chat controller on the session failed. There is no free space or quota left on the disk.
 	ServiceChatControllerReadyNotifyDiskFull ID = "1215002105"
 	// Recording the started chat controller on the session failed. A lock is held by another process or a stale lock file remains.
 	ServiceChatControllerReadyNotifyLocked ID = "1215002110"
+	// Recording the started chat controller on the session failed. A database or data file on the disk is damaged or is not the format AO expects.
+	ServiceChatControllerReadyNotifyDataCorrupt ID = "1215002117"
 	// Recording the started chat controller on the session failed. An earlier chat host may still own the session and AO could not safely replace it.
 	ServiceChatControllerReadyNotifyRecoveryInconclusive ID = "1215002124"
 	// Recording the started chat controller on the session failed. The session no longer exists.
 	ServiceChatControllerReadyNotifySessionNotFound ID = "1215002127"
+	// Reading the session's native history checkpoint before a resume failed. Cause unknown.
+	ServiceChatHistoryCheckpointRead ID = "1215002200"
+	// Reading the session's native history checkpoint before a resume failed. The operation did not finish in the time allowed.
+	ServiceChatHistoryCheckpointReadTimeout ID = "1215002201"
+	// Reading the session's native history checkpoint before a resume failed. The operation was stopped on purpose before it finished.
+	ServiceChatHistoryCheckpointReadCancelled ID = "1215002202"
+	// Reading the session's native history checkpoint before a resume failed. The OS refused access to a file, folder or action.
+	ServiceChatHistoryCheckpointReadPermissionDenied ID = "1215002203"
+	// Reading the session's native history checkpoint before a resume failed. The file or disk can be read but not written.
+	ServiceChatHistoryCheckpointReadReadOnly ID = "1215002204"
+	// Reading the session's native history checkpoint before a resume failed. There is no free space or quota left on the disk.
+	ServiceChatHistoryCheckpointReadDiskFull ID = "1215002205"
+	// Reading the session's native history checkpoint before a resume failed. A lock is held by another process or a stale lock file remains.
+	ServiceChatHistoryCheckpointReadLocked ID = "1215002210"
+	// Reading the session's native history checkpoint before a resume failed. A database or data file on the disk is damaged or is not the format AO expects.
+	ServiceChatHistoryCheckpointReadDataCorrupt ID = "1215002217"
+	// Reading the session's native history checkpoint before a resume failed. The session no longer exists.
+	ServiceChatHistoryCheckpointReadSessionNotFound ID = "1215002227"
+	// The conversation's native history checkpoint does not match what is being resumed. Cause unknown.
+	ServiceChatHistoryCheckpointVerify ID = "1215002300"
+	// The conversation's native history checkpoint does not match what is being resumed. The operation did not finish in the time allowed.
+	ServiceChatHistoryCheckpointVerifyTimeout ID = "1215002301"
+	// The conversation's native history checkpoint does not match what is being resumed. The operation was stopped on purpose before it finished.
+	ServiceChatHistoryCheckpointVerifyCancelled ID = "1215002302"
+	// The conversation's native history checkpoint does not match what is being resumed. The conversation's checkpoint names a different native thread than the one being resumed.
+	ServiceChatHistoryCheckpointVerifyHistoryIdentityMismatch ID = "1215002340"
+	// The conversation's native history checkpoint does not match what is being resumed. The stored conversation ended mid-turn, so its last exchange cannot be matched safely.
+	ServiceChatHistoryCheckpointVerifyHistoryBoundaryUnsettled ID = "1215002341"
+	// The conversation's native history checkpoint does not match what is being resumed. The agent's history does not contain the last prompt or answer AO recorded.
+	ServiceChatHistoryCheckpointVerifyHistoryTextMismatch ID = "1215002342"
+	// The conversation branch records another provider handle than the session resumes. Cause unknown.
+	ServiceChatProviderHandleCheck ID = "1215002400"
+	// The conversation branch records another provider handle than the session resumes. The stored provider conversation handle does not match the one the agent returned or the branch records.
+	ServiceChatProviderHandleCheckHandleMismatch ID = "1215002439"
+	// The agent resumed a different provider conversation than AO asked for. Cause unknown.
+	ServiceChatResumedHandleCheck ID = "1215002500"
+	// The agent resumed a different provider conversation than AO asked for. The stored provider conversation handle does not match the one the agent returned or the branch records.
+	ServiceChatResumedHandleCheckHandleMismatch ID = "1215002539"
+	// The resumed conversation cannot run with the session's permission mode. Cause unknown.
+	ServiceChatResumeAdmissionCheck ID = "1215002600"
+	// The resumed conversation cannot run with the session's permission mode. The agent cannot run chat with the requested permission mode.
+	ServiceChatResumeAdmissionCheckPermissionModeUnsupported ID = "1215002623"
+	// The resumed conversation cannot run with the session's permission mode. An earlier chat host may still own the session and AO could not safely replace it.
+	ServiceChatResumeAdmissionCheckRecoveryInconclusive ID = "1215002624"
+	// The resumed conversation cannot run with the session's permission mode. The agent lacks a capability the requested permission mode needs.
+	ServiceChatResumeAdmissionCheckCapabilityMissing ID = "1215002628"
+	// Loading the conversation before reconnecting to a live agent failed. Cause unknown.
+	ServiceChatLiveSnapshotLoad ID = "1215002700"
+	// Loading the conversation before reconnecting to a live agent failed. The operation did not finish in the time allowed.
+	ServiceChatLiveSnapshotLoadTimeout ID = "1215002701"
+	// Loading the conversation before reconnecting to a live agent failed. The operation was stopped on purpose before it finished.
+	ServiceChatLiveSnapshotLoadCancelled ID = "1215002702"
+	// Loading the conversation before reconnecting to a live agent failed. The OS refused access to a file, folder or action.
+	ServiceChatLiveSnapshotLoadPermissionDenied ID = "1215002703"
+	// Loading the conversation before reconnecting to a live agent failed. The file or disk can be read but not written.
+	ServiceChatLiveSnapshotLoadReadOnly ID = "1215002704"
+	// Loading the conversation before reconnecting to a live agent failed. There is no free space or quota left on the disk.
+	ServiceChatLiveSnapshotLoadDiskFull ID = "1215002705"
+	// Loading the conversation before reconnecting to a live agent failed. A lock is held by another process or a stale lock file remains.
+	ServiceChatLiveSnapshotLoadLocked ID = "1215002710"
+	// Loading the conversation before reconnecting to a live agent failed. A database or data file on the disk is damaged or is not the format AO expects.
+	ServiceChatLiveSnapshotLoadDataCorrupt ID = "1215002717"
+	// Loading the conversation before reconnecting to a live agent failed. An earlier chat host may still own the session and AO could not safely replace it.
+	ServiceChatLiveSnapshotLoadRecoveryInconclusive ID = "1215002724"
+	// Importing the agent's own history into the conversation failed. Cause unknown.
+	ServiceChatNativeHistoryImport ID = "1215002800"
+	// Importing the agent's own history into the conversation failed. The operation did not finish in the time allowed.
+	ServiceChatNativeHistoryImportTimeout ID = "1215002801"
+	// Importing the agent's own history into the conversation failed. The operation was stopped on purpose before it finished.
+	ServiceChatNativeHistoryImportCancelled ID = "1215002802"
+	// Importing the agent's own history into the conversation failed. An earlier chat host may still own the session and AO could not safely replace it.
+	ServiceChatNativeHistoryImportRecoveryInconclusive ID = "1215002824"
+	// Importing the agent's own history into the conversation failed. The conversation's checkpoint names a different native thread than the one being resumed.
+	ServiceChatNativeHistoryImportHistoryIdentityMismatch ID = "1215002840"
+	// Importing the agent's own history into the conversation failed. The stored conversation ended mid-turn, so its last exchange cannot be matched safely.
+	ServiceChatNativeHistoryImportHistoryBoundaryUnsettled ID = "1215002841"
+	// Importing the agent's own history into the conversation failed. The agent's history does not contain the last prompt or answer AO recorded.
+	ServiceChatNativeHistoryImportHistoryTextMismatch ID = "1215002842"
+	// Importing the agent's own history into the conversation failed. The agent returned no readable history for the conversation.
+	ServiceChatNativeHistoryImportHistoryUnavailable ID = "1215002843"
+	// Importing the agent's own history into the conversation failed. The agent could not replay the stored conversation.
+	ServiceChatNativeHistoryImportHistoryLoadFailed ID = "1215002844"
+	// Recording the imported history in the conversation failed. Cause unknown.
+	ServiceChatNativeHistoryProject ID = "1215002900"
+	// Recording the imported history in the conversation failed. The operation did not finish in the time allowed.
+	ServiceChatNativeHistoryProjectTimeout ID = "1215002901"
+	// Recording the imported history in the conversation failed. The operation was stopped on purpose before it finished.
+	ServiceChatNativeHistoryProjectCancelled ID = "1215002902"
+	// Recording the imported history in the conversation failed. The OS refused access to a file, folder or action.
+	ServiceChatNativeHistoryProjectPermissionDenied ID = "1215002903"
+	// Recording the imported history in the conversation failed. The file or disk can be read but not written.
+	ServiceChatNativeHistoryProjectReadOnly ID = "1215002904"
+	// Recording the imported history in the conversation failed. There is no free space or quota left on the disk.
+	ServiceChatNativeHistoryProjectDiskFull ID = "1215002905"
+	// Recording the imported history in the conversation failed. A lock is held by another process or a stale lock file remains.
+	ServiceChatNativeHistoryProjectLocked ID = "1215002910"
+	// Recording the imported history in the conversation failed. A database or data file on the disk is damaged or is not the format AO expects.
+	ServiceChatNativeHistoryProjectDataCorrupt ID = "1215002917"
+	// Recording the imported history in the conversation failed. The session no longer exists.
+	ServiceChatNativeHistoryProjectSessionNotFound ID = "1215002927"
 	// Building the PATH that puts AO's own ao first for a session failed. Cause unknown.
 	AgentlaunchPinnedPathResolve ID = "1348000100"
 	// Building the PATH that puts AO's own ao first for a session failed. The OS refused access to a file, folder or action.
@@ -2125,6 +2311,30 @@ const (
 	ServiceChatCauseHostNotRunning Cause = 26
 	// The session no longer exists.
 	ServiceChatCauseSessionNotFound Cause = 27
+	// The agent lacks a capability the requested permission mode needs.
+	ServiceChatCauseCapabilityMissing Cause = 28
+	// The project's inline OpenCode config is not a JSON object.
+	ServiceChatCauseConfigContentInvalid Cause = 29
+	// The conversation changed under the start: another writer moved it since the start read it.
+	ServiceChatCauseConversationChanged Cause = 30
+	// The agent did not confirm the mode AO restored.
+	ServiceChatCauseModeNotConfirmed Cause = 31
+	// The agent's chat connection has no session config options.
+	ServiceChatCauseConfigOptionsUnsupported Cause = 32
+	// The agent does not offer a setting AO asked for.
+	ServiceChatCauseOptionRejected Cause = 33
+	// The stored provider conversation handle does not match the one the agent returned or the branch records.
+	ServiceChatCauseHandleMismatch Cause = 39
+	// The conversation's checkpoint names a different native thread than the one being resumed.
+	ServiceChatCauseHistoryIdentityMismatch Cause = 40
+	// The stored conversation ended mid-turn, so its last exchange cannot be matched safely.
+	ServiceChatCauseHistoryBoundaryUnsettled Cause = 41
+	// The agent's history does not contain the last prompt or answer AO recorded.
+	ServiceChatCauseHistoryTextMismatch Cause = 42
+	// The agent returned no readable history for the conversation.
+	ServiceChatCauseHistoryUnavailable Cause = 43
+	// The agent could not replay the stored conversation.
+	ServiceChatCauseHistoryLoadFailed Cause = 44
 )
 
 // WorkspaceGitworktree causes.
@@ -2348,41 +2558,57 @@ var (
 	// Probing the chat driver before a new start failed.
 	ServiceChatCapabilitiesProbeCauses = Causes{0: ServiceChatCapabilitiesProbe, CauseTimeout: ServiceChatCapabilitiesProbeTimeout, CauseCancelled: ServiceChatCapabilitiesProbeCancelled, CauseBinaryMissing: ServiceChatCapabilitiesProbeBinaryMissing, CauseNotSignedIn: ServiceChatCapabilitiesProbeNotSignedIn, ServiceChatCauseNotSupported: ServiceChatCapabilitiesProbeNotSupported, ServiceChatCauseDriverUnavailable: ServiceChatCapabilitiesProbeDriverUnavailable, ServiceChatCauseIncompatible: ServiceChatCapabilitiesProbeIncompatible}
 	// The chat driver cannot start the session as asked.
-	ServiceChatAdmissionCheckCauses = Causes{0: ServiceChatAdmissionCheck, ServiceChatCauseDriverUnavailable: ServiceChatAdmissionCheckDriverUnavailable, ServiceChatCauseIncompatible: ServiceChatAdmissionCheckIncompatible, ServiceChatCausePermissionModeUnsupported: ServiceChatAdmissionCheckPermissionModeUnsupported}
+	ServiceChatAdmissionCheckCauses = Causes{0: ServiceChatAdmissionCheck, ServiceChatCauseDriverUnavailable: ServiceChatAdmissionCheckDriverUnavailable, ServiceChatCauseIncompatible: ServiceChatAdmissionCheckIncompatible, ServiceChatCausePermissionModeUnsupported: ServiceChatAdmissionCheckPermissionModeUnsupported, ServiceChatCauseCapabilityMissing: ServiceChatAdmissionCheckCapabilityMissing}
 	// Reading the session before starting its chat controller failed.
-	ServiceChatSessionReadCauses = Causes{0: ServiceChatSessionRead, CauseTimeout: ServiceChatSessionReadTimeout, CauseCancelled: ServiceChatSessionReadCancelled, CauseDiskFull: ServiceChatSessionReadDiskFull, CauseLocked: ServiceChatSessionReadLocked, ServiceChatCauseSessionNotFound: ServiceChatSessionReadSessionNotFound}
+	ServiceChatSessionReadCauses = Causes{0: ServiceChatSessionRead, CauseTimeout: ServiceChatSessionReadTimeout, CauseCancelled: ServiceChatSessionReadCancelled, CausePermissionDenied: ServiceChatSessionReadPermissionDenied, CauseReadOnly: ServiceChatSessionReadReadOnly, CauseDiskFull: ServiceChatSessionReadDiskFull, CauseLocked: ServiceChatSessionReadLocked, CauseDataCorrupt: ServiceChatSessionReadDataCorrupt, ServiceChatCauseSessionNotFound: ServiceChatSessionReadSessionNotFound}
 	// Opening the session's conversation failed.
-	ServiceChatConversationOpenCauses = Causes{0: ServiceChatConversationOpen, CauseTimeout: ServiceChatConversationOpenTimeout, CauseCancelled: ServiceChatConversationOpenCancelled, CauseDiskFull: ServiceChatConversationOpenDiskFull, CauseLocked: ServiceChatConversationOpenLocked, ServiceChatCauseSessionNotFound: ServiceChatConversationOpenSessionNotFound}
+	ServiceChatConversationOpenCauses = Causes{0: ServiceChatConversationOpen, CauseTimeout: ServiceChatConversationOpenTimeout, CauseCancelled: ServiceChatConversationOpenCancelled, CausePermissionDenied: ServiceChatConversationOpenPermissionDenied, CauseReadOnly: ServiceChatConversationOpenReadOnly, CauseDiskFull: ServiceChatConversationOpenDiskFull, CauseLocked: ServiceChatConversationOpenLocked, CauseDataCorrupt: ServiceChatConversationOpenDataCorrupt, ServiceChatCauseSessionNotFound: ServiceChatConversationOpenSessionNotFound, ServiceChatCauseConversationChanged: ServiceChatConversationOpenConversationChanged}
 	// Repairing an unfinished conversation edit failed.
-	ServiceChatEditRepairCauses = Causes{0: ServiceChatEditRepair, CauseTimeout: ServiceChatEditRepairTimeout, CauseCancelled: ServiceChatEditRepairCancelled, CauseDiskFull: ServiceChatEditRepairDiskFull, CauseLocked: ServiceChatEditRepairLocked, ServiceChatCauseSessionNotFound: ServiceChatEditRepairSessionNotFound}
+	ServiceChatEditRepairCauses = Causes{0: ServiceChatEditRepair, CauseTimeout: ServiceChatEditRepairTimeout, CauseCancelled: ServiceChatEditRepairCancelled, CausePermissionDenied: ServiceChatEditRepairPermissionDenied, CauseReadOnly: ServiceChatEditRepairReadOnly, CauseDiskFull: ServiceChatEditRepairDiskFull, CauseLocked: ServiceChatEditRepairLocked, CauseDataCorrupt: ServiceChatEditRepairDataCorrupt, ServiceChatCauseSessionNotFound: ServiceChatEditRepairSessionNotFound}
 	// Loading the conversation's active branch failed.
-	ServiceChatBranchLoadCauses = Causes{0: ServiceChatBranchLoad, CauseTimeout: ServiceChatBranchLoadTimeout, CauseCancelled: ServiceChatBranchLoadCancelled, CauseDiskFull: ServiceChatBranchLoadDiskFull, CauseLocked: ServiceChatBranchLoadLocked, ServiceChatCauseSessionNotFound: ServiceChatBranchLoadSessionNotFound}
+	ServiceChatBranchLoadCauses = Causes{0: ServiceChatBranchLoad, CauseTimeout: ServiceChatBranchLoadTimeout, CauseCancelled: ServiceChatBranchLoadCancelled, CausePermissionDenied: ServiceChatBranchLoadPermissionDenied, CauseReadOnly: ServiceChatBranchLoadReadOnly, CauseDiskFull: ServiceChatBranchLoadDiskFull, CauseLocked: ServiceChatBranchLoadLocked, CauseDataCorrupt: ServiceChatBranchLoadDataCorrupt, ServiceChatCauseSessionNotFound: ServiceChatBranchLoadSessionNotFound}
 	// Reading the conversation's running turns before a start failed.
-	ServiceChatRunningTurnsReadCauses = Causes{0: ServiceChatRunningTurnsRead, CauseTimeout: ServiceChatRunningTurnsReadTimeout, CauseCancelled: ServiceChatRunningTurnsReadCancelled, CauseDiskFull: ServiceChatRunningTurnsReadDiskFull, CauseLocked: ServiceChatRunningTurnsReadLocked, ServiceChatCauseSessionNotFound: ServiceChatRunningTurnsReadSessionNotFound}
+	ServiceChatRunningTurnsReadCauses = Causes{0: ServiceChatRunningTurnsRead, CauseTimeout: ServiceChatRunningTurnsReadTimeout, CauseCancelled: ServiceChatRunningTurnsReadCancelled, CausePermissionDenied: ServiceChatRunningTurnsReadPermissionDenied, CauseReadOnly: ServiceChatRunningTurnsReadReadOnly, CauseDiskFull: ServiceChatRunningTurnsReadDiskFull, CauseLocked: ServiceChatRunningTurnsReadLocked, CauseDataCorrupt: ServiceChatRunningTurnsReadDataCorrupt, ServiceChatCauseSessionNotFound: ServiceChatRunningTurnsReadSessionNotFound}
 	// Turning off OpenCode auto-compaction in its launch config failed.
-	ServiceChatCompactionConfigCauses = Causes{0: ServiceChatCompactionConfig}
+	ServiceChatCompactionConfigCauses = Causes{0: ServiceChatCompactionConfig, ServiceChatCauseConfigContentInvalid: ServiceChatCompactionConfigConfigContentInvalid}
 	// Saving the settings of a fork's first start failed.
-	ServiceChatForkSettingsRecordCauses = Causes{0: ServiceChatForkSettingsRecord, CauseTimeout: ServiceChatForkSettingsRecordTimeout, CauseCancelled: ServiceChatForkSettingsRecordCancelled, CauseDiskFull: ServiceChatForkSettingsRecordDiskFull, CauseLocked: ServiceChatForkSettingsRecordLocked, ServiceChatCauseSessionNotFound: ServiceChatForkSettingsRecordSessionNotFound}
+	ServiceChatForkSettingsRecordCauses = Causes{0: ServiceChatForkSettingsRecord, CauseTimeout: ServiceChatForkSettingsRecordTimeout, CauseCancelled: ServiceChatForkSettingsRecordCancelled, CausePermissionDenied: ServiceChatForkSettingsRecordPermissionDenied, CauseReadOnly: ServiceChatForkSettingsRecordReadOnly, CauseDiskFull: ServiceChatForkSettingsRecordDiskFull, CauseLocked: ServiceChatForkSettingsRecordLocked, CauseDataCorrupt: ServiceChatForkSettingsRecordDataCorrupt, ServiceChatCauseSessionNotFound: ServiceChatForkSettingsRecordSessionNotFound}
 	// The chat driver cannot start the session with the conversation's settings.
-	ServiceChatAdmissionRecheckCauses = Causes{0: ServiceChatAdmissionRecheck, ServiceChatCauseDriverUnavailable: ServiceChatAdmissionRecheckDriverUnavailable, ServiceChatCauseIncompatible: ServiceChatAdmissionRecheckIncompatible, ServiceChatCausePermissionModeUnsupported: ServiceChatAdmissionRecheckPermissionModeUnsupported}
+	ServiceChatAdmissionRecheckCauses = Causes{0: ServiceChatAdmissionRecheck, ServiceChatCauseDriverUnavailable: ServiceChatAdmissionRecheckDriverUnavailable, ServiceChatCauseIncompatible: ServiceChatAdmissionRecheckIncompatible, ServiceChatCausePermissionModeUnsupported: ServiceChatAdmissionRecheckPermissionModeUnsupported, ServiceChatCauseCapabilityMissing: ServiceChatAdmissionRecheckCapabilityMissing}
 	// Saving the conversation's initial settings failed.
-	ServiceChatSettingsRecordCauses = Causes{0: ServiceChatSettingsRecord, CauseTimeout: ServiceChatSettingsRecordTimeout, CauseCancelled: ServiceChatSettingsRecordCancelled, CauseDiskFull: ServiceChatSettingsRecordDiskFull, CauseLocked: ServiceChatSettingsRecordLocked, ServiceChatCauseSessionNotFound: ServiceChatSettingsRecordSessionNotFound}
+	ServiceChatSettingsRecordCauses = Causes{0: ServiceChatSettingsRecord, CauseTimeout: ServiceChatSettingsRecordTimeout, CauseCancelled: ServiceChatSettingsRecordCancelled, CausePermissionDenied: ServiceChatSettingsRecordPermissionDenied, CauseReadOnly: ServiceChatSettingsRecordReadOnly, CauseDiskFull: ServiceChatSettingsRecordDiskFull, CauseLocked: ServiceChatSettingsRecordLocked, CauseDataCorrupt: ServiceChatSettingsRecordDataCorrupt, ServiceChatCauseSessionNotFound: ServiceChatSettingsRecordSessionNotFound}
 	// Preparing the chat controller's launch environment failed.
 	ServiceChatEnvPrepareCauses = Causes{0: ServiceChatEnvPrepare, CauseTimeout: ServiceChatEnvPrepareTimeout, CauseCancelled: ServiceChatEnvPrepareCancelled, CausePermissionDenied: ServiceChatEnvPreparePermissionDenied, CauseNotFound: ServiceChatEnvPrepareNotFound}
 	// The agent's chat driver failed to start or resume the conversation.
 	ServiceChatDriverStartCauses = Causes{0: ServiceChatDriverStart, CauseTimeout: ServiceChatDriverStartTimeout, CauseCancelled: ServiceChatDriverStartCancelled, CausePermissionDenied: ServiceChatDriverStartPermissionDenied, CauseNotFound: ServiceChatDriverStartNotFound, CauseBinaryMissing: ServiceChatDriverStartBinaryMissing, CauseNotSignedIn: ServiceChatDriverStartNotSignedIn, CauseRateLimited: ServiceChatDriverStartRateLimited, ServiceChatCauseNotSupported: ServiceChatDriverStartNotSupported, ServiceChatCauseDriverUnavailable: ServiceChatDriverStartDriverUnavailable, ServiceChatCauseIncompatible: ServiceChatDriverStartIncompatible, ServiceChatCausePermissionModeUnsupported: ServiceChatDriverStartPermissionModeUnsupported, ServiceChatCauseRecoveryInconclusive: ServiceChatDriverStartRecoveryInconclusive, ServiceChatCauseResumeFailed: ServiceChatDriverStartResumeFailed, ServiceChatCauseHostNotRunning: ServiceChatDriverStartHostNotRunning}
 	// Restoring OpenCode's saved mode after the start failed.
-	ServiceChatOpenCodeModeRestoreCauses = Causes{0: ServiceChatOpenCodeModeRestore, CauseTimeout: ServiceChatOpenCodeModeRestoreTimeout, CauseCancelled: ServiceChatOpenCodeModeRestoreCancelled, CauseNotSignedIn: ServiceChatOpenCodeModeRestoreNotSignedIn}
+	ServiceChatOpenCodeModeRestoreCauses = Causes{0: ServiceChatOpenCodeModeRestore, CauseTimeout: ServiceChatOpenCodeModeRestoreTimeout, CauseCancelled: ServiceChatOpenCodeModeRestoreCancelled, CauseNotSignedIn: ServiceChatOpenCodeModeRestoreNotSignedIn, ServiceChatCauseModeNotConfirmed: ServiceChatOpenCodeModeRestoreModeNotConfirmed, ServiceChatCauseConfigOptionsUnsupported: ServiceChatOpenCodeModeRestoreConfigOptionsUnsupported, ServiceChatCauseOptionRejected: ServiceChatOpenCodeModeRestoreOptionRejected}
 	// Reconciling the conversation's sign-in state failed.
-	ServiceChatAuthReconcileCauses = Causes{0: ServiceChatAuthReconcile, CauseTimeout: ServiceChatAuthReconcileTimeout, CauseCancelled: ServiceChatAuthReconcileCancelled, CauseDiskFull: ServiceChatAuthReconcileDiskFull, CauseLocked: ServiceChatAuthReconcileLocked, ServiceChatCauseSessionNotFound: ServiceChatAuthReconcileSessionNotFound}
+	ServiceChatAuthReconcileCauses = Causes{0: ServiceChatAuthReconcile, CauseTimeout: ServiceChatAuthReconcileTimeout, CauseCancelled: ServiceChatAuthReconcileCancelled, CausePermissionDenied: ServiceChatAuthReconcilePermissionDenied, CauseReadOnly: ServiceChatAuthReconcileReadOnly, CauseDiskFull: ServiceChatAuthReconcileDiskFull, CauseLocked: ServiceChatAuthReconcileLocked, CauseDataCorrupt: ServiceChatAuthReconcileDataCorrupt, ServiceChatCauseSessionNotFound: ServiceChatAuthReconcileSessionNotFound}
 	// Claiming the session's chat controller failed.
-	ServiceChatControllerClaimCauses = Causes{0: ServiceChatControllerClaim, CauseTimeout: ServiceChatControllerClaimTimeout, CauseCancelled: ServiceChatControllerClaimCancelled, CauseDiskFull: ServiceChatControllerClaimDiskFull, CauseLocked: ServiceChatControllerClaimLocked, ServiceChatCauseSessionNotFound: ServiceChatControllerClaimSessionNotFound}
+	ServiceChatControllerClaimCauses = Causes{0: ServiceChatControllerClaim, CauseTimeout: ServiceChatControllerClaimTimeout, CauseCancelled: ServiceChatControllerClaimCancelled, CausePermissionDenied: ServiceChatControllerClaimPermissionDenied, CauseReadOnly: ServiceChatControllerClaimReadOnly, CauseDiskFull: ServiceChatControllerClaimDiskFull, CauseLocked: ServiceChatControllerClaimLocked, CauseDataCorrupt: ServiceChatControllerClaimDataCorrupt, ServiceChatCauseSessionNotFound: ServiceChatControllerClaimSessionNotFound}
 	// Settling a queued message batch left uncertain by an earlier controller failed.
-	ServiceChatQueuedBatchSettleCauses = Causes{0: ServiceChatQueuedBatchSettle, CauseTimeout: ServiceChatQueuedBatchSettleTimeout, CauseCancelled: ServiceChatQueuedBatchSettleCancelled, CauseDiskFull: ServiceChatQueuedBatchSettleDiskFull, CauseLocked: ServiceChatQueuedBatchSettleLocked, ServiceChatCauseSessionNotFound: ServiceChatQueuedBatchSettleSessionNotFound}
+	ServiceChatQueuedBatchSettleCauses = Causes{0: ServiceChatQueuedBatchSettle, CauseTimeout: ServiceChatQueuedBatchSettleTimeout, CauseCancelled: ServiceChatQueuedBatchSettleCancelled, CausePermissionDenied: ServiceChatQueuedBatchSettlePermissionDenied, CauseReadOnly: ServiceChatQueuedBatchSettleReadOnly, CauseDiskFull: ServiceChatQueuedBatchSettleDiskFull, CauseLocked: ServiceChatQueuedBatchSettleLocked, CauseDataCorrupt: ServiceChatQueuedBatchSettleDataCorrupt, ServiceChatCauseSessionNotFound: ServiceChatQueuedBatchSettleSessionNotFound}
 	// Preparing agy's opening model failed.
-	ServiceChatAgyModelPrepareCauses = Causes{0: ServiceChatAgyModelPrepare, CauseTimeout: ServiceChatAgyModelPrepareTimeout, CauseCancelled: ServiceChatAgyModelPrepareCancelled, CauseNotSignedIn: ServiceChatAgyModelPrepareNotSignedIn}
+	ServiceChatAgyModelPrepareCauses = Causes{0: ServiceChatAgyModelPrepare, CauseTimeout: ServiceChatAgyModelPrepareTimeout, CauseCancelled: ServiceChatAgyModelPrepareCancelled, CauseNotSignedIn: ServiceChatAgyModelPrepareNotSignedIn, ServiceChatCauseModeNotConfirmed: ServiceChatAgyModelPrepareModeNotConfirmed, ServiceChatCauseConfigOptionsUnsupported: ServiceChatAgyModelPrepareConfigOptionsUnsupported, ServiceChatCauseOptionRejected: ServiceChatAgyModelPrepareOptionRejected}
 	// Recording the started chat controller on the session failed.
-	ServiceChatControllerReadyNotifyCauses = Causes{0: ServiceChatControllerReadyNotify, CauseTimeout: ServiceChatControllerReadyNotifyTimeout, CauseCancelled: ServiceChatControllerReadyNotifyCancelled, CauseDiskFull: ServiceChatControllerReadyNotifyDiskFull, CauseLocked: ServiceChatControllerReadyNotifyLocked, ServiceChatCauseRecoveryInconclusive: ServiceChatControllerReadyNotifyRecoveryInconclusive, ServiceChatCauseSessionNotFound: ServiceChatControllerReadyNotifySessionNotFound}
+	ServiceChatControllerReadyNotifyCauses = Causes{0: ServiceChatControllerReadyNotify, CauseTimeout: ServiceChatControllerReadyNotifyTimeout, CauseCancelled: ServiceChatControllerReadyNotifyCancelled, CausePermissionDenied: ServiceChatControllerReadyNotifyPermissionDenied, CauseReadOnly: ServiceChatControllerReadyNotifyReadOnly, CauseDiskFull: ServiceChatControllerReadyNotifyDiskFull, CauseLocked: ServiceChatControllerReadyNotifyLocked, CauseDataCorrupt: ServiceChatControllerReadyNotifyDataCorrupt, ServiceChatCauseRecoveryInconclusive: ServiceChatControllerReadyNotifyRecoveryInconclusive, ServiceChatCauseSessionNotFound: ServiceChatControllerReadyNotifySessionNotFound}
+	// Reading the session's native history checkpoint before a resume failed.
+	ServiceChatHistoryCheckpointReadCauses = Causes{0: ServiceChatHistoryCheckpointRead, CauseTimeout: ServiceChatHistoryCheckpointReadTimeout, CauseCancelled: ServiceChatHistoryCheckpointReadCancelled, CausePermissionDenied: ServiceChatHistoryCheckpointReadPermissionDenied, CauseReadOnly: ServiceChatHistoryCheckpointReadReadOnly, CauseDiskFull: ServiceChatHistoryCheckpointReadDiskFull, CauseLocked: ServiceChatHistoryCheckpointReadLocked, CauseDataCorrupt: ServiceChatHistoryCheckpointReadDataCorrupt, ServiceChatCauseSessionNotFound: ServiceChatHistoryCheckpointReadSessionNotFound}
+	// The conversation's native history checkpoint does not match what is being resumed.
+	ServiceChatHistoryCheckpointVerifyCauses = Causes{0: ServiceChatHistoryCheckpointVerify, CauseTimeout: ServiceChatHistoryCheckpointVerifyTimeout, CauseCancelled: ServiceChatHistoryCheckpointVerifyCancelled, ServiceChatCauseHistoryIdentityMismatch: ServiceChatHistoryCheckpointVerifyHistoryIdentityMismatch, ServiceChatCauseHistoryBoundaryUnsettled: ServiceChatHistoryCheckpointVerifyHistoryBoundaryUnsettled, ServiceChatCauseHistoryTextMismatch: ServiceChatHistoryCheckpointVerifyHistoryTextMismatch}
+	// The conversation branch records another provider handle than the session resumes.
+	ServiceChatProviderHandleCheckCauses = Causes{0: ServiceChatProviderHandleCheck, ServiceChatCauseHandleMismatch: ServiceChatProviderHandleCheckHandleMismatch}
+	// The agent resumed a different provider conversation than AO asked for.
+	ServiceChatResumedHandleCheckCauses = Causes{0: ServiceChatResumedHandleCheck, ServiceChatCauseHandleMismatch: ServiceChatResumedHandleCheckHandleMismatch}
+	// The resumed conversation cannot run with the session's permission mode.
+	ServiceChatResumeAdmissionCheckCauses = Causes{0: ServiceChatResumeAdmissionCheck, ServiceChatCausePermissionModeUnsupported: ServiceChatResumeAdmissionCheckPermissionModeUnsupported, ServiceChatCauseRecoveryInconclusive: ServiceChatResumeAdmissionCheckRecoveryInconclusive, ServiceChatCauseCapabilityMissing: ServiceChatResumeAdmissionCheckCapabilityMissing}
+	// Loading the conversation before reconnecting to a live agent failed.
+	ServiceChatLiveSnapshotLoadCauses = Causes{0: ServiceChatLiveSnapshotLoad, CauseTimeout: ServiceChatLiveSnapshotLoadTimeout, CauseCancelled: ServiceChatLiveSnapshotLoadCancelled, CausePermissionDenied: ServiceChatLiveSnapshotLoadPermissionDenied, CauseReadOnly: ServiceChatLiveSnapshotLoadReadOnly, CauseDiskFull: ServiceChatLiveSnapshotLoadDiskFull, CauseLocked: ServiceChatLiveSnapshotLoadLocked, CauseDataCorrupt: ServiceChatLiveSnapshotLoadDataCorrupt, ServiceChatCauseRecoveryInconclusive: ServiceChatLiveSnapshotLoadRecoveryInconclusive}
+	// Importing the agent's own history into the conversation failed.
+	ServiceChatNativeHistoryImportCauses = Causes{0: ServiceChatNativeHistoryImport, CauseTimeout: ServiceChatNativeHistoryImportTimeout, CauseCancelled: ServiceChatNativeHistoryImportCancelled, ServiceChatCauseRecoveryInconclusive: ServiceChatNativeHistoryImportRecoveryInconclusive, ServiceChatCauseHistoryIdentityMismatch: ServiceChatNativeHistoryImportHistoryIdentityMismatch, ServiceChatCauseHistoryBoundaryUnsettled: ServiceChatNativeHistoryImportHistoryBoundaryUnsettled, ServiceChatCauseHistoryTextMismatch: ServiceChatNativeHistoryImportHistoryTextMismatch, ServiceChatCauseHistoryUnavailable: ServiceChatNativeHistoryImportHistoryUnavailable, ServiceChatCauseHistoryLoadFailed: ServiceChatNativeHistoryImportHistoryLoadFailed}
+	// Recording the imported history in the conversation failed.
+	ServiceChatNativeHistoryProjectCauses = Causes{0: ServiceChatNativeHistoryProject, CauseTimeout: ServiceChatNativeHistoryProjectTimeout, CauseCancelled: ServiceChatNativeHistoryProjectCancelled, CausePermissionDenied: ServiceChatNativeHistoryProjectPermissionDenied, CauseReadOnly: ServiceChatNativeHistoryProjectReadOnly, CauseDiskFull: ServiceChatNativeHistoryProjectDiskFull, CauseLocked: ServiceChatNativeHistoryProjectLocked, CauseDataCorrupt: ServiceChatNativeHistoryProjectDataCorrupt, ServiceChatCauseSessionNotFound: ServiceChatNativeHistoryProjectSessionNotFound}
 	// Building the PATH that puts AO's own ao first for a session failed.
 	AgentlaunchPinnedPathResolveCauses = Causes{0: AgentlaunchPinnedPathResolve, CausePermissionDenied: AgentlaunchPinnedPathResolvePermissionDenied, CauseNotFound: AgentlaunchPinnedPathResolveNotFound}
 	// Finding the ao executable sessions should run failed.
