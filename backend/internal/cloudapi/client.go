@@ -264,7 +264,8 @@ func (c *Client) CreateStandaloneAgent(ctx context.Context, orgID, idempotencyKe
 }
 
 func orgPath(orgID string, segments ...string) string {
-	parts := []string{"/api/cloud/v1/orgs", url.PathEscape(orgID)}
+	parts := make([]string, 0, 2+len(segments))
+	parts = append(parts, "/api/cloud/v1/orgs", url.PathEscape(orgID))
 	for _, segment := range segments {
 		parts = append(parts, url.PathEscape(segment))
 	}

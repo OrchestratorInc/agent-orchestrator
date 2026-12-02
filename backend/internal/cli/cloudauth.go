@@ -257,7 +257,7 @@ func normalizeCloudURL(raw string) (string, error) {
 	if u.Scheme == "http" {
 		ip := net.ParseIP(u.Hostname())
 		if u.Hostname() != "localhost" && (ip == nil || !ip.IsLoopback()) {
-			return "", fmt.Errorf("Orchestrator Cloud URL %q must use https", raw)
+			return "", fmt.Errorf("the Orchestrator Cloud URL %q must use https", raw)
 		}
 	}
 	u.Scheme = strings.ToLower(u.Scheme)
