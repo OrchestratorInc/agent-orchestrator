@@ -1980,7 +1980,8 @@ func TestSeedRecordGivesAnOrchestratorNoParent(t *testing.T) {
 }
 
 // `ao spawn` inside a session sends AO_SESSION_ID as the parent. The child's
-// row records it; an id this daemon does not know is dropped, not rejected.
+// row records it, unless it is an orchestrator; an id this daemon does not
+// know is dropped, not rejected.
 func TestSpawn_PersistsParentSessionID(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
@@ -1993,7 +1994,11 @@ func TestSpawn_PersistsParentSessionID(t *testing.T) {
 	if err := st.UpsertProject(ctx, domain.ProjectRecord{ID: "mer", Path: t.TempDir(), RegisteredAt: now}); err != nil {
 		t.Fatal(err)
 	}
-	parent, err := st.CreateSession(ctx, domain.SessionRecord{ProjectID: "mer", Kind: domain.KindOrchestrator, Harness: domain.HarnessClaudeCode, CreatedAt: now, UpdatedAt: now})
+	orchestrator, err := st.CreateSession(ctx, domain.SessionRecord{ProjectID: "mer", Kind: domain.KindOrchestrator, Harness: domain.HarnessClaudeCode, CreatedAt: now, UpdatedAt: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent, err := st.CreateSession(ctx, domain.SessionRecord{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, CreatedAt: now, UpdatedAt: now})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2007,6 +2012,8 @@ func TestSpawn_PersistsParentSessionID(t *testing.T) {
 		parent, want domain.SessionID
 	}{
 		{name: "known parent", parent: parent.ID, want: parent.ID},
+		// An orchestrator stands for its project: what it starts has no parent.
+		{name: "orchestrator parent", parent: orchestrator.ID, want: ""},
 		{name: "unknown parent", parent: "elsewhere-9", want: ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
