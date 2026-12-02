@@ -167,8 +167,7 @@ func writeAccountList(cmd *cobra.Command, accounts []agentAccount) error {
 }
 
 func accountAgentLabel(provider string) string {
-	switch provider {
-	case "claude":
+	if provider == "claude" {
 		return "claude-code"
 	}
 	return provider
