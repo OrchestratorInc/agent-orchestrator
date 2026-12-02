@@ -32,7 +32,7 @@ test("offers to delete a cloud session's artifacts", async () => {
 	render(withQueries(<SessionArchiveDialog open onOpenChange={vi.fn()} onConfirm={onConfirm} session={cloudSession} trigger={<span />} />));
 
 	const dialog = screen.getByRole("dialog", { name: "Are you sure you want to archive this session?" });
-	await userEvent.click(within(dialog).getByRole("checkbox", { name: "Delete 1 artifact" }));
+	await userEvent.click(within(dialog).getByRole("checkbox", { name: "Also delete 1 artifact" }));
 	await userEvent.click(within(dialog).getByRole("button", { name: "Confirm, archive session" }));
 
 	expect(onConfirm).toHaveBeenCalledWith({ deleteArtifacts: true });
@@ -50,15 +50,15 @@ test("says how many of the artifacts are published, since their links stop worki
 	render(<SessionArchiveDialog open onOpenChange={vi.fn()} onConfirm={vi.fn()} session={local} trigger={<span />} />);
 
 	const dialog = screen.getByRole("dialog", { name: "Are you sure you want to archive this session?" });
-	expect(within(dialog).getByRole("checkbox", { name: "Delete 2 artifacts" })).toBeTruthy();
-	expect(within(dialog).getByText(/1 is published; its link will stop working\./)).toBeTruthy();
+	expect(within(dialog).getByRole("checkbox", { name: "Also delete 2 artifacts" })).toBeTruthy();
+	expect(within(dialog).getByText(/1 public link will stop working\./)).toBeTruthy();
 });
 
 test("looks a cloud session's links up on this computer, since its file list does not say which are published", async () => {
 	const inspect = vi.spyOn(aoBridge.cloudShare, "inspect").mockResolvedValue({ name: "report.html", unsupported: false, fingerprint: "f", shareId: "share-1" });
 	render(withQueries(<SessionArchiveDialog open onOpenChange={vi.fn()} onConfirm={vi.fn()} session={cloudSession} trigger={<span />} />));
 
-	expect(await screen.findByText(/is published; its link will stop working/)).toBeInTheDocument();
+	expect(await screen.findByText(/public link will stop working/)).toBeInTheDocument();
 	expect(inspect).toHaveBeenCalledWith(expect.objectContaining({ source: "cloud", orgId: "org-1", sessionId: "session-1", path: "report.html", baseUrl: "https://cp.test" }), { linkOnly: true });
 	inspect.mockRestore();
 });
@@ -73,6 +73,6 @@ test("counts artifacts as the lists show them, and says the delete takes their o
 	} as WorkspaceSession;
 	render(<SessionArchiveDialog open onOpenChange={vi.fn()} onConfirm={vi.fn()} session={local} trigger={<span />} />);
 
-	expect(screen.getByRole("checkbox", { name: "Delete 2 artifacts" })).toBeInTheDocument();
-	expect(screen.getByText(/The other files in their folder are deleted too\./)).toBeInTheDocument();
+	expect(screen.getByRole("checkbox", { name: "Also delete 2 artifacts" })).toBeInTheDocument();
+	expect(screen.getByText(/Other files in their folder go too\./)).toBeInTheDocument();
 });

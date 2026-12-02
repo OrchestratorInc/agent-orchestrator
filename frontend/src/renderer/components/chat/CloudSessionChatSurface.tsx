@@ -11,6 +11,7 @@ import { useCloudOffering } from "../../hooks/useCloudOffering";
 import { MENTIONS_FEATURE, QUEUED_DELETE_FEATURE, QUEUED_EDIT_FEATURE, QUEUED_STEER_FEATURE } from "../../lib/cloud-offering";
 import type { ShellTerminal } from "../../hooks/useShellTerminals";
 import { useRestoreSession } from "../../hooks/useRestoreSession";
+import { SessionRestoreComposerRow } from "../SessionRestoreComposerRow";
 import { useCloudSessionStartRequestInFlight, useCloudWorkspaceReady } from "../../hooks/useCloudWorkspaceReady";
 import { WORKER_STARTING_CODE, cloudWorkerReadRetry, cloudWorkerRequest, cloudWorkerStartingRetryDelay, cloudWorkerStartingWaits, recordCloudWorkspaceStartupEvent } from "../../lib/cloud-worker-starting";
 import { useChatMessageFocus, useChatNavigationRequest, type ChatMessageFocusTarget } from "../../hooks/useChatMessageFocus";
@@ -3053,18 +3054,23 @@ export function CloudSessionChatSurface({
 							: modelsError
 			}
 			headerActions={headerActions}
-			composerNotice={switchError ? (
-				<ComposerErrorNotice
-					title={appI18n.t("agentSwitch.couldNotSwitch")}
-					message={apiErrorMessage(switchError)}
-					onDismiss={() => setSwitchError(undefined)}
-				/>
-			) : planRefusal?.key === refusalKey || live ? (
+			composerNotice={
 				<>
-					{planRefusal?.key === refusalKey && <PlanLimitNotice code={planRefusal.code} shared={cloud?.shared === true} onDismiss={() => setPlanRefusal(undefined)} />}
-					{live && <SharedComposerNotice live={live} lease={lease} userId={me} />}
+					<SessionRestoreComposerRow key={`restore-row-${session.id}`} session={session} readOnly={readOnly} />
+					{switchError ? (
+						<ComposerErrorNotice
+							title={appI18n.t("agentSwitch.couldNotSwitch")}
+							message={apiErrorMessage(switchError)}
+							onDismiss={() => setSwitchError(undefined)}
+						/>
+					) : planRefusal?.key === refusalKey || live ? (
+						<>
+							{planRefusal?.key === refusalKey && <PlanLimitNotice code={planRefusal.code} shared={cloud?.shared === true} onDismiss={() => setPlanRefusal(undefined)} />}
+							{live && <SharedComposerNotice live={live} lease={lease} userId={me} />}
+						</>
+					) : null}
 				</>
-			) : undefined}
+			}
 			// Only the sharer's organization can restore it, and a message to an archived
 			// session would wait unanswered, so a guest cannot send one whatever their role.
 			composerLockedPlaceholder={session.isTerminated === true && cloud?.shared

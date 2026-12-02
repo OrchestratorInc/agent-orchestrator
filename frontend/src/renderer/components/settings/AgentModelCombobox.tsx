@@ -341,7 +341,7 @@ export function AgentModelCombobox({
 					{effortInMenu && showEffortInTrigger && <span className="shrink-0 text-settings-muted"> · {currentEffortLabel}</span>}
 					{variant?.variant.effort && tuning && showEffortInTrigger && <span className="shrink-0 text-settings-muted"> · {formatEffortLabel(variant.variant.effort, t)}</span>}
 					<ChevronDown
-						className="size-icon-sm shrink-0 opacity-70 transition-transform duration-300 ease-out group-data-[state=open]/agent-model-trigger:rotate-180"
+						className="size-icon-sm shrink-0 opacity-70 transition-transform duration-slow ease-out group-data-[state=open]/agent-model-trigger:rotate-180"
 						aria-hidden="true"
 					/>
 				</Pressable>
