@@ -31,7 +31,7 @@ import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID } from "../../types/workspa
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { BotLookPopover } from "./BotLookPopover";
-import { BotRepoAdder } from "./BotRepoAdder";
+import { useBotRepoAdding } from "./BotRepoAdder";
 
 const LETTERS = ["A", "B", "C", "D", "E", "F"];
 
@@ -105,8 +105,6 @@ type Choice = {
 	checked?: boolean;
 	/** Opens a field for the user's own words. */
 	field?: { placeholder: string; onSubmit: (text: string) => void };
-	/** Renders the choice as the trigger of the repo adder. */
-	adder?: { existingPaths: readonly string[]; onAdd: (path: string) => Promise<unknown> };
 	onChoose?: () => void;
 };
 
@@ -146,7 +144,6 @@ function QuestionCard({ question, choices, busy, error, footer }: {
 	footer?: ReactNode;
 }) {
 	const cardRef = useRef<HTMLDivElement>(null);
-	const adderRef = useRef<HTMLButtonElement>(null);
 	const [active, setActive] = useState(0);
 	const [fieldOpen, setFieldOpen] = useState<string>();
 	const [draft, setDraft] = useState("");
@@ -163,12 +160,6 @@ function QuestionCard({ question, choices, busy, error, footer }: {
 		setActive(index);
 		if (choice.field) {
 			setFieldOpen(choice.id);
-			return;
-		}
-		if (choice.adder) {
-			// The adder is a menu: open it as its trigger's Enter would.
-			adderRef.current?.focus();
-			adderRef.current?.dispatchEvent(new globalThis.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
 			return;
 		}
 		choice.onChoose?.();
@@ -236,22 +227,6 @@ function QuestionCard({ question, choices, busy, error, footer }: {
 							</li>
 						);
 					}
-					if (choice.adder) {
-						return (
-							<li key={choice.id} className="flex flex-col">
-								<BotRepoAdder
-									disabled={busy}
-									existingPaths={choice.adder.existingPaths}
-									onAdd={choice.adder.onAdd}
-									trigger={
-										<button ref={adderRef} type="button" className={choiceClass(active === index)} onMouseEnter={() => setActive(index)}>
-											<ChoiceBody letter={letter} choice={choice} />
-										</button>
-									}
-								/>
-							</li>
-						);
-					}
 					return (
 						<li key={choice.id}>
 							<button
@@ -295,7 +270,8 @@ export function BotSetup({ bot, record, onRecord }: {
 	const [error, setError] = useState<string>();
 	const [typed, setTyped] = useState("");
 	const step = openSetupStep(record);
-	const severalRepos = botRoleWorksInSeveralRepos(setupRole(record));
+	// Only the question's wording depends on the role: every bot can pick several repos.
+	const coordinates = botRoleWorksInSeveralRepos(setupRole(record));
 	const busy = update.isPending || replaceRepos.isPending;
 	const { character } = parseBotLook(bot.color);
 
@@ -306,7 +282,7 @@ export function BotSetup({ bot, record, onRecord }: {
 		[workspaces],
 	);
 	const candidates = useMemo(() => botRepoCandidates(bots, projects), [bots, projects]);
-	// Repos picked for an orchestrator before Continue; it starts from the bot's own.
+	// Repos picked before Continue; it starts from the bot's own.
 	const [picked, setPicked] = useState<string[]>(() => bot.repos.map((repo) => repo.path));
 	const [added, setAdded] = useState<{ path: string; name: string }[]>([]);
 	useEffect(() => setError(undefined), [step]);
@@ -351,14 +327,11 @@ export function BotSetup({ bot, record, onRecord }: {
 			() => answerSetup(record, "repos", { names: paths.map(nameOf) }),
 		);
 	const reposLater = () => onRecord(answerSetup(record, "repos", { later: true }));
-	const addRepo = async (path: string) => {
-		if (severalRepos) {
-			setAdded((current) => (current.some((repo) => repo.path === path) ? current : [...current, { path, name: nameOf(path) }]));
-			setPicked((current) => (current.includes(path) ? current : [...current, path]));
-			return;
-		}
-		await setRepos([path]);
+	const addRepo = (path: string) => {
+		setAdded((current) => (current.some((repo) => repo.path === path) ? current : [...current, { path, name: nameOf(path) }]));
+		setPicked((current) => (current.includes(path) ? current : [...current, path]));
 	};
+	const adding = useBotRepoAdding({ onAdd: addRepo, existingPaths: picked });
 
 	const onTyped = (event: FormEvent) => {
 		event.preventDefault();
@@ -367,7 +340,7 @@ export function BotSetup({ bot, record, onRecord }: {
 		setTyped("");
 		if (step === "role") void pickRole("custom", text);
 		else if (step === "job") void pickJob(text);
-		else void addRepo(text);
+		else addRepo(text);
 	};
 
 	let choices: Choice[] = [];
@@ -397,21 +370,18 @@ export function BotSetup({ bot, record, onRecord }: {
 				label: repo.name,
 				hint: repo.path,
 				badge: repo.lastUsed ? t("bots.setup.lastUsed") : undefined,
-				checked: severalRepos ? picked.includes(repo.path) : undefined,
-				onChoose: severalRepos
-					? () => setPicked((current) => (current.includes(repo.path) ? current.filter((path) => path !== repo.path) : [...current, repo.path]))
-					: () => void setRepos([repo.path]),
+				checked: picked.includes(repo.path),
+				onChoose: () => setPicked((current) => (current.includes(repo.path) ? current.filter((path) => path !== repo.path) : [...current, repo.path])),
 			})),
-			{ id: "another", label: t("bots.setup.otherRepo"), adder: { existingPaths: severalRepos ? picked : [], onAdd: addRepo } },
+			{ id: "folder", label: t("bots.repos.openFolder"), onChoose: adding.openFolder },
+			{ id: "clone", label: t("bots.repos.clone"), onChoose: adding.openClone },
 			{ id: "later", label: t("bots.setup.later"), onChoose: reposLater },
 		];
-		if (severalRepos) {
-			footer = (
-				<Button variant="primary" size="sm" disabled={busy || picked.length === 0} onClick={() => void setRepos(picked)}>
-					{t("bots.setup.continue")}
-				</Button>
-			);
-		}
+		footer = (
+			<Button variant="primary" size="sm" disabled={busy || picked.length === 0} onClick={() => void setRepos(picked)}>
+				{t("bots.setup.continue")}
+			</Button>
+		);
 	}
 
 	return (
@@ -434,13 +404,14 @@ export function BotSetup({ bot, record, onRecord }: {
 					<BotSetupRecords record={record} disabled={busy} onChange={(answered) => onRecord(reopenSetupStep(record, answered))} />
 					{step ? (
 						<QuestionCard
-							question={step === "role" ? t("bots.setup.roleQuestion") : step === "job" ? t("bots.setup.focusQuestion") : severalRepos ? t("bots.setup.reposQuestion") : t("bots.setup.repoQuestion")}
+							question={step === "role" ? t("bots.setup.roleQuestion") : step === "job" ? t("bots.setup.focusQuestion") : coordinates ? t("bots.setup.reposQuestion") : t("bots.setup.repoQuestion")}
 							choices={choices}
 							busy={busy}
 							error={error}
 							footer={footer}
 						/>
 					) : null}
+					{adding.elements}
 				</div>
 			</div>
 			<form onSubmit={onTyped} className="mx-auto flex w-full max-w-2xl items-center gap-2 px-4 pb-4">

@@ -5,9 +5,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot } from "../../hooks/useBots";
 import type { BotSetupRecord } from "../../lib/bot-setup";
 
-const { updateRole, replaceRepos, state } = vi.hoisted(() => ({
+const { updateRole, replaceRepos, openClone, state } = vi.hoisted(() => ({
 	updateRole: vi.fn(),
 	replaceRepos: vi.fn(),
+	openClone: vi.fn(),
 	state: { bots: [] as unknown[], workspaces: [] as unknown[] },
 }));
 
@@ -20,12 +21,7 @@ vi.mock("../../hooks/useBots", async (importOriginal) => ({
 vi.mock("../../hooks/useWorkspaceQuery", () => ({ useWorkspaceQuery: () => ({ data: state.workspaces }) }));
 vi.mock("./BotLookPopover", () => ({ BotLookPopover: () => <span>look</span> }));
 vi.mock("./BotRepoAdder", () => ({
-	BotRepoAdder: ({ trigger, onAdd }: { trigger: React.ReactNode; onAdd: (path: string) => Promise<unknown> }) => (
-		<div>
-			{trigger}
-			<button type="button" onClick={() => void onAdd("/src/new")}>pick folder</button>
-		</div>
-	),
+	useBotRepoAdding: ({ onAdd }: { onAdd: (path: string) => void }) => ({ openFolder: () => onAdd("/src/new"), openClone, elements: null }),
 }));
 
 import { BotSetup } from "./BotSetup";
@@ -56,6 +52,7 @@ describe("BotSetup", () => {
 	beforeEach(() => {
 		updateRole.mockReset().mockResolvedValue({});
 		replaceRepos.mockReset().mockResolvedValue({});
+		openClone.mockReset();
 		state.bots = [{ ...bot, id: "b0", repos: [usedRepo("/src/web", "web", "2026-11-30T00:00:00Z")] }];
 		state.workspaces = [{ id: "p1", name: "api", path: "/src/api", kind: "local", sessions: [] }];
 		latest = {};
@@ -75,7 +72,7 @@ describe("BotSetup", () => {
 		]);
 	});
 
-	it("saves a picked role in the bot's whole settings, collapses it with Change, and asks for one repo, last used first", async () => {
+	it("saves a picked role in the bot's whole settings, collapses it with Change, and offers repos last used first", async () => {
 		render(<Harness />);
 		await userEvent.click(screen.getByRole("button", { name: /Quick helper/ }));
 		expect(updateRole).toHaveBeenCalledWith({ botId: "b1", settings: { version: 1, rules: "Be brief", role: "quick" } });
@@ -84,15 +81,41 @@ describe("BotSetup", () => {
 		expect(answers).toHaveTextContent("What role should I take on?");
 		expect(answers).toHaveTextContent("Quick helper");
 		expect(within(answers).getByRole("button", { name: "Change" })).toBeInTheDocument();
-		const card = screen.getByRole("group", { name: "Which repo should I work in?" });
-		const choices = within(card).getAllByRole("button").map((button) => button.textContent).filter((text) => text !== "pick folder");
+		const card = screen.getByRole("group", { name: "Which repos should I work in?" });
+		const choices = within(card).getAllByRole("button").map((button) => button.textContent);
 		expect(choices[0]).toContain("web");
 		expect(choices[0]).toContain("Last used");
 		expect(choices[1]).toContain("api");
-		expect(choices.slice(2)).toEqual([expect.stringContaining("Another repo"), expect.stringContaining("Add later")]);
+		expect(choices.slice(2)).toEqual([
+			expect.stringContaining("Open a local folder"),
+			expect.stringContaining("Clone a repo"),
+			expect.stringContaining("Add later"),
+			"Continue",
+		]);
+	});
+
+	it("lets any role pick several repos, from the list and a local folder, then Continue", async () => {
+		render(<Harness initial={{ role: { role: "quick" } }} />);
+		const card = screen.getByRole("group", { name: "Which repos should I work in?" });
+		const continueButton = within(card).getByRole("button", { name: "Continue" });
+		expect(continueButton).toBeDisabled();
 		await userEvent.click(within(card).getByRole("button", { name: /web/ }));
-		expect(replaceRepos).toHaveBeenCalledWith({ botId: "b1", repos: [{ path: "/src/web" }] });
-		expect(latest).toMatchObject({ repos: { names: ["web"] }, done: true });
+		await userEvent.click(within(card).getByRole("button", { name: /Open a local folder/ }));
+		expect(within(card).getByRole("button", { name: /new/ })).toHaveAttribute("aria-pressed", "true");
+		expect(replaceRepos).not.toHaveBeenCalled();
+		await userEvent.click(continueButton);
+		expect(replaceRepos).toHaveBeenCalledWith({ botId: "b1", repos: [{ path: "/src/web" }, { path: "/src/new" }] });
+		expect(latest).toMatchObject({ repos: { names: ["web", "new"] }, done: true });
+	});
+
+	it("opens the clone dialog from Clone a repo, by click or letter", async () => {
+		render(<Harness initial={{ role: { role: "quick" } }} />);
+		const card = screen.getByRole("group", { name: "Which repos should I work in?" });
+		await userEvent.click(within(card).getByRole("button", { name: /Clone a repo/ }));
+		expect(openClone).toHaveBeenCalledTimes(1);
+		card.focus();
+		await userEvent.keyboard("d");
+		expect(openClone).toHaveBeenCalledTimes(2);
 	});
 
 	it("answers by letter key, and with the arrows and Enter", async () => {
@@ -114,7 +137,7 @@ describe("BotSetup", () => {
 		const card = screen.getByRole("group", { name: "What's the one job I should own?" });
 		await userEvent.click(within(card).getByRole("button", { name: "Review pull requests" }));
 		expect(updateRole).toHaveBeenLastCalledWith({ botId: "b1", settings: { version: 1, rules: "Be brief", role: "specialist", roleDetail: "Review pull requests" } });
-		expect(screen.getByRole("group", { name: "Which repo should I work in?" })).toBeInTheDocument();
+		expect(screen.getByRole("group", { name: "Which repos should I work in?" })).toBeInTheDocument();
 	});
 
 	it("saves Something else from its field on Enter, in the user's words", async () => {
@@ -138,7 +161,7 @@ describe("BotSetup", () => {
 		expect(continueButton).toBeDisabled();
 		await userEvent.click(within(card).getByRole("button", { name: /web/ }));
 		await userEvent.click(within(card).getByRole("button", { name: /api/ }));
-		await userEvent.click(within(card).getByRole("button", { name: "pick folder" }));
+		await userEvent.click(within(card).getByRole("button", { name: /Open a local folder/ }));
 		expect(within(card).getByRole("button", { name: /new/ })).toHaveAttribute("aria-pressed", "true");
 		expect(replaceRepos).not.toHaveBeenCalled();
 		await userEvent.click(continueButton);

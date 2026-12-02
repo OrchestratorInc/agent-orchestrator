@@ -5534,7 +5534,6 @@
 	"bots.setup.other": "기타",
 	"bots.setup.otherPlaceholder": "역할을 설명하세요",
 	"bots.setup.jobPlaceholder": "일을 설명하세요",
-	"bots.setup.otherRepo": "다른 저장소",
 	"bots.setup.later": "나중에 추가",
 	"bots.setup.lastUsed": "최근 사용",
 	"bots.setup.change": "변경",

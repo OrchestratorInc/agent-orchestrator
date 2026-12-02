@@ -18,23 +18,16 @@ function isAbort(error: unknown) {
 }
 
 /**
- * Adds a repo to a bot from a local folder or a clone URL, with the same
+ * Adding a repo to a bot from a local folder or a clone URL, with the same
  * folder picker and Clone Repository dialog projects use. A clone is checked
  * out without registering a project, then handed to the bot by path: bots
- * never create or read projects.
+ * never create or read projects. `elements` holds the clone dialog and the
+ * folder error, to render wherever the actions are offered.
  */
-export function BotRepoAdder({
-	onAdd,
-	disabled,
-	existingPaths = [],
-	trigger,
-}: {
+export function useBotRepoAdding({ onAdd, existingPaths = [] }: {
 	/** Adds the repo at this absolute path; a rejection is shown to the user. */
 	onAdd: (path: string) => Promise<unknown> | unknown;
-	disabled?: boolean;
 	existingPaths?: readonly string[];
-	/** Replaces the default "Add repo" button. */
-	trigger?: ReactNode;
 }) {
 	const { t } = useTranslation();
 	const clone = usePreparedClone();
@@ -86,28 +79,8 @@ export function BotRepoAdder({
 		}
 	};
 
-	return (
+	const elements = (
 		<>
-			<DropdownMenu>
-				<DropdownMenuTrigger asChild disabled={disabled}>
-					{trigger ?? (
-						<Button variant="ghost" size="sm">
-							<Plus aria-hidden="true" />
-							{t("bots.repos.add")}
-						</Button>
-					)}
-				</DropdownMenuTrigger>
-				<DropdownMenuContent align="start">
-					<DropdownMenuItem onSelect={() => void openFolder()}>
-						<FolderOpen aria-hidden="true" />
-						{t("bots.repos.openFolder")}
-					</DropdownMenuItem>
-					<DropdownMenuItem onSelect={() => setCloneOpen(true)}>
-						<GitBranch aria-hidden="true" />
-						{t("bots.repos.clone")}
-					</DropdownMenuItem>
-				</DropdownMenuContent>
-			</DropdownMenu>
 			{folderError ? (
 				<p role="alert" className="text-sm text-error">{folderError}</p>
 			) : null}
@@ -134,6 +107,51 @@ export function BotRepoAdder({
 				onContinue={(selection) => void cloneAndAdd(selection)}
 				onError={setError}
 			/>
+		</>
+	);
+
+	return { openFolder: () => void openFolder(), openClone: () => setCloneOpen(true), elements };
+}
+
+/** The "Add repo" menu: open a local folder, or clone a repo. */
+export function BotRepoAdder({
+	onAdd,
+	disabled,
+	existingPaths = [],
+	trigger,
+}: {
+	/** Adds the repo at this absolute path; a rejection is shown to the user. */
+	onAdd: (path: string) => Promise<unknown> | unknown;
+	disabled?: boolean;
+	existingPaths?: readonly string[];
+	/** Replaces the default "Add repo" button. */
+	trigger?: ReactNode;
+}) {
+	const { t } = useTranslation();
+	const adding = useBotRepoAdding({ onAdd, existingPaths });
+	return (
+		<>
+			<DropdownMenu>
+				<DropdownMenuTrigger asChild disabled={disabled}>
+					{trigger ?? (
+						<Button variant="ghost" size="sm">
+							<Plus aria-hidden="true" />
+							{t("bots.repos.add")}
+						</Button>
+					)}
+				</DropdownMenuTrigger>
+				<DropdownMenuContent align="start">
+					<DropdownMenuItem onSelect={adding.openFolder}>
+						<FolderOpen aria-hidden="true" />
+						{t("bots.repos.openFolder")}
+					</DropdownMenuItem>
+					<DropdownMenuItem onSelect={adding.openClone}>
+						<GitBranch aria-hidden="true" />
+						{t("bots.repos.clone")}
+					</DropdownMenuItem>
+				</DropdownMenuContent>
+			</DropdownMenu>
+			{adding.elements}
 		</>
 	);
 }
