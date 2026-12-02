@@ -6705,6 +6705,12 @@ export interface components {
         ControllersResolveReviewCommentResponse: {
             ok: boolean;
         };
+        ControllersRestoreSessionRequest: {
+            /** @description Reasoning effort to restore on; empty keeps the saved one when the model offers it. Control characters are removed and surrounding whitespace trimmed, then a value over 256 bytes is refused with 400 RESTORE_PICK_TOO_LONG. */
+            effort?: string;
+            /** @description Model to restore on; empty keeps the saved one. Control characters are removed and surrounding whitespace trimmed, then a value over 256 bytes is refused with 400 RESTORE_PICK_TOO_LONG. */
+            model?: string;
+        };
         ControllersReviewerMemoryResponse: {
             harness: string;
             memory: components["schemas"]["SessionMemoryResponse"];
@@ -26224,7 +26230,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ControllersRestoreSessionRequest"];
+            };
+        };
         responses: {
             /** @description OK */
             200: {
@@ -26233,6 +26243,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RestoreSessionResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
                 };
             };
             /** @description Not Found */
