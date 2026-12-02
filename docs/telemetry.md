@@ -360,14 +360,27 @@ random `project_telemetry_id`.
 
 Every desktop and daemon event that carries `project_id_hash` also carries
 `project_key`, so one project groups under one value whichever process sent
-the event. The desktop interface, the daemon and AO Cloud compute it the same
-way: the unsalted SHA-256 hex digest of the trimmed project ID, 64 characters
-like `session_id_hash`. A blank project ID (a standalone session) has none.
-`project_id_hash` keeps its earlier meaning for continuity. Because
-`project_key` is unsalted, a short, common local project name can be guessed
-from it, as it already could from the desktop interface's `project_id_hash`;
-an AO Cloud project ID is a random UUID. The expected values are pinned in
-`contracts/telemetry/project-key.json`.
+the event. It is 64 hex characters like `session_id_hash`, and its form
+depends on where the project lives:
+
+- A local project's ID is its folder name, which a list of public repository
+  names could recover from a plain hash. Its `project_key` is therefore salted
+  per installation: the SHA-256 hex digest of the install ID, a colon and the
+  trimmed project ID. The daemon and the desktop interface compute it the same
+  way, so a local project groups under one value across both, but the key
+  cannot be reversed and does not join across installations. On the daemon it
+  equals the existing `project_id_hash`.
+- An AO Cloud project's ID is a random UUID. Its `project_key` is the unsalted
+  SHA-256 hex digest of the trimmed ID, which AO Cloud computes the same way
+  for its server-side events, so the desktop's events for a Cloud project join
+  them.
+
+A blank project ID (a standalone session) has none, and neither does a local
+project's event sent before the desktop interface has its install ID.
+`project_id_hash` keeps its earlier meaning for continuity: salted on the
+daemon, and on the desktop interface the unsalted digest, from which a short,
+common local project name can still be guessed. The expected values are
+pinned in `contracts/telemetry/project-key.json`.
 
 Desktop and daemon events carry `days_since_install` when the persisted install
 ID file has a valid timestamp. The daemon reads it at export time; the desktop
@@ -1761,10 +1774,14 @@ that waitlist as described in the [privacy policy](https://orchestrator.inc/priv
   or account switch, its anonymous `distinct_id` changes to avoid attributing
   new anonymous events to the previous person.
 - Project and session identifiers included in telemetry are one-way hashed.
-  Daemon `project_id_hash` is salted by the random install ID. `project_key`
-  and `session_id_hash` are unsalted, so the same project or session groups
-  across the desktop, the daemon and AO Cloud. Hashing hides the plain text
-  while allowing related events to be grouped.
+  Daemon `project_id_hash` is salted by the random install ID. A local
+  project's `project_key` is salted by the install ID too, so it groups the
+  desktop's and the daemon's events for that project but cannot be reversed or
+  joined across installations. An AO Cloud project's `project_key` is an
+  unsalted hash of its random ID, and `session_id_hash` is unsalted, so the
+  same Cloud project or session groups across the desktop, the daemon and AO
+  Cloud. Hashing hides the plain text while allowing related events to be
+  grouped.
 - Absolute local paths and local application URLs detected in desktop events
   are replaced with redaction markers before the events are sent.
 - Daemon events sent to PostHog and mobile events accept a fixed set of
@@ -2192,7 +2209,7 @@ renamed event. Events not listed keep their names.
 | (new) | other `ao.artifacts.*` events (see "Artifacts") |
 | (new) | `ao.surfaces.viewed`, `ao.features.first_used`, `ao.ui.usage_summary`, `ao.ui.error_shown`, `ao.ui.rage_clicked` (see "UI usage") |
 | (new) | `ao.sessions.first_output` with `first_output_ms` (see "How sessions start and end") |
-| (new property) | `project_key` on every event that carries `project_id_hash`; `session_id_hash` on `ao.orchestrators.spawned` and on an asynchronous start's `ao.sessions.spawn_failed` and `ao.sessions.spawn_cancelled` |
+| (new property) | `project_key` on every event that carries `project_id_hash` (salted per install for a local project); `session_id_hash` on `ao.orchestrators.spawned` and on an asynchronous start's `ao.sessions.spawn_failed` and `ao.sessions.spawn_cancelled` |
 | (new, AO Cloud) | `cloud.*` server-side product events (see "AO Cloud server-side product events") |
 
 

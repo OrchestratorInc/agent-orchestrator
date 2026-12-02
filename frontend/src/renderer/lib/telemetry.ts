@@ -920,27 +920,77 @@ export async function hashedTelemetryID(value: unknown): Promise<string | undefi
 const PROJECT_KEY_LENGTH = 64;
 const PROJECT_KEY_PATTERN = /^[0-9a-f]{64}$/;
 
-/**
- * project_key is the project grouping the renderer, the daemon and AO Cloud
- * compute the same way (the daemon's projectKey in adapters/telemetry), so one
- * project groups under one value whichever process sent the event: the
- * unsalted SHA-256 hex digest of the trimmed project ID.
- * contracts/telemetry/project-key.json pins the result for both.
- */
-export async function projectKey(value: unknown): Promise<string | undefined> {
-	const key = (await hashedTelemetryID(value))?.slice(0, PROJECT_KEY_LENGTH);
+function asProjectKey(digest: string | undefined): string | undefined {
+	const key = digest?.slice(0, PROJECT_KEY_LENGTH);
 	return key && PROJECT_KEY_PATTERN.test(key) ? key : undefined;
 }
 
 /**
- * The project hashes an event carries: project_id_hash, kept for continuity,
- * and project_key beside it. Both are the same digest in the renderer.
+ * project_key groups one project's events under one value whichever process
+ * sent them. Its form depends on where the project lives, and
+ * contracts/telemetry/project-key.json pins both:
+ *
+ * - An AO Cloud project's ID is a random UUID, so its key is the unsalted
+ *   SHA-256 hex digest of the trimmed ID (this function), which AO Cloud
+ *   computes the same way to join its server-side events.
+ * - A local project's ID is its lowercased folder name, which a dictionary of
+ *   public repository names would reverse, so its key is salted with the
+ *   install ID (localProjectKey).
  */
-async function projectHashProperties(projectId: unknown): Promise<TelemetryProperties> {
+export async function cloudProjectKey(projectId: unknown): Promise<string | undefined> {
+	return asProjectKey(await hashedTelemetryID(projectId));
+}
+
+/**
+ * A local project's project_key: the SHA-256 hex digest of the trimmed install
+ * ID, a colon and the trimmed project ID, exactly as the daemon computes it
+ * (projectKey in adapters/telemetry). Keyed by the install, it cannot be
+ * reversed with a dictionary or joined across installs. None without an
+ * install ID: a local project never falls back to the unsalted form.
+ */
+export async function localProjectKey(salt: unknown, projectId: unknown): Promise<string | undefined> {
+	if (typeof salt !== "string" || typeof projectId !== "string") return undefined;
+	const install = salt.trim();
+	const id = projectId.trim();
+	if (!install || !id) return undefined;
+	return asProjectKey(await sha256Hex(`${install}:${id}`));
+}
+
+/**
+ * The install ID that salts a local project's key. It arrives with the
+ * telemetry bootstrap, so an event sanitized while init is in flight waits for
+ * it; with no init under way there is no salt and the event carries no key.
+ */
+async function projectKeySalt(): Promise<string> {
+	if (!installId && initPromise) await initPromise;
+	return installId;
+}
+
+/**
+ * Whether an event's project_id names an AO Cloud project. The cloud events
+ * always do; an event a local or a cloud project can send (a task, a session
+ * kill, a project removal, an exception) says so with `cloud_project: true`,
+ * which is read here and never exported. Anything else is a local project.
+ */
+function namesCloudProject(properties?: TelemetryProperties): boolean {
+	return properties?.cloud_project === true;
+}
+
+/**
+ * The project hashes an event carries: project_id_hash, kept for continuity
+ * (the unsalted digest in the renderer), and project_key beside it, in the
+ * form for a cloud or a local project.
+ */
+async function projectHashProperties(projectId: unknown, cloud: boolean): Promise<TelemetryProperties> {
 	const hash = await hashedTelemetryID(projectId);
 	if (!hash) return {};
-	const key = await projectKey(projectId);
+	const key = cloud ? await cloudProjectKey(projectId) : await localProjectKey(await projectKeySalt(), projectId);
 	return key ? { project_id_hash: hash, project_key: key } : { project_id_hash: hash };
+}
+
+/** Sets the install ID that salts local project keys, for tests that never run init. */
+export function setTelemetryInstallIdForTest(id: string): void {
+	installId = id;
 }
 
 function sanitizePostHogValue(value: unknown): unknown {
@@ -987,7 +1037,7 @@ async function sanitizeRendererContextProperties(properties?: TelemetryPropertie
 	if (typeof properties?.unhandled === "boolean") {
 		safe.unhandled = properties.unhandled;
 	}
-	Object.assign(safe, await projectHashProperties(properties?.project_id));
+	Object.assign(safe, await projectHashProperties(properties?.project_id, namesCloudProject(properties)));
 	const sessionIDHash = await hashedTelemetryID(properties?.session_id);
 	if (sessionIDHash) {
 		safe.session_id_hash = sessionIDHash;
@@ -1048,7 +1098,8 @@ async function sanitizeCloudFunnelProperties(event: string, properties?: Telemet
 		case "ao.renderer.cloud_session_ready":
 		case "ao.renderer.cloud_session_failed": {
 			safe.provider = enumValue(properties?.provider, CLOUD_PROVIDERS, "other");
-			Object.assign(safe, await projectHashProperties(properties?.project_id));
+			// These name AO Cloud projects only.
+			Object.assign(safe, await projectHashProperties(properties?.project_id, true));
 			if (event !== "ao.renderer.cloud_project_created") {
 				safe.session_kind = enumValue(properties?.session_kind, CLOUD_SESSION_KINDS, "other");
 			}
@@ -1227,7 +1278,7 @@ export async function sanitizeRendererProperties(
 		case "ao.sessions.kill_failed":
 		case "ao.settings.saved":
 		case "ao.renderer.settings_save_failed": {
-			Object.assign(safe, await projectHashProperties(properties?.project_id));
+			Object.assign(safe, await projectHashProperties(properties?.project_id, namesCloudProject(properties)));
 			if ((event === "ao.tasks.create_failed" || event === "ao.tasks.created") && properties?.scope === "standalone") {
 				safe.scope = "standalone";
 			}
@@ -1237,7 +1288,7 @@ export async function sanitizeRendererProperties(
 		case "ao.renderer.cloud_orchestrator_spawn_failed": {
 			// Cloud orchestrator spawns are the adoption signal for the hosted
 			// offering's core loop; only a hashed project id rides along.
-			Object.assign(safe, await projectHashProperties(properties?.project_id));
+			Object.assign(safe, await projectHashProperties(properties?.project_id, true));
 			break;
 		}
 		case "ao.renderer.cloud_workers_viewed":
@@ -1252,7 +1303,7 @@ export async function sanitizeRendererProperties(
 			break;
 		case "ao.orchestrators.spawned":
 		case "ao.orchestrators.spawn_failed": {
-			Object.assign(safe, await projectHashProperties(properties?.project_id));
+			Object.assign(safe, await projectHashProperties(properties?.project_id, namesCloudProject(properties)));
 			// The orchestrator session a spawn answered with. It joins the daemon's
 			// ao.sessions.spawned and keys the once-per-session limit
 			// (reserveSessionLifecycleCapture).
@@ -1271,7 +1322,7 @@ export async function sanitizeRendererProperties(
 		case "ao.renderer.automation_create_failed": {
 			// Which kind of automation a prompt describes stays on the machine;
 			// only the schedule shape and a size band ride along.
-			Object.assign(safe, await projectHashProperties(properties?.project_id));
+			Object.assign(safe, await projectHashProperties(properties?.project_id, namesCloudProject(properties)));
 			if (typeof properties?.schedule_preset === "string" && AUTOMATION_SCHEDULE_PRESET_SET.has(properties.schedule_preset)) {
 				safe.schedule_preset = properties.schedule_preset;
 			}
@@ -1362,7 +1413,8 @@ export async function sanitizeRendererProperties(
 			break;
 		}
 		case "ao.editor.opened": {
-			Object.assign(safe, await projectHashProperties(properties?.project_id));
+			// An editor opens a local checkout, so these name local projects only.
+			Object.assign(safe, await projectHashProperties(properties?.project_id, false));
 			if (typeof properties?.editor_id === "string" && EDITOR_ID_SET.has(properties.editor_id)) {
 				safe.editor_id = properties.editor_id;
 			}
@@ -1372,7 +1424,7 @@ export async function sanitizeRendererProperties(
 			break;
 		}
 		case "ao.renderer.open_in_editor_failed": {
-			Object.assign(safe, await projectHashProperties(properties?.project_id));
+			Object.assign(safe, await projectHashProperties(properties?.project_id, false));
 			break;
 		}
 		case "ao.renderer.session_state_unknown":

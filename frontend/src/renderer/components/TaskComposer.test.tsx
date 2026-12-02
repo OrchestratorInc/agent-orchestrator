@@ -1451,7 +1451,8 @@ describe("TaskComposer", () => {
 		expect(await screen.findByRole("alert")).toHaveTextContent("File attachments are not supported for cloud tasks yet.");
 		expect(onCreated).not.toHaveBeenCalled();
 		expect(h.post).not.toHaveBeenCalled();
-		expect(h.capture).toHaveBeenCalledWith("ao.tasks.create_failed", { project_id: "cloud-1" });
+		// A cloud project's id is marked, so its project_key takes the unsalted cloud form.
+		expect(h.capture).toHaveBeenCalledWith("ao.tasks.create_failed", { project_id: "cloud-1", cloud_project: true });
 	});
 
 	it("starts a cloud task in the default session mode, as a local task does", async () => {

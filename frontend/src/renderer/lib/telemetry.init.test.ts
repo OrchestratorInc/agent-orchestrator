@@ -20,6 +20,10 @@ const posthogStub = {
 	reloadFeatureFlags: vi.fn(),
 };
 
+// contracts/telemetry/project-key.json: "my-app" salted with INSTALL_ID.
+const INSTALL_ID = "0b9f6a2e-5c1d-4e8a-9f3b-7d2c4a6e8b10";
+const LOCAL_MY_APP_DIGEST = "e7a774bf695658bc69b4ad09e0e6465c336076b75f000af117bc141bfa3a2bd6";
+
 function mockPosthog() {
 	vi.doMock("posthog-js/dist/module.full.no-external", () => ({
 		default: posthogStub,
@@ -33,18 +37,26 @@ describe("initTelemetry recovery", () => {
 		vi.clearAllMocks();
 	});
 
-	async function initializedUpdateCapture() {
-		localStorage.clear();
-		mockPosthog();
+	function mockBridge(extra: Record<string, unknown> = {}, gate?: Promise<void>) {
 		vi.doMock("./bridge", () => ({
 			aoBridge: {
-				telemetry: { getBootstrap: vi.fn(async () => ({
-					appVersion: "1.2.3", platform: "darwin", distinctId: "ins_test",
-					disabledEvents: [], eventsEnabled: true, consentGeneration: "generation-1",
-				})) },
+				telemetry: { getBootstrap: vi.fn(async () => {
+					await gate;
+					return {
+						appVersion: "1.2.3", platform: "darwin", distinctId: "ins_test",
+						disabledEvents: [], eventsEnabled: true, consentGeneration: "generation-1",
+						...extra,
+					};
+				}) },
 				updateSettings: { get: vi.fn(async () => ({})) },
 			},
 		}));
+	}
+
+	async function initializedUpdateCapture(extra: Record<string, unknown> = {}) {
+		localStorage.clear();
+		mockPosthog();
+		mockBridge(extra);
 		const { captureRendererEvent, initTelemetry } = await import("./telemetry");
 		expect(await initTelemetry()).toBe(true);
 		posthogStub.capture.mockClear();
@@ -64,7 +76,7 @@ describe("initTelemetry recovery", () => {
 	});
 
 	it("sends a burst of orchestrator starts in full, once per session", async () => {
-		const captureRendererEvent = await initializedUpdateCapture();
+		const captureRendererEvent = await initializedUpdateCapture({ installId: INSTALL_ID });
 		for (let i = 0; i < 50; i += 1) {
 			expect(await captureRendererEvent("ao.orchestrators.spawned", { project_id: "my-app", source: "sidebar", session_id: `orch-${i}` })).toBe(true);
 		}
@@ -72,20 +84,36 @@ describe("initTelemetry recovery", () => {
 		expect(await captureRendererEvent("ao.orchestrators.spawned", { project_id: "my-app", source: "sidebar", session_id: "orch-0" })).toBe(false);
 		const spawns = posthogStub.capture.mock.calls.filter(([event]) => event === "ao.orchestrators.spawned");
 		expect(spawns).toHaveLength(50);
-		const { projectKey } = await import("./telemetry");
-		expect(spawns[0]?.[1]?.project_key).toBe(await projectKey("my-app"));
+		// A daemon project: the key the daemon computes, salted with this install.
+		expect(spawns[0]?.[1]?.project_key).toBe(LOCAL_MY_APP_DIGEST);
 		expect(spawns[0]?.[1]?.session_id_hash).toMatch(/^[0-9a-f]{64}$/);
 		expect(JSON.stringify(spawns[0]?.[1])).not.toContain("orch-0");
+		expect(spawns[0]?.[1]).not.toHaveProperty("cloud_project");
 	});
 
 	it("rate limits orchestrator start failures that name no session", async () => {
-		const captureRendererEvent = await initializedUpdateCapture();
+		const captureRendererEvent = await initializedUpdateCapture({ installId: INSTALL_ID });
 		let sent = 0;
 		for (let i = 0; i < 50; i += 1) {
 			if (await captureRendererEvent("ao.orchestrators.spawn_failed", { project_id: "my-app", source: "sidebar", error_code: "SPAWN_FAILED" })) sent += 1;
 		}
 		expect(sent).toBe(5);
 		expect(posthogStub.capture.mock.calls.filter(([event]) => event === "ao.orchestrators.spawn_failed")).toHaveLength(5);
+	});
+
+	it("salts a local project key for an event sanitized while init is still running", async () => {
+		localStorage.clear();
+		mockPosthog();
+		let release = () => {};
+		mockBridge({ installId: INSTALL_ID }, new Promise<void>((resolve) => { release = resolve; }));
+		const { captureRendererEvent, initTelemetry } = await import("./telemetry");
+		const init = initTelemetry();
+		const captured = captureRendererEvent("ao.orchestrators.spawned", { project_id: "my-app", source: "sidebar", session_id: "early-orch" });
+		release();
+		expect(await init).toBe(true);
+		expect(await captured).toBe(true);
+		const spawn = posthogStub.capture.mock.calls.find(([event]) => event === "ao.orchestrators.spawned");
+		expect(spawn?.[1]?.project_key).toBe(LOCAL_MY_APP_DIGEST);
 	});
 
 	it("sends an onboarding event from a closing window at once by sendBeacon, sanitized", async () => {

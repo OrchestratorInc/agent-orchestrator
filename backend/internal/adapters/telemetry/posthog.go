@@ -782,11 +782,9 @@ func (s *PostHogSink) propertiesWithCount(ev ports.TelemetryEvent, lifetimeSessi
 	}
 	if ev.ProjectID != nil && s.ident != nil {
 		props["project_id_hash"] = sha256String(s.ident.InstallID() + ":" + string(*ev.ProjectID))
-	}
-	// project_key rides beside project_id_hash, which stays for continuity.
-	// Stamped here from the event's project, never copied from a payload.
-	if ev.ProjectID != nil {
-		if key := projectKey(string(*ev.ProjectID)); key != "" {
+		// project_key rides beside project_id_hash, which stays for continuity.
+		// Stamped here from the event's project, never copied from a payload.
+		if key := projectKey(s.ident.InstallID(), string(*ev.ProjectID)); key != "" {
 			props["project_key"] = key
 		}
 	}
@@ -1150,17 +1148,24 @@ func sha256String(raw string) string {
 // SHA-256 digest, the same length as session_id_hash.
 const projectKeyLength = 64
 
-// projectKey is the project grouping the daemon, the desktop renderer and AO
-// Cloud compute the same way, so one project's events group under one value
-// whichever process sent them: the unsalted SHA-256 hex digest of the trimmed
-// project ID. A blank ID has none (""). contracts/telemetry/project-key.json
-// pins the result for both implementations.
-func projectKey(projectID string) string {
-	trimmed := strings.TrimSpace(projectID)
-	if trimmed == "" {
+// projectKey is a local project's grouping, computed the same way by the
+// daemon and the desktop renderer (localProjectKey in
+// frontend/src/renderer/lib/telemetry.ts), so one project's events group
+// under one value whichever process sent them: the SHA-256 hex digest of the
+// trimmed install ID, a colon and the trimmed project ID. A local project ID
+// is its folder name, which a dictionary of public repository names would
+// reverse, so the key is salted per install: it can be neither reversed nor
+// joined across installs. The daemon only has local projects; AO Cloud
+// projects (random UUIDs) use the unsalted form in the renderer. A blank
+// install or project ID has none (""). contracts/telemetry/project-key.json
+// (localCases) pins the result for both implementations.
+func projectKey(installID, projectID string) string {
+	install := strings.TrimSpace(installID)
+	project := strings.TrimSpace(projectID)
+	if install == "" || project == "" {
 		return ""
 	}
-	return sha256String(trimmed)[:projectKeyLength]
+	return sha256String(install + ":" + project)[:projectKeyLength]
 }
 
 func telemetryLogger(log *slog.Logger) *slog.Logger {
