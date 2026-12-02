@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { BrowserDialog } from "../browserTransport";
-import { answerAuth, answerDialog, answerSelect, askTitle, downloadLabel, pickFiles, pickerFor, saveDownload } from "./browserAsk";
+import { answerAuth, answerDialog, answerSelect, askTitle, DOWNLOAD_STALL_MS, downloadLabel, pickFiles, pickerFor, saveDownload, type DownloadWatch } from "./browserAsk";
 
 const select: Extract<BrowserDialog, { kind: "select" }> = {
 	kind: "select", id: "s1", ctx: "S:1", selected: 1,
@@ -71,14 +71,14 @@ describe("saving a download", () => {
 		const download = vi.fn(async () => ({ uri: "file:///cache/a.pdf", size: 1 }));
 		const keep = vi.fn(async () => undefined);
 		await saveDownload({ id: "g1", name: "a.pdf", size: 1 }, async () => ({ url: "https://x/download/g1", headers: { Authorization: "Bearer t" } }), { download, keep });
-		expect(download).toHaveBeenCalledWith("https://x/download/g1", { Authorization: "Bearer t" }, "a.pdf", expect.any(String));
+		expect(download).toHaveBeenCalledWith("https://x/download/g1", { Authorization: "Bearer t" }, "a.pdf", expect.any(String), expect.objectContaining({ signal: expect.anything() }));
 		expect(keep).toHaveBeenCalledWith("file:///cache/a.pdf", "a.pdf");
 	});
 
 	it("never saves under a name that leaves the folder", async () => {
 		const download = vi.fn(async () => ({ uri: "file:///cache/x", size: 1 }));
 		await saveDownload({ id: "g1", name: "../../etc/passwd", size: 1 }, async () => ({ url: "u", headers: {} }), { download, keep: vi.fn(async () => undefined) });
-		expect(download).toHaveBeenCalledWith("u", {}, "passwd", expect.any(String));
+		expect(download).toHaveBeenCalledWith("u", {}, "passwd", expect.any(String), expect.anything());
 	});
 
 	// Found live on Android: a second Save of a 100 MB download, tapped while
@@ -118,7 +118,63 @@ describe("saving a download", () => {
 			const saver = { download: vi.fn(async () => ({ uri: "file:///cache/a", size })), keep, discard };
 			await expect(saveDownload({ id: `g${size}`, name: "a", size: 3 }, async () => ({ url: "u", headers: {} }), saver)).rejects.toThrow(/incomplete/i);
 			expect(keep).not.toHaveBeenCalled();
-			expect(discard).toHaveBeenCalledWith("file:///cache/a");
+			// The folder this save fetched into.
+			expect(discard).toHaveBeenCalledWith((saver.download.mock.calls[0] as unknown[])[3]);
 		}
+	});
+
+	// Found live on staging: a fetch that trickled, then stopped, held the save
+	// open for 15+ minutes with no word to the person.
+	it("gives up on a fetch that stops making progress, and says so", async () => {
+		vi.useFakeTimers();
+		try {
+			const discard = vi.fn();
+			const keep = vi.fn(async () => undefined);
+			const download = vi.fn((_url: string, _headers: Record<string, string>, _name: string, _folder: string, watch: DownloadWatch) =>
+				new Promise<{ uri: string; size: number }>((_, reject) => {
+					watch.onProgress(100);
+					watch.signal.addEventListener("abort", () => reject(new Error("AbortError")));
+				}));
+			const saved = saveDownload({ id: "s1", name: "big.bin", size: 1000 }, async () => ({ url: "u", headers: {} }), { download, keep, discard });
+			const outcome = saved.then(() => "saved", (error: Error) => error.message);
+			await vi.advanceTimersByTimeAsync(DOWNLOAD_STALL_MS - 1);
+			expect(discard).not.toHaveBeenCalled();
+			await vi.advanceTimersByTimeAsync(1);
+			expect(await outcome).toBe("The download of big.bin stalled. Try again.");
+			expect(keep).not.toHaveBeenCalled();
+			expect(discard).toHaveBeenCalledWith(download.mock.calls[0]![3]);
+			// Over, so it can be tried again.
+			await saveDownload({ id: "s1", name: "big.bin", size: 3 }, async () => ({ url: "u", headers: {} }), { download: vi.fn(async () => ({ uri: "file:///c/b", size: 3 })), keep, discard });
+			expect(keep).toHaveBeenCalledTimes(1);
+		} finally { vi.useRealTimers(); }
+	});
+
+	it("keeps a slow fetch going while bytes still arrive", async () => {
+		vi.useFakeTimers();
+		try {
+			const keep = vi.fn(async () => undefined);
+			const download = vi.fn((_url: string, _headers: Record<string, string>, _name: string, _folder: string, watch: DownloadWatch) =>
+				new Promise<{ uri: string; size: number }>((resolve) => {
+					let sent = 0;
+					const tick = setInterval(() => {
+						watch.onProgress(sent += 10);
+						if (sent >= 60) { clearInterval(tick); resolve({ uri: "file:///c/s", size: 60 }); }
+					}, DOWNLOAD_STALL_MS / 2);
+				}));
+			const saved = saveDownload({ id: "s2", name: "slow.bin", size: 60 }, async () => ({ url: "u", headers: {} }), { download, keep, discard: vi.fn() });
+			await vi.advanceTimersByTimeAsync(DOWNLOAD_STALL_MS * 4);
+			await saved;
+			expect(keep).toHaveBeenCalledWith("file:///c/s", "slow.bin");
+		} finally { vi.useRealTimers(); }
+	});
+
+	it("removes a failed fetch's partial folder, and lets the download be saved again", async () => {
+		const discard = vi.fn();
+		const download = vi.fn(async () => { throw new Error("socket timeout"); });
+		await expect(saveDownload({ id: "s3", name: "a", size: 3 }, async () => ({ url: "u", headers: {} }), { download, keep: vi.fn(async () => undefined), discard })).rejects.toThrow();
+		expect(discard).toHaveBeenCalledWith((download.mock.calls[0] as unknown[])[3]);
+		const again = vi.fn(async () => ({ uri: "file:///c/a", size: 3 }));
+		await saveDownload({ id: "s3", name: "a", size: 3 }, async () => ({ url: "u", headers: {} }), { download: again, keep: vi.fn(async () => undefined), discard });
+		expect(again).toHaveBeenCalledTimes(1);
 	});
 });
