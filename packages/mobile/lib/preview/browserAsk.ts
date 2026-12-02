@@ -122,22 +122,34 @@ function safeName(name: string): string {
 	return clean.slice(0, 200) || "download";
 }
 
+/** A fetch with no new bytes for this long is given up on. */
+export const DOWNLOAD_STALL_MS = 30_000;
+
+/** What a fetch reports to its watchdog, and how the watchdog stops it. */
+export type DownloadWatch = { onProgress(bytesWritten: number): void; signal: AbortSignal };
+
 export type DownloadSaver = {
 	/** Fetches the file into `folder` in the app's own cache; `size` is what arrived. */
-	download(url: string, headers: Record<string, string>, name: string, folder: string): Promise<{ uri: string; size: number }>;
+	download(url: string, headers: Record<string, string>, name: string, folder: string, watch: DownloadWatch): Promise<{ uri: string; size: number }>;
 	/** Hands it to the person: the Share sheet on iOS, a folder they pick on Android. */
 	keep(uri: string, name: string): Promise<void>;
-	/** Removes the cached copy once it has been handed over (or refused). */
-	discard?(uri: string): void;
+	/** Removes a save's cache folder, whatever became of it. */
+	discard?(folder: string): void;
 };
 
 async function loadSaver(): Promise<DownloadSaver> {
 	const [{ Directory, File, Paths }, { Platform, Share }] = await Promise.all([import("expo-file-system"), import("react-native")]);
 	return {
-		async download(url, headers, name, folder) {
+		async download(url, headers, name, folder, watch) {
 			const directory = new Directory(Paths.cache, "browser-downloads", folder);
 			directory.create({ intermediates: true, idempotent: true });
-			const file = await File.downloadFileAsync(url, new File(directory, name), { headers, idempotent: true });
+			const task = File.createDownloadTask(url, new File(directory, name), {
+				headers,
+				signal: watch.signal,
+				onProgress: ({ bytesWritten }) => watch.onProgress(bytesWritten),
+			});
+			const file = await task.downloadAsync();
+			if (!file) throw new TypeError("The download was paused");
 			return { uri: file.uri, size: file.size ?? 0 };
 		},
 		async keep(uri, name) {
@@ -152,10 +164,35 @@ async function loadSaver(): Promise<DownloadSaver> {
 			// can't be copied over.
 			await new File(uri).copy(folder);
 		},
-		discard(uri) {
-			try { new File(uri).parentDirectory.delete(); } catch { /* the cache is cleared in time anyway */ }
+		discard(folder) {
+			try { new Directory(Paths.cache, "browser-downloads", folder).delete(); } catch { /* the cache is cleared in time anyway */ }
 		},
 	};
+}
+
+/** Fetches, stopping a fetch that brings no new bytes for DOWNLOAD_STALL_MS. */
+async function fetchWatched(
+	use: DownloadSaver, url: string, headers: Record<string, string>, name: string, folder: string, shownName: string,
+): Promise<{ uri: string; size: number }> {
+	const abort = new AbortController();
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const arm = () => {
+		if (timer) clearTimeout(timer);
+		timer = setTimeout(() => abort.abort(), DOWNLOAD_STALL_MS);
+	};
+	let last = -1;
+	arm();
+	try {
+		return await use.download(url, headers, name, folder, {
+			signal: abort.signal,
+			onProgress: (bytes) => { if (bytes > last) { last = bytes; arm(); } },
+		});
+	} catch (error) {
+		if (abort.signal.aborted) throw new TypeError(`The download of ${shownName} stalled. Try again.`);
+		throw error;
+	} finally {
+		clearTimeout(timer);
+	}
 }
 
 /** Downloads being saved: a second Save of one would empty its cache file mid-copy. */
@@ -167,23 +204,25 @@ export async function saveDownload(
 	request: (id: string) => Promise<{ url: string; headers: Record<string, string> }>,
 	saver?: DownloadSaver,
 ): Promise<void> {
+	// Held until this save is over, its fetch stopped included: until then a
+	// second Save of the download is refused.
 	if (saving.has(download.id)) throw new TypeError(`${download.name} is already being saved.`);
 	saving.add(download.id);
+	// Each save in a folder of its own, so no two ever share a file, and a
+	// stopped fetch still writing its last bytes can't reach the next one.
+	const folder = `${Date.now().toString(36)}-${++saveCount}`;
+	let use: DownloadSaver | undefined;
 	try {
-		const use = saver ?? await loadSaver();
+		use = saver ?? await loadSaver();
 		const name = safeName(download.name);
 		const { url, headers } = await request(download.id);
-		// Each save in a folder of its own, so no two ever share a file.
-		const file = await use.download(url, headers, name, `${Date.now().toString(36)}-${++saveCount}`);
-		try {
-			// A fetch cut short, or answered empty, is never handed over as the file.
-			const complete = download.size > 0 ? file.size === download.size : file.size > 0;
-			if (!complete) throw new TypeError(`The download of ${download.name} was incomplete.`);
-			await use.keep(file.uri, name);
-		} finally {
-			use.discard?.(file.uri);
-		}
+		const file = await fetchWatched(use, url, headers, name, folder, download.name);
+		// A fetch cut short, or answered empty, is never handed over as the file.
+		const complete = download.size > 0 ? file.size === download.size : file.size > 0;
+		if (!complete) throw new TypeError(`The download of ${download.name} was incomplete.`);
+		await use.keep(file.uri, name);
 	} finally {
+		use?.discard?.(folder);
 		saving.delete(download.id);
 	}
 }
