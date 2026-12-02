@@ -1,5 +1,5 @@
-import { MessageSquare } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
+import { ArtifactCommentIcon } from "./ArtifactCommentIcon";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 
@@ -23,7 +23,7 @@ export function ArtifactCommentsCountButton({ count, countTestId, label, onToggl
 					type="button"
 					variant="quiet"
 				>
-					<MessageSquare aria-hidden="true" className="size-icon-sm" />
+					<ArtifactCommentIcon />
 					{count > 0 ? (
 						<span
 							aria-hidden="true"
