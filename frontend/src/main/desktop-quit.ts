@@ -1,5 +1,23 @@
 type QuitEvent = { preventDefault(): void };
 
+export type HideableWindow = {
+	isDestroyed(): boolean;
+	isVisible(): boolean;
+	hide(): void;
+};
+
+/**
+ * Hides every visible, non-destroyed window once a quit is irreversible so the
+ * app disappears immediately while async daemon and browser teardown finishes.
+ */
+export function hideWindowsForQuit(windows: readonly HideableWindow[]): void {
+	for (const window of windows) {
+		if (!window.isDestroyed() && window.isVisible()) {
+			window.hide();
+		}
+	}
+}
+
 export function createDesktopQuitController(options: {
 	platform: NodeJS.Platform;
 	hasTray(): boolean;

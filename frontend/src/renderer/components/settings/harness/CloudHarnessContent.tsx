@@ -64,7 +64,7 @@ export function CloudHarnessContent({ focusAgentId, search }: { focusAgentId?: s
 					};
 					return <div
 						aria-labelledby={`harness-agent-${agentId}`}
-						className={cn("settings-row-bar min-h-14 flex-wrap gap-3 transition-[background-color,box-shadow] duration-200", highlightedAgentId === agentId && "bg-accent-weak ring-2 ring-inset ring-accent")}
+						className={cn("settings-row-bar min-h-14 flex-wrap gap-3 transition-[background-color,box-shadow] duration-moderate", highlightedAgentId === agentId && "bg-accent-weak ring-2 ring-inset ring-accent")}
 						data-agent={agentId}
 						data-focus-highlighted={highlightedAgentId === agentId ? "" : undefined}
 						key={agentId}

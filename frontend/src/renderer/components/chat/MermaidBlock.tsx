@@ -177,7 +177,7 @@ export const MermaidBlock = memo(function MermaidBlock({
 							</Pressable>
 						</div>
 					) : null}
-					<div className="flex items-center gap-0.5 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/code:opacity-100">
+					<div className="flex items-center gap-0.5 opacity-0 transition-opacity duration-normal focus-within:opacity-100 group-hover/code:opacity-100">
 						<CopyButton compact size="icon-xs" text={code} label="Copy diagram source" className="[&_svg]:size-3.5" />
 					</div>
 				</div> : null}

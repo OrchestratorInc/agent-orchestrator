@@ -26,6 +26,7 @@ import (
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
 )
 
 const maxDisplayNameLen = 100
@@ -96,7 +97,7 @@ type ListFilter struct {
 type commander interface {
 	Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.SessionRecord, int, int, error)
 	RunBackgroundTask(ctx context.Context, id domain.SessionID, systemPrompt, prompt string) (string, error)
-	RestoreWithMode(ctx context.Context, id domain.SessionID) (sessionmanager.RestoreResult, error)
+	RestoreWithSettings(ctx context.Context, id domain.SessionID, picks sessionmanager.RestoreSettings) (sessionmanager.RestoreResult, error)
 	ResumeAgentWithMode(ctx context.Context, id domain.SessionID) (sessionmanager.RestoreResult, error)
 	Kill(ctx context.Context, id domain.SessionID) (bool, error)
 	RequestKill(ctx context.Context, id domain.SessionID) (sessionmanager.KillResult, error)
@@ -229,6 +230,7 @@ type Service struct {
 	preferredAgent func(context.Context) domain.AgentHarness
 	// prMoved tells a live session that another session took its PR.
 	prMoved             PRMovedNotifier
+	usageLimits         UsageLimitAdvisor
 	manager             commander
 	terminalTitles      terminalTitleSource
 	store               Store
@@ -301,6 +303,8 @@ type Service struct {
 	// githubRepos lets ClaimPR accept a PR on the repository a github.com
 	// origin was renamed or transferred to. Nil keeps exact origin matching.
 	githubRepos ports.GitHubRepositoryResolver
+	// moveNotes renders the handoff note of a session moved to AO Cloud.
+	moveNotes MoveNoter
 }
 
 // renewTaskPreparation extends a hidden preparation's expiry when its files
@@ -427,6 +431,31 @@ func (s *Service) roleCandidateLaunchable(ctx context.Context, agent domain.Agen
 	return true, nil
 }
 
+// refuseUnsupportedStartSettings refuses a starting Fast mode or auto-compaction
+// the launching agent cannot take, rather than dropping it, so the caller is
+// not left believing it took effect. The agent is the spawn's own or else the
+// project's role agent, as the manager resolves it. A spawn that asks for a
+// terminal ignores both settings, so it is not checked.
+func refuseUnsupportedStartSettings(cfg ports.SpawnConfig, project domain.ProjectRecord) error {
+	if cfg.RequestedMode == domain.SessionModeTUI {
+		return nil
+	}
+	harness := cfg.Harness
+	if harness == "" {
+		harness = roleHarness(project, cfg.Kind)
+	}
+	if harness == "" {
+		return nil
+	}
+	if problem := domain.AutoCompactWindowProblem(harness, cfg.AutoCompactWindow); problem != "" {
+		return apierr.Invalid("AUTO_COMPACT_WINDOW_UNSUPPORTED", problem, nil)
+	}
+	if cfg.FastMode && !domain.CanUseFastMode(harness) {
+		return apierr.Invalid("FAST_MODE_UNSUPPORTED", fmt.Sprintf("%s has no Fast mode", harness), nil)
+	}
+	return nil
+}
+
 // roleHarness is the agent the project names for sessions of kind.
 func roleHarness(project domain.ProjectRecord, kind domain.SessionKind) domain.AgentHarness {
 	if kind == domain.KindOrchestrator {
@@ -540,16 +569,18 @@ func (s *Service) SetUsageArchiveFlush(flush func(context.Context)) {
 // ephemeral prompt size measurements.
 func (s *Service) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Session, int, int, error) {
 	if rec, found, err := s.replayClientRequest(ctx, cfg.ClientRequestID, cfg.ClientRequestHash); err != nil {
-		return domain.Session{}, 0, 0, err
+		return domain.Session{}, 0, 0, refuseAt(errid.ServiceSessionClientRequestReplayCauses, clientRequestCause(err), err)
 	} else if found {
 		sess, err := s.toSession(ctx, rec)
 		return sess, 0, 0, err
 	}
 	if cfg.ClientRequestID != "" && cfg.Kind != domain.KindWorker {
-		return domain.Session{}, 0, 0, apierr.Invalid("CLIENT_REQUEST_WORKER_REQUIRED", "clientRequestId is supported for worker sessions only", nil)
+		return domain.Session{}, 0, 0, refuseAt(errid.ServiceSessionClientRequestKindCheckCauses, errid.ServiceSessionCauseRequestInvalid,
+			apierr.Invalid("CLIENT_REQUEST_WORKER_REQUIRED", "clientRequestId is supported for worker sessions only", nil))
 	}
 	if cfg.ProjectID == "" && cfg.Kind != domain.KindWorker {
-		return domain.Session{}, 0, 0, apierr.Invalid("STANDALONE_WORKER_REQUIRED", "Standalone sessions must be workers", nil)
+		return domain.Session{}, 0, 0, refuseAt(errid.ServiceSessionStandaloneKindCheckCauses, errid.ServiceSessionCauseRequestInvalid,
+			apierr.Invalid("STANDALONE_WORKER_REQUIRED", "Standalone sessions must be workers", nil))
 	}
 	if cfg.Kind == domain.KindOrchestrator {
 		cfg.Async = true
@@ -558,7 +589,7 @@ func (s *Service) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 
 		existing, err := s.activeOrchestrators(ctx, cfg.ProjectID)
 		if err != nil {
-			return domain.Session{}, 0, 0, err
+			return domain.Session{}, 0, 0, storeAt(errid.ServiceSessionOrchestratorListReadCauses, err)
 		}
 		if len(existing) > 0 {
 			if cfg.AutomationRunID != nil {
@@ -567,11 +598,11 @@ func (s *Service) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 						return candidate, 0, 0, nil
 					}
 				}
-				return domain.Session{}, 0, 0, apierr.Conflict(
+				return domain.Session{}, 0, 0, refuseAt(errid.ServiceSessionOrchestratorActiveCheckCauses, errid.ServiceSessionCauseOrchestratorActive, apierr.Conflict(
 					"ORCHESTRATOR_ALREADY_ACTIVE",
 					"Another orchestrator is already active for this project",
 					nil,
-				)
+				))
 			}
 			return newestSession(existing), 0, 0, nil
 		}
@@ -585,7 +616,7 @@ func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 	if cfg.ProjectID != "" {
 		project, err = s.requireProject(ctx, cfg.ProjectID)
 		if err != nil {
-			return domain.Session{}, 0, 0, err
+			return domain.Session{}, 0, 0, refuseAt(errid.ServiceSessionProjectLookupCauses, projectLookupCause(err), err)
 		}
 		needsHarness := cfg.Harness == "" && roleHarness(project, cfg.Kind) == ""
 		project = s.fillMissingRoleAgents(ctx, project)
@@ -596,25 +627,32 @@ func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 		}
 	} else {
 		if cfg.IssueID != "" || strings.TrimSpace(cfg.Branch) != "" {
-			return domain.Session{}, 0, 0, apierr.Invalid("STANDALONE_PROJECT_FEATURE_UNSUPPORTED", "Standalone sessions do not support issues or branches", nil)
+			return domain.Session{}, 0, 0, refuseAt(errid.ServiceSessionStandaloneFeatureCheckCauses, errid.ServiceSessionCauseRequestInvalid,
+				apierr.Invalid("STANDALONE_PROJECT_FEATURE_UNSUPPORTED", "Standalone sessions do not support issues or branches", nil))
 		}
 		if cfg.Harness == "" {
-			return domain.Session{}, 0, 0, apierr.Invalid("HARNESS_REQUIRED", "harness is required for a standalone session", nil)
+			return domain.Session{}, 0, 0, refuseAt(errid.ServiceSessionHarnessRequiredCheckCauses, errid.ServiceSessionCauseRequestInvalid,
+				apierr.Invalid("HARNESS_REQUIRED", "harness is required for a standalone session", nil))
 		}
+	}
+	if err := refuseUnsupportedStartSettings(cfg, project); err != nil {
+		return domain.Session{}, 0, 0, refuseAt(errid.ServiceSessionStartSettingsCheckCauses, errid.ServiceSessionCauseSettingUnsupported, err)
 	}
 	if s.agentReadiness != nil && cfg.Harness != "" {
 		readiness, err := s.agentReadiness.EnsureAgentReadiness(ctx, string(cfg.Harness), domain.AgentReadinessPurposeLaunch)
 		if err != nil {
-			return domain.Session{}, 0, 0, err
+			return domain.Session{}, 0, 0, storeAt(errid.ServiceSessionReadinessCheckCauses, err)
 		}
 		if readiness.Installation.State == domain.AgentInstallationNotInstalled {
-			return domain.Session{}, 0, 0, apierr.Invalid("AGENT_BINARY_NOT_FOUND", "The selected agent harness is not installed", map[string]any{"agentId": cfg.Harness})
+			return domain.Session{}, 0, 0, refuseAt(errid.ServiceSessionInstallCheckCauses, errid.CauseBinaryMissing,
+				apierr.Invalid("AGENT_BINARY_NOT_FOUND", "The selected agent harness is not installed", map[string]any{"agentId": cfg.Harness}))
 		}
 		if cfg.Harness == domain.HarnessCodex &&
 			readiness.Authentication.State == domain.AgentAuthenticationUnauthorized &&
 			readiness.Authentication.Freshness == domain.AgentReadinessFresh &&
 			(s.runsOnComputerLogin == nil || s.runsOnComputerLogin(ctx, cfg.Harness, cfg.AgentAccountID)) {
-			return domain.Session{}, 0, 0, apierr.Conflict("CODEX_ACCOUNT_AUTH_UNVERIFIED", "Add or sign in to a Codex account in Settings before starting a Codex session", nil)
+			return domain.Session{}, 0, 0, refuseAt(errid.ServiceSessionCodexAuthCheckCauses, errid.CauseNotSignedIn,
+				apierr.Conflict("CODEX_ACCOUNT_AUTH_UNVERIFIED", "Add or sign in to a Codex account in Settings before starting a Codex session", nil))
 		}
 	}
 	cfg = s.withIssueContext(ctx, cfg, project)
@@ -649,7 +687,7 @@ func (s *Service) spawnWithTelemetry(ctx context.Context, cfg ports.SpawnConfig,
 	ctx, _ = sessionmanager.WithSpawnTrace(ctx)
 	firstSession, err := s.isFirstSession(ctx)
 	if err != nil {
-		return domain.SessionRecord{}, 0, 0, fmt.Errorf("count sessions: %w", err)
+		return domain.SessionRecord{}, 0, 0, storeAt(errid.ServiceSessionSessionCountCauses, fmt.Errorf("count sessions: %w", err))
 	}
 	// Registered before Spawn writes its seed row, so a concurrent spawn that
 	// sees that row cannot take this spawn's first_for_install claim.
@@ -708,6 +746,29 @@ func (s *Service) invalidateAgentReadinessAfterLaunchFailure(harness domain.Agen
 	if invalidated {
 		s.agentReadiness.RecheckAgent(id)
 	}
+}
+
+// projectLookupCause names why requireProject refused the start.
+func projectLookupCause(err error) errid.Cause {
+	var apiErr *apierr.Error
+	if errors.As(err, &apiErr) {
+		switch apiErr.Code {
+		case "PROJECT_NOT_FOUND":
+			return errid.ServiceSessionCauseProjectNotFound
+		case "PROJECT_ID_REQUIRED":
+			return errid.ServiceSessionCauseRequestInvalid
+		}
+	}
+	return errid.SharedCause(err)
+}
+
+// clientRequestCause names why replaying a client request refused the start.
+func clientRequestCause(err error) errid.Cause {
+	var apiErr *apierr.Error
+	if errors.As(err, &apiErr) && strings.HasPrefix(apiErr.Code, "CLIENT_REQUEST_") {
+		return errid.ServiceSessionCauseRequestConflict
+	}
+	return errid.SharedCause(err)
 }
 
 // requireProject verifies the project is registered before any spawn write
@@ -908,6 +969,9 @@ func (s *Service) emitSpawnFailed(f spawnFailure, err error, durationMs, spawnDu
 	if errorCode != "" {
 		payload["error_code"] = errorCode
 	}
+	if id, ok := errid.Of(err); ok {
+		payload["error_id"] = id.String()
+	}
 	if f.facts.createdBy.Valid() {
 		payload["created_by"] = string(f.facts.createdBy)
 	}
@@ -967,6 +1031,9 @@ func (s *Service) emitRelaunchFailed(ctx context.Context, operation string, id d
 		"error_code":  "AGENT_RESUME_FAILED",
 		"fingerprint": fingerprint,
 	}
+	if errorID, ok := errid.Of(err); ok {
+		payload["error_id"] = errorID.String()
+	}
 	var projectID *domain.ProjectID
 	if rec, ok, getErr := s.store.GetSession(ctx, id); getErr == nil && ok {
 		payload["harness"] = string(rec.Harness)
@@ -977,7 +1044,10 @@ func (s *Service) emitRelaunchFailed(ctx context.Context, operation string, id d
 	for key, value := range payload {
 		tags[key] = fmt.Sprint(value)
 	}
-	captureRelaunchError(ctx, err, tags, fingerprint)
+	// Sentry groups by the error ID when the failure has one, so each ID is its
+	// own issue. With no ID this is the same fingerprint PostHog gets.
+	sentryFingerprint := telemetrymeta.FingerprintWithID(err, "session_service", operation, relaunchErr.Step)
+	captureRelaunchError(ctx, err, tags, sentryFingerprint)
 	if s.telemetry == nil {
 		return
 	}
@@ -1181,11 +1251,20 @@ func (s *Service) lockOrchestratorProject(projectID domain.ProjectID) func() {
 	return mu.Unlock
 }
 
+// RestoreSettings are the model and effort a restore relaunches on.
+type RestoreSettings = sessionmanager.RestoreSettings
+
 // Restore relaunches a terminated session and returns the API-facing read model.
 func (s *Service) Restore(ctx context.Context, id domain.SessionID) (RestoreOutcome, error) {
-	res, err := s.manager.RestoreWithMode(ctx, id)
+	return s.RestoreWithSettings(ctx, id, RestoreSettings{})
+}
+
+// RestoreWithSettings restores a terminated session on picks, a model and
+// effort in place of the saved ones; empty picks keep them.
+func (s *Service) RestoreWithSettings(ctx context.Context, id domain.SessionID, picks RestoreSettings) (RestoreOutcome, error) {
+	res, err := s.manager.RestoreWithSettings(ctx, id, picks)
 	if err != nil {
-		apiErr := toAPIError(err)
+		apiErr := s.relaunchAPIError(ctx, id, err, true)
 		s.emitRelaunchFailed(ctx, "restore_session", id, err, apiErr)
 		s.recordRestored(ctx, id, domain.SessionRecord{}, actionStatusForError(err), apiErr)
 		return RestoreOutcome{}, apiErr
@@ -1237,7 +1316,7 @@ func (s *Service) ResumeAgent(ctx context.Context, id domain.SessionID) (ResumeA
 				return ResumeAgentOutcome{}, apiErr
 			}
 		}
-		apiErr := toAPIError(err)
+		apiErr := s.relaunchAPIError(ctx, id, err, false)
 		s.emitRelaunchFailed(ctx, "resume_agent", id, err, apiErr)
 		return ResumeAgentOutcome{}, apiErr
 	}
@@ -1972,6 +2051,21 @@ func (s *Service) GetRecord(ctx context.Context, id domain.SessionID) (domain.Se
 	return rec, nil
 }
 
+// GetAttachmentRecord returns the stored row for a session or held task
+// preparation whose staged attachments may be previewed, renewing a
+// preparation's expiry so reading its staged files counts as use.
+func (s *Service) GetAttachmentRecord(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error) {
+	rec, ok, err := s.store.GetSession(ctx, id)
+	if err != nil {
+		return domain.SessionRecord{}, fmt.Errorf("get %s: %w", id, err)
+	}
+	if !ok {
+		return domain.SessionRecord{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+	}
+	s.renewTaskPreparation(rec)
+	return rec, nil
+}
+
 // Get returns one session as an enriched display model, or an apierr.NotFound
 // (SESSION_NOT_FOUND) if it is absent.
 func (s *Service) Get(ctx context.Context, id domain.SessionID) (domain.Session, error) {
@@ -2082,7 +2176,7 @@ func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionReco
 // equivalents; an unrecognized error passes through and surfaces as a 500.
 func toAPIError(err error) error {
 	original := ownership.Own(err, ownership.OwnerHTTP)
-	return ownership.Preserve(original, mapSessionError(original))
+	return ownership.Preserve(original, apierr.KeepID(mapSessionError(original), original))
 }
 
 func mapSessionError(err error) error {
@@ -2113,6 +2207,8 @@ func mapSessionError(err error) error {
 	case errors.Is(err, ports.ErrAgentAccountUnshared):
 		return apierr.Conflict("AGENT_ACCOUNT_UNSHARED",
 			"Orchestrator cannot link this account's folder to this computer's history.", nil)
+	case errors.Is(err, sessionmanager.ErrSessionMoved):
+		return apierr.Conflict("SESSION_MOVED", "This session moved to Orchestrator Cloud. Open it there.", nil)
 	case errors.Is(err, sessionmanager.ErrNotRestorable):
 		return apierr.Conflict("SESSION_NOT_RESTORABLE", "Session is not restorable", nil)
 	case errors.Is(err, sessionmanager.ErrTerminated):
@@ -2203,6 +2299,8 @@ func mapSessionError(err error) error {
 		return apierr.Conflict("HARNESS_INSTALL_ACTIVE", "The selected harness is currently being installed", nil)
 	case errors.Is(err, sessionmanager.ErrUnsupportedModel):
 		return apierr.Invalid("UNSUPPORTED_MODEL", err.Error(), nil)
+	case errors.Is(err, sessionmanager.ErrSpawnPermissionExceedsPolicy):
+		return apierr.Invalid("SPAWN_PERMISSION_EXCEEDS_POLICY", err.Error(), nil)
 	case errors.Is(err, sessionmanager.ErrTerminalUnsupported):
 		return apierr.Invalid("TERMINAL_UNSUPPORTED", err.Error(), nil)
 	case errors.Is(err, sessionmanager.ErrTargetAgentUnauthorized):
@@ -2271,6 +2369,9 @@ func mapSessionError(err error) error {
 	case errors.Is(err, ports.ErrChatProviderSessionLost):
 		return apierr.Conflict("CHAT_PROVIDER_SESSION_LOST",
 			"The agent's process lost this conversation and was stopped. Resume the agent to continue; your history is kept.", nil)
+	case errors.Is(err, ports.ErrChatUsageLimited):
+		return apierr.Conflict("CHAT_USAGE_LIMITED",
+			"The agent's account reached its usage limit. Move the session to another account, or resume it after the limit resets.", nil)
 	case errors.Is(err, ports.ErrChatResumeFailed):
 		return apierr.Conflict("CHAT_RESUME_FAILED",
 			"The agent could not resume its saved conversation. Your Orchestrator history is still available.", nil)
@@ -2286,6 +2387,8 @@ func mapSessionError(err error) error {
 		return apierr.Conflict("WORKSPACE_LOCKED", err.Error(), nil)
 	case errors.Is(err, ports.ErrWorkspacePathOccupied):
 		return apierr.Conflict("WORKSPACE_PATH_OCCUPIED", err.Error(), nil)
+	case errors.Is(err, ports.ErrWorkspaceNotARepo):
+		return projectNotARepoError(err)
 	case errors.Is(err, sessionmanager.ErrCleanupScript):
 		return apierr.Conflict("WORKSPACE_CLEANUP_FAILED", "Workspace cleanup script failed; the worktree was preserved. Fix the script and retry cleanup.", nil)
 	case errors.Is(err, context.DeadlineExceeded):
@@ -2304,12 +2407,30 @@ func mapSessionError(err error) error {
 	}
 }
 
+// projectNotARepoError turns git's raw "not a git repository" exit 128 for a
+// registered project folder (for example a project or workspace root whose .git
+// was deleted) into an actionable error that names the folder and how to
+// recover. The text is shared with asynchronous chat start failures.
+func projectNotARepoError(err error) error {
+	message, path, fix, _ := sessionmanager.ProjectNotARepoGuidance(err)
+	details := map[string]any{"suggestedFix": fix}
+	if path != "" {
+		details["path"] = path
+	}
+	return apierr.Invalid("PROJECT_NOT_A_REPO", message, details)
+}
+
 // toSpawnAPIError maps spawn failures to structured API errors so telemetry and
 // clients never land in the unclassified internal bucket when a stage sentinel
 // is present. Known inner sentinels (branch state, agent binary, chat
 // preflight) still win via toAPIError. Already-mapped *apierr.Error values are
-// returned as-is so emitSpawnFailed can classify raw or pre-mapped errors.
+// returned as-is so emitSpawnFailed can classify raw or pre-mapped errors. The
+// mapped error is built from err's text, so err's error ID is carried onto it.
 func toSpawnAPIError(err error) error {
+	return apierr.KeepID(mapSpawnError(err), err)
+}
+
+func mapSpawnError(err error) error {
 	if err == nil {
 		return nil
 	}

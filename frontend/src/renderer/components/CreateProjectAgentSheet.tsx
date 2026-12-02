@@ -18,6 +18,8 @@ import {
 	unknownAgentReadiness,
 } from "../lib/agent-select-options";
 import { cn } from "../lib/utils";
+import { readProjectDefaults } from "../lib/project-defaults";
+import { getGitHubStatus } from "../lib/github-daemon";
 import { useAgentManagementMenu } from "../hooks/useAgentManagementMenu";
 import { AgentAvatar } from "./AgentAvatar";
 import { FieldDefaultHint } from "./FieldDefaultHint";
@@ -155,9 +157,27 @@ export function CreateProjectAgentSheet({
 		? projectSheetError(displayedError.current, displayedAction.current)
 		: null;
 	const wasOpen = useRef(false);
+	// Each opening, so a login answered after the sheet closed and opened again is dropped.
+	const openCount = useRef(0);
 
 	useEffect(() => {
-		if (open && !wasOpen.current) setIntake(EMPTY_INTAKE);
+		if (open && !wasOpen.current) {
+			setIntake(EMPTY_INTAKE);
+			// Onboarding's "Start work on issues assigned to me" turns intake on
+			// for the GitHub user AO is signed in as, once the daemon says who that
+			// is. Without a login it stays off: on with no assignee would hold
+			// Create until the person filled a rule in.
+			if (readProjectDefaults()?.assignedIssues) {
+				const opening = ++openCount.current;
+				void getGitHubStatus()
+					.then(({ login }) => {
+						if (!login || openCount.current !== opening) return;
+						// Unless the person set intake up themselves meanwhile.
+						setIntake((current) => (current.enabled || current.assignee ? current : { ...EMPTY_INTAKE, enabled: true, assignee: login }));
+					})
+					.catch(() => undefined);
+			}
+		}
 		wasOpen.current = open;
 	}, [open]);
 
@@ -204,7 +224,7 @@ export function CreateProjectAgentSheet({
 								: t("createProject.setupProject")
 						}
 					/>
-					{preparedClonePath ? <p className="px-4 pt-3 text-[12px] text-muted-foreground">{t("createProject.cloneReady", { path: preparedClonePath })}</p> : null}
+					{preparedClonePath ? <p className="px-4 pt-3 text-label text-muted-foreground">{t("createProject.cloneReady", { path: preparedClonePath })}</p> : null}
 					<ProjectSetupFormView
 						alert={
 							sheetError
@@ -349,8 +369,9 @@ export const RequiredAgentField = memo(function RequiredAgentField({
 	const hasReadinessSnapshot = agents !== undefined;
 	const needsSetup = manageAgents && hasReadinessSnapshot && Boolean(selectedOption && !isLaunchableAgent(selectedOption));
 	const visibleOptions = manageAgents && hasReadinessSnapshot ? options.filter(isLaunchableAgent) : options;
-	// Local is Harness settings' default view, so only cloud needs to ask for one.
-	const management = useAgentManagementMenu(needsSetup ? value : undefined, hostId, manageView === "cloud" ? "cloud" : undefined);
+	// Named either way: with no view, Settings would follow the routed project, and
+	// a local project's picker can sit over a Cloud one.
+	const management = useAgentManagementMenu(needsSetup ? value : undefined, hostId, manageView);
 	const manageLabel = managementLabelOverride ?? (manageView === "cloud" ? t("agentSelector.manageCloud") : t("agentSelector.manage"));
 	const managementAction = manageAgents ? { label: manageLabel, onSelect: management.requestManagement } : undefined;
 	const setupHint = needsSetup ? <span className="text-xs text-muted-foreground">{t("agentSelector.needsSetup")}</span> : null;

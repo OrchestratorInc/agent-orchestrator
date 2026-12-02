@@ -234,7 +234,7 @@ describe("file cards in the timeline", () => {
 		expect(screen.getByRole("button", { name: "Copy output" })).toBeInTheDocument();
 	});
 
-	it("hangs a run's steps on one thread and an opened step's box under its icon, with no line of its own", () => {
+	it("lists a run's steps as a tree list, and starts an opened step's box under its icon", () => {
 		const { container } = render(
 			<ActivityRun
 				activities={[
@@ -248,20 +248,21 @@ describe("file cards in the timeline", () => {
 		fireEvent.click(container.querySelector('.activity-row-toggle[aria-expanded="false"]')!);
 		const rails = container.querySelectorAll("[data-activity-rail]");
 		expect(rails).toHaveLength(1);
-		expect(rails[0]).toHaveClass("activity-thread");
+		expect(rails[0]).toHaveClass("chat-tree");
 		const line = container.querySelector("[data-command-line]");
 		expect(line).not.toBeNull();
 		expect(line?.closest(".pl-\\[22px\\]")).toBeNull();
 	});
 
-	it("draws a rail under a step opened on its own", () => {
+	it("opens a step on its own straight onto its Shell card, with no line beside it", () => {
 		const { container } = render(
 			<ActivityRow activity={activity({ summary: "npm", detail: { command: "npm test", output: "ok", exitCode: 0 } })} />,
 		);
 		expect(container.querySelector("[data-activity-rail]")).toBeNull();
 		fireEvent.click(container.querySelector(".activity-row-toggle")!);
 		// Titled with its command, it opens straight onto the Shell card, no $ line again.
-		expect(container.querySelector("[data-activity-rail] [data-command-shell]")).not.toBeNull();
+		expect(container.querySelector("[data-command-shell]")).not.toBeNull();
+		expect(container.querySelector("[data-activity-rail]")).toBeNull();
 		expect(container.querySelector("[data-command-line]")).toBeNull();
 	});
 
@@ -289,7 +290,7 @@ describe("file cards in the timeline", () => {
 		expect(reads.container.querySelector("[data-run-kind]")).toHaveAttribute("data-run-kind", "read");
 	});
 
-	it("hangs an edit's list of files on its own rail inside a run", () => {
+	it("lists an edit's files as a tree list of their own inside a run", () => {
 		const { container } = render(
 			<ActivityRun
 				activities={[

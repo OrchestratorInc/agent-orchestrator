@@ -14,7 +14,7 @@
  * Only a call that failed shows without being asked for, under the line that folds it.
  */
 
-import { useContext, useEffect, useState, type ReactNode } from "react";
+import { memo, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { ChevronRight, Loader2, RunKindEdit, RunKindExecute, RunKindFetch, RunKindOther, RunKindRead, RunKindSearch } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
@@ -28,12 +28,13 @@ import {
 	isFailedCall,
 	isNonzeroCommandExit,
 } from "./activity-command";
-import { aoActionName, summarizeAOActions } from "./activity-action";
+import { aoActionName, isFailedSpawn, mergeFailedSpawns, summarizeAOActions } from "./activity-action";
 import { activityCommandStep, activityToolStep, isExploratoryTool, type CommandStep } from "./activity-step";
 import { fileChangeFiles, type ConversationActivity } from "../../types/conversation";
+import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
-export function ActivityRun({
-	activities,
+export const ActivityRun = memo(function ActivityRun({
+	activities: recorded,
 	disclosureKey,
 	disclosureOverrides,
 	onDisclosureChange,
@@ -43,6 +44,8 @@ export function ActivityRun({
 	disclosureOverrides?: Readonly<Record<string, boolean>>;
 	onDisclosureChange?: (key: string, open: boolean) => void;
 }) {
+	// A failed spawn is one step: its call, with the daemon's record folded in.
+	const activities = useMemo(() => mergeFailedSpawns(recorded), [recorded]);
 	const [localOpen, setLocalOpen] = useState(false);
 	const open = disclosureKey && disclosureOverrides
 		? disclosureOverrides[disclosureKey] ?? false
@@ -96,20 +99,19 @@ export function ActivityRun({
 		<motion.div
 			initial={reducedMotion || !entering ? false : { opacity: 0 }}
 			animate={{ opacity: 1 }}
-			transition={{ duration: reducedMotion ? 0 : 0.2, ease: [0.22, 1, 0.36, 1] }}
+			transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 			className="flex flex-col"
 		>
 			<Pressable
 				onClick={() => updateOverride(disclosureKey ?? "", !open)}
 				aria-expanded={open}
-				data-thread-parent={open ? "" : undefined}
 				className={cn(ACTIVITY_SUMMARY_BUTTON_CLASS, "activity-run-toggle")}
 			>
 				<RunMark activities={activities} />
 				{/* The summary and its notes ("2 failed", "+3 −1") share a baseline: they are
 				    different sizes, and centring each on its own sets the smaller one high. */}
 				<span className="flex min-w-0 items-baseline gap-2">
-				<span className="activity-summary-label text-control text-muted-foreground">
+				<span className="activity-summary-label min-w-0 truncate text-control text-muted-foreground">
 					<ActivityTransition value={summary} inline enter={entering}>{summary}</ActivityTransition>
 				</span>
 				{nonzeroExits > 0 ? (
@@ -118,7 +120,7 @@ export function ActivityRun({
 					</span>
 				) : null}
 				{failed > 0 ? (
-					<span className="text-xs text-destructive">
+					<span className="text-xs text-muted-foreground">
 						{failed} failed
 					</span>
 				) : null}
@@ -161,10 +163,10 @@ export function ActivityRun({
 						initial={{ height: 0, opacity: 0 }}
 						animate={{ height: "auto", opacity: 1 }}
 						exit={{ height: 0, opacity: 0 }}
-						transition={{ duration: reducedMotion ? 0 : 0.2, ease: [0.22, 1, 0.36, 1] }}
+						transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 						className="overflow-hidden"
 					>
-						<ActivityRail className="mt-1 flex flex-col gap-1 [--thread-gap:0.25rem] [--thread-lead:0.25rem]">
+						<ActivityRail className="flex flex-col gap-1 pt-1">
 							{subgroups.length === 1
 								? renderActivityRows(subgroups[0]!.activities, nodesByActivityID)
 								: subgroups.map((group) => (
@@ -184,12 +186,29 @@ export function ActivityRun({
 			<FailedCalls activities={activities} folded={!open} />
 		</motion.div>
 	);
-}
+}, (prev, next) => {
+	if (
+		prev.disclosureKey !== next.disclosureKey ||
+		prev.disclosureOverrides !== next.disclosureOverrides ||
+		prev.onDisclosureChange !== next.onDisclosureChange ||
+		prev.activities.length !== next.activities.length
+	) {
+		return false;
+	}
+	for (let i = 0; i < prev.activities.length; i++) {
+		if (prev.activities[i] !== next.activities[i]) return false;
+	}
+	return true;
+});
 
-/** The calls that failed, kept on screen while the disclosure holding them is folded. */
+/**
+ * The calls that failed, kept on screen while the disclosure holding them is folded.
+ * A failed spawn that says why stays inside: its run sits in Worked for, the run's
+ * count says one failed, and the reply above says so.
+ */
 function FailedCalls({ activities, folded }: { activities: ConversationActivity[]; folded: boolean }) {
 	const reducedMotion = useReducedMotion();
-	const failed = activities.filter(isFailedCall);
+	const failed = activities.filter((activity) => isFailedCall(activity) && !isFailedSpawn(activity));
 	return (
 		<AnimatePresence initial={false}>
 			{folded && failed.length > 0 ? (
@@ -197,7 +216,7 @@ function FailedCalls({ activities, folded }: { activities: ConversationActivity[
 					initial={{ height: 0, opacity: 0 }}
 					animate={{ height: "auto", opacity: 1 }}
 					exit={{ height: 0, opacity: 0 }}
-					transition={{ duration: reducedMotion ? 0 : 0.16, ease: [0.22, 1, 0.36, 1] }}
+					transition={{ duration: reducedMotion ? 0 : MOTION_S.normal, ease: EASE_OUT }}
 					className="overflow-hidden"
 				>
 					<div className="flex flex-col gap-1 pt-1">
@@ -332,11 +351,10 @@ function ActivitySubgroup({
 			<Pressable
 				onClick={() => updateOverride(!open)}
 				aria-expanded={open}
-				data-thread-parent={open ? "" : undefined}
 				className={cn(ACTIVITY_SUMMARY_BUTTON_CLASS, "activity-subgroup-toggle")}
 			>
 				<RunMark activities={activities} />
-				<span className="activity-summary-label text-control text-muted-foreground">
+				<span className="activity-summary-label min-w-0 truncate text-control text-muted-foreground">
 					<ActivityTransition value={summary} inline enter={entering}>
 						{summary}
 					</ActivityTransition>
@@ -350,10 +368,10 @@ function ActivitySubgroup({
 						initial={{ height: 0, opacity: 0 }}
 						animate={{ height: "auto", opacity: 1 }}
 						exit={{ height: 0, opacity: 0 }}
-						transition={{ duration: reducedMotion ? 0 : 0.16, ease: [0.22, 1, 0.36, 1] }}
+						transition={{ duration: reducedMotion ? 0 : MOTION_S.normal, ease: EASE_OUT }}
 						className="overflow-hidden"
 					>
-						<ActivityRail className="mt-1 flex flex-col gap-1 [--thread-gap:0.25rem] [--thread-lead:0.25rem]">
+						<ActivityRail className="flex flex-col gap-1">
 							{renderActivityRows(activities, nodesByActivityID)}
 						</ActivityRail>
 					</motion.div>
@@ -488,8 +506,8 @@ function NestedAgentRun({ nodes }: { nodes: ActivityNode[] }) {
 						initial={{ height: 0, opacity: 0 }}
 						animate={{ height: "auto", opacity: 1 }}
 						exit={{ height: 0, opacity: 0 }}
-						transition={{ duration: reducedMotion ? 0 : 0.16, ease: [0.22, 1, 0.36, 1] }}
-						className="border-t border-border/70"
+						transition={{ duration: reducedMotion ? 0 : MOTION_S.normal, ease: EASE_OUT }}
+						className="chat-tree border-t border-border/70"
 					>
 					{nodes.map((node) => <ActivityTree key={node.activity.id} node={node} />)}
 					</motion.div>

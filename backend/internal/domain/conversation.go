@@ -573,8 +573,9 @@ type ConversationSettings struct {
 	// OpenCodeMode is the provider-owned mode explicitly selected through ACP.
 	// It is separate from approval policy and restored before accepting turns.
 	OpenCodeMode string `json:"openCodeMode,omitempty"`
-	// AutoCompactWindow is where Claude Code compacts on its own: "200k" or
-	// "1m". Empty leaves it to Claude Code. It is read when the agent starts.
+	// AutoCompactWindow is where Claude Code compacts on its own: "200k",
+	// "500k" or "1m". "off" turns OpenCode's compaction off. Empty leaves it to the agent.
+	// It is read when the agent starts.
 	AutoCompactWindow string `json:"autoCompactWindow,omitempty"`
 }
 
@@ -743,6 +744,11 @@ type RetryPrompt struct {
 	AuthoredByUser      bool
 	DeliveryContentJSON string
 	ActiveLineage       bool
+}
+
+// UserSentMessage reports whether a message is the user's own send rather than an agent's.
+func UserSentMessage(origin MessageOrigin, senderSessionID string, authoredByUser bool) bool {
+	return authoredByUser || (origin == MessageOriginHuman && senderSessionID == "")
 }
 
 // ConversationMessage is one readable block of text.
