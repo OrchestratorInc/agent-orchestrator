@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -414,10 +416,13 @@ func (f fakePRs) ListPRsBySession(_ context.Context, _ domain.SessionID) ([]doma
 	return f.prs, nil
 }
 
-type fakeProjects struct{ cfg domain.ProjectConfig }
+type fakeProjects struct {
+	cfg  domain.ProjectConfig
+	path string
+}
 
 func (f fakeProjects) GetProject(_ context.Context, id string) (domain.ProjectRecord, bool, error) {
-	return domain.ProjectRecord{ID: id, Config: f.cfg}, true, nil
+	return domain.ProjectRecord{ID: id, Path: f.path, Config: f.cfg}, true, nil
 }
 
 type chatReviewAdapter struct{}
@@ -3812,5 +3817,40 @@ func TestFailedReviewLaunchKeepsArchivedReviewerHidden(t *testing.T) {
 				t.Fatalf("failed trigger reopened archive: %+v, %v", saved, err)
 			}
 		})
+	}
+}
+
+func TestTriggerLoadsProjectReviewGuidance(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "standards.md"), []byte("Always wrap errors."), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "review.md"), []byte("Call out missing migration tests."), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	projects := fakeProjects{path: dir, cfg: domain.ProjectConfig{
+		CodingStandards:     "Prefer table tests.",
+		CodingStandardsFile: "standards.md",
+		ReviewGuidanceFile:  "review.md",
+	}}
+	launcher := &fakeLauncher{handle: "pane"}
+	eng := newEngineForTest(&fakeStore{}, fakeSessions{rec: liveWorker(), ok: true}, prAt("sha1"), projects, launcher)
+	if _, err := eng.TriggerWithOptions(context.Background(), "mer-1", TriggerOptions{Source: domain.ReviewTriggerAgent}); err != nil {
+		t.Fatalf("TriggerWithOptions: %v", err)
+	}
+	spec := launcher.gotSpec
+	for _, want := range []string{"Prefer table tests.", "Always wrap errors."} {
+		if !strings.Contains(spec.CodingStandards, want) {
+			t.Fatalf("coding standards = %q, want %q", spec.CodingStandards, want)
+		}
+	}
+	if !strings.Contains(spec.ReviewGuidance, "Call out missing migration tests.") {
+		t.Fatalf("review guidance = %q, want the file contents", spec.ReviewGuidance)
+	}
+}
+
+func TestLoadReviewGuidanceRejectsEscapingPaths(t *testing.T) {
+	if _, err := loadReviewGuidance(t.TempDir(), domain.ProjectConfig{CodingStandardsFile: "../escape.md"}); err == nil {
+		t.Fatal("expected a guidance path outside the project root to fail")
 	}
 }
