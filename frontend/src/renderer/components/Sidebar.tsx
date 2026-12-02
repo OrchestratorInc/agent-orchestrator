@@ -172,8 +172,7 @@ import { CreateProjectFlow, type CloneProjectInput, type CreateProjectInput } fr
 import { ResizeHandle } from "./ResizeHandle";
 import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight";
 import { BotsSidebarSection } from "./bots/BotsSidebarSection";
-import { isBotSession, type LiveBots } from "../lib/bots";
-import { useLiveBots } from "../hooks/useBots";
+import { isBotSession } from "../lib/bots";
 import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
 import { useCloudSession } from "../lib/cloud-session";
 import type { RemoteHost } from "../hooks/useRemoteHosts";
@@ -2423,14 +2422,14 @@ const ProjectItem = memo(function ProjectItem({
 	);
 }, projectItemPropsEqual);
 
-/** Whether the Scratchpad section lists the session: a worker that is not archived, and no live bot's. */
-function scratchpadListsSession(session: WorkspaceSession, live: LiveBots | undefined): boolean {
-	return !isOrchestratorSession(session) && !isBotSession(session, live) && session.isTerminated !== true;
+/** Whether the Scratchpad section lists the session: a worker that is not archived. */
+function scratchpadListsSession(session: WorkspaceSession): boolean {
+	return !isOrchestratorSession(session) && !isBotSession(session) && session.isTerminated !== true;
 }
 
 /** Whether the session is in the Scratchpad's archive (the /sessions page). */
-function scratchpadArchivesSession(session: WorkspaceSession, live: LiveBots | undefined): boolean {
-	return !isOrchestratorSession(session) && !isBotSession(session, live) && isArchivedSession(session);
+function scratchpadArchivesSession(session: WorkspaceSession): boolean {
+	return !isOrchestratorSession(session) && !isBotSession(session) && isArchivedSession(session);
 }
 
 /** The Scratchpad section's own fields, for when it holds Cloud standalone agents alone. */
@@ -2456,11 +2455,9 @@ function ScratchpadSection({
 }) {
 	const { t } = useTranslation();
 	const requestNewTask = useUiStore((state) => state.requestNewTask);
-	const liveBots = useLiveBots(!workspace.hostId);
-	const live = workspace.hostId ? undefined : liveBots;
 	const visibleSessions = useMemo(
-		() => sortedWorkerSessions(workspace.sessions).filter((session) => scratchpadListsSession(session, live)),
-		[live, workspace.sessions],
+		() => sortedWorkerSessions(workspace.sessions).filter(scratchpadListsSession),
+		[workspace.sessions],
 	);
 	const [sessionOrder, setSessionOrder] = useGroupOrder(visibleSessions);
 	// Projectless pinned sessions lead this list, as a project's lead its own.
@@ -2484,7 +2481,7 @@ function ScratchpadSection({
 	const listedSessionIds = useStableArray(useMemo(() => listedSessions.map((session) => session.id), [listedSessions]));
 	// With every session archived, the section keeps one row: the way to them,
 	// rather than a header with nothing under it.
-	const archivedCount = useMemo(() => workspace.sessions.filter((session) => scratchpadArchivesSession(session, live)).length, [live, workspace.sessions]);
+	const archivedCount = useMemo(() => workspace.sessions.filter(scratchpadArchivesSession).length, [workspace.sessions]);
 	const showArchivedRow = listedSessions.length === 0 && archivedCount > 0;
 	const commitSessionOrder = useCallback(
 		(next: string[] | null) => {

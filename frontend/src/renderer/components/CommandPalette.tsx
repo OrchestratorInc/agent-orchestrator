@@ -4,7 +4,6 @@ import { keepPreviousData, useQueries, useQuery, useQueryClient } from "@tanstac
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { ArrowLeft, Bell, Bot, Check, ChevronRight, CircleAlert, Coffee, Loader2, Smartphone } from "@/components/app-icons";
 import { useBotsExperience } from "../hooks/useBotsExperience";
-import { useLiveBots } from "../hooks/useBots";
 import { useStartBotCreation } from "../hooks/useBotCreation";
 import { openBotOnboarding } from "../stores/bot-onboarding-store";
 import { effectiveShortcutBindings, shortcutBindingKeys, type AppShortcutId } from "../../shared/shortcuts";
@@ -194,7 +193,6 @@ export const CommandPalette = memo(function CommandPalette() {
 	// shortcut. While closed, commands are invisible, so retain the cached
 	// snapshot without subscribing this hidden surface to streamed updates.
 	const workspaces = useWorkspaceQuery({ subscribed: isOpen }).data ?? [];
-	const liveBots = useLiveBots();
 
 	const [view, setView] = useState<PaletteView>({ mode: "root" });
 	const [query, setQuery] = useState("");
@@ -388,7 +386,7 @@ export const CommandPalette = memo(function CommandPalette() {
 	// A bot's sessions appear only under their bot, so search leaves them out.
 	const localBotSessionIds = useMemo(() => new Set(workspaces
 		.filter((workspace) => !workspace.hostId && workspace.kind !== "cloud")
-		.flatMap((workspace) => workspace.sessions.filter((session) => isBotSession(session, liveBots)).map((session) => session.id))), [liveBots, workspaces]);
+		.flatMap((workspace) => workspace.sessions.filter((session) => isBotSession(session)).map((session) => session.id))), [workspaces]);
 	const sessionSearchHits = useMemo(
 		() => sessionSearchRows.rows.filter((hit) => hit.hostId || !localBotSessionIds.has(hit.sessionId)),
 		[sessionSearchRows.rows, localBotSessionIds],
@@ -532,7 +530,6 @@ export const CommandPalette = memo(function CommandPalette() {
 				restartingProjectIds,
 				reviewStatesBySessionId: reviewStatesForCommands,
 				cloudReady,
-				liveBots,
 			}, t),
 			...buildShortcutCommands(t, {
 				splitPanes,
@@ -556,7 +553,7 @@ export const CommandPalette = memo(function CommandPalette() {
 					]
 				: []),
 		],
-		[botsExperience, workspaces, currentProjectId, currentSession, params.hostId, params.sessionId, restartingProjectIds, reviewStatesForCommands, cloudReady, liveBots, developerMode, diagnostics, splitPanes, prefs, stayAwake.on, stayAwake.supported, t, i18n.resolvedLanguage],
+		[botsExperience, workspaces, currentProjectId, currentSession, params.hostId, params.sessionId, restartingProjectIds, reviewStatesForCommands, cloudReady, developerMode, diagnostics, splitPanes, prefs, stayAwake.on, stayAwake.supported, t, i18n.resolvedLanguage],
 	);
 	const scoped = useMemo(
 		() => (view.mode === "session-actions" ? findSession(workspaces, view.sessionId) : undefined),

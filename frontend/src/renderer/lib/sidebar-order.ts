@@ -1,4 +1,4 @@
-import { isBotSession, type LiveBots } from "./bots";
+import { isBotSession } from "./bots";
 import {
 	attentionZone,
 	isOrchestratorSession,
@@ -109,21 +109,17 @@ export type SidebarOrderInput = {
 	pinnedProjectIds?: readonly string[];
 	/** Drag order of each project's sessions, keyed by `sessionUiKey(projectId, hostId)`. */
 	sessionOrders?: Readonly<Record<string, readonly string[]>>;
-	/** The bots that exist now: their sessions are listed under the Bots section, not here. */
-	liveBots?: LiveBots;
 };
 
 /**
  * Sessions the sidebar lists for one project: workers only, terminated ones
- * and a live bot's sessions dropped (the Bots section lists those).
+ * and bot sessions dropped (the Bots section lists those).
  */
 function listedSessions(
 	workspace: WorkspaceSummary,
 	sessionOrders: SidebarOrderInput["sessionOrders"],
-	liveBots: LiveBots | undefined,
 ): WorkspaceSession[] {
-	const live = workspace.hostId ? undefined : liveBots;
-	const visible = sortedWorkerSessions(workspace.sessions).filter((session) => session.isTerminated !== true && !isBotSession(session, live));
+	const visible = sortedWorkerSessions(workspace.sessions).filter((session) => session.isTerminated !== true && !isBotSession(session));
 	// The published order is what the group shows now, so splitting it by each
 	// session's current pin reproduces that list exactly.
 	return orderGroupSessions(visible, splitGroupOrder(sessionOrders?.[sessionUiKey(workspace.id, workspace.hostId)] ?? [], visible));
@@ -142,7 +138,6 @@ export function buildSidebarSessionOrder({
 	projectOrder = [],
 	pinnedProjectIds = [],
 	sessionOrders,
-	liveBots,
 }: SidebarOrderInput): SidebarNavSession[] {
 	const entries: SidebarNavSession[] = [];
 	const seen = new Set<string>();
@@ -168,14 +163,14 @@ export function buildSidebarSessionOrder({
 			{ id: STANDALONE_WORKSPACE_ID, name: "", kind: STANDALONE_PROJECT_KIND, path: "" }),
 		sessions: scratchpads.flatMap((workspace) => workspace.sessions),
 	};
-	for (const session of listedSessions(scratchpad, sessionOrders, liveBots)) add(session, scratchpadOf.get(session.id) ?? scratchpad);
+	for (const session of listedSessions(scratchpad, sessionOrders)) add(session, scratchpadOf.get(session.id) ?? scratchpad);
 	const projects = workspaces.filter((workspace) => !scratchpads.includes(workspace));
 	const orderedProjects = pinnedFirst(applyOrder(projects, (item) => item.id, projectOrder, "start"), (item) => item.id, pinnedProjectIds);
 	for (const workspace of orderedProjects) {
-		for (const session of listedSessions(workspace, sessionOrders, liveBots)) add(session, workspace);
+		for (const session of listedSessions(workspace, sessionOrders)) add(session, workspace);
 	}
 	for (const workspace of remoteWorkspaces) {
-		for (const session of listedSessions(workspace, sessionOrders, liveBots)) add(session, workspace);
+		for (const session of listedSessions(workspace, sessionOrders)) add(session, workspace);
 	}
 	return entries;
 }
