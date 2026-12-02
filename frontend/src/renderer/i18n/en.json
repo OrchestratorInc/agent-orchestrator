@@ -3000,8 +3000,6 @@
 	"shortcut.find-in-chat-or-board": "Find in chat or board",
 	"shortcut.add-selection-to-chat": "Add selection to chat",
 	"shortcut.modified": "Modified",
-	"shortcut.moreBindings_one": "{{count}} alternative shortcut. Choose Customize to view all bindings.",
-	"shortcut.moreBindings_other": "{{count}} alternative shortcuts. Choose Customize to view all bindings.",
 	"shortcut.movedBody": "{{binding}} moved from {{from}} to {{to}}",
 	"shortcut.new-session": "New session",
 	"shortcut.new-shell-terminal": "New terminal",

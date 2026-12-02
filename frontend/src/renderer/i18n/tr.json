@@ -3000,8 +3000,6 @@
 	"shortcut.find-in-chat-or-board": "Sohbette veya panoda bul",
 	"shortcut.add-selection-to-chat": "Seçimi sohbete ekleyin",
 	"shortcut.modified": "Değiştirildi",
-	"shortcut.moreBindings_one": "{{count}} alternatif kısayol. Tüm tuş atamalarını görmek için Özelleştir'i seçin.",
-	"shortcut.moreBindings_other": "{{count}} alternatif kısayol. Tüm tuş atamalarını görmek için Özelleştir'i seçin.",
 	"shortcut.movedBody": "{{binding}}, {{from}} öğesinden {{to}} öğesine taşındı",
 	"shortcut.new-session": "Yeni oturum",
 	"shortcut.new-shell-terminal": "Yeni terminal",

@@ -2463,8 +2463,6 @@
 	"shortcut.noModifiedHelp": "명령을 편집하여 원하는 단축키를 설정하세요.",
 	"shortcut.noMatchingHelp": "명령, 범주 또는 Cmd + N 같은 키 조합으로 검색하세요.",
 	"shortcut.showAll": "모든 명령 표시",
-	"shortcut.moreBindings_one": "대체 단축키 {{count}}개가 더 있습니다. 사용자 지정을 선택하여 모든 키 조합을 확인하세요.",
-	"shortcut.moreBindings_other": "대체 단축키 {{count}}개가 더 있습니다. 사용자 지정을 선택하여 모든 키 조합을 확인하세요.",
 	"shortcut.add": "추가",
 	"shortcut.addAltAria": "{{name}}의 대체 추가",
 	"shortcut.alreadyAssigned": "단축키가 이미 할당되어 있습니다",
