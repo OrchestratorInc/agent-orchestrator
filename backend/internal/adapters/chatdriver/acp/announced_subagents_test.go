@@ -1,17 +1,21 @@
 package acp
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -159,6 +163,14 @@ func TestGrokBackgroundSubagentFilesOnTheTurnThatLaunchedIt(t *testing.T) {
 	}
 	defer opened.Close()
 	conv := opened.(*conversation)
+	// No host that keeps state (or one from before it did): the children are
+	// never sent, so nothing reaches the agent.
+	conv.mu.Lock()
+	remembers := conv.announcedChanged != nil
+	conv.mu.Unlock()
+	if remembers {
+		t.Fatal("a process whose host keeps no client state was asked to keep the children")
+	}
 
 	startTurn(t, opened, "List the files with a subagent.")
 	seen := collectUntil(t, opened.Events(), func(e ports.ChatEvent) bool { return e.Kind == ports.ChatEventTurnCompleted })
@@ -632,5 +644,150 @@ func TestGrokFullChildListClaimsNothing(t *testing.T) {
 	conv.announcedSubagentNotification(encoded)
 	if conv.announced["grandchild"] == nil || conv.announced["live-0"] == nil {
 		t.Fatal("the announcing child must be kept for its grandchild's finish")
+	}
+}
+
+// A daemon restart that reattaches to the live persistent host starts a new
+// conversation while Grok's child keeps working. The host keeps the children
+// the old conversation knew, so the child's run reads as running again, and
+// its later work, its report and its run's end still file under its launch.
+func TestGrokChildSurvivesALiveReconnect(t *testing.T) {
+	before := announcedTestConversation("turn-1", 8)
+	before.providerScopeID, before.sessionID = "scope", "provider-session"
+	kept := make(chan any, 8)
+	before.rememberAnnouncedSubagents(func(_ context.Context, params any) error {
+		kept <- params
+		return nil
+	})
+	launch := newToolStateFromCall(grokSpawnCall("call_a", "Read the docs").ToolCall)
+	before.tools["call_a"] = launch
+	before.noteAnnouncedLaunch(launch, "turn-1")
+	spawned, _ := json.Marshal(grokSpawned("provider-session", "child-a", "Read the docs")["params"])
+	before.announcedSubagentNotification(spawned)
+	opened := nextEvent(t, before.events)
+	var params any
+	select {
+	case params = <-kept:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the announced child was not handed to the host")
+	}
+	close(before.closing)
+	encoded, _ := json.Marshal(params)
+	var sent struct {
+		SessionID string          `json:"sessionId"`
+		State     json.RawMessage `json:"state"`
+	}
+	if err := json.Unmarshal(encoded, &sent); err != nil || sent.SessionID != "provider-session" || !strings.Contains(string(sent.State), `"child-a"`) {
+		t.Fatalf("kept = %s (%v); want the child for the live session", encoded, err)
+	}
+
+	// The daemon restarts and reattaches; the host hands the children back.
+	initialize, _ := json.Marshal(acpsdk.InitializeResponse{ProtocolVersion: acpsdk.ProtocolVersionNumber})
+	session, _ := json.Marshal(acpsdk.NewSessionResponse{SessionId: "provider-session"})
+	daemon, host := net.Pipe()
+	t.Cleanup(func() { _ = host.Close() })
+	toHost := make(chan string, 16)
+	go func() {
+		reader := bufio.NewReader(host)
+		for {
+			line, err := reader.ReadString('\n')
+			if err != nil {
+				return
+			}
+			toHost <- line
+		}
+	}()
+	driver := New(Config{
+		Harness:            domain.HarnessGrok,
+		Capabilities:       ports.ChatCapabilities{ports.ChatCapabilityStreaming: true, ports.ChatCapabilityResume: true},
+		Launch:             func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		AnnouncedSubagents: &AnnouncedSubagents{Launch: grokLikeLaunch, Notifications: []string{grokNotification}},
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.connectHost = func(context.Context, persistenthost.Config) (*persistenthost.Transport, error) {
+		return &persistenthost.Transport{
+			Stdin: daemon, Stdout: daemon, Reconnected: true,
+			ACPState: &persistenthost.ACPState{
+				InitializeResult: initialize, SessionResult: session, SessionID: "provider-session",
+				KeepsClientState: true, ClientState: sent.State,
+			},
+		}, nil
+	}
+	resumed, err := driver.Resume(context.Background(), ports.ChatResumeConfig{
+		SessionID: "ao-session", DataDir: t.TempDir(), WorkspacePath: t.TempDir(),
+		ProviderConversationID: "provider-session", ProviderScopeID: "scope",
+	})
+	if err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	t.Cleanup(func() { _ = resumed.Close() })
+	after := resumed.(*conversation)
+	if err := after.ActivateLiveReconnect(context.Background(), ""); err != nil {
+		t.Fatalf("ActivateLiveReconnect: %v", err)
+	}
+
+	// The run the controller's start failed reads as running again.
+	reopened := collectUntil(t, after.Events(), func(e ports.ChatEvent) bool { return e.Summary == announcedRunTool })
+	if run := reopened[len(reopened)-1]; run.Kind != ports.ChatEventActivityStarted || run.ActivityStatus != domain.ActivityStatusRunning ||
+		run.ProviderItemID != opened.ProviderItemID || run.ProviderTurnID != "" {
+		t.Fatalf("reopened run = %+v; want %q running again, on no turn", run, opened.ProviderItemID)
+	}
+	if ok, err := after.CanHibernate(context.Background()); err != nil || ok {
+		t.Fatalf("CanHibernate with the restored run open = %v, %v; want false", ok, err)
+	}
+
+	write := func(frame any) {
+		t.Helper()
+		line, _ := json.Marshal(frame)
+		if _, err := host.Write(append(line, '\n')); err != nil {
+			t.Fatalf("write frame: %v", err)
+		}
+	}
+	write(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{
+		"sessionId": "child-a",
+		"update":    map[string]any{"sessionUpdate": "tool_call", "toolCallId": "call_9", "title": "List directory", "kind": "read", "status": "completed"},
+	}})
+	write(grokFinished("provider-session", "child-a", "completed", "Only README.md."))
+	late := collectUntil(t, after.Events(), func(e ports.ChatEvent) bool { return e.Summary == announcedHandbackTool })
+	launchItem := after.providerItemID("call_a")
+	var step, ended, handback ports.ChatEvent
+	for _, e := range late {
+		switch e.Summary {
+		case "List directory":
+			step = e
+		case announcedRunTool:
+			ended = e
+		case announcedHandbackTool:
+			handback = e
+		}
+	}
+	detailOf := func(e ports.ChatEvent) map[string]any {
+		var detail map[string]any
+		_ = json.Unmarshal(e.Detail, &detail)
+		return detail
+	}
+	if step.ProviderTurnID != "turn-1" || detailOf(step)["parentProviderItemId"] != launchItem {
+		t.Fatalf("step = %+v %v; want it under the launch, on the turn that launched it", step, detailOf(step))
+	}
+	if ended.ProviderItemID != opened.ProviderItemID || ended.ActivityStatus != domain.ActivityStatusCompleted {
+		t.Fatalf("run end = %+v; want the run that opened before the restart, completed", ended)
+	}
+	input, _ := detailOf(handback)["input"].(map[string]any)
+	if handback.ProviderTurnID != "turn-1" || detailOf(handback)["parentProviderItemId"] != launchItem || input["message"] != "Only README.md." {
+		t.Fatalf("hand-back = %+v %v; want the child's report under its launch", handback, detailOf(handback))
+	}
+	if ok, err := after.CanHibernate(context.Background()); err != nil || !ok {
+		t.Fatalf("CanHibernate once the child finished = %v, %v; want true", ok, err)
+	}
+	// The reattached conversation keeps the host up to date in turn.
+	deadline := time.After(2 * time.Second)
+	for {
+		select {
+		case line := <-toHost:
+			if strings.Contains(line, persistenthost.ACPClientStateMethod) {
+				return
+			}
+		case <-deadline:
+			t.Fatal("the reattached conversation did not hand the finished child to the host")
+		}
 	}
 }

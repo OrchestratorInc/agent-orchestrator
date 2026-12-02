@@ -2,6 +2,7 @@ package acp
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -45,6 +46,11 @@ import (
 // background task, so the conversation does not hibernate under it. The row
 // carries no turn: settling the turn that launched the child, which a
 // background launch's turn does before the child works, must not end it.
+//
+// A daemon restart that reattaches to the live persistent host starts a new
+// conversation while Grok and its children keep running. The persistent host
+// keeps the children for it (rememberAnnouncedSubagents), so their later frames
+// still file under their launches, and a run still open reads as running again.
 
 // AnnouncedSubagents is a binding's knowledge of subagents its agent announces
 // over ACP. Launch is required.
@@ -93,6 +99,8 @@ type announcedChild struct {
 	// run names the child's current run: the agent's attempt id, else the
 	// child's session. The run is open until finished is set.
 	run string
+	// description is the child's task, as its background task shows it.
+	description string
 	// tools are the child's open tool calls.
 	tools map[string]*toolState
 	// message names the child's current message for an agent that sends no
@@ -250,6 +258,7 @@ func (c *conversation) announcedSubagentNotification(raw json.RawMessage) bool {
 	events = append(events, c.announcedHandback(child, update.Child, status, report))
 	child.tools, child.message, child.said = nil, "", ""
 	child.finished = true
+	c.announcedChangedLocked()
 	turn := child.turn
 	c.mu.Unlock()
 	if turn != "" {
@@ -320,13 +329,16 @@ func (c *conversation) registerAnnouncedChildLocked(childID, parentSession strin
 		}
 		child.launch, child.turn, child.run, child.parent = launch, turn, run, parent
 		child.tools, child.message, child.said, child.finished = nil, "", "", false
+		child.description = description
+		c.announcedChangedLocked()
 		return append(events, c.openAnnouncedRunLocked(child, childID, description)...)
 	}
 	if c.announced == nil {
 		c.announced = map[string]*announcedChild{}
 	}
-	child := &announcedChild{launch: launch, parent: parent, turn: turn, run: run}
+	child := &announcedChild{launch: launch, parent: parent, turn: turn, run: run, description: description}
 	c.announced[childID] = child
+	c.announcedChangedLocked()
 	return c.openAnnouncedRunLocked(child, childID, description)
 }
 
@@ -530,6 +542,8 @@ func (c *conversation) routeAnnouncedChild(params acpsdk.SessionNotification) bo
 			if id == "" {
 				child.messages++
 				id = fmt.Sprintf("message-%d", child.messages)
+				// A reattached controller numbers the next message after it.
+				c.announcedChangedLocked()
 			}
 		}
 		if id != child.message {
@@ -618,4 +632,144 @@ func newToolStateFromCall(call *acpsdk.SessionUpdateToolCall) *toolState {
 		rawInput: call.RawInput, rawOutput: call.RawOutput,
 		meta: cloneMeta(call.Meta),
 	}
+}
+
+// rememberedClientState is what the persistent host keeps for the controller
+// that reattaches after a daemon restart.
+type rememberedClientState struct {
+	AnnouncedSubagents []rememberedChild `json:"announcedSubagents,omitempty"`
+}
+
+// rememberedChild is one announced child as a reattached controller needs it
+// to keep filing its frames, its report and its run's end under its launch.
+type rememberedChild struct {
+	Session     string `json:"session"`
+	Launch      string `json:"launch"`
+	Parent      string `json:"parent,omitempty"`
+	Turn        string `json:"turn,omitempty"`
+	Run         string `json:"run,omitempty"`
+	Description string `json:"description,omitempty"`
+	Finished    bool   `json:"finished,omitempty"`
+	Messages    int    `json:"messages,omitempty"`
+}
+
+// rememberAnnouncedSubagents has the persistent host keep the announced
+// children, through send, each time they change. Changes that come while a
+// send is in flight go out together in the next one. It stops when the
+// conversation closes.
+func (c *conversation) rememberAnnouncedSubagents(send func(ctx context.Context, params any) error) {
+	changed := make(chan struct{}, 1)
+	c.mu.Lock()
+	c.announcedChanged = changed
+	c.mu.Unlock()
+	go func() {
+		for {
+			select {
+			case <-c.closing:
+				return
+			case <-changed:
+			}
+			c.mu.Lock()
+			params := map[string]any{"sessionId": c.sessionID, "state": c.rememberedAnnouncedLocked()}
+			c.mu.Unlock()
+			ctx, cancel := context.WithTimeout(context.Background(), handshakeTimeout)
+			err := send(ctx, params)
+			cancel()
+			if err != nil && c.log != nil {
+				c.log.Debug("chat: ACP host did not keep announced subagents", "error", err)
+			}
+		}
+	}()
+}
+
+// announcedChangedLocked asks for the children to be kept again. The caller
+// holds mu.
+func (c *conversation) announcedChangedLocked() {
+	if c.announcedChanged == nil {
+		return
+	}
+	select {
+	case c.announcedChanged <- struct{}{}:
+	default:
+	}
+}
+
+// rememberedAnnouncedLocked is what a reattached controller needs of the
+// children: each one still running, and a finished one that started one still
+// running, whose announcements come on its session. The caller holds mu.
+func (c *conversation) rememberedAnnouncedLocked() rememberedClientState {
+	parents := map[string]bool{}
+	for _, child := range c.announced {
+		if !child.finished && child.parent != "" {
+			parents[child.parent] = true
+		}
+	}
+	var state rememberedClientState
+	for _, session := range slices.Sorted(maps.Keys(c.announced)) {
+		child := c.announced[session]
+		if child.finished && !parents[session] {
+			continue
+		}
+		state.AnnouncedSubagents = append(state.AnnouncedSubagents, rememberedChild{
+			Session: session, Launch: child.launch, Parent: child.parent, Turn: child.turn, Run: child.run,
+			Description: child.description, Finished: child.finished, Messages: child.messages,
+		})
+	}
+	return state
+}
+
+// restoreAnnouncedSubagents takes back the children the persistent host kept
+// for a live reconnect. Each open run counts as a background task again, and
+// reads as running again once the controller activates the reconnect. Nothing
+// kept, as from a host from before it kept anything, changes nothing.
+func (c *conversation) restoreAnnouncedSubagents(raw json.RawMessage) {
+	if c.announcedSubagents == nil || len(raw) == 0 {
+		return
+	}
+	var state rememberedClientState
+	if json.Unmarshal(raw, &state) != nil {
+		return
+	}
+	now := time.Now()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, kept := range state.AnnouncedSubagents {
+		if kept.Session == "" || kept.Launch == "" || len(c.announced) >= maxAnnouncedChildren {
+			continue
+		}
+		if c.announced == nil {
+			c.announced = map[string]*announcedChild{}
+		}
+		child := &announcedChild{
+			launch: kept.Launch, parent: kept.Parent, turn: kept.Turn, run: cmp.Or(kept.Run, kept.Session),
+			description: kept.Description, finished: kept.Finished, messages: kept.Messages,
+		}
+		c.announced[kept.Session] = child
+		if child.finished || child.turn == "" {
+			continue
+		}
+		c.backgroundObserved.Update(ports.ChatBackgroundTask{
+			ID: announcedTaskID(kept.Session), RunID: child.run, Kind: "agent",
+			Description: child.description, State: "running", StartedAt: &now,
+		}, now)
+		if child.parent == "" {
+			c.restoredRuns = append(c.restoredRuns, kept.Session)
+		}
+	}
+}
+
+// reopenRestoredRuns reads the runs a live reconnect restored open as running
+// again. The controller's start failed them, as it fails any run no controller
+// holds, before this one could say the host still runs the child.
+func (c *conversation) reopenRestoredRuns() []ports.ChatEvent {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var events []ports.ChatEvent
+	for _, session := range c.restoredRuns {
+		if child := c.announced[session]; child != nil && !child.finished {
+			events = append(events, c.announcedRunEvent(child, session, domain.ActivityStatusRunning))
+		}
+	}
+	c.restoredRuns = nil
+	return events
 }

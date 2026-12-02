@@ -119,6 +119,12 @@ type conversation struct {
 	announcedSubagents *AnnouncedSubagents
 	announced          map[string]*announcedChild
 	announcedLaunches  []*announcedLaunch
+	// announcedChanged asks the persistent host to keep the announced children
+	// again; nil when the host keeps nothing. restoredRuns are the children
+	// whose runs a live reconnect restored open, to read as running again once
+	// the controller has settled what it holds.
+	announcedChanged chan struct{}
+	restoredRuns     []string
 
 	// handshake is the agent's initialize answer, for steering details that
 	// vary by agent version.
@@ -644,6 +650,9 @@ func (c *conversation) ActivateLiveReconnect(ctx context.Context, providerTurnID
 		c.resetTurnItemsLocked()
 	}
 	c.mu.Unlock()
+	for _, event := range c.reopenRestoredRuns() {
+		c.emit(event)
+	}
 	c.proc.gate.Open()
 	return nil
 }
