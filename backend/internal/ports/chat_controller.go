@@ -10,7 +10,7 @@ import (
 const (
 	// ChatStartHandshakeLimit bounds each request that starts a chat agent:
 	// initialize, and the load that replays a resumed conversation.
-	ChatStartHandshakeLimit = 2 * time.Minute
+	ChatStartHandshakeLimit = 5 * time.Minute
 	// ChatStartLimit bounds a whole chat start: launching the agent, then its handshake.
 	ChatStartLimit = ChatStartHandshakeLimit + 45*time.Second
 )
