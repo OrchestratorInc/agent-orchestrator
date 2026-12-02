@@ -71,6 +71,7 @@ import { SessionBackgroundTasks } from "../BackgroundTasks";
 import { useConnectorRestartStore, type ReadyConnector } from "../../stores/connector-restart-store";
 import { ChatConnectorsMenu } from "./ChatConnectorsMenu";
 import { ConnectorProposalDock, connectorAskIn } from "./ConnectorProposalDock";
+import { SessionRestoreComposerRow } from "../SessionRestoreComposerRow";
 import type { BackgroundTask } from "../../hooks/useBackgroundTasks";
 import { useUiStore } from "../../stores/ui-store";
 import { useTranscriptTiming } from "../../lib/performance-telemetry";
@@ -304,7 +305,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// A switch refused inside a send; the separate switch request keeps its own.
 	const [sendSwitchError, setSendSwitchError] = useState<unknown>();
 	const switchError = providerSwitch.error ?? sendSwitchError;
-	const clearSwitchError = () => { setSendSwitchError(undefined); providerSwitch.reset(); };
+	const clearSwitchError = useCallback(() => { setSendSwitchError(undefined); providerSwitch.reset(); }, [providerSwitch.reset]);
 	const currentHarness = snapshot?.harness;
 	const pendingSwitch = currentHarness && chosenSwitch?.harness !== currentHarness ? chosenSwitch : undefined;
 	// Catalogs are cached by session; a switch made elsewhere (another window or device)
@@ -733,6 +734,40 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// fade): they played when it was on screen.
 	const surfaceRef = useRef<HTMLDivElement>(null);
 	useQuietReveal(surfaceRef);
+	const composerNotice = useMemo(
+		() => (
+			<>
+				<SessionBackgroundTasks session={session} hostId={hostId} onOpenTask={openBackgroundTask} />
+				<SessionRestoreComposerRow key={`restore-row-${session.id}`} session={session} hostId={hostId} readOnly={newWorkDisabled || savedCopy} />
+				{interfaceSwitch?.errorNotice ?? (switchError ? (
+					<ComposerErrorNotice
+						title={t("agentSwitch.couldNotSwitch")}
+						message={apiErrorMessage(switchError)}
+						onDismiss={clearSwitchError}
+					/>
+				) : accountSwitch.error ? (
+					<ComposerErrorNotice
+						title={t("settings.agentAccounts.switchFailed")}
+						message={accountSwitch.error}
+						onDismiss={accountSwitch.clearError}
+					/>
+				) : undefined)}
+			</>
+		),
+		[
+			session,
+			hostId,
+			openBackgroundTask,
+			newWorkDisabled,
+			savedCopy,
+			interfaceSwitch?.errorNotice,
+			switchError,
+			clearSwitchError,
+			accountSwitch.error,
+			accountSwitch.clearError,
+			t,
+		],
+	);
 
 	if (isLoading && !renderShellFallback && !optimisticChat && !savedSnapshot) {
 		return (
@@ -900,8 +935,12 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 					const { harness: targetHarness, model, fastMode, autoCompactWindow } = pendingSwitch;
 					const effort = switchEffort(pendingSwitch);
 					const switchRequest = { targetHarness, model, effort, fastMode, autoCompactWindow, permissionMode: pendingSwitch.approvalMode };
-					// The transcript draws the "Switched" line from this while the daemon works.
-					const switchDisplay = currentHarness
+					// The transcript draws the "Switched" line from this while the daemon works,
+					// except on an untouched chat where no prior conversation is being handed over.
+					const hasPriorConversation = Boolean(
+						snapshot && (snapshot.hasMoreBefore || snapshot.turns.length > 0 || snapshot.items.some((item) => item.kind === "message")),
+					);
+					const switchDisplay = currentHarness && hasPriorConversation
 						? { sourceHarness: currentHarness, sourceModel: snapshot?.settings?.model, targetModel: model, targetEffort: effort }
 						: undefined;
 					// Nothing was sent if the switch fails, so the draft stays editable. A refused
@@ -935,19 +974,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				}}
 				commandError={commands.error}
 				agentSwitch={agentSwitch}
-				composerNotice={<><SessionBackgroundTasks session={session} hostId={hostId} onOpenTask={openBackgroundTask} />{interfaceSwitch?.errorNotice ?? (switchError ? (
-					<ComposerErrorNotice
-						title={t("agentSwitch.couldNotSwitch")}
-						message={apiErrorMessage(switchError)}
-						onDismiss={clearSwitchError}
-					/>
-				) : accountSwitch.error ? (
-					<ComposerErrorNotice
-						title={t("settings.agentAccounts.switchFailed")}
-						message={accountSwitch.error}
-						onDismiss={accountSwitch.clearError}
-					/>
-				) : undefined)}</>}
+				composerNotice={composerNotice}
 				onDecide={commands.resolve}
 				onResolveInput={commands.resolveInput}
 				onInterrupt={commands.interrupt}

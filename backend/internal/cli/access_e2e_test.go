@@ -75,6 +75,28 @@ func TestTokenLifecycleAndGrantThroughTheRealDaemon(t *testing.T) {
 	if _, err = runAccess(t, "token", "create", "100%"); err != nil {
 		t.Fatal(err)
 	}
+	for i, c := range []struct {
+		args []string
+		days int
+	}{{nil, 30}, {[]string{"--expires", ""}, 30}, {[]string{"--expires", "never"}, 0}} {
+		name := "expiry-" + strconv.Itoa(i)
+		out, err = runAccess(t, append([]string{"token", "create", name, "--json"}, c.args...)...)
+		var made struct {
+			Token struct {
+				Grant struct{ ExpiresAt *time.Time }
+			}
+		}
+		if err != nil || json.Unmarshal([]byte(out), &made) != nil {
+			t.Fatalf("token create %v: %q %v", c.args, out, err)
+		}
+		at := made.Token.Grant.ExpiresAt
+		switch {
+		case c.days == 0 && at != nil:
+			t.Errorf("--expires never: got an expiry %v", at)
+		case c.days > 0 && (at == nil || time.Until(*at) < 29*24*time.Hour || time.Until(*at) > 30*24*time.Hour):
+			t.Errorf("token create %v: expiry %v, want %d days from now", c.args, at, c.days)
+		}
+	}
 	if _, err = runAccess(t, "token", "revoke", "100%"); err != nil {
 		t.Errorf("a token whose name has a percent sign must be revocable by name: %v", err)
 	}

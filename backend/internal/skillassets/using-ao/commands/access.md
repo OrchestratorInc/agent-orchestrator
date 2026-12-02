@@ -20,7 +20,7 @@ there, so a token exported in a shell profile does not change what sessions may
 do, and `ao whoami` says so. Outside a session, an `AO_TOKEN` that does not
 start with `aoa_` is refused with exit 4. It is never treated as no token.
 
-A grant is a level, optionally limited to project ids, with an optional expiry.
+A grant is a level, optionally limited to project ids, with an expiry.
 
 | Level | Allows |
 |---|---|
@@ -84,6 +84,8 @@ ao token revoke <id-or-name>
 ```
 
 - `--level` defaults to `read`.
+- `--expires` defaults to `30d`. `--expires never` makes a token with no end;
+  use it only when the user asks for one.
 - Only `read` is a hard limit. A token that can start or message a session
   (`operate` and `manage`) can have that session run any command as the user,
   so those levels are for an agent the user trusts with the machine. They

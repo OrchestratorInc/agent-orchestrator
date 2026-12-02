@@ -428,6 +428,9 @@ func (a *API) Register(root chi.Router) {
 							chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/move/import" {
 							budget = max(timeout, 10*time.Minute)
 						}
+						if chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/{sessionId}/resume-agent" {
+							budget = max(budget, 3*ports.ChatStartLimit+time.Minute)
+						}
 						serveWithSetupBudget(next, w, req, budget)
 						return
 					}

@@ -1439,7 +1439,7 @@ function AutomationFormDialog({
 								aria-invalid={Boolean(validationErrors.prompt) || undefined}
 								aria-describedby={validationErrors.prompt ? `${AUTOMATION_FIELD_IDS.prompt}-error` : undefined}
 								onChange={(event) => { setPrompt(event.target.value); if (event.target.value.trim()) clearValidationError("prompt"); }}
-								className="min-h-0 w-full flex-1 resize-none bg-transparent text-[13px] leading-5 outline-none"
+								className="min-h-0 w-full flex-1 resize-none bg-transparent text-control leading-5 outline-none"
 							/>
 						</div>
 						{validationErrors.prompt ? <p id={`${AUTOMATION_FIELD_IDS.prompt}-error`} className={onboardingFieldErrorClass}>{validationErrors.prompt}</p> : null}
@@ -1623,7 +1623,7 @@ function AutomationFormDialog({
 										value={hookFilters}
 										onChange={(event) => setHookFilters(event.target.value)}
 										data-field="textarea"
-										className="min-h-16 w-full resize-y rounded-md border border-transparent bg-input/50 px-3 py-2 font-mono text-[13px] leading-5 outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
+										className="min-h-16 w-full resize-y rounded-md border border-transparent bg-input/50 px-3 py-2 font-mono text-control leading-5 outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
 									/>
 								</Field>
 								<Field label={t("automations.hook.dedupeKey")} id="automation-hook-dedupe">

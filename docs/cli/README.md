@@ -326,7 +326,7 @@ The CLI's main caller is an agent. Three parts decide what a call does:
 | Part | What it answers | Where |
 | --- | --- | --- |
 | Authentication | Who calls. A caller with no token on this machine is the user. `AO_TOKEN=aoa_...` makes the caller a named agent token. A session is named by `AO_SESSION_ID`, which locates it but proves nothing. | `ao whoami`, `ao token` |
-| Authorization | What that caller may do. A token carries a grant: a level (`read`, `operate` or `manage`, each including the one before), optionally limited to project ids, with an optional expiry. The daemon checks it before the route runs. | `backend/internal/access`, `httpd/access_gate.go` |
+| Authorization | What that caller may do. A token carries a grant: a level (`read`, `operate` or `manage`, each including the one before), optionally limited to project ids, with an expiry (30 days unless `--expires` sets another span; `--expires never` for none). The daemon checks it before the route runs. | `backend/internal/access`, `httpd/access_gate.go` |
 | Execution | Which actions exist. A caller with a grant can reach only the routes in the action catalog; every other route answers `403 GRANT_REFUSED`. | `ao actions ls`, `ao call` |
 
 ```bash

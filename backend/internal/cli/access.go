@@ -132,12 +132,18 @@ does not confine a process that runs as your OS user.`,
 	return cmd
 }
 
-const maxTokenExpiryDays = 36500
+const (
+	maxTokenExpiryDays = 36500
+	defaultTokenExpiry = "30d"
+)
 
 func parseTokenExpiry(value string, now time.Time) (*time.Time, error) {
 	value = strings.TrimSpace(value)
-	if value == "" || value == "never" {
+	if value == "never" {
 		return nil, nil
+	}
+	if value == "" {
+		value = defaultTokenExpiry
 	}
 	span, err := time.ParseDuration(value)
 	if days, ok := strings.CutSuffix(value, "d"); ok {
@@ -149,7 +155,7 @@ func parseTokenExpiry(value string, now time.Time) (*time.Time, error) {
 		span = time.Duration(n) * 24 * time.Hour
 	}
 	if err != nil || span <= 0 {
-		return nil, usageError{fmt.Errorf("invalid --expires %q; use a span such as 12h or 30d", value)}
+		return nil, usageError{fmt.Errorf("invalid --expires %q; use a span such as 12h or 30d, or never", value)}
 	}
 	at := now.Add(span).UTC()
 	return &at, nil
@@ -194,7 +200,7 @@ func newTokenCreateCommand(ctx *commandContext) *cobra.Command {
 	f := cmd.Flags()
 	f.StringVar(&level, "level", "read", "Grant level: read, operate or manage")
 	f.StringSliceVarP(&projects, "project", "p", nil, "Limit the grant to this project id; repeat for more")
-	f.StringVar(&expires, "expires", "", "End the token after this span, such as 12h or 30d (default never)")
+	f.StringVar(&expires, "expires", defaultTokenExpiry, "End the token after this span, such as 12h or 30d; never for no end")
 	f.BoolVar(&asJSON, "json", false, "Output as JSON")
 	return cmd
 }
