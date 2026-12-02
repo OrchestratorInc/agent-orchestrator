@@ -266,3 +266,49 @@ func TestTheOldestLaunchIsForgottenPastTheCap(t *testing.T) {
 		t.Fatalf("the newest launch is still followed, got %d updates", len(got))
 	}
 }
+
+// OMP's todo tool takes a task string too; OMP gives it the think kind, and
+// the task tool the other kind.
+func TestATodoCallIsNotALaunch(t *testing.T) {
+	rewrite := newSubagentRewriter()
+	todo := acpsdk.StartToolCall("call_t", "todo", acpsdk.WithStartKind(acpsdk.ToolKindThink),
+		acpsdk.WithStartRawInput(map[string]any{"op": "start", "task": "Write the tests."}))
+	if got := rewrite(todo)[0].ToolCall; got.Meta != nil {
+		t.Fatalf("todo meta = %v; a todo call is not a launch", got.Meta)
+	}
+	update := acpsdk.UpdateToolCall("call_t", acpsdk.WithUpdateRawOutput(map[string]any{"details": progressWith(map[string]any{"tool": "bash"})}))
+	if got := rewrite(update); len(got) != 1 {
+		t.Fatalf("a todo call's updates must pass through, got %d", len(got))
+	}
+	task := acpsdk.StartToolCall("call_k", "task", acpsdk.WithStartKind(acpsdk.ToolKindOther),
+		acpsdk.WithStartRawInput(map[string]any{"agent": "explore", "task": "List the files."}))
+	if got := rewrite(task)[0].ToolCall; claudeOf(got.Meta)["toolName"] != "Task" {
+		t.Fatalf("task meta = %v; want a Task launch", got.Meta)
+	}
+}
+
+// session/load replays each call, its start then its result, and a refresh
+// replays it again on the same conversation: each replay files the same rows.
+func TestEachReplayFilesTheSameRows(t *testing.T) {
+	rewrite := newSubagentRewriter()
+	replay := func() []acpsdk.SessionUpdate {
+		var out []acpsdk.SessionUpdate
+		out = append(out, rewrite(taskLaunch())...)
+		details := progressWith(map[string]any{"tool": "bash", "args": "ls", "endMs": 100.0})
+		details["results"] = []any{map[string]any{"id": "lister", "exitCode": 0.0, "output": "Only README.md."}}
+		return append(out, rewrite(taskProgress(details, acpsdk.ToolCallStatusCompleted))...)
+	}
+	first := replay()
+	if len(first) != 4 {
+		t.Fatalf("first replay: %d updates; want the launch, its result, one step and one report", len(first))
+	}
+	second := replay()
+	if len(second) != len(first) {
+		t.Fatalf("second replay: %d updates; want the same %d as the first", len(second), len(first))
+	}
+	for i := range first {
+		if first[i].ToolCall != nil && (second[i].ToolCall == nil || second[i].ToolCall.ToolCallId != first[i].ToolCall.ToolCallId) {
+			t.Fatalf("update %d: %+v; want %+v again", i, second[i], first[i])
+		}
+	}
+}

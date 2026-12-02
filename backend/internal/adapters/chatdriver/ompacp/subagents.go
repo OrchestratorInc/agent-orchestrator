@@ -68,7 +68,7 @@ func (r *subagentRewriter) rewrite(update acpsdk.SessionUpdate) []acpsdk.Session
 	case update.ToolCall != nil:
 		call := update.ToolCall
 		input, ok := call.RawInput.(map[string]any)
-		if !ok {
+		if !ok || !isTaskKind(call.Kind) {
 			break
 		}
 		if isBatchInput(input) {
@@ -128,15 +128,20 @@ func (r *subagentRewriter) rewrite(update acpsdk.SessionUpdate) []acpsdk.Session
 	return []acpsdk.SessionUpdate{update}
 }
 
+// add follows a launch from its start. OMP starts a call once while it runs,
+// and again each time session/load replays it, start then result: a start for
+// a launch already followed begins it afresh, so every replay files the same
+// rows rather than dropping what an earlier one filed.
 func (r *subagentRewriter) add(id string) *ompLaunch {
-	if launch := r.launches[id]; launch != nil {
+	launch := &ompLaunch{steps: map[string]bool{}, reported: map[string]bool{}, children: map[string]bool{}}
+	if r.launches[id] != nil {
+		r.launches[id] = launch
 		return launch
 	}
 	if len(r.order) >= maxLaunches {
 		delete(r.launches, r.order[0])
 		r.order = r.order[1:]
 	}
-	launch := &ompLaunch{steps: map[string]bool{}, reported: map[string]bool{}, children: map[string]bool{}}
 	r.launches[id] = launch
 	r.order = append(r.order, id)
 	return launch
@@ -284,6 +289,15 @@ func (r *subagentRewriter) result(launchID string, launch *ompLaunch, entry map[
 // childLaunchID names a batch child's launch by its batch call and child id.
 func childLaunchID(callID, child string) string {
 	return "subagent-launch:" + callID + ":" + child
+}
+
+// isTaskKind tells the task tool from tools that also take a task string,
+// such as todo. OMP names the tool in the tool_call's `name`, a field outside
+// ACP that the SDK drops, so its kind is what tells them apart: OMP gives todo
+// "think" and the task tool "other" (mapToolKind in its ACP event mapper). An
+// unset kind is "other" in ACP.
+func isTaskKind(kind acpsdk.ToolKind) bool {
+	return kind == "" || kind == acpsdk.ToolKindOther
 }
 
 // isTaskInput tells the task tool's one-task form by its work.
