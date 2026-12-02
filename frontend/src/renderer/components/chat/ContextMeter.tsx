@@ -163,7 +163,7 @@ function ContextReadout({ usage, compactsAt, compact }: { usage: ConversationUsa
 							// A nearly-empty conversation keeps a visible sliver; a zero reading
 							// stays an empty track so it does not look like measured usage.
 							strokeDasharray={`${fraction > 0 ? Math.max(fraction * 100, 8) : 0} 100`}
-							className="transition-[stroke-dasharray] duration-300"
+							className="transition-[stroke-dasharray] duration-slow"
 						/>
 					</svg>
 				</div>

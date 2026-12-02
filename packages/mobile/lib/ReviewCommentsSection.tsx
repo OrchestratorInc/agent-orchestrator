@@ -192,7 +192,7 @@ export const ReviewCommentsSection = memo(function ReviewCommentsSection({
 		const connection = live();
 		const run = connection.cloud && comment.source === "orchestrator" && comment.kind === "summary" ? runs.find((item) => item.id === comment.runId) : undefined;
 		if (run) await connection.sendRun(sessionId, run);
-		else await connection.sendToWorker(sessionId, reviewCommentWorkerMessage(comment, block));
+		else await connection.sendToWorker(sessionId, reviewCommentWorkerMessage(comment, block, connection.messageMaxBytes));
 	};
 	const sendOne = async (comment: ReviewComment) => {
 		if (sending.current.has(comment.sentKey) || commentIsSent(comment, sent)) return;
@@ -231,8 +231,10 @@ export const ReviewCommentsSection = memo(function ReviewCommentsSection({
 					markReviewCommentsSent(sentScope, [comment.sentKey]);
 				}
 			} else {
-				await connection.sendToWorker(sessionId, reviewCommentsWorkerMessage(block, batch));
-				markReviewCommentsSent(sentScope, keys);
+				// A batch too large for one message leaves its last comments out; they stay unsent.
+				const message = reviewCommentsWorkerMessage(block, batch, connection.messageMaxBytes);
+				await connection.sendToWorker(sessionId, message.text);
+				markReviewCommentsSent(sentScope, message.included.map((comment) => comment.sentKey));
 			}
 			haptics.success();
 		} catch (cause) {

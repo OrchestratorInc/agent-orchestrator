@@ -90,9 +90,10 @@ type sessionDTO struct {
 	// session's workspace, empty when none has been recorded.
 	WorkspaceCleanup string `json:"workspaceCleanup,omitempty"`
 	// ProvisionState is "failed" when the session never started;
-	// ProvisionError is the reason.
-	ProvisionState string `json:"provisionState,omitempty"`
-	ProvisionError string `json:"provisionError,omitempty"`
+	// ProvisionError is the reason, and ProvisionErrorID its error ID.
+	ProvisionState   string `json:"provisionState,omitempty"`
+	ProvisionError   string `json:"provisionError,omitempty"`
+	ProvisionErrorID string `json:"provisionErrorId,omitempty"`
 }
 
 type sessionArtifactDTO struct {
@@ -376,19 +377,30 @@ func newSessionInterruptCommand(ctx *commandContext) *cobra.Command {
 
 func newSessionRestoreCommand(ctx *commandContext) *cobra.Command {
 	var opts sessionOptions
+	var picks restorePicks
 	cmd := &cobra.Command{
 		Use:   "restore <id>",
 		Short: "Restore a terminated session, resume an exited agent, or retry a failed start",
-		Args:  oneSessionIDArg,
+		Long: `Restore a terminated session, resume an exited agent, or retry a failed start.
+
+--model and --effort restore a terminated session on another model or effort,
+keeping its conversation: for example when its model hit a usage limit that
+other models do not share. Without them it relaunches on the saved ones.`,
+		Example: `  ao session restore ao-12
+  ao session restore ao-12 --model opus`,
+		Args: oneSessionIDArg,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := normalizeSessionID(args[0])
 			if err != nil {
 				return err
 			}
-			return ctx.restoreSession(cmd.Context(), cmd, id, opts)
+			picks.Model, picks.Effort = strings.TrimSpace(picks.Model), strings.TrimSpace(picks.Effort)
+			return ctx.restoreSession(cmd.Context(), cmd, id, opts, picks)
 		},
 	}
 	addSessionProjectFlag(cmd.Flags(), &opts.project, "Project id to scope the lookup")
+	cmd.Flags().StringVar(&picks.Model, "model", "", "Model to restore on; empty keeps the saved one")
+	cmd.Flags().StringVar(&picks.Effort, "effort", "", "Reasoning effort to restore on; empty keeps the saved one when the model offers it")
 	return cmd
 }
 
@@ -974,21 +986,35 @@ func (c *commandContext) deleteSession(ctx context.Context, cmd *cobra.Command, 
 	return err
 }
 
-func (c *commandContext) restoreSession(ctx context.Context, cmd *cobra.Command, id string, opts sessionOptions) error {
+// restorePicks are the model and effort a restore relaunches on in place of
+// the saved ones; empty keeps them.
+type restorePicks struct {
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
+}
+
+func (c *commandContext) restoreSession(ctx context.Context, cmd *cobra.Command, id string, opts sessionOptions, picks restorePicks) error {
 	sess, err := c.fetchScopedSession(ctx, id, opts.project)
 	if err != nil {
 		return err
+	}
+	if picks != (restorePicks{}) && !sess.IsTerminated {
+		return usageError{fmt.Errorf("usage: --model and --effort restore a terminated session; %s is not terminated, so run ao session switch %s --model <model>", id, id)}
 	}
 	// A failed start is retried through the same route as an exited agent.
 	if !sess.IsTerminated && (sess.Activity.State == "exited" || sess.ProvisionState == "failed") {
 		return c.resumeSessionAgent(ctx, cmd, id, sessionOptions{})
 	}
-	var res restoreSessionResponse
-	if err := c.postSetupJSON(ctx, "sessions/"+url.PathEscape(id)+"/restore", struct{}{}, &res); err != nil {
+	res, err := c.postRestore(ctx, id, picks)
+	if err != nil {
 		return err
 	}
 	out := cmd.OutOrStdout()
-	if _, err := fmt.Fprintf(out, "session %s restored\n", res.SessionID); err != nil {
+	line := fmt.Sprintf("session %s restored", res.SessionID)
+	if res.Session.Model != "" && picks != (restorePicks{}) {
+		line += " on " + res.Session.Model
+	}
+	if _, err := fmt.Fprintln(out, line); err != nil {
 		return err
 	}
 	if res.Session.ProjectID != "" {
@@ -997,6 +1023,12 @@ func (c *commandContext) restoreSession(ctx context.Context, cmd *cobra.Command,
 		}
 	}
 	return nil
+}
+
+func (c *commandContext) postRestore(ctx context.Context, id string, picks restorePicks) (restoreSessionResponse, error) {
+	var res restoreSessionResponse
+	err := c.postSetupJSON(ctx, "sessions/"+url.PathEscape(id)+"/restore", picks, &res)
+	return res, err
 }
 
 func (c *commandContext) exitSessionAgent(ctx context.Context, cmd *cobra.Command, id string, opts sessionOptions) error {
@@ -1396,6 +1428,7 @@ func writeSessionDetails(cmd *cobra.Command, sess sessionDTO) error {
 		if startFailure == "" {
 			startFailure = "unknown error"
 		}
+		startFailure = withProvisionErrorID(startFailure, sess.ProvisionErrorID)
 	}
 	fields := [][2]string{
 		{"id", sess.ID},

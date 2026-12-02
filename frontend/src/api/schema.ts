@@ -354,7 +354,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Claude Code and Codex accounts with their limits */
+        /** List Claude Code, Codex, and Agy accounts with their limits */
         get: operations["listAgentAccounts"];
         put?: never;
         post?: never;
@@ -1796,6 +1796,23 @@ export interface paths {
         };
         /** List repositories accessible with the stored GitHub token */
         get: operations["listGitHubRepos"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/github/repository": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Resolve a github.com repository URL to GitHub's current owner/name and the owner's avatar */
+        get: operations["getGitHubRepository"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4379,6 +4396,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/memory/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read one session or project agent memory file */
+        get: operations["getSessionMemoryFile"];
+        /** Replace one existing text file in a session or project agent memory directory */
+        put: operations["updateSessionMemoryFile"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/merge-policy": {
         parameters: {
             query?: never;
@@ -5265,7 +5300,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Classify a path as a workspace file, a session artifact, or neither */
+        /** Classify a path as a workspace file, a session artifact, a memory file, or neither */
         get: operations["resolveSessionWorkspacePath"];
         put?: never;
         post?: never;
@@ -5932,6 +5967,8 @@ export interface components {
                 [key: string]: unknown;
             };
             error: string;
+            /** @description The 10-digit ID of the place and cause this failure came from, when the daemon knows it. Shown to people grouped, as 1-418-0001-21. */
+            errorId?: string;
             message: string;
             /** @enum {string} */
             reporting_owner?: "http";
@@ -6021,7 +6058,7 @@ export interface components {
             /** @enum {string} */
             problemKind?: "slow" | "rate_limited" | "unavailable" | "cli_missing" | "other_login" | "other_org";
             /** @enum {string} */
-            provider: "claude" | "codex";
+            provider: "claude" | "codex" | "agy";
             sameLoginAs?: string;
             signedIn: boolean;
         };
@@ -6490,6 +6527,11 @@ export interface components {
             effort?: string;
             enabled: boolean;
             harness?: string;
+            hookDedupeKey?: string;
+            hookFilters?: string[];
+            hookKey?: string;
+            hookSecretSet?: boolean;
+            hookSignatureHeader?: string;
             id: string;
             /** @enum {string} */
             kind: "worker" | "orchestrator";
@@ -6506,6 +6548,8 @@ export interface components {
             /** @enum {string} */
             templateId: "custom" | "daily_pr_review_v1" | "daily_issue_triage_v1" | "weekly_release_notes_v1";
             timezone: string;
+            /** @enum {string} */
+            trigger: "schedule" | "call";
             /** Format: date-time */
             updatedAt: string;
             /** @enum {string} */
@@ -7479,6 +7523,12 @@ export interface components {
         ControllersResolveReviewCommentResponse: {
             ok: boolean;
         };
+        ControllersRestoreSessionRequest: {
+            /** @description Reasoning effort to restore on; empty keeps the saved one when the model offers it. Control characters are removed and surrounding whitespace trimmed, then a value over 256 bytes is refused with 400 RESTORE_PICK_TOO_LONG. */
+            effort?: string;
+            /** @description Model to restore on; empty keeps the saved one. Control characters are removed and surrounding whitespace trimmed, then a value over 256 bytes is refused with 400 RESTORE_PICK_TOO_LONG. */
+            model?: string;
+        };
         ControllersReviewerMemoryResponse: {
             harness: string;
             memory: components["schemas"]["SessionMemoryResponse"];
@@ -7573,6 +7623,7 @@ export interface components {
             previewUrl?: string;
             projectId?: string;
             provisionError?: string;
+            provisionErrorId?: string;
             /** @enum {string} */
             provisionState?: "provisioning" | "ready" | "failed";
             provisionSteps?: components["schemas"]["SessionProvisionStep"][];
@@ -7991,6 +8042,10 @@ export interface components {
             effort?: string;
             enabled?: null | boolean;
             harness?: string;
+            hookDedupeKey?: string;
+            hookFilters?: string[];
+            hookSecret?: string;
+            hookSignatureHeader?: string;
             /** @enum {string} */
             kind: "worker" | "orchestrator";
             mode?: string;
@@ -8000,7 +8055,9 @@ export interface components {
             rrule?: string;
             /** @enum {string} */
             templateId?: "custom" | "daily_pr_review_v1" | "daily_issue_triage_v1" | "weekly_release_notes_v1";
-            timezone: string;
+            timezone?: string;
+            /** @enum {string} */
+            trigger?: "schedule" | "call";
             /** @enum {string} */
             useCase?: "pr_review" | "issue_triage" | "repo_digest" | "ci_triage" | "release_notes" | "security_audit" | "dependency_maintenance" | "docs_maintenance" | "other" | "unknown";
         };
@@ -8147,6 +8204,10 @@ export interface components {
             /** @description Why the resolver picked this provider. */
             reason: string;
             sessionId: string;
+            /** @description AO is booting the device now. */
+            starting?: boolean;
+            /** @description The device was shut down after going unused, to free memory. The lease still holds it; opening it (or the agent's next command) starts it again. */
+            suspended?: boolean;
         };
         DevicePlatformStatus: {
             available: boolean;
@@ -8293,6 +8354,12 @@ export interface components {
             name?: string;
             owner?: string;
             private?: null | boolean;
+        };
+        GitHubRepositoryResponse: {
+            /** @description The owner's id-based avatar on avatars.githubusercontent.com. */
+            ownerAvatarUrl?: string;
+            /** @description GitHub's current owner/name, which differs from the URL's after a rename or transfer. */
+            repo?: string;
         };
         GitHubStatusResponse: {
             connected: boolean;
@@ -9029,6 +9096,7 @@ export interface components {
             autoInjectCI?: null | boolean;
             autoInjectReview?: null | boolean;
             autoReview?: boolean;
+            browserTemporary?: boolean;
             canonicalRepoURL?: string;
             containerReap?: components["schemas"]["ContainerReapConfig"];
             defaultBranch?: string;
@@ -10626,6 +10694,10 @@ export interface components {
             effort?: null | string;
             enabled?: null | boolean;
             harness?: null | string;
+            hookDedupeKey?: null | string;
+            hookFilters?: null | string[];
+            hookSecret?: null | string;
+            hookSignatureHeader?: null | string;
             /** @enum {null|string} */
             kind?: "worker" | "orchestrator" | null;
             mode?: null | string;
@@ -10647,6 +10719,13 @@ export interface components {
         };
         UpdateHarnessDefaultRequest: {
             disabledModels: null | string[];
+        };
+        UpdateMemoryFileRequest: {
+            content: string;
+            expectedFileFingerprint: string;
+            path: string;
+            /** @description Opaque memory root identifier from workspace/resolve. */
+            rootId?: string;
         };
         UpdateProjectSettingsInput: {
             config: components["schemas"]["ProjectConfig"];
@@ -10706,7 +10785,7 @@ export interface components {
             organizationUnknown?: boolean;
             plan?: string;
             /** @enum {string} */
-            provider: "claude" | "codex";
+            provider: "claude" | "codex" | "agy";
             windows: components["schemas"]["UsageLimitSpan"][];
         };
         UsageLimitPoint: {
@@ -11080,8 +11159,10 @@ export interface components {
         };
         WorkspacePathResolutionResponse: {
             /** @enum {string} */
-            kind: "workspace" | "artifact" | "outside";
+            kind: "workspace" | "artifact" | "memory" | "outside";
             path: string;
+            /** @description Opaque memory root identifier when kind is memory. */
+            rootId?: string;
             sessionId: string;
         };
         WorkspaceRepo: {
@@ -17291,6 +17372,47 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getGitHubRepository: {
+        parameters: {
+            query: {
+                /** @description Repository URL or Git SSH remote, such as a Cloud project's repository. */
+                url: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitHubRepositoryResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -26901,6 +27023,142 @@ export interface operations {
             };
         };
     };
+    getSessionMemoryFile: {
+        parameters: {
+            query: {
+                /** @description Memory-relative file path to read. */
+                path: string;
+                /** @description Opaque memory root identifier from workspace/resolve. */
+                rootId?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceFileResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateSessionMemoryFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateMemoryFileRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceFileResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     setSessionMergePolicy: {
         parameters: {
             query?: never;
@@ -29152,7 +29410,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ControllersRestoreSessionRequest"];
+            };
+        };
         responses: {
             /** @description OK */
             200: {
@@ -29161,6 +29423,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RestoreSessionResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
                 };
             };
             /** @description Not Found */

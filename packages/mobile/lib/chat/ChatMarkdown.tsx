@@ -1,6 +1,6 @@
 import { UITextView as Text } from "@bsky.app/react-native-uitextview";
 import * as Clipboard from "expo-clipboard";
-import { createContext, isValidElement, lazy, memo, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, Fragment, isValidElement, lazy, memo, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Image, Platform, Pressable, ScrollView, StyleSheet, View, type StyleProp, type TextStyle } from "react-native";
 import { AppSymbol } from "../AppSymbol";
 import { rowDividerWidth } from "../divider";
@@ -247,12 +247,29 @@ function containsLink(nodes: ReactNode[]): boolean {
 		&& (node.type === MarkdownLink || (Array.isArray(node.props.children) && containsLink(node.props.children))));
 }
 
+/**
+ * The space between blocks is a short blank line, not a full line of prose, so
+ * paragraphs sit as close as they do on the desktop; a heading takes more.
+ *
+ * Each block ends with its own "\n" in its own style, and the gap is a single
+ * empty line in the gap's style. Android applies a line height to every line of
+ * the paragraph it touches, and a paragraph owns the "\n" that ends it: a gap
+ * that also styled that "\n" put two line heights on the block above it, and
+ * which one won followed span order. React Native can only keep that order for
+ * 255 spans, so in a long reply the opening paragraphs measured at the gap's
+ * height but drew at their own, and the reply's end was cut off.
+ */
+function blockGap(block: { kind: string }, index: number, styles: ReturnType<typeof makeStyles>) {
+	return index > 0 ? <Text style={block.kind === "heading" ? styles.headingGap : styles.proseGap}>{"\n"}</Text> : null;
+}
+
 function SelectableProseGroup({ blocks, selectionColor, styles }: { blocks: Array<Extract<MarkdownBlock, { kind: "paragraph" | "heading" }>>; selectionColor: string; styles: ReturnType<typeof makeStyles> }) {
 	const openFiles = Boolean(useFilesNavigation());
 	return <Text selectable uiTextView selectionColor={selectionColor} style={styles.body}>
-		{blocks.map((block, index) => <Text key={index} style={block.kind === "heading" ? headingStyle(block.level, styles) : styles.body}>
-			{index > 0 ? <Text style={block.kind === "heading" ? styles.headingGap : styles.proseGap}>{"\n\n"}</Text> : null}{inline(block.text, styles, true, undefined, openFiles)}
-		</Text>)}
+		{blocks.map((block, index) => <Fragment key={index}>
+			{blockGap(block, index, styles)}
+			<Text style={block.kind === "heading" ? headingStyle(block.level, styles) : styles.body}>{inline(block.text, styles, true, undefined, openFiles)}{index < blocks.length - 1 ? "\n" : ""}</Text>
+		</Fragment>)}
 	</Text>;
 }
 
@@ -278,7 +295,7 @@ export const SelectableResponseText = memo(function SelectableResponseText({ blo
 	const selectionColor = textSelectionColors(t).selectionColor;
 	const quoted = blocks.length === 1 && blocks[0].kind === "quote";
 	return <Text selectable uiTextView selectionColor={selectionColor} style={quoted ? styles.quoteText : styles.body} onLayout={onLayout} addToChatEnabled={Boolean(select)} onAddToChat={(event) => select?.(event.nativeEvent.text)}>
-		{blocks.map((block, index) => <ResponseTextBlock key={index} block={block} index={index} styles={styles} openFiles={openFiles} />)}
+		{blocks.map((block, index) => <ResponseTextBlock key={index} block={block} index={index} last={index === blocks.length - 1} styles={styles} openFiles={openFiles} />)}
 	</Text>;
 }, (before, after) => before.source === after.source && before.onSelect === after.onSelect && sameItems(before.blocks, after.blocks));
 
@@ -288,20 +305,19 @@ export const SelectableResponseText = memo(function SelectableResponseText({ blo
  * only the block that grew, not every span of every paragraph above it, each
  * time the paced text moves on.
  */
-const ResponseTextBlock = memo(function ResponseTextBlock({ block, index, styles, openFiles }: { block: TextRunBlock; index: number; styles: ReturnType<typeof makeStyles>; openFiles: boolean }) {
+const ResponseTextBlock = memo(function ResponseTextBlock({ block, index, last, styles, openFiles }: { block: TextRunBlock; index: number; last: boolean; styles: ReturnType<typeof makeStyles>; openFiles: boolean }) {
 	const text = (value: string) => inline(value, styles, true, undefined, openFiles);
-	// The space between blocks is a short blank line, not a full line of prose,
-	// so paragraphs sit as close as they do on the desktop; a heading takes more.
-	const gap = index > 0 ? <Text style={block.kind === "heading" ? styles.headingGap : styles.proseGap}>{"\n\n"}</Text> : null;
-	if (block.kind === "heading") return <>{gap}<Text style={headingStyle(block.level, styles)}>{text(block.text)}</Text></>;
-	if (block.kind === "paragraph") return <>{gap}<Text>{text(block.text)}</Text></>;
-	if (block.kind === "quote") return <>{gap}<Text style={styles.quoteText}>{text(block.text)}</Text></>;
+	const gap = blockGap(block, index, styles);
+	const end = last ? "" : "\n";
+	if (block.kind === "heading") return <>{gap}<Text style={headingStyle(block.level, styles)}>{text(block.text)}{end}</Text></>;
+	if (block.kind === "paragraph") return <>{gap}<Text>{text(block.text)}{end}</Text></>;
+	if (block.kind === "quote") return <>{gap}<Text style={styles.quoteText}>{text(block.text)}{end}</Text></>;
 	if (block.kind === "list") return <>{gap}{block.items.map((item, itemIndex) => <Text key={itemIndex} style={item.checked ? styles.taskDone : undefined}>
-		{itemIndex > 0 ? "\n" : ""}{"\u2003".repeat(item.depth)}<Text style={styles.inlineMarker}>{listMarkerText(item)}</Text>{text(item.text)}
+		{itemIndex > 0 ? "\n" : ""}{"\u2003".repeat(item.depth)}<Text style={styles.inlineMarker}>{listMarkerText(item)}</Text>{text(item.text)}{itemIndex === block.items.length - 1 ? end : ""}
 	</Text>)}</>;
-	if (block.kind === "code") return <>{gap}<Text style={styles.selectionCode}>{block.language ? `${block.language}\n` : ""}{block.text}</Text></>;
-	if (block.kind === "image") return <>{gap}<Text style={styles.imageCaption}>{text(block.alt || block.url)}</Text></>;
-	return <>{gap}<Text>────────</Text></>;
+	if (block.kind === "code") return <>{gap}<Text style={styles.selectionCode}>{block.language ? `${block.language}\n` : ""}{block.text}{end}</Text></>;
+	if (block.kind === "image") return <>{gap}<Text style={styles.imageCaption}>{text(block.alt || block.url)}{end}</Text></>;
+	return <>{gap}<Text>────────{end}</Text></>;
 });
 
 function sameItems<T>(a: readonly T[], b: readonly T[]): boolean {

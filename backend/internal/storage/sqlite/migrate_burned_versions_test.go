@@ -290,6 +290,7 @@ var shippedMigrations = map[int64]string{
 	20261119090000000: "20261119090000000_allow_mastra_code_harness.sql",
 	20261119200201916: "20261119200201916_session_pr_footer_choice.sql",
 	20261121120000000: "20261121120000000_pr_merge_queue.sql",
+	20261123085539604: "20261123085539604_conversation_queue_hold.sql",
 	20261123090620327: "20261123090620327_automation_scratchpad_project.sql",
 	20261124173817272: "20261124173817272_review_run_github_review_id_index.sql",
 	20261124180709139: "20261124180709139_review_reviewer_handle_index.sql",
@@ -300,6 +301,7 @@ var shippedMigrations = map[int64]string{
 	20261126171748993: "20261126171748993_add_session_moved_to.sql",
 	20261126171749183: "20261126171749183_add_session_move_conversation_placed.sql",
 	20261126171749354: "20261126171749354_add_session_move_started.sql",
+	20261126224834572: "20261126224834572_automation_call_trigger.sql",
 	20261127085740884: "20261127085740884_session_version_moves.sql",
 	20261127183058106: "20261127183058106_repair_open_usage_harness_checks.sql",
 	20261127190513090: "20261127190513090_device_agent_account_identity.sql",
@@ -307,6 +309,11 @@ var shippedMigrations = map[int64]string{
 	20261128072745042: "20261128072745042_conversation_turn_lineage_indexes.sql",
 	20261128100000000: "20261128100000000_chat_attachment_leases.sql",
 	20261128110000000: "20261128110000000_agent_limit_reading_org.sql",
+	20261129095254135: "20261129095254135_session_provision_error_id.sql",
+	20261130123509238: "20261130123509238_allow_agy_limit_readings.sql",
+	20261130152106684: "20261130152106684_bots_schema_vocabulary.sql",
+	20261130152106924: "20261130152106924_bots.sql",
+	20261201214435151: "20261201214435151_add_query_and_fk_indexes.sql",
 }
 
 // burnedVersion reports version numbers that must never be (re)used: they

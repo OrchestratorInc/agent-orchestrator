@@ -4,7 +4,7 @@ import { ScrollArea } from "radix-ui";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAgentAccountActions, useAgentAccounts } from "../../hooks/useAgentAccounts";
-import { useUsageLimitWindows, useUsageReport } from "../../hooks/useUsageReport";
+import { useUsageReport } from "../../hooks/useUsageReport";
 import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { formatRange } from "../../lib/usage-format";
 import type { UsageUnit } from "../../lib/usage-report";
@@ -14,7 +14,6 @@ import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID } from "../../types/workspa
 import { SettingsOptionMenu } from "../settings/SettingsOptionMenu";
 import { PageTopbar, PageTopbarTitle } from "../PageTopbar";
 import { FilterChip } from "../PageToolbar";
-import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {
 	DropdownMenu,
@@ -28,9 +27,9 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { UsageLimits } from "./UsageLimits";
 import { UsageSkeleton } from "./UsageSkeleton";
 import { UsageSpend } from "./UsageSpend";
-import { UsageWindows } from "./UsageWindows";
 
-type UsageTab = "spend" | "limits" | "windows";
+type UsageTab = "spend" | "limits";
+const VIEWS: UsageTab[] = ["spend", "limits"];
 const ALL_PROJECTS = "all";
 const PERIODS = [
 	{ days: 1, label: "usage.period.day" },
@@ -50,10 +49,8 @@ function useNow(intervalMs: number): Date {
 
 export function UsageView() {
 	const { t, i18n } = useTranslation();
-	const [chosenTab, setTab] = useState<UsageTab>("spend");
-	const developerMode = useUiStore((state) => state.developerMode);
+	const [tab, setTab] = useState<UsageTab>("spend");
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
-	const tab = chosenTab === "windows" && !developerMode ? "spend" : chosenTab;
 	const [unit, setUnit] = useState<UsageUnit>("cost");
 	const [days, setDays] = useState(7);
 	const [offset, setOffset] = useState(0);
@@ -73,16 +70,10 @@ export function UsageView() {
 	const filterProjects = useMemo(() => projects.filter((project) => project.id !== STANDALONE_WORKSPACE_ID), [projects]);
 	const report = useUsageReport(days, offset, projectFilter === ALL_PROJECTS ? undefined : projectFilter);
 	const accounts = useAgentAccounts(tab === "limits");
-	const limitWindows = useUsageLimitWindows(7, tab === "windows");
 	const accountActions = useAgentAccountActions();
 	const isLimits = tab === "limits";
-	const isWindows = tab === "windows";
 
 	const refresh = async () => {
-		if (isWindows) {
-			await limitWindows.refetch();
-			return;
-		}
 		if (!isLimits) {
 			await report.refetch();
 			return;
@@ -96,12 +87,11 @@ export function UsageView() {
 			setRefreshingLimits(false);
 		}
 	};
-	const refreshing = isWindows ? limitWindows.isFetching : isLimits ? refreshingLimits || accounts.isFetching : report.isFetching;
+	const refreshing = isLimits ? refreshingLimits || accounts.isFetching : report.isFetching;
 	const loading = <UsageSkeleton view={tab} />;
 	const failed = (error: Error) => <p role="alert" className="py-16 text-center text-sm text-destructive">{error.message}</p>;
 	const staleError = (error: Error | null) => (error ? <p role="alert" className="mb-4 text-xs text-destructive">{error.message}</p> : null);
 	const range = report.data ? formatRange(report.data.since, report.data.until, i18n.language) : null;
-	const views: UsageTab[] = developerMode ? ["spend", "limits", "windows"] : ["spend", "limits"];
 	const selectedProjectName = projectFilter === ALL_PROJECTS ? null : projectNames.get(projectFilter) ?? projectFilter;
 
 	return (
@@ -111,10 +101,9 @@ export function UsageView() {
 				<div className="mx-auto w-full max-w-6xl px-6 pt-3">
 					<div className="flex min-h-control-md items-center gap-2">
 						<div role="group" aria-label={t("usage.views")} className="flex min-w-0 items-center gap-1">
-							{views.map((view) => (
-								<Button key={view} type="button" size="sm" variant="ghost" aria-pressed={tab === view} onClick={() => setTab(view)} className={view === "windows" ? "gap-1.5" : undefined}>
+							{VIEWS.map((view) => (
+								<Button key={view} type="button" size="sm" variant="ghost" aria-pressed={tab === view} onClick={() => setTab(view)}>
 									{t(`usage.view.${view}`)}
-									{view === "windows" ? <Badge className="h-4 px-1.5 text-2xs font-normal">{t("usage.windows.experimental")}</Badge> : null}
 								</Button>
 							))}
 						</div>
@@ -193,18 +182,7 @@ export function UsageView() {
 				<main className="relative min-h-0 flex-1 overflow-hidden">
 					<ScrollArea.Viewport className="h-full w-full overscroll-contain focus-visible:outline-none">
 						<div className="mx-auto w-full max-w-6xl px-6 pt-5 pb-6">
-							{isWindows ? (
-								limitWindows.data ? (
-									<>
-										{staleError(limitWindows.error)}
-										<UsageWindows history={limitWindows.data} now={now} />
-									</>
-								) : limitWindows.isLoading ? (
-									loading
-								) : limitWindows.error ? (
-									failed(limitWindows.error)
-								) : null
-							) : isLimits ? (
+							{isLimits ? (
 								accounts.data ? (
 									<>
 										{staleError(accounts.error)}

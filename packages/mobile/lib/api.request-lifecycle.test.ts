@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { ApiError, apiRequest, getSessions } from "./api";
+import { ApiError, apiRequest, getSessions, restoreSession, SETUP_LIVENESS_INTERVAL_MS, SETUP_LIVENESS_MISSES } from "./api";
 import { UnreachableError } from "./connectionError";
 
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: { getItem: vi.fn(), setItem: vi.fn(), removeItem: vi.fn() } }));
@@ -56,6 +56,19 @@ it("keeps the daemon error envelope and clears completed request timers", async 
 	expect(vi.getTimerCount()).toBe(0);
 });
 
+it("keeps the daemon's error ID, and only a valid one", async () => {
+	vi.mocked(fetch).mockResolvedValue(new Response(JSON.stringify({ message: "could not create the worktree", code: "WORKSPACE_CREATE_FAILED", requestId: "req-1", errorId: "1418000121" }), { status: 409 }));
+	await expect(apiRequest(config, "/api/v1/sessions")).rejects.toMatchObject({ status: 409, code: "WORKSPACE_CREATE_FAILED", requestId: "req-1", errorId: "1418000121" });
+
+	// An older daemon sends none; a value that is not an ID is dropped.
+	for (const body of [{ message: "x", code: "X" }, { message: "x", code: "X", errorId: "not-an-id" }, { message: "x", code: "X", errorId: 1418000121 }]) {
+		vi.mocked(fetch).mockResolvedValue(new Response(JSON.stringify(body), { status: 409 }));
+		const failure = await apiRequest(config, "/api/v1/sessions").catch((error: unknown) => error);
+		expect(failure).toBeInstanceOf(ApiError);
+		expect((failure as ApiError).errorId).toBeUndefined();
+	}
+});
+
 it("does not fan out board requests after the sessions body is cancelled", async () => {
 	vi.mocked(fetch).mockImplementation(async (_url, init) => {
 		if (init?.signal?.aborted) throw Object.assign(new Error("aborted"), { name: "AbortError" });
@@ -70,4 +83,22 @@ it("does not fan out board requests after the sessions body is cancelled", async
 	await vi.advanceTimersByTimeAsync(1);
 	expect(failure).toMatchObject({ name: "AbortError" });
 	expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+// Setup requests wait as long as the daemon does, but only while the machine
+// answers its liveness check: a Mac that went to sleep ends the request as
+// unreachable within seconds, through the request layer's own cancel, and is
+// reported as a timeout rather than as the caller leaving.
+it("ends a Setup request as unreachable once the machine stops answering", async () => {
+	vi.mocked(fetch).mockImplementation(((url: string, init?: RequestInit) => {
+		if (String(url).endsWith("/api/v1/identity")) return Promise.reject(new TypeError("Network request failed"));
+		return new Promise((_resolve, reject) => {
+			init?.signal?.addEventListener("abort", () => reject(Object.assign(new Error("Aborted"), { name: "AbortError" })));
+		});
+	}) as typeof fetch);
+	let failure: unknown = "pending";
+	void restoreSession({ ...config, hostId: "h1" }, "s1").catch((error) => { failure = error; });
+	await vi.advanceTimersByTimeAsync(SETUP_LIVENESS_INTERVAL_MS * SETUP_LIVENESS_MISSES + 1_000);
+	expect(failure).toBeInstanceOf(UnreachableError);
+	expect(failure).toMatchObject({ reason: "timeout" });
 });
