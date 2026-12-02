@@ -370,6 +370,18 @@ export function createBrowserViewHost(
         // The page is being torn down; its throttling no longer matters.
       }
     }
+    // The panel was shown or hidden, or the phone started or stopped
+    // watching: the agent tab in front streams only while someone can see it.
+    // This runs after the loop above, so a viewer is unthrottled and unfrozen
+    // before it is told to stream again (a throttled page reads hidden).
+    for (const entry of session.tabs.values()) {
+      if (!entry.remote || !entry.view.webContents) continue;
+      try {
+        entry.driver().show(session.activeTabId === entry.tabId);
+      } catch {
+        // The viewer is being torn down; its stream no longer matters.
+      }
+    }
   };
   const waitForBrowserIdle = (
     session: BrowserSessionEntry,
@@ -1710,9 +1722,16 @@ export function createBrowserViewHost(
       // paints only its front page: the viewer streams, and brings its page to
       // the front, only while its tab is the one shown. Shown for the first
       // time, the tab loads its viewer (openAgentTab).
+      // It streams only while the panel is on screen or the phone watches it
+      // (session.live); syncBackgroundThrottling re-runs this when either
+      // changes. A viewer that reloaded reports shown: false again.
       show: (shown) => {
         if (shown) loadViewer(session, entry);
-        if (entry.remote && entry.remote.shown !== shown) void runInRemoteViewer(entry, `show(${shown})`);
+        const streaming = shown && (session.visible || session.live !== undefined);
+        if (entry.remote && (entry.remote.shown !== streaming || entry.streaming !== streaming)) {
+          entry.streaming = streaming;
+          void runInRemoteViewer(entry, `show(${streaming})`);
+        }
       },
       // Never through agent-browser, which never sees agent tabs: the page
       // closes in the agent browser too.

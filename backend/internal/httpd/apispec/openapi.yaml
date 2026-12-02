@@ -12692,6 +12692,121 @@ paths:
       summary: Mark a session terminated and tear down runtime/workspace resources
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/memory/file:
+    get:
+      operationId: getSessionMemoryFile
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: Memory-relative file path to read.
+        in: query
+        name: path
+        required: true
+        schema:
+          description: Memory-relative file path to read.
+          type: string
+      - description: Opaque memory root identifier from workspace/resolve.
+        in: query
+        name: rootId
+        schema:
+          description: Opaque memory root identifier from workspace/resolve.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceFileResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read one session or project agent memory file
+      tags:
+      - sessions
+    put:
+      operationId: updateSessionMemoryFile
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateMemoryFileRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceFileResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Replace one existing text file in a session or project agent memory
+        directory
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/merge-policy:
     patch:
       operationId: setSessionMergePolicy
@@ -14605,6 +14720,11 @@ paths:
         schema:
           description: Session identifier, e.g. project-1.
           type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersRestoreSessionRequest'
       responses:
         "200":
           content:
@@ -14612,6 +14732,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/RestoreSessionResponse'
           description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
         "404":
           content:
             application/json:
@@ -16167,7 +16293,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Classify a path as a workspace file, a session artifact, or neither
+      summary: Classify a path as a workspace file, a session artifact, a memory file,
+        or neither
       tags:
       - sessions
   /api/v1/sessions/{sessionId}/workspace/search:
@@ -21693,6 +21820,19 @@ components:
       required:
       - ok
       type: object
+    ControllersRestoreSessionRequest:
+      properties:
+        effort:
+          description: Reasoning effort to restore on; empty keeps the saved one when
+            the model offers it. Control characters are removed and surrounding whitespace
+            trimmed, then a value over 256 bytes is refused with 400 RESTORE_PICK_TOO_LONG.
+          type: string
+        model:
+          description: Model to restore on; empty keeps the saved one. Control characters
+            are removed and surrounding whitespace trimmed, then a value over 256
+            bytes is refused with 400 RESTORE_PICK_TOO_LONG.
+          type: string
+      type: object
     ControllersReviewerMemoryResponse:
       properties:
         harness:
@@ -25437,6 +25577,7 @@ components:
           - pr_closed_unmerged
           - review_completed
           - review_changes_requested
+          - browser_approval
           type: string
       required:
       - id
@@ -27877,6 +28018,10 @@ components:
           type: string
         resolved:
           type: boolean
+        side:
+          description: LEFT when line counts in the old file (a comment on a deleted
+            line); otherwise it counts in the new one.
+          type: string
       required:
       - id
       - resolved
@@ -30049,6 +30194,22 @@ components:
       required:
       - disabledModels
       type: object
+    UpdateMemoryFileRequest:
+      properties:
+        content:
+          type: string
+        expectedFileFingerprint:
+          type: string
+        path:
+          type: string
+        rootId:
+          description: Opaque memory root identifier from workspace/resolve.
+          type: string
+      required:
+      - path
+      - content
+      - expectedFileFingerprint
+      type: object
     UpdateProjectSettingsInput:
       properties:
         config:
@@ -31146,9 +31307,13 @@ components:
           enum:
           - workspace
           - artifact
+          - memory
           - outside
           type: string
         path:
+          type: string
+        rootId:
+          description: Opaque memory root identifier when kind is memory.
           type: string
         sessionId:
           type: string

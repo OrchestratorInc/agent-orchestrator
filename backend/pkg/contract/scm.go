@@ -246,6 +246,7 @@ type PullRequestThread struct {
 	ID       string                    `json:"id"`
 	Path     string                    `json:"path,omitempty"`
 	Line     int                       `json:"line,omitempty"`
+	Side     string                    `json:"side,omitempty"`
 	Resolved bool                      `json:"resolved"`
 	Comments []PullRequestCommentEntry `json:"comments"`
 }

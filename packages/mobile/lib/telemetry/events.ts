@@ -25,6 +25,11 @@ export const MOBILE_EVENTS = {
 	paired: "mobile.app.paired",
 	// The stored config reconnected on launch (no user pairing action).
 	connected: "mobile.app.connected",
+	// Each return to the app, timed until the selected machine's route is
+	// verified again (resumeTiming.ts), and each chat action that had to wait
+	// for that (useConversation.ts).
+	resumeTimed: "mobile.resumes.timed",
+	connectionWaitFinished: "mobile.connection_waits.finished",
 
 	// Onboarding has no skip since the native rebuild (#7838): a start with no
 	// completion is the drop-off. mobile.app.onboarding_skipped is retired.
@@ -97,12 +102,25 @@ export const MOBILE_ALLOWLIST: Record<string, Readonly<Record<string, PropRule>>
 	[MOBILE_EVENTS.connected]: {
 		trigger: { oneOf: ["launch", "reconnect"] },
 	},
+	[MOBILE_EVENTS.resumeTimed]: {
+		outcome: { oneOf: ["connected", "unreachable", "backgrounded"] },
+		route: { oneOf: ["previous", "raced"] },
+		endpoint_kind: { oneOf: ["lan", "tailscale", "tunnel", "relay"] },
+		duration_ms: COUNT,
+		away_seconds: COUNT,
+		had_previous_route: { flag: true },
+	},
+	[MOBILE_EVENTS.connectionWaitFinished]: {
+		action: { oneOf: ["send", "steer", "other"] },
+		outcome: { oneOf: ["connected", "unreachable", "backgrounded", "failed"] },
+		waited_ms: COUNT,
+	},
 	[MOBILE_EVENTS.onboardingStarted]: {},
 	[MOBILE_EVENTS.onboardingCompleted]: {},
 	[MOBILE_EVENTS.notificationOpened]: {
 		// notificationView maps a push to a small set of destinations; `cloud` is
 		// an Orchestrator Cloud notification, opened on its Cloud page.
-		target: { oneOf: ["session", "review", "prs", "cloud"] },
+		target: { oneOf: ["session", "review", "prs", "preview", "cloud"] },
 		cold_start: { flag: true },
 	},
 	[MOBILE_EVENTS.featureUsed]: {

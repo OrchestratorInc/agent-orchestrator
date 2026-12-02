@@ -1742,7 +1742,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 							<span className="grid size-11 place-items-center rounded-xl bg-[var(--color-bg-import-chip)] text-[var(--color-text-import-muted)]">
 								<FolderPlus className="size-5" aria-hidden="true" />
 							</span>
-							<p className="text-[15px] font-semibold text-[var(--color-text-import-title)]">
+							<p className="text-subtitle font-semibold text-[var(--color-text-import-title)]">
 								{t("createProject.dropToAdd")}
 							</p>
 						</div>
@@ -1869,7 +1869,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 								// opaque fills are the two child layers below. The shell root goes
 								// transparent while a live native browser page shows, so the fills
 								// must stay opaque rather than reveal the darker native window.
-								"fixed top-0 left-0 z-chrome transition-[height] duration-200 ease-out motion-reduce:transition-none",
+								"fixed top-0 left-0 z-chrome transition-[height] duration-moderate ease-out motion-reduce:transition-none",
 								sidebarHasLayout ? "w-(--ao-sidebar-w,var(--size-sidebar-default))" : "w-titlebar-content-offset",
 								isFullScreen ? "pointer-events-none h-0" : sidebarHasLayout ? "h-traffic-light-clearance" : "h-mac-panel-header-bottom",
 							)}

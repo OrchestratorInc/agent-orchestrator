@@ -5321,6 +5321,37 @@ func TestServiceTerminateAllTerminatesPersistentConversation(t *testing.T) {
 	}
 }
 
+func TestServiceTerminateAllSettlesRunningTurnAsInterrupted(t *testing.T) {
+	provider := &terminatingConversation{fakeConversation: newFakeConversation()}
+	h := newHarnessWithConversation(t, provider)
+	ctx := context.Background()
+	if _, err := h.ctrl.Send(ctx, ports.ChatUserMessage{Text: "still running when app quits"}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Turns) == 1 && s.Turns[0].State == domain.TurnStateRunning
+	})
+
+	if err := h.svc.TerminateAll(ctx); err != nil {
+		t.Fatalf("TerminateAll: %v", err)
+	}
+
+	snapshot, err := h.st.LoadConversationSnapshot(ctx, h.ctrl.ConversationID())
+	if err != nil {
+		t.Fatalf("LoadConversationSnapshot: %v", err)
+	}
+	if len(snapshot.Turns) != 1 {
+		t.Fatalf("turns = %d, want 1", len(snapshot.Turns))
+	}
+	if snapshot.Turns[0].State != domain.TurnStateInterrupted {
+		t.Fatalf("turn state = %q, want %q (error=%q)", snapshot.Turns[0].State, domain.TurnStateInterrupted, snapshot.Turns[0].ErrorMessage)
+	}
+	if snapshot.Turns[0].ErrorMessage != "" {
+		t.Fatalf("error message = %q, want empty", snapshot.Turns[0].ErrorMessage)
+	}
+}
+
 func TestServiceStopAllRetainsControllerUntilItsEventStreamActuallyEnds(t *testing.T) {
 	base := newFakeConversation()
 	h := newHarnessWithConversation(t, &stuckConversation{

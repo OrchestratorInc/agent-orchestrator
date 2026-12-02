@@ -488,6 +488,8 @@ export type BrowserEntry = {
   agentTab?: string;
   // The agent browser page this tab shows, as its viewer last reported it.
   remote?: RemoteTabReport;
+  // Whether main last told its viewer to stream (show()); its reports lag.
+  streaming?: boolean;
   // An agent tab not shown yet: the viewer it loads when first shown
   // (openAgentTab). Until then it has no viewer, so no socket or CDP session
   // on the agent's host.
