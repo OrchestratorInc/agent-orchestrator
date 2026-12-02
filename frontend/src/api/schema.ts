@@ -13409,8 +13409,10 @@ export interface components {
             url?: string;
         };
         SessionPRFacts: {
+            additions?: number;
             /** @enum {string} */
             ci: "unknown" | "pending" | "passing" | "failing";
+            deletions?: number;
             /** @enum {string} */
             mergeability: "unknown" | "mergeable" | "conflicting" | "blocked" | "unstable";
             number: number;
