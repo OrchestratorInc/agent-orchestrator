@@ -403,6 +403,14 @@ describe("SessionChatSurface recovery", () => {
 });
 
 describe("SessionChatSurface connector restart", () => {
+	beforeEach(() => useUiStore.setState({ developerMode: true }));
+
+	it("shows no connector menu or card while Developer mode is off", () => {
+		useUiStore.setState({ developerMode: false });
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		expect(sideMocks.connectorRestart).toBeUndefined();
+	});
+
 	it("restarts the agent, tells it the connector is ready, and drops the notice once the agent has the connector", async () => {
 		const client = new QueryClient();
 		const view = render(<Wrapper client={client}><SessionChatSurface session={session} /></Wrapper>);

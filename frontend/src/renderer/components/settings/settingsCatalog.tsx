@@ -57,6 +57,7 @@ export function teamsPageFor({ share, orgId, mine }: {
 
 type CatalogContext = {
 	cloudEnabled: boolean;
+	developerMode?: boolean;
 	/** Developer mode with the Diagnostics toggle on — gates the memory and CPU page. */
 	diagnostics: boolean;
 	/** The org holds the coder capability: gates the bring-your-own-Coder page. */
@@ -111,6 +112,7 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 		id: "connectors",
 		icon: Plug,
 		label: (t) => t("settings.connectors"),
+		visible: ({ developerMode }) => developerMode === true,
 		render: (_t, titleHidden) => <ConnectorsSection titleHidden={titleHidden} />,
 	},
 	{

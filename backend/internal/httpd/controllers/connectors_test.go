@@ -19,10 +19,38 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/connectors"
 )
 
+func connectorsOn(t *testing.T) *connectors.Service {
+	svc := connectors.New(t.TempDir(), "http://127.0.0.1:3001")
+	svc.SetAvailable(true)
+	return svc
+}
+
+func TestConnectorRoutesWaitForDeveloperMode(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	router := httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Connectors: connectors.New(t.TempDir(), "http://127.0.0.1:3001")}, httpd.ControlDeps{})
+	srv := httptest.NewServer(router)
+	t.Cleanup(srv.Close)
+	if status, body := connectorCall(t, srv, http.MethodGet, "/api/v1/connectors/availability", ""); status != http.StatusOK || !strings.Contains(body, `"enabled":false`) {
+		t.Fatalf("availability at start = %d %s", status, body)
+	}
+	if status, body := connectorCall(t, srv, http.MethodGet, "/api/v1/connectors", ""); status != http.StatusConflict || !strings.Contains(body, "CONNECTORS_UNAVAILABLE") {
+		t.Fatalf("list while off = %d %s", status, body)
+	}
+	if status, body := connectorCall(t, srv, http.MethodPut, "/api/v1/connectors/availability", `{}`); status != http.StatusBadRequest {
+		t.Fatalf("availability without a value = %d %s", status, body)
+	}
+	if status, body := connectorCall(t, srv, http.MethodPut, "/api/v1/connectors/availability", `{"enabled":true}`); status != http.StatusOK || !strings.Contains(body, `"enabled":true`) {
+		t.Fatalf("turn on = %d %s", status, body)
+	}
+	if status, body := connectorCall(t, srv, http.MethodGet, "/api/v1/connectors", ""); status != http.StatusOK {
+		t.Fatalf("list while on = %d %s", status, body)
+	}
+}
+
 func newConnectorTestServer(t *testing.T, lan bool) *httptest.Server {
 	t.Helper()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	router := httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Connectors: connectors.New(t.TempDir(), "http://127.0.0.1:3001")}, httpd.ControlDeps{})
+	router := httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Connectors: connectorsOn(t)}, httpd.ControlDeps{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if lan {
 			r = r.WithContext(requestscope.WithLAN(r.Context()))
@@ -141,7 +169,7 @@ func (stubSignIn) CompleteSignIn(_ context.Context, state, code, _, refusal stri
 
 func TestConnectorSignInRoutesAndCallbackPage(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	svc := stubSignIn{connectors.New(t.TempDir(), "http://127.0.0.1:3001")}
+	svc := stubSignIn{connectorsOn(t)}
 	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Connectors: svc}, httpd.ControlDeps{}))
 	t.Cleanup(srv.Close)
 	if status, body := connectorCall(t, srv, http.MethodPost, "/api/v1/connectors", `{"name":"linear","transport":"http","url":"https://mcp.linear.app/mcp","auth":"oauth"}`); status != http.StatusCreated {
@@ -293,7 +321,7 @@ func TestConnectorProposalRoutesAddNothingBeforeApproval(t *testing.T) {
 
 func TestARemoteClientCannotTurnOnAConnectorThatRunsACommand(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	router := httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Connectors: connectors.New(t.TempDir(), "http://127.0.0.1:3001")}, httpd.ControlDeps{})
+	router := httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Connectors: connectorsOn(t)}, httpd.ControlDeps{})
 	remote := false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if remote {
@@ -324,7 +352,7 @@ func TestARemoteClientCannotTurnOnAConnectorThatRunsACommand(t *testing.T) {
 
 func TestARemoteClientCannotAimAConnectorAtTheMachineItself(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	router := httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Connectors: connectors.New(t.TempDir(), "http://127.0.0.1:3001")}, httpd.ControlDeps{})
+	router := httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Connectors: connectorsOn(t)}, httpd.ControlDeps{})
 	remote := false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if remote {

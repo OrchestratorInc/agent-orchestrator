@@ -52,6 +52,16 @@ func (t catalogTool) definition() map[string]any {
 	}
 }
 
+func (s *server) catalogOn(ctx context.Context) bool {
+	var out struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if s.daemon.GetJSON(ctx, "connectors/availability", &out) != nil || out.Enabled == nil {
+		return true
+	}
+	return *out.Enabled
+}
+
 func catalogDefinitions() []map[string]any {
 	defs := make([]map[string]any, 0, len(catalog))
 	for _, t := range catalog {

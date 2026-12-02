@@ -74,7 +74,7 @@ type mcpResponse struct {
 func (s *server) serveMCP(ctx context.Context, in io.Reader, out io.Writer) error {
 	reader := bufio.NewReader(in)
 	encoder := json.NewEncoder(out)
-	state := &mcpState{}
+	state := &mcpState{catalog: s.catalogOn(ctx)}
 	var write, waitsMu sync.Mutex
 	var waits sync.WaitGroup
 	cancelWait := map[string]context.CancelFunc{}
@@ -194,7 +194,11 @@ func (s *server) handleMCP(ctx context.Context, state *mcpState, line []byte) *m
 	case "ping":
 		resp.Result = map[string]any{}
 	case "tools/list":
-		tools := append(append(append([]map[string]any{}, mcpTools...), catalogDefinitions()...), s.cuaTools(ctx, state)...)
+		tools := append([]map[string]any{}, mcpTools...)
+		if state.catalog {
+			tools = append(tools, catalogDefinitions()...)
+		}
+		tools = append(tools, s.cuaTools(ctx, state)...)
 		resp.Result = map[string]any{"tools": tools}
 	case "tools/call":
 		var p struct {
@@ -208,7 +212,7 @@ func (s *server) handleMCP(ctx context.Context, state *mcpState, line []byte) *m
 		case "html_render":
 			resp.Result = s.callHTMLRender(ctx, p.Arguments)
 		default:
-			if tool, ok := findCatalogTool(p.Name); ok {
+			if tool, ok := findCatalogTool(p.Name); ok && state.catalog {
 				resp.Result = s.callCatalog(ctx, tool, p.Arguments)
 				break
 			}

@@ -298,6 +298,8 @@ func (p *timeoutProbeConnectors) Get(context.Context, string) (connectors.Connec
 
 func (p *timeoutProbeConnectors) CallbackURL() string { return "" }
 
+func (p *timeoutProbeConnectors) Available() bool { return true }
+
 func (p *timeoutProbeConnectors) Test(ctx context.Context, _ string) (connectors.Connector, error) {
 	p.budget <- remainingRequestBudget(ctx)
 	return connectors.Connector{}, nil

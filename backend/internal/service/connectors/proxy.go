@@ -67,6 +67,13 @@ type sessionUse struct {
 	issued time.Time
 }
 
+// SetAvailable turns connectors on or off. The desktop app sends its Developer mode here; the value is
+// kept in memory, so connectors are off after every daemon start until the desktop connects again.
+func (s *Service) SetAvailable(on bool) { s.available.Store(on) }
+
+// Available reports whether connectors are on (Developer mode).
+func (s *Service) Available() bool { return s.available.Load() }
+
 // SetSessionLookup sets how the proxy learns the project of a session and whether the session is open.
 func (s *Service) SetSessionLookup(lookup func(ctx context.Context, sessionID string) (projectID string, open bool)) {
 	s.mu.Lock()
@@ -76,6 +83,9 @@ func (s *Service) SetSessionLookup(lookup func(ctx context.Context, sessionID st
 
 // ForSession returns the tool servers a new or restored session gets, and records them for the session.
 func (s *Service) ForSession(ctx context.Context, in SessionInput) []ports.ChatMCPServerConfig {
+	if !s.Available() {
+		return nil
+	}
 	s.forgetClosed(ctx)
 	var native map[string]bool
 	if in.Native != nil && s.offers(in.ProjectID) {

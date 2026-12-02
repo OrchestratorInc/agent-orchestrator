@@ -47,6 +47,8 @@ type ConnectorService interface {
 	SessionProposals(ctx context.Context, sessionID string) []connectors.Proposal
 	ApproveProposal(ctx context.Context, id string, projectID *string, values map[string]string) (connectors.Proposal, connectors.Connector, error)
 	DeclineProposal(ctx context.Context, id string) (connectors.Proposal, error)
+	SetAvailable(on bool)
+	Available() bool
 }
 
 // ConnectorsController owns the connector routes.
@@ -56,6 +58,8 @@ type ConnectorsController struct {
 
 // Register mounts the connector routes.
 func (c *ConnectorsController) Register(r chi.Router) {
+	r.Get("/connectors/availability", c.availability)
+	r.Put("/connectors/availability", c.setAvailability)
 	r.Get("/connectors", c.list)
 	r.Post("/connectors", c.create)
 	r.Get("/connectors/import", c.importCandidates)
@@ -210,7 +214,38 @@ func (c *ConnectorsController) ready(w http.ResponseWriter, r *http.Request, met
 		apispec.NotImplemented(w, r, method, path)
 		return false
 	}
+	if !c.Svc.Available() {
+		envelope.WriteError(w, r, errConnectorsUnavailable)
+		return false
+	}
 	return true
+}
+
+var errConnectorsUnavailable = apierr.Conflict("CONNECTORS_UNAVAILABLE", "Connectors are a Developer mode preview. Turn on Developer mode in Orchestrator's Settings > General to use them.", nil)
+
+func (c *ConnectorsController) availability(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, http.MethodGet, "/api/v1/connectors/availability")
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, ConnectorAvailabilityResponse{Enabled: c.Svc.Available()})
+}
+
+func (c *ConnectorsController) setAvailability(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, http.MethodPut, "/api/v1/connectors/availability")
+		return
+	}
+	var req ConnectorAvailabilityRequest
+	if !decodeConversationBody(w, r, &req) {
+		return
+	}
+	if req.Enabled == nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CONNECTOR_AVAILABILITY_INVALID", "enabled must be true or false", nil)
+		return
+	}
+	c.Svc.SetAvailable(*req.Enabled)
+	envelope.WriteJSON(w, http.StatusOK, ConnectorAvailabilityResponse{Enabled: *req.Enabled})
 }
 
 func (c *ConnectorsController) list(w http.ResponseWriter, r *http.Request) {
