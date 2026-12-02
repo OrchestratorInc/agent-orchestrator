@@ -8,13 +8,13 @@ const { navigate, create, state, toast, router } = vi.hoisted(() => ({
 	router: { state: { location: { href: "/" } } },
 	create: vi.fn(),
 	toast: vi.fn(),
-	state: { agent: "codex", bots: [] as unknown[] },
+	state: { agent: "codex", resolved: undefined as string | undefined, bots: [] as unknown[] },
 }));
 
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate, useRouter: () => router }));
 vi.mock("./useDefaultBotAgent", async (importOriginal) => ({
 	...(await importOriginal<typeof import("./useDefaultBotAgent")>()),
-	useDefaultBotAgent: () => ({ agent: state.agent, loading: false }),
+	useDefaultBotAgent: () => ({ agent: state.agent, loading: false, resolve: async () => state.agent || (state.resolved ?? "") }),
 }));
 vi.mock("./useBots", async (importOriginal) => ({
 	...(await importOriginal<typeof import("./useBots")>()),
@@ -39,6 +39,7 @@ describe("bot creation entry", () => {
 		create.mockReset().mockResolvedValue({ id: "new-bot" });
 		toast.mockReset();
 		state.agent = "codex";
+		state.resolved = undefined;
 		state.bots = [];
 		useBotOnboardingStore.setState({ open: false });
 		useBotPendingStore.setState({ creating: [], deleting: {} });
@@ -64,6 +65,16 @@ describe("bot creation entry", () => {
 		});
 		expect(navigate).toHaveBeenCalledWith({ to: "/bots/$botId", params: { botId: "new-bot" }, search: {} });
 		expect(useBotOnboardingStore.getState().open).toBe(false);
+	});
+
+	it("waits for agent readiness when + is pressed before it loaded, instead of saying there is no agent", async () => {
+		state.bots = [{ id: "b1", name: "Bot 1", color: "red", repos: [] }];
+		state.agent = "";
+		state.resolved = "codex";
+		const { result } = renderHook(() => useStartBotCreation(), { wrapper });
+		await act(() => result.current.start());
+		expect(toast).not.toHaveBeenCalled();
+		expect(create).toHaveBeenCalledWith(expect.objectContaining({ settings: { version: 1, orchestrator: { agent: "codex" }, worker: { agent: "codex" } } }));
 	});
 
 	it("says so, with a toast, when no agent can run the bot", async () => {

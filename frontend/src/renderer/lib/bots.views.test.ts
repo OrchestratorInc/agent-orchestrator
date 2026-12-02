@@ -5,8 +5,9 @@ import {
 	type WorkspaceSession,
 	type WorkspaceSummary,
 } from "../types/workspace";
-import { withoutBotSessions } from "./bots";
+import { isBotSession, liveBotsOf, withoutBotSessions } from "./bots";
 import { buildCommands } from "./command-palette";
+import { buildSidebarSessionOrder } from "./sidebar-order";
 import { archivedStandaloneSessions } from "./standalone-archive";
 
 const session = (over: Partial<WorkspaceSession>): WorkspaceSession => ({
@@ -58,5 +59,48 @@ describe("bot sessions appear only under their bot", () => {
 			.map((item) => item.title);
 		expect(sessionTitles).toContain("plain agent");
 		expect(sessionTitles.some((title) => String(title).startsWith("bot "))).toBe(false);
+	});
+});
+
+describe("a deleted bot's sessions come back to the regular lists", () => {
+	const live = liveBotsOf([{ id: "b1", homeSessionId: "home-1" }]);
+
+	it("counts a session as a bot's only while its bot exists, matching a home by its id", () => {
+		expect(isBotSession({ id: "w", botId: "b1" }, live)).toBe(true);
+		expect(isBotSession({ id: "home-1", botHome: true }, live)).toBe(true);
+		expect(isBotSession({ id: "w", botId: "gone" }, live)).toBe(false);
+		expect(isBotSession({ id: "home-gone", botHome: true }, live)).toBe(false);
+		expect(isBotSession({ id: "plain" }, live)).toBe(false);
+	});
+
+	it("counts every bot session until the bots list loads, and on a remote host", () => {
+		expect(isBotSession({ id: "w", botId: "gone" })).toBe(true);
+		expect(isBotSession({ id: "w", botId: "gone" }, liveBotsOf(undefined))).toBe(true);
+		expect(isBotSession({ id: "w", botId: "gone", hostId: "remote" }, live)).toBe(true);
+	});
+
+	it("keeps a live bot's sessions out of ⌘1–9 and next/previous, so they match the sidebar's rows", () => {
+		const workspaces = [scratchpad([
+			session({ id: "plain" }),
+			session({ id: "home-1", botHome: true }),
+			session({ id: "worker", botId: "b1" }),
+			session({ id: "orphan", botId: "gone" }),
+		])];
+		expect(buildSidebarSessionOrder({ workspaces, liveBots: live }).map((entry) => entry.sessionId)).toEqual(["plain", "orphan"]);
+		expect(buildSidebarSessionOrder({ workspaces }).map((entry) => entry.sessionId)).toEqual(["plain"]);
+	});
+
+	it("shows a deleted bot's sessions in the Scratchpad archive and ⌘K again", () => {
+		const archived = { status: "terminated", isTerminated: true } as const;
+		expect(archivedStandaloneSessions([scratchpad([
+			session({ id: "worker", botId: "b1", ...archived }),
+			session({ id: "orphan", botId: "gone", ...archived }),
+		])], live).map((s) => s.id)).toEqual(["orphan"]);
+		const titles = buildCommands({
+			workspaces: [scratchpad([session({ id: "worker", title: "live bot worker", botId: "b1" }), session({ id: "orphan", title: "deleted bot worker", botId: "gone" })])],
+			liveBots: live,
+		}).filter((item) => item.group === "sessions" || item.group === "attention").map((item) => item.title);
+		expect(titles).toContain("deleted bot worker");
+		expect(titles).not.toContain("live bot worker");
 	});
 });

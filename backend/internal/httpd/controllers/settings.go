@@ -161,6 +161,11 @@ func (c *SettingsController) setBotsExperience(w http.ResponseWriter, r *http.Re
 		return
 	}
 	snapshot, err := svc.SetBotsExperience(r.Context(), *req.Enabled)
+	if errors.Is(err, settingssvc.ErrBotsExperienceUnsupported) {
+		// The service has the setter but its store cannot save it.
+		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/bots-experience")
+		return
+	}
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return

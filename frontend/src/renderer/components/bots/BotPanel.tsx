@@ -157,7 +157,7 @@ function ReposSection({ bot }: { bot: Bot }) {
 				<ul className="-mx-1.5 flex flex-col">
 					{bot.repos.map((repo) => (
 						<li key={repo.id} className="flex min-h-8 min-w-0 items-center gap-2 px-1.5">
-							<span className="min-w-0 flex-1 truncate font-mono text-sm text-foreground" title={repo.path}>{repo.name}</span>
+							<span className="min-w-0 flex-1 truncate text-sm text-foreground" title={repo.path}>{repo.name}</span>
 							<Button
 								variant="destructive-ghost"
 								size="icon-xs"

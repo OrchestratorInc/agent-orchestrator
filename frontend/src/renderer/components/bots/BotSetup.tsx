@@ -134,7 +134,7 @@ function ChoiceBody({ letter, choice }: { letter: string; choice: Choice }) {
 
 const choiceClass = (active: boolean) =>
 	cn(
-		"flex w-full min-w-0 items-center gap-3 rounded-lg px-2.5 py-2 text-left outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring/60 disabled:pointer-events-none disabled:opacity-50",
+		"flex w-full min-w-0 items-center justify-start gap-3 whitespace-normal rounded-lg px-2.5 py-2 text-left focus-visible:ring-2 focus-visible:ring-ring/60",
 		active && "bg-accent/50",
 	);
 
@@ -247,8 +247,10 @@ function QuestionCard({ question, choices: given, busy, error, footer, listLabel
 						<Fragment key={choice.id}>
 						{heading}
 						<li>
-							<button
+							<Button
 								type="button"
+								variant="ghost"
+								size="none"
 								disabled={busy}
 								aria-pressed={choice.checked}
 								className={choiceClass(active === index)}
@@ -256,7 +258,7 @@ function QuestionCard({ question, choices: given, busy, error, footer, listLabel
 								onClick={() => choose(index)}
 							>
 								<ChoiceBody letter={letter} choice={choice} />
-							</button>
+							</Button>
 						</li>
 						</Fragment>
 					);
@@ -338,7 +340,12 @@ export function BotSetup({ bot, record, onRecord }: {
 			}),
 			() => answerSetup(record, "repos", { names: paths.map(nameOf) }),
 		);
-	const reposLater = () => onRecord(answerSetup(record, "repos", { later: true }));
+	// Add later leaves the bot with no repo, clearing ones picked before a Change, as the role's does.
+	const reposLater = () =>
+		save(
+			() => (bot.repos.length > 0 ? replaceRepos.mutateAsync({ botId: bot.id, repos: [] }) : Promise.resolve()),
+			() => answerSetup(record, "repos", { later: true }),
+		);
 	const addRepo = (path: string) => {
 		setAdded((current) => (current.some((repo) => repo.path === path) ? current : [...current, { path, name: nameOf(path) }]));
 		setPicked((current) => (current.includes(path) ? current : [...current, path]));
@@ -363,7 +370,7 @@ export function BotSetup({ bot, record, onRecord }: {
 		choices = [
 			{ id: "folder", label: t("bots.repos.openFolder"), onChoose: adding.openFolder },
 			{ id: "clone", label: t("bots.repos.clone"), onChoose: adding.openClone },
-			{ id: "later", label: t("bots.setup.later"), onChoose: reposLater },
+			{ id: "later", label: t("bots.setup.later"), onChoose: () => void reposLater() },
 			...shown.map((repo): Choice => ({
 				id: repo.path,
 				label: repo.name,

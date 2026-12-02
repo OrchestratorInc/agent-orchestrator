@@ -56,7 +56,7 @@ describe("bot sessions in the local workspace list", () => {
 		expect(byId.get("standalone-3")).toMatchObject({ botId: "bot-1" });
 		expect(byId.get("standalone-4")).not.toHaveProperty("botId");
 		expect(byId.get("standalone-4")).not.toHaveProperty("botHome");
-		expect(standalone.sessions.filter(isBotSession).map((session) => session.id)).toEqual(["standalone-2", "standalone-3"]);
+		expect(standalone.sessions.filter((session) => isBotSession(session)).map((session) => session.id)).toEqual(["standalone-2", "standalone-3"]);
 	});
 });
 

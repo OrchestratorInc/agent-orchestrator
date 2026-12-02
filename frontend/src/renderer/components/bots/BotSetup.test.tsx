@@ -205,6 +205,21 @@ describe("BotSetup", () => {
 		expect(latest.role).toEqual({ later: true });
 	});
 
+	it("clears repos picked before a Change when the answer becomes Add later, as the role's does", async () => {
+		render(<Harness withBot={{ ...bot, repos: [usedRepo("/src/web", "web", "2026-11-30T00:00:00Z")] }} initial={{ role: { role: "quick" } }} />);
+		const card = screen.getByRole("group", { name: "Which repos should I work in?" });
+		await userEvent.click(within(card).getByRole("button", { name: /Add later/ }));
+		expect(replaceRepos).toHaveBeenCalledWith({ botId: "b1", repos: [] });
+		expect(latest).toMatchObject({ repos: { later: true }, done: true });
+	});
+
+	it("saves nothing for Add later on repos when the bot has none", async () => {
+		render(<Harness initial={{ role: { role: "quick" } }} />);
+		await userEvent.click(within(screen.getByRole("group", { name: "Which repos should I work in?" })).getByRole("button", { name: /Add later/ }));
+		expect(replaceRepos).not.toHaveBeenCalled();
+		expect(latest).toMatchObject({ repos: { later: true }, done: true });
+	});
+
 	it("reopens an answer with Change", async () => {
 		render(<Harness initial={{ role: { role: "quick" } }} />);
 		await userEvent.click(screen.getByRole("button", { name: "Change" }));

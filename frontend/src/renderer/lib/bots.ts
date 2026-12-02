@@ -39,17 +39,37 @@ export function formatBotRowTime(iso: string, now: Date, locale: string): string
 	return new Intl.DateTimeFormat(locale, { day: "numeric", month: "short" }).format(at);
 }
 
-/**
- * Whether a session belongs to a bot: its home chat or a session it started.
- * Read from session fields, never text. These sessions live under the Bots
- * section, so the sidebar's standalone Sessions list never lists them, with
- * Bots Experience on or off (off hides every bot surface; the data stays).
- */
-export function isBotSession(session: { botId?: string; botHome?: boolean }): boolean {
-	return Boolean(session.botId) || session.botHome === true;
+/** The bots that exist now, to tell their sessions from those of a deleted bot. */
+export type LiveBots = { ids: ReadonlySet<string>; homes: ReadonlySet<string> };
+
+/** The live bots from the bots list; none until it has loaded. */
+export function liveBotsOf(bots: readonly Pick<Bot, "id" | "homeSessionId">[] | undefined): LiveBots | undefined {
+	if (!bots) return undefined;
+	return {
+		ids: new Set(bots.map((bot) => bot.id)),
+		homes: new Set(bots.flatMap((bot) => (bot.homeSessionId ? [bot.homeSessionId] : []))),
+	};
 }
 
-/** The sessions a list outside the Bots section shows: a bot's sessions appear only under their bot. */
-export function withoutBotSessions<T extends { botId?: string; botHome?: boolean }>(sessions: readonly T[]): T[] {
-	return sessions.filter((session) => !isBotSession(session));
+type BotSessionFields = { id?: string; hostId?: string; botId?: string; botHome?: boolean };
+
+/**
+ * Whether a session belongs to a bot that still exists: its home chat or a
+ * session it started. Read from session fields, never text. These sessions
+ * live under the Bots section, so lists outside it leave them out, with Bots
+ * Experience on or off (off hides every bot surface; the data stays). A
+ * deleted bot's sessions have nowhere else to be reached, so they show again
+ * once its bot is gone from `live`. Until the bots list has loaded (no
+ * `live`), and on a remote host (whose bots this machine does not list),
+ * every bot session counts.
+ */
+export function isBotSession(session: BotSessionFields, live?: LiveBots): boolean {
+	if (!session.botId && session.botHome !== true) return false;
+	if (!live || session.hostId) return true;
+	return Boolean((session.botId && live.ids.has(session.botId)) || (session.id && live.homes.has(session.id)));
+}
+
+/** The sessions a list outside the Bots section shows: a live bot's sessions appear only under their bot. */
+export function withoutBotSessions<T extends BotSessionFields>(sessions: readonly T[], live?: LiveBots): T[] {
+	return sessions.filter((session) => !isBotSession(session, live));
 }

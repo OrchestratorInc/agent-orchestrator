@@ -86,7 +86,7 @@ function BotHeader({ bot }: { bot: Bot }) {
 		<div className="flex min-w-0 items-center gap-2" style={noDragStyle}>
 			<BotMascot color={bot.color} size="sm" />
 			<h1 className="min-w-0 truncate text-sm font-semibold text-foreground">{bot.name}</h1>
-			{repos ? <span className="min-w-0 truncate font-mono text-xs text-muted-foreground" title={repos}>{repos}</span> : null}
+			{repos ? <span className="min-w-0 truncate text-xs text-muted-foreground" title={repos}>{repos}</span> : null}
 		</div>
 	);
 }
