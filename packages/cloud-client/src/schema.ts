@@ -8417,7 +8417,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description forbidden. The caller is not signed in with a personal AO Cloud account. */
+            /** @description forbidden. The caller is not signed in with an AO Cloud (WorkOS) account. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -8469,7 +8469,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description forbidden. The caller is not signed in with a personal AO Cloud account. */
+            /** @description forbidden. The caller is not signed in with an AO Cloud (WorkOS) account. */
             403: {
                 headers: {
                     [name: string]: unknown;

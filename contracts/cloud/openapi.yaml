@@ -155,7 +155,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "403":
-          description: forbidden. The caller is not signed in with a personal AO Cloud account.
+          description: forbidden. The caller is not signed in with an AO Cloud (WorkOS) account.
           content:
             application/json:
               schema:
@@ -197,7 +197,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "403":
-          description: forbidden. The caller is not signed in with a personal AO Cloud account.
+          description: forbidden. The caller is not signed in with an AO Cloud (WorkOS) account.
           content:
             application/json:
               schema:
