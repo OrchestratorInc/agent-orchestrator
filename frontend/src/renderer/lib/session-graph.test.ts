@@ -40,4 +40,23 @@ describe("nestInOrder", () => {
 		]);
 		expect(rows.map(({ session, depth }) => [session.id, depth])).toEqual([["a", 0], ["c", 1], ["b", 1], ["d", 2], ["e", 0]]);
 	});
+
+	it("nests listed sessions under ancestors only the context holds, each tree where its first member was", () => {
+		const orchestrator = session("orch", "2026-01-01T00:00:00Z", { kind: "orchestrator" });
+		const oldOrchestrator = session("old-orch", "2026-01-01T00:00:00Z", { kind: "orchestrator", isTerminated: true });
+		const rows = nestInOrder(
+			[
+				session("needs-you", "2026-01-01T00:05:00Z", { parentSessionId: "old-orch" }),
+				session("solo", "2026-01-01T00:04:00Z"),
+				session("w1", "2026-01-01T00:03:00Z", { parentSessionId: "orch" }),
+				session("w2", "2026-01-01T00:02:00Z", { parentSessionId: "old-orch" }),
+			],
+			[orchestrator, oldOrchestrator],
+		);
+		expect(rows.map(({ session, depth }) => [session.id, depth])).toEqual([
+			["old-orch", 0], ["needs-you", 1], ["w2", 1],
+			["solo", 0],
+			["orch", 0], ["w1", 1],
+		]);
+	});
 });
