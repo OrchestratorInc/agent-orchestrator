@@ -20253,7 +20253,6 @@ components:
         role:
           enum:
           - orchestrator
-          - specialist
           - quick
           - custom
           type: string
