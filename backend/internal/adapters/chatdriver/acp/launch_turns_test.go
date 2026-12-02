@@ -76,6 +76,28 @@ func TestLaunchesAwaitingAReportAreNotDroppedForNewOnes(t *testing.T) {
 	}
 }
 
+func TestAnotherSessionsReportLeavesTheLaunchWaiting(t *testing.T) {
+	conv := newTestConversation()
+	conv.sessionID = "s"
+	conv.closing = make(chan struct{})
+	conv.noteLaunchTurn(backgroundLaunch("call_4"), "turn-1")
+
+	other := lateReport("call_4")
+	other.SessionId = "other"
+	if conv.fileOnLaunchTurn(other) {
+		t.Fatal("another session's report must not file on this conversation's turn")
+	}
+	if conv.launchTurns["call_4"] != "turn-1" {
+		t.Fatalf("launches awaiting a report = %v; another session's report must not end call_4's wait", conv.launchTurns)
+	}
+	if !conv.fileOnLaunchTurn(lateReport("call_4")) {
+		t.Fatal("the launch's own report still files on its turn")
+	}
+	if event := <-conv.events; event.ProviderTurnID != "turn-1" {
+		t.Fatalf("report filed on %q, want turn-1", event.ProviderTurnID)
+	}
+}
+
 func runUpdate(status acpsdk.ToolCallStatus) acpsdk.SessionNotification {
 	run := acpsdk.StartToolCall("subagent-run:call_4", "List the files", acpsdk.WithStartStatus(status))
 	run.ToolCall.Meta = map[string]any{"claudeCode": map[string]any{"parentToolUseId": "call_4", "toolName": "SubagentRun"}}

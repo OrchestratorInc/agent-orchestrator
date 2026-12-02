@@ -76,11 +76,17 @@ func (c *conversation) fileOnLaunchTurn(params acpsdk.SessionNotification) bool 
 	}
 	c.mu.Lock()
 	sessionID, active, turnID := c.sessionID, c.activeTurn, c.launchTurns[parent]
+	// Another session's report is not this launch's: it leaves the launch
+	// waiting for its own.
+	if sessionID != "" && string(params.SessionId) != sessionID {
+		c.mu.Unlock()
+		return false
+	}
 	if name, _ := nestedMap(call.Meta, "claudeCode")["toolName"].(string); name == "SubagentHandback" {
 		delete(c.launchTurns, parent)
 	}
 	c.mu.Unlock()
-	if active != "" || turnID == "" || (sessionID != "" && string(params.SessionId) != sessionID) {
+	if active != "" || turnID == "" {
 		return false
 	}
 	tool := &toolState{
