@@ -31,6 +31,8 @@ const mocks = vi.hoisted(() => ({
 	navigate: vi.fn(),
 	// AO Cloud automations (the cloud hooks below).
 	cloudAvailable: false,
+	// Why AO Cloud gave no model list (unset: it lists the catalog below).
+	cloudCatalogGap: undefined as "failed" | "unavailable" | undefined,
 	cloudAutomations: [] as Array<Record<string, unknown>>,
 	cloudRuns: [] as Array<Record<string, unknown>>,
 	cloudUserId: "u1",
@@ -104,7 +106,8 @@ vi.mock("../hooks/useCloudModelCatalog", async (importOriginal) => {
 		...actual,
 		useCloudModelCatalog: ({ orgId, enabled }: { orgId?: string; agent: string; enabled: boolean }) => {
 			const active = enabled && Boolean(orgId);
-			return { catalog: active ? catalog : undefined, gap: undefined, loading: false, isFetching: false, query: { refetch: vi.fn() } };
+			const gap = active ? mocks.cloudCatalogGap : undefined;
+			return { catalog: active && !gap ? catalog : undefined, gap, loading: false, isFetching: false, query: { refetch: vi.fn() } };
 		},
 		useCloudAgentCatalogOptions: (orgId?: string) => (agent: string) => orgId
 			? { queryKey: ["cloud-models", orgId, agent], queryFn: async () => catalog, select: (listed: typeof catalog) => actual.cloudCatalogAsAgentCatalog(agent, listed) }
@@ -125,7 +128,7 @@ vi.mock("../hooks/useCloudAutomations", async (importOriginal) => ({
 
 // Every test starts with AO Cloud automations off, as on a desktop signed out of AO Cloud.
 beforeEach(() => {
-	mocks.cloudAvailable = false; mocks.cloudAutomations = []; mocks.cloudRuns = []; mocks.cloudUserId = "u1"; mocks.providerConnections = undefined; mocks.cloudProjectsLoaded = false; mocks.cloudProjects = undefined;
+	mocks.cloudAvailable = false; mocks.cloudCatalogGap = undefined; mocks.cloudAutomations = []; mocks.cloudRuns = []; mocks.cloudUserId = "u1"; mocks.providerConnections = undefined; mocks.cloudProjectsLoaded = false; mocks.cloudProjects = undefined;
 	mocks.createCloudError = null; mocks.createCloudVariables = undefined; mocks.updateCloudError = null;
 	for (const mock of [mocks.createCloud, mocks.updateCloud, mocks.removeCloud, mocks.runNow, mocks.subscribe, mocks.navigate]) mock.mockReset();
 });
@@ -1599,6 +1602,41 @@ describe("AO Cloud automations", () => {
 		const body = mocks.createCloud.mock.calls[0][0];
 		expect(body).not.toHaveProperty("model");
 		expect(body).not.toHaveProperty("reasoningEffort");
+	});
+
+	it("creates a cloud automation on the agent's defaults when AO Cloud's model list cannot be read", async () => {
+		const user = userEvent.setup();
+		mocks.cloudAvailable = true;
+		mocks.cloudCatalogGap = "failed";
+		mocks.createCloud.mockReset();
+		mocks.createCloud.mockResolvedValue({});
+		renderView();
+		await openBlankCreate(user);
+		const dialog = screen.getByRole("dialog", { name: "New automation" });
+		await runOnCloud(user, dialog);
+		expect(within(dialog).getByRole("button", { name: "Create automation" })).toBeEnabled();
+		await fillCloudForm(user, dialog, "Cloud app", "Nightly debt", "List the top 10 debt items.");
+		await waitFor(() => expect(mocks.createCloud).toHaveBeenCalled());
+		expect(mocks.createCloud.mock.calls[0][0]).not.toHaveProperty("model");
+	});
+
+	it("saves a rename of a cloud automation whose saved model AO Cloud no longer lists", async () => {
+		const user = userEvent.setup();
+		mocks.cloudAvailable = true;
+		mocks.cloudAutomations = [{ ...cloudAutomation, model: "retired-model", reasoningEffort: "high", canEdit: true, runAs: { userId: "u1", displayName: "Me" } }];
+		mocks.updateCloud.mockReset();
+		mocks.updateCloud.mockResolvedValue({});
+		renderView();
+		const details = await openCloudDetails(user, "Nightly debt");
+		await user.click(within(details).getByRole("button", { name: "Edit Nightly debt" }));
+		const dialog = screen.getByRole("dialog", { name: "Edit automation" });
+		const name = within(dialog).getByRole("textbox", { name: "Name" });
+		await user.type(name, " v2");
+		const save = within(dialog).getByRole("button", { name: "Save changes" });
+		expect(save).toBeEnabled();
+		await user.click(save);
+		await waitFor(() => expect(mocks.updateCloud).toHaveBeenCalledTimes(1));
+		expect(mocks.updateCloud.mock.calls[0][0]).toMatchObject({ id: "c1", body: { displayName: "Nightly debt v2" } });
 	});
 
 	it("opens a cloud automation's edit on its saved model and effort, and saves only a changed effort", async () => {

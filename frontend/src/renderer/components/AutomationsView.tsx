@@ -1298,6 +1298,13 @@ function AutomationFormDialog({
 	const displayedModel = model || (!mode ? inheritedModel : "");
 	const displayedMode = mode || (!model ? inheritedMode : "");
 	const displayedEffort = effort || (!model && !mode ? inheritedEffort : "");
+	// AO Cloud validates a model at the harness boundary and runs the agent's
+	// default in place of one it lacks, so a cloud form is held only by a model or
+	// effort the person changed: never by an unreadable list or a saved pick.
+	const cloudTuningUnchanged = isCloud
+		&& model === (cloudAutomation?.model ?? "")
+		&& effort === ((cloudAutomation?.reasoningEffort === "default" ? "" : cloudAutomation?.reasoningEffort) ?? "");
+	const tuningBlocks = !modelValid && !cloudTuningUnchanged;
 	// The agent the picker shows: AO Cloud's (one logged in to AO Cloud), or this computer's.
 	const pickerHarness = isCloud ? cloudHarness ?? "" : selectedHarness;
 	const previousHarness = useRef<{ automation?: Automation | CloudAutomation; harness: string } | null>(null);
@@ -1325,7 +1332,7 @@ function AutomationFormDialog({
 
 	async function submit(event: FormEvent) {
 		event.preventDefault();
-		if (!modelValid || (isCloud ? !cloudHarness : awaitingInheritedHarness)) return;
+		if (tuningBlocks || (isCloud ? !cloudHarness : awaitingInheritedHarness)) return;
 		const nextErrors: AutomationValidationErrors = {};
 		if (!editing && !projectId) nextErrors.projectId = t("automations.validation.project");
 		if (!name.trim()) nextErrors.name = t("automations.validation.name");
@@ -1787,7 +1794,7 @@ function AutomationFormDialog({
 						<Button type="button" variant="secondary" disabled={busy} onClick={() => onOpenChange(false)}>
 							{t("automations.cancel")}
 						</Button>
-						<Button type="submit" variant="primary" disabled={busy || !modelValid || (isCloud ? !cloudHarness : awaitingInheritedHarness)}>
+						<Button type="submit" variant="primary" disabled={busy || tuningBlocks || (isCloud ? !cloudHarness : awaitingInheritedHarness)}>
 							{busy ? t(editing ? "automations.saving" : "automations.creating") : t(editing ? "automations.save" : "automations.create")}
 						</Button>
 					</div>
