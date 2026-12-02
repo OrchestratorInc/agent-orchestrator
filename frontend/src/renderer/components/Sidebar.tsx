@@ -38,7 +38,6 @@ import {
 	Plus,
 	QuestionMark,
 	Search,
-	SquarePen,
 	Settings,
 	Smartphone,
 	Trash2,
@@ -46,12 +45,9 @@ import {
 	User,
 	ArrowLeft,
 	MessagesSquare,
-	CheckCheck,
-	Eye,
 	Folder,
 	FolderOpen,
 	FolderPlus,
-	List,
 	MoreHorizontal,
 	Pencil,
 } from "@/components/app-icons";
@@ -136,9 +132,6 @@ import {
 	DropdownMenuRadioItem,
 	DropdownMenuSeparator,
 	DropdownMenuShortcut,
-	DropdownMenuSub,
-	DropdownMenuSubContent,
-	DropdownMenuSubTrigger,
 	DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
 import {
@@ -403,12 +396,9 @@ function sidebarMinWidth(): number {
 	const label = brand.querySelector<HTMLElement>("[data-brand-label]");
 	// +1px of slack: scrollWidth is rounded, and a fractional label width would
 	// otherwise clip the last letter at exactly the floor.
-	// The titlebar brand row ends in New session; leave room for it too.
-	const action = brand.parentElement?.querySelector<HTMLElement>("[data-brand-action]");
-	const actionWidth = action ? action.getBoundingClientRect().width + 4 : 0;
 	const fit = label
-		? Math.ceil(label.getBoundingClientRect().left + label.scrollWidth + actionWidth + SIDEBAR_BRAND_TRAILING_GAP + 1)
-		: Math.ceil(brand.getBoundingClientRect().left + brand.scrollWidth + actionWidth + SIDEBAR_BRAND_TRAILING_GAP);
+		? Math.ceil(label.getBoundingClientRect().left + label.scrollWidth + SIDEBAR_BRAND_TRAILING_GAP + 1)
+		: Math.ceil(brand.getBoundingClientRect().left + brand.scrollWidth + SIDEBAR_BRAND_TRAILING_GAP);
 	return Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, fit));
 }
 /** Initial item count shown in expanded sections; Show more/less toggles the remainder.
@@ -2829,7 +2819,8 @@ function SidebarStripButton({
 					{badge ? <span aria-hidden="true" className="absolute right-1 top-1 size-1.5 rounded-full bg-status-working" /> : null}
 				</Button>
 			</TooltipTrigger>
-			<TooltipContent shortcut={shortcut}>{label}</TooltipContent>
+			{/* Below, so the strip's tooltips never cover the traffic lights. */}
+			<TooltipContent shortcut={shortcut} side="bottom">{label}</TooltipContent>
 		</Tooltip>
 	);
 }
@@ -2865,20 +2856,8 @@ function SidebarNavStrip({
 	const { t } = useTranslation();
 	const requestCreateProject = useUiStore((state) => state.requestCreateProject);
 	const createFolder = useSidebarViewStore((state) => state.createFolder);
-	const requestNewTask = useUiStore((state) => state.requestNewTask);
 	return (
 		<div className="mb-2 flex items-center gap-0.5" data-sidebar-nav-strip="">
-			{/* macOS and Linux put New session at the end of the titlebar brand row. */}
-			{brandInTitlebar ? null : (
-				<SidebarStripButton
-					data-telemetry-id="sidebar.new_session"
-					label={t("shell.openNewAgent")}
-					onClick={() => requestNewTask(STANDALONE_WORKSPACE_ID)}
-					shortcut="new-session"
-				>
-					<SquarePen aria-hidden="true" />
-				</SidebarStripButton>
-			)}
 			{onSearch ? (
 				<SidebarStripButton
 					data-telemetry-id="sidebar.search"
@@ -2914,24 +2893,26 @@ function SidebarNavStrip({
 				onNewFolder={() => createFolder(t("shell.untitledFolder"))}
 				onNewProject={requestCreateProject}
 				onOpenArchive={onOpenArchive}
-				onSearch={onSearch}
 			/>
 		</div>
 	);
 }
 
 /** The Sessions ⋯ menu: folders, Group by and Density, search, and the archive. */
+/** Radix closes a menu on select; view choices keep it open. */
+function keepMenuOpen(event: Event) {
+	event.preventDefault();
+}
+
 function SessionsViewMenu({
 	onNewFolder,
 	onNewProject,
 	onMarkAllRead,
-	onSearch,
 	onOpenArchive,
 }: {
 	onNewFolder: () => void;
 	onNewProject: () => void;
 	onMarkAllRead: () => void;
-	onSearch?: () => void;
 	onOpenArchive: () => void;
 }) {
 	const { t } = useTranslation();
@@ -2965,74 +2946,34 @@ function SessionsViewMenu({
 						</Button>
 					</DropdownMenuTrigger>
 				</TooltipTrigger>
-				<TooltipContent>{t("shell.sessionsOptions")}</TooltipContent>
+				<TooltipContent side="bottom">{t("shell.sessionsOptions")}</TooltipContent>
 			</Tooltip>
-			<DropdownMenuContent align="end" side="bottom" className="min-w-56" data-sessions-view-menu="" onCloseAutoFocus={keepFocusWhileNamingFolder}>
-				<DropdownMenuItem onSelect={onNewFolder}>
-					<FolderPlus aria-hidden="true" />
-					{t("shell.newFolder")}
-				</DropdownMenuItem>
-				<DropdownMenuItem onSelect={onNewProject}>
-					<LayoutGrid aria-hidden="true" />
-					{t("shell.newProject")}
-				</DropdownMenuItem>
-				<DropdownMenuItem onSelect={onMarkAllRead}>
-					<CheckCheck aria-hidden="true" />
-					{t("shell.markAllRead")}
-				</DropdownMenuItem>
+			<DropdownMenuContent align="end" side="bottom" className="min-w-44" data-sessions-view-menu="" onCloseAutoFocus={keepFocusWhileNamingFolder}>
+				<DropdownMenuItem onSelect={onNewFolder}>{t("shell.newFolder")}</DropdownMenuItem>
+				<DropdownMenuItem onSelect={onNewProject}>{t("shell.newProject")}</DropdownMenuItem>
 				<DropdownMenuSeparator />
-				<DropdownMenuLabel>{t("shell.viewOptions")}</DropdownMenuLabel>
-				<DropdownMenuSub>
-					<DropdownMenuSubTrigger>
-						<Folder aria-hidden="true" />
-						<span className="min-w-0 flex-1 truncate">{t("shell.groupBy")}</span>
-						<span className="shrink-0 pl-3 text-caption text-passive">{groupByLabel[groupBy]}</span>
-					</DropdownMenuSubTrigger>
-					<DropdownMenuSubContent className="min-w-40">
-						<DropdownMenuRadioGroup value={groupBy} onValueChange={(value) => setGroupBy(value as SidebarGroupBy)}>
-							<DropdownMenuRadioItem value="none">
-								<List aria-hidden="true" />
-								{groupByLabel.none}
-							</DropdownMenuRadioItem>
-							<DropdownMenuRadioItem value="projects">
-								<LayoutGrid aria-hidden="true" />
-								{groupByLabel.projects}
-							</DropdownMenuRadioItem>
-							<DropdownMenuRadioItem value="folders">
-								<Folder aria-hidden="true" />
-								{groupByLabel.folders}
-							</DropdownMenuRadioItem>
-						</DropdownMenuRadioGroup>
-					</DropdownMenuSubContent>
-				</DropdownMenuSub>
-				<DropdownMenuSub>
-					<DropdownMenuSubTrigger>
-						<Eye aria-hidden="true" />
-						<span className="min-w-0 flex-1 truncate">{t("shell.density")}</span>
-						<span className="shrink-0 pl-3 text-caption text-passive">{densityLabel[density]}</span>
-					</DropdownMenuSubTrigger>
-					<DropdownMenuSubContent className="min-w-40">
-						<DropdownMenuRadioGroup value={density} onValueChange={(value) => setDensity(value as SidebarDensity)}>
-							<DropdownMenuRadioItem value="compact">{densityLabel.compact}</DropdownMenuRadioItem>
-							<DropdownMenuRadioItem value="detailed">{densityLabel.detailed}</DropdownMenuRadioItem>
-						</DropdownMenuRadioGroup>
-					</DropdownMenuSubContent>
-				</DropdownMenuSub>
-				{onSearch ? (
-					<>
-						<DropdownMenuSeparator />
-						<DropdownMenuLabel>{t("shell.filterOptions")}</DropdownMenuLabel>
-						<DropdownMenuItem onSelect={() => queueMicrotask(onSearch)}>
-							<Search aria-hidden="true" />
-							{t("shell.searchSessions")}
-						</DropdownMenuItem>
-					</>
-				) : null}
+				{/* View choices sit inline and keep the menu open, so the list can be
+				    tried both ways without reopening it. */}
+				<DropdownMenuLabel>{t("shell.groupBy")}</DropdownMenuLabel>
+				<DropdownMenuRadioGroup value={groupBy} onValueChange={(value) => setGroupBy(value as SidebarGroupBy)}>
+					{(["none", "projects", "folders"] as const).map((value) => (
+						<DropdownMenuRadioItem key={value} onSelect={keepMenuOpen} value={value}>
+							{groupByLabel[value]}
+						</DropdownMenuRadioItem>
+					))}
+				</DropdownMenuRadioGroup>
 				<DropdownMenuSeparator />
-				<DropdownMenuItem onSelect={onOpenArchive}>
-					<Archive aria-hidden="true" />
-					{t("shell.archivedSessions")}
-				</DropdownMenuItem>
+				<DropdownMenuLabel>{t("shell.density")}</DropdownMenuLabel>
+				<DropdownMenuRadioGroup value={density} onValueChange={(value) => setDensity(value as SidebarDensity)}>
+					{(["compact", "detailed"] as const).map((value) => (
+						<DropdownMenuRadioItem key={value} onSelect={keepMenuOpen} value={value}>
+							{densityLabel[value]}
+						</DropdownMenuRadioItem>
+					))}
+				</DropdownMenuRadioGroup>
+				<DropdownMenuSeparator />
+				<DropdownMenuItem onSelect={onMarkAllRead}>{t("shell.markAllRead")}</DropdownMenuItem>
+				<DropdownMenuItem onSelect={onOpenArchive}>{t("shell.archivedSessions")}</DropdownMenuItem>
 			</DropdownMenuContent>
 		</DropdownMenu>
 	);

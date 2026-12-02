@@ -1242,29 +1242,6 @@ describe("Sidebar", () => {
 		expect(navigateMock).toHaveBeenCalledWith({ to: "/sessions" });
 	});
 
-	it("opens a new ad hoc agent directly from the ad hoc row action", async () => {
-		const user = userEvent.setup();
-		renderSidebar({
-			workspaces: [
-				{
-					id: STANDALONE_WORKSPACE_ID,
-					name: "Scratchpad",
-					kind: STANDALONE_PROJECT_KIND,
-					path: "",
-					sessions: [],
-				},
-			],
-		});
-		const before = useUiStore.getState().newTaskRequest?.nonce ?? 0;
-
-		expect(screen.queryByLabelText("Project actions for Scratchpad")).not.toBeInTheDocument();
-		await user.click(screen.getByRole("button", { name: "Open a new agent" }));
-
-		const request = useUiStore.getState().newTaskRequest;
-		expect(request?.projectId).toBe(STANDALONE_WORKSPACE_ID);
-		expect(request?.nonce ?? 0).toBeGreaterThan(before);
-	});
-
 	it("opens a new ad hoc agent on a remote host from its Scratchpad row", async () => {
 		const user = userEvent.setup();
 		renderSidebar({
@@ -1322,7 +1299,7 @@ describe("Sidebar", () => {
 			],
 		});
 
-		for (const label of ["New project", "Open a new agent"]) {
+		for (const label of ["New project"]) {
 			// Shared 24px row-action button (Button icon-xs); the icon is centered, no optical nudge.
 			expect(screen.getByRole("button", { name: label })).toHaveClass("size-control-sm", "justify-center");
 		}
@@ -1521,8 +1498,7 @@ describe("Sidebar", () => {
 		expect(within(local).queryByRole("button", { name: /^Archived sessions, / })).toBeNull();
 	});
 
-	it("starts a new session from the nav strip before any standalone session exists", async () => {
-		const user = userEvent.setup();
+	it("shows the nav strip and no projectless rows before any standalone session exists", () => {
 		renderSidebar({
 			workspaces: [
 				workspace,
@@ -1530,13 +1506,12 @@ describe("Sidebar", () => {
 			],
 		});
 
-		// Windows has no titlebar brand row, so New session leads the strip.
 		const strip = document.querySelector("[data-sidebar-nav-strip]") as HTMLElement;
 		expect(within(strip).getByRole("button", { name: "Sessions options" })).toBeInTheDocument();
 		expect(within(document.querySelector("[data-scratchpad-section]") as HTMLElement).queryByText("Refused start")).toBeNull();
 		expect(document.querySelector('li[data-project-id="agent-refused"]')).toBeNull();
-		await user.click(within(strip).getByRole("button", { name: "Open a new agent" }));
-		expect(useUiStore.getState().newTaskRequest?.projectId).toBe(STANDALONE_WORKSPACE_ID);
+		// New session lives on the new-chat page and ⌘N, not in the sidebar.
+		expect(within(strip).queryByRole("button", { name: "Open a new agent" })).toBeNull();
 	});
 
 	it("always shows the Sessions list, even when an older build saved it closed", () => {
@@ -5444,14 +5419,19 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		expect(navigateMock).toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" } });
 	});
 
-	it("switches the grouping from the ⋯ menu and saves it", async () => {
+	it("switches the grouping and density from the ⋯ menu without closing it, and saves them", async () => {
 		const user = userEvent.setup();
 		renderSidebar({ workspaces: [project, adhoc] });
 		expect(screen.getByTestId("sidebar-projects-scroller")).toBeInTheDocument();
 
 		await user.click(screen.getByRole("button", { name: "Sessions options" }));
-		await user.click(await screen.findByRole("menuitem", { name: /Group by/ }));
-		fireEvent.click(await screen.findByRole("menuitemradio", { name: "None" }));
+		await user.click(await screen.findByRole("menuitemradio", { name: "None" }));
+
+		// The menu stays open, so the next choice needs no reopening.
+		expect(screen.getByRole("menuitemradio", { name: "None" })).toHaveAttribute("aria-checked", "true");
+		await user.click(screen.getByRole("menuitemradio", { name: "Detailed" }));
+		expect(useSidebarViewStore.getState().density).toBe("detailed");
+		expect(screen.getByRole("menu")).toBeInTheDocument();
 
 		expect(useSidebarViewStore.getState().groupBy).toBe("none");
 		expect(window.localStorage.getItem("ao.sidebar.group-by")).toBe(JSON.stringify("none"));

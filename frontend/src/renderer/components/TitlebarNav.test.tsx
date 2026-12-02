@@ -2,7 +2,6 @@ import { fireEvent, render as rtlRender, screen } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "../stores/ui-store";
-import { STANDALONE_WORKSPACE_ID } from "../types/workspace";
 import { TitlebarNav } from "./TitlebarNav";
 import { TooltipProvider } from "./ui/tooltip";
 
@@ -49,17 +48,6 @@ describe("TitlebarNav", () => {
 		expect(brand?.hasAttribute("aria-hidden")).toBe(!open);
 		expect(history?.hasAttribute("aria-hidden")).toBe(open);
 		if (!open) expect(screen.getByRole("button", { name: "Go back" })).toBeDisabled();
-	});
-
-	it("ends the brand row in New session, which starts a standalone session", () => {
-		render(<TitlebarNav />);
-		const before = useUiStore.getState().newTaskRequest?.nonce ?? 0;
-		const button = screen.getByRole("button", { name: "Open a new agent" });
-		expect(button.closest('[data-slot="titlebar-brand"]')).not.toBeNull();
-		fireEvent.click(button);
-		const request = useUiStore.getState().newTaskRequest;
-		expect(request?.projectId).toBe(STANDALONE_WORKSPACE_ID);
-		expect(request?.nonce ?? 0).toBeGreaterThan(before);
 	});
 
 	it("nudges the sidebar re-clamp when fullscreen or zoom moves the brand", () => {

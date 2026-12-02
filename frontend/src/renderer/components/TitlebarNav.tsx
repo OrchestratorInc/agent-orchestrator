@@ -1,13 +1,12 @@
 import { motion, useReducedMotion } from "motion/react";
 import { useCanGoBack, useRouter } from "@tanstack/react-router";
-import { ArrowLeft, ArrowRight, PanelLeft, SquarePen } from "@/components/app-icons";
+import { ArrowLeft, ArrowRight, PanelLeft } from "@/components/app-icons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { shellPanelTransition } from "@/lib/motion-spring";
 import { newDesktopUiEnabled } from "../lib/new-desktop-ui";
 import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
 import { sidebarIsVisible, useUiStore } from "../stores/ui-store";
-import { STANDALONE_WORKSPACE_ID } from "../types/workspace";
 import { AOMascot } from "./AOMascot";
 import type { AppShortcutId } from "../../shared/shortcuts";
 import { BuildInfoTooltip } from "./BuildInfoTooltip";
@@ -60,7 +59,6 @@ export function TitlebarNav({
 }) {
   const { t } = useTranslation();
   const toggleSidebar = useUiStore((state) => state.toggleSidebar);
-  const requestNewTask = useUiStore((state) => state.requestNewTask);
   const isSidebarOpen = useUiStore(sidebarIsVisible);
   const router = useRouter();
   const canGoBack = useCanGoBack();
@@ -175,15 +173,13 @@ export function TitlebarNav({
           inert={!showBrand}
           transition={transition}
         >
-          {/* The brand row runs to the sidebar's right edge and ends in New
-              session, so the sidebar's own top needs no button for it. */}
-          <div className="flex items-center gap-1" style={{ width: brandMaxWidth }}>
           {/* Not a button on purpose. Only the label opts out of window drag (for
               the build-info tooltip); the rest of the row stays draggable. */}
           <span
-            className="flex min-w-0 flex-1 select-none items-center gap-1.5 whitespace-nowrap text-base font-semibold leading-tight tracking-tight-lg text-foreground"
+            className="flex w-max select-none items-center gap-1.5 whitespace-nowrap text-base font-semibold leading-tight tracking-tight-lg text-foreground"
             data-sidebar-brand=""
             ref={brandRef}
+            style={{ maxWidth: brandMaxWidth }}
           >
             <BuildInfoTooltip>
               <span className="inline-flex min-w-0 items-center gap-1.5">
@@ -194,16 +190,6 @@ export function TitlebarNav({
               </span>
             </BuildInfoTooltip>
           </span>
-          <span className="inline-flex shrink-0" data-brand-action="">
-          <TitlebarButton
-            label={t("shell.openNewAgent")}
-            onClick={() => requestNewTask(STANDALONE_WORKSPACE_ID)}
-            shortcut="new-session"
-          >
-            <SquarePen className="size-icon-lg" aria-hidden="true" />
-          </TitlebarButton>
-          </span>
-          </div>
         </motion.div>
         <motion.div
           animate={{ width: arrowsVisible ? "auto" : 0, opacity: arrowsVisible ? 1 : 0 }}
