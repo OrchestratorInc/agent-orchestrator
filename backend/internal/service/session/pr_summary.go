@@ -257,7 +257,7 @@ func summarizeThreads(threads []domain.PullRequestReviewThread, comments []domai
 		th := byThread[id]
 		th.Resolved = allResolved[id]
 		if row, ok := rows[id]; ok {
-			th.Path, th.Line, th.Resolved = row.Path, row.Line, row.Resolved
+			th.Path, th.Line, th.Side, th.Resolved = row.Path, row.Line, row.Side, row.Resolved
 		}
 		sort.SliceStable(th.Comments, func(i, j int) bool {
 			return th.Comments[i].CreatedAt.Before(th.Comments[j].CreatedAt)

@@ -2159,7 +2159,7 @@ func domainFromObservation(sessionID domain.SessionID, sessionRecord domain.Sess
 	}
 	comments := make([]domain.PullRequestComment, 0, commentCount)
 	for _, th := range obs.Review.Threads {
-		threads = append(threads, domain.PullRequestReviewThread{ThreadID: th.ID, Path: th.Path, Line: th.Line, Resolved: th.Resolved, IsBot: th.IsBot, SemanticHash: threadSemanticHash(th), UpdatedAt: now})
+		threads = append(threads, domain.PullRequestReviewThread{ThreadID: th.ID, Path: th.Path, Line: th.Line, Side: th.Side, Resolved: th.Resolved, IsBot: th.IsBot, SemanticHash: threadSemanticHash(th), UpdatedAt: now})
 		for _, c := range th.Comments {
 			comments = append(comments, domain.PullRequestComment{ThreadID: th.ID, ReviewID: c.ReviewID, ID: c.ID, Author: c.Author, File: th.Path, Line: th.Line, Body: c.Body, URL: c.URL, Resolved: th.Resolved, IsBot: c.IsBot, CreatedAt: firstTime(c.CreatedAt, now), AutoInjectReview: sessionRecord.AutoInjectReview})
 		}

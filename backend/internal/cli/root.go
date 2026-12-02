@@ -21,6 +21,7 @@ import (
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/datadirlock"
 	aoprocess "github.com/OrchestratorInc/agent-orchestrator/backend/internal/process"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/processalive"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/telemetrymeta"
 )
 
@@ -64,9 +65,15 @@ func (e usageError) Unwrap() error { return e.err }
 // start can succeed once that process exits.
 const exitDataDirLocked = 75
 
+// exitSchemaNewer is the exit code of a daemon or `ao import` that refused a
+// database a newer AO already migrated: sysexits EX_DATAERR, since retrying
+// cannot succeed until AO is updated.
+const exitSchemaNewer = 65
+
 // ExitCode maps a CLI error to a process exit code: 2 for usage errors, 75 when
-// another AO process owns the data dir, the task outcome's code for `ao task`,
-// 1 for any other failure, 0 for success.
+// another AO process owns the data dir, 65 when a newer AO already migrated the
+// database, the task outcome's code for `ao task`, 1 for any other failure, 0
+// for success.
 func ExitCode(err error) int {
 	if err == nil {
 		return 0
@@ -81,6 +88,9 @@ func ExitCode(err error) int {
 	}
 	if errors.Is(err, datadirlock.ErrLocked) {
 		return exitDataDirLocked
+	}
+	if errors.Is(err, sqlite.ErrSchemaNewer) {
+		return exitSchemaNewer
 	}
 	return 1
 }

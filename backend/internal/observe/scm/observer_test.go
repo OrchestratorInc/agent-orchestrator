@@ -7,6 +7,7 @@ package scm
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -4274,5 +4275,23 @@ func TestPrepareForPersistenceCountsQueueOnlyChange(t *testing.T) {
 	moved.PR.MergeQueue = &domain.MergeQueueEntry{State: domain.MergeQueueQueued, Position: 1}
 	if !o.prepareForPersistence(moved, local, persistenceOptions{}, time.Unix(10, 0).UTC()).Changed.Metadata {
 		t.Fatal("a moved queue position was not counted as a change")
+	}
+}
+
+// Upgrading to thread sides must not make every stored PR's reviews look
+// changed: only a thread on the old file gets a new hash.
+func TestReviewHashUnchangedForThreadsWithoutASide(t *testing.T) {
+	plain := ports.SCMReviewThreadObservation{ID: "t1", Path: "a.go", Line: 3}
+	encoded, err := json.Marshal(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), "Side") {
+		t.Fatalf("a thread without a side hashes one: %s", encoded)
+	}
+	left := plain
+	left.Side = "LEFT"
+	if threadSemanticHash(left) == threadSemanticHash(plain) {
+		t.Fatal("a thread on the old file keeps the hash it had without a side, so its stored row is never corrected")
 	}
 }

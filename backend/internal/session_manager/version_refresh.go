@@ -32,7 +32,7 @@ type ChatWakeWaiter interface {
 
 // versionMoveWakeTimeout bounds how long a move waits for its provider to
 // start: the wake's own limit plus delivering what queued meanwhile.
-const versionMoveWakeTimeout = 2 * time.Minute
+const versionMoveWakeTimeout = ports.ChatStartLimit + time.Minute
 
 // MarkHarnessUpdated records that an update to version replaced the release
 // every live launch of harness started from. The installer calls it while it

@@ -12,13 +12,16 @@ import { logoKey } from "./harnessLogo";
 // ships every image set under assets/icons/harness, so when it does,
 // harnessMenuIcons.source.test.ts fails until this list is set to every
 // harness with a mark and MENU_ICONS_APP_VERSION to the new version.
-export const MENU_ICONS_APP_VERSION = "2.4.0";
+export const MENU_ICONS_APP_VERSION = "2.5.0";
 
 export const MENU_ICON_KEYS: ReadonlySet<string> = new Set([
-	"agy", "aider", "amp", "auggie", "autohand", "claude-code", "cline", "codex",
-	"continue", "copilot", "crush", "cursor", "devin", "droid", "fx", "goose",
-	"grok", "kilocode", "kimchi", "kimi", "kiro", "muse", "opencode", "pi",
-	"prime-agent", "qwen", "vibe",
+	"agy", "aider", "amp", "auggie", "autohand", "claude", "claude-code", "cline",
+	"codewhale", "codex", "command-code", "continue", "copilot", "crush", "cursor",
+	"deepseek-harness", "devin", "docker-agent", "droid", "fx", "gemini", "goose",
+	"grok", "hermes", "kilocode", "kimchi", "kimi", "kiro", "mastra-code",
+	"memcode", "mimo-code", "minimax-code", "muse", "omp", "open-interpreter",
+	"opencode", "opencode-v2", "openhands", "pi", "prime-agent", "qwen", "stakpak",
+	"tau", "unreal-agent", "vibe",
 ]);
 
 /** Whether the running binary's asset catalog has this harness's menu mark. */

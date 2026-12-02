@@ -1477,7 +1477,7 @@ func (m *Manager) startTransitionTarget(
 	fresh, requireNativeHistory bool,
 	historyPolicy domain.SessionInterfaceTransitionHistoryPolicy,
 ) error {
-	ctx, cancel := context.WithTimeout(ctx, interfaceTransitionStepLimit)
+	ctx, cancel := context.WithTimeout(ctx, ports.ChatStartLimit)
 	defer cancel()
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil {
@@ -1485,6 +1485,11 @@ func (m *Manager) startTransitionTarget(
 	}
 	if !ok {
 		return ErrNotFound
+	}
+	if domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat {
+		var cancelStep context.CancelFunc
+		ctx, cancelStep = context.WithTimeout(ctx, interfaceTransitionStepLimit)
+		defer cancelStep()
 	}
 	project, err := m.loadProject(ctx, rec.ProjectID)
 	if err != nil {
@@ -1590,7 +1595,7 @@ func (m *Manager) rollbackInterfaceTransition(
 		(modeChanged || transition.SourceMode != domain.SessionModeChat ||
 			!m.chatHoldsProviderConversation(ctx, transition.SessionID))
 	if err := m.startTransitionTarget(
-		ctx,
+		context.WithoutCancel(ctx),
 		transition.SessionID,
 		fresh,
 		false,

@@ -24,6 +24,8 @@ type switchCommandCalls struct {
 	busyCode     string
 	refusedSends int
 	switchBody   string
+	terminated   bool
+	restores     []map[string]any
 }
 
 func switchCommandServer(t *testing.T, status int, code string) (*httptest.Server, *switchCommandCalls) {
@@ -37,7 +39,16 @@ func switchCommandServer(t *testing.T, status int, code string) (*httptest.Serve
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/sessions":
 			_, _ = w.Write([]byte(calls.sessions))
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/v1/sessions/"):
-			_, _ = w.Write([]byte(`{"session":{"id":"` + strings.Split(r.URL.Path, "/")[4] + `","harness":"claude-code"}}`))
+			terminated := "false"
+			if calls.terminated {
+				terminated = "true"
+			}
+			_, _ = w.Write([]byte(`{"session":{"id":"` + strings.Split(r.URL.Path, "/")[4] + `","harness":"claude-code","isTerminated":` + terminated + `}}`))
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/restore"):
+			var in map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&in)
+			calls.restores = append(calls.restores, in)
+			_, _ = w.Write([]byte(`{"ok":true,"sessionId":"` + strings.Split(r.URL.Path, "/")[4] + `","session":{"model":"opus"}}`))
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/provider-switch"):
 			var in map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&in)
@@ -361,5 +372,82 @@ func TestSessionSwitchFromAppliesSettingsToEverySessionOnThatAgent(t *testing.T)
 	}
 	if len(calls.switches) != 2 || !strings.Contains(out, "applied model opus to 2 sessions on claude-code") {
 		t.Fatalf("switches = %d out = %q", len(calls.switches), out)
+	}
+}
+
+func TestSessionSwitchModelOnTerminatedSessionRestoresOnIt(t *testing.T) {
+	cfg := setConfigEnv(t)
+	srv, calls := switchCommandServer(t, 0, "")
+	calls.terminated = true
+	writeRunFileFor(t, cfg, srv)
+	out, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+		"session", "switch", "demo-1", "--model", "opus", "-m", "carry on")
+	if err != nil {
+		t.Fatalf("session switch failed: %v\nstderr=%s", err, errOut)
+	}
+	if len(calls.switches) != 0 || len(calls.restores) != 1 {
+		t.Fatalf("switches = %v restores = %v", calls.switches, calls.restores)
+	}
+	if body := calls.restores[0]; body["model"] != "opus" || body["effort"] != nil {
+		t.Fatalf("restore body = %v", body)
+	}
+	if len(calls.sends) != 1 || !strings.Contains(out, "restored demo-1 on claude-code: model opus") {
+		t.Fatalf("sends = %q output = %q", calls.sends, out)
+	}
+}
+
+func TestSessionSwitchAgentOnTerminatedSessionStillAsksTheDaemon(t *testing.T) {
+	cfg := setConfigEnv(t)
+	srv, calls := switchCommandServer(t, 0, "")
+	calls.terminated = true
+	writeRunFileFor(t, cfg, srv)
+	if _, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+		"session", "switch", "demo-1", "codex", "--model", "gpt-6"); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls.restores) != 0 || len(calls.switches) != 1 {
+		t.Fatalf("switches = %v restores = %v", calls.switches, calls.restores)
+	}
+}
+
+func TestSessionRestoreWithModelSendsIt(t *testing.T) {
+	cfg := setConfigEnv(t)
+	srv, calls := switchCommandServer(t, 0, "")
+	calls.terminated = true
+	writeRunFileFor(t, cfg, srv)
+	out, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+		"session", "restore", "demo-1", "--model", "opus", "--effort", "high")
+	if err != nil {
+		t.Fatalf("restore failed: %v\nstderr=%s", err, errOut)
+	}
+	if len(calls.restores) != 1 || calls.restores[0]["model"] != "opus" || calls.restores[0]["effort"] != "high" {
+		t.Fatalf("restores = %v", calls.restores)
+	}
+	if !strings.Contains(out, "session demo-1 restored on opus") {
+		t.Fatalf("output = %q", out)
+	}
+}
+
+func TestSessionRestoreWithModelRefusesLiveSession(t *testing.T) {
+	cfg := setConfigEnv(t)
+	srv, calls := switchCommandServer(t, 0, "")
+	writeRunFileFor(t, cfg, srv)
+	if _, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+		"session", "restore", "demo-1", "--model", "opus"); err == nil || !strings.Contains(err.Error(), "not terminated") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(calls.restores) != 0 {
+		t.Fatalf("restores = %v", calls.restores)
+	}
+}
+
+func TestSessionSwitchToOwnAgentWithoutPicksDoesNotRestore(t *testing.T) {
+	cfg := setConfigEnv(t)
+	srv, calls := switchCommandServer(t, 0, "")
+	calls.terminated = true
+	writeRunFileFor(t, cfg, srv)
+	_, _, _ = executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "session", "switch", "demo-1", "claude-code")
+	if len(calls.restores) != 0 || len(calls.switches) != 1 {
+		t.Fatalf("switches = %v restores = %v, want the daemon's switch only", calls.switches, calls.restores)
 	}
 }
