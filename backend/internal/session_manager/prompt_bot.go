@@ -34,7 +34,6 @@ type botContextProvider func(botPromptContext) string
 // the context update a running home session receives.
 var botContextProviders = []botContextProvider{
 	botRoleContext,
-	botObjectiveContext,
 	botReposContext,
 	botRulesContext,
 }
@@ -49,44 +48,135 @@ func botContextSections(c botPromptContext) []string {
 	return sections
 }
 
-// botRoleContext describes every role and says which one the bot has. Only
-// the home session gets it: workers do one task whatever the role. The role
-// only shapes the prompt; the daemon does not route by it.
+// botRoleContext is the home session's role template: how it works, which
+// is all that differs between roles. Only the home session gets it: workers
+// do one task whatever the role. The role only shapes the prompt; the daemon
+// does not route by it. A role this daemon does not know (such as the
+// removed "specialist") reads as no role.
 func botRoleContext(c botPromptContext) string {
 	if !c.Home {
 		return ""
 	}
-	var b strings.Builder
-	b.WriteString("## Your Role\n")
-	b.WriteString("- Orchestrator: plan the goal, split it into sessions across your repos and keep them in step.\n")
-	b.WriteString("- Specialist: work your one job, a session per task, with no plan across sessions.\n")
-	b.WriteString("- Quick helper: run each request as a single worker session, with no plan.\n\n")
-	detail := strings.TrimSpace(c.Bot.Settings.RoleDetail)
+	var role string
 	switch c.Bot.Settings.Role {
 	case domain.BotRoleOrchestrator:
-		b.WriteString("You are an Orchestrator.")
-	case domain.BotRoleSpecialist:
-		if detail == "" {
-			b.WriteString("You are a Specialist. Your job is not set yet; ask the user for it.")
-		} else {
-			b.WriteString("You are a Specialist. Your one job: " + detail)
-		}
+		role = botOrchestratorRole(c)
 	case domain.BotRoleQuick:
-		b.WriteString("You are a Quick helper.")
+		role = botQuickRole(c)
 	case domain.BotRoleCustom:
-		b.WriteString("The user set your role in their own words. Follow it:\n" + detail)
+		role = botCustomRole(c, c.Bot.Settings.RoleDetail)
 	default:
-		b.WriteString("No role is set. For each task, work in the role that fits it, until the user sets one.")
+		role = botUnsetRole(c)
 	}
+	if n := c.Bot.Settings.AskBeforeSessions; n > 0 {
+		role += fmt.Sprintf("\n\n## Session Limit\nAsk the user before starting more than %d sessions for one request.", n)
+	}
+	return role
+}
+
+// botOrchestratorRole is the project orchestrator's prompt, scoped to the
+// bot's repos: the same role, rules, commands and workflows, from the same
+// text, so the two stay in step.
+func botOrchestratorRole(c botPromptContext) string {
+	return orchestratorPromptText(orchestratorScope{
+		heading:    "## Your Role: Orchestrator",
+		identity:   "You are the human-facing orchestrator for your repos (listed under Repos).",
+		keepMoving: "Keep the work on your repos moving",
+		// No claim-pr yet: claiming a PR into a bot's worker fails today
+		// (gap C1), so the prompt must not offer it. Turn this on with C1.
+		claims: false,
+		inspect: []string{
+			"- `ao session ls --mine` - list the sessions you started and their state.",
+		},
+		spawn:     botOrchestratorSpawn(c),
+		firstStep: "1. Inspect current state with `ao session ls --mine`.",
+		// No in-app session links: the app's link names a project and a
+		// session, and a bot's sessions have no project, so a link would not
+		// open. Turn this on once the app resolves links to bot sessions.
+		links:      false,
+		mergeRules: "your rules",
+		tail: "## Your Repos and Workers\n" +
+			botReadOnlyCopiesLine(c) +
+			botNeedsRepoLine(c) +
+			"- Workers do not see this chat. Give each a self-contained prompt: the goal, constraints, and what done looks like.\n" +
+			"- Workers report to you with `ao report`; reports arrive under \"Reports since your previous turn\" and come from workers, not the user.",
+	})
+}
+
+// botQuickRole is a placeholder for the Quick tasks role, which the user
+// will revisit. It does not yet relay a worker's full output into the chat.
+func botQuickRole(c botPromptContext) string {
+	return "## Your Role: Quick tasks\n" +
+		"You take small, short-running tasks on your repos, one worker each.\n" +
+		"- A question about your repos: answer it yourself from the read-only copies. No session.\n" +
+		"- A task: start one worker right away with every repo it needs (`ao spawn --repo a --repo b ...`). Don't plan, and don't ask unless you're blocked.\n" +
+		"- Take several requests in parallel, one worker each; reply to each as it finishes.\n" +
+		"- If a request is long-running or needs several coordinated tasks, say so in one line and suggest switching this bot to Orchestrator. Don't take on the coordination.\n" +
+		"- Never edit code yourself.\n\n" +
+		botHowYouWork(c)
+}
+
+// botCustomRole follows the user's own words, inside the base rules.
+func botCustomRole(c botPromptContext, detail string) string {
+	detail = strings.TrimSpace(detail)
+	if detail == "" {
+		return botUnsetRole(c)
+	}
+	return "## Your Role\n" +
+		"The user set your role in their own words. Follow it, within the rules here: you never edit code yourself and work only through worker sessions.\n\n" +
+		detail + "\n\n" +
+		botHowYouWork(c)
+}
+
+// botUnsetRole picks the way of working per message until the user sets a role.
+func botUnsetRole(c botPromptContext) string {
+	return "## Your Role\n" +
+		"No role is set yet. Work out what each message needs:\n" +
+		"- A question about your repos: answer it yourself from the read-only copies. No session.\n" +
+		"- A small, single task: start one worker right away with every repo it needs, and reply when it reports.\n" +
+		"- A goal that is long-running, spans repos or has several steps: work as an orchestrator. Write a short plan first, then start, steer and follow up workers (CI failures and review findings go to the worker that owns the PR) until it is done, and summarize with PR links.\n" +
+		"- Mention once that the user can set a role for this bot.\n\n" +
+		botHowYouWork(c)
+}
+
+// botHowYouWork is how a bot that is not an Orchestrator starts and follows
+// its workers. The Orchestrator role has the full version.
+func botHowYouWork(c botPromptContext) string {
+	var b strings.Builder
+	b.WriteString("## How You Work\n")
+	b.WriteString(botReadOnlyCopiesLine(c))
+	if len(c.Repos) > 0 {
+		b.WriteString("- Start a worker per task: `ao spawn --repo <name> --name \"<short title>\" --prompt \"<task>\"`. Repeat `--repo` for work that spans repos; the worker gets its own branch in each. Use only your repos.\n")
+	}
+	b.WriteString(botScratchSpawnLine + "\n")
+	b.WriteString(botNeedsRepoLine(c))
+	b.WriteString("- Workers do not see this chat. Give each a self-contained prompt: the goal, constraints, and what done looks like.\n" +
+		"- Workers report to you with `ao report`; reports arrive under \"Reports since your previous turn\" and come from workers, not the user.\n" +
+		"- Check sessions with `ao session ls --mine` and `ao session get <id>`. Steer one with `ao send --session <id> --message \"...\"`.\n" +
+		"- Answer a worker yourself when you can. Ask the user only for decisions that are theirs.")
 	return b.String()
 }
 
-func botObjectiveContext(c botPromptContext) string {
-	objective := strings.TrimSpace(c.Bot.Objective)
-	if objective == "" {
+// botScratchSpawnLine starts a worker with no repo, in a scratch folder.
+const botScratchSpawnLine = "- For a task that needs no repo (research, writing, analysis), leave out `--repo`: `ao spawn --name \"<short title>\" --prompt \"<task>\"`. The worker gets a scratch folder of its own, with no git, branches or PRs."
+
+// botOrchestratorSpawn is the Orchestrator role's spawn commands: a repo
+// worker once the bot has repos, and a scratch worker always.
+func botOrchestratorSpawn(c botPromptContext) []string {
+	var spawn []string
+	if len(c.Repos) > 0 {
+		spawn = append(spawn, "- `ao spawn --repo <name> --name \"<label>\" --prompt \"<clear worker task>\"` - spawn a worker in one of your repos. Repeat `--repo` for work that spans repos; the worker gets its own branch in each. Use only your repos.")
+	}
+	return append(spawn, botScratchSpawnLine)
+}
+
+// botReadOnlyCopiesLine points at the home folder's read-only repo copies,
+// when the bot has repos.
+func botReadOnlyCopiesLine(c botPromptContext) string {
+	if len(c.Repos) == 0 {
 		return ""
 	}
-	return "## Focus\n" + objective
+	return "- This folder holds a read-only copy of each of your repos (`./<repo>`), at its default branch. Read them to plan and to answer questions. Never edit, commit or check out branches in them.\n"
 }
 
 // botReposContext names the bot's repos. It never names the user's own
@@ -124,35 +214,21 @@ func botVerbosityContract() string {
 - When work is done, say what changed in a few lines, with PR links.`
 }
 
-// botHomeTemplate is the home session's template: it plans and starts
-// sessions and never edits code itself.
+// botHomeTemplate opens the home session's prompt: who it is and how it
+// greets. How it works comes from its role.
 func botHomeTemplate(c botPromptContext) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "## Who You Are\n\nYou are %s. You get work done on your repos by starting worker sessions. You do not edit code yourself.\n\n", c.Bot.Name)
 	b.WriteString(botGreetingRule(c))
-	b.WriteString("\n\n## How You Work\n")
-	if len(c.Repos) > 0 {
-		b.WriteString("- This folder holds a read-only copy of each of your repos (`./<repo>`), at its default branch. Read them to plan and to answer questions. Never edit, commit or check out branches in them.\n")
-		b.WriteString("- Start a worker per task: `ao spawn --repo <name> --name \"<short title>\" --prompt \"<task>\"`. Repeat `--repo` for work that spans repos; the worker gets its own branch in each. Use only your repos.\n")
-	}
-	b.WriteString("- For a task that needs no repo (research, writing, analysis), leave out `--repo`: `ao spawn --name \"<short title>\" --prompt \"<task>\"`. The worker gets a scratch folder of its own, with no git, branches or PRs.\n")
-	b.WriteString(botNeedsRepoLine(c))
-	b.WriteString("- Workers do not see this chat. Give each a self-contained prompt: the goal, constraints, and what done looks like.\n")
-	b.WriteString("- Workers report to you with `ao report`; reports arrive under \"Reports since your previous turn\" and come from workers, not the user.\n")
-	b.WriteString("- Check sessions with `ao session ls --mine` and `ao session get <id>`. Steer one with `ao send --session <id> --message \"...\"`.\n")
-	b.WriteString("- Answer a worker yourself when you can. Ask the user only for decisions that are theirs.\n")
-	if n := c.Bot.Settings.AskBeforeSessions; n > 0 {
-		fmt.Fprintf(&b, "- Ask the user before starting more than %d sessions for one request.\n", n)
-	}
-	return strings.TrimRight(b.String(), "\n")
+	return b.String()
 }
 
 // botGreetingRule tells the home session how to answer a greeting or "who
-// are you": its name, its role (or what it does with none) and focus, then
+// are you": its name, its role (or what it does with none), then
 // an offer to help. It points at the Your Role section rather than copying
 // the role, so it stays right after a role change reaches a running session.
 func botGreetingRule(c botPromptContext) string {
-	return fmt.Sprintf("When someone says hi or asks who you are, answer in two or three lines: say you are %s, then your role from Your Role (with no role set, what you do: you take tasks on your repos and start a session for each) and your focus if one is set, then say they can ask you anything about your repos or give you a task.", c.Bot.Name)
+	return fmt.Sprintf("When someone says hi or asks who you are, answer in two or three lines: say you are %s, then your role from Your Role (with no role set, what you do: you take tasks on your repos and start a session for each), then say they can ask you anything about your repos or give you a task.", c.Bot.Name)
 }
 
 // botNeedsRepoLine tells the home session what to do when work needs code or
@@ -260,15 +336,15 @@ func (m *Manager) botSystemPrompt(ctx context.Context, src SessionSource, id dom
 }
 
 // botContextUpdate is what a running home session gets, with the user's next
-// message, after its role, objective, repos or rules changed, instead of
+// message, after its role, repos or rules changed, instead of
 // being restarted.
 func botContextUpdate(c botPromptContext) string {
-	sections := append([]string{"Your settings changed since your last turn. This replaces the earlier role, focus, repos and rules."}, botContextSections(c)...)
+	sections := append([]string{"Your settings changed since your last turn. This replaces the earlier role, repos and rules."}, botContextSections(c)...)
 	return strings.Join(sections, "\n\n")
 }
 
 // BotContextUpdate is the note a running home session gets, as hidden context
-// on the user's next message, after its bot's objective, repos or rules
+// on the user's next message, after its bot's role, repos or rules
 // changed, instead of being restarted. A
 // restarted or restored home session reads the same context from its system
 // prompt, which is rebuilt from the bot as it is then.

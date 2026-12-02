@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -116,8 +117,8 @@ func TestDeletesShowTheBotAgainWhenEveryAttemptFails(t *testing.T) {
 	}
 	deletes.wait()
 	got, err := deletes.Get(ctx, bot.ID)
-	if err != nil || got.ID != bot.ID {
-		t.Fatalf("bot after a failed delete = %+v, %v; want it shown again", got, err)
+	if err != nil || got.ID != bot.ID || got.Name != "Ship" {
+		t.Fatalf("bot after a failed delete = %+v, %v; want it shown again with its name", got, err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, string(bot.ID))); !os.IsNotExist(err) {
 		t.Fatalf("delete mark kept after giving up: %v", err)
@@ -139,6 +140,16 @@ func TestDeletesResumeAfterARestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Hidden at once, but not deleted until the daemon's startup reconcile
+	// is done and it calls Resume.
+	if _, err := deletes.Get(ctx, bot.ID); !errors.Is(err, domain.ErrBotNotFound) {
+		t.Fatalf("get before resume err = %v, want hidden", err)
+	}
+	deletes.wait()
+	if _, found := store.bots[bot.ID]; !found {
+		t.Fatal("a delete left from the last run ran before Resume")
+	}
+	deletes.Resume()
 	deletes.wait()
 	if _, found := store.bots[bot.ID]; found {
 		t.Fatal("a delete left from the last run did not resume")
@@ -196,4 +207,176 @@ func TestTwoBotsCanShareARepo(t *testing.T) {
 	if err != nil || len(bots) != 2 {
 		t.Fatalf("bots = %v, %v; want two", bots, err)
 	}
+}
+
+// A deleting bot gives up its name at once, so a new bot can take it.
+func TestDeletesFreeTheNameAtOnce(t *testing.T) {
+	svc, store, fake := newDeletesTest(t)
+	store.uniqueNames = true
+	ctx := context.Background()
+	old, err := svc.Create(ctx, CreateInput{Name: "Ship", Repos: []RepoInput{{Path: "/src/web"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate := &gatedSessions{fakeSessions: fake, entered: make(chan domain.SessionID, 4), release: make(chan struct{})}
+	svc.sessions = gate
+	dir := t.TempDir()
+	deletes, err := NewDeletes(ctx, svc, dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := deletes.Delete(ctx, old.ID); err != nil {
+		t.Fatal(err)
+	}
+	<-gate.entered
+	if mark, err := os.ReadFile(filepath.Join(dir, string(old.ID))); err != nil || string(mark) != "Ship" {
+		t.Fatalf("mark = %q, %v; want the bot's own name", mark, err)
+	}
+	svc.sessions = fake
+	reborn, err := deletes.Create(ctx, CreateInput{Name: "Ship", Repos: []RepoInput{{Path: "/src/web"}}})
+	if err != nil {
+		t.Fatalf("create with the name of a deleting bot: %v", err)
+	}
+	close(gate.release)
+	deletes.wait()
+	if _, found := store.bots[old.ID]; found {
+		t.Fatal("old bot still stored")
+	}
+	if got, err := deletes.Get(ctx, reborn.ID); err != nil || got.Name != "Ship" {
+		t.Fatalf("new bot = %+v, %v", got, err)
+	}
+}
+
+// A bot whose delete gives up after a new bot took its name shows again
+// with the name and a number.
+func TestDeletesNumberTheNameOfABotShownAgainWhenItIsTaken(t *testing.T) {
+	svc, store, fake := newDeletesTest(t)
+	store.uniqueNames = true
+	ctx := context.Background()
+	old, err := svc.Create(ctx, CreateInput{Name: "Ship", Repos: []RepoInput{{Path: "/src/web"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate := &gatedSessions{fakeSessions: fake, entered: make(chan domain.SessionID, 4), release: make(chan struct{})}
+	svc.sessions = gate
+	deletes, err := NewDeletes(ctx, svc, t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deletes.retries = []time.Duration{0}
+	if err := deletes.Delete(ctx, old.ID); err != nil {
+		t.Fatal(err)
+	}
+	<-gate.entered
+	if _, err := svc.Create(ctx, CreateInput{Name: "Ship", Repos: []RepoInput{{Path: "/src/web"}}}); err != nil {
+		t.Fatal(err)
+	}
+	fake.killErr = errors.New("agent did not exit")
+	close(gate.release)
+	deletes.wait()
+	got, err := deletes.Get(ctx, old.ID)
+	if err != nil || got.Name != "Ship (2)" {
+		t.Fatalf("bot shown again = %+v, %v; want it named Ship (2)", got, err)
+	}
+}
+
+func TestTruncateBotNameKeepsWholeCharacters(t *testing.T) {
+	if got := truncateBotName("héllo", 2); got != "h" {
+		t.Fatalf("truncate = %q, want h", got)
+	}
+	if got := deletingBotName(domain.BotID(strings.Repeat("x", 80))); len(got) > domain.MaxBotNameLength {
+		t.Fatalf("tombstone name is %d bytes", len(got))
+	}
+}
+
+// hungSessions never finish a kill until the caller gives up.
+type hungSessions struct{ *fakeSessions }
+
+func (h *hungSessions) Kill(ctx context.Context, _ domain.SessionID) (bool, error) {
+	<-ctx.Done()
+	return false, ctx.Err()
+}
+
+// A hung teardown fails the attempt instead of hiding the bot until restart.
+func TestDeletesTimeOutAHungAttempt(t *testing.T) {
+	svc, _, fake := newDeletesTest(t)
+	ctx := context.Background()
+	bot, err := svc.Create(ctx, CreateInput{Name: "Ship", Repos: []RepoInput{{Path: "/src/web"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.sessions = &hungSessions{fakeSessions: fake}
+	deletes, err := NewDeletes(ctx, svc, t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deletes.retries = []time.Duration{0}
+	deletes.attemptTimeout = 20 * time.Millisecond
+	if err := deletes.Delete(ctx, bot.ID); err != nil {
+		t.Fatal(err)
+	}
+	finished := make(chan struct{})
+	go func() { deletes.wait(); close(finished) }()
+	select {
+	case <-finished:
+	case <-time.After(10 * time.Second):
+		t.Fatal("a hung attempt was never given up")
+	}
+	if got, err := deletes.Get(ctx, bot.ID); err != nil || got.Name != "Ship" {
+		t.Fatalf("bot after a timed-out delete = %+v, %v; want it shown again", got, err)
+	}
+}
+
+// A delete of a bot whose create has not finished (no home session yet)
+// waits for the create, so the creator never sees its bot vanish midway.
+func TestDeletesWaitForACreateInFlight(t *testing.T) {
+	svc, store, _ := newDeletesTest(t)
+	ctx := context.Background()
+	bot, err := svc.Create(ctx, CreateInput{Name: "Ship", Repos: []RepoInput{{Path: "/src/web"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := bot.HomeSessionID
+	midway := store.bots[bot.ID]
+	midway.HomeSessionID = ""
+	store.bots[bot.ID] = midway
+	deletes, err := NewDeletes(ctx, svc, t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := make(chan struct{}, 4)
+	svc.store = &signalingStore{fakeStore: store, read: read}
+	deletes.creating.RLock() // a create in flight
+
+	returned := make(chan error, 1)
+	go func() { returned <- deletes.Delete(ctx, bot.ID) }()
+	<-read // the delete has seen the bot without a home session
+	select {
+	case err := <-returned:
+		t.Fatalf("delete returned during a create: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	midway.HomeSessionID = home
+	store.bots[bot.ID] = midway
+	deletes.creating.RUnlock()
+	if err := <-returned; err != nil {
+		t.Fatalf("delete after the create: %v", err)
+	}
+	deletes.wait()
+	if _, found := store.bots[bot.ID]; found {
+		t.Fatal("bot still stored")
+	}
+}
+
+// signalingStore reports each bot read, so a test can order its own writes
+// after them.
+type signalingStore struct {
+	*fakeStore
+	read chan struct{}
+}
+
+func (s *signalingStore) GetBot(ctx context.Context, id domain.BotID) (domain.Bot, bool, error) {
+	bot, ok, err := s.fakeStore.GetBot(ctx, id)
+	s.read <- struct{}{}
+	return bot, ok, err
 }

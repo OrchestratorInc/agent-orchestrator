@@ -1,3 +1,4 @@
+import { Button } from "../ui/button";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { type Bot, useBotSessions } from "../../hooks/useBots";
@@ -7,17 +8,19 @@ export type BotPanelSection = "sessions" | "repos" | "role";
 
 function Row({ label, count, onClick, children }: { label: string; count?: number; onClick: () => void; children: ReactNode }) {
 	return (
-		<button
+		<Button
 			type="button"
+			variant="ghost"
+			size="none"
 			onClick={onClick}
-			className="flex w-full min-w-0 flex-col gap-0.5 rounded-lg px-2.5 py-2 text-left outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring/60"
+			className="flex w-full min-w-0 flex-col items-stretch justify-start gap-0.5 whitespace-normal rounded-lg px-2.5 py-2 text-left focus-visible:ring-2 focus-visible:ring-ring/60"
 		>
 			<span className="flex items-center gap-1 text-xs text-muted-foreground">
 				{label}
 				{count ? <span className="tabular-nums">{count}</span> : null}
 			</span>
 			<span className="flex min-w-0 items-center gap-1.5 text-sm text-foreground">{children}</span>
-		</button>
+		</Button>
 	);
 }
 
@@ -45,7 +48,7 @@ export function BotOverviewCard({ bot, onOpen }: { bot: Bot; onOpen: (section: B
 			) : null}
 			<Row label={t("bots.repos.title")} onClick={() => onOpen("repos")}>
 				{bot.repos.length ? (
-					<span className="truncate font-mono text-xs" title={bot.repos.map((repo) => repo.path).join("\n")}>{bot.repos.map((repo) => repo.name).join(", ")}</span>
+					<span className="truncate text-xs" title={bot.repos.map((repo) => repo.path).join("\n")}>{bot.repos.map((repo) => repo.name).join(", ")}</span>
 				) : (
 					<span className="truncate text-status-needs-you">{t("bots.repos.noneShort")}</span>
 				)}

@@ -43,15 +43,17 @@ export function BotCharacterPicker({ color, value, onChange, size = "lg", disabl
 		}
 	};
 	const side = (character: BotCharacter) => (
-		<button
+		<Button
 			type="button"
+			variant="ghost"
+			size="none"
 			disabled={disabled}
 			aria-label={t(BOT_CHARACTER_LABEL_KEYS[character].name)}
 			onClick={() => onChange(character)}
-			className={cn("flex shrink-0 items-center justify-center rounded-xl opacity-50 outline-none transition-opacity hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring/60 disabled:pointer-events-none", dims.sideTile)}
+			className={cn("rounded-xl opacity-50 transition-opacity hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring/60", dims.sideTile)}
 		>
 			<BotMascot color={color} character={character} className={dims.side} />
-		</button>
+		</Button>
 	);
 	return (
 		<div className="flex flex-col items-center gap-1.5">

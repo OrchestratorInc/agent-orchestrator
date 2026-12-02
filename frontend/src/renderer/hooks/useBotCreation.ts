@@ -31,7 +31,7 @@ export function useQuickCreateBot() {
 	const router = useRouter();
 	const create = useCreateBot();
 	const openBot = useOpenBot();
-	const { agent } = useDefaultBotAgent();
+	const defaultAgent = useDefaultBotAgent();
 	const [error, setErrorState] = useState<string>();
 	// The + and the palette close before this settles, so a failure is also a toast.
 	const setError = (message: string | undefined) => {
@@ -40,6 +40,8 @@ export function useQuickCreateBot() {
 	};
 	const quickCreate = async (): Promise<Bot | undefined> => {
 		setError(undefined);
+		// Readiness may still be loading when + is pressed early: wait for it.
+		const agent = await defaultAgent.resolve().catch(() => "");
 		if (!agent) {
 			setError(t("bots.noAgent"));
 			return undefined;

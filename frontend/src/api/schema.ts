@@ -7078,7 +7078,7 @@ export interface components {
             orchestrator?: components["schemas"]["RoleOverride"];
             reviewers?: components["schemas"]["DomainReviewerConfig"][];
             /** @enum {string} */
-            role?: "orchestrator" | "specialist" | "quick" | "custom";
+            role?: "orchestrator" | "quick" | "custom";
             roleDetail?: string;
             rules?: string;
             version: number;

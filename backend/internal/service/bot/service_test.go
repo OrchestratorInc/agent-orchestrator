@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -21,13 +22,31 @@ type fakeStore struct {
 	repos      map[domain.BotID][]domain.BotRepo
 	sessions   []domain.SessionRecord
 	deleted    []domain.BotID
+	// uniqueNames turns on the store's unique (owner, name) index.
+	uniqueNames bool
 }
 
 func newFakeStore() *fakeStore {
 	return &fakeStore{bots: map[domain.BotID]domain.Bot{}, repos: map[domain.BotID][]domain.BotRepo{}}
 }
 
+// nameTaken is the store's unique (owner, name) index.
+func (f *fakeStore) nameTaken(bot domain.Bot) bool {
+	if !f.uniqueNames {
+		return false
+	}
+	for id, other := range f.bots {
+		if id != bot.ID && other.OwnerID == bot.OwnerID && other.Name == bot.Name {
+			return true
+		}
+	}
+	return false
+}
+
 func (f *fakeStore) InsertBot(_ context.Context, bot domain.Bot, repos []domain.BotRepo) error {
+	if f.nameTaken(bot) {
+		return domain.ErrBotNameExists
+	}
 	f.bots[bot.ID] = bot
 	f.repos[bot.ID] = repos
 	return nil
@@ -52,6 +71,9 @@ func (f *fakeStore) UpdateBot(_ context.Context, bot domain.Bot) (bool, error) {
 	old, ok := f.bots[bot.ID]
 	if !ok {
 		return false, nil
+	}
+	if f.nameTaken(bot) {
+		return false, domain.ErrBotNameExists
 	}
 	bot.HomeSessionID = old.HomeSessionID
 	f.bots[bot.ID] = bot
@@ -118,6 +140,9 @@ type fakeSessions struct {
 	spawned  []ports.SpawnConfig
 	sent     map[domain.SessionID][]string
 	killed   []domain.SessionID
+	// killGate, when set, runs inside each Kill before it records the kill.
+	killGate func(domain.SessionID)
+	mu       sync.Mutex
 	restored []domain.SessionID
 	// events orders restores and sends against the folders' syncs.
 	events *[]string
@@ -190,6 +215,11 @@ func (f *fakeSessions) Kill(_ context.Context, id domain.SessionID) (bool, error
 	if f.killErr != nil {
 		return false, f.killErr
 	}
+	if f.killGate != nil {
+		f.killGate(id)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.killed = append(f.killed, id)
 	for i := range f.store.sessions {
 		if f.store.sessions[i].ID == id {
@@ -346,8 +376,17 @@ func TestUpdateWaitsForTheNextMessageAndOnlyWhenPromptChanges(t *testing.T) {
 	if text, _, err := svc.PrepareTurnContext(ctx, bot.HomeSessionID); err != nil || text != "" {
 		t.Fatalf("color change left context %q, %v", text, err)
 	}
-	for _, objective := range []string{"Fix flaky tests", "Keep CI green"} {
-		if _, err := svc.Update(ctx, bot.ID, UpdateInput{Objective: &objective}); err != nil {
+	objective := "Fix flaky tests"
+	if _, err := svc.Update(ctx, bot.ID, UpdateInput{Objective: &objective}); err != nil {
+		t.Fatal(err)
+	}
+	if text, _, err := svc.PrepareTurnContext(ctx, bot.HomeSessionID); err != nil || text != "" {
+		t.Fatalf("objective change left context %q, %v; the objective is not in the prompt", text, err)
+	}
+	for _, rules := range []string{"Fix flaky tests", "Keep CI green"} {
+		settings := bot.Settings
+		settings.Rules = rules
+		if _, err := svc.Update(ctx, bot.ID, UpdateInput{Settings: &settings}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -381,16 +420,18 @@ func TestAChangeDuringDeliveryStaysPending(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	first := "First"
-	if _, err := svc.Update(ctx, bot.ID, UpdateInput{Objective: &first}); err != nil {
+	first := bot.Settings
+	first.Rules = "First"
+	if _, err := svc.Update(ctx, bot.ID, UpdateInput{Settings: &first}); err != nil {
 		t.Fatal(err)
 	}
 	_, accept, err := svc.PrepareTurnContext(ctx, bot.HomeSessionID)
 	if err != nil || accept == nil {
 		t.Fatalf("prepare: %v", err)
 	}
-	second := "Second"
-	if _, err := svc.Update(ctx, bot.ID, UpdateInput{Objective: &second}); err != nil {
+	second := bot.Settings
+	second.Rules = "Second"
+	if _, err := svc.Update(ctx, bot.ID, UpdateInput{Settings: &second}); err != nil {
 		t.Fatal(err)
 	}
 	if err := accept(ctx); err != nil {
@@ -464,6 +505,43 @@ func TestDeleteKillsSessionsAndRemovesBot(t *testing.T) {
 	}
 	if _, err := svc.Update(ctx, bot.ID, UpdateInput{}); !errors.Is(err, domain.ErrBotNotFound) {
 		t.Fatalf("Update after delete err = %v", err)
+	}
+}
+
+func TestDeleteKillsWorkersTogetherAfterTheHome(t *testing.T) {
+	svc, store, sessions, _ := newTestServiceWithFolders(t)
+	ctx := context.Background()
+	bot, err := svc.Create(ctx, CreateInput{Name: "b", Color: "blue", Repos: []RepoInput{{Path: "/src/web"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.sessions = append(store.sessions,
+		domain.SessionRecord{ID: "w-1", Kind: domain.KindWorker, BotID: bot.ID},
+		domain.SessionRecord{ID: "w-2", Kind: domain.KindWorker, BotID: bot.ID},
+	)
+	// Each worker's kill waits until the other has started, so killing them
+	// one at a time never finishes.
+	var started sync.WaitGroup
+	started.Add(2)
+	sessions.killGate = func(id domain.SessionID) {
+		if id == bot.HomeSessionID {
+			return
+		}
+		started.Done()
+		started.Wait()
+	}
+	done := make(chan error, 1)
+	go func() { done <- svc.Delete(ctx, bot.ID) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Delete: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Delete killed the workers one at a time")
+	}
+	if len(sessions.killed) != 3 || sessions.killed[0] != bot.HomeSessionID {
+		t.Fatalf("killed = %v, want the home session first, then both workers", sessions.killed)
 	}
 }
 
@@ -698,20 +776,20 @@ func TestRoleChangeRidesOnTheNextMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 	settings := bot.Settings
-	settings.Role = domain.BotRoleSpecialist
+	settings.Role = domain.BotRoleCustom
 	settings.RoleDetail = "Fix flaky tests"
 	updated, err := svc.Update(ctx, bot.ID, UpdateInput{Settings: &settings})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if updated.Settings.Role != domain.BotRoleSpecialist || updated.Settings.RoleDetail != "Fix flaky tests" {
+	if updated.Settings.Role != domain.BotRoleCustom || updated.Settings.RoleDetail != "Fix flaky tests" {
 		t.Fatalf("settings = %+v", updated.Settings)
 	}
 	if len(sessions.sent[bot.HomeSessionID]) != 0 {
 		t.Fatalf("role change sent a message: %q", sessions.sent[bot.HomeSessionID])
 	}
 	text, _, err := svc.PrepareTurnContext(ctx, bot.HomeSessionID)
-	if err != nil || !strings.Contains(text, "You are a Specialist. Your one job: Fix flaky tests") {
+	if err != nil || !strings.Contains(text, "The user set your role in their own words") || !strings.Contains(text, "Fix flaky tests") {
 		t.Fatalf("next message context = %q, %v", text, err)
 	}
 	bad := updated.Settings
@@ -719,6 +797,37 @@ func TestRoleChangeRidesOnTheNextMessage(t *testing.T) {
 	bad.RoleDetail = ""
 	if _, err := svc.Update(ctx, bot.ID, UpdateInput{Settings: &bad}); !errors.Is(err, domain.ErrInvalidBotSettings) {
 		t.Fatalf("custom role without text err = %v", err)
+	}
+	removed := updated.Settings
+	removed.Role = "specialist"
+	if _, err := svc.Update(ctx, bot.ID, UpdateInput{Settings: &removed}); !errors.Is(err, domain.ErrInvalidBotSettings) {
+		t.Fatalf("specialist role err = %v, want invalid settings", err)
+	}
+	if _, err := svc.Create(ctx, CreateInput{Name: "s", Settings: removed, Repos: []RepoInput{{Path: "/src/web"}}}); !errors.Is(err, domain.ErrInvalidBotSettings) {
+		t.Fatalf("create with specialist err = %v, want invalid settings", err)
+	}
+}
+
+// A bot stored with the removed Specialist role can still be renamed (and so
+// deleted, which renames it first): an edit that sends no settings drops it.
+func TestUpdateDropsARetiredRoleItDidNotSend(t *testing.T) {
+	svc, store, _ := newTestService(t)
+	ctx := context.Background()
+	bot, err := svc.Create(ctx, CreateInput{Name: "b", Repos: []RepoInput{{Path: "/src/web"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := store.bots[bot.ID]
+	legacy.Settings.Role = "specialist"
+	legacy.Settings.RoleDetail = "Fix flaky tests"
+	store.bots[bot.ID] = legacy
+	name := "renamed"
+	updated, err := svc.Update(ctx, bot.ID, UpdateInput{Name: &name})
+	if err != nil {
+		t.Fatalf("rename a legacy specialist bot: %v", err)
+	}
+	if updated.Settings.Role != "" || updated.Settings.RoleDetail != "" {
+		t.Fatalf("settings = %+v, want the retired role dropped", updated.Settings)
 	}
 }
 

@@ -53,3 +53,18 @@ func TestSettingsBotsExperienceNotImplementedWithoutSetter(t *testing.T) {
 		t.Fatalf("status = %d, want 501", w.Code)
 	}
 }
+
+type unsupportedBotsExperienceService struct{ hibernationSettingsService }
+
+func (s *unsupportedBotsExperienceService) SetBotsExperience(context.Context, bool) (settingssvc.Snapshot, error) {
+	return settingssvc.Snapshot{}, settingssvc.ErrBotsExperienceUnsupported
+}
+
+func TestSettingsBotsExperienceNotImplementedWhenStoreCannotSave(t *testing.T) {
+	c := &SettingsController{Svc: &unsupportedBotsExperienceService{}}
+	w := httptest.NewRecorder()
+	c.setBotsExperience(w, httptest.NewRequest(http.MethodPatch, "/api/v1/settings/bots-experience", strings.NewReader(`{"enabled":true}`)))
+	if w.Code != http.StatusNotImplemented {
+		t.Fatalf("status = %d, want 501", w.Code)
+	}
+}

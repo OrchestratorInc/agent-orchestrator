@@ -1,3 +1,4 @@
+import { Button } from "../ui/button";
 import { Pencil } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { botLookToken, parseBotLook } from "../../lib/bot-palette";
@@ -32,17 +33,19 @@ export function BotLookPopover({ name, look, onChange, size = "lg", mascotClassN
 			<Tooltip>
 				<TooltipTrigger asChild>
 					<PopoverTrigger asChild>
-						<button
+						<Button
 							type="button"
+							variant="ghost"
+							size="none"
 							disabled={disabled}
 							aria-label={label}
-							className={cn("relative flex shrink-0 rounded-xl p-1.5 outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring/60 disabled:pointer-events-none", className)}
+							className={cn("relative rounded-xl p-1.5 focus-visible:ring-2 focus-visible:ring-ring/60", className)}
 						>
 							<BotMascot color={look} size={size} className={mascotClassName} />
 							<span aria-hidden="true" className="absolute -right-0.5 -bottom-0.5 flex size-5 items-center justify-center rounded-full bg-secondary text-foreground ring-2 ring-background">
 								<Pencil className="size-3" />
 							</span>
-						</button>
+						</Button>
 					</PopoverTrigger>
 				</TooltipTrigger>
 				<TooltipContent>{label}</TooltipContent>

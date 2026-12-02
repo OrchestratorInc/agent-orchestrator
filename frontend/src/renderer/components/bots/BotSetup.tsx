@@ -13,7 +13,6 @@ import {
 	botRoleWorksInSeveralRepos,
 	botSettingsWithRole,
 	NAMED_BOT_ROLES,
-	SPECIALIST_JOB_KEYS,
 } from "../../lib/bot-role";
 import {
 	answerSetup,
@@ -36,7 +35,6 @@ import { type Choice, QuestionCard } from "./SetupQuestionCard";
 function useSetupQuestion(record: BotSetupRecord, step: BotSetupStep): string {
 	const { t } = useTranslation();
 	if (step === "role") return t("bots.setup.roleQuestion");
-	if (step === "job") return t("bots.setup.focusQuestion");
 	return botRoleWorksInSeveralRepos(setupRole(record)) ? t("bots.setup.reposQuestion") : t("bots.setup.repoQuestion");
 }
 
@@ -45,7 +43,6 @@ function useSetupAnswer(record: BotSetupRecord, step: BotSetupStep): string {
 	const answer = record[step];
 	if (!answer || isLater(answer)) return t("bots.setup.later");
 	if ("role" in answer) return answer.role === "custom" && answer.text ? answer.text : t(BOT_ROLE_LABEL_KEYS[answer.role]);
-	if ("text" in answer) return answer.text;
 	return answer.names.join(", ");
 }
 
@@ -100,7 +97,7 @@ export function BotSetupRecords({ record, onChange, disabled }: {
 
 /**
  * A new bot's page while it is being set up: its look and name, a greeting,
- * then its questions one at a time (its role, a specialist's job, its repos),
+ * then its questions one at a time (its role, then its repos),
  * each answered question kept as a record with Change. Answers save to the bot
  * through the API and are never sent to it as messages. The last answer marks
  * the setup done, which turns the page into the bot's chat.
@@ -158,12 +155,6 @@ export function BotSetup({ bot, record, onRecord }: {
 			() => (botRoleOf(bot).role ? update.mutateAsync({ botId: bot.id, settings: botSettingsWithRole(bot, undefined) }) : Promise.resolve()),
 			() => answerSetup(record, "role", { later: true }),
 		);
-	const pickJob = (text: string) =>
-		save(
-			() => update.mutateAsync({ botId: bot.id, settings: botSettingsWithRole(bot, "specialist", text) }),
-			() => answerSetup(record, "job", { text }),
-		);
-	const jobLater = () => onRecord(answerSetup(record, "job", { later: true }));
 	const nameOf = (path: string) =>
 		bot.repos.find((repo) => repo.path === path)?.name
 		?? [...candidates, ...added].find((repo) => repo.path === path)?.name
@@ -194,7 +185,12 @@ export function BotSetup({ bot, record, onRecord }: {
 		if (pending.length) setToSetUp(pending);
 		else await setRepos(paths);
 	};
-	const reposLater = () => onRecord(answerSetup(record, "repos", { later: true }));
+	// Add later leaves the bot with no repo, clearing ones picked before a Change, as the role's does.
+	const reposLater = () =>
+		save(
+			() => (bot.repos.length > 0 ? replaceRepos.mutateAsync({ botId: bot.id, repos: [] }) : Promise.resolve()),
+			() => answerSetup(record, "repos", { later: true }),
+		);
 	const addRepo = (path: string) => {
 		setAdded((current) => (current.some((repo) => repo.path === path) ? current : [...current, { path, name: nameOf(path) }]));
 		setPicked((current) => (current.includes(path) ? current : [...current, path]));
@@ -214,18 +210,12 @@ export function BotSetup({ bot, record, onRecord }: {
 			{ id: "custom", label: t("bots.setup.other"), field: { placeholder: t("bots.setup.otherPlaceholder"), onSubmit: (text) => void pickRole("custom", text) } },
 			{ id: "later", label: t("bots.setup.later"), onChoose: () => void roleLater() },
 		];
-	} else if (step === "job") {
-		choices = [
-			...SPECIALIST_JOB_KEYS.map((key): Choice => ({ id: key, label: t(key), onChoose: () => void pickJob(t(key)) })),
-			{ id: "other", label: t("bots.setup.other"), field: { placeholder: t("bots.setup.jobPlaceholder"), onSubmit: (text) => void pickJob(text) } },
-			{ id: "later", label: t("bots.setup.later"), onChoose: jobLater },
-		];
 	} else if (step === "repos") {
 		const shown = [...candidates, ...added.filter((repo) => !candidates.some((candidate) => candidate.path === repo.path)).map((repo) => ({ ...repo, lastUsed: false }))];
 		choices = [
 			{ id: "folder", label: t("bots.repos.openFolder"), onChoose: adding.openFolder },
 			{ id: "clone", label: t("bots.repos.clone"), onChoose: adding.openClone },
-			{ id: "later", label: t("bots.setup.later"), onChoose: reposLater },
+			{ id: "later", label: t("bots.setup.later"), onChoose: () => void reposLater() },
 			...shown.map((repo): Choice => ({
 				id: repo.path,
 				label: repo.name,
@@ -274,7 +264,7 @@ export function BotSetup({ bot, record, onRecord }: {
 						/>
 					) : step ? (
 						<QuestionCard
-							question={step === "role" ? t("bots.setup.roleQuestion") : step === "job" ? t("bots.setup.focusQuestion") : coordinates ? t("bots.setup.reposQuestion") : t("bots.setup.repoQuestion")}
+							question={step === "role" ? t("bots.setup.roleQuestion") : coordinates ? t("bots.setup.reposQuestion") : t("bots.setup.repoQuestion")}
 							choices={choices}
 							busy={busy}
 							error={error}

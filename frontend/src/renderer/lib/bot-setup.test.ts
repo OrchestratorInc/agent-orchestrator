@@ -15,15 +15,13 @@ import { botRoleOf, botRoleTakesDetail, botRoleWorksInSeveralRepos, botSettingsW
 const repo = (path: string, addedAt: string, name = path.split("/").pop() ?? path) => ({ id: path, name, path, addedAt, setup: {} });
 
 describe("bot setup steps", () => {
-	it("asks the role, then repos; a specialist is also asked its job", () => {
+	it("asks the role, then repos, whatever the role", () => {
 		expect(setupSteps({})).toEqual(["role", "repos"]);
 		expect(openSetupStep({})).toBe("role");
-		const specialist = answerSetup({}, "role", { role: "specialist" });
-		expect(setupSteps(specialist)).toEqual(["role", "job", "repos"]);
-		expect(openSetupStep(specialist)).toBe("job");
-		const withJob = answerSetup(specialist, "job", { text: "Review pull requests" });
-		expect(openSetupStep(withJob)).toBe("repos");
-		const done = answerSetup(withJob, "repos", { names: ["web"] });
+		const custom = answerSetup({}, "role", { role: "custom", text: "Docs keeper" });
+		expect(setupSteps(custom)).toEqual(["role", "repos"]);
+		expect(openSetupStep(custom)).toBe("repos");
+		const done = answerSetup(custom, "repos", { names: ["web"] });
 		expect(done.done).toBe(true);
 		expect(openSetupStep(done)).toBeUndefined();
 	});
@@ -33,14 +31,11 @@ describe("bot setup steps", () => {
 		expect(done.done).toBe(true);
 	});
 
-	it("drops the job when the role changes away from specialist", () => {
-		const specialist = answerSetup(answerSetup({}, "role", { role: "specialist" }), "job", { text: "x" });
-		const reopened = reopenSetupStep(specialist, "role");
-		expect(reopened).toMatchObject({ done: false, job: { text: "x" } });
+	it("reopens only the question changed", () => {
+		const done = answerSetup(answerSetup({}, "role", { role: "quick" }), "repos", { names: ["web"] });
+		const reopened = reopenSetupStep(done, "role");
+		expect(reopened).toEqual({ done: false, repos: { names: ["web"] } });
 		expect(openSetupStep(reopened)).toBe("role");
-		const quick = answerSetup(reopened, "role", { role: "quick" });
-		expect(quick.job).toBeUndefined();
-		expect(openSetupStep(quick)).toBe("repos");
 	});
 
 	it("reopens one answer and keeps the others", () => {
@@ -65,6 +60,13 @@ describe("bot setup storage", () => {
 		forgetBotSetup("b1");
 		resetBotSetupCache();
 		expect(readBotSetup("b1")).toBeUndefined();
+	});
+
+	it("reads a record saved with a Specialist answer as Something else, in the job's words", () => {
+		window.localStorage.setItem("ao.bots.setup.b1", JSON.stringify({ role: { role: "specialist" }, job: { text: "Fix bugs" }, done: false }));
+		window.localStorage.setItem("ao.bots.setup.b2", JSON.stringify({ role: { role: "specialist" }, job: { later: true }, repos: { later: true }, done: true }));
+		expect(readBotSetup("b1")).toEqual({ role: { role: "custom", text: "Fix bugs" }, done: false });
+		expect(readBotSetup("b2")).toEqual({ role: { later: true }, repos: { later: true }, done: true });
 	});
 
 	it("ignores a record that is not one", () => {
@@ -102,22 +104,28 @@ describe("bot role", () => {
 
 	it("reads the role from the settings, ignoring an unset or unknown one", () => {
 		expect(botRoleOf(bot)).toEqual({ role: undefined, detail: "" });
-		expect(botRoleOf({ settings: { version: 1, role: "specialist", roleDetail: "  Fix bugs " } })).toEqual({ role: "specialist", detail: "Fix bugs" });
+		expect(botRoleOf({ settings: { version: 1, role: "custom", roleDetail: "  Fix bugs " } })).toEqual({ role: "custom", detail: "Fix bugs" });
+		expect(botRoleOf({ settings: { version: 1, role: "quick", roleDetail: "stale" } })).toEqual({ role: "quick", detail: "" });
 		expect(botRoleOf({ settings: { version: 1, role: "captain" as "custom" } }).role).toBeUndefined();
 	});
 
 	it("writes the role into the whole settings, keeping rules and agents, since PATCH replaces them", () => {
-		expect(botSettingsWithRole(bot, "specialist", " Review pull requests ")).toEqual({ ...bot.settings, role: "specialist", roleDetail: "Review pull requests" });
+		expect(botSettingsWithRole(bot, "custom", " Review pull requests ")).toEqual({ ...bot.settings, role: "custom", roleDetail: "Review pull requests" });
 		expect(botSettingsWithRole(bot, "orchestrator", "ignored")).toEqual({ ...bot.settings, role: "orchestrator" });
 		expect(botSettingsWithRole({ settings: { ...bot.settings, role: "custom", roleDetail: "x" } }, undefined)).toEqual(bot.settings);
-		expect(botSettingsWithRole(bot, "specialist", "")).toEqual({ ...bot.settings, role: "specialist" });
+		expect(botSettingsWithRole(bot, "quick", "ignored")).toEqual({ ...bot.settings, role: "quick" });
 	});
 
-	it("gives only an orchestrator several repos, and a detail to specialists and custom roles", () => {
+	it("reads a bot saved as a specialist as a custom role in its job's words, never as Specialist", () => {
+		expect(botRoleOf({ settings: { version: 1, role: "specialist" as "custom", roleDetail: " Fix bugs " } })).toEqual({ role: "custom", detail: "Fix bugs" });
+		expect(botRoleOf({ settings: { version: 1, role: "specialist" as "custom" } })).toEqual({ detail: "" });
+	});
+
+	it("gives only an orchestrator several repos, and a detail only to a custom role", () => {
 		expect(botRoleWorksInSeveralRepos("orchestrator")).toBe(true);
-		expect(botRoleWorksInSeveralRepos("specialist")).toBe(false);
+		expect(botRoleWorksInSeveralRepos("quick")).toBe(false);
 		expect(botRoleWorksInSeveralRepos(undefined)).toBe(false);
-		expect(botRoleTakesDetail("specialist")).toBe(true);
+		expect(botRoleTakesDetail("orchestrator")).toBe(false);
 		expect(botRoleTakesDetail("custom")).toBe(true);
 		expect(botRoleTakesDetail("quick")).toBe(false);
 	});

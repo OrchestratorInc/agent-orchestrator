@@ -1,6 +1,7 @@
 import { Check } from "@/components/app-icons";
 import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { cn } from "../../lib/utils";
+import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 
 const LETTERS = ["A", "B", "C", "D", "E", "F"];
@@ -45,7 +46,7 @@ function ChoiceBody({ letter, choice }: { letter: string; choice: Choice }) {
 
 const choiceClass = (active: boolean) =>
 	cn(
-		"flex w-full min-w-0 items-center gap-3 rounded-lg px-2.5 py-2 text-left outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring/60 disabled:pointer-events-none disabled:opacity-50",
+		"flex w-full min-w-0 items-center justify-start gap-3 whitespace-normal rounded-lg px-2.5 py-2 text-left focus-visible:ring-2 focus-visible:ring-ring/60",
 		active && "bg-accent/50",
 	);
 
@@ -158,8 +159,10 @@ export function QuestionCard({ question, choices: given, busy, error, footer, li
 						<Fragment key={choice.id}>
 						{heading}
 						<li>
-							<button
+							<Button
 								type="button"
+								variant="ghost"
+								size="none"
 								disabled={busy}
 								aria-pressed={choice.checked}
 								className={choiceClass(active === index)}
@@ -167,7 +170,7 @@ export function QuestionCard({ question, choices: given, busy, error, footer, li
 								onClick={() => choose(index)}
 							>
 								<ChoiceBody letter={letter} choice={choice} />
-							</button>
+							</Button>
 						</li>
 						</Fragment>
 					);

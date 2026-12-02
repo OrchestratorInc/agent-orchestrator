@@ -8,14 +8,12 @@ import type { BotRole } from "./bot-role";
  * bots API; this keeps which questions were answered and how they read, per
  * bot on this machine, so a bot left half-answered reopens on the open one.
  */
-export type BotSetupStep = "role" | "job" | "repos";
+export type BotSetupStep = "role" | "repos";
 export type BotSetupLater = { later: true };
 export type BotSetupRoleAnswer = BotSetupLater | { role: BotRole; text?: string };
-export type BotSetupTextAnswer = BotSetupLater | { text: string };
 export type BotSetupReposAnswer = BotSetupLater | { names: string[] };
 export type BotSetupRecord = {
 	role?: BotSetupRoleAnswer;
-	job?: BotSetupTextAnswer;
 	repos?: BotSetupReposAnswer;
 	done?: boolean;
 };
@@ -29,9 +27,9 @@ export function setupRole(record: BotSetupRecord): BotRole | undefined {
 	return record.role && !isLater(record.role) ? record.role.role : undefined;
 }
 
-/** The questions this setup asks, in order: a specialist is also asked for its job. */
-export function setupSteps(record: BotSetupRecord): BotSetupStep[] {
-	return setupRole(record) === "specialist" ? ["role", "job", "repos"] : ["role", "repos"];
+/** The questions this setup asks, in order. */
+export function setupSteps(_record: BotSetupRecord): BotSetupStep[] {
+	return ["role", "repos"];
 }
 
 /** The first question not answered yet; none once setup is done. */
@@ -39,10 +37,9 @@ export function openSetupStep(record: BotSetupRecord): BotSetupStep | undefined 
 	return setupSteps(record).find((step) => !record[step]);
 }
 
-/** The record with this answer. A role other than specialist drops the job question. */
+/** The record with this answer. */
 export function answerSetup<S extends BotSetupStep>(record: BotSetupRecord, step: S, answer: NonNullable<BotSetupRecord[S]>): BotSetupRecord {
 	const next: BotSetupRecord = { ...record, [step]: answer };
-	if (setupRole(next) !== "specialist") delete next.job;
 	next.done = openSetupStep(next) === undefined;
 	return next;
 }
@@ -54,6 +51,20 @@ export function reopenSetupStep(record: BotSetupRecord, step: BotSetupStep): Bot
 	return next;
 }
 
+/** A record saved before Specialist was dropped: its job question and role. */
+type StoredBotSetupRecord = Omit<BotSetupRecord, "role"> & {
+	role?: BotSetupLater | { role: string; text?: string };
+	job?: BotSetupLater | { text: string };
+};
+
+/** Reads a saved Specialist answer as Something else, in the job's words. */
+function withoutSpecialist({ job, ...record }: StoredBotSetupRecord): BotSetupRecord {
+	const role = record.role;
+	if (!role || isLater(role) || role.role !== "specialist") return record as BotSetupRecord;
+	const text = job && !isLater(job) ? job.text : role.text;
+	return { ...record, role: text ? { role: "custom", text } : { later: true } };
+}
+
 const STORAGE_PREFIX = "ao.bots.setup.";
 const listeners = new Set<() => void>();
 const cache = new Map<string, BotSetupRecord | undefined>();
@@ -62,7 +73,7 @@ function parse(raw: string | null): BotSetupRecord | undefined {
 	if (!raw) return undefined;
 	try {
 		const value: unknown = JSON.parse(raw);
-		return value && typeof value === "object" && !Array.isArray(value) ? (value as BotSetupRecord) : undefined;
+		return value && typeof value === "object" && !Array.isArray(value) ? withoutSpecialist(value as StoredBotSetupRecord) : undefined;
 	} catch {
 		return undefined;
 	}

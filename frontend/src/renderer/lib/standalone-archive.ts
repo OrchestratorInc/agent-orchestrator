@@ -1,4 +1,4 @@
-import { withoutBotSessions } from "./bots";
+import { type LiveBots, withoutBotSessions } from "./bots";
 import {
 	ownScratchpadWorkspaces,
 	workerSessions,
@@ -20,10 +20,12 @@ export function isArchivedSession(session: WorkspaceSession): boolean {
 	);
 }
 
+/** The Scratchpad's archived sessions, newest first; a live bot's stay under the bot. */
 export function archivedStandaloneSessions(
 	workspaces: readonly WorkspaceSummary[],
+	liveBots?: LiveBots,
 ): WorkspaceSession[] {
-	return withoutBotSessions(workerSessions(ownScratchpadWorkspaces(workspaces).flatMap((workspace) => workspace.sessions)))
+	return withoutBotSessions(workerSessions(ownScratchpadWorkspaces(workspaces).flatMap((workspace) => workspace.sessions)), liveBots)
 		.filter(isArchivedSession)
 		.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
 }

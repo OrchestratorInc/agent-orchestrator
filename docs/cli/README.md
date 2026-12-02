@@ -107,7 +107,7 @@ the report. Re-running skips rows that already exist.
 | `ao automation create/list/get/update/delete/runs` | `POST/GET/PATCH/DELETE /api/v1/automations` |
 | `ao cue create/list`                | `POST/GET /api/v1/projects/{id}/cues`         |
 | `ao bot ls` / `ao bot show <bot>`   | `GET /api/v1/bots`; `show` takes an id or a name |
-| `ao bot create <name> --agent <a> [--color <c>] [--worker-agent <a>] [--repo <path>]... [--role orchestrator\|specialist\|quick\|custom] [--role-detail <text>] [--objective <text>]` | `POST /api/v1/bots`; starts the bot's home session. Without `--role` the bot picks the role that fits each task; `--role-detail` is a specialist's job or a custom role's text |
+| `ao bot create <name> --agent <a> [--color <c>] [--worker-agent <a>] [--repo <path>]... [--role orchestrator\|quick\|custom] [--role-detail <text>] [--objective <text>]` | `POST /api/v1/bots`; starts the bot's home session. Without `--role` the bot picks how to work per message; `--role-detail` is a custom role's text (only with `--role custom`) |
 | `ao bot delete <bot> [--yes]`       | `DELETE /api/v1/bots/{id}`; the bot disappears at once, then its sessions are stopped and its folder removed in the background, keeping session folders with uncommitted changes (bots are never archived) |
 | `ao spawn`                          | Targeted launch ensure, then `POST /api/v1/sessions` |
 | `ao spawn --repo <name>...`         | Inside a bot's session: `POST /api/v1/sessions` with `repos` and the calling session as parent; no project |

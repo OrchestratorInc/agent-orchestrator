@@ -7,9 +7,11 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMemo } from "react";
 import type { components } from "../../api/schema";
 import { apiClient, apiErrorCode } from "../lib/api-client";
 import { forgetBotSetup } from "../lib/bot-setup";
+import { liveBotsOf, type LiveBots } from "../lib/bots";
 import { latestBotMessagePreview, type BotMessagePreview } from "../lib/bot-message-preview";
 import { clearBotDeleting, isBotDeleting, markBotDeleting } from "../stores/bot-pending-store";
 
@@ -59,6 +61,16 @@ export function useBots(enabled = true) {
 		enabled,
 		refetchInterval: enabled ? BOTS_REFETCH_MS : false,
 	});
+}
+
+/**
+ * The bots that exist now, for lists that leave a live bot's sessions out
+ * (a deleted bot's sessions show there again). Fetched whatever the Bots
+ * Experience setting, since those lists hide bot sessions either way.
+ */
+export function useLiveBots(enabled = true): LiveBots | undefined {
+	const { data } = useQuery({ ...botsQueryOptions, enabled, refetchInterval: enabled ? BOTS_REFETCH_MS : false });
+	return useMemo(() => liveBotsOf(data), [data]);
 }
 
 /** One bot with its repos. Seeded from the list when it is already loaded. */

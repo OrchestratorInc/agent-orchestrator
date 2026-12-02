@@ -21,7 +21,7 @@ export function BotRepoTray({ bot }: { bot: Bot }) {
 			{bot.repos.map((repo) => (
 				<span key={repo.id} className="inline-flex h-7 min-w-0 items-center gap-1.5 rounded-md pl-2 text-sm text-foreground">
 					<Folder aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
-					<span className="truncate font-mono text-xs" title={repo.path}>{repo.name}</span>
+					<span className="truncate text-xs" title={repo.path}>{repo.name}</span>
 					<Button
 						type="button"
 						variant="quiet"
