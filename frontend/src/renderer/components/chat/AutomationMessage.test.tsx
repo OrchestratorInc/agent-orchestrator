@@ -17,7 +17,7 @@ import { gitActionMessage, otherPRConflictMessage } from "../SessionBranchSummar
 import { TooltipProvider } from "../ui/tooltip";
 import { openLinkInSystemBrowser } from "../../lib/external-link-policy";
 import { useUiStore } from "../../stores/ui-store";
-import { AutomationMessage, pullRequestBursts, readAutomation, reviewBursts } from "./AutomationMessage";
+import { AutomationMessage, ChatReviewerProvider, pullRequestBursts, readAutomation, reviewBursts } from "./AutomationMessage";
 
 vi.mock("../../lib/external-link-policy", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../../lib/external-link-policy")>()),
@@ -840,5 +840,127 @@ describe("artifact comments", () => {
 			comments: [{ place: { kind: "described", where: "a region near the right of the image (x 70%, y 40%, 20% × 20%)" }, feedback: "Crop the empty sidebar." }],
 		}), { role: "user", origin: undefined });
 		expect(screen.getByTestId("artifact-comments-line").textContent).not.toMatch(/region/i);
+	});
+});
+
+describe("AO review done notices", () => {
+	afterEach(cleanup);
+
+	const approvedNotice = [
+		"AO review done: approved",
+		"PR: https://github.com/OrchestratorInc/agent-orchestrator/pull/9453",
+		"Reviewed commit: e75989f40d3ad4bed6a792ed064bfd7ea2573eff",
+		"Run: 338d8b06-4114-4c45-a8a9-307aa3ab0359",
+		"Reviewer: claude-code (model claude-opus-5-5)",
+		"Review: https://github.com/OrchestratorInc/agent-orchestrator/pull/9453#pullrequestreview-6121785717",
+		"Inline comments observed: 0",
+	].join("\n");
+
+	const changesRequestedNotice = [
+		"AO review done: changes requested",
+		"PR: https://github.com/OrchestratorInc/agent-orchestrator/pull/9453",
+		"Reviewed commit: abcdef1234567890",
+		"Run: run-2",
+		"Reviewer: codex",
+		"Review: https://github.com/OrchestratorInc/agent-orchestrator/pull/9453#pullrequestreview-99",
+		"Inline comments observed: 3",
+		"Check the posted review for findings. Inline feedback is forwarded separately to the PR worker.",
+	].join("\n");
+
+	const failedNotice = [
+		"AO review done: failed",
+		"PR: https://github.com/OrchestratorInc/agent-orchestrator/pull/9453",
+		"Reviewed commit: abcdef1234567890",
+		"Run: run-f",
+		"Reviewer: claude-code",
+		"Reason: reviewer exited before submitting a result",
+	].join("\n");
+
+	it("parses completed, failed, minimal, and rejects malformed review done notices", () => {
+		expect(readAutomation(approvedNotice)).toEqual({
+			kind: "reviewDone",
+			verdict: "approved",
+			pr: { number: 9453, url: "https://github.com/OrchestratorInc/agent-orchestrator/pull/9453" },
+			commit: "e75989f40d3ad4bed6a792ed064bfd7ea2573eff",
+			runId: "338d8b06-4114-4c45-a8a9-307aa3ab0359",
+			reviewer: "claude-code",
+			model: "claude-opus-5-5",
+			reviewUrl: "https://github.com/OrchestratorInc/agent-orchestrator/pull/9453#pullrequestreview-6121785717",
+			inlineComments: 0,
+		});
+		expect(readAutomation(changesRequestedNotice)).toMatchObject({
+			kind: "reviewDone",
+			verdict: "changes requested",
+			reviewer: "codex",
+			inlineComments: 3,
+		});
+		expect(readAutomation(failedNotice)).toMatchObject({
+			kind: "reviewDone",
+			verdict: "failed",
+			reason: "reviewer exited before submitting a result",
+		});
+		expect(readAutomation("AO review done: approved\nPR: https://github.com/acme/shop/pull/53")).toEqual({
+			kind: "reviewDone",
+			verdict: "approved",
+			pr: { number: 53, url: "https://github.com/acme/shop/pull/53" },
+		});
+		expect(readAutomation("AO review done: approved\nPR: https://github.com/acme/shop/pull/53\nUnexpected line")).toBeNull();
+	});
+
+	it("draws an approved review as a quiet expandable row with an Open reviewer button", async () => {
+		const onOpenReviewer = vi.fn();
+		render(
+			<TooltipProvider>
+				<ChatReviewerProvider onOpenReviewer={onOpenReviewer}>
+					<AutomationMessage message={message(approvedNotice)} fallback={<p>card</p>} />
+				</ChatReviewerProvider>
+			</TooltipProvider> as ReactElement,
+		);
+
+		const row = screen.getByTestId("review-done-event");
+		expect(row).toHaveAttribute("data-verdict", "approved");
+		expect(row).toHaveTextContent("Review approved on #9453");
+		expect(within(row).getByRole("link", { name: "#9453" })).toHaveAttribute(
+			"href",
+			"https://github.com/OrchestratorInc/agent-orchestrator/pull/9453",
+		);
+		expect(row).toHaveTextContent("Claude Code");
+		expect(screen.queryByText("card")).toBeNull();
+		expect(screen.queryByText("claude-opus-5-5")).toBeNull();
+
+		const openButton = within(row).getByRole("button", { name: "Open reviewer" });
+		await userEvent.click(openButton);
+		expect(onOpenReviewer).toHaveBeenCalledTimes(1);
+		// Clicking Open reviewer must not expand the detail drawer.
+		expect(screen.queryByText("claude-opus-5-5")).toBeNull();
+
+		// Expanding the row reveals model, short commit, and review link without internal run UUID or 0-comment noise.
+		const toggle = within(row).getByRole("button", { name: /Review approved on #9453/ });
+		await userEvent.click(toggle);
+		expect(row).toHaveTextContent("claude-opus-5-5");
+		expect(row).toHaveTextContent("e75989f");
+		expect(row).not.toHaveTextContent("0 comments");
+		expect(row).not.toHaveTextContent("338d8b06-4114-4c45-a8a9-307aa3ab0359");
+		expect(within(row).getByRole("link", { name: /View review/ })).toHaveAttribute(
+			"href",
+			"https://github.com/OrchestratorInc/agent-orchestrator/pull/9453#pullrequestreview-6121785717",
+		);
+	});
+
+	it("omits Open reviewer when no reviewer tab is available, and shows comment counts, failure reasons, and queued state", () => {
+		draw(changesRequestedNotice, {}, true);
+		const changesRow = screen.getByTestId("review-done-event");
+		expect(changesRow).toHaveAttribute("data-verdict", "changes requested");
+		expect(changesRow).toHaveTextContent("Changes requested on #9453");
+		expect(changesRow).toHaveTextContent("3 comments");
+		expect(changesRow).toHaveTextContent("after this turn");
+		expect(within(changesRow).queryByRole("button", { name: "Open reviewer" })).toBeNull();
+
+		cleanup();
+		draw(failedNotice);
+		const failedRow = screen.getByTestId("review-done-event");
+		expect(failedRow).toHaveAttribute("data-verdict", "failed");
+		expect(failedRow).toHaveTextContent("Review failed on #9453");
+		expect(failedRow).toHaveTextContent("reviewer exited before submitting a result");
 	});
 });

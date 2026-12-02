@@ -54,7 +54,7 @@ import { previewDocumentThemeStyle } from "../lib/theme";
 import { commitSessionRename } from "../lib/commit-session-rename";
 import { runAppMenuAction } from "../hooks/useAppMenuCommand";
 import { useTerminateSession } from "../hooks/useTerminateSession";
-import { useProjectAvatars } from "../hooks/useProjectAvatars";
+import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
 import { ProjectIcon } from "./ProjectIcon";
 import { useStayAwake } from "../hooks/useStayAwake";
 import { useSessionSwitchStore } from "../stores/session-switch-store";
@@ -244,7 +244,7 @@ export const CommandPalette = memo(function CommandPalette() {
 	const actionsHeading = currentProject ? (
 		<span className="inline-flex min-w-0 items-center gap-2.5">
 			<span className="flex size-icon-base shrink-0 items-center justify-center" aria-hidden="true">
-				<ProjectIcon avatarUrl={headingAvatars.get(currentProject.id)} className="size-icon-sm" expanded={false} name={currentProject.name} seed={currentProject.path || currentProject.id} />
+				<ProjectIcon avatarUrl={headingAvatars.get(projectAvatarKey(currentProject))} className="size-icon-sm" expanded={false} name={currentProject.name} seed={currentProject.path || currentProject.id} />
 			</span>
 			<span className="truncate">{currentProject.name}</span>
 		</span>

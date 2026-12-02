@@ -366,6 +366,27 @@ describe("SessionFileExplorer", () => {
 		titlebar.remove();
 	});
 
+	it("hands a View in diff request back when there is nothing to review", async () => {
+		getMock.mockResolvedValue({
+			data: {
+				sessionId: "sess-clean",
+				files: [],
+				sections: { committed: [], staged: [], unstaged: [], untracked: [] },
+				commits: [],
+				summary: { additions: 0, deletions: 0, files: 0 },
+				truncated: false,
+				workspaceVersion: "clean-1",
+			},
+		});
+		const onThreadRequestHandled = vi.fn();
+		const onThreadRequestMissed = vi.fn();
+		renderWithQuery(<SessionFileExplorer onOpenFile={vi.fn()} onThreadRequestHandled={onThreadRequestHandled} onThreadRequestMissed={onThreadRequestMissed} sessionId="sess-clean" threadRequest={{ threadId: "T1", key: 1 }} />);
+		await waitFor(() => expect(onThreadRequestMissed).toHaveBeenCalledWith(1));
+		expect(await screen.findByTestId("tree-changed-only")).toHaveTextContent("false");
+		expect(onThreadRequestMissed).toHaveBeenCalledOnce();
+		expect(onThreadRequestHandled).toHaveBeenCalledOnce();
+	});
+
 	it("shows only the tree beside the preview when a maximized session has nothing to review", async () => {
 		getMock.mockResolvedValue({
 			data: {

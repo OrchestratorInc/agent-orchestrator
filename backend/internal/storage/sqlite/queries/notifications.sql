@@ -5,7 +5,7 @@ INSERT INTO notifications (
 RETURNING *;
 
 -- name: GetNotificationBySourceKey :one
-SELECT * FROM notifications WHERE source_key = ? LIMIT 1;
+SELECT * FROM notifications WHERE source_key = ? AND source_key <> '' LIMIT 1;
 
 -- name: ListUnreadNotificationsPage :many
 SELECT *
