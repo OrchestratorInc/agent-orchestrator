@@ -204,8 +204,8 @@ func (c *conflictCache) probeLocked(key, stamp string) probedBase {
 
 // refStamp fingerprints, without starting git, every file a lookup of the
 // candidate refs (or of a commit brought by a fetch) could read: packed-refs,
-// FETCH_HEAD and each loose ref the names could resolve to, by size and
-// modification time. It reports false when root's repository layout cannot be
+// FETCH_HEAD and each loose ref the names could resolve to, by size,
+// modification time and file identity. It reports false when root's repository layout cannot be
 // read this way, such as reftable ref storage; then nothing is reused.
 func refStamp(root string, candidates []string) (string, bool) {
 	gitDir, commonDir, ok := repoGitDirs(root)
@@ -239,6 +239,8 @@ func refStamp(root string, candidates []string) (string, bool) {
 			b.WriteString(strconv.FormatInt(info.ModTime().UnixNano(), 36))
 			b.WriteByte(':')
 			b.WriteString(strconv.FormatInt(info.Size(), 36))
+			b.WriteByte(':')
+			b.WriteString(fileIdentity(info))
 			b.WriteByte(';')
 		}
 	}

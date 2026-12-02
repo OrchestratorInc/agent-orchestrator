@@ -306,3 +306,39 @@ func TestPRConflictFilesNeverRemembersAFatalGitError(t *testing.T) {
 		t.Fatalf("conflict files once the config is repaired = %v, want %v", got, want)
 	}
 }
+
+// On a filesystem with one-second modification times, two moves of a ref in
+// the same second leave a loose ref the same size (41 bytes) and the same
+// mtime. Git moves a ref by renaming a lock file over it, so the file is new.
+func TestRefStampSeesARefMovedWithinOneMtimeTick(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stamp carries no file identity on Windows")
+	}
+	root := t.TempDir()
+	ref := filepath.Join(root, ".git", "refs", "remotes", "origin", "main")
+	if err := os.MkdirAll(filepath.Dir(ref), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tick := time.Unix(1_700_000_000, 0)
+	write := func(path, sha string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(sha+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, tick, tick); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(ref, strings.Repeat("a", 40))
+	before, ok := refStamp(root, []string{"origin/main"})
+	if !ok {
+		t.Fatal("refStamp reported an unreadable layout")
+	}
+	write(ref+".lock", strings.Repeat("b", 40))
+	if err := os.Rename(ref+".lock", ref); err != nil {
+		t.Fatal(err)
+	}
+	if after, _ := refStamp(root, []string{"origin/main"}); after == before {
+		t.Fatalf("stamp %q did not change when the ref moved", after)
+	}
+}
