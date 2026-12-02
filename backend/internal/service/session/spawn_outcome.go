@@ -207,7 +207,9 @@ func (s *Service) settleAsyncSpawn(rec domain.SessionRecord, attempt *asyncSpawn
 	// (context.DeadlineExceeded) still reports as failed.
 	report := func(answered int64) {
 		if !ready {
-			s.emitSpawnFailed(spawnFailure{kind: rec.Kind, harness: rec.Harness, projectID: rec.ProjectID, mode: rec.Mode, facts: attempt.facts}, cause, answered, elapsed)
+			// The session exists, so the failure names it: a start retried
+			// and failing again under the same session is counted once.
+			s.emitSpawnFailed(spawnFailure{kind: rec.Kind, harness: rec.Harness, projectID: rec.ProjectID, mode: rec.Mode, facts: attempt.facts, sessionID: rec.ID}, cause, answered, elapsed)
 			return
 		}
 		s.emitSpawned(rec, answered, elapsed, firstForInstall, firstKnown, attempt.facts)

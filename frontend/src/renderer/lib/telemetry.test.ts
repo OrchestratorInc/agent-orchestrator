@@ -950,15 +950,44 @@ describe("session lifecycle captures", () => {
 		expect(reserveSessionLifecycleCapture("ao.orchestrators.spawn_failed", "repeat-session", start)).toBe(true);
 	});
 
-	it("still holds the daily ceiling, with or without a session", () => {
+	it("keeps the per-minute cap for starts that name no session", () => {
+		// A start that failed before its session existed cannot be deduplicated,
+		// so a retry loop exports what the standard minute cap allows.
 		const name = "ao.orchestrators.spawn_failed";
+		const start = 900_000_000;
+		let sessionless = 0;
+		for (let i = 0; i < 50; i += 1) {
+			if (reserveSessionLifecycleCapture(name, i % 2 === 0 ? undefined : "", start + i * 1_000)) sessionless += 1;
+		}
+		expect(sessionless).toBe(5);
+		// Failures that name distinct sessions are all exported in the same minute.
+		let named = 0;
+		for (let i = 0; i < 50; i += 1) {
+			if (reserveSessionLifecycleCapture(name, `failed-session-${i}`, start + i * 1_000)) named += 1;
+		}
+		expect(named).toBe(50);
+		// A repeat for the same session is dropped.
+		expect(reserveSessionLifecycleCapture(name, "failed-session-7", start + 50_000)).toBe(false);
+		// The minute window reopens for session-less failures.
+		expect(reserveSessionLifecycleCapture(name, undefined, start + 60_000)).toBe(true);
+	});
+
+	it("still holds the daily ceiling, with or without a session", () => {
 		const start = 500_000_000;
 		let allowed = 0;
 		for (let i = 0; i < SESSION_LIFECYCLE_EVENTS_PER_NAME_PER_DAY + 10; i += 1) {
-			if (reserveSessionLifecycleCapture(name, i % 2 === 0 ? `cap-session-${i}` : undefined, start + i)) allowed += 1;
+			if (reserveSessionLifecycleCapture("ao.orchestrators.spawned", `cap-session-${i}`, start + i)) allowed += 1;
 		}
 		expect(allowed).toBe(SESSION_LIFECYCLE_EVENTS_PER_NAME_PER_DAY);
-		expect(reserveSessionLifecycleCapture(name, "cap-next-day", start + 24 * 60 * 60_000 + 1)).toBe(true);
+		expect(reserveSessionLifecycleCapture("ao.orchestrators.spawned", "cap-next-day", start + 24 * 60 * 60_000 + 1)).toBe(true);
+
+		// Session-less failures paced under their minute cap (5 a minute) stop at the same ceiling.
+		const failedStart = 2_000_000_000;
+		let failed = 0;
+		for (let i = 0; i < SESSION_LIFECYCLE_EVENTS_PER_NAME_PER_DAY + 10; i += 1) {
+			if (reserveSessionLifecycleCapture("ao.orchestrators.spawn_failed", undefined, failedStart + i * 12_000)) failed += 1;
+		}
+		expect(failed).toBe(SESSION_LIFECYCLE_EVENTS_PER_NAME_PER_DAY);
 	});
 
 	it("keys orchestrator starts by the hashed session and carries project_key", async () => {

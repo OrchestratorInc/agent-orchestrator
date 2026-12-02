@@ -132,7 +132,9 @@ const DAILY_SLOT_EVENTS = new Set(["ao.surfaces.viewed", "ao.features.first_used
 // per-minute cap would drop a heavy user's real burst of orchestrator starts.
 // They are instead sent once per session (a repeat, such as opening an
 // orchestrator that is already running, is dropped) under a higher daily
-// ceiling, matching the daemon's RateLimitedSink.UseSessionLifecycle.
+// ceiling, matching the daemon's RateLimitedSink.UseSessionLifecycle. One that
+// names no session (a start that failed before its session existed) cannot be
+// deduplicated, so it keeps the per-minute cap like any error stream.
 export const SESSION_LIFECYCLE_EVENTS = new Set(["ao.orchestrators.spawned", "ao.orchestrators.spawn_failed"]);
 export const SESSION_LIFECYCLE_EVENTS_PER_NAME_PER_DAY = 2_000;
 // A week covers a session that is opened again days after it started.
@@ -142,13 +144,18 @@ let sessionLifecyclePrunedAt = 0;
 
 /**
  * Reserves a session lifecycle capture. sessionKey is the event's
- * session_id_hash; without one only the daily ceiling applies.
+ * session_id_hash: with one, a repeat for the same session is dropped and no
+ * per-minute cap applies; without one, the per-minute cap
+ * (EVENTS_PER_NAME_PER_MINUTE) applies. Both share the session daily ceiling.
  */
 export function reserveSessionLifecycleCapture(name: string, sessionKey: unknown, now = Date.now()): boolean {
-	const key = typeof sessionKey === "string" && sessionKey !== "" ? `${name}\u0000${sessionKey}` : undefined;
-	if (key !== undefined && sessionLifecycleKeys.has(key)) return false;
+	if (typeof sessionKey !== "string" || sessionKey === "") {
+		if (!reserveWindow(minuteWindows, name, now, MINUTE_MS, EVENTS_PER_NAME_PER_MINUTE)) return false;
+		return reserveWindow(dayWindows, name, now, DAY_MS, SESSION_LIFECYCLE_EVENTS_PER_NAME_PER_DAY);
+	}
+	const key = `${name}\u0000${sessionKey}`;
+	if (sessionLifecycleKeys.has(key)) return false;
 	if (!reserveWindow(dayWindows, name, now, DAY_MS, SESSION_LIFECYCLE_EVENTS_PER_NAME_PER_DAY)) return false;
-	if (key === undefined) return true;
 	sessionLifecycleKeys.set(key, now);
 	if (now - sessionLifecyclePrunedAt >= 60 * MINUTE_MS) {
 		sessionLifecyclePrunedAt = now;

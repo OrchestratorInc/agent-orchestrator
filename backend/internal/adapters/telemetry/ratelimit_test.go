@@ -230,6 +230,42 @@ func TestRateLimitedSinkDropsARepeatForTheSameSession(t *testing.T) {
 	}
 }
 
+// A start failure that names no session cannot be deduplicated, so a retry
+// loop keeps the per-minute cap; failures that name a session are counted
+// once per session, in full.
+func TestRateLimitedSinkSessionLessFailuresKeepTheMinuteCap(t *testing.T) {
+	rec := &recordingSink{}
+	s := NewRateLimitedSink(rec, nil)
+	s.UseSessionLifecycle("ao.sessions.spawn_failed", "ao.sessions.spawn_cancelled")
+	blank := domain.SessionID("")
+	for i := 0; i < 50; i++ {
+		s.Emit(context.Background(), ports.TelemetryEvent{Name: "ao.sessions.spawn_failed", OccurredAt: time.Now()})
+		// A blank session ID names no session either.
+		s.Emit(context.Background(), ports.TelemetryEvent{Name: "ao.sessions.spawn_cancelled", SessionID: &blank, OccurredAt: time.Now()})
+	}
+	if got := len(rec.events); got != 2*eventsPerNamePerMinute {
+		t.Fatalf("session-less failures exported in a minute = %d, want %d per name", got, eventsPerNamePerMinute)
+	}
+
+	rec.events = nil
+	for i := 0; i < 50; i++ {
+		s.Emit(context.Background(), sessionEvent("ao.sessions.spawn_failed", fmt.Sprintf("retry-%d", i)))
+	}
+	if got := len(rec.events); got != 50 {
+		t.Fatalf("failures of distinct sessions exported = %d, want all 50", got)
+	}
+	s.Emit(context.Background(), sessionEvent("ao.sessions.spawn_failed", "retry-7"))
+	if got := len(rec.events); got != 50 {
+		t.Fatalf("a repeat failure for the same session was exported (%d events)", got)
+	}
+
+	// The minute window reopens for session-less failures a minute later.
+	later := time.Now().Add(time.Minute + time.Second)
+	if !s.reserveSession("ao.sessions.spawn_failed", "", later) {
+		t.Fatal("the next minute did not reopen the session-less minute cap")
+	}
+}
+
 func TestRateLimitedSinkSessionDailyCapStillHolds(t *testing.T) {
 	s := NewRateLimitedSink(&recordingSink{}, nil)
 	s.UseSessionLifecycle("ao.sessions.spawned", "ao.sessions.spawn_failed")
@@ -243,10 +279,11 @@ func TestRateLimitedSinkSessionDailyCapStillHolds(t *testing.T) {
 	if forwarded != eventsPerNamePerDaySession {
 		t.Fatalf("spawns exported in a day = %d, want the daily cap %d", forwarded, eventsPerNamePerDaySession)
 	}
-	// An event with no session ID skips deduplication but not the daily cap.
+	// An event with no session ID, paced under its minute cap (5 a minute),
+	// still stops at the daily cap.
 	failed := 0
 	for i := 0; i < eventsPerNamePerDaySession+10; i++ {
-		if s.reserveSession("ao.sessions.spawn_failed", "", start) {
+		if s.reserveSession("ao.sessions.spawn_failed", "", start.Add(time.Duration(i)*12*time.Second)) {
 			failed++
 		}
 	}

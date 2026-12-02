@@ -552,7 +552,7 @@ New (`historical: false`) PR outcomes add:
 | Event | When it is sent | Properties |
 | --- | --- | --- |
 | `ao.sessions.spawned` | A session becomes usable: a synchronous start returns, or an asynchronous Chat start finishes its worktree, Setup, controller start and opening prompt | `kind`, `harness`, `spawn_duration_ms`, `duration_ms`, `created_by`, `mode`, `async`, `model`, the step timings below and, for sessions a request started, `surface` |
-| `ao.sessions.spawn_failed` | A start attempt fails, including an asynchronous Chat start that fails in the background | `kind`, `harness`, `spawn_duration_ms`, `duration_ms`, `error_kind`, `error_code`, `error_id`, `failed_step`, `cause`, `created_by`, `surface`, `mode`, `async`, `model` and the step timings below |
+| `ao.sessions.spawn_failed` | A start attempt fails, including an asynchronous Chat start that fails in the background | `kind`, `harness`, `spawn_duration_ms`, `duration_ms`, `error_kind`, `error_code`, `error_id`, `failed_step`, `cause`, `created_by`, `surface`, `mode`, `async`, `model`, the step timings below and, when the session exists (an asynchronous start, including a retried one), the common `session_id_hash` |
 | `ao.sessions.spawn_cancelled` | A start attempt is cancelled on purpose (`SPAWN_CANCELLED`: the client left, the session was killed while starting, or the daemon shut down) | The same properties as `ao.sessions.spawn_failed` |
 | `ao.sessions.ended` | A session is killed, replaced, torn down after its pull requests merged or its issue closed, or its runtime dies | `kind` (`standalone`, `worker`, or `orchestrator`), `harness`, `outcome`, `duration_ms`, `had_pr`, `waiting_input_count`, `created_by`, `session_telemetry_id`, and for project sessions `project_telemetry_id`. Project sessions use the same grouping IDs as the usage counts; a standalone session's `session_telemetry_id` is a one-way hash of its session ID salted with the installation identifier |
 | `ao.sessions.first_output` | The agent of a session that started with an opening prompt produces its first output (see below) | `first_output_ms`, `kind`, `harness`, `mode` (`chat` or `terminal`), `created_by`, and the common `session_id_hash` and `project_key` |
@@ -1773,11 +1773,12 @@ that waitlist as described in the [privacy policy](https://orchestrator.inc/priv
   loops. Session lifecycle events (`ao.sessions.spawned`,
   `ao.sessions.spawn_failed`, `ao.sessions.spawn_cancelled`,
   `ao.sessions.ended`, `ao.sessions.first_output`, and the desktop's
-  `ao.orchestrators.spawned` and `ao.orchestrators.spawn_failed`) are instead
-  sent at most once per session and event name, with a ceiling of 2,000 per
-  event name per day, so a burst of real session starts is counted in full.
-  Start failures and cancellations name no session, so they have only the
-  daily ceiling. See
+  `ao.orchestrators.spawned` and `ao.orchestrators.spawn_failed`) that name a
+  session are instead sent at most once per session and event name, with a
+  ceiling of 2,000 per event name per day, so a burst of real session starts
+  is counted in full. A start failure or cancellation that names no session
+  (the start failed before its session existed) cannot be deduplicated, so it
+  keeps the per-minute limit under the same daily ceiling. See
   [PostHog cost controls](posthog-cost-controls.md).
 - Remote HTTP 5xx events contain only a count and rollup window. The minute
   rollup and daily rate limit bound them. Reportable HTTP errors still go to
@@ -2191,7 +2192,7 @@ renamed event. Events not listed keep their names.
 | (new) | other `ao.artifacts.*` events (see "Artifacts") |
 | (new) | `ao.surfaces.viewed`, `ao.features.first_used`, `ao.ui.usage_summary`, `ao.ui.error_shown`, `ao.ui.rage_clicked` (see "UI usage") |
 | (new) | `ao.sessions.first_output` with `first_output_ms` (see "How sessions start and end") |
-| (new property) | `project_key` on every event that carries `project_id_hash`; `session_id_hash` on `ao.orchestrators.spawned` |
+| (new property) | `project_key` on every event that carries `project_id_hash`; `session_id_hash` on `ao.orchestrators.spawned` and on an asynchronous start's `ao.sessions.spawn_failed` and `ao.sessions.spawn_cancelled` |
 | (new, AO Cloud) | `cloud.*` server-side product events (see "AO Cloud server-side product events") |
 
 

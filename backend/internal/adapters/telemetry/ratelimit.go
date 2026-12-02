@@ -38,9 +38,9 @@ const (
 	// emergency ceiling without truncating ordinary multi-session installs.
 	eventsPerNamePerDayUsage = 100000
 	// eventsPerNamePerDaySession is the daily ceiling for session lifecycle
-	// events (UseSessionLifecycle). They are deduplicated per session instead
-	// of capped per minute, so a heavy user's burst of real spawns is counted
-	// in full; this ceiling only bounds a runaway loop. See
+	// events (UseSessionLifecycle). Those that name a session are deduplicated
+	// per session instead of capped per minute, so a heavy user's burst of
+	// real spawns is counted in full; this ceiling only bounds a runaway loop. See
 	// docs/posthog-cost-controls.md for the volume estimate.
 	eventsPerNamePerDaySession = 2000
 	// sessionDedupeRetention is how long a session's lifecycle event stays
@@ -65,8 +65,9 @@ type RateLimitedSink struct {
 	skipMinute map[string]struct{}
 	usageDay   map[string]struct{}
 	// sessionLifecycle marks names sent at most once per session (spawned,
-	// failed, ended, first output). They skip the minute cap, are
-	// deduplicated by session, and use the session daily tier.
+	// failed, ended, first output). With a session ID they skip the minute
+	// cap and are deduplicated by session; without one they keep the minute
+	// cap. Both use the session daily tier.
 	sessionLifecycle map[string]struct{}
 
 	mu      sync.Mutex
@@ -107,8 +108,10 @@ func NewRateLimitedSink(next ports.EventSink, aggregatedNames []string) *RateLim
 // (spawned, spawn failed, ended, first output). The per-minute cap would drop
 // a heavy user's real burst of spawns, so these are instead deduplicated by
 // session (a repeat for the same session is dropped) and capped at
-// eventsPerNamePerDaySession a day. An event without a session ID is only
-// capped per day.
+// eventsPerNamePerDaySession a day. An event without a session ID cannot be
+// deduplicated, so it keeps the per-minute cap (eventsPerNamePerMinute) under
+// the same daily ceiling: error events are rate limited, entity lifecycle
+// events are counted in full.
 func (s *RateLimitedSink) UseSessionLifecycle(names ...string) {
 	if s == nil {
 		return
@@ -170,20 +173,25 @@ func (s *RateLimitedSink) reserveSession(name, sessionKey string, now time.Time)
 	defer s.mu.Unlock()
 
 	if _, ok := s.sessionLifecycle[name]; ok {
-		key := ""
-		if sessionKey != "" {
-			key = name + "\x00" + sessionKey
-			if _, seen := s.sessionSeen[key]; seen {
+		if sessionKey == "" {
+			// An event that names no session (a start that failed before its
+			// session existed) cannot be deduplicated, so a retry loop would
+			// repeat it freely. It keeps the per-minute cap like any error
+			// stream, under the session tier's daily ceiling.
+			if !reserveWindow(s.minutes, name, now, time.Minute, eventsPerNamePerMinute) {
 				return false
 			}
+			return reserveWindow(s.days, name, now, 24*time.Hour, eventsPerNamePerDaySession)
+		}
+		key := name + "\x00" + sessionKey
+		if _, seen := s.sessionSeen[key]; seen {
+			return false
 		}
 		if !reserveWindow(s.days, name, now, 24*time.Hour, eventsPerNamePerDaySession) {
 			return false
 		}
-		if key != "" {
-			s.sessionSeen[key] = now
-			s.pruneSessionSeen(now)
-		}
+		s.sessionSeen[key] = now
+		s.pruneSessionSeen(now)
 		return true
 	}
 

@@ -709,7 +709,9 @@ func (s *Service) spawnWithTelemetry(ctx context.Context, cfg ports.SpawnConfig,
 		}
 		s.firstSession.finish(s.milestones, firstSession, false)
 		elapsed := answeredMs
-		s.emitSpawnFailed(spawnFailure{kind: cfg.Kind, harness: cfg.Harness, projectID: cfg.ProjectID, mode: cfg.RequestedMode, facts: s.spawnFactsFromRequest(ctx, createdBy, false)}, err, elapsed, elapsed)
+		// A start that went asynchronous before failing names its session;
+		// acc.sessionID is empty for one that failed before it existed.
+		s.emitSpawnFailed(spawnFailure{kind: cfg.Kind, harness: cfg.Harness, projectID: cfg.ProjectID, mode: cfg.RequestedMode, facts: s.spawnFactsFromRequest(ctx, createdBy, false), sessionID: acc.sessionID}, err, elapsed, elapsed)
 		return domain.SessionRecord{}, 0, 0, err
 	}
 	s.recordCreatedBy(ctx, rec.ID, createdBy)
@@ -955,6 +957,11 @@ type spawnFailure struct {
 	// manager chose one.
 	mode  domain.SessionMode
 	facts spawnFacts
+	// sessionID is the session an asynchronous start failed for; empty when
+	// the start failed before its session existed. With it, the remote rate
+	// limiter counts the failure once per session; without it, the failure
+	// keeps the per-minute cap (RateLimitedSink.UseSessionLifecycle).
+	sessionID domain.SessionID
 }
 
 // emitSpawnFailed reports one failed start attempt. durationMs keeps its
@@ -1001,7 +1008,7 @@ func (s *Service) emitSpawnFailed(f spawnFailure, err error, durationMs, spawnDu
 	if errorCode == "SPAWN_CANCELLED" {
 		name, level = "ao.sessions.spawn_cancelled", ports.TelemetryLevelInfo
 	}
-	s.telemetry.Emit(context.Background(), ports.TelemetryEvent{
+	ev := ports.TelemetryEvent{
 		Name:       name,
 		Source:     "session_service",
 		OccurredAt: s.now(),
@@ -1009,7 +1016,12 @@ func (s *Service) emitSpawnFailed(f spawnFailure, err error, durationMs, spawnDu
 		ProjectID:  &projectID,
 		RequestID:  f.facts.requestID,
 		Payload:    payload,
-	})
+	}
+	if f.sessionID != "" {
+		sessionID := f.sessionID
+		ev.SessionID = &sessionID
+	}
+	s.telemetry.Emit(context.Background(), ev)
 }
 
 // captureRelaunchError sends a relaunch failure through the daemon's gated,

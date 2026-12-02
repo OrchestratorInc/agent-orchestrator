@@ -78,6 +78,16 @@ describe("initTelemetry recovery", () => {
 		expect(JSON.stringify(spawns[0]?.[1])).not.toContain("orch-0");
 	});
 
+	it("rate limits orchestrator start failures that name no session", async () => {
+		const captureRendererEvent = await initializedUpdateCapture();
+		let sent = 0;
+		for (let i = 0; i < 50; i += 1) {
+			if (await captureRendererEvent("ao.orchestrators.spawn_failed", { project_id: "my-app", source: "sidebar", error_code: "SPAWN_FAILED" })) sent += 1;
+		}
+		expect(sent).toBe(5);
+		expect(posthogStub.capture.mock.calls.filter(([event]) => event === "ao.orchestrators.spawn_failed")).toHaveLength(5);
+	});
+
 	it("sends an onboarding event from a closing window at once by sendBeacon, sanitized", async () => {
 		await initializedUpdateCapture();
 		const { captureRendererEventOnUnload } = await import("./telemetry");

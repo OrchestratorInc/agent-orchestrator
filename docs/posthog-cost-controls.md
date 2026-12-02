@@ -200,8 +200,9 @@ Use layered controls:
    - burst-prone daemon failures are aggregated before export
    - `ao.usage.*` summaries skip the minute cap and use a 100,000 per-name
      daily emergency cap, rather than the standard 200 per-name cap
-   - session lifecycle events skip the minute cap, are sent once per session,
-     and use a 2,000 per-name daily cap (see
+   - session lifecycle events that name a session skip the minute cap, are
+     sent once per session, and use a 2,000 per-name daily cap; those that
+     name no session keep the minute cap under the same daily cap (see
      [Session lifecycle events](#session-lifecycle-events) below)
 5. Use the AO kill switch for a stream that turns out to be noisy. Setting
    `AO_TELEMETRY_DISABLED_EVENTS` silences named streams (with `*` prefix
@@ -290,19 +291,29 @@ limit instead:
 | Daemon | `ao.sessions.spawned`, `ao.sessions.spawn_failed`, `ao.sessions.spawn_cancelled`, `ao.sessions.ended`, `ao.sessions.first_output` |
 | Desktop interface | `ao.orchestrators.spawned`, `ao.orchestrators.spawn_failed` |
 
-- No per-minute cap.
-- At most one export per session and event name: the limiter remembers the
-  session's hash for a week, in memory, and drops a repeat. Opening an
-  orchestrator that is already running in the same window therefore does not
-  count as another start. The memory starts empty when the daemon or the
-  window restarts; `ao.sessions.ended` is also claimed once per session in the
-  database, and the other names are sent once by the code that sends them.
-- A ceiling of 2,000 per event name per day, as the runaway backstop, counted
-  per daemon run and per desktop window like the other caps. Start failures
-  and cancellations (`ao.sessions.spawn_failed`,
-  `ao.sessions.spawn_cancelled`, `ao.orchestrators.spawn_failed`) name no
-  session, so they are never deduplicated: a start retried in a loop that
-  keeps failing is counted on every attempt, up to this ceiling.
+- An event that names a session (it carries `session_id_hash`) has no
+  per-minute cap, and is exported at most once per session and event name:
+  the limiter remembers the session's hash for a week, in memory, and drops a
+  repeat. Opening an orchestrator that is already running in the same window
+  therefore does not count as another start, and an asynchronous start that
+  is retried and fails again under the same session counts once. The memory
+  starts empty when the daemon or the window restarts; `ao.sessions.ended` is
+  also claimed once per session in the database, and the other names are sent
+  once by the code that sends them.
+- An event that names no session cannot be deduplicated, so it keeps the
+  standard cap of 5 per event name per minute. These are start failures and
+  cancellations from a start that failed before its session existed
+  (`ao.sessions.spawn_failed` and `ao.sessions.spawn_cancelled` from a
+  synchronous start, and the desktop's `ao.orchestrators.spawn_failed`). A
+  start retried in a loop that keeps failing therefore exports at most 5 a
+  minute, like any error stream. A start failure that does know its session
+  (an asynchronous start that failed in the background, including a retried
+  one) carries `session_id_hash` and is deduplicated instead. This follows the
+  common practice of error trackers and product analytics SDKs: error events
+  are rate limited, entity lifecycle events are counted in full.
+- A ceiling of 2,000 per event name per day, with or without a session, as
+  the runaway backstop, counted per daemon run and per desktop window like the
+  other caps.
 
 Every other event name keeps its limits.
 
