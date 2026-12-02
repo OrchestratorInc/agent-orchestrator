@@ -122,16 +122,7 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 		cmd = append(cmd, "--add-dir", dir)
 	}
 
-	switch ports.NormalizePermissionMode(cfg.Permissions) {
-	case ports.PermissionModeAcceptEdits:
-		cmd = append(cmd, "--mode", "accept-edits")
-	case ports.PermissionModeAuto:
-		cmd = append(cmd, "--mode", "auto")
-	case ports.PermissionModeBypassPermissions:
-		cmd = append(cmd, "--dangerously-skip-permissions")
-	default:
-		// default emits no approval flag and lets Agy use its own config.
-	}
+	cmd = append(cmd, PermissionArgs(cfg.Permissions)...)
 
 	appendModelFlag(&cmd, cfg.Config)
 
@@ -194,21 +185,27 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 		cmd = append(cmd, "--add-dir", dir)
 	}
 
-	switch ports.NormalizePermissionMode(cfg.Permissions) {
-	case ports.PermissionModeAcceptEdits:
-		cmd = append(cmd, "--mode", "accept-edits")
-	case ports.PermissionModeAuto:
-		cmd = append(cmd, "--mode", "auto")
-	case ports.PermissionModeBypassPermissions:
-		cmd = append(cmd, "--dangerously-skip-permissions")
-	default:
-		// default emits no approval flag and lets Agy use its own config.
-	}
+	cmd = append(cmd, PermissionArgs(cfg.Permissions)...)
 
 	appendModelFlag(&cmd, cfg.Config)
 
 	cmd = append(cmd, "--conversation", agentSessionID)
 	return cmd, true, nil
+}
+
+// PermissionArgs returns Agy's approval flags for mode. The default mode
+// returns none and lets Agy use its own config.
+func PermissionArgs(mode ports.PermissionMode) []string {
+	switch ports.NormalizePermissionMode(mode) {
+	case ports.PermissionModeAcceptEdits:
+		return []string{"--mode", "accept-edits"}
+	case ports.PermissionModeAuto:
+		return []string{"--mode", "auto"}
+	case ports.PermissionModeBypassPermissions:
+		return []string{"--dangerously-skip-permissions"}
+	default:
+		return nil
+	}
 }
 
 // NativeConversationExists reports whether Antigravity has a persisted

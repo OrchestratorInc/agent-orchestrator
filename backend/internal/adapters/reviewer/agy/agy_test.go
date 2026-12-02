@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -167,17 +168,21 @@ func TestReviewCommandPassesConfiguredModel(t *testing.T) {
 	}
 }
 
-func TestInteractiveArgvModelFlag(t *testing.T) {
+func TestInteractiveArgvModelAndApprovalFlags(t *testing.T) {
 	for _, tc := range []struct {
-		model string
-		want  []string
+		config domain.AgentConfig
+		want   []string
 	}{
-		{"", []string{"agy", "--sandbox", "--prompt-interactive", "p"}},
-		{"   ", []string{"agy", "--sandbox", "--prompt-interactive", "p"}},
-		{"gemini-3-flash", []string{"agy", "--sandbox", "--model", "gemini-3-flash", "--prompt-interactive", "p"}},
+		{domain.AgentConfig{}, []string{"agy", "--sandbox", "--prompt-interactive", "p"}},
+		{domain.AgentConfig{Model: "   "}, []string{"agy", "--sandbox", "--prompt-interactive", "p"}},
+		{domain.AgentConfig{Model: "gemini-3-flash"}, []string{"agy", "--sandbox", "--model", "gemini-3-flash", "--prompt-interactive", "p"}},
+		{domain.AgentConfig{Permissions: domain.PermissionModeDefault}, []string{"agy", "--sandbox", "--prompt-interactive", "p"}},
+		{domain.AgentConfig{Permissions: domain.PermissionModeAuto}, []string{"agy", "--sandbox", "--mode", "auto", "--prompt-interactive", "p"}},
+		{domain.AgentConfig{Permissions: domain.PermissionModeAcceptEdits, Model: "m"}, []string{"agy", "--sandbox", "--mode", "accept-edits", "--model", "m", "--prompt-interactive", "p"}},
+		{domain.AgentConfig{Permissions: domain.PermissionModeBypassPermissions}, []string{"agy", "--sandbox", "--dangerously-skip-permissions", "--prompt-interactive", "p"}},
 	} {
-		if got := interactiveArgv("agy", "", "", tc.model, "p"); !slices.Equal(got, tc.want) {
-			t.Errorf("interactiveArgv(model=%q) = %#v, want %#v", tc.model, got, tc.want)
+		if got := interactiveArgv("agy", "", "", tc.config, "p"); !slices.Equal(got, tc.want) {
+			t.Errorf("interactiveArgv(%+v) = %#v, want %#v", tc.config, got, tc.want)
 		}
 	}
 }
@@ -370,7 +375,7 @@ func assertOnboardingComplete(t *testing.T, path string) map[string]json.RawMess
 }
 
 func TestInteractiveArgvIsPermanentTUIOnly(t *testing.T) {
-	argv := interactiveArgv("agy", "/worker", "/ao/prompts", "", "Read and follow `/ao/task.md`.")
+	argv := interactiveArgv("agy", "/worker", "/ao/prompts", domain.AgentConfig{}, "Read and follow `/ao/task.md`.")
 	want := []string{"agy", "--sandbox", "--add-dir", "/worker", "--add-dir", "/ao/prompts", "--prompt-interactive", "Read and follow `/ao/task.md`."}
 	if !slices.Equal(argv, want) {
 		t.Fatalf("argv = %#v, want %#v", argv, want)

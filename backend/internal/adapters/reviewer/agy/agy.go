@@ -93,7 +93,7 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 		prompt = "Read and follow the reviewer system instructions at `" + filepath.ToSlash(inv.SystemPromptFile) + "`, then " + prompt
 	}
 	return ports.ReviewCommandSpec{
-		Argv:             interactiveArgv(binary, inv.WorkspacePath, inv.TaskPromptRoot, inv.Config.Model, prompt),
+		Argv:             interactiveArgv(binary, inv.WorkspacePath, inv.TaskPromptRoot, inv.Config, prompt),
 		Env:              envVars,
 		WorkingDirectory: inv.WorkspacePath,
 	}, nil
@@ -299,11 +299,11 @@ func writePrivateJSON(path string, value any) error {
 	return os.Rename(tmp.Name(), path)
 }
 
-func interactiveArgv(binary, workspacePath, promptRoot, model, prompt string) []string {
-	argv := []string{binary, "--sandbox"}
+func interactiveArgv(binary, workspacePath, promptRoot string, config domain.AgentConfig, prompt string) []string {
+	argv := append([]string{binary, "--sandbox"}, agentagy.PermissionArgs(config.Permissions)...)
 	// Mirror the Agy worker launcher: pass the configured model, and omit the
 	// flag when unset so Agy falls back to its own default (#8919).
-	if model = strings.TrimSpace(model); model != "" {
+	if model := strings.TrimSpace(config.Model); model != "" {
 		argv = append(argv, "--model", model)
 	}
 	if strings.TrimSpace(workspacePath) != "" {
