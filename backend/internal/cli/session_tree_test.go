@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -43,5 +44,41 @@ func TestSessionTree_NestsChildrenAndMarksTerminatedAndCurrent(t *testing.T) {
 		"demo-6\n"
 	if out != want {
 		t.Fatalf("tree output:\n%s\nwant:\n%s", out, want)
+	}
+}
+
+func TestSessionSetParent_SendsParentOrClearsIt(t *testing.T) {
+	cfg := setConfigEnv(t)
+	var bodies []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPatch || r.URL.Path != "/api/v1/sessions/demo-2/parent" {
+			http.NotFound(w, r)
+			return
+		}
+		var in map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		raw, _ := json.Marshal(in)
+		bodies = append(bodies, string(raw))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"session":{"id":"demo-2","parentSessionId":"demo-1"}}`)
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+	deps := Deps{ProcessAlive: func(int) bool { return true }}
+
+	out, errOut, err := executeCLI(t, deps, "session", "set-parent", "demo-2", "demo-1")
+	if err != nil || out != "demo-2 parent: demo-1\n" {
+		t.Fatalf("set-parent: out=%q stderr=%q err=%v", out, errOut, err)
+	}
+	if out, _, err = executeCLI(t, deps, "session", "set-parent", "demo-2", "--clear"); err != nil || out != "demo-2 has no parent\n" {
+		t.Fatalf("set-parent --clear: out=%q err=%v", out, err)
+	}
+	if want := []string{`{"parentSessionId":"demo-1"}`, `{"parentSessionId":""}`}; len(bodies) != 2 || bodies[0] != want[0] || bodies[1] != want[1] {
+		t.Fatalf("request bodies = %v, want %v", bodies, want)
+	}
+	for _, args := range [][]string{{"demo-2"}, {"demo-2", "demo-1", "--clear"}} {
+		if _, _, err := executeCLI(t, deps, append([]string{"session", "set-parent"}, args...)...); ExitCode(err) != 2 {
+			t.Fatalf("set-parent %v: err=%v exit=%d, want usage error", args, err, ExitCode(err))
+		}
 	}
 }
