@@ -1395,6 +1395,14 @@ type SetSessionAutoInjectCIResponse struct {
 	Session      SessionView      `json:"session"`
 }
 
+// RestoreSessionRequest is the optional body of POST
+// /api/v1/sessions/{sessionId}/restore: a model and effort to relaunch on in
+// place of the saved ones, for a session whose model hit its usage limit.
+type RestoreSessionRequest struct {
+	Model  string `json:"model,omitempty" description:"Model to restore on; empty keeps the saved one. Control characters are removed and surrounding whitespace trimmed, then a value over 256 bytes is refused with 400 RESTORE_PICK_TOO_LONG."`
+	Effort string `json:"effort,omitempty" description:"Reasoning effort to restore on; empty keeps the saved one when the model offers it. Control characters are removed and surrounding whitespace trimmed, then a value over 256 bytes is refused with 400 RESTORE_PICK_TOO_LONG."`
+}
+
 // RestoreSessionResponse is the body of POST /api/v1/sessions/{sessionId}/restore.
 type RestoreSessionResponse struct {
 	OK          bool                       `json:"ok"`
