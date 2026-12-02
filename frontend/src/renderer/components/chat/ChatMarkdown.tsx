@@ -88,6 +88,7 @@ import { CopyButton } from "./CopyButton";
 import { FileChip } from "./ChatFileIcon";
 import { ChatImage, ChatImageGallery, ChatImageLinkScope, isImageOnlyParagraph } from "./ChatImage";
 import "./code-theme.css";
+import { MOTION_MS } from "@/lib/motion";
 
 // Activity titles live inside disclosure buttons: keep inline formatting, but
 // unwrap block elements and links so provider text cannot nest interactive UI.
@@ -107,7 +108,7 @@ export const ActivityTitle = memo(function ActivityTitle({ text }: { text: strin
 /** GitHub-flavoured markdown: tables, strikethrough, task lists, autolinks. */
 const PLUGINS = [remarkGfm, remarkSessionLinks];
 const MATH_PLUGINS = [...PLUGINS, remarkMath];
-const STREAM_FADE = { animation: "fadeIn", duration: 300 } as const;
+const STREAM_FADE = { animation: "fadeIn", duration: MOTION_MS.slow } as const;
 const MATH_FENCE = /(`{3,}|~{3,})[ \t]*math\b/i;
 const MATH_SYNTAX = /\$|\\[([]/;
 const MATH_SVG = /^<svg[^>]*data-markdown="math(-display)?"[^>]*aria-label="([^"]*)"/;
@@ -317,7 +318,7 @@ function CodeBlock({ code, language, sourceNode }: { code: string; language?: st
 				{/* Hover-revealed, and focus-revealed so the keyboard can reach it. The
 				    timeline's whole point is that prose dominates; a permanent row of
 				    controls on every fence is the opposite. */}
-				<div className="ml-auto flex items-center gap-0.5 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/code:opacity-100">
+				<div className="ml-auto flex items-center gap-0.5 opacity-0 transition-opacity duration-normal focus-within:opacity-100 group-hover/code:opacity-100">
 					<Button
 						type="button"
 						variant="quiet"

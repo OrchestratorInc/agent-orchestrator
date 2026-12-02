@@ -62,7 +62,7 @@ function DialogContent({
 			>
 				{children}
 				{showCloseButton && (
-					<DialogPrimitive.Close className="absolute top-4 right-4 rounded-xs opacity-70 transition-opacity hover:opacity-100 focus:outline-hidden disabled:pointer-events-none data-[state=open]:bg-secondary">
+					<DialogPrimitive.Close data-slot="dialog-close" data-dialog-x="" className="absolute top-4 right-4 rounded-xs opacity-70 transition-opacity hover:opacity-100 focus:outline-hidden disabled:pointer-events-none data-[state=open]:bg-secondary">
 						<XIcon className="size-4" />
 						<span className="sr-only">{t("common.close")}</span>
 					</DialogPrimitive.Close>
@@ -123,10 +123,10 @@ export const settingsDialogSurfaceClass =
 export const settingsDialogContentClass = `z-overlay ${settingsDialogSurfaceClass}`;
 
 export const settingsDialogHeaderClass =
-	"flex shrink-0 flex-col gap-1 border-b border-(--color-border-settings-dialog-header) p-(--size-modal-padding)";
+	"dialog-section-header flex shrink-0 flex-col gap-1 border-b border-(--color-border-settings-dialog-header) p-(--size-modal-padding)";
 
 export const settingsDialogBodyClass =
-	"flex min-h-0 flex-col gap-4 overflow-y-auto p-(--size-modal-padding) settings-thin-scrollbar";
+	"dialog-section-body flex min-h-0 flex-col gap-4 overflow-y-auto p-(--size-modal-padding) settings-thin-scrollbar";
 
 export const settingsDialogFooterClass =
-	"flex shrink-0 flex-wrap items-center justify-end gap-3 border-t border-[var(--color-border-settings-dialog-header)] p-(--size-modal-padding)";
+	"dialog-section-footer flex shrink-0 flex-wrap items-center justify-end gap-3 border-t border-[var(--color-border-settings-dialog-header)] p-(--size-modal-padding)";

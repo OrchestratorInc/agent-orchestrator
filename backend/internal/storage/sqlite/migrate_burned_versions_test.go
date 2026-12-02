@@ -292,6 +292,7 @@ var shippedMigrations = map[int64]string{
 	20261121120000000: "20261121120000000_pr_merge_queue.sql",
 	20261123085539604: "20261123085539604_conversation_queue_hold.sql",
 	20261123090620327: "20261123090620327_automation_scratchpad_project.sql",
+	20261123180000000: "20261123180000000_browser_approval_notifications.sql",
 	20261124173817272: "20261124173817272_review_run_github_review_id_index.sql",
 	20261124180709139: "20261124180709139_review_reviewer_handle_index.sql",
 	20261124180938781: "20261124180938781_review_chat_active_index.sql",
@@ -309,11 +310,13 @@ var shippedMigrations = map[int64]string{
 	20261128072745042: "20261128072745042_conversation_turn_lineage_indexes.sql",
 	20261128100000000: "20261128100000000_chat_attachment_leases.sql",
 	20261128110000000: "20261128110000000_agent_limit_reading_org.sql",
+	20261128170539000: "20261128170539000_pr_review_thread_side.sql",
 	20261129095254135: "20261129095254135_session_provision_error_id.sql",
 	20261130123509238: "20261130123509238_allow_agy_limit_readings.sql",
 	20261130152106684: "20261130152106684_bots_schema_vocabulary.sql",
 	20261130152106924: "20261130152106924_bots.sql",
 	20261201065135220: "20261201065135220_bot_reports.sql",
+	20261201214435151: "20261201214435151_add_query_and_fk_indexes.sql",
 }
 
 // burnedVersion reports version numbers that must never be (re)used: they

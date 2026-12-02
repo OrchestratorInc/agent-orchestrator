@@ -3821,7 +3821,7 @@ describe("Sidebar", () => {
 		const dialog = await screen.findByRole("dialog", { name: "Are you sure you want to archive this session?" });
 		await waitFor(() => expect(screen.queryByTestId("board-session-card")).not.toBeInTheDocument());
 
-		await user.click(within(dialog).getByRole("button", { name: "No" }));
+		await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
 		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 		await waitFor(() => expect(within(row).getByLabelText("Archive session")).toHaveFocus());
 		await new Promise((resolve) => setTimeout(resolve, 300));
@@ -3855,7 +3855,7 @@ describe("Sidebar", () => {
 		await new Promise((resolve) => setTimeout(resolve, 300));
 		expect(screen.queryByTestId("board-session-card")).not.toBeInTheDocument();
 
-		await user.click(within(dialog).getByRole("button", { name: "No" }));
+		await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
 		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 		await new Promise((resolve) => setTimeout(resolve, 300));
 		expect(screen.queryByTestId("board-session-card")).not.toBeInTheDocument();
@@ -4121,7 +4121,7 @@ describe("Sidebar", () => {
 			name: "Are you sure you want to archive this session?",
 		});
 		expect(dialog).toHaveTextContent("You can always restore it from the Archive section later.");
-		fireEvent.click(within(dialog).getByRole("button", { name: "No" }));
+		fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
 		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 		expect(postMock).not.toHaveBeenCalled();
 

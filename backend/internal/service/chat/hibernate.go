@@ -702,7 +702,7 @@ func (s *Service) wakeHibernated(ctx context.Context, id domain.SessionID) error
 		s.wakeMu.Unlock()
 		return resultErr
 	}
-	wakeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 60*time.Second)
+	wakeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ports.ChatStartLimit)
 	defer cancel()
 	if err := s.wakeChat(wakeCtx, id); err != nil {
 		return finish(err)
