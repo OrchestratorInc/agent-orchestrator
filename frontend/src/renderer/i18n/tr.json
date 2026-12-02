@@ -737,6 +737,7 @@
 	"board.view.lanes": "Sütunlar",
 	"board.view.graph": "Grafik",
 	"board.view.gantt": "Gantt",
+	"board.graph.fit": "Görünüme sığdır",
 	"board.graph.noLinks": "Henüz hiçbir oturum başka bir oturum başlatmadı",
 	"home.folderMissing": "Klasör bulunamadı",
 	"firstRun.ariaLabel": "Orchestrator'ı kurun",
