@@ -63,6 +63,7 @@ func TestPlansMatchAuthenticationMatrix(t *testing.T) {
 		{"hermes", "Set up Hermes Agent", "hermes", "Native provider setup: choose a provider, then paste an API key or finish its OAuth flow", "https://hermes-agent.nousresearch.com/docs", "", ActionSetup, []string{"hermes", "model"}},
 		{"stakpak", "Log in to Stakpak", "stakpak", "Native provider login: create a Stakpak API key in the browser, or paste an Anthropic, OpenAI or Gemini key", "https://github.com/stakpak/agent#authentication", "", ActionLogin, []string{"stakpak", "auth", "login"}},
 		{"open-interpreter", "Log in to Open Interpreter", "interpreter", "Native sign-in for the built-in OpenAI provider; other providers use a saved API key", "https://www.openinterpreter.com/docs/terminal/install", "", ActionLogin, []string{"interpreter", "login"}},
+		{"qodercli", "Log in to Qoder CLI", "qodercli", "Native browser flow; a personal access token can also be exported as QODER_PERSONAL_ACCESS_TOKEN", "https://docs.qoder.com/cli", "", ActionLogin, []string{"qodercli", "login"}},
 	}
 
 	svc := New(foundExecutables(cases), nil)

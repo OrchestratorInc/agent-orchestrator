@@ -391,7 +391,7 @@ func (m *Manager) reconcileWorkspaceCleanup(ctx context.Context, id domain.Sessi
 		// gate, skips a path a live successor (an orchestrator's) now holds,
 		// and records the release.
 		if _, refusal := m.cleanupWorkspaceUnderGate(ctx, rec, workspaceInfo(rec)); !refusal.refused() {
-			m.cleanupSystemPromptDir(rec.ID)
+			m.cleanupSessionLaunchFiles(rec.ID)
 		}
 		return nil
 	}
@@ -408,7 +408,7 @@ func (m *Manager) reconcileWorkspaceCleanup(ctx context.Context, id domain.Sessi
 	if err != nil || !ok || !rec.IsTerminated || rec.Metadata.WorkspacePath != "" {
 		return err
 	}
-	m.cleanupSystemPromptDir(rec.ID)
+	m.cleanupSessionLaunchFiles(rec.ID)
 	return m.recordWorkspaceCleanup(ctx, rec, domain.DispositionNotApplicable, "", false)
 }
 
@@ -527,7 +527,7 @@ func (m *Manager) DeleteSession(ctx context.Context, id domain.SessionID, cleanu
 	if isFork {
 		m.cleanupForkLeftovers(rec, forkNative)
 	}
-	m.cleanupSystemPromptDir(id)
+	m.cleanupSessionLaunchFiles(id)
 	m.cleanupAttachments(ctx, id)
 	return nil
 }

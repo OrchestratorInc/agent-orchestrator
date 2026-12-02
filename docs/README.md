@@ -35,6 +35,7 @@ in [gemini-cli.md](gemini-cli.md).
 | [harnesses/openhands.md](harnesses/openhands.md)         | OpenHands CLI TUI setup and current limits.                                                                      |
 | [harnesses/pi.md](harnesses/pi.md)                       | Pi TUI and Chat (through pi-acp) setup, the bypass-permissions requirement, and current limits.                 |
 | [harnesses/model-catalogs.md](harnesses/model-catalogs.md) | How each harness's model list is discovered, refreshed, and shared across pickers.                            |
+| [harnesses/qodercli.md](harnesses/qodercli.md)           | Qoder CLI TUI setup, permissions, activity hooks, exact restore, and current limits.                            |
 | [STATUS.md](STATUS.md)                                 | What is shipped on `main` today and what is still in flight.                                                          |
 | [stack.md](stack.md)                                   | Accepted library/runtime choices, pending stack decisions, and dependencies explicitly avoided for V1.                |
 | [telemetry.md](telemetry.md)                           | User-facing overview of product telemetry, privacy safeguards, and opt-out controls.                                    |

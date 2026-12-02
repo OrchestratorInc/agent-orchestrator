@@ -60,6 +60,7 @@ var agentDocumentationURLs = map[Target]string{
 	TargetStakpak:         "https://github.com/stakpak/agent#installation",
 	TargetOpenInterpreter: "https://www.openinterpreter.com/docs/terminal/install",
 	TargetTau:             "https://github.com/huggingface/tau",
+	TargetQoderCLI:        "https://docs.qoder.com/cli",
 }
 
 func (s requestPlanner) agentMethodPlans(target Target, operation AgentOperation) []Plan {
@@ -312,6 +313,15 @@ func (s requestPlanner) agentMethodPlans(target Target, operation AgentOperation
 		} else {
 			plans = []Plan{{Target: target, Method: "manual", Unsupported: true, Reason: "Install the official native memcode release binary", DocsURL: agentDocumentationURLs[target]}}
 		}
+	case TargetQoderCLI:
+		// Qoder CLI ships an npm package and a curl installer. AO does not run a
+		// remote-shell installer, and the npm package would install the CLI
+		// against AO's own Node runtime, so the setup stays with the user.
+		plans = []Plan{manualPlan(
+			target,
+			"AO does not automatically install Qoder CLI. Run `npm install -g @qoder-ai/qodercli`, then refresh harness status.",
+			agentDocumentationURLs[target],
+		)}
 	case TargetHermes:
 		// Homebrew ships prebuilt release bottles; the official installer clones
 		// the GitHub repository, so it stays the fallback (lastResortInstallers).

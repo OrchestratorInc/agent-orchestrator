@@ -678,6 +678,15 @@ retryProjection:
 		m.mu.Unlock()
 		return fmt.Errorf("%w: %s", ports.ErrSessionNotFound, id)
 	}
+	// The hook timestamps the event before sending it to the daemon. A
+	// delayed resolution can arrive after a newer dialog starts waiting.
+	if rec.Harness == domain.HarnessQoderCLI && s.Event == "elicitation-resolved" {
+		if rec.Activity.State != domain.ActivityWaitingInput ||
+			s.Timestamp.IsZero() || !s.Timestamp.After(rec.Activity.LastActivityAt) {
+			m.mu.Unlock()
+			return nil
+		}
+	}
 	observedRevision := rec.Revision
 	now := m.clock()
 	if rec.IsTerminated {

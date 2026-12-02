@@ -313,6 +313,7 @@ var shippedMigrations = map[int64]string{
 	20261130123509238: "20261130123509238_allow_agy_limit_readings.sql",
 	20261130152106684: "20261130152106684_bots_schema_vocabulary.sql",
 	20261130152106924: "20261130152106924_bots.sql",
+	20261201111900000: "20261201111900000_allow_qodercli_harness.sql",
 }
 
 // burnedVersion reports version numbers that must never be (re)used: they
