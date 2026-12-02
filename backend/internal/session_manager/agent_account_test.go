@@ -315,8 +315,9 @@ func TestAccountTransitionRefusesMovingAnImportedAgySessionOutOfItsFolder(t *tes
 // An imported agy launch runs in the import's folder, which holds no account's
 // file sign-in: it signs in with the computer's own login, and the session
 // records that login rather than the account it was bound to. Only a launch
-// records it; building the environment, as a check made while the session's
-// agent still runs does, changes nothing.
+// whose agent goes live records it; building the environment, as a check made
+// while the session's agent still runs does, changes nothing, and a launch that
+// fails first leaves the session on its account.
 func TestImportedAgyLaunchRunsOnTheComputersLogin(t *testing.T) {
 	ctx := context.Background()
 	manager, store, _, _, accounts, _ := newAccountTransitionManager(t, domain.SessionModeTUI)
@@ -329,46 +330,73 @@ func TestImportedAgyLaunchRunsOnTheComputersLogin(t *testing.T) {
 	accountEnv := func() map[string]string {
 		return map[string]string{"GEMINI_HOME": "/accounts/b", agy.FileTokenEnv: "true"}
 	}
+	launchEnv := func() map[string]string {
+		env := accountEnv()
+		manager.applyImportedConfigEnv(ctx, rec, env)
+		return env
+	}
+	onComputersLogin := func(env map[string]string) bool {
+		_, set := env[agy.FileTokenEnv]
+		return !set && env["GEMINI_HOME"] == "/imports/agy"
+	}
 
 	// A check's environment: the import's folder, the record and the account's
 	// sign-in left as they are.
-	env := accountEnv()
-	manager.applyImportedConfigEnv(ctx, rec, env)
-	if env["GEMINI_HOME"] != "/imports/agy" || env[agy.FileTokenEnv] != "true" {
+	if env := launchEnv(); env["GEMINI_HOME"] != "/imports/agy" || env[agy.FileTokenEnv] != "true" {
 		t.Fatalf("check env = %v, want the import's folder with the account's sign-in", env)
 	}
 	if got := accounts.boundTo(rec.ID); got != "acct-b" {
 		t.Fatalf("building an environment changed the binding to %q", got)
 	}
 
-	// An account move owns the binding while it runs, and commits its own target.
+	// An account move owns the override and the binding while it runs, and
+	// commits its own target.
 	manager.setAccountOverride(rec.ID, "device-agy")
-	manager.recordImportedComputerLogin(ctx, rec)
+	commit, release := manager.beginImportedComputerLogin(ctx, rec)
+	commit(ctx)
+	release()
+	if got := manager.accountOverride(rec.ID); got != "device-agy" {
+		t.Fatalf("a launch inside an account move changed its override to %q", got)
+	}
 	manager.clearAccountOverride(rec.ID)
 	if got := accounts.boundTo(rec.ID); got != "acct-b" {
 		t.Fatalf("a launch inside an account move changed the binding to %q", got)
 	}
 
-	// A record that cannot change keeps the launch on the account it names.
-	accounts.bindErr = errors.New("store unavailable")
-	manager.recordImportedComputerLogin(ctx, rec)
-	env = accountEnv()
-	manager.applyImportedConfigEnv(ctx, rec, env)
-	if env[agy.FileTokenEnv] != "true" || accounts.boundTo(rec.ID) != "acct-b" {
-		t.Fatalf("env = %v binding = %q, want the account it could not leave", env, accounts.boundTo(rec.ID))
+	// A launch that fails before its agent is live runs its environment on the
+	// computer's login but leaves the session on its account.
+	_, release = manager.beginImportedComputerLogin(ctx, rec)
+	if got := manager.accountOverride(rec.ID); got != "device-agy" {
+		t.Fatalf("launch override = %q, want the computer's own login", got)
+	}
+	if env := launchEnv(); !onComputersLogin(env) {
+		t.Fatalf("launch env = %v, want the import's folder on the computer's login", env)
+	}
+	release()
+	if got, override := accounts.boundTo(rec.ID), manager.accountOverride(rec.ID); got != "acct-b" || override != "" {
+		t.Fatalf("after a failed launch: binding = %q, override = %q, want acct-b and none", got, override)
 	}
 
-	// A launch records the computer's login first; its environment then drops
-	// the account's sign-in.
-	accounts.bindErr = nil
-	manager.recordImportedComputerLogin(ctx, rec)
-	if got := accounts.boundTo(rec.ID); got != "device-agy" {
-		t.Fatalf("binding = %q, want the computer's own login", got)
+	// A binding that cannot change once the agent is live is left to the next
+	// launch; the override still ends.
+	accounts.bindErr = errors.New("store unavailable")
+	commit, release = manager.beginImportedComputerLogin(ctx, rec)
+	commit(ctx)
+	release()
+	if got, override := accounts.boundTo(rec.ID), manager.accountOverride(rec.ID); got != "acct-b" || override != "" {
+		t.Fatalf("after a failed record: binding = %q, override = %q, want acct-b and none", got, override)
 	}
-	env = accountEnv()
-	manager.applyImportedConfigEnv(ctx, rec, env)
-	if _, set := env[agy.FileTokenEnv]; set || env["GEMINI_HOME"] != "/imports/agy" {
-		t.Fatalf("launch env = %v, want the import's folder on the computer's login", env)
+
+	// A launch whose agent goes live records the computer's login.
+	accounts.bindErr = nil
+	commit, release = manager.beginImportedComputerLogin(ctx, rec)
+	commit(ctx)
+	release()
+	if got, override := accounts.boundTo(rec.ID), manager.accountOverride(rec.ID); got != "device-agy" || override != "" {
+		t.Fatalf("after a live launch: binding = %q, override = %q, want device-agy and none", got, override)
+	}
+	if env := launchEnv(); !onComputersLogin(env) {
+		t.Fatalf("next launch env = %v, want the import's folder on the computer's login", env)
 	}
 }
 

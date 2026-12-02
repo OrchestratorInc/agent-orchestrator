@@ -176,45 +176,70 @@ func (m *Manager) refuseImportPinnedMove(ctx context.Context, rec domain.Session
 	return ports.ErrAgentAccountImportPinned
 }
 
-// recordImportedComputerLogin records the computer's own login for an imported
-// agy session whose agent is about to launch in the import's own folder in
-// place of its account's: that folder holds no account's file sign-in, so agy
-// signs in there with the computer's login. Only an agent launch calls it,
-// before it builds the launch's environment; checks made while the session's
-// agent still runs change nothing, and an account move commits its own target
-// once that agent is live. When the record cannot change, the launch keeps the
-// account's sign-in (see dropImportedAccountSignIn) and the next one tries again.
-func (m *Manager) recordImportedComputerLogin(ctx context.Context, rec domain.SessionRecord) {
+// beginImportedComputerLogin starts an imported agy session's launch on the
+// computer's own login when the import's folder replaces its account's: that
+// folder holds no account's file sign-in, so agy signs in there with the
+// computer's login. Only an agent launch calls it, before it builds the
+// launch's environment, which reads the account override this sets; nothing is
+// recorded yet. The launch defers release and calls commit once its agent is
+// live, so a launch that fails first leaves the session on its account. Checks
+// made while the session's agent still runs change nothing, and inside an
+// account move, which owns the override and commits its own target, both are
+// no-ops.
+func (m *Manager) beginImportedComputerLogin(ctx context.Context, rec domain.SessionRecord) (commit func(context.Context), release func()) {
+	commit, release = func(context.Context) {}, func() {}
 	if m.agentAccounts == nil || rec.ID == "" || rec.Harness != domain.HarnessAgy || rec.Metadata.ImportSource == nil || m.accountOverride(rec.ID) != "" {
-		return
+		return commit, release
 	}
 	device := domain.DeviceAgentAccountID(domain.AgentAccountProviderAgy)
 	current, err := m.agentAccounts.SessionAccountID(ctx, rec.ID, rec.Harness)
-	if err == nil && (current == "" || current == device) {
-		return
+	if err != nil {
+		m.logger.Warn("imported agy session kept on its account: its account could not be read", "session", rec.ID, "error", err)
+		return commit, release
 	}
-	if err == nil {
-		// Only an account whose folder the import's replaces: refuseImportPinnedMove
-		// is exactly that test.
-		if !errors.Is(m.refuseImportPinnedMove(ctx, rec, current), ports.ErrAgentAccountImportPinned) {
+	// Only an account whose folder the import's replaces: refuseImportPinnedMove
+	// is exactly that test.
+	if current == "" || current == device || !errors.Is(m.refuseImportPinnedMove(ctx, rec, current), ports.ErrAgentAccountImportPinned) {
+		return commit, release
+	}
+	m.setAccountOverride(rec.ID, device)
+	released := false
+	release = func() {
+		if released {
 			return
 		}
-		err = m.agentAccounts.CommitSession(ctx, rec.ID, rec.Harness, device)
+		released = true
+		m.accountOverrideMu.Lock()
+		defer m.accountOverrideMu.Unlock()
+		if m.accountOverrides[rec.ID] == device {
+			delete(m.accountOverrides, rec.ID)
+		}
 	}
-	if err != nil {
-		m.logger.Warn("imported agy session kept on its account: the computer's login could not be recorded", "session", rec.ID, "error", err)
+	commit = func(ctx context.Context) {
+		if err := m.agentAccounts.CommitSession(ctx, rec.ID, rec.Harness, device); err != nil {
+			m.logger.Warn("imported agy session runs on the computer's login but still names its account: the login could not be recorded", "session", rec.ID, "error", err)
+		}
+		release()
 	}
+	return commit, release
 }
 
 // dropImportedAccountSignIn drops the account's file-storage switch from an
-// imported agy launch that runs in the import's own folder, once the session
-// records the computer's login there. While the record still names an account,
-// the switch stays: agy asks for that account's sign-in rather than run on the
-// computer's login unrecorded. It only reads the record.
+// imported agy launch that runs in the import's own folder on the computer's
+// login: the account override a launch or move sets, or else the session's
+// record. While neither names that login, the switch stays: agy asks for the
+// account's sign-in rather than run on the computer's login unannounced. It
+// only reads.
 func (m *Manager) dropImportedAccountSignIn(ctx context.Context, rec domain.SessionRecord, env map[string]string) {
 	if m.agentAccounts != nil && rec.ID != "" {
-		current, err := m.agentAccounts.SessionAccountID(ctx, rec.ID, rec.Harness)
-		if err != nil || (current != "" && current != domain.DeviceAgentAccountID(domain.AgentAccountProviderAgy)) {
+		current := m.accountOverride(rec.ID)
+		if current == "" {
+			var err error
+			if current, err = m.agentAccounts.SessionAccountID(ctx, rec.ID, rec.Harness); err != nil {
+				return
+			}
+		}
+		if current != "" && current != domain.DeviceAgentAccountID(domain.AgentAccountProviderAgy) {
 			return
 		}
 	}
