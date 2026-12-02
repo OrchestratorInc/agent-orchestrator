@@ -1,7 +1,7 @@
 import { Bot as BotIcon, X } from "@/components/app-icons";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { type Bot, botRepoInputs, useReplaceBotRepos, useUpdateBot } from "../../hooks/useBots";
+import { type Bot, botRepoInputs, checkBotRepo, useReplaceBotRepos, useUpdateBot } from "../../hooks/useBots";
 import { agentLabel } from "../../lib/agent-options";
 import { apiErrorMessage } from "../../lib/api-client";
 import { BOT_CHARACTER_LABEL_KEYS, parseBotLook } from "../../lib/bot-palette";
@@ -13,6 +13,7 @@ import { Textarea } from "../ui/textarea";
 import { BotLookPopover } from "./BotLookPopover";
 import type { BotPanelSection } from "./BotOverviewCard";
 import { BotRepoAdder } from "./BotRepoAdder";
+import { BotRepoSetupQueue, type BotRepoToSetUp } from "./BotRepoSetup";
 import { BotSessionList } from "./BotSessionList";
 
 function Section({ id, title, action, children }: { id?: string; title: string; action?: ReactNode; children: ReactNode }) {
@@ -141,15 +142,23 @@ function ReposSection({ bot }: { bot: Bot }) {
 	const { t } = useTranslation();
 	const replace = useReplaceBotRepos();
 	const setRepos = (repos: ReturnType<typeof botRepoInputs>) => replace.mutateAsync({ botId: bot.id, repos });
+	// A folder that isn't a Git repo on a remote yet gets a setup card here and joins once it's set up.
+	const [toSetUp, setToSetUp] = useState<BotRepoToSetUp[]>();
+	const addRepo = async (path: string) => {
+		setToSetUp(undefined);
+		const check = await checkBotRepo(path);
+		if (check.ready) await setRepos([...botRepoInputs(bot.repos), { path }]);
+		else setToSetUp([{ path, check }]);
+	};
 	return (
 		<Section
 			id="bot-panel-repos"
 			title={t("bots.repos.title")}
 			action={
 				<BotRepoAdder
-					disabled={replace.isPending}
+					disabled={replace.isPending || Boolean(toSetUp)}
 					existingPaths={bot.repos.map((repo) => repo.path)}
-					onAdd={(path) => setRepos([...botRepoInputs(bot.repos), { path }])}
+					onAdd={addRepo}
 				/>
 			}
 		>
@@ -174,6 +183,17 @@ function ReposSection({ bot }: { bot: Bot }) {
 			) : (
 				<p className="text-sm text-muted-foreground">{t("bots.repos.empty")}</p>
 			)}
+			{toSetUp ? (
+				<BotRepoSetupQueue
+					items={toSetUp}
+					onReady={() => {
+						const [item] = toSetUp;
+						setToSetUp(undefined);
+						if (item) void setRepos([...botRepoInputs(bot.repos), { path: item.path }]).catch(() => undefined);
+					}}
+					onPickOther={() => setToSetUp(undefined)}
+				/>
+			) : null}
 			<ErrorText error={replace.error ? apiErrorMessage(replace.error, t("bots.saveFailed")) : undefined} />
 		</Section>
 	);

@@ -5,7 +5,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot } from "../../hooks/useBots";
 import type { BotSetupRecord } from "../../lib/bot-setup";
 
-const { updateRole, replaceRepos, openClone, state } = vi.hoisted(() => ({
+const { updateRole, replaceRepos, openClone, checkRepo, state } = vi.hoisted(() => ({
+	checkRepo: vi.fn(),
 	updateRole: vi.fn(),
 	replaceRepos: vi.fn(),
 	openClone: vi.fn(),
@@ -14,6 +15,7 @@ const { updateRole, replaceRepos, openClone, state } = vi.hoisted(() => ({
 
 vi.mock("../../hooks/useBots", async (importOriginal) => ({
 	botRepoInputs: (await importOriginal<typeof import("../../hooks/useBots")>()).botRepoInputs,
+	checkBotRepo: checkRepo,
 	useBots: () => ({ data: state.bots }),
 	useReplaceBotRepos: () => ({ mutateAsync: replaceRepos, isPending: false }),
 	useUpdateBot: () => ({ mutateAsync: updateRole, mutate: vi.fn(), isPending: false }),
@@ -52,6 +54,7 @@ describe("BotSetup", () => {
 	beforeEach(() => {
 		updateRole.mockReset().mockResolvedValue({});
 		replaceRepos.mockReset().mockResolvedValue({});
+		checkRepo.mockReset().mockImplementation(async (path: string) => ({ path, name: path.split("/").pop(), ready: true }));
 		openClone.mockReset();
 		state.bots = [{ ...bot, id: "b0", repos: [usedRepo("/src/web", "web", "2026-11-30T00:00:00Z")] }];
 		state.workspaces = [{ id: "p1", name: "api", path: "/src/api", kind: "local", sessions: [] }];
@@ -106,6 +109,41 @@ describe("BotSetup", () => {
 		await userEvent.click(continueButton);
 		expect(replaceRepos).toHaveBeenCalledWith({ botId: "b1", repos: [{ path: "/src/web" }, { path: "/src/new" }] });
 		expect(latest).toMatchObject({ repos: { names: ["web", "new"] }, done: true });
+	});
+
+	it("checks only newly picked folders on Continue, and blocks on one that isn't ready", async () => {
+		checkRepo.mockImplementation(async (path: string) => path === "/src/new"
+			? { path, name: "new", ready: false, gaps: [{ id: "not_git", options: [{ id: "create_github", recommended: true }, { id: "pick_other" }] }] }
+			: { path, name: "web", ready: true });
+		render(<Harness withBot={{ ...bot, repos: [usedRepo("/src/web", "web", "2026-11-30T00:00:00Z")] }} initial={{ role: { role: "quick" } }} />);
+		const card = screen.getByRole("group", { name: "Which repos should I work in?" });
+		await userEvent.click(within(card).getByRole("button", { name: /Open a local folder/ }));
+		await userEvent.click(within(card).getByRole("button", { name: "Continue" }));
+		expect(checkRepo.mock.calls.map(([path]) => path)).toEqual(["/src/new"]);
+		const setup = await screen.findByRole("group", { name: "new isn't a Git repo yet, and it isn't on GitHub." });
+		expect(within(setup).getAllByRole("button").map((button) => button.textContent)).toEqual([
+			expect.stringContaining("Create a GitHub repo and push it"),
+			expect.stringContaining("Pick another repo"),
+		]);
+		expect(replaceRepos).not.toHaveBeenCalled();
+		expect(latest.repos).toBeUndefined();
+
+		// B goes back to the repo question with that folder unpicked.
+		await userEvent.keyboard("b");
+		const again = screen.getByRole("group", { name: "Which repos should I work in?" });
+		expect(within(again).getByRole("button", { name: /new/ })).toHaveAttribute("aria-pressed", "false");
+		expect(within(again).getByRole("button", { name: /web/ })).toHaveAttribute("aria-pressed", "true");
+		expect(replaceRepos).not.toHaveBeenCalled();
+	});
+
+	it("shows why a folder can never be a bot repo and keeps the question open", async () => {
+		checkRepo.mockRejectedValue({ code: "BOT_FOLDER_NESTED_REPOS", message: "folder holds other repos: a, b" });
+		render(<Harness initial={{ role: { role: "quick" } }} />);
+		const card = screen.getByRole("group", { name: "Which repos should I work in?" });
+		await userEvent.click(within(card).getByRole("button", { name: /Open a local folder/ }));
+		await userEvent.click(within(card).getByRole("button", { name: "Continue" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("folder holds other repos: a, b");
+		expect(replaceRepos).not.toHaveBeenCalled();
 	});
 
 	it("opens the clone dialog from Clone a repo, by click or letter", async () => {

@@ -202,3 +202,45 @@ export function useDeleteBotInBackground() {
 export function botRepoInputs(repos: readonly BotRepo[]): BotRepoInput[] {
 	return repos.map((repo) => ({ name: repo.name, path: repo.path, setup: repo.setup }));
 }
+
+export type BotRepoCheck = components["schemas"]["BotRepoCheck"];
+export type BotRepoPlan = components["schemas"]["BotRepoPlan"];
+export type BotRepoSetupInput = components["schemas"]["BotRepoSetupInput"];
+export type BotRepoSetupResult = components["schemas"]["BotRepoSetupResult"];
+
+/**
+ * Whether a picked folder can join a bot as it is: a Git repo with an origin.
+ * One that isn't comes with its gaps and the ways to fix them; one that never
+ * can (inside another repo, holding repos) is an error.
+ */
+export async function checkBotRepo(path: string): Promise<BotRepoCheck> {
+	const { data, error } = await apiClient.POST("/api/v1/bots/repos/check", { body: { path } });
+	if (error) throw error;
+	return data.check;
+}
+
+/** Previews a setup option for a folder (the first commit, what it leaves out). Changes nothing. */
+export function useBotRepoPlan(input: BotRepoSetupInput, enabled: boolean) {
+	return useQuery({
+		queryKey: ["bots", "repo-plan", input] as const,
+		queryFn: async ({ signal }) => {
+			const { data, error } = await apiClient.POST("/api/v1/bots/repos/plan", { body: input, signal });
+			if (error) throw error;
+			return data.plan;
+		},
+		enabled,
+		retry: false,
+		placeholderData: (previous) => previous,
+	});
+}
+
+/** Runs a setup option (git init, first commit, GitHub repo, push) and checks the folder again. */
+export function useApplyBotRepoSetup() {
+	return useMutation({
+		mutationFn: async (input: BotRepoSetupInput) => {
+			const { data, error } = await apiClient.POST("/api/v1/bots/repos/apply", { body: input });
+			if (error) throw error;
+			return data.result;
+		},
+	});
+}
