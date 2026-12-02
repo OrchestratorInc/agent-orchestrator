@@ -10,6 +10,7 @@ import { Pressable } from "./ui/pressable";
 import { Input } from "./ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 import { SearchablePicker } from "./SearchablePicker";
+import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
 const SIZES: CoderSize[] = ["small", "medium", "large"];
 
@@ -46,7 +47,7 @@ export function CoderTemplatePicker({ orgId }: { orgId: string | undefined }) {
 
 	return (
 		<div className="flex flex-col gap-4 text-sm">
-			<div className={`flex items-end transition-[gap] duration-300 motion-reduce:transition-none ${supportsSize ? "gap-3" : "gap-0"}`}>
+			<div className={`flex items-end transition-[gap] duration-slow motion-reduce:transition-none ${supportsSize ? "gap-3" : "gap-0"}`}>
 				<div className="min-w-0 flex-1">
 					<div className="flex flex-col gap-2">
 						<span className="font-medium text-foreground">{t("coder.template.label", { defaultValue: "Template" })}</span>
@@ -70,7 +71,7 @@ export function CoderTemplatePicker({ orgId }: { orgId: string | undefined }) {
 							initial={reduceMotion ? false : { opacity: 0, width: 0, x: 12 }}
 							animate={{ opacity: 1, width: "48%", x: 0 }}
 							exit={reduceMotion ? undefined : { opacity: 0, width: 0, x: 12 }}
-							transition={{ duration: reduceMotion ? 0 : 0.28, ease: "easeOut" }}
+							transition={{ duration: reduceMotion ? 0 : MOTION_S.panel, ease: EASE_OUT }}
 							className="min-w-0 overflow-hidden"
 						>
 							<div className="flex flex-col gap-2">
@@ -112,6 +113,7 @@ export function CoderTemplatePicker({ orgId }: { orgId: string | undefined }) {
 							rows={4}
 							spellCheck={false}
 							placeholder={t("coder.startup.placeholder", { defaultValue: "# runs once the workspace is ready\nmake dev" })}
+							data-field="textarea"
 							className="w-full rounded-md border border-border bg-transparent px-3 py-2 font-mono text-xs text-foreground outline-none focus-visible:ring-1 focus-visible:ring-primary"
 						/>
 					) : null}
@@ -149,13 +151,13 @@ export function AdditionalRepositoriesPicker({ repos = [] }: { repos?: { label: 
 					initial={reduceMotion ? false : { opacity: 0, height: 0, y: -6 }}
 					animate={{ opacity: 1, height: "auto", y: 0 }}
 					exit={reduceMotion ? undefined : { opacity: 0, height: 0, y: -6 }}
-					transition={{ duration: reduceMotion ? 0 : 0.25, ease: "easeOut" }}
+					transition={{ duration: reduceMotion ? 0 : MOTION_S.slow, ease: EASE_OUT }}
 					className="min-w-0 overflow-hidden"
 				>
 					<div className="space-y-2 pt-2">
 						<span className="font-medium text-foreground">{t("coder.repos.label", { defaultValue: "Additional repositories" })}</span>
 						<div className="overflow-hidden rounded-md" aria-label={t("coder.repos.label", { defaultValue: "Additional repositories" })}>
-							<div className="flex transition-transform duration-300 ease-out motion-reduce:transition-none" style={{ transform: `translateX(-${activeRepoIndex * 100}%)` }}>
+							<div className="flex transition-transform duration-slow ease-out motion-reduce:transition-none" style={{ transform: `translateX(-${activeRepoIndex * 100}%)` }}>
 								{extraRepos.map((repo, index) => (
 									// eslint-disable-next-line react/no-array-index-key
 									<div key={index} className="flex w-full shrink-0 items-center gap-2 rounded-md border border-border bg-[var(--color-bg-import-card)] p-2">
@@ -199,7 +201,7 @@ export function AdditionalRepositoriesPicker({ repos = [] }: { repos?: { label: 
 									initial={reduceMotion ? false : { opacity: 0, height: 0, y: -6 }}
 									animate={{ opacity: 1, height: "auto", y: 0 }}
 									exit={reduceMotion ? undefined : { opacity: 0, height: 0, y: -6 }}
-									transition={{ duration: reduceMotion ? 0 : 0.22, ease: "easeOut" }}
+									transition={{ duration: reduceMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 									className="overflow-hidden"
 								>
 									<div className="flex items-center justify-end gap-2 text-xs text-muted-foreground">

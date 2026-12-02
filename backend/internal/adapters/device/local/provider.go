@@ -49,6 +49,9 @@ const (
 type Config struct {
 	DataDir string
 	Log     *slog.Logger
+	// AOCommand is the ao executable a lease's command runs to start its
+	// device again after it was shut down for going unused; empty is "ao".
+	AOCommand string
 }
 
 // Provider is the local DeviceProvider.
@@ -80,6 +83,17 @@ type Provider struct {
 	// in the hub, so a restarted hub would stream at full size (~90 Mbit/s for
 	// a simulator) until something asked again; they are put back instead.
 	tuned map[string]tunedStream
+	// bootIDs holds the boot each leased simulator was on when last seen
+	// running, and ownBoots the simulators this provider is booting, whose
+	// next boot is expected (see NoteBooted). replacingHub guards against a
+	// second replacement while one runs; replaceAgain records a newer boot
+	// seen during one, which runs one more replacement after it.
+	bootIDs      map[string]string
+	ownBoots     map[string]bool
+	replacingHub bool
+	replaceAgain bool
+	// replaceHub stops the hub and starts a new one; a variable for tests.
+	replaceHub func()
 }
 
 type tunedStream struct {
@@ -98,7 +112,10 @@ type hubProcess struct {
 	ready atomic.Bool
 }
 
-var _ ports.DeviceProvider = (*Provider)(nil)
+var (
+	_ ports.DeviceProvider      = (*Provider)(nil)
+	_ ports.DeviceAgentActivity = (*Provider)(nil)
+)
 
 // New returns a provider that starts nothing until EnsureReady.
 func New(cfg Config) *Provider {
@@ -107,7 +124,7 @@ func New(cfg Config) *Provider {
 		log = slog.Default()
 	}
 	life, stopLife := context.WithCancel(context.Background())
-	return &Provider{
+	p := &Provider{
 		cfg:      cfg,
 		log:      log,
 		life:     life,
@@ -118,6 +135,8 @@ func New(cfg Config) *Provider {
 			return process.CommandContext(ctx, name, args...).CombinedOutput()
 		},
 	}
+	p.replaceHub = p.restartHub
+	return p
 }
 
 // Name is the provider id shown to users.
@@ -224,6 +243,10 @@ func (p *Provider) EnsureReady(ctx context.Context) error {
 		return err
 	}
 	p.stopStaleHub(hubTool.entryPath(root))
+	// Read before the hub starts: its helpers are made for these boots or
+	// later ones, so a reboot from here on reads as a change (at worst one
+	// restart too many, never one missed).
+	boots := p.currentBoots(ctx)
 	hub, err := p.startHub(ctx, nodePath, hubTool.entryPath(root))
 	if err != nil {
 		if p.life.Err() != nil {
@@ -239,6 +262,7 @@ func (p *Provider) EnsureReady(ctx context.Context) error {
 		return errProviderClosed
 	}
 	p.hub = hub
+	p.storeBootsLocked(boots)
 	if p.tuned == nil {
 		// A restarted daemon: put back what the last one had set.
 		p.tuned = p.loadTuned()
@@ -649,9 +673,14 @@ func (p *Provider) listReport(ctx context.Context) ([]ports.DeviceInfo, map[port
 		}
 		out = append(out, ports.DeviceInfo{ID: d.ID, Name: d.Name, Platform: ports.DevicePlatform(d.Platform), Version: d.Version, Booted: d.Booted, Tablet: tabletModel(d.DeviceFrame)})
 	}
-	sims, simErr := p.unlistedSimulators(ctx, out)
+	sims, bootIDs, simErr := p.unlistedSimulators(ctx, out)
 	if simErr != nil {
 		fail(ports.DevicePlatformIOS, simErr.Error())
+	}
+	for i := range out {
+		if out[i].Platform == ports.DevicePlatformIOS {
+			out[i].BootID = bootIDs[out[i].ID]
+		}
 	}
 	emus, emuErr := p.unlistedEmulators(ctx, out)
 	if emuErr != nil {
@@ -667,16 +696,17 @@ func (p *Provider) listReport(ctx context.Context) ([]ports.DeviceInfo, map[port
 }
 
 // unlistedSimulators returns the iOS Simulators `simctl` knows and the hub
-// does not. The hub lists a simulator only once it has been booted, so on a
-// fresh Xcode install, or for one just created, its list is empty; the hub
-// still boots any simulator by id.
-func (p *Provider) unlistedSimulators(ctx context.Context, listed []ports.DeviceInfo) ([]ports.DeviceInfo, error) {
+// does not, and each simulator's boot (its lastUsedAt, which simctl moves on
+// every boot) by UDID. The hub lists a simulator only once it has been booted,
+// so on a fresh Xcode install, or for one just created, its list is empty; the
+// hub still boots any simulator by id.
+func (p *Provider) unlistedSimulators(ctx context.Context, listed []ports.DeviceInfo) ([]ports.DeviceInfo, map[string]string, error) {
 	if runtime.GOOS != "darwin" {
-		return nil, nil
+		return nil, nil, nil
 	}
 	out, err := p.run(ctx, "xcrun", "simctl", "list", "devices", "available", "-j")
 	if err != nil {
-		return nil, fmt.Errorf("simctl list devices: %w", err)
+		return nil, nil, fmt.Errorf("simctl list devices: %w", err)
 	}
 	var parsed struct {
 		Devices map[string][]struct {
@@ -684,11 +714,13 @@ func (p *Provider) unlistedSimulators(ctx context.Context, listed []ports.Device
 			Name       string `json:"name"`
 			State      string `json:"state"`
 			DeviceType string `json:"deviceTypeIdentifier"`
+			LastUsedAt string `json:"lastUsedAt"`
 		} `json:"devices"`
 	}
 	if err := json.Unmarshal(out, &parsed); err != nil {
-		return nil, fmt.Errorf("simctl list devices: %w", err)
+		return nil, nil, fmt.Errorf("simctl list devices: %w", err)
 	}
+	bootIDs := map[string]string{}
 	known := make(map[string]bool, len(listed))
 	for _, d := range listed {
 		known[d.ID] = true
@@ -700,13 +732,14 @@ func (p *Provider) unlistedSimulators(ctx context.Context, listed []ports.Device
 			continue
 		}
 		for _, sim := range sims {
+			bootIDs[sim.UDID] = sim.LastUsedAt
 			if !known[sim.UDID] {
-				extra = append(extra, ports.DeviceInfo{ID: sim.UDID, Name: sim.Name, Platform: ports.DevicePlatformIOS, Version: version, Booted: sim.State == "Booted", Tablet: tabletModel(sim.DeviceType)})
+				extra = append(extra, ports.DeviceInfo{ID: sim.UDID, Name: sim.Name, Platform: ports.DevicePlatformIOS, Version: version, Booted: sim.State == "Booted", Tablet: tabletModel(sim.DeviceType), BootID: sim.LastUsedAt})
 			}
 		}
 	}
 	sort.Slice(extra, func(i, j int) bool { return extra[i].Name < extra[j].Name })
-	return extra, nil
+	return extra, bootIDs, nil
 }
 
 // unlistedEmulators returns the Android Virtual Devices the SDK knows and the
@@ -936,6 +969,17 @@ func (p *Provider) Boot(ctx context.Context, device ports.DeviceInfo) (ports.Dev
 		return device, nil
 	}
 	startedHere := !device.Booted
+	// The expected-boot mark only covers this call: a boot that does not finish
+	// must not let a later boot outside AO pass as this one (cleared below),
+	// and one that does clears it with its recorded boot.
+	expected := false
+	defer func() {
+		if expected {
+			p.mu.Lock()
+			delete(p.ownBoots, device.ID)
+			p.mu.Unlock()
+		}
+	}()
 	if device.Platform == ports.DevicePlatformIOS && startedHere {
 		// The listed state can be seconds old: a simulator another open just
 		// booted, or one started from Xcode, must not be reset (the reset shuts
@@ -944,6 +988,10 @@ func (p *Provider) Boot(ctx context.Context, device ports.DeviceInfo) (ports.Dev
 			startedHere = false
 			device.Booted = true
 		} else {
+			// This boot gets a fresh helper below, so it must not count as one
+			// that happened behind AO's back (see NoteBooted).
+			p.expectBoot(device.ID)
+			expected = true
 			p.resetSimulatorHelper(ctx, device)
 		}
 	}
@@ -967,6 +1015,14 @@ func (p *Provider) Boot(ctx context.Context, device ports.DeviceInfo) (ports.Dev
 		device.ID = res.ID
 	}
 	device.Booted = true
+	// The boot the fresh helper below is made for, read before the helper is:
+	// a reboot after this reads as a change once Boot ends.
+	helperBoot := ""
+	if expected {
+		helperBoot = p.currentBoots(ctx)[device.ID]
+		// The device service records it as the boot AO started.
+		device.BootID = helperBoot
+	}
 	if device.Platform == ports.DevicePlatformIOS {
 		// Booting alone does not attach a stream helper; the grid start does
 		// both and is idempotent for a booted simulator.
@@ -991,6 +1047,18 @@ func (p *Provider) Boot(ctx context.Context, device ports.DeviceInfo) (ports.Dev
 		p.awaitLiveStream(ctx, device)
 	}
 	p.restoreQuality(ctx, device)
+	// Storing the helper's boot and clearing the expected-boot mark happen
+	// together: a newer boot seen between the two would be recorded while
+	// still excused by the mark, and never acted on.
+	p.mu.Lock()
+	if helperBoot != "" {
+		p.storeBootsLocked(map[string]string{device.ID: helperBoot})
+	}
+	if expected {
+		delete(p.ownBoots, device.ID)
+		expected = false
+	}
+	p.mu.Unlock()
 	return device, nil
 }
 
@@ -1019,6 +1087,152 @@ func (p *Provider) simulatorBooted(ctx context.Context, udid string) (booted, kn
 		}
 	}
 	return false, false
+}
+
+// expectBoot marks a simulator this provider is about to boot.
+func (p *Provider) expectBoot(udid string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.ownBoots == nil {
+		p.ownBoots = map[string]bool{}
+	}
+	p.ownBoots[udid] = true
+}
+
+// NoteBooted is told which boot a leased device is on each time the device
+// service looks at it. The hub's stream helper for a simulator outlives its
+// shutdown and keeps that boot's touch input; resetSimulatorHelper replaces it
+// for boots that go through Boot, but a simulator booted any other way (an
+// agent's `xcrun simctl boot` or `expo run:ios`, Xcode) got the old helper
+// back: video came, and every touch went nowhere until the hub restarted. So
+// a running simulator found on a boot this provider did not start gets the
+// hub replaced, which gives every simulator a fresh helper; viewers reconnect.
+// Boots are recorded whenever the helpers are known to belong to them, when a
+// hub starts and when Boot makes one (see storeBootsLocked), so a reboot nobody was
+// watching is caught on the next look; a simulator first seen later (one
+// created after the hub started) only has its boot recorded then.
+func (p *Provider) NoteBooted(device ports.DeviceInfo) {
+	if device.Platform != ports.DevicePlatformIOS || !device.Booted || device.BootID == "" {
+		return
+	}
+	p.mu.Lock()
+	if p.bootIDs == nil {
+		p.bootIDs = map[string]string{}
+	}
+	previous, seen := p.bootIDs[device.ID]
+	// Only a newer boot says anything: a look that listed before another one
+	// (an older boot, or the same) must not move the record back or restart
+	// a hub that was already replaced.
+	if seen && !newerBoot(device.BootID, previous) {
+		p.mu.Unlock()
+		return
+	}
+	p.bootIDs[device.ID] = device.BootID
+	// A first sighting only records. A boot Boot is still running is
+	// expected: Boot records it and clears the mark when it ends.
+	if !seen || p.ownBoots[device.ID] || p.hub == nil || p.closed {
+		p.mu.Unlock()
+		return
+	}
+	if p.replacingHub {
+		// The running replacement's helpers may already belong to the boot
+		// before this one: replace once more when it ends.
+		p.replaceAgain = true
+		p.mu.Unlock()
+		return
+	}
+	p.replacingHub = true
+	p.mu.Unlock()
+	p.log.Info("simulator booted outside AO; restarting the device hub for fresh touch input", "device", device.ID)
+	go p.runReplacements() //nolint:gosec // G118: outlives the request that noticed the boot
+}
+
+// runReplacements replaces the hub, and again while a newer boot was seen
+// during the last replacement, then clears replacingHub.
+func (p *Provider) runReplacements() {
+	for {
+		p.replaceHub()
+		p.mu.Lock()
+		again := p.replaceAgain && !p.closed
+		p.replaceAgain = false
+		if !again {
+			p.replacingHub = false
+			p.mu.Unlock()
+			return
+		}
+		p.mu.Unlock()
+		p.log.Info("simulator booted again during the device hub restart; restarting it once more")
+	}
+}
+
+// newerBoot reports whether boot a came after boot b. Boots are simctl's
+// lastUsedAt times; any other value counts as newer whenever it differs.
+func newerBoot(a, b string) bool {
+	ta, errA := time.Parse(time.RFC3339, a)
+	tb, errB := time.Parse(time.RFC3339, b)
+	if errA != nil || errB != nil {
+		return a != b
+	}
+	return ta.After(tb)
+}
+
+// currentBoots reads each simulator's boot now (simctl's lastUsedAt) by
+// UDID; nil when simctl cannot say.
+func (p *Provider) currentBoots(ctx context.Context) map[string]string {
+	_, boots, err := p.unlistedSimulators(ctx, nil)
+	if err != nil {
+		return nil
+	}
+	return boots
+}
+
+// storeBootsLocked records boots read before the hub's helpers for them were
+// made, as the boots those helpers belong to: when a hub starts (every helper
+// is new) and when Boot has made a simulator's helper. Callers hold p.mu.
+func (p *Provider) storeBootsLocked(boots map[string]string) {
+	if len(boots) == 0 {
+		return
+	}
+	if p.bootIDs == nil {
+		p.bootIDs = map[string]string{}
+	}
+	for id, boot := range boots {
+		if boot != "" {
+			p.bootIDs[id] = boot
+		}
+	}
+}
+
+// restartHub stops the running hub and starts a new one, whose stream helpers
+// are fresh. Each device's stream quality is put back by EnsureReady.
+// runReplacements owns replacingHub around it.
+func (p *Provider) restartHub() {
+	p.mu.Lock()
+	hub, closed := p.hub, p.closed
+	p.mu.Unlock()
+	if hub == nil || closed {
+		return
+	}
+	// Cancelled on purpose: the exit watcher does not revive it.
+	hub.cancel()
+	select {
+	case <-hub.done:
+	case <-time.After(5 * time.Second):
+	}
+	p.mu.Lock()
+	if p.hub == hub {
+		p.hub = nil
+	}
+	p.mu.Unlock()
+	ctx, cancel := context.WithTimeout(p.life, 2*time.Minute)
+	defer cancel()
+	if err := p.EnsureReady(ctx); err != nil {
+		if errors.Is(err, errProviderClosed) {
+			return
+		}
+		p.log.Warn("restart device hub after an outside boot", "err", err)
+		go p.reviveHub()
+	}
 }
 
 // resetSimulatorHelper drops the hub's stream helper for a simulator that is
@@ -1159,8 +1373,12 @@ func (p *Provider) AgentControl(device ports.DeviceInfo, sessionID string) (port
 	if !safeLeaseToken.MatchString(sessionID) || !safeLeaseToken.MatchString(device.ID) {
 		return ports.DeviceAgentControl{}, fmt.Errorf("session or device id %q has characters a lease command cannot carry", sessionID)
 	}
-	path := filepath.Join(p.stateRoot(), "leases", sessionID, "agent-device")
-	if err := writeLeaseWrapper(path, p.ShimPath(), []string{"--platform", string(device.Platform), selector, device.ID, "--session", "ao-" + sessionID}); err != nil {
+	path := filepath.Join(p.leaseDir(sessionID), "agent-device")
+	aoCommand := p.cfg.AOCommand
+	if aoCommand == "" {
+		aoCommand = "ao"
+	}
+	if err := writeLeaseWrapper(path, p.ShimPath(), []string{"--platform", string(device.Platform), selector, device.ID, "--session", "ao-" + sessionID}, aoCommand, sessionID); err != nil {
 		return ports.DeviceAgentControl{}, err
 	}
 	return ports.DeviceAgentControl{Command: path}, nil
@@ -1173,11 +1391,171 @@ func (p *Provider) RevokeControl(sessionID string) error {
 	if !safeLeaseToken.MatchString(sessionID) {
 		return fmt.Errorf("session id %q has characters a lease command cannot carry", sessionID)
 	}
-	path := filepath.Join(p.stateRoot(), "leases", sessionID, "agent-device")
+	path := filepath.Join(p.leaseDir(sessionID), "agent-device")
 	if _, err := os.Stat(path); os.IsNotExist(err) {
 		return nil
 	}
-	return writeRevokedWrapper(path)
+	// The command is revoked whatever happens to the marker: a released lease's
+	// command must not wake or drive the device again.
+	var markerErr error
+	if err := os.Remove(filepath.Join(p.leaseDir(sessionID), leaseAsleepFile)); err != nil && !os.IsNotExist(err) {
+		markerErr = fmt.Errorf("remove the asleep marker: %w", err)
+	}
+	return errors.Join(writeRevokedWrapper(path), markerErr)
+}
+
+// deviceTools are the programs an agent builds, runs and drives a device with
+// outside AO (step 2 of the device guide): one of them naming the device's id
+// means work is under way on it.
+var deviceTools = map[string]bool{
+	"xcodebuild": true, "xcrun": true, "simctl": true, "adb": true,
+	"node": true, "maestro": true, "idb": true, "fastlane": true,
+}
+
+// DeviceInUse reports whether a build, test, install or log tool outside AO
+// is running against the device now: xcodebuild -destination id=<udid>, simctl
+// or adb naming it, npx expo run:ios --device <udid>, and the like. AO's own
+// processes (the daemon, the device hub, agent-device) do not count, nor do
+// the processes inside a simulator, whose paths hold its UDID too. A process
+// table that cannot be read counts as in use: unknown, so not shut down.
+func (p *Provider) DeviceInUse(ctx context.Context, device ports.DeviceInfo) bool {
+	if device.ID == "" {
+		return false
+	}
+	out, err := p.run(ctx, "ps", "-axww", "-o", "pid=,ppid=,args=")
+	if err != nil {
+		return true
+	}
+	type proc struct {
+		ppid int
+		args string
+	}
+	procs := map[int]proc{}
+	for _, line := range strings.Split(string(out), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 3 {
+			continue
+		}
+		pid, err1 := strconv.Atoi(fields[0])
+		ppid, err2 := strconv.Atoi(fields[1])
+		if err1 != nil || err2 != nil {
+			continue
+		}
+		procs[pid] = proc{ppid: ppid, args: strings.Join(fields[2:], " ")}
+	}
+	// isTool reads the program, or the script an interpreter runs (maestro and
+	// other tools are shell scripts: /bin/sh /usr/local/bin/maestro test ...).
+	isTool := func(args string) bool {
+		words := strings.Fields(args)
+		for i := 0; i < len(words) && i < 2; i++ {
+			if deviceTools[filepath.Base(words[i])] {
+				return true
+			}
+		}
+		return false
+	}
+	// aoHelper reads the program or script the same way: the device hub's
+	// entry point, or agent-device (its pinned entry point, AO's shim, or a
+	// lease's command). An argument that merely mentions them (a project under
+	// /work/agent-device-tests) does not count.
+	aoHelper := func(args string) bool {
+		words := strings.Fields(args)
+		for i := 0; i < len(words) && i < 2; i++ {
+			w := words[i]
+			switch filepath.Base(w) {
+			case "agent-device", "agent-device.mjs":
+				return true
+			case "cli.mjs":
+				if strings.Contains(w, "/expo-device-hub/") {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	// ours reports whether a tool process is AO's own work: under the device
+	// hub or agent-device, or one the daemon itself ran (xcrun simctl ..., and
+	// the simctl that xcrun starts), reached from the daemon through tools
+	// only. An agent's tools descend from the daemon too, through its pty or
+	// chat host and the agent's shell, and are not AO's.
+	self := os.Getpid()
+	ours := func(pid int) bool {
+		toolsOnly := true
+		for range 64 { // a cycle or a deep tree is not AO's
+			pr, ok := procs[pid]
+			if !ok || pid <= 1 {
+				return false
+			}
+			if aoHelper(pr.args) {
+				return true
+			}
+			if !isTool(pr.args) {
+				toolsOnly = false
+			}
+			if pr.ppid == self {
+				return toolsOnly
+			}
+			pid = pr.ppid
+		}
+		return false
+	}
+	names := []string{device.ID}
+	if device.Platform == ports.DevicePlatformIOS && device.Name != "" {
+		names = append(names, "name="+device.Name)
+	}
+	for pid, pr := range procs {
+		if !isTool(pr.args) {
+			continue
+		}
+		named := false
+		for _, n := range names {
+			if strings.Contains(pr.args, n) {
+				named = true
+				break
+			}
+		}
+		if named && !ours(pid) {
+			return true
+		}
+	}
+	return false
+}
+
+// leaseDir holds one session's agent command and its activity files.
+func (p *Provider) leaseDir(sessionID string) string {
+	return filepath.Join(p.stateRoot(), "leases", sessionID)
+}
+
+// AgentLastUsed is when the session's agent last ran its device command: the
+// command touches a file each run.
+func (p *Provider) AgentLastUsed(sessionID string) time.Time {
+	if !safeLeaseToken.MatchString(sessionID) {
+		return time.Time{}
+	}
+	info, err := os.Stat(filepath.Join(p.leaseDir(sessionID), leaseUsedFile))
+	if err != nil {
+		return time.Time{}
+	}
+	return info.ModTime()
+}
+
+// SetAgentAsleep marks the session's device asleep, so its command starts it
+// again before running, or awake.
+func (p *Provider) SetAgentAsleep(sessionID string, asleep bool) error {
+	if !safeLeaseToken.MatchString(sessionID) {
+		return fmt.Errorf("session id %q has characters a lease command cannot carry", sessionID)
+	}
+	marker := filepath.Join(p.leaseDir(sessionID), leaseAsleepFile)
+	if !asleep {
+		if err := os.Remove(marker); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
+	if err := os.MkdirAll(p.leaseDir(sessionID), 0o750); err != nil {
+		return err
+	}
+	return os.WriteFile(marker, nil, 0o600)
 }
 
 // ReleaseControl closes agent-device sessions AO opened on this device for

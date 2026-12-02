@@ -20,6 +20,8 @@ type fakeAutomationService struct {
 	updated automationsvc.UpdateInput
 	items   []domain.Automation
 	deleted domain.AutomationID
+	called  automationsvc.CallInput
+	result  automationsvc.CallResult
 }
 
 func (f *fakeAutomationService) Create(_ context.Context, input automationsvc.CreateInput) (domain.Automation, error) {
@@ -44,10 +46,53 @@ func (f *fakeAutomationService) Runs(_ context.Context, filter domain.Automation
 	return domain.AutomationRunPage{}, nil
 }
 
+func (f *fakeAutomationService) Call(_ context.Context, key string, in automationsvc.CallInput) (automationsvc.CallResult, error) {
+	f.called = in
+	return f.result, nil
+}
+
 func automationTestRouter(service AutomationService) http.Handler {
 	r := chi.NewRouter()
-	(&AutomationsController{Svc: service}).Register(r)
+	c := &AutomationsController{Svc: service}
+	c.Register(r)
+	c.RegisterHook(r)
 	return r
+}
+
+func TestHookCallStatusAndBodyLimit(t *testing.T) {
+	service := &fakeAutomationService{}
+	router := automationTestRouter(service)
+	for _, tc := range []struct {
+		result automationsvc.CallResult
+		body   string
+		status int
+	}{
+		{automationsvc.CallResult{Status: domain.AutomationCallAccepted, RunID: "automation-run-1"}, `{"a":1}`, http.StatusAccepted},
+		{automationsvc.CallResult{Status: domain.AutomationCallIgnored}, `{"a":1}`, http.StatusOK},
+		{automationsvc.CallResult{}, strings.Repeat("x", maxHookBodyBytes+1), http.StatusRequestEntityTooLarge},
+	} {
+		service.result = tc.result
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/hooks/key?x=1", strings.NewReader(tc.body)))
+		if rec.Code != tc.status {
+			t.Fatalf("status=%d want %d body=%s", rec.Code, tc.status, rec.Body.String())
+		}
+	}
+	if string(service.called.Body) != `{"a":1}` || service.called.Query.Get("x") != "1" {
+		t.Fatalf("call input=%+v", service.called)
+	}
+	rec := httptest.NewRecorder()
+	(&AutomationsController{}).call(rec, httptest.NewRequest(http.MethodPost, "/hooks/key", strings.NewReader(`{}`)))
+	if rec.Code != http.StatusNotImplemented || !strings.Contains(rec.Body.String(), `"HOOKS_UNAVAILABLE"`) {
+		t.Fatalf("no service: status=%d body=%s, want 501 HOOKS_UNAVAILABLE", rec.Code, rec.Body.String())
+	}
+}
+
+func TestAutomationResponseHidesHookSecret(t *testing.T) {
+	raw, _ := json.Marshal(automationResponse(domain.Automation{Trigger: domain.AutomationTriggerCall, HookKey: "k", HookSecret: "s3cret", HookSignatureHeader: "X-Sig"}))
+	if strings.Contains(string(raw), "s3cret") || !strings.Contains(string(raw), `"hookSecretSet":true`) {
+		t.Fatalf("response=%s", raw)
+	}
 }
 
 // Request decoding must preserve the schedule choice and route through the
@@ -73,6 +118,26 @@ func TestAutomationsCreateReturnsDefinition(t *testing.T) {
 	var response AutomationEnvelope
 	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil || response.Automation.ID != "automation-1" || response.Automation.TemplateID != "daily_pr_review_v1" || response.Automation.UseCase != "pr_review" || response.Automation.Model != "gpt-5" || response.Automation.Effort != "high" {
 		t.Fatalf("response=%#v err=%v", response, err)
+	}
+}
+
+// The card names the run that later occurrences wait behind, so the API keeps
+// it apart from the newest run.
+func TestAutomationGetReturnsBlockingRun(t *testing.T) {
+	session := domain.SessionID("worker-1")
+	service := &fakeAutomationService{items: []domain.Automation{{
+		ID:        "automation-1",
+		LatestRun: &domain.AutomationRun{ID: "today", Status: domain.AutomationRunPending},
+		ActiveRun: &domain.AutomationRun{ID: "yesterday", Status: domain.AutomationRunRunning, SessionID: &session},
+	}}}
+	rec := httptest.NewRecorder()
+	automationTestRouter(service).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/automations/automation-1", nil))
+	var response AutomationEnvelope
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s err=%v", rec.Code, rec.Body.String(), err)
+	}
+	if active := response.Automation.ActiveRun; active == nil || active.ID != "yesterday" || active.SessionID != "worker-1" || response.Automation.LatestRun.ID != "today" {
+		t.Fatalf("automation=%#v", response.Automation)
 	}
 }
 

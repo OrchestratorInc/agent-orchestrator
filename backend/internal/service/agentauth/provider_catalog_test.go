@@ -2,13 +2,23 @@ package agentauth
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"testing"
 	"time"
 )
+
+const openCodeTestCatalog = `{
+	"zeta": {"id": "zeta", "name": "Zeta AI", "env": ["ZETA_API_KEY"], "models": {"zeta-2": {}, "zeta-1": {}}},
+	"google": {"id": "google", "name": "Google", "env": ["GOOGLE_API_KEY", "GEMINI_API_KEY"], "models": {"gemini-2.5-pro": {}}},
+	"azure": {"id": "azure", "name": "Azure", "env": ["AZURE_RESOURCE_NAME", "AZURE_API_KEY"], "models": {}},
+	"Bad ID": {"id": "bad", "name": "Bad", "env": ["BAD_API_KEY"], "models": {}}
+}`
 
 func writeOpenCodeCatalog(t *testing.T) (dataDir string) {
 	t.Helper()
@@ -16,16 +26,10 @@ func writeOpenCodeCatalog(t *testing.T) (dataDir string) {
 	dataDir = t.TempDir()
 	t.Setenv("XDG_CACHE_HOME", cache)
 	t.Setenv("OPENCODE_DATA_DIR", dataDir)
-	catalog := `{
-		"zeta": {"id": "zeta", "name": "Zeta AI", "env": ["ZETA_API_KEY"], "models": {"zeta-2": {}, "zeta-1": {}}},
-		"google": {"id": "google", "name": "Google", "env": ["GOOGLE_API_KEY", "GEMINI_API_KEY"], "models": {"gemini-2.5-pro": {}}},
-		"azure": {"id": "azure", "name": "Azure", "env": ["AZURE_RESOURCE_NAME", "AZURE_API_KEY"], "models": {}},
-		"Bad ID": {"id": "bad", "name": "Bad", "env": ["BAD_API_KEY"], "models": {}}
-	}`
 	if err := os.MkdirAll(filepath.Join(cache, "opencode"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(cache, "opencode", "models.json"), []byte(catalog), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(cache, "opencode", "models.json"), []byte(openCodeTestCatalog), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return dataDir
@@ -84,6 +88,101 @@ func TestOpenCodeCatalogKeyIsSavedInNativeStore(t *testing.T) {
 	}
 	if _, err := svc.StartLoginWithOptions(t.Context(), "opencode", "native", "", LoginOptions{Provider: "zeta"}); err == nil {
 		t.Fatal("accepted a provider for a native login")
+	}
+}
+
+func TestOpenCodeV2CatalogKeyIsImportedThroughItsCLI(t *testing.T) {
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skip("needs /bin/sh")
+	}
+	// OpenCode 1's models.json is not OpenCode 2's catalog.
+	writeOpenCodeCatalog(t)
+	dataHome := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", dataHome)
+	if methods := loginMethods("opencode-v2"); len(methods) == 0 || methods[0].ID != "anthropic_key" {
+		t.Fatalf("OpenCode 2 methods without its own catalog = %+v", methods)
+	}
+	dbDir := filepath.Join(dataHome, "opencode-v2-home", "opencode")
+	if err := os.MkdirAll(dbDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", filepath.Join(dbDir, "opencode.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	// Like OpenCode's own, so each write lands in the write-ahead log.
+	if _, err := db.Exec(`PRAGMA journal_mode=WAL`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL, time_created INTEGER, time_updated INTEGER)`); err != nil {
+		t.Fatal(err)
+	}
+	// Before OpenCode 2 has fetched the catalog, the fixed methods remain.
+	if methods := loginMethods("opencode-v2"); len(methods) == 0 || methods[0].ID != "anthropic_key" {
+		t.Fatalf("OpenCode 2 methods before its catalog is cached = %+v", methods)
+	}
+	value, _ := json.Marshal(map[string]any{"updatedAt": 1, "digest": "x", "body": openCodeTestCatalog})
+	if _, err := db.Exec(`INSERT INTO kv (key, value) VALUES (?, ?)`, "models-dev:v2:catalog", string(value)); err != nil {
+		t.Fatal(err)
+	}
+	methods := loginMethods("opencode-v2")
+	if len(methods) != 2 || methods[0].ID != catalogKeyMethod || !methods[0].Secret || methods[1].ID != "native" {
+		t.Fatalf("OpenCode 2 methods = %+v", methods)
+	}
+	if providers, ok := catalogProviders("opencode-v2"); !ok || len(providers) != 2 || providers[0].ID != "google" || providers[1].ID != "zeta" {
+		t.Fatalf("OpenCode 2 catalog = %+v, %v", providers, ok)
+	}
+	svc := NewWithAgentResolver(foundExecutable("opencode"), nil, nil, t.TempDir())
+	calls, capture := fakeOpenCodeV2Auth(t, svc, 0)
+	if _, err := svc.StartLoginWithOptions(t.Context(), "opencode-v2", catalogKeyMethod, "zeta-secret", LoginOptions{Provider: "zeta"}); err != nil {
+		t.Fatal(err)
+	}
+	checkOpenCodeV2Import(t, *calls, capture, "zeta", "zeta-secret")
+	if _, err := svc.StartLoginWithOptions(t.Context(), "opencode-v2", catalogKeyMethod, "secret", LoginOptions{Provider: "azure"}); err == nil {
+		t.Fatal("accepted a provider that needs more than a key")
+	}
+}
+
+// fakeOpenCodeV2Auth stands in for OpenCode 2's `auth import` and `auth
+// switch`. It records each call's arguments, and the import's stdin and
+// XDG_DATA_HOME in capture; switch exits with switchExit.
+func fakeOpenCodeV2Auth(t *testing.T, svc *Service, switchExit int) (calls *[][]string, capture string) {
+	t.Helper()
+	calls, capture = &[][]string{}, t.TempDir()
+	svc.commandContext = func(ctx context.Context, _ string, args ...string) *exec.Cmd {
+		*calls = append(*calls, args)
+		if len(args) > 1 && args[1] == "switch" {
+			return exec.CommandContext(ctx, "/bin/sh", "-c", `echo "no such credential" >&2; exit "$0"`, strconv.Itoa(switchExit))
+		}
+		return exec.CommandContext(ctx, "/bin/sh", "-c", `cat > "$0/import.json" && printf %s "$XDG_DATA_HOME" > "$0/home"`, capture)
+	}
+	return calls, capture
+}
+
+// checkOpenCodeV2Import checks that key was imported for provider in OpenCode
+// 2's data home, then selected by the imported credential's ID.
+func checkOpenCodeV2Import(t *testing.T, calls [][]string, capture, provider, key string) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(capture, "import.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var credentials []struct {
+		ID            string `json:"id"`
+		IntegrationID string `json:"integrationID"`
+		Value         struct{ Type, Key string }
+	}
+	if err := json.Unmarshal(data, &credentials); err != nil || len(credentials) != 1 || credentials[0].ID == "" ||
+		credentials[0].IntegrationID != provider || credentials[0].Value.Type != "key" || credentials[0].Value.Key != key {
+		t.Fatalf("import payload = %s, %v", data, err)
+	}
+	want := [][]string{{"auth", "import", "--standalone"}, {"auth", "switch", provider, credentials[0].ID, "--standalone"}}
+	if len(calls) != len(want) || !slices.Equal(calls[0], want[0]) || !slices.Equal(calls[1], want[1]) {
+		t.Fatalf("calls = %v, want %v", calls, want)
+	}
+	if home, err := os.ReadFile(filepath.Join(capture, "home")); err != nil || filepath.Base(string(home)) != "opencode-v2-home" {
+		t.Fatalf("XDG_DATA_HOME = %q, %v", home, err)
 	}
 }
 
@@ -192,5 +291,34 @@ func TestOMPCatalogKeyIsImportedThroughItsCLI(t *testing.T) {
 	}
 	if _, err := svc.StartLoginWithOptions(t.Context(), "omp", catalogKeyMethod, "!cat ~/.ssh/id_rsa", LoginOptions{Provider: "openrouter"}); err == nil {
 		t.Fatal("accepted a key OMP would run as a shell command")
+	}
+}
+
+func TestFailedCatalogLoadIsRetriedAfterADelay(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "opencode.db")
+	stamp := catalogStamp{modTime: time.Unix(1, 0), size: 1}
+	set := func(entry catalogCacheEntry) {
+		catalogCacheMu.Lock()
+		catalogCache[path] = entry
+		catalogCacheMu.Unlock()
+	}
+	t.Cleanup(func() {
+		catalogCacheMu.Lock()
+		delete(catalogCache, path)
+		catalogCacheMu.Unlock()
+	})
+	// A catalog that loaded with no providers stays loaded.
+	set(catalogCacheEntry{stamp: stamp})
+	if _, ok := cachedCatalog(path, stamp); !ok {
+		t.Fatal("an empty catalog that loaded was not cached")
+	}
+	// A failed load stands until its retry time, even with the same stamp.
+	set(catalogCacheEntry{stamp: stamp, retryAt: time.Now().Add(time.Hour)})
+	if _, ok := cachedCatalog(path, stamp); !ok {
+		t.Fatal("a failed load was retried before its delay")
+	}
+	set(catalogCacheEntry{stamp: stamp, retryAt: time.Now().Add(-time.Second)})
+	if _, ok := cachedCatalog(path, stamp); ok {
+		t.Fatal("a failed load was not retried after its delay")
 	}
 }

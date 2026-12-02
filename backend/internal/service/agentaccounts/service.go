@@ -76,10 +76,20 @@ type Service struct {
 	loginConfirmed func(domain.AgentAccount, time.Time)
 	keyCheck       KeyCheck
 	uiLogin        UILogin
+	customEndpoint func(domain.AgentAccountProvider) bool
 
 	// keyMu serializes changes to an API key account's key with each other and
 	// with removing an account, apart from mu so a key check never holds it.
 	keyMu sync.Mutex
+
+	// identityMu serializes UpdateIdentity's read and write, so two partial
+	// updates never write back a field the other just changed.
+	identityMu sync.Mutex
+
+	// deviceLabels caches the "This computer" accounts' names and colors, read
+	// once: every account lookup needs them, and only saveIdentity changes them.
+	deviceLabelsMu sync.Mutex
+	deviceLabels   map[string]domain.AgentAccountLabel
 }
 
 // reading is the last identity and limits read for one account.
@@ -223,7 +233,7 @@ func (s *Service) keepingLimits(ctx context.Context) bool {
 	return log != nil && log.LimitHistoryEnabled(ctx)
 }
 
-func (s *Service) recordLimits(ctx context.Context, account domain.AgentAccount, email, plan string, limits domain.AgentAccountLimits) {
+func (s *Service) recordLimits(ctx context.Context, account domain.AgentAccount, email, orgID, plan string, limits domain.AgentAccountLimits) {
 	if len(limits.Windows) == 0 || !s.keepingLimits(ctx) {
 		return
 	}
@@ -237,7 +247,7 @@ func (s *Service) recordLimits(ctx context.Context, account domain.AgentAccount,
 	readings := make([]domain.AgentLimitReading, 0, len(limits.Windows))
 	for _, w := range limits.Windows {
 		readings = append(readings, domain.AgentLimitReading{
-			AccountID: account.ID, Provider: account.Provider, Email: email, Plan: plan, WindowID: w.ID, Label: w.Label,
+			AccountID: account.ID, Provider: account.Provider, Email: email, OrgID: orgID, Plan: plan, WindowID: w.ID, Label: w.Label,
 			DurationMinutes: w.DurationMinutes, UsedPercent: w.UsedPercent, ResetsAt: w.ResetsAt, ReadAt: at,
 		})
 	}
@@ -269,7 +279,7 @@ type seenOrg struct{ id, name string }
 // List returns every account, the computer's own first per provider. refresh
 // reads identity and limits again even when the last reading is fresh.
 func (s *Service) List(ctx context.Context, refresh bool) ([]AccountView, error) {
-	accounts, err := s.accounts(ctx)
+	accounts, err := s.coloredAccounts(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -287,7 +297,11 @@ func (s *Service) List(ctx context.Context, refresh bool) ([]AccountView, error)
 		r := s.readings[account.ID]
 		lastOrg := s.lastOrg[account.ID]
 		s.mu.Unlock()
-		view := AccountView{Account: account, Default: def == account.ID, OrgID: lastOrg.id, OrgName: lastOrg.name}
+		// A device-only provider (such as Agy) only appears once its CLI is installed.
+		if !account.Provider.MultiAccount() && r != nil && r.identityProblem == domain.AgentAccountProblemCLIMissing {
+			continue
+		}
+		view := AccountView{Account: account, Default: account.Provider.MultiAccount() && def == account.ID, OrgID: lastOrg.id, OrgName: lastOrg.name}
 		if r != nil {
 			view.SignedIn, view.IdentityErr, view.Limits, view.LimitsErr = r.identity.SignedIn, r.identityErr, r.limits, r.limitsErr
 			view.IdentityProblem, view.LimitsProblem = r.identityProblem, r.limitsProblem
@@ -368,7 +382,20 @@ func (s *Service) read(ctx context.Context, account domain.AgentAccount) *readin
 	s.readSeq++
 	r := &reading{at: s.now(), seq: s.readSeq}
 	s.mu.Unlock()
-	identity, err := provider.Identity(ctx, account.Home)
+	var (
+		identity   domain.AgentAccountIdentityCheck
+		err        error
+		combined   bool
+		probeLimit *domain.AgentAccountLimits
+		probeErr   error
+	)
+	if reader, ok := provider.(ports.AgentAccountCombinedReader); ok {
+		probe := reader.ReadAccount(ctx, account.Home)
+		identity, err = probe.Identity, probe.IdentityErr
+		probeLimit, probeErr, combined = probe.Limits, probe.LimitsErr, true
+	} else {
+		identity, err = provider.Identity(ctx, account.Home)
+	}
 	r.identity = identity
 	if err != nil {
 		r.identityErr = err.Error()
@@ -400,6 +427,13 @@ func (s *Service) read(ctx context.Context, account domain.AgentAccount) *readin
 	s.mu.Lock()
 	known := s.lastOrg[account.ID]
 	s.mu.Unlock()
+	// A saved account stays in the organization it was found in: a check that
+	// names none reads as that organization, both for the limits it records and
+	// for the login it confirms, so the two never disagree (#8891).
+	if err == nil && !account.Device() && identity.OrgID == "" && known.id != "" {
+		identity.OrgID, identity.OrgName = known.id, known.name
+		r.identity.OrgID, r.identity.OrgName = known.id, known.name
+	}
 	// A per-token sign-in is never a subscription, so it is checked for the
 	// login and organization it was added with here, before it skips limits.
 	perToken := account.PerToken() && identity.LoggedIn
@@ -429,7 +463,21 @@ func (s *Service) read(ctx context.Context, account domain.AgentAccount) *readin
 		r.identityProblem = domain.AgentAccountProblemOtherOrg
 		r.identityErr = fmt.Sprintf("the folder is now signed in to %s, not %s", orgLabel(identity.OrgName, identity.OrgID), orgLabel(known.name, known.id))
 	default:
-		if limits, limitsErr := provider.Limits(ctx, account.Home); limitsErr != nil {
+		var (
+			limits    domain.AgentAccountLimits
+			limitsErr error
+		)
+		if combined {
+			limitsErr = probeErr
+			if limitsErr == nil && probeLimit != nil {
+				limits = *probeLimit
+			} else if limitsErr == nil {
+				limitsErr = errors.New("account limits are unavailable")
+			}
+		} else {
+			limits, limitsErr = provider.Limits(ctx, account.Home)
+		}
+		if limitsErr != nil {
 			r.limitsErr = limitsErr.Error()
 			r.limitsProblem = problemKind(limitsErr)
 			s.mu.Lock()
@@ -439,14 +487,14 @@ func (s *Service) read(ctx context.Context, account domain.AgentAccount) *readin
 			s.mu.Unlock()
 		} else {
 			r.limits = &limits
-			email, plan := identity.Email, identity.Plan
+			email, orgID, plan := identity.Email, identity.OrgID, identity.Plan
 			if email == "" {
 				email = account.Email
 			}
 			if plan == "" {
 				plan = account.Plan
 			}
-			s.recordLimits(ctx, account, email, plan, limits)
+			s.recordLimits(ctx, account, email, orgID, plan, limits)
 		}
 	}
 	if err == nil {
@@ -518,12 +566,18 @@ func (s *Service) accounts(ctx context.Context) ([]domain.AgentAccount, error) {
 	if err != nil {
 		return nil, err
 	}
+	devices, err := s.deviceAccountLabels(ctx)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]domain.AgentAccount, 0, len(saved)+len(domain.AgentAccountProviders))
 	for _, p := range domain.AgentAccountProviders {
 		if s.providers[p] == nil {
 			continue
 		}
-		out = append(out, domain.AgentAccount{ID: domain.DeviceAgentAccountID(p), Provider: p})
+		id := domain.DeviceAgentAccountID(p)
+		device := devices[id]
+		out = append(out, domain.AgentAccount{ID: id, Provider: p, Name: device.Name, Color: device.Color})
 		for _, account := range saved {
 			if account.Provider == p {
 				out = append(out, account)
@@ -721,8 +775,9 @@ func (s *Service) newSessionAccount(ctx context.Context, p domain.AgentAccountPr
 	if err != nil {
 		return domain.AgentAccount{}, err
 	}
-	// A custom Codex model provider does not use the account's sign-in.
-	if p == domain.AgentAccountProviderCodex && codexagent.UsesCustomModelProvider() {
+	// A custom Codex model provider, or a custom endpoint set for the
+	// provider's harness, does not use the account's sign-in.
+	if (p == domain.AgentAccountProviderCodex && codexagent.UsesCustomModelProvider()) || s.usesCustomEndpoint(p) {
 		return account, nil
 	}
 	r := s.cachedReading(account.ID)
@@ -784,6 +839,9 @@ func (s *Service) SetDefault(ctx context.Context, accountID string) error {
 	account, err := s.find(ctx, accountID)
 	if err != nil {
 		return err
+	}
+	if !account.Provider.MultiAccount() {
+		return ports.ErrAgentAccountProviderMismatch
 	}
 	if err := s.store.SetAgentAccountDefault(ctx, account.Provider, account.ID); err != nil {
 		return err
@@ -852,6 +910,9 @@ func (s *Service) StartSignInAgain(ctx context.Context, accountID string, req Lo
 }
 
 func (s *Service) startLogin(ctx context.Context, p domain.AgentAccountProvider, account *domain.AgentAccount, req LoginRequest) (LoginStart, error) {
+	if !p.MultiAccount() {
+		return LoginStart{}, ports.ErrAgentAccountProviderMismatch
+	}
 	if req.Method != "" {
 		return s.startUILogin(ctx, p, account, req)
 	}
@@ -971,7 +1032,7 @@ func (s *Service) VerifyLogin(ctx context.Context, operationID string) (LoginSta
 		return s.finishSignInAgain(ctx, op, identity, views)
 	}
 	account := domain.AgentAccount{ID: op.id, Provider: op.provider, Home: op.home, Email: identity.Email, Plan: identity.Plan, Kind: kind, Name: op.name, CreatedAt: s.now()}
-	if err := s.store.CreateAgentAccount(ctx, account); err != nil {
+	if err := s.createColored(ctx, &account, ""); err != nil {
 		s.releaseLogin(op) // still pending: a later check can save it
 		return "", nil, err
 	}
@@ -1197,6 +1258,12 @@ func (s *Service) BindSession(ctx context.Context, id domain.SessionID, harness 
 		}
 		return nil
 	}
+	if !p.MultiAccount() {
+		if accountID != "" && accountID != domain.DeviceAgentAccountID(p) {
+			return ports.ErrAgentAccountProviderMismatch
+		}
+		return nil
+	}
 	if accountID == "" {
 		// A default known to be signed out would start the task signed out, or as
 		// someone else: it starts on another signed-in account instead, and is
@@ -1222,7 +1289,7 @@ func (s *Service) BindSession(ctx context.Context, id domain.SessionID, harness 
 // CLI again here could only turn a live agent into a rollback.
 func (s *Service) CommitSession(ctx context.Context, id domain.SessionID, harness domain.AgentHarness, accountID string) error {
 	p, ok := domain.AgentAccountProviderFor(harness)
-	if !ok || s.providers[p] == nil {
+	if !ok || s.providers[p] == nil || !p.MultiAccount() {
 		return ports.ErrAgentAccountProviderMismatch
 	}
 	account, err := s.find(ctx, accountID)
@@ -1381,7 +1448,7 @@ func (s *Service) HandoffTarget(ctx context.Context, id domain.SessionID, harnes
 	headroom := make([]float64, len(accounts))
 	var wg sync.WaitGroup
 	for i, account := range accounts {
-		if account.Provider != p || account.ID == current.ID || account.PerToken() || s.beingRemoved(account.ID) {
+		if account.Provider != p || account.ID == current.ID || account.Device() || account.PerToken() || s.beingRemoved(account.ID) {
 			continue
 		}
 		wg.Go(func() {
@@ -1414,6 +1481,9 @@ func (s *Service) HandoffTarget(ctx context.Context, id domain.SessionID, harnes
 }
 
 func (s *Service) boundAccount(ctx context.Context, id domain.SessionID, p domain.AgentAccountProvider) (domain.AgentAccount, error) {
+	if !p.MultiAccount() {
+		return s.find(ctx, domain.DeviceAgentAccountID(p))
+	}
 	accountID, bound, err := s.store.GetSessionAgentAccount(ctx, id, p)
 	if err != nil {
 		return domain.AgentAccount{}, err
@@ -1431,6 +1501,10 @@ func (s *Service) boundAccount(ctx context.Context, id domain.SessionID, p domai
 // SessionAccount is the account a session uses for the provider now: its
 // binding, or the provider's default when it has none or its account is gone.
 func (s *Service) SessionAccount(ctx context.Context, id domain.SessionID, p domain.AgentAccountProvider) (domain.AgentAccount, bool, error) {
+	if !p.MultiAccount() {
+		account, err := s.find(ctx, domain.DeviceAgentAccountID(p))
+		return account, false, err
+	}
 	accountID, bound, err := s.store.GetSessionAgentAccount(ctx, id, p)
 	if err != nil {
 		return domain.AgentAccount{}, false, err
@@ -1452,7 +1526,7 @@ func (s *Service) SessionAccount(ctx context.Context, id domain.SessionID, p dom
 func (s *Service) SessionAccounts(ctx context.Context, id domain.SessionID) (map[domain.AgentAccountProvider]string, error) {
 	out := map[domain.AgentAccountProvider]string{}
 	for _, p := range domain.AgentAccountProviders {
-		if s.providers[p] == nil {
+		if s.providers[p] == nil || !p.MultiAccount() {
 			continue
 		}
 		account, _, err := s.SessionAccount(ctx, id, p)
@@ -1490,7 +1564,7 @@ func (s *Service) launchEnv(ctx context.Context, id domain.SessionID, override d
 	var errs []error
 	for _, p := range domain.AgentAccountProviders {
 		provider := s.providers[p]
-		if provider == nil {
+		if provider == nil || !p.MultiAccount() {
 			continue
 		}
 		account := override

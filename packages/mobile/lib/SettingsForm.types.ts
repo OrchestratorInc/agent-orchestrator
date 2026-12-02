@@ -124,6 +124,11 @@ export type SettingsAccountRowProps = {
 	name: string;
 	email?: string;
 	avatar: ReactElement;
+	/** In place of the email: what is wrong with the account (a session that expired). */
+	status?: { label: string; tone?: SettingsTone };
+	/** The row's own action, named at its end; the whole row does it. */
+	action?: string;
+	onPress?: () => void;
 	loading?: boolean;
 	testID?: string;
 };
