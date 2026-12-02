@@ -15,29 +15,14 @@ type ForeignKeyViolation struct {
 	Rows   int64
 }
 
-// ForeignKeyScope says which tables a foreign key check reads.
-type ForeignKeyScope struct {
-	// All checks every table that has a foreign key.
-	All bool
-	// Tables are checked when All is false.
-	Tables []string
-}
-
 // ForeignKeyViolations checks every foreign key in the database. Migrations
 // cannot assert this themselves: PRAGMA foreign_key_check returns violations as
 // rows and never fails. Each table gets its own statement so no read snapshot
 // holds back WAL checkpoints for the whole check.
 func (s *Store) ForeignKeyViolations(ctx context.Context) ([]ForeignKeyViolation, error) {
-	return s.foreignKeyViolations(ctx, ForeignKeyScope{All: true})
-}
-
-func (s *Store) foreignKeyViolations(ctx context.Context, scope ForeignKeyScope) ([]ForeignKeyViolation, error) {
-	tables := scope.Tables
-	if scope.All {
-		var err error
-		if tables, err = s.tablesWithForeignKeys(ctx); err != nil {
-			return nil, err
-		}
+	tables, err := s.tablesWithForeignKeys(ctx)
+	if err != nil {
+		return nil, err
 	}
 	var found []ForeignKeyViolation
 	for _, table := range tables {
@@ -100,10 +85,10 @@ type foreignKeyCheck struct {
 	stop     func()
 }
 
-// StartForeignKeyCheck checks scope in the background, since a whole large
-// database takes over half a minute. Violations are logged and passed to the
-// observer; the store stays usable.
-func (s *Store) StartForeignKeyCheck(scope ForeignKeyScope) {
+// StartForeignKeyCheck runs ForeignKeyViolations in the background, since it
+// takes about a minute on a large database. Violations are logged and passed to
+// the observer; the store stays usable.
+func (s *Store) StartForeignKeyCheck() {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	s.foreignKeys.mu.Lock()
@@ -112,7 +97,7 @@ func (s *Store) StartForeignKeyCheck(scope ForeignKeyScope) {
 	go func() {
 		defer close(done)
 		start := time.Now()
-		found, err := s.foreignKeyViolations(ctx, scope)
+		found, err := s.ForeignKeyViolations(ctx)
 		if err != nil {
 			if ctx.Err() == nil {
 				slog.Warn("foreign key check after migrations failed", "error", err)
@@ -123,7 +108,7 @@ func (s *Store) StartForeignKeyCheck(scope ForeignKeyScope) {
 			slog.Error("migrations left rows that point at missing parents", "table", v.Table, "parent", v.Parent, "rows", v.Rows)
 		}
 		if len(found) == 0 {
-			slog.Info("foreign key check after migrations passed", "all_tables", scope.All, "tables", len(scope.Tables), "duration", time.Since(start))
+			slog.Info("foreign key check after migrations passed", "duration", time.Since(start))
 		}
 		s.foreignKeys.mu.Lock()
 		s.foreignKeys.finished, s.foreignKeys.found = true, found

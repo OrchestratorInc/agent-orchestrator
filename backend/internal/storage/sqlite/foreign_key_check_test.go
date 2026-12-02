@@ -4,18 +4,17 @@ import (
 	"context"
 	"database/sql"
 	"io/fs"
+	"path/filepath"
 	"reflect"
 	"regexp"
-	"sort"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/pressly/goose/v3"
-
-	sqlitestore "github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 )
 
-func latestMigrationVersion(t *testing.T) int64 {
+func collectedMigrations(t *testing.T) goose.Migrations {
 	t.Helper()
 	gooseMu.Lock()
 	defer gooseMu.Unlock()
@@ -24,7 +23,25 @@ func latestMigrationVersion(t *testing.T) int64 {
 	if err != nil || len(migrations) == 0 {
 		t.Fatalf("collect migrations: %d, %v", len(migrations), err)
 	}
+	return migrations
+}
+
+func latestMigrationVersion(t *testing.T) int64 {
+	t.Helper()
+	migrations := collectedMigrations(t)
 	return migrations[len(migrations)-1].Version
+}
+
+func versionBefore(t *testing.T, version int64) int64 {
+	t.Helper()
+	migrations := collectedMigrations(t)
+	for i := 1; i < len(migrations); i++ {
+		if migrations[i].Version == version {
+			return migrations[i-1].Version
+		}
+	}
+	t.Fatalf("no shipped migration precedes %d", version)
+	return 0
 }
 
 func TestMigrationReceiptsAdvanceWhenAMigrationRuns(t *testing.T) {
@@ -66,8 +83,7 @@ func TestMigrationReceiptsAdvanceWhenAMigrationRuns(t *testing.T) {
 	}
 }
 
-// usageRebuild turns foreign keys off to rebuild usage_bindings and
-// usage_sources; model_usage_events references both and is not rebuilt.
+// usageRebuild turns foreign keys off to rebuild usage_bindings and usage_sources.
 const usageRebuild = 20261103030401452
 
 // Orphaned rows are reported, never a reason to refuse the open.
@@ -76,7 +92,6 @@ func TestOpenReportsRowsLeftWithoutAParentAfterMigrating(t *testing.T) {
 	db := openMigratedDatabaseCopyAt(t, dir, versionBefore(t, usageRebuild), noForeignKeysDSN)
 	mustExec(t, db, `INSERT INTO model_usage_events (binding_id, usage_source_id, provider_id, model_id, usage_measurement_kind, source_event_key)
 		VALUES (404, 404, 'openai', 'gpt-5', 'unknown', 'event-404')`)
-	// No migration since rewrote pr or pr_checks, so this one is not checked.
 	mustExec(t, db, `INSERT INTO pr_checks (pr_url, name, commit_hash, created_at) VALUES ('https://github.com/o/r/pull/404', 'ci', 'abc', CURRENT_TIMESTAMP)`)
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
@@ -87,9 +102,11 @@ func TestOpenReportsRowsLeftWithoutAParentAfterMigrating(t *testing.T) {
 		t.Fatalf("Open must not refuse a database with orphaned rows: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
+	// The check reads every table, not only the ones the rebuild wrote.
 	want := []ForeignKeyViolation{
 		{Table: "model_usage_events", Parent: "usage_bindings", Rows: 1},
 		{Table: "model_usage_events", Parent: "usage_sources", Rows: 1},
+		{Table: "pr_checks", Parent: "pr", Rows: 1},
 	}
 
 	reported := make(chan []ForeignKeyViolation, 1)
@@ -100,199 +117,35 @@ func TestOpenReportsRowsLeftWithoutAParentAfterMigrating(t *testing.T) {
 			t.Fatalf("background check reported %+v, want %+v", found, want)
 		}
 	case <-time.After(30 * time.Second):
-		t.Fatal("the open that rebuilt the usage tables never reported the orphaned usage event")
-	}
-
-	all, err := store.ForeignKeyViolations(context.Background())
-	if err != nil || len(all) != 3 {
-		t.Fatalf("ForeignKeyViolations = %+v, %v; want the usage event's two and pr_checks' one", all, err)
+		t.Fatal("the open that applied the usage rebuild never reported the orphaned rows")
 	}
 }
 
 func TestForeignKeyCheckSkipsMigrationsThatKeepForeignKeysOn(t *testing.T) {
-	version := newestMigration(t, func(writes migrationWrites) bool { return !writes.foreignKeysOff })
-	db := openMigratedDatabaseCopy(t, versionBefore(t, version))
-	scope, check := foreignKeyScopeOfMigration(t, db, version)
-	if check {
-		t.Fatalf("migration %d keeps foreign keys on, but the check would read %+v", version, scope)
+	migrations := collectedMigrations(t)
+	version := int64(0)
+	for i := len(migrations) - 1; i > 0 && version == 0; i-- {
+		if !foreignKeysOffMigrations[migrations[i].Version] {
+			version = migrations[i].Version
+		}
+	}
+	if gateAfterApplying(t, version) {
+		t.Fatalf("migration %d keeps foreign keys on, but the check would run", version)
 	}
 }
 
-func TestForeignKeyCheckAfterARebuildReadsItsTablesAndTheirChildren(t *testing.T) {
-	db := openMigratedDatabaseCopy(t, versionBefore(t, usageRebuild))
-	scope, check := foreignKeyScopeOfMigration(t, db, usageRebuild)
-	if !check || scope.All {
-		t.Fatalf("scope after the usage rebuild = %+v (check %v), want its tables", scope, check)
-	}
-	checked := map[string]bool{}
-	for _, table := range scope.Tables {
-		checked[table] = true
-	}
-	for _, table := range []string{"usage_bindings", "usage_sources", "model_usage_events"} {
-		if !checked[table] {
-			t.Errorf("scope %v leaves out %s", scope.Tables, table)
-		}
-	}
-	for _, table := range []string{"pr_checks", "conversation_provider_events"} {
-		if checked[table] {
-			t.Errorf("scope %v reads %s, which the rebuild cannot orphan", scope.Tables, table)
-		}
+func TestForeignKeyCheckRunsAfterAForeignKeysOffMigration(t *testing.T) {
+	if !gateAfterApplying(t, usageRebuild) {
+		t.Fatalf("migration %d turns foreign keys off, but the check would not run", usageRebuild)
 	}
 }
 
-// Every shipped migration that turns foreign keys off, and every trigger, must
-// be understood, or the check after it falls back to reading every table.
-func TestShippedForeignKeyOffMigrationsAreUnderstood(t *testing.T) {
-	entries, err := fs.ReadDir(migrationsFS, "migrations")
-	if err != nil {
-		t.Fatal(err)
-	}
-	off := 0
-	for _, entry := range entries {
-		src, err := fs.ReadFile(migrationsFS, "migrations/"+entry.Name())
-		if err != nil {
-			t.Fatal(err)
-		}
-		writes := readMigrationWrites(string(src))
-		up := lineComment.ReplaceAllString(upSection(string(src)), "")
-		if mentions := foreignKeysOffSQL.MatchString(up); mentions != writes.foreignKeysOff {
-			t.Errorf("%s: foreign keys off = %v, but its Up SQL says otherwise", entry.Name(), writes.foreignKeysOff)
-		}
-		for _, trigger := range writes.triggers {
-			if on, _, ok := triggerWrites(trigger); !ok {
-				t.Errorf("%s: trigger on %q not understood: %s", entry.Name(), on, trigger)
-			}
-		}
-		if !writes.foreignKeysOff {
-			continue
-		}
-		off++
-		if !writes.understood || len(writes.tables) == 0 {
-			t.Errorf("%s turns foreign keys off, but its writes are not understood (understood %v, tables %v)", entry.Name(), writes.understood, writes.tables)
-		}
-	}
-	if off == 0 {
-		t.Fatal("no shipped migration turns foreign keys off; the reader is not finding them")
-	}
-
-	versions := shippedVersions(t)
-	triggers, err := schemaTriggers(openMigratedDatabaseCopy(t, versions[len(versions)-1]))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, trigger := range triggers {
-		if on, _, ok := triggerWrites(trigger); !ok {
-			t.Errorf("trigger on %q not understood: %s", on, trigger)
-		}
-	}
-}
-
-func TestReadMigrationWrites(t *testing.T) {
-	writes := readMigrationWrites(`-- +goose Up
-PRAGMA foreign_keys = 'off';
-CREATE TABLE "a_next" (id TEXT, note TEXT DEFAULT 'x; DROP TABLE nope');
-INSERT OR REPLACE INTO main.a_next SELECT * FROM a;
-DROP TABLE IF EXISTS a;
-ALTER TABLE a_next RENAME TO a;
-UPDATE b SET state = CASE WHEN state = 'x' THEN 'y' ELSE state END;
-CREATE TRIGGER a_audit AFTER INSERT ON a BEGIN
-    UPDATE c SET n = CASE WHEN NEW.id = '' THEN 0 ELSE 1 END;
-    INSERT INTO d (id) VALUES (NEW.id);
-END;
--- +goose Down
-DELETE FROM e;
-`)
-	if !writes.foreignKeysOff || !writes.understood {
-		t.Fatalf("writes = %+v", writes)
-	}
-	if want := []string{"a_next", "a_next", "a", "a_next", "a", "b"}; !reflect.DeepEqual(writes.tables, want) {
-		t.Fatalf("tables = %v, want %v", writes.tables, want)
-	}
-	if len(writes.triggers) != 1 {
-		t.Fatalf("triggers = %q", writes.triggers)
-	}
-	on, triggered, ok := triggerWrites(writes.triggers[0])
-	if !ok || on != "a" || !reflect.DeepEqual(triggered, []string{"c", "d"}) {
-		t.Fatalf("trigger = %q %v %v", on, triggered, ok)
-	}
-
-	if writes := readMigrationWrites("PRAGMA foreign_keys=OFF;\nWITH x AS (SELECT 1) DELETE FROM a;"); writes.understood {
-		t.Fatalf("a statement the reader cannot follow must fall back to the full check: %+v", writes)
-	}
-	if writes := readMigrationWrites("PRAGMA foreign_keys=ON;\nDELETE FROM a;"); writes.foreignKeysOff {
-		t.Fatalf("foreign keys stay on: %+v", writes)
-	}
-	// Goose reads annotations only from whole lines, so this Up section goes on.
-	inline := readMigrationWrites("-- +goose Up\nSELECT 1; -- +goose Down is below\nPRAGMA foreign_keys=OFF;\nDELETE FROM a;\n--  +goose DOWN\nDELETE FROM b;\n")
-	if !inline.foreignKeysOff || !reflect.DeepEqual(inline.tables, []string{"a"}) {
-		t.Fatalf("an inline Down comment must not end the Up section: %+v", inline)
-	}
-	for _, tc := range []struct {
-		pragma          string
-		off, understood bool
-	}{
-		{"PRAGMA foreign_keys", false, true},
-		{"PRAGMA foreign_keys = ON", false, true},
-		{"PRAGMA main.foreign_keys(1)", false, true},
-		{"PRAGMA main.foreign_keys = false", true, true},
-		{"PRAGMA foreign_keys = 00", true, false},
-		{"PRAGMA defer_foreign_keys = OFF", true, true},
-		{"PRAGMA foreign_key_check", false, true},
-	} {
-		writes := readMigrationWrites(tc.pragma + ";\nDELETE FROM a;")
-		if writes.foreignKeysOff != tc.off || writes.understood != tc.understood {
-			t.Errorf("%s: off %v understood %v, want %v %v", tc.pragma, writes.foreignKeysOff, writes.understood, tc.off, tc.understood)
-		}
-	}
-	if writes := readMigrationWrites("PRAGMA foreign_keys=OFF;\nINSERT INTO a VALUES ('unterminated);"); !writes.foreignKeysOff || writes.understood {
-		t.Fatalf("an unterminated literal must fall back to the full check: %+v", writes)
-	}
-}
-
-// A trigger an earlier migration in the same open created can fire during a
-// later FK-off migration even when that migration drops it again.
-func TestTriggersFromEveryAppliedMigrationCount(t *testing.T) {
-	changed, triggers, ok := changesOfMigrations([]string{
-		"-- +goose Up\nCREATE TRIGGER a_prune AFTER INSERT ON a BEGIN DELETE FROM p WHERE id = NEW.p_id; END;\n",
-		"-- +goose NO TRANSACTION\n-- +goose Up\nPRAGMA foreign_keys=OFF;\nINSERT INTO a (p_id) VALUES (1);\nDROP TRIGGER a_prune;\nPRAGMA foreign_keys=ON;\n",
-	})
-	if !ok || !addTriggerWrites(changed, triggers) || !changed["p"] {
-		t.Fatalf("changed = %v (ok %v), want p, which the earlier migration's trigger deletes from", changed, ok)
-	}
-}
-
-func TestTriggerWritesCountAsChanged(t *testing.T) {
-	changed := map[string]bool{"a": true}
-	ok := addTriggerWrites(changed, []string{
-		`CREATE TRIGGER b_to_c AFTER UPDATE ON b BEGIN DELETE FROM c WHERE id = OLD.id; END`,
-		`CREATE TRIGGER a_to_b AFTER INSERT ON a BEGIN INSERT INTO b (id) VALUES (NEW.id); END`,
-		`CREATE TRIGGER x_to_y AFTER INSERT ON x BEGIN INSERT INTO y (id) VALUES (NEW.id); END`,
-	})
-	if want := map[string]bool{"a": true, "b": true, "c": true}; !ok || !reflect.DeepEqual(changed, want) {
-		t.Fatalf("changed = %v (ok %v), want %v", changed, ok, want)
-	}
-	if addTriggerWrites(map[string]bool{"a": true}, []string{
-		`CREATE TRIGGER b_unknown AFTER INSERT ON b BEGIN WITH n AS (SELECT 1) SELECT 1; END`,
-		`CREATE TRIGGER a_to_b AFTER INSERT ON a BEGIN INSERT INTO b (id) VALUES (NEW.id); END`,
-	}) {
-		t.Fatal("a trigger on a changed table that the reader cannot follow must fall back to the full check")
-	}
-}
-
-var (
-	lineComment       = regexp.MustCompile(`(?m)--.*$`)
-	foreignKeysOffSQL = regexp.MustCompile(`(?i)\bpragma\s+(main\.)?foreign_keys\s*(=\s*|\(\s*)['"]?(off|0|false|no)\b`)
-)
-
-// foreignKeyScopeOfMigration applies version to db and returns what the check
-// after it would read.
-func foreignKeyScopeOfMigration(t *testing.T, db *sql.DB, version int64) (sqlitestore.ForeignKeyScope, bool) {
+// gateAfterApplying applies version to a copy migrated to the one before it and
+// reports whether Open would then check foreign keys.
+func gateAfterApplying(t *testing.T, version int64) bool {
 	t.Helper()
+	db := openMigratedDatabaseCopy(t, versionBefore(t, version))
 	before, err := migrationReceipts(db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	triggers, err := schemaTriggers(db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -308,55 +161,95 @@ func foreignKeyScopeOfMigration(t *testing.T, db *sql.DB, version int64) (sqlite
 			t.Fatalf("apply %d: %v", version, err)
 		}
 	}()
-	scope, check, err := foreignKeyCheckAfterMigrating(db, before, triggers)
+	check, err := appliedForeignKeysOffMigration(db, before)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return scope, check
+	return check
 }
 
-func shippedVersions(t *testing.T) []int64 {
-	t.Helper()
-	files, err := migrationFiles()
-	if err != nil {
-		t.Fatal(err)
-	}
-	versions := make([]int64, 0, len(files))
-	for version := range files {
-		versions = append(versions, version)
-	}
-	sort.Slice(versions, func(i, j int) bool { return versions[i] < versions[j] })
-	return versions
-}
-
-func versionBefore(t *testing.T, version int64) int64 {
-	t.Helper()
-	versions := shippedVersions(t)
-	i := sort.Search(len(versions), func(i int) bool { return versions[i] >= version })
-	if i == 0 || i == len(versions) || versions[i] != version {
-		t.Fatalf("no shipped migration precedes %d", version)
-	}
-	return versions[i-1]
-}
-
-func newestMigration(t *testing.T, match func(migrationWrites) bool) int64 {
-	t.Helper()
-	files, err := migrationFiles()
-	if err != nil {
-		t.Fatal(err)
-	}
-	versions := shippedVersions(t)
-	for i := len(versions) - 1; i > 0; i-- {
-		src, err := fs.ReadFile(migrationsFS, "migrations/"+files[versions[i]])
+func TestForeignKeysOffMigrationsAreListed(t *testing.T) {
+	shipped := map[int64]bool{}
+	for _, m := range collectedMigrations(t) {
+		shipped[m.Version] = true
+		src, err := fs.ReadFile(migrationsFS, "migrations/"+filepath.Base(m.Source))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if match(readMigrationWrites(string(src))) {
-			return versions[i]
+		if off := turnsForeignKeysOff(string(src)); off != foreignKeysOffMigrations[m.Version] {
+			t.Errorf("%s: turns foreign keys off = %v, listed in foreignKeysOffMigrations = %v", filepath.Base(m.Source), off, !off)
 		}
 	}
-	t.Fatal("no shipped migration matches")
-	return 0
+	for version := range foreignKeysOffMigrations {
+		if !shipped[version] {
+			t.Errorf("foreignKeysOffMigrations lists %d, which is not a shipped migration", version)
+		}
+	}
+}
+
+var (
+	foreignKeysPragma = regexp.MustCompile(`(?i)\bpragma\s+(?:main\s*\.\s*)?(defer_foreign_keys|foreign_keys)\s*(?:=\s*|\(\s*)['"]?([^\s'");]*)`)
+	lineComment       = regexp.MustCompile(`(?m)--.*$`)
+	blockComment      = regexp.MustCompile(`(?s)/\*.*?\*/`)
+)
+
+// turnsForeignKeysOff reports whether a migration's Up SQL sets foreign_keys
+// to anything but on, or sets defer_foreign_keys: turning deferral off inside
+// a transaction drops the violations it counted.
+func turnsForeignKeysOff(src string) bool {
+	up := lineComment.ReplaceAllString(blockComment.ReplaceAllString(upSection(src), ""), "")
+	for _, m := range foreignKeysPragma.FindAllStringSubmatch(up, -1) {
+		if strings.EqualFold(m[1], "defer_foreign_keys") {
+			return true
+		}
+		switch strings.ToLower(m[2]) {
+		case "on", "1", "true", "yes":
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+// upSection returns a migration's SQL before its Down annotation. Like goose,
+// it reads an annotation only from a whole line starting with "--".
+func upSection(src string) string {
+	offset := 0
+	for _, line := range strings.SplitAfter(src, "\n") {
+		text := strings.TrimRight(line, "\r\n")
+		if strings.HasPrefix(text, "--") && strings.Contains(text, "+goose") {
+			annotation := strings.Replace(strings.ReplaceAll(text, "--", ""), "+goose", "", 1)
+			if strings.EqualFold(strings.TrimSpace(annotation), "down") {
+				return src[:offset]
+			}
+		}
+		offset += len(line)
+	}
+	return src
+}
+
+func TestTurnsForeignKeysOff(t *testing.T) {
+	for _, tc := range []struct {
+		sql string
+		off bool
+	}{
+		{"PRAGMA foreign_keys=OFF;", true},
+		{"pragma main.foreign_keys = 'off';", true},
+		{"PRAGMA foreign_keys(0);", true},
+		{"PRAGMA foreign_keys = 00;", true},
+		{"PRAGMA defer_foreign_keys = OFF;", true},
+		{"PRAGMA foreign_keys = ON;", false},
+		{"PRAGMA foreign_keys;", false},
+		{"PRAGMA foreign_key_check;", false},
+		{"-- PRAGMA foreign_keys=OFF;\nSELECT 1;", false},
+		{"/* PRAGMA foreign_keys=OFF; */ SELECT 1;", false},
+		{"-- +goose Up\nSELECT 1;\n-- +goose Down\nPRAGMA foreign_keys=OFF;", false},
+		{"-- +goose Up\nSELECT 1; -- +goose Down is below\nPRAGMA foreign_keys=OFF;", true},
+	} {
+		if got := turnsForeignKeysOff(tc.sql); got != tc.off {
+			t.Errorf("turnsForeignKeysOff(%q) = %v, want %v", tc.sql, got, tc.off)
+		}
+	}
 }
 
 func TestForeignKeyViolationsIsEmptyOnAFreshDatabase(t *testing.T) {
