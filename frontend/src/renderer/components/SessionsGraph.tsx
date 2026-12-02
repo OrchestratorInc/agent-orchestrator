@@ -1,21 +1,114 @@
-import type { ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { Maximize2, ZoomIn, ZoomOut } from "@/components/app-icons";
 import type { WorkspaceSession } from "../types/workspace";
+import { steppedZoom, wheelZoomFactor } from "../lib/artifact-zoom";
 import { sessionForest, type SessionTreeNode } from "../lib/session-graph";
 import { cn } from "../lib/utils";
+import { Button } from "./ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 type RenderCard = (session: WorkspaceSession) => ReactNode;
 
-/** The board's graph view: each session's board card above the sessions it started. */
+const MIN_ZOOM = 0.25;
+const MAX_ZOOM = 2;
+const clampZoom = (zoom: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom));
+
+/**
+ * The board's graph view: each session's board card above the sessions it
+ * started. Cmd/Ctrl + scroll or a pinch zooms around the pointer, and the
+ * controls step, reset or fit the whole graph. CSS zoom changes layout, so the
+ * scroll area follows the zoomed size.
+ */
 export function SessionsGraph({ sessions, renderSessionCard }: { sessions: WorkspaceSession[]; renderSessionCard: RenderCard }) {
 	const { t } = useTranslation();
 	const { roots, links } = sessionForest(sessions);
+	const scrollRef = useRef<HTMLDivElement>(null);
+	const contentRef = useRef<HTMLUListElement>(null);
+	const [zoom, setZoom] = useState(1);
+	// The graph point under the anchor (the pointer, else the view's centre)
+	// stays put across a zoom: recorded here, scrolled back after layout.
+	const pending = useRef<{ x: number; y: number; graphX: number; graphY: number } | null>(null);
+	const zoomTo = useCallback((next: (current: number) => number, at?: { clientX: number; clientY: number }) => {
+		const scroller = scrollRef.current;
+		const content = contentRef.current;
+		if (!scroller || !content) return;
+		setZoom((current) => {
+			const rect = scroller.getBoundingClientRect();
+			const x = at ? at.clientX - rect.left : scroller.clientWidth / 2;
+			const y = at ? at.clientY - rect.top : scroller.clientHeight / 2;
+			pending.current = {
+				x, y,
+				graphX: (scroller.scrollLeft + x - content.offsetLeft) / current,
+				graphY: (scroller.scrollTop + y - content.offsetTop) / current,
+			};
+			return clampZoom(next(current));
+		});
+	}, []);
+	useLayoutEffect(() => {
+		const scroller = scrollRef.current;
+		const content = contentRef.current;
+		const anchor = pending.current;
+		if (!scroller || !content || !anchor) return;
+		pending.current = null;
+		scroller.scrollLeft = anchor.graphX * zoom + content.offsetLeft - anchor.x;
+		scroller.scrollTop = anchor.graphY * zoom + content.offsetTop - anchor.y;
+	}, [zoom]);
+	useEffect(() => {
+		const scroller = scrollRef.current;
+		if (!scroller) return;
+		// Not React's onWheel: that listener is passive and cannot stop the page scrolling.
+		const onWheel = (event: WheelEvent) => {
+			if (!event.ctrlKey && !event.metaKey) return;
+			event.preventDefault();
+			zoomTo((current) => current * wheelZoomFactor(event), event);
+		};
+		scroller.addEventListener("wheel", onWheel, { passive: false });
+		return () => scroller.removeEventListener("wheel", onWheel);
+	}, [zoomTo]);
+	// Shrinks until everything shows, never past 100%. One pass: a narrower
+	// graph only wraps its roots into fewer, shorter rows, so it still fits.
+	const fit = () => {
+		const scroller = scrollRef.current;
+		if (!scroller || scroller.scrollWidth === 0 || scroller.scrollHeight === 0) return;
+		const scale = Math.min(scroller.clientWidth / scroller.scrollWidth, scroller.clientHeight / scroller.scrollHeight);
+		zoomTo((current) => Math.min(1, current * scale));
+	};
+	const control = (label: string, icon: ReactNode, onClick: () => void, disabled = false) => (
+		<Tooltip key={label}>
+			<TooltipTrigger asChild>
+				<Button aria-label={label} disabled={disabled} onClick={onClick} size="icon-sm" type="button" variant="quiet">
+					{icon}
+				</Button>
+			</TooltipTrigger>
+			<TooltipContent side="top">{label}</TooltipContent>
+		</Tooltip>
+	);
 	return (
-		<div className="h-full min-h-0 overflow-auto p-4" data-testid="session-graph">
-			{links === 0 ? <p className="mb-3 text-xs text-muted-foreground" role="status">{t("board.graph.noLinks")}</p> : null}
-			<ul aria-label={t("board.view.graph")} className="flex flex-wrap items-start gap-8">
-				{roots.map((node) => <GraphBranch key={node.session.id} node={node} renderSessionCard={renderSessionCard} />)}
-			</ul>
+		<div className="relative h-full min-h-0" data-testid="session-graph">
+			<div className="h-full overflow-auto p-4" ref={scrollRef}>
+				{links === 0 ? <p className="mb-3 text-xs text-muted-foreground" role="status">{t("board.graph.noLinks")}</p> : null}
+				<ul aria-label={t("board.view.graph")} className="flex flex-wrap items-start gap-8" ref={contentRef} style={{ zoom }}>
+					{roots.map((node) => <GraphBranch key={node.session.id} node={node} renderSessionCard={renderSessionCard} />)}
+				</ul>
+			</div>
+			<div
+				aria-label={t("artifacts.zoom")}
+				className="absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-px rounded-lg border border-(--color-border-overlay) bg-overlay p-0.5 text-popover-foreground shadow-(--shadow-popover)"
+				role="group"
+			>
+				{control(t("artifacts.zoomOut"), <ZoomOut aria-hidden="true" className="size-icon-sm" />, () => zoomTo((current) => steppedZoom(current, -1)), zoom <= MIN_ZOOM)}
+				<Tooltip>
+					<TooltipTrigger asChild>
+						<Button aria-label={t("artifacts.resetZoom")} className="min-w-10 px-1 tabular-nums" onClick={() => zoomTo(() => 1)} size="sm" type="button" variant="quiet">
+							{Math.round(zoom * 100)}%
+						</Button>
+					</TooltipTrigger>
+					<TooltipContent side="top">{t("artifacts.resetZoom")}</TooltipContent>
+				</Tooltip>
+				{control(t("artifacts.zoomIn"), <ZoomIn aria-hidden="true" className="size-icon-sm" />, () => zoomTo((current) => steppedZoom(current, 1)), zoom >= MAX_ZOOM)}
+				{control(t("board.graph.fit"), <Maximize2 aria-hidden="true" className="size-icon-sm" />, fit)}
+			</div>
 		</div>
 	);
 }
