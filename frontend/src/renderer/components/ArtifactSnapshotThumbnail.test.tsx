@@ -243,6 +243,26 @@ describe("ArtifactTileThumbnail", () => {
 		expect(mocks.request).toHaveBeenCalledTimes(4);
 	});
 
+	it("keeps a tile's request budget when it takes over the live page", async () => {
+		mocks.request.mockResolvedValue(false);
+		const { container, rerender } = render(<Tiles path="never.html" />);
+		miss(container);
+		const rounds = async () => {
+			for (let round = 0; round < 6; round++) {
+				scrollIntoView();
+				await act(() => vi.advanceTimersByTimeAsync(62_000));
+			}
+		};
+		await rounds();
+		// Four each from the live tile and the icon tile.
+		expect(mocks.request).toHaveBeenCalledTimes(8);
+		// The live tile goes; the icon tile draws the page now, but has asked all it may.
+		rerender(<Tiles path="never.html" first={false} />);
+		expect(within(screen.getByTestId("summary")).getByTestId("live-thumbnail")).toBeTruthy();
+		await rounds();
+		expect(mocks.request).toHaveBeenCalledTimes(8);
+	});
+
 	it("hands the live page to the next tile when the live one goes", () => {
 		const { container, rerender } = render(<Tiles path="handoff.html" />);
 		miss(container);

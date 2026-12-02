@@ -14,11 +14,11 @@ import { ArtifactThumbnail } from "./ArtifactThumbnail";
  */
 const SNAPSHOT_AFTER_MS = 500;
 /**
- * How many times a card on screen asks again for a snapshot that did not render. Enough for a
- * render that timed out once to succeed; a page that never renders stops costing the hidden
- * window a render a minute.
+ * How many times a card asks for one snapshot while mounted: once, and three more if it does not
+ * render. Enough for a render that timed out once to succeed; a page that never renders stops
+ * costing the hidden window a render a minute.
  */
-const MAX_RETRIES = 3;
+const MAX_REQUESTS = 4;
 
 /** Listeners by key, so a change to one snapshot re-renders only the cards that show it. */
 function keyedSignal() {
@@ -202,13 +202,17 @@ export function ArtifactSnapshotThumbnail({ row, previewLive = true, size }: {
  */
 function PendingThumbnail({ row, previewLive, live, job, url }: { row: ArtifactRow; previewLive: boolean; live: boolean; job: ArtifactSnapshotJob; url: string }) {
 	const container = useRef<HTMLSpanElement>(null);
+	// Counted for the card's whole mount, not per run of the effect: a card that becomes the live
+	// one restarts the effect, and must not get a fresh budget for the same snapshot.
+	const requests = useRef({ url, count: 0 });
 
 	useEffect(() => {
 		const element = container.current;
 		if (!element) return;
+		if (requests.current.url !== url) requests.current = { url, count: 0 };
+		const sent = requests.current;
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		let retry: ReturnType<typeof setTimeout> | undefined;
-		let retries = 0;
 		let disposed = false;
 		const check = () => {
 			if (live) {
@@ -222,13 +226,13 @@ function PendingThumbnail({ row, previewLive, live, job, url }: { row: ArtifactR
 				if (state !== "content" && previewLive) return;
 			}
 			observer.disconnect();
+			if (sent.count >= MAX_REQUESTS) return;
+			sent.count++;
 			// No image (the render failed, or a full queue dropped it): ask again once main's retry
 			// delay has passed and the card is still in view, so a card showing the icon does not
 			// keep it until it remounts; a few times only.
 			const askAgain = () => {
-				if (disposed || retries >= MAX_RETRIES) return;
-				retries++;
-				retry = setTimeout(() => observer.observe(element), ARTIFACT_SNAPSHOT_RETRY_MS + 1_000);
+				if (!disposed && sent.count < MAX_REQUESTS) retry = setTimeout(() => observer.observe(element), ARTIFACT_SNAPSHOT_RETRY_MS + 1_000);
 			};
 			void aoBridge.artifactSnapshot.request(job).then((ok) => {
 				if (ok) void snapshotRendered(url);
