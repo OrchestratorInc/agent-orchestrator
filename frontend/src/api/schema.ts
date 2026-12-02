@@ -10055,7 +10055,7 @@ export interface components {
             baseUrl: string;
             /** @description Default model. Omit it to keep the saved model or use the first model the endpoint lists. */
             model?: string;
-            /** @description Model IDs to offer for an endpoint that does not list its own. Omit it to keep the saved list; an empty list clears it. */
+            /** @description Model IDs to offer for an endpoint that does not list its own. Omit it to keep the saved list while the base URL stays the same; an empty list clears it. */
             models?: string[];
         };
         SetBrowserRemoteAccessRequest: {

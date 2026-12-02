@@ -32,7 +32,7 @@ export const MULTI_PROVIDER_HARNESSES = new Set<string>([
  * the catalog is the endpoint's own model list, and any model in it can be
  * made the default every session of the harness starts with. An endpoint that
  * lists no models offers the model IDs the user adds here instead. */
-export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onOpenAccount, customEndpoint }: {
+export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onOpenAccount, customEndpoint: endpointProp }: {
 	agentId: AgentId;
 	hostId?: string;
 	installed: boolean;
@@ -95,6 +95,11 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 	// The endpoint's default model is saved with the endpoint, so changing it
 	// reuses the saved URL and key; the daemon keeps the auth style that works.
 	const refreshEndpoint = useRefreshAfterEndpointChange(hostId);
+	// The status a save returns holds until the endpoint status changes, so a
+	// refresh that fails cannot bring back the list from before the save.
+	const [savedEndpoint, setSavedEndpoint] = useState<{ scope: string; from?: AgentEndpointStatus; status: AgentEndpointStatus }>();
+	const customEndpoint = savedEndpoint?.scope === scope && savedEndpoint.from === endpointProp
+		? { ...endpointProp, ...savedEndpoint.status } : endpointProp;
 	const endpointDefaults = Boolean(customEndpoint?.configured && !customEndpoint.error && customEndpoint.supportsModel && customEndpoint.baseUrl);
 	const [defaultChange, setDefaultChange] = useState<{ scope: string; id?: string; error?: string }>();
 	const pendingDefault = defaultChange?.scope === scope ? defaultChange.id : undefined;
@@ -109,7 +114,8 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 		if (!customEndpoint?.baseUrl || pendingDefault) return false;
 		setDefaultChange({ scope, id: pending });
 		try {
-			await setAgentEndpoint(agentId, { baseUrl: customEndpoint.baseUrl, ...change }, hostId);
+			const status = await setAgentEndpoint(agentId, { baseUrl: customEndpoint.baseUrl, ...change }, hostId);
+			setSavedEndpoint({ scope, from: endpointProp, status });
 			await refreshEndpoint(agentId);
 			setDefaultChange(undefined);
 			return true;
@@ -228,7 +234,7 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 					onClick={() => setModelsEnabled(bulkModelIds, false, keptOnId)}>{t("settings.harness.models.disableAll")}</Button>
 			</span> : null}
 		</div>
-		{endpointUnlisted ? <p className="shrink-0 text-xs text-settings-muted">{t("settings.harness.models.endpointUnlisted")}</p> : null}
+		{endpointUnlisted && !error ? <p className="shrink-0 text-xs text-settings-muted">{t("settings.harness.models.endpointUnlisted")}</p> : null}
 		{disabledModelsError ? <p role="alert" className="text-xs text-error">{disabledModelsError}</p> : null}
 		{defaultError ? <p role="alert" className="text-xs text-error">{defaultError}</p> : null}
 		{providerModels.length > MODELS_PAGE_SIZE ? <label data-field="search" className="flex h-8 shrink-0 items-center gap-2 rounded-md border border-(--color-border-settings-input) bg-(--color-bg-settings-input) px-2.5">
@@ -237,7 +243,7 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 				className="min-w-0 flex-1 bg-transparent text-sm text-settings-label outline-none placeholder:text-settings-muted"
 				placeholder={t("settings.models.searchPlaceholder")} value={modelSearch} onChange={(event) => { setModelSearch(event.target.value); setPage(0); }} />
 		</label> : null}
-		{error && !endpointUnlisted ? <p role="alert" className="text-xs text-error">{error}</p> : null}
+		{error ? <p role="alert" className="text-xs text-error">{error}</p> : null}
 		{catalog.isPending ? null
 			: !models.length && endpointUnlisted && !normalizedModelSearch ? null
 			: !models.length ? <p className="px-3 py-6 text-center text-sm text-settings-muted">{t(normalizedModelSearch ? "settings.options.noMatches" : acceptsDirectModel ? "settings.harness.models.directEntry" : "settings.harness.models.empty", { agent })}</p>

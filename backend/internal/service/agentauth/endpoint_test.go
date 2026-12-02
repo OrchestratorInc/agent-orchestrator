@@ -302,4 +302,15 @@ func TestSetEndpointDefaultsToTheFirstAddedModelWhenTheEndpointListsNone(t *test
 	if status.Model != "added-1" || len(status.Models) != 2 || status.Models[1] != "added-2" {
 		t.Fatalf("status = %+v, want the first added model as the default and the list kept", status)
 	}
+
+	// A blank entry is dropped from the list, so it never becomes the default.
+	svc, _ = newEndpointService(t)
+	svc.endpointProbeClient = server.Client()
+	status, err = svc.SetEndpoint(context.Background(), "claude-code", harnessendpoint.Input{BaseURL: server.URL, APIKey: "sk-test", Models: []string{" ", "added-2"}})
+	if err != nil {
+		t.Fatalf("SetEndpoint with a blank entry: %v", err)
+	}
+	if status.Model != "added-2" {
+		t.Fatalf("status = %+v, want the first non-blank added model as the default", status)
+	}
 }

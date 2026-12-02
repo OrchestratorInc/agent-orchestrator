@@ -11,8 +11,9 @@ const h = vi.hoisted(() => ({
 		customModelEntry?: "direct" | "configured" | "none";
 		source?: string;
 	} | undefined,
+	fail: undefined as string | undefined,
 }));
-afterEach(() => { h.catalog = undefined; });
+afterEach(() => { h.catalog = undefined; h.fail = undefined; });
 
 const update = vi.fn(async () => undefined);
 vi.mock("../../../hooks/useSettings", () => ({
@@ -30,13 +31,16 @@ vi.mock("../../../hooks/useAgentEndpoint", () => ({
 vi.mock("../../../hooks/useAgentModelsQuery", () => ({
 	agentModelsQueryOptions: () => ({
 		queryKey: ["agent-models", "cursor"],
-		queryFn: async () => h.catalog ?? ({
+		queryFn: async () => {
+			if (h.fail) throw new Error(h.fail);
+			return h.catalog ?? ({
 			models: [
 				{ id: "claude-opus-4-8-high", label: "Claude Opus 4.8 High", isDefault: true },
 				{ id: "claude-opus-4-8-thinking-high", label: "Claude Opus 4.8 High Thinking" },
 				{ id: "gpt-5.5-high", label: "GPT-5.5 High" },
 			],
-		}),
+		});
+		},
 	}),
 }));
 
@@ -162,6 +166,34 @@ describe("HarnessModelsPanel", () => {
 		renderUnlisted(unlistedEndpoint());
 		expect(await screen.findByLabelText("Add a model ID")).toBeInTheDocument();
 		expect(screen.queryByText("This harness reported no models.")).not.toBeInTheDocument();
+	});
+
+	it("builds the next change on the list the last save returned", async () => {
+		h.catalog = { source: "configured", models: [{ id: "gateway-large", label: "gateway-large", isDefault: true }] };
+		endpoint.set.mockClear();
+		endpoint.set.mockResolvedValueOnce({ model: "gateway-large", models: ["gateway-small"] });
+		renderUnlisted(unlistedEndpoint("gateway-large"));
+		const field = await screen.findByLabelText("Add a model ID");
+		await userEvent.type(field, "gateway-small");
+		await userEvent.click(screen.getByRole("button", { name: "Add" }));
+		await waitFor(() => expect(field).toHaveValue(""));
+		// The mocked refresh changes nothing, as a failed one would.
+		await userEvent.type(field, "gateway-tiny");
+		await userEvent.click(screen.getByRole("button", { name: "Add" }));
+		await waitFor(() => expect(endpoint.set).toHaveBeenLastCalledWith("claude-code",
+			{ baseUrl: "https://gateway.example.com", models: ["gateway-large", "gateway-small", "gateway-tiny"] }, "host-a"));
+	});
+
+	it("shows a failed model lookup instead of reporting a missing listing", async () => {
+		h.fail = "connection refused";
+		render(
+			<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+				<HarnessModelsPanel agentId="claude-code" hostId="host-a" installed needsLogin={false} onOpenAccount={() => {}} customEndpoint={unlistedEndpoint("gateway-large")} />
+			</QueryClientProvider>,
+		);
+		expect(await screen.findByRole("alert")).toHaveTextContent("connection refused");
+		expect(screen.queryByText(/doesn't list its models/)).not.toBeInTheDocument();
+		expect(screen.getByLabelText("Add a model ID")).toBeInTheDocument();
 	});
 
 	it("offers no model ID entry when the endpoint lists its models", async () => {

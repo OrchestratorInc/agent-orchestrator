@@ -535,7 +535,7 @@ func TestSaveValidatesTheAddedModels(t *testing.T) {
 	for i := range tooMany {
 		tooMany[i] = fmt.Sprintf("m-%d", i)
 	}
-	for _, models := range [][]string{{"two words"}, {"a,b"}, {"line\nbreak"}, {strings.Repeat("m", 257)}, tooMany} {
+	for _, models := range [][]string{{"two words"}, {"a,b"}, {"line\nbreak"}, {"vertical\vtab"}, {strings.Repeat("m", 257)}, tooMany} {
 		_, err := store.Save("claude-code", Input{BaseURL: "https://gateway.example.com", APIKey: "sk-test", Models: models}, testNow)
 		var validation *ValidationError
 		if !errors.As(err, &validation) {

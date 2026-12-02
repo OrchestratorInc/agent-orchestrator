@@ -23,6 +23,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 // AuthStyle selects which of a harness's credential variables carries the key.
@@ -265,7 +266,7 @@ type Input struct {
 	AuthStyle AuthStyle `json:"authStyle,omitempty" enum:"bearer,api-key" description:"Credential form; defaults per harness."`
 	APIKey    string    `json:"apiKey,omitempty" description:"API key; omit to keep the stored key."`
 	Model     string    `json:"model,omitempty" description:"Default model. Omit it to keep the saved model or use the first model the endpoint lists."`
-	Models    []string  `json:"models,omitempty" description:"Model IDs to offer for an endpoint that does not list its own. Omit it to keep the saved list; an empty list clears it."`
+	Models    []string  `json:"models,omitempty" description:"Model IDs to offer for an endpoint that does not list its own. Omit it to keep the saved list while the base URL stays the same; an empty list clears it."`
 }
 
 // Status is the display-safe view of one harness's endpoint support.
@@ -790,7 +791,7 @@ func normalizeModels(spec Spec, in []string) ([]string, error) {
 		if id == "" || seen[id] {
 			continue
 		}
-		if strings.ContainsAny(id, " \t\r\n\x00,") {
+		if strings.IndexFunc(id, unicode.IsSpace) >= 0 || strings.ContainsAny(id, "\x00,") {
 			return nil, &ValidationError{Message: "A model ID must be one word, without spaces or commas."}
 		}
 		if len(id) > 256 {

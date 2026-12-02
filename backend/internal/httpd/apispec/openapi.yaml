@@ -28450,7 +28450,8 @@ components:
           type: string
         models:
           description: Model IDs to offer for an endpoint that does not list its own.
-            Omit it to keep the saved list; an empty list clears it.
+            Omit it to keep the saved list while the base URL stays the same; an empty
+            list clears it.
           items:
             type: string
           type: array
