@@ -79,8 +79,8 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, hostI
 	loginMethods?: LoginMethod[];
 	/** The harness's custom base URL, offered as a sign-in option when it supports one. */
 	customEndpoint?: AgentEndpointStatus;
-	/** Another sign-in for the harness is open, such as the computer's own login,
-	 * so adding an account or editing the base URL waits for it to close. */
+	/** This harness's own login panel or terminal sign-in is open, so adding an
+	 * account or editing the base URL waits for it to close. */
 	signInBlocked?: boolean;
 }) {
 	const { t } = useTranslation();
