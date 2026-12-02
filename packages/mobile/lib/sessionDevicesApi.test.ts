@@ -1,0 +1,55 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@react-native-async-storage/async-storage", () => ({ default: { getItem: vi.fn(), setItem: vi.fn(), removeItem: vi.fn() } }));
+vi.mock("expo-secure-store", () => ({ getItemAsync: vi.fn(), setItemAsync: vi.fn(), deleteItemAsync: vi.fn() }));
+vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
+
+import { closeSessionDevice, getSessionDevices, pressSessionDeviceButton, setSessionDeviceQuality } from "./api";
+import type { ServerConfig } from "./config";
+
+const cfg: ServerConfig = { host: "ao.test", httpPort: "3011", muxPort: "3011", secure: false, password: "secret12" };
+
+const ios = { sessionId: "ao-1", provider: "local", reason: "r", device: { id: "UDID-1", name: "iPhone", platform: "ios", booted: true } };
+const android = { ...ios, device: { id: "emulator-5554", name: "Pixel", platform: "android", booted: true } };
+
+function response(body: unknown, status = 200): Response {
+	return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+}
+
+describe("a session's devices", () => {
+	beforeEach(() => vi.stubGlobal("fetch", vi.fn()));
+	afterEach(() => vi.unstubAllGlobals());
+
+	it("reads every device the session holds", async () => {
+		vi.mocked(fetch).mockResolvedValue(response({ lease: android, leases: [ios, android] }));
+		const held = await getSessionDevices(cfg, "ao-1");
+		expect(held.lease?.device.platform).toBe("android");
+		expect(held.leases.map((l) => l.device.platform)).toEqual(["ios", "android"]);
+	});
+
+	it("reads a daemon from before two devices per session as holding its one", async () => {
+		vi.mocked(fetch).mockResolvedValue(response({ lease: ios }));
+		expect((await getSessionDevices(cfg, "ao-1")).leases).toEqual([ios]);
+		vi.mocked(fetch).mockResolvedValue(response({ lease: null }));
+		expect(await getSessionDevices(cfg, "ao-1")).toEqual({ lease: null, leases: [] });
+	});
+
+	it("names the platform only when asked to", async () => {
+		vi.mocked(fetch).mockImplementation(async () => response({}));
+		await closeSessionDevice(cfg, "ao-1", { shutdown: true });
+		await closeSessionDevice(cfg, "ao-1", { platform: "android" });
+		await pressSessionDeviceButton(cfg, "ao-1", "home");
+		await pressSessionDeviceButton(cfg, "ao-1", "home", "ios");
+		await setSessionDeviceQuality(cfg, "ao-1", "low");
+		await setSessionDeviceQuality(cfg, "ao-1", "low", "android");
+		const bodies = vi.mocked(fetch).mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
+		expect(bodies).toEqual([
+			{ shutdown: true },
+			{ shutdown: false, platform: "android" },
+			{ button: "home" },
+			{ button: "home", platform: "ios" },
+			{ quality: "low" },
+			{ quality: "low", platform: "android" },
+		]);
+	});
+});
