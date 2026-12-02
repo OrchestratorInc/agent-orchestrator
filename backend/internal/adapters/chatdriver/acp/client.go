@@ -974,6 +974,9 @@ func (c *conversation) resolveStreamItemID(
 	emit func(ports.ChatEvent),
 ) string {
 	if rawID != nil && *rawID != "" {
+		// A named item interleaves like a tool call: later unnamed chunks of the
+		// same kind start a new item instead of reopening the one before it.
+		c.sealUnnamed(cycle, turnID, kind == itemMessage, kind == itemThought, emit)
 		return c.providerItemID(*rawID)
 	}
 	prefix := "assistant"
