@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"reflect"
 	"syscall"
 )
 
@@ -33,8 +34,9 @@ func ForCause(place Causes, cause Cause) ID {
 // SharedCause names the shared cause behind err, from typed errors only, or
 // returns 0. When err matches several, the first in this order wins:
 // Cancelled, Timeout, Killed, DiskFull, ReadOnly, PermissionDenied,
-// PathTooLong, BinaryMissing, Locked, InUse, AlreadyExists, NotFound,
-// NotSignedIn, RateLimited, Network, ExitedNonZero (docs/error-ids.md).
+// PathTooLong, BinaryMissing, DataCorrupt, Locked, InUse, AlreadyExists,
+// NotFound, NotSignedIn, RateLimited, Network, ExitedNonZero
+// (docs/error-ids.md). A SQLite driver error counts by its result code.
 //
 // Message text is never read: a caller whose errors lost their type (git
 // output, a child's stderr) matches the text itself. NotSignedIn and
@@ -62,6 +64,7 @@ func SharedCause(err error) Cause {
 			return ok && platformCause(errno) == c
 		})
 	}
+	store := sqliteResult(err)
 	switch {
 	case is(context.Canceled):
 		return CauseCancelled
@@ -69,23 +72,25 @@ func SharedCause(err error) Cause {
 		return CauseTimeout
 	case exited && !exitErr.Exited():
 		return CauseKilled
-	case is(syscall.ENOSPC, syscall.EDQUOT) || platform(CauseDiskFull):
+	case is(syscall.ENOSPC, syscall.EDQUOT) || platform(CauseDiskFull) || store == sqliteFull:
 		return CauseDiskFull
-	case is(syscall.EROFS) || platform(CauseReadOnly):
+	case is(syscall.EROFS) || platform(CauseReadOnly) || store == sqliteReadOnly:
 		return CauseReadOnly
-	case is(os.ErrPermission):
+	case is(os.ErrPermission) || store == sqlitePerm || store == sqliteAuth:
 		return CausePermissionDenied
 	case is(syscall.ENAMETOOLONG) || platform(CausePathTooLong):
 		return CausePathTooLong
 	case is(exec.ErrNotFound):
 		return CauseBinaryMissing
-	case platform(CauseLocked):
+	case store == sqliteCorrupt || store == sqliteNotADB:
+		return CauseDataCorrupt
+	case platform(CauseLocked) || store == sqliteBusy || store == sqliteLocked:
 		return CauseLocked
 	case is(syscall.EBUSY, syscall.EADDRINUSE) || platform(CauseInUse):
 		return CauseInUse
 	case is(os.ErrExist):
 		return CauseAlreadyExists
-	case is(os.ErrNotExist):
+	case is(os.ErrNotExist) || store == sqliteCantOpen:
 		return CauseNotFound
 	case is(syscall.ECONNREFUSED, syscall.ECONNRESET, syscall.ENETUNREACH, syscall.EHOSTUNREACH) || isNetError(err) || platform(CauseNetwork):
 		return CauseNetwork
@@ -129,6 +134,37 @@ func anyInTree(err error, match func(error) bool) bool {
 		}
 	}
 	return false
+}
+
+// SQLite primary result codes (sqlite.org/rescode.html). Extended codes carry
+// one of these in their low byte.
+const (
+	sqlitePerm     = 3
+	sqliteBusy     = 5
+	sqliteLocked   = 6
+	sqliteReadOnly = 8
+	sqliteCorrupt  = 11
+	sqliteFull     = 13
+	sqliteCantOpen = 14
+	sqliteAuth     = 23
+	sqliteNotADB   = 26
+)
+
+// sqliteResult is the primary result code of a SQLite driver error in err's
+// tree, or 0. The driver's error carries no errno, so its code is the only
+// fact. It is matched by type name and its Code method, so this public package
+// does not import the driver.
+func sqliteResult(err error) int {
+	code := 0
+	anyInTree(err, func(e error) bool {
+		coder, ok := e.(interface{ Code() int }) //nolint:errorlint // one tree node; anyInTree walks the tree
+		if !ok || reflect.TypeOf(e).String() != "*sqlite.Error" {
+			return false
+		}
+		code = coder.Code() & 0xff
+		return true
+	})
+	return code
 }
 
 func isNetError(err error) bool {

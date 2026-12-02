@@ -1725,6 +1725,8 @@ const (
 	CauseNotSignedIn Cause = 15
 	// An outside service refused the request because of its rate or usage limit.
 	CauseRateLimited Cause = 16
+	// A database or data file on the disk is damaged or is not the format AO expects.
+	CauseDataCorrupt Cause = 17
 )
 
 // ServiceSession causes.

@@ -34,13 +34,20 @@ A cause is shared only if all four hold. Anything else is an area cause.
 
 Use the first rule that applies:
 
-1. **An area cause beats a shared cause.** Git refusing because a branch exists
-   is the area's `BranchExists`, not the shared `ExitedNonZero`.
-2. **Among shared causes, take the first match in this order:** `Cancelled`,
-   `Timeout`, `Killed`, `DiskFull`, `ReadOnly`, `PermissionDenied`,
-   `PathTooLong`, `BinaryMissing`, `Locked`, `InUse`, `AlreadyExists`,
+1. **`Cancelled` and `Timeout` come first.** A deadline that ends an agent is
+   the deadline's fault, whatever else failed.
+2. **Then an area cause beats any other shared cause.** Git refusing because a
+   branch exists is the area's `BranchExists`, not the shared `ExitedNonZero`.
+3. **Among the other shared causes, take the first match in this order:**
+   `Killed`, `DiskFull`, `ReadOnly`, `PermissionDenied`, `PathTooLong`,
+   `BinaryMissing`, `DataCorrupt`, `Locked`, `InUse`, `AlreadyExists`,
    `NotFound`, `NotSignedIn`, `RateLimited`, `Network`, `ExitedNonZero`.
-3. **Nothing matches:** cause `00`.
+4. **Nothing matches:** cause `00`.
+
+SQLite errors carry no errno, so `errid.SharedCause` reads their result code:
+`FULL` is `DiskFull`, `READONLY` is `ReadOnly`, `PERM` and `AUTH` are
+`PermissionDenied`, `CORRUPT` and `NOTADB` are `DataCorrupt`, `BUSY` and
+`LOCKED` are `Locked`, and `CANTOPEN` is `NotFound`.
 
 A stopped or timed-out operation often surfaces as a killed process or a
 network error, so those come first. A missing program surfaces as `ENOENT`, so

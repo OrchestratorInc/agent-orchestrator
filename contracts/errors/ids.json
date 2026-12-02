@@ -80,6 +80,11 @@
       "number": 16,
       "name": "RateLimited",
       "meaning": "An outside service refused the request because of its rate or usage limit"
+    },
+    {
+      "number": 17,
+      "name": "DataCorrupt",
+      "meaning": "A database or data file on the disk is damaged or is not the format AO expects"
     }
   ],
   "codebases": [
