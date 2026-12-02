@@ -856,6 +856,18 @@ export type SessionDeviceLease = {
  */
 export type SessionDevices = { lease: SessionDeviceLease | null; leases: SessionDeviceLease[] };
 
+/**
+ * The session's devices with one just opened in them: in place of the lease of
+ * its platform (a wake keeps its place), or added as the newest, which is the
+ * one the daemon answers as `lease`.
+ */
+export function withOpenedLease(held: SessionDevices | undefined, opened: SessionDeviceLease): SessionDevices {
+	const leases = held?.leases ?? [];
+	const at = leases.findIndex((l) => l.device.platform === opened.device.platform);
+	const next = at >= 0 ? leases.map((l, i) => (i === at ? opened : l)) : [...leases, opened];
+	return { lease: next.at(-1) ?? null, leases: next };
+}
+
 export type DeviceSummary = SessionDeviceLease["device"];
 
 /** The machine's device support: whether it is on, its devices, and which sessions hold which. */

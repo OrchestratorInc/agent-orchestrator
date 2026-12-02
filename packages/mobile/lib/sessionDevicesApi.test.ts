@@ -4,7 +4,7 @@ vi.mock("@react-native-async-storage/async-storage", () => ({ default: { getItem
 vi.mock("expo-secure-store", () => ({ getItemAsync: vi.fn(), setItemAsync: vi.fn(), deleteItemAsync: vi.fn() }));
 vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
 
-import { closeSessionDevice, getSessionDevices, pressSessionDeviceButton, setSessionDeviceQuality } from "./api";
+import { closeSessionDevice, getSessionDevices, pressSessionDeviceButton, setSessionDeviceQuality, withOpenedLease, type SessionDeviceLease } from "./api";
 import type { ServerConfig } from "./config";
 
 const cfg: ServerConfig = { host: "ao.test", httpPort: "3011", muxPort: "3011", secure: false, password: "secret12" };
@@ -51,5 +51,24 @@ describe("a session's devices", () => {
 			{ quality: "low" },
 			{ quality: "low", platform: "android" },
 		]);
+	});
+});
+
+describe("withOpenedLease", () => {
+	const iosLease = ios as SessionDeviceLease;
+	const androidLease = android as SessionDeviceLease;
+
+	it("puts a woken device in place of its sleeping lease, keeping the newest last", () => {
+		const asleep = { ...iosLease, suspended: true, device: { ...iosLease.device, booted: false } } as SessionDeviceLease;
+		const next = withOpenedLease({ lease: androidLease, leases: [asleep, androidLease] }, iosLease);
+		expect(next).toEqual({ lease: androidLease, leases: [iosLease, androidLease] });
+	});
+
+	it("adds a device of another platform as the newest", () => {
+		expect(withOpenedLease({ lease: iosLease, leases: [iosLease] }, androidLease)).toEqual({ lease: androidLease, leases: [iosLease, androidLease] });
+	});
+
+	it("starts from nothing when nothing was read yet", () => {
+		expect(withOpenedLease(undefined, iosLease)).toEqual({ lease: iosLease, leases: [iosLease] });
 	});
 });

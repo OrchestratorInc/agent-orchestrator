@@ -5,7 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { MenuView, type MenuAction, type MenuComponentRef, type NativeActionEvent } from "@expo/ui/community/menu";
 import { ActivityIndicator, Alert, Image, Platform, Pressable, StatusBar, StyleSheet, Text, View, type GestureResponderEvent, type LayoutChangeEvent } from "react-native";
-import { ApiError, closeSessionDevice, getDeviceStatus, getSessionDevices, openSessionDevice, pressSessionDeviceButton, type DeviceStatus, type DeviceSummary, type SessionDeviceLease, type SessionDevices } from "../../lib/api";
+import { ApiError, closeSessionDevice, getDeviceStatus, getSessionDevices, openSessionDevice, pressSessionDeviceButton, withOpenedLease, type DeviceStatus, type DeviceSummary, type SessionDeviceLease, type SessionDevices } from "../../lib/api";
 import { authHeaders } from "../../lib/config";
 import { userFacingError } from "../../lib/connectionError";
 import { clampPoint, missingPlatforms, deviceAvccURL, deviceInputURL, deviceMjpegURL, deviceSocketHeaders, deviceVideoURL, emptyFrameLayers, fetchDeviceFrame, frameLoaded, withFrame, encodeButton, encodeTouch, openDeviceInput, type DeviceButton, type TouchPhase } from "../../lib/deviceInput";
@@ -111,6 +111,13 @@ function SessionDeviceContent() {
 			});
 			setPollEpoch((epoch) => epoch + 1);
 		}}
+		onOpened={(opened) => {
+			// Running now: shown from the open's own answer rather than the next
+			// read, and a read already on its way cannot bring the sleeping lease
+			// back.
+			setHeld((current) => withOpenedLease(current, opened));
+			setPollEpoch((epoch) => epoch + 1);
+		}}
 		onShow={(platform) => setPicked({ platform, newestKey })}
 		sessionID={sessionID}
 	/>;
@@ -191,7 +198,7 @@ function DevicePicker({ config, sessionID, onOpened }: {
 	);
 }
 
-function DeviceLive({ config, foreground, lease, leaseError, leases, onReleased, onShow, sessionID }: {
+function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, onReleased, onShow, sessionID }: {
 	config: NonNullable<ReturnType<typeof useApp>["config"]>;
 	/** In the background the stream and touch socket close, and reopen on return. */
 	foreground: boolean;
@@ -200,6 +207,8 @@ function DeviceLive({ config, foreground, lease, leaseError, leases, onReleased,
 	leaseError?: string;
 	/** Every device the session holds; with one of each platform, a switch picks which is shown. */
 	leases: SessionDeviceLease[];
+	/** A start (a wake) succeeded with this lease. */
+	onOpened: (lease: SessionDeviceLease) => void;
 	onReleased: (platform: "ios" | "android") => void;
 	onShow: (platform: "ios" | "android") => void;
 	sessionID: string;
@@ -371,7 +380,10 @@ function DeviceLive({ config, foreground, lease, leaseError, leases, onReleased,
 	const start = () => {
 		setStarting(true);
 		void openSessionDevice(config, sessionID, { deviceId: device.id, platform: device.platform })
-			.then(() => setStartProblem(undefined))
+			.then((opened) => {
+				setStartProblem(undefined);
+				if (opened) onOpened(opened);
+			})
 			.catch((cause) => setStartProblem({ reason: userFacingError(cause), waitForRoom: cause instanceof ApiError && cause.code === "NO_DEVICE_ROOM" }))
 			.finally(() => setStarting(false));
 	};
