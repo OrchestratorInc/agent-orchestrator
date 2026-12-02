@@ -267,9 +267,10 @@ type sessionListEntry struct {
 	CreatedAt      time.Time       `json:"createdAt"`
 	UpdatedAt      time.Time       `json:"updatedAt"`
 	// ProvisionState is "failed" when the session never started.
-	ProvisionState string `json:"provisionState,omitempty"`
-	ProvisionError string `json:"provisionError,omitempty"`
-	LastTurnError  string `json:"lastTurnError,omitempty"`
+	ProvisionState  string `json:"provisionState,omitempty"`
+	ProvisionError  string `json:"provisionError,omitempty"`
+	LastTurnError   string `json:"lastTurnError,omitempty"`
+	ParentSessionID string `json:"parentSessionId,omitempty"`
 }
 
 type sessionListPR struct {
@@ -298,6 +299,7 @@ func newSessionCommand(ctx *commandContext) *cobra.Command {
 	}
 	cmd.AddCommand(newSessionListCommand(ctx))
 	cmd.AddCommand(newSessionTopCommand(ctx))
+	cmd.AddCommand(newSessionTreeCommand(ctx))
 	cmd.AddCommand(newSessionGetCommand(ctx))
 	cmd.AddCommand(newSessionKillCommand(ctx))
 	cmd.AddCommand(newSessionInterruptCommand(ctx))
@@ -1459,27 +1461,28 @@ func sessionListEntries(sessions []sessionDTO, summaries map[string][]sessionPRS
 			last = &activity
 		}
 		entries = append(entries, sessionListEntry{
-			ID:             sess.ID,
-			ProjectID:      sess.ProjectID,
-			URL:            sess.URL,
-			Role:           sessionRole(sess),
-			DisplayName:    sess.DisplayName,
-			Status:         sess.Status,
-			Activity:       sess.Activity.State,
-			IssueID:        sess.IssueID,
-			Harness:        sess.Harness,
-			Model:          sess.Model,
-			ModelPending:   sess.ModelPending,
-			Effort:         sess.Effort,
-			Branch:         sess.Branch,
-			PRs:            listPRsForSession(sess, summaries[sess.ID]),
-			IsTerminated:   sess.IsTerminated,
-			LastActivityAt: last,
-			CreatedAt:      sess.CreatedAt,
-			UpdatedAt:      sess.UpdatedAt,
-			ProvisionState: sess.ProvisionState,
-			ProvisionError: sess.ProvisionError,
-			LastTurnError:  sess.LastTurnError,
+			ID:              sess.ID,
+			ProjectID:       sess.ProjectID,
+			URL:             sess.URL,
+			Role:            sessionRole(sess),
+			DisplayName:     sess.DisplayName,
+			Status:          sess.Status,
+			Activity:        sess.Activity.State,
+			IssueID:         sess.IssueID,
+			Harness:         sess.Harness,
+			Model:           sess.Model,
+			ModelPending:    sess.ModelPending,
+			Effort:          sess.Effort,
+			Branch:          sess.Branch,
+			PRs:             listPRsForSession(sess, summaries[sess.ID]),
+			IsTerminated:    sess.IsTerminated,
+			LastActivityAt:  last,
+			CreatedAt:       sess.CreatedAt,
+			UpdatedAt:       sess.UpdatedAt,
+			ProvisionState:  sess.ProvisionState,
+			ProvisionError:  sess.ProvisionError,
+			LastTurnError:   sess.LastTurnError,
+			ParentSessionID: sess.ParentSessionID,
 		})
 	}
 	return entries
@@ -1556,12 +1559,12 @@ func writeSessionList(cmd *cobra.Command, sessions []sessionDTO, summaries map[s
 				if _, err := fmt.Fprintf(table, "%s:\n", currentProject); err != nil {
 					return err
 				}
-				if _, err := fmt.Fprintln(table, "  SESSION\tROLE\tBRANCH\tPR\tCI\tREVIEW\tTHREADS\tACTIVITY\tAGE"); err != nil {
+				if _, err := fmt.Fprintln(table, "  SESSION\tROLE\tPARENT\tBRANCH\tPR\tCI\tREVIEW\tTHREADS\tACTIVITY\tAGE"); err != nil {
 					return err
 				}
 			}
 			pr, ci, review, threads := sessionPRColumns(sess, summaries[sess.ID])
-			if _, err := fmt.Fprintf(table, "  %s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", sess.ID, sessionRole(sess), emptyDash(sess.Branch), pr, ci, review, threads, sessionActivityLabel(sess), sessionAge(now, sess.Activity.LastActivityAt)); err != nil {
+			if _, err := fmt.Fprintf(table, "  %s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", sess.ID, sessionRole(sess), emptyDash(sess.ParentSessionID), emptyDash(sess.Branch), pr, ci, review, threads, sessionActivityLabel(sess), sessionAge(now, sess.Activity.LastActivityAt)); err != nil {
 				return err
 			}
 		}
@@ -1704,6 +1707,7 @@ func writeSessionDetails(cmd *cobra.Command, sess sessionDTO, report *sessionRep
 		{"project", sess.ProjectID},
 		{"name", sess.DisplayName},
 		{"role", sessionRole(sess)},
+		{"parent", sess.ParentSessionID},
 		{"status", sess.Status},
 		{"activity", sess.Activity.State},
 		{"start failed", startFailure},
