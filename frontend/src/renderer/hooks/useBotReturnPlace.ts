@@ -18,7 +18,9 @@ export function useRememberPlaceBeforeBots() {
 		const remember = (location: { pathname: string; href: string }) => {
 			if (!isBotPath(location.pathname)) placeBeforeBots = location.href;
 		};
-		remember(router.state.location);
+		// The router has no state yet in some hosts (a shell rendered in tests).
+		const current = router.state?.location;
+		if (current) remember(current);
 		return router.subscribe("onResolved", ({ toLocation }) => remember(toLocation));
 	}, [router]);
 }
