@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { apiErrorMessage } from "../lib/api-client";
+import { apiErrorCode, apiErrorMessage } from "../lib/api-client";
 import { quickBotDefaults } from "../lib/bots";
 import { openBotOnboarding } from "../stores/bot-onboarding-store";
 import { useUiStore } from "../stores/ui-store";
@@ -48,9 +48,22 @@ export function useQuickCreateBot() {
 		const key = crypto.randomUUID();
 		try {
 			const bots = await queryClient.fetchQuery({ ...botsQueryOptions, staleTime: 0 });
-			const defaults = quickBotDefaults([...bots, ...useBotPendingStore.getState().creating]);
-			addCreatingBot({ key, name: defaults.name, color: defaults.color });
-			const bot = await create.mutateAsync({ ...defaults, settings: botAgentSettings(agent) });
+			// A name can be taken by a bot the list no longer shows (one still being
+			// deleted): the API says so, and the next free name is tried instead.
+			const taken: { name: string; color: string }[] = [...bots, ...useBotPendingStore.getState().creating];
+			const { color } = quickBotDefaults(taken);
+			let bot: Bot | undefined;
+			for (let attempt = 0; !bot; attempt++) {
+				const defaults = { ...quickBotDefaults(taken), color };
+				removeCreatingBot(key);
+				addCreatingBot({ key, name: defaults.name, color: defaults.color });
+				try {
+					bot = await create.mutateAsync({ ...defaults, settings: botAgentSettings(agent) });
+				} catch (err) {
+					if (apiErrorCode(err) !== "BOT_NAME_EXISTS" || attempt >= 4) throw err;
+					taken.push({ name: defaults.name, color });
+				}
+			}
 			// The list has the bot before its Creating… row goes, so the row never blinks.
 			queryClient.setQueryData<Bot[]>(botsQueryKey, (list) => (list && !list.some((item) => item.id === bot.id) ? [...list, bot] : list));
 			removeCreatingBot(key);

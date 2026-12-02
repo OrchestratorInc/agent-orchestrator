@@ -131,4 +131,26 @@ describe("bot creation entry", () => {
 		expect(toast).toHaveBeenCalledWith(expect.any(String), undefined, { tone: "error" });
 		expect(navigate).not.toHaveBeenCalled();
 	});
+
+	it("tries the next name when the API says one is taken by a bot the list no longer shows", async () => {
+		state.bots = [{ id: "b1", name: "Bot 1", color: "red", repos: [] }];
+		create.mockRejectedValueOnce({ code: "BOT_NAME_EXISTS", message: "A bot named Bot 2 already exists." }).mockResolvedValueOnce({ id: "new-bot" });
+		const { result } = renderHook(() => useStartBotCreation(), { wrapper });
+		await act(() => result.current.start());
+		expect(create.mock.calls.map(([input]) => [input.name, input.color])).toEqual([["Bot 2", "orange"], ["Bot 3", "orange"]]);
+		expect(toast).not.toHaveBeenCalled();
+		expect(navigate).toHaveBeenCalledWith({ to: "/bots/$botId", params: { botId: "new-bot" }, search: {} });
+		expect(useBotPendingStore.getState().creating).toEqual([]);
+	});
+
+	it("gives up after a few taken names and says why", async () => {
+		state.bots = [{ id: "b1", name: "Bot 1", color: "red", repos: [] }];
+		create.mockRejectedValue({ code: "BOT_NAME_EXISTS", message: "A bot with that name already exists." });
+		const { result } = renderHook(() => useStartBotCreation(), { wrapper });
+		await act(() => result.current.start());
+		expect(create).toHaveBeenCalledTimes(5);
+		expect(toast).toHaveBeenCalledWith("A bot with that name already exists.", undefined, { tone: "error" });
+		expect(useBotPendingStore.getState().creating).toEqual([]);
+	});
 });
+
