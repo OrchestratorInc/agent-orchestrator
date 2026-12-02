@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { collectPages, createCloudClient } from "./client";
+import { collectPages, createCloudClient, uploadTimeoutMs } from "./client";
 import { CloudAuthError, CloudError, cloudErrorMessage, isPlanRefusal, planResetCopy } from "./errors";
 
 type Call = { url: string; init: RequestInit };
@@ -198,5 +198,109 @@ describe("cloud client", () => {
 			b: { items: [3], page: { hasMore: false } },
 		};
 		await expect(collectPages(async (cursor) => pages[cursor ?? "first"])).resolves.toEqual([1, 2, 3]);
+	});
+});
+
+// The answer's body is read inside the deadline too: a server that sends
+// headers and then stalls must not leave a stream open or an upload waiting.
+describe("cloud client deadlines", () => {
+	const stalled = (status: number) => ({ ok: status < 400, status, headers: new Headers(), text: () => new Promise<string>(() => {}) }) as unknown as Response;
+
+	it("gives up on an event stream whose refusal never finishes, as that refusal", async () => {
+		vi.useFakeTimers();
+		try {
+			const { client } = harness(() => stalled(503));
+			let error: unknown = "pending";
+			void client.openEventStream("o", "s", { after: 0, signal: new AbortController().signal }).catch((cause: unknown) => { error = cause; });
+			await vi.advanceTimersByTimeAsync(30_000);
+			expect(error).toBeInstanceOf(CloudError);
+			expect(error).toMatchObject({ status: 503 });
+			expect(cloudErrorMessage(error)).toMatch(/failed \(503\)/);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	// The headers already say 401: a body that stalls is only missing detail,
+	// and the person is still told their sign-in ended.
+	it("keeps a 401 an auth error when its body never finishes", async () => {
+		vi.useFakeTimers();
+		try {
+			const { client } = harness(() => stalled(401));
+			const outcomes: unknown[] = [];
+			void client.getMe().catch((cause: unknown) => { outcomes.push(cause); });
+			void client.openEventStream("o", "s", { after: 0, signal: new AbortController().signal }).catch((cause: unknown) => { outcomes.push(cause); });
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(outcomes).toHaveLength(2);
+			for (const error of outcomes) expect(error).toBeInstanceOf(CloudAuthError);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	// Any refusal's status is in its headers: a body that stalls loses only
+	// its detail, not what the refusal was.
+	it("keeps a refusal's status and retry-after when its body never finishes", async () => {
+		vi.useFakeTimers();
+		try {
+			const forbidden = harness(() => stalled(403));
+			const limited = harness(() => ({ ...stalled(429), headers: new Headers({ "retry-after": "30" }) }) as unknown as Response);
+			const outcomes: unknown[] = [];
+			void forbidden.client.listProjects("o").catch((cause: unknown) => { outcomes[0] = cause; });
+			void limited.client.uploadAttachment("o", "s", { name: "a.txt", contentType: "text/plain", bytes: new Uint8Array(1), sha256: "x" } as never).catch((cause: unknown) => { outcomes[1] = cause; });
+			await vi.advanceTimersByTimeAsync(5 * 60_000);
+			expect(outcomes[0]).toMatchObject({ status: 403 });
+			expect(forbidden.onForbidden).toHaveBeenCalledOnce();
+			expect(outcomes[1]).toMatchObject({ status: 429, retryAfterMs: 30_000 });
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("still hands back an accepted stream without reading it", async () => {
+		const body = new ReadableStream();
+		const { client } = harness(() => new Response(body, { status: 200 }));
+		const stream = await client.openEventStream("o", "s", { after: 0, signal: new AbortController().signal });
+		expect(stream.body).toBe(body);
+	});
+
+	// A 25 MB file over weak LTE takes minutes: the limit grows with the file,
+	// up to the daemon's 11 minutes, rather than failing it at two.
+	it("gives a large upload as long as a slow link needs", async () => {
+		expect(uploadTimeoutMs(1_000)).toBe(120_000);
+		expect(uploadTimeoutMs(25_000_000)).toBe(560_000);
+		expect(uploadTimeoutMs(500_000_000)).toBe(660_000);
+		vi.useFakeTimers();
+		try {
+			const { client } = harness(() => stalled(200));
+			let error: unknown = "pending";
+			void client.uploadAttachment("o", "s", { name: "big.zip", bytes: new Uint8Array(25_000_000), sha256: "x", contentType: "application/zip" }).catch((cause: unknown) => { error = cause; });
+			await vi.advanceTimersByTimeAsync(121_000);
+			expect(error).toBe("pending");
+			await vi.advanceTimersByTimeAsync(440_000);
+			expect(error).toBeInstanceOf(CloudError);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("gives up on an upload whose answer never finishes", async () => {
+		vi.useFakeTimers();
+		try {
+			const { client } = harness(() => stalled(200));
+			let error: unknown = "pending";
+			void client.uploadAttachment("o", "s", { name: "a.txt", bytes: new Uint8Array([1]), sha256: "x", contentType: "text/plain" }).catch((cause: unknown) => { error = cause; });
+			await vi.advanceTimersByTimeAsync(120_000);
+			expect(error).toBeInstanceOf(CloudError);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("reads an upload's attachment and a refusal's message", async () => {
+		const accepted = harness(() => ok({ attachment: { id: "att1", name: "a.txt" } }, 201));
+		await expect(accepted.client.uploadAttachment("o", "s", { name: "a.txt", bytes: new Uint8Array([1]), sha256: "x", contentType: "text/plain" })).resolves.toMatchObject({ id: "att1" });
+		const refused = harness(() => ok({ code: "too_large", message: "That file is too large." }, 413));
+		await expect(refused.client.uploadAttachment("o", "s", { name: "a.txt", bytes: new Uint8Array([1]), sha256: "x", contentType: "text/plain" })).rejects.toMatchObject({ status: 413, message: "That file is too large." });
 	});
 });

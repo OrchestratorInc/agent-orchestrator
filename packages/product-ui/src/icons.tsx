@@ -96,6 +96,15 @@ export function CheckIcon(props: IconProps) {
 	);
 }
 
+export function CircleDotIcon(props: IconProps) {
+	return (
+		<Icon name="circle-dot" {...props}>
+			<circle cx="12" cy="12" r="10" />
+			<circle cx="12" cy="12" r="1" />
+		</Icon>
+	);
+}
+
 export function FileCodeIcon(props: IconProps) {
 	return (
 		<Icon frame="full" name="file-code-2" {...props}>
@@ -103,6 +112,14 @@ export function FileCodeIcon(props: IconProps) {
 			<polyline points="14 2 14 8 20 8" />
 			<path d="m10 13-2 2 2 2" />
 			<path d="m14 17 2-2-2-2" />
+		</Icon>
+	);
+}
+
+export function LayoutGridIcon(props: IconProps) {
+	return (
+		<Icon name="layout-grid" {...props}>
+			<path d="M3 6.75c0-1.768 0-2.652.55-3.2C4.097 3 4.981 3 6.75 3s2.652 0 3.2.55c.55.548.55 1.432.55 3.2s0 2.652-.55 3.2c-.548.55-1.432.55-3.2.55s-2.652 0-3.2-.55C3 9.403 3 8.519 3 6.75m0 10.507c0-1.768 0-2.652.55-3.2.548-.55 1.432-.55 3.2-.55s2.652 0 3.2.55c.55.548.55 1.432.55 3.2s0 2.652-.55 3.2c-.548.55-1.432.55-3.2.55s-2.652 0-3.2-.55C3 19.91 3 19.026 3 17.258M13.5 6.75c0-1.768 0-2.652.55-3.2.548-.55 1.432-.55 3.2-.55s2.652 0 3.2.55c.55.548.55 1.432.55 3.2s0 2.652-.55 3.2c-.548.55-1.432.55-3.2.55s-2.652 0-3.2-.55c-.55-.548-.55-1.432-.55-3.2m0 10.507c0-1.768 0-2.652.55-3.2.548-.55 1.432-.55 3.2-.55s2.652 0 3.2.55c.55.548.55 1.432.55 3.2s0 2.652-.55 3.2c-.548.55-1.432.55-3.2.55s-2.652 0-3.2-.55c-.55-.548-.55-1.432-.55-3.2" />
 		</Icon>
 	);
 }
@@ -183,6 +200,17 @@ export function MessageSquareIcon(props: IconProps) {
 	return (
 		<Icon frame="full" name="message-square" {...props}>
 			<path d="M3.464 16.828C2 15.657 2 14.771 2 11s0-5.657 1.464-6.828C4.93 3 7.286 3 12 3s7.071 0 8.535 1.172S22 7.229 22 11s0 4.657-1.465 5.828C19.072 18 16.714 18 12 18c-2.51 0-3.8 1.738-6 3v-3.212c-1.094-.163-1.899-.45-2.536-.96" />
+		</Icon>
+	);
+}
+
+// lucide's user-check, at Myna's stroke like the other lucide fallbacks.
+export function UserCheckIcon(props: IconProps) {
+	return (
+		<Icon frame="full" name="user-check" {...props}>
+			<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+			<circle cx="9" cy="7" r="4" />
+			<path d="m16 11 2 2 4-4" />
 		</Icon>
 	);
 }

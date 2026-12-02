@@ -46,7 +46,9 @@ export function ImportedAgentBlocked({ agent, block }: { agent: string; block: A
 				size="sm"
 				variant="primary"
 				className="shrink-0"
-				onClick={() => openGlobalSettings("harness", { focusAgentId: agent, startLogin: signedOut, preserveProject: true })}
+				// An imported session runs on this computer: its agent installs and signs in here,
+				// never in Cloud, even under a Cloud project's default.
+				onClick={() => openGlobalSettings("harness", { focusAgentId: agent, harnessView: "local", startLogin: signedOut, preserveProject: true })}
 			>
 				{t(signedOut ? "sessionImport.signIn" : "sessionImport.install")}
 			</Button>
@@ -251,7 +253,7 @@ export const McpServerBanner = memo(function McpServerBanner({
 		<div
 			role={phase === "shown" ? "status" : undefined}
 			className={cn(
-				"pointer-events-none absolute left-1/2 z-10 flex w-max max-w-full -translate-x-1/2 items-center gap-1.5 rounded-md bg-background px-2 py-0.5 text-xs text-muted-foreground transition-opacity duration-200 ease-out motion-reduce:transition-none",
+				"pointer-events-none absolute left-1/2 z-10 flex w-max max-w-full -translate-x-1/2 items-center gap-1.5 rounded-md bg-background px-2 py-0.5 text-xs text-muted-foreground transition-opacity duration-moderate ease-out motion-reduce:transition-none",
 				placement === "below" ? "top-full mt-1.5" : "bottom-full mb-1.5",
 				phase === "fading" && "opacity-0",
 			)}

@@ -32,6 +32,7 @@ import { SettingsSection } from "./SettingsSection";
 import { HARNESS_CARD_CLASS, HARNESS_CARD_ROW_CLASS } from "./harness/harness-ui";
 import "./keyboard-shortcuts.css";
 import { useSplitPanesEnabled } from "../../lib/split-panes";
+import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
 function shortcutLabel(id: AppShortcutId, t: TFunction): string {
 	return t(shortcutLabelKeys[id]);
@@ -460,7 +461,7 @@ export function KeyboardShortcutsContent({
 										initial={reduceMotion ? false : { height: 0, opacity: 0 }}
 										animate={{ height: "auto", opacity: 1 }}
 										exit={reduceMotion ? undefined : { height: 0, opacity: 0 }}
-										transition={reduceMotion ? { duration: 0 } : { duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+										transition={reduceMotion ? { duration: 0 } : { duration: MOTION_S.moderate, ease: EASE_OUT }}
 									>
 									<div className="shortcut-management" id={`${contentId}-${shortcut.id}-manage`}>
 										{bindings.map((binding, index) => <div className="shortcut-manage-binding" key={`${binding.key}-${index}`}><BindingKeys binding={binding} isMac={isMac} /><Tooltip><TooltipTrigger asChild><Button type="button" variant="destructive-ghost" size="icon" disabled={saving} aria-label={t("shortcut.removeBindingAria", { binding: shortcutBindingLabel(binding, isMac), name: label })} onClick={() => void handleRemoveBinding(shortcut.id, index)}><Trash2 className="size-4" aria-hidden="true" /></Button></TooltipTrigger><TooltipContent>{t("shortcut.removeBindingAria", { binding: shortcutBindingLabel(binding, isMac), name: label })}</TooltipContent></Tooltip></div>)}
