@@ -4,6 +4,7 @@ import { sortedPRs, type PRState, type PullRequestFacts, type SessionBranchState
 import { appI18n, type PluralMessageKey } from "../i18n";
 import type {
 	PRCardPresentation,
+	PRCardSignal,
 	PRCardStatus,
 	PRCheckState,
 	PRChecksTally,
@@ -11,8 +12,6 @@ import type {
 	PRNoun,
 	PRStatusRow,
 	PRSummaryLink,
-	PRStripCell,
-	PRStripTone,
 	PRSummaryPart,
 } from "@aoagents/product-ui";
 
@@ -231,7 +230,44 @@ export function prStatusRows(pr: SessionPRSummary): PRStatusRow[] {
  * `noChecks` (see prHasNoChecks) stops a PR that nothing checks from
  * waiting on checks; the classic card leaves it unset.
  */
+/**
+ * The card's status: its rows, what decides the merge, and, beside the
+ * readiness line, unresolved comments and approvals as small counts.
+ */
 export function prCardPresentation(pr: SessionPRSummary, options: { noChecks?: boolean } = {}): PRCardPresentation {
+	const presentation = cardPresentation(pr, options);
+	if (!presentation.readinessRows) return presentation;
+	const signals = readinessSignals(pr);
+	return signals.length > 0 ? { ...presentation, readinessSignals: signals } : presentation;
+}
+
+/**
+ * Unresolved comments when there are any; approvals when the repo asks for
+ * review or someone has given a verdict. Nothing to say, no count.
+ */
+export function readinessSignals(pr: SessionPRSummary): PRCardSignal[] {
+	const signals: PRCardSignal[] = [];
+	const unresolved = pr.review.unresolvedThreadCount ?? pr.review.unresolvedBy.reduce((sum, reviewer) => sum + reviewer.count, 0);
+	// Open threads are review back-and-forth, not a fault: the count stays muted.
+	if (unresolved > 0) signals.push({ key: "comments", count: unresolved, tone: "neutral", label: appI18n.t("inspector.unresolvedCount", { count: unresolved }) });
+	const { approvedBy, changesRequestedBy } = latestReviewers(pr.review.reviews);
+	const decision = pr.review.decision;
+	const approvedLine = approvedBy.length > 0 ? appI18n.t("pr.review.approvedBy", { names: approvedBy.join(", ") }) : undefined;
+	if (decision === "changes_requested" || (decision === "none" && changesRequestedBy.length > 0)) {
+		const label = changesRequestedBy.length > 0 ? appI18n.t("pr.review.changesRequestedBy", { names: changesRequestedBy.join(", ") }) : appI18n.t("pr.review.changesRequested");
+		signals.push({ key: "approvals", count: approvedBy.length, tone: "error", label: [label, approvedLine].filter(Boolean).join(" · ") });
+	} else if (decision === "review_required") {
+		// "1/2" against the people asked, as the Review row counts it; a bare count when nobody is listed.
+		const asked = askedReviewerCount(pr, approvedBy);
+		signals.push({ key: "approvals", count: approvedBy.length, ...(asked > 0 ? { of: asked } : {}), tone: "review", label: [appI18n.t("pr.card.reviewRequired"), approvedLine].filter(Boolean).join(" · ") });
+	} else if (approvedBy.length > 0) {
+		// Only the approvals the reviews show: GitHub's "approved" alone doesn't say how many.
+		signals.push({ key: "approvals", count: approvedBy.length, tone: "success", label: approvedLine ?? appI18n.t("pr.review.approved") });
+	}
+	return signals;
+}
+
+function cardPresentation(pr: SessionPRSummary, options: { noChecks?: boolean }): PRCardPresentation {
 	// CI "unknown" means checks are still being read, unless the PR has none.
 	const awaitingChecks = pr.ci.state === "unknown" && !options.noChecks;
 	const queued = prMergeQueueEntry(pr);
@@ -309,24 +345,23 @@ export function prCardPresentation(pr: SessionPRSummary, options: { noChecks?: b
 		}
 		statusRows.push(cardStatus("review", "pr.card.reviewStatus", reviewTone(pr.review.decision, pr.review.hasUnresolvedHumanComments), reviewStatusDetail(pr)));
 		const readinessRows = mergeReadinessRows(pr, options);
-		const strip = readinessStrip(pr, readinessRows);
 		const mergeable = prCanMerge(pr, options);
 		if (queued) {
-			return { primary, supporting, statusRows, readinessRows, strip, readinessExplained: true, readiness: {
+			return { primary, supporting, statusRows, readinessRows, readinessExplained: true, readiness: {
 				label: appI18n.t("pr.queue.card"),
 				detail: prMergeQueueDetail(queued),
 				tone: queued.state === "unmergeable" ? "warning" : "neutral",
 			} };
 		}
 		if (mergeReasons(pr).includes("github_checks_unavailable")) {
-			return { primary, supporting, statusRows, readinessRows, strip, readiness: {
+			return { primary, supporting, statusRows, readinessRows, readiness: {
 				label: appI18n.t("pr.merge.accessLost"),
 				detail: appI18n.t("pr.merge.checksUnavailableDetail"),
 				tone: "warning",
 			} };
 		}
 		if (hasLostGitHubAccess(pr)) {
-			return { primary, supporting, statusRows, readinessRows, strip, readiness: {
+			return { primary, supporting, statusRows, readinessRows, readiness: {
 				label: appI18n.t("pr.merge.accessLost"),
 				detail: appI18n.t("pr.merge.accessLostDetail"),
 				tone: "warning",
@@ -345,7 +380,7 @@ export function prCardPresentation(pr: SessionPRSummary, options: { noChecks?: b
 		const readinessExplained = checkingReadiness
 			? readinessRows.some((row) => row.tone !== "passive" && row.tone !== "success")
 			: mergeable || readinessRows.some((row) => row.tone === "error" || row.tone === "warning" || row.tone === "review");
-		return { primary, supporting, statusRows, readinessRows, strip, readinessExplained, readiness: {
+		return { primary, supporting, statusRows, readinessRows, readinessExplained, readiness: {
 			label: appI18n.t(checkingReadiness ? "pr.merge.checkingReadiness" : mergeable ? "pr.merge.mergeable" : "pr.merge.notMergeableYet"),
 			detail: checkingReadiness ? appI18n.t("pr.merge.checkingDetail") : mergeReadinessDetail(pr),
 			tone: checkingReadiness ? "neutral" : mergeable ? "success" : "error",
@@ -361,13 +396,15 @@ export function prCardPresentation(pr: SessionPRSummary, options: { noChecks?: b
 function mergeReadinessRows(pr: SessionPRSummary, options: { noChecks?: boolean }): PRCardStatus[] {
 	const merge = pr.mergeability.state;
 	const conflictsKnown = merge !== "unknown";
-	const conflicts = (value: "pr.merge.conflictsWithBase" | "pr.fact.none" | "pr.fact.unknown", state: PRCheckState) =>
+	const conflicts = (value: "pr.fact.found" | "pr.fact.unknown", state: PRCheckState) =>
 		({ title: appI18n.t("pr.fact.conflicts"), value: appI18n.t(value), state });
-	const rows: PRCardStatus[] = [
-		merge === "conflicting"
-			? { ...cardStatus("merge", "pr.card.mergeConflict", "error", undefined, mergeLinks(pr)), fact: conflicts("pr.merge.conflictsWithBase", "failed") }
-			: { ...cardStatus("merge", conflictsKnown ? "pr.merge.noConflicts" : "pr.merge.conflictsUnknown", conflictsKnown ? "success" : "passive"), fact: conflicts(conflictsKnown ? "pr.fact.none" : "pr.fact.unknown", conflictsKnown ? "passed" : "pending") },
-	];
+	// The Conflicts row shows only when there is something to say: no row means no conflicts.
+	const rows: PRCardStatus[] = [];
+	if (merge === "conflicting") {
+		rows.push({ ...cardStatus("merge", "pr.card.mergeConflict", "error", undefined, mergeLinks(pr)), fact: conflicts("pr.fact.found", "failed") });
+	} else if (!conflictsKnown) {
+		rows.push({ ...cardStatus("merge", "pr.merge.conflictsUnknown", "passive"), fact: conflicts("pr.fact.unknown", "pending") });
+	}
 	// The row opens to the checks, each with its own link, so it carries no
 	// link of its own; it says the counts at each state in place of its label.
 	const checks = prChecksTally(pr);
@@ -385,91 +422,6 @@ function mergeReadinessRows(pr: SessionPRSummary, options: { noChecks?: boolean 
 	}
 	rows.push(reviewReadinessRow(pr));
 	return rows;
-}
-
-const stripCheckTone: Record<PRCheckState, PRStripTone> = { passed: "success", skipped: "passive", pending: "neutral", running: "working", failed: "error" };
-/** The bar's order: done on the left, what still needs a look on the right. */
-const stripCheckOrder: PRCheckState[] = ["passed", "skipped", "pending", "running", "failed"];
-const attentionCheckStates: PRCheckState[] = ["failed", "running", "pending"];
-const sumCounts = (reviewers: { count: number }[] = []) => reviewers.reduce((total, reviewer) => total + reviewer.count, 0);
-
-/**
- * The card's readiness strip, as on GitHub's merge box: Checks always;
- * Comments only when the PR has review threads; Approvals only when the repo
- * requires reviews (GitHub's review decision is empty without such a rule).
- * A cell's note names only what still needs a look.
- */
-export function readinessStrip(pr: SessionPRSummary, rows: PRCardStatus[]): PRStripCell[] {
-	const cells: PRStripCell[] = [];
-	const ciRow = rows.find((row) => row.key === "ci");
-	const tally = ciRow?.checks;
-	const lead = tally?.counts[0] && attentionCheckStates.includes(tally.counts[0].state) ? tally.counts[0] : undefined;
-	cells.push({
-		key: "ci",
-		title: appI18n.t("pr.tab.checks"),
-		note: lead?.label,
-		noteTone: lead?.state === "failed" ? "error" : "neutral",
-		segments: tally
-			? stripCheckOrder.flatMap((state) => {
-				const count = tally.counts.find((entry) => entry.state === state);
-				return count ? [{ tone: stripCheckTone[state], count: count.count, label: count.label }] : [];
-			})
-			: [],
-		summary: tally ? tally.counts.map((count) => count.label).join(" · ") : ciRow?.label ?? "",
-	});
-
-	const unresolved = pr.review.unresolvedThreadCount ?? sumCounts(pr.review.unresolvedBy);
-	const resolved = sumCounts(pr.review.resolvedBy);
-	if (unresolved + resolved > 0) {
-		const unresolvedLabel = appI18n.t("pr.fact.unresolved", { count: unresolved });
-		const resolvedLabel = appI18n.t("pr.fact.resolved", { count: resolved });
-		cells.push({
-			key: "comments",
-			title: appI18n.t("pr.tab.comments"),
-			note: unresolved > 0 ? unresolvedLabel : undefined,
-			shortNote: unresolved > 0 ? String(unresolved) : undefined,
-			noteTone: "neutral",
-			segments: [
-				{ tone: "success", count: resolved, label: resolvedLabel },
-				{ tone: "warning", count: unresolved, label: unresolvedLabel },
-			],
-			summary: [unresolved > 0 ? unresolvedLabel : "", resolved > 0 ? resolvedLabel : ""].filter(Boolean).join(" · "),
-		});
-	}
-
-	const decision = pr.review.decision;
-	if (decision !== "none") {
-		const { approvedBy, changesRequestedBy } = latestReviewers(pr.review.reviews);
-		const approvedLine = approvedBy.length > 0 ? appI18n.t("pr.review.approvedBy", { names: approvedBy.join(", ") }) : undefined;
-		const approved = { tone: "success" as const, count: approvedBy.length, label: approvedLine ?? appI18n.t("pr.review.approved") };
-		if (decision === "approved") {
-			cells.push({ key: "approvals", title: appI18n.t("pr.fact.approvals"), segments: [{ ...approved, count: Math.max(1, approvedBy.length) }], summary: approved.label, detail: approvedLine });
-		} else if (decision === "changes_requested") {
-			const note = appI18n.t("pr.review.changesRequested");
-			cells.push({
-				key: "approvals",
-				title: appI18n.t("pr.fact.approvals"),
-				note,
-				shortNote: appI18n.t("pr.fact.changesShort"),
-				noteTone: "error",
-				segments: [approved, { tone: "error", count: Math.max(1, changesRequestedBy.length), label: note }],
-				summary: [note, approvedLine].filter(Boolean).join(" · "),
-				detail: changesRequestedBy.length > 0 ? appI18n.t("pr.review.changesRequestedBy", { names: changesRequestedBy.join(", ") }) : undefined,
-			});
-		} else {
-			const note = appI18n.t("pr.fact.required");
-			cells.push({
-				key: "approvals",
-				title: appI18n.t("pr.fact.approvals"),
-				note,
-				noteTone: "neutral",
-				segments: [approved, { tone: "warning", count: 1, label: note }],
-				summary: [note, approvedLine].filter(Boolean).join(" · "),
-				detail: approvedLine,
-			});
-		}
-	}
-	return cells;
 }
 
 type PRCheck = SessionPRSummary["ci"]["checks"][number];
@@ -490,18 +442,37 @@ export const prCheckStates: PRCheckState[] = ["failed", "running", "pending", "p
 
 /**
  * How many of a PR's checks stand at each state, worst first, with the counts
- * in words. Undefined until its checks are listed.
+ * in words. While checks run, every state but skipped; once they finish, only
+ * the failures when there are any. Undefined until its checks are listed.
  */
 export function prChecksTally(pr: SessionPRSummary): PRChecksTally | undefined {
 	const checks = pr.ci.checks ?? [];
 	if (checks.length === 0) return undefined;
-	const counts = prCheckStates
-		.map((state) => {
-			const count = checks.filter((check) => prCheckState[check.status] === state).length;
-			return { state, count, label: appI18n.t(`pr.checks.count.${state}`, { count }) };
-		})
-		.filter((entry) => entry.count > 0);
-	return { title: appI18n.t("pr.tab.checks"), counts };
+	const count = (state: PRCheckState) => checks.filter((check) => prCheckState[check.status] === state).length;
+	const failed = count("failed");
+	const running = count("running");
+	const waiting = running + count("pending");
+	const passed = count("passed");
+	// One figure, the way a merge box says it: what failed, else how far the run has got.
+	// Skipped checks never count toward it.
+	const figure: PRChecksTally["counts"][number] =
+		failed > 0
+			? { state: "failed", count: failed, label: appI18n.t("pr.checks.count.failed", { count: failed }) }
+			: waiting > 0
+				? { state: running > 0 ? "running" : "pending", count: passed, label: appI18n.t("pr.checks.progress", { passed, total: passed + waiting }) }
+				: passed > 0
+					? { state: "passed", count: passed, label: appI18n.t("pr.checks.count.passed", { count: passed }) }
+					: { state: "skipped", count: checks.length, label: appI18n.t("pr.checks.count.skipped", { count: checks.length }) };
+	return { title: appI18n.t("pr.tab.checks"), counts: [figure] };
+}
+
+/**
+ * The people a review is owed by: those who approved plus those still asked.
+ * GitHub drops a reviewer from the requested list once they review.
+ */
+function askedReviewerCount(pr: SessionPRSummary, approvedBy: string[]): number {
+	const waiting = (pr.requestedReviewers ?? []).filter((reviewer) => !approvedBy.includes(reviewer.login)).length;
+	return approvedBy.length + waiting;
 }
 
 /**
@@ -527,8 +498,10 @@ function reviewReadinessRow(pr: SessionPRSummary): PRCardStatus {
 		);
 	}
 	if (decision === "review_required") {
-		// A partial approval still counts for something when more reviews are needed.
-		return row(appI18n.t("pr.card.reviewRequired"), "review", approvedBy.length > 0 ? appI18n.t("pr.review.approvedBy", { names: approvedBy.join(", ") }) : unresolved, "pending", appI18n.t("pr.fact.required"));
+		// How many of the people asked have approved; who they are is in the full PR view.
+		const asked = askedReviewerCount(pr, approvedBy);
+		const value = asked > 0 ? appI18n.t("pr.fact.approvedOf", { approved: approvedBy.length, total: asked }) : appI18n.t("pr.fact.required");
+		return row(appI18n.t("pr.card.reviewRequired"), "review", undefined, "pending", value);
 	}
 	if (decision === "approved" || approvedBy.length > 0) {
 		return row(

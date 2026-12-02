@@ -3,6 +3,7 @@
 package sessionmanager
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -3194,6 +3195,51 @@ func validateSpawnModel(harness domain.AgentHarness, model string) error {
 	return fmt.Errorf("model %q is not supported by harness %q", model, harness)
 }
 
+// resolveRestoreSettings validates a restore's model and effort picks the way a
+// spawn validates them. An effort left out keeps the saved one when the model
+// offers it, and otherwise falls back to the model's default.
+func (m *Manager) resolveRestoreSettings(ctx context.Context, rec domain.SessionRecord, picks RestoreSettings) (string, string, error) {
+	model := cmp.Or(picks.Model, rec.Metadata.Model)
+	if err := validateSpawnModel(rec.Harness, model); err != nil && picks.Model != "" {
+		return "", "", fmt.Errorf("%w: %s", ErrUnsupportedModel, err.Error())
+	}
+	project, err := m.loadProject(ctx, rec.ProjectID)
+	if err != nil {
+		return "", "", err
+	}
+	if model == "" {
+		// The session runs on the agent's default model, so an effort-only pick
+		// keeps it rather than taking today's project or role model.
+		project.Config.AgentConfig.Model = ""
+		project.Config.Worker.AgentConfig.Model = ""
+		project.Config.Orchestrator.AgentConfig.Model = ""
+	}
+	resolve := func(effort string) (ports.AgentConfig, error) {
+		cfg := ports.SpawnConfig{
+			ProjectID: rec.ProjectID, Kind: rec.Kind, Harness: rec.Harness,
+			RequestedMode: domain.NormalizeSessionMode(rec.Mode), EffortOverride: true,
+			AgentConfig: ports.AgentConfig{Model: model, Effort: effort},
+		}
+		if cfg.RequestedMode == domain.SessionModeTUI {
+			return m.resolveTUIAgentConfig(ctx, cfg, project.Config, cfg.AgentConfig)
+		}
+		return m.resolveAgentConfig(ctx, cfg, project.Config)
+	}
+	resolved, err := resolve(cmp.Or(picks.Effort, rec.Metadata.Effort))
+	if err != nil && picks.Effort == "" && rec.Metadata.Effort != "" && errors.Is(err, ports.ErrUnsupportedEffort) {
+		resolved, err = resolve("")
+	}
+	if err != nil && picks.Model == "" && errors.Is(err, ErrUnsupportedModel) {
+		// The saved model has left the catalog. A plain restore still launches
+		// it, so an effort-only pick does too and leaves the agent to judge both.
+		return rec.Metadata.Model, picks.Effort, nil
+	}
+	if err != nil {
+		return "", "", err
+	}
+	return resolved.Model, resolved.Effort, nil
+}
+
 func roleOverride(kind domain.SessionKind, cfg domain.ProjectConfig) domain.RoleOverride {
 	if kind == domain.KindOrchestrator {
 		return cfg.Orchestrator
@@ -3764,7 +3810,26 @@ func (m *Manager) retireWorkspaceProjectForReplacement(ctx context.Context, rec 
 // native resume, a saved-prompt fallback, or a fresh launch. The fallible I/O
 // runs before any durable session write, so a failure never resurrects the row
 // or destroys the worktree (it may hold the agent's prior work).
-func (m *Manager) RestoreWithMode(ctx context.Context, id domain.SessionID) (result RestoreResult, err error) {
+func (m *Manager) RestoreWithMode(ctx context.Context, id domain.SessionID) (RestoreResult, error) {
+	return m.RestoreWithSettings(ctx, id, RestoreSettings{})
+}
+
+// chatModelSaver saves a Chat session's model and effort as its
+// conversation's own settings, which a resumed chat runs on.
+type chatModelSaver interface {
+	SaveConversationModel(ctx context.Context, id domain.SessionID, model, effort string) error
+}
+
+// RestoreSettings are the model and effort a restore relaunches on in place
+// of the saved ones. Empty fields keep the saved choice.
+type RestoreSettings struct {
+	Model  string
+	Effort string
+}
+
+// RestoreWithSettings restores as RestoreWithMode does, on picks validated as
+// a spawn validates them. A refused pick leaves the session untouched.
+func (m *Manager) RestoreWithSettings(ctx context.Context, id domain.SessionID, picks RestoreSettings) (result RestoreResult, err error) {
 	defer func() { m.logRelaunchFailure("restore", id, err) }()
 	if err := m.beginAgentOperation(ctx, id, agentOperationRestore); err != nil {
 		if errors.Is(err, errAgentOperationInProgress) {
@@ -3788,6 +3853,47 @@ func (m *Manager) RestoreWithMode(ctx context.Context, id domain.SessionID) (res
 	}
 	if rec.MovedTo != nil {
 		return RestoreResult{}, fmt.Errorf("restore %s: %w", id, ErrSessionMoved)
+	}
+	picks.Model, picks.Effort = strings.TrimSpace(picks.Model), strings.TrimSpace(picks.Effort)
+	savePicks := func() error { return nil }
+	if picks != (RestoreSettings{}) {
+		// Checked before anything is written, so a refused pick changes nothing.
+		if !rec.IsTerminated {
+			return RestoreResult{}, fmt.Errorf("restore %s: %w", id, ErrNotRestorable)
+		}
+		model, effort, err := m.resolveRestoreSettings(ctx, rec, picks)
+		if err != nil {
+			return RestoreResult{}, fmt.Errorf("restore %s: %w", id, err)
+		}
+		// The relaunch reads the pick from rec; it is saved only once every guard
+		// below has passed, so a refused restore leaves the session as it was.
+		changed := model != rec.Metadata.Model || effort != rec.Metadata.Effort
+		rec.Metadata.Model, rec.Metadata.Effort = model, effort
+		savePicks = func() error {
+			// A resumed chat runs on its conversation's saved model, not the
+			// session's. That is saved first and on every pick, even one the
+			// session already holds, so a retry repairs a save that failed or
+			// settings that drifted apart, and a failure leaves the session as it was.
+			if saver, ok := m.chat.(chatModelSaver); ok && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
+				if err := saver.SaveConversationModel(ctx, id, model, effort); err != nil {
+					return fmt.Errorf("restore %s: save model: %w", id, err)
+				}
+			}
+			if !changed {
+				return nil
+			}
+			// The pick is kept even if the relaunch then fails; the user asked
+			// for it, and the next restore retries on it.
+			current, err := m.getRecord(ctx, id)
+			if err == nil {
+				current.Metadata.Model, current.Metadata.Effort = model, effort
+				err = m.store.UpdateSession(ctx, current)
+			}
+			if err != nil {
+				return fmt.Errorf("restore %s: save model: %w", id, err)
+			}
+			return nil
+		}
 	}
 	if err := m.endMoveHere(ctx, rec); err != nil {
 		return RestoreResult{}, fmt.Errorf("restore %s: %w", id, err)
@@ -3835,6 +3941,9 @@ func (m *Manager) RestoreWithMode(ctx context.Context, id domain.SessionID) (res
 			}
 		}
 		meta.RuntimeHandleID, meta.RuntimeLaunchID = "", ""
+		if err := savePicks(); err != nil {
+			return RestoreResult{}, err
+		}
 		if err := m.lcm.MarkSpawned(ctx, id, meta); err != nil {
 			return RestoreResult{}, fmt.Errorf("restore %s: %w", id, err)
 		}
@@ -3865,6 +3974,9 @@ func (m *Manager) RestoreWithMode(ctx context.Context, id domain.SessionID) (res
 	ws, err := m.restoreSessionWorkspace(ctx, project, rec)
 	if err != nil {
 		return RestoreResult{}, fmt.Errorf("restore %s: workspace: %w", id, err)
+	}
+	if err := savePicks(); err != nil {
+		return RestoreResult{}, err
 	}
 	return m.relaunchRestoredSession(ctx, rec, project, ws)
 }
@@ -4068,7 +4180,7 @@ func (m *Manager) hibernateEligibleChat(ctx context.Context, id domain.SessionID
 // the native provider conversation when there is no live Chat controller. This
 // also retries a failed wake after its durable marker was cleared.
 func (m *Manager) WakeHibernatedChat(ctx context.Context, id domain.SessionID) error {
-	waitCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	waitCtx, cancel := context.WithTimeout(ctx, ports.ChatStartLimit)
 	defer cancel()
 	ticker := time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()
@@ -5475,6 +5587,13 @@ func (m *Manager) restoreAllSession(ctx context.Context, rec domain.SessionRecor
 		}
 		recreated = recreated || missing
 	}
+	if recreated {
+		if err := m.noteSetupOwed(rec.ID); err != nil {
+			m.logger.Error("restore-all: record owed setup failed", "sessionID", rec.ID, "error", err)
+			captureBackgroundFault(ctx, err, "boot_restore", "restore_workspace")
+			return
+		}
+	}
 
 	// Step 1: ensure the worktree exists. workspace.Restore re-creates it
 	// if it was removed by SaveAndTeardownAll.
@@ -5557,11 +5676,13 @@ func (m *Manager) restoreAllSession(ctx context.Context, rec domain.SessionRecor
 	}
 	if recreated {
 		m.restoreForkStartingFiles(ctx, project, rec, ws.Path)
-		if err := m.provisionWorkspaceWith(ctx, project, rec.ID, ws.Path, attributionRecorded, ""); err != nil {
-			m.logger.Error("restore-all: setup recreated workspace failed", "sessionID", rec.ID, "error", err)
-			captureBackgroundFault(ctx, err, "boot_restore", "restore_workspace")
-			return
-		}
+	}
+	if err := m.runOwedSetup(rec.ID, recreated, func() error {
+		return m.provisionWorkspaceWith(ctx, project, rec.ID, ws.Path, attributionRecorded, "")
+	}); err != nil {
+		m.logger.Error("restore-all: setup recreated workspace failed", "sessionID", rec.ID, "error", err)
+		captureBackgroundFault(ctx, err, "boot_restore", "restore_workspace")
+		return
 	}
 
 	// Step 3: relaunch the agent in the restored workspace.
@@ -5631,6 +5752,11 @@ func (m *Manager) restoreSessionWorkspace(ctx context.Context, project domain.Pr
 		if err != nil {
 			return ports.WorkspaceInfo{}, err
 		}
+		if recreated {
+			if err := m.noteSetupOwed(rec.ID); err != nil {
+				return ports.WorkspaceInfo{}, err
+			}
+		}
 		ws, err := m.workspace.Restore(ctx, ports.WorkspaceConfig{
 			ProjectID:     rec.ProjectID,
 			SessionID:     rec.ID,
@@ -5650,9 +5776,11 @@ func (m *Manager) restoreSessionWorkspace(ctx context.Context, project domain.Pr
 		}
 		if recreated {
 			m.restoreForkStartingFiles(ctx, project, rec, ws.Path)
-			if err := m.provisionRecreatedWorkspace(ctx, project, rec.ID, ws.Path); err != nil {
-				return ports.WorkspaceInfo{}, fmt.Errorf("setup recreated workspace: %w", err)
-			}
+		}
+		if err := m.runOwedSetup(rec.ID, recreated, func() error {
+			return m.provisionRecreatedWorkspace(ctx, project, rec.ID, ws.Path)
+		}); err != nil {
+			return ports.WorkspaceInfo{}, fmt.Errorf("setup recreated workspace: %w", err)
 		}
 		return ws, nil
 	}
@@ -5668,6 +5796,11 @@ func (m *Manager) restoreSessionWorkspace(ctx context.Context, project domain.Pr
 		}
 		recreated = recreated || missing
 	}
+	if recreated {
+		if err := m.noteSetupOwed(rec.ID); err != nil {
+			return ports.WorkspaceInfo{}, err
+		}
+	}
 	root, err := m.restoreWorkspaceProjectRows(ctx, rows)
 	if err != nil {
 		return ports.WorkspaceInfo{}, err
@@ -5681,10 +5814,10 @@ func (m *Manager) restoreSessionWorkspace(ctx context.Context, project domain.Pr
 	if err := m.restoreAttachments(ctx, rec.ID, ws); err != nil {
 		return ports.WorkspaceInfo{}, fmt.Errorf("restore attachments: %w", err)
 	}
-	if recreated {
-		if err := m.provisionRecreatedWorkspace(ctx, project, rec.ID, ws.Path); err != nil {
-			return ports.WorkspaceInfo{}, fmt.Errorf("setup recreated workspace: %w", err)
-		}
+	if err := m.runOwedSetup(rec.ID, recreated, func() error {
+		return m.provisionRecreatedWorkspace(ctx, project, rec.ID, ws.Path)
+	}); err != nil {
+		return ports.WorkspaceInfo{}, fmt.Errorf("setup recreated workspace: %w", err)
 	}
 	return ws, nil
 }

@@ -553,6 +553,77 @@ describe("SessionChatSurface pending switch effort", () => {
 		expect(providerSwitchMock).not.toHaveBeenCalled();
 		expect(conversationCommandState.echoBeforeSend).not.toHaveBeenCalled();
 	});
+
+	it("omits switchDisplay when switching before any message has been sent", async () => {
+		conversationState.snapshot = { ...snapshotFor(session.id), harness: "claude-code", turns: [], items: [] };
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "antigravity", model: "gemini-4-neon", effort: "high" });
+		});
+		await act(async () => {
+			await sideMocks.workspaceSend?.("hello", undefined, "first-message");
+		});
+		expect(conversationCommandState.send).toHaveBeenCalledWith(expect.objectContaining({
+			text: "hello",
+			clientMessageId: "first-message",
+			providerSwitch: expect.objectContaining({ targetHarness: "antigravity", model: "gemini-4-neon", effort: "high" }),
+			switchDisplay: undefined,
+		}));
+	});
+
+	it("includes switchDisplay when switching after prior conversation exists", async () => {
+		conversationState.snapshot = {
+			...snapshotFor(session.id),
+			harness: "claude-code",
+			items: [{
+				kind: "message",
+				id: "msg-1",
+				sequence: 1,
+				revision: 1,
+				role: "user",
+				origin: "human",
+				text: "earlier question",
+				streaming: false,
+				createdAt: "2026-08-08T00:00:00Z",
+			}],
+		};
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "antigravity", model: "gemini-4-neon", effort: "high" });
+		});
+		await act(async () => {
+			await sideMocks.workspaceSend?.("follow up", undefined, "second-message");
+		});
+		expect(conversationCommandState.send).toHaveBeenCalledWith(expect.objectContaining({
+			text: "follow up",
+			clientMessageId: "second-message",
+			providerSwitch: expect.objectContaining({ targetHarness: "antigravity" }),
+			switchDisplay: expect.objectContaining({ sourceHarness: "claude-code", targetModel: "gemini-4-neon", targetEffort: "high" }),
+		}));
+	});
+
+	it("includes switchDisplay when earlier history exists on previous pages (hasMoreBefore)", async () => {
+		conversationState.snapshot = {
+			...snapshotFor(session.id),
+			harness: "claude-code",
+			turns: [],
+			items: [],
+			hasMoreBefore: true,
+		};
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "antigravity", model: "gemini-4-neon", effort: "high" });
+		});
+		await act(async () => {
+			await sideMocks.workspaceSend?.("follow up", undefined, "paged-message");
+		});
+		expect(conversationCommandState.send).toHaveBeenCalledWith(expect.objectContaining({
+			text: "follow up",
+			clientMessageId: "paged-message",
+			providerSwitch: expect.objectContaining({ targetHarness: "antigravity" }),
+			switchDisplay: expect.objectContaining({ sourceHarness: "claude-code", targetModel: "gemini-4-neon", targetEffort: "high" }),
+		}));
+	});
 });
 
 describe("SessionChatSurface startup check", () => {

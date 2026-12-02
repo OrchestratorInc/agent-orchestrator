@@ -1,10 +1,9 @@
-import { useState } from "react";
-import { Alert, StyleSheet, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { useTheme } from "../ThemeProvider";
 import { useGlassBarInset } from "../useHeaderOverlap";
 import { Button, EmptyState } from "../ui";
 import { useCloud } from "./CloudProvider";
-import { cloudErrorMessage } from "./errors";
+import { useSignInAction } from "../useSignInAction";
 
 /**
  * What a signed-out phone sees in place of a cloud page: the board's empty
@@ -15,7 +14,7 @@ export function CloudSignIn() {
 	const t = useTheme();
 	const glassInset = useGlassBarInset();
 	const { signIn } = useCloud();
-	const [busy, setBusy] = useState(false);
+	const action = useSignInAction(signIn);
 	return (
 		<View style={[styles.fill, { backgroundColor: t.bgBase, paddingTop: glassInset }]}>
 			<EmptyState
@@ -23,15 +22,7 @@ export function CloudSignIn() {
 				title="Sign in to use Orchestrator Cloud"
 				message="Cloud sessions run agents without your computer. Sign in with your Orchestrator account to start them and get notified when they need you."
 				action={
-					<Button
-						title="Sign in"
-						icon="account"
-						loading={busy}
-						onPress={() => {
-							setBusy(true);
-							void signIn().catch((error) => Alert.alert("Couldn't sign in", cloudErrorMessage(error))).finally(() => setBusy(false));
-						}}
-					/>
+					<Button title={action.title} icon="account" loading={action.loading} onPress={action.onPress} />
 				}
 			/>
 		</View>

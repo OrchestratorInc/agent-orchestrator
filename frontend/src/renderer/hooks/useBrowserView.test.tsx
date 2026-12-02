@@ -10,6 +10,7 @@ import { useEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { OPEN_BROWSER_OVERLAY_SELECTOR } from "../lib/dom-selectors";
 import { aoBridge } from "../lib/bridge";
+import { INSPECTOR_SWEEP_START } from "../lib/inspector-width";
 
 type Listener = (state: BrowserNavState) => void;
 type TabsListener = (state: import("../../main/browser-view-host").BrowserTabsState) => void;
@@ -396,6 +397,88 @@ describe("useBrowserView", () => {
 		await new Promise((resolve) => setTimeout(resolve, 100));
 		expect(bridge.setBounds.mock.calls.length).toBe(settled);
 		expect(bridge.setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ viewId: "42:sess-1", visible: true }));
+	});
+
+	it("hides the native page while the inspector's clip sweeps, and shows it once the sweep lands", async () => {
+		const bridge = setupBridge();
+		const rect = (left: number, width: number) => ({ x: left, y: 0, left, top: 0, width, height: 600, right: left + width, bottom: 600, toJSON: () => ({}) }) as DOMRect;
+		const split = document.createElement("div");
+		const gap = document.createElement("div");
+		gap.setAttribute("data-slot", "inspector-gap");
+		const panel = document.createElement("div");
+		panel.setAttribute("data-panel", "");
+		panel.setAttribute("data-slot", "inspector-container");
+		split.append(gap, panel);
+		document.body.appendChild(split);
+		const slot = document.createElement("div");
+		panel.appendChild(slot);
+		let gapWidth = 100;
+		gap.getBoundingClientRect = () => rect(900 - gapWidth, gapWidth);
+		panel.getBoundingClientRect = () => rect(500, 400);
+		slot.getBoundingClientRect = () => rect(500, 400);
+		const { result } = renderHook(() => useBrowserView({ sessionId: "sess-1", active: true, poppedOut: false }));
+		act(() => result.current.slotRef(slot));
+		await waitFor(() => expect(result.current.viewId).toBe("42:sess-1"));
+		act(() => bridge.emit({ viewId: "42:sess-1", url: "http://localhost:3000/", title: "", canGoBack: false, canGoForward: false, isLoading: false }));
+		const sweep = (type: string) => {
+			const event = new Event(type, { bubbles: true });
+			Object.defineProperty(event, "propertyName", { value: "width" });
+			gap.dispatchEvent(event);
+		};
+		await new Promise((resolve) => setTimeout(resolve, 350));
+		bridge.setBounds.mockClear();
+
+		act(() => sweep("transitionrun"));
+		await waitFor(() => expect(bridge.setBounds.mock.calls.length).toBeGreaterThanOrEqual(2));
+		expect(bridge.setBounds.mock.calls.every(([input]) => input.visible === false)).toBe(true);
+		gapWidth = 400;
+		act(() => sweep("transitionend"));
+		expect(bridge.setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ viewId: "42:sess-1", visible: true }));
+		split.remove();
+	});
+
+	it("forgets a sweep whose end never came once its backstop passes, so the next slide still settles", async () => {
+		const bridge = setupBridge();
+		const rect = (left: number, width: number) => ({ x: left, y: 0, left, top: 0, width, height: 600, right: left + width, bottom: 600, toJSON: () => ({}) }) as DOMRect;
+		const split = document.createElement("div");
+		const gap = document.createElement("div");
+		gap.setAttribute("data-slot", "inspector-gap");
+		const panel = document.createElement("div");
+		panel.setAttribute("data-panel", "");
+		panel.setAttribute("data-slot", "inspector-container");
+		split.append(gap, panel);
+		document.body.appendChild(split);
+		const slot = document.createElement("div");
+		panel.appendChild(slot);
+		gap.getBoundingClientRect = () => rect(500, 400);
+		panel.getBoundingClientRect = () => rect(500, 400);
+		let slotLeft = 500;
+		slot.getBoundingClientRect = () => rect(slotLeft, 400);
+		const { result } = renderHook(() => useBrowserView({ sessionId: "sess-1", active: true, poppedOut: false }));
+		act(() => result.current.slotRef(slot));
+		await waitFor(() => expect(result.current.viewId).toBe("42:sess-1"));
+		act(() => bridge.emit({ viewId: "42:sess-1", url: "http://localhost:3000/", title: "", canGoBack: false, canGoForward: false, isLoading: false }));
+		await new Promise((resolve) => setTimeout(resolve, 350));
+
+		// A rail that unmounts mid-sweep never sends its end.
+		const now = performance.now();
+		const clock = vi.spyOn(performance, "now").mockReturnValue(now);
+		act(() => gap.dispatchEvent(new Event(INSPECTOR_SWEEP_START, { bubbles: true })));
+		clock.mockReturnValue(now + 1_100);
+		await new Promise((resolve) => setTimeout(resolve, 50));
+
+		const slide = (type: string) => {
+			const event = new Event(type, { bubbles: true });
+			Object.defineProperty(event, "propertyName", { value: "width" });
+			gap.dispatchEvent(event);
+		};
+		act(() => slide("transitionrun"));
+		bridge.setBounds.mockClear();
+		slotLeft = 520;
+		act(() => slide("transitionend"));
+		expect(bridge.setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ viewId: "42:sess-1", visible: true, rect: expect.objectContaining({ x: 520 }) }));
+		clock.mockRestore();
+		split.remove();
 	});
 
 	it("leaves a hidden page alone while another inspector tab slides", async () => {

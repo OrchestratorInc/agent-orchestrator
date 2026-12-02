@@ -181,7 +181,7 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 							type="text"
 							autoComplete="off"
 							spellCheck={false}
-							className="font-mono text-[13px]"
+							className="font-mono text-control"
 							placeholder={t("settings.coder.urlPlaceholder")}
 							disabled={busy || !saveAllowed}
 							value={baseUrl}
@@ -197,7 +197,7 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 							type="password"
 							autoComplete="off"
 							spellCheck={false}
-							className="font-mono text-[13px]"
+							className="font-mono text-control"
 							placeholder={tokenStored ? t("settings.coder.tokenStored") : t("settings.coder.tokenPlaceholder")}
 							disabled={busy || !saveAllowed}
 							value={token}
@@ -387,7 +387,7 @@ function WorkspaceSetupFields({ draft, errors, disabled, readOnly, currentContro
 				type="text"
 				inputMode="numeric"
 				autoComplete="off"
-				className="w-32 font-mono text-[13px]"
+				className="w-32 font-mono text-control"
 				disabled={disabled}
 				aria-invalid={errors[field] ? true : undefined}
 				aria-describedby={describedBy(field, `coder-${field}-hint`)}
@@ -457,7 +457,7 @@ function WorkspaceSetupFields({ draft, errors, disabled, readOnly, currentContro
 					type="text"
 					autoComplete="off"
 					spellCheck={false}
-					className="font-mono text-[13px]"
+					className="font-mono text-control"
 					placeholder={WORKING_DIRECTORY_EXAMPLE}
 					disabled={disabled}
 					aria-invalid={errors.workingDirectory ? true : undefined}
@@ -476,7 +476,7 @@ function WorkspaceSetupFields({ draft, errors, disabled, readOnly, currentContro
 					type="text"
 					autoComplete="off"
 					spellCheck={false}
-					className="font-mono text-[13px]"
+					className="font-mono text-control"
 					placeholder="grep -q '^Ready' ~/.bootstrap-status"
 					disabled={disabled}
 					aria-invalid={errors.readyProbe ? true : undefined}
