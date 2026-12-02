@@ -1104,6 +1104,11 @@ func TestBotHomeAsyncReturnsBeforeItsAgentStarts(t *testing.T) {
 	if stored.ProvisionState != domain.SessionProvisionReady || len(f.chat.started) != 1 {
 		t.Fatalf("after the background start: state %q, started %d", stored.ProvisionState, len(f.chat.started))
 	}
+	// What was sent while it started (the first message, worker reports)
+	// waited in the chat queue; the start delivers it.
+	if len(f.chat.drained) != 1 || f.chat.drained[0] != home.ID {
+		t.Fatalf("drained = %v, want the home session's queue once", f.chat.drained)
+	}
 	if _, err := os.Stat(filepath.Join(f.folder(home.ID), "web")); err != nil {
 		t.Fatalf("repo copy missing after the background start: %v", err)
 	}
@@ -1133,6 +1138,81 @@ func TestBotHomeAsyncStartFailureShowsOnTheSessionAndRetries(t *testing.T) {
 	retried := f.st.sessions[home.ID]
 	if retried.ProvisionState != domain.SessionProvisionReady || retried.ProvisionError != "" || len(f.chat.started) != 2 {
 		t.Fatalf("after retry: state %q error %q started %d", retried.ProvisionState, retried.ProvisionError, len(f.chat.started))
+	}
+	if len(f.chat.drained) != 1 || f.chat.drained[0] != home.ID {
+		t.Fatalf("drained = %v, want the retry to deliver the queue", f.chat.drained)
+	}
+}
+
+// A queue that cannot be delivered fails the start, kept for Retry.
+func TestBotHomeAsyncFailsWhenItsQueueCannotBeDelivered(t *testing.T) {
+	f := newBotFixture(t)
+	deferred := deferredBackground(f.m)
+	f.chat.drainErr = errors.New("provider rejected queued turn")
+	home := f.spawnHomeAsync(t)
+	(*deferred)[0]()
+	failed := f.st.sessions[home.ID]
+	if failed.ProvisionState != domain.SessionProvisionFailed || !strings.Contains(failed.ProvisionError, "provider rejected queued turn") || failed.IsTerminated {
+		t.Fatalf("after a failed delivery: state %q error %q terminated %v", failed.ProvisionState, failed.ProvisionError, failed.IsTerminated)
+	}
+}
+
+// A failed start whose agent is up anyway only needs its queue delivered.
+func TestBotHomeRetryWithALiveAgentDeliversTheQueue(t *testing.T) {
+	f := newBotFixture(t)
+	deferred := deferredBackground(f.m)
+	f.chat.drainErr = errors.New("provider rejected queued turn")
+	home := f.spawnHomeAsync(t)
+	(*deferred)[0]()
+	f.chat.drainErr = nil
+	f.chat.live = true
+	if _, err := f.m.ResumeAgentWithMode(context.Background(), home.ID); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if got := f.st.sessions[home.ID].ProvisionState; got != domain.SessionProvisionReady || len(f.chat.started) != 1 || len(f.chat.drained) != 2 {
+		t.Fatalf("after retry: state %q, started %d, drained %v", got, len(f.chat.started), f.chat.drained)
+	}
+}
+
+// Deleting a bot while a Retry of its home start runs: the kill cancels the
+// retry and waits for it, and a second retry meanwhile is refused.
+func TestBotHomeKillCancelsARetry(t *testing.T) {
+	f := newBotFixture(t)
+	deferred := deferredBackground(f.m)
+	f.chat.startErr = errors.New("provider refused the session")
+	home := f.spawnHomeAsync(t)
+	(*deferred)[0]()
+	f.chat.startErr = nil
+	blocked := &startBlockedUntilCancelled{recordingLauncher: f.chat, entered: make(chan struct{})}
+	f.m.chat = blocked
+
+	retried := make(chan error, 1)
+	go func() {
+		_, err := f.m.ResumeAgentWithMode(context.Background(), home.ID)
+		retried <- err
+	}()
+	select {
+	case <-blocked.entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("retry never reached the agent")
+	}
+	rec := f.st.sessions[home.ID]
+	if _, err := f.m.retryFailedBotStart(context.Background(), rec); !errors.Is(err, ErrResumeInProgress) {
+		t.Fatalf("second retry err = %v, want resume in progress", err)
+	}
+	if _, err := f.m.Kill(context.Background(), home.ID); err != nil {
+		t.Fatalf("kill during retry: %v", err)
+	}
+	select {
+	case err := <-retried:
+		if err == nil {
+			t.Fatal("a cancelled retry reported success")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("retry still running after the kill returned")
+	}
+	if stored := f.st.sessions[home.ID]; !stored.IsTerminated || stored.ProvisionState == domain.SessionProvisionReady {
+		t.Fatalf("after kill: terminated %v, state %q", stored.IsTerminated, stored.ProvisionState)
 	}
 }
 

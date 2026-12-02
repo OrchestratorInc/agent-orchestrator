@@ -2,6 +2,7 @@ package sessionmanager
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"strings"
@@ -511,29 +512,42 @@ func (m *Manager) startBotInBackground(ctx context.Context, in botChatLaunch, re
 	}
 	bg, cancel := context.WithTimeout(m.backgroundContext, postCreateBudget(asyncChatSpawnBudget, setup))
 	bg = carrySpawnTrace(ctx, bg)
-	// Registered like a project session's background start, so Kill (and so
-	// a bot delete) cancels it and waits for it before tearing the session
-	// down and removing its folder: nothing writes there afterwards.
 	id := in.record.ID
-	run := &asyncChatSpawnRun{cancel: cancel, done: make(chan struct{})}
-	m.asyncChatSpawnsMu.Lock()
-	m.asyncChatSpawns[id] = run
-	m.asyncChatSpawnsMu.Unlock()
+	// A fresh session: nothing else can have registered a start for it.
+	done, _ := m.registerBotStart(id, cancel)
 	m.runInBackground(func() {
 		defer func() {
 			release()
 			cancel()
-			m.asyncChatSpawnsMu.Lock()
-			if m.asyncChatSpawns[id] == run {
-				delete(m.asyncChatSpawns, id)
-			}
-			close(run.done)
-			m.asyncChatSpawnsMu.Unlock()
+			done()
 		}()
 		if err := m.runBotStart(bg, in); err != nil {
 			m.failAsyncChatSpawn(bg, id, err)
 		}
 	})
+}
+
+// registerBotStart records a bot session's start like a project session's
+// background start, so Kill (and so a bot delete) cancels it and waits for it
+// before tearing the session down and removing its folder: nothing writes
+// there afterwards. ok is false when a start is already registered for the
+// session; done unregisters this one and must be called once it has ended.
+func (m *Manager) registerBotStart(id domain.SessionID, cancel context.CancelFunc) (done func(), ok bool) {
+	run := &asyncChatSpawnRun{cancel: cancel, done: make(chan struct{})}
+	m.asyncChatSpawnsMu.Lock()
+	defer m.asyncChatSpawnsMu.Unlock()
+	if _, running := m.asyncChatSpawns[id]; running {
+		return func() {}, false
+	}
+	m.asyncChatSpawns[id] = run
+	return func() {
+		m.asyncChatSpawnsMu.Lock()
+		if m.asyncChatSpawns[id] == run {
+			delete(m.asyncChatSpawns, id)
+		}
+		close(run.done)
+		m.asyncChatSpawnsMu.Unlock()
+	}, true
 }
 
 // runBotStart makes a bot session's folder and repo copies, runs their setup
@@ -571,6 +585,17 @@ func (m *Manager) runBotStart(ctx context.Context, in botChatLaunch) error {
 	if err := ctx.Err(); err != nil {
 		return wrapSpawnStage(id, ErrSpawnCreate, err)
 	}
+	return m.finishBotStart(ctx, id)
+}
+
+// finishBotStart delivers what was sent while the session was starting (the
+// chat service queues every send until the session is ready: the user's first
+// message with any pending bot context on it, and worker reports), then marks
+// it ready.
+func (m *Manager) finishBotStart(ctx context.Context, id domain.SessionID) error {
+	if err := m.chat.DrainChatQueue(ctx, id); err != nil {
+		return wrapSpawnStage(id, ErrSpawnDeliverPrompt, err)
+	}
 	if _, err := m.setProvisionState(ctx, id, domain.SessionProvisionReady, ""); err != nil {
 		return wrapSpawnStage(id, ErrSpawnCommit, err)
 	}
@@ -579,15 +604,13 @@ func (m *Manager) runBotStart(ctx context.Context, in botChatLaunch) error {
 
 // retryFailedBotStart starts again a bot session whose start in the
 // background failed, rebuilt from its record and its bot as they are now. It
-// waits for the start; a failure is recorded on the session again.
+// waits for the start; a failure is recorded on the session again. It is
+// registered like the first start, so a kill (a bot delete) cancels it and
+// waits for it, and a second retry meanwhile is refused.
 func (m *Manager) retryFailedBotStart(ctx context.Context, rec domain.SessionRecord) (RestoreResult, error) {
 	id := rec.ID
 	if m.chat == nil {
 		return RestoreResult{}, fmt.Errorf("retry start %s: %w", id, ports.ErrChatUnsupported)
-	}
-	if m.chat.HasLiveChatController(id) {
-		ready, err := m.setProvisionState(ctx, id, domain.SessionProvisionReady, "")
-		return RestoreResult{Session: ready, Mode: RestoreModeNative}, err
 	}
 	src, err := m.sessionSource(ctx, rec)
 	if err != nil {
@@ -601,8 +624,28 @@ func (m *Manager) retryFailedBotStart(ctx context.Context, rec domain.SessionRec
 	// not leave the session half started.
 	startCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), postCreateBudget(asyncChatSpawnBudget, setup))
 	defer cancel()
+	done, ok := m.registerBotStart(id, cancel)
+	if !ok {
+		return RestoreResult{}, fmt.Errorf("retry start %s: %w", id, ErrResumeInProgress)
+	}
+	defer done()
 	if _, err := m.setProvisionState(startCtx, id, domain.SessionProvisionProvisioning, ""); err != nil {
 		return RestoreResult{}, err
+	}
+	if m.chat.HasLiveChatController(id) {
+		// The agent is up; only the queue and the ready mark were left.
+		if err := m.finishBotStart(startCtx, id); err != nil {
+			// Like a project session's retry: the live agent stays; only
+			// the failure is recorded, for another Retry.
+			cleanupCtx, cancelCleanup := spawnRollbackContext(startCtx)
+			defer cancelCleanup()
+			if _, writeErr := m.setProvisionStateCause(cleanupCtx, id, domain.SessionProvisionFailed, err.Error(), err); writeErr != nil {
+				return RestoreResult{}, errors.Join(err, writeErr)
+			}
+			return RestoreResult{}, err
+		}
+		ready, err := m.getRecord(startCtx, id)
+		return RestoreResult{Session: ready, Mode: RestoreModeNative}, err
 	}
 	systemPrompt, err := m.botSystemPrompt(startCtx, src, id, rec.RequestedOutput, true)
 	if err != nil {
