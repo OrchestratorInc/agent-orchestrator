@@ -2596,11 +2596,10 @@ html[data-new-desktop-ui] .chat-tree.chat-tree-updates {
 .chat-md-stream [data-markdown="th"] { @apply border-b border-border px-2.5 py-1.5 text-left font-medium text-muted-foreground; }
 .chat-md-stream [data-markdown="td"] { @apply border-b border-border/60 px-2.5 py-1.5 align-top; }
 .chat-md-stream :not(pre) > [data-markdown="code"] { @apply rounded bg-surface px-[5px] py-[2px] font-mono text-xs text-markdown-code [overflow-wrap:anywhere]; }
-.chat-md-stream [data-markdown="code-block"] { @apply my-2.5 overflow-hidden rounded-lg border border-border bg-surface; }
-.chat-md-stream [data-markdown="code-header"] { @apply flex items-center gap-2 border-b border-border bg-raised/40 px-2.5 py-1 text-caption text-muted-foreground; min-height: calc(var(--size-control-md) + 0.5rem + 1px); }
-.chat-md-stream [data-markdown="code-block"] pre { @apply scrollbar-none m-0 overflow-x-auto px-3 py-2.5; }
-.chat-md-stream [data-markdown="code-header"] > span:last-child { @apply ml-auto flex items-center opacity-0 transition-opacity duration-150; }
-.chat-md-stream [data-markdown="code-block"]:is(:hover, :focus-within) [data-markdown="code-header"] > span:last-child { @apply opacity-100; }
+.chat-md-stream [data-markdown="code-block"] { @apply my-2.5 overflow-hidden rounded-[var(--radius-panel)] border border-border bg-background; }
+.chat-md-stream [data-markdown="code-header"] { @apply flex min-h-10 items-center gap-2.5 pt-1 pr-2 pl-3 text-control leading-5 text-muted-foreground; }
+.chat-md-stream [data-markdown="code-block"] pre { @apply scrollbar-none m-0 overflow-x-auto px-3 pt-1 pb-3; }
+.chat-md-stream [data-markdown="code-header"] > span:last-child { @apply ml-auto flex items-center; }
 .chat-md-stream pre > [data-markdown="code"] { @apply font-mono text-xs leading-[1.6] text-foreground; }
 .chat-md-stream [data-animated="true"] { animation: stream-char-in var(--duration-slow) var(--ease-out) backwards; }
 .chat-md-stream :is(pre, [data-markdown="code"]) [data-animated="true"] { animation: none; }
@@ -3325,11 +3324,34 @@ html.sidebar-reordering * {
 	color: var(--color-text-primary);
 }
 
-.activity-summary-button:hover > .activity-summary-label {
+.activity-summary-button:hover .activity-summary-label {
 	color: var(--color-text-primary);
 }
 
-.activity-row-toggle:hover > .activity-row-label {
+/* Markdown set in small text (a plan's explanation, the question dock's notes):
+   its chips shrink with it, so a link or path does not stand taller than its line. */
+.chat-md-small [data-chat-chip] {
+	height: 1.125rem;
+	gap: 0.1875rem;
+	padding-inline: 0.3125rem;
+	font-size: inherit;
+	line-height: 1.125rem;
+}
+.chat-md-small [data-chat-chip] :is(svg, img, [data-link-favicon]) {
+	width: 0.75rem;
+	height: 0.75rem;
+}
+/* As specific as the timeline's own code size, which it must win over. */
+.chat-md.chat-md-small :is(code, .font-mono),
+.cursor-chat-timeline .chat-md.chat-md-small :is(code, .font-mono) {
+	font-size: var(--font-size-caption);
+}
+
+/* A row lights all its text from anywhere on its line: its label, what it acted on,
+   and, for a row titled with its command, past the command over copy and the chevron. */
+.activity-row-toggle:hover :is(.activity-row-label, .activity-row-target),
+.activity-summary-button:hover .activity-row-target,
+.group\/cmdrow:hover :is(.activity-row-label, .activity-row-target) {
 	color: var(--color-text-primary);
 }
 
@@ -3994,31 +4016,18 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	background: color-mix(in srgb, var(--color-bg-secondary) 62%, transparent);
 }
 
-/* Explore / command expansion: one soft chat card; command and output share
-   the surface and split on a hairline — no nested near-black wells. */
-.cursor-chat-explore-box {
-	border-color: color-mix(in oklch, var(--color-border-strong) 55%, transparent);
-	background: color-mix(in srgb, var(--color-bg-elevated) 42%, var(--color-bg-secondary));
-}
-
-.cursor-chat-explore-command {
-	background: color-mix(in srgb, var(--color-bg-elevated) 28%, transparent);
-	color: color-mix(in oklch, var(--color-text-primary) 88%, transparent);
-}
-
+/* An opened command's output, inside its Shell card. */
 .cursor-chat-explore-output {
 	background: transparent;
 	color: color-mix(in oklch, var(--color-text-muted) 96%, var(--color-text-primary));
 }
 
-/* Long shell lines scroll horizontally; hide the native track so the explore card
+/* Long output lines scroll horizontally; hide the native track so the Shell card
    stays visually flat (wheel/trackpad scrolling still works). */
-.cursor-chat-explore-command,
 .cursor-chat-explore-output {
 	scrollbar-width: none;
 }
 
-.cursor-chat-explore-command::-webkit-scrollbar,
 .cursor-chat-explore-output::-webkit-scrollbar {
 	width: 0;
 	height: 0;
@@ -4093,15 +4102,6 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	border-color: color-mix(in oklch, var(--color-text-primary) 12%, transparent);
 }
 
-:root[data-theme="light"] .cursor-chat-explore-box {
-	border-color: color-mix(in oklch, var(--color-text-primary) 12%, transparent);
-	background: color-mix(in srgb, var(--color-bg-secondary) 82%, var(--color-bg-tertiary));
-}
-
-:root[data-theme="light"] .cursor-chat-explore-command {
-	background: color-mix(in srgb, var(--color-bg-tertiary) 55%, transparent);
-	color: color-mix(in oklch, var(--color-text-primary) 86%, transparent);
-}
 
 :root[data-theme="light"] .cursor-chat-explore-output {
 	background: transparent;
