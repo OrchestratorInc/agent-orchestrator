@@ -894,7 +894,8 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 				endpoint={customEndpoint ? {
 					status: customEndpoint,
 					onChanged: async () => {
-						closeUILogin();
+						// A save that lands after the user opened another harness's sign-in leaves that one open.
+						if (uiLoginAgentRef.current === agentId) closeUILogin();
 						await refreshEndpoint(agentId);
 					},
 				} : undefined}
