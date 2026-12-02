@@ -791,7 +791,7 @@ export function FileAnnotationComposer({ annotation, target }: { annotation: Fil
 				<textarea
 					aria-label={t("files.feedbackLabel", { target: targetLabel })}
 					className={cn(
-						"board-scrollbar block min-h-7 w-full resize-none border-0 bg-transparent py-1 text-[13px] leading-5 text-foreground outline-none placeholder:text-muted-foreground disabled:opacity-60",
+						"board-scrollbar block min-h-7 w-full resize-none border-0 bg-transparent py-1 text-control leading-5 text-foreground outline-none placeholder:text-muted-foreground disabled:opacity-60",
 						// Empty, a placeholder that wraps in a narrow column is clipped rather
 						// than growing a scrollbar in a one-line box.
 						text ? "overflow-y-auto" : "overflow-hidden",

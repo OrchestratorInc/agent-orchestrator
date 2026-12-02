@@ -196,6 +196,12 @@ export interface ConversationTurn {
 	 * starts the agent. It reads as the session getting ready, not as thinking.
 	 */
 	agentPending?: boolean;
+	/**
+	 * A Cloud message shown as the request being worked on that no worker has
+	 * taken yet (the control plane still has it queued). It cannot be stopped or
+	 * steered: cancelling a queued turn withdraws the message for good.
+	 */
+	unclaimed?: boolean;
 	usageLimit?: ConversationUsageLimit;
 	requestedAt: string;
 	startedAt?: string;
@@ -423,10 +429,17 @@ export interface CommandDetail {
 	processId?: number;
 	/** ACP transcript hierarchy and richer provider terminal metadata. */
 	parentProviderItemId?: string;
+	/**
+	 * A subagent's step recorded on the subagent's own provider turn (Codex), not the
+	 * parent's. That turn is the child's: the subagent row shows how it is going.
+	 */
+	childTurn?: boolean;
 	nestedAgent?: boolean;
 	providerToolName?: string;
 	providerTitle?: string;
 	subagentType?: string;
+	/** A subagent launch that settles as soon as the child starts; its hand-back says when it finished. */
+	background?: boolean;
 	subagentRetry?: unknown;
 	terminalId?: string;
 	signal?: string;
@@ -550,7 +563,7 @@ export interface RenderRef {
 	heights?: Array<[number, number]>;
 }
 
-/** An HTML session artifact the agent reported with `ao report --artifact`, shown inline in its turn. */
+/** An HTML session artifact the agent reported with `ao report --artifact`, named (not framed) in its turn. */
 export interface ArtifactRef {
 	/** Relative to the session's artifact directory, slash-separated. */
 	path: string;
@@ -629,6 +642,8 @@ export interface SystemEventDetail {
 	chatPermissionMode?: ApprovalMode;
 	/** provider_switch: drawn before the daemon has switched, so the line shows it is still in progress. Never stored. */
 	switching?: boolean;
+	/** provider_switch: recorded on an untouched chat so the newest marker tracks the current agent's permission mode; never drawn in the transcript. */
+	silent?: boolean;
 	/** workspace.setup: a failed step's command, the user and groups it ran as, where, and its full log. */
 	setupFailure?: { command?: string; user?: string; groups?: string[]; dir?: string; logPath?: string };
 	/** workspace.setup: why a failed step likely failed (no Docker, no sudo, a refused path). */

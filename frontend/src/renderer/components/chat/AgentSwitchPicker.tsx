@@ -175,10 +175,10 @@ export interface PickerSource {
 }
 
 const TRIGGER_CLASS = cn(
-	"h-7 gap-1.5 bg-transparent rounded-lg px-2 text-[12px]! leading-none text-foreground",
+	"h-7 gap-1.5 bg-transparent rounded-lg px-2 text-label! leading-none text-foreground",
 	GHOST_PILL_CLASS,
 );
-const SUB_CLASS = "chat-settings-menu min-w-48 text-[12px]!";
+const SUB_CLASS = "chat-settings-menu min-w-48 text-label!";
 // Model rows shown before the list scrolls, so a long catalog never stretches the menu.
 const VISIBLE_MODEL_ROWS = 7;
 const DIVIDER = "mt-1 border-t border-border pt-1";
@@ -327,7 +327,9 @@ export function AgentModelPicker({
 		() => railAgents.filter((agent) => !agent.unavailable || agent.id === currentHarness || agent.id === pending?.harness),
 		[railAgents, currentHarness, pending?.harness],
 	);
-	const management = useAgentManagementMenu(undefined, hostId, agentSwitch.harnessView);
+	// A Cloud picker (its models are the Cloud org's) manages the Cloud agents, even
+	// where the caller, like a new chat in a Cloud project, names no view.
+	const management = useAgentManagementMenu(undefined, hostId, agentSwitch.harnessView ?? (agentSwitch.cloudOrgId ? "cloud" : undefined));
 	const [open, setOpen] = useState(false);
 	// The composer's model menu; a terminal's agent menu is not counted as one.
 	const markModelPick = useTelemetrySurface("model_picker", open && !terminal, { choice: true });
@@ -673,7 +675,7 @@ export function AgentModelPicker({
 			    list to two rows, so the menu is capped by the room beside the trigger instead. A
 			    window too short for it still shrinks the list, which then scrolls. */}
 			<OptionMenuContent align="start" side={terminal ? "right" : "top"} steady
-				className="chat-settings-menu w-64 max-h-(--radix-dropdown-menu-content-available-height)! text-[12px]!"
+				className="chat-settings-menu w-64 max-h-(--radix-dropdown-menu-content-available-height)! text-label!"
 				onCloseAutoFocus={(event) => {
 					management.onCloseAutoFocus(event);
 					if (!event.defaultPrevented) onCloseAutoFocus?.(event);
@@ -755,10 +757,10 @@ export function AgentModelPicker({
 													{model.unavailableReason ? (
 														<span className="min-w-0">
 															<span className="block truncate">{model.label}</span>
-															<span className="block whitespace-normal text-[10px] text-muted-foreground">{model.unavailableReason}</span>
+															<span className="block whitespace-normal text-micro text-muted-foreground">{model.unavailableReason}</span>
 														</span>
 													) : <span className="min-w-0 truncate">{model.label}</span>}
-													{model.hint ? <span className="ml-2 shrink-0 text-[10px] text-muted-foreground/70">{model.hint === "default" ? t("agentSwitch.defaultModel") : model.hint}</span> : null}
+													{model.hint ? <span className="ml-2 shrink-0 text-micro text-muted-foreground/70">{model.hint === "default" ? t("agentSwitch.defaultModel") : model.hint}</span> : null}
 												</OptionMenuItem>
 											</Fragment>
 										);
@@ -854,7 +856,7 @@ function AgentRail({ agents, selected, blockedReason, onPick, onSetup, onManage 
 		if (id && next.getAttribute("aria-disabled") !== "true" && id !== selected) onPick(id);
 	};
 	return (
-		<TooltipProvider delayDuration={400} skipDelayDuration={300}>
+		<TooltipProvider>
 			<div className="flex items-center gap-1" onKeyDown={onKeyDown}>
 				<div
 					ref={scrollRef}

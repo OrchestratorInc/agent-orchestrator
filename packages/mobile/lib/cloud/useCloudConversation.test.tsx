@@ -251,3 +251,25 @@ describe("a newest page of only pull request updates", () => {
 		expect(client.listChatEvents.mock.calls.slice(startedOver).some(([, , query]) => query.since !== undefined)).toBe(true);
 	});
 });
+
+// A turn takes its model and effort from the session row, so a late answer for
+// the session the view just left must not replace the one it shows now.
+it("drops a session read that answers after the view moved to another session", async () => {
+	const client = cloud();
+	const S2 = { ...SESSION, id: "s2", displayName: "Next task" } as CloudSession;
+	let answerS1: (value: { session: CloudSession }) => void = () => {};
+	(client.getSession as ReturnType<typeof vi.fn>).mockImplementation((_org: string, id: string) => id === "s1"
+		? new Promise((resolve) => { answerS1 = resolve; })
+		: Promise.resolve({ session: S2 }));
+	function Switching({ sessionId, initial }: { sessionId: string; initial: CloudSession }) {
+		chat = useCloudConversation({ client, orgId: "org", sessionId, initial, active: true });
+		return null;
+	}
+	act(() => { renderer = create(<Switching sessionId="s1" initial={SESSION} />); });
+	await settle();
+	act(() => { renderer!.update(<Switching sessionId="s2" initial={S2} />); });
+	await settle();
+	await act(async () => { answerS1({ session: SESSION }); });
+	await settle();
+	expect(chat.session?.id).toBe("s2");
+});

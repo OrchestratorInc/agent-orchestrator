@@ -151,6 +151,7 @@ import { LatticeLoader } from "./LatticeLoader";
 import { ScriptRunPanel } from "../ScriptRunPanel";
 import { HumanMessageEditor } from "./HumanMessageEditor";
 import { RenderFrame } from "./RenderFrame";
+import { ReportedArtifactRow } from "./ReportedArtifactRow";
 import { ConversationBranchNavigator } from "./ConversationBranchNavigator";
 import { ConversationContentItems } from "./ConversationContentItems";
 import { AttachmentStrip, StagedAttachmentItems } from "./StagedAttachmentItems";
@@ -197,6 +198,7 @@ import { WorkspacePathSegments } from "../ChangedFilesList";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
 import { parseArtifactCommentMessage } from "../../../shared/artifact-comment-batch";
 import { ArtifactCommentsLine } from "./AutomationMessage";
+import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
 const timeFormatter = new Intl.DateTimeFormat(undefined, {
 	hour: "2-digit",
@@ -600,7 +602,7 @@ export function ProviderSwitchMarker({ activity }: { activity: ConversationActiv
 			? t("agentSwitch.switchedFromTo", { from: agentLabel(detail?.sourceHarness ?? ""), to: agentLabel(detail?.targetHarness ?? "") })
 			: t("agentSwitch.switched");
 	return (
-		<div role="separator" aria-label={label} aria-busy={switching || undefined} className="flex min-w-0 items-center gap-3 py-2 text-[11px] text-muted-foreground">
+		<div role="separator" aria-label={label} aria-busy={switching || undefined} className="flex min-w-0 items-center gap-3 py-2 text-caption text-muted-foreground">
 			<span aria-hidden="true" className="h-px min-w-4 flex-1 bg-border" />
 			<div className="flex min-w-0 items-center">
 				<span className={cn("inline-block shrink-0", switching ? "chat-working-shimmer" : undefined)}>
@@ -610,7 +612,7 @@ export function ProviderSwitchMarker({ activity }: { activity: ConversationActiv
 					// Closed while the switch runs, then its width grows from 0 to its own.
 					<div
 						className={cn(
-							"grid min-w-0 transition-[grid-template-columns] duration-300 ease-out motion-reduce:transition-none",
+							"grid min-w-0 transition-[grid-template-columns] duration-slow ease-out motion-reduce:transition-none",
 							revealed ? "grid-cols-[1fr]" : "grid-cols-[0fr]",
 						)}
 					>
@@ -712,6 +714,112 @@ export function sessionEndedLabel(endedBy: SessionEndedBy): string {
 	}
 }
 
+const ACP_ERROR_PREFIX = /^ACP(?:\s+[^:\n]+)?:\s*/;
+const NODE_RUNTIME_NOISE = /^\(node:\d+\)|^\(Use `node --trace-/;
+
+type FormattedTurnFailure =
+	| { kind: "stopped"; label: string }
+	| { kind: "failed"; summary?: string; technicalDetails?: string };
+
+/** Reads a balanced JSON object starting at index 0 of `text`, or undefined. */
+function leadingJsonObject(text: string): { value: Record<string, unknown>; end: number } | undefined {
+	if (!text.startsWith("{")) return undefined;
+	let depth = 0;
+	let inString = false;
+	for (let index = 0; index < text.length; index++) {
+		const char = text[index];
+		if (inString) {
+			if (char === "\\") index++;
+			else if (char === "\"") inString = false;
+			continue;
+		}
+		if (char === "\"") inString = true;
+		else if (char === "{") depth++;
+		else if (char === "}" && --depth === 0) {
+			try {
+				const value = JSON.parse(text.slice(0, index + 1)) as unknown;
+				return value && typeof value === "object" && !Array.isArray(value)
+					? { value: value as Record<string, unknown>, end: index + 1 }
+					: undefined;
+			} catch {
+				return undefined;
+			}
+		}
+	}
+	return undefined;
+}
+
+/**
+ * Turns a raw stored turn failure string into a user-facing presentation.
+ *
+ * Cancellation and shutdown-stop errors (including historical ACP -32800
+ * Request cancelled dumps and "controller ended before the turn completed")
+ * read as a calm stop rather than an alarming error. Raw ACP JSON-RPC
+ * envelopes surface their readable message and tuck the protocol dump behind
+ * a collapsed "Technical details" disclosure.
+ */
+export function formatTurnFailure(error: string | undefined): FormattedTurnFailure {
+	const raw = error?.trim();
+	if (!raw) return { kind: "failed" };
+
+	if (/^controller ended before the turn completed$/i.test(raw)) {
+		return { kind: "stopped", label: TURN_OUTCOME_COPY.unknown.label };
+	}
+
+	const withoutPrefix = raw.replace(ACP_ERROR_PREFIX, "").trim();
+	if (/^context canceled$/i.test(withoutPrefix) || /^request cancell?ed$/i.test(withoutPrefix)) {
+		return { kind: "stopped", label: "Stopped before finishing" };
+	}
+
+	const envelope = leadingJsonObject(withoutPrefix);
+	if (envelope) {
+		const obj = envelope.value;
+		const code = typeof obj.code === "number" ? obj.code : undefined;
+		const rawMessage = typeof obj.message === "string" ? obj.message.trim() : "";
+		const data = obj.data && typeof obj.data === "object" && !Array.isArray(obj.data)
+			? (obj.data as Record<string, unknown>)
+			: undefined;
+		const dataError = typeof data?.error === "string" ? data.error.trim() : "";
+		const dataDetails = typeof data?.details === "string" ? data.details.trim() : "";
+		const dataMessage = typeof data?.message === "string" ? data.message.trim() : "";
+
+		if (
+			code === -32800
+			|| /^request cancell?ed$/i.test(rawMessage)
+			|| (code === -32603 && data !== undefined && Object.keys(data).length === 1 && /context canceled/i.test(dataError))
+		) {
+			return { kind: "stopped", label: "Stopped before finishing" };
+		}
+
+		let summary = rawMessage;
+		if (summary.startsWith("Internal error:")) {
+			summary = summary.slice("Internal error:".length).trim();
+		} else if (summary === "Internal error" || summary === "Request failed") {
+			summary = "";
+		}
+		if (!summary) {
+			summary = dataDetails || dataMessage || dataError;
+		}
+		if (!summary) {
+			const trailing = withoutPrefix.slice(envelope.end).replace(/^\s*:/, "");
+			summary = trailing
+				.split("\n")
+				.map((line) => line.trim())
+				.filter((line) => line !== "" && !NODE_RUNTIME_NOISE.test(line))
+				.join("\n")
+				.replace(/:\s*$/, "")
+				.trim();
+		}
+		return {
+			kind: "failed",
+			summary: summary || undefined,
+			technicalDetails: raw,
+		};
+	}
+
+	return { kind: "failed", summary: raw };
+}
+
 /**
  * How a turn ended when it did not end with an answer: in the answer's place, and
  * closing on the same action row a finished answer gets.
@@ -801,13 +909,23 @@ export function TurnOutcome({
 		);
 	}
 	const endedWithSession = state === "interrupted" && sessionEnded ? sessionEnded : undefined;
-	const copy = endedWithSession ? TURN_OUTCOME_COPY.session_ended : TURN_OUTCOME_COPY[state];
+	const needsDeepSeekKey = state === "failed" && failureCode === "provider_key_missing" && onConfigure;
+	const formattedFailure = state === "failed" && !needsDeepSeekKey ? formatTurnFailure(error) : undefined;
+	const stoppedGracefully = formattedFailure?.kind === "stopped";
+	const copy = endedWithSession ? TURN_OUTCOME_COPY.session_ended
+		: stoppedGracefully ? TURN_OUTCOME_COPY.interrupted
+		: TURN_OUTCOME_COPY[state];
 	const stoppedByPerson = state === "interrupted" && !endedWithSession ? stoppedBy : undefined;
 	const label = endedWithSession ? sessionEndedLabel(endedWithSession)
+		: stoppedGracefully ? formattedFailure.label
 		: stoppedByPerson ? turnStoppedLabel(stoppedByPerson)
 		: copy.label;
 	const Icon = copy.icon;
-	const needsDeepSeekKey = state === "failed" && failureCode === "provider_key_missing" && onConfigure;
+	const visibleError = formattedFailure?.kind === "failed" ? formattedFailure.summary
+		: stoppedGracefully ? undefined
+		: error;
+	const technicalDetails = formattedFailure?.kind === "failed" ? formattedFailure.technicalDetails : undefined;
+	const hasBody = Boolean(needsDeepSeekKey || visibleError || technicalDetails);
 	return (
 		// A stopped turn is three short lines, so they sit close: 4px under "Worked for",
 		// as an answer's action row does, not the turn's 10px.
@@ -829,22 +947,28 @@ export function TurnOutcome({
 						</details>
 					) : null}
 				</>
-			) : error ? (
-				<div
-					className={cn(
-						"whitespace-pre-wrap wrap-anywhere leading-relaxed text-muted-foreground",
-						// A provider's failure text is code-like (status lines, request ids, URLs):
-						// it sits in a quiet mono block like command output, spanning the turn's
-						// width under the title. A stop or recovery note stays in the turn's own
-						// voice, indented with the title.
-						state === "failed" ? "rounded-md bg-surface px-3 py-2 font-mono text-xs" : "pl-[22px] text-sm",
-					)}
-				>
-					{linkifiedProviderErrorText(error)}
-				</div>
-			) : null}
+			) : (
+				<>
+					{visibleError ? (
+						<div className="whitespace-pre-wrap wrap-anywhere pl-[22px] text-sm leading-relaxed text-muted-foreground">
+							{linkifiedProviderErrorText(visibleError)}
+						</div>
+					) : null}
+					{technicalDetails ? (
+						<details className="group/details pl-[22px] text-xs text-muted-foreground/80">
+							<summary className="inline-flex cursor-pointer list-none items-center gap-1 select-none transition-colors hover:text-muted-foreground [&::-webkit-details-marker]:hidden">
+								<ChevronRight aria-hidden="true" className="size-3 shrink-0 transition-transform group-open/details:rotate-90" />
+								<span>Technical details</span>
+							</summary>
+							<div className="mt-1.5 max-h-40 overflow-auto rounded-md border border-border/60 bg-surface/60 px-2.5 py-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap wrap-anywhere text-muted-foreground">
+								{linkifiedProviderErrorText(technicalDetails)}
+							</div>
+						</details>
+					) : null}
+				</>
+			)}
 			<TurnActions
-				className={error || needsDeepSeekKey ? undefined : "-mt-1"}
+				className={hasBody ? undefined : "-mt-1"}
 				retry={retry}
 				copyText={copyText}
 				onRollback={onRollback}
@@ -1020,7 +1144,7 @@ export function TurnActions({
 				<TurnForkButton />
 				{time ? (
 					<span
-						className="w-auto shrink-0 px-1 text-caption tabular-nums text-muted-foreground/75 opacity-0 transition-opacity duration-150 ease-out group-hover/message:opacity-100 group-focus-within/message:opacity-100 motion-reduce:transition-none"
+						className="w-auto shrink-0 px-1 text-caption tabular-nums text-muted-foreground/75 opacity-0 transition-opacity duration-normal ease-out group-hover/message:opacity-100 group-focus-within/message:opacity-100 motion-reduce:transition-none"
 						aria-label={`Sent ${time}`}
 					>
 						{time}
@@ -1467,7 +1591,7 @@ export function HumanMessage({
 			{editing ? null : (
 				<div className={actionRowClass}>
 					{status ? <div className="mr-1 flex items-center">{status}</div> : null}
-					<div className={cn("flex items-center gap-2", !status && "opacity-0 transition-opacity duration-150 ease-out focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none")}>
+					<div className={cn("flex items-center gap-2", !status && "opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none")}>
 						<MessageTimestamp createdAt={message.createdAt} />
 						{onEdit && onEditStart && message.turnId ? (
 							<Button
@@ -1696,9 +1820,9 @@ export function AssistantMessage({
 			// Opening a comment thread on the answer from the threads view lands here.
 			data-chat-focus-id={message.id}
 			data-find-message-id={message.origin !== "automation" && message.origin !== "daemon" ? message.id : undefined}
-			data-chat-message-id={!live && !renderingStreaming ? message.id : undefined}
-			data-chat-message-revision={!live && !renderingStreaming ? message.revision : undefined}
-			data-chat-message-role={!live && !renderingStreaming ? message.role : undefined}
+			data-chat-message-id={!renderingStreaming ? message.id : undefined}
+			data-chat-message-revision={!renderingStreaming ? message.revision : undefined}
+			data-chat-message-role={!renderingStreaming ? message.role : undefined}
 		>
 			<div data-chat-message-body=""><ChatMarkdown text={visibleText} streaming={renderingStreaming} /></div>
 			{beforeActions ? <div className="mt-2.5">{beforeActions}</div> : null}
@@ -1798,7 +1922,7 @@ const LIVE_RECONNECT_CHIP =
  * when the turn settles this row fades out where it is and "Worked for" opens at the
  * top of the turn, so nothing appears to travel between the two.
  */
-export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, failed = false, task, step, compaction, reconnect, children }: {
+export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, failed = false, task, step, compaction, reconnect, startupPeek, children }: {
 	/** Names this row across remounts (windowing), so its label's entrance plays once. */
 	entranceKey?: string;
 	startedAt?: string;
@@ -1821,6 +1945,8 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	compaction?: ConversationActivity;
 	/** The provider is retrying; the row says so in place of the task. */
 	reconnect?: { label: string; detail?: string };
+	/** Optional startup steps revealed when the reader clicks the single-line startup row. */
+	startupPeek?: ReactNode;
 	children?: ReactNode;
 }) {
 	const { t } = useTranslation();
@@ -1831,9 +1957,12 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	// Per step: the row stays one line, even while the step prints, until the reader
 	// opens it. The next step starts closed again.
 	const [stepChoice, setStepChoice] = useState<{ id: string; open: boolean } | null>(null);
+	const [startupPeekOpen, setStartupPeekOpen] = useState(false);
 	const stepChoices = useContext(LiveStepChoices);
 	const expandable = Boolean(step && !startupLabel && !reconnect && !compacting && liveStepHasDetail(step));
 	const stepOpen = expandable && stepChoice?.id === step?.id && stepChoice!.open;
+	const startupPeekable = Boolean(startupLabel && !failed && startupPeek);
+	const showStartupPeek = startupPeekable && startupPeekOpen;
 	// A finished step stays on the row for a moment before it moves up. It says what
 	// it did ("Read a.ts"), and the shimmer that means "under way" stops.
 	const stepSettled = Boolean(step && isLiveStepKind(step) && !stepInProgress(step));
@@ -1875,10 +2004,10 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 				data-testid="live-working-label"
 				className="flex min-w-0 items-center gap-2 text-sm"
 			>
-				{/* Keyed by kind, so a new kind of label fades in once (see .chat-live-label)
-				    while the text inside updates in place. */}
+				{/* Keyed by kind (and by step text during startup), so a new kind or
+				    startup stage fades in cleanly while the live mark stays mounted. */}
 				{label && labelKind ? (
-					<span key={labelKind} className={cn(labelEntrance && "chat-live-label", "min-w-0 truncate")} data-testid="live-working-task">
+					<span key={labelKind === "startup" ? `startup:${label}` : labelKind} className={cn(labelEntrance && "chat-live-label", "min-w-0 truncate")} data-testid="live-working-task">
 						{reconnect && !startupLabel ? (
 							<span className={LIVE_RECONNECT_CHIP}>
 								<span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-warning" />
@@ -1934,6 +2063,14 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 						className="absolute inset-0"
 						data-testid="live-working-row"
 					/>
+				) : startupPeekable ? (
+					<Pressable
+						onClick={() => setStartupPeekOpen((open) => !open)}
+						aria-expanded={startupPeekOpen}
+						aria-labelledby={labelId}
+						className="absolute inset-0"
+						data-testid="live-startup-row"
+					/>
 				) : null}
 			</div>
 			<AnimatePresence initial={false}>
@@ -1943,7 +2080,7 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 						initial={{ height: 0, opacity: 0 }}
 						animate={{ height: "auto", opacity: 1 }}
 						exit={{ height: 0, opacity: 0 }}
-						transition={{ duration: reducedMotion ? 0 : 0.18, ease: [0.22, 1, 0.36, 1] }}
+						transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 						className="overflow-hidden rounded-lg"
 					>
 						<LiveStepDetail activity={step} />
@@ -1966,10 +2103,21 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 						initial={false}
 						animate={{ height: "auto", opacity: 1 }}
 						exit={{ height: 0, opacity: 0 }}
-						transition={{ duration: reducedMotion ? 0 : 0.2, ease: "easeOut" }}
+						transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 						className="overflow-hidden"
 					>
 						{children}
+					</motion.div>
+				) : showStartupPeek ? (
+					<motion.div
+						key="startup-peek"
+						initial={{ height: 0, opacity: 0 }}
+						animate={{ height: "auto", opacity: 1 }}
+						exit={{ height: 0, opacity: 0 }}
+						transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
+						className="overflow-hidden"
+					>
+						{startupPeek}
 					</motion.div>
 				) : null}
 			</AnimatePresence>
@@ -2052,7 +2200,7 @@ export function ActivityRow({
 	else if (activity.detail?.event === "account.limit_handoff") content = <AccountHandoffRow accountId={activity.detail.accountId} retry={activity.detail.retry} />;
 	else if (renderRef || artifactRef) content = (
 		<div className="min-w-0" data-chat-activity-id={activity.id}>
-			{renderRef ? <RenderFrame render={renderRef} /> : <RenderFrame artifact={artifactRef!} foldKey={activity.id} />}
+			{renderRef ? <RenderFrame render={renderRef} /> : <ReportedArtifactRow artifact={artifactRef!} />}
 		</div>
 	);
 	else content = <GenericActivityRow activity={activity} repeats={repeats} />;
@@ -2098,7 +2246,7 @@ export function ActivityTransition({
 					? { opacity: 1 }
 					: { opacity: 0.72 }
 			}
-			transition={{ duration: reducedMotion ? 0 : 0.2, ease: [0.22, 1, 0.36, 1] }}
+			transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 			onAnimationComplete={() => setSettling(false)}
 		>
 			{children}
@@ -2152,7 +2300,7 @@ function AOActionRow({ activity }: { activity: ConversationActivity }) {
 						initial={{ height: 0, opacity: 0 }}
 						animate={{ height: "auto", opacity: 1 }}
 						exit={{ height: 0, opacity: 0 }}
-						transition={{ duration: reducedMotion ? 0 : 0.18, ease: [0.22, 1, 0.36, 1] }}
+						transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 						className="overflow-hidden"
 					>
 						<div className="flex flex-col gap-1 px-2 py-1 text-xs text-muted-foreground">
@@ -2354,7 +2502,7 @@ function GenericActivityRow({
 						initial={{ height: 0, opacity: 0 }}
 						animate={{ height: "auto", opacity: 1 }}
 						exit={{ height: 0, opacity: 0 }}
-						transition={{ duration: reducedMotion ? 0 : 0.18, ease: [0.22, 1, 0.36, 1] }}
+						transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 						className="overflow-hidden rounded-lg"
 					>
 						{repeats.length > 0 ? (
@@ -3084,7 +3232,7 @@ function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 						initial={{ height: 0, opacity: 0 }}
 						animate={{ height: "auto", opacity: 1 }}
 						exit={{ height: 0, opacity: 0 }}
-						transition={{ duration: reducedMotion ? 0 : 0.18, ease: [0.22, 1, 0.36, 1] }}
+						transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 						className="overflow-hidden rounded-lg"
 					>
 						<McpToolBody activity={activity} />
@@ -3183,7 +3331,7 @@ function AOToolRow({ view }: { view: AOToolView }) {
 						initial={{ height: 0, opacity: 0 }}
 						animate={{ height: "auto", opacity: 1 }}
 						exit={{ height: 0, opacity: 0 }}
-						transition={{ duration: reducedMotion ? 0 : 0.18, ease: [0.22, 1, 0.36, 1] }}
+						transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 						className="overflow-hidden"
 					>
 						<div className="flex flex-col gap-1 pb-2.5">
@@ -3443,7 +3591,7 @@ function AutoReviewRow({ activity }: { activity: ConversationActivity }) {
 						initial={{ height: 0, opacity: 0 }}
 						animate={{ height: "auto", opacity: 1 }}
 						exit={{ height: 0, opacity: 0 }}
-						transition={{ duration: reducedMotion ? 0 : 0.18, ease: [0.22, 1, 0.36, 1] }}
+						transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 						className="overflow-hidden"
 					>
 						<div className="flex min-w-0 flex-col gap-1 pb-1 pl-5">
@@ -3744,7 +3892,7 @@ function ProjectSetupRow({ activity }: { activity: ConversationActivity }) {
 			</div>
 			{hint ? <p className="pl-6 text-xs text-muted-foreground">{hint}</p> : null}
 			{output && expanded ? (
-				<pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded bg-background/60 px-2.5 py-2 font-mono text-[12px] leading-5 text-muted-foreground select-text">{output}</pre>
+				<pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded bg-background/60 px-2.5 py-2 font-mono text-label leading-5 text-muted-foreground select-text">{output}</pre>
 			) : null}
 		</div>
 	);
