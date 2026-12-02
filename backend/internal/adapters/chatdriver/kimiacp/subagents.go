@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -50,6 +51,9 @@ const (
 
 // wireBatch bounds one read of a journal; a variable so tests can shorten it.
 var wireBatch int64 = 4 * maxWireLine
+
+// openWire opens a journal to read; a variable so tests can make it fail.
+var openWire = os.Open
 
 // envAugmenter is the Kimi plugin's hook that points Kimi at AO's own home.
 type envAugmenter interface {
@@ -174,14 +178,15 @@ func (r *wireReader) Read(ctx context.Context) []acpsdk.SessionUpdate {
 	var out []acpsdk.SessionUpdate
 	lines := r.held
 	r.held = nil
-	lines = append(lines, r.main.lines()...)
+	mainLines, _ := r.main.lines()
+	lines = append(lines, mainLines...)
 	for i, line := range lines {
 		updates, ok := r.mainLine(ctx, line)
+		out = append(out, updates...)
 		if !ok {
 			r.held = lines[i:]
 			return out
 		}
-		out = append(out, updates...)
 	}
 	for id, child := range r.children {
 		if ctx.Err() != nil {
@@ -201,10 +206,11 @@ func (r *wireReader) Read(ctx context.Context) []acpsdk.SessionUpdate {
 // holds the rest: a prompt read while the run is open starts the next run,
 // whose lines wait for this run's end and the next launch. It reads batch
 // after batch until the journal has nothing new, and stops early when ctx
-// ends.
-func (c *wireChild) readRun(ctx context.Context, file func(line []byte)) {
+// ends. False when its journal could not be read; the lines past those filed
+// are read next time.
+func (c *wireChild) readRun(ctx context.Context, file func(line []byte)) bool {
 	if c.ended {
-		return
+		return true
 	}
 	lines := c.held
 	c.held = nil
@@ -213,17 +219,18 @@ func (c *wireChild) readRun(ctx context.Context, file func(line []byte)) {
 			prompt := isPrompt(line)
 			if ctx.Err() != nil || (prompt && c.open) {
 				c.held = lines[i:]
-				return
+				return true
 			}
 			c.open = c.open || prompt
 			file(line)
 		}
 		if c.file == nil || ctx.Err() != nil {
-			return
+			return true
 		}
 		read := c.file.offset
-		if lines = c.file.lines(); c.file.offset == read {
-			return
+		var ok bool
+		if lines, ok = c.file.lines(); !ok || c.file.offset == read {
+			return ok
 		}
 	}
 }
@@ -354,11 +361,15 @@ func (r *wireReader) mainLine(ctx context.Context, line []byte) ([]acpsdk.Sessio
 		var updates []acpsdk.SessionUpdate
 		// Its last steps come first: the end is written after them. A background
 		// run's are read past and filed nowhere.
-		child.readRun(context.Background(), func(line []byte) {
+		if !child.readRun(context.Background(), func(line []byte) {
 			if child.launch != "" {
 				updates = append(updates, childLine(record.SubagentID, child.launch, line)...)
 			}
-		})
+		}) {
+			// Its journal could not be read: file the steps read so far, and end
+			// the run once the rest are.
+			return updates, false
+		}
 		child.open, child.ended = false, true
 		if child.launch == "" {
 			return nil, true
@@ -465,23 +476,31 @@ func toolKind(name string) acpsdk.ToolKind {
 	return acpsdk.ToolKindOther
 }
 
-// lines returns the complete lines added since the last call.
-func (f *wireFile) lines() [][]byte {
-	file, err := os.Open(f.path)
+// lines returns the complete lines added since the last call. False when the
+// journal could not be read; a missing one has nothing new.
+func (f *wireFile) lines() ([][]byte, bool) {
+	file, err := openWire(f.path)
 	if err != nil {
-		return nil
+		return nil, errors.Is(err, fs.ErrNotExist)
 	}
 	defer func() { _ = file.Close() }()
-	if info, err := file.Stat(); err != nil || info.Size() < f.offset {
+	info, err := file.Stat()
+	if err != nil {
+		return nil, false
+	}
+	if info.Size() < f.offset {
 		// Rewritten from scratch: start over.
 		f.offset, f.partial = 0, nil
 	}
 	if _, err := file.Seek(f.offset, io.SeekStart); err != nil {
-		return nil
+		return nil, false
 	}
 	data, err := io.ReadAll(io.LimitReader(file, wireBatch))
-	if err != nil || len(data) == 0 {
-		return nil
+	if err != nil {
+		return nil, false
+	}
+	if len(data) == 0 {
+		return nil, true
 	}
 	f.offset += int64(len(data))
 	data = append(f.partial, data...)
@@ -491,7 +510,7 @@ func (f *wireFile) lines() [][]byte {
 			data = nil
 		}
 		f.partial = data
-		return nil
+		return nil, true
 	}
 	f.partial = append([]byte(nil), data[end+1:]...)
 	var out [][]byte
@@ -500,7 +519,7 @@ func (f *wireFile) lines() [][]byte {
 			out = append(out, line)
 		}
 	}
-	return out
+	return out, true
 }
 
 // journalScan is where a journal's turn.prompt lines start, and its

@@ -412,3 +412,59 @@ func TestARunLongerThanOneReadEndsWhollyUnderItsLaunch(t *testing.T) {
 		t.Fatalf("updates = %q; want %q", got, want)
 	}
 }
+
+func TestAChildJournalUnreadableAtItsEndFilesTheRestOnce(t *testing.T) {
+	defer func(batch int64, open func(string) (*os.File, error)) { wireBatch, openWire = batch, open }(wireBatch, openWire)
+	// Each line is shorter than a batch, so the run's end reads several.
+	wireBatch = 300
+	want := []string{
+		"call subagent-tool:agent-0:call_4 under 0:call_2",
+		"update subagent-tool:agent-0:call_4 under 0:call_2",
+		"message subagent-message:agent-0:s2 under 0:call_2",
+		"call subagent-handback:agent-0:1 under 0:call_2",
+	}
+	// Wherever the child's journal stops opening as its end is read, the run
+	// ends only once it opens again, and every step and the hand-back arrive
+	// once. The last case reads the whole run before the journal would fail.
+	for opens := 0; ; opens++ {
+		j := newJournal(t)
+		child := filepath.Join(j.dir("agent-0"), "wire.jsonl")
+		broken, opened := false, 0
+		openWire = func(name string) (*os.File, error) {
+			if name == child && broken {
+				if opened++; opened > opens {
+					return nil, os.ErrPermission
+				}
+			}
+			return os.Open(name)
+		}
+		j.write("main", strings.ReplaceAll(wirePrompt, "%s", "0"), strings.ReplaceAll(wireLaunch, "%s", "0"), wireSpawned)
+		j.write("agent-0", childPrompt)
+		reader := j.reader()
+		var got []string
+		for range 5 {
+			got = append(got, summarize(t, reader.Read(context.Background()))...)
+		}
+		j.write("agent-0", childCall, childResult, childText, childEnd)
+		j.write("main", wireDone)
+		broken = true
+		got = append(got, summarize(t, reader.Read(context.Background()))...)
+		whole := opened <= opens
+		if whole && opens == 0 {
+			t.Fatal("the run's end never opened the child's journal")
+		}
+		if !whole && slices.Contains(got, want[len(want)-1]) {
+			t.Fatalf("after %d opens: updates = %q; want the end held while the journal does not open", opens, got)
+		}
+		broken = false
+		for range 5 {
+			got = append(got, summarize(t, reader.Read(context.Background()))...)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("after %d opens: updates = %q; want %q", opens, got, want)
+		}
+		if whole {
+			return
+		}
+	}
+}
