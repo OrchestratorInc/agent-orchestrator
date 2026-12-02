@@ -6058,8 +6058,10 @@ export function Timeline({
 		node.scrollTop = Math.max(0, node.scrollTop + sourceRect.top - viewport.top - inset);
 		markWritten(node.scrollTop);
 		lastScrollTop.current = node.scrollTop;
-		// A jump is the reader moving: the next resize anchors at the message, not before it.
+		// A jump is the reader moving: the next resize anchors at the message, not
+		// before it, and a restore still pending must not pull them back.
 		resizeRunAnchor.current = undefined;
+		viewportResize.current = undefined;
 		flashChatMessage(source);
 		done();
 		return undefined;
@@ -6112,6 +6114,12 @@ export function Timeline({
 			releaseSettleHold();
 			// The reader moved: the next resize anchors where they are now.
 			resizeRunAnchor.current = undefined;
+			// A restore still pending would put them back. Only their own input cancels
+			// it: the browser clamping the view mid-resize is not theirs either, and
+			// that restore must still land.
+			if (viewportResize.current && performance.now() - readerIntentAt.current < RELATCH_INTENT_MS) {
+				viewportResize.current = undefined;
+			}
 		}
 		if (isOwnScroll(top) || findPausedFollow.current) {
 			// Ours: no change.
