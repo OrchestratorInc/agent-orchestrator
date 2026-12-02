@@ -685,6 +685,22 @@ export function WorkspaceReviewPane({
 		requestedPending.current = threadRequest.key;
 		setPendingThread(entry);
 	}, [onThreadRequestHandled, onThreadRequestMissed, threadRequest, threads.onCommit, threads.open, threads.ready]);
+	// Reviews that are never fetched keep the threads from being ready, so a
+	// request still waiting after the same deadline is handed back (its file at
+	// its line) rather than held forever.
+	const threadRequestCallbacks = useRef({ onThreadRequestHandled, onThreadRequestMissed });
+	threadRequestCallbacks.current = { onThreadRequestHandled, onThreadRequestMissed };
+	const threadRequestKey = threadRequest?.key;
+	useEffect(() => {
+		if (threadRequestKey === undefined || threadRequestKey === handledThreadKey.current) return undefined;
+		const timer = setTimeout(() => {
+			if (handledThreadKey.current === threadRequestKey) return;
+			handledThreadKey.current = threadRequestKey;
+			threadRequestCallbacks.current.onThreadRequestHandled?.();
+			threadRequestCallbacks.current.onThreadRequestMissed?.(threadRequestKey);
+		}, PENDING_THREAD_TIMEOUT_MS);
+		return () => clearTimeout(timer);
+	}, [threadRequestKey]);
 	const pendingThreadPath = pendingThread?.thread.path;
 	// A target that doesn't show the thread doesn't jump to its file.
 	const pendingThreadShown = pendingThread ? threads.onCommit.some((entry) => entry.key === pendingThread.key) : false;

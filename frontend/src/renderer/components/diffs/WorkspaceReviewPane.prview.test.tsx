@@ -161,16 +161,27 @@ describe("WorkspaceReviewPane with the PR view on", () => {
 		}
 	});
 
-	it("keeps a View in diff request while the PR's reviews were never fetched", async () => {
-		// Its threads aren't listed yet, so the one asked for may still come.
-		getMock.mockImplementation(async (path: string) => path.endsWith("/pr")
-			? { data: { sessionId: "sess-1", prs: [{ url: PR_URL, number: 1, provider: "github", state: "open", headSha, review: {}, reviewObservedAt: "0001-01-01T00:00:00Z", threads: [] }] } }
-			: { data: {} });
-		const onThreadRequestMissed = vi.fn();
-		show({ onThreadRequestMissed, threadRequest: { threadId: "NEW", key: 1 } });
-		await screen.findByTestId("code-view");
-		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
-		expect(onThreadRequestMissed).not.toHaveBeenCalled();
+	it("keeps a View in diff request while the PR's reviews were never fetched, then hands it back", async () => {
+		// Its threads aren't listed yet, so the one asked for may still come; reviews
+		// that never arrive must not hold the request forever.
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		try {
+			getMock.mockImplementation(async (path: string) => path.endsWith("/pr")
+				? { data: { sessionId: "sess-1", prs: [{ url: PR_URL, number: 1, provider: "github", state: "open", headSha, review: {}, reviewObservedAt: "0001-01-01T00:00:00Z", threads: [] }] } }
+				: { data: {} });
+			const onThreadRequestHandled = vi.fn();
+			const onThreadRequestMissed = vi.fn();
+			show({ onThreadRequestHandled, onThreadRequestMissed, threadRequest: { threadId: "NEW", key: 1 } });
+			await screen.findByTestId("code-view");
+			await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+			expect(onThreadRequestMissed).not.toHaveBeenCalled();
+			await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+			expect(onThreadRequestMissed).toHaveBeenCalledWith(1);
+			expect(onThreadRequestMissed).toHaveBeenCalledOnce();
+			expect(onThreadRequestHandled).toHaveBeenCalledOnce();
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("hands every View in diff request back with the PR view off", async () => {
