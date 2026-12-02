@@ -13,7 +13,7 @@ import { useAgentAccountLabel } from "../../hooks/useAgentAccounts";
 
 import { stagedAttachmentParts, attachmentURL, IMAGE_ATTACHMENT_PATH, splitInlineImagePaths } from "./messageAttachments";
 import { ChatImage } from "./ChatImage";
-import { ToolImageThumbs } from "./ToolImageThumbs";
+import { ToolImageThumbsRow } from "./ToolImageThumbs";
 import { useSentAttachmentPreview } from "../../lib/sent-attachment-previews";
 import { CloudMessageAttachments } from "./CloudMessageAttachments";
 import { splitCloudAttachmentReferences } from "../../lib/cloud-attachments";
@@ -3101,6 +3101,8 @@ function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 
 	return (
 		<div className="min-w-0 max-w-full" data-chat-activity-id={activity.id}>
+			<ToolImageThumbsRow activities={[activity]} onToggle={hasBody ? toggle : undefined}>
+			{(withThumbs) => (
 			<Pressable
 				onClick={toggle}
 				disabled={!hasBody}
@@ -3109,6 +3111,7 @@ function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 					ACTIVITY_SUMMARY_BUTTON_CLASS,
 					"activity-row-toggle",
 					!hasBody && "cursor-default",
+					withThumbs && "w-auto min-w-0",
 				)}
 			>
 				{StepMark ? <StepMark aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground/70" /> : null}
@@ -3162,9 +3165,10 @@ function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 						className={cn("size-3 shrink-0 self-center text-muted-foreground/40 transition-transform group-hover/run:text-muted-foreground", open && "rotate-90")}
 					/>
 				) : null}
-				<ToolImageThumbs activities={[activity]} className="self-center" />
 				</span>
 			</Pressable>
+			)}
+			</ToolImageThumbsRow>
 
 			<AnimatePresence initial={false}>
 				{open && hasBody ? (

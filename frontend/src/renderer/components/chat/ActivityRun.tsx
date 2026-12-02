@@ -18,7 +18,7 @@ import { useContext, useEffect, useMemo, useState, type ReactNode } from "react"
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { ChevronRight, Loader2, RunKindEdit, RunKindExecute, RunKindFetch, RunKindOther, RunKindRead, RunKindSearch } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
-import { ToolImageThumbs } from "./ToolImageThumbs";
+import { ToolImageThumbsRow } from "./ToolImageThumbs";
 import { Pressable } from "../ui/pressable";
 import { ActivityRow, ActivityTransition, RevealedChatActivity } from "./ChatTimelineItems";
 import { useChatEntrance } from "./chat-entrance";
@@ -101,10 +101,12 @@ export function ActivityRun({
 			transition={{ duration: reducedMotion ? 0 : 0.2, ease: [0.22, 1, 0.36, 1] }}
 			className="flex flex-col"
 		>
+			<ToolImageThumbsRow activities={activities} onToggle={() => updateOverride(disclosureKey ?? "", !open)}>
+			{(withThumbs) => (
 			<Pressable
 				onClick={() => updateOverride(disclosureKey ?? "", !open)}
 				aria-expanded={open}
-				className={cn(ACTIVITY_SUMMARY_BUTTON_CLASS, "activity-run-toggle")}
+				className={cn(ACTIVITY_SUMMARY_BUTTON_CLASS, "activity-run-toggle", withThumbs && "w-auto min-w-0")}
 			>
 				<RunMark activities={activities} />
 				{/* The summary and its notes ("2 failed", "+3 −1") share a baseline: they are
@@ -152,9 +154,9 @@ export function ActivityRun({
 						open && "rotate-90",
 					)}
 				/>
-				{/* The images the group's steps read, like a glance at what the agent looked at. */}
-				<ToolImageThumbs activities={activities} />
 			</Pressable>
+			)}
+			</ToolImageThumbsRow>
 
 			<AnimatePresence initial={false}>
 				{open ? (
@@ -334,10 +336,12 @@ function ActivitySubgroup({
 
 	return (
 		<div className="activity-subgroup">
+			<ToolImageThumbsRow activities={activities} onToggle={() => updateOverride(!open)}>
+			{(withThumbs) => (
 			<Pressable
 				onClick={() => updateOverride(!open)}
 				aria-expanded={open}
-				className={cn(ACTIVITY_SUMMARY_BUTTON_CLASS, "activity-subgroup-toggle")}
+				className={cn(ACTIVITY_SUMMARY_BUTTON_CLASS, "activity-subgroup-toggle", withThumbs && "w-auto min-w-0")}
 			>
 				<RunMark activities={activities} />
 				<span className="activity-summary-label min-w-0 truncate text-control text-muted-foreground">
@@ -346,8 +350,9 @@ function ActivitySubgroup({
 					</ActivityTransition>
 				</span>
 				<ChevronRight aria-hidden="true" className={cn("size-3 shrink-0 transition-transform", open && "rotate-90")} />
-				<ToolImageThumbs activities={activities} />
 			</Pressable>
+			)}
+			</ToolImageThumbsRow>
 			<AnimatePresence initial={false}>
 				{open ? (
 					<motion.div

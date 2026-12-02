@@ -7,11 +7,12 @@
  * inside the session's workspace has one: anything else draws no picture.
  */
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import type { ConversationActivity } from "../../types/conversation";
-import { cn } from "../../lib/utils";
 import { mediaCrossOrigin } from "../../lib/file-media";
 import { useChatArtifactFiles, useChatImageSrc, useChatSessionId } from "./chat-image-source";
+import { AttachmentLightbox } from "./AttachmentLightbox";
 
 const IMAGE_PATH = /\.(?:png|jpe?g|gif|webp|avif|bmp|svg)$/i;
 
@@ -40,41 +41,85 @@ function workspaceRelative(path: string, cwd: string | undefined): string | unde
 	return /\/\.ao\/(?:[^/]+\/)*worktrees\/[^/]+\/[^/]+\/(.+)$/.exec(normalized)?.[1];
 }
 
-/** Up to three of the images these steps read, once each. */
-export function ToolImageThumbs({ activities, max = 3, className }: { activities: readonly ConversationActivity[]; max?: number; className?: string }) {
-	const sessionId = useChatSessionId();
-	const cloud = Boolean(useChatArtifactFiles()?.cloud);
-	if (!sessionId || cloud) return null;
+/** Up to `max` of the images these steps read, once each. */
+function toolImagePaths(activities: readonly ConversationActivity[], max: number): string[] {
 	const paths: string[] = [];
 	for (const activity of activities) {
 		const path = toolImagePath(activity);
 		if (path && !paths.includes(path)) paths.push(path);
 		if (paths.length === max) break;
 	}
-	if (paths.length === 0) return null;
+	return paths;
+}
+
+/**
+ * A step row's button with small pictures of the images its steps read beside it.
+ * Each picture opens its image in the same preview as a composer attachment, so it
+ * sits next to the row's button rather than inside it; a click on the rest of the
+ * line still opens the row. `children` gets whether pictures follow, so the button
+ * can stop filling the line.
+ */
+export function ToolImageThumbsRow({
+	activities,
+	onToggle,
+	max = 3,
+	children,
+}: {
+	activities: readonly ConversationActivity[];
+	onToggle?: () => void;
+	max?: number;
+	children: (withThumbs: boolean) => ReactNode;
+}) {
+	const sessionId = useChatSessionId();
+	const cloud = Boolean(useChatArtifactFiles()?.cloud);
+	const paths = sessionId && !cloud ? toolImagePaths(activities, max) : [];
+	if (paths.length === 0) return <>{children(false)}</>;
 	return (
-		<span aria-hidden="true" data-tool-image-thumbs="" className={cn("ml-1 flex shrink-0 items-center gap-1", className)}>
-			{paths.map((path) => <ToolImageThumb key={path} path={path} />)}
-		</span>
+		// The line past the pictures is the row's too, as it is for a row without them.
+		<div
+			className="group/cmdrow flex min-h-7 min-w-0 cursor-pointer items-center"
+			onClick={(event) => {
+				if (event.target === event.currentTarget) onToggle?.();
+			}}
+		>
+			{children(true)}
+			<span data-tool-image-thumbs="" className="ml-1 flex shrink-0 items-center gap-1">
+				{paths.map((path) => <ToolImageThumb key={path} path={path} />)}
+			</span>
+		</div>
 	);
 }
 
 function ToolImageThumb({ path }: { path: string }) {
+	const { t } = useTranslation();
 	const src = useChatImageSrc(path);
 	const [failed, setFailed] = useState(false);
+	const [open, setOpen] = useState(false);
 	if (!src || failed) return null;
+	const name = path.split("/").pop() || path;
 	return (
-		<img
-			// The daemon serves workspace files only to the app's own requests, so ask as the
-			// chat's other images do; a plain image request is refused.
-			crossOrigin={mediaCrossOrigin(src)}
-			src={src}
-			alt=""
-			loading="lazy"
-			decoding="async"
-			draggable={false}
-			onError={() => setFailed(true)}
-			className="h-5 w-8 shrink-0 rounded-[3px] bg-surface object-cover object-top ring-1 ring-border"
-		/>
+		<>
+			<button
+				type="button"
+				onClick={() => setOpen(true)}
+				aria-label={t("chat.image.open", { name })}
+				title={name}
+				className="block shrink-0 cursor-zoom-in rounded-[3px] outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+			>
+				<img
+					// The daemon serves workspace files only to the app's own requests, so ask as the
+					// chat's other images do; a plain image request is refused.
+					crossOrigin={mediaCrossOrigin(src)}
+					src={src}
+					alt=""
+					loading="lazy"
+					decoding="async"
+					draggable={false}
+					onError={() => setFailed(true)}
+					className="block h-5 w-8 rounded-[3px] bg-surface object-cover object-top ring-1 ring-border"
+				/>
+			</button>
+			<AttachmentLightbox open={open} onOpenChange={setOpen} kind="image" src={src} name={name} />
+		</>
 	);
 }

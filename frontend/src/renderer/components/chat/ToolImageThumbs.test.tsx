@@ -1,8 +1,16 @@
-import { render } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import type { ConversationActivity } from "../../types/conversation";
 import { ChatImageSourceProvider } from "./chat-image-source";
-import { ToolImageThumbs, toolImagePath } from "./ToolImageThumbs";
+import { ToolImageThumbsRow, toolImagePath } from "./ToolImageThumbs";
+
+function ToolImageThumbs({ activities, onToggle }: { activities: ConversationActivity[]; onToggle?: () => void }) {
+	return (
+		<ToolImageThumbsRow activities={activities} onToggle={onToggle}>
+			{(withThumbs) => <button type="button" data-with-thumbs={String(withThumbs)}>row</button>}
+		</ToolImageThumbsRow>
+	);
+}
 
 const WT = "/Users/me/.ao/data/worktrees/shop/shop-1";
 const IMAGE = [{ type: "content", content: { type: "image", mimeType: "image/png", bytes: 100 } }];
@@ -35,7 +43,7 @@ describe("toolImagePath", () => {
 	});
 });
 
-describe("ToolImageThumbs", () => {
+describe("ToolImageThumbsRow", () => {
 	it("draws each image once, at most three, from the workspace's image route", () => {
 		const activities = ["a.png", "b.png", "a.png", "c.png", "d.png"].map((name) => read(`${WT}/${name}`));
 		const { container } = render(
@@ -59,5 +67,34 @@ describe("ToolImageThumbs", () => {
 	it("draws nothing outside a session's chat", () => {
 		const { container } = render(<ToolImageThumbs activities={[read(`${WT}/a.png`)]} />);
 		expect(container.querySelector("img")).toBeNull();
+	});
+
+	it("opens the image in a preview when its picture is clicked, without opening the row", () => {
+		const onToggle = vi.fn();
+		render(
+			<ChatImageSourceProvider sessionId="shop-1" assetBaseUrl="http://daemon.test">
+				<ToolImageThumbs activities={[read(`${WT}/.ao/shots/home.png`)]} onToggle={onToggle} />
+			</ChatImageSourceProvider>,
+		);
+		fireEvent.click(screen.getByRole("button", { name: /home\.png/ }));
+		const dialog = screen.getByRole("dialog");
+		expect(dialog).toHaveTextContent("home.png");
+		expect(dialog.querySelector("img")?.getAttribute("src")).toContain("shots%2Fhome.png");
+		expect(onToggle).not.toHaveBeenCalled();
+	});
+
+	it("opens the row from the rest of its line, and leaves a row without pictures as it was", () => {
+		const onToggle = vi.fn();
+		const { container } = render(
+			<ChatImageSourceProvider sessionId="shop-1" assetBaseUrl="http://daemon.test">
+				<ToolImageThumbs activities={[read(`${WT}/a.png`)]} onToggle={onToggle} />
+			</ChatImageSourceProvider>,
+		);
+		fireEvent.click(container.firstElementChild!);
+		expect(onToggle).toHaveBeenCalledTimes(1);
+		expect(screen.getByText("row")).toHaveAttribute("data-with-thumbs", "true");
+
+		const plain = render(<ToolImageThumbs activities={[read(`${WT}/a.png`)]} />);
+		expect(plain.container.firstElementChild).toHaveAttribute("data-with-thumbs", "false");
 	});
 });
