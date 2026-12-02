@@ -941,6 +941,9 @@ func Run(buildVersion string) (retErr error) {
 		Delivery: reportSemanticDelivery{chat: chatSvc, sessions: reportSessions, store: store},
 	})
 	chatSvc.SetReportCoordinator(reportCoordinator)
+	// A bot's settings changes ride on the user's next message to its home
+	// session; without this they stay pending.
+	chatSvc.SetTurnContext(botSvc)
 	reportDeliveryDone, unsubscribeReportActivity := startReportCoordinator(ctx, cdcPipe.Broadcaster, reportCoordinator)
 	defer func() {
 		unsubscribeReportActivity()

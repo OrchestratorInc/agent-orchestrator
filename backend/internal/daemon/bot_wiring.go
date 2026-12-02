@@ -9,7 +9,9 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	botsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/bot"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/botreport"
+	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 )
 
@@ -52,10 +54,32 @@ func (b botReportSender) Send(ctx context.Context, id domain.SessionID, message 
 
 // wireBots builds the bot service and the bot report service. The report
 // delivery loop runs until ctx ends; done closes when it has stopped.
+// botContextMarks is the session manager's record of settings changes a
+// bot's home session has not heard yet. The bot service finds it on Folders
+// at run time, so wireBots checks for it: without it a change would never
+// reach the bot.
+type botContextMarks interface {
+	MarkBotContextPending(bot domain.BotID) error
+	PendingBotContext(bot domain.BotID) (string, error)
+	ClearBotContextPending(bot domain.BotID, token string) error
+}
+
+// The session manager carries both bot folders and context marks, and the
+// bot service gives the chat service a bot's pending context on the user's
+// next message.
+var (
+	_ botsvc.Folders      = (*sessionmanager.Manager)(nil)
+	_ botContextMarks     = (*sessionmanager.Manager)(nil)
+	_ chatsvc.TurnContext = (*botsvc.Service)(nil)
+)
+
 func wireBots(ctx context.Context, store *sqlite.Store, sessions botSessionService, folders any, log *slog.Logger) (*botsvc.Service, *botreport.Service, <-chan struct{}, error) {
 	botFolders, ok := folders.(botsvc.Folders)
 	if !ok {
 		return nil, nil, nil, errors.New("wire bots: session manager lacks bot folder support")
+	}
+	if _, ok := folders.(botContextMarks); !ok {
+		return nil, nil, nil, errors.New("wire bots: session manager lacks bot context marks")
 	}
 	bots := botsvc.New(botsvc.Deps{
 		Store:    store,

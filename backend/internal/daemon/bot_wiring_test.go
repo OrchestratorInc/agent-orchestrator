@@ -3,10 +3,12 @@ package daemon
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	botsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/bot"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 )
 
@@ -65,5 +67,15 @@ func TestBotReportSenderSendsPlainMessage(t *testing.T) {
 func TestWireBotsNeedsBotFolders(t *testing.T) {
 	if _, _, _, err := wireBots(t.Context(), nil, &recordingBotSessions{}, struct{}{}, nil); err == nil {
 		t.Fatal("wireBots accepted a session manager without bot folder support")
+	}
+}
+
+// Without context marks a bot's settings changes would stay pending forever,
+// so wiring refuses a session manager that has folders but no marks.
+func TestWireBotsNeedsBotContextMarks(t *testing.T) {
+	foldersOnly := struct{ botsvc.Folders }{}
+	_, _, _, err := wireBots(t.Context(), nil, &recordingBotSessions{}, foldersOnly, nil)
+	if err == nil || !strings.Contains(err.Error(), "bot context marks") {
+		t.Fatalf("err = %v, want a refusal naming bot context marks", err)
 	}
 }
