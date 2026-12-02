@@ -8,6 +8,7 @@ import path from "node:path";
 import type { Readable, Writable } from "node:stream";
 import type { TLSSocket } from "node:tls";
 import { WebSocket, WebSocketServer } from "ws";
+import { DEVTOOLS_PAGE_TAIL } from "./agent-devtools-window";
 import { agentBrowserRunning, agentViewerUrl, HOP_BY_HOP_HEADERS, listenOnStablePort } from "./agent-viewer";
 import { getCloudAccessToken } from "./cloud-auth";
 import { sameControlPlaneUrl, type ControlPlaneUrlResolver } from "./cloud-control-plane-url";
@@ -46,7 +47,6 @@ const ID = /^[\w-]{1,128}$/;
 // The viewer's own routes, by method; its socket is ws/cdp. DevTools for one
 // tab: the front end's files and that page's socket (never the browser's).
 const GET_TAILS = /^(?:v\/cdp|stats|download\/[\w-]+|devtools\/(?!page(?:\/|$)|browser)\w[\w.-]*(?:\/\w[\w.-]*)*)$/;
-export const DEVTOOLS_PAGE_TAIL = /^devtools\/page\/[A-F0-9]{32}$/;
 // Electron's built-in DevTools front end, which opens the page socket.
 const DEVTOOLS_ORIGIN = "devtools://devtools";
 const STRIP_REQUEST_HEADERS = new Set(["host", "origin", "cookie", "authorization", "proxy-authorization", ...HOP_BY_HOP_HEADERS]);

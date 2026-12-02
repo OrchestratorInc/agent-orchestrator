@@ -1,6 +1,8 @@
 import type { BrowserWindowConstructorOptions, Session } from "electron";
-import { DEVTOOLS_PAGE_TAIL } from "./cloud-agent-proxy";
 import { trustPreviewCertificate } from "./preview-certificate";
+
+/** One page's DevTools socket on an agent viewer's origin (Chromium's target ids). */
+export const DEVTOOLS_PAGE_TAIL = /^devtools\/page\/[A-F0-9]{32}$/;
 
 // DevTools for a cloud agent tab's remote page, in a window of its own: the
 // tab shows the agent browser's stream, so the panel's own DevTools would
