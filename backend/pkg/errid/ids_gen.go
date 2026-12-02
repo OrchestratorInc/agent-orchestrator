@@ -129,6 +129,18 @@ const (
 	SessionManagerChatPreflightEnvTimeout ID = "1108001001"
 	// Building the environment for the Chat preflight failed. The operation was stopped on purpose before it finished.
 	SessionManagerChatPreflightEnvCancelled ID = "1108001002"
+	// Building the environment for the Chat preflight failed. The OS refused access to a file, folder or action.
+	SessionManagerChatPreflightEnvPermissionDenied ID = "1108001003"
+	// Building the environment for the Chat preflight failed. The file or disk can be read but not written.
+	SessionManagerChatPreflightEnvReadOnly ID = "1108001004"
+	// Building the environment for the Chat preflight failed. A file or folder that should exist does not.
+	SessionManagerChatPreflightEnvNotFound ID = "1108001007"
+	// Building the environment for the Chat preflight failed. The project overrides the agent's custom endpoint URL without its API key, or sets it twice with different letter case.
+	SessionManagerChatPreflightEnvEndpointOverrideIncomplete ID = "1108001036"
+	// Building the environment for the Chat preflight failed. The agent's saved custom endpoint cannot be read or decoded.
+	SessionManagerChatPreflightEnvEndpointUnreadable ID = "1108001037"
+	// Building the environment for the Chat preflight failed. The agent's custom endpoint would send its API key over plain HTTP.
+	SessionManagerChatPreflightEnvEndpointCleartextKey ID = "1108001038"
 	// Checking that the agent can start in Chat failed. Cause unknown.
 	SessionManagerChatPreflight ID = "1108001100"
 	// Checking that the agent can start in Chat failed. The operation did not finish in the time allowed.
@@ -191,27 +203,59 @@ const (
 	SessionManagerAgentAccountResolveTimeout ID = "1108001501"
 	// Choosing the agent account for the session failed. The operation was stopped on purpose before it finished.
 	SessionManagerAgentAccountResolveCancelled ID = "1108001502"
+	// Choosing the agent account for the session failed. The OS refused access to a file, folder or action.
+	SessionManagerAgentAccountResolvePermissionDenied ID = "1108001503"
+	// Choosing the agent account for the session failed. The file or disk can be read but not written.
+	SessionManagerAgentAccountResolveReadOnly ID = "1108001504"
+	// Choosing the agent account for the session failed. There is no free space or quota left on the disk.
+	SessionManagerAgentAccountResolveDiskFull ID = "1108001505"
+	// Choosing the agent account for the session failed. A lock is held by another process or a stale lock file remains.
+	SessionManagerAgentAccountResolveLocked ID = "1108001510"
 	// Choosing the agent account for the session failed. The account with an outside service is signed out or its sign-in expired.
 	SessionManagerAgentAccountResolveNotSignedIn ID = "1108001515"
+	// Choosing the agent account for the session failed. A database or data file on the disk is damaged or is not the format AO expects.
+	SessionManagerAgentAccountResolveDataCorrupt ID = "1108001517"
 	// Choosing the agent account for the session failed. The default agent account is signed out or holds another login, and no other is signed in.
 	SessionManagerAgentAccountResolveAccountUnusable ID = "1108001529"
+	// Choosing the agent account for the session failed. The chosen agent account does not exist.
+	SessionManagerAgentAccountResolveAccountUnknown ID = "1108001539"
+	// Choosing the agent account for the session failed. The chosen agent account belongs to another agent.
+	SessionManagerAgentAccountResolveAccountProviderMismatch ID = "1108001540"
 	// A setup step for the session's workspace failed. Cause unknown.
+	//
+	// Deprecated: this ID is retired.
 	SessionManagerSetupRun ID = "1108001600"
 	// A setup step for the session's workspace failed. The operation did not finish in the time allowed.
+	//
+	// Deprecated: this ID is retired.
 	SessionManagerSetupRunTimeout ID = "1108001601"
 	// A setup step for the session's workspace failed. The operation was stopped on purpose before it finished.
+	//
+	// Deprecated: this ID is retired.
 	SessionManagerSetupRunCancelled ID = "1108001602"
 	// A setup step for the session's workspace failed. The OS refused access to a file, folder or action.
+	//
+	// Deprecated: this ID is retired.
 	SessionManagerSetupRunPermissionDenied ID = "1108001603"
 	// A setup step for the session's workspace failed. There is no free space or quota left on the disk.
+	//
+	// Deprecated: this ID is retired.
 	SessionManagerSetupRunDiskFull ID = "1108001605"
 	// A setup step for the session's workspace failed. A program AO needs to run is not installed or not on the PATH.
+	//
+	// Deprecated: this ID is retired.
 	SessionManagerSetupRunBinaryMissing ID = "1108001611"
 	// A setup step for the session's workspace failed. A child process was ended by a signal.
+	//
+	// Deprecated: this ID is retired.
 	SessionManagerSetupRunKilled ID = "1108001612"
 	// A setup step for the session's workspace failed. A child process exited with a failure status.
+	//
+	// Deprecated: this ID is retired.
 	SessionManagerSetupRunExitedNonZero ID = "1108001613"
 	// A setup step for the session's workspace failed. A project setup step failed.
+	//
+	// Deprecated: this ID is retired.
 	SessionManagerSetupRunSetupStepFailed ID = "1108001635"
 	// Choosing how to hand the agent its prompt failed. Cause unknown.
 	SessionManagerPromptDeliveryStrategy ID = "1108001700"
@@ -231,76 +275,128 @@ const (
 	SessionManagerAfterStartPromptDeliverTimeout ID = "1108001901"
 	// Sending the prompt to the started terminal agent failed. The operation was stopped on purpose before it finished.
 	SessionManagerAfterStartPromptDeliverCancelled ID = "1108001902"
+	// Sending the prompt to the started terminal agent failed. A startup dialog owns the agent's terminal, so AO did not type the prompt.
+	SessionManagerAfterStartPromptDeliverPromptBlockedByDialog ID = "1108001943"
+	// Sending the prompt to the started terminal agent failed. The agent's terminal closed before the agent was ready for its prompt.
+	SessionManagerAfterStartPromptDeliverAgentExitedBeforeReady ID = "1108001944"
+	// Sending the prompt to the started terminal agent failed. The agent did not confirm the startup command AO typed.
+	SessionManagerAfterStartPromptDeliverStartupCommandUnconfirmed ID = "1108001945"
 	// Recording the started terminal session failed. Cause unknown.
 	SessionManagerSessionUpdate ID = "1108002000"
 	// Recording the started terminal session failed. The operation did not finish in the time allowed.
 	SessionManagerSessionUpdateTimeout ID = "1108002001"
 	// Recording the started terminal session failed. The operation was stopped on purpose before it finished.
 	SessionManagerSessionUpdateCancelled ID = "1108002002"
+	// Recording the started terminal session failed. The OS refused access to a file, folder or action.
+	SessionManagerSessionUpdatePermissionDenied ID = "1108002003"
+	// Recording the started terminal session failed. The file or disk can be read but not written.
+	SessionManagerSessionUpdateReadOnly ID = "1108002004"
 	// Recording the started terminal session failed. There is no free space or quota left on the disk.
 	SessionManagerSessionUpdateDiskFull ID = "1108002005"
 	// Recording the started terminal session failed. A lock is held by another process or a stale lock file remains.
 	SessionManagerSessionUpdateLocked ID = "1108002010"
+	// Recording the started terminal session failed. A database or data file on the disk is damaged or is not the format AO expects.
+	SessionManagerSessionUpdateDataCorrupt ID = "1108002017"
 	// Marking the terminal session as started failed. Cause unknown.
 	SessionManagerMarkSpawned ID = "1108002100"
 	// Marking the terminal session as started failed. The operation did not finish in the time allowed.
 	SessionManagerMarkSpawnedTimeout ID = "1108002101"
 	// Marking the terminal session as started failed. The operation was stopped on purpose before it finished.
 	SessionManagerMarkSpawnedCancelled ID = "1108002102"
+	// Marking the terminal session as started failed. The OS refused access to a file, folder or action.
+	SessionManagerMarkSpawnedPermissionDenied ID = "1108002103"
+	// Marking the terminal session as started failed. The file or disk can be read but not written.
+	SessionManagerMarkSpawnedReadOnly ID = "1108002104"
 	// Marking the terminal session as started failed. There is no free space or quota left on the disk.
 	SessionManagerMarkSpawnedDiskFull ID = "1108002105"
 	// Marking the terminal session as started failed. A lock is held by another process or a stale lock file remains.
 	SessionManagerMarkSpawnedLocked ID = "1108002110"
+	// Marking the terminal session as started failed. A database or data file on the disk is damaged or is not the format AO expects.
+	SessionManagerMarkSpawnedDataCorrupt ID = "1108002117"
+	// Marking the terminal session as started failed. The session was deleted while it was starting.
+	SessionManagerMarkSpawnedSessionDeleted ID = "1108002146"
 	// Recording an automation's terminal launch as complete failed. Cause unknown.
 	SessionManagerAutomationLaunchComplete ID = "1108002200"
 	// Recording an automation's terminal launch as complete failed. The operation did not finish in the time allowed.
 	SessionManagerAutomationLaunchCompleteTimeout ID = "1108002201"
 	// Recording an automation's terminal launch as complete failed. The operation was stopped on purpose before it finished.
 	SessionManagerAutomationLaunchCompleteCancelled ID = "1108002202"
+	// Recording an automation's terminal launch as complete failed. The OS refused access to a file, folder or action.
+	SessionManagerAutomationLaunchCompletePermissionDenied ID = "1108002203"
+	// Recording an automation's terminal launch as complete failed. The file or disk can be read but not written.
+	SessionManagerAutomationLaunchCompleteReadOnly ID = "1108002204"
 	// Recording an automation's terminal launch as complete failed. There is no free space or quota left on the disk.
 	SessionManagerAutomationLaunchCompleteDiskFull ID = "1108002205"
 	// Recording an automation's terminal launch as complete failed. A lock is held by another process or a stale lock file remains.
 	SessionManagerAutomationLaunchCompleteLocked ID = "1108002210"
+	// Recording an automation's terminal launch as complete failed. A database or data file on the disk is damaged or is not the format AO expects.
+	SessionManagerAutomationLaunchCompleteDataCorrupt ID = "1108002217"
 	// Committing the terminal start's client request failed. Cause unknown.
 	SessionManagerClientRequestCommit ID = "1108002300"
 	// Committing the terminal start's client request failed. The operation did not finish in the time allowed.
 	SessionManagerClientRequestCommitTimeout ID = "1108002301"
 	// Committing the terminal start's client request failed. The operation was stopped on purpose before it finished.
 	SessionManagerClientRequestCommitCancelled ID = "1108002302"
+	// Committing the terminal start's client request failed. The OS refused access to a file, folder or action.
+	SessionManagerClientRequestCommitPermissionDenied ID = "1108002303"
+	// Committing the terminal start's client request failed. The file or disk can be read but not written.
+	SessionManagerClientRequestCommitReadOnly ID = "1108002304"
 	// Committing the terminal start's client request failed. There is no free space or quota left on the disk.
 	SessionManagerClientRequestCommitDiskFull ID = "1108002305"
 	// Committing the terminal start's client request failed. A lock is held by another process or a stale lock file remains.
 	SessionManagerClientRequestCommitLocked ID = "1108002310"
+	// Committing the terminal start's client request failed. A database or data file on the disk is damaged or is not the format AO expects.
+	SessionManagerClientRequestCommitDataCorrupt ID = "1108002317"
 	// Recording an automation's Chat launch as complete failed. Cause unknown.
 	SessionManagerChatAutomationLaunchComplete ID = "1108002400"
 	// Recording an automation's Chat launch as complete failed. The operation did not finish in the time allowed.
 	SessionManagerChatAutomationLaunchCompleteTimeout ID = "1108002401"
 	// Recording an automation's Chat launch as complete failed. The operation was stopped on purpose before it finished.
 	SessionManagerChatAutomationLaunchCompleteCancelled ID = "1108002402"
+	// Recording an automation's Chat launch as complete failed. The OS refused access to a file, folder or action.
+	SessionManagerChatAutomationLaunchCompletePermissionDenied ID = "1108002403"
+	// Recording an automation's Chat launch as complete failed. The file or disk can be read but not written.
+	SessionManagerChatAutomationLaunchCompleteReadOnly ID = "1108002404"
 	// Recording an automation's Chat launch as complete failed. There is no free space or quota left on the disk.
 	SessionManagerChatAutomationLaunchCompleteDiskFull ID = "1108002405"
 	// Recording an automation's Chat launch as complete failed. A lock is held by another process or a stale lock file remains.
 	SessionManagerChatAutomationLaunchCompleteLocked ID = "1108002410"
+	// Recording an automation's Chat launch as complete failed. A database or data file on the disk is damaged or is not the format AO expects.
+	SessionManagerChatAutomationLaunchCompleteDataCorrupt ID = "1108002417"
 	// Committing the Chat start's client request failed. Cause unknown.
 	SessionManagerChatClientRequestCommit ID = "1108002500"
 	// Committing the Chat start's client request failed. The operation did not finish in the time allowed.
 	SessionManagerChatClientRequestCommitTimeout ID = "1108002501"
 	// Committing the Chat start's client request failed. The operation was stopped on purpose before it finished.
 	SessionManagerChatClientRequestCommitCancelled ID = "1108002502"
+	// Committing the Chat start's client request failed. The OS refused access to a file, folder or action.
+	SessionManagerChatClientRequestCommitPermissionDenied ID = "1108002503"
+	// Committing the Chat start's client request failed. The file or disk can be read but not written.
+	SessionManagerChatClientRequestCommitReadOnly ID = "1108002504"
 	// Committing the Chat start's client request failed. There is no free space or quota left on the disk.
 	SessionManagerChatClientRequestCommitDiskFull ID = "1108002505"
 	// Committing the Chat start's client request failed. A lock is held by another process or a stale lock file remains.
 	SessionManagerChatClientRequestCommitLocked ID = "1108002510"
+	// Committing the Chat start's client request failed. A database or data file on the disk is damaged or is not the format AO expects.
+	SessionManagerChatClientRequestCommitDataCorrupt ID = "1108002517"
 	// Recording the started Chat controller on the session failed. Cause unknown.
 	SessionManagerChatCommit ID = "1108002600"
 	// Recording the started Chat controller on the session failed. The operation did not finish in the time allowed.
 	SessionManagerChatCommitTimeout ID = "1108002601"
 	// Recording the started Chat controller on the session failed. The operation was stopped on purpose before it finished.
 	SessionManagerChatCommitCancelled ID = "1108002602"
+	// Recording the started Chat controller on the session failed. The OS refused access to a file, folder or action.
+	SessionManagerChatCommitPermissionDenied ID = "1108002603"
+	// Recording the started Chat controller on the session failed. The file or disk can be read but not written.
+	SessionManagerChatCommitReadOnly ID = "1108002604"
 	// Recording the started Chat controller on the session failed. There is no free space or quota left on the disk.
 	SessionManagerChatCommitDiskFull ID = "1108002605"
 	// Recording the started Chat controller on the session failed. A lock is held by another process or a stale lock file remains.
 	SessionManagerChatCommitLocked ID = "1108002610"
+	// Recording the started Chat controller on the session failed. A database or data file on the disk is damaged or is not the format AO expects.
+	SessionManagerChatCommitDataCorrupt ID = "1108002617"
+	// Recording the started Chat controller on the session failed. The session was deleted while it was starting.
+	SessionManagerChatCommitSessionDeleted ID = "1108002646"
 	// Sending the opening prompt to the started Chat agent failed. Cause unknown.
 	SessionManagerChatPromptDeliver ID = "1108002700"
 	// Sending the opening prompt to the started Chat agent failed. The operation did not finish in the time allowed.
@@ -309,16 +405,26 @@ const (
 	SessionManagerChatPromptDeliverCancelled ID = "1108002702"
 	// Sending the opening prompt to the started Chat agent failed. The account with an outside service is signed out or its sign-in expired.
 	SessionManagerChatPromptDeliverNotSignedIn ID = "1108002715"
+	// Sending the opening prompt to the started Chat agent failed. An outside service refused the request because of its rate or usage limit.
+	SessionManagerChatPromptDeliverRateLimited ID = "1108002716"
+	// Sending the opening prompt to the started Chat agent failed. The agent stopped answering the opening prompt.
+	SessionManagerChatPromptDeliverPromptStalled ID = "1108002749"
 	// Queueing the opening prompt of a background Chat start failed. Cause unknown.
 	SessionManagerAsyncPromptQueue ID = "1108002800"
 	// Queueing the opening prompt of a background Chat start failed. The operation did not finish in the time allowed.
 	SessionManagerAsyncPromptQueueTimeout ID = "1108002801"
 	// Queueing the opening prompt of a background Chat start failed. The operation was stopped on purpose before it finished.
 	SessionManagerAsyncPromptQueueCancelled ID = "1108002802"
+	// Queueing the opening prompt of a background Chat start failed. The OS refused access to a file, folder or action.
+	SessionManagerAsyncPromptQueuePermissionDenied ID = "1108002803"
+	// Queueing the opening prompt of a background Chat start failed. The file or disk can be read but not written.
+	SessionManagerAsyncPromptQueueReadOnly ID = "1108002804"
 	// Queueing the opening prompt of a background Chat start failed. There is no free space or quota left on the disk.
 	SessionManagerAsyncPromptQueueDiskFull ID = "1108002805"
 	// Queueing the opening prompt of a background Chat start failed. A lock is held by another process or a stale lock file remains.
 	SessionManagerAsyncPromptQueueLocked ID = "1108002810"
+	// Queueing the opening prompt of a background Chat start failed. A database or data file on the disk is damaged or is not the format AO expects.
+	SessionManagerAsyncPromptQueueDataCorrupt ID = "1108002817"
 	// Sending the queued opening prompt of a background Chat start failed. Cause unknown.
 	SessionManagerAsyncPromptDrain ID = "1108002900"
 	// Sending the queued opening prompt of a background Chat start failed. The operation did not finish in the time allowed.
@@ -327,6 +433,112 @@ const (
 	SessionManagerAsyncPromptDrainCancelled ID = "1108002902"
 	// Sending the queued opening prompt of a background Chat start failed. The account with an outside service is signed out or its sign-in expired.
 	SessionManagerAsyncPromptDrainNotSignedIn ID = "1108002915"
+	// Sending the queued opening prompt of a background Chat start failed. An outside service refused the request because of its rate or usage limit.
+	SessionManagerAsyncPromptDrainRateLimited ID = "1108002916"
+	// Sending the queued opening prompt of a background Chat start failed. The agent stopped answering the opening prompt.
+	SessionManagerAsyncPromptDrainPromptStalled ID = "1108002949"
+	// Linking the project's shared files into the session's workspace failed. Cause unknown.
+	SessionManagerSharedFilesLink ID = "1108003000"
+	// Linking the project's shared files into the session's workspace failed. The operation did not finish in the time allowed.
+	SessionManagerSharedFilesLinkTimeout ID = "1108003001"
+	// Linking the project's shared files into the session's workspace failed. The operation was stopped on purpose before it finished.
+	SessionManagerSharedFilesLinkCancelled ID = "1108003002"
+	// Linking the project's shared files into the session's workspace failed. The OS refused access to a file, folder or action.
+	SessionManagerSharedFilesLinkPermissionDenied ID = "1108003003"
+	// Linking the project's shared files into the session's workspace failed. The file or disk can be read but not written.
+	SessionManagerSharedFilesLinkReadOnly ID = "1108003004"
+	// Linking the project's shared files into the session's workspace failed. There is no free space or quota left on the disk.
+	SessionManagerSharedFilesLinkDiskFull ID = "1108003005"
+	// Linking the project's shared files into the session's workspace failed. A file path is longer than the OS allows.
+	SessionManagerSharedFilesLinkPathTooLong ID = "1108003006"
+	// Linking the project's shared files into the session's workspace failed. A file or folder that should exist does not.
+	SessionManagerSharedFilesLinkNotFound ID = "1108003007"
+	// Linking the project's shared files into the session's workspace failed. A file or folder that must be new already exists.
+	SessionManagerSharedFilesLinkAlreadyExists ID = "1108003008"
+	// Copying the files .worktreeinclude names into the session's workspace failed. Cause unknown.
+	SessionManagerWorktreeIncludeCopy ID = "1108003100"
+	// Copying the files .worktreeinclude names into the session's workspace failed. The operation did not finish in the time allowed.
+	SessionManagerWorktreeIncludeCopyTimeout ID = "1108003101"
+	// Copying the files .worktreeinclude names into the session's workspace failed. The operation was stopped on purpose before it finished.
+	SessionManagerWorktreeIncludeCopyCancelled ID = "1108003102"
+	// Copying the files .worktreeinclude names into the session's workspace failed. The OS refused access to a file, folder or action.
+	SessionManagerWorktreeIncludeCopyPermissionDenied ID = "1108003103"
+	// Copying the files .worktreeinclude names into the session's workspace failed. The file or disk can be read but not written.
+	SessionManagerWorktreeIncludeCopyReadOnly ID = "1108003104"
+	// Copying the files .worktreeinclude names into the session's workspace failed. There is no free space or quota left on the disk.
+	SessionManagerWorktreeIncludeCopyDiskFull ID = "1108003105"
+	// Copying the files .worktreeinclude names into the session's workspace failed. A file path is longer than the OS allows.
+	SessionManagerWorktreeIncludeCopyPathTooLong ID = "1108003106"
+	// Copying the files .worktreeinclude names into the session's workspace failed. A file or folder that should exist does not.
+	SessionManagerWorktreeIncludeCopyNotFound ID = "1108003107"
+	// Copying the files .worktreeinclude names into the session's workspace failed. A program AO needs to run is not installed or not on the PATH.
+	SessionManagerWorktreeIncludeCopyBinaryMissing ID = "1108003111"
+	// Copying the files .worktreeinclude names into the session's workspace failed. A child process was ended by a signal.
+	SessionManagerWorktreeIncludeCopyKilled ID = "1108003112"
+	// Copying the files .worktreeinclude names into the session's workspace failed. A child process exited with a failure status.
+	SessionManagerWorktreeIncludeCopyExitedNonZero ID = "1108003113"
+	// A command of the project's Setup script failed. Cause unknown.
+	SessionManagerSetupScriptRun ID = "1108003200"
+	// A command of the project's Setup script failed. The operation did not finish in the time allowed.
+	SessionManagerSetupScriptRunTimeout ID = "1108003201"
+	// A command of the project's Setup script failed. The operation was stopped on purpose before it finished.
+	SessionManagerSetupScriptRunCancelled ID = "1108003202"
+	// A command of the project's Setup script failed. The OS refused access to a file, folder or action.
+	SessionManagerSetupScriptRunPermissionDenied ID = "1108003203"
+	// A command of the project's Setup script failed. A file or folder that should exist does not.
+	SessionManagerSetupScriptRunNotFound ID = "1108003207"
+	// A command of the project's Setup script failed. A program AO needs to run is not installed or not on the PATH.
+	SessionManagerSetupScriptRunBinaryMissing ID = "1108003211"
+	// A command of the project's Setup script failed. A child process was ended by a signal.
+	SessionManagerSetupScriptRunKilled ID = "1108003212"
+	// A command of the project's Setup script failed. A child process exited with a failure status.
+	SessionManagerSetupScriptRunExitedNonZero ID = "1108003213"
+	// A command of the project's Setup script failed. A setup command was not found (exit status 127).
+	SessionManagerSetupScriptRunSetupCommandNotFound ID = "1108003241"
+	// A command of the project's Setup script failed. A setup command was found but could not be run (exit status 126).
+	SessionManagerSetupScriptRunSetupCommandNotExecutable ID = "1108003242"
+	// Recording the new session before its start failed. Cause unknown.
+	SessionManagerSessionCreate ID = "1108003300"
+	// Recording the new session before its start failed. The operation did not finish in the time allowed.
+	SessionManagerSessionCreateTimeout ID = "1108003301"
+	// Recording the new session before its start failed. The operation was stopped on purpose before it finished.
+	SessionManagerSessionCreateCancelled ID = "1108003302"
+	// Recording the new session before its start failed. The OS refused access to a file, folder or action.
+	SessionManagerSessionCreatePermissionDenied ID = "1108003303"
+	// Recording the new session before its start failed. The file or disk can be read but not written.
+	SessionManagerSessionCreateReadOnly ID = "1108003304"
+	// Recording the new session before its start failed. There is no free space or quota left on the disk.
+	SessionManagerSessionCreateDiskFull ID = "1108003305"
+	// Recording the new session before its start failed. A file or folder that must be new already exists.
+	SessionManagerSessionCreateAlreadyExists ID = "1108003308"
+	// Recording the new session before its start failed. A lock is held by another process or a stale lock file remains.
+	SessionManagerSessionCreateLocked ID = "1108003310"
+	// Recording the new session before its start failed. A database or data file on the disk is damaged or is not the format AO expects.
+	SessionManagerSessionCreateDataCorrupt ID = "1108003317"
+	// An automation's start found an earlier launch of the same run unfinished. Cause unknown.
+	SessionManagerAutomationPriorLaunchCheck ID = "1108003400"
+	// An automation's start found an earlier launch of the same run unfinished. An earlier launch of this automation run did not finish.
+	SessionManagerAutomationPriorLaunchCheckAutomationLaunchIncomplete ID = "1108003447"
+	// Recording the chat controller's browser capability before its start failed. Cause unknown.
+	SessionManagerBrowserVerifierPersist ID = "1108003500"
+	// Recording the chat controller's browser capability before its start failed. The operation did not finish in the time allowed.
+	SessionManagerBrowserVerifierPersistTimeout ID = "1108003501"
+	// Recording the chat controller's browser capability before its start failed. The operation was stopped on purpose before it finished.
+	SessionManagerBrowserVerifierPersistCancelled ID = "1108003502"
+	// Recording the chat controller's browser capability before its start failed. The OS refused access to a file, folder or action.
+	SessionManagerBrowserVerifierPersistPermissionDenied ID = "1108003503"
+	// Recording the chat controller's browser capability before its start failed. The file or disk can be read but not written.
+	SessionManagerBrowserVerifierPersistReadOnly ID = "1108003504"
+	// Recording the chat controller's browser capability before its start failed. There is no free space or quota left on the disk.
+	SessionManagerBrowserVerifierPersistDiskFull ID = "1108003505"
+	// Recording the chat controller's browser capability before its start failed. A lock is held by another process or a stale lock file remains.
+	SessionManagerBrowserVerifierPersistLocked ID = "1108003510"
+	// Recording the chat controller's browser capability before its start failed. A database or data file on the disk is damaged or is not the format AO expects.
+	SessionManagerBrowserVerifierPersistDataCorrupt ID = "1108003517"
+	// Recording the chat controller's browser capability before its start failed. The session was deleted while it was starting.
+	SessionManagerBrowserVerifierPersistSessionDeleted ID = "1108003546"
+	// Recording the chat controller's browser capability before its start failed. Another chat controller took the session while AO prepared its environment.
+	SessionManagerBrowserVerifierPersistControllerOwnerChanged ID = "1108003548"
 	// The chat start was given a workspace path that is not absolute. Cause unknown.
 	ChatdriverAcpWorkspacePathCheck ID = "1200000100"
 	// The chat start was given a workspace path that is not absolute. The start request is malformed.
@@ -2193,6 +2405,34 @@ const (
 	SessionManagerCauseRuntimePrerequisiteMissing Cause = 34
 	// A project setup step failed.
 	SessionManagerCauseSetupStepFailed Cause = 35
+	// The project overrides the agent's custom endpoint URL without its API key, or sets it twice with different letter case.
+	SessionManagerCauseEndpointOverrideIncomplete Cause = 36
+	// The agent's saved custom endpoint cannot be read or decoded.
+	SessionManagerCauseEndpointUnreadable Cause = 37
+	// The agent's custom endpoint would send its API key over plain HTTP.
+	SessionManagerCauseEndpointCleartextKey Cause = 38
+	// The chosen agent account does not exist.
+	SessionManagerCauseAccountUnknown Cause = 39
+	// The chosen agent account belongs to another agent.
+	SessionManagerCauseAccountProviderMismatch Cause = 40
+	// A setup command was not found (exit status 127).
+	SessionManagerCauseSetupCommandNotFound Cause = 41
+	// A setup command was found but could not be run (exit status 126).
+	SessionManagerCauseSetupCommandNotExecutable Cause = 42
+	// A startup dialog owns the agent's terminal, so AO did not type the prompt.
+	SessionManagerCausePromptBlockedByDialog Cause = 43
+	// The agent's terminal closed before the agent was ready for its prompt.
+	SessionManagerCauseAgentExitedBeforeReady Cause = 44
+	// The agent did not confirm the startup command AO typed.
+	SessionManagerCauseStartupCommandUnconfirmed Cause = 45
+	// The session was deleted while it was starting.
+	SessionManagerCauseSessionDeleted Cause = 46
+	// An earlier launch of this automation run did not finish.
+	SessionManagerCauseAutomationLaunchIncomplete Cause = 47
+	// Another chat controller took the session while AO prepared its environment.
+	SessionManagerCauseControllerOwnerChanged Cause = 48
+	// The agent stopped answering the opening prompt.
+	SessionManagerCausePromptStalled Cause = 49
 )
 
 // ChatdriverAcp causes.
@@ -2452,7 +2692,7 @@ var (
 	// Chat was asked for and this build has no Chat.
 	SessionManagerChatModeCheckCauses = Causes{0: SessionManagerChatModeCheck, SessionManagerCauseChatUnsupported: SessionManagerChatModeCheckChatUnsupported}
 	// Building the environment for the Chat preflight failed.
-	SessionManagerChatPreflightEnvCauses = Causes{0: SessionManagerChatPreflightEnv, CauseTimeout: SessionManagerChatPreflightEnvTimeout, CauseCancelled: SessionManagerChatPreflightEnvCancelled}
+	SessionManagerChatPreflightEnvCauses = Causes{0: SessionManagerChatPreflightEnv, CauseTimeout: SessionManagerChatPreflightEnvTimeout, CauseCancelled: SessionManagerChatPreflightEnvCancelled, CausePermissionDenied: SessionManagerChatPreflightEnvPermissionDenied, CauseReadOnly: SessionManagerChatPreflightEnvReadOnly, CauseNotFound: SessionManagerChatPreflightEnvNotFound, SessionManagerCauseEndpointOverrideIncomplete: SessionManagerChatPreflightEnvEndpointOverrideIncomplete, SessionManagerCauseEndpointUnreadable: SessionManagerChatPreflightEnvEndpointUnreadable, SessionManagerCauseEndpointCleartextKey: SessionManagerChatPreflightEnvEndpointCleartextKey}
 	// Checking that the agent can start in Chat failed.
 	SessionManagerChatPreflightCauses = Causes{0: SessionManagerChatPreflight, CauseTimeout: SessionManagerChatPreflightTimeout, CauseCancelled: SessionManagerChatPreflightCancelled, CauseBinaryMissing: SessionManagerChatPreflightBinaryMissing, CauseNotSignedIn: SessionManagerChatPreflightNotSignedIn, SessionManagerCauseChatUnsupported: SessionManagerChatPreflightChatUnsupported, SessionManagerCauseChatDriverUnavailable: SessionManagerChatPreflightChatDriverUnavailable, SessionManagerCauseChatDriverIncompatible: SessionManagerChatPreflightChatDriverIncompatible, SessionManagerCausePermissionModeUnsupported: SessionManagerChatPreflightPermissionModeUnsupported}
 	// Resolving the Chat session's model and effort failed.
@@ -2462,35 +2702,45 @@ var (
 	// A program the terminal runtime needs is missing.
 	SessionManagerRuntimePrerequisiteCheckCauses = Causes{0: SessionManagerRuntimePrerequisiteCheck, CauseBinaryMissing: SessionManagerRuntimePrerequisiteCheckBinaryMissing, SessionManagerCauseRuntimePrerequisiteMissing: SessionManagerRuntimePrerequisiteCheckRuntimePrerequisiteMissing}
 	// Choosing the agent account for the session failed.
-	SessionManagerAgentAccountResolveCauses = Causes{0: SessionManagerAgentAccountResolve, CauseTimeout: SessionManagerAgentAccountResolveTimeout, CauseCancelled: SessionManagerAgentAccountResolveCancelled, CauseNotSignedIn: SessionManagerAgentAccountResolveNotSignedIn, SessionManagerCauseAccountUnusable: SessionManagerAgentAccountResolveAccountUnusable}
-	// A setup step for the session's workspace failed.
-	SessionManagerSetupRunCauses = Causes{0: SessionManagerSetupRun, CauseTimeout: SessionManagerSetupRunTimeout, CauseCancelled: SessionManagerSetupRunCancelled, CausePermissionDenied: SessionManagerSetupRunPermissionDenied, CauseDiskFull: SessionManagerSetupRunDiskFull, CauseBinaryMissing: SessionManagerSetupRunBinaryMissing, CauseKilled: SessionManagerSetupRunKilled, CauseExitedNonZero: SessionManagerSetupRunExitedNonZero, SessionManagerCauseSetupStepFailed: SessionManagerSetupRunSetupStepFailed}
+	SessionManagerAgentAccountResolveCauses = Causes{0: SessionManagerAgentAccountResolve, CauseTimeout: SessionManagerAgentAccountResolveTimeout, CauseCancelled: SessionManagerAgentAccountResolveCancelled, CausePermissionDenied: SessionManagerAgentAccountResolvePermissionDenied, CauseReadOnly: SessionManagerAgentAccountResolveReadOnly, CauseDiskFull: SessionManagerAgentAccountResolveDiskFull, CauseLocked: SessionManagerAgentAccountResolveLocked, CauseNotSignedIn: SessionManagerAgentAccountResolveNotSignedIn, CauseDataCorrupt: SessionManagerAgentAccountResolveDataCorrupt, SessionManagerCauseAccountUnusable: SessionManagerAgentAccountResolveAccountUnusable, SessionManagerCauseAccountUnknown: SessionManagerAgentAccountResolveAccountUnknown, SessionManagerCauseAccountProviderMismatch: SessionManagerAgentAccountResolveAccountProviderMismatch}
 	// Choosing how to hand the agent its prompt failed.
 	SessionManagerPromptDeliveryStrategyCauses = Causes{0: SessionManagerPromptDeliveryStrategy, CauseTimeout: SessionManagerPromptDeliveryStrategyTimeout, CauseCancelled: SessionManagerPromptDeliveryStrategyCancelled}
 	// Building the prompt sent after the agent starts failed.
 	SessionManagerAfterStartPromptBuildCauses = Causes{0: SessionManagerAfterStartPromptBuild, CauseTimeout: SessionManagerAfterStartPromptBuildTimeout, CauseCancelled: SessionManagerAfterStartPromptBuildCancelled}
 	// Sending the prompt to the started terminal agent failed.
-	SessionManagerAfterStartPromptDeliverCauses = Causes{0: SessionManagerAfterStartPromptDeliver, CauseTimeout: SessionManagerAfterStartPromptDeliverTimeout, CauseCancelled: SessionManagerAfterStartPromptDeliverCancelled}
+	SessionManagerAfterStartPromptDeliverCauses = Causes{0: SessionManagerAfterStartPromptDeliver, CauseTimeout: SessionManagerAfterStartPromptDeliverTimeout, CauseCancelled: SessionManagerAfterStartPromptDeliverCancelled, SessionManagerCausePromptBlockedByDialog: SessionManagerAfterStartPromptDeliverPromptBlockedByDialog, SessionManagerCauseAgentExitedBeforeReady: SessionManagerAfterStartPromptDeliverAgentExitedBeforeReady, SessionManagerCauseStartupCommandUnconfirmed: SessionManagerAfterStartPromptDeliverStartupCommandUnconfirmed}
 	// Recording the started terminal session failed.
-	SessionManagerSessionUpdateCauses = Causes{0: SessionManagerSessionUpdate, CauseTimeout: SessionManagerSessionUpdateTimeout, CauseCancelled: SessionManagerSessionUpdateCancelled, CauseDiskFull: SessionManagerSessionUpdateDiskFull, CauseLocked: SessionManagerSessionUpdateLocked}
+	SessionManagerSessionUpdateCauses = Causes{0: SessionManagerSessionUpdate, CauseTimeout: SessionManagerSessionUpdateTimeout, CauseCancelled: SessionManagerSessionUpdateCancelled, CausePermissionDenied: SessionManagerSessionUpdatePermissionDenied, CauseReadOnly: SessionManagerSessionUpdateReadOnly, CauseDiskFull: SessionManagerSessionUpdateDiskFull, CauseLocked: SessionManagerSessionUpdateLocked, CauseDataCorrupt: SessionManagerSessionUpdateDataCorrupt}
 	// Marking the terminal session as started failed.
-	SessionManagerMarkSpawnedCauses = Causes{0: SessionManagerMarkSpawned, CauseTimeout: SessionManagerMarkSpawnedTimeout, CauseCancelled: SessionManagerMarkSpawnedCancelled, CauseDiskFull: SessionManagerMarkSpawnedDiskFull, CauseLocked: SessionManagerMarkSpawnedLocked}
+	SessionManagerMarkSpawnedCauses = Causes{0: SessionManagerMarkSpawned, CauseTimeout: SessionManagerMarkSpawnedTimeout, CauseCancelled: SessionManagerMarkSpawnedCancelled, CausePermissionDenied: SessionManagerMarkSpawnedPermissionDenied, CauseReadOnly: SessionManagerMarkSpawnedReadOnly, CauseDiskFull: SessionManagerMarkSpawnedDiskFull, CauseLocked: SessionManagerMarkSpawnedLocked, CauseDataCorrupt: SessionManagerMarkSpawnedDataCorrupt, SessionManagerCauseSessionDeleted: SessionManagerMarkSpawnedSessionDeleted}
 	// Recording an automation's terminal launch as complete failed.
-	SessionManagerAutomationLaunchCompleteCauses = Causes{0: SessionManagerAutomationLaunchComplete, CauseTimeout: SessionManagerAutomationLaunchCompleteTimeout, CauseCancelled: SessionManagerAutomationLaunchCompleteCancelled, CauseDiskFull: SessionManagerAutomationLaunchCompleteDiskFull, CauseLocked: SessionManagerAutomationLaunchCompleteLocked}
+	SessionManagerAutomationLaunchCompleteCauses = Causes{0: SessionManagerAutomationLaunchComplete, CauseTimeout: SessionManagerAutomationLaunchCompleteTimeout, CauseCancelled: SessionManagerAutomationLaunchCompleteCancelled, CausePermissionDenied: SessionManagerAutomationLaunchCompletePermissionDenied, CauseReadOnly: SessionManagerAutomationLaunchCompleteReadOnly, CauseDiskFull: SessionManagerAutomationLaunchCompleteDiskFull, CauseLocked: SessionManagerAutomationLaunchCompleteLocked, CauseDataCorrupt: SessionManagerAutomationLaunchCompleteDataCorrupt}
 	// Committing the terminal start's client request failed.
-	SessionManagerClientRequestCommitCauses = Causes{0: SessionManagerClientRequestCommit, CauseTimeout: SessionManagerClientRequestCommitTimeout, CauseCancelled: SessionManagerClientRequestCommitCancelled, CauseDiskFull: SessionManagerClientRequestCommitDiskFull, CauseLocked: SessionManagerClientRequestCommitLocked}
+	SessionManagerClientRequestCommitCauses = Causes{0: SessionManagerClientRequestCommit, CauseTimeout: SessionManagerClientRequestCommitTimeout, CauseCancelled: SessionManagerClientRequestCommitCancelled, CausePermissionDenied: SessionManagerClientRequestCommitPermissionDenied, CauseReadOnly: SessionManagerClientRequestCommitReadOnly, CauseDiskFull: SessionManagerClientRequestCommitDiskFull, CauseLocked: SessionManagerClientRequestCommitLocked, CauseDataCorrupt: SessionManagerClientRequestCommitDataCorrupt}
 	// Recording an automation's Chat launch as complete failed.
-	SessionManagerChatAutomationLaunchCompleteCauses = Causes{0: SessionManagerChatAutomationLaunchComplete, CauseTimeout: SessionManagerChatAutomationLaunchCompleteTimeout, CauseCancelled: SessionManagerChatAutomationLaunchCompleteCancelled, CauseDiskFull: SessionManagerChatAutomationLaunchCompleteDiskFull, CauseLocked: SessionManagerChatAutomationLaunchCompleteLocked}
+	SessionManagerChatAutomationLaunchCompleteCauses = Causes{0: SessionManagerChatAutomationLaunchComplete, CauseTimeout: SessionManagerChatAutomationLaunchCompleteTimeout, CauseCancelled: SessionManagerChatAutomationLaunchCompleteCancelled, CausePermissionDenied: SessionManagerChatAutomationLaunchCompletePermissionDenied, CauseReadOnly: SessionManagerChatAutomationLaunchCompleteReadOnly, CauseDiskFull: SessionManagerChatAutomationLaunchCompleteDiskFull, CauseLocked: SessionManagerChatAutomationLaunchCompleteLocked, CauseDataCorrupt: SessionManagerChatAutomationLaunchCompleteDataCorrupt}
 	// Committing the Chat start's client request failed.
-	SessionManagerChatClientRequestCommitCauses = Causes{0: SessionManagerChatClientRequestCommit, CauseTimeout: SessionManagerChatClientRequestCommitTimeout, CauseCancelled: SessionManagerChatClientRequestCommitCancelled, CauseDiskFull: SessionManagerChatClientRequestCommitDiskFull, CauseLocked: SessionManagerChatClientRequestCommitLocked}
+	SessionManagerChatClientRequestCommitCauses = Causes{0: SessionManagerChatClientRequestCommit, CauseTimeout: SessionManagerChatClientRequestCommitTimeout, CauseCancelled: SessionManagerChatClientRequestCommitCancelled, CausePermissionDenied: SessionManagerChatClientRequestCommitPermissionDenied, CauseReadOnly: SessionManagerChatClientRequestCommitReadOnly, CauseDiskFull: SessionManagerChatClientRequestCommitDiskFull, CauseLocked: SessionManagerChatClientRequestCommitLocked, CauseDataCorrupt: SessionManagerChatClientRequestCommitDataCorrupt}
 	// Recording the started Chat controller on the session failed.
-	SessionManagerChatCommitCauses = Causes{0: SessionManagerChatCommit, CauseTimeout: SessionManagerChatCommitTimeout, CauseCancelled: SessionManagerChatCommitCancelled, CauseDiskFull: SessionManagerChatCommitDiskFull, CauseLocked: SessionManagerChatCommitLocked}
+	SessionManagerChatCommitCauses = Causes{0: SessionManagerChatCommit, CauseTimeout: SessionManagerChatCommitTimeout, CauseCancelled: SessionManagerChatCommitCancelled, CausePermissionDenied: SessionManagerChatCommitPermissionDenied, CauseReadOnly: SessionManagerChatCommitReadOnly, CauseDiskFull: SessionManagerChatCommitDiskFull, CauseLocked: SessionManagerChatCommitLocked, CauseDataCorrupt: SessionManagerChatCommitDataCorrupt, SessionManagerCauseSessionDeleted: SessionManagerChatCommitSessionDeleted}
 	// Sending the opening prompt to the started Chat agent failed.
-	SessionManagerChatPromptDeliverCauses = Causes{0: SessionManagerChatPromptDeliver, CauseTimeout: SessionManagerChatPromptDeliverTimeout, CauseCancelled: SessionManagerChatPromptDeliverCancelled, CauseNotSignedIn: SessionManagerChatPromptDeliverNotSignedIn}
+	SessionManagerChatPromptDeliverCauses = Causes{0: SessionManagerChatPromptDeliver, CauseTimeout: SessionManagerChatPromptDeliverTimeout, CauseCancelled: SessionManagerChatPromptDeliverCancelled, CauseNotSignedIn: SessionManagerChatPromptDeliverNotSignedIn, CauseRateLimited: SessionManagerChatPromptDeliverRateLimited, SessionManagerCausePromptStalled: SessionManagerChatPromptDeliverPromptStalled}
 	// Queueing the opening prompt of a background Chat start failed.
-	SessionManagerAsyncPromptQueueCauses = Causes{0: SessionManagerAsyncPromptQueue, CauseTimeout: SessionManagerAsyncPromptQueueTimeout, CauseCancelled: SessionManagerAsyncPromptQueueCancelled, CauseDiskFull: SessionManagerAsyncPromptQueueDiskFull, CauseLocked: SessionManagerAsyncPromptQueueLocked}
+	SessionManagerAsyncPromptQueueCauses = Causes{0: SessionManagerAsyncPromptQueue, CauseTimeout: SessionManagerAsyncPromptQueueTimeout, CauseCancelled: SessionManagerAsyncPromptQueueCancelled, CausePermissionDenied: SessionManagerAsyncPromptQueuePermissionDenied, CauseReadOnly: SessionManagerAsyncPromptQueueReadOnly, CauseDiskFull: SessionManagerAsyncPromptQueueDiskFull, CauseLocked: SessionManagerAsyncPromptQueueLocked, CauseDataCorrupt: SessionManagerAsyncPromptQueueDataCorrupt}
 	// Sending the queued opening prompt of a background Chat start failed.
-	SessionManagerAsyncPromptDrainCauses = Causes{0: SessionManagerAsyncPromptDrain, CauseTimeout: SessionManagerAsyncPromptDrainTimeout, CauseCancelled: SessionManagerAsyncPromptDrainCancelled, CauseNotSignedIn: SessionManagerAsyncPromptDrainNotSignedIn}
+	SessionManagerAsyncPromptDrainCauses = Causes{0: SessionManagerAsyncPromptDrain, CauseTimeout: SessionManagerAsyncPromptDrainTimeout, CauseCancelled: SessionManagerAsyncPromptDrainCancelled, CauseNotSignedIn: SessionManagerAsyncPromptDrainNotSignedIn, CauseRateLimited: SessionManagerAsyncPromptDrainRateLimited, SessionManagerCausePromptStalled: SessionManagerAsyncPromptDrainPromptStalled}
+	// Linking the project's shared files into the session's workspace failed.
+	SessionManagerSharedFilesLinkCauses = Causes{0: SessionManagerSharedFilesLink, CauseTimeout: SessionManagerSharedFilesLinkTimeout, CauseCancelled: SessionManagerSharedFilesLinkCancelled, CausePermissionDenied: SessionManagerSharedFilesLinkPermissionDenied, CauseReadOnly: SessionManagerSharedFilesLinkReadOnly, CauseDiskFull: SessionManagerSharedFilesLinkDiskFull, CausePathTooLong: SessionManagerSharedFilesLinkPathTooLong, CauseNotFound: SessionManagerSharedFilesLinkNotFound, CauseAlreadyExists: SessionManagerSharedFilesLinkAlreadyExists}
+	// Copying the files .worktreeinclude names into the session's workspace failed.
+	SessionManagerWorktreeIncludeCopyCauses = Causes{0: SessionManagerWorktreeIncludeCopy, CauseTimeout: SessionManagerWorktreeIncludeCopyTimeout, CauseCancelled: SessionManagerWorktreeIncludeCopyCancelled, CausePermissionDenied: SessionManagerWorktreeIncludeCopyPermissionDenied, CauseReadOnly: SessionManagerWorktreeIncludeCopyReadOnly, CauseDiskFull: SessionManagerWorktreeIncludeCopyDiskFull, CausePathTooLong: SessionManagerWorktreeIncludeCopyPathTooLong, CauseNotFound: SessionManagerWorktreeIncludeCopyNotFound, CauseBinaryMissing: SessionManagerWorktreeIncludeCopyBinaryMissing, CauseKilled: SessionManagerWorktreeIncludeCopyKilled, CauseExitedNonZero: SessionManagerWorktreeIncludeCopyExitedNonZero}
+	// A command of the project's Setup script failed.
+	SessionManagerSetupScriptRunCauses = Causes{0: SessionManagerSetupScriptRun, CauseTimeout: SessionManagerSetupScriptRunTimeout, CauseCancelled: SessionManagerSetupScriptRunCancelled, CausePermissionDenied: SessionManagerSetupScriptRunPermissionDenied, CauseNotFound: SessionManagerSetupScriptRunNotFound, CauseBinaryMissing: SessionManagerSetupScriptRunBinaryMissing, CauseKilled: SessionManagerSetupScriptRunKilled, CauseExitedNonZero: SessionManagerSetupScriptRunExitedNonZero, SessionManagerCauseSetupCommandNotFound: SessionManagerSetupScriptRunSetupCommandNotFound, SessionManagerCauseSetupCommandNotExecutable: SessionManagerSetupScriptRunSetupCommandNotExecutable}
+	// Recording the new session before its start failed.
+	SessionManagerSessionCreateCauses = Causes{0: SessionManagerSessionCreate, CauseTimeout: SessionManagerSessionCreateTimeout, CauseCancelled: SessionManagerSessionCreateCancelled, CausePermissionDenied: SessionManagerSessionCreatePermissionDenied, CauseReadOnly: SessionManagerSessionCreateReadOnly, CauseDiskFull: SessionManagerSessionCreateDiskFull, CauseAlreadyExists: SessionManagerSessionCreateAlreadyExists, CauseLocked: SessionManagerSessionCreateLocked, CauseDataCorrupt: SessionManagerSessionCreateDataCorrupt}
+	// An automation's start found an earlier launch of the same run unfinished.
+	SessionManagerAutomationPriorLaunchCheckCauses = Causes{0: SessionManagerAutomationPriorLaunchCheck, SessionManagerCauseAutomationLaunchIncomplete: SessionManagerAutomationPriorLaunchCheckAutomationLaunchIncomplete}
+	// Recording the chat controller's browser capability before its start failed.
+	SessionManagerBrowserVerifierPersistCauses = Causes{0: SessionManagerBrowserVerifierPersist, CauseTimeout: SessionManagerBrowserVerifierPersistTimeout, CauseCancelled: SessionManagerBrowserVerifierPersistCancelled, CausePermissionDenied: SessionManagerBrowserVerifierPersistPermissionDenied, CauseReadOnly: SessionManagerBrowserVerifierPersistReadOnly, CauseDiskFull: SessionManagerBrowserVerifierPersistDiskFull, CauseLocked: SessionManagerBrowserVerifierPersistLocked, CauseDataCorrupt: SessionManagerBrowserVerifierPersistDataCorrupt, SessionManagerCauseSessionDeleted: SessionManagerBrowserVerifierPersistSessionDeleted, SessionManagerCauseControllerOwnerChanged: SessionManagerBrowserVerifierPersistControllerOwnerChanged}
 	// The chat start was given a workspace path that is not absolute.
 	ChatdriverAcpWorkspacePathCheckCauses = Causes{0: ChatdriverAcpWorkspacePathCheck, ChatdriverAcpCauseInvalidRequest: ChatdriverAcpWorkspacePathCheckInvalidRequest}
 	// Checking the chat start's model, effort and permission settings failed.

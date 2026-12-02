@@ -510,7 +510,7 @@ func (s *Store) Env(agentID string) (map[string]string, error) {
 		return nil, err
 	}
 	if !secureEndpoint(cfg.BaseURL) {
-		return nil, fmt.Errorf("%s endpoint would send its key in cleartext", agentID)
+		return nil, cleartextKeyError{agentID: agentID}
 	}
 	style := cfg.AuthStyle
 	if _, ok := spec.KeyEnv[style]; !ok {
@@ -532,6 +532,21 @@ func (s *Store) Env(agentID string) (map[string]string, error) {
 		env[spec.ModelEnv] = cfg.Model
 	}
 	return env, nil
+}
+
+// cleartextKeyError is a saved endpoint that would send its key over plain
+// HTTP. IsCleartextKey reports it.
+type cleartextKeyError struct{ agentID string }
+
+func (e cleartextKeyError) Error() string {
+	return e.agentID + " endpoint would send its key in cleartext"
+}
+
+// IsCleartextKey reports a saved endpoint refused because it would send its key
+// over plain HTTP.
+func IsCleartextKey(err error) bool {
+	var cleartext cleartextKeyError
+	return errors.As(err, &cleartext)
 }
 
 // ErrIncompleteOverride reports a project that points a harness at a different

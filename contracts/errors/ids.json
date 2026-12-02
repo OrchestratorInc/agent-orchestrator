@@ -829,6 +829,36 @@
                 {
                   "number": 2,
                   "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 4,
+                  "shared": true
+                },
+                {
+                  "number": 7,
+                  "shared": true
+                },
+                {
+                  "number": 36,
+                  "name": "EndpointOverrideIncomplete",
+                  "meaning": "The project overrides the agent's custom endpoint URL without its API key, or sets it twice with different letter case",
+                  "status": "active"
+                },
+                {
+                  "number": 37,
+                  "name": "EndpointUnreadable",
+                  "meaning": "The agent's saved custom endpoint cannot be read or decoded",
+                  "status": "active"
+                },
+                {
+                  "number": 38,
+                  "name": "EndpointCleartextKey",
+                  "meaning": "The agent's custom endpoint would send its API key over plain HTTP",
+                  "status": "active"
                 }
               ]
             },
@@ -1002,13 +1032,45 @@
                   "shared": true
                 },
                 {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 4,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 10,
+                  "shared": true
+                },
+                {
                   "number": 15,
+                  "shared": true
+                },
+                {
+                  "number": 17,
                   "shared": true
                 },
                 {
                   "number": 29,
                   "name": "AccountUnusable",
                   "meaning": "The default agent account is signed out or holds another login, and no other is signed in",
+                  "status": "active"
+                },
+                {
+                  "number": 39,
+                  "name": "AccountUnknown",
+                  "meaning": "The chosen agent account does not exist",
+                  "status": "active"
+                },
+                {
+                  "number": 40,
+                  "name": "AccountProviderMismatch",
+                  "meaning": "The chosen agent account belongs to another agent",
                   "status": "active"
                 }
               ]
@@ -1018,7 +1080,7 @@
               "name": "SetupRun",
               "file": "manager.go",
               "meaning": "A setup step for the session's workspace failed",
-              "status": "active",
+              "status": "retired",
               "causes": [
                 {
                   "number": 1,
@@ -1104,6 +1166,24 @@
                 {
                   "number": 2,
                   "shared": true
+                },
+                {
+                  "number": 43,
+                  "name": "PromptBlockedByDialog",
+                  "meaning": "A startup dialog owns the agent's terminal, so AO did not type the prompt",
+                  "status": "active"
+                },
+                {
+                  "number": 44,
+                  "name": "AgentExitedBeforeReady",
+                  "meaning": "The agent's terminal closed before the agent was ready for its prompt",
+                  "status": "active"
+                },
+                {
+                  "number": 45,
+                  "name": "StartupCommandUnconfirmed",
+                  "meaning": "The agent did not confirm the startup command AO typed",
+                  "status": "active"
                 }
               ]
             },
@@ -1123,11 +1203,23 @@
                   "shared": true
                 },
                 {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 4,
+                  "shared": true
+                },
+                {
                   "number": 5,
                   "shared": true
                 },
                 {
                   "number": 10,
+                  "shared": true
+                },
+                {
+                  "number": 17,
                   "shared": true
                 }
               ]
@@ -1148,12 +1240,30 @@
                   "shared": true
                 },
                 {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 4,
+                  "shared": true
+                },
+                {
                   "number": 5,
                   "shared": true
                 },
                 {
                   "number": 10,
                   "shared": true
+                },
+                {
+                  "number": 17,
+                  "shared": true
+                },
+                {
+                  "number": 46,
+                  "name": "SessionDeleted",
+                  "meaning": "The session was deleted while it was starting",
+                  "status": "active"
                 }
               ]
             },
@@ -1173,11 +1283,23 @@
                   "shared": true
                 },
                 {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 4,
+                  "shared": true
+                },
+                {
                   "number": 5,
                   "shared": true
                 },
                 {
                   "number": 10,
+                  "shared": true
+                },
+                {
+                  "number": 17,
                   "shared": true
                 }
               ]
@@ -1198,11 +1320,23 @@
                   "shared": true
                 },
                 {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 4,
+                  "shared": true
+                },
+                {
                   "number": 5,
                   "shared": true
                 },
                 {
                   "number": 10,
+                  "shared": true
+                },
+                {
+                  "number": 17,
                   "shared": true
                 }
               ]
@@ -1223,11 +1357,23 @@
                   "shared": true
                 },
                 {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 4,
+                  "shared": true
+                },
+                {
                   "number": 5,
                   "shared": true
                 },
                 {
                   "number": 10,
+                  "shared": true
+                },
+                {
+                  "number": 17,
                   "shared": true
                 }
               ]
@@ -1248,11 +1394,23 @@
                   "shared": true
                 },
                 {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 4,
+                  "shared": true
+                },
+                {
                   "number": 5,
                   "shared": true
                 },
                 {
                   "number": 10,
+                  "shared": true
+                },
+                {
+                  "number": 17,
                   "shared": true
                 }
               ]
@@ -1273,12 +1431,30 @@
                   "shared": true
                 },
                 {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 4,
+                  "shared": true
+                },
+                {
                   "number": 5,
                   "shared": true
                 },
                 {
                   "number": 10,
                   "shared": true
+                },
+                {
+                  "number": 17,
+                  "shared": true
+                },
+                {
+                  "number": 46,
+                  "name": "SessionDeleted",
+                  "meaning": "The session was deleted while it was starting",
+                  "status": "active"
                 }
               ]
             },
@@ -1300,6 +1476,16 @@
                 {
                   "number": 15,
                   "shared": true
+                },
+                {
+                  "number": 16,
+                  "shared": true
+                },
+                {
+                  "number": 49,
+                  "name": "PromptStalled",
+                  "meaning": "The agent stopped answering the opening prompt",
+                  "status": "active"
                 }
               ]
             },
@@ -1319,11 +1505,23 @@
                   "shared": true
                 },
                 {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 4,
+                  "shared": true
+                },
+                {
                   "number": 5,
                   "shared": true
                 },
                 {
                   "number": 10,
+                  "shared": true
+                },
+                {
+                  "number": 17,
                   "shared": true
                 }
               ]
@@ -1346,6 +1544,260 @@
                 {
                   "number": 15,
                   "shared": true
+                },
+                {
+                  "number": 16,
+                  "shared": true
+                },
+                {
+                  "number": 49,
+                  "name": "PromptStalled",
+                  "meaning": "The agent stopped answering the opening prompt",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 30,
+              "name": "SharedFilesLink",
+              "file": "manager.go",
+              "meaning": "Linking the project's shared files into the session's workspace failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 4,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 6,
+                  "shared": true
+                },
+                {
+                  "number": 7,
+                  "shared": true
+                },
+                {
+                  "number": 8,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 31,
+              "name": "WorktreeIncludeCopy",
+              "file": "worktree_include.go",
+              "meaning": "Copying the files .worktreeinclude names into the session's workspace failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 4,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 6,
+                  "shared": true
+                },
+                {
+                  "number": 7,
+                  "shared": true
+                },
+                {
+                  "number": 11,
+                  "shared": true
+                },
+                {
+                  "number": 12,
+                  "shared": true
+                },
+                {
+                  "number": 13,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 32,
+              "name": "SetupScriptRun",
+              "file": "manager.go",
+              "meaning": "A command of the project's Setup script failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 7,
+                  "shared": true
+                },
+                {
+                  "number": 11,
+                  "shared": true
+                },
+                {
+                  "number": 12,
+                  "shared": true
+                },
+                {
+                  "number": 13,
+                  "shared": true
+                },
+                {
+                  "number": 41,
+                  "name": "SetupCommandNotFound",
+                  "meaning": "A setup command was not found (exit status 127)",
+                  "status": "active"
+                },
+                {
+                  "number": 42,
+                  "name": "SetupCommandNotExecutable",
+                  "meaning": "A setup command was found but could not be run (exit status 126)",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 33,
+              "name": "SessionCreate",
+              "file": "manager.go",
+              "meaning": "Recording the new session before its start failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 4,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 8,
+                  "shared": true
+                },
+                {
+                  "number": 10,
+                  "shared": true
+                },
+                {
+                  "number": 17,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 34,
+              "name": "AutomationPriorLaunchCheck",
+              "file": "manager.go",
+              "meaning": "An automation's start found an earlier launch of the same run unfinished",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 47,
+                  "name": "AutomationLaunchIncomplete",
+                  "meaning": "An earlier launch of this automation run did not finish",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 35,
+              "name": "BrowserVerifierPersist",
+              "file": "manager.go",
+              "meaning": "Recording the chat controller's browser capability before its start failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 4,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 10,
+                  "shared": true
+                },
+                {
+                  "number": 17,
+                  "shared": true
+                },
+                {
+                  "number": 46,
+                  "name": "SessionDeleted",
+                  "meaning": "The session was deleted while it was starting",
+                  "status": "active"
+                },
+                {
+                  "number": 48,
+                  "name": "ControllerOwnerChanged",
+                  "meaning": "Another chat controller took the session while AO prepared its environment",
+                  "status": "active"
                 }
               ]
             }

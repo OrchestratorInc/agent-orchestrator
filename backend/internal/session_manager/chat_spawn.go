@@ -378,7 +378,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 				m.markSpawnFailedTerminatedAfterFailure(ctx, id, false)
 			}
 			if completionErr != nil {
-				return domain.SessionRecord{}, wrapSpawnStage(id, ErrSpawnCommit, atPlace(errid.SessionManagerChatCommitCauses, completionErr))
+				return domain.SessionRecord{}, wrapSpawnStage(id, ErrSpawnCommit, atPlace(errid.SessionManagerChatCommitCauses, m.sessionDeletedFact(ctx, id, completionErr)))
 			}
 			return domain.SessionRecord{}, wrapSpawnStage(id, ErrChatController, agentlaunch.RedactError(err, in.project.Config.Env))
 		}

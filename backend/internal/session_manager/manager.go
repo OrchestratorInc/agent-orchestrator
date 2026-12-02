@@ -1443,13 +1443,14 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 					// directory path) and this branch returns before reaching it.
 					return rec, 0, 0, nil
 				}
-				return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: automation session %s has an incomplete prior launch", rec.ID)
+				return domain.SessionRecord{}, 0, 0, atCause(errid.SessionManagerAutomationPriorLaunchCheckCauses, errid.SessionManagerCauseAutomationLaunchIncomplete,
+					fmt.Errorf("spawn: automation session %s has an incomplete prior launch", rec.ID))
 			}
 		} else {
 			rec, err = m.store.CreateSession(ctx, seed)
 		}
 		if err != nil {
-			return domain.SessionRecord{}, 0, 0, wrapSpawnStageEarly(ErrSpawnCreate, err)
+			return domain.SessionRecord{}, 0, 0, wrapSpawnStageEarly(ErrSpawnCreate, atPlace(errid.SessionManagerSessionCreateCauses, err))
 		}
 	}
 	id := rec.ID
@@ -1679,7 +1680,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	provisioned(err)
 	if err != nil {
 		m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, false, false)
-		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrWorkspaceProvision, atPlace(errid.SessionManagerSetupRunCauses, err))
+		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrWorkspaceProvision, err)
 	}
 
 	// CLI agents receive the prompt as text and cannot consume inline binary
@@ -1950,7 +1951,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		runtimeDestroyed := m.destroySpawnRuntimeAfterFailure(ctx, handle)
 		m.rollbackPreparedSpawnWorkspaceAfterFailure(ctx, rec, ws, workspaceProject, runtimeDestroyed)
 		m.markSpawnFailedTerminatedAfterFailure(ctx, id, false)
-		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnCommit, atPlace(errid.SessionManagerMarkSpawnedCauses, err))
+		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnCommit, atPlace(errid.SessionManagerMarkSpawnedCauses, m.sessionDeletedFact(ctx, id, err)))
 	}
 	if delivery == ports.PromptDeliveryAfterStart {
 		if err := m.deliverAfterStartPrompt(ctx, agent, launchCfg, handle, id, afterStartPrompt); err != nil {
@@ -7845,7 +7846,7 @@ func (m *Manager) chatPreflightEnv(cfg ports.SpawnConfig, projectEnv map[string]
 func (m *Manager) loadHarnessEndpointEnv(harness domain.AgentHarness, projectEnv map[string]string, caseInsensitive bool) (map[string]string, error) {
 	env, err := harnessendpoint.ForDataDir(m.dataDir).ProjectEnv(string(harness), projectEnv, caseInsensitive)
 	if err != nil {
-		return nil, fmt.Errorf("load custom endpoint for %s: %w", harness, err)
+		return nil, endpointFact(fmt.Errorf("load custom endpoint for %s: %w", harness, err))
 	}
 	return env, nil
 }
@@ -8087,7 +8088,7 @@ func (m *Manager) prepareChatControllerEnv(
 	}
 	rec, err = m.persistBrowserCapabilityVerifier(ctx, rec, expected, verifier)
 	if err != nil {
-		return rec, nil, fmt.Errorf("persist browser capability verifier: %w", err)
+		return rec, nil, atPlace(errid.SessionManagerBrowserVerifierPersistCauses, fmt.Errorf("persist browser capability verifier: %w", err))
 	}
 	return rec, env, nil
 }
@@ -8110,7 +8111,7 @@ func (m *Manager) persistBrowserCapabilityVerifier(
 		return rec, err
 	}
 	if !applied {
-		return rec, errors.New("session controller ownership changed before browser capability rotation")
+		return rec, withSpawnFact(errid.SessionManagerCauseControllerOwnerChanged, errors.New("session controller ownership changed before browser capability rotation"))
 	}
 	rec.Metadata.BrowserCapabilityVerifier = verifier
 	return rec, nil
@@ -8175,11 +8176,11 @@ func (m *Manager) provisionWorkspaceWith(ctx context.Context, project domain.Pro
 		coAuthor = m.applyCommitAttribution(ctx, project, sessionID, workspacePath, choice)
 	}
 	if err := applySymlinks(project.Path, workspacePath, project.Config.Symlinks); err != nil {
-		return err
+		return atPlace(errid.SessionManagerSharedFilesLinkCauses, err)
 	}
 	if project.Kind.WithDefault() != domain.ProjectKindScratch {
 		if err := copyWorktreeInclude(ctx, project, workspacePath, m.workspace); err != nil {
-			return err
+			return atPlace(errid.SessionManagerWorktreeIncludeCopyCauses, err)
 		}
 	}
 	var aoEnv map[string]string
@@ -8189,7 +8190,7 @@ func (m *Manager) provisionWorkspaceWith(ctx context.Context, project domain.Pro
 		aoEnv = map[string]string{"AO_FORK": "1"}
 	}
 	if err := runPostCreate(ctx, workspacePath, project.Path, project.Config.PostCreate, project.Config.Env, aoEnv); err != nil {
-		return err
+		return atPlace(errid.SessionManagerSetupScriptRunCauses, err)
 	}
 	// Setup may have installed a repository hook that needs a dispatcher.
 	m.refreshAttributionHooks(ctx, project, workspacePath, coAuthor)
@@ -8566,7 +8567,7 @@ func (m *Manager) waitForAfterStartCommand(ctx context.Context, selector ports.A
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-deadline.C:
-			return errors.New("native startup command was not confirmed")
+			return withSpawnFact(errid.SessionManagerCauseStartupCommandUnconfirmed, errors.New("native startup command was not confirmed"))
 		case <-ticker.C:
 		}
 	}
@@ -8700,7 +8701,13 @@ func (m *Manager) waitForPromptReadiness(ctx context.Context, agent ports.Agent,
 				return fmt.Errorf("prompt readiness: %w", errPromptBlockedByDialog)
 			}
 			if hints.RequireReady {
-				return fmt.Errorf("prompt readiness: required composer was not observed: %w", context.DeadlineExceeded)
+				err := fmt.Errorf("prompt readiness: required composer was not observed: %w", context.DeadlineExceeded)
+				// A terminal that already closed is the agent's ending, not a slow
+				// start.
+				if alive, aliveErr := m.runtime.IsAlive(ctx, handle); aliveErr == nil && !alive {
+					return withSpawnFact(errid.SessionManagerCauseAgentExitedBeforeReady, err)
+				}
+				return err
 			}
 			// Prompt readiness is best-effort: a missing terminal marker must not
 			// block spawn forever or be treated as confirmed readiness. Fall back

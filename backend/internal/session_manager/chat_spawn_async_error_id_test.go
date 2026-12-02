@@ -185,22 +185,32 @@ func TestSpawnPlacesAttachTheirErrorID(t *testing.T) {
 		requireID(t, "chat-only agent", err, errid.SessionManagerTerminalModeCheckTerminalUnsupported)
 	})
 
-	t.Run("SetupRun", func(t *testing.T) {
-		m, st, _, _ := newManager()
-		project := st.projects["mer"]
-		project.Config.PostCreate = []string{"exit 3"}
-		st.projects["mer"] = project
-		_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker})
-		if !errors.Is(err, ErrWorkspaceProvision) {
-			t.Fatalf("err = %v, want ErrWorkspaceProvision", err)
-		}
-		got, _ := errid.Of(err)
-		for _, id := range errid.SessionManagerSetupRunCauses {
-			if got == id {
-				return
+	t.Run("SetupScriptRun", func(t *testing.T) {
+		for name, tc := range map[string]struct {
+			command string
+			want    errid.ID
+		}{
+			"failure status": {"exit 3", errid.SessionManagerSetupScriptRunExitedNonZero},
+			"not found":      {"ao-no-such-setup-command-513", errid.SessionManagerSetupScriptRunSetupCommandNotFound},
+			"not runnable":   {"/dev/null", errid.SessionManagerSetupScriptRunSetupCommandNotExecutable},
+		} {
+			m, st, _, ws := newManager()
+			ws.path = t.TempDir() // the shell starts in the workspace
+			project := st.projects["mer"]
+			project.Config.PostCreate = []string{tc.command}
+			st.projects["mer"] = project
+			_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker})
+			if !errors.Is(err, ErrWorkspaceProvision) {
+				t.Fatalf("%s: err = %v, want ErrWorkspaceProvision", name, err)
 			}
+			requireID(t, name, err, tc.want)
 		}
-		t.Fatalf("err %v has ID %q, want one of SetupRun's", err, got)
+	})
+
+	t.Run("AgentAccountResolve", func(t *testing.T) {
+		m, _, _, _ := newManager()
+		_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, AgentAccountID: "acct-gone"})
+		requireID(t, "unknown account", err, errid.SessionManagerAgentAccountResolveAccountUnknown)
 	})
 }
 
