@@ -396,7 +396,9 @@ func ConnectOrStart(ctx context.Context, cfg Config) (*Transport, error) {
 		return nil, atCause(errid.ChatdriverPersistenthostStartRequestCheckCauses, errid.ChatdriverPersistenthostCauseInvalidRequest,
 			errors.New("chat host start requires provider argv"))
 	}
-	if err := spawnDetached(ctx, cfg); err != nil {
+	clearStartFailure(cfg.DataDir, cfg.SessionID)
+	hostExited, err := spawnDetached(ctx, cfg)
+	if err != nil {
 		return nil, atCause(errid.ChatdriverPersistenthostHostSpawnCauses, errid.SharedCause(err), hostStartError{err: err})
 	}
 	deadline := time.Now().Add(startupTimeout)
@@ -427,8 +429,27 @@ func ConnectOrStart(ctx context.Context, cfg Config) (*Transport, error) {
 		return nil, atCause(errid.ChatdriverPersistenthostHostStartWaitCauses, firstCause(stopped, errid.ChatdriverPersistenthostCauseOwnershipInconclusive),
 			fmt.Errorf("%w: %w", ErrOwnershipInconclusive, lastErr))
 	}
-	return nil, atCause(errid.ChatdriverPersistenthostHostStartWaitCauses, firstCause(stopped, errid.ChatdriverPersistenthostCauseHostNeverReady),
-		hostStartError{err: fmt.Errorf("start chat host: %w", lastErr)})
+	return nil, hostNeverReachable(cfg, stopped, hostExited, lastErr)
+}
+
+// hostNeverReachable is the error for a launched host that never became
+// reachable. The ID names how the host ended (still starting, killed, a failure
+// status, or no failure of its own), unless the host recorded the startup step
+// that failed inside it: that ID is deeper, so it is the one reported.
+func hostNeverReachable(cfg Config, stopped errid.Cause, hostExited <-chan error, lastErr error) error {
+	var exitErr error
+	exited := false
+	select {
+	case exitErr = <-hostExited:
+		exited = true
+	default:
+	}
+	inner := lastErr
+	if reported, ok := takeStartFailure(cfg.DataDir, cfg.SessionID); ok && inner != nil {
+		inner = errid.Wrap(reported, inner)
+	}
+	return atCause(errid.ChatdriverPersistenthostHostStartWaitCauses, firstCause(stopped, hostEndCause(exited, exitErr)),
+		hostStartError{err: fmt.Errorf("start chat host: %w", inner)})
 }
 
 // attachFailureCause names why attaching to a live host failed: a host of
@@ -466,6 +487,15 @@ func firstCause(cause, fallback errid.Cause) errid.Cause {
 // atCause attaches the place's ID for a cause the place decided itself.
 func atCause(place errid.Causes, cause errid.Cause, err error) error {
 	return errid.Wrap(errid.ForCause(place, cause), err)
+}
+
+// lockCause is Locked when another live host holds the session's lock, and
+// otherwise the filesystem's own cause.
+func lockCause(err error) errid.Cause {
+	if errors.Is(err, ErrHostExists) {
+		return errid.CauseLocked
+	}
+	return errid.SharedCause(err)
 }
 
 // hostStartError marks a detached chat host that could not be launched or
@@ -709,13 +739,21 @@ func shutdown(ctx context.Context, dataDir, sessionID string, quick bool) error 
 }
 
 // Run owns the provider until it exits or an authenticated shutdown arrives.
+// A startup step that fails leaves its error ID for the daemon
+// (start_failure.go) before the host exits.
 func Run(ctx context.Context, cfg Config) error {
+	err := run(ctx, cfg)
+	recordStartFailure(cfg.DataDir, cfg.SessionID, err)
+	return err
+}
+
+func run(ctx context.Context, cfg Config) error {
 	if len(cfg.Argv) == 0 || !filepath.IsAbs(cfg.Workdir) {
 		return errors.New("chat host requires provider argv and absolute workdir")
 	}
 	releaseLock, err := acquireHostLock(cfg.DataDir, cfg.SessionID)
 	if err != nil {
-		return err
+		return atCause(errid.ChatdriverPersistenthostHostLockAcquireCauses, lockCause(err), err)
 	}
 	defer releaseLock()
 	token, err := randomToken()
@@ -724,7 +762,7 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		return err
+		return atCause(errid.ChatdriverPersistenthostHostListenCauses, errid.SharedCause(err), err)
 	}
 	defer func() { _ = listener.Close() }()
 
@@ -755,7 +793,7 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	closeProviderTree, err := startProviderProcess(child)
 	if err != nil {
-		return err
+		return atCause(errid.ChatdriverPersistenthostProviderStartCauses, errid.SharedCause(err), err)
 	}
 	// The job owns descendants even if the direct provider exits first. Close
 	// it before waiting for inherited pipes and before releasing the host lock.
@@ -769,7 +807,7 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	if err := writeDescriptor(cfg.DataDir, d); err != nil {
 		_ = killProviderProcess(context.WithoutCancel(ctx), child)
-		return err
+		return atCause(errid.ChatdriverPersistenthostDescriptorWriteCauses, errid.SharedCause(err), err)
 	}
 	path, _ := descriptorPath(cfg.DataDir, cfg.SessionID)
 	defer func() { _ = os.Remove(path) }()
@@ -783,7 +821,7 @@ func Run(ctx context.Context, cfg Config) error {
 		h.acp, err = newACPRelay(ctx, filepath.Join(filepath.Dir(path), "acp-prompt.journal"))
 		if err != nil {
 			_ = killProviderProcess(context.WithoutCancel(ctx), child)
-			return err
+			return atCause(errid.ChatdriverPersistenthostPromptJournalOpenCauses, errid.SharedCause(err), err)
 		}
 		defer func() { _ = h.acp.close(context.WithoutCancel(ctx)) }()
 	}
@@ -802,12 +840,14 @@ func Run(ctx context.Context, cfg Config) error {
 	// reapProvider waits up to a second for the provider to exit once its
 	// output ended, so its zombie does not hold the process group open while
 	// the group is asked to exit. A provider still running is left to the kill.
-	reapProvider := func() {
-		reaped := make(chan struct{})
-		go func() { _ = wait(); close(reaped) }()
+	reapProvider := func() (error, bool) {
+		reaped := make(chan error, 1)
+		go func() { reaped <- wait() }()
 		select {
-		case <-reaped:
+		case err := <-reaped:
+			return err, true
 		case <-time.After(time.Second):
+			return nil, false
 		}
 	}
 	stopProvider := func() {
@@ -822,7 +862,7 @@ func Run(ctx context.Context, cfg Config) error {
 			// Wrapper adapters may exit before their provider child. The hosted
 			// process tree is the ownership boundary, so explicit shutdown reaps
 			// any descendant that did not follow stdin closure.
-			reapProvider()
+			_, _ = reapProvider()
 			_ = killProviderProcess(context.WithoutCancel(ctx), child)
 			return
 		case <-time.After(grace):
@@ -846,13 +886,22 @@ func Run(ctx context.Context, cfg Config) error {
 				}
 			}
 		}
-		reapProvider()
+		_, _ = reapProvider()
 		_ = killProviderProcess(context.WithoutCancel(ctx), child)
 	}
 	var runErr error
 	select {
 	case runErr = <-providerDone:
-		reapProvider()
+		exitErr, exited := reapProvider()
+		// An agent that ends before AO ever connected is a failed start. Record
+		// how it ended before the kill below can change the answer.
+		h.mu.Lock()
+		neverConnected := h.clientGeneration == 0
+		h.mu.Unlock()
+		if neverConnected {
+			recordStartFailureID(cfg.DataDir, cfg.SessionID,
+				errid.ForCause(errid.ChatdriverPersistenthostProviderStartupExitCauses, providerExitCause(exited, exitErr)))
+		}
 		_ = killProviderProcess(context.WithoutCancel(ctx), child)
 	case <-h.shutdown:
 		stopProvider()

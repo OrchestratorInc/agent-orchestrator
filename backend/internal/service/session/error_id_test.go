@@ -302,6 +302,10 @@ func TestSessionStartPlacesReachTheHTTPBody(t *testing.T) {
 		{"ChatdriverPersistenthost", sessionmanager.ErrChatController, "CHAT_CONTROLLER_FAILED", []errid.Causes{
 			errid.ChatdriverPersistenthostExistingHostAttachCauses, errid.ChatdriverPersistenthostStartRequestCheckCauses,
 			errid.ChatdriverPersistenthostHostSpawnCauses, errid.ChatdriverPersistenthostHostStartWaitCauses,
+			// Recorded inside the host and adopted by the daemon's start wait.
+			errid.ChatdriverPersistenthostHostLockAcquireCauses, errid.ChatdriverPersistenthostHostListenCauses,
+			errid.ChatdriverPersistenthostProviderStartCauses, errid.ChatdriverPersistenthostDescriptorWriteCauses,
+			errid.ChatdriverPersistenthostPromptJournalOpenCauses, errid.ChatdriverPersistenthostProviderStartupExitCauses,
 		}},
 		{"ServiceChat", sessionmanager.ErrChatController, "CHAT_CONTROLLER_FAILED", []errid.Causes{
 			errid.ServiceChatControllerGateWaitCauses, errid.ServiceChatDriverLookupCauses, errid.ServiceChatCapabilitiesProbeCauses, errid.ServiceChatAdmissionCheckCauses, errid.ServiceChatSessionReadCauses, errid.ServiceChatConversationOpenCauses, errid.ServiceChatEditRepairCauses, errid.ServiceChatBranchLoadCauses, errid.ServiceChatRunningTurnsReadCauses, errid.ServiceChatCompactionConfigCauses, errid.ServiceChatForkSettingsRecordCauses, errid.ServiceChatAdmissionRecheckCauses, errid.ServiceChatSettingsRecordCauses, errid.ServiceChatEnvPrepareCauses, errid.ServiceChatDriverStartCauses, errid.ServiceChatOpenCodeModeRestoreCauses, errid.ServiceChatAuthReconcileCauses, errid.ServiceChatControllerClaimCauses, errid.ServiceChatQueuedBatchSettleCauses, errid.ServiceChatAgyModelPrepareCauses, errid.ServiceChatControllerReadyNotifyCauses,

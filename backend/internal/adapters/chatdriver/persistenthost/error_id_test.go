@@ -115,7 +115,7 @@ func TestStartWindowEndCausePrefersStopped(t *testing.T) {
 			t.Errorf("%s: stoppedCause = %d, want %d", name, got, tc.want)
 		}
 	}
-	if firstCause(0, errid.ChatdriverPersistenthostCauseHostNeverReady) != errid.ChatdriverPersistenthostCauseHostNeverReady {
+	if firstCause(0, errid.ChatdriverPersistenthostCauseHostStillStarting) != errid.ChatdriverPersistenthostCauseHostStillStarting {
 		t.Error("firstCause dropped the fallback")
 	}
 }

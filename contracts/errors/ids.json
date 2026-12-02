@@ -1939,6 +1939,14 @@
                   "shared": true
                 },
                 {
+                  "number": 12,
+                  "shared": true
+                },
+                {
+                  "number": 13,
+                  "shared": true
+                },
+                {
                   "number": 20,
                   "name": "Incompatible",
                   "meaning": "A chat host from another AO version or launch configuration holds the session",
@@ -1954,6 +1962,158 @@
                   "number": 22,
                   "name": "HostNeverReady",
                   "meaning": "The chat host was started but never became reachable",
+                  "status": "retired"
+                },
+                {
+                  "number": 24,
+                  "name": "HostExited",
+                  "meaning": "The chat host process ended before it became reachable, with no failure of its own recorded",
+                  "status": "active"
+                },
+                {
+                  "number": 25,
+                  "name": "HostStillStarting",
+                  "meaning": "The chat host process was still running but not yet reachable when the wait ended",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 5,
+              "name": "HostLockAcquire",
+              "file": "backend/internal/adapters/chatdriver/persistenthost/host.go",
+              "meaning": "The chat host could not take the session's launch lock",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 4,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 6,
+                  "shared": true
+                },
+                {
+                  "number": 10,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 6,
+              "name": "HostListen",
+              "file": "backend/internal/adapters/chatdriver/persistenthost/host.go",
+              "meaning": "The chat host could not open its loopback listener",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 9,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 7,
+              "name": "ProviderStart",
+              "file": "backend/internal/adapters/chatdriver/persistenthost/host.go",
+              "meaning": "The chat host could not start the agent process",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 7,
+                  "shared": true
+                },
+                {
+                  "number": 11,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 8,
+              "name": "DescriptorWrite",
+              "file": "backend/internal/adapters/chatdriver/persistenthost/host.go",
+              "meaning": "The chat host could not publish its connection details",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 4,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 6,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 9,
+              "name": "PromptJournalOpen",
+              "file": "backend/internal/adapters/chatdriver/persistenthost/host.go",
+              "meaning": "The chat host could not open the agent's prompt journal",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 4,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 6,
+                  "shared": true
+                }
+              ]
+            },
+            {
+              "number": 10,
+              "name": "ProviderStartupExit",
+              "file": "backend/internal/adapters/chatdriver/persistenthost/host.go",
+              "meaning": "The agent process ended before AO connected to the chat host",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 12,
+                  "shared": true
+                },
+                {
+                  "number": 13,
+                  "shared": true
+                },
+                {
+                  "number": 26,
+                  "name": "AgentExited",
+                  "meaning": "The agent process ended on its own, with a success status",
                   "status": "active"
                 }
               ]
