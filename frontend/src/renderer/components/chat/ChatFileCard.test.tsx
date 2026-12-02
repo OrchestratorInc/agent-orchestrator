@@ -28,7 +28,7 @@ function activity(overrides: Partial<ConversationActivity>): ConversationActivit
 
 describe("readFileLines", () => {
 	it("takes Read's and cat -n's numbers and drops a reminder", () => {
-		expect(readFileLines("1\tone\n2\t\n     3\tthree\n<system-reminder>x</system-reminder>\n")?.lines).toEqual([
+		expect(readFileLines("1\tone\n2\t\n     3\tthree\n<system-reminder>x</system-reminder>\n", { numbered: true })?.lines).toEqual([
 			{ no: 1, text: "one" },
 			{ no: 2, text: "" },
 			{ no: 3, text: "three" },
@@ -36,7 +36,14 @@ describe("readFileLines", () => {
 	});
 
 	it("counts a plain copy from its first line", () => {
-		expect(readFileLines("a\nb", 10)?.lines).toEqual([{ no: 10, text: "a" }, { no: 11, text: "b" }]);
+		expect(readFileLines("a\nb", { start: 10 })?.lines).toEqual([{ no: 10, text: "a" }, { no: 11, text: "b" }]);
+	});
+
+	it("keeps a plain copy's leading numbers as its text", () => {
+		expect(readFileLines("1\talice\n2\tbob", { start: 1 })?.lines).toEqual([
+			{ no: 1, text: "1\talice" },
+			{ no: 2, text: "2\tbob" },
+		]);
 	});
 });
 
@@ -91,6 +98,48 @@ describe("file cards in the timeline", () => {
 		expect(card).toHaveTextContent("src/lib/money.ts");
 		expect(card).toHaveTextContent("export const two = 2;");
 		expect(screen.queryByText("Arguments")).not.toBeInTheDocument();
+	});
+
+	it("draws the first 400 lines of a long read, and the rest on Show all", () => {
+		const output = Array.from({ length: 2000 }, (_, index) => `${index + 1}\tconst line${index + 1} = ${index};`).join("\n");
+		render(
+			<ActivityRow
+				activity={activity({
+					activityKind: "mcp_tool",
+					summary: "Read src/big.ts",
+					detail: { protocol: "acp", providerToolName: "Read", toolKind: "read", input: { file_path: `${root}/src/big.ts` }, output },
+				} as Partial<ConversationActivity>)}
+			/>,
+		);
+		fireEvent.click(screen.getByRole("button", { name: /big\.ts/ }));
+		const card = document.querySelector('[data-chat-file-card="read"]')!;
+		expect(card).toHaveTextContent("const line400 = 399;");
+		expect(card).not.toHaveTextContent("const line401 = 400;");
+		fireEvent.click(screen.getByRole("button", { name: "Show all 2,000 lines" }));
+		expect(card).toHaveTextContent("const line2000 = 1999;");
+		expect(screen.queryByRole("button", { name: /Show all/ })).not.toBeInTheDocument();
+	});
+
+	it("keeps the tool card for a cut read and for a read of several paths", () => {
+		const open = (detail: Record<string, unknown>) => {
+			const view = render(
+				<ActivityRow
+					activity={activity({
+						activityKind: "mcp_tool",
+						summary: "ReadFile",
+						detail: { protocol: "acp", toolKind: "read", input: { path: `${root}/a.ts` }, output: "one\ntwo", ...detail },
+					} as Partial<ConversationActivity>)}
+				/>,
+			);
+			fireEvent.click(screen.getByRole("button", { expanded: false }));
+			const card = document.querySelector('[data-chat-file-card="read"]');
+			view.unmount();
+			return card;
+		};
+		expect(open({})).not.toBeNull();
+		expect(open({ outputBytes: 900_000 })).toBeNull();
+		expect(open({ outputTruncated: true })).toBeNull();
+		expect(open({ locations: [{ path: `${root}/a.ts` }, { path: `${root}/b.ts` }] })).toBeNull();
 	});
 
 	it("gives a command's read a card only when its harness reported a clean exit", () => {

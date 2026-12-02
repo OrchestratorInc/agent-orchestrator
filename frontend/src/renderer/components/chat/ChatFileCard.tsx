@@ -5,7 +5,7 @@
  * Numbers are shown only where the source gives them.
  */
 
-import { useMemo, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { highlightSync } from "../../lib/code-highlight";
 import { languageForPath, splitHastByLine, type LineToken } from "../../lib/diff-highlight";
 import { ChangeCounts, WorkspacePathSegments } from "../ChangedFilesList";
@@ -93,17 +93,18 @@ const NUMBERED_LINE = /^\s*(\d+)(?:\t|→|\| )(.*)$/;
 const SYSTEM_REMINDER = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
 
 /**
- * The lines of a read, numbered as the tool numbered them (`cat -n`, Claude Code's
- * Read) or counted from `start` when it gives a plain copy. Undefined when the
- * output is not plainly one file's text.
+ * The lines of a read. A source that numbers its own lines (`cat -n`, `nl`, a read
+ * tool) passes `numbered`, and its numbers are taken as given; any other copy is
+ * counted from `start`, or left unnumbered without one, so a TSV or log whose lines
+ * begin with a number and a tab keeps that column. Undefined when there is no text.
  */
-export function readFileLines(output: string, start?: number): FileLines | undefined {
+export function readFileLines(output: string, { numbered = false, start }: { numbered?: boolean; start?: number } = {}): FileLines | undefined {
 	const text = output.replace(/\r\n?/g, "\n").replace(SYSTEM_REMINDER, "").replace(/\n+$/, "");
 	if (!text.trim()) return undefined;
 	const raw = text.split("\n");
-	const numbered = raw.every((line) => NUMBERED_LINE.test(line) || line.trim() === "")
-		&& raw.some((line) => NUMBERED_LINE.test(line));
-	if (numbered) {
+	if (numbered
+		&& raw.every((line) => NUMBERED_LINE.test(line) || line.trim() === "")
+		&& raw.some((line) => NUMBERED_LINE.test(line))) {
 		return {
 			lines: raw.map((line) => {
 				const match = NUMBERED_LINE.exec(line);
@@ -114,20 +115,54 @@ export function readFileLines(output: string, start?: number): FileLines | undef
 	return { lines: raw.map((line, index) => ({ no: start === undefined ? undefined : start + index, text: line })) };
 }
 
+/**
+ * How many lines an opened read draws before "Show all". A scroll container still
+ * lays out every row it holds, so a 2,000-line read would mount 2,000 rows and their
+ * token spans behind a 20rem window. Same bound as a command's output.
+ */
+const READ_PREVIEW_LINES = 400;
+/** Past this much text the lines are drawn plain: highlighting is the slow part. */
+const READ_HIGHLIGHT_MAX_CHARS = 64 * 1024;
+
+function linesText(lines: FileLines["lines"]): string {
+	return lines.map((line) => line.text).join("\n");
+}
+
 export function FileReadCard({ path, label, file }: { path: string; label: string; file: FileLines }) {
+	const [showAll, setShowAll] = useState(false);
 	const language = useMemo(() => languageForPath(path), [path]);
-	const code = useMemo(() => file.lines.map((line) => line.text).join("\n"), [file]);
+	const shown = useMemo(
+		() => (showAll ? file.lines : file.lines.slice(0, READ_PREVIEW_LINES)),
+		[file, showAll],
+	);
+	const code = useMemo(() => linesText(shown), [shown]);
 	const tokens = useMemo<LineToken[][] | undefined>(() => {
-		if (!language) return undefined;
+		if (!language || code.length > READ_HIGHLIGHT_MAX_CHARS) return undefined;
 		const tree = highlightSync(code, language);
-		return tree ? splitHastByLine(tree, file.lines.length) : undefined;
-	}, [code, language, file]);
-	const largest = file.lines.reduce((max, line) => Math.max(max, line.no ?? 0), 0);
+		return tree ? splitHastByLine(tree, shown.length) : undefined;
+	}, [code, language, shown]);
+	const largest = shown.reduce((max, line) => Math.max(max, line.no ?? 0), 0);
 	const numbered = largest > 0;
+	const hidden = file.lines.length - shown.length;
 
 	return (
-		<FileCard kind="read" path={path} label={label} copyText={code} copyLabel="Copy file">
-			{file.lines.map((line, index) => (
+		<FileCard
+			kind="read"
+			path={path}
+			label={label}
+			copyText={() => linesText(file.lines)}
+			copyLabel="Copy file"
+			footer={hidden > 0 ? (
+				<button
+					type="button"
+					onClick={() => setShowAll(true)}
+					className="self-start px-3 pb-2 text-xs text-muted-foreground transition-colors hover:text-foreground"
+				>
+					{`Show all ${file.lines.length.toLocaleString()} lines`}
+				</button>
+			) : undefined}
+		>
+			{shown.map((line, index) => (
 				<div key={index} className="flex">
 					{numbered ? (
 						<span

@@ -2555,11 +2555,28 @@ function GenericActivityBody({ activity, commandTitled = false }: {
 type FileRead = { path: string; label: string; file: NonNullable<ReturnType<typeof readFileLines>> };
 
 /**
+ * Parsed once per activity. The live turn re-renders about once a second, and a new
+ * `file` each time would re-run the card's highlight over the whole read. An activity
+ * is replaced, not mutated, when it changes, so its identity is the cache key.
+ */
+function cachedRead(read: (activity: ConversationActivity) => FileRead | undefined) {
+	const cache = new WeakMap<ConversationActivity, FileRead | null>();
+	return (activity: ConversationActivity): FileRead | undefined => {
+		let hit = cache.get(activity);
+		if (hit === undefined) {
+			hit = read(activity) ?? null;
+			cache.set(activity, hit);
+		}
+		return hit ?? undefined;
+	};
+}
+
+/**
  * A finished command that printed one file and nothing else (`cat`, `cat -n`, `nl`,
  * `head`, `sed -n 'A,Bp'`), as that file. Anything with a pipe, a redirect, a
  * second command or a cut output keeps the command card: its output is not the file.
  */
-function commandFileRead(activity: ConversationActivity): FileRead | undefined {
+const commandFileRead = cachedRead((activity) => {
 	const detail = activity.detail;
 	if (activity.status !== "completed" || typeof detail?.output !== "string") return undefined;
 	// Only an exit the harness reported as clean: one that reports none may have
@@ -2575,11 +2592,16 @@ function commandFileRead(activity: ConversationActivity): FileRead | undefined {
 	if (!file || file.startsWith("-") || /['"]/.test(file)) return undefined;
 	const flags = args.slice(0, -1).join(" ");
 	let start: number | undefined;
+	// Only `cat -n` and `nl` number their own lines; a plain copy's leading numbers are its text.
+	let numbered = false;
 	// How many lines a range asked for (`head -N`, `sed -n 'A,Bp'`), to check its numbers by.
 	let expected: number | undefined;
-	if (binary === "cat" && (flags === "" || flags === "-n")) start = 1;
+	if (binary === "cat" && (flags === "" || flags === "-n")) {
+		start = 1;
+		numbered = flags === "-n";
+	}
 	// nl numbers its own lines, which readFileLines takes as given.
-	else if (binary === "nl" && /^(?:|-ba|-b a)$/.test(flags)) start = undefined;
+	else if (binary === "nl" && /^(?:|-ba|-b a)$/.test(flags)) numbered = true;
 	else if (binary === "head" && /^(?:|-\d+|-n ?\d+)$/.test(flags)) {
 		start = 1;
 		expected = Number(/\d+/.exec(flags)?.[0] ?? 10);
@@ -2590,7 +2612,7 @@ function commandFileRead(activity: ConversationActivity): FileRead | undefined {
 		const end = range[2] === undefined ? start : Number(range[2]);
 		expected = end >= start ? end - start + 1 : 1;
 	} else return undefined;
-	let lines = readFileLines(detail.output, start);
+	let lines = readFileLines(detail.output, { numbered, start });
 	if (!lines) return undefined;
 	// A harness trims the blank lines an output starts and ends with, so a range that
 	// came back short may have lost its first lines, and counting from its start would
@@ -2598,18 +2620,22 @@ function commandFileRead(activity: ConversationActivity): FileRead | undefined {
 	if (expected !== undefined && lines.lines.length !== expected) lines = readFileLines(detail.output);
 	if (!lines) return undefined;
 	return { path: file, label: fileCardPath(file, { cwd: detail.cwd }), file: lines };
-}
+});
 
 /** Claude Code's Read tool, finished: the lines it returned, as the file. */
-function toolFileRead(activity: ConversationActivity): FileRead | undefined {
+const toolFileRead = cachedRead((activity) => {
 	const detail = activity.detail;
 	if (activity.status !== "completed" || !detail || detail.error || detail.success === false) return undefined;
+	// A cut output (a remote page's head and tail, or more than Orchestrator stores) is not the whole file.
+	if (detail.outputTruncated || detail.outputBytes !== undefined) return undefined;
 	const claudeRead = detail.providerToolName === "Read";
 	// Another ACP agent names no tool; its read says so by kind.
 	const agentRead = !detail.providerToolName && detail.toolKind === "read";
 	if (!claudeRead && !agentRead) return undefined;
 	const input = detail.input && typeof detail.input === "object" ? (detail.input as Record<string, unknown>) : {};
 	const locations = (detail as { locations?: unknown }).locations;
+	// One card is one file: a read that names several paths keeps its own card.
+	if (Array.isArray(input.paths) || (Array.isArray(locations) && locations.length > 1)) return undefined;
 	const located = Array.isArray(locations) ? (locations[0] as { path?: unknown } | undefined)?.path : undefined;
 	const path = [input.file_path, input.path, input.filePath, input.absolute_path, input.absolutePath, located].find((value): value is string => typeof value === "string" && value !== "");
 	if (!path) return undefined;
@@ -2618,12 +2644,13 @@ function toolFileRead(activity: ConversationActivity): FileRead | undefined {
 	let raw = typeof detail.output === "string" && detail.output ? detail.output : normalizeToolCode(toolContentText(detail.content));
 	// OpenCode wraps a read in <file>…</file> with a closing note after it.
 	if (agentRead) raw = raw.replace(/^<file>\n/, "").replace(/\n?<\/file>[\s\S]*$/, "");
-	const lines = readFileLines(raw);
+	// Read tools number their lines (Claude's `N→`, OpenCode's `0000N| `).
+	const lines = readFileLines(raw, { numbered: true });
 	if (!lines) return undefined;
 	// Claude's Read numbers every line it returns; anything else from it (a notice) keeps its card.
 	if (claudeRead && lines.lines.every((line) => line.no === undefined)) return undefined;
 	return { path, label: fileCardPath(path, { cwd: detail.cwd, summary: activity.summary }), file: lines };
-}
+});
 
 /**
  * The running step the live row names in place of its own row: a command, a file
