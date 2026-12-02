@@ -980,3 +980,44 @@ func TestBindingTheSameTargetAgainWritesNothing(t *testing.T) {
 		t.Fatal("binding the same target again rewrote the settings file")
 	}
 }
+
+// Readers get settings that share nothing with the cache, so a session moved
+// from its panel while another session's call or a target poll reads the
+// moved sessions never races on the map (run with -race).
+func TestRemoteSettingsReadersDoNotShareMapsWithWriters(t *testing.T) {
+	ctx := context.Background()
+	s := newTestService(t, &fakeDriver{daemonUp: true}, "darwin")
+	setTarget(t, s, "http://127.0.0.1:1")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for index := 0; index < 200; index++ {
+			_, _ = s.ClearRemoteTarget(ctx, fmt.Sprintf("ao-w%d", index))
+		}
+	}()
+	for index := 0; index < 200; index++ {
+		_, _ = s.SessionTarget(ctx, fmt.Sprintf("ao-w%d", index))
+		s.SessionBinding(ctx, fmt.Sprintf("ao-w%d", index))
+		_, _ = s.forwarding(fmt.Sprintf("ao-w%d", index))
+	}
+	<-done
+}
+
+// A copy handed out by load is the reader's own, and the cache only takes a
+// change once it is saved.
+func TestRemoteStoreLoadReturnsACopy(t *testing.T) {
+	store := newRemoteStore(t.TempDir())
+	if err := store.save(remoteState{Target: &RemoteTarget{HostID: "host-mac"}, Adopted: map[string]string{"ao-1": "host-mac"}}); err != nil {
+		t.Fatal(err)
+	}
+	first, err := store.load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.Adopted["ao-2"] = "local"
+	first.Target.HostID = "host-other"
+	again, _ := store.load()
+	if len(again.Adopted) != 1 || again.Target.HostID != "host-mac" {
+		t.Fatalf("cache changed through a loaded copy: %+v, target %+v", again.Adopted, again.Target)
+	}
+}

@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -206,9 +207,12 @@ func newRemoteStore(dataDir string) remoteStore {
 	return remoteStore{path: filepath.Join(dataDir, remoteFileName)}
 }
 
+// load returns a copy of the settings that shares nothing with the cache:
+// callers read it after the Service's mutex is released, and change it
+// before save, so the cache only changes once a save succeeds.
 func (r *remoteStore) load() (remoteState, error) {
 	if r.loaded {
-		return r.state, nil
+		return r.state.clone(), nil
 	}
 	data, err := os.ReadFile(r.path)
 	switch {
@@ -224,7 +228,19 @@ func (r *remoteStore) load() (remoteState, error) {
 		r.state = state
 	}
 	r.loaded = true
-	return r.state, nil
+	return r.state.clone(), nil
+}
+
+// clone copies s, including its maps and target, so neither copy sees the
+// other's changes.
+func (s remoteState) clone() remoteState {
+	if s.Target != nil {
+		target := *s.Target
+		s.Target = &target
+	}
+	s.Adopted = maps.Clone(s.Adopted)
+	s.Bound = maps.Clone(s.Bound)
+	return s
 }
 
 func (r *remoteStore) save(state remoteState) error {
@@ -254,7 +270,7 @@ func (r *remoteStore) save(state remoteState) error {
 	if err := os.Rename(temp.Name(), r.path); err != nil {
 		return fmt.Errorf("computeruse: save remote settings: %w", err)
 	}
-	r.state = state
+	r.state = state.clone()
 	r.loaded = true
 	return nil
 }
