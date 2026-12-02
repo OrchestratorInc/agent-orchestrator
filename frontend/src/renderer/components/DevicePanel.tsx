@@ -39,6 +39,18 @@ async function fetchDeviceStatus(): Promise<DeviceStatus> {
 /** The session's devices, at most one per platform: oldest first, and the most recently opened. */
 type SessionDevices = { lease: DeviceLease | null; leases: DeviceLease[] };
 
+/**
+ * The session's devices with one just opened in them: in place of the lease of
+ * its platform (a wake keeps its place), or added as the newest. The newest is
+ * the one a viewer without a platform shows, as the daemon answers.
+ */
+export function withOpenedLease(held: SessionDevices | undefined, opened: DeviceLease): SessionDevices {
+	const leases = held?.leases ?? [];
+	const at = leases.findIndex((l) => l.device.platform === opened.device.platform);
+	const next = at >= 0 ? leases.map((l, i) => (i === at ? opened : l)) : [...leases, opened];
+	return { lease: next.at(-1) ?? null, leases: next };
+}
+
 async function fetchSessionDevice(sessionId: string): Promise<SessionDevices> {
 	const { data, error } = await apiClient.GET("/api/v1/sessions/{sessionId}/device", { params: { path: { sessionId } } });
 	if (error || !data) throw apiErrorException(error, "device lease unavailable");
@@ -163,16 +175,20 @@ export function DevicePanel({ isActive, sessionId }: { isActive: boolean; sessio
 	}, [leaseBooted, startProblem]);
 	const open = useMutation({
 		mutationFn: async (device: DeviceSummary) => {
-			const { error } = await apiClient.POST("/api/v1/sessions/{sessionId}/device/open", {
+			const { data, error } = await apiClient.POST("/api/v1/sessions/{sessionId}/device/open", {
 				params: { path: { sessionId } },
 				body: { deviceId: device.id, platform: device.platform },
 			});
 			if (error) throw apiErrorException(error);
+			return data?.lease ?? null;
 		},
 		onError: (error, device) => setStartProblem({ platform: device.platform, reason: error.message, waitForRoom: errorCode(error) === "NO_DEVICE_ROOM" }),
-		onSuccess: () => {
+		onSuccess: (opened) => {
 			setStartProblem(undefined);
 			setAdding(undefined);
+			// Running now: shown from the open's own answer, so the stream connects
+			// without waiting for the next read, which lists every device first.
+			if (opened) queryClient.setQueryData<SessionDevices>(sessionDeviceQueryKey(sessionId), (old) => withOpenedLease(old, opened));
 		},
 		onSettled: refresh,
 	});

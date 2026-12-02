@@ -3,7 +3,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DevicePanel, ROOM_RETRY_MS } from "./DevicePanel";
+import { DevicePanel, ROOM_RETRY_MS, withOpenedLease } from "./DevicePanel";
 import { TooltipProvider } from "./ui/tooltip";
 
 const { getMock, postMock } = vi.hoisted(() => ({ getMock: vi.fn(), postMock: vi.fn() }));
@@ -649,5 +649,25 @@ describe("DevicePanel", () => {
 		renderPanel(<DevicePanel isActive={false} sessionId="ao-1" />);
 		expect(getMock).not.toHaveBeenCalled();
 		expect(FakeSocket.instances).toHaveLength(0);
+	});
+});
+
+describe("withOpenedLease", () => {
+	it("puts a woken device in place of its sleeping lease, keeping the newest last", () => {
+		const asleep = { ...iosLease, suspended: true, device: { ...iosLease.device, booted: false } };
+		const woken = { ...iosLease, device: { ...iosLease.device, booted: true } };
+		const next = withOpenedLease({ lease: androidLease, leases: [asleep, androidLease] } as never, woken as never);
+		expect(next.leases).toEqual([woken, androidLease]);
+		expect(next.lease).toEqual(androidLease);
+	});
+
+	it("adds a device of another platform as the newest", () => {
+		const next = withOpenedLease({ lease: iosLease, leases: [iosLease] } as never, androidLease as never);
+		expect(next.leases).toEqual([iosLease, androidLease]);
+		expect(next.lease).toEqual(androidLease);
+	});
+
+	it("starts from nothing when nothing was read yet", () => {
+		expect(withOpenedLease(undefined, iosLease as never)).toEqual({ lease: iosLease, leases: [iosLease] });
 	});
 });
