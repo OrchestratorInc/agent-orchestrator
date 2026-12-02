@@ -80,6 +80,19 @@ export function useSessionDevice(sessionId: string, enabled: boolean, watching =
 	return useSessionDevicesQuery(sessionId, enabled, watching, (held) => held.lease);
 }
 
+/** Whether a held device is running: booted, and not asleep. */
+export function isDeviceOn(lease: DeviceLease): boolean {
+	return lease.device.booted && lease.suspended !== true;
+}
+
+/**
+ * Whether any device the session holds is on, for the Device tab's badge. The
+ * same poll as the tab's own, so it costs no extra requests.
+ */
+export function useSessionDeviceOn(sessionId: string, enabled: boolean): boolean {
+	return useSessionDevicesQuery(sessionId, enabled, false, (held) => held.leases.some(isDeviceOn)).data === true;
+}
+
 /** Every device the session holds, for the Device tab's switcher. */
 function useSessionDevices(sessionId: string, enabled: boolean, watching = false) {
 	return useSessionDevicesQuery(sessionId, enabled, watching, (held) => held);

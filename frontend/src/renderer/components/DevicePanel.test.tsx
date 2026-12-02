@@ -3,7 +3,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DevicePanel, ROOM_RETRY_MS, withOpenedLease } from "./DevicePanel";
+import { DevicePanel, isDeviceOn, ROOM_RETRY_MS, withOpenedLease } from "./DevicePanel";
 import { TooltipProvider } from "./ui/tooltip";
 
 const { getMock, postMock } = vi.hoisted(() => ({ getMock: vi.fn(), postMock: vi.fn() }));
@@ -649,6 +649,14 @@ describe("DevicePanel", () => {
 		renderPanel(<DevicePanel isActive={false} sessionId="ao-1" />);
 		expect(getMock).not.toHaveBeenCalled();
 		expect(FakeSocket.instances).toHaveLength(0);
+	});
+});
+
+describe("isDeviceOn", () => {
+	it("is on only while booted and not asleep", () => {
+		expect(isDeviceOn(iosLease as never)).toBe(true);
+		expect(isDeviceOn({ ...iosLease, device: { ...iosLease.device, booted: false } } as never)).toBe(false);
+		expect(isDeviceOn({ ...iosLease, suspended: true } as never)).toBe(false);
 	});
 });
 

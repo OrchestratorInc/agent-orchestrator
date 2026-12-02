@@ -3660,6 +3660,34 @@ describe("SessionInspector tabs", () => {
     expect(screen.getAllByRole("tab").map((el) => el.textContent?.trim())).toEqual(["Summary", "Files", "Reviews", "Browser", "Device"]);
   });
 
+  it("keeps the Device tab's dot while a device the session holds is on", async () => {
+    const lease = (booted: boolean, suspended?: boolean) => ({
+      sessionId: "ao-1", provider: "local", reason: "", openedAt: "2026-12-03T00:00:00Z",
+      agentDevice: { command: "/ao/agent-device", args: [] },
+      device: { id: "UDID-1", name: "iPhone 17 Pro", platform: "ios", version: "iOS 26.5", booted },
+      ...(suspended ? { suspended } : {}),
+    });
+    let held = [lease(true)];
+    const common = commonGetsResponder([], "", [reviewState(1, "needs_review")]);
+    getMock.mockImplementation(async (path: string, ...rest: unknown[]) => {
+      if (path === "/api/v1/devices") return { data: { available: true, enabled: true, state: "ready", devices: [], platforms: [] } };
+      if (path === "/api/v1/sessions/{sessionId}/device") return { data: { lease: held.at(-1) ?? null, leases: held } };
+      return (common as (path: string, ...rest: unknown[]) => unknown)(path, ...rest);
+    });
+    act(() => useUiStore.setState({ developerMode: true }));
+    const view = renderWithQuery(<SessionInspector session={session([pr(1, "open")])} />);
+    const deviceTab = screen.getByRole("tab", { name: "Device" });
+    expect(await within(deviceTab).findByTestId("browser-unseen-indicator")).toBeInTheDocument();
+    view.unmount();
+
+    // Asleep (shut down after going unused): no dot.
+    held = [lease(false, true)];
+    renderWithQuery(<SessionInspector session={session([pr(1, "open")])} />);
+    await waitFor(() => expect(getMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/device", expect.anything()));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(within(screen.getByRole("tab", { name: "Device" })).queryByTestId("browser-unseen-indicator")).not.toBeInTheDocument();
+  });
+
   it("offers a Subagents tab after Side chat while the chat passes its panel", async () => {
     mockCommonGets([], "", [reviewState(1, "needs_review")]);
     renderWithQuery(
