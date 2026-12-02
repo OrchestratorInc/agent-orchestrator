@@ -993,6 +993,7 @@
 	"command.copyBranch": "Копировать имя ветки",
 	"command.copySessionLink": "Копировать ссылку на сессию",
 	"command.copyPrUrl": "Копировать URL PR #{{number}}",
+	"command.copySessionId": "Копировать ID сессии",
 	"command.failed": "Команда завершилась с ошибкой",
 	"command.group.attention": "Требует внимания",
 	"command.group.current": "Действия",
