@@ -43,6 +43,7 @@ import (
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/telemetry/policyauthority"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/approval"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/approvalnotify"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/autoreview"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/browserruntime"
@@ -1064,6 +1065,17 @@ func Run(buildVersion string) (retErr error) {
 		}); err != nil {
 			log.Warn("browser approvals: could not prune deleted sessions' modes", "err", err)
 		}
+		// Each waiting approval is a notification, so a paired phone is pushed
+		// and the row closes when the approval ends.
+		approvalNotifier := approvalnotify.New(notificationWriter, func(id string) (string, domain.ProjectID) {
+			rec, ok, err := store.GetSession(ctx, domain.SessionID(id))
+			if err != nil || !ok {
+				return "", ""
+			}
+			return rec.DisplayName, rec.ProjectID
+		}, log)
+		gate.Observe(approvalNotifier.Observe)
+		go approvalNotifier.Run(ctx)
 	}
 	var browserChrome controllers.BrowserChromeService
 	if chrome != nil {
