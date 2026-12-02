@@ -41,6 +41,7 @@ const fixtures = vi.hoisted(() => {
 		refresh: vi.fn(async () => {}),
 		send: vi.fn(async (..._args: unknown[]) => "sent-id"),
 		loadTurnOptions: vi.fn(async () => {}),
+		syncTurnSettings: vi.fn(),
 		rollback: vi.fn(async () => 0),
 		editMessage: vi.fn(async () => {}),
 	});
@@ -62,6 +63,7 @@ const host = vi.hoisted(() => async (name: string) => {
 	return ({ children, ...props }: { children?: import("react").ReactNode }) => React.createElement(name, props, children);
 });
 
+vi.mock("../useForeground", () => ({ useForeground: () => true }));
 vi.mock("react-native", async () => ({
 	Alert: { alert: vi.fn() },
 	Keyboard: { addListener: () => ({ remove: () => {} }), dismiss: vi.fn() },

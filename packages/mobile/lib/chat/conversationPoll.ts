@@ -25,3 +25,12 @@ export const CONVERSATION_POLL_MS = 2_000;
 export function conversationPollIntervalFor(cfg: ServerConfig | null): number | null {
 	return cfg?.endpointKind === "tunnel" && isQuickTunnelHost(cfg.host) ? CONVERSATION_POLL_MS : null;
 }
+
+/**
+ * How often an open chat reads its settings and the agent's options again. The
+ * daemon announces neither change (the agent's options live in memory, and
+ * the settings column has no change trigger), so a mode switched on the
+ * desktop or by the agent would otherwise show stale until the chat reopened.
+ * The desktop polls the options at the same pace.
+ */
+export const TURN_SETTINGS_POLL_MS = 5_000;

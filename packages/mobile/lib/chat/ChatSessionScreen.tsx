@@ -52,6 +52,8 @@ import { controllerStoppedBanner, errorBanner, mcpNoticeKey, reauthBanner, rolle
 import { contextReadout } from "./conversationChrome";
 import { conversationActionError, conversationActionUnsupported } from "./conversationErrors";
 import { providerCatalogLive, turnOptionsLoadFor } from "./turnOptionsCatalog";
+import { TURN_SETTINGS_POLL_MS } from "./conversationPoll";
+import { useForeground } from "../useForeground";
 import { brokenMcpServers, can, type ChatExcerpt, type ChatImage, type ChatResource, type ConversationSnapshot } from "./types";
 import { clientMessageId, useMobileConversation } from "./useConversation";
 import { useLastVerifiedConfig } from "../useLastVerifiedConfig";
@@ -324,6 +326,18 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// nothing of the provider now (savedPageView shows a busy one as ready), so the
 	// load waits for the live read: one made from it was never asked again.
 	const providerLive = conversation.snapshot && !conversation.saved ? providerCatalogLive(conversation.snapshot) : undefined;
+	// A permission mode, model or effort changed elsewhere (the desktop, the API,
+	// the agent) reaches an open chat: read again while it is on screen, the app
+	// is in front and the agent is up, at once on each return.
+	const foreground = useForeground();
+	const syncSettings = chatFocused && foreground && providerLive === true;
+	const { syncTurnSettings } = conversation;
+	useEffect(() => {
+		if (!syncSettings) return;
+		syncTurnSettings();
+		const timer = setInterval(syncTurnSettings, TURN_SETTINGS_POLL_MS);
+		return () => clearInterval(timer);
+	}, [syncSettings, syncTurnSettings]);
 	useEffect(() => {
 		const load = turnOptionsLoadFor(turnOptionsRequestedFor.current, session.id, providerLive);
 		if (!load) return;
