@@ -7764,6 +7764,20 @@ describe("SessionInspector modular sidebar", () => {
     expect(within(mergedTab).queryByTestId("inspector-tab-status-dot")).not.toBeInTheDocument();
   });
 
+  it("takes a PR tab's status from the shown summary's state when the session's facts lag behind", () => {
+    useUiStore.setState({ developerMode: true, modularSidebar: true });
+    const stale = pr(12, "open", { url: "https://github.com/acme/repo/pull/12" });
+    const key = sessionUiKey("sess-1");
+    useUiStore.getState().openInspectorTab(key, `pr:${stale.url}`);
+    renderWithQuery(
+      <SessionInspector session={session([stale])} view={`pr:${stale.url}`} />,
+      undefined,
+      (client) => seedPRSummaries(client, [{ ...prSummary(12, "merged"), url: stale.url }]),
+    );
+    const tab = screen.getByRole("tab", { name: "Pull request #12, Merged" });
+    expect(within(tab).queryByTestId("inspector-tab-status-dot")).not.toBeInTheDocument();
+  });
+
   it("goes back to a PR's tab opened under another spelling of its URL, never a second tab", async () => {
     useUiStore.setState({ developerMode: true, modularSidebar: true });
     const only = pr(12, "open", { url: "https://github.com/acme/repo/pull/12" });

@@ -507,7 +507,9 @@ export const SessionInspector = memo(function SessionInspector({
 	const buildPRTab = (id: InspectorView, pr: SessionPRSummary): InspectorTab => {
 		const number = t("pr.others.short", { number: pr.number });
 		const facts = session ? sortedPRs(session).find((candidate) => samePRUrl(candidate.url, pr.url)) : undefined;
-		const status = prQuickStatus(facts ?? { state: pr.state });
+		// The shown summary's state wins: just after a merge the session's facts can
+		// still say open and mergeable. The facts add checks, review and conflicts.
+		const status = prQuickStatus({ ...facts, state: pr.state });
 		const state = prStateIcon[pr.state];
 		const Icon = state.icon;
 		return {
