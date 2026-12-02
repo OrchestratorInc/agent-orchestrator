@@ -24,6 +24,8 @@ import {
 	ChevronRight,
 	Copy,
 	LayoutGrid,
+	List,
+	ListTree,
 	Package,
 	Gauge,
 	LogIn,
@@ -157,6 +159,8 @@ import { useUiStore } from "../stores/ui-store";
 import { useLeaveShareSupported } from "../lib/leave-share";
 import { newDesktopUiEnabled } from "../lib/new-desktop-ui";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
+import { useViewPreferencesStore } from "../stores/view-preferences-store";
+import { nestInOrder } from "../lib/session-graph";
 import { useSessionImportStore } from "../stores/session-import-store";
 import { isSessionUnread, sessionReadKey, useSessionReadStore, useSessionUnread } from "../stores/session-read-store";
 import { useOrchestratorReplyState } from "../stores/orchestrator-reply-store";
@@ -1242,7 +1246,8 @@ export const Sidebar = memo(function Sidebar({
 								label={t("shell.projects")}
 								open={projectsOpen}
 								onToggle={() => toggleSection("projects", projectsOpen, setProjectsOpen)}
-								trailing={
+								trailing={<>
+									<SessionLayoutToggle />
 									<CreateProjectButton
 										existingProjectPaths={existingProjectPaths}
 										remoteHosts={remoteHosts}
@@ -1253,7 +1258,7 @@ export const Sidebar = memo(function Sidebar({
 										onInitializeProject={onInitializeProject}
 										onOpenExistingProject={openExistingProject}
 									/>
-								}
+								</>}
 							/>
 						</div>
 						{workspaceError ? (
@@ -1684,10 +1689,14 @@ const ProjectItem = memo(function ProjectItem({
 	const [sessionOrder, setSessionOrder] = useGroupOrder(visibleSessions);
 	// Pinned sessions lead the project's own list; the rest float attention
 	// until the user drags an order of their own.
-	const sessions = useMemo(
-		() => orderGroupSessions(visibleSessions, sessionOrder, (rest) => floatAttention(rest, sessionOrder.pinned.length + sessionOrder.rest.length > 0)),
-		[sessionOrder, visibleSessions],
-	);
+	// As a tree, each session follows the session that started it.
+	const sessionTree = useViewPreferencesStore((state) => state.sessionTree);
+	const { sessions, sessionDepths } = useMemo(() => {
+		const ordered = orderGroupSessions(visibleSessions, sessionOrder, (rest) => floatAttention(rest, sessionOrder.pinned.length + sessionOrder.rest.length > 0));
+		if (!sessionTree) return { sessions: ordered, sessionDepths: undefined };
+		const rows = nestInOrder(ordered);
+		return { sessions: rows.map((row) => row.session), sessionDepths: new Map(rows.map((row) => [row.session.id, row.depth])) };
+	}, [sessionOrder, sessionTree, visibleSessions]);
 	const pinnedCount = leadingPinnedCount(sessions);
 	// Publish the order shown here so keyboard navigation follows it.
 	useEffect(() => {
@@ -2404,7 +2413,9 @@ const ProjectItem = memo(function ProjectItem({
 								sessions={listedSessions}
 								sessionIds={listedSessionIds}
 								activeSessionId={selection.activeSessionId}
-								plain={projectDragInProgress}
+								// A drag reorders a flat list; the tree keeps its own order.
+								plain={projectDragInProgress || sessionTree}
+								depths={sessionDepths}
 								tree={tree}
 								onReorder={commitSessionOrder}
 								onKilled={handleSessionKilled}
@@ -2742,6 +2753,7 @@ function SessionReorderList({
 	tree = false,
 	plain = false,
 	cloudBadge = false,
+	depths,
 	onReorder,
 	onKilled,
 	onOpen,
@@ -2761,6 +2773,8 @@ function SessionReorderList({
 	 *  otherwise every expanded project's DnD context measures its sortable
 	 *  descendants on drop. */
 	plain?: boolean;
+	/** How far each row nests under the session that started it, in the tree view. */
+	depths?: ReadonlyMap<string, number>;
 	onReorder: (next: string[] | null) => void;
 	onKilled?: (session: WorkspaceSession) => void;
 	onOpen: (sessionId: string) => void;
@@ -2814,6 +2828,7 @@ function SessionReorderList({
 						cloud={cloudBadge && Boolean(session.cloud)}
 						indented={indented}
 						tree={tree}
+						depth={depths?.get(session.id)}
 						onKilled={onKilled}
 						onOpen={() => onOpen(session.id)}
 					/>
@@ -2869,6 +2884,7 @@ const SessionRow = memo(function SessionRow({
 	cloud = false,
 	indented = true,
 	tree = false,
+	depth = 0,
 	listIsDragging = false,
 	onKilled,
 	onOpen,
@@ -2882,6 +2898,8 @@ const SessionRow = memo(function SessionRow({
 	indented?: boolean;
 	/** A project tree row: the rail sits in its indent and the pill starts after the arm. */
 	tree?: boolean;
+	/** Levels under the session that started it, when the sessions show as a tree. */
+	depth?: number;
 	listIsDragging?: boolean;
 	/** Project drags pause nested session projection work. */
 	onKilled?: (session: WorkspaceSession) => void;
@@ -2985,10 +3003,14 @@ const SessionRow = memo(function SessionRow({
 	}, [rename.begin, renamable]);
 	// Owned here so both the hover Archive button and the context menu open the same confirm.
 	const [archiveOpen, setArchiveOpen] = useState(false);
+	// A nested row starts 12px further in per level, on top of its usual inset.
+	const depthStyle = depth > 0
+		? { paddingInlineStart: `calc(${tree ? "var(--tree-indent)" : indented ? "0.125rem" : "0px"} + ${depth * 12}px)` }
+		: undefined;
 
 	if (rename.isEditing) {
 		return (
-			<SidebarMenuSubItem className={cn(tree ? "sidebar-tree-item" : indented && "pl-0.5")}>
+			<SidebarMenuSubItem className={cn(tree ? "sidebar-tree-item" : indented && "pl-0.5")} style={depthStyle}>
 				<div
 					className={cn(
 						"group/nav-row relative flex h-8 w-full items-center gap-1.5 rounded-lg py-0 pr-1",
@@ -3039,7 +3061,7 @@ const SessionRow = memo(function SessionRow({
 					className={cn(tree ? "sidebar-tree-item" : indented && "pl-0.5", reorder?.isDragging && "z-chrome cursor-grabbing opacity-60")}
 					data-dragging={reorder?.isDragging ? "true" : undefined}
 					ref={rowNodeRef}
-					style={reorder ? sortableRowStyle(reorder) : undefined}
+					style={reorder ? { ...sortableRowStyle(reorder), ...depthStyle } : depthStyle}
 					{...preview.triggerProps}
 				>
 				{/* No layout animation: a new or resorted session takes its final slot in
@@ -3846,6 +3868,24 @@ function ShowMoreRow({
 			<NavRowHighlight />
 			<span className="relative z-[1] truncate">{t(expanded ? "shell.showLess" : "shell.showMore")}</span>
 		</button>
+	);
+}
+
+/** List or Tree, as VS Code offers it: the button names the other layout. */
+function SessionLayoutToggle() {
+	const { t } = useTranslation();
+	const tree = useViewPreferencesStore((state) => state.sessionTree);
+	const setTree = useViewPreferencesStore((state) => state.setSessionTree);
+	const label = tree ? t("shell.viewSessionsAsList") : t("shell.viewSessionsAsTree");
+	return (
+		<Tooltip>
+			<TooltipTrigger asChild>
+				<Button aria-label={label} className={ROW_ACTION_BUTTON_CLASS} data-telemetry-id="sidebar.session_layout" onClick={() => setTree(!tree)} size="icon-xs" type="button" variant="quiet">
+					{tree ? <List aria-hidden="true" /> : <ListTree aria-hidden="true" />}
+				</Button>
+			</TooltipTrigger>
+			<TooltipContent>{label}</TooltipContent>
+		</Tooltip>
 	);
 }
 

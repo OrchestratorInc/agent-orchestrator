@@ -10,7 +10,7 @@ import {
 	largestSession,
 	type ChipTone,
 } from "@aoagents/product-ui";
-import { AlertTriangle, Archive, Columns2, GitFork, LogOut, RotateCw } from "@/components/app-icons";
+import { AlertTriangle, Archive, ChartGantt, Columns2, GitFork, LogOut, RotateCw } from "@/components/app-icons";
 import {
 	CLOUD_PROJECT_KIND,
 	isScratchpadWorkspace,
@@ -65,8 +65,9 @@ import { useDiagnosticsEnabled, usePressureState, useSessionMemory } from "../ho
 import { AppMemoryIndicator, toSessionFacts } from "./SessionMemoryPanel";
 import { Button } from "./ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
+import { SessionsGantt } from "./SessionsGantt";
 import { SessionsGraph } from "./SessionsGraph";
-import { useBoardViewStore, type BoardView } from "../stores/board-view-store";
+import { useViewPreferencesStore, type BoardView } from "../stores/view-preferences-store";
 import { recordManualWorkerOpen } from "../lib/session-management-telemetry";
 import {
 	BoardSessionCardAdapter,
@@ -257,8 +258,8 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 		searchInputRef.current?.select();
 	}, true, canFocusSearch);
 	const boardLabels = sessionsBoardLabels(t);
-	const boardView: BoardView = useBoardViewStore((state) => state.view);
-	const setBoardView = useBoardViewStore((state) => state.setView);
+	const boardView: BoardView = useViewPreferencesStore((state) => state.boardView);
+	const setBoardView = useViewPreferencesStore((state) => state.setBoardView);
 	const presentation = useBoardPresentation({
 		projectId,
 		isSuccess: localWorkspaceQuery.isSuccess,
@@ -338,11 +339,11 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 		});
 	};
 
-	// The graph shows every session's links, so the board's search, which
-	// narrows the lanes, steps aside while it is open.
+	// The graph and Gantt views show every session's links, so the board's
+	// search, which narrows the lanes, steps aside while either is open.
 	const viewSwitch = (
 		<div aria-label={t("board.view.label")} className="flex items-center gap-0.5" role="tablist">
-			{([["lanes", Columns2, t("board.view.lanes")], ["graph", GitFork, t("board.view.graph")]] as const).map(([value, Icon, label]) => (
+			{([["lanes", Columns2, t("board.view.lanes")], ["graph", GitFork, t("board.view.graph")], ["gantt", ChartGantt, t("board.view.gantt")]] as const).map(([value, Icon, label]) => (
 				<Tooltip key={value}>
 					<TooltipTrigger asChild>
 						<Button aria-label={label} aria-selected={boardView === value} data-active={boardView === value} onClick={() => setBoardView(value)} role="tab" size="icon-sm" type="button" variant="ghost">
@@ -415,7 +416,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 					<PageTopbarTitle
 						data-testid="board-topbar-label"
 					>
-						{boardLabel}
+						{boardView === "graph" ? t("board.view.graph") : boardView === "gantt" ? t("board.view.gantt") : boardLabel}
 						{hostLabel ? <span className="truncate text-muted-foreground">· {hostLabel}</span> : null}
 					</PageTopbarTitle>
 				)}
@@ -478,6 +479,8 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 				) : boardView === "graph" ? (
 					// Orchestrators and terminated sessions are nodes here too: they started the others.
 					<SessionsGraph renderSessionCard={renderSessionCard} sessions={workspaces.flatMap((candidate) => candidate.sessions)} />
+				) : boardView === "gantt" ? (
+					<SessionsGantt hostId={hostId} renderSessionCard={renderSessionCard} sessions={workspaces.flatMap((candidate) => candidate.sessions)} />
 				) : searchMissed ? (
 					<div className="flex h-full min-h-0 flex-col items-center justify-center gap-1 px-4 pb-empty-offset-y text-center" data-testid="board-search-empty">
 						<p className="text-control font-medium text-foreground" role="status">

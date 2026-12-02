@@ -169,7 +169,7 @@ import { ArchiveModalHost } from "./ArchiveModalHost";
 import { SessionsBoard } from "./SessionsBoard";
 import { latestSessionArtifacts, toBoardSessionPresentation } from "./SessionsBoardAdapters";
 import { TooltipProvider } from "./ui/tooltip";
-import { useBoardViewStore } from "../stores/board-view-store";
+import { useViewPreferencesStore } from "../stores/view-preferences-store";
 
 function renderBoard(projectId?: string) {
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -2553,8 +2553,10 @@ describe("SessionsBoard graph view", () => {
 		});
 		renderBoard("p1");
 
+		expect(screen.getByTestId("board-topbar-label")).toHaveTextContent("Board");
 		await userEvent.click(screen.getByRole("tab", { name: "Graph" }));
 		const graph = await screen.findByTestId("session-graph");
+		expect(screen.getByTestId("board-topbar-label")).toHaveTextContent("Graph");
 		const cardOf = (title: string) => within(graph).getByText(title).closest<HTMLElement>('[data-testid="board-session-card"]')!;
 		// The terminated parent is shown because it links the live child to its root.
 		expect(within(graph).getAllByTestId("board-session-card")).toHaveLength(2);
@@ -2570,7 +2572,36 @@ describe("SessionsBoard graph view", () => {
 			params: { projectId: "p1", sessionId: "s-child" },
 		});
 		// The choice is kept for the next visit; put the default back for other tests.
-		expect(useBoardViewStore.getState().view).toBe("graph");
-		act(() => useBoardViewStore.getState().setView("lanes"));
+		expect(useViewPreferencesStore.getState().boardView).toBe("graph");
+		act(() => useViewPreferencesStore.getState().setBoardView("lanes"));
+	});
+
+	it("lists each session's card under its parent in the Gantt view, as wide as its changed lines", async () => {
+		workspaceQueryMock.mockReturnValue({
+			data: [workspaceWithSessions([
+				boardSession({ id: "s-parent", title: "parent worker", status: "working", kind: "worker", createdAt: "2026-01-01T00:00:00Z" }),
+				boardSession({ id: "s-child", title: "child worker", status: "working", kind: "worker", parentSessionId: "s-parent", createdAt: "2026-01-01T00:01:00Z" }),
+			])],
+			isError: false,
+			isSuccess: true,
+		});
+		const changes: Record<string, { additions: number; deletions: number }> = { "s-parent": { additions: 10, deletions: 0 }, "s-child": { additions: 120, deletions: 30 } };
+		getMock.mockImplementation((path: string, options: { params: { path: { sessionId: string } } }) =>
+			Promise.resolve(path === "/api/v1/sessions/{sessionId}/workspace/manifest"
+				? { data: { sessionId: options.params.path.sessionId, files: [], truncated: false, summary: { files: 1, ...changes[options.params.path.sessionId] } }, response: { status: 200 } }
+				: { data: undefined, error: undefined, response: { status: 200 } }));
+		renderBoard("p1");
+
+		await userEvent.click(screen.getByRole("tab", { name: "Gantt" }));
+		const gantt = await screen.findByTestId("session-gantt");
+		expect(screen.getByTestId("board-topbar-label")).toHaveTextContent("Gantt");
+		await within(gantt).findByText("+120");
+		expect(within(gantt).getByText("−30")).toBeInTheDocument();
+		const row = (id: string) => gantt.querySelector<HTMLElement>(`[data-session-id="${id}"]`)!;
+		const cardWidth = (id: string) => parseFloat((row(id).firstElementChild as HTMLElement).style.width);
+		// The child sits a level in, and its 150 changed lines make it the widest card.
+		expect(row("s-child").style.paddingInlineStart).toBe("24px");
+		expect(cardWidth("s-child")).toBeGreaterThan(cardWidth("s-parent"));
+		act(() => useViewPreferencesStore.getState().setBoardView("lanes"));
 	});
 });
