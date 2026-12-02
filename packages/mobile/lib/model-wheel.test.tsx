@@ -1,15 +1,15 @@
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const fixtures = vi.hoisted(() => ({ theme: new Proxy({}, { get: (_target, key) => `#${String(key)}` }), focused: { current: null as { focus: () => void } | null } }));
+const fixtures = vi.hoisted(() => ({ theme: new Proxy({}, { get: (_target, key) => `#${String(key)}` }), focused: { current: null as { focus: () => void } | null }, os: "ios", dismiss: vi.fn() }));
 
 vi.mock("react-native", async () => {
 	const React = await import("react");
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) => React.createElement(name, props, children);
 	return {
 		BackHandler: { addEventListener: () => ({ remove: () => {} }) },
-		Keyboard: { addListener: () => ({ remove: () => {} }) },
-		Platform: { OS: "ios" },
+		Keyboard: { addListener: () => ({ remove: () => {} }), dismiss: fixtures.dismiss },
+		Platform: { get OS() { return fixtures.os; } },
 		TextInput: { State: { currentlyFocusedInput: () => fixtures.focused.current } },
 		ScrollView: host("ScrollView"),
 		StyleSheet: { create: (styles: object) => styles },
@@ -34,7 +34,7 @@ vi.mock("./ThemeProvider", () => ({ useTheme: () => fixtures.theme, useThemedSty
 vi.mock("./model-list", () => ({ ModelList: "ModelList", LIST_ROW: 46, LIST_ROWS: 6 }));
 
 import type { WheelAgent } from "./chat/useChatModelWheel";
-import { ModelWheelHost } from "./model-wheel";
+import { ModelWheelHost, SEARCH_PAGE_GONE_MS } from "./model-wheel";
 import { createEffortSliderSwitch } from "./useEffortSlider";
 
 const agents: WheelAgent[] = [
@@ -194,6 +194,31 @@ describe("model wheel", () => {
 		act(() => search().props.onDismissed());
 		expect(field.focus).toHaveBeenCalledOnce();
 		fixtures.focused.current = null;
+	});
+
+	// Android: the page is a dialog window holding the keys. Handed straight
+	// back, they never hide and the composer stays laid out under them; they go
+	// down with the page and come back as a fresh show once it has slid away.
+	it("on Android, puts the keys down with the search and gives them back once the page has gone", () => {
+		vi.useFakeTimers();
+		fixtures.os = "android";
+		fixtures.dismiss.mockClear();
+		const field = { focus: vi.fn() };
+		fixtures.focused.current = field;
+		try {
+			const { choose, openSearch, search } = render();
+			openSearch();
+			act(() => search().props.onPick("codex", "gpt-old"));
+			expect(choose).toHaveBeenCalledExactlyOnceWith("codex", "gpt-old");
+			expect(fixtures.dismiss).toHaveBeenCalledOnce();
+			expect(field.focus).not.toHaveBeenCalled();
+			act(() => { vi.advanceTimersByTime(SEARCH_PAGE_GONE_MS); });
+			expect(field.focus).toHaveBeenCalledOnce();
+		} finally {
+			fixtures.os = "ios";
+			fixtures.focused.current = null;
+			vi.useRealTimers();
+		}
 	});
 
 	it("chooses nothing when the search is cancelled", () => {

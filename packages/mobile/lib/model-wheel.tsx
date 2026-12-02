@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
-import { Platform, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Keyboard, Platform, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { Pressable } from "react-native-gesture-handler";
 import { AgentLogo } from "./AgentLogo";
 import { AppSymbol } from "./AppSymbol";
@@ -112,10 +112,20 @@ export const ModelWheelHost = memo(function ModelWheelHost({ slider, busy, ...wh
 		field.current = null;
 		input?.focus();
 	}, []);
+	const refocusTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+	useEffect(() => () => clearTimeout(refocusTimer.current), []);
 	const closeSearch = useCallback(() => {
 		setSearching(false);
 		// iOS says when the page has gone (onDismissed); Android has no such call.
-		if (Platform.OS !== "ios") refocus();
+		if (Platform.OS === "ios") return;
+		// On Android the page is a dialog window of its own, and its field holds
+		// the keys. Handed straight back to the composer, the keys move from
+		// that window to the app's without hiding, so the app never sees them
+		// come up and lays the composer out under them. They go down with the
+		// page instead, and come back up as a fresh show once it has gone.
+		Keyboard.dismiss();
+		clearTimeout(refocusTimer.current);
+		refocusTimer.current = setTimeout(refocus, SEARCH_PAGE_GONE_MS);
 	}, [refocus]);
 	const warm = useWarmAfterIdle();
 	if (!wheel.agents.length) return null;
@@ -142,6 +152,9 @@ export const ModelWheelHost = memo(function ModelWheelHost({ slider, busy, ...wh
 		</>
 	);
 });
+
+/** How long Android takes to slide the search page away, after which the composer can take the keys again. */
+export const SEARCH_PAGE_GONE_MS = 350;
 
 /** The model an agent starts on: its starred default, else its first. */
 function defaultModel(agent: WheelAgent): string | undefined {
