@@ -70,7 +70,6 @@ export function BotCharacterPicker({ color, value, onChange, size = "lg", disabl
 			</div>
 			<div className="flex flex-col items-center gap-0.5 text-center" aria-live="polite">
 				<span className="text-sm font-semibold text-foreground">{t(BOT_CHARACTER_LABEL_KEYS[value].name)}</span>
-				<span className="max-w-[34ch] text-xs text-balance text-muted-foreground">{t(BOT_CHARACTER_LABEL_KEYS[value].role)}</span>
 			</div>
 		</div>
 	);

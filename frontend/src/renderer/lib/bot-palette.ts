@@ -83,16 +83,16 @@ export const BOT_COLOR_LABEL_KEYS: Record<BotColor, MessageKey> = {
 	pink: "settings.agentAccounts.color.pink",
 };
 
-/** i18n keys for each character's name and what it is good at. */
-export const BOT_CHARACTER_LABEL_KEYS: Record<BotCharacter, { name: MessageKey; role: MessageKey }> = {
-	conductor: { name: "bots.character.conductor.name", role: "bots.character.conductor.role" },
-	drummer: { name: "bots.character.drummer.name", role: "bots.character.drummer.role" },
-	trumpeter: { name: "bots.character.trumpeter.name", role: "bots.character.trumpeter.role" },
-	listener: { name: "bots.character.listener.name", role: "bots.character.listener.role" },
-	arranger: { name: "bots.character.arranger.name", role: "bots.character.arranger.role" },
-	singer: { name: "bots.character.singer.name", role: "bots.character.singer.role" },
-	pianist: { name: "bots.character.pianist.name", role: "bots.character.pianist.role" },
-	guitarist: { name: "bots.character.guitarist.name", role: "bots.character.guitarist.role" },
-	tuner: { name: "bots.character.tuner.name", role: "bots.character.tuner.role" },
-	crash: { name: "bots.character.crash.name", role: "bots.character.crash.role" },
+/** i18n keys for each character's name. The character is only a look: what the bot does is its role. */
+export const BOT_CHARACTER_LABEL_KEYS: Record<BotCharacter, { name: MessageKey }> = {
+	conductor: { name: "bots.character.conductor.name" },
+	drummer: { name: "bots.character.drummer.name" },
+	trumpeter: { name: "bots.character.trumpeter.name" },
+	listener: { name: "bots.character.listener.name" },
+	arranger: { name: "bots.character.arranger.name" },
+	singer: { name: "bots.character.singer.name" },
+	pianist: { name: "bots.character.pianist.name" },
+	guitarist: { name: "bots.character.guitarist.name" },
+	tuner: { name: "bots.character.tuner.name" },
+	crash: { name: "bots.character.crash.name" },
 };
