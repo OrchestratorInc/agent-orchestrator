@@ -16,7 +16,7 @@ import (
 // A worker that names no repo is a scratch worker: its own plain folder at
 // bots/<bot>/<session>, with no branch, worktree or PR rules.
 func TestBotScratchWorkerRunsInAPlainFolder(t *testing.T) {
-	f := newBotFixture(t)
+	f := newScratchBotFixture(t)
 	home := f.spawnHome(t)
 	worker := f.spawnWorker(t, home)
 
@@ -69,7 +69,7 @@ func TestBotScratchWorkerRunsInAPlainFolder(t *testing.T) {
 // A scratch folder holding only AO's own files goes on kill; restore puts
 // back an empty folder, still with no repo, and resumes the conversation.
 func TestBotScratchWorkerKillRemovesAnAOOnlyFolderAndRestoreBringsItBack(t *testing.T) {
-	f := newBotFixture(t)
+	f := newScratchBotFixture(t)
 	home := f.spawnHome(t)
 	worker := f.spawnWorker(t, home)
 	folder := f.folder(worker.ID)
@@ -107,7 +107,7 @@ func TestBotScratchWorkerKillRemovesAnAOOnlyFolderAndRestoreBringsItBack(t *test
 // Claude Code's installer does. A scratch worker that wrote nothing still
 // leaves only Orchestrator's files, and kill removes the folder.
 func TestBotScratchWorkerKillRemovesAFolderPreparedByARealAgent(t *testing.T) {
-	f := newBotFixture(t)
+	f := newScratchBotFixture(t)
 	home := f.spawnHome(t)
 	f.m.agents = singleAgent{agent: &claudeHooksAgent{}}
 	worker := f.spawnWorker(t, home)
@@ -148,7 +148,7 @@ func (claudeHooksAgent) GetAgentHooks(_ context.Context, cfg ports.WorkspaceHook
 // cleanup removes it once only AO's files are left, and with it the deleted
 // bot's folder.
 func TestBotScratchWorkerKillKeepsItsFiles(t *testing.T) {
-	f := newBotFixture(t)
+	f := newScratchBotFixture(t)
 	home := f.spawnHome(t)
 	worker := f.spawnWorker(t, home)
 	folder := f.folder(worker.ID)
@@ -220,7 +220,7 @@ func TestBotWithoutReposWorksAndTakesARepoLater(t *testing.T) {
 		t.Fatalf("repo-less home folder = %v entries, err %v", len(entries), err)
 	}
 	homePrompt := f.chat.started[len(f.chat.started)-1].SystemPrompt
-	for _, want := range []string{"## Repos\nNone yet", "leave out `--repo`", "scratch folder"} {
+	for _, want := range []string{"## Repos\nNone yet", "`ao spawn --name", "scratch folder"} {
 		if !strings.Contains(homePrompt, want) {
 			t.Errorf("repo-less home prompt missing %q:\n%s", want, homePrompt)
 		}
@@ -291,22 +291,20 @@ func writeScratchHookFiles(t *testing.T, folder string) {
 
 // Scratch work that needs code or a repository goes to the user: the scratch
 // worker never makes a repository and asks through its bot, and the bot asks
-// the user to create one and choose its location, or to use one of its repos.
+// the user to create one and choose its location. A bot with repos is never
+// offered a scratch worker, so it has nothing to ask about them.
 func TestBotPromptsSendRepositoryNeedsToTheUser(t *testing.T) {
 	f := newBotFixture(t)
 	home := f.spawnHome(t)
 	withRepos := f.chat.started[len(f.chat.started)-1].SystemPrompt
-	for _, want := range []string{"or a scratch worker reports it needs one", "use one of your repos or to create a repository and choose its location", "Never create one yourself."} {
+	for _, want := range []string{"ao spawn --repo", "When work needs a repository that is not one of yours, ask the user to add it to you.", "Never create one yourself."} {
 		if !strings.Contains(withRepos, want) {
 			t.Errorf("home prompt with repos missing %q:\n%s", want, withRepos)
 		}
 	}
-
-	f.spawnWorker(t, home)
-	scratch := f.chat.started[len(f.chat.started)-1].SystemPrompt
-	for _, want := range []string{"Never run `git init` or create a repository, here or on GitHub.", "--needs-input", "this needs a repository"} {
-		if !strings.Contains(scratch, want) {
-			t.Errorf("scratch prompt missing %q:\n%s", want, scratch)
+	for _, unwanted := range []string{"scratch", "`ao spawn --name"} {
+		if strings.Contains(withRepos, unwanted) {
+			t.Errorf("home prompt with repos has %q:\n%s", unwanted, withRepos)
 		}
 	}
 	f.spawnWorker(t, home, "web")
@@ -314,11 +312,20 @@ func TestBotPromptsSendRepositoryNeedsToTheUser(t *testing.T) {
 		t.Errorf("a repo worker got the scratch repository rule:\n%s", repoWorker)
 	}
 
+	s := newScratchBotFixture(t)
+	s.spawnWorker(t, s.spawnHome(t))
+	scratch := s.chat.started[len(s.chat.started)-1].SystemPrompt
+	for _, want := range []string{"Never run `git init` or create a repository, here or on GitHub.", "--needs-input", "this needs a repository"} {
+		if !strings.Contains(scratch, want) {
+			t.Errorf("scratch prompt missing %q:\n%s", want, scratch)
+		}
+	}
+
 	empty := newBotFixture(t)
 	empty.st.repos["bot-1"] = nil
 	empty.spawnHome(t)
 	noRepos := empty.chat.started[len(empty.chat.started)-1].SystemPrompt
-	for _, want := range []string{"\"Do you want to create a repository? Choose its location.\"", "Never create one yourself.", "ask the user to create a repository and choose its location"} {
+	for _, want := range []string{"\"Do you want to create a repository? Choose its location.\"", "or a scratch worker reports it needs one", "Never create one yourself.", "ask the user to create a repository and choose its location"} {
 		if !strings.Contains(noRepos, want) {
 			t.Errorf("repo-less home prompt missing %q:\n%s", want, noRepos)
 		}
@@ -357,11 +364,43 @@ func TestBotRepoWorkerWithoutItsReposIsNotScratch(t *testing.T) {
 func TestBotWorkerCannotStartAnotherWorker(t *testing.T) {
 	f := newBotFixture(t)
 	home := f.spawnHome(t)
-	worker := f.spawnWorker(t, home)
+	worker := f.spawnWorker(t, home, "web")
 	_, _, _, err := f.m.Spawn(context.Background(), ports.SpawnConfig{
-		Kind: domain.KindWorker, ParentSessionID: worker.ID, Prompt: "nested",
+		Kind: domain.KindWorker, ParentSessionID: worker.ID, BotRepoNames: []string{"web"}, Prompt: "nested",
 	})
 	if !errors.Is(err, ErrBotSpawnInvalid) {
 		t.Fatalf("nested worker spawn err = %v", err)
+	}
+}
+
+// newScratchBotFixture is a bot with no repos: the only bot that starts
+// scratch workers.
+func newScratchBotFixture(t *testing.T) *botFixture {
+	t.Helper()
+	f := newBotFixture(t)
+	f.st.repos["bot-1"] = nil
+	return f
+}
+
+// A bot with repos always starts workers on them: with one repo, a spawn
+// without --repo takes it; with several, it is refused with the repos named,
+// so the bot picks with --repo instead of falling back to a scratch folder.
+func TestBotWorkerWithoutRepoNamesUsesTheBotsRepos(t *testing.T) {
+	f := newBotFixture(t)
+	home := f.spawnHome(t)
+	_, _, _, err := f.m.Spawn(context.Background(), ports.SpawnConfig{Kind: domain.KindWorker, ParentSessionID: home.ID, Prompt: "x"})
+	if !errors.Is(err, ErrBotSpawnInvalid) || !strings.Contains(err.Error(), "--repo (this bot's repos: web, api)") {
+		t.Fatalf("spawn without --repo on a two-repo bot: %v", err)
+	}
+
+	one := newBotFixture(t)
+	one.st.repos["bot-1"] = one.st.repos["bot-1"][:1]
+	worker := one.spawnWorker(t, one.spawnHome(t))
+	rec := one.st.sessions[worker.ID]
+	if rec.Metadata.Branch == "" {
+		t.Fatalf("a one-repo bot's worker started as scratch: %+v", rec.Metadata)
+	}
+	if _, err := os.Stat(filepath.Join(one.folder(worker.ID), "web", ".git")); err != nil {
+		t.Fatalf("worker has no web worktree: %v", err)
 	}
 }

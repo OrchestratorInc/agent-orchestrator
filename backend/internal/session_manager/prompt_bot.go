@@ -147,8 +147,9 @@ func botHowYouWork(c botPromptContext) string {
 	b.WriteString(botReadOnlyCopiesLine(c))
 	if len(c.Repos) > 0 {
 		b.WriteString("- Start a worker per task: `ao spawn --repo <name> --name \"<short title>\" --prompt \"<task>\"`. Repeat `--repo` for work that spans repos; the worker gets its own branch in each. Use only your repos.\n")
+	} else {
+		b.WriteString(botScratchSpawnLine + "\n")
 	}
-	b.WriteString(botScratchSpawnLine + "\n")
 	b.WriteString(botNeedsRepoLine(c))
 	b.WriteString("- Workers do not see this chat. Give each a self-contained prompt: the goal, constraints, and what done looks like.\n" +
 		"- Workers report to you with `ao report`; reports arrive under \"Reports since your previous turn\" and come from workers, not the user.\n" +
@@ -157,17 +158,17 @@ func botHowYouWork(c botPromptContext) string {
 	return b.String()
 }
 
-// botScratchSpawnLine starts a worker with no repo, in a scratch folder.
-const botScratchSpawnLine = "- For a task that needs no repo (research, writing, analysis), leave out `--repo`: `ao spawn --name \"<short title>\" --prompt \"<task>\"`. The worker gets a scratch folder of its own, with no git, branches or PRs."
+// botScratchSpawnLine is how a bot with no repos starts a worker: in a
+// scratch folder. A bot with repos always starts workers on them.
+const botScratchSpawnLine = "- Start a worker per task: `ao spawn --name \"<short title>\" --prompt \"<task>\"`. Until you have repos, it gets a scratch folder of its own, with no git, branches or PRs."
 
-// botOrchestratorSpawn is the Orchestrator role's spawn commands: a repo
-// worker once the bot has repos, and a scratch worker always.
+// botOrchestratorSpawn is the Orchestrator role's spawn command: on its
+// repos once the bot has any, in a scratch folder until then.
 func botOrchestratorSpawn(c botPromptContext) []string {
-	var spawn []string
 	if len(c.Repos) > 0 {
-		spawn = append(spawn, "- `ao spawn --repo <name> --name \"<label>\" --prompt \"<clear worker task>\"` - spawn a worker in one of your repos. Repeat `--repo` for work that spans repos; the worker gets its own branch in each. Use only your repos.")
+		return []string{"- `ao spawn --repo <name> --name \"<label>\" --prompt \"<clear worker task>\"` - spawn a worker in one of your repos. Repeat `--repo` for work that spans repos; the worker gets its own branch in each. Use only your repos."}
 	}
-	return append(spawn, botScratchSpawnLine)
+	return []string{botScratchSpawnLine}
 }
 
 // botReadOnlyCopiesLine points at the home folder's read-only repo copies,
@@ -249,17 +250,16 @@ func botGreetingRule(c botPromptContext) string {
 	return fmt.Sprintf("When someone says hi or asks who you are, answer in two or three lines: say you are %s, then your role from Your Role (with no role set, what you do: you take tasks on your repos and start a session for each), then say they can ask you anything about your repos or give you a task.", c.Bot.Name)
 }
 
-// botNeedsRepoLine tells the home session what to do when work needs code or
-// a repository it does not have: ask the user to create one and choose its
-// location, or to use one of its repos. The UI offers the picker; the bot
-// never creates a repository itself.
+// botNeedsRepoLine tells the home session what to do when work needs a
+// repository it does not have. With no repos, a scratch worker may report
+// that, and the user is asked to create one; with repos, only a repository
+// that is not one of the bot's needs the user. The UI offers the picker; the
+// bot never creates a repository itself.
 func botNeedsRepoLine(c botPromptContext) string {
-	choice := "ask the user: \"Do you want to create a repository? Choose its location.\""
 	if len(c.Repos) > 0 {
-		choice = "ask the user whether to use one of your repos or to create a repository and choose its location"
+		return "- When work needs a repository that is not one of yours, ask the user to add it to you. Never create one yourself.\n"
 	}
-	return "- When work needs code or a repository you do not have, or a scratch worker reports it needs one, " + choice +
-		". Never create one yourself. Once it is one of your repos, start a worker with `--repo`.\n"
+	return "- When work needs code or a repository, or a scratch worker reports it needs one, ask the user: \"Do you want to create a repository? Choose its location.\" Never create one yourself. Once it is one of your repos, start a worker with `--repo`.\n"
 }
 
 // botWorkerTemplate is the template for sessions a bot starts: the task

@@ -288,9 +288,14 @@ func (m *Manager) resolveBotSpawn(ctx context.Context, cfg ports.SpawnConfig) (b
 }
 
 // allowedBotRepos is the spawn allow-list: every named repo must be the
-// bot's own. Names are kept in the order given, without repeats. No names
-// gives no repos: a scratch worker.
+// bot's own. Names are kept in the order given, without repeats. A bot with
+// repos always works on them: no names takes its only repo, and is refused
+// with its repos listed when it has several. Only a bot with no repos starts
+// a scratch worker.
 func (m *Manager) allowedBotRepos(ctx context.Context, bots botStore, botID domain.BotID, names []string) ([]domain.BotRepo, error) {
+	if !hasName(names) {
+		return m.defaultBotRepos(ctx, bots, botID)
+	}
 	seen := map[string]bool{}
 	var repos []domain.BotRepo
 	for _, name := range names {
@@ -312,6 +317,39 @@ func (m *Manager) allowedBotRepos(ctx context.Context, bots botStore, botID doma
 		repos = append(repos, repo)
 	}
 	return repos, nil
+}
+
+// defaultBotRepos is the repos of a worker spawned without --repo: none for
+// a bot with no repos (a scratch worker), its only repo, or an error naming
+// its repos so the caller picks with --repo.
+func (m *Manager) defaultBotRepos(ctx context.Context, bots botStore, botID domain.BotID) ([]domain.BotRepo, error) {
+	all, err := bots.ListBotRepos(ctx, botID)
+	if err != nil {
+		return nil, fmt.Errorf("load repos of bot %s: %w", botID, err)
+	}
+	switch len(all) {
+	case 0:
+		return nil, nil
+	case 1:
+		if err := checkBotRepoFolder(ctx, all[0]); err != nil {
+			return nil, err
+		}
+		return all, nil
+	}
+	names := make([]string, 0, len(all))
+	for _, repo := range all {
+		names = append(names, repo.Name)
+	}
+	return nil, fmt.Errorf("%w: this bot's workers start on its repos; name the ones the task needs with --repo (this bot's repos: %s)", ErrBotSpawnInvalid, strings.Join(names, ", "))
+}
+
+func hasName(names []string) bool {
+	for _, name := range names {
+		if strings.TrimSpace(name) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // ErrBotRepoBroken reports a bot repo whose folder is gone or is no longer a
