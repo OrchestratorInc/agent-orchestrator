@@ -1759,9 +1759,14 @@ function clearUnrecoverableRememberedBuild(): void {
 const UNREPORTED_UPDATE_KINDS = new Set(["timeout", "unreachable", "rate-limited", "not-found", "unavailable"]);
 
 export function reportUpdateFailure(err: unknown, phase: UpdateErrorPhase, reason?: MainErrorReason): void {
-  const kind = describeUpdateFailure(err, phase).info?.kind;
+  const info = describeUpdateFailure(err, phase).info;
+  const kind = info?.kind;
   if (kind && UNREPORTED_UPDATE_KINDS.has(kind)) return;
-  captureMainError({ category: "update", reason: reason ?? phase, error: err, ...(kind ? { detail: `kind:${kind}` } : {}) });
+  // An HTTP failure keeps its status (a 401, 403 or 400 each means something
+  // different), and an error with no recognized kind says so: without either,
+  // the check failures in Sentry were identical and could not be told apart.
+  const detail = info?.kind === "http-error" && info.httpStatus !== undefined ? `code:${info.httpStatus}:http_error` : `kind:${kind ?? "other"}`;
+  captureMainError({ category: "update", reason: reason ?? phase, error: err, detail });
 }
 
 function failedUpdatePhase(): UpdateErrorPhase {
