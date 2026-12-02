@@ -1844,6 +1844,68 @@ func (s *Service) SetParent(ctx context.Context, id, parent domain.SessionID) (d
 	return s.Get(ctx, id)
 }
 
+// What archiving a session does with the live sessions it started.
+const (
+	// ArchiveChildrenReparent moves each live child up to the archived
+	// session's own parent, or to the top level.
+	ArchiveChildrenReparent = "reparent"
+	// ArchiveChildrenArchive archives every live descendant with it.
+	ArchiveChildrenArchive = "archive"
+)
+
+// SettleChildrenForArchive applies an archive's choice for the live sessions
+// id started, before id itself is archived. An empty choice leaves them linked
+// to id.
+func (s *Service) SettleChildrenForArchive(ctx context.Context, id domain.SessionID, choice string) error {
+	if choice == "" {
+		return nil
+	}
+	if choice != ArchiveChildrenReparent && choice != ArchiveChildrenArchive {
+		return apierr.Invalid("INVALID_ARCHIVE_CHILDREN", "children must be reparent or archive", map[string]any{"children": choice})
+	}
+	all, err := s.store.ListAllSessions(ctx)
+	if err != nil {
+		return fmt.Errorf("list the sessions %s started: %w", id, err)
+	}
+	var grandparent domain.SessionID
+	children := map[domain.SessionID][]domain.SessionID{}
+	for _, rec := range all {
+		if rec.ID == id {
+			grandparent = rec.ParentSessionID
+		}
+		if !rec.IsTerminated && rec.ParentSessionID != "" {
+			children[rec.ParentSessionID] = append(children[rec.ParentSessionID], rec.ID)
+		}
+	}
+	if choice == ArchiveChildrenReparent {
+		var link *domain.SessionID
+		if grandparent != "" {
+			link = &grandparent
+		}
+		for _, child := range children[id] {
+			if _, err := s.store.SetSessionParent(ctx, child, link, s.now()); err != nil {
+				return fmt.Errorf("move %s up from %s: %w", child, id, err)
+			}
+		}
+		return nil
+	}
+	// Every live descendant, so no grandchild stays live under an archived parent.
+	seen := map[domain.SessionID]bool{id: true}
+	for queue := children[id]; len(queue) > 0; {
+		child := queue[0]
+		queue = queue[1:]
+		if seen[child] {
+			continue
+		}
+		seen[child] = true
+		queue = append(queue, children[child]...)
+		if _, err := s.RequestKill(ctx, child); err != nil {
+			return fmt.Errorf("archive %s with %s: %w", child, id, err)
+		}
+	}
+	return nil
+}
+
 // Pin marks a session as pinned and returns the refreshed read model.
 func (s *Service) Pin(ctx context.Context, id domain.SessionID) (domain.Session, error) {
 	now := s.now()

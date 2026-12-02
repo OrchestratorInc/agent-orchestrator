@@ -744,7 +744,7 @@ export {
 type SessionRowMutations = {
 	pinSession: (session: WorkspaceSession) => void;
 	unpinSession: (session: WorkspaceSession) => void;
-	terminateSession: (session: WorkspaceSession & { deleteArtifacts?: boolean }, onKilled?: (session: WorkspaceSession) => void) => void;
+	terminateSession: (session: WorkspaceSession & Partial<SessionArchiveChoice>, onKilled?: (session: WorkspaceSession) => void) => void;
 	killingSessionId: string | null;
 };
 
@@ -3607,9 +3607,9 @@ const SessionActions = memo(function SessionActions({
 		onArchiveOpenChange(true);
 	};
 
-	const confirmArchive = ({ deleteArtifacts }: SessionArchiveChoice) => {
+	const confirmArchive = ({ deleteArtifacts, children }: SessionArchiveChoice) => {
 		onArchiveOpenChange(false);
-		mutations?.terminateSession({ ...session, deleteArtifacts }, onKilled);
+		mutations?.terminateSession({ ...session, deleteArtifacts, children }, onKilled);
 	};
 
 	const pinned = session.isPinned === true;

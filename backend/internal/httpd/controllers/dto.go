@@ -1525,6 +1525,10 @@ type InterfaceTransitionNoticeAckResponse struct {
 // terminated. Only the archive dialog sets it; the CLI and the reaper never do.
 type KillSessionRequest struct {
 	DeleteArtifacts bool `json:"deleteArtifacts,omitempty"`
+	// Children says what happens to the live sessions this one started:
+	// "reparent" moves them up to its parent (or the top level), "archive"
+	// archives every live descendant too. Omitted leaves them linked to it.
+	Children string `json:"children,omitempty" enum:"reparent,archive"`
 	// CallerSessionID is supplied by `ao session kill` inside an AO session.
 	// The session that spawned the killed one shows the termination in its
 	// chat only when it is the caller.

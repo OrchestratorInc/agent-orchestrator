@@ -367,7 +367,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 			onOpen={() => openSession(session)}
 			onOpenArtifact={(path) => openSessionArtifact(session, path)}
 			onOpenArtifacts={() => openSessionArtifacts(session)}
-			onTerminate={!hostId || connected ? ({ deleteArtifacts }) => terminateSession.mutate({ ...session, deleteArtifacts }) : undefined}
+			onTerminate={!hostId || connected ? ({ deleteArtifacts, children }) => terminateSession.mutate({ ...session, deleteArtifacts, children }) : undefined}
 			onShare={canShareSession(session) ? () => {
 				setShareTarget(session);
 				setShareOpen(true);

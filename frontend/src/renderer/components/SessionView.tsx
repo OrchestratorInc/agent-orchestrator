@@ -3495,7 +3495,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	);
 
 	const handleQuickDetailsArchiveConfirm = useCallback(
-		({ deleteArtifacts }: SessionArchiveChoice) => {
+		({ deleteArtifacts, children }: SessionArchiveChoice) => {
 			setQuickDetailsArchiveOpen(false);
 			if (!session) return;
 			const allWorkspaces = hostId
@@ -3506,7 +3506,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 					workspace.id === session.workspaceId &&
 					(!session.cloud?.orgId || workspace.cloudOrgId === session.cloud.orgId),
 			);
-			terminateSession.mutate({ ...session, deleteArtifacts });
+			terminateSession.mutate({ ...session, deleteArtifacts, children });
 			const nextRoute = resolveNextNavigationAfterSessionKill(fullWorkspace, session.id);
 			if (nextRoute.target === "session") {
 				void navigate(sessionNavigateTarget(session.workspaceId, nextRoute.sessionId, hostId));

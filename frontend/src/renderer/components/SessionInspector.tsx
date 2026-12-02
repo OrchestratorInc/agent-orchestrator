@@ -1492,13 +1492,13 @@ function SessionControls({ session, hostId, policies, scratchpad, stopTurn }: { 
 	// Its project has no board to return to, and no policies apart from Archive.
 	const isStandaloneSession = scratchpad;
 
-	const confirmTermination = ({ deleteArtifacts }: SessionArchiveChoice) => {
+	const confirmTermination = ({ deleteArtifacts, children }: SessionArchiveChoice) => {
 		const workspaces = queryClient.getQueryData<WorkspaceSummary[]>(workspaceKey) ?? [];
 		const workspace = workspaces.find((w) => w.id === session.workspaceId);
 		const nextNav = resolveNextNavigationAfterSessionKill(workspace, session.id);
 		
 		setConfirmOpen(false);
-		terminate.mutate(hostId ? { ...session, hostId, deleteArtifacts } : { ...session, deleteArtifacts });
+		terminate.mutate(hostId ? { ...session, hostId, deleteArtifacts, children } : { ...session, deleteArtifacts, children });
 		
 		if (nextNav.target === "session") {
 			void navigate(sessionNavigateTarget(session.workspaceId, nextNav.sessionId, hostId));

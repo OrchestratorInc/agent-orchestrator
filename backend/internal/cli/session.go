@@ -175,6 +175,7 @@ type deleteSessionResponse struct {
 // that spawned the killed one shows the termination only when it asked for it.
 type killSessionRequest struct {
 	CallerSessionID string `json:"callerSessionId,omitempty"`
+	Children        string `json:"children,omitempty"`
 }
 
 type killSessionResponse struct {
@@ -297,6 +298,7 @@ func newSessionCommand(ctx *commandContext) *cobra.Command {
 	cmd.AddCommand(newSessionTopCommand(ctx))
 	cmd.AddCommand(newSessionTreeCommand(ctx))
 	cmd.AddCommand(newSessionSetParentCommand(ctx))
+	cmd.AddCommand(newSessionSetChildrenCommand(ctx))
 	cmd.AddCommand(newSessionGetCommand(ctx))
 	cmd.AddCommand(newSessionKillCommand(ctx))
 	cmd.AddCommand(newSessionInterruptCommand(ctx))
@@ -378,20 +380,30 @@ Unicode characters. The middle is omitted and the head and tail are kept.
 
 func newSessionKillCommand(ctx *commandContext) *cobra.Command {
 	var opts sessionOptions
+	var children string
 	cmd := &cobra.Command{
 		Use:   "kill <id>",
 		Short: "Terminate a session",
-		Args:  oneSessionIDArg,
+		Long: `Terminate (archive) a session.
+
+--children decides what happens to the live sessions it started: "reparent"
+moves them up to its parent (or the top level), "archive" archives every live
+descendant too. Without it they stay linked to the archived session.`,
+		Args: oneSessionIDArg,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if children != "" && children != "reparent" && children != "archive" {
+				return usageError{fmt.Errorf("--children must be reparent or archive, got %q", children)}
+			}
 			id, err := normalizeSessionID(args[0])
 			if err != nil {
 				return err
 			}
-			return ctx.killSession(cmd.Context(), cmd, id, opts)
+			return ctx.killSession(cmd.Context(), cmd, id, children, opts)
 		},
 	}
 	addSessionProjectFlag(cmd.Flags(), &opts.project, "Project id to scope the lookup")
 	ctx.bindJSON(cmd, &opts.json)
+	cmd.Flags().StringVar(&children, "children", "", "What happens to the live sessions it started: reparent or archive")
 	return cmd
 }
 
@@ -987,14 +999,14 @@ func (c *commandContext) getSession(ctx context.Context, cmd *cobra.Command, id 
 	return err
 }
 
-func (c *commandContext) killSession(ctx context.Context, cmd *cobra.Command, id string, opts sessionOptions) error {
+func (c *commandContext) killSession(ctx context.Context, cmd *cobra.Command, id, children string, opts sessionOptions) error {
 	if opts.project != "" {
 		if _, err := c.fetchScopedSession(ctx, id, opts.project); err != nil {
 			return err
 		}
 	}
 	var res killSessionResponse
-	req := killSessionRequest{CallerSessionID: strings.TrimSpace(os.Getenv("AO_SESSION_ID"))}
+	req := killSessionRequest{CallerSessionID: strings.TrimSpace(os.Getenv("AO_SESSION_ID")), Children: children}
 	if err := c.postJSON(ctx, "sessions/"+url.PathEscape(id)+"/kill", req, &res); err != nil {
 		return err
 	}

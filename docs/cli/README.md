@@ -672,6 +672,7 @@ the report. Re-running skips rows that already exist.
 | `ao session top`                    | `GET /api/v1/sessions` and `GET /api/v1/usage/sessions/memory`; memory per live session. |
 | `ao session tree`                   | `GET /api/v1/sessions`; sessions nested under the session that spawned them, terminated ones included. |
 | `ao session set-parent <id> <parent-id>` | `PATCH /api/v1/sessions/{id}/parent`; records which session started `<id>`, for sessions from before spawns recorded it. `--clear` removes the link. |
+| `ao session set-children <parent-id> <child-id>...` | `PATCH /api/v1/sessions/{child}/parent` for each child; set-parent for many sessions at once, reporting any it refuses. |
 | `ao session claim-pr [<id>] <pr-ref>` | `POST /api/v1/sessions/{id}/pr/claim`        |
 | `ao session fork <id> [--check]` | `POST /api/v1/sessions/{id}/fork`             |
 | `ao session switch <id> [agent]` / `--from <agent> [agent]` `[--model <m>] [--effort <e>] [--permission <p>] [--force] [-m <text>]` | `--from` lists via `GET /api/v1/sessions?active=true`; each switch is `POST /api/v1/sessions/{id}/provider-switch`, then `POST /api/v1/sessions/{id}/send` for `-m` |

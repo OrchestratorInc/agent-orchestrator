@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -80,5 +81,59 @@ func TestSessionSetParent_SendsParentOrClearsIt(t *testing.T) {
 		if _, _, err := executeCLI(t, deps, append([]string{"session", "set-parent"}, args...)...); ExitCode(err) != 2 {
 			t.Fatalf("set-parent %v: err=%v exit=%d, want usage error", args, err, ExitCode(err))
 		}
+	}
+}
+
+func TestSessionSetChildren_MovesEachAndReportsRefusals(t *testing.T) {
+	cfg := setConfigEnv(t)
+	var moved []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/v1/sessions/demo-3/parent" {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"error":{"code":"PARENT_SESSION_CYCLE","message":"A session cannot be its own ancestor"}}`)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/v1/sessions/") {
+			moved = append(moved, r.Method+" "+r.URL.Path)
+		}
+		_, _ = io.WriteString(w, `{"session":{"id":"x"}}`)
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+
+	out, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "session", "set-children", "demo-1", "demo-2", "demo-3", "demo-4")
+	if err == nil || ExitCode(err) != 1 {
+		t.Fatalf("err=%v exit=%d, want a runtime failure for the refused child", err, ExitCode(err))
+	}
+	if out != "demo-2 parent: demo-1\ndemo-4 parent: demo-1\n" || !strings.Contains(errOut, "demo-3") {
+		t.Fatalf("out=%q stderr=%q", out, errOut)
+	}
+	if want := []string{"PATCH /api/v1/sessions/demo-2/parent", "PATCH /api/v1/sessions/demo-4/parent"}; len(moved) != 2 || moved[0] != want[0] || moved[1] != want[1] {
+		t.Fatalf("requests = %v, want %v", moved, want)
+	}
+	if _, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "session", "set-children", "demo-1"); ExitCode(err) != 2 {
+		t.Fatalf("one argument: exit=%d, want usage error", ExitCode(err))
+	}
+}
+
+func TestSessionKill_SendsTheChildrenChoice(t *testing.T) {
+	cfg := setConfigEnv(t)
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		body = string(raw)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"ok":true,"sessionId":"demo-2","freed":true}`)
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+	deps := Deps{ProcessAlive: func(int) bool { return true }}
+
+	if _, _, err := executeCLI(t, deps, "session", "kill", "demo-2", "--children", "reparent"); err != nil || !strings.Contains(body, `"children":"reparent"`) {
+		t.Fatalf("kill --children reparent: err=%v body=%s", err, body)
+	}
+	if _, _, err := executeCLI(t, deps, "session", "kill", "demo-2", "--children", "orphan"); ExitCode(err) != 2 {
+		t.Fatalf("bad --children: exit=%d, want usage error", ExitCode(err))
 	}
 }

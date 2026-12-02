@@ -322,9 +322,9 @@ export function SessionArchiveShortcut({
 	const kill = useTerminateSession();
 	const { error, isPending } = useTerminateSessionState(session.id, session.hostId);
 
-	const confirmKill = ({ deleteArtifacts }: SessionArchiveChoice) => {
+	const confirmKill = ({ deleteArtifacts, children }: SessionArchiveChoice) => {
 		setConfirmOpen(false);
-		kill.mutate({ ...session, deleteArtifacts });
+		kill.mutate({ ...session, deleteArtifacts, children });
 		onKilled(session.workspaceId, orchestratorId);
 	};
 	useSessionShortcut("archive-session", () => {

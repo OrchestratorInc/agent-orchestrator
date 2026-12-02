@@ -102,6 +102,7 @@ type SessionService interface {
 	ExitAgent(ctx context.Context, id domain.SessionID) (sessionsvc.ExitAgentOutcome, error)
 	ResumeAgent(ctx context.Context, id domain.SessionID) (sessionsvc.ResumeAgentOutcome, error)
 	RequestKill(ctx context.Context, id domain.SessionID) (sessionmanager.KillResult, error)
+	SettleChildrenForArchive(ctx context.Context, id domain.SessionID, choice string) error
 	DeleteArtifacts(ctx context.Context, id domain.SessionID) error
 	RegisterArtifacts(ctx context.Context, id domain.SessionID, workingDir string, references []string) (sessionsvc.ArtifactRegistration, error)
 	UnregisterArtifact(ctx context.Context, id domain.SessionID, path string) error
@@ -2551,7 +2552,12 @@ func (c *SessionsController) kill(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
-	result, err := c.Svc.RequestKill(sessionsvc.WithActionCaller(r.Context(), in.CallerSessionID), sessionID(r))
+	ctx := sessionsvc.WithActionCaller(r.Context(), in.CallerSessionID)
+	if err := c.Svc.SettleChildrenForArchive(ctx, sessionID(r), in.Children); err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	result, err := c.Svc.RequestKill(ctx, sessionID(r))
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
