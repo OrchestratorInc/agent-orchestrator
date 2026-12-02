@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1120,6 +1121,94 @@ func TestListCarriesSimulatorBoots(t *testing.T) {
 	}
 	if boots["LISTED"] != "2026-11-25T01:00:00Z" || boots["EXTRA"] != "2026-11-20T09:00:00Z" {
 		t.Fatalf("boots = %v, want simctl's lastUsedAt for both", boots)
+	}
+}
+
+// emulatorPS is a process table with two running emulators: pixel started by
+// the hub (the launcher and the qemu process it runs) and small started as
+// `emulator @small`, beside a shell and a build that only mention an AVD.
+const emulatorPS = `  101 Wed Dec  2 10:00:00 2026     /sdk/emulator/emulator -avd pixel -no-window -port 5556
+  102 Wed Dec  2 10:00:01 2026     /sdk/emulator/qemu/darwin-aarch64/qemu-system-aarch64-headless -avd pixel -no-window -port 5556
+  201 Wed Dec  2 11:30:00 2026     /sdk/emulator/emulator @small
+  301 Wed Dec  2 09:00:00 2026     /bin/zsh -c emulator -avd other
+  302 Wed Dec  2 09:00:00 2026     ./gradlew installDebug -avd other
+garbage line
+`
+
+func TestEmulatorBootsReadTheEmulatorProcess(t *testing.T) {
+	p := New(Config{DataDir: t.TempDir()})
+	p.run = func(_ context.Context, name string, args ...string) ([]byte, error) {
+		if name != "ps" || !slices.Contains(args, "pid=,lstart=,args=") {
+			return nil, fmt.Errorf("unexpected %s %v", name, args)
+		}
+		return []byte(emulatorPS), nil
+	}
+	got := p.emulatorBoots(context.Background())
+	want := map[string]string{
+		"pixel": "pid:102 Wed Dec 2 10:00:01 2026", // the qemu process, not its launcher
+		"small": "pid:201 Wed Dec 2 11:30:00 2026",
+	}
+	if !maps.Equal(got, want) {
+		t.Fatalf("emulatorBoots = %v, want %v", got, want)
+	}
+	p.run = func(context.Context, string, ...string) ([]byte, error) { return nil, errors.New("no ps") }
+	if got := p.emulatorBoots(context.Background()); got != nil {
+		t.Fatalf("emulatorBoots without ps = %v, want nil (cannot tell)", got)
+	}
+}
+
+// A running emulator is listed with its process as its boot, so the device
+// service can tell AO's boot from a restart in Android Studio; a stopped one
+// has none.
+func TestListCarriesEmulatorBoots(t *testing.T) {
+	t.Setenv("ANDROID_HOME", t.TempDir())
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"simulators":[],"emulators":[
+{"id":"emulator-5556","name":"pixel","platform":"android","version":"API 36","booted":true},
+{"id":"tablet","name":"tablet","platform":"android","version":"API 36","booted":false}]}`)
+	}))
+	t.Cleanup(hub.Close)
+	p := New(Config{DataDir: t.TempDir()})
+	p.hub = &hubProcess{origin: hub.URL, token: "tok", done: make(chan struct{})}
+	p.run = func(_ context.Context, name string, _ ...string) ([]byte, error) {
+		if name == "ps" {
+			return []byte(emulatorPS), nil
+		}
+		return nil, errors.New("not here")
+	}
+	devices, err := p.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	boots := map[string]string{}
+	for _, d := range devices {
+		boots[d.ID] = d.BootID
+	}
+	if boots["emulator-5556"] != "pid:102 Wed Dec 2 10:00:01 2026" || boots["tablet"] != "" {
+		t.Fatalf("boots = %v, want the running emulator's process and none for the stopped one", boots)
+	}
+}
+
+// Booting an emulator returns the process the hub started as AO's boot.
+func TestBootRecordsTheEmulatorProcess(t *testing.T) {
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"ok":true,"id":"emulator-5556"}`)
+	}))
+	t.Cleanup(hub.Close)
+	p := New(Config{DataDir: t.TempDir()})
+	p.hub = &hubProcess{origin: hub.URL, token: "tok", done: make(chan struct{})}
+	p.run = func(_ context.Context, name string, _ ...string) ([]byte, error) {
+		if name == "ps" {
+			return []byte(emulatorPS), nil
+		}
+		return nil, errors.New("not here")
+	}
+	got, err := p.Boot(context.Background(), ports.DeviceInfo{ID: "pixel", Name: "pixel", Platform: ports.DevicePlatformAndroid})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ID != "emulator-5556" || got.BootID != "pid:102 Wed Dec 2 10:00:01 2026" {
+		t.Fatalf("Boot = %+v, want emulator-5556 on the hub's new emulator process", got)
 	}
 }
 
