@@ -18,6 +18,7 @@ import { isWebDistinctId } from "../../shared/cloud-account";
 import { DEFAULT_POSTHOG_HOST, DEFAULT_POSTHOG_PROJECT_KEY } from "../../shared/posthog-config";
 import { EDITOR_IDS } from "../../shared/editor-handoff";
 import { cloudPlan as cloudPlanValue, isPaidCloudPlan, type CloudPlan } from "../../shared/cloud-plan";
+import { cloudEnvironment, type CloudEnvironment } from "../../shared/cloud-environment";
 import type { TelemetryInstallContext } from "../../shared/telemetry";
 import { captureExceptionToSentry, initSentry } from "./sentry";
 import { reserveException } from "./reported-errors";
@@ -408,7 +409,28 @@ export function withTelemetryContext(properties: TelemetryProperties): Telemetry
 	// Anonymous until an AO Cloud sign-in identifies this install. Once signed in
 	// the flag is left to the SDK, which processes the identified person.
 	const currentAge = installTimestampMs === undefined ? undefined : Math.floor((Date.now() - installTimestampMs) / 86_400_000);
-	return { ...telemetryContext, ...cloudContext, ...properties, ...(currentAge === undefined || currentAge < 0 ? {} : { days_since_install: currentAge }), is_signed_in: cloudUser !== null, ...(cloudUser ? {} : { $process_person_profile: false }), install_id: installId };
+	return { ...telemetryContext, ...cloudContext, ...properties, ...(currentAge === undefined || currentAge < 0 ? {} : { days_since_install: currentAge }), is_signed_in: cloudUser !== null, ...(cloudUser ? {} : { $process_person_profile: false }), ...cloudEnvironmentProperties(), install_id: installId };
+}
+
+// Which AO Cloud this app is configured for (shared/cloud-environment.ts):
+// production, other or none, never the URL. Electron main derives it and hands
+// it over on the telemetry bootstrap and, when it changes or is learned after
+// launch, through setCloudEnvironmentContext. Absent until known.
+let currentCloudEnvironment: CloudEnvironment | undefined;
+// A value main sent after launch is newer than the bootstrap's.
+let cloudEnvironmentUpdated = false;
+
+function cloudEnvironmentProperties(): TelemetryProperties {
+	return currentCloudEnvironment ? { cloud_environment: currentCloudEnvironment } : {};
+}
+
+/** Applies cloud_environment from main to every later event and to the PostHog super properties. */
+export function setCloudEnvironmentContext(value: unknown): void {
+	const environment = cloudEnvironment(value);
+	if (!environment) return;
+	cloudEnvironmentUpdated = true;
+	currentCloudEnvironment = environment;
+	if (posthogReady && !analyticsOptedOut) posthog.register(cloudEnvironmentProperties());
 }
 
 // Who this install is. The GitHub login and AO Cloud user ID ride every event as
@@ -437,6 +459,7 @@ function registerBaseProperties(): void {
 		surface: "renderer",
 		...(githubLogin ? { github_actor: githubLogin } : {}),
 		...(cloudUser ? { ao_cloud_user_id: cloudUser.id } : {}),
+		...cloudEnvironmentProperties(),
 	});
 }
 
@@ -1690,6 +1713,7 @@ export async function initTelemetry(): Promise<boolean> {
 		if (analyticsOptedOut) return false;
 		telemetryContext = buildTelemetryContext(bootstrap.appVersion, bootstrap.platform, channel, bootstrap.install, bootstrap.experimentCohort);
 		installTimestampMs = bootstrap.installTimestampMs;
+		if (!cloudEnvironmentUpdated) currentCloudEnvironment = cloudEnvironment(bootstrap.cloudEnvironment) ?? currentCloudEnvironment;
 		if (bootstrap.daysSinceInstall !== undefined) telemetryContext.days_since_install = bootstrap.daysSinceInstall;
 		if (bootstrap.lifetimeSessions !== undefined) telemetryContext.lifetime_sessions = bootstrap.lifetimeSessions;
 		posthog = await loadPostHog();

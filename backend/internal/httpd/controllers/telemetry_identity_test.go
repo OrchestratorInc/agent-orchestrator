@@ -21,7 +21,8 @@ func (f fakeTelemetryIdentity) SetCloudUserID(context.Context, string) error { r
 func (f fakeTelemetryIdentity) MarkInstalledEvent(context.Context) (bool, error) {
 	return false, nil
 }
-func (f fakeTelemetryIdentity) SetGitHubLogin(string) {}
+func (f fakeTelemetryIdentity) SetGitHubLogin(string)            {}
+func (f fakeTelemetryIdentity) SetCloudEnvironment(string) error { return nil }
 
 func getTelemetryIdentity(t *testing.T, c *TelemetryIdentityController) map[string]any {
 	t.Helper()

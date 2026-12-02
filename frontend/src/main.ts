@@ -214,6 +214,8 @@ import { installCloudCpProxy } from "./main/cloud-cp-proxy";
 import { CLOUD_ANALYTICS_PATH, CLOUD_ANALYTICS_SYNC_FILE, CloudAnalyticsOptOutSync } from "./main/cloud-analytics-opt-out";
 import { clearFolderImports, isChosenFolder, registerCloudFolderPushIpc, rememberChosenFolder } from "./main/cloud-folder-push";
 import { createControlPlaneUrlResolver } from "./main/cloud-control-plane-url";
+import { cloudEnvironmentFor } from "./main/cloud-environment";
+import type { CloudEnvironment } from "./shared/cloud-environment";
 import { DEFAULT_POSTHOG_HOST, DEFAULT_POSTHOG_PROJECT_KEY } from "./shared/posthog-config";
 import { EXIT_FEEDBACK_EVENT_CHANNEL, EXIT_FEEDBACK_REQUEST_CHANNEL, EXIT_FEEDBACK_SECOND_CLOSE_CHANNEL, EXIT_FEEDBACK_STATE_CHANNEL, type ExitFeedbackRequest } from "./shared/exit-feedback";
 import { EXIT_FEEDBACK_MARKER, createExitFeedbackFacts, createExitFeedbackGate, createExitFeedbackSender, decideExitFeedback, parseExitFeedbackOverride } from "./main/exit-feedback";
@@ -419,6 +421,10 @@ let telemetryPolicyController: DesktopTelemetryController | null = null;
 // PostHog identity: the user-facing analytics opt-out (marker file shared with the
 // daemon) and the loopback hand-off of the signed-in AO Cloud user ID.
 const ANALYTICS_OPT_OUT_CHANGED_CHANNEL = "telemetry:analyticsOptOutChanged";
+// cloud_environment for the renderer when it changes, and the value last read
+// from the daemon (refreshCloudEnvironment).
+const CLOUD_ENVIRONMENT_CHANGED_CHANNEL = "telemetry:cloudEnvironmentChanged";
+let currentCloudEnvironment: CloudEnvironment | undefined;
 const telemetryIdentity = new TelemetryIdentityController(
 	desktopDataDir,
 	() => (daemonStatus.state === "ready" && daemonStatus.port ? `http://127.0.0.1:${daemonStatus.port}` : null),
@@ -1035,8 +1041,10 @@ function setDaemonStatus(nextStatus: DaemonStatus): void {
 	}
 	daemonStatus = nextStatus;
 	if (nextStatus.state === "ready") launchTiming.mark("daemonReady");
-	if (nextStatus.state === "ready") void telemetryIdentity.flush();
-	else telemetryIdentity.invalidate();
+	if (nextStatus.state === "ready") {
+		void telemetryIdentity.flush();
+		void refreshCloudEnvironment();
+	} else telemetryIdentity.invalidate();
 	getShellWebContents()?.send("daemon:status", daemonStatus);
 	if (nextStatus.state === "ready") {
 		establishBrowserRuntimeLink();
@@ -3926,6 +3934,9 @@ ipcMain.handle("telemetry:getBootstrap", async () => {
 	if (!bootstrap) return bootstrap;
 	const lifetimeSessions = await daemonLifetimeSessions();
 	if (lifetimeSessions !== null) bootstrap.lifetimeSessions = lifetimeSessions;
+	// Later changes reach the renderer on CLOUD_ENVIRONMENT_CHANGED_CHANNEL.
+	const environment = currentCloudEnvironment ?? await refreshCloudEnvironment();
+	if (environment) bootstrap.cloudEnvironment = environment;
 	// Start the renderer identified when this desktop is signed in to the same
 	// AO Cloud account the daemon durably recorded, so launch events (active,
 	// loaded, first open) are not sent under a throwaway anonymous ID. Only the
@@ -4688,6 +4699,26 @@ const cloudControlPlaneUrl = createControlPlaneUrlResolver(() =>
 	daemonStatus.state === "ready" && daemonStatus.port
 		? { baseUrl: `http://127.0.0.1:${daemonStatus.port}`, key: `${daemonStatus.port}:${daemonStatus.pid ?? ""}` }
 		: null);
+
+// cloud_environment on renderer and daemon events: which AO Cloud this app is
+// configured for (production, other or none), from the same control plane the
+// cloud client uses, never the URL. Unknown until the attached daemon has
+// reported it; read again on every daemon ready transition.
+async function refreshCloudEnvironment(): Promise<CloudEnvironment | undefined> {
+	let next: CloudEnvironment;
+	try {
+		next = cloudEnvironmentFor(await cloudControlPlaneUrl.configured());
+	} catch {
+		// No daemon attached, or its settings could not be read: keep what is known.
+		return currentCloudEnvironment;
+	}
+	void telemetryIdentity.setCloudEnvironment(next);
+	if (next !== currentCloudEnvironment) {
+		currentCloudEnvironment = next;
+		for (const shellContents of trustedShellWebContents.values()) if (!shellContents.isDestroyed()) shellContents.send(CLOUD_ENVIRONMENT_CHANGED_CHANNEL, next);
+	}
+	return next;
+}
 
 // Cloud sessions' agent browsers, served to the Browser panel's agent tabs.
 const cloudAgentProxy = createCloudAgentProxy(cloudDataDir, cloudControlPlaneUrl);

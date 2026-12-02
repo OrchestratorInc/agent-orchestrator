@@ -51,6 +51,7 @@ import type {
 	OpenSessionTargetResult,
 } from "./shared/editor-handoff";
 import type { TelemetryBootstrap } from "./shared/telemetry";
+import type { CloudEnvironment } from "./shared/cloud-environment";
 import type { CloudPlan } from "./shared/cloud-plan";
 import type { LaunchSteps, LaunchTimingStart, ResourceSummary } from "./shared/performance-telemetry";
 import {
@@ -699,6 +700,14 @@ const api = {
 			ipcRenderer.on("telemetry:analyticsOptOutChanged", wrapped);
 			return () => {
 				ipcRenderer.off("telemetry:analyticsOptOutChanged", wrapped);
+			};
+		},
+		/** cloud_environment changes after launch (a daemon that came up later or restarted). */
+		onCloudEnvironment: (listener: (environment: CloudEnvironment) => void) => {
+			const wrapped = (_event: unknown, environment: CloudEnvironment) => listener(environment);
+			ipcRenderer.on("telemetry:cloudEnvironmentChanged", wrapped);
+			return () => {
+				ipcRenderer.off("telemetry:cloudEnvironmentChanged", wrapped);
 			};
 		},
 		setCloudUser: (userId: string | null) => ipcRenderer.invoke("telemetry:setCloudUser", userId) as Promise<boolean | "unsupported">,

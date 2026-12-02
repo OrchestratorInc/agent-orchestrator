@@ -14,7 +14,7 @@ import { TelemetryBoundary } from "./components/TelemetryBoundary";
 import { CloudOnboardingGate } from "./components/CloudOnboardingGate";
 import { CloudNotificationRuntime } from "./components/CloudNotificationRuntime";
 import { TelemetryIdentityRuntime } from "./components/TelemetryIdentityRuntime";
-import { applyAnalyticsOptOut, applyRendererTelemetryPolicy, bindRendererErrorHandlers, clearRendererTelemetryQueues, initTelemetry, isDeniedEvent } from "./lib/telemetry";
+import { applyAnalyticsOptOut, applyRendererTelemetryPolicy, bindRendererErrorHandlers, clearRendererTelemetryQueues, initTelemetry, isDeniedEvent, setCloudEnvironmentContext } from "./lib/telemetry";
 import { aoBridge } from "./lib/bridge";
 import { startDaemonFailureTelemetry } from "./lib/daemon-telemetry";
 import { startUpdateTelemetry } from "./lib/update-telemetry";
@@ -60,6 +60,9 @@ aoBridge.telemetry.onAnalyticsOptOut((optedOut) => {
 	// opt-out is sent, and no time from while it was off is counted after.
 	discardUiUsage();
 });
+// Which AO Cloud this app is configured for, once main learns it after launch
+// (the telemetry bootstrap carries it when already known).
+aoBridge.telemetry.onCloudEnvironment(setCloudEnvironmentContext);
 
 if (import.meta.env.DEV) {
 	const w = window as never as Record<string, unknown>;

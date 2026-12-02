@@ -2,11 +2,15 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { lstat, mkdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import type { CloudEnvironment } from "../shared/cloud-environment";
 
 /** Same file the daemon's telemetry Identity reads (adapters/telemetry/identity.go). */
 export const TELEMETRY_OPT_OUT_FILE = "telemetry_opt_out";
 
 type Fetcher = (input: string, init: RequestInit) => Promise<Response>;
+
+/** The context-only fields the identity route takes, each sent on its own. */
+type TelemetryContextField = "plan" | "cloudEnvironment";
 
 /** The newest sequence the daemon applied, from the details of its 409. */
 async function daemonSequence(response: Response): Promise<number | null> {
@@ -47,16 +51,20 @@ export class TelemetryIdentityController {
 	// Stamped on every POST so the daemon can refuse one that was delayed in
 	// transit (a client timeout cannot recall it) until after a newer one landed.
 	private sequence = 0;
-	// The AO Cloud plan for the daemon's Sentry tag and sampling, in memory on
-	// both sides, so it is replayed to a restarted daemon like the user.
-	private plan: string | null = null;
-	private planPushed = true;
+	// Context the daemon takes from the desktop, each value from a fixed
+	// vocabulary and kept in memory on both sides, so it is replayed to a
+	// restarted daemon like the user: the AO Cloud plan (the daemon's Sentry tag
+	// and sampling) and the cloud environment (cloud_environment on its events).
+	private readonly context: Record<TelemetryContextField, { value: string | null; pushed: boolean }> = {
+		plan: { value: null, pushed: true },
+		cloudEnvironment: { value: null, pushed: true },
+	};
 	// Bumped on every invalidate, so a late answer from a daemon that already
-	// left `ready` cannot mark the plan pushed for the next one.
-	private planGeneration = 0;
-	// Orders plan-only POSTs on the daemon's own plan counter, apart from the
-	// identity sequence.
-	private planSequence = 0;
+	// left `ready` cannot mark a context value pushed for the next one.
+	private contextGeneration = 0;
+	// Orders context-only POSTs on the daemon's own context counter, apart from
+	// the identity sequence.
+	private contextSequence = 0;
 
 	constructor(
 		private readonly dataDir: string,
@@ -113,8 +121,8 @@ export class TelemetryIdentityController {
 	 * the next ready transition must replay the signed-in user.
 	 */
 	invalidate(): void {
-		this.planGeneration++;
-		if (this.plan !== null) this.planPushed = false;
+		this.contextGeneration++;
+		for (const field of Object.values(this.context)) if (field.value !== null) field.pushed = false;
 		if (!this.known) return;
 		this.pushed = false;
 		this.generation++;
@@ -170,47 +178,67 @@ export class TelemetryIdentityController {
 
 	/** Retries the hand-off; called when the daemon becomes ready. */
 	flush(): Promise<void> {
-		const run = this.queue.then(() => this.flushOnce()).then(() => this.flushPlan());
+		const run = this.queue
+			.then(() => this.flushOnce())
+			.then(() => this.flushContext("plan"))
+			.then(() => this.flushContext("cloudEnvironment"));
 		this.queue = run.catch(() => undefined);
 		return run;
 	}
 
 	/** Records the plan (already from the fixed vocabulary) and hands it to the daemon. */
 	setPlan(plan: string): Promise<void> {
-		// Only a delivered plan is skipped; a pending one is retried.
-		if (plan === this.plan && this.planPushed) return Promise.resolve();
-		this.plan = plan;
-		this.planPushed = false;
+		return this.setContext("plan", plan);
+	}
+
+	/**
+	 * Records the cloud environment (production, other or none; never a URL)
+	 * and hands it to the daemon, which stamps it on its events as
+	 * cloud_environment.
+	 */
+	setCloudEnvironment(environment: CloudEnvironment): Promise<void> {
+		return this.setContext("cloudEnvironment", environment);
+	}
+
+	private setContext(key: TelemetryContextField, value: string): Promise<void> {
+		const field = this.context[key];
+		// Only a delivered value is skipped; a pending one is retried.
+		if (value === field.value && field.pushed) return Promise.resolve();
+		field.value = value;
+		field.pushed = false;
 		return this.flush();
 	}
 
-	// A plan-only body on the identity route: no cloudUserId, so the daemon
-	// leaves the identity alone, and its own sequence, so a delayed older plan
-	// cannot replace a newer one.
-	private async flushPlan(): Promise<void> {
-		const plan = this.plan;
-		if (plan === null || this.planPushed) return;
+	// A context-only body on the identity route, one field at a time: no
+	// cloudUserId, so the daemon leaves the identity alone, and its own
+	// sequence, so a delayed older value cannot replace a newer one. Sent alone,
+	// a field an older daemon refuses (400) never costs the others.
+	private async flushContext(key: TelemetryContextField): Promise<void> {
+		const field = this.context[key];
+		const value = field.value;
+		if (value === null || field.pushed) return;
 		const base = this.origin();
 		if (!base) return;
-		const generation = this.planGeneration;
+		const generation = this.contextGeneration;
+		const stale = () => field.value !== value || this.contextGeneration !== generation;
 		try {
 			// As for the identity: a 409 on the first attempt means this process is
-			// behind the daemon's plan counter, so it jumps past it once.
+			// behind the daemon's context counter, so it jumps past it once.
 			for (let attempt = 0; attempt < 2; attempt++) {
-				this.planSequence = Math.max(this.planSequence + 1, Date.now());
-				const response = await this.request(base, "/internal/telemetry/identity", { method: "POST", body: { plan, sequence: this.planSequence } });
-				if (this.plan !== plan || this.planGeneration !== generation) return;
+				this.contextSequence = Math.max(this.contextSequence + 1, Date.now());
+				const response = await this.request(base, "/internal/telemetry/identity", { method: "POST", body: { [key]: value, sequence: this.contextSequence } });
+				if (stale()) return;
 				if (response.status === 409 && attempt === 0) {
 					const last = await daemonSequence(response);
 					if (last !== null) {
-						this.planSequence = Math.max(this.planSequence, last);
-						// Reading the body awaited: a newer plan, or a restart, leaves this one to the queued flush.
-						if (this.plan !== plan || this.planGeneration !== generation) return;
+						this.contextSequence = Math.max(this.contextSequence, last);
+						// Reading the body awaited: a newer value, or a restart, leaves this one to the queued flush.
+						if (stale()) return;
 						continue;
 					}
 				}
-				// A daemon without plan support refuses the field (400) or the route (404/405): nothing to retry.
-				this.planPushed = response.ok || response.status === 400 || response.status === 404 || response.status === 405;
+				// A daemon without support refuses the field (400) or the route (404/405): nothing to retry.
+				field.pushed = response.ok || response.status === 400 || response.status === 404 || response.status === 405;
 				return;
 			}
 		} catch {

@@ -13,16 +13,18 @@ export type ControlPlaneUrlResolver = () => Promise<string | null>;
  * Resolve the configured control-plane URL from the attached daemon, once per
  * attachment (a new daemon, or the same port with a new pid, asks again). A
  * failed read is not kept, so the next request asks again; null means no
- * daemon is attached or it names no control plane.
+ * daemon is attached or it names no control plane. configured() reads the same
+ * value but rejects when no daemon is attached or its settings could not be
+ * read, so its null means only that the daemon names no control plane.
  */
 export function createControlPlaneUrlResolver(
 	daemon: () => ControlPlaneDaemon | null,
 	fetchImpl: typeof fetch = (input, init) => fetch(input, init),
-): ControlPlaneUrlResolver {
+): ControlPlaneUrlResolver & { configured: () => Promise<string | null> } {
 	let cached: { key: string; url: Promise<string | null> } | undefined;
-	return () => {
+	const configured = (): Promise<string | null> => {
 		const current = daemon();
-		if (!current) return Promise.resolve(null);
+		if (!current) return Promise.reject(new Error("no daemon attached"));
 		if (cached?.key !== current.key) {
 			const entry = {
 				key: current.key,
@@ -39,8 +41,9 @@ export function createControlPlaneUrlResolver(
 				if (cached === entry) cached = undefined;
 			});
 		}
-		return cached.url.catch(() => null);
+		return cached.url;
 	};
+	return Object.assign(() => configured().catch(() => null), { configured });
 }
 
 /** Whether two control-plane base URLs name the same server and path. */

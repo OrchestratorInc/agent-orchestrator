@@ -34,6 +34,26 @@ describe("createControlPlaneUrlResolver", () => {
 	});
 });
 
+describe("createControlPlaneUrlResolver configured()", () => {
+	it("tells a daemon that names no control plane from one not attached or unreadable", async () => {
+		let daemon: { baseUrl: string; key: string } | null = null;
+		const fetchImpl = vi.fn()
+			.mockRejectedValueOnce(new Error("connection refused"))
+			.mockResolvedValueOnce(settings(""))
+			.mockResolvedValueOnce(settings("https://cloud.example.test"));
+		const resolve = createControlPlaneUrlResolver(() => daemon, fetchImpl as unknown as typeof fetch);
+		await expect(resolve.configured()).rejects.toThrow();
+		daemon = { baseUrl: "http://127.0.0.1:3001", key: "a" };
+		await expect(resolve.configured()).rejects.toThrow("connection refused");
+		await expect(resolve.configured()).resolves.toBeNull();
+		// The plain resolver shares the cached read.
+		await expect(resolve()).resolves.toBeNull();
+		daemon = { baseUrl: "http://127.0.0.1:3001", key: "b" };
+		await expect(resolve.configured()).resolves.toBe("https://cloud.example.test");
+		expect(fetchImpl).toHaveBeenCalledTimes(3);
+	});
+});
+
 describe("sameControlPlaneUrl", () => {
 	it("matches the same origin and path, ignoring trailing slashes and case in the host", () => {
 		expect(sameControlPlaneUrl("https://api.aoagents.dev", "https://api.aoagents.dev/")).toBe(true);

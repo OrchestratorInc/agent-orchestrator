@@ -116,6 +116,45 @@ describe("initTelemetry recovery", () => {
 		expect(spawn?.[1]?.project_key).toBe(LOCAL_MY_APP_DIGEST);
 	});
 
+	it("carries the cloud environment from main on every event and as a super property", async () => {
+		const captureRendererEvent = await initializedUpdateCapture({ cloudEnvironment: "production" });
+		expect(posthogStub.register.mock.calls.some(([properties]) => properties?.cloud_environment === "production")).toBe(true);
+		expect(await captureRendererEvent("ao.agents.missing", { reason: "none_installed" })).toBe(true);
+		expect(posthogStub.capture.mock.calls.at(-1)?.[1]?.cloud_environment).toBe("production");
+
+		// Main learns a new value after launch (a daemon that came up later).
+		const { setCloudEnvironmentContext } = await import("./telemetry");
+		setCloudEnvironmentContext("other");
+		expect(posthogStub.register).toHaveBeenLastCalledWith({ cloud_environment: "other" });
+		// Only the vocabulary is taken; a URL never is.
+		setCloudEnvironmentContext("https://cloud.example.test");
+		expect(await captureRendererEvent("ao.routes.viewed", { surface: "home" })).toBe(true);
+		const properties = posthogStub.capture.mock.calls.at(-1)?.[1];
+		expect(properties?.cloud_environment).toBe("other");
+		expect(JSON.stringify(properties)).not.toContain("example.test");
+	});
+
+	it("sends no cloud environment until main knows it, and none outside the vocabulary", async () => {
+		const captureRendererEvent = await initializedUpdateCapture({ cloudEnvironment: "https://cloud.example.test" });
+		expect(await captureRendererEvent("ao.agents.missing", { reason: "none_installed" })).toBe(true);
+		expect(posthogStub.capture.mock.calls.at(-1)?.[1]).not.toHaveProperty("cloud_environment");
+		expect(posthogStub.register.mock.calls.some(([properties]) => "cloud_environment" in (properties ?? {}))).toBe(false);
+	});
+
+	it("keeps a cloud environment main sent during init over the bootstrap's older one", async () => {
+		localStorage.clear();
+		mockPosthog();
+		let release = () => {};
+		mockBridge({ cloudEnvironment: "none" }, new Promise<void>((resolve) => { release = resolve; }));
+		const { captureRendererEvent, initTelemetry, setCloudEnvironmentContext } = await import("./telemetry");
+		const init = initTelemetry();
+		setCloudEnvironmentContext("production");
+		release();
+		expect(await init).toBe(true);
+		expect(await captureRendererEvent("ao.agents.missing", { reason: "none_installed" })).toBe(true);
+		expect(posthogStub.capture.mock.calls.at(-1)?.[1]?.cloud_environment).toBe("production");
+	});
+
 	it("sends an onboarding event from a closing window at once by sendBeacon, sanitized", async () => {
 		await initializedUpdateCapture();
 		const { captureRendererEventOnUnload } = await import("./telemetry");

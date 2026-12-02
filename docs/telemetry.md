@@ -257,6 +257,16 @@ Orchestrator.inc sends structured events in a few broad categories:
   container marker files. A development container has `is_ci: false` and
   `is_container: true`; CI inside a container has both true. Only the booleans
   are sent, never the variables themselves
+- Which AO Cloud the app is configured for, as `cloud_environment` on every
+  desktop and daemon event: `production` when it uses the AO Cloud API a
+  release build ships with, `other` for any other configured AO Cloud (a
+  development or test build pointed elsewhere), and `none` when no AO Cloud is
+  configured. Only that word is sent, never the address. The desktop app works
+  it out from the AO Cloud address the daemon is configured with and hands it
+  to the daemon over the local identity route, as it does the AO Cloud plan;
+  the daemon adds it to its events from then on, so a daemon started without
+  the desktop app sends none. It lets analysis leave out events from builds
+  that are not using the production AO Cloud
 - If you are signed in to AO Cloud: your AO Cloud user ID on every
   desktop and daemon event, and a PostHog person profile holding your email
   address, AO Cloud user ID, and GitHub username. The email is set at sign-in
@@ -2210,6 +2220,7 @@ renamed event. Events not listed keep their names.
 | (new) | `ao.surfaces.viewed`, `ao.features.first_used`, `ao.ui.usage_summary`, `ao.ui.error_shown`, `ao.ui.rage_clicked` (see "UI usage") |
 | (new) | `ao.sessions.first_output` with `first_output_ms` (see "How sessions start and end") |
 | (new property) | `project_key` on every event that carries `project_id_hash` (salted per install for a local project); `session_id_hash` on `ao.orchestrators.spawned` and on an asynchronous start's `ao.sessions.spawn_failed` and `ao.sessions.spawn_cancelled` |
+| (new property) | `cloud_environment` (`production`, `other` or `none`) on every desktop and daemon event |
 | (new, AO Cloud) | `cloud.*` server-side product events (see "AO Cloud server-side product events") |
 
 

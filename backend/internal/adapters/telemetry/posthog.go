@@ -803,6 +803,12 @@ func (s *PostHogSink) propertiesWithCount(ev ports.TelemetryEvent, lifetimeSessi
 		// The durable binding (telemetry_bound_user) restores a sign-in across
 		// restarts, so no binding means not signed in on this install.
 		props["is_signed_in"] = s.ident.Snapshot().CloudUserID != ""
+		// Which AO Cloud the desktop is configured for (production, other or
+		// none), once the desktop has handed it off; never the URL. A payload
+		// cannot set it: this runs after the payload's allowlisted fields.
+		if env := s.ident.CloudEnvironment(); env != "" {
+			props["cloud_environment"] = env
+		}
 	}
 	return props
 }

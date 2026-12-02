@@ -3,6 +3,7 @@ package telemetry
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"maps"
@@ -830,5 +831,39 @@ func TestFirstOutputPayloadIsDurationAndCategoriesOnly(t *testing.T) {
 		if got[key] != value {
 			t.Fatalf("%s = %#v, want %#v", key, got[key], value)
 		}
+	}
+}
+
+// cloud_environment rides every daemon event once the desktop handed it off;
+// before that, or from a payload, it is never set.
+func TestDaemonEventsCarryTheHandedOffCloudEnvironment(t *testing.T) {
+	ident, err := NewIdentity(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sink := &PostHogSink{ident: ident}
+	ev := ports.TelemetryEvent{Name: "ao.sessions.spawned", Payload: map[string]any{"cloud_environment": "production", "kind": "worker"}}
+	if props := sink.properties(ev); props["cloud_environment"] != nil {
+		t.Fatalf("cloud_environment before the hand-off = %#v, want none", props["cloud_environment"])
+	}
+	for _, env := range []string{ports.CloudEnvironmentProduction, ports.CloudEnvironmentOther, ports.CloudEnvironmentNone} {
+		if err := ident.SetCloudEnvironment(env); err != nil {
+			t.Fatalf("SetCloudEnvironment(%q) = %v", env, err)
+		}
+		if got := sink.properties(ev)["cloud_environment"]; got != env {
+			t.Fatalf("cloud_environment = %#v, want %q", got, env)
+		}
+		if got := sink.properties(ports.TelemetryEvent{Name: "ao.daemon.started"})["cloud_environment"]; got != env {
+			t.Fatalf("cloud_environment on another event = %#v, want %q", got, env)
+		}
+	}
+	// Only the vocabulary is kept; a URL or other value leaves the last one.
+	for _, bad := range []string{"https://cloud.example.test", "staging", ""} {
+		if err := ident.SetCloudEnvironment(bad); !errors.Is(err, ports.ErrInvalidCloudEnvironment) {
+			t.Fatalf("SetCloudEnvironment(%q) = %v, want ErrInvalidCloudEnvironment", bad, err)
+		}
+	}
+	if got := sink.properties(ev)["cloud_environment"]; got != ports.CloudEnvironmentNone {
+		t.Fatalf("cloud_environment after refused values = %#v, want none", got)
 	}
 }
