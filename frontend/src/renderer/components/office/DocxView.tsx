@@ -12,6 +12,17 @@ const FRAME = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv
 const PAGE_STYLE = ".docx-wrapper{background:transparent!important;padding:12px!important}";
 const PAGE_GAP = 24;
 
+let library: Promise<typeof import("docx-preview")> | null = null;
+
+/** Loads the renderer on first use; a load that failed is tried again. */
+function loadLibrary(): Promise<typeof import("docx-preview")> {
+	library ??= import("docx-preview").catch((error: unknown) => {
+		library = null;
+		throw error;
+	});
+	return library;
+}
+
 /** A Word document's pages, shrunk to the pane's width when they are wider. */
 export function DocxView({ bytes, onError, onShown, path }: {
 	bytes: Uint8Array;
@@ -59,7 +70,7 @@ export function DocxView({ bytes, onError, onShown, path }: {
 		frameDocument.addEventListener("auxclick", onClick);
 		frameDocument.addEventListener("keydown", onKeyDown);
 		void (async () => {
-			const { renderAsync } = await import("docx-preview");
+			const { renderAsync } = await loadLibrary();
 			if (cancelled) return;
 			// Drawn aside first, so a document superseded while drawing never shows.
 			const drawn = frameDocument.createElement("div");
