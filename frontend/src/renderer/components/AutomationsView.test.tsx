@@ -1620,6 +1620,25 @@ describe("AO Cloud automations", () => {
 		expect(mocks.createCloud.mock.calls[0][0]).not.toHaveProperty("model");
 	});
 
+	it("lets an agent-only switch save when AO Cloud's model list for that agent cannot be read", async () => {
+		const user = userEvent.setup();
+		mocks.cloudAvailable = true;
+		mocks.cloudCatalogGap = "failed";
+		mocks.cloudAutomations = [{ ...cloudAutomation, canEdit: true, runAs: { userId: "u1", displayName: "Me" } }];
+		mocks.updateCloud.mockReset();
+		mocks.updateCloud.mockResolvedValue({});
+		renderView();
+		const details = await openCloudDetails(user, "Nightly debt");
+		await user.click(within(details).getByRole("button", { name: "Edit Nightly debt" }));
+		const dialog = screen.getByRole("dialog", { name: "Edit automation" });
+		await choose(user, dialog, "Agent", /Claude Code/);
+		const save = within(dialog).getByRole("button", { name: "Save changes" });
+		await waitFor(() => expect(save).toBeEnabled());
+		await user.click(save);
+		await waitFor(() => expect(mocks.updateCloud).toHaveBeenCalledTimes(1));
+		expect(mocks.updateCloud.mock.calls[0][0]).toMatchObject({ id: "c1", body: { harness: "claude-code" } });
+	});
+
 	it("saves a rename of a cloud automation whose saved model AO Cloud no longer lists", async () => {
 		const user = userEvent.setup();
 		mocks.cloudAvailable = true;

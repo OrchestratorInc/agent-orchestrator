@@ -1307,7 +1307,8 @@ function AutomationFormDialog({
 	// AO Cloud validates a model at the harness boundary and runs the agent's
 	// default in place of one it lacks, so a cloud form is held only by a model or
 	// effort the person changed: never by an unreadable list or a saved pick.
-	const cloudTuningUnchanged = isCloud && !cloudTuningTouched;
+	// An agent alone (no model or effort) runs its defaults, which need no readable list.
+	const cloudTuningUnchanged = isCloud && (!cloudTuningTouched || (!model && !effort));
 	const tuningBlocks = !modelValid && !cloudTuningUnchanged;
 	// The agent the picker shows: AO Cloud's (one logged in to AO Cloud), or this computer's.
 	const pickerHarness = isCloud ? cloudHarness ?? "" : selectedHarness;
