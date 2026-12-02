@@ -4768,13 +4768,15 @@ const cloudCpProxy = installCloudCpProxy(cloudDataDir, cloudControlPlaneUrl);
 cloudAnalyticsOptOut = new CloudAnalyticsOptOutSync({
 	stateFile: path.join(desktopDataDir, CLOUD_ANALYTICS_SYNC_FILE),
 	isOptedOut: () => telemetryIdentity.isOptedOut(),
-	send: async (optedOut) => {
+	send: async (optedOut, userId) => {
 		const baseUrl = await cloudControlPlaneUrl();
 		if (!baseUrl) throw new Error("No Orchestrator Cloud control plane is configured.");
+		// Pinned to the account the value is for: if another account signed in
+		// meanwhile, the proxy answers 401 instead of using that one's token.
 		const response = await cloudCpProxy.request({
 			baseUrl, path: CLOUD_ANALYTICS_PATH, method: "PUT",
 			headers: { "Content-Type": "application/json" }, body: JSON.stringify({ optedOut }),
-		});
+		}, { userId });
 		return response.status;
 	},
 });

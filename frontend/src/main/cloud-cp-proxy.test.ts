@@ -198,6 +198,29 @@ describe("the user's data retention", () => {
 	});
 });
 
+// The analytics opt-out is sent for one account: a request made for it must
+// never go out with the token of another account that signed in meanwhile.
+describe("a request pinned to an account", () => {
+	it("asks for that account's token and answers 401 unsent when another is signed in", async () => {
+		const fetchImpl = vi.fn(async () => new Response("{}", { status: 200 }));
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: fetchImpl as unknown as typeof fetch });
+		const target = { baseUrl: "https://cp.example.com", path: "/api/cloud/v1/me/analytics", method: "PUT", body: JSON.stringify({ optedOut: false }) };
+
+		tokenMock.mockResolvedValueOnce(null);
+		const refused = await proxy.request(target, { userId: "user_A" });
+		expect(tokenMock).toHaveBeenLastCalledWith("/data", "user_A");
+		expect(refused.status).toBe(401);
+		expect(fetchImpl).not.toHaveBeenCalled();
+
+		const sent = await proxy.request(target, { userId: "user_A" });
+		expect(sent.status).toBe(200);
+		expect(fetchImpl).toHaveBeenCalledTimes(1);
+		// An unpinned request asks for whichever account is signed in.
+		await proxy.request(target);
+		expect(tokenMock).toHaveBeenLastCalledWith("/data", undefined);
+	});
+});
+
 // A connect timeout or a dropped network is the user being offline or Cloud
 // being unreachable, not an app fault: it still rejects to the renderer with
 // fetch's own text, but as an expected IPC error that is not sent to Sentry

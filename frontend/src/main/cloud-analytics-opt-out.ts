@@ -17,8 +17,22 @@ const CLOUD_USER_ID = /^[A-Za-z0-9_-]{1,64}$/;
 // An older control plane that has no such route, or one that cannot keep it
 // (the same answers the data retention setting treats as "not offered").
 const UNSUPPORTED_STATUSES = new Set([404, 405, 501]);
+// The accounts the record keeps, newest last. One person rarely signs in to
+// more; an account dropped past this keeps whatever AO Cloud last acknowledged.
+const MAX_ACKNOWLEDGED_ACCOUNTS = 32;
 
-type Acknowledged = { userId: string; optedOut: boolean };
+/** What AO Cloud acknowledged, per account: the record is keyed by account. */
+type AcknowledgedRecord = { accounts: Record<string, boolean> };
+
+/**
+ * Whether sending the same request again can succeed: a network failure,
+ * 401, 408, 429 or 5xx can; any other 4xx is a refusal that only a new
+ * sign-in can change. This is the usual client retry rule (the AWS SDK and
+ * Google API retry policies).
+ */
+function retryableStatus(status: number): boolean {
+	return status >= 500 || status === 401 || status === 408 || status === 429 || status < 400;
+}
 
 export interface CloudAnalyticsOptOutOptions {
 	/** Absolute path of the sync record (CLOUD_ANALYTICS_SYNC_FILE under the data dir). */
@@ -26,11 +40,12 @@ export interface CloudAnalyticsOptOutOptions {
 	/** The desktop's "Share usage analytics" switch: true when it is off. */
 	isOptedOut: () => boolean;
 	/**
-	 * PUTs `{ optedOut }` for the signed-in account through the main-process
-	 * Cloud proxy. Resolves with the HTTP status; rejects when AO Cloud cannot
-	 * be reached.
+	 * PUTs `{ optedOut }` for userId through the main-process Cloud proxy, with
+	 * that account's token only: when another account is signed in by the time
+	 * the token is read, it answers 401 unsent. Resolves with the HTTP status;
+	 * rejects when AO Cloud cannot be reached.
 	 */
-	send: (optedOut: boolean) => Promise<number>;
+	send: (optedOut: boolean, userId: string) => Promise<number>;
 	retryDelaysMs?: readonly number[];
 	setTimer?: (run: () => void, ms: number) => unknown;
 	clearTimer?: (handle: unknown) => void;
@@ -46,19 +61,22 @@ export interface CloudAnalyticsOptOutOptions {
  * - It is sent at sign-in (and at launch while signed in), whenever the switch
  *   changes, and replayed while it has not been acknowledged: on a backoff in
  *   this run, then at the next launch, sign-in or change.
- * - It is sent only on change. What AO Cloud acknowledged for which account is
- *   kept on disk, so a launch with nothing new sends nothing.
+ * - It is sent only on change. What AO Cloud acknowledged is kept on disk per
+ *   account, so a launch with nothing new sends nothing, and one account
+ *   signing in does not erase what another was sent.
  * - Turning analytics back on is sent only to take back an opt-out this
  *   desktop sent for that account. A desktop that was never opted out does not
  *   overwrite an opt-out the person made elsewhere: consent comes back only
  *   by their own act.
- * - An older control plane without the route (404) is never surfaced; the
- *   next sign-in tries again.
+ * - An older control plane without the route (404), or a refusal that sending
+ *   again cannot change (a 4xx other than 401, 408 and 429), is never
+ *   surfaced; the next sign-in tries again.
  * - Signed out, nothing is sent.
  */
 export class CloudAnalyticsOptOutSync {
 	private userId: string | null = null;
-	// The account whose control plane does not offer the route, until the next sign-in.
+	// The account whose control plane does not offer the route, or refused the
+	// value for good, until the next sign-in.
 	private unsupportedFor: string | null = null;
 	private queue: Promise<void> = Promise.resolve();
 	private retryTimer: unknown = null;
@@ -86,7 +104,12 @@ export class CloudAnalyticsOptOutSync {
 	 * control plane that did not offer the route before.
 	 */
 	signedIn(userId: string, newSignIn = false): Promise<void> {
-		if (!CLOUD_USER_ID.test(userId)) return Promise.resolve();
+		// An account this cannot name is treated as signed out, so a send never
+		// goes out for the account that was signed in before it.
+		if (!CLOUD_USER_ID.test(userId)) {
+			this.signedOut();
+			return Promise.resolve();
+		}
 		if (userId !== this.userId || newSignIn) {
 			this.unsupportedFor = null;
 			this.cancelRetry();
@@ -122,8 +145,7 @@ export class CloudAnalyticsOptOutSync {
 		const userId = this.userId;
 		if (userId === null || this.unsupportedFor === userId) return;
 		const optedOut = this.options.isOptedOut();
-		const acknowledged = await this.readAcknowledged();
-		const known = acknowledged?.userId === userId ? acknowledged.optedOut : undefined;
+		const known = (await this.readAcknowledged()).accounts[userId];
 		// AO Cloud already has this value for the account, or it is an opt-in
 		// that takes back nothing this desktop sent.
 		if (known === optedOut || (!optedOut && known !== true)) {
@@ -133,8 +155,11 @@ export class CloudAnalyticsOptOutSync {
 		if (this.userId !== userId) return;
 		let status: number;
 		try {
-			status = await this.options.send(optedOut);
+			status = await this.options.send(optedOut, userId);
 		} catch {
+			// Signed out, or another account signed in, while the request was
+			// out: nothing is replayed for this one.
+			if (this.userId !== userId) return;
 			// Offline or AO Cloud unreachable: replay later.
 			this.scheduleRetry();
 			return;
@@ -142,7 +167,7 @@ export class CloudAnalyticsOptOutSync {
 		// Another account signed in while the request was out: its own sign-in
 		// decides what it needs.
 		if (this.userId !== userId) return;
-		if (UNSUPPORTED_STATUSES.has(status)) {
+		if (UNSUPPORTED_STATUSES.has(status) || !retryableStatus(status)) {
 			this.unsupportedFor = userId;
 			this.cancelRetry();
 			return;
@@ -152,7 +177,7 @@ export class CloudAnalyticsOptOutSync {
 			return;
 		}
 		this.cancelRetry();
-		await this.writeAcknowledged({ userId, optedOut });
+		await this.writeAcknowledged(userId, optedOut);
 		// The switch moved while the request was out: the newest value wins.
 		if (this.options.isOptedOut() !== optedOut) void this.sync();
 	}
@@ -174,21 +199,30 @@ export class CloudAnalyticsOptOutSync {
 		this.retryAttempt = 0;
 	}
 
-	private async readAcknowledged(): Promise<Acknowledged | null> {
+	private async readAcknowledged(): Promise<AcknowledgedRecord> {
+		// No prototype, so no account ID can read or shadow an inherited key.
+		const accounts = Object.create(null) as Record<string, boolean>;
 		try {
-			const parsed = JSON.parse(await readFile(this.options.stateFile, "utf8")) as Partial<Acknowledged>;
-			if (typeof parsed.userId === "string" && CLOUD_USER_ID.test(parsed.userId) && typeof parsed.optedOut === "boolean") {
-				return { userId: parsed.userId, optedOut: parsed.optedOut };
+			const parsed = JSON.parse(await readFile(this.options.stateFile, "utf8")) as { accounts?: unknown };
+			if (parsed.accounts !== null && typeof parsed.accounts === "object" && !Array.isArray(parsed.accounts)) {
+				for (const [userId, optedOut] of Object.entries(parsed.accounts as Record<string, unknown>)) {
+					if (CLOUD_USER_ID.test(userId) && typeof optedOut === "boolean") accounts[userId] = optedOut;
+				}
 			}
 		} catch {
 			// Missing or unreadable: nothing acknowledged, so the value is sent again.
 		}
-		return null;
+		return { accounts };
 	}
 
-	private async writeAcknowledged(record: Acknowledged): Promise<void> {
+	private async writeAcknowledged(userId: string, optedOut: boolean): Promise<void> {
 		const file = this.options.stateFile;
 		const tmp = `${file}.tmp`;
+		const { accounts } = await this.readAcknowledged();
+		// Newest last; the oldest accounts go past the cap.
+		delete accounts[userId];
+		accounts[userId] = optedOut;
+		const record: AcknowledgedRecord = { accounts: Object.fromEntries(Object.entries(accounts).slice(-MAX_ACKNOWLEDGED_ACCOUNTS)) };
 		try {
 			await mkdir(path.dirname(file), { recursive: true });
 			await writeFile(tmp, `${JSON.stringify(record)}\n`, { mode: 0o600 });
