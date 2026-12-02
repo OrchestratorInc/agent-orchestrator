@@ -11,6 +11,7 @@ import type { components } from "../../api/schema";
 import { apiClient, apiErrorCode } from "../lib/api-client";
 import { forgetBotSetup } from "../lib/bot-setup";
 import { latestBotMessagePreview, type BotMessagePreview } from "../lib/bot-message-preview";
+import { clearBotDeleting, isBotDeleting, markBotDeleting } from "../stores/bot-pending-store";
 
 export type Bot = components["schemas"]["BotResponse"];
 export type BotRepo = components["schemas"]["BotRepoResponse"];
@@ -168,22 +169,33 @@ export function useReplaceBotRepos() {
 	});
 }
 
-/** Deletes a bot: every session stops, its folder and row go. Sessions stay in history. */
-export function useDeleteBot() {
+/**
+ * Deletes a bot without making the user wait: its row shows Deleting… at once
+ * and goes when the API is done (every session stops, its folder and row go;
+ * sessions stay in history). A failure brings the row back and calls
+ * `onFailed` with the error. Safe to call from a component that unmounts.
+ */
+export function useDeleteBotInBackground() {
 	const queryClient = useQueryClient();
-	return useMutation({
-		mutationFn: async (botId: string) => {
-			const { error } = await apiClient.DELETE("/api/v1/bots/{botId}", { params: { path: { botId } } });
-			if (error) throw error;
-			return botId;
-		},
-		onSuccess: (botId) => {
+	return (botId: string, onFailed: (error: unknown) => void) => {
+		if (isBotDeleting(botId)) return;
+		markBotDeleting(botId);
+		void (async () => {
+			try {
+				const { error } = await apiClient.DELETE("/api/v1/bots/{botId}", { params: { path: { botId } } });
+				if (error) throw error;
+			} catch (error) {
+				clearBotDeleting(botId);
+				onFailed(error);
+				return;
+			}
 			forgetBotSetup(botId);
 			queryClient.setQueryData<Bot[]>(botsQueryKey, (bots) => bots?.filter((bot) => bot.id !== botId));
 			queryClient.removeQueries({ queryKey: botQueryKey(botId) });
-			return queryClient.invalidateQueries({ queryKey: botsQueryKey });
-		},
-	});
+			clearBotDeleting(botId);
+			void queryClient.invalidateQueries({ queryKey: botsQueryKey });
+		})();
+	};
 }
 
 /** A bot's repos as the PUT body expects them, keeping each repo's name and setup. */

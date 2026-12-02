@@ -1,12 +1,13 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useRouter } from "@tanstack/react-router";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { apiErrorMessage } from "../lib/api-client";
 import { quickBotDefaults } from "../lib/bots";
 import { openBotOnboarding } from "../stores/bot-onboarding-store";
 import { useUiStore } from "../stores/ui-store";
-import { type Bot, botsQueryOptions, useCreateBot } from "./useBots";
+import { addCreatingBot, removeCreatingBot, useBotPendingStore } from "../stores/bot-pending-store";
+import { type Bot, botsQueryKey, botsQueryOptions, useCreateBot } from "./useBots";
 import { botAgentSettings, useDefaultBotAgent } from "./useDefaultBotAgent";
 
 /** Opens a bot's chat, with the right panel when its details are worth a look. */
@@ -18,11 +19,16 @@ export function useOpenBot() {
 
 /**
  * Quick create: a bot with defaults (the next "Bot N", the next unused colour,
- * the default agent), then its page, where it asks its role and repos.
+ * the default agent), then its page, where it asks its role and repos. The API
+ * takes a while (it starts the bot's home session), so the sidebar shows a
+ * Creating… row at once and more bots can be started meanwhile; each takes
+ * a name and colour none of the others has. The new bot's page opens only if
+ * the user is still where they started it.
  */
 export function useQuickCreateBot() {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
+	const router = useRouter();
 	const create = useCreateBot();
 	const openBot = useOpenBot();
 	const { agent } = useDefaultBotAgent();
@@ -38,30 +44,43 @@ export function useQuickCreateBot() {
 			setError(t("bots.noAgent"));
 			return undefined;
 		}
+		const startedAt = router.state?.location.href;
+		const key = crypto.randomUUID();
 		try {
 			const bots = await queryClient.fetchQuery({ ...botsQueryOptions, staleTime: 0 });
-			const bot = await create.mutateAsync({ ...quickBotDefaults(bots), settings: botAgentSettings(agent) });
-			await openBot(bot.id);
+			const defaults = quickBotDefaults([...bots, ...useBotPendingStore.getState().creating]);
+			addCreatingBot({ key, name: defaults.name, color: defaults.color });
+			const bot = await create.mutateAsync({ ...defaults, settings: botAgentSettings(agent) });
+			// The list has the bot before its Creating… row goes, so the row never blinks.
+			queryClient.setQueryData<Bot[]>(botsQueryKey, (list) => (list && !list.some((item) => item.id === bot.id) ? [...list, bot] : list));
+			removeCreatingBot(key);
+			if (router.state?.location.href === startedAt) await openBot(bot.id);
 			return bot;
 		} catch (err) {
 			setError(apiErrorMessage(err, t("bots.createFailed")));
 			return undefined;
+		} finally {
+			removeCreatingBot(key);
 		}
 	};
-	return { quickCreate, pending: create.isPending, error };
+	return { quickCreate, error };
 }
 
-/** The + entry: the guided onboarding for the first bot, quick create after that. */
+/**
+ * The + entry: the guided onboarding for the first bot, quick create after
+ * that. Always available, whatever other bots are doing.
+ */
 export function useStartBotCreation() {
 	const queryClient = useQueryClient();
 	const quick = useQuickCreateBot();
 	const start = async () => {
 		const bots = await queryClient.fetchQuery({ ...botsQueryOptions, staleTime: 0 }).catch(() => undefined);
-		if (!bots || bots.length === 0) {
+		const creating = useBotPendingStore.getState().creating.length > 0;
+		if (!creating && (!bots || bots.length === 0)) {
 			openBotOnboarding();
 			return;
 		}
 		await quick.quickCreate();
 	};
-	return { start, pending: quick.pending, error: quick.error };
+	return { start, error: quick.error };
 }

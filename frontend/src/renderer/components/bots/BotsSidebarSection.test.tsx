@@ -15,7 +15,7 @@ vi.mock("@tanstack/react-router", () => ({
 		select({ location: { pathname: state.pathname } }),
 }));
 vi.mock("../../hooks/useBotsExperience", () => ({ useBotsExperience: () => state.enabled }));
-vi.mock("../../hooks/useBotCreation", () => ({ useStartBotCreation: () => ({ start, pending: false }) }));
+vi.mock("../../hooks/useBotCreation", () => ({ useStartBotCreation: () => ({ start }) }));
 vi.mock("../../hooks/useBots", () => ({
 	useBots: () => ({ data: state.bots }),
 	useBotLastMessage: (homeSessionId?: string) => ({ data: homeSessionId ? lastMessages[homeSessionId] ?? null : null }),
@@ -25,6 +25,7 @@ vi.mock("./DeleteBotDialog", () => ({
 		open ? <div role="dialog">Delete {bot.name}?</div> : null,
 }));
 
+import { useBotPendingStore } from "../../stores/bot-pending-store";
 import { TooltipProvider } from "../ui/tooltip";
 import { BotsSidebarSection, type BotsSectionHeaderProps } from "./BotsSidebarSection";
 
@@ -54,6 +55,7 @@ describe("BotsSidebarSection", () => {
 		state.enabled = true;
 		state.pathname = "/";
 		state.bots = [];
+		useBotPendingStore.setState({ creating: [], deleting: {} });
 		for (const key of Object.keys(lastMessages)) delete lastMessages[key];
 	});
 
@@ -87,6 +89,35 @@ describe("BotsSidebarSection", () => {
 		renderSection();
 		await userEvent.click(screen.getByRole("button", { name: "New bot" }));
 		expect(start).toHaveBeenCalledTimes(1);
+	});
+
+	it("shows a Creating… row for each bot on its way in, and + stays available for another", async () => {
+		state.bots = [bot({})];
+		useBotPendingStore.setState({ creating: [{ key: "k2", name: "Bot 2", color: "orange" }, { key: "k3", name: "Bot 3", color: "yellow" }] });
+		renderSection();
+		expect(screen.getByLabelText("Bot 2: Creating…")).toHaveAttribute("aria-busy", "true");
+		expect(screen.getByLabelText("Bot 3: Creating…")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Open Bot 2" })).not.toBeInTheDocument();
+		const plus = screen.getByRole("button", { name: "New bot" });
+		expect(plus).toBeEnabled();
+		await userEvent.click(plus);
+		expect(start).toHaveBeenCalledTimes(1);
+	});
+
+	it("shows the first bot's Creating… row before the list has any bot", () => {
+		useBotPendingStore.setState({ creating: [{ key: "k1", name: "Bot 1", color: "blue" }] });
+		renderSection();
+		expect(screen.getByLabelText("Bot 1: Creating…")).toBeInTheDocument();
+	});
+
+	it("shows a bot being deleted as Deleting…, with no way to open it or its menu", () => {
+		state.bots = [bot({}), bot({ id: "b2", name: "Docs bot", homeSessionId: "home-2" })];
+		useBotPendingStore.setState({ deleting: { b1: true } });
+		renderSection();
+		expect(screen.getByLabelText("Bot 1: Deleting…")).toHaveAttribute("aria-busy", "true");
+		expect(screen.queryByRole("button", { name: "Open Bot 1" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Bot actions for Bot 1" })).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Open Docs bot" })).toBeInTheDocument();
 	});
 
 	it("collapses and remembers it", async () => {

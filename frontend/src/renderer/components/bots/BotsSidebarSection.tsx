@@ -7,6 +7,7 @@ import { type Bot, useBotLastMessage, useBots } from "../../hooks/useBots";
 import { useBotsExperience } from "../../hooks/useBotsExperience";
 import { formatBotRowTime } from "../../lib/bots";
 import { cn } from "../../lib/utils";
+import { useBotPendingStore } from "../../stores/bot-pending-store";
 import { NavRowHighlight } from "../NavRowHighlight";
 import { Button } from "../ui/button";
 import { dropdownMenuKit, MenuEntries, MenuKitContext, type MenuEntry } from "../menu-model";
@@ -56,7 +57,8 @@ function BotsSection({ renderHeader }: { renderHeader: (props: BotsSectionHeader
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(readOpen);
 	const bots = useBots();
-	const { start, pending } = useStartBotCreation();
+	const { start } = useStartBotCreation();
+	const creating = useBotPendingStore((state) => state.creating);
 	const activeBotId = useRouterState({
 		select: (state) => /^\/bots\/([^/]+)$/.exec(state.location.pathname)?.[1],
 	});
@@ -87,7 +89,6 @@ function BotsSection({ renderHeader }: { renderHeader: (props: BotsSectionHeader
 										data-telemetry-id="sidebar.new_bot"
 										aria-label={t("bots.palette.new")}
 										className="sidebar-icon-action [&_svg]:size-icon-md"
-										disabled={pending}
 										onClick={() => void start()}
 										type="button"
 									>
@@ -100,10 +101,13 @@ function BotsSection({ renderHeader }: { renderHeader: (props: BotsSectionHeader
 					),
 				})}
 			</div>
-			{open && list.length > 0 ? (
+			{open && (list.length > 0 || creating.length > 0) ? (
 				<ul className="flex flex-col gap-0.5 py-0.5" data-testid="sidebar-bots-list">
 					{list.map((bot) => (
 						<BotRow key={bot.id} bot={bot} active={bot.id === activeBotId} />
+					))}
+					{creating.map((bot) => (
+						<PendingBotRow key={bot.key} name={bot.name} color={bot.color} status={t("bots.sidebar.creating")} />
 					))}
 				</ul>
 			) : null}
@@ -111,10 +115,30 @@ function BotsSection({ renderHeader }: { renderHeader: (props: BotsSectionHeader
 	);
 }
 
+/** A bot on its way in or out: its look and name with what is happening, not clickable. */
+function PendingBotRow({ name, color, status }: { name: string; color: string; status: string }) {
+	return (
+		<li aria-busy="true" aria-label={`${name}: ${status}`} className="flex min-h-11 items-center gap-2 rounded-lg py-1.5 pl-2 pr-2.5 text-muted-foreground opacity-60" data-bot-row-pending="">
+			<BotMascot color={color} baton={false} size="sm" />
+			<span className="flex min-w-0 flex-1 flex-col">
+				<span className="truncate text-sm font-medium">{name}</span>
+				<span className="truncate text-caption text-passive">{status}</span>
+			</span>
+		</li>
+	);
+}
+
 function BotRow({ bot, active }: { bot: Bot; active: boolean }) {
+	const { t } = useTranslation();
+	const deleting = useBotPendingStore((state) => Boolean(state.deleting[bot.id]));
+	if (deleting) return <PendingBotRow name={bot.name} color={bot.color} status={t("bots.delete.busy")} />;
+	return <LiveBotRow bot={bot} active={active} />;
+}
+
+function LiveBotRow({ bot, active }: { bot: Bot; active: boolean }) {
 	const { t, i18n } = useTranslation();
 	const navigate = useNavigate();
-	const [deleting, setDeleting] = useState(false);
+	const [confirming, setConfirming] = useState(false);
 	const [menuOpen, setMenuOpen] = useState(false);
 	const last = useBotLastMessage(bot.homeSessionId).data;
 	const time = last ? formatBotRowTime(last.at, new Date(), i18n.language) : "";
@@ -127,7 +151,7 @@ function BotRow({ bot, active }: { bot: Bot; active: boolean }) {
 			icon: <Trash2 aria-hidden="true" />,
 			label: t("bots.delete.action"),
 			destructive: true,
-			onSelect: () => setDeleting(true),
+			onSelect: () => setConfirming(true),
 		},
 	];
 
@@ -206,7 +230,7 @@ function BotRow({ bot, active }: { bot: Bot; active: boolean }) {
 					<MenuEntries entries={menuEntries} />
 				</ContextMenuContent>
 			</ContextMenu>
-			<DeleteBotDialog bot={bot} open={deleting} onOpenChange={setDeleting} />
+			<DeleteBotDialog bot={bot} open={confirming} onOpenChange={setConfirming} />
 		</li>
 	);
 }
