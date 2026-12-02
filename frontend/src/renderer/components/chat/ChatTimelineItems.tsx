@@ -202,6 +202,7 @@ import {
 import { resolveTurnFilePath, turnFileOpenPath, turnPathHints } from "../../lib/turn-file-open-path";
 import { WorkspacePathSegments } from "../ChangedFilesList";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
+import { namedPath } from "../../lib/workspace-file-path";
 import { parseArtifactCommentMessage } from "../../../shared/artifact-comment-batch";
 import { ArtifactCommentsLine } from "./AutomationMessage";
 
@@ -2310,7 +2311,7 @@ function GenericActivityRow({
 							<ActivityTitle text={label} />
 						</strong>
 						{" "}
-						<StepTarget text={path} file={stepTargetFile(stepIconName, path, pathTitle)} />
+						<StepTarget text={path} parts={stepTargetParts(stepIconName, path, pathTitle)} />
 					</span>
 				) : (
 					// A provider that titles a command with the command line itself (agy and
@@ -3127,7 +3128,7 @@ function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 							{tool}
 						</strong>
 						{" "}
-						<StepTarget text={step.target} file={stepTargetFile(step.icon, step.target, step.targetTitle)} />
+						<StepTarget text={step.target} parts={stepTargetParts(step.icon, step.target, step.targetTitle)} />
 					</span>
 				) : (
 					<strong
@@ -4760,30 +4761,79 @@ function FileLocationLabel({
  * Styled like a file edit's name. A shortened target keeps the whole one in a tooltip.
  */
 /**
- * A step's file target as a small neutral chip with its Files-panel icon. It opens
- * nothing, so it never takes the file tint that marks a chip you can click; its
- * tooltip holds the whole path.
+ * A file or folder a step names, as a small neutral chip with its Files-panel icon.
+ * It opens nothing, so it never takes the file tint that marks a chip you can
+ * click; its tooltip holds the whole path.
  */
 const STEP_FILE_CHIP_CLASS =
 	"activity-row-target inline-flex min-w-0 items-center gap-[5px] rounded bg-surface py-[2px] pr-[5px] pl-1 text-xs text-foreground/65 outline-none";
 
-function StepTarget({ text, file }: { text: string; /** Set when the target is one file: the path its icon comes from. */ file?: string }) {
-	const label = file ? (
-		<span data-step-file-chip="" className={STEP_FILE_CHIP_CLASS} title="">
-			<ChatFileIcon path={file} />
-			<span className="min-w-0 truncate">{text}</span>
+type StepChip = { kind: "file" | "dir"; path: string; text: string };
+/** A step target drawn as chips, with the plain text (", ", " → ") between them. */
+type StepTargetPart = StepChip | string;
+
+function StepChipView({ chip }: { chip: StepChip }) {
+	return (
+		<span data-step-file-chip={chip.kind} className={STEP_FILE_CHIP_CLASS} title="">
+			{chip.kind === "dir" ? (
+				<WorkspaceEntryIcon kind="dir" name={fileBasename(chip.path)} className="size-3.5 shrink-0" />
+			) : (
+				<ChatFileIcon path={chip.path} />
+			)}
+			<span className="min-w-0 truncate">{chip.text}</span>
 		</span>
-	) : (
-		<span className="activity-row-target min-w-0 truncate text-control text-foreground/65 outline-none" title="">{text}</span>
 	);
-	// No tooltip: a row's text is there to scan.
-	return label;
 }
 
-/** The path a step's target names when it is exactly one file, for its chip. */
-function stepTargetFile(icon: StepIcon | undefined, target: string | undefined, title: string | undefined): string | undefined {
-	if ((icon !== "read" && icon !== "write") || !target || target.includes(", ")) return undefined;
-	return title ?? target;
+function StepTarget({ text, parts }: { text: string; /** Set when the target names files or folders. */ parts?: StepTargetPart[] }) {
+	// No tooltip: a row's text is there to scan.
+	if (!parts) return <span className="activity-row-target min-w-0 truncate text-control text-foreground/65 outline-none" title="">{text}</span>;
+	if (parts.length === 1 && typeof parts[0] !== "string") return <StepChipView chip={parts[0]!} />;
+	return (
+		<span className="inline-flex min-w-0 items-center gap-1 overflow-hidden text-control text-foreground/65">
+			{parts.map((part, index) => typeof part === "string"
+				? <span key={index} className="shrink-0">{part.trim()}</span>
+				: <StepChipView key={index} chip={part} />)}
+		</span>
+	);
+}
+
+/** Steps whose target is files, and steps whose target is folders. */
+const FILE_STEP_ICONS = new Set<StepIcon>(["read", "write", "file-new", "delete", "run"]);
+const DIR_STEP_ICONS = new Set<StepIcon>(["list", "folder-new"]);
+
+/**
+ * A step's target as chips when it names files or folders: "Read" a.ts, b.ts;
+ * "Listed" src; "Moved" a.ts → archive. Anything else (a pattern, a branch, a
+ * command) stays text.
+ */
+function stepTargetParts(icon: StepIcon | undefined, target: string | undefined, title: string | undefined): StepTargetPart[] | undefined {
+	if (!icon || !target) return undefined;
+	const pieces = (text: string, full: string | undefined, separator: string) => {
+		const shown = text.split(separator);
+		const paths = full?.split(separator);
+		return shown.map((piece, index) => ({ text: piece, path: paths?.length === shown.length ? paths[index]! : piece }));
+	};
+	const fileChip = ({ text, path }: { text: string; path: string }): StepChip | undefined =>
+		namedPath(path)?.kind === "file" ? { kind: "file", path, text } : undefined;
+	const anyChip = ({ text, path }: { text: string; path: string }): StepChip | undefined => {
+		const named = namedPath(path.endsWith("/") ? path : path.includes(".") ? path : `${path}/`);
+		return named ? { kind: named.kind, path, text } : undefined;
+	};
+	const join = (chips: (StepChip | undefined)[], separator: string): StepTargetPart[] | undefined => {
+		if (chips.some((chip) => !chip)) return undefined;
+		return chips.flatMap((chip, index) => (index === 0 ? [chip!] : [separator, chip!]));
+	};
+	if (icon === "move" || icon === "copy") {
+		return join(pieces(target, title, " → ").map(anyChip), " → ");
+	}
+	if (FILE_STEP_ICONS.has(icon)) {
+		return join(pieces(target, title, ", ").map(icon === "delete" ? anyChip : fileChip), ", ");
+	}
+	if (DIR_STEP_ICONS.has(icon)) {
+		return join(pieces(target, title, ", ").map(({ text, path }): StepChip => ({ kind: "dir", path, text })), ", ");
+	}
+	return undefined;
 }
 
 function fileLocationLabel(path: string, oldPath?: string): string {

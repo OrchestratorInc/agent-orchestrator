@@ -82,4 +82,17 @@ describe("step rows", () => {
 		expect(chip.className).not.toMatch(/chat-file/);
 	});
 
+	it("chips every file and folder a step names", () => {
+		const chips = (command: string) => {
+			const view = render(<ActivityRow activity={activity({ summary: "run", detail: { command, output: "", exitCode: 0 } })} />);
+			const found = [...document.querySelectorAll("[data-step-file-chip]")].map((chip) => `${chip.getAttribute("data-step-file-chip")}:${chip.textContent}`);
+			view.unmount();
+			return found;
+		};
+		expect(chips("cat src/a.ts src/b.ts")).toEqual(["file:a.ts", "file:b.ts"]);
+		expect(chips("ls src/components")).toEqual(["dir:src/components"]);
+		expect(chips("echo done > notes.md")).toEqual(["file:notes.md"]);
+		expect(chips("git status")).toEqual([]);
+	});
+
 });
