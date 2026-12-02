@@ -4537,13 +4537,16 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 			ctx, operation, rec, project, ws, requireNativeHistory, false, reservedGeneration, historyPolicy,
 		)
 	}
+	preparedImportEnv := rec.Metadata.ImportSource != nil && rec.NeedsImportResume()
+	if preparedImportEnv && forceFresh {
+		return RestoreResult{}, ErrNotResumable
+	}
+	// Recorded only once the agent is live: a failed relaunch keeps the account.
+	commitComputerLogin, releaseComputerLogin := m.beginImportedComputerLogin(ctx, rec)
+	defer releaseComputerLogin()
 
 	var env map[string]string
-	preparedImportEnv := rec.Metadata.ImportSource != nil && rec.NeedsImportResume()
 	if preparedImportEnv {
-		if forceFresh {
-			return RestoreResult{}, ErrNotResumable
-		}
 		agent, ok := m.agents.Agent(rec.Harness)
 		if !ok {
 			return RestoreResult{}, relaunchFailed("agent adapter", fmt.Errorf("%s %s: no agent adapter for harness %q", operation, rec.ID, rec.Harness))
@@ -4882,6 +4885,7 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 			return RestoreResult{}, relaunchFailed("adopt import", err)
 		}
 	}
+	commitComputerLogin(ctx)
 	return RestoreResult{Session: updated, Mode: mode}, nil
 }
 
@@ -7929,7 +7933,7 @@ func (m *Manager) runtimeEnvChecked(id domain.SessionID, project domain.ProjectI
 	if m.agentBrowserURL != "" {
 		env[EnvAgentBrowserURL] = m.agentBrowserURL
 	}
-	accountErr := m.applyAgentAccountEnv(id, accountID, env, caseInsensitive)
+	accountErr := m.applyAgentAccountEnv(id, harness, accountID, env, caseInsensitive)
 	// The custom endpoint replaces any stored or account credential. It is
 	// applied as ProjectEnv resolved it, with the project's endpoint values
 	// already folded in and validated, and never looked up again here: the
@@ -7958,11 +7962,13 @@ func (m *Manager) runtimeEnvChecked(id domain.SessionID, project domain.ProjectI
 }
 
 // applyAgentAccountEnv runs each provider's CLI under the session's account.
+// A provider whose accounts serve only its own harness (Antigravity) adds
+// nothing to another harness's launch.
 // It wins over project env, because a project value would silently launch the
 // agent under a different login than the one the session shows. A nonempty
 // accountID replaces the session's binding. An error means the env may lack an
 // account's variables.
-func (m *Manager) applyAgentAccountEnv(id domain.SessionID, accountID string, env map[string]string, caseInsensitive bool) error {
+func (m *Manager) applyAgentAccountEnv(id domain.SessionID, harness domain.AgentHarness, accountID string, env map[string]string, caseInsensitive bool) error {
 	// A session without an ID is a Chat admission check before the session
 	// exists: resolving an account would bind the provider default to "".
 	if m.agentAccounts == nil || id == "" {
@@ -7973,9 +7979,9 @@ func (m *Manager) applyAgentAccountEnv(id domain.SessionID, accountID string, en
 	var accountEnv map[string]string
 	var err error
 	if accountID != "" {
-		accountEnv, err = m.agentAccounts.SessionLaunchEnvWith(ctx, id, accountID)
+		accountEnv, err = m.agentAccounts.SessionLaunchEnvWith(ctx, id, harness, accountID)
 	} else {
-		accountEnv, err = m.agentAccounts.SessionLaunchEnv(ctx, id)
+		accountEnv, err = m.agentAccounts.SessionLaunchEnv(ctx, id, harness)
 	}
 	for key, value := range accountEnv {
 		setProtectedEnv(env, key, value, caseInsensitive)

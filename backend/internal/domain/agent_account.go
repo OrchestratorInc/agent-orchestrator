@@ -19,14 +19,6 @@ const (
 // AgentAccountProviders lists every provider in display order.
 var AgentAccountProviders = []AgentAccountProvider{AgentAccountProviderClaude, AgentAccountProviderCodex, AgentAccountProviderAgy}
 
-// MultiAccount reports whether AO can manage separate isolated config folders
-// (saved accounts, default switching, and session handoff) for this provider.
-// Agy stores its Google sign-in in a single OS keyring entry, so only the
-// computer's own login exists.
-func (p AgentAccountProvider) MultiAccount() bool {
-	return p == AgentAccountProviderClaude || p == AgentAccountProviderCodex
-}
-
 // AgentAccountProviderFor reports the account provider behind a harness, or
 // false when the harness has no accounts.
 func AgentAccountProviderFor(h AgentHarness) (AgentAccountProvider, bool) {
@@ -37,6 +29,19 @@ func AgentAccountProviderFor(h AgentHarness) (AgentAccountProvider, bool) {
 		return AgentAccountProviderCodex, true
 	case HarnessAgy:
 		return AgentAccountProviderAgy, true
+	}
+	return "", false
+}
+
+// AgentHarnessFor is the harness that runs a provider's accounts.
+func AgentHarnessFor(p AgentAccountProvider) (AgentHarness, bool) {
+	switch p {
+	case AgentAccountProviderClaude:
+		return HarnessClaudeCode, true
+	case AgentAccountProviderCodex:
+		return HarnessCodex, true
+	case AgentAccountProviderAgy:
+		return HarnessAgy, true
 	}
 	return "", false
 }
@@ -62,7 +67,7 @@ const (
 )
 
 // AgentAccount is one login AO can launch a provider's CLI with. Home is the
-// CLI config folder (CLAUDE_CONFIG_DIR or CODEX_HOME); it is empty for the
+// CLI config folder (CLAUDE_CONFIG_DIR, CODEX_HOME or agy's --gemini_dir); it is empty for the
 // device account, whose folder is the CLI's own default. Name and KeyHint (the
 // key's last four characters) are set only on an API key account.
 type AgentAccount struct {
