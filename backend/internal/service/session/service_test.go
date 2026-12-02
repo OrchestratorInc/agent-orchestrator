@@ -619,6 +619,20 @@ func (f *fakeStore) SetSessionAutoInjectCI(_ context.Context, id domain.SessionI
 	return true, nil
 }
 
+func (f *fakeStore) SetSessionParent(_ context.Context, id domain.SessionID, parent *domain.SessionID, updatedAt time.Time) (bool, error) {
+	r, ok := f.sessions[id]
+	if !ok {
+		return false, nil
+	}
+	r.ParentSessionID = ""
+	if parent != nil {
+		r.ParentSessionID = *parent
+	}
+	r.UpdatedAt = updatedAt
+	f.sessions[id] = r
+	return true, nil
+}
+
 func (f *fakeStore) SetSessionReviewerConfig(_ context.Context, id domain.SessionID, harness domain.ReviewerHarness, config domain.AgentConfig, updatedAt time.Time) (bool, error) {
 	r, ok := f.sessions[id]
 	if !ok {
@@ -987,6 +1001,48 @@ func TestSessionSetAutoInjectCIPersistsDefault(t *testing.T) {
 func TestSessionSetAutoInjectCIUnknownSession(t *testing.T) {
 	if _, err := (&Service{store: newFakeStore()}).SetAutoInjectCI(context.Background(), "ghost-1", false); err == nil {
 		t.Fatal("expected missing session error")
+	}
+}
+
+func TestSessionSetParent(t *testing.T) {
+	ctx := context.Background()
+	st := newFakeStore()
+	for _, rec := range []domain.SessionRecord{
+		{ID: "mer-0", ProjectID: "mer", Kind: domain.KindOrchestrator},
+		{ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker},
+		{ID: "mer-2", ProjectID: "mer", Kind: domain.KindWorker, ParentSessionID: "mer-1"},
+	} {
+		st.sessions[rec.ID] = rec
+	}
+	svc := &Service{store: st}
+	code := func(err error) string {
+		var api *apierr.Error
+		if errors.As(err, &api) {
+			return api.Code
+		}
+		return fmt.Sprint(err)
+	}
+
+	if _, err := svc.SetParent(ctx, "mer-1", "mer-0"); err != nil || st.sessions["mer-1"].ParentSessionID != "mer-0" {
+		t.Fatalf("set parent: err=%v parent=%q", err, st.sessions["mer-1"].ParentSessionID)
+	}
+	for _, tc := range []struct {
+		name, id, parent, want string
+	}{
+		{"itself", "mer-1", "mer-1", "PARENT_SESSION_CYCLE"},
+		{"a session it started", "mer-1", "mer-2", "PARENT_SESSION_CYCLE"},
+		{"unknown parent", "mer-1", "ghost-1", "PARENT_SESSION_NOT_FOUND"},
+		{"unknown session", "ghost-1", "mer-0", "SESSION_NOT_FOUND"},
+	} {
+		if _, err := svc.SetParent(ctx, domain.SessionID(tc.id), domain.SessionID(tc.parent)); code(err) != tc.want {
+			t.Errorf("%s: err=%v, want %s", tc.name, err, tc.want)
+		}
+	}
+	if st.sessions["mer-1"].ParentSessionID != "mer-0" {
+		t.Fatalf("a refused change moved the parent to %q", st.sessions["mer-1"].ParentSessionID)
+	}
+	if _, err := svc.SetParent(ctx, "mer-1", ""); err != nil || st.sessions["mer-1"].ParentSessionID != "" {
+		t.Fatalf("clear parent: err=%v parent=%q", err, st.sessions["mer-1"].ParentSessionID)
 	}
 }
 
