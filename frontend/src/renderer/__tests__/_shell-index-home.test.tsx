@@ -30,7 +30,6 @@ const routeMocks = vi.hoisted(() => ({
 	closeTerminal: vi.fn(),
 	createProject: vi.fn(),
 	cloudEnabled: false,
-	migrationOfferShown: false,
 	captureRendererEvent: vi.fn().mockResolvedValue(true),
 }));
 
@@ -47,10 +46,6 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 
 vi.mock("../hooks/useCloudGate", () => ({
 	useCloudGate: () => ({ cloudEnabled: routeMocks.cloudEnabled }),
-}));
-
-vi.mock("../hooks/useMigrationOffer", () => ({
-	useMigrationOffer: () => ({ isPending: false, data: { show: routeMocks.migrationOfferShown } }),
 }));
 
 vi.mock("../hooks/useSystemRequirementsGate", () => ({
@@ -116,7 +111,6 @@ beforeEach(() => {
 	routeMocks.closeTerminal.mockReset();
 	routeMocks.createProject.mockReset().mockResolvedValue(undefined);
 	routeMocks.cloudEnabled = false;
-	routeMocks.migrationOfferShown = false;
 	routeMocks.captureRendererEvent.mockClear();
 	vi.spyOn(aoBridge.appState, "getExperimentCohort").mockResolvedValue(0);
 	vi.spyOn(aoBridge.appState, "claimFirstRunExperimentExposure").mockResolvedValue(true);

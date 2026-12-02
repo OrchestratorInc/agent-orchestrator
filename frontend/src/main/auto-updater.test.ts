@@ -5587,5 +5587,8 @@ it("keeps expected update outages out of handled captures and reports genuine fa
     expect(sink).toHaveBeenCalledWith(expect.objectContaining({ category: "update", reason: "stage", detail: "kind:invalid-signature" }));
     module.reportUpdateFailure(new Error("unexpected staging failure"), "install");
     expect(sink).toHaveBeenCalledTimes(2);
+    expect(sink).toHaveBeenLastCalledWith(expect.objectContaining({ detail: "kind:other" }));
+    module.reportUpdateFailure(Object.assign(new Error("updater request failed"), { statusCode: 403 }), "check");
+    expect(sink).toHaveBeenLastCalledWith(expect.objectContaining({ category: "update", reason: "check", detail: "code:403:http_error" }));
   } finally { resetMainErrorCaptureForTests(); }
 });

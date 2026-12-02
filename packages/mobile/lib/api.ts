@@ -15,6 +15,7 @@ import type { ApprovalMode } from "./spawnApproval";
 import type { ChatSkill } from "./chat/types";
 import { parseErrorId, type ErrorId } from "../../shared/telemetry/error-id";
 import { isAbortError, isTimeoutError, request } from "./request";
+import type { RequestPriority } from "./requestLanes";
 
 // ---- Types (subset of AO's DashboardSession we use on the phone) ------------
 
@@ -461,10 +462,25 @@ export const SETUP_LIVENESS_MISSES = 2;
  * Every daemon the phone connects to serves this (the endpoint race requires
  * it), so a refusal here is never a supported daemon's "not found".
  */
-async function hostAnswers(cfg: ServerConfig): Promise<boolean> {
+// One check per machine at a time: every Setup running on it asks the same
+// question, and a check each would crowd the connections the Setups leave.
+const hostChecksInFlight = new Map<string, Promise<boolean>>();
+
+function hostAnswers(cfg: ServerConfig): Promise<boolean> {
+	const key = `${httpBase(cfg)}\n${cfg.hostId ?? ""}`;
+	const pending = hostChecksInFlight.get(key);
+	if (pending) return pending;
+	const check = askHost(cfg).finally(() => hostChecksInFlight.delete(key));
+	hostChecksInFlight.set(key, check);
+	return check;
+}
+
+async function askHost(cfg: ServerConfig): Promise<boolean> {
 	try {
 		// The answer, body included, inside the liveness timeout (lib/request.ts).
-		return await request(`${httpBase(cfg)}${API}/identity`, { method: "GET", timeoutMs: SETUP_LIVENESS_TIMEOUT_MS }, async (res) => {
+		// Out at once whatever the lane holds (counted, like the endpoint race's
+		// identity probes): queued behind reads, a sleeping machine was never noticed.
+		return await request(`${httpBase(cfg)}${API}/identity`, { method: "GET", timeoutMs: SETUP_LIVENESS_TIMEOUT_MS, lanePriority: "immediate" }, async (res) => {
 			if (!res.ok) return false;
 			const body = await res.json() as { hostId?: unknown };
 			const hostId = typeof body?.hostId === "string" ? body.hostId : "";
@@ -527,7 +543,17 @@ export class ApiError extends Error {
 	}
 }
 
-async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutMs = REQUEST_TIMEOUT_MS, options?: { whileHostAnswers?: boolean }): Promise<Response> {
+/** A request's place in its host's lane (requestLanes.ts); see req. */
+export type RequestLaneOptions = { priority?: RequestPriority | "long" | "upload"; whileHostAnswers?: boolean };
+
+// `priority` overrides the method's place in the host's lane (requestLanes.ts):
+// a POST the app makes on its own, such as the chat's viewing heartbeat, is
+// "background" and leaves the slot kept for what the user does. "long" is for
+// a request that runs for minutes (a Setup, a device boot, a clone, a message
+// with images): it goes out at once, counted so the native stack is not asked
+// for more than it runs, but never holding a slot reads need (requestLanes.ts).
+// `whileHostAnswers` gives up on it once the machine stops answering.
+async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutMs = REQUEST_TIMEOUT_MS, options?: RequestLaneOptions): Promise<Response> {
 	const url = `${httpBase(cfg)}${path}`;
 	// Without a timeout a sleeping/unreachable host (common over Tailscale) hangs
 	// the call for the OS TCP timeout (~75-120s), or forever on Android, freezing
@@ -544,15 +570,19 @@ async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutM
 	let bodyText = "";
 	// Time to the answer's headers, reported once the request's outcome is known.
 	let headersMs = 0;
-	// A background while this is in flight leaves it out of the timings.
-	const startedIn = requestStartedIn();
+	// A background while this is in flight leaves it out of the timings. Both
+	// are taken again when the request leaves its lane: time in the queue is
+	// not the machine's.
+	let startedIn = requestStartedIn();
 	try {
 		const installId = cachedInstallId();
-		const startedAt = Date.now();
+		let startedAt = Date.now();
 		await request(url, {
 			...init,
 			signal: controller.signal,
 			timeoutMs,
+			lanePriority: options?.priority,
+			onDispatch: () => { startedAt = Date.now(); startedIn = requestStartedIn(); },
 			headers: {
 				...authHeaders(cfg),
 				"Content-Type": "application/json",
@@ -630,12 +660,12 @@ async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutM
 
 /** A request that runs the project's Setup: waits as long as the daemon does, while the machine answers. */
 function setupReq(cfg: ServerConfig, path: string, init?: RequestInit): Promise<Response> {
-	return req(cfg, path, init, SETUP_REQUEST_TIMEOUT_MS, { whileHostAnswers: true });
+	return req(cfg, path, init, SETUP_REQUEST_TIMEOUT_MS, { whileHostAnswers: true, priority: "long" });
 }
 
 /** Shared authenticated JSON request boundary for focused mobile feature modules. */
-export function apiRequest(cfg: ServerConfig, path: string, init?: RequestInit, timeoutMs?: number): Promise<Response> {
-	return req(cfg, path, init, timeoutMs);
+export function apiRequest(cfg: ServerConfig, path: string, init?: RequestInit, timeoutMs?: number, options?: RequestLaneOptions): Promise<Response> {
+	return req(cfg, path, init, timeoutMs, options);
 }
 
 // ---- Reads ------------------------------------------------------------------
@@ -846,7 +876,7 @@ export async function getSessionDevice(cfg: ServerConfig, id: string, init?: Pic
 
 /** Leases (and boots, when it is off) a device for the session. */
 export async function openSessionDevice(cfg: ServerConfig, id: string, device: { deviceId: string; platform: "ios" | "android" }): Promise<SessionDeviceLease | null> {
-	const res = await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/open`, { method: "POST", body: JSON.stringify(device) }, DEVICE_OPEN_TIMEOUT_MS);
+	const res = await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/open`, { method: "POST", body: JSON.stringify(device) }, DEVICE_OPEN_TIMEOUT_MS, { priority: "long" });
 	const data = await res.json();
 	return (data?.lease ?? null) as SessionDeviceLease | null;
 }
@@ -1257,7 +1287,7 @@ export async function registerPushDevice(
 	await req(cfg, `${API}/push/devices`, {
 		method: "POST",
 		body: JSON.stringify({ ...device, installId }),
-	});
+	}, undefined, { priority: "background" });
 }
 
 // Announce this device's identity to the daemon with no push token, so the
@@ -1273,7 +1303,7 @@ export async function announceDevice(
 	await req(cfg, `${API}/push/devices`, {
 		method: "POST",
 		body: JSON.stringify(device),
-	});
+	}, undefined, { priority: "background" });
 }
 
 // Unregister this device's push token (best-effort on disconnect/unpair). The

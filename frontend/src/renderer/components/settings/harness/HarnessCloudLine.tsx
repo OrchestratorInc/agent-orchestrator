@@ -57,7 +57,7 @@ export function HarnessCloudLine({ state, standaloneUpdate, onUpdate, onReset }:
 			>
 				<Cloud className="size-3.5" aria-hidden="true" />
 				<span>{t("settings.harness.cloud.label")}</span>
-				{details ? <ChevronDown className={cn("size-3 transition-transform duration-200 motion-reduce:transition-none", expanded && "rotate-180")} aria-hidden="true" /> : null}
+				{details ? <ChevronDown className={cn("size-3 transition-transform duration-moderate motion-reduce:transition-none", expanded && "rotate-180")} aria-hidden="true" /> : null}
 			</button>
 			{details ? <MiddleTruncatedText className="whitespace-nowrap font-mono text-settings-label" text={versionLabel(details.currentVersion)} />
 				: <span className="text-settings-muted">{state.loading ? t("settings.harness.cloud.loading") : t("settings.harness.versionUnavailable")}</span>}

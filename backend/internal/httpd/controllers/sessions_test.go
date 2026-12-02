@@ -771,6 +771,14 @@ func (f *fakeSessionService) UpdateWorkspaceFile(_ context.Context, id domain.Se
 	return file, f.workspaceErr
 }
 
+func (f *fakeSessionService) GetMemoryFile(ctx context.Context, id domain.SessionID, path, _ string) (sessionsvc.WorkspaceFileDetail, error) {
+	return f.GetWorkspaceFile(ctx, id, path, "")
+}
+
+func (f *fakeSessionService) UpdateMemoryFile(ctx context.Context, id domain.SessionID, input sessionsvc.UpdateWorkspaceFileInput, _ string) (sessionsvc.WorkspaceFileDetail, error) {
+	return f.UpdateWorkspaceFile(ctx, id, input)
+}
+
 func (f *fakeSessionService) GetWorkspaceFileBlob(_ context.Context, id domain.SessionID, path string, side sessionsvc.WorkspaceFileBlobSide) (sessionsvc.WorkspaceFileBlob, error) {
 	if f.workspaceErr != nil {
 		return sessionsvc.WorkspaceFileBlob{}, f.workspaceErr
@@ -4895,6 +4903,58 @@ func TestSessionsAPI_ResolveWorkspacePath(t *testing.T) {
 	mustJSON(t, body, &got)
 	if got.SessionID != "ao-1" || got.Kind != sessionsvc.WorkspacePathKindWorkspace || got.Path != "src/app.ts" {
 		t.Fatalf("response = %#v", got)
+	}
+}
+
+func TestSessionsAPI_MemoryFile(t *testing.T) {
+	svc := newFakeSessionService()
+	svc.workspaceFile = sessionsvc.WorkspaceFileDetail{
+		SessionID:       "ao-1",
+		Path:            "no-artifacts-use-repo.md",
+		Status:          sessionsvc.WorkspaceFileUnmodified,
+		Content:         "# Rule\n",
+		Editable:        true,
+		FileFingerprint: "fp-1",
+	}
+	srv := newSessionTestServer(t, svc)
+
+	body, status, headers := doRequest(t, srv, http.MethodGet, "/api/v1/sessions/ao-1/memory/file?path="+url.QueryEscape("no-artifacts-use-repo.md"), "")
+	assertJSON(t, headers)
+	if status != http.StatusOK {
+		t.Fatalf("GET memory file = %d body=%s", status, body)
+	}
+	var got controllers.WorkspaceFileResponse
+	mustJSON(t, body, &got)
+	if got.Path != "no-artifacts-use-repo.md" || got.Content != "# Rule\n" {
+		t.Fatalf("GET response = %#v", got)
+	}
+
+	_, status, _ = doRequest(t, srv, http.MethodGet, "/api/v1/sessions/ao-1/memory/file", "")
+	if status != http.StatusBadRequest {
+		t.Fatalf("GET memory file without path = %d, want 400", status)
+	}
+
+	body, status, _ = doRequest(t, srv, http.MethodPut, "/api/v1/sessions/ao-1/memory/file", `{"path":"no-artifacts-use-repo.md","content":"# New\n","expectedFileFingerprint":"fp-1"}`)
+	if status != http.StatusOK {
+		t.Fatalf("PUT memory file = %d body=%s", status, body)
+	}
+	mustJSON(t, body, &got)
+	if got.Content != "# New\n" {
+		t.Fatalf("PUT response = %#v", got)
+	}
+
+	_, status, _ = doRequest(t, srv, http.MethodPut, "/api/v1/sessions/ao-1/memory/file", `{"path":"no-artifacts-use-repo.md","expectedFileFingerprint":"fp-1"}`)
+	if status != http.StatusBadRequest {
+		t.Fatalf("PUT memory file without content = %d, want 400", status)
+	}
+
+	body, status, _ = doRequest(t, srv, http.MethodPut, "/api/v1/sessions/ao-1/memory/file", `{"path":"no-artifacts-use-repo.md","content":"","expectedFileFingerprint":"fp-1"}`)
+	if status != http.StatusOK {
+		t.Fatalf("PUT memory file with explicit empty content = %d body=%s", status, body)
+	}
+	mustJSON(t, body, &got)
+	if got.Content != "" {
+		t.Fatalf("PUT empty content response = %#v", got)
 	}
 }
 
