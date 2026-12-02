@@ -215,7 +215,6 @@ func TestBotSpawnRefusals(t *testing.T) {
 		cfg  ports.SpawnConfig
 		want error
 	}{
-		{"no repo", ports.SpawnConfig{Kind: domain.KindWorker, ParentSessionID: home.ID}, ErrBotSpawnNeedsRepo},
 		{"other repo", ports.SpawnConfig{Kind: domain.KindWorker, ParentSessionID: home.ID, BotRepoNames: []string{"secrets"}}, ErrBotRepoNotAllowed},
 		{"repo outside a bot", ports.SpawnConfig{Kind: domain.KindWorker, BotRepoNames: []string{"web"}}, ErrBotRepoOutsideBot},
 		{"bot with project", ports.SpawnConfig{Kind: domain.KindWorker, ProjectID: "mer", BotID: "bot-1", BotRepoNames: []string{"web"}}, ErrBotSpawnInvalid},

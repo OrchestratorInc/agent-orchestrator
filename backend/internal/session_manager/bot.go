@@ -23,8 +23,6 @@ import (
 var (
 	// ErrBotsUnavailable reports a store without bot persistence.
 	ErrBotsUnavailable = errors.New("bots are not available")
-	// ErrBotSpawnNeedsRepo reports a bot worker spawn that names no repo.
-	ErrBotSpawnNeedsRepo = errors.New("name one or more of the bot's repos with --repo")
 	// ErrBotRepoNotAllowed reports a repo the bot does not own.
 	ErrBotRepoNotAllowed = errors.New("repo is not one of this bot's repos")
 	// ErrBotSpawnInvalid reports a bot spawn shape the daemon refuses.
@@ -87,7 +85,8 @@ type SessionSource struct {
 	// Folder is the session's folder: bots/<bot>/<session>.
 	Folder string
 	// Repos are the worktrees in Folder. A worker's are on its own branch;
-	// the home session's are read-only copies.
+	// the home session's are read-only copies. A worker with none is a
+	// scratch worker: Folder is a plain folder, with no branch or PR.
 	Repos []SourceRepo
 	// Agent is the bot's agent choice for this kind of session.
 	Agent domain.RoleOverride
@@ -110,6 +109,12 @@ func (s SessionSource) WorkRepos() []botrepos.Repo {
 		out = append(out, repo.Repo)
 	}
 	return out
+}
+
+// Scratch reports a scratch worker: a worker with no repo, working in a
+// plain folder.
+func (s SessionSource) Scratch() bool {
+	return s.Kind == domain.KindWorker && len(s.Repos) == 0
 }
 
 // RepoPath is the clone a single-repo session's worktree came from; empty for
@@ -170,7 +175,7 @@ func (m *Manager) newSessionSource(bot domain.Bot, kind domain.SessionKind, id d
 }
 
 // botSpawn is a resolved bot spawn: the bot and, for a worker, the repos it
-// named.
+// named. A worker that names none is a scratch worker.
 type botSpawn struct {
 	bot   domain.Bot
 	repos []domain.BotRepo
@@ -272,7 +277,8 @@ func (m *Manager) resolveBotSpawn(ctx context.Context, cfg ports.SpawnConfig) (b
 }
 
 // allowedBotRepos is the spawn allow-list: every named repo must be the
-// bot's own. Names are kept in the order given, without repeats.
+// bot's own. Names are kept in the order given, without repeats. No names
+// gives no repos: a scratch worker.
 func (m *Manager) allowedBotRepos(ctx context.Context, bots botStore, botID domain.BotID, names []string) ([]domain.BotRepo, error) {
 	seen := map[string]bool{}
 	var repos []domain.BotRepo
@@ -291,9 +297,6 @@ func (m *Manager) allowedBotRepos(ctx context.Context, bots botStore, botID doma
 		}
 		repos = append(repos, repo)
 	}
-	if len(repos) == 0 {
-		return nil, m.botRepoError(ctx, bots, botID, ErrBotSpawnNeedsRepo, "")
-	}
 	return repos, nil
 }
 
@@ -311,16 +314,15 @@ func (m *Manager) botRepoError(ctx context.Context, bots botStore, botID domain.
 	if len(names) > 0 {
 		has = strings.Join(names, ", ")
 	}
-	if name != "" {
-		return fmt.Errorf("%w: %q (this bot's repos: %s)", base, name, has)
-	}
-	return fmt.Errorf("%w (this bot's repos: %s)", base, has)
+	return fmt.Errorf("%w: %q (this bot's repos: %s)", base, name, has)
 }
 
 // sessionSource rebuilds an existing bot session's source from its bot as it
 // is now. The home session gets every current repo. A worker gets the
 // current repos that still have its branch, so a repo removed from the bot
-// drops out and the repos it worked in are found without being stored.
+// drops out and the repos it worked in are found without being stored. A
+// scratch worker has no branch in any repo, so it stays a scratch worker
+// when repos are added to its bot later.
 func (m *Manager) sessionSource(ctx context.Context, rec domain.SessionRecord) (SessionSource, error) {
 	bots, ok := m.botStore()
 	if !ok {
@@ -354,7 +356,7 @@ func (m *Manager) sessionSource(ctx context.Context, rec domain.SessionRecord) (
 }
 
 func (s SessionSource) promptContext(all []domain.BotRepo) botPromptContext {
-	c := botPromptContext{Bot: s.Bot, Repos: all}
+	c := botPromptContext{Bot: s.Bot, Repos: all, Scratch: s.Scratch()}
 	if s.Kind != domain.KindBot {
 		for _, repo := range s.Repos {
 			c.Worked = append(c.Worked, repo.Name)

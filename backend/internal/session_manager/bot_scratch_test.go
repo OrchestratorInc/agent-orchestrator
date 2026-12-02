@@ -1,0 +1,248 @@
+package sessionmanager
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+)
+
+// A worker that names no repo is a scratch worker: its own plain folder at
+// bots/<bot>/<session>, with no branch, worktree or PR rules.
+func TestBotScratchWorkerRunsInAPlainFolder(t *testing.T) {
+	f := newBotFixture(t)
+	home := f.spawnHome(t)
+	worker := f.spawnWorker(t, home)
+
+	rec := f.st.sessions[worker.ID]
+	folder := f.folder(worker.ID)
+	if rec.Kind != domain.KindWorker || rec.BotID != "bot-1" || rec.ParentSessionID != home.ID || rec.ProjectID != "" || rec.BotRepoID != "" {
+		t.Fatalf("scratch record = kind %q bot %q parent %q project %q repo %q", rec.Kind, rec.BotID, rec.ParentSessionID, rec.ProjectID, rec.BotRepoID)
+	}
+	if rec.Metadata.WorkspacePath != folder || rec.Metadata.Branch != "" || rec.Metadata.WorkspaceRepoPath != "" {
+		t.Fatalf("scratch folder %q branch %q repo %q", rec.Metadata.WorkspacePath, rec.Metadata.Branch, rec.Metadata.WorkspaceRepoPath)
+	}
+	entries, err := os.ReadDir(folder)
+	if err != nil {
+		t.Fatalf("scratch folder: %v", err)
+	}
+	for _, entry := range entries {
+		if entry.Name() == ".git" || isLinkedWorktree(filepath.Join(folder, entry.Name())) {
+			t.Fatalf("scratch folder has git: %s", entry.Name())
+		}
+	}
+	branch := f.m.botWorkerBranch(worker.ID)
+	for _, repo := range []string{f.web, f.api} {
+		if f.m.botWorkspace().HasBranch(context.Background(), repo, branch) {
+			t.Fatalf("scratch worker made a branch in %s", repo)
+		}
+	}
+	if f.ws.createCount != 0 {
+		t.Fatalf("the project workspace was used %d times", f.ws.createCount)
+	}
+
+	start := f.chat.started[len(f.chat.started)-1]
+	if start.WorkspacePath != folder || start.Env["AO_BOT_ID"] != "bot-1" {
+		t.Fatalf("scratch chat started in %q with env %v", start.WorkspacePath, start.Env)
+	}
+	if start.Env["FROM_REPO"] != "" {
+		t.Fatalf("scratch worker got a repo's env: %v", start.Env)
+	}
+	for _, want := range []string{"## Bot Worker", "scratch folder", "not a git repo", "ao report", "Never push to main."} {
+		if !strings.Contains(start.SystemPrompt, want) {
+			t.Errorf("scratch prompt missing %q:\n%s", want, start.SystemPrompt)
+		}
+	}
+	for _, unwanted := range []string{"## Pull Requests for This Session", "## Worktree Git Isolation", "--pr-created", "own branch"} {
+		if strings.Contains(start.SystemPrompt, unwanted) {
+			t.Errorf("scratch prompt has %q:\n%s", unwanted, start.SystemPrompt)
+		}
+	}
+}
+
+// A scratch folder holding only AO's own files goes on kill; restore puts
+// back an empty folder, still with no repo, and resumes the conversation.
+func TestBotScratchWorkerKillRemovesAnAOOnlyFolderAndRestoreBringsItBack(t *testing.T) {
+	f := newBotFixture(t)
+	home := f.spawnHome(t)
+	worker := f.spawnWorker(t, home)
+	folder := f.folder(worker.ID)
+	writeScratchHookFiles(t, folder)
+
+	freed, err := f.m.Kill(context.Background(), worker.ID)
+	if err != nil || !freed {
+		t.Fatalf("kill scratch worker: freed %v err %v", freed, err)
+	}
+	if _, err := os.Stat(folder); !os.IsNotExist(err) {
+		t.Fatalf("AO-only scratch folder still there after kill: %v", err)
+	}
+
+	starts := len(f.chat.started)
+	if _, err := f.m.RestoreWithMode(context.Background(), worker.ID); err != nil {
+		t.Fatalf("restore scratch worker: %v", err)
+	}
+	if info, err := os.Stat(folder); err != nil || !info.IsDir() {
+		t.Fatalf("restored scratch folder: %v", err)
+	}
+	if len(f.chat.started) != starts+1 {
+		t.Fatalf("restore started %d chats", len(f.chat.started)-starts)
+	}
+	resumed := f.chat.started[len(f.chat.started)-1]
+	if resumed.ProviderConversationID == "" || resumed.WorkspacePath != folder || !strings.Contains(resumed.SystemPrompt, "scratch folder") {
+		t.Fatalf("restore did not resume the scratch conversation in its folder: %+v", resumed)
+	}
+	if f.st.sessions[worker.ID].IsTerminated {
+		t.Fatal("restored scratch worker still terminated")
+	}
+}
+
+// Scratch work has no git to keep it, so any file of the user's keeps the
+// whole folder on kill and on bot delete, recorded as preserved. A later
+// cleanup removes it once only AO's files are left, and with it the deleted
+// bot's folder.
+func TestBotScratchWorkerKillKeepsItsFiles(t *testing.T) {
+	f := newBotFixture(t)
+	home := f.spawnHome(t)
+	worker := f.spawnWorker(t, home)
+	folder := f.folder(worker.ID)
+	writeScratchHookFiles(t, folder)
+	notes := filepath.Join(folder, "findings", "notes.md")
+	if err := os.MkdirAll(filepath.Dir(notes), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(notes, []byte("results"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	freed, err := f.m.Kill(context.Background(), worker.ID)
+	if err != nil || freed {
+		t.Fatalf("kill scratch worker with files: freed %v err %v", freed, err)
+	}
+	if !f.st.sessions[worker.ID].IsTerminated {
+		t.Fatal("scratch worker not terminated")
+	}
+	for _, kept := range []string{notes, filepath.Join(folder, "hooks.json")} {
+		if _, err := os.Stat(kept); err != nil {
+			t.Fatalf("%s lost on kill: %v", kept, err)
+		}
+	}
+
+	ctx := context.Background()
+	if err := f.m.RemoveBotFolders(ctx, "bot-1"); err != nil {
+		t.Fatalf("remove bot folders: %v", err)
+	}
+	if _, err := os.Stat(notes); err != nil {
+		t.Fatalf("bot delete lost scratch work: %v", err)
+	}
+	if _, err := os.Stat(f.folder(home.ID)); !os.IsNotExist(err) {
+		t.Fatalf("home folder still there after bot delete: %v", err)
+	}
+
+	// The bot row goes, which clears the session's bot link; the user moves
+	// their notes out, and a later cleanup removes the folder and the bot's.
+	delete(f.st.bots, "bot-1")
+	rec := f.st.sessions[worker.ID]
+	rec.BotID = ""
+	f.st.sessions[worker.ID] = rec
+	if _, refusal := f.m.cleanupBotOne(ctx, rec); refusal != refusedDirty {
+		t.Fatalf("cleanup with the notes still there: refusal %+v, want dirty", refusal)
+	}
+	if err := os.RemoveAll(filepath.Join(folder, "findings")); err != nil {
+		t.Fatal(err)
+	}
+	if _, refusal := f.m.cleanupBotOne(ctx, rec); refusal.refused() {
+		t.Fatalf("cleanup of an AO-only folder refused: %+v", refusal)
+	}
+	if _, err := os.Stat(filepath.Join(f.dataDir, domain.BotsDirName, "bot-1")); !os.IsNotExist(err) {
+		t.Fatalf("deleted bot's folder still there after its last folder went: %v", err)
+	}
+}
+
+// A bot with no repos still runs: its home session has an empty folder and
+// starts scratch workers. A repo added later reaches the running home
+// session and new workers without recreating the bot, and an existing
+// scratch worker stays a scratch worker.
+func TestBotWithoutReposWorksAndTakesARepoLater(t *testing.T) {
+	f := newBotFixture(t)
+	repos := f.st.repos["bot-1"]
+	f.st.repos["bot-1"] = nil
+
+	home := f.spawnHome(t)
+	homeFolder := f.folder(home.ID)
+	if entries, err := os.ReadDir(homeFolder); err != nil || len(entries) != 0 {
+		t.Fatalf("repo-less home folder = %v entries, err %v", len(entries), err)
+	}
+	homePrompt := f.chat.started[len(f.chat.started)-1].SystemPrompt
+	for _, want := range []string{"## Repos\nNone yet", "leave out `--repo`", "scratch folder"} {
+		if !strings.Contains(homePrompt, want) {
+			t.Errorf("repo-less home prompt missing %q:\n%s", want, homePrompt)
+		}
+	}
+	for _, unwanted := range []string{"read-only copy", "ao spawn --repo"} {
+		if strings.Contains(homePrompt, unwanted) {
+			t.Errorf("repo-less home prompt has %q:\n%s", unwanted, homePrompt)
+		}
+	}
+	scratchWorker := f.spawnWorker(t, home)
+	if _, _, _, err := f.m.Spawn(context.Background(), ports.SpawnConfig{
+		Kind: domain.KindWorker, ParentSessionID: home.ID, BotRepoNames: []string{"web"},
+	}); err == nil || !strings.Contains(err.Error(), "none yet") {
+		t.Fatalf("--repo on a repo-less bot: err = %v, want the bot's repos named as none yet", err)
+	}
+
+	// The user adds a repo: the bot service saves it, then syncs the home.
+	f.st.repos["bot-1"] = repos[:1]
+	if err := f.m.SyncBotHome(context.Background(), home.ID); err != nil {
+		t.Fatalf("sync home after adding a repo: %v", err)
+	}
+	if got := headOf(t, filepath.Join(homeFolder, "web")); got != "HEAD" {
+		t.Fatalf("home copy of the added repo is on %q, want detached", got)
+	}
+
+	worker := f.spawnWorker(t, home, "web")
+	branch := f.m.botWorkerBranch(worker.ID)
+	if got := headOf(t, filepath.Join(f.folder(worker.ID), "web")); got != branch {
+		t.Fatalf("worker in the added repo is on %q, want %q", got, branch)
+	}
+	if f.st.sessions[worker.ID].BotRepoID != "repo-web" {
+		t.Fatalf("worker repo = %q", f.st.sessions[worker.ID].BotRepoID)
+	}
+
+	// The scratch worker started before the repo was added stays scratch.
+	if _, err := f.m.Kill(context.Background(), scratchWorker.ID); err != nil {
+		t.Fatalf("kill scratch worker: %v", err)
+	}
+	if _, err := f.m.RestoreWithMode(context.Background(), scratchWorker.ID); err != nil {
+		t.Fatalf("restore scratch worker: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(f.folder(scratchWorker.ID), "web")); !os.IsNotExist(err) {
+		t.Fatalf("restored scratch worker got the added repo: %v", err)
+	}
+	if got := f.st.sessions[scratchWorker.ID].Metadata.Branch; got != "" {
+		t.Fatalf("restored scratch worker branch = %q", got)
+	}
+}
+
+func TestBotRepoContextWithoutReposPointsToScratch(t *testing.T) {
+	msg := BotContextUpdate(domain.Bot{Name: "b"}, nil)
+	if !strings.Contains(msg, "None yet") || !strings.Contains(msg, "scratch folder") || !strings.Contains(msg, "add it to this bot") {
+		t.Fatalf("repo-less context = %q", msg)
+	}
+}
+
+// writeScratchHookFiles writes what an agent adapter leaves in a folder: hook
+// config beside a self-ignoring .gitignore carrying AO's sentinel.
+func writeScratchHookFiles(t *testing.T, folder string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(folder, ".gitignore"), []byte(hookutil.GitignoreSentinel+"\n/.gitignore\n/hooks.json\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, "hooks.json"), []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}

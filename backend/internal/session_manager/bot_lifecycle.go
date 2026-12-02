@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/botrepos"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/scratch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -24,7 +25,8 @@ import (
 
 // killBot ends a bot session. The caller holds the kill operation and has
 // checked for interface transitions. A worker's folder is removed unless it
-// holds uncommitted work; the home session's folder of read-only copies stays
+// holds uncommitted work (for a scratch worker, any files of its own); the
+// home session's folder of read-only copies stays
 // until the bot is deleted.
 func (m *Manager) killBot(ctx context.Context, rec domain.SessionRecord) (KillResult, error) {
 	id := rec.ID
@@ -57,8 +59,16 @@ func (m *Manager) killBot(ctx context.Context, rec domain.SessionRecord) (KillRe
 
 // cleanupBotOne removes a terminated bot session's folder: each repo's
 // cleanup steps, then its worktrees. Uncommitted changes in any worktree keep
-// the folder; nothing is forced.
+// the folder; nothing is forced. A scratch worker's folder follows the scratch
+// rule (removeBotScratch).
 func (m *Manager) cleanupBotOne(ctx context.Context, rec domain.SessionRecord) (ports.WorkspaceReclaim, cleanupRefusal) {
+	return m.cleanupBotSession(ctx, rec, false)
+}
+
+// cleanupBotSession is cleanupBotOne with releaseAgentState, set when the
+// session or its bot is being deleted, so nothing will restore its agent's
+// conversation and that state no longer keeps a scratch folder.
+func (m *Manager) cleanupBotSession(ctx context.Context, rec domain.SessionRecord, releaseAgentState bool) (ports.WorkspaceReclaim, cleanupRefusal) {
 	folder := rec.Metadata.WorkspacePath
 	if _, err := os.Stat(folder); errors.Is(err, os.ErrNotExist) {
 		return ports.WorkspaceReclaimAlreadyAbsent, cleanupRefusal{}
@@ -100,6 +110,17 @@ func (m *Manager) cleanupBotOne(ctx context.Context, rec domain.SessionRecord) (
 	}
 	teardown, cancel := context.WithTimeout(context.WithoutCancel(ctx), killTeardownBudget)
 	defer cancel()
+	if rec.Kind == domain.KindWorker && !botFolderHasWorktrees(folder) {
+		if refusal := m.removeBotScratch(teardown, rec, releaseAgentState); refusal.refused() {
+			return ports.WorkspaceReclaimRemoved, refusal
+		}
+		m.botCleanupAgentWorkspace(teardown, rec, src, srcErr == nil && !savedSteps)
+		if errors.Is(srcErr, domain.ErrBotNotFound) {
+			// A deleted bot's folder goes once the last kept folder in it does.
+			_ = os.Remove(filepath.Dir(folder))
+		}
+		return ports.WorkspaceReclaimRemoved, cleanupRefusal{}
+	}
 	if err := m.botWorkspace().Destroy(teardown, folder, false); err != nil {
 		if errors.Is(err, botrepos.ErrDirty) {
 			return ports.WorkspaceReclaimRemoved, refusedDirty
@@ -184,6 +205,48 @@ func removePendingBotCleanup(folder string) error {
 		return nil
 	}
 	return err
+}
+
+// removeBotScratch removes a scratch worker's folder by the rule project
+// scratch sessions follow: a folder holding only AO's own files (agent hook
+// config and the like) is removed, and anything else is the user's work and
+// keeps the folder, recorded as preserved. Scratch work has no git to keep it,
+// so it is never deleted: archive, bot delete and session cleanup all keep it.
+func (m *Manager) removeBotScratch(ctx context.Context, rec domain.SessionRecord, releaseAgentState bool) cleanupRefusal {
+	ws, err := scratch.New(scratch.Options{ManagedRoot: m.botWorkspace().Root()})
+	if err == nil {
+		_, err = ws.DestroyReclaim(ctx, ports.WorkspaceInfo{
+			Path:              rec.Metadata.WorkspacePath,
+			SessionID:         rec.ID,
+			ReleaseAgentState: releaseAgentState,
+		})
+	}
+	switch {
+	case err == nil:
+		return cleanupRefusal{}
+	case errors.Is(err, ports.ErrWorkspaceDirty):
+		return refusedDirty
+	default:
+		m.logger.Warn("bot cleanup: scratch folder teardown failed", "sessionID", rec.ID, "folder", rec.Metadata.WorkspacePath, "error", err)
+		return refusedTeardownFailed
+	}
+}
+
+// botFolderHasWorktrees reports a session folder holding at least one repo
+// worktree. A worker's folder without one is a scratch folder.
+func botFolderHasWorktrees(folder string) bool {
+	entries, err := os.ReadDir(folder)
+	if err != nil {
+		// Unreadable: take the worktree path, which never deletes user work
+		// without git's say.
+		return true
+	}
+	for _, entry := range entries {
+		if entry.IsDir() && isLinkedWorktree(filepath.Join(folder, entry.Name())) {
+			return true
+		}
+	}
+	return false
 }
 
 // runBotPreRemove runs each repo's cleanup steps in its worktree, like a
@@ -663,7 +726,9 @@ func (m *Manager) RemoveBotFolders(ctx context.Context, bot domain.BotID) error 
 			return fmt.Errorf("load session %s: %w", entry.Name(), getErr)
 		}
 		if ok && rec.Kind != domain.KindBot && rec.Metadata.WorkspacePath != "" {
-			if _, refusal := m.cleanupBotOne(ctx, rec); refusal.refused() {
+			// A deleted bot's sessions are never restored, so their agents'
+			// conversations no longer keep a folder.
+			if _, refusal := m.cleanupBotSession(ctx, rec, true); refusal.refused() {
 				kept++
 				// The bot row goes next; keep the folder's cleanup steps so a
 				// later cleanup still runs them.

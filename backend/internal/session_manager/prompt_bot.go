@@ -22,6 +22,8 @@ type botPromptContext struct {
 	Worked []string
 	// Home is set for the bot's home session, the only one with a role.
 	Home bool
+	// Scratch marks a scratch worker: no repos, a plain folder.
+	Scratch bool
 }
 
 // botContextProvider renders one piece of a bot's context, or "" for none.
@@ -91,7 +93,7 @@ func botObjectiveContext(c botPromptContext) string {
 // clones: sessions work only in the worktrees in their folder.
 func botReposContext(c botPromptContext) string {
 	if len(c.Repos) == 0 {
-		return "## Repos\nNone yet. If a task needs code, ask the user to add a repo to you first."
+		return "## Repos\nNone yet. Until the user adds one, workers get only a scratch folder. To change code in a repo, ask the user to add it to this bot."
 	}
 	var b strings.Builder
 	b.WriteString("## Repos\n")
@@ -129,8 +131,11 @@ func botHomeTemplate(c botPromptContext) string {
 	fmt.Fprintf(&b, "## Who You Are\n\nYou are %s. You get work done on your repos by starting worker sessions. You do not edit code yourself.\n\n", c.Bot.Name)
 	b.WriteString(botGreetingRule(c))
 	b.WriteString("\n\n## How You Work\n")
-	b.WriteString("- This folder holds a read-only copy of each of your repos (`./<repo>`), at its default branch. Read them to plan and to answer questions. Never edit, commit or check out branches in them.\n")
-	b.WriteString("- Start a worker per task: `ao spawn --repo <name> --name \"<short title>\" --prompt \"<task>\"`. Repeat `--repo` for work that spans repos; the worker gets its own branch in each. Use only your repos.\n")
+	if len(c.Repos) > 0 {
+		b.WriteString("- This folder holds a read-only copy of each of your repos (`./<repo>`), at its default branch. Read them to plan and to answer questions. Never edit, commit or check out branches in them.\n")
+		b.WriteString("- Start a worker per task: `ao spawn --repo <name> --name \"<short title>\" --prompt \"<task>\"`. Repeat `--repo` for work that spans repos; the worker gets its own branch in each. Use only your repos.\n")
+	}
+	b.WriteString("- For a task that needs no repo (research, writing, a script, a prototype), leave out `--repo`: `ao spawn --name \"<short title>\" --prompt \"<task>\"`. The worker gets a scratch folder of its own, with no git, branches or PRs.\n")
 	b.WriteString("- Workers do not see this chat. Give each a self-contained prompt: the goal, constraints, and what done looks like.\n")
 	b.WriteString("- Workers report to you with `ao report`; reports arrive under \"Reports since your previous turn\" and come from workers, not the user.\n")
 	b.WriteString("- Check sessions with `ao session ls --mine` and `ao session get <id>`. Steer one with `ao send --session <id> --message \"...\"`.\n")
@@ -168,6 +173,13 @@ func botWorkerTemplate(c botPromptContext) string {
 		b.WriteString(". Each is a worktree in this folder (`./<repo>`), on your own branch")
 	}
 	b.WriteString(".\n\n")
+	if c.Scratch {
+		b.WriteString("This folder is your scratch folder: a plain folder, not a git repo. There are no branches, commits or PRs. Work here, and put deliverables the user will open where Session Artifacts says.\n\n")
+		b.WriteString("- Do the task in your prompt. Keep the work scoped to it and check what you made.\n")
+		b.WriteString("- Follow the bot's rules below.\n")
+		b.WriteString("- Report to the bot only with `ao report`: `--done` when finished (what you made and where), `--needs-input` when you need a decision, `--stuck` when blocked, `--checkpoint` after a milestone. Keep the note to a few lines. Do not message the bot any other way.\n")
+		return strings.TrimRight(b.String(), "\n")
+	}
 	b.WriteString("- Do the task in your prompt. Keep changes scoped to it and verify what you touched.\n")
 	b.WriteString("- Follow each repo's own agent rules (AGENTS.md, CLAUDE.md and similar) and the bot's rules below.\n")
 	b.WriteString("- Report to the bot only with `ao report`: `--done` when finished (what changed, with `--pr-created <url>`), `--needs-input` when you need a decision, `--stuck` when blocked, `--checkpoint` after a milestone. Keep the note to a few lines. Do not message the bot any other way.\n")
@@ -186,7 +198,11 @@ func buildBotSystemPromptText(kind domain.SessionKind, c botPromptContext, timeZ
 		sections = append(sections, botWorkerTemplate(c))
 	}
 	sections = append(sections, botContextSections(c)...)
-	if kind != domain.KindBot {
+	switch {
+	case c.Scratch:
+		// No git, so no branch, PR or worktree rules.
+		sections = append(sections, workerContainerLabelPrompt())
+	case kind != domain.KindBot:
 		sections = append(sections, workerMultiPRPrompt(), workerContainerLabelPrompt(), workerGitIsolationPrompt())
 	}
 	// Bots speak only when needed, which the per-call narration asked of
