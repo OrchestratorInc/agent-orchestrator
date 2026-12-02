@@ -163,6 +163,30 @@ describe("SessionInspectorRail session navigation", () => {
 		}
 	});
 
+	// Dropped on the toggle, a saved width wider than the cap would jump the
+	// panel out toward the chat for the first frames of the close.
+	it("keeps the width cap through a close sweep, dropping it once the close lands", () => {
+		const frames = manualFrames();
+		try {
+			const cap = "max-w-(--session-inspector-max-width)";
+			const { rerender, container } = render(toggling(true));
+			const gap = container.querySelector<HTMLElement>('[data-slot="inspector-gap"]')!;
+			const panel = screen.getByTestId("panel-inspector");
+			sized(gap, panel);
+			expect(gap).toHaveClass(cap);
+			expect(panel).toHaveClass(cap);
+			rerender(toggling(false));
+			frames.flush(3);
+			expect(gap).toHaveClass(cap);
+			expect(panel).toHaveClass(cap);
+			frames.flush(120);
+			expect(gap).not.toHaveClass(cap);
+			expect(panel).not.toHaveClass(cap);
+		} finally {
+			frames.restore();
+		}
+	});
+
 	it("settles an in-session close when no frames run (a hidden window)", () => {
 		vi.useFakeTimers();
 		const frames = manualFrames();
