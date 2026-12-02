@@ -2721,6 +2721,7 @@
 	"shell.archivedSessionsAria_other": "Архивные сессии: {{count}}",
 	"shell.archivedSessions": "Архивные сессии",
 	"shell.sessions": "Сессии",
+	"shell.noProject": "Без проекта",
 	"shell.sessionsOptions": "Параметры сессий",
 	"shell.newFolder": "Новая папка",
 	"shell.untitledFolder": "Новая папка",

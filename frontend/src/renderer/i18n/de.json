@@ -2276,6 +2276,7 @@
 	"shell.archivedSessionsAria_other": "Archivierte Sitzungen, {{count}}",
 	"shell.archivedSessions": "Archivierte Sitzungen",
 	"shell.sessions": "Sitzungen",
+	"shell.noProject": "Kein Projekt",
 	"shell.sessionsOptions": "Sitzungsoptionen",
 	"shell.newFolder": "Neuer Ordner",
 	"shell.untitledFolder": "Neuer Ordner",

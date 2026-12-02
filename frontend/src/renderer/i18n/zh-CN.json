@@ -2260,6 +2260,7 @@
 	"shell.archivedSessionsAria_other": "已归档会话，{{count}} 个",
 	"shell.archivedSessions": "已归档会话",
 	"shell.sessions": "会话",
+	"shell.noProject": "无项目",
 	"shell.sessionsOptions": "会话选项",
 	"shell.newFolder": "新建文件夹",
 	"shell.untitledFolder": "新建文件夹",

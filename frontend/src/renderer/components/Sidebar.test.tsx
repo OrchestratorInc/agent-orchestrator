@@ -5416,7 +5416,8 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		});
 
 		await user.click(screen.getByRole("button", { name: "Projects" }));
-		await user.click(await screen.findByRole("menuitem", { name: "Project One" }));
+		// The project's icon is part of the row, so match the name by its text.
+		await user.click(await screen.findByRole("menuitem", { name: /Project One/ }));
 		expect(navigateMock).toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" } });
 	});
 

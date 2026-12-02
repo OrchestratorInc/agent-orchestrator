@@ -2276,6 +2276,7 @@
 	"shell.archivedSessionsAria_other": "アーカイブ済みセッション、{{count}} 件",
 	"shell.archivedSessions": "アーカイブ済みセッション",
 	"shell.sessions": "セッション",
+	"shell.noProject": "プロジェクトなし",
 	"shell.sessionsOptions": "セッションのオプション",
 	"shell.newFolder": "新規フォルダ",
 	"shell.untitledFolder": "新規フォルダ",

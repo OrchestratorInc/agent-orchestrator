@@ -468,9 +468,10 @@
 	--size-sidebar-project-actions: 58px;
 	/* A pinned row adds a third 24px action and its 2px gap. */
 	--size-sidebar-project-actions-pinned: 84px;
-	/* A project label's buttons: collapse, orchestrator and menu; pinned adds unpin. */
-	--size-sidebar-project-header-actions: 84px;
-	--size-sidebar-project-header-actions-pinned: 110px;
+	/* A project label's 20px buttons: collapse, orchestrator and menu (three, two
+	   2px gaps, 4px inset, 4px clearance); pinned adds unpin and a gap. */
+	--size-sidebar-project-header-actions: 72px;
+	--size-sidebar-project-header-actions-pinned: 94px;
 
 	/* Shared inset-panel geometry (welcome board + settings page) */
 	--size-center-panel-inset: 24px;

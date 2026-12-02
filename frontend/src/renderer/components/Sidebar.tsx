@@ -1229,13 +1229,16 @@ export const Sidebar = memo(function Sidebar({
 		}
 		return map;
 	}, [projectAvatars, projectWorkspaces, remoteWorkspaces]);
+	// Grouped by project the rows never look their project up, so the map stays
+	// out of the value there: a new map must not re-render every row on a switch.
+	const projectLookup = groupBy === "projects" ? null : projectByKey;
 	const rowDisplay = useMemo((): SessionRowDisplay => ({
 		detailed: density === "detailed",
 		folderDrag: groupBy === "folders",
-		projectOf: groupBy === "projects"
-			? undefined
-			: (session) => projectByKey.get(sessionUiKey(session.workspaceId, session.hostId)),
-	}), [density, groupBy, projectByKey]);
+		projectOf: projectLookup
+			? (session) => projectLookup.get(sessionUiKey(session.workspaceId, session.hostId))
+			: undefined,
+	}), [density, groupBy, projectLookup]);
 	const remoteProjects = useMemo(() => {
 		const hostLabels = new Map(remoteHosts.map((host) => [host.hostId, host.label]));
 		return remoteWorkspaces.map((workspace) => ({ workspace, hostLabel: (workspace.hostId && hostLabels.get(workspace.hostId)) || workspace.hostId || "" }));
@@ -2251,10 +2254,11 @@ const ProjectItem = memo(function ProjectItem({
 									tooltip={nameWithHost}
 									onClick={onProjectClick}
 									className={cn(
-										NAV_ROW_CLASS,
 										NAV_ROW_HIGHLIGHT_HOST_CLASS,
-										// A small group label over its sessions, not a row of its own.
-										"h-7 gap-2 text-caption font-medium text-passive [&_svg]:size-icon-md",
+										// A small group label over its sessions, not a row of its own: no
+										// hover fill, just the text brightening. (! because the menu
+										// button's own text-sm and hover colour outrank these.)
+										"h-6 gap-2 rounded-lg px-2.5 font-medium text-caption! text-passive hover:text-muted-foreground! data-[active=true]:text-foreground! [&_svg]:size-icon-md",
 										!workspace.hostId && "cursor-grab active:cursor-grabbing",
 										isPinned ? "pr-sidebar-project-header-actions-pinned" : "pr-sidebar-project-header-actions",
 										"transition-none",
@@ -2263,7 +2267,10 @@ const ProjectItem = memo(function ProjectItem({
 										"group-data-[collapsible=icon]:size-control-board! group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:rounded-lg group-data-[collapsible=icon]:p-0! group-data-[collapsible=icon]:font-semibold",
 									)}
 								>
-									<NavRowHighlight active={projectActive} disabled={projectIsDragging} />
+									{/* The pill only in the icon rail; expanded, the label has no fill. */}
+									<span className="hidden group-data-[collapsible=icon]:contents">
+										<NavRowHighlight active={projectActive} disabled={projectIsDragging} />
+									</span>
 									{/* Expanded sidebar: visual folder/chevron icon (decorative — toggle button is a sibling).
 		    size-icon-md matches the Projects section row; an 18px centered box was
 		    optically indenting these icons relative to the header. */}
@@ -2344,6 +2351,8 @@ const ProjectItem = memo(function ProjectItem({
 								className={cn(
 									"sidebar-expanded-chrome z-chrome",
 									ROW_ACTIONS_CLASS,
+									// Label-sized buttons: 20px, 14px icons.
+									"[&_button]:size-5! [&_svg]:size-3.5!",
 									"group-data-[collapsible=icon]:hidden",
 									projectDragInProgress && "pointer-events-none",
 								)}
@@ -2655,6 +2664,10 @@ function ScratchpadSection({
 			data-scratchpad-section=""
 		>
 			<SectionBody open={listedSessions.length > 0 || showArchivedRow} className="min-h-0 flex-1">
+				{/* Labelled like the project groups below, so these rows read as one group too. */}
+				<div className="flex h-6 shrink-0 items-center px-2.5 text-caption font-medium text-passive" data-scratchpad-label="">
+					{t("shell.noProject")}
+				</div>
 				<SidebarSectionScroller
 					className={`${SECTION_SCROLLER_CLASS} min-h-0 flex-1`}
 					testId="sidebar-scratchpad-scroller"
@@ -3005,20 +3018,37 @@ function ProjectsNavMenu({
 	const count = projects.length + remoteProjects.length;
 	return (
 		<DropdownMenu>
-			<DropdownMenuTrigger asChild>
-				{compact ? (
-					<SidebarStripButton active={active} label={t("shell.projects")}>
-						<LayoutGrid aria-hidden="true" />
-					</SidebarStripButton>
-				) : (
+			{compact ? (
+				// Tooltip outside the menu trigger, as on the strip's ⋯ button, so the
+				// trigger's own handlers reach the button.
+				<Tooltip>
+					<TooltipTrigger asChild>
+						<DropdownMenuTrigger asChild>
+							<Button
+								aria-current={active ? "page" : undefined}
+								aria-label={t("shell.projects")}
+								className="[&_svg]:size-icon-base"
+								data-active={active ? "true" : undefined}
+								size="icon-sm"
+								type="button"
+								variant="quiet"
+							>
+								<LayoutGrid aria-hidden="true" />
+							</Button>
+						</DropdownMenuTrigger>
+					</TooltipTrigger>
+					<TooltipContent side="bottom">{t("shell.projects")}</TooltipContent>
+				</Tooltip>
+			) : (
+				<DropdownMenuTrigger asChild>
 					<SidebarTopNavRow
 						active={active}
 						icon={<LayoutGrid aria-hidden="true" />}
 						label={t("shell.projects")}
 						trailing={count > 0 ? String(count) : undefined}
 					/>
-				)}
-			</DropdownMenuTrigger>
+				</DropdownMenuTrigger>
+			)}
 			<DropdownMenuContent align="start" side={compact ? "bottom" : "right"} className="max-h-96 min-w-56 overflow-y-auto" data-projects-nav-menu="">
 				{projects.map((workspace) => (
 					<DropdownMenuItem key={workspace.id} onSelect={() => onOpenProject(workspace.id)}>

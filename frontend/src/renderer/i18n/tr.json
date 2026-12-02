@@ -2693,6 +2693,7 @@
 	"shell.archivedSessionsAria_other": "Arşivlenen oturumlar, {{count}}",
 	"shell.archivedSessions": "Arşivlenen oturumlar",
 	"shell.sessions": "Oturumlar",
+	"shell.noProject": "Proje yok",
 	"shell.sessionsOptions": "Oturum seçenekleri",
 	"shell.newFolder": "Yeni klasör",
 	"shell.untitledFolder": "Yeni klasör",

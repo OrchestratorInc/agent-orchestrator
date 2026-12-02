@@ -2276,6 +2276,7 @@
 	"shell.archivedSessionsAria_other": "보관된 세션, {{count}}개",
 	"shell.archivedSessions": "보관된 세션",
 	"shell.sessions": "세션",
+	"shell.noProject": "프로젝트 없음",
 	"shell.sessionsOptions": "세션 옵션",
 	"shell.newFolder": "새 폴더",
 	"shell.untitledFolder": "새 폴더",

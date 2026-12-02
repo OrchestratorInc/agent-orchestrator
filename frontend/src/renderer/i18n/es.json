@@ -2311,6 +2311,7 @@
 	"shell.archivedSessionsAria_other": "Sesiones archivadas, {{count}}",
 	"shell.archivedSessions": "Sesiones archivadas",
 	"shell.sessions": "Sesiones",
+	"shell.noProject": "Sin proyecto",
 	"shell.sessionsOptions": "Opciones de sesiones",
 	"shell.newFolder": "Nueva carpeta",
 	"shell.untitledFolder": "Nueva carpeta",
