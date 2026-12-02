@@ -113,8 +113,9 @@ type hubProcess struct {
 }
 
 var (
-	_ ports.DeviceProvider      = (*Provider)(nil)
-	_ ports.DeviceAgentActivity = (*Provider)(nil)
+	_ ports.DeviceProvider       = (*Provider)(nil)
+	_ ports.DeviceAgentActivity  = (*Provider)(nil)
+	_ ports.DeviceStreamRestorer = (*Provider)(nil)
 )
 
 // New returns a provider that starts nothing until EnsureReady.
@@ -1046,7 +1047,6 @@ func (p *Provider) Boot(ctx context.Context, device ports.DeviceInfo) (ports.Dev
 		}
 		p.awaitLiveStream(ctx, device)
 	}
-	p.restoreQuality(ctx, device)
 	// Storing the helper's boot and clearing the expected-boot mark happen
 	// together: a newer boot seen between the two would be recorded while
 	// still excused by the mark, and never acted on.
@@ -1252,10 +1252,11 @@ func (p *Provider) resetSimulatorHelper(ctx context.Context, device ports.Device
 	}
 }
 
-// restoreQuality gives a freshly booted device's stream its quality again: a
-// boot restarts the hub's stream helper, which comes back at full size (~90
-// Mbit/s for a scrolling simulator). Best effort.
-func (p *Provider) restoreQuality(ctx context.Context, device ports.DeviceInfo) {
+// RestoreStreamQuality gives a freshly booted device's stream its quality
+// again: a boot restarts the hub's stream helper, which comes back at full
+// size (~90 Mbit/s for a scrolling simulator). Best effort; the device service
+// calls it after Boot (ports.DeviceStreamRestorer).
+func (p *Provider) RestoreStreamQuality(ctx context.Context, device ports.DeviceInfo) {
 	quality := ports.DeviceQualityHigh
 	p.mu.Lock()
 	if t, ok := p.tuned[device.ID]; ok {

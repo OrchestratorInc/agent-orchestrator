@@ -31,11 +31,14 @@ const (
 // stays, and the next use starts it again.
 const defaultIdleSuspendAfter = 15 * time.Minute
 
-// evictIdleAfter is how long another session's device must have gone unused
-// before an open may shut it down early to make room. Long enough that a
-// session working on its device with its own tools between AO calls (a build,
-// a test run) is not cut off; a tool still running against it is checked for
-// before the shutdown too (usedOutside).
+// evictIdleAfter is how long a device nobody watches must have gone without
+// work (its agent's command, or an agent's call through the daemon) before an
+// open may shut it down early to make room. Long enough that a session working
+// on its device with its own tools between AO calls (a build, a test run) is
+// not cut off; a tool still running against it is checked for before the
+// shutdown too (usedOutside). A person only looking at a device does not hold
+// it once they look away: someone switching between a session's devices, or
+// skimming sessions, is not kept waiting for a device they just left.
 const evictIdleAfter = 10 * time.Minute
 
 // MemoryPressure is how hard the machine is pressed for memory, as its OS
@@ -170,7 +173,16 @@ type roomPlan struct {
 	// unfreed counts what the plan chose but markRoomLocked could not claim
 	// (used again since, or no wake-capable command): the room is short by it.
 	unfreed int
+	// overlap lets the boot start while what the plan shuts down is still
+	// shutting down (prepareRoom): the machine is not short on memory, and
+	// the devices before and after fit in half again the budget together.
+	overlap bool
 }
+
+// overlapShare is how far past the budget an open may run for the seconds the
+// devices it replaces take to shut down: half again the budget, three
+// quarters of the machine's memory by default.
+func overlapShare(budget int64) int64 { return budget + budget/2 }
 
 // planRoomLocked decides whether device fits in the memory budget for the
 // lease in sl, given the provider's current listing, and what to shut down
@@ -178,7 +190,8 @@ type roomPlan struct {
 // set), then parked devices oldest first, then other leases' devices unused
 // for evictIdleAfter, least recently used first (the session's own device of
 // the other platform among them: one it is not using may sleep so the one it
-// opens fits). A machine running nothing may always start one device. Nothing
+// opens fits). Unused means unwatched and without work (lastWorkLocked): a
+// device someone only looked at gives way as soon as they look away. A machine running nothing may always start one device. Nothing
 // is marked; markRoomLocked does that. Callers hold s.mu.
 func (s *Service) planRoomLocked(sl slot, device ports.DeviceInfo, replacing *Lease, listed []ports.DeviceInfo) (roomPlan, error) {
 	key := deviceKey(device)
@@ -200,6 +213,7 @@ func (s *Service) planRoomLocked(sl slot, device ports.DeviceInfo, replacing *Le
 		return roomPlan{}, criticalMemoryError(device.Platform)
 	}
 	need, budget := deviceMemory(device.Platform), s.cfg.MemoryBudget
+	usedBefore := used
 	if pressure == PressureWarning && used > 0 {
 		// Short on memory: a new device only starts in place of an idle one.
 		budget = min(budget, used)
@@ -244,8 +258,9 @@ func (s *Service) planRoomLocked(sl slot, device ports.DeviceInfo, replacing *Le
 			if owner == sl || !counted[k] || l.Suspended || !s.owned[k] || s.viewers[owner] > 0 || s.busyLocked(k) {
 				continue
 			}
-			last[owner] = s.lastActivityLocked(owner, l)
-			if now.Sub(last[owner]) >= evictIdleAfter {
+			if now.Sub(s.lastWorkLocked(owner)) >= evictIdleAfter {
+				// Shut down least recently used first, looking included.
+				last[owner] = s.lastActivityLocked(owner, l)
 				idle = append(idle, l)
 			}
 		}
@@ -264,7 +279,34 @@ func (s *Service) planRoomLocked(sl slot, device ports.DeviceInfo, replacing *Le
 		}
 		return roomPlan{}, s.fullError(device.Platform, budget, running)
 	}
+	plan.overlap = pressure == PressureNormal && usedBefore+need <= overlapShare(s.cfg.MemoryBudget)
 	return plan, nil
+}
+
+// prepareRoom frees what plan claimed for device's boot. By default the
+// devices shut down first and the boot follows, so the two never run
+// together. When plan.overlap allows it and the machine is still not short on
+// memory, the boot starts at once and the shutdowns run beside it (an
+// emulator takes seconds to save its snapshot and exit), finishing in the
+// background (Shutdown waits for them). Their devices count against the
+// budget until they are off. One that does not shut down is left running
+// beside the new device, over the budget until one of them sleeps.
+func (s *Service) prepareRoom(ctx context.Context, plan roomPlan, device ports.DeviceInfo) error {
+	freeing := len(plan.parked)+len(plan.suspend) > 0 || plan.previous != nil
+	if !plan.overlap || !freeing || s.cfg.MemoryPressure() != PressureNormal {
+		if err := s.makeRoom(ctx, plan, device); err != nil {
+			return err
+		}
+		return s.checkPressureBeforeBoot(device)
+	}
+	s.background.Add(1)
+	go func() {
+		defer s.background.Done()
+		if err := s.makeRoom(context.WithoutCancel(ctx), plan, device); err != nil {
+			s.log.Warn("a device meant to make room is still running beside the one opened", "device", device.Name, "err", err)
+		}
+	}()
+	return nil
 }
 
 // criticalMemoryError refuses a new device while the machine is critically
@@ -345,7 +387,7 @@ func (s *Service) markRoomLocked(plan *roomPlan) {
 	now := s.cfg.Now()
 	claimed := plan.suspend[:0]
 	for _, l := range plan.suspend {
-		if s.viewers[slotOf(l)] > 0 || now.Sub(s.lastActivityLocked(slotOf(l), l)) < evictIdleAfter {
+		if s.viewers[slotOf(l)] > 0 || now.Sub(s.lastWorkLocked(slotOf(l))) < evictIdleAfter {
 			plan.unfreed++
 			continue
 		}
@@ -458,7 +500,24 @@ func (s *Service) busyLocked(key string) bool {
 	return reserved || s.booting[key] || s.releasing[key] > 0
 }
 
-// touchLocked records that the lease in sl was used now. Callers hold s.mu.
+// viewerKey marks a context as a person looking at a device.
+type viewerKey struct{}
+
+// AsViewer marks ctx as a person looking at the device (the Device tab or the
+// phone opening it, or fetching its frames) rather than work on it: what it
+// does keeps the device from going idle, but not from giving its room to a
+// device someone opens next (evictIdleAfter).
+func AsViewer(ctx context.Context) context.Context {
+	return context.WithValue(ctx, viewerKey{}, true)
+}
+
+// IsViewer reports whether ctx is marked AsViewer.
+func IsViewer(ctx context.Context) bool {
+	v, _ := ctx.Value(viewerKey{}).(bool)
+	return v
+}
+
+// touchLocked records work on the lease in sl now. Callers hold s.mu.
 func (s *Service) touchLocked(sl slot) {
 	if s.used == nil {
 		s.used = map[slot]time.Time{}
@@ -466,14 +525,45 @@ func (s *Service) touchLocked(sl slot) {
 	s.used[sl] = s.cfg.Now()
 }
 
+// seeLocked records that a person looked at the lease in sl now. Callers hold
+// s.mu.
+func (s *Service) seeLocked(sl slot) {
+	if s.seen == nil {
+		s.seen = map[slot]time.Time{}
+	}
+	s.seen[sl] = s.cfg.Now()
+}
+
+// useLocked records a call on the lease in sl as work, or as looking when ctx
+// is a viewer's (AsViewer). Callers hold s.mu.
+func (s *Service) useLocked(ctx context.Context, sl slot) {
+	if IsViewer(ctx) {
+		s.seeLocked(sl)
+		return
+	}
+	s.touchLocked(sl)
+}
+
 // lastActivityLocked is when the lease in sl was last used: its opening, a
 // call through the daemon, a viewer, or the agent's own command for it.
 // Callers hold s.mu.
 func (s *Service) lastActivityLocked(sl slot, l Lease) time.Time {
 	last := l.OpenedAt
-	if u := s.used[sl]; u.After(last) {
+	if u := s.seen[sl]; u.After(last) {
 		last = u
 	}
+	if w := s.lastWorkLocked(sl); w.After(last) {
+		last = w
+	}
+	return last
+}
+
+// lastWorkLocked is when the lease in sl was last worked on: an agent's call
+// through the daemon, or the agent's own command for it. Looking at it does
+// not count, nor does its opening by itself (an open records its own kind).
+// Callers hold s.mu.
+func (s *Service) lastWorkLocked(sl slot) time.Time {
+	last := s.used[sl]
 	if agent, ok := s.cfg.Provider.(ports.DeviceAgentActivity); ok {
 		if a := agent.AgentLastUsed(string(sl.session), sl.platform); a.After(last) {
 			last = a
@@ -492,7 +582,7 @@ func (s *Service) Watch(id domain.SessionID, platform ports.DevicePlatform) func
 		s.viewers = map[slot]int{}
 	}
 	s.viewers[sl]++
-	s.touchLocked(sl)
+	s.seeLocked(sl)
 	s.mu.Unlock()
 	done := false
 	return func() {
@@ -506,7 +596,7 @@ func (s *Service) Watch(id domain.SessionID, platform ports.DevicePlatform) func
 		if s.viewers[sl] <= 0 {
 			delete(s.viewers, sl)
 		}
-		s.touchLocked(sl)
+		s.seeLocked(sl)
 	}
 }
 

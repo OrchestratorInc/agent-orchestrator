@@ -199,7 +199,7 @@ func (c *DevicesController) open(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	lease, err := c.Svc.Open(r.Context(), id, devices.OpenRequest{Platform: platform, DeviceID: strings.TrimSpace(in.DeviceID)})
+	lease, err := c.Svc.Open(deviceUse(r), id, devices.OpenRequest{Platform: platform, DeviceID: strings.TrimSpace(in.DeviceID)})
 	writeLease(w, r, lease, err)
 }
 
@@ -336,7 +336,7 @@ func (c *DevicesController) screenshot(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	png, err := c.Svc.Screenshot(r.Context(), id, platform)
+	png, err := c.Svc.Screenshot(deviceUse(r), id, platform)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -346,6 +346,17 @@ func (c *DevicesController) screenshot(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	_, _ = w.Write(png) //nolint:gosec // G705: device pixels served as image/png with nosniff, never as a document
 
+}
+
+// deviceUse is the request's context, marked as a person looking at the
+// device unless an agent sent it: the Device tab and the phone opening a
+// device or fetching its frames do not hold it against another device someone
+// opens next, an agent's calls do (devices.AsViewer).
+func deviceUse(r *http.Request) context.Context {
+	if fromAgent(r) {
+		return r.Context()
+	}
+	return devices.AsViewer(r.Context())
 }
 
 // hub streams the leased device from the provider's hub. Only the stream,

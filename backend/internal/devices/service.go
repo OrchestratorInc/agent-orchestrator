@@ -174,14 +174,22 @@ type Service struct {
 	// available is the Developer mode gate, off on every daemon boot until the
 	// desktop app turns it on.
 	available atomic.Bool
-	// used is when each session last used its device through the daemon, and
-	// viewers how many stream and touch connections watch it now; together
-	// with the agent's own command they tell an unused device (suspendIdle).
+	// used is when each session last worked on its device through the daemon
+	// (an agent's open, install, launch or screenshot), seen when a person
+	// last looked at it (a stream, a touch socket, the Device tab opening or
+	// framing it), and viewers how many stream and touch connections watch it
+	// now. With the agent's own command they tell an unused device
+	// (suspendIdle); only work keeps another open from taking its room
+	// (planRoomLocked), so a device someone looked at and left gives way.
 	used    map[slot]time.Time
+	seen    map[slot]time.Time
 	viewers map[slot]int
 	// bootDone holds, per deviceKey, a channel closed when the boot under way
 	// ends (see boot).
 	bootDone map[string]chan struct{}
+	// background counts work started for a boot that outlives it
+	// (restoreStream); Shutdown waits for it.
+	background sync.WaitGroup
 }
 
 // errUnavailable refuses device work while the desktop app's Developer mode is off.
@@ -550,9 +558,12 @@ func New(cfg Config) *Service {
 	s := &Service{cfg: cfg, log: cfg.Log, state: SetupOff, leases: leases, owned: owned, ownedBoot: ownedBoot, parked: parked}
 	s.forgetOrphansLocked()
 	// When each device was last used is not saved: a restart (an app update)
-	// counts as a use, so it does not put every device in use to sleep.
+	// counts as a look, so it does not put every device in use to sleep. Not
+	// as work: that would keep every device from giving way to another for
+	// evictIdleAfter after each update. An agent working on one is still told
+	// by its command's activity, which outlives the restart.
 	for sl := range leases {
-		s.touchLocked(sl)
+		s.seeLocked(sl)
 	}
 	if cfg.Sessions != nil {
 		// A killed or archived session frees its device within half a minute
@@ -1071,7 +1082,7 @@ func (s *Service) open(ctx context.Context, id domain.SessionID, req OpenRequest
 	}
 	if has {
 		// Touched under the same lock as the check below: no sleep begins after it.
-		s.touchLocked(sl)
+		s.useLocked(ctx, sl)
 	}
 	var sleeping chan struct{}
 	if has {
@@ -1095,37 +1106,51 @@ func (s *Service) open(ctx context.Context, id domain.SessionID, req OpenRequest
 	}
 	if has && (req.DeviceID == "" || req.DeviceID == existing.Device.ID || req.DeviceID == existing.Device.Name) {
 		current := existing.Device
-		if listed, ok := s.listedDevice(ctx, existing.Device); ok {
-			// As listed now: a stopped emulator goes by its AVD name, not the
-			// serial it ran under, and boots by that name.
-			current = listed
-		}
+		// As listed now: a stopped emulator goes by its AVD name, not the
+		// serial it ran under, and boots by that name.
+		var fresh []ports.DeviceInfo
+		var freshGen uint64
 		if existing.Suspended {
 			// Asleep, so off, unless its user started it outside AO since: a
 			// fresh list (not the cache, which may predate the sleep's
 			// shutdown) tells. One running already needs no room and no boot.
-			current.Booted = false
+			// The same list plans the room below: a wake lists once.
+			s.mu.Lock()
+			freshGen = s.bootGen
+			s.mu.Unlock()
 			if devices, err := s.cfg.Provider.List(ctx); err == nil {
+				fresh = devices
+				current.Booted = false
 				for _, d := range devices {
 					if deviceKey(d) == deviceKey(existing.Device) {
 						current = d
 						break
 					}
 				}
+			} else {
+				if listed, ok := s.listedDevice(ctx, existing.Device); ok {
+					current = listed
+				}
+				current.Booted = false
 			}
+		} else if listed, ok := s.listedDevice(ctx, existing.Device); ok {
+			current = listed
 		}
 		if !current.Booted {
 			// Asleep, or shut down outside AO: starting it again takes memory
 			// like any other boot.
-			s.mu.Lock()
-			listGen := s.bootGen
-			s.mu.Unlock()
-			listed, err := s.cfg.Provider.List(ctx)
-			if err != nil {
-				return Lease{}, apierr.Unavailable("DEVICE_LIST_FAILED", err.Error())
+			listed, listGen := fresh, freshGen
+			if listed == nil {
+				s.mu.Lock()
+				listGen = s.bootGen
+				s.mu.Unlock()
+				var err error
+				if listed, err = s.cfg.Provider.List(ctx); err != nil {
+					return Lease{}, apierr.Unavailable("DEVICE_LIST_FAILED", err.Error())
+				}
 			}
 			key := deviceKey(current)
-			listed, listGen, err = s.lockFreshList(ctx, listed, listGen)
+			listed, listGen, err := s.lockFreshList(ctx, listed, listGen)
 			if err != nil {
 				return Lease{}, apierr.Unavailable("DEVICE_LIST_FAILED", err.Error())
 			}
@@ -1157,16 +1182,13 @@ func (s *Service) open(ctx context.Context, id domain.SessionID, req OpenRequest
 			// way, which would shut the device down again and leave the session
 			// with nothing. The provider bounds each boot itself.
 			ctx = context.WithoutCancel(ctx)
-			if err := s.makeRoom(ctx, plan, current); err != nil {
-				return Lease{}, err
-			}
-			if err := s.checkPressureBeforeBoot(current); err != nil {
+			if err := s.prepareRoom(ctx, plan, current); err != nil {
 				return Lease{}, err
 			}
 		}
 		device, err := s.boot(ctx, current)
 		if err == nil {
-			lease, err := s.confirmReopen(sl, existing, device)
+			lease, err := s.confirmReopen(ctx, sl, existing, device)
 			if lease.SessionID == "" && !current.Booted {
 				// Released (or taken) while this wake booted it: a device this
 				// wake started that no lease holds would run on for nobody.
@@ -1305,10 +1327,7 @@ func (s *Service) open(ctx context.Context, id domain.SessionID, req OpenRequest
 			}
 		}
 	}()
-	if err := s.makeRoom(ctx, plan, device); err != nil {
-		return Lease{}, err
-	}
-	if err := s.checkPressureBeforeBoot(device); err != nil {
+	if err := s.prepareRoom(ctx, plan, device); err != nil {
 		return Lease{}, err
 	}
 	booted, err := s.boot(ctx, device)
@@ -1361,7 +1380,7 @@ func (s *Service) open(ctx context.Context, id domain.SessionID, req OpenRequest
 	delete(s.reserved, key)
 	committed = true
 	s.leases[sl] = lease
-	s.touchLocked(sl)
+	s.useLocked(ctx, sl)
 	s.bindSessionCommandLocked(id)
 	s.saveLocked()
 	// Under the lock that commits the lease: a sleep that began after the
@@ -1447,7 +1466,7 @@ func (s *Service) pickLocked(devices []ports.DeviceInfo, platform ports.DevicePl
 
 // confirmReopen records a reopened lease once its device is up, unless the
 // lease was released or its device taken while the boot ran.
-func (s *Service) confirmReopen(sl slot, existing Lease, device ports.DeviceInfo) (Lease, error) {
+func (s *Service) confirmReopen(ctx context.Context, sl slot, existing Lease, device ports.DeviceInfo) (Lease, error) {
 	id := sl.session
 	updated := existing
 	updated.Device = device
@@ -1476,7 +1495,7 @@ func (s *Service) confirmReopen(sl slot, existing Lease, device ports.DeviceInfo
 	}
 	updated.Suspended = false
 	s.leases[sl] = updated
-	s.touchLocked(sl)
+	s.useLocked(ctx, sl)
 	s.bindSessionCommandLocked(id)
 	s.saveLocked()
 	// Cleared on every confirmed open, not only on a wake: one that failed to
@@ -1627,7 +1646,11 @@ func (s *Service) Leases(id domain.SessionID) []Lease {
 // or its viewers would drop and reconnect.
 func (s *Service) boot(ctx context.Context, device ports.DeviceInfo) (ports.DeviceInfo, error) {
 	if device.Booted {
-		return s.cfg.Provider.Boot(ctx, device)
+		booted, err := s.cfg.Provider.Boot(ctx, device)
+		if err == nil {
+			s.restoreStream(booted)
+		}
+		return booted, err
 	}
 	s.mu.Lock()
 	if s.booting == nil {
@@ -1671,7 +1694,30 @@ func (s *Service) boot(ctx context.Context, device ports.DeviceInfo) (ports.Devi
 		s.saveLocked()
 	}
 	s.mu.Unlock()
+	if err == nil {
+		s.restoreStream(booted)
+	}
 	return booted, err
+}
+
+// restoreStreamTimeout bounds setting a booted device's stream quality.
+const restoreStreamTimeout = 30 * time.Second
+
+// restoreStream sets the stream quality of a device just booted in the
+// background (ports.DeviceStreamRestorer), so the boot, and the open waiting
+// on it, does not wait for the hub to answer. Shutdown waits for it.
+func (s *Service) restoreStream(device ports.DeviceInfo) {
+	restorer, ok := s.cfg.Provider.(ports.DeviceStreamRestorer)
+	if !ok {
+		return
+	}
+	s.background.Add(1)
+	go func() {
+		defer s.background.Done()
+		ctx, cancel := context.WithTimeout(context.Background(), restoreStreamTimeout)
+		defer cancel()
+		restorer.RestoreStreamQuality(ctx, device)
+	}()
 }
 
 // liveListTTL is how long LiveLease trusts the last device list.
@@ -1821,7 +1867,7 @@ func (s *Service) awake(ctx context.Context, id domain.SessionID, platform ports
 	}
 	l, ok := s.leases[sl]
 	if ok {
-		s.touchLocked(sl)
+		s.useLocked(ctx, sl)
 	}
 	sleeping := ok && (l.Suspended || s.suspending[deviceKey(l.Device)] != nil)
 	s.mu.Unlock()
@@ -2048,5 +2094,6 @@ func (s *Service) Shutdown() error {
 		s.stopReaper()
 		<-s.reaperDone
 	}
+	s.background.Wait()
 	return s.cfg.Provider.Close()
 }

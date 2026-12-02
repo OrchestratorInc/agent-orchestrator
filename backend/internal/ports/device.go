@@ -167,6 +167,15 @@ type DeviceAgentActivity interface {
 	SetAgentAsleep(sessionID string, platform DevicePlatform, asleep bool) error
 }
 
+// DeviceStreamRestorer is implemented by a provider whose stream comes back
+// from a boot at its helper's default quality. The device service sets it
+// again after each boot, beside the viewer's first connection rather than
+// before the boot returns: on an emulator the hub takes over a second to
+// answer, which every wake would wait out.
+type DeviceStreamRestorer interface {
+	RestoreStreamQuality(ctx context.Context, device DeviceInfo)
+}
+
 // DeviceButtonPresser is implemented by a provider whose hardware buttons
 // need more than the stream socket's button message. The hub's app switcher
 // presses a Home button that a Face ID iPhone does not have, so it does

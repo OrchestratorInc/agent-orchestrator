@@ -118,8 +118,8 @@ func TestOpenPutsAnIdleDeviceToSleepToMakeRoom(t *testing.T) {
 	}
 }
 
-// A device someone watches, or used moments ago, is never taken from under
-// them: the open is refused and says what fills the machine.
+// A device someone watches, or an agent worked on moments ago, is never taken
+// from under them: the open is refused and says what fills the machine.
 func TestOpenLeavesWatchedAndRecentlyUsedDevicesRunning(t *testing.T) {
 	p := iosFleet()
 	svc, clock := budgetService(t, p, iosDeviceMemory)
@@ -132,9 +132,13 @@ func TestOpenLeavesWatchedAndRecentlyUsedDevicesRunning(t *testing.T) {
 		t.Fatalf("open while A is watched = %v, want NO_DEVICE_ROOM naming iPhone A and the budget", err)
 	}
 	done()
+	// s-1's agent works on it as the view closes.
+	if _, err := svc.Screenshot(ctx, "s-1", ""); err != nil {
+		t.Fatal(err)
+	}
 	clock.advance(time.Minute)
 	if _, err := svc.Open(ctx, "s-2", OpenRequest{DeviceID: "C"}); apiCode(err) != "NO_DEVICE_ROOM" {
-		t.Fatalf("open a minute after A was watched = %v, want NO_DEVICE_ROOM", err)
+		t.Fatalf("open a minute after A was worked on = %v, want NO_DEVICE_ROOM", err)
 	}
 	clock.advance(evictIdleAfter)
 	openOn(t, svc, p, "s-2", OpenRequest{DeviceID: "C"})
@@ -620,6 +624,7 @@ func TestASecondWakeWhileRoomIsMadeDoesNotEvictAgain(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	svc.background.Wait() // with memory to spare the shutdown finishes beside the boot
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if len(p.shutdowns) != 1 {
