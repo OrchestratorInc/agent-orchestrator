@@ -65,6 +65,7 @@ describe("palette registry", () => {
 			expect(developerMac).toContain(`setting:${id}`);
 		}
 		expect(regular).toContain("setting:cli-link");
+		expect(buildSettingsCommands(t, { developerMode: false, diagnostics: false, windows: true }).map((command) => command.id)).not.toContain("setting:cli-link");
 		// Side chats have no setting: they are always on.
 		expect(regular).not.toContain("setting:side-chats");
 		expect(developerMac).not.toContain("setting:side-chats");

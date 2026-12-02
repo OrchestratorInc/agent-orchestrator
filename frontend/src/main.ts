@@ -3412,7 +3412,7 @@ const linkCliOnFirstLaunch = registerCliLinkIpc({
 	appImage: process.env.APPIMAGE,
 	dataDir: desktopDataDir,
 	appVersion: app.getVersion(),
-	shellPath: () => cachedShellEnv?.PATH ?? process.env.PATH,
+	shellEnv: () => ({ ...process.env, ...(cachedShellEnv ?? {}) }),
 	firstLaunch: {
 		pending: async () => {
 			const runFile = runFilePath();

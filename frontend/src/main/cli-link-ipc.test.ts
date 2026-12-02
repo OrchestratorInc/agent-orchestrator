@@ -45,14 +45,14 @@ describe.skipIf(process.platform === "win32")("registerCliLinkIpc", () => {
 				pending = false;
 			}),
 		};
-		const shellPath = vi.fn(() => bin);
+		const shellEnv = vi.fn(() => ({ PATH: bin }));
 		const linkOnFirstLaunch = registerCliLinkIpc({
 			isPackaged: () => true,
 			resourcesPath: path.join(root, "resources"),
 			appImage: undefined,
 			dataDir: path.join(root, "data"),
 			appVersion: "1.0.0",
-			shellPath,
+			shellEnv,
 			firstLaunch,
 		});
 
@@ -60,7 +60,7 @@ describe.skipIf(process.platform === "win32")("registerCliLinkIpc", () => {
 		expect(firstLaunch.pending).not.toHaveBeenCalled();
 		pending = false;
 		expect(await linkOnFirstLaunch(bin)).toBeNull();
-		expect(shellPath).not.toHaveBeenCalled();
+		expect(shellEnv).not.toHaveBeenCalled();
 		pending = true;
 		expect(await linkOnFirstLaunch(bin)).toMatchObject({ ok: true, changed: true, linkPath: link });
 		const target = await readlink(link);
@@ -81,7 +81,7 @@ describe.skipIf(process.platform === "win32")("registerCliLinkIpc", () => {
 			appImage: undefined,
 			dataDir: path.join(root, "data"),
 			appVersion: "1.0.0",
-			shellPath: () => bin,
+			shellEnv: () => ({ PATH: bin }),
 			firstLaunch,
 		});
 		expect(await state.handlers.get("cliLink:link")?.({}, false, null)).toMatchObject({ ok: true, changed: true });

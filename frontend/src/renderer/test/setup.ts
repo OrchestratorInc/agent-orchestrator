@@ -501,6 +501,7 @@ if (typeof window !== "undefined") {
 			inspect: async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" }),
 			link: async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" }),
 			unlink: async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" }),
+			addToPath: async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" }),
 		},
 		cliShadow: {
 			inspect: async () => ({ kind: "unknown" as const }),
