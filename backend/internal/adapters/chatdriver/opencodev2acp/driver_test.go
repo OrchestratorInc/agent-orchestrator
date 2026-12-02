@@ -62,12 +62,15 @@ func TestOpenCodeV2ACPProviderHelper(t *testing.T) {
 	// refuses guidance worded "too late" the way an idle session does.
 	steering := os.Getenv("AO_TEST_OPENCODE_V2_STEERING") == "1"
 	var heldPrompt json.RawMessage
+	mode := "build"
 	for scanner := bufio.NewScanner(os.Stdin); scanner.Scan(); {
 		var request struct {
 			ID     json.RawMessage `json:"id"`
 			Method string          `json:"method"`
 			Params struct {
 				ModeID    string `json:"modeId"`
+				ConfigID  string `json:"configId"`
+				Value     string `json:"value"`
 				SessionID string `json:"sessionId"`
 				Prompt    []struct {
 					Text string `json:"text"`
@@ -91,6 +94,13 @@ func TestOpenCodeV2ACPProviderHelper(t *testing.T) {
 					detail = request.Params.SessionID
 				}
 				_, _ = fmt.Fprintf(f, "%s:%s\n", request.Method, detail)
+				_ = f.Close()
+			}
+		}
+		if request.Method == "session/prompt" && record != "" {
+			f, err := os.OpenFile(record, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+			if err == nil {
+				_, _ = fmt.Fprintf(f, "prompt-mode:%s\n", mode)
 				_ = f.Close()
 			}
 		}
@@ -137,6 +147,12 @@ func TestOpenCodeV2ACPProviderHelper(t *testing.T) {
 			if request.Params.ModeID != "build" && request.Params.ModeID != "plan" {
 				_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"error":{"code":-32602,"message":"Invalid params: mode not found: %s"}}`+"\n", request.ID, request.Params.ModeID)
 				continue
+			}
+			mode = request.Params.ModeID
+			_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":{}}`+"\n", request.ID)
+		case "session/set_config_option":
+			if request.Params.ConfigID == "mode" && request.Params.Value != "" {
+				mode = request.Params.Value
 			}
 			_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":{}}`+"\n", request.ID)
 		default:
@@ -408,6 +424,77 @@ func TestPrepareTurnTranslatesPlanAndBuildCommands(t *testing.T) {
 	_, settings := prepareTurn("/plan go", ports.ChatTurnSettings{Model: "provider/model"})
 	if settings.Model != "provider/model" || !settings.Plan {
 		t.Fatalf("rewritten settings lost the model: %#v", settings)
+	}
+}
+
+// A second consecutive /plan turn must still reach the provider in plan mode.
+// session/set_mode and the "mode" config option write the same provider state,
+// so AO must not skip the option as already-current after setting the mode
+// itself. Asserting only that a reply arrived misses this: both turns reply.
+func TestConsecutivePlanTurnsKeepTheProviderInPlanMode(t *testing.T) {
+	_, calls := writeOpenCodeACPExecutable(t, "2.4.3")
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	conversation, err := New(opencodev2.New(), nil).Start(ctx, ports.ChatStartConfig{
+		SessionID: "v2-plan-mode", DataDir: t.TempDir(), WorkspacePath: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer func() { _ = conversation.(ports.ChatProviderTerminator).Terminate() }()
+
+	for _, text := range []string{"/plan first plan", "/plan second plan", "/build build turn"} {
+		ref, err := conversation.SendTurn(ctx, ports.ChatUserMessage{
+			Text: text, ClientMessageID: text, Origin: domain.MessageOriginHuman,
+		})
+		if err != nil {
+			t.Fatalf("SendTurn(%q): %v", text, err)
+		}
+		starter, ok := conversation.(ports.ChatDeferredTurnStarter)
+		if !ok {
+			t.Fatal("conversation does not support deferred turns")
+		}
+		if err := starter.StartDeferredTurn(ref.ProviderTurnID); err != nil {
+			t.Fatalf("StartDeferredTurn(%q): %v", text, err)
+		}
+		waitForTurnCompleted(ctx, t, conversation)
+	}
+
+	data, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.HasPrefix(line, "prompt-mode:") {
+			got = append(got, strings.TrimPrefix(line, "prompt-mode:"))
+		}
+	}
+	want := []string{"plan", "plan", "build"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("provider mode at each prompt = %v, want %v\ncalls:\n%s", got, want, data)
+	}
+}
+
+func waitForTurnCompleted(ctx context.Context, t *testing.T, conversation ports.ChatConversation) {
+	t.Helper()
+	for {
+		select {
+		case event := <-conversation.Events():
+			if event.ProviderEventID != "" {
+				if acknowledger, ok := conversation.(ports.ChatProviderEventAcknowledger); ok {
+					_ = acknowledger.AcknowledgeProviderEvent(ctx, event.ProviderEventID)
+				}
+			}
+			if event.Kind == ports.ChatEventTurnCompleted {
+				if event.TurnState != domain.TurnStateCompleted {
+					t.Fatalf("turn state = %q (%v)", event.TurnState, event.Err)
+				}
+				return
+			}
+		case <-ctx.Done():
+			t.Fatal("turn never completed")
+		}
 	}
 }
 

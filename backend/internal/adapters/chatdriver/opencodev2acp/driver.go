@@ -112,8 +112,9 @@ func sessionOptions(settings ports.ChatTurnSettings) []acpdriver.SessionOption {
 // sets the session's own mode option instead and sends the rest as a normal
 // prompt, which the ACP turn then covers from start to finish.
 //
-// A bare /plan (no task) is left to the provider: it is a mode toggle with no
-// turn to observe, and AO has its own Plan control for that.
+// A bare /plan has no task to run. It is forwarded verbatim: OpenCode's ACP
+// bridge treats it as ordinary prompt text, not a mode toggle, so AO's own
+// Plan control is the supported way to change mode without a turn.
 func prepareTurn(text string, settings ports.ChatTurnSettings) (string, ports.ChatTurnSettings) {
 	trimmed := strings.TrimSpace(text)
 	command, rest := trimmed, ""

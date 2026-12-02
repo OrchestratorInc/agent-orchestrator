@@ -1025,6 +1025,13 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 				}
 				return fmt.Errorf("set ACP session mode %q: %w", mode, err)
 			}
+			// session/set_mode and the session's "mode" config option address the
+			// same provider state. Record the mode just applied: otherwise the
+			// option loop below skips a mode it believes is already current, and a
+			// consecutive plan turn runs in the mode set here instead.
+			if offered, known := c.configOptionOffers("mode", mode); known && offered {
+				c.applyAcceptedConfigOption("mode", ports.ChatConfigOptionValue{Select: mode})
+			}
 		}
 	}
 	for _, option := range options {
