@@ -379,7 +379,7 @@ ao whoami
 
 | Command | Purpose |
 | --- | --- |
-| `ao token create <name>` | Create a token. `--level read\|operate\|manage` sets what it may do, `--project <id>` limits it to projects, and `--expires 12h` ends it. |
+| `ao token create <name>` | Create a token. `--level read\|operate\|manage` sets what it may do, `--project <id>` limits it to projects, and `--expires 12h` sets when it ends (30 days by default, `never` for no end). |
 | `ao token ls` / `ao token revoke <id-or-name>` | List or end tokens. |
 | `ao whoami` | Show who the daemon takes the caller to be, and its limit. |
 | `ao actions ls` / `ao actions show <action>` | List the actions a limited caller can reach, with each action's input. |
