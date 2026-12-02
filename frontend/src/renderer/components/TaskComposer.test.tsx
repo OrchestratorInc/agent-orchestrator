@@ -1502,10 +1502,6 @@ describe("TaskComposer", () => {
 		expect(standaloneAgentProjectId("session-1")).toBe("agent-1");
 		await waitFor(() => expect(onCreated).toHaveBeenCalledWith("session-1"));
 	});
-		expect(failure).toMatchObject({ message, code });
-		expect(h.cloudCreateStandaloneAgent).not.toHaveBeenCalled();
-		expect(h.cloudCreateSession).not.toHaveBeenCalled();
-	});
 
 	it("starts a cloud task in the terminal when the control plane has no Chat for its agent, as local does", async () => {
 		h.cloudChatHarnesses = [];
@@ -4652,6 +4648,10 @@ describe("useTaskLaunch Cloud start on send", () => {
 		await act(async () => {
 			failure = await standalone.launch("Do the work", { clientRequestId: "req-refused" }).catch((error: unknown) => error);
 		});
+		expect(failure).toMatchObject({ message, code });
+		expect(h.cloudCreateStandaloneAgent).not.toHaveBeenCalled();
+		expect(h.cloudCreateSession).not.toHaveBeenCalled();
+	});
 
 	// A Cloud session of its own starts with files as a project's task does:
 	// created without a prompt, the files uploaded to it, the brief sent with them.
