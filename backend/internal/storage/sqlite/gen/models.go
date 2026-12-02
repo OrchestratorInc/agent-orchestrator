@@ -240,6 +240,7 @@ type AutomationRun struct {
 	UpdatedAt      time.Time
 	Prompt         sql.NullString
 	DedupeKey      sql.NullString
+	Manual         bool
 }
 
 type AwakeState struct {

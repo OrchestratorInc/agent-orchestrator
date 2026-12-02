@@ -26,6 +26,10 @@ type SpawnConfig struct {
 	// AutomationID is the schedule behind AutomationRunID. It keeps one
 	// automation's failures from pausing another's automatic starts.
 	AutomationID domain.AutomationID
+	// ManualStart marks an automation run a person started just now (Run
+	// now). The automatic-start pause neither refuses it nor counts its
+	// failure, as for any other manual start.
+	ManualStart bool
 	// ClientRequestID and hash identify one optional interactive create request.
 	ClientRequestID   string
 	ClientRequestHash string

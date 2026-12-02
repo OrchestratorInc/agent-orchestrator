@@ -378,6 +378,45 @@ func (s *Store) InsertCalledAutomationRun(ctx context.Context, run domain.Automa
 	return status, nil
 }
 
+// InsertManualAutomationRun queues one Run now run unless the automation
+// already has a run waiting, starting or running. It then returns that run
+// with inserted=false. The check and the insert share one transaction, so two
+// Run now requests cannot both queue.
+func (s *Store) InsertManualAutomationRun(ctx context.Context, run domain.AutomationRun) (domain.AutomationRun, bool, error) {
+	run.Manual = true
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	var open domain.AutomationRun
+	inserted := false
+	err := s.inTx(ctx, "insert manual automation run", func(q *gen.Queries) error {
+		row, err := q.GetOpenAutomationRun(ctx, run.AutomationID)
+		if err == nil {
+			open = automationRunFromGen(row)
+			return nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		// A scheduled occurrence may already hold this instant; take the next free one.
+		for range 8 {
+			rows, err := q.InsertAutomationRun(ctx, automationRunToInsert(run))
+			if err != nil {
+				return err
+			}
+			if rows > 0 {
+				open, inserted = run, true
+				return nil
+			}
+			run.ScheduledFor = run.ScheduledFor.Add(time.Microsecond)
+		}
+		return fmt.Errorf("no free occurrence slot near %s", run.ScheduledFor)
+	})
+	if err != nil {
+		return domain.AutomationRun{}, false, fmt.Errorf("insert manual automation run %s: %w", run.AutomationID, err)
+	}
+	return open, inserted, nil
+}
+
 // CreateAutomationRun inserts one logical occurrence. When the occurrence was
 // already materialized it returns the existing row with created=false.
 func (s *Store) CreateAutomationRun(ctx context.Context, rec domain.AutomationRun) (domain.AutomationRun, bool, error) {
@@ -507,6 +546,7 @@ func automationRunToInsert(rec domain.AutomationRun) gen.InsertAutomationRunPara
 		UpdatedAt:      rec.UpdatedAt,
 		Prompt:         nullableString(rec.Prompt),
 		DedupeKey:      nullableString(rec.DedupeKey),
+		Manual:         rec.Manual,
 	}
 }
 
@@ -527,6 +567,7 @@ func automationRunFromGen(row gen.AutomationRun) domain.AutomationRun {
 		UpdatedAt:      row.UpdatedAt,
 		Prompt:         row.Prompt.String,
 		DedupeKey:      row.DedupeKey.String,
+		Manual:         row.Manual,
 	}
 }
 

@@ -56,6 +56,10 @@ type automationRunDTO struct {
 	AttemptCount int64      `json:"attemptCount"`
 	StartedAt    *time.Time `json:"startedAt,omitempty"`
 	FinishedAt   *time.Time `json:"finishedAt,omitempty"`
+	Manual       bool       `json:"manual,omitempty"`
+}
+type automationRunEnvelopeDTO struct {
+	Run automationRunDTO `json:"run"`
 }
 type automationEnvelopeDTO struct {
 	Automation automationDTO `json:"automation"`
@@ -106,7 +110,7 @@ type automationUpdateDTO struct {
 
 func newAutomationCommand(ctx *commandContext) *cobra.Command {
 	cmd := &cobra.Command{Use: "automation", Aliases: []string{"automations"}, Short: "Manage recurring session automations"}
-	cmd.AddCommand(newAutomationCreateCommand(ctx), newAutomationListCommand(ctx), newAutomationGetCommand(ctx), newAutomationUpdateCommand(ctx), newAutomationDeleteCommand(ctx), newAutomationRunsCommand(ctx))
+	cmd.AddCommand(newAutomationCreateCommand(ctx), newAutomationListCommand(ctx), newAutomationGetCommand(ctx), newAutomationUpdateCommand(ctx), newAutomationDeleteCommand(ctx), newAutomationRunCommand(ctx), newAutomationRunsCommand(ctx))
 	return cmd
 }
 
@@ -373,6 +377,23 @@ func newAutomationDeleteCommand(ctx *commandContext) *cobra.Command {
 		return err
 	}}
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "Skip confirmation prompt")
+	return cmd
+}
+
+func newAutomationRunCommand(ctx *commandContext) *cobra.Command {
+	var jsonOutput bool
+	cmd := &cobra.Command{Use: "run <id>", Short: "Start one run of an automation now", Long: "Queue one run of a scheduled automation for now. It runs even while the automation is turned off, and leaves its schedule and next run unchanged. Refused while the automation has a run waiting, starting or running, and for automations that run when called.", Args: usageArgs(cobra.ExactArgs(1)), RunE: func(cmd *cobra.Command, args []string) error {
+		var response automationRunEnvelopeDTO
+		if err := ctx.postJSON(cmd.Context(), "automations/"+url.PathEscape(args[0])+"/run", nil, &response); err != nil {
+			return err
+		}
+		if jsonOutput {
+			return writeJSON(cmd.OutOrStdout(), response)
+		}
+		_, err := fmt.Fprintf(cmd.OutOrStdout(), "queued run %s for automation %s\n", response.Run.ID, response.Run.AutomationID)
+		return err
+	}}
+	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
 	return cmd
 }
 

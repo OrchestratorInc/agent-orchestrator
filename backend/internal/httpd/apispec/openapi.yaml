@@ -2975,6 +2975,57 @@ paths:
       summary: Update a recurring automation
       tags:
       - automations
+  /api/v1/automations/{automationId}/run:
+    post:
+      operationId: runAutomation
+      parameters:
+      - description: Automation identifier.
+        in: path
+        name: automationId
+        required: true
+        schema:
+          description: Automation identifier.
+          type: string
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationRunEnvelope'
+          description: Accepted
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Queue one manual run of an automation now
+      tags:
+      - automations
   /api/v1/automations/{automationId}/runs:
     get:
       operationId: listAutomationRuns
@@ -19399,6 +19450,13 @@ components:
       - updatedAt
       - trigger
       type: object
+    AutomationRunEnvelope:
+      properties:
+        run:
+          $ref: '#/components/schemas/AutomationRunResponse'
+      required:
+      - run
+      type: object
     AutomationRunResponse:
       properties:
         attemptCount:
@@ -19428,6 +19486,8 @@ components:
           type:
           - "null"
           - string
+        manual:
+          type: boolean
         scheduledFor:
           format: date-time
           type: string
@@ -19469,6 +19529,8 @@ components:
           - string
         id:
           type: string
+        manual:
+          type: boolean
         scheduledFor:
           format: date-time
           type: string

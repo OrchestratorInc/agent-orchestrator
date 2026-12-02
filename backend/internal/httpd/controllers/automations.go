@@ -25,6 +25,7 @@ type AutomationService interface {
 	Update(context.Context, domain.AutomationID, automationsvc.UpdateInput) (domain.Automation, error)
 	Delete(context.Context, domain.AutomationID) error
 	Runs(context.Context, domain.AutomationRunFilter) (domain.AutomationRunPage, error)
+	RunNow(context.Context, domain.AutomationID) (domain.AutomationRun, error)
 	Call(context.Context, string, automationsvc.CallInput) (automationsvc.CallResult, error)
 }
 
@@ -41,6 +42,7 @@ func (c *AutomationsController) Register(r chi.Router) {
 	r.Patch("/automations/{automationId}", c.update)
 	r.Delete("/automations/{automationId}", c.delete)
 	r.Get("/automations/{automationId}/runs", c.runs)
+	r.Post("/automations/{automationId}/run", c.runNow)
 }
 
 // RegisterHook mounts the route outside services call to start an automation.
@@ -219,6 +221,19 @@ func (c *AutomationsController) runs(w http.ResponseWriter, r *http.Request) {
 	envelope.WriteJSON(w, http.StatusOK, ListAutomationRunsResponse{Runs: items, NextCursor: next})
 }
 
+func (c *AutomationsController) runNow(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/automations/{automationId}/run")
+		return
+	}
+	run, err := c.Svc.RunNow(r.Context(), domain.AutomationID(chi.URLParam(r, "automationId")))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusAccepted, AutomationRunEnvelope{Run: automationRunResponse(run)})
+}
+
 func automationResponse(rec domain.Automation) AutomationResponse {
 	var latest *AutomationRunSummaryResponse
 	if rec.LatestRun != nil {
@@ -234,14 +249,14 @@ func automationResponse(rec domain.Automation) AutomationResponse {
 		Trigger: rec.Trigger, HookKey: rec.HookKey, HookSecretSet: rec.HookSecret != "", HookSignatureHeader: rec.HookSignatureHeader, HookFilters: rec.HookFilters, HookDedupeKey: rec.HookDedupeKey}
 }
 func automationRunSummaryResponse(run domain.AutomationRun) AutomationRunSummaryResponse {
-	response := AutomationRunSummaryResponse{ID: string(run.ID), Status: string(run.Status), ScheduledFor: run.ScheduledFor, ErrorMessage: run.ErrorMessage, StartedAt: run.StartedAt, FinishedAt: run.FinishedAt}
+	response := AutomationRunSummaryResponse{ID: string(run.ID), Status: string(run.Status), ScheduledFor: run.ScheduledFor, ErrorMessage: run.ErrorMessage, StartedAt: run.StartedAt, FinishedAt: run.FinishedAt, Manual: run.Manual}
 	if run.SessionID != nil {
 		response.SessionID = string(*run.SessionID)
 	}
 	return response
 }
 func automationRunResponse(run domain.AutomationRun) AutomationRunResponse {
-	response := AutomationRunResponse{ID: string(run.ID), AutomationID: string(run.AutomationID), ScheduledFor: run.ScheduledFor, Status: string(run.Status), AttemptCount: run.AttemptCount, ClaimedAt: run.ClaimedAt, LeaseExpiresAt: run.LeaseExpiresAt, StartedAt: run.StartedAt, FinishedAt: run.FinishedAt, ErrorMessage: run.ErrorMessage, CreatedAt: run.CreatedAt, UpdatedAt: run.UpdatedAt}
+	response := AutomationRunResponse{ID: string(run.ID), AutomationID: string(run.AutomationID), ScheduledFor: run.ScheduledFor, Status: string(run.Status), AttemptCount: run.AttemptCount, ClaimedAt: run.ClaimedAt, LeaseExpiresAt: run.LeaseExpiresAt, StartedAt: run.StartedAt, FinishedAt: run.FinishedAt, ErrorMessage: run.ErrorMessage, CreatedAt: run.CreatedAt, UpdatedAt: run.UpdatedAt, Manual: run.Manual}
 	if run.SessionID != nil {
 		response.SessionID = string(*run.SessionID)
 	}

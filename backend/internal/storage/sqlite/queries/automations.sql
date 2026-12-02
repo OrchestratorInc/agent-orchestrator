@@ -64,8 +64,8 @@ LIMIT ?;
 INSERT INTO automation_runs (
     id, automation_id, scheduled_for, session_id, status, attempt_count,
     claimed_at, lease_expires_at, started_at, finished_at, error_message,
-    created_at, updated_at, prompt, dedupe_key
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    created_at, updated_at, prompt, dedupe_key, manual
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (automation_id, scheduled_for) DO NOTHING;
 
 -- name: CountPendingAutomationRuns :one
@@ -80,29 +80,39 @@ SELECT EXISTS (
 -- name: GetAutomationRun :one
 SELECT id, automation_id, scheduled_for, session_id, status, attempt_count,
     claimed_at, lease_expires_at, started_at, finished_at, error_message,
-    created_at, updated_at, prompt, dedupe_key
+    created_at, updated_at, prompt, dedupe_key, manual
 FROM automation_runs
 WHERE id = ?;
 
 -- name: ListActiveAutomationRuns :many
 SELECT id, automation_id, scheduled_for, session_id, status, attempt_count,
     claimed_at, lease_expires_at, started_at, finished_at, error_message,
-    created_at, updated_at, prompt, dedupe_key
+    created_at, updated_at, prompt, dedupe_key, manual
 FROM automation_runs
 WHERE status IN ('spawning', 'running')
 ORDER BY scheduled_for, id;
 
+-- The oldest run of one automation that is waiting, starting or running.
+-- name: GetOpenAutomationRun :one
+SELECT id, automation_id, scheduled_for, session_id, status, attempt_count,
+    claimed_at, lease_expires_at, started_at, finished_at, error_message,
+    created_at, updated_at, prompt, dedupe_key, manual
+FROM automation_runs
+WHERE automation_id = ? AND status IN ('pending', 'spawning', 'running')
+ORDER BY scheduled_for, id
+LIMIT 1;
+
 -- name: GetAutomationRunByOccurrence :one
 SELECT id, automation_id, scheduled_for, session_id, status, attempt_count,
     claimed_at, lease_expires_at, started_at, finished_at, error_message,
-    created_at, updated_at, prompt, dedupe_key
+    created_at, updated_at, prompt, dedupe_key, manual
 FROM automation_runs
 WHERE automation_id = ? AND scheduled_for = ?;
 
 -- name: ListAutomationRuns :many
 SELECT id, automation_id, scheduled_for, session_id, status, attempt_count,
     claimed_at, lease_expires_at, started_at, finished_at, error_message,
-    created_at, updated_at, prompt, dedupe_key
+    created_at, updated_at, prompt, dedupe_key, manual
 FROM automation_runs
 WHERE automation_id = sqlc.arg(automation_id)
   AND (sqlc.arg(status_filter) = '' OR status = sqlc.arg(status_filter))
@@ -118,7 +128,7 @@ WHERE automation_id = sqlc.arg(automation_id)
 -- name: ListLatestAutomationRuns :many
 SELECT r.id, r.automation_id, r.scheduled_for, r.session_id, r.status,
     r.attempt_count, r.claimed_at, r.lease_expires_at, r.started_at,
-    r.finished_at, r.error_message, r.created_at, r.updated_at, r.prompt, r.dedupe_key
+    r.finished_at, r.error_message, r.created_at, r.updated_at, r.prompt, r.dedupe_key, r.manual
 FROM automation_runs r
 WHERE r.automation_id IN (sqlc.slice('automation_ids'))
   AND r.id = (
@@ -133,11 +143,11 @@ ORDER BY r.automation_id;
 -- name: GetNextClaimableAutomationRun :one
 SELECT r.id, r.automation_id, r.scheduled_for, r.session_id, r.status,
     r.attempt_count, r.claimed_at, r.lease_expires_at, r.started_at,
-    r.finished_at, r.error_message, r.created_at, r.updated_at, r.prompt, r.dedupe_key
+    r.finished_at, r.error_message, r.created_at, r.updated_at, r.prompt, r.dedupe_key, r.manual
 FROM automation_runs r
 JOIN automations a ON a.id = r.automation_id
 WHERE r.status = 'pending'
-  AND a.enabled = 1
+  AND (a.enabled = 1 OR r.manual = 1)
   AND NOT EXISTS (
       SELECT 1 FROM automation_runs active
       WHERE active.automation_id = r.automation_id
@@ -202,11 +212,12 @@ UPDATE automation_runs
 SET status = 'failed', finished_at = sqlc.arg(now), updated_at = sqlc.arg(now),
     claimed_at = NULL, lease_expires_at = NULL,
     error_message = 'Superseded by a newer scheduled occurrence'
-WHERE status = 'pending' AND scheduled_for <= sqlc.arg(now)
+WHERE status = 'pending' AND manual = 0 AND scheduled_for <= sqlc.arg(now)
   AND automation_id IN (SELECT id FROM automations WHERE trigger_kind = 'schedule')
   AND EXISTS (
       SELECT 1 FROM automation_runs newer
       WHERE newer.automation_id = automation_runs.automation_id
+        AND newer.manual = 0
         AND newer.scheduled_for > automation_runs.scheduled_for
         AND newer.scheduled_for <= sqlc.arg(now)
   );

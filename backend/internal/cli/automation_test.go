@@ -308,3 +308,62 @@ func TestAutomationIntentMetadataWireContract(t *testing.T) {
 		t.Fatalf("update request=%#v", requests)
 	}
 }
+
+func TestAutomationRunPrintsNewRunID(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		args   []string
+		status int
+		body   string
+		want   string
+		exit   int
+	}{
+		{"text", nil, http.StatusAccepted, `{"run":{"id":"automation-run-1","automationId":"automation / 1","status":"pending","scheduledFor":"2026-12-02T09:00:00Z","attemptCount":0,"manual":true}}`, "queued run automation-run-1 for automation automation / 1\n", 0},
+		{"json", []string{"--json"}, http.StatusAccepted, `{"run":{"id":"automation-run-1","automationId":"automation / 1","status":"pending","scheduledFor":"2026-12-02T09:00:00Z","attemptCount":0,"manual":true}}`, `"id": "automation-run-1"`, 0},
+		{"in progress", nil, http.StatusConflict, `{"error":"conflict","code":"AUTOMATION_RUN_IN_PROGRESS","message":"This automation already has a run in progress (automation-run-0)","requestId":"request-1"}`, "AUTOMATION_RUN_IN_PROGRESS", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := setConfigEnv(t)
+			requests := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/internal/telemetry/cli-invoked" {
+					w.WriteHeader(http.StatusNoContent)
+					return
+				}
+				requests++
+				if r.Method != http.MethodPost || r.URL.EscapedPath() != "/api/v1/automations/automation%20%2F%201/run" {
+					t.Errorf("unexpected request: %s %s", r.Method, r.URL.EscapedPath())
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			t.Cleanup(server.Close)
+			writeRunFileFor(t, cfg, server)
+			out, stderr, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, append([]string{"automation", "run", "automation / 1"}, tc.args...)...)
+			if requests != 1 {
+				t.Fatalf("requests=%d", requests)
+			}
+			if tc.exit != 0 {
+				if err == nil || ExitCode(err) != tc.exit || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "automation-run-0") {
+					t.Fatalf("err=%v exit=%d", err, ExitCode(err))
+				}
+				return
+			}
+			if err != nil || !strings.Contains(out, tc.want) {
+				t.Fatalf("out=%q err=%v stderr=%s", out, err, stderr)
+			}
+			if tc.name == "text" && out != tc.want {
+				t.Fatalf("out=%q want %q", out, tc.want)
+			}
+		})
+	}
+}
+
+func TestAutomationRunRequiresOneID(t *testing.T) {
+	setConfigEnv(t)
+	_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "automation", "run")
+	if err == nil || ExitCode(err) != 2 {
+		t.Fatalf("err=%v exit=%d", err, ExitCode(err))
+	}
+}

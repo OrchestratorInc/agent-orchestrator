@@ -137,6 +137,11 @@ type AutomationRun struct {
 	UpdatedAt      time.Time           `json:"updatedAt"`
 	Prompt         string              `json:"-"`
 	DedupeKey      string              `json:"-"`
+	// Manual marks a run a person started now (Run now) instead of the
+	// schedule. It runs even while its automation is paused, is never
+	// superseded by a scheduled occurrence, and is a manual start for the
+	// automatic-start pause.
+	Manual bool `json:"manual,omitempty"`
 }
 
 // AutomationRunFilter selects a stable page of one automation's history.

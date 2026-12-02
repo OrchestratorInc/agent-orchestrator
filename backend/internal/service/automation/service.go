@@ -454,6 +454,53 @@ func (s *Service) Delete(ctx context.Context, id domain.AutomationID) error {
 	return nil
 }
 
+type manualRunStore interface {
+	InsertManualAutomationRun(context.Context, domain.AutomationRun) (domain.AutomationRun, bool, error)
+}
+
+// RunNow queues one manual run for now, which the scheduler dispatches on its
+// next pass. It keeps one run at a time: an automation with a run waiting,
+// starting or running is refused. A paused automation can still be run now;
+// its enabled state, schedule and next run stay as they are.
+func (s *Service) RunNow(ctx context.Context, id domain.AutomationID) (domain.AutomationRun, error) {
+	store, ok := s.store.(manualRunStore)
+	if !ok {
+		return domain.AutomationRun{}, apierr.Internal("AUTOMATION_RUN_FAILED", "Failed to run automation")
+	}
+	rec, err := s.definition(ctx, id)
+	if err != nil {
+		return domain.AutomationRun{}, err
+	}
+	if rec.ProjectID != "" {
+		project, found, err := s.store.GetProject(ctx, string(rec.ProjectID))
+		if err != nil {
+			return domain.AutomationRun{}, apierr.Internal("AUTOMATION_RUN_FAILED", "Failed to run automation")
+		}
+		if !found || !project.ArchivedAt.IsZero() {
+			return domain.AutomationRun{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
+		}
+	}
+	if rec.Trigger == domain.AutomationTriggerCall {
+		return domain.AutomationRun{}, apierr.Invalid("AUTOMATION_RUN_NOW_UNSUPPORTED", "An automation that runs when called fills its prompt from each call, so it cannot be run now", nil)
+	}
+	now := s.clock().UTC()
+	run, inserted, err := store.InsertManualAutomationRun(ctx, domain.AutomationRun{
+		ID: domain.AutomationRunID("automation-run-" + s.newID()), AutomationID: id,
+		ScheduledFor: now, Status: domain.AutomationRunPending, CreatedAt: now, UpdatedAt: now,
+		Manual: true,
+	})
+	if err != nil {
+		return domain.AutomationRun{}, apierr.Internal("AUTOMATION_RUN_FAILED", "Failed to run automation")
+	}
+	if !inserted {
+		return domain.AutomationRun{}, apierr.Conflict("AUTOMATION_RUN_IN_PROGRESS",
+			"This automation already has a run in progress ("+string(run.ID)+")",
+			map[string]any{"runId": string(run.ID), "status": string(run.Status)})
+	}
+	s.wake()
+	return run, nil
+}
+
 // Runs returns one definition's newest-first durable run history.
 func (s *Service) Runs(ctx context.Context, filter domain.AutomationRunFilter) (domain.AutomationRunPage, error) {
 	if _, err := s.Get(ctx, filter.AutomationID); err != nil {

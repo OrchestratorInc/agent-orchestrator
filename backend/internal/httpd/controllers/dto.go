@@ -2847,6 +2847,8 @@ type AutomationRunSummaryResponse struct {
 	ErrorMessage string     `json:"errorMessage,omitempty"`
 	StartedAt    *time.Time `json:"startedAt,omitempty"`
 	FinishedAt   *time.Time `json:"finishedAt,omitempty"`
+	// Manual is true for a run a person started with Run now.
+	Manual bool `json:"manual,omitempty"`
 }
 
 // AutomationResponse is the API representation of an automation definition.
@@ -2912,6 +2914,13 @@ type AutomationRunResponse struct {
 	ErrorMessage   string     `json:"errorMessage,omitempty"`
 	CreatedAt      time.Time  `json:"createdAt"`
 	UpdatedAt      time.Time  `json:"updatedAt"`
+	// Manual is true for a run a person started with Run now.
+	Manual bool `json:"manual,omitempty"`
+}
+
+// AutomationRunEnvelope wraps one automation run response.
+type AutomationRunEnvelope struct {
+	Run AutomationRunResponse `json:"run"`
 }
 
 // ListAutomationRunsResponse is one page of automation run history.
