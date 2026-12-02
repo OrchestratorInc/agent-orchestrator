@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
 import { apiClient } from "../../lib/api-client";
 import { mobileStatusQueryKey } from "../../lib/mobile-status-key";
+import { TooltipProvider } from "../ui/tooltip";
 import { UseTailscaleSection } from "./UseTailscaleSection";
 
 const { state } = vi.hoisted(() => ({
@@ -37,7 +38,9 @@ function renderSection() {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	render(
 		<QueryClientProvider client={client}>
-			<UseTailscaleSection />
+			<TooltipProvider>
+				<UseTailscaleSection />
+			</TooltipProvider>
 		</QueryClientProvider>,
 	);
 	return client;
@@ -75,7 +78,7 @@ test.each([
 	[{ enabled: false, useTailscale: true }, "Saved. Starts when you turn on Connect mobile."],
 	[
 		{ useTailscale: true, securePairing: { enabled: true, available: true, active: true, host: "mac.tail1.ts.net", port: 443, reason: "" } },
-		"Ready at https://mac.tail1.ts.net",
+		"On your tailnet at https://mac.tail1.ts.net",
 	],
 	[{ useTailscale: true }, "Tailscale isn't running, so devices can't connect."],
 ])("shows the saved choice's state", async (overrides, text) => {

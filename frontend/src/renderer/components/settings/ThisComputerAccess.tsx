@@ -149,7 +149,7 @@ export function ThisComputerAccess() {
 	const tunnelError = unreachable ? current?.tunnel?.lastError ?? "" : "";
 	let description = t("remote.shareThisComputerDescription");
 	if (pending === true || (unreachable && !tunnelError)) description = t("remote.shareThisComputerStarting");
-	else if (on && record) description = t("remote.shareThisComputerOn", { name: record.label });
+	else if (on && record) description = t(current?.useTailscale ? "remote.shareThisComputerOnTailscale" : "remote.shareThisComputerOn", { name: record.label });
 	else if (current?.useTailscale) description = t("remote.shareThisComputerDescriptionTailscale", "Devices signed in to your account can open this computer over your tailnet.");
 	const shownError = error || tunnelError || loadError;
 

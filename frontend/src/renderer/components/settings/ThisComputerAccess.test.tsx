@@ -176,6 +176,7 @@ vi.mock("../../lib/cloud-session", () => ({
 }));
 vi.mock("../../hooks/useSettings", () => ({ useSettings: () => ({ settings: { cloudControlPlaneUrl: "https://cp.example.test" } }) }));
 
+import { TooltipProvider } from "../ui/tooltip";
 import { ThisComputerAccess } from "./ThisComputerAccess";
 
 const SWITCH = { name: "Allow access from your devices" };
@@ -186,7 +187,9 @@ const originalCloudRequest = cloudBridge().request;
 const renderAccess = () =>
 	render(
 		<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-			<ThisComputerAccess />
+			<TooltipProvider>
+				<ThisComputerAccess />
+			</TooltipProvider>
 		</QueryClientProvider>,
 	);
 
@@ -227,7 +230,7 @@ it("shows the same Use Tailscale switch, and turning it on keeps access from you
 
 	await waitFor(() => expect(tailscale).toHaveAttribute("aria-checked", "true"));
 	expect(access).toHaveAttribute("aria-checked", "true");
-	expect(screen.getByText("Your devices see this computer as Dhruv’s Mac mini.")).toBeVisible();
+	expect(screen.getByText("Reachable over your tailnet as Dhruv’s Mac mini.")).toBeVisible();
 	expect(fake.log).toContain("/api/v1/mobile/tailscale");
 });
 
@@ -239,7 +242,7 @@ it("lists this computer at its tailnet address while Use Tailscale is on, with n
 
 	fireEvent.click(toggle);
 
-	expect(await screen.findByText("Your devices see this computer as Dhruv’s Mac mini.")).toBeVisible();
+	expect(await screen.findByText("Reachable over your tailnet as Dhruv’s Mac mini.")).toBeVisible();
 	expect(toggle).toHaveAttribute("aria-checked", "true");
 	expect(fake.cloud.hosts.get(fake.HOST_ID)).toEqual({ label: "Dhruv’s Mac mini", url: `https://${fake.TAILNET}`, token: fake.TOKEN });
 	expect(fake.log).not.toContain("/api/v1/mobile/remote-access");
@@ -253,7 +256,7 @@ it("links this computer once remote access is on, and its tunnel moves to its fi
 
 	fireEvent.click(toggle);
 
-	expect(await screen.findByText("Your devices see this computer as Dhruv’s Mac mini.")).toBeVisible();
+	expect(await screen.findByText("Reachable from anywhere over the internet as Dhruv’s Mac mini.")).toBeVisible();
 	expect(toggle).toHaveAttribute("aria-checked", "true");
 	expect(fake.cloud.hosts.get(fake.HOST_ID)).toEqual({ label: "Dhruv’s Mac mini", url: `https://${fake.FIXED}:443`, token: fake.TOKEN });
 	expect(fake.daemon.tunnelHost).toBe(fake.FIXED);
@@ -272,7 +275,7 @@ it("links at the quick tunnel's address when the account has no fixed address le
 	const toggle = await readySwitch();
 	fireEvent.click(toggle);
 
-	expect(await screen.findByText("Your devices see this computer as Dhruv’s Mac mini.")).toBeVisible();
+	expect(await screen.findByText("Reachable from anywhere over the internet as Dhruv’s Mac mini.")).toBeVisible();
 	expect(toggle).toHaveAttribute("aria-checked", "true");
 	expect(fake.cloud.hosts.get(fake.HOST_ID)?.url).toBe(`https://${fake.TUNNEL}:443`);
 });
@@ -283,7 +286,7 @@ it("links at the quick tunnel's address when AO Cloud has no fixed addresses", a
 	const toggle = await readySwitch();
 	fireEvent.click(toggle);
 
-	expect(await screen.findByText("Your devices see this computer as Dhruv’s Mac mini.")).toBeVisible();
+	expect(await screen.findByText("Reachable from anywhere over the internet as Dhruv’s Mac mini.")).toBeVisible();
 	expect(toggle).toHaveAttribute("aria-checked", "true");
 	expect(fake.cloud.hosts.get(fake.HOST_ID)?.url).toBe(`https://${fake.TUNNEL}:443`);
 	// No address-free link is tried first: its token would be issued for a
@@ -301,7 +304,7 @@ it("keeps a paired phone's password by starting remote access instead of re-enab
 	renderAccess();
 	fireEvent.click(await readySwitch());
 
-	expect(await screen.findByText("Your devices see this computer as Dhruv’s Mac mini.")).toBeVisible();
+	expect(await screen.findByText("Reachable from anywhere over the internet as Dhruv’s Mac mini.")).toBeVisible();
 	expect(fake.log).not.toContain("/api/v1/mobile/enable");
 	expect(fake.daemon.password).toBe("pw-phone");
 	expect(fake.tokenRequests).toEqual([{ authorization: "Bearer pw-phone", account: "user_01JAO" }]);
@@ -320,7 +323,7 @@ it("waits for the tunnel after linking", async () => {
 		await vi.advanceTimersByTimeAsync(10_000);
 	});
 
-	expect(await screen.findByText("Your devices see this computer as Dhruv’s Mac mini.")).toBeVisible();
+	expect(await screen.findByText("Reachable from anywhere over the internet as Dhruv’s Mac mini.")).toBeVisible();
 	expect(fake.daemon.tunnelHost).toBe(fake.FIXED);
 });
 
@@ -477,7 +480,7 @@ it("waits for the daemon's own cloudflared download, however long it takes", asy
 		await vi.advanceTimersByTimeAsync(150_000);
 	});
 
-	expect(await screen.findByText("Your devices see this computer as Dhruv’s Mac mini.")).toBeVisible();
+	expect(await screen.findByText("Reachable from anywhere over the internet as Dhruv’s Mac mini.")).toBeVisible();
 	expect(toggle).toHaveAttribute("aria-checked", "true");
 	expect(fake.daemon.tunnelHost).toBe(fake.FIXED);
 });

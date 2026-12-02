@@ -6,6 +6,7 @@ import { apiClient } from "../../lib/api-client";
 import { apiErrorException } from "../../lib/api-error-exception";
 import { aoBridge } from "../../lib/bridge";
 import { mobileStatusQueryKey } from "../../lib/mobile-status-key";
+import { CopyButton } from "../chat/CopyButton";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { fetchMobileStatus } from "./ConnectMobileContent";
@@ -74,10 +75,12 @@ export function UseTailscaleRow({ icon }: { icon?: AppIcon }) {
 	} else if (status.useTailscale && !status.enabled) {
 		note = t("mobile.useTailscale.saved", "Saved. Starts when you turn on Connect mobile.");
 	} else if (status.useTailscale && status.securePairing?.active) {
-		note = t(
-			"mobile.useTailscale.ready",
-			"Ready at {{link}}",
-			{ link: `https://${status.securePairing.host}` },
+		const link = `https://${status.securePairing.host}`;
+		note = (
+			<span className="flex items-center gap-1">
+				{t("mobile.useTailscale.ready", "On your tailnet at {{link}}", { link })}
+				<CopyButton compact size="icon-xs" text={link} label={t("mobile.copyAddress")} copiedLabel={t("mobile.addressCopied")} />
+			</span>
 		);
 	} else if (status.useTailscale) {
 		note = (
@@ -96,7 +99,7 @@ export function UseTailscaleRow({ icon }: { icon?: AppIcon }) {
 				<>
 					{t(
 						"mobile.useTailscale.help",
-						"Connect over your tailnet instead of the internet.",
+						"Use your own tailnet instead of the public internet.",
 					)}
 					{note && (
 						<span className="mt-1 block" role="status">
