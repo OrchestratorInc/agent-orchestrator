@@ -33,8 +33,7 @@ func foreignKeyCheckAfterMigrating(db *sql.DB, receiptsBefore int64, triggersBef
 	if err != nil {
 		return all, true, err
 	}
-	changed := map[string]bool{}
-	var triggers []string
+	sources := make([]string, 0, len(versions))
 	for _, version := range versions {
 		name, ok := files[version]
 		if !ok {
@@ -45,22 +44,38 @@ func foreignKeyCheckAfterMigrating(db *sql.DB, receiptsBefore int64, triggersBef
 		if err != nil {
 			return all, true, err
 		}
-		writes := readMigrationWrites(string(src))
-		if !writes.foreignKeysOff {
-			continue
-		}
-		if !writes.understood {
-			return all, true, nil
-		}
-		for _, table := range writes.tables {
-			changed[table] = true
-		}
-		triggers = append(triggers, writes.triggers...)
+		sources = append(sources, string(src))
+	}
+	changed, triggers, understood := changesOfMigrations(sources)
+	if !understood {
+		return all, true, nil
 	}
 	if len(changed) == 0 {
 		return sqlitestore.ForeignKeyScope{}, false, nil
 	}
 	return foreignKeyScopeOfChanges(db, changed, append(triggers, triggersBefore...))
+}
+
+// changesOfMigrations returns the tables written by the migrations that turn
+// foreign keys off, and the triggers every migration defines: one an earlier
+// migration created can fire during a later one and be gone both before and
+// after this open. understood is false when an FK-off migration is not.
+func changesOfMigrations(sources []string) (changed map[string]bool, triggers []string, understood bool) {
+	changed = map[string]bool{}
+	for _, src := range sources {
+		writes := readMigrationWrites(src)
+		triggers = append(triggers, writes.triggers...)
+		if !writes.foreignKeysOff {
+			continue
+		}
+		if !writes.understood {
+			return nil, nil, false
+		}
+		for _, table := range writes.tables {
+			changed[table] = true
+		}
+	}
+	return changed, triggers, true
 }
 
 // foreignKeyScopeOfChanges returns the tables that rows changed with foreign
@@ -215,8 +230,10 @@ func readMigrationWrites(src string) migrationWrites {
 	out := migrationWrites{understood: true}
 	for _, stmt := range splitStatements(tokens) {
 		switch {
-		case turnsForeignKeysOff(stmt):
-			out.foreignKeysOff = true
+		case keywordAt(stmt, 0) == "PRAGMA":
+			off, known := foreignKeyPragma(stmt)
+			out.foreignKeysOff = out.foreignKeysOff || off
+			out.understood = out.understood && known
 		case isCreateTrigger(stmt):
 			out.triggers = append(out.triggers, joinTokens(stmt))
 		default:
@@ -377,26 +394,43 @@ func keywordAt(stmt []sqlToken, i int) string {
 	return stmt[i].keyword()
 }
 
-func turnsForeignKeysOff(stmt []sqlToken) bool {
-	if keywordAt(stmt, 0) != "PRAGMA" {
-		return false
+// foreignKeyPragma reads a PRAGMA statement. off is true when it can let a
+// change leave an orphaned row; known is false for a foreign_keys value that
+// is neither a known on nor a known off spelling.
+func foreignKeyPragma(stmt []sqlToken) (off, known bool) {
+	i := 1
+	if i+1 < len(stmt) && stmt[i+1].text == "." && !stmt[i+1].quoted {
+		i += 2
 	}
-	for i := 1; i < len(stmt); i++ {
-		if !stmt[i].word || !strings.EqualFold(stmt[i].text, "foreign_keys") {
+	if i >= len(stmt) {
+		return false, true
+	}
+	var value strings.Builder
+	for _, tok := range stmt[i+1:] {
+		if !tok.quoted && (tok.text == "=" || tok.text == "(" || tok.text == ")") {
 			continue
 		}
-		for _, tok := range stmt[i+1:] {
-			if tok.text == "=" || tok.text == "(" || tok.text == ")" {
-				continue
-			}
-			switch strings.ToUpper(tok.text) {
-			case "OFF", "0", "FALSE", "NO":
-				return true
-			}
-			return false
-		}
+		value.WriteString(tok.text)
 	}
-	return false
+	assigned := value.Len() > 0
+	switch strings.ToLower(stmt[i].text) {
+	case "foreign_keys":
+		if !assigned {
+			return false, true
+		}
+		switch strings.ToUpper(value.String()) {
+		case "ON", "1", "TRUE", "YES":
+			return false, true
+		case "OFF", "0", "FALSE", "NO":
+			return true, true
+		}
+		return true, false
+	case "defer_foreign_keys":
+		// Turning deferral off inside a transaction drops the violations it
+		// counted, so a parent deleted meanwhile can commit.
+		return assigned, true
+	}
+	return false, true
 }
 
 // statementWrites returns the tables whose rows a statement can change. ok is

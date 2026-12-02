@@ -5,8 +5,8 @@ import (
 	"database/sql"
 	"io/fs"
 	"reflect"
+	"regexp"
 	"sort"
-	"strings"
 	"testing"
 	"time"
 
@@ -154,8 +154,8 @@ func TestShippedForeignKeyOffMigrationsAreUnderstood(t *testing.T) {
 			t.Fatal(err)
 		}
 		writes := readMigrationWrites(string(src))
-		up := strings.ToLower(upSection(string(src)))
-		if mentions := strings.Contains(strings.ReplaceAll(up, " ", ""), "foreign_keys=off"); mentions != writes.foreignKeysOff {
+		up := lineComment.ReplaceAllString(upSection(string(src)), "")
+		if mentions := foreignKeysOffSQL.MatchString(up); mentions != writes.foreignKeysOff {
 			t.Errorf("%s: foreign keys off = %v, but its Up SQL says otherwise", entry.Name(), writes.foreignKeysOff)
 		}
 		for _, trigger := range writes.triggers {
@@ -227,8 +227,37 @@ DELETE FROM e;
 	if !inline.foreignKeysOff || !reflect.DeepEqual(inline.tables, []string{"a"}) {
 		t.Fatalf("an inline Down comment must not end the Up section: %+v", inline)
 	}
+	for _, tc := range []struct {
+		pragma          string
+		off, understood bool
+	}{
+		{"PRAGMA foreign_keys", false, true},
+		{"PRAGMA foreign_keys = ON", false, true},
+		{"PRAGMA main.foreign_keys(1)", false, true},
+		{"PRAGMA main.foreign_keys = false", true, true},
+		{"PRAGMA foreign_keys = 00", true, false},
+		{"PRAGMA defer_foreign_keys = OFF", true, true},
+		{"PRAGMA foreign_key_check", false, true},
+	} {
+		writes := readMigrationWrites(tc.pragma + ";\nDELETE FROM a;")
+		if writes.foreignKeysOff != tc.off || writes.understood != tc.understood {
+			t.Errorf("%s: off %v understood %v, want %v %v", tc.pragma, writes.foreignKeysOff, writes.understood, tc.off, tc.understood)
+		}
+	}
 	if writes := readMigrationWrites("PRAGMA foreign_keys=OFF;\nINSERT INTO a VALUES ('unterminated);"); !writes.foreignKeysOff || writes.understood {
 		t.Fatalf("an unterminated literal must fall back to the full check: %+v", writes)
+	}
+}
+
+// A trigger an earlier migration in the same open created can fire during a
+// later FK-off migration even when that migration drops it again.
+func TestTriggersFromEveryAppliedMigrationCount(t *testing.T) {
+	changed, triggers, ok := changesOfMigrations([]string{
+		"-- +goose Up\nCREATE TRIGGER a_prune AFTER INSERT ON a BEGIN DELETE FROM p WHERE id = NEW.p_id; END;\n",
+		"-- +goose NO TRANSACTION\n-- +goose Up\nPRAGMA foreign_keys=OFF;\nINSERT INTO a (p_id) VALUES (1);\nDROP TRIGGER a_prune;\nPRAGMA foreign_keys=ON;\n",
+	})
+	if !ok || !addTriggerWrites(changed, triggers) || !changed["p"] {
+		t.Fatalf("changed = %v (ok %v), want p, which the earlier migration's trigger deletes from", changed, ok)
 	}
 }
 
@@ -249,6 +278,11 @@ func TestTriggerWritesCountAsChanged(t *testing.T) {
 		t.Fatal("a trigger on a changed table that the reader cannot follow must fall back to the full check")
 	}
 }
+
+var (
+	lineComment       = regexp.MustCompile(`(?m)--.*$`)
+	foreignKeysOffSQL = regexp.MustCompile(`(?i)\bpragma\s+(main\.)?foreign_keys\s*(=\s*|\(\s*)['"]?(off|0|false|no)\b`)
+)
 
 // foreignKeyScopeOfMigration applies version to db and returns what the check
 // after it would read.
