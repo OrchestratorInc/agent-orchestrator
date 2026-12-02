@@ -83,6 +83,14 @@ export function sharedThrough(item: SharedArtifactLink): string {
 	return "";
 }
 
+/**
+ * Whether viewing a shared link failed because it does not open for this
+ * person: gone (404), or there but not shared with them (403).
+ */
+export function isSharedLinkUnavailable(error: unknown): boolean {
+	return error instanceof CloudCpError && (error.status === 404 || error.status === 403);
+}
+
 /** A shared link's row; see ArtifactRow.shared. */
 export function sharedArtifactRow(item: SharedArtifactLink): ArtifactRow {
 	const name = item.name;

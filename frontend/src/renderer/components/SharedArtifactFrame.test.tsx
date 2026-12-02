@@ -99,8 +99,11 @@ describe("SharedArtifactFrame", () => {
 		expect(onFailed).not.toHaveBeenCalled();
 	});
 
-	it("says a gone link failed, never that it opened, and shows what to do about it", async () => {
-		mocks.view.mockRejectedValue(new CloudCpError("not found", { status: 404, code: "not_found" }));
+	it.each([
+		["gone", new CloudCpError("not found", { status: 404, code: "not_found" })],
+		["not shared with them", new CloudCpError("denied", { status: 403, code: "artifact_access_denied" })],
+	])("says a link that is %s failed, never that it opened, and shows what to do about it", async (_case, error) => {
+		mocks.view.mockRejectedValue(error);
 		const onViewed = vi.fn();
 		const onFailed = vi.fn();
 		render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><SharedArtifactFrame linkId="q3-report" onFailed={onFailed} onViewed={onViewed} title="q3.html" unavailableAction={<button type="button">Forget it</button>} /></QueryClientProvider>);
@@ -108,6 +111,8 @@ describe("SharedArtifactFrame", () => {
 		await waitFor(() => expect(onFailed).toHaveBeenCalledWith("not_found"));
 		expect(onFailed).toHaveBeenCalledTimes(1);
 		expect(onViewed).not.toHaveBeenCalled();
+		// Asked once: trying again cannot change the answer.
+		expect(mocks.view).toHaveBeenCalledTimes(1);
 	});
 
 	it("says any other failure is an error, and nothing while signed out", async () => {

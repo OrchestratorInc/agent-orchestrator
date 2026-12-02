@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { useUiStore } from "../stores/ui-store";
 import { useArtifactsViewStore } from "../stores/artifacts-view-store";
 import { useRecentlyOpenedStore } from "../stores/recently-opened-store";
@@ -1771,9 +1771,23 @@ describe("ArtifactsView Recently opened", () => {
 		mocks.sharedView = { ...mocks.sharedView, name: "roadmap.md", contentType: "text/markdown", access: "anyone", viewerUrl: "https://orchestrator.inc/artifact/roadmap" };
 	});
 
-	it("does not record the person's own published link", async () => {
+	it("does not record the person's own link, even one published from another computer", async () => {
 		const user = userEvent.setup();
-		const own = session("ao-1", "Design", [{ name: "roadmap.md", updatedAt: "2026-10-11T10:00:00Z" }]);
+		const sharedView = mocks.sharedView;
+		mocks.sharedView = { ...sharedView, you: { owner: true, shareId: "s1", grantCount: 0 } };
+		onTestFinished(() => { mocks.sharedView = sharedView; });
+		renderView();
+		act(() => useArtifactsViewStore.getState().requestOpenSharedArtifact({
+			linkId: "roadmap", name: "roadmap.md", contentType: "text/markdown", updatedAt: "2030-01-01T00:00:00Z", access: "anyone",
+		}));
+		await user.click(within(await screen.findByRole("dialog", { name: "roadmap.md" })).getByRole("button", { name: "Link opens" }));
+		expect(stored()).toBeNull();
+		expect(mocks.capture).not.toHaveBeenCalledWith("ao.artifacts.recent_recorded", expect.anything());
+	});
+
+	it("records another account's link published from this computer, hidden while its file is listed", async () => {
+		const user = userEvent.setup();
+		const own = session("ao-1", "Design", [{ name: "local.md", updatedAt: "2026-10-11T10:00:00Z" }]);
 		own.artifactFiles![0]!.shareUrl = "https://orchestrator.inc/artifact/roadmap";
 		mocks.workspaces = [{ id: "ao", name: "agent-orchestrator", path: "/code/ao", sessions: [own] }];
 		renderView();
@@ -1781,7 +1795,9 @@ describe("ArtifactsView Recently opened", () => {
 			linkId: "roadmap", name: "roadmap.md", contentType: "text/markdown", updatedAt: "2030-01-01T00:00:00Z", access: "anyone",
 		}));
 		await user.click(within(await screen.findByRole("dialog", { name: "roadmap.md" })).getByRole("button", { name: "Link opens" }));
-		expect(stored()).toBeNull();
+		expect(stored()?.entries.map((entry) => entry.linkId)).toEqual(["roadmap"]);
+		await user.keyboard("{Escape}");
+		expect(within(recentList()).queryByText("roadmap.md")).not.toBeInTheDocument();
 	});
 
 	it("removes one link, and clears the list after asking", async () => {

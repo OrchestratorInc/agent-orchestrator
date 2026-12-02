@@ -454,14 +454,13 @@ export function ArtifactsView() {
 	}, []);
 	const previewSource = preview?.source;
 	// Someone else's link opened for this account: listed under Recently opened,
-	// for the account it opened for. The person's own published link is not.
+	// for the account it opened for. Their own link, wherever they published it, is not.
 	const recordSharedView = (shareView: CloudCpArtifactShareView, account: SharedViewAccount) => {
-		if (ownLinkIds.has(shareView.linkId)) return;
+		if (shareView.you?.owner) return;
 		const entry = recentFromView(shareView, new Date().toISOString());
 		if (!entry) return;
 		const result = useRecentlyOpenedStore.getState().record(recentStorageKey(account.baseUrl, account.userId), entry);
-		// Not while one's own artifacts are loading: the link may be one's own, hidden once they load.
-		if (result?.added && !workspaceQuery.isLoading && (previewSource === "link" || previewSource === "shared_with_me")) {
+		if (result?.added && (previewSource === "link" || previewSource === "shared_with_me")) {
 			void captureRendererEvent("ao.artifacts.recent_recorded", { source: previewSource, access: entry.access, evicted: result.evicted });
 		}
 	};

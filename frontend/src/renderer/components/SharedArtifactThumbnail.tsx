@@ -1,8 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useCloudCp } from "../hooks/useCloudCp";
-import { CloudCpError } from "../lib/cloud-cp";
-import type { ArtifactRow } from "../lib/artifacts";
+import { isSharedLinkUnavailable, type ArtifactRow } from "../lib/artifacts";
 import { isRasterImagePath, isSvgPath } from "../lib/image-files";
 import { artifactFileIcon } from "./artifact-file-icon";
 
@@ -51,7 +50,7 @@ export function SharedArtifactThumbnail({ row, previewLive }: { row: ArtifactRow
 		enabled: ready && seen && Boolean(linkId) && (image || page),
 		staleTime: VIEW_STALE_MS,
 		gcTime: VIEW_STALE_MS,
-		retry: (count, error) => !(error instanceof CloudCpError && error.status === 404) && count < 1,
+		retry: (count, error) => !isSharedLinkUnavailable(error) && count < 1,
 		queryFn: ({ signal }) => client.viewArtifactShare(linkId, { signal }),
 	});
 	// What the observer reads when the card comes back, without being made again each render.
