@@ -216,12 +216,14 @@ describe("HarnessModelsPanel", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Add" }));
 		await waitFor(() => expect(endpoint.set).toHaveBeenCalledTimes(2));
 		await waitFor(() => expect(screen.getByLabelText("Add a model ID")).toHaveValue(""));
+		// Back on Claude Code, its own save still blocks the next edit.
 		rerender(panel("claude-code"));
-		await userEvent.clear(screen.getByLabelText("Add a model ID"));
-		await userEvent.type(screen.getByLabelText("Add a model ID"), "claude-next");
+		expect(screen.getByLabelText("Add a model ID")).toBeDisabled();
 		expect(screen.getByRole("button", { name: "Add" })).toBeDisabled();
 		finishFirst({});
-		await waitFor(() => expect(screen.getByRole("button", { name: "Add" })).toBeEnabled());
+		await waitFor(() => expect(screen.getByLabelText("Add a model ID")).toBeEnabled());
+		await userEvent.type(screen.getByLabelText("Add a model ID"), "claude-next");
+		expect(screen.getByRole("button", { name: "Add" })).toBeEnabled();
 	});
 
 	it("offers no model ID entry when the endpoint lists its models", async () => {
