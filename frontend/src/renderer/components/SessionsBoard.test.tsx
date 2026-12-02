@@ -2581,6 +2581,19 @@ describe("SessionsBoard graph view", () => {
 		expect(within(graph).queryByRole("status")).not.toBeInTheDocument();
 		expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
 
+		// Zoom: the controls step and reset it, and Cmd + scroll zooms by the wheel's factor.
+		const chart = within(graph).getByRole("list", { name: "Graph" });
+		await userEvent.click(within(graph).getByRole("button", { name: "Zoom in" }));
+		expect(within(graph).getByRole("button", { name: "Reset zoom" })).toHaveTextContent("110%");
+		expect(chart.style.zoom).toBe("1.1");
+		await userEvent.click(within(graph).getByRole("button", { name: "Reset zoom" }));
+		expect(chart.style.zoom).toBe("1");
+		fireEvent.wheel(chart.parentElement!, { deltaY: -100, metaKey: true });
+		expect(within(graph).getByRole("button", { name: "Reset zoom" })).toHaveTextContent("128%");
+		fireEvent.wheel(chart.parentElement!, { deltaY: -100 });
+		expect(within(graph).getByRole("button", { name: "Reset zoom" })).toHaveTextContent("128%");
+		await userEvent.click(within(graph).getByRole("button", { name: "Reset zoom" }));
+
 		await userEvent.click(within(graph).getByText("child worker"));
 		expect(navigateMock).toHaveBeenCalledWith({
 			to: "/projects/$projectId/sessions/$sessionId",

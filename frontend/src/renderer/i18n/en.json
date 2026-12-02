@@ -662,6 +662,7 @@
 	"board.view.lanes": "Lanes",
 	"board.view.graph": "Graph",
 	"board.view.gantt": "Gantt",
+	"board.graph.fit": "Fit to view",
 	"board.graph.noLinks": "No session here has started another yet",
 	"home.folderMissing": "Folder missing",
 	"home.getStarted": "Get started",
