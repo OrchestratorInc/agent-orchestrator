@@ -2591,32 +2591,35 @@ describe("SessionsBoard graph view", () => {
 		act(() => useViewPreferencesStore.getState().setBoardView("lanes"));
 	});
 
-	it("lists each session's card under its parent in the Gantt view, as wide as its changed lines", async () => {
+	it("lists each session's card under its parent in the Gantt view, as wide as its PRs' cached sizes", async () => {
+		const pr = (number: number, size: { additions: number; deletions: number }, state: "open" | "closed" = "open") =>
+			({ url: `https://github.com/acme/repo/pull/${number}`, number, state, ci: "passing", review: "none", mergeability: "mergeable", reviewComments: false, updatedAt: "2026-01-01T00:00:00Z", ...size }) as WorkspaceSession["prs"][number];
 		workspaceQueryMock.mockReturnValue({
 			data: [workspaceWithSessions([
-				boardSession({ id: "s-parent", title: "parent worker", status: "working", kind: "worker", createdAt: "2026-01-01T00:00:00Z" }),
-				boardSession({ id: "s-child", title: "child worker", status: "working", kind: "worker", parentSessionId: "s-parent", createdAt: "2026-01-01T00:01:00Z" }),
+				boardSession({ id: "s-parent", title: "parent worker", status: "working", kind: "worker", createdAt: "2026-01-01T00:00:00Z", prs: [pr(1, { additions: 10, deletions: 0 })] }),
+				boardSession({
+					id: "s-child", title: "child worker", status: "working", kind: "worker", parentSessionId: "s-parent", createdAt: "2026-01-01T00:01:00Z",
+					// A closed, unmerged PR is abandoned work and does not count.
+					prs: [pr(2, { additions: 100, deletions: 30 }), pr(3, { additions: 20, deletions: 0 }), pr(4, { additions: 999, deletions: 999 }, "closed")],
+				}),
 			])],
 			isError: false,
 			isSuccess: true,
 		});
-		const changes: Record<string, { additions: number; deletions: number }> = { "s-parent": { additions: 10, deletions: 0 }, "s-child": { additions: 120, deletions: 30 } };
-		getMock.mockImplementation((path: string, options: { params: { path: { sessionId: string } } }) =>
-			Promise.resolve(path === "/api/v1/sessions/{sessionId}/workspace/manifest"
-				? { data: { sessionId: options.params.path.sessionId, files: [], truncated: false, summary: { files: 1, ...changes[options.params.path.sessionId] } }, response: { status: 200 } }
-				: { data: undefined, error: undefined, response: { status: 200 } }));
 		renderBoard("p1");
 
 		await userEvent.click(screen.getByRole("tab", { name: "Gantt" }));
 		const gantt = await screen.findByTestId("session-gantt");
 		expect(screen.getByTestId("board-topbar-label")).toHaveTextContent("Gantt");
-		await within(gantt).findByText("+120");
+		expect(within(gantt).getByText("+120")).toBeInTheDocument();
 		expect(within(gantt).getByText("−30")).toBeInTheDocument();
 		const row = (id: string) => gantt.querySelector<HTMLElement>(`[data-session-id="${id}"]`)!;
 		const cardWidth = (id: string) => parseFloat((row(id).firstElementChild as HTMLElement).style.width);
 		// The child sits a level in, and its 150 changed lines make it the widest card.
 		expect(row("s-child").style.paddingInlineStart).toBe("24px");
 		expect(cardWidth("s-child")).toBeGreaterThan(cardWidth("s-parent"));
+		// Sizes come from the cached PR facts: nothing is diffed per card.
+		expect(getMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/workspace/manifest", expect.anything());
 		act(() => useViewPreferencesStore.getState().setBoardView("lanes"));
 	});
 });

@@ -480,7 +480,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 					// Orchestrators and terminated sessions are nodes here too: they started the others.
 					<SessionsGraph renderSessionCard={renderSessionCard} sessions={workspaces.flatMap((candidate) => candidate.sessions)} />
 				) : boardView === "gantt" ? (
-					<SessionsGantt hostId={hostId} renderSessionCard={renderSessionCard} sessions={workspaces.flatMap((candidate) => candidate.sessions)} />
+					<SessionsGantt renderSessionCard={renderSessionCard} sessions={workspaces.flatMap((candidate) => candidate.sessions)} />
 				) : searchMissed ? (
 					<div className="flex h-full min-h-0 flex-col items-center justify-center gap-1 px-4 pb-empty-offset-y text-center" data-testid="board-search-empty">
 						<p className="text-control font-medium text-foreground" role="status">
