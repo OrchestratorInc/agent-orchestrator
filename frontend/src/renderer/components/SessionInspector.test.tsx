@@ -7665,4 +7665,27 @@ describe("SessionInspector modular sidebar", () => {
     rerender(wrap(inspector("summary", false)));
     expect(screen.getByTestId("inspector-tab-launcher")).toBeInTheDocument();
   });
+
+  it("shows a local PR in its own sidebar tab, labelled by number, and offers it in the launcher", async () => {
+    useUiStore.setState({ developerMode: true, modularSidebar: true });
+    renderWithQuery(<SessionInspector session={session([pr(12, "open")])} view="pr" />);
+
+    expect(screen.getByRole("tab", { name: "#12" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByTestId("pr-tab-pane")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByTestId("inspector-add-tab"));
+    expect(screen.getByTestId("inspector-launcher-item-pr")).toHaveTextContent("Pull request");
+  });
+
+  it.each([
+    ["the modular sidebar is off", { developerMode: true, modularSidebar: false }, session([pr(12, "open")])],
+    ["the session has no PR", { developerMode: true, modularSidebar: true }, session([])],
+    ["the session is a Cloud one", { developerMode: true, modularSidebar: true }, session([pr(12, "open")], { cloud: { orgId: "org-1" } as WorkspaceSession["cloud"] })],
+  ])("has no PR tab when %s", (_label, flags, target) => {
+    useUiStore.setState(flags);
+    const onViewChange = vi.fn();
+    renderWithQuery(<SessionInspector onViewChange={onViewChange} session={target} view="pr" />);
+    expect(screen.queryByTestId("pr-tab-pane")).not.toBeInTheDocument();
+    expect(onViewChange).toHaveBeenLastCalledWith("summary");
+  });
 });

@@ -63,7 +63,8 @@ import { SessionArtifactsView, type ArtifactOpenRequest } from "./SessionArtifac
 import { OrchestratorChildrenSection } from "./OrchestratorChildrenSection";
 import { SessionForksSection } from "./SessionForksSection";
 import { ProductExternalLink } from "./ProductExternalLink";
-import { openPRTab } from "../lib/pr-tabs";
+import { openPR, usePRTabs } from "../lib/pr-tabs";
+import { PRTabPane } from "./PRTabPane";
 import { usePRViewEnabled } from "../lib/pr-view";
 import { ClassicSessionBranchSummary } from "./ClassicSessionBranchSummary";
 import { CopyButton } from "./chat/CopyButton";
@@ -148,6 +149,7 @@ const INSPECTOR_SURFACES: Record<InspectorView, UiSurface> = {
 	files: "inspector_files",
 	artifacts: "inspector_artifacts",
 	task: "inspector_background_tasks",
+	pr: "pr_tab",
 };
 
 type ProjectConfig = components["schemas"]["ProjectConfig"];
@@ -156,11 +158,11 @@ type ReviewerSurface = components["schemas"]["DomainReviewerSurface"];
 
 export type { InspectorView } from "@aoagents/product-ui";
 
-const LAUNCHER_ORDER: readonly InspectorView[] = ["browser", "files", "reviews", "device", "artifacts", "sideChat", "subagents", "task"];
+const LAUNCHER_ORDER: readonly InspectorView[] = ["browser", "files", "reviews", "pr", "device", "artifacts", "sideChat", "subagents", "task"];
 
 const VIEW_DEFS: {
 	id: InspectorView;
-	labelKey: "inspector.summary" | "inspector.reviewTab" | "inspector.browser" | "inspector.device" | "inspector.sideChat" | "inspector.subagents" | "inspector.files" | "artifacts.title" | "backgroundTasks.title";
+	labelKey: "inspector.summary" | "inspector.reviewTab" | "inspector.browser" | "inspector.device" | "inspector.sideChat" | "inspector.subagents" | "inspector.files" | "artifacts.title" | "backgroundTasks.title" | "inspector.pullRequest";
 	icon: ReactNode;
 }[] = [
 	{ id: "summary", labelKey: "inspector.summary", icon: <List /> },
@@ -172,6 +174,7 @@ const VIEW_DEFS: {
 	{ id: "subagents", labelKey: "inspector.subagents", icon: <SubagentIcon aria-hidden="true" /> },
 	{ id: "artifacts", labelKey: "artifacts.title", icon: <Package /> },
 	{ id: "task", labelKey: "backgroundTasks.title", icon: <SquareTerminal /> },
+	{ id: "pr", labelKey: "inspector.pullRequest", icon: <GitPullRequest /> },
 ];
 
 const prStateLabelKeys: Record<SessionPRSummary["state"], MessageKey> = {
@@ -206,6 +209,7 @@ export const SessionInspector = memo(function SessionInspector({
 	onOpenFiles,
 	onOpenReviewFile,
 	onOpenReviewerChat,
+	onViewPRThreadInDiff,
 	onWorkerMessageSent,
 	filesView,
 	browserView,
@@ -236,6 +240,8 @@ export const SessionInspector = memo(function SessionInspector({
 	onOpenFiles?: () => void;
 	onOpenReviewFile?: (target: { line?: number; path: string }) => void;
 	onOpenReviewerChat?: (reviewId: string) => void;
+	/** Opens a PR review thread's file at its line, for the PR tab's "View in diff". */
+	onViewPRThreadInDiff?: (target: { line?: number; path: string; threadId?: string }) => void;
 	onWorkerMessageSent?: () => void;
 	filesView?: ReactNode;
 	browserView?: BrowserViewModel;
@@ -377,6 +383,12 @@ export const SessionInspector = memo(function SessionInspector({
 	// A persisted/controlled Reviews selection can outlive the last reviewable PR.
 	// Keep the shell on a real, visible tab instead of rendering an empty, unlabelled body.
 	const reviewsAvailable = reviewsTabVisible(session);
+	// The modular sidebar is where a local session's PRs open: its PR tab shows
+	// the one last opened, or the session's first PR (open ones first) when the
+	// tab comes from the launcher or that PR is gone.
+	const prTabState = usePRTabs(uiSessionId ?? "");
+	const sidebarPRs = modularSidebar && session && !session.cloud ? sortedPRs(session).filter((pr) => Boolean(pr.url)) : [];
+	const sidebarPR = sidebarPRs.find((pr) => pr.url === prTabState.sidebar?.url) ?? sidebarPRs[0];
 	// Simulators and emulators run on this machine: the Device tab serves
 	// local worker sessions only until remote and cloud providers exist, and
 	// only with Developer mode on.
@@ -395,6 +407,7 @@ export const SessionInspector = memo(function SessionInspector({
 			&& (entry.id !== "sideChat" || sideChatView !== undefined)
 			&& (entry.id !== "subagents" || subagentsView !== undefined)
 			&& (entry.id !== "device" || deviceAvailable)
+			&& (entry.id !== "pr" || sidebarPR !== undefined)
 			// Artifacts shows whenever the session lists files, or while an artifact
 			// link waits for the list to refresh.
 			&& (entry.id !== "artifacts" || (session?.artifactFiles?.length ?? 0) > 0 || artifactRequestPending)
@@ -455,7 +468,9 @@ export const SessionInspector = memo(function SessionInspector({
 			displayLabel:
 				entry.id === "files" && filesChangedCount !== undefined && (filesChangedCount > 0 || hasWorkspaceInventory)
 					? t("files.tabCount", { count: filesChangedCount })
-					: label,
+					: entry.id === "pr" && sidebarPR
+						? t("pr.others.short", { number: sidebarPR.number })
+						: label,
 			label,
 		};
 	};
@@ -591,6 +606,21 @@ export const SessionInspector = memo(function SessionInspector({
 				} : undefined}
 				onReorderTabs={modularSidebar ? handleReorderTabs : undefined}
 				onViewChange={setView}
+				prView={
+					session && sidebarPR ? (
+						<PRTabPane
+							// The inspector reports this view's surface; the pane's own would count it twice.
+							active={false}
+							hostId={hostId}
+							key={`${sessionUiKey(session.id, hostId)}:${sidebarPR.url}`}
+							onViewInDiff={onViewPRThreadInDiff ?? onOpenReviewFile}
+							request={prTabState.sidebar?.url === sidebarPR.url ? prTabState.sidebar : undefined}
+							session={session}
+							url={sidebarPR.url}
+							variant="sidebar"
+						/>
+					) : undefined
+				}
 				reviewsView={
 					session ? <ReviewsView hostId={hostId} key={sessionUiKey(session.id, hostId)} onOpenReviewFile={onOpenReviewFile} onOpenReviewerTerminal={onOpenReviewerTerminal} onOpenReviewerChat={onOpenReviewerChat} onWorkerMessageSent={onWorkerMessageSent} session={session} /> : undefined
 				}
@@ -1490,7 +1520,7 @@ function PRViewSummaryCard({
 					icon={state.icon}
 					iconClassName={state.className}
 					label={titleLabel}
-					onClick={() => openPRTab(sessionUiKey(sessionId, hostId), pr.url)}
+					onClick={() => openPR(sessionUiKey(sessionId, hostId), pr.url)}
 					title={pr.title}
 				/>
 			) : (

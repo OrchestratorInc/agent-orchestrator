@@ -51,9 +51,10 @@ const INSPECTOR_TELEMETRY_NAMES: Record<InspectorView, string> = {
 	files: "files",
 	artifacts: "artifacts",
 	task: "background_tasks",
+	pr: "pr",
 };
 
-export type InspectorView = "summary" | "reviews" | "browser" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "task";
+export type InspectorView = "summary" | "reviews" | "browser" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "task" | "pr";
 
 export type InspectorTab = {
 	badge?: boolean;
@@ -208,6 +209,7 @@ export function SessionInspectorShellView({
 	onOpenLauncherTab,
 	onReorderTabs,
 	onViewChange,
+	prView,
 	reviewsView,
 	summaryView,
 	tabStripRef,
@@ -244,6 +246,8 @@ export function SessionInspectorShellView({
 	/** Reorders open modular tabs when dragged horizontally in the tab strip. */
 	onReorderTabs?: (orderedIds: InspectorView[]) => void;
 	onViewChange: (view: InspectorView) => void;
+	/** A pull request's own view (description, comments, checks), opened from its card. */
+	prView?: ReactNode;
 	reviewsView?: ReactNode;
 	summaryView?: ReactNode;
 	/** Optional ref to the horizontally scrolling modular tab strip (e.g. for edge fades & wheel scroll). */
@@ -659,10 +663,11 @@ export function SessionInspectorShellView({
 					inspectorBodyBaseClass,
 					!isVisible && "invisible pointer-events-none",
 					launcherOpen && "flex flex-col overflow-y-auto p-0",
-					!launcherOpen && activeView !== "browser" && activeView !== "files" && activeView !== "sideChat" && activeView !== "subagents" && activeView !== "artifacts" && activeView !== "task" && activeView !== "device" && inspectorScrollableBodyClass,
+					!launcherOpen && activeView !== "browser" && activeView !== "files" && activeView !== "sideChat" && activeView !== "subagents" && activeView !== "artifacts" && activeView !== "task" && activeView !== "device" && activeView !== "pr" && inspectorScrollableBodyClass,
 					// Read-only details opt out of the app-wide `user-select: none` so they can be copied.
-					!launcherOpen && (activeView === "summary" || activeView === "reviews") && "select-text",
-					!launcherOpen && (activeView === "sideChat" || activeView === "subagents" || activeView === "artifacts" || activeView === "task" || activeView === "device") && "p-0 overflow-hidden",
+					!launcherOpen && (activeView === "summary" || activeView === "reviews" || activeView === "pr") && "select-text",
+					// The PR view scrolls itself, under its own sticky tabs.
+					!launcherOpen && (activeView === "sideChat" || activeView === "subagents" || activeView === "artifacts" || activeView === "task" || activeView === "device" || activeView === "pr") && "p-0 overflow-hidden",
 					!launcherOpen && activeView === "browser" &&
 						!browserPoppedOut &&
 						"session-inspector__body--browser p-0 overflow-hidden [&>[role=tabpanel]]:border-0 [&>[role=tabpanel]]:rounded-none",
@@ -731,6 +736,7 @@ export function SessionInspectorShellView({
 						{activeView === "files" ? filesView : null}
 						{activeView === "artifacts" ? artifactsView : null}
 						{activeView === "task" ? taskView : null}
+						{activeView === "pr" ? prView : null}
 					</>
 				)}
 			</div>

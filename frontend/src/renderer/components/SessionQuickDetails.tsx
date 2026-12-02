@@ -27,6 +27,7 @@ import { agentModelDisplayLabel } from "../lib/agent-model-choices";
 import { agentLabel } from "../lib/agent-options";
 import type { ArtifactRow } from "../lib/artifacts";
 import { aoBridge } from "../lib/bridge";
+import { openPR as openPRInSession } from "../lib/pr-tabs";
 import { claudeModelName } from "../lib/cloud-model-catalog";
 import { sessionUiKey } from "../lib/hosts";
 import { isMacPlatform } from "../lib/platform";
@@ -231,8 +232,14 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 		onOpenInspectorView(view);
 	};
 
+	// A local session's PR opens in the right sidebar's PR tab; a Cloud one, which
+	// has no PR view there, on its provider.
 	const openPR = (url: string) => {
 		if (!url) return;
+		if (!session.cloud) {
+			openPRInSession(uiSessionId, url);
+			return;
+		}
 		void aoBridge.app.openExternal(url).catch(() => undefined);
 	};
 
