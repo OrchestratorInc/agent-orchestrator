@@ -964,6 +964,31 @@ func TestSessionsAPI_MemcodeModelPendingUntilLaunch(t *testing.T) {
 	}
 }
 
+func TestSessionsAPI_GetExposesParentSessionID(t *testing.T) {
+	svc := newFakeSessionService()
+	srv := newSessionTestServer(t, svc)
+	for _, parent := range []domain.SessionID{"ao-0", ""} {
+		sess := svc.sessions["ao-1"]
+		sess.ParentSessionID = parent
+		svc.sessions["ao-1"] = sess
+		body, status, _ := doRequest(t, srv, "GET", "/api/v1/sessions/ao-1", "")
+		if status != http.StatusOK {
+			t.Fatalf("GET = %d: %s", status, body)
+		}
+		var response struct {
+			Session map[string]any `json:"session"`
+		}
+		mustJSON(t, body, &response)
+		got, present := response.Session["parentSessionId"]
+		if parent == "" && present {
+			t.Fatalf("parentSessionId = %v, want omitted for a session without a parent", got)
+		}
+		if parent != "" && got != string(parent) {
+			t.Fatalf("parentSessionId = %v, want %q", got, parent)
+		}
+	}
+}
+
 func TestSessionsAPI_SelectionSurvivesLiveAndRestoredReads(t *testing.T) {
 	svc := newFakeSessionService()
 	sess := svc.sessions["ao-1"]
