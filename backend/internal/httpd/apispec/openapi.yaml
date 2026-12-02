@@ -31834,6 +31834,11 @@ components:
       properties:
         callerSessionId:
           type: string
+        children:
+          enum:
+          - reparent
+          - archive
+          type: string
         deleteArtifactFiles:
           description: Deletes only these artifact files, with their saved versions,
             once the session is archived, and keeps its other files. Each is a file
