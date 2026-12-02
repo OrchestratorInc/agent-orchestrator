@@ -1966,8 +1966,11 @@ func (s *Store) SettleOrphanedTurns(ctx context.Context, session domain.SessionI
 // SettleOrphanedTurns it is safe while a live controller is attached.
 //
 // It runs as a controller starts, which then holds none of the previous one's
-// subagent state, so it also fails a background child's running rows that carry
-// no turn: nothing left can end them (FailDetachedSubagentActivities).
+// subagent state, so it also fails a background child's open run and its
+// running steps that carry no turn: nothing left can end them. That includes a
+// live reconnect. Only a launch with a run is touched, so another driver's
+// child, whose next update the reconnected controller still files, keeps its
+// rows (FailDetachedSubagentActivities).
 func (s *Store) SettleStrandedActivities(ctx context.Context, conversationID string, now time.Time) error {
 	q, unlock := s.conversationWriter(ctx)
 	defer unlock()
