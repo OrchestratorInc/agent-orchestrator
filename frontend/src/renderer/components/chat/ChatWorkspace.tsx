@@ -3932,6 +3932,9 @@ export function Timeline({
 	// Set by the reader's own wheel, touch, key and scrollbar-drag input. A jump to a
 	// marker or a prompt moves the view without it, and must not be pulled back.
 	const readerIntentAt = useRef(0);
+	// Any scroll input of the reader's, either direction (readerIntentAt is upward
+	// only, for the follow): a scroll right after it cancels a pending resize restore.
+	const readerInputAt = useRef(0);
 	const skipRelatchFollow = useRef(false);
 	const reducedMotion = useReducedMotion();
 	const reducedMotionRef = useRef(reducedMotion);
@@ -6075,6 +6078,7 @@ export function Timeline({
 	const relatchTimer = useRef<number | undefined>(undefined);
 	const noteReaderIntent = useCallback(() => {
 		readerIntentAt.current = performance.now();
+		readerInputAt.current = readerIntentAt.current;
 	}, []);
 	const liveTurnRef = useRef(false);
 	liveTurnRef.current = turn?.state === "running";
@@ -6117,7 +6121,7 @@ export function Timeline({
 			// A restore still pending would put them back. Only their own input cancels
 			// it: the browser clamping the view mid-resize is not theirs either, and
 			// that restore must still land.
-			if (viewportResize.current && performance.now() - readerIntentAt.current < RELATCH_INTENT_MS) {
+			if (viewportResize.current && performance.now() - readerInputAt.current < RELATCH_INTENT_MS) {
 				viewportResize.current = undefined;
 			}
 		}
@@ -6164,6 +6168,7 @@ export function Timeline({
 	}
 
 	function onViewportWheel(event: ReactWheelEvent<HTMLDivElement>) {
+		readerInputAt.current = performance.now();
 		// Wheel intent arrives before the scroll it causes. Hold the follow so a
 		// concurrent stream commit cannot pull the reader back, and let the scroll
 		// itself decide: a wheel consumed by a nested scroller (a code block) never
@@ -6178,6 +6183,7 @@ export function Timeline({
 	function onViewportKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
 		const target = event.target as HTMLElement;
 		if (event.defaultPrevented || target.closest("input, textarea, select, [contenteditable='true'], [contenteditable=''], [role='menu'], [role='listbox'], [role='textbox']")) return;
+		if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key)) readerInputAt.current = performance.now();
 		// A disclosure opened from the keyboard, as onViewportPointerDown does for a pointer.
 		if ((event.key === "Enter" || (event.key === " " && !event.shiftKey)) && target.closest("[aria-expanded]:not([aria-haspopup])")) {
 			clearRelatch();
@@ -6214,6 +6220,7 @@ export function Timeline({
 	}
 
 	function onScrollbarPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+		readerInputAt.current = performance.now();
 		cancelScrollFollow();
 		if (!minimapEnabled || minimapCrowdedRef.current) return;
 		const track = scrollTrack.current;
@@ -6277,6 +6284,7 @@ export function Timeline({
 	}
 
 	function onScrollbarWheel(event: ReactWheelEvent<HTMLDivElement>) {
+		readerInputAt.current = performance.now();
 		cancelScrollFollow();
 		if (!minimapEnabled || minimapCrowdedRef.current) return;
 		const node = scroller.current;
@@ -6287,6 +6295,7 @@ export function Timeline({
 	}
 
 	function onScrollbarKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+		readerInputAt.current = performance.now();
 		cancelScrollFollow();
 		if (!minimapEnabled || minimapCrowdedRef.current) return;
 		const node = scroller.current;
