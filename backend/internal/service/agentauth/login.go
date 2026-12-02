@@ -692,6 +692,18 @@ func (s *Service) observeHiddenLogin(ctx context.Context, terminal guidedAuthTer
 		s.advanceGuidedLogin(ctx, terminal, op, output)
 		plan := planByAgentID[op.snapshot.AgentID]
 		plain := terminalui.PlainTerminalText(output)
+		for _, text := range plan.unsupportedScreens {
+			if strings.Contains(plain, text) {
+				// No reviewed step answers this screen: fail now so the
+				// panel offers a retry instead of waiting for the deadline.
+				s.mu.Lock()
+				if op.snapshot.Status == "running" {
+					op.snapshot.Status = "failed"
+				}
+				s.mu.Unlock()
+				return true
+			}
+		}
 		rejections := 0
 		if plan.codeRejected != "" {
 			rejections = strings.Count(plain, plan.codeRejected)
