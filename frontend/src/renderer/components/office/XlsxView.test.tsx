@@ -1,0 +1,70 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readXlsxInWorker } from "../../lib/read-xlsx";
+import type { XlsxSheet } from "../../lib/xlsx-model";
+import { columnName, XlsxView } from "./XlsxView";
+
+vi.mock("../../lib/read-xlsx", () => ({ readXlsxInWorker: vi.fn() }));
+
+const sheet = (name: string, cells: XlsxSheet["cells"], rest: Partial<XlsxSheet> = {}): XlsxSheet => ({
+	cells, columnCount: 4, columnWidths: {}, defaultColumnWidth: 64, defaultRowHeight: 20, merges: [], name, rowCount: 4, rowHeights: {}, truncated: false, ...rest,
+});
+const bytes = new Uint8Array();
+
+describe("XlsxView", () => {
+	beforeEach(() => {
+		vi.mocked(readXlsxInWorker).mockReset();
+		// jsdom lays nothing out; the grid draws what fits its viewport.
+		vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(600);
+		vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(800);
+	});
+	afterEach(() => { vi.restoreAllMocks(); });
+
+	it("draws a sheet and switches to another", async () => {
+		vi.mocked(readXlsxInWorker).mockResolvedValue({
+			sheets: [sheet("Sales", [{ row: 0, column: 0, text: "Revenue", style: 0 }]), sheet("Notes", [{ row: 0, column: 0, text: "Remember" }])],
+			styles: [{ bold: true, background: "#1f4e79" }],
+		});
+		const onShown = vi.fn();
+		render(<XlsxView bytes={bytes} onError={vi.fn()} onShown={onShown} path="book.xlsx" />);
+		const cell = (await screen.findByText("Revenue")).parentElement!;
+		expect(cell).toHaveStyle({ backgroundColor: "#1f4e79", fontWeight: "600" });
+		expect(onShown).toHaveBeenCalledTimes(1);
+		fireEvent.click(screen.getByRole("tab", { name: "Notes" }));
+		expect(screen.getByText("Remember")).toBeInTheDocument();
+		expect(screen.queryByText("Revenue")).not.toBeInTheDocument();
+	});
+
+	it("draws a merged cell once, across its columns", async () => {
+		vi.mocked(readXlsxInWorker).mockResolvedValue({ sheets: [sheet("S", [{ row: 0, column: 0, text: "Title" }], { merges: [{ top: 0, left: 0, bottom: 1, right: 2 }] })], styles: [] });
+		render(<XlsxView bytes={bytes} onError={vi.fn()} onShown={vi.fn()} path="book.xlsx" />);
+		expect((await screen.findByText("Title")).parentElement).toHaveStyle({ width: "192px", height: "40px" });
+	});
+
+	it("runs long text over empty cells, up to the next cell with content", async () => {
+		const text = "a long sentence in one cell";
+		vi.mocked(readXlsxInWorker).mockResolvedValue({ sheets: [sheet("S", [{ row: 0, column: 0, text }, { row: 0, column: 2, text: "next" }, { row: 1, column: 0, text: `${text}!`, style: 0 }])], styles: [{ wrap: true }] });
+		render(<XlsxView bytes={bytes} onError={vi.fn()} onShown={vi.fn()} path="book.xlsx" />);
+		expect((await screen.findByText(text)).parentElement).toHaveStyle({ width: "128px" });
+		expect(screen.getByText(`${text}!`).parentElement).toHaveStyle({ width: "64px" });
+	});
+
+	it("says when a sheet is cut, and when it is empty", async () => {
+		vi.mocked(readXlsxInWorker).mockResolvedValue({ sheets: [sheet("Big", [{ row: 0, column: 0, text: "a" }], { truncated: true }), sheet("Empty", [], { rowCount: 0, columnCount: 0 })], styles: [] });
+		render(<XlsxView bytes={bytes} onError={vi.fn()} onShown={vi.fn()} path="book.xlsx" />);
+		expect(await screen.findByText("Showing the first 1 cells of this sheet.")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("tab", { name: "Empty" }));
+		expect(screen.queryByText("Showing the first 1 cells of this sheet.")).not.toBeInTheDocument();
+	});
+
+	it("reports a workbook that cannot be read", async () => {
+		vi.mocked(readXlsxInWorker).mockRejectedValue(new Error("bad"));
+		const onError = vi.fn();
+		render(<XlsxView bytes={bytes} onError={onError} onShown={vi.fn()} path="book.xlsx" />);
+		await vi.waitFor(() => expect(onError).toHaveBeenCalled());
+	});
+});
+
+it.each([[0, "A"], [25, "Z"], [26, "AA"], [701, "ZZ"], [702, "AAA"], [16_383, "XFD"]])("names column %i %s", (index, name) => {
+	expect(columnName(index)).toBe(name);
+});

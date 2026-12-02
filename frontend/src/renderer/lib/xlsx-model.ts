@@ -1,0 +1,277 @@
+/**
+ * An Excel workbook as the sheets the viewer draws: each cell's text as Excel
+ * would show it, and its look. Read in a worker (workers/xlsx-parser.worker).
+ */
+
+import ExcelJS from "exceljs";
+import JSZip from "jszip";
+import { format as formatNumber } from "numfmt";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
+
+/** The most cells with content kept from one sheet. */
+export const MAX_SHEET_CELLS = 200_000;
+/** Excel's own limits: a file that names more is not one it wrote. */
+const MAX_ROWS = 1_048_576;
+const MAX_COLUMNS = 16_384;
+const MAX_MERGES = 10_000;
+/** Cell text past this is cut: Excel's own limit. */
+const MAX_CELL_TEXT = 32_767;
+
+const DEFAULT_COLUMN_PX = 64;
+const DEFAULT_ROW_PX = 20;
+const MAX_COLUMN_PX = 600;
+const MAX_ROW_PX = 546;
+
+export type XlsxStyle = {
+	align?: "left" | "center" | "right";
+	background?: string;
+	bold?: true;
+	color?: string;
+	italic?: true;
+	strike?: true;
+	underline?: true;
+	verticalAlign?: "top" | "middle";
+	wrap?: true;
+};
+
+/** Row and column are 0-based; style indexes XlsxWorkbook.styles. */
+export type XlsxCell = { column: number; row: number; style?: number; text: string };
+export type XlsxMerge = { bottom: number; left: number; right: number; top: number };
+
+export type XlsxSheet = {
+	cells: XlsxCell[];
+	columnCount: number;
+	/** Widths in px, by column, where they differ from the default. */
+	columnWidths: Record<number, number>;
+	defaultColumnWidth: number;
+	defaultRowHeight: number;
+	merges: XlsxMerge[];
+	name: string;
+	rowCount: number;
+	/** Heights in px, by row, where they differ from the default. */
+	rowHeights: Record<number, number>;
+	/** Cells past MAX_SHEET_CELLS were left out. */
+	truncated: boolean;
+};
+
+export type XlsxWorkbook = { sheets: XlsxSheet[]; styles: XlsxStyle[] };
+
+/** Parts of a sheet that are not drawn, most of which exceljs expands cell by cell. */
+const IGNORED_NODES = [
+	"autoFilter", "colBreaks", "conditionalFormatting", "dataValidations", "drawing", "extLst", "headerFooter",
+	"hyperlinks", "legacyDrawing", "mergeCells", "pageSetup", "picture", "printOptions", "rowBreaks", "sheetProtection", "tableParts",
+];
+
+const KEPT_PARTS = /^(\[Content_Types\]\.xml|_rels\/\.rels|xl\/(workbook\.xml|_rels\/workbook\.xml\.rels|sharedStrings\.xml|styles\.xml|worksheets\/[^/]+\.xml|theme\/[^/]+\.xml))$/;
+
+/** A column's letters as its 0-based number. */
+function columnNumber(letters: string): number {
+	let number = 0;
+	for (const letter of letters) number = number * 26 + letter.charCodeAt(0) - 64;
+	return number - 1;
+}
+
+function parseMerges(xml: string): XlsxMerge[] {
+	const merges: XlsxMerge[] = [];
+	for (const match of xml.matchAll(/<(?:\w+:)?mergeCell\b[^>]*\bref="([A-Z]{1,3})(\d{1,7}):([A-Z]{1,3})(\d{1,7})"/g)) {
+		if (merges.length === MAX_MERGES) break;
+		const merge = { left: columnNumber(match[1]), top: Number(match[2]) - 1, right: columnNumber(match[3]), bottom: Number(match[4]) - 1 };
+		if (merge.top >= 0 && merge.top <= merge.bottom && merge.left <= merge.right && merge.bottom < MAX_ROWS && merge.right < MAX_COLUMNS) merges.push(merge);
+	}
+	return merges;
+}
+
+/** The workbook's theme colors in the order cells index them: light 1, dark 1, light 2, dark 2, then the accents and links. */
+function parseTheme(xml: string | undefined): string[] {
+	if (!xml) return [];
+	return ["lt1", "dk1", "lt2", "dk2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "hlink", "folHlink"].map((name) => {
+		const body = new RegExp(`<a:${name}>([\\s\\S]{0,300}?)</a:${name}>`).exec(xml)?.[1] ?? "";
+		return /(?:lastClr|srgbClr val)="([0-9A-Fa-f]{6})"/.exec(body)?.[1] ?? "";
+	});
+}
+
+function tinted(hex: string, tint: number): string {
+	const channel = (at: number) => {
+		const value = Number.parseInt(hex.slice(at, at + 2), 16);
+		const shifted = tint < 0 ? value * (1 + tint) : value + (255 - value) * tint;
+		return Math.round(Math.min(255, Math.max(0, shifted))).toString(16).padStart(2, "0");
+	};
+	return `#${channel(0)}${channel(2)}${channel(4)}`;
+}
+
+type FileColor = { argb?: string; theme?: number; tint?: number } | undefined;
+
+function cssColor(color: FileColor, theme: string[]): string | undefined {
+	if (!color) return undefined;
+	const hex = typeof color.argb === "string" && /^[0-9A-Fa-f]{8}$/.test(color.argb) ? color.argb.slice(2)
+		: typeof color.theme === "number" ? theme[color.theme] : undefined;
+	return hex ? tinted(hex, typeof color.tint === "number" ? color.tint : 0) : undefined;
+}
+
+function cellStyle(cell: ExcelJS.Cell, theme: string[]): XlsxStyle {
+	const { alignment, fill, font } = cell.style ?? {};
+	const style: XlsxStyle = {};
+	const horizontal = alignment?.horizontal;
+	if (horizontal === "center" || horizontal === "centerContinuous") style.align = "center";
+	else if (horizontal === "right" || horizontal === "left") style.align = horizontal;
+	else if (cell.value instanceof Date || typeof resultOf(cell.value) === "number") style.align = "right";
+	else if (typeof resultOf(cell.value) === "boolean") style.align = "center";
+	if (alignment?.vertical === "top" || alignment?.vertical === "middle") style.verticalAlign = alignment.vertical;
+	if (alignment?.wrapText) style.wrap = true;
+	if (font?.bold) style.bold = true;
+	if (font?.italic) style.italic = true;
+	if (font?.strike) style.strike = true;
+	if (font?.underline && font.underline !== "none") style.underline = true;
+	const color = cssColor(font?.color as FileColor, theme);
+	if (color) style.color = color;
+	if (fill?.type === "pattern" && fill.pattern === "solid") {
+		const background = cssColor(fill.fgColor as FileColor, theme);
+		if (background) style.background = background;
+	}
+	return style;
+}
+
+/** A formula's saved result, or the value itself. */
+function resultOf(value: unknown): unknown {
+	if (value && typeof value === "object" && ("formula" in value || "sharedFormula" in value)) return (value as { result?: unknown }).result;
+	return value;
+}
+
+const DAY_MS = 86_400_000;
+/** Excel's day 25569 is 1 January 1970. */
+const EPOCH_DAYS = 25_569;
+
+function formatted(value: number, numFmt: string | undefined): string {
+	try {
+		return formatNumber(numFmt || "General", value);
+	} catch {
+		// A pattern numfmt does not read.
+		return String(value);
+	}
+}
+
+/** What a cell shows; a formula saved without a result shows itself. */
+export function cellText(cell: Pick<ExcelJS.Cell, "formula" | "numFmt" | "value">): string {
+	const value = resultOf(cell.value);
+	if (value === null || value === undefined) return cell.formula ? `=${cell.formula}` : "";
+	if (typeof value === "number") return formatted(value, cell.numFmt);
+	if (typeof value === "boolean") return value ? "TRUE" : "FALSE";
+	if (value instanceof Date) return formatted(value.getTime() / DAY_MS + EPOCH_DAYS, cell.numFmt || "yyyy-mm-dd");
+	if (typeof value === "object") {
+		if ("error" in value) return String(value.error);
+		if ("richText" in value && Array.isArray(value.richText)) return value.richText.map((run: { text?: unknown }) => String(run.text ?? "")).join("");
+		if ("text" in value) return typeof value.text === "object" ? cellText({ ...cell, value: value.text as ExcelJS.CellValue }) : String(value.text);
+		return "";
+	}
+	return String(value);
+}
+
+const px = (value: number, limit: number) => Math.min(limit, Math.max(0, Math.round(value)));
+/** A column width is in characters of the default font, plus its padding. */
+const columnPx = (width: number) => px(width * 7 + 5, MAX_COLUMN_PX);
+/** A row height is in points. */
+const rowPx = (height: number) => px(height * 4 / 3, MAX_ROW_PX);
+
+function readSheet(sheet: ExcelJS.Worksheet, merges: XlsxMerge[], theme: string[], styleIndex: (style: XlsxStyle) => number | undefined, maxCells: number): XlsxSheet {
+	const cells: XlsxCell[] = [];
+	const columnWidths: Record<number, number> = {};
+	const rowHeights: Record<number, number> = {};
+	let truncated = false;
+	let rowCount = 0;
+	let columnCount = 0;
+	sheet.eachRow((row, rowNumber) => {
+		if (truncated) return;
+		if (row.hidden) rowHeights[rowNumber - 1] = 0;
+		else if (row.height) rowHeights[rowNumber - 1] = rowPx(row.height);
+		row.eachCell((cell, columnNumber) => {
+			const text = cellText(cell).slice(0, MAX_CELL_TEXT);
+			const style = cellStyle(cell, theme);
+			if (!text && !style.background) return;
+			if (cells.length >= maxCells) {
+				truncated = true;
+				return;
+			}
+			cells.push({ row: rowNumber - 1, column: columnNumber - 1, text, style: styleIndex(style) });
+			rowCount = Math.max(rowCount, rowNumber);
+			columnCount = Math.max(columnCount, columnNumber);
+		});
+	});
+	for (let index = 0; index < columnCount; index += 1) {
+		const column = sheet.columns?.[index];
+		if (column?.hidden) columnWidths[index] = 0;
+		else if (column?.width) columnWidths[index] = columnPx(column.width);
+	}
+	const { defaultColWidth, defaultRowHeight } = sheet.properties ?? {};
+	return {
+		cells, columnCount, columnWidths, rowCount, rowHeights, truncated,
+		defaultColumnWidth: defaultColWidth ? columnPx(defaultColWidth) : DEFAULT_COLUMN_PX,
+		defaultRowHeight: defaultRowHeight ? rowPx(defaultRowHeight) : DEFAULT_ROW_PX,
+		// A merge reaching past the drawn cells stops where they do.
+		merges: merges.filter((merge) => merge.top < rowCount && merge.left < columnCount)
+			.map((merge) => ({ ...merge, bottom: Math.min(merge.bottom, rowCount - 1), right: Math.min(merge.right, columnCount - 1) })),
+		name: sheet.name,
+	};
+}
+
+/** Reads a workbook's visible sheets. The archive has passed checkOfficeZip. */
+export async function readXlsx(bytes: Uint8Array, maxCells = MAX_SHEET_CELLS): Promise<XlsxWorkbook> {
+	const source = await JSZip.loadAsync(bytes);
+	// exceljs gets only the parts that are drawn, without the named ranges,
+	// which it expands cell by cell.
+	const kept = new JSZip();
+	const merges = new Map<string, XlsxMerge[]>();
+	let theme: string[] = [];
+	for (const name of Object.keys(source.files)) {
+		if (!KEPT_PARTS.test(name)) continue;
+		let xml = await source.files[name].async("string");
+		if (name === "xl/workbook.xml") xml = xml.replace(/<(\w+:)?definedNames\b[\s\S]*?<\/(\w+:)?definedNames>/g, "");
+		if (name.startsWith("xl/theme/")) {
+			if (theme.length === 0) theme = parseTheme(xml);
+			continue;
+		}
+		if (name.startsWith("xl/worksheets/")) {
+			for (const match of xml.matchAll(/<(?:\w+:)?col\b[^>]*\bmax="(\d+)"/g)) if (Number(match[1]) > MAX_COLUMNS) throw new AoError("XLSX_READ_ERROR", "Unsupported column range");
+			for (const match of xml.matchAll(/<(?:\w+:)?(?:row|c)\b[^>]*\br="[A-Z]*(\d+)"/g)) if (Number(match[1]) > MAX_ROWS) throw new AoError("XLSX_READ_ERROR", "Unsupported row number");
+			merges.set(name, parseMerges(xml));
+		}
+		kept.file(name, xml);
+	}
+	const workbook = new ExcelJS.Workbook();
+	await workbook.xlsx.load(await kept.generateAsync({ type: "arraybuffer" }), { ignoreNodes: IGNORED_NODES });
+	if (workbook.worksheets.length === 0) throw new AoError("XLSX_READ_ERROR", "No sheets");
+	const targets = await sheetTargets(kept);
+	const styles: XlsxStyle[] = [];
+	const indexes = new Map<string, number>();
+	const styleIndex = (style: XlsxStyle) => {
+		const key = JSON.stringify(style);
+		if (key === "{}") return undefined;
+		const known = indexes.get(key);
+		if (known !== undefined) return known;
+		indexes.set(key, styles.length);
+		return styles.push(style) - 1;
+	};
+	return {
+		styles,
+		sheets: workbook.worksheets.filter((sheet) => sheet.state === "visible" || sheet.state === undefined)
+			.map((sheet) => readSheet(sheet, merges.get(targets.get(sheet.name) ?? "") ?? [], theme, styleIndex, maxCells)),
+	};
+}
+
+function decodeXml(value: string): string {
+	return value.replace(/&(lt|gt|quot|apos|amp);/g, (_, name: string) => ({ lt: "<", gt: ">", quot: '"', apos: "'", amp: "&" })[name] ?? "");
+}
+
+/** Each sheet's part, by the sheet's name. */
+async function sheetTargets(zip: JSZip): Promise<Map<string, string>> {
+	const workbook = await zip.file("xl/workbook.xml")?.async("string") ?? "";
+	const rels = await zip.file("xl/_rels/workbook.xml.rels")?.async("string") ?? "";
+	const attribute = (tag: string, name: string) => new RegExp(`\\s${name}="([^"]*)"`).exec(tag)?.[1];
+	const parts = new Map<string, string>();
+	for (const [tag] of rels.matchAll(/<(?:\w+:)?Relationship\b[^>]*>/g)) {
+		const target = attribute(tag, "Target") ?? "";
+		parts.set(attribute(tag, "Id") ?? "", target.startsWith("/") ? target.slice(1) : `xl/${target}`);
+	}
+	const targets = new Map<string, string>();
+	for (const [tag] of workbook.matchAll(/<(?:\w+:)?sheet\b[^>]*>/g)) targets.set(decodeXml(attribute(tag, "name") ?? ""), parts.get(attribute(tag, "r:id") ?? "") ?? "");
+	return targets;
+}

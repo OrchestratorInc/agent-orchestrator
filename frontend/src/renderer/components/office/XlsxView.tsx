@@ -1,0 +1,184 @@
+import { useVirtualizer } from "@tanstack/react-virtual";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useTranslation } from "react-i18next";
+import { readXlsxInWorker } from "../../lib/read-xlsx";
+import type { XlsxCell, XlsxMerge, XlsxSheet, XlsxStyle, XlsxWorkbook } from "../../lib/xlsx-model";
+import { cn } from "../../lib/utils";
+import { PanelMessage } from "../WorkspaceDiffView";
+import { Pressable } from "../ui/pressable";
+
+const HEADER_HEIGHT = 22;
+const HEADER_WIDTH = 48;
+/** Rows and columns drawn past each edge of the viewport. */
+const OVERSCAN = 8;
+/** How far one cell's text may run over empty cells, and what it is measured by. */
+const MAX_OVERFLOW_PX = 1_200;
+const CHARACTER_PX = 7;
+const CELL_PADDING_PX = 10;
+
+export function columnName(index: number): string {
+	let name = "";
+	for (let rest = index + 1; rest > 0; rest = Math.floor((rest - 1) / 26)) name = String.fromCharCode(65 + (rest - 1) % 26) + name;
+	return name;
+}
+
+const cellKey = (row: number, column: number) => `${row}:${column}`;
+
+function cssOf(style: XlsxStyle | undefined): CSSProperties {
+	if (!style) return {};
+	return {
+		alignItems: style.verticalAlign === "top" ? "flex-start" : style.verticalAlign === "middle" ? "center" : "flex-end",
+		backgroundColor: style.background,
+		color: style.color,
+		fontStyle: style.italic ? "italic" : undefined,
+		fontWeight: style.bold ? 600 : undefined,
+		justifyContent: style.align === "center" ? "center" : style.align === "right" ? "flex-end" : undefined,
+		textAlign: style.align,
+		textDecoration: [style.underline && "underline", style.strike && "line-through"].filter(Boolean).join(" ") || undefined,
+		whiteSpace: style.wrap ? "pre-wrap" : "pre",
+	};
+}
+
+/** An Excel workbook: its sheets as tabs under a grid that draws only the cells in view. */
+export function XlsxView({ bytes, onError, onShown, path }: {
+	bytes: Uint8Array;
+	onError: (error: unknown) => void;
+	onShown: () => void;
+	path: string;
+}) {
+	const { t } = useTranslation();
+	const [workbook, setWorkbook] = useState<XlsxWorkbook | null>(null);
+	const [selected, setSelected] = useState(0);
+	const callbacks = useRef({ onError, onShown });
+	callbacks.current = { onError, onShown };
+
+	useEffect(() => {
+		const abort = new AbortController();
+		readXlsxInWorker(bytes, abort.signal).then((read) => {
+			if (abort.signal.aborted) return;
+			setWorkbook(read);
+			callbacks.current.onShown();
+		}, (error: unknown) => {
+			if (!abort.signal.aborted) callbacks.current.onError(error);
+		});
+		return () => abort.abort();
+	}, [bytes]);
+
+	if (!workbook) return null;
+	// The file may have been rewritten with fewer sheets.
+	const index = Math.min(selected, Math.max(0, workbook.sheets.length - 1));
+	const sheet = workbook.sheets[index];
+	return (
+		<div className="flex h-full min-h-0 flex-col" data-testid="xlsx-view">
+			{!sheet || sheet.cells.length === 0 ? <div className="min-h-0 flex-1"><PanelMessage>{t("files.emptyTable")}</PanelMessage></div>
+				: <SheetGrid key={index} label={`${path} ${sheet.name}`} sheet={sheet} styles={workbook.styles} />}
+			{sheet?.truncated ? <p className="shrink-0 border-t border-border px-3 py-1.5 text-caption text-muted-foreground" role="status">{t("files.office.truncated", { cells: sheet.cells.length.toLocaleString() })}</p> : null}
+			{workbook.sheets.length > 1 ? (
+				<div aria-label={t("files.office.sheets")} className="flex shrink-0 gap-1 overflow-x-auto border-t border-border bg-background px-2 py-1" role="tablist">
+					{workbook.sheets.map((entry, at) => (
+						<Pressable
+							aria-selected={at === index}
+							className={cn("shrink-0 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-interactive-hover hover:text-foreground", at === index && "bg-interactive-hover text-foreground")}
+							key={entry.name}
+							onClick={() => setSelected(at)}
+							role="tab"
+						>
+							{entry.name}
+						</Pressable>
+					))}
+				</div>
+			) : null}
+		</div>
+	);
+}
+
+function SheetGrid({ label, sheet, styles }: { label: string; sheet: XlsxSheet; styles: XlsxStyle[] }) {
+	const scrollRef = useRef<HTMLDivElement>(null);
+	const cells = useMemo(() => new Map<string, XlsxCell>(sheet.cells.map((cell) => [cellKey(cell.row, cell.column), cell])), [sheet]);
+	const rows = useVirtualizer({
+		count: sheet.rowCount,
+		estimateSize: (row) => sheet.rowHeights[row] ?? sheet.defaultRowHeight,
+		getScrollElement: () => scrollRef.current,
+		overscan: OVERSCAN,
+		paddingStart: HEADER_HEIGHT,
+	});
+	const columns = useVirtualizer({
+		count: sheet.columnCount,
+		estimateSize: (column) => sheet.columnWidths[column] ?? sheet.defaultColumnWidth,
+		getScrollElement: () => scrollRef.current,
+		horizontal: true,
+		overscan: OVERSCAN,
+		paddingStart: HEADER_WIDTH,
+	});
+	const rowItems = rows.getVirtualItems();
+	const columnItems = columns.getVirtualItems();
+	const firstRow = rowItems[0]?.index ?? 0;
+	const lastRow = rowItems.at(-1)?.index ?? -1;
+	const firstColumn = columnItems[0]?.index ?? 0;
+	const lastColumn = columnItems.at(-1)?.index ?? -1;
+	const rowStart = (row: number) => rows.measurementsCache[row]?.start ?? 0;
+	const rowEnd = (row: number) => rows.measurementsCache[row]?.end ?? 0;
+	const columnStart = (column: number) => columns.measurementsCache[column]?.start ?? 0;
+	const columnEnd = (column: number) => columns.measurementsCache[column]?.end ?? 0;
+	const inView = (merge: XlsxMerge) => merge.top <= lastRow && merge.bottom >= firstRow && merge.left <= lastColumn && merge.right >= firstColumn;
+	const merges = sheet.merges.filter(inView);
+	// A cell under a merge is drawn by the merge, from its top-left cell.
+	const covered = (row: number, column: number) => merges.some((merge) => row >= merge.top && row <= merge.bottom && column >= merge.left && column <= merge.right);
+	// Text that does not fit runs over the empty cells after it, as in Excel.
+	const textWidth = (cell: XlsxCell, width: number) => {
+		const style = cell.style === undefined ? undefined : styles[cell.style];
+		if (style?.wrap || style?.align === "right" || style?.align === "center") return width;
+		const needed = Math.min(MAX_OVERFLOW_PX, cell.text.length * CHARACTER_PX + CELL_PADDING_PX);
+		let total = width;
+		for (let column = cell.column + 1; total < needed && column < sheet.columnCount; column += 1) {
+			if (cells.has(cellKey(cell.row, column)) || covered(cell.row, column)) break;
+			total += sheet.columnWidths[column] ?? sheet.defaultColumnWidth;
+		}
+		return total;
+	};
+	const box = (key: string, cell: XlsxCell | undefined, place: CSSProperties) => (
+		<div
+			className="absolute flex items-end overflow-hidden border-r border-b border-neutral-200 px-1 text-neutral-900"
+			key={key}
+			style={{ ...cssOf(cell?.style === undefined ? undefined : styles[cell.style]), ...place }}
+		>
+			<span className="min-w-0">{cell?.text}</span>
+		</div>
+	);
+	return (
+		// A sheet's colors are chosen for white paper, in either app theme.
+		<div aria-label={label} className="board-scrollbar relative min-h-0 flex-1 overflow-auto bg-white text-xs select-text" data-artifact-scroll="" ref={scrollRef} role="document">
+			<div className="relative" style={{ height: rows.getTotalSize(), width: columns.getTotalSize() }}>
+				{rowItems.flatMap((row) => columnItems.map((column) => {
+					if (row.size === 0 || column.size === 0 || covered(row.index, column.index)) return null;
+					const key = cellKey(row.index, column.index);
+					const cell = cells.get(key);
+					const width = cell ? textWidth(cell, column.size) : column.size;
+					return box(key, cell, { height: row.size, left: column.start, top: row.start, width, ...(width > column.size ? { backgroundColor: "white", zIndex: 1 } : {}) });
+				}))}
+				{merges.map((merge) => {
+					const place = { height: rowEnd(merge.bottom) - rowStart(merge.top), left: columnStart(merge.left), top: rowStart(merge.top), width: columnEnd(merge.right) - columnStart(merge.left) };
+					return <div className="absolute bg-white" key={`merge:${merge.top}:${merge.left}`} style={place}>{box("cell", cells.get(cellKey(merge.top, merge.left)), { ...place, left: 0, top: 0 })}</div>;
+				})}
+			</div>
+			<div aria-hidden="true" className="pointer-events-none absolute top-0 left-0 z-10 select-none" style={{ height: rows.getTotalSize(), width: columns.getTotalSize() }}>
+				<div className="sticky top-0 bg-neutral-100" style={{ height: HEADER_HEIGHT }}>
+					{columnItems.map((column) => column.size === 0 ? null : (
+						<div className="absolute grid h-full place-items-center border-r border-b border-neutral-300 text-neutral-500" key={column.index} style={{ left: column.start, width: column.size }}>{columnName(column.index)}</div>
+					))}
+				</div>
+			</div>
+			<div aria-hidden="true" className="pointer-events-none absolute top-0 left-0 z-10 select-none" style={{ height: rows.getTotalSize(), width: columns.getTotalSize() }}>
+				<div className="sticky left-0 bg-neutral-100" style={{ height: rows.getTotalSize(), width: HEADER_WIDTH }}>
+					{rowItems.map((row) => row.size === 0 ? null : (
+						<div className="absolute grid w-full place-items-center border-r border-b border-neutral-300 text-neutral-500 tabular-nums" key={row.index} style={{ height: row.size, top: row.start }}>{row.index + 1}</div>
+					))}
+				</div>
+			</div>
+			{/* The corner, over both headers. */}
+			<div aria-hidden="true" className="pointer-events-none absolute top-0 left-0 z-10" style={{ height: rows.getTotalSize(), width: columns.getTotalSize() }}>
+				<div className="sticky top-0 left-0 border-r border-b border-neutral-300 bg-neutral-100" style={{ height: HEADER_HEIGHT, width: HEADER_WIDTH }} />
+			</div>
+		</div>
+	);
+}

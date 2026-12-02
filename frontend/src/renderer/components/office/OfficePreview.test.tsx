@@ -1,0 +1,130 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { aoBridge } from "../../lib/bridge";
+import { MAX_OFFICE_BYTES } from "../../lib/office-files";
+import { checkOfficeZip, OfficeTooLargeError } from "../../lib/office-zip";
+import { OfficePreview } from "./OfficePreview";
+
+vi.mock("../../lib/api-client", () => ({ getApiBaseUrl: () => "http://127.0.0.1:3001" }));
+vi.mock("../../lib/office-zip", async (original) => ({ ...await original<typeof import("../../lib/office-zip")>(), checkOfficeZip: vi.fn(async () => {}) }));
+const view = vi.hoisted(() => ({ fail: false, crash: false }));
+vi.mock("./DocxView", async () => {
+	const { useEffect } = await import("react");
+	return {
+		DocxView: ({ bytes, onError, onShown }: { bytes: Uint8Array; onError: (error: unknown) => void; onShown: () => void }) => {
+			if (view.crash) throw new Error("crash");
+			useEffect(() => { if (view.fail) onError(new Error("bad")); else onShown(); }, [onError, onShown]);
+			return <div>{`drawn ${new TextDecoder().decode(bytes)}`}</div>;
+		},
+	};
+});
+
+const local = { kind: "artifact" as const, rawUrl: "http://ao-preview-artifact.s1.localhost:3001/report.docx" };
+const props = { fallback: <p>file card</p>, kind: "docx" as const, path: "report.docx", sessionId: "s1", size: 10, source: local, version: "v1" };
+const body = (text: string, headers: Record<string, string> = {}) => new Response(text, { headers });
+
+describe("OfficePreview", () => {
+	const fetchMock = vi.fn();
+	beforeEach(() => {
+		view.fail = false;
+		view.crash = false;
+		fetchMock.mockReset();
+		fetchMock.mockImplementation(async () => body("file"));
+		vi.stubGlobal("fetch", fetchMock);
+		vi.mocked(checkOfficeZip).mockReset();
+		vi.mocked(checkOfficeZip).mockResolvedValue(undefined);
+	});
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		vi.restoreAllMocks();
+	});
+
+	it("reads a local file from the daemon", async () => {
+		render(<OfficePreview {...props} />);
+		expect(await screen.findByText("drawn file")).toBeInTheDocument();
+		expect(fetchMock.mock.calls[0][0]).toBe("http://127.0.0.1:3001/api/v1/sessions/s1/preview/files/report.docx?source=artifact&raw=true&v=v1");
+	});
+
+	it("reads a remote host's file from its own address", async () => {
+		render(<OfficePreview {...props} source={{ ...local, rawUrl: "http://127.0.0.1:4000/token/files/report.docx?raw=true" }} />);
+		expect(await screen.findByText("drawn file")).toBeInTheDocument();
+		expect(fetchMock.mock.calls[0][0]).toBe("http://127.0.0.1:4000/token/files/report.docx?raw=true&v=v1");
+	});
+
+	it("reads a cloud file through the main process", async () => {
+		const cloudFetch = vi.spyOn(aoBridge.cloudArtifact, "fetch").mockResolvedValue(new TextEncoder().encode("cloud"));
+		const rawUrl = "https://cp.test/api/cloud/v1/artifact-files/t/report.docx?v=1";
+		render(<OfficePreview {...props} source={{ kind: "artifact", cloud: true, rawUrl }} />);
+		expect(await screen.findByText("drawn cloud")).toBeInTheDocument();
+		expect(cloudFetch).toHaveBeenCalledWith(rawUrl);
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it("takes one fresh link when a cloud file cannot be read, and offers Retry", async () => {
+		vi.spyOn(aoBridge.cloudArtifact, "fetch").mockRejectedValue(new Error("Artifact request failed (403)"));
+		const onAccessRefused = vi.fn();
+		render(<OfficePreview {...props} source={{ kind: "artifact", cloud: true, onAccessRefused, rawUrl: "https://cp.test/api/cloud/v1/artifact-files/t/report.docx" }} />);
+		fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+		await screen.findByRole("button", { name: "Retry" });
+		expect(onAccessRefused).toHaveBeenCalledTimes(1);
+	});
+
+	it("reads again on Retry", async () => {
+		fetchMock.mockImplementationOnce(async () => new Response(null, { status: 500 }));
+		render(<OfficePreview {...props} />);
+		fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+		expect(await screen.findByText("drawn file")).toBeInTheDocument();
+	});
+
+	it("does not read a file known to be over the limit", async () => {
+		render(<OfficePreview {...props} size={MAX_OFFICE_BYTES + 1} />);
+		expect(await screen.findByText("This file is too large to preview.")).toBeInTheDocument();
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it("refuses a response over the limit", async () => {
+		fetchMock.mockImplementation(async () => body("file", { "content-length": String(MAX_OFFICE_BYTES + 1) }));
+		render(<OfficePreview {...props} />);
+		expect(await screen.findByText("This file is too large to preview.")).toBeInTheDocument();
+		expect(checkOfficeZip).not.toHaveBeenCalled();
+	});
+
+	it("refuses a file that unpacks past the limits before drawing it", async () => {
+		vi.mocked(checkOfficeZip).mockRejectedValue(new OfficeTooLargeError());
+		render(<OfficePreview {...props} />);
+		expect(await screen.findByText("This file is too large to preview.")).toBeInTheDocument();
+		expect(screen.queryByText("drawn file")).not.toBeInTheDocument();
+	});
+
+	it("shows the file card for a file that is not an Office archive", async () => {
+		vi.mocked(checkOfficeZip).mockRejectedValue(new Error("Not a zip archive"));
+		render(<OfficePreview {...props} />);
+		expect(await screen.findByText("file card")).toBeInTheDocument();
+	});
+
+	it("shows the file card when the file cannot be drawn", async () => {
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		view.fail = true;
+		render(<OfficePreview {...props} />);
+		expect(await screen.findByText("file card")).toBeInTheDocument();
+	});
+
+	it("shows the file card when a view throws, and draws a later version", async () => {
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		view.crash = true;
+		const { rerender } = render(<OfficePreview {...props} />);
+		expect(await screen.findByText("file card")).toBeInTheDocument();
+		view.crash = false;
+		rerender(<OfficePreview {...props} version="v2" />);
+		expect(await screen.findByText("drawn file")).toBeInTheDocument();
+	});
+
+	it("draws the new file when its version changes", async () => {
+		const { rerender } = render(<OfficePreview {...props} />);
+		await screen.findByText("drawn file");
+		fetchMock.mockImplementation(async () => body("rewritten"));
+		rerender(<OfficePreview {...props} version="v2" />);
+		await waitFor(() => expect(screen.getByText("drawn rewritten")).toBeInTheDocument());
+	});
+});

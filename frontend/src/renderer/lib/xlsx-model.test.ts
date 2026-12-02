@@ -1,0 +1,93 @@
+// @vitest-environment node
+import ExcelJS from "exceljs";
+import JSZip from "jszip";
+import { describe, expect, it } from "vitest";
+import { readXlsx } from "./xlsx-model";
+
+async function read(build: (workbook: ExcelJS.Workbook) => void, options: { maxCells?: number; patch?: (zip: JSZip) => Promise<void> } = {}) {
+	const workbook = new ExcelJS.Workbook();
+	build(workbook);
+	const zip = await JSZip.loadAsync(await workbook.xlsx.writeBuffer() as unknown as ArrayBuffer);
+	await options.patch?.(zip);
+	return readXlsx(await zip.generateAsync({ type: "uint8array" }), options.maxCells);
+}
+
+describe("readXlsx", () => {
+	it("shows values as Excel formats them", async () => {
+		const { sheets: [sheet] } = await read((workbook) => {
+			const ws = workbook.addWorksheet("S");
+			const put = (address: string, value: ExcelJS.CellValue, numFmt?: string) => {
+				ws.getCell(address).value = value;
+				if (numFmt) ws.getCell(address).numFmt = numFmt;
+			};
+			put("A1", new Date(Date.UTC(2026, 0, 1)), "d mmm yyyy");
+			put("B1", 0.05, "0.0%");
+			put("C1", 1234.5, "#,##0.00");
+			put("D1", true);
+			put("E1", { error: "#DIV/0!" } as ExcelJS.CellErrorValue);
+			put("F1", { richText: [{ text: "rich " }, { text: "text" }] });
+			put("G1", { formula: "1+2", result: 3 } as ExcelJS.CellFormulaValue);
+			put("H1", { formula: "SUM(A1:B1)" } as ExcelJS.CellFormulaValue);
+			put("I1", "plain");
+		});
+		expect(sheet.cells.map((cell) => cell.text)).toEqual(["1 Jan 2026", "5.0%", "1,234.50", "TRUE", "#DIV/0!", "rich text", "3", "=SUM(A1:B1)", "plain"]);
+	});
+
+	it("keeps looks, sizes and merges", async () => {
+		const { sheets: [sheet], styles } = await read((workbook) => {
+			const ws = workbook.addWorksheet("S");
+			ws.getCell("A1").value = "Title";
+			ws.getCell("A1").style = { alignment: { horizontal: "center", wrapText: true }, fill: { type: "pattern", pattern: "solid", fgColor: { argb: "FF1F4E79" } }, font: { bold: true, color: { argb: "FFFFFFFF" } } };
+			ws.mergeCells("A1:C2");
+			ws.getCell("D4").value = 1;
+			ws.getColumn(1).width = 20;
+			ws.getColumn(2).hidden = true;
+			ws.getRow(4).height = 30;
+		});
+		expect(styles[sheet.cells[0].style!]).toEqual({ align: "center", background: "#1f4e79", bold: true, color: "#ffffff", wrap: true });
+		expect(sheet.merges).toEqual([{ top: 0, left: 0, bottom: 1, right: 2 }]);
+		expect(sheet.columnWidths).toMatchObject({ 0: 145, 1: 0 });
+		expect(sheet.rowHeights[3]).toBe(40);
+	});
+
+	it("resolves theme colors with their tint", async () => {
+		const { sheets: [sheet], styles } = await read((workbook) => {
+			const cell = workbook.addWorksheet("S").getCell("A1");
+			cell.value = "x";
+			cell.fill = { type: "pattern", pattern: "solid", fgColor: { theme: 0, tint: -0.5 } as unknown as ExcelJS.Color };
+		});
+		expect(styles[sheet.cells[0].style!].background).toBe("#808080");
+	});
+
+	it("leaves out hidden sheets and cuts a sheet at the cell limit", async () => {
+		const { sheets } = await read((workbook) => {
+			workbook.addWorksheet("Secret", { state: "hidden" }).getCell("A1").value = "no";
+			workbook.addWorksheet("S").addRows([[1, 2], [3, 4], [5, 6]]);
+		}, { maxCells: 3 });
+		expect(sheets.map((sheet) => sheet.name)).toEqual(["S"]);
+		expect(sheets[0]).toMatchObject({ rowCount: 2, truncated: true });
+		expect(sheets[0].cells).toHaveLength(3);
+	});
+
+	it("is not slowed by ranges that cover a whole sheet", async () => {
+		const { sheets: [sheet] } = await read((workbook) => {
+			workbook.addWorksheet("S").addRow(["a"]);
+		}, {
+			patch: async (zip) => {
+				const part = "xl/worksheets/sheet1.xml";
+				const xml = await zip.file(part)!.async("string");
+				zip.file(part, xml.replace("</sheetData>", `</sheetData><mergeCells count="1"><mergeCell ref="A1:XFD1048576"/></mergeCells><dataValidations count="1"><dataValidation type="list" sqref="A1:XFD1048576"><formula1>"x"</formula1></dataValidation></dataValidations>`));
+				const book = await zip.file("xl/workbook.xml")!.async("string");
+				zip.file("xl/workbook.xml", book.replace("</sheets>", `</sheets><definedNames><definedName name="n">S!$A$1:$XFD$1048576</definedName></definedNames>`));
+			},
+		});
+		expect(sheet.cells.map((cell) => cell.text)).toEqual(["a"]);
+		expect(sheet.merges).toEqual([{ top: 0, left: 0, bottom: 0, right: 0 }]);
+	}, 5_000);
+
+	it("rejects an archive that is not a workbook", async () => {
+		const zip = new JSZip();
+		zip.file("hello.txt", "hi");
+		await expect(readXlsx(await zip.generateAsync({ type: "uint8array" }))).rejects.toThrow();
+	});
+});

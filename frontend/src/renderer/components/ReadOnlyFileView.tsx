@@ -234,7 +234,7 @@ export function ReadOnlyFileView({
 }
 
 /** An unsupported artifact still has a useful destination on its owning machine. */
-function BinaryArtifactPreview({ path, sessionId, local }: { path: string; sessionId: string; local: boolean }) {
+export function BinaryArtifactPreview({ path, sessionId, local }: { path: string; sessionId: string; local: boolean }) {
 	const { t } = useTranslation();
 	const open = useOpenSessionArtifacts();
 	const extension = /\.[^.]+$/.exec(path.split("/").pop() ?? "")?.[0];
