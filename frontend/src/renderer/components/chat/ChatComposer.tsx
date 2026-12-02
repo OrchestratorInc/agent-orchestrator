@@ -3155,7 +3155,7 @@ export const ChatComposer = memo(function ChatComposer({
 										</Button>
 									</span>
 								</TooltipTrigger>
-								<TooltipContent side="bottom">{dictating ? "Finish dictation" : "Dictate"}</TooltipContent>
+								<TooltipContent side="bottom" shortcut="dictate">{dictating ? "Finish dictation" : "Dictate"}</TooltipContent>
 							</Tooltip>
 						) : null}
 						<Tooltip>

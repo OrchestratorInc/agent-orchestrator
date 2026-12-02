@@ -108,7 +108,8 @@ import { FilesActionsHostContext, FilesTopbarHostContext } from "./files-topbar-
 import { mergeVisibleInspectorTabOrder, normalizeInspectorOpenTabs, useUiStore } from "../stores/ui-store";
 import { isMacPlatform } from "../lib/platform";
 import { useModularSidebarEnabled } from "../lib/modular-sidebar";
-import { defaultShortcutBindings, shortcutBindingLabel } from "../../shared/shortcuts";
+import { effectiveShortcutBindings, shortcutBindingLabel } from "../../shared/shortcuts";
+import { useKeybindingsStore } from "../stores/keybindings-store";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
 import { cn } from "../lib/utils";
@@ -485,7 +486,9 @@ export const SessionInspector = memo(function SessionInspector({
 		previousModularTabCountRef.current = totalModularTabs;
 	}, [activeLauncherOpen, modularSidebar, modularTabScrollRef, scrollModularTabsToEnd, totalModularTabs, view]);
 	const isMac = isMacPlatform();
-	const diffShortcutBinding = defaultShortcutBindings("toggle-diff", isMac)[0];
+	// The person's own binding when they changed it, as the shortcut runs.
+	const keybindingOverrides = useKeybindingsStore((state) => state.overrides);
+	const diffShortcutBinding = effectiveShortcutBindings("toggle-diff", isMac, keybindingOverrides)[0];
 	const diffShortcutLabel = diffShortcutBinding ? shortcutBindingLabel(diffShortcutBinding, isMac) : undefined;
 	const launcherTabs: InspectorLauncherItem[] = LAUNCHER_ORDER
 		.map((id) => availableById.get(id))
