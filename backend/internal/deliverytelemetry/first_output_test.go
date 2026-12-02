@@ -95,6 +95,29 @@ func TestFirstOutputReportsNothingWithoutBothHalves(t *testing.T) {
 	}
 }
 
+// The 30-minute window also holds for an output that arrived before the slow
+// start was reported usable, and such a start is not kept waiting.
+func TestFirstOutputBeforeUsableKeepsTheWindow(t *testing.T) {
+	r, sink, now := clockRecorder()
+	r.AgentOutput("slow-start")
+	*now = now.Add(5 * time.Minute)
+	// Accepted 40 minutes ago, so the output came 35 minutes after acceptance.
+	r.SpawnAccepted(domain.SessionRecord{ID: "slow-start"}, workerFacts, 40*time.Minute)
+	// Accepted past the window, with no output yet: nothing left to time.
+	r.SpawnAccepted(domain.SessionRecord{ID: "slower-start"}, workerFacts, firstOutputWindow+time.Minute)
+	if len(r.firstOutput.pending) != 0 {
+		t.Fatalf("starts past the window kept waiting: %d", len(r.firstOutput.pending))
+	}
+	*now = now.Add(time.Second)
+	r.AgentOutput("slow-start")
+	r.AgentOutput("slower-start")
+	for _, ev := range sink.events {
+		if ev.Name == "ao.sessions.first_output" {
+			t.Fatalf("first output reported past the window for %v: %v", *ev.SessionID, ev.Payload["first_output_ms"])
+		}
+	}
+}
+
 func TestFirstOutputIsSafeWithoutASink(t *testing.T) {
 	var nilRecorder *Recorder
 	nilRecorder.SpawnAccepted(domain.SessionRecord{ID: "x"}, workerFacts, 0)

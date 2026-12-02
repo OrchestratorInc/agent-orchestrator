@@ -81,12 +81,17 @@ func (r *Recorder) SpawnAccepted(rec domain.SessionRecord, facts FirstOutputFact
 	outputAt, early := t.outputs[rec.ID]
 	if early && !outputAt.Before(acceptedAt) && now.Sub(outputAt) <= earlyOutputWindow {
 		t.mu.Unlock()
-		r.emitFirstOutput(rec.ID, entry, outputAt)
+		// The window holds here too: an output later than it after acceptance
+		// is not a start any more, as in AgentOutput.
+		if outputAt.Sub(acceptedAt) <= firstOutputWindow {
+			r.emitFirstOutput(rec.ID, entry, outputAt)
+		}
 		return
 	}
 	// An output older than this spawn belonged to an earlier attempt.
 	delete(t.outputs, rec.ID)
-	if len(t.pending) < maxFirstOutputEntries {
+	// A start already past the window has no first output left to time.
+	if len(t.pending) < maxFirstOutputEntries && now.Sub(acceptedAt) <= firstOutputWindow {
 		t.pending[rec.ID] = entry
 	}
 	t.mu.Unlock()
