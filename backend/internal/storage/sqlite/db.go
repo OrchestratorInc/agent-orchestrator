@@ -167,6 +167,13 @@ func openWithTimestampOptions(dataDir string, opts timestampOpenOptions) (*Store
 		_ = writeDB.Close()
 		return nil, err
 	}
+	var triggersBefore []string
+	if receiptsBefore > 0 {
+		if triggersBefore, err = schemaTriggers(writeDB); err != nil {
+			_ = writeDB.Close()
+			return nil, err
+		}
+	}
 	writeDB.SetMaxOpenConns(1)
 	writeDB.SetMaxIdleConns(1)
 	if err := migrate(writeDB); err != nil {
@@ -177,6 +184,16 @@ func openWithTimestampOptions(dataDir string, opts timestampOpenOptions) (*Store
 	if err != nil {
 		_ = writeDB.Close()
 		return nil, err
+	}
+	// A new database has no rows to orphan.
+	var foreignKeyScope sqlitestore.ForeignKeyScope
+	checkForeignKeys := false
+	if receiptsBefore > 0 && receiptsAfter != receiptsBefore {
+		var scopeErr error
+		foreignKeyScope, checkForeignKeys, scopeErr = foreignKeyCheckAfterMigrating(writeDB, receiptsBefore, triggersBefore)
+		if scopeErr != nil {
+			slog.Warn("checking every foreign key after migrations", "error", scopeErr)
+		}
 	}
 	readDB, err := openTimestampReaders(opts.driver, dsn)
 	if err != nil {
@@ -213,9 +230,8 @@ func openWithTimestampOptions(dataDir string, opts timestampOpenOptions) (*Store
 		_, err := runTimestampRepairState(ctx, writeDB, readDB, false, state)
 		return err
 	})
-	// Check once a migration ran; a new database has no rows to orphan.
-	if receiptsBefore > 0 && receiptsAfter != receiptsBefore {
-		store.StartForeignKeyCheck()
+	if checkForeignKeys {
+		store.StartForeignKeyCheck(foreignKeyScope)
 	}
 
 	return store, nil
