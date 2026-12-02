@@ -1056,3 +1056,45 @@ func TestBotHomeAsyncStartFailureShowsOnTheSessionAndRetries(t *testing.T) {
 		t.Fatalf("after retry: state %q error %q started %d", retried.ProvisionState, retried.ProvisionError, len(f.chat.started))
 	}
 }
+
+// startBlockedUntilCancelled holds a chat start until its context ends, the
+// way a slow provider start sits until a kill cancels it.
+type startBlockedUntilCancelled struct {
+	*recordingLauncher
+	entered chan struct{}
+}
+
+func (l *startBlockedUntilCancelled) StartChat(ctx context.Context, cfg ChatStart) (ChatStarted, error) {
+	close(l.entered)
+	<-ctx.Done()
+	return ChatStarted{}, ctx.Err()
+}
+
+// Deleting a bot kills its home session while it may still be starting:
+// the kill cancels the background start and waits for it, so nothing writes
+// into the session's folder after the kill and it never turns ready.
+func TestBotHomeKillCancelsItsBackgroundStart(t *testing.T) {
+	f := newBotFixture(t)
+	blocked := &startBlockedUntilCancelled{recordingLauncher: f.chat, entered: make(chan struct{})}
+	f.m.chat = blocked
+	home := f.spawnHomeAsync(t)
+	select {
+	case <-blocked.entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("background start never reached the agent")
+	}
+
+	if _, err := f.m.Kill(context.Background(), home.ID); err != nil {
+		t.Fatalf("kill while starting: %v", err)
+	}
+	f.m.asyncChatSpawnsMu.Lock()
+	_, running := f.m.asyncChatSpawns[home.ID]
+	f.m.asyncChatSpawnsMu.Unlock()
+	if running {
+		t.Fatal("kill returned while the background start was still running")
+	}
+	stored := f.st.sessions[home.ID]
+	if !stored.IsTerminated || stored.ProvisionState == domain.SessionProvisionReady {
+		t.Fatalf("after kill: terminated %v, state %q", stored.IsTerminated, stored.ProvisionState)
+	}
+}

@@ -511,11 +511,27 @@ func (m *Manager) startBotInBackground(ctx context.Context, in botChatLaunch, re
 	}
 	bg, cancel := context.WithTimeout(m.backgroundContext, postCreateBudget(asyncChatSpawnBudget, setup))
 	bg = carrySpawnTrace(ctx, bg)
+	// Registered like a project session's background start, so Kill (and so
+	// a bot delete) cancels it and waits for it before tearing the session
+	// down and removing its folder: nothing writes there afterwards.
+	id := in.record.ID
+	run := &asyncChatSpawnRun{cancel: cancel, done: make(chan struct{})}
+	m.asyncChatSpawnsMu.Lock()
+	m.asyncChatSpawns[id] = run
+	m.asyncChatSpawnsMu.Unlock()
 	m.runInBackground(func() {
-		defer cancel()
-		defer release()
+		defer func() {
+			release()
+			cancel()
+			m.asyncChatSpawnsMu.Lock()
+			if m.asyncChatSpawns[id] == run {
+				delete(m.asyncChatSpawns, id)
+			}
+			close(run.done)
+			m.asyncChatSpawnsMu.Unlock()
+		}()
 		if err := m.runBotStart(bg, in); err != nil {
-			m.failAsyncChatSpawn(bg, in.record.ID, err)
+			m.failAsyncChatSpawn(bg, id, err)
 		}
 	})
 }
@@ -524,11 +540,18 @@ func (m *Manager) startBotInBackground(ctx context.Context, in botChatLaunch, re
 // and starts its agent, then marks the session ready.
 func (m *Manager) runBotStart(ctx context.Context, in botChatLaunch) error {
 	id := in.record.ID
+	// A kill cancels the start; stop before the next write.
+	if err := ctx.Err(); err != nil {
+		return wrapSpawnStage(id, ErrSpawnCreate, err)
+	}
 	created := BeginSpawnStep(ctx, SpawnStepWorktree)
 	_, err := m.botWorkspace().Ensure(ctx, in.src.Folder, in.src.WorkRepos())
 	created(err)
 	if err != nil {
 		return wrapSpawnStage(id, ErrWorkspaceCreate, err)
+	}
+	if err := ctx.Err(); err != nil {
+		return wrapSpawnStage(id, ErrSpawnCreate, err)
 	}
 	provisioned := BeginSpawnStep(ctx, SpawnStepSetup)
 	err = m.provisionBotRepos(ctx, in.src, nil)
@@ -536,11 +559,17 @@ func (m *Manager) runBotStart(ctx context.Context, in botChatLaunch) error {
 	if err != nil {
 		return wrapSpawnStage(id, ErrWorkspaceProvision, err)
 	}
+	if err := ctx.Err(); err != nil {
+		return wrapSpawnStage(id, ErrSpawnCreate, err)
+	}
 	started := BeginSpawnStep(ctx, SpawnStepAgentStart)
 	_, err = m.launchBotChat(ctx, in)
 	started(err)
 	if err != nil {
 		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return wrapSpawnStage(id, ErrSpawnCreate, err)
 	}
 	if _, err := m.setProvisionState(ctx, id, domain.SessionProvisionReady, ""); err != nil {
 		return wrapSpawnStage(id, ErrSpawnCommit, err)
