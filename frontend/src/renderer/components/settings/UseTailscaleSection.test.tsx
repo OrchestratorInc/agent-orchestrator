@@ -78,7 +78,7 @@ test.each([
 	[{ enabled: false, useTailscale: true }, "Saved. Starts when you turn on Connect mobile."],
 	[
 		{ useTailscale: true, securePairing: { enabled: true, available: true, active: true, host: "mac.tail1.ts.net", port: 443, reason: "" } },
-		"On your tailnet at https://mac.tail1.ts.net",
+		"Reachable at https://mac.tail1.ts.net",
 	],
 	[{ useTailscale: true }, "Tailscale isn't running, so devices can't connect."],
 ])("shows the saved choice's state", async (overrides, text) => {

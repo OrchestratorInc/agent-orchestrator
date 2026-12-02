@@ -78,7 +78,7 @@ export function UseTailscaleRow({ icon }: { icon?: AppIcon }) {
 		const link = `https://${status.securePairing.host}`;
 		note = (
 			<span className="flex items-center gap-1">
-				{t("mobile.useTailscale.ready", "On your tailnet at {{link}}", { link })}
+				{t("mobile.useTailscale.ready", "Reachable at {{link}}", { link })}
 				<CopyButton compact size="icon-xs" text={link} label={t("mobile.copyAddress")} copiedLabel={t("mobile.addressCopied")} />
 			</span>
 		);
@@ -99,7 +99,7 @@ export function UseTailscaleRow({ icon }: { icon?: AppIcon }) {
 				<>
 					{t(
 						"mobile.useTailscale.help",
-						"Use your own tailnet instead of the public internet.",
+						"Keep connections private to your devices on Tailscale.",
 					)}
 					{note && (
 						<span className="mt-1 block" role="status">
