@@ -166,6 +166,59 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(screen.getByTestId("quick-details-link-summary")).toBeInTheDocument();
 	});
 
+	it("caps PRs and artifact previews like the board's cards, expanding each in place", () => {
+		const onOpenInspectorView = vi.fn();
+		const session = makeSession({
+			prs: Array.from({ length: 5 }, (_, index) => ({
+				url: `https://github.com/org/repo/pull/${100 + index}`,
+				number: 100 + index,
+				state: "merged" as const,
+				ci: "passing" as const,
+				review: "approved" as const,
+				mergeability: "mergeable" as const,
+				reviewComments: false,
+				updatedAt: `2026-11-23T08:0${index}:00Z`,
+			})),
+			artifactFiles: Array.from({ length: 12 }, (_, index) => ({
+				id: `art-${index}`,
+				kind: "markdown" as const,
+				name: `note-${index}.md`,
+				path: `note-${index}.md`,
+				size: 120,
+				updatedAt: "2026-11-23T08:00:00Z",
+				registered: true,
+			})),
+		});
+		renderWithProviders(
+			<SessionQuickDetailsPanel
+				onOpenInspectorView={onOpenInspectorView}
+				orchestrator={false}
+				session={session}
+				subagentsAvailable={false}
+			/>,
+		);
+
+		// Settled PRs show three at a time, as on a card.
+		expect(screen.getAllByTestId("quick-details-pr-row")).toHaveLength(3);
+		const prToggle = screen.getByTestId("quick-details-pr-overflow-toggle");
+		expect(prToggle).toHaveTextContent("+2 more");
+		fireEvent.click(prToggle);
+		expect(screen.getAllByTestId("quick-details-pr-row")).toHaveLength(5);
+		expect(prToggle).toHaveTextContent("Show less");
+		fireEvent.click(prToggle);
+		expect(screen.getAllByTestId("quick-details-pr-row")).toHaveLength(3);
+
+		// Two artifact previews, ten when expanded, then the inspector for the rest.
+		expect(screen.getAllByTestId("quick-details-artifact-preview")).toHaveLength(2);
+		const artifactToggle = screen.getByTestId("quick-details-artifact-overflow-toggle");
+		expect(artifactToggle).toHaveTextContent("+10 more");
+		expect(screen.queryByRole("button", { name: "Open in inspector" })).not.toBeInTheDocument();
+		fireEvent.click(artifactToggle);
+		expect(screen.getAllByTestId("quick-details-artifact-preview")).toHaveLength(10);
+		fireEvent.click(screen.getByRole("button", { name: "Open in inspector" }));
+		expect(onOpenInspectorView).toHaveBeenCalledWith("artifacts");
+	});
+
 	it("jumps to the target inspector tab or opens clicked artifact preview without dismissing quick details state", () => {
 		const session = makeSession();
 		const onOpenInspectorView = vi.fn();
@@ -398,6 +451,31 @@ describe("SessionQuickDetailsFloatingPanel and SessionQuickDetailsTrigger", () =
 		expect(onDismiss).toHaveBeenCalledTimes(1);
 	});
 
+	it("dismisses a floating card only on clicks inside its session, not elsewhere in the app", () => {
+		const onDismiss = vi.fn();
+		render(
+			<QueryClientProvider client={makeQueryClient()}>
+				<TooltipProvider>
+					<nav data-testid="app-sidebar"><button type="button">Another session</button></nav>
+					<div className="session-split">
+						<div data-testid="session-chat">Chat</div>
+						<SessionQuickDetailsFloatingPanel isOpen onDismiss={onDismiss} reserveSpace={false} sessionKey="s1">
+							<div>Card body</div>
+						</SessionQuickDetailsFloatingPanel>
+					</div>
+				</TooltipProvider>
+			</QueryClientProvider>,
+		);
+
+		// Switching sessions from the sidebar keeps the global panel open.
+		fireEvent.pointerDown(screen.getByRole("button", { name: "Another session" }));
+		expect(onDismiss).not.toHaveBeenCalled();
+		fireEvent.pointerDown(screen.getByText("Card body"));
+		expect(onDismiss).not.toHaveBeenCalled();
+		fireEvent.pointerDown(screen.getByTestId("session-chat"));
+		expect(onDismiss).toHaveBeenCalledTimes(1);
+	});
+
 	it("keeps quick details open globally by default across sessions while pausing behind an open right sidebar", () => {
 		expect(useUiStore.getState().isQuickDetailsOpen).toBe(true);
 
@@ -478,7 +556,7 @@ describe("SessionQuickDetailsFloatingPanel and SessionQuickDetailsTrigger", () =
 		);
 
 		expect(card).toHaveAttribute("data-state", "collapsed");
-		expect(card).toHaveAttribute("data-motion", "animated");
+		expect(card).toHaveAttribute("data-motion", "instant");
 		expect(card).toHaveAttribute("data-transition", "handover");
 
 		// Closing the right sidebar returns to quick details in handover mode too.
@@ -499,7 +577,7 @@ describe("SessionQuickDetailsFloatingPanel and SessionQuickDetailsTrigger", () =
 		);
 
 		expect(card).toHaveAttribute("data-state", "expanded");
-		expect(card).toHaveAttribute("data-motion", "animated");
+		expect(card).toHaveAttribute("data-motion", "instant");
 		expect(card).toHaveAttribute("data-transition", "handover");
 
 		// Closing quick details on its own (inspector stays closed) uses slide mode.
