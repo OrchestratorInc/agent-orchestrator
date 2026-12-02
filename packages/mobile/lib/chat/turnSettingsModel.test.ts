@@ -472,7 +472,7 @@ describe("default labels", () => {
 		expect(codex.find((row) => row.id === "approvals")?.value).toBe("Full access");
 		const other = turnSettingsRows(snapshot({ harness: "gemini", capabilities: [], settings: {} }), [], []);
 		expect(other.find((row) => row.id === "approvals")?.choices.map((choice) => choice.label)).toEqual([
-			"Accept edits", "Auto-approve", "Bypass permissions", "Use agent permissions",
+			"Use agent permissions", "Accept edits", "Auto-approve", "Bypass permissions",
 		]);
 	});
 
@@ -481,12 +481,12 @@ describe("default labels", () => {
 	it("names each mode as desktop does, per agent, with a line on what it does", () => {
 		const approvals = (harness: string) => turnSettingsRows(snapshot({ harness, capabilities: [], settings: {} }), [], [])
 			.find((row) => row.id === "approvals")?.choices.map((choice) => [choice.value, choice.label, choice.description]);
-		// "Use agent permissions" hands the choice back, so it comes last.
+		// In desktop's order: "Use agent permissions" first.
 		expect(approvals("claude-code")).toEqual([
+			["default", "Use agent permissions", "Follows the agent's own settings"],
 			["accept-edits", "Accept edits", "Edits files without asking"],
 			["auto", "Auto-approve", "Asks only about risky actions"],
 			["bypass-permissions", "Bypass permissions", "Never asks before acting"],
-			["default", "Use agent permissions", "Follows the agent's own settings"],
 		]);
 		expect(approvals("codex")).toEqual([
 			["default", "Full access", "Edits and runs commands freely"],
@@ -500,8 +500,8 @@ describe("default labels", () => {
 			["accept-edits", "Accept edits", "Edits files without asking"],
 			["auto", "Auto-approve", "Asks only about risky actions"],
 		]);
-		expect(approvals("hermes")?.map(([value]) => value)).toEqual(["accept-edits", "auto", "bypass-permissions", "default"]);
-		expect(approvals("hermes")?.at(-1)?.[2]).toBe("Asks before file edits only");
+		expect(approvals("hermes")?.map(([value]) => value)).toEqual(["default", "accept-edits", "auto", "bypass-permissions"]);
+		expect(approvals("hermes")?.[0]?.[2]).toBe("Asks before file edits only");
 	});
 
 	// Antigravity is not offered bypass-permissions, but a chat saved with it
@@ -755,8 +755,8 @@ describe("each agent's settings", () => {
 	});
 });
 
-// The permission picker lists the modes AO can name: no Plan Mode (an execution
-// mode) and no Don't Ask (no AO permission mode), unless the chat is in one.
+// The permission picker lists the agent's modes as desktop does: every one but
+// Plan Mode (an execution mode), Don't Ask included, unless the chat is in Plan.
 describe("the permission picker's modes", () => {
 	const claudeModes = (currentValue: string): ChatConfigOption[] => [{
 		id: "mode", name: "Mode", category: "mode", type: "select", currentValue, choices: [
@@ -771,12 +771,12 @@ describe("the permission picker's modes", () => {
 	const modes = (options: ChatConfigOption[], harness = "claude-code") =>
 		turnSettingsRows(snapshot({ harness }), [], options).find((row) => turnSettingTopic(row) === "permissions")?.choices.map((choice) => choice.value);
 
-	it("leaves out Plan Mode and Don't Ask", () => {
-		expect(modes(claudeModes("auto"))).toEqual(["auto", "default", "acceptEdits", "bypassPermissions"]);
+	it("lists Don't Ask as desktop does, and leaves out Plan Mode", () => {
+		expect(modes(claudeModes("auto"))).toEqual(["auto", "default", "acceptEdits", "dontAsk", "bypassPermissions"]);
 	});
 
 	it("keeps the mode the chat is in, so one is always selected", () => {
-		expect(modes(claudeModes("plan"))).toEqual(["auto", "default", "acceptEdits", "plan", "bypassPermissions"]);
+		expect(modes(claudeModes("plan"))).toEqual(["auto", "default", "acceptEdits", "plan", "dontAsk", "bypassPermissions"]);
 	});
 
 	it("keeps an agent's own modes when it maps none, less the execution modes", () => {

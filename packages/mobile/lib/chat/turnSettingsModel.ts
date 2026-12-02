@@ -382,17 +382,15 @@ function providerRow(option: ChatConfigOption, kind: ProviderTurnControlKind, fo
 }
 
 /**
- * The permission picker's choices: the modes the daemon maps to one of AO's
- * permission modes. Execution modes (Claude's Plan Mode, OpenCode's build and
- * plan) and modes AO cannot name (Claude's Don't Ask) are left out. An agent
- * that maps none of its modes keeps its own, less the execution modes; a mode
- * the chat is in stays, so the picker never shows none selected.
+ * The permission picker's choices, as desktop lists them (TurnSettingsBar's
+ * mode picker, from partitionConfigOptions): every mode the agent offers but
+ * its execution modes (Claude's Plan Mode, OpenCode's build and plan), by the
+ * agent's own names, a mode AO cannot name (Claude's Don't Ask) included. A
+ * mode the chat is in stays, so the picker never shows none selected.
  */
 function permissionModes(option: ChatConfigOption): ChatConfigOption {
 	const execution = executionChoiceValues(option.choices);
-	const mapped = option.choices.some((choice) => choice.permissionMode);
-	const choices = option.choices.filter((choice) => choice.value === option.currentValue
-		|| (!execution.has(choice.value) && (!mapped || Boolean(choice.permissionMode))));
+	const choices = option.choices.filter((choice) => choice.value === option.currentValue || !execution.has(choice.value));
 	return choices.length === option.choices.length ? option : { ...option, choices };
 }
 

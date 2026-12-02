@@ -42,10 +42,10 @@ describe("chat permissions", () => {
 	it("offers the modes in desktop's words, each with the look of what it does", () => {
 		render();
 		expect(permissions.choices.map((choice) => [choice.value, choice.label, choice.selected, choice.look])).toEqual([
+			["default", "Use agent permissions", false, "default"],
 			["accept-edits", "Accept edits", false, "accept-edits"],
 			["auto", "Auto-approve", true, "auto"],
 			["bypass-permissions", "Bypass permissions", false, "bypass-permissions"],
-			["default", "Use agent permissions", false, "default"],
 		]);
 	});
 
