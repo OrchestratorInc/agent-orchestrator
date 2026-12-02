@@ -162,7 +162,8 @@ test("chat keeps an older turn still while either sidebar animates @P0", async (
 		const samples = await page.getByRole("button", { name, exact: true }).last().evaluate(async (button) => {
 			const log = document.querySelector<HTMLElement>('[role="log"]')!;
 			const bottom = log.getBoundingClientRect().bottom;
-			const turn = [...log.querySelectorAll<HTMLElement>('[data-chat-turn]')].find((row) => row.getBoundingClientRect().top < bottom && row.getBoundingClientRect().bottom >= bottom)!;
+			// The turn holding the bottom edge, or the one just above it when the edge falls in a gap.
+			const turn = [...log.querySelectorAll<HTMLElement>('[data-chat-turn]')].filter((row) => row.getBoundingClientRect().top < bottom).at(-1)!;
 			const samples = [[0, log.clientWidth, log.scrollTop, log.scrollHeight, turn.getBoundingClientRect().bottom]];
 			const start = performance.now();
 			button.dispatchEvent(new MouseEvent("click", { bubbles: true }));
