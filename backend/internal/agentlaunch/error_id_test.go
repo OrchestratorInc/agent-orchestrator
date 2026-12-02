@@ -25,7 +25,18 @@ func TestOperationsAttachTheirErrorID(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = ReadAndRemove(bad)
-	requireID("spec without argv", err, errid.AgentlaunchLaunchSpecRead)
+	requireID("spec without argv", err, errid.AgentlaunchLaunchSpecReadSpecInvalid)
+
+	corrupt := filepath.Join(t.TempDir(), "spec.json")
+	if err := os.WriteFile(corrupt, []byte(`{"argv":`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = ReadAndRemove(corrupt)
+	requireID("truncated spec", err, errid.AgentlaunchLaunchSpecReadSpecInvalid)
+
+	// A daemon run from a binary with another name cannot pin a bare ao.
+	_, err = PinnedPATH(func() (string, error) { return os.Args[0], nil }, os.Getenv, nil, t.TempDir())
+	requireID("not named ao", err, errid.AgentlaunchPinnedPathResolveExecutableNotAo)
 
 	if runtime.GOOS != "windows" {
 		_, err = LoginShellEnv("/usr/bin", os.Getenv, nil, "relative")

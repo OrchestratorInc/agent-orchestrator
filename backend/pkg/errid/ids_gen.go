@@ -1485,6 +1485,8 @@ const (
 	AgentlaunchPinnedPathResolvePermissionDenied ID = "1348000103"
 	// Building the PATH that puts AO's own ao first for a session failed. A file or folder that should exist does not.
 	AgentlaunchPinnedPathResolveNotFound ID = "1348000107"
+	// Building the PATH that puts AO's own ao first for a session failed. The daemon runs from an executable not named ao, so its folder cannot pin a bare ao command.
+	AgentlaunchPinnedPathResolveExecutableNotAo ID = "1348000120"
 	// Finding the ao executable sessions should run failed. Cause unknown.
 	AgentlaunchExecutableResolve ID = "1348000200"
 	// Finding the ao executable sessions should run failed. The OS refused access to a file, folder or action.
@@ -1597,6 +1599,8 @@ const (
 	AgentlaunchLaunchSpecReadPermissionDenied ID = "1348000803"
 	// Reading an agent's launch spec file failed. A file or folder that should exist does not.
 	AgentlaunchLaunchSpecReadNotFound ID = "1348000807"
+	// Reading an agent's launch spec file failed. An agent's launch spec file is not valid JSON or names no command.
+	AgentlaunchLaunchSpecReadSpecInvalid ID = "1348000821"
 	// Checking the worktree request (project, session and branch) failed. Cause unknown.
 	WorkspaceGitworktreeConfigValidate ID = "1418000100"
 	// Checking the worktree request (project, session and branch) failed. A project, session or path name would leave the managed folder.
@@ -2651,6 +2655,14 @@ const (
 	ServiceChatCauseHistoryLoadFailed Cause = 44
 )
 
+// Agentlaunch causes.
+const (
+	// The daemon runs from an executable not named ao, so its folder cannot pin a bare ao command.
+	AgentlaunchCauseExecutableNotAo Cause = 20
+	// An agent's launch spec file is not valid JSON or names no command.
+	AgentlaunchCauseSpecInvalid Cause = 21
+)
+
 // WorkspaceGitworktree causes.
 const (
 	// The branch already exists or is checked out in another worktree.
@@ -2936,7 +2948,7 @@ var (
 	// Recording the imported history in the conversation failed.
 	ServiceChatNativeHistoryProjectCauses = Causes{0: ServiceChatNativeHistoryProject, CauseTimeout: ServiceChatNativeHistoryProjectTimeout, CauseCancelled: ServiceChatNativeHistoryProjectCancelled, CausePermissionDenied: ServiceChatNativeHistoryProjectPermissionDenied, CauseReadOnly: ServiceChatNativeHistoryProjectReadOnly, CauseDiskFull: ServiceChatNativeHistoryProjectDiskFull, CauseLocked: ServiceChatNativeHistoryProjectLocked, CauseDataCorrupt: ServiceChatNativeHistoryProjectDataCorrupt, ServiceChatCauseSessionNotFound: ServiceChatNativeHistoryProjectSessionNotFound}
 	// Building the PATH that puts AO's own ao first for a session failed.
-	AgentlaunchPinnedPathResolveCauses = Causes{0: AgentlaunchPinnedPathResolve, CausePermissionDenied: AgentlaunchPinnedPathResolvePermissionDenied, CauseNotFound: AgentlaunchPinnedPathResolveNotFound}
+	AgentlaunchPinnedPathResolveCauses = Causes{0: AgentlaunchPinnedPathResolve, CausePermissionDenied: AgentlaunchPinnedPathResolvePermissionDenied, CauseNotFound: AgentlaunchPinnedPathResolveNotFound, AgentlaunchCauseExecutableNotAo: AgentlaunchPinnedPathResolveExecutableNotAo}
 	// Finding the ao executable sessions should run failed.
 	AgentlaunchExecutableResolveCauses = Causes{0: AgentlaunchExecutableResolve, CausePermissionDenied: AgentlaunchExecutableResolvePermissionDenied, CauseNotFound: AgentlaunchExecutableResolveNotFound}
 	// Pointing the stable ao link at the running AppImage failed.
@@ -2950,7 +2962,7 @@ var (
 	// Writing an agent's launch spec file failed.
 	AgentlaunchLaunchSpecWriteCauses = Causes{0: AgentlaunchLaunchSpecWrite, CauseTimeout: AgentlaunchLaunchSpecWriteTimeout, CauseCancelled: AgentlaunchLaunchSpecWriteCancelled, CausePermissionDenied: AgentlaunchLaunchSpecWritePermissionDenied, CauseReadOnly: AgentlaunchLaunchSpecWriteReadOnly, CauseDiskFull: AgentlaunchLaunchSpecWriteDiskFull, CausePathTooLong: AgentlaunchLaunchSpecWritePathTooLong, CauseNotFound: AgentlaunchLaunchSpecWriteNotFound, CauseAlreadyExists: AgentlaunchLaunchSpecWriteAlreadyExists, CauseInUse: AgentlaunchLaunchSpecWriteInUse}
 	// Reading an agent's launch spec file failed.
-	AgentlaunchLaunchSpecReadCauses = Causes{0: AgentlaunchLaunchSpecRead, CausePermissionDenied: AgentlaunchLaunchSpecReadPermissionDenied, CauseNotFound: AgentlaunchLaunchSpecReadNotFound}
+	AgentlaunchLaunchSpecReadCauses = Causes{0: AgentlaunchLaunchSpecRead, CausePermissionDenied: AgentlaunchLaunchSpecReadPermissionDenied, CauseNotFound: AgentlaunchLaunchSpecReadNotFound, AgentlaunchCauseSpecInvalid: AgentlaunchLaunchSpecReadSpecInvalid}
 	// Checking the worktree request (project, session and branch) failed.
 	WorkspaceGitworktreeConfigValidateCauses = Causes{0: WorkspaceGitworktreeConfigValidate, WorkspaceGitworktreeCauseUnsafePath: WorkspaceGitworktreeConfigValidateUnsafePath}
 	// Finding the project's repository folder failed.

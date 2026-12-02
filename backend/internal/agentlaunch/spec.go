@@ -52,10 +52,10 @@ func ReadAndRemove(path string) (_ Spec, err error) {
 
 	var spec Spec
 	if err := json.Unmarshal(raw, &spec); err != nil {
-		return Spec{}, fmt.Errorf("parse launch spec: %w", err)
+		return Spec{}, launchFact{cause: errid.AgentlaunchCauseSpecInvalid, err: fmt.Errorf("parse launch spec: %w", err)}
 	}
 	if len(spec.Argv) == 0 {
-		return Spec{}, fmt.Errorf("launch spec: argv is required")
+		return Spec{}, launchFact{cause: errid.AgentlaunchCauseSpecInvalid, err: fmt.Errorf("launch spec: argv is required")}
 	}
 	return spec, nil
 }

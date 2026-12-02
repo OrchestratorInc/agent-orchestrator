@@ -4935,6 +4935,12 @@
                 {
                   "number": 7,
                   "shared": true
+                },
+                {
+                  "number": 20,
+                  "name": "ExecutableNotAo",
+                  "meaning": "The daemon runs from an executable not named ao, so its folder cannot pin a bare ao command",
+                  "status": "active"
                 }
               ]
             },
@@ -5194,6 +5200,12 @@
                 {
                   "number": 7,
                   "shared": true
+                },
+                {
+                  "number": 21,
+                  "name": "SpecInvalid",
+                  "meaning": "An agent's launch spec file is not valid JSON or names no command",
+                  "status": "active"
                 }
               ]
             }

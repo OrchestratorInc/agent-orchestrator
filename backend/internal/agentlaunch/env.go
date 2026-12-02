@@ -118,7 +118,8 @@ func PinnedPATH(executable func() (string, error), getenv func(string) string, c
 		return "", err
 	}
 	if dir == "" {
-		return "", fmt.Errorf("daemon executable %s is not named %q", exe, aoBinaryName)
+		return "", launchFact{cause: errid.AgentlaunchCauseExecutableNotAo,
+			err: fmt.Errorf("daemon executable %s is not named %q", exe, aoBinaryName)}
 	}
 	base := configuredPATH(configured, runtime.GOOS == "windows")
 	if base == "" {
