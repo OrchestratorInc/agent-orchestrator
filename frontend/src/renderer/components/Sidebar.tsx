@@ -1858,8 +1858,9 @@ const ProjectItem = memo(function ProjectItem({
 	const [sessionOrder, setSessionOrder] = useGroupOrder(visibleSessions);
 	// Pinned sessions lead the project's own list; the rest float attention
 	// until the user drags an order of their own.
-	// As a tree, each session follows the session that started it, with the
-	// orchestrator or archived session that started it shown as its parent.
+	// As a tree, each session follows the session that started it, an archived
+	// one included. The project row stands for its orchestrators, so a session
+	// an orchestrator started sits directly under it.
 	const sessionTree = useViewPreferencesStore((state) => state.sessionTree);
 	const { sessions, sessionDepths } = useMemo(() => {
 		const ordered = orderGroupSessions(visibleSessions, sessionOrder, (rest) => floatAttention(rest, sessionOrder.pinned.length + sessionOrder.rest.length > 0));
@@ -4216,9 +4217,13 @@ function ShowMoreRow({
 	);
 }
 
-/** A list's rows as a tree, with each row's depth for its indent. */
+/**
+ * A list's rows as a tree, with each row's depth for its indent. Unlisted
+ * ancestors come from `context`, except orchestrators: the project row already
+ * stands for them.
+ */
 function treeRows(ordered: WorkspaceSession[], context: WorkspaceSession[]) {
-	const rows = nestInOrder(ordered, context);
+	const rows = nestInOrder(ordered, context.filter((session) => !isOrchestratorSession(session)));
 	return { sessions: rows.map((row) => row.session), sessionDepths: new Map(rows.map((row) => [row.session.id, row.depth])) };
 }
 
