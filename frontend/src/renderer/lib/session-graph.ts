@@ -39,20 +39,36 @@ export function sessionForest(sessions: WorkspaceSession[]): { roots: SessionTre
 }
 
 /**
- * `sessions` in tree order: each child right after its parent, siblings in
- * their given order, with each one's depth. A session whose parent is not in
- * the list is a root.
+ * `sessions` in tree order with each one's depth: every child right after its
+ * parent. A listed session's ancestors that `context` holds but the list does
+ * not (an orchestrator, an archived parent) are added so it nests under them.
+ * Each tree sits where its first listed member did, and siblings keep the
+ * list's order. A session whose parent is unknown is a root.
  */
-export function nestInOrder(sessions: WorkspaceSession[]): { session: WorkspaceSession; depth: number }[] {
-	const listed = new Set(sessions.map((session) => session.id));
+export function nestInOrder(sessions: WorkspaceSession[], context: WorkspaceSession[] = []): { session: WorkspaceSession; depth: number }[] {
+	const known = new Map(context.map((session) => [session.id, session]));
+	const rank = new Map<string, number>();
+	const included = new Map<string, WorkspaceSession>();
+	sessions.forEach((session, index) => {
+		included.set(session.id, session);
+		rank.set(session.id, index);
+	});
+	sessions.forEach((session, index) => {
+		// Stops at an ancestor already ranked, which also ends any cycle.
+		for (let parent = known.get(session.parentSessionId ?? ""); parent && !rank.has(parent.id); parent = known.get(parent.parentSessionId ?? "")) {
+			included.set(parent.id, parent);
+			rank.set(parent.id, index);
+		}
+	});
 	const children = new Map<string | undefined, WorkspaceSession[]>();
-	for (const session of sessions) {
-		const parent = session.parentSessionId && listed.has(session.parentSessionId) ? session.parentSessionId : undefined;
+	for (const session of included.values()) {
+		const parent = session.parentSessionId && included.has(session.parentSessionId) ? session.parentSessionId : undefined;
 		children.set(parent, [...(children.get(parent) ?? []), session]);
 	}
+	const byRank = (a: WorkspaceSession, b: WorkspaceSession) => rank.get(a.id)! - rank.get(b.id)! || a.id.localeCompare(b.id);
 	const rows: { session: WorkspaceSession; depth: number }[] = [];
 	const visit = (parent: string | undefined, depth: number) => {
-		for (const session of children.get(parent) ?? []) {
+		for (const session of (children.get(parent) ?? []).sort(byRank)) {
 			rows.push({ session, depth });
 			visit(session.id, depth + 1);
 		}
