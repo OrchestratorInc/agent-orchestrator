@@ -96,14 +96,19 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 	// reuses the saved URL and key; the daemon keeps the auth style that works.
 	const refreshEndpoint = useRefreshAfterEndpointChange(hostId);
 	// The status a save returns holds until the endpoint status changes, so a
-	// refresh that fails cannot bring back the list from before the save.
-	const [savedEndpoint, setSavedEndpoint] = useState<{ scope: string; from?: AgentEndpointStatus; status: AgentEndpointStatus }>();
-	const customEndpoint = savedEndpoint?.scope === scope && savedEndpoint.from === endpointProp
+	// refresh that fails cannot bring back the list from before the save. Kept
+	// per agent: the panel stays mounted while the agent changes.
+	const [savedEndpoints, setSavedEndpoints] = useState<Record<string, { from?: AgentEndpointStatus; status: AgentEndpointStatus }>>({});
+	const savedEndpoint = savedEndpoints[scope];
+	const customEndpoint = savedEndpoint && savedEndpoint.from === endpointProp
 		? { ...endpointProp, ...savedEndpoint.status } : endpointProp;
 	const endpointDefaults = Boolean(customEndpoint?.configured && !customEndpoint.error && customEndpoint.supportsModel && customEndpoint.baseUrl);
-	const [defaultChange, setDefaultChange] = useState<{ scope: string; id?: string; error?: string }>();
-	const pendingDefault = defaultChange?.scope === scope ? defaultChange.id : undefined;
-	const defaultError = defaultChange?.scope === scope ? defaultChange.error : undefined;
+	// One save at a time per agent. Each save owns its entry through a token,
+	// so a save that ends never clears or replaces another save's guard.
+	const [defaultChanges, setDefaultChanges] = useState<Record<string, { token: number; id?: string; error?: string }>>({});
+	const saveTokens = useRef(0);
+	const pendingDefault = defaultChanges[scope]?.id;
+	const defaultError = defaultChanges[scope]?.error;
 	// An endpoint that lists no models offers the models saved with it: its
 	// default, then the IDs the user added. Each change saves that whole list,
 	// so a new default never drops the previous one.
@@ -112,15 +117,23 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 		.map((id) => id?.trim() ?? "").filter(Boolean))], [customEndpoint?.model, customEndpoint?.models]);
 	const saveEndpointModels = async (pending: string, change: { model?: string; models?: string[] }, failed: string): Promise<boolean> => {
 		if (!customEndpoint?.baseUrl || pendingDefault) return false;
-		setDefaultChange({ scope, id: pending });
+		const saveScope = scope;
+		const token = ++saveTokens.current;
+		const settle = (next?: { error: string }) => setDefaultChanges((changes) => {
+			if (changes[saveScope]?.token !== token) return changes;
+			const rest = { ...changes };
+			delete rest[saveScope];
+			return next ? { ...rest, [saveScope]: { token, ...next } } : rest;
+		});
+		setDefaultChanges((changes) => ({ ...changes, [saveScope]: { token, id: pending } }));
 		try {
 			const status = await setAgentEndpoint(agentId, { baseUrl: customEndpoint.baseUrl, ...change }, hostId);
-			setSavedEndpoint({ scope, from: endpointProp, status });
+			setSavedEndpoints((saved) => ({ ...saved, [saveScope]: { from: endpointProp, status } }));
 			await refreshEndpoint(agentId);
-			setDefaultChange(undefined);
+			settle();
 			return true;
 		} catch (cause) {
-			setDefaultChange({ scope, error: cause instanceof Error ? cause.message : failed });
+			settle({ error: cause instanceof Error ? cause.message : failed });
 			return false;
 		}
 	};

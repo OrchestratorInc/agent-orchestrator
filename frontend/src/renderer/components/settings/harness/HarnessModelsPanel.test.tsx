@@ -196,6 +196,34 @@ describe("HarnessModelsPanel", () => {
 		expect(screen.getByLabelText("Add a model ID")).toBeInTheDocument();
 	});
 
+	it("keeps an agent's pending save across a switch to another agent", async () => {
+		h.catalog = { source: "configured", models: [{ id: "gateway-large", label: "gateway-large", isDefault: true }] };
+		endpoint.set.mockClear();
+		let finishFirst: (value: object) => void = () => {};
+		endpoint.set.mockImplementationOnce(() => new Promise<object>((resolve) => { finishFirst = resolve; }));
+		const client = new QueryClient();
+		const customEndpoint = unlistedEndpoint("gateway-large");
+		const panel = (agentId: "claude-code" | "codex") => <QueryClientProvider client={client}>
+			<HarnessModelsPanel agentId={agentId} hostId="host-a" installed needsLogin={false} onOpenAccount={() => {}} customEndpoint={customEndpoint} />
+		</QueryClientProvider>;
+		const { rerender } = render(panel("claude-code"));
+		const field = await screen.findByLabelText("Add a model ID");
+		await userEvent.type(field, "claude-added");
+		await userEvent.click(screen.getByRole("button", { name: "Add" }));
+		// Codex saves and finishes while Claude Code's save is still running.
+		rerender(panel("codex"));
+		await userEvent.type(screen.getByLabelText("Add a model ID"), "codex-added");
+		await userEvent.click(screen.getByRole("button", { name: "Add" }));
+		await waitFor(() => expect(endpoint.set).toHaveBeenCalledTimes(2));
+		await waitFor(() => expect(screen.getByLabelText("Add a model ID")).toHaveValue(""));
+		rerender(panel("claude-code"));
+		await userEvent.clear(screen.getByLabelText("Add a model ID"));
+		await userEvent.type(screen.getByLabelText("Add a model ID"), "claude-next");
+		expect(screen.getByRole("button", { name: "Add" })).toBeDisabled();
+		finishFirst({});
+		await waitFor(() => expect(screen.getByRole("button", { name: "Add" })).toBeEnabled());
+	});
+
 	it("offers no model ID entry when the endpoint lists its models", async () => {
 		h.catalog = { source: "provider", models: [{ id: "gateway-large", label: "gateway-large", isDefault: true }, { id: "gateway-small", label: "gateway-small" }] };
 		renderUnlisted(unlistedEndpoint("gateway-large"));
