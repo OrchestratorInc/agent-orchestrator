@@ -7,24 +7,32 @@ import { CLOUD_STANDALONE_WORKSPACE_ID, STANDALONE_WORKSPACE_ID } from "../types
 // the active organization, and the features its offering lists.
 const cloud = vi.hoisted(() => ({
 	enabled: true,
+	gateLoading: false,
+	session: "authenticated" as "loading" | "authenticated" | "unauthenticated",
+	offeringLoading: false,
 	ready: true,
 	org: { id: "org-1" } as { id: string } | undefined,
 	features: ["standalone_agents"] as string[],
 }));
 
 vi.mock("../hooks/useCloudGate", () => ({
-	useCloudGate: () => ({ cloudEnabled: cloud.enabled, localEnabled: true, client: "", loading: false }),
+	useCloudGate: () => ({ cloudEnabled: cloud.enabled, localEnabled: true, client: "", loading: cloud.gateLoading }),
 }));
 vi.mock("../hooks/useCloudOffering", () => ({
-	useCloudOffering: () => ({ ready: cloud.ready, org: cloud.org, features: cloud.features, loaded: true }),
+	useCloudOffering: () => ({ ready: cloud.ready, org: cloud.org, features: cloud.features, loaded: !cloud.offeringLoading, isLoading: cloud.offeringLoading }),
 }));
+vi.mock("../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: cloud.org, isLoading: false }) }));
+vi.mock("../lib/cloud-session", () => ({ useCloudSession: () => ({ status: cloud.session }) }));
 
-import { StandaloneAgentPlacement } from "./StandaloneAgentPlacement";
+import { STANDALONE_PLACEMENT_WAIT_MS, StandaloneAgentPlacement } from "./StandaloneAgentPlacement";
 
 const requestNewTask = vi.fn();
 
 beforeEach(() => {
 	cloud.enabled = true;
+	cloud.gateLoading = false;
+	cloud.session = "authenticated";
+	cloud.offeringLoading = false;
 	cloud.ready = true;
 	cloud.org = { id: "org-1" };
 	cloud.features = ["standalone_agents"];
@@ -32,7 +40,10 @@ beforeEach(() => {
 	useUiStore.setState({ standaloneAgentRequest: null, requestNewTask });
 });
 
-afterEach(() => cleanup());
+afterEach(() => {
+	cleanup();
+	vi.useRealTimers();
+});
 
 function ask(hostId?: string) {
 	act(() => useUiStore.getState().requestStandaloneAgent(hostId));
@@ -76,7 +87,7 @@ describe("StandaloneAgentPlacement", () => {
 	});
 
 	it.each([
-		["signed out of Cloud", () => { cloud.ready = false; cloud.org = undefined; }],
+		["signed out of Cloud", () => { cloud.session = "unauthenticated"; cloud.ready = false; cloud.org = undefined; }],
 		["the offering lacks standalone agents", () => { cloud.features = ["share"]; }],
 		["Cloud is off", () => { cloud.enabled = false; }],
 		["no organization is active", () => { cloud.org = undefined; }],
@@ -84,6 +95,33 @@ describe("StandaloneAgentPlacement", () => {
 		arrange();
 		render(<StandaloneAgentPlacement />);
 		ask();
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(requestNewTask).toHaveBeenCalledExactlyOnceWith(STANDALONE_WORKSPACE_ID, undefined);
+	});
+
+	it("waits for the Cloud offering before choosing, so a request right after start-up still asks", () => {
+		cloud.offeringLoading = true;
+		cloud.features = [];
+		const view = render(<StandaloneAgentPlacement />);
+		ask();
+		expect(requestNewTask).not.toHaveBeenCalled();
+		expect(screen.queryByRole("dialog")).toBeNull();
+
+		cloud.offeringLoading = false;
+		cloud.features = ["standalone_agents"];
+		view.rerender(<StandaloneAgentPlacement />);
+		expect(screen.getByRole("dialog", { name: "Start a standalone agent" })).toBeTruthy();
+		expect(requestNewTask).not.toHaveBeenCalled();
+	});
+
+	it("starts a local agent once Cloud answers without standalone agents, or its wait runs out", () => {
+		vi.useFakeTimers();
+		cloud.session = "loading";
+		cloud.ready = false;
+		render(<StandaloneAgentPlacement />);
+		ask();
+		expect(requestNewTask).not.toHaveBeenCalled();
+		act(() => vi.advanceTimersByTime(STANDALONE_PLACEMENT_WAIT_MS));
 		expect(screen.queryByRole("dialog")).toBeNull();
 		expect(requestNewTask).toHaveBeenCalledExactlyOnceWith(STANDALONE_WORKSPACE_ID, undefined);
 	});
