@@ -10,6 +10,7 @@ import {
 	requestCloudWorkspaceCheckout,
 	restoreCloudSession,
 	resumeCloudSession,
+	retryCloudSessionStartup,
 	subscribeCloudSessionStartRequests,
 } from "./cloud-lifecycle";
 
@@ -120,6 +121,7 @@ describe("cloudStartupProblem", () => {
 			code: "project_setup_failed",
 			detail: "missing secret",
 			at: "2026-10-13T18:31:39Z",
+			recovery: "workspace_checkout",
 		});
 		// A control-plane startup error still disappears once the worker connects.
 		expect(cloudStartupProblem(withRuntime("running", { startupError }, true))).toBeUndefined();
@@ -132,7 +134,7 @@ describe("cloudStartupProblem", () => {
 			at: "2026-10-20T10:00:00Z",
 		};
 		expect(cloudStartupProblem(withRuntime("running", { startupError: occupied }, true))).toEqual({
-			phase: "failed", message: occupied.message, code: "working_directory_occupied", detail: undefined, at: occupied.at,
+			phase: "failed", message: occupied.message, code: "working_directory_occupied", detail: undefined, at: occupied.at, recovery: "workspace_checkout",
 		});
 	});
 
@@ -144,7 +146,7 @@ describe("cloudStartupProblem", () => {
 			detail: "load coding-agent credential: control plane unavailable",
 		};
 		expect(cloudStartupProblem(withRuntime("running", { startupError: agentStart }, true))).toEqual({
-			phase: "failed", message: agentStart.message, code: "agent_start_failed", detail: agentStart.detail, at: agentStart.at,
+			phase: "failed", message: agentStart.message, code: "agent_start_failed", detail: agentStart.detail, at: agentStart.at, recovery: "workspace_checkout",
 		});
 	});
 
@@ -156,7 +158,7 @@ describe("cloudStartupProblem", () => {
 			detail: "fetch captured checkpoint: 502",
 		};
 		expect(cloudStartupProblem(withRuntime("running", { startupError: restore }, true))).toEqual({
-			phase: "failed", message: restore.message, code: "conversation_restore_failed", detail: restore.detail, at: restore.at,
+			phase: "failed", message: restore.message, code: "conversation_restore_failed", detail: restore.detail, at: restore.at, recovery: "workspace_checkout",
 		});
 	});
 
@@ -165,6 +167,7 @@ describe("cloudStartupProblem", () => {
 			phase: "failed",
 			message: startupError.message,
 			code: startupError.code,
+			recovery: "startup_retry",
 		});
 	});
 
@@ -270,6 +273,28 @@ describe("one start request per session", () => {
 		await expect(Promise.all([restoreCloudSession(client, "org", "s"), restoreCloudSession(client, "org", "s")])).rejects.toThrow("refused");
 		await expect(restoreCloudSession(client, "org", "s")).resolves.toEqual({});
 		expect(restoreSession).toHaveBeenCalledTimes(2);
+	});
+
+	it("shares a startup retry in flight between the failure card and the Files panel, and lets a failed one be sent again", async () => {
+		let answer: (value: unknown) => void = () => undefined;
+		const retrySessionStartup = vi.fn()
+			.mockRejectedValueOnce(new Error("refused"))
+			.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+		const resumeSession = vi.fn().mockResolvedValue({});
+		const client = { retrySessionStartup, resumeSession } as unknown as Parameters<typeof retryCloudSessionStartup>[0] & Parameters<typeof resumeCloudSession>[0];
+		// A retry that fails again is not kept in flight: the next Retry sends one.
+		await expect(Promise.all([retryCloudSessionStartup(client, "org", "parked"), retryCloudSessionStartup(client, "org", "parked")])).rejects.toThrow("refused");
+		expect(cloudSessionStartRequestInFlight("org", "parked")).toBe(false);
+		const card = retryCloudSessionStartup(client, "org", "parked");
+		const panel = retryCloudSessionStartup(client, "org", "parked");
+		expect(panel).toBe(card);
+		expect(retrySessionStartup).toHaveBeenCalledTimes(2);
+		// The session counts as starting, so a resume from another view waits.
+		expect(cloudSessionStartRequestInFlight("org", "parked")).toBe(true);
+		answer({});
+		await card;
+		expect(cloudSessionStartRequestInFlight("org", "parked")).toBe(false);
+		expect(resumeSession).not.toHaveBeenCalled();
 	});
 });
 

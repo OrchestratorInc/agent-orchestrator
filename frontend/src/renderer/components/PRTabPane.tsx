@@ -8,7 +8,7 @@ import { usePRNoChecksClock } from "../hooks/usePRNoChecksClock";
 import { usePRStack } from "../hooks/usePRStack";
 import { useSessionScmSummary, type SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { formatTimeCompact } from "../lib/format-time";
-import { prBrowserUrl, prCanMerge, prChecksUrl, prHasNoChecks, prMergeQueueEntry, prReviewers, prSummaryBlockReason, sessionPRDisplaySummaries, type PRReviewer } from "../lib/pr-display";
+import { prBrowserUrl, prCanMerge, prChecksUrl, prHasNoChecks, prMergeQueueEntry, prMergeRoute, prReviewers, prSummaryBlockReason, sessionPRDisplaySummaries, type PRReviewer } from "../lib/pr-display";
 import { stackBlocker, stackLayersToLand } from "../lib/pr-stack";
 import type { PRTabSection } from "../lib/pr-tabs";
 import { cn } from "../lib/utils";
@@ -158,7 +158,8 @@ function PRTabSide({ detailsFailed, hostId, pr, session }: { detailsFailed: bool
 		: pr.mergeability.state === "conflicting" ? { state: "failed", label: t("pr.card.mergeConflict") }
 			: pr.state === "draft" || pr.mergeability.state === "unknown" ? undefined
 				: lowerBlock ? { ...(lowerBlock.reason === "rebase" ? undefined : blockMark[lowerBlock.reason]), label: t("pr.stack.blocked", { number: lowerBlock.number, reason: t(stackBlockReasonLabel[lowerBlock.reason]) }) }
-					: prCanMerge(pr, { noChecks: prHasNoChecks(pr) }) ? { state: "passed", label: t("pr.card.readyToMerge") }
+					// Ready, but only a maintainer can merge it: no pass mark, and not "Ready to merge".
+					: prCanMerge(pr, { noChecks: prHasNoChecks(pr) }) ? (prMergeRoute(pr) === "maintainer" ? { label: t("pr.card.readyForMaintainer") } : { state: "passed", label: t("pr.card.readyToMerge") })
 						: { ...(blockReason ? blockMark[blockReason] : undefined), label: blockReason === "checks" && failedChecks(checks) > 0 ? t("pr.blocker.checksFailing", { count: failedChecks(checks) }) : t(blockReason ? blockReasonLabel[blockReason] : "pr.card.mergeBlocked") };
 	const stackGroup = stackSection ? (
 		<SideGroup label={stackSection.label}>
@@ -249,7 +250,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 	active?: boolean;
 	hostId?: string;
 	/** Opens a file's diff at a line, for a review thread's "View in diff". */
-	onViewInDiff?: (target: { line?: number; path: string }) => void;
+	onViewInDiff?: (target: { line?: number; path: string; threadId?: string }) => void;
 	/** The part the card asked to show; a new key asks again. */
 	request?: { section: PRTabSection; key: number };
 	session: WorkspaceSession;

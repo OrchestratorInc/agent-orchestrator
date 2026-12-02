@@ -1,7 +1,15 @@
 import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
-import type { CloudCpClient } from "../lib/cloud-cp";
+import { FILE_REFERENCE_RESOLVE_UNSUPPORTED, type ChatFileReference } from "../../shared/chat-file-reference";
+import { WorkspaceRequestError } from "./useSessionWorkspaceFiles";
+import { CloudCpError, withWorkspaceRepository, type CloudCpClient } from "../lib/cloud-cp";
 import {
+	cloudFileReferenceQueryKey,
+	cloudFilesReviewDataSource,
+	invalidateCloudFileReferences,
+	cloudWorkspaceReviewRevisionQueryOptions,
+	cloudWorkspaceView,
+	resolveCloudFileReference,
 	cloudWorkspaceReviewDiffsQueryOptions,
 	cloudWorkspaceReviewFileQueryOptions,
 	cloudWorkspaceReviewQueryKey,
@@ -61,5 +69,166 @@ describe("Cloud workspace review queries", () => {
 			sessionId: "session-1", sequence: 3, type: "chat.message", payload: {}, createdAt: "2026-09-20T00:00:01Z",
 		});
 		expect(invalidate).not.toHaveBeenCalled();
+	});
+
+	it("keys view reads by the view, its fence and its picked commits, and sends the view", async () => {
+		const getWorkspaceReviewDiffs = vi.fn().mockResolvedValue({ workspaceVersion: "view-v", groups: [] });
+		const client = { getWorkspaceReviewDiffs } as unknown as CloudCpClient;
+		const view = { prNumber: 12, sourceUrl: "https://github.com/acme/app/pull/12", expectedTipSha: "t", expectedBaseSha: "b", commitShas: ["c1", "c2"] };
+		const diffs = cloudWorkspaceReviewDiffsQueryOptions({ client, baseUrl: "https://cloud.example", orgId: "org-1", sessionId: "session-1", paths: ["a.ts"], scope: "committed", view });
+		expect(diffs.queryKey.slice(-2)).toEqual(["view", "pr:https://github.com/acme/app/pull/12@t:b|c1,c2"]);
+		await diffs.queryFn();
+		expect(getWorkspaceReviewDiffs).toHaveBeenCalledWith("org-1", "session-1", expect.objectContaining({ scope: "committed", ...view }));
+		const revision = cloudWorkspaceReviewRevisionQueryOptions({ client, baseUrl: "https://cloud.example", orgId: "org-1", sessionId: "session-1", query: { path: "a.ts", scope: "committed", side: "after", branch: "main", commitShas: ["c1"] } });
+		expect(revision.queryKey.slice(-2)).toEqual(["view", "branch:main@:|c1"]);
+		// A remote branch reads as origin/<name> on the Cloud routes.
+		expect(cloudWorkspaceView({ branch: "refs/remotes/origin/feat/x", expectedTipSha: "t" }, [])).toEqual({ branch: "origin/feat/x", expectedTipSha: "t", expectedBaseSha: undefined, commitShas: [] });
+		expect(cloudWorkspaceView(undefined)).toBeUndefined();
+	});
+
+	it("lists a Cloud session's branches, histories and commit selections as the Files review reads them", async () => {
+		const getWorkspaceBranches = vi.fn().mockResolvedValue({ supported: true, truncated: false, defaultBranch: "main", branches: [{ kind: "remote", name: "origin/feat/x", tipSha: "t", checkedOut: false, isDefault: false }] });
+		const getWorkspaceHistory = vi.fn().mockResolvedValue({ view: { kind: "branch", name: "origin/feat/x", tipSha: "t", baseSha: "", baseRef: "origin/main", rangeMode: "since_base" }, commits: [], commitsTruncated: false, rangeSummary: { files: 1, additions: 2, deletions: 0 } });
+		const getWorkspaceCommitSelection = vi.fn().mockResolvedValue({ tipSha: "t", contiguous: false, combinable: false, conflict: "c".repeat(40), files: [], summary: { files: 0, additions: 0, deletions: 0 }, truncated: false });
+		const client = withWorkspaceRepository({ getWorkspaceBranches, getWorkspaceHistory, getWorkspaceCommitSelection } as unknown as CloudCpClient, "docs");
+		const source = cloudFilesReviewDataSource({ client, baseUrl: "https://cloud.example", orgId: "org-1", sessionId: "session-1" });
+		const branches = source.branches("no branches");
+		expect(branches.queryKey).toEqual(["cloud-workspace-review", "https://cloud.example", "org-1", "session-1", "repository:docs", "branches"]);
+		await expect(branches.queryFn()).resolves.toMatchObject({ sessionId: "session-1", supported: true, branches: [{ name: "origin/feat/x" }] });
+		const history = source.history("no history", { kind: "branch", name: "refs/remotes/origin/feat/x", tipSha: "t" });
+		await expect(history.queryFn()).resolves.toMatchObject({ view: { kind: "branch", tipSha: "t", baseSha: undefined, rangeMode: "since_base" }, rangeSummary: { files: 1 } });
+		expect(getWorkspaceHistory).toHaveBeenCalledWith("org-1", "session-1", { branch: "origin/feat/x" }, { repository: "docs" });
+		const selection = source.commitSelection({ commitShas: ["c1", "c2"], errorMessage: "no selection", selectionKey: "k", view: { branch: "refs/remotes/origin/feat/x", expectedTipSha: "t" } });
+		await expect(selection.queryFn()).resolves.toMatchObject({ combinable: false, conflict: { commitSha: "c".repeat(40), paths: [], reason: "conflict" } });
+		expect(getWorkspaceCommitSelection).toHaveBeenCalledWith("org-1", "session-1", expect.objectContaining({ branch: "origin/feat/x", expectedTipSha: "t", commitShas: ["c1", "c2"] }), { repository: "docs" });
+		expect(source.checkedOutHistory).toBe(false);
+	});
+
+	it("hides the branch menu for a worker or control plane without views, and keeps other failures' codes", async () => {
+		for (const status of [501, 404]) {
+			const client = { getWorkspaceBranches: vi.fn().mockRejectedValue(new CloudCpError("unsupported", { status, code: status === 501 ? "WORKSPACE_VIEW_UNSUPPORTED" : undefined })) } as unknown as CloudCpClient;
+			const source = cloudFilesReviewDataSource({ client, baseUrl: "b", orgId: "o", sessionId: "s" });
+			await expect(source.branches("e").queryFn()).resolves.toEqual({ sessionId: "s", supported: false, truncated: false, branches: [] });
+		}
+		const moved = { getWorkspaceHistory: vi.fn().mockRejectedValue(new CloudCpError("moved", { status: 404, code: "PR_NOT_FOUND" })) } as unknown as CloudCpClient;
+		const error = await cloudFilesReviewDataSource({ client: moved, baseUrl: "b", orgId: "o", sessionId: "s" }).history("e", { kind: "pull_request", number: 4, url: "", branch: "x" }).queryFn().catch((caught: unknown) => caught);
+		expect(error).toBeInstanceOf(WorkspaceRequestError);
+		expect(error).toMatchObject({ code: "PR_NOT_FOUND", status: 404 });
+	});
+
+	it("resolves a chat reference through the control plane, naming a sibling repository, and stops asking once unsupported", async () => {
+		const reference = { referenceFormat: "numbered-v1", id: "r1", order: 1, sessionId: "s", hostId: "local", path: "../docs/src/a.ts", side: "new", line: 2, endLine: 3, lines: [], source: { kind: "workspace" }, truncated: false } as unknown as ChatFileReference;
+		const resolveFileReference = vi.fn().mockResolvedValue({ state: "moved", path: "src/b.ts", line: 4 });
+		const resolve = resolveCloudFileReference({ resolveFileReference } as unknown as CloudCpClient, "org", { current: false });
+		await expect(resolve(reference)).resolves.toEqual({ state: "moved", path: "../docs/src/b.ts", line: 4 });
+		expect(resolveFileReference).toHaveBeenCalledWith("org", "s", expect.objectContaining({ path: "src/a.ts", repository: "docs", id: "r1" }), { signal: undefined });
+		expect(resolveFileReference.mock.calls[0][2]).not.toHaveProperty("hostId");
+
+		const unsupported = vi.fn().mockRejectedValue(new CloudCpError("no", { status: 501, code: "WORKSPACE_VIEW_UNSUPPORTED" }));
+		const flag = { current: false };
+		const old = resolveCloudFileReference({ resolveFileReference: unsupported } as unknown as CloudCpClient, "org", flag);
+		await expect(old({ ...reference, path: "a.ts" })).rejects.toThrow(FILE_REFERENCE_RESOLVE_UNSUPPORTED);
+		await expect(old({ ...reference, path: "a.ts" })).rejects.toThrow(FILE_REFERENCE_RESOLVE_UNSUPPORTED);
+		expect(unsupported).toHaveBeenCalledTimes(1);
+		const invalid = resolveCloudFileReference({ resolveFileReference: vi.fn().mockRejectedValue(new CloudCpError("bad", { status: 400, code: "CHAT_FILE_REFERENCE_INVALID" })) } as unknown as CloudCpClient, "org", { current: false });
+		await expect(invalid(reference)).rejects.toThrow("CHAT_FILE_REFERENCE_INVALID");
+	});
+
+	it("resolves at most two of a chat's chips at once, and drops a waiting one whose chip went away", async () => {
+		// Each resolution is a worker request; the control plane admits only a
+		// few per session, shared with the Files review.
+		const reference = { id: "r", order: 1, sessionId: "s", path: "a.ts", side: "new", line: 1, endLine: 1, lines: [], source: { kind: "workspace" }, truncated: false } as unknown as ChatFileReference;
+		const pending: Array<() => void> = [];
+		const resolveFileReference = vi.fn(() => new Promise((resolve) => pending.push(() => resolve({ state: "unchanged" }))));
+		const resolve = resolveCloudFileReference({ resolveFileReference } as unknown as CloudCpClient, "org", { current: false });
+		const gone = new AbortController();
+		const reads = [resolve({ ...reference, id: "1" }), resolve({ ...reference, id: "2" }), resolve({ ...reference, id: "3" }, gone.signal), resolve({ ...reference, id: "4" })];
+		await vi.waitFor(() => expect(resolveFileReference).toHaveBeenCalledTimes(2));
+		gone.abort();
+		await expect(reads[2]).rejects.toThrow();
+		pending.shift()?.();
+		await expect(reads[0]).resolves.toEqual({ state: "unchanged" });
+		// The aborted chip's turn went to the next one waiting.
+		await vi.waitFor(() => expect(resolveFileReference).toHaveBeenCalledTimes(3));
+		expect(resolveFileReference.mock.calls.map((call) => (call as unknown as [string, string, { id: string }])[2].id)).toEqual(["1", "2", "4"]);
+		pending.splice(0).forEach((finish) => finish());
+		await expect(Promise.all([reads[1], reads[3]])).resolves.toHaveLength(2);
+	});
+
+	it("stops chips waiting their turn once the control plane answers that it cannot resolve them", async () => {
+		const reference = { id: "r", order: 1, sessionId: "s", path: "a.ts", side: "new", line: 1, endLine: 1, lines: [], source: { kind: "workspace" }, truncated: false } as unknown as ChatFileReference;
+		const pending: Array<() => void> = [];
+		const resolveFileReference = vi.fn(() => new Promise((_resolve, reject) => pending.push(() => reject(new CloudCpError("no", { status: 501, code: "WORKSPACE_VIEW_UNSUPPORTED" })))));
+		const flag = { current: false };
+		const resolve = resolveCloudFileReference({ resolveFileReference } as unknown as CloudCpClient, "org", flag);
+		const reads = ["1", "2", "3", "4"].map((id) => resolve({ ...reference, id }));
+		await vi.waitFor(() => expect(resolveFileReference).toHaveBeenCalledTimes(2));
+		pending.splice(0).forEach((refuse) => refuse());
+		for (const read of reads) await expect(read).rejects.toThrow(FILE_REFERENCE_RESOLVE_UNSUPPORTED);
+		// The two that waited never asked the route the first answer marked unsupported.
+		expect(resolveFileReference).toHaveBeenCalledTimes(2);
+		expect(flag.current).toBe(true);
+	});
+
+	it("asks a returning worker again for chips the one before it could not resolve", async () => {
+		const queryClient = new QueryClient();
+		const event = (type: string) => ({ type, sessionId: "s", sequence: 1, payload: {}, createdAt: "2026-11-29T00:00:00Z" });
+		const flag = { current: true };
+		await invalidateCloudFileReferences(queryClient, "b", "o", "s", event("workspace.changed"), flag);
+		expect(flag.current).toBe(true);
+		for (const type of ["worker.connected", "worker.ready"]) {
+			flag.current = true;
+			await invalidateCloudFileReferences(queryClient, "b", "o", "s", event(type), flag);
+			expect(flag.current).toBe(false);
+		}
+	});
+
+	it("reads branches and failed histories again when the session's worker comes back, in every repository", async () => {
+		const queryClient = new QueryClient();
+		const key = cloudWorkspaceReviewQueryKey("b", "o", "s");
+		const keys = {
+			branches: [...key, "branches"],
+			history: [...key, "history", "branch", "feat", "t"],
+			siblingHistory: [...key, "repository:docs", "history", "pr", "#4", "t"],
+			loadedHistory: [...key, "history", "pr", "#5", "t"],
+			loadedSiblingHistory: [...key, "repository:docs", "history", "branch", "main", "t"],
+			summary: [...key, "summary"],
+			selection: [...key, "history-selection", "k", ""],
+			otherSession: [...cloudWorkspaceReviewQueryKey("b", "o", "other"), "branches"],
+			otherSessionHistory: [...cloudWorkspaceReviewQueryKey("b", "o", "other"), "history", "branch", "feat", "t"],
+		};
+		const failed = new Set([keys.history, keys.siblingHistory, keys.otherSessionHistory]);
+		for (const queryKey of Object.values(keys)) {
+			if (!failed.has(queryKey)) {
+				queryClient.setQueryData(queryKey, {});
+				continue;
+			}
+			// Answered WORKER_UNAVAILABLE while the worker was away.
+			await queryClient.fetchQuery({ queryKey, queryFn: () => Promise.reject(new Error("WORKER_UNAVAILABLE")), retry: false }).catch(() => undefined);
+		}
+		// A failed fetch already marks its query invalidated, so watch which
+		// queries the event invalidates rather than reading that flag.
+		const invalidate = Object.fromEntries(Object.entries(keys).map(([name, queryKey]) => [name, vi.spyOn(queryClient.getQueryCache().find({ queryKey, exact: true })!, "invalidate")]));
+		await invalidateCloudWorkspaceReviewEvent(queryClient, key, { sessionId: "s", sequence: 4, type: "worker.connected", payload: {}, createdAt: "2026-11-29T00:00:00Z" });
+		const invalidated = Object.fromEntries(Object.entries(invalidate).map(([name, spy]) => [name, spy.mock.calls.length > 0]));
+		// A history that loaded is keyed by its tip and can't be stale: a big
+		// PR's git log is not rerun on every pause and resume.
+		expect(invalidated).toEqual({
+			branches: true, history: true, siblingHistory: true, loadedHistory: false, loadedSiblingHistory: false,
+			summary: false, selection: false, otherSession: false, otherSessionHistory: false,
+		});
+	});
+
+	it("reads chips again after the workspace changes or the session's worker comes back", async () => {
+		const queryClient = new QueryClient();
+		const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+		const event = (type: string) => ({ type, sessionId: "s", sequence: 1, payload: {}, createdAt: "2026-11-28T00:00:00Z" });
+		for (const type of ["workspace.changed", "worker.connected", "worker.ready"]) {
+			await invalidateCloudFileReferences(queryClient, "b", "o", "s", event(type));
+		}
+		await invalidateCloudFileReferences(queryClient, "b", "o", "s", event("chat.turn_completed"));
+		expect(invalidate).toHaveBeenCalledTimes(3);
+		// A read still running started before the event: it is replaced, not kept.
+		expect(invalidate).toHaveBeenLastCalledWith({ queryKey: cloudFileReferenceQueryKey("b", "o", "s") });
 	});
 });

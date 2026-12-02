@@ -103,6 +103,19 @@ func (s *Store) createSessionLocked(ctx context.Context, q *gen.Queries, rec dom
 		}
 	}
 
+	if rec.BotRepoID != "" {
+		owner, err := q.GetBotRepoOwner(ctx, rec.BotRepoID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return domain.SessionRecord{}, false, fmt.Errorf("create session with bot repo %s: %w", rec.BotRepoID, domain.ErrInvalidBotRepo)
+		}
+		if err != nil {
+			return domain.SessionRecord{}, false, fmt.Errorf("create session with bot repo %s: %w", rec.BotRepoID, err)
+		}
+		if owner != rec.BotID {
+			return domain.SessionRecord{}, false, fmt.Errorf("create session with bot repo %s: %w", rec.BotRepoID, domain.ErrBotRepoNotOwned)
+		}
+	}
+
 	var num int64
 	var err error
 	prefix := string(rec.ProjectID)
@@ -235,22 +248,24 @@ func (s *Store) SetTaskPreparationBase(ctx context.Context, id domain.SessionID,
 }
 
 // SetSessionProvisionState publishes an asynchronous Chat spawn's progress. It
-// writes only these two fields: the background start races the controller
-// commit, which owns the rest of the row.
+// writes only the state and the failure's message and error ID: the background
+// start races the controller commit, which owns the rest of the row. The ID is
+// written in the same statement as the message, so the two never disagree.
 func (s *Store) SetSessionProvisionState(
 	ctx context.Context,
 	id domain.SessionID,
 	state domain.SessionProvisionState,
-	provisionError string,
+	provisionError, provisionErrorID string,
 	now time.Time,
 ) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	rows, err := s.qw.SetSessionProvisionState(ctx, gen.SetSessionProvisionStateParams{
-		ProvisionState: state.WithDefault(),
-		ProvisionError: provisionError,
-		UpdatedAt:      now,
-		ID:             id,
+		ProvisionState:   state.WithDefault(),
+		ProvisionError:   provisionError,
+		ProvisionErrorID: provisionErrorID,
+		UpdatedAt:        now,
+		ID:               id,
 	})
 	if err != nil {
 		return false, fmt.Errorf("set provision state for %s: %w", id, err)
@@ -1340,6 +1355,9 @@ func rowToRecord(row gen.GetSessionRow) domain.SessionRecord {
 		ClientRequestCommitted:    row.ClientRequestCommitted,
 		ProjectID:                 projectIDValue(row.ProjectID),
 		AutomationRunID:           row.AutomationRunID,
+		BotID:                     idValue(row.BotID),
+		BotRepoID:                 idValue(row.BotRepoID),
+		ParentSessionID:           idValue(row.ParentSessionID),
 		AutomationLaunchCompleted: row.AutomationLaunchCompleted,
 		IssueID:                   row.IssueID,
 		Kind:                      row.Kind,
@@ -1412,6 +1430,7 @@ func rowToRecord(row gen.GetSessionRow) domain.SessionRecord {
 		UpdatedAt:         row.UpdatedAt,
 		ProvisionState:    row.ProvisionState.WithDefault(),
 		ProvisionError:    row.ProvisionError,
+		ProvisionErrorID:  row.ProvisionErrorID,
 		ProvisionSteps:    decodeProvisionSteps(row.ProvisionSteps),
 		BranchState:       decodeBranchState(row.BranchState),
 		BranchNaming:      row.BranchNaming,
@@ -1542,8 +1561,12 @@ func recordToInsert(rec domain.SessionRecord, num int64) gen.InsertSessionParams
 		UpdatedAt:                        rec.UpdatedAt,
 		ProvisionState:                   rec.ProvisionState.WithDefault(),
 		ProvisionError:                   rec.ProvisionError,
+		ProvisionErrorID:                 rec.ProvisionErrorID,
 		IsTaskPreparation:                rec.IsTaskPreparation,
 		AutomationRunID:                  rec.AutomationRunID,
+		BotID:                            optionalID(rec.BotID),
+		BotRepoID:                        optionalID(rec.BotRepoID),
+		ParentSessionID:                  optionalID(rec.ParentSessionID),
 		AutomationLaunchCompleted:        rec.AutomationLaunchCompleted,
 		ClientRequestID:                  rec.ClientRequestID,
 		ClientRequestHash:                rec.ClientRequestHash,
