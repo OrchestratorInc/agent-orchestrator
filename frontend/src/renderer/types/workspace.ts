@@ -151,6 +151,10 @@ export type WorkspaceSession = {
 	botId?: string;
 	/** A bot's home session: its chat, which lives under the bot, not in session lists. */
 	botHome?: boolean;
+	/** Started by a bot's home session (its parent), so a bot's worker even after the bot is deleted clears `botId`. */
+	botWorker?: boolean;
+	/** The session that started this one, if any. */
+	parentSessionId?: string;
 	title: string;
 	/** Raw issue/task identifier from the daemon. Intake ids are provider-prefixed. */
 	issueId?: string;

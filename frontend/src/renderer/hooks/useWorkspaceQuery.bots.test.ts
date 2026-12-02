@@ -39,6 +39,11 @@ describe("bot sessions in the local workspace list", () => {
 							view({ id: "standalone-2", kind: "bot", botId: "bot-1", displayName: "Test E2E Bots" }),
 							view({ id: "standalone-3", botId: "bot-1", parentSessionId: "standalone-2", displayName: "Fix login" }),
 							view({ id: "standalone-4", displayName: "Plain agent" }),
+							// A deleted bot: its sessions' botId is cleared, its worker keeps its parent.
+							view({ id: "standalone-6", kind: "bot", displayName: "Bot 1", isTerminated: true }),
+							view({ id: "standalone-7", parentSessionId: "standalone-6", displayName: "Old bot worker", isTerminated: true }),
+							// A session another (non-bot) session started stays an ordinary session.
+							view({ id: "standalone-8", parentSessionId: "standalone-4", displayName: "Helper" }),
 						],
 					},
 				};
@@ -56,7 +61,17 @@ describe("bot sessions in the local workspace list", () => {
 		expect(byId.get("standalone-3")).toMatchObject({ botId: "bot-1" });
 		expect(byId.get("standalone-4")).not.toHaveProperty("botId");
 		expect(byId.get("standalone-4")).not.toHaveProperty("botHome");
-		expect(standalone.sessions.filter((session) => isBotSession(session)).map((session) => session.id)).toEqual(["standalone-2", "standalone-3"]);
+		expect(standalone.sessions.filter((session) => isBotSession(session)).map((session) => session.id)).toEqual(["standalone-2", "standalone-3", "standalone-6", "standalone-7"]);
+	});
+
+	it("keeps a deleted bot's home and workers marked, from the sessions alone", async () => {
+		const workspaces = (await workspaceQueryOptions.queryFn()) as WorkspaceSummary[];
+		const byId = new Map(workspaces.find((workspace) => workspace.id === STANDALONE_WORKSPACE_ID)!.sessions.map((session) => [session.id, session]));
+		expect(byId.get("standalone-6")).toMatchObject({ botHome: true });
+		expect(byId.get("standalone-7")).toMatchObject({ botWorker: true, parentSessionId: "standalone-6" });
+		expect(byId.get("standalone-7")).not.toHaveProperty("botId");
+		expect(byId.get("standalone-8")).toMatchObject({ parentSessionId: "standalone-4" });
+		expect(byId.get("standalone-8")).not.toHaveProperty("botWorker");
 	});
 });
 
@@ -65,5 +80,12 @@ describe("botSessionFields", () => {
 		expect(botSessionFields({ kind: "bot", botId: "b1" })).toEqual({ botHome: true });
 		expect(botSessionFields({ kind: "worker", botId: "b1" })).toEqual({ botId: "b1" });
 		expect(botSessionFields({ kind: "worker" })).toEqual({});
+	});
+
+	it("marks a worker whose parent is a bot's home, with or without its botId", () => {
+		const homes = new Set(["home-1"]);
+		expect(botSessionFields({ kind: "worker", parentSessionId: "home-1" }, homes)).toEqual({ parentSessionId: "home-1", botWorker: true });
+		expect(botSessionFields({ kind: "worker", botId: "b1", parentSessionId: "home-1" }, homes)).toEqual({ parentSessionId: "home-1", botId: "b1", botWorker: true });
+		expect(botSessionFields({ kind: "worker", parentSessionId: "other" }, homes)).toEqual({ parentSessionId: "other" });
 	});
 });

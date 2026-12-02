@@ -23,7 +23,6 @@ import {
 } from "../types/workspace";
 import { isArchivedSession } from "../lib/standalone-archive";
 import { withoutBotSessions } from "../lib/bots";
-import { useLiveBots } from "../hooks/useBots";
 import { boardSearchTokens, filterBoardSessions } from "../lib/board-search";
 import {
 	boardKanbanColumnOrder,
@@ -94,8 +93,6 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 	// whose turn it is.
 	const columns: KanbanColumnView[] = boardKanbanColumnOrder.map((column) => getKanbanColumnView(column, t));
 	const localWorkspaceQuery = useWorkspaceQuery();
-	// Bots are local: a remote host's board never reads this machine's list.
-	const liveBots = useLiveBots(!hostId);
 	const remoteProjectQuery = useRemoteProjectQuery(hostId ?? "", projectId ?? "");
 	const all = localWorkspaceQuery.data ?? [];
 	const workspaces = hostId
@@ -115,7 +112,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 		projectSandboxProvider(cloudProject.config, offering) === FREESTYLE_PROVIDER;
 	// Board chrome stays route-oriented; project context remains in the sidebar.
 	const boardLabel = t("shell.board");
-	const liveSessions = workspaces.flatMap((workspace) => withoutBotSessions(workerSessions(workspace.sessions), hostId || workspace.hostId ? undefined : liveBots)).filter((session) => !session.needsResume || isArchivedSession(session));
+	const liveSessions = workspaces.flatMap((workspace) => withoutBotSessions(workerSessions(workspace.sessions))).filter((session) => !session.needsResume || isArchivedSession(session));
 	const demoWorkspaceId = projectId ?? workspaces[0]?.id;
 	const sessions = !hostId && usesPreviewWorkspaceData && demoWorkspaceId && liveSessions.length === 0
 		? demoBoardSessions(demoWorkspaceId)

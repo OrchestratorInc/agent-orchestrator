@@ -113,8 +113,6 @@ import { watchRemoteUnpins } from "../lib/remote-session-unpins";
 import { useRemoteUnpinStore } from "../stores/remote-unpin-store";
 import { buildSidebarSessionOrder, sessionWantsAttention, stepSessionNav, type SidebarNavSession } from "../lib/sidebar-order";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
-import { type Bot, botsQueryKey } from "../hooks/useBots";
-import { liveBotsOf } from "../lib/bots";
 import { useAppMenuAvailable } from "../hooks/useAppMenuCommand";
 import { onDedicatedShortcut, useAppShortcut } from "../hooks/useAppShortcut";
 import { recordManualWorkerOpen, recordSessionSurface } from "../lib/session-management-telemetry";
@@ -822,11 +820,8 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			projectOrder,
 			pinnedProjectIds,
 			sessionOrders,
-			// The bots list the sidebar's Sessions section loads, read when a
-			// shortcut runs, so the order leaves out exactly the rows it hides.
-			liveBots: liveBotsOf(queryClient.getQueryData?.<Bot[]>(botsQueryKey)),
 		});
-	}, [queryClient]);
+	}, []);
 	const openNavSession = useCallback(
 		(entry: SidebarNavSession) => {
 			if (entry.session.kind === "worker") recordManualWorkerOpen(sessionUiKey(entry.sessionId, entry.hostId));

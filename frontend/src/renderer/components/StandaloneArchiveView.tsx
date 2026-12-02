@@ -5,7 +5,6 @@ import { useTranslation } from "react-i18next";
 import { Archive, Plus } from "@/components/app-icons";
 import { STANDALONE_WORKSPACE_ID, type WorkspaceSession } from "../types/workspace";
 import { archivedStandaloneSessions } from "../lib/standalone-archive";
-import { useLiveBots } from "../hooks/useBots";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { useRestoreSession } from "../hooks/useRestoreSession";
 import {
@@ -40,10 +39,9 @@ export function StandaloneArchiveView() {
 	>();
 	const restoreGenerationRef = useRef(0);
 	const workspaces = workspaceQuery.data ?? [];
-	const liveBots = useLiveBots();
 	const archivedSessions = useMemo(
-		() => archivedStandaloneSessions(workspaces, liveBots),
-		[liveBots, workspaces],
+		() => archivedStandaloneSessions(workspaces),
+		[workspaces],
 	);
 	const showStartup = !workspaceQuery.isSuccess && !workspaceQuery.isError;
 

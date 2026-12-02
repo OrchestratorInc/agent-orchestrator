@@ -7,8 +7,7 @@ import { LOCAL_HOST, refKey } from "../lib/hosts";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { recordManualWorkerOpen } from "../lib/session-management-telemetry";
 import { isArchivedSession } from "../lib/standalone-archive";
-import { type LiveBots, withoutBotSessions } from "../lib/bots";
-import { useLiveBots } from "../hooks/useBots";
+import { withoutBotSessions } from "../lib/bots";
 import { useUiStore, type ArchiveModalRequest } from "../stores/ui-store";
 import { workerSessions, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import { SessionArchiveModal } from "./SessionArchiveModal";
@@ -42,11 +41,10 @@ function ArchiveModal({ open, request }: { open: boolean; request: ArchiveModalR
 	const remote = useRemoteHostWorkspacesQuery(hostId ?? "", { enabled: open && Boolean(hostId), subscribed: open && Boolean(hostId) });
 	const workspaces = hostId ? remote.data : local.data;
 
-	const liveBots = useLiveBots(open && !hostId);
 	const liveSessions = useMemo(() => {
 		const scoped = projectId ? (workspaces ?? []).filter((workspace) => workspace.id === projectId) : workspaces ?? [];
-		return archivedNewestFirst(scoped, hostId ? undefined : liveBots);
-	}, [hostId, liveBots, projectId, workspaces]);
+		return archivedNewestFirst(scoped);
+	}, [projectId, workspaces]);
 	// Closing keeps the last list on screen: disabled, the cloud part of the
 	// workspace list can drop out, and the exit animation would show it empty.
 	const shownSessionsRef = useRef(liveSessions);
@@ -105,9 +103,9 @@ function ArchiveModal({ open, request }: { open: boolean; request: ArchiveModalR
 	);
 }
 
-function archivedNewestFirst(workspaces: WorkspaceSummary[], liveBots: LiveBots | undefined): WorkspaceSession[] {
+function archivedNewestFirst(workspaces: WorkspaceSummary[]): WorkspaceSession[] {
 	return workspaces
-		.flatMap((workspace) => withoutBotSessions(workerSessions(workspace.sessions), workspace.hostId ? undefined : liveBots))
+		.flatMap((workspace) => withoutBotSessions(workerSessions(workspace.sessions)))
 		.filter(isArchivedSession)
 		.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
 }
