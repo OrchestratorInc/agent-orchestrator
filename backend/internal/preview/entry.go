@@ -46,8 +46,8 @@ type Entry struct {
 
 // DiscoverWebEntrypoint returns a conventional static-frontend entrypoint
 // (index.html or its public/dist/build variants) if one exists in the
-// workspace. Unlike DiscoverEntry it does NOT fall back to the most-recent
-// previewable document, so it is the right choice when auto-previewing a
+// workspace. It does NOT fall back to the most recently changed previewable
+// document, so it is the right choice when auto-previewing a
 // brand-new session the user has never explicitly previewed: surfacing an
 // arbitrary repo README or generated report as the initial browser target is
 // noise, not the intended preview. See issue #2859.

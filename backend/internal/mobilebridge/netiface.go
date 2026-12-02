@@ -106,8 +106,8 @@ func TailscaleIPv4Candidates(ifaces []net.Interface, addrsOf func(net.Interface)
 }
 
 // LocalPrivateIPv4s returns every private IPv4 address of this machine's
-// suitable interfaces. Unlike AutopickLANIP it keeps them all: the phone races
-// every advertised endpoint, so a machine on both Wi-Fi and Ethernet must
+// suitable interfaces. It keeps them all rather than picking one: the phone
+// races every advertised endpoint, so a machine on both Wi-Fi and Ethernet must
 // advertise both.
 func LocalPrivateIPv4s() []string {
 	ifaces, err := net.Interfaces()
