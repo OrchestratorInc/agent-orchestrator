@@ -10,7 +10,7 @@ import {
 	largestSession,
 	type ChipTone,
 } from "@aoagents/product-ui";
-import { AlertTriangle, Archive, LogOut, RotateCw } from "@/components/app-icons";
+import { AlertTriangle, Archive, Columns2, GitFork, LogOut, RotateCw } from "@/components/app-icons";
 import {
 	CLOUD_PROJECT_KIND,
 	isScratchpadWorkspace,
@@ -64,6 +64,9 @@ import { ProjectBoardActions } from "./ProjectBoardActions";
 import { useDiagnosticsEnabled, usePressureState, useSessionMemory } from "../hooks/useSessionMemory";
 import { AppMemoryIndicator, toSessionFacts } from "./SessionMemoryPanel";
 import { Button } from "./ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
+import { SessionsGraph } from "./SessionsGraph";
+import { useBoardViewStore, type BoardView } from "../stores/board-view-store";
 import { recordManualWorkerOpen } from "../lib/session-management-telemetry";
 import {
 	BoardSessionCardAdapter,
@@ -254,6 +257,8 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 		searchInputRef.current?.select();
 	}, true, canFocusSearch);
 	const boardLabels = sessionsBoardLabels(t);
+	const boardView: BoardView = useBoardViewStore((state) => state.view);
+	const setBoardView = useBoardViewStore((state) => state.setView);
 	const presentation = useBoardPresentation({
 		projectId,
 		isSuccess: localWorkspaceQuery.isSuccess,
@@ -333,7 +338,28 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 		});
 	};
 
-	const search = <ToolbarSearch persistent inputRef={searchInputRef} label={t("board.search")} query={searchQuery} onQueryChange={setSearchQuery} shortcut="find-in-chat" />;
+	// The graph shows every session's links, so the board's search, which
+	// narrows the lanes, steps aside while it is open.
+	const viewSwitch = (
+		<div aria-label={t("board.view.label")} className="flex items-center gap-0.5" role="tablist">
+			{([["lanes", Columns2, t("board.view.lanes")], ["graph", GitFork, t("board.view.graph")]] as const).map(([value, Icon, label]) => (
+				<Tooltip key={value}>
+					<TooltipTrigger asChild>
+						<Button aria-label={label} aria-selected={boardView === value} data-active={boardView === value} onClick={() => setBoardView(value)} role="tab" size="icon-sm" type="button" variant="ghost">
+							<Icon aria-hidden="true" className="size-icon-sm" />
+						</Button>
+					</TooltipTrigger>
+					<TooltipContent side="bottom">{label}</TooltipContent>
+				</Tooltip>
+			))}
+		</div>
+	);
+	const search = (
+		<>
+			{viewSwitch}
+			{boardView === "lanes" ? <ToolbarSearch persistent inputRef={searchInputRef} label={t("board.search")} query={searchQuery} onQueryChange={setSearchQuery} shortcut="find-in-chat" /> : null}
+		</>
+	);
 	const actions = projectId && (!hostId || connected) ? (
 		<>
 			<ProjectTerminationFeedback projectId={projectId} hostId={hostId} />
@@ -430,6 +456,9 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 						actions={guest ? null : <ProjectBoardActions actions={projectActions} placement="empty" />}
 						offer={projectId && !hostId ? <ProjectImportOffer className="mt-8 w-full text-left" projectId={projectId} /> : null}
 					/>
+				) : boardView === "graph" ? (
+					// Orchestrators and terminated sessions are nodes here too: they started the others.
+					<SessionsGraph onOpen={openSession} sessions={workspaces.flatMap((candidate) => candidate.sessions)} />
 				) : searchMissed ? (
 					<div className="flex h-full min-h-0 flex-col items-center justify-center gap-1 px-4 pb-empty-offset-y text-center" data-testid="board-search-empty">
 						<p className="text-control font-medium text-foreground" role="status">
