@@ -53,25 +53,31 @@ func TestStartFailureFileCarriesOnlyHostStartupIDs(t *testing.T) {
 // recorded the startup step that failed inside it.
 func TestHostNeverReachableNamesTheRootCause(t *testing.T) {
 	lastErr := os.ErrNotExist
-	exitedWith := func(err error) <-chan error {
-		ch := make(chan error, 1)
-		ch <- err
-		return ch
-	}
-	running := make(chan error)
-	// The Wait goroutine delivers the exit a moment after the window closed.
-	exitsLate := func(err error) <-chan error {
-		ch := make(chan error, 1)
-		go func() {
-			time.Sleep(hostExitGrace / 4)
+	// Each case builds its exit channel inside its own subtest, so a delayed
+	// exit starts its clock when that subtest starts.
+	exitedWith := func(err error) func() <-chan error {
+		return func() <-chan error {
+			ch := make(chan error, 1)
 			ch <- err
-		}()
-		return ch
+			return ch
+		}
+	}
+	running := func() <-chan error { return make(chan error) }
+	// The Wait goroutine delivers the exit a moment after the window closed.
+	exitsLate := func(err error) func() <-chan error {
+		return func() <-chan error {
+			ch := make(chan error, 1)
+			go func() {
+				time.Sleep(hostExitGrace / 4)
+				ch <- err
+			}()
+			return ch
+		}
 	}
 
 	for name, tc := range map[string]struct {
 		stopped  errid.Cause
-		exited   <-chan error
+		exited   func() <-chan error
 		reported errid.ID
 		want     errid.ID
 	}{
@@ -91,7 +97,7 @@ func TestHostNeverReachableNamesTheRootCause(t *testing.T) {
 			if tc.reported != "" {
 				recordStartFailureID(cfg.DataDir, cfg.SessionID, tc.reported)
 			}
-			err := hostNeverReachable(cfg, tc.stopped, tc.exited, lastErr)
+			err := hostNeverReachable(cfg, tc.stopped, tc.exited(), lastErr)
 			requireID(t, name, err, tc.want)
 			if got, want := err.Error(), "start chat host: "+lastErr.Error(); got != want {
 				t.Fatalf("error text = %q, want %q unchanged", got, want)
