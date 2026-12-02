@@ -357,18 +357,43 @@ describe("Cloud harness tab", () => {
 		expect(listUserAgentModels).toHaveBeenCalledWith("org-1", "opencode", expect.anything());
 	});
 
-	it("reports a Cloud version only for a harness whose release Cloud manages", async () => {
+	it("shows Cloud's version in an Installation card, only for a harness whose release Cloud manages", async () => {
+		cloud.value = cloudHarnessVersions({ editable: true, agents: [cloudHarnessEntry("codex", { current: "0.172.0", editable: true })] });
 		const { CloudHarnessContent } = await import("./harness/CloudHarnessContent");
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		render(<QueryClientProvider client={client}><TooltipProvider><CloudHarnessContent search="" /></TooltipProvider></QueryClientProvider>);
 
+		// As on the local Account tab: an Installation card with the version, above the account.
+		const codex = await openHarness("codex");
+		expect(within(codex).getByRole("heading", { name: "Installation" })).toBeInTheDocument();
+		expect(within(codex).getByText("Installed version")).toBeInTheDocument();
+		expect(within(codex).getByText("v0.172.0")).toBeInTheDocument();
 		// Claude Code's release is Cloud's to manage, so a missing version is worth saying.
-		expect(within(await openHarness("claude-code")).getByText("API version not reported")).toBeInTheDocument();
-		// OpenCode runs whatever its image ships: there is no version to report.
+		fireEvent.click(screen.getByRole("button", { name: "All harnesses" }));
+		expect(within(await openHarness("claude-code")).getByText("Version unavailable")).toBeInTheDocument();
+		// OpenCode runs whatever its image ships: no Installation card at all.
 		fireEvent.click(screen.getByRole("button", { name: "All harnesses" }));
 		const opencode = await openHarness("opencode");
 		expect(within(opencode).getByText("Not connected")).toBeInTheDocument();
-		expect(within(opencode).queryByText("API version not reported")).toBeNull();
+		expect(within(opencode).queryByRole("heading", { name: "Installation" })).toBeNull();
+	});
+
+	it("labels the account row as the local tab does: a dot, how it is logged in, and Log in again", async () => {
+		providerConnections.value = [
+			{ id: "cl-1", provider: "claude-code", label: "default", validationState: "valid", config: { credentialType: "oauth_token" } },
+			{ id: "cx-1", provider: "codex", label: "default", validationState: "valid", config: { credentialType: "api_key" } },
+		] as typeof providerConnections.value;
+		const { CloudHarnessContent } = await import("./harness/CloudHarnessContent");
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(<QueryClientProvider client={client}><TooltipProvider><CloudHarnessContent search="" /></TooltipProvider></QueryClientProvider>);
+
+		const claude = await openHarness("claude-code");
+		expect(within(claude).getByText("Connected")).toBeInTheDocument();
+		expect(within(claude).getByText("Signed in with an account")).toBeInTheDocument();
+		expect(within(claude).getByRole("button", { name: "Log in again" })).toBeInTheDocument();
+		expect(within(claude).queryByRole("button", { name: "Login" })).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "All harnesses" }));
+		expect(within(await openHarness("codex")).getByText("Using an API key")).toBeInTheDocument();
 	});
 
 	it("lists OpenCode's Cloud models once Cloud keeps a list for it", async () => {

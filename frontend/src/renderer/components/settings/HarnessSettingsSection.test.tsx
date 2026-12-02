@@ -1740,7 +1740,10 @@ describe("HarnessSettingsSection", () => {
 		expect(within(claudePage).getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Account", "Models"]);
 		expect(within(claudePage).queryByRole("button", { name: "Install" })).toBeNull();
 		expect(within(claudePage).getByText("Not connected")).toBeInTheDocument();
-		expect(within(claudePage).getByText("API version not reported")).toBeInTheDocument();
+		// The version sits in its own Installation card, as on the local Account tab.
+		expect(within(claudePage).getByRole("heading", { name: "Installation" })).toBeInTheDocument();
+		expect(within(claudePage).getByText("Installed version")).toBeInTheDocument();
+		expect(within(claudePage).getByText("Version unavailable")).toBeInTheDocument();
 		await user.click(within(claudePage).getByRole("button", { name: "Login" }));
 		expect(within(claudePage).getByTestId("cloud-harness-login")).toBeInTheDocument();
 		expect(within(claudePage).queryByRole("button", { name: "Login" })).toBeNull();
@@ -1750,7 +1753,7 @@ describe("HarnessSettingsSection", () => {
 		const codexPage = await findAgentRow("codex");
 		expect(within(codexPage).getByText("Connected")).toBeInTheDocument();
 		expect(within(codexPage).queryByRole("button", { name: "Login" })).toBeNull();
-		await user.click(within(codexPage).getByRole("button", { name: "Refresh login" }));
+		await user.click(within(codexPage).getByRole("button", { name: "Log in again" }));
 		expect(within(codexPage).getByRole("button", { name: "Log in with ChatGPT" })).toBeInTheDocument();
 	});
 
