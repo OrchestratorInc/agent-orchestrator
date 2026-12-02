@@ -22,6 +22,7 @@ import (
 
 	"github.com/google/uuid"
 
+	agyagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agy"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	claudecodeagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	codexagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
@@ -305,9 +306,9 @@ func Run(buildVersion string) (retErr error) {
 	// Open the durable store and bring up the CDC substrate: DB triggers capture
 	// changes into change_log, the poller tails it, and the broadcaster fans
 	// events out to live transports.
-	store, err := sqlite.Open(cfg.DataDir)
+	store, err := openStore(cfg, log)
 	if err != nil {
-		return fmt.Errorf("open store: %w", err)
+		return err
 	}
 	defer func() { _ = store.Close() }()
 	if _, err := store.RequeueClaimedReports(context.Background()); err != nil {
@@ -780,6 +781,7 @@ func Run(buildVersion string) (retErr error) {
 		agentAccountSvc.SetAgentStopper(stopper.ExitAgentsOnAccount)
 	}
 	sessionSvc.SetComputerLoginCheck(agentAccountSvc.RunsOnComputerLogin)
+	sessionSvc.SetUsageLimitAdvisor(agentAccountSvc)
 	// A chat refused its credentials keeps asking for a sign-in until a reading
 	// of its own account finds the login working again, however it came back.
 	agentAccountSvc.SetLoginConfirmed(func(account domain.AgentAccount, at time.Time) {
@@ -808,6 +810,7 @@ func Run(buildVersion string) (retErr error) {
 			harness := map[domain.AgentAccountProvider]domain.AgentHarness{
 				domain.AgentAccountProviderClaude: domain.HarnessClaudeCode,
 				domain.AgentAccountProviderCodex:  domain.HarnessCodex,
+				domain.AgentAccountProviderAgy:    domain.HarnessAgy,
 			}[p]
 			if harness != "" {
 				agentSvc.InvalidateAgentAuthentication(string(harness))
@@ -2177,6 +2180,7 @@ func newAgentAccounts(cfg config.Config, store *sqlite.Store, codexHome string, 
 			},
 		},
 		&agentaccount.Codex{Binary: codexagent.New().ResolveBinary, Accounts: codexAccounts, DeviceHome: codexHome},
+		&agentaccount.Agy{Binary: agyagent.New().ResolveBinary},
 	}
 	accounts := agentaccounts.New(store, providers, filepath.Join(cfg.StateDir, "agent-accounts"), nil, log)
 	// A harness on a custom endpoint sends its key, not an account's sign-in.

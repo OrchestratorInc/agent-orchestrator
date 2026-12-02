@@ -297,7 +297,11 @@ func (s *Service) List(ctx context.Context, refresh bool) ([]AccountView, error)
 		r := s.readings[account.ID]
 		lastOrg := s.lastOrg[account.ID]
 		s.mu.Unlock()
-		view := AccountView{Account: account, Default: def == account.ID, OrgID: lastOrg.id, OrgName: lastOrg.name}
+		// A device-only provider (such as Agy) only appears once its CLI is installed.
+		if !account.Provider.MultiAccount() && r != nil && r.identityProblem == domain.AgentAccountProblemCLIMissing {
+			continue
+		}
+		view := AccountView{Account: account, Default: account.Provider.MultiAccount() && def == account.ID, OrgID: lastOrg.id, OrgName: lastOrg.name}
 		if r != nil {
 			view.SignedIn, view.IdentityErr, view.Limits, view.LimitsErr = r.identity.SignedIn, r.identityErr, r.limits, r.limitsErr
 			view.IdentityProblem, view.LimitsProblem = r.identityProblem, r.limitsProblem
@@ -378,7 +382,20 @@ func (s *Service) read(ctx context.Context, account domain.AgentAccount) *readin
 	s.readSeq++
 	r := &reading{at: s.now(), seq: s.readSeq}
 	s.mu.Unlock()
-	identity, err := provider.Identity(ctx, account.Home)
+	var (
+		identity   domain.AgentAccountIdentityCheck
+		err        error
+		combined   bool
+		probeLimit *domain.AgentAccountLimits
+		probeErr   error
+	)
+	if reader, ok := provider.(ports.AgentAccountCombinedReader); ok {
+		probe := reader.ReadAccount(ctx, account.Home)
+		identity, err = probe.Identity, probe.IdentityErr
+		probeLimit, probeErr, combined = probe.Limits, probe.LimitsErr, true
+	} else {
+		identity, err = provider.Identity(ctx, account.Home)
+	}
 	r.identity = identity
 	if err != nil {
 		r.identityErr = err.Error()
@@ -446,7 +463,21 @@ func (s *Service) read(ctx context.Context, account domain.AgentAccount) *readin
 		r.identityProblem = domain.AgentAccountProblemOtherOrg
 		r.identityErr = fmt.Sprintf("the folder is now signed in to %s, not %s", orgLabel(identity.OrgName, identity.OrgID), orgLabel(known.name, known.id))
 	default:
-		if limits, limitsErr := provider.Limits(ctx, account.Home); limitsErr != nil {
+		var (
+			limits    domain.AgentAccountLimits
+			limitsErr error
+		)
+		if combined {
+			limitsErr = probeErr
+			if limitsErr == nil && probeLimit != nil {
+				limits = *probeLimit
+			} else if limitsErr == nil {
+				limitsErr = errors.New("account limits are unavailable")
+			}
+		} else {
+			limits, limitsErr = provider.Limits(ctx, account.Home)
+		}
+		if limitsErr != nil {
 			r.limitsErr = limitsErr.Error()
 			r.limitsProblem = problemKind(limitsErr)
 			s.mu.Lock()
@@ -809,6 +840,9 @@ func (s *Service) SetDefault(ctx context.Context, accountID string) error {
 	if err != nil {
 		return err
 	}
+	if !account.Provider.MultiAccount() {
+		return ports.ErrAgentAccountProviderMismatch
+	}
 	if err := s.store.SetAgentAccountDefault(ctx, account.Provider, account.ID); err != nil {
 		return err
 	}
@@ -876,6 +910,9 @@ func (s *Service) StartSignInAgain(ctx context.Context, accountID string, req Lo
 }
 
 func (s *Service) startLogin(ctx context.Context, p domain.AgentAccountProvider, account *domain.AgentAccount, req LoginRequest) (LoginStart, error) {
+	if !p.MultiAccount() {
+		return LoginStart{}, ports.ErrAgentAccountProviderMismatch
+	}
 	if req.Method != "" {
 		return s.startUILogin(ctx, p, account, req)
 	}
@@ -1221,6 +1258,12 @@ func (s *Service) BindSession(ctx context.Context, id domain.SessionID, harness 
 		}
 		return nil
 	}
+	if !p.MultiAccount() {
+		if accountID != "" && accountID != domain.DeviceAgentAccountID(p) {
+			return ports.ErrAgentAccountProviderMismatch
+		}
+		return nil
+	}
 	if accountID == "" {
 		// A default known to be signed out would start the task signed out, or as
 		// someone else: it starts on another signed-in account instead, and is
@@ -1246,7 +1289,7 @@ func (s *Service) BindSession(ctx context.Context, id domain.SessionID, harness 
 // CLI again here could only turn a live agent into a rollback.
 func (s *Service) CommitSession(ctx context.Context, id domain.SessionID, harness domain.AgentHarness, accountID string) error {
 	p, ok := domain.AgentAccountProviderFor(harness)
-	if !ok || s.providers[p] == nil {
+	if !ok || s.providers[p] == nil || !p.MultiAccount() {
 		return ports.ErrAgentAccountProviderMismatch
 	}
 	account, err := s.find(ctx, accountID)
@@ -1438,6 +1481,9 @@ func (s *Service) HandoffTarget(ctx context.Context, id domain.SessionID, harnes
 }
 
 func (s *Service) boundAccount(ctx context.Context, id domain.SessionID, p domain.AgentAccountProvider) (domain.AgentAccount, error) {
+	if !p.MultiAccount() {
+		return s.find(ctx, domain.DeviceAgentAccountID(p))
+	}
 	accountID, bound, err := s.store.GetSessionAgentAccount(ctx, id, p)
 	if err != nil {
 		return domain.AgentAccount{}, err
@@ -1455,6 +1501,10 @@ func (s *Service) boundAccount(ctx context.Context, id domain.SessionID, p domai
 // SessionAccount is the account a session uses for the provider now: its
 // binding, or the provider's default when it has none or its account is gone.
 func (s *Service) SessionAccount(ctx context.Context, id domain.SessionID, p domain.AgentAccountProvider) (domain.AgentAccount, bool, error) {
+	if !p.MultiAccount() {
+		account, err := s.find(ctx, domain.DeviceAgentAccountID(p))
+		return account, false, err
+	}
 	accountID, bound, err := s.store.GetSessionAgentAccount(ctx, id, p)
 	if err != nil {
 		return domain.AgentAccount{}, false, err
@@ -1476,7 +1526,7 @@ func (s *Service) SessionAccount(ctx context.Context, id domain.SessionID, p dom
 func (s *Service) SessionAccounts(ctx context.Context, id domain.SessionID) (map[domain.AgentAccountProvider]string, error) {
 	out := map[domain.AgentAccountProvider]string{}
 	for _, p := range domain.AgentAccountProviders {
-		if s.providers[p] == nil {
+		if s.providers[p] == nil || !p.MultiAccount() {
 			continue
 		}
 		account, _, err := s.SessionAccount(ctx, id, p)
@@ -1514,7 +1564,7 @@ func (s *Service) launchEnv(ctx context.Context, id domain.SessionID, override d
 	var errs []error
 	for _, p := range domain.AgentAccountProviders {
 		provider := s.providers[p]
-		if provider == nil {
+		if provider == nil || !p.MultiAccount() {
 			continue
 		}
 		account := override

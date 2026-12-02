@@ -508,6 +508,50 @@ func TestACPRelayStallWatchdogWaitsOnTheClient(t *testing.T) {
 	}
 }
 
+func TestACPRelayStallWatchdogWaitsOnARunningTool(t *testing.T) {
+	relay, promptID := startStallTestPrompt(t)
+	relayProviderFrame(t, relay, []byte(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session-live","update":{"sessionUpdate":"tool_call","toolCallId":"watch","title":"gh run watch","kind":"execute"}}}`+"\n"), 1, true)
+	relayProviderFrame(t, relay, []byte(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session-live","update":{"sessionUpdate":"tool_call_update","toolCallId":"watch","title":"gh run watch"}}}`+"\n"), 1, true)
+	relayProviderFrame(t, relay, []byte(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session-live","update":{"sessionUpdate":"tool_call","toolCallId":"read","status":"completed"}}}`+"\n"), 1, true)
+
+	if frames := failStalled(t, relay, 1, time.Now().Add(6*promptStallTimeout)); frames.client != nil || frames.provider != nil {
+		t.Fatalf("watchdog cancelled a turn with a running tool: %+v", frames)
+	}
+
+	relayProviderFrame(t, relay, []byte(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session-live","update":{"sessionUpdate":"tool_call_update","toolCallId":"watch","status":"completed"}}}`+"\n"), 1, true)
+	if frames := failStalled(t, relay, 1, time.Now().Add(promptStallTimeout/2)); frames.provider != nil {
+		t.Fatalf("watchdog counted the tool's run time as adapter silence: %+v", frames)
+	}
+	if frames := failStalled(t, relay, 1, time.Now().Add(2*promptStallTimeout)); frames.provider == nil {
+		t.Fatal("watchdog ignored adapter silence after the tool finished")
+	}
+
+	relayProviderFrame(t, relay, []byte(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session-live","update":{"sessionUpdate":"tool_call","toolCallId":"orphan","status":"in_progress"}}}`+"\n"), 1, true)
+	relayProviderFrame(t, relay, []byte(`{"jsonrpc":"2.0","id":`+promptID+`,"result":{"stopReason":"cancelled"}}`+"\n"), 1, true)
+	ack, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0", "method": ACPPromptAckMethod,
+		"params": map[string]string{"eventId": relay.snapshot().PendingResultEventID},
+	})
+	relayClientFrame(t, relay, append(ack, '\n'), 1)
+	relayClientFrame(t, relay, []byte(`{"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{"sessionId":"session-live","prompt":[]}}`+"\n"), 1)
+	relayProviderFrame(t, relay, []byte(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session-live","update":{"sessionUpdate":"tool_call_update","toolCallId":"orphan","status":"in_progress"}}}`+"\n"), 1, true)
+	if frames := failStalled(t, relay, 1, time.Now().Add(2*promptStallTimeout)); frames.provider == nil {
+		t.Fatal("a tool from the previous turn kept the watchdog off")
+	}
+}
+
+func TestACPRelayStallWatchdogStopsWaitingOnAToolAfterStop(t *testing.T) {
+	relay, _ := startStallTestPrompt(t)
+	relayProviderFrame(t, relay, []byte(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session-live","update":{"sessionUpdate":"tool_call","toolCallId":"watch","status":"in_progress"}}}`+"\n"), 1, true)
+	relayClientFrame(t, relay, []byte(`{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"session-live"}}`+"\n"), 1)
+	if frames := failStalled(t, relay, 1, time.Now().Add(promptStallTimeout/2)); frames.provider != nil {
+		t.Fatalf("watchdog acted before the adapter was silent for the timeout: %+v", frames)
+	}
+	if frames := failStalled(t, relay, 1, time.Now().Add(2*promptStallTimeout)); frames.provider == nil {
+		t.Fatal("an adapter that ignored Stop with a tool open was never recovered")
+	}
+}
+
 // The adapter keeps emitting from the cancelled turn until it answers. That
 // output belongs to the stalled prompt, and the answer ends it with the stall
 // failure, so the next prompt starts on a quiet adapter.

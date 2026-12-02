@@ -9,7 +9,8 @@ import { useCloudScriptRuns } from "../hooks/useCloudScriptRuns";
 import { useCloudSessionStartRequestInFlight } from "../hooks/useCloudWorkspaceReady";
 import { cloudSessionsQueryKey } from "../hooks/useWorkspaceQuery";
 import { CloudCpError, type CloudCpClient } from "../lib/cloud-cp";
-import { isWorkspaceStartupError, requestCloudWorkspaceCheckout, retryCloudSessionStartup, type CloudStartupProblem } from "../lib/cloud-lifecycle";
+import { requestCheckoutUntilWorkerAnswers } from "../../../../packages/shared/cloud/session-lifecycle";
+import { isWorkspaceFailure, requestCloudWorkspaceCheckout, retryCloudSessionStartup, type CloudStartupProblem } from "../lib/cloud-lifecycle";
 import { latestScriptRun } from "../lib/cloud-script-runs";
 import { cn } from "../lib/utils";
 import { CoderWorkspaceLinkButton } from "./CoderWorkspaceLinkButton";
@@ -36,23 +37,22 @@ const WAKE_RETRY_INTERVAL_MS = 1_000;
  * WORKER_UNAVAILABLE until the worker reconnects a moment later; that is the
  * retry starting, not a failure, so it asks again until the worker is back.
  */
-export async function requestWorkspaceRetry(
+export function requestWorkspaceRetry(
 	client: Pick<CloudCpClient, "requestWorkspaceCheckout">,
 	orgId: string,
 	sessionId: string,
 	signal: AbortSignal,
-): Promise<void> {
-	const deadline = Date.now() + WAKE_RETRY_LIMIT_MS;
-	for (;;) {
-		try {
-			await requestCloudWorkspaceCheckout(client, orgId, sessionId);
-			return;
-		} catch (error) {
-			if (!(error instanceof CloudCpError) || error.code !== "WORKER_UNAVAILABLE" || signal.aborted || Date.now() >= deadline) throw error;
-		}
-		await new Promise((resolve) => window.setTimeout(resolve, WAKE_RETRY_INTERVAL_MS));
+): Promise<unknown> {
+	return requestCheckoutUntilWorkerAnswers(() => requestCloudWorkspaceCheckout(client, orgId, sessionId), {
+		errorCode: (error) => (error instanceof CloudCpError ? error.code : undefined),
+		deadlineMs: WAKE_RETRY_LIMIT_MS,
+		intervalMs: WAKE_RETRY_INTERVAL_MS,
+		signal,
+		sleep: (ms) => new Promise((resolve) => window.setTimeout(resolve, ms)),
+	}).catch((error: unknown) => {
 		if (signal.aborted) throw new DOMException("The retry was cancelled.", "AbortError");
-	}
+		throw error;
+	});
 }
 
 /**
@@ -122,7 +122,7 @@ export function CloudSessionStartupError({
 	// The worker could not prepare the workspace (checkout, working directory or
 	// the project's Setup). It is already running, so a retry asks it to prepare
 	// the workspace again instead of re-running the worker bootstrap.
-	const workspaceProblem = problem.phase === "failed" && isWorkspaceStartupError(problem.code);
+	const workspaceProblem = isWorkspaceFailure(problem);
 	const failureAt = problem.phase === "failed" ? problem.at : undefined;
 	// A workspace retry only queues the request: the worker reports again once
 	// the checkout and Setup finish, which can take minutes. Until that retry

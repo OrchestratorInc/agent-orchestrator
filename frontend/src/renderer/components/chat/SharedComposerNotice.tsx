@@ -92,7 +92,7 @@ export function RemoteDraft({ text, cursor, name }: { text: string; cursor: numb
 				<span aria-hidden="true" className="absolute inset-y-0 left-0 w-[2px] rounded-full bg-foreground motion-safe:animate-pulse" />
 				<span
 					aria-hidden="true"
-					className="absolute bottom-full left-0 mb-0.5 rounded-xs bg-foreground px-1 text-[10px] leading-4 font-medium whitespace-nowrap text-background"
+					className="absolute bottom-full left-0 mb-0.5 rounded-xs bg-foreground px-1 text-micro leading-4 font-medium whitespace-nowrap text-background"
 				>
 					{name}
 				</span>
