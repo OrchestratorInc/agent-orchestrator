@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -116,8 +117,8 @@ func TestDeletesShowTheBotAgainWhenEveryAttemptFails(t *testing.T) {
 	}
 	deletes.wait()
 	got, err := deletes.Get(ctx, bot.ID)
-	if err != nil || got.ID != bot.ID {
-		t.Fatalf("bot after a failed delete = %+v, %v; want it shown again", got, err)
+	if err != nil || got.ID != bot.ID || got.Name != "Ship" {
+		t.Fatalf("bot after a failed delete = %+v, %v; want it shown again with its name", got, err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, string(bot.ID))); !os.IsNotExist(err) {
 		t.Fatalf("delete mark kept after giving up: %v", err)
@@ -195,5 +196,85 @@ func TestTwoBotsCanShareARepo(t *testing.T) {
 	bots, err := svc.List(ctx)
 	if err != nil || len(bots) != 2 {
 		t.Fatalf("bots = %v, %v; want two", bots, err)
+	}
+}
+
+// A deleting bot gives up its name at once, so a new bot can take it.
+func TestDeletesFreeTheNameAtOnce(t *testing.T) {
+	svc, store, fake := newDeletesTest(t)
+	store.uniqueNames = true
+	ctx := context.Background()
+	old, err := svc.Create(ctx, CreateInput{Name: "Ship", Repos: []RepoInput{{Path: "/src/web"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate := &gatedSessions{fakeSessions: fake, entered: make(chan domain.SessionID, 4), release: make(chan struct{})}
+	svc.sessions = gate
+	dir := t.TempDir()
+	deletes, err := NewDeletes(ctx, svc, dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := deletes.Delete(ctx, old.ID); err != nil {
+		t.Fatal(err)
+	}
+	<-gate.entered
+	if mark, err := os.ReadFile(filepath.Join(dir, string(old.ID))); err != nil || string(mark) != "Ship" {
+		t.Fatalf("mark = %q, %v; want the bot's own name", mark, err)
+	}
+	svc.sessions = fake
+	reborn, err := deletes.Create(ctx, CreateInput{Name: "Ship", Repos: []RepoInput{{Path: "/src/web"}}})
+	if err != nil {
+		t.Fatalf("create with the name of a deleting bot: %v", err)
+	}
+	close(gate.release)
+	deletes.wait()
+	if _, found := store.bots[old.ID]; found {
+		t.Fatal("old bot still stored")
+	}
+	if got, err := deletes.Get(ctx, reborn.ID); err != nil || got.Name != "Ship" {
+		t.Fatalf("new bot = %+v, %v", got, err)
+	}
+}
+
+// A bot whose delete gives up after a new bot took its name shows again
+// with the name and a number.
+func TestDeletesNumberTheNameOfABotShownAgainWhenItIsTaken(t *testing.T) {
+	svc, store, fake := newDeletesTest(t)
+	store.uniqueNames = true
+	ctx := context.Background()
+	old, err := svc.Create(ctx, CreateInput{Name: "Ship", Repos: []RepoInput{{Path: "/src/web"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate := &gatedSessions{fakeSessions: fake, entered: make(chan domain.SessionID, 4), release: make(chan struct{})}
+	svc.sessions = gate
+	deletes, err := NewDeletes(ctx, svc, t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deletes.retries = []time.Duration{0}
+	if err := deletes.Delete(ctx, old.ID); err != nil {
+		t.Fatal(err)
+	}
+	<-gate.entered
+	if _, err := svc.Create(ctx, CreateInput{Name: "Ship", Repos: []RepoInput{{Path: "/src/web"}}}); err != nil {
+		t.Fatal(err)
+	}
+	fake.killErr = errors.New("agent did not exit")
+	close(gate.release)
+	deletes.wait()
+	got, err := deletes.Get(ctx, old.ID)
+	if err != nil || got.Name != "Ship (2)" {
+		t.Fatalf("bot shown again = %+v, %v; want it named Ship (2)", got, err)
+	}
+}
+
+func TestTruncateBotNameKeepsWholeCharacters(t *testing.T) {
+	if got := truncateBotName("héllo", 2); got != "h" {
+		t.Fatalf("truncate = %q, want h", got)
+	}
+	if got := deletingBotName(domain.BotID(strings.Repeat("x", 80))); len(got) > domain.MaxBotNameLength {
+		t.Fatalf("tombstone name is %d bytes", len(got))
 	}
 }

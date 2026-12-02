@@ -7,8 +7,10 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -25,6 +27,11 @@ var deleteRetries = []time.Duration{0, 10 * time.Second, time.Minute, 5 * time.M
 // delete the daemon was running when it stopped carries on when it starts
 // again. If every attempt fails the mark is dropped and the bot shows again,
 // so the user can retry.
+//
+// A deleting bot gives up its name at once: it is renamed to a tombstone
+// name and its own name is kept in the mark, so a new bot can take the name
+// straight away. A bot that shows again gets its name back, or the name with
+// a number when a new bot has taken it.
 type Deletes struct {
 	svc     *Service
 	dir     string
@@ -54,52 +61,86 @@ func NewDeletes(ctx context.Context, svc *Service, dir string, logger *slog.Logg
 			continue
 		}
 		id := domain.BotID(entry.Name())
+		if _, err := d.markerPath(id); err != nil || !d.claim(id) {
+			continue
+		}
+		name, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		if err != nil {
+			d.logger.Warn("bot delete: read its name", "bot", id, "error", err)
+		}
 		d.logger.Info("bot delete: resuming", "bot", id)
-		d.start(id)
+		d.start(id, string(name))
 	}
 	return d, nil
 }
 
-// Delete marks the bot as deleting and ends its sessions and removes its
-// folder in the background. Deleting a bot that is already being deleted
-// does nothing.
+// Delete marks the bot as deleting, frees its name, and ends its sessions
+// and removes its folder in the background. Deleting a bot that is already
+// being deleted does nothing.
 func (d *Deletes) Delete(ctx context.Context, id domain.BotID) error {
-	if d.isDeleting(id) {
-		return nil
-	}
-	if _, err := d.svc.Get(ctx, id); err != nil {
-		return err
-	}
 	path, err := d.markerPath(id)
 	if err != nil {
 		return err
 	}
+	if !d.claim(id) {
+		return nil
+	}
+	bot, err := d.svc.Get(ctx, id)
+	if err != nil {
+		d.unclaim(id)
+		return err
+	}
 	if err := os.MkdirAll(d.dir, 0o700); err != nil {
+		d.unclaim(id)
 		return fmt.Errorf("record bot delete: %w", err)
 	}
-	if err := os.WriteFile(path, nil, 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(bot.Name), 0o600); err != nil {
+		d.unclaim(id)
 		return fmt.Errorf("record bot delete: %w", err)
 	}
-	d.start(id)
+	tombstone := deletingBotName(id)
+	if _, err := d.svc.Update(ctx, id, UpdateInput{Name: &tombstone}); err != nil {
+		_ = os.Remove(path)
+		d.unclaim(id)
+		return fmt.Errorf("free bot name: %w", err)
+	}
+	d.start(id, bot.Name)
 	return nil
 }
 
-func (d *Deletes) start(id domain.BotID) {
+// deletingBotName is the name a bot holds while it is being deleted. Bot ids
+// are unique, so it never takes a name a user could want.
+func deletingBotName(id domain.BotID) string {
+	return truncateBotName("deleting "+string(id), domain.MaxBotNameLength)
+}
+
+func (d *Deletes) claim(id domain.BotID) bool {
 	d.mu.Lock()
+	defer d.mu.Unlock()
 	if d.deleting[id] {
-		d.mu.Unlock()
-		return
+		return false
 	}
 	d.deleting[id] = true
+	return true
+}
+
+func (d *Deletes) unclaim(id domain.BotID) {
+	d.mu.Lock()
+	delete(d.deleting, id)
 	d.mu.Unlock()
+}
+
+// start runs the delete of a claimed bot. name is the bot's own name, given
+// back if the delete gives up; "" leaves the name as it is.
+func (d *Deletes) start(id domain.BotID, name string) {
 	d.running.Add(1)
 	go func() {
 		defer d.running.Done()
-		d.run(id)
+		d.run(id, name)
 	}()
 }
 
-func (d *Deletes) run(id domain.BotID) {
+func (d *Deletes) run(id domain.BotID, name string) {
 	for attempt, wait := range d.retries {
 		if wait > 0 {
 			select {
@@ -122,7 +163,45 @@ func (d *Deletes) run(id domain.BotID) {
 		d.logger.Warn("bot delete: attempt failed", "bot", id, "attempt", attempt+1, "error", err)
 	}
 	d.logger.Error("bot delete: gave up; the bot shows again so the delete can be retried", "bot", id)
+	d.restoreName(id, name)
 	d.finish(id)
+}
+
+// restoreName gives a bot that shows again its own name, or, when a new bot
+// has taken it meanwhile, the name with the first free number.
+func (d *Deletes) restoreName(id domain.BotID, name string) {
+	if name == "" {
+		return
+	}
+	for n := 1; n <= 100; n++ {
+		candidate := name
+		if n > 1 {
+			suffix := fmt.Sprintf(" (%d)", n)
+			candidate = truncateBotName(name, domain.MaxBotNameLength-len(suffix)) + suffix
+		}
+		_, err := d.svc.Update(d.ctx, id, UpdateInput{Name: &candidate})
+		if err == nil {
+			return
+		}
+		if !errors.Is(err, domain.ErrBotNameExists) {
+			d.logger.Warn("bot delete: give the bot its name back", "bot", id, "name", candidate, "error", err)
+			return
+		}
+	}
+	d.logger.Warn("bot delete: no free name to give the bot back", "bot", id, "name", name)
+}
+
+// truncateBotName cuts name to at most limit bytes on a character boundary,
+// without trailing spaces.
+func truncateBotName(name string, limit int) string {
+	if len(name) <= limit {
+		return name
+	}
+	cut := limit
+	for cut > 0 && !utf8.RuneStart(name[cut]) {
+		cut--
+	}
+	return strings.TrimRight(name[:cut], " ")
 }
 
 // finish drops the mark, whether the bot is gone or shows again.

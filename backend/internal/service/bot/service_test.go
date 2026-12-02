@@ -21,13 +21,31 @@ type fakeStore struct {
 	repos      map[domain.BotID][]domain.BotRepo
 	sessions   []domain.SessionRecord
 	deleted    []domain.BotID
+	// uniqueNames turns on the store's unique (owner, name) index.
+	uniqueNames bool
 }
 
 func newFakeStore() *fakeStore {
 	return &fakeStore{bots: map[domain.BotID]domain.Bot{}, repos: map[domain.BotID][]domain.BotRepo{}}
 }
 
+// nameTaken is the store's unique (owner, name) index.
+func (f *fakeStore) nameTaken(bot domain.Bot) bool {
+	if !f.uniqueNames {
+		return false
+	}
+	for id, other := range f.bots {
+		if id != bot.ID && other.OwnerID == bot.OwnerID && other.Name == bot.Name {
+			return true
+		}
+	}
+	return false
+}
+
 func (f *fakeStore) InsertBot(_ context.Context, bot domain.Bot, repos []domain.BotRepo) error {
+	if f.nameTaken(bot) {
+		return domain.ErrBotNameExists
+	}
 	f.bots[bot.ID] = bot
 	f.repos[bot.ID] = repos
 	return nil
@@ -52,6 +70,9 @@ func (f *fakeStore) UpdateBot(_ context.Context, bot domain.Bot) (bool, error) {
 	old, ok := f.bots[bot.ID]
 	if !ok {
 		return false, nil
+	}
+	if f.nameTaken(bot) {
+		return false, domain.ErrBotNameExists
 	}
 	bot.HomeSessionID = old.HomeSessionID
 	f.bots[bot.ID] = bot
