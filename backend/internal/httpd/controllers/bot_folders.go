@@ -293,7 +293,13 @@ func botFolderAPIError(err error, facts botsvc.FolderFacts) error {
 	if facts.Path != "" {
 		details = map[string]any{"folder": botFolderResponse(facts)}
 	}
+	var secrets *botsvc.RepoSecretsError
+	if errors.As(err, &secrets) {
+		return apierr.Conflict("BOT_REPO_HAS_SECRETS", err.Error(), map[string]any{"files": secrets.Files})
+	}
 	switch {
+	case errors.Is(err, botsvc.ErrFolderTooLarge):
+		return apierr.Invalid("BOT_FOLDER_TOO_LARGE", err.Error(), nil)
 	case errors.Is(err, botsvc.ErrFolderNeedsConfirm):
 		return apierr.Conflict("BOT_FOLDER_NEEDS_CONFIRM", err.Error(), details)
 	case errors.Is(err, botsvc.ErrFolderHasGitignore):

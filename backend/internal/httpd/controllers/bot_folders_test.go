@@ -239,3 +239,17 @@ func TestBotReposAPI_ApplyStreamSendsStepsThenResult(t *testing.T) {
 		t.Fatalf("error stream = %s", body)
 	}
 }
+
+func TestBotReposAPI_SecretsAreAConflictWithTheFiles(t *testing.T) {
+	svc := &fakeBotFolders{err: &botsvc.RepoSecretsError{Files: []string{"api/.env", "certs/server.pem"}}}
+	srv := newBotFolderTestServer(t, svc)
+	body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/bots/repos/apply", `{"path":"/src/proto","option":"create_github","owner":"me"}`)
+	if status != http.StatusConflict || !strings.Contains(string(body), "BOT_REPO_HAS_SECRETS") || !strings.Contains(string(body), "certs/server.pem") {
+		t.Fatalf("apply = %d %s", status, body)
+	}
+	svc.err = nil
+	_, _, _ = doRequest(t, srv, http.MethodPost, "/api/v1/bots/repos/apply", `{"path":"/src/proto","option":"create_github","owner":"me","pushSecrets":true}`)
+	if !svc.setup.PushSecrets {
+		t.Fatalf("pushSecrets did not reach the service: %+v", svc.setup)
+	}
+}

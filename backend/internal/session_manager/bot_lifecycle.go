@@ -213,7 +213,14 @@ func removePendingBotCleanup(folder string) error {
 // keeps the folder, recorded as preserved. Scratch work has no git to keep it,
 // so it is never deleted: archive, bot delete and session cleanup all keep it.
 func (m *Manager) removeBotScratch(ctx context.Context, rec domain.SessionRecord, releaseAgentState bool) cleanupRefusal {
-	ws, err := scratch.New(scratch.Options{ManagedRoot: m.botWorkspace().Root()})
+	// The scratch scan does not read the record of what preparing the folder
+	// added (hooks, skills, the record itself), so remove those first: they
+	// are Orchestrator's, not the agent's work.
+	err := m.botWorkspace().ReleaseOwned(rec.Metadata.WorkspacePath)
+	var ws *scratch.Workspace
+	if err == nil {
+		ws, err = scratch.New(scratch.Options{ManagedRoot: m.botWorkspace().Root()})
+	}
 	if err == nil {
 		_, err = ws.DestroyReclaim(ctx, ports.WorkspaceInfo{
 			Path:              rec.Metadata.WorkspacePath,

@@ -12,7 +12,6 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/gitdefault"
-	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
 // A folder the user picks for a bot is not always a git repo. These helpers
@@ -129,7 +128,6 @@ var gitignoreHints = []struct {
 	name, line string
 }{
 	{".DS_Store", ".DS_Store"},
-	{".env", ".env"},
 	{".venv", ".venv/"},
 	{"venv", "venv/"},
 	{"__pycache__", "__pycache__/"},
@@ -271,38 +269,77 @@ func (g folderGit) inspectFolder(ctx context.Context, raw string) (FolderFacts, 
 		facts.Kind = FolderFiles
 	}
 	facts.NeedsConfirm = true
-	nested, err := nestedRepos(path)
+	scan, err := scanFolder(ctx, path)
 	if err != nil {
 		return FolderFacts{}, err
 	}
-	facts.NestedRepos = nested
+	facts.NestedRepos = scan.nested
 	if !facts.HasGitignore {
-		facts.SuggestedGitignore = suggestGitignore(present)
+		facts.SuggestedGitignore = suggestGitignore(present, scan.secrets)
 	}
 	return facts, nil
 }
 
 // suggestGitignore lists the hinted entries present at the folder's top
 // level. Nothing present gives no suggestion.
-func suggestGitignore(present map[string]bool) string {
+func suggestGitignore(present map[string]bool, secrets []string) string {
 	var lines []string
 	for _, hint := range gitignoreHints {
 		if present[hint.name] {
 			lines = append(lines, hint.line)
 		}
 	}
-	// Local env files (.env.local, .env.production) usually hold keys too.
-	for name := range present {
-		if strings.HasPrefix(name, ".env.") {
-			lines = append(lines, ".env.*")
-			break
-		}
-	}
+	// Secret-looking files found at any depth, by the pattern that matches
+	// them anywhere, then the env templates a .env.* line would also hide.
+	lines = append(lines, secrets...)
 	if len(lines) == 0 {
 		return ""
 	}
 	return strings.Join(lines, "\n") + "\n"
 }
+
+// secretLine is the .gitignore line that leaves out a file whose name says it
+// likely holds keys (env files, private keys, credential files), or "" for
+// any other name. The lines match at every depth.
+func secretLine(name string) string {
+	lower := strings.ToLower(name)
+	switch {
+	case lower == ".env":
+		return ".env"
+	case strings.HasPrefix(lower, ".env."):
+		if envTemplate(lower) {
+			return ""
+		}
+		return ".env.*"
+	case strings.HasSuffix(lower, ".pem"):
+		return "*.pem"
+	case strings.HasSuffix(lower, ".key"):
+		return "*.key"
+	case strings.HasSuffix(lower, ".p12"), strings.HasSuffix(lower, ".pfx"):
+		return "*" + filepath.Ext(lower)
+	case strings.HasSuffix(lower, ".keystore"), strings.HasSuffix(lower, ".jks"):
+		return "*" + filepath.Ext(lower)
+	case lower == "id_rsa", lower == "id_dsa", lower == "id_ecdsa", lower == "id_ed25519":
+		return lower
+	case lower == "credentials.json", lower == ".npmrc", lower == ".pypirc", lower == ".netrc":
+		return lower
+	}
+	return ""
+}
+
+// envTemplate is an env file meant to be committed (.env.example and the
+// like): it holds names, not values.
+func envTemplate(lower string) bool {
+	for _, suffix := range []string{".example", ".sample", ".template", ".dist"} {
+		if strings.HasSuffix(lower, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+// secretFile reports a file whose name says it likely holds keys.
+func secretFile(name string) bool { return secretLine(name) != "" }
 
 // initFolder makes path a repo. inBotData is set only for a bot's own scratch
 // folder, which lives under AO's data folder that is otherwise refused.
@@ -384,20 +421,29 @@ func (g folderGit) initFolder(ctx context.Context, in InitFolderInput, inBotData
 			return facts, fmt.Errorf("%w: stage files: %w", errFolderInitGitFailure, err)
 		}
 	}
-	commit := append(commitIdentity(ctx, path), "commit", "--quiet", "--allow-empty", "--no-verify", "-m", "Initial commit")
+	commit := append(g.commitIdentity(ctx, path), "commit", "--quiet", "--allow-empty", "--no-verify", "-m", "Initial commit")
 	if _, err := gitOutput(ctx, path, commit...); err != nil {
 		return facts, fmt.Errorf("%w: initial commit: %w", errFolderInitGitFailure, err)
 	}
 	return g.inspectFolder(ctx, path)
 }
 
-// commitIdentity is the user's own git identity when they have one, and
-// Orchestrator's otherwise, so the initial commit never fails for want of one.
-func commitIdentity(ctx context.Context, path string) []string {
+// commitIdentity is the user's own git identity when they have one. Without
+// one it is their GitHub noreply address, as GitHub's own web commits use, so
+// a pushed first commit is still theirs; Orchestrator's placeholder is left
+// only for a folder set up with neither, so the commit never fails.
+func (g folderGit) commitIdentity(ctx context.Context, path string) []string {
 	name, nameErr := gitOutput(ctx, path, "config", "user.name")
 	email, emailErr := gitOutput(ctx, path, "config", "user.email")
 	if nameErr == nil && emailErr == nil && name != "" && email != "" {
 		return nil
+	}
+	if out, err := g.gh(ctx, "", "api", "user", "--jq", ".id,.login"); err == nil {
+		id, login, ok := strings.Cut(strings.TrimSpace(out), "\n")
+		login = strings.TrimSpace(login)
+		if ok && id != "" && githubNamePart(login) {
+			return []string{"-c", "user.name=" + login, "-c", "user.email=" + id + "+" + login + "@users.noreply.github.com"}
+		}
 	}
 	return []string{"-c", "user.name=Agent Orchestrator", "-c", "user.email=ao@example.com"}
 }
@@ -441,20 +487,20 @@ func (g folderGit) setRemote(ctx context.Context, in RemoteInput) (FolderFacts, 
 	if in.onStep != nil {
 		in.onStep("github_created")
 	}
-	if _, err := g.gh(ctx, path, "repo", "create", repository, visibility); err != nil {
+	// gh creates the repository, adds it as origin and pushes in one go, by
+	// the protocol and credentials the user set up gh with (SSH or HTTPS).
+	if _, err := g.gh(ctx, path, "repo", "create", repository, visibility, "--source", path, "--remote", "origin", "--push"); err != nil {
+		// gh adds origin only once the repository exists, so an origin now
+		// means the push failed. Take it off again: a repo whose origin got
+		// nothing must not look set up to a retry.
+		if origin, _ := gitOutput(ctx, path, "remote", "get-url", "origin"); strings.TrimSpace(origin) != "" {
+			_, _ = gitOutput(ctx, path, "remote", "remove", "origin")
+			return facts, fmt.Errorf("%w: %s was created on GitHub but nothing was pushed to it; delete it there or pick another name: %w", ErrRemotePushFailed, repository, err)
+		}
 		return facts, fmt.Errorf("%w: %w", ErrRemoteCreateFailed, err)
-	}
-	if _, err := gitOutput(ctx, path, "remote", "add", "origin", "https://github.com/"+repository+".git"); err != nil {
-		return facts, fmt.Errorf("add origin remote: %w", err)
 	}
 	if in.onStep != nil {
 		in.onStep("pushed")
-	}
-	push := aoprocess.CommandContext(ctx, "git", "-C", path, "push", "--quiet", "-u", "origin", "HEAD")
-	push.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
-	if out, err := push.CombinedOutput(); err != nil {
-		err = fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
-		return facts, fmt.Errorf("%w: %w", ErrRemotePushFailed, err)
 	}
 	return g.inspectFolder(ctx, path)
 }
@@ -482,43 +528,99 @@ func cleanFolderPath(raw string) (string, error) {
 }
 
 // checkFolderSafe refuses folders too broad to commit wholesale: the
-// filesystem root, the home folder, Desktop, Documents and Downloads, and
-// anything under AO's own ~/.ao.
+// filesystem root, /Users, /Volumes and each disk in it, /Applications, the
+// home folder and its standard folders (Desktop, Documents, Downloads,
+// Pictures, Movies, Music, Public, Applications), anything under ~/Library
+// (which holds iCloud Drive), and anything under AO's own ~/.ao.
 func checkFolderSafe(path string) error {
 	resolved := resolvePath(path)
 	if filepath.Dir(resolved) == resolved {
 		return ErrFolderUnsafe
 	}
-	home, _ := os.UserHomeDir()
-	if strings.TrimSpace(home) == "" {
-		// No home folder to compare with: only the root check applies.
-		return nil
-	}
-	home = resolvePath(home)
-	for _, broad := range []string{home, filepath.Join(home, "Desktop"), filepath.Join(home, "Documents"), filepath.Join(home, "Downloads")} {
+	sep := string(filepath.Separator)
+	for _, broad := range []string{"/Users", "/Volumes", "/Applications"} {
 		if resolved == resolvePath(broad) {
 			return ErrFolderUnsafe
 		}
 	}
-	ao := resolvePath(filepath.Join(home, ".ao"))
-	if resolved == ao || strings.HasPrefix(resolved, ao+string(filepath.Separator)) {
+	if volumes := resolvePath("/Volumes"); filepath.Dir(resolved) == volumes {
 		return ErrFolderUnsafe
+	}
+	home, _ := os.UserHomeDir()
+	if strings.TrimSpace(home) == "" {
+		// No home folder to compare with: only the checks above apply.
+		return nil
+	}
+	home = resolvePath(home)
+	if resolved == home {
+		return ErrFolderUnsafe
+	}
+	for _, name := range []string{"Desktop", "Documents", "Downloads", "Pictures", "Movies", "Music", "Public", "Applications"} {
+		if resolved == resolvePath(filepath.Join(home, name)) {
+			return ErrFolderUnsafe
+		}
+	}
+	for _, tree := range []string{".ao", "Library"} {
+		root := resolvePath(filepath.Join(home, tree))
+		if resolved == root || strings.HasPrefix(resolved, root+sep) {
+			return ErrFolderUnsafe
+		}
 	}
 	return nil
 }
 
+// resolvePath follows symlinks in path. A path that does not exist yet is its
+// nearest existing parent, resolved, with the rest joined back on.
 func resolvePath(path string) string {
+	path = filepath.Clean(path)
 	if resolved, err := filepath.EvalSymlinks(path); err == nil {
 		return filepath.Clean(resolved)
 	}
-	return filepath.Clean(path)
+	parent := filepath.Dir(path)
+	if parent == path {
+		return path
+	}
+	return filepath.Join(resolvePath(parent), filepath.Base(path))
 }
 
-// nestedRepos lists git repos inside root, relative to it. It does not
-// descend into them, nor into the folders a .gitignore usually skips.
-func nestedRepos(root string) ([]string, error) {
-	var nested []string
+// maxScanEntries bounds the walk of a picked folder; a bigger one is refused
+// rather than half checked.
+const maxScanEntries = 200_000
+
+// ErrFolderTooLarge refuses a folder too big to check for nested repos and
+// secrets in time.
+var ErrFolderTooLarge = errors.New("this folder is too large to check; pick the project folder itself")
+
+// folderScan is what a walk of a picked folder found.
+type folderScan struct {
+	// nested are git repos inside it, relative to it.
+	nested []string
+	// secrets are the .gitignore lines for the secret-looking files found at
+	// any depth, in a fixed order, without repeats.
+	secrets []string
+}
+
+// scanFolder walks root once for nested repos and secret-looking files. It
+// does not descend into nested repos or node_modules, and stops with
+// ErrFolderTooLarge past maxScanEntries entries or when ctx ends.
+func scanFolder(ctx context.Context, root string) (folderScan, error) {
+	var scan folderScan
+	seen := map[string]bool{}
+	entries := 0
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+		entries++
+		if entries > maxScanEntries {
+			return ErrFolderTooLarge
+		}
+		if entries%1024 == 0 && ctx.Err() != nil {
+			return ErrFolderTooLarge
+		}
+		if walkErr == nil && !entry.IsDir() {
+			if line := secretLine(entry.Name()); line != "" && !seen[line] {
+				seen[line] = true
+				scan.secrets = append(scan.secrets, line)
+			}
+		}
 		if walkErr != nil {
 			if path != root && errors.Is(walkErr, fs.ErrPermission) {
 				return filepath.SkipDir
@@ -545,12 +647,13 @@ func nestedRepos(root string) ([]string, error) {
 		if err != nil {
 			return err
 		}
-		nested = append(nested, filepath.ToSlash(rel))
+		scan.nested = append(scan.nested, filepath.ToSlash(rel))
 		if entry.IsDir() {
 			return filepath.SkipDir
 		}
 		return nil
 	})
-	sort.Strings(nested)
-	return nested, err
+	sort.Strings(scan.nested)
+	sort.Strings(scan.secrets)
+	return scan, err
 }

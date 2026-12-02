@@ -6277,5 +6277,12 @@
 	"bots.repoSetup.readyNote": "Any bot can use {{name}} now",
 	"bots.repoSetup.openOnGitHub": "Open on GitHub",
 	"bots.repoSetup.retry": "Try again",
-	"bots.repoSetup.steps": "Setup steps"
+	"bots.repoSetup.steps": "Setup steps",
+	"bots.repoSetup.secretsTitle_one": "{{count}} file looks like it holds secrets and would be pushed",
+	"bots.repoSetup.secretsTitle_other": "{{count}} files look like they hold secrets and would be pushed",
+	"bots.repoSetup.secretsPublic": "The repo is public: anyone could read them, and a push can't be taken back.",
+	"bots.repoSetup.secretsPrivate": "Anyone with access to the repo could read them, and they'd stay in its history.",
+	"bots.repoSetup.secretsUseGitignore": "Tick Add a .gitignore to leave them out.",
+	"bots.repoSetup.secretsMove": "To leave them out, move them out of the folder or add them to its .gitignore, then come back.",
+	"bots.repoSetup.secretsConfirm": "Push these files anyway"
 }

@@ -28,6 +28,8 @@ export type BotRepoToSetUp = { path: string; check: BotRepoCheck };
 
 /** Groups left out of the first commit that are listed by name; the rest are counted. */
 const LEFT_OUT_SHOWN = 6;
+/** Secret-looking files listed by name before the rest are counted. */
+const SECRETS_SHOWN = 8;
 
 type Visibility = "private" | "public";
 
@@ -288,8 +290,15 @@ function RepoReviewCard({ item, onBack, onDone }: {
 	// Set while Create and push runs, and after it fails: each step's state as the daemon reports it.
 	const [run, setRun] = useState<{ plan: BotRepoPlan; progress: Partial<Record<StepId, StepState>>; failed?: string }>();
 	const queryClient = useQueryClient();
-	const input = { path: item.path, option: "create_github", owner: owner.trim(), name: name.trim(), private: visibility === "private", gitignore };
-	const plan = useBotRepoPlan(input, Boolean(input.owner && input.name));
+	// The user's yes to pushing the secret-looking files the plan lists; it
+	// covers only the list it was given for.
+	const [secretsYes, setSecretsYes] = useState<string>();
+	const preview = { path: item.path, option: "create_github", owner: owner.trim(), name: name.trim(), private: visibility === "private", gitignore };
+	const plan = useBotRepoPlan(preview, Boolean(preview.owner && preview.name));
+	const secrets = plan.data?.secrets ?? [];
+	const secretsKey = secrets.join("\n");
+	const secretsConfirmed = secrets.length === 0 || secretsYes === secretsKey;
+	const input = { ...preview, pushSecrets: secrets.length > 0 && secretsConfirmed };
 	const cardRef = useRef<HTMLDivElement>(null);
 	useEffect(() => cardRef.current?.focus({ preventScroll: true }), []);
 	useEffect(() => {
@@ -436,6 +445,33 @@ function RepoReviewCard({ item, onBack, onDone }: {
 				) : (
 					<p className="text-sm text-muted-foreground">{t("bots.repoSetup.planning")}</p>
 				)}
+				{shown && secrets.length ? (
+					<div role="alert" className="flex flex-col gap-1.5 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2" data-bot-repo-secrets="">
+						<p className="text-sm font-medium text-foreground">{t("bots.repoSetup.secretsTitle", { count: secrets.length })}</p>
+						<ul className="flex flex-col gap-0.5">
+							{secrets.slice(0, SECRETS_SHOWN).map((file) => (
+								<li key={file} className="truncate font-mono text-xs text-foreground" title={file}>{file}</li>
+							))}
+							{secrets.length > SECRETS_SHOWN ? (
+								<li className="text-xs text-muted-foreground">{t("bots.repoSetup.more", { count: secrets.length - SECRETS_SHOWN })}</li>
+							) : null}
+						</ul>
+						<p className="text-xs text-muted-foreground">
+							{visibility === "public" ? t("bots.repoSetup.secretsPublic") : t("bots.repoSetup.secretsPrivate")}
+							{" "}
+							{shown.newCommit && !gitignore && ignoreLines.length ? t("bots.repoSetup.secretsUseGitignore") : t("bots.repoSetup.secretsMove")}
+						</p>
+						<div className="flex items-center gap-2">
+							<Checkbox
+								id="bot-repo-setup-secrets"
+								checked={secretsConfirmed}
+								disabled={busy || plan.isFetching}
+								onCheckedChange={(value) => setSecretsYes(value === true ? secretsKey : undefined)}
+							/>
+							<Label htmlFor="bot-repo-setup-secrets" className="text-sm text-foreground">{t("bots.repoSetup.secretsConfirm")}</Label>
+						</div>
+					</div>
+				) : null}
 				{shown?.newCommit && ignoreLines.length ? (
 					<div className="flex flex-col gap-1 pt-1">
 						<div className="flex items-center gap-2">
@@ -450,7 +486,12 @@ function RepoReviewCard({ item, onBack, onDone }: {
 			{error ? <p role="alert" className="px-1 text-sm text-error">{error}</p> : null}
 			<div className="flex justify-end gap-2 px-1">
 				<Button variant="quiet" size="sm" disabled={busy} onClick={onBack}>{t("bots.repoSetup.back")}</Button>
-				<Button variant="primary" size="sm" disabled={!shown || plan.isError || !input.owner || !input.name} onClick={() => void submit()}>
+				<Button
+					variant="primary"
+					size="sm"
+					disabled={!shown || plan.isError || plan.isFetching || !secretsConfirmed || !input.owner || !input.name}
+					onClick={() => void submit()}
+				>
 					{t("bots.repoSetup.apply")}
 				</Button>
 			</div>

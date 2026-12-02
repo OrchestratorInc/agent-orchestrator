@@ -20683,6 +20683,10 @@ components:
           type: boolean
         repository:
           type: string
+        secrets:
+          items:
+            type: string
+          type: array
         steps:
           items:
             type: string
@@ -20695,6 +20699,7 @@ components:
       - includedBytes
       - included
       - leftOut
+      - secrets
       - steps
       type: object
     BotRepoPlanEnvelope:
@@ -20788,6 +20793,8 @@ components:
           type:
           - "null"
           - boolean
+        pushSecrets:
+          type: boolean
       required:
       - path
       - option

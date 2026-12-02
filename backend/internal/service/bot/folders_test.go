@@ -21,6 +21,12 @@ func isolateGit(t *testing.T) {
 	}
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	// A service built without a GH fake runs the real gh: keep it signed
+	// out, so it fails at once instead of reading the user's account.
+	t.Setenv("GH_CONFIG_DIR", t.TempDir())
+	t.Setenv("GH_TOKEN", "")
+	t.Setenv("GITHUB_TOKEN", "")
+	t.Setenv("GH_ENTERPRISE_TOKEN", "")
 }
 
 func runGit(t *testing.T, dir string, args ...string) string {
@@ -94,7 +100,7 @@ func TestInspectFolderKinds(t *testing.T) {
 		repoRoot    string
 	}{
 		{path: empty, kind: FolderEmpty},
-		{path: files, kind: FolderFiles, confirm: true, gitignore: ".env\nnode_modules/\n"},
+		{path: files, kind: FolderFiles, confirm: true, gitignore: "node_modules/\n.env\n"},
 		{path: withIgnore, kind: FolderFiles, confirm: true, hasIgnore: true},
 		{path: unborn, kind: FolderUnborn, confirm: true},
 		{path: repo, kind: FolderRepo},
@@ -251,6 +257,25 @@ func TestInitFolderRefusals(t *testing.T) {
 	}
 }
 
+func TestCheckFolderSafeRefusesSystemAndMediaFolders(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for _, broad := range []string{
+		"/Users", "/Volumes", filepath.Join("/Volumes", "Backup"), "/Applications",
+		filepath.Join(home, "Pictures"), filepath.Join(home, "Music"), filepath.Join(home, "Applications"),
+		filepath.Join(home, "Library"), filepath.Join(home, "Library", "Mobile Documents", "com~apple~CloudDocs", "app"),
+	} {
+		if err := checkFolderSafe(broad); !errors.Is(err, ErrFolderUnsafe) {
+			t.Errorf("checkFolderSafe(%s) = %v", broad, err)
+		}
+	}
+	for _, project := range []string{filepath.Join(home, "Desktop", "app"), filepath.Join(home, "Pictures", "site"), filepath.Join("/Volumes", "Backup", "app")} {
+		if err := checkFolderSafe(project); err != nil {
+			t.Errorf("checkFolderSafe(%s) = %v", project, err)
+		}
+	}
+}
+
 func TestInitFolderUnbornKeepsItsBranchAndUsersIdentity(t *testing.T) {
 	isolateGit(t)
 	svc, _, _ := newTestService(t)
@@ -335,13 +360,13 @@ func TestSetRemote(t *testing.T) {
 		var calls []string
 		svc := New(Deps{Store: newFakeStore(), Repos: fakeRepos{}, GH: func(_ context.Context, d string, args ...string) (string, error) {
 			calls = append(calls, strings.Join(args, " "))
-			return "", nil
+			return "", ghSourcePush(args)
 		}})
 		facts, err := svc.SetRemote(ctx, RemoteInput{Path: dir, GitHub: &GitHubRemote{Owner: "me", Name: "gh"}})
 		if err != nil {
 			t.Fatalf("SetRemote: %v", err)
 		}
-		if facts.OriginURL != "https://github.com/me/gh.git" || strings.Join(calls, ";") != "repo create me/gh --private" {
+		if facts.OriginURL != "https://github.com/me/gh.git" || strings.Join(calls, ";") != "repo create me/gh --private --source "+dir+" --remote origin --push" {
 			t.Fatalf("facts = %+v calls = %v", facts, calls)
 		}
 		if head := runGit(t, bare, "rev-parse", "main"); head != runGit(t, dir, "rev-parse", "HEAD") {
@@ -381,6 +406,25 @@ func TestSetRemote(t *testing.T) {
 			t.Errorf("plain folder err = %v", err)
 		}
 	})
+}
+
+// Without a git identity the first commit is the user's GitHub noreply
+// address, so the commit pushed to GitHub is not Orchestrator's placeholder.
+func TestInitFolderCommitsAsTheGitHubUserWithoutAGitIdentity(t *testing.T) {
+	isolateGit(t)
+	svc := New(Deps{Store: newFakeStore(), GH: func(_ context.Context, _ string, args ...string) (string, error) {
+		if strings.Join(args, " ") == "api user --jq .id,.login" {
+			return "42\nocto", nil
+		}
+		return "", errors.New("unexpected gh")
+	}})
+	dir := mkdir(t, filepath.Join(t.TempDir(), "app"))
+	if _, err := svc.InitFolder(context.Background(), InitFolderInput{Path: dir}); err != nil {
+		t.Fatal(err)
+	}
+	if got := runGit(t, dir, "log", "-1", "--format=%an <%ae>"); got != "octo <42+octo@users.noreply.github.com>" {
+		t.Fatalf("author = %s", got)
+	}
 }
 
 func TestSetRemoteRefreshesBotRepoOrigin(t *testing.T) {

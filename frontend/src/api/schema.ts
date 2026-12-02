@@ -6993,6 +6993,7 @@ export interface components {
             newCommit: boolean;
             private: boolean;
             repository: string;
+            secrets: string[];
             steps: string[];
         };
         BotRepoPlanEnvelope: {
@@ -7033,6 +7034,7 @@ export interface components {
             owner?: string;
             path: string;
             private?: null | boolean;
+            pushSecrets?: boolean;
         };
         BotRepoSetupProgress: {
             /** @enum {string} */

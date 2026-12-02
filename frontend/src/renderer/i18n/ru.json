@@ -6680,5 +6680,14 @@
 	"bots.repoSetup.readyNote": "Теперь любой бот может использовать {{name}}",
 	"bots.repoSetup.openOnGitHub": "Открыть на GitHub",
 	"bots.repoSetup.retry": "Повторить",
-	"bots.repoSetup.steps": "Шаги настройки"
+	"bots.repoSetup.steps": "Шаги настройки",
+	"bots.repoSetup.secretsTitle_one": "{{count}} файл, похоже, содержит секреты и будет отправлен",
+	"bots.repoSetup.secretsTitle_few": "{{count}} файла, похоже, содержат секреты и будут отправлены",
+	"bots.repoSetup.secretsTitle_many": "{{count}} файлов, похоже, содержат секреты и будут отправлены",
+	"bots.repoSetup.secretsTitle_other": "{{count}} файла, похоже, содержат секреты и будут отправлены",
+	"bots.repoSetup.secretsPublic": "Репозиторий публичный: их сможет прочитать кто угодно, а отправку нельзя отменить.",
+	"bots.repoSetup.secretsPrivate": "Их сможет прочитать любой с доступом к репозиторию, и они останутся в истории.",
+	"bots.repoSetup.secretsUseGitignore": "Отметьте «Добавить .gitignore», чтобы исключить их.",
+	"bots.repoSetup.secretsMove": "Чтобы исключить их, уберите их из папки или добавьте в её .gitignore, затем вернитесь.",
+	"bots.repoSetup.secretsConfirm": "Всё равно отправить эти файлы"
 }

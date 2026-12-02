@@ -6297,5 +6297,12 @@
 	"bots.repoSetup.readyNote": "Jeder Bot kann {{name}} jetzt nutzen",
 	"bots.repoSetup.openOnGitHub": "Auf GitHub öffnen",
 	"bots.repoSetup.retry": "Erneut versuchen",
-	"bots.repoSetup.steps": "Einrichtungsschritte"
+	"bots.repoSetup.steps": "Einrichtungsschritte",
+	"bots.repoSetup.secretsTitle_one": "{{count}} Datei scheint Geheimnisse zu enthalten und würde gepusht",
+	"bots.repoSetup.secretsTitle_other": "{{count}} Dateien scheinen Geheimnisse zu enthalten und würden gepusht",
+	"bots.repoSetup.secretsPublic": "Das Repo ist öffentlich: Jeder könnte sie lesen, und ein Push lässt sich nicht zurücknehmen.",
+	"bots.repoSetup.secretsPrivate": "Jeder mit Zugriff auf das Repo könnte sie lesen, und sie blieben in seiner Historie.",
+	"bots.repoSetup.secretsUseGitignore": "Aktiviere „.gitignore hinzufügen“, um sie auszulassen.",
+	"bots.repoSetup.secretsMove": "Um sie auszulassen, verschiebe sie aus dem Ordner oder trage sie in seine .gitignore ein und komm dann zurück.",
+	"bots.repoSetup.secretsConfirm": "Diese Dateien trotzdem pushen"
 }

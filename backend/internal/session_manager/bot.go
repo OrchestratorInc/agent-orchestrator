@@ -94,6 +94,9 @@ type SessionSource struct {
 	Agent domain.RoleOverride
 	// Env is the repos' environment, merged in repo order.
 	Env map[string]string
+	// repoWorker marks a worker spawned on repos, from its record, so it is
+	// never taken for a scratch worker after its repos or branches are gone.
+	repoWorker bool
 }
 
 // SourceRepo is one repo of a SessionSource.
@@ -116,7 +119,7 @@ func (s SessionSource) WorkRepos() []botrepos.Repo {
 // Scratch reports a scratch worker: a worker with no repo, working in a
 // plain folder.
 func (s SessionSource) Scratch() bool {
-	return s.Kind == domain.KindWorker && len(s.Repos) == 0
+	return s.Kind == domain.KindWorker && len(s.Repos) == 0 && !s.repoWorker
 }
 
 // RepoPath is the clone a single-repo session's worktree came from; empty for
@@ -215,6 +218,12 @@ func (m *Manager) isBotSpawn(ctx context.Context, cfg *ports.SpawnConfig) (bool,
 		parentBot := domain.BotID("")
 		if ok && parent.ProjectID == "" {
 			parentBot = parent.BotID
+		}
+		if parentBot != "" && parent.Kind != domain.KindBot {
+			// A worker inherits its bot's environment, so a plain `ao spawn`
+			// in it would land here: only the bot's home session starts
+			// workers.
+			return false, fmt.Errorf("%w: a bot worker starts from its bot's home session, not from another worker; ask the bot", ErrBotSpawnInvalid)
 		}
 		switch {
 		case cfg.BotID == "":
@@ -378,7 +387,14 @@ func (m *Manager) sessionSource(ctx context.Context, rec domain.SessionRecord) (
 			}
 		}
 	}
-	return m.newSessionSource(bot, rec.Kind, rec.ID, repos, "")
+	src, err := m.newSessionSource(bot, rec.Kind, rec.ID, repos, "")
+	if err != nil {
+		return SessionSource{}, err
+	}
+	// A repo worker's record keeps its branch: it stays a repo worker even
+	// when none of its repos still has that branch.
+	src.repoWorker = rec.Kind == domain.KindWorker && rec.Metadata.Branch != ""
+	return src, nil
 }
 
 func (s SessionSource) promptContext(all []domain.BotRepo) botPromptContext {

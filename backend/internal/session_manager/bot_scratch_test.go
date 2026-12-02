@@ -2,6 +2,7 @@ package sessionmanager
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -99,6 +100,47 @@ func TestBotScratchWorkerKillRemovesAnAOOnlyFolderAndRestoreBringsItBack(t *test
 	if f.st.sessions[worker.ID].IsTerminated {
 		t.Fatal("restored scratch worker still terminated")
 	}
+}
+
+// A real agent's hooks are written while the folder is prepared, so Track
+// records them in .ao-owned.json beside a self-ignoring .claude/.gitignore, as
+// Claude Code's installer does. A scratch worker that wrote nothing still
+// leaves only Orchestrator's files, and kill removes the folder.
+func TestBotScratchWorkerKillRemovesAFolderPreparedByARealAgent(t *testing.T) {
+	f := newBotFixture(t)
+	home := f.spawnHome(t)
+	f.m.agents = singleAgent{agent: &claudeHooksAgent{}}
+	worker := f.spawnWorker(t, home)
+	folder := f.folder(worker.ID)
+	for _, name := range []string{".ao-owned.json", ".claude/settings.local.json", ".claude/.gitignore"} {
+		if _, err := os.Stat(filepath.Join(folder, name)); err != nil {
+			t.Fatalf("prepared folder lacks %s: %v", name, err)
+		}
+	}
+
+	freed, err := f.m.Kill(context.Background(), worker.ID)
+	if err != nil || !freed {
+		t.Fatalf("kill scratch worker: freed %v err %v", freed, err)
+	}
+	if _, err := os.Stat(folder); !os.IsNotExist(err) {
+		entries, _ := os.ReadDir(folder)
+		t.Fatalf("scratch folder with only prepared files still there after kill (%v): %v", entries, err)
+	}
+}
+
+// claudeHooksAgent installs hooks as Claude Code's adapter does: settings in
+// .claude, claimed by a self-ignoring .gitignore carrying AO's sentinel.
+type claudeHooksAgent struct{ fakeAgent }
+
+func (claudeHooksAgent) GetAgentHooks(_ context.Context, cfg ports.WorkspaceHookConfig) error {
+	dir := filepath.Join(cfg.WorkspacePath, ".claude")
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "settings.local.json"), []byte("{}"), 0o600); err != nil {
+		return err
+	}
+	return hookutil.EnsureWorkspaceGitignore(dir, "settings.local.json")
 }
 
 // Scratch work has no git to keep it, so any file of the user's keeps the
@@ -285,5 +327,41 @@ func TestBotPromptsSendRepositoryNeedsToTheUser(t *testing.T) {
 		if strings.Contains(noRepos, unwanted) {
 			t.Errorf("repo-less home prompt has %q:\n%s", unwanted, noRepos)
 		}
+	}
+}
+
+// Whether a worker is scratch comes from its record: a repo worker whose
+// repos left the bot finds none with its branch, and is still no scratch
+// worker, so it never resumes with the scratch prompt.
+func TestBotRepoWorkerWithoutItsReposIsNotScratch(t *testing.T) {
+	f := newBotFixture(t)
+	home := f.spawnHome(t)
+	worker := f.spawnWorker(t, home, "web")
+	f.st.repos["bot-1"] = nil
+
+	src, err := f.m.sessionSource(context.Background(), f.st.sessions[worker.ID])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(src.Repos) != 0 || src.Scratch() {
+		t.Fatalf("repo worker without repos read back as repos %v scratch %v", src.Repos, src.Scratch())
+	}
+	scratch := f.spawnWorker(t, home)
+	if src, err := f.m.sessionSource(context.Background(), f.st.sessions[scratch.ID]); err != nil || !src.Scratch() {
+		t.Fatalf("scratch worker: scratch %v err %v", src.Scratch(), err)
+	}
+}
+
+// A worker inherits its bot's environment, so `ao spawn` inside it names the
+// worker as parent. Only the bot's home session starts workers.
+func TestBotWorkerCannotStartAnotherWorker(t *testing.T) {
+	f := newBotFixture(t)
+	home := f.spawnHome(t)
+	worker := f.spawnWorker(t, home)
+	_, _, _, err := f.m.Spawn(context.Background(), ports.SpawnConfig{
+		Kind: domain.KindWorker, ParentSessionID: worker.ID, Prompt: "nested",
+	})
+	if !errors.Is(err, ErrBotSpawnInvalid) {
+		t.Fatalf("nested worker spawn err = %v", err)
 	}
 }

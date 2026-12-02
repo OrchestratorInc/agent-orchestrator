@@ -88,6 +88,9 @@ type RepoSetupInput struct {
 	// Gitignore adds the suggested .gitignore before the first commit
 	// (default true). The review shows it, so it is never written unseen.
 	Gitignore *bool `json:"gitignore,omitempty"`
+	// PushSecrets is the user's yes to pushing the secret-looking files the
+	// plan lists. Without it, Apply refuses while any would be pushed.
+	PushSecrets bool `json:"pushSecrets,omitempty"`
 }
 
 // RepoFileGroup is one top-level entry of a folder in a commit preview.
@@ -113,6 +116,11 @@ type RepoPlan struct {
 	LeftOut       []RepoFileGroup `json:"leftOut"`
 	// Gitignore is the .gitignore that will be added; empty when none.
 	Gitignore string `json:"gitignore,omitempty"`
+	// Secrets are the files, at any depth, whose names say they likely hold
+	// keys (.env, *.pem, id_rsa, ...) and that would be pushed: in the first
+	// commit, or already committed in a repo that only gets a remote. Apply
+	// refuses while there are any, unless the input says PushSecrets.
+	Secrets []string `json:"secrets"`
 	// Steps are the setup steps Apply will run, in order (the ids of
 	// RepoSetupStep), so the app can show them before and while they run.
 	Steps []string `json:"steps"`
@@ -138,6 +146,22 @@ type RepoSetupResult struct {
 	URL        string          `json:"url,omitempty"`
 	Check      RepoCheck       `json:"check"`
 }
+
+// ErrRepoHasSecrets refuses pushing secret-looking files without the
+// user's yes (RepoSetupInput.PushSecrets).
+var ErrRepoHasSecrets = errors.New("these files look like secrets and would be pushed to GitHub")
+
+// RepoSecretsError is ErrRepoHasSecrets with the files.
+type RepoSecretsError struct {
+	Files []string
+}
+
+func (e *RepoSecretsError) Error() string {
+	return ErrRepoHasSecrets.Error() + ": " + strings.Join(e.Files, ", ")
+}
+
+// Unwrap lets errors.Is match ErrRepoHasSecrets.
+func (e *RepoSecretsError) Unwrap() error { return ErrRepoHasSecrets }
 
 // ErrBotRepoNotReady refuses adding a folder that still has gaps.
 var ErrBotRepoNotReady = errors.New("this folder isn't ready for a bot yet")
@@ -183,7 +207,7 @@ func (s *Service) PlanRepoSetup(ctx context.Context, in RepoSetupInput) (RepoPla
 	if err != nil {
 		return RepoPlan{}, err
 	}
-	plan := RepoPlan{Repository: repository, Private: private, Included: []RepoFileGroup{}, LeftOut: []RepoFileGroup{}, Steps: []string{}}
+	plan := RepoPlan{Repository: repository, Private: private, Included: []RepoFileGroup{}, LeftOut: []RepoFileGroup{}, Steps: []string{}, Secrets: []string{}}
 	withRemote := func() RepoPlan {
 		if facts.OriginURL == "" {
 			plan.Steps = append(plan.Steps, "github_created", "pushed")
@@ -191,6 +215,11 @@ func (s *Service) PlanRepoSetup(ctx context.Context, in RepoSetupInput) (RepoPla
 		return plan
 	}
 	if facts.Kind == FolderRepo {
+		secrets, err := committedSecrets(ctx, facts.Path)
+		if err != nil {
+			return RepoPlan{}, err
+		}
+		plan.Secrets = secrets
 		return withRemote(), nil
 	}
 	plan.NewCommit = true
@@ -247,12 +276,39 @@ func (s *Service) ApplyRepoSetupWithProgress(ctx context.Context, in RepoSetupIn
 	if err != nil {
 		return RepoSetupResult{}, err
 	}
+	gitignore := ""
+	if facts.Kind != FolderRepo && wantGitignore(in) && !facts.HasGitignore {
+		gitignore = facts.SuggestedGitignore
+	}
+	// Checked against the folder as it is now, not the plan the user saw:
+	// a key file added since the review is caught too.
+	if !in.PushSecrets {
+		secrets, err := secretsToPush(ctx, facts, gitignore)
+		if err != nil {
+			return RepoSetupResult{}, err
+		}
+		if len(secrets) > 0 {
+			return RepoSetupResult{}, &RepoSecretsError{Files: secrets}
+		}
+	}
 	steps := []RepoSetupStep{}
+	// undoInit puts the folder back as it was when GitHub fails after this
+	// call made it a repo, so a retry starts from the same plan.
+	undoInit := func() {}
 	if facts.Kind != FolderRepo {
+		kind, dir := facts.Kind, facts.Path
+		undoInit = func() {
+			if gitignore != "" {
+				_ = os.Remove(filepath.Join(dir, ".gitignore"))
+			}
+			if kind == FolderUnborn {
+				_, _ = gitOutput(context.WithoutCancel(ctx), dir, "update-ref", "-d", "HEAD")
+				return
+			}
+			_ = os.RemoveAll(filepath.Join(dir, ".git"))
+		}
 		init := InitFolderInput{Path: facts.Path, Confirm: true, onStep: onStep}
-		gitignore := ""
-		if wantGitignore(in) && !facts.HasGitignore && facts.SuggestedGitignore != "" {
-			gitignore = facts.SuggestedGitignore
+		if gitignore != "" {
 			init.Gitignore = &gitignore
 		}
 		if _, err := s.InitFolder(ctx, init); err != nil {
@@ -274,7 +330,8 @@ func (s *Service) ApplyRepoSetupWithProgress(ctx context.Context, in RepoSetupIn
 	if facts.OriginURL == "" {
 		owner, name, _ := strings.Cut(repository, "/")
 		if _, err := s.SetRemote(ctx, RemoteInput{Path: facts.Path, GitHub: &GitHubRemote{Owner: owner, Name: name, Private: &private}, onStep: onStep}); err != nil {
-			return RepoSetupResult{Steps: steps}, err
+			undoInit()
+			return RepoSetupResult{}, err
 		}
 		visibility := "private"
 		if !private {
@@ -436,8 +493,12 @@ func previewCommit(ctx context.Context, facts FolderFacts, gitignore string, pla
 		_ = rest
 		group := groups[top]
 		if group == nil {
-			group = &RepoFileGroup{Name: top, Dir: dir, Secret: secretName(top)}
+			group = &RepoFileGroup{Name: top, Dir: dir, Secret: secretFile(top)}
 			groups[top] = group
+		}
+		if secretFile(slashBase(rel)) {
+			plan.Secrets = append(plan.Secrets, rel)
+			group.Secret = true
 		}
 		group.Files++
 		plan.IncludedFiles++
@@ -452,7 +513,7 @@ func previewCommit(ctx context.Context, facts FolderFacts, gitignore string, pla
 		dir = dir || strings.HasSuffix(rel, "/")
 		group := left[top]
 		if group == nil {
-			group = &RepoFileGroup{Name: top, Dir: dir, Secret: secretName(top)}
+			group = &RepoFileGroup{Name: top, Dir: dir, Secret: secretFile(top) || secretFile(slashBase(strings.TrimSuffix(rel, "/")))}
 			left[top] = group
 		}
 		group.Files += countFiles(filepath.Join(facts.Path, filepath.FromSlash(strings.TrimSuffix(rel, "/"))))
@@ -502,9 +563,37 @@ func sortedGroups(groups map[string]*RepoFileGroup) []RepoFileGroup {
 	return out
 }
 
-func secretName(name string) bool {
-	lower := strings.ToLower(name)
-	return strings.HasPrefix(lower, ".env") || strings.HasSuffix(lower, ".pem") || strings.HasSuffix(lower, ".key")
+// secretsToPush lists the secret-looking files setting up the folder would
+// push: what its first commit would hold with gitignore added, or what a repo
+// already tracks.
+func secretsToPush(ctx context.Context, facts FolderFacts, gitignore string) ([]string, error) {
+	if facts.Kind == FolderRepo {
+		return committedSecrets(ctx, facts.Path)
+	}
+	if facts.Kind == FolderEmpty {
+		return nil, nil
+	}
+	var preview RepoPlan
+	if err := previewCommit(ctx, facts, gitignore, &preview); err != nil {
+		return nil, err
+	}
+	return preview.Secrets, nil
+}
+
+// committedSecrets lists the secret-looking files a repo already tracks,
+// which a push would send.
+func committedSecrets(ctx context.Context, dir string) ([]string, error) {
+	out, err := gitRaw(ctx, dir, "ls-files", "-z")
+	if err != nil {
+		return nil, fmt.Errorf("list committed files: %w", err)
+	}
+	secrets := []string{}
+	for _, rel := range strings.Split(out, "\x00") {
+		if rel != "" && secretFile(slashBase(rel)) {
+			secrets = append(secrets, rel)
+		}
+	}
+	return secrets, nil
 }
 
 func countLines(s string) int {
@@ -512,4 +601,9 @@ func countLines(s string) int {
 		return 0
 	}
 	return strings.Count(strings.TrimRight(s, "\n"), "\n") + 1
+}
+
+// slashBase is the last element of a slash-separated path git printed.
+func slashBase(rel string) string {
+	return rel[strings.LastIndex(rel, "/")+1:]
 }

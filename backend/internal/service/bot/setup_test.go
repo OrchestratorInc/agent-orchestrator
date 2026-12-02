@@ -3,7 +3,9 @@ package bot
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -40,13 +42,34 @@ func (f *fakeGitHub) run(_ context.Context, _ string, args ...string) (string, e
 		return "acme\n", nil
 	}
 	if len(args) >= 3 && args[0] == "repo" && args[1] == "create" {
-		f.created = append(f.created, strings.Join(args[2:], " "))
+		f.created = append(f.created, strings.Join(args[2:4], " "))
 		bare := filepath.Join(f.root, strings.ReplaceAll(args[2], "/", "_")+".git")
 		runGit(f.t, f.root, "init", "-q", "--bare", bare)
 		runGit(f.t, f.root, "config", "--file", f.global, "url."+bare+".pushInsteadOf", "https://github.com/"+args[2]+".git")
-		return "", nil
+		return "", ghSourcePush(args)
 	}
 	return "", errors.New("unexpected gh " + strings.Join(args, " "))
+}
+
+// ghSourcePush does what `gh repo create --source DIR --remote origin --push`
+// does once the repository exists: add origin and push the current branch.
+func ghSourcePush(args []string) error {
+	source := ""
+	for i, arg := range args {
+		if arg == "--source" && i+1 < len(args) {
+			source = args[i+1]
+		}
+	}
+	if source == "" {
+		return nil
+	}
+	if out, err := exec.Command("git", "-C", source, "remote", "add", "origin", "https://github.com/"+args[2]+".git").CombinedOutput(); err != nil {
+		return fmt.Errorf("%w: %s", err, out)
+	}
+	if out, err := exec.Command("git", "-C", source, "push", "--quiet", "-u", "origin", "HEAD").CombinedOutput(); err != nil {
+		return fmt.Errorf("%w: %s", err, out)
+	}
+	return nil
 }
 
 func newSetupService(t *testing.T, gh *fakeGitHub) (*Service, *fakeStore) {
@@ -220,6 +243,34 @@ func TestApplyRepoSetupCreatesAndPushes(t *testing.T) {
 	}
 }
 
+// gh adds origin once it has created the repository, so a push that fails
+// after that leaves an origin with nothing on it. Apply takes the origin off
+// and undoes its own init, so a retry plans the same steps again and never
+// reports a repo with nothing pushed as set up.
+func TestApplyRepoSetupUndoesItselfWhenThePushFails(t *testing.T) {
+	isolateGit(t)
+	dir := mkdir(t, filepath.Join(t.TempDir(), "proto"))
+	writeFile(t, filepath.Join(dir, "main.go"), "package main\n")
+	svc := New(Deps{Store: newFakeStore(), GH: func(_ context.Context, _ string, args ...string) (string, error) {
+		if len(args) > 1 && args[0] == "repo" && args[1] == "create" {
+			runGit(t, dir, "remote", "add", "origin", "git@github.com:acme/proto.git")
+			return "", errors.New("Permission denied (publickey)")
+		}
+		return "me", nil
+	}})
+	_, err := svc.ApplyRepoSetup(context.Background(), RepoSetupInput{Path: dir, Option: OptionCreateGitHub, Owner: "acme"})
+	if !errors.Is(err, ErrRemotePushFailed) || !strings.Contains(err.Error(), "acme/proto was created on GitHub") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".git")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the failed setup left .git behind: %v", err)
+	}
+	check, err := svc.CheckRepo(context.Background(), dir)
+	if err != nil || check.Ready {
+		t.Fatalf("check after a failed push = %+v, %v", check, err)
+	}
+}
+
 func TestApplyRepoSetupOnALocalRepoOnlyAddsGitHub(t *testing.T) {
 	isolateGit(t)
 	gh := newFakeGitHub(t)
@@ -327,5 +378,83 @@ func TestApplyRepoSetupReportsEachPlannedStep(t *testing.T) {
 	otherPlan, err := svc.PlanRepoSetup(ctx, RepoSetupInput{Path: other, Option: OptionCreateGitHub, Owner: "acme", Gitignore: &no})
 	if err != nil || strings.Join(otherPlan.Steps, ",") != "git_init,first_commit,github_created,pushed" {
 		t.Fatalf("other plan = %+v, %v", otherPlan.Steps, err)
+	}
+}
+
+func TestSecretsAtAnyDepthAreListedAndNeedAYes(t *testing.T) {
+	isolateGit(t)
+	gh := newFakeGitHub(t)
+	svc, _ := newSetupService(t, gh)
+	ctx := context.Background()
+	dir := mkdir(t, filepath.Join(t.TempDir(), "proto"))
+	writeFile(t, filepath.Join(dir, "main.go"), "package main\n")
+	writeFile(t, filepath.Join(dir, "api", ".env"), "KEY=1\n")
+	writeFile(t, filepath.Join(dir, "api", ".env.example"), "KEY=\n")
+	writeFile(t, filepath.Join(dir, "certs", "server.pem"), "-----BEGIN-----\n")
+	writeFile(t, filepath.Join(dir, "deploy", "id_rsa"), "key\n")
+
+	facts, err := svc.InspectFolder(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{".env", "*.pem", "id_rsa"} {
+		if !strings.Contains(facts.SuggestedGitignore, line+"\n") {
+			t.Fatalf("suggested gitignore %q lacks %s", facts.SuggestedGitignore, line)
+		}
+	}
+	if strings.Contains(facts.SuggestedGitignore, ".env.*") {
+		t.Fatalf("an .env.example alone must not add .env.*: %q", facts.SuggestedGitignore)
+	}
+
+	// With the suggested .gitignore (the default) nothing secret is pushed.
+	plan, err := svc.PlanRepoSetup(ctx, RepoSetupInput{Path: dir, Option: OptionCreateGitHub, Owner: "acme"})
+	if err != nil || len(plan.Secrets) != 0 {
+		t.Fatalf("plan with gitignore: secrets %v, %v", plan.Secrets, err)
+	}
+
+	// Without it, every secret-looking file is listed, at any depth.
+	no := false
+	in := RepoSetupInput{Path: dir, Option: OptionCreateGitHub, Owner: "acme", Gitignore: &no}
+	plan, err = svc.PlanRepoSetup(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(plan.Secrets, ","); got != "api/.env,certs/server.pem,deploy/id_rsa" {
+		t.Fatalf("secrets = %s", got)
+	}
+	_, err = svc.ApplyRepoSetup(ctx, in)
+	var secretsErr *RepoSecretsError
+	if !errors.As(err, &secretsErr) || len(secretsErr.Files) != 3 {
+		t.Fatalf("apply without a yes = %v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, ".git")); !errors.Is(statErr, os.ErrNotExist) || len(gh.created) != 0 {
+		t.Fatal("a refused apply must change nothing")
+	}
+	in.PushSecrets = true
+	if res, err := svc.ApplyRepoSetup(ctx, in); err != nil || !res.Check.Ready {
+		t.Fatalf("apply with a yes = %+v, %v", res, err)
+	}
+	if files := runGit(t, dir, "ls-files"); !strings.Contains(files, "api/.env") {
+		t.Fatalf("committed %q", files)
+	}
+}
+
+func TestCommittedSecretsOfALocalRepoNeedAYes(t *testing.T) {
+	isolateGit(t)
+	gh := newFakeGitHub(t)
+	svc, _ := newSetupService(t, gh)
+	ctx := context.Background()
+	dir := mkdir(t, filepath.Join(t.TempDir(), "lib"))
+	writeFile(t, filepath.Join(dir, "config", "credentials.json"), "{}\n")
+	runGit(t, dir, "init", "-q", "-b", "main")
+	runGit(t, dir, "add", "-A")
+	runGit(t, dir, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x")
+	in := RepoSetupInput{Path: dir, Option: OptionCreateGitHub, Owner: "acme"}
+	plan, err := svc.PlanRepoSetup(ctx, in)
+	if err != nil || strings.Join(plan.Secrets, ",") != "config/credentials.json" {
+		t.Fatalf("plan secrets = %v, %v", plan.Secrets, err)
+	}
+	if _, err := svc.ApplyRepoSetup(ctx, in); !errors.Is(err, ErrRepoHasSecrets) || len(gh.created) != 0 {
+		t.Fatalf("apply = %v (created %v)", err, gh.created)
 	}
 }

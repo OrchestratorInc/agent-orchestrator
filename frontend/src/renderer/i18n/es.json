@@ -6494,5 +6494,13 @@
 	"bots.repoSetup.readyNote": "Cualquier bot puede usar {{name}} ahora",
 	"bots.repoSetup.openOnGitHub": "Abrir en GitHub",
 	"bots.repoSetup.retry": "Reintentar",
-	"bots.repoSetup.steps": "Pasos de configuración"
+	"bots.repoSetup.steps": "Pasos de configuración",
+	"bots.repoSetup.secretsTitle_one": "{{count}} archivo parece contener secretos y se subiría",
+	"bots.repoSetup.secretsTitle_many": "{{count}} archivos parecen contener secretos y se subirían",
+	"bots.repoSetup.secretsTitle_other": "{{count}} archivos parecen contener secretos y se subirían",
+	"bots.repoSetup.secretsPublic": "El repo es público: cualquiera podría leerlos y un push no se puede deshacer.",
+	"bots.repoSetup.secretsPrivate": "Cualquiera con acceso al repo podría leerlos y quedarían en su historial.",
+	"bots.repoSetup.secretsUseGitignore": "Marca Añadir un .gitignore para excluirlos.",
+	"bots.repoSetup.secretsMove": "Para excluirlos, sácalos de la carpeta o añádelos a su .gitignore y vuelve.",
+	"bots.repoSetup.secretsConfirm": "Subir estos archivos de todos modos"
 }

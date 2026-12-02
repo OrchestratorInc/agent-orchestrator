@@ -6279,5 +6279,12 @@
 	"bots.repoSetup.readyNote": "现在任何机器人都可以使用 {{name}}",
 	"bots.repoSetup.openOnGitHub": "在 GitHub 上打开",
 	"bots.repoSetup.retry": "重试",
-	"bots.repoSetup.steps": "设置步骤"
+	"bots.repoSetup.steps": "设置步骤",
+	"bots.repoSetup.secretsTitle_one": "{{count}} 个文件可能含有机密，将被推送",
+	"bots.repoSetup.secretsTitle_other": "{{count}} 个文件可能含有机密，将被推送",
+	"bots.repoSetup.secretsPublic": "该仓库是公开的：任何人都能读取，推送后无法撤回。",
+	"bots.repoSetup.secretsPrivate": "任何有仓库访问权限的人都能读取，并且会留在历史记录中。",
+	"bots.repoSetup.secretsUseGitignore": "勾选“添加 .gitignore”即可排除它们。",
+	"bots.repoSetup.secretsMove": "要排除它们，请将其移出文件夹或加入 .gitignore，然后返回。",
+	"bots.repoSetup.secretsConfirm": "仍然推送这些文件"
 }

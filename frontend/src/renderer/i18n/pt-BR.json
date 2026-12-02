@@ -6494,5 +6494,13 @@
 	"bots.repoSetup.readyNote": "Qualquer bot pode usar {{name}} agora",
 	"bots.repoSetup.openOnGitHub": "Abrir no GitHub",
 	"bots.repoSetup.retry": "Tentar novamente",
-	"bots.repoSetup.steps": "Etapas de configuração"
+	"bots.repoSetup.steps": "Etapas de configuração",
+	"bots.repoSetup.secretsTitle_one": "{{count}} arquivo parece conter segredos e seria enviado",
+	"bots.repoSetup.secretsTitle_many": "{{count}} arquivos parecem conter segredos e seriam enviados",
+	"bots.repoSetup.secretsTitle_other": "{{count}} arquivos parecem conter segredos e seriam enviados",
+	"bots.repoSetup.secretsPublic": "O repo é público: qualquer pessoa poderia lê-los, e um envio não pode ser desfeito.",
+	"bots.repoSetup.secretsPrivate": "Qualquer pessoa com acesso ao repo poderia lê-los, e eles ficariam no histórico.",
+	"bots.repoSetup.secretsUseGitignore": "Marque Adicionar um .gitignore para deixá-los de fora.",
+	"bots.repoSetup.secretsMove": "Para deixá-los de fora, mova-os para fora da pasta ou adicione-os ao .gitignore e volte.",
+	"bots.repoSetup.secretsConfirm": "Enviar estes arquivos mesmo assim"
 }

@@ -6277,5 +6277,12 @@
 	"bots.repoSetup.readyNote": "Artık her bot {{name}} kullanabilir",
 	"bots.repoSetup.openOnGitHub": "GitHub'da aç",
 	"bots.repoSetup.retry": "Tekrar dene",
-	"bots.repoSetup.steps": "Kurulum adımları"
+	"bots.repoSetup.steps": "Kurulum adımları",
+	"bots.repoSetup.secretsTitle_one": "{{count}} dosya gizli bilgi içeriyor gibi görünüyor ve gönderilecek",
+	"bots.repoSetup.secretsTitle_other": "{{count}} dosya gizli bilgi içeriyor gibi görünüyor ve gönderilecek",
+	"bots.repoSetup.secretsPublic": "Depo herkese açık: herkes okuyabilir ve gönderim geri alınamaz.",
+	"bots.repoSetup.secretsPrivate": "Depoya erişimi olan herkes okuyabilir ve geçmişte kalırlar.",
+	"bots.repoSetup.secretsUseGitignore": "Dışarıda bırakmak için .gitignore ekle seçeneğini işaretleyin.",
+	"bots.repoSetup.secretsMove": "Dışarıda bırakmak için klasörden taşıyın ya da .gitignore'a ekleyip geri dönün.",
+	"bots.repoSetup.secretsConfirm": "Bu dosyaları yine de gönder"
 }

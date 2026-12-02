@@ -13,7 +13,7 @@ const { plans, apply, openExternal, state } = vi.hoisted(() => ({
 vi.mock("../../hooks/useBots", () => ({
 	useBotRepoPlan: (input: BotRepoSetupInput, enabled: boolean) => {
 		plans(input, enabled);
-		return { data: enabled ? state.plan : undefined, isError: false, error: null };
+		return { data: enabled ? state.plan : undefined, isError: false, error: null, isFetching: false };
 	},
 	applyBotRepoSetup: apply,
 }));
@@ -73,6 +73,7 @@ describe("BotRepoSetupQueue", () => {
 			leftOut: [{ name: "node_modules", dir: true, files: 900 }, { name: ".env.local", dir: false, files: 1, secret: true }],
 			gitignore: "node_modules/\n.env.local\n",
 			steps: ["git_init", "gitignore", "first_commit", "github_created", "pushed"],
+			secrets: [],
 		};
 	});
 
@@ -111,7 +112,7 @@ describe("BotRepoSetupQueue", () => {
 		await userEvent.click(within(review).getByRole("checkbox", { name: "Add a .gitignore" }));
 		await userEvent.click(within(review).getByRole("button", { name: "Create and push" }));
 		expect(apply).toHaveBeenCalledWith(
-			{ path: "/src/scratch", option: "create_github", owner: "me", name: "proto", private: true, gitignore: false },
+			{ path: "/src/scratch", option: "create_github", owner: "me", name: "proto", private: true, gitignore: false, pushSecrets: false },
 			expect.any(Function),
 		);
 		expect(onReady).not.toHaveBeenCalled();
@@ -215,6 +216,35 @@ describe("BotRepoSetupQueue", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Create and push" }));
 		await userEvent.click(await screen.findByRole("button", { name: "Back" }));
 		expect(screen.getByRole("group", { name: "Review before pushing scratch" })).toBeInTheDocument();
+	});
+
+	it("lists secret-looking files that would be pushed and needs a yes before pushing them", async () => {
+		state.plan = { ...state.plan!, secrets: ["api/.env", "certs/server.pem"] };
+		apply.mockImplementation((async (input) => pushed(input.path, "scratch", "me/scratch")) as Apply);
+		render(<BotRepoSetupQueue items={[{ path: "/src/scratch", check: notGit("/src/scratch", "scratch") }]} onReady={vi.fn()} onPickOther={vi.fn()} />);
+		await userEvent.keyboard("a");
+		const review = screen.getByRole("group", { name: "Review before pushing scratch" });
+		const warning = review.querySelector("[data-bot-repo-secrets]") as HTMLElement;
+		expect(warning).toHaveTextContent("2 files look like they hold secrets and would be pushed");
+		expect(within(warning).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["api/.env", "certs/server.pem"]);
+		const create = within(review).getByRole("button", { name: "Create and push" });
+		expect(create).toBeDisabled();
+
+		await userEvent.click(within(review).getByRole("checkbox", { name: "Push these files anyway" }));
+		expect(create).toBeEnabled();
+		await userEvent.click(create);
+		expect(apply).toHaveBeenCalledWith(expect.objectContaining({ pushSecrets: true }), expect.any(Function));
+	});
+
+	it("warns that a public repo shows the secrets to anyone, and points at the .gitignore when it's unticked", async () => {
+		state.plan = { ...state.plan!, secrets: ["api/.env"] };
+		render(<BotRepoSetupQueue items={[{ path: "/src/scratch", check: notGit("/src/scratch", "scratch") }]} onReady={vi.fn()} onPickOther={vi.fn()} />);
+		await userEvent.keyboard("a");
+		const review = screen.getByRole("group", { name: "Review before pushing scratch" });
+		await userEvent.click(within(review).getByRole("checkbox", { name: "Add a .gitignore" }));
+		const warning = review.querySelector("[data-bot-repo-secrets]") as HTMLElement;
+		expect(warning).toHaveTextContent("Tick Add a .gitignore to leave them out.");
+		expect(warning).toHaveTextContent("Anyone with access to the repo could read them");
 	});
 
 	it("asks for the owner when gh lists none, and waits for it before previewing", async () => {

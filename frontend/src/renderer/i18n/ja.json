@@ -6297,5 +6297,12 @@
 	"bots.repoSetup.readyNote": "どのボットも {{name}} を使えるようになりました",
 	"bots.repoSetup.openOnGitHub": "GitHub で開く",
 	"bots.repoSetup.retry": "再試行",
-	"bots.repoSetup.steps": "設定の手順"
+	"bots.repoSetup.steps": "設定の手順",
+	"bots.repoSetup.secretsTitle_one": "{{count}} 個のファイルに機密情報が含まれている可能性があり、プッシュされます",
+	"bots.repoSetup.secretsTitle_other": "{{count}} 個のファイルに機密情報が含まれている可能性があり、プッシュされます",
+	"bots.repoSetup.secretsPublic": "このリポジトリは公開です。誰でも読めるようになり、プッシュは取り消せません。",
+	"bots.repoSetup.secretsPrivate": "リポジトリにアクセスできる人は誰でも読めるようになり、履歴に残ります。",
+	"bots.repoSetup.secretsUseGitignore": "「.gitignore を追加」をオンにすると除外できます。",
+	"bots.repoSetup.secretsMove": "除外するには、フォルダーの外に移動するか .gitignore に追加してから戻ってください。",
+	"bots.repoSetup.secretsConfirm": "それでもこれらのファイルをプッシュする"
 }
