@@ -111,7 +111,7 @@ func TestStartPlacesAttachTheirErrorID(t *testing.T) {
 		d.openProcess = func(context.Context, LaunchConfig, func(context.Context) (map[string]string, error)) (*process, error) {
 			return reconnectedProcess(nil, func() error { return errors.New("host did not stop") }), nil
 		}
-		requireStartID(t, "stop failed", start(d, ports.ChatStartConfig{}), errid.ChatdriverAcpStaleHostStopRecoveryInconclusive)
+		requireStartID(t, "stop failed", start(d, ports.ChatStartConfig{}), errid.ChatdriverAcpStaleHostStopStaleHostStopFailed)
 	})
 
 	t.Run("Initialize", func(t *testing.T) {
@@ -139,17 +139,17 @@ func TestStartPlacesAttachTheirErrorID(t *testing.T) {
 			AdditionalDirectories: &acpsdk.SessionAdditionalDirectoriesCapabilities{},
 		}}}
 		err := start(errorIDDriver(t, agent, Config{}), ports.ChatStartConfig{AdditionalDirectories: []string{"relative"}})
-		requireStartID(t, "relative directory", err, errid.ChatdriverAcpDirectoriesResolve)
+		requireStartID(t, "relative directory", err, errid.ChatdriverAcpDirectoriesResolveDirectoryInvalid)
 	})
 
 	t.Run("MCPServersNormalize", func(t *testing.T) {
 		err := start(errorIDDriver(t, &fakeAgent{}, Config{}), ports.ChatStartConfig{MCPServers: []ports.ChatMCPServerConfig{{Name: ""}}})
-		requireStartID(t, "unnamed server", err, errid.ChatdriverAcpMCPServersNormalize)
+		requireStartID(t, "unnamed server", err, errid.ChatdriverAcpMCPServersNormalizeMCPServerInvalid)
 	})
 
 	t.Run("SessionNew", func(t *testing.T) {
 		agent := &fakeAgent{newErr: &acpsdk.RequestError{Code: -32602, Message: "cwd is not allowed"}}
-		requireStartID(t, "agent refused", start(errorIDDriver(t, agent, Config{}), ports.ChatStartConfig{}), errid.ChatdriverAcpSessionNewAgentError)
+		requireStartID(t, "agent refused", start(errorIDDriver(t, agent, Config{}), ports.ChatStartConfig{}), errid.ChatdriverAcpSessionNewAgentInvalidParams)
 	})
 
 	t.Run("LaunchOptionsApply", func(t *testing.T) {

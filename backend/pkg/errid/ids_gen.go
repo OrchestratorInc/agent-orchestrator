@@ -339,6 +339,8 @@ const (
 	ChatdriverAcpSettingsValidatePermissionModeUnsupported ID = "1200000227"
 	// Checking the chat start's model, effort and permission settings failed. The agent does not support the requested effort level.
 	ChatdriverAcpSettingsValidateEffortUnsupported ID = "1200000228"
+	// Checking the chat start's model, effort and permission settings failed. The agent or its binding rejects the requested model: not offered, or not in a form it accepts.
+	ChatdriverAcpSettingsValidateModelRejected ID = "1200000237"
 	// The agent cannot honor a read-only chat start. Cause unknown.
 	ChatdriverAcpReadOnlyCheck ID = "1200000300"
 	// The agent cannot honor a read-only chat start. The agent cannot run the way the session asks, for example read-only.
@@ -364,6 +366,8 @@ const (
 	// Starting the agent process, or AO's chat host for it, failed. A chat host from an earlier start is still there and AO could not safely reuse or replace it.
 	ChatdriverAcpProcessOpenRecoveryInconclusive ID = "1200000424"
 	// Starting the agent process, or AO's chat host for it, failed. The agent's chat connection could not be set up.
+	//
+	// Deprecated: this ID is retired.
 	ChatdriverAcpProcessOpenDriverUnavailable ID = "1200000425"
 	// Stopping a chat host that never finished an earlier start failed. Cause unknown.
 	ChatdriverAcpStaleHostStop ID = "1200000500"
@@ -372,7 +376,11 @@ const (
 	// Stopping a chat host that never finished an earlier start failed. The operation was stopped on purpose before it finished.
 	ChatdriverAcpStaleHostStopCancelled ID = "1200000502"
 	// Stopping a chat host that never finished an earlier start failed. A chat host from an earlier start is still there and AO could not safely reuse or replace it.
+	//
+	// Deprecated: this ID is retired.
 	ChatdriverAcpStaleHostStopRecoveryInconclusive ID = "1200000524"
+	// Stopping a chat host that never finished an earlier start failed. A chat host that never finished starting could not be stopped.
+	ChatdriverAcpStaleHostStopStaleHostStopFailed ID = "1200000543"
 	// The agent's ACP initialize handshake failed. Cause unknown.
 	ChatdriverAcpInitialize ID = "1200000600"
 	// The agent's ACP initialize handshake failed. The operation did not finish in the time allowed.
@@ -386,23 +394,53 @@ const (
 	// The agent's ACP initialize handshake failed. The agent exited before it answered.
 	ChatdriverAcpInitializeAgentExited ID = "1200000620"
 	// The agent's ACP initialize handshake failed. The agent answered the request with an error.
+	//
+	// Deprecated: this ID is retired.
 	ChatdriverAcpInitializeAgentError ID = "1200000621"
 	// The agent's ACP initialize handshake failed. The agent does not speak the protocol version or feature AO needs.
+	//
+	// Deprecated: this ID is retired.
 	ChatdriverAcpInitializeIncompatible ID = "1200000622"
 	// The agent's ACP initialize handshake failed. A chat host from an earlier start is still there and AO could not safely reuse or replace it.
+	//
+	// Deprecated: this ID is retired.
 	ChatdriverAcpInitializeRecoveryInconclusive ID = "1200000624"
+	// The agent's ACP initialize handshake failed. The agent does not implement a method AO called (JSON-RPC -32601).
+	ChatdriverAcpInitializeAgentMethodNotFound ID = "1200000631"
+	// The agent's ACP initialize handshake failed. The agent rejected the parameters AO sent (JSON-RPC -32602).
+	ChatdriverAcpInitializeAgentInvalidParams ID = "1200000632"
+	// The agent's ACP initialize handshake failed. The agent reported a failure of its own (JSON-RPC -32603).
+	ChatdriverAcpInitializeAgentInternalError ID = "1200000633"
+	// The agent's ACP initialize handshake failed. The agent has no record of the conversation or resource AO named (JSON-RPC -32002).
+	ChatdriverAcpInitializeAgentResourceNotFound ID = "1200000634"
+	// The agent's ACP initialize handshake failed. The agent answered with a JSON-RPC error code AO does not classify.
+	ChatdriverAcpInitializeAgentErrorOtherCode ID = "1200000635"
+	// The agent's ACP initialize handshake failed. AO's binding refused the agent's initialize answer: its version or capabilities are not what AO needs.
+	ChatdriverAcpInitializeAgentHandshakeRejected ID = "1200000636"
+	// The agent's ACP initialize handshake failed. The surviving chat host's record of its agent's handshake is incomplete.
+	ChatdriverAcpInitializeHostStateIncomplete ID = "1200000644"
+	// The agent's ACP initialize handshake failed. The surviving chat host's record of its agent's handshake cannot be decoded.
+	ChatdriverAcpInitializeHostStateUnreadable ID = "1200000645"
 	// A new chat start found a chat host that already holds a session. Cause unknown.
 	ChatdriverAcpFreshStartCheck ID = "1200000700"
 	// A new chat start found a chat host that already holds a session. A chat host from an earlier start is still there and AO could not safely reuse or replace it.
 	ChatdriverAcpFreshStartCheckRecoveryInconclusive ID = "1200000724"
 	// Working out the extra folders the agent may use failed. Cause unknown.
 	ChatdriverAcpDirectoriesResolve ID = "1200000800"
+	// Working out the extra folders the agent may use failed. The OS refused access to a file, folder or action.
+	ChatdriverAcpDirectoriesResolvePermissionDenied ID = "1200000803"
+	// Working out the extra folders the agent may use failed. A file or folder that should exist does not.
+	ChatdriverAcpDirectoriesResolveNotFound ID = "1200000807"
 	// Working out the extra folders the agent may use failed. The agent cannot run the way the session asks, for example read-only.
 	ChatdriverAcpDirectoriesResolveCapabilityUnavailable ID = "1200000826"
+	// Working out the extra folders the agent may use failed. AO passed an extra folder that is not an absolute path to a folder.
+	ChatdriverAcpDirectoriesResolveDirectoryInvalid ID = "1200000840"
 	// Checking the MCP servers to hand the agent failed. Cause unknown.
 	ChatdriverAcpMCPServersNormalize ID = "1200000900"
 	// Checking the MCP servers to hand the agent failed. The agent cannot run the way the session asks, for example read-only.
 	ChatdriverAcpMCPServersNormalizeCapabilityUnavailable ID = "1200000926"
+	// Checking the MCP servers to hand the agent failed. AO built an MCP server entry with no name, command or URL, or with an unknown transport.
+	ChatdriverAcpMCPServersNormalizeMCPServerInvalid ID = "1200000941"
 	// Opening a new ACP session (session/new) failed. Cause unknown.
 	ChatdriverAcpSessionNew ID = "1200001000"
 	// Opening a new ACP session (session/new) failed. The operation did not finish in the time allowed.
@@ -416,9 +454,21 @@ const (
 	// Opening a new ACP session (session/new) failed. The agent exited before it answered.
 	ChatdriverAcpSessionNewAgentExited ID = "1200001020"
 	// Opening a new ACP session (session/new) failed. The agent answered the request with an error.
+	//
+	// Deprecated: this ID is retired.
 	ChatdriverAcpSessionNewAgentError ID = "1200001021"
 	// Opening a new ACP session (session/new) failed. The agent opened a session but returned no session ID.
 	ChatdriverAcpSessionNewNoSessionID ID = "1200001029"
+	// Opening a new ACP session (session/new) failed. The agent does not implement a method AO called (JSON-RPC -32601).
+	ChatdriverAcpSessionNewAgentMethodNotFound ID = "1200001031"
+	// Opening a new ACP session (session/new) failed. The agent rejected the parameters AO sent (JSON-RPC -32602).
+	ChatdriverAcpSessionNewAgentInvalidParams ID = "1200001032"
+	// Opening a new ACP session (session/new) failed. The agent reported a failure of its own (JSON-RPC -32603).
+	ChatdriverAcpSessionNewAgentInternalError ID = "1200001033"
+	// Opening a new ACP session (session/new) failed. The agent has no record of the conversation or resource AO named (JSON-RPC -32002).
+	ChatdriverAcpSessionNewAgentResourceNotFound ID = "1200001034"
+	// Opening a new ACP session (session/new) failed. The agent answered with a JSON-RPC error code AO does not classify.
+	ChatdriverAcpSessionNewAgentErrorOtherCode ID = "1200001035"
 	// Applying the agent's launch session options failed. Cause unknown.
 	ChatdriverAcpLaunchOptionsApply ID = "1200001100"
 	// Applying the agent's launch session options failed. The operation did not finish in the time allowed.
@@ -427,12 +477,32 @@ const (
 	ChatdriverAcpLaunchOptionsApplyCancelled ID = "1200001102"
 	// Applying the agent's launch session options failed. The account with an outside service is signed out or its sign-in expired.
 	ChatdriverAcpLaunchOptionsApplyNotSignedIn ID = "1200001115"
+	// Applying the agent's launch session options failed. An outside service refused the request because of its rate or usage limit.
+	ChatdriverAcpLaunchOptionsApplyRateLimited ID = "1200001116"
 	// Applying the agent's launch session options failed. The agent exited before it answered.
 	ChatdriverAcpLaunchOptionsApplyAgentExited ID = "1200001120"
 	// Applying the agent's launch session options failed. The agent answered the request with an error.
+	//
+	// Deprecated: this ID is retired.
 	ChatdriverAcpLaunchOptionsApplyAgentError ID = "1200001121"
 	// Applying the agent's launch session options failed. The agent cannot run the way the session asks, for example read-only.
 	ChatdriverAcpLaunchOptionsApplyCapabilityUnavailable ID = "1200001126"
+	// Applying the agent's launch session options failed. The agent does not implement a method AO called (JSON-RPC -32601).
+	ChatdriverAcpLaunchOptionsApplyAgentMethodNotFound ID = "1200001131"
+	// Applying the agent's launch session options failed. The agent rejected the parameters AO sent (JSON-RPC -32602).
+	ChatdriverAcpLaunchOptionsApplyAgentInvalidParams ID = "1200001132"
+	// Applying the agent's launch session options failed. The agent reported a failure of its own (JSON-RPC -32603).
+	ChatdriverAcpLaunchOptionsApplyAgentInternalError ID = "1200001133"
+	// Applying the agent's launch session options failed. The agent has no record of the conversation or resource AO named (JSON-RPC -32002).
+	ChatdriverAcpLaunchOptionsApplyAgentResourceNotFound ID = "1200001134"
+	// Applying the agent's launch session options failed. The agent answered with a JSON-RPC error code AO does not classify.
+	ChatdriverAcpLaunchOptionsApplyAgentErrorOtherCode ID = "1200001135"
+	// Applying the agent's launch session options failed. The agent or its binding rejects the requested model: not offered, or not in a form it accepts.
+	ChatdriverAcpLaunchOptionsApplyModelRejected ID = "1200001137"
+	// Applying the agent's launch session options failed. The agent does not advertise a session option, or a value of it, that AO needs to set.
+	ChatdriverAcpLaunchOptionsApplyOptionNotAdvertised ID = "1200001138"
+	// Applying the agent's launch session options failed. The agent cannot change a session setting AO needs to set.
+	ChatdriverAcpLaunchOptionsApplySetterUnsupported ID = "1200001139"
 	// Applying the start's model, effort and permission mode failed. Cause unknown.
 	ChatdriverAcpInitialSettingsApply ID = "1200001200"
 	// Applying the start's model, effort and permission mode failed. The operation did not finish in the time allowed.
@@ -441,9 +511,13 @@ const (
 	ChatdriverAcpInitialSettingsApplyCancelled ID = "1200001202"
 	// Applying the start's model, effort and permission mode failed. The account with an outside service is signed out or its sign-in expired.
 	ChatdriverAcpInitialSettingsApplyNotSignedIn ID = "1200001215"
+	// Applying the start's model, effort and permission mode failed. An outside service refused the request because of its rate or usage limit.
+	ChatdriverAcpInitialSettingsApplyRateLimited ID = "1200001216"
 	// Applying the start's model, effort and permission mode failed. The agent exited before it answered.
 	ChatdriverAcpInitialSettingsApplyAgentExited ID = "1200001220"
 	// Applying the start's model, effort and permission mode failed. The agent answered the request with an error.
+	//
+	// Deprecated: this ID is retired.
 	ChatdriverAcpInitialSettingsApplyAgentError ID = "1200001221"
 	// Applying the start's model, effort and permission mode failed. The agent cannot run the way the session asks, for example read-only.
 	ChatdriverAcpInitialSettingsApplyCapabilityUnavailable ID = "1200001226"
@@ -451,6 +525,120 @@ const (
 	ChatdriverAcpInitialSettingsApplyPermissionModeUnsupported ID = "1200001227"
 	// Applying the start's model, effort and permission mode failed. The agent does not support the requested effort level.
 	ChatdriverAcpInitialSettingsApplyEffortUnsupported ID = "1200001228"
+	// Applying the start's model, effort and permission mode failed. The agent does not implement a method AO called (JSON-RPC -32601).
+	ChatdriverAcpInitialSettingsApplyAgentMethodNotFound ID = "1200001231"
+	// Applying the start's model, effort and permission mode failed. The agent rejected the parameters AO sent (JSON-RPC -32602).
+	ChatdriverAcpInitialSettingsApplyAgentInvalidParams ID = "1200001232"
+	// Applying the start's model, effort and permission mode failed. The agent reported a failure of its own (JSON-RPC -32603).
+	ChatdriverAcpInitialSettingsApplyAgentInternalError ID = "1200001233"
+	// Applying the start's model, effort and permission mode failed. The agent has no record of the conversation or resource AO named (JSON-RPC -32002).
+	ChatdriverAcpInitialSettingsApplyAgentResourceNotFound ID = "1200001234"
+	// Applying the start's model, effort and permission mode failed. The agent answered with a JSON-RPC error code AO does not classify.
+	ChatdriverAcpInitialSettingsApplyAgentErrorOtherCode ID = "1200001235"
+	// Applying the start's model, effort and permission mode failed. The agent or its binding rejects the requested model: not offered, or not in a form it accepts.
+	ChatdriverAcpInitialSettingsApplyModelRejected ID = "1200001237"
+	// Applying the start's model, effort and permission mode failed. The agent does not advertise a session option, or a value of it, that AO needs to set.
+	ChatdriverAcpInitialSettingsApplyOptionNotAdvertised ID = "1200001238"
+	// Building the agent's launch command and environment for its chat host failed. Cause unknown.
+	ChatdriverAcpLaunchPrepare ID = "1200001300"
+	// Building the agent's launch command and environment for its chat host failed. The operation did not finish in the time allowed.
+	ChatdriverAcpLaunchPrepareTimeout ID = "1200001301"
+	// Building the agent's launch command and environment for its chat host failed. The operation was stopped on purpose before it finished.
+	ChatdriverAcpLaunchPrepareCancelled ID = "1200001302"
+	// Building the agent's launch command and environment for its chat host failed. The OS refused access to a file, folder or action.
+	ChatdriverAcpLaunchPreparePermissionDenied ID = "1200001303"
+	// Building the agent's launch command and environment for its chat host failed. The file or disk can be read but not written.
+	ChatdriverAcpLaunchPrepareReadOnly ID = "1200001304"
+	// Building the agent's launch command and environment for its chat host failed. There is no free space or quota left on the disk.
+	ChatdriverAcpLaunchPrepareDiskFull ID = "1200001305"
+	// Building the agent's launch command and environment for its chat host failed. A file path is longer than the OS allows.
+	ChatdriverAcpLaunchPreparePathTooLong ID = "1200001306"
+	// Building the agent's launch command and environment for its chat host failed. A file or folder that should exist does not.
+	ChatdriverAcpLaunchPrepareNotFound ID = "1200001307"
+	// Building the agent's launch command and environment for its chat host failed. A program AO needs to run is not installed or not on the PATH.
+	ChatdriverAcpLaunchPrepareBinaryMissing ID = "1200001311"
+	// Building the agent's launch command and environment for its chat host failed. The account with an outside service is signed out or its sign-in expired.
+	ChatdriverAcpLaunchPrepareNotSignedIn ID = "1200001315"
+	// Building the agent's launch command and environment for its chat host failed. The agent's binding produced no launch command.
+	ChatdriverAcpLaunchPrepareLaunchCommandEmpty ID = "1200001342"
+	// The chat resume request has no usable stored conversation ID or workspace path. Cause unknown.
+	ChatdriverAcpResumeRequestCheck ID = "1200001400"
+	// The chat resume request has no usable stored conversation ID or workspace path. The start request is malformed.
+	ChatdriverAcpResumeRequestCheckInvalidRequest ID = "1200001430"
+	// The chat resume request has no usable stored conversation ID or workspace path. AO has no usable stored conversation ID to resume.
+	ChatdriverAcpResumeRequestCheckConversationIDMissing ID = "1200001450"
+	// Taking over the conversation a surviving chat host still holds failed. Cause unknown.
+	ChatdriverAcpLiveSessionAdopt ID = "1200001500"
+	// Taking over the conversation a surviving chat host still holds failed. The surviving chat host's record of its agent's handshake is incomplete.
+	ChatdriverAcpLiveSessionAdoptHostStateIncomplete ID = "1200001544"
+	// Taking over the conversation a surviving chat host still holds failed. The surviving chat host's record of its agent's handshake cannot be decoded.
+	ChatdriverAcpLiveSessionAdoptHostStateUnreadable ID = "1200001545"
+	// Taking over the conversation a surviving chat host still holds failed. The surviving chat host holds a different conversation than the one AO resumes.
+	ChatdriverAcpLiveSessionAdoptLiveSessionMismatch ID = "1200001546"
+	// Taking over the conversation a surviving chat host still holds failed. The surviving agent runs with settings the resume asks to change.
+	ChatdriverAcpLiveSessionAdoptLiveSettingsConflict ID = "1200001547"
+	// The agent cannot restore a stored conversation. Cause unknown.
+	ChatdriverAcpRestoreSupportCheck ID = "1200001600"
+	// The agent cannot restore a stored conversation. The agent can neither load nor resume a stored conversation.
+	ChatdriverAcpRestoreSupportCheckRestoreUnsupported ID = "1200001649"
+	// Loading the stored conversation (session/load) failed. Cause unknown.
+	ChatdriverAcpSessionLoad ID = "1200001700"
+	// Loading the stored conversation (session/load) failed. The operation did not finish in the time allowed.
+	ChatdriverAcpSessionLoadTimeout ID = "1200001701"
+	// Loading the stored conversation (session/load) failed. The operation was stopped on purpose before it finished.
+	ChatdriverAcpSessionLoadCancelled ID = "1200001702"
+	// Loading the stored conversation (session/load) failed. The account with an outside service is signed out or its sign-in expired.
+	ChatdriverAcpSessionLoadNotSignedIn ID = "1200001715"
+	// Loading the stored conversation (session/load) failed. An outside service refused the request because of its rate or usage limit.
+	ChatdriverAcpSessionLoadRateLimited ID = "1200001716"
+	// Loading the stored conversation (session/load) failed. The agent exited before it answered.
+	ChatdriverAcpSessionLoadAgentExited ID = "1200001720"
+	// Loading the stored conversation (session/load) failed. The agent does not implement a method AO called (JSON-RPC -32601).
+	ChatdriverAcpSessionLoadAgentMethodNotFound ID = "1200001731"
+	// Loading the stored conversation (session/load) failed. The agent rejected the parameters AO sent (JSON-RPC -32602).
+	ChatdriverAcpSessionLoadAgentInvalidParams ID = "1200001732"
+	// Loading the stored conversation (session/load) failed. The agent reported a failure of its own (JSON-RPC -32603).
+	ChatdriverAcpSessionLoadAgentInternalError ID = "1200001733"
+	// Loading the stored conversation (session/load) failed. The agent has no record of the conversation or resource AO named (JSON-RPC -32002).
+	ChatdriverAcpSessionLoadAgentResourceNotFound ID = "1200001734"
+	// Loading the stored conversation (session/load) failed. The agent answered with a JSON-RPC error code AO does not classify.
+	ChatdriverAcpSessionLoadAgentErrorOtherCode ID = "1200001735"
+	// Loading the stored conversation (session/load) failed. The agent could not replay the stored conversation.
+	ChatdriverAcpSessionLoadHistoryLoadFailed ID = "1200001748"
+	// Resuming the stored conversation (session/resume) failed. Cause unknown.
+	ChatdriverAcpSessionResume ID = "1200001800"
+	// Resuming the stored conversation (session/resume) failed. The operation did not finish in the time allowed.
+	ChatdriverAcpSessionResumeTimeout ID = "1200001801"
+	// Resuming the stored conversation (session/resume) failed. The operation was stopped on purpose before it finished.
+	ChatdriverAcpSessionResumeCancelled ID = "1200001802"
+	// Resuming the stored conversation (session/resume) failed. The account with an outside service is signed out or its sign-in expired.
+	ChatdriverAcpSessionResumeNotSignedIn ID = "1200001815"
+	// Resuming the stored conversation (session/resume) failed. An outside service refused the request because of its rate or usage limit.
+	ChatdriverAcpSessionResumeRateLimited ID = "1200001816"
+	// Resuming the stored conversation (session/resume) failed. The agent exited before it answered.
+	ChatdriverAcpSessionResumeAgentExited ID = "1200001820"
+	// Resuming the stored conversation (session/resume) failed. The agent does not implement a method AO called (JSON-RPC -32601).
+	ChatdriverAcpSessionResumeAgentMethodNotFound ID = "1200001831"
+	// Resuming the stored conversation (session/resume) failed. The agent rejected the parameters AO sent (JSON-RPC -32602).
+	ChatdriverAcpSessionResumeAgentInvalidParams ID = "1200001832"
+	// Resuming the stored conversation (session/resume) failed. The agent reported a failure of its own (JSON-RPC -32603).
+	ChatdriverAcpSessionResumeAgentInternalError ID = "1200001833"
+	// Resuming the stored conversation (session/resume) failed. The agent has no record of the conversation or resource AO named (JSON-RPC -32002).
+	ChatdriverAcpSessionResumeAgentResourceNotFound ID = "1200001834"
+	// Resuming the stored conversation (session/resume) failed. The agent answered with a JSON-RPC error code AO does not classify.
+	ChatdriverAcpSessionResumeAgentErrorOtherCode ID = "1200001835"
+	// Reading the agent's own stored history for a resumed conversation failed. Cause unknown.
+	ChatdriverAcpNativeHistoryReplay ID = "1200001900"
+	// Reading the agent's own stored history for a resumed conversation failed. The operation did not finish in the time allowed.
+	ChatdriverAcpNativeHistoryReplayTimeout ID = "1200001901"
+	// Reading the agent's own stored history for a resumed conversation failed. The operation was stopped on purpose before it finished.
+	ChatdriverAcpNativeHistoryReplayCancelled ID = "1200001902"
+	// Reading the agent's own stored history for a resumed conversation failed. The OS refused access to a file, folder or action.
+	ChatdriverAcpNativeHistoryReplayPermissionDenied ID = "1200001903"
+	// Reading the agent's own stored history for a resumed conversation failed. A file or folder that should exist does not.
+	ChatdriverAcpNativeHistoryReplayNotFound ID = "1200001907"
+	// Reading the agent's own stored history for a resumed conversation failed. A database or data file on the disk is damaged or is not the format AO expects.
+	ChatdriverAcpNativeHistoryReplayDataCorrupt ID = "1200001917"
 	// Attaching to the session's existing chat host failed. Cause unknown.
 	ChatdriverPersistenthostExistingHostAttach ID = "1211000100"
 	// Attaching to the session's existing chat host failed. The operation did not finish in the time allowed.
@@ -1845,6 +2033,46 @@ const (
 	ChatdriverAcpCauseNoSessionID Cause = 29
 	// The start request is malformed.
 	ChatdriverAcpCauseInvalidRequest Cause = 30
+	// The agent does not implement a method AO called (JSON-RPC -32601).
+	ChatdriverAcpCauseAgentMethodNotFound Cause = 31
+	// The agent rejected the parameters AO sent (JSON-RPC -32602).
+	ChatdriverAcpCauseAgentInvalidParams Cause = 32
+	// The agent reported a failure of its own (JSON-RPC -32603).
+	ChatdriverAcpCauseAgentInternalError Cause = 33
+	// The agent has no record of the conversation or resource AO named (JSON-RPC -32002).
+	ChatdriverAcpCauseAgentResourceNotFound Cause = 34
+	// The agent answered with a JSON-RPC error code AO does not classify.
+	ChatdriverAcpCauseAgentErrorOtherCode Cause = 35
+	// AO's binding refused the agent's initialize answer: its version or capabilities are not what AO needs.
+	ChatdriverAcpCauseAgentHandshakeRejected Cause = 36
+	// The agent or its binding rejects the requested model: not offered, or not in a form it accepts.
+	ChatdriverAcpCauseModelRejected Cause = 37
+	// The agent does not advertise a session option, or a value of it, that AO needs to set.
+	ChatdriverAcpCauseOptionNotAdvertised Cause = 38
+	// The agent cannot change a session setting AO needs to set.
+	ChatdriverAcpCauseSetterUnsupported Cause = 39
+	// AO passed an extra folder that is not an absolute path to a folder.
+	ChatdriverAcpCauseDirectoryInvalid Cause = 40
+	// AO built an MCP server entry with no name, command or URL, or with an unknown transport.
+	ChatdriverAcpCauseMCPServerInvalid Cause = 41
+	// The agent's binding produced no launch command.
+	ChatdriverAcpCauseLaunchCommandEmpty Cause = 42
+	// A chat host that never finished starting could not be stopped.
+	ChatdriverAcpCauseStaleHostStopFailed Cause = 43
+	// The surviving chat host's record of its agent's handshake is incomplete.
+	ChatdriverAcpCauseHostStateIncomplete Cause = 44
+	// The surviving chat host's record of its agent's handshake cannot be decoded.
+	ChatdriverAcpCauseHostStateUnreadable Cause = 45
+	// The surviving chat host holds a different conversation than the one AO resumes.
+	ChatdriverAcpCauseLiveSessionMismatch Cause = 46
+	// The surviving agent runs with settings the resume asks to change.
+	ChatdriverAcpCauseLiveSettingsConflict Cause = 47
+	// The agent could not replay the stored conversation.
+	ChatdriverAcpCauseHistoryLoadFailed Cause = 48
+	// The agent can neither load nor resume a stored conversation.
+	ChatdriverAcpCauseRestoreUnsupported Cause = 49
+	// AO has no usable stored conversation ID to resume.
+	ChatdriverAcpCauseConversationIDMissing Cause = 50
 )
 
 // ChatdriverPersistenthost causes.
@@ -2056,27 +2284,41 @@ var (
 	// The chat start was given a workspace path that is not absolute.
 	ChatdriverAcpWorkspacePathCheckCauses = Causes{0: ChatdriverAcpWorkspacePathCheck, ChatdriverAcpCauseInvalidRequest: ChatdriverAcpWorkspacePathCheckInvalidRequest}
 	// Checking the chat start's model, effort and permission settings failed.
-	ChatdriverAcpSettingsValidateCauses = Causes{0: ChatdriverAcpSettingsValidate, ChatdriverAcpCauseCapabilityUnavailable: ChatdriverAcpSettingsValidateCapabilityUnavailable, ChatdriverAcpCausePermissionModeUnsupported: ChatdriverAcpSettingsValidatePermissionModeUnsupported, ChatdriverAcpCauseEffortUnsupported: ChatdriverAcpSettingsValidateEffortUnsupported}
+	ChatdriverAcpSettingsValidateCauses = Causes{0: ChatdriverAcpSettingsValidate, ChatdriverAcpCauseCapabilityUnavailable: ChatdriverAcpSettingsValidateCapabilityUnavailable, ChatdriverAcpCausePermissionModeUnsupported: ChatdriverAcpSettingsValidatePermissionModeUnsupported, ChatdriverAcpCauseEffortUnsupported: ChatdriverAcpSettingsValidateEffortUnsupported, ChatdriverAcpCauseModelRejected: ChatdriverAcpSettingsValidateModelRejected}
 	// The agent cannot honor a read-only chat start.
 	ChatdriverAcpReadOnlyCheckCauses = Causes{0: ChatdriverAcpReadOnlyCheck, ChatdriverAcpCauseCapabilityUnavailable: ChatdriverAcpReadOnlyCheckCapabilityUnavailable}
 	// Starting the agent process, or AO's chat host for it, failed.
-	ChatdriverAcpProcessOpenCauses = Causes{0: ChatdriverAcpProcessOpen, CauseTimeout: ChatdriverAcpProcessOpenTimeout, CauseCancelled: ChatdriverAcpProcessOpenCancelled, CausePermissionDenied: ChatdriverAcpProcessOpenPermissionDenied, CauseNotFound: ChatdriverAcpProcessOpenNotFound, CauseBinaryMissing: ChatdriverAcpProcessOpenBinaryMissing, CauseNotSignedIn: ChatdriverAcpProcessOpenNotSignedIn, ChatdriverAcpCauseIncompatible: ChatdriverAcpProcessOpenIncompatible, ChatdriverAcpCauseHostNotRunning: ChatdriverAcpProcessOpenHostNotRunning, ChatdriverAcpCauseRecoveryInconclusive: ChatdriverAcpProcessOpenRecoveryInconclusive, ChatdriverAcpCauseDriverUnavailable: ChatdriverAcpProcessOpenDriverUnavailable}
+	ChatdriverAcpProcessOpenCauses = Causes{0: ChatdriverAcpProcessOpen, CauseTimeout: ChatdriverAcpProcessOpenTimeout, CauseCancelled: ChatdriverAcpProcessOpenCancelled, CausePermissionDenied: ChatdriverAcpProcessOpenPermissionDenied, CauseNotFound: ChatdriverAcpProcessOpenNotFound, CauseBinaryMissing: ChatdriverAcpProcessOpenBinaryMissing, CauseNotSignedIn: ChatdriverAcpProcessOpenNotSignedIn, ChatdriverAcpCauseIncompatible: ChatdriverAcpProcessOpenIncompatible, ChatdriverAcpCauseHostNotRunning: ChatdriverAcpProcessOpenHostNotRunning, ChatdriverAcpCauseRecoveryInconclusive: ChatdriverAcpProcessOpenRecoveryInconclusive}
 	// Stopping a chat host that never finished an earlier start failed.
-	ChatdriverAcpStaleHostStopCauses = Causes{0: ChatdriverAcpStaleHostStop, CauseTimeout: ChatdriverAcpStaleHostStopTimeout, CauseCancelled: ChatdriverAcpStaleHostStopCancelled, ChatdriverAcpCauseRecoveryInconclusive: ChatdriverAcpStaleHostStopRecoveryInconclusive}
+	ChatdriverAcpStaleHostStopCauses = Causes{0: ChatdriverAcpStaleHostStop, CauseTimeout: ChatdriverAcpStaleHostStopTimeout, CauseCancelled: ChatdriverAcpStaleHostStopCancelled, ChatdriverAcpCauseStaleHostStopFailed: ChatdriverAcpStaleHostStopStaleHostStopFailed}
 	// The agent's ACP initialize handshake failed.
-	ChatdriverAcpInitializeCauses = Causes{0: ChatdriverAcpInitialize, CauseTimeout: ChatdriverAcpInitializeTimeout, CauseCancelled: ChatdriverAcpInitializeCancelled, CauseNotSignedIn: ChatdriverAcpInitializeNotSignedIn, CauseRateLimited: ChatdriverAcpInitializeRateLimited, ChatdriverAcpCauseAgentExited: ChatdriverAcpInitializeAgentExited, ChatdriverAcpCauseAgentError: ChatdriverAcpInitializeAgentError, ChatdriverAcpCauseIncompatible: ChatdriverAcpInitializeIncompatible, ChatdriverAcpCauseRecoveryInconclusive: ChatdriverAcpInitializeRecoveryInconclusive}
+	ChatdriverAcpInitializeCauses = Causes{0: ChatdriverAcpInitialize, CauseTimeout: ChatdriverAcpInitializeTimeout, CauseCancelled: ChatdriverAcpInitializeCancelled, CauseNotSignedIn: ChatdriverAcpInitializeNotSignedIn, CauseRateLimited: ChatdriverAcpInitializeRateLimited, ChatdriverAcpCauseAgentExited: ChatdriverAcpInitializeAgentExited, ChatdriverAcpCauseAgentMethodNotFound: ChatdriverAcpInitializeAgentMethodNotFound, ChatdriverAcpCauseAgentInvalidParams: ChatdriverAcpInitializeAgentInvalidParams, ChatdriverAcpCauseAgentInternalError: ChatdriverAcpInitializeAgentInternalError, ChatdriverAcpCauseAgentResourceNotFound: ChatdriverAcpInitializeAgentResourceNotFound, ChatdriverAcpCauseAgentErrorOtherCode: ChatdriverAcpInitializeAgentErrorOtherCode, ChatdriverAcpCauseAgentHandshakeRejected: ChatdriverAcpInitializeAgentHandshakeRejected, ChatdriverAcpCauseHostStateIncomplete: ChatdriverAcpInitializeHostStateIncomplete, ChatdriverAcpCauseHostStateUnreadable: ChatdriverAcpInitializeHostStateUnreadable}
 	// A new chat start found a chat host that already holds a session.
 	ChatdriverAcpFreshStartCheckCauses = Causes{0: ChatdriverAcpFreshStartCheck, ChatdriverAcpCauseRecoveryInconclusive: ChatdriverAcpFreshStartCheckRecoveryInconclusive}
 	// Working out the extra folders the agent may use failed.
-	ChatdriverAcpDirectoriesResolveCauses = Causes{0: ChatdriverAcpDirectoriesResolve, ChatdriverAcpCauseCapabilityUnavailable: ChatdriverAcpDirectoriesResolveCapabilityUnavailable}
+	ChatdriverAcpDirectoriesResolveCauses = Causes{0: ChatdriverAcpDirectoriesResolve, CausePermissionDenied: ChatdriverAcpDirectoriesResolvePermissionDenied, CauseNotFound: ChatdriverAcpDirectoriesResolveNotFound, ChatdriverAcpCauseCapabilityUnavailable: ChatdriverAcpDirectoriesResolveCapabilityUnavailable, ChatdriverAcpCauseDirectoryInvalid: ChatdriverAcpDirectoriesResolveDirectoryInvalid}
 	// Checking the MCP servers to hand the agent failed.
-	ChatdriverAcpMCPServersNormalizeCauses = Causes{0: ChatdriverAcpMCPServersNormalize, ChatdriverAcpCauseCapabilityUnavailable: ChatdriverAcpMCPServersNormalizeCapabilityUnavailable}
+	ChatdriverAcpMCPServersNormalizeCauses = Causes{0: ChatdriverAcpMCPServersNormalize, ChatdriverAcpCauseCapabilityUnavailable: ChatdriverAcpMCPServersNormalizeCapabilityUnavailable, ChatdriverAcpCauseMCPServerInvalid: ChatdriverAcpMCPServersNormalizeMCPServerInvalid}
 	// Opening a new ACP session (session/new) failed.
-	ChatdriverAcpSessionNewCauses = Causes{0: ChatdriverAcpSessionNew, CauseTimeout: ChatdriverAcpSessionNewTimeout, CauseCancelled: ChatdriverAcpSessionNewCancelled, CauseNotSignedIn: ChatdriverAcpSessionNewNotSignedIn, CauseRateLimited: ChatdriverAcpSessionNewRateLimited, ChatdriverAcpCauseAgentExited: ChatdriverAcpSessionNewAgentExited, ChatdriverAcpCauseAgentError: ChatdriverAcpSessionNewAgentError, ChatdriverAcpCauseNoSessionID: ChatdriverAcpSessionNewNoSessionID}
+	ChatdriverAcpSessionNewCauses = Causes{0: ChatdriverAcpSessionNew, CauseTimeout: ChatdriverAcpSessionNewTimeout, CauseCancelled: ChatdriverAcpSessionNewCancelled, CauseNotSignedIn: ChatdriverAcpSessionNewNotSignedIn, CauseRateLimited: ChatdriverAcpSessionNewRateLimited, ChatdriverAcpCauseAgentExited: ChatdriverAcpSessionNewAgentExited, ChatdriverAcpCauseNoSessionID: ChatdriverAcpSessionNewNoSessionID, ChatdriverAcpCauseAgentMethodNotFound: ChatdriverAcpSessionNewAgentMethodNotFound, ChatdriverAcpCauseAgentInvalidParams: ChatdriverAcpSessionNewAgentInvalidParams, ChatdriverAcpCauseAgentInternalError: ChatdriverAcpSessionNewAgentInternalError, ChatdriverAcpCauseAgentResourceNotFound: ChatdriverAcpSessionNewAgentResourceNotFound, ChatdriverAcpCauseAgentErrorOtherCode: ChatdriverAcpSessionNewAgentErrorOtherCode}
 	// Applying the agent's launch session options failed.
-	ChatdriverAcpLaunchOptionsApplyCauses = Causes{0: ChatdriverAcpLaunchOptionsApply, CauseTimeout: ChatdriverAcpLaunchOptionsApplyTimeout, CauseCancelled: ChatdriverAcpLaunchOptionsApplyCancelled, CauseNotSignedIn: ChatdriverAcpLaunchOptionsApplyNotSignedIn, ChatdriverAcpCauseAgentExited: ChatdriverAcpLaunchOptionsApplyAgentExited, ChatdriverAcpCauseAgentError: ChatdriverAcpLaunchOptionsApplyAgentError, ChatdriverAcpCauseCapabilityUnavailable: ChatdriverAcpLaunchOptionsApplyCapabilityUnavailable}
+	ChatdriverAcpLaunchOptionsApplyCauses = Causes{0: ChatdriverAcpLaunchOptionsApply, CauseTimeout: ChatdriverAcpLaunchOptionsApplyTimeout, CauseCancelled: ChatdriverAcpLaunchOptionsApplyCancelled, CauseNotSignedIn: ChatdriverAcpLaunchOptionsApplyNotSignedIn, CauseRateLimited: ChatdriverAcpLaunchOptionsApplyRateLimited, ChatdriverAcpCauseAgentExited: ChatdriverAcpLaunchOptionsApplyAgentExited, ChatdriverAcpCauseCapabilityUnavailable: ChatdriverAcpLaunchOptionsApplyCapabilityUnavailable, ChatdriverAcpCauseAgentMethodNotFound: ChatdriverAcpLaunchOptionsApplyAgentMethodNotFound, ChatdriverAcpCauseAgentInvalidParams: ChatdriverAcpLaunchOptionsApplyAgentInvalidParams, ChatdriverAcpCauseAgentInternalError: ChatdriverAcpLaunchOptionsApplyAgentInternalError, ChatdriverAcpCauseAgentResourceNotFound: ChatdriverAcpLaunchOptionsApplyAgentResourceNotFound, ChatdriverAcpCauseAgentErrorOtherCode: ChatdriverAcpLaunchOptionsApplyAgentErrorOtherCode, ChatdriverAcpCauseModelRejected: ChatdriverAcpLaunchOptionsApplyModelRejected, ChatdriverAcpCauseOptionNotAdvertised: ChatdriverAcpLaunchOptionsApplyOptionNotAdvertised, ChatdriverAcpCauseSetterUnsupported: ChatdriverAcpLaunchOptionsApplySetterUnsupported}
 	// Applying the start's model, effort and permission mode failed.
-	ChatdriverAcpInitialSettingsApplyCauses = Causes{0: ChatdriverAcpInitialSettingsApply, CauseTimeout: ChatdriverAcpInitialSettingsApplyTimeout, CauseCancelled: ChatdriverAcpInitialSettingsApplyCancelled, CauseNotSignedIn: ChatdriverAcpInitialSettingsApplyNotSignedIn, ChatdriverAcpCauseAgentExited: ChatdriverAcpInitialSettingsApplyAgentExited, ChatdriverAcpCauseAgentError: ChatdriverAcpInitialSettingsApplyAgentError, ChatdriverAcpCauseCapabilityUnavailable: ChatdriverAcpInitialSettingsApplyCapabilityUnavailable, ChatdriverAcpCausePermissionModeUnsupported: ChatdriverAcpInitialSettingsApplyPermissionModeUnsupported, ChatdriverAcpCauseEffortUnsupported: ChatdriverAcpInitialSettingsApplyEffortUnsupported}
+	ChatdriverAcpInitialSettingsApplyCauses = Causes{0: ChatdriverAcpInitialSettingsApply, CauseTimeout: ChatdriverAcpInitialSettingsApplyTimeout, CauseCancelled: ChatdriverAcpInitialSettingsApplyCancelled, CauseNotSignedIn: ChatdriverAcpInitialSettingsApplyNotSignedIn, CauseRateLimited: ChatdriverAcpInitialSettingsApplyRateLimited, ChatdriverAcpCauseAgentExited: ChatdriverAcpInitialSettingsApplyAgentExited, ChatdriverAcpCauseCapabilityUnavailable: ChatdriverAcpInitialSettingsApplyCapabilityUnavailable, ChatdriverAcpCausePermissionModeUnsupported: ChatdriverAcpInitialSettingsApplyPermissionModeUnsupported, ChatdriverAcpCauseEffortUnsupported: ChatdriverAcpInitialSettingsApplyEffortUnsupported, ChatdriverAcpCauseAgentMethodNotFound: ChatdriverAcpInitialSettingsApplyAgentMethodNotFound, ChatdriverAcpCauseAgentInvalidParams: ChatdriverAcpInitialSettingsApplyAgentInvalidParams, ChatdriverAcpCauseAgentInternalError: ChatdriverAcpInitialSettingsApplyAgentInternalError, ChatdriverAcpCauseAgentResourceNotFound: ChatdriverAcpInitialSettingsApplyAgentResourceNotFound, ChatdriverAcpCauseAgentErrorOtherCode: ChatdriverAcpInitialSettingsApplyAgentErrorOtherCode, ChatdriverAcpCauseModelRejected: ChatdriverAcpInitialSettingsApplyModelRejected, ChatdriverAcpCauseOptionNotAdvertised: ChatdriverAcpInitialSettingsApplyOptionNotAdvertised}
+	// Building the agent's launch command and environment for its chat host failed.
+	ChatdriverAcpLaunchPrepareCauses = Causes{0: ChatdriverAcpLaunchPrepare, CauseTimeout: ChatdriverAcpLaunchPrepareTimeout, CauseCancelled: ChatdriverAcpLaunchPrepareCancelled, CausePermissionDenied: ChatdriverAcpLaunchPreparePermissionDenied, CauseReadOnly: ChatdriverAcpLaunchPrepareReadOnly, CauseDiskFull: ChatdriverAcpLaunchPrepareDiskFull, CausePathTooLong: ChatdriverAcpLaunchPreparePathTooLong, CauseNotFound: ChatdriverAcpLaunchPrepareNotFound, CauseBinaryMissing: ChatdriverAcpLaunchPrepareBinaryMissing, CauseNotSignedIn: ChatdriverAcpLaunchPrepareNotSignedIn, ChatdriverAcpCauseLaunchCommandEmpty: ChatdriverAcpLaunchPrepareLaunchCommandEmpty}
+	// The chat resume request has no usable stored conversation ID or workspace path.
+	ChatdriverAcpResumeRequestCheckCauses = Causes{0: ChatdriverAcpResumeRequestCheck, ChatdriverAcpCauseInvalidRequest: ChatdriverAcpResumeRequestCheckInvalidRequest, ChatdriverAcpCauseConversationIDMissing: ChatdriverAcpResumeRequestCheckConversationIDMissing}
+	// Taking over the conversation a surviving chat host still holds failed.
+	ChatdriverAcpLiveSessionAdoptCauses = Causes{0: ChatdriverAcpLiveSessionAdopt, ChatdriverAcpCauseHostStateIncomplete: ChatdriverAcpLiveSessionAdoptHostStateIncomplete, ChatdriverAcpCauseHostStateUnreadable: ChatdriverAcpLiveSessionAdoptHostStateUnreadable, ChatdriverAcpCauseLiveSessionMismatch: ChatdriverAcpLiveSessionAdoptLiveSessionMismatch, ChatdriverAcpCauseLiveSettingsConflict: ChatdriverAcpLiveSessionAdoptLiveSettingsConflict}
+	// The agent cannot restore a stored conversation.
+	ChatdriverAcpRestoreSupportCheckCauses = Causes{0: ChatdriverAcpRestoreSupportCheck, ChatdriverAcpCauseRestoreUnsupported: ChatdriverAcpRestoreSupportCheckRestoreUnsupported}
+	// Loading the stored conversation (session/load) failed.
+	ChatdriverAcpSessionLoadCauses = Causes{0: ChatdriverAcpSessionLoad, CauseTimeout: ChatdriverAcpSessionLoadTimeout, CauseCancelled: ChatdriverAcpSessionLoadCancelled, CauseNotSignedIn: ChatdriverAcpSessionLoadNotSignedIn, CauseRateLimited: ChatdriverAcpSessionLoadRateLimited, ChatdriverAcpCauseAgentExited: ChatdriverAcpSessionLoadAgentExited, ChatdriverAcpCauseAgentMethodNotFound: ChatdriverAcpSessionLoadAgentMethodNotFound, ChatdriverAcpCauseAgentInvalidParams: ChatdriverAcpSessionLoadAgentInvalidParams, ChatdriverAcpCauseAgentInternalError: ChatdriverAcpSessionLoadAgentInternalError, ChatdriverAcpCauseAgentResourceNotFound: ChatdriverAcpSessionLoadAgentResourceNotFound, ChatdriverAcpCauseAgentErrorOtherCode: ChatdriverAcpSessionLoadAgentErrorOtherCode, ChatdriverAcpCauseHistoryLoadFailed: ChatdriverAcpSessionLoadHistoryLoadFailed}
+	// Resuming the stored conversation (session/resume) failed.
+	ChatdriverAcpSessionResumeCauses = Causes{0: ChatdriverAcpSessionResume, CauseTimeout: ChatdriverAcpSessionResumeTimeout, CauseCancelled: ChatdriverAcpSessionResumeCancelled, CauseNotSignedIn: ChatdriverAcpSessionResumeNotSignedIn, CauseRateLimited: ChatdriverAcpSessionResumeRateLimited, ChatdriverAcpCauseAgentExited: ChatdriverAcpSessionResumeAgentExited, ChatdriverAcpCauseAgentMethodNotFound: ChatdriverAcpSessionResumeAgentMethodNotFound, ChatdriverAcpCauseAgentInvalidParams: ChatdriverAcpSessionResumeAgentInvalidParams, ChatdriverAcpCauseAgentInternalError: ChatdriverAcpSessionResumeAgentInternalError, ChatdriverAcpCauseAgentResourceNotFound: ChatdriverAcpSessionResumeAgentResourceNotFound, ChatdriverAcpCauseAgentErrorOtherCode: ChatdriverAcpSessionResumeAgentErrorOtherCode}
+	// Reading the agent's own stored history for a resumed conversation failed.
+	ChatdriverAcpNativeHistoryReplayCauses = Causes{0: ChatdriverAcpNativeHistoryReplay, CauseTimeout: ChatdriverAcpNativeHistoryReplayTimeout, CauseCancelled: ChatdriverAcpNativeHistoryReplayCancelled, CausePermissionDenied: ChatdriverAcpNativeHistoryReplayPermissionDenied, CauseNotFound: ChatdriverAcpNativeHistoryReplayNotFound, CauseDataCorrupt: ChatdriverAcpNativeHistoryReplayDataCorrupt}
 	// Attaching to the session's existing chat host failed.
 	ChatdriverPersistenthostExistingHostAttachCauses = Causes{0: ChatdriverPersistenthostExistingHostAttach, CauseTimeout: ChatdriverPersistenthostExistingHostAttachTimeout, CauseCancelled: ChatdriverPersistenthostExistingHostAttachCancelled, CausePermissionDenied: ChatdriverPersistenthostExistingHostAttachPermissionDenied, ChatdriverPersistenthostCauseHostVersionMismatch: ChatdriverPersistenthostExistingHostAttachHostVersionMismatch, ChatdriverPersistenthostCauseLaunchConfigChanged: ChatdriverPersistenthostExistingHostAttachLaunchConfigChanged, ChatdriverPersistenthostCauseHostAttachedElsewhere: ChatdriverPersistenthostExistingHostAttachHostAttachedElsewhere, ChatdriverPersistenthostCauseHostAuthRejected: ChatdriverPersistenthostExistingHostAttachHostAuthRejected, ChatdriverPersistenthostCauseHostUnresponsive: ChatdriverPersistenthostExistingHostAttachHostUnresponsive, ChatdriverPersistenthostCauseDescriptorUnreadable: ChatdriverPersistenthostExistingHostAttachDescriptorUnreadable, ChatdriverPersistenthostCauseHostProtocolMismatch: ChatdriverPersistenthostExistingHostAttachHostProtocolMismatch}
 	// The chat host start request has no absolute workdir or no provider command.

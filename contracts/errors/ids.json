@@ -1419,6 +1419,12 @@
                   "name": "EffortUnsupported",
                   "meaning": "The agent does not support the requested effort level",
                   "status": "active"
+                },
+                {
+                  "number": 37,
+                  "name": "ModelRejected",
+                  "meaning": "The agent or its binding rejects the requested model: not offered, or not in a form it accepts",
+                  "status": "active"
                 }
               ]
             },
@@ -1490,7 +1496,7 @@
                   "number": 25,
                   "name": "DriverUnavailable",
                   "meaning": "The agent's chat connection could not be set up",
-                  "status": "active"
+                  "status": "retired"
                 }
               ]
             },
@@ -1513,6 +1519,12 @@
                   "number": 24,
                   "name": "RecoveryInconclusive",
                   "meaning": "A chat host from an earlier start is still there and AO could not safely reuse or replace it",
+                  "status": "retired"
+                },
+                {
+                  "number": 43,
+                  "name": "StaleHostStopFailed",
+                  "meaning": "A chat host that never finished starting could not be stopped",
                   "status": "active"
                 }
               ]
@@ -1550,18 +1562,66 @@
                   "number": 21,
                   "name": "AgentError",
                   "meaning": "The agent answered the request with an error",
-                  "status": "active"
+                  "status": "retired"
                 },
                 {
                   "number": 22,
                   "name": "Incompatible",
                   "meaning": "The agent does not speak the protocol version or feature AO needs",
-                  "status": "active"
+                  "status": "retired"
                 },
                 {
                   "number": 24,
                   "name": "RecoveryInconclusive",
                   "meaning": "A chat host from an earlier start is still there and AO could not safely reuse or replace it",
+                  "status": "retired"
+                },
+                {
+                  "number": 31,
+                  "name": "AgentMethodNotFound",
+                  "meaning": "The agent does not implement a method AO called (JSON-RPC -32601)",
+                  "status": "active"
+                },
+                {
+                  "number": 32,
+                  "name": "AgentInvalidParams",
+                  "meaning": "The agent rejected the parameters AO sent (JSON-RPC -32602)",
+                  "status": "active"
+                },
+                {
+                  "number": 33,
+                  "name": "AgentInternalError",
+                  "meaning": "The agent reported a failure of its own (JSON-RPC -32603)",
+                  "status": "active"
+                },
+                {
+                  "number": 34,
+                  "name": "AgentResourceNotFound",
+                  "meaning": "The agent has no record of the conversation or resource AO named (JSON-RPC -32002)",
+                  "status": "active"
+                },
+                {
+                  "number": 35,
+                  "name": "AgentErrorOtherCode",
+                  "meaning": "The agent answered with a JSON-RPC error code AO does not classify",
+                  "status": "active"
+                },
+                {
+                  "number": 36,
+                  "name": "AgentHandshakeRejected",
+                  "meaning": "AO's binding refused the agent's initialize answer: its version or capabilities are not what AO needs",
+                  "status": "active"
+                },
+                {
+                  "number": 44,
+                  "name": "HostStateIncomplete",
+                  "meaning": "The surviving chat host's record of its agent's handshake is incomplete",
+                  "status": "active"
+                },
+                {
+                  "number": 45,
+                  "name": "HostStateUnreadable",
+                  "meaning": "The surviving chat host's record of its agent's handshake cannot be decoded",
                   "status": "active"
                 }
               ]
@@ -1589,9 +1649,23 @@
               "status": "active",
               "causes": [
                 {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 7,
+                  "shared": true
+                },
+                {
                   "number": 26,
                   "name": "CapabilityUnavailable",
                   "meaning": "The agent cannot run the way the session asks, for example read-only",
+                  "status": "active"
+                },
+                {
+                  "number": 40,
+                  "name": "DirectoryInvalid",
+                  "meaning": "AO passed an extra folder that is not an absolute path to a folder",
                   "status": "active"
                 }
               ]
@@ -1607,6 +1681,12 @@
                   "number": 26,
                   "name": "CapabilityUnavailable",
                   "meaning": "The agent cannot run the way the session asks, for example read-only",
+                  "status": "active"
+                },
+                {
+                  "number": 41,
+                  "name": "MCPServerInvalid",
+                  "meaning": "AO built an MCP server entry with no name, command or URL, or with an unknown transport",
                   "status": "active"
                 }
               ]
@@ -1644,12 +1724,42 @@
                   "number": 21,
                   "name": "AgentError",
                   "meaning": "The agent answered the request with an error",
-                  "status": "active"
+                  "status": "retired"
                 },
                 {
                   "number": 29,
                   "name": "NoSessionID",
                   "meaning": "The agent opened a session but returned no session ID",
+                  "status": "active"
+                },
+                {
+                  "number": 31,
+                  "name": "AgentMethodNotFound",
+                  "meaning": "The agent does not implement a method AO called (JSON-RPC -32601)",
+                  "status": "active"
+                },
+                {
+                  "number": 32,
+                  "name": "AgentInvalidParams",
+                  "meaning": "The agent rejected the parameters AO sent (JSON-RPC -32602)",
+                  "status": "active"
+                },
+                {
+                  "number": 33,
+                  "name": "AgentInternalError",
+                  "meaning": "The agent reported a failure of its own (JSON-RPC -32603)",
+                  "status": "active"
+                },
+                {
+                  "number": 34,
+                  "name": "AgentResourceNotFound",
+                  "meaning": "The agent has no record of the conversation or resource AO named (JSON-RPC -32002)",
+                  "status": "active"
+                },
+                {
+                  "number": 35,
+                  "name": "AgentErrorOtherCode",
+                  "meaning": "The agent answered with a JSON-RPC error code AO does not classify",
                   "status": "active"
                 }
               ]
@@ -1674,6 +1784,10 @@
                   "shared": true
                 },
                 {
+                  "number": 16,
+                  "shared": true
+                },
+                {
                   "number": 20,
                   "name": "AgentExited",
                   "meaning": "The agent exited before it answered",
@@ -1683,12 +1797,60 @@
                   "number": 21,
                   "name": "AgentError",
                   "meaning": "The agent answered the request with an error",
-                  "status": "active"
+                  "status": "retired"
                 },
                 {
                   "number": 26,
                   "name": "CapabilityUnavailable",
                   "meaning": "The agent cannot run the way the session asks, for example read-only",
+                  "status": "active"
+                },
+                {
+                  "number": 31,
+                  "name": "AgentMethodNotFound",
+                  "meaning": "The agent does not implement a method AO called (JSON-RPC -32601)",
+                  "status": "active"
+                },
+                {
+                  "number": 32,
+                  "name": "AgentInvalidParams",
+                  "meaning": "The agent rejected the parameters AO sent (JSON-RPC -32602)",
+                  "status": "active"
+                },
+                {
+                  "number": 33,
+                  "name": "AgentInternalError",
+                  "meaning": "The agent reported a failure of its own (JSON-RPC -32603)",
+                  "status": "active"
+                },
+                {
+                  "number": 34,
+                  "name": "AgentResourceNotFound",
+                  "meaning": "The agent has no record of the conversation or resource AO named (JSON-RPC -32002)",
+                  "status": "active"
+                },
+                {
+                  "number": 35,
+                  "name": "AgentErrorOtherCode",
+                  "meaning": "The agent answered with a JSON-RPC error code AO does not classify",
+                  "status": "active"
+                },
+                {
+                  "number": 37,
+                  "name": "ModelRejected",
+                  "meaning": "The agent or its binding rejects the requested model: not offered, or not in a form it accepts",
+                  "status": "active"
+                },
+                {
+                  "number": 38,
+                  "name": "OptionNotAdvertised",
+                  "meaning": "The agent does not advertise a session option, or a value of it, that AO needs to set",
+                  "status": "active"
+                },
+                {
+                  "number": 39,
+                  "name": "SetterUnsupported",
+                  "meaning": "The agent cannot change a session setting AO needs to set",
                   "status": "active"
                 }
               ]
@@ -1713,6 +1875,10 @@
                   "shared": true
                 },
                 {
+                  "number": 16,
+                  "shared": true
+                },
+                {
                   "number": 20,
                   "name": "AgentExited",
                   "meaning": "The agent exited before it answered",
@@ -1722,7 +1888,7 @@
                   "number": 21,
                   "name": "AgentError",
                   "meaning": "The agent answered the request with an error",
-                  "status": "active"
+                  "status": "retired"
                 },
                 {
                   "number": 26,
@@ -1741,6 +1907,325 @@
                   "name": "EffortUnsupported",
                   "meaning": "The agent does not support the requested effort level",
                   "status": "active"
+                },
+                {
+                  "number": 31,
+                  "name": "AgentMethodNotFound",
+                  "meaning": "The agent does not implement a method AO called (JSON-RPC -32601)",
+                  "status": "active"
+                },
+                {
+                  "number": 32,
+                  "name": "AgentInvalidParams",
+                  "meaning": "The agent rejected the parameters AO sent (JSON-RPC -32602)",
+                  "status": "active"
+                },
+                {
+                  "number": 33,
+                  "name": "AgentInternalError",
+                  "meaning": "The agent reported a failure of its own (JSON-RPC -32603)",
+                  "status": "active"
+                },
+                {
+                  "number": 34,
+                  "name": "AgentResourceNotFound",
+                  "meaning": "The agent has no record of the conversation or resource AO named (JSON-RPC -32002)",
+                  "status": "active"
+                },
+                {
+                  "number": 35,
+                  "name": "AgentErrorOtherCode",
+                  "meaning": "The agent answered with a JSON-RPC error code AO does not classify",
+                  "status": "active"
+                },
+                {
+                  "number": 37,
+                  "name": "ModelRejected",
+                  "meaning": "The agent or its binding rejects the requested model: not offered, or not in a form it accepts",
+                  "status": "active"
+                },
+                {
+                  "number": 38,
+                  "name": "OptionNotAdvertised",
+                  "meaning": "The agent does not advertise a session option, or a value of it, that AO needs to set",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 13,
+              "name": "LaunchPrepare",
+              "file": "driver.go",
+              "meaning": "Building the agent's launch command and environment for its chat host failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 4,
+                  "shared": true
+                },
+                {
+                  "number": 5,
+                  "shared": true
+                },
+                {
+                  "number": 6,
+                  "shared": true
+                },
+                {
+                  "number": 7,
+                  "shared": true
+                },
+                {
+                  "number": 11,
+                  "shared": true
+                },
+                {
+                  "number": 15,
+                  "shared": true
+                },
+                {
+                  "number": 42,
+                  "name": "LaunchCommandEmpty",
+                  "meaning": "The agent's binding produced no launch command",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 14,
+              "name": "ResumeRequestCheck",
+              "file": "driver.go",
+              "meaning": "The chat resume request has no usable stored conversation ID or workspace path",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 30,
+                  "name": "InvalidRequest",
+                  "meaning": "The start request is malformed",
+                  "status": "active"
+                },
+                {
+                  "number": 50,
+                  "name": "ConversationIDMissing",
+                  "meaning": "AO has no usable stored conversation ID to resume",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 15,
+              "name": "LiveSessionAdopt",
+              "file": "driver.go",
+              "meaning": "Taking over the conversation a surviving chat host still holds failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 44,
+                  "name": "HostStateIncomplete",
+                  "meaning": "The surviving chat host's record of its agent's handshake is incomplete",
+                  "status": "active"
+                },
+                {
+                  "number": 45,
+                  "name": "HostStateUnreadable",
+                  "meaning": "The surviving chat host's record of its agent's handshake cannot be decoded",
+                  "status": "active"
+                },
+                {
+                  "number": 46,
+                  "name": "LiveSessionMismatch",
+                  "meaning": "The surviving chat host holds a different conversation than the one AO resumes",
+                  "status": "active"
+                },
+                {
+                  "number": 47,
+                  "name": "LiveSettingsConflict",
+                  "meaning": "The surviving agent runs with settings the resume asks to change",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 16,
+              "name": "RestoreSupportCheck",
+              "file": "driver.go",
+              "meaning": "The agent cannot restore a stored conversation",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 49,
+                  "name": "RestoreUnsupported",
+                  "meaning": "The agent can neither load nor resume a stored conversation",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 17,
+              "name": "SessionLoad",
+              "file": "driver.go",
+              "meaning": "Loading the stored conversation (session/load) failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 15,
+                  "shared": true
+                },
+                {
+                  "number": 16,
+                  "shared": true
+                },
+                {
+                  "number": 20,
+                  "name": "AgentExited",
+                  "meaning": "The agent exited before it answered",
+                  "status": "active"
+                },
+                {
+                  "number": 31,
+                  "name": "AgentMethodNotFound",
+                  "meaning": "The agent does not implement a method AO called (JSON-RPC -32601)",
+                  "status": "active"
+                },
+                {
+                  "number": 32,
+                  "name": "AgentInvalidParams",
+                  "meaning": "The agent rejected the parameters AO sent (JSON-RPC -32602)",
+                  "status": "active"
+                },
+                {
+                  "number": 33,
+                  "name": "AgentInternalError",
+                  "meaning": "The agent reported a failure of its own (JSON-RPC -32603)",
+                  "status": "active"
+                },
+                {
+                  "number": 34,
+                  "name": "AgentResourceNotFound",
+                  "meaning": "The agent has no record of the conversation or resource AO named (JSON-RPC -32002)",
+                  "status": "active"
+                },
+                {
+                  "number": 35,
+                  "name": "AgentErrorOtherCode",
+                  "meaning": "The agent answered with a JSON-RPC error code AO does not classify",
+                  "status": "active"
+                },
+                {
+                  "number": 48,
+                  "name": "HistoryLoadFailed",
+                  "meaning": "The agent could not replay the stored conversation",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 18,
+              "name": "SessionResume",
+              "file": "driver.go",
+              "meaning": "Resuming the stored conversation (session/resume) failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 15,
+                  "shared": true
+                },
+                {
+                  "number": 16,
+                  "shared": true
+                },
+                {
+                  "number": 20,
+                  "name": "AgentExited",
+                  "meaning": "The agent exited before it answered",
+                  "status": "active"
+                },
+                {
+                  "number": 31,
+                  "name": "AgentMethodNotFound",
+                  "meaning": "The agent does not implement a method AO called (JSON-RPC -32601)",
+                  "status": "active"
+                },
+                {
+                  "number": 32,
+                  "name": "AgentInvalidParams",
+                  "meaning": "The agent rejected the parameters AO sent (JSON-RPC -32602)",
+                  "status": "active"
+                },
+                {
+                  "number": 33,
+                  "name": "AgentInternalError",
+                  "meaning": "The agent reported a failure of its own (JSON-RPC -32603)",
+                  "status": "active"
+                },
+                {
+                  "number": 34,
+                  "name": "AgentResourceNotFound",
+                  "meaning": "The agent has no record of the conversation or resource AO named (JSON-RPC -32002)",
+                  "status": "active"
+                },
+                {
+                  "number": 35,
+                  "name": "AgentErrorOtherCode",
+                  "meaning": "The agent answered with a JSON-RPC error code AO does not classify",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 19,
+              "name": "NativeHistoryReplay",
+              "file": "driver.go",
+              "meaning": "Reading the agent's own stored history for a resumed conversation failed",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 1,
+                  "shared": true
+                },
+                {
+                  "number": 2,
+                  "shared": true
+                },
+                {
+                  "number": 3,
+                  "shared": true
+                },
+                {
+                  "number": 7,
+                  "shared": true
+                },
+                {
+                  "number": 17,
+                  "shared": true
                 }
               ]
             }

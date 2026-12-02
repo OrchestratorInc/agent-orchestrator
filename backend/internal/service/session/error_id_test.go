@@ -298,6 +298,9 @@ func TestSessionStartPlacesReachTheHTTPBody(t *testing.T) {
 			errid.ChatdriverAcpProcessOpenCauses, errid.ChatdriverAcpStaleHostStopCauses, errid.ChatdriverAcpInitializeCauses,
 			errid.ChatdriverAcpFreshStartCheckCauses, errid.ChatdriverAcpDirectoriesResolveCauses, errid.ChatdriverAcpMCPServersNormalizeCauses,
 			errid.ChatdriverAcpSessionNewCauses, errid.ChatdriverAcpLaunchOptionsApplyCauses, errid.ChatdriverAcpInitialSettingsApplyCauses,
+			errid.ChatdriverAcpLaunchPrepareCauses, errid.ChatdriverAcpResumeRequestCheckCauses, errid.ChatdriverAcpLiveSessionAdoptCauses,
+			errid.ChatdriverAcpRestoreSupportCheckCauses, errid.ChatdriverAcpSessionLoadCauses, errid.ChatdriverAcpSessionResumeCauses,
+			errid.ChatdriverAcpNativeHistoryReplayCauses,
 		}},
 		{"ChatdriverPersistenthost", sessionmanager.ErrChatController, "CHAT_CONTROLLER_FAILED", []errid.Causes{
 			errid.ChatdriverPersistenthostExistingHostAttachCauses, errid.ChatdriverPersistenthostStartRequestCheckCauses,

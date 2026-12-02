@@ -24,6 +24,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
 )
 
 const (
@@ -928,7 +929,7 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 			break
 		}
 		if !modelOptionFound {
-			return fmt.Errorf("%w: ACP session does not advertise a model option", ports.ErrChatConfigOptionInvalid)
+			return withACPFact(errid.ChatdriverAcpCauseOptionNotAdvertised, fmt.Errorf("%w: ACP session does not advertise a model option", ports.ErrChatConfigOptionInvalid))
 		}
 		switch {
 		case modelSkipped:
@@ -1072,12 +1073,18 @@ func (c *conversation) setSessionOption(ctx context.Context, sessionID string, o
 		// it, which would leave the user believing a choice took effect.
 		offered, known := c.configOptionOffers(option.ID, option.Value)
 		if !known {
-			return fmt.Errorf("%w: ACP session does not advertise option %q",
-				ports.ErrChatConfigOptionInvalid, option.ID)
+			return withACPFact(errid.ChatdriverAcpCauseOptionNotAdvertised, fmt.Errorf("%w: ACP session does not advertise option %q",
+				ports.ErrChatConfigOptionInvalid, option.ID))
 		}
 		if !offered {
-			return fmt.Errorf("%w: ACP session option %q does not offer %q",
-				ports.ErrChatConfigOptionInvalid, option.ID, option.Value)
+			// A model the agent does not offer is the model's refusal; any other
+			// option's missing value is the option's.
+			cause := errid.ChatdriverAcpCauseOptionNotAdvertised
+			if option.ID == "model" {
+				cause = errid.ChatdriverAcpCauseModelRejected
+			}
+			return withACPFact(cause, fmt.Errorf("%w: ACP session option %q does not offer %q",
+				ports.ErrChatConfigOptionInvalid, option.ID, option.Value))
 		}
 	}
 	resp, err := c.conn.SetSessionConfigOption(ctx, acpsdk.SetSessionConfigOptionRequest{
