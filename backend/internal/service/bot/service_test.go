@@ -376,8 +376,17 @@ func TestUpdateWaitsForTheNextMessageAndOnlyWhenPromptChanges(t *testing.T) {
 	if text, _, err := svc.PrepareTurnContext(ctx, bot.HomeSessionID); err != nil || text != "" {
 		t.Fatalf("color change left context %q, %v", text, err)
 	}
-	for _, objective := range []string{"Fix flaky tests", "Keep CI green"} {
-		if _, err := svc.Update(ctx, bot.ID, UpdateInput{Objective: &objective}); err != nil {
+	objective := "Fix flaky tests"
+	if _, err := svc.Update(ctx, bot.ID, UpdateInput{Objective: &objective}); err != nil {
+		t.Fatal(err)
+	}
+	if text, _, err := svc.PrepareTurnContext(ctx, bot.HomeSessionID); err != nil || text != "" {
+		t.Fatalf("objective change left context %q, %v; the objective is not in the prompt", text, err)
+	}
+	for _, rules := range []string{"Fix flaky tests", "Keep CI green"} {
+		settings := bot.Settings
+		settings.Rules = rules
+		if _, err := svc.Update(ctx, bot.ID, UpdateInput{Settings: &settings}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -411,16 +420,18 @@ func TestAChangeDuringDeliveryStaysPending(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	first := "First"
-	if _, err := svc.Update(ctx, bot.ID, UpdateInput{Objective: &first}); err != nil {
+	first := bot.Settings
+	first.Rules = "First"
+	if _, err := svc.Update(ctx, bot.ID, UpdateInput{Settings: &first}); err != nil {
 		t.Fatal(err)
 	}
 	_, accept, err := svc.PrepareTurnContext(ctx, bot.HomeSessionID)
 	if err != nil || accept == nil {
 		t.Fatalf("prepare: %v", err)
 	}
-	second := "Second"
-	if _, err := svc.Update(ctx, bot.ID, UpdateInput{Objective: &second}); err != nil {
+	second := bot.Settings
+	second.Rules = "Second"
+	if _, err := svc.Update(ctx, bot.ID, UpdateInput{Settings: &second}); err != nil {
 		t.Fatal(err)
 	}
 	if err := accept(ctx); err != nil {
@@ -765,20 +776,20 @@ func TestRoleChangeRidesOnTheNextMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 	settings := bot.Settings
-	settings.Role = domain.BotRoleSpecialist
+	settings.Role = domain.BotRoleCustom
 	settings.RoleDetail = "Fix flaky tests"
 	updated, err := svc.Update(ctx, bot.ID, UpdateInput{Settings: &settings})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if updated.Settings.Role != domain.BotRoleSpecialist || updated.Settings.RoleDetail != "Fix flaky tests" {
+	if updated.Settings.Role != domain.BotRoleCustom || updated.Settings.RoleDetail != "Fix flaky tests" {
 		t.Fatalf("settings = %+v", updated.Settings)
 	}
 	if len(sessions.sent[bot.HomeSessionID]) != 0 {
 		t.Fatalf("role change sent a message: %q", sessions.sent[bot.HomeSessionID])
 	}
 	text, _, err := svc.PrepareTurnContext(ctx, bot.HomeSessionID)
-	if err != nil || !strings.Contains(text, "You are a Specialist. Your one job: Fix flaky tests") {
+	if err != nil || !strings.Contains(text, "The user set your role in their own words") || !strings.Contains(text, "Fix flaky tests") {
 		t.Fatalf("next message context = %q, %v", text, err)
 	}
 	bad := updated.Settings
@@ -786,6 +797,37 @@ func TestRoleChangeRidesOnTheNextMessage(t *testing.T) {
 	bad.RoleDetail = ""
 	if _, err := svc.Update(ctx, bot.ID, UpdateInput{Settings: &bad}); !errors.Is(err, domain.ErrInvalidBotSettings) {
 		t.Fatalf("custom role without text err = %v", err)
+	}
+	removed := updated.Settings
+	removed.Role = "specialist"
+	if _, err := svc.Update(ctx, bot.ID, UpdateInput{Settings: &removed}); !errors.Is(err, domain.ErrInvalidBotSettings) {
+		t.Fatalf("specialist role err = %v, want invalid settings", err)
+	}
+	if _, err := svc.Create(ctx, CreateInput{Name: "s", Settings: removed, Repos: []RepoInput{{Path: "/src/web"}}}); !errors.Is(err, domain.ErrInvalidBotSettings) {
+		t.Fatalf("create with specialist err = %v, want invalid settings", err)
+	}
+}
+
+// A bot stored with the removed Specialist role can still be renamed (and so
+// deleted, which renames it first): an edit that sends no settings drops it.
+func TestUpdateDropsARetiredRoleItDidNotSend(t *testing.T) {
+	svc, store, _ := newTestService(t)
+	ctx := context.Background()
+	bot, err := svc.Create(ctx, CreateInput{Name: "b", Repos: []RepoInput{{Path: "/src/web"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := store.bots[bot.ID]
+	legacy.Settings.Role = "specialist"
+	legacy.Settings.RoleDetail = "Fix flaky tests"
+	store.bots[bot.ID] = legacy
+	name := "renamed"
+	updated, err := svc.Update(ctx, bot.ID, UpdateInput{Name: &name})
+	if err != nil {
+		t.Fatalf("rename a legacy specialist bot: %v", err)
+	}
+	if updated.Settings.Role != "" || updated.Settings.RoleDetail != "" {
+		t.Fatalf("settings = %+v, want the retired role dropped", updated.Settings)
 	}
 }
 

@@ -163,7 +163,7 @@ func TestBotsAPI_CreatePassesDefinitionAndRepos(t *testing.T) {
 func TestBotsAPI_RolePassesThroughSettings(t *testing.T) {
 	svc := newFakeBotService()
 	bot := svc.bots["bot-1"]
-	bot.Settings.Role = domain.BotRoleSpecialist
+	bot.Settings.Role = domain.BotRoleCustom
 	bot.Settings.RoleDetail = "Fix flaky tests"
 	svc.bots["bot-1"] = bot
 	srv := newBotTestServer(t, svc)
@@ -177,7 +177,7 @@ func TestBotsAPI_RolePassesThroughSettings(t *testing.T) {
 		t.Fatalf("create settings = %+v", svc.created.Settings)
 	}
 	body, status, _ = doRequest(t, srv, http.MethodGet, "/api/v1/bots/bot-1", "")
-	if status != http.StatusOK || !strings.Contains(string(body), `"role":"specialist"`) || !strings.Contains(string(body), `"roleDetail":"Fix flaky tests"`) {
+	if status != http.StatusOK || !strings.Contains(string(body), `"role":"custom"`) || !strings.Contains(string(body), `"roleDetail":"Fix flaky tests"`) {
 		t.Fatalf("GET bot = %d; body=%s", status, body)
 	}
 	body, status, _ = doRequest(t, srv, http.MethodPatch, "/api/v1/bots/bot-1", `{"settings":{"role":"quick"}}`)
