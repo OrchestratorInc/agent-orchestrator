@@ -1,5 +1,5 @@
-import { Plus, Trash2 } from "@/components/app-icons";
-import { useState } from "react";
+import { LoaderCircle, Plus, RefreshCw, Trash2 } from "@/components/app-icons";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { cloudAgentAccountName, isCloudSubscriptionAccount, useCloudAgentAccountActions, useCloudAgentAccounts } from "../../../hooks/useCloudAgentAccounts";
 import type { CloudCpAgentAccount } from "../../../lib/cloud-cp";
@@ -23,11 +23,20 @@ export function CloudAgentAccountsPanel({ agent, addFirst = false, onLoginPendin
 	const accounts = useCloudAgentAccounts();
 	const actions = useCloudAgentAccountActions();
 	// "new" adds an account; an account id signs that account in again.
-	const [login, setLogin] = useState<string | null>(addFirst ? "new" : null);
+	const [login, setLogin] = useState<string | null>(null);
 	const [busy, setBusy] = useState<string | null>(null);
 	const [error, setError] = useState("");
 	const [removing, setRemoving] = useState<CloudCpAgentAccount | null>(null);
 	const rows = (accounts.data ?? []).filter((account) => account.agent === agent);
+	// Opens on adding one only once the list shows there is none: a harness with
+	// an account lists it, as the local Accounts card does, without a login open.
+	const addFirstHandled = useRef(false);
+	const empty = accounts.isSuccess && rows.length === 0;
+	useEffect(() => {
+		if (!addFirst || addFirstHandled.current || !accounts.isSuccess) return;
+		addFirstHandled.current = true;
+		if (empty) setLogin("new");
+	}, [accounts.isSuccess, addFirst, empty]);
 
 	const run = async (key: string, action: () => Promise<unknown>) => {
 		setBusy(key);
@@ -46,8 +55,12 @@ export function CloudAgentAccountsPanel({ agent, addFirst = false, onLoginPendin
 
 	return <>
 		<HarnessDetailGroup
-			title={t("settings.harness.account")}
-			action={<Tooltip><TooltipTrigger asChild><Button type="button" size="icon-sm" variant="secondary" aria-label={t("settings.codexAccounts.add")} disabled={busy !== null || login !== null} onClick={() => { setError(""); setLogin("new"); }}><Plus aria-hidden="true" /></Button></TooltipTrigger><TooltipContent>{t("settings.codexAccounts.add")}</TooltipContent></Tooltip>}
+			title={t("settings.codexAccounts.title")}
+			// Refresh and add, as the local Accounts card has them.
+			action={<div className="flex items-center gap-1">
+				<Tooltip><TooltipTrigger asChild><Button type="button" size="icon-sm" variant="ghost" aria-label={t("usage.refresh")} disabled={busy !== null} onClick={() => void run("refresh", actions.refresh)}>{busy === "refresh" ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <RefreshCw aria-hidden="true" />}</Button></TooltipTrigger><TooltipContent>{t("usage.refresh")}</TooltipContent></Tooltip>
+				<Tooltip><TooltipTrigger asChild><Button type="button" size="icon-sm" variant="secondary" aria-label={t("settings.codexAccounts.add")} disabled={busy !== null || login !== null} onClick={() => { setError(""); setLogin("new"); }}><Plus aria-hidden="true" /></Button></TooltipTrigger><TooltipContent>{t("settings.codexAccounts.add")}</TooltipContent></Tooltip>
+			</div>}
 		>
 			{error ? <p role="alert" className="px-3 py-2.5 text-xs text-error">{error}</p> : null}
 			{loginPanel("new")}
@@ -99,7 +112,8 @@ function CloudAccountRow({ account, busy, onMakeDefault, onSignInAgain, onRemove
 				{meta ? <p className="mt-0.5 truncate text-xs text-muted-foreground">{meta}</p> : null}
 			</div>
 			<div className="flex shrink-0 items-center gap-2">
-				{invalid ? <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onSignInAgain}>{t("settings.agentAccounts.signInAgain")}</Button> : null}
+				{/* Any login can be signed in again, as the local CLI login row offers. */}
+				<Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onSignInAgain}>{t("settings.agentAccounts.signInAgain")}</Button>
 				{account.isDefault
 					? <span className="text-xs text-muted-foreground">{t("settings.agentAccounts.default")}</span>
 					: invalid ? null : <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onMakeDefault}>{t("settings.agentAccounts.makeDefault")}</Button>}
