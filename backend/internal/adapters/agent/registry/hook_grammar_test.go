@@ -232,8 +232,43 @@ func nativeCallbacks(path string, text []byte) []nativeCallback {
 
 var nativeToolHook = regexp.MustCompile(`(?i)tool`)
 
+// agentLocationEnv lists the variables adapters read a config, data or home
+// location from. The test points each into its scratch tree, so a developer's
+// exported override never receives AO's callbacks: an exported AUTOHAND_CONFIG
+// once had this test rewrite the real Autohand config.
+var agentLocationEnv = []string{
+	"AIDER_ENV_FILE", "AMP_SETTINGS_FILE", "AO_AGY_ACP_SERVER_PATH", "AO_DATA_DIR", "AO_DOCKER_AGENT_CONFIG",
+	"AO_MASTRA_RECEIPT_PATH", "AO_MEMCODE_DATA_DIR", "AO_RUN_FILE", "AUTOHAND_CONFIG", "AWS_WEB_IDENTITY_TOKEN_FILE",
+	"CLAUDE_CONFIG_DIR", "CLINE_DATA_DIR", "CLINE_DIR", "CLINE_PROVIDER_SETTINGS_PATH", "CLOUDSDK_CONFIG",
+	"CODEWHALE_HOME", "CODEWHALE_MANAGED_CONFIG_PATH", "CODEWHALE_RUNTIME_DIR", "CONTINUE_GLOBAL_DIR", "COPILOT_HOME",
+	"CRUSH_GLOBAL_CONFIG", "CURSOR_DATA_DIR", "DEEPSEEK_MANAGED_CONFIG_PATH", "DSH_CREDENTIALS_PATH", "DSH_HOME",
+	"FACTORY_HOME_OVERRIDE", "FNM_DIR", "FX_HOME", "GEMINI_CLI_HOME", "GEMINI_HOME", "GH_CONFIG_DIR", "GROK_HOME",
+	"HERDR_SOCKET_PATH", "HERMES_HOME", "HERMES_MANAGED_DIR", "HERMES_RUNTIME_DIR", "INTERPRETER_HOME", "KILO_DATA_DIR",
+	"KIMCHI_CODING_AGENT_DIR", "KIMI_CODE_HOME", "KIMI_SHARE_DIR", "MASTRA_APP_DATA_DIR", "MASTRA_DB_PATH",
+	"MAVIS_DATA_DIR", "MINIMAX_DATA_DIR", "MUSE_AUTH_PATH", "OPENAI_CODEX_AUTH_FILE", "OPENCODE_CONFIG",
+	"OPENCODE_CONFIG_DIR", "OPENCODE_DATA_DIR", "OPENHANDS_CONVERSATIONS_DIR", "OPENHANDS_PERSISTENCE_DIR",
+	"OPENHANDS_WORK_DIR", "PI_CODING_AGENT_DIR", "PRIME_AGENT_CODING_AGENT_DIR", "PRIME_AGENT_CODING_AGENT_SESSION_DIR",
+	"PRIME_AGENT_SESSION_DIR", "PROGRAMDATA", "QWEN_HOME", "TAU_HOME", "TBH_MANAGED_HOOKS_PATH", "VIBE_HOME", "VOLTA_HOME",
+}
+
+// locationEnvName matches any other variable named like a location, such as
+// an override an adapter adds after agentLocationEnv was written.
+var locationEnvName = regexp.MustCompile(`^[A-Z][A-Z0-9_]*_(HOME|DIR|PATH|CONFIG|FILE|OVERRIDE)$`)
+
 func TestHookGrammarAcrossAdapters(t *testing.T) {
 	root := t.TempDir()
+	// Any other location the environment names is moved here, and must stay
+	// empty: a write there would have gone outside the scratch tree.
+	outside := t.TempDir()
+	for _, kv := range os.Environ() {
+		k, _, _ := strings.Cut(kv, "=")
+		if locationEnvName.MatchString(k) && !slices.Contains(agentLocationEnv, k) && !strings.HasPrefix(k, "SSL_CERT_") {
+			t.Setenv(k, filepath.Join(outside, k))
+		}
+	}
+	for _, k := range agentLocationEnv {
+		t.Setenv(k, filepath.Join(root, "env", k))
+	}
 	home := filepath.Join(root, "home")
 	for _, k := range []string{"HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "CODEX_HOME"} {
 		dir := filepath.Join(home, k)
@@ -297,6 +332,13 @@ func TestHookGrammarAcrossAdapters(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	leaked, err := os.ReadDir(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range leaked {
+		t.Errorf("installing hooks wrote through $%s, outside the scratch tree: add it to agentLocationEnv", entry.Name())
 	}
 	if len(installed) < 20 {
 		t.Fatalf("read callbacks for %d agents, want every adapter that installs hooks", len(installed))
