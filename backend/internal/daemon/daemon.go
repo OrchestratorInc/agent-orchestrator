@@ -781,6 +781,7 @@ func Run(buildVersion string) (retErr error) {
 		agentAccountSvc.SetAgentStopper(stopper.ExitAgentsOnAccount)
 	}
 	sessionSvc.SetComputerLoginCheck(agentAccountSvc.RunsOnComputerLogin)
+	sessionSvc.SetUsageLimitAdvisor(agentAccountSvc)
 	// A chat refused its credentials keeps asking for a sign-in until a reading
 	// of its own account finds the login working again, however it came back.
 	agentAccountSvc.SetLoginConfirmed(func(account domain.AgentAccount, at time.Time) {

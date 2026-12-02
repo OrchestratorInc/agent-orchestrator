@@ -1747,6 +1747,18 @@ that waitlist as described in the [privacy policy](https://orchestrator.inc/priv
   that are not a known `ao` command are reported as `other`. No raw arguments
   are included. Each event is stamped at the last millisecond of that UTC day.
   The on-disk summary is removed on opt-out and when the install ID is retired.
+- Renderer errors in Sentry carry diagnostic tags beyond their scrubbed title.
+  An API error has `route` (the normalized route above, as `GET
+  /api/v1/sessions/:id`) and `http_status`, and untyped 5xx issues are grouped
+  by route, so a failing endpoint is its own issue instead of one anonymous
+  "Renderer API error (http_5xx)". An uncaught window error or unhandled
+  rejection has `error_class`, a closed-list label chosen from the browser's
+  fixed wording (`null_property`, `chunk_load`, `network`, `no_error_object`
+  and the rest of `shared/renderer-error-class.ts`); the message itself is
+  still never sent. A handled update failure with no recognized kind says
+  `kind:other`, and an HTTP failure from the update server keeps its status.
+  A failed async chat start carries the `agent` harness id. A repository with
+  no resolvable default branch is setup state and is not sent.
 - Renderer API errors (`ao.requests.failed`) are not sampled. They carry the
   normalized route (identifiers replaced by `:id`), HTTP status, a category,
   and the daemon's stable `error_code` when it sent one. The desktop no longer
