@@ -25,7 +25,7 @@ vi.mock("./harness/harness-ui", async (importOriginal) => {
 vi.mock("../../hooks/useCloudGate", () => ({ useCloudGate: () => ({ cloudEnabled: true, localEnabled: true, client: "", loading: false }) }));
 vi.mock("../../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: { id: "org-1" }, isLoading: false, error: null, ready: true }) }));
 // The signed-in person's saved credentials (GET /me/providers), as the hook would return them.
-const providerConnections = vi.hoisted(() => ({ value: [] as Array<{ id: string; provider: string; label: string; validationState: string }> }));
+const providerConnections = vi.hoisted(() => ({ value: [] as Array<{ id: string; provider: string; label: string; validationState: string; config?: Record<string, unknown> }> }));
 vi.mock("../../hooks/useProviderConnections", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("../../hooks/useProviderConnections")>();
 	return { ...actual, useProviderConnections: () => ({ data: providerConnections.value, isSuccess: true }) };
@@ -382,7 +382,7 @@ describe("Cloud harness tab", () => {
 		providerConnections.value = [
 			{ id: "cl-1", provider: "claude-code", label: "default", validationState: "valid", config: { credentialType: "oauth_token" } },
 			{ id: "cx-1", provider: "codex", label: "default", validationState: "valid", config: { credentialType: "api_key" } },
-		] as typeof providerConnections.value;
+		];
 		const { CloudHarnessContent } = await import("./harness/CloudHarnessContent");
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		render(<QueryClientProvider client={client}><TooltipProvider><CloudHarnessContent search="" /></TooltipProvider></QueryClientProvider>);
