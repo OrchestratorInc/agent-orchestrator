@@ -2520,8 +2520,6 @@
 	"shortcut.noModifiedHelp": "编辑任意命令即可自定义。",
 	"shortcut.noMatchingHelp": "试着搜索命令、类别或 Cmd + N 等组合键。",
 	"shortcut.showAll": "显示所有命令",
-	"shortcut.moreBindings_one": "还有 {{count}} 个备用快捷键。选择“自定义”查看所有组合键。",
-	"shortcut.moreBindings_other": "还有 {{count}} 个备用快捷键。选择“自定义”查看所有组合键。",
 	"shortcut.add": "添加",
 	"shortcut.addAltAria": "为 {{name}} 添加备用键",
 	"shortcut.alreadyAssigned": "快捷键已被占用",

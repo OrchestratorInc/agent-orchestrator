@@ -2461,8 +2461,6 @@
 	"shortcut.noModifiedHelp": "Bearbeite einen Befehl, um ihn anzupassen.",
 	"shortcut.noMatchingHelp": "Suche nach einem Befehl, einer Kategorie oder einer Tastenkombination wie Cmd + N.",
 	"shortcut.showAll": "Alle Befehle anzeigen",
-	"shortcut.moreBindings_one": "{{count}} alternativer Kurzbefehl. Wähle Anpassen, um alle Tastenkombinationen anzuzeigen.",
-	"shortcut.moreBindings_other": "{{count}} alternative Kurzbefehle. Wähle Anpassen, um alle Tastenkombinationen anzuzeigen.",
 	"shortcut.add": "Hinzufügen",
 	"shortcut.addAltAria": "Alternative für {{name}} hinzufügen",
 	"shortcut.alreadyAssigned": "Tastenkürzel bereits zugewiesen",

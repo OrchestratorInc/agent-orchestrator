@@ -2461,8 +2461,6 @@
 	"shortcut.noModifiedHelp": "コマンドを編集して使いやすくできます。",
 	"shortcut.noMatchingHelp": "コマンド、カテゴリ、Cmd + N などのキーの組み合わせで検索してください。",
 	"shortcut.showAll": "すべてのコマンドを表示",
-	"shortcut.moreBindings_one": "代替ショートカットが {{count}} 件あります。「カスタマイズ」で割り当てをすべて確認できます。",
-	"shortcut.moreBindings_other": "代替ショートカットが {{count}} 件あります。「カスタマイズ」で割り当てをすべて確認できます。",
 	"shortcut.add": "追加",
 	"shortcut.addAltAria": "{{name}} の代替を追加",
 	"shortcut.alreadyAssigned": "ショートカットはすでに割り当てられています",

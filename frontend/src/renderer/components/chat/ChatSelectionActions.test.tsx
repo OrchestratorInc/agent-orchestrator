@@ -38,12 +38,13 @@ describe("chat selection actions", () => {
 		act(() => button.focus());
 		window.getSelection()!.removeAllRanges(); window.getSelection()!.addRange(props.selection.range);
 		const hint = () => screen.getByRole("tooltip").textContent;
-		expect(hint()).toBe(isMac ? "Add to chat (⌘L)" : "Add to chat (Ctrl+L)");
+		// The keys sit beside the label as muted glyphs, as on every shortcut tooltip.
+		expect(hint()).toBe(isMac ? "Add to chat⌘L" : "Add to chatCtrlL");
 		const primary = { ctrlKey: !isMac, metaKey: isMac };
 		await act(async () => { expect(fireEvent.keyDown(viewport, { key: "l", ...primary })).toBe(false); });
 		expect(props.onAdd).toHaveBeenCalledTimes(1);
 		act(() => useKeybindingsStore.setState({ overrides: { "add-selection-to-chat": [{ key: "j", ctrl: !isMac, meta: isMac, shift: true, alt: true }] } }));
-		expect(hint()).toBe(isMac ? "Add to chat (⌥⇧⌘J)" : "Add to chat (Ctrl+Alt+Shift+J)");
+		expect(hint()).toBe(isMac ? "Add to chat⌥⇧⌘J" : "Add to chatCtrlAltShiftJ");
 		expect(fireEvent.keyDown(viewport, { key: "l", ...primary })).toBe(true);
 		expect(fireEvent.keyDown(viewport, { key: "j", ...primary, shiftKey: true, altKey: true, isComposing: true })).toBe(true);
 		await act(async () => { expect(fireEvent.keyDown(viewport, { key: "j", ...primary, shiftKey: true, altKey: true })).toBe(false); });

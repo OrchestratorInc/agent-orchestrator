@@ -1,5 +1,5 @@
 import { isMacPlatform } from "../../lib/platform";
-import { effectiveShortcutBindings, matchesAppShortcut, shortcutBindingLabel } from "../../../shared/shortcuts";
+import { matchesAppShortcut } from "../../../shared/shortcuts";
 import { useKeybindingsStore } from "../../stores/keybindings-store";
 import { isDialogOrMenuOpen } from "../../lib/dom-selectors";
 import { useLatestCallback } from "../../hooks/useStable";
@@ -52,9 +52,6 @@ export function ChatSelectionActions({
 	canAskAgent?: boolean;
 }) {
 	const { t } = useTranslation();
-	const overrides = useKeybindingsStore((state) => state.overrides);
-	const shortcutHint = effectiveShortcutBindings("add-selection-to-chat", isMacPlatform(), overrides)
-		.map((binding) => shortcutBindingLabel(binding, isMacPlatform())).join(" / ");
 	const translateDraft = useChatDraftTranslation();
 	const editing = Boolean(onRemove);
 	// In a shared Cloud session with comments, a passage of one message can
@@ -319,7 +316,7 @@ export function ChatSelectionActions({
 							<Check aria-hidden="true" className="size-3.5" />
 						</Button>
 					</TooltipTrigger>
-					<TooltipContent side="top">{editing ? addLabel : `${addLabel}${shortcutHint ? ` (${shortcutHint})` : ""}`}</TooltipContent>
+					<TooltipContent side="top" shortcut={editing ? undefined : "add-selection-to-chat"}>{addLabel}</TooltipContent>
 				</Tooltip>
 				</>}
 				{error ? (
