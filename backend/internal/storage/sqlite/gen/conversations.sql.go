@@ -717,6 +717,44 @@ func (q *Queries) DropQueuedConversationTurns(ctx context.Context, arg DropQueue
 	return result.RowsAffected()
 }
 
+const failDetachedSubagentActivities = `-- name: FailDetachedSubagentActivities :exec
+UPDATE conversation_activities
+SET status = 'failed', revision = revision + 1, updated_at = ?1
+WHERE conversation_activities.conversation_id = ?2
+  AND status = 'running'
+  AND turn_id IS NULL
+  AND kind <> 'ao_action'
+  AND json_valid(detail_json)
+  AND COALESCE(json_extract(detail_json, '$.parentProviderItemId'), '') <> ''
+  AND EXISTS (
+      SELECT 1 FROM conversation_activities AS run
+      WHERE run.conversation_id = conversation_activities.conversation_id
+        AND json_valid(run.detail_json)
+        AND json_extract(run.detail_json, '$.providerToolName') = 'SubagentRun'
+        AND json_extract(run.detail_json, '$.parentProviderItemId') =
+            json_extract(conversation_activities.detail_json, '$.parentProviderItemId')
+  )
+`
+
+type FailDetachedSubagentActivitiesParams struct {
+	UpdatedAt      time.Time
+	ConversationID string
+}
+
+// A background child's run (a SubagentRun row under its launch) carries no
+// turn, and so can its steps, since the child runs on its own clock: none of
+// the turn-based settles above reach them. Only the controller that saw the
+// child start can end them, from what it holds in memory. Once that controller
+// is gone, or a new one starts without the child's state, nothing will: settle
+// them as failed, as orphaned work is, rather than leave the launch reading as
+// working forever. Only a launch with a run is touched. Another driver's child
+// rows with no turn (Claude Code's, in a provider cycle) end through whichever
+// controller sees the child's next update, also one that reconnected live.
+func (q *Queries) FailDetachedSubagentActivities(ctx context.Context, arg FailDetachedSubagentActivitiesParams) error {
+	_, err := q.db.ExecContext(ctx, failDetachedSubagentActivities, arg.UpdatedAt, arg.ConversationID)
+	return err
+}
+
 const failOrphanedConversationActivities = `-- name: FailOrphanedConversationActivities :exec
 UPDATE conversation_activities
 SET status = 'failed', revision = revision + 1, updated_at = ?1

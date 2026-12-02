@@ -1722,6 +1722,7 @@ type SessionPRThread struct {
 	ID       string             `json:"id"`
 	Path     string             `json:"path,omitempty"`
 	Line     int                `json:"line,omitempty"`
+	Side     string             `json:"side,omitempty" description:"LEFT when line counts in the old file (a comment on a deleted line); otherwise it counts in the new one."`
 	Resolved bool               `json:"resolved"`
 	Comments []SessionPRComment `json:"comments"`
 }
@@ -1939,7 +1940,7 @@ func newSessionPRThreads(in []contract.PullRequestThread) []SessionPRThread {
 		if comments == nil {
 			comments = []SessionPRComment{}
 		}
-		out = append(out, SessionPRThread{ID: th.ID, Path: th.Path, Line: th.Line, Resolved: th.Resolved, Comments: comments})
+		out = append(out, SessionPRThread{ID: th.ID, Path: th.Path, Line: th.Line, Side: th.Side, Resolved: th.Resolved, Comments: comments})
 	}
 	return out
 }
@@ -2971,7 +2972,7 @@ type NotificationResponse struct {
 	SessionID string    `json:"sessionId"`
 	ProjectID string    `json:"projectId"`
 	PRURL     string    `json:"prUrl"`
-	Type      string    `json:"type" enum:"needs_input,ready_to_merge,pr_merged,pr_closed_unmerged,review_completed,review_changes_requested"`
+	Type      string    `json:"type" enum:"needs_input,ready_to_merge,pr_merged,pr_closed_unmerged,review_completed,review_changes_requested,browser_approval"`
 	Title     string    `json:"title"`
 	Body      string    `json:"body"`
 	Status    string    `json:"status" enum:"unread,read" description:"Seen state. unread means the user has not opened the notification panel since it arrived."`
@@ -4883,7 +4884,7 @@ type SideLabelRequest struct {
 
 // AgentAccountIDParam documents an agent account route identifier.
 type AgentAccountIDParam struct {
-	AccountID string `path:"accountId" description:"Agent account identifier; device-claude and device-codex are this computer's own logins."`
+	AccountID string `path:"accountId" description:"Agent account identifier; device-claude, device-codex and device-agy are this computer's own logins."`
 }
 
 // AgentAccountLoginIDParam documents a sign-in operation route identifier.
@@ -4953,10 +4954,10 @@ type AgentAccountsResponse struct {
 // background and the app follows it as a UI login (its authOperationId). A
 // setup token is saved at once.
 type StartAgentAccountLoginRequest struct {
-	Provider domain.AgentAccountProvider `json:"provider" enum:"claude,codex"`
+	Provider domain.AgentAccountProvider `json:"provider" enum:"claude,codex,agy"`
 	// Method is the sign-in method; Secret its credential when it takes one
 	// (a setup token, an OpenAI API key or access token).
-	Method string `json:"method,omitempty" enum:"browser,console,sso,setup_token,device_code,api_key,access_token"`
+	Method string `json:"method,omitempty" enum:"browser,console,sso,setup_token,device_code,api_key,access_token,cloud_project"`
 	Secret string `json:"secret,omitempty"`
 	// Name labels a new account that has no email of its own.
 	Name string `json:"name,omitempty"`
@@ -4966,7 +4967,7 @@ type StartAgentAccountLoginRequest struct {
 // with a method that makes its own kind of account. An empty body opens the
 // CLI's own sign-in in a terminal.
 type SignInAgentAccountAgainRequest struct {
-	Method string `json:"method,omitempty" enum:"browser,console,sso,setup_token,device_code,api_key,access_token"`
+	Method string `json:"method,omitempty" enum:"browser,console,sso,setup_token,device_code,api_key,access_token,cloud_project"`
 	Secret string `json:"secret,omitempty"`
 }
 
@@ -5000,7 +5001,7 @@ type ReplaceAgentAccountAPIKeyRequest struct {
 type StartAgentAccountLoginResponse struct {
 	// OperationID verifies or cancels the sign-in; empty when Account is set.
 	OperationID string                      `json:"operationId,omitempty"`
-	Provider    domain.AgentAccountProvider `json:"provider" enum:"claude,codex"`
+	Provider    domain.AgentAccountProvider `json:"provider" enum:"claude,codex,agy"`
 	// ShellTerminal is a sign-in running in a terminal. AuthOperationID is one
 	// running in the background, read and answered through the harness's
 	// /auth/operations routes. Account is the account a setup token saved.
@@ -5060,6 +5061,7 @@ type AgentAccountUsageByModel struct {
 type SessionAgentAccountsResponse struct {
 	Claude string `json:"claude,omitempty"`
 	Codex  string `json:"codex,omitempty"`
+	Agy    string `json:"agy,omitempty"`
 }
 
 // SwitchSessionAgentAccountRequest moves a session to another account.

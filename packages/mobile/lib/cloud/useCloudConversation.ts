@@ -534,7 +534,8 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 
 	// Retry recovers with the request the failure calls for (lib/cloud/recovery).
 	const retryStartup = useCallback(async () => {
-		if (!orgId || !session) return;
+		// Retry never does nothing: with nothing to send it to, it says so.
+		if (!orgId || !session) throw new Error("This session hasn't loaded yet. Try again in a moment.");
 		await recoverCloudStartup(client, orgId, session, { signal: checkoutAbort.current.signal });
 		await loadSession();
 	}, [client, loadSession, orgId, session]);

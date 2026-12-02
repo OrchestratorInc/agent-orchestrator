@@ -947,7 +947,7 @@ label:
 - Inspector tabs: `inspector.tab_summary`, `inspector.tab_reviews`,
   `inspector.tab_browser`, `inspector.tab_device`, `inspector.tab_files`, `inspector.tab_artifacts`,
   `inspector.tab_side_chat`, `inspector.tab_subagents`,
-  `inspector.tab_background_tasks`
+  `inspector.tab_background_tasks`, `inspector.tab_pr`
 - Board: `board.card`
 - Toasts and banners: `toast.action`, `toast.dismiss`, `daemon_banner.retry`
 
