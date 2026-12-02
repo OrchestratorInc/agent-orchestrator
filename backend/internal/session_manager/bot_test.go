@@ -994,3 +994,65 @@ func TestBotRolePromptVariants(t *testing.T) {
 		}
 	}
 }
+
+func (f *botFixture) spawnHomeAsync(t *testing.T) domain.SessionRecord {
+	t.Helper()
+	home, _, _, err := f.m.Spawn(context.Background(), ports.SpawnConfig{Kind: domain.KindBot, BotID: "bot-1", DisplayName: "Sentry Fixer", DisplayNameExplicit: true, Async: true})
+	if err != nil {
+		t.Fatalf("spawn home: %v", err)
+	}
+	return home
+}
+
+// A bot is created as soon as its home session exists: the agent starts in
+// the background and the session shows as starting until it is up.
+func TestBotHomeAsyncReturnsBeforeItsAgentStarts(t *testing.T) {
+	f := newBotFixture(t)
+	deferred := deferredBackground(f.m)
+	home := f.spawnHomeAsync(t)
+	if home.ProvisionState != domain.SessionProvisionProvisioning {
+		t.Fatalf("returned state = %q, want provisioning", home.ProvisionState)
+	}
+	if len(f.chat.started) != 0 || len(*deferred) != 1 {
+		t.Fatalf("agent started before the spawn returned (started %d, background %d)", len(f.chat.started), len(*deferred))
+	}
+	if got := f.st.sessions[home.ID].ProvisionState; got != domain.SessionProvisionProvisioning {
+		t.Fatalf("stored state = %q, want provisioning", got)
+	}
+
+	(*deferred)[0]()
+	stored := f.st.sessions[home.ID]
+	if stored.ProvisionState != domain.SessionProvisionReady || len(f.chat.started) != 1 {
+		t.Fatalf("after the background start: state %q, started %d", stored.ProvisionState, len(f.chat.started))
+	}
+	if _, err := os.Stat(filepath.Join(f.folder(home.ID), "web")); err != nil {
+		t.Fatalf("repo copy missing after the background start: %v", err)
+	}
+}
+
+// A background start that fails is kept, marked failed with the reason, and
+// Retry (resume) starts it again.
+func TestBotHomeAsyncStartFailureShowsOnTheSessionAndRetries(t *testing.T) {
+	f := newBotFixture(t)
+	deferred := deferredBackground(f.m)
+	f.chat.startErr = errors.New("provider refused the session")
+	home := f.spawnHomeAsync(t)
+	(*deferred)[0]()
+
+	failed := f.st.sessions[home.ID]
+	if failed.ProvisionState != domain.SessionProvisionFailed || !strings.Contains(failed.ProvisionError, "provider refused the session") {
+		t.Fatalf("failed start = %q %q, want failed with the reason", failed.ProvisionState, failed.ProvisionError)
+	}
+	if failed.IsTerminated {
+		t.Fatal("a failed background start ended the home session")
+	}
+
+	f.chat.startErr = nil
+	if _, err := f.m.ResumeAgentWithMode(context.Background(), home.ID); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	retried := f.st.sessions[home.ID]
+	if retried.ProvisionState != domain.SessionProvisionReady || retried.ProvisionError != "" || len(f.chat.started) != 2 {
+		t.Fatalf("after retry: state %q error %q started %d", retried.ProvisionState, retried.ProvisionError, len(f.chat.started))
+	}
+}
