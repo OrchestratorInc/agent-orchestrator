@@ -113,7 +113,9 @@ func TestAccountListingAddressIsTheTailnetWhileUseTailscaleIsOn(t *testing.T) {
 	bridge := &controllers.BridgeService{
 		LAN: &fakeLAN{started: true, port: 3011}, ConfigPath: path, HostID: "h_test",
 		Tunnel: fakeQuickTunnel{}, PickLANHosts: none, PickTailscaleHosts: none,
-		QueryTS:     func() mobilebridge.TailscaleInfo { return mobilebridge.TailscaleInfo{Name: "mac.tail1234.ts.net", CertsEnabled: true} },
+		QueryTS: func() mobilebridge.TailscaleInfo {
+			return mobilebridge.TailscaleInfo{Name: "mac.tail1234.ts.net", CertsEnabled: true}
+		},
 		ServeTarget: func() int { return 3011 },
 	}
 	hash := strings.Repeat("a", 64)
