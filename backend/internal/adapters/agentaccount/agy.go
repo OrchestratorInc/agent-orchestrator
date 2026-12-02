@@ -27,15 +27,18 @@ var agyNow = time.Now
 
 const agyUsageTimeout = 30 * time.Second
 
-// Agy reads the computer's own `agy` CLI usage limits via
-// `agy --print /usage --output-format json`. Agy stores its Google sign-in in a
-// single OS keyring entry rather than per-folder config, so only the computer's
-// own login exists.
+// Agy runs the `agy` CLI as the computer's own login, which agy keeps in the OS
+// keyring, or as a saved account: an agy folder passed as its --gemini_dir=
+// that keeps its own sign-in in a file (see agy_folders.go). Both read their
+// usage limits via `agy --print /usage --output-format json`.
 type Agy struct {
 	// Binary resolves the agy executable.
 	Binary func(context.Context) (string, error)
 	// Version reports the installed agy CLI version. Nil defaults to agy.CLIVersion.
 	Version func(context.Context, string) (string, error)
+	// DeviceHome is the computer's own agy folder (~/.gemini), which saved
+	// accounts share their history with.
+	DeviceHome string
 }
 
 var _ ports.AgentAccountProviderCLI = (*Agy)(nil)
@@ -44,24 +47,11 @@ var _ ports.AgentAccountCombinedReader = (*Agy)(nil)
 // Provider names Agy.
 func (*Agy) Provider() domain.AgentAccountProvider { return domain.AgentAccountProviderAgy }
 
-// LaunchEnv returns nil: Agy always launches with the computer's own login.
-func (*Agy) LaunchEnv(string) map[string]string { return nil }
+// OptionalCLI is true: many computers have no agy, so its "This computer"
+// account is listed only once agy is installed.
+func (*Agy) OptionalCLI() bool { return true }
 
-// Prepare is a no-op because Agy has no isolated account folders.
-func (*Agy) Prepare(string) error { return nil }
-
-// LoginArgv refuses multi-account terminal sign-in for Agy.
-func (*Agy) LoginArgv(context.Context) ([]string, error) {
-	return nil, ports.ErrAgentAccountProviderMismatch
-}
-
-// Logout refuses multi-account sign-out for Agy.
-func (*Agy) Logout(context.Context, string) error {
-	return ports.ErrAgentAccountProviderMismatch
-}
-
-// Identity reports whether the computer's Agy login is signed in with a
-// subscription account.
+// Identity reports who home is signed in to; see ReadAccount.
 func (a *Agy) Identity(ctx context.Context, home string) (domain.AgentAccountIdentityCheck, error) {
 	probe := a.ReadAccount(ctx, home)
 	return probe.Identity, probe.IdentityErr
@@ -88,10 +78,39 @@ func (a *Agy) Limits(ctx context.Context, home string) (domain.AgentAccountLimit
 // ReadAccount runs `agy --print /usage --output-format json` once and derives
 // both sign-in state and quota windows without spending tokens or creating a
 // conversation.
+//
+// A saved account's sign-in is the file in its folder, which also names its
+// email. A folder without one is signed out and agy is not run: agy would wait
+// for a browser sign-in until killed. A signed-in folder's limits come from
+// /usage run in it; when that fails, the folder stays signed in and only its
+// limits are unknown.
 func (a *Agy) ReadAccount(ctx context.Context, home string) ports.AgentAccountProbe {
-	if strings.TrimSpace(home) != "" {
-		return ports.AgentAccountProbe{IdentityErr: ports.ErrAgentAccountProviderMismatch}
+	if home == "" {
+		return a.readUsage(ctx, "")
 	}
+	identity, _, err := readAgySignIn(home)
+	if err != nil || !identity.SignedIn {
+		return ports.AgentAccountProbe{Identity: identity, IdentityErr: err}
+	}
+	usage := a.readUsage(ctx, home)
+	probe := ports.AgentAccountProbe{Identity: identity, Limits: usage.Limits, LimitsErr: usage.LimitsErr}
+	switch {
+	case usage.IdentityErr != nil:
+		probe.LimitsErr = usage.IdentityErr
+	case !usage.Identity.SignedIn:
+		probe.LimitsErr = ports.ErrAgentAccountSignedOut
+	default:
+		if probe.Identity.Email == "" {
+			probe.Identity.Email = usage.Identity.Email
+		}
+		probe.Identity.Plan = usage.Identity.Plan
+	}
+	return probe
+}
+
+// readUsage runs /usage as the computer's own login, or in home's folder with
+// its file sign-in.
+func (a *Agy) readUsage(ctx context.Context, home string) ports.AgentAccountProbe {
 	if a.Binary == nil {
 		return ports.AgentAccountProbe{IdentityErr: ports.ErrAgentBinaryNotFound}
 	}
@@ -124,13 +143,13 @@ func (a *Agy) ReadAccount(ctx context.Context, home string) ports.AgentAccountPr
 	}
 
 	useVModule := logPath != ""
-	stdout, stderr, runErr := runAgyPrintUsage(runCtx, bin, logPath, useVModule)
+	stdout, stderr, runErr := runAgyPrintUsage(runCtx, bin, home, logPath, useVModule)
 	if runErr != nil && runCtx.Err() == nil && useVModule && isAgyUnknownFlag(string(stderr), "vmodule") {
-		stdout, stderr, runErr = runAgyPrintUsage(runCtx, bin, logPath, false)
+		stdout, stderr, runErr = runAgyPrintUsage(runCtx, bin, home, logPath, false)
 	}
 	if runErr != nil && runCtx.Err() == nil && logPath != "" && isAgyUnknownFlag(string(stderr), "log-file") {
 		logPath = ""
-		stdout, stderr, runErr = runAgyPrintUsage(runCtx, bin, "", false)
+		stdout, stderr, runErr = runAgyPrintUsage(runCtx, bin, home, "", false)
 	}
 	if runErr != nil && runCtx.Err() != nil {
 		return ports.AgentAccountProbe{IdentityErr: runCtx.Err()}
@@ -180,8 +199,13 @@ func (a *Agy) ReadAccount(ctx context.Context, home string) ports.AgentAccountPr
 
 const agyPlanVModule = "http_helpers=2"
 
-func runAgyPrintUsage(ctx context.Context, bin, logPath string, useVModule bool) ([]byte, []byte, error) {
-	args := make([]string, 0, 7)
+// runAgyPrintUsage runs /usage. A non-empty home runs it in that account
+// folder with the folder's file sign-in, as the account's launches do.
+func runAgyPrintUsage(ctx context.Context, bin, home, logPath string, useVModule bool) ([]byte, []byte, error) {
+	args := make([]string, 0, 8)
+	if home != "" {
+		args = append(args, agyagent.GeminiDirFlag(home))
+	}
 	if logPath != "" {
 		args = append(args, "--log-file", logPath)
 		if useVModule {
@@ -193,6 +217,9 @@ func runAgyPrintUsage(ctx context.Context, bin, logPath string, useVModule bool)
 	aoprocess.ConfigureTreeCancellation(cmd)
 	cmd.Dir = os.TempDir()
 	cmd.Stdin = bytes.NewReader(nil)
+	if home != "" {
+		cmd.Env = append(os.Environ(), agyagent.FileTokenEnv+"=true")
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

@@ -92,7 +92,13 @@ func (c *conversation) observeBackgroundTool(tool *toolState) {
 		if referenced := c.backgroundTaskReference(input, now); referenced != "" {
 			switch state := stringField(output, "state", "status"); state {
 			case "completed", "failed", "stopped":
-				c.backgroundObserved.Finish(referenced, state, now)
+				// A replayed stop or status call settled the job at an earlier,
+				// unknown time, so drop it rather than list it as just finished.
+				if c.historyReplayActive() {
+					c.backgroundObserved.Remove(referenced)
+				} else {
+					c.backgroundObserved.Finish(referenced, state, now)
+				}
 			}
 		}
 		if toolTerminal(tool.status) {
@@ -133,6 +139,13 @@ func (c *conversation) observeBackgroundTool(tool *toolState) {
 	command := ""
 	if kind == "shell" {
 		command = stringField(input, "command", "cmd")
+	}
+	// session/load delivers old tool calls again. A job that history shows as
+	// over ended at some earlier, unknown time: recording it now would list it
+	// as just finished, with no duration.
+	if state != "running" && state != "paused" && c.historyReplayActive() {
+		c.backgroundObserved.Remove(id)
+		return
 	}
 	c.backgroundObserved.Update(ports.ChatBackgroundTask{ID: id, RunID: tool.id, Kind: kind, Description: description, Command: command, State: state, StartedAt: &now}, now)
 	if kind == "agent" {

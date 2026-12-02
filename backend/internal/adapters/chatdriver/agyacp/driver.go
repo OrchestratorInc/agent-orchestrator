@@ -165,9 +165,9 @@ func buildConfig(plugin Plugin, resolve resolver, log *slog.Logger) acpdriver.Co
 // flag, the same precedence agy.GeminiHome uses.
 func cliLaunchArgs(env map[string]string, getenv func(string) string) []string {
 	args := []string{"acp", "--app-data-dir", agy.ACPStorageDir}
-	home := strings.TrimSpace(env["GEMINI_HOME"])
+	home := strings.TrimSpace(env[agy.GeminiHomeEnv])
 	if home == "" {
-		home = strings.TrimSpace(getenv("GEMINI_HOME"))
+		home = strings.TrimSpace(getenv(agy.GeminiHomeEnv))
 	}
 	if home != "" {
 		args = append(args, "--gemini-dir", home)

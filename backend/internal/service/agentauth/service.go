@@ -135,6 +135,19 @@ type Plan struct {
 	// codeRejected is the text the CLI shows when it rejects that code.
 	codePrompt   string
 	codeRejected string
+	// unsupportedScreens are texts of CLI screens a guided login has no
+	// reviewed step for. The hidden terminal offers no way to answer them, so
+	// a login that reaches one fails at once instead of waiting out its
+	// deadline.
+	unsupportedScreens []string
+	// accountFolders lets a guided method add an agent account: it runs in
+	// the account folder the account catalog describes, with that folder's
+	// arguments, and finishes on that folder's sign-in check (the CLI's own
+	// auth probe reads the computer's login, not the folder's).
+	accountFolders bool
+	// accountEnv is the account folder's environment a guided account login's
+	// terminal runs with.
+	accountEnv map[string]string
 }
 
 // currentGOOS is the platform guidedPlatforms is checked against; tests
@@ -440,6 +453,10 @@ func (s *Service) startReserved(ctx context.Context, plan Plan) (StartResult, er
 		// `omp setup` opens OMP's provider picker. Its Antigravity CLI sign-in
 		// must not write the user's own agy login in the keychain.
 		omp.New().AugmentRuntimeEnv(env, s.dataDir)
+	}
+	// A guided account login points the CLI at the account's own folder.
+	for key, value := range plan.accountEnv {
+		env[key] = value
 	}
 	if len(env) > 0 {
 		input.Env = env

@@ -327,3 +327,38 @@ func TestBackgroundTaskOutputNeedsAProviderSource(t *testing.T) {
 		t.Fatal(tasks)
 	}
 }
+
+func TestBackgroundTasksACPReplayDoesNotReportFinishedJobs(t *testing.T) {
+	conv := replayConversation()
+	conv.beginHistoryReplay("session-1")
+	launch := func(id string, final acpsdk.ToolCallStatus, output any) []acpsdk.SessionUpdate {
+		return []acpsdk.SessionUpdate{
+			{ToolCall: &acpsdk.SessionUpdateToolCall{ToolCallId: acpsdk.ToolCallId(id), Title: "npm run dev", Kind: acpsdk.ToolKindExecute,
+				Status: acpsdk.ToolCallStatusInProgress, RawInput: map[string]any{"command": "npm run dev", "run_in_background": true}}},
+			{ToolCallUpdate: &acpsdk.SessionToolCallUpdate{ToolCallId: acpsdk.ToolCallId(id), Status: acpsdk.Ptr(final), RawOutput: output}},
+		}
+	}
+	updates := launch("done", acpsdk.ToolCallStatusCompleted, "Command running in background with ID: b1.")
+	updates = append(updates, launch("broke", acpsdk.ToolCallStatusFailed, "boom")...)
+	// A launch with its own job handle outlives the tool call, so it stays listed.
+	updates = append(updates, launch("handle", acpsdk.ToolCallStatusCompleted, map[string]any{"task_id": "job", "backgrounded": true})...)
+	// A job that a later replayed stop call settled is over too.
+	updates = append(updates, launch("stopped-launch", acpsdk.ToolCallStatusCompleted, map[string]any{"task_id": "stopped-job", "backgrounded": true})...)
+	updates = append(updates,
+		acpsdk.SessionUpdate{ToolCall: &acpsdk.SessionUpdateToolCall{ToolCallId: "stop", Title: "stop", Kind: acpsdk.ToolKindOther,
+			Status: acpsdk.ToolCallStatusInProgress, RawInput: map[string]any{"task_id": "stopped-job"}}},
+		acpsdk.SessionUpdate{ToolCallUpdate: &acpsdk.SessionToolCallUpdate{ToolCallId: "stop", Status: acpsdk.Ptr(acpsdk.ToolCallStatusCompleted), RawOutput: map[string]any{"status": "stopped"}}},
+	)
+	for _, update := range updates {
+		if err := conv.SessionUpdate(context.Background(), acpsdk.SessionNotification{SessionId: "session-1", Update: update}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := conv.drainAndFinishReplay(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	tasks := conv.backgroundObserved.Snapshot(time.Now())
+	if len(tasks) != 1 || tasks[0].ID != "job" || tasks[0].State != "running" {
+		t.Fatalf("tasks after replay = %+v, want only the running job", tasks)
+	}
+}

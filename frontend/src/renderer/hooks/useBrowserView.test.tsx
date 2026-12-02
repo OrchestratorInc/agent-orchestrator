@@ -1581,7 +1581,9 @@ describe("useBrowserView", () => {
 			document.body.appendChild(dialog);
 			await Promise.resolve();
 		});
-		expect(bridge.setBounds).not.toHaveBeenCalled();
+		// The slot's 280ms settle re-measure may resend the same visible bounds
+		// on a slow runner; what must not happen is parking the page (hidden bounds).
+		expect(bridge.setBounds).not.toHaveBeenCalledWith(expect.objectContaining({ visible: false }));
 
 		bridge.setBounds.mockClear();
 		await act(async () => {

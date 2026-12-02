@@ -115,6 +115,37 @@ func TestAgyLoginMethodsListGoogleAccountAndCloudProject(t *testing.T) {
 	}
 }
 
+// agyCloudFirstMenuScreen is Agy 1.5's login menu: Google Cloud first, with
+// Google OAuth moved into the "Other sign-in options" submenu.
+const agyCloudFirstMenuScreen = "Welcome back! You are currently not signed in.\n" +
+	"Select login method:\n> 1. Continue with Google Cloud\n  2. Other sign-in options\n↑/↓ Navigate · enter Select\n"
+
+const agyOtherSignInScreen = "Welcome back! You are currently not signed in.\n" +
+	"Select login method:\n> 1. Google OAuth\n  2. Use a Google Cloud project\n· esc Back\n"
+
+// A Google account sign-in must not take the Google Cloud entry Agy 1.5 puts
+// first: that path ends at a billing model choice.
+func TestAgyGoogleLoginOpensOtherSignInOptionsWhenGoogleCloudComesFirst(t *testing.T) {
+	onPlatform(t, "darwin")
+
+	pty := &guidedTerminalFake{output: agyCloudFirstMenuScreen}
+	svc := NewWithAgentResolver(foundExecutable("agy"), &switchableProberFake{state: domain.AgentAuthenticationUnknown}, pty, "")
+	t.Cleanup(svc.Close)
+
+	if _, err := svc.StartLogin(t.Context(), "agy", "browser", ""); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the submenu to be opened", 5*time.Second, func() bool { return len(pty.pressed()) >= 2 })
+	if got := pty.pressed(); !reflect.DeepEqual(got, []string{"next", "select"}) {
+		t.Fatalf("keys = %v, want [next select] onto Other sign-in options", got)
+	}
+	pty.setOutput(agyOtherSignInScreen)
+	waitFor(t, "Google OAuth to be chosen", 5*time.Second, func() bool { return len(pty.pressed()) >= 3 })
+	if got := pty.pressed(); !reflect.DeepEqual(got, []string{"next", "select", "select"}) {
+		t.Fatalf("keys = %v, want [next select select] ending on Google OAuth", got)
+	}
+}
+
 func TestAgyGoogleLoginDrivesMenuShowsLinkAndFinishesWhileAgyRuns(t *testing.T) {
 	onPlatform(t, "darwin")
 
@@ -479,6 +510,42 @@ func TestAgyLoginFailsWhenAgyRejectsTheCode(t *testing.T) {
 	})
 	if current.Status != "failed" {
 		t.Fatalf("status = %q, want failed after a rejected code", current.Status)
+	}
+}
+
+// Agy asks for a billing model after a Google Cloud sign-in; the hidden
+// terminal cannot answer it, so the login fails instead of waiting it out.
+func TestAgyLoginFailsAtTheBillingModelMenu(t *testing.T) {
+	onPlatform(t, "darwin")
+	previous := commandSettleDelay
+	commandSettleDelay = 10 * time.Millisecond
+	t.Cleanup(func() { commandSettleDelay = previous })
+
+	pty := &guidedTerminalFake{output: agyMenuScreen}
+	svc := NewWithAgentResolver(foundExecutable("agy"), &switchableProberFake{state: domain.AgentAuthenticationUnknown}, pty, "")
+	t.Cleanup(svc.Close)
+
+	started, err := svc.StartLogin(t.Context(), "agy", "browser", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "Google OAuth to be chosen", 5*time.Second, func() bool { return len(pty.pressed()) >= 1 })
+	pty.setOutput(agyCodePrompt)
+	waitFor(t, "the code box", 5*time.Second, func() bool {
+		current, err := svc.Login(t.Context(), "agy", started.ID)
+		return err == nil && current.AcceptsCode
+	})
+	if _, err := svc.SubmitLoginCode(t.Context(), "agy", started.ID, "4/0AbC_def-123"); err != nil {
+		t.Fatal(err)
+	}
+	pty.setOutput("Select billing model:\n> 1. Gemini subscription\n  2. Pay As You Go\n")
+	var current LoginSnapshot
+	waitFor(t, "the login to end", 5*time.Second, func() bool {
+		current, err = svc.Login(t.Context(), "agy", started.ID)
+		return err == nil && current.Status != "running"
+	})
+	if current.Status != "failed" {
+		t.Fatalf("status = %q, want failed at the billing model menu", current.Status)
 	}
 }
 
