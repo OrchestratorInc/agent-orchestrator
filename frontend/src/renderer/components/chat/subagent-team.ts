@@ -30,6 +30,9 @@ const HANDBACK_TOOL = "SubagentHandback";
  */
 const RUN_TOOL = "SubagentRun";
 
+/** OpenCode 2's launch. ACP carries no tool name, so its driver names the call `subagent`. */
+LAUNCH_TOOLS.add("subagent");
+
 /**
  * What Claude returns from a launch when the report is not in the result. Both are
  * notes to the model ("never quote this"), so they are never shown as a report.
@@ -152,10 +155,10 @@ export function readSubagent(
 	const input = launchInput(launch);
 	// The steps carry the whole chain under this launch, so an inner child's hand-back
 	// is among them. Only one addressed to this launch is its report, and a child that
-	// ran again (a Grok child resumed, a Codex follow-up) reports once per
-	// run, so the latest one stands. The rest are steps the reader can open like any other.
-	// A grandchild that files under this launch marks its rows nested (Grok): they are
-	// this child's steps, never its report or a sign it is working again.
+	// ran again (an OpenCode child a shell woke, a Grok child resumed, a Codex follow-up)
+	// reports once per run, so the latest one stands. The rest are steps the reader can
+	// open like any other. A grandchild that files under this launch marks its rows nested
+	// (Grok): they are this child's steps, never its report or a sign it is working again.
 	const addressed = (step: ConversationActivity) =>
 		launch.providerItemId !== undefined &&
 		step.detail?.parentProviderItemId === launch.providerItemId &&
@@ -172,9 +175,8 @@ export function readSubagent(
 	const sinceReport = handback === undefined ? [] : allSteps.slice(allSteps.indexOf(handback) + 1).filter(addressed);
 	const resumed = sinceReport.length > 0;
 	const result = launchResultText(launch);
-	// A background launch settles as soon as the child starts. A driver that files
-	// the child's work itself says so in the detail (Codex, Grok); Claude says it in
-	// the result note.
+	// A background launch settles as soon as the child starts. The OpenCode, Codex and
+	// Grok drivers say so in the detail; Claude says it in the result note.
 	const background = launch.detail?.background === true || ASYNC_RESULT.test(result);
 	const startedAt = timeOf(launch.createdAt);
 	const lastStepAt = steps.reduce((latest, step) => Math.max(latest, timeOf(step.createdAt)), startedAt);
@@ -203,11 +205,9 @@ export function readSubagent(
 	}
 	if (handback?.status === "failed") {
 		const report = stringOf(launchInput(handback).message);
-		return { ...base, state: "failed", error: report && firstParagraph(report), report, endedAt: timeOf(handback.createdAt) };
+		return { ...base, state: "failed", error: report && firstParagraph(report), endedAt: timeOf(handback.createdAt) };
 	}
-	if (handback?.status === "cancelled") {
-		return { ...base, state: "stopped", report: stringOf(launchInput(handback).message), endedAt: timeOf(handback.createdAt) };
-	}
+	if (handback?.status === "cancelled") return { ...base, state: "stopped", endedAt: timeOf(handback.createdAt) };
 	if (handback && handback.status === "completed") {
 		return {
 			...base,

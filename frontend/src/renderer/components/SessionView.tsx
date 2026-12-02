@@ -2828,6 +2828,38 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		[revealResolvedWorkspaceFile],
 	);
 
+	// A review thread the Files review should bring into view, until it has.
+	const [diffThreadRequest, setDiffThreadRequest] = useState<{ sessionId: string; threadId: string; key: number; path: string; line?: number }>();
+	// The file and line of each request, so one the review can't show still opens there.
+	const threadRequestTargets = useRef(new Map<number, { line?: number; path: string }>());
+	const setFilesSelection = useUiStore((state) => state.setFilesSelection);
+	const handleViewThreadInDiff = useCallback(
+		(target: { line?: number; path: string; threadId?: string }) => {
+			const { threadId } = target;
+			if (!threadId) {
+				handleOpenReviewFile(target);
+				return;
+			}
+			setFilesSelection(uiSessionId, { branch: { kind: "checked_out" }, changes: { kind: "commits", shas: [] } });
+			prepareFilesInspector();
+			setDiffThreadRequest((current) => {
+				const key = (current?.key ?? 0) + 1;
+				threadRequestTargets.current.set(key, { path: target.path, line: target.line });
+				for (const old of threadRequestTargets.current.keys()) if (old < key - 10) threadRequestTargets.current.delete(old);
+				return { sessionId: uiSessionId, threadId, key, path: target.path, line: target.line };
+			});
+		},
+		[handleOpenReviewFile, prepareFilesInspector, setFilesSelection, uiSessionId],
+	);
+	const shownThreadRequest = diffThreadRequest?.sessionId === uiSessionId ? diffThreadRequest : undefined;
+	const handleThreadRequestHandled = useCallback(() => setDiffThreadRequest((current) => (current ? { ...current, sessionId: "" } : current)), []);
+	// Taken once: the docked and popped-out reviews may both report the same request.
+	const handleThreadRequestMissed = useCallback((key: number) => {
+		const target = threadRequestTargets.current.get(key);
+		threadRequestTargets.current.delete(key);
+		if (target) handleOpenReviewFile(target);
+	}, [handleOpenReviewFile]);
+
 	const handleOpenFile = useCallback(
 		(path: string, line?: number) => {
 			void revealResolvedWorkspaceFile(path, { line, mode: "file" });
@@ -3580,7 +3612,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 										// Not on screen while a maximized Browser or Files covers the workspace.
 										active={url === activePRUrl && !browserPoppedOut && !filesPoppedOut}
 										hostId={hostId}
-										onViewInDiff={handleOpenReviewFile}
+										onViewInDiff={handleViewThreadInDiff}
 										request={prTabs.request?.url === url ? prTabs.request : undefined}
 										session={session}
 										url={url}
@@ -3667,9 +3699,13 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 											onToggleMaximized={handleToggleFilesPopOut}
 											checkedOutBranch={session.branch}
 											projectKind={filesKind}
+											session={session}
 											sessionId={session.id}
 											split={filesSplit}
 											workspacePending={!sessionWorkspaceReady(session)}
+											threadRequest={shownThreadRequest}
+											onThreadRequestHandled={handleThreadRequestHandled}
+											onThreadRequestMissed={handleThreadRequestMissed}
 										/>
 									)
 								) : null
@@ -3762,9 +3798,13 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 										onToggleMaximized={handleToggleFilesPopOut}
 										checkedOutBranch={session.branch}
 										projectKind={filesKind}
+										session={session}
 										sessionId={session.id}
 										split={filesSplit}
 										workspacePending={!sessionWorkspaceReady(session)}
+										threadRequest={shownThreadRequest}
+										onThreadRequestHandled={handleThreadRequestHandled}
+										onThreadRequestMissed={handleThreadRequestMissed}
 									/>
 								)}
 							</FilesTopbarHostContext.Provider>
