@@ -14,6 +14,7 @@ import (
 	"reflect"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -363,7 +364,8 @@ func (s *Service) syncHome(ctx context.Context, bot domain.Bot) error {
 
 // killSessions kills a bot's live sessions. The home session goes first so it
 // cannot start new workers while the rest are being killed; the list is read
-// again after it, to catch a worker it started meanwhile.
+// again after it, to catch a worker it started meanwhile. Workers are killed
+// at the same time, since each kill waits for its own teardown.
 func (s *Service) killSessions(ctx context.Context, id domain.BotID) error {
 	bot, _, err := s.store.GetBot(ctx, id)
 	if err != nil {
@@ -374,13 +376,28 @@ func (s *Service) killSessions(ctx context.Context, id domain.BotID) error {
 		if err != nil {
 			return err
 		}
+		var (
+			wg   sync.WaitGroup
+			mu   sync.Mutex
+			errs []error
+		)
 		for _, rec := range sessions {
 			if rec.IsTerminated || home != (rec.ID == bot.HomeSessionID) {
 				continue
 			}
-			if _, err := s.sessions.Kill(ctx, rec.ID); err != nil {
-				return fmt.Errorf("kill session %s of bot %s: %w", rec.ID, id, err)
-			}
+			wg.Add(1)
+			go func(sid domain.SessionID) {
+				defer wg.Done()
+				if _, err := s.sessions.Kill(ctx, sid); err != nil {
+					mu.Lock()
+					errs = append(errs, fmt.Errorf("kill session %s of bot %s: %w", sid, id, err))
+					mu.Unlock()
+				}
+			}(rec.ID)
+		}
+		wg.Wait()
+		if err := errors.Join(errs...); err != nil {
+			return err
 		}
 	}
 	return nil

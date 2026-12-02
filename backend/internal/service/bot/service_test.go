@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -118,6 +119,9 @@ type fakeSessions struct {
 	spawned  []ports.SpawnConfig
 	sent     map[domain.SessionID][]string
 	killed   []domain.SessionID
+	// killGate, when set, runs inside each Kill before it records the kill.
+	killGate func(domain.SessionID)
+	mu       sync.Mutex
 	restored []domain.SessionID
 	// events orders restores and sends against the folders' syncs.
 	events *[]string
@@ -190,6 +194,11 @@ func (f *fakeSessions) Kill(_ context.Context, id domain.SessionID) (bool, error
 	if f.killErr != nil {
 		return false, f.killErr
 	}
+	if f.killGate != nil {
+		f.killGate(id)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.killed = append(f.killed, id)
 	for i := range f.store.sessions {
 		if f.store.sessions[i].ID == id {
@@ -451,6 +460,43 @@ func TestDeleteKillsSessionsAndRemovesBot(t *testing.T) {
 	}
 	if _, err := svc.Update(ctx, bot.ID, UpdateInput{}); !errors.Is(err, domain.ErrBotNotFound) {
 		t.Fatalf("Update after delete err = %v", err)
+	}
+}
+
+func TestDeleteKillsWorkersTogetherAfterTheHome(t *testing.T) {
+	svc, store, sessions, _ := newTestServiceWithFolders(t)
+	ctx := context.Background()
+	bot, err := svc.Create(ctx, CreateInput{Name: "b", Color: "blue", Repos: []RepoInput{{Path: "/src/web"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.sessions = append(store.sessions,
+		domain.SessionRecord{ID: "w-1", Kind: domain.KindWorker, BotID: bot.ID},
+		domain.SessionRecord{ID: "w-2", Kind: domain.KindWorker, BotID: bot.ID},
+	)
+	// Each worker's kill waits until the other has started, so killing them
+	// one at a time never finishes.
+	var started sync.WaitGroup
+	started.Add(2)
+	sessions.killGate = func(id domain.SessionID) {
+		if id == bot.HomeSessionID {
+			return
+		}
+		started.Done()
+		started.Wait()
+	}
+	done := make(chan error, 1)
+	go func() { done <- svc.Delete(ctx, bot.ID) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Delete: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Delete killed the workers one at a time")
+	}
+	if len(sessions.killed) != 3 || sessions.killed[0] != bot.HomeSessionID {
+		t.Fatalf("killed = %v, want the home session first, then both workers", sessions.killed)
 	}
 }
 
