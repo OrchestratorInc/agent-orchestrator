@@ -9,6 +9,16 @@ const (
 	ServiceSessionClientRequestReplayTimeout ID = "1104000101"
 	// Replaying an earlier start with the same client request ID failed. The operation was stopped on purpose before it finished.
 	ServiceSessionClientRequestReplayCancelled ID = "1104000102"
+	// Replaying an earlier start with the same client request ID failed. The OS refused access to a file, folder or action.
+	ServiceSessionClientRequestReplayPermissionDenied ID = "1104000103"
+	// Replaying an earlier start with the same client request ID failed. The file or disk can be read but not written.
+	ServiceSessionClientRequestReplayReadOnly ID = "1104000104"
+	// Replaying an earlier start with the same client request ID failed. There is no free space or quota left on the disk.
+	ServiceSessionClientRequestReplayDiskFull ID = "1104000105"
+	// Replaying an earlier start with the same client request ID failed. A lock is held by another process or a stale lock file remains.
+	ServiceSessionClientRequestReplayLocked ID = "1104000110"
+	// Replaying an earlier start with the same client request ID failed. A database or data file on the disk is damaged or is not the format AO expects.
+	ServiceSessionClientRequestReplayDataCorrupt ID = "1104000117"
 	// Replaying an earlier start with the same client request ID failed. A client request ID belongs to another task or to a start that has not finished.
 	ServiceSessionClientRequestReplayRequestConflict ID = "1104000121"
 	// A client request ID was sent for a session that is not a worker. Cause unknown.
@@ -25,10 +35,16 @@ const (
 	ServiceSessionOrchestratorListReadTimeout ID = "1104000401"
 	// Reading the project's active orchestrators failed. The operation was stopped on purpose before it finished.
 	ServiceSessionOrchestratorListReadCancelled ID = "1104000402"
+	// Reading the project's active orchestrators failed. The OS refused access to a file, folder or action.
+	ServiceSessionOrchestratorListReadPermissionDenied ID = "1104000403"
+	// Reading the project's active orchestrators failed. The file or disk can be read but not written.
+	ServiceSessionOrchestratorListReadReadOnly ID = "1104000404"
 	// Reading the project's active orchestrators failed. There is no free space or quota left on the disk.
 	ServiceSessionOrchestratorListReadDiskFull ID = "1104000405"
 	// Reading the project's active orchestrators failed. A lock is held by another process or a stale lock file remains.
 	ServiceSessionOrchestratorListReadLocked ID = "1104000410"
+	// Reading the project's active orchestrators failed. A database or data file on the disk is damaged or is not the format AO expects.
+	ServiceSessionOrchestratorListReadDataCorrupt ID = "1104000417"
 	// An automation asked for an orchestrator while another is active for the project. Cause unknown.
 	ServiceSessionOrchestratorActiveCheck ID = "1104000500"
 	// An automation asked for an orchestrator while another is active for the project. Another orchestrator is already active for the project.
@@ -39,10 +55,16 @@ const (
 	ServiceSessionProjectLookupTimeout ID = "1104000601"
 	// Finding the session's project failed. The operation was stopped on purpose before it finished.
 	ServiceSessionProjectLookupCancelled ID = "1104000602"
+	// Finding the session's project failed. The OS refused access to a file, folder or action.
+	ServiceSessionProjectLookupPermissionDenied ID = "1104000603"
+	// Finding the session's project failed. The file or disk can be read but not written.
+	ServiceSessionProjectLookupReadOnly ID = "1104000604"
 	// Finding the session's project failed. There is no free space or quota left on the disk.
 	ServiceSessionProjectLookupDiskFull ID = "1104000605"
 	// Finding the session's project failed. A lock is held by another process or a stale lock file remains.
 	ServiceSessionProjectLookupLocked ID = "1104000610"
+	// Finding the session's project failed. A database or data file on the disk is damaged or is not the format AO expects.
+	ServiceSessionProjectLookupDataCorrupt ID = "1104000617"
 	// Finding the session's project failed. The start request is malformed or asks for something its kind of session cannot have.
 	ServiceSessionProjectLookupRequestInvalid ID = "1104000620"
 	// Finding the session's project failed. The project is not registered.
@@ -65,6 +87,16 @@ const (
 	ServiceSessionReadinessCheckTimeout ID = "1104001001"
 	// Checking that the agent is installed and signed in failed. The operation was stopped on purpose before it finished.
 	ServiceSessionReadinessCheckCancelled ID = "1104001002"
+	// Checking that the agent is installed and signed in failed. The OS refused access to a file, folder or action.
+	ServiceSessionReadinessCheckPermissionDenied ID = "1104001003"
+	// Checking that the agent is installed and signed in failed. The file or disk can be read but not written.
+	ServiceSessionReadinessCheckReadOnly ID = "1104001004"
+	// Checking that the agent is installed and signed in failed. There is no free space or quota left on the disk.
+	ServiceSessionReadinessCheckDiskFull ID = "1104001005"
+	// Checking that the agent is installed and signed in failed. A lock is held by another process or a stale lock file remains.
+	ServiceSessionReadinessCheckLocked ID = "1104001010"
+	// Checking that the agent is installed and signed in failed. A database or data file on the disk is damaged or is not the format AO expects.
+	ServiceSessionReadinessCheckDataCorrupt ID = "1104001017"
 	// The session's agent is not installed. Cause unknown.
 	ServiceSessionInstallCheck ID = "1104001100"
 	// The session's agent is not installed. A program AO needs to run is not installed or not on the PATH.
@@ -79,10 +111,16 @@ const (
 	ServiceSessionSessionCountTimeout ID = "1104001301"
 	// Counting sessions before a start failed. The operation was stopped on purpose before it finished.
 	ServiceSessionSessionCountCancelled ID = "1104001302"
+	// Counting sessions before a start failed. The OS refused access to a file, folder or action.
+	ServiceSessionSessionCountPermissionDenied ID = "1104001303"
+	// Counting sessions before a start failed. The file or disk can be read but not written.
+	ServiceSessionSessionCountReadOnly ID = "1104001304"
 	// Counting sessions before a start failed. There is no free space or quota left on the disk.
 	ServiceSessionSessionCountDiskFull ID = "1104001305"
 	// Counting sessions before a start failed. A lock is held by another process or a stale lock file remains.
 	ServiceSessionSessionCountLocked ID = "1104001310"
+	// Counting sessions before a start failed. A database or data file on the disk is damaged or is not the format AO expects.
+	ServiceSessionSessionCountDataCorrupt ID = "1104001317"
 	// Automatic starts for this launch configuration are paused after repeated failures. Cause unknown.
 	ServiceSessionAutoSpawnPausedCheck ID = "1104001400"
 	// Automatic starts for this launch configuration are paused after repeated failures. Automatic starts for this launch configuration are paused after repeated failures.
@@ -2682,17 +2720,17 @@ const (
 // Cause tables for errid.ForCause, one per active place.
 var (
 	// Replaying an earlier start with the same client request ID failed.
-	ServiceSessionClientRequestReplayCauses = Causes{0: ServiceSessionClientRequestReplay, CauseTimeout: ServiceSessionClientRequestReplayTimeout, CauseCancelled: ServiceSessionClientRequestReplayCancelled, ServiceSessionCauseRequestConflict: ServiceSessionClientRequestReplayRequestConflict}
+	ServiceSessionClientRequestReplayCauses = Causes{0: ServiceSessionClientRequestReplay, CauseTimeout: ServiceSessionClientRequestReplayTimeout, CauseCancelled: ServiceSessionClientRequestReplayCancelled, CausePermissionDenied: ServiceSessionClientRequestReplayPermissionDenied, CauseReadOnly: ServiceSessionClientRequestReplayReadOnly, CauseDiskFull: ServiceSessionClientRequestReplayDiskFull, CauseLocked: ServiceSessionClientRequestReplayLocked, CauseDataCorrupt: ServiceSessionClientRequestReplayDataCorrupt, ServiceSessionCauseRequestConflict: ServiceSessionClientRequestReplayRequestConflict}
 	// A client request ID was sent for a session that is not a worker.
 	ServiceSessionClientRequestKindCheckCauses = Causes{0: ServiceSessionClientRequestKindCheck, ServiceSessionCauseRequestInvalid: ServiceSessionClientRequestKindCheckRequestInvalid}
 	// A session with no project was asked for as something other than a worker.
 	ServiceSessionStandaloneKindCheckCauses = Causes{0: ServiceSessionStandaloneKindCheck, ServiceSessionCauseRequestInvalid: ServiceSessionStandaloneKindCheckRequestInvalid}
 	// Reading the project's active orchestrators failed.
-	ServiceSessionOrchestratorListReadCauses = Causes{0: ServiceSessionOrchestratorListRead, CauseTimeout: ServiceSessionOrchestratorListReadTimeout, CauseCancelled: ServiceSessionOrchestratorListReadCancelled, CauseDiskFull: ServiceSessionOrchestratorListReadDiskFull, CauseLocked: ServiceSessionOrchestratorListReadLocked}
+	ServiceSessionOrchestratorListReadCauses = Causes{0: ServiceSessionOrchestratorListRead, CauseTimeout: ServiceSessionOrchestratorListReadTimeout, CauseCancelled: ServiceSessionOrchestratorListReadCancelled, CausePermissionDenied: ServiceSessionOrchestratorListReadPermissionDenied, CauseReadOnly: ServiceSessionOrchestratorListReadReadOnly, CauseDiskFull: ServiceSessionOrchestratorListReadDiskFull, CauseLocked: ServiceSessionOrchestratorListReadLocked, CauseDataCorrupt: ServiceSessionOrchestratorListReadDataCorrupt}
 	// An automation asked for an orchestrator while another is active for the project.
 	ServiceSessionOrchestratorActiveCheckCauses = Causes{0: ServiceSessionOrchestratorActiveCheck, ServiceSessionCauseOrchestratorActive: ServiceSessionOrchestratorActiveCheckOrchestratorActive}
 	// Finding the session's project failed.
-	ServiceSessionProjectLookupCauses = Causes{0: ServiceSessionProjectLookup, CauseTimeout: ServiceSessionProjectLookupTimeout, CauseCancelled: ServiceSessionProjectLookupCancelled, CauseDiskFull: ServiceSessionProjectLookupDiskFull, CauseLocked: ServiceSessionProjectLookupLocked, ServiceSessionCauseRequestInvalid: ServiceSessionProjectLookupRequestInvalid, ServiceSessionCauseProjectNotFound: ServiceSessionProjectLookupProjectNotFound}
+	ServiceSessionProjectLookupCauses = Causes{0: ServiceSessionProjectLookup, CauseTimeout: ServiceSessionProjectLookupTimeout, CauseCancelled: ServiceSessionProjectLookupCancelled, CausePermissionDenied: ServiceSessionProjectLookupPermissionDenied, CauseReadOnly: ServiceSessionProjectLookupReadOnly, CauseDiskFull: ServiceSessionProjectLookupDiskFull, CauseLocked: ServiceSessionProjectLookupLocked, CauseDataCorrupt: ServiceSessionProjectLookupDataCorrupt, ServiceSessionCauseRequestInvalid: ServiceSessionProjectLookupRequestInvalid, ServiceSessionCauseProjectNotFound: ServiceSessionProjectLookupProjectNotFound}
 	// A session with no project was asked for an issue or a branch.
 	ServiceSessionStandaloneFeatureCheckCauses = Causes{0: ServiceSessionStandaloneFeatureCheck, ServiceSessionCauseRequestInvalid: ServiceSessionStandaloneFeatureCheckRequestInvalid}
 	// A session with no project was asked for without an agent.
@@ -2700,13 +2738,13 @@ var (
 	// The agent does not support the start's Fast mode or auto-compaction setting.
 	ServiceSessionStartSettingsCheckCauses = Causes{0: ServiceSessionStartSettingsCheck, ServiceSessionCauseSettingUnsupported: ServiceSessionStartSettingsCheckSettingUnsupported}
 	// Checking that the agent is installed and signed in failed.
-	ServiceSessionReadinessCheckCauses = Causes{0: ServiceSessionReadinessCheck, CauseTimeout: ServiceSessionReadinessCheckTimeout, CauseCancelled: ServiceSessionReadinessCheckCancelled}
+	ServiceSessionReadinessCheckCauses = Causes{0: ServiceSessionReadinessCheck, CauseTimeout: ServiceSessionReadinessCheckTimeout, CauseCancelled: ServiceSessionReadinessCheckCancelled, CausePermissionDenied: ServiceSessionReadinessCheckPermissionDenied, CauseReadOnly: ServiceSessionReadinessCheckReadOnly, CauseDiskFull: ServiceSessionReadinessCheckDiskFull, CauseLocked: ServiceSessionReadinessCheckLocked, CauseDataCorrupt: ServiceSessionReadinessCheckDataCorrupt}
 	// The session's agent is not installed.
 	ServiceSessionInstallCheckCauses = Causes{0: ServiceSessionInstallCheck, CauseBinaryMissing: ServiceSessionInstallCheckBinaryMissing}
 	// No Codex account is signed in for a Codex session.
 	ServiceSessionCodexAuthCheckCauses = Causes{0: ServiceSessionCodexAuthCheck, CauseNotSignedIn: ServiceSessionCodexAuthCheckNotSignedIn}
 	// Counting sessions before a start failed.
-	ServiceSessionSessionCountCauses = Causes{0: ServiceSessionSessionCount, CauseTimeout: ServiceSessionSessionCountTimeout, CauseCancelled: ServiceSessionSessionCountCancelled, CauseDiskFull: ServiceSessionSessionCountDiskFull, CauseLocked: ServiceSessionSessionCountLocked}
+	ServiceSessionSessionCountCauses = Causes{0: ServiceSessionSessionCount, CauseTimeout: ServiceSessionSessionCountTimeout, CauseCancelled: ServiceSessionSessionCountCancelled, CausePermissionDenied: ServiceSessionSessionCountPermissionDenied, CauseReadOnly: ServiceSessionSessionCountReadOnly, CauseDiskFull: ServiceSessionSessionCountDiskFull, CauseLocked: ServiceSessionSessionCountLocked, CauseDataCorrupt: ServiceSessionSessionCountDataCorrupt}
 	// Automatic starts for this launch configuration are paused after repeated failures.
 	ServiceSessionAutoSpawnPausedCheckCauses = Causes{0: ServiceSessionAutoSpawnPausedCheck, ServiceSessionCauseAutoSpawnPaused: ServiceSessionAutoSpawnPausedCheckAutoSpawnPaused}
 	// The session asks for artifact output this daemon cannot give.
