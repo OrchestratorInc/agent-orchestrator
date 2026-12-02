@@ -13,6 +13,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import type { IpcMain, Protocol } from "electron";
 import {
+	ARTIFACT_SNAPSHOT_RETRY_MS,
 	ARTIFACT_SNAPSHOT_SCHEME,
 	ARTIFACT_SNAPSHOT_VERSION,
 	type ArtifactSnapshotIdentity,
@@ -27,7 +28,7 @@ import {
 export const SNAPSHOT_CACHE_MAX_BYTES = 150 * 1024 * 1024;
 export const SNAPSHOT_CACHE_MAX_FILES = 4_000;
 /** A snapshot that failed is not tried again for this long. */
-export const SNAPSHOT_RETRY_MS = 60_000;
+export const SNAPSHOT_RETRY_MS = ARTIFACT_SNAPSHOT_RETRY_MS;
 /** More than this waiting in the queue and the oldest request is dropped, so a long scroll cannot pile up work. */
 export const SNAPSHOT_MAX_QUEUED = 64;
 const PRUNE_EVERY_WRITES = 25;

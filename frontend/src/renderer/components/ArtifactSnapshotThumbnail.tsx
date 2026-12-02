@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
-import { type ArtifactSnapshotJob, type ArtifactSnapshotSize, artifactSnapshotDimensions, artifactSnapshotUrl } from "../../shared/artifact-snapshot";
+import { ARTIFACT_SNAPSHOT_RETRY_MS, type ArtifactSnapshotJob, type ArtifactSnapshotSize, artifactSnapshotDimensions, artifactSnapshotUrl } from "../../shared/artifact-snapshot";
 import { aoBridge } from "../lib/bridge";
 import type { ArtifactRow } from "../lib/artifacts";
 import { LOCAL_HOST } from "../lib/hosts";
@@ -201,6 +201,8 @@ function PendingThumbnail({ row, previewLive, live, job, url }: { row: ArtifactR
 		const element = container.current;
 		if (!element) return;
 		let timer: ReturnType<typeof setTimeout> | undefined;
+		let retry: ReturnType<typeof setTimeout> | undefined;
+		let disposed = false;
 		const check = () => {
 			if (live) {
 				const state = element.querySelector("[data-preview-state]")?.getAttribute("data-preview-state");
@@ -213,9 +215,16 @@ function PendingThumbnail({ row, previewLive, live, job, url }: { row: ArtifactR
 				if (state !== "content" && previewLive) return;
 			}
 			observer.disconnect();
+			// No image (the render failed, or a full queue dropped it): ask again once main's retry
+			// delay has passed and the card is still in view, so a card showing the icon does not
+			// keep it until it remounts.
+			const askAgain = () => {
+				if (!disposed) retry = setTimeout(() => observer.observe(element), ARTIFACT_SNAPSHOT_RETRY_MS + 1_000);
+			};
 			void aoBridge.artifactSnapshot.request(job).then((ok) => {
 				if (ok) void snapshotRendered(url);
-			}, () => undefined);
+				else askAgain();
+			}, askAgain);
 		};
 		// Only a card that stays in view: a fast scroll past a card does not render it.
 		const observer = new IntersectionObserver(([entry]) => {
@@ -224,8 +233,10 @@ function PendingThumbnail({ row, previewLive, live, job, url }: { row: ArtifactR
 		});
 		observer.observe(element);
 		return () => {
+			disposed = true;
 			observer.disconnect();
 			clearTimeout(timer);
+			clearTimeout(retry);
 		};
 		// The job is a pure function of the URL; listing it would rerun this on every row object.
 		// eslint-disable-next-line react-hooks/exhaustive-deps

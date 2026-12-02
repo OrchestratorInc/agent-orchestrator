@@ -205,6 +205,25 @@ describe("ArtifactTileThumbnail", () => {
 		expect(screen.getAllByTestId("live-thumbnail")).toHaveLength(1);
 	});
 
+	it("asks again after main's retry delay when a render fails, so an icon tile gets its image without remounting", async () => {
+		mocks.request.mockResolvedValueOnce(false);
+		const { container } = render(<span data-testid="icon"><ArtifactTileThumbnail previewLive={false} row={page("slow.html")} /></span>);
+		miss(container);
+		scrollIntoView();
+		await act(() => vi.advanceTimersByTimeAsync(2_000));
+		expect(mocks.request).toHaveBeenCalledTimes(1);
+		expect(container.querySelector("img")).toBeNull();
+		// Nothing more until main would render it again.
+		await act(() => vi.advanceTimersByTimeAsync(30_000));
+		expect(mocks.request).toHaveBeenCalledTimes(1);
+		await act(() => vi.advanceTimersByTimeAsync(31_000));
+		// The card watches its visibility again; still in view, it asks once more and swaps to the image.
+		scrollIntoView();
+		await act(() => vi.advanceTimersByTimeAsync(1_000));
+		expect(mocks.request).toHaveBeenCalledTimes(2);
+		expect(container.querySelector("img")?.getAttribute("src")).toMatch(/z=5%3A4&r=1$/);
+	});
+
 	it("hands the live page to the next tile when the live one goes", () => {
 		const { container, rerender } = render(<Tiles path="handoff.html" />);
 		miss(container);

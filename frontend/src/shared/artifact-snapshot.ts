@@ -36,6 +36,8 @@ function isArtifactSnapshotSize(value: unknown): value is ArtifactSnapshotSize {
 }
 /** WebP quality: text stays crisp and a card's image is about 15-40 KB. */
 export const ARTIFACT_SNAPSHOT_QUALITY = 0.8;
+/** A snapshot that failed is not tried again for this long; a card asks again once it has passed. */
+export const ARTIFACT_SNAPSHOT_RETRY_MS = 60_000;
 /** Bump when the rendering or encoding changes, so older snapshots are not reused. */
 export const ARTIFACT_SNAPSHOT_VERSION = 1;
 /** The host id of this computer's own sessions. */
