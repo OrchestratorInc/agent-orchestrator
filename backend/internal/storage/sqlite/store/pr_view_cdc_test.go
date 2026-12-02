@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -96,6 +97,10 @@ func TestPRSummaryChangesEmitSessionNamedEvents(t *testing.T) {
 	want("a push that leaves CI as it was", func() {
 		pr.HeadSHA, pr.Additions, pr.Deletions, pr.ChangedFiles = "head-2", 9, 2, 3
 	})
+	want("a new diff size on the same head", func() { pr.Additions, pr.Deletions, pr.ChangedFiles = 14, 2, 4 })
+	want("a retargeted base", func() { pr.TargetBranch = "release" })
+	want("a renamed head branch", func() { pr.SourceBranch = "feat-2" })
+	want("a new author", func() { pr.Author = "cid" })
 	want("an edited description", func() { pr.Details.Description = "second description" })
 	want("a new label", func() {
 		pr.Details.Labels = append(pr.Details.Labels, domain.PullRequestLabel{Name: "ready"})
@@ -193,5 +198,83 @@ func TestDeletingASessionWithPRDetailsEmitsNothingForIt(t *testing.T) {
 		if event.SessionID == string(r.ID) {
 			t.Fatalf("event after delete names the deleted session: %+v", event)
 		}
+	}
+}
+
+// AO posting a conversation comment appends it to the stored details before
+// the next observation, and the summary shows it at once.
+func TestAppendedConversationCommentEmitsSessionNamedEvent(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "pa")
+	r, _ := s.CreateSession(ctx, sampleRecord("pa"))
+	now := time.Now().UTC().Truncate(time.Second)
+	url := "https://github.com/acme/repo/pull/10"
+	if err := s.WriteSCMObservation(ctx, domain.PullRequest{
+		URL: url, SessionID: r.ID, Number: 10, CI: domain.CIPassing, Review: domain.ReviewNone, Mergeability: domain.MergeMergeable,
+		Provider: "github", Host: "github.com", Repo: "acme/repo", UpdatedAt: now, StateChangedAt: now, ObservedAt: now,
+		Details: &domain.PullRequestDetails{Description: "d", ObservedAt: now},
+	}, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
+		t.Fatal(err)
+	}
+	comment := domain.PullRequestConversationComment{ID: "ic-9", Author: "ao", Body: "pushed a fix", CreatedAt: now}
+	for i, want := range []int{1, 0} {
+		base, err := s.LatestSeq(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := s.AppendPRConversationComment(ctx, url, comment); err != nil || !ok {
+			t.Fatalf("append %d: ok=%v err=%v", i+1, ok, err)
+		}
+		got, err := s.EventsAfter(ctx, base, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != want || (want == 1 && (got[0].Type != cdc.EventPRUpdated || got[0].SessionID != string(r.ID))) {
+			t.Fatalf("append %d: events = %+v, want %d pr_updated naming %s", i+1, got, want, r.ID)
+		}
+	}
+}
+
+// A PR reported with `ao report --pr-created` has no pr row; its event must say
+// which PR it reported, or a listener cannot tell it from usage bookkeeping.
+func TestReportedPREventCarriesTheReportedURL(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "pr")
+	r, _ := s.CreateSession(ctx, sampleRecord("pr"))
+	now := time.Now().UTC().Truncate(time.Second)
+	url := "https://github.com/acme/repo/pull/11"
+	report := func(id string, outputs ...domain.ReportOutput) []cdc.Event {
+		t.Helper()
+		base, err := s.LatestSeq(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.CreateReport(ctx, domain.ReportRecord{
+			ID: id, SessionID: r.ID, ProjectID: r.ProjectID, Outputs: outputs,
+			CreatedAt: now, DeliveryState: domain.ReportPending, AvailableAt: now.Add(domain.ReportBatchFallback), RepeatCount: 1,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.EventsAfter(ctx, base, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := report("rpt_artifact", domain.ReportOutput{Kind: domain.ReportOutputArtifact, Reference: "notes.md"}); len(got) != 0 {
+		t.Fatalf("artifact-only report events = %+v, want none", got)
+	}
+	got := report("rpt_pr", domain.ReportOutput{Kind: domain.ReportOutputPRCreated, Reference: url})
+	if len(got) != 1 || got[0].Type != "session_updated" || got[0].SessionID != string(r.ID) {
+		t.Fatalf("reported PR events = %+v, want one session_updated naming %s", got, r.ID)
+	}
+	var payload map[string]string
+	if err := json.Unmarshal(got[0].Payload, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload["id"] != string(r.ID) || payload["reportedPR"] != url {
+		t.Fatalf("reported PR payload = %s, want id and reportedPR %s", got[0].Payload, url)
 	}
 }
