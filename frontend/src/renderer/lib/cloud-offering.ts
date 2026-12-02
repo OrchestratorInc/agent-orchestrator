@@ -217,6 +217,18 @@ export const cloudMeQueryKey = ["cloud-me"] as const;
 const cloudBillingQueryPrefix = ["cloud-billing"] as const;
 
 /**
+ * Whether a cached /me offering lists feature, for code outside React (a
+ * create deciding which optional fields this control plane takes). False when
+ * nothing has loaded yet: an optional field is then left out.
+ */
+export function cachedCloudOffersFeature(queryClient: QueryClient, feature: string): boolean {
+	for (const [, me] of queryClient.getQueriesData<CloudCpMeResponse>({ queryKey: cloudMeQueryKey })) {
+		if (resolveCloudOffering(me)?.features.includes(feature)) return true;
+	}
+	return false;
+}
+
+/**
  * The billing mode from the query cache, for code outside React (the plan
  * refusal handler, the settings deep link). Undefined when nothing has loaded
  * yet, which callers treat as "not self-serve" so a B2B user never lands on

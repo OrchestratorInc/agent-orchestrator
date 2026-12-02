@@ -1,0 +1,57 @@
+import { describe, expect, it, vi } from "vitest";
+import type { CloudCpClient } from "./cloud-cp";
+import { localBrowserPreferences, withBrowserPreferences } from "./cloud-browser-preferences";
+
+const base = {
+	projectId: "00000000-0000-0000-0000-000000000001",
+	kind: "worker" as const,
+	harness: "claude-code",
+	displayName: "s",
+	prompt: "go",
+};
+const prefs = { language: "de-DE", timeZone: "Europe/Berlin", colorScheme: "dark" as const };
+
+function fakeClient() {
+	const createSession = vi.fn(async () => ({ session: { id: "s1" } }));
+	const createStandaloneAgent = vi.fn(async () => ({ project: { id: "p1" }, session: { id: "s1" } }));
+	return { client: { createSession, createStandaloneAgent } as unknown as CloudCpClient, createSession, createStandaloneAgent };
+}
+
+describe("withBrowserPreferences", () => {
+	it("adds the person's preferences to creates when the control plane takes them", async () => {
+		const { client, createSession, createStandaloneAgent } = fakeClient();
+		const wrapped = withBrowserPreferences(client, () => true, () => prefs);
+		await wrapped.createSession("org", base, { idempotencyKey: "k" });
+		expect(createSession).toHaveBeenCalledWith("org", { ...base, browserPreferences: prefs }, { idempotencyKey: "k" });
+		const { projectId: _p, kind: _k, ...agent } = base;
+		await wrapped.createStandaloneAgent("org", agent);
+		expect(createStandaloneAgent).toHaveBeenCalledWith("org", { ...agent, browserPreferences: prefs }, undefined);
+	});
+
+	it("leaves them out for an older control plane, which rejects an unknown field", async () => {
+		const { client, createSession } = fakeClient();
+		await withBrowserPreferences(client, () => false, () => prefs).createSession("org", base);
+		expect(createSession).toHaveBeenCalledWith("org", base, undefined);
+	});
+
+	it("keeps preferences the caller set", async () => {
+		const { client, createSession } = fakeClient();
+		const own = { colorScheme: "light" as const };
+		await withBrowserPreferences(client, () => true, () => prefs).createSession("org", { ...base, browserPreferences: own });
+		expect(createSession).toHaveBeenCalledWith("org", { ...base, browserPreferences: own }, undefined);
+	});
+});
+
+describe("localBrowserPreferences", () => {
+	it("reads the language, IANA time zone and color scheme", () => {
+		vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(prefers-color-scheme: dark)" }));
+		try {
+			const local = localBrowserPreferences();
+			expect(local.language).toBe(navigator.language);
+			expect(local.timeZone).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
+			expect(local.colorScheme).toBe("dark");
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+});
