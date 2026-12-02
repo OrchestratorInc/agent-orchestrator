@@ -1,16 +1,19 @@
 import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import type { FilesSource } from "../../hooks/useSessionWorkspaceFiles";
+import { readBoundedResponseBytes, type FilesSource } from "../../hooks/useSessionWorkspaceFiles";
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { artifactContentUrl } from "../../lib/artifact-content-url";
 import { aoBridge } from "../../lib/bridge";
+import { OfficeChunkError, loadChunk } from "../../lib/office-chunk";
 import { MAX_OFFICE_BYTES, type OfficeKind } from "../../lib/office-files";
-import { checkOfficeZip, OfficeTooLargeError } from "../../lib/office-zip";
+import { checkOfficeZip, OFFICE_ZIP_LIMITS, OfficeTooLargeError } from "../../lib/office-zip";
+import { captureRendererException } from "../../lib/telemetry";
+import { LazyChunkErrorPanel } from "../LazyChunkBoundary";
 import { PanelMessage, RetryButton } from "../WorkspaceDiffView";
 
-const DocxView = lazy(() => import("./DocxView").then((module) => ({ default: module.DocxView })));
-const PptxView = lazy(() => import("./PptxView").then((module) => ({ default: module.PptxView })));
-const XlsxView = lazy(() => import("./XlsxView").then((module) => ({ default: module.XlsxView })));
+const DocxView = lazy(() => loadChunk(() => import("./DocxView")).then((module) => ({ default: module.DocxView })));
+const PptxView = lazy(() => loadChunk(() => import("./PptxView")).then((module) => ({ default: module.PptxView })));
+const XlsxView = lazy(() => loadChunk(() => import("./XlsxView")).then((module) => ({ default: module.XlsxView })));
 
 type State =
 	| { status: "loading" }
@@ -19,7 +22,9 @@ type State =
 	| { status: "unreachable" }
 	| { status: "tooLarge" }
 	/** Read, but not a file the viewer can draw. */
-	| { status: "unsupported" };
+	| { status: "unsupported" }
+	/** The viewer itself did not load. */
+	| { status: "chunkFailed" };
 
 /** A fault while drawing an untrusted file ends in the file card, never in the app's own error page. */
 class ViewBoundary extends Component<{ children: ReactNode; onError: (error: unknown) => void }, { failed: boolean }> {
@@ -42,7 +47,9 @@ async function readBytes(src: string, signal: AbortSignal): Promise<Uint8Array> 
 		void response.body?.cancel();
 		throw new OfficeTooLargeError();
 	}
-	return new Uint8Array(await response.arrayBuffer());
+	const { bytes, truncated } = await readBoundedResponseBytes(response, MAX_OFFICE_BYTES);
+	if (truncated) throw new OfficeTooLargeError();
+	return bytes;
 }
 
 /**
@@ -86,7 +93,7 @@ export function OfficePreview({ fallback, kind, path, sessionId, size, source, v
 			if (abort.signal.aborted) return;
 			if (bytes.byteLength > MAX_OFFICE_BYTES) throw new OfficeTooLargeError();
 			try {
-				await checkOfficeZip(bytes);
+				await checkOfficeZip(bytes, OFFICE_ZIP_LIMITS[kind]);
 			} catch (error) {
 				if (error instanceof OfficeTooLargeError) throw error;
 				if (!abort.signal.aborted) setState({ status: "unsupported" });
@@ -106,17 +113,29 @@ export function OfficePreview({ fallback, kind, path, sessionId, size, source, v
 			}
 		});
 		return () => abort.abort();
-	}, [attempt, cloud, path, size, src]);
+	}, [attempt, cloud, kind, path, size, src]);
 
+	const retry = () => {
+		refreshedFor.current = null;
+		setAttempt((value) => value + 1);
+	};
 	const onShown = useCallback(() => setShown(true), []);
 	const onError = useCallback((error: unknown) => {
-		console.warn("Office preview failed", error);
-		setState({ status: "unsupported" });
+		if (error instanceof OfficeTooLargeError) {
+			setState({ status: "tooLarge" });
+		} else if (error instanceof OfficeChunkError) {
+			void captureRendererException(error, { source: "react-error-boundary", operation: "lazy_chunk" });
+			setState({ status: "chunkFailed" });
+		} else {
+			console.warn("Office preview failed", error);
+			setState({ status: "unsupported" });
+		}
 	}, []);
 
 	if (state.status === "unsupported") return fallback;
+	if (state.status === "chunkFailed") return <LazyChunkErrorPanel />;
 	if (state.status === "tooLarge") return <PanelMessage>{t("files.office.tooLarge")}</PanelMessage>;
-	if (state.status === "unreachable") return <PanelMessage action={<RetryButton onClick={() => setAttempt((value) => value + 1)} />}>{t("files.error.loadFile")}</PanelMessage>;
+	if (state.status === "unreachable") return <PanelMessage action={<RetryButton onClick={retry} />}>{t("files.error.loadFile")}</PanelMessage>;
 	const loading = <PanelMessage>{t("files.loading")}</PanelMessage>;
 	if (state.status === "loading") return loading;
 	const view = { bytes: state.bytes, onError, onShown, path };

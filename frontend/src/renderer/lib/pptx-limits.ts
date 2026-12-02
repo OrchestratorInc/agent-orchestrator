@@ -1,0 +1,28 @@
+import type { PptxFiles } from "@aiden0z/pptx-renderer";
+import { OfficeTooLargeError } from "./office-zip";
+
+/**
+ * Drawing a slide costs far more than its size: the renderer measures as it
+ * adds, so the time grows with the square of what is on it. At these limits a
+ * slide takes about two seconds.
+ */
+const MAX_SLIDE_OBJECTS = 500;
+const MAX_SLIDE_TEXT = 12_000;
+
+// A name's prefix is the file's to choose.
+const OBJECT = /<(?:[^\s<>/:]+:)?(?:sp|pic|cxnSp|graphicFrame)[\s>/]/g;
+/** Paragraphs, runs, breaks and fields. */
+const TEXT = /<(?:[^\s<>/:]+:)?(?:p|r|br|fld)[\s>/]/g;
+
+function exceeds(xml: string, pattern: RegExp, limit: number): boolean {
+	let count = 0;
+	for (const _ of xml.matchAll(pattern)) if (++count > limit) return true;
+	return false;
+}
+
+/** Throws OfficeTooLargeError for a presentation with a slide that would hold up the app while it draws. */
+export function checkSlides(files: Pick<PptxFiles, "slideLayouts" | "slideMasters" | "slides">): void {
+	for (const parts of [files.slides, files.slideLayouts, files.slideMasters]) {
+		for (const xml of parts.values()) if (exceeds(xml, OBJECT, MAX_SLIDE_OBJECTS) || exceeds(xml, TEXT, MAX_SLIDE_TEXT)) throw new OfficeTooLargeError();
+	}
+}

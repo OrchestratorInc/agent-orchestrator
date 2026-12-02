@@ -1,19 +1,22 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { aoBridge } from "../../lib/bridge";
+import { OfficeChunkError } from "../../lib/office-chunk";
 import { MAX_OFFICE_BYTES } from "../../lib/office-files";
 import { checkOfficeZip, OfficeTooLargeError } from "../../lib/office-zip";
+import { captureRendererException } from "../../lib/telemetry";
 import { OfficePreview } from "./OfficePreview";
 
 vi.mock("../../lib/api-client", () => ({ getApiBaseUrl: () => "http://127.0.0.1:3001" }));
 vi.mock("../../lib/office-zip", async (original) => ({ ...await original<typeof import("../../lib/office-zip")>(), checkOfficeZip: vi.fn(async () => {}) }));
-const view = vi.hoisted(() => ({ fail: false, crash: false }));
+const view = vi.hoisted(() => ({ fail: false, crash: false, error: null as unknown }));
+vi.mock("../../lib/telemetry", async (original) => ({ ...await original<typeof import("../../lib/telemetry")>(), captureRendererException: vi.fn(async () => {}) }));
 vi.mock("./DocxView", async () => {
 	const { useEffect } = await import("react");
 	return {
 		DocxView: ({ bytes, onError, onShown }: { bytes: Uint8Array; onError: (error: unknown) => void; onShown: () => void }) => {
 			if (view.crash) throw new Error("crash");
-			useEffect(() => { if (view.fail) onError(new Error("bad")); else onShown(); }, [onError, onShown]);
+			useEffect(() => { if (view.error) onError(view.error); else if (view.fail) onError(new Error("bad")); else onShown(); }, [onError, onShown]);
 			return <div>{`drawn ${new TextDecoder().decode(bytes)}`}</div>;
 		},
 	};
@@ -28,6 +31,7 @@ describe("OfficePreview", () => {
 	beforeEach(() => {
 		view.fail = false;
 		view.crash = false;
+		view.error = null;
 		fetchMock.mockReset();
 		fetchMock.mockImplementation(async () => body("file"));
 		vi.stubGlobal("fetch", fetchMock);
@@ -60,13 +64,40 @@ describe("OfficePreview", () => {
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
-	it("takes one fresh link when a cloud file cannot be read, and offers Retry", async () => {
+	it("takes a fresh link when a cloud file cannot be read, and another on Retry", async () => {
 		vi.spyOn(aoBridge.cloudArtifact, "fetch").mockRejectedValue(new Error("Artifact request failed (403)"));
 		const onAccessRefused = vi.fn();
 		render(<OfficePreview {...props} source={{ kind: "artifact", cloud: true, onAccessRefused, rawUrl: "https://cp.test/api/cloud/v1/artifact-files/t/report.docx" }} />);
-		fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
 		await screen.findByRole("button", { name: "Retry" });
 		expect(onAccessRefused).toHaveBeenCalledTimes(1);
+		fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+		await waitFor(() => expect(onAccessRefused).toHaveBeenCalledTimes(2));
+	});
+
+	it("offers a reload when the viewer itself does not load, and reports it", async () => {
+		view.error = new OfficeChunkError(new Error("Failed to fetch dynamically imported module"));
+		render(<OfficePreview {...props} />);
+		expect(await screen.findByRole("button", { name: "Reload" })).toBeInTheDocument();
+		expect(screen.queryByText("file card")).not.toBeInTheDocument();
+		expect(captureRendererException).toHaveBeenCalledWith(view.error, expect.objectContaining({ operation: "lazy_chunk" }));
+	});
+
+	it("says a file is too large when its view finds that out", async () => {
+		view.error = new OfficeTooLargeError();
+		render(<OfficePreview {...props} />);
+		expect(await screen.findByText("This file is too large to preview.")).toBeInTheDocument();
+	});
+
+	it("stops reading a response of unknown size at the limit", async () => {
+		const chunk = new Uint8Array(5 * 1024 * 1024);
+		let sent = 0;
+		fetchMock.mockImplementation(async () => new Response(new ReadableStream({ pull: (controller) => {
+			sent += 1;
+			controller.enqueue(chunk);
+		} })));
+		render(<OfficePreview {...props} />);
+		expect(await screen.findByText("This file is too large to preview.")).toBeInTheDocument();
+		expect(sent).toBeLessThan(10);
 	});
 
 	it("reads again on Retry", async () => {

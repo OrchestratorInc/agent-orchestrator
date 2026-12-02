@@ -58,7 +58,7 @@ export type XlsxWorkbook = { sheets: XlsxSheet[]; styles: XlsxStyle[] };
 
 /** Parts of a sheet that are not drawn, most of which exceljs expands cell by cell. */
 const IGNORED_NODES = [
-	"autoFilter", "colBreaks", "conditionalFormatting", "dataValidations", "drawing", "extLst", "headerFooter",
+	"autoFilter", "colBreaks", "cols", "conditionalFormatting", "dataValidations", "drawing", "extLst", "headerFooter",
 	"hyperlinks", "legacyDrawing", "mergeCells", "pageSetup", "picture", "printOptions", "rowBreaks", "sheetProtection", "tableParts",
 ];
 
@@ -79,6 +79,42 @@ function parseMerges(xml: string): XlsxMerge[] {
 		if (merge.top >= 0 && merge.top <= merge.bottom && merge.left <= merge.right && merge.bottom < MAX_ROWS && merge.right < MAX_COLUMNS) merges.push(merge);
 	}
 	return merges;
+}
+
+/** A row or cell tag and its attributes, in either quotes. A tag this does not read is not well formed. */
+const PLACED_TAG = /<(?:[^\s<>/:=]+:)?(?:row|c)((?:\s+[^\s<>/=]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*\/?>/g;
+const PLACE = /\sr\s*=\s*(?:"([^"]*)"|'([^']*)')/;
+
+/**
+ * Throws for a row or cell placed outside what a sheet can hold: exceljs goes
+ * through every row up to the last. A place written any other way than plainly,
+ * as with character references, is refused too.
+ */
+function checkPlaces(xml: string): void {
+	for (const [, attributes] of xml.matchAll(PLACED_TAG)) {
+		const place = PLACE.exec(attributes);
+		if (!place) continue;
+		const row = /^[A-Z]{0,3}(\d{1,7})$/.exec(place[1] ?? place[2] ?? "")?.[1];
+		if (row === undefined || Number(row) > MAX_ROWS) throw new AoError("XLSX_READ_ERROR", "Unsupported row number");
+	}
+}
+
+/** Columns that share a width in px, by 0-based number. */
+type ColumnRange = { first: number; last: number; width: number };
+
+/** The sheet's column widths. exceljs makes an object for each column a range names, however many. */
+function parseColumns(xml: string): ColumnRange[] {
+	const columns: ColumnRange[] = [];
+	for (const [tag] of xml.matchAll(/<(?:\w+:)?col\s[^>]*>/g)) {
+		if (columns.length === MAX_COLUMNS) break;
+		const attribute = (name: string) => new RegExp(`\\s${name}\\s*=\\s*["']([^"']*)["']`).exec(tag)?.[1];
+		const first = Number(attribute("min")) - 1;
+		const last = Math.min(Number(attribute("max")), MAX_COLUMNS) - 1;
+		const hidden = /^(1|true)$/.test(attribute("hidden") ?? "");
+		const width = Number(attribute("width"));
+		if (first >= 0 && last >= first && (hidden || width > 0)) columns.push({ first, last, width: hidden ? 0 : columnPx(width) });
+	}
+	return columns;
 }
 
 /** The workbook's theme colors in the order cells index them: light 1, dark 1, light 2, dark 2, then the accents and links. */
@@ -172,7 +208,7 @@ const columnPx = (width: number) => px(width * 7 + 5, MAX_COLUMN_PX);
 /** A row height is in points. */
 const rowPx = (height: number) => px(height * 4 / 3, MAX_ROW_PX);
 
-function readSheet(sheet: ExcelJS.Worksheet, merges: XlsxMerge[], theme: string[], styleIndex: (style: XlsxStyle) => number | undefined, maxCells: number): XlsxSheet {
+function readSheet(sheet: ExcelJS.Worksheet, { columns, merges }: { columns: ColumnRange[]; merges: XlsxMerge[] }, theme: string[], styleIndex: (style: XlsxStyle) => number | undefined, maxCells: number): XlsxSheet {
 	const cells: XlsxCell[] = [];
 	const columnWidths: Record<number, number> = {};
 	const rowHeights: Record<number, number> = {};
@@ -184,6 +220,7 @@ function readSheet(sheet: ExcelJS.Worksheet, merges: XlsxMerge[], theme: string[
 		if (row.hidden) rowHeights[rowNumber - 1] = 0;
 		else if (row.height) rowHeights[rowNumber - 1] = rowPx(row.height);
 		row.eachCell((cell, columnNumber) => {
+			if (columnNumber > MAX_COLUMNS) return;
 			const text = cellText(cell).slice(0, MAX_CELL_TEXT);
 			const style = cellStyle(cell, theme);
 			if (!text && !style.background) return;
@@ -196,10 +233,8 @@ function readSheet(sheet: ExcelJS.Worksheet, merges: XlsxMerge[], theme: string[
 			columnCount = Math.max(columnCount, columnNumber);
 		});
 	});
-	for (let index = 0; index < columnCount; index += 1) {
-		const column = sheet.columns?.[index];
-		if (column?.hidden) columnWidths[index] = 0;
-		else if (column?.width) columnWidths[index] = columnPx(column.width);
+	for (const range of columns) {
+		for (let index = range.first; index <= Math.min(range.last, columnCount - 1); index += 1) columnWidths[index] = range.width;
 	}
 	const { defaultColWidth, defaultRowHeight } = sheet.properties ?? {};
 	return {
@@ -219,7 +254,7 @@ export async function readXlsx(bytes: Uint8Array, maxCells = MAX_SHEET_CELLS): P
 	// exceljs gets only the parts that are drawn, without the named ranges,
 	// which it expands cell by cell.
 	const kept = new JSZip();
-	const merges = new Map<string, XlsxMerge[]>();
+	const parts = new Map<string, { columns: ColumnRange[]; merges: XlsxMerge[] }>();
 	let theme: string[] = [];
 	for (const name of Object.keys(source.files)) {
 		if (!KEPT_PARTS.test(name)) continue;
@@ -230,9 +265,8 @@ export async function readXlsx(bytes: Uint8Array, maxCells = MAX_SHEET_CELLS): P
 			continue;
 		}
 		if (name.startsWith("xl/worksheets/")) {
-			for (const match of xml.matchAll(/<(?:\w+:)?col\b[^>]*\bmax="(\d+)"/g)) if (Number(match[1]) > MAX_COLUMNS) throw new AoError("XLSX_READ_ERROR", "Unsupported column range");
-			for (const match of xml.matchAll(/<(?:\w+:)?(?:row|c)\b[^>]*\br="[A-Z]*(\d+)"/g)) if (Number(match[1]) > MAX_ROWS) throw new AoError("XLSX_READ_ERROR", "Unsupported row number");
-			merges.set(name, parseMerges(xml));
+			checkPlaces(xml);
+			parts.set(name, { columns: parseColumns(xml), merges: parseMerges(xml) });
 		}
 		kept.file(name, xml);
 	}
@@ -253,7 +287,7 @@ export async function readXlsx(bytes: Uint8Array, maxCells = MAX_SHEET_CELLS): P
 	return {
 		styles,
 		sheets: workbook.worksheets.filter((sheet) => sheet.state === "visible" || sheet.state === undefined)
-			.map((sheet) => readSheet(sheet, merges.get(targets.get(sheet.name) ?? "") ?? [], theme, styleIndex, maxCells)),
+			.map((sheet) => readSheet(sheet, parts.get(targets.get(sheet.name) ?? "") ?? { columns: [], merges: [] }, theme, styleIndex, maxCells)),
 	};
 }
 

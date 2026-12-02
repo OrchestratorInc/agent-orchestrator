@@ -1,7 +1,9 @@
 import { useEffect, useRef, type RefObject } from "react";
 import type { PptxViewer } from "@aiden0z/pptx-renderer";
 import { isSystemBrowserLink, openLinkInSystemBrowser } from "../../lib/external-link-policy";
+import { loadChunk } from "../../lib/office-chunk";
 import { withoutExternalTargets } from "../../lib/pptx-external-targets";
+import { checkSlides } from "../../lib/pptx-limits";
 
 const PANE_PADDING = 24;
 const MIN_SLIDE_WIDTH = 480;
@@ -44,11 +46,12 @@ export function PptxView({ bytes, onError, onShown, path, scrollRef }: {
 		host.addEventListener("click", onClick, { capture: true, signal: abort.signal });
 		host.addEventListener("auxclick", onClick, { capture: true, signal: abort.signal });
 		void (async () => {
-			const { buildPresentation, parseZipLazyMedia, PptxViewer: Viewer, RECOMMENDED_ZIP_LIMITS } = await import("@aiden0z/pptx-renderer");
+			const { buildPresentation, parseZipLazyMedia, PptxViewer: Viewer, RECOMMENDED_ZIP_LIMITS } = await loadChunk(() => import("@aiden0z/pptx-renderer"));
 			await windowVisible(abort.signal);
 			if (abort.signal.aborted) return;
 			const files = await parseZipLazyMedia(bytes.slice().buffer, RECOMMENDED_ZIP_LIMITS);
 			if (abort.signal.aborted) return;
+			checkSlides(files);
 			const presentation = buildPresentation(withoutExternalTargets(files), { lazySlides: true });
 			// A whole slide fits the pane: in a wide pane its height is the limit.
 			const pane = scrollRef.current;
@@ -60,7 +63,7 @@ export function PptxView({ bytes, onError, onShown, path, scrollRef }: {
 				observer.observe(pane);
 				abort.signal.addEventListener("abort", () => observer.disconnect());
 			}
-			viewer = new Viewer(host, { fitMode: "contain", pdfjs: false, scrollContainer: scrollRef.current ?? undefined });
+			viewer = new Viewer(host, { externalMedia: "block", fitMode: "contain", pdfjs: false, scrollContainer: scrollRef.current ?? undefined });
 			viewer.load(presentation);
 			await viewer.renderList({ batchSize: 4, initialSlides: 4, windowed: true });
 			if (!abort.signal.aborted) callbacks.current.onShown();

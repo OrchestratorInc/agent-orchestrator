@@ -1,7 +1,7 @@
 // @vitest-environment node
 import JSZip from "jszip";
 import { describe, expect, it } from "vitest";
-import { checkOfficeZip, OfficeTooLargeError } from "./office-zip";
+import { checkOfficeZip, OFFICE_ZIP_LIMITS, OfficeTooLargeError } from "./office-zip";
 
 const archive = (files: Record<string, string>, compression: "DEFLATE" | "STORE" = "DEFLATE") => {
 	const zip = new JSZip();
@@ -24,8 +24,19 @@ describe("checkOfficeZip", () => {
 		await expect(checkOfficeZip(await archive({ "a.xml": "x".repeat(500), "word/media/i.png": "y".repeat(900) }, compression), limits)).resolves.toBeUndefined();
 	});
 
+	it("refuses text by what it holds, whatever its part is called", async () => {
+		await expect(checkOfficeZip(await archive({ "word/media/a.png": ` \n<w>${"x".repeat(1_000)}</w>` }), limits)).rejects.toBeInstanceOf(OfficeTooLargeError);
+		await expect(checkOfficeZip(await archive({ "word/media/a.png": `<w>${"x".repeat(1_000)}</w>` }, "STORE"), limits)).rejects.toBeInstanceOf(OfficeTooLargeError);
+		await expect(checkOfficeZip(await archive({ "a.xml": `<a>${"x".repeat(600)}`, "b.xml": `<b>${"x".repeat(600)}` }), limits)).rejects.toBeInstanceOf(OfficeTooLargeError);
+		await expect(checkOfficeZip(await archive({ "a.xml": " ".repeat(1_001) }), limits)).rejects.toBeInstanceOf(OfficeTooLargeError);
+	});
+
+	it("allows Word far less text than Excel", () => {
+		expect(OFFICE_ZIP_LIMITS.docx.xml).toBeLessThan(OFFICE_ZIP_LIMITS.xlsx.xml);
+	});
+
 	it("refuses text parts that unpack past their limit, and media past the total", async () => {
-		await expect(checkOfficeZip(await archive({ "a.xml": "x".repeat(1_001) }), limits)).rejects.toBeInstanceOf(OfficeTooLargeError);
+		await expect(checkOfficeZip(await archive({ "a.xml": `<a>${"x".repeat(1_001)}` }), limits)).rejects.toBeInstanceOf(OfficeTooLargeError);
 		await expect(checkOfficeZip(await archive({ "word/media/i.png": "x".repeat(1_900) }), limits)).resolves.toBeUndefined();
 		await expect(checkOfficeZip(await archive({ "word/media/i.png": "x".repeat(2_001) }), limits)).rejects.toBeInstanceOf(OfficeTooLargeError);
 	});

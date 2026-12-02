@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { isSystemBrowserLink, openLinkInSystemBrowser } from "../../lib/external-link-policy";
+import { loadChunk } from "../../lib/office-chunk";
 
 /**
  * The document's own frame. It runs no scripts (sandbox) and loads nothing
@@ -16,7 +17,7 @@ let library: Promise<typeof import("docx-preview")> | null = null;
 
 /** Loads the renderer on first use; a load that failed is tried again. */
 function loadLibrary(): Promise<typeof import("docx-preview")> {
-	library ??= import("docx-preview").catch((error: unknown) => {
+	library ??= loadChunk(() => import("docx-preview")).catch((error: unknown) => {
 		library = null;
 		throw error;
 	});

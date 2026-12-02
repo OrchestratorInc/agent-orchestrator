@@ -85,6 +85,37 @@ describe("readXlsx", () => {
 		expect(sheet.merges).toEqual([{ top: 0, left: 0, bottom: 0, right: 0 }]);
 	}, 5_000);
 
+	it("is not slowed by a column range past Excel's limit, however it is quoted", async () => {
+		const { sheets: [sheet] } = await read((workbook) => {
+			workbook.addWorksheet("S").addRow(["a", "b"]);
+		}, {
+			patch: async (zip) => {
+				const part = "xl/worksheets/sheet1.xml";
+				const xml = await zip.file(part)!.async("string");
+				zip.file(part, xml.replace("<sheetData>", "<cols><col min='1' max='2000000000' width='20'/></cols><sheetData>"));
+			},
+		});
+		expect(sheet.columnWidths).toEqual({ 0: 145, 1: 145 });
+	}, 5_000);
+
+	it.each([
+		`<row r="900000000"><c r="A900000000"><v>1</v></c></row>`,
+		`<row r='900000000'><c r='A900000000'><v>1</v></c></row>`,
+		`<row r="&#57;00000000"><c r="A1"><v>1</v></c></row>`,
+		`<row spans=">" r = '900000000'/>`,
+		`<row r="2"><c t="n" r='A900000000'/></row>`,
+	])("refuses a place outside a sheet: %s", async (row) => {
+		await expect(read((workbook) => {
+			workbook.addWorksheet("S").addRow(["a"]);
+		}, {
+			patch: async (zip) => {
+				const part = "xl/worksheets/sheet1.xml";
+				const xml = await zip.file(part)!.async("string");
+				zip.file(part, xml.replace("</sheetData>", `${row}</sheetData>`));
+			},
+		})).rejects.toThrow("Unsupported row number");
+	}, 5_000);
+
 	it("rejects an archive that is not a workbook", async () => {
 		const zip = new JSZip();
 		zip.file("hello.txt", "hi");

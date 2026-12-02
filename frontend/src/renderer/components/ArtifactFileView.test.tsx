@@ -275,6 +275,8 @@ describe("ArtifactFileView", () => {
 		const name = `report.${extension}`;
 		renderWithQuery(<ArtifactFileView artifactName={name} path={name} rawUrl={RAW_URL} sessionId="sess-1" />);
 		expect(await screen.findByTestId("office-preview")).toHaveTextContent(`${extension} v7`);
+		// The view scrolls itself: its place is the one remembered.
+		expect(document.querySelector("[data-artifact-selection-scope]")).not.toHaveAttribute("data-artifact-scroll");
 	});
 
 	it("bounds oversized artifact reads and marks the content truncated", async () => {
