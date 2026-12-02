@@ -197,9 +197,9 @@ func TestAgentAccountUsageCountsAgyForItsAntigravityAccount(t *testing.T) {
 	t0 := time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC)
 	session := seedUsageSession(t, s, domain.HarnessAgy)
 	mustNoError(t, s.CreateAgentAccount(ctx, domain.AgentAccount{
-		ID: "acct-g", Provider: domain.AgentAccountProviderAntigravity, Home: "/tmp/acct-g", Email: "g@example.com", CreatedAt: t0,
+		ID: "acct-g", Provider: domain.AgentAccountProviderAgy, Home: "/tmp/acct-g", Email: "g@example.com", CreatedAt: t0,
 	}))
-	mustNoError(t, s.BindSessionAgentAccount(ctx, session.ID, domain.AgentAccountProviderAntigravity, "acct-g", t0))
+	mustNoError(t, s.BindSessionAgentAccount(ctx, session.ID, domain.AgentAccountProviderAgy, "acct-g", t0))
 	binding := mustUpsertUsageBinding(t, s, session, t0, domain.UsageBindingRecord{NativeRootID: "ses_root", State: domain.UsageBindingActive})
 	source := mustInsertUsageSource(t, s, t0, domain.UsageSourceRecord{
 		BindingID: binding.ID, Kind: domain.UsageSourceAgyConversation, NativeSessionID: "ses_root",

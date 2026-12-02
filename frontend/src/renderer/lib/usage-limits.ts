@@ -6,8 +6,7 @@ export type ProviderAccounts = {
 	checkedAt: string | null;
 };
 
-// Antigravity accounts have no limits AO reads, so they have no section here.
-const PROVIDER_ORDER: AgentAccountProvider[] = ["codex", "claude"];
+const PROVIDER_ORDER: AgentAccountProvider[] = ["codex", "claude", "agy"];
 
 /** Each provider's subscription accounts. A per-token account has no limits, so it is left out. */
 export function groupAccounts(accounts: readonly AgentAccount[]): ProviderAccounts[] {

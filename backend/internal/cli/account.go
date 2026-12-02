@@ -35,9 +35,9 @@ type agentAccountsResponse struct {
 }
 
 type sessionAgentAccounts struct {
-	Claude      string `json:"claude,omitempty"`
-	Codex       string `json:"codex,omitempty"`
-	Antigravity string `json:"antigravity,omitempty"`
+	Claude string `json:"claude,omitempty"`
+	Codex  string `json:"codex,omitempty"`
+	Agy    string `json:"agy,omitempty"`
 }
 
 type switchSessionAccountRequest struct {
@@ -82,10 +82,10 @@ func accountProvider(agent string) (string, error) {
 		return "claude", nil
 	case "codex":
 		return "codex", nil
-	case "agy", "antigravity":
-		return "antigravity", nil
+	case "agy":
+		return "agy", nil
 	}
-	return "", usageError{fmt.Errorf("--agent must be claude-code, codex or agy, got %q", agent)}
+	return "", usageError{fmt.Errorf("--agent must be claude-code, codex, or agy, got %q", agent)}
 }
 
 func newAccountListCommand(ctx *commandContext) *cobra.Command {
@@ -121,7 +121,7 @@ func newAccountListCommand(ctx *commandContext) *cobra.Command {
 			return writeAccountList(cmd, accounts)
 		},
 	}
-	cmd.Flags().StringVar(&agent, "agent", "", "Only this agent's accounts: claude-code, codex or agy")
+	cmd.Flags().StringVar(&agent, "agent", "", "Only this agent's accounts: claude-code, codex, or agy")
 	cmd.Flags().BoolVar(&refresh, "refresh", false, "Read each account's sign-in and limits again instead of using cached values")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Output JSON")
 	return cmd
@@ -170,8 +170,6 @@ func accountAgentLabel(provider string) string {
 	switch provider {
 	case "claude":
 		return "claude-code"
-	case "antigravity":
-		return "agy"
 	}
 	return provider
 }
@@ -267,7 +265,7 @@ func newAccountShowCommand(ctx *commandContext) *cobra.Command {
 				return writeJSON(cmd.OutOrStdout(), res)
 			}
 			out := cmd.OutOrStdout()
-			_, err = fmt.Fprintf(out, "claude-code: %s\ncodex: %s\nagy: %s\n", dash(res.Claude), dash(res.Codex), dash(res.Antigravity))
+			_, err = fmt.Fprintf(out, "claude-code: %s\ncodex: %s\nagy: %s\n", dash(res.Claude), dash(res.Codex), dash(res.Agy))
 			return err
 		},
 	}

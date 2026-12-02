@@ -5,14 +5,14 @@ describe("agentAccountProviderFor", () => {
 	it("names the account provider of each harness with accounts", () => {
 		expect(agentAccountProviderFor("claude-code")).toBe("claude");
 		expect(agentAccountProviderFor("codex")).toBe("codex");
-		expect(agentAccountProviderFor("agy")).toBe("antigravity");
+		expect(agentAccountProviderFor("agy")).toBe("agy");
 		expect(agentAccountProviderFor("gemini")).toBeNull();
 	});
 });
 
 describe("agentAccountProviderHarness", () => {
 	it("is the harness each provider's accounts sign in, the inverse of agentAccountProviderFor", () => {
-		expect(agentAccountProviderHarness).toEqual({ claude: "claude-code", codex: "codex", antigravity: "agy" });
+		expect(agentAccountProviderHarness).toEqual({ claude: "claude-code", codex: "codex", agy: "agy" });
 		for (const [provider, harness] of Object.entries(agentAccountProviderHarness)) {
 			expect(agentAccountProviderFor(harness)).toBe(provider);
 		}

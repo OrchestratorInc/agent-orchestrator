@@ -68,9 +68,9 @@ function AccountLimitRows({ account, peers, harness, first, now }: { account: Ag
 		resetCredits > 0 ? t("usage.limits.resetCredits", { value: resetCredits }) : null,
 	].filter(Boolean).join(" · ");
 	const problem = describeAccountProblem(account, t);
-	const issue = problem?.text ?? (account.signedIn ? null : t("usage.limits.signedOut"));
-	// A check that failed on its own clears by itself: no warning for it.
-	const needsUser = problem ? problem.actionable : Boolean(issue);
+	const issue = problem?.text ?? (account.signedIn ? null : account.loggedIn ? t("settings.agentAccounts.noSubscription") : t("usage.limits.signedOut"));
+	// A check that failed on its own clears by itself, and an API-key login has no limits to fix.
+	const needsUser = problem ? problem.actionable : Boolean(issue) && !account.loggedIn;
 	const fetchedAt = account.limits?.fetchedAt;
 	const staleFrom = issue && windows.length > 0 && fetchedAt ? t("usage.limits.staleFrom", { value: formatRelativeTime(fetchedAt, now, i18n.language) }) : null;
 	return (

@@ -51,7 +51,7 @@ const accountMethods: Record<AgentAccountProvider, { add: string[] } & Partial<R
 	},
 	// agy's own login menu, walked in the background like its computer login.
 	// Where agy offers only its native sign-in (Linux), accounts use a terminal.
-	antigravity: { add: ["browser", "cloud_project"], subscription: ["browser", "cloud_project"] },
+	agy: { add: ["browser", "cloud_project"], subscription: ["browser", "cloud_project"] },
 };
 
 // One sign-in per host and provider, kept outside the page so leaving Settings
@@ -399,8 +399,7 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, hostI
 				badged={rows.length > 1}
 				letters={letters.get(account.id)}
 			/>; })}
-			{/* Moving at a usage limit needs the limits AO reads, which it reads for some providers only (not Antigravity). */}
-			{!hostId && hasMultipleAccounts && providerAccounts.some((account) => account.providerHasLimits) ? <AccountHandoffRow /> : null}
+			{!hostId && hasMultipleAccounts ? <AccountHandoffRow /> : null}
 		</HarnessDetailGroup>
 		{editing ? <AccountEditDialog
 			account={editing}

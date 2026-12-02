@@ -51,16 +51,6 @@ type resetCrediter interface {
 	ConsumeResetCredit(ctx context.Context, home, idempotencyKey string) (domain.CodexResetCreditOutcome, error)
 }
 
-// limitless is a provider whose accounts have no usage limits AO reads, such
-// as Antigravity. Its accounts are read for their sign-in only, and a session
-// never moves between them at a limit.
-type limitless interface{ HasLimits() bool }
-
-func hasLimits(provider ports.AgentAccountProviderCLI) bool {
-	l, ok := provider.(limitless)
-	return !ok || l.HasLimits()
-}
-
 // homeArger is a provider whose CLI reads its folder from its command line,
 // not its environment, so a sign-in in the folder names it there.
 type homeArger interface {
@@ -78,6 +68,15 @@ func homeArgs(provider ports.AgentAccountProviderCLI, home string) []string {
 // launches: another session's agent gets none of its environment, and no
 // account of it is bound or set up for that session.
 type harnessScoped interface{ HarnessScoped() bool }
+
+// optionalCLI is a provider whose CLI many computers lack (agy): its "This
+// computer" account is listed only once the CLI is installed.
+type optionalCLI interface{ OptionalCLI() bool }
+
+func listedOnlyWhenInstalled(provider ports.AgentAccountProviderCLI) bool {
+	optional, ok := provider.(optionalCLI)
+	return ok && optional.OptionalCLI()
+}
 
 // servesHarness reports whether p's account environment belongs in a launch
 // of harness.
@@ -310,9 +309,6 @@ type AccountView struct {
 	SameLoginAs     string
 	OrgID           string
 	OrgName         string
-	// ProviderHasLimits is whether AO reads usage limits for the provider's
-	// accounts, and so whether a session can move between them at a limit.
-	ProviderHasLimits bool
 }
 
 type seenOrg struct{ id, name string }
@@ -338,10 +334,13 @@ func (s *Service) List(ctx context.Context, refresh bool) ([]AccountView, error)
 		r := s.readings[account.ID]
 		lastOrg := s.lastOrg[account.ID]
 		s.mu.Unlock()
-		view := AccountView{Account: account, Default: def == account.ID, OrgID: lastOrg.id, OrgName: lastOrg.name}
-		if provider := s.providers[account.Provider]; provider != nil {
-			view.ProviderHasLimits = hasLimits(provider)
+		provider := s.providers[account.Provider]
+		// The computer's own login of a provider many computers lack (agy) is
+		// listed only once its CLI is installed, so they see no warning.
+		if account.Device() && listedOnlyWhenInstalled(provider) && r != nil && r.identityProblem == domain.AgentAccountProblemCLIMissing {
+			continue
 		}
+		view := AccountView{Account: account, Default: def == account.ID, OrgID: lastOrg.id, OrgName: lastOrg.name}
 		if r != nil {
 			view.SignedIn, view.IdentityErr, view.Limits, view.LimitsErr = r.identity.SignedIn, r.identityErr, r.limits, r.limitsErr
 			view.IdentityProblem, view.LimitsProblem = r.identityProblem, r.limitsProblem
@@ -422,7 +421,20 @@ func (s *Service) read(ctx context.Context, account domain.AgentAccount) *readin
 	s.readSeq++
 	r := &reading{at: s.now(), seq: s.readSeq}
 	s.mu.Unlock()
-	identity, err := provider.Identity(ctx, account.Home)
+	var (
+		identity   domain.AgentAccountIdentityCheck
+		err        error
+		combined   bool
+		probeLimit *domain.AgentAccountLimits
+		probeErr   error
+	)
+	if reader, ok := provider.(ports.AgentAccountCombinedReader); ok {
+		probe := reader.ReadAccount(ctx, account.Home)
+		identity, err = probe.Identity, probe.IdentityErr
+		probeLimit, probeErr, combined = probe.Limits, probe.LimitsErr, true
+	} else {
+		identity, err = provider.Identity(ctx, account.Home)
+	}
 	r.identity = identity
 	if err != nil {
 		r.identityErr = err.Error()
@@ -489,10 +501,22 @@ func (s *Service) read(ctx context.Context, account domain.AgentAccount) *readin
 		r.mismatch = true
 		r.identityProblem = domain.AgentAccountProblemOtherOrg
 		r.identityErr = fmt.Sprintf("the folder is now signed in to %s, not %s", orgLabel(identity.OrgName, identity.OrgID), orgLabel(known.name, known.id))
-	case !hasLimits(provider):
-		// Signed in as its own login, with no limits to read.
 	default:
-		if limits, limitsErr := provider.Limits(ctx, account.Home); limitsErr != nil {
+		var (
+			limits    domain.AgentAccountLimits
+			limitsErr error
+		)
+		if combined {
+			limitsErr = probeErr
+			if limitsErr == nil && probeLimit != nil {
+				limits = *probeLimit
+			} else if limitsErr == nil {
+				limitsErr = errors.New("account limits are unavailable")
+			}
+		} else {
+			limits, limitsErr = provider.Limits(ctx, account.Home)
+		}
+		if limitsErr != nil {
 			r.limitsErr = limitsErr.Error()
 			r.limitsProblem = problemKind(limitsErr)
 			s.mu.Lock()
@@ -935,16 +959,16 @@ func (s *Service) startLogin(ctx context.Context, p domain.AgentAccountProvider,
 	id := uuid.NewString()
 	home := filepath.Join(s.root, string(p), id)
 	title := map[domain.AgentAccountProvider]string{
-		domain.AgentAccountProviderClaude:      "Add Claude account",
-		domain.AgentAccountProviderCodex:       "Add Codex account",
-		domain.AgentAccountProviderAntigravity: "Add Antigravity account",
+		domain.AgentAccountProviderClaude: "Add Claude account",
+		domain.AgentAccountProviderCodex:  "Add Codex account",
+		domain.AgentAccountProviderAgy:    "Add AGY account",
 	}[p]
 	if account != nil {
 		home = account.Home
 		title = map[domain.AgentAccountProvider]string{
-			domain.AgentAccountProviderClaude:      "Sign in to Claude account",
-			domain.AgentAccountProviderCodex:       "Sign in to Codex account",
-			domain.AgentAccountProviderAntigravity: "Sign in to Antigravity account",
+			domain.AgentAccountProviderClaude: "Sign in to Claude account",
+			domain.AgentAccountProviderCodex:  "Sign in to Codex account",
+			domain.AgentAccountProviderAgy:    "Sign in to AGY account",
 		}[p]
 	}
 	// A saved account's folder is never removed here; only a new one is.
@@ -1396,7 +1420,7 @@ func (s *Service) SessionLimits(ctx context.Context, id domain.SessionID, harnes
 	if err != nil {
 		return "", domain.AgentAccountLimits{}, err
 	}
-	if account.PerToken() || !hasLimits(s.providers[p]) {
+	if account.PerToken() {
 		return account.ID, domain.AgentAccountLimits{}, ports.ErrAgentAccountNoLimits
 	}
 	s.mu.Lock()
@@ -1443,9 +1467,6 @@ func (s *Service) HandoffTarget(ctx context.Context, id domain.SessionID, harnes
 	p, ok := domain.AgentAccountProviderFor(harness)
 	if !ok || s.providers[p] == nil {
 		return "", ports.ErrAgentAccountProviderMismatch
-	}
-	if !hasLimits(s.providers[p]) {
-		return "", nil // no limits read, so no account has verified room
 	}
 	current, err := s.boundAccount(ctx, id, p)
 	if err != nil {

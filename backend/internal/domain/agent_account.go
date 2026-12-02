@@ -11,13 +11,13 @@ type AgentAccountProvider string
 
 // Account providers and the harness each one launches.
 const (
-	AgentAccountProviderClaude      AgentAccountProvider = "claude"
-	AgentAccountProviderCodex       AgentAccountProvider = "codex"
-	AgentAccountProviderAntigravity AgentAccountProvider = "antigravity"
+	AgentAccountProviderClaude AgentAccountProvider = "claude"
+	AgentAccountProviderCodex  AgentAccountProvider = "codex"
+	AgentAccountProviderAgy    AgentAccountProvider = "agy"
 )
 
 // AgentAccountProviders lists every provider in display order.
-var AgentAccountProviders = []AgentAccountProvider{AgentAccountProviderClaude, AgentAccountProviderCodex, AgentAccountProviderAntigravity}
+var AgentAccountProviders = []AgentAccountProvider{AgentAccountProviderClaude, AgentAccountProviderCodex, AgentAccountProviderAgy}
 
 // AgentAccountProviderFor reports the account provider behind a harness, or
 // false when the harness has no accounts.
@@ -28,7 +28,7 @@ func AgentAccountProviderFor(h AgentHarness) (AgentAccountProvider, bool) {
 	case HarnessCodex:
 		return AgentAccountProviderCodex, true
 	case HarnessAgy:
-		return AgentAccountProviderAntigravity, true
+		return AgentAccountProviderAgy, true
 	}
 	return "", false
 }
@@ -40,7 +40,7 @@ func AgentHarnessFor(p AgentAccountProvider) (AgentHarness, bool) {
 		return HarnessClaudeCode, true
 	case AgentAccountProviderCodex:
 		return HarnessCodex, true
-	case AgentAccountProviderAntigravity:
+	case AgentAccountProviderAgy:
 		return HarnessAgy, true
 	}
 	return "", false
@@ -246,6 +246,34 @@ func (l AgentAccountLimits) HandoffHeadroom(p AgentAccountProvider, model string
 		return 0, false
 	}
 	return 100 - fullest, true
+}
+
+// ModelLimited reports a limit only model hit: a meter scoped to it is full
+// while every account-wide meter still has room. Without an account-wide
+// reading nothing shows other models have room, so it reports false. Matching
+// is as Claude's meters name models ("opus", "Fable"), in either direction.
+func (l AgentAccountLimits) ModelLimited(model string) bool {
+	model = normalizeLimitScope(model)
+	if model == "" || l.Incomplete {
+		return false
+	}
+	meters := append([]AgentAccountLimitWindow{}, l.Windows...)
+	for _, scope := range l.ReachedScopes {
+		meters = append(meters, AgentAccountLimitWindow{Scope: scope, UsedPercent: 100})
+	}
+	modelFull, accountWide := false, false
+	for _, w := range meters {
+		scope := normalizeLimitScope(w.Scope)
+		switch {
+		case scope == "" && w.UsedPercent >= 100:
+			return false
+		case scope == "":
+			accountWide = true
+		case w.UsedPercent >= 100 && (strings.Contains(model, scope) || strings.Contains(scope, model)):
+			modelFull = true
+		}
+	}
+	return modelFull && accountWide
 }
 
 func normalizeLimitScope(s string) string {

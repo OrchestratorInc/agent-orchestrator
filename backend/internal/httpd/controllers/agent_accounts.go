@@ -95,7 +95,6 @@ func agentAccountResponse(view agentaccounts.AccountView) AgentAccountResponse {
 		ID: view.Account.ID, Provider: view.Account.Provider, Device: view.Account.Device(), Kind: kind, Name: view.Account.Name, KeyHint: view.Account.KeyHint, Color: view.Account.Color,
 		Email: view.Account.Email, Plan: view.Account.Plan, Default: view.Default, SignedIn: view.SignedIn, LoggedIn: view.LoggedIn,
 		Problem: view.IdentityErr, ProblemKind: view.IdentityProblem, Limits: view.Limits, SameLoginAs: view.SameLoginAs, OrgID: view.OrgID, OrgName: view.OrgName,
-		ProviderHasLimits: view.ProviderHasLimits,
 	}
 	if out.Problem == "" && view.SignedIn {
 		out.Problem, out.ProblemKind = view.LimitsErr, view.LimitsProblem
@@ -320,9 +319,9 @@ func (c *AgentAccountsController) sessionAccounts(w http.ResponseWriter, r *http
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, SessionAgentAccountsResponse{
-		Claude:      accounts[domain.AgentAccountProviderClaude],
-		Codex:       accounts[domain.AgentAccountProviderCodex],
-		Antigravity: accounts[domain.AgentAccountProviderAntigravity],
+		Claude: accounts[domain.AgentAccountProviderClaude],
+		Codex:  accounts[domain.AgentAccountProviderCodex],
+		Agy:    accounts[domain.AgentAccountProviderAgy],
 	})
 }
 
@@ -361,7 +360,7 @@ func writeAgentAccountError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, ports.ErrAgentAccountLoginUnknown):
 		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "AGENT_ACCOUNT_LOGIN_NOT_FOUND", "Unknown or finished sign-in", nil)
 	case errors.Is(err, ports.ErrAgentAccountProviderMismatch):
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "AGENT_ACCOUNT_PROVIDER_INVALID", "Accounts are available for Claude Code, Codex and Antigravity only", nil)
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "AGENT_ACCOUNT_PROVIDER_INVALID", "Accounts are available for Claude Code, Codex and AGY only", nil)
 	case errors.Is(err, ports.ErrAgentAccountColorInvalid):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "AGENT_ACCOUNT_COLOR_INVALID", "The color is not one of the account palette ids", nil)
 	case errors.Is(err, ports.ErrAgentAccountColorTaken):

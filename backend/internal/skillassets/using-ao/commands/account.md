@@ -45,11 +45,12 @@ your turn ends, so waiting for it in that turn never finishes.
 
 ## Antigravity (agy) accounts
 
-Each agy account is its own agy folder and keeps its own Google sign-in, so
-sessions on different accounts run side by side. Conversations, skills,
-settings and MCP config follow every account, so a moved session resumes the
-same conversation. agy accounts show no usage limits, and a session never
-moves between them at a limit on its own; move it with `switch`.
+Besides this computer's own agy login, each agy account is its own agy folder
+and keeps its own Google sign-in, so sessions on different accounts run side
+by side. Conversations, skills, settings and MCP config follow every account,
+so a moved session resumes the same conversation. Each account shows its own
+usage limits, read with `agy /usage` in its folder, so a session can move to
+another agy account at a limit like Claude Code and Codex sessions.
 
 ## Starting on an account
 

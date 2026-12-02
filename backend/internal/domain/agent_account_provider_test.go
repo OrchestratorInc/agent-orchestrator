@@ -6,9 +6,9 @@ import "testing"
 // harness, and that harness's accounts are the provider's.
 func TestAgentAccountProvidersMapToTheirHarness(t *testing.T) {
 	want := map[AgentAccountProvider]AgentHarness{
-		AgentAccountProviderClaude:      HarnessClaudeCode,
-		AgentAccountProviderCodex:       HarnessCodex,
-		AgentAccountProviderAntigravity: HarnessAgy,
+		AgentAccountProviderClaude: HarnessClaudeCode,
+		AgentAccountProviderCodex:  HarnessCodex,
+		AgentAccountProviderAgy:    HarnessAgy,
 	}
 	if len(AgentAccountProviders) != len(want) {
 		t.Fatalf("providers = %v, want %d", AgentAccountProviders, len(want))

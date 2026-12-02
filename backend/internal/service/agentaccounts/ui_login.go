@@ -56,7 +56,7 @@ func methodKind(p domain.AgentAccountProvider, method string) (domain.AgentAccou
 		case "api_key":
 			return domain.AgentAccountKindMetered, true
 		}
-	case domain.AgentAccountProviderAntigravity:
+	case domain.AgentAccountProviderAgy:
 		// agy's own login menu: a Google account, or a Google Cloud project.
 		switch method {
 		case "browser", "cloud_project":

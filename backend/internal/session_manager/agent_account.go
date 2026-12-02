@@ -188,7 +188,7 @@ func (m *Manager) recordImportedComputerLogin(ctx context.Context, rec domain.Se
 	if m.agentAccounts == nil || rec.ID == "" || rec.Harness != domain.HarnessAgy || rec.Metadata.ImportSource == nil || m.accountOverride(rec.ID) != "" {
 		return
 	}
-	device := domain.DeviceAgentAccountID(domain.AgentAccountProviderAntigravity)
+	device := domain.DeviceAgentAccountID(domain.AgentAccountProviderAgy)
 	current, err := m.agentAccounts.SessionAccountID(ctx, rec.ID, rec.Harness)
 	if err == nil && (current == "" || current == device) {
 		return
@@ -214,7 +214,7 @@ func (m *Manager) recordImportedComputerLogin(ctx context.Context, rec domain.Se
 func (m *Manager) dropImportedAccountSignIn(ctx context.Context, rec domain.SessionRecord, env map[string]string) {
 	if m.agentAccounts != nil && rec.ID != "" {
 		current, err := m.agentAccounts.SessionAccountID(ctx, rec.ID, rec.Harness)
-		if err != nil || (current != "" && current != domain.DeviceAgentAccountID(domain.AgentAccountProviderAntigravity)) {
+		if err != nil || (current != "" && current != domain.DeviceAgentAccountID(domain.AgentAccountProviderAgy)) {
 			return
 		}
 	}

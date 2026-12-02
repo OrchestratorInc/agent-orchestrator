@@ -31,8 +31,8 @@ vi.mock("../TerminalPane", () => ({
 	},
 }));
 
-const device = { id: "device-claude", provider: "claude", device: true, default: true, signedIn: true, loggedIn: true, email: "a@example.com", kind: "subscription", providerHasLimits: true };
-const saved = { id: "acct-b", provider: "claude", device: false, default: false, signedIn: false, loggedIn: false, email: "b@example.com", kind: "subscription", providerHasLimits: true };
+const device = { id: "device-claude", provider: "claude", device: true, default: true, signedIn: true, loggedIn: true, email: "a@example.com", kind: "subscription" };
+const saved = { id: "acct-b", provider: "claude", device: false, default: false, signedIn: false, loggedIn: false, email: "b@example.com", kind: "subscription" };
 const login = { operationId: "login-1", provider: "claude", shellTerminal: { handleId: "shellterm-1", title: "Sign in to Claude account", createdAt: "2026-10-18T10:00:00Z" } };
 
 function renderPanel(cliLogin?: CliLoginControls) {
@@ -427,17 +427,17 @@ it("shows the usage-limit handoff for two saved accounts with the CLI signed out
 	expect(await screen.findByRole("switch", { name: "Move to another account at a usage limit" })).toBeInTheDocument();
 });
 
-it("hides the usage-limit handoff for a provider whose limits AO does not read", async () => {
-	const agy = { ...saved, provider: "antigravity", signedIn: true, loggedIn: true, providerHasLimits: false };
+it("offers the usage-limit handoff for two agy accounts, whose limits AO reads", async () => {
+	const agy = { ...saved, provider: "agy", signedIn: true, loggedIn: true };
 	getMock.mockImplementation((path: string) => Promise.resolve({
 		data: path === "/api/v1/agents/accounts/usage" ? { days: 30, usage: [] }
 			: { accounts: [agy, { ...agy, id: "acct-c", email: "c@example.com" }] },
 	}));
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-	render(<QueryClientProvider client={queryClient}><TooltipProvider><AgentAccountsPanel provider="antigravity" /></TooltipProvider></QueryClientProvider>);
+	render(<QueryClientProvider client={queryClient}><TooltipProvider><AgentAccountsPanel provider="agy" /></TooltipProvider></QueryClientProvider>);
 
 	expect(await screen.findByText("c@example.com")).toBeInTheDocument();
-	expect(screen.queryByRole("switch", { name: "Move to another account at a usage limit" })).not.toBeInTheDocument();
+	expect(await screen.findByRole("switch", { name: "Move to another account at a usage limit" })).toBeInTheDocument();
 });
 
 it("hides the usage-limit handoff after removing the second account", async () => {
