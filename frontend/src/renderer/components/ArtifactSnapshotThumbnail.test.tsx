@@ -1,12 +1,14 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ArtifactRow } from "../lib/artifacts";
-import { ArtifactSnapshotThumbnail } from "./ArtifactSnapshotThumbnail";
+import { ArtifactSnapshotThumbnail, ArtifactTileThumbnail } from "./ArtifactSnapshotThumbnail";
 
 const mocks = vi.hoisted(() => ({ request: vi.fn(), state: "content" }));
 
 vi.mock("../lib/bridge", () => ({ aoBridge: { artifactSnapshot: { request: mocks.request } } }));
-vi.mock("./ArtifactThumbnail", () => ({ ArtifactThumbnail: () => <div data-testid="live-thumbnail" data-preview-state={mocks.state} /> }));
+vi.mock("./ArtifactThumbnail", () => ({
+	ArtifactThumbnail: ({ pageHeight }: { pageHeight?: number }) => <div data-testid="live-thumbnail" data-page-height={pageHeight} data-preview-state={mocks.state} />,
+}));
 
 const observers: Array<(entries: Array<{ isIntersecting: boolean }>) => void> = [];
 class FakeObserver {
@@ -44,6 +46,8 @@ beforeEach(() => {
 	mocks.state = "content";
 	mocks.request.mockResolvedValue(true);
 	vi.stubGlobal("IntersectionObserver", FakeObserver);
+	// A rendered image decodes before the cards swap to it.
+	Object.defineProperty(HTMLImageElement.prototype, "decode", { configurable: true, value: () => Promise.resolve() });
 });
 
 afterEach(() => {
@@ -123,5 +127,96 @@ describe("ArtifactSnapshotThumbnail", () => {
 		await act(() => vi.advanceTimersByTimeAsync(2_000));
 		expect(mocks.request).toHaveBeenCalledTimes(1);
 		expect(mocks.request.mock.calls[0]?.[0]).toMatchObject({ path: "remote.html", hostId: "host-2", rawUrl });
+	});
+
+	it("asks for a 16:9 snapshot for a gallery card, with a URL that names no shape", async () => {
+		const { container } = render(<ArtifactSnapshotThumbnail row={row({ path: "wide.md" })} />);
+		expect(new URL(container.querySelector("img")?.getAttribute("src") ?? "").searchParams.has("z")).toBe(false);
+		miss(container);
+		scrollIntoView();
+		await act(() => vi.advanceTimersByTimeAsync(2_000));
+		expect(mocks.request.mock.calls[0]?.[0].size).toBeUndefined();
+	});
+});
+
+describe("ArtifactTileThumbnail", () => {
+	const page = (path: string) => row({ path, name: path, kind: "html", inlineUrl: `http://s1.localhost:3001/${path}` });
+
+	function Tiles({ path, first = true }: { path: string; first?: boolean }) {
+		return (
+			<>
+				{first ? <span data-testid="chat"><ArtifactTileThumbnail row={page(path)} /></span> : null}
+				<span data-testid="summary"><ArtifactTileThumbnail row={page(path)} /></span>
+			</>
+		);
+	}
+
+	it("shows a local page's 5:4 snapshot, rendered with the tile's page height", async () => {
+		const { container } = render(<Tiles path="tile.html" first={false} />);
+		const src = container.querySelector("img")?.getAttribute("src") ?? "";
+		expect(new URL(src).searchParams.get("z")).toBe("5:4");
+		miss(container);
+		expect(screen.getByTestId("live-thumbnail").dataset.pageHeight).toBe("800");
+		scrollIntoView();
+		await act(() => vi.advanceTimersByTimeAsync(2_000));
+		expect(mocks.request.mock.calls[0]?.[0]).toMatchObject({ path: "tile.html", size: "5:4" });
+	});
+
+	it("runs a page live in one tile only, shows the icon in the other, and swaps both to the one image", async () => {
+		const { container } = render(<Tiles path="stars.html" />);
+		const chat = screen.getByTestId("chat");
+		const summary = screen.getByTestId("summary");
+		// Both tiles try the same cached image first.
+		expect(chat.querySelector("img")?.getAttribute("src")).toBe(summary.querySelector("img")?.getAttribute("src"));
+		miss(container);
+		expect(screen.getAllByTestId("live-thumbnail")).toHaveLength(1);
+		expect(within(chat).getByTestId("live-thumbnail")).toBeTruthy();
+		expect(within(summary).queryByTestId("live-thumbnail")).toBeNull();
+		expect(summary.querySelector("img")).toBeNull();
+		expect(summary.querySelector("svg")).not.toBeNull();
+		scrollIntoView();
+		await act(() => vi.advanceTimersByTimeAsync(2_000));
+		expect(mocks.request).toHaveBeenCalled();
+		const shown = chat.querySelector("img")?.getAttribute("src");
+		expect(shown).toMatch(/&r=1$/);
+		expect(summary.querySelector("img")?.getAttribute("src")).toBe(shown);
+		expect(screen.queryByTestId("live-thumbnail")).toBeNull();
+	});
+
+	it("hands the live page to the next tile when the live one goes", () => {
+		const { container, rerender } = render(<Tiles path="handoff.html" />);
+		miss(container);
+		expect(within(screen.getByTestId("chat")).getByTestId("live-thumbnail")).toBeTruthy();
+		rerender(<Tiles path="handoff.html" first={false} />);
+		expect(within(screen.getByTestId("summary")).getByTestId("live-thumbnail")).toBeTruthy();
+	});
+
+	it("keeps a page hidden from view out of the live slot, so a visible tile draws it", () => {
+		const { container } = render(
+			<>
+				<span data-testid="hidden"><ArtifactTileThumbnail previewLive={false} row={page("hidden.html")} /></span>
+				<span data-testid="shown"><ArtifactTileThumbnail row={page("hidden.html")} /></span>
+			</>,
+		);
+		miss(container);
+		expect(within(screen.getByTestId("shown")).getByTestId("live-thumbnail")).toBeTruthy();
+		expect(within(screen.getByTestId("hidden")).queryByTestId("live-thumbnail")).toBeNull();
+	});
+
+	it("draws other kinds, Cloud pages and another host's pages live, as before", async () => {
+		const rows = [
+			row({ path: "notes.md" }),
+			row({ path: "shot.png", kind: "file" }),
+			row({ path: "cloud.html", kind: "html", cloud: { orgId: "org-1" } as ArtifactRow["cloud"] }),
+			row({ path: "remote.html", kind: "html", hostId: "host-2" }),
+		];
+		const { container } = render(<>{rows.map((entry) => <ArtifactTileThumbnail key={entry.path} row={entry} />)}</>);
+		expect(container.querySelector("img")).toBeNull();
+		const live = screen.getAllByTestId("live-thumbnail");
+		expect(live).toHaveLength(rows.length);
+		expect(live.every((element) => element.dataset.pageHeight === "800")).toBe(true);
+		scrollIntoView();
+		await act(() => vi.advanceTimersByTimeAsync(2_000));
+		expect(mocks.request).not.toHaveBeenCalled();
 	});
 });

@@ -17,6 +17,7 @@ import {
 	ARTIFACT_SNAPSHOT_VERSION,
 	type ArtifactSnapshotIdentity,
 	type ArtifactSnapshotJob,
+	DEFAULT_ARTIFACT_SNAPSHOT_SIZE,
 	isAccountBoundSnapshot,
 	parseArtifactSnapshotJob,
 	parseArtifactSnapshotUrl,
@@ -55,9 +56,13 @@ export type SnapshotResult = Buffer | null | typeof SNAPSHOT_DROPPED;
 
 export type ArtifactSnapshotStore = ReturnType<typeof createArtifactSnapshotStore>;
 
-/** The cache file name for a job: the same file, version and theme share one. URLs are left out, as they carry ports and tokens that change between launches. */
+/**
+ * The cache file name for a job: the same file, version, theme and shape share one. URLs are left out, as they carry ports and tokens that change between launches.
+ * A 16:9 snapshot names no shape, so the files cached before there were others still match.
+ */
 export function artifactSnapshotKey(snapshot: ArtifactSnapshotIdentity): string {
-	const identity = [ARTIFACT_SNAPSHOT_VERSION, snapshot.hostId ?? "", snapshot.cloud?.orgId ?? "", snapshot.sessionId, snapshot.path, snapshot.updatedAt, snapshot.theme, snapshot.styleTheme];
+	const identity: Array<number | string> = [ARTIFACT_SNAPSHOT_VERSION, snapshot.hostId ?? "", snapshot.cloud?.orgId ?? "", snapshot.sessionId, snapshot.path, snapshot.updatedAt, snapshot.theme, snapshot.styleTheme];
+	if (snapshot.size && snapshot.size !== DEFAULT_ARTIFACT_SNAPSHOT_SIZE) identity.push(snapshot.size);
 	return createHash("sha256").update(JSON.stringify(identity)).digest("hex").slice(0, 40);
 }
 
