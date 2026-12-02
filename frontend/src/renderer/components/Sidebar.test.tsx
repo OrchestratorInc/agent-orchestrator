@@ -5847,42 +5847,30 @@ describe("Sidebar pins in their home group", () => {
 		expect(useViewPreferencesStore.getState().sessionTree).toBe(false);
 	});
 
-	it("nests sessions under the orchestrator that started them, archived or not, as a tree", () => {
+	it("shows a tree under the project row, which stands for its orchestrators, with archived worker parents dimmed", () => {
 		act(() => useViewPreferencesStore.getState().setSessionTree(true));
 		renderSidebar({
 			workspaces: [{
 				...workspace,
 				sessions: [
-					{ ...session, id: "proj-1-orch", kind: "orchestrator", title: "old orchestrator", status: "terminated", isTerminated: true, createdAt: "2026-06-01T00:00:00Z", updatedAt: "2026-06-01T00:00:00Z" },
-					{ ...session, id: "proj-1-2", title: "spawned task", parentSessionId: "proj-1-orch", createdAt: "2026-06-02T00:00:00Z", updatedAt: "2026-06-03T00:00:00Z" },
-					{ ...session, id: "proj-1-3", title: "own task", createdAt: "2026-06-02T00:00:00Z", updatedAt: "2026-06-02T00:00:00Z" },
+					{ ...session, id: "proj-1-orch", kind: "orchestrator", title: "live orchestrator", createdAt: "2026-06-01T00:00:00Z", updatedAt: "2026-06-01T00:00:00Z" },
+					{ ...session, id: "proj-1-old", kind: "orchestrator", title: "old orchestrator", status: "terminated", isTerminated: true, createdAt: "2026-05-01T00:00:00Z", updatedAt: "2026-05-01T00:00:00Z" },
+					{ ...session, id: "proj-1-lead", title: "archived lead", status: "terminated", isTerminated: true, parentSessionId: "proj-1-orch", createdAt: "2026-06-01T01:00:00Z", updatedAt: "2026-06-01T01:00:00Z" },
+					{ ...session, id: "proj-1-2", title: "orchestrator task", parentSessionId: "proj-1-orch", createdAt: "2026-06-02T00:00:00Z", updatedAt: "2026-06-04T00:00:00Z" },
+					{ ...session, id: "proj-1-3", title: "older generation task", parentSessionId: "proj-1-old", createdAt: "2026-06-02T00:00:00Z", updatedAt: "2026-06-03T00:00:00Z" },
+					{ ...session, id: "proj-1-4", title: "lead's task", parentSessionId: "proj-1-lead", createdAt: "2026-06-02T00:00:00Z", updatedAt: "2026-06-02T00:00:00Z" },
 				],
 			}],
 		});
 		const list = screen.getByTestId("session-list-proj-1");
 		const rowNames = within(list).getAllByRole("button", { name: /^Open / }).map((row) => row.getAttribute("aria-label"));
-		expect(rowNames).toEqual(["Open old orchestrator", "Open spawned task", "Open own task"]);
-		expect(screen.getByRole("button", { name: "Open spawned task" }).closest("li")!.style.paddingInlineStart).toContain("12px");
-		const orchestratorRow = screen.getByRole("button", { name: "Open old orchestrator" }).closest("li")!;
-		expect(within(orchestratorRow).queryByLabelText("Archive session")).not.toBeInTheDocument();
-		act(() => useViewPreferencesStore.getState().setSessionTree(false));
-	});
-
-	it("offers no archive on a live orchestrator's tree row, so a slip cannot archive it", () => {
-		act(() => useViewPreferencesStore.getState().setSessionTree(true));
-		renderSidebar({
-			workspaces: [{
-				...workspace,
-				sessions: [
-					{ ...session, id: "proj-1-orch", kind: "orchestrator", title: "live orchestrator", createdAt: "2026-06-01T00:00:00Z" },
-					{ ...session, id: "proj-1-2", title: "spawned task", parentSessionId: "proj-1-orch", createdAt: "2026-06-02T00:00:00Z" },
-				],
-			}],
-		});
-		const orchestratorRow = screen.getByRole("button", { name: "Open live orchestrator" }).closest("li")!;
-		expect(within(orchestratorRow).queryByLabelText("Archive session")).not.toBeInTheDocument();
-		const workerRow = screen.getByRole("button", { name: "Open spawned task" }).closest("li")!;
-		expect(within(workerRow).getByLabelText("Archive session")).toBeInTheDocument();
+		// No orchestrator row: their sessions sit directly under the project.
+		expect(rowNames).toEqual(["Open orchestrator task", "Open older generation task", "Open archived lead", "Open lead's task"]);
+		expect(screen.getByRole("button", { name: "Open orchestrator task" }).closest("li")!.style.paddingInlineStart).toBe("");
+		expect(screen.getByRole("button", { name: "Open lead's task" }).closest("li")!.style.paddingInlineStart).toContain("12px");
+		// The archived parent is shown for its live child, with nothing to pin or archive.
+		const leadRow = screen.getByRole("button", { name: "Open archived lead" }).closest("li")!;
+		expect(within(leadRow).queryByLabelText("Archive session")).not.toBeInTheDocument();
 		act(() => useViewPreferencesStore.getState().setSessionTree(false));
 	});
 });
