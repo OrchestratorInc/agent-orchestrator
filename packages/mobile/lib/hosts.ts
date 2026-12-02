@@ -94,9 +94,21 @@ async function writeStored(hosts: StoredHost[]): Promise<void> {
 // Several hosts can reconnect together. Serialize read-modify-write so one
 // host's endpoint refresh cannot overwrite another's update.
 let pendingWrite: Promise<void> = Promise.resolve();
-function mutateStored(change: (hosts: StoredHost[]) => StoredHost[] | Promise<StoredHost[]>, afterWrite?: () => void | Promise<void>): Promise<void> {
+function mutateStored(
+	change: (hosts: StoredHost[]) => StoredHost[] | Promise<StoredHost[]>,
+	afterWrite?: () => void | Promise<void>,
+	// Undoes what `change` did outside the list (credentials) when the list
+	// write fails, still inside the serialized step.
+	onWriteFailed?: () => Promise<void>,
+): Promise<void> {
 	const write = pendingWrite.then(async () => {
-		await writeStored(await change(await readStored()));
+		const next = await change(await readStored());
+		try {
+			await writeStored(next);
+		} catch (error) {
+			await onWriteFailed?.();
+			throw error;
+		}
 		await afterWrite?.();
 	});
 	pendingWrite = write.then(() => {}, () => {});
@@ -404,16 +416,26 @@ async function changeHeldHost(held: Pick<Host, "id" | "unidentifiedKey">, change
 export async function saveHeldHost(held: Pick<Host, "id" | "unidentifiedKey">, edited: Host): Promise<string | null> {
 	const { token, fallbackToken, ...fields } = edited;
 	let id: string | null = null;
+	let previous: [string | undefined, string | undefined] | undefined;
 	// The credentials are written in the same serialized step that resolves the
 	// machine's id: adoptHostIdentity moves them in its own step, so it can't
-	// move the old token over these or delete them half-way.
+	// move the old token over these or delete them half-way. If the record write
+	// fails, the old credentials go back with the old record.
 	await mutateStored(async (stored) => {
 		const found = followHostId(held, stored);
 		if (found === null || !stored.some((host) => host.id === found)) return stored;
 		id = found;
+		previous = [
+			(await SecureStore.getItemAsync(tokenKey(found))) ?? undefined,
+			(await SecureStore.getItemAsync(fallbackTokenKey(found))) ?? undefined,
+		];
 		await writeSecret(tokenKey(found), token);
 		await writeSecret(fallbackTokenKey(found), fallbackToken);
 		return stored.map((host) => host.id === found ? { ...fields, id: host.id, unidentifiedKey: host.unidentifiedKey } : host);
+	}, undefined, async () => {
+		if (id === null || !previous) return;
+		await writeSecret(tokenKey(id), previous[0]);
+		await writeSecret(fallbackTokenKey(id), previous[1]);
 	});
 	if (id === null) return null;
 	endpointRevisions.set(id, hostEndpointRevision(id) + 1);

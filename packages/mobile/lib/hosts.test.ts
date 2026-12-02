@@ -449,6 +449,22 @@ describe("adopting an identity", () => {
 		expect(secure.has("ao.hostFallbackToken.")).toBe(false);
 	});
 
+	// An edit writes its credentials before the record. If the record write
+	// fails, the machine keeps its old endpoint, so it must keep the old
+	// credentials too, or it can't authenticate.
+	it("restores a machine's credentials when saving an edit of it fails", async () => {
+		const AsyncStorage = (await import("@react-native-async-storage/async-storage")).default;
+		const { saveHost, loadHosts, saveHeldHost } = await mod();
+		await saveHost({ id: "h_a", name: "A", platform: "", endpoints: [lan("192.168.1.42")], token: "pw-a", fallbackToken: "fallback-a", lastConnected: 1 });
+		const [held] = await loadHosts();
+
+		vi.mocked(AsyncStorage.setItem).mockRejectedValueOnce(new Error("storage full"));
+		await expect(saveHeldHost(held, { ...held, endpoints: [lan("192.168.1.99")], token: "pw-b", fallbackToken: "fallback-b" })).rejects.toThrow("storage full");
+
+		const [host] = await loadHosts();
+		expect(host).toMatchObject({ id: "h_a", endpoints: [lan("192.168.1.42")], token: "pw-a", fallbackToken: "fallback-a" });
+	});
+
 	// The adopted id is written to storage after the credentials are copied. If
 	// that write fails the record still has no id, so its credentials must
 	// still be under the empty id.
