@@ -2535,11 +2535,18 @@ function terminatedSession(overrides: Partial<WorkspaceSession> = {}): Workspace
 }
 
 describe("SessionsBoard graph view", () => {
-	it("shows which session started which, a terminated parent included, and opens a session from its node", async () => {
+	it("shows each session's board card under the session that started it, and opens a session from its card", async () => {
 		workspaceQueryMock.mockReturnValue({
 			data: [workspaceWithSessions([
 				boardSession({ id: "p1-orchestrator", title: "the orchestrator", status: "terminated", kind: "orchestrator", isTerminated: true, kanbanColumn: "archive" }),
-				boardSession({ id: "s-child", title: "child worker", status: "working", kind: "worker", parentSessionId: "p1-orchestrator" }),
+				boardSession({
+					id: "s-child",
+					title: "child worker",
+					status: "working",
+					kind: "worker",
+					parentSessionId: "p1-orchestrator",
+					prs: [{ url: "https://github.com/acme/repo/pull/42", number: 42, state: "open", ci: "passing", review: "approved", mergeability: "mergeable", reviewComments: false, updatedAt: "2026-01-01T00:00:00Z" }],
+				}),
 			])],
 			isError: false,
 			isSuccess: true,
@@ -2548,10 +2555,16 @@ describe("SessionsBoard graph view", () => {
 
 		await userEvent.click(screen.getByRole("tab", { name: "Graph" }));
 		const graph = await screen.findByTestId("session-graph");
-		expect(within(graph).getByRole("button", { name: /the orchestrator.*Terminated/ })).toBeInTheDocument();
+		const cardOf = (title: string) => within(graph).getByText(title).closest<HTMLElement>('[data-testid="board-session-card"]')!;
+		// The terminated parent is shown because it links the live child to its root.
+		expect(within(graph).getAllByTestId("board-session-card")).toHaveLength(2);
+		expect(cardOf("the orchestrator").closest("li")?.contains(cardOf("child worker"))).toBe(true);
+		// The lanes' card, with its PR.
+		expect(within(cardOf("child worker")).getByText("#42")).toBeInTheDocument();
 		expect(within(graph).queryByRole("status")).not.toBeInTheDocument();
 		expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
-		await userEvent.click(within(graph).getByRole("button", { name: "child worker" }));
+
+		await userEvent.click(within(graph).getByText("child worker"));
 		expect(navigateMock).toHaveBeenCalledWith({
 			to: "/projects/$projectId/sessions/$sessionId",
 			params: { projectId: "p1", sessionId: "s-child" },

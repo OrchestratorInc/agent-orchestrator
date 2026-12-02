@@ -354,6 +354,25 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 			))}
 		</div>
 	);
+	// One card for both views, so the graph has the lanes' PR, CI and review
+	// facts and the same actions.
+	const renderSessionCard = (session: WorkspaceSession) => (
+		<BoardSessionCardAdapter
+			participants={participantsBySession.get(session.id)}
+			me={cloudUserId}
+			memory={memoryBySession?.get(session.id)}
+			memoryTone={chipToneOf(session)}
+			onOpen={() => openSession(session)}
+			onOpenArtifact={(path) => openSessionArtifact(session, path)}
+			onOpenArtifacts={() => openSessionArtifacts(session)}
+			onTerminate={!hostId || connected ? ({ deleteArtifacts }) => terminateSession.mutate({ ...session, deleteArtifacts }) : undefined}
+			onShare={canShareSession(session) ? () => {
+				setShareTarget(session);
+				setShareOpen(true);
+			} : undefined}
+			session={session}
+		/>
+	);
 	const search = (
 		<>
 			{viewSwitch}
@@ -458,7 +477,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 					/>
 				) : boardView === "graph" ? (
 					// Orchestrators and terminated sessions are nodes here too: they started the others.
-					<SessionsGraph onOpen={openSession} sessions={workspaces.flatMap((candidate) => candidate.sessions)} />
+					<SessionsGraph renderSessionCard={renderSessionCard} sessions={workspaces.flatMap((candidate) => candidate.sessions)} />
 				) : searchMissed ? (
 					<div className="flex h-full min-h-0 flex-col items-center justify-center gap-1 px-4 pb-empty-offset-y text-center" data-testid="board-search-empty">
 						<p className="text-control font-medium text-foreground" role="status">
@@ -473,23 +492,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 						columns={columns}
 						key={scopeKey}
 						labels={boardLabels}
-						renderSessionCard={(session) => (
-							<BoardSessionCardAdapter
-								participants={participantsBySession.get(session.id)}
-								me={cloudUserId}
-								memory={memoryBySession?.get(session.id)}
-								memoryTone={chipToneOf(session)}
-								onOpen={() => openSession(session)}
-								onOpenArtifact={(path) => openSessionArtifact(session, path)}
-								onOpenArtifacts={() => openSessionArtifacts(session)}
-								onTerminate={!hostId || connected ? ({ deleteArtifacts }) => terminateSession.mutate({ ...session, deleteArtifacts }) : undefined}
-								onShare={canShareSession(session) ? () => {
-									setShareTarget(session);
-									setShareOpen(true);
-								} : undefined}
-								session={session}
-							/>
-						)}
+						renderSessionCard={renderSessionCard}
 						sessions={visibleBoardSessions}
 					/>
 				)}
