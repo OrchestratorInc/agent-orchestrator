@@ -7,7 +7,7 @@ import {
 	type AppShortcutId,
 	type ShortcutCategory,
 } from "../../shared/shortcuts";
-import { memo, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { shortcutCategoryLabelKeys, shortcutLabelKeys } from "../i18n/key-maps";
@@ -147,6 +147,9 @@ export const KeyboardShortcutsDialog = memo(function KeyboardShortcutsDialog({
 	const restoreFocusOnClose = useRestoreFocusOnClose(open);
 	const customizingRef = useRef(false);
 	const [query, setQuery] = useState("");
+	// Each opening starts with every shortcut listed, however the list closed
+	// (Esc, the ✕, Customize, or the shortcut pressed again).
+	useEffect(() => { if (!open) setQuery(""); }, [open]);
 	const isCommandPaletteEnabled = useCommandPaletteEnabled();
 	const overrides = useKeybindingsStore((state) => state.overrides);
 	// Dictation is in preview behind Developer mode.
@@ -178,19 +181,13 @@ export const KeyboardShortcutsDialog = memo(function KeyboardShortcutsDialog({
 			.filter((section) => section.rows.length > 0);
 	}, [query, sections]);
 
-	const changeOpen = (next: boolean) => {
-		// Each opening starts with every shortcut listed.
-		if (!next) setQuery("");
-		onOpenChange(next);
-	};
-
 	return (
 		<CommandDialog
 			// The same surface as Cmd+K: an overlay and trapped focus without the
 			// body-wide scroll and pointer lock.
 			modal={false}
 			open={open}
-			onOpenChange={changeOpen}
+			onOpenChange={onOpenChange}
 			title={t("shortcut.dialogTitle")}
 			description={t("shortcut.dialogDescription")}
 			contentProps={{
@@ -217,7 +214,7 @@ export const KeyboardShortcutsDialog = memo(function KeyboardShortcutsDialog({
 								{t("shortcut.customize")}
 							</Button>
 						) : null}
-						<CloseButton aria-label={t("common.close")} size="icon-sm" onClick={() => changeOpen(false)} />
+						<CloseButton aria-label={t("common.close")} size="icon-sm" onClick={() => onOpenChange(false)} />
 					</span>
 				}
 			/>

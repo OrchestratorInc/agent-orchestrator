@@ -16,7 +16,8 @@ import { cn } from "../../lib/utils";
 import { Check, MessageSquare, MessageSquarePlus, Trash2, WandSparkles } from "@/components/app-icons";
 import { CommentMarkersContext, commentDraftForSelection } from "./AsideMarker";
 import { Button } from "../ui/button";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, useShortcutKeys } from "../ui/tooltip";
+import { shortcutKeysDescription } from "../ShortcutKeys";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
 
 export const ANNOTATION_COMMENT_MAX_LENGTH = 1000;
@@ -54,6 +55,8 @@ export function ChatSelectionActions({
 	const { t } = useTranslation();
 	const translateDraft = useChatDraftTranslation();
 	const editing = Boolean(onRemove);
+	// The tooltip draws the keys for the eye only; this names them for screen readers.
+	const addKeys = useShortcutKeys(editing ? undefined : "add-selection-to-chat");
 	// In a shared Cloud session with comments, a passage of one message can
 	// start a comment for people; the box below then asks the agent.
 	const commentMarkers = useContext(CommentMarkersContext);
@@ -316,7 +319,10 @@ export function ChatSelectionActions({
 							<Check aria-hidden="true" className="size-3.5" />
 						</Button>
 					</TooltipTrigger>
-					<TooltipContent side="top" shortcut={editing ? undefined : "add-selection-to-chat"}>{addLabel}</TooltipContent>
+					<TooltipContent side="top" shortcut={editing ? undefined : "add-selection-to-chat"}>
+							{addLabel}
+							{addKeys ? <span className="sr-only">{` (${shortcutKeysDescription(addKeys)})`}</span> : null}
+						</TooltipContent>
 				</Tooltip>
 				</>}
 				{error ? (

@@ -71,7 +71,8 @@ describe("KeyboardShortcutsDialog", () => {
 
 	it("lists the fixed chat, terminal and browser keys for the platform", () => {
 		const { unmount } = render(<KeyboardShortcutsDialog open onOpenChange={vi.fn()} isMac />);
-		expect(within(row("Send message")).getByText("Enter")).toBeInTheDocument();
+		// The row also spells "Enter" for screen readers; this is the drawn key.
+		expect(within(row("Send message")).getByText("Enter", { selector: '[data-slot="command-shortcut"]' })).toBeInTheDocument();
 		expect(within(row("Stop the agent")).getByText("Esc")).toBeInTheDocument();
 		expect(within(row("Steer running agent")).getByText("⌘Enter")).toBeInTheDocument();
 		unmount();
