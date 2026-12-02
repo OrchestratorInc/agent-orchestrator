@@ -1,6 +1,6 @@
 import type { DashboardPR, DashboardSession, OrchestratorLink, ProjectInfo } from "../api";
 import type { MachineAppearance } from "../machineAppearance";
-import { cloudLifecycleStage, cloudStageLabel, cloudStartupProblem } from "./lifecycle";
+import { cloudLifecycleStage, cloudStageLabel, cloudStartFailed, cloudStartupProblem } from "./lifecycle";
 import type { CloudProject, CloudSession, CloudSessionPullRequest } from "./types";
 
 // Orchestrator Cloud joins the app's existing lists as one more environment beside the
@@ -50,7 +50,7 @@ export function cloudSessionRow(session: CloudSession): DashboardSession {
 	const problem = cloudStartupProblem(session);
 	const prs = (session.prs ?? []).map(cloudPullRequest);
 	const displayStatus = session.isTerminated ? null
-		: problem?.phase === "failed" ? "Failed to start"
+		: cloudStartFailed(problem) ? "Failed to start"
 			: stage && stage !== "connected" ? cloudStageLabel(stage) ?? null
 				: null;
 	return {

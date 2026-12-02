@@ -556,6 +556,7 @@ export function GeneralSettingsSection({
 				{developerMode && <SplitPanesRow />}
 				{developerMode && <NewDesktopUiRow />}
 				{developerMode && <PRViewRow />}
+				{developerMode && <ModularSidebarRow />}
 				{developerMode && <ChromeAgentsRow />}
 				{developerMode && <CommitAttributionRow />}
 				{/* Dev builds only: IS_DEV folds to false in production, stripping the row. */}
@@ -708,6 +709,18 @@ function PRViewRow() {
 	return (
 		<SettingsRow label={t("settings.prView")} description={t("settings.prViewHint")}>
 			<Switch aria-label={t("settings.prView")} checked={prView} onCheckedChange={setPRView} />
+		</SettingsRow>
+	);
+}
+
+/** Developer Mode-only switch for the modular sidebar: Quick Details panel and modular inspector tabs. Off by default. */
+function ModularSidebarRow() {
+	const { t } = useTranslation();
+	const modularSidebar = useUiStore((state) => state.modularSidebar);
+	const setModularSidebar = useUiStore((state) => state.setModularSidebar);
+	return (
+		<SettingsRow label={t("settings.modularSidebar")} description={t("settings.modularSidebarHint")}>
+			<Switch aria-label={t("settings.modularSidebar")} checked={modularSidebar} onCheckedChange={setModularSidebar} />
 		</SettingsRow>
 	);
 }

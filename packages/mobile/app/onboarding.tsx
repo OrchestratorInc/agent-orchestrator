@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigation, useRouter } from "expo-router";
 import { Alert, Image, StyleSheet, Text, View } from "react-native";
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withRepeat, withTiming, type SharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { loadAccount, signInToAccount } from "../lib/account";
+import { loadAccount, signInToAccount, useAccountState } from "../lib/account";
 import { syncAccountHosts } from "../lib/accountHosts";
 import { AppSymbol } from "../lib/AppSymbol";
 import { loadHosts } from "../lib/hosts";
@@ -38,7 +38,15 @@ export default function OnboardingScreen() {
 	const insets = useSafeAreaInsets();
 	const { reloadConfig } = useApp();
 	const { client: cloudClient } = useCloud();
-	const [signingIn, setSigningIn] = useState(false);
+	// From the account's state: busy only while a sign-in is in front of the
+	// person; back here with one still open in the browser, the button continues it.
+	const accountState = useAccountState();
+	const waitingForBrowser = accountState.kind === "signing-in" && !!accountState.waitingForBrowser;
+	const signingIn = accountState.kind === "signing-in" && !waitingForBrowser;
+	// The whole operation, through to the board: loading the account, the
+	// sign-in, and bringing its machines in.
+	const running = useRef(false);
+	const [isRunning, setRunning] = useState(false);
 
 	useEffect(() => {
 		mobileTelemetry()?.capture(MOBILE_EVENTS.onboardingStarted);
@@ -49,9 +57,14 @@ export default function OnboardingScreen() {
 	// with Orchestrator Cloud has somewhere to run agents already, so it opens
 	// the board too, with Cloud on it, rather than asking for a machine.
 	function signIn() {
-		setSigningIn(true);
+		if (running.current) {
+			if (waitingForBrowser) void signInToAccount({ resume: true }).catch(() => {});
+			return;
+		}
+		running.current = true;
+		setRunning(true);
 		void (async () => {
-			const account = (await loadAccount()) ?? (await signInToAccount());
+			const account = (await loadAccount()) ?? (await signInToAccount(waitingForBrowser ? { resume: true } : undefined));
 			if (!account) return;
 			await syncAccountHosts(account);
 			await reloadConfig();
@@ -67,7 +80,7 @@ export default function OnboardingScreen() {
 			);
 		})().catch((error: unknown) => {
 			Alert.alert("Could not sign in", error instanceof Error ? error.message : "Try again.");
-		}).finally(() => setSigningIn(false));
+		}).finally(() => { running.current = false; setRunning(false); });
 	}
 
 	/** Whether the account reaches Orchestrator Cloud; an account it doesn't serve is refused. */
@@ -96,9 +109,9 @@ export default function OnboardingScreen() {
 				style={styles.cta}
 			/>
 			<Button
-				title="Sign in"
+				title={waitingForBrowser ? "Continue signing in" : "Sign in"}
 				variant="ghost"
-				loading={signingIn}
+				loading={signingIn || (isRunning && !waitingForBrowser)}
 				onPress={signIn}
 				style={[styles.cta, styles.signIn]}
 			/>

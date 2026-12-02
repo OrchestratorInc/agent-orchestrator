@@ -1237,6 +1237,10 @@ describe("Sidebar", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Archived sessions" }));
 
 		expect(navigateMock).toHaveBeenCalledWith({ to: "/sessions" });
+		// The archive button doesn't toggle the section; its wrapper's padding does.
+		expect(screen.getByRole("button", { name: "Scratchpad" })).toHaveAttribute("aria-expanded", "true");
+		fireEvent.click(archiveAction as HTMLElement);
+		expect(screen.getByRole("button", { name: "Scratchpad" })).toHaveAttribute("aria-expanded", "false");
 	});
 
 	it("opens a new ad hoc agent directly from the ad hoc row action", async () => {
@@ -1724,7 +1728,7 @@ describe("Sidebar", () => {
 		expect(screen.getByLabelText("Archive session")).toHaveProperty("tabIndex", 0);
 	});
 
-	it("fades the message age out in favor of the overlaid hover actions", () => {
+	it("fades the message age out and narrows the title for the hover actions", () => {
 		const lastUserMessageAt = "2026-06-29T23:55:00Z";
 		renderSidebar({
 			workspaces: [{ ...workspace, sessions: [{ ...session, lastUserMessageAt }] }],
@@ -1751,9 +1755,7 @@ describe("Sidebar", () => {
 			"right-1",
 			"gap-0.5",
 			"opacity-0",
-			"scale-[0.8]",
 			"focus-visible-in-session-row:pointer-events-auto",
-			"focus-visible-in-session-row:scale-100",
 			"focus-visible-in-session-row:opacity-100",
 		);
 		// Hover shows them at once, with no transition.
@@ -3290,6 +3292,10 @@ describe("Sidebar", () => {
 		expect(screen.getByText("Project One")).toBeInTheDocument();
 		expect(screen.getByTestId("sidebar-projects-scroller")).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: /Show (more|fewer) projects/ })).not.toBeInTheDocument();
+
+		// The row's own padding beside the trailing + toggles it as well.
+		await user.click(screen.getByRole("button", { name: "Projects" }).parentElement as HTMLElement);
+		expect(screen.getByRole("button", { name: "Projects" })).toHaveAttribute("aria-expanded", "false");
 	});
 
 	it("keeps the project list capped behind Show more while the sidebar is toggled off", () => {
@@ -3676,8 +3682,8 @@ describe("Sidebar", () => {
 		resetSessionPreviewWarmth();
 		expect(screen.queryByTestId("board-session-card")).not.toBeInTheDocument();
 		await user.hover(screen.getByLabelText("Open preview task"));
-		// The preview opens on hover, with no wait.
-		const card = screen.getByTestId("board-session-card");
+		// The preview opens after the brief hover-intent delay.
+		const card = await screen.findByTestId("board-session-card");
 		expect(card).toHaveTextContent("preview task");
 		expect(within(card).getByTestId("session-status")).toHaveTextContent("Blocked");
 		// Static: attention styling without the pulse, and no card-level click target.
@@ -3798,7 +3804,7 @@ describe("Sidebar", () => {
 
 		await new Promise((resolve) => setTimeout(resolve, 400));
 		await user.hover(row);
-		const card = screen.getByTestId("board-session-card");
+		const card = await screen.findByTestId("board-session-card");
 		expect(card.closest('[data-slot="hover-card-content"]')?.className).not.toMatch(/animate-in/);
 	});
 
@@ -3815,7 +3821,7 @@ describe("Sidebar", () => {
 		const dialog = await screen.findByRole("dialog", { name: "Are you sure you want to archive this session?" });
 		await waitFor(() => expect(screen.queryByTestId("board-session-card")).not.toBeInTheDocument());
 
-		await user.click(within(dialog).getByRole("button", { name: "No" }));
+		await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
 		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 		await waitFor(() => expect(within(row).getByLabelText("Archive session")).toHaveFocus());
 		await new Promise((resolve) => setTimeout(resolve, 300));
@@ -3849,7 +3855,7 @@ describe("Sidebar", () => {
 		await new Promise((resolve) => setTimeout(resolve, 300));
 		expect(screen.queryByTestId("board-session-card")).not.toBeInTheDocument();
 
-		await user.click(within(dialog).getByRole("button", { name: "No" }));
+		await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
 		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 		await new Promise((resolve) => setTimeout(resolve, 300));
 		expect(screen.queryByTestId("board-session-card")).not.toBeInTheDocument();
@@ -4115,7 +4121,7 @@ describe("Sidebar", () => {
 			name: "Are you sure you want to archive this session?",
 		});
 		expect(dialog).toHaveTextContent("You can always restore it from the Archive section later.");
-		fireEvent.click(within(dialog).getByRole("button", { name: "No" }));
+		fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
 		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 		expect(postMock).not.toHaveBeenCalled();
 

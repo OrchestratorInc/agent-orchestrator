@@ -24,6 +24,9 @@ type SessionKind string
 const (
 	KindWorker       SessionKind = "worker"
 	KindOrchestrator SessionKind = "orchestrator"
+	// KindBot is a bot's long-lived home session. It is separate from
+	// KindOrchestrator so no legacy project-orchestrator behaviour applies.
+	KindBot SessionKind = "bot"
 )
 
 // ConversationCheckpointState records which main-turn boundaries AO has
@@ -435,6 +438,14 @@ type SessionRecord struct {
 	// commit. A seed carrying AutomationRunID alone is not proof that its
 	// workspace/controller launch completed.
 	AutomationLaunchCompleted bool `json:"-"`
+	// BotID is set on every session a bot starts, including its home session.
+	// Bot sessions have no project.
+	BotID BotID `json:"-"`
+	// BotRepoID is which of the bot's repos the session works in. Empty for
+	// the home session, a scratch session, or after the repo was removed.
+	BotRepoID BotRepoID `json:"-"`
+	// ParentSessionID is the session that started this one.
+	ParentSessionID SessionID `json:"-"`
 	// ClientRequestID binds one manual task creation attempt to its durable row.
 	// A retry may return this row only after ClientRequestCommitted is set.
 	ClientRequestID        string       `json:"-"`

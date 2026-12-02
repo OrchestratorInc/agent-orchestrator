@@ -12,8 +12,9 @@ import type { ArtifactCommentQueue } from "../../hooks/useArtifactCommentQueue";
 import { useArtifactCommentsStore, type PendingArtifactComment } from "../../stores/artifact-comments-store";
 import { Button } from "../ui/button";
 import { ArtifactCommentsMedia } from "./ArtifactCommentsMedia";
-import { LocalCommentCard, useDismissShown } from "./LocalArtifactComments";
+import { ShownLocalCommentCard, useDismissShown } from "./LocalArtifactComments";
 import { primaryModifierPrefix } from "../../lib/platform";
+import { ARTIFACT_COMMENT_POPOVER_CLASS } from "./artifact-comment-popover";
 
 /**
  * The artifact view's comment list, for its image or video: present, the
@@ -22,7 +23,7 @@ import { primaryModifierPrefix } from "../../lib/platform";
 export const LocalMediaCommentsContext = createContext<ArtifactCommentQueue | null>(null);
 
 // A bounded column: in a short stage the header stays and the form scrolls, so its buttons stay reachable.
-const CARD_CLASS = "absolute right-2 z-overlay flex w-[min(22rem,calc(100%-1rem))] flex-col overflow-hidden rounded-lg border border-(--color-border-overlay) bg-overlay text-popover-foreground shadow-(--shadow-popover) animate-popover-in";
+const CARD_CLASS = `absolute right-2 z-overlay flex w-[min(22rem,calc(100%-1rem))] flex-col overflow-hidden ${ARTIFACT_COMMENT_POPOVER_CLASS}`;
 
 /** An unsent comment drawn as an open thread of one, so the media draws its pin, box or seek-bar badge. */
 function asThread(comment: PendingArtifactComment): ArtifactCommentThread | null {
@@ -164,7 +165,7 @@ export function LocalArtifactMediaComments({ active, crossOrigin, kind, onError,
 						<div className="rounded-lg border border-ring bg-background px-2.5 py-2">
 							<textarea
 								aria-label={t("artifactComments.local.cardTitle")}
-								className="block min-h-10 w-full resize-none border-0 bg-transparent text-[13px] leading-5 text-foreground outline-none placeholder:text-muted-foreground"
+								className="block min-h-10 w-full resize-none border-0 bg-transparent text-control leading-5 text-foreground outline-none placeholder:text-muted-foreground"
 								onChange={(event) => setText(event.target.value)}
 								onKeyDown={(event) => {
 									if (event.key === "Escape") {
@@ -197,16 +198,7 @@ export function LocalArtifactMediaComments({ active, crossOrigin, kind, onError,
 					ref={cardRef}
 					style={placement ? { top: placement.top, maxHeight: placement.maxHeight } : { top: 8 }}
 				>
-					<LocalCommentCard
-						comment={shown}
-						number={shownIndex + 1}
-						onClose={() => setShown(null)}
-						onRemove={() => {
-							queue.remove(shown.id);
-							setShown(null);
-						}}
-						onSend={() => queue.sendOne(shown.id)}
-					/>
+					<ShownLocalCommentCard comment={shown} number={shownIndex + 1} queue={queue} />
 				</div>
 			) : null}
 		</div>
