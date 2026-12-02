@@ -90,6 +90,9 @@ describe("KeyboardShortcutsDialog", () => {
 		// "cmd shift b" and "⇧⌘B" spell the same keys.
 		search("cmd shift b");
 		expect(screen.getByText("Toggle inspector")).toBeInTheDocument();
+		// "b" is the key, not the letter inside "tab".
+		expect(screen.queryByText("Previous tab")).toBeNull();
+		expect(screen.queryByText("Reopen closed tab")).toBeNull();
 		search("⇧⌘B");
 		expect(screen.getByText("Toggle inspector")).toBeInTheDocument();
 		expect(screen.queryByText("Go back")).toBeNull();

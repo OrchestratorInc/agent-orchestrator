@@ -170,7 +170,10 @@ export const KeyboardShortcutsDialog = memo(function KeyboardShortcutsDialog({
 		return sections
 			.map((section) => ({ ...section, rows: section.rows.filter((row) => {
 				const haystack = rowHaystack(row, section.title);
-				return needles.every((needle) => haystack.includes(needle));
+				const words = haystack.split(/\s+/);
+				// A lone letter is a key or a word's start: "cmd shift b" finds
+				// ⇧⌘B, not every row with "tab" in it.
+				return needles.every((needle) => needle.length === 1 ? words.some((word) => word.startsWith(needle)) : haystack.includes(needle));
 			}) }))
 			.filter((section) => section.rows.length > 0);
 	}, [query, sections]);
