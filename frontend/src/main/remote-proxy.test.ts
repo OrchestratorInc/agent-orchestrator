@@ -1383,7 +1383,10 @@ describe("startRemoteProxy when the upstream fails", () => {
 	// requests answer {direct}.
 	// holdMs sends what the daemon wrote within that time as one tunnel
 	// message, as the Cloudflare edge passes a small answer on.
-	async function startTunnelDaemon(handler: DaemonHandler, options: { failUpgrades?: number; answerUpgrades?: boolean; holdMs?: number } = {}) {
+	// refuseTunnels answers that many tunnels with SETTINGS and a GOAWAY
+	// (ENHANCE_YOUR_CALM), as a host refusing a session does, in the same write
+	// as the upgrade's answer: the proxy then reads both at once.
+	async function startTunnelDaemon(handler: DaemonHandler, options: { failUpgrades?: number; refuseTunnels?: number; answerUpgrades?: boolean; holdMs?: number } = {}) {
 		const tunnels = new Set<WebSocket>();
 		const drop = () => { for (const tunnel of tunnels) tunnel.terminate(); };
 		const inner = createHttp2Server((req, res) => (req.url === "/api/v1/identity" ? void res.end(identity) : handler(req, res, drop)));
@@ -1412,9 +1415,15 @@ describe("startRemoteProxy when the upstream fails", () => {
 			state.upgrades++;
 			if (options.answerUpgrades === false) return;
 			if (state.upgrades <= (options.failUpgrades ?? 0)) return void socket.end("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n");
+			const refuse = state.upgrades <= (options.refuseTunnels ?? 0);
+			if (refuse) socket.cork();
 			sockets.handleUpgrade(req, socket, head, (ws) => {
 				tunnels.add(ws);
 				ws.once("close", () => tunnels.delete(ws));
+				if (refuse) {
+					ws.send(Buffer.from([0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 8, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 11]));
+					return void socket.uncork();
+				}
 				if (options.holdMs) holdSends(ws, options.holdMs);
 				const stream = webSocketTunnelStream(ws);
 				stream.on("error", () => undefined);
@@ -1867,6 +1876,19 @@ describe("startRemoteProxy when the upstream fails", () => {
 		const response = await within(fetch(`${proxy.base}/api/v1/projects`));
 		// Direct, over HTTP/2 or (on a slow machine, past the deadline) HTTP/1.1.
 		expect(response === "hung" ? "hung" : await response.json()).toEqual({ direct: expect.any(String) });
+	});
+
+	it("goes direct when the host ends a tunnel's session with its first frames", async () => {
+		// Node emits "connect" even for a session the frames that came with the
+		// tunnel already ended. Setting that session's window then threw
+		// ERR_HTTP2_INVALID_SESSION, uncaught.
+		const uncaught = catchUncaught();
+		const host = await startTunnelDaemon(() => undefined, { refuseTunnels: 1 });
+		proxy = await startRemoteProxy(daemonEntry(`https://127.0.0.1:${host.port}`), undefined, fast);
+		const response = await within(fetch(`${proxy.base}/api/v1/projects`));
+		expect(response === "hung" ? "hung" : await response.json()).toEqual({ direct: "2.0" });
+		expect(uncaught.map((error) => (error as NodeJS.ErrnoException).code)).toEqual([]);
+		expect(host.upgrades).toBe(1);
 	});
 
 	it("tries the tunnel again when a later session opens after its retry window", async () => {

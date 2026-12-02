@@ -48,11 +48,14 @@ import { HeaderPillButton, PillHeaderRight } from "../../../../lib/headerPill";
 import { Button, EmptyState } from "../../../../lib/ui";
 import { useGlassBarInset } from "../../../../lib/useHeaderOverlap";
 import { useToast } from "../../../../lib/useToast";
+import { requestBuffered } from "../../../../lib/request";
 
 export { RouteErrorBoundary as ErrorBoundary } from "../../../../lib/RouteErrorBoundary";
 
 const loginDeps: LoginDeps = {
-	fetch: (input, init) => fetch(input, init),
+	// Bounded like every request (lib/request.ts), reading the answer included:
+	// signing in a coding agent must not hang on a stalled body.
+	fetch: (input, init) => requestBuffered(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, init ?? {}),
 	randomBytes: (count) => Crypto.getRandomBytes(count),
 	sha256Base64: (input) => Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, input, { encoding: Crypto.CryptoEncoding.BASE64 }),
 	sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -60,7 +63,9 @@ const loginDeps: LoginDeps = {
 
 type Flow =
 	| { kind: "choose" }
-	| { kind: "browser"; method: CloudCredentialMethod; cancel(): void; saving?: boolean }
+	// `returned`: back in the app without the redirect (Android), so the page
+	// offers the code sign-in; `reopen` sends the person back to the browser.
+	| { kind: "browser"; method: CloudCredentialMethod; cancel(): void; saving?: boolean; returned?: boolean; reopen?: () => void }
 	| { kind: "paste"; method: CloudCredentialMethod }
 	| { kind: "claude"; method: CloudCredentialMethod; login: ClaudeLogin; attempt: number }
 	| { kind: "codex"; method: CloudCredentialMethod; device: CodexDeviceCode; saving?: boolean };
@@ -300,18 +305,32 @@ export default function CloudAgentScreen() {
 			};
 			browserCancel.current = cancel;
 			setFlow({ kind: "browser", method, cancel });
+			// Back in the app with no redirect (Android): offer the code sign-in
+			// and a way back to the browser, while the listener keeps waiting.
+			const offerCode = (authorizeUrl: string) => () => setFlow((current) => (
+				current.kind === "browser" && current.cancel === cancel && !current.saving
+					? {
+						...current,
+						returned: true,
+						reopen: () => {
+							setFlow((latest) => (latest.kind === "browser" && latest.cancel === cancel ? { ...latest, returned: false } : latest));
+							void openSignedInBrowser(authorizeUrl);
+						},
+					}
+					: current
+			));
 			try {
 				let secretValue: string;
 				if (agent === "claude-code") {
 					const login = await startClaudeLogin(loginDeps, claudeLoopbackRedirect(session.port));
 					stillWanted();
-					const code = await (session as BrowserSignIn<ClaudeLogin>).run(login);
+					const code = await (session as BrowserSignIn<ClaudeLogin>).run(login, { onReturnWithoutCallback: offerCode(login.authorizeUrl) });
 					setFlow({ kind: "browser", method, cancel, saving: true });
 					secretValue = await exchangeClaudeCode(login, code, loginDeps);
 				} else {
 					const login = await startCodexBrowserLogin(loginDeps);
 					stillWanted();
-					const code = await (session as BrowserSignIn<CodexBrowserLogin>).run(login);
+					const code = await (session as BrowserSignIn<CodexBrowserLogin>).run(login, { onReturnWithoutCallback: offerCode(login.authorizeUrl) });
 					setFlow({ kind: "browser", method, cancel, saving: true });
 					secretValue = await finishCodexBrowserLogin(login, code, loginDeps);
 				}
@@ -495,8 +514,20 @@ export default function CloudAgentScreen() {
 			</SettingsForm>
 		);
 	} else if (current.kind === "browser") {
-		const { method, cancel, saving } = current;
-		form = (
+		const { method, cancel, saving, returned, reopen } = current;
+		const useCode = () => { cancel(); signInWithCode(method); };
+		form = returned && reopen ? (
+			// Back without the redirect: the code sign-in first, the browser again second.
+			<SettingsForm testID="cloud-agent-form">
+				<SettingsSection title={`Finish signing in to ${provider}`}>
+					<SettingsButtonRow icon="enterCode" label="Use a code instead" onPress={useCode} testID="cloud-agent-use-code" />
+					<SettingsButtonRow icon="openExternal" label={`Open ${agent === "claude-code" ? "claude.com" : "auth.openai.com"} again`} onPress={reopen} testID="cloud-agent-reopen-browser" />
+				</SettingsSection>
+				<SettingsSection>
+					<SettingsButtonRow icon="cancel" label="Cancel" onPress={() => { cancel(); backToChoose(); }} testID="cloud-agent-cancel" />
+				</SettingsSection>
+			</SettingsForm>
+		) : (
 			<SettingsForm testID="cloud-agent-form">
 				<SettingsSection
 					title={saving ? `Connecting ${label}…` : `Finish signing in to ${provider}`}
@@ -508,7 +539,7 @@ export default function CloudAgentScreen() {
 				</SettingsSection>
 				{saving ? null : (
 					<SettingsSection>
-						<SettingsButtonRow icon="enterCode" label="Use a code instead" onPress={() => { cancel(); signInWithCode(method); }} testID="cloud-agent-use-code" />
+						<SettingsButtonRow icon="enterCode" label="Use a code instead" onPress={useCode} testID="cloud-agent-use-code" />
 						<SettingsButtonRow icon="cancel" label="Cancel" onPress={() => { cancel(); backToChoose(); }} testID="cloud-agent-cancel" />
 					</SettingsSection>
 				)}

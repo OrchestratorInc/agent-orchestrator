@@ -32,7 +32,7 @@ func TestSpawnAsyncChat_FailedStartStoresTheErrorID(t *testing.T) {
 		"no id":    {errors.New("branch already checked out"), ""},
 	} {
 		launcher := &recordingLauncher{}
-		m, st, _ := newChatManager(launcher)
+		m, st, _ := newChatManager(t, launcher)
 		m.browserCapabilities = browsersvc.NewAuthority()
 		deferred := deferredBackground(m)
 		m.workspace.(*fakeWorkspace).createErr = tc.createErr
@@ -71,7 +71,7 @@ func TestRetryFailedChatSpawn_FailedRetryStoresTheErrorID(t *testing.T) {
 	}
 	for _, live := range []bool{true, false} {
 		launcher := &recordingLauncher{live: live, drainErr: errid.New(id, "controller stopped before dispatch")}
-		m, st, _ := newChatManager(launcher)
+		m, st, _ := newChatManager(t, launcher)
 		var observed error
 		m.SetProvisionObserver(func(_ context.Context, _ domain.SessionRecord, state domain.SessionProvisionState, cause error) {
 			if state == domain.SessionProvisionFailed {

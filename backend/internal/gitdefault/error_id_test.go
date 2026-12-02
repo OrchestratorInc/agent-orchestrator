@@ -86,6 +86,7 @@ func TestPlacesAttachTheirErrorID(t *testing.T) {
 	t.Run("LiveDefaultResolve", func(t *testing.T) {
 		origin, repo := remoteRepo(t, "main")
 		runGit(t, repo, "remote", "set-head", "origin", "-d")
+		runGit(t, repo, "update-ref", "-d", "refs/remotes/origin/main")
 		if err := os.Rename(origin, origin+".offline"); err != nil {
 			t.Fatal(err)
 		}
@@ -97,11 +98,13 @@ func TestPlacesAttachTheirErrorID(t *testing.T) {
 
 		_, repo = remoteRepo(t, "main")
 		runGit(t, repo, "remote", "set-head", "origin", "-d")
+		runGit(t, repo, "update-ref", "-d", "refs/remotes/origin/main")
 		_, err = New("", failing("ls-remote", "fatal: unable to access 'https://example.invalid/r.git/': Could not resolve host: example.invalid")).Resolve(ctx, ctx, repo)
 		requireID(t, "offline", err, errid.GitdefaultLiveDefaultResolveNetwork)
 
 		_, repo = remoteRepo(t, "main")
 		runGit(t, repo, "remote", "set-head", "origin", "-d")
+		runGit(t, repo, "update-ref", "-d", "refs/remotes/origin/main")
 		_, err = New("", failing("ls-remote", "fatal: Authentication failed for 'https://example.invalid/r.git/'")).Resolve(ctx, ctx, repo)
 		requireID(t, "signed out", err, errid.GitdefaultLiveDefaultResolveNotSignedIn)
 
@@ -117,6 +120,7 @@ func TestPlacesAttachTheirErrorID(t *testing.T) {
 			return runCommand(runCtx, binary, args...)
 		}
 		runGit(t, repo, "remote", "set-head", "origin", "-d")
+		runGit(t, repo, "update-ref", "-d", "refs/remotes/origin/main")
 		_, err = New("", cancelDuringLookup).Resolve(cancelled, cancelled, repo)
 		requireID(t, "cancelled", err, errid.GitdefaultLiveDefaultResolveCancelled)
 	})
@@ -196,6 +200,7 @@ func TestCausesIgnoreArgumentsAndHonorContexts(t *testing.T) {
 	// and the cause is the budget's, not the kill's.
 	_, repo = remoteRepo(t, "main")
 	runGit(t, repo, "remote", "set-head", "origin", "-d")
+	runGit(t, repo, "update-ref", "-d", "refs/remotes/origin/main")
 	remoteCtx, stopRemote := context.WithCancel(ctx)
 	killedLookup := func(runCtx context.Context, binary string, args ...string) ([]byte, error) {
 		if strings.Contains(strings.Join(args, " "), "ls-remote") {

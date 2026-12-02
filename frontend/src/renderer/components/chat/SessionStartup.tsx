@@ -29,6 +29,12 @@ export function startupStatusLabel(
 	return t("chat.startup.running");
 }
 
+/** Whether a failed session start error was caused by an unresolved repository default branch. */
+export function isDefaultBranchUnresolvedError(error: string | undefined): boolean {
+	if (!error) return false;
+	return error.includes("DEFAULT_BRANCH_UNRESOLVED") || error.toLowerCase().includes("default branch is unresolved");
+}
+
 /**
  * The quiet step list and failure details shown under LiveResponseStatus:
  * revealed on click while starting, and shown immediately if startup fails.
@@ -41,6 +47,7 @@ export function SessionStartup({
 	errorId,
 	agentName,
 	onRetry,
+	onOpenProjectSettings,
 	retrying,
 	retryError,
 	retryLabel,
@@ -56,11 +63,13 @@ export function SessionStartup({
 	branch?: string;
 	namingBranch?: boolean;
 	onRetry?: () => void;
+	onOpenProjectSettings?: () => void;
 	retrying?: boolean;
 	retryError?: string;
 	retryLabel?: string;
 }) {
 	const { t } = useTranslation();
+	const defaultBranchUnresolved = isDefaultBranchUnresolvedError(error);
 	return (
 		<section aria-label={t("chat.startup.label")} data-testid="session-startup" data-failed={failed || undefined}>
 			{steps.length > 0 ? (
@@ -96,14 +105,29 @@ export function SessionStartup({
 			) : null}
 			{failed ? (
 				<div className="mt-1.5 flex flex-col items-start gap-2 pl-5">
+					{defaultBranchUnresolved ? (
+						<p className="text-xs leading-snug text-foreground">
+							{t("newTask.branchUnresolved", {
+								defaultValue: "Choose a base branch in project settings, then start again.",
+							})}
+						</p>
+					) : null}
 					{error ? <p className="text-xs leading-snug text-muted-foreground">{error}</p> : null}
 					{errorDetail ? <StartupErrorDetail detail={errorDetail} /> : null}
 					<ErrorIdNote errorId={errorId} />
-					<p className="text-xs leading-snug text-muted-foreground">{t("chat.startup.saved")}</p>
-					{onRetry ? (
-						<Button type="button" size="sm" variant="secondary" onClick={onRetry} disabled={retrying}>
-							{retrying ? t("chat.startup.retrying") : retryLabel ?? t("chat.startup.retry")}
-						</Button>
+					{onRetry || (defaultBranchUnresolved && onOpenProjectSettings) ? (
+						<div className="flex flex-wrap items-center gap-2">
+							{defaultBranchUnresolved && onOpenProjectSettings ? (
+								<Button type="button" size="sm" variant="primary" onClick={onOpenProjectSettings}>
+									{t("shell.projectSettings")}
+								</Button>
+							) : null}
+							{onRetry ? (
+								<Button type="button" size="sm" variant="secondary" onClick={onRetry} disabled={retrying}>
+									{retrying ? t("chat.startup.retrying") : retryLabel ?? t("chat.startup.retry")}
+								</Button>
+							) : null}
+						</div>
 					) : null}
 					{retryError ? <p role="alert" className="text-xs leading-snug text-destructive">{retryError}</p> : null}
 				</div>
