@@ -5052,11 +5052,12 @@ export function Timeline({
 		if (previous && (previous.width !== next.width || previous.height !== next.height) && !viewportResize.current) {
 			// Anchor the row at the bottom of the view, by its bottom edge: the side
 			// panels opening or closing reflow the text, and the line the reader was
-			// last reading (by the composer) should stay put, not the top one.
-			const row = instance.getVirtualItemForOffset(bottomAnchorProbe(node.scrollTop, node.clientHeight));
+			// last reading (by the composer) should stay put, not the top one. The
+			// node already has its new height, so measure the bottom the reader saw.
+			const row = instance.getVirtualItemForOffset(bottomAnchorProbe(node.scrollTop, previous.height));
 			viewportResize.current = {
 				anchor: !pinnedRef.current && row
-					? { key: row.key, offset: bottomAnchorOffset(row.end, node.scrollTop, node.clientHeight) }
+					? { key: row.key, offset: bottomAnchorOffset(row.end, node.scrollTop, previous.height) }
 					: undefined,
 			};
 		}

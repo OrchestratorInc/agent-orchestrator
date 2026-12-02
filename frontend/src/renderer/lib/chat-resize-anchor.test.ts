@@ -20,6 +20,12 @@ describe("chat resize bottom anchor", () => {
 		expect(2000 - (taller + 900)).toBe(offset);
 	});
 
+	it("keeps the bottom the reader saw when the view gets shorter", () => {
+		// Captured against the height before the resize (800), restored at the new one (600).
+		const offset = bottomAnchorOffset(2000, 1000, 800);
+		expect(scrollTopForBottomAnchor(2000, offset, 600)).toBe(1200);
+	});
+
 	it("restores the same position when nothing reflowed", () => {
 		const offset = bottomAnchorOffset(2000, 1000, 800);
 		expect(scrollTopForBottomAnchor(2000, offset, 800)).toBe(1000);
