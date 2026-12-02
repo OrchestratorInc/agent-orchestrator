@@ -58,6 +58,9 @@ export type PullRequestFacts = {
 	updatedAt: string;
 	/** The open PR whose branch this PR targets; absent when its base has no open PR. */
 	stackParent?: number;
+	/** Lines added and removed, as the daemon's PR poller last saw them. */
+	additions?: number;
+	deletions?: number;
 };
 
 /** What kind of durable output a session has produced, when known. */

@@ -1698,6 +1698,10 @@ type SessionPRFacts struct {
 	// Absent when the PR's base branch has no open PR in a live session, e.g.
 	// the default branch.
 	StackParent int `json:"stackParent,omitempty"`
+	// Additions and Deletions are the PR's size from the SCM poller's last
+	// observation, so lists can size a PR without asking the provider.
+	Additions int `json:"additions,omitempty"`
+	Deletions int `json:"deletions,omitempty"`
 }
 
 // SessionPRSummary is the concise desktop SCM read model returned by GET
