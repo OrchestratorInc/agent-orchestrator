@@ -414,6 +414,9 @@ func TestRemoteListenerAcceptsAnAgentTokenAndKeepsItGated(t *testing.T) {
 	if w := guess("wrong-password"); !strings.Contains(w.Body.String(), "LOCKED_OUT") {
 		t.Errorf("a valid agent token must not clear the count of failed attempts from its address, or its holder can guess the pairing password without limit: %d %s", w.Code, w.Body)
 	}
+	if w := call(http.MethodGet, loopbackTunnelPath+"?port=1", secret); w.Code != 403 || !strings.Contains(w.Body.String(), "GRANT_REFUSED") {
+		t.Errorf("an agent token on the loopback tunnel: %d %s, want 403 GRANT_REFUSED", w.Code, w.Body)
+	}
 	if _, _, err := registry.Revoke("remote-bot"); err != nil {
 		t.Fatal(err)
 	}

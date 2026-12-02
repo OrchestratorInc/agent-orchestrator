@@ -18,7 +18,7 @@ ao whoami [--json]
 Inside a session the caller is always the session. `AO_TOKEN` is not sent
 there, so a token exported in a shell profile does not change what sessions may
 do, and `ao whoami` says so. Outside a session, an `AO_TOKEN` that does not
-start with `aoa_` is refused with exit 4. It is never treated as no token.
+start with `aoa_` is refused with exit 5. It is never treated as no token.
 
 A grant is a level, optionally limited to project ids, with an expiry.
 
@@ -64,9 +64,8 @@ question or approval: read the pending request's `requestId` and schema from
 | Code | Meaning |
 |---|---|
 | 0 | Done |
-| 2 | Wrong usage, including a missing input field |
-| 3 | The catalog has no such action |
-| 4 | Refused: the grant's level is too low, the project is outside the grant, the route is not a catalog action, or the token is unknown, revoked or expired |
+| 2 | Wrong usage, including a missing input field or an action the catalog does not have |
+| 5 | Refused: the grant's level is too low, the project is outside the grant, the route is not a catalog action, or the token is unknown, revoked or expired |
 | 1 | Any other failure |
 
 When a call is refused, do not retry it and do not try another route. Tell the

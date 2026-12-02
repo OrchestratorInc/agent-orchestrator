@@ -127,8 +127,8 @@ func TestTokenLifecycleAndGrantThroughTheRealDaemon(t *testing.T) {
 	if _, err = runAccess(t, "call", "project.remove", "--input", `{"id":"api"}`); ExitCode(err) != exitRefused || !strings.Contains(err.Error(), "needs manage") {
 		t.Errorf("call above the grant: exit %d (%v)", ExitCode(err), err)
 	}
-	if _, err = runAccess(t, "call", "deleteProject"); ExitCode(err) != exitNotFound {
-		t.Errorf("call of an unknown action: exit %d (%v), want %d", ExitCode(err), err, exitNotFound)
+	if _, err = runAccess(t, "call", "deleteProject"); ExitCode(err) != 2 {
+		t.Errorf("call of an unknown action: exit %d (%v), want 2", ExitCode(err), err)
 	}
 	if _, err = runAccess(t, "call", "project.get"); ExitCode(err) != 2 {
 		t.Errorf("call with a missing path field: exit %d (%v), want 2", ExitCode(err), err)
@@ -308,8 +308,8 @@ func TestSessionWaitExitCodes(t *testing.T) {
 	if out, _, err = executeCLI(t, deps(), "session", "wait", "recovering", "--json"); err != nil || json.Unmarshal([]byte(out), &result) != nil || result.State != "idle" || result.WaitedSeconds != 4 {
 		t.Errorf("an activity the daemon has not verified after a restart must not settle the wait: %s %v", out, err)
 	}
-	if out, _, err = executeCLI(t, deps(), "session", "wait", "gone"); err != nil || !strings.Contains(out, "gone: terminated after 0s") {
-		t.Errorf("a terminated session settles whatever its readiness: %q %v", out, err)
+	if out, _, err = executeCLI(t, deps(), "session", "wait", "gone"); ExitCode(err) != 1 || !strings.Contains(out, "gone: terminated after 0s") {
+		t.Errorf("a terminated session settles whatever its readiness and must not read as finished: exit %d, out %q", ExitCode(err), out)
 	}
 	if out, _, err = executeCLI(t, deps(), "session", "wait", "stuck"); ExitCode(err) != 1 || !strings.Contains(out, "stuck: unverified after 0s") {
 		t.Errorf("a session the daemon could not verify must fail at once: exit %d, out %q", ExitCode(err), out)
@@ -480,10 +480,10 @@ func TestMalformedTokenIsRefusedBeforeAnyRequest(t *testing.T) {
 	writeRunFileFor(t, cfg, server)
 	t.Setenv("AO_SESSION_ID", "")
 	t.Setenv(caller.ShellTerminalEnv, "")
-	for _, value := range []string{`"aoa_abc"`, "Bearer aoa_abc", "abc"} {
+	for _, value := range []string{`"aoa_abc"`, "Bearer aoa_abc", "abc", " "} {
 		t.Setenv(agentTokenEnv, value)
 		if out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "whoami"); ExitCode(err) != exitRefused || asked != 0 {
-			t.Errorf("AO_TOKEN=%s must be refused before the daemon is asked: exit %d, requests %d, out %q", value, ExitCode(err), asked, out)
+			t.Errorf("AO_TOKEN=%q must be refused before the daemon is asked: exit %d, requests %d, out %q", value, ExitCode(err), asked, out)
 		}
 	}
 }

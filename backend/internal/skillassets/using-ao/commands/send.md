@@ -23,7 +23,7 @@ ao send [flags]
 | `--client-message-id string` | Stable delivery handle for steering and safe retries | Generated automatically with `--steer` |
 | `--recover-only` | Recover the outcome for an existing delivery handle without resending | Requires `--steer` and `--client-message-id` |
 | `--wait` | After sending, block until the session next finishes a turn or asks for an answer | Optional; not with `--recover-only` |
-| `--timeout duration` | With `--wait`, give up after this long and exit 124 | `10m` |
+| `--timeout duration` | With `--wait`, give up after this long and exit 4 | `10m` |
 
 ## Waiting for the reply
 
@@ -37,8 +37,9 @@ because a message can reach the agent after `ao send` returns.
 ao send --session mer-3 --message "Run the tests and report the result." --wait --timeout 20m
 ```
 
-Exit codes are those of `ao session wait`: 0 the turn finished, 5 the session
-asks for an answer or an approval, 124 timed out. Read the reply with
+Exit codes are those of `ao session wait`: 0 the turn finished, 3 the session
+asks for an answer or an approval, 4 still working when the wait ended, 1 the
+session was terminated. Read the reply with
 `ao session get mer-3 --transcript 5`.
 
 Send to a session that is idle. If it is in the middle of a turn, a plain

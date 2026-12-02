@@ -66,10 +66,9 @@ func (e usageError) Unwrap() error { return e.err }
 const exitDataDirLocked = 75
 
 const (
-	exitNotFound   = 3
-	exitRefused    = 4
-	exitNeedsInput = 5
-	exitTimedOut   = 124
+	exitNeedsInput = 3
+	exitTimedOut   = 4
+	exitRefused    = 5
 )
 
 type exitError struct {
@@ -85,12 +84,12 @@ func (e exitError) Unwrap() error { return e.err }
 // cannot succeed until AO is updated.
 const exitSchemaNewer = 65
 
-// ExitCode maps a CLI error to a process exit code: 2 for usage errors, 3 for
-// an unknown catalog action, 4 when the caller's grant or agent token refuses
-// the call, 5 when a session waits for an answer, 124 for a wait that timed
-// out, 75 when another AO process owns the data dir, 65 when a newer AO
-// already migrated the database, the task outcome's code for `ao task`, 1 for
-// any other failure, 0 for success.
+// ExitCode maps a CLI error to a process exit code. One table holds for every
+// command: 0 done, 1 failed, 2 wrong usage, 3 a person must act, 4 still going
+// when the wait ended, 5 refused by the caller's grant or agent token, 10 not
+// set up (`ao setup`), 75 another AO process owns the data dir, 65 a newer AO
+// already migrated the database. A new command uses this table, and a new
+// number needs a new meaning.
 func ExitCode(err error) int {
 	if err == nil {
 		return 0
