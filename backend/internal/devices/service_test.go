@@ -53,6 +53,8 @@ type fakeProvider struct {
 	// each session whose command was turned off.
 	bound   []string
 	revoked []string
+	// revokedSlots records each revoke as session/platform.
+	revokedSlots []string
 	// bootErr fails Boot for a device id; controlErr fails AgentControl;
 	// shutdownErr fails Shutdown; readyGate holds EnsureReady until closed.
 	bootErr     map[string]error
@@ -63,19 +65,37 @@ type fakeProvider struct {
 	noted []string
 	// agentUsed is when each session's agent last ran its command, and asleep
 	// which sessions' commands are marked asleep.
+	// Keyed by session, and by session/platform for a lease of one platform.
 	agentUsed map[string]time.Time
 	asleep    map[string]bool
+	// sessionCommands records each session's session-wide command: what it
+	// dispatches to by platform.
+	sessionCommands map[string]map[ports.DevicePlatform]string
 	// coldBoots records each Boot of a device that was off.
 	coldBoots []string
 }
 
-func (f *fakeProvider) AgentLastUsed(session string) time.Time {
+func (f *fakeProvider) AgentLastUsed(session string, platform ports.DevicePlatform) time.Time {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.agentUsed[session]
+	last := f.agentUsed[session]
+	if t := f.agentUsed[session+"/"+string(platform)]; t.After(last) {
+		last = t
+	}
+	return last
 }
 
-func (f *fakeProvider) SetAgentAsleep(session string, asleep bool) error {
+func (f *fakeProvider) BindSessionCommand(session string, commands map[ports.DevicePlatform]string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.sessionCommands == nil {
+		f.sessionCommands = map[string]map[ports.DevicePlatform]string{}
+	}
+	f.sessionCommands[session] = commands
+	return nil
+}
+
+func (f *fakeProvider) SetAgentAsleep(session string, platform ports.DevicePlatform, asleep bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.asleepErr != nil {
@@ -87,6 +107,7 @@ func (f *fakeProvider) SetAgentAsleep(session string, asleep bool) error {
 		f.asleep = map[string]bool{}
 	}
 	f.asleep[session] = asleep
+	f.asleep[session+"/"+string(platform)] = asleep
 	return nil
 }
 
@@ -114,10 +135,11 @@ func (f *fakeProvider) removeDevice(id string) {
 	f.devices = kept
 }
 
-func (f *fakeProvider) RevokeControl(session string) error {
+func (f *fakeProvider) RevokeControl(session string, platform ports.DevicePlatform) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.revoked = append(f.revoked, session)
+	f.revokedSlots = append(f.revokedSlots, session+"/"+string(platform))
 	return nil
 }
 
@@ -400,22 +422,22 @@ func TestDevicesNeedDeveloperMode(t *testing.T) {
 	if st := svc.Status(ctx); st.Available || len(st.Leases) != 1 {
 		t.Fatalf("status after turning off = %+v, want unavailable with the lease kept", st)
 	}
-	if _, err := svc.Screenshot(ctx, "s-1"); apiCode(err) != "DEVICES_UNAVAILABLE" {
+	if _, err := svc.Screenshot(ctx, "s-1", ""); apiCode(err) != "DEVICES_UNAVAILABLE" {
 		t.Fatalf("Screenshot while unavailable = %v, want DEVICES_UNAVAILABLE", err)
 	}
-	if _, _, _, err := svc.HubTarget(ctx, "s-1"); apiCode(err) != "DEVICES_UNAVAILABLE" {
+	if _, _, _, err := svc.HubTarget(ctx, "s-1", ""); apiCode(err) != "DEVICES_UNAVAILABLE" {
 		t.Fatalf("HubTarget while unavailable = %v, want DEVICES_UNAVAILABLE", err)
 	}
 
 	svc.SetAvailable(true)
-	if _, err := svc.Screenshot(ctx, "s-1"); err != nil {
+	if _, err := svc.Screenshot(ctx, "s-1", ""); err != nil {
 		t.Fatalf("Screenshot after turning back on: %v", err)
 	}
 	svc.SetAvailable(false)
-	if err := svc.Close(ctx, "s-1", false); err != nil {
+	if err := svc.Close(ctx, "s-1", "", false); err != nil {
 		t.Fatalf("Close while unavailable: %v", err)
 	}
-	if _, ok := svc.Lease("s-1"); ok {
+	if _, ok := svc.Lease("s-1", ""); ok {
 		t.Fatal("lease kept after Close")
 	}
 }
@@ -428,7 +450,7 @@ func TestTurningDevicesOffEndsStreams(t *testing.T) {
 	if _, err := svc.Open(ctx, "s-1", OpenRequest{}); err != nil {
 		t.Fatal(err)
 	}
-	_, _, watch, err := svc.HubTarget(ctx, "s-1")
+	_, _, watch, err := svc.HubTarget(ctx, "s-1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -502,7 +524,7 @@ func TestEndedSessionsAndCloseFreeTheDevice(t *testing.T) {
 	if _, err := svc.Open(ctx, "s-2", OpenRequest{DeviceID: lease.Device.ID}); err != nil {
 		t.Fatalf("released device not reusable: %v", err)
 	}
-	if err := svc.Close(ctx, "s-2", true); err != nil {
+	if err := svc.Close(ctx, "s-2", "", true); err != nil {
 		t.Fatal(err)
 	}
 	if len(p.shutdowns) != 1 || p.shutdowns[0] != lease.Device.ID {
@@ -514,20 +536,20 @@ func TestInstallValidatesPathAndLease(t *testing.T) {
 	ctx := context.Background()
 	p := iosFleet()
 	svc := newTestService(t, p, 3)
-	if _, err := svc.Install(ctx, "s-1", "/tmp/x.app"); apiCode(err) != "NO_DEVICE_LEASE" {
+	if _, err := svc.Install(ctx, "s-1", "", "/tmp/x.app"); apiCode(err) != "NO_DEVICE_LEASE" {
 		t.Fatalf("install without lease err = %v, want NO_DEVICE_LEASE", err)
 	}
 	if _, err := svc.Open(ctx, domain.SessionID("s-1"), OpenRequest{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Install(ctx, "s-1", "relative.app"); apiCode(err) != "ARTIFACT_PATH_INVALID" {
+	if _, err := svc.Install(ctx, "s-1", "", "relative.app"); apiCode(err) != "ARTIFACT_PATH_INVALID" {
 		t.Fatalf("relative install err = %v, want ARTIFACT_PATH_INVALID", err)
 	}
 	app := filepath.Join(t.TempDir(), "App.app")
 	if err := os.Mkdir(app, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Install(ctx, "s-1", app); err != nil {
+	if _, err := svc.Install(ctx, "s-1", "", app); err != nil {
 		t.Fatal(err)
 	}
 	if len(p.installed) != 1 || p.installed[0] != app {
@@ -588,7 +610,7 @@ func TestOpenCloseAndEndedSessionsReleaseAgentClaims(t *testing.T) {
 	if _, err := svc.Open(ctx, "s-2", OpenRequest{DeviceID: "B"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.Close(ctx, "s-2", false); err != nil {
+	if err := svc.Close(ctx, "s-2", "", false); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"B keep=s-1", "B keep=", "B keep=s-2", "B keep="}
@@ -610,7 +632,7 @@ func TestReusesOwnedDeviceBeforeBootingAnother(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.Close(ctx, "s-1", false); err != nil {
+	if err := svc.Close(ctx, "s-1", "", false); err != nil {
 		t.Fatal(err)
 	}
 	// The device stays booted after its session releases it; the next session
@@ -657,16 +679,16 @@ func TestPressButton(t *testing.T) {
 	p := &pressingProvider{fakeProvider: newBase()}
 	svc := newServiceWith(t, p)
 
-	if err := svc.PressButton(ctx, "aa-1", "recents"); err == nil {
+	if err := svc.PressButton(ctx, "aa-1", "", "recents"); err == nil {
 		t.Fatal("pressed a button with no lease")
 	}
 	if _, err := svc.Open(ctx, "aa-1", OpenRequest{Platform: ports.DevicePlatformIOS}); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.PressButton(ctx, "aa-1", "volume"); err == nil {
+	if err := svc.PressButton(ctx, "aa-1", "", "volume"); err == nil {
 		t.Fatal("accepted an unknown button")
 	}
-	if err := svc.PressButton(ctx, "aa-1", "recents"); err != nil {
+	if err := svc.PressButton(ctx, "aa-1", "", "recents"); err != nil {
 		t.Fatal(err)
 	}
 	if len(p.pressed) != 1 || p.pressed[0] != "UDID-1 aa-1 recents" {
@@ -674,7 +696,7 @@ func TestPressButton(t *testing.T) {
 	}
 	p.err = ports.ErrDeviceButtonUnsupported
 	var apiErr *apierr.Error
-	if err := svc.PressButton(ctx, "aa-1", "home"); !errors.As(err, &apiErr) || apiErr.Code != "DEVICE_BUTTON_UNSUPPORTED" {
+	if err := svc.PressButton(ctx, "aa-1", "", "home"); !errors.As(err, &apiErr) || apiErr.Code != "DEVICE_BUTTON_UNSUPPORTED" {
 		t.Fatalf("unsupported button = %v, want DEVICE_BUTTON_UNSUPPORTED so the caller uses the socket", err)
 	}
 
@@ -683,7 +705,7 @@ func TestPressButton(t *testing.T) {
 	if _, err := plain.Open(ctx, "aa-2", OpenRequest{Platform: ports.DevicePlatformIOS}); err != nil {
 		t.Fatal(err)
 	}
-	if err := plain.PressButton(ctx, "aa-2", "home"); !errors.As(err, &apiErr) || apiErr.Code != "DEVICE_BUTTON_UNSUPPORTED" {
+	if err := plain.PressButton(ctx, "aa-2", "", "home"); !errors.As(err, &apiErr) || apiErr.Code != "DEVICE_BUTTON_UNSUPPORTED" {
 		t.Fatalf("plain provider = %v", err)
 	}
 }
@@ -713,19 +735,19 @@ func TestSetQualityAppliesAndResetsWhenTheLeaseEnds(t *testing.T) {
 	p := &tuningProvider{fakeProvider: base}
 	svc := newServiceWith(t, p)
 
-	if err := svc.SetQuality(ctx, "aa-1", ports.DeviceQualityLow); err == nil {
+	if err := svc.SetQuality(ctx, "aa-1", "", ports.DeviceQualityLow); err == nil {
 		t.Fatal("tuned a device the session does not hold")
 	}
 	if _, err := svc.Open(ctx, "aa-1", OpenRequest{Platform: ports.DevicePlatformIOS}); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.SetQuality(ctx, "aa-1", "turbo"); err == nil {
+	if err := svc.SetQuality(ctx, "aa-1", "", "turbo"); err == nil {
 		t.Fatal("accepted an unknown quality")
 	}
-	if err := svc.SetQuality(ctx, "aa-1", ports.DeviceQualityLow); err != nil {
+	if err := svc.SetQuality(ctx, "aa-1", "", ports.DeviceQualityLow); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.Close(ctx, "aa-1", false); err != nil {
+	if err := svc.Close(ctx, "aa-1", "", false); err != nil {
 		t.Fatal(err)
 	}
 	if got := p.seen(); len(got) != 2 || got[0] != "UDID-1 low" || got[1] != "UDID-1 high" {
@@ -738,7 +760,7 @@ func TestSetQualityAppliesAndResetsWhenTheLeaseEnds(t *testing.T) {
 		t.Fatal(err)
 	}
 	var apiErr *apierr.Error
-	if err := plain.SetQuality(ctx, "aa-2", ports.DeviceQualityLow); !errors.As(err, &apiErr) || apiErr.Code != "DEVICE_QUALITY_UNSUPPORTED" {
+	if err := plain.SetQuality(ctx, "aa-2", "", ports.DeviceQualityLow); !errors.As(err, &apiErr) || apiErr.Code != "DEVICE_QUALITY_UNSUPPORTED" {
 		t.Fatalf("plain provider = %v", err)
 	}
 }
@@ -758,15 +780,15 @@ func TestLiveLeaseReportsADeviceShutDownOutsideAO(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.setBooted(lease.Device.ID, true)
-	if live, _ := svc.LiveLease(ctx, "s-1"); !live.Device.Booted {
+	if live, _ := svc.LiveLease(ctx, "s-1", ""); !live.Device.Booted {
 		t.Fatal("a running device reads as off")
 	}
 	p.setBooted(lease.Device.ID, false)
 	now = now.Add(liveListTTL + time.Second)
-	if live, _ := svc.LiveLease(ctx, "s-1"); live.Device.Booted {
+	if live, _ := svc.LiveLease(ctx, "s-1", ""); live.Device.Booted {
 		t.Fatal("a device shut down outside AO still reads as running")
 	}
-	if _, ok := svc.LiveLease(ctx, "s-2"); ok {
+	if _, ok := svc.LiveLease(ctx, "s-2", ""); ok {
 		t.Fatal("a session without a device has a live lease")
 	}
 }
@@ -795,12 +817,12 @@ func TestLiveLeaseTellsTheProviderWhichBootADeviceIsOn(t *testing.T) {
 	p.noted = nil
 	p.mu.Unlock()
 	now = now.Add(liveListTTL + time.Second)
-	if _, ok := svc.LiveLease(ctx, "s-1"); !ok {
+	if _, ok := svc.LiveLease(ctx, "s-1", ""); !ok {
 		t.Fatal("no live lease")
 	}
 	p.setBooted(lease.Device.ID, false)
 	now = now.Add(liveListTTL + time.Second)
-	svc.LiveLease(ctx, "s-1")
+	svc.LiveLease(ctx, "s-1", "")
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if len(p.noted) != 1 || p.noted[0] != lease.Device.ID+"@boot-2" {
@@ -829,16 +851,16 @@ func TestLiveLeaseReadsOffUntilTheBootReturns(t *testing.T) {
 	})
 	p.setBooted("A", true) // the simulator says booted as soon as it starts
 	svc.mu.Lock()
-	svc.leases["s-1"] = Lease{SessionID: "s-1", Device: ports.DeviceInfo{ID: "A", Platform: ports.DevicePlatformIOS}}
+	svc.leases[slot{session: "s-1", platform: ports.DevicePlatformIOS}] = Lease{SessionID: "s-1", Device: ports.DeviceInfo{ID: "A", Platform: ports.DevicePlatformIOS}}
 	svc.mu.Unlock()
-	if live, _ := svc.LiveLease(ctx, "s-1"); live.Device.Booted {
+	if live, _ := svc.LiveLease(ctx, "s-1", ""); live.Device.Booted {
 		t.Fatal("a device still booting reads as running")
 	}
 	close(gate)
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if live, _ := svc.LiveLease(ctx, "s-1"); !live.Device.Booted {
+	if live, _ := svc.LiveLease(ctx, "s-1", ""); !live.Device.Booted {
 		t.Fatal("a booted device reads as off")
 	}
 	// Reopening the running device does not mark it as starting.
@@ -887,7 +909,7 @@ func TestStoppedEmulatorReadsOffAndReopensByName(t *testing.T) {
 	p.booted = nil
 	p.mu.Unlock()
 	now = now.Add(liveListTTL + time.Second)
-	if live, _ := svc.LiveLease(ctx, "s-1"); live.Device.Booted {
+	if live, _ := svc.LiveLease(ctx, "s-1", ""); live.Device.Booted {
 		t.Fatal("a stopped emulator still reads as running")
 	}
 	if _, err := svc.Open(ctx, "s-1", OpenRequest{}); err != nil {
@@ -913,11 +935,11 @@ func TestLiveLeaseReleasesAnEndedSessionsDevice(t *testing.T) {
 	if _, err := svc.Open(ctx, "s-1", OpenRequest{DeviceID: "A"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := svc.LiveLease(ctx, "s-1"); !ok {
+	if _, ok := svc.LiveLease(ctx, "s-1", ""); !ok {
 		t.Fatal("a live session lost its device")
 	}
 	ended = true
-	if _, ok := svc.LiveLease(ctx, "s-1"); ok {
+	if _, ok := svc.LiveLease(ctx, "s-1", ""); ok {
 		t.Fatal("an ended session's viewer still reads its device")
 	}
 	if _, err := svc.Open(ctx, "s-2", OpenRequest{DeviceID: "A"}); err != nil {
@@ -1028,14 +1050,14 @@ func TestReopenDoesNotBringBackALeaseClosedDuringItsBoot(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { _, err := svc.Open(ctx, "s-1", OpenRequest{}); done <- err }()
 	<-p.bootEntered
-	if err := svc.Close(ctx, "s-1", false); err != nil {
+	if err := svc.Close(ctx, "s-1", "", false); err != nil {
 		t.Fatal(err)
 	}
 	close(p.bootGate)
 	if err := <-done; apiCode(err) != "DEVICE_LEASE_CHANGED" {
 		t.Fatalf("reopen = %v, want DEVICE_LEASE_CHANGED", err)
 	}
-	if _, ok := svc.Lease("s-1"); ok {
+	if _, ok := svc.Lease("s-1", ""); ok {
 		t.Fatal("a closed lease came back")
 	}
 }
@@ -1078,7 +1100,7 @@ func TestDeviceStaysReservedWhileItIsReleased(t *testing.T) {
 	}
 	p.releaseGate = make(chan struct{})
 	closed := make(chan error, 1)
-	go func() { closed <- svc.Close(ctx, "s-1", true) }()
+	go func() { closed <- svc.Close(ctx, "s-1", "", true) }()
 	deadline := time.Now().Add(2 * time.Second)
 	var err error
 	for time.Now().Before(deadline) {
@@ -1118,11 +1140,11 @@ func TestLeaseSurvivesAFailedSessionLookup(t *testing.T) {
 	}
 	lookupErr = errors.New("database is locked")
 	svc.Status(ctx)
-	if _, ok := svc.LiveLease(ctx, "s-1"); !ok {
+	if _, ok := svc.LiveLease(ctx, "s-1", ""); !ok {
 		t.Fatal("a transient lookup error released the lease")
 	}
 	lookupErr = apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
-	if _, ok := svc.LiveLease(ctx, "s-1"); ok {
+	if _, ok := svc.LiveLease(ctx, "s-1", ""); ok {
 		t.Fatal("a session that no longer exists kept its device")
 	}
 }
@@ -1159,14 +1181,14 @@ func TestHubTargetEndsWithTheLease(t *testing.T) {
 	if _, err := svc.Open(ctx, "s-1", OpenRequest{DeviceID: "A"}); err != nil {
 		t.Fatal(err)
 	}
-	_, _, watch, err := svc.HubTarget(ctx, "s-1")
+	_, _, watch, err := svc.HubTarget(ctx, "s-1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if watch.Err() != nil {
 		t.Fatal("the lease's connections ended while it was held")
 	}
-	if err := svc.Close(ctx, "s-1", false); err != nil {
+	if err := svc.Close(ctx, "s-1", "", false); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -1237,7 +1259,7 @@ func TestEndingALeaseRevokesTheAgentCommand(t *testing.T) {
 	if moved != 0 {
 		t.Fatalf("moving to another device revoked the new command: %v", p.revoked)
 	}
-	if err := svc.Close(ctx, "s-1", false); err != nil {
+	if err := svc.Close(ctx, "s-1", "", false); err != nil {
 		t.Fatal(err)
 	}
 	p.mu.Lock()
@@ -1264,10 +1286,10 @@ func TestHubTargetRefusesAnEndedSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	terminated.Store(true)
-	if _, _, _, err := svc.HubTarget(ctx, "s-1"); apiCode(err) != "NO_DEVICE_LEASE" {
+	if _, _, _, err := svc.HubTarget(ctx, "s-1", ""); apiCode(err) != "NO_DEVICE_LEASE" {
 		t.Fatalf("hub target for an ended session = %v, want NO_DEVICE_LEASE", err)
 	}
-	if _, ok := svc.Lease("s-1"); ok {
+	if _, ok := svc.Lease("s-1", ""); ok {
 		t.Fatal("the ended session kept its device")
 	}
 }
@@ -1293,7 +1315,7 @@ func TestEndedSessionsAreReapedInTheBackground(t *testing.T) {
 	terminated.Store(true)
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if _, ok := svc.Lease("s-1"); !ok {
+		if _, ok := svc.Lease("s-1", ""); !ok {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -1404,11 +1426,11 @@ func TestOpenReplacesALeasedDeviceThatWasDeleted(t *testing.T) {
 	if lease.Device.ID == "A" {
 		t.Fatalf("lease still on the deleted device: %+v", lease)
 	}
-	if got, _ := svc.Lease("s-1"); got.Device.ID != lease.Device.ID {
+	if got, _ := svc.Lease("s-1", ""); got.Device.ID != lease.Device.ID {
 		t.Fatalf("stored lease = %+v, want %s", got, lease.Device.ID)
 	}
-	if reloaded := newAvailable(Config{DataDir: svc.cfg.DataDir, Provider: p}); reloaded.leases["s-1"].Device.ID != lease.Device.ID {
-		t.Fatalf("saved lease = %+v, want %s", reloaded.leases["s-1"], lease.Device.ID)
+	if reloaded := newAvailable(Config{DataDir: svc.cfg.DataDir, Provider: p}); reloaded.leases[slot{session: "s-1", platform: ports.DevicePlatformIOS}].Device.ID != lease.Device.ID {
+		t.Fatalf("saved lease = %+v, want %s", reloaded.leases[slot{session: "s-1", platform: ports.DevicePlatformIOS}], lease.Device.ID)
 	}
 }
 
@@ -1425,7 +1447,7 @@ func TestOpenNamingADeletedDeviceSaysItIsGone(t *testing.T) {
 	if _, err := svc.Open(ctx, "s-1", OpenRequest{DeviceID: "A"}); apiCode(err) != "DEVICE_NOT_FOUND" {
 		t.Fatalf("open of a deleted device err = %v, want DEVICE_NOT_FOUND", err)
 	}
-	if _, held := svc.Lease("s-1"); held {
+	if _, held := svc.Lease("s-1", ""); held {
 		t.Fatal("the deleted device's lease was kept")
 	}
 }
@@ -1445,7 +1467,7 @@ func TestOpenKeepsTheLeaseOfAListedDeviceThatFailsToBoot(t *testing.T) {
 	if _, err := svc.Open(ctx, "s-1", OpenRequest{}); apiCode(err) != "DEVICE_BOOT_FAILED" {
 		t.Fatalf("reopen err = %v, want DEVICE_BOOT_FAILED", err)
 	}
-	if l, held := svc.Lease("s-1"); !held || l.Device.ID != "A" {
+	if l, held := svc.Lease("s-1", ""); !held || l.Device.ID != "A" {
 		t.Fatalf("lease = %+v (held %v), want A kept", l, held)
 	}
 }
@@ -1475,8 +1497,8 @@ func TestDeviceFailuresAreServiceUnavailable(t *testing.T) {
 		if _, err := svc.Open(ctx, "s-1", OpenRequest{DeviceID: "B"}); err != nil {
 			t.Fatal(err)
 		}
-		unavailable(t, svc.Close(ctx, "s-1", true), "DEVICE_SHUTDOWN_FAILED")
-		if _, held := svc.Lease("s-1"); held {
+		unavailable(t, svc.Close(ctx, "s-1", "", true), "DEVICE_SHUTDOWN_FAILED")
+		if _, held := svc.Lease("s-1", ""); held {
 			t.Fatal("lease kept after a failed shutdown")
 		}
 	})
@@ -1528,7 +1550,7 @@ func TestOpenKeepsALeaseWhenItsPlatformFailedToList(t *testing.T) {
 	if _, err := svc.Open(ctx, "s-1", OpenRequest{}); apiCode(err) != "DEVICE_BOOT_FAILED" {
 		t.Fatalf("reopen err = %v, want DEVICE_BOOT_FAILED", err)
 	}
-	if l, held := svc.Lease("s-1"); !held || l.Device.ID != "A" {
+	if l, held := svc.Lease("s-1", ""); !held || l.Device.ID != "A" {
 		t.Fatalf("lease = %+v (held %v), want A kept", l, held)
 	}
 }
@@ -1716,7 +1738,7 @@ func TestAClosedDevicePowersOffWhenItsSessionEnds(t *testing.T) {
 	sessions := &endableSessions{}
 	svc := newEndableService(t, t.TempDir(), p, sessions)
 	openBooted(t, svc, p, "s-1", "A")
-	if err := svc.Close(ctx, "s-1", false); err != nil {
+	if err := svc.Close(ctx, "s-1", "", false); err != nil {
 		t.Fatal(err)
 	}
 	svc.retireParked(ctx)
@@ -1738,7 +1760,7 @@ func TestAParkedDeviceFollowsTheSessionThatTookIt(t *testing.T) {
 	sessions := &endableSessions{}
 	svc := newEndableService(t, t.TempDir(), p, sessions)
 	openBooted(t, svc, p, "s-1", "A")
-	if err := svc.Close(ctx, "s-1", false); err != nil {
+	if err := svc.Close(ctx, "s-1", "", false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.Open(ctx, "s-2", OpenRequest{DeviceID: "A"}); err != nil {
@@ -1802,7 +1824,7 @@ func TestAStoppedDeviceIsNoLongerAOs(t *testing.T) {
 	sessions := &endableSessions{}
 	svc := newEndableService(t, t.TempDir(), p, sessions)
 	openBooted(t, svc, p, "s-1", "A")
-	if err := svc.Close(ctx, "s-1", false); err != nil {
+	if err := svc.Close(ctx, "s-1", "", false); err != nil {
 		t.Fatal(err)
 	}
 	// Shut down outside AO; a later open's listing sees it off.
@@ -1831,7 +1853,7 @@ func TestCloseWithShutdownForgetsTheDevice(t *testing.T) {
 	p := iosFleet()
 	svc := newEndableService(t, t.TempDir(), p, &endableSessions{})
 	openBooted(t, svc, p, "s-1", "A")
-	if err := svc.Close(ctx, "s-1", true); err != nil {
+	if err := svc.Close(ctx, "s-1", "", true); err != nil {
 		t.Fatal(err)
 	}
 	svc.mu.Lock()
@@ -1859,7 +1881,7 @@ func TestRetiringAnEmulatorUsesItsCurrentSerial(t *testing.T) {
 	if _, err := svc.Open(ctx, "s-1", OpenRequest{DeviceID: "Pixel_9"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.Close(ctx, "s-1", false); err != nil {
+	if err := svc.Close(ctx, "s-1", "", false); err != nil {
 		t.Fatal(err)
 	}
 	// Pixel_9 restarted as emulator-5556; Other now runs as emulator-5554.
@@ -1908,9 +1930,9 @@ func TestTheLeaseRemovalSavesTheParkedDevice(t *testing.T) {
 	p.releaseGate = make(chan struct{})
 	p.mu.Unlock()
 	done := make(chan error, 1)
-	go func() { done <- svc.Close(ctx, "s-1", false) }()
+	go func() { done <- svc.Close(ctx, "s-1", "", false) }()
 	waitFor(t, func() bool {
-		_, has := svc.Lease("s-1")
+		_, has := svc.Lease("s-1", "")
 		return !has
 	})
 	if got := savedParked(dir)["ios:A"]; got.session != "s-1" {
@@ -1931,7 +1953,7 @@ func TestRetiringKeepsTheRecordUntilTheShutdownSucceeds(t *testing.T) {
 	sessions := &endableSessions{}
 	svc := newEndableService(t, dir, p, sessions)
 	openBooted(t, svc, p, "s-1", "A")
-	if err := svc.Close(ctx, "s-1", false); err != nil {
+	if err := svc.Close(ctx, "s-1", "", false); err != nil {
 		t.Fatal(err)
 	}
 	sessions.end("s-1")
@@ -1989,7 +2011,7 @@ func TestRetiringKeepsADeviceWhosePlatformFailedToList(t *testing.T) {
 	sessions := &endableSessions{}
 	first := newEndableService(t, dir, p, sessions)
 	openBooted(t, first, p, "s-1", "A")
-	if err := first.Close(ctx, "s-1", false); err != nil {
+	if err := first.Close(ctx, "s-1", "", false); err != nil {
 		t.Fatal(err)
 	}
 	sessions.end("s-1")
@@ -2026,7 +2048,7 @@ func TestAListingFromBeforeABootDropsNothing(t *testing.T) {
 	listGen := svc.bootGen
 	svc.mu.Unlock()
 	openBooted(t, svc, p, "s-1", "A")
-	if err := svc.Close(ctx, "s-1", false); err != nil {
+	if err := svc.Close(ctx, "s-1", "", false); err != nil {
 		t.Fatal(err)
 	}
 	svc.mu.Lock()
@@ -2078,7 +2100,7 @@ func TestABootDuringRetirementKeepsTheNewRecords(t *testing.T) {
 	var svc *Service
 	provider := listDuring{fakeProvider: p, during: func() {
 		openBooted(t, svc, p, "s-2", "A")
-		if err := svc.Close(ctx, "s-2", false); err != nil {
+		if err := svc.Close(ctx, "s-2", "", false); err != nil {
 			t.Error(err)
 		}
 	}}
@@ -2092,7 +2114,7 @@ func TestABootDuringRetirementKeepsTheNewRecords(t *testing.T) {
 		return svc.state == SetupReady
 	})
 	openBooted(t, svc, p, "s-1", "A")
-	if err := svc.Close(ctx, "s-1", false); err != nil {
+	if err := svc.Close(ctx, "s-1", "", false); err != nil {
 		t.Fatal(err)
 	}
 	sessions.end("s-1")

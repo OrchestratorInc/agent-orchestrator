@@ -1373,32 +1373,63 @@ func (p *Provider) AgentControl(device ports.DeviceInfo, sessionID string) (port
 	if !safeLeaseToken.MatchString(sessionID) || !safeLeaseToken.MatchString(device.ID) {
 		return ports.DeviceAgentControl{}, fmt.Errorf("session or device id %q has characters a lease command cannot carry", sessionID)
 	}
-	path := filepath.Join(p.leaseDir(sessionID), "agent-device")
-	aoCommand := p.cfg.AOCommand
-	if aoCommand == "" {
-		aoCommand = "ao"
-	}
-	if err := writeLeaseWrapper(path, p.ShimPath(), []string{"--platform", string(device.Platform), selector, device.ID, "--session", "ao-" + sessionID}, aoCommand, sessionID); err != nil {
+	path := filepath.Join(p.leaseDir(sessionID, device.Platform), "agent-device")
+	if err := writeLeaseWrapper(path, p.ShimPath(), []string{"--platform", string(device.Platform), selector, device.ID, "--session", driverSession(sessionID, device.Platform)}, p.aoCommand(), sessionID, device.Platform); err != nil {
 		return ports.DeviceAgentControl{}, err
 	}
 	return ports.DeviceAgentControl{Command: path}, nil
 }
 
-// RevokeControl replaces the session's bound agent-device command with one
-// that refuses: the lease it was written for has ended, and run again it would
-// open a new driver session on a device another session may now hold.
-func (p *Provider) RevokeControl(sessionID string) error {
+// aoCommand is the ao executable lease commands call to wake their device.
+func (p *Provider) aoCommand() string {
+	if p.cfg.AOCommand == "" {
+		return "ao"
+	}
+	return p.cfg.AOCommand
+}
+
+// driverSession names the agent driver's session for one lease: one per
+// session and platform, since a driver session holds one device.
+func driverSession(sessionID string, platform ports.DevicePlatform) string {
+	return "ao-" + sessionID + "-" + string(platform)
+}
+
+// BindSessionCommand writes the session-wide agent-device command: with one
+// device it runs that device's command; with two it refuses and names each
+// platform's; with none it says there is no lease. Agents told this path
+// before a session could hold two devices keep working with one.
+func (p *Provider) BindSessionCommand(sessionID string, commands map[ports.DevicePlatform]string) error {
 	if !safeLeaseToken.MatchString(sessionID) {
 		return fmt.Errorf("session id %q has characters a lease command cannot carry", sessionID)
 	}
-	path := filepath.Join(p.leaseDir(sessionID), "agent-device")
+	path := filepath.Join(p.sessionDir(sessionID), "agent-device")
+	if len(commands) == 0 {
+		if _, err := os.Stat(path); os.IsNotExist(err) {
+			return nil
+		}
+		return writeRevokedWrapper(path)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		return fmt.Errorf("create lease dir: %w", err)
+	}
+	return writeSessionWrapper(path, commands)
+}
+
+// RevokeControl replaces the session's bound agent-device command with one
+// that refuses: the lease it was written for has ended, and run again it would
+// open a new driver session on a device another session may now hold.
+func (p *Provider) RevokeControl(sessionID string, platform ports.DevicePlatform) error {
+	if !safeLeaseToken.MatchString(sessionID) || !safeLeaseToken.MatchString(string(platform)) {
+		return fmt.Errorf("session id %q has characters a lease command cannot carry", sessionID)
+	}
+	path := filepath.Join(p.leaseDir(sessionID, platform), "agent-device")
 	if _, err := os.Stat(path); os.IsNotExist(err) {
 		return nil
 	}
 	// The command is revoked whatever happens to the marker: a released lease's
 	// command must not wake or drive the device again.
 	var markerErr error
-	if err := os.Remove(filepath.Join(p.leaseDir(sessionID), leaseAsleepFile)); err != nil && !os.IsNotExist(err) {
+	if err := os.Remove(filepath.Join(p.leaseDir(sessionID, platform), leaseAsleepFile)); err != nil && !os.IsNotExist(err) {
 		markerErr = fmt.Errorf("remove the asleep marker: %w", err)
 	}
 	return errors.Join(writeRevokedWrapper(path), markerErr)
@@ -1521,38 +1552,46 @@ func (p *Provider) DeviceInUse(ctx context.Context, device ports.DeviceInfo) boo
 	return false
 }
 
-// leaseDir holds one session's agent command and its activity files.
-func (p *Provider) leaseDir(sessionID string) string {
+// sessionDir holds a session's session-wide agent command and, one folder per
+// platform, each of its leases' command and activity files.
+func (p *Provider) sessionDir(sessionID string) string {
 	return filepath.Join(p.stateRoot(), "leases", sessionID)
 }
 
-// AgentLastUsed is when the session's agent last ran its device command: the
-// command touches a file each run.
-func (p *Provider) AgentLastUsed(sessionID string) time.Time {
-	if !safeLeaseToken.MatchString(sessionID) {
+// leaseDir holds the agent command and activity files of the session's lease
+// of one platform.
+func (p *Provider) leaseDir(sessionID string, platform ports.DevicePlatform) string {
+	return filepath.Join(p.sessionDir(sessionID), string(platform))
+}
+
+// AgentLastUsed is when the session's agent last ran the command of its
+// device of that platform: the command touches a file each run.
+func (p *Provider) AgentLastUsed(sessionID string, platform ports.DevicePlatform) time.Time {
+	if !safeLeaseToken.MatchString(sessionID) || !safeLeaseToken.MatchString(string(platform)) {
 		return time.Time{}
 	}
-	info, err := os.Stat(filepath.Join(p.leaseDir(sessionID), leaseUsedFile))
+	info, err := os.Stat(filepath.Join(p.leaseDir(sessionID, platform), leaseUsedFile))
 	if err != nil {
 		return time.Time{}
 	}
 	return info.ModTime()
 }
 
-// SetAgentAsleep marks the session's device asleep, so its command starts it
-// again before running, or awake.
-func (p *Provider) SetAgentAsleep(sessionID string, asleep bool) error {
-	if !safeLeaseToken.MatchString(sessionID) {
+// SetAgentAsleep marks the session's device of that platform asleep, so its
+// command starts it again before running, or awake.
+func (p *Provider) SetAgentAsleep(sessionID string, platform ports.DevicePlatform, asleep bool) error {
+	if !safeLeaseToken.MatchString(sessionID) || !safeLeaseToken.MatchString(string(platform)) {
 		return fmt.Errorf("session id %q has characters a lease command cannot carry", sessionID)
 	}
-	marker := filepath.Join(p.leaseDir(sessionID), leaseAsleepFile)
+	dir := p.leaseDir(sessionID, platform)
+	marker := filepath.Join(dir, leaseAsleepFile)
 	if !asleep {
 		if err := os.Remove(marker); err != nil && !os.IsNotExist(err) {
 			return err
 		}
 		return nil
 	}
-	if err := os.MkdirAll(p.leaseDir(sessionID), 0o750); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err
 	}
 	return os.WriteFile(marker, nil, 0o600)
@@ -1587,7 +1626,7 @@ func (p *Provider) ReleaseControl(ctx context.Context, device ports.DeviceInfo, 
 	}
 	keep := ""
 	if keepSessionID != "" {
-		keep = "ao-" + keepSessionID
+		keep = driverSession(keepSessionID, device.Platform)
 	}
 	var errs []error
 	for _, session := range listed.Data.Sessions {

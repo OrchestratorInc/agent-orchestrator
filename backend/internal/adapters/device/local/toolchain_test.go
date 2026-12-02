@@ -157,7 +157,7 @@ func TestAgentControlBindsTheLeaseWithoutFlags(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw, _ := os.ReadFile(logPath)
-	want := "snapshot\n-i\n--platform\nios\n--udid\nUDID-1\n--session\nao-aa-47\n"
+	want := "snapshot\n-i\n--platform\nios\n--udid\nUDID-1\n--session\nao-aa-47-ios\n"
 	if string(raw) != want {
 		t.Fatalf("shim got %q, want %q", raw, want)
 	}
@@ -346,14 +346,14 @@ func TestPressButtonRunsIOSHomeAndAppSwitcherThroughTheDriver(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw, _ := os.ReadFile(logPath)
-	if want := "app-switcher\n--platform\nios\n--udid\nUDID-1\n--session\nao-aa-47\n"; string(raw) != want {
+	if want := "app-switcher\n--platform\nios\n--udid\nUDID-1\n--session\nao-aa-47-ios\n"; string(raw) != want {
 		t.Fatalf("driver got %q, want %q", raw, want)
 	}
 	if err := p.PressButton(context.Background(), ios, "aa-47", "home"); err != nil {
 		t.Fatal(err)
 	}
 	raw, _ = os.ReadFile(logPath)
-	if want := "home\n--platform\nios\n--udid\nUDID-1\n--session\nao-aa-47\n"; string(raw) != want {
+	if want := "home\n--platform\nios\n--udid\nUDID-1\n--session\nao-aa-47-ios\n"; string(raw) != want {
 		t.Fatalf("driver got %q, want %q", raw, want)
 	}
 	for _, c := range []struct {
@@ -596,14 +596,14 @@ func TestHubExitDuringARestartIsQueued(t *testing.T) {
 // open a driver session on a device another session may hold.
 func TestRevokeControlTurnsTheLeaseCommandOff(t *testing.T) {
 	p := New(Config{DataDir: t.TempDir()})
-	if err := p.RevokeControl("aa-47"); err != nil {
+	if err := p.RevokeControl("aa-47", ports.DevicePlatformIOS); err != nil {
 		t.Fatalf("revoking a session that never had a command = %v", err)
 	}
 	ctl, err := p.AgentControl(ports.DeviceInfo{ID: "UDID-1", Platform: ports.DevicePlatformIOS}, "aa-47")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := p.RevokeControl("aa-47"); err != nil {
+	if err := p.RevokeControl("aa-47", ports.DevicePlatformIOS); err != nil {
 		t.Fatal(err)
 	}
 	out, err := exec.Command(ctl.Command, "snapshot", "-i").CombinedOutput() //nolint:gosec // test runs the wrapper it just wrote
@@ -1242,7 +1242,7 @@ func TestLeaseCommandRunsAnAOPathWithAnApostrophe(t *testing.T) {
 	}
 	ao := filepath.Join(odd, "ao")
 	p := New(Config{DataDir: t.TempDir(), AOCommand: ao})
-	asleep := filepath.Join(p.leaseDir("aa-49"), leaseAsleepFile)
+	asleep := filepath.Join(p.leaseDir("aa-49", ports.DevicePlatformIOS), leaseAsleepFile)
 	if err := os.WriteFile(ao, []byte("#!/bin/sh\necho \"ao $*\" >> \""+logPath+"\"\nrm -f \""+asleep+"\"\n"), 0o755); err != nil { //nolint:gosec // test fixture must be executable
 		t.Fatal(err)
 	}
@@ -1260,13 +1260,13 @@ func TestLeaseCommandRunsAnAOPathWithAnApostrophe(t *testing.T) {
 	if err != nil {
 		t.Fatalf("bind with an apostrophe in the AO path: %v", err)
 	}
-	if err := p.SetAgentAsleep("aa-49", true); err != nil {
+	if err := p.SetAgentAsleep("aa-49", ports.DevicePlatformIOS, true); err != nil {
 		t.Fatal(err)
 	}
 	if out, err := exec.Command(ctl.Command, "snapshot").CombinedOutput(); err != nil { //nolint:gosec // test runs the wrapper it just wrote
 		t.Fatalf("run: %v %s", err, out)
 	}
-	if raw, _ := os.ReadFile(logPath); string(raw) != "ao device open\nshim snapshot\n" {
+	if raw, _ := os.ReadFile(logPath); string(raw) != "ao device open --platform ios\nshim snapshot\n" {
 		t.Fatalf("logged %q, want the device opened through that path, then the shim", raw)
 	}
 }
@@ -1280,11 +1280,11 @@ func TestRevokingACommandDoesNotDependOnItsMarker(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A directory with something in it cannot be removed as a file.
-	marker := filepath.Join(p.leaseDir("aa-50"), leaseAsleepFile)
+	marker := filepath.Join(p.leaseDir("aa-50", ports.DevicePlatformIOS), leaseAsleepFile)
 	if err := os.MkdirAll(filepath.Join(marker, "x"), 0o755); err != nil { //nolint:gosec // test fixture
 		t.Fatal(err)
 	}
-	if err := p.RevokeControl("aa-50"); err == nil {
+	if err := p.RevokeControl("aa-50", ports.DevicePlatformIOS); err == nil {
 		t.Fatal("a marker that could not be removed went unreported")
 	}
 	raw, err := os.ReadFile(ctl.Command)
@@ -1303,7 +1303,7 @@ func TestLeaseCommandRecordsUseAndWakesASleepingDevice(t *testing.T) {
 	logPath := filepath.Join(dir, "log")
 	ao := filepath.Join(dir, "ao")
 	p := New(Config{DataDir: t.TempDir(), AOCommand: ao})
-	asleep := filepath.Join(p.leaseDir("aa-47"), leaseAsleepFile)
+	asleep := filepath.Join(p.leaseDir("aa-47", ports.DevicePlatformIOS), leaseAsleepFile)
 	shim := filepath.Join(dir, "shim")
 	if err := os.WriteFile(shim, []byte("#!/bin/sh\necho \"shim $1\" >> '"+logPath+"'\n"), 0o755); err != nil { //nolint:gosec // test fixture must be executable
 		t.Fatal(err)
@@ -1322,21 +1322,21 @@ func TestLeaseCommandRecordsUseAndWakesASleepingDevice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !p.AgentLastUsed("aa-47").IsZero() {
+	if !p.AgentLastUsed("aa-47", ports.DevicePlatformIOS).IsZero() {
 		t.Fatal("used before the command ever ran")
 	}
 	before := time.Now().Add(-time.Second)
 	if out, err := exec.Command(ctl.Command, "snapshot").CombinedOutput(); err != nil { //nolint:gosec // test runs the wrapper it just wrote
 		t.Fatalf("run awake: %v %s", err, out)
 	}
-	if used := p.AgentLastUsed("aa-47"); used.Before(before) {
+	if used := p.AgentLastUsed("aa-47", ports.DevicePlatformIOS); used.Before(before) {
 		t.Fatalf("last used %v, want the run just now", used)
 	}
 	if raw, _ := os.ReadFile(logPath); string(raw) != "shim snapshot\n" {
 		t.Fatalf("awake run logged %q, want only the shim", raw)
 	}
 
-	if err := p.SetAgentAsleep("aa-47", true); err != nil {
+	if err := p.SetAgentAsleep("aa-47", ports.DevicePlatformIOS, true); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(logPath); err != nil {
@@ -1346,7 +1346,7 @@ func TestLeaseCommandRecordsUseAndWakesASleepingDevice(t *testing.T) {
 	if err != nil {
 		t.Fatalf("run asleep: %v %s", err, out)
 	}
-	if raw, _ := os.ReadFile(logPath); string(raw) != "ao aa-47 device open\nshim snapshot\n" {
+	if raw, _ := os.ReadFile(logPath); string(raw) != "ao aa-47 device open --platform ios\nshim snapshot\n" {
 		t.Fatalf("asleep run logged %q, want the device opened, then the shim", raw)
 	}
 	if !strings.Contains(string(out), "shut down while unused") {
@@ -1358,7 +1358,7 @@ func TestLeaseCommandRecordsUseAndWakesASleepingDevice(t *testing.T) {
 	if err := os.WriteFile(ao, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil { //nolint:gosec // test fixture must be executable
 		t.Fatal(err)
 	}
-	if err := p.SetAgentAsleep("aa-47", true); err != nil {
+	if err := p.SetAgentAsleep("aa-47", ports.DevicePlatformIOS, true); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(logPath); err != nil {
@@ -1372,10 +1372,91 @@ func TestLeaseCommandRecordsUseAndWakesASleepingDevice(t *testing.T) {
 		t.Fatalf("the shim ran on a sleeping device: %q", raw)
 	}
 
-	if err := p.RevokeControl("aa-47"); err != nil {
+	if err := p.RevokeControl("aa-47", ports.DevicePlatformIOS); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(asleep); !os.IsNotExist(err) {
 		t.Fatalf("revoking left the asleep mark: %v", err)
+	}
+}
+
+// The session-wide command runs the session's only device's command, names
+// both when the session holds two, and refuses once it holds none.
+func TestTheSessionCommandDispatchesToItsDevices(t *testing.T) {
+	p := New(Config{DataDir: t.TempDir()})
+	dir := t.TempDir()
+	iosCmd := filepath.Join(dir, "ios-agent-device")
+	if err := os.WriteFile(iosCmd, []byte("#!/bin/sh\necho \"ios $*\"\n"), 0o755); err != nil { //nolint:gosec // test fixture must be executable
+		t.Fatal(err)
+	}
+	androidCmd := filepath.Join(dir, "android agent-device")
+	session := filepath.Join(p.sessionDir("aa-47"), "agent-device")
+
+	if err := p.BindSessionCommand("aa-47", nil); err != nil {
+		t.Fatalf("unbinding a session that never had a command = %v", err)
+	}
+	if _, err := os.Stat(session); !os.IsNotExist(err) {
+		t.Fatalf("unbinding wrote a command: %v", err)
+	}
+
+	if err := p.BindSessionCommand("aa-47", map[ports.DevicePlatform]string{ports.DevicePlatformIOS: iosCmd}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command(session, "snapshot", "-i").CombinedOutput() //nolint:gosec // test runs the wrapper it just wrote
+	if err != nil || strings.TrimSpace(string(out)) != "ios snapshot -i" {
+		t.Fatalf("one-device session command: err=%v out=%q", err, out)
+	}
+
+	if err := p.BindSessionCommand("aa-47", map[ports.DevicePlatform]string{ports.DevicePlatformIOS: iosCmd, ports.DevicePlatformAndroid: androidCmd}); err != nil {
+		t.Fatal(err)
+	}
+	out, err = exec.Command(session, "snapshot", "-i").CombinedOutput() //nolint:gosec // test runs the wrapper it just wrote
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 2 {
+		t.Fatalf("two-device session command err = %v, want exit 2", err)
+	}
+	for _, want := range []string{"android: " + androidCmd, "ios: " + iosCmd} {
+		if !strings.Contains(string(out), want) {
+			t.Fatalf("two-device session command said %q, want it to name %q", out, want)
+		}
+	}
+	if strings.Contains(string(out), "ios snapshot") {
+		t.Fatalf("two-device session command ran a device's command: %q", out)
+	}
+
+	if err := p.BindSessionCommand("aa-47", nil); err != nil {
+		t.Fatal(err)
+	}
+	out, err = exec.Command(session, "snapshot", "-i").CombinedOutput() //nolint:gosec // test runs the wrapper it just wrote
+	if err == nil || !strings.Contains(string(out), "no device lease") {
+		t.Fatalf("session command with no devices ran: err=%v out=%q", err, out)
+	}
+}
+
+// Each platform's device gets its own command and driver session, and
+// revoking one leaves the other's working.
+func TestEachPlatformHasItsOwnCommand(t *testing.T) {
+	p := New(Config{DataDir: t.TempDir()})
+	ios, err := p.AgentControl(ports.DeviceInfo{ID: "UDID-1", Platform: ports.DevicePlatformIOS}, "aa-47")
+	if err != nil {
+		t.Fatal(err)
+	}
+	android, err := p.AgentControl(ports.DeviceInfo{ID: "emulator-5554", Name: "pixel", Platform: ports.DevicePlatformAndroid}, "aa-47")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ios.Command == android.Command {
+		t.Fatalf("both platforms share %s", ios.Command)
+	}
+	if err := p.RevokeControl("aa-47", ports.DevicePlatformIOS); err != nil {
+		t.Fatal(err)
+	}
+	revoked, _ := os.ReadFile(ios.Command)
+	kept, _ := os.ReadFile(android.Command)
+	if !strings.Contains(string(revoked), "no device lease") {
+		t.Fatalf("ios command was not revoked:\n%s", revoked)
+	}
+	if !strings.Contains(string(kept), "emulator-5554") || !strings.Contains(string(kept), "ao-aa-47-android") {
+		t.Fatalf("android command lost its binding:\n%s", kept)
 	}
 }

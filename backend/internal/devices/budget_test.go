@@ -83,7 +83,7 @@ func TestOpenPowersOffAParkedDeviceToMakeRoom(t *testing.T) {
 	p := iosFleet()
 	svc, _ := budgetService(t, p, iosDeviceMemory)
 	openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "A"})
-	if err := svc.Close(context.Background(), "s-1", false); err != nil {
+	if err := svc.Close(context.Background(), "s-1", "", false); err != nil {
 		t.Fatal(err)
 	}
 	if lease := openOn(t, svc, p, "s-2", OpenRequest{DeviceID: "C"}); lease.Device.ID != "C" {
@@ -106,7 +106,7 @@ func TestOpenPutsAnIdleDeviceToSleepToMakeRoom(t *testing.T) {
 	openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "A"})
 	clock.advance(evictIdleAfter + time.Second)
 	openOn(t, svc, p, "s-2", OpenRequest{DeviceID: "C"})
-	held, ok := svc.Lease("s-1")
+	held, ok := svc.Lease("s-1", "")
 	if !ok || !held.Suspended || held.Device.ID != "A" {
 		t.Fatalf("s-1 lease = %+v (held %v), want A asleep", held, ok)
 	}
@@ -125,7 +125,7 @@ func TestOpenLeavesWatchedAndRecentlyUsedDevicesRunning(t *testing.T) {
 	svc, clock := budgetService(t, p, iosDeviceMemory)
 	ctx := context.Background()
 	openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "A"})
-	done := svc.Watch("s-1")
+	done := svc.Watch("s-1", "")
 	clock.advance(10 * time.Minute)
 	_, err := svc.Open(ctx, "s-2", OpenRequest{DeviceID: "C"})
 	if apiCode(err) != "NO_DEVICE_ROOM" || !strings.Contains(err.Error(), "iPhone A (session s-1)") || !strings.Contains(err.Error(), "2.5 GB") {
@@ -229,33 +229,33 @@ func TestAnUnusedDeviceSleepsAndWakesOnUse(t *testing.T) {
 	openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "A"})
 	clock.advance(defaultIdleSuspendAfter - time.Second)
 	svc.suspendIdle(ctx)
-	if held, _ := svc.Lease("s-1"); held.Suspended {
+	if held, _ := svc.Lease("s-1", ""); held.Suspended {
 		t.Fatal("put to sleep before the idle timeout")
 	}
 	clock.advance(2 * time.Second)
 	svc.suspendIdle(ctx)
-	held, ok := svc.Lease("s-1")
+	held, ok := svc.Lease("s-1", "")
 	if !ok || !held.Suspended {
 		t.Fatalf("lease = %+v (held %v), want A asleep", held, ok)
 	}
 	if got := p.shutdownsSoFar(); !slices.Equal(got, []string{"A"}) || !p.isAsleep("s-1") {
 		t.Fatalf("shut down %v, asleep %v; want A off and the command asleep", got, p.isAsleep("s-1"))
 	}
-	if live, _ := svc.LiveLease(ctx, "s-1"); live.Device.Booted {
+	if live, _ := svc.LiveLease(ctx, "s-1", ""); live.Device.Booted {
 		t.Fatal("a sleeping device reads as on")
 	}
-	if _, _, _, err := svc.HubTarget(ctx, "s-1"); apiCode(err) != "DEVICE_ASLEEP" {
+	if _, _, _, err := svc.HubTarget(ctx, "s-1", ""); apiCode(err) != "DEVICE_ASLEEP" {
 		t.Fatalf("stream of a sleeping device = %v, want DEVICE_ASLEEP", err)
 	}
-	if reloaded := New(Config{DataDir: svc.cfg.DataDir, Provider: p}); !reloaded.leases["s-1"].Suspended {
+	if reloaded := New(Config{DataDir: svc.cfg.DataDir, Provider: p}); !reloaded.leases[slot{session: "s-1", platform: ports.DevicePlatformIOS}].Suspended {
 		t.Fatal("the sleep was not saved")
 	}
 
 	p.setBooted("A", false)
-	if _, err := svc.Launch(ctx, "s-1", "com.example.app"); err != nil {
+	if _, err := svc.Launch(ctx, "s-1", "", "com.example.app"); err != nil {
 		t.Fatal(err)
 	}
-	held, _ = svc.Lease("s-1")
+	held, _ = svc.Lease("s-1", "")
 	if held.Suspended || held.Device.ID != "A" || p.isAsleep("s-1") {
 		t.Fatalf("after use: lease %+v, asleep %v; want A awake", held, p.isAsleep("s-1"))
 	}
@@ -286,7 +286,7 @@ func TestADeviceInUseStaysAwake(t *testing.T) {
 		p.agentUsed = map[string]time.Time{"s-1": clock.Now().Add(-time.Minute)}
 		p.mu.Unlock()
 		svc.suspendIdle(ctx)
-		if held, _ := svc.Lease("s-1"); held.Suspended {
+		if held, _ := svc.Lease("s-1", ""); held.Suspended {
 			t.Fatal("slept while the agent drove it")
 		}
 	})
@@ -294,11 +294,11 @@ func TestADeviceInUseStaysAwake(t *testing.T) {
 		p := iosFleet()
 		svc, clock := budgetService(t, p, 3*iosDeviceMemory)
 		openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "A"})
-		done := svc.Watch("s-1")
+		done := svc.Watch("s-1", "")
 		defer done()
 		clock.advance(time.Hour)
 		svc.suspendIdle(ctx)
-		if held, _ := svc.Lease("s-1"); held.Suspended {
+		if held, _ := svc.Lease("s-1", ""); held.Suspended {
 			t.Fatal("slept while someone watched it")
 		}
 	})
@@ -307,12 +307,12 @@ func TestADeviceInUseStaysAwake(t *testing.T) {
 		svc, clock := budgetService(t, p, 3*iosDeviceMemory)
 		openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "A"})
 		clock.advance(defaultIdleSuspendAfter - time.Minute)
-		if _, err := svc.Screenshot(ctx, "s-1"); err != nil {
+		if _, err := svc.Screenshot(ctx, "s-1", ""); err != nil {
 			t.Fatal(err)
 		}
 		clock.advance(2 * time.Minute)
 		svc.suspendIdle(ctx)
-		if held, _ := svc.Lease("s-1"); held.Suspended {
+		if held, _ := svc.Lease("s-1", ""); held.Suspended {
 			t.Fatal("slept right after a screenshot")
 		}
 	})
@@ -325,7 +325,7 @@ func TestADeviceTheUserStartedNeverSleeps(t *testing.T) {
 	openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "B"})
 	clock.advance(time.Hour)
 	svc.suspendIdle(context.Background())
-	if held, _ := svc.Lease("s-1"); held.Suspended || len(p.shutdownsSoFar()) != 0 {
+	if held, _ := svc.Lease("s-1", ""); held.Suspended || len(p.shutdownsSoFar()) != 0 {
 		t.Fatalf("the user's B was put to sleep: %+v", held)
 	}
 }
@@ -341,7 +341,7 @@ func TestAFailedSleepTakesItBack(t *testing.T) {
 	p.mu.Unlock()
 	clock.advance(time.Hour)
 	svc.suspendIdle(context.Background())
-	if held, _ := svc.Lease("s-1"); held.Suspended || p.isAsleep("s-1") {
+	if held, _ := svc.Lease("s-1", ""); held.Suspended || p.isAsleep("s-1") {
 		t.Fatalf("lease %+v asleep %v after a failed shutdown; want it awake", held, p.isAsleep("s-1"))
 	}
 }
@@ -355,7 +355,7 @@ func TestReleasingASleepingDevice(t *testing.T) {
 	openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "A"})
 	clock.advance(time.Hour)
 	svc.suspendIdle(ctx)
-	if err := svc.Close(ctx, "s-1", true); err != nil {
+	if err := svc.Close(ctx, "s-1", "", true); err != nil {
 		t.Fatalf("release with shutdown = %v", err)
 	}
 	if got := p.shutdownsSoFar(); !slices.Equal(got, []string{"A"}) {
@@ -373,7 +373,7 @@ func TestAParkedDeviceRetiresAfterTheIdleTimeout(t *testing.T) {
 	svc, clock := budgetService(t, p, 3*iosDeviceMemory)
 	ctx := context.Background()
 	openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "A"})
-	if err := svc.Close(ctx, "s-1", false); err != nil {
+	if err := svc.Close(ctx, "s-1", "", false); err != nil {
 		t.Fatal(err)
 	}
 	svc.retireParked(ctx)
@@ -417,12 +417,12 @@ func TestARestartDoesNotPutDevicesInUseToSleep(t *testing.T) {
 		t.Fatal(err)
 	}
 	restarted.suspendIdle(context.Background())
-	if held, _ := restarted.Lease("s-1"); held.Suspended {
+	if held, _ := restarted.Lease("s-1", ""); held.Suspended {
 		t.Fatal("a restart put a device to sleep that was in use an hour ago, by the old clock")
 	}
 	clock.advance(defaultIdleSuspendAfter)
 	restarted.suspendIdle(context.Background())
-	if held, _ := restarted.Lease("s-1"); !held.Suspended {
+	if held, _ := restarted.Lease("s-1", ""); !held.Suspended {
 		t.Fatal("unused for the idle timeout after the restart, but still awake")
 	}
 }
@@ -476,7 +476,7 @@ func TestConcurrentWakesBootTheDeviceOnce(t *testing.T) {
 	if !slices.Equal(p.coldBoots, []string{"A"}) {
 		t.Fatalf("booted from off %v, want A once", p.coldBoots)
 	}
-	if held, _ := svc.Lease("s-1"); held.Suspended {
+	if held, _ := svc.Lease("s-1", ""); held.Suspended {
 		t.Fatal("still asleep after both wakes")
 	}
 }
@@ -506,8 +506,8 @@ func TestReleasingADeviceMidSleepKeepsItOffLimitsUntilItIsOff(t *testing.T) {
 			p.mu.Unlock()
 			slept := make(chan struct{})
 			go func() { svc.suspendIdle(ctx); close(slept) }()
-			waitFor(t, func() bool { held, _ := svc.Lease("s-1"); return held.Suspended })
-			if err := svc.Close(ctx, "s-1", false); err != nil {
+			waitFor(t, func() bool { held, _ := svc.Lease("s-1", ""); return held.Suspended })
+			if err := svc.Close(ctx, "s-1", "", false); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := svc.Open(ctx, "s-2", OpenRequest{DeviceID: "A"}); apiCode(err) != "DEVICE_IN_USE" {
@@ -551,7 +551,7 @@ func TestAWakeDuringASleepWaitsForTheShutdown(t *testing.T) {
 	p.mu.Unlock()
 	slept := make(chan struct{})
 	go func() { svc.suspendIdle(ctx); close(slept) }()
-	waitFor(t, func() bool { held, _ := svc.Lease("s-1"); return held.Suspended })
+	waitFor(t, func() bool { held, _ := svc.Lease("s-1", ""); return held.Suspended })
 	woke := make(chan error, 1)
 	go func() { _, err := svc.Open(ctx, "s-1", OpenRequest{}); woke <- err }()
 	time.Sleep(50 * time.Millisecond)
@@ -567,7 +567,7 @@ func TestAWakeDuringASleepWaitsForTheShutdown(t *testing.T) {
 	if err := <-woke; err != nil {
 		t.Fatal(err)
 	}
-	if held, _ := svc.Lease("s-1"); held.Suspended {
+	if held, _ := svc.Lease("s-1", ""); held.Suspended {
 		t.Fatal("still asleep after the wake")
 	}
 	p.mu.Lock()
@@ -595,7 +595,7 @@ func TestASecondWakeWhileRoomIsMadeDoesNotEvictAgain(t *testing.T) {
 		device string
 	}{{"s-2", "C"}, {"s-3", "D"}} {
 		openOn(t, svc, p, held.id, OpenRequest{DeviceID: held.device})
-		if err := svc.Close(ctx, held.id, false); err != nil { // parked, still running
+		if err := svc.Close(ctx, held.id, "", false); err != nil { // parked, still running
 			t.Fatal(err)
 		}
 	}
@@ -637,7 +637,7 @@ func TestADeviceRestartedOutsideAOIsNotPutToSleep(t *testing.T) {
 	p.rebootOutside("A")
 	clock.advance(time.Hour)
 	svc.suspendIdle(context.Background())
-	if held, _ := svc.Lease("s-1"); held.Suspended {
+	if held, _ := svc.Lease("s-1", ""); held.Suspended {
 		t.Fatal("put a device restarted outside AO to sleep")
 	}
 	p.mu.Lock()
@@ -660,10 +660,10 @@ func TestAWokenDeviceStaysAOsToPutToSleep(t *testing.T) {
 	if _, err := svc.Open(ctx, "s-1", OpenRequest{}); err != nil {
 		t.Fatal(err)
 	}
-	svc.LiveLease(ctx, "s-1") // a viewer's poll lists the new boot
+	svc.LiveLease(ctx, "s-1", "") // a viewer's poll lists the new boot
 	clock.advance(time.Hour)
 	svc.suspendIdle(ctx)
-	if held, _ := svc.Lease("s-1"); !held.Suspended {
+	if held, _ := svc.Lease("s-1", ""); !held.Suspended {
 		t.Fatal("a device AO woke did not sleep again")
 	}
 }
@@ -675,7 +675,7 @@ func TestAParkedDeviceRestartedOutsideAOIsLeftRunning(t *testing.T) {
 	svc, clock := budgetService(t, p, 3*iosDeviceMemory)
 	ctx := context.Background()
 	openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "A"})
-	if err := svc.Close(ctx, "s-1", false); err != nil {
+	if err := svc.Close(ctx, "s-1", "", false); err != nil {
 		t.Fatal(err)
 	}
 	p.rebootOutside("A")
@@ -756,7 +756,7 @@ func TestAWakeFinishesWhenTheCallerGivesUp(t *testing.T) {
 	if !slices.Equal(p.coldBoots, []string{"A"}) {
 		t.Fatalf("booted from off %v, want A", p.coldBoots)
 	}
-	if held, _ := svc.Lease("s-1"); held.Suspended {
+	if held, _ := svc.Lease("s-1", ""); held.Suspended {
 		t.Fatal("still asleep after the wake")
 	}
 	if slices.Contains(p.shutdowns, "A") {
@@ -780,7 +780,7 @@ func TestAFirstOpenFinishesWhenTheCallerGivesUp(t *testing.T) {
 	if err := <-result; err != nil {
 		t.Fatalf("open = %v, want it to finish", err)
 	}
-	if _, ok := svc.Lease("s-1"); !ok {
+	if _, ok := svc.Lease("s-1", ""); !ok {
 		t.Fatal("no lease after the boot finished")
 	}
 	p.mu.Lock()
@@ -803,10 +803,10 @@ func TestStreamCallsDoNotWakeASleepingDevice(t *testing.T) {
 	p.mu.Lock()
 	before := len(p.booted)
 	p.mu.Unlock()
-	if err := svc.SetQuality(ctx, "s-1", ports.DeviceQualityLow); apiCode(err) != "DEVICE_ASLEEP" {
+	if err := svc.SetQuality(ctx, "s-1", "", ports.DeviceQualityLow); apiCode(err) != "DEVICE_ASLEEP" {
 		t.Fatalf("quality on a sleeping device = %v, want DEVICE_ASLEEP", err)
 	}
-	if err := svc.PressButton(ctx, "s-1", "home"); apiCode(err) != "DEVICE_ASLEEP" {
+	if err := svc.PressButton(ctx, "s-1", "", "home"); apiCode(err) != "DEVICE_ASLEEP" {
 		t.Fatalf("button on a sleeping device = %v, want DEVICE_ASLEEP", err)
 	}
 	p.mu.Lock()
@@ -845,10 +845,10 @@ func TestWakingAnEmulatorWhoseSerialAnotherTook(t *testing.T) {
 	p.coldBoots = nil
 	p.mu.Unlock()
 	clock.advance(time.Minute)
-	if live, _ := svc.LiveLease(ctx, "s-1"); live.Device.Booted {
+	if live, _ := svc.LiveLease(ctx, "s-1", ""); live.Device.Booted {
 		t.Fatal("the sleeping lease reads the other emulator on its old serial as its own")
 	}
-	if _, err := svc.Launch(ctx, "s-1", "com.example.app"); err != nil {
+	if _, err := svc.Launch(ctx, "s-1", "", "com.example.app"); err != nil {
 		t.Fatal(err)
 	}
 	p.mu.Lock()
@@ -856,7 +856,7 @@ func TestWakingAnEmulatorWhoseSerialAnotherTook(t *testing.T) {
 	if !slices.Equal(p.coldBoots, []string{"pixel"}) {
 		t.Fatalf("woke %v, want the leased AVD pixel", p.coldBoots)
 	}
-	if held, _ := svc.Lease("s-1"); held.Device.ID != "emulator-5558" || held.Device.Name != "pixel" {
+	if held, _ := svc.Lease("s-1", ""); held.Device.ID != "emulator-5558" || held.Device.Name != "pixel" {
 		t.Fatalf("lease after the wake = %+v, want pixel on its new serial", held.Device)
 	}
 }
@@ -886,12 +886,12 @@ func TestUnderMemoryPressureUnusedDevicesSleepSooner(t *testing.T) {
 		openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "A"})
 		clock.advance(tc.idle + time.Second)
 		svc.suspendIdle(ctx)
-		if held, _ := svc.Lease("s-1"); held.Suspended {
+		if held, _ := svc.Lease("s-1", ""); held.Suspended {
 			t.Fatalf("level %d: slept after %v with no pressure", tc.level, tc.idle)
 		}
 		setPressure(svc, tc.level)
 		svc.suspendIdle(ctx)
-		if held, _ := svc.Lease("s-1"); !held.Suspended {
+		if held, _ := svc.Lease("s-1", ""); !held.Suspended {
 			t.Fatalf("level %d: still awake after %v unused under pressure", tc.level, tc.idle)
 		}
 	}
@@ -902,12 +902,12 @@ func TestMemoryPressureLeavesAWatchedDeviceRunning(t *testing.T) {
 	p := iosFleet()
 	svc, clock := budgetService(t, p, 3*iosDeviceMemory)
 	openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "A"})
-	done := svc.Watch("s-1")
+	done := svc.Watch("s-1", "")
 	defer done()
 	setPressure(svc, PressureCritical)
 	clock.advance(time.Hour)
 	svc.suspendIdle(context.Background())
-	if held, _ := svc.Lease("s-1"); held.Suspended {
+	if held, _ := svc.Lease("s-1", ""); held.Suspended {
 		t.Fatal("put a watched device to sleep under memory pressure")
 	}
 }
@@ -926,7 +926,7 @@ func TestShortOnMemoryANewDeviceStartsOnlyInPlaceOfAnIdleOne(t *testing.T) {
 	}
 	clock.advance(evictIdleAfter + time.Second)
 	openOn(t, svc, p, "s-2", OpenRequest{DeviceID: "C"})
-	if held, _ := svc.Lease("s-1"); !held.Suspended {
+	if held, _ := svc.Lease("s-1", ""); !held.Suspended {
 		t.Fatal("C started without putting the idle A to sleep")
 	}
 }
@@ -985,7 +985,7 @@ func TestPressureTurningCriticalWhileMakingRoomStopsTheStart(t *testing.T) {
 				req = OpenRequest{}
 			}
 			go func() { _, err := svc.Open(ctx, id, req); result <- err }()
-			waitFor(t, func() bool { held, _ := svc.Lease("s-1"); return held.Suspended })
+			waitFor(t, func() bool { held, _ := svc.Lease("s-1", ""); return held.Suspended })
 			setPressure(svc, PressureCritical)
 			close(gate)
 			if err := <-result; apiCode(err) != codeNoRoom {
@@ -1021,7 +1021,7 @@ func TestAFailedEvictionRefusesTheBoot(t *testing.T) {
 	if booted {
 		t.Fatal("booted C over the budget after the eviction failed")
 	}
-	if held, _ := svc.Lease("s-1"); held.Suspended {
+	if held, _ := svc.Lease("s-1", ""); held.Suspended {
 		t.Fatal("the device that did not shut down reads as asleep")
 	}
 }
@@ -1053,7 +1053,7 @@ func TestAnEvictionLeavesADeviceRestartedOutsideAO(t *testing.T) {
 	if slices.Contains(p.shutdowns, "A") {
 		t.Fatal("shut down a device restarted outside AO")
 	}
-	if held, _ := svc.Lease("s-1"); held.Suspended {
+	if held, _ := svc.Lease("s-1", ""); held.Suspended {
 		t.Fatal("the lease reads asleep on a device that runs")
 	}
 }
@@ -1077,7 +1077,7 @@ func TestADeviceStaysAwakeWhenItsCommandCannotWakeIt(t *testing.T) {
 			}
 			p.mu.Unlock()
 			svc.suspendIdle(ctx)
-			if held, _ := svc.Lease("s-1"); held.Suspended {
+			if held, _ := svc.Lease("s-1", ""); held.Suspended {
 				t.Fatal("asleep although the agent's command could not wake it")
 			}
 			p.mu.Lock()
@@ -1106,7 +1106,7 @@ func TestAWakeThatLostItsLeaseShutsTheDeviceDown(t *testing.T) {
 	woke := make(chan error, 1)
 	go func() { _, err := svc.Open(ctx, "s-1", OpenRequest{}); woke <- err }()
 	<-p.bootEntered
-	if err := svc.Close(ctx, "s-1", true); err != nil {
+	if err := svc.Close(ctx, "s-1", "", true); err != nil {
 		t.Fatal(err)
 	}
 	close(p.bootGate)
@@ -1145,7 +1145,7 @@ func TestSwitchingDevicesFreesTheOldOneBeforeTheNewBoots(t *testing.T) {
 	if off < 0 || on < 0 || off > on {
 		t.Fatalf("events %v, want A shut down before C boots", events)
 	}
-	if held, _ := svc.Lease("s-1"); held.Device.ID != "C" || held.Suspended {
+	if held, _ := svc.Lease("s-1", ""); held.Device.ID != "C" || held.Suspended {
 		t.Fatalf("lease %+v, want C awake", held)
 	}
 }
@@ -1205,13 +1205,13 @@ func TestDeviceWorkDuringASleepWakesTheDevice(t *testing.T) {
 	p.mu.Unlock()
 	slept := make(chan struct{})
 	go func() { svc.suspendIdle(ctx); close(slept) }()
-	waitFor(t, func() bool { held, _ := svc.Lease("s-1"); return held.Suspended })
+	waitFor(t, func() bool { held, _ := svc.Lease("s-1", ""); return held.Suspended })
 	waiting := make(chan struct{})
 	svc.mu.Lock()
 	svc.onSleepWait = func() { close(waiting) }
 	svc.mu.Unlock()
 	shot := make(chan error, 1)
-	go func() { _, err := svc.Screenshot(ctx, "s-1"); shot <- err }()
+	go func() { _, err := svc.Screenshot(ctx, "s-1", ""); shot <- err }()
 	<-waiting               // the screenshot is waiting for the sleep, not racing it
 	p.setBooted("A", false) // what the shutdown does
 	close(gate)
@@ -1240,7 +1240,7 @@ func TestADeviceInUseOutsideAOIsNotShutDown(t *testing.T) {
 		p.inUse, p.shutdowns = map[string]bool{"A": true}, nil
 		p.mu.Unlock()
 		svc.suspendIdle(ctx)
-		if held, _ := svc.Lease("s-1"); held.Suspended {
+		if held, _ := svc.Lease("s-1", ""); held.Suspended {
 			t.Fatal("put a device in use outside AO to sleep")
 		}
 		p.mu.Lock()
@@ -1270,7 +1270,7 @@ func TestADeviceInUseOutsideAOIsNotShutDown(t *testing.T) {
 		p := iosFleet()
 		svc, clock := budgetService(t, p, 3*iosDeviceMemory)
 		openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "A"})
-		if err := svc.Close(ctx, "s-1", false); err != nil {
+		if err := svc.Close(ctx, "s-1", "", false); err != nil {
 			t.Fatal(err)
 		}
 		clock.advance(time.Hour)
@@ -1300,7 +1300,7 @@ func TestADeviceStillShuttingDownForSleepCounts(t *testing.T) {
 	p.mu.Unlock()
 	slept := make(chan struct{})
 	go func() { svc.suspendIdle(ctx); close(slept) }()
-	waitFor(t, func() bool { held, _ := svc.Lease("s-1"); return held.Suspended })
+	waitFor(t, func() bool { held, _ := svc.Lease("s-1", ""); return held.Suspended })
 	if _, err := svc.Open(ctx, "s-2", OpenRequest{DeviceID: "C"}); apiCode(err) != codeNoRoom {
 		t.Fatalf("open while A shuts down = %v, want %s", err, codeNoRoom)
 	}
@@ -1341,7 +1341,7 @@ func TestADeviceReleasedMidSleepAndInUseStaysParked(t *testing.T) {
 	slept := make(chan struct{})
 	go func() { svc.suspendIdle(ctx); close(slept) }()
 	<-held
-	if err := svc.Close(ctx, "s-1", false); err != nil {
+	if err := svc.Close(ctx, "s-1", "", false); err != nil {
 		t.Fatal(err)
 	}
 	p.mu.Lock()
@@ -1371,7 +1371,7 @@ func TestRetiringSkipsAListTakenAcrossABoot(t *testing.T) {
 	svc, clock := budgetService(t, p, 3*iosDeviceMemory)
 	ctx := context.Background()
 	openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "A"})
-	if err := svc.Close(ctx, "s-1", false); err != nil {
+	if err := svc.Close(ctx, "s-1", "", false); err != nil {
 		t.Fatal(err)
 	}
 	clock.advance(time.Hour)
@@ -1416,7 +1416,7 @@ func TestWakingALeaseWhoseDeviceRunsAgainNeedsNoBoot(t *testing.T) {
 	if _, err := svc.Open(ctx, "s-1", OpenRequest{}); err != nil {
 		t.Fatalf("wake of a running device = %v", err)
 	}
-	if held, _ := svc.Lease("s-1"); held.Suspended {
+	if held, _ := svc.Lease("s-1", ""); held.Suspended {
 		t.Fatal("still asleep")
 	}
 	p.mu.Lock()
@@ -1468,14 +1468,14 @@ func TestAWakeForAReleasedLeaseOpensNothing(t *testing.T) {
 	openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "A"})
 	clock.advance(time.Hour)
 	svc.suspendIdle(ctx)
-	old, _ := svc.Lease("s-1")
-	if err := svc.Close(ctx, "s-1", false); err != nil {
+	old, _ := svc.Lease("s-1", "")
+	if err := svc.Close(ctx, "s-1", "", false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.open(ctx, "s-1", OpenRequest{}, &old); apiCode(err) != "NO_DEVICE_LEASE" {
 		t.Fatalf("wake of a released lease = %v, want NO_DEVICE_LEASE", err)
 	}
-	if _, ok := svc.Lease("s-1"); ok {
+	if _, ok := svc.Lease("s-1", ""); ok {
 		t.Fatal("a wake recreated the lease the user released")
 	}
 }
@@ -1496,14 +1496,14 @@ func TestALiveLeaseSaysWhenItsDeviceIsStarting(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { _, err := svc.Open(ctx, "s-1", OpenRequest{}); done <- err }()
 	<-p.bootEntered
-	if live, _ := svc.LiveLease(ctx, "s-1"); !live.Starting || live.Device.Booted {
+	if live, _ := svc.LiveLease(ctx, "s-1", ""); !live.Starting || live.Device.Booted {
 		t.Fatalf("live lease during the boot = %+v, want starting and not booted", live)
 	}
 	close(p.bootGate)
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if live, _ := svc.LiveLease(ctx, "s-1"); live.Starting {
+	if live, _ := svc.LiveLease(ctx, "s-1", ""); live.Starting {
 		t.Fatal("still starting after the boot")
 	}
 }
