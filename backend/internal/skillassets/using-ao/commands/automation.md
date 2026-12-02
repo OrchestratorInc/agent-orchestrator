@@ -49,10 +49,13 @@ ao automation create --project <id> --name <name> --prompt <text> (--rrule <rule
 ```bash
 ao automation create --project my-app --name "Morning triage" --prompt "Review overnight issues" --cron "0 9 * * *" --timezone America/Los_Angeles
 ao automation create --project my-app --name "Weekly audit" --prompt "Audit dependencies" --cron "0 9 * * 1" --harness codex --model gpt-5.6-sol --effort high
+ao automation create --project my-app --name "CI watch" --prompt "Check failing CI on open PRs" --cron "*/15 * * * 1-5" --timezone UTC
 printf %s "$SECRET" | ao automation create --project my-app --name "Issue triage" --prompt "Triage {{body.issue.title}}" --when-called --hook-secret - --hook-signature-header X-Hub-Signature-256 --filter body.action=opened
 ```
 
 `create` and `update` refuse an `--effort` the harness can never take, with the same `UNSUPPORTED_EFFORT` error as `ao spawn`. The model, and levels that depend on the model or on the project's default harness, are checked when a run starts.
+
+`--cron` takes five fields: minute, hour, day of month, month, weekday. Minute and hour each accept a number, a comma list such as `0,30`, `*`, or a step `*/N` (minute N from 1 to 59, hour N from 1 to 23). A step follows the clock: `*/15` runs at minutes 0, 15, 30 and 45 of each hour, not every 15 minutes from creation, and `*/7` runs at 0, 7, …, 56. Day of month and month must be `*`. Weekday accepts numbers 0–7 (0 and 7 are Sunday), comma lists and ascending ranges such as `1-5`. Ranges in minute or hour, offset steps such as `5/15`, and steps in any other field are refused. Times follow the wall clock in `--timezone`: on a daylight-saving change, a repeated time runs once.
 
 `{{body.*}}`, `{{headers.*}}`, and `{{query.*}}` in a called automation's prompt fill in values from the call, wrapped in tags with a note asking the agent to treat them as data. The note is not a security boundary; use a signing secret and filters to limit who can start a run. The hook answers 202 when it queues a run and 200 when a filter or the dedupe key drops the call. Each queued call launches once the previous one has launched; disabling the automation drops calls that have not started.
 

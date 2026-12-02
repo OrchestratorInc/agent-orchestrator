@@ -174,39 +174,104 @@ func NextOccurrence(rruleText, timezone string, after time.Time) (time.Time, err
 }
 
 // cronToRRule intentionally accepts the unambiguous minute/hour + optional
-// weekday subset used by the desktop presets. Other valid cron constructs are
-// rejected instead of being translated with different semantics.
+// weekday subset used by the desktop presets. Minute and hour may be a number,
+// a comma list of numbers, * or a */N step; steps keep cron's clock alignment
+// (*/15 is minutes 0, 15, 30 and 45), so they become BYMINUTE/BYHOUR lists
+// rather than an INTERVAL that would drift with the start time. Other valid
+// cron constructs are rejected instead of being translated with different
+// semantics.
 func cronToRRule(value string) (string, error) {
 	fields := strings.Fields(value)
 	if len(fields) != 5 {
 		return "", fmt.Errorf("cron must contain exactly five fields")
 	}
-	minute, err := boundedInt(fields[0], 59, "minute")
+	minutes, err := cronTimeField(fields[0], 59, "minute")
 	if err != nil {
 		return "", err
 	}
-	hour, err := boundedInt(fields[1], 23, "hour")
+	hours, err := cronTimeField(fields[1], 23, "hour")
 	if err != nil {
 		return "", err
 	}
 	if fields[2] != "*" || fields[3] != "*" {
 		return "", fmt.Errorf("cron day-of-month and month must be *")
 	}
-	parts := []string{"FREQ=DAILY"}
+	// A schedule that fires once a day stays DAILY/WEEKLY, as before. One that
+	// fires several times a day iterates hourly with BYHOUR/BYMINUTE picking the
+	// wall-clock times, so the desktop never summarizes it as a daily rule.
+	freq := "FREQ=DAILY"
+	if len(minutes) > 1 || len(hours) > 1 {
+		freq = "FREQ=HOURLY"
+	}
+	parts := []string{freq}
 	if fields[4] != "*" {
 		days, err := cronWeekdays(fields[4])
 		if err != nil {
 			return "", err
 		}
-		parts[0] = "FREQ=WEEKLY"
+		if freq == "FREQ=DAILY" {
+			parts[0] = "FREQ=WEEKLY"
+		}
 		parts = append(parts, "BYDAY="+strings.Join(days, ","))
 	}
+	if len(hours) < 24 {
+		parts = append(parts, "BYHOUR="+joinInts(hours))
+	}
 	parts = append(parts,
-		"BYHOUR="+strconv.Itoa(hour),
-		"BYMINUTE="+strconv.Itoa(minute),
+		"BYMINUTE="+joinInts(minutes),
 		"BYSECOND=0",
 	)
 	return strings.Join(parts, ";"), nil
+}
+
+// cronTimeField expands a minute or hour field into its ascending values. It
+// accepts a number, a comma list of numbers, * and */N; ranges, offset steps
+// such as 5/15 and mixed lists are rejected.
+func cronTimeField(value string, maxValue int, label string) ([]int, error) {
+	if value == "*" {
+		return cronStepValues(1, maxValue), nil
+	}
+	if step, ok := strings.CutPrefix(value, "*/"); ok {
+		n, err := strconv.Atoi(step)
+		if err != nil || n < 1 || n > maxValue {
+			return nil, fmt.Errorf("cron %s step */N must use N from 1 to %d", label, maxValue)
+		}
+		return cronStepValues(n, maxValue), nil
+	}
+	if strings.ContainsAny(value, "/-*") {
+		return nil, fmt.Errorf("cron %s supports only a number, a comma list of numbers, * or */N", label)
+	}
+	seen := map[int]bool{}
+	for _, token := range strings.Split(value, ",") {
+		n, err := boundedInt(token, maxValue, label)
+		if err != nil {
+			return nil, err
+		}
+		seen[n] = true
+	}
+	values := make([]int, 0, len(seen))
+	for n := 0; n <= maxValue; n++ {
+		if seen[n] {
+			values = append(values, n)
+		}
+	}
+	return values, nil
+}
+
+func cronStepValues(step, maxValue int) []int {
+	values := make([]int, 0, maxValue/step+1)
+	for n := 0; n <= maxValue; n += step {
+		values = append(values, n)
+	}
+	return values
+}
+
+func joinInts(values []int) string {
+	text := make([]string, len(values))
+	for i, n := range values {
+		text[i] = strconv.Itoa(n)
+	}
+	return strings.Join(text, ",")
 }
 
 func boundedInt(value string, maxValue int, label string) (int, error) {
@@ -218,6 +283,9 @@ func boundedInt(value string, maxValue int, label string) (int, error) {
 }
 
 func cronWeekdays(value string) ([]string, error) {
+	if strings.Contains(value, "/") {
+		return nil, fmt.Errorf("cron weekday does not support steps")
+	}
 	seen := map[int]bool{}
 	for _, token := range strings.Split(value, ",") {
 		bounds := strings.Split(token, "-")
