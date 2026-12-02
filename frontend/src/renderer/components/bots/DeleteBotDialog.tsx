@@ -1,5 +1,6 @@
-import { useNavigate, useRouterState } from "@tanstack/react-router";
+import { useRouterState } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
+import { useLeaveBot } from "../../hooks/useBotReturnPlace";
 import { type Bot, useDeleteBot } from "../../hooks/useBots";
 import { apiErrorMessage } from "../../lib/api-client";
 import { ConfirmDialog } from "../ConfirmDialog";
@@ -7,8 +8,9 @@ import { ConfirmDialog } from "../ConfirmDialog";
 /**
  * Confirms and deletes a bot: every session it runs stops, its folder and the
  * bot go, and its sessions stay in history. Bots are never archived. Shared by
- * the sidebar row's ⋮ and right-click menus. Leaves the bot's chat if it is
- * open, the way removing the open project leaves its page.
+ * the sidebar row's ⋮ and right-click menus. When the bot's chat is open it
+ * goes back to where the user was before it first, since this dialog leaves
+ * with the bot's row once the bot is gone.
  */
 export function DeleteBotDialog({ bot, open, onOpenChange }: {
 	bot: Pick<Bot, "id" | "name">;
@@ -16,7 +18,7 @@ export function DeleteBotDialog({ bot, open, onOpenChange }: {
 	onOpenChange: (open: boolean) => void;
 }) {
 	const { t } = useTranslation();
-	const navigate = useNavigate();
+	const leaveBot = useLeaveBot();
 	const pathname = useRouterState({ select: (state) => state.location.pathname });
 	const remove = useDeleteBot();
 	return (
@@ -35,12 +37,10 @@ export function DeleteBotDialog({ bot, open, onOpenChange }: {
 				onOpenChange(next);
 			}}
 			onConfirm={() =>
-				remove.mutate(bot.id, {
-					onSuccess: () => {
-						onOpenChange(false);
-						if (pathname === `/bots/${bot.id}`) void navigate({ to: "/", replace: true });
-					},
-				})
+				void (async () => {
+					if (pathname === `/bots/${bot.id}`) await leaveBot();
+					remove.mutate(bot.id, { onSuccess: () => onOpenChange(false) });
+				})()
 			}
 		/>
 	);

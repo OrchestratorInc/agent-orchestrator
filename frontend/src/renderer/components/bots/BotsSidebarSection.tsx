@@ -64,7 +64,9 @@ function BotsSection({ renderHeader }: { renderHeader: (props: BotsSectionHeader
 
 	return (
 		<div
-			className="sidebar-expanded-chrome mb-2 flex min-h-0 shrink-0 flex-col group-data-[collapsible=icon]:hidden"
+			// min-w-0: the sidebar lays its sections out in a grid, and a long last
+			// message would otherwise widen the whole column past the sidebar.
+			className="sidebar-expanded-chrome mb-2 flex min-h-0 min-w-0 shrink-0 flex-col group-data-[collapsible=icon]:hidden"
 			data-bots-section=""
 		>
 			<div className="shrink-0">

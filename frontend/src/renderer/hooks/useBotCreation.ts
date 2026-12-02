@@ -18,8 +18,8 @@ export function useOpenBot() {
 
 /**
  * Quick create: a bot with defaults (the next "Bot N", the next unused colour,
- * the last-used repo, the default agent, no objective), then its chat with the
- * right panel showing each default ready to change.
+ * the last-used repo, the default agent, no objective), then its page, with
+ * the right panel closed.
  */
 export function useQuickCreateBot() {
 	const { t } = useTranslation();
@@ -42,7 +42,7 @@ export function useQuickCreateBot() {
 		try {
 			const bots = await queryClient.fetchQuery({ ...botsQueryOptions, staleTime: 0 });
 			const bot = await create.mutateAsync({ ...quickBotDefaults(bots), settings: botAgentSettings(agent) });
-			await openBot(bot.id, true);
+			await openBot(bot.id);
 			return bot;
 		} catch (err) {
 			setError(apiErrorMessage(err, t("bots.createFailed")));

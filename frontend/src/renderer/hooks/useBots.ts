@@ -60,6 +60,11 @@ export function useBots(enabled = true) {
 }
 
 /** One bot with its repos. Seeded from the list when it is already loaded. */
+/** Whether an API error says the bot does not exist (deleted, or a stale link). */
+export function isBotNotFound(error: unknown): boolean {
+	return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "BOT_NOT_FOUND";
+}
+
 export function useBot(botId: string | undefined) {
 	const queryClient = useQueryClient();
 	return useQuery({
@@ -68,6 +73,7 @@ export function useBot(botId: string | undefined) {
 		enabled: Boolean(botId),
 		refetchInterval: botId ? BOTS_REFETCH_MS : false,
 		initialData: () => queryClient.getQueryData<Bot[]>(botsQueryKey)?.find((bot) => bot.id === botId),
+		retry: (failures, error) => !isBotNotFound(error) && failures < 3,
 	});
 }
 

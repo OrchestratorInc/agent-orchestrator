@@ -1,21 +1,22 @@
 import { Bot as BotIcon, X } from "@/components/app-icons";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { type Bot, botRepoInputs, useReplaceBotRepos, useUpdateBot } from "../../hooks/useBots";
 import { agentLabel } from "../../lib/agent-options";
 import { apiErrorMessage } from "../../lib/api-client";
+import { BOT_CHARACTER_LABEL_KEYS, parseBotLook } from "../../lib/bot-palette";
 import { InfoRow } from "../InspectorInfoRow";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
-import { BotColorPicker } from "./BotColorPicker";
-import { BotMascot } from "./BotMascot";
+import { BotLookPopover } from "./BotLookPopover";
+import type { BotPanelSection } from "./BotOverviewCard";
 import { BotRepoAdder } from "./BotRepoAdder";
 import { BotSessionList } from "./BotSessionList";
 
-function Section({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+function Section({ id, title, action, children }: { id?: string; title: string; action?: ReactNode; children: ReactNode }) {
 	return (
-		<section className="flex flex-col gap-2" aria-label={title}>
+		<section id={id} className="flex flex-col gap-2" aria-label={title}>
 			<div className="flex min-h-7 items-center justify-between gap-2">
 				<h3 className="text-xs font-medium text-muted-foreground">{title}</h3>
 				{action}
@@ -43,7 +44,7 @@ function NameField({ bot }: { bot: Bot }) {
 		update.mutate({ botId: bot.id, name: next });
 	};
 	return (
-		<div className="flex min-w-0 flex-col gap-1">
+		<div className="flex w-full min-w-0 flex-col items-center gap-1">
 			<Input
 				aria-label={t("bots.name")}
 				value={name}
@@ -58,7 +59,7 @@ function NameField({ bot }: { bot: Bot }) {
 						event.currentTarget.blur();
 					}
 				}}
-				className="text-md font-semibold"
+				className="h-8 max-w-full border-transparent bg-transparent text-center text-lg font-semibold shadow-none hover:bg-accent/50 focus-visible:bg-accent/50"
 			/>
 			<ErrorText error={update.error ? apiErrorMessage(update.error, t("bots.saveFailed")) : undefined} />
 		</div>
@@ -79,6 +80,7 @@ function ObjectiveSection({ bot }: { bot: Bot }) {
 	const save = () => update.mutate({ botId: bot.id, objective: draft.trim() }, { onSuccess: () => setEditing(false) });
 	return (
 		<Section
+			id="bot-panel-objective"
 			title={t("bots.objective")}
 			action={!editing && objective ? <Button variant="ghost" size="xs" onClick={start}>{t("bots.edit")}</Button> : undefined}
 		>
@@ -117,6 +119,7 @@ function ReposSection({ bot }: { bot: Bot }) {
 	const setRepos = (repos: ReturnType<typeof botRepoInputs>) => replace.mutateAsync({ botId: bot.id, repos });
 	return (
 		<Section
+			id="bot-panel-repos"
 			title={t("bots.repos.title")}
 			action={
 				<BotRepoAdder
@@ -153,27 +156,37 @@ function ReposSection({ bot }: { bot: Bot }) {
 }
 
 /**
- * A bot's right panel: who it is (mascot, name, colour), the repos it works
- * in, the sessions it started, and its objective. Every field saves as it
- * changes, so quick create's defaults are each one step from being changed.
- * Deleting the bot is the sidebar row's, as removing a project is.
+ * A bot's details, in the same right rail as a session's: its look and name
+ * at the top (the look opens the character and colour picker), then its repos,
+ * the sessions it started, its objective and its agent. Every field saves as it
+ * changes. `focus` scrolls to the section the overview card was opened at.
  */
-export function BotPanel({ bot }: { bot: Bot }) {
+export function BotPanel({ bot, focus }: { bot: Bot; focus?: BotPanelSection }) {
 	const { t } = useTranslation();
 	const update = useUpdateBot();
 	const agent = bot.settings.orchestrator?.agent || bot.settings.worker?.agent;
+	const { character } = parseBotLook(bot.color);
+	const scrollRef = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		if (!focus) return;
+		scrollRef.current?.querySelector(`#bot-panel-${focus}`)?.scrollIntoView({ block: "start" });
+	}, [focus]);
 	return (
-		<div className="flex flex-col gap-6 p-4">
-			<div className="flex items-center gap-3">
-				<BotMascot color={bot.color} size="lg" label={bot.name} />
+		<div ref={scrollRef} className="flex flex-col gap-6 p-4">
+			<div className="flex flex-col items-center gap-1 text-center">
+				<BotLookPopover
+					name={bot.name}
+					look={bot.color}
+					size="lg"
+					mascotClassName="size-16"
+					disabled={update.isPending}
+					onChange={(color) => update.mutate({ botId: bot.id, color })}
+				/>
 				<NameField bot={bot} />
+				<span className="text-xs text-muted-foreground">{t(BOT_CHARACTER_LABEL_KEYS[character].name)}</span>
 			</div>
-			<Section title={t("bots.color")}>
-				<BotColorPicker value={bot.color} disabled={update.isPending} onChange={(color) => update.mutate({ botId: bot.id, color })} />
-				<ErrorText error={update.error ? apiErrorMessage(update.error, t("bots.saveFailed")) : undefined} />
-			</Section>
 			<ReposSection bot={bot} />
-			<Section title={t("bots.sessions.title")}>
+			<Section id="bot-panel-sessions" title={t("bots.sessions.title")}>
 				<BotSessionList botId={bot.id} homeSessionId={bot.homeSessionId} />
 			</Section>
 			<ObjectiveSection bot={bot} />
