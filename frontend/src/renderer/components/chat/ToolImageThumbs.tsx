@@ -7,7 +7,7 @@
  * inside the session's workspace has one: anything else draws no picture.
  */
 
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { ConversationActivity } from "../../types/conversation";
 import { mediaCrossOrigin } from "../../lib/file-media";
@@ -20,7 +20,7 @@ const IMAGE_PATH = /\.(?:png|jpe?g|gif|webp|avif|bmp|svg)$/i;
 export function toolImagePath(activity: ConversationActivity, sessionId: string): string | undefined {
 	if (activity.activityKind !== "mcp_tool" || activity.status !== "completed") return undefined;
 	const detail = activity.detail;
-	if (!detail || !Array.isArray(detail.content) || !JSON.stringify(detail.content).includes('"type":"image"')) return undefined;
+	if (!detail || !hasImageContent(detail.content)) return undefined;
 	const input = detail.input && typeof detail.input === "object" ? (detail.input as Record<string, unknown>) : {};
 	const locations = (detail as { locations?: unknown }).locations;
 	const located = Array.isArray(locations) ? (locations[0] as { path?: unknown } | undefined)?.path : undefined;
@@ -31,8 +31,27 @@ export function toolImagePath(activity: ConversationActivity, sessionId: string)
 	return workspaceRelative(path, detail.cwd, sessionId);
 }
 
-/** An Orchestrator worktree path: its root, the session it belongs to, and the rest. */
-const AO_WORKTREE = /^.*\/\.ao\/(?:[^/]+\/)*worktrees\/[^/]+\/([^/]+)(?:\/(.*))?$/;
+/**
+ * Whether a tool's result holds an image, by its shape: a result can be a whole file's
+ * text, so it is never serialized to look. Items are `{type: "image"}` or wrap one as
+ * `{type: "content", content: {type: "image"}}`.
+ */
+function hasImageContent(content: unknown): boolean {
+	if (!Array.isArray(content)) return false;
+	return content.some((item) => {
+		if (!item || typeof item !== "object") return false;
+		const record = item as { type?: unknown; content?: unknown };
+		if (record.type === "image") return true;
+		const inner = record.content as { type?: unknown } | undefined;
+		return Boolean(inner && typeof inner === "object" && inner.type === "image");
+	});
+}
+
+/**
+ * An Orchestrator worktree path: the session it belongs to, and the rest. A project
+ * orchestrator's worktree sits one level deeper, under `orchestrator/`.
+ */
+const AO_WORKTREE = /^.*\/\.ao\/(?:[^/]+\/)*worktrees\/[^/]+\/(?:orchestrator\/)?([^/]+)(?:\/(.*))?$/;
 
 /**
  * A path as this session's workspace names it, from its root. Another session's
@@ -87,7 +106,8 @@ export function ToolImageThumbsRow({
 }) {
 	const sessionId = useChatSessionId();
 	const cloud = Boolean(useChatArtifactFiles()?.cloud);
-	const paths = sessionId && !cloud ? toolImagePaths(activities, sessionId, max) : [];
+	// Looked up again only when the steps change, not on every live tick.
+	const paths = useMemo(() => (sessionId && !cloud ? toolImagePaths(activities, sessionId, max) : []), [activities, sessionId, cloud, max]);
 	if (paths.length === 0) return <>{children(false)}</>;
 	return (
 		// The line past the pictures is the row's too, as it is for a row without them.

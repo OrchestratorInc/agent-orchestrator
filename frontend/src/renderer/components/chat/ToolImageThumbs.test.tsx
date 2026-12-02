@@ -41,6 +41,15 @@ describe("toolImagePath", () => {
 		expect(toolImagePath(read(`${WT}/frontend/shot.png`, { cwd: `${WT}/frontend` }), "shop-1")).toBe("frontend/shot.png");
 	});
 
+	it("names an image in a project orchestrator's worktree, one level deeper", () => {
+		expect(toolImagePath(read("/Users/me/.ao/data/worktrees/shop/orchestrator/shop-orchestrator/shot.png"), "shop-orchestrator")).toBe("shot.png");
+	});
+
+	it("finds an image result without reading a text result's body", () => {
+		expect(toolImagePath(read(`${WT}/a.png`, { content: [{ type: "image", mimeType: "image/png" }] }), "shop-1")).toBe("a.png");
+		expect(toolImagePath(read(`${WT}/a.png`, { content: [{ type: "content", content: { type: "text", text: '"type":"image"' } }] }), "shop-1")).toBeUndefined();
+	});
+
 	it("names nothing for an image in another session's worktree", () => {
 		expect(toolImagePath(read("/Users/me/.ao/data/worktrees/shop/shop-2/shot.png"), "shop-1")).toBeUndefined();
 	});

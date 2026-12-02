@@ -601,20 +601,24 @@ function runKind(activity: ConversationActivity): RunKind | undefined {
 
 /** The mark for a run: the kind of step it holds most of. */
 function RunMark({ activities }: { activities: readonly ConversationActivity[] }) {
-	const counts = new Map<RunKind, number>();
-	for (const activity of activities) {
-		const kind = runKind(activity);
-		if (kind) counts.set(kind, (counts.get(kind) ?? 0) + 1);
-	}
-	let best: RunKind = "other";
-	let most = 0;
-	for (const kind of RUN_KIND_ORDER) {
-		const count = counts.get(kind) ?? 0;
-		if (count > most) {
-			best = kind;
-			most = count;
+	// Counted again only when the run's steps change, not on every live tick.
+	const best = useMemo(() => {
+		const counts = new Map<RunKind, number>();
+		for (const activity of activities) {
+			const kind = runKind(activity);
+			if (kind) counts.set(kind, (counts.get(kind) ?? 0) + 1);
 		}
-	}
+		let most: RunKind = "other";
+		let top = 0;
+		for (const kind of RUN_KIND_ORDER) {
+			const count = counts.get(kind) ?? 0;
+			if (count > top) {
+				most = kind;
+				top = count;
+			}
+		}
+		return most;
+	}, [activities]);
 	const Icon = RUN_KIND_ICON[best];
 	return <Icon aria-hidden="true" data-run-kind={best} className="size-3.5 shrink-0 text-muted-foreground/70" />;
 }
