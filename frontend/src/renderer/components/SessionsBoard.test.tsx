@@ -169,6 +169,7 @@ import { ArchiveModalHost } from "./ArchiveModalHost";
 import { SessionsBoard } from "./SessionsBoard";
 import { latestSessionArtifacts, toBoardSessionPresentation } from "./SessionsBoardAdapters";
 import { TooltipProvider } from "./ui/tooltip";
+import { useBoardViewStore } from "../stores/board-view-store";
 
 function renderBoard(projectId?: string) {
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -2532,3 +2533,31 @@ function terminatedSession(overrides: Partial<WorkspaceSession> = {}): Workspace
 		...overrides,
 	};
 }
+
+describe("SessionsBoard graph view", () => {
+	it("shows which session started which, a terminated parent included, and opens a session from its node", async () => {
+		workspaceQueryMock.mockReturnValue({
+			data: [workspaceWithSessions([
+				boardSession({ id: "p1-orchestrator", title: "the orchestrator", status: "terminated", kind: "orchestrator", isTerminated: true, kanbanColumn: "archive" }),
+				boardSession({ id: "s-child", title: "child worker", status: "working", kind: "worker", parentSessionId: "p1-orchestrator" }),
+			])],
+			isError: false,
+			isSuccess: true,
+		});
+		renderBoard("p1");
+
+		await userEvent.click(screen.getByRole("tab", { name: "Graph" }));
+		const graph = await screen.findByTestId("session-graph");
+		expect(within(graph).getByRole("button", { name: /the orchestrator.*Terminated/ })).toBeInTheDocument();
+		expect(within(graph).queryByRole("status")).not.toBeInTheDocument();
+		expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
+		await userEvent.click(within(graph).getByRole("button", { name: "child worker" }));
+		expect(navigateMock).toHaveBeenCalledWith({
+			to: "/projects/$projectId/sessions/$sessionId",
+			params: { projectId: "p1", sessionId: "s-child" },
+		});
+		// The choice is kept for the next visit; put the default back for other tests.
+		expect(useBoardViewStore.getState().view).toBe("graph");
+		act(() => useBoardViewStore.getState().setView("lanes"));
+	});
+});
