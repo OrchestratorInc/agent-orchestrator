@@ -278,3 +278,39 @@ func TestReportedPREventCarriesTheReportedURL(t *testing.T) {
 		t.Fatalf("reported PR payload = %s, want id and reportedPR %s", got[0].Payload, url)
 	}
 }
+
+// Resolving a thread from AO marks its comments resolved even when no thread
+// row exists, and the summary then reads the resolution from the comments, so
+// the comment change alone must name the session.
+func TestResolvingAThreadWithoutAThreadRowEmitsSessionNamedEvent(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "rt")
+	r, _ := s.CreateSession(ctx, sampleRecord("rt"))
+	now := time.Now().UTC().Truncate(time.Second)
+	url := "https://github.com/acme/repo/pull/12"
+	if err := s.WriteSCMObservation(ctx, domain.PullRequest{
+		URL: url, SessionID: r.ID, Number: 12, CI: domain.CIPassing, Review: domain.ReviewNone, Mergeability: domain.MergeMergeable,
+		Provider: "github", Host: "github.com", Repo: "acme/repo", UpdatedAt: now, StateChangedAt: now, ObservedAt: now, ReviewObservedAt: now,
+	}, nil, nil, nil,
+		[]domain.PullRequestComment{{ThreadID: "th-9", ID: "c-9", Author: "bob", File: "a.go", Line: 3, Body: "nit", CreatedAt: now}},
+		ports.ReviewWriteReplace); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []int{1, 0} {
+		base, err := s.LatestSeq(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.MarkPRReviewThreadResolved(ctx, url, "th-9"); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.EventsAfter(ctx, base, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != want || (want == 1 && (got[0].Type != cdc.EventPRUpdated || got[0].SessionID != string(r.ID))) {
+			t.Fatalf("resolve %d: events = %+v, want %d pr_updated naming %s", i+1, got, want, r.ID)
+		}
+	}
+}

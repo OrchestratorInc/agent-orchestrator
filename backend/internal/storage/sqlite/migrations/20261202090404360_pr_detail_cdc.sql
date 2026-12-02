@@ -5,8 +5,9 @@
 -- this adds the rest of the row the summary reads and the details, reviews and
 -- comments stored beside it. Each trigger compares only what the summary shows,
 -- never observation times, so a poll that rewrites the same values emits nothing.
--- Comment rows carry their thread's path and line, so thread rows need nothing
--- new; a thread's resolution already emits pr_review_thread_resolved.
+-- Comment rows carry their thread's path, line and resolution, so thread rows
+-- need nothing new. A comment's resolution is compared too: resolving a thread
+-- that has no thread row changes only its comments.
 DROP TRIGGER IF EXISTS pr_cdc_update;
 
 -- +goose StatementBegin
@@ -156,6 +157,7 @@ WHEN OLD.body IS NOT NEW.body
     OR OLD.is_bot IS NOT NEW.is_bot
     OR OLD.thread_id IS NOT NEW.thread_id
     OR OLD.review_id IS NOT NEW.review_id
+    OR OLD.resolved IS NOT NEW.resolved
 BEGIN
     INSERT INTO change_log (project_id, session_id, event_type, payload, created_at)
     SELECT s.project_id, p.session_id, 'pr_updated',
