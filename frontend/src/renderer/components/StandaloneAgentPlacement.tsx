@@ -1,19 +1,14 @@
-import * as Dialog from "@radix-ui/react-dialog";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Cloud, Laptop } from "@/components/app-icons";
 import { useCloudGate } from "../hooks/useCloudGate";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { STANDALONE_AGENTS_FEATURE } from "../lib/cloud-offering";
-import {
-	onboardingPanelClass,
-	onboardingPanelDescriptionClass,
-	onboardingPanelTitleClass,
-} from "../lib/onboarding-ui";
-import { cn } from "../lib/utils";
+import { centeredOnboardingDialogClass } from "../lib/onboarding-ui";
 import { useUiStore } from "../stores/ui-store";
 import { CLOUD_STANDALONE_WORKSPACE_ID, STANDALONE_WORKSPACE_ID } from "../types/workspace";
 import { CloseButton } from "./ui/close-button";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
 import { Pressable } from "./ui/pressable";
 
 /**
@@ -73,26 +68,18 @@ export function StandaloneAgentPlacement() {
 	);
 
 	return (
-		<Dialog.Root open={open} onOpenChange={setOpen}>
-			<Dialog.Portal>
-				<Dialog.Overlay className="dialog-overlay data-[state=open]:animate-overlay-in data-[state=closed]:animate-overlay-out" />
-				<Dialog.Content
-					className={cn(
-						"fixed left-1/2 top-1/2 z-overlay w-[min(560px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 border-0 bg-transparent p-0 shadow-none outline-none",
-						"data-[state=open]:animate-modal-in data-[state=closed]:animate-modal-out motion-reduce:animate-none",
-					)}
-				>
-					<div className={onboardingPanelClass}>
-						<Dialog.Title className={cn(onboardingPanelTitleClass, "pr-12")}>{t("home.newStandaloneAgent")}</Dialog.Title>
-						<Dialog.Description className={onboardingPanelDescriptionClass}>{t("standalone.placement.question")}</Dialog.Description>
-						<div className="grid grid-cols-2 gap-3 px-4 pb-4">
-							{tile("local", <Laptop className="size-6" aria-hidden="true" />, t("createProject.placementLocal"), t("standalone.placement.localDesc"), () => choose(STANDALONE_WORKSPACE_ID))}
-							{tile("cloud", <Cloud className="size-6" aria-hidden="true" />, t("createProject.placementCloud"), t("standalone.placement.cloudDesc"), () => choose(CLOUD_STANDALONE_WORKSPACE_ID))}
-						</div>
-						<CloseButton className="absolute right-3 top-3" aria-label={t("common.close")} onClick={() => setOpen(false)} />
-					</div>
-				</Dialog.Content>
-			</Dialog.Portal>
-		</Dialog.Root>
+		<Dialog open={open} onOpenChange={setOpen}>
+			<DialogContent className={centeredOnboardingDialogClass} showCloseButton={false}>
+				<DialogClose asChild>
+					<CloseButton floating aria-label={t("common.close")} />
+				</DialogClose>
+				<DialogTitle className="px-4 pr-12 pt-3 text-balance text-dialog-title font-semibold text-foreground">{t("home.newStandaloneAgent")}</DialogTitle>
+				<DialogDescription className="px-4 pr-12 pt-1 text-pretty text-control leading-5 text-muted-foreground">{t("standalone.placement.question")}</DialogDescription>
+				<div className="grid grid-cols-2 gap-3 px-4 pb-4 pt-4">
+					{tile("local", <Laptop className="size-6" aria-hidden="true" />, t("createProject.placementLocal"), t("standalone.placement.localDesc"), () => choose(STANDALONE_WORKSPACE_ID))}
+					{tile("cloud", <Cloud className="size-6" aria-hidden="true" />, t("createProject.placementCloud"), t("standalone.placement.cloudDesc"), () => choose(CLOUD_STANDALONE_WORKSPACE_ID))}
+				</div>
+			</DialogContent>
+		</Dialog>
 	);
 }
