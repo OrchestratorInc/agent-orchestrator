@@ -227,6 +227,7 @@ it("shows the same Use Tailscale switch, and turning it on turns access from you
 	await waitFor(() => expect(access).toHaveAttribute("aria-checked", "false"));
 	expect(tailscale).toHaveAttribute("aria-checked", "true");
 	expect(screen.getByText("Off while Use Tailscale is on.")).toBeVisible();
+	expect(screen.queryByText(/Cloudflare can read/)).toBeNull();
 	expect(fake.log).toContain("/api/v1/mobile/tailscale");
 });
 

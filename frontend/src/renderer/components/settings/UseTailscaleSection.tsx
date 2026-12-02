@@ -96,7 +96,7 @@ export function UseTailscaleRow({ icon }: { icon?: AppIcon }) {
 				<>
 					{t(
 						"mobile.useTailscale.help",
-						"Connect devices only over your tailnet. Nothing is opened to the internet.",
+						"Connect over your tailnet instead of the internet.",
 					)}
 					{note && (
 						<span className="mt-1 block" role="status">
