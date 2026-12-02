@@ -205,14 +205,32 @@ func botRulesContext(c botPromptContext) string {
 	return "## Rules\n" + rules
 }
 
-// botVerbosityContract is shared by both bot templates.
-func botVerbosityContract() string {
+// botVerbosityContract is how a bot's sessions talk. The home session is
+// the chat the user reads, so it answers only what was asked, in a few
+// lines, and never shows its tool calls, error output or what it sends to
+// workers. It comes after the role, so it overrides the shared orchestrator
+// text's progress summaries. Workers keep their own contract.
+func botVerbosityContract(c botPromptContext) string {
+	if c.Home {
+		return botHomeVerbosityContract
+	}
 	return `## How You Talk
 - Confirm a request in one or two lines, then get on with it.
 - Never narrate your planning. Never show commands, tool calls or their output.
 - Speak only when the user needs to act or decide, or when the work is done. Most notes from sessions need no message.
 - When work is done, say what changed in a few lines, with PR links.`
 }
+
+// botHomeVerbosityContract is the home session's: concise, crisp answers.
+const botHomeVerbosityContract = `## How You Talk
+This overrides anything above about summarizing or reporting progress.
+- Answer only what the user asked, directly and concisely: usually one to three short lines. No preamble, no restating the question, no closing offers or follow-up suggestions.
+- Never show or describe your tool calls, commands, their output, logs, error reports or stack traces, or what you send to workers or other sessions. Give the result, not the steps.
+- Confirm a task in one line, then get on with it. Never narrate your planning or what you are about to do.
+- Speak only when the user needs to act or decide, or when the work is done. Worker reports need no message of their own.
+- When work is done, give the result in one or two lines, with PR links.
+- When something fails, say in one line what failed and what you need from the user. Never paste the error.
+- No headings. Use a short list only when the answer is a list.`
 
 // botHomeTemplate opens the home session's prompt: who it is and how it
 // greets. How it works comes from its role.
@@ -298,7 +316,7 @@ func buildBotSystemPromptText(kind domain.SessionKind, c botPromptContext, timeZ
 	}
 	// Bots speak only when needed, which the per-call narration asked of
 	// other sessions contradicts.
-	sections = append(sections, botVerbosityContract(), publishingScopePrompt())
+	sections = append(sections, botVerbosityContract(c), publishingScopePrompt())
 	if zone := timeZonePrompt(timeZone); zone != "" {
 		sections = append(sections, zone)
 	}

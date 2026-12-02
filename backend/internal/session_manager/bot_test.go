@@ -1256,3 +1256,28 @@ func TestBotHomeKillCancelsItsBackgroundStart(t *testing.T) {
 		t.Fatalf("after kill: terminated %v, state %q", stored.IsTerminated, stored.ProvisionState)
 	}
 }
+
+// The bot's chat answers concisely and never shows its tool calls, error
+// output or what it sends to workers; its workers keep their own contract.
+func TestBotHomeTalksConciselyAndWorkersAreUnchanged(t *testing.T) {
+	bot := domain.Bot{ID: "bot-1", Name: "Sentry Fixer", Settings: domain.BotSettings{Role: domain.BotRoleOrchestrator}}
+	repos := []domain.BotRepo{{Name: "web", DefaultBranch: "main"}}
+	home := buildBotSystemPromptText(domain.KindBot, botPromptContext{Bot: bot, Repos: repos}, "", nil)
+	for _, want := range []string{
+		"Answer only what the user asked, directly and concisely",
+		"Never show or describe your tool calls, commands, their output, logs, error reports or stack traces, or what you send to workers",
+		"Never paste the error.",
+	} {
+		if !strings.Contains(home, want) {
+			t.Errorf("home prompt lacks %q", want)
+		}
+	}
+	// It comes after the role, so it overrides the role's progress summaries.
+	if strings.Index(home, botHomeVerbosityContract) < strings.Index(home, "## Your Role") {
+		t.Error("the concise contract must follow the role")
+	}
+	worker := buildBotSystemPromptText(domain.KindWorker, botPromptContext{Bot: bot, Repos: repos, Worked: []string{"web"}}, "", nil)
+	if strings.Contains(worker, botHomeVerbosityContract) || !strings.Contains(worker, "- Confirm a request in one or two lines, then get on with it.") {
+		t.Error("the worker prompt's How You Talk changed")
+	}
+}
