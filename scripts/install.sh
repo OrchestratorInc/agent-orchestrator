@@ -39,6 +39,8 @@ REPO_URL="${AO_INSTALL_BASE_URL:-https://github.com/OrchestratorInc/agent-orches
 API_URL="${AO_INSTALL_API_URL:-https://api.github.com/repos/OrchestratorInc/agent-orchestrator}"
 HOST_ROOT="${HOME:?HOME is not set}/.ao/host"
 BIN_DIR="${AO_INSTALL_BIN_DIR:-$HOME/.local/bin}"
+# Absolute, so the printed `<bin>/ao setup` and PATH line work from any folder.
+case "$BIN_DIR" in /*) ;; *) BIN_DIR="$(pwd)/$BIN_DIR" ;; esac
 
 if [ -t 2 ]; then
 	BOLD="$(printf '\033[1m')"; GREEN="$(printf '\033[32m')"; RED="$(printf '\033[31m')"; RESET="$(printf '\033[0m')"
@@ -56,7 +58,7 @@ bundle_sha=""
 while [ $# -gt 0 ]; do
 	case "$1" in
 		--nightly) channel=nightly ;;
-		--version) [ $# -ge 2 ] && [ -n "$2" ] || die "--version needs a value"; version="${2#v}"; channel=version; shift ;;
+		--version) [ $# -ge 2 ] || die "--version needs a value"; version="${2#v}"; [ -n "$version" ] || die "--version needs a value"; channel=version; shift ;;
 		--version=*) version="${1#--version=}"; version="${version#v}"; [ -n "$version" ] || die "--version needs a value"; channel=version ;;
 		--bundle) [ $# -ge 2 ] && [ -n "$2" ] || die "--bundle needs a file"; bundle="$2"; shift ;;
 		--bundle=*) bundle="${1#--bundle=}"; [ -n "$bundle" ] || die "--bundle needs a file" ;;
@@ -126,7 +128,18 @@ fetch() { # url output
 exists() { # url: a HEAD request, nothing downloaded
 	run_child curl -fsIL --retry 2 --connect-timeout 20 -o /dev/null "$1"
 }
-stop_child() { [ -z "$child" ] || kill "$child" 2>/dev/null || true; }
+# Signals the download and reaps it, so it neither keeps running nor lingers as a
+# zombie (a container without an init). One that ignores TERM is killed after 5 s.
+stop_child() {
+	[ -n "$child" ] || return 0
+	kill "$child" 2>/dev/null || { child=""; return 0; }
+	( sleep 5; kill -9 "$child" 2>/dev/null ) &
+	watchdog=$!
+	wait "$child" 2>/dev/null || true
+	kill "$watchdog" 2>/dev/null || true
+	wait "$watchdog" 2>/dev/null || true
+	child=""
+}
 
 # --- lock and staging under ~/.ao/host ------------------------------------
 umask 077
@@ -158,11 +171,14 @@ if ! ln -s "$$" "$lock" 2>/dev/null; then
 	kill -0 "$holder" 2>/dev/null && die "another install (pid $holder) is running; wait for it to finish"
 	# Stale: its installer is gone. Only one install may reclaim it: take a
 	# second lock the same way, check the holder again under it, then replace.
+	# The lock must still name the same dead pid: if it changed or went away,
+	# another install may hold it now, so remove nothing.
+	stale="$holder"
 	ln -s "$$" "$reclaim" 2>/dev/null || die "another install is reclaiming the lock at $lock; wait for it to finish (or, if none is running, remove $reclaim)"
 	holder="$(readlink "$lock" 2>/dev/null || true)"
-	if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then
+	if [ "$holder" != "$stale" ]; then
 		rm -f "$reclaim"
-		die "another install (pid $holder) is running; wait for it to finish"
+		die "the install lock at $lock changed while this install reclaimed it; run the install again"
 	fi
 	rm -f "$lock"
 	taken=true
@@ -250,10 +266,27 @@ fi
 # The verbose listing is split at the " -> " that follows a name from the plain
 # listing, so names and targets with spaces (or " -> " in them) are read whole; a
 # link line no name matches is refused. Hard links are refused: packages have none.
+# GNU tar lists one with type h; bsdtar lists it as a file, "<name> link to <target>",
+# found the same way (by a known name before " link to "), never by text alone.
+# A target counts as written, so a link's path can climb only before it descends:
+# no ".." after a real component, since a component may itself be a link that
+# resolves elsewhere. Nothing may be stored beneath a link either. Each link then
+# resolves from a real folder, through links that each stay inside: no hop leaves.
 tar -tvzf "$archive" > "$stage/vlist" || die "$asset is not a valid .tar.gz"
 awk -v list="$stage/list" '
 	BEGIN { while ((getline n < list) > 0) names[n] = 1 }
-	/^h/ || / link to / { bad = 1; exit }
+	/^h/ { bad = 1; exit }
+	/^-/ && index($0, " link to ") {
+		off = 0; rest = $0
+		while ((i = index(rest, " link to ")) > 0) {
+			pre = substr($0, 1, off + i - 1)
+			for (n in names) {
+				k = length(n)
+				if (length(pre) > k && substr(pre, length(pre) - k) == " " n) { bad = 1; exit }
+			}
+			off += i + 8; rest = substr(rest, i + 9)
+		}
+	}
 	/^l/ {
 		name = ""; target = ""; off = 0; rest = $0
 		while (name == "" && (i = index(rest, " -> ")) > 0) {
@@ -267,13 +300,21 @@ awk -v list="$stage/list" '
 		if (name == "" || target == "" || substr(target, 1, 1) == "/") { bad = 1; exit }
 		depth = split(name, parts, "/") - 1
 		n = split(target, steps, "/")
+		down = 0
 		for (j = 1; j <= n; j++) {
-			if (steps[j] == "..") depth--
-			else if (steps[j] != "." && steps[j] != "") depth++
+			if (steps[j] == "..") { if (down) { bad = 1; exit }; depth-- }
+			else if (steps[j] != "." && steps[j] != "") { down = 1; depth++ }
 			if (depth < 1) { bad = 1; exit }
 		}
+		sub(/\/$/, "", name); links[name] = 1
 	}
-	END { exit bad }
+	END {
+		if (bad) exit 1
+		for (n in names) {
+			m = split(n, parts, "/"); prefix = parts[1]
+			for (j = 2; j <= m; j++) { if (prefix in links) exit 1; prefix = prefix "/" parts[j] }
+		}
+	}
 ' "$stage/vlist" || die "$asset contains a hard link, or a link that points outside resources/; refusing to unpack it"
 mkdir "$stage/unpacked"
 tar -xzf "$archive" -C "$stage/unpacked"
@@ -307,6 +348,7 @@ runs_here "$resources/tmux/bin/tmux" -V
 host_real="$(cd "$HOST_ROOT" && pwd -P)"
 # A path with every link resolved (the file's own too), or nothing if it is missing.
 resolve_path() {
+	[ -n "$1" ] || return 0
 	p="$1"; hops=0
 	while [ -L "$p" ]; do
 		hops=$((hops + 1)); [ "$hops" -le 40 ] || return 0
@@ -338,9 +380,16 @@ ao_processes() {
 		done
 	else
 		command -v lsof >/dev/null 2>&1 || return 1
-		# lsof also exits 1 when nothing matches, so check it can read this shell first.
-		lsof -a -p "$$" -d txt -Fn 2>/dev/null | grep -q '^n/' || return 1
-		lsof -a -u "$(id -u)" -c ao -d txt -Fpn 2>/dev/null | awk '/^p/ { pid = substr($0, 2) } /^n\// { print pid " " substr($0, 2) }'
+		# Every program of this user, in one scan whose exit status counts. It always
+		# lists this shell, so a scan that fails or comes back without it is no
+		# inventory (lsof exits 1 when nothing matches, so -c would hide a failure).
+		scan="$(lsof -a -u "$(id -u)" -d txt -Fpcn 2>/dev/null)" || return 1
+		printf '%s\n' "$scan" | awk -v self="$$" '
+			/^p/ { pid = substr($0, 2); if (pid == self) seen = 1 }
+			/^c/ { cmd = substr($0, 2) }
+			/^n\// && (cmd == "ao" || substr(cmd, 1, 3) == "ao-") { print pid " " substr($0, 2) }
+			END { exit !seen }
+		'
 	fi
 }
 
@@ -481,7 +530,8 @@ $old
 	old_real="$host_real/releases/$name"
 	while IFS= read -r f; do
 		[ -n "$f" ] || continue
-		if grep -qF "$old/" "$f" 2>/dev/null || grep -qF "$old_real/" "$f" 2>/dev/null; then in_use_by_service=true; fi
+		# A systemd unit may name it through %h (the home folder).
+		if grep -qF "$old/" "$f" 2>/dev/null || grep -qF "$old_real/" "$f" 2>/dev/null || grep -qF "%h/.ao/host/releases/$name/" "$f" 2>/dev/null; then in_use_by_service=true; fi
 	done <<EOF
 $service_files
 EOF

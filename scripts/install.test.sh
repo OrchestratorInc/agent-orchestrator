@@ -15,14 +15,21 @@ unset AO_DATA_DIR AO_RUN_FILE AO_HOST_INSTALL_DIR AO_INSTALL_BIN_DIR XDG_CONFIG_
 export AO_PORT="${AO_TEST_PORT:-$((20000 + RANDOM % 20000))}"
 export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
 comma=""
+# Every daemon the test starts is stopped on exit, even when a check fails first.
+lport=$((AO_PORT + 2))   # the daemon started through an outside link
+oport=$((AO_PORT + 3))   # the daemon on another data dir
 cleanup() {
 	"$HOME/.local/bin/ao" stop >/dev/null 2>&1 || true
 	[[ -z "$comma" ]] || HOME="$comma" AO_PORT=$((AO_PORT + 1)) "$comma/.ao/host/current/resources/daemon/ao" stop >/dev/null 2>&1 || true
+	AO_PORT=$lport "$HOME/.ao/host/current/resources/daemon/ao" stop >/dev/null 2>&1 || true
+	AO_DATA_DIR="$root/otherdata" AO_RUN_FILE="$root/otherdata/running.json" AO_PORT=$oport "$HOME/.ao/host/current/resources/daemon/ao" stop >/dev/null 2>&1 || true
 	rm -rf "$root"
 }
 trap cleanup EXIT
 
 fail() { printf 'FAIL: %s\n' "$1" >&2; exit 1; }
+# A pid nothing runs as: a child this test started and reaped.
+dead_pid() { local p; sleep 0 & p=$!; wait "$p" 2>/dev/null || true; kill -0 "$p" 2>/dev/null && fail "pid $p still runs"; printf '%s' "$p"; }
 pass() { printf 'ok: %s\n' "$1"; }
 sha() { if command -v shasum >/dev/null; then shasum -a 256 "$1" | awk '{print $1}'; else sha256sum "$1" | awk '{print $1}'; fi; }
 digest="$(sha "$bundle")"
@@ -155,11 +162,12 @@ sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "d
 [[ ! -e "$HOME/.ao/host/.cli-install.lock" && ! -L "$HOME/.ao/host/.cli-install.lock" ]] || fail "left its lock behind"
 [[ ! -L "$HOME/.ao/host/.cli-install.lock.reclaim" ]] || fail "left its reclaim lock behind"
 # Another install already reclaiming a stale lock: fail closed, touch neither lock.
-ln -s 999999 "$HOME/.ao/host/.cli-install.lock"
-ln -s 999998 "$HOME/.ao/host/.cli-install.lock.reclaim"
+stale_pid="$(dead_pid)"
+ln -s "$stale_pid" "$HOME/.ao/host/.cli-install.lock"
+ln -s "$(dead_pid)" "$HOME/.ao/host/.cli-install.lock.reclaim"
 if sh "$installer" --bundle "$bundle" --sha256 "$digest" >"$root/reclaim.out" 2>&1; then fail "reclaimed a lock another install is reclaiming"; fi
 grep -q "another install is reclaiming the lock" "$root/reclaim.out" || { cat "$root/reclaim.out"; fail "reclaim message"; }
-[[ "$(readlink "$HOME/.ao/host/.cli-install.lock")" == 999999 ]] || fail "changed the lock while another install reclaims it"
+[[ "$(readlink "$HOME/.ao/host/.cli-install.lock")" == "$stale_pid" ]] || fail "changed the lock while another install reclaims it"
 rm -f "$HOME/.ao/host/.cli-install.lock" "$HOME/.ao/host/.cli-install.lock.reclaim"
 pass "install lock: live holder blocks, stale lock reclaimed once, released on exit"
 
@@ -269,7 +277,7 @@ kill "$alive"; wait "$alive" 2>/dev/null || true
 n1="$(find "$HOME/.ao/host/releases" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
 [[ "$n1" -eq $((n0 + 1)) ]] || fail "pruned while a daemon of unknown state was alive ($n0 -> $n1)"
 [[ "$out" == *"Kept older releases"* ]] || fail "no note that pruning was skipped"
-printf '{"pid": 999999, "port": 1, "startedAt": "2026-01-01T00:00:00Z"}\n' > "$HOME/.ao/running.json"
+printf '{"pid": %s, "port": 1, "startedAt": "2026-01-01T00:00:00Z"}\n' "$(dead_pid)" > "$HOME/.ao/running.json"
 sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "install with a stale run file"
 rm -f "$HOME/.ao/running.json"
 n2="$(find "$HOME/.ao/host/releases" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
@@ -334,7 +342,6 @@ sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "i
 l_first="$(readlink "$HOME/.ao/host/current")"
 mkdir -p "$root/linkbin"
 ln -s "$HOME/.ao/host/current/resources/daemon/ao" "$root/linkbin/ao"
-lport=$((AO_PORT + 2))
 AO_PORT=$lport "$root/linkbin/ao" serve --json >/dev/null 2>&1 || fail "ao serve through an outside link"
 AO_PORT=$lport sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "upgrade 1 (outside link)"
 AO_PORT=$lport sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "upgrade 2 (outside link)"
@@ -347,7 +354,7 @@ pass "daemon started through an outside link keeps its release"
 # release; once it stops, the next upgrade prunes it.
 sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "install before the data-dir check"
 d_first="$(readlink "$HOME/.ao/host/current")"
-other() { AO_DATA_DIR="$root/otherdata" AO_RUN_FILE="$root/otherdata/running.json" AO_PORT=$((AO_PORT + 3)) "$d_first/resources/daemon/ao" "$@"; }
+other() { AO_DATA_DIR="$root/otherdata" AO_RUN_FILE="$root/otherdata/running.json" AO_PORT=$oport "$d_first/resources/daemon/ao" "$@"; }
 mkdir -p "$root/otherdata"
 other serve --json >/dev/null 2>&1 || fail "ao serve on another data dir"
 [[ "$(ao status --json 2>/dev/null)" == *stopped* ]] || { other stop >/dev/null 2>&1; fail "the default ao status should not see the other daemon"; }
@@ -358,6 +365,12 @@ kept=true; [[ -d "$d_first" ]] || kept=false
 if [[ "$(uname -s)" == Darwin ]]; then
 	out="$(PATH="$root/nolsof:$PATH" sh "$installer" --bundle "$bundle" --sha256 "$digest" 2>&1)" || fail "upgrade with a failing lsof (other data dir)"
 	[[ "$out" == *"Kept older releases"* ]] || { other stop >/dev/null 2>&1; fail "pruned without a readable process table"; }
+	# An lsof that exits 0 with a scan missing this very shell is no inventory either.
+	mkdir -p "$root/emptylsof"
+	printf '#!/bin/sh\nexit 0\n' > "$root/emptylsof/lsof"
+	chmod +x "$root/emptylsof/lsof"
+	out="$(PATH="$root/emptylsof:$PATH" sh "$installer" --bundle "$bundle" --sha256 "$digest" 2>&1)" || fail "upgrade with an empty lsof scan (other data dir)"
+	[[ "$out" == *"Kept older releases"* ]] || { other stop >/dev/null 2>&1; fail "pruned on an lsof scan that missed this shell"; }
 fi
 other stop >/dev/null 2>&1 || true
 "$kept" || fail "pruned the release of a daemon on another data dir"
@@ -383,11 +396,32 @@ tar -xzf "$bundle" -C "$root/okspace"
 ln -s 'daemon' "$root/okspace/resources/a -> b"
 tar -czf "$root/okspace.tar.gz" -C "$root/okspace" resources
 sh "$installer" --bundle "$root/okspace.tar.gz" >"$root/okspace.out" 2>&1 || { cat "$root/okspace.out"; fail "refused a package with a safe link whose name has spaces and an arrow"; }
+ln -s 'daemon' "$root/okspace/resources/docs link to examples"
+tar -czf "$root/okspace2.tar.gz" -C "$root/okspace" resources
+sh "$installer" --bundle "$root/okspace2.tar.gz" >"$root/okspace2.out" 2>&1 || { cat "$root/okspace2.out"; fail "refused a safe link named like a hard-link listing"; }
+# A link may climb only before it descends: through a component that is itself a
+# link (up -> ../..), "up/../.." would resolve outside although its depth looks fine.
+mkdir -p "$root/hop/resources/a/b"
+ln -s '../..' "$root/hop/resources/a/b/up"
+ln -s 'up/../../ESC' "$root/hop/resources/a/b/x"
+tar -czf "$root/hop.tar.gz" -C "$root/hop" resources
+if sh "$installer" --bundle "$root/hop.tar.gz" >"$root/hop.out" 2>&1; then fail "accepted a link that climbs after descending"; fi
+grep -q "link that points outside resources/" "$root/hop.out" || { cat "$root/hop.out"; fail "climb-after-descend message"; }
 pass "links checked whole: spaced escape and hard link refused, spaced safe link accepted"
+
+# --version with only a "v" is refused like an empty one, in both spellings.
+for form in "--version v" "--version=v"; do
+	# shellcheck disable=SC2086 # the form is split on purpose
+	if sh "$installer" $form >"$root/vv.out" 2>&1; then fail "accepted $form"; fi
+	grep -q "version needs a value" "$root/vv.out" || { cat "$root/vv.out"; fail "$form message"; }
+done
+pass "--version v is refused"
 
 # 22. No .sha256 and an API that does not answer: says so, rather than "none published".
 mkdir -p "$root/rel/latest/download"
-ln -s "$bundle" "$root/rel/latest/download/$(basename "$bundle")"
+case "$(uname -s)" in Darwin) tos=darwin ;; *) tos=linux ;; esac
+case "$(uname -m)" in arm64|aarch64) tarch=arm64 ;; *) tarch=x64 ;; esac
+ln -s "$bundle" "$root/rel/latest/download/ao-host-$tos-$tarch.tar.gz"
 if AO_INSTALL_BASE_URL="file://$root/rel" AO_INSTALL_API_URL="file://$root/noapi" sh "$installer" >"$root/api.out" 2>&1; then fail "installed with no checksum"; fi
 grep -q "did not answer with its checksum" "$root/api.out" || { cat "$root/api.out"; fail "unanswered-API message"; }
 pass "an unanswered release API is reported as such"
