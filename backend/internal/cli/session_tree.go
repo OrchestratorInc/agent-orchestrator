@@ -141,3 +141,46 @@ started. --clear removes the link.`,
 	f.BoolVar(&jsonOut, "json", false, "Output as JSON")
 	return cmd
 }
+
+func newSessionSetChildrenCommand(ctx *commandContext) *cobra.Command {
+	return &cobra.Command{
+		Use:   "set-children <parent-id> <child-id>...",
+		Short: "Record that one session started several sessions",
+		Long: `Make <parent-id> the parent of every <child-id>: set-parent for many
+sessions at once. Each child is checked as set-parent checks it; one that is
+refused is reported and the others still move.`,
+		Args: func(_ *cobra.Command, args []string) error {
+			if len(args) < 2 {
+				return usageError{errors.New("set-children takes a parent session id and at least one child id")}
+			}
+			return nil
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			parent, err := normalizeSessionID(args[0])
+			if err != nil {
+				return err
+			}
+			failed := 0
+			for _, raw := range args[1:] {
+				child, err := normalizeSessionID(raw)
+				if err == nil {
+					err = ctx.patchJSON(cmd.Context(), "sessions/"+url.PathEscape(child)+"/parent", sessionSetParentRequest{ParentSessionID: parent}, nil)
+				}
+				if err != nil {
+					failed++
+					if _, werr := fmt.Fprintf(cmd.ErrOrStderr(), "%s: %v\n", raw, err); werr != nil {
+						return werr
+					}
+					continue
+				}
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s parent: %s\n", child, parent); err != nil {
+					return err
+				}
+			}
+			if failed > 0 {
+				return fmt.Errorf("%d of %d sessions were not moved", failed, len(args)-1)
+			}
+			return nil
+		},
+	}
+}
