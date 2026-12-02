@@ -219,6 +219,8 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	if (webLink) {
 		entries.push({ kind: "item", id: "session-copy-link", icon: <Link aria-hidden="true" />, label: t("command.copySessionLink"), onSelect: () => copyToClipboard(webLink) });
 	}
+	// For pasting into an orchestrator chat or an `ao` command.
+	entries.push({ kind: "item", id: "session-copy-id", icon: <Copy aria-hidden="true" />, label: t("command.copySessionId"), onSelect: () => copyToClipboard(session.id), accelerator: "i" });
 	if (onArchive) {
 		entries.push(
 			{ kind: "separator", id: "session-archive-sep" },
