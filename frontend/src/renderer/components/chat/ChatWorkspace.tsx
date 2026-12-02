@@ -6058,6 +6058,8 @@ export function Timeline({
 		node.scrollTop = Math.max(0, node.scrollTop + sourceRect.top - viewport.top - inset);
 		markWritten(node.scrollTop);
 		lastScrollTop.current = node.scrollTop;
+		// A jump is the reader moving: the next resize anchors at the message, not before it.
+		resizeRunAnchor.current = undefined;
 		flashChatMessage(source);
 		done();
 		return undefined;
