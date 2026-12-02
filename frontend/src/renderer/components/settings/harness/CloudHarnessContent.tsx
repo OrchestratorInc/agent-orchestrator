@@ -10,7 +10,7 @@ import { useCloudOrg } from "../../../hooks/useCloudOrg";
 import { providerConnectionsQueryKey, useProviderConnections } from "../../../hooks/useProviderConnections";
 import { CloudCpError, type CloudCpProviderConnection } from "../../../lib/cloud-cp";
 import { agentLabel, type AgentId } from "../../../lib/agent-options";
-import { CLOUD_AGENT_PROVIDERS, isCloudHarnessConnected } from "../../../lib/cloud-agents";
+import { CLOUD_AGENT_PROVIDERS, connectedCredentialType, isCloudHarnessConnected } from "../../../lib/cloud-agents";
 import { cn } from "../../../lib/utils";
 import { AgentAvatar } from "../../AgentAvatar";
 import { Button } from "../../ui/button";
@@ -20,9 +20,12 @@ import { CloudHarnessLoginPanel, type CloudHarness } from "../CloudHarnessLoginP
 import { SettingsRow } from "../SettingsRow";
 import { CloudAgentAccountsPanel } from "./CloudAgentAccountsPanel";
 import { CloudHarnessModelsPanel } from "./CloudHarnessModelsPanel";
-import { FOCUS_HIGHLIGHT_MS, HARNESS_TAB_CLASS, HARNESS_TABS_CLASS, HarnessDetailGroup, HarnessDetailRow, HarnessStateText, useWideLayout } from "./harness-ui";
+import { FOCUS_HIGHLIGHT_MS, HARNESS_TAB_CLASS, HARNESS_TABS_CLASS, HarnessDetailGroup, HarnessDetailRow, HarnessStatusDot, useWideLayout } from "./harness-ui";
 
 type CloudDetailTab = "account" | "models";
+
+/** Subscription logins, as isCloudSubscriptionAccount counts them: not an API key. */
+const CLOUD_SUBSCRIPTION_CREDENTIALS: ReadonlySet<string> = new Set(["oauth_token", "auth_json", "access_token"]);
 
 export function CloudHarnessContent({ focusAgentId, search, onDetailChange }: { focusAgentId?: string; search: string; onDetailChange?: (open: boolean) => void }) {
 	const { t } = useTranslation();
@@ -116,22 +119,36 @@ function CloudHarnessPages({ connections, focusAgentId, onDetailChange, orgId, s
 	// Only a harness whose release Cloud manages has a version to report; others
 	// run whatever their image ships (AO #9201 moves this to Cloud's answer).
 	const selectedVersioned = selected ? CLOUD_VERSIONED_HARNESSES.has(selected) : false;
-	const accountTab = (agentId: CloudHarness) => {
-		// With accounts the list logs in: it opens on adding one while there is none.
-		if (agentAccounts) return <CloudAgentAccountsPanel key={agentId} agent={agentId} addFirst={!selectedConnected}
-			onLoginPendingChange={(pending) => setPendingLoginAgent((current) => pending ? agentId : current === agentId ? null : current)} />;
-		// As on the local Account card, the login takes the status row's place while it is open.
-		return <HarnessDetailGroup title={t("settings.harness.account")}>
-			{loginAgent === agentId ? <CloudHarnessLoginPanel key={agentId} agent={agentId} onClose={() => setLoginAgent(null)} /> : <HarnessDetailRow
-				label={<HarnessStateText tone={selectedConnected ? "ok" : "off"}>{selectedConnected ? t("settings.harness.loggedIn") : t("settings.harness.cloudNotConnected")}</HarnessStateText>}
-				description={!selectedVersioned ? undefined : selectedVersion ? versionLabel(selectedVersion) : t("settings.harness.apiVersionNotReported")}
-			>
-				<Button type="button" data-harness-primary-action="" size="default" variant={selectedConnected ? "secondary" : undefined} className="min-w-20" onClick={() => setLoginAgent(agentId)}>
-					{selectedConnected ? t("settings.harness.refreshLogin") : t("settings.harness.login")}
-				</Button>
-			</HarnessDetailRow>}
-		</HarnessDetailGroup>;
+	// How the harness is logged in, worded as the local Account card says it.
+	const loginDescription = (agentId: CloudHarness) => {
+		const credentialType = connectedCredentialType(connections, agentId);
+		if (CLOUD_SUBSCRIPTION_CREDENTIALS.has(credentialType)) return t("settings.harness.signedInWithAccount");
+		if (credentialType === "api_key" || credentialType.endsWith("_api_key")) return t("settings.harness.usingApiKey");
+		return undefined;
 	};
+	// Laid out like the local Account tab: the version in its own Installation
+	// card, then the account.
+	const accountTab = (agentId: CloudHarness) => <div className="flex flex-col gap-6">
+		{selectedVersioned ? <HarnessDetailGroup title={t("settings.harness.installation")}>
+			<HarnessDetailRow label={t("settings.harness.installedVersion")}>
+				<span className="break-all font-mono text-xs text-settings-label">{selectedVersion ? versionLabel(selectedVersion) : t("settings.harness.versionUnavailable")}</span>
+			</HarnessDetailRow>
+		</HarnessDetailGroup> : null}
+		{/* With accounts the list logs in: it opens on adding one while there is none. */}
+		{agentAccounts ? <CloudAgentAccountsPanel key={agentId} agent={agentId} addFirst={!selectedConnected}
+			onLoginPendingChange={(pending) => setPendingLoginAgent((current) => pending ? agentId : current === agentId ? null : current)} />
+			// As on the local Account card, the login takes the status row's place while it is open.
+			: <HarnessDetailGroup title={t("settings.harness.account")}>
+				{loginAgent === agentId ? <CloudHarnessLoginPanel key={agentId} agent={agentId} onClose={() => setLoginAgent(null)} /> : <HarnessDetailRow
+					label={selectedConnected ? <span className="inline-flex items-center gap-2"><HarnessStatusDot tone="ok" />{t("settings.harness.loggedIn")}</span> : t("settings.harness.cloudNotConnected")}
+					description={selectedConnected ? loginDescription(agentId) : undefined}
+				>
+					<Button type="button" data-harness-primary-action="" size="default" variant={selectedConnected ? "secondary" : undefined} className="min-w-20" onClick={() => setLoginAgent(agentId)}>
+						{selectedConnected ? t("settings.harness.loginAgain") : t("settings.harness.login")}
+					</Button>
+				</HarnessDetailRow>}
+			</HarnessDetailGroup>}
+	</div>;
 
 	return (
 		<div ref={layoutRef} data-harness-detail="" className={cn("relative flex w-full min-w-0 max-w-full min-h-0 flex-1 flex-col overflow-hidden", split && "grid-rows-[minmax(0,1fr)]", split && "grid grid-cols-[minmax(14rem,16rem)_minmax(0,1fr)] items-stretch overflow-clip rounded-xl border border-border bg-(--color-bg-primary)")}>
