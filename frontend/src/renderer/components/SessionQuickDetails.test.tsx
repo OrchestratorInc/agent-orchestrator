@@ -451,6 +451,31 @@ describe("SessionQuickDetailsFloatingPanel and SessionQuickDetailsTrigger", () =
 		expect(onDismiss).toHaveBeenCalledTimes(1);
 	});
 
+	it("dismisses a floating card only on clicks inside its session, not elsewhere in the app", () => {
+		const onDismiss = vi.fn();
+		render(
+			<QueryClientProvider client={makeQueryClient()}>
+				<TooltipProvider>
+					<nav data-testid="app-sidebar"><button type="button">Another session</button></nav>
+					<div className="session-split">
+						<div data-testid="session-chat">Chat</div>
+						<SessionQuickDetailsFloatingPanel isOpen onDismiss={onDismiss} reserveSpace={false} sessionKey="s1">
+							<div>Card body</div>
+						</SessionQuickDetailsFloatingPanel>
+					</div>
+				</TooltipProvider>
+			</QueryClientProvider>,
+		);
+
+		// Switching sessions from the sidebar keeps the global panel open.
+		fireEvent.pointerDown(screen.getByRole("button", { name: "Another session" }));
+		expect(onDismiss).not.toHaveBeenCalled();
+		fireEvent.pointerDown(screen.getByText("Card body"));
+		expect(onDismiss).not.toHaveBeenCalled();
+		fireEvent.pointerDown(screen.getByTestId("session-chat"));
+		expect(onDismiss).toHaveBeenCalledTimes(1);
+	});
+
 	it("keeps quick details open globally by default across sessions while pausing behind an open right sidebar", () => {
 		expect(useUiStore.getState().isQuickDetailsOpen).toBe(true);
 

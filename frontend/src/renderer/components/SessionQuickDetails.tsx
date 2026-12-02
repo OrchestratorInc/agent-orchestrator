@@ -695,6 +695,11 @@ export function SessionQuickDetailsFloatingPanel({
 			const target = event.target as HTMLElement | null;
 			if (!target) return;
 			if (cardRef.current?.contains(target)) return;
+			// Only a click in this session's own area dismisses it. Quick Details is
+			// global, so a click elsewhere in the app (the sidebar switching to
+			// another session) must not turn it off for every session.
+			const area = cardRef.current?.closest(".session-split");
+			if (!area?.contains(target)) return;
 			if (target.closest('[data-testid="quick-details-trigger"], [data-telemetry-id="topbar.inspector"]')) return;
 			if (target.closest("[data-radix-popper-content-wrapper], [role='dialog'], [role='menu']")) return;
 			onDismiss();
