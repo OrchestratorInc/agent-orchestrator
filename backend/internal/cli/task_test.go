@@ -2519,6 +2519,8 @@ func TestTaskStartPrintsWhatItPicked(t *testing.T) {
 			[]string{"agent: codex", "model: agent default", "effort: low (project orchestrator effort)"}},
 		{"no project config", taskSession{Harness: "codex", Model: "gpt"}, nil, taskStartOptions{},
 			[]string{"agent: codex", "model: gpt", "effort: agent default"}},
+		{"model still being discovered", taskSession{Harness: "memcode", ModelPending: true}, nil, taskStartOptions{},
+			[]string{"agent: memcode", "model: pending", "effort: agent default"}},
 	}
 	for _, tc := range cases {
 		if got := taskPicks(tc.sess, tc.cfg, tc.opts); !reflect.DeepEqual(got, tc.want) {

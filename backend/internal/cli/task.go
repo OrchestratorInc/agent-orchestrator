@@ -495,11 +495,11 @@ func taskPicks(sess taskSession, cfg *projectConfig, opts taskStartOptions) []st
 		}
 		return what + ": " + value
 	}
-	return []string{
-		"agent: " + agent,
-		pick("model", sess.Model, role.AgentConfig.Model, cfg.AgentConfig.Model),
-		pick("effort", sess.Effort, role.AgentConfig.Effort, cfg.AgentConfig.Effort),
+	model := pick("model", sess.Model, role.AgentConfig.Model, cfg.AgentConfig.Model)
+	if sess.ModelPending {
+		model = "model: pending"
 	}
+	return []string{"agent: " + agent, model, pick("effort", sess.Effort, role.AgentConfig.Effort, cfg.AgentConfig.Effort)}
 }
 
 func (c *commandContext) createTask(ctx context.Context, project projectDetails, brief string, opts taskStartOptions) taskResult {
@@ -798,6 +798,7 @@ type taskSession struct {
 	CreatedAt      time.Time `json:"createdAt"`
 	Harness        string    `json:"harness"`
 	Model          string    `json:"model"`
+	ModelPending   bool      `json:"modelPending"`
 	Effort         string    `json:"effort"`
 	Mode           string    `json:"mode"`
 	IsTerminated   bool      `json:"isTerminated"`
