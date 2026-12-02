@@ -135,6 +135,11 @@ type Plan struct {
 	// codeRejected is the text the CLI shows when it rejects that code.
 	codePrompt   string
 	codeRejected string
+	// unsupportedScreens are texts of CLI screens a guided login has no
+	// reviewed step for. The hidden terminal offers no way to answer them, so
+	// a login that reaches one fails at once instead of waiting out its
+	// deadline.
+	unsupportedScreens []string
 	// accountFolders lets a guided method add an agent account: it runs in
 	// the account folder the account catalog describes, with that folder's
 	// arguments, and finishes on that folder's sign-in check (the CLI's own
