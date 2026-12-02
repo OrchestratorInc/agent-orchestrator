@@ -175,7 +175,7 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (domain.Bot, error
 		ID:        domain.BotID(s.newID()),
 		OwnerID:   domain.LocalBotOwnerID,
 		Name:      strings.TrimSpace(in.Name),
-		Color:     strings.TrimSpace(in.Color),
+		Color:     botColorOrDefault(in.Color),
 		Objective: strings.TrimSpace(in.Objective),
 		Settings:  in.Settings.Normalize(),
 		Runtime:   domain.BotRuntimeLocal,
@@ -195,11 +195,14 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (domain.Bot, error
 	if err := s.store.InsertBot(ctx, bot, repos); err != nil {
 		return domain.Bot{}, err
 	}
+	// Async: the bot answers once its home session exists; the session shows
+	// as starting until its agent is up, and as failed, for Retry, if it can't.
 	home, _, _, err := s.sessions.Spawn(ctx, ports.SpawnConfig{
 		Kind:                domain.KindBot,
 		BotID:               bot.ID,
 		DisplayName:         bot.Name,
 		DisplayNameExplicit: true,
+		Async:               true,
 	})
 	if err != nil {
 		return domain.Bot{}, s.abandon(ctx, bot.ID, err)
@@ -554,4 +557,12 @@ func uniqueRepoName(base string, taken map[string]bool) string {
 			return candidate
 		}
 	}
+}
+
+// botColorOrDefault is the chosen color, or the default blue when none is.
+func botColorOrDefault(color string) string {
+	if color = strings.TrimSpace(color); color != "" {
+		return color
+	}
+	return domain.DefaultBotColor
 }

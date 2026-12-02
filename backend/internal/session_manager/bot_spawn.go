@@ -53,7 +53,15 @@ func (m *Manager) spawnBot(ctx context.Context, cfg ports.SpawnConfig) (domain.S
 	if err != nil {
 		return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w", err)
 	}
-	defer releaseHarness()
+	// An async home start hands the harness to the background, which
+	// releases it when the start settles.
+	harnessHandedOff := false
+	defer func() {
+		if !harnessHandedOff {
+			releaseHarness()
+		}
+	}()
+	asyncHome := botHomeStartsInBackground(cfg)
 	if _, ok := m.agents.Agent(cfg.Harness); !ok {
 		return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w: %q", ErrUnknownHarness, cfg.Harness)
 	}
@@ -104,6 +112,11 @@ func (m *Manager) spawnBot(ctx context.Context, cfg ports.SpawnConfig) (domain.S
 	}
 	if len(resolved.repos) == 1 && cfg.Kind == domain.KindWorker {
 		seed.BotRepoID = resolved.repos[0].ID
+	}
+	// Visible from its first row: a view that opens the home session before
+	// its agent is up reads it as starting, not as ready with no controller.
+	if asyncHome {
+		seed.ProvisionState = domain.SessionProvisionProvisioning
 	}
 	var rec domain.SessionRecord
 	if cfg.ClientRequestID != "" {
@@ -158,6 +171,26 @@ func (m *Manager) spawnBot(ctx context.Context, cfg ports.SpawnConfig) (domain.S
 		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnSystemPrompt, err)
 	}
 	m.markFreshSessionStatusReady(id)
+
+	if asyncHome {
+		started, err := m.setProvisionState(ctx, id, domain.SessionProvisionProvisioning, "")
+		if err != nil {
+			m.cleanupArtifactDir(id)
+			m.rollbackSpawnSeedRowAfterFailure(ctx, id)
+			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnCreate, err)
+		}
+		harnessHandedOff = true
+		m.startBotInBackground(ctx, botChatLaunch{
+			cfg:              cfg,
+			src:              src,
+			record:           started,
+			prompt:           prompt,
+			systemPrompt:     systemPrompt,
+			systemPromptFile: systemPromptFile,
+			async:            true,
+		}, releaseHarness)
+		return started, len(prompt), len(systemPrompt), nil
+	}
 
 	created := BeginSpawnStep(ctx, SpawnStepWorktree)
 	_, err = m.botWorkspace().Ensure(ctx, src.Folder, src.WorkRepos())
@@ -337,6 +370,9 @@ type botChatLaunch struct {
 	prompt           string
 	systemPrompt     string
 	systemPromptFile string
+	// async is a start that already answered the caller: a failure keeps the
+	// session and its folder, marked failed, for Retry, instead of ending it.
+	async bool
 }
 
 // launchBotChat starts a new bot session's chat controller, marks it spawned
@@ -347,6 +383,9 @@ func (m *Manager) launchBotChat(ctx context.Context, in botChatLaunch) (domain.S
 	fail := func(stage, err error, controller bool) (domain.SessionRecord, error) {
 		if controller {
 			m.stopChatAfterSpawnFailure(ctx, id)
+		}
+		if in.async {
+			return domain.SessionRecord{}, wrapSpawnStage(id, stage, agentlaunch.RedactError(err, in.src.Env))
 		}
 		m.rollbackBotSpawnWorkspace(ctx, in.src)
 		m.markSpawnFailedTerminatedAfterFailure(ctx, id, true)
@@ -453,4 +492,144 @@ func (m *Manager) launchBotChat(ctx context.Context, in botChatLaunch) (domain.S
 // errBotSession wraps a refusal of an operation bot sessions do not have.
 func errBotSession(operation string, id domain.SessionID) error {
 	return fmt.Errorf("%s %s: %w", operation, id, ErrBotSessionUnsupported)
+}
+
+// botHomeStartsInBackground reports whether a spawn is a bot's home session
+// whose caller asked not to wait for its agent: the bot is created at once
+// and its home session shows as starting until the agent is up.
+func botHomeStartsInBackground(cfg ports.SpawnConfig) bool {
+	return cfg.Async && cfg.Kind == domain.KindBot && cfg.ClientRequestID == "" && len(cfg.Attachments) == 0
+}
+
+// startBotInBackground finishes a bot session's start after the caller has
+// its record: the folder and repo copies, their setup, then the agent. It owns
+// release, the harness use the spawn began.
+func (m *Manager) startBotInBackground(ctx context.Context, in botChatLaunch, release func()) {
+	var setup []string
+	for _, repo := range in.src.Repos {
+		setup = append(setup, repo.Setup.PostCreate...)
+	}
+	bg, cancel := context.WithTimeout(m.backgroundContext, postCreateBudget(asyncChatSpawnBudget, setup))
+	bg = carrySpawnTrace(ctx, bg)
+	// Registered like a project session's background start, so Kill (and so
+	// a bot delete) cancels it and waits for it before tearing the session
+	// down and removing its folder: nothing writes there afterwards.
+	id := in.record.ID
+	run := &asyncChatSpawnRun{cancel: cancel, done: make(chan struct{})}
+	m.asyncChatSpawnsMu.Lock()
+	m.asyncChatSpawns[id] = run
+	m.asyncChatSpawnsMu.Unlock()
+	m.runInBackground(func() {
+		defer func() {
+			release()
+			cancel()
+			m.asyncChatSpawnsMu.Lock()
+			if m.asyncChatSpawns[id] == run {
+				delete(m.asyncChatSpawns, id)
+			}
+			close(run.done)
+			m.asyncChatSpawnsMu.Unlock()
+		}()
+		if err := m.runBotStart(bg, in); err != nil {
+			m.failAsyncChatSpawn(bg, id, err)
+		}
+	})
+}
+
+// runBotStart makes a bot session's folder and repo copies, runs their setup
+// and starts its agent, then marks the session ready.
+func (m *Manager) runBotStart(ctx context.Context, in botChatLaunch) error {
+	id := in.record.ID
+	// A kill cancels the start; stop before the next write.
+	if err := ctx.Err(); err != nil {
+		return wrapSpawnStage(id, ErrSpawnCreate, err)
+	}
+	created := BeginSpawnStep(ctx, SpawnStepWorktree)
+	_, err := m.botWorkspace().Ensure(ctx, in.src.Folder, in.src.WorkRepos())
+	created(err)
+	if err != nil {
+		return wrapSpawnStage(id, ErrWorkspaceCreate, err)
+	}
+	if err := ctx.Err(); err != nil {
+		return wrapSpawnStage(id, ErrSpawnCreate, err)
+	}
+	provisioned := BeginSpawnStep(ctx, SpawnStepSetup)
+	err = m.provisionBotRepos(ctx, in.src, nil)
+	provisioned(err)
+	if err != nil {
+		return wrapSpawnStage(id, ErrWorkspaceProvision, err)
+	}
+	if err := ctx.Err(); err != nil {
+		return wrapSpawnStage(id, ErrSpawnCreate, err)
+	}
+	started := BeginSpawnStep(ctx, SpawnStepAgentStart)
+	_, err = m.launchBotChat(ctx, in)
+	started(err)
+	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return wrapSpawnStage(id, ErrSpawnCreate, err)
+	}
+	if _, err := m.setProvisionState(ctx, id, domain.SessionProvisionReady, ""); err != nil {
+		return wrapSpawnStage(id, ErrSpawnCommit, err)
+	}
+	return nil
+}
+
+// retryFailedBotStart starts again a bot session whose start in the
+// background failed, rebuilt from its record and its bot as they are now. It
+// waits for the start; a failure is recorded on the session again.
+func (m *Manager) retryFailedBotStart(ctx context.Context, rec domain.SessionRecord) (RestoreResult, error) {
+	id := rec.ID
+	if m.chat == nil {
+		return RestoreResult{}, fmt.Errorf("retry start %s: %w", id, ports.ErrChatUnsupported)
+	}
+	if m.chat.HasLiveChatController(id) {
+		ready, err := m.setProvisionState(ctx, id, domain.SessionProvisionReady, "")
+		return RestoreResult{Session: ready, Mode: RestoreModeNative}, err
+	}
+	src, err := m.sessionSource(ctx, rec)
+	if err != nil {
+		return RestoreResult{}, fmt.Errorf("retry start %s: %w", id, err)
+	}
+	var setup []string
+	for _, repo := range src.Repos {
+		setup = append(setup, repo.Setup.PostCreate...)
+	}
+	// Detached from the request, like the first start: a closed browser must
+	// not leave the session half started.
+	startCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), postCreateBudget(asyncChatSpawnBudget, setup))
+	defer cancel()
+	if _, err := m.setProvisionState(startCtx, id, domain.SessionProvisionProvisioning, ""); err != nil {
+		return RestoreResult{}, err
+	}
+	systemPrompt, err := m.botSystemPrompt(startCtx, src, id, rec.RequestedOutput, true)
+	if err != nil {
+		m.failAsyncChatSpawn(startCtx, id, wrapSpawnStage(id, ErrSpawnPrompt, err))
+		return RestoreResult{}, err
+	}
+	systemPromptFile, err := m.prepareSystemPromptFile(id, rec.Harness, systemPrompt)
+	if err != nil {
+		m.failAsyncChatSpawn(startCtx, id, wrapSpawnStage(id, ErrSpawnSystemPrompt, err))
+		return RestoreResult{}, err
+	}
+	cfg := ports.SpawnConfig{
+		Kind:    rec.Kind,
+		Harness: rec.Harness,
+		AgentConfig: ports.AgentConfig{
+			Permissions: rec.Metadata.Permissions,
+			Model:       rec.Metadata.Model,
+			Effort:      rec.Metadata.Effort,
+		},
+		AgentConfigResolved: true,
+	}
+	if err := m.runBotStart(startCtx, botChatLaunch{
+		cfg: cfg, src: src, record: rec, systemPrompt: systemPrompt, systemPromptFile: systemPromptFile, async: true,
+	}); err != nil {
+		m.failAsyncChatSpawn(startCtx, id, err)
+		return RestoreResult{}, err
+	}
+	ready, err := m.getRecord(startCtx, id)
+	return RestoreResult{Session: ready, Mode: RestoreModeNative}, err
 }

@@ -391,6 +391,8 @@ type ListSessionsQuery struct {
 	Limit            int    `query:"limit,omitempty" minimum:"1" maximum:"200" description:"Page size. When set, sessions are ordered pinned first, then most recently updated, and nextCursor resumes the list. When omitted, every match is returned."`
 	Cursor           string `query:"cursor,omitempty" description:"Opaque cursor returned by the previous page. Requires limit."`
 	PRState          string `query:"prState,omitempty" enum:"open,draft,merged,closed" description:"Keep sessions owning a pull request in this state. The list is then ordered by when each session's newest such PR reached the state, and the response echoes prState and carries total."`
+	BotID            string `query:"botId,omitempty" description:"Keep the sessions of this bot, its home session included."`
+	ParentSessionID  string `query:"parentSessionId,omitempty" description:"Keep the sessions this session started."`
 }
 
 // CleanupSessionsQuery is the query string accepted by POST /api/v1/sessions/cleanup.
@@ -716,7 +718,10 @@ type SpawnSessionRequest struct {
 	IssueID   domain.IssueID   `json:"issueId,omitempty"`
 	// ParentSessionID is supplied by `ao spawn` inside an AO session. The daemon
 	// validates it before deriving inherited worker settings.
-	ParentSessionID domain.SessionID       `json:"parentSessionId,omitempty"`
+	ParentSessionID domain.SessionID `json:"parentSessionId,omitempty"`
+	// Repos names the bot repos a bot's worker works in (`ao spawn --repo`).
+	// The bot is the parent session's; every name must be one of its repos.
+	Repos           []string               `json:"repos,omitempty" maxItems:"64" description:"Bot repo names the worker works in. Requires parentSessionId, the bot session that starts the worker."`
 	TrackerProvider domain.TrackerProvider `json:"trackerProvider,omitempty" enum:"github,gitlab"`
 	Kind            domain.SessionKind     `json:"kind,omitempty" enum:"worker,orchestrator"`
 	Harness         domain.AgentHarness    `json:"harness,omitempty" enum:"claude-code,codex,aider,opencode,opencode-v2,grok,droid,amp,agy,crush,cursor,qwen,gemini,copilot,goose,auggie,continue,devin,cline,kimi,muse,kiro,kilocode,vibe,pi,kimchi,omp,fx,prime-agent,autohand,unreal-agent,codewhale,mimo-code,minimax-code,deepseek-harness,openhands,command-code,mastra-code,docker-agent,memcode,hermes,stakpak,open-interpreter,tau"`
@@ -5457,4 +5462,75 @@ type PressSessionDeviceButtonRequest struct {
 // CloseSessionDeviceRequest releases the session's device.
 type CloseSessionDeviceRequest struct {
 	Shutdown bool `json:"shutdown,omitempty" description:"Also power the simulator or emulator off."`
+}
+
+// BotIDParam is the {botId} path parameter of the /bots/{botId} routes.
+type BotIDParam struct {
+	BotID string `path:"botId" description:"Bot identifier."`
+}
+
+// BotRepoRequest adds one existing local repo to a bot.
+type BotRepoRequest struct {
+	// Name is what `ao spawn --repo` uses. Empty derives it from the folder.
+	Name  string              `json:"name,omitempty" maxLength:"64" description:"Name workers use with ao spawn --repo. Empty derives it from the folder name."`
+	Path  string              `json:"path" maxLength:"4096" description:"Absolute path of a local git repository."`
+	Setup domain.BotRepoSetup `json:"setup,omitempty"`
+}
+
+// CreateBotRequest is the body of POST /api/v1/bots.
+type CreateBotRequest struct {
+	Name      string              `json:"name" maxLength:"64"`
+	Color     string              `json:"color,omitempty" maxLength:"32" description:"Palette token, such as violet. Defaults to blue."`
+	Objective string              `json:"objective,omitempty" maxLength:"4096"`
+	Settings  *domain.BotSettings `json:"settings,omitempty"`
+	Repos     []BotRepoRequest    `json:"repos,omitempty" maxItems:"64"`
+}
+
+// UpdateBotRequest is the body of PATCH /api/v1/bots/{botId}. Omitted fields
+// are left as they are; settings replace the bot's settings as a whole.
+type UpdateBotRequest struct {
+	Name      *string             `json:"name,omitempty" maxLength:"64"`
+	Color     *string             `json:"color,omitempty" maxLength:"32"`
+	Objective *string             `json:"objective,omitempty" maxLength:"4096"`
+	Settings  *domain.BotSettings `json:"settings,omitempty"`
+}
+
+// ReplaceBotReposRequest is the body of PUT /api/v1/bots/{botId}/repos.
+type ReplaceBotReposRequest struct {
+	Repos []BotRepoRequest `json:"repos" maxItems:"64"`
+}
+
+// BotRepoResponse is one repo of a bot.
+type BotRepoResponse struct {
+	ID            string              `json:"id"`
+	Name          string              `json:"name"`
+	Path          string              `json:"path"`
+	OriginURL     string              `json:"originUrl,omitempty"`
+	DefaultBranch string              `json:"defaultBranch,omitempty"`
+	Setup         domain.BotRepoSetup `json:"setup"`
+	AddedAt       time.Time           `json:"addedAt"`
+}
+
+// BotResponse is a bot with its repos.
+type BotResponse struct {
+	ID            string             `json:"id"`
+	Name          string             `json:"name"`
+	Color         string             `json:"color"`
+	Objective     string             `json:"objective,omitempty"`
+	Settings      domain.BotSettings `json:"settings"`
+	Runtime       string             `json:"runtime"`
+	HomeSessionID string             `json:"homeSessionId,omitempty"`
+	Repos         []BotRepoResponse  `json:"repos"`
+	CreatedAt     time.Time          `json:"createdAt"`
+	UpdatedAt     time.Time          `json:"updatedAt"`
+}
+
+// BotEnvelope wraps one bot.
+type BotEnvelope struct {
+	Bot BotResponse `json:"bot"`
+}
+
+// ListBotsResponse is the body of GET /api/v1/bots.
+type ListBotsResponse struct {
+	Bots []BotResponse `json:"bots"`
 }

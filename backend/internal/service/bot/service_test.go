@@ -22,13 +22,31 @@ type fakeStore struct {
 	repos      map[domain.BotID][]domain.BotRepo
 	sessions   []domain.SessionRecord
 	deleted    []domain.BotID
+	// uniqueNames turns on the store's unique (owner, name) index.
+	uniqueNames bool
 }
 
 func newFakeStore() *fakeStore {
 	return &fakeStore{bots: map[domain.BotID]domain.Bot{}, repos: map[domain.BotID][]domain.BotRepo{}}
 }
 
+// nameTaken is the store's unique (owner, name) index.
+func (f *fakeStore) nameTaken(bot domain.Bot) bool {
+	if !f.uniqueNames {
+		return false
+	}
+	for id, other := range f.bots {
+		if id != bot.ID && other.OwnerID == bot.OwnerID && other.Name == bot.Name {
+			return true
+		}
+	}
+	return false
+}
+
 func (f *fakeStore) InsertBot(_ context.Context, bot domain.Bot, repos []domain.BotRepo) error {
+	if f.nameTaken(bot) {
+		return domain.ErrBotNameExists
+	}
 	f.bots[bot.ID] = bot
 	f.repos[bot.ID] = repos
 	return nil
@@ -53,6 +71,9 @@ func (f *fakeStore) UpdateBot(_ context.Context, bot domain.Bot) (bool, error) {
 	old, ok := f.bots[bot.ID]
 	if !ok {
 		return false, nil
+	}
+	if f.nameTaken(bot) {
+		return false, domain.ErrBotNameExists
 	}
 	bot.HomeSessionID = old.HomeSessionID
 	f.bots[bot.ID] = bot
@@ -289,6 +310,19 @@ func TestCreateStartsHomeSessionAndNamesRepos(t *testing.T) {
 	}
 	if strings.Join(names, ",") != "web,web-2,api" {
 		t.Fatalf("repo names = %v", names)
+	}
+}
+
+func TestCreateDefaultsColorToBlue(t *testing.T) {
+	svc, store, _ := newTestService(t)
+	for _, color := range []string{"", "  "} {
+		bot, err := svc.Create(context.Background(), CreateInput{Name: "b" + color, Color: color})
+		if err != nil {
+			t.Fatalf("Create with color %q: %v", color, err)
+		}
+		if bot.Color != domain.DefaultBotColor || store.bots[bot.ID].Color != "blue" {
+			t.Fatalf("color %q stored as %q, want blue", color, store.bots[bot.ID].Color)
+		}
 	}
 }
 
@@ -718,5 +752,55 @@ func TestASettingsChangeWaitsForTheNextMessage(t *testing.T) {
 	text, _, err := svc.PrepareTurnContext(ctx, bot.HomeSessionID)
 	if err != nil || !strings.Contains(text, "Never push to main.") {
 		t.Fatalf("next message context = %q, %v", text, err)
+	}
+}
+
+// A role change waits for the user's next message like any settings change,
+// and that message carries the new role.
+func TestRoleChangeRidesOnTheNextMessage(t *testing.T) {
+	svc, _, sessions := newTestService(t)
+	ctx := context.Background()
+	bot, err := svc.Create(ctx, CreateInput{Name: "b", Repos: []RepoInput{{Path: "/src/web"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := bot.Settings
+	settings.Role = domain.BotRoleSpecialist
+	settings.RoleDetail = "Fix flaky tests"
+	updated, err := svc.Update(ctx, bot.ID, UpdateInput{Settings: &settings})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Settings.Role != domain.BotRoleSpecialist || updated.Settings.RoleDetail != "Fix flaky tests" {
+		t.Fatalf("settings = %+v", updated.Settings)
+	}
+	if len(sessions.sent[bot.HomeSessionID]) != 0 {
+		t.Fatalf("role change sent a message: %q", sessions.sent[bot.HomeSessionID])
+	}
+	text, _, err := svc.PrepareTurnContext(ctx, bot.HomeSessionID)
+	if err != nil || !strings.Contains(text, "You are a Specialist. Your one job: Fix flaky tests") {
+		t.Fatalf("next message context = %q, %v", text, err)
+	}
+	bad := updated.Settings
+	bad.Role = domain.BotRoleCustom
+	bad.RoleDetail = ""
+	if _, err := svc.Update(ctx, bot.ID, UpdateInput{Settings: &bad}); !errors.Is(err, domain.ErrInvalidBotSettings) {
+		t.Fatalf("custom role without text err = %v", err)
+	}
+}
+
+// Create does not wait for the home session's agent: it asks for an async
+// spawn and answers with the home session as soon as it exists.
+func TestCreateStartsTheHomeAgentInTheBackground(t *testing.T) {
+	svc, _, fake := newTestService(t)
+	bot, err := svc.Create(context.Background(), CreateInput{Name: "Ship", Repos: []RepoInput{{Path: "/src/web"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.spawned) != 1 || !fake.spawned[0].Async || fake.spawned[0].Kind != domain.KindBot {
+		t.Fatalf("home spawn = %+v, want one async bot spawn", fake.spawned)
+	}
+	if bot.HomeSessionID == "" {
+		t.Fatal("create answered without the home session id")
 	}
 }

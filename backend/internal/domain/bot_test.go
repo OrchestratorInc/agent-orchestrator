@@ -66,3 +66,32 @@ func TestBotSettingsNormalizeStampsVersion(t *testing.T) {
 		t.Fatalf("Normalize().Version = %d, want %d", got, BotSettingsVersion)
 	}
 }
+
+func TestBotSettingsRole(t *testing.T) {
+	long := strings.Repeat("x", MaxBotRoleDetailLength+1)
+	cases := []struct {
+		name string
+		s    BotSettings
+		ok   bool
+	}{
+		{"unset", BotSettings{}, true},
+		{"orchestrator", BotSettings{Role: BotRoleOrchestrator}, true},
+		{"specialist without job", BotSettings{Role: BotRoleSpecialist}, true},
+		{"specialist with job", BotSettings{Role: BotRoleSpecialist, RoleDetail: "Fix flaky tests"}, true},
+		{"quick", BotSettings{Role: BotRoleQuick}, true},
+		{"custom", BotSettings{Role: BotRoleCustom, RoleDetail: "Review every PR"}, true},
+		{"custom without text", BotSettings{Role: BotRoleCustom, RoleDetail: "  "}, false},
+		{"unknown", BotSettings{Role: "manager"}, false},
+		{"detail too long", BotSettings{Role: BotRoleSpecialist, RoleDetail: long}, false},
+	}
+	for _, tc := range cases {
+		err := tc.s.Validate()
+		if (err == nil) != tc.ok || (err != nil && !errors.Is(err, ErrInvalidBotSettings)) {
+			t.Errorf("%s: err = %v, want ok=%v", tc.name, err, tc.ok)
+		}
+	}
+	got := BotSettings{Role: " specialist ", RoleDetail: "  Fix flaky tests\n"}.Normalize()
+	if got.Role != BotRoleSpecialist || got.RoleDetail != "Fix flaky tests" {
+		t.Fatalf("normalized = %+v", got)
+	}
+}

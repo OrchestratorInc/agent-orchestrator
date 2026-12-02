@@ -40,11 +40,17 @@ const BotSettingsVersion = 1
 
 // Bot field bounds, in bytes.
 const (
-	MaxBotNameLength      = 64
-	MaxBotColorLength     = 32
+	MaxBotNameLength  = 64
+	MaxBotColorLength = 32
+	// DefaultBotColor is the color a bot gets when none is chosen: the blue
+	// of the bot icon.
+	DefaultBotColor       = "blue"
 	MaxBotObjectiveLength = 4 << 10
 	MaxBotRulesLength     = 16 << 10
-	MaxBotRepoNameLength  = 64
+	// MaxBotRoleDetailLength bounds a role's detail: a Specialist's job or
+	// the text of a custom role.
+	MaxBotRoleDetailLength = 4 << 10
+	MaxBotRepoNameLength   = 64
 )
 
 // Bot validation and lookup errors.
@@ -100,6 +106,36 @@ type BotSettings struct {
 	// AskBeforeSessions is how many sessions the bot may start before it asks
 	// the user. Zero means the default.
 	AskBeforeSessions int `json:"askBeforeSessions,omitempty"`
+	// Role is how the bot works; empty means unset, and the bot picks the
+	// role that fits each task. Only the bot's prompt reads it.
+	Role BotRole `json:"role,omitempty" enum:"orchestrator,specialist,quick,custom"`
+	// RoleDetail is a Specialist's one job, or the text of a custom role.
+	RoleDetail string `json:"roleDetail,omitempty"`
+}
+
+// BotRole is how a bot works. The zero value is unset.
+type BotRole string
+
+// Bot roles.
+const (
+	// BotRoleOrchestrator plans a goal, splits it into sessions across repos
+	// and keeps them in step.
+	BotRoleOrchestrator BotRole = "orchestrator"
+	// BotRoleSpecialist works its one job, with no coordination layer.
+	BotRoleSpecialist BotRole = "specialist"
+	// BotRoleQuick runs each request as a single worker session, with no plan.
+	BotRoleQuick BotRole = "quick"
+	// BotRoleCustom follows the user's own description in RoleDetail.
+	BotRoleCustom BotRole = "custom"
+)
+
+// Valid reports whether r is unset or a known role.
+func (r BotRole) Valid() bool {
+	switch r {
+	case "", BotRoleOrchestrator, BotRoleSpecialist, BotRoleQuick, BotRoleCustom:
+		return true
+	}
+	return false
 }
 
 // Validate checks bounds that do not depend on other state.
@@ -113,12 +149,23 @@ func (s BotSettings) Validate() error {
 	if s.AskBeforeSessions < 0 {
 		return fmt.Errorf("%w: askBeforeSessions must not be negative", ErrInvalidBotSettings)
 	}
+	if !s.Role.Valid() {
+		return fmt.Errorf("%w: unknown role %q", ErrInvalidBotSettings, s.Role)
+	}
+	if len(s.RoleDetail) > MaxBotRoleDetailLength || !utf8.ValidString(s.RoleDetail) {
+		return fmt.Errorf("%w: roleDetail must be at most %d bytes of text", ErrInvalidBotSettings, MaxBotRoleDetailLength)
+	}
+	if s.Role == BotRoleCustom && strings.TrimSpace(s.RoleDetail) == "" {
+		return fmt.Errorf("%w: a custom role needs roleDetail", ErrInvalidBotSettings)
+	}
 	return nil
 }
 
-// Normalize stamps the current settings version.
+// Normalize stamps the current settings version and trims the role.
 func (s BotSettings) Normalize() BotSettings {
 	s.Version = BotSettingsVersion
+	s.Role = BotRole(strings.TrimSpace(string(s.Role)))
+	s.RoleDetail = strings.TrimSpace(s.RoleDetail)
 	return s
 }
 

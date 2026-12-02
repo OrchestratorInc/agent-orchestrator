@@ -150,12 +150,12 @@ func TestBotHomeRunsInItsOwnFolderWithReadOnlyRepoCopies(t *testing.T) {
 	}
 
 	prompt := start.SystemPrompt
-	for _, want := range []string{"## Orchestrator Bot", "Sentry Fixer", "ao spawn --repo", "## How You Talk", "Fix Sentry errors", "`web`", "`api`", "Never push to main."} {
+	for _, want := range []string{"## Who You Are", "You are Sentry Fixer.", "When someone says hi or asks who you are", "your focus", "Sentry Fixer", "ao spawn --repo", "## How You Talk", "Fix Sentry errors", "`web`", "`api`", "Never push to main."} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("bot prompt missing %q:\n%s", want, prompt)
 		}
 	}
-	for _, unwanted := range []string{f.web, f.api, "Keeping the User Oriented"} {
+	for _, unwanted := range []string{f.web, f.api, "Keeping the User Oriented", "Orchestrator bot", "Orchestrator Bot"} {
 		if strings.Contains(prompt, unwanted) {
 			t.Errorf("bot prompt has %q:\n%s", unwanted, prompt)
 		}
@@ -190,7 +190,7 @@ func TestBotWorkerGetsItsOwnBranchInEachNamedRepo(t *testing.T) {
 			t.Errorf("worker prompt missing %q:\n%s", want, start.SystemPrompt)
 		}
 	}
-	if strings.Contains(start.SystemPrompt, "## Orchestrator Bot") || strings.Contains(start.SystemPrompt, "ao send") {
+	if strings.Contains(start.SystemPrompt, "## Who You Are") || strings.Contains(start.SystemPrompt, "ao send") {
 		t.Errorf("worker prompt has home instructions:\n%s", start.SystemPrompt)
 	}
 	if got := f.chat.turns[len(f.chat.turns)-1]; !strings.Contains(got, "Fix the login crash") {
@@ -936,5 +936,165 @@ func TestBotContextPendingSurvivesARestart(t *testing.T) {
 	}
 	if left, err := restarted.PendingBotContext("bot-1"); err != nil || left != "" {
 		t.Fatalf("pending after delivery = %q, %v", left, err)
+	}
+}
+
+func TestBotHomeGreetingNamesRoleAndFocus(t *testing.T) {
+	for _, bot := range []domain.Bot{
+		{Name: "Ship", Objective: "Keep main green"},
+		{Name: "Ship"},
+		{Name: "Ship", Settings: domain.BotSettings{Role: domain.BotRoleQuick}},
+	} {
+		home := botHomeTemplate(botPromptContext{Bot: bot, Home: true})
+		for _, want := range []string{
+			"You are Ship.",
+			"say you are Ship, then your role from Your Role",
+			"with no role set, what you do: you take tasks on your repos",
+			"your focus if one is set",
+			"ask you anything about your repos or give you a task",
+		} {
+			if !strings.Contains(home, want) {
+				t.Errorf("home prompt missing %q:\n%s", want, home)
+			}
+		}
+		if strings.Contains(home, "Orchestrator bot") || strings.Contains(home, "## Orchestrator Bot") {
+			t.Errorf("home prompt should not call the bot an Orchestrator bot:\n%s", home)
+		}
+	}
+}
+
+func TestBotRolePromptVariants(t *testing.T) {
+	all := []string{"## Your Role", "- Orchestrator: plan the goal", "- Specialist: work your one job", "- Quick helper: run each request as a single worker session"}
+	cases := []struct {
+		settings domain.BotSettings
+		want     string
+	}{
+		{domain.BotSettings{}, "No role is set. For each task, work in the role that fits it, until the user sets one."},
+		{domain.BotSettings{Role: domain.BotRoleOrchestrator}, "You are an Orchestrator."},
+		{domain.BotSettings{Role: domain.BotRoleSpecialist, RoleDetail: "Fix flaky tests"}, "You are a Specialist. Your one job: Fix flaky tests"},
+		{domain.BotSettings{Role: domain.BotRoleSpecialist}, "You are a Specialist. Your job is not set yet; ask the user for it."},
+		{domain.BotSettings{Role: domain.BotRoleQuick}, "You are a Quick helper."},
+		{domain.BotSettings{Role: domain.BotRoleCustom, RoleDetail: "Review every PR for security"}, "The user set your role in their own words. Follow it:\nReview every PR for security"},
+	}
+	for _, tc := range cases {
+		c := botPromptContext{Bot: domain.Bot{Name: "Ship", Settings: tc.settings}}
+		home := buildBotSystemPromptText(domain.KindBot, c, "", nil)
+		for _, want := range append(all, tc.want, "your role from Your Role") {
+			if !strings.Contains(home, want) {
+				t.Errorf("role %q: home prompt missing %q:\n%s", tc.settings.Role, want, home)
+			}
+		}
+		update := BotContextUpdate(c.Bot, nil)
+		if !strings.Contains(update, tc.want) || !strings.Contains(update, "earlier role") {
+			t.Errorf("role %q: context update missing the role:\n%s", tc.settings.Role, update)
+		}
+		worker := buildBotSystemPromptText(domain.KindWorker, botPromptContext{Bot: c.Bot, Worked: []string{"web"}}, "", nil)
+		if strings.Contains(worker, "## Your Role") {
+			t.Errorf("role %q: worker prompt has the role section:\n%s", tc.settings.Role, worker)
+		}
+	}
+}
+
+func (f *botFixture) spawnHomeAsync(t *testing.T) domain.SessionRecord {
+	t.Helper()
+	home, _, _, err := f.m.Spawn(context.Background(), ports.SpawnConfig{Kind: domain.KindBot, BotID: "bot-1", DisplayName: "Sentry Fixer", DisplayNameExplicit: true, Async: true})
+	if err != nil {
+		t.Fatalf("spawn home: %v", err)
+	}
+	return home
+}
+
+// A bot is created as soon as its home session exists: the agent starts in
+// the background and the session shows as starting until it is up.
+func TestBotHomeAsyncReturnsBeforeItsAgentStarts(t *testing.T) {
+	f := newBotFixture(t)
+	deferred := deferredBackground(f.m)
+	home := f.spawnHomeAsync(t)
+	if home.ProvisionState != domain.SessionProvisionProvisioning {
+		t.Fatalf("returned state = %q, want provisioning", home.ProvisionState)
+	}
+	if len(f.chat.started) != 0 || len(*deferred) != 1 {
+		t.Fatalf("agent started before the spawn returned (started %d, background %d)", len(f.chat.started), len(*deferred))
+	}
+	if got := f.st.sessions[home.ID].ProvisionState; got != domain.SessionProvisionProvisioning {
+		t.Fatalf("stored state = %q, want provisioning", got)
+	}
+
+	(*deferred)[0]()
+	stored := f.st.sessions[home.ID]
+	if stored.ProvisionState != domain.SessionProvisionReady || len(f.chat.started) != 1 {
+		t.Fatalf("after the background start: state %q, started %d", stored.ProvisionState, len(f.chat.started))
+	}
+	if _, err := os.Stat(filepath.Join(f.folder(home.ID), "web")); err != nil {
+		t.Fatalf("repo copy missing after the background start: %v", err)
+	}
+}
+
+// A background start that fails is kept, marked failed with the reason, and
+// Retry (resume) starts it again.
+func TestBotHomeAsyncStartFailureShowsOnTheSessionAndRetries(t *testing.T) {
+	f := newBotFixture(t)
+	deferred := deferredBackground(f.m)
+	f.chat.startErr = errors.New("provider refused the session")
+	home := f.spawnHomeAsync(t)
+	(*deferred)[0]()
+
+	failed := f.st.sessions[home.ID]
+	if failed.ProvisionState != domain.SessionProvisionFailed || !strings.Contains(failed.ProvisionError, "provider refused the session") {
+		t.Fatalf("failed start = %q %q, want failed with the reason", failed.ProvisionState, failed.ProvisionError)
+	}
+	if failed.IsTerminated {
+		t.Fatal("a failed background start ended the home session")
+	}
+
+	f.chat.startErr = nil
+	if _, err := f.m.ResumeAgentWithMode(context.Background(), home.ID); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	retried := f.st.sessions[home.ID]
+	if retried.ProvisionState != domain.SessionProvisionReady || retried.ProvisionError != "" || len(f.chat.started) != 2 {
+		t.Fatalf("after retry: state %q error %q started %d", retried.ProvisionState, retried.ProvisionError, len(f.chat.started))
+	}
+}
+
+// startBlockedUntilCancelled holds a chat start until its context ends, the
+// way a slow provider start sits until a kill cancels it.
+type startBlockedUntilCancelled struct {
+	*recordingLauncher
+	entered chan struct{}
+}
+
+func (l *startBlockedUntilCancelled) StartChat(ctx context.Context, cfg ChatStart) (ChatStarted, error) {
+	close(l.entered)
+	<-ctx.Done()
+	return ChatStarted{}, ctx.Err()
+}
+
+// Deleting a bot kills its home session while it may still be starting:
+// the kill cancels the background start and waits for it, so nothing writes
+// into the session's folder after the kill and it never turns ready.
+func TestBotHomeKillCancelsItsBackgroundStart(t *testing.T) {
+	f := newBotFixture(t)
+	blocked := &startBlockedUntilCancelled{recordingLauncher: f.chat, entered: make(chan struct{})}
+	f.m.chat = blocked
+	home := f.spawnHomeAsync(t)
+	select {
+	case <-blocked.entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("background start never reached the agent")
+	}
+
+	if _, err := f.m.Kill(context.Background(), home.ID); err != nil {
+		t.Fatalf("kill while starting: %v", err)
+	}
+	f.m.asyncChatSpawnsMu.Lock()
+	_, running := f.m.asyncChatSpawns[home.ID]
+	f.m.asyncChatSpawnsMu.Unlock()
+	if running {
+		t.Fatal("kill returned while the background start was still running")
+	}
+	stored := f.st.sessions[home.ID]
+	if !stored.IsTerminated || stored.ProvisionState == domain.SessionProvisionReady {
+		t.Fatalf("after kill: terminated %v, state %q", stored.IsTerminated, stored.ProvisionState)
 	}
 }
