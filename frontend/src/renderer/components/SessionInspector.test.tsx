@@ -19,7 +19,7 @@ import { sessionPRDisplaySummaries } from "../lib/pr-display";
 import { resetPRMergeMethods } from "./PRActions";
 import { ADDED_TO_CHAT_MS } from "./PRComments";
 import { PRTabPane } from "./PRTabPane";
-import { resetPRTabs, usePRTabs } from "../lib/pr-tabs";
+import { resetPRTabs, showPRInSidebar, usePRTabs } from "../lib/pr-tabs";
 import { TooltipProvider } from "./ui/tooltip";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { sessionScmSummaryQueryKey, useSessionScmSummary } from "../hooks/useSessionScmSummary";
@@ -7675,6 +7675,27 @@ describe("SessionInspector modular sidebar", () => {
 
     await userEvent.click(screen.getByTestId("inspector-add-tab"));
     expect(screen.getByTestId("inspector-launcher-item-pr")).toHaveTextContent("Pull request");
+  });
+
+  it("shows the PR asked for when only the SCM summary knows it", () => {
+    useUiStore.setState({ developerMode: true, modularSidebar: true });
+    const summaryOnly = prSummary(15, "open");
+    act(() => { showPRInSidebar(sessionUiKey("sess-1"), summaryOnly.url, "comments"); });
+    renderWithQuery(
+      <SessionInspector session={session([pr(12, "open")])} view="pr" />,
+      undefined,
+      (client) => seedPRSummaries(client, [summaryOnly]),
+    );
+    expect(screen.getByRole("tab", { name: "#15" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("closes the New tab launcher when a PR is asked for while its tab is showing", async () => {
+    useUiStore.setState({ developerMode: true, modularSidebar: true });
+    renderWithQuery(<SessionInspector session={session([pr(12, "open")])} view="pr" />);
+    await userEvent.click(screen.getByTestId("inspector-add-tab"));
+    expect(screen.getByTestId("inspector-tab-launcher")).toBeInTheDocument();
+    act(() => { showPRInSidebar(sessionUiKey("sess-1"), "https://example.com/pr/12", "summary"); });
+    expect(screen.queryByTestId("inspector-tab-launcher")).not.toBeInTheDocument();
   });
 
   it.each([

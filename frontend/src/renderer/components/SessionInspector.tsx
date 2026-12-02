@@ -324,7 +324,9 @@ export const SessionInspector = memo(function SessionInspector({
 	// Data refreshes leave it open, including the availability fallback below,
 	// which marks the view it switches to in fallbackViewRef.
 	const fallbackViewRef = useRef<InspectorView | null>(null);
-	const revealSignalKey = `${artifactRequest?.key ?? ""}:${launcherDismissSignal ?? 0}`;
+	// Each PR asked for (its request key) is an explicit reveal too.
+	const prTabState = usePRTabs(uiSessionId ?? "");
+	const revealSignalKey = `${artifactRequest?.key ?? ""}:${prTabState.sidebar?.key ?? ""}:${launcherDismissSignal ?? 0}`;
 	const lastRevealRef = useRef({ view: viewProp, signal: revealSignalKey });
 	useEffect(() => {
 		const last = lastRevealRef.current;
@@ -386,8 +388,11 @@ export const SessionInspector = memo(function SessionInspector({
 	// The modular sidebar is where a local session's PRs open: its PR tab shows
 	// the one last opened, or the session's first PR (open ones first) when the
 	// tab comes from the launcher or that PR is gone.
-	const prTabState = usePRTabs(uiSessionId ?? "");
-	const sidebarPRs = modularSidebar && session && !session.cloud ? sortedPRs(session).filter((pr) => Boolean(pr.url)) : [];
+	// Candidates come from the same list the Summary card shows, so a PR
+	// known only from the SCM summary stays selectable once clicked.
+	const sidebarPRsEnabled = modularSidebar && session !== undefined && !session.cloud;
+	const sidebarScmSummary = useSessionScmSummary(sidebarPRsEnabled ? session.id : undefined, sidebarPRsEnabled, undefined, false, hostId);
+	const sidebarPRs = sidebarPRsEnabled ? sessionPRDisplaySummaries(session, sidebarScmSummary.data?.prs).filter((pr) => Boolean(pr.url)) : [];
 	const sidebarPR = sidebarPRs.find((pr) => pr.url === prTabState.sidebar?.url) ?? sidebarPRs[0];
 	// Simulators and emulators run on this machine: the Device tab serves
 	// local worker sessions only until remote and cloud providers exist, and
