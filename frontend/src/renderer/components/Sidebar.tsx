@@ -38,6 +38,7 @@ import {
 	Plus,
 	QuestionMark,
 	Search,
+	SquarePen,
 	Settings,
 	Smartphone,
 	Trash2,
@@ -118,11 +119,10 @@ import { useShellMaybe } from "../lib/shell-context";
 import { useUpdateStatus } from "../hooks/useUpdateStatus";
 import { MAX_SESSION_DISPLAY_NAME_LEN, useSessionRename } from "../hooks/useSessionRename";
 import { useSessionPreviewHover } from "../hooks/useSessionPreviewHover";
-import { effectiveShortcutBindings, shortcutBindingKeys } from "../../shared/shortcuts";
+import { type AppShortcutId, effectiveShortcutBindings, shortcutBindingKeys } from "../../shared/shortcuts";
 import {
 	ContextMenu,
 	ContextMenuContent,
-	ContextMenuItem,
 	ContextMenuTrigger,
 } from "./ui/context-menu";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "./ui/hover-card";
@@ -403,9 +403,12 @@ function sidebarMinWidth(): number {
 	const label = brand.querySelector<HTMLElement>("[data-brand-label]");
 	// +1px of slack: scrollWidth is rounded, and a fractional label width would
 	// otherwise clip the last letter at exactly the floor.
+	// The titlebar brand row ends in New session; leave room for it too.
+	const action = brand.parentElement?.querySelector<HTMLElement>("[data-brand-action]");
+	const actionWidth = action ? action.getBoundingClientRect().width + 4 : 0;
 	const fit = label
-		? Math.ceil(label.getBoundingClientRect().left + label.scrollWidth + SIDEBAR_BRAND_TRAILING_GAP + 1)
-		: Math.ceil(brand.getBoundingClientRect().left + brand.scrollWidth + SIDEBAR_BRAND_TRAILING_GAP);
+		? Math.ceil(label.getBoundingClientRect().left + label.scrollWidth + actionWidth + SIDEBAR_BRAND_TRAILING_GAP + 1)
+		: Math.ceil(brand.getBoundingClientRect().left + brand.scrollWidth + actionWidth + SIDEBAR_BRAND_TRAILING_GAP);
 	return Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, fit));
 }
 /** Initial item count shown in expanded sections; Show more/less toggles the remainder.
@@ -510,30 +513,6 @@ function readExpandedProjectIds(): ReadonlySet<string> {
 	} catch {
 		return new Set();
 	}
-}
-
-const sectionsStorageKey = "ao.sidebar.sections";
-type SidebarSection = "projects" | "scratchpad";
-
-/** Saved open state per section. A missing entry means open. */
-function readSectionsOpen(): Record<SidebarSection, boolean> {
-	const open = { projects: true, scratchpad: true };
-	if (typeof window === "undefined" || !window.localStorage) return open;
-	try {
-		const saved: unknown = JSON.parse(window.localStorage.getItem(sectionsStorageKey) ?? "null");
-		if (saved && typeof saved === "object") {
-			for (const key of Object.keys(open) as SidebarSection[]) {
-				if ((saved as Record<string, unknown>)[key] === false) open[key] = false;
-			}
-		}
-	} catch {}
-	return open;
-}
-
-function saveSectionOpen(section: SidebarSection, open: boolean) {
-	try {
-		window.localStorage?.setItem(sectionsStorageKey, JSON.stringify({ ...readSectionsOpen(), [section]: open }));
-	} catch {}
 }
 
 type SidebarProps = {
@@ -897,13 +876,6 @@ export const Sidebar = memo(function Sidebar({
 			return next;
 		});
 	}, [importedProjects]);
-	// The Sessions header collapses the whole list. Header clicks are saved.
-	// Opening it to reveal the active session is not.
-	const [sessionsOpen, setSessionsOpen] = useState(() => readSectionsOpen().scratchpad);
-	const toggleSessionsOpen = () => {
-		setSessionsOpen(!sessionsOpen);
-		saveSectionOpen("scratchpad", !sessionsOpen);
-	};
 	const groupBy = useSidebarViewStore((state) => state.groupBy);
 	const density = useSidebarViewStore((state) => state.density);
 
@@ -962,7 +934,7 @@ export const Sidebar = memo(function Sidebar({
 				row.scrollIntoView?.({ block: "nearest" });
 				return;
 			}
-			// Not rendered yet: the list or its folder may be closed. Open what
+			// Not rendered yet: its folder may be collapsed. Open what
 			// holds it, once, then retry. An orchestrator has no row (its button
 			// sits on the project row), so it opens nothing here.
 			if (attempts === 0) {
@@ -970,7 +942,6 @@ export const Sidebar = memo(function Sidebar({
 					.flatMap((workspace) => workspace.sessions)
 					.find((session) => session.id === activeSessionKey);
 				if (activeSession && !isOrchestratorSession(activeSession)) {
-					setSessionsOpen(true);
 					const view = useSidebarViewStore.getState();
 					const key = sessionUiKey(activeSession.id, activeSession.hostId);
 					const folder = view.folders.find((candidate) => candidate.sessionKeys.includes(key));
@@ -1062,7 +1033,7 @@ export const Sidebar = memo(function Sidebar({
 		showAll: showAllProjects,
 		toggleShowAll: toggleShowAllProjects,
 	} = useShowMoreCap(projectWorkspaces, projectLimit, selection.activeProjectId, isIconRail);
-	const projectContentOpen = (projectWorkspaces.length > 0 || remoteHosts.length > 0) && (sessionsOpen || isIconRail);
+	const projectContentOpen = (projectWorkspaces.length > 0 || remoteHosts.length > 0);
 	const projectIds = useMemo(
 		() => projectWorkspaces.map((workspace) => workspace.id),
 		[projectWorkspaces],
@@ -1357,6 +1328,8 @@ export const Sidebar = memo(function Sidebar({
 			<>
 			{/* Keep Search + section chrome fixed above the scrollable sidebar content. */}
 			<div data-sidebar-topnav="" className="flex shrink-0 flex-col gap-0 px-2 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:px-1.5">
+				{isIconRail ? (
+				<>
 				{commandPaletteEnabled ? (
 					<SidebarGroup className="p-0 pb-0.5 group-data-[collapsible=icon]:pb-1">
 						<SidebarGroupContent>
@@ -1401,8 +1374,7 @@ export const Sidebar = memo(function Sidebar({
 							/>
 						</SidebarMenuItem>
 					) : null}
-					{/* Grouped by project, the projects head their own groups below. */}
-					{groupBy !== "projects" && !workspaceError ? (
+					{!workspaceError ? (
 						<SidebarMenuItem>
 							<ProjectsNavMenu
 								active={Boolean(selection.activeProjectId && !selection.activeSessionId)}
@@ -1415,6 +1387,32 @@ export const Sidebar = memo(function Sidebar({
 						</SidebarMenuItem>
 					) : null}
 				</SidebarMenu>
+				</>
+				) : (
+					<SidebarNavStrip
+						artifactsActive={selection.isArtifacts}
+						automationsActive={selection.isAutomations}
+						onMarkAllRead={markAllRead}
+						onOpenArchive={selection.goStandaloneBoard}
+						onOpenArtifacts={selection.goArtifacts}
+						onOpenAutomations={selection.goAutomations}
+						onOpenThreads={threads.supported ? selection.goThreads : undefined}
+						onSearch={commandPaletteEnabled ? () => setCommandPaletteOpen(true) : undefined}
+						projects={workspaceError ? null : (
+							<ProjectsNavMenu
+								active={Boolean(selection.activeProjectId && !selection.activeSessionId)}
+								avatars={projectAvatars}
+								compact
+								onOpenProject={selection.goProject}
+								onOpenRemoteProject={onOpenRemoteProject}
+								projects={projectWorkspaces}
+								remoteProjects={remoteProjects}
+							/>
+						)}
+						threadsActive={selection.isThreads}
+						threadsUnread={threads.count}
+					/>
+				)}
 			</div>
 
 			<SidebarContent
@@ -1428,30 +1426,20 @@ export const Sidebar = memo(function Sidebar({
 					<SidebarGroupContent
 						className="sidebar-sections-container grid min-h-0 flex-1 auto-rows-[minmax(0,auto)] content-start group-data-[collapsible=icon]:flex group-data-[collapsible=icon]:flex-col"
 					>
-						{/* One Sessions list: its ⋯ menu picks the grouping (none, projects,
-						    folders) and the density. The hidden create-project flow stays
-						    mounted so it keeps owning ⌘N on every route. */}
-						<div className="sidebar-expanded-chrome flex shrink-0 pb-0.5 group-data-[collapsible=icon]:hidden">
-							<SessionsHeader
-								createProject={
-									<CreateProjectButton
-										existingProjectPaths={existingProjectPaths}
-										remoteHosts={remoteHosts}
-										onCreateRemoteProject={onCreateRemoteProject}
-										onInitializeRemoteProject={onInitializeRemoteProject}
-										onCloneProject={onCloneProject}
-										onCreateProject={onCreateProject}
-										onInitializeProject={onInitializeProject}
-										onOpenExistingProject={openExistingProject}
-									/>
-								}
-								onMarkAllRead={markAllRead}
-								onOpenArchive={selection.goStandaloneBoard}
-								onSearch={commandPaletteEnabled ? () => setCommandPaletteOpen(true) : undefined}
-								onToggle={toggleSessionsOpen}
-								open={sessionsOpen}
+						{/* The create-project flow stays mounted out of sight so it keeps
+						    owning ⌘N on every route; the strip's ⋯ menu opens it on request. */}
+						<span className="hidden">
+							<CreateProjectButton
+								existingProjectPaths={existingProjectPaths}
+								remoteHosts={remoteHosts}
+								onCreateRemoteProject={onCreateRemoteProject}
+								onInitializeRemoteProject={onInitializeRemoteProject}
+								onCloneProject={onCloneProject}
+								onCreateProject={onCreateProject}
+								onInitializeProject={onInitializeProject}
+								onOpenExistingProject={openExistingProject}
 							/>
-						</div>
+						</span>
 						{workspaceError ? (
 							<div className="sidebar-expanded-chrome px-2.5 py-3 group-data-[collapsible=icon]:hidden">
 								<p className="text-sm text-foreground">{t("shell.couldNotLoadProjects")}</p>
@@ -1459,7 +1447,7 @@ export const Sidebar = memo(function Sidebar({
 							</div>
 						) : null}
 						{groupBy !== "projects" && !workspaceError ? (
-							<SectionBody open={sessionsOpen} className="min-h-0 flex-initial">
+							<SectionBody open className="min-h-0 flex-initial">
 								<SidebarSectionScroller
 									className={`${SECTION_SCROLLER_CLASS} min-h-0 flex-1`}
 									testId="sidebar-sessions-scroller"
@@ -1476,7 +1464,7 @@ export const Sidebar = memo(function Sidebar({
 								</SidebarSectionScroller>
 							</SectionBody>
 						) : null}
-						{groupBy === "projects" && !workspaceError && (sessionsOpen || isIconRail) ? (
+						{groupBy === "projects" && !workspaceError ? (
 							<ScratchpadSection
 								workspace={standaloneWorkspace}
 								selection={selection}
@@ -2808,93 +2796,127 @@ function useSessionDropTarget(folderId: string | null, enabled: boolean) {
 	};
 }
 
-/** The single Sessions header: label, New session, and the view menu. */
-function SessionsHeader({
-	open,
-	onToggle,
-	onOpenArchive,
+/** One strip of icons for the sidebar's destinations, ending in the Sessions ⋯ menu. */
+function SidebarStripButton({
+	label,
+	active = false,
+	shortcut,
+	badge = false,
+	children,
+	...props
+}: Omit<React.ComponentProps<typeof Button>, "children"> & {
+	label: string;
+	active?: boolean;
+	shortcut?: AppShortcutId;
+	/** A small dot for unread things behind the button. */
+	badge?: boolean;
+	children: ReactNode;
+}) {
+	return (
+		<Tooltip>
+			<TooltipTrigger asChild>
+				<Button
+					{...props}
+					aria-current={active ? "page" : undefined}
+					aria-label={label}
+					className="relative [&_svg]:size-icon-base"
+					data-active={active ? "true" : undefined}
+					size="icon-sm"
+					type="button"
+					variant="quiet"
+				>
+					{children}
+					{badge ? <span aria-hidden="true" className="absolute right-1 top-1 size-1.5 rounded-full bg-status-working" /> : null}
+				</Button>
+			</TooltipTrigger>
+			<TooltipContent shortcut={shortcut}>{label}</TooltipContent>
+		</Tooltip>
+	);
+}
+
+function SidebarNavStrip({
 	onSearch,
+	automationsActive,
+	onOpenAutomations,
+	artifactsActive,
+	onOpenArtifacts,
+	threadsActive,
+	threadsUnread,
+	onOpenThreads,
+	projects,
 	onMarkAllRead,
-	createProject,
+	onOpenArchive,
 }: {
-	open: boolean;
-	onToggle: () => void;
-	onOpenArchive: () => void;
 	/** Absent while the command palette is off. */
 	onSearch?: () => void;
+	automationsActive: boolean;
+	onOpenAutomations: () => void;
+	artifactsActive: boolean;
+	onOpenArtifacts: () => void;
+	threadsActive: boolean;
+	threadsUnread: number;
+	/** Absent until the control plane has the threads view. */
+	onOpenThreads?: () => void;
+	/** The Projects menu, absent while the projects failed to load. */
+	projects: ReactNode;
 	onMarkAllRead: () => void;
-	/** The create-project flow, mounted out of sight: it owns ⌘N and opens on request. */
-	createProject: ReactNode;
+	onOpenArchive: () => void;
 }) {
 	const { t } = useTranslation();
-	const requestNewTask = useUiStore((state) => state.requestNewTask);
 	const requestCreateProject = useUiStore((state) => state.requestCreateProject);
 	const createFolder = useSidebarViewStore((state) => state.createFolder);
-	const newSession = () => requestNewTask(STANDALONE_WORKSPACE_ID);
-	const newFolder = () => {
-		createFolder(t("shell.untitledFolder"));
-		if (!open) onToggle();
-	};
+	const requestNewTask = useUiStore((state) => state.requestNewTask);
 	return (
-		<ContextMenu>
-			<ContextMenuTrigger asChild>
-				<div className="w-full min-w-0" data-sessions-header="">
-					<SectionDisclosure
-						label={t("shell.sessions")}
-						open={open}
-						onToggle={onToggle}
-						trailing={
-							<div className="inline-flex items-center gap-0.5">
-								<span className="hidden">{createProject}</span>
-								<Tooltip>
-									<TooltipTrigger asChild>
-										<span className="inline-flex">
-											<Button
-												size="icon-xs"
-												variant="quiet"
-												data-telemetry-id="sidebar.project_new_session"
-												aria-label={t("shell.openNewAgent")}
-												className={ROW_ACTION_BUTTON_CLASS}
-												onClick={newSession}
-												type="button"
-											>
-												<Plus aria-hidden="true" />
-											</Button>
-										</span>
-									</TooltipTrigger>
-									<TooltipContent shortcut="new-session">{t("shell.openNewAgent")}</TooltipContent>
-								</Tooltip>
-								<SessionsViewMenu
-									onMarkAllRead={onMarkAllRead}
-									onNewFolder={newFolder}
-									onNewProject={requestCreateProject}
-									onOpenArchive={onOpenArchive}
-									onSearch={onSearch}
-								/>
-							</div>
-						}
-					/>
-				</div>
-			</ContextMenuTrigger>
-			<ContextMenuContent className="min-w-44" onCloseAutoFocus={keepFocusWhileNamingFolder}>
-				<ContextMenuItem onSelect={newSession}>
-					<Plus aria-hidden="true" />
-					{t("shell.newSession")}
-				</ContextMenuItem>
-				<ContextMenuItem onSelect={newFolder}>
-					<FolderPlus aria-hidden="true" />
-					{t("shell.newFolder")}
-				</ContextMenuItem>
-				<ContextMenuItem onSelect={requestCreateProject}>
-					<LayoutGrid aria-hidden="true" />
-					{t("shell.newProject")}
-				</ContextMenuItem>
-				<ContextMenuItem onSelect={onOpenArchive}>
-					<Archive aria-hidden="true" />
-					{t("shell.archivedSessions")}
-				</ContextMenuItem>
-			</ContextMenuContent>
-		</ContextMenu>
+		<div className="mb-2 flex items-center gap-0.5" data-sidebar-nav-strip="">
+			{/* macOS and Linux put New session at the end of the titlebar brand row. */}
+			{brandInTitlebar ? null : (
+				<SidebarStripButton
+					data-telemetry-id="sidebar.new_session"
+					label={t("shell.openNewAgent")}
+					onClick={() => requestNewTask(STANDALONE_WORKSPACE_ID)}
+					shortcut="new-session"
+				>
+					<SquarePen aria-hidden="true" />
+				</SidebarStripButton>
+			)}
+			{onSearch ? (
+				<SidebarStripButton
+					data-telemetry-id="sidebar.search"
+					label={t("shell.search")}
+					// Open after this click, not inside it: mounting the palette while the
+					// tooltip layer tears down from the same pointer sequence dismissed it.
+					onClick={() => queueMicrotask(onSearch)}
+					shortcut="command-palette"
+				>
+					<Search aria-hidden="true" />
+				</SidebarStripButton>
+			) : null}
+			<SidebarStripButton active={automationsActive} label={t("automations.title")} onClick={onOpenAutomations}>
+				<CalendarClock aria-hidden="true" />
+			</SidebarStripButton>
+			<SidebarStripButton active={artifactsActive} label={t("artifacts.title")} onClick={onOpenArtifacts}>
+				<Package aria-hidden="true" />
+			</SidebarStripButton>
+			{onOpenThreads ? (
+				<SidebarStripButton
+					active={threadsActive}
+					badge={threadsUnread > 0}
+					label={threadsUnread > 0 ? `${t("threads.title")}, ${t("threads.unreadCount", { count: threadsUnread })}` : t("threads.title")}
+					onClick={onOpenThreads}
+				>
+					<MessagesSquare aria-hidden="true" />
+				</SidebarStripButton>
+			) : null}
+			{projects}
+			<span className="flex-1" />
+			<SessionsViewMenu
+				onMarkAllRead={onMarkAllRead}
+				onNewFolder={() => createFolder(t("shell.untitledFolder"))}
+				onNewProject={requestCreateProject}
+				onOpenArchive={onOpenArchive}
+				onSearch={onSearch}
+			/>
+		</div>
 	);
 }
 
@@ -2932,11 +2954,11 @@ function SessionsViewMenu({
 				<TooltipTrigger asChild>
 					<DropdownMenuTrigger asChild>
 						<Button
-							size="icon-xs"
+							size="icon-sm"
 							variant="quiet"
 							data-telemetry-id="sidebar.sessions_menu"
 							aria-label={t("shell.sessionsOptions")}
-							className={ROW_ACTION_BUTTON_CLASS}
+							className="[&_svg]:size-icon-base"
 							type="button"
 						>
 							<MoreHorizontal aria-hidden="true" />
@@ -2945,7 +2967,7 @@ function SessionsViewMenu({
 				</TooltipTrigger>
 				<TooltipContent>{t("shell.sessionsOptions")}</TooltipContent>
 			</Tooltip>
-			<DropdownMenuContent align="start" side="bottom" className="min-w-56" data-sessions-view-menu="" onCloseAutoFocus={keepFocusWhileNamingFolder}>
+			<DropdownMenuContent align="end" side="bottom" className="min-w-56" data-sessions-view-menu="" onCloseAutoFocus={keepFocusWhileNamingFolder}>
 				<DropdownMenuItem onSelect={onNewFolder}>
 					<FolderPlus aria-hidden="true" />
 					{t("shell.newFolder")}
@@ -3024,7 +3046,10 @@ function ProjectsNavMenu({
 	active,
 	onOpenProject,
 	onOpenRemoteProject,
+	compact = false,
 }: {
+	/** An icon in the nav strip rather than a full row (the icon rail). */
+	compact?: boolean;
 	projects: readonly WorkspaceSummary[];
 	remoteProjects: readonly { workspace: WorkspaceSummary; hostLabel: string }[];
 	avatars: ReadonlyMap<string, string>;
@@ -3038,14 +3063,20 @@ function ProjectsNavMenu({
 	return (
 		<DropdownMenu>
 			<DropdownMenuTrigger asChild>
-				<SidebarTopNavRow
-					active={active}
-					icon={<LayoutGrid aria-hidden="true" />}
-					label={t("shell.projects")}
-					trailing={count > 0 ? String(count) : undefined}
-				/>
+				{compact ? (
+					<SidebarStripButton active={active} label={t("shell.projects")}>
+						<LayoutGrid aria-hidden="true" />
+					</SidebarStripButton>
+				) : (
+					<SidebarTopNavRow
+						active={active}
+						icon={<LayoutGrid aria-hidden="true" />}
+						label={t("shell.projects")}
+						trailing={count > 0 ? String(count) : undefined}
+					/>
+				)}
 			</DropdownMenuTrigger>
-			<DropdownMenuContent align="start" side="right" className="max-h-96 min-w-56 overflow-y-auto" data-projects-nav-menu="">
+			<DropdownMenuContent align="start" side={compact ? "bottom" : "right"} className="max-h-96 min-w-56 overflow-y-auto" data-projects-nav-menu="">
 				{projects.map((workspace) => (
 					<DropdownMenuItem key={workspace.id} onSelect={() => onOpenProject(workspace.id)}>
 						<ProjectIcon
@@ -4584,106 +4615,6 @@ function ShowMoreRow({
 			<NavRowHighlight />
 			<span className="relative z-[1] truncate">{t(expanded ? "shell.showLess" : "shell.showMore")}</span>
 		</button>
-	);
-}
-
-function SectionDisclosure({
-	icon,
-	label,
-	open = true,
-	onToggle,
-	className,
-	trailing,
-	collapsible = true,
-}: {
-	icon?: ReactNode;
-	label: string;
-	open?: boolean;
-	onToggle?: () => void;
-	className?: string;
-	/** Optional trailing control (e.g. Projects "+") — its own button, not the row. */
-	trailing?: ReactNode;
-	/** When false, render a static label row with no chevron, toggle, or hover fill. */
-	collapsible?: boolean;
-}) {
-	const labelRow = (
-		<>
-			{icon}
-			<span className="truncate">{label}</span>
-			{collapsible ? (
-				<ChevronRight
-					aria-hidden="true"
-					className={cn("size-3.5! shrink-0 transition-transform duration-normal", open && "rotate-90")}
-				/>
-			) : null}
-		</>
-	);
-
-	if (!collapsible) {
-		return (
-			<div className={cn(SECTION_ROW_CLASS, trailing && "pr-1", className)}>
-				<div className="flex min-w-0 flex-1 items-center gap-2">
-					{labelRow}
-				</div>
-				{trailing}
-			</div>
-		);
-	}
-
-	if (trailing) {
-		return (
-			<div
-				className={cn(
-					SECTION_ROW_CLASS,
-					NAV_ROW_HIGHLIGHT_HOST_CLASS,
-					// The toggle takes the row's left padding and the gap before the
-					// trailing control, so the whole row toggles except that control.
-					"gap-0 rounded-lg pl-0 pr-1",
-					className,
-				)}
-				// Pointer clicks on row area that isn't a control (the right padding,
-				// trailing wrappers' padding) toggle too; the toggle and trailing
-				// buttons handle their own clicks. Keyboard users have the button.
-				onClick={(event) => {
-					// React bubbles clicks from a trailing menu's portal through here;
-					// only a click on the row itself toggles it.
-					if (!event.currentTarget.contains(event.target as Node)) return;
-					if (!(event.target as Element).closest("button, a, input, [role='button']")) onToggle?.();
-				}}
-			>
-				<NavRowHighlight />
-				<Pressable
-					aria-expanded={open}
-					aria-label={label}
-					className="relative z-[1] flex min-w-0 flex-1 self-stretch items-center gap-2 pl-2.5 pr-2 text-left"
-					onClick={onToggle}
-					type="button"
-				>
-					{labelRow}
-				</Pressable>
-				<span className="relative z-[1] shrink-0">{trailing}</span>
-			</div>
-		);
-	}
-
-	return (
-		<Pressable
-			aria-expanded={open}
-			aria-label={label}
-			className={cn(
-				SECTION_ROW_CLASS,
-				NAV_ROW_HIGHLIGHT_HOST_CLASS,
-				"rounded-lg text-left",
-				className,
-			)}
-			onClick={onToggle}
-			type="button"
-		>
-			<NavRowHighlight />
-			<span className="relative z-[1] flex min-w-0 flex-1 items-center gap-2">
-				{labelRow}
-			</span>
-		</Pressable>
 	);
 }
 
