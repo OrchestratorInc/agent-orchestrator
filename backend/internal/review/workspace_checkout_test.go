@@ -305,14 +305,19 @@ func TestWorkspaceReviewerCheckout(t *testing.T) {
 		t.Run("restore "+string(mode), func(t *testing.T) {
 			harness := domain.ReviewerCodex
 			row := domain.Review{ID: "retained", SessionID: worker.ID, Harness: harness, InterfaceMode: mode, ReviewerLaunchID: "previous-launch"}
-			tracked := pr
-			tracked.HeadSHA = newHead
 			st := &fakeStore{review: &row, recoverableReviews: []domain.Review{row}, runs: []domain.ReviewRun{
 				{ID: "old-api", ReviewID: row.ID, SessionID: worker.ID, Harness: harness, PRURL: pr.URL, TargetSHA: sha, LaunchID: row.ReviewerLaunchID, CreatedAt: time.Unix(1, 0), Status: domain.ReviewRunCompleted},
 				{ID: "new-cli", ReviewID: row.ID, SessionID: worker.ID, Harness: harness, PRURL: second.URL, TargetSHA: second.HeadSHA, LaunchID: "unrelated", CreatedAt: time.Unix(2, 0), Status: domain.ReviewRunFailed},
 			}}
 			restorer := &fakeLauncher{handle: "restored", interfaceMode: mode}
-			engine := newEngineForTest(st, fakeSessions{rec: worker, ok: true}, fakePRs{prs: []domain.PullRequest{tracked, second}}, catalog, restorer)
+			engine := newEngineForTest(st, fakeSessions{rec: worker, ok: true}, nil, catalog, restorer)
+			// The chat startup recovery path may run before the PR tracker is
+			// available; terminal restore must also work after a PR is untracked.
+			if mode == domain.ReviewerInterfaceChat {
+				engine.prs = nil
+			} else {
+				engine.prs = fakePRs{prs: []domain.PullRequest{second}}
+			}
 			var err error
 			if mode == domain.ReviewerInterfaceChat {
 				err = engine.RecoverChatReviewers(t.Context())

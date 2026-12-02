@@ -93,8 +93,8 @@ func sameRepositoryName(provider, a, b string) bool {
 
 // restoreWorkspaceReviewer resolves the checkout for the previous launch, not
 // the worker root and not a PR chosen from today's review queue.
-// A missing history or tracker is not provenance: returning the worker root
-// could silently restore a child repository's conversation in another checkout.
+// The saved run identifies the repository and pinned commit even when the PR
+// tracker is unavailable. Missing history is not enough to guess a checkout.
 func (e *Engine) restoreWorkspaceReviewer(ctx context.Context, worker domain.SessionRecord, review domain.Review, runs []domain.ReviewRun) (string, error) {
 	path := worker.Metadata.WorkspacePath
 	if e.projects == nil {
@@ -111,14 +111,10 @@ func (e *Engine) restoreWorkspaceReviewer(ctx context.Context, worker domain.Ses
 		return path, nil
 	}
 	catalog, ok := e.projects.(workspaceCatalog)
-	if !ok || e.prs == nil {
+	if !ok {
 		return "", fmt.Errorf("%w: workspace reviewer checkout records unavailable", ErrInvalid)
 	}
-	prs, err := e.prs.ListPRsBySession(ctx, worker.ID)
-	if err != nil {
-		return "", err
-	}
-	run, pr, err := previousWorkspaceLaunch(runs, review.ReviewerLaunchID, pullRequestsByURL(prs))
+	run, pr, err := previousWorkspaceLaunch(runs, review.ReviewerLaunchID)
 	if err != nil {
 		return "", err
 	}
@@ -135,7 +131,7 @@ func (e *Engine) restoreWorkspaceReviewer(ctx context.Context, worker domain.Ses
 	return reviewCheckout(ctx, project, worker, repos, trees, pr, run.TargetSHA)
 }
 
-func previousWorkspaceLaunch(runs []domain.ReviewRun, launchID string, tracked map[string]domain.PullRequest) (domain.ReviewRun, domain.PullRequest, error) {
+func previousWorkspaceLaunch(runs []domain.ReviewRun, launchID string) (domain.ReviewRun, domain.PullRequest, error) {
 	priority := func(run domain.ReviewRun) int {
 		switch {
 		case launchID != "" && run.LaunchID == launchID:
@@ -158,10 +154,11 @@ func previousWorkspaceLaunch(runs []domain.ReviewRun, launchID string, tracked m
 		if run.PRURL == "" || priority(run) != highest {
 			continue
 		}
-		pr, ok := tracked[run.PRURL]
-		if !ok {
-			return domain.ReviewRun{}, domain.PullRequest{}, fmt.Errorf("%w: reviewer pull request not tracked in this workspace", ErrInvalid)
+		ref, err := domain.ParseChangeRequestURL(run.PRURL)
+		if err != nil {
+			return domain.ReviewRun{}, domain.PullRequest{}, fmt.Errorf("%w: saved reviewer pull request is invalid; start a review for the intended pull request", ErrInvalid)
 		}
+		pr := domain.PullRequest{URL: ref.URL, Provider: ref.Provider, Host: ref.Host, Repo: ref.Repository, Number: ref.Number}
 		// A second restore produces a new launch ID but no new review run.
 		// In that case historical launches can identify the checkout only
 		// when every candidate belongs to the same repository.
@@ -173,7 +170,7 @@ func previousWorkspaceLaunch(runs []domain.ReviewRun, launchID string, tracked m
 		}
 	}
 	if latest.PRURL == "" {
-		return domain.ReviewRun{}, domain.PullRequest{}, fmt.Errorf("%w: no workspace reviewer launch history", ErrInvalid)
+		return domain.ReviewRun{}, domain.PullRequest{}, fmt.Errorf("%w: no workspace reviewer launch history; start a review for the intended pull request", ErrInvalid)
 	}
 	return latest, owner, nil
 }
