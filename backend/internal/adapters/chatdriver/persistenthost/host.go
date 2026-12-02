@@ -273,10 +273,12 @@ func readDescriptorOnce(dataDir, sessionID string) (Descriptor, error) {
 	}
 	var d Descriptor
 	if err := json.Unmarshal(b, &d); err != nil {
-		return Descriptor{}, fmt.Errorf("decode chat host descriptor: %w", err)
+		return Descriptor{}, withHostFact(errid.ChatdriverPersistenthostCauseDescriptorUnreadable,
+			fmt.Errorf("decode chat host descriptor: %w", err))
 	}
 	if d.SessionID != sessionID || d.Address == "" || d.Token == "" {
-		return Descriptor{}, errors.New("invalid chat host descriptor")
+		return Descriptor{}, withHostFact(errid.ChatdriverPersistenthostCauseDescriptorUnreadable,
+			errors.New("invalid chat host descriptor"))
 	}
 	return d, nil
 }
@@ -318,7 +320,8 @@ func randomToken() (string, error) {
 
 func validateDescriptor(cfg Config, d Descriptor) error {
 	if d.Protocol != cfg.Protocol {
-		return fmt.Errorf("%w: host protocol=%q requested=%q", ErrIncompatible, d.Protocol, cfg.Protocol)
+		return withHostFact(errid.ChatdriverPersistenthostCauseHostProtocolMismatch,
+			fmt.Errorf("%w: host protocol=%q requested=%q", ErrIncompatible, d.Protocol, cfg.Protocol))
 	}
 	// Codex raw hosts predate this ACP compatibility contract and retain their
 	// existing version/protocol fencing.
@@ -326,7 +329,8 @@ func validateDescriptor(cfg Config, d Descriptor) error {
 		return nil
 	}
 	if cfg.OwnershipFingerprint == "" || d.OwnershipFingerprint != cfg.OwnershipFingerprint {
-		return fmt.Errorf("%w: provider launch configuration changed", ErrIncompatible)
+		return withHostFact(errid.ChatdriverPersistenthostCauseLaunchConfigChanged,
+			fmt.Errorf("%w: provider launch configuration changed", ErrIncompatible))
 	}
 	return nil
 }
@@ -336,7 +340,7 @@ func validateDescriptor(cfg Config, d Descriptor) error {
 func ConnectOrStart(ctx context.Context, cfg Config) (*Transport, error) {
 	if d, err := readDescriptor(cfg.DataDir, cfg.SessionID); err == nil {
 		if err := validateDescriptor(cfg, d); err != nil && processalive.Alive(d.PID) {
-			return nil, atCause(errid.ChatdriverPersistenthostExistingHostAttachCauses, errid.ChatdriverPersistenthostCauseIncompatible, err)
+			return nil, atCause(errid.ChatdriverPersistenthostExistingHostAttachCauses, hostFactCause(err), err)
 		}
 		transport, attachErr := attach(ctx, d, true)
 		if attachErr == nil {
@@ -378,7 +382,7 @@ func ConnectOrStart(ctx context.Context, cfg Config) (*Transport, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		// A malformed or unreadable ownership record is not proof that no host
 		// exists. Fail closed instead of launching a competing process.
-		return nil, atCause(errid.ChatdriverPersistenthostExistingHostAttachCauses, errid.ChatdriverPersistenthostCauseOwnershipInconclusive,
+		return nil, atCause(errid.ChatdriverPersistenthostExistingHostAttachCauses, descriptorReadCause(err),
 			fmt.Errorf("%w: %w", ErrOwnershipInconclusive, err))
 	}
 	if cfg.ReconnectOnly {
@@ -414,7 +418,7 @@ func ConnectOrStart(ctx context.Context, cfg Config) (*Transport, error) {
 		d, err := readDescriptor(cfg.DataDir, cfg.SessionID)
 		if err == nil {
 			if compatibleErr := validateDescriptor(cfg, d); compatibleErr != nil {
-				return nil, atCause(errid.ChatdriverPersistenthostHostStartWaitCauses, errid.ChatdriverPersistenthostCauseIncompatible, compatibleErr)
+				return nil, atCause(errid.ChatdriverPersistenthostHostStartWaitCauses, hostFactCause(compatibleErr), compatibleErr)
 			}
 			transport, attachErr := attach(ctx, d, false)
 			if attachErr == nil {
@@ -430,7 +434,8 @@ func ConnectOrStart(ctx context.Context, cfg Config) (*Transport, error) {
 	// cause comes before the host's.
 	stopped := stoppedCause(ctx, lastErr)
 	if d, readErr := readDescriptor(cfg.DataDir, cfg.SessionID); readErr == nil && processalive.Alive(d.PID) {
-		return nil, atCause(errid.ChatdriverPersistenthostHostStartWaitCauses, firstCause(stopped, errid.ChatdriverPersistenthostCauseOwnershipInconclusive),
+		// The host published its descriptor and is alive, yet never answered.
+		return nil, atCause(errid.ChatdriverPersistenthostHostStartWaitCauses, firstCause(stopped, errid.ChatdriverPersistenthostCauseHostUnresponsive),
 			fmt.Errorf("%w: %w", ErrOwnershipInconclusive, lastErr))
 	}
 	return nil, hostNeverReachable(cfg, stopped, hostExited, lastErr)
@@ -456,17 +461,54 @@ func hostNeverReachable(cfg Config, stopped errid.Cause, hostExited <-chan error
 		hostStartError{err: fmt.Errorf("start chat host: %w", inner)})
 }
 
-// attachFailureCause names why attaching to a live host failed: a host of
-// another version is incompatible, a stopped or timed-out attach is that, and
-// any other failure leaves ownership inconclusive.
+// attachFailureCause names why attaching to a live host failed: a stopped or
+// timed-out attach is that; then the fact the attach recorded (another
+// version); then another controller holding the host, a refused token; and
+// otherwise a live host that did not answer.
 func attachFailureCause(err error) errid.Cause {
-	if errors.Is(err, ErrIncompatible) {
-		return errid.ChatdriverPersistenthostCauseIncompatible
-	}
 	if typed := errid.SharedCause(err); typed == errid.CauseCancelled || typed == errid.CauseTimeout {
 		return typed
 	}
-	return errid.ChatdriverPersistenthostCauseOwnershipInconclusive
+	if cause := hostFactCause(err); cause != 0 {
+		return cause
+	}
+	switch {
+	case errors.Is(err, ErrAttached):
+		return errid.ChatdriverPersistenthostCauseHostAttachedElsewhere
+	case errors.Is(err, ErrUnauthorized):
+		return errid.ChatdriverPersistenthostCauseHostAuthRejected
+	}
+	return errid.ChatdriverPersistenthostCauseHostUnresponsive
+}
+
+// descriptorReadCause names why the host's descriptor could not be read: the
+// OS refused it, or it is malformed.
+func descriptorReadCause(err error) errid.Cause {
+	if cause := hostFactCause(err); cause != 0 {
+		return cause
+	}
+	return errid.SharedCause(err)
+}
+
+// hostFact keeps the fact that explains a host failure next to its error.
+// Error and Unwrap pass through, so the text and errors.Is are unchanged.
+type hostFact struct {
+	err   error
+	cause errid.Cause
+}
+
+func (f hostFact) Error() string { return f.err.Error() }
+func (f hostFact) Unwrap() error { return f.err }
+
+func withHostFact(cause errid.Cause, err error) error { return hostFact{err: err, cause: cause} }
+
+// hostFactCause is the fact recorded in err's chain, or 0.
+func hostFactCause(err error) errid.Cause {
+	var fact hostFact
+	if errors.As(err, &fact) {
+		return fact.cause
+	}
+	return 0
 }
 
 // stoppedCause is Cancelled or Timeout when the caller's context, or else the
@@ -561,7 +603,8 @@ func Reconcile(ctx context.Context, dataDir string, keep map[string]struct{}) er
 
 func attach(ctx context.Context, d Descriptor, reconnected bool) (*Transport, error) {
 	if d.Version != ProtocolVersion {
-		return nil, fmt.Errorf("%w: host=%d daemon=%d", ErrIncompatible, d.Version, ProtocolVersion)
+		return nil, withHostFact(errid.ChatdriverPersistenthostCauseHostVersionMismatch,
+			fmt.Errorf("%w: host=%d daemon=%d", ErrIncompatible, d.Version, ProtocolVersion))
 	}
 	handshakeCtx, cancel := context.WithTimeout(ctx, handshakeTimeout)
 	defer cancel()
@@ -597,6 +640,9 @@ func attach(ctx context.Context, d Descriptor, reconnected bool) (*Transport, er
 			return nil, ErrAttached
 		case ErrUnauthorized.Error():
 			return nil, ErrUnauthorized
+		case ErrIncompatible.Error():
+			// The host speaks another protocol version than this daemon.
+			return nil, withHostFact(errid.ChatdriverPersistenthostCauseHostVersionMismatch, errors.New(response.Error))
 		default:
 			return nil, errors.New(response.Error)
 		}
@@ -899,12 +945,20 @@ func run(ctx context.Context, cfg Config) error {
 		exitErr, exited := reapProvider()
 		// An agent that ends before AO ever connected is a failed start. Record
 		// how it ended before the kill below can change the answer.
+		// An agent that ends while AO opens its conversation (initialize or
+		// session/new not yet answered) is also a failed start: the daemon only
+		// sees the connection close, so record how the agent ended for it.
 		h.mu.Lock()
 		neverConnected := h.clientGeneration == 0
+		handshaking := !neverConnected && h.acp != nil && h.acp.state.SessionID == ""
 		h.mu.Unlock()
-		if neverConnected {
+		switch {
+		case neverConnected:
 			recordStartFailureID(cfg.DataDir, cfg.SessionID,
 				errid.ForCause(errid.ChatdriverPersistenthostProviderStartupExitCauses, providerExitCause(exited, exitErr)))
+		case handshaking:
+			recordStartFailureID(cfg.DataDir, cfg.SessionID,
+				errid.ForCause(errid.ChatdriverPersistenthostProviderHandshakeExitCauses, providerExitCause(exited, exitErr)))
 		}
 		_ = killProviderProcess(context.WithoutCancel(ctx), child)
 	case <-h.shutdown:

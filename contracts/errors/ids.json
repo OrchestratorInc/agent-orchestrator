@@ -1871,15 +1871,61 @@
                   "shared": true
                 },
                 {
+                  "number": 3,
+                  "shared": true
+                },
+                {
                   "number": 20,
                   "name": "Incompatible",
                   "meaning": "A chat host from another AO version or launch configuration holds the session",
-                  "status": "active"
+                  "status": "retired"
                 },
                 {
                   "number": 21,
                   "name": "OwnershipInconclusive",
                   "meaning": "A chat host may still own the session and AO could not confirm it is safe to replace",
+                  "status": "retired"
+                },
+                {
+                  "number": 27,
+                  "name": "HostVersionMismatch",
+                  "meaning": "A chat host from another AO version holds the session",
+                  "status": "active"
+                },
+                {
+                  "number": 28,
+                  "name": "LaunchConfigChanged",
+                  "meaning": "The session's agent launch settings changed since its chat host started",
+                  "status": "active"
+                },
+                {
+                  "number": 29,
+                  "name": "HostAttachedElsewhere",
+                  "meaning": "Another AO controller stayed attached to the session's chat host",
+                  "status": "active"
+                },
+                {
+                  "number": 30,
+                  "name": "HostAuthRejected",
+                  "meaning": "The chat host refused AO's connection token",
+                  "status": "active"
+                },
+                {
+                  "number": 31,
+                  "name": "HostUnresponsive",
+                  "meaning": "The chat host process is alive but did not answer AO's connection",
+                  "status": "active"
+                },
+                {
+                  "number": 32,
+                  "name": "DescriptorUnreadable",
+                  "meaning": "The chat host's connection record is malformed",
+                  "status": "active"
+                },
+                {
+                  "number": 33,
+                  "name": "HostProtocolMismatch",
+                  "meaning": "A chat host for another chat protocol holds the session",
                   "status": "active"
                 }
               ]
@@ -1955,13 +2001,13 @@
                   "number": 20,
                   "name": "Incompatible",
                   "meaning": "A chat host from another AO version or launch configuration holds the session",
-                  "status": "active"
+                  "status": "retired"
                 },
                 {
                   "number": 21,
                   "name": "OwnershipInconclusive",
                   "meaning": "A chat host may still own the session and AO could not confirm it is safe to replace",
-                  "status": "active"
+                  "status": "retired"
                 },
                 {
                   "number": 22,
@@ -1979,6 +2025,30 @@
                   "number": 25,
                   "name": "HostStillStarting",
                   "meaning": "The chat host process was still running but not yet reachable when the wait ended",
+                  "status": "active"
+                },
+                {
+                  "number": 27,
+                  "name": "HostVersionMismatch",
+                  "meaning": "A chat host from another AO version holds the session",
+                  "status": "active"
+                },
+                {
+                  "number": 28,
+                  "name": "LaunchConfigChanged",
+                  "meaning": "The session's agent launch settings changed since its chat host started",
+                  "status": "active"
+                },
+                {
+                  "number": 31,
+                  "name": "HostUnresponsive",
+                  "meaning": "The chat host process is alive but did not answer AO's connection",
+                  "status": "active"
+                },
+                {
+                  "number": 33,
+                  "name": "HostProtocolMismatch",
+                  "meaning": "A chat host for another chat protocol holds the session",
                   "status": "active"
                 }
               ]
@@ -2105,6 +2175,29 @@
               "name": "ProviderStartupExit",
               "file": "backend/internal/adapters/chatdriver/persistenthost/host.go",
               "meaning": "The agent process ended before AO connected to the chat host",
+              "status": "active",
+              "causes": [
+                {
+                  "number": 12,
+                  "shared": true
+                },
+                {
+                  "number": 13,
+                  "shared": true
+                },
+                {
+                  "number": 26,
+                  "name": "AgentExited",
+                  "meaning": "The agent process ended on its own, with a success status",
+                  "status": "active"
+                }
+              ]
+            },
+            {
+              "number": 11,
+              "name": "ProviderHandshakeExit",
+              "file": "host.go",
+              "meaning": "The agent process ended after AO connected but before its conversation opened",
               "status": "active",
               "causes": [
                 {

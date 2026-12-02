@@ -28,8 +28,15 @@ var hostStartPlaces = []errid.Causes{
 	errid.ChatdriverPersistenthostProviderStartupExitCauses,
 }
 
-func isHostStartID(id errid.ID) bool {
-	for _, place := range hostStartPlaces {
+// handshakeExitPlaces hold the one place the host records after AO connected:
+// the agent ended while AO opened its conversation. The ACP driver, not the
+// start wait, reads it.
+var handshakeExitPlaces = []errid.Causes{errid.ChatdriverPersistenthostProviderHandshakeExitCauses}
+
+func isHostStartID(id errid.ID) bool { return inPlaces(hostStartPlaces, id) }
+
+func inPlaces(places []errid.Causes, id errid.ID) bool {
+	for _, place := range places {
 		for _, known := range place {
 			if known == id {
 				return true
@@ -56,7 +63,7 @@ func recordStartFailure(dataDir, sessionID string, err error) {
 }
 
 func recordStartFailureID(dataDir, sessionID string, id errid.ID) {
-	if !isHostStartID(id) {
+	if !isHostStartID(id) && !inPlaces(handshakeExitPlaces, id) {
 		return
 	}
 	path, err := startFailurePath(dataDir, sessionID)
@@ -82,6 +89,20 @@ func clearStartFailure(dataDir, sessionID string) {
 
 // takeStartFailure returns and removes the ID a failed host left, if any.
 func takeStartFailure(dataDir, sessionID string) (errid.ID, bool) {
+	return takeRecorded(dataDir, sessionID, hostStartPlaces)
+}
+
+// TakeHandshakeExit returns and removes how the agent ended when it exited
+// after AO connected but before its conversation opened. The host writes it
+// before it closes AO's connection, so a driver that just saw the agent go
+// away during a start reads it once, with no wait.
+func TakeHandshakeExit(dataDir, sessionID string) (errid.ID, bool) {
+	return takeRecorded(dataDir, sessionID, handshakeExitPlaces)
+}
+
+// takeRecorded reads and removes the recorded ID, accepting only IDs of
+// allowed places.
+func takeRecorded(dataDir, sessionID string, allowed []errid.Causes) (errid.ID, bool) {
 	path, err := startFailurePath(dataDir, sessionID)
 	if err != nil {
 		return "", false
@@ -97,7 +118,7 @@ func takeStartFailure(dataDir, sessionID string) (errid.ID, bool) {
 		return "", false
 	}
 	id, ok := errid.Parse(strings.TrimSpace(string(b)))
-	if !ok || !isHostStartID(id) {
+	if !ok || !inPlaces(allowed, id) {
 		return "", false
 	}
 	return id, true

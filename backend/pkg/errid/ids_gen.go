@@ -457,10 +457,30 @@ const (
 	ChatdriverPersistenthostExistingHostAttachTimeout ID = "1211000101"
 	// Attaching to the session's existing chat host failed. The operation was stopped on purpose before it finished.
 	ChatdriverPersistenthostExistingHostAttachCancelled ID = "1211000102"
+	// Attaching to the session's existing chat host failed. The OS refused access to a file, folder or action.
+	ChatdriverPersistenthostExistingHostAttachPermissionDenied ID = "1211000103"
 	// Attaching to the session's existing chat host failed. A chat host from another AO version or launch configuration holds the session.
+	//
+	// Deprecated: this ID is retired.
 	ChatdriverPersistenthostExistingHostAttachIncompatible ID = "1211000120"
 	// Attaching to the session's existing chat host failed. A chat host may still own the session and AO could not confirm it is safe to replace.
+	//
+	// Deprecated: this ID is retired.
 	ChatdriverPersistenthostExistingHostAttachOwnershipInconclusive ID = "1211000121"
+	// Attaching to the session's existing chat host failed. A chat host from another AO version holds the session.
+	ChatdriverPersistenthostExistingHostAttachHostVersionMismatch ID = "1211000127"
+	// Attaching to the session's existing chat host failed. The session's agent launch settings changed since its chat host started.
+	ChatdriverPersistenthostExistingHostAttachLaunchConfigChanged ID = "1211000128"
+	// Attaching to the session's existing chat host failed. Another AO controller stayed attached to the session's chat host.
+	ChatdriverPersistenthostExistingHostAttachHostAttachedElsewhere ID = "1211000129"
+	// Attaching to the session's existing chat host failed. The chat host refused AO's connection token.
+	ChatdriverPersistenthostExistingHostAttachHostAuthRejected ID = "1211000130"
+	// Attaching to the session's existing chat host failed. The chat host process is alive but did not answer AO's connection.
+	ChatdriverPersistenthostExistingHostAttachHostUnresponsive ID = "1211000131"
+	// Attaching to the session's existing chat host failed. The chat host's connection record is malformed.
+	ChatdriverPersistenthostExistingHostAttachDescriptorUnreadable ID = "1211000132"
+	// Attaching to the session's existing chat host failed. A chat host for another chat protocol holds the session.
+	ChatdriverPersistenthostExistingHostAttachHostProtocolMismatch ID = "1211000133"
 	// The chat host start request has no absolute workdir or no provider command. Cause unknown.
 	ChatdriverPersistenthostStartRequestCheck ID = "1211000200"
 	// The chat host start request has no absolute workdir or no provider command. The chat host start request is malformed.
@@ -488,8 +508,12 @@ const (
 	// Waiting for a newly launched chat host to become reachable failed. A child process exited with a failure status.
 	ChatdriverPersistenthostHostStartWaitExitedNonZero ID = "1211000413"
 	// Waiting for a newly launched chat host to become reachable failed. A chat host from another AO version or launch configuration holds the session.
+	//
+	// Deprecated: this ID is retired.
 	ChatdriverPersistenthostHostStartWaitIncompatible ID = "1211000420"
 	// Waiting for a newly launched chat host to become reachable failed. A chat host may still own the session and AO could not confirm it is safe to replace.
+	//
+	// Deprecated: this ID is retired.
 	ChatdriverPersistenthostHostStartWaitOwnershipInconclusive ID = "1211000421"
 	// Waiting for a newly launched chat host to become reachable failed. The chat host was started but never became reachable.
 	//
@@ -499,6 +523,14 @@ const (
 	ChatdriverPersistenthostHostStartWaitHostExited ID = "1211000424"
 	// Waiting for a newly launched chat host to become reachable failed. The chat host process was still running but not yet reachable when the wait ended.
 	ChatdriverPersistenthostHostStartWaitHostStillStarting ID = "1211000425"
+	// Waiting for a newly launched chat host to become reachable failed. A chat host from another AO version holds the session.
+	ChatdriverPersistenthostHostStartWaitHostVersionMismatch ID = "1211000427"
+	// Waiting for a newly launched chat host to become reachable failed. The session's agent launch settings changed since its chat host started.
+	ChatdriverPersistenthostHostStartWaitLaunchConfigChanged ID = "1211000428"
+	// Waiting for a newly launched chat host to become reachable failed. The chat host process is alive but did not answer AO's connection.
+	ChatdriverPersistenthostHostStartWaitHostUnresponsive ID = "1211000431"
+	// Waiting for a newly launched chat host to become reachable failed. A chat host for another chat protocol holds the session.
+	ChatdriverPersistenthostHostStartWaitHostProtocolMismatch ID = "1211000433"
 	// The chat host could not take the session's launch lock. Cause unknown.
 	ChatdriverPersistenthostHostLockAcquire ID = "1211000500"
 	// The chat host could not take the session's launch lock. The OS refused access to a file, folder or action.
@@ -553,6 +585,14 @@ const (
 	ChatdriverPersistenthostProviderStartupExitExitedNonZero ID = "1211001013"
 	// The agent process ended before AO connected to the chat host. The agent process ended on its own, with a success status.
 	ChatdriverPersistenthostProviderStartupExitAgentExited ID = "1211001026"
+	// The agent process ended after AO connected but before its conversation opened. Cause unknown.
+	ChatdriverPersistenthostProviderHandshakeExit ID = "1211001100"
+	// The agent process ended after AO connected but before its conversation opened. A child process was ended by a signal.
+	ChatdriverPersistenthostProviderHandshakeExitKilled ID = "1211001112"
+	// The agent process ended after AO connected but before its conversation opened. A child process exited with a failure status.
+	ChatdriverPersistenthostProviderHandshakeExitExitedNonZero ID = "1211001113"
+	// The agent process ended after AO connected but before its conversation opened. The agent process ended on its own, with a success status.
+	ChatdriverPersistenthostProviderHandshakeExitAgentExited ID = "1211001126"
 	// Waiting for the session's chat controller gate failed. Cause unknown.
 	ServiceChatControllerGateWait ID = "1215000100"
 	// Waiting for the session's chat controller gate failed. The operation did not finish in the time allowed.
@@ -1823,6 +1863,20 @@ const (
 	ChatdriverPersistenthostCauseHostStillStarting Cause = 25
 	// The agent process ended on its own, with a success status.
 	ChatdriverPersistenthostCauseAgentExited Cause = 26
+	// A chat host from another AO version holds the session.
+	ChatdriverPersistenthostCauseHostVersionMismatch Cause = 27
+	// The session's agent launch settings changed since its chat host started.
+	ChatdriverPersistenthostCauseLaunchConfigChanged Cause = 28
+	// Another AO controller stayed attached to the session's chat host.
+	ChatdriverPersistenthostCauseHostAttachedElsewhere Cause = 29
+	// The chat host refused AO's connection token.
+	ChatdriverPersistenthostCauseHostAuthRejected Cause = 30
+	// The chat host process is alive but did not answer AO's connection.
+	ChatdriverPersistenthostCauseHostUnresponsive Cause = 31
+	// The chat host's connection record is malformed.
+	ChatdriverPersistenthostCauseDescriptorUnreadable Cause = 32
+	// A chat host for another chat protocol holds the session.
+	ChatdriverPersistenthostCauseHostProtocolMismatch Cause = 33
 )
 
 // ServiceChat causes.
@@ -2024,13 +2078,13 @@ var (
 	// Applying the start's model, effort and permission mode failed.
 	ChatdriverAcpInitialSettingsApplyCauses = Causes{0: ChatdriverAcpInitialSettingsApply, CauseTimeout: ChatdriverAcpInitialSettingsApplyTimeout, CauseCancelled: ChatdriverAcpInitialSettingsApplyCancelled, CauseNotSignedIn: ChatdriverAcpInitialSettingsApplyNotSignedIn, ChatdriverAcpCauseAgentExited: ChatdriverAcpInitialSettingsApplyAgentExited, ChatdriverAcpCauseAgentError: ChatdriverAcpInitialSettingsApplyAgentError, ChatdriverAcpCauseCapabilityUnavailable: ChatdriverAcpInitialSettingsApplyCapabilityUnavailable, ChatdriverAcpCausePermissionModeUnsupported: ChatdriverAcpInitialSettingsApplyPermissionModeUnsupported, ChatdriverAcpCauseEffortUnsupported: ChatdriverAcpInitialSettingsApplyEffortUnsupported}
 	// Attaching to the session's existing chat host failed.
-	ChatdriverPersistenthostExistingHostAttachCauses = Causes{0: ChatdriverPersistenthostExistingHostAttach, CauseTimeout: ChatdriverPersistenthostExistingHostAttachTimeout, CauseCancelled: ChatdriverPersistenthostExistingHostAttachCancelled, ChatdriverPersistenthostCauseIncompatible: ChatdriverPersistenthostExistingHostAttachIncompatible, ChatdriverPersistenthostCauseOwnershipInconclusive: ChatdriverPersistenthostExistingHostAttachOwnershipInconclusive}
+	ChatdriverPersistenthostExistingHostAttachCauses = Causes{0: ChatdriverPersistenthostExistingHostAttach, CauseTimeout: ChatdriverPersistenthostExistingHostAttachTimeout, CauseCancelled: ChatdriverPersistenthostExistingHostAttachCancelled, CausePermissionDenied: ChatdriverPersistenthostExistingHostAttachPermissionDenied, ChatdriverPersistenthostCauseHostVersionMismatch: ChatdriverPersistenthostExistingHostAttachHostVersionMismatch, ChatdriverPersistenthostCauseLaunchConfigChanged: ChatdriverPersistenthostExistingHostAttachLaunchConfigChanged, ChatdriverPersistenthostCauseHostAttachedElsewhere: ChatdriverPersistenthostExistingHostAttachHostAttachedElsewhere, ChatdriverPersistenthostCauseHostAuthRejected: ChatdriverPersistenthostExistingHostAttachHostAuthRejected, ChatdriverPersistenthostCauseHostUnresponsive: ChatdriverPersistenthostExistingHostAttachHostUnresponsive, ChatdriverPersistenthostCauseDescriptorUnreadable: ChatdriverPersistenthostExistingHostAttachDescriptorUnreadable, ChatdriverPersistenthostCauseHostProtocolMismatch: ChatdriverPersistenthostExistingHostAttachHostProtocolMismatch}
 	// The chat host start request has no absolute workdir or no provider command.
 	ChatdriverPersistenthostStartRequestCheckCauses = Causes{0: ChatdriverPersistenthostStartRequestCheck, ChatdriverPersistenthostCauseInvalidRequest: ChatdriverPersistenthostStartRequestCheckInvalidRequest}
 	// Launching the detached chat host process failed.
 	ChatdriverPersistenthostHostSpawnCauses = Causes{0: ChatdriverPersistenthostHostSpawn, CauseTimeout: ChatdriverPersistenthostHostSpawnTimeout, CauseCancelled: ChatdriverPersistenthostHostSpawnCancelled, CausePermissionDenied: ChatdriverPersistenthostHostSpawnPermissionDenied, CauseNotFound: ChatdriverPersistenthostHostSpawnNotFound, CauseBinaryMissing: ChatdriverPersistenthostHostSpawnBinaryMissing}
 	// Waiting for a newly launched chat host to become reachable failed.
-	ChatdriverPersistenthostHostStartWaitCauses = Causes{0: ChatdriverPersistenthostHostStartWait, CauseTimeout: ChatdriverPersistenthostHostStartWaitTimeout, CauseCancelled: ChatdriverPersistenthostHostStartWaitCancelled, CauseKilled: ChatdriverPersistenthostHostStartWaitKilled, CauseExitedNonZero: ChatdriverPersistenthostHostStartWaitExitedNonZero, ChatdriverPersistenthostCauseIncompatible: ChatdriverPersistenthostHostStartWaitIncompatible, ChatdriverPersistenthostCauseOwnershipInconclusive: ChatdriverPersistenthostHostStartWaitOwnershipInconclusive, ChatdriverPersistenthostCauseHostExited: ChatdriverPersistenthostHostStartWaitHostExited, ChatdriverPersistenthostCauseHostStillStarting: ChatdriverPersistenthostHostStartWaitHostStillStarting}
+	ChatdriverPersistenthostHostStartWaitCauses = Causes{0: ChatdriverPersistenthostHostStartWait, CauseTimeout: ChatdriverPersistenthostHostStartWaitTimeout, CauseCancelled: ChatdriverPersistenthostHostStartWaitCancelled, CauseKilled: ChatdriverPersistenthostHostStartWaitKilled, CauseExitedNonZero: ChatdriverPersistenthostHostStartWaitExitedNonZero, ChatdriverPersistenthostCauseHostExited: ChatdriverPersistenthostHostStartWaitHostExited, ChatdriverPersistenthostCauseHostStillStarting: ChatdriverPersistenthostHostStartWaitHostStillStarting, ChatdriverPersistenthostCauseHostVersionMismatch: ChatdriverPersistenthostHostStartWaitHostVersionMismatch, ChatdriverPersistenthostCauseLaunchConfigChanged: ChatdriverPersistenthostHostStartWaitLaunchConfigChanged, ChatdriverPersistenthostCauseHostUnresponsive: ChatdriverPersistenthostHostStartWaitHostUnresponsive, ChatdriverPersistenthostCauseHostProtocolMismatch: ChatdriverPersistenthostHostStartWaitHostProtocolMismatch}
 	// The chat host could not take the session's launch lock.
 	ChatdriverPersistenthostHostLockAcquireCauses = Causes{0: ChatdriverPersistenthostHostLockAcquire, CausePermissionDenied: ChatdriverPersistenthostHostLockAcquirePermissionDenied, CauseReadOnly: ChatdriverPersistenthostHostLockAcquireReadOnly, CauseDiskFull: ChatdriverPersistenthostHostLockAcquireDiskFull, CausePathTooLong: ChatdriverPersistenthostHostLockAcquirePathTooLong, CauseLocked: ChatdriverPersistenthostHostLockAcquireLocked}
 	// The chat host could not open its loopback listener.
@@ -2043,6 +2097,8 @@ var (
 	ChatdriverPersistenthostPromptJournalOpenCauses = Causes{0: ChatdriverPersistenthostPromptJournalOpen, CausePermissionDenied: ChatdriverPersistenthostPromptJournalOpenPermissionDenied, CauseReadOnly: ChatdriverPersistenthostPromptJournalOpenReadOnly, CauseDiskFull: ChatdriverPersistenthostPromptJournalOpenDiskFull, CausePathTooLong: ChatdriverPersistenthostPromptJournalOpenPathTooLong}
 	// The agent process ended before AO connected to the chat host.
 	ChatdriverPersistenthostProviderStartupExitCauses = Causes{0: ChatdriverPersistenthostProviderStartupExit, CauseKilled: ChatdriverPersistenthostProviderStartupExitKilled, CauseExitedNonZero: ChatdriverPersistenthostProviderStartupExitExitedNonZero, ChatdriverPersistenthostCauseAgentExited: ChatdriverPersistenthostProviderStartupExitAgentExited}
+	// The agent process ended after AO connected but before its conversation opened.
+	ChatdriverPersistenthostProviderHandshakeExitCauses = Causes{0: ChatdriverPersistenthostProviderHandshakeExit, CauseKilled: ChatdriverPersistenthostProviderHandshakeExitKilled, CauseExitedNonZero: ChatdriverPersistenthostProviderHandshakeExitExitedNonZero, ChatdriverPersistenthostCauseAgentExited: ChatdriverPersistenthostProviderHandshakeExitAgentExited}
 	// Waiting for the session's chat controller gate failed.
 	ServiceChatControllerGateWaitCauses = Causes{0: ServiceChatControllerGateWait, CauseTimeout: ServiceChatControllerGateWaitTimeout, CauseCancelled: ServiceChatControllerGateWaitCancelled}
 	// Finding the chat driver for the agent failed.

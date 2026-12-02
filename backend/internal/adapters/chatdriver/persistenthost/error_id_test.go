@@ -38,7 +38,7 @@ func TestConnectOrStartPlacesAttachTheirErrorID(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, err := ConnectOrStart(ctx, cfg)
-		requireID(t, "incompatible host", err, errid.ChatdriverPersistenthostExistingHostAttachIncompatible)
+		requireID(t, "incompatible host", err, errid.ChatdriverPersistenthostExistingHostAttachLaunchConfigChanged)
 
 		cfg = base(t)
 		path, _ := descriptorPath(cfg.DataDir, "s1")
@@ -52,7 +52,16 @@ func TestConnectOrStartPlacesAttachTheirErrorID(t *testing.T) {
 		if !errors.Is(err, ErrOwnershipInconclusive) {
 			t.Fatalf("err = %v, want ErrOwnershipInconclusive", err)
 		}
-		requireID(t, "unreadable descriptor", err, errid.ChatdriverPersistenthostExistingHostAttachOwnershipInconclusive)
+		requireID(t, "unreadable descriptor", err, errid.ChatdriverPersistenthostExistingHostAttachDescriptorUnreadable)
+
+		cfg = base(t)
+		// A live host (this process) of the other chat protocol.
+		if err := writeDescriptor(cfg.DataDir, Descriptor{SessionID: "s1", Address: "127.0.0.1:1", Token: "t",
+			PID: os.Getpid(), Version: ProtocolVersion, Protocol: ProtocolRaw}); err != nil {
+			t.Fatal(err)
+		}
+		_, err = ConnectOrStart(ctx, cfg)
+		requireID(t, "other protocol", err, errid.ChatdriverPersistenthostExistingHostAttachHostProtocolMismatch)
 	})
 
 	t.Run("StartRequestCheck", func(t *testing.T) {
@@ -94,7 +103,7 @@ func TestAttachToHostOfAnotherVersionIsIncompatible(t *testing.T) {
 	if !errors.Is(err, ErrOwnershipInconclusive) {
 		t.Fatalf("err = %v, want the host preserved as inconclusive", err)
 	}
-	requireID(t, "other version", err, errid.ChatdriverPersistenthostExistingHostAttachIncompatible)
+	requireID(t, "other version", err, errid.ChatdriverPersistenthostExistingHostAttachHostVersionMismatch)
 }
 
 // When the start window closes, a stopped caller or attempt names the cause.
