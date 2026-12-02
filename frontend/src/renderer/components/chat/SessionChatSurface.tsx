@@ -1114,8 +1114,7 @@ function whenSessionRecovered(queryClient: QueryClient, held: WorkspaceSession, 
 }
 
 function sentBeforeLoadedHistory(echo: ConversationLocalEcho, snapshot: ConversationSnapshot): boolean {
-	const sent = echo.sentAfterSequence ?? 0;
-	return sent > 0 && snapshot.oldestSequence > sent;
+	return snapshot.hasMoreBefore && snapshot.oldestSequence > (echo.sentAfterSequence ?? 0);
 }
 
 function unavailableConversationSnapshot(session: WorkspaceSession): ConversationSnapshot {

@@ -1360,9 +1360,11 @@ describe("SessionChatSurface link routing", () => {
 	});
 
 	it.each([
-		{ oldestSequence: 120, released: true },
-		{ oldestSequence: 90, released: false },
-	])("settles an accepted send whose row is older than the loaded history: oldest $oldestSequence", async ({ oldestSequence, released }) => {
+		{ sentAfterSequence: 100, oldestSequence: 120, hasMoreBefore: true, released: true },
+		{ sentAfterSequence: 100, oldestSequence: 90, hasMoreBefore: true, released: false },
+		{ sentAfterSequence: 0, oldestSequence: 14, hasMoreBefore: true, released: true },
+		{ sentAfterSequence: 0, oldestSequence: 1, hasMoreBefore: false, released: false },
+	])("settles an accepted send whose row is older than the loaded history: sent after $sentAfterSequence, oldest $oldestSequence", async ({ sentAfterSequence, oldestSequence, hasMoreBefore, released }) => {
 		conversationState.snapshot = {
 			capabilities: [],
 			controller: { state: "ready" },
@@ -1370,11 +1372,11 @@ describe("SessionChatSurface link routing", () => {
 			items: [],
 			oldestSequence,
 			latestSequence: 150,
-			hasMoreBefore: true,
+			hasMoreBefore,
 		};
 		conversationCommandState.pendingAcceptedTurnId = "turn-accepted";
 		conversationCommandState.localEchos = [
-			{ clientMessageId: "sent", text: "ok lmk", createdAt: "2026-12-01T18:32:09Z", turnId: "turn-accepted", sentAfterSequence: 100 },
+			{ clientMessageId: "sent", text: "ok lmk", createdAt: "2026-12-01T18:32:09Z", turnId: "turn-accepted", sentAfterSequence },
 		];
 		const onConversationWorkChange = vi.fn();
 		const queryClient = new QueryClient({
