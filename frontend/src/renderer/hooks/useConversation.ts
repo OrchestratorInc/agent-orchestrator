@@ -191,6 +191,8 @@ export type ConversationLocalEcho = {
 	excerpts?: (Pick<ChatDraftExcerptReference, "text" | "comment" | "messageId" | "revision" | "order" | "snapshot"> & { id?: string; conversationId?: string })[];
 	/** Filled after the daemon accepts the send, then used for exact reconciliation. */
 	turnId?: string;
+	/** The newest sequence seen when it was sent; its durable row comes after it. */
+	sentAfterSequence?: number;
 	/** Sent with an agent switch: the transcript shows the "Switched" line above it at once. */
 	providerSwitch?: ConversationSwitchDisplay & {
 		targetHarness: string;
@@ -1284,11 +1286,13 @@ export function useConversationCommands(
 			const live = current?.pages[0];
 			const backgroundWake = live?.controller.state === "hibernated";
 			const turnActive = live?.turns.some((turn) => turn.state === "running" || turn.state === "queued") ?? false;
+			const sentAfterSequence = newestCachedSequence(queryClient, variables.targetSessionId, hostId);
 			addConversationLocalEcho(queryClient, stateKey(variables.targetSessionId), {
 				...sendLocalEcho(variables.clientMessageId, variables.input),
 				backgroundWake,
 				queued: turnActive && !backgroundWake,
-				providerSwitch: switchEcho(variables.input.switchDisplay, variables.input.providerSwitch?.targetHarness, newestCachedSequence(queryClient, variables.targetSessionId, hostId)),
+				sentAfterSequence,
+				providerSwitch: switchEcho(variables.input.switchDisplay, variables.input.providerSwitch?.targetHarness, sentAfterSequence),
 			});
 			queryClient.setQueryData<ConversationDispatchTrackingBySession>(
 				conversationDispatchTrackingQueryKey,

@@ -1,3 +1,4 @@
+import type { ConversationLocalEcho } from "../../hooks/useConversation";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
@@ -64,6 +65,8 @@ const {
 		chooseSettings: vi.fn(),
 		pendingAcceptedTurnId: undefined as string | undefined,
 		acknowledgeAcceptedTurn: vi.fn(),
+		localEchos: [] as ConversationLocalEcho[],
+		acknowledgeLocalEcho: vi.fn(),
 		echoBeforeSend: vi.fn(),
 		dropEcho: vi.fn(),
 	},
@@ -338,6 +341,8 @@ beforeEach(() => {
 	conversationCommandState.resumingAgent = false;
 	conversationCommandState.pendingAcceptedTurnId = undefined;
 	conversationCommandState.acknowledgeAcceptedTurn.mockReset();
+	conversationCommandState.localEchos = [];
+	conversationCommandState.acknowledgeLocalEcho.mockReset();
 	conversationCommandState.echoBeforeSend.mockReset();
 	conversationCommandState.dropEcho.mockReset();
 	conversationCommandArgs.length = 0;
@@ -1352,6 +1357,50 @@ describe("SessionChatSurface link routing", () => {
 				queuedTurnCount: 0,
 			});
 		});
+	});
+
+	it.each([
+		{ oldestSequence: 120, released: true },
+		{ oldestSequence: 90, released: false },
+	])("settles an accepted send whose row is older than the loaded history: oldest $oldestSequence", async ({ oldestSequence, released }) => {
+		conversationState.snapshot = {
+			capabilities: [],
+			controller: { state: "ready" },
+			turns: [],
+			items: [],
+			oldestSequence,
+			latestSequence: 150,
+			hasMoreBefore: true,
+		};
+		conversationCommandState.pendingAcceptedTurnId = "turn-accepted";
+		conversationCommandState.localEchos = [
+			{ clientMessageId: "sent", text: "ok lmk", createdAt: "2026-12-01T18:32:09Z", turnId: "turn-accepted", sentAfterSequence: 100 },
+		];
+		const onConversationWorkChange = vi.fn();
+		const queryClient = new QueryClient({
+			defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+		});
+
+		render(
+			<Wrapper client={queryClient}>
+				<SessionChatSurface session={session} onConversationWorkChange={onConversationWorkChange} />
+			</Wrapper>,
+		);
+
+		await waitFor(() => {
+			expect(onConversationWorkChange).toHaveBeenLastCalledWith({
+				controllerBusy: !released,
+				hasRunningTurn: false,
+				queuedTurnCount: 0,
+			});
+		});
+		if (released) {
+			expect(conversationCommandState.acknowledgeLocalEcho).toHaveBeenCalledWith("turn-accepted");
+			expect(conversationCommandState.acknowledgeAcceptedTurn).toHaveBeenCalledWith("turn-accepted");
+		} else {
+			expect(conversationCommandState.acknowledgeLocalEcho).not.toHaveBeenCalled();
+			expect(conversationCommandState.acknowledgeAcceptedTurn).not.toHaveBeenCalled();
+		}
 	});
 
 	it("opens a plain Chat link in the active worker AO Browser", async () => {
