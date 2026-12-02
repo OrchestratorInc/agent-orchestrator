@@ -37,7 +37,10 @@ export function resolveDaemonLaunch(
 		return {
 			command: configuredCommand,
 			args: [],
-			cwd: appPath,
+			// A packaged app's appPath is the app.asar archive, a file, so spawning
+			// there fails with ENOTDIR. Run from the home directory instead: it
+			// always exists, and nothing creates ~/.ao before a configured launch.
+			cwd: isPackaged ? homeDir : appPath,
 			shell: true,
 			source: "configured",
 		};
