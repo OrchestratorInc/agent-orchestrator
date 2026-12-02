@@ -2492,6 +2492,22 @@ func TestTaskStartPrintsWhatItPicked(t *testing.T) {
 	if !strings.HasSuffix(out, want) {
 		t.Fatalf("stdout = %q, want suffix %q", out, want)
 	}
+	if n := strings.Count(strings.Join(d.requests, "\n"), "GET /api/v1/sessions/repo-1"); n != 1 {
+		t.Fatalf("session read %d times, want 1", n)
+	}
+
+	reads := 0
+	d.setFunc("GET /api/v1/sessions/repo-1", func() (int, string) {
+		if reads++; reads == 1 {
+			return 503, `{"error":"unavailable","code":"UNAVAILABLE","message":"down"}`
+		}
+		return 200, `{"session":{"id":"repo-1","harness":"claude-code","model":"opus","effort":"high","mode":"chat","provisionState":"provisioning"}}`
+	})
+	out, _, err = executeCLI(t, fakeClockDeps(), "task", "start", "fix calc", "--project", "repo", "--worker", "--wait", "--timeout", "5s")
+	if ExitCode(err) != 4 || !strings.Contains(out, want) {
+		t.Fatalf("exit = %d (%v), stdout = %q, want exit 4 and %q", ExitCode(err), err, out, want)
+	}
+	d.set("GET /api/v1/sessions/repo-1", 200, `{"session":{"id":"repo-1","harness":"claude-code","model":"opus","effort":"high","mode":"chat","provisionState":"provisioning"}}`)
 
 	out, _, err = executeCLI(t, fakeClockDeps(), "task", "start", "fix calc", "--project", "repo", "--worker", "--json")
 	if err != nil {
@@ -2515,8 +2531,8 @@ func TestTaskStartPrintsWhatItPicked(t *testing.T) {
 			[]string{"agent: codex (--agent)", "model: opus", "effort: agent default"}},
 		{"project model", taskSession{Harness: "codex", Model: "sonnet"}, cfg, taskStartOptions{worker: true, agent: "codex"},
 			[]string{"agent: codex (--agent)", "model: sonnet (project model)", "effort: agent default"}},
-		{"orchestrator role without an agent", taskSession{Harness: "codex", Effort: "low"}, cfg, taskStartOptions{},
-			[]string{"agent: codex", "model: agent default", "effort: low (project orchestrator effort)"}},
+		{"an orchestrator may predate the settings, so it names no source", taskSession{Harness: "codex", Effort: "low"}, cfg, taskStartOptions{},
+			[]string{"agent: codex", "model: agent default", "effort: low"}},
 		{"no project config", taskSession{Harness: "codex", Model: "gpt"}, nil, taskStartOptions{},
 			[]string{"agent: codex", "model: gpt", "effort: agent default"}},
 		{"model still being discovered", taskSession{Harness: "memcode", ModelPending: true}, nil, taskStartOptions{},

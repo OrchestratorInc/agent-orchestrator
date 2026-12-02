@@ -97,6 +97,7 @@ type taskResult struct {
 	// unread marks a status synthesized without a successful read (not printed).
 	unread bool
 	picks  []string
+	sess   *taskSession
 }
 
 // taskExitError carries a task outcome's exit code to the process entrypoint.
@@ -175,16 +176,17 @@ func newTaskStartCommand(ctx *commandContext) *cobra.Command {
 			// work cleanly, so the task id is still printed once a brief was sent.
 			runCtx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
-			res, err := ctx.startTask(runCtx, brief, opts)
+			res, cfg, err := ctx.startTask(runCtx, brief, opts)
 			if err != nil {
 				return err
 			}
 			// A result already settled as "submitted, not confirmed" (exit 4)
 			// carries its own instructions; a wait would replace them.
 			if opts.wait && !res.waitTimedOut && (res.Status == taskStatusStarting || res.Status == taskStatusQueued || res.Status == taskStatusRunning) {
-				picks := res.picks
 				res = ctx.waitTask(runCtx, res, opts.timeout)
-				res.picks = picks
+			}
+			if !opts.json && res.sess != nil {
+				res.picks = taskPicks(*res.sess, cfg, opts)
 			}
 			return writeTaskResult(cmd, res, opts.json)
 		},
@@ -450,46 +452,39 @@ func failedTask(id string, sessions []string, reason, fix string) taskResult {
 // startTask creates the task and returns its first status. Usage errors
 // (such as an ambiguous project) come back as the error; every other failure
 // is a failed result so --json callers always get the same shape.
-func (c *commandContext) startTask(ctx context.Context, brief string, opts taskStartOptions) (taskResult, error) {
+func (c *commandContext) startTask(ctx context.Context, brief string, opts taskStartOptions) (taskResult, *projectConfig, error) {
 	project, err := c.resolveTaskProject(ctx, opts.project)
 	var ue usageError
 	if errors.As(err, &ue) {
-		return taskResult{}, err
+		return taskResult{}, nil, err
 	}
 	if err != nil {
-		return failedTask("", nil, err.Error(), ""), nil
+		return failedTask("", nil, err.Error(), ""), nil, nil
 	}
-	res := c.createTask(ctx, project, brief, opts)
-	if !opts.json && len(res.SessionIDs) > 0 {
-		if sess, err := c.fetchTaskSession(ctx, res.SessionIDs[0]); err == nil {
-			res.picks = taskPicks(sess, project.Config, opts)
-		}
-	}
-	return res, nil
+	return c.createTask(ctx, project, brief, opts), project.Config, nil
 }
 
 func taskPicks(sess taskSession, cfg *projectConfig, opts taskStartOptions) []string {
 	if cfg == nil {
 		cfg = &projectConfig{}
 	}
-	role, name := cfg.Orchestrator, "orchestrator"
-	if opts.worker {
-		role, name = cfg.Worker, "worker"
-	}
+	role := cfg.Worker
 	agent := sess.Harness
 	switch {
+	case !opts.worker:
 	case strings.TrimSpace(opts.agent) != "":
 		agent += " (--agent)"
 	case role.Agent == sess.Harness:
-		agent += " (project " + name + " agent)"
+		agent += " (project worker agent)"
 	}
 	roleApplies := role.Agent == "" || role.Agent == sess.Harness
 	pick := func(what, value, roleValue, projectValue string) string {
 		switch {
 		case value == "":
 			value = "agent default"
+		case !opts.worker:
 		case roleApplies && value == roleValue:
-			value += " (project " + name + " " + what + ")"
+			value += " (project worker " + what + ")"
 		case value == projectValue:
 			value += " (project " + what + ")"
 		}
@@ -979,13 +974,13 @@ func isTransientReadErr(err error) bool {
 func (c *commandContext) createdTaskStatus(ctx context.Context, id taskID) taskResult {
 	obs := c.observeTask(ctx, id)
 	if obs.readFailed && obs.transient {
-		return taskResult{Status: taskStatusStarting, TaskID: id.String(), SessionIDs: []string{id.session}, unread: true,
+		return taskResult{Status: taskStatusStarting, TaskID: id.String(), SessionIDs: []string{id.session}, unread: true, sess: obs.result.sess,
 			Reason: "the task was created, but its first status read failed: " + obs.result.Reason}
 	}
 	if obs.phase == taskPhaseTurnMissing {
 		// The daemon just returned this turn id, so it exists even if the
 		// first read raced ahead of it.
-		return taskResult{Status: taskStatusStarting, TaskID: id.String(), SessionIDs: []string{id.session},
+		return taskResult{Status: taskStatusStarting, TaskID: id.String(), SessionIDs: []string{id.session}, sess: obs.result.sess,
 			Reason: "waiting for the agent to pick up the task", phase: taskPhaseAwaitingTurn}
 	}
 	return obs.result
@@ -996,12 +991,13 @@ func (c *commandContext) taskStatus(ctx context.Context, id taskID) taskResult {
 	return c.observeTask(ctx, id).result
 }
 
-func (c *commandContext) observeTask(ctx context.Context, id taskID) taskObservation {
+func (c *commandContext) observeTask(ctx context.Context, id taskID) (obs taskObservation) {
 	sessions := []string{id.session}
 	sess, err := c.fetchTaskSession(ctx, id.session)
 	if err != nil {
 		return taskObservation{result: failedTask(id.String(), sessions, err.Error(), ""), readFailed: true, transient: isTransientReadErr(err)}
 	}
+	defer func() { obs.result.sess = &sess }()
 	var conv *taskConversation
 	// An archived session's history is still read: a turn that finished
 	// before the session was archived (normal cleanup after merge) stays done.
