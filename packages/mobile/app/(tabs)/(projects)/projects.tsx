@@ -28,6 +28,7 @@ import { useErrorShown } from "../../../lib/telemetry/useErrorShown";
 import { TabPageScroll } from "../../../lib/TabPageScroll";
 import { space } from "../../../lib/tokens";
 import { Button, EmptyState } from "../../../lib/ui";
+import { reachIsLoading } from "../../../lib/machineConnection";
 
 export { RouteErrorBoundary as ErrorBoundary } from "../../../lib/RouteErrorBoundary";
 
@@ -85,9 +86,9 @@ export default function ProjectsScreen() {
 	const tabBar = useTabBarFrost();
 	const listRef = useRef<FlatList<HostedProjectRow>>(null);
 	useScrollToTopOnReselect("(projects)", listRef);
-	const fleetLoading = hostStates.length ? hostStates.some((host) => host.loading) : loading;
+	const fleetLoading = hostStates.length ? hostStates.some((host) => reachIsLoading(host.reach)) : loading;
 	const fleetError = hostStates.length > 1
-		? hostStates.every((host) => host.connection === "closed" && !host.loading)
+		? hostStates.every((host) => host.reach.phase === "offline")
 		: Boolean(error);
 	const unreadCount = (hostStates.length > 1
 		? hostStates.reduce((count, host) => count + host.notificationsUnread, 0)

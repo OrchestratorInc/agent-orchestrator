@@ -114,6 +114,21 @@ describe("a cloud session's artifacts backend", () => {
 		expect(fetchMock.mock.calls[1]?.[0]).toBe(`${BASE}/api/cloud/v1/artifact-files/t1/notes.md`);
 	});
 
+	// The file's body is read inside the request's deadline: headers then a
+	// stalled body give up with it rather than hold the viewer forever.
+	it("gives up on a file whose body never finishes", async () => {
+		vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, headers: new Headers(), text: () => new Promise<string>(() => {}) })));
+		vi.useFakeTimers();
+		try {
+			let error: unknown = "pending";
+			void backend(client()).text("s1", "notes.md").catch((cause: unknown) => { error = cause; });
+			await vi.advanceTimersByTimeAsync(30_000);
+			expect((error as Error).name).toBe("TimeoutError");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("says a removed file is gone", async () => {
 		vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 404 })));
 		await expect(backend(client()).text("s1", "old.md")).rejects.toThrow("no longer in this session's artifacts");

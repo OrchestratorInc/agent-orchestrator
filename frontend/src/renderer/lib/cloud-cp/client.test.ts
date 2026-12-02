@@ -1,6 +1,23 @@
 import { describe, expect, it, vi } from "vitest";
 import { createCloudCpClient, MAX_GITHUB_REPOSITORY_DESCRIPTION, retryAfterMs } from "./client";
 import { CloudCpAuthError, CloudCpError } from "./errors";
+import { CLOUD_RECOVERY_ENDPOINTS } from "../../../../../packages/shared/cloud/session-lifecycle";
+
+// Each startup recovery posts to the endpoint the shared session model names,
+// which the contract test checks against contracts/cloud/openapi.yaml.
+describe("Cloud startup recovery requests", () => {
+	it("post to the endpoints the shared model names", async () => {
+		const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ requested: true, session: { id: "s1" } }), { status: 200, headers: { "Content-Type": "application/json" } }));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
+		await client.requestWorkspaceCheckout("o", "s1");
+		await client.retrySessionStartup("o", "s1");
+		await client.restoreSession("o", "s1");
+		const url = (template: string) => `https://cloud.example.test/api/cloud/v1${template.replace("{orgId}", "o").replace("{sessionId}", "s1")}`;
+		expect((fetchImpl.mock.calls as unknown as Array<[string]>).map(([called]) => called)).toEqual([
+			url(CLOUD_RECOVERY_ENDPOINTS.workspace_checkout), url(CLOUD_RECOVERY_ENDPOINTS.startup_retry), url(CLOUD_RECOVERY_ENDPOINTS.restore),
+		]);
+	});
+});
 
 describe("Cloud control-plane interface transitions", () => {
 	it("preserves caller message ids for Cloud send retries and steering", async () => {

@@ -139,7 +139,9 @@ describe("the panels holding a resize handle leave room for its line", () => {
 	});
 
 	it("lets the inspector paint past its left edge", () => {
-		const container = read("components/SessionInspectorRail.tsx").match(/className="([^"]*)"[^>]*data-slot="inspector-container"/s)?.[1] ?? "";
+		// The container's opening tag, whose className may be a string or a cn() call.
+		const tag = read("components/SessionInspectorRail.tsx").match(/<div\b(?:(?!<div\b)[\s\S])*?data-slot="inspector-container"/)?.[0] ?? "";
+		const container = tag.match(/className=\{?(?:cn\(\s*)?"([^"]*)"/)?.[1] ?? "";
 		expect(container).not.toMatch(/\boverflow-hidden\b/);
 		expect(container).toContain(`[clip-path:inset(0_0_0_-${RESIZE_LINE_WIDTH_PX}px)]`);
 	});
