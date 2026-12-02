@@ -15,7 +15,7 @@ import { aoBridge } from "../../lib/bridge";
 import type { CloudCpAddAgentAccountRequest } from "../../lib/cloud-cp";
 import { KEY_FIELD_CLASS, KeyWarning } from "./providerKeyUi";
 
-] as const;
+const BROWSER_LOGIN = "browser_login";
 
 // The cloud harnesses and the ways each can log in. Browser login is the
 // default where the harness has one: the desktop app runs the agent CLI's own
@@ -31,7 +31,6 @@ type LoginMethod =
 	| { value: string; kind: "browser"; provider: "Anthropic" | "ChatGPT" }
 	| { value: string; kind: "setupToken" }
 	| { value: string; kind: "apiKey"; provider: string };
-
 
 const CLOUD_LOGIN_METHODS: Record<CloudHarness, readonly LoginMethod[]> = {
 	"claude-code": [
