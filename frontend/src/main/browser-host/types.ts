@@ -599,6 +599,13 @@ export type BrowserSessionEntry = {
   // Control is on its way back to a person, waiting on a fresh read of the
   // focused field (handBackControl). Until then, every update says "agent".
   controlHandoff?: object;
+  // When a person last used this page at the desktop (keys, clicks, wheel):
+  // for DESKTOP_INPUT_HOLD_MS after, the page is theirs and the phone waits.
+  lastDesktopInputAt?: number;
+  desktopHoldTimer?: ReturnType<typeof setTimeout>;
+  // When the phone last sent input here: Electron reports that input as the
+  // page's own, which must not count as the desktop's.
+  remoteInputAt?: number;
   browserOperations: number;
   // Woken when no agent command or renderer operation is in flight.
   idleWaiters: Array<() => void>;

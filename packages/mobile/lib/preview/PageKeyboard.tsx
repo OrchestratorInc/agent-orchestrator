@@ -3,7 +3,7 @@ import { StyleSheet, Text, TextInput, View } from "react-native";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
 import type { BrowserControl, FocusedEditable } from "../browserTransport";
 import { textSelectionColors } from "../textSelection";
-import { useTheme, useThemedStyles } from "../ThemeProvider";
+import { useTheme, useThemedStyles, useThemeState } from "../ThemeProvider";
 import type { Theme } from "../theme";
 import { space, type } from "../tokens";
 import { Button } from "../ui";
@@ -38,6 +38,7 @@ const FIELD_NAMES: Record<NonNullable<FocusedEditable>["kind"], string> = {
  */
 export function PageKeyboard({ typing, focused, control, connection, openRequest }: PageKeyboardProps) {
 	const t = useTheme();
+	const { scheme } = useThemeState();
 	const styles = useThemedStyles(makeStyles);
 	const input = useRef<TextInput>(null);
 	// The text belongs to one field. A field the input hasn't shown yet starts
@@ -66,7 +67,19 @@ export function PageKeyboard({ typing, focused, control, connection, openRequest
 		input.current?.focus();
 	}, [openRequest]);
 
-	if (!focused || !canType(focused, control) || dismissed) return null;
+	if (!focused || dismissed) return null;
+	// Someone else has the page: say who, rather than a keyboard whose keys
+	// the desktop would refuse.
+	const holder = control === "desktop" ? "desktop" : control === "agent" ? "agent" : null;
+	if (holder) {
+		return <KeyboardStickyView style={styles.sticky}>
+			<View style={styles.bar}>
+				<Text style={styles.label} numberOfLines={1}>{`The ${holder} is using this page`}</Text>
+				<Button title="Done" variant="ghost" onPress={() => setDismissed(true)} />
+			</View>
+		</KeyboardStickyView>;
+	}
+	if (!canType(focused, control)) return null;
 	const traits = keyboardTraits(focused.kind);
 	const field = FIELD_NAMES[focused.kind];
 	return <>
@@ -84,6 +97,8 @@ export function PageKeyboard({ typing, focused, control, connection, openRequest
 			submitBehavior={traits.multiline ? "newline" : "submit"}
 			{...traits}
 			{...textSelectionColors(t)}
+			// The keyboard in the app's theme, never a white one on a dark app.
+			keyboardAppearance={scheme}
 			accessibilityLabel={`Desktop page ${field}`}
 			style={styles.hidden}
 		/>

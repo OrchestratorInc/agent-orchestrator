@@ -19,7 +19,8 @@ export type BrowserLiveState = {
 	width: number;
 	height: number;
 	/** Who may type into the page: the agent while it acts, else a person. */
-	control: "agent" | "human";
+	/** Who may act on the page now: the agent, a person at the desktop, or the person on the phone. */
+	control: "agent" | "desktop" | "human";
 	/** The page's focused text field, or null. */
 	focusedEditable: BrowserFocusedEditable | null;
 };

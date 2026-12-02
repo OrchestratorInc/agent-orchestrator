@@ -16,7 +16,7 @@ export type BrowserLiveState = {
 	width: number;
 	height: number;
 	// Older desktops send neither; the phone then offers no keyboard.
-	control?: "agent" | "human";
+	control?: "agent" | "desktop" | "human";
 	focusedEditable?: FocusedEditable;
 };
 

@@ -10,6 +10,7 @@ import {
 	isAllowedBrowserURL,
 	normalizeBrowserURL,
 	remoteHostOfBrowserSession,
+	DESKTOP_INPUT_HOLD_MS,
 	remoteKeyEvent,
 	sanitizeBrowserTitle,
 	sanitizeBrowserURL,
@@ -553,20 +554,49 @@ describe("browser live stream", () => {
 		expect(debuggerSendCommand).toHaveBeenCalledWith("Emulation.clearDeviceMetricsOverride");
 	});
 
-	it("lets a phone scroll while the desktop panel is focused but not click", async () => {
-		const { debuggerSendCommand, emit, host, invoke, setCurrentURL, webContents } = setupHost();
-		const { viewId } = await invoke("browser:ensure", "sess-1");
-		setCurrentURL("https://example.com/");
-		emit("browser:setBounds", 1, { viewId, revision: 1, rect: panelRect, visible: true });
-		await host.startLiveStream("sess-1", 7, liveSink());
+	// Found on a phone in review: a focused desktop panel refused every phone
+	// tap for as long as it kept focus, while the phone was told it had control.
+	it("gives control to whichever side touched the page last", async () => {
+		vi.useFakeTimers();
+		try {
+			const { emit, host, invoke, setCurrentURL, webContents, webContentsListeners } = setupHost();
+			const { viewId } = await invoke("browser:ensure", "sess-1");
+			setCurrentURL("https://example.com/");
+			emit("browser:setBounds", 1, { viewId, revision: 1, rect: panelRect, visible: true });
+			const sink = liveSink();
+			await host.startLiveStream("sess-1", 7, sink);
+			const desktopInput = (type: string) => (webContentsListeners.get("input-event") as (event: unknown, input: { type: string }) => void)({}, { type });
+			const tap = () => host.handleRemoteInput("sess-1", { kind: "pointer", phase: "down", x: 0.5, y: 0.5, button: "left" });
 
-		await host.handleRemoteInput("sess-1", { kind: "wheel", deltaX: 0, deltaY: -40 });
-		expect(debuggerSendCommand).toHaveBeenLastCalledWith("Input.dispatchMouseEvent", { type: "mouseWheel", x: 240, y: 260, deltaX: -0, deltaY: 40 });
-		expect(webContents.sendInputEvent).not.toHaveBeenCalled();
+			// The desktop panel has focus but nobody is using it: the phone may click.
+			webContentsListeners.get("focus")?.();
+			await tap();
+			expect(webContents.sendInputEvent).toHaveBeenCalledTimes(1);
 
-		await expect(
-			host.handleRemoteInput("sess-1", { kind: "pointer", phase: "down", x: 0.5, y: 0.5, button: "left" }),
-		).rejects.toMatchObject({ code: "BROWSER_REMOTE_READ_ONLY" });
+			// The desktop clicks: for a moment the page is the desktop's, and the phone is told so.
+			await vi.advanceTimersByTimeAsync(DESKTOP_INPUT_HOLD_MS);
+			desktopInput("mouseDown");
+			expect(sink.state).toHaveBeenLastCalledWith(expect.objectContaining({ control: "desktop" }));
+			await expect(tap()).rejects.toMatchObject({ code: "BROWSER_REMOTE_READ_ONLY" });
+			await expect(host.handleRemoteInput("sess-1", { kind: "wheel", deltaX: 0, deltaY: -40 })).resolves.toBeUndefined();
+
+			// A second after the desktop's last input, the phone has it again, at once.
+			await vi.advanceTimersByTimeAsync(DESKTOP_INPUT_HOLD_MS);
+			expect(sink.state).toHaveBeenLastCalledWith(expect.objectContaining({ control: "human" }));
+			await tap();
+			expect(webContents.sendInputEvent).toHaveBeenCalledTimes(2);
+		} finally { vi.useRealTimers(); }
+	});
+
+	it("never counts the phone's own input as the desktop's", async () => {
+		const { host, webContentsListeners } = setupHost();
+		const sink = liveSink();
+		await host.startLiveStream("sess-1", 7, sink);
+		await host.handleRemoteInput("sess-1", { kind: "pointer", phase: "down", x: 0.5, y: 0.5, button: "left" });
+		// Electron reports the injected click as an input event on the page.
+		(webContentsListeners.get("input-event") as (event: unknown, input: { type: string }) => void)({}, { type: "mouseDown" });
+		expect(sink.state).not.toHaveBeenLastCalledWith(expect.objectContaining({ control: "desktop" }));
+		await expect(host.handleRemoteInput("sess-1", { kind: "pointer", phase: "up", x: 0.5, y: 0.5, button: "left" })).resolves.toBeUndefined();
 	});
 
 	it("dispatches scrolling to the parked page without native focus", async () => {

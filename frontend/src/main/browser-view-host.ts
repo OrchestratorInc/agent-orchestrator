@@ -867,6 +867,11 @@ export function createBrowserViewHost(
       undefined,
       (id) => shellWebContents.send(APP_SHORTCUT_PRESSED_CHANNEL, id),
     );
+    view.webContents.on("input-event", (_event, input: { type?: string }) => {
+      if (!isCurrentEntry() || !DESKTOP_INPUT_TYPES.has(String(input?.type))) return;
+      if (Date.now() - (session.remoteInputAt ?? Number.NEGATIVE_INFINITY) < REMOTE_INPUT_ECHO_MS) return;
+      noteDesktopInput(session);
+    });
     view.webContents.on("focus", () => {
       if (!isCurrentEntry()) return;
       lastFocusedViewId = session.viewId;
@@ -3450,7 +3455,9 @@ export function createBrowserViewHost(
 			}),
 			width: bounds.width,
 			height: bounds.height,
-			control: session.agentBrowserCommands > 0 || session.profileSwitching || session.controlHandoff ? "agent" : "human",
+			control: session.agentBrowserCommands > 0 || session.profileSwitching || session.controlHandoff
+				? "agent"
+				: desktopInUse(session) ? "desktop" : "human",
 			focusedEditable: current.focusedEditable ?? null,
 		};
 	}
@@ -3624,23 +3631,34 @@ export function createBrowserViewHost(
 			throw browserError("BROWSER_REMOTE_READ_ONLY", "Browser control is temporarily read-only while the agent is active");
 		}
 		// Scrolling has no target to fight over, so a phone can always scroll the
-		// page it is watching. Everything else yields to an active desktop user.
-		if (
-			!scrollOnly &&
-			session.visible &&
-			options.mainWindow.isFocused?.() !== false &&
-			options.mainWindow.isMinimized?.() !== true &&
-			lastFocusedViewId === session.viewId
-		) {
-			throw browserError("BROWSER_REMOTE_READ_ONLY", "Desktop browser control is active");
+		// page it is watching. Everything else yields to a person using the page
+		// at the desktop right now; whoever touched it last has it.
+		if (!scrollOnly && desktopInUse(session)) {
+			throw browserError("BROWSER_REMOTE_READ_ONLY", "The desktop is using this page. Try again in a moment.");
 		}
+	}
+
+	// A person used the page at the desktop: the phone is told, and gets the
+	// page back DESKTOP_INPUT_HOLD_MS after their last input.
+	function noteDesktopInput(session: BrowserSessionEntry): void {
+		const was = desktopInUse(session);
+		session.lastDesktopInputAt = Date.now();
+		if (!was) emitShownLiveState(session);
+		if (session.desktopHoldTimer) clearTimeout(session.desktopHoldTimer);
+		session.desktopHoldTimer = setTimeout(() => {
+			session.desktopHoldTimer = undefined;
+			emitShownLiveState(session);
+		}, DESKTOP_INPUT_HOLD_MS);
+		session.desktopHoldTimer.unref?.();
 	}
 
 	async function handleRemoteInput(sessionId: string, input: BrowserRemoteInput): Promise<void> {
 		const session = await ensureSessionReady(sessionId);
 		const scrollOnly = input.kind === "wheel";
 		assertRemoteWritable(session, scrollOnly);
+		session.remoteInputAt = Date.now();
 		await queueNativeOperation(session, () => dispatchRemoteInput(session, input, scrollOnly));
+		session.remoteInputAt = Date.now();
 		// A click or key may have moved focus, and typing changed the field.
 		const shown = shownEntry(session);
 		if (!scrollOnly && shown) await queryFocus(shown);
@@ -3873,6 +3891,17 @@ export function createBrowserViewHost(
       }, 0);
     },
   };
+}
+
+/** How long a person's input at the desktop keeps the page theirs. */
+export const DESKTOP_INPUT_HOLD_MS = 1_000;
+/** Input the phone sent shows up as the page's own for about this long. */
+const REMOTE_INPUT_ECHO_MS = 250;
+/** A person using the page, not just pointing at it. */
+const DESKTOP_INPUT_TYPES = new Set(["mouseDown", "mouseWheel", "keyDown", "rawKeyDown", "char", "touchStart"]);
+
+function desktopInUse(session: BrowserSessionEntry): boolean {
+  return Date.now() - (session.lastDesktopInputAt ?? Number.NEGATIVE_INFINITY) < DESKTOP_INPUT_HOLD_MS;
 }
 
 /** The longest one focus read may take before it is given up on. */

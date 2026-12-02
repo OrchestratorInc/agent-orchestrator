@@ -23,7 +23,7 @@ vi.mock("react-native-keyboard-controller", async () => {
 });
 vi.mock("../ThemeProvider", () => {
 	const theme = new Proxy({}, { get: (_target, name) => `theme.${String(name)}` });
-	return { useTheme: () => theme, useThemedStyles: (factory: (value: unknown) => unknown) => factory(theme) };
+	return { useTheme: () => theme, useThemeState: () => ({ scheme: "dark" }), useThemedStyles: (factory: (value: unknown) => unknown) => factory(theme) };
 });
 vi.mock("../ui", async () => {
 	const React = await import("react");
@@ -146,5 +146,26 @@ describe("PageKeyboard", () => {
 		act(() => field()!.props.onChangeText("cats"));
 		expect(sent.at(-1)).toEqual({ type: "input", payload: { kind: "text", value: "cats" } });
 		expect(JSON.stringify(sent)).not.toContain("hunter2cats");
+	});
+
+	// Found in review: the iOS keyboard showed white whatever the theme.
+	it("gives the page's keyboard the app's theme", () => {
+		setup();
+		render({ kind: "text", value: "" });
+		expect(field()!.props.keyboardAppearance).toBe("dark");
+	});
+
+	// Found in review: with the desktop in use, the phone kept a keyboard open
+	// whose every key was refused, and said nothing.
+	it("says who has the page when the phone doesn't, with no keyboard to type into", () => {
+		setup();
+		render({ kind: "text", value: "" }, "desktop");
+		expect(field()).toBeUndefined();
+		const text = () => screen.root.findAll((node) => (node.type as unknown) === "Text").map((node) => node.props.children).join(" ");
+		expect(text()).toContain("The desktop is using this page");
+		render({ kind: "text", value: "" }, "agent");
+		expect(text()).toContain("The agent is using this page");
+		render({ kind: "text", value: "" }, "human");
+		expect(field()).toBeDefined();
 	});
 });
