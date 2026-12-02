@@ -5138,6 +5138,21 @@ export function Timeline({
 				performance.now() - run.at < RESIZE_RUN_MS &&
 				size !== instance.measurementsCache[index]?.size
 			) viewportResize.current = { anchor: run.anchor };
+			// The restore lands with the next render, a frame later. Until then the
+			// browser paints this row at its new size but its old place, so a row that
+			// moves the anchor's bottom edge (the anchor itself, or with rows in flow,
+			// one above it) would show a one-frame jump: hold that edge now.
+			const anchor = viewportResize.current?.anchor;
+			const node = instance.scrollElement;
+			const before = instance.measurementsCache[index]?.size;
+			if (anchor && node && !pinnedRef.current && before !== undefined && size !== before) {
+				const anchorIndex = groups.findIndex((candidate) => candidate.key === anchor.key);
+				if (index === anchorIndex || (!virtualized && anchorIndex >= 0 && index < anchorIndex)) {
+					node.scrollTop += size - before;
+					markWritten(node.scrollTop);
+					lastScrollTop.current = node.scrollTop;
+				}
+			}
 			return size;
 		},
 		scrollToFn: (offset, { adjustments = 0 }, instance) => {
