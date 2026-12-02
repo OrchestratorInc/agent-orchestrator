@@ -1270,7 +1270,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	appPermissions := m.defaultPermissions(ctx, resolvedHarness, cfg.Kind, project.Config)
 	inheritsOrchestrator := false
 	if cfg.ParentSessionID != "" {
-		parentHarness, parentPermission, isOrchestrator, sameProject, err := m.inheritedSpawnPermissions(ctx, cfg.ProjectID, cfg.ParentSessionID)
+		parentHarness, parentPermission, isOrchestrator, sameProject, parentFound, err := m.inheritedSpawnPermissions(ctx, cfg.ProjectID, cfg.ParentSessionID)
 		if err != nil {
 			return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
 		}
@@ -1290,6 +1290,11 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 					ErrSpawnPermissionExceedsPolicy, resolvedHarness)
 			}
 			v2Worker = false
+		}
+		if !parentFound {
+			// An AO_SESSION_ID this daemon does not know (another data dir) is
+			// ignored, and not recorded as a parent the row cannot reference.
+			cfg.ParentSessionID = ""
 		}
 		if sameProject {
 			// Compared by what each mode allows: Codex's default is full access.
@@ -2548,40 +2553,44 @@ func containsString(values []string, value string) bool {
 
 // inheritedSpawnPermissions identifies an in-project parent and derives a
 // worker override only from an orchestrator. Saved Chat settings take precedence
-// over the orchestrator's starting permission mode.
-func (m *Manager) inheritedSpawnPermissions(ctx context.Context, projectID domain.ProjectID, parentID domain.SessionID) (domain.AgentHarness, domain.PermissionMode, bool, bool, error) {
+// over the orchestrator's starting permission mode. found reports whether the
+// parent exists at all, in any project.
+func (m *Manager) inheritedSpawnPermissions(ctx context.Context, projectID domain.ProjectID, parentID domain.SessionID) (harness domain.AgentHarness, permission domain.PermissionMode, isOrchestrator, sameProject, found bool, err error) {
 	parent, ok, err := m.store.GetSession(ctx, parentID)
 	if err != nil {
-		return "", "", false, false, errors.Errorf("load parent session %s: %w", parentID, err)
+		return "", "", false, false, false, errors.Errorf("load parent session %s: %w", parentID, err)
 	}
-	if !ok || parent.ProjectID != projectID {
-		return "", "", false, false, nil
+	if !ok {
+		return "", "", false, false, false, nil
+	}
+	if parent.ProjectID != projectID {
+		return "", "", false, false, true, nil
 	}
 	if parent.Kind != domain.KindOrchestrator {
 		// AO_SESSION_ID is available in every session, not only orchestrators.
 		// Workers do not provide an inherited mode, but the project's ceiling
 		// still applies to a worker-initiated spawn.
-		return "", "", false, true, nil
+		return "", "", false, true, true, nil
 	}
 	conversations, ok := m.store.(conversationSettingsStore)
 	if !ok {
-		return parent.Harness, parent.Metadata.Permissions, true, true, nil
+		return parent.Harness, parent.Metadata.Permissions, true, true, true, nil
 	}
 	conversation, err := conversations.ConversationForSession(ctx, parentID)
 	if errors.Is(err, domain.ErrNoConversation) {
-		return parent.Harness, parent.Metadata.Permissions, true, true, nil
+		return parent.Harness, parent.Metadata.Permissions, true, true, true, nil
 	}
 	if err != nil {
-		return "", "", false, false, errors.Errorf("load parent conversation %s: %w", parentID, err)
+		return "", "", false, false, false, errors.Errorf("load parent conversation %s: %w", parentID, err)
 	}
 	mode, err := m.savedApprovalMode(ctx, conversation)
 	if err != nil {
-		return "", "", false, false, err
+		return "", "", false, false, false, err
 	}
 	if mode != "" {
-		return parent.Harness, mode, true, true, nil
+		return parent.Harness, mode, true, true, true, nil
 	}
-	return parent.Harness, parent.Metadata.Permissions, true, true, nil
+	return parent.Harness, parent.Metadata.Permissions, true, true, true, nil
 }
 
 // loadProject loads the project record so spawn can resolve its per-project
@@ -7719,6 +7728,7 @@ func seedRecordWithDefault(cfg ports.SpawnConfig, projectConfig domain.ProjectCo
 	return domain.SessionRecord{
 		ProjectID:           cfg.ProjectID,
 		IssueID:             cfg.IssueID,
+		ParentSessionID:     cfg.ParentSessionID,
 		AutomationRunID:     cfg.AutomationRunID,
 		OwnerID:             cfg.AutomationOwnerID,
 		OwnerName:           cfg.AutomationOwnerName,
