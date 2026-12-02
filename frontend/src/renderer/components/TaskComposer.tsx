@@ -59,7 +59,7 @@ import {
 	unknownAgentReadiness,
 	type AgentInfo,
 } from "../lib/agent-select-options";
-import { cloudSessionsQueryKey, seedCreatedFreestyleSession, seedCreatedStandaloneAgent, useCachedProjectListed, useCloudProjectsQuery } from "../hooks/useWorkspaceQuery";
+import { cloudProjectsQueryKey, cloudSessionsQueryKey, seedCreatedFreestyleSession, seedCreatedStandaloneAgent, useCachedProjectListed, useCloudProjectsQuery } from "../hooks/useWorkspaceQuery";
 import {
 	agentModelsQueryKey,
 	agentModelsQueryOptions,
@@ -408,6 +408,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 							{ idempotencyKey: input.clientRequestId })
 						: await cloudClient.createStandaloneAgent(orgId, body, createOptions);
 					seedCreatedStandaloneAgent(queryClient, cloudBaseUrl, orgId, created.project);
+					// The seed adds nothing to a list still loading, and a read already under
+					// way may answer without the agent: read the list again.
+					void queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
 					rememberStandaloneAgent(created.session.id, created.project.id);
 					session = created.session;
 				} else if (files.length > 0) {
