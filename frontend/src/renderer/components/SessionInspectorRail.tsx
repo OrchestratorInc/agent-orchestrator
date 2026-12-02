@@ -7,7 +7,7 @@ import { stepSpring, type SpringState } from "../lib/motion";
 import { isMacPlatform } from "../lib/platform";
 import { cn } from "../lib/utils";
 import type { InspectorView } from "../stores/ui-store";
-import { ResizeHandle } from "./ResizeHandle";
+import { RESIZE_LINE_WIDTH_PX, ResizeHandle } from "./ResizeHandle";
 
 const inspectorWidthVar = "--ao-inspector-w";
 const noDragStyle = isMacPlatform() ? ({ WebkitAppRegion: "no-drag" } as CSSProperties) : undefined;
@@ -244,7 +244,7 @@ export function SessionInspectorRail({
 			// Barely swept, the open clip holds explicitly: cleared, a closing rail
 			// would fall back to the collapsed class's full clip and vanish for the
 			// first frames, flashing the Quick Details card beneath it.
-			panel.style.clipPath = covered > 0.5 ? `inset(0 0 0 ${covered + splitGap}px)` : "inset(0 0 0 -2px)";
+			panel.style.clipPath = covered > 0.5 ? `inset(0 0 0 ${covered + splitGap}px)` : `inset(0 0 0 -${RESIZE_LINE_WIDTH_PX}px)`;
 		};
 		paint();
 		let frame = 0;

@@ -243,4 +243,74 @@ describe("SessionInspectorRail session navigation", () => {
 			frames.restore();
 		}
 	});
+	it("trades a docked Quick Details card's room for its column and clips the card at its edge", () => {
+		const frames = manualFrames();
+		// The card's room comes from a CSS variable on the content; jsdom does not
+		// compute custom properties, so serve it here.
+		const original = window.getComputedStyle.bind(window);
+		const computed = vi.spyOn(window, "getComputedStyle").mockImplementation((element, pseudo) => {
+			const style = original(element, pseudo);
+			const read = style.getPropertyValue.bind(style);
+			style.getPropertyValue = (name: string) => (name === "--quick-details-reserve" ? "300px" : read(name));
+			return style;
+		});
+		// What the rail shows of the card: hidden right of its visible edge.
+		const cardClip = (column: number) => {
+			const hidden = 490 - (500 - column);
+			return hidden > 0 ? `inset(0 ${hidden}px 0 0)` : "";
+		};
+		const split = createRef<HTMLDivElement>();
+		try {
+			const renderSplit = (isOpen: boolean) => (
+				<div ref={split}>
+					<div data-quick-details-docked="" data-slot="session-content" data-testid="session-content" />
+					<SessionInspectorRail
+						sessionKey="first"
+						isOpen={isOpen}
+						quickDetails={<aside data-slot="quick-details-card" data-testid="qd-card" />}
+						settledClosed={false}
+						sizing={inspectorSizing("summary")}
+						splitRef={split}
+					>
+						<div>Inspector body</div>
+					</SessionInspectorRail>
+				</div>
+			);
+			const { rerender, container } = render(renderSplit(false));
+			const gap = container.querySelector('[data-slot="inspector-gap"]') as HTMLElement;
+			const panel = screen.getByTestId("panel-inspector");
+			const card = screen.getByTestId("qd-card");
+			const content = screen.getByTestId("session-content");
+			sized(gap, panel);
+			// The card ends 10px in from the rail's right edge (the panel spans 0-500).
+			card.getBoundingClientRect = () => ({ width: 300, height: 0, x: 190, y: 0, top: 0, left: 190, right: 490, bottom: 0, toJSON: () => ({}) }) as DOMRect;
+
+			rerender(renderSplit(true));
+			// Before the sweep moves, the card's room is all still there.
+			expect(content.style.paddingRight).toBe("300px");
+			frames.flush(4);
+			const column = Number.parseFloat(gap.style.width);
+			expect(column).toBeGreaterThan(0);
+			expect(column).toBeLessThan(500);
+			// The chat's edge sits at whichever is wider: the column or the card's room.
+			expect(content.style.paddingRight).toBe(`${Math.max(0, 300 - column)}px`);
+			// The rail shows its rightmost `column` px; the card is hidden under them.
+			expect(card.style.clipPath).toBe(cardClip(column));
+			frames.flush(120);
+			expect(content.style.paddingRight).toBe("");
+			expect(card.style.clipPath).toBe("");
+
+			rerender(renderSplit(false));
+			frames.flush(4);
+			const closing = Number.parseFloat(gap.style.width);
+			expect(content.style.paddingRight).toBe(`${Math.max(0, 300 - closing)}px`);
+			expect(card.style.clipPath).toBe(cardClip(closing));
+			frames.flush(120);
+			expect(content.style.paddingRight).toBe("");
+			expect(card.style.clipPath).toBe("");
+		} finally {
+			computed.mockRestore();
+			frames.restore();
+		}
+	});
 });

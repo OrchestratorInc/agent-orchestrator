@@ -3287,6 +3287,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							// (styles.css pads this while the rail is closed; the rail trades
 							// it for its own column frame by frame across a handover).
 							data-quick-details-docked={hasInspector && quickDetailsWanted && canDockQuickDetails ? "" : undefined}
+							// Shown with the inspector closed, in the same commit as the rail, so a
+							// session switch never paints the room beside an open sidebar.
+							data-quick-details-shown={isQuickDetailsVisible ? "" : undefined}
 							style={{ "--quick-details-reserve": `${QUICK_DETAILS_RESERVE_PX}px` } as CSSProperties}
 						>
 							<div

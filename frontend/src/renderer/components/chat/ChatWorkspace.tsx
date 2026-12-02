@@ -1,5 +1,6 @@
 import { useTelemetrySurface } from "../../lib/ui-usage-telemetry";
 import { useModularSidebarEnabled } from "../../lib/modular-sidebar";
+import { bottomAnchorOffset, bottomAnchorProbe, scrollTopForBottomAnchor } from "../../lib/chat-resize-anchor";
 import type { ChatExcerptSnapshot } from "../../../shared/chat-excerpt";
 import { excerptSizeError } from "../../../shared/chat-excerpt";
 import { captureExcerptSnapshot, captureExcerptTurn } from "../../lib/chat-excerpt-snapshot";
@@ -5052,10 +5053,11 @@ export function Timeline({
 			// Anchor the row at the bottom of the view, by its bottom edge: the side
 			// panels opening or closing reflow the text, and the line the reader was
 			// last reading (by the composer) should stay put, not the top one.
-			const bottom = node.scrollTop + node.clientHeight;
-			const row = instance.getVirtualItemForOffset(Math.max(node.scrollTop, bottom - 1));
+			const row = instance.getVirtualItemForOffset(bottomAnchorProbe(node.scrollTop, node.clientHeight));
 			viewportResize.current = {
-				anchor: !pinnedRef.current && row ? { key: row.key, offset: row.end - bottom } : undefined,
+				anchor: !pinnedRef.current && row
+					? { key: row.key, offset: bottomAnchorOffset(row.end, node.scrollTop, node.clientHeight) }
+					: undefined,
 			};
 		}
 		viewportSize.current = next;
@@ -5577,7 +5579,7 @@ export function Timeline({
 		else if (resize.anchor) {
 			const anchor = resize.anchor;
 			const row = virtualizer.measurementsCache.find((candidate) => candidate.key === anchor.key);
-			if (row) node.scrollTop = row.end - anchor.offset - node.clientHeight;
+			if (row) node.scrollTop = scrollTopForBottomAnchor(row.end, anchor.offset, node.clientHeight);
 		}
 		markWritten(node.scrollTop);
 		lastScrollTop.current = node.scrollTop;
