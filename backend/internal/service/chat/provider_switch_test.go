@@ -473,7 +473,7 @@ func TestResumeOnAnotherAgentRefusesUnsupportedImageBeforeSwitch(t *testing.T) {
 	caps[ports.ChatCapabilityImages] = true
 	h.conv.setCapabilities(caps)
 	limited, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
-		Origin: domain.MessageOriginHuman,
+		Origin:  domain.MessageOriginHuman,
 		Content: []ports.ChatContent{{Type: "image", Data: "aGk=", MIMEType: "image/png"}},
 	})
 	if err != nil {
