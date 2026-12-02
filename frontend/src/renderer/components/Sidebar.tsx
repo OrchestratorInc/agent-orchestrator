@@ -3366,10 +3366,12 @@ function SessionRowMenuItems({ session, onArchive, onRename }: { session: Worksp
 function SessionRowDetail({ session, project }: { session: WorkspaceSession; project?: SessionRowProject }) {
 	const label = project?.name ?? session.branch;
 	return (
-		<span className="flex h-4 min-w-0 items-center gap-1.5 text-caption text-muted-foreground" data-session-detail="">
-			{project ? (
-				<ProjectIcon avatarUrl={project.avatarUrl} className="size-3.5" expanded={false} name={project.name} seed={project.seed} />
-			) : null}
+		<span className="flex h-4 min-w-0 items-center gap-0.5 text-caption text-muted-foreground" data-session-detail="">
+			<span className="flex w-6 shrink-0 justify-center">
+				{project ? (
+					<ProjectIcon avatarUrl={project.avatarUrl} className="size-3.5" expanded={false} name={project.name} seed={project.seed} />
+				) : null}
+			</span>
 			{label ? <span className="min-w-0 truncate">{label}</span> : null}
 		</span>
 	);
@@ -3874,21 +3876,24 @@ const SessionRow = memo(function SessionRow({
 							type="button"
 						>
 							{detailed ? (
-								<span className="flex h-5 shrink-0 items-center">
-									<SessionStatusDot indicator={indicator} session={session} />
-								</span>
-							) : <SessionStatusDot indicator={indicator} session={session} />}
-							{detailed ? (
+								// Detailed: the status and the project icon share one leading
+								// column, so the second line starts at the row's edge.
 								<span className="flex min-w-0 flex-1 flex-col gap-0.5">
-									<span className="flex h-5 min-w-0 items-center gap-1.5">
-										{titleLine}
+									<span className="flex h-5 min-w-0 items-center gap-0.5">
+										<span className="flex w-6 shrink-0 justify-center">
+											<SessionStatusDot indicator={indicator} session={session} />
+										</span>
+										<span className="flex min-w-0 flex-1 items-center gap-1.5">{titleLine}</span>
 									</span>
 									<SessionRowDetail project={project} session={session} />
 								</span>
 							) : (
-								<span className="flex min-w-0 flex-1 items-center gap-1.5">
-									{titleLine}
-								</span>
+								<>
+									<SessionStatusDot indicator={indicator} session={session} />
+									<span className="flex min-w-0 flex-1 items-center gap-1.5">
+										{titleLine}
+									</span>
+								</>
 							)}
 						</Pressable>
 					</div>
