@@ -503,6 +503,9 @@ describe("isFileStepCommand", () => {
 			"grep TODO src | python3 -c 'print(1)'",
 			"find src -type f | sort",
 			"find . -name '*.log' -delete",
+			// xargs runs a program of its own, which can delete or edit what was found.
+			"find . -name '*.log' | xargs rm -f",
+			"grep -rl foo . | xargs sed -i 's/a/b/'",
 			"for f in a.ts b.ts; do cat -n \"$f\"; done",
 			"cat $(git ls-files)",
 			"echo hi",

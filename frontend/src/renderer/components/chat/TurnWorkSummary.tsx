@@ -60,7 +60,7 @@ export function TurnWorkSummary({
 						{label}
 						<ChevronRight
 							aria-hidden="true"
-							className="size-3.5 shrink-0 transition-transform duration-200 group-data-[state=open]/row:rotate-90"
+							className="size-3.5 shrink-0 transition-transform duration-moderate group-data-[state=open]/row:rotate-90"
 						/>
 					</span>
 				</AccordionTrigger>

@@ -923,7 +923,7 @@ func buildReviewThreadsQuery(ref ports.SCMPRRef, beforeCursor string, includeRev
 	}
 	return fmt.Sprintf(`query{
 repo: repository(owner:%s,name:%s){ pullRequest(number:%d){ reviewDecision%s reviewThreads(last:%d, before:%s){ nodes{
-  id isResolved path line
+  id isResolved path line diffSide
   comments(first:%d){ nodes{ id body url createdAt pullRequestReview{ databaseId } author{ login __typename } } }
 } pageInfo{ hasPreviousPage startCursor } } } }
 }`, graphQLString(ref.Repo.Owner), graphQLString(ref.Repo.Name), ref.Number, reviewSelection, githubReviewThreadPageSize, before, githubReviewCommentLimitPerThread)
@@ -963,6 +963,9 @@ func scmThreadFromGraphQL(th map[string]any) ports.SCMReviewThreadObservation {
 		Path:     str(th["path"]),
 		Line:     int(num(th["line"])),
 		Resolved: boolv(th["isResolved"]),
+	}
+	if str(th["diffSide"]) == "LEFT" {
+		out.Side = "LEFT"
 	}
 	comments, _ := th["comments"].(map[string]any)
 	commentNodes := nodes(comments["nodes"])

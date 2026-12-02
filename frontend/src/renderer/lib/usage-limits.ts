@@ -1,11 +1,4 @@
-import type { components } from "../../api/schema";
 import { agentAccountPerToken, withoutSameLogins, type AgentAccount, type AgentAccountLimitWindow, type AgentAccountProvider } from "../hooks/useAgentAccounts";
-
-export type UsageLimitWindows = components["schemas"]["UsageLimitWindowsResponse"];
-export type UsageLimitLogin = components["schemas"]["UsageLimitLogin"];
-export type UsageLimitSpan = components["schemas"]["UsageLimitSpan"];
-
-export const DAY_MINUTES = 24 * 60;
 
 export type ProviderAccounts = {
 	provider: AgentAccountProvider;
@@ -13,9 +6,9 @@ export type ProviderAccounts = {
 	checkedAt: string | null;
 };
 
-const PROVIDER_ORDER: AgentAccountProvider[] = ["codex", "claude"];
+const PROVIDER_ORDER: AgentAccountProvider[] = ["codex", "claude", "agy"];
 
-export const PROVIDER_HARNESS: Record<AgentAccountProvider, string> = { codex: "codex", claude: "claude-code" };
+export const PROVIDER_HARNESS: Record<AgentAccountProvider, string> = { codex: "codex", claude: "claude-code", agy: "agy" };
 
 /** Each provider's subscription accounts. A per-token account has no limits, so it is left out. */
 export function groupAccounts(accounts: readonly AgentAccount[]): ProviderAccounts[] {
@@ -61,17 +54,6 @@ export function paceToReset(startMs: number, resetMs: number, atMs: number, used
 	const atReset = Math.min(100, used + perMs * (resetMs - atMs));
 	const runsOut = atMs + (100 - used) / perMs;
 	return { atReset, runsOutAt: runsOut < resetMs ? new Date(runsOut) : null };
-}
-
-export function spanPace(span: UsageLimitSpan): LimitPace | null {
-	if (!span.startsAt) return null;
-	const last = span.points?.at(-1);
-	return paceToReset(
-		Date.parse(span.startsAt),
-		Date.parse(span.resetsAt),
-		last ? Date.parse(last.at) : Date.parse(span.lastReadAt),
-		last ? last.usedPercent : span.peakUsedPercent,
-	);
 }
 
 export function limitWindowPace(window: AgentAccountLimitWindow, fetchedAt: string): LimitPace | null {
