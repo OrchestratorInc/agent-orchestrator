@@ -342,6 +342,13 @@ func TestBackgroundTasksACPReplayDoesNotReportFinishedJobs(t *testing.T) {
 	updates = append(updates, launch("broke", acpsdk.ToolCallStatusFailed, "boom")...)
 	// A launch with its own job handle outlives the tool call, so it stays listed.
 	updates = append(updates, launch("handle", acpsdk.ToolCallStatusCompleted, map[string]any{"task_id": "job", "backgrounded": true})...)
+	// A job that a later replayed stop call settled is over too.
+	updates = append(updates, launch("stopped-launch", acpsdk.ToolCallStatusCompleted, map[string]any{"task_id": "stopped-job", "backgrounded": true})...)
+	updates = append(updates,
+		acpsdk.SessionUpdate{ToolCall: &acpsdk.SessionUpdateToolCall{ToolCallId: "stop", Title: "stop", Kind: acpsdk.ToolKindOther,
+			Status: acpsdk.ToolCallStatusInProgress, RawInput: map[string]any{"task_id": "stopped-job"}}},
+		acpsdk.SessionUpdate{ToolCallUpdate: &acpsdk.SessionToolCallUpdate{ToolCallId: "stop", Status: acpsdk.Ptr(acpsdk.ToolCallStatusCompleted), RawOutput: map[string]any{"status": "stopped"}}},
+	)
 	for _, update := range updates {
 		if err := conv.SessionUpdate(context.Background(), acpsdk.SessionNotification{SessionId: "session-1", Update: update}); err != nil {
 			t.Fatal(err)

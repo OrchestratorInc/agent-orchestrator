@@ -92,7 +92,13 @@ func (c *conversation) observeBackgroundTool(tool *toolState) {
 		if referenced := c.backgroundTaskReference(input, now); referenced != "" {
 			switch state := stringField(output, "state", "status"); state {
 			case "completed", "failed", "stopped":
-				c.backgroundObserved.Finish(referenced, state, now)
+				// A replayed stop or status call settled the job at an earlier,
+				// unknown time, so drop it rather than list it as just finished.
+				if c.historyReplayActive() {
+					c.backgroundObserved.Remove(referenced)
+				} else {
+					c.backgroundObserved.Finish(referenced, state, now)
+				}
 			}
 		}
 		if toolTerminal(tool.status) {
