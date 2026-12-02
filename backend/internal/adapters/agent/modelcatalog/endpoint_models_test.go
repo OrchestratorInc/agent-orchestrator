@@ -94,7 +94,12 @@ func TestCodexEndpointFingerprintFollowsTheEndpoint(t *testing.T) {
 // list is never shrunk to these.
 func TestCodexEndpointWithoutAListingOffersItsAddedModels(t *testing.T) {
 	status := http.StatusNotFound
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+		if status == http.StatusOK {
+			_, _ = w.Write([]byte(`{"data":[]}`))
+		}
+	}))
 	defer server.Close()
 	d := Discoverer{CodexModels: func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.ChatModel, error) {
 		t.Error("Codex's own catalog must not be asked for a custom endpoint")
@@ -102,6 +107,13 @@ func TestCodexEndpointWithoutAListingOffersItsAddedModels(t *testing.T) {
 	}}
 	request := codexEndpointRequest(server.URL+"/v1", "sk-test", "added-2")
 	request.Env[harnessendpoint.CodexModelListEnv] = "added-1,added-2"
+
+	// An empty listing is no listing: the endpoint's own models are offered.
+	status = http.StatusOK
+	if catalog, err := d.Discover(context.Background(), request); err != nil || len(catalog.Models) != 2 || catalog.Source != "configured" {
+		t.Fatalf("empty listing: catalog = %+v, err = %v; want the default then the added model", catalog, err)
+	}
+	status = http.StatusNotFound
 
 	catalog, err := d.Discover(context.Background(), request)
 	if err != nil {

@@ -45,10 +45,10 @@ func discoverCodexEndpointCatalog(ctx context.Context, request ports.AgentModelD
 	base := Base(request.AgentID)
 	baseURL, key, model, _ := codexEndpoint(request.Env)
 	ids, err := harnessendpoint.ListModels(ctx, harnessendpoint.ProbeClient, request.AgentID, baseURL, harnessendpoint.AuthBearer, key)
-	if errors.Is(err, harnessendpoint.ErrNoModelListing) {
-		// An endpoint without a listing offers its default and the model IDs
-		// the user added for it. Other failures keep their error, so a
-		// working list is never shrunk to these.
+	if errors.Is(err, harnessendpoint.ErrNoModelListing) || (err == nil && len(ids) == 0) {
+		// An endpoint without a listing, or with an empty one, offers its
+		// default and the model IDs the user added for it. Other failures
+		// keep their error, so a working list is never shrunk to these.
 		if models := endpointModelInfos(request.AgentID, model, request.Env); len(models) > 0 {
 			base.Models = models
 			base.Source = "configured"
