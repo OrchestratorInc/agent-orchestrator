@@ -13,6 +13,7 @@ import { DeviceTouchRipple, type RipplePoint } from "../../lib/DeviceTouchRipple
 import { DeviceStreamView } from "../../modules/device-stream";
 import { useDeviceQuality } from "../../lib/deviceQuality";
 import { haptics } from "../../lib/haptics";
+import { PlatformLogo } from "../../lib/PlatformLogo";
 import { hostRouteMatches } from "../../lib/hostRoute";
 import { startSerialPoll } from "../../lib/session/serialPoll";
 import { SettingsButtonRow, SettingsForm, SettingsSection } from "../../lib/SettingsForm";
@@ -521,16 +522,17 @@ function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, o
 		</View>
 		{notice ? <Text accessibilityRole="alert" numberOfLines={2} style={[styles.notice, { bottom: Math.max(insets.bottom, space.md) + CAPSULE_HEIGHT + space.sm }]}>{notice}</Text> : null}
 		{/* The bottom row: with one of each platform, which is shown sits beside
-		    the device's own buttons (icons only then, so the row fits a small
-		    phone), and the device keeps the height a row of its own would take. */}
+		    the device's own buttons, all as icons then (the platforms as their
+		    logos) so the row fits a small phone, and the device keeps the height
+		    a row of its own would take. */}
 		<View style={[styles.bottomRow, { bottom: Math.max(insets.bottom, space.md) }]}>
 			{named ? (
 				<View style={styles.capsule} testID="device-platform">
 					{(["ios", "android"] as const).filter((key) => leases.some((l) => l.device.platform === key)).map((key) => {
 						const selected = key === device.platform;
-						return <Pressable key={key} accessibilityHint="Shows this device" accessibilityRole="button" accessibilityState={{ selected }} hitSlop={4} onPress={() => { if (selected) return; haptics.select(); onShow(key); }} style={styles.platformButton}>
+						return <Pressable key={key} accessibilityHint="Shows this device" accessibilityLabel={key === "ios" ? "iOS" : "Android"} accessibilityRole="button" accessibilityState={{ selected }} hitSlop={4} onPress={() => { if (selected) return; haptics.select(); onShow(key); }} style={styles.platformButton}>
 							<View style={[styles.platformFace, selected && styles.platformSelected]}>
-								<Text style={[styles.capsuleLabel, !selected && styles.platformIdle]}>{key === "ios" ? "iOS" : "Android"}</Text>
+								<PlatformLogo color={selected ? t.textPrimary : t.textSecondary} platform={key} size={iconSize.md} />
 							</View>
 						</Pressable>;
 					})}
@@ -576,7 +578,6 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	platformButton: { height: CAPSULE_HEIGHT, justifyContent: "center", paddingHorizontal: space.xs },
 	platformFace: { height: CAPSULE_HEIGHT - space.sm, paddingHorizontal: space.md, borderRadius: (CAPSULE_HEIGHT - space.sm) / 2, borderCurve: "continuous", alignItems: "center", justifyContent: "center" },
 	platformSelected: { backgroundColor: t.bgSurface },
-	platformIdle: { color: t.textSecondary },
 	capsuleDivider: { borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: t.borderDefault },
 	capsuleLabel: { ...type.caption1, color: t.textPrimary },
 	notice: { ...type.footnote, position: "absolute", left: space.xl, right: space.xl, textAlign: "center", color: t.red },
