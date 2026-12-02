@@ -91,7 +91,7 @@ import { sessionWorkerMessageMaxBytes, useSendToSessionWorker } from "../hooks/u
 import { pendingMergeRequestFor, useMergeRequestActions, useProjectMergeRequests } from "../hooks/useProjectMergeRequests";
 import { useSessionBrowserLink } from "../hooks/useSessionBrowserLink";
 import { clearTerminateSessionState, useTerminateSession } from "../hooks/useTerminateSession";
-import { prBrowserUrl, prCanMerge, prCardPresentation, prHasNoChecks, prMergeRoute, prNounKeys, prRepositoryFromUrl, prsSpanRepositories, sessionBranchPR, sessionPRDisplaySummaries, prRepositoryShortName } from "../lib/pr-display";
+import { prBrowserUrl, prCanMerge, prCardPresentation, prHasNoChecks, prMergeRoute, prNounKeys, prRepositoryFromUrl, prsSpanRepositories, sessionBranchPR, sessionPRDisplaySummaries, prRepositoryShortName, samePRUrl } from "../lib/pr-display";
 import type { SessionArtifact, WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 import {
 	openPRs,
@@ -393,7 +393,12 @@ export const SessionInspector = memo(function SessionInspector({
 	const sidebarPRsEnabled = modularSidebar && session !== undefined && !session.cloud;
 	const sidebarScmSummary = useSessionScmSummary(sidebarPRsEnabled ? session.id : undefined, sidebarPRsEnabled, undefined, false, hostId);
 	const sidebarPRs = sidebarPRsEnabled ? sessionPRDisplaySummaries(session, sidebarScmSummary.data?.prs).filter((pr) => Boolean(pr.url)) : [];
-	const sidebarPR = sidebarPRs.find((pr) => pr.url === prTabState.sidebar?.url) ?? sidebarPRs[0];
+	// Quick Details asks with the session fact's URL; the list may hold the SCM
+	// summary's spelling of the same PR, so match by canonical identity.
+	const sidebarPR = sidebarPRs.find((pr) => samePRUrl(pr.url, prTabState.sidebar?.url)) ?? sidebarPRs[0];
+	// A PR asked for from another session can land before its PR list loads:
+	// show Summary through that gap but keep the PR view, so it opens once listed.
+	const awaitingPR = sidebarPRsEnabled && sidebarPR === undefined && sidebarScmSummary.isPending;
 	// Simulators and emulators run on this machine: the Device tab serves
 	// local worker sessions only until remote and cloud providers exist, and
 	// only with Developer mode on.
@@ -431,7 +436,7 @@ export const SessionInspector = memo(function SessionInspector({
 	// The chat reports its subagents just after it mounts, so on the way back to a
 	// session the Subagents tab is briefly missing. Show Summary through that gap but
 	// keep the reader's choice, so the tab comes back selected.
-	const awaitingSubagents = requestedView === "subagents" && subagentsView === undefined;
+	const awaitingSubagents = (requestedView === "subagents" && subagentsView === undefined) || (requestedView === "pr" && awaitingPR);
 	useEffect(() => {
 		// Until the session loads, its tabs are unknown: keep the requested view.
 		if (view === requestedView || (!sessionLoaded && !orchestrator) || awaitingSubagents) return;
@@ -464,7 +469,10 @@ export const SessionInspector = memo(function SessionInspector({
 		if (uiSessionId) reorderInspectorTabs(uiSessionId, orderedVisible);
 	}, [reorderInspectorTabs, uiSessionId]);
 	const buildTab = (entry: (typeof VIEW_DEFS)[number]) => {
-		const label = t(entry.labelKey);
+		// The PR tab shows only its number; its name says which PR it is.
+		const label = entry.id === "pr" && sidebarPR
+			? `${t(entry.labelKey)} ${t("pr.others.short", { number: sidebarPR.number })}`
+			: t(entry.labelKey);
 		return {
 			...entry,
 			badge: (entry.id === "browser" && browserUnseen) || (entry.id === "artifacts" && artifactsUnseen),
@@ -619,7 +627,7 @@ export const SessionInspector = memo(function SessionInspector({
 							hostId={hostId}
 							key={`${sessionUiKey(session.id, hostId)}:${sidebarPR.url}`}
 							onViewInDiff={onViewPRThreadInDiff ?? onOpenReviewFile}
-							request={prTabState.sidebar?.url === sidebarPR.url ? prTabState.sidebar : undefined}
+							request={samePRUrl(prTabState.sidebar?.url, sidebarPR.url) ? prTabState.sidebar : undefined}
 							session={session}
 							url={sidebarPR.url}
 							variant="sidebar"

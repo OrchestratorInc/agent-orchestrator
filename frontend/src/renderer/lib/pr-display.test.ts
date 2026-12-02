@@ -3,6 +3,7 @@ import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import type { PullRequestFacts, SessionBranchState, WorkspaceSession } from "../types/workspace";
 import {
 	readinessSignals,
+	samePRUrl,
 	noPRDetails,
 	prBrowserUrl,
 	prCanMerge,
@@ -1393,5 +1394,15 @@ describe("merge queue", () => {
 		expect(prCanMerge(summary())).toBe(true);
 		expect(prCardPresentation(summary()).primary.label).toBe("Ready to merge");
 		expect(prCardPresentation(summary({ mergeability: blocked })).primary.label).toBe("Merge unavailable");
+	});
+});
+
+describe("samePRUrl", () => {
+	it("matches one PR spelled two ways, never by number alone", () => {
+		expect(samePRUrl("https://github.com/acme/repo/pull/7", "https://github.com/acme/repo/pull/7?tab=files#top")).toBe(true);
+		expect(samePRUrl("https://github.com/acme/repo/issues/7", "https://github.com/acme/repo/pull/7")).toBe(true);
+		expect(samePRUrl("https://github.com/acme/repo/pull/7", "https://github.com/acme/other/pull/7")).toBe(false);
+		expect(samePRUrl("not a url 7", "also not 7")).toBe(false);
+		expect(samePRUrl(undefined, "https://github.com/acme/repo/pull/7")).toBe(false);
 	});
 });

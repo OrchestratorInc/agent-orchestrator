@@ -114,6 +114,18 @@ export function prDisplayKey(pr: { url: string; number: number }): string {
 	return canonicalKey(pr.url, pr.number);
 }
 
+/**
+ * Whether two URLs name the same pull request: equal, or equal once normalized
+ * the way the display list keys them (issues/N → pull/N, no query or fragment).
+ * A number alone is not an identity: two repos can share one.
+ */
+export function samePRUrl(a: string | undefined, b: string | undefined): boolean {
+	if (!a || !b) return false;
+	if (a === b) return true;
+	const canonical = canonicalURL(a);
+	return canonical !== undefined && canonical !== "" && canonical === canonicalURL(b);
+}
+
 function canonicalURL(rawUrl: string): string | undefined {
 	return prURL({ url: rawUrl, htmlUrl: rawUrl, mergeability: { prUrl: rawUrl } } as SessionPRSummary);
 }
