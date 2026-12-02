@@ -783,47 +783,53 @@ function DeviceLive({
 
 	return (
 		<div className="flex h-full min-h-0 flex-col">
-			{/* The phone's layout: the device's name and OS, and one menu for what an
-			    icon cannot say (giving the device back, powering it off). */}
-			<div className="flex min-h-10 shrink-0 items-center gap-2 border-b border-border px-3">
+			{/* One short strip, so the frame keeps the height: the device's name, the
+			    switcher centred when the session holds both platforms (each side
+			    names its OS, so the version needs no line of its own), and one menu
+			    for what an icon cannot say (giving the device back, powering it off). */}
+			<div className={cn("grid h-10 shrink-0 items-center gap-2 border-b border-border px-3", leases.length > 1 ? "grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]" : "grid-cols-[minmax(0,1fr)_auto]")}>
+				<p className="flex min-w-0 items-baseline gap-1.5 text-control leading-5" title={device.version ? `${device.name} · ${device.version}` : device.name}>
+					<span className="truncate font-medium text-foreground">{device.name}</span>
+					{device.version && leases.length < 2 ? <span className="shrink-0 text-muted-foreground">{device.version}</span> : null}
+				</p>
 				{leases.length > 1 ? (
 					<Tabs onValueChange={(next) => onShow(next as DevicePlatform)} value={platform}>
-						<TabsList aria-label={t("device.switcher")}>
-							{(["ios", "android"] as const)
-								.filter((key) => leases.some((l) => l.device.platform === key))
-								.map((key) => {
-									const { icon: Logo, name } = platformMeta[key];
-									return (
-										<TabsTrigger key={key} value={key}>
-											<Logo aria-hidden="true" className="size-icon-sm" />
-											{t(name)}
-										</TabsTrigger>
-									);
-								})}
+						<TabsList aria-label={t("device.switcher")} variant="segmented">
+							{(["ios", "android"] as const).flatMap((key) => {
+								const held = leases.find((l) => l.device.platform === key);
+								if (!held) return [];
+								const { icon: Logo, name } = platformMeta[key];
+								// The logo names the platform, so the label is only its version.
+								const version = held.device.version?.replace(/^(iOS|Android)\s+/i, "");
+								return [
+									<TabsTrigger aria-label={held.device.version || t(name)} key={key} value={key}>
+										<Logo aria-hidden="true" className="size-icon-sm" />
+										{version || t(name)}
+									</TabsTrigger>,
+								];
+							})}
 						</TabsList>
 					</Tabs>
 				) : null}
-				<div className="min-w-0 flex-1">
-					<p className="truncate text-sm text-foreground">{device.name}</p>
-					{device.version ? <p className="truncate text-xs text-muted-foreground">{device.version}</p> : null}
+				<div className="justify-self-end">
+					<DropdownMenu>
+						<DropdownMenuTrigger asChild>
+							<Button aria-label={t("device.options")} size="icon-sm" type="button" variant="ghost">
+								<Ellipsis aria-hidden="true" className="size-icon-sm" />
+							</Button>
+						</DropdownMenuTrigger>
+						<DropdownMenuContent align="end">
+							{addable ? (
+								<>
+									<DropdownMenuItem onSelect={() => onAdd(addable)}>{t("device.addPlatform", { platform: t(platformMeta[addable].name) })}</DropdownMenuItem>
+									<DropdownMenuSeparator />
+								</>
+							) : null}
+							<DropdownMenuItem disabled={releasing} onSelect={() => onRelease(false)}>{t("device.release")}</DropdownMenuItem>
+							<DropdownMenuItem disabled={releasing} onSelect={() => onRelease(true)} variant="destructive">{t("device.shutdown")}</DropdownMenuItem>
+						</DropdownMenuContent>
+					</DropdownMenu>
 				</div>
-				<DropdownMenu>
-					<DropdownMenuTrigger asChild>
-						<Button aria-label={t("device.options")} size="icon-sm" type="button" variant="ghost">
-							<Ellipsis aria-hidden="true" className="size-icon-sm" />
-						</Button>
-					</DropdownMenuTrigger>
-					<DropdownMenuContent align="end">
-						{addable ? (
-							<>
-								<DropdownMenuItem onSelect={() => onAdd(addable)}>{t("device.addPlatform", { platform: t(platformMeta[addable].name) })}</DropdownMenuItem>
-								<DropdownMenuSeparator />
-							</>
-						) : null}
-						<DropdownMenuItem disabled={releasing} onSelect={() => onRelease(false)}>{t("device.release")}</DropdownMenuItem>
-						<DropdownMenuItem disabled={releasing} onSelect={() => onRelease(true)} variant="destructive">{t("device.shutdown")}</DropdownMenuItem>
-					</DropdownMenuContent>
-				</DropdownMenu>
 			</div>
 			{/* A size container, so the device frame can be as large as fits both ways. */}
 			<div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden p-4 [container-type:size]">

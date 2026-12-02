@@ -260,12 +260,12 @@ describe("DevicePanel", () => {
 		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
 		const switcher = await screen.findByRole("tablist", { name: "Session devices" });
 		expect(switcher).toBeInTheDocument();
-		expect(screen.getByRole("tab", { name: "Android" })).toHaveAttribute("aria-selected", "true");
+		expect(screen.getByRole("tab", { name: "Android 16" })).toHaveAttribute("aria-selected", "true");
 		expect(screen.getByText("Pixel 9")).toBeInTheDocument();
 		await waitFor(() => expect(playH264).toHaveBeenCalled());
 		expect((playH264.mock.calls.at(-1) as unknown[])[0]).toContain("platform=android");
 
-		await userEvent.click(screen.getByRole("tab", { name: "iOS" }));
+		await userEvent.click(screen.getByRole("tab", { name: "iOS 26.5" }));
 		expect(await screen.findByText("iPhone 17 Pro")).toBeInTheDocument();
 		await waitFor(() => expect(playMjpeg).toHaveBeenCalled());
 		expect((playMjpeg.mock.calls.at(-1) as unknown[])[0]).toContain("platform=ios");
