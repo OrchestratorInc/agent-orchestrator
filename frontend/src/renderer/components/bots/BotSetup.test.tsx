@@ -148,10 +148,9 @@ describe("BotSetup", () => {
 		expect(screen.getByRole("list", { name: "Setup answers" })).toHaveTextContent("Release captain");
 	});
 
-	it("takes a typed answer from the field at the bottom for the open question", async () => {
+	it("has no answer field below the question card", () => {
 		render(<Harness />);
-		await userEvent.type(screen.getByRole("textbox", { name: "Type your answer" }), "Keep docs current{Enter}");
-		expect(updateRole).toHaveBeenCalledWith({ botId: "b1", settings: { version: 1, rules: "Be brief", role: "custom", roleDetail: "Keep docs current" } });
+		expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
 	});
 
 	it("lets an orchestrator pick several repos, add another, then Continue", async () => {

@@ -1,5 +1,5 @@
-import { ArrowUp, Check } from "@/components/app-icons";
-import { type FormEvent, type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { Check } from "@/components/app-icons";
+import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { type Bot, botRepoInputs, useBots, useReplaceBotRepos, useUpdateBot } from "../../hooks/useBots";
 import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
@@ -253,9 +253,8 @@ function QuestionCard({ question, choices, busy, error, footer }: {
  * A new bot's page while it is being set up: its look and name, a greeting,
  * then its questions one at a time (its role, a specialist's job, its repos),
  * each answered question kept as a record with Change. Answers save to the bot
- * through the API and are never sent to it as messages. Typing in the field at
- * the bottom answers the open question in the user's own words. The last
- * answer marks the setup done, which turns the page into the bot's chat.
+ * through the API and are never sent to it as messages. The last answer marks
+ * the setup done, which turns the page into the bot's chat.
  */
 export function BotSetup({ bot, record, onRecord }: {
 	bot: Bot;
@@ -268,7 +267,6 @@ export function BotSetup({ bot, record, onRecord }: {
 	const { data: bots = [] } = useBots();
 	const { data: workspaces = [] } = useWorkspaceQuery();
 	const [error, setError] = useState<string>();
-	const [typed, setTyped] = useState("");
 	const step = openSetupStep(record);
 	// Only the question's wording depends on the role: every bot can pick several repos.
 	const coordinates = botRoleWorksInSeveralRepos(setupRole(record));
@@ -332,16 +330,6 @@ export function BotSetup({ bot, record, onRecord }: {
 		setPicked((current) => (current.includes(path) ? current : [...current, path]));
 	};
 	const adding = useBotRepoAdding({ onAdd: addRepo, existingPaths: picked });
-
-	const onTyped = (event: FormEvent) => {
-		event.preventDefault();
-		const text = typed.trim();
-		if (!text || busy || !step) return;
-		setTyped("");
-		if (step === "role") void pickRole("custom", text);
-		else if (step === "job") void pickJob(text);
-		else addRepo(text);
-	};
 
 	let choices: Choice[] = [];
 	let footer: ReactNode;
@@ -414,20 +402,6 @@ export function BotSetup({ bot, record, onRecord }: {
 					{adding.elements}
 				</div>
 			</div>
-			<form onSubmit={onTyped} className="mx-auto flex w-full max-w-2xl items-center gap-2 px-4 pb-4">
-				<Input
-					aria-label={t("bots.setup.answerPlaceholder")}
-					value={typed}
-					maxLength={4096}
-					disabled={busy || !step}
-					placeholder={step === "repos" ? t("bots.setup.repoPathPlaceholder") : t("bots.setup.answerPlaceholder")}
-					onChange={(event) => setTyped(event.target.value)}
-					className="h-10 rounded-xl"
-				/>
-				<Button type="submit" variant="primary" size="icon" aria-label={t("bots.setup.answerSend")} disabled={busy || !step || !typed.trim()}>
-					<ArrowUp aria-hidden="true" />
-				</Button>
-			</form>
 		</div>
 	);
 }
