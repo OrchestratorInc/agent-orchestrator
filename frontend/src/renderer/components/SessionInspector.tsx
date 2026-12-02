@@ -94,7 +94,7 @@ import { sessionWorkerMessageMaxBytes, useSendToSessionWorker } from "../hooks/u
 import { pendingMergeRequestFor, useMergeRequestActions, useProjectMergeRequests } from "../hooks/useProjectMergeRequests";
 import { useSessionBrowserLink } from "../hooks/useSessionBrowserLink";
 import { clearTerminateSessionState, useTerminateSession } from "../hooks/useTerminateSession";
-import { prBrowserUrl, prCanMerge, prCardPresentation, prHasNoChecks, prMergeRoute, prNounKeys, prRepositoryFromUrl, prsSpanRepositories, sessionBranchPR, sessionPRDisplaySummaries, prRepositoryShortName, samePRUrl } from "../lib/pr-display";
+import { prBrowserUrl, prCanMerge, prCardPresentation, prHasNoChecks, prMergeRoute, prNounKeys, prRepositoryFromUrl, prsSpanRepositories, sessionBranchPR, sessionPRDisplaySummaries, prRepositoryShortName, samePRUrl, prQuickStatus } from "../lib/pr-display";
 import type { SessionArtifact, WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 import {
 	openPRs,
@@ -407,8 +407,12 @@ export const SessionInspector = memo(function SessionInspector({
 	// The launcher's Pull request opens the next listed PR without a tab, or the first.
 	const launcherPR = sidebarPRs.find((pr) => !storedTabIds.some((id) => samePRUrl(prSidebarUrl(id), pr.url))) ?? sidebarPRs[0];
 	const launcherPROpen = sidebarPRs.length > 0 && launcherPR !== undefined && storedTabIds.some((id) => samePRUrl(prSidebarUrl(id), launcherPR.url));
-	// A bare "pr" (the launcher's entry) means that PR's tab.
-	const resolvedRequestedView: InspectorView = requestedView === "pr" && launcherPR ? prSidebarView(launcherPR.url) : requestedView;
+	// A bare "pr" (the launcher's entry) means that PR's tab: the one already
+	// open, under whatever spelling of its URL it was opened with, or a new one.
+	const launcherPRView = launcherPR
+		? (storedTabIds.find((id) => samePRUrl(prSidebarUrl(id), launcherPR.url)) ?? prSidebarView(launcherPR.url))
+		: undefined;
+	const resolvedRequestedView: InspectorView = requestedView === "pr" && launcherPRView ? launcherPRView : requestedView;
 	// A PR asked for from another session can land before its PR list loads:
 	// show Summary through that gap but keep the PR view, so it opens once listed.
 	const awaitingPR = sidebarPRsEnabled && prSidebarUrl(resolvedRequestedView) !== undefined && sidebarPRFor(resolvedRequestedView) === undefined && sidebarScmSummary.isPending;
@@ -497,10 +501,23 @@ export const SessionInspector = memo(function SessionInspector({
 			label,
 		};
 	};
-	// A PR's tab shows only its number; its name says which PR it is.
+	// A PR's tab shows its number and its state's icon and colour, as Quick
+	// Details does; a status needing attention (or ready to land) adds a dot.
+	// Its name says which PR it is and where it stands.
 	const buildPRTab = (id: InspectorView, pr: SessionPRSummary): InspectorTab => {
 		const number = t("pr.others.short", { number: pr.number });
-		return { closable: true, displayLabel: number, icon: <GitPullRequest />, id, label: `${t("inspector.pullRequest")} ${number}` };
+		const facts = session ? sortedPRs(session).find((candidate) => samePRUrl(candidate.url, pr.url)) : undefined;
+		const status = prQuickStatus(facts ?? { state: pr.state });
+		const state = prStateIcon[pr.state];
+		const Icon = state.icon;
+		return {
+			closable: true,
+			displayLabel: number,
+			icon: <Icon aria-hidden="true" className={state.className} data-pr-state={pr.state} />,
+			id,
+			label: `${t("inspector.pullRequest")} ${number}, ${status.label}`,
+			statusDotClassName: status.dotClassName,
+		};
 	};
 	const tabs: InspectorTab[] = modularSidebar
 		? openTabIds.flatMap((id) => {
@@ -632,7 +649,7 @@ export const SessionInspector = memo(function SessionInspector({
 				onNewTabOpenChange={modularSidebar ? setNewTabOpen : undefined}
 				onOpenLauncherTab={modularSidebar ? (next) => {
 					setNewTabOpen(false);
-					setView(next === "pr" && launcherPR ? prSidebarView(launcherPR.url) : next);
+					setView(next === "pr" && launcherPRView ? launcherPRView : next);
 				} : undefined}
 				onReorderTabs={modularSidebar ? handleReorderTabs : undefined}
 				onViewChange={setView}

@@ -1248,3 +1248,21 @@ export function prsSpanRepositories(prs: ReadonlyArray<{ url?: string; htmlUrl?:
 	const repositories = new Set(prs.map((pr) => (pr.repo || prRepositoryFromUrl(pr.htmlUrl || pr.url) || "").toLowerCase()).filter(Boolean));
 	return repositories.size > 1;
 }
+
+/**
+ * A PR's one-line status, as Quick Details and the sidebar's PR tabs show it:
+ * its state once it is no longer open, else the first thing it needs (a
+ * conflict, failing checks, requested changes), else where it stands. A status
+ * that asks for attention or says it can land also gets a dot colour.
+ */
+export function prQuickStatus(pr: Pick<PullRequestFacts, "state"> & Partial<Pick<PullRequestFacts, "mergeability" | "ci" | "review">>): { label: string; className: string; dotClassName?: string } {
+	if (pr.state === "merged") return { label: appI18n.t("pr.tab.state.merged"), className: "text-status-merged" };
+	if (pr.state === "closed") return { label: appI18n.t("pr.tab.state.closed"), className: "text-error" };
+	if (pr.state === "draft") return { label: appI18n.t("pr.tab.state.draft"), className: "text-passive" };
+	if (pr.mergeability === "conflicting") return { label: appI18n.t("pr.card.mergeConflict"), className: "text-error", dotClassName: "bg-error" };
+	if (pr.ci === "failing") return { label: appI18n.t("pr.card.checksFailing"), className: "text-error", dotClassName: "bg-error" };
+	if (pr.review === "changes_requested") return { label: appI18n.t("pr.review.changesRequested"), className: "text-warning", dotClassName: "bg-warning" };
+	if (pr.ci === "pending") return { label: appI18n.t("pr.card.checksPending"), className: "text-passive" };
+	if (pr.mergeability === "mergeable") return { label: appI18n.t("pr.card.readyToMerge"), className: "text-success", dotClassName: "bg-success" };
+	return { label: appI18n.t("pr.tab.state.open"), className: "text-passive" };
+}

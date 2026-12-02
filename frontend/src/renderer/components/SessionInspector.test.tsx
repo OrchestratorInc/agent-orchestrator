@@ -7669,7 +7669,7 @@ describe("SessionInspector modular sidebar", () => {
   it("shows a local PR in its own sidebar tab, labelled by number, and offers it in the launcher", async () => {
     useUiStore.setState({ developerMode: true, modularSidebar: true });
     renderWithQuery(<SessionInspector session={session([pr(12, "open")])} view="pr" />);
-    expect(screen.getByRole("tab", { name: "Pull request #12" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: /^Pull request #12,/ })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByTestId("pr-tab-pane")).toBeInTheDocument();
 
     await userEvent.click(screen.getByTestId("inspector-add-tab"));
@@ -7685,7 +7685,7 @@ describe("SessionInspector modular sidebar", () => {
       undefined,
       (client) => seedPRSummaries(client, [summaryOnly]),
     );
-    expect(screen.getByRole("tab", { name: "Pull request #15" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: /^Pull request #15,/ })).toHaveAttribute("aria-selected", "true");
   });
 
   it("matches the PR asked for by its canonical URL, not its exact spelling", () => {
@@ -7697,7 +7697,7 @@ describe("SessionInspector modular sidebar", () => {
       undefined,
       (client) => seedPRSummaries(client, [{ ...summaryOnly, url: "https://github.com/acme/repo/pull/15" }]),
     );
-    expect(screen.getByRole("tab", { name: "Pull request #15" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: /^Pull request #15,/ })).toHaveAttribute("aria-selected", "true");
   });
 
   it("keeps a requested PR view while the PR list is still loading, then opens it", async () => {
@@ -7713,7 +7713,7 @@ describe("SessionInspector modular sidebar", () => {
     renderWithQuery(<SessionInspector onViewChange={onViewChange} session={session([])} view={`pr:${summaryOnly.url}`} />);
     expect(onViewChange).not.toHaveBeenCalledWith("summary");
     await act(async () => { release({ data: { prs: [summaryOnly], linkedPrs: [] } }); });
-    expect(await screen.findByRole("tab", { name: "Pull request #15" })).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByRole("tab", { name: /^Pull request #15,/ })).toHaveAttribute("aria-selected", "true");
     expect(onViewChange).not.toHaveBeenCalledWith("summary");
   });
 
@@ -7731,20 +7731,54 @@ describe("SessionInspector modular sidebar", () => {
     };
     renderWithQuery(<Inspector />);
 
-    expect(screen.getByRole("tab", { name: "Pull request #12" })).toHaveAttribute("aria-selected", "false");
-    expect(screen.getByRole("tab", { name: "Pull request #13" })).toHaveAttribute("aria-selected", "true");
-    await userEvent.click(screen.getByRole("tab", { name: "Pull request #12" }));
-    expect(screen.getByRole("tab", { name: "Pull request #12" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: /^Pull request #12,/ })).toHaveAttribute("aria-selected", "false");
+    expect(screen.getByRole("tab", { name: /^Pull request #13,/ })).toHaveAttribute("aria-selected", "true");
+    await userEvent.click(screen.getByRole("tab", { name: /^Pull request #12,/ }));
+    expect(screen.getByRole("tab", { name: /^Pull request #12,/ })).toHaveAttribute("aria-selected", "true");
 
     // The launcher's Pull request opens a PR that has no tab yet.
     await userEvent.click(screen.getByTestId("inspector-add-tab"));
     await userEvent.click(screen.getByTestId("inspector-launcher-item-pr"));
-    expect(screen.getByRole("tab", { name: "Pull request #14" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: /^Pull request #14,/ })).toHaveAttribute("aria-selected", "true");
     expect(screen.getAllByRole("tab", { name: /^Pull request #/ })).toHaveLength(3);
 
-    await userEvent.click(screen.getByRole("button", { name: "Close Pull request #13" }));
-    expect(screen.queryByRole("tab", { name: "Pull request #13" })).not.toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Pull request #14" })).toHaveAttribute("aria-selected", "true");
+    await userEvent.click(screen.getByRole("button", { name: /^Close Pull request #13,/ }));
+    expect(screen.queryByRole("tab", { name: /^Pull request #13,/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /^Pull request #14,/ })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("shows each PR tab's state icon and colour, with a dot and a named status when it needs attention", () => {
+    useUiStore.setState({ developerMode: true, modularSidebar: true });
+    const failing = pr(12, "open", { ci: "failing" });
+    const merged = pr(13, "merged");
+    const key = sessionUiKey("sess-1");
+    useUiStore.getState().openInspectorTab(key, `pr:${failing.url}`);
+    useUiStore.getState().openInspectorTab(key, `pr:${merged.url}`);
+    renderWithQuery(<SessionInspector session={session([failing, merged])} view={`pr:${failing.url}`} />);
+
+    const failingTab = screen.getByRole("tab", { name: "Pull request #12, Checks failing" });
+    expect(failingTab.querySelector('[data-pr-state="open"]')).toHaveClass("text-success");
+    expect(within(failingTab).getByTestId("inspector-tab-status-dot")).toHaveClass("bg-error");
+    const mergedTab = screen.getByRole("tab", { name: "Pull request #13, Merged" });
+    expect(mergedTab.querySelector('[data-pr-state="merged"]')).toHaveClass("text-status-merged");
+    expect(within(mergedTab).queryByTestId("inspector-tab-status-dot")).not.toBeInTheDocument();
+  });
+
+  it("goes back to a PR's tab opened under another spelling of its URL, never a second tab", async () => {
+    useUiStore.setState({ developerMode: true, modularSidebar: true });
+    const only = pr(12, "open", { url: "https://github.com/acme/repo/pull/12" });
+    const key = sessionUiKey("sess-1");
+    useUiStore.getState().openInspectorTab(key, "pr:https://github.com/acme/repo/pull/12?tab=files");
+    useUiStore.getState().setInspectorView(key, "summary");
+    const Inspector = () => {
+      const view = useUiStore((state) => state.inspectorSessions[key]?.view);
+      return <SessionInspector onViewChange={(next) => useUiStore.getState().setInspectorView(key, next)} session={session([only])} view={view} />;
+    };
+    renderWithQuery(<Inspector />);
+    await userEvent.click(screen.getByTestId("inspector-add-tab"));
+    await userEvent.click(screen.getByTestId("inspector-launcher-item-pr"));
+    expect(screen.getAllByRole("tab", { name: /^Pull request #12,/ })).toHaveLength(1);
+    expect(screen.getByRole("tab", { name: /^Pull request #12,/ })).toHaveAttribute("aria-selected", "true");
   });
 
   it("closes the New tab launcher when a PR is asked for while its tab is showing", async () => {

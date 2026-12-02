@@ -74,6 +74,8 @@ export type InspectorTab = {
 	icon: ReactNode;
 	id: InspectorView;
 	label: string;
+	/** A steady status dot on the icon (its colour class), e.g. a PR's failing checks. */
+	statusDotClassName?: string;
 };
 
 export type InspectorLauncherItem = {
@@ -450,6 +452,12 @@ export function SessionInspectorShellView({
 															<span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-primary opacity-75" />
 															<span className="relative inline-flex size-dot-sm rounded-full bg-primary ring-2 ring-background" />
 														</span>
+													) : tab.statusDotClassName ? (
+														<span
+															aria-hidden="true"
+															className={cn("absolute -right-0.5 -top-0.5 inline-flex size-dot-sm rounded-full ring-2 ring-background", tab.statusDotClassName)}
+															data-testid="inspector-tab-status-dot"
+														/>
 													) : null}
 												</span>
 												<span className="truncate">{tab.displayLabel ?? tab.label}</span>
