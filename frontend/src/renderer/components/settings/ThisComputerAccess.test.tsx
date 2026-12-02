@@ -226,7 +226,7 @@ it("shows the same Use Tailscale switch, and turning it on turns access from you
 
 	await waitFor(() => expect(access).toHaveAttribute("aria-checked", "false"));
 	expect(tailscale).toHaveAttribute("aria-checked", "true");
-	expect(screen.getByText("Off while Use Tailscale is on.")).toBeVisible();
+	expect(screen.getByText("Turning this on turns off Use Tailscale.")).toBeVisible();
 	expect(screen.queryByText(/from anywhere/)).toBeNull();
 	expect(fake.log).toContain("/api/v1/mobile/tailscale");
 });

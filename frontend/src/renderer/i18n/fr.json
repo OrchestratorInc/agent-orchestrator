@@ -4578,7 +4578,7 @@
 	"remote.shareThisComputerNeedsCloudflared": "Installez cloudflared pour que vos appareils puissent joindre cet ordinateur.",
 	"remote.shareThisComputerTimeout": "L’accès à distance n’a pas démarré. Réessayez.",
 	"remote.shareThisComputerFailed": "Impossible de modifier l’accès depuis vos appareils.",
-	"remote.shareThisComputerOffForTailscale": "Désactivé tant que « Utiliser Tailscale » est activé.",
+	"remote.shareThisComputerOffForTailscale": "L'activer désactive « Utiliser Tailscale ».",
 	"remote.savedHosts": "Hôtes enregistrés",
 	"remote.loadingHosts": "Chargement des hôtes enregistrés…",
 	"remote.emptyHosts": "Aucun hôte pour le moment. Ajoutez-en un ci-dessous.",

@@ -4465,7 +4465,7 @@
 	"remote.shareThisComputerNeedsCloudflared": "Installieren Sie cloudflared, damit Ihre Geräte diesen Computer erreichen können.",
 	"remote.shareThisComputerTimeout": "Der Fernzugriff wurde nicht gestartet. Versuchen Sie es erneut.",
 	"remote.shareThisComputerFailed": "Der Zugriff von Ihren Geräten konnte nicht geändert werden.",
-	"remote.shareThisComputerOffForTailscale": "Aus, solange „Tailscale verwenden“ aktiviert ist.",
+	"remote.shareThisComputerOffForTailscale": "Beim Einschalten wird „Tailscale verwenden“ ausgeschaltet.",
 	"remote.savedHosts": "Gespeicherte Hosts",
 	"remote.loadingHosts": "Gespeicherte Hosts werden geladen…",
 	"remote.emptyHosts": "Noch keine Hosts. Fügen Sie unten einen hinzu.",

@@ -143,7 +143,7 @@ export function ThisComputerAccess() {
 	let description = t("remote.shareThisComputerDescription");
 	if (pending === true || (unreachable && !tunnelError)) description = t("remote.shareThisComputerStarting");
 	else if (on && record) description = t("remote.shareThisComputerOn", { name: record.label });
-	else if (current?.useTailscale) description = t("remote.shareThisComputerOffForTailscale", "Off while Use Tailscale is on.");
+	else if (current?.useTailscale) description = t("remote.shareThisComputerOffForTailscale", "Turning this on turns off Use Tailscale.");
 	const shownError = error || tunnelError || loadError;
 
 	return (

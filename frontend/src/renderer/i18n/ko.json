@@ -4465,7 +4465,7 @@
 	"remote.shareThisComputerNeedsCloudflared": "기기에서 이 컴퓨터에 연결하려면 cloudflared를 설치하세요.",
 	"remote.shareThisComputerTimeout": "원격 접근을 시작하지 못했습니다. 다시 시도하세요.",
 	"remote.shareThisComputerFailed": "기기의 접근 설정을 변경하지 못했습니다.",
-	"remote.shareThisComputerOffForTailscale": "'Tailscale 사용'이(가) 켜져 있는 동안에는 꺼집니다.",
+	"remote.shareThisComputerOffForTailscale": "켜면 'Tailscale 사용'이 꺼집니다.",
 	"remote.savedHosts": "저장된 호스트",
 	"remote.loadingHosts": "저장된 호스트 불러오는 중…",
 	"remote.emptyHosts": "호스트가 없습니다. 아래에서 추가하세요.",

@@ -4629,7 +4629,7 @@
 	"remote.shareThisComputerNeedsCloudflared": "Установите cloudflared, чтобы ваши устройства могли подключаться к этому компьютеру.",
 	"remote.shareThisComputerTimeout": "Удалённый доступ не запустился. Попробуйте ещё раз.",
 	"remote.shareThisComputerFailed": "Не удалось изменить доступ с ваших устройств.",
-	"remote.shareThisComputerOffForTailscale": "Выключено, пока включено «Использовать Tailscale».",
+	"remote.shareThisComputerOffForTailscale": "Включение отключит «Использовать Tailscale».",
 	"remote.savedHosts": "Сохранённые хосты",
 	"remote.loadingHosts": "Загрузка сохранённых хостов…",
 	"remote.emptyHosts": "Хостов пока нет. Добавьте хост ниже.",
