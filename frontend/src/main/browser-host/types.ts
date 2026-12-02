@@ -347,6 +347,14 @@ export type BrowserViewHostOptions = {
   // Whether a tab's URL is AO's own agent-browser viewer (a connected remote
   // host's): only those may report the remote page a tab shows.
   isAgentBrowserUrl?: (url: string) => boolean;
+  // DevTools for an agent tab's remote page, in a window of its own (the
+  // tab's own DevTools would inspect the viewer). open/toggle answer false
+  // for a tab that has none, which then gets the panel's DevTools.
+  agentDevTools?: {
+    open: (viewerUrl: string, page: string | undefined, title?: string) => boolean;
+    toggle: (viewerUrl: string, page: string | undefined, title?: string) => boolean;
+    close: (viewerUrl: string, page: string | undefined) => boolean;
+  };
   mainWindow: BrowserWindowLike;
   shellWebContents?: WebContents;
   ipcMain: Pick<IpcMain, "handle" | "on" | "removeHandler" | "off">;

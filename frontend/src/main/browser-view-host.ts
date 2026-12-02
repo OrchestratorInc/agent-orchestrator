@@ -2300,6 +2300,18 @@ export function createBrowserViewHost(
     placement?: BrowserDevToolsPlacement,
   ): Promise<BrowserDevToolsState> => {
     assertProfileStable(session);
+    // An agent tab's page gets DevTools in a window of its own.
+    if ((operation === "open" || operation === "toggle") && options.agentDevTools && session.tabs.size) {
+      const entry = activeEntry(session);
+      if (entry.agentTab) {
+        const viewerUrl = entry.view.webContents.getURL();
+        const title = entry.state.title;
+        const handled = operation === "open"
+          ? options.agentDevTools.open(viewerUrl, entry.agentTab, title)
+          : options.agentDevTools.toggle(viewerUrl, entry.agentTab, title);
+        if (handled) return pushDevToolsState(session);
+      }
+    }
     switch (operation) {
       case "open":
         return openDevTools(session);
@@ -2786,6 +2798,8 @@ export function createBrowserViewHost(
   };
 
   const destroyTabView = (entry: BrowserEntry): void => {
+    // Its DevTools window goes with it.
+    if (entry.agentTab) options.agentDevTools?.close(entry.view.webContents.getURL(), entry.agentTab);
     clearTabFreezeTimer(entry);
     entry.lifecycleFrozen = false;
     clearSiteChallenge(entry);

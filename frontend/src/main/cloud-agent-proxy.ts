@@ -43,8 +43,12 @@ type ProxyResponse = Writable & { headersSent: boolean; writeHead(status: number
 // viewer keeps its storage, and cannot be guessed without this file.
 const SECRET_FILE = "cloud-agent-browser.key";
 const ID = /^[\w-]{1,128}$/;
-// The viewer's own routes, by method; its socket is ws/cdp.
-const GET_TAILS = /^(?:v\/cdp|stats|download\/[\w-]+)$/;
+// The viewer's own routes, by method; its socket is ws/cdp. DevTools for one
+// tab: the front end's files and that page's socket (never the browser's).
+const GET_TAILS = /^(?:v\/cdp|stats|download\/[\w-]+|devtools\/(?!page(?:\/|$)|browser)\w[\w.-]*(?:\/\w[\w.-]*)*)$/;
+export const DEVTOOLS_PAGE_TAIL = /^devtools\/page\/[A-F0-9]{32}$/;
+// Electron's built-in DevTools front end, which opens the page socket.
+const DEVTOOLS_ORIGIN = "devtools://devtools";
 const STRIP_REQUEST_HEADERS = new Set(["host", "origin", "cookie", "authorization", "proxy-authorization", ...HOP_BY_HOP_HEADERS]);
 // The CP's cookies are not the viewer's.
 const STRIP_RESPONSE_HEADERS = new Set([...HOP_BY_HOP_HEADERS, "set-cookie"]);
@@ -99,7 +103,7 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 	const start = async (key: Buffer): Promise<Running> => {
 		const hosts = new Map<string, Target>();
 		const sockets = new Set<TLSSocket>();
-		const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false });
+		const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 256 * 1024 * 1024 });
 		let port = 0;
 
 		// The registered session a request is for, the viewer's own origin, and
@@ -176,12 +180,18 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 
 		const handleUpgrade = async (req: IncomingMessage, socket: Socket, head: Buffer): Promise<void> => {
 			const found = route(req.headers.host, req.url);
-			if (!found || found.tail !== "ws/cdp" || req.headers.origin !== found.origin) return void socket.destroy();
+			if (!found) return void socket.destroy();
+			const origin = req.headers.origin;
+			const allowed = found.tail === "ws/cdp"
+				? origin === found.origin
+				: DEVTOOLS_PAGE_TAIL.test(found.tail) && (origin === found.origin || origin === DEVTOOLS_ORIGIN);
+			if (!allowed) return void socket.destroy();
 			const token = await bearer();
 			if (!token || socket.destroyed) return void socket.destroy();
 			const url = cpUrl(found.target, found.tail, found.search);
 			url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-			const upstream = new WebSocket(url, { headers: { authorization: `Bearer ${token}` }, perMessageDeflate: false, handshakeTimeout: 8_000 });
+			// DevTools sends large messages (heap snapshots, traces): no size cap.
+			const upstream = new WebSocket(url, { headers: { authorization: `Bearer ${token}` }, perMessageDeflate: false, handshakeTimeout: 8_000, maxPayload: 0 });
 			let client: WebSocket | undefined;
 			// Unheard, a socket error would crash the main process; "close" follows it.
 			upstream.on("error", (error: Error) => warn(`control plane socket failed (${error.message})`));
