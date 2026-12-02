@@ -97,14 +97,13 @@ let pendingWrite: Promise<void> = Promise.resolve();
 function mutateStored(
 	change: (hosts: StoredHost[]) => StoredHost[] | Promise<StoredHost[]>,
 	afterWrite?: () => void | Promise<void>,
-	// Undoes what `change` did outside the list (credentials) when the list
-	// write fails, still inside the serialized step.
+	// Undoes what `change` did outside the list (credentials) when `change`
+	// itself or the list write fails, still inside the serialized step.
 	onWriteFailed?: () => Promise<void>,
 ): Promise<void> {
 	const write = pendingWrite.then(async () => {
-		const next = await change(await readStored());
 		try {
-			await writeStored(next);
+			await writeStored(await change(await readStored()));
 		} catch (error) {
 			await onWriteFailed?.();
 			throw error;
