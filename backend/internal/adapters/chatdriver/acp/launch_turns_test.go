@@ -130,3 +130,18 @@ func TestHistoryReplayOpensNoRun(t *testing.T) {
 		t.Fatal("a replayed run must not keep the conversation awake")
 	}
 }
+
+func TestSubagentRunForAnotherSessionIsIgnored(t *testing.T) {
+	conv := rewriteTestConversation(nil)
+	other := runUpdate(acpsdk.ToolCallStatusInProgress)
+	other.SessionId = "other"
+	if err := conv.processUpdate(other); err != nil {
+		t.Fatal(err)
+	}
+	if events := drainEvents(conv); len(events) != 0 {
+		t.Fatalf("another session's run filed %+v", events)
+	}
+	if conv.backgroundObserved.Active(time.Now(), staleBackgroundTask) {
+		t.Fatal("another session's run must not keep this conversation awake")
+	}
+}

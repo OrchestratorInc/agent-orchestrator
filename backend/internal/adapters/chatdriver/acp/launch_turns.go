@@ -114,6 +114,15 @@ func (c *conversation) fileSubagentRun(params acpsdk.SessionNotification, eventI
 	if launch == "" || c.historyReplayActive() {
 		return true
 	}
+	c.mu.Lock()
+	sessionID := c.sessionID
+	c.mu.Unlock()
+	if sessionID != "" && string(params.SessionId) != sessionID {
+		// Another session's child is not this conversation's to show or to keep
+		// awake for.
+		c.log.Warn("ignoring a subagent run for an unexpected session", "session", params.SessionId)
+		return true
+	}
 	id := string(call.ToolCallId)
 	now := time.Now()
 	event := ports.ChatEvent{
