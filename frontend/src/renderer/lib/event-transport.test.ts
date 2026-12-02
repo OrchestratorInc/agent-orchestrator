@@ -1613,6 +1613,20 @@ describe("board PR summaries and kept artifacts", () => {
 		}
 	});
 
+	it("refreshes the PR summary of the session that reported a PR", () => {
+		vi.useFakeTimers();
+		try {
+			const client = fakeQueryClient();
+			createEventTransport(client).connect();
+			emitLocal("session_updated", { projectId: "proj-1", sessionId: "worker-1", payload: { id: "worker-1", reportedPR: "https://github.com/o/r/pull/5" } });
+			vi.advanceTimersByTime(200);
+			expect(scmCalls(client)).toEqual(['["session-scm-summary","local","worker-1"]']);
+			expect(keptCalls(client)).toBe(0);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("refreshes what is kept when a session leaves the list, and PR summaries when a project does", async () => {
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		const invalidate = vi.spyOn(client, "invalidateQueries");

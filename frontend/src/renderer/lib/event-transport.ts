@@ -566,6 +566,8 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 							typeof payload?.interfaceTransitionId !== "string" &&
 							typeof payload?.shellTerminalHandleId !== "string"
 						) {
+							// A PR reported with `ao report --pr-created` adds reportedPR: it
+							// changes the session's PR listing, so it is not bookkeeping.
 							idOnlySessionUpdate =
 								payload !== undefined && Object.keys(payload).every((key) => key === "id" || key === "sessionId");
 							// Async chat startup changes the session's provisionState, but
