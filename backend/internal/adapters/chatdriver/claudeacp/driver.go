@@ -393,8 +393,7 @@ func claudeNestedMap(meta map[string]any, key string) map[string]any {
 // keeps its own picker.
 func claudeConfiguredModels(ctx context.Context, workingDir string, env map[string]string) []ports.AgentModelInfo {
 	configured := strings.TrimSpace(agentcreds.ResolveClaudeSettings(ctx, workingDir, env, agentcreds.ResolveOptions{}).Model)
-	ids := []string{configured}
-	ids = append(ids, strings.Split(env[harnessendpoint.ClaudeModelListEnv], ",")...)
+	ids := append([]string{configured}, strings.Split(env[harnessendpoint.ClaudeModelListEnv], ",")...)
 	var models []ports.AgentModelInfo
 	seen := map[string]bool{}
 	for _, id := range ids {
