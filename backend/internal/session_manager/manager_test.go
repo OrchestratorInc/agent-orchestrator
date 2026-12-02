@@ -1968,6 +1968,52 @@ func TestSpawn_IgnoresNonOrchestratorParent(t *testing.T) {
 	}
 }
 
+// `ao spawn` inside a session sends AO_SESSION_ID as the parent. The child's
+// row records it; an id this daemon does not know is dropped, not rejected.
+func TestSpawn_PersistsParentSessionID(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	st, err := sqlite.Open(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	now := time.Now().UTC()
+	if err := st.UpsertProject(ctx, domain.ProjectRecord{ID: "mer", Path: t.TempDir(), RegisteredAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	parent, err := st.CreateSession(ctx, domain.SessionRecord{ProjectID: "mer", Kind: domain.KindOrchestrator, Harness: domain.HarnessClaudeCode, CreatedAt: now, UpdatedAt: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := New(Deps{
+		Runtime: &fakeRuntime{}, Agents: singleAgent{agent: &recordingAgent{}}, Workspace: &fakeWorkspace{path: t.TempDir()},
+		Store: st, Messenger: &fakeMessenger{}, Lifecycle: lifecycle.New(st, nil), DataDir: dataDir,
+		LookPath: func(string) (string, error) { return "/bin/true", nil },
+	})
+	for _, tc := range []struct {
+		name         string
+		parent, want domain.SessionID
+	}{
+		{name: "known parent", parent: parent.ID, want: parent.ID},
+		{name: "unknown parent", parent: "elsewhere-9", want: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			child, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, ParentSessionID: tc.parent, Prompt: "go"})
+			if err != nil {
+				t.Fatalf("spawn: %v", err)
+			}
+			got, ok, err := st.GetSession(ctx, child.ID)
+			if err != nil || !ok {
+				t.Fatalf("read child: ok=%v err=%v", ok, err)
+			}
+			if got.ParentSessionID != tc.want {
+				t.Fatalf("parent_session_id = %q, want %q", got.ParentSessionID, tc.want)
+			}
+		})
+	}
+}
+
 // The orchestrator's approval mode fills in only what the project leaves
 // unset: an explicit project permission for the role is the user's choice and
 // wins over it. A stricter permission named by the spawn is still allowed (#5954).
