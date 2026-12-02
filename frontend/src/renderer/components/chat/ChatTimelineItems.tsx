@@ -2599,10 +2599,12 @@ function GenericActivityBody({ activity }: { activity: ConversationActivity }) {
 				</p>
 			) : null}
 			{!isFileChange && detail?.terminalInput ? (
-				<TerminalInput
-					text={detail.terminalInput}
-					truncated={detail.terminalInputTruncated}
-				/>
+				<div className={cn(CHAT_BOX_CLASS, "my-0 px-3 py-2")}>
+					<TerminalInput
+						text={detail.terminalInput}
+						truncated={detail.terminalInputTruncated}
+					/>
+				</div>
 			) : null}
 			{!isFileChange && detail?.output ? <CommandOutput activity={activity} /> : null}
 		</div>
@@ -2648,7 +2650,7 @@ function CommandExploreBody({ activity }: { activity: ConversationActivity }) {
 	const binary = command ? commandBinaryLabel(command) : undefined;
 	const showPrompt = Boolean(reason && reason !== command);
 	const hasShell = Boolean(detail?.output || detail?.terminalInput);
-	const outputText = () => stripAnsi(commandOutputText(detail?.output as unknown));
+	const outputState = useCommandOutput(activity);
 
 	return (
 		<div className="mt-1 flex min-w-0 flex-col gap-1.5">
@@ -2661,7 +2663,8 @@ function CommandExploreBody({ activity }: { activity: ConversationActivity }) {
 
 			{command ? (
 				<div data-command-line="" className="flex min-w-0 items-center">
-					<pre data-no-swipe-nav="" className="min-w-0 truncate font-mono text-xs leading-normal text-muted-foreground">
+					{/* The whole command, wrapped: seeing what ran is why the row was opened. */}
+					<pre data-no-swipe-nav="" title={command} className="scrollbar-none m-0 max-h-40 min-w-0 overflow-auto whitespace-pre-wrap break-words font-mono text-xs leading-normal text-muted-foreground">
 						<span aria-hidden="true" className="select-none text-passive">$ </span>
 						{command}
 					</pre>
@@ -2672,7 +2675,7 @@ function CommandExploreBody({ activity }: { activity: ConversationActivity }) {
 				<div data-command-shell="" className={cn(CHAT_BOX_CLASS, "my-0")}>
 					<ChatBoxHeader
 						label="Shell"
-						copyText={detail?.output ? outputText : undefined}
+						copyText={detail?.output ? () => outputState.text : undefined}
 						copyLabel="Copy output"
 					/>
 					{detail?.terminalInput ? (
@@ -2683,7 +2686,7 @@ function CommandExploreBody({ activity }: { activity: ConversationActivity }) {
 							/>
 						</div>
 					) : null}
-					{detail?.output ? <CommandOutput activity={activity} embedded /> : null}
+					{detail?.output ? <CommandOutput activity={activity} embedded state={outputState} /> : null}
 				</div>
 			) : null}
 		</div>
@@ -2706,13 +2709,15 @@ function CommandExploreBody({ activity }: { activity: ConversationActivity }) {
 function TerminalInput({ text, truncated }: { text: string; truncated?: boolean }) {
 	const shown = useMemo(() => caretNotation(text), [text]);
 	return (
+		// A labelled section of the Shell box, not a box of its own inside it.
 		<div className="flex flex-col gap-1">
-			<div className={cn(CHAT_BOX_CLASS, "my-0")}>
-				<ChatBoxHeader icon={<Keyboard aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />} label="Agent typed" />
-				<pre data-no-swipe-nav="" className="scrollbar-none m-0 overflow-x-auto px-3 pt-1 pb-3 font-mono text-xs leading-normal text-accent">
-					{shown}
-				</pre>
-			</div>
+			<p className="flex items-center gap-1.5 text-label text-muted-foreground">
+				<Keyboard aria-hidden="true" className="size-3.5 shrink-0" />
+				Agent typed
+			</p>
+			<pre data-no-swipe-nav="" className="scrollbar-none m-0 overflow-x-auto font-mono text-xs leading-normal text-accent">
+				{shown}
+			</pre>
 			{truncated ? (
 				<p className="text-micro text-muted-foreground/70">
 					Orchestrator stopped recording keystrokes at its cap; more were sent.
@@ -2737,22 +2742,17 @@ function TerminalInput({ text, truncated }: { text: string; truncated?: boolean 
  * hundred stacked copies of itself. See `lib/ansi.ts` for why this is a text pass
  * rather than a terminal.
  */
-function CommandOutput({
-	activity,
-	embedded = false,
-}: {
-	activity: ConversationActivity;
-	/** Inside the explore card: no second bordered surface. */
-	embedded?: boolean;
-}) {
-	const pre = useRef<HTMLPreElement>(null);
-	const detail = activity.detail;
+/**
+ * A command's output as a reader sees it: the stored excerpt, or the whole output once
+ * "Show the whole output" fetched it. Shared by the output and its box's copy button,
+ * so copy takes what is shown.
+ */
+function useCommandOutput(activity: ConversationActivity) {
 	const hostId = useContext(ChatHostId);
 	const sessionId = useChatSessionId();
-	// A remote page carries only the head and tail of a long output; outputBytes is its full size.
-	const cutBytes = typeof detail?.outputBytes === "number" ? detail.outputBytes : undefined;
 	const [whole, setWhole] = useState<{ revision: number; output?: string; loading?: boolean }>();
 	const wholeOutput = whole?.revision === activity.revision ? whole.output : undefined;
+	const loading = whole?.revision === activity.revision && Boolean(whole.loading);
 	const showWhole = () => {
 		if (!sessionId) return;
 		const revision = activity.revision;
@@ -2765,10 +2765,32 @@ function CommandOutput({
 	// rawOutput even though AO's view model promises a string. New events are
 	// normalized at the adapter boundary; this compatibility read keeps those
 	// already-durable rows from taking down the entire session surface.
-	const raw = commandOutputText((wholeOutput ?? detail?.output) as unknown);
+	const raw = commandOutputText((wholeOutput ?? activity.detail?.output) as unknown);
 	// Memoized per row: the timeline re-renders once a second while a turn runs, and
 	// only the rows a reader has opened pay for this at all.
-	const output = useMemo(() => stripAnsi(raw), [raw]);
+	const text = useMemo(() => stripAnsi(raw), [raw]);
+	return { text, wholeOutput, loading, showWhole, canFetch: Boolean(sessionId) };
+}
+
+type CommandOutputState = ReturnType<typeof useCommandOutput>;
+
+function CommandOutput({
+	activity,
+	embedded = false,
+	state,
+}: {
+	activity: ConversationActivity;
+	/** Inside the explore card: no second bordered surface. */
+	embedded?: boolean;
+	/** The output as its box's header copies it, when the box owns it. */
+	state?: CommandOutputState;
+}) {
+	const pre = useRef<HTMLPreElement>(null);
+	const detail = activity.detail;
+	// A remote page carries only the head and tail of a long output; outputBytes is its full size.
+	const cutBytes = typeof detail?.outputBytes === "number" ? detail.outputBytes : undefined;
+	const own = useCommandOutput(activity);
+	const { text: output, wholeOutput, loading, showWhole, canFetch } = state ?? own;
 	// A scroll container still lays out all its text. Bound both a single long
 	// line and newline-heavy logs before Chromium measures the expanding row.
 	const preview = useMemo(() => {
@@ -2807,14 +2829,14 @@ function CommandOutput({
 					Showing the end of this large output.
 				</p>
 			) : null}
-			{cutBytes !== undefined && wholeOutput === undefined && sessionId ? (
+			{cutBytes !== undefined && wholeOutput === undefined && canFetch ? (
 				<button
 					type="button"
-					disabled={whole?.revision === activity.revision && whole.loading}
+					disabled={loading}
 					onClick={showWhole}
 					className="self-start px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground disabled:opacity-60"
 				>
-					{whole?.revision === activity.revision && whole.loading ? "Loading the whole output…" : `Show the whole output (${Math.ceil(cutBytes / 1024)} KB)`}
+					{loading ? "Loading the whole output…" : `Show the whole output (${Math.ceil(cutBytes / 1024)} KB)`}
 				</button>
 			) : null}
 			{detail?.outputTruncated ? (
@@ -3383,7 +3405,10 @@ function AOToolRow({ view }: { view: AOToolView }) {
 function ToolContent({ value }: { value: unknown }) {
 	const text = normalizeToolCode(toolContentText(value));
 	if (text && looksLikeUnifiedDiff(text)) return <ToolDiffCode text={text} />;
-	const json = text ? undefined : truncationNote(value) ?? formatJson(value);
+	// A payload past the daemon's cap is a note about it, not the tool's answer: said
+	// plainly and not offered for copying, as JsonPayload does.
+	const capped = text ? undefined : truncationNote(value);
+	const json = text || capped ? undefined : formatJson(value);
 	return (
 		<div data-tool-box="output" className={cn(CHAT_BOX_CLASS, "my-0")}>
 			<ChatBoxHeader
@@ -3391,14 +3416,18 @@ function ToolContent({ value }: { value: unknown }) {
 					? <ToolBoxText aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
 					: <ToolBoxJson aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />}
 				label="Output"
-				copyText={text || json}
+				copyText={capped ? undefined : text || json}
 				copyLabel="Copy output"
 			/>
-			<pre data-no-swipe-nav="" className="scrollbar-none max-h-64 overflow-auto whitespace-pre px-3 pt-1 pb-3">
-				<code className={cn("block whitespace-pre font-mono text-xs leading-normal", text ? "text-muted-foreground" : "text-foreground")}>
-					{text || json}
-				</code>
-			</pre>
+			{capped ? (
+				<p className="px-3 pt-1 pb-3 text-xs leading-relaxed text-muted-foreground">{capped}</p>
+			) : (
+				<pre data-no-swipe-nav="" className="scrollbar-none max-h-64 overflow-auto whitespace-pre px-3 pt-1 pb-3">
+					<code className={cn("block whitespace-pre font-mono text-xs leading-normal", text ? "text-muted-foreground" : "text-foreground")}>
+						{text || json}
+					</code>
+				</pre>
+			)}
 		</div>
 	);
 }

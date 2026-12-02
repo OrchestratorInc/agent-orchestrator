@@ -3440,7 +3440,8 @@ html.sidebar-reordering * {
 
 .cursor-chat-timeline .chat-md code,
 .cursor-chat-timeline .chat-code code,
-.cursor-chat-timeline .chat-code span {
+/* The code's own spans (syntax colours), not a box header's label. */
+.cursor-chat-timeline .chat-code pre span {
 	font-size: var(--chat-readable-code-font-size);
 }
 
