@@ -1030,6 +1030,7 @@
 	"command.copyBranch": "Copiar nome da branch",
 	"command.copySessionLink": "Copiar link da sessão",
 	"command.copyPrUrl": "Copiar URL da PR #{{number}}",
+	"command.copySessionId": "Copiar ID da sessão",
 	"command.failed": "Comando falhou",
 	"command.group.attention": "Precisa de atenção",
 	"command.group.current": "Ações",

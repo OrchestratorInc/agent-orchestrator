@@ -1004,6 +1004,7 @@
 	"command.copyBranch": "Dal adını kopyala",
 	"command.copySessionLink": "Oturum bağlantısını kopyala",
 	"command.copyPrUrl": "PR URL'sini kopyala #{{number}}",
+	"command.copySessionId": "Oturum kimliğini kopyala",
 	"command.failed": "Komut başarısız oldu",
 	"command.group.attention": "Dikkat gerektiriyor",
 	"command.group.current": "İşlemler",

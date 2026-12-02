@@ -1004,6 +1004,7 @@
 	"command.copyBranch": "Copy branch name",
 	"command.copySessionLink": "Copy session link",
 	"command.copyPrUrl": "Copy PR URL #{{number}}",
+	"command.copySessionId": "Copy session ID",
 	"command.failed": "Command failed",
 	"command.group.attention": "Needs attention",
 	"command.group.current": "Actions",

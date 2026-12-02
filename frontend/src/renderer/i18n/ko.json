@@ -1007,6 +1007,7 @@
 	"command.copyBranch": "브랜치 이름 복사",
 	"command.copySessionLink": "세션 링크 복사",
 	"command.copyPrUrl": "PR #{{number}} URL 복사",
+	"command.copySessionId": "세션 ID 복사",
 	"command.failed": "명령 실패",
 	"command.group.attention": "조치 필요",
 	"command.group.current": "작업",

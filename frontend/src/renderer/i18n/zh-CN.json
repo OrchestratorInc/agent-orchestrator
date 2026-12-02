@@ -1007,6 +1007,7 @@
 	"command.copyBranch": "复制分支名",
 	"command.copySessionLink": "复制会话链接",
 	"command.copyPrUrl": "复制 PR #{{number}} 链接",
+	"command.copySessionId": "复制会话 ID",
 	"command.failed": "命令执行失败",
 	"command.group.attention": "需要关注",
 	"command.group.current": "操作",
