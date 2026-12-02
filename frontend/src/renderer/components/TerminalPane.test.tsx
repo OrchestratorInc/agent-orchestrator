@@ -902,6 +902,44 @@ describe("TerminalPane replay cover", () => {
 		}
 	});
 
+	it("words a Cloud terminal's reconnect as a reconnect, not a disconnect", () => {
+		const shellTarget = {
+			kind: "shell",
+			handleId: "cloud-shell-1",
+			generation: "2026-09-01T00:00:00Z",
+			sessionId: worker.id,
+			title: "Terminal 1",
+		} satisfies TerminalTarget;
+		const running = { ...worker, terminalHandleId: "term-1", cloud: { orgId: "cloud-org", sandboxProvider: "freestyle", desiredState: "running", observedState: "running" } } as WorkspaceSession;
+		const paused = { ...running, cloud: { orgId: "cloud-org", sandboxProvider: "freestyle", desiredState: "paused", observedState: "stopped" } } as WorkspaceSession;
+		terminalState.value = "reattaching";
+
+		// A new Cloud shell tab has no connecting cover, so the banner says it is connecting.
+		hasAttached.value = false;
+		let view = renderPane(running, undefined, undefined, shellTarget);
+		try {
+			expect(screen.getByText("Connecting to terminal…")).toBeInTheDocument();
+			expect(screen.queryByText("Terminal disconnected — reattaching…")).not.toBeInTheDocument();
+		} finally {
+			view.restore();
+		}
+
+		hasAttached.value = true;
+		view = renderPane(running, undefined, undefined, shellTarget);
+		try {
+			expect(screen.getByText("Reconnecting terminal…")).toBeInTheDocument();
+		} finally {
+			view.restore();
+		}
+
+		view = renderPane(paused, undefined, undefined, shellTarget);
+		try {
+			expect(screen.getByText("Session paused — the terminal reconnects when it resumes")).toBeInTheDocument();
+		} finally {
+			view.restore();
+		}
+	});
+
 	it("keeps the startup card, not the blank cover, when there is no terminal handle yet", () => {
 		replaySettled.value = false;
 		const view = renderPane(worker);
