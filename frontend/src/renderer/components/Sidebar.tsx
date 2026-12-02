@@ -2964,7 +2964,7 @@ function SessionsViewMenu({
 					<DropdownMenuSubTrigger>
 						<Folder aria-hidden="true" />
 						<span className="min-w-0 flex-1 truncate">{t("shell.groupBy")}</span>
-						<DropdownMenuShortcut className="ml-0 pl-3 text-caption tracking-normal">{groupByLabel[groupBy]}</DropdownMenuShortcut>
+						<span className="shrink-0 pl-3 text-caption text-passive">{groupByLabel[groupBy]}</span>
 					</DropdownMenuSubTrigger>
 					<DropdownMenuSubContent className="min-w-40">
 						<DropdownMenuRadioGroup value={groupBy} onValueChange={(value) => setGroupBy(value as SidebarGroupBy)}>
@@ -2987,7 +2987,7 @@ function SessionsViewMenu({
 					<DropdownMenuSubTrigger>
 						<Eye aria-hidden="true" />
 						<span className="min-w-0 flex-1 truncate">{t("shell.density")}</span>
-						<DropdownMenuShortcut className="ml-0 pl-3 text-caption tracking-normal">{densityLabel[density]}</DropdownMenuShortcut>
+						<span className="shrink-0 pl-3 text-caption text-passive">{densityLabel[density]}</span>
 					</DropdownMenuSubTrigger>
 					<DropdownMenuSubContent className="min-w-40">
 						<DropdownMenuRadioGroup value={density} onValueChange={(value) => setDensity(value as SidebarDensity)}>
@@ -3366,7 +3366,7 @@ function SessionRowMenuItems({ session, onArchive, onRename }: { session: Worksp
 function SessionRowDetail({ session, project }: { session: WorkspaceSession; project?: SessionRowProject }) {
 	const label = project?.name ?? session.branch;
 	return (
-		<span className="flex h-4 min-w-0 items-center gap-1.5 text-caption text-passive" data-session-detail="">
+		<span className="flex h-4 min-w-0 items-center gap-1.5 text-caption text-muted-foreground" data-session-detail="">
 			{project ? (
 				<ProjectIcon avatarUrl={project.avatarUrl} className="size-3.5" expanded={false} name={project.name} seed={project.seed} />
 			) : null}
@@ -3900,7 +3900,7 @@ const SessionRow = memo(function SessionRow({
 							className="pointer-events-none absolute bottom-1.25 right-2 z-[1] flex h-4 items-center"
 							data-session-agent-logo=""
 						>
-							<AgentAvatar className="size-3.5" decorative provider={session.provider} />
+							<AgentAvatar className="size-3.5! opacity-80" decorative provider={session.provider} />
 						</span>
 					) : null}
 					<SessionActions
@@ -4640,6 +4640,9 @@ function SectionDisclosure({
 				// trailing wrappers' padding) toggle too; the toggle and trailing
 				// buttons handle their own clicks. Keyboard users have the button.
 				onClick={(event) => {
+					// React bubbles clicks from a trailing menu's portal through here;
+					// only a click on the row itself toggles it.
+					if (!event.currentTarget.contains(event.target as Node)) return;
 					if (!(event.target as Element).closest("button, a, input, [role='button']")) onToggle?.();
 				}}
 			>
