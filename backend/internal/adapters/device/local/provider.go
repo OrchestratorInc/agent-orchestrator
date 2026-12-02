@@ -852,16 +852,23 @@ func (p *Provider) emulatorBoots(ctx context.Context) map[string]string {
 		if _, err := strconv.Atoi(fields[0]); err != nil {
 			continue
 		}
-		args := fields[6:]
-		program := filepath.Base(args[0])
+		// The executable runs up to its first option: its path may hold
+		// spaces ("/Users/me/Android SDK/emulator/emulator").
+		words := fields[6:]
+		first := 1
+		for first < len(words) && !strings.HasPrefix(words[first], "-") && !strings.HasPrefix(words[first], "@") {
+			first++
+		}
+		program := filepath.Base(strings.Join(words[:first], " "))
 		qemu := strings.HasPrefix(program, "qemu-system")
 		if !qemu && program != "emulator" {
 			continue
 		}
+		args := words[first:]
 		name := ""
-		for i, w := range args[1:] {
-			if w == "-avd" && i+2 < len(args) {
-				name = args[i+2]
+		for i, w := range args {
+			if w == "-avd" && i+1 < len(args) {
+				name = args[i+1]
 				break
 			}
 			if strings.HasPrefix(w, "@") && len(w) > 1 {

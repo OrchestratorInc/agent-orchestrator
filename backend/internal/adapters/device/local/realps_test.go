@@ -36,7 +36,12 @@ func startAs(t *testing.T, name, shell string, args ...string) int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	program := filepath.Join(t.TempDir(), name)
+	// A directory with a space, as an SDK under "Android SDK" has.
+	dir := filepath.Join(t.TempDir(), "Android SDK")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	program := filepath.Join(dir, name)
 	if err := os.Symlink(self, program); err != nil {
 		t.Fatal(err)
 	}
@@ -71,8 +76,15 @@ func startAs(t *testing.T, name, shell string, args ...string) int {
 	for time.Now().Before(deadline) {
 		out, _ := exec.Command("ps", "-axww", "-o", "pid=,ppid=,args=").Output()
 		for _, line := range strings.Split(string(out), "\n") {
+			// pid and ppid, then the command line, whose program path may
+			// hold spaces.
 			fields := strings.Fields(line)
-			if len(fields) > 2 && fields[1] == strconv.Itoa(cmd.Process.Pid) && fields[2] == program {
+			if len(fields) < 3 || fields[1] != strconv.Itoa(cmd.Process.Pid) {
+				continue
+			}
+			rest := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), fields[0]))
+			rest = strings.TrimSpace(strings.TrimPrefix(rest, fields[1]))
+			if strings.HasPrefix(rest, program+" ") {
 				pid, _ := strconv.Atoi(fields[0])
 				return pid
 			}

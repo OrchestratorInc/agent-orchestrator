@@ -1124,12 +1124,14 @@ func TestListCarriesSimulatorBoots(t *testing.T) {
 	}
 }
 
-// emulatorPS is a process table with two running emulators: pixel started by
-// the hub (the launcher and the qemu process it runs) and small started as
-// `emulator @small`, beside a shell and a build that only mention an AVD.
+// emulatorPS is a process table with three running emulators: pixel started by
+// the hub (the launcher and the qemu process it runs), small started as
+// `emulator @small`, and spaced from an SDK whose path holds a space, beside a
+// shell and a build that only mention an AVD.
 const emulatorPS = `  101 Wed Dec  2 10:00:00 2026     /sdk/emulator/emulator -avd pixel -no-window -port 5556
   102 Wed Dec  2 10:00:01 2026     /sdk/emulator/qemu/darwin-aarch64/qemu-system-aarch64-headless -avd pixel -no-window -port 5556
   201 Wed Dec  2 11:30:00 2026     /sdk/emulator/emulator @small
+  401 Wed Dec  2 12:00:00 2026     /Users/me/Android SDK/emulator/qemu/darwin-aarch64/qemu-system-aarch64 -avd spaced -port 5558
   301 Wed Dec  2 09:00:00 2026     /bin/zsh -c emulator -avd other
   302 Wed Dec  2 09:00:00 2026     ./gradlew installDebug -avd other
 garbage line
@@ -1145,8 +1147,9 @@ func TestEmulatorBootsReadTheEmulatorProcess(t *testing.T) {
 	}
 	got := p.emulatorBoots(context.Background())
 	want := map[string]string{
-		"pixel": "pid:102 Wed Dec 2 10:00:01 2026", // the qemu process, not its launcher
-		"small": "pid:201 Wed Dec 2 11:30:00 2026",
+		"pixel":  "pid:102 Wed Dec 2 10:00:01 2026", // the qemu process, not its launcher
+		"small":  "pid:201 Wed Dec 2 11:30:00 2026",
+		"spaced": "pid:401 Wed Dec 2 12:00:00 2026",
 	}
 	if !maps.Equal(got, want) {
 		t.Fatalf("emulatorBoots = %v, want %v", got, want)
