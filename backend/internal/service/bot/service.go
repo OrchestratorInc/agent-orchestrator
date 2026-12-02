@@ -276,6 +276,8 @@ func (s *Service) Update(ctx context.Context, id domain.BotID, in UpdateInput) (
 	}
 	if in.Settings != nil {
 		bot.Settings = in.Settings.Normalize()
+	} else {
+		bot.Settings = bot.Settings.WithoutRetired()
 	}
 	if err := bot.Validate(); err != nil {
 		return domain.Bot{}, err
@@ -446,12 +448,12 @@ func (s *Service) PrepareTurnContext(ctx context.Context, id domain.SessionID) (
 	return sessionmanager.BotContextUpdate(bot, repos), accept, nil
 }
 
-// contextChanged reports whether the bot's objective or any of its settings
-// changed (rules, role, agents and anything settings gain later), so the home
-// session hears it with the user's next message. Name and color are only the
-// bot's look.
+// contextChanged reports whether any of the bot's settings changed (rules,
+// role, agents and anything settings gain later), so the home session hears
+// it with the user's next message. Name and color are only the bot's look,
+// and the objective is no longer in the prompt (the role is).
 func contextChanged(before, after domain.Bot) bool {
-	return before.Objective != after.Objective || !reflect.DeepEqual(before.Settings, after.Settings)
+	return !reflect.DeepEqual(before.Settings, after.Settings)
 }
 
 // authorize is the one access check every bot read and write goes through.
