@@ -376,6 +376,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 									meta={status.checks ? <QuickChecksMeta status={status} /> : status.label}
 									metaClassName={status.className}
 									title={title ? `${title} ${number}` : undefined}
+									wrap
 									onClick={() => openPR(pr.url)}
 									testId="quick-details-pr-row"
 								/>
@@ -594,11 +595,14 @@ function QuickRow({
 	onClick,
 	testId,
 	title,
+	wrap = false,
 }: {
 	icon: ReactNode;
 	label: string;
-	/** Quieter text after the label that never truncates, such as a PR's number after its title. */
+	/** Quieter text after the label, such as a PR's number after its title. */
 	labelDetail?: string;
+	/** Let the label wrap onto a second line (never more) instead of truncating on one. */
+	wrap?: boolean;
 	count?: number;
 	meta?: ReactNode;
 	title?: string;
@@ -611,7 +615,8 @@ function QuickRow({
 	return (
 		<button
 			className={cn(
-				"group flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
+				"group flex w-full min-w-0 cursor-pointer justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
+				wrap ? "items-start" : "items-center",
 				muted ? "text-muted-foreground hover:text-foreground" : "text-foreground/85 hover:text-foreground",
 			)}
 			data-muted={muted ? "true" : undefined}
@@ -621,12 +626,23 @@ function QuickRow({
 			title={title}
 			type="button"
 		>
-			<span className="flex min-w-0 items-center gap-2">
-				{icon}
-				<span className="truncate">{label}</span>
-				{labelDetail ? <span className="shrink-0 text-passive group-hover:text-muted-foreground">{labelDetail}</span> : null}
-			</span>
-			<span className="flex shrink-0 items-center gap-1.5">
+			{wrap ? (
+				// The icon and the meta sit on the first line; the label and its detail wrap together.
+				<span className="flex min-w-0 items-start gap-2">
+					<span className="flex h-5 shrink-0 items-center">{icon}</span>
+					<span className="line-clamp-2 min-w-0 [overflow-wrap:anywhere]" data-quick-row-label="">
+						{label}
+						{labelDetail ? <span className="text-passive group-hover:text-muted-foreground"> {labelDetail}</span> : null}
+					</span>
+				</span>
+			) : (
+				<span className="flex min-w-0 items-center gap-2">
+					{icon}
+					<span className="truncate">{label}</span>
+					{labelDetail ? <span className="shrink-0 text-passive group-hover:text-muted-foreground">{labelDetail}</span> : null}
+				</span>
+			)}
+			<span className={cn("flex shrink-0 items-center gap-1.5", wrap && "h-5")}>
 				{badge ? <span aria-hidden="true" className="size-1.5 rounded-full bg-primary" /> : null}
 				{meta ? <span className={cn("text-xs", metaClassName ?? "text-passive group-hover:text-muted-foreground")}>{meta}</span> : null}
 				{count !== undefined && count > 0 ? (

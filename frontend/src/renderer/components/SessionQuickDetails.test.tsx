@@ -361,6 +361,8 @@ describe("SessionQuickDetailsPanel", () => {
 		// The title leads and the number follows it; the count is short, its wording read out.
 		expect(titled).toHaveTextContent("Fix sidebar shortcuts");
 		expect(titled).toHaveAttribute("title", "Fix sidebar shortcuts #141");
+		// A long title wraps once at most.
+		expect(titled.querySelector("[data-quick-row-label]")).toHaveClass("line-clamp-2");
 		expect(within(titled).getByText("1/3 checks failing")).toHaveClass("sr-only");
 		expect(titled.querySelector('[data-checks-state="failed"]')).toHaveTextContent("1/3");
 		const untitled = rows.find((row) => row.textContent?.includes("#142"))!;
