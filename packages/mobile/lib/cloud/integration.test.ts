@@ -413,6 +413,24 @@ describe("board actions on cloud rows", () => {
 			expect(await refusedDeps.attempts!.get("c")).toBeUndefined();
 		});
 
+		it("keeps a create's key when a refusal follows a try that went unanswered", async () => {
+			// The first try may have made the session; the retry's sign-in then fails before it is sent.
+			const createSession = vi.fn()
+				.mockRejectedValueOnce(offline())
+				.mockRejectedValueOnce(new CloudAuthError("expired", { status: 401 }));
+			const deps = fileDeps();
+			const client = fileClient({ createSession });
+			await expect(spawnCloudWorker(fileContext(client, { files: deps }), { projectId: "p1", harness: "codex", attachments: files, clientRequestId: "c" })).rejects.toThrow();
+			const kept = await deps.attempts!.get("c");
+			expect(kept?.key).toBe(createSession.mock.calls[0][2]);
+
+			// A later Start whose create is refused still keeps it: the earlier one may have landed.
+			createSession.mockRejectedValueOnce(new CloudError("No", { status: 403 }));
+			await expect(spawnCloudWorker(fileContext(client, { files: deps }), { projectId: "p1", harness: "codex", attachments: files, clientRequestId: "c" })).rejects.toThrow();
+			expect((await deps.attempts!.get("c"))?.key).toBe(kept?.key);
+			expect(client.deleteSession).not.toHaveBeenCalled();
+		});
+
 		it("sends nothing when the phone can't keep the start's key", async () => {
 			const broken = new Error("disk full");
 			for (const attempts of [

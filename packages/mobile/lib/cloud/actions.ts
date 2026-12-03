@@ -300,13 +300,16 @@ async function startChatWithFiles<Body extends CreateCloudStandaloneAgentInput, 
 	// then replays its saved keys, so both get the same task and no file goes twice.
 	return oneAtATime(requestId, async () => {
 		let attempt: CloudFileStartAttempt = { key: newAttemptKey(requestId), title: body.displayName };
+		// Whether a create under this key may have reached Cloud: one from an earlier
+		// Start (its attempt was kept), or an unanswered try in this one.
+		let createMayHaveLanded = false;
 		if (requestId !== undefined) {
 			// Read and saved before anything goes out: a retried Start finds its key
 			// here, and without it would send the create under a new key and could
 			// start a second task. Nothing was sent yet, so the retry is safe.
 			try {
 				const kept = await attempts.get(requestId);
-				if (kept) attempt = { ...kept };
+				if (kept) { attempt = { ...kept }; createMayHaveLanded = true; }
 				await attempts.set(requestId, attempt);
 			} catch (cause) {
 				throw new Error("The phone couldn't save this start, so nothing was sent. Try again.", { cause });
@@ -318,13 +321,18 @@ async function startChatWithFiles<Body extends CreateCloudStandaloneAgentInput, 
 
 		let created: Created;
 		try {
-			created = await retrying(() => create({ ...body, displayName: attempt.title ?? body.displayName, prompt: "", interfaceMode: "chat" }, attempt.key), deps);
+			created = await retrying(() => create({ ...body, displayName: attempt.title ?? body.displayName, prompt: "", interfaceMode: "chat" }, attempt.key).catch((cause: unknown) => {
+				if (transientCloudFailure(cause)) createMayHaveLanded = true;
+				throw cause;
+			}), deps);
 		} catch (cause) {
-			// A refusal made nothing; unanswered, the session may exist, so a retry
-			// replays this create. A conflict means a session exists under this key:
-			// its key is kept, so no later Start makes a second one under a new key.
+			// A refusal of the only create under this key made nothing. Unanswered, or
+			// refused after an earlier try went unanswered (a retry's sign-in failing
+			// before it is sent, say), the session may exist: the key is kept, so a
+			// later Start replays this create rather than making a second one. So is a
+			// conflict's, which means a session exists under this key.
 			const refused = cause instanceof CloudError && !transientCloudFailure(cause) && cause.status >= 400 && cause.status < 500;
-			if (refused && !idempotencyConflict(cause)) await settle();
+			if (refused && !createMayHaveLanded && !idempotencyConflict(cause)) await settle();
 			throw cause;
 		}
 		const sessionId = created.session.id;
