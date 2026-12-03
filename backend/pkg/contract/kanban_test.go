@@ -119,7 +119,7 @@ func TestDeriveKanbanColumnSinglePR(t *testing.T) {
 			want: contract.KanbanValidating,
 		},
 		{
-			name:    "human changes request stays person-owned even with auto-inject on",
+			name:    "human changes request is validating: the worker owes a change, not a person an approval",
 			session: contract.KanbanSessionFacts{AutoInjectReview: true},
 			pr: contract.KanbanPRFacts{
 				URL:            "pr/1",
@@ -127,7 +127,7 @@ func TestDeriveKanbanColumnSinglePR(t *testing.T) {
 				ExternalReview: contract.KanbanExternalReviewFacts{ChangesRequested: true},
 				ReviewRun:      contract.KanbanReviewRunFacts{Present: true},
 			},
-			want: contract.KanbanNeedsReview,
+			want: contract.KanbanValidating,
 		},
 		{
 			name:    "ao fixing ci is validating",
@@ -140,12 +140,52 @@ func TestDeriveKanbanColumnSinglePR(t *testing.T) {
 			want: contract.KanbanValidating,
 		},
 		{
-			name:    "failing ci with injection off hands the loop to a person",
+			name:    "failing ci with injection off is validating, not in review",
 			session: contract.KanbanSessionFacts{},
 			pr: contract.KanbanPRFacts{
 				URL:       "pr/1",
 				CI:        contract.CIFailing,
 				ReviewRun: contract.KanbanReviewRunFacts{Present: true},
+			},
+			want: contract.KanbanValidating,
+		},
+		{
+			name: "ci still running keeps a pr out of review",
+			pr: contract.KanbanPRFacts{
+				URL: "pr/1", CI: contract.CIPending,
+				Review: contract.ReviewRequired, Mergeability: contract.MergeBlocked,
+			},
+			want: contract.KanbanValidating,
+		},
+		{
+			name: "an empty ci rollup on a head pushed moments ago keeps a pr out of review",
+			pr: contract.KanbanPRFacts{
+				URL: "pr/1", CI: contract.CIUnknown, CIChangedAt: time.Unix(3600, 0),
+				Review: contract.ReviewRequired, Mergeability: contract.MergeBlocked,
+			},
+			want: contract.KanbanValidating,
+		},
+		{
+			name: "unresolved review threads keep a pr out of review",
+			pr: contract.KanbanPRFacts{
+				URL: "pr/1", CI: contract.CIPassing, UnresolvedThreads: true,
+				Review: contract.ReviewRequired, Mergeability: contract.MergeBlocked,
+			},
+			want: contract.KanbanValidating,
+		},
+		{
+			name: "merge conflicts keep a pr out of review",
+			pr: contract.KanbanPRFacts{
+				URL: "pr/1", CI: contract.CIPassing,
+				Review: contract.ReviewRequired, Mergeability: contract.MergeConflicting,
+			},
+			want: contract.KanbanValidating,
+		},
+		{
+			name: "a clean pr with passing ci waiting on a person's approval is in review",
+			pr: contract.KanbanPRFacts{
+				URL: "pr/1", CI: contract.CIPassing,
+				Review: contract.ReviewRequired, Mergeability: contract.MergeBlocked,
 			},
 			want: contract.KanbanNeedsReview,
 		},
@@ -298,7 +338,7 @@ func TestDeriveKanbanColumnSinglePR(t *testing.T) {
 				Mergeability:   contract.MergeConflicting,
 				ExternalReview: contract.KanbanExternalReviewFacts{Approved: true},
 			},
-			want: contract.KanbanNeedsReview,
+			want: contract.KanbanValidating,
 		},
 		{
 			name: "human approval with failing ci is not ready",
@@ -308,7 +348,7 @@ func TestDeriveKanbanColumnSinglePR(t *testing.T) {
 				CI:             contract.CIFailing,
 				ExternalReview: contract.KanbanExternalReviewFacts{Approved: true},
 			},
-			want: contract.KanbanNeedsReview,
+			want: contract.KanbanValidating,
 		},
 		{
 			name:    "human approval with failing ci ao is fixing is validating",
@@ -375,14 +415,14 @@ func TestDeriveKanbanColumnMultiplePRs(t *testing.T) {
 		}
 	})
 
-	t.Run("the most actionable live pr wins", func(t *testing.T) {
+	t.Run("a pr still validating holds the session out of review", func(t *testing.T) {
 		t.Parallel()
 		got := deriveColumn(contract.KanbanSessionFacts{}, []contract.KanbanPRFacts{
 			{URL: "pr/validating", Draft: true, UpdatedAt: newer},
 			{URL: "pr/needs-review", UpdatedAt: older},
 		})
-		if got != contract.KanbanNeedsReview {
-			t.Fatalf("column = %q, want %q", got, contract.KanbanNeedsReview)
+		if got != contract.KanbanValidating {
+			t.Fatalf("column = %q, want %q", got, contract.KanbanValidating)
 		}
 	})
 
@@ -711,21 +751,72 @@ func TestDeriveKanbanPresentationSinglePR(t *testing.T) {
 			want:       contract.DisplayNeedsInput,
 		},
 		{
-			name:       "merge conflicts are reported while awaiting review",
+			name:       "merge conflicts are validating with merge conflicts",
 			pr:         contract.KanbanPRFacts{URL: "pr/1", Mergeability: contract.MergeConflicting},
-			wantColumn: contract.KanbanNeedsReview,
+			wantColumn: contract.KanbanValidating,
 			want:       contract.DisplayMergeConflicts,
 		},
 		{
-			name: "an approved pr with merge conflicts is in review with merge conflicts",
+			name: "an approved pr with merge conflicts is validating with merge conflicts",
 			pr: contract.KanbanPRFacts{
 				URL:            "pr/1",
 				Review:         contract.ReviewApproved,
 				Mergeability:   contract.MergeConflicting,
 				ExternalReview: contract.KanbanExternalReviewFacts{Approved: true},
 			},
-			wantColumn: contract.KanbanNeedsReview,
+			wantColumn: contract.KanbanValidating,
 			want:       contract.DisplayMergeConflicts,
+		},
+		{
+			name:       "ci still running is waiting on ci",
+			pr:         contract.KanbanPRFacts{URL: "pr/1", CI: contract.CIPending, Review: contract.ReviewRequired},
+			wantColumn: contract.KanbanValidating,
+			want:       contract.DisplayWaitingOnCI,
+		},
+		{
+			name: "an empty ci rollup moments after a push is waiting on ci",
+			pr: contract.KanbanPRFacts{
+				URL: "pr/1", CI: contract.CIUnknown, CIChangedAt: time.Unix(3600-30, 0),
+			},
+			wantColumn: contract.KanbanValidating,
+			want:       contract.DisplayWaitingOnCI,
+		},
+		{
+			name: "an empty ci rollup that stayed empty means no checks, so it is in review",
+			pr: contract.KanbanPRFacts{
+				URL: "pr/1", CI: contract.CIUnknown, CIChangedAt: time.Unix(0, 0),
+			},
+			wantColumn: contract.KanbanNeedsReview,
+			want:       contract.DisplayAwaitingReview,
+		},
+		{
+			name:    "ci still running after ao's own pass approved is waiting on ci",
+			session: contract.KanbanSessionFacts{AutoReview: true},
+			pr: contract.KanbanPRFacts{
+				URL: "pr/1", CI: contract.CIPending,
+				ReviewRun: contract.KanbanReviewRunFacts{Present: true, Outcome: true},
+			},
+			wantColumn: contract.KanbanValidating,
+			want:       contract.DisplayWaitingOnCI,
+		},
+		{
+			name:       "auto review on an unreviewed head with ci running has its review scheduled",
+			session:    contract.KanbanSessionFacts{AutoReview: true},
+			pr:         contract.KanbanPRFacts{URL: "pr/1", CI: contract.CIPending},
+			wantColumn: contract.KanbanValidating,
+			want:       contract.DisplayReviewScheduled,
+		},
+		{
+			name:       "unresolved threads nobody is resolving are validating and commented",
+			pr:         contract.KanbanPRFacts{URL: "pr/1", CI: contract.CIPassing, UnresolvedThreads: true},
+			wantColumn: contract.KanbanValidating,
+			want:       contract.DisplayCommented,
+		},
+		{
+			name:       "a clean pr with passing ci is in review awaiting review",
+			pr:         contract.KanbanPRFacts{URL: "pr/1", CI: contract.CIPassing, Review: contract.ReviewRequired, Mergeability: contract.MergeBlocked},
+			wantColumn: contract.KanbanNeedsReview,
+			want:       contract.DisplayAwaitingReview,
 		},
 		{
 			name: "an ao changes request with no ao loop is validating",
@@ -778,18 +869,19 @@ func TestDeriveKanbanPresentationSinglePR(t *testing.T) {
 			want:       contract.DisplayNoSignal,
 		},
 		{
-			name:       "failing ci nobody is fixing says ci failing",
+			name:       "failing ci nobody is fixing is validating and says ci failing",
 			pr:         contract.KanbanPRFacts{URL: "pr/1", CI: contract.CIFailing},
-			wantColumn: contract.KanbanNeedsReview,
+			wantColumn: contract.KanbanValidating,
 			want:       contract.DisplayCIFailing,
 		},
 		{
 			name: "external comments with auto-inject off are commented",
 			pr: contract.KanbanPRFacts{
-				URL:            "pr/1",
-				ExternalReview: contract.KanbanExternalReviewFacts{Comments: true},
+				URL:               "pr/1",
+				ExternalReview:    contract.KanbanExternalReviewFacts{Comments: true},
+				UnresolvedThreads: true,
 			},
-			wantColumn: contract.KanbanNeedsReview,
+			wantColumn: contract.KanbanValidating,
 			want:       contract.DisplayCommented,
 		},
 		{
@@ -799,20 +891,22 @@ func TestDeriveKanbanPresentationSinglePR(t *testing.T) {
 				AutoInjectReview: true,
 			},
 			pr: contract.KanbanPRFacts{
-				URL:            "pr/1",
-				ExternalReview: contract.KanbanExternalReviewFacts{Comments: true},
+				URL:               "pr/1",
+				ExternalReview:    contract.KanbanExternalReviewFacts{Comments: true},
+				UnresolvedThreads: true,
 			},
-			wantColumn: contract.KanbanNeedsReview,
+			wantColumn: contract.KanbanValidating,
 			want:       contract.DisplayAddressingComments,
 		},
 		{
 			name:    "external comments with auto-inject on but worker idle are commented",
 			session: contract.KanbanSessionFacts{AutoInjectReview: true},
 			pr: contract.KanbanPRFacts{
-				URL:            "pr/1",
-				ExternalReview: contract.KanbanExternalReviewFacts{Comments: true},
+				URL:               "pr/1",
+				ExternalReview:    contract.KanbanExternalReviewFacts{Comments: true},
+				UnresolvedThreads: true,
 			},
-			wantColumn: contract.KanbanNeedsReview,
+			wantColumn: contract.KanbanValidating,
 			want:       contract.DisplayCommented,
 		},
 		{
@@ -822,30 +916,30 @@ func TestDeriveKanbanPresentationSinglePR(t *testing.T) {
 				Review:         contract.ReviewChangesRequest,
 				ExternalReview: contract.KanbanExternalReviewFacts{ChangesRequested: true},
 			},
-			wantColumn: contract.KanbanNeedsReview,
+			wantColumn: contract.KanbanValidating,
 			want:       contract.DisplayChangesRequested,
 		},
 		{
-			name:    "external changes request stays in review despite auto review",
+			name:    "an external changes request is validating despite auto review",
 			session: contract.KanbanSessionFacts{AutoReview: true},
 			pr: contract.KanbanPRFacts{
 				URL: "pr/1", Review: contract.ReviewChangesRequest,
 				ExternalReview: contract.KanbanExternalReviewFacts{ChangesRequested: true},
 			},
-			wantColumn: contract.KanbanNeedsReview,
+			wantColumn: contract.KanbanValidating,
 			want:       contract.DisplayChangesRequested,
 		},
 		{
-			name: "external changes request stays in review despite mergeable snapshot",
+			name: "an external changes request is validating despite a mergeable snapshot",
 			pr: contract.KanbanPRFacts{
 				URL: "pr/1", Review: contract.ReviewChangesRequest, Mergeability: contract.MergeMergeable,
 				ExternalReview: contract.KanbanExternalReviewFacts{ChangesRequested: true},
 			},
-			wantColumn: contract.KanbanNeedsReview,
+			wantColumn: contract.KanbanValidating,
 			want:       contract.DisplayChangesRequested,
 		},
 		{
-			name: "an external changes request with auto-inject on and worker active stays in review while being addressed",
+			name: "an external changes request with auto-inject on and worker active is being addressed",
 			session: contract.KanbanSessionFacts{
 				SessionFacts:     contract.SessionFacts{Activity: contract.ActivityActive},
 				AutoInjectReview: true,
@@ -855,7 +949,7 @@ func TestDeriveKanbanPresentationSinglePR(t *testing.T) {
 				Review:         contract.ReviewChangesRequest,
 				ExternalReview: contract.KanbanExternalReviewFacts{ChangesRequested: true},
 			},
-			wantColumn: contract.KanbanNeedsReview,
+			wantColumn: contract.KanbanValidating,
 			want:       contract.DisplayAddressingComments,
 		},
 		{
@@ -866,7 +960,7 @@ func TestDeriveKanbanPresentationSinglePR(t *testing.T) {
 				Review:         contract.ReviewChangesRequest,
 				ExternalReview: contract.KanbanExternalReviewFacts{ChangesRequested: true},
 			},
-			wantColumn: contract.KanbanNeedsReview,
+			wantColumn: contract.KanbanValidating,
 			want:       contract.DisplayChangesRequested,
 		},
 
@@ -889,7 +983,7 @@ func TestDeriveKanbanPresentationSinglePR(t *testing.T) {
 			want:       contract.DisplayApproved,
 		},
 		{
-			name: "an approved pr blocked by checks is in review with ci failing",
+			name: "an approved pr blocked by checks is validating with ci failing",
 			pr: contract.KanbanPRFacts{
 				URL:            "pr/1",
 				Review:         contract.ReviewApproved,
@@ -897,7 +991,7 @@ func TestDeriveKanbanPresentationSinglePR(t *testing.T) {
 				CI:             contract.CIFailing,
 				ExternalReview: contract.KanbanExternalReviewFacts{Approved: true},
 			},
-			wantColumn: contract.KanbanNeedsReview,
+			wantColumn: contract.KanbanValidating,
 			want:       contract.DisplayCIFailing,
 		},
 		{
@@ -1157,7 +1251,7 @@ func TestDeriveKanbanPresentationLeastReadyPRSpeaks(t *testing.T) {
 		{
 			name: "a stacked pr with its own failing ci reports the failure",
 			prs:  []contract.KanbanPRFacts{stacked(contract.KanbanPRFacts{URL: "pr/child", CI: contract.CIFailing, UpdatedAt: newer}, 8530)},
-			want: contract.KanbanPresentation{Column: contract.KanbanNeedsReview, DisplayStatus: contract.DisplayCIFailing},
+			want: contract.KanbanPresentation{Column: contract.KanbanValidating, DisplayStatus: contract.DisplayCIFailing},
 		},
 		{
 			name: "a pr whose stack parent landed is ready",
@@ -1165,9 +1259,22 @@ func TestDeriveKanbanPresentationLeastReadyPRSpeaks(t *testing.T) {
 			want: contract.KanbanPresentation{Column: contract.KanbanReady, DisplayStatus: contract.DisplayMergeable},
 		},
 		{
-			name: "within review a pr that needs fixing speaks before a newer one awaiting review",
+			name: "a pr that needs fixing holds a session out of review",
 			prs:  []contract.KanbanPRFacts{awaiting("pr/review", newer), {URL: "pr/ci", CI: contract.CIFailing, UpdatedAt: older}},
-			want: contract.KanbanPresentation{Column: contract.KanbanNeedsReview, DisplayStatus: contract.DisplayCIFailing},
+			want: contract.KanbanPresentation{Column: contract.KanbanValidating, DisplayStatus: contract.DisplayCIFailing},
+		},
+		{
+			name: "a pr whose ci is still running holds a session out of review",
+			prs:  []contract.KanbanPRFacts{awaiting("pr/review", newer), {URL: "pr/ci", CI: contract.CIPending, UpdatedAt: older}},
+			want: contract.KanbanPresentation{Column: contract.KanbanValidating, DisplayStatus: contract.DisplayWaitingOnCI},
+		},
+		{
+			name: "within validating a pr that needs fixing speaks before one waiting on ci",
+			prs: []contract.KanbanPRFacts{
+				{URL: "pr/pending", CI: contract.CIPending, UpdatedAt: newer},
+				{URL: "pr/ci", CI: contract.CIFailing, UpdatedAt: older},
+			},
+			want: contract.KanbanPresentation{Column: contract.KanbanValidating, DisplayStatus: contract.DisplayCIFailing},
 		},
 		{
 			name: "within review a pr waiting on its parent speaks after one awaiting review",
@@ -1196,7 +1303,7 @@ func TestDeriveKanbanPresentationLeastReadyPRSpeaks(t *testing.T) {
 				numbered(mergeable("pr/a", newer), 10),
 				numbered(stacked(contract.KanbanPRFacts{URL: "pr/b", CI: contract.CIFailing, UpdatedAt: older}, 10), 11),
 			},
-			want: contract.KanbanPresentation{Column: contract.KanbanNeedsReview, DisplayStatus: contract.DisplayCIFailing},
+			want: contract.KanbanPresentation{Column: contract.KanbanValidating, DisplayStatus: contract.DisplayCIFailing},
 		},
 		{
 			name: "a parent number the session owns in another repository is not the child's parent",
