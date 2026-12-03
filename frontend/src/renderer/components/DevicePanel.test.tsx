@@ -303,6 +303,15 @@ describe("DevicePanel", () => {
 		expect(screen.getByRole("tab", { name: "Android 16" })).toHaveFocus();
 	});
 
+	it("names each switch tab's platform even when the version leaves it out", async () => {
+		const bothAvailable = status({ platforms: [{ platform: "ios", available: true }, { platform: "android", available: true }] });
+		const bare = { ...androidLease, device: { ...androidLease.device, version: "15.0" } };
+		mockApi({ deviceStatus: bothAvailable, lease: bare, leases: [iosLease, bare] });
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		expect(await screen.findByRole("tab", { name: "Android 15.0" })).toHaveAttribute("aria-selected", "true");
+		expect(screen.getByRole("tab", { name: "iOS 26.5" })).toBeInTheDocument();
+	});
+
 	it("adds a device of the other platform from the device menu", async () => {
 		const bothAvailable = status({
 			platforms: [{ platform: "ios", available: true }, { platform: "android", available: true }],

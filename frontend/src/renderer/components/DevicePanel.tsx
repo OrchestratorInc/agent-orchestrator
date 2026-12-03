@@ -685,10 +685,11 @@ function DeviceLive({
 								const held = leases.find((l) => l.device.platform === key);
 								if (!held) return [];
 								const { icon: Logo, name } = platformMeta[key];
-								// The logo names the platform, so the label is only its version.
+								// The logo names the platform, so the label shows only its version;
+								// the logo is hidden from assistive tech, so the name says both.
 								const version = held.device.version?.replace(/^(iOS|Android)\s+/i, "");
 								return [
-									<TabsTrigger aria-controls={panelId} aria-label={held.device.version || t(name)} id={`${panelId}-${key}`} key={key} value={key}>
+									<TabsTrigger aria-controls={panelId} aria-label={version ? `${t(name)} ${version}` : t(name)} id={`${panelId}-${key}`} key={key} value={key}>
 										<Logo aria-hidden="true" className="size-icon-sm" />
 										{version || t(name)}
 									</TabsTrigger>,
