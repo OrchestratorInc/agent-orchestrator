@@ -218,7 +218,9 @@ func TestSessionListDerivesDisplayStatus(t *testing.T) {
 	}
 }
 
-func TestSessionKanbanExternalChangesStayPersonOwned(t *testing.T) {
+// A reviewer's changes request leaves the worker a change to make, so the PR
+// is validating rather than waiting on a person's approval.
+func TestSessionKanbanExternalChangesAreValidating(t *testing.T) {
 	st := newFakeStore()
 	st.sessions["mer-1"] = domain.SessionRecord{
 		ID: "mer-1", ProjectID: "mer", AutoInjectReview: true,
@@ -232,29 +234,31 @@ func TestSessionKanbanExternalChangesStayPersonOwned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.KanbanColumn != domain.KanbanNeedsReview {
-		t.Fatalf("kanban column = %q, want %q", got.KanbanColumn, domain.KanbanNeedsReview)
+	if got.KanbanColumn != domain.KanbanValidating {
+		t.Fatalf("kanban column = %q, want %q", got.KanbanColumn, domain.KanbanValidating)
 	}
 	if got.DisplayStatus != contract.DisplayAddressingComments {
 		t.Fatalf("display status = %q, want %q", got.DisplayStatus, contract.DisplayAddressingComments)
 	}
 }
 
-func TestSessionKanbanExternalCommentsDriveNeedsReviewDisplayStatus(t *testing.T) {
+// Unresolved review threads (the THREADS count, AO's own included) hold a PR
+// out of review until someone resolves them.
+func TestSessionKanbanUnresolvedThreadsHoldPROutOfReview(t *testing.T) {
 	st := newFakeStore()
 	st.sessions["mer-1"] = domain.SessionRecord{
 		ID: "mer-1", ProjectID: "mer",
 	}
 	st.pr["mer-1"] = domain.PRFacts{
-		URL: "pr1", HeadSHA: "head1", ReviewComments: true, ExternalComments: true,
+		URL: "pr1", HeadSHA: "head1", CI: domain.CIPassing, ReviewComments: true,
 	}
 
 	got, err := (&Service{store: st}).Get(context.Background(), "mer-1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.KanbanColumn != domain.KanbanNeedsReview {
-		t.Fatalf("kanban column = %q, want %q", got.KanbanColumn, domain.KanbanNeedsReview)
+	if got.KanbanColumn != domain.KanbanValidating {
+		t.Fatalf("kanban column = %q, want %q", got.KanbanColumn, domain.KanbanValidating)
 	}
 	if got.DisplayStatus != contract.DisplayCommented {
 		t.Fatalf("display status = %q, want %q", got.DisplayStatus, contract.DisplayCommented)

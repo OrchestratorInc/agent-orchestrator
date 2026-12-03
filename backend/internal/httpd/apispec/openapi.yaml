@@ -29718,6 +29718,7 @@ components:
           - Reviewing
           - Retrying review
           - Draft
+          - Waiting on CI
           - Awaiting review
           - Review failed
           - Review cancelled
