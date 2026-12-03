@@ -2,7 +2,9 @@ import { usePathname, useRouter } from "expo-router";
 import { NativeTabs } from "expo-router/unstable-native-tabs";
 import { useMemo, useRef } from "react";
 import { Platform, StyleSheet, View } from "react-native";
+import { BoardSidebar } from "../../lib/BoardSidebar";
 import { BoardTabBar } from "../../lib/BoardTabBar";
+import { useCloud } from "../../lib/cloud/CloudProvider";
 import { reselectBoardTab } from "../../lib/boardTabReselect";
 import { boardTabs, boardTitle, workersNeedingYou, type BoardTabName } from "../../lib/board-tabs";
 import { startNewTask } from "../../lib/newTaskAction";
@@ -24,7 +26,13 @@ import { useTheme } from "../../lib/ThemeProvider";
 export default function BoardTabsLayout() {
 	const t = useTheme();
 	const router = useRouter();
-	const { allSessions } = useApp();
+	const { allSessions, hostStates, notificationsUnread, cloud, configured } = useApp();
+	const { notificationsUnread: cloudUnread } = useCloud();
+	// The sidebar's Notifications count, across machines and Cloud, as the board's own.
+	const unread = (hostStates.length > 1
+		? hostStates.reduce((count, host) => count + host.notificationsUnread, 0)
+		: notificationsUnread) + (cloud ? cloudUnread : 0);
+	const paired = configured || hostStates.length > 0 || Boolean(cloud);
 	const waiting = workersNeedingYou(allSessions);
 	// Android's tabs lay their pages out under the floating bar and keep their
 	// content clear of it themselves (`useTabBarFrost`). iOS's tabs keep the
@@ -86,8 +94,10 @@ export default function BoardTabsLayout() {
 			</NativeTabs.Trigger>
 		</NativeTabs>
 	), [android, router, t, waiting]);
-	if (!android) return tabs;
+	// The board slides aside whole, tab bar included, to show the sidebar.
+	if (!android) return <BoardSidebar unread={unread} paired={paired}>{tabs}</BoardSidebar>;
 	return (
+		<BoardSidebar unread={unread} paired={paired}>
 		<View style={styles.board}>
 			{tabs}
 			<BoardTabBar
@@ -101,6 +111,7 @@ export default function BoardTabsLayout() {
 				onNewTask={() => startNewTask(() => router.push("/spawn"))}
 			/>
 		</View>
+		</BoardSidebar>
 	);
 }
 

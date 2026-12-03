@@ -1,8 +1,10 @@
-import { useFocusEffect, useRouter } from "expo-router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useFocusEffect, useNavigation, useRouter } from "expo-router";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, FlatList, Keyboard, Platform, StyleSheet, View } from "react-native";
-import { useInlineLargeTitle } from "../../../lib/inlineLargeTitle";
-import { BoardSidebar } from "../../../lib/BoardSidebar";
+import { useLargeTitle } from "../../../lib/largeTitle";
+import { useBoardSidebar } from "../../../lib/BoardSidebar";
+import { WorkerSearchField } from "../../../lib/WorkerSearchField";
+import { SYSTEM_GLASS_HEADER } from "../../../lib/stackScreenOptions";
 import { WorkerProjectTitle, workerBoardTitle } from "../../../lib/WorkerProjectTitle";
 import { useTabBarFrost } from "../../../lib/frost";
 import { boardTitle } from "../../../lib/board-tabs";
@@ -167,9 +169,14 @@ export default function FleetScreen() {
 		setWorkerEnvironmentId(environmentId);
 		setWorkerProjectId((projectId) => workerProjectForEnvironment(allProjects, environmentId, projectId));
 	}, [allProjects]);
-	const [sidebarOpen, setSidebarOpen] = useState(false);
-	const openSidebar = useCallback(() => setSidebarOpen(true), []);
-	const closeSidebar = useCallback(() => setSidebarOpen(false), []);
+	// The board's sidebar, around the tabs: the menu button opens it.
+	const sidebar = useBoardSidebar();
+	// Search: the header's button opens a field over the rows, which narrows
+	// the board (and its archive) to what is typed.
+	const [searching, setSearching] = useState(false);
+	const [query, setQuery] = useState("");
+	const openSearch = useCallback(() => setSearching(true), []);
+	const closeSearch = useCallback(() => { setSearching(false); setQuery(""); }, []);
 	// The header's filter is the projects alone; machines are the chip row's. One
 	// project leaves nothing for it to narrow the board to.
 	const filterable = allProjects.length > 1;
@@ -272,16 +279,30 @@ export default function FleetScreen() {
 	// The title's accessory: under the large title on iOS, pinned under the bar
 	// on Android.
 	// "All", or the project the board is narrowed to: the title is the filter.
+	// iOS centres it in the bar as a menu of projects, in place of the large
+	// title; Android's large title is the bar's own, and its filter the bar's menu.
 	const titleText = unpaired ? boardTitle("(workers)") : workerBoardTitle(workerProjectOptions(allProjects, workerEnvironmentId), workerProjectId);
-	const titleContent = useMemo(() => unpaired ? undefined : (
+	const largeTitle = useLargeTitle(titleText, undefined, { accessory: unpaired ? null : freshnessLine, resetKey: boardIdentityKey });
+	const navigation = useNavigation();
+	const titleMenu = useMemo(() => unpaired ? null : (
 		<WorkerProjectTitle projects={allProjects} environmentId={workerEnvironmentId} projectId={workerProjectId} onSelectProject={setWorkerProjectId} />
 	), [allProjects, unpaired, workerEnvironmentId, workerProjectId]);
-	const largeTitle = useInlineLargeTitle(titleText, { accessory: unpaired ? null : freshnessLine, resetKey: boardIdentityKey, titleContent });
+	useLayoutEffect(() => {
+		if (Platform.OS !== "ios") return;
+		navigation.setOptions({
+			headerLargeTitleEnabled: false,
+			headerTitleAlign: "center",
+			// The rows still scroll up under iOS 26's clear glass bar.
+			...(SYSTEM_GLASS_HEADER ? { headerTransparent: true, headerStyle: undefined } : null),
+			headerTitle: titleMenu ? () => titleMenu : titleText,
+		});
+	}, [navigation, titleMenu, titleText]);
 	// The expired-session banner shows on the unpaired board too: an account
 	// that only used Cloud has no machine left to keep the board paired.
 	const listHeader = unpaired ? <>{largeTitle.header}<AccountExpiredBanner /></> : (
 		<>
 			{largeTitle.header}
+			{searching ? <WorkerSearchField query={query} onQuery={setQuery} onCancel={closeSearch} /> : null}
 			{largeTitle.accessory}
 			<AccountExpiredBanner />
 			{showsEnvironmentFilter(environments) ? (
@@ -308,6 +329,7 @@ export default function FleetScreen() {
 				// board's rows measured.
 				rowWidths={rowWidths}
 				sessions={projectSessions}
+				query={query}
 				archiveSources={archiveSources}
 				archiveFooter
 				identityKey={boardIdentityKey}
@@ -390,15 +412,13 @@ export default function FleetScreen() {
 			{unpaired ? (
 				// Settings is where pairing starts; there is nothing yet to filter
 				// or spawn.
-				<BoardHeaderItems unread={0} notifications={false} onMenu={openSidebar} />
+				<BoardHeaderItems unread={0} notifications={false} onMenu={sidebar.open} />
 			) : (
 				// New task is the round button beside the tab bar (see
 				// app/(tabs)/_layout), which starts it on this page's filters through
 				// `setNewTaskHandler`; the header keeps settings and alerts.
-				<BoardHeaderItems unread={unreadCount} filter={filterMenu} onMenu={openSidebar} menuBadge={unreadCount} />
+				<BoardHeaderItems unread={unreadCount} filter={filterMenu} onMenu={sidebar.open} menuBadge={unreadCount} onSearch={searching ? undefined : openSearch} />
 			)}
-			{/* Pull Requests, Notifications and Settings, behind the menu button. */}
-			<BoardSidebar visible={sidebarOpen} onClose={closeSidebar} unread={unreadCount} paired={!unpaired} />
 		</View>
 	);
 }

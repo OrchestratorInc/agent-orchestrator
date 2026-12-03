@@ -1,11 +1,10 @@
 import { MenuView, type MenuAction, type MenuComponentRef, type NativeActionEvent } from "@expo/ui/community/menu";
 import { startTransition, useRef } from "react";
-import { Platform, Pressable, StyleSheet, View } from "react-native";
+import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { AppSymbol } from "./AppSymbol";
 import { haptics } from "./haptics";
-import { LargeTitleText } from "./inlineLargeTitle";
 import { useTheme, useThemeState } from "./ThemeProvider";
-import { space } from "./tokens";
+import { fontScaleCap, space, type } from "./tokens";
 import { ALL_WORKER_PROJECTS, workerProjectOptions } from "./worker-controls";
 
 /** The board's title for a project scope: "All" for every project, else the project's own label. */
@@ -15,10 +14,10 @@ export function workerBoardTitle(options: readonly { id: string; label: string }
 }
 
 /**
- * The Workers board's large title as its project filter: "All" or the chosen
- * project, with a chevron down, opening the system's menu of projects with a
- * check on the current one. A SwiftUI menu on iOS, a Material dropdown on
- * Android. Machines stay the chip row's to choose.
+ * The Workers board's title, centred in the bar, as its project filter: "All"
+ * or the chosen project, with a chevron down, opening the system's menu of
+ * projects with a check on the current one. A SwiftUI menu on iOS, a Material
+ * dropdown on Android. Machines stay the chip row's to choose.
  */
 export function WorkerProjectTitle({ projects, environmentId, projectId, onSelectProject }: {
 	projects: readonly { id: string; name: string; hostId?: string; hostName?: string }[];
@@ -46,8 +45,8 @@ export function WorkerProjectTitle({ projects, environmentId, projectId, onSelec
 	};
 	const face = (
 		<View style={styles.face}>
-			<LargeTitleText>{title}</LargeTitleText>
-			{filterable ? <AppSymbol name="chevronDown" size={20} color={t.textTertiary} weight="semibold" /> : null}
+			<Text accessibilityRole="header" numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.title} style={[styles.title, { color: t.textPrimary }]}>{title}</Text>
+			{filterable ? <AppSymbol name="chevronDown" size={13} color={t.textSecondary} weight="bold" /> : null}
 		</View>
 	);
 	if (!filterable) return face;
@@ -68,5 +67,7 @@ export function WorkerProjectTitle({ projects, environmentId, projectId, onSelec
 }
 
 const styles = StyleSheet.create({
-	face: { flexDirection: "row", alignItems: "center", gap: space.xs, flexShrink: 1, minWidth: 0 },
+	face: { flexDirection: "row", alignItems: "center", gap: space.xxs, maxWidth: 240, paddingVertical: space.xs, paddingHorizontal: space.sm },
+	// The bar's own title: Apple's headline, as a navigation bar sets its title.
+	title: { ...type.headline, fontFamily: "DMSans_600SemiBold", fontWeight: "600", flexShrink: 1 },
 });

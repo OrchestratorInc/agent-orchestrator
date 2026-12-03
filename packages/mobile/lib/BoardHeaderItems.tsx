@@ -47,6 +47,8 @@ export type BoardHeaderItemsProps = {
 	onMenu?: () => void;
 	/** Unread notifications, dotted on the menu button while Notifications is behind it. */
 	menuBadge?: number;
+	/** Opens the page's search: a search button ends the bar. */
+	onSearch?: () => void;
 };
 
 /**
@@ -63,7 +65,7 @@ export type BoardHeaderItemsProps = {
  * Memoised on what it shows: the tabs re-render on every poll, and each new
  * toolbar element would register the header's options again.
  */
-export function BoardHeaderItems({ unread, notifications = true, filter = null, onAdd, addLabel = "Add", onMenu, menuBadge = 0 }: BoardHeaderItemsProps) {
+export function BoardHeaderItems({ unread, notifications = true, filter = null, onAdd, addLabel = "Add", onMenu, menuBadge = 0, onSearch }: BoardHeaderItemsProps) {
 	const router = useRouter();
 	const t = useTheme();
 	const ios = Platform.OS === "ios";
@@ -102,9 +104,10 @@ export function BoardHeaderItems({ unread, notifications = true, filter = null, 
 					{unread > 0 ? <Stack.Toolbar.Badge>{unread > MAX_BADGE ? `${MAX_BADGE}+` : String(unread)}</Stack.Toolbar.Badge> : null}
 				</Stack.Toolbar.Button>
 			) : null}
+			{onSearch ? <Stack.Toolbar.Button icon={toolbarIcon("search")} tintColor={ink} hidesSharedBackground accessibilityLabel="Search" onPress={onSearch} /> : null}
 			{onAdd ? <Stack.Toolbar.Button icon={toolbarIcon("add")} accessibilityLabel={addLabel} onPress={onAdd} /> : null}
 		</Stack.Toolbar>
-	), [addLabel, filter, ink, ios, notifications, onAdd, onMenu, router, unread]);
+	), [addLabel, filter, ink, ios, notifications, onAdd, onMenu, onSearch, router, unread]);
 	return (
 		<>
 			{leading}

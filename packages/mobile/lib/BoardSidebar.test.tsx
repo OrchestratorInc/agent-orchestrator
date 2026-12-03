@@ -8,7 +8,7 @@ const fixtures = vi.hoisted(() => ({ navigate: vi.fn() }));
 vi.mock("react-native", async () => {
 	const React = await import("react");
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) => React.createElement(name, props, children);
-	return { Image: host("Image"), Modal: host("Modal"), Pressable: host("Pressable"), StyleSheet: { create: (styles: object) => styles, absoluteFill: {} }, Text: host("Text"), View: host("View"), useWindowDimensions: () => ({ width: 400, height: 800 }) };
+	return { Image: host("Image"), Pressable: host("Pressable"), StyleSheet: { create: (styles: object) => styles, absoluteFill: {} }, Text: host("Text"), View: host("View"), useWindowDimensions: () => ({ width: 400, height: 800 }) };
 });
 vi.mock("react-native-gesture-handler", async () => {
 	const React = await import("react");
@@ -17,7 +17,7 @@ vi.mock("react-native-gesture-handler", async () => {
 });
 vi.mock("react-native-reanimated", async () => {
 	const React = await import("react");
-	return { default: { View: ({ children, ...props }: { children?: React.ReactNode }) => React.createElement("AnimatedView", props, children) }, Easing: { bezier: () => () => 0 }, interpolate: () => 0, runOnJS: (fn: unknown) => fn, useAnimatedStyle: () => ({}), useSharedValue: (value: unknown) => ({ value }), withTiming: (value: unknown) => value };
+	return { default: { View: ({ children, ...props }: { children?: React.ReactNode }) => React.createElement("AnimatedView", props, children) }, Easing: { bezier: () => () => 0 }, interpolate: () => 0, runOnJS: (fn: unknown) => fn, useAnimatedStyle: () => ({}), useSharedValue: (value: unknown) => ({ value }), withTiming: (value: unknown, _config?: unknown, done?: (finished: boolean) => void) => { done?.(true); return value; } };
 });
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
 vi.mock("expo-router", () => ({ useRouter: () => ({ navigate: fixtures.navigate }) }));
@@ -27,19 +27,27 @@ vi.mock("./ThemeProvider", () => { const theme = new Proxy({}, { get: () => "#88
 vi.mock("./useReducedMotion", () => ({ useReducedMotion: () => false }));
 vi.mock("../assets/icons/pull-request.png", () => ({ default: 1 }));
 
-import { BoardSidebar } from "./BoardSidebar";
+import { BoardSidebar, useBoardSidebar } from "./BoardSidebar";
 
 afterEach(() => { vi.useRealTimers(); fixtures.navigate.mockReset(); });
 
-function render(props: { unread?: number; paired?: boolean; onClose?: () => void }) {
+/** Opens the sidebar from a page inside it, as the header's menu button does. */
+let control: ReturnType<typeof useBoardSidebar>;
+function Page() {
+	control = useBoardSidebar();
+	return createElement("Page");
+}
+
+function render(props: { unread?: number; paired?: boolean }) {
 	let renderer!: ReactTestRenderer;
-	act(() => { renderer = create(createElement(BoardSidebar, { visible: true, onClose: props.onClose ?? (() => {}), unread: props.unread, paired: props.paired })); });
+	act(() => { renderer = create(createElement(BoardSidebar, { unread: props.unread, paired: props.paired, children: createElement(Page) })); });
 	return renderer.root;
 }
 const rows = (root: ReturnType<typeof render>) => root.findAll((node) => (node.type as unknown) === "Pressable" && String(node.props.testID ?? "").startsWith("board-sidebar-") && node.props.testID !== "board-sidebar-scrim");
+const scrims = (root: ReturnType<typeof render>) => root.findAll((node) => (node.type as unknown) === "Pressable" && node.props.testID === "board-sidebar-scrim");
 
 describe("BoardSidebar", () => {
-	it("lists Pull requests, Notifications and Settings, badging the unread count", () => {
+	it("lists Pull requests and Notifications, with Settings at its foot, badging the unread count", () => {
 		const root = render({ unread: 3 });
 		expect(rows(root).map((row) => row.props.accessibilityLabel)).toEqual(["Pull requests", "Notifications, 3 unread", "Settings"]);
 	});
@@ -49,22 +57,23 @@ describe("BoardSidebar", () => {
 		expect(rows(render({ paired: false })).map((row) => row.props.accessibilityLabel)).toEqual(["Settings"]);
 	});
 
-	// The page opens under the panel, which slides off it once the push has settled.
-	it("opens a destination, then closes over it", () => {
-		vi.useFakeTimers();
-		const onClose = vi.fn();
-		const root = render({ onClose });
-		act(() => rows(root)[0].props.onPress());
-		expect(fixtures.navigate).toHaveBeenCalledWith("/prs");
-		expect(onClose).not.toHaveBeenCalled();
-		act(() => { vi.runAllTimers(); });
-		expect(onClose).toHaveBeenCalledTimes(1);
+	// The board itself is pushed aside: a tap on it, once open, slides it home.
+	it("opens from a page inside it, and closes from a tap on the pushed-aside board", () => {
+		const root = render({});
+		expect(scrims(root)).toHaveLength(0);
+		expect(root.findByProps({ testID: "board-sidebar" }).props.pointerEvents).toBe("none");
+		act(() => control.open());
+		expect(root.findByProps({ testID: "board-sidebar" }).props.pointerEvents).toBe("auto");
+		act(() => scrims(root)[0].props.onPress());
+		expect(scrims(root)).toHaveLength(0);
 	});
 
-	it("closes from a tap on the dimmed board", () => {
-		const onClose = vi.fn();
-		const root = render({ onClose });
-		act(() => root.findByProps({ testID: "board-sidebar-scrim" }).props.onPress());
-		expect(onClose).toHaveBeenCalledTimes(1);
+	// A destination opens over everything as the board slides home under it.
+	it("opens a destination and slides the board home", () => {
+		const root = render({});
+		act(() => control.open());
+		act(() => rows(root)[0].props.onPress());
+		expect(fixtures.navigate).toHaveBeenCalledWith("/prs");
+		expect(scrims(root)).toHaveLength(0);
 	});
 });

@@ -15,8 +15,7 @@ vi.mock("@expo/ui/community/menu", async () => {
 });
 vi.mock("./AppSymbol", () => ({ AppSymbol: "AppSymbol" }));
 vi.mock("./haptics", () => ({ haptics: { select: () => {} } }));
-vi.mock("./inlineLargeTitle", () => ({ LargeTitleText: "LargeTitleText" }));
-vi.mock("./ThemeProvider", () => ({ useTheme: () => ({ textTertiary: "#999" }), useThemeState: () => ({ scheme: "light" }) }));
+vi.mock("./ThemeProvider", () => ({ useTheme: () => ({ textTertiary: "#999", textSecondary: "#666", textPrimary: "#111" }), useThemeState: () => ({ scheme: "light" }) }));
 
 import { WorkerProjectTitle, workerBoardTitle } from "./WorkerProjectTitle";
 
@@ -42,7 +41,7 @@ describe("WorkerProjectTitle", () => {
 		const root = render("all");
 		const menu = root.findByType("MenuView" as never);
 		expect(menu.props.actions.map((action: { title: string; state: string }) => [action.title, action.state])).toEqual([["All", "on"], ["AO", "off"], ["Web", "off"]]);
-		expect(root.findByType("LargeTitleText" as never).props.children).toBe("All");
+		expect(root.findAllByType("Text" as never).find((node) => (node.type as unknown) === "Text")?.props.children).toBe("All");
 		expect(root.findAllByType("AppSymbol" as never).map((node) => node.props.name)).toEqual(["chevronDown"]);
 	});
 
