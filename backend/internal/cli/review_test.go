@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/iotest"
 	"time"
@@ -161,7 +162,17 @@ func TestReviewSubmitRejectsInvalidBodyJSON(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := setReviewEnv(t)
-			srv, capture := reviewServer(t, http.StatusOK, `{"review":{"id":"run-1","verdict":"approved"}}`)
+			// Every command also reports telemetry to the daemon, so count
+			// only review submissions.
+			var submits atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/reviews/submit") {
+					submits.Add(1)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"review":{"id":"run-1","verdict":"approved"}}`)
+			}))
+			t.Cleanup(srv.Close)
 			writeRunFileFor(t, cfg, srv)
 
 			deps := aliveDeps()
@@ -170,8 +181,8 @@ func TestReviewSubmitRejectsInvalidBodyJSON(t *testing.T) {
 			if _, _, err := executeCLI(t, deps, args...); err == nil {
 				t.Fatal("submit succeeded, want a usage error")
 			}
-			if capture.method != "" {
-				t.Fatalf("submit reached the daemon: %s %s", capture.method, capture.path)
+			if n := submits.Load(); n != 0 {
+				t.Fatalf("submit reached the daemon %d time(s)", n)
 			}
 		})
 	}
