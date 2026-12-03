@@ -35,7 +35,8 @@ const DEFAULT_BRANCH_AUTO = "auto";
 
 const projectQueryKey = (id: string, hostId?: string) => hostId ? ["project", hostId, id] as const : ["project", id] as const;
 
-export type ProjectSettingsSection = "general" | "agents";
+/** "sandbox" exists only for Cloud projects. */
+export type ProjectSettingsSection = "general" | "agents" | "sandbox";
 export type ProjectSettingsSaveState = {
 	phase: "idle" | "pending" | "saving" | "saved" | "failed";
 	dirty?: boolean;

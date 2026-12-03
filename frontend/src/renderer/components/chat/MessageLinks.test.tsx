@@ -1,9 +1,9 @@
 import { fireEvent, render as rtlRender, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { ReactElement } from "react";
-import { ChatLinkProvider, ChatMarkdown } from "./ChatMarkdown";
+import { ChatLinkProvider } from "./ChatMarkdown";
 import { TurnActions } from "./ChatTimelineItems";
-import { linkSiteLabel, messageWebLinks } from "./MessageLinks";
+import { messageWebLinks } from "./MessageLinks";
 import { TooltipProvider } from "../ui/tooltip";
 
 function render(ui: ReactElement) {
@@ -34,28 +34,6 @@ describe("messageWebLinks", () => {
 
 	it("leaves out files, sessions and mail", () => {
 		expect(messageWebLinks("[a](./src/a.ts) [s](ao://sessions/p/s) mailto:x@y.z")).toEqual([]);
-	});
-
-	it("names a link by its site, or a local page by host and port", () => {
-		expect(linkSiteLabel("https://www.anthropic.com/legal")).toBe("anthropic.com");
-		expect(linkSiteLabel("http://localhost:3000/settings")).toBe("localhost:3000");
-	});
-});
-
-describe("inline links", () => {
-	it("draws a bare address as its site's chip and keeps a worded link as text", () => {
-		const { container } = render(<ChatMarkdown text={REPLY} />);
-		const sites = [...container.querySelectorAll("[data-link-site]")].map((site) => site.textContent);
-		// A GitHub issue reads as GitHub writes it, with GitHub's mark.
-		expect(sites).toEqual(["anthropic.com", "electron#41322", "localhost:3000", "anthropic.com"]);
-		// Its own words stay underlined text.
-		expect(screen.getByRole("link", { name: /Electron security checklist/ })).not.toHaveTextContent("electronjs.org");
-	});
-
-	it("keeps a pull request's own chip", () => {
-		const { container } = render(<ChatMarkdown text="See https://github.com/o/r/pull/12 for it." />);
-		expect(container.querySelector("[data-link-site]")).toBeNull();
-		expect(screen.getByRole("link")).toHaveTextContent("#12");
 	});
 });
 

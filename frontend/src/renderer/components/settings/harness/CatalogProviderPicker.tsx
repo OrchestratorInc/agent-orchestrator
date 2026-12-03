@@ -61,7 +61,7 @@ export function CatalogProviderPicker({ providers, value, onChange, disabled, la
 			aria-autocomplete="list"
 			aria-labelledby={labelledBy}
 			aria-activedescendant={visible[activeIndex] ? optionId(visible[activeIndex].id) : undefined}
-			className="text-[13px] focus-visible:ring-2 focus-visible:ring-ring/30"
+			className="text-control focus-visible:ring-2 focus-visible:ring-ring/30"
 			value={query}
 			disabled={disabled}
 			autoComplete="off"

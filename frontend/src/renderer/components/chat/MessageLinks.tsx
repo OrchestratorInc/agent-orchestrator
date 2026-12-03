@@ -8,17 +8,15 @@
  * reply's own text: a URL inside a code block is code, not a citation.
  */
 
-import { useEffect, useMemo } from "react";
 import { ArrowUpRight, ChevronDown } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
 import { isWebLink } from "../../lib/external-link-policy";
 import { isHostLocalWebLink } from "../../lib/loopback";
-import { canLoadLinkFavicon, preloadLinkFavicon } from "../../lib/link-preload";
-import { useCachedLinkFavicons, useLinkPreview } from "../../hooks/useLinkPreview";
+import { useLinkPreview } from "../../hooks/useLinkPreview";
 import { usePullRequestPreview } from "../../hooks/usePullRequestPreview";
 import { AppLink } from "../AppLink";
-import { LinkFavicon } from "../LinkPreviewCard";
-import { GitHubMark, parsePullRequestLink } from "./PullRequestLink";
+import { LinkSiteIcon, linkSiteLabel } from "./LinkSiteChip";
+import { parsePullRequestLink } from "./PullRequestLink";
 
 export type MessageLink = { url: string; text?: string };
 
@@ -84,61 +82,6 @@ export function messageWebLinks(markdown: string): MessageLink[] {
 		else if (!same.text && link.text) same.text = link.text;
 	}
 	return links;
-}
-
-/** Where a link points, as a chip or a list row names it: `anthropic.com`, `localhost:3000`. */
-export function linkSiteLabel(url: string): string {
-	try {
-		const parsed = new URL(url);
-		if (isHostLocalWebLink(url)) return parsed.host;
-		return parsed.hostname.replace(/^www\./, "");
-	} catch {
-		return url;
-	}
-}
-
-/**
- * A plain GitHub issue URL as GitHub writes it, `electron#41322`: the repository's
- * name and the number. Pull requests have their own chip, with their state.
- */
-export function githubIssueLabel(url: string): string | undefined {
-	try {
-		const parsed = new URL(url);
-		if (parsed.protocol !== "https:" || parsed.host !== "github.com" || parsed.search || parsed.username) return undefined;
-		const match = /^\/[\w.-]+\/([\w.-]+)\/issues\/(\d+)\/?$/.exec(parsed.pathname);
-		return match ? `${match[1]}#${match[2]}` : undefined;
-	} catch {
-		return undefined;
-	}
-}
-
-/** What a bare link's chip shows: GitHub's mark and `repo#N` for an issue, else the site's icon and name. */
-export function LinkSiteChipContent({ url }: { url: string }) {
-	const issue = githubIssueLabel(url);
-	return (
-		<>
-			{issue ? <GitHubMark className="size-3.5 shrink-0 text-foreground" /> : <LinkSiteIcon url={url} />}
-			<span data-link-site="">{issue ?? linkSiteLabel(url)}</span>
-		</>
-	);
-}
-
-/** A link's site icon: asked for once it is on screen, a globe for a local page or none. */
-export function LinkSiteIcon({ url, className }: { url: string; className?: string }) {
-	const cachedState = useCachedLinkFavicons(url);
-	const favicons = cachedState === "failed" ? undefined : cachedState;
-	const loadable = useMemo(() => canLoadLinkFavicon(url), [url]);
-	useEffect(() => {
-		if (!favicons && loadable) preloadLinkFavicon(url);
-	}, [favicons, loadable, url]);
-	return (
-		<LinkFavicon
-			faviconUrl={favicons?.faviconUrl}
-			faviconDarkUrl={favicons?.faviconDarkUrl}
-			pending={cachedState === undefined && loadable}
-			className={cn("size-3.5 shrink-0", className)}
-		/>
-	);
 }
 
 /** The "N links" button: up to three site icons, stacked, then the count. */

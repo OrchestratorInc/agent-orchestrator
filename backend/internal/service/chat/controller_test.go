@@ -4745,7 +4745,8 @@ func TestNestedTurnCompletionDoesNotDrainQueueWhilePrimaryTurnRuns(t *testing.T)
 		ProviderConversationID: "thread-1", TurnState: domain.TurnStateCompleted,
 	})
 	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
-		return turnStateByText(t, s)["queued automation"] == domain.TurnStateRunning
+		return turnStateByText(t, s)["queued automation"] == domain.TurnStateRunning &&
+			len(h.conv.sentTexts()) >= 2
 	})
 	if got := h.conv.sentTexts(); len(got) != 2 || got[1] != "queued automation" {
 		t.Fatalf("provider received %v, want automation only after root completion", got)
@@ -5317,6 +5318,37 @@ func TestServiceTerminateAllTerminatesPersistentConversation(t *testing.T) {
 	}
 	if !provider.terminated.Load() {
 		t.Fatal("desktop quit detached the persistent provider instead of terminating it")
+	}
+}
+
+func TestServiceTerminateAllSettlesRunningTurnAsInterrupted(t *testing.T) {
+	provider := &terminatingConversation{fakeConversation: newFakeConversation()}
+	h := newHarnessWithConversation(t, provider)
+	ctx := context.Background()
+	if _, err := h.ctrl.Send(ctx, ports.ChatUserMessage{Text: "still running when app quits"}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Turns) == 1 && s.Turns[0].State == domain.TurnStateRunning
+	})
+
+	if err := h.svc.TerminateAll(ctx); err != nil {
+		t.Fatalf("TerminateAll: %v", err)
+	}
+
+	snapshot, err := h.st.LoadConversationSnapshot(ctx, h.ctrl.ConversationID())
+	if err != nil {
+		t.Fatalf("LoadConversationSnapshot: %v", err)
+	}
+	if len(snapshot.Turns) != 1 {
+		t.Fatalf("turns = %d, want 1", len(snapshot.Turns))
+	}
+	if snapshot.Turns[0].State != domain.TurnStateInterrupted {
+		t.Fatalf("turn state = %q, want %q (error=%q)", snapshot.Turns[0].State, domain.TurnStateInterrupted, snapshot.Turns[0].ErrorMessage)
+	}
+	if snapshot.Turns[0].ErrorMessage != "" {
+		t.Fatalf("error message = %q, want empty", snapshot.Turns[0].ErrorMessage)
 	}
 }
 
@@ -5944,7 +5976,9 @@ func TestMessageTypedAfterStopIsStillDelivered(t *testing.T) {
 	})
 
 	snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
-		return turnStateByText(t, s)["after stop"] == domain.TurnStateRunning
+		// The drain marks the turn running before it sends it to the provider.
+		return turnStateByText(t, s)["after stop"] == domain.TurnStateRunning &&
+			len(h.conv.sentTexts()) >= 2
 	})
 	states := turnStateByText(t, snapshot)
 	if states["before stop"] != domain.TurnStateInterrupted {
@@ -6656,7 +6690,7 @@ func testStartSettlesWorkLeftByAKilledController(t *testing.T, queuedOnly bool) 
 	// Retry moves an interrupted async start back to provisioning. That state
 	// must not hide the running turn left by its previous controller.
 	if !queuedOnly {
-		if _, err := h.st.SetSessionProvisionState(ctx, testSession, domain.SessionProvisionProvisioning, "", h.now()); err != nil {
+		if _, err := h.st.SetSessionProvisionState(ctx, testSession, domain.SessionProvisionProvisioning, "", "", h.now()); err != nil {
 			t.Fatal(err)
 		}
 	}

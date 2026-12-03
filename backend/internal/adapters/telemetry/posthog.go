@@ -22,6 +22,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
 )
 
 const postHogBufferSize = 128
@@ -295,6 +296,7 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 		"duration_ms":       {},
 		"spawn_duration_ms": {},
 		"error_code":        {},
+		"error_id":          {},
 		"error_kind":        {},
 		"fingerprint":       {},
 		"harness":           {},
@@ -319,6 +321,7 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 		"duration_ms":       {},
 		"spawn_duration_ms": {},
 		"error_code":        {},
+		"error_id":          {},
 		"error_kind":        {},
 		"fingerprint":       {},
 		"harness":           {},
@@ -341,6 +344,7 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 		"cause_type":  {},
 		"component":   {},
 		"error_code":  {},
+		"error_id":    {},
 		"fingerprint": {},
 		"harness":     {},
 		"kind":        {},
@@ -925,6 +929,15 @@ func isAllowedCommandValue(key, value string) bool {
 }
 
 func sanitizeRemoteValue(key string, v any) (any, bool) {
+	if key == "error_id" {
+		// An error ID is exactly ten digits (pkg/errid), whatever type it came in.
+		text, _ := v.(string)
+		id, ok := errid.Parse(text)
+		if !ok || id.String() != text {
+			return nil, false
+		}
+		return text, true
+	}
 	switch value := v.(type) {
 	case string:
 		value = strings.TrimSpace(value)

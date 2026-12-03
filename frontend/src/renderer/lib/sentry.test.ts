@@ -112,9 +112,32 @@ it("tags a failed onboarding install with its cause", () => {
 	expect(capture.mock.calls.at(-1)?.[0].tags).not.toHaveProperty("cause");
 });
 
+it("tags a failed onboarding install with the method it ran", () => {
+	captureOnboardingFailureToSentry("agent_install", "install_failed", "opencode", "network", "winget");
+	expect(capture.mock.calls.at(-1)?.[0].tags).toMatchObject({ code: "agent_install:install_failed", target: "opencode", cause: "network", install_method: "winget" });
+	captureOnboardingFailureToSentry("agent_install", "interrupted", "codex", undefined, "npm");
+	expect(capture.mock.calls.at(-1)?.[0].tags).toMatchObject({ code: "agent_install:interrupted", install_method: "npm" });
+	captureOnboardingFailureToSentry("gh_install", "install_failed", "gh");
+	expect(capture.mock.calls.at(-1)?.[0].tags).not.toHaveProperty("install_method");
+});
+
 it("does not report onboarding setup states", () => {
 	for (const reason of ["not_signed_in", "unsupported", "documentation"] as const) captureOnboardingFailureToSentry("agent_sign_in", reason);
 	expect(capture).not.toHaveBeenCalled();
+});
+
+it("sends the failing route and status as tags, since main only keeps short operation names", () => {
+	captureApiErrorToSentry("GET /api/v1/sessions/:id", "http_5xx", 500);
+	expect(capture.mock.calls.at(-1)?.[0].tags).toMatchObject({ route: "GET /api/v1/sessions/:id", http_status: "500" });
+	captureApiErrorToSentry(`GET /api/v1/${"x".repeat(200)}`, "http_5xx", 500);
+	expect(capture.mock.calls.at(-1)?.[0].tags).not.toHaveProperty("route");
+});
+
+it("labels an uncaught window error or rejection with a closed-list class, and nothing else", () => {
+	captureExceptionToSentry(new TypeError("Cannot read properties of undefined (reading 'x')"), { category: "renderer_exception", code: "WINDOW_ERROR" });
+	expect(capture.mock.calls.at(-1)?.[0].tags).toMatchObject({ error_class: "null_property" });
+	captureExceptionToSentry(new TypeError("private"), { category: "render_crash" });
+	expect(capture.mock.calls.at(-1)?.[0].tags).not.toHaveProperty("error_class");
 });
 
 it("tags every capture with the onboarding flow while the first-run window shows, and none once it closes", () => {

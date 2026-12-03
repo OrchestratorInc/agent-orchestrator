@@ -54,6 +54,7 @@ import { canonicalLanguage, streamingCodeHighlighter } from "../../lib/code-high
 import { fenceOf, textOf } from "../../lib/markdown-fence";
 import { CODE_ISLAND, COPY_ISLAND, EMOJI_GRAPHEME, GRAPHEME_SEGMENTER, IMAGE_ISLAND, LINK_ISLAND, codeBlockIsland, codeIsland, headingIslands, imageIsland, islandHref, linkIsland, proseIslands, unescapeHtml } from "../../lib/stream-islands";
 import { pageHidden } from "../../lib/page-hidden";
+import { ChatEntrance, isChatQuiet } from "./chat-entrance";
 import { createDollarDelimiters, isInlineMath, remarkMath } from "../../lib/remark-math";
 import { useUiStore } from "../../stores/ui-store";
 import { artifactLinkForPath, artifactLinkForTarget, findSessionLinks, hasArtifactDirectorySegment, isAoLink, isSessionLink, remarkSessionLinks, sessionArtifactPath } from "../../lib/session-links";
@@ -85,10 +86,11 @@ import { MermaidBlock } from "./MermaidBlock";
 import { formulaHtml, MathFormula, useKatex } from "./MathFormula";
 import { CopyButton } from "./CopyButton";
 import { ChatFileIcon, FileChip } from "./ChatFileIcon";
-import { LinkSiteChipContent, LinkSiteIcon, linkSiteLabel } from "./MessageLinks";
+import { LinkSiteChipContent, LinkSiteIcon, linkSiteLabel } from "./LinkSiteChip";
 import { ChatImage, ChatImageGallery, ChatImageLinkScope, isImageOnlyParagraph } from "./ChatImage";
 import { AOMascot } from "../AOMascot";
 import "./code-theme.css";
+import { MOTION_MS } from "@/lib/motion";
 
 // Activity titles live inside disclosure buttons: keep inline formatting, but
 // unwrap block elements and links so provider text cannot nest interactive UI.
@@ -108,7 +110,7 @@ export const ActivityTitle = memo(function ActivityTitle({ text }: { text: strin
 /** GitHub-flavoured markdown: tables, strikethrough, task lists, autolinks. */
 const PLUGINS = [remarkGfm, remarkSessionLinks];
 const MATH_PLUGINS = [...PLUGINS, remarkMath];
-const STREAM_FADE = { animation: "fadeIn", duration: 300 } as const;
+const STREAM_FADE = { animation: "fadeIn", duration: MOTION_MS.slow } as const;
 const MATH_FENCE = /(`{3,}|~{3,})[ \t]*math\b/i;
 const MATH_SYNTAX = /\$|\\[([]/;
 const MATH_SVG = /^<svg[^>]*data-markdown="math(-display)?"[^>]*aria-label="([^"]*)"/;
@@ -318,7 +320,7 @@ function CodeBlock({ code, language, sourceNode }: { code: string; language?: st
 				{/* Hover-revealed, and focus-revealed so the keyboard can reach it. The
 				    timeline's whole point is that prose dominates; a permanent row of
 				    controls on every fence is the opposite. */}
-				<div className="ml-auto flex items-center gap-0.5 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/code:opacity-100">
+				<div className="ml-auto flex items-center gap-0.5 opacity-0 transition-opacity duration-normal focus-within:opacity-100 group-hover/code:opacity-100">
 					<Button
 						type="button"
 						variant="quiet"
@@ -386,8 +388,13 @@ const STREAM_ISLANDS: ReactiveIslands = {
 };
 
 function StreamingMarkdown({ text, math }: { text: string; math: boolean }) {
+	const gate = useContext(ChatEntrance);
 	const [mounted, setMounted] = useState(false);
-	useEffect(() => setMounted(true), []);
+	useEffect(() => {
+		setMounted(true);
+		return () => setMounted(false);
+	}, []);
+	const quiet = isChatQuiet(gate);
 	const katex = useKatex(MATH_FENCE.test(text) || (math && MATH_SYNTAX.test(text)));
 	const [dollarDelimiters] = useState(createDollarDelimiters);
 	const { components, plugins } = useMemo(() => {
@@ -432,7 +439,7 @@ function StreamingMarkdown({ text, math }: { text: string; math: boolean }) {
 	return (
 		<WordsMarkdown
 			isAnimating
-			animated={mounted && !pageHidden() && STREAM_FADE}
+			animated={mounted && !quiet && !pageHidden() && STREAM_FADE}
 			math={math}
 			components={components}
 			plugins={plugins}
@@ -681,12 +688,12 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 				<LinkSiteChipContent url={href} />
 			) : sessionChip ? (
 				<>
-					<AOMascot className="size-3.5 shrink-0" />
+					<AOMascot className="size-3.5 shrink-0 self-center" />
 					<span data-session-chip="">{children}</span>
 				</>
 			) : artifactName ? (
 				<>
-					<ChatFileIcon path={artifactName} className="shrink-0" />
+					<ChatFileIcon path={artifactName} className="shrink-0 self-center" />
 					<span data-link-words="" className="min-w-0 truncate">
 						{artifactLabel ?? (
 							<InsideMarkdownLink.Provider value>
@@ -736,7 +743,7 @@ const ORIGIN_PREVIEW_COMPONENTS: Components = {
 		? <MarkdownLink href={href}>{children}</MarkdownLink>
 		: <>{children}</>,
 	img: ({ alt }) => <span className="text-muted-foreground">{alt}</span>,
-	code: ({ children }) => <code className="font-mono text-[0.95em] text-markdown-code">{children}</code>,
+	code: ({ children }) => <code className="font-mono text-[0.95em] text-markdown-code [overflow-wrap:anywhere]">{children}</code>,
 };
 
 /**
@@ -889,7 +896,7 @@ function InlineCode({ children, className, node }: { children?: ReactNode; class
 	const name = <span {...positions} data-excerpt-kind="inline-code">{children}</span>;
 	if (insideArtifactLink) return name;
 	const code = (
-		<code {...positions} data-excerpt-kind="inline-code" className="rounded bg-surface px-[5px] py-[2px] font-mono text-xs text-markdown-code">
+		<code {...positions} data-excerpt-kind="inline-code" className="rounded bg-surface px-[5px] py-[2px] font-mono text-xs text-markdown-code [overflow-wrap:anywhere]">
 			{children}
 		</code>
 	);
@@ -915,13 +922,13 @@ function InlineCode({ children, className, node }: { children?: ReactNode; class
 				data-excerpt-include=""
 				onClick={openFile}
 				aria-label={`Open ${file.filePath} in Files`}
-				className="group mx-0.5 inline rounded"
+				className="group mx-0.5 inline max-w-full rounded"
 			>
 				{/* The tint sits on the chip's inline span, sized like a plain code chip (a
 				    button's box follows the line height and would grow it). Its icon stays
 				    outside the code element, whose text alone carries the excerpt offsets. */}
 				<FileChip path={file.filePath}>
-					<code {...positions} data-excerpt-kind="inline-code" className="text-chat-file-foreground">
+					<code {...positions} data-excerpt-kind="inline-code" className="text-chat-file-foreground [overflow-wrap:anywhere]">
 						{children}
 					</code>
 				</FileChip>

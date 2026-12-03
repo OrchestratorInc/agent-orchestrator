@@ -82,6 +82,21 @@ export function dockRestingInset(insetsBottom: number): number {
 }
 
 /**
+ * How far above the open keyboard a drag down the conversation takes hold of
+ * it on Android: the composer's visible height, so the keyboard follows the
+ * finger from the composer's top edge, as in Messages and WhatsApp, and a
+ * scroll anywhere above that leaves it open.
+ *
+ * `composerHeight` is the floating dock's measured height, which counts its
+ * resting inset; with the keyboard up the dock rises by that inset less
+ * `KEYBOARD_DOCK_GAP`, so only the gap stays between the composer and the keys.
+ */
+export function keyboardDragOffset(composerHeight: number, restingInset: number): number {
+	if (composerHeight <= 0) return 0;
+	return Math.max(0, Math.round(composerHeight - restingInset + KEYBOARD_DOCK_GAP));
+}
+
+/**
  * What the chat screens believe about the keyboard, reconciled from two sources.
  *
  * keyboard-controller reports when the keyboard *starts* moving, which is what

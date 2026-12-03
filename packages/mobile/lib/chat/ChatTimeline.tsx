@@ -4,6 +4,7 @@ import * as Clipboard from "expo-clipboard";
 import * as Linking from "expo-linking";
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import {
+	findNodeHandle,
 	FlatList,
 	Image,
 	Keyboard,
@@ -69,6 +70,8 @@ import { JumpToLatest } from "./JumpToLatest";
 import { useFlagValue, type Flag } from "./flag";
 import { KeyboardMotionScope, useKeyboardMotion } from "./keyboardMotion";
 import { atTail, followsAfterRest, matchesSend, newestSequence, sentItemId, openingRow, optimisticSentItem, RESUME_SLOP, SENT_ROOM_SHARE, sentTurnRoom, type Release, type SendAnchor, visibleContentAnchor } from "./timelineScroll";
+import { createNativeFollow, watchedRef } from "./nativeFollow";
+import { ChatScroll } from "../../modules/chat-scroll";
 import { createFieldReveals, fieldRevealOffset, RevealFocusedField } from "./fieldReveal";
 import { ReplyPacingContext, usePacedReply, type ReplyPacing } from "./usePacedReply";
 import { LiveRepliesContext, useLiveReplyText, type LiveReplies } from "./liveReplies";
@@ -203,10 +206,12 @@ function Timeline({
 	onJumpHandled,
 	answeredBelow,
 	startup,
+	nextTurnId,
 	underHeader = 0,
 	topInset = 0,
 	bottomInset = 0,
 	keyboardOffset,
+	dragDismissesKeyboard = false,
 	composerGrowth,
 	jumpHidden,
 	sendAnchor,
@@ -239,6 +244,12 @@ function Timeline({
 	/** Setup progress for a session that is still starting. */
 	startup?: TimelineStartup;
 	/**
+	 * A queued message that reads as sent: the one the agent takes next, which no
+	 * one has taken yet (an AO Cloud worker's next message). It shows here, not
+	 * in the queue beside the composer, and is not working until its turn starts.
+	 */
+	nextTurnId?: string;
+	/**
 	 * How far a clear header covers the timeline's top (iOS 26's glass bar). The
 	 * list insets itself for it, so the system blurs what scrolls beneath the
 	 * bar; the empty states pad for it.
@@ -253,6 +264,12 @@ function Timeline({
 	 * keyboard itself, less this much (see `listKeyboardOffset`).
 	 */
 	keyboardOffset?: number;
+	/**
+	 * On iOS a drag that reaches the keyboard pulls it down with the finger
+	 * (interactive dismissal). Only for a screen that does the same on Android
+	 * (ChatSessionScreen's KeyboardGestureArea), so the two platforms match.
+	 */
+	dragDismissesKeyboard?: boolean;
 	/** How much the floating composer has grown past one line; the conversation rises by it. */
 	composerGrowth?: SharedValue<number>;
 	/** Hides the jump to the newest message (while the composer is open); a flag, so only the jump re-renders. */
@@ -273,14 +290,31 @@ function Timeline({
 	// stops it, and only coming to rest at the end starts it again. Rows drawn
 	// above as they scroll up change the content's size, and that must not read
 	// as a reason to pull them back down.
-	const followsTail = useRef(true);
+	//
+	// While it follows and no drag owns the list, Android moves the list in
+	// native code (see createNativeFollow and ChatFollow): it holds what is on
+	// screen still in the frame a row resizes, and glides after output. A row of
+	// the last turn that shrank and grew back above the screen drew the
+	// conversation low until a follow from JS caught up, and the JS glide and a
+	// native hold undid each other's moves. It takes over once the list has
+	// opened (the opening, still measuring, scrolls itself as on iOS), and
+	// glides when the JS follow would, otherwise going straight to the end
+	// (`opened` and `glides`, set below).
+	const [follow] = useState(() => {
+		const native = createNativeFollow(ChatScroll, () => findNodeHandle(listRef.current?.getNativeScrollRef() as Parameters<typeof findNodeHandle>[0] ?? null), () => state.onTaken());
+		const sync = () => native.sync(state.opened && state.followsTail.current && !state.dragging.current, state.glides);
+		const state = { native, sync, onTaken: () => {}, opened: false, glides: true, followsTail: watchedRef(true, () => sync()), dragging: watchedRef(false, () => sync()) };
+		return state;
+	});
+	useEffect(() => () => follow.native.release(), [follow]);
+	const followsTail = follow.followsTail;
 	// The same, for what the list draws from it (`visibleContentAnchor`). Set
 	// with the ref, through `setFollowsTail`.
 	const [following, setFollowing] = useState(true);
 	const setFollowsTail = useCallback((next: boolean) => {
 		followsTail.current = next;
 		setFollowing(next);
-	}, []);
+	}, [followsTail]);
 	// The list's own height and its content's, for `scrollToLatest`.
 	const viewportHeight = useRef(0);
 	const contentHeight = useRef(0);
@@ -292,6 +326,15 @@ function Timeline({
 	const followAfterKeyboard = useRef(false);
 	// Following new output glides on the UI thread (see useFollowGlide).
 	const glide = useFollowGlide(keyboardMoving, () => { followAfterKeyboard.current = true; });
+	// Native code took the list: a JS glide started while it was being handed
+	// over (a follow, the jump to the newest message) stops, and native makes
+	// the rest of the move. Two movers each read the other's steps as someone
+	// else's scroll, and the JS one, aimed at an end that has since moved,
+	// could leave the list short of the newest output.
+	follow.onTaken = () => {
+		glide.stop();
+		follow.native.catchUp();
+	};
 	const followRef = glide.scrollRef;
 	const reduceMotion = useReducedMotion();
 	// keyboard-controller's chat scroll view moves the content with the keyboard
@@ -333,7 +376,7 @@ function Timeline({
 	const measureFill = () => { fillsList.value = viewportHeight.current > 0 && contentHeight.current >= viewportHeight.current; };
 	const latestFollow = useRef<() => void>(() => {});
 	useEffect(() => onKeyboardEnd(() => latestFollow.current()), [onKeyboardEnd]);
-	const dragging = useRef(false);
+	const dragging = follow.dragging;
 	// Where the person's last drag let go (see `followsAfterRest`).
 	const releasedAt = useRef<Release | undefined>(undefined);
 	// Fixed when the list first draws (see `openingRow`); cleared while there is no list.
@@ -366,16 +409,18 @@ function Timeline({
 	// Usage is snapshot state, not conversation. Reasoning stays available in the
 	// durable record but hidden on mobile: prose and work are the primary surface.
 	const openingTurnId = startup?.view.openingTurnId;
+	// A starting session's brief, else the message the agent takes next, reads as sent.
+	const sentTurnId = openingTurnId ?? nextTurnId;
 	// The send under way in this conversation (see `sendAnchor`).
 	const anchor = sendAnchor?.conversationId === snapshot.conversationId ? sendAnchor : undefined;
 	// A message just sent shows at once, drawn from the send until the conversation has it.
 	// Matched against every item: a send the daemon queued sits in the queue, not the list.
 	const items = useMemo(() => {
-		const readable = readableConversationItems(snapshot, openingTurnId);
+		const readable = readableConversationItems(snapshot, sentTurnId);
 		if (!anchor?.text || snapshot.items.some((item) => matchesSend(item, anchor))) return readable;
 		const optimistic = optimisticSentItem(anchor, newestSequence(snapshot.items));
 		return optimistic ? [...readable, optimistic] : readable;
-	}, [anchor, openingTurnId, snapshot]);
+	}, [anchor, sentTurnId, snapshot]);
 	// Each worker's newest report, read once per item list and kept as the same set
 	// until some worker reports again, so settled rows stay idle while a reply streams.
 	const latestKeys = useMemo(() => latestWorkerUpdateKeys(items), [items]);
@@ -383,6 +428,12 @@ function Timeline({
 	// Keyed on the signature, not the set: a new set with the same keys keeps the old one.
 	const latestUpdates = useMemo(() => latestKeys, [latestSignature]);
 	const plan = useMemo(() => conversationTimelineRenderPlan(snapshot, items), [items, snapshot.turns]);
+	// An empty conversation draws no list: native code lets go of the one it
+	// had, and a list drawn again is handed over on its first layout.
+	const listShown = plan.kind !== "empty";
+	useEffect(() => {
+		if (!listShown) follow.native.release();
+	}, [follow, listShown]);
 	const groups = useStableGroups(plan.groups);
 	// iOS insets the list for the clear header itself (`contentInsetAdjustmentBehavior`);
 	// Android has no such inset, so its first message sat behind the header's frost.
@@ -468,6 +519,12 @@ function Timeline({
 	};
 	// A glide needs the chat's own scroll view, a list that has opened and measured, and motion.
 	const glides = () => keyboardOffset !== undefined && opened && !reduceMotion && viewportHeight.current > 0;
+	// The native follow starts once the list has opened, and glides when this one would: not under Reduce Motion or without the chat's scroll view.
+	useEffect(() => {
+		follow.opened = opened;
+		follow.glides = keyboardOffset !== undefined && !reduceMotion;
+		follow.sync();
+	}, [follow, keyboardOffset, opened, reduceMotion]);
 	// The ScrollView's own end, not FlatList's: FlatList measures to the last row
 	// and footer and leaves out the content's bottom padding, so it stopped short
 	// of the newest message by the composer's height.
@@ -554,6 +611,14 @@ function Timeline({
 			send.owed = true;
 			return;
 		}
+		// On Android with the native follow it makes this move (see `follow`):
+		// asked rather than left to notice, as a list a send's scroll or a
+		// resumed follow left short of the end is one it took as moved away.
+		if (follow.native.following()) {
+			glide.stop();
+			follow.native.catchUp();
+			return;
+		}
 		if (glides()) glide.glideTo(endOffset(), viewportHeight.current);
 		else scrollToLatest(false);
 	};
@@ -580,6 +645,7 @@ function Timeline({
 		if (sendScroll.current.pending !== undefined) followToLatest();
 		else scrollToLatest(false);
 	};
+	// On Android the native follow is handed the list here and makes the rest of the move once it has it (`onTaken`).
 	const jumpToLatest = () => { setFollowsTail(true); setShowJump(false); scrollToLatest(true); };
 
 	// The send's message is in the list: bring it up once, unless the person has
@@ -765,11 +831,13 @@ function Timeline({
 			if (followsTail.current && (owed || !atTail(event.nativeEvent, keyboardInset.current))) requestAnimationFrame(followTail);
 			return;
 		}
-		dragging.current = false;
 		const offset = event.nativeEvent.contentOffset.y;
 		glide.place(offset);
 		const resting = atTail(event.nativeEvent, keyboardInset.current, RESUME_SLOP);
 		setFollowsTail(released ? resting : followsAfterRest(releasedAt.current, offset, resting));
+		// Only once whether to follow is final: the native follow is handed the
+		// list on this write, and an earlier one passed it a stale answer.
+		dragging.current = false;
 		releasedAt.current = released ? { offset, atEnd: resting } : undefined;
 		setShowJump(!followsTail.current);
 		// A follow that resumes catches up on output that arrived meanwhile.
@@ -815,6 +883,9 @@ function Timeline({
 							scrollToOverflowEnabled={Platform.OS === "ios" && underHeader > 0}
 							scrollIndicatorInsets={{ bottom: bottomInset }}
 							keyboardShouldPersistTaps="handled"
+							// A drag that reaches the keyboard pulls it down with the finger;
+							// a scroll above it leaves it open (`dragDismissesKeyboard`).
+							keyboardDismissMode={dragDismissesKeyboard && Platform.OS === "ios" ? "interactive" : "none"}
 							// A tap gives Android's selectable text focus, and scrolling it into
 							// view nudged the conversation as the keyboard closed. The list's
 							// fields reveal themselves: the message editor (`revealEdit`) and a
@@ -855,6 +926,8 @@ function Timeline({
 								viewportHeight.current = event.nativeEvent.layout.height;
 								setListHeight(Math.round(viewportHeight.current));
 								measureFill();
+								// The native list exists now (or is a new one): hand it the follow if following.
+								follow.sync();
 								// The keyboard shrinks the list from below while the composer rides
 								// up over it, so a list at its end would leave the newest message
 								// behind the composer. Following the end, it stays at the end.
