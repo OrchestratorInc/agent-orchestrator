@@ -113,6 +113,9 @@ type APIDeps struct {
 	AgentAuth   controllers.AgentAuthService
 	// GitHub is the local GitHub PAT + repos surface.
 	GitHub controllers.GitHubPATService
+	// GitHubRepos resolves a github.com repository URL for GET
+	// /github/repository; nil leaves that route reporting nothing.
+	GitHubRepos ports.GitHubRepositoryResolver
 	// LinkPreview unfurls external URLs for the renderer's hover cards; nil
 	// leaves the route answering 501.
 	LinkPreview controllers.LinkPreviewService
@@ -279,13 +282,13 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		hostUpdate:    &controllers.HostUpdateController{Updater: deps.HostUpdate},
 		telemetryID:   &controllers.TelemetryIdentityController{Source: deps.TelemetryIdentity, LifetimeSessions: deps.LifetimeSessions, LifetimeWork: deps.LifetimeWork, DaemonVersion: deps.DaemonVersion},
 		systemInstall: &controllers.SystemInstallController{Installer: deps.Installer},
-		computerUse:   &controllers.ComputerUseController{Svc: deps.ComputerUse},
+		computerUse:   &controllers.ComputerUseController{Svc: deps.ComputerUse, DeviceName: accessDeviceName(deps.AccessDevices)},
 		approvals:     &controllers.ApprovalsController{Svc: deps.Approvals},
 		agentAuth:     &controllers.AgentAuthController{Svc: deps.AgentAuth},
 		linkPreview:   &controllers.LinkPreviewController{Svc: deps.LinkPreview},
 		prPreview:     &controllers.PRPreviewController{Svc: deps.PRPreview},
 		sessionSearch: &controllers.SessionSearchController{Svc: deps.SessionSearch},
-		github:        &controllers.GitHubController{Svc: deps.GitHub},
+		github:        &controllers.GitHubController{Svc: deps.GitHub, Repos: deps.GitHubRepos},
 		events:        &EventsController{Source: deps.CDC, Live: deps.Events},
 	}
 }
@@ -379,7 +382,8 @@ func (a *API) Register(root chi.Router) {
 					// A run_steps batch may run for the driver's full 60 s before
 					// its step report and closing window read, and an action is
 					// followed by its own read: either outlasts the REST budget.
-					if chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/computer-use/call" {
+					if pattern := chi.RouteContext(req.Context()).RoutePattern(); pattern == "/api/v1/computer-use/call" ||
+						pattern == "/api/v1/remote-computer-use/call" {
 						computerUse.ServeHTTP(w, req)
 						return
 					}
@@ -409,6 +413,9 @@ func (a *API) Register(root chi.Router) {
 							chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/{sessionId}/resume-agent" ||
 							chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/move/import" {
 							budget = max(timeout, 10*time.Minute)
+						}
+						if chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/{sessionId}/resume-agent" {
+							budget = max(budget, 3*ports.ChatStartLimit+time.Minute)
 						}
 						serveWithSetupBudget(next, w, req, budget)
 						return
@@ -595,4 +602,20 @@ func deviceCommandRoute(req *http.Request) bool {
 		return true
 	}
 	return false
+}
+
+// accessDeviceName looks a paired device's name up by ID, or nil without a
+// device registry.
+func accessDeviceName(devices *mobilebridge.AccessDevices) func(id string) (string, bool) {
+	if devices == nil {
+		return nil
+	}
+	return func(id string) (string, bool) {
+		for _, device := range devices.List() {
+			if device.ID == id {
+				return device.Name, true
+			}
+		}
+		return "", false
+	}
 }

@@ -439,6 +439,12 @@ func (m *Manager) aoMCPServers(ctx context.Context, harness domain.AgentHarness,
 	}
 	if m.computerUseEnabled(ctx) {
 		serverEnv[envComputerUse] = "1"
+		target := "local"
+		if hostID, _ := m.takeComputerUseTarget(ctx, domain.SessionID(env[EnvSessionID])); hostID != "" {
+			target = hostID
+		}
+		serverEnv[envComputerUseTarget] = target
+		m.bindComputerUse(domain.SessionID(env[EnvSessionID]), target)
 	}
 	command, args := mcpServerCommand(executable)
 	return []ports.ChatMCPServerConfig{{
@@ -572,6 +578,9 @@ func (m *Manager) resumeChatController(
 		return RestoreResult{}, fmt.Errorf("%s %s: %w: chat mode is not available in this build",
 			operation, rec.ID, ports.ErrChatUnsupported)
 	}
+	// Recorded only once the controller is live: a failed resume keeps the account.
+	commitComputerLogin, releaseComputerLogin := m.beginImportedComputerLogin(ctx, rec)
+	defer releaseComputerLogin()
 	releaseCodexAdmission, err := m.acquireCodexControllerAdmission(ctx, rec.Harness)
 	if err != nil {
 		return RestoreResult{}, relaunchFailed("controller admission", fmt.Errorf("%s %s: %w", operation, rec.ID, err))
@@ -789,9 +798,12 @@ func (m *Manager) resumeChatController(
 			defer cancel()
 			err = errors.Join(err, m.versionMoveStage(cleanup, rec.ID, domain.VersionMoveRetry))
 		}
+		// The sign-in demand skips sessions under an account override.
+		releaseComputerLogin()
 		m.requireChatLogin(ctx, rec.ID, err)
 		return RestoreResult{}, relaunchFailed("chat start", fmt.Errorf("%s %s: resume chat: %w", operation, rec.ID, agentlaunch.RedactError(err, project.Config.Env)))
 	}
+	commitComputerLogin(ctx)
 
 	restored, err := m.getRecord(ctx, rec.ID)
 	if err != nil {

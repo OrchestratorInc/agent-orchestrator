@@ -197,19 +197,19 @@ describe("auto review", () => {
 	it("reads as a decision taken for the user, not one they made", async () => {
 		render(<ActivityRow activity={review} />);
 		expect(screen.getByText("Auto-approved")).toBeInTheDocument();
-		await userEvent.click(screen.getByRole("button"));
+		await userEvent.click(screen.getByRole("button", { expanded: false }));
 		expect(screen.getByText(/You were not asked/)).toBeInTheDocument();
 	});
 
 	it("makes the rationale reachable", async () => {
 		render(<ActivityRow activity={review} />);
-		await userEvent.click(screen.getByRole("button"));
+		await userEvent.click(screen.getByRole("button", { expanded: false }));
 		expect(screen.getByText("Read-only request to an allow-listed host.")).toBeInTheDocument();
 	});
 
 	it("carries the provider's own word for who decided", async () => {
 		render(<ActivityRow activity={review} />);
-		await userEvent.click(screen.getByRole("button"));
+		await userEvent.click(screen.getByRole("button", { expanded: false }));
 		// "agent" means a model made the call, which is materially different from a
 		// policy rule matching — so it is not flattened to "automatically".
 		expect(screen.getByText("agent · 812ms")).toBeInTheDocument();

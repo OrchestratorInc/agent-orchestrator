@@ -286,6 +286,9 @@ type sessionLifecycle interface {
 	SetVersionTelemetry(sink ports.EventSink)
 	SetVersionRefreshPolicy(policy func() sessionmanager.VersionRefreshPolicy)
 	SetComputerUseEnabled(enabled func(context.Context) bool)
+	SetComputerUseRemote(target func(context.Context) (hostID, label string))
+	SetComputerUseBinding(bind func(sessionID, target string))
+	SetComputerUseSessionTarget(target func(ctx context.Context, sessionID string) (hostID, label string, ok bool))
 	SetDevicesOffered(offered func() bool)
 	SetCommitAttributionEnabled(enabled func(context.Context) bool)
 	SetSkillSharingEnabled(enabled func(context.Context) bool)
@@ -957,6 +960,10 @@ func (c chatLauncher) HibernateChatForUpdate(ctx context.Context, id domain.Sess
 }
 
 func (c chatLauncher) HasChatView(id domain.SessionID) bool { return c.svc.HasChatView(id) }
+
+func (c chatLauncher) SaveConversationModel(ctx context.Context, id domain.SessionID, model, effort string) error {
+	return c.svc.SaveConversationModel(ctx, id, model, effort)
+}
 
 func (c chatLauncher) MoveUsageLimitedSession(ctx context.Context, id domain.SessionID) bool {
 	return c.svc.MoveUsageLimitedSession(ctx, id)
