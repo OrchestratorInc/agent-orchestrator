@@ -159,6 +159,16 @@ describe("ApprovalAllowButton", () => {
 		expect(api.setApprovalMode).toHaveBeenCalledWith("ao-1", "off", undefined, undefined);
 	});
 
+	it("'Don't ask again' with 'Always allow' ticked also saves the site rule", async () => {
+		const onDecide = vi.fn();
+		render(<ApprovalAllowButton request={request()} onDecide={onDecide} busy={false} siteRuleInMenu={false} always />);
+		await openMenu();
+		fireEvent.click(await screen.findByRole("menuitem", { name: /This session/ }));
+		fireEvent.click(screen.getByRole("menuitem", { name: /Don't ask again/ }));
+		await waitFor(() => expect(onDecide).toHaveBeenCalledWith("allow-site"));
+		expect(onDecide).not.toHaveBeenCalledWith("allow-once");
+	});
+
 	it("a stricter mode is saved but leaves the waiting action for the user", async () => {
 		const onDecide = vi.fn();
 		render(<ApprovalAllowButton request={request()} onDecide={onDecide} busy={false} />);

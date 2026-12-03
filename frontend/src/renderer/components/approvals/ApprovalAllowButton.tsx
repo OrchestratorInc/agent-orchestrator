@@ -77,8 +77,9 @@ export function ApprovalAllowButton({
 		optionHint: (option) => t(`approvals.sessionMode.hint.${option}`),
 		settings: true,
 		state,
-		// "Don't ask again" answers the waiting request too.
-		onChosen: (saved) => saved === "off" && onDecide("allow-once"),
+		// "Don't ask again" answers the waiting request too, keeping a ticked
+		// "Always allow on <site>" (the notice card's box) as a site rule.
+		onChosen: (saved) => saved === "off" && onDecide(always ? "allow-site" : "allow-once"),
 	};
 
 	return (
