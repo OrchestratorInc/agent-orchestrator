@@ -4829,6 +4829,12 @@ function isShareDeepLink(raw: string): boolean {
 async function handleSessionSchemeLink(raw: string): Promise<void> {
 	const verdict = classifySessionDeepLink(raw);
 	if (verdict.ok) {
+		// macOS keeps running after its last window closes. Once startup has made a
+		// window at least once, open a new one to take the link (queued until the
+		// shell is ready); before that, startup's own window does.
+		if (app.isReady() && windowRequestedAt > 0 && BaseWindow.getAllWindows().length === 0) {
+			void createWindow().catch((error) => console.error("failed to recreate main window:", error));
+		}
 		await handleCloudDeepLinkAndFocus(verdict.url);
 		return;
 	}
