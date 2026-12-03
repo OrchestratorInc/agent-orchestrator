@@ -13,10 +13,15 @@ for (const [locale, catalog] of Object.entries(appCatalogs)) {
 }
 import { appShortcutBus } from "./app-shortcut-bus";
 import { resetAgentLoginLifecycle } from "../lib/agent-login-lifecycle";
+import { resetTileCopyBucketForTest } from "../lib/cloud-tile-bucket";
 
 // Login lifecycle state is module-wide; a retained disposal must not leak into
 // the next test.
 beforeEach(() => resetAgentLoginLifecycle());
+
+// The Add Project Cloud tile's copy is a per-install experiment drawn at random:
+// tests see the control copy unless one pins another bucket.
+beforeEach(() => resetTileCopyBucketForTest(99));
 
 // Vitest 4 can load the convenience entry against a different matcher
 // instance. Register the matchers on the active test runtime as well.
