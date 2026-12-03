@@ -9598,6 +9598,7 @@ export interface components {
             /** Format: date-time */
             at: string;
             harness?: string;
+            unfinished?: boolean;
             userRequest: string;
         };
         SessionImportCandidate: {

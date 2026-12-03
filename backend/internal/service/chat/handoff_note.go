@@ -48,9 +48,16 @@ func (s *Service) SessionTurns(ctx context.Context, id domain.SessionID) ([]doma
 	return turns, nil
 }
 
-// chatHandoffTurns reduces a conversation to one request and one final response
-// per completed turn. A request is what a person typed or what was sent to the
-// session through AO; the daemon's own messages are not requests.
+// chatHandoffTurns reduces a conversation to one request and its latest response
+// per turn the agent took up. A request is what a person typed or what was sent
+// to the session through AO; the daemon's own messages are not requests.
+//
+// A turn that ended before the agent finished it (interrupted or failed) is kept
+// and marked unfinished, with or without a response: it is often the very
+// request the next agent is asked to continue. A recovered turn's outcome is
+// unknown, so it is marked unfinished only when it has no response. Queued, running,
+// and withdrawn turns are left out, as are queued messages Stop swept to
+// interrupted before they reached the provider (see continuationRelevantTurn).
 //
 // Each turn is credited to the provider that answered it: the one the newest
 // switch marker before it brought in. Turns before the first marker were the
@@ -85,11 +92,16 @@ func chatHandoffTurns(turns []domain.ConversationTurn, messages []domain.Convers
 	}
 	type exchange struct {
 		user, assistant *domain.ConversationMessage
+		state           domain.TurnState
 	}
 	exchanges := make(map[string]*exchange, len(turns))
 	for _, turn := range turns {
-		if turn.State == domain.TurnStateCompleted && turn.RolledBackAt == nil {
-			exchanges[turn.ID] = &exchange{}
+		if !continuationRelevantTurn(turn) {
+			continue
+		}
+		switch turn.State {
+		case domain.TurnStateCompleted, domain.TurnStateInterrupted, domain.TurnStateFailed, domain.TurnStateRecovered:
+			exchanges[turn.ID] = &exchange{state: turn.State}
 		}
 	}
 	for index := range messages {
@@ -112,14 +124,20 @@ func chatHandoffTurns(turns []domain.ConversationTurn, messages []domain.Convers
 	}
 	complete := make([]*exchange, 0, len(exchanges))
 	for _, pair := range exchanges {
-		if pair.user != nil && pair.assistant != nil && strings.TrimSpace(pair.user.Text) != "" {
+		if pair.user != nil && (pair.assistant != nil || pair.state != domain.TurnStateCompleted) && strings.TrimSpace(pair.user.Text) != "" {
 			complete = append(complete, pair)
 		}
 	}
 	sort.Slice(complete, func(i, j int) bool { return complete[i].user.Sequence < complete[j].user.Sequence })
 	out := make([]domain.HandoffTurn, 0, len(complete))
 	for _, pair := range complete {
-		out = append(out, domain.HandoffTurn{UserRequest: pair.user.Text, AgentResponse: pair.assistant.Text, At: pair.user.CreatedAt, Harness: answeredBy(pair.user.Sequence)})
+		var response string
+		if pair.assistant != nil {
+			response = pair.assistant.Text
+		}
+		unfinished := pair.state == domain.TurnStateInterrupted || pair.state == domain.TurnStateFailed ||
+			(pair.state == domain.TurnStateRecovered && pair.assistant == nil)
+		out = append(out, domain.HandoffTurn{UserRequest: pair.user.Text, AgentResponse: response, At: pair.user.CreatedAt, Harness: answeredBy(pair.user.Sequence), Unfinished: unfinished})
 	}
 	return out
 }

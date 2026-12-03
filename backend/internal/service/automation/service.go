@@ -11,6 +11,7 @@ import (
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
+	sessionmanager "github.com/OrchestratorInc/agent-orchestrator/backend/internal/session_manager"
 )
 
 const (
@@ -152,6 +153,9 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 	}
 	if input.Harness != "" && !input.Harness.IsKnown() {
 		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_HARNESS", "Unknown automation harness", nil)
+	}
+	if err := checkEffort(input.Harness, input.Effort); err != nil {
+		return domain.Automation{}, err
 	}
 	now := s.clock().UTC()
 	schedule := Schedule{NextRunAt: now}
@@ -357,6 +361,12 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 	}
 	if input.Effort != nil {
 		rec.Effort = strings.TrimSpace(*input.Effort)
+		// Check against the harness the update leaves. A harness change without
+		// an effort clears it above, and an update that leaves effort alone
+		// keeps a stored value as it is, so renaming never starts failing.
+		if err := checkEffort(rec.Harness, rec.Effort); err != nil {
+			return domain.Automation{}, err
+		}
 	}
 	now := s.clock().UTC()
 	scheduleChanged := input.RRule != nil || input.Cron != nil || input.Timezone != nil
@@ -426,6 +436,18 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 		return domain.Automation{}, apierr.NotFound("AUTOMATION_NOT_FOUND", "Unknown automation")
 	}
 	return s.Get(ctx, id)
+}
+
+// checkEffort refuses, before it is saved, an effort that every run would fail
+// to launch with, using the spawn's own offline checks and error code. Levels
+// only the model catalog or the agent's CLI can judge, an effort with no
+// harness set (the project default decides at run time), and the model id are
+// left for the run to check.
+func checkEffort(harness domain.AgentHarness, effort string) error {
+	if err := sessionmanager.CheckEffortOffline(harness, effort); err != nil {
+		return apierr.Invalid("UNSUPPORTED_EFFORT", err.Error(), nil)
+	}
+	return nil
 }
 
 // validateScratchpad holds a Scratchpad automation, one with no project, to the
