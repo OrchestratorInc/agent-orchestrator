@@ -4116,6 +4116,34 @@ paths:
                 $ref: "#/components/schemas/ChatModelsResponse"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/conversation/skills:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    get:
+      operationId: listChatSkills
+      tags: [Sessions]
+      description: >-
+        The named skills (slash commands) this session's agent accepts, for
+        the Chat composer's "/" menu. Each item has the shape of the local
+        daemon's listSessionConversationSkills answer. The list is what the
+        agent last reported, plus the skills in the folders it loads them
+        from (the workspace's and the agent's own). A skill is invoked as
+        ordinary message text beginning with /name. This is a background
+        read: it never wakes or holds a paused session, which answers 200
+        with no skills and unavailable `paused`. A control plane without the
+        route answers 404; a client then offers no "/" menu.
+      responses:
+        "200":
+          description: >-
+            The session's skills. An empty list with no unavailable reason
+            means the agent offers none.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatSkillsResponse"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/turns/{turnId}/cancel:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -11144,6 +11172,44 @@ components:
           type: string
           minLength: 1
           maxLength: 256
+    ChatSkillsResponse:
+      type: object
+      additionalProperties: false
+      required: [skills]
+      properties:
+        skills:
+          type: array
+          items:
+            $ref: "#/components/schemas/ChatSkill"
+        unavailable:
+          description: >-
+            Set when no list could be read now, so a client keeps the list it
+            already has. paused: the session is paused, and a list never
+            wakes it. worker_outdated: the session's worker predates the
+            list.
+          type: string
+          enum: [paused, worker_outdated]
+    ChatSkill:
+      type: object
+      additionalProperties: false
+      required: [name, displayName]
+      properties:
+        name:
+          description: The invocable name, what a client puts after "/" in the message text.
+          type: string
+        displayName:
+          type: string
+        description:
+          type: string
+        inputHint:
+          description: The agent's short placeholder for the command's arguments.
+          type: string
+        source:
+          description: >-
+            Where the skill came from: agent (reported by the running agent,
+            or a Claude Code skill folder), or the scope of a Codex skill
+            folder (repo, user, system).
+          type: string
     ChatModel:
       type: object
       additionalProperties: false
