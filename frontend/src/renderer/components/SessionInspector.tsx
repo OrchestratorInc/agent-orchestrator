@@ -1780,6 +1780,8 @@ function ClassicPRSummaryCard({
 	const queryClient = useQueryClient();
 	const workspaceKey = workspaceQueryKeyForHost(hostId);
 	const { client: cloudClient, baseUrl: cloudBaseUrl } = useCloudCp();
+	// The commit count is one of the PR's details; the observer reads them only for open PRs it follows.
+	usePRDetailsLoad(pr, sessionId, hostId, !cloudOrgId);
 	const presentation = prCardPresentation(pr);
 	const canMerge = prCanMerge(pr) && Boolean(pr.url && pr.headSha);
 	const mergeOutsideAO = cloudMergeOutsideAO(pr, canMerge, cloudOrgId);

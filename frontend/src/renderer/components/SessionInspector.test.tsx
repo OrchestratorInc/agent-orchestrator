@@ -1130,6 +1130,16 @@ describe("SessionInspector PR section", () => {
     });
   });
 
+  it("has the classic card read a merged PR's missing details once, so its commit count can show", async () => {
+    useUiStore.setState({ developerMode: false, prView: false });
+    postMock.mockImplementation(async () => new Promise(() => {}));
+    servePR(prSummary(9, "merged", { url: "https://example.com/pr/9" }));
+    await screen.findAllByText(/PR 9/);
+    await waitFor(() => expect(postCallsFor("/api/v1/prs/{id}/details")).toEqual([
+      ["/api/v1/prs/{id}/details", { params: { path: { id: "9" } }, body: { prUrl: "https://example.com/pr/9" } }],
+    ]));
+  });
+
   it("states the PR's own commit count in its tab's header, once read", async () => {
     servePRTab(prSummary(7, "open", { url: "https://example.com/pr/7", commitCount: 1, detailsObservedAt: "2026-06-15T12:00:00Z" }));
     const pane = within(await screen.findByTestId("pr-tab-pane"));
@@ -2992,10 +3002,10 @@ describe("SessionInspector completion controls", () => {
   });
 
   it("keeps the confirmation dismissed after a termination failure", async () => {
-    postMock.mockResolvedValueOnce({
-      error: new Error("runtime teardown failed"),
-      response: { status: 500 },
-    });
+    // Only the kill fails; the PR card's one-time details read is not the termination.
+    postMock.mockImplementation(async (path: string) => path === "/api/v1/sessions/{sessionId}/kill"
+      ? { error: new Error("runtime teardown failed"), response: { status: 500 } }
+      : { data: { ok: true }, error: undefined });
     renderWithQuery(
       <SessionInspector
         session={session([pr(7, "merged")], { status: "merged" })}
@@ -3011,7 +3021,7 @@ describe("SessionInspector completion controls", () => {
       }),
     );
 
-    await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(postCallsFor("/api/v1/sessions/{sessionId}/kill")).toHaveLength(1));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(navigateMock).toHaveBeenCalledWith({
       to: "/projects/$projectId",
