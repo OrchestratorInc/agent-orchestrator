@@ -6037,7 +6037,7 @@
 	"approvals.allow": "允许",
 	"approvals.preview": "预览",
 	"approvals.allowSite": "始终允许 {{site}}",
-	"approvals.allowSiteUnidentified": "始终允许在 {{site}} 上的无法识别点击",
+	"approvals.allowSiteUnidentified": "始终允许在 {{site}} 上的无法识别操作",
 	"approvals.sessionMode.label": "此会话",
 	"approvals.sessionMode.option.risky": "风险操作时询问",
 	"approvals.sessionMode.option.every-submit": "每次提交表单前询问",

@@ -6431,7 +6431,7 @@
 	"approvals.allow": "Разрешить",
 	"approvals.preview": "Предпросмотр",
 	"approvals.allowSite": "Всегда разрешать на {{site}}",
-	"approvals.allowSiteUnidentified": "Всегда разрешать нечитаемые клики на {{site}}",
+	"approvals.allowSiteUnidentified": "Всегда разрешать нечитаемые действия на {{site}}",
 	"approvals.sessionMode.label": "Этот сеанс",
 	"approvals.sessionMode.option.risky": "Спрашивать о рискованных действиях",
 	"approvals.sessionMode.option.every-submit": "Спрашивать перед каждой отправкой формы",

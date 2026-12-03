@@ -6055,7 +6055,7 @@
 	"approvals.allow": "허용",
 	"approvals.preview": "미리보기",
 	"approvals.allowSite": "{{site}}에서 항상 허용",
-	"approvals.allowSiteUnidentified": "{{site}}에서 읽을 수 없는 클릭 항상 허용",
+	"approvals.allowSiteUnidentified": "{{site}}에서 읽을 수 없는 작업 항상 허용",
 	"approvals.sessionMode.label": "이 세션",
 	"approvals.sessionMode.option.risky": "위험한 작업일 때 묻기",
 	"approvals.sessionMode.option.every-submit": "양식을 제출할 때마다 묻기",

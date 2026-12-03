@@ -6035,7 +6035,7 @@
 	"approvals.allow": "İzin ver",
 	"approvals.preview": "Önizleme",
 	"approvals.allowSite": "{{site}} üzerinde her zaman izin ver",
-	"approvals.allowSiteUnidentified": "{{site}} üzerinde okunamayan tıklamalara her zaman izin ver",
+	"approvals.allowSiteUnidentified": "{{site}} üzerinde okunamayan işlemlere her zaman izin ver",
 	"approvals.sessionMode.label": "Bu oturum",
 	"approvals.sessionMode.option.risky": "Riskli işlemlerde sor",
 	"approvals.sessionMode.option.every-submit": "Her form gönderiminden önce sor",

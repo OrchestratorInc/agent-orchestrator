@@ -6242,7 +6242,7 @@
 	"approvals.allow": "Permitir",
 	"approvals.preview": "Pré-visualização",
 	"approvals.allowSite": "Sempre permitir em {{site}}",
-	"approvals.allowSiteUnidentified": "Sempre permitir cliques ilegíveis em {{site}}",
+	"approvals.allowSiteUnidentified": "Sempre permitir ações ilegíveis em {{site}}",
 	"approvals.sessionMode.label": "Esta sessão",
 	"approvals.sessionMode.option.risky": "Perguntar em ações arriscadas",
 	"approvals.sessionMode.option.every-submit": "Perguntar antes de cada envio de formulário",

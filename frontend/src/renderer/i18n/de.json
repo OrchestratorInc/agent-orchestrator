@@ -6055,7 +6055,7 @@
 	"approvals.allow": "Erlauben",
 	"approvals.preview": "Vorschau",
 	"approvals.allowSite": "Auf {{site}} immer erlauben",
-	"approvals.allowSiteUnidentified": "Nicht lesbare Klicks auf {{site}} immer erlauben",
+	"approvals.allowSiteUnidentified": "Nicht lesbare Aktionen auf {{site}} immer erlauben",
 	"approvals.sessionMode.label": "Diese Sitzung",
 	"approvals.sessionMode.option.risky": "Bei riskanten Aktionen fragen",
 	"approvals.sessionMode.option.every-submit": "Vor jedem Formularversand fragen",

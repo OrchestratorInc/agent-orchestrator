@@ -183,7 +183,7 @@ describe("ApprovalAllowButton", () => {
 		const onDecide = vi.fn();
 		render(<ApprovalAllowButton request={request({ category: "unidentified" })} onDecide={onDecide} busy={false} />);
 		await openMenu();
-		fireEvent.click(screen.getByRole("menuitem", { name: "Always allow unreadable clicks on shop.example" }));
+		fireEvent.click(screen.getByRole("menuitem", { name: "Always allow unreadable actions on shop.example" }));
 		expect(onDecide).toHaveBeenCalledWith("allow-site");
 	});
 

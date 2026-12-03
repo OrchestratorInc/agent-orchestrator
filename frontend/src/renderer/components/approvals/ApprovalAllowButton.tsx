@@ -27,7 +27,7 @@ export function siteHost(site: string): string {
 	}
 }
 
-/** "Always allow unreadable clicks on <site>" names what an unidentified rule covers. */
+/** "Always allow unreadable actions on <site>" names what an unidentified rule covers. */
 export function allowSiteLabel(t: TFunction, category: string, site: string): string {
 	return category === "unidentified" ? t("approvals.allowSiteUnidentified", { site }) : t("approvals.allowSite", { site });
 }

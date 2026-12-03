@@ -6242,7 +6242,7 @@
 	"approvals.allow": "Autoriser",
 	"approvals.preview": "Aperçu",
 	"approvals.allowSite": "Toujours autoriser sur {{site}}",
-	"approvals.allowSiteUnidentified": "Toujours autoriser les clics illisibles sur {{site}}",
+	"approvals.allowSiteUnidentified": "Toujours autoriser les actions illisibles sur {{site}}",
 	"approvals.sessionMode.label": "Cette session",
 	"approvals.sessionMode.option.risky": "Demander pour les actions à risque",
 	"approvals.sessionMode.option.every-submit": "Demander avant chaque envoi de formulaire",

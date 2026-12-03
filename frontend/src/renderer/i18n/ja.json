@@ -6055,7 +6055,7 @@
 	"approvals.allow": "許可",
 	"approvals.preview": "プレビュー",
 	"approvals.allowSite": "{{site}} で常に許可",
-	"approvals.allowSiteUnidentified": "{{site}} で読み取れないクリックを常に許可",
+	"approvals.allowSiteUnidentified": "{{site}} で読み取れない操作を常に許可",
 	"approvals.sessionMode.label": "このセッション",
 	"approvals.sessionMode.option.risky": "リスクのある操作で確認",
 	"approvals.sessionMode.option.every-submit": "フォーム送信ごとに確認",

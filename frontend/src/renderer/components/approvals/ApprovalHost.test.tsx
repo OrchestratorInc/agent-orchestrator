@@ -162,11 +162,11 @@ describe("approval hosts", () => {
 		expect(screen.getByRole("button", { name: "Allow once" })).toBeInTheDocument();
 	});
 
-	it("offers to always allow unreadable clicks on the site", () => {
+	it("offers to always allow unreadable actions on the site", () => {
 		state.pending = [{ ...request("a", "ao-2"), category: "unidentified", action: "Click element e343 on shop.example" } as PendingApproval];
 		renderWith(<GlobalApprovalCard />);
 		expect(screen.getByText(/Unreadable element/)).toBeInTheDocument();
-		expect(screen.getByRole("checkbox", { name: "Always allow unreadable clicks on shop.example" })).toBeInTheDocument();
+		expect(screen.getByRole("checkbox", { name: "Always allow unreadable actions on shop.example" })).toBeInTheDocument();
 	});
 
 	it("allows a site for good only when its box is ticked", async () => {
