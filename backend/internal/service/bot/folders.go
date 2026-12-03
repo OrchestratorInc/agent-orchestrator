@@ -103,6 +103,7 @@ type GitHubRemote struct {
 // Folder errors. The API maps each to a 4xx.
 var (
 	ErrFolderUnsafe         = errors.New("this folder is too broad to make a repo; pick a project folder")
+	ErrFolderNotReadable    = errors.New("Orchestrator can't read this folder; on macOS, allow it in System Settings > Privacy & Security, or pick another folder")
 	ErrFolderNeedsConfirm   = errors.New("this folder has files; confirm to commit them in a new repo")
 	ErrFolderNotInitable    = errors.New("this folder cannot be made a repo")
 	ErrFolderHasGitignore   = errors.New("this folder already has a .gitignore")
@@ -249,7 +250,7 @@ func (g folderGit) inspectFolder(ctx context.Context, raw string) (FolderFacts, 
 
 	entries, err := os.ReadDir(path)
 	if err != nil {
-		return FolderFacts{}, err
+		return FolderFacts{}, folderReadError(path, err)
 	}
 	content := false
 	present := make(map[string]bool, len(entries))
@@ -271,13 +272,30 @@ func (g folderGit) inspectFolder(ctx context.Context, raw string) (FolderFacts, 
 	facts.NeedsConfirm = true
 	scan, err := scanFolder(ctx, path)
 	if err != nil {
-		return FolderFacts{}, err
+		return FolderFacts{}, folderReadError(path, err)
 	}
 	facts.NestedRepos = scan.nested
 	if !facts.HasGitignore {
 		facts.SuggestedGitignore = suggestGitignore(present, scan.secrets)
 	}
 	return facts, nil
+}
+
+// folderReadError explains a folder that could not be read or walked. A
+// folder too broad to make a repo (home, Documents, Desktop, /) is refused as
+// that, whatever stopped the read: macOS privacy blocks some of them, and the
+// rest are too big to walk. Any other folder the OS won't let AO read gets a
+// clear refusal instead of a server error.
+func folderReadError(path string, err error) error {
+	if errors.Is(err, ErrFolderTooLarge) || errors.Is(err, fs.ErrPermission) {
+		if unsafe := checkFolderSafe(path); unsafe != nil {
+			return unsafe
+		}
+	}
+	if errors.Is(err, fs.ErrPermission) {
+		return fmt.Errorf("%w: %v", ErrFolderNotReadable, err)
+	}
+	return err
 }
 
 // suggestGitignore lists the hinted entries present at the folder's top

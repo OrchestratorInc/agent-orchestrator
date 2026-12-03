@@ -458,3 +458,27 @@ func TestCommittedSecretsOfALocalRepoNeedAYes(t *testing.T) {
 		t.Fatalf("apply = %v (created %v)", err, gh.created)
 	}
 }
+
+// git lists an ignored folder and then what is inside it again (certs/ and
+// certs/server.pem); the preview counts each file once and marks a folder that
+// holds a secret-looking file as secret.
+func TestPlanRepoSetupCountsLeftOutFoldersOnce(t *testing.T) {
+	isolateGit(t)
+	svc, _ := newSetupService(t, newFakeGitHub(t))
+	dir := mkdir(t, filepath.Join(t.TempDir(), "secrets"))
+	writeFile(t, filepath.Join(dir, "app.js"), "a")
+	writeFile(t, filepath.Join(dir, ".env.local"), "KEY=1")
+	writeFile(t, filepath.Join(dir, "certs", "server.pem"), "-----BEGIN-----\n")
+	writeFile(t, filepath.Join(dir, "config", "prod", ".env"), "KEY=1")
+
+	plan, err := svc.PlanRepoSetup(context.Background(), RepoSetupInput{Path: dir, Option: OptionCreateGitHub, Owner: "acme"})
+	if err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	if got := groupNames(plan.LeftOut); got != "certs/1!,config/1!,.env.local1!" {
+		t.Fatalf("left out = %s", got)
+	}
+	if got := groupNames(plan.Included); got != "app.js1" {
+		t.Fatalf("included = %s", got)
+	}
+}

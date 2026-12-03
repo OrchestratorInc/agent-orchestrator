@@ -133,6 +133,7 @@ func TestBotFoldersAPI_Errors(t *testing.T) {
 		{botsvc.ErrFolderHasGitignore, http.StatusConflict, "BOT_FOLDER_HAS_GITIGNORE"},
 		{botsvc.ErrRemoteExists, http.StatusConflict, "BOT_FOLDER_REMOTE_EXISTS"},
 		{botsvc.ErrFolderUnsafe, http.StatusBadRequest, "BOT_FOLDER_UNSAFE"},
+		{botsvc.ErrFolderNotReadable, http.StatusBadRequest, "BOT_FOLDER_NOT_READABLE"},
 		{botsvc.ErrFolderPath, http.StatusBadRequest, "BOT_FOLDER_INVALID"},
 		{botsvc.ErrRemoteInvalid, http.StatusBadRequest, "BOT_FOLDER_REMOTE_INVALID"},
 		{fmt.Errorf("%w: gh missing", botsvc.ErrRemoteCreateFailed), http.StatusBadRequest, "BOT_FOLDER_REMOTE_CREATE_FAILED"},

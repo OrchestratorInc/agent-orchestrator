@@ -314,6 +314,8 @@ func botFolderAPIError(err error, facts botsvc.FolderFacts) error {
 		return apierr.Conflict("BOT_FOLDER_NOT_A_REPO", err.Error(), details)
 	case errors.Is(err, botsvc.ErrFolderUnsafe):
 		return apierr.Invalid("BOT_FOLDER_UNSAFE", err.Error(), nil)
+	case errors.Is(err, botsvc.ErrFolderNotReadable):
+		return apierr.Invalid("BOT_FOLDER_NOT_READABLE", botsvc.ErrFolderNotReadable.Error(), nil)
 	case errors.Is(err, botsvc.ErrRepoOptionInvalid):
 		return apierr.Invalid("BOT_REPO_OPTION_INVALID", err.Error(), nil)
 	case errors.Is(err, botsvc.ErrRemoteInvalid):

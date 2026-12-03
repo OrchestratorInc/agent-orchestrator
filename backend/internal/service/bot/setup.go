@@ -507,46 +507,76 @@ func previewCommit(ctx context.Context, facts FolderFacts, gitignore string, pla
 		}
 	}
 	plan.Included = sortedGroups(groups)
+	// git lists an ignored folder and also what is inside it (certs/ and
+	// certs/server.pem), so an entry under a listed folder is already counted.
+	ignoredDirs := map[string]bool{}
+	for _, rel := range ignored {
+		if strings.HasSuffix(rel, "/") {
+			ignoredDirs[strings.TrimSuffix(rel, "/")] = true
+		}
+	}
 	left := map[string]*RepoFileGroup{}
 	for _, rel := range ignored {
-		top, _, dir := strings.Cut(strings.TrimSuffix(rel, "/"), "/")
+		clean := strings.TrimSuffix(rel, "/")
+		if underIgnoredDir(clean, ignoredDirs) {
+			continue
+		}
+		top, _, dir := strings.Cut(clean, "/")
 		dir = dir || strings.HasSuffix(rel, "/")
 		group := left[top]
 		if group == nil {
-			group = &RepoFileGroup{Name: top, Dir: dir, Secret: secretFile(top) || secretFile(slashBase(strings.TrimSuffix(rel, "/")))}
+			group = &RepoFileGroup{Name: top, Dir: dir, Secret: secretFile(top)}
 			left[top] = group
 		}
-		group.Files += countFiles(filepath.Join(facts.Path, filepath.FromSlash(strings.TrimSuffix(rel, "/"))))
+		files, secret := countFiles(filepath.Join(facts.Path, filepath.FromSlash(clean)))
+		group.Files += files
+		group.Secret = group.Secret || secret
 	}
 	plan.LeftOut = sortedGroups(left)
 	return nil
 }
 
+// underIgnoredDir reports a path inside one of the listed ignored folders.
+func underIgnoredDir(rel string, dirs map[string]bool) bool {
+	for parent := rel; ; {
+		i := strings.LastIndex(parent, "/")
+		if i < 0 {
+			return false
+		}
+		parent = parent[:i]
+		if dirs[parent] {
+			return true
+		}
+	}
+}
+
 // countFiles counts the files under path, stopping at a bound so a huge
-// ignored folder (node_modules) cannot stall the preview.
-func countFiles(path string) int {
+// ignored folder (node_modules) cannot stall the preview, and reports whether
+// any of them looks like it holds keys.
+func countFiles(path string) (int, bool) {
 	const bound = 100_000
 	info, err := os.Lstat(path)
 	if err != nil {
-		return 0
+		return 0, false
 	}
 	if !info.IsDir() {
-		return 1
+		return 1, secretFile(info.Name())
 	}
-	n := 0
+	n, secret := 0, false
 	_ = filepath.WalkDir(path, func(_ string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return nil //nolint:nilerr // an unreadable entry is just not counted
 		}
 		if !entry.IsDir() {
 			n++
+			secret = secret || secretFile(entry.Name())
 			if n >= bound {
 				return filepath.SkipAll
 			}
 		}
 		return nil
 	})
-	return n
+	return n, secret
 }
 
 func sortedGroups(groups map[string]*RepoFileGroup) []RepoFileGroup {

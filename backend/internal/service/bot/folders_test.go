@@ -3,6 +3,8 @@ package bot
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -453,5 +455,50 @@ func TestSetRemoteRefreshesBotRepoOrigin(t *testing.T) {
 	after := store.repos[bot.ID][0]
 	if after.ID != before.ID || after.OriginURL != "https://example.com/app.git" {
 		t.Fatalf("repo after = %+v", after)
+	}
+}
+
+// A broad folder is refused as too broad even when macOS blocks reading it or
+// it is too big to walk; any other unreadable folder gets a clear refusal, not
+// a server error.
+func TestFolderReadErrorExplainsBlockedAndBroadFolders(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	blocked := fmt.Errorf("open: %w", fs.ErrPermission)
+	for _, c := range []struct {
+		path string
+		in   error
+		want error
+	}{
+		{filepath.Join(home, "Documents"), blocked, ErrFolderUnsafe},
+		{home, ErrFolderTooLarge, ErrFolderUnsafe},
+		{"/", ErrFolderTooLarge, ErrFolderUnsafe},
+		{filepath.Join(home, "Desktop", "app"), blocked, ErrFolderNotReadable},
+		{filepath.Join(home, "Desktop", "app"), ErrFolderTooLarge, ErrFolderTooLarge},
+	} {
+		if got := folderReadError(c.path, c.in); !errors.Is(got, c.want) {
+			t.Errorf("folderReadError(%s, %v) = %v, want %v", c.path, c.in, got, c.want)
+		}
+	}
+}
+
+func TestInspectFolderRefusesAnUnreadableFolderClearly(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads any folder")
+	}
+	isolateGit(t)
+	svc, _, _ := newTestService(t)
+	dir := mkdir(t, filepath.Join(t.TempDir(), "locked"))
+	writeFile(t, filepath.Join(dir, "a.txt"), "a")
+	if err := os.Chmod(dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+
+	if _, err := svc.InspectFolder(context.Background(), dir); !errors.Is(err, ErrFolderNotReadable) {
+		t.Fatalf("InspectFolder = %v", err)
+	}
+	if _, err := svc.CheckRepo(context.Background(), dir); !errors.Is(err, ErrFolderNotReadable) {
+		t.Fatalf("CheckRepo = %v", err)
 	}
 }
