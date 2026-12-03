@@ -268,6 +268,7 @@ var safeErrorCodes = map[string]struct{}{
 	"BROWSER_COMMAND_TIMEOUT":             {},
 	"CHAT_FIND_UNAVAILABLE":               {},
 	"CHAT_SIDE_STREAM_UNAVAILABLE":        {},
+	"CONNECTOR_SIGNIN_FAILED":             {},
 	"DEVICE_DELETE_FAILED":                {},
 	"DEVICE_PAIRING":                      {},
 	"DEVICE_UNPAIR_FAILED":                {},

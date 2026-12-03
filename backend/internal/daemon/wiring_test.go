@@ -1044,6 +1044,8 @@ func (*fakeSessionLifecycle) SetComputerUseRemote(func(context.Context) (string,
 func (*fakeSessionLifecycle) SetComputerUseBinding(func(string, string))                         {}
 func (*fakeSessionLifecycle) SetComputerUseSessionTarget(func(context.Context, string) (string, string, bool)) {
 }
+func (*fakeSessionLifecycle) SetSessionConnectors(func(context.Context, sessionmanager.SessionConnectorsInput) []ports.ChatMCPServerConfig) {
+}
 func (*fakeSessionLifecycle) SetDevicesOffered(func() bool)                             {}
 func (*fakeSessionLifecycle) SetCommitAttributionEnabled(func(context.Context) bool)    {}
 func (*fakeSessionLifecycle) SetSkillSharingEnabled(func(context.Context) bool)         {}
