@@ -288,7 +288,7 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 			<DialogContent
 				className={settingsDialogContentClass}
 				data-testid="move-session-dialog"
-				showCloseButton={!moving}
+				showCloseButton={Boolean(result)}
 				onEscapeKeyDown={(event) => moving && event.preventDefault()}
 				onInteractOutside={(event) => moving && event.preventDefault()}
 			>
@@ -721,7 +721,7 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 			<DialogContent
 				className={settingsDialogContentClass}
 				data-testid="move-here-dialog"
-				showCloseButton={!moving}
+				showCloseButton={Boolean(result)}
 				onEscapeKeyDown={(event) => moving && event.preventDefault()}
 				onInteractOutside={(event) => moving && event.preventDefault()}
 			>

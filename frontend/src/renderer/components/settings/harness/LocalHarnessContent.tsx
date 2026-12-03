@@ -34,6 +34,7 @@ import {
 	type HarnessInUse,
 	type InstallJob,
 } from "../../../hooks/useHarnessUpdates";
+import { useRefreshAfterEndpointChange } from "../../../hooks/useAgentEndpoint";
 import { useInvalidateProviderKeys, useProviderKeys } from "../../../hooks/useProviderKeys";
 import { shellTerminalsQueryKeyForHost, type ShellTerminal } from "../../../hooks/useShellTerminals";
 import { AgentCheckError } from "../../../lib/agent-check-error";
@@ -130,6 +131,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 	// The harness whose verified sign-in just closed its login panel; its
 	// Account tab announces it and takes focus back.
 	const [signedInAgent, setSignedInAgent] = useState<AgentId | null>(null);
+	const refreshEndpoint = useRefreshAfterEndpointChange(hostId);
 	const closeUILogin = (signedIn = false) => {
 		setSignedInAgent(signedIn ? uiLoginAgentRef.current : null);
 		uiLoginAgentRef.current = null;
@@ -869,6 +871,9 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 
 	const accountTab = (details: HarnessDetails) => {
 		const { agentId, rowAuthWorkflow } = details;
+		// Signing the computer's own login in (again) offers the custom base URL
+		// too, as adding an account does: it is the harness's, not an account's.
+		const customEndpoint = details.isInstalled ? agentAuthPlans.get(agentId)?.customEndpoint : undefined;
 		return <HarnessAccountTab
 			details={details}
 			hostId={hostId}
@@ -886,6 +891,14 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 				onProviderKeysChanged={() => void invalidateProviderKeys()}
 				onClose={closeUILogin}
 				onTerminal={async () => { closeUILogin(); await startAuth(agentId, "login", true); }}
+				endpoint={customEndpoint ? {
+					status: customEndpoint,
+					onChanged: async () => {
+						// A save that lands after the user opened another harness's sign-in leaves that one open.
+						if (uiLoginAgentRef.current === agentId) closeUILogin();
+						await refreshEndpoint(agentId);
+					},
+				} : undefined}
 				onVerify={async (methodId) => {
 					if (methodId.startsWith("env_")) {
 						// A saved key proves local configuration, never provider acceptance.
@@ -1034,7 +1047,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 							</Button>
 						</div>}
 						<div
-							className={cn("-mx-2 flex shrink-0 items-center gap-3 rounded-lg px-2 py-1 transition-[background-color,box-shadow] duration-200", highlightedAgentId === selectedDetails.agentId && "bg-accent-weak ring-2 ring-inset ring-accent")}
+							className={cn("-mx-2 flex shrink-0 items-center gap-3 rounded-lg px-2 py-1 transition-[background-color,box-shadow] duration-moderate", highlightedAgentId === selectedDetails.agentId && "bg-accent-weak ring-2 ring-inset ring-accent")}
 						>
 							<AgentAvatar className="size-7 shrink-0" decorative provider={selectedDetails.agentId} />
 							{/* Pane title: one step above row labels (15px), below the page heading. */}

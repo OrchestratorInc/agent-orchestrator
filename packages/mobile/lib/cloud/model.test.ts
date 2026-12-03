@@ -60,10 +60,10 @@ describe("session lifecycle", () => {
 	});
 
 	it("reports a final start failure apart from one still being retried", () => {
-		expect(cloudStartupProblem(cloudSession({ runtimeConnected: false, runtimeState: "terminated", startupError: { code: "worker_never_started", message: "Gave up", at: "" } }))).toEqual({ phase: "failed", message: "Gave up", detail: undefined });
-		expect(cloudStartupProblem(cloudSession({ runtimeConnected: false, runtimeState: "failed", startupError: { code: "bootstrap_failed", message: "Retrying", at: "" } }))).toEqual({ phase: "retrying", message: "Retrying" });
+		expect(cloudStartupProblem(cloudSession({ runtimeConnected: false, runtimeState: "terminated", startupError: { code: "worker_never_started", message: "Gave up", at: "" } }))).toMatchObject({ kind: "startup_failed", message: "Gave up", detail: undefined });
+		expect(cloudStartupProblem(cloudSession({ runtimeConnected: false, runtimeState: "failed", startupError: { code: "bootstrap_failed", message: "Retrying", at: "" } }))).toMatchObject({ kind: "retrying", message: "Retrying" });
 		// A workspace error the worker reported after connecting is final even while connected.
-		expect(cloudStartupProblem(cloudSession({ startupError: { code: "project_setup_failed", message: "npm ci failed", at: "" } }))?.phase).toBe("failed");
+		expect(cloudStartupProblem(cloudSession({ startupError: { code: "project_setup_failed", message: "npm ci failed", at: "" } }))?.kind).toBe("workspace_failed");
 	});
 
 	it("names the session's status for its header", () => {

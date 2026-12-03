@@ -56,7 +56,7 @@ func (c *commandContext) printSessionHistory(ctx context.Context, cmd *cobra.Com
 	}
 	out := cmd.OutOrStdout()
 	if response.Total == 0 {
-		// Only completed turns are listed, so a session in its first turn has none.
+		// Only turns that have ended are listed, so a session in its first turn has none.
 		_, err := fmt.Fprintf(out, "no completed turns yet; `ao session get %s` shows whether the session is still working\n", id)
 		return err
 	}
@@ -73,6 +73,9 @@ func (c *commandContext) printSessionHistory(ctx context.Context, cmd *cobra.Com
 		}
 		if turn.Harness != "" {
 			header += "  " + string(turn.Harness)
+		}
+		if turn.Unfinished {
+			header += "  (stopped before finishing)"
 		}
 		if strings.TrimSpace(turn.AgentResponse) == "" {
 			turn.AgentResponse = "(no final response recorded)"
