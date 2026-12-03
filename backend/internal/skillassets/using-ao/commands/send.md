@@ -51,6 +51,12 @@ Exit 2 means nothing was sent. If the wait itself fails after delivery, the
 error starts with "the message was sent": do not send it again; check the
 session with `ao session wait` or `ao session get`.
 
+## Who the message is from
+
+Every message starts with a note that tells the receiving agent who sent it:
+`[from <session>]` from an Orchestrator session, `[via <agent>]` from another
+agent, and `[via ao send]` otherwise.
+
 ## Steering and recovery
 
 `--steer` uses one atomic daemon operation. If the session has an active Chat

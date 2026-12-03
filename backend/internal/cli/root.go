@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -268,6 +269,11 @@ func (d Deps) withDefaults() Deps {
 	return d
 }
 
+var hostCommands = map[string]bool{
+	"task": true, "session": true, "project": true, "send": true, "orchestrator": true,
+	"pr": true, "review": true, "automation": true, "cue": true, "search": true,
+}
+
 // NewRootCommand builds a testable root command.
 func NewRootCommand(deps Deps) *cobra.Command {
 	deps = deps.withDefaults()
@@ -283,6 +289,13 @@ func NewRootCommand(deps Deps) *cobra.Command {
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
 			if shouldEmitCLIInvocation(cmd) {
 				ctx.emitCLIInvoked(cmd.Context(), cmd)
+			}
+			ctx.fromSession = callerSession()
+			if cmd.Flags().Changed("host") && strings.TrimSpace(ctx.host) == "" {
+				return usageError{errors.New("--host is empty; pass a machine name or ID from `ao hosts`")}
+			}
+			if ctx.host != "" {
+				return os.Unsetenv("AO_SESSION_ID")
 			}
 			return nil
 		},
@@ -304,7 +317,11 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	root.AddCommand(newServeCommand(ctx))
 	root.AddCommand(newServiceCommand(ctx))
 	root.AddCommand(newSetupCommand(ctx))
-	root.AddCommand(newRemoteHostCommand(ctx))
+	root.AddCommand(newLoginCommand(ctx))
+	root.AddCommand(newLogoutCommand(ctx))
+	root.AddCommand(newHostsCommand(ctx))
+	root.AddCommand(newRemoteCommand(ctx))
+	root.AddCommand(newRemoteHostAliasCommand(ctx))
 	root.AddCommand(newDoctorCommand(ctx))
 	root.AddCommand(newTriageCommand(ctx))
 	root.AddCommand(newAgentCommand(ctx))
@@ -346,11 +363,22 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	root.AddCommand(newCompletionCommand())
 	root.AddCommand(newVersionCommand())
 
+	for _, cmd := range root.Commands() {
+		if hostCommands[cmd.Name()] {
+			cmd.PersistentFlags().StringVar(&ctx.host, "host", "", "Run on one of your account's machines, by name or ID from `ao hosts`")
+		}
+	}
+
 	return root
 }
 
 type commandContext struct {
 	deps Deps
+	// host is --host: the account machine this command's daemon calls go to.
+	host        string
+	hostMu      sync.Mutex
+	hostID      string
+	fromSession string
 	// browserResultObserver, when set, receives each successful browser
 	// command's structured result; `ao browser batch` uses it to judge steps.
 	browserResultObserver func(action string, result map[string]any)

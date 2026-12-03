@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/registry"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/caller"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/daemonmeta"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/runfile"
 )
@@ -27,6 +28,7 @@ import (
 func clearCallerEnv(t *testing.T) {
 	t.Helper()
 	t.Setenv(registry.CallerAIAgentEnv, "")
+	t.Setenv(caller.ShellTerminalEnv, "")
 	for _, tag := range registry.CallerEnvTags {
 		t.Setenv(tag.Env, "")
 	}

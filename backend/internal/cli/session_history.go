@@ -85,8 +85,8 @@ func (c *commandContext) printSessionHistory(ctx context.Context, cmd *cobra.Com
 		}
 	}
 	if next := response.Offset + len(response.Turns); next < response.Total {
-		_, err := fmt.Fprintf(out, "%d older turns remain. Run `ao session history %s --offset %d --limit %d` to read them.\n",
-			response.Total-next, id, next, limit)
+		_, err := fmt.Fprintf(out, "%d older turns remain. Run %s to read them.\n", response.Total-next,
+			c.onHost(fmt.Sprintf("`ao session history %s --offset %d --limit %d`", id, next, limit)))
 		return err
 	}
 	return nil

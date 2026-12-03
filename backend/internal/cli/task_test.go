@@ -1625,7 +1625,7 @@ func TestTaskWaitUnknownTurnFailsWithoutSignInHint(t *testing.T) {
 // An interrupted wait prints the task id with exit 4 (submitted, do not start
 // it again), not exit 1.
 func TestTaskInterruptedWaitExitsFour(t *testing.T) {
-	err := writeTaskResult(NewRootCommand(Deps{}), interruptedTask(taskID{session: "repo-1"}, taskResult{Status: taskStatusRunning}), true)
+	err := (&commandContext{}).writeTaskResult(NewRootCommand(Deps{}), interruptedTask(taskID{session: "repo-1"}, taskResult{Status: taskStatusRunning}), true)
 	if got := ExitCode(err); got != 4 {
 		t.Fatalf("exit = %d (%v), want 4", got, err)
 	}
