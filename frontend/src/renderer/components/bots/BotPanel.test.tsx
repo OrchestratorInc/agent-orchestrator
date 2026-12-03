@@ -79,10 +79,10 @@ describe("BotPanel", () => {
 	});
 
 	it("has no role to choose or edit: every bot is an orchestrator", () => {
-		render(<BotPanel bot={{ ...bot, settings: { version: 1, role: "quick", roleDetail: "Keep CI green" } }} />);
+		render(<BotPanel bot={{ ...bot, settings: { version: 1, role: "orchestrator" } }} />);
 		expect(screen.queryByRole("region", { name: "Role" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: /Choose a role|Edit/ })).not.toBeInTheDocument();
-		expect(screen.queryByText(/Quick tasks|Keep CI green/)).not.toBeInTheDocument();
+		expect(screen.queryByText(/Orchestrator/)).not.toBeInTheDocument();
 	});
 
 	it("shows no objective any more", () => {
