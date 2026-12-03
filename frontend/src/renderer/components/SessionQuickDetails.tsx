@@ -27,7 +27,8 @@ import { agentModelDisplayLabel } from "../lib/agent-model-choices";
 import { agentLabel } from "../lib/agent-options";
 import type { ArtifactRow } from "../lib/artifacts";
 import { aoBridge } from "../lib/bridge";
-import { prQuickStatus } from "../lib/pr-display";
+import { prQuickStatus, samePRUrl } from "../lib/pr-display";
+import { useSessionScmSummary } from "../hooks/useSessionScmSummary";
 import { openPR as openPRInSession } from "../lib/pr-tabs";
 import { claudeModelName } from "../lib/cloud-model-catalog";
 import { sessionUiKey } from "../lib/hosts";
@@ -204,6 +205,16 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	const prs = sortedPRs(session);
 	const limitedPrs = limitBoardPullRequests(prs);
 	const visiblePrs = prsExpanded || limitedPrs.hiddenCount === 0 ? prs : limitedPrs.visible;
+	// The session's PR summary lists each check, so a running or failing PR can
+	// say how far its checks have got. The sidebar reads the same cached query.
+	const scmSummary = useSessionScmSummary(
+		session.id,
+		prs.some((pr) => pr.state === "open" || pr.state === "draft"),
+		session.cloud?.orgId,
+		session.cloud ? session.autoInjectCI === true : false,
+		hostId,
+	);
+	const prChecks = (url: string) => scmSummary.data?.prs.find((summary) => samePRUrl(summary.url, url))?.ci.checks;
 
 
 	const deliverables = sessionDeliverables(session);
@@ -349,7 +360,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 					<div className="flex flex-col gap-0.5" data-testid="quick-details-prs-section">
 						{visiblePrs.map((pr) => {
 							const PrIcon = prIcons[pr.state].icon;
-							const status = prQuickStatus(pr);
+							const status = prQuickStatus(pr, prChecks(pr.url));
 							return (
 								<QuickRow
 									icon={<PrIcon aria-hidden="true" className={cn("size-icon-sm shrink-0", prIcons[pr.state].className)} />}

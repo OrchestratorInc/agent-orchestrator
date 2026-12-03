@@ -1255,14 +1255,31 @@ export function prsSpanRepositories(prs: ReadonlyArray<{ url?: string; htmlUrl?:
  * conflict, failing checks, requested changes), else where it stands. A status
  * that asks for attention or says it can land also gets a dot colour.
  */
-export function prQuickStatus(pr: Pick<PullRequestFacts, "state"> & Partial<Pick<PullRequestFacts, "mergeability" | "ci" | "review">>): { label: string; className: string; dotClassName?: string } {
+/**
+ * A PR's one-line status. Given its checks, a failing or running status says how
+ * many: "2/40 checks failing", "12/40 checks passed". Skipped checks never count.
+ */
+export function prQuickStatus(
+	pr: Pick<PullRequestFacts, "state"> & Partial<Pick<PullRequestFacts, "mergeability" | "ci" | "review">>,
+	checks?: readonly Pick<SessionPRSummary["ci"]["checks"][number], "status">[],
+): { label: string; className: string; dotClassName?: string } {
+	const counted = (checks ?? []).filter((check) => check.status !== "skipped");
+	const total = counted.length;
+	const failed = counted.filter((check) => prCheckState[check.status] === "failed").length;
+	const passed = counted.filter((check) => check.status === "passed").length;
 	if (pr.state === "merged") return { label: appI18n.t("pr.tab.state.merged"), className: "text-status-merged" };
 	if (pr.state === "closed") return { label: appI18n.t("pr.tab.state.closed"), className: "text-error" };
 	if (pr.state === "draft") return { label: appI18n.t("pr.tab.state.draft"), className: "text-passive" };
 	if (pr.mergeability === "conflicting") return { label: appI18n.t("pr.card.mergeConflict"), className: "text-error", dotClassName: "bg-error" };
-	if (pr.ci === "failing") return { label: appI18n.t("pr.card.checksFailing"), className: "text-error", dotClassName: "bg-error" };
+	if (pr.ci === "failing") {
+		const label = failed > 0 ? appI18n.t("pr.card.checksFailingCount", { failed, total }) : appI18n.t("pr.card.checksFailing");
+		return { label, className: "text-error", dotClassName: "bg-error" };
+	}
 	if (pr.review === "changes_requested") return { label: appI18n.t("pr.review.changesRequested"), className: "text-warning", dotClassName: "bg-warning" };
-	if (pr.ci === "pending") return { label: appI18n.t("pr.card.checksPending"), className: "text-passive" };
+	if (pr.ci === "pending") {
+		const label = total > 0 && failed === 0 ? appI18n.t("pr.card.checksPassedCount", { passed, total }) : appI18n.t("pr.card.checksPending");
+		return { label, className: "text-passive" };
+	}
 	if (pr.mergeability === "mergeable") return { label: appI18n.t("pr.card.readyToMerge"), className: "text-success", dotClassName: "bg-success" };
 	return { label: appI18n.t("pr.tab.state.open"), className: "text-passive" };
 }

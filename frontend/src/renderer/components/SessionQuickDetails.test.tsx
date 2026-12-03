@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { conversationModelsQueryKey, conversationQueryKey } from "../hooks/useConversation";
 import { sessionWorkspaceFilesQueryKey, type WorkspaceFilesResponse } from "../hooks/useSessionWorkspaceFiles";
 import { resetPRTabs, usePRTabs } from "../lib/pr-tabs";
+import { sessionScmSummaryQueryKey, type SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { useUiStore } from "../stores/ui-store";
 import type { WorkspaceSession } from "../types/workspace";
 import {
@@ -322,6 +323,41 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(inspector).toMatchObject({ isOpen: true, view: "pr:https://github.com/org/repo/pull/138" });
 		expect(inspector?.openTabs).toEqual(expect.arrayContaining([141, 142, 138].map((number) => `pr:https://github.com/org/repo/pull/${number}`)));
 		expect(openExternalMock).not.toHaveBeenCalled();
+	});
+
+	it("says how far a PR's checks have got once the session's PR summary lists them", () => {
+		const queryClient = makeQueryClient();
+		const pr = (number: number, statuses: string[]) => ({
+			url: `https://github.com/org/repo/pull/${number}`,
+			number,
+			ci: { state: "pending", autoInjectCI: false, failingChecks: [], checks: statuses.map((status, index) => ({ name: `check-${index}`, status })) },
+		});
+		queryClient.setQueryData(sessionScmSummaryQueryKey("sess-1", undefined), {
+			prs: [pr(141, ["failed", "passed", "in_progress"]), pr(142, ["passed", "passed", "queued", "skipped"])] as unknown as SessionPRSummary[],
+			linkedPrs: [],
+		});
+		const fact = (number: number, ci: "failing" | "pending") => ({
+			url: `https://github.com/org/repo/pull/${number}`,
+			number,
+			state: "open" as const,
+			ci,
+			review: "none",
+			mergeability: "unknown",
+			reviewComments: false,
+			updatedAt: "2026-11-23T08:15:00Z",
+		});
+		renderWithProviders(
+			<SessionQuickDetailsPanel
+				onOpenInspectorView={vi.fn()}
+				orchestrator={false}
+				session={makeSession({ prs: [fact(141, "failing"), fact(142, "pending")] })}
+				subagentsAvailable={false}
+			/>,
+			queryClient,
+		);
+		const rows = screen.getAllByTestId("quick-details-pr-row");
+		expect(rows.find((row) => row.textContent?.includes("#141"))).toHaveTextContent("1/3 checks failing");
+		expect(rows.find((row) => row.textContent?.includes("#142"))).toHaveTextContent("2/3 checks passed");
 	});
 
 	it("opens a Cloud session's PR on its provider, which has no sidebar PR view", () => {

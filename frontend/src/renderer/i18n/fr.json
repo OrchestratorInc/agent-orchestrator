@@ -1605,6 +1605,8 @@
 	"pr.botSuffix": "bot {{name}}",
 	"pr.card.changesRequested": "Modifications demandées",
 	"pr.card.checksFailing": "Vérifications en échec",
+	"pr.card.checksFailingCount": "{{failed}}/{{total}} vérifications en échec",
+	"pr.card.checksPassedCount": "{{passed}}/{{total}} vérifications réussies",
 	"pr.card.checksLoading": "Vérification de la possibilité de fusion",
 	"pr.card.checksPassing": "Vérifications réussies",
 	"pr.card.checksPending": "Vérifications en cours",

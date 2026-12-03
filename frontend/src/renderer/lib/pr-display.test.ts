@@ -23,6 +23,7 @@ import {
 	prSummaryParts,
 	sessionBranchPR,
 	sessionPRDisplaySummaries,
+	prQuickStatus,
 } from "./pr-display";
 
 const summary = (overrides: Partial<SessionPRSummary> = {}): SessionPRSummary => ({
@@ -1404,5 +1405,24 @@ describe("samePRUrl", () => {
 		expect(samePRUrl("https://github.com/acme/repo/pull/7", "https://github.com/acme/other/pull/7")).toBe(false);
 		expect(samePRUrl("not a url 7", "also not 7")).toBe(false);
 		expect(samePRUrl(undefined, "https://github.com/acme/repo/pull/7")).toBe(false);
+	});
+});
+
+describe("prQuickStatus", () => {
+	const checks = (...statuses: SessionPRSummary["ci"]["checks"][number]["status"][]) => statuses.map((status) => ({ status }));
+
+	it("counts failing checks out of the ones that count", () => {
+		const status = prQuickStatus({ state: "open", ci: "failing" }, checks("failed", "passed", "passed", "in_progress", "skipped"));
+		expect(status.label).toBe("1/4 checks failing");
+		expect(status.className).toBe("text-error");
+	});
+
+	it("says how many checks passed while they run", () => {
+		expect(prQuickStatus({ state: "open", ci: "pending" }, checks("passed", "passed", "queued", "in_progress", "skipped")).label).toBe("2/4 checks passed");
+	});
+
+	it("keeps the plain wording when the checks are not listed", () => {
+		expect(prQuickStatus({ state: "open", ci: "pending" }).label).toBe("Checks running");
+		expect(prQuickStatus({ state: "open", ci: "failing" }, []).label).toBe("Checks failing");
 	});
 });
