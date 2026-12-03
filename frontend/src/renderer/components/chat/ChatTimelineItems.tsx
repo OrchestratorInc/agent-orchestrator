@@ -3261,6 +3261,8 @@ function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 	// A choice made on the live row carries over when the call moves up from there.
 	const stepChoices = useContext(LiveStepChoices);
 	const revealed = useContext(RevealedChatActivity) === activity.id;
+	// One array per activity, so the thumbnail row's memo holds across renders.
+	const single = useMemo(() => [activity], [activity]);
 	const [open, setOpen] = useState(() => stepChoices?.get(activity.id) ?? revealed);
 	useEffect(() => {
 		if (revealed) setOpen(true);
@@ -3291,7 +3293,7 @@ function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 
 	return (
 		<div className="min-w-0 max-w-full" data-chat-activity-id={activity.id}>
-			<ToolImageThumbsRow activities={[activity]} onToggle={hasBody ? toggle : undefined}>
+			<ToolImageThumbsRow activities={single} onToggle={hasBody ? toggle : undefined}>
 			{(withThumbs) => (
 			<Pressable
 				onClick={toggle}

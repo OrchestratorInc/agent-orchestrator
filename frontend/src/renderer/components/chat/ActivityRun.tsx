@@ -86,10 +86,16 @@ export const ActivityRun = memo(function ActivityRun({
 
 	// A single call is its own best summary — collapsing one row into a count of
 	// one would be worse than just showing it.
-	const hierarchy = buildHierarchy(activities);
-	const nodesByActivityID = new Map(hierarchy.map((node) => [node.activity.id, node]));
-	const rootActivities = hierarchy.map((node) => node.activity);
-	const subgroups = groupSimilarActivities(rootActivities);
+	// Built once per list of activities, so each subgroup keeps the same array across
+	// renders and the memos below it (its run mark, its image thumbnails) hold.
+	const { hierarchy, nodesByActivityID, subgroups } = useMemo(() => {
+		const hierarchy = buildHierarchy(activities);
+		return {
+			hierarchy,
+			nodesByActivityID: new Map(hierarchy.map((node) => [node.activity.id, node])),
+			subgroups: groupSimilarActivities(hierarchy.map((node) => node.activity)),
+		};
+	}, [activities]);
 	const summary = summarize(activities);
 	if (activities.length === 1 && hierarchy[0]?.children.length === 0) {
 		return <ActivityRow activity={activities[0]!} />;
