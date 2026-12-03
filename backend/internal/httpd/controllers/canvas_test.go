@@ -187,7 +187,7 @@ func TestCanvasCommentRoutesPinAndResolve(t *testing.T) {
 		t.Fatalf("put = %d %s", status, body)
 	}
 	status, body := canvasCall(t, srv, http.MethodGet, "/api/v1/sessions/ao-1/canvas/frames/home", "")
-	if status != http.StatusOK || !strings.Contains(body, "<main>home</main>") || !strings.Contains(body, "ao/commentProbe") {
+	if status != http.StatusOK || !strings.Contains(body, "<main>home</main>") || !strings.Contains(body, `id="ao-theme"`) {
 		t.Fatalf("frame page lacks the render bootstrap = %d %s", status, body)
 	}
 	status, body = canvasCall(t, srv, http.MethodPost, "/api/v1/sessions/ao-1/canvas/comments",

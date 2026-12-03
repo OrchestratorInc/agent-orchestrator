@@ -210,8 +210,7 @@ func (c *SessionsController) deleteCanvasFrames(w http.ResponseWriter, r *http.R
 }
 
 // canvasFrame serves a frame's page in the render sandbox, with the theme
-// bootstrap, the way an HTML artifact is served. The bootstrap also answers
-// the canvas's element probes and design previews (render_bootstrap.js).
+// bootstrap, the way an HTML artifact is served.
 func (c *SessionsController) canvasFrame(w http.ResponseWriter, r *http.Request) {
 	if _, ok := c.canvasSession(w, r, http.MethodGet, canvasFramePath); !ok {
 		return

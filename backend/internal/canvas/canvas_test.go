@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 	"time"
 
@@ -194,6 +195,10 @@ func TestPutRestoresPagesWhenTheManifestWriteFails(t *testing.T) {
 	if _, err := store.FrameHTML(session, "b"); !errors.Is(err, ErrFrameNotFound) {
 		t.Fatalf("frame b page left behind: %v", err)
 	}
+	// The listed page was never touched, and the change's own pages are gone.
+	if names := framePages(t, dir); !slices.Equal(names, []string{"a.r1.html"}) {
+		t.Fatalf("pages after the failed put = %v", names)
+	}
 	if doc, err := store.Read(session); err != nil || doc.Revision != 1 || len(doc.Frames) != 1 {
 		t.Fatalf("canvas = %+v, %v", doc, err)
 	}
@@ -310,5 +315,74 @@ func TestMarkCommentsSentKeepsThemOpen(t *testing.T) {
 	}
 	if _, err := store.MarkCommentsSent(session, nil); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("no ids = %v", err)
+	}
+}
+
+func framePages(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(dir, "frames"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := []string{}
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	slices.Sort(names)
+	return names
+}
+
+func TestPutWritesARewriteToANewPageAndDropsTheOld(t *testing.T) {
+	store := NewStore(t.TempDir())
+	if _, _, err := store.Put(session, []FrameInput{{ID: "a", Title: ptr("A"), Width: ptr(100), Height: ptr(100), HTML: ptr("<p>one</p>")}}); err != nil {
+		t.Fatal(err)
+	}
+	// A move keeps the page file; a rewrite gets a new one.
+	if _, _, err := store.Put(session, []FrameInput{{ID: "a", X: ptr(40)}}); err != nil {
+		t.Fatal(err)
+	}
+	dir, _ := store.Dir(session)
+	if names := framePages(t, dir); !slices.Equal(names, []string{"a.r1.html"}) {
+		t.Fatalf("pages after a move = %v", names)
+	}
+	if _, _, err := store.Put(session, []FrameInput{{ID: "a", HTML: ptr("<p>two</p>")}}); err != nil {
+		t.Fatal(err)
+	}
+	if names := framePages(t, dir); !slices.Equal(names, []string{"a.r3.html"}) {
+		t.Fatalf("pages after a rewrite = %v", names)
+	}
+	if html, err := store.FrameHTML(session, "a"); err != nil || string(html) != "<p>two</p>" {
+		t.Fatalf("frame a = %q, %v", html, err)
+	}
+	if _, err := store.Delete(session, []string{"a"}); err != nil {
+		t.Fatal(err)
+	}
+	if names := framePages(t, dir); len(names) != 0 {
+		t.Fatalf("pages after delete = %v", names)
+	}
+}
+
+func TestPutReadsAndReplacesAnUnversionedPage(t *testing.T) {
+	store := NewStore(t.TempDir())
+	dir, _ := store.Dir(session)
+	// A canvas written before pages were versioned: no page in the manifest.
+	if err := os.MkdirAll(filepath.Join(dir, "frames"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	manifest := `{"revision":1,"frames":[{"id":"a","title":"A","x":0,"y":0,"width":100,"height":100,"revision":1}],"comments":[]}`
+	if err := os.WriteFile(filepath.Join(dir, "canvas.json"), []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "frames", "a.html"), []byte("<p>old</p>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if html, err := store.FrameHTML(session, "a"); err != nil || string(html) != "<p>old</p>" {
+		t.Fatalf("unversioned page = %q, %v", html, err)
+	}
+	if _, _, err := store.Put(session, []FrameInput{{ID: "a", HTML: ptr("<p>new</p>")}}); err != nil {
+		t.Fatal(err)
+	}
+	if names := framePages(t, dir); !slices.Equal(names, []string{"a.r2.html"}) {
+		t.Fatalf("pages after the rewrite = %v", names)
 	}
 }

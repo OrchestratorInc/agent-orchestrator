@@ -3,7 +3,11 @@
 // under the daemon's data directory, one folder per session:
 //
 //	<dataDir>/canvas/<sessionID>/canvas.json   the frames, their places and sizes
-//	<dataDir>/canvas/<sessionID>/frames/<id>.html
+//	<dataDir>/canvas/<sessionID>/frames/<id>.r<revision>.html   each frame's page
+//
+// A rewritten page goes to a new file and the manifest switches to it only
+// once every page of the change is written, so a failed change leaves the
+// previous pages and manifest as they were.
 //
 // The store tells subscribers when a session's canvas changes, so an open view
 // rereads it while the agent draws.
@@ -62,6 +66,17 @@ type Frame struct {
 	Height    int       `json:"height"`
 	Revision  int       `json:"revision"`
 	UpdatedAt time.Time `json:"updatedAt"`
+	// Page is the page's file under frames/. Empty on a canvas written before
+	// pages were versioned, whose page is <id>.html.
+	Page string `json:"page,omitempty"`
+}
+
+// pageFile is the frame's page under frames/.
+func (f Frame) pageFile() string {
+	if f.Page != "" {
+		return f.Page
+	}
+	return f.ID + ".html"
 }
 
 // Doc is a session's canvas. Revision counts every change to it.
@@ -187,29 +202,34 @@ func (s *Store) read(id domain.SessionID) (Doc, error) {
 }
 
 // HasFrame reports whether the canvas lists the frame. Only listed frames have
-// a readable page, so a page a failed delete left on disk is never served.
+// a readable page, so a page a failed change left on disk is never served.
 func (s *Store) HasFrame(id domain.SessionID, frameID string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.hasFrame(id, frameID)
+	_, ok, err := s.listedFrame(id, frameID)
+	return ok, err
 }
 
-func (s *Store) hasFrame(id domain.SessionID, frameID string) (bool, error) {
+func (s *Store) listedFrame(id domain.SessionID, frameID string) (Frame, bool, error) {
 	if !frameIDPattern.MatchString(frameID) {
-		return false, nil
+		return Frame{}, false, nil
 	}
 	doc, err := s.read(id)
 	if err != nil {
-		return false, err
+		return Frame{}, false, err
 	}
-	return slices.ContainsFunc(doc.Frames, func(f Frame) bool { return f.ID == frameID }), nil
+	index := slices.IndexFunc(doc.Frames, func(f Frame) bool { return f.ID == frameID })
+	if index < 0 {
+		return Frame{}, false, nil
+	}
+	return doc.Frames[index], true, nil
 }
 
 // FrameHTML returns a frame's page as the agent wrote it.
 func (s *Store) FrameHTML(id domain.SessionID, frameID string) ([]byte, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	listed, err := s.hasFrame(id, frameID)
+	frame, listed, err := s.listedFrame(id, frameID)
 	if err != nil {
 		return nil, err
 	}
@@ -220,19 +240,11 @@ func (s *Store) FrameHTML(id domain.SessionID, frameID string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	data, err := os.ReadFile(filepath.Join(dir, "frames", frameID+".html"))
+	data, err := os.ReadFile(filepath.Join(dir, "frames", frame.pageFile()))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, ErrFrameNotFound
 	}
 	return data, err
-}
-
-// FramePath is a frame's page relative to Dir, for serving it.
-func FramePath(frameID string) (string, bool) {
-	if !frameIDPattern.MatchString(frameID) {
-		return "", false
-	}
-	return "frames/" + frameID + ".html", true
 }
 
 // Put creates or updates frames in one change and returns the canvas and the
@@ -252,6 +264,11 @@ func (s *Store) Put(id domain.SessionID, inputs []FrameInput) (Doc, []string, er
 		return Doc{}, nil, err
 	}
 	now := s.now().UTC()
+	// The page each existing frame shows now, to remove once replaced.
+	before := make(map[string]string, len(doc.Frames))
+	for _, frame := range doc.Frames {
+		before[frame.ID] = frame.pageFile()
+	}
 	pages := map[string]string{}
 	ids := make([]string, 0, len(inputs))
 	for i, in := range inputs {
@@ -270,46 +287,45 @@ func (s *Store) Put(id domain.SessionID, inputs []FrameInput) (Doc, []string, er
 	if err := os.MkdirAll(filepath.Join(dir, "frames"), 0o700); err != nil {
 		return Doc{}, nil, fmt.Errorf("create canvas: %w", err)
 	}
-	// Pages and the manifest change together: if any write fails, the pages
-	// already replaced go back to what they were, so the canvas still matches
-	// its manifest.
-	var written []pageBackup
-	rollback := func() {
-		for _, page := range slices.Backward(written) {
-			if page.existed {
-				_ = writeFile(page.path, page.data)
-			} else {
-				_ = os.Remove(page.path)
-			}
+	// Each rewritten page goes to a new file named by the frame's revision, and
+	// the manifest switches to it only once every page is written. The pages
+	// the manifest lists are never touched before that, so a failed change
+	// leaves them, and the manifest, as they were.
+	var staged, replaced []string
+	discard := func() {
+		for _, name := range staged {
+			_ = os.Remove(filepath.Join(dir, "frames", name))
 		}
 	}
-	for frameID, html := range pages {
-		path := filepath.Join(dir, "frames", frameID+".html")
-		old, readErr := os.ReadFile(path)
-		if readErr != nil && !errors.Is(readErr, fs.ErrNotExist) {
-			rollback()
-			return Doc{}, nil, fmt.Errorf("write frame %s: %w", frameID, readErr)
+	for i := range doc.Frames {
+		frame := &doc.Frames[i]
+		html, ok := pages[frame.ID]
+		if !ok {
+			continue
 		}
-		if err := writeFile(path, []byte(html)); err != nil {
-			rollback()
-			return Doc{}, nil, fmt.Errorf("write frame %s: %w", frameID, err)
+		name := fmt.Sprintf("%s.r%d.html", frame.ID, frame.Revision)
+		if err := writeFile(filepath.Join(dir, "frames", name), []byte(html)); err != nil {
+			discard()
+			return Doc{}, nil, fmt.Errorf("write frame %s: %w", frame.ID, err)
 		}
-		written = append(written, pageBackup{path: path, data: old, existed: readErr == nil})
+		staged = append(staged, name)
+		if previous, existed := before[frame.ID]; existed && previous != name {
+			replaced = append(replaced, previous)
+		}
+		frame.Page = name
 	}
 	doc.Revision++
 	if err := s.write(dir, doc); err != nil {
-		rollback()
+		discard()
 		return Doc{}, nil, err
+	}
+	// The manifest no longer lists the replaced pages; a failed removal only
+	// leaves an unreadable file behind.
+	for _, name := range replaced {
+		_ = os.Remove(filepath.Join(dir, "frames", name))
 	}
 	s.notify(id)
 	return doc, ids, nil
-}
-
-// pageBackup is a frame page as it was before Put replaced it.
-type pageBackup struct {
-	path    string
-	data    []byte
-	existed bool
 }
 
 // apply validates one input and folds it into doc. It returns the frame as it
@@ -457,6 +473,12 @@ func (s *Store) Delete(id domain.SessionID, frameIDs []string) (Doc, error) {
 			return Doc{}, fmt.Errorf("%w: %q", ErrFrameNotFound, frameID)
 		}
 	}
+	var removed []string
+	for _, frame := range doc.Frames {
+		if slices.Contains(frameIDs, frame.ID) {
+			removed = append(removed, frame.pageFile())
+		}
+	}
 	doc.Frames = slices.DeleteFunc(doc.Frames, func(f Frame) bool { return slices.Contains(frameIDs, f.ID) })
 	// A deleted frame takes its comments with it.
 	doc.Comments = slices.DeleteFunc(doc.Comments, func(c Comment) bool { return slices.Contains(frameIDs, c.FrameID) })
@@ -466,8 +488,8 @@ func (s *Store) Delete(id domain.SessionID, frameIDs []string) (Doc, error) {
 	}
 	// The manifest no longer lists these frames, so their pages are unreadable
 	// even if a removal fails; a later write with the same id replaces it.
-	for _, frameID := range frameIDs {
-		_ = os.Remove(filepath.Join(dir, "frames", frameID+".html"))
+	for _, name := range removed {
+		_ = os.Remove(filepath.Join(dir, "frames", name))
 	}
 	s.notify(id)
 	return doc, nil
