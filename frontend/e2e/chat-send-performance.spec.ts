@@ -65,8 +65,10 @@ test("send in a long chat: the prompt glides up while the reply starts", async (
 	const sentAt = await page.evaluate(() => performance.now());
 	await page.keyboard.press("Enter");
 	await expect(log).toContainText("Now check the scheduler for the same race");
-	await page.waitForTimeout(Number(process.env.AO_PERF_WINDOW_MS ?? 2_000));
-	const result = await stopFrameRecording(page, sentAt);
+	// The window runs from Enter, so a slow send's assertion does not lengthen its sample.
+	const until = sentAt + Number(process.env.AO_PERF_WINDOW_MS ?? 2_000);
+	await page.waitForFunction((deadline) => performance.now() >= deadline, until, { polling: 50 });
+	const result = await stopFrameRecording(page, sentAt, until);
 	if (profileDir) {
 		const { profile } = await cdp.send("Profiler.stop");
 		await mkdir(profileDir, { recursive: true });

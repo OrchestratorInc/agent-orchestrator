@@ -200,18 +200,20 @@ export async function startFrameRecording(page: Page) {
 	});
 }
 
-export async function stopFrameRecording(page: Page, from: number) {
-	return page.evaluate((from) => {
+/** Summarises the samples recorded in [from, to], so every run measures the same window. */
+export async function stopFrameRecording(page: Page, from: number, to: number) {
+	return page.evaluate(({ from, to }) => {
 		const w = window as unknown as { __sendBench: { frames: number[]; loafs: { start: number; duration: number; blocking: number; scripts: { source: string; duration: number }[] }[]; stop: boolean; scroll: number[] } };
 		const bench = w.__sendBench;
 		bench.stop = true;
-		const frames = bench.frames.filter((t) => t >= from);
+		const frames = bench.frames.filter((t) => t >= from && t <= to);
 		const gaps = frames.slice(1).map((t, i) => t - frames[i]!);
 		const sorted = [...gaps].sort((a, b) => a - b);
-		const loafs = bench.loafs.filter((l) => l.start >= from - 50);
+		const loafs = bench.loafs.filter((l) => l.start >= from - 50 && l.start <= to);
 		const scripts = new Map<string, number>();
 		for (const loaf of loafs) for (const s of loaf.scripts) scripts.set(s.source, (scripts.get(s.source) ?? 0) + s.duration);
 		return {
+			windowMs: Math.round(to - from),
 			addedElements: (bench as unknown as { added: number }).added,
 			removedElements: (bench as unknown as { removed: number }).removed,
 			bigMutations: (bench as unknown as { inserts: string[] }).inserts.slice(0, 30),
@@ -225,5 +227,5 @@ export async function stopFrameRecording(page: Page, from: number) {
 			blockingMs: Math.round(loafs.reduce((sum, l) => sum + l.blocking, 0)),
 			topScripts: [...scripts].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([source, ms]) => `${Math.round(ms)}ms ${source}`),
 		};
-	}, from);
+	}, { from, to });
 }
