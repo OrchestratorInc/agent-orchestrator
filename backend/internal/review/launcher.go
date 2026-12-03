@@ -691,7 +691,7 @@ func (l *agentLauncher) gateDeferredTask(ctx context.Context, reviewer ports.Rev
 	if err != nil {
 		return fmt.Errorf("reviewer prompt readiness: %w", err)
 	}
-	if len(hints.Patterns) == 0 || hints.Timeout <= 0 {
+	if (len(hints.Patterns) == 0 && hints.MatchRenderedScreen == nil) || hints.Timeout <= 0 {
 		return nil
 	}
 	pendingCtx, delivery := l.pending.start(context.WithoutCancel(ctx), handle.ID, "", "", nil)
@@ -718,7 +718,7 @@ func (l *agentLauncher) deliverInitialMessage(ctx context.Context, reviewer port
 	if err := sleepContext(ctx, hints.InitialDelay); err != nil {
 		return fmt.Errorf("reviewer prompt readiness: %w", err)
 	}
-	if len(hints.Patterns) > 0 && hints.Timeout > 0 {
+	if (len(hints.Patterns) > 0 || hints.MatchRenderedScreen != nil) && hints.Timeout > 0 {
 		started := time.Now()
 		wait := hints.Timeout
 		capped := false
@@ -730,7 +730,7 @@ func (l *agentLauncher) deliverInitialMessage(ctx context.Context, reviewer port
 				wait, capped = max(remaining, 0), true
 			}
 		}
-		ready, err := l.waitForPromptReadiness(ctx, handle, hints, wait)
+		ready, err := l.waitForPromptReadiness(ctx, handle, reviewerHandleID(workerID), hints, wait)
 		if err != nil && (!capped || !promptUndeliverable(err)) {
 			return fmt.Errorf("reviewer prompt readiness: %w", err)
 		}
@@ -758,7 +758,7 @@ func (l *agentLauncher) deliverWhenReady(ctx context.Context, delivery *pendingD
 	if err := sleepContext(ctx, delay); err != nil {
 		return
 	}
-	if _, err := l.waitForPromptReadiness(ctx, handle, hints, wait); err != nil {
+	if _, err := l.waitForPromptReadiness(ctx, handle, reviewerHandleID(workerID), hints, wait); err != nil {
 		if promptUndeliverable(err) {
 			if unsent, held := l.pending.abandon(handle.ID, delivery); held && l.deliveryFailed != nil {
 				slog.Default().WarnContext(ctx, "reviewer review task not delivered", "handle", handle.ID, "launch", launchID, "err", err)
@@ -1025,7 +1025,7 @@ func (p *pendingDeliveries) finish(handleID string, delivery *pendingDelivery) {
 // waitForPromptReadiness polls for a readiness marker for at most wait and
 // reports whether it appeared. When the wait ends without it, a reviewer whose
 // hints set RequireReady gets errReviewerPromptNotReady instead of false.
-func (l *agentLauncher) waitForPromptReadiness(ctx context.Context, handle ports.RuntimeHandle, hints ports.PromptReadinessHints, wait time.Duration) (bool, error) {
+func (l *agentLauncher) waitForPromptReadiness(ctx context.Context, handle ports.RuntimeHandle, reviewerID string, hints ports.PromptReadinessHints, wait time.Duration) (bool, error) {
 	poll := hints.PollInterval
 	if poll <= 0 {
 		poll = 200 * time.Millisecond
@@ -1040,11 +1040,17 @@ func (l *agentLauncher) waitForPromptReadiness(ctx context.Context, handle ports
 	defer ticker.Stop()
 	blocked := false
 	for {
-		output, err := l.readinessOutput(ctx, handle, lines, hints.RenderedScreen)
+		output, err := l.readinessOutput(ctx, handle, lines, hints.RenderedScreen || hints.MatchRenderedScreen != nil, hints.MatchRenderedScreen != nil)
 		if err == nil {
 			blocked = outputContainsWrapped(output, hints.BlockingPatterns)
-			if !blocked && outputContainsAny(output, hints.Patterns) {
-				return true, nil
+			if !blocked {
+				if hints.MatchRenderedScreen != nil {
+					if hints.MatchRenderedScreen(reviewerID, readinessOutputEscape.ReplaceAllString(output, "")) {
+						return true, nil
+					}
+				} else if outputContainsAny(output, hints.Patterns) {
+					return true, nil
+				}
 			}
 		}
 		select {
@@ -1125,7 +1131,12 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 // Full-screen TUIs rarely end a line, so their current screen never reaches
 // the raw ring's completed lines; runtimes without a rendered view fall back
 // to raw output.
-func (l *agentLauncher) readinessOutput(ctx context.Context, handle ports.RuntimeHandle, lines int, rendered bool) (string, error) {
+func (l *agentLauncher) readinessOutput(ctx context.Context, handle ports.RuntimeHandle, lines int, rendered, requireRendered bool) (string, error) {
+	if requireRendered {
+		if reader, ok := l.runtime.(ports.StyledTerminalViewportReader); ok {
+			return reader.GetStyledViewport(ctx, handle, lines)
+		}
+	}
 	if rendered {
 		if reader, ok := l.runtime.(ports.StyledTerminalOutputReader); ok {
 			output, err := reader.GetStyledOutput(ctx, handle, lines)
@@ -1133,6 +1144,9 @@ func (l *agentLauncher) readinessOutput(ctx context.Context, handle ports.Runtim
 				return output, err
 			}
 		}
+	}
+	if requireRendered {
+		return "", ports.ErrStyledTerminalOutputUnavailable
 	}
 	return l.runtime.GetOutput(ctx, handle, lines)
 }
@@ -1282,7 +1296,24 @@ func (l *agentLauncher) Notify(ctx context.Context, handleID string, spec Launch
 	if l.pending.enqueue(handleID, taskKey(spec), msg, taskRunIDs(spec)) {
 		return nil
 	}
-	if err := l.runtime.SendMessage(ctx, ports.RuntimeHandle{ID: handleID}, msg); err != nil {
+	handle := ports.RuntimeHandle{ID: handleID}
+	if provider, ok := reviewer.(ports.ReviewerPromptReadinessProvider); ok {
+		hints, err := provider.ReviewPromptReadinessHints(ctx)
+		if err != nil {
+			return fmt.Errorf("reviewer prompt readiness: %w", err)
+		}
+		// An absent startup gate says nothing about the currently selected agent.
+		// In particular, an empty deferred gate can expire before Notify arrives.
+		if hints.RequireReady && hints.MatchRenderedScreen != nil {
+			lock := l.pending.handleLock(handleID)
+			lock.Lock()
+			defer lock.Unlock()
+			if _, err := l.waitForPromptReadiness(ctx, handle, reviewerHandleID(spec.WorkerID), hints, 0); err != nil {
+				return fmt.Errorf("reviewer prompt readiness: %w", err)
+			}
+		}
+	}
+	if err := l.runtime.SendMessage(ctx, handle, msg); err != nil {
 		return fmt.Errorf("notify reviewer: %w", err)
 	}
 	return nil

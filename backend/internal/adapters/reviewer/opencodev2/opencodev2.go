@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -31,11 +32,6 @@ var _ ports.Reviewer = (*Reviewer)(nil)
 var _ ports.ReviewerCanceller = (*Reviewer)(nil)
 var _ ports.ReviewerRestorer = (*Reviewer)(nil)
 var _ ports.ReviewerPromptReadinessProvider = (*Reviewer)(nil)
-
-// reviewerAgentMarker is how the OpenCode 2 TUI footer names AO's reviewer
-// agent (ao-review-<worker>) once the inline config has loaded. Before that,
-// the footer names OpenCode's built-in default agent.
-var reviewerAgentMarker = workeragent.AgentLabel("ao-review-")
 
 // reviewerReadinessTimeout bounds the wait for the reviewer agent. A busy
 // machine can take tens of seconds to start OpenCode 2; the launcher caps the
@@ -102,12 +98,12 @@ func (r *Reviewer) ReviewPromptReadinessHints(ctx context.Context) (ports.Prompt
 		return ports.PromptReadinessHints{}, err
 	}
 	return ports.PromptReadinessHints{
-		InitialDelay:     500 * time.Millisecond,
-		Patterns:         []string{reviewerAgentMarker},
-		BlockingPatterns: []string{workeragent.NoProviderSelected},
-		PollInterval:     250 * time.Millisecond,
-		Timeout:          reviewerReadinessTimeout,
-		Lines:            200,
+		InitialDelay:        500 * time.Millisecond,
+		MatchRenderedScreen: matchReviewerFooter,
+		BlockingPatterns:    []string{workeragent.NoProviderSelected},
+		PollInterval:        250 * time.Millisecond,
+		Timeout:             reviewerReadinessTimeout,
+		Lines:               200,
 		// The marker is the only evidence the inline config loaded. Without
 		// it the task could start on OpenCode's default agent, with neither
 		// the configured model nor the reviewer's deny-all permissions, in
@@ -117,6 +113,54 @@ func (r *Reviewer) ReviewPromptReadinessHints(ctx context.Context) (ports.Prompt
 		// so only the rendered screen shows it.
 		RenderedScreen: true,
 	}, nil
+}
+
+// The centered OpenCode home can show multiple status segments before its
+// version (MCP, plugin failures, and extension text). Only accept text ahead
+// of the version on a marked status row, not an unrelated version suffix.
+var reviewerHomeVersionFooter = regexp.MustCompile(`^(?:⊙[ \t]+[^\r\n]+[ \t]+)?v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$`)
+
+// At 44–63 columns OpenCode 2.4.1 drops the version and command hints.
+// Without the version, require the exact shape of the built-in counters.
+const (
+	reviewerHomeMCPCount    = `⊙[ \t]+\d+[ \t]+MCP(?:[ \t]+failed)?`
+	reviewerHomePluginCount = `⊙[ \t]+\d+[ \t]+plugins?[ \t]+failed`
+)
+
+var reviewerHomeCompactFooter = regexp.MustCompile(`^(?:` + reviewerHomeMCPCount + `(?:[ \t]+` + reviewerHomePluginCount + `)?|` + reviewerHomePluginCount + `)$`)
+
+func matchReviewerHomeFooter(row string) bool {
+	row = strings.TrimSpace(row)
+	return reviewerHomeVersionFooter.MatchString(row) || reviewerHomeCompactFooter.MatchString(row)
+}
+
+// matchReviewerFooter recognizes the actual prompt metadata row, which sits
+// immediately above the bottom edge of the prompt box. A previous turn's
+// label is not proof that its agent is still selected. Look only at the
+// last prompt box in the current viewport; the fresh home screen centers it.
+func matchReviewerFooter(reviewerID, screen string) bool {
+	agent := workeragent.SessionAgentLabel(reviewerID)
+	lines := strings.Split(strings.TrimRight(screen, " \t\r\n"), "\n")
+	for i := len(lines) - 1; i > 0; i-- {
+		edge := strings.TrimLeft(lines[i], " \t")
+		if !strings.HasPrefix(edge, "╹▀") {
+			continue
+		}
+		if i < len(lines)-8 && !matchReviewerHomeFooter(lines[len(lines)-1]) {
+			return false
+		}
+		row := strings.TrimLeft(lines[i-1], " \t")
+		if len(lines[i])-len(edge) != len(lines[i-1])-len(row) {
+			return false
+		}
+		body, ok := strings.CutPrefix(row, "┃")
+		if !ok {
+			return false
+		}
+		name, model, ok := strings.Cut(strings.TrimSpace(body), "·")
+		return ok && strings.TrimSpace(name) == agent && strings.TrimSpace(model) != ""
+	}
+	return false
 }
 
 // ReviewMessage returns the centrally-authored task for an existing pane.
