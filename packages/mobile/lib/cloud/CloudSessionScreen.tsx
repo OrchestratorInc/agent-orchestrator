@@ -572,6 +572,13 @@ export function CloudSessionScreen({ sessionId }: { sessionId: string }) {
 	// One notice, in the order the desktop shows them (the shared model): Paused
 	// or Waking up is never hidden by a failure, which the chat's checklist shows.
 	const sessionNotice = cloudSessionNotice(session, { wake: wake.phase, checklistShowsWorkspaceFailure: checklist });
+	// The agent is on its way (waking, being created, starting, or retrying its
+	// start): as on the desktop, the composer shimmers and says a message waits
+	// for it, rather than a banner over the conversation.
+	// Only where the composer shows: the terminal, and a chat still loading, keep the banner.
+	const composerShown = current === "chat" && Boolean(snapshot);
+	const agentOnItsWay = sessionNotice?.kind === "waking" || sessionNotice?.kind === "retrying" || (sessionNotice?.kind === "stage" && Boolean(stageTitle));
+	const queuePlaceholder = agentOnItsWay ? `Queued until ${cloudAgentLabel(harness)} is ready` : undefined;
 	const retryAction = busyAction === "retry" ? "Retrying…" : "Retry";
 	const failureBody = (message: string, detail: string | undefined) => [message, detail?.slice(-200)].filter(Boolean).join(" ");
 
@@ -585,7 +592,7 @@ export function CloudSessionScreen({ sessionId }: { sessionId: string }) {
 				<InlineBanner tone="warning" icon="timer" title="Paused: usage limit reached" body={[wake.message, wake.reset].filter(Boolean).join(" ")} action="Try again" onPress={conversation.retryWake} />
 			) : sessionNotice?.kind === "wake_failed" && wake.phase === "failed" ? (
 				<InlineBanner tone="danger" icon="warning" title="Couldn't wake this session" body={wake.message} action="Retry" onPress={conversation.retryWake} />
-			) : sessionNotice?.kind === "waking" ? (
+			) : sessionNotice?.kind === "waking" && !composerShown ? (
 				<InlineBanner tone="muted" icon="busy" title="Waking up" body="Starting its sandbox so the agent can continue." />
 			) : sessionNotice?.kind === "paused" ? (
 				<InlineBanner tone="muted" icon="idle" title="Paused" body="It wakes when you send a message." />
@@ -599,7 +606,7 @@ export function CloudSessionScreen({ sessionId }: { sessionId: string }) {
 				// A first start reads as the checklist; only a retry's reason joins it.
 				checklist ? <InlineBanner tone="muted" icon="busy" title="Still starting" body={sessionNotice.problem.message} />
 					: <InlineBanner tone="muted" icon="busy" title={stageTitle ?? "Starting"} body={sessionNotice.problem.message} />
-			) : sessionNotice?.kind === "stage" && stageTitle && !checklist ? (
+			) : sessionNotice?.kind === "stage" && stageTitle && !checklist && !composerShown ? (
 				<InlineBanner tone="muted" icon="busy" title={stageTitle} body="Messages you send now are delivered once the agent is ready." />
 			) : null}
 			{switchActive && !switchCardShown ? (
@@ -785,6 +792,8 @@ export function CloudSessionScreen({ sessionId }: { sessionId: string }) {
 					fieldGrowth={composerFieldGrowth}
 					dockRiseOverride={chatKeyboard.dockRiseOverride}
 					startingAgentName={startingAgentName}
+					starting={agentOnItsWay}
+					queuePlaceholder={queuePlaceholder}
 					fileUploads={attachmentLimit ? { maxBytes: attachmentLimit } : undefined}
 					attachmentsUnavailable={!attachmentLimit}
 					changes={changeSummary?.files ? { ...changeSummary, onOpen: filesNavigation.openChanges } : undefined}
