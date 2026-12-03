@@ -288,6 +288,7 @@ describe("plan", () => {
 						? { spansTurns: true, superseded: true, steps: [done("Read the logs")] }
 						: { spansTurns: true, steps: [done("Read the logs"), done("Fix the build"), done("Ship it")] },
 			})),
+			// Snapshots arrive in sequence order; the row sits between the two turns.
 			items: [
 				...chatFixture.items,
 				{
@@ -301,7 +302,7 @@ describe("plan", () => {
 					detail: { event: "plan" as const, spansTurns: true, superseded: true, steps: [done("Read the logs"), done("Fix the build")] },
 					createdAt: new Date().toISOString(),
 				},
-			],
+			].sort((a, b) => a.sequence - b.sequence),
 		};
 		render(<ChatWorkspace snapshot={between} />);
 		expect(screen.getAllByRole("region", { name: "Agent plan" })).toHaveLength(3);
