@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	rrule "github.com/teambition/rrule-go"
 )
 
 // Removing the exactly-one schedule-input guard must make this test fail; an
@@ -303,6 +305,24 @@ func TestCronStepRebasesOntoNewTimezoneClock(t *testing.T) {
 	moved, err := CanonicalizeSchedule(ScheduleInput{RRule: original.RRuleText, Timezone: "Asia/Kolkata", AnchorTimezone: "UTC"}, now)
 	if err != nil {
 		t.Fatalf("CanonicalizeSchedule(rebase): %v", err)
+	}
+	// Hourly rules keep their anchor instant when they change zone. Kolkata's
+	// +05:30 offset is a multiple of 15 minutes, so the runs below cannot tell a
+	// kept instant from a kept wall-clock time; the anchor itself must match.
+	originalOption, err := rrule.StrToROptionInLocation(original.RRuleText, time.UTC)
+	if err != nil {
+		t.Fatalf("parse original rule: %v", err)
+	}
+	kolkata, err := time.LoadLocation("Asia/Kolkata")
+	if err != nil {
+		t.Fatalf("load Asia/Kolkata: %v", err)
+	}
+	movedOption, err := rrule.StrToROptionInLocation(moved.RRuleText, kolkata)
+	if err != nil {
+		t.Fatalf("parse moved rule: %v", err)
+	}
+	if !movedOption.Dtstart.Equal(originalOption.Dtstart) {
+		t.Fatalf("moved DTSTART = %s, want the original anchor instant %s", movedOption.Dtstart.UTC(), originalOption.Dtstart.UTC())
 	}
 	// 10:07 UTC is 15:37 IST; next is 15:45 IST = 10:15 UTC, then 16:00 IST = 10:30 UTC.
 	want := []time.Time{

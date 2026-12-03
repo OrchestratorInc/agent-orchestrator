@@ -307,10 +307,14 @@ export type ScheduleSummary =
  * Summarizes a daemon RRULE (optionally with a DTSTART line) for display.
  * Rules with an interval, or day lists AO does not author, fall back to
  * `other` with only their frequency so the list never claims a cadence
- * the scheduler will not follow.
+ * the scheduler will not follow. Rules with several hours or minutes fall
+ * back to `other` with no frequency at all.
  */
 export function describeSchedule(rruleText: string): ScheduleSummary {
 	const parts = parseRRuleParts(rruleText);
+	// Several hours or minutes (cron steps such as */15 or 0 */2) fire at times
+	// no single cadence or clock time describes, so claim neither.
+	if (parts.BYHOUR?.includes(",") || parts.BYMINUTE?.includes(",")) return { kind: "other", frequency: null, time: null };
 	const frequency = parts.FREQ?.toLowerCase() || null;
 	const time = parts.BYHOUR !== undefined && parts.BYMINUTE !== undefined ? parseHourMinute(parts.BYHOUR, parts.BYMINUTE) : null;
 	const simple = !parts.INTERVAL || parts.INTERVAL === "1";
