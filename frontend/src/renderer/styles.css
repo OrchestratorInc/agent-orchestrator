@@ -6193,7 +6193,7 @@ html[data-shell-linux] body > .files-popout-overlay {
 	padding-inline: var(--space-1);
 	pointer-events: none;
 	font-size: var(--font-size-sm);
-	line-height: 1;
+	line-height: 16px;
 }
 
 .browser-panel__annotation-status-dot {

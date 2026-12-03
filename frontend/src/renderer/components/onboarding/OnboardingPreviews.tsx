@@ -915,7 +915,7 @@ function SessionTopbar({ title, provider, actions }: { title?: string; provider?
 										<div className="flex w-max items-stretch">
 											<div className="flex shrink-0 self-stretch">
 												<span className="group relative inline-flex h-full min-w-shell-tab-min max-w-shell-tab-max shrink-0 self-stretch items-center border-r border-border bg-overlay text-foreground">
-													<button type="button" tabIndex={-1} className="inline-flex h-full min-w-0 flex-1 items-center gap-2 px-2 text-left text-control leading-none">
+													<button type="button" tabIndex={-1} className="inline-flex h-full min-w-0 flex-1 items-center gap-2 px-2 text-left text-control leading-4">
 														<span className="pointer-events-none grid size-icon-base shrink-0 place-items-center">
 															{provider ? <AgentAvatar provider={provider} decorative className="size-icon-sm!" /> : null}
 														</span>
@@ -1016,7 +1016,7 @@ function ComposerToolbar({
 									<button
 										type="button"
 										tabIndex={-1}
-										className={cn(OPTION_TRIGGER_CLASS, "h-7 gap-1.5 bg-transparent rounded-lg px-2 text-[12px]! leading-none text-foreground data-[state=open]:bg-interactive-active")}
+										className={cn(OPTION_TRIGGER_CLASS, "h-7 gap-1.5 bg-transparent rounded-lg px-2 text-[12px]! leading-4 text-foreground data-[state=open]:bg-interactive-active")}
 										data-state={menuOpen ? "open" : "closed"}
 									>
 										<AgentAvatar provider={agent.id} decorative className="size-icon-base shrink-0 size-3.5" />
@@ -1028,7 +1028,7 @@ function ComposerToolbar({
 							) : null}
 						</div>
 						<div className="flex h-7 shrink-0 items-center gap-1">
-							<button type="button" tabIndex={-1} className={cn(OPTION_TRIGGER_CLASS, "h-7 gap-1 bg-transparent rounded-lg text-xs! leading-none text-muted-foreground px-2")}>
+							<button type="button" tabIndex={-1} className={cn(OPTION_TRIGGER_CLASS, "h-7 gap-1 bg-transparent rounded-lg text-xs! leading-4 text-muted-foreground px-2")}>
 								<ShieldCheck className="size-3.5 shrink-0" aria-hidden="true" />
 								<span className="min-w-0 max-w-[16ch] truncate">{permission}</span>
 							</button>
@@ -1381,7 +1381,7 @@ export function PreviewNewChat({
 									</div>
 								</div>
 								<div className="chat-composer-tray flex items-center">
-									<button type="button" tabIndex={-1} className="group/settings-option-trigger settings-option-trigger max-w-full min-w-0 h-7 gap-1 bg-transparent rounded-lg px-3 text-xs! leading-none text-muted-foreground w-fit shrink-0">
+									<button type="button" tabIndex={-1} className="group/settings-option-trigger settings-option-trigger max-w-full min-w-0 h-7 gap-1 bg-transparent rounded-lg px-3 text-xs! leading-4 text-muted-foreground w-fit shrink-0">
 										<span className="inline-flex min-w-0 items-center gap-1.5">
 											<Folder className="shrink-0 size-3.5 text-muted-foreground" aria-hidden="true" />
 											<span className="min-w-0 truncate">{project}</span>
