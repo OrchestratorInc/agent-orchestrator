@@ -766,68 +766,62 @@ func TestASettingsChangeWaitsForTheNextMessage(t *testing.T) {
 	}
 }
 
-// A role change waits for the user's next message like any settings change,
-// and that message carries the new role.
-func TestRoleChangeRidesOnTheNextMessage(t *testing.T) {
-	svc, _, sessions := newTestService(t)
+// Every bot is an Orchestrator: a new bot gets the role without asking, its
+// home session's context renders the Orchestrator template, and the retired
+// roles are refused.
+func TestEveryBotIsAnOrchestrator(t *testing.T) {
+	svc, _, _ := newTestService(t)
 	ctx := context.Background()
 	bot, err := svc.Create(ctx, CreateInput{Name: "b", Repos: []RepoInput{{Path: "/src/web"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	settings := bot.Settings
-	settings.Role = domain.BotRoleCustom
-	settings.RoleDetail = "Fix flaky tests"
-	updated, err := svc.Update(ctx, bot.ID, UpdateInput{Settings: &settings})
-	if err != nil {
+	if bot.Settings.Role != domain.BotRoleOrchestrator {
+		t.Fatalf("role = %q, want orchestrator by default", bot.Settings.Role)
+	}
+	rules := bot.Settings
+	rules.Rules = "Small PRs."
+	if _, err := svc.Update(ctx, bot.ID, UpdateInput{Settings: &rules}); err != nil {
 		t.Fatal(err)
 	}
-	if updated.Settings.Role != domain.BotRoleCustom || updated.Settings.RoleDetail != "Fix flaky tests" {
-		t.Fatalf("settings = %+v", updated.Settings)
-	}
-	if len(sessions.sent[bot.HomeSessionID]) != 0 {
-		t.Fatalf("role change sent a message: %q", sessions.sent[bot.HomeSessionID])
-	}
 	text, _, err := svc.PrepareTurnContext(ctx, bot.HomeSessionID)
-	if err != nil || !strings.Contains(text, "The user set your role in their own words") || !strings.Contains(text, "Fix flaky tests") {
+	if err != nil || !strings.Contains(text, "## Your Role: Orchestrator") {
 		t.Fatalf("next message context = %q, %v", text, err)
 	}
-	bad := updated.Settings
-	bad.Role = domain.BotRoleCustom
-	bad.RoleDetail = ""
-	if _, err := svc.Update(ctx, bot.ID, UpdateInput{Settings: &bad}); !errors.Is(err, domain.ErrInvalidBotSettings) {
-		t.Fatalf("custom role without text err = %v", err)
-	}
-	removed := updated.Settings
-	removed.Role = "specialist"
-	if _, err := svc.Update(ctx, bot.ID, UpdateInput{Settings: &removed}); !errors.Is(err, domain.ErrInvalidBotSettings) {
-		t.Fatalf("specialist role err = %v, want invalid settings", err)
-	}
-	if _, err := svc.Create(ctx, CreateInput{Name: "s", Settings: removed, Repos: []RepoInput{{Path: "/src/web"}}}); !errors.Is(err, domain.ErrInvalidBotSettings) {
-		t.Fatalf("create with specialist err = %v, want invalid settings", err)
+	for _, role := range []domain.BotRole{"quick", "custom", "specialist"} {
+		retired := bot.Settings
+		retired.Role = role
+		if _, err := svc.Update(ctx, bot.ID, UpdateInput{Settings: &retired}); !errors.Is(err, domain.ErrInvalidBotSettings) {
+			t.Fatalf("update to %s err = %v, want invalid settings", role, err)
+		}
+		if _, err := svc.Create(ctx, CreateInput{Name: "s", Settings: retired, Repos: []RepoInput{{Path: "/src/web"}}}); !errors.Is(err, domain.ErrInvalidBotSettings) {
+			t.Fatalf("create with %s err = %v, want invalid settings", role, err)
+		}
 	}
 }
 
-// A bot stored with the removed Specialist role can still be renamed (and so
-// deleted, which renames it first): an edit that sends no settings drops it.
-func TestUpdateDropsARetiredRoleItDidNotSend(t *testing.T) {
-	svc, store, _ := newTestService(t)
-	ctx := context.Background()
-	bot, err := svc.Create(ctx, CreateInput{Name: "b", Repos: []RepoInput{{Path: "/src/web"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	legacy := store.bots[bot.ID]
-	legacy.Settings.Role = "specialist"
-	legacy.Settings.RoleDetail = "Fix flaky tests"
-	store.bots[bot.ID] = legacy
-	name := "renamed"
-	updated, err := svc.Update(ctx, bot.ID, UpdateInput{Name: &name})
-	if err != nil {
-		t.Fatalf("rename a legacy specialist bot: %v", err)
-	}
-	if updated.Settings.Role != "" || updated.Settings.RoleDetail != "" {
-		t.Fatalf("settings = %+v, want the retired role dropped", updated.Settings)
+// A bot stored with a retired role can still be renamed (and so deleted,
+// which renames it first): an edit that sends no settings makes it an
+// Orchestrator.
+func TestUpdateReplacesARetiredRoleItDidNotSend(t *testing.T) {
+	for _, role := range []domain.BotRole{"specialist", "quick", "custom"} {
+		svc, store, _ := newTestService(t)
+		ctx := context.Background()
+		bot, err := svc.Create(ctx, CreateInput{Name: "b", Repos: []RepoInput{{Path: "/src/web"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		legacy := store.bots[bot.ID]
+		legacy.Settings.Role = role
+		store.bots[bot.ID] = legacy
+		name := "renamed"
+		updated, err := svc.Update(ctx, bot.ID, UpdateInput{Name: &name})
+		if err != nil {
+			t.Fatalf("rename a legacy %s bot: %v", role, err)
+		}
+		if updated.Settings.Role != domain.BotRoleOrchestrator {
+			t.Fatalf("%s: role = %q, want orchestrator", role, updated.Settings.Role)
+		}
 	}
 }
 

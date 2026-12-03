@@ -21036,10 +21036,6 @@ components:
         role:
           enum:
           - orchestrator
-          - quick
-          - custom
-          type: string
-        roleDetail:
           type: string
         rules:
           type: string
