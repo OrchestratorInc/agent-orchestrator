@@ -3782,6 +3782,26 @@ describe("Sidebar", () => {
 		await waitFor(() => expect(screen.queryByTestId("board-session-card")).not.toBeInTheDocument());
 	});
 
+	it("still opens a PR from the preview card in the browser on a modified click", async () => {
+		const user = userEvent.setup();
+		useUiStore.setState({ developerMode: true, prView: true });
+		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+		renderSidebar({
+			workspaces: [
+				{ ...workspace, sessions: [{ ...session, id: "proj-1-pr", title: "pr task", status: "working", prs: [sidebarPR()] }] },
+			],
+		});
+
+		resetSessionPreviewWarmth();
+		await user.hover(screen.getByLabelText("Open pr task"));
+		const card = await screen.findByTestId("board-session-card");
+		const tabs = renderHook(() => usePRTabs("proj-1-pr"));
+		fireEvent.click(within(card).getByRole("link", { name: /PR #7/ }), { metaKey: true });
+
+		await waitFor(() => expect(openExternal).toHaveBeenCalledWith(sidebarPR().url));
+		expect(tabs.result.current.open).toEqual([]);
+	});
+
 	it("shows only the last row's preview after a quick sweep across cold rows", async () => {
 		const user = userEvent.setup();
 		renderSidebar({

@@ -198,11 +198,15 @@ function SessionCardLink(props: ExternalLinkProps) {
 			href={props.href}
 			noHoverPreview
 			onClick={(event) => {
-				event.preventDefault();
 				event.stopPropagation();
+				// A modified click still goes to the browser, as on any other link.
+				if (event.metaKey || event.ctrlKey || event.altKey) return;
+				event.preventDefault();
 				open(props.section);
 			}}
 			onPointerDown={(event) => event.stopPropagation()}
+			rel="noopener noreferrer"
+			target="_blank"
 			title={props.title}
 		>
 			{props.children}
