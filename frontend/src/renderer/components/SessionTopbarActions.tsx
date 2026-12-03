@@ -34,6 +34,7 @@ import { Button, GHOST_PILL_CLASS } from "./ui/button";
 import { TopbarActionError } from "./TopbarActionError";
 import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiveDialog";
 import { TopbarOpenEditorButton } from "./TopbarOpenEditorButton";
+import { ContinueInCloudButton } from "./cloud-suggestions/ContinueInCloudButton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { CueRunMenu } from "./chat/CueRunMenu";
 import { captureTopbarAction } from "../lib/topbar-telemetry";
@@ -180,6 +181,8 @@ export function SessionTopbarActions({
 					</span>
 				</>
 			) : null}
+			{/* A running local worker moves to Orchestrator Cloud in one click. */}
+			{session && !hostId && !isOrchestrator && project?.kind !== CLOUD_PROJECT_KIND ? <ContinueInCloudButton session={session} /> : null}
 			{/* Cloud sessions have no local workspace to hand off to an editor: the
 			    local daemon has never heard of them, so querying it just surfaces
 			    its 404 as a confusing "Unknown session" error (see workspace.ts's

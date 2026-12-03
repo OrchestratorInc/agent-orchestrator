@@ -523,6 +523,9 @@ if (typeof window !== "undefined") {
 			set: async () => undefined,
 			setMacDifferentialUpdates: async () => undefined,
 		},
+		systemLoad: {
+			read: async () => ({ memory: { usedPct: 40, source: "free" as const }, onBattery: false, readAt: 0 }),
+		},
 		uiSettings: {
 			get: async () => ({ ...DEFAULT_UI_SETTINGS }),
 			set: async (settings) => coerceUiSettings({ ...DEFAULT_UI_SETTINGS, ...settings }),
