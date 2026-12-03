@@ -41,6 +41,20 @@ docker rm rbpoc
 
 This keeps the named profile volume and builds a new container. Expect to sign in to sites again after replacement. Use the same procedure to rotate `RB_TOKEN` or change `RB_LANG`, `RB_TZ`, `RB_SCHEME` or `RB_CHROME_LOG`. Update the token in AO when rotating it.
 
+## Windows without Docker
+
+Use Windows x64, PowerShell 7.4 or later, Go 1.27.1 or later, Git, tar and Node.js. Prepare the pinned binaries once, then run the browser as a standard Windows user.
+
+```powershell
+./windows/Prepare-Host.ps1
+$env:RB_TOKEN = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+./windows/up-host.ps1
+```
+
+Preparation verifies the same pinned downloads as the container setup and grants Chrome's sandbox read and execute access to its own binaries. Keep the launcher running while using the browser. The AO connection listens on `127.0.0.1:8080` by default and the Chromium control port listens on `127.0.0.1:9222`. Use `-Port` and `-CdpPort` to select two different free ports. Chromium does not authenticate its control port. Use a trusted host and keep both ports on loopback.
+
+The profile persists in `$env:LOCALAPPDATA\AO\remote-browser-poc`. Use `-DataDir` for a different directory. Keep that directory accessible only to the browser's Windows account and run each restart under the same account so Chromium can reuse its saved sign-in. A launcher can read the token from a private file supplied with `-TokenFile`. Give AO the same token. To update the browser binaries, stop the launcher, update the checkout, and rerun `Prepare-Host.ps1` before starting it again.
+
 ## Connect AO
 
 Set `AO_AGENT_BROWSER_URL` to the launcher's loopback HTTP URL and `AO_AGENT_BROWSER_TOKEN` to its token in the environment of the self-hosted AO daemon. Restart that daemon to pick up the settings. An AO worker can then run `ao browser snapshot` against the profile shown in the remote Browser panel.

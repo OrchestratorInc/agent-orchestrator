@@ -19,11 +19,12 @@ import (
 )
 
 var (
-	rbhost = flag.String("rbhost", "", "built rbhost.exe")
-	chrome = flag.String("chrome", "", "Chrome for Testing executable")
-	agent  = flag.String("agent-browser", "", "AO-pinned agent-browser.exe")
-	ao     = flag.String("ao", "", "AO CLI")
-	node   = flag.String("node", "node", "Node.js 22.4+")
+	hostLauncher = flag.String("host-launcher", "", "optional up-host.ps1 for testing the native launcher")
+	rbhost       = flag.String("rbhost", "", "built rbhost.exe")
+	chrome       = flag.String("chrome", "", "Chrome for Testing executable")
+	agent        = flag.String("agent-browser", "", "AO-pinned agent-browser.exe")
+	ao           = flag.String("ao", "", "AO CLI")
+	node         = flag.String("node", "node", "Node.js 22.4+")
 )
 
 func freePort(t *testing.T) string {
@@ -72,6 +73,19 @@ func TestWindowsBrowser(t *testing.T) {
 	if *rbhost == "" || *chrome == "" || *agent == "" || *ao == "" {
 		t.Fatal("specify -rbhost, -chrome, -agent-browser and -ao")
 	}
+	var powershell string
+	if *hostLauncher != "" {
+		var err error
+		powershell, err = exec.LookPath("pwsh")
+		if err != nil {
+			t.Fatal(err)
+		}
+		*hostLauncher, err = filepath.Abs(*hostLauncher)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	// Resolve tools before switching the fixture's working directory.
 	for _, tool := range []*string{rbhost, chrome, agent, ao, node} {
 		path, err := exec.LookPath(*tool)
@@ -139,6 +153,10 @@ func TestWindowsBrowser(t *testing.T) {
 	for _, phase := range []struct{ path, title string }{{"/set", "saved"}, {"/read", "persisted"}} {
 		svc := exec.Command(*rbhost, "-addr", "127.0.0.1:"+port, "-cdp-port", cdp,
 			"-data", dir, "-chrome", *chrome, "-ab", *agent, "-dsf", "1")
+		if *hostLauncher != "" {
+			svc = exec.Command(powershell, "-NoProfile", "-File", *hostLauncher,
+				"-Port", port, "-CdpPort", cdp, "-DataDir", dir)
+		}
 		svc.SysProcAttr = &syscall.SysProcAttr{CreationFlags: syscall.CREATE_NEW_PROCESS_GROUP}
 		svc.Stderr = os.Stderr
 		if err := svc.Start(); err != nil {
