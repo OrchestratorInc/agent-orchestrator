@@ -603,6 +603,9 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 	const pullRequest = href && !sessionLink && !linksImage(node) ? parsePullRequestLink(href) : undefined;
 	const text = labelText ?? hastLinkText(node);
 	const chip = pullRequest && href && text !== undefined ? pullRequestChipLabel(href, text) : undefined;
+	// A link to a workspace file reads as that file's chip, as its name in inline code does:
+	// the file's icon, then the link's words (its path, when it has none of its own).
+	const fileChip = Boolean(openInFiles && href && !sessionLink && !isWebLink(href) && !className && !chip && !linksImage(node));
 	return (
 		<AppLink
 			href={href}
@@ -640,9 +643,14 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 			}}
 			target="_blank"
 			rel="noreferrer noopener"
-			className={chip ? PULL_REQUEST_CHIP_CLASS : className ?? MARKDOWN_LINK_CLASS}
+			data-chat-chip={fileChip ? "" : undefined}
+			className={chip ? PULL_REQUEST_CHIP_CLASS : fileChip ? "group mx-0.5 inline rounded no-underline" : className ?? MARKDOWN_LINK_CLASS}
 		>
-			{chip && href ? <PullRequestChipContent href={href} repo={chip.repo} number={chip.number} /> : (
+			{chip && href ? <PullRequestChipContent href={href} repo={chip.repo} number={chip.number} /> : fileChip ? (
+				<FileChip path={filePath ?? openInFiles!}>
+					<InsideMarkdownLink.Provider value>{children}</InsideMarkdownLink.Provider>
+				</FileChip>
+			) : (
 				<>
 					{href && !sessionLink && isWebLink(href) && !linksImage(node) ? <InlineLinkFavicon href={href} /> : null}
 					<ChatImageLinkScope>

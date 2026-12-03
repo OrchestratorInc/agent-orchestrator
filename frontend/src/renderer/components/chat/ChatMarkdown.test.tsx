@@ -88,6 +88,18 @@ function renderWithSessionLinkHandler(text: string, onSessionLinkOpen: (url: str
 }
 
 describe("ChatMarkdown", () => {
+	it("draws a markdown link to a workspace file as that file's chip, and opens it in Files", async () => {
+		const onFileOpen = vi.fn();
+		renderWithLinkHandler("See [src/app.ts](src/app.ts) and [the app](src/app.ts).", vi.fn(), ["src/app.ts"], onFileOpen);
+		for (const name of ["src/app.ts", "the app"]) {
+			const link = screen.getByRole("link", { name });
+			expect(link).toHaveAttribute("data-chat-chip", "");
+			expect(link.querySelector("[data-file-icon]")).not.toBeNull();
+		}
+		await userEvent.click(screen.getByRole("link", { name: "the app" }));
+		expect(onFileOpen).toHaveBeenCalledWith("src/app.ts");
+	});
+
 	for (const streaming of [false, true]) {
 		it.each(["hello  \nneedle", "hello\\\nneedle", "hello  \n**needle**", "hello  \n\\\nneedle", "hello\nneedle", "😀  \nneedle", "```text\n  hello\n\n  needle\n```"])(`keeps find offsets across hard breaks (streaming=${streaming}): %s`, (source) => {
 			const { container } = render(<ChatMarkdown text={source} streaming={streaming} />);
