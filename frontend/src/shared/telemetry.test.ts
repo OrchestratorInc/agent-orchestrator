@@ -283,6 +283,9 @@ test("loadOrRecordFirstAppVersion does not guess for an existing install or an i
 	await utimes(path.join(dir, "telemetry_install_id"), twoDaysAgo, twoDaysAgo);
 	expect(await loadOrRecordFirstAppVersion(dir, "0.16.0")).toBeUndefined();
 	await expect(access(path.join(dir, "telemetry_first_version"))).rejects.toThrow();
+	const inAnHour = new Date(Date.now() + 3_600_000);
+	await utimes(path.join(dir, "telemetry_install_id"), inAnHour, inAnHour);
+	expect(await loadOrRecordFirstAppVersion(dir, "0.16.0")).toBeUndefined();
 
 	const fresh = await mkdtemp(path.join(os.tmpdir(), "ao-first-version-"));
 	tempDirs.push(fresh);

@@ -21,6 +21,10 @@ const firstVersionFile = "telemetry_first_version"
 // at least once, so its current version is not its first: it gets no value.
 const firstVersionWindow = 24 * time.Hour
 
+// firstVersionClockSkew is how far ahead of now a fresh install ID's timestamp
+// may read before it is treated as a wrong clock rather than a new install.
+const firstVersionClockSkew = time.Minute
+
 // firstVersionPattern keeps the value to a version-number shape (0.15.8,
 // 0.16.0-nightly.202612030602) so nothing else can ride the property.
 var firstVersionPattern = regexp.MustCompile(`^\d+\.\d+\.\d+(?:[.+-][A-Za-z0-9.+-]+)?$`)
@@ -55,7 +59,12 @@ func loadOrRecordFirstVersion(dataDir, version string, now time.Time) string {
 			return ""
 		}
 		info, err := os.Stat(filepath.Join(dataDir, installIDFile))
-		if err != nil || now.Sub(info.ModTime()) >= firstVersionWindow {
+		if err != nil {
+			return ""
+		}
+		// A timestamp well in the future proves nothing about when the install
+		// began. A just-created file can read slightly ahead of the clock.
+		if age := now.Sub(info.ModTime()); age < -firstVersionClockSkew || age >= firstVersionWindow {
 			return ""
 		}
 		// Write a complete temp file, then link it into place: the link fails if

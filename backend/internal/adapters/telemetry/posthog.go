@@ -839,9 +839,10 @@ func (s *PostHogSink) stampIdentity(props map[string]any) {
 		set["ao_cloud_user_id"] = uid
 	}
 	props["$set"] = set
-	if s.firstAppVersion != "" {
+	if s.firstAppVersion != "" && uid != "" {
 		// Set once and never overwritten, so the person keeps the release the
-		// install started on. The desktop identify() sends the same.
+		// install started on. Only for AO Cloud sign-ins, like the desktop
+		// identify() that sends the same.
 		props["$set_once"] = map[string]any{"first_app_version": s.firstAppVersion}
 	}
 	props["$unset"] = stalePersonProperties

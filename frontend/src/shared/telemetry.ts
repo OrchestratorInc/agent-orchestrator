@@ -164,6 +164,8 @@ export async function loadOrAssignExperimentCohort(dataDir: string): Promise<num
 const FIRST_VERSION_PATTERN = /^\d+\.\d+\.\d+(?:[.+-][A-Za-z0-9.+-]+)?$/;
 /** An install ID older than this predates the file and has already updated, so its first version is unknown. */
 const FIRST_VERSION_WINDOW_MS = 24 * 60 * 60 * 1000;
+/** File timestamps can run slightly ahead of Date.now(); more than this is a wrong clock. */
+const FIRST_VERSION_CLOCK_SKEW_MS = 60 * 1000;
 
 function validFirstVersion(value: string): boolean {
 	return value.length <= 64 && FIRST_VERSION_PATTERN.test(value);
@@ -192,7 +194,10 @@ export async function loadOrRecordFirstAppVersion(dataDir: string, appVersion: s
 		if (!validFirstVersion(version)) return undefined;
 		try {
 			const created = (await stat(path.join(dataDir, "telemetry_install_id"))).mtimeMs;
-			if (now - created >= FIRST_VERSION_WINDOW_MS) return undefined;
+			// A timestamp well in the future proves nothing about when the install
+			// began. A just-created file can read slightly ahead of the clock.
+			const age = now - created;
+			if (age < -FIRST_VERSION_CLOCK_SKEW_MS || age >= FIRST_VERSION_WINDOW_MS) return undefined;
 		} catch {
 			return undefined;
 		}

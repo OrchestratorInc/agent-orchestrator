@@ -51,6 +51,37 @@ func TestFirstVersionNotGuessedForExistingInstall(t *testing.T) {
 	}
 }
 
+func TestFirstVersionNotRecordedForFutureInstallID(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	writeInstallID(t, dir, now.Add(time.Hour))
+	if got := loadOrRecordFirstVersion(dir, "0.16.0", now); got != "" {
+		t.Fatalf("future install ID = %q, want unknown", got)
+	}
+}
+
+func TestPostHogGitHubOnlyInstallGetsNoFirstVersionPersonProperty(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, firstVersionFile), []byte("0.15.2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sink, err := NewPostHogSink(dir, "phc_test", "https://us.i.posthog.com", "0.16.0", "", roundTripClient(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+	}), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sink.Close(context.Background()) }()
+	sink.ident.githubLogin = "octocat"
+	props := sink.properties(ports.TelemetryEvent{Name: "ao.daemon.started", Source: "daemon"})
+	if _, ok := props["$set"]; !ok {
+		t.Fatalf("$set = missing, want the GitHub login person update")
+	}
+	if _, ok := props["$set_once"]; ok {
+		t.Fatalf("$set_once = %#v, want none without an AO Cloud sign-in", props["$set_once"])
+	}
+}
+
 func TestFirstVersionRejectsInvalidValues(t *testing.T) {
 	now := time.Now()
 	for _, version := range []string{"", "unknown", "dev", "1.2", "1.2.3 rm -rf"} {
