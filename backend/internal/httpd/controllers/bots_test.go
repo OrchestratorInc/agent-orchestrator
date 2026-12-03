@@ -163,26 +163,26 @@ func TestBotsAPI_CreatePassesDefinitionAndRepos(t *testing.T) {
 func TestBotsAPI_RolePassesThroughSettings(t *testing.T) {
 	svc := newFakeBotService()
 	bot := svc.bots["bot-1"]
-	bot.Settings.Role = domain.BotRoleCustom
-	bot.Settings.RoleDetail = "Fix flaky tests"
+	bot.Settings.Role = domain.BotRoleOrchestrator
 	svc.bots["bot-1"] = bot
 	srv := newBotTestServer(t, svc)
 
 	body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/bots",
-		`{"name":"Ship","settings":{"role":"custom","roleDetail":"Review every PR"}}`)
+		`{"name":"Ship","settings":{"role":"orchestrator"}}`)
 	if status != http.StatusCreated {
 		t.Fatalf("POST /bots = %d; body=%s", status, body)
 	}
-	if svc.created.Settings.Role != domain.BotRoleCustom || svc.created.Settings.RoleDetail != "Review every PR" {
+	if svc.created.Settings.Role != domain.BotRoleOrchestrator {
 		t.Fatalf("create settings = %+v", svc.created.Settings)
 	}
 	body, status, _ = doRequest(t, srv, http.MethodGet, "/api/v1/bots/bot-1", "")
-	if status != http.StatusOK || !strings.Contains(string(body), `"role":"custom"`) || !strings.Contains(string(body), `"roleDetail":"Fix flaky tests"`) {
+	if status != http.StatusOK || !strings.Contains(string(body), `"role":"orchestrator"`) {
 		t.Fatalf("GET bot = %d; body=%s", status, body)
 	}
-	body, status, _ = doRequest(t, srv, http.MethodPatch, "/api/v1/bots/bot-1", `{"settings":{"role":"quick"}}`)
-	if status != http.StatusOK || svc.updated.Settings == nil || svc.updated.Settings.Role != domain.BotRoleQuick {
-		t.Fatalf("PATCH role = %d %s; update = %+v", status, body, svc.updated.Settings)
+	// A custom role's text was removed with the role.
+	body, status, _ = doRequest(t, srv, http.MethodPatch, "/api/v1/bots/bot-1", `{"settings":{"role":"custom","roleDetail":"Review every PR"}}`)
+	if status != http.StatusBadRequest {
+		t.Fatalf("PATCH with roleDetail = %d; body=%s", status, body)
 	}
 }
 

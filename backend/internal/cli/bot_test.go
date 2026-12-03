@@ -12,7 +12,7 @@ import (
 )
 
 const botListJSON = `{"bots":[{"id":"bot-1","name":"Ship","color":"violet","objective":"Keep main green",
-  "settings":{"version":1,"orchestrator":{"agent":"claude-code"},"worker":{"agent":"codex"},"role":"custom","roleDetail":"Fix flaky tests"},
+  "settings":{"version":1,"orchestrator":{"agent":"claude-code"},"worker":{"agent":"codex"},"role":"orchestrator"},
   "runtime":"local","homeSessionId":"home-1",
   "repos":[{"id":"r1","name":"web","path":"/src/web","defaultBranch":"main"},{"id":"r2","name":"api","path":"/src/api"}],
   "createdAt":"2026-12-01T10:00:00Z","updatedAt":"2026-12-01T10:00:00Z"}]}`
@@ -116,11 +116,7 @@ func TestBotCreateUsageErrors(t *testing.T) {
 		{"no agent", []string{"bot", "create", "Ship", "--color", "violet"}, "--agent or --worker-agent is required"},
 		{"unknown agent", []string{"bot", "create", "Ship", "--color", "violet", "--agent", "nope"}, "unknown agent"},
 		{"blank repo", []string{"bot", "create", "Ship", "--color", "violet", "--agent", "codex", "--repo", " "}, "--repo needs a path"},
-		{"unknown role", []string{"bot", "create", "Ship", "--agent", "codex", "--role", "manager"}, "--role must be one of orchestrator, quick, custom"},
-		{"specialist was removed", []string{"bot", "create", "Ship", "--agent", "codex", "--role", "specialist"}, "--role must be one of orchestrator, quick, custom"},
-		{"detail on another role", []string{"bot", "create", "Ship", "--agent", "codex", "--role", "orchestrator", "--role-detail", "x"}, "--role-detail is only for --role custom"},
-		{"custom without text", []string{"bot", "create", "Ship", "--agent", "codex", "--role", "custom"}, "--role custom needs --role-detail"},
-		{"detail without role", []string{"bot", "create", "Ship", "--agent", "codex", "--role-detail", "x"}, "--role-detail needs --role"},
+		{"no role to pick", []string{"bot", "create", "Ship", "--agent", "codex", "--role", "quick"}, "unknown flag: --role"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -181,7 +177,7 @@ func TestBotShowFindsBotByName(t *testing.T) {
 	if err != nil {
 		t.Fatalf("show: %v", err)
 	}
-	for _, want := range []string{"bot-1", "Keep main green", "home-1", "claude-code", "codex", "web", "/src/web", "main", "api", "custom", "Fix flaky tests"} {
+	for _, want := range []string{"bot-1", "Keep main green", "home-1", "claude-code", "codex", "web", "/src/web", "main", "api"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("show output lacks %q: %s", want, out)
 		}
@@ -352,24 +348,25 @@ func TestSessionListMineNeedsABotSession(t *testing.T) {
 	}
 }
 
-func TestBotCreateSendsRole(t *testing.T) {
+func TestBotCreateSendsNoRole(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", "")
 	var requests []string
-	var body botCreateDTO
+	var raw map[string]map[string]any
 	botDaemon(t, &requests, func(w http.ResponseWriter, r *http.Request) bool {
 		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/bots" {
 			return false
 		}
-		_ = json.NewDecoder(r.Body).Decode(&body)
+		_ = json.NewDecoder(r.Body).Decode(&raw)
 		w.WriteHeader(http.StatusCreated)
 		_, _ = io.WriteString(w, `{"bot":{"id":"bot-1","name":"Ship","color":"blue","repos":[]}}`)
 		return true
 	})
 	if _, stderr, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
-		"bot", "create", "Ship", "--agent", "codex", "--role", " Custom ", "--role-detail", " Fix flaky tests "); err != nil {
+		"bot", "create", "Ship", "--agent", "codex"); err != nil {
 		t.Fatalf("create: %v stderr=%s", err, stderr)
 	}
-	if body.Settings == nil || body.Settings.Role != "custom" || body.Settings.RoleDetail != "Fix flaky tests" {
-		t.Fatalf("settings = %+v, want custom / Fix flaky tests", body.Settings)
+	// Every bot is an orchestrator; the daemon fills the role in.
+	if _, ok := raw["settings"]["role"]; ok {
+		t.Fatalf("settings = %v, want no role sent", raw["settings"])
 	}
 }
