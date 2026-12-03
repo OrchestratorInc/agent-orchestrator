@@ -47,9 +47,7 @@ const (
 	DefaultBotColor       = "blue"
 	MaxBotObjectiveLength = 4 << 10
 	MaxBotRulesLength     = 16 << 10
-	// MaxBotRoleDetailLength bounds the text of a custom role.
-	MaxBotRoleDetailLength = 4 << 10
-	MaxBotRepoNameLength   = 64
+	MaxBotRepoNameLength  = 64
 )
 
 // Bot validation and lookup errors.
@@ -105,34 +103,22 @@ type BotSettings struct {
 	// AskBeforeSessions is how many sessions the bot may start before it asks
 	// the user. Zero means the default.
 	AskBeforeSessions int `json:"askBeforeSessions,omitempty"`
-	// Role is how the bot works; empty means unset, and the bot picks how to
-	// work per message. Only the bot's prompt reads it.
-	Role BotRole `json:"role,omitempty" enum:"orchestrator,quick,custom"`
-	// RoleDetail is the text of a custom role; only a custom role has one.
-	RoleDetail string `json:"roleDetail,omitempty"`
+	// Role is how the bot works. Orchestrator is the only role, and the
+	// default; only the bot's prompt reads it.
+	Role BotRole `json:"role,omitempty" enum:"orchestrator"`
 }
 
-// BotRole is how a bot works. The zero value is unset.
+// BotRole is how a bot works.
 type BotRole string
 
-// Bot roles.
-const (
-	// BotRoleOrchestrator plans a goal, splits it into sessions across repos
-	// and keeps them in step.
-	BotRoleOrchestrator BotRole = "orchestrator"
-	// BotRoleQuick takes small, short-running tasks, one worker each.
-	BotRoleQuick BotRole = "quick"
-	// BotRoleCustom follows the user's own description in RoleDetail.
-	BotRoleCustom BotRole = "custom"
-)
+// BotRoleOrchestrator plans a goal, splits it into sessions across repos and
+// keeps them in step. It is every bot's role.
+const BotRoleOrchestrator BotRole = "orchestrator"
 
-// Valid reports whether r is unset or a known role.
+// Valid reports whether r is a role this daemon accepts: orchestrator, or
+// empty for the default.
 func (r BotRole) Valid() bool {
-	switch r {
-	case "", BotRoleOrchestrator, BotRoleQuick, BotRoleCustom:
-		return true
-	}
-	return false
+	return r == "" || r == BotRoleOrchestrator
 }
 
 // Validate checks bounds that do not depend on other state.
@@ -149,38 +135,29 @@ func (s BotSettings) Validate() error {
 	if !s.Role.Valid() {
 		return fmt.Errorf("%w: unknown role %q", ErrInvalidBotSettings, s.Role)
 	}
-	if len(s.RoleDetail) > MaxBotRoleDetailLength || !utf8.ValidString(s.RoleDetail) {
-		return fmt.Errorf("%w: roleDetail must be at most %d bytes of text", ErrInvalidBotSettings, MaxBotRoleDetailLength)
-	}
-	if s.Role == BotRoleCustom && strings.TrimSpace(s.RoleDetail) == "" {
-		return fmt.Errorf("%w: a custom role needs roleDetail", ErrInvalidBotSettings)
-	}
-	if s.Role != BotRoleCustom && s.RoleDetail != "" {
-		return fmt.Errorf("%w: roleDetail is only for a custom role", ErrInvalidBotSettings)
-	}
 	return nil
 }
 
-// WithoutRetired drops what an earlier daemon stored that this one no longer
-// accepts: a removed role (such as "specialist", which reads as unset) and a
-// roleDetail on a role other than custom. Settings a bot carries over through
-// an edit that does not send settings pass through it, so renaming such a
-// bot, or deleting it, never fails on settings the caller did not send.
+// WithoutRetired replaces a role an earlier daemon stored that this one no
+// longer accepts (specialist, quick, custom) with the orchestrator role.
+// Settings a bot carries over through an edit that does not send settings
+// pass through it, so renaming such a bot, or deleting it, never fails on
+// settings the caller did not send.
 func (s BotSettings) WithoutRetired() BotSettings {
 	if !s.Role.Valid() {
-		s.Role = ""
-	}
-	if s.Role != BotRoleCustom {
-		s.RoleDetail = ""
+		s.Role = BotRoleOrchestrator
 	}
 	return s
 }
 
-// Normalize stamps the current settings version and trims the role.
+// Normalize stamps the current settings version, trims the role and fills in
+// the default orchestrator role.
 func (s BotSettings) Normalize() BotSettings {
 	s.Version = BotSettingsVersion
 	s.Role = BotRole(strings.TrimSpace(string(s.Role)))
-	s.RoleDetail = strings.TrimSpace(s.RoleDetail)
+	if s.Role == "" {
+		s.Role = BotRoleOrchestrator
+	}
 	return s
 }
 
