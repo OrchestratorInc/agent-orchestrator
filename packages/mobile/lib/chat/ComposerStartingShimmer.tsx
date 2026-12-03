@@ -20,7 +20,10 @@ export function ComposerStartingShimmer() {
 	const t = useTheme();
 	const reduceMotion = useReducedMotion();
 	const id = useId().replace(/:/g, "");
-	const [width, setWidth] = useState(0);
+	// The pill's size, measured: it grows as the field opens or gains lines, and
+	// the band is drawn at it, so the sweep covers the whole composer, toolbar too.
+	const [size, setSize] = useState({ width: 0, height: 0 });
+	const { width, height } = size;
 	const progress = useSharedValue(0);
 	useEffect(() => {
 		if (reduceMotion || !width) return;
@@ -39,12 +42,15 @@ export function ComposerStartingShimmer() {
 			importantForAccessibility="no-hide-descendants"
 			accessibilityElementsHidden
 			style={styles.clip}
-			onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
+			onLayout={(event) => {
+				const next = event.nativeEvent.layout;
+				setSize((current) => (current.width === next.width && current.height === next.height ? current : { width: next.width, height: next.height }));
+			}}
 		>
 			<View style={[StyleSheet.absoluteFill, { backgroundColor: t.textPrimary, opacity: 0.02 }]} />
-			{reduceMotion || !width ? null : (
+			{reduceMotion || !width || !height ? null : (
 				<Animated.View style={[StyleSheet.absoluteFill, band]}>
-					<Svg width="100%" height="100%">
+					<Svg width={width} height={height}>
 						<Defs>
 							<LinearGradient id={id} x1="0" y1="0" x2="1" y2="0">
 								<Stop offset="0" stopColor={t.textPrimary} stopOpacity={0} />
@@ -52,7 +58,7 @@ export function ComposerStartingShimmer() {
 								<Stop offset="1" stopColor={t.textPrimary} stopOpacity={0} />
 							</LinearGradient>
 						</Defs>
-						<Rect width="100%" height="100%" fill={`url(#${id})`} />
+						<Rect width={width} height={height} fill={`url(#${id})`} />
 					</Svg>
 				</Animated.View>
 			)}
