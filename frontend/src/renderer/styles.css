@@ -3038,7 +3038,10 @@ body.is-resizing-x [data-slot="inspector-container"] {
 	padding-right: var(--quick-details-reserve);
 }
 
-.session-split:has([data-slot="quick-details-card"][data-motion="animated"][data-transition="slide"]) [data-slot="session-content"] {
+/* Matched by rare attributes, not data-slot: with a common attribute on either
+ * side of a `:has()`, Chromium restyles every data-slot element under any
+ * changed node, which is the whole chat on each streamed row. */
+.session-split:has([data-quick-details-slide]) [data-session-content] {
 	transition: padding-right var(--session-inspector-motion-duration, 300ms)
 		var(--session-inspector-motion-easing, ease-out);
 }
@@ -5940,8 +5943,8 @@ html[data-shell-linux] body > .files-popout-overlay {
 
 /* In flow, but still the positioning box for the filter's search icon. It
    keeps its width while focused: widening would push the pickers aside. */
-.files-popout-titlebar:has(> .files-popout-titlebar__start) > label,
-.files-popout-titlebar:has(> .files-popout-titlebar__start) > label:focus-within {
+.files-popout-titlebar:has(> .files-popout-titlebar__start) > .files-popout-titlebar__filter,
+.files-popout-titlebar:has(> .files-popout-titlebar__start) > .files-popout-titlebar__filter:focus-within {
 	position: relative;
 	left: auto;
 	order: 1;
@@ -6375,8 +6378,11 @@ html[data-shell-linux] body > .files-popout-overlay {
 	display: none;
 }
 
-/* With its close gone, the title does not fade out under it. */
-.browser-panel__tab-strip:has(> .browser-panel__tab:nth-child(8)) > .browser-panel__tab:not(:has([data-active])) [data-terminal-tab-frame] > button {
+/* With its close gone, the title does not fade out under it. The title is
+ * matched by its attribute, not as `button`: a bare tag after a `:has()` makes
+ * Chromium restyle every button under any changed node, which is the whole
+ * chat on each streamed row. */
+.browser-panel__tab-strip:has(> .browser-panel__tab:nth-child(8)) > .browser-panel__tab:not(:has([data-active])) [data-terminal-tab-frame] > [data-terminal-tab-select] {
 	mask-image: none;
 }
 
@@ -8416,9 +8422,19 @@ html[data-new-desktop-ui] [role="menu"] :is([role="menuitem"], [role="menuitemch
  * ("Open in" and its apps), which names the row faster than its word. A
  * menu that lists apps keeps every row's icon, so "Copy path" lines up, and so
  * does one that marks itself with .menu-keeps-icons (the new chat's project
- * picker, whose avatars name each project). */
-html[data-new-desktop-ui] [role="menu"]:not(:has(> [role="menuitem"]:not([aria-haspopup]) > .open-target-icon), .menu-keeps-icons) .action-menu-item > svg:not(.ml-auto, .open-target-icon) {
-	display: none;
+ * picker, whose avatars name each project).
+ *
+ * The menu decides and its rows read the answer through a style query. A
+ * `:has()` on the menu with the icon as the matched element makes Chromium
+ * restyle every svg under any changed node, the whole chat on each streamed row. */
+html[data-new-desktop-ui] [role="menu"]:not(:has(> [role="menuitem"]:not([aria-haspopup]) > .open-target-icon), .menu-keeps-icons) {
+	--action-menu-icons: none;
+}
+
+@container style(--action-menu-icons: none) {
+	html[data-new-desktop-ui] [role="menu"] .action-menu-item > svg:not(.ml-auto, .open-target-icon) {
+		display: none;
+	}
 }
 
 /* A submenu row that opens a list of apps ("Open in") names no single app,
@@ -8891,7 +8907,7 @@ html[data-new-desktop-ui] [data-slot="dialog-content"]:has(> [data-dialog-x]) > 
 
 /* A bare dialog (title straight inside the content's 16px padding) keeps its
  * title clear of the ✕ too: 16px + 28px ends it at the ✕'s 44px. */
-html[data-new-desktop-ui] [data-slot="dialog-content"]:has(> [data-dialog-x]) > :is([data-slot="dialog-header"], [data-slot="dialog-title"]):not(.dialog-section-header) {
+html[data-new-desktop-ui] [data-slot="dialog-content"]:has(> [data-dialog-x]) > :is([data-dialog-header], [data-dialog-title]):not(.dialog-section-header) {
 	padding-right: 28px;
 }
 
@@ -8925,7 +8941,7 @@ html[data-new-desktop-ui] [data-dialog-layout="confirm"] > [data-slot="dialog-he
 }
 
 /* Cancel closes a confirm, so it has no ✕; the title keeps the ✕'s room only when one is drawn. */
-html[data-new-desktop-ui] [data-dialog-layout="confirm"]:has(> [data-dialog-x]) > [data-slot="dialog-header"] {
+html[data-new-desktop-ui] [data-dialog-layout="confirm"]:has(> [data-dialog-x]) > [data-dialog-header] {
 	padding-right: 52px;
 }
 

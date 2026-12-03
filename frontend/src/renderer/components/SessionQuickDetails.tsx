@@ -750,6 +750,9 @@ export function SessionQuickDetailsFloatingPanel({
 				data-embedded={embedded ? "true" : undefined}
 				data-mode={reserveSpace ? "docked" : "floating"}
 				data-motion={motionMode}
+				// Read by the session content's padding transition (styles.css). A rare
+				// attribute keeps that `:has()` from re-checking the chat on every row.
+				data-quick-details-slide={motionMode === "animated" && transition === "slide" ? "" : undefined}
 				data-settled={settledClosed ? "true" : "false"}
 				data-slot="quick-details-card"
 				data-state={isOpen ? "expanded" : "collapsed"}

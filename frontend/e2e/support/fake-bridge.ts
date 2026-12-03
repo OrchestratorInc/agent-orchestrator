@@ -649,6 +649,8 @@ export type FakeAgentController = {
 	setSnapshotFailures: (count: number) => void;
 	snapshotCallCount: () => number;
 	notify: (n: { id: string; type: string; title: string; body?: string; sessionId?: string }) => void;
+	/** Pushes the CDC frame a conversation write sends, so an open chat reads its tail. */
+	emitConversationEvent: (sessionId: string, conversationId: string) => void;
 };
 
 /** The current (or last) CDC gap replay: `remaining` frames are still queued,
@@ -1126,6 +1128,16 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 						createdAt: new Date().toISOString(),
 					});
 					emit("/api/v1/notifications/stream", "notification_created", payload);
+				},
+				emitConversationEvent: (sessionId, conversationId) => {
+					emit("/api/v1/events", "session_updated", JSON.stringify({
+						seq: (state.cdcSeq += 1),
+						projectId,
+						sessionId,
+						type: "session_updated",
+						payload: { id: sessionId, conversationId },
+						createdAt: new Date().toISOString(),
+					}));
 				},
 			};
 			(window as unknown as { __aoFakeAgent: unknown }).__aoFakeAgent = controller;
