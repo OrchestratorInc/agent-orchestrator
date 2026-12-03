@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -294,6 +294,10 @@ describe("DevicePanel", () => {
 		expect(await screen.findByText("iPhone 17 Pro")).toBeInTheDocument();
 		expect(screen.getByRole("tab", { name: "iOS 26.5" })).toHaveAttribute("aria-selected", "true");
 		expect(screen.getByRole("tab", { name: "iOS 26.5" })).toHaveFocus();
+		// The selected tab controls the panel showing its device.
+		const panel = screen.getByRole("tabpanel", { name: "iOS 26.5" });
+		expect(screen.getByRole("tab", { name: "iOS 26.5" })).toHaveAttribute("aria-controls", panel.id);
+		expect(within(panel).getByRole("img", { name: /iPhone 17 Pro/ })).toBeInTheDocument();
 		await userEvent.keyboard("{ArrowRight}");
 		expect(await screen.findByText("Pixel 9")).toBeInTheDocument();
 		expect(screen.getByRole("tab", { name: "Android 16" })).toHaveFocus();

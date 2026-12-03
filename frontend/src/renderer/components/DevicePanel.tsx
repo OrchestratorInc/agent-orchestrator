@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -656,6 +656,9 @@ function DeviceLive({
 	const { t } = useTranslation();
 	const { device } = lease;
 	const platform = device.platform;
+	const switching = leases.length > 1;
+	// The switch's tabs control the device shown under the strip.
+	const panelId = useId();
 	return (
 		<div className="flex h-full min-h-0 flex-col">
 			{/* One short strip, so the frame keeps the height: the device's name, the
@@ -678,7 +681,7 @@ function DeviceLive({
 								// The logo names the platform, so the label is only its version.
 								const version = held.device.version?.replace(/^(iOS|Android)\s+/i, "");
 								return [
-									<TabsTrigger aria-label={held.device.version || t(name)} key={key} value={key}>
+									<TabsTrigger aria-controls={panelId} aria-label={held.device.version || t(name)} id={`${panelId}-${key}`} key={key} value={key}>
 										<Logo aria-hidden="true" className="size-icon-sm" />
 										{version || t(name)}
 									</TabsTrigger>,
@@ -709,18 +712,20 @@ function DeviceLive({
 			</div>
 			{/* Keyed by platform: switching device stops the shown one's stream and
 			    input socket and starts the other's from scratch. */}
-			<DeviceScreen
-				error={error}
-				isActive={isActive}
-				key={platform}
-				lease={lease}
-				onStart={onStart}
-				releasing={releasing}
-				sessionId={sessionId}
-				startError={startError}
-				starting={starting}
-				waitingForRoom={waitingForRoom}
-			/>
+			<div aria-labelledby={switching ? `${panelId}-${platform}` : undefined} className="flex min-h-0 flex-1 flex-col" id={panelId} role={switching ? "tabpanel" : undefined}>
+				<DeviceScreen
+					error={error}
+					isActive={isActive}
+					key={platform}
+					lease={lease}
+					onStart={onStart}
+					releasing={releasing}
+					sessionId={sessionId}
+					startError={startError}
+					starting={starting}
+					waitingForRoom={waitingForRoom}
+				/>
+			</div>
 		</div>
 	);
 }
