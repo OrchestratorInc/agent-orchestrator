@@ -175,7 +175,7 @@ export interface PickerSource {
 }
 
 const TRIGGER_CLASS = cn(
-	"h-7 gap-1.5 bg-transparent rounded-lg px-2 text-label! leading-none text-foreground",
+	"h-7 gap-1.5 bg-transparent rounded-lg px-2 text-label! leading-4 text-foreground",
 	GHOST_PILL_CLASS,
 );
 const SUB_CLASS = "chat-settings-menu min-w-48 text-label!";
@@ -507,6 +507,19 @@ export function AgentModelPicker({
 		if (oneShot(id)) return t("agentSwitch.terminalOneShot", { agent: agentLabel(id) });
 		return agentSwitch.disabled ? t("agentSwitch.busy") : undefined;
 	};
+	// Left/Right while focused on the model list steps across selectable agents on the rail,
+	// skipping unavailable/blocked agents and the Manage agents gear, wrapping at the ends.
+	const stepAgent = (direction: -1 | 1): boolean => {
+		const currentIndex = agents.findIndex((agent) => agent.id === shownHarness);
+		if (currentIndex < 0 || agents.length < 2) return false;
+		for (let offset = 1; offset < agents.length; offset++) {
+			const candidate = agents[(currentIndex + direction * offset + agents.length) % agents.length];
+			if (candidate.unavailable !== undefined || blockedReason(candidate.id) !== undefined) continue;
+			pickAgent(candidate.id);
+			return true;
+		}
+		return false;
+	};
 	const pendingCompactKind = autoCompactKind(pending?.harness, pending?.model, terminal);
 	// Only while there is nothing to show yet: a reload after a pick keeps the rows in place.
 	const waiting = loading && !pending && source.efforts.length === 0 && source.fast === undefined && source.thinking === undefined;
@@ -680,6 +693,17 @@ export function AgentModelPicker({
 			    window too short for it still shrinks the list, which then scrolls. */}
 			<OptionMenuContent align="start" side={terminal ? "right" : "top"} steady
 				className="chat-settings-menu w-64 max-h-(--radix-dropdown-menu-content-available-height)! text-label!"
+				onKeyDown={(event) => {
+					if (
+						event.target === event.currentTarget
+						&& (event.key === "ArrowLeft" || event.key === "ArrowRight")
+						&& !event.nativeEvent.isComposing
+						&& !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
+					) {
+						event.preventDefault();
+						stepAgent(event.key === "ArrowRight" ? 1 : -1);
+					}
+				}}
 				onCloseAutoFocus={(event) => {
 					management.onCloseAutoFocus(event);
 					if (!event.defaultPrevented) onCloseAutoFocus?.(event);
@@ -706,6 +730,7 @@ export function AgentModelPicker({
 					)}
 					footer={settingsFooter}
 					pickable={searchPickable}
+					onBrowseStep={stepAgent}
 				>
 					{(matches, searchActiveID, optionID, query) => query ? matches.map((row, index) => (
 						// Matches are grouped under their agent, the chosen one first. Typing never
@@ -826,17 +851,17 @@ function AgentRail({ agents, selected, blockedReason, onPick, onSetup, onManage 
 	const scrollRef = useRef<HTMLDivElement>(null);
 	useEdgeFade(scrollRef, "x");
 	const chosenIndex = agents.findIndex((agent) => agent.id === selected);
-	// The chosen agent in view as the menu opens, however far along the rail it sits. The rail's
+	// Keep the chosen agent in view on open and when switched from the model list. The rail's
 	// own scroll is set, not scrollIntoView, which would also scroll the menu and the page.
 	useLayoutEffect(() => {
 		const rail = scrollRef.current;
 		const chosen = rail?.querySelector<HTMLElement>('[aria-checked="true"]');
-		if (!rail || !chosen || chosenIndex <= 0) return;
-		const end = chosen.offsetLeft + chosen.offsetWidth;
-		if (end > rail.clientWidth) rail.scrollLeft = end - rail.clientWidth;
-		// Only on open: a pick is already in view.
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, []);
+		if (!rail || !chosen) return;
+		const start = chosen.offsetLeft;
+		const end = start + chosen.offsetWidth;
+		if (start < rail.scrollLeft) rail.scrollLeft = start;
+		else if (end > rail.scrollLeft + rail.clientWidth) rail.scrollLeft = end - rail.clientWidth;
+	}, [selected]);
 	// Home, End and the wrap stay among the agents; the gear after them is reached by Right from the
 	// last agent, and left by Right (to the first agent) or Left (to the last).
 	const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -1181,7 +1206,7 @@ export function ComposerErrorNotice(
 			data-composer-notice
 			className="flex min-w-0 items-start gap-2 rounded-t-(--radius-chat-composer) border-b border-destructive/30 bg-destructive/10 px-3 py-2 text-xs"
 		>
-			<TriangleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-destructive" />
+			<TriangleAlert aria-hidden="true" className="mt-px size-3.5 shrink-0 text-destructive" />
 			<div className="min-w-0 flex-1">
 				<p className="font-medium text-foreground">{title}</p>
 				<p className="break-words text-muted-foreground">{message}</p>
