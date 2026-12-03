@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -11,6 +11,7 @@ import {
 	type BoardSessionPresentation,
 	type BoardColumnLabels,
 	type BoardUsagePresentation,
+	type ExternalLinkProps,
 	type ProductUITranslator,
 } from "@aoagents/product-ui";
 import { Archive, Check, Copy, File, GitBranch, LoaderCircle, RotateCcw, Share2, Trash2 } from "@/components/app-icons";
@@ -43,6 +44,7 @@ import {
 import { cn } from "../lib/utils";
 import { appI18n } from "../i18n";
 import { AgentAvatar } from "./AgentAvatar";
+import { AppLink } from "./AppLink";
 import { ProductExternalLink } from "./ProductExternalLink";
 import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiveDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -169,8 +171,42 @@ export function BoardSessionCardAdapter({
 }
 
 /** The board card for a session, rendered static for a sidebar hover preview. */
-export function SessionPreviewCardAdapter({ session }: { session: WorkspaceSession }) {
-	return <DesktopSessionCard interactive={false} session={session} still />;
+export function SessionPreviewCardAdapter({
+	onOpenPR,
+	session,
+}: {
+	/** Opens one of the session's PRs in the app's PR view instead of the browser. */
+	onOpenPR?: (url: string) => void;
+	session: WorkspaceSession;
+}) {
+	return <DesktopSessionCard interactive={false} onOpenPR={onOpenPR} session={session} still />;
+}
+
+/** Maps a card link's href to the PR it opens in the app, when it is one of the card's PRs. */
+const CardPRLinkContext = createContext<((href: string) => (() => void) | undefined) | null>(null);
+
+/** The card's links: its PRs open in the app's PR view when the card offers it, the rest in the browser. */
+function SessionCardLink(props: ExternalLinkProps) {
+	const openFor = useContext(CardPRLinkContext);
+	const open = openFor?.(props.href);
+	if (!open) return <ProductExternalLink {...props} />;
+	return (
+		<AppLink
+			aria-label={props.ariaLabel}
+			className={props.className}
+			href={props.href}
+			noHoverPreview
+			onClick={(event) => {
+				event.preventDefault();
+				event.stopPropagation();
+				open();
+			}}
+			onPointerDown={(event) => event.stopPropagation()}
+			title={props.title}
+		>
+			{props.children}
+		</AppLink>
+	);
 }
 
 export function ArchivedSessionCardAdapter({
@@ -273,6 +309,7 @@ function DesktopSessionCard({
 	onOpen,
 	onOpenArtifact,
 	onOpenArtifacts,
+	onOpenPR,
 	onShare,
 	onTerminate,
 	selected,
@@ -293,6 +330,8 @@ function DesktopSessionCard({
 	onOpen?: () => void;
 	onOpenArtifact?: (path: string) => void;
 	onOpenArtifacts?: () => void;
+	/** Opens a PR in the app's PR view; without it the card's PR links open in the browser. */
+	onOpenPR?: (url: string) => void;
 	onShare?: () => void;
 	onTerminate?: (choice: SessionArchiveChoice) => void;
 	selected?: boolean;
@@ -313,6 +352,13 @@ function DesktopSessionCard({
 		useSessionScmSummary(session.id, live, session.cloud?.orgId, session.cloud?.orgId ? session.autoInjectCI === true : false, session.hostId).data?.prs,
 	);
 	const termination = useTerminateSessionState(session.id, session.hostId, live);
+	// The card links PRs by their browser URL; the PR view keys them by the session's PR URL.
+	const openPRFor = onOpenPR
+		? (href: string) => {
+			const pr = summaries.find((candidate) => prBrowserUrl(candidate) === href);
+			return pr ? () => onOpenPR(pr.url) : undefined;
+		}
+		: null;
 	// Archiving is the owner workspace's; a guest's archive would always be refused.
 	const showTerminate = interactive && session.isTerminated !== true && !session.cloud?.shared && onTerminate;
 	const keepTerminateVisible = session.status === "merged";
@@ -396,7 +442,7 @@ function DesktopSessionCard({
 	) : null;
 	const people = participants && participants.length > 0 ? participants : undefined;
 
-	const card = (
+	const sessionCard = (
 		<SessionCardView
 			action={action}
 			artifacts={
@@ -409,7 +455,7 @@ function DesktopSessionCard({
 			branchIcon={<GitBranch aria-hidden="true" className="size-icon-2xs shrink-0" />}
 			compact={compact}
 			error={termination.error ?? undefined}
-			externalLink={ProductExternalLink}
+			externalLink={openPRFor ? SessionCardLink : ProductExternalLink}
 			footer={
 				<>
 					{footer}
@@ -460,6 +506,7 @@ function DesktopSessionCard({
 			translate={translate}
 		/>
 	);
+	const card = openPRFor ? <CardPRLinkContext.Provider value={openPRFor}>{sessionCard}</CardPRLinkContext.Provider> : sessionCard;
 	if (!interactive) return card;
 	return (
 		<>

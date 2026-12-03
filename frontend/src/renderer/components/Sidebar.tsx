@@ -176,6 +176,7 @@ import { useCloudSession } from "../lib/cloud-session";
 import type { RemoteHost } from "../hooks/useRemoteHosts";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { sessionUiKey } from "../lib/hosts";
+import { openPR } from "../lib/pr-tabs";
 import { RemoteHostsSection } from "./RemoteHostsSection";
 
 // macOS paints framed chrome: the fixed TitlebarNav cluster carries the
@@ -3145,7 +3146,15 @@ const SessionRow = memo(function SessionRow({
 					sideOffset={12}
 					{...preview.contentProps}
 				>
-					<SessionPreviewCardAdapter session={session} />
+					<SessionPreviewCardAdapter
+						// A cloud session's PRs open on the web, as in its quick details.
+						onOpenPR={session.cloud ? undefined : (url) => {
+							openPR(sessionUiKey(session.id, session.hostId), url);
+							preview.hide();
+							onOpen();
+						}}
+						session={session}
+					/>
 				</HoverCardContent>
 			) : null}
 			</HoverCard>
