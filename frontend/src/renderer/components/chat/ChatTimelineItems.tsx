@@ -4671,7 +4671,10 @@ export function TurnChangedFiles({
 
 					return (
 						<li key={`${file.status}-${file.oldPath ?? ""}-${file.path}`}>
-							{onOpenFile ? (
+							{/* A file outside the worktree is still listed, since the turn
+							    did write it, but the Files panel cannot open it, so it is
+							    not offered as a link. */}
+							{onOpenFile && !file.outsideWorkspace ? (
 								<Tooltip>
 									<TooltipTrigger asChild>
 										<Pressable
@@ -4697,7 +4700,11 @@ export function TurnChangedFiles({
 										locationPath={tooltipPath}
 										locationOldPath={tooltipOldPath}
 										className="flex min-w-0 flex-1 text-xs"
+										focusable={file.outsideWorkspace}
 									/>
+									{file.outsideWorkspace ? (
+										<span className="shrink-0 text-caption text-passive">Outside workspace</span>
+									) : null}
 									{file.additions > 0 ? (
 										<span className="shrink-0 font-mono text-caption tabular-nums text-success">
 											+{file.additions}
@@ -4752,6 +4759,7 @@ function FileLocationLabel({
 	locationOldPath,
 	showFullPath,
 	className,
+	focusable = false,
 }: {
 	path: string;
 	oldPath?: string;
@@ -4760,6 +4768,11 @@ function FileLocationLabel({
 	locationOldPath?: string;
 	showFullPath?: boolean;
 	className?: string;
+	/**
+	 * Gives the label its own tab stop, for a row with no button of its own,
+	 * so a keyboard user can still reach the path in its tooltip.
+	 */
+	focusable?: boolean;
 }) {
 	const location = fileLocationLabel(locationPath ?? path, locationOldPath ?? oldPath);
 
@@ -4771,8 +4784,10 @@ function FileLocationLabel({
 				<span
 					className={cn(
 						showFullPath ? "flex min-w-0 text-xs outline-none" : "min-w-0 truncate text-xs text-foreground/65 outline-none",
+						focusable && "rounded-sm focus-visible:ring-1 focus-visible:ring-ring",
 						className,
 					)}
+					tabIndex={focusable ? 0 : undefined}
 					title=""
 				>
 					{showFullPath ? <WorkspacePathSegments path={path} nameClassName="text-foreground/80" /> : fileBasename(path)}

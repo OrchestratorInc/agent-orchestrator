@@ -22497,6 +22497,8 @@ components:
           type: integer
         oldPath:
           type: string
+        outsideWorkspace:
+          type: boolean
         path:
           type: string
         rolledBack:
@@ -26245,6 +26247,9 @@ components:
           - accept-edits
           - auto
           - bypass-permissions
+          type: string
+        resumeTurnId:
+          maxLength: 200
           type: string
         targetHarness:
           type: string

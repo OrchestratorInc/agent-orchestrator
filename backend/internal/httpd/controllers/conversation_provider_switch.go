@@ -49,6 +49,7 @@ func (c *ConversationsController) switchProvider(w http.ResponseWriter, r *http.
 		Effort:   capActivityMeta(strings.TrimSpace(domain.SanitizeControlChars(req.Effort))),
 		FastMode: req.FastMode, Ultracode: req.Ultracode, AutoCompactWindow: req.AutoCompactWindow,
 		PermissionMode: domain.PermissionMode(strings.TrimSpace(req.PermissionMode)), Force: req.Force,
+		ResumeTurnID: strings.TrimSpace(req.ResumeTurnID),
 	}
 	warnings, err := c.checkSwitchPicks(ctx, &request)
 	if err != nil {
