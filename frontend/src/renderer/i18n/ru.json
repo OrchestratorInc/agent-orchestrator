@@ -1755,7 +1755,6 @@
 	"pr.blocker.checksFailing_other": "{{count}} проверки не пройдено",
 	"pr.tab.noReviewers": "Нет рецензентов",
 	"pr.tab.noChecks": "Нет данных о проверках",
-	"pr.tab.checksUnavailable": "Не отображаются для облачных PR",
 	"pr.tab.reviewerCommented": "Есть комментарии",
 	"pr.tab.status": "Статус ревью и слияния",
 	"pr.description.pending": "Подробности загрузятся при следующей синхронизации.",

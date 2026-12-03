@@ -1768,7 +1768,6 @@
 	"pr.blocker.checksFailing_other": "{{count}} kontrol başarısız",
 	"pr.tab.noReviewers": "İnceleyen yok",
 	"pr.tab.noChecks": "Bildirilen kontrol yok",
-	"pr.tab.checksUnavailable": "Bulut PR'leri için listelenmez",
 	"pr.tab.reviewerCommented": "Yorum yaptı",
 	"pr.tab.status": "İnceleme ve birleştirme durumu",
 	"pr.description.pending": "Ayrıntılar bir sonraki eşitlemede yüklenir.",

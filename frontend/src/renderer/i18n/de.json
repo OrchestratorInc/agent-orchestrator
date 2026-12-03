@@ -1801,7 +1801,6 @@
 	"pr.blocker.checksFailing_other": "{{count}} Prüfungen fehlgeschlagen",
 	"pr.tab.noReviewers": "Keine Reviewer",
 	"pr.tab.noChecks": "Keine Checks gemeldet",
-	"pr.tab.checksUnavailable": "Für Cloud-PRs nicht aufgeführt",
 	"pr.tab.reviewerCommented": "Kommentiert",
 	"pr.tab.status": "Review- und Merge-Status",
 	"pr.description.pending": "Details werden beim nächsten Abgleich geladen.",

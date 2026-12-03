@@ -1801,7 +1801,6 @@
 	"pr.blocker.checksFailing_other": "검사 {{count}}개 실패",
 	"pr.tab.noReviewers": "리뷰어 없음",
 	"pr.tab.noChecks": "보고된 검사 없음",
-	"pr.tab.checksUnavailable": "클라우드 PR에는 표시되지 않음",
 	"pr.tab.reviewerCommented": "댓글 남김",
 	"pr.tab.status": "리뷰 및 병합 상태",
 	"pr.description.pending": "세부 정보는 다음 동기화 때 불러옵니다.",

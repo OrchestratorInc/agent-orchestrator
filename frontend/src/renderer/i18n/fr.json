@@ -1822,7 +1822,6 @@
 	"pr.blocker.checksFailing_many": "{{count}} vérifications en échec",
 	"pr.tab.noReviewers": "Aucun relecteur",
 	"pr.tab.noChecks": "Aucune vérification signalée",
-	"pr.tab.checksUnavailable": "Non listées pour les PR cloud",
 	"pr.tab.reviewerCommented": "A commenté",
 	"pr.tab.status": "État de la relecture et de la fusion",
 	"pr.description.pending": "Les détails se chargent à la prochaine synchronisation.",

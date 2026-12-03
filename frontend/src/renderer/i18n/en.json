@@ -1768,7 +1768,6 @@
 	"pr.blocker.checksFailing_other": "{{count}} checks failing",
 	"pr.tab.noReviewers": "No reviewers",
 	"pr.tab.noChecks": "No checks reported",
-	"pr.tab.checksUnavailable": "Not listed for cloud PRs",
 	"pr.tab.reviewerCommented": "Commented",
 	"pr.tab.status": "Review and merge status",
 	"pr.description.pending": "Details load on the next sync.",

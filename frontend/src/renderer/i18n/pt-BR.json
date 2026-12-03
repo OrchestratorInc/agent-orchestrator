@@ -1822,7 +1822,6 @@
 	"pr.blocker.checksFailing_many": "{{count}} verificações com falha",
 	"pr.tab.noReviewers": "Sem revisores",
 	"pr.tab.noChecks": "Nenhuma verificação informada",
-	"pr.tab.checksUnavailable": "Não listadas para PRs na nuvem",
 	"pr.tab.reviewerCommented": "Comentou",
 	"pr.tab.status": "Status de revisão e mesclagem",
 	"pr.description.pending": "Os detalhes carregam na próxima sincronização.",

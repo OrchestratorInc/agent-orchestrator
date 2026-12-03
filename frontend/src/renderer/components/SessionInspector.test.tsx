@@ -1826,15 +1826,6 @@ describe("SessionInspector PR section", () => {
     }
   });
 
-  it("says a cloud PR's checks aren't listed rather than that it has none, or that they are loading", async () => {
-    const cloud = session([pr(7, "open", { url: "https://example.com/pr/7" })], { cloud: { orgId: "org-1" } });
-    renderWithQuery(<PRTabPane session={cloud} url="https://example.com/pr/7" />);
-    const side = within(await screen.findByTestId("pr-tab-side"));
-    expect(side.getByText("Not listed for cloud PRs")).toBeInTheDocument();
-    expect(side.queryByText("No checks reported")).not.toBeInTheDocument();
-    expect(side.queryByRole("list", { name: "Checks" })).not.toBeInTheDocument();
-  });
-
   it("names a cloud PR's failing checks, and says those are all it knows", async () => {
     const cloud = session([pr(7, "open", {
       url: "https://example.com/pr/7",

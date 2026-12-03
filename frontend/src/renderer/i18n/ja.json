@@ -1801,7 +1801,6 @@
 	"pr.blocker.checksFailing_other": "チェック失敗 {{count}} 件",
 	"pr.tab.noReviewers": "レビュアーなし",
 	"pr.tab.noChecks": "チェックの報告なし",
-	"pr.tab.checksUnavailable": "クラウド PR では表示されません",
 	"pr.tab.reviewerCommented": "コメント済み",
 	"pr.tab.status": "レビューとマージの状態",
 	"pr.description.pending": "詳細は次の同期で読み込まれます。",

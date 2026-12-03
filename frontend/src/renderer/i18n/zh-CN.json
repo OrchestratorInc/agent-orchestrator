@@ -1783,7 +1783,6 @@
 	"pr.blocker.checksFailing_other": "{{count}} 项检查失败",
 	"pr.tab.noReviewers": "没有审查者",
 	"pr.tab.noChecks": "未报告检查",
-	"pr.tab.checksUnavailable": "云端 PR 不列出检查",
 	"pr.tab.reviewerCommented": "已评论",
 	"pr.tab.status": "审查和合并状态",
 	"pr.description.pending": "详情将在下次同步时加载。",

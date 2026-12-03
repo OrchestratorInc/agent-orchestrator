@@ -1822,7 +1822,6 @@
 	"pr.blocker.checksFailing_many": "{{count}} comprobaciones con errores",
 	"pr.tab.noReviewers": "Sin revisores",
 	"pr.tab.noChecks": "No se han informado comprobaciones",
-	"pr.tab.checksUnavailable": "No se muestran para PR en la nube",
 	"pr.tab.reviewerCommented": "Comentó",
 	"pr.tab.status": "Estado de revisión y fusión",
 	"pr.description.pending": "Los detalles se cargan en la próxima sincronización.",
