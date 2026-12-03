@@ -81,6 +81,13 @@ export interface ConversationWorkState {
 	queuedTurnCount: number;
 }
 
+/**
+ * What Resume sends with the agent picked after a usage limit. The request that hit the limit
+ * is not in this text: the daemon puts it in the switch's handoff note, under "Unfinished
+ * request", for the turn the switch names (`resumeTurnId`).
+ */
+const RESUME_ON_PICKED_AGENT_PROMPT = "The previous agent hit its usage limit before it could answer. Carry on with the unfinished request from your handoff note.";
+
 export const SessionChatSurface = memo(function SessionChatSurface({
 	sideChatContainer,
 	onSideChatsChange,
@@ -401,7 +408,12 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		() => ({ value: autoCompactWindow, disabled: applyingAutoCompact || agentBusy, onChange: saveAutoCompact }),
 		[agentBusy, applyingAutoCompact, autoCompactWindow, saveAutoCompact],
 	);
-	const switchBlocked = agentBusy || providerSwitch.isPending || Boolean(switchAwaitingSnapshot);
+	// A failed turn (a usage limit, an outage) holds the queue: messages wait with nothing running.
+	// That is not the agent working, and the user needs to move off the agent that failed, so
+	// only running or unsettled work blocks the picker. The daemon keeps the queued messages.
+	const queueHeldByFailure = queuedTurnCount > 0 && !hasRunningTurn && !controllerBusy &&
+		snapshot?.turns.findLast((turn) => !turn.rolledBack && turn.state !== "queued" && turn.state !== "cancelled")?.state === "failed";
+	const switchBlocked = (agentBusy && !queueHeldByFailure) || providerSwitch.isPending || Boolean(switchAwaitingSnapshot);
 	// A new pick for the same agent keeps the permission mode picked for it.
 	const choosePendingSwitch = useCallback((next: PendingAgentSwitch | undefined) => {
 		if (switchAwaitingSnapshot) return;
@@ -691,6 +703,106 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const sendWhenReady = (input: Parameters<typeof commands.send>[0]) => startupHold
 		? commands.send(input, whenSessionRecovered(queryClient, session, hostId))
 		: commands.send(input);
+	// Sends a message on the agent picked in the composer: the daemon switches the chat and
+	// sends in one request. Without a pick it is an ordinary send. `resumeTurnId` names the
+	// usage-limited turn being resumed, so the daemon hands its request to the new agent.
+	const sendThroughPick = async (message: Exclude<Parameters<typeof commands.send>[0], string>, resumeTurnId?: string) => {
+		if (!pendingSwitch) return sendWhenReady(message);
+		// The bar shows the mode the agent will start in only once its modes are known
+		// (Pi runs only with permissions bypassed); nothing goes before then.
+		if (!pendingPermissionModes) {
+			const reason = { message: t("agentSwitch.checkingPermissionModes", { agent: agentLabel(pendingSwitch.harness) }) };
+			setSendSwitchError(reason);
+			throw Object.assign(new Error(reason.message), { code: AGENT_SWITCH_FAILED });
+		}
+		const { harness: targetHarness, model, fastMode, autoCompactWindow } = pendingSwitch;
+		const effort = switchEffort(pendingSwitch);
+		const switchRequest = { targetHarness, model, effort, fastMode, autoCompactWindow, permissionMode: pendingSwitch.approvalMode, resumeTurnId };
+		// The transcript draws the "Switched" line from this while the daemon works,
+		// except on an untouched chat where no prior conversation is being handed over.
+		const hasPriorConversation = Boolean(
+			snapshot && (snapshot.hasMoreBefore || snapshot.turns.length > 0 || snapshot.items.some((item) => item.kind === "message")),
+		);
+		const switchDisplay = currentHarness && hasPriorConversation
+			? { sourceHarness: currentHarness, sourceModel: snapshot?.settings?.model, targetModel: model, targetEffort: effort }
+			: undefined;
+		// Nothing was sent if the switch fails, so the draft stays editable. A refused
+		// switch drops the pick; with no clear answer it stays until the chat shows its agent.
+		const switchFailed = (error: unknown) => {
+			if (error instanceof ProviderSwitchFailed) setChosenSwitch(undefined);
+			void queryClient.invalidateQueries({ queryKey: conversationQueryKey(session.id, hostId) });
+			return Object.assign(apiErrorException(error), { code: AGENT_SWITCH_FAILED });
+		};
+		// The daemon switches and sends in one request, attachments included, so no other
+		// switch can take the message; it shows at once.
+		try {
+			const sent = await sendWhenReady({ ...message, providerSwitch: switchRequest, switchDisplay });
+			setChosenSwitch(undefined);
+			const state = sent?.providerSwitchState;
+			const readback = sent?.providerSwitchReadback;
+			// A duplicate confirms delivery of an earlier message. The agent may have changed since then.
+			const duplicate = Boolean(sent?.duplicate);
+			if (duplicate) {
+				if (state) restoreDuplicateUltracode(uiSessionId, pendingSwitch, state);
+				else void readback?.then((fresh) => restoreDuplicateUltracode(uiSessionId, pendingSwitch, fresh));
+				// Without an acknowledgement nothing says the picked agent still runs.
+				if (!state) return sent;
+			} else {
+				ultracode.onChange(Boolean(pendingSwitch.ultracode));
+			}
+			// A duplicate whose acknowledgement still names the picked agent keeps it on
+			// screen until the chat shows it; one naming a later agent does not.
+			if (snapshot?.harness && (!state || state.harness === targetHarness)) {
+				const sentChoice = {
+					sessionId: uiSessionId, conversationId: state?.conversationId ?? snapshot.conversationId,
+					sourceHarness: snapshot.harness, target: pendingSwitch, state, readingBack: Boolean(readback),
+				};
+				setSentSwitch(sentChoice);
+				const retry = sent?.retryProviderSwitchReadback;
+				void readback?.then((fresh) => setSentSwitch((current) => {
+					if (current !== sentChoice) return current;
+					// A failed read says nothing about the accepted switch or where it landed, so
+					// the picked agent stays on screen while the chat is read again.
+					if (!fresh) return retry ? { ...sentChoice, readingBack: false, unconfirmed: { attempts: 0, read: retry } } : { ...sentChoice, readingBack: false };
+					return fresh.conversationId === sentChoice.conversationId ? { ...sentChoice, state: fresh, readingBack: false } : undefined;
+				}));
+			}
+			return sent;
+		} catch (error) {
+			if (error instanceof ProviderSwitchFailed) {
+				setSendSwitchError(error.reason);
+				throw switchFailed(error);
+			}
+			// The switch went through and only the send failed, or no answer came. The chat is
+			// read back; once it runs the picked agent the pick drops, so a retry is an ordinary send.
+			void queryClient.invalidateQueries({ queryKey: conversationQueryKey(session.id, hostId) });
+			throw error;
+		}
+	};
+	// Resume after a usage limit goes to the agent picked in the composer, as a message would.
+	// The old agent is out of quota, so replaying the failed prompt on it would only fail again.
+	// It is a plain message, not a stopped-task continuation: a limited turn failed rather than
+	// stopped, and the daemon refuses to continue a task that was not stopped. The limited turn's
+	// id goes with the switch, so the daemon hands that request over: a failed turn is left out
+	// of the handoff otherwise, and a queued message or an earlier task would read as the latest.
+	// One id serves the same unresolved Resume, so a click after an unanswered request cannot
+	// send it twice.
+	const resumeIntent = useRef<{ key: string; clientMessageId: string }>(undefined);
+	const resumeOnPickedAgent = pendingSwitch
+		? async (limitedTurnId: string) => {
+			const key = `${renderSnapshot?.conversationId}:${renderSnapshot?.activeBranchId ?? ""}:${limitedTurnId}:${pendingSwitch.harness}`;
+			if (resumeIntent.current?.key !== key) resumeIntent.current = { key, clientMessageId: crypto.randomUUID() };
+			// Ultracode is asked for in each message, as an ordinary send does it.
+			const text = pendingSwitch.harness === "claude-code" && pendingSwitch.ultracode
+				? withUltracode(RESUME_ON_PICKED_AGENT_PROMPT)
+				: RESUME_ON_PICKED_AGENT_PROMPT;
+			// A new Resume replaces an earlier switch's failure, as a new message does.
+			clearSwitchError();
+			const sent = await sendThroughPick({ text, clientMessageId: resumeIntent.current.clientMessageId }, limitedTurnId);
+			resumeIntent.current = undefined;
+			return sent;
+		}
+		: undefined;
 	// A held search match is applied to the conversation the daemon holds. An
 	// orchestrator with nothing cached, and a switch from the terminal, first
 	// render a placeholder under another conversation id. Find opened on that
@@ -950,76 +1062,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 					// A new message replaces an earlier switch's failure.
 					clearSwitchError();
 					if (!pendingSwitch) return sendWhenReady(message);
-					// The bar shows the mode the agent will start in only once its modes are known
-					// (Pi runs only with permissions bypassed); nothing goes before then.
-					if (!pendingPermissionModes) {
-						const reason = { message: t("agentSwitch.checkingPermissionModes", { agent: agentLabel(pendingSwitch.harness) }) };
-						setSendSwitchError(reason);
-						throw Object.assign(new Error(reason.message), { code: AGENT_SWITCH_FAILED });
-					}
-					const { harness: targetHarness, model, fastMode, autoCompactWindow } = pendingSwitch;
-					const effort = switchEffort(pendingSwitch);
-					const switchRequest = { targetHarness, model, effort, fastMode, autoCompactWindow, permissionMode: pendingSwitch.approvalMode };
-					// The transcript draws the "Switched" line from this while the daemon works,
-					// except on an untouched chat where no prior conversation is being handed over.
-					const hasPriorConversation = Boolean(
-						snapshot && (snapshot.hasMoreBefore || snapshot.turns.length > 0 || snapshot.items.some((item) => item.kind === "message")),
-					);
-					const switchDisplay = currentHarness && hasPriorConversation
-						? { sourceHarness: currentHarness, sourceModel: snapshot?.settings?.model, targetModel: model, targetEffort: effort }
-						: undefined;
-					// Nothing was sent if the switch fails, so the draft stays editable. A refused
-					// switch drops the pick; with no clear answer it stays until the chat shows its agent.
-					const switchFailed = (error: unknown) => {
-						if (error instanceof ProviderSwitchFailed) setChosenSwitch(undefined);
-						void queryClient.invalidateQueries({ queryKey: conversationQueryKey(session.id, hostId) });
-						return Object.assign(apiErrorException(error), { code: AGENT_SWITCH_FAILED });
-					};
-					// The daemon switches and sends in one request, attachments included, so no other
-					// switch can take the message; it shows at once.
-					try {
-						const sent = await sendWhenReady({ ...message, providerSwitch: switchRequest, switchDisplay });
-						setChosenSwitch(undefined);
-						const state = sent?.providerSwitchState;
-						const readback = sent?.providerSwitchReadback;
-						// A duplicate confirms delivery of an earlier message. The agent may have changed since then.
-						const duplicate = Boolean(sent?.duplicate);
-						if (duplicate) {
-							if (state) restoreDuplicateUltracode(uiSessionId, pendingSwitch, state);
-							else void readback?.then((fresh) => restoreDuplicateUltracode(uiSessionId, pendingSwitch, fresh));
-							// Without an acknowledgement nothing says the picked agent still runs.
-							if (!state) return sent;
-						} else {
-							ultracode.onChange(Boolean(pendingSwitch.ultracode));
-						}
-						// A duplicate whose acknowledgement still names the picked agent keeps it on
-						// screen until the chat shows it; one naming a later agent does not.
-						if (snapshot?.harness && (!state || state.harness === targetHarness)) {
-							const sentChoice = {
-								sessionId: uiSessionId, conversationId: state?.conversationId ?? snapshot.conversationId,
-								sourceHarness: snapshot.harness, target: pendingSwitch, state, readingBack: Boolean(readback),
-							};
-							setSentSwitch(sentChoice);
-							const retry = sent?.retryProviderSwitchReadback;
-							void readback?.then((fresh) => setSentSwitch((current) => {
-								if (current !== sentChoice) return current;
-								// A failed read says nothing about the accepted switch or where it landed, so
-								// the picked agent stays on screen while the chat is read again.
-								if (!fresh) return retry ? { ...sentChoice, readingBack: false, unconfirmed: { attempts: 0, read: retry } } : { ...sentChoice, readingBack: false };
-								return fresh.conversationId === sentChoice.conversationId ? { ...sentChoice, state: fresh, readingBack: false } : undefined;
-							}));
-						}
-						return sent;
-					} catch (error) {
-						if (error instanceof ProviderSwitchFailed) {
-							setSendSwitchError(error.reason);
-							throw switchFailed(error);
-						}
-						// The switch went through and only the send failed, or no answer came. The chat is
-						// read back; once it runs the picked agent the pick drops, so a retry is an ordinary send.
-						void queryClient.invalidateQueries({ queryKey: conversationQueryKey(session.id, hostId) });
-						throw error;
-					}
+					return sendThroughPick(message);
 				}}
 				commandError={commands.error}
 				agentSwitch={agentSwitch}
@@ -1077,7 +1120,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				onOpenFile={onOpenFile}
 				onOpenArtifact={onOpenArtifact}
 				onOpenFileAnnotation={onOpenFileAnnotation}
-				retryControl={commands.retryControl}
+				retryControl={resumeOnPickedAgent ? { ...commands.retryControl, resumeOnPick: resumeOnPickedAgent } : commands.retryControl}
 				onEditMessage={commands.editMessage}
 				editMessagePending={commands.editMessagePending}
 				editMessageError={commands.editMessageError}
