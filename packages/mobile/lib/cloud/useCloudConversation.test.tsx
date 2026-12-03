@@ -342,4 +342,31 @@ describe("opening a session whose agent is not connected", () => {
 		await settle();
 		expect((client.getSession as ReturnType<typeof vi.fn>).mock.calls.length).toBe(reads + 1);
 	});
+
+	it("reads the row when the first streamed event of an empty chat is the worker's connect", async () => {
+		const { client } = withSession(STARTING);
+		(client as unknown as { listChatEvents: ReturnType<typeof vi.fn> }).listChatEvents.mockImplementation(async () => page([], { hasOlder: false }));
+		act(() => { renderer = create(<Opened client={client} initial={STARTING} />); });
+		await settle();
+		const reads = (client.getSession as ReturnType<typeof vi.fn>).mock.calls.length;
+		const connect = { sessionId: "s1", sequence: 1, createdAt: "2026-11-09T12:00:00Z", type: "worker.connected", payload: {} };
+		await act(async () => { streams.onEvents?.([connect]); });
+		await settle();
+		expect((client.getSession as ReturnType<typeof vi.fn>).mock.calls.length).toBe(reads + 1);
+	});
+
+	it("keeps the newest row when an older read answers last", async () => {
+		const { client } = withSession(STARTING);
+		act(() => { renderer = create(<Opened client={client} initial={STARTING} />); });
+		await settle();
+		let answerOld: (value: { session: CloudSession }) => void = () => {};
+		const getSession = client.getSession as ReturnType<typeof vi.fn>;
+		getSession.mockImplementationOnce(() => new Promise((resolve) => { answerOld = resolve; }));
+		getSession.mockImplementationOnce(async () => ({ session: SESSION }));
+		const older = chat.refresh();
+		await act(async () => { await chat.refresh(); });
+		expect(chat.session?.runtimeConnected).toBe(true);
+		await act(async () => { answerOld({ session: STARTING }); await older; });
+		expect(chat.session?.runtimeConnected).toBe(true);
+	});
 });

@@ -194,16 +194,21 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 		return () => { cancelled = true; };
 	}, [orgId, sessionId]);
 
+	// Reads overlap (the polls, a worker-up read, a resume's follow-up) and may
+	// answer out of order: only the newest one started is applied, so an older
+	// row never replaces a newer one.
+	const sessionRead = useRef(0);
 	const loadSession = useCallback(async () => {
 		if (!orgId) return;
 		const requested = `${orgId}/${sessionId}`;
+		const ticket = ++sessionRead.current;
 		try {
 			const { session: next } = await client.getSession(orgId, sessionId);
-			if (sessionKeyRef.current !== requested) return;
+			if (sessionKeyRef.current !== requested || ticket !== sessionRead.current) return;
 			setSession(next);
 			setError(null);
 		} catch (cause) {
-			if (sessionKeyRef.current !== requested) return;
+			if (sessionKeyRef.current !== requested || ticket !== sessionRead.current) return;
 			setError(cloudErrorMessage(cause));
 		}
 	}, [client, orgId, sessionId]);
@@ -382,13 +387,17 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 	useEffect(() => {
 		const key = `${orgId}/${sessionId}`;
 		const last = events.at(-1)?.sequence;
-		if (last === undefined) return;
+		// A loaded list with no events has no history: its first event is new.
+		if (last === undefined) {
+			if (eventsLoaded && seenEvent.current?.key !== key) seenEvent.current = { key, sequence: 0 };
+			return;
+		}
 		const seen = seenEvent.current?.key === key ? seenEvent.current.sequence : undefined;
 		seenEvent.current = { key, sequence: last };
 		// The first list read is history: a connect in it is an earlier worker's.
 		if (seen === undefined || sessionConnected || !active) return;
 		if (events.some((item) => item.sequence > seen && WORKER_UP_EVENTS.has(item.type))) void loadSession();
-	}, [active, events, loadSession, orgId, sessionConnected, sessionId]);
+	}, [active, events, eventsLoaded, loadSession, orgId, sessionConnected, sessionId]);
 
 	// A sandbox that came back (the limit lifted, or a wake from elsewhere) clears the notice.
 	const connectedNow = Boolean(session && cloudLifecycleStage(session) === "connected");
