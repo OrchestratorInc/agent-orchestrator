@@ -9169,6 +9169,7 @@ export interface components {
             model?: string;
             /** @enum {string} */
             permissionMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
+            resumeTurnId?: string;
             targetHarness: string;
             ultracode?: boolean;
         };
