@@ -367,10 +367,13 @@ func reviewerPermissions(taskPromptRoot string) []permissionRule {
 		"git show *--output*",
 		// rev-list parses diff options too, so --output would open and
 		// truncate a file. Git does not accept an abbreviation of it, but
-		// quotes, escapes, and expansions could spell it, so they are denied.
-		"git rev-list *--output*",
+		// quotes, escapes, and expansions could spell it. A backslash escape
+		// reads as "/" between its letters in any argument position, so any
+		// command with those letters in order after a hyphen is denied; a ref
+		// whose name contains them needs its commit id instead.
+		"git rev-list *-*o*u*t*p*u*t*",
 		"git rev-list *\"*", "git rev-list *'*", "git rev-list *$*", "git rev-list *{*",
-		"git rev-list *[*", "git rev-list * -*/*",
+		"git rev-list *[*",
 		// cat-file's --textconv and --filters run the repository's configured
 		// conversion commands, and git also accepts any unambiguous prefix of
 		// them, so every long option is denied; -p, -t, -s, and -e remain.
