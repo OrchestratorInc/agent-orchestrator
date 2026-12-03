@@ -57,6 +57,16 @@ describe("ApprovalAllowButton", () => {
 		expect(options.map((item) => Boolean(item.querySelector("svg")))).toEqual([false, true, false]);
 	});
 
+	it("re-reads the session's mode before the menu opens, so a change made elsewhere shows", async () => {
+		render(<ApprovalAllowButton request={request()} onDecide={vi.fn()} busy={false} />);
+		const trigger = await screen.findByRole("button", { name: "More approval options" });
+		// Changed from the Browser panel while this prompt waits.
+		api.mode = "off";
+		fireEvent.pointerEnter(trigger);
+		fireEvent.keyDown(trigger, { key: "ArrowDown" });
+		expect(await screen.findByRole("menuitem", { name: /This session\s*Don't ask/ })).toBeInTheDocument();
+	});
+
 	it("'Don't ask again' turns this session's approvals off and approves the waiting action", async () => {
 		const onDecide = vi.fn();
 		render(<ApprovalAllowButton request={request()} onDecide={onDecide} busy={false} />);

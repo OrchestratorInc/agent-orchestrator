@@ -105,6 +105,10 @@ export function ApprovalAllowButton({
 							className="rounded-none border-l border-l-primary-foreground/20"
 							disabled={busy}
 							data-testid="approval-allow-menu"
+							// The mode may have changed elsewhere (the Browser menu) while this
+							// request waited: read it again before the menu opens on it.
+							onPointerEnter={modes ? state.refresh : undefined}
+							onFocus={modes ? state.refresh : undefined}
 						>
 							<ChevronDown aria-hidden="true" className="size-3.5" />
 						</Button>

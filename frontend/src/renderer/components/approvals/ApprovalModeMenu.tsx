@@ -18,6 +18,8 @@ const MODES: ApprovalMode[] = ["off", "risky", "every-submit"];
 export function useSessionApprovalMode(sessionId: string, hostId?: string, enabled = true) {
 	const queryClient = useContext(QueryClientContext);
 	const [mode, setMode] = useState<ApprovalMode>();
+	// Bumped to read again, e.g. as a host's menu is about to open.
+	const [reads, setReads] = useState(0);
 	useEffect(() => {
 		if (!enabled) return;
 		let cancelled = false;
@@ -28,7 +30,8 @@ export function useSessionApprovalMode(sessionId: string, hostId?: string, enabl
 		return () => {
 			cancelled = true;
 		};
-	}, [sessionId, hostId, enabled]);
+	}, [sessionId, hostId, enabled, reads]);
+	const refresh = () => setReads((count) => count + 1);
 	/** Resolves to the saved mode, or undefined when saving failed. */
 	const choose = (next: ApprovalMode): Promise<ApprovalMode | undefined> =>
 		setApprovalMode(sessionId, next, queryClient, hostId).then(
@@ -38,7 +41,7 @@ export function useSessionApprovalMode(sessionId: string, hostId?: string, enabl
 			},
 			() => undefined,
 		);
-	return { mode, choose };
+	return { mode, choose, refresh };
 }
 
 type SessionModeState = ReturnType<typeof useSessionApprovalMode>;
