@@ -319,7 +319,9 @@ func (c *AgentAccountsController) sessionAccounts(w http.ResponseWriter, r *http
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, SessionAgentAccountsResponse{
-		Claude: accounts[domain.AgentAccountProviderClaude], Codex: accounts[domain.AgentAccountProviderCodex],
+		Claude: accounts[domain.AgentAccountProviderClaude],
+		Codex:  accounts[domain.AgentAccountProviderCodex],
+		Agy:    accounts[domain.AgentAccountProviderAgy],
 	})
 }
 
@@ -358,7 +360,7 @@ func writeAgentAccountError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, ports.ErrAgentAccountLoginUnknown):
 		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "AGENT_ACCOUNT_LOGIN_NOT_FOUND", "Unknown or finished sign-in", nil)
 	case errors.Is(err, ports.ErrAgentAccountProviderMismatch):
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "AGENT_ACCOUNT_PROVIDER_INVALID", "Accounts are available for Claude Code and Codex only", nil)
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "AGENT_ACCOUNT_PROVIDER_INVALID", "Accounts are available for Claude Code, Codex and AGY only", nil)
 	case errors.Is(err, ports.ErrAgentAccountColorInvalid):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "AGENT_ACCOUNT_COLOR_INVALID", "The color is not one of the account palette ids", nil)
 	case errors.Is(err, ports.ErrAgentAccountColorTaken):

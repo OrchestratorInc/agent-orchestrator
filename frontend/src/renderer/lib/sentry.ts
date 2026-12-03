@@ -3,7 +3,8 @@
 import { classifyError, type ClassifyInput, type Triage } from "../../shared/observability";
 import { SAFE_APP_ASSET, SAFE_FUNCTION, safeSentryExceptionType, safeSentryFunctionName } from "../../shared/sentry-config";
 import { isExpectedSentryError, sentryErrorCode } from "../../../../packages/shared/telemetry/ao-error";
-import { onboardingFailureCode, ONBOARDING_SENTRY_REASONS, type OnboardingAction, type OnboardingFailureCause, type OnboardingFailureReason } from "../../shared/onboarding-failures";
+import { rendererErrorClass } from "../../shared/renderer-error-class";
+import { onboardingFailureCode, ONBOARDING_SENTRY_REASONS, type OnboardingAction, type OnboardingFailureCause, type OnboardingFailureReason, type OnboardingInstallMethod } from "../../shared/onboarding-failures";
 import { aoBridge } from "./bridge";
 import { onboardingSentryFlow } from "./onboarding-flow";
 import type { RendererTelemetryCaptureInput } from "../../shared/telemetry-policy";
@@ -92,14 +93,18 @@ export function captureExceptionToSentry(error: unknown, meta: CaptureMeta = {},
 		kind: triage.report ? "exception" : "breadcrumb",
 		message: triage.report && typeof message === "string" && message.length <= 4096 ? message : "",
 		level: triage.level,
-		tags: { ...tagsFor(meta, triage), ...(errorCode ? { error_code: errorCode } : {}) },
+		tags: { ...tagsFor(meta, triage), ...(errorCode ? { error_code: errorCode } : {}), ...(meta.code === "WINDOW_ERROR" || meta.code === "UNHANDLED_REJECTION" ? { error_class: rendererErrorClass(message, isError) } : {}) },
 		...(triage.report ? { exception: { type: safeSentryExceptionType(type), frames: safeRendererFrames(error, event) } } : {}),
 	});
 }
 export function captureApiErrorToSentry(operation: string, category: string, status?: number, code?: string, requestId?: string, message?: string): void {
 	const meta: CaptureMeta = { operation, category, httpStatus: status, code, requestId, domain: domainOf(operation) };
 	const triage = classifyError(meta);
-	forwardCapture({ kind: triage.report ? "message" : "breadcrumb", message: typeof message === "string" && message.length <= 4096 ? message : "", level: triage.level, tags: tagsFor(meta, triage) });
+	// The operation is a normalized route template ("GET /api/v1/sessions/:id"),
+	// never a raw URL. Main's operation tag only takes short identifiers, so the
+	// route travels as its own tag; without it every failing endpoint is one
+	// anonymous "Renderer API error (http_5xx)" issue.
+	forwardCapture({ kind: triage.report ? "message" : "breadcrumb", message: typeof message === "string" && message.length <= 4096 ? message : "", level: triage.level, tags: { ...tagsFor(meta, triage), ...(operation && operation.length <= 120 ? { route: operation } : {}) } });
 }
 
 /**
@@ -110,10 +115,10 @@ export function captureApiErrorToSentry(operation: string, category: string, sta
  * this platform) are not sent. Electron main's consent gate and daily caps
  * decide whether it leaves the machine.
  */
-export function captureOnboardingFailureToSentry(action: OnboardingAction, reason: OnboardingFailureReason, target?: string, cause?: OnboardingFailureCause): void {
+export function captureOnboardingFailureToSentry(action: OnboardingAction, reason: OnboardingFailureReason, target?: string, cause?: OnboardingFailureCause, installMethod?: OnboardingInstallMethod): void {
 	if (!ONBOARDING_SENTRY_REASONS.has(reason)) return;
 	const meta: CaptureMeta = { category: "onboarding", code: onboardingFailureCode(action, reason) };
 	const triage = classifyError(meta);
-	const tags = { ...tagsFor(meta, triage), flow: "onboarding", ...(target ? { target } : {}), ...(reason === "install_failed" && cause ? { cause } : {}) };
+	const tags = { ...tagsFor(meta, triage), flow: "onboarding", ...(target ? { target } : {}), ...(reason === "install_failed" && cause ? { cause } : {}), ...(installMethod ? { install_method: installMethod } : {}) };
 	forwardCapture({ kind: "message", message: "Onboarding action failed", level: triage.level, tags });
 }

@@ -112,12 +112,21 @@ func TestACPProviderCycleAfterTurnSettlesAndStaysOutOfTheNextTurn(t *testing.T) 
 	if !hasEvent(cycle1, isProviderState(domain.ThreadStatusActive)) {
 		t.Fatal("the agent's own cycle never reported the agent as working")
 	}
-	message1 := settledMessage(t, cycle1)
-	if message1.Text != "All checks passed. Nothing else to do." || message1.ProviderTurnID != "" {
-		t.Fatalf("cycle message = %+v", message1)
+	var cycleMessages []ports.ChatEvent
+	for _, e := range cycle1 {
+		if e.Kind == ports.ChatEventMessageCompleted {
+			cycleMessages = append(cycleMessages, e)
+		}
 	}
-	if strings.HasSuffix(message1.ProviderItemID, "assistant-") {
-		t.Fatalf("cycle message uses the shared turn-less id %q", message1.ProviderItemID)
+	if len(cycleMessages) != 2 ||
+		cycleMessages[0].Text != "All checks passed. " || cycleMessages[0].ProviderTurnID != "" ||
+		cycleMessages[1].Text != "Nothing else to do." || cycleMessages[1].ProviderTurnID != "" ||
+		cycleMessages[0].ProviderItemID == cycleMessages[1].ProviderItemID {
+		t.Fatalf("cycle messages = %+v", cycleMessages)
+	}
+	message1 := cycleMessages[0]
+	if strings.HasSuffix(message1.ProviderItemID, "assistant-") || strings.HasSuffix(cycleMessages[1].ProviderItemID, "assistant-") {
+		t.Fatalf("cycle messages use the shared turn-less id %q / %q", message1.ProviderItemID, cycleMessages[1].ProviderItemID)
 	}
 	if !hasEvent(cycle1, func(e ports.ChatEvent) bool {
 		return e.Kind == ports.ChatEventActivityCompleted && e.ActivityKind == domain.ActivityKindReasoning &&
@@ -193,16 +202,24 @@ func TestACPProviderCycleWaitsForTheResponseAfterAToolCompletes(t *testing.T) {
 		acpsdk.WithStartKind(acpsdk.ToolKindExecute), acpsdk.WithStartStatus(acpsdk.ToolCallStatusInProgress)))
 	update(acpsdk.UpdateToolCall("call-1", acpsdk.WithUpdateStatus(acpsdk.ToolCallStatusCompleted)))
 	time.Sleep(100 * time.Millisecond)
+	var preToolSettled []ports.ChatEvent
 	for len(conv.events) > 0 {
-		if e := <-conv.events; e.Kind == ports.ChatEventMessageCompleted || isProviderState(domain.ThreadStatusIdle)(e) {
+		e := <-conv.events
+		if isProviderState(domain.ThreadStatusIdle)(e) {
 			t.Fatalf("cycle ended before the agent answered its tool: %+v", e)
 		}
+		if e.Kind == ports.ChatEventMessageCompleted {
+			preToolSettled = append(preToolSettled, e)
+		}
+	}
+	if len(preToolSettled) != 1 || preToolSettled[0].Text != "Checking." {
+		t.Fatalf("pre-tool settled message = %+v", preToolSettled)
 	}
 	update(acpsdk.UpdateAgentMessageText(" Clean."))
 	update(usageUpdate())
 	message := settledMessage(t, collectUntil(t, conv.events, isProviderState(domain.ThreadStatusIdle)))
-	if message.Text != "Checking. Clean." {
-		t.Fatalf("settled message = %+v", message)
+	if message.Text != " Clean." || message.ProviderItemID == preToolSettled[0].ProviderItemID {
+		t.Fatalf("settled message = %+v, pre-tool = %+v", message, preToolSettled[0])
 	}
 }
 

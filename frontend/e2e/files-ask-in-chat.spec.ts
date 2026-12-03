@@ -227,7 +227,10 @@ test.describe("Add to chat from highlighted code", () => {
 		const add = toolbar.getByRole("button", { name: "Add to chat", exact: true });
 		if (mode === "chat") {
 			await add.hover();
-			await expect(page.getByRole("tooltip")).toHaveText(hint);
+			// The chat tooltip draws the keys beside the label and spells them out
+			// in hidden text for screen readers; both are in its accessible copy.
+			const tooltip = mac ? "Add to chat (Control + Option + Shift + J)⌃⌥⇧J" : "Add to chat (Ctrl + Alt + Shift + J)CtrlAltShiftJ";
+			await expect(page.getByRole("tooltip")).toHaveText(tooltip);
 		} else await expect(add).toHaveAttribute("title", hint);
 		await page.keyboard.press("ControlOrMeta+L");
 		await expect(page.getByRole("button", { name: "1 annotation" })).toHaveCount(0);

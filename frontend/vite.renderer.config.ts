@@ -2,6 +2,7 @@
 // block typechecks; vitest itself must be pointed at this file explicitly
 // (package.json test script) because it only auto-discovers vite.config.*.
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { defineConfig } from "vitest/config";
 import type { Plugin } from "vite";
 import { fileURLToPath, URL } from "node:url";
@@ -121,14 +122,31 @@ const CLOUD_CP_WS_ORIGINS = CLOUD_CP_ORIGINS.map((origin) => origin.replace(/^ht
 // all: a missing source works in dev and fails only in a packaged build, as
 // the cloud-terminal block in #4666 and the blob: attachment tiles did. Check
 // any new resource scheme against this list by hand.
-export function contentSecurityPolicy(mode: "build" | "serve"): string {
+export function inlineScriptHashes(html: string): string[] {
+	const hashes: string[] = [];
+	for (const match of html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)) {
+		const hash = createHash("sha256").update(match[1]).digest("base64");
+		hashes.push(`'sha256-${hash}'`);
+	}
+	return hashes;
+}
+
+export function contentSecurityPolicy(mode: "build" | "serve", scriptHashes: readonly string[] = []): string {
+	const scriptSrc = [
+		"script-src 'self' 'wasm-unsafe-eval'",
+		mode === "serve" ? "'unsafe-inline'" : "",
+		...scriptHashes,
+	]
+		.filter(Boolean)
+		.join(" ");
 	return [
 		"default-src 'self'",
 		// 'wasm-unsafe-eval' lets @pierre/highlights compile its WebAssembly module;
 		// it does not permit JS eval. react-refresh injects its inline preamble in
 		// serve mode; a hash is impractical because the preamble changes with the
-		// plugin version.
-		mode === "serve" ? "script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline'" : "script-src 'self' 'wasm-unsafe-eval'",
+		// plugin version. Packaged builds allow only hashed inline scripts (e.g.
+		// the pre-paint theme bootstrap in index.html).
+		scriptSrc,
 		"style-src 'self' 'unsafe-inline'",
 		// Repository avatars can come from self-hosted SCM instances whose origins
 		// are only known at runtime. Keep the broad exception limited to images;
@@ -185,14 +203,20 @@ export function contentSecurityPolicy(mode: "build" | "serve"): string {
 const injectCspMeta: Plugin = {
 	name: "inject-csp-meta",
 	apply: "build",
-	transformIndexHtml() {
-		return [
-			{
-				tag: "meta",
-				attrs: { "http-equiv": "Content-Security-Policy", content: contentSecurityPolicy("build") },
-				injectTo: "head-prepend",
-			},
-		];
+	transformIndexHtml: {
+		order: "post",
+		handler(html) {
+			return [
+				{
+					tag: "meta",
+					attrs: {
+						"http-equiv": "Content-Security-Policy",
+						content: contentSecurityPolicy("build", inlineScriptHashes(html)),
+					},
+					injectTo: "head-prepend",
+				},
+			];
+		},
 	},
 };
 

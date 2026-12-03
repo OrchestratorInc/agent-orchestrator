@@ -113,6 +113,9 @@ type APIDeps struct {
 	AgentAuth   controllers.AgentAuthService
 	// GitHub is the local GitHub PAT + repos surface.
 	GitHub controllers.GitHubPATService
+	// GitHubRepos resolves a github.com repository URL for GET
+	// /github/repository; nil leaves that route reporting nothing.
+	GitHubRepos ports.GitHubRepositoryResolver
 	// LinkPreview unfurls external URLs for the renderer's hover cards; nil
 	// leaves the route answering 501.
 	LinkPreview controllers.LinkPreviewService
@@ -285,7 +288,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		linkPreview:   &controllers.LinkPreviewController{Svc: deps.LinkPreview},
 		prPreview:     &controllers.PRPreviewController{Svc: deps.PRPreview},
 		sessionSearch: &controllers.SessionSearchController{Svc: deps.SessionSearch},
-		github:        &controllers.GitHubController{Svc: deps.GitHub},
+		github:        &controllers.GitHubController{Svc: deps.GitHub, Repos: deps.GitHubRepos},
 		events:        &EventsController{Source: deps.CDC, Live: deps.Events},
 	}
 }
@@ -410,6 +413,9 @@ func (a *API) Register(root chi.Router) {
 							chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/move/import" {
 							budget = max(timeout, 10*time.Minute)
 						}
+						if chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/{sessionId}/resume-agent" {
+							budget = max(budget, 3*ports.ChatStartLimit+time.Minute)
+						}
 						serveWithSetupBudget(next, w, req, budget)
 						return
 					}
@@ -490,6 +496,7 @@ func (a *API) Register(root chi.Router) {
 		a.sessions.RegisterStreams(r)
 		a.events.Register(r)
 	})
+	root.With(middleware.Timeout(timeout)).Group(a.automations.RegisterHook)
 }
 
 // sessionImportRoute covers the scan and the import: both read every chosen history.

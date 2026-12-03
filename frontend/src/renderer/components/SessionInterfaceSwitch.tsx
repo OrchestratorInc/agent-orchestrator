@@ -297,13 +297,13 @@ export function SessionInterfaceSwitchDialog({
 						</span>
 					</Pressable>
 					{waitingForInput && !requireExplicitTerminalStop ? (
-						<p className="text-[11px] leading-4 text-warning">
+						<p className="text-caption leading-4 text-warning">
 							This turn is waiting for your input. “Finish work” will wait until you answer it; use “Stop
 							now” to switch immediately.
 						</p>
 					) : null}
 					{target === "tui" ? (
-						<p className="text-[11px] leading-4 text-warning">
+						<p className="text-caption leading-4 text-warning">
 							Any unsent Chat draft or staged attachments are discarded when the switch completes.
 						</p>
 					) : null}
