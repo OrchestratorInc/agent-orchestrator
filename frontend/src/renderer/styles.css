@@ -3260,6 +3260,20 @@ html[data-new-desktop-ui] .activity-row-toggle[data-step-open]::after {
 .chat-md [data-cell-wrap="never"] { @apply whitespace-nowrap; }
 .chat-md :is(th, td) code { overflow-wrap: inherit; }
 
+/* A chip inside markdown set in small text (a plan's explanation, the question dock's
+   notes) shrinks with it, so a link does not stand taller than its line. */
+.chat-md-small [data-chat-chip] {
+	height: 1.125rem;
+	gap: 0.1875rem;
+	padding-inline: 0.3125rem;
+	font-size: inherit;
+	line-height: 1.125rem;
+}
+.chat-md-small [data-chat-chip] :is(svg, img, [data-link-favicon]) {
+	width: 0.75rem;
+	height: 0.75rem;
+}
+
 /* Markdown set in small text (a plan's explanation, the question dock's notes): its code
    shrinks with it. As specific as the timeline's own code size, which it must win over. */
 .chat-md.chat-md-small :is(code, .font-mono, .chat-code pre span),
