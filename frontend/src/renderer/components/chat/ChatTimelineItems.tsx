@@ -3976,7 +3976,7 @@ function AccountHandoffRow({ accountId, retry }: { accountId?: string; retry?: "
 function ReauthRow({ activity }: { activity: ConversationActivity }) {
 	return (
 		<div className="flex items-start gap-2.5 rounded-md border border-destructive/40 bg-surface px-3 py-2">
-			<KeyRound aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-destructive" />
+			<KeyRound aria-hidden="true" className="mt-px size-3.5 shrink-0 text-destructive" />
 			<div className="flex min-w-0 flex-col gap-0.5">
 				<strong className="text-xs font-medium text-destructive">
 					The provider asked you to sign in again
