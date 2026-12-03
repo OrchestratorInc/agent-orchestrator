@@ -20,6 +20,7 @@ import { commitArtifactFramesInside, moveElement, parkArtifactFramesInside } fro
 import { ArtifactScrollMemory, ArtifactScrollMemoryContext, useArtifactScrollRestore } from "../lib/artifact-scroll-memory";
 import { ArtifactZoomContext, ArtifactZoomController, MAX_ARTIFACT_ZOOM, MIN_ARTIFACT_ZOOM, ZOOM_CONTROLS_REVEAL_PX, applyZoomShortcut, useArtifactZoomState, useArtifactZoomTarget, wheelZoomFactor, zoomShortcut } from "../lib/artifact-zoom";
 import { useArtifactFrameEscape } from "../lib/artifact-escape";
+import { MAX_ARTIFACT_TEXT_BYTES } from "../lib/artifact-text-limit";
 import { aoBridge } from "../lib/bridge";
 import { fileMediaKind } from "../lib/file-media";
 import { MainViewVisibleContext, useMainViewVisible } from "../lib/main-view-visibility";
@@ -57,6 +58,7 @@ import { Button } from "./ui/button";
 import { DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator } from "./ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { BrowserIcon } from "./icons";
+import { formatBytes } from "./ReadOnlyFileView";
 import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
 import { GridSpacer, useVirtualGridRows } from "../hooks/useVirtualGridRows";
 import { artifactRenameContext, listArtifactPaths, type ListedArtifactPaths } from "../lib/artifact-note-paths";
@@ -71,6 +73,11 @@ function sortedArtifacts(artifacts: SessionArtifact[]): SessionArtifact[] {
 	return [...artifacts].sort(
 		(a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0) || a.path.localeCompare(b.path),
 	);
+}
+
+/** Whether an HTML file is too large for its source to be read as text. */
+function htmlSourceTooLarge(artifact: SessionArtifact | undefined): boolean {
+	return artifact?.kind === "html" && (artifact.size ?? 0) > MAX_ARTIFACT_TEXT_BYTES;
 }
 
 /** What the view shows when it mounts. */
@@ -111,7 +118,9 @@ export function initialArtifactsView(
 	return {
 		path: listed?.path ?? memory.path,
 		awaited: Boolean(memory.awaited) && !listed,
-		htmlSource: Boolean(memory.htmlSource),
+		// A page whose source is too large to read comes back as its page:
+		// its source would show only that it is too large.
+		htmlSource: Boolean(memory.htmlSource) && !htmlSourceTooLarge(listed),
 		// A saved version belongs to the path it was saved under.
 		previewVersion: renamed ? null : memory.previewVersion ?? null,
 		zoom: memory.zoom,
@@ -1251,6 +1260,18 @@ export function SessionArtifactsView({
 							/>
 							</ListedArtifactPathsContext.Provider>
 						</ArtifactZoomContext.Provider>
+					) : showingHtmlSource && hasHtmlPreview && previewVersion === null && selectedFile.data?.contentTruncated ? (
+						// Too large to read as text, so neither shown nor edited
+						// here; its page still renders.
+						<PanelMessage
+							action={(
+								<Button onClick={() => { setEditingPath(null); setHtmlSourcePath(null); }} size="sm" type="button" variant="secondary">
+									{t("files.rendered")}
+								</Button>
+							)}
+						>
+							{t("artifacts.sourceTooLarge", { size: formatBytes(selectedFile.data.size) })}
+						</PanelMessage>
 					) : (
 						<ArtifactScrollMemoryContext.Provider value={showingPage && !remote ? scrollMemory : null}>
 						<ListedArtifactPathsContext.Provider value={listedPaths}>

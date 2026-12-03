@@ -2884,6 +2884,7 @@
 	"artifacts.back": "Volver a los artefactos",
 	"artifacts.previous": "Artefacto anterior",
 	"artifacts.next": "Artefacto siguiente",
+	"artifacts.sourceTooLarge": "El código fuente de esta página es demasiado grande para mostrarlo ({{size}}).",
 	"artifacts.showIn": "Mostrar en {{name}}",
 	"artifacts.zoom": "Zoom",
 	"artifacts.zoomIn": "Acercar",

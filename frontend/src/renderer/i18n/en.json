@@ -3417,6 +3417,7 @@
 	"artifacts.back": "Back to artifacts",
 	"artifacts.previous": "Previous artifact",
 	"artifacts.next": "Next artifact",
+	"artifacts.sourceTooLarge": "This page's source is too large to show ({{size}}).",
 	"artifacts.showIn": "Show in {{name}}",
 	"artifacts.zoom": "Zoom",
 	"artifacts.zoomIn": "Zoom in",
