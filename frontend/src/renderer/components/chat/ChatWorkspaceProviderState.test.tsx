@@ -105,9 +105,10 @@ describe("plan", () => {
 	});
 
 	// Claude keeps one task list for the session and re-sends it into every later turn.
-	// Those are copies of one list. The daemon marks every copy but the newest
-	// superseded, so only the latest turn's copy shows.
-	it("shows a list that spans turns once, on the latest turn that carries it", () => {
+	// Each prompt keeps its own copy where it ran, so a finished plan stays with the
+	// prompt that made it. A later turn's copy leaves out the steps an earlier turn
+	// already finished: those are the earlier turn's work, not this turn's plan.
+	it("keeps each turn's copy of a list that spans turns, without steps an earlier turn finished", () => {
 		const current = chatFixture.turns[1]!.plan!;
 		const spanning: ConversationSnapshot = {
 			...chatFixture,
@@ -118,14 +119,62 @@ describe("plan", () => {
 						? {
 								spansTurns: true,
 								superseded: true,
-								steps: current.steps.map((step) => ({ ...step, status: "pending" as const })),
+								steps: [
+									{ text: "Sketch the schema", status: "completed" as const },
+									{ text: current.steps[0]!.text, status: "completed" as const },
+								],
 							}
 						: { ...current, spansTurns: true },
 			})),
 		};
 		render(<ChatWorkspace snapshot={spanning} />);
-		expect(screen.getAllByRole("region", { name: "Agent plan" })).toHaveLength(1);
+		expect(screen.getAllByRole("region", { name: "Agent plan" })).toHaveLength(2);
+		// The first turn finished its plan, so it folds to its count.
+		expect(screen.getByText("2/2")).toBeInTheDocument();
+		// The second turn shows only the three steps it still had to do.
+		expect(screen.getByText("0/3")).toBeInTheDocument();
 		expect(screen.getByLabelText("Run the backend tests — in progress")).toBeInTheDocument();
+		expect(screen.queryByLabelText(`${current.steps[0]!.text} — done`)).not.toBeInTheDocument();
+	});
+
+	// Prompts reuse step names. A step the earlier turn finished hides one copy only,
+	// so the later turn's own step of the same name still shows.
+	it("keeps a later turn's own step that shares a name with one an earlier turn finished", () => {
+		const done = (text: string) => ({ text, status: "completed" as const });
+		const repeated: ConversationSnapshot = {
+			...chatFixture,
+			turns: chatFixture.turns.map((turn) => ({
+				...turn,
+				state: "completed" as const,
+				plan:
+					turn.id === "turn-1"
+						? { spansTurns: true, superseded: true, steps: [done("Add apples"), done("Print the file")] }
+						: { spansTurns: true, steps: [done("Add apples"), done("Print the file"), done("Add pears"), done("Print the file")] },
+			})),
+		};
+		render(<ChatWorkspace snapshot={repeated} />);
+		expect(screen.getAllByRole("region", { name: "Agent plan" })).toHaveLength(2);
+		expect(screen.getAllByText("2/2")).toHaveLength(2);
+	});
+
+	// Above the loaded history, the copy a turn carried on from is not here to
+	// subtract, so a settled turn's list waits for that page rather than showing
+	// the earlier prompts' finished steps as its own.
+	it("holds back the oldest loaded turn's carried list until older history loads", () => {
+		const current = chatFixture.turns[1]!.plan!;
+		const truncated: ConversationSnapshot = {
+			...chatFixture,
+			hasMoreBefore: true,
+			turns: chatFixture.turns.map((turn) => ({
+				...turn,
+				plan: turn.id === "turn-1" ? undefined : { ...current, spansTurns: true },
+			})),
+		};
+		const { rerender } = render(<ChatWorkspace snapshot={{ ...truncated, turns: truncated.turns.map((turn) => ({ ...turn, state: "completed" as const })) }} />);
+		expect(screen.queryByRole("region", { name: "Agent plan" })).not.toBeInTheDocument();
+		// A running turn shows its list regardless.
+		rerender(<ChatWorkspace snapshot={truncated} />);
+		expect(screen.getByRole("region", { name: "Agent plan" })).toBeInTheDocument();
 	});
 
 	// Claude can keep working after its turn ends (a background job finishing). That
@@ -166,6 +215,44 @@ describe("plan", () => {
 		render(<ChatWorkspace snapshot={afterTurn} />);
 		expect(screen.getAllByRole("region", { name: "Agent plan" })).toHaveLength(1);
 		expect(screen.getByText("4/4")).toBeInTheDocument();
+	});
+
+	// Work after the last turn ended arrives as a row carrying the whole list. Steps an
+	// earlier turn's own card already shows are not repeated in it.
+	it("leaves an earlier turn's finished steps out of a list revised after the turns ended", () => {
+		const done = (text: string) => ({ text, status: "completed" as const });
+		const late: ConversationSnapshot = {
+			...chatFixture,
+			turns: chatFixture.turns.map((turn) => ({
+				...turn,
+				state: "completed" as const,
+				plan:
+					turn.id === "turn-1"
+						? { spansTurns: true, superseded: true, steps: [done("Read the logs")] }
+						: { spansTurns: true, superseded: true, steps: [done("Read the logs"), done("Fix the build")] },
+			})),
+			items: [
+				...chatFixture.items,
+				{
+					kind: "activity" as const,
+					id: "plan-late",
+					sequence: 21,
+					revision: 0,
+					activityKind: "plan" as const,
+					status: "completed" as const,
+					summary: "",
+					detail: { event: "plan" as const, spansTurns: true, steps: [done("Read the logs"), done("Fix the build"), done("Ship it")] },
+					createdAt: new Date().toISOString(),
+				},
+			],
+			latestSequence: 21,
+		};
+		render(<ChatWorkspace snapshot={late} />);
+		// turn-1's own card, and the late row without the step that card shows. turn-2's
+		// copy is superseded by the row, so the row keeps the step turn-2 finished.
+		expect(screen.getAllByRole("region", { name: "Agent plan" })).toHaveLength(2);
+		expect(screen.getByText("1/1")).toBeInTheDocument();
+		expect(screen.getByText("2/2")).toBeInTheDocument();
 	});
 
 	// Provider turns AO never correlated each carry their own plan row. Without the
