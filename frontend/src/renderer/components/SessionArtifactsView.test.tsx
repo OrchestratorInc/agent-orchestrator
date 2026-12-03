@@ -66,9 +66,10 @@ vi.mock("../hooks/useSessionWorkspaceFiles", () => ({
 		queryKey: ["artifact-file", sessionId, path],
 		queryFn: async () => (/\.(png|zip)$/.test(path)
 			? { binary: true, content: "" }
-			// Over the text read cap: the read is cut short, as fetchSessionArtifactFile reports it.
+			// Over the text read cap: the read stops early, and its byte count is
+			// what arrived by then (here 288 KB), not the file's size.
 			: path === BIG_PAGE.path
-				? { content: "", contentTruncated: true, editable: false, fileFingerprint: "", size: BIG_PAGE.size }
+				? { content: "", contentTruncated: true, editable: false, fileFingerprint: "", size: 294_912 }
 				: { content: `contents of ${path}`, editable: true, fileFingerprint: "fingerprint" }),
 	}),
 }));
@@ -708,6 +709,13 @@ describe("SessionArtifactsView", () => {
 		expect(await screen.findByText("This page's source is too large to show (541 KB).")).toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: "Rich preview" }));
 		expect(document.querySelector('iframe[title="big.html"]')).not.toBeNull();
+	});
+
+	it("says an HTML source is too large without a size when the list has none", async () => {
+		renderView(<SessionArtifactsView session={session([...artifacts, { ...BIG_PAGE, size: undefined } as unknown as SessionArtifact])} />);
+		await userEvent.click(screen.getByRole("button", { name: "Edit file: big.html" }));
+		expect(await screen.findByText("This page's source is too large to show.")).toBeInTheDocument();
+		expect(screen.queryByText(/288 KB/)).toBeNull();
 	});
 
 	it("still shows the source of an HTML file small enough to read", async () => {
@@ -1630,6 +1638,10 @@ function stickyScroll() {
 }
 
 describe("SessionArtifactsView comes back as it was left", () => {
+	// Set here too, so this block runs on its own (as with -t), not only after the blocks above.
+	beforeEach(() => {
+		cloudAccessMock.mockReset().mockReturnValue({ data: undefined, isError: false, refetch: vi.fn() });
+	});
 	const otherSession = (): WorkspaceSession => ({ id: "sess-2", artifactFiles: artifacts } as WorkspaceSession);
 
 	it("shows the file opened from the gallery again on return, with no list in between", async () => {
@@ -1766,6 +1778,22 @@ describe("SessionArtifactsView comes back as it was left", () => {
 		renderView(<SessionArtifactsView session={session([...artifacts, BIG_PAGE])} />);
 		expect(document.querySelector('iframe[title="big.html"]')).not.toBeNull();
 		expect(screen.queryByText(/too large/)).toBeNull();
+	});
+
+	it("comes back to a page, not its source, when its list arrives after the view and the source is too large to read", async () => {
+		act(() => useUiStore.getState().setArtifactsView("sess-1", { path: "big.html", htmlSource: true }));
+		const view = renderView(<SessionArtifactsView session={{ ...session([]), artifactFiles: undefined, artifactFilesPending: true } as WorkspaceSession} />);
+		view.rerender(<SessionArtifactsView session={session([...artifacts, BIG_PAGE])} />);
+		await waitFor(() => expect(document.querySelector('iframe[title="big.html"]')).not.toBeNull());
+		expect(screen.queryByText(/too large/)).toBeNull();
+	});
+
+	it("keeps a page's source left open when its list arrives after the view and the source can be read", async () => {
+		act(() => useUiStore.getState().setArtifactsView("sess-1", { path: "report.html", htmlSource: true }));
+		const view = renderView(<SessionArtifactsView session={{ ...session([]), artifactFiles: undefined, artifactFilesPending: true } as WorkspaceSession} />);
+		view.rerender(<SessionArtifactsView session={session()} />);
+		expect(await screen.findByTestId("artifact-view")).toHaveTextContent("viewer:report.html");
+		expect(document.querySelector('iframe[title="report.html"]')).toBeNull();
 	});
 
 	it("scrolls the open file, and the list, back to where they were left", async () => {

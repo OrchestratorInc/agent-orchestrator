@@ -2306,6 +2306,7 @@
 	"artifacts.accessError": "Die Artefakte dieser Sitzung konnten nicht geladen werden. Versuche es erneut.",
 	"artifacts.back": "Zurück zu den Artefakten",
 	"artifacts.sourceTooLarge": "Der Quelltext dieser Seite ist zu groß zum Anzeigen ({{size}}).",
+	"artifacts.sourceTooLargeUnsized": "Der Quelltext dieser Seite ist zu groß zum Anzeigen.",
 	"artifacts.showIn": "In {{name}} anzeigen",
 	"artifacts.zoom": "Zoom",
 	"artifacts.zoomIn": "Vergrößern",

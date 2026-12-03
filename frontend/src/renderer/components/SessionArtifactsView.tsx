@@ -997,6 +997,16 @@ export function SessionArtifactsView({
 	useEffect(() => {
 		if (listed && listed.path !== selectedPath) setSelectedPath(listed.path);
 	}, [listed, selectedPath]);
+	// A Source view brought back before the list had its file is checked
+	// once the file is listed, as initialArtifactsView checks one listed at
+	// mount: a page whose source is too large to read comes back as its page.
+	// Only the restored choice is dropped; any made since is kept.
+	const restoredSourceUnchecked = useRef(initial.htmlSource);
+	useEffect(() => {
+		if (!restoredSourceUnchecked.current || !listed) return;
+		restoredSourceUnchecked.current = false;
+		if (htmlSourceTooLarge(listed)) setHtmlSourcePath((current) => (current === initial.path ? null : current));
+	}, [initial.path, listed]);
 	// A file left open whose session's list was still loading on return: once
 	// the list is in without it, it was deleted meanwhile, and the list stays,
 	// even if a file by that name comes back later.
@@ -1227,7 +1237,8 @@ export function SessionArtifactsView({
 								</Button>
 							)}
 						>
-							{t("artifacts.sourceTooLarge", { size: formatBytes(selectedFile.data.size) })}
+							{/* The read stops at the cap, so its byte count is not the file's size: the listing's is. */}
+							{selected.size ? t("artifacts.sourceTooLarge", { size: formatBytes(selected.size) }) : t("artifacts.sourceTooLargeUnsized")}
 						</PanelMessage>
 					) : (
 						<ArtifactScrollMemoryContext.Provider value={showingPage && !remote ? scrollMemory : null}>
