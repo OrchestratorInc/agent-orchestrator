@@ -3354,7 +3354,8 @@ html:not([data-new-desktop-ui]) {
 	.activity-thread,
 	.activity-step-line,
 	.subagent-thread,
-	[data-thread-parent] {
+	[data-thread-parent],
+	.activity-row-toggle[data-step-open] {
 		/* Stronger than border-strong, which is too faint to follow down a long thread. Opaque,
 		   mixed over the canvas's solid colour, so where a curve leaves the line the overlap
 		   does not show brighter (a translucent window keeps the solid copy on :root). */
@@ -3365,14 +3366,13 @@ html:not([data-new-desktop-ui]) {
 		--thread-fillet: 2px;
 		--thread-radius: 5px;
 	}
-	/* A step opened on its own: a straight line under its icon, in the thread's stroke and
-	   colour, with its details where the step's text starts (22px). A row whose icon sits
-	   further in (an auto-approval's) sets the icon's centre and the gap to its text. */
+	/* A step opened on its own: a straight line under its icon (7px in), in the thread's
+	   stroke and colour, with its details where the step's text starts (22px). */
 	.activity-step-line {
 		position: relative;
-		margin-left: calc(var(--step-line-x, 7px) - var(--thread-stroke) / 2);
+		margin-left: calc(7px - var(--thread-stroke) / 2);
 		border-left: var(--thread-stroke) solid var(--thread-line);
-		padding-left: calc(var(--step-line-gap, 15px) - var(--thread-stroke) / 2);
+		padding-left: calc(15px - var(--thread-stroke) / 2);
 	}
 	/* Like a thread's, the line starts 3px under the opened row's icon: down the rest of the
 	   row from its button, then up through any space above the details (cut off by the
@@ -3381,30 +3381,36 @@ html:not([data-new-desktop-ui]) {
 		content: "";
 		position: absolute;
 		left: calc(-1 * var(--thread-stroke));
-		top: calc(-1 * var(--step-line-lead, 12px));
-		height: var(--step-line-lead, 12px);
+		top: -12px;
+		height: 12px;
 		border-left: var(--thread-stroke) solid var(--thread-line);
 		pointer-events: none;
 	}
-	:is(
-		div:has(> div > .activity-step-line, > .activity-step-line) > .activity-row-toggle,
-		div:has(> div > .activity-step-line, > .activity-step-line) > div > .activity-row-toggle
-	)[aria-expanded="true"] {
-		--thread-line: color-mix(in oklch, var(--color-text-primary) 22%, var(--solid-bg-primary, var(--color-bg-primary)));
-		--thread-stroke: 1.5px;
+	/* The row whose details drew that line marks itself `data-step-open`. */
+	.activity-row-toggle[data-step-open] {
 		position: relative;
 	}
-	:is(
-		div:has(> div > .activity-step-line, > .activity-step-line) > .activity-row-toggle,
-		div:has(> div > .activity-step-line, > .activity-step-line) > div > .activity-row-toggle
-	)[aria-expanded="true"]::after {
+	.activity-row-toggle[data-step-open]::after {
 		content: "";
 		position: absolute;
-		left: calc(var(--step-line-x, 7px) - var(--thread-stroke) / 2);
+		left: calc(7px - var(--thread-stroke) / 2);
 		top: calc(50% + 10px);
 		bottom: 0;
 		border-left: var(--thread-stroke) solid var(--thread-line);
 		pointer-events: none;
+	}
+	/* Plain text in an opened step lines up with the step's label (22px in), under a thread. */
+	.activity-step-text {
+		padding-left: 22px;
+	}
+	/* An AO action's lines sit flush with that text, and its link keeps its own width. */
+	.activity-action-lines {
+		align-items: flex-start;
+		padding: 0 0 0.375rem;
+	}
+	/* An edited file's row and diff start 10px in, where an arm reaches them. */
+	.activity-file-inset {
+		padding-left: 0.625rem;
 	}
 	.activity-thread {
 		--thread-indent: 19px;

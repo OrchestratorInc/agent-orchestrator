@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { ReactElement } from "react";
 import { ActivityRow } from "./ChatTimelineItems";
 import { ActivityRun } from "./ActivityRun";
-import type { ConversationActivity } from "../../types/conversation";
+import type { ConversationActivity, FileChangeFile } from "../../types/conversation";
 import { TooltipProvider } from "../ui/tooltip";
 
 /** Rows carry copy buttons, whose tooltips need the app's provider. */
@@ -54,7 +54,9 @@ describe("step rows and their threads", () => {
 		expect(rails[0]).toHaveClass("activity-thread");
 		const line = container.querySelector("[data-command-line]");
 		expect(line).not.toBeNull();
-		expect(line?.closest(".pl-\\[22px\\]")).toBeNull();
+		expect(line?.closest(".activity-step-text")).toBeNull();
+		// Under a thread, the opened row draws no straight line of its own.
+		expect(container.querySelector("[data-step-open]")).toBeNull();
 	});
 
 	it("draws a rail under a step opened on its own", () => {
@@ -66,6 +68,8 @@ describe("step rows and their threads", () => {
 		// Titled with its command, it opens straight onto the Shell card, no $ line again.
 		expect(container.querySelector("[data-activity-rail] [data-command-shell]")).not.toBeNull();
 		expect(container.querySelector("[data-command-line]")).toBeNull();
+		// The row starts that line under its icon (styles.css), marked rather than found by `:has()`.
+		expect(container.querySelector(".activity-row-toggle")).toHaveAttribute("data-step-open");
 	});
 
 	it("marks a run with the kind of step it holds most of", () => {
@@ -137,10 +141,10 @@ describe("step rows and their threads", () => {
 		);
 		fireEvent.click(container.querySelector(".activity-row-toggle")!);
 		fireEvent.click(container.querySelectorAll("li button")[0]!);
-		expect(container.querySelectorAll("li button")[0]).toHaveClass("pl-2.5");
+		expect(container.querySelectorAll("li button")[0]).toHaveClass("activity-file-inset");
 		// Its patch sits under the row's text too.
 		const patch = container.querySelector("[data-tool-diff-row]")!;
-		expect(patch.closest(".pl-2\\.5:not(button)")).not.toBeNull();
+		expect(patch.closest(".activity-file-inset:not(button)")).not.toBeNull();
 	});
 
 	it("branches straight into a middle step and curves only into the last", () => {
@@ -159,5 +163,29 @@ describe("step rows and their threads", () => {
 		expect(steps).toHaveLength(3);
 		expect(steps.at(-1)!.matches(":last-child")).toBe(true);
 		expect(steps.slice(0, -1).every((step) => !step.matches(":last-child"))).toBe(true);
+	});
+
+	it("threads an edit's files only when it is one call, and keeps a step's own details when it carries files", () => {
+		const files: FileChangeFile[] = [
+			{ path: "demo/math.js", status: "modified", additions: 1, deletions: 1, patch: "@@ -1 +1 @@\n-a\n+b" },
+			{ path: "demo/math.test.js", status: "modified", additions: 1, deletions: 1, patch: "@@ -1 +1 @@\n-c\n+d" },
+		];
+		const edit = (id: string) => activity({ id, activityKind: "file_change", summary: "Edit demo/math.js", detail: { files } });
+		// Folded repeats: each call's list stays in its own body, on the plain step line.
+		const folded = render(<ActivityRow activity={edit("b")} repeats={[edit("a")]} />);
+		fireEvent.click(folded.container.querySelector(".activity-row-toggle")!);
+		expect(folded.container.querySelector("[data-thread-parent]")).toBeNull();
+		expect(folded.container.querySelector(".activity-thread")).toBeNull();
+		expect(folded.container.querySelector(".activity-step-line")).not.toBeNull();
+		expect(folded.container.querySelectorAll("li")).toHaveLength(4);
+		folded.unmount();
+
+		// A step that is not an edit keeps its reason beside the files it names.
+		const other = render(
+			<ActivityRow activity={activity({ activityKind: "system", summary: "Sync", detail: { reason: "Synced the demo files.", files } })} />,
+		);
+		fireEvent.click(other.container.querySelector(".activity-row-toggle")!);
+		expect(other.container).toHaveTextContent("Synced the demo files.");
+		expect(other.container.querySelector(".activity-thread")).toBeNull();
 	});
 });

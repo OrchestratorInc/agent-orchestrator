@@ -2276,12 +2276,14 @@ function AOActionRow({ activity }: { activity: ConversationActivity }) {
 	const href = descriptor?.href;
 	const hasBody = lines.length > 0 || Boolean(href);
 	const open = override ?? false;
+	const stepLine = useStepLine();
 	return (
 		<div className="flex min-w-0 max-w-full flex-col">
 			<Pressable
 				onClick={() => setOverride(!open)}
 				disabled={!hasBody}
 				aria-expanded={hasBody ? open : undefined}
+				data-step-open={open && hasBody && stepLine ? "" : undefined}
 				aria-label={descriptor?.ariaLabel ?? label}
 				className={cn(ACTIVITY_SUMMARY_BUTTON_CLASS, "activity-row-toggle", !hasBody && "cursor-default")}
 			>
@@ -2316,7 +2318,7 @@ function AOActionRow({ activity }: { activity: ConversationActivity }) {
 						className="overflow-hidden"
 					>
 						<ActivityStepBody text>
-							<div className="flex flex-col items-start gap-1 pb-1.5 text-xs text-muted-foreground">
+							<div className="activity-action-lines flex flex-col gap-1 px-2 py-1 text-xs text-muted-foreground">
 								{lines.map((line, index) => <span key={index}>{line}</span>)}
 								{href && descriptor?.linkLabelKey ? (
 									<SessionLabelLink href={href}>{t(descriptor.linkLabelKey)}</SessionLabelLink>
@@ -2338,6 +2340,15 @@ function AOActionRow({ activity }: { activity: ConversationActivity }) {
  */
 /** True under a thread: an opened step's details hang under its row instead of drawing a line of their own. */
 const InsideActivityRail = createContext(false);
+
+/**
+ * Whether a row's opened details draw their own straight line (a step on its own, not
+ * one under a thread). The row marks itself `data-step-open` so styles.css can start
+ * that line under its icon without a `:has()` over the timeline.
+ */
+function useStepLine(): boolean {
+	return !useContext(InsideActivityRail);
+}
 
 /**
  * The thread a row's children hang from: a run's steps, or an edit's files. The line
@@ -2369,7 +2380,7 @@ function ActivityStepBody({ children, list = false, text = false, className }: {
 }) {
 	const insideRail = useContext(InsideActivityRail);
 	if (list) return <ActivityRail>{children}</ActivityRail>;
-	if (insideRail) return <div className={cn(text && "pl-[22px]", className)}>{children}</div>;
+	if (insideRail) return <div className={cn(text && "activity-step-text", className)}>{children}</div>;
 	return (
 		<InsideActivityRail.Provider value={true}>
 			<div data-activity-rail="" className="activity-step-line">
@@ -2429,6 +2440,10 @@ function GenericActivityRow({
 	const noticeLabel = retry?.label.startsWith("Reconnecting…") ? retry.label : undefined;
 	const noticeDetail = noticeLabel ? retry?.detail : undefined;
 	const singleEdit = activity.activityKind === "file_change" && files.length === 1 ? files[0] : undefined;
+	// An edit of several files opens onto them hung on a thread from its row. Folded
+	// repeats keep each call's list in its own body, so they draw the plain step line.
+	const threadedFiles = activity.activityKind === "file_change" && files.length > 1 && repeats.length === 0;
+	const stepLine = useStepLine();
 
 	return (
 		<div
@@ -2449,7 +2464,8 @@ function GenericActivityRow({
 				onClick={() => toggle(!open)}
 				disabled={!hasBody}
 				aria-expanded={hasBody ? open : undefined}
-				data-thread-parent={open && files.length > 1 ? "" : undefined}
+				data-thread-parent={open && threadedFiles ? "" : undefined}
+				data-step-open={open && hasBody && stepLine && !threadedFiles ? "" : undefined}
 				className={cn(
 					compactSummary
 						? ACTIVITY_SUMMARY_BUTTON_CLASS
@@ -2604,7 +2620,7 @@ function GenericActivityRow({
 						transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 						className="overflow-hidden rounded-lg"
 					>
-						<ActivityStepBody list={files.length > 1}>
+						<ActivityStepBody list={threadedFiles}>
 							{repeats.length > 0 ? (
 								<div className="flex flex-col gap-1">
 									{/* The row itself is the last call's target; each earlier call's
@@ -2617,7 +2633,7 @@ function GenericActivityRow({
 									<GenericActivityBody activity={activity} commandTitled={commandTitled} />
 								</div>
 							) : (
-								<GenericActivityBody activity={activity} commandTitled={commandTitled} />
+								<GenericActivityBody activity={activity} commandTitled={commandTitled} filesThreaded={threadedFiles} />
 							)}
 						</ActivityStepBody>
 					</motion.div>
@@ -2657,10 +2673,12 @@ function genericActivityHasBody(activity: ConversationActivity, commandTitled = 
 }
 
 /** What a step's row opens onto: the command and its output, a patch, or a file list. */
-function GenericActivityBody({ activity, commandTitled = false }: {
+function GenericActivityBody({ activity, commandTitled = false, filesThreaded = false }: {
 	activity: ConversationActivity;
 	/** The row above already shows the command, so the body leaves its `$` line out. */
 	commandTitled?: boolean;
+	/** The row hangs an edit's several files on its thread, so the body is just their list. */
+	filesThreaded?: boolean;
 }) {
 	const detail = activity.detail;
 	const files = fileChangeFiles(activity);
@@ -2675,8 +2693,8 @@ function GenericActivityBody({ activity, commandTitled = false }: {
 	) {
 		return <CommandExploreBody activity={activity} showCommand={!commandTitled} />;
 	}
-	// Several files: their own list, hung on the row's thread by the caller.
-	if (files.length > 1) return <FileChangeList files={files} />;
+	// Several edited files: their own list, hung on the row's thread by the caller.
+	if (filesThreaded && isFileChange && files.length > 1) return <FileChangeList files={files} />;
 	return (
 		<div className="flex flex-col gap-1.5 px-1 pb-1 pt-0.5">
 			{/* One file: open straight onto its patch. Listing the same
@@ -3124,7 +3142,7 @@ function FileChangeRow({ file }: { file: FileChangeFile }) {
 	// nothing when pressed is worse than plain text.
 	if (!hasPatch) {
 		return (
-			<li className="flex min-h-7 items-center gap-1.5 py-0.5 pr-1 pl-2.5" aria-label={accessibleName}>
+			<li className="activity-file-inset flex min-h-7 items-center gap-1.5 py-0.5 pr-1" aria-label={accessibleName}>
 				{line}
 			</li>
 		);
@@ -3136,7 +3154,7 @@ function FileChangeRow({ file }: { file: FileChangeFile }) {
 				onClick={() => setOpen((prev) => !prev)}
 				aria-expanded={open}
 				aria-label={accessibleName}
-				className="flex min-h-7 items-center gap-1.5 rounded-sm py-0.5 pr-1 pl-2.5 text-left"
+				className="activity-file-inset flex min-h-7 items-center gap-1.5 rounded-sm py-0.5 pr-1 text-left"
 			>
 				{line}
 				<ChevronRight
@@ -3149,7 +3167,7 @@ function FileChangeRow({ file }: { file: FileChangeFile }) {
 			</Pressable>
 			{/* The diff starts where the row's text does, under "Edited". */}
 			{open ? (
-				<ActivityStepBody className="pl-2.5">
+				<ActivityStepBody className="activity-file-inset">
 					<Patch patch={file.patch!} truncated={file.patchTruncated} />
 				</ActivityStepBody>
 			) : null}
@@ -3337,6 +3355,7 @@ function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 				: undefined;
 	const failed = activity.status === "failed" || detail?.success === false || Boolean(detail?.error);
 	const hasBody = mcpToolHasBody(activity);
+	const stepLine = useStepLine();
 
 	return (
 		<div className="min-w-0 max-w-full" data-chat-activity-id={activity.id}>
@@ -3346,6 +3365,7 @@ function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 				onClick={toggle}
 				disabled={!hasBody}
 				aria-expanded={hasBody ? open : undefined}
+				data-step-open={open && hasBody && stepLine ? "" : undefined}
 				className={cn(
 					ACTIVITY_SUMMARY_BUTTON_CLASS,
 					"activity-row-toggle",
@@ -3481,6 +3501,7 @@ function AOToolRow({ view }: { view: AOToolView }) {
 	const reducedMotion = useReducedMotion();
 	const failed = view.state === "failed";
 	const hasBody = Boolean((failed && view.error) || view.lines?.length || view.text);
+	const stepLine = useStepLine();
 
 	return (
 		<div className="min-w-0 max-w-full">
@@ -3488,6 +3509,7 @@ function AOToolRow({ view }: { view: AOToolView }) {
 				onClick={() => setOpen((prev) => !prev)}
 				disabled={!hasBody}
 				aria-expanded={hasBody ? open : undefined}
+				data-step-open={open && hasBody && stepLine ? "" : undefined}
 				className={cn(ACTIVITY_SUMMARY_BUTTON_CLASS, "activity-row-toggle", !hasBody && "cursor-default")}
 			>
 				<Bot aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground/70" />
