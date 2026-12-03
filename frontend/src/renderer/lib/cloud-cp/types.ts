@@ -562,7 +562,7 @@ export interface CloudCpProjectListQuery extends CloudCpListQuery {
 // ---------------------------------------------------------------------------
 
 import type { ChatFileReference, FileAnnotationResolution } from "../../../shared/chat-file-reference";
-import type { AddAgentAccountInput, CloudAgentAccount, CloudAgentAccountTokenUsage, CloudTokenCounts, CloudTokenUsageByModel, SessionAgentAccount } from "../../../../../packages/cloud-client/src/types";
+import type { AddAgentAccountInput, CloudAgentAccount, CloudAgentAccountTokenUsage, CloudTokenCounts, CloudTokenUsageByModel, CloudTokenUsageHour, SessionAgentAccount } from "../../../../../packages/cloud-client/src/types";
 import type { Project as CloudProjectSchema, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectRoleConfig, ProjectReviewer, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, Cue, CueDefinitionInput, InvokeCueResult, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput } from "../../../../../packages/cloud-client/src/types";
 
 export type CloudCpProjectAgentConfig = ProjectAgentConfig;
@@ -2307,6 +2307,15 @@ export interface CloudCpAgentAccountTokenUsageResponse {
 	since: string;
 	until: string;
 	agentAccountTokenUsage: CloudCpAgentAccountTokenUsage[];
+}
+
+export type CloudCpTokenUsageHour = CloudTokenUsageHour;
+
+/** GET /me/token-usage/hours: every hourly row of the caller's accounts' usage in [since, until), per session and model. */
+export interface CloudCpTokenUsageHoursResponse {
+	since: string;
+	until: string;
+	tokenUsageHours: CloudCpTokenUsageHour[];
 }
 
 /** POST /me/agent-accounts and the account's own routes. */

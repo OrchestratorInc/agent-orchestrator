@@ -4,7 +4,6 @@ import { ScrollArea } from "radix-ui";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAgentAccountActions, useAgentAccounts } from "../../hooks/useAgentAccounts";
-import { useCloudAgentAccounts } from "../../hooks/useCloudAgentAccounts";
 import { useCloudTokenUsage, useCloudTokenUsageAvailable } from "../../hooks/useCloudTokenUsage";
 import { useUsageReport } from "../../hooks/useUsageReport";
 import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
@@ -68,7 +67,6 @@ export function UsageView() {
 	const scope: UsageScope = cloudAvailable ? selectedScope : "local";
 	const isCloud = scope === "cloud";
 	const cloudUsage = useCloudTokenUsage(days, offset, isCloud, now);
-	const cloudAccounts = useCloudAgentAccounts(isCloud);
 
 	const workspaces = useWorkspaceQuery({ includeCloud: false }).data;
 	const projects = useMemo(
@@ -88,7 +86,7 @@ export function UsageView() {
 
 	const refresh = async () => {
 		if (isCloud) {
-			await Promise.all([cloudUsage.refetch(), cloudAccounts.refetch()]);
+			await cloudUsage.refetch();
 			return;
 		}
 		if (!isLimits) {
@@ -108,7 +106,7 @@ export function UsageView() {
 	const loading = <UsageSkeleton view={isLimits ? "limits" : "spend"} />;
 	const failed = (error: Error) => <p role="alert" className="py-16 text-center text-sm text-destructive">{error.message}</p>;
 	const staleError = (error: Error | null) => (error ? <p role="alert" className="mb-4 text-xs text-destructive">{error.message}</p> : null);
-	const rangeSource = isCloud ? cloudUsage.data : report.data;
+	const rangeSource = isCloud ? cloudUsage.data?.report : report.data;
 	const range = rangeSource ? formatRange(rangeSource.since, rangeSource.until, i18n.language) : null;
 	const selectedProjectName = projectFilter === ALL_PROJECTS ? null : projectNames.get(projectFilter) ?? projectFilter;
 
@@ -216,7 +214,7 @@ export function UsageView() {
 									<>
 										{staleError(cloudUsage.error)}
 										<div className={cn("transition-opacity", cloudUsage.isPlaceholderData && "opacity-60")}>
-											<CloudTokenUsage usage={cloudUsage.data.agentAccountTokenUsage} accounts={cloudAccounts.data} />
+											<CloudTokenUsage usage={cloudUsage.data} unit={unit} onUnitChange={setUnit} />
 										</div>
 									</>
 								) : cloudUsage.error ? (

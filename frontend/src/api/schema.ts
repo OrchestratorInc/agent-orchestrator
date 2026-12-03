@@ -5888,6 +5888,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/usage/report/cloud": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Price and bucket Cloud usage read from the control plane like local usage, for the usage page */
+        post: operations["getUsageCloudReport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/usage/sessions": {
         parameters: {
             query?: never;
@@ -7629,6 +7646,40 @@ export interface components {
             /** @enum {string} */
             method?: "browser" | "console" | "sso" | "setup_token" | "device_code" | "api_key" | "access_token";
             secret?: string;
+        };
+        ControllersUsageCloudHour: {
+            /** Format: int64 */
+            cacheCreationInputTokens: number;
+            /** Format: int64 */
+            cacheReadInputTokens: number;
+            harness?: string;
+            /** Format: date-time */
+            hour: string;
+            /**
+             * Format: int64
+             * @description Uncached input.
+             */
+            inputTokens: number;
+            model: string;
+            /** Format: int64 */
+            outputTokens: number;
+            projectId?: string;
+            /** Format: int64 */
+            requests: number;
+            sessionId: string;
+            sessionTitle?: string;
+            /** @description The model API: anthropic, openai, chatgpt, openrouter or opencode. */
+            upstream: string;
+        };
+        ControllersUsageCloudReportRequest: {
+            /** @description Days to read, today included. 1 reads the last 24 hours by hour. Defaults to 7. */
+            days: number;
+            /** @description The control plane's hourly rows (GET /me/token-usage/hours). Rows outside the window are left out. */
+            hours: components["schemas"]["ControllersUsageCloudHour"][];
+            /** @description Whole windows to step back. Defaults to 0. */
+            offset?: number;
+            /** @description IANA time zone that days and hours are bucketed in. Defaults to UTC. */
+            timeZone?: string;
         };
         ConversationAccountPayload: {
             authFailureId?: string;
@@ -32795,6 +32846,57 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageReportResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getUsageCloudReport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ControllersUsageCloudReportRequest"];
+            };
+        };
         responses: {
             /** @description OK */
             200: {

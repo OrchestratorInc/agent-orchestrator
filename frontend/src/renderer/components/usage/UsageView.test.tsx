@@ -34,17 +34,13 @@ vi.mock("../../hooks/useCloudTokenUsage", () => ({
 	useCloudTokenUsage: (days: number, offset: number, enabled: boolean) => {
 		mocks.cloudUsage(days, offset, enabled);
 		return {
-			data: enabled ? { since: "2026-11-24T10:00:00Z", until: "2026-12-01T10:00:00Z", agentAccountTokenUsage: [] } : undefined,
+			data: enabled ? { report: { since: "2026-11-24T10:00:00Z", until: "2026-12-01T10:00:00Z", rows: [] }, projectNames: new Map(), requestsWithoutUsage: 0 } : undefined,
 			isFetching: false,
 			error: null,
 			isPlaceholderData: false,
 			refetch: mocks.cloudRefetch,
 		};
 	},
-}));
-vi.mock("../../hooks/useCloudAgentAccounts", () => ({
-	useCloudAgentAccounts: () => ({ data: [], refetch: vi.fn() }),
-	cloudAgentAccountName: (account: { name?: string }) => account.name ?? "",
 }));
 vi.mock("./CloudTokenUsage", () => ({ CloudTokenUsage: () => <p>Cloud usage content</p> }));
 

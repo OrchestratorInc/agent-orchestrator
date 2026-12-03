@@ -1,86 +1,44 @@
-import { render, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
-import type { CloudCpAgentAccount, CloudCpAgentAccountTokenUsage, CloudCpTokenCounts } from "../../lib/cloud-cp";
-import { CloudTokenUsage, sumTokenCounts } from "./CloudTokenUsage";
+import { render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import type { CloudUsage } from "../../hooks/useCloudTokenUsage";
+import type { UsageReport } from "../../lib/usage-report";
+import { CloudTokenUsage } from "./CloudTokenUsage";
 
-function counts(input: number, cacheRead: number, cacheWrite: number, output: number, requests = 1, withoutUsage = 0): CloudCpTokenCounts {
-	return {
-		requests,
-		requestsWithoutUsage: withoutUsage,
-		inputTokens: input,
-		outputTokens: output,
-		cacheCreationInputTokens: cacheWrite,
-		cacheReadInputTokens: cacheRead,
-		reasoningTokens: 0,
-		totalTokens: input + cacheRead + cacheWrite + output,
-	};
+const spend = vi.hoisted(() => vi.fn());
+vi.mock("./UsageSpend", () => ({
+	UsageSpend: (props: unknown) => {
+		spend(props);
+		return <p>Spend report</p>;
+	},
+}));
+
+function usage(rows: UsageReport["rows"], requestsWithoutUsage = 0): CloudUsage {
+	const report = {
+		days: 7, timeZone: "UTC", resolution: "day", since: "2026-11-27T00:00:00Z", until: "2026-12-04T00:00:00Z",
+		periods: [], rows, sessions: [],
+	} as unknown as UsageReport;
+	return { report, projectNames: new Map([["p-1", "web"]]), requestsWithoutUsage };
 }
 
-const claude: CloudCpAgentAccountTokenUsage = {
-	accountId: "acct-claude",
-	agent: "claude-code",
-	total: counts(1_000, 20_000, 3_000, 500, 4),
-	byModel: [
-		{ upstream: "anthropic", model: "claude-haiku", ...counts(100, 0, 0, 50, 1) },
-		{ upstream: "anthropic", model: "claude-opus", ...counts(900, 20_000, 3_000, 450, 3) },
-	],
-};
-
-const codex: CloudCpAgentAccountTokenUsage = {
-	accountId: "acct-gone",
-	agent: "codex",
-	total: counts(200, 0, 0, 100, 2, 1),
-	byModel: [{ upstream: "chatgpt", model: "", ...counts(200, 0, 0, 100, 2, 1) }],
-};
-
-const accounts = [{ id: "acct-claude", agent: "claude-code", name: "Work Claude", credentialType: "oauth_token" }] as unknown as CloudCpAgentAccount[];
-
-describe("sumTokenCounts", () => {
-	it("adds every account's totals", () => {
-		expect(sumTokenCounts([claude, codex])).toEqual({
-			inputTokens: 1_200,
-			cacheReadInputTokens: 20_000,
-			cacheCreationInputTokens: 3_000,
-			outputTokens: 600,
-			totalTokens: 24_800,
-			requests: 6,
-			requestsWithoutUsage: 1,
-		});
-		expect(sumTokenCounts([]).totalTokens).toBe(0);
-	});
-});
+const row = { period: "2026-12-03", harness: "claude-code", model: "claude-opus-5-5", speed: "standard" } as unknown as UsageReport["rows"][number];
 
 describe("CloudTokenUsage", () => {
-	it("shows an empty state when no account used tokens", () => {
-		render(<CloudTokenUsage usage={[]} accounts={accounts} />);
+	it("shows the Local view's report, chart and breakdowns for Cloud usage", () => {
+		const onUnitChange = vi.fn();
+		const cloud = usage([row], 2);
+		render(<CloudTokenUsage usage={cloud} unit="cost" onUnitChange={onUnitChange} />);
+		expect(screen.getByText("Spend report")).toBeInTheDocument();
+		expect(spend).toHaveBeenLastCalledWith({ report: cloud.report, unit: "cost", onUnitChange, projectNames: cloud.projectNames });
+		expect(screen.getByText("Responses without reported usage: 2")).toBeInTheDocument();
+		expect(screen.getByText(/Cursor sessions aren't counted/)).toBeInTheDocument();
+	});
+
+	it("shows an empty state when no Cloud session used tokens", () => {
+		spend.mockClear();
+		render(<CloudTokenUsage usage={usage([])} unit="tokens" onUnitChange={vi.fn()} />);
 		expect(screen.getByText("No Cloud usage in this period")).toBeInTheDocument();
-		expect(screen.queryByRole("table")).not.toBeInTheDocument();
-	});
-
-	it("lists accounts by usage, each with its models, largest first", () => {
-		const { container } = render(<CloudTokenUsage usage={[codex, claude]} accounts={accounts} />);
-		expect(container.querySelector("[data-cloud-usage-total]")).toHaveTextContent("24.8K");
-		const sections = [...container.querySelectorAll("[data-cloud-usage-account]")].map((el) => el.getAttribute("data-cloud-usage-account"));
-		expect(sections).toEqual(["acct-claude", "acct-gone"]);
-
-		const claudeTable = screen.getByRole("table", { name: "Work Claude by model" });
-		const rows = within(claudeTable).getAllByRole("row").slice(1).map((row) => within(row).getByRole("rowheader").textContent);
-		expect(rows).toEqual(["claude-opus", "claude-haiku"]);
-
-		// An account removed since keeps its usage, under its agent's name.
-		const removed = screen.getByRole("table", { name: "Removed Codex account by model" });
-		expect(within(removed).getByRole("rowheader", { name: "Unnamed model" })).toBeInTheDocument();
-		expect(container.querySelector("[data-cloud-usage-unreported]")).toHaveTextContent("Responses without reported usage: 1");
-	});
-
-	it("names an account by its agent, not as removed, while the account list is unavailable", () => {
-		render(<CloudTokenUsage usage={[codex]} accounts={undefined} />);
-		expect(screen.getByRole("table", { name: "Codex by model" })).toBeInTheDocument();
-		expect(screen.queryByText(/Removed/)).not.toBeInTheDocument();
-	});
-
-	it("says nothing about unreported responses when every response reported usage", () => {
-		const { container } = render(<CloudTokenUsage usage={[claude]} accounts={accounts} />);
-		expect(container.querySelector("[data-cloud-usage-unreported]")).toBeNull();
+		expect(screen.getByText(/Cursor sessions aren't counted/)).toBeInTheDocument();
+		expect(screen.queryByText(/Responses without reported usage/)).not.toBeInTheDocument();
+		expect(spend).not.toHaveBeenCalled();
 	});
 });
