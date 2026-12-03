@@ -2523,6 +2523,29 @@ describe("ChatWorkspace timeline", () => {
 		expect(onInterrupt).toHaveBeenCalledOnce();
 	});
 
+	it("offers Add to chat for a reply but not for a sent annotation's comment", () => {
+		const snapshot = structuredClone(chatFixtureSettled);
+		const createdAt = "2026-12-03T06:30:00Z";
+		snapshot.items = [
+			{ kind: "message", id: "reply", sequence: 1, revision: 1, role: "assistant", origin: "provider", text: "Use the API.", streaming: false, createdAt },
+			{ kind: "message", id: "sent", sequence: 2, revision: 1, role: "user", origin: "human", text: "", streaming: false, createdAt,
+				content: [{ type: "excerpt", text: "Use the API.", comment: "Through the CLI?", annotationId: "a", sourceMessageId: "reply", sourceRevision: 1 }] },
+		];
+		render(<ChatWorkspace snapshot={snapshot} excerptsEnabled />);
+		const log = screen.getByRole("log");
+		vi.spyOn(Range.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(40, 150, 100, 20));
+		vi.spyOn(log, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 600, 500));
+		const select = (node: Node) => {
+			const range = document.createRange(); range.selectNodeContents(node);
+			const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range);
+			fireEvent.pointerUp(log);
+		};
+		select(log.querySelector('[data-chat-message-id="reply"] [data-chat-message-body]')!);
+		expect(screen.getByRole("button", { name: "Add to chat" })).toBeInTheDocument();
+		select(screen.getByText("Through the CLI?"));
+		expect(screen.queryByRole("button", { name: "Add to chat" })).not.toBeInTheDocument();
+	});
+
 	it.each(["body", "documentElement"] as const)("dismisses selection from %s before interrupting and ignores held Escape repeats", (target) => {
 		const snapshot = structuredClone(chatFixture);
 		snapshot.items = snapshot.items.filter(item => !(item.kind === "activity" && item.activityKind === "approval" && item.status === "pending"));

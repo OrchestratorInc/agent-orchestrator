@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { ChatAnnotationSummary } from "./ChatAnnotationSummary";
+import { ChatAnnotationSummary, SentAnnotations } from "./ChatAnnotationSummary";
 
 describe("ChatAnnotationSummary", () => {
 	it("pages through the composer card's annotations one at a time, removing the one shown", async () => {
@@ -316,4 +316,22 @@ it("does not bubble preview clicks to the composer and steal selection focus", a
  await user.click(screen.getByText("captured();"));
  expect(focusComposer).not.toHaveBeenCalled();
  expect(screen.getByRole("dialog")).toBeVisible();
+});
+
+it("shows a sent message's quotes and comments, numbered only when there are several", async () => {
+	const user = userEvent.setup();
+	const onSelect = vi.fn();
+	const { rerender } = render(<SentAnnotations annotations={[{ id: "one", text: "first\n\nline", comment: "Why?" }]} onSelect={onSelect} />);
+	expect(screen.getByRole("button", { name: "first line" })).toHaveTextContent("“first line”");
+	expect(screen.getByText("Why?")).toBeVisible();
+	expect(screen.queryByText("1")).toBeNull();
+	await user.click(screen.getByRole("button", { name: "first line" }));
+	expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: "one" }));
+	const many = ["d", "c", "b", "a"].map((text, index) => ({ id: text, text, order: 4 - index }));
+	rerender(<SentAnnotations annotations={many} onSelect={onSelect} />);
+	expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["“a”", "“b”", "“c”", "Show 1 more"]);
+	expect(screen.getByText("3")).toBeVisible();
+	await user.click(screen.getByRole("button", { name: "Show 1 more" }));
+	expect(screen.getByRole("button", { name: "d" })).toBeVisible();
+	expect(screen.getByRole("button", { name: "Show less" })).toHaveAttribute("aria-expanded", "true");
 });

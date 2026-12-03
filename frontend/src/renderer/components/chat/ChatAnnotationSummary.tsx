@@ -48,7 +48,7 @@ export function ChatAnnotationSummary({
 	appearance = "chip",
 }: ChatAnnotationSummaryProps) {
 	const [open, setOpen] = useState(false);
-	annotations = [...annotations].sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || Number(Boolean(a.fileReference)) - Number(Boolean(b.fileReference)));
+	annotations = sortedAnnotations(annotations);
 	const { t } = useTranslation();
 	const triggerRef = useRef<HTMLButtonElement>(null);
 	const interactedOutside = useRef(false);
@@ -192,6 +192,60 @@ export function ChatAnnotationSummary({
 				)}
 			</PopoverContent>
 		</Popover>
+	);
+}
+
+function sortedAnnotations(annotations: readonly ChatAnnotationSummaryItem[]): ChatAnnotationSummaryItem[] {
+	return [...annotations].sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || Number(Boolean(a.fileReference)) - Number(Boolean(b.fileReference)));
+}
+
+const SENT_ANNOTATIONS_SHOWN = 3;
+
+/**
+ * A sent message's annotations, above its text: each quote, which jumps back
+ * to the passage, with the comment written on it.
+ */
+export function SentAnnotations({ annotations, onSelect, className }: {
+	annotations: readonly ChatAnnotationSummaryItem[];
+	onSelect?: (annotation: ChatAnnotationSummaryItem) => void;
+	className?: string;
+}) {
+	const { t } = useTranslation();
+	const [expanded, setExpanded] = useState(false);
+	const sorted = sortedAnnotations(annotations);
+	const extra = sorted.length - SENT_ANNOTATIONS_SHOWN;
+	const shown = expanded || extra <= 0 ? sorted : sorted.slice(0, SENT_ANNOTATIONS_SHOWN);
+	return (
+		<div role="group" className={cn("flex w-full max-w-[min(78%,560px)] flex-col items-end gap-1.5", className)} aria-label={t("chat.annotationReferences")}>
+			{shown.map((annotation, index) => (
+				<div key={annotation.id ?? index} className="flex min-w-0 max-w-full gap-2 rounded-lg border border-border px-3 py-2" data-sent-annotation="">
+					{/* The number the agent was given for it. */}
+					{sorted.length > 1 ? (
+						<span aria-hidden="true" className="inline-flex size-5 shrink-0 items-center justify-center rounded-full rounded-bl-none bg-primary text-caption font-medium tabular-nums text-primary-foreground">{index + 1}</span>
+					) : null}
+					<div className="flex min-w-0 flex-1 flex-col gap-1">
+						{annotation.fileReference ? <FileAnnotationPreview reference={annotation.fileReference} /> : (
+							<Pressable
+								disabled={!onSelect}
+								onClick={() => onSelect?.(annotation)}
+								aria-label={annotation.text || t("chat.excerpt.flowchartAttached")}
+								className="block min-w-0 border-l-2 border-primary/60 pl-2 text-control leading-5 text-muted-foreground enabled:hover:text-foreground"
+							>
+								<span className="line-clamp-3 break-words">
+									{annotation.snapshot?.badgeOnly || !annotation.text ? t("chat.excerpt.flowchartAttached") : t("chat.excerpt.quoted", { text: annotation.text.replace(/\s+/g, " ").trim() })}
+								</span>
+							</Pressable>
+						)}
+						{annotation.comment ? <p className="whitespace-pre-wrap break-words text-sm leading-5 text-foreground select-text">{annotation.comment}</p> : null}
+					</div>
+				</div>
+			))}
+			{extra > 0 ? (
+				<Button type="button" variant="link" className="text-xs text-muted-foreground" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>
+					{expanded ? t("chat.fileAnnotationShowLess") : t("files.changes.showMore", { count: extra })}
+				</Button>
+			) : null}
+		</div>
 	);
 }
 
