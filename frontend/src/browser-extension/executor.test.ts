@@ -576,6 +576,16 @@ describe("Executor", () => {
 		expect(synthetic).toBe(1);
 	});
 
+	it("forgets a closed tab's frame commits", async () => {
+		const { fake, executor } = setup();
+		fake.events.navCommitted.fire({ tabId: 999, frameId: 0 });
+		fake.events.navCommitted.fire({ tabId: 999, frameId: 3 });
+		fake.events.navCommitted.fire({ tabId: 1000, frameId: 3 });
+		fake.events.tabsRemoved.fire(999, {});
+		const commits = (executor as unknown as { frameCommits: Map<string, number> }).frameCommits;
+		expect([...commits.keys()]).toEqual(["1000:3"]);
+	});
+
 	it("describes an action's target for the approval gate without dispatching input", async () => {
 		const { fake, run, approve } = setup();
 		await approve();
@@ -640,6 +650,7 @@ describe("Executor", () => {
 		// Chrome delivers the release to the approved target under the pointer.
 		const target = document.getElementById("buy")!;
 		Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => target });
+		Object.defineProperty(document, "elementsFromPoint", { configurable: true, value: () => [target, document.body] });
 		fake.onMouse = (params) => {
 			if (params.type === "mouseReleased") target.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, clientX: Number(params.x), clientY: Number(params.y) }));
 		};
@@ -647,6 +658,7 @@ describe("Executor", () => {
 			await run("drag", { ref: help, targetRef: buy, approvalBinding: binding });
 		} finally {
 			delete (document as { elementFromPoint?: unknown }).elementFromPoint;
+			delete (document as { elementsFromPoint?: unknown }).elementsFromPoint;
 		}
 		expect(moves()).toBeGreaterThan(before);
 	});
@@ -777,6 +789,51 @@ describe("Executor", () => {
 			}
 			const mouse = fake.debuggerCalls.slice(before).filter((call) => call.method === "Input.dispatchMouseEvent").map((call) => call.params!);
 			expect(mouse.some((params) => params.type === "mouseReleased" && Number(params.x) >= 0)).toBe(false);
+		});
+
+		it("completes an approved drag whose dragged element follows the pointer onto the target", async () => {
+			const { fake, run, approve } = setup();
+			await approve("s1", true);
+			await run("open", { url: "https://shop.test/" });
+			const { refs } = (await run("snapshot", { interactive: true })) as { refs: Record<string, { name: string }> };
+			const refOf = (name: string) => Object.entries(refs).find(([, info]) => info.name === name)![0];
+			const { binding } = (await run("describe", { action: "drag", ref: refOf("Buy now") })) as { binding: Record<string, unknown> };
+			const source = document.querySelector("a")!;
+			const buy = document.getElementById("buy")!;
+			fake.onMouse = (params) => {
+				if (params.type !== "mouseReleased") return;
+				// The dragged element sits under the pointer, over the target.
+				under = [source, buy, document.body];
+				release(source, params);
+			};
+
+			await expect(run("drag", { ref: refOf("Help"), targetRef: refOf("Buy now"), approvalBinding: binding })).resolves.toMatchObject({ dragged: true });
+		});
+
+		it("does not let a frame that never answers hold up an approved drag", async () => {
+			const { fake, chrome, run, approve } = setup();
+			await approve("s1", true);
+			await run("open", { url: "https://shop.test/" });
+			const { refs } = (await run("snapshot", { interactive: true })) as { refs: Record<string, { name: string }> };
+			const refOf = (name: string) => Object.entries(refs).find(([, info]) => info.name === name)![0];
+			const { binding } = (await run("describe", { action: "drag", ref: refOf("Buy now") })) as { binding: Record<string, unknown> };
+			// An ad frame on the page never answers the extension.
+			fake.frames = [
+				{ frameId: 0, parentFrameId: -1, url: "https://shop.test/" },
+				{ frameId: 5, parentFrameId: 0, url: "https://ads.test/slot" },
+			];
+			const original = chrome.tabs.sendMessage;
+			vi.spyOn(chrome.tabs, "sendMessage").mockImplementation((tabId, message, options) =>
+				options?.frameId === 5 ? new Promise(() => undefined) : original(tabId, message, options),
+			);
+			const buy = document.getElementById("buy")!;
+			fake.onMouse = (params) => {
+				if (params.type !== "mouseReleased") return;
+				under = [buy, document.body];
+				release(buy, params);
+			};
+
+			await expect(run("drag", { ref: refOf("Help"), targetRef: refOf("Buy now"), approvalBinding: binding })).resolves.toMatchObject({ dragged: true });
 		});
 
 		it("completes an approved drag onto an unchanged target, even when the dragged element captures the pointer", async () => {
@@ -935,6 +992,7 @@ describe("Executor", () => {
 		const help = document.querySelector("a")!;
 		let under: Element = buy;
 		Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => under });
+		Object.defineProperty(document, "elementsFromPoint", { configurable: true, value: () => [under, document.body] });
 		// The drop lands on the approved target, and the page answers it with a
 		// confirm dialog.
 		fake.onMouse = (params) => {
@@ -955,6 +1013,7 @@ describe("Executor", () => {
 			});
 		} finally {
 			delete (document as { elementFromPoint?: unknown }).elementFromPoint;
+			delete (document as { elementsFromPoint?: unknown }).elementsFromPoint;
 		}
 	});
 
