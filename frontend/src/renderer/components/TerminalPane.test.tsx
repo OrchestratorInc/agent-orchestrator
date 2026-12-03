@@ -920,6 +920,8 @@ describe("TerminalPane replay cover", () => {
 		try {
 			expect(screen.getByText("Connecting to terminal…")).toBeInTheDocument();
 		} finally {
+			// Each case renders its own pane; unmount so the next one is alone.
+			view.unmount();
 			view.restore();
 		}
 		terminalState.value = "reattaching";
@@ -928,6 +930,7 @@ describe("TerminalPane replay cover", () => {
 			expect(screen.getByText("Connecting to terminal…")).toBeInTheDocument();
 			expect(screen.queryByText("Terminal disconnected — reattaching…")).not.toBeInTheDocument();
 		} finally {
+			view.unmount();
 			view.restore();
 		}
 
@@ -936,6 +939,7 @@ describe("TerminalPane replay cover", () => {
 		try {
 			expect(screen.getByText("Reconnecting terminal…")).toBeInTheDocument();
 		} finally {
+			view.unmount();
 			view.restore();
 		}
 
@@ -943,6 +947,7 @@ describe("TerminalPane replay cover", () => {
 		try {
 			expect(screen.getByText("Session paused — the terminal reconnects when it resumes")).toBeInTheDocument();
 		} finally {
+			view.unmount();
 			view.restore();
 		}
 	});
