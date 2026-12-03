@@ -97,13 +97,15 @@ export async function describePanelApprovalTarget(input: PanelApprovalInput): Pr
 	let viewport = { width: 0, height: 0 };
 	let focus: string | undefined;
 	let read = false;
+	let matches: number | undefined;
 	try {
 		const evaluated = (await input.page.evaluate(approvalDescribeScript(request))) as
-			| { facts?: ApprovalElementFacts | null; viewport?: { width: number; height: number }; focus?: string }
+			| { facts?: ApprovalElementFacts | null; matches?: number; viewport?: { width: number; height: number }; focus?: string }
 			| undefined;
 		facts = evaluated?.facts ?? null;
 		viewport = evaluated?.viewport ?? viewport;
 		focus = evaluated?.focus;
+		matches = evaluated?.matches;
 		read = true;
 	} catch {
 		// A page that refuses scripts still has its accessibility role and name.
@@ -132,7 +134,8 @@ export async function describePanelApprovalTarget(input: PanelApprovalInput): Pr
 		...(!facts && (role || name) ? { partial: true as const } : {}),
 		// The page ran the read and no reachable element matched the name the
 		// snapshot gave: the element itself is out of reach (a closed shadow root).
-		...(!facts && read && request.mode === "match" ? { unreadable: true as const } : {}),
+		// Several matches are ambiguous, not unreadable, and stay a script.
+		...(!facts && read && request.mode === "match" && matches === 0 ? { unreadable: true as const } : {}),
 		...(focus ? { focus } : {}),
 		...(image ? { image } : {}),
 		untrustedExternalContent: true,

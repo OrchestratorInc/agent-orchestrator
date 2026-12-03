@@ -35,6 +35,17 @@ describe("describeApprovalTarget", () => {
 		});
 	});
 
+	it("counts reachable matches so an ambiguous match is told apart from an unreachable one", () => {
+		const doc = page(`<form><input autocomplete="cc-number"><button>Continue</button></form><button aria-hidden="true">Continue</button><x-host></x-host>`);
+		doc.querySelector("x-host")!.attachShadow({ mode: "closed" }).innerHTML = `<button>Purge cache</button>`;
+		const ambiguous: { matches?: number } = {};
+		expect(describeApprovalTarget(doc, { mode: "match", role: "button", name: "Continue" }, null, ambiguous)).toBeNull();
+		expect(ambiguous.matches).toBe(2);
+		const unreachable: { matches?: number } = {};
+		expect(describeApprovalTarget(doc, { mode: "match", role: "button", name: "Purge cache" }, null, unreachable)).toBeNull();
+		expect(unreachable.matches).toBe(0);
+	});
+
 	it("finds a control inside an open shadow root", () => {
 		const doc = page(`<dash-toolbar></dash-toolbar>`);
 		const host = doc.querySelector("dash-toolbar")!;

@@ -36,6 +36,8 @@ export function describeApprovalTarget(
 	doc: Document,
 	request: ApprovalDescribeRequest,
 	element?: Element | null,
+	/** For "match": how many reachable, visible controls carry the name (0: none reachable; 2+: ambiguous). */
+	report?: { matches?: number },
 ): ApprovalElementFacts | null {
 	const clean = (value: string | null | undefined, limit = 120): string =>
 		(value ?? "").replace(/\s+/g, " ").trim().slice(0, limit);
@@ -153,7 +155,9 @@ export function describeApprovalTarget(
 			return null;
 		};
 		const exact = visibleCandidates.filter((candidate) => accessibleName(candidate) === clean(request.name));
-		target = exact.length > 0 ? pick(exact) : pick(visibleCandidates.filter((candidate) => normalized(accessibleName(candidate)) === wantName));
+		const loose = exact.length > 0 ? exact : visibleCandidates.filter((candidate) => normalized(accessibleName(candidate)) === wantName);
+		if (report) report.matches = loose.length;
+		target = pick(loose);
 	}
 	if (!target) return null;
 
@@ -232,7 +236,8 @@ export function approvalDescribeScript(request: ApprovalDescribeRequest): string
 	// so APPROVAL_FOCUS_SCRIPT can confirm at dispatch that focus did not move.
 	const markFocus = request.mode === "focused";
 	return `(() => {
-	const facts = (${describeApprovalTarget.toString()})(document, ${JSON.stringify(request)});
+	const report = {};
+	const facts = (${describeApprovalTarget.toString()})(document, ${JSON.stringify(request)}, null, report);
 	let focus;
 	const el = document.activeElement;
 	if (${markFocus} && el && el !== document.body) {
@@ -243,7 +248,7 @@ export function approvalDescribeScript(request: ApprovalDescribeRequest): string
 			marks.set(el, focus);
 		}
 	}
-	return { facts, viewport: { width: window.innerWidth, height: window.innerHeight }, ...(focus ? { focus } : {}) };
+	return { facts, matches: report.matches, viewport: { width: window.innerWidth, height: window.innerHeight }, ...(focus ? { focus } : {}) };
 })()`;
 }
 

@@ -96,7 +96,7 @@ describe("describePanelApprovalTarget", () => {
 
 	it("reports an element as unreadable only when the page was read and nothing reachable matched", async () => {
 		// The snapshot names it but page scripts cannot reach it (a closed shadow root).
-		const unreachable = await describePanelApprovalTarget({ action: "click", ref: "@e4", snapshot: async () => ({ refs }), page: fakePage({ facts: null }) });
+		const unreachable = await describePanelApprovalTarget({ action: "click", ref: "@e4", snapshot: async () => ({ refs }), page: fakePage({ facts: null, matches: 0 }) });
 		expect(unreachable).toMatchObject({ partial: true, unreadable: true });
 		// Listed with neither role nor name: the element itself is unreadable.
 		const nameless = await describePanelApprovalTarget({
@@ -118,6 +118,17 @@ describe("describePanelApprovalTarget", () => {
 		});
 		expect(duplicates.partial).toBe(true);
 		expect(duplicates.unreadable).toBeUndefined();
+	});
+
+	it("does not call an ambiguous page match unreadable, even when the snapshot listed one control", async () => {
+		// A second visible "Place order" hidden from the accessibility tree: the
+		// snapshot names one, the page finds two, so the DOM read picks neither.
+		const ambiguous = await describePanelApprovalTarget({ action: "click", ref: "@e4", snapshot: async () => ({ refs }), page: fakePage({ facts: null, matches: 2 }) });
+		expect(ambiguous.partial).toBe(true);
+		expect(ambiguous.unreadable).toBeUndefined();
+		// A read that does not say how many matched (an older script) is not unreadable either.
+		const uncounted = await describePanelApprovalTarget({ action: "click", ref: "@e4", snapshot: async () => ({ refs }), page: fakePage({ facts: null }) });
+		expect(uncounted.unreadable).toBeUndefined();
 	});
 
 	it("does not read DOM facts when several controls share the role and name", async () => {
