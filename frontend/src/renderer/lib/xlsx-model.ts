@@ -14,6 +14,8 @@ export const MAX_SHEET_CELLS = 200_000;
 const MAX_ROWS = 1_048_576;
 const MAX_COLUMNS = 16_384;
 const MAX_MERGES = 10_000;
+/** How many rows or columns merges alone may add past a sheet's cells. */
+const MAX_MERGE_REACH = 1_000;
 /** Cell text past this is cut: Excel's own limit. */
 const MAX_CELL_TEXT = 32_767;
 /**
@@ -216,6 +218,17 @@ const columnPx = (width: number) => px(width * 7 + 5, MAX_COLUMN_PX);
 /** A row height is in points. */
 const rowPx = (height: number) => px(height * 4 / 3, MAX_ROW_PX);
 
+/**
+ * A sheet's rows or a row's cells as exceljs holds them: sparse, so the gaps
+ * cost nothing. Its eachRow and eachCell leave out an empty row, whose height
+ * still matters, and a cell with a fill and no value; asked to include them,
+ * they make an object for every place up to the last.
+ */
+function sparse<T>(holder: object, field: "_cells" | "_rows"): T[] {
+	const items = (holder as Record<string, unknown>)[field];
+	return Array.isArray(items) ? items as T[] : [];
+}
+
 function readSheet(sheet: ExcelJS.Worksheet, { columns, merges }: { columns: ColumnRange[]; merges: XlsxMerge[] }, theme: string[], styleIndex: (style: XlsxStyle) => number | undefined, maxCells: number, budget: { text: number }): XlsxSheet {
 	const cells: XlsxCell[] = [];
 	const columnWidths: Record<number, number> = {};
@@ -223,13 +236,14 @@ function readSheet(sheet: ExcelJS.Worksheet, { columns, merges }: { columns: Col
 	let truncated = false;
 	let rowCount = 0;
 	let columnCount = 0;
-	sheet.eachRow((row, rowNumber) => {
-		if (truncated) return;
-		if (row.hidden) rowHeights[rowNumber - 1] = 0;
-		else if (row.height) rowHeights[rowNumber - 1] = rowPx(row.height);
-		row.eachCell((cell, columnNumber) => {
-			if (columnNumber > MAX_COLUMNS) return;
-			if (truncated) return;
+	sparse<ExcelJS.Row | undefined>(sheet, "_rows").forEach((row, at) => {
+		if (!row || truncated) return;
+		const rowNumber = at + 1;
+		if (row.hidden) rowHeights[at] = 0;
+		else if (row.height) rowHeights[at] = rowPx(row.height);
+		sparse<ExcelJS.Cell | undefined>(row, "_cells").forEach((cell, index) => {
+			const columnNumber = index + 1;
+			if (!cell || columnNumber > MAX_COLUMNS || truncated) return;
 			const text = cellText(cell).slice(0, MAX_CELL_TEXT);
 			const style = cellStyle(cell, theme);
 			if (!text && !style.background) return;
@@ -243,6 +257,16 @@ function readSheet(sheet: ExcelJS.Worksheet, { columns, merges }: { columns: Col
 			columnCount = Math.max(columnCount, columnNumber);
 		});
 	});
+	// A merge from a drawn cell is drawn whole, within a limit a whole-sheet merge meets.
+	let mergedRows = rowCount;
+	let mergedColumns = columnCount;
+	for (const merge of merges) {
+		if (merge.top >= rowCount || merge.left >= columnCount) continue;
+		mergedRows = Math.max(mergedRows, merge.bottom + 1);
+		mergedColumns = Math.max(mergedColumns, merge.right + 1);
+	}
+	rowCount = Math.min(mergedRows, rowCount + MAX_MERGE_REACH);
+	columnCount = Math.min(mergedColumns, columnCount + MAX_MERGE_REACH);
 	for (const range of columns) {
 		for (let index = range.first; index <= Math.min(range.last, columnCount - 1); index += 1) columnWidths[index] = range.width;
 	}
@@ -251,7 +275,7 @@ function readSheet(sheet: ExcelJS.Worksheet, { columns, merges }: { columns: Col
 		cells, columnCount, columnWidths, rowCount, rowHeights, truncated,
 		defaultColumnWidth: defaultColWidth ? columnPx(defaultColWidth) : DEFAULT_COLUMN_PX,
 		defaultRowHeight: defaultRowHeight ? rowPx(defaultRowHeight) : DEFAULT_ROW_PX,
-		// A merge reaching past the drawn cells stops where they do.
+		// A merge reaching past that limit stops at it.
 		merges: merges.filter((merge) => merge.top < rowCount && merge.left < columnCount)
 			.map((merge) => ({ ...merge, bottom: Math.min(merge.bottom, rowCount - 1), right: Math.min(merge.right, columnCount - 1) })),
 		name: sheet.name,

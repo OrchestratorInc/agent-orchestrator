@@ -13,6 +13,7 @@ const HEADER_WIDTH = 48;
 const OVERSCAN = 8;
 /** How far one cell's text may run over empty cells, and what it is measured by. */
 const MAX_OVERFLOW_PX = 1_200;
+const MAX_OVERFLOW_COLUMNS = 256;
 const CHARACTER_PX = 7;
 const CELL_PADDING_PX = 10;
 
@@ -95,6 +96,7 @@ export function XlsxView({ bytes, onError, onShown, path }: {
 function SheetGrid({ label, sheet, styles }: { label: string; sheet: XlsxSheet; styles: XlsxStyle[] }) {
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const cells = useMemo(() => new Map<string, XlsxCell>(sheet.cells.map((cell) => [cellKey(cell.row, cell.column), cell])), [sheet]);
+	const mergeOrigins = useMemo(() => new Set(sheet.merges.map((merge) => cellKey(merge.top, merge.left))), [sheet]);
 	const rows = useVirtualizer({
 		count: sheet.rowCount,
 		estimateSize: (row) => sheet.rowHeights[row] ?? sheet.defaultRowHeight,
@@ -130,17 +132,35 @@ function SheetGrid({ label, sheet, styles }: { label: string; sheet: XlsxSheet; 
 		if (style?.wrap || style?.align === "right" || style?.align === "center") return width;
 		const needed = Math.min(MAX_OVERFLOW_PX, cell.text.length * CHARACTER_PX + CELL_PADDING_PX);
 		let total = width;
-		for (let column = cell.column + 1; total < needed && column < sheet.columnCount; column += 1) {
+		// Hidden columns add nothing, so the walk is counted too.
+		for (let column = cell.column + 1; total < needed && column < Math.min(sheet.columnCount, cell.column + MAX_OVERFLOW_COLUMNS); column += 1) {
 			if (cells.has(cellKey(cell.row, column)) || covered(cell.row, column)) break;
 			total += sheet.columnWidths[column] ?? sheet.defaultColumnWidth;
 		}
 		return total;
 	};
+	// The cell, left of the drawn columns, whose text may run into them.
+	const overflowFrom = (row: number) => {
+		for (let column = firstColumn - 1; column >= Math.max(0, firstColumn - MAX_OVERFLOW_COLUMNS); column -= 1) {
+			if (columnStart(firstColumn) - columnStart(column) >= MAX_OVERFLOW_PX) return undefined;
+			const key = cellKey(row, column);
+			// A merge is drawn by itself, and text does not run out of it.
+			if (mergeOrigins.has(key) || covered(row, column)) return undefined;
+			const cell = cells.get(key);
+			if (cell) return cell;
+		}
+		return undefined;
+	};
+	// Text running over empty cells hides their lines; the fill stays in its own cell.
+	const overflowing = (cell: XlsxCell, width: number, own: number): CSSProperties => {
+		const fill = cell.style === undefined ? undefined : styles[cell.style]?.background;
+		return { backgroundColor: "white", zIndex: 1, ...(fill ? { backgroundImage: `linear-gradient(${fill}, ${fill})`, backgroundRepeat: "no-repeat", backgroundSize: `${own}px 100%` } : {}), width };
+	};
 	const box = (key: string, cell: XlsxCell | undefined, place: CSSProperties) => (
 		<div
 			className="absolute flex items-end overflow-hidden border-r border-b border-neutral-200 px-1 text-neutral-900"
 			key={key}
-			style={{ ...cssOf(cell?.style === undefined ? undefined : styles[cell.style]), ...place }}
+			style={{ whiteSpace: "pre", ...cssOf(cell?.style === undefined ? undefined : styles[cell.style]), ...place }}
 		>
 			<span className="min-w-0">{cell?.text}</span>
 		</div>
@@ -154,8 +174,16 @@ function SheetGrid({ label, sheet, styles }: { label: string; sheet: XlsxSheet; 
 					const key = cellKey(row.index, column.index);
 					const cell = cells.get(key);
 					const width = cell ? textWidth(cell, column.size) : column.size;
-					return box(key, cell, { height: row.size, left: column.start, top: row.start, width, ...(width > column.size ? { backgroundColor: "white", zIndex: 1 } : {}) });
+					return box(key, cell, { height: row.size, left: column.start, top: row.start, width, ...(cell && width > column.size ? overflowing(cell, width, column.size) : {}) });
 				}))}
+				{rowItems.map((row) => {
+					const cell = row.size === 0 ? undefined : overflowFrom(row.index);
+					if (!cell) return null;
+					const own = columnEnd(cell.column) - columnStart(cell.column);
+					const width = textWidth(cell, own);
+					if (own === 0 || columnStart(cell.column) + width <= columnStart(firstColumn)) return null;
+					return box(cellKey(row.index, cell.column), cell, { height: row.size, left: columnStart(cell.column), top: row.start, ...overflowing(cell, width, own) });
+				})}
 				{merges.map((merge) => {
 					const place = { height: rowEnd(merge.bottom) - rowStart(merge.top), left: columnStart(merge.left), top: rowStart(merge.top), width: columnEnd(merge.right) - columnStart(merge.left) };
 					return <div className="absolute bg-white" key={`merge:${merge.top}:${merge.left}`} style={place}>{box("cell", cells.get(cellKey(merge.top, merge.left)), { ...place, left: 0, top: 0 })}</div>;

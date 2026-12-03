@@ -49,6 +49,28 @@ describe("XlsxView", () => {
 		expect(screen.getByText(`${text}!`).parentElement).toHaveStyle({ width: "64px" });
 	});
 
+	it("keeps a cell's fill in its own cell when its text runs on", async () => {
+		const text = "a long sentence in one cell";
+		vi.mocked(readXlsxInWorker).mockResolvedValue({ sheets: [sheet("S", [{ row: 0, column: 0, text, style: 0 }])], styles: [{ background: "#ffeb9c" }] });
+		render(<XlsxView bytes={bytes} onError={vi.fn()} onShown={vi.fn()} path="book.xlsx" />);
+		const cell = (await screen.findByText(text)).parentElement!;
+		expect(cell.style.backgroundColor).toBe("white");
+		expect(cell.style.backgroundImage).toContain("rgb(255, 235, 156)");
+		expect(cell.style.backgroundSize).toBe("64px 100%");
+	});
+
+	it("draws text that runs in from a column scrolled out of view", async () => {
+		const text = "x".repeat(150);
+		vi.mocked(readXlsxInWorker).mockResolvedValue({ sheets: [sheet("S", [{ row: 0, column: 20, text }, { row: 1, column: 0, text: "far left" }], { columnCount: 60 })], styles: [] });
+		render(<XlsxView bytes={bytes} onError={vi.fn()} onShown={vi.fn()} path="book.xlsx" />);
+		const grid = await screen.findByRole("document");
+		grid.scrollLeft = 2_000;
+		fireEvent.scroll(grid);
+		expect(await screen.findByText(text)).toBeInTheDocument();
+		expect(screen.getByText(text).parentElement).toHaveStyle({ left: `${48 + 20 * 64}px` });
+		expect(screen.queryByText("far left")).not.toBeInTheDocument();
+	});
+
 	it("says when a sheet is cut, and when it is empty", async () => {
 		vi.mocked(readXlsxInWorker).mockResolvedValue({ sheets: [sheet("Big", [{ row: 0, column: 0, text: "a" }], { truncated: true }), sheet("Empty", [], { rowCount: 0, columnCount: 0 })], styles: [] });
 		render(<XlsxView bytes={bytes} onError={vi.fn()} onShown={vi.fn()} path="book.xlsx" />);

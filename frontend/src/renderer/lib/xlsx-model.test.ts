@@ -50,6 +50,33 @@ describe("readXlsx", () => {
 		expect(sheet.rowHeights[3]).toBe(40);
 	});
 
+	it("keeps a cell with only a fill, an empty row's size, and a merge past the last cell", async () => {
+		const { sheets: [sheet] } = await read((workbook) => {
+			const ws = workbook.addWorksheet("S");
+			ws.getCell("A1").value = "Title";
+			ws.mergeCells("A1:C3");
+			ws.getCell("A4").value = "below";
+			ws.getCell("B4").fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFEB9C" } };
+			ws.getRow(2).hidden = true;
+		});
+		expect(sheet.cells.map((cell) => [cell.row, cell.column, cell.text])).toEqual([[0, 0, "Title"], [3, 0, "below"], [3, 1, ""]]);
+		expect(sheet).toMatchObject({ columnCount: 3, rowCount: 4, rowHeights: { 1: 0 } });
+		expect(sheet.merges).toEqual([{ top: 0, left: 0, bottom: 2, right: 2 }]);
+	});
+
+	it("keeps the size of a row with no cells, as Excel writes one", async () => {
+		const { sheets: [sheet] } = await read((workbook) => {
+			workbook.addWorksheet("S").addRows([["a"], [], [], ["b"]]);
+		}, {
+			patch: async (zip) => {
+				const part = "xl/worksheets/sheet1.xml";
+				const xml = await zip.file(part)!.async("string");
+				zip.file(part, xml.replace(/<row r="4"/, `<row r="2" hidden="1"/><row r="3" ht="45" customHeight="1"/><row r="4"`));
+			},
+		});
+		expect(sheet).toMatchObject({ rowCount: 4, rowHeights: { 1: 0, 2: 60 } });
+	});
+
 	it("resolves theme colors with their tint", async () => {
 		const { sheets: [sheet], styles } = await read((workbook) => {
 			const cell = workbook.addWorksheet("S").getCell("A1");
@@ -82,7 +109,8 @@ describe("readXlsx", () => {
 			},
 		});
 		expect(sheet.cells.map((cell) => cell.text)).toEqual(["a"]);
-		expect(sheet.merges).toEqual([{ top: 0, left: 0, bottom: 0, right: 0 }]);
+		expect(sheet).toMatchObject({ rowCount: 1_001, columnCount: 1_001 });
+		expect(sheet.merges).toEqual([{ top: 0, left: 0, bottom: 1_000, right: 1_000 }]);
 	}, 5_000);
 
 	it("is not slowed by a column range past Excel's limit, however it is quoted", async () => {
