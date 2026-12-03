@@ -1544,10 +1544,29 @@ func TestCISummarySkippedChecks(t *testing.T) {
 			wantLegacy: domain.CIPassing, wantSCM: domain.CIPassing, wantChecks: 2,
 		},
 		{
-			name:       "a stale check counts as skipped",
+			// STALE means the check never finished, so it is not a success.
+			name:       "a stale-only head stays unknown",
 			rollup:     "SUCCESS",
 			nodes:      []any{actionsCheckRun("Go", "lint", "STALE", 1)},
-			wantLegacy: domain.CIPassing, wantSCM: domain.CIPassing, wantChecks: 1,
+			wantLegacy: domain.CIUnknown, wantSCM: domain.CIUnknown, wantChecks: 1,
+		},
+		{
+			name:   "a stale check beside a passed check does not block passing",
+			rollup: "SUCCESS",
+			nodes: []any{
+				actionsCheckRun("Go", "lint", "STALE", 1),
+				actionsCheckRun("Go", "test", "SUCCESS", 2),
+			},
+			wantLegacy: domain.CIPassing, wantSCM: domain.CIPassing, wantChecks: 2,
+		},
+		{
+			name:   "a stale check beside a skipped check is passing",
+			rollup: "SUCCESS",
+			nodes: []any{
+				actionsCheckRun("Go", "lint", "STALE", 1),
+				actionsCheckRun("Go", "test", "SKIPPED", 2),
+			},
+			wantLegacy: domain.CIPassing, wantSCM: domain.CIPassing, wantChecks: 2,
 		},
 		{
 			name:   "skipped and passed checks are passing",

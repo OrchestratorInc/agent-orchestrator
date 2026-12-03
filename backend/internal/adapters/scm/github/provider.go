@@ -416,7 +416,8 @@ func cancellationGateLog(log string) bool {
 // are fetched. Failures without matchable workflow metadata stay actionable.
 // A complete set whose current checks were all skipped is passing: GitHub
 // counts skips as success, and nothing is left to wait for. The rollup state
-// is not consulted there, because it still counts superseded runs.
+// is not consulted there, because it still counts superseded runs. A STALE
+// check (never finished) is not a skip, so a stale-only set stays unknown.
 func ciSummaryFromGraphQL(pr map[string]any) domain.CIState {
 	roll := statusRollup(pr)
 	if roll == nil {
@@ -447,7 +448,9 @@ func ciSummaryFromGraphQL(pr map[string]any) domain.CIState {
 		case domain.PRCheckPassed:
 			passing = true
 		case domain.PRCheckSkipped:
-			skipped = true
+			// STALE shares the skipped status but means the check never
+			// finished (GitHub marks it after 14 days), so it proves nothing.
+			skipped = skipped || strings.EqualFold(strings.TrimSpace(str(n["conclusion"])), "SKIPPED")
 		case domain.PRCheckUnknown:
 			unknown = true
 		}
