@@ -176,6 +176,8 @@ export type CloudFileStartAttempt = {
 	title?: string;
 	sessionId?: string;
 	attachmentIds?: string[];
+	/** The brief may have gone out (saved with every file's id before it is sent): the session is never deleted after this. */
+	briefSent?: boolean;
 };
 
 /** Keeps start attempts; the phone's survives the app being closed (see fileStartDeps.ts). */
@@ -336,7 +338,10 @@ async function startChatWithFiles<Body extends CreateCloudStandaloneAgentInput, 
 			throw cause;
 		}
 		const sessionId = created.session.id;
-		let briefSent = false;
+		// A Start before this one may have sent the brief: then its files all went up, and the brief replays.
+		let briefSent = attempt.briefSent === true && attempt.sessionId === sessionId;
+		// Whether a try of the brief may have reached Cloud: an earlier Start's, or an unanswered one in this run.
+		let briefMayHaveLanded = briefSent;
 		try {
 			if (created.session.interfaceMode !== "chat") throw refuse("Orchestrator Cloud started this task in the terminal, where files can't go. Remove the files to start it.");
 			// Files a retry of this attempt already put in this session are not sent again.
@@ -352,25 +357,41 @@ async function startChatWithFiles<Body extends CreateCloudStandaloneAgentInput, 
 				await remember();
 			}
 			start.onProgress?.({ uploaded: sources.length, total: sources.length });
-			briefSent = true;
+			if (!briefSent) {
+				// Kept before the brief goes out, with every file's id, or the brief isn't
+				// sent: a later Start then replays this brief as it is and never deletes a
+				// session whose brief may be running.
+				attempt.briefSent = true;
+				if (requestId !== undefined) {
+					await attempts.set(requestId, attempt).catch(() => {
+						attempt.briefSent = false;
+						throw new Error("The phone couldn't save this start, so its message wasn't sent. Try again.");
+					});
+				}
+				briefSent = true;
+			}
 			await retrying(() => context.client.sendMessage(orgId, sessionId, {
 				text: body.prompt,
 				attachmentIds: uploaded,
 				...(body.model ? { model: body.model } : {}),
 				...(body.reasoningEffort ? { reasoningEffort: body.reasoningEffort } : {}),
 				...(body.approvalMode ? { approvalMode: body.approvalMode } : {}),
-			}, `${attempt.key}:brief`), deps).catch((cause: unknown) => {
+			}, `${attempt.key}:brief`).catch((cause: unknown) => {
+				if (!(cause instanceof CloudError) || transientCloudFailure(cause)) briefMayHaveLanded = true;
+				throw cause;
+			}), deps).catch((cause: unknown) => {
 				// This key is this attempt's brief: a conflict means an earlier try of it
 				// landed (with files a lost progress save sent again), so the task started.
 				if (!idempotencyConflict(cause)) throw cause;
 			});
 		} catch (cause) {
 			const message = cause instanceof CloudError ? cloudErrorMessage(cause) : cause instanceof Error ? cause.message : String(cause);
-			// Sent, the brief may have started the task unless Cloud plainly refused it
-			// (a 2xx whose body can't be read, or a reset while reading it, is no
-			// refusal): deleting it would end work that is running. Kept, a retried
-			// Start replays the brief and the control plane answers it once.
-			const refusedBrief = cause instanceof CloudError && !transientCloudFailure(cause);
+			// Sent, the brief may have started the task unless Cloud plainly refused its
+			// only try (a 2xx whose body can't be read, or a reset while reading it, is
+			// no refusal; nor is a retry's sign-in failing after an unanswered try):
+			// deleting it would end work that is running. Kept, a retried Start replays
+			// the brief and the control plane answers it once.
+			const refusedBrief = cause instanceof CloudError && !transientCloudFailure(cause) && !briefMayHaveLanded;
 			if (briefSent && !refusedBrief) throw new CloudTaskFilesUncertainError(message);
 			const deleted = await context.client.deleteSession(orgId, sessionId).then(() => true, () => false);
 			// Still there: the attempt stays, so a retried Start reaches this session.

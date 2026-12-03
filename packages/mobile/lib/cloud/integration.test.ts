@@ -376,6 +376,46 @@ describe("board actions on cloud rows", () => {
 			expect(refused.deleteSession).toHaveBeenCalledWith("o", "new");
 		});
 
+		it("never deletes a session a resumed Start's brief may have started, even after progress saves were lost", async () => {
+			// Saves: the key, the session, then each upload's progress (both lost), then the brief.
+			const store = memoryStore();
+			let writes = 0;
+			const attempts = { ...store, set: async (id: string, attempt: CloudFileStartAttempt) => { writes += 1; if (writes === 3 || writes === 4) throw new Error("disk full"); await store.set(id, attempt); } };
+			const deps = fileDeps({ attempts });
+			const sendMessage = vi.fn(async (..._args: unknown[]): Promise<{ event: object }> => { throw offline(); });
+			const client = fileClient({ sendMessage });
+			const ctx = fileContext(client, { files: deps });
+			const first = await spawnCloudWorker(ctx, { projectId: "p1", harness: "codex", prompt: "x", attachments: files, clientRequestId: "b" }).catch((cause: unknown) => cause);
+			expect(first).toBeInstanceOf(CloudTaskFilesUncertainError);
+			expect(await store.get("b")).toMatchObject({ briefSent: true, attachmentIds: ["att-notes.txt", "att-attachment-2"] });
+
+			// The next Start sends no file again, so no failing upload can delete the session; its brief replays as sent.
+			client.uploadAttachment.mockRejectedValue(new CloudError("No", { status: 403 }));
+			sendMessage.mockRejectedValueOnce(new CloudAuthError("expired", { status: 401 }));
+			await expect(spawnCloudWorker(ctx, { projectId: "p1", harness: "codex", prompt: "x", attachments: files, clientRequestId: "b" })).rejects.toBeInstanceOf(CloudTaskFilesUncertainError);
+			sendMessage.mockResolvedValueOnce({ event: {} });
+			await spawnCloudWorker(ctx, { projectId: "p1", harness: "codex", prompt: "x", attachments: files, clientRequestId: "b" });
+			expect(client.uploadAttachment).toHaveBeenCalledTimes(2);
+			expect(client.deleteSession).not.toHaveBeenCalled();
+			expect(new Set(sendMessage.mock.calls.map((call) => JSON.stringify([call[2], call[3]]))).size).toBe(1);
+		});
+
+		it("keeps the task when a brief retry's sign-in fails after an unanswered try", async () => {
+			const sendMessage = vi.fn().mockRejectedValueOnce(offline()).mockRejectedValueOnce(new CloudAuthError("expired", { status: 401 }));
+			const client = fileClient({ sendMessage });
+			await expect(spawnCloudWorker(fileContext(client), { projectId: "p1", harness: "codex", prompt: "x", attachments: files, clientRequestId: "a" })).rejects.toBeInstanceOf(CloudTaskFilesUncertainError);
+			expect(client.deleteSession).not.toHaveBeenCalled();
+		});
+
+		it("sends no brief when the phone can't keep that it's about to go, and deletes the session", async () => {
+			const store = memoryStore();
+			const attempts = { ...store, set: async (id: string, attempt: CloudFileStartAttempt) => { if (attempt.briefSent) throw new Error("disk full"); await store.set(id, attempt); } };
+			const client = fileClient();
+			await expect(spawnCloudWorker(fileContext(client, { files: fileDeps({ attempts }) }), { projectId: "p1", harness: "codex", prompt: "x", attachments: files, clientRequestId: "s" })).rejects.toThrow("its message wasn't sent");
+			expect(client.sendMessage).not.toHaveBeenCalled();
+			expect(client.deleteSession).toHaveBeenCalledWith("o", "new");
+		});
+
 		it("takes a brief whose key was already used as delivered, and never deletes that task", async () => {
 			const sendMessage = vi.fn(async () => { throw new CloudError("That key was used for a different request.", { status: 409, code: "IDEMPOTENCY_CONFLICT" }); });
 			const client = fileClient({ sendMessage });
@@ -449,7 +489,8 @@ describe("board actions on cloud rows", () => {
 		it("still starts when saving its progress fails after the key is kept", async () => {
 			const store = memoryStore();
 			let writes = 0;
-			const attempts = { ...store, set: async (id: string, attempt: CloudFileStartAttempt) => { writes += 1; if (writes > 1) throw new Error("disk full"); await store.set(id, attempt); } };
+			// Every save after the key's fails but the brief's, which must be kept before the brief goes out.
+			const attempts = { ...store, set: async (id: string, attempt: CloudFileStartAttempt) => { writes += 1; if (writes > 1 && !attempt.briefSent) throw new Error("disk full"); await store.set(id, attempt); } };
 			const client = fileClient();
 			await spawnCloudWorker(fileContext(client, { files: fileDeps({ attempts }) }), { projectId: "p1", harness: "codex", attachments: files, clientRequestId: "k" });
 			expect(client.sendMessage).toHaveBeenCalledTimes(1);
