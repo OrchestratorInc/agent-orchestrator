@@ -4,7 +4,8 @@ import { useTranslation } from "react-i18next";
 import { Check, ChevronRight, ShieldCheck } from "@/components/app-icons";
 import { fetchApprovalPolicy, setApprovalMode, type ApprovalMode } from "../../lib/approvals";
 import { cn } from "../../lib/utils";
-import { DropdownMenuItem } from "../ui/dropdown-menu";
+import { DropdownMenuItem, DropdownMenuSeparator } from "../ui/dropdown-menu";
+import { SETTINGS_MENU_ITEM, SETTINGS_MENU_ROW } from "../settings/SettingsMenuTrigger";
 
 const MODES: ApprovalMode[] = ["off", "risky", "every-submit"];
 
@@ -55,6 +56,10 @@ export type ApprovalModeMenuLook = {
 	/** The short form shown on the root row. */
 	modeLabel?: (mode: ApprovalMode) => string;
 	state?: SessionModeState;
+	/** A one-line hint under each option. */
+	optionHint?: (mode: ApprovalMode) => string;
+	/** Draw entries with the Settings menu rhythm (SETTINGS_MENU_*), for a host on that surface. */
+	settings?: boolean;
 	/** Called with the saved mode after a choice. */
 	onChosen?: (mode: ApprovalMode) => void;
 };
@@ -82,7 +87,7 @@ export function ApprovalModeMenuRow({
 	const modeText = mode ? (look.modeLabel ? look.modeLabel(mode) : t(`approvals.mode.${mode}`)) : "";
 	return (
 		<DropdownMenuItem
-			className="gap-2"
+			className={look.settings ? cn(SETTINGS_MENU_ITEM, "gap-2") : "gap-2"}
 			onSelect={(event) => {
 				event.preventDefault();
 				onOpen();
@@ -92,7 +97,7 @@ export function ApprovalModeMenuRow({
 			{/* The label keeps its width and the mode gives way first; a label longer
 			    than the whole space (some translations) ellipsizes instead of
 			    pushing the mode and chevron out of the menu. */}
-			<span className="flex min-w-0 flex-1 items-baseline gap-2 overflow-hidden">
+			<span className={cn("flex min-w-0 flex-1 gap-2 overflow-hidden", look.settings ? "items-center" : "items-baseline")}>
 				<span className="max-w-full shrink-0 truncate" title={label}>
 					{label}
 				</span>
@@ -129,7 +134,7 @@ export function ApprovalModeMenuItems({
 	return (
 		<>
 			<DropdownMenuItem
-				className="gap-1.5"
+				className={look.settings ? cn(SETTINGS_MENU_ITEM, "gap-1.5") : "gap-1.5"}
 				onSelect={(event) => {
 					event.preventDefault();
 					onBack();
@@ -138,15 +143,29 @@ export function ApprovalModeMenuItems({
 				<ChevronRight aria-hidden="true" className="size-3.5 rotate-180 text-passive" />
 				{label}
 			</DropdownMenuItem>
-			<div className="my-1 h-px bg-border" role="separator" />
-			{(look.options ?? MODES).map((option) => (
-				<DropdownMenuItem key={option} className="gap-2" disabled={!mode} onSelect={() => void choose_(option)}>
-					<span className="flex size-4 shrink-0 items-center justify-center">
-						{mode === option ? <Check aria-hidden="true" className="text-accent" /> : null}
-					</span>
-					<span className="flex-1 truncate">{look.optionLabel ? look.optionLabel(option) : t(`approvals.mode.${option}`)}</span>
-				</DropdownMenuItem>
-			))}
+			{look.settings ? <DropdownMenuSeparator /> : <div className="my-1 h-px bg-border" role="separator" />}
+			{(look.options ?? MODES).map((option) => {
+				const hint = look.optionHint?.(option);
+				return (
+					<DropdownMenuItem
+						key={option}
+						className={look.settings ? cn(SETTINGS_MENU_ROW, "flex items-start gap-2", mode === option && "text-foreground") : "gap-2"}
+						disabled={!mode}
+						onSelect={() => void choose_(option)}
+					>
+						{/* The check column; the label and its hint share one left edge after it. */}
+						<span className={cn("flex size-4 shrink-0 items-center justify-center", hint && "h-5")}>
+							{mode === option ? <Check aria-hidden="true" className="text-accent" /> : null}
+						</span>
+						<span className="flex min-w-0 flex-1 flex-col">
+							<span className={cn("truncate", look.settings && "text-settings-label")}>
+								{look.optionLabel ? look.optionLabel(option) : t(`approvals.mode.${option}`)}
+							</span>
+							{hint ? <span className="text-pretty text-caption text-settings-muted">{hint}</span> : null}
+						</span>
+					</DropdownMenuItem>
+				);
+			})}
 		</>
 	);
 }

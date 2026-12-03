@@ -13,6 +13,7 @@ import {
 	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 } from "../ui/dropdown-menu";
+import { SETTINGS_MENU_ITEM, SETTINGS_MENU_SURFACE } from "../settings/SettingsMenuTrigger";
 import { ApprovalModeMenuItems, ApprovalModeMenuRow, useSessionApprovalMode, type ApprovalModeMenuLook } from "./ApprovalModeMenu";
 
 const MODES: ApprovalMode[] = ["risky", "every-submit", "off"];
@@ -73,6 +74,8 @@ export function ApprovalAllowButton({
 		options: MODES,
 		optionLabel: (option) => t(`approvals.sessionMode.option.${option}`),
 		modeLabel: (option) => t(`approvals.sessionMode.short.${option}`),
+		optionHint: (option) => t(`approvals.sessionMode.hint.${option}`),
+		settings: true,
 		state,
 		// "Don't ask again" answers the waiting request too.
 		onChosen: (saved) => saved === "off" && onDecide("allow-once"),
@@ -109,12 +112,12 @@ export function ApprovalAllowButton({
 					<DropdownMenuContent
 						align="end"
 						side="bottom"
-						className="min-w-52 max-w-72"
+						className={SETTINGS_MENU_SURFACE}
 						// Escape closes the menu, not the prompt (which would deny).
 						onEscapeKeyDown={(event) => event.stopPropagation()}
 					>
 						{siteRule && view === "root" ? (
-							<DropdownMenuItem disabled={busy} data-approval-allow="" onSelect={() => onDecide("allow-site")}>
+							<DropdownMenuItem className={SETTINGS_MENU_ITEM} disabled={busy} data-approval-allow="" onSelect={() => onDecide("allow-site")}>
 								{allowSiteLabel(t, request.category, host)}
 							</DropdownMenuItem>
 						) : null}
