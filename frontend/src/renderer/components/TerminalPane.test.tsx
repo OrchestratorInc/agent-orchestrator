@@ -950,6 +950,18 @@ describe("TerminalPane replay cover", () => {
 			view.unmount();
 			view.restore();
 		}
+
+		// A paused session refuses a first attach too, so it says paused, not connecting.
+		hasAttached.value = false;
+		terminalState.value = "connecting";
+		view = renderPane(paused, undefined, undefined, shellTarget);
+		try {
+			expect(screen.getByText("Session paused — the terminal reconnects when it resumes")).toBeInTheDocument();
+			expect(screen.queryByText("Connecting to terminal…")).not.toBeInTheDocument();
+		} finally {
+			view.unmount();
+			view.restore();
+		}
 	});
 
 	it("keeps the startup card, not the blank cover, when there is no terminal handle yet", () => {

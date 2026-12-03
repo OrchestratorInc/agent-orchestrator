@@ -1125,6 +1125,8 @@ function bannerText(
 		// A Cloud shell tab's first attach can wait on its sandbox waking. An agent
 		// pane's centered cover owns this message, and a local terminal shows none.
 		if (!cloud || cloud.hasConnectingCover) return undefined;
+		// A paused session refuses the attach until it is woken, as below.
+		if (cloud.paused) return t("terminal.cloudPausedReconnect");
 		return t("terminal.cloudConnecting");
 	}
 	if (state === "reattaching") {
