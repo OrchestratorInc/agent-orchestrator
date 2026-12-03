@@ -92,10 +92,9 @@ type sessionDTO struct {
 	// session's workspace, empty when none has been recorded.
 	WorkspaceCleanup string `json:"workspaceCleanup,omitempty"`
 	// ProvisionState is "failed" when the session never started;
-	// ProvisionError is the reason, and ProvisionErrorID its error ID.
-	ProvisionState   string `json:"provisionState,omitempty"`
-	ProvisionError   string `json:"provisionError,omitempty"`
-	ProvisionErrorID string `json:"provisionErrorId,omitempty"`
+	// ProvisionError is the reason.
+	ProvisionState string `json:"provisionState,omitempty"`
+	ProvisionError string `json:"provisionError,omitempty"`
 	// LastTurnError is the error of the latest Chat turn when it failed, for
 	// example a model the agent's account cannot use. The session then reads
 	// idle although its request was never answered.
@@ -1508,7 +1507,6 @@ func writeSessionDetails(cmd *cobra.Command, sess sessionDTO) error {
 		if startFailure == "" {
 			startFailure = "unknown error"
 		}
-		startFailure = withProvisionErrorID(startFailure, sess.ProvisionErrorID)
 	}
 	fields := [][2]string{
 		{"id", sess.ID},

@@ -652,7 +652,7 @@ function BoardArtifactLinks({
 										type="button"
 									>
 										<File aria-hidden="true" className="size-icon-2xs shrink-0 text-muted-foreground" />
-										<span className="truncate leading-none">{artifact.name}</span>
+										<span className="-my-[0.15em] truncate py-[0.15em] leading-none">{artifact.name}</span>
 									</Pressable>
 								</HoverCardTrigger>
 								<ArtifactPreviewCard artifact={artifact} session={session} />
