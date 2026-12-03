@@ -23330,6 +23330,8 @@ components:
           type: string
         text:
           type: string
+        worked:
+          type: boolean
       required:
       - text
       - status

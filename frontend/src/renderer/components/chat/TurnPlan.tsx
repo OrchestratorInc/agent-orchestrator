@@ -177,9 +177,12 @@ export const TurnPlan = memo(function TurnPlan({
 						className="overflow-hidden"
 					>
 						{plan.explanation ? (
-							<p className="pb-1.5 pl-[38px] pr-3 text-xs leading-relaxed text-muted-foreground">
-								{plan.explanation}
-							</p>
+							// The same row as a step, with an empty mark slot, so the note lines up
+							// with the step text and the header label by construction.
+							<div className="flex gap-2.5 px-3 pb-1.5">
+								<span aria-hidden="true" className="w-4 shrink-0" />
+								<p className="min-w-0 flex-1 text-xs leading-relaxed text-muted-foreground">{plan.explanation}</p>
+							</div>
 						) : null}
 
 						<div

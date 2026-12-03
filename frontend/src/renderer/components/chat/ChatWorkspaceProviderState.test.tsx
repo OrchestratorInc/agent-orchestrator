@@ -254,6 +254,60 @@ describe("plan", () => {
 		expect(screen.getByText("2/2")).toBeInTheDocument();
 	});
 
+	// The daemon marks a step a turn saw unfinished. A step the earlier turn finished
+	// that this turn reopened and finished again is this turn's work too.
+	it("keeps a step the later turn reopened and finished again", () => {
+		const done = (text: string, worked?: boolean) => ({ text, status: "completed" as const, ...(worked ? { worked } : {}) });
+		const reopened: ConversationSnapshot = {
+			...chatFixture,
+			turns: chatFixture.turns.map((turn) => ({
+				...turn,
+				state: "completed" as const,
+				plan:
+					turn.id === "turn-1"
+						? { spansTurns: true, superseded: true, steps: [done("Read the logs"), done("Run the tests")] }
+						: { spansTurns: true, steps: [done("Read the logs"), done("Run the tests", true), done("Fix lint", true)] },
+			})),
+		};
+		render(<ChatWorkspace snapshot={reopened} />);
+		// turn-1 shows its two steps; turn-2 its reopened run of the tests and the lint fix.
+		expect(screen.getAllByText("2/2")).toHaveLength(2);
+	});
+
+	// A run between two turns finished a step, and the next turn superseded its copy.
+	// The run keeps its own card, and the next turn does not claim that step.
+	it("keeps a run's part of the list between turns, and leaves it out of the next turn", () => {
+		const done = (text: string) => ({ text, status: "completed" as const });
+		const between: ConversationSnapshot = {
+			...chatFixture,
+			turns: chatFixture.turns.map((turn) => ({
+				...turn,
+				state: "completed" as const,
+				plan:
+					turn.id === "turn-1"
+						? { spansTurns: true, superseded: true, steps: [done("Read the logs")] }
+						: { spansTurns: true, steps: [done("Read the logs"), done("Fix the build"), done("Ship it")] },
+			})),
+			items: [
+				...chatFixture.items,
+				{
+					kind: "activity" as const,
+					id: "plan-between",
+					sequence: 6.5,
+					revision: 0,
+					activityKind: "plan" as const,
+					status: "completed" as const,
+					summary: "",
+					detail: { event: "plan" as const, spansTurns: true, superseded: true, steps: [done("Read the logs"), done("Fix the build")] },
+					createdAt: new Date().toISOString(),
+				},
+			],
+		};
+		render(<ChatWorkspace snapshot={between} />);
+		expect(screen.getAllByRole("region", { name: "Agent plan" })).toHaveLength(3);
+		expect(screen.getAllByText("1/1")).toHaveLength(3);
+	});
+
 	// Provider turns AO never correlated each carry their own plan row. Without the
 	// cross-turn flag those are separate plans, not revisions of one, so each shows.
 	it("keeps each plan row that is not a copy of a cross-turn list", () => {
