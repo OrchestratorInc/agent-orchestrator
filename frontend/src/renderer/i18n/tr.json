@@ -4103,6 +4103,7 @@
 	"displayStatus.reviewing": "İnceleniyor",
 	"displayStatus.retryingReview": "İnceleme yeniden deneniyor",
 	"displayStatus.draft": "Taslak",
+	"displayStatus.waitingOnCI": "CI bekleniyor",
 	"displayStatus.awaitingReview": "İnceleme bekleniyor",
 	"displayStatus.reviewFailed": "İnceleme başarısız oldu",
 	"displayStatus.reviewCancelled": "İnceleme iptal edildi",

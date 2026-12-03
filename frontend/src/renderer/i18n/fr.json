@@ -3589,6 +3589,7 @@
 	"displayStatus.reviewing": "Revue en cours",
 	"displayStatus.retryingReview": "Nouvelle tentative de revue",
 	"displayStatus.draft": "Brouillon",
+	"displayStatus.waitingOnCI": "En attente de la CI",
 	"displayStatus.awaitingReview": "En attente de revue",
 	"displayStatus.reviewFailed": "Échec de la revue",
 	"displayStatus.reviewCancelled": "Revue annulée",

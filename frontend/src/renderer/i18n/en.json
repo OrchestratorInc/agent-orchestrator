@@ -4103,6 +4103,7 @@
 	"displayStatus.reviewing": "Reviewing",
 	"displayStatus.retryingReview": "Retrying review",
 	"displayStatus.draft": "Draft",
+	"displayStatus.waitingOnCI": "Waiting on CI",
 	"displayStatus.awaitingReview": "Awaiting review",
 	"displayStatus.reviewFailed": "Review failed",
 	"displayStatus.reviewCancelled": "Review cancelled",

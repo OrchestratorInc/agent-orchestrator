@@ -4180,6 +4180,7 @@
 	"displayStatus.reviewFailed": "Ошибка ревью",
 	"displayStatus.reviewCancelled": "Ревью отменено",
 	"displayStatus.draft": "Черновик",
+	"displayStatus.waitingOnCI": "Ожидание CI",
 	"displayStatus.ciFailing": "Ошибки CI",
 	"displayStatus.mergeConflicts": "Конфликты слияния",
 	"displayStatus.commented": "Есть комментарии",

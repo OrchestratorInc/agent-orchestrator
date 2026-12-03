@@ -3589,6 +3589,7 @@
 	"displayStatus.reviewing": "Revisando",
 	"displayStatus.retryingReview": "Reintentando revisión",
 	"displayStatus.draft": "Borrador",
+	"displayStatus.waitingOnCI": "Esperando CI",
 	"displayStatus.awaitingReview": "Esperando revisión",
 	"displayStatus.reviewFailed": "Revisión fallida",
 	"displayStatus.reviewCancelled": "Revisión cancelada",
