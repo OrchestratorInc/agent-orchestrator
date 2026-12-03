@@ -1082,6 +1082,26 @@ describe("SessionInspector PR section", () => {
     expect(postCallsFor("/api/v1/prs/{id}/details")).toHaveLength(0);
   });
 
+  it("finds a Cloud PR whose tab was opened under another spelling of its URL", async () => {
+    const cloudPR = prSummary(7, "open", { url: "https://github.com/acme/repo/pull/7", title: "Cloud-side title" });
+    const tabUrl = "https://github.com/acme/repo/issues/7?tab=files";
+    renderWithQuery(
+      <PRTabPane session={session([pr(7, "open", { url: tabUrl })], { cloud: { orgId: "cloud-org-1" } })} url={tabUrl} />,
+      undefined,
+      (client) => {
+        client.setQueryData(settingsQueryKey, {
+          defaultSessionMode: "tui", chatHarnesses: [], client: "", localEnabled: true,
+          cloudEnabled: true, cloudControlPlaneUrl: "https://cloud.example.test",
+        });
+        client.setQueryData(["cloud-session-scm-summary", "https://cloud.example.test", "cloud-org-1", "sess-1"], { prs: [cloudPR], linkedPrs: [] });
+      },
+    );
+
+    const pane = within(await screen.findByTestId("pr-tab-pane"));
+    expect(pane.getByRole("heading", { name: "Cloud-side title" })).toBeInTheDocument();
+    expect(pane.queryByText("Loading pull request…")).not.toBeInTheDocument();
+  });
+
   it("merges with the method picked in the PR's action menu", async () => {
     servePR(prSummary(7, "open", { url: "https://example.com/pr/7", headSha: "head-7" }));
 
