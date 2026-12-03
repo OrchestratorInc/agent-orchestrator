@@ -1,0 +1,98 @@
+import { describe, expect, it } from "vitest";
+import { appI18n } from "../../../i18n";
+import { formatPlanPrice, priceLine, suggestionCopy } from "../copy";
+import type { EntitlementSignal } from "../types";
+import { suggestion } from "./fixtures";
+
+const t = appI18n.t.bind(appI18n);
+const free = (overrides = {}) => ({ enabled: true, eligible: true, minutesTotal: 60, minutesUsed: 0, minutesLeft: 60, exhausted: false, idlePauseMinutes: 5, ...overrides });
+const starter = { name: "starter", unitAmount: 2000, currency: "usd", interval: "month", trialDays: 7 };
+
+describe("priceLine", () => {
+	it("leads with the free first hour, then the plan", () => {
+		expect(priceLine({ entitled: false, freeCloud: free(), planOffer: starter }, t, "en-US")).toBe("First hour free, then Starter $20/mo");
+		expect(priceLine({ entitled: false, freeCloud: free() }, t, "en-US")).toBe("First hour free");
+	});
+
+	it("says how many free minutes are left once some are used", () => {
+		expect(priceLine({ entitled: false, freeCloud: free({ minutesUsed: 19, minutesLeft: 41 }), planOffer: starter }, t, "en-US")).toBe("41 free minutes left, then Starter $20/mo");
+		expect(priceLine({ entitled: false, freeCloud: free({ minutesTotal: 90, minutesLeft: 90 }) }, t, "en-US")).toBe("90 free minutes left");
+		expect(priceLine({ entitled: false, freeCloud: free({ minutesLeft: 1, minutesUsed: 59 }) }, t, "en-US")).toBe("1 free minute left");
+	});
+
+	it("offers the trial when the free hour is used or not offered", () => {
+		for (const freeCloud of [null, free({ exhausted: true, minutesLeft: 0 }), free({ eligible: false })]) {
+			expect(priceLine({ entitled: false, freeCloud, planOffer: starter }, t, "en-US")).toBe("7-day free trial, then Starter $20/mo");
+		}
+		expect(priceLine({ entitled: false, freeCloud: null, planOffer: { ...starter, trialDays: undefined } }, t, "en-US")).toBe("Starter $20/mo");
+		expect(priceLine({ entitled: false, freeCloud: null, planOffer: { ...starter, interval: "year", unitAmount: 20000, trialDays: undefined } }, t, "en-US")).toBe("Starter $200/yr");
+		expect(priceLine({ entitled: false, freeCloud: null, planOffer: { name: "starter" } }, t, "en-US")).toBe("Starter");
+	});
+
+	it("says nothing to an entitled org, or before billing is known", () => {
+		expect(priceLine({ entitled: true, freeCloud: free(), planOffer: starter } as EntitlementSignal, t)).toBe("");
+		expect(priceLine(undefined, t)).toBe("");
+		expect(priceLine({ entitled: false, freeCloud: null }, t)).toBe("");
+	});
+
+	it("formats Stripe amounts", () => {
+		expect(formatPlanPrice(2000, "usd", "en-US")).toBe("$20");
+		expect(formatPlanPrice(1999, "usd", "en-US")).toBe("$19.99");
+		expect(formatPlanPrice(3000, "jpy", "en-US")).toBe("¥3,000");
+		expect(formatPlanPrice(500, "zzz", "en-US")).toMatch(/5/);
+	});
+});
+
+describe("suggestionCopy", () => {
+	const base = { snoozeDays: 7, t, locale: "en-US" };
+
+	it("words the worker card from what strains this Mac", () => {
+		const copy = suggestionCopy(suggestion({ targetSessionIds: ["w1", "w2", "w3", "w4", "w5", "w6"], workers: 6, reason: { memoryUsedPct: 86, onBattery: true } }), base);
+		expect(copy).toEqual({
+			title: "Run these 6 workers in Orchestrator Cloud?",
+			reason: "This Mac is at 86% memory and on battery. In the cloud they keep working when you close the lid.",
+			price: "",
+			accept: "Run 6 in cloud",
+			dismiss: "Run on this Mac",
+			snooze: "Don't suggest for 7 days",
+		});
+		expect(suggestionCopy(suggestion({ reason: { onBattery: true } }), base).reason).toBe("This Mac is on battery. In the cloud they keep working when you close the lid.");
+		expect(suggestionCopy(suggestion({ reason: { memoryUsedPct: 91 } }), { ...base, snoozeDays: 1 }).snooze).toBe("Don't suggest for 1 day");
+		expect(suggestionCopy(suggestion(), { ...base, snoozeDays: 0 }).snooze).toBe("");
+	});
+
+	it("leads with the agent's own reason", () => {
+		const copy = suggestionCopy(suggestion({ ruleId: "agent_requested", workers: 4, targetSessionIds: ["a", "b", "c", "d"], reason: { agentText: "Four heavy builds at once." } }), base);
+		expect(copy.reason).toBe("Four heavy builds at once. In the cloud they keep working when you close the lid.");
+		expect(copy.title).toBe("Run these 4 workers in Orchestrator Cloud?");
+	});
+
+	it("words a single task the agent asked to continue", () => {
+		const copy = suggestionCopy(suggestion({ ruleId: "agent_requested", subjectSessionId: "w1", targetSessionIds: ["w1"], workers: 1, reason: {} }), base);
+		expect(copy.title).toBe("Continue this task in Orchestrator Cloud?");
+		expect(copy.reason).toBe("In the cloud it keeps working when you close the lid.");
+		expect(copy.accept).toBe("Continue in cloud");
+	});
+
+	it("words the session list banner", () => {
+		const copy = suggestionCopy(suggestion({ ruleId: "parallel_sessions", surface: "session_list", subjectSessionId: undefined, targetSessionIds: ["a", "b", "c"], workers: undefined, reason: { runningSessions: 6 } }), base);
+		expect(copy.title).toBe("6 agents running on this Mac");
+		expect(copy.reason).toBe("Move 3 to Orchestrator Cloud so they keep working when you close the lid.");
+		expect(copy.accept).toBe("Move 3");
+		expect(copy.snooze).toBe("Not now");
+	});
+
+	it("words the long task banner", () => {
+		const copy = suggestionCopy(suggestion({ ruleId: "long_task_low_battery", surface: "session_banner", subjectSessionId: "w1", targetSessionIds: ["w1"], reason: { batteryPct: 18, runMinutes: 42 } }), base);
+		expect(copy.reason).toBe("Battery at 18% and this task has run 42 min. Continue it in Orchestrator Cloud so it isn't cut off.");
+		expect(copy.accept).toBe("Continue in cloud");
+		expect(copy.dismiss).toBe("Not now");
+	});
+
+	it("words the lid-closed row", () => {
+		const copy = suggestionCopy(suggestion({ ruleId: "lid_closed", surface: "lid_setting", subjectSessionId: undefined }), base);
+		expect(copy.title).toBe("Or move running agents to Orchestrator Cloud");
+		expect(copy.accept).toBe("Move to cloud");
+		expect(copy.price).toBe("");
+	});
+});

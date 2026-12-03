@@ -70,6 +70,7 @@ import { createEditorHandoff } from "./main/editor-handoff";
 import { discoverMacTerminalApps } from "./main/mac-terminal-apps";
 import { registerCliLinkIpc } from "./main/cli-link-ipc";
 import { registerCliShadowIpc } from "./main/cli-shadow-ipc";
+import { registerSystemLoadIpc } from "./main/system-load";
 import { createCliShadowShellPath } from "./main/cli-shadow-shell-path";
 import { createLoginShellRunner } from "./main/login-shell-runner";
 import { cliShadowEnabled } from "./shared/cli-shadow";
@@ -3424,6 +3425,8 @@ registerCliLinkIpc({
 });
 
 const CLI_SHADOW_SHELL_TIMEOUT_MS = 60_000;
+
+registerSystemLoadIpc({ ipcMain, powerMonitor });
 
 registerCliShadowIpc({
 	enabled: () => cliShadowEnabled(process.env, app.isPackaged),
