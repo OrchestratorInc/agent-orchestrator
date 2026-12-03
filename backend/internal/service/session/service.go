@@ -26,7 +26,6 @@ import (
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
 )
 
 const maxDisplayNameLen = 100
@@ -940,9 +939,6 @@ func (s *Service) emitSpawnFailed(f spawnFailure, err error, durationMs, spawnDu
 	if errorCode != "" {
 		payload["error_code"] = errorCode
 	}
-	if id, ok := errid.Of(err); ok {
-		payload["error_id"] = id.String()
-	}
 	if f.facts.createdBy.Valid() {
 		payload["created_by"] = string(f.facts.createdBy)
 	}
@@ -1002,9 +998,6 @@ func (s *Service) emitRelaunchFailed(ctx context.Context, operation string, id d
 		"error_code":  "AGENT_RESUME_FAILED",
 		"fingerprint": fingerprint,
 	}
-	if errorID, ok := errid.Of(err); ok {
-		payload["error_id"] = errorID.String()
-	}
 	var projectID *domain.ProjectID
 	if rec, ok, getErr := s.store.GetSession(ctx, id); getErr == nil && ok {
 		payload["harness"] = string(rec.Harness)
@@ -1015,10 +1008,7 @@ func (s *Service) emitRelaunchFailed(ctx context.Context, operation string, id d
 	for key, value := range payload {
 		tags[key] = fmt.Sprint(value)
 	}
-	// Sentry groups by the error ID when the failure has one, so each ID is its
-	// own issue. With no ID this is the same fingerprint PostHog gets.
-	sentryFingerprint := telemetrymeta.FingerprintWithID(err, "session_service", operation, relaunchErr.Step)
-	captureRelaunchError(ctx, err, tags, sentryFingerprint)
+	captureRelaunchError(ctx, err, tags, fingerprint)
 	if s.telemetry == nil {
 		return
 	}
@@ -2147,7 +2137,7 @@ func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionReco
 // equivalents; an unrecognized error passes through and surfaces as a 500.
 func toAPIError(err error) error {
 	original := ownership.Own(err, ownership.OwnerHTTP)
-	return ownership.Preserve(original, apierr.KeepID(mapSessionError(original), original))
+	return ownership.Preserve(original, mapSessionError(original))
 }
 
 func mapSessionError(err error) error {
@@ -2397,13 +2387,8 @@ func projectNotARepoError(err error) error {
 // clients never land in the unclassified internal bucket when a stage sentinel
 // is present. Known inner sentinels (branch state, agent binary, chat
 // preflight) still win via toAPIError. Already-mapped *apierr.Error values are
-// returned as-is so emitSpawnFailed can classify raw or pre-mapped errors. The
-// mapped error is built from err's text, so err's error ID is carried onto it.
+// returned as-is so emitSpawnFailed can classify raw or pre-mapped errors.
 func toSpawnAPIError(err error) error {
-	return apierr.KeepID(mapSpawnError(err), err)
-}
-
-func mapSpawnError(err error) error {
 	if err == nil {
 		return nil
 	}
