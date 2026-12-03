@@ -217,7 +217,7 @@ func TestRemoteFailsClosedWhenDescribeFails(t *testing.T) {
 	if apiErrorCode(err) != "BROWSER_ACTION_DENIED" {
 		t.Fatalf("err = %v", err)
 	}
-	if p := <-asked; p.Category != approval.CategoryUnidentified {
+	if p := <-asked; p.Category != approval.CategoryScript {
 		t.Fatalf("prompt = %+v", p)
 	}
 }
@@ -421,7 +421,7 @@ func TestRemoteStuckDiscoveryStillLeavesTimeToDecide(t *testing.T) {
 	if waited := p.CreatedAt.Sub(started); waited > time.Second {
 		t.Fatalf("prompt appeared after %s", waited)
 	}
-	if p.Category != approval.CategoryUnidentified || p.Action != "Click @e2" {
+	if p.Category != approval.CategoryScript || p.Action != "Click @e2" {
 		t.Fatalf("prompt = %+v", p)
 	}
 }
@@ -552,7 +552,7 @@ func TestRemoteStalledURLReReadStillAsks(t *testing.T) {
 	if _, err := svc.ExecuteRemote(context.Background(), "s1", token, []string{"click", "@e2"}, nil); apiErrorCode(err) != "BROWSER_ACTION_DENIED" {
 		t.Fatalf("err = %v", err)
 	}
-	if p := <-asked; p.Category != approval.CategoryUnidentified || p.Action != "Click @e2 on shop.example" {
+	if p := <-asked; p.Category != approval.CategoryScript || p.Action != "Click @e2 on shop.example" {
 		t.Fatalf("prompt = %+v", p)
 	}
 }
@@ -765,5 +765,52 @@ func TestRemoteScopeFlags(t *testing.T) {
 		if got := remoteScope(tc.args); !slices.Equal(got, tc.want) {
 			t.Errorf("%q = %q, want %q", tc.args, got, tc.want)
 		}
+	}
+}
+
+func TestRemoteOnlyAnUnreadableElementMayBeAllowedForASite(t *testing.T) {
+	const dashRefs = `{"success":true,"data":{"refs":{"e5":{"role":"button","name":"Save changes"}}}}`
+	// No element page scripts can reach matches the snapshot's name (a closed
+	// shadow root): unreadable, so it may be remembered for the site.
+	remote := &fakeRemote{refs: dashRefs, focused: `{"success":true,"data":{"result":{"partial":true,"unreadable":true,"documentOrigin":1}}}`}
+	svc, gate, token := remoteService(t, remote)
+	asked := answer(t, gate, approval.DecisionAllowSite)
+	if _, err := svc.ExecuteRemote(context.Background(), "s1", token, []string{"click", "@e5"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if p := <-asked; p.Category != approval.CategoryUnidentified {
+		t.Fatalf("prompt = %+v", p)
+	}
+	if _, err := svc.ExecuteRemote(context.Background(), "s1", token, []string{"click", "@e5"}, nil); err != nil || len(gate.Pending()) != 0 {
+		t.Fatalf("unreadable click under the rule: err=%v", err)
+	}
+	forwarded := len(remote.sent())
+
+	// The name matched several controls: a script, which the rule never covers.
+	remote.mu.Lock()
+	remote.focused = `{"success":true,"data":{"result":{"partial":true,"documentOrigin":1}}}`
+	remote.mu.Unlock()
+	asked = answer(t, gate, approval.DecisionDeny)
+	if _, err := svc.ExecuteRemote(context.Background(), "s1", token, []string{"click", "@e5"}, nil); apiErrorCode(err) != "BROWSER_ACTION_DENIED" {
+		t.Fatalf("duplicate match: err = %v", err)
+	}
+	if p := <-asked; p.Category != approval.CategoryScript {
+		t.Fatalf("duplicate prompt = %+v", p)
+	}
+
+	// The read timed out: also a script.
+	remote.mu.Lock()
+	remote.hang = true
+	remote.mu.Unlock()
+	svc.describeTimeout = 100 * time.Millisecond
+	asked = answer(t, gate, approval.DecisionDeny)
+	if _, err := svc.ExecuteRemote(context.Background(), "s1", token, []string{"click", "@e5"}, nil); apiErrorCode(err) != "BROWSER_ACTION_DENIED" {
+		t.Fatalf("timed-out read: err = %v", err)
+	}
+	if p := <-asked; p.Category != approval.CategoryScript {
+		t.Fatalf("timed-out prompt = %+v", p)
+	}
+	if len(remote.sent()) != forwarded {
+		t.Fatalf("forwarded without the user: %v", remote.sent())
 	}
 }
