@@ -291,6 +291,59 @@ paths:
                       $ref: "#/components/schemas/CloudAgentAccountTokenUsage"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/token-usage/hours:
+    get:
+      operationId: listTokenUsageHours
+      tags: [Providers]
+      description: >-
+        Every hourly row of the model tokens the authenticated user's
+        coding-agent accounts used in a time window, per session, account,
+        model API and model, oldest first, with each session's title,
+        harness and project, so a client can chart, price and break down the
+        usage by period and session. The window is read as
+        listAgentAccountTokenUsage reads it: since is rounded down and until
+        up to the hour, 30 days by default, at most 400, and an invalid
+        window is refused with 400 invalid_request. Cursor sessions never
+        appear. Unlike listAgentAccountTokenUsage, it needs no agentAccounts.
+      parameters:
+        - name: since
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+          description: Start of the window; 30 days before until when absent.
+        - name: until
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+          description: End of the window; now when absent. The window can be at most 400 days.
+      responses:
+        "200":
+          description: The window's hourly rows, oldest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [since, until, tokenUsageHours]
+                properties:
+                  since:
+                    type: string
+                    format: date-time
+                    description: The window's start, rounded down to the hour.
+                  until:
+                    type: string
+                    format: date-time
+                    description: The window's end, rounded up to the hour.
+                  tokenUsageHours:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/CloudTokenUsageHour"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/me/agent-accounts/{accountId}:
     parameters:
       - $ref: "#/components/parameters/AgentAccountId"
@@ -8675,6 +8728,71 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/CloudTokenUsageByModel"
+    CloudTokenUsageHour:
+      type: object
+      additionalProperties: false
+      required: [hour, orgId, sessionId, sessionTitle, harness, projectId, projectName, accountId, agent, upstream, model, requests, requestsWithoutUsage, inputTokens, outputTokens, cacheCreationInputTokens, cacheReadInputTokens, reasoningTokens, totalTokens]
+      description: >-
+        CloudTokenCounts for one hour of one session's use of one model,
+        through one agent account. The session and project fields are empty
+        strings when the session is gone.
+      properties:
+        hour:
+          type: string
+          format: date-time
+          description: The start of the hour, in UTC.
+        orgId:
+          type: string
+          format: uuid
+        sessionId:
+          type: string
+          format: uuid
+        sessionTitle:
+          type: string
+        harness:
+          type: string
+          description: The session's coding agent now.
+        projectId:
+          type: string
+        projectName:
+          type: string
+        accountId:
+          type: string
+          format: uuid
+        agent:
+          $ref: "#/components/schemas/CloudAgentHarness"
+        upstream:
+          type: string
+          description: >-
+            The model API the requests went to, such as anthropic, openai,
+            chatgpt, openrouter or opencode.
+        model:
+          type: string
+          description: The model as the vendor named it; empty when it did not.
+        requests:
+          type: integer
+          minimum: 0
+        requestsWithoutUsage:
+          type: integer
+          minimum: 0
+        inputTokens:
+          type: integer
+          minimum: 0
+        outputTokens:
+          type: integer
+          minimum: 0
+        cacheCreationInputTokens:
+          type: integer
+          minimum: 0
+        cacheReadInputTokens:
+          type: integer
+          minimum: 0
+        reasoningTokens:
+          type: integer
+          minimum: 0
+        totalTokens:
+          type: integer
+          minimum: 0
     CloudAgentHarness:
       type: string
       enum: [claude-code, codex, cursor, opencode]

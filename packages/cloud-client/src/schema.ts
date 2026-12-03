@@ -107,6 +107,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/me/token-usage/hours": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Every hourly row of the model tokens the authenticated user's coding-agent accounts used in a time window, per session, account, model API and model, oldest first, with each session's title, harness and project, so a client can chart, price and break down the usage by period and session. The window is read as listAgentAccountTokenUsage reads it: since is rounded down and until up to the hour, 30 days by default, at most 400, and an invalid window is refused with 400 invalid_request. Cursor sessions never appear. Unlike listAgentAccountTokenUsage, it needs no agentAccounts. */
+        get: operations["listTokenUsageHours"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/me/agent-accounts/{accountId}": {
         parameters: {
             query?: never;
@@ -4366,6 +4383,38 @@ export interface components {
             total: components["schemas"]["CloudTokenCounts"];
             byModel: components["schemas"]["CloudTokenUsageByModel"][];
         };
+        /** @description CloudTokenCounts for one hour of one session's use of one model, through one agent account. The session and project fields are empty strings when the session is gone. */
+        CloudTokenUsageHour: {
+            /**
+             * Format: date-time
+             * @description The start of the hour, in UTC.
+             */
+            hour: string;
+            /** Format: uuid */
+            orgId: string;
+            /** Format: uuid */
+            sessionId: string;
+            sessionTitle: string;
+            /** @description The session's coding agent now. */
+            harness: string;
+            projectId: string;
+            projectName: string;
+            /** Format: uuid */
+            accountId: string;
+            agent: components["schemas"]["CloudAgentHarness"];
+            /** @description The model API the requests went to, such as anthropic, openai, chatgpt, openrouter or opencode. */
+            upstream: string;
+            /** @description The model as the vendor named it; empty when it did not. */
+            model: string;
+            requests: number;
+            requestsWithoutUsage: number;
+            inputTokens: number;
+            outputTokens: number;
+            cacheCreationInputTokens: number;
+            cacheReadInputTokens: number;
+            reasoningTokens: number;
+            totalTokens: number;
+        };
         /** @enum {string} */
         CloudAgentHarness: "claude-code" | "codex" | "cursor" | "opencode";
         ProjectAgentConfig: {
@@ -8587,6 +8636,44 @@ export interface operations {
                          */
                         until: string;
                         agentAccountTokenUsage: components["schemas"]["CloudAgentAccountTokenUsage"][];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listTokenUsageHours: {
+        parameters: {
+            query?: {
+                /** @description Start of the window; 30 days before until when absent. */
+                since?: string;
+                /** @description End of the window; now when absent. The window can be at most 400 days. */
+                until?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The window's hourly rows, oldest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                         * Format: date-time
+                         * @description The window's start, rounded down to the hour.
+                         */
+                        since: string;
+                        /**
+                         * Format: date-time
+                         * @description The window's end, rounded up to the hour.
+                         */
+                        until: string;
+                        tokenUsageHours: components["schemas"]["CloudTokenUsageHour"][];
                     };
                 };
             };

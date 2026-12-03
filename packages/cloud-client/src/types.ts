@@ -234,6 +234,7 @@ export type AgentSwitchedEvent = Schemas["AgentSwitchedEvent"];
 export type CloudAgentAccount = Schemas["CloudAgentAccount"];
 export type CloudTokenCounts = Schemas["CloudTokenCounts"];
 export type CloudTokenUsageByModel = Schemas["CloudTokenUsageByModel"];
+export type CloudTokenUsageHour = Schemas["CloudTokenUsageHour"];
 export type CloudSessionTokenUsage = Schemas["CloudSessionTokenUsage"];
 export type CloudAgentAccountTokenUsage = Schemas["CloudAgentAccountTokenUsage"];
 export type AddAgentAccountInput = Schemas["AddAgentAccountInput"];
