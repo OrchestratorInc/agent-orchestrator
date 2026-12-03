@@ -3521,6 +3521,21 @@ ipcMain.handle("editorHandoff:copyWorkspacePath", (event, sessionId: string) => 
 	return editorHandoff.copyWorkspacePath(typeof sessionId === "string" ? sessionId : "");
 });
 ipcMain.handle("app:getVersion", () => app.getVersion());
+// A still of part of the asking window's own page (the design canvas shows its
+// frames as one while it zooms). A window can only capture itself.
+ipcMain.handle("app:captureOwnRect", async (event, rect: unknown) => {
+	const sender = event.sender;
+	if (!BrowserWindow.fromWebContents(sender) || event.senderFrame !== sender.mainFrame) throw new Error("Untrusted capture request.");
+	const box = rect as { x?: unknown; y?: unknown; width?: unknown; height?: unknown } | null;
+	const parts = [box?.x, box?.y, box?.width, box?.height];
+	if (!parts.every((part) => typeof part === "number" && Number.isFinite(part))) return null;
+	const [x, y, width, height] = parts as number[];
+	if (width < 1 || height < 1 || width > 20_000 || height > 20_000) return null;
+	// The page measures in CSS pixels; the capture takes window (DIP) pixels.
+	const zoom = sender.getZoomFactor();
+	const image = await sender.capturePage({ x: Math.round(x * zoom), y: Math.round(y * zoom), width: Math.round(width * zoom), height: Math.round(height * zoom) });
+	return image.isEmpty() ? null : image.toJPEG(92);
+});
 async function triageEnv(): Promise<NodeJS.ProcessEnv> {
 	await ensureShellEnv();
 	const env = process.platform === "win32"

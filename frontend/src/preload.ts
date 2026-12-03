@@ -294,6 +294,8 @@ const api = {
 	},
 	app: {
 		getVersion: () => ipcRenderer.invoke("app:getVersion") as Promise<string>,
+		/** A JPEG of part of this window's page, in CSS pixels; null when there is nothing to capture. */
+		captureOwnRect: (rect: { x: number; y: number; width: number; height: number }) => ipcRenderer.invoke("app:captureOwnRect", rect) as Promise<Uint8Array | null>,
 		chooseDirectory: (input?: string | { title?: string; defaultPath?: string }) => ipcRenderer.invoke("app:chooseDirectory", input) as Promise<string | null>,
 		checkGitRepository: (remoteUrl: string) => ipcRenderer.invoke("app:checkGitRepository", remoteUrl) as Promise<boolean>,
 		openExternal: (url: string) => ipcRenderer.invoke("app:openExternal", url) as Promise<void>,

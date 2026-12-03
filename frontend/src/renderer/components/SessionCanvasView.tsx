@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Frame as FrameIcon, MessageSquarePlus, Minus, MousePointer2, Plus } from "@/components/app-icons";
@@ -38,6 +39,7 @@ import {
 	zoomTo,
 } from "../lib/canvas-camera";
 import { isMacPlatform } from "../lib/platform";
+import { aoBridge } from "../lib/bridge";
 import { readRenderTheme, renderThemeFragment } from "../lib/render-frame";
 import { cn } from "../lib/utils";
 import { useUiStore } from "../stores/ui-store";
@@ -48,6 +50,57 @@ const EMPTY_COMMENTS: CanvasComment[] = [];
 const PROBE_TIMEOUT_MS = 500;
 /** How long after the last design change it is saved into the frame. */
 const DESIGN_SAVE_MS = 450;
+/** How long the live pages draw under the stills once a zoom stops, before the stills go. */
+const THAW_MS = 200;
+/** Stills need the desktop app, which can capture its own window. */
+const CAN_CAPTURE_STILLS = typeof window !== "undefined" && Boolean((window as { ao?: unknown }).ao);
+
+type FreezeState =
+	| { state: "idle" | "capturing" | "frozen"; animate: boolean }
+	| { state: "thawing"; animate: boolean; timer: ReturnType<typeof setTimeout> };
+/** A capture of the board, taken with `camera`, standing in for the frames in `colors` while it zooms. */
+type FrameStills = { url: string; board: { width: number; height: number }; camera: Camera; colors: ReadonlyMap<string, string>; live: boolean };
+/** One frame's part of the stills, placed in the frame's own pixels. */
+type FrameStill = { url: string; size: string; position: string; color: string; live: boolean };
+
+/** Resolves once a change made now has been painted. */
+function nextPaint(): Promise<void> {
+	return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+}
+
+/**
+ * Each frame's average colour in a board capture, to fill any part of the
+ * frame the capture did not show (it was off the board) while zooming out.
+ */
+async function frameColors(blob: Blob, frames: readonly CanvasFrame[], camera: Camera, boardWidth: number): Promise<Map<string, string>> {
+	const bitmap = await createImageBitmap(blob);
+	try {
+		const scale = bitmap.width / boardWidth;
+		const canvas = document.createElement("canvas");
+		canvas.width = 1;
+		canvas.height = 1;
+		const context = canvas.getContext("2d", { willReadFrequently: true });
+		const colors = new Map<string, string>();
+		for (const frame of frames) {
+			const left = Math.max(0, camera.x + frame.x * camera.zoom) * scale;
+			const top = Math.max(0, camera.y + frame.y * camera.zoom) * scale;
+			const right = Math.min(bitmap.width, (camera.x + (frame.x + frame.width) * camera.zoom) * scale);
+			const bottom = Math.min(bitmap.height, (camera.y + (frame.y + frame.height) * camera.zoom) * scale);
+			let color = "transparent";
+			if (context && right - left >= 1 && bottom - top >= 1) {
+				context.imageSmoothingQuality = "high";
+				context.drawImage(bitmap, left, top, right - left, bottom - top, 0, 0, 1, 1);
+				const [r, g, b] = context.getImageData(0, 0, 1, 1).data;
+				color = `rgb(${r}, ${g}, ${b})`;
+			}
+			colors.set(frame.id, color);
+		}
+		return colors;
+	} finally {
+		bitmap.close();
+	}
+}
+
 /** Programmatic moves (fit, zoom buttons) glide; gestures follow the fingers 1:1. */
 const ANIMATE_MS = 240;
 const ANIMATE_EASE = "cubic-bezier(0.16, 1, 0.3, 1)";
@@ -172,9 +225,14 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 	// doing that on every step of a pinch was what made the board lag.
 	const committedZoom = useRef<number | null>(null);
 	const zooming = useRef(false);
-	const apply = useCallback((next: Camera, animate = false) => {
-		cameraRef.current = next;
-		viewMemory.set(sessionId, { camera: next, follow: followRef.current });
+	// The camera last written to the board; while frames are being captured the
+	// camera moves on (cameraRef) without being drawn.
+	const shownCamera = useRef<Camera | null>(null);
+	const freeze = useRef<FreezeState>({ state: "idle", animate: false });
+	const [stills, setStills] = useState<FrameStills | null>(null);
+	const thawRef = useRef<() => void>(() => undefined);
+	const writeCamera = useCallback((next: Camera, animate: boolean) => {
+		shownCamera.current = next;
 		const world = worldRef.current;
 		const board = viewportRef.current;
 		if (!world || !board) return;
@@ -210,8 +268,86 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 			if (zoomLabelRef.current && zoomLabelRef.current.textContent !== label) zoomLabelRef.current.textContent = label;
 			zooming.current = false;
 			delete settledBoard.dataset.zooming;
+			thawRef.current();
 		}, glide ? ANIMATE_MS + 60 : 180);
-	}, [sessionId]);
+	}, []);
+
+	// Zooming shows each on-screen frame as a still of its own pixels: a new
+	// scale makes a frame's page (its own process) re-raster everything it
+	// shows, and doing that on every step of a zoom was what made it lag. The
+	// live pages come back, sharp, once the view stops.
+	const captureStills = useCallback(async () => {
+		const board = viewportRef.current;
+		const camera = shownCamera.current;
+		const done = (next: FrameStills | null) => {
+			// Unmounted, or superseded: nothing to draw.
+			if (freeze.current.state !== "capturing") return;
+			const animate = freeze.current.animate;
+			if (next) flushSync(() => setStills(next));
+			freeze.current = { state: next ? "frozen" : "idle", animate: false };
+			writeCamera(cameraRef.current, animate);
+		};
+		if (!board || !camera) return done(null);
+		const rect = board.getBoundingClientRect();
+		const visible = framesRef.current.filter((frame) => {
+			const x = camera.x + frame.x * camera.zoom;
+			const y = camera.y + frame.y * camera.zoom;
+			return x < rect.width && y < rect.height && x + frame.width * camera.zoom > 0 && y + frame.height * camera.zoom > 0;
+		});
+		if (visible.length === 0 || rect.width < 1 || rect.height < 1) return done(null);
+		board.dataset.capturing = "";
+		await nextPaint();
+		const bytes = await aoBridge.app.captureOwnRect({ x: rect.left, y: rect.top, width: rect.width, height: rect.height }).catch(() => null);
+		delete board.dataset.capturing;
+		if (!bytes) return done(null);
+		const blob = new Blob([bytes as BlobPart], { type: "image/jpeg" });
+		const colors = await frameColors(blob, visible, camera, rect.width).catch(() => null);
+		if (!colors) return done(null);
+		done({ url: URL.createObjectURL(blob), board: { width: rect.width, height: rect.height }, camera, colors, live: false });
+	}, [writeCamera]);
+
+	const apply = useCallback((next: Camera, animate = false) => {
+		const from = cameraRef.current;
+		cameraRef.current = next;
+		viewMemory.set(sessionId, { camera: next, follow: followRef.current });
+		const current = freeze.current;
+		if (current.state === "capturing") {
+			current.animate ||= animate;
+			return;
+		}
+		const zoomChanges = shownCamera.current !== null && Math.abs(next.zoom - from.zoom) > 1e-6;
+		if (zoomChanges && current.state === "thawing") {
+			// Zooming again before the live pages took over: hide them again.
+			clearTimeout(current.timer);
+			freeze.current = { state: "frozen", animate: false };
+			flushSync(() => setStills((shown) => (shown ? { ...shown, live: false } : shown)));
+		} else if (zoomChanges && current.state === "idle" && CAN_CAPTURE_STILLS) {
+			freeze.current = { state: "capturing", animate };
+			void captureStills();
+			return;
+		}
+		writeCamera(next, animate);
+	}, [captureStills, sessionId, writeCamera]);
+
+	// Once the view stops: the live pages draw at the new scale under the
+	// stills, then the stills go.
+	thawRef.current = () => {
+		if (freeze.current.state !== "frozen") return;
+		setStills((shown) => (shown ? { ...shown, live: true } : shown));
+		const timer = setTimeout(() => {
+			freeze.current = { state: "idle", animate: false };
+			setStills(null);
+		}, THAW_MS);
+		freeze.current = { state: "thawing", animate: false, timer };
+	};
+	useEffect(() => {
+		if (!stills) return;
+		return () => URL.revokeObjectURL(stills.url);
+	}, [stills?.url]);
+	useEffect(() => () => {
+		if (freeze.current.state === "thawing") clearTimeout(freeze.current.timer);
+		freeze.current = { state: "idle", animate: false };
+	}, []);
 
 	useEffect(() => () => clearTimeout(settleTimer.current), []);
 
@@ -340,6 +476,24 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 		(frameId: string, point: Point) => frameRequest(frameId, "ao/commentProbe", { x: point.x, y: point.y }).then(readPickedElement),
 		[frameRequest],
 	);
+
+	const stillStyles = useMemo(() => {
+		const styles = new Map<string, FrameStill>();
+		if (!stills) return styles;
+		const { board, camera } = stills;
+		for (const frame of frames) {
+			const color = stills.colors.get(frame.id);
+			if (!color) continue;
+			styles.set(frame.id, {
+				url: stills.url,
+				color,
+				live: stills.live,
+				size: `${board.width / camera.zoom}px ${board.height / camera.zoom}px`,
+				position: `${-camera.x / camera.zoom - frame.x}px ${-camera.y / camera.zoom - frame.y}px`,
+			});
+		}
+		return styles;
+	}, [frames, stills]);
 
 	// Design edits on the selected element: previewed in its page at once
 	// (ao/designApply) and saved into the frame's source shortly after the last
@@ -828,6 +982,7 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 								onSelect={setSelectedId}
 								onZoomTo={zoomToFrame}
 								quiet={quietRevisions.current.has(`${frame.id}:${frame.revision}`)}
+								still={stillStyles.get(frame.id)}
 								selected={selectedId === frame.id}
 								titleRoom={selectedId === frame.id && !selectedMark && !draft}
 								sessionId={sessionId}
@@ -995,6 +1150,7 @@ const CanvasFrameView = memo(function CanvasFrameView({
 	frame,
 	selected,
 	quiet,
+	still,
 	themeFragment,
 	onSelect,
 	onZoomTo,
@@ -1007,6 +1163,8 @@ const CanvasFrameView = memo(function CanvasFrameView({
 	selected: boolean;
 	/** The revision is the canvas's own design save, already shown live: keep the page, no reload or flash. */
 	quiet: boolean;
+	/** While the board zooms: the frame drawn as a still, its live page hidden under it until the view stops. */
+	still: FrameStill | undefined;
 	/** The frame's Comment chip shares the title's line, so the title stops short of it. */
 	titleRoom: boolean;
 	themeFragment: string;
@@ -1059,7 +1217,7 @@ const CanvasFrameView = memo(function CanvasFrameView({
 					>
 						{revisions.map((revision) => (
 							<iframe
-								className={cn("pointer-events-none absolute inset-0 h-full w-full border-0 bg-transparent", revision !== shownRevision && "opacity-0")}
+								className={cn("pointer-events-none absolute inset-0 h-full w-full border-0 bg-transparent", revision !== shownRevision && "opacity-0", still && !still.live && "invisible")}
 								data-shown={revision === shownRevision ? "" : undefined}
 								key={revision}
 								onLoad={revision !== shownRevision ? () => setShownRevision(revision) : undefined}
@@ -1069,6 +1227,14 @@ const CanvasFrameView = memo(function CanvasFrameView({
 								title={frame.title}
 							/>
 						))}
+						{still ? (
+							<div
+								aria-hidden="true"
+								className="pointer-events-none absolute inset-0 bg-no-repeat"
+								data-canvas-still=""
+								style={{ backgroundColor: still.color, backgroundImage: `url(${still.url})`, backgroundPosition: still.position, backgroundSize: still.size }}
+							/>
+						) : null}
 					</div>
 					{selected ? (
 						<div className="pointer-events-none absolute left-1/2 top-full flex justify-center" data-canvas-overlay="" style={{ transform: "translateX(-50%)" }}>

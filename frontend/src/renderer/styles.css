@@ -9084,6 +9084,10 @@ html[data-new-desktop-ui] [data-testid="inspector-tab-launcher"] [data-inspector
 .session-canvas__board[data-zooming] [data-canvas-overlay] {
 	opacity: 0;
 }
+/* While the board is captured for the zoom stills, only the frames show. */
+.session-canvas__board[data-capturing] :is([data-canvas-overlay], [data-canvas-chrome]) {
+	visibility: hidden;
+}
 .session-canvas__board:not([data-zooming]) [data-canvas-overlay] {
 	transition: opacity 120ms ease-out;
 }
