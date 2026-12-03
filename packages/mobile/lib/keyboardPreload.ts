@@ -20,13 +20,18 @@
 /**
  * How long after the app's first frame the keyboard is loaded.
  *
- * The load still holds the main thread when it runs, so it is placed where
- * that shows least: after the first screen and its saved rows are drawn, and
- * before a person has read the screen and started a scroll, which a stall
- * would freeze mid-gesture. A tap that lands inside it is answered when it
- * ends, not lost.
+ * The load still holds the main thread when it runs, so it is placed after
+ * everything the launch itself still has to draw. The last of that is a chat
+ * the launch reopened: its transcript is shown at the latest 600 ms after it
+ * mounts (ChatTimeline's opening cap), and the board mounts its remaining rows
+ * in the same stretch. Run 400 ms after the first frame, the load landed on
+ * top of both, and that transcript was laid out about 350 ms later than
+ * without it (iPhone 17 Pro simulator, Release).
+ *
+ * A tap or scroll that lands inside the load is answered when it ends, not
+ * lost.
  */
-export const KEYBOARD_PRELOAD_DELAY_MS = 400;
+export const KEYBOARD_PRELOAD_DELAY_MS = 800;
 
 export type KeyboardPreloadState = {
 	/** A keyboard has opened since launch. */
