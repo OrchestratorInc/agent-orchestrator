@@ -231,7 +231,9 @@ type Controller struct {
 	skillSharing func(context.Context) bool
 	started      time.Time
 
-	conv                   ports.ChatConversation
+	conv ports.ChatConversation
+	// readPromptCache is set for providers whose prompt cache AO can read.
+	readPromptCache        PromptCacheReadFunc
 	backgroundMu           sync.Mutex
 	backgroundInFlight     chan struct{}
 	backgroundVersion      uint64

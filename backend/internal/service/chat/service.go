@@ -1260,6 +1260,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		controller.workspaceDir = cfg.WorkspacePath
 		controller.dataDir = s.dataDir
 		controller.skillSharing = s.skillSharing
+		controller.readPromptCache = promptCacheReadFunc(driver, cfg.WorkspacePath, cfg.Env)
 	}
 	var commitProviderHistory func(context.Context) error
 	if liveReconnect {
