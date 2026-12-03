@@ -1,4 +1,4 @@
-// Package errors creates errors with call stacks while preserving standard
+// Package errors creates errors with runtime call stacks while preserving standard
 // wrapping, matching, and joining semantics.
 package errors
 
@@ -29,21 +29,40 @@ func withStack(err error) error {
 		return nil
 	}
 	pcs := make([]uintptr, 32)
-	n := runtime.Callers(3, pcs)
-	stack := &stackError{err: err, pcs: pcs[:n]}
+	for {
+		n := runtime.Callers(3, pcs)
+		if n < len(pcs) {
+			pcs = pcs[:n]
+			break
+		}
+		pcs = make([]uintptr, len(pcs)*2)
+	}
+	// Package initialization is not a runtime failure site. Keep these errors
+	// stackless so reporting can use the recorded failure site instead.
+	frames := runtime.CallersFrames(pcs)
+	for {
+		frame, more := frames.Next()
+		if frame.Function == "runtime.doInit" || frame.Function == "runtime.doInit1" {
+			return err
+		}
+		if !more {
+			break
+		}
+	}
+	stack := &stackError{err: err, pcs: pcs}
 	if joined, ok := err.(interface{ Unwrap() []error }); ok {
 		return &joinedError{stackError: stack, causes: joined.Unwrap()}
 	}
 	return stack
 }
 
-// New creates an error recording the caller stack.
+// New records the caller stack outside package initialization.
 func New(text string) error { return withStack(stderrors.New(text)) }
 
-// Errorf formats an error and records the caller stack, preserving %w wrapping.
+// Errorf preserves %w wrapping and records stacks outside package initialization.
 func Errorf(format string, args ...any) error { return withStack(fmt.Errorf(format, args...)) }
 
-// Join joins errors and records the caller stack.
+// Join joins errors and records stacks outside package initialization.
 func Join(errs ...error) error { return withStack(stderrors.Join(errs...)) }
 
 // Is reports whether any error in err's tree matches target.

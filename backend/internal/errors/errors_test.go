@@ -43,3 +43,38 @@ func TestStackAndWrapping(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+var initializationSentinel = New("private sentinel")
+var initializationWrappedSentinel = Errorf("private initialization wrap: %w", initializationSentinel)
+var deepInitializationSentinel = sentinelFromInitializationHelper(64)
+
+func sentinelFromInitializationHelper(depth int) error {
+	if depth == 0 {
+		return New("private helper sentinel")
+	}
+	return sentinelFromInitializationHelper(depth - 1)
+}
+
+func TestInitializationSentinelsHaveNoStack(t *testing.T) {
+	if sentry.ExtractStacktrace(sentinelFromInitializationHelper(64)) == nil {
+		t.Fatal("deep runtime error lost its failure stack")
+	}
+	for name, sentinel := range map[string]error{
+		"direct":      initializationSentinel,
+		"wrapped":     initializationWrappedSentinel,
+		"deep helper": deepInitializationSentinel,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if sentry.ExtractStacktrace(sentinel) != nil {
+				t.Fatal("initialization sentinel carries an initialization stack")
+			}
+			wrapped := Errorf("runtime wrap: %w", sentinel)
+			if !Is(wrapped, sentinel) {
+				t.Fatal("runtime wrap lost sentinel matching")
+			}
+			if sentry.ExtractStacktrace(wrapped) == nil {
+				t.Fatal("runtime wrap lost its failure stack")
+			}
+		})
+	}
+}

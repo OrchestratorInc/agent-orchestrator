@@ -21,6 +21,7 @@ import (
 	sqlite3 "modernc.org/sqlite"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/telemetry/policyauthority"
+	stackerrors "github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 )
 
@@ -770,5 +771,53 @@ func TestAsyncErrorChainAndRecordedStack(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("no background event")
+	}
+}
+
+var initializationCaptureSentinel = stackerrors.New("private sentinel")
+
+func wrapSentinelAtFailure() error {
+	return stackerrors.Errorf("private runtime wrap: %w", initializationCaptureSentinel)
+}
+
+func TestSentinelCaptureUsesFailureStacks(t *testing.T) {
+	transport := &recordingTransport{events: make(chan *sentry.Event, 2)}
+	if err := Init(Config{DSN: "https://public@example.com/1", InstallID: "ins_sampled_5", Transport: transport}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { SetPolicyCheck(nil); enabled.Store(false) })
+	SetPolicyCheck(func(context.Context) bool { return true })
+	for _, name := range []string{"direct", "wrapped"} {
+		t.Run(name, func(t *testing.T) {
+			err := initializationCaptureSentinel
+			wantFunction, wantExceptions := "failureStackHelper", 1
+			if name == "wrapped" {
+				err = wrapSentinelAtFailure()
+				wantFunction, wantExceptions = "wrapSentinelAtFailure", 2
+			}
+			CaptureErrorAsync(context.Background(), err, map[string]string{"operation": "http_request"}, telemetrymeta.Fingerprint("sentinel-stack", name), telemetrymeta.SafeRoute{}, failureStackHelper())
+			select {
+			case event := <-transport.events:
+				if len(event.Exception) != wantExceptions {
+					t.Fatalf("exception count = %d, want %d", len(event.Exception), wantExceptions)
+				}
+				for _, cause := range event.Exception[:len(event.Exception)-1] {
+					if cause.Stacktrace != nil {
+						t.Fatal("sentinel cause retained an initialization stack")
+					}
+				}
+				stack := event.Exception[len(event.Exception)-1].Stacktrace
+				if stack == nil || len(stack.Frames) == 0 || stack.Frames[len(stack.Frames)-1].Function != wantFunction {
+					t.Fatalf("outer stack does not identify %s: %+v", wantFunction, stack)
+				}
+				for _, frame := range stack.Frames {
+					if frame.Function == "init" || strings.HasPrefix(frame.Function, "init.") {
+						t.Fatal("initialization frame escaped in failure stack")
+					}
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("no sentinel event")
+			}
+		})
 	}
 }
