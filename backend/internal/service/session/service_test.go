@@ -2869,6 +2869,7 @@ type fakeCommander struct {
 	killsAtSpawn      int
 	restoreErr        error
 	restoreResult     sessionmanager.RestoreResult
+	restorePicks      sessionmanager.RestoreSettings
 	readyErr          error
 	backgroundResult  string
 	backgroundErr     error
@@ -2915,7 +2916,8 @@ func (*fakeCommander) PrepareTaskWorkspace(context.Context, domain.ProjectRecord
 func (*fakeCommander) CancelTaskPreparation(context.Context, domain.TaskPreparationToken) error {
 	return nil
 }
-func (f *fakeCommander) RestoreWithMode(context.Context, domain.SessionID) (sessionmanager.RestoreResult, error) {
+func (f *fakeCommander) RestoreWithSettings(_ context.Context, _ domain.SessionID, picks sessionmanager.RestoreSettings) (sessionmanager.RestoreResult, error) {
+	f.restorePicks = picks
 	if f.restoreErr != nil {
 		return sessionmanager.RestoreResult{}, f.restoreErr
 	}

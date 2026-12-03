@@ -1424,9 +1424,7 @@ func (s *Store) appendUserMessage(
 			if err != nil {
 				return fmt.Errorf("read auto-resume source: %w", err)
 			}
-			changed, err := q.SessionAgentAccountChangedSince(ctx, gen.SessionAgentAccountChangedSinceParams{
-				SessionID: source.HandledBySessionID, RequestedAt: source.RequestedAt,
-			})
+			changed, err := sessionAgentAccountChangedSince(ctx, q, source.HandledBySessionID, source.RequestedAt)
 			if err != nil {
 				return fmt.Errorf("read auto-resume account binding: %w", err)
 			}
@@ -1986,6 +1984,13 @@ func (s *Store) SettleOrphanedTurns(ctx context.Context, session domain.SessionI
 // status their turn's settlement writes. It covers turns an earlier session
 // handled before a handoff, and touches settled turns only, so unlike
 // SettleOrphanedTurns it is safe while a live controller is attached.
+//
+// It runs as a controller starts, which then holds none of the previous one's
+// subagent state, so it also fails a background child's open run and its
+// running steps that carry no turn: nothing left can end them. That includes a
+// live reconnect. Only a launch with a run is touched, so another driver's
+// child, whose next update the reconnected controller still files, keeps its
+// rows (FailDetachedSubagentActivities).
 func (s *Store) SettleStrandedActivities(ctx context.Context, conversationID string, now time.Time) error {
 	q, unlock := s.conversationWriter(ctx)
 	defer unlock()
@@ -1995,6 +2000,13 @@ func (s *Store) SettleStrandedActivities(ctx context.Context, conversationID str
 			ConversationID: conversationID,
 		}); err != nil {
 		return fmt.Errorf("settle stranded activities in %s: %w", conversationID, err)
+	}
+	if err := q.FailDetachedSubagentActivities(ctx,
+		gen.FailDetachedSubagentActivitiesParams{
+			UpdatedAt:      now,
+			ConversationID: conversationID,
+		}); err != nil {
+		return fmt.Errorf("settle detached subagent activities in %s: %w", conversationID, err)
 	}
 	return nil
 }
@@ -2040,8 +2052,30 @@ func (s *Store) CleanupOwnedControllerWork(
 	conversationID, generation string,
 	now time.Time,
 ) (owned bool, err error) {
+	return s.cleanupOwnedControllerWorkWithMode(ctx, session, conversationID, generation, now, false)
+}
+
+// CleanupOwnedControllerWorkForQuit settles owned work during an explicit
+// desktop quit: running turns are marked interrupted and non-drain-held queued
+// turns are cancelled cleanly instead of failing with a controller-ended error.
+func (s *Store) CleanupOwnedControllerWorkForQuit(
+	ctx context.Context,
+	session domain.SessionID,
+	conversationID, generation string,
+	now time.Time,
+) (owned bool, err error) {
+	return s.cleanupOwnedControllerWorkWithMode(ctx, session, conversationID, generation, now, true)
+}
+
+func (s *Store) cleanupOwnedControllerWorkWithMode(
+	ctx context.Context,
+	session domain.SessionID,
+	conversationID, generation string,
+	now time.Time,
+	interruptOnQuit bool,
+) (owned bool, err error) {
 	if q, ok := ctx.Value(conversationProjectionTxKey{}).(*gen.Queries); ok && q != nil {
-		return cleanupOwnedControllerWork(ctx, q, session, conversationID, generation, now)
+		return cleanupOwnedControllerWork(ctx, q, session, conversationID, generation, now, interruptOnQuit)
 	}
 
 	s.writeMu.Lock()
@@ -2050,7 +2084,7 @@ func (s *Store) CleanupOwnedControllerWork(
 	err = s.inTx(ctx, "clean up owned Chat controller work", func(q *gen.Queries) error {
 		var cleanupErr error
 		owned, cleanupErr = cleanupOwnedControllerWork(
-			ctx, q, session, conversationID, generation, now)
+			ctx, q, session, conversationID, generation, now, interruptOnQuit)
 		return cleanupErr
 	})
 	return owned, err
@@ -2062,6 +2096,7 @@ func cleanupOwnedControllerWork(
 	session domain.SessionID,
 	conversationID, generation string,
 	now time.Time,
+	interruptOnQuit bool,
 ) (bool, error) {
 	owner, err := q.GetSession(ctx, session)
 	if err != nil {
@@ -2076,12 +2111,38 @@ func cleanupOwnedControllerWork(
 		}); err != nil {
 		return false, fmt.Errorf("settle orphaned activities for %s: %w", session, err)
 	}
-	if err := q.SettleStoppedControllerTurns(ctx,
-		gen.SettleStoppedControllerTurnsParams{
-			CompletedAt:        sql.NullTime{Time: now, Valid: true},
-			HandledBySessionID: session,
-		}); err != nil {
-		return false, fmt.Errorf("settle orphaned turns for %s: %w", session, err)
+	// A background child's turn-less rows end only through this controller,
+	// and only while the conversation is still this session's. A rebound
+	// project conversation's rows carry no session, so they may be the
+	// replacement's, whose children are still running.
+	conversation, err := q.SelectConversationByID(ctx, conversationID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, fmt.Errorf("read conversation %s: %w", conversationID, err)
+	}
+	if err == nil && conversation.CurrentSessionID != nil && *conversation.CurrentSessionID == session {
+		if err := q.FailDetachedSubagentActivities(ctx,
+			gen.FailDetachedSubagentActivitiesParams{
+				UpdatedAt: now, ConversationID: conversationID,
+			}); err != nil {
+			return false, fmt.Errorf("settle detached subagent activities in %s: %w", conversationID, err)
+		}
+	}
+	if interruptOnQuit {
+		if err := q.InterruptStoppedControllerTurns(ctx,
+			gen.InterruptStoppedControllerTurnsParams{
+				CompletedAt:        sql.NullTime{Time: now, Valid: true},
+				HandledBySessionID: session,
+			}); err != nil {
+			return false, fmt.Errorf("interrupt stopped turns for %s: %w", session, err)
+		}
+	} else {
+		if err := q.SettleStoppedControllerTurns(ctx,
+			gen.SettleStoppedControllerTurnsParams{
+				CompletedAt:        sql.NullTime{Time: now, Valid: true},
+				HandledBySessionID: session,
+			}); err != nil {
+			return false, fmt.Errorf("settle orphaned turns for %s: %w", session, err)
+		}
 	}
 	if err := q.FailPendingConversationRequestsForSession(ctx,
 		gen.FailPendingConversationRequestsForSessionParams{
@@ -3996,9 +4057,7 @@ func (s *Store) SetTurnAutoResume(ctx context.Context, conversationID, turnID st
 			if !errors.Is(retryErr, sql.ErrNoRows) {
 				return fmt.Errorf("read turn retry receipt: %w", retryErr)
 			}
-			changed, err := s.qw.SessionAgentAccountChangedSince(ctx, gen.SessionAgentAccountChangedSinceParams{
-				SessionID: turn.HandledBySessionID, RequestedAt: turn.RequestedAt,
-			})
+			changed, err := sessionAgentAccountChangedSince(ctx, s.qw, turn.HandledBySessionID, turn.RequestedAt)
 			if err != nil {
 				return fmt.Errorf("read turn account binding: %w", err)
 			}
@@ -4841,9 +4900,7 @@ func (s *Store) dropMovedAccountResets(ctx context.Context, turns []domain.Conve
 		if limit == nil || limit.ResetsAt == nil {
 			continue
 		}
-		changed, err := s.qr.SessionAgentAccountChangedSince(ctx, gen.SessionAgentAccountChangedSinceParams{
-			SessionID: turns[i].HandledBySessionID, RequestedAt: turns[i].RequestedAt,
-		})
+		changed, err := sessionAgentAccountChangedSince(ctx, s.qr, turns[i].HandledBySessionID, turns[i].RequestedAt)
 		if err != nil {
 			return fmt.Errorf("read turn account binding: %w", err)
 		}

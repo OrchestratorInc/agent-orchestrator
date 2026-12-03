@@ -265,3 +265,130 @@ func TestRelaunchFailureCarriesTheErrorID(t *testing.T) {
 		}
 	}
 }
+
+// Every ID of every session-start place reaches the HTTP body's errorId, under
+// the stage the session manager wraps that area's errors in. Each area's own
+// tests prove its places attach these IDs.
+func TestSessionStartPlacesReachTheHTTPBody(t *testing.T) {
+	for _, area := range []struct {
+		name   string
+		stage  error
+		code   string
+		places []errid.Causes
+	}{
+		{"WorkspaceGitworktree", sessionmanager.ErrWorkspaceCreate, "WORKSPACE_CREATE_FAILED", []errid.Causes{
+			errid.WorkspaceGitworktreeConfigValidateCauses, errid.WorkspaceGitworktreeRepoResolveCauses,
+			errid.WorkspaceGitworktreeWorktreeConfigEnableCauses, errid.WorkspaceGitworktreeBranchValidateCauses,
+			errid.WorkspaceGitworktreeNewBranchCheckCauses, errid.WorkspaceGitworktreePathBuildCauses,
+			errid.WorkspaceGitworktreeExistingWorktreeCheckCauses, errid.WorkspaceGitworktreeBaseRefsResolveCauses,
+			errid.WorkspaceGitworktreeStartPointResolveCauses, errid.WorkspaceGitworktreeStartRefResolveCauses,
+			errid.WorkspaceGitworktreeWorktreeListCauses, errid.WorkspaceGitworktreeCheckoutConflictCheckCauses,
+			errid.WorkspaceGitworktreeStaleRegistrationCheckCauses, errid.WorkspaceGitworktreeOrphanedPathClearCauses,
+			errid.WorkspaceGitworktreeLocalBranchCheckCauses, errid.WorkspaceGitworktreeWorktreeAddExistingBranchCauses,
+			errid.WorkspaceGitworktreeWorktreeAddNewBranchCauses, errid.WorkspaceGitworktreeRemoteBranchCheckCauses,
+		}},
+		{"Gitdefault", sessionmanager.ErrWorkspaceCreate, "WORKSPACE_CREATE_FAILED", []errid.Causes{
+			errid.GitdefaultInitialBranchReadCauses, errid.GitdefaultInitialBranchRecordCauses, errid.GitdefaultRemoteSelectCauses,
+			errid.GitdefaultCachedDefaultResolveCauses, errid.GitdefaultRequestedBranchValidateCauses, errid.GitdefaultLiveDefaultResolveCauses,
+			errid.GitdefaultCachedHeadRecordCauses, errid.GitdefaultRecordedDefaultResolveCauses, errid.GitdefaultRecordedDefaultBackfillCauses,
+			errid.GitdefaultRefreshHeadLookupCauses, errid.GitdefaultRefreshBranchValidateCauses, errid.GitdefaultRefreshFetchCauses,
+		}},
+		{"ChatdriverAcp", sessionmanager.ErrChatController, "CHAT_CONTROLLER_FAILED", []errid.Causes{
+			errid.ChatdriverAcpWorkspacePathCheckCauses, errid.ChatdriverAcpSettingsValidateCauses, errid.ChatdriverAcpReadOnlyCheckCauses,
+			errid.ChatdriverAcpProcessOpenCauses, errid.ChatdriverAcpStaleHostStopCauses, errid.ChatdriverAcpInitializeCauses,
+			errid.ChatdriverAcpFreshStartCheckCauses, errid.ChatdriverAcpDirectoriesResolveCauses, errid.ChatdriverAcpMCPServersNormalizeCauses,
+			errid.ChatdriverAcpSessionNewCauses, errid.ChatdriverAcpLaunchOptionsApplyCauses, errid.ChatdriverAcpInitialSettingsApplyCauses,
+		}},
+		{"ChatdriverPersistenthost", sessionmanager.ErrChatController, "CHAT_CONTROLLER_FAILED", []errid.Causes{
+			errid.ChatdriverPersistenthostExistingHostAttachCauses, errid.ChatdriverPersistenthostStartRequestCheckCauses,
+			errid.ChatdriverPersistenthostHostSpawnCauses, errid.ChatdriverPersistenthostHostStartWaitCauses,
+		}},
+		{"ServiceChat", sessionmanager.ErrChatController, "CHAT_CONTROLLER_FAILED", []errid.Causes{
+			errid.ServiceChatControllerGateWaitCauses, errid.ServiceChatDriverLookupCauses, errid.ServiceChatCapabilitiesProbeCauses, errid.ServiceChatAdmissionCheckCauses, errid.ServiceChatSessionReadCauses, errid.ServiceChatConversationOpenCauses, errid.ServiceChatEditRepairCauses, errid.ServiceChatBranchLoadCauses, errid.ServiceChatRunningTurnsReadCauses, errid.ServiceChatCompactionConfigCauses, errid.ServiceChatForkSettingsRecordCauses, errid.ServiceChatAdmissionRecheckCauses, errid.ServiceChatSettingsRecordCauses, errid.ServiceChatEnvPrepareCauses, errid.ServiceChatDriverStartCauses, errid.ServiceChatOpenCodeModeRestoreCauses, errid.ServiceChatAuthReconcileCauses, errid.ServiceChatControllerClaimCauses, errid.ServiceChatQueuedBatchSettleCauses, errid.ServiceChatAgyModelPrepareCauses, errid.ServiceChatControllerReadyNotifyCauses,
+		}},
+		{"SessionManager", sessionmanager.ErrSpawnCommit, "", []errid.Causes{
+			errid.SessionManagerArtifactOutputCheckCauses, errid.SessionManagerPermissionCeilingCheckCauses, errid.SessionManagerHarnessRequiredCheckCauses, errid.SessionManagerHarnessUseBeginCauses, errid.SessionManagerHarnessKnownCheckCauses, errid.SessionManagerTerminalModeCheckCauses, errid.SessionManagerUnrealPermissionCheckCauses, errid.SessionManagerModelValidateCauses, errid.SessionManagerChatModeCheckCauses, errid.SessionManagerChatPreflightEnvCauses, errid.SessionManagerChatPreflightCauses, errid.SessionManagerChatAgentConfigResolveCauses, errid.SessionManagerTUIAgentConfigResolveCauses, errid.SessionManagerRuntimePrerequisiteCheckCauses, errid.SessionManagerAgentAccountResolveCauses, errid.SessionManagerSetupRunCauses, errid.SessionManagerPromptDeliveryStrategyCauses, errid.SessionManagerAfterStartPromptBuildCauses, errid.SessionManagerAfterStartPromptDeliverCauses, errid.SessionManagerSessionUpdateCauses, errid.SessionManagerMarkSpawnedCauses, errid.SessionManagerAutomationLaunchCompleteCauses, errid.SessionManagerClientRequestCommitCauses, errid.SessionManagerChatAutomationLaunchCompleteCauses, errid.SessionManagerChatClientRequestCommitCauses, errid.SessionManagerChatCommitCauses, errid.SessionManagerChatPromptDeliverCauses, errid.SessionManagerAsyncPromptQueueCauses, errid.SessionManagerAsyncPromptDrainCauses,
+		}},
+		{"Agentlaunch", sessionmanager.ErrRuntimeCreate, "RUNTIME_CREATE_FAILED", []errid.Causes{
+			errid.AgentlaunchPinnedPathResolveCauses, errid.AgentlaunchExecutableResolveCauses, errid.AgentlaunchStableExecutableSetupCauses, errid.AgentlaunchLoginShellEnvBuildCauses, errid.AgentlaunchShimDirPrepareCauses, errid.AgentlaunchWindowsShimInstallCauses, errid.AgentlaunchLaunchSpecWriteCauses, errid.AgentlaunchLaunchSpecReadCauses,
+		}},
+		{"RuntimeRuntimeselect", sessionmanager.ErrRuntimeCreate, "RUNTIME_CREATE_FAILED", []errid.Causes{
+			errid.RuntimeRuntimeselectHybridCreateCauses, errid.RuntimeRuntimeselectWorkloadCommandsCheckCauses, errid.RuntimeRuntimeselectRestartCheckCauses, errid.RuntimeRuntimeselectProcessRootsCheckCauses,
+		}},
+		{"RuntimeTmux", sessionmanager.ErrRuntimeCreate, "RUNTIME_CREATE_FAILED", []errid.Causes{
+			errid.RuntimeTmuxSessionNameCheckCauses, errid.RuntimeTmuxWorkspaceCheckCauses, errid.RuntimeTmuxLaunchCommandCheckCauses, errid.RuntimeTmuxEnvKeysCheckCauses, errid.RuntimeTmuxLaunchEnvWriteCauses, errid.RuntimeTmuxSessionNewCauses, errid.RuntimeTmuxPaneDirVerifyCauses, errid.RuntimeTmuxStatusSetCauses, errid.RuntimeTmuxMouseSetCauses, errid.RuntimeTmuxWindowSizeSetCauses, errid.RuntimeTmuxDetachOnDestroySetCauses, errid.RuntimeTmuxSessionVerifyCauses,
+		}},
+		{"RuntimeConpty", sessionmanager.ErrRuntimeCreate, "RUNTIME_CREATE_FAILED", []errid.Causes{
+			errid.RuntimeConptySessionIDCheckCauses, errid.RuntimeConptyWorkspaceCheckCauses, errid.RuntimeConptyArgvCheckCauses, errid.RuntimeConptyExistingSessionCheckCauses, errid.RuntimeConptyOwnershipInspectCauses, errid.RuntimeConptyOwnershipReserveCauses, errid.RuntimeConptyHostSpawnCauses, errid.RuntimeConptyHostRegisterCauses,
+		}},
+		{"RuntimePtyexec", sessionmanager.ErrRuntimeCreate, "RUNTIME_CREATE_FAILED", []errid.Causes{
+			errid.RuntimePtyexecSpawnCauses,
+		}},
+	} {
+		for _, place := range area.places {
+			for _, id := range place {
+				st := newFakeStore()
+				st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
+				fc := &fakeCommander{spawnErr: fmt.Errorf("spawn mer-1: %w: %w", area.stage, errid.New(id, "boom"))}
+				svc := NewWithDeps(Deps{Manager: fc, Store: st, Telemetry: &fakeTelemetrySink{}})
+				_, _, _, err := svc.Spawn(context.Background(), ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex})
+				rec := httptest.NewRecorder()
+				envelope.WriteError(rec, httptest.NewRequest(http.MethodPost, "/api/v1/sessions", nil), err)
+				var body envelope.APIError
+				if decodeErr := json.Unmarshal(rec.Body.Bytes(), &body); decodeErr != nil {
+					t.Fatal(decodeErr)
+				}
+				if body.ErrorID != id.String() || (area.code != "" && body.Code != area.code) {
+					t.Errorf("%s %s: HTTP body = %s, want errorId %s and code %s", area.name, id, rec.Body.String(), id, area.code)
+				}
+			}
+		}
+	}
+}
+
+// The service's own refusals answer the HTTP request directly. Each carries its
+// place's ID in the body, next to the code it always had.
+func TestSpawnRefusalsCarryTheirErrorIDInTheHTTPBody(t *testing.T) {
+	for name, tc := range map[string]struct {
+		cfg       ports.SpawnConfig
+		readiness *fakeAgentReadiness
+		want      errid.ID
+		code      string
+	}{
+		"client request on an orchestrator": {cfg: ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindOrchestrator, ClientRequestID: "r1"},
+			want: errid.ServiceSessionClientRequestKindCheckRequestInvalid, code: "CLIENT_REQUEST_WORKER_REQUIRED"},
+		"standalone orchestrator": {cfg: ports.SpawnConfig{Kind: domain.KindOrchestrator},
+			want: errid.ServiceSessionStandaloneKindCheckRequestInvalid, code: "STANDALONE_WORKER_REQUIRED"},
+		"unknown project": {cfg: ports.SpawnConfig{ProjectID: "gone", Kind: domain.KindWorker, Harness: domain.HarnessCodex},
+			want: errid.ServiceSessionProjectLookupProjectNotFound, code: "PROJECT_NOT_FOUND"},
+		"standalone with a branch": {cfg: ports.SpawnConfig{Kind: domain.KindWorker, Harness: domain.HarnessCodex, Branch: "x"},
+			want: errid.ServiceSessionStandaloneFeatureCheckRequestInvalid, code: "STANDALONE_PROJECT_FEATURE_UNSUPPORTED"},
+		"standalone without an agent": {cfg: ports.SpawnConfig{Kind: domain.KindWorker},
+			want: errid.ServiceSessionHarnessRequiredCheckRequestInvalid, code: "HARNESS_REQUIRED"},
+		"fast mode on claude": {cfg: ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, FastMode: true},
+			want: errid.ServiceSessionStartSettingsCheckSettingUnsupported, code: "FAST_MODE_UNSUPPORTED"},
+		"agent not installed": {cfg: ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex},
+			readiness: &fakeAgentReadiness{snapshot: domain.AgentReadinessSnapshot{Installation: domain.AgentInstallationObservation{State: domain.AgentInstallationNotInstalled}}},
+			want:      errid.ServiceSessionInstallCheckBinaryMissing, code: "AGENT_BINARY_NOT_FOUND"},
+		"readiness check failed": {cfg: ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex},
+			readiness: &fakeAgentReadiness{err: context.DeadlineExceeded},
+			want:      errid.ServiceSessionReadinessCheckTimeout},
+	} {
+		st := newFakeStore()
+		st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
+		deps := Deps{Manager: &fakeCommander{}, Store: st, Telemetry: &fakeTelemetrySink{}}
+		if tc.readiness != nil {
+			deps.AgentReadiness = tc.readiness
+		}
+		_, _, _, err := NewWithDeps(deps).Spawn(context.Background(), tc.cfg)
+		rec := httptest.NewRecorder()
+		envelope.WriteError(rec, httptest.NewRequest(http.MethodPost, "/api/v1/sessions", nil), err)
+		var body envelope.APIError
+		if decodeErr := json.Unmarshal(rec.Body.Bytes(), &body); decodeErr != nil {
+			t.Fatal(decodeErr)
+		}
+		if body.ErrorID != tc.want.String() || (tc.code != "" && body.Code != tc.code) {
+			t.Errorf("%s: HTTP body = %s, want errorId %s and code %s", name, rec.Body.String(), tc.want, tc.code)
+		}
+	}
+}

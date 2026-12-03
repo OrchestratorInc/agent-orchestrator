@@ -103,6 +103,7 @@ import { BrowserDownloadsList } from "./BrowserDownloadsList";
 import { isWebLink, openLinkInSystemBrowser } from "../lib/external-link-policy";
 import { aoBridge } from "../lib/bridge";
 import { hostLoopbackUrl, isHostLocalWebLink } from "../lib/loopback";
+import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
 // One-click viewport width presets for responsive testing — height is shown
 // for reference but not enforced (only width drives CSS breakpoints, and
@@ -1071,14 +1072,14 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 										<Copy
 											aria-hidden="true"
 											className={cn(
-												"absolute inset-0 size-icon-base transition-[opacity,transform] duration-150 motion-reduce:transition-none",
+												"absolute inset-0 size-icon-base transition-[opacity,transform] duration-normal motion-reduce:transition-none",
 												urlCopied ? "scale-75 opacity-0" : "scale-100 opacity-100",
 											)}
 										/>
 										<Check
 											aria-hidden="true"
 											className={cn(
-												"absolute inset-0 size-icon-base text-success transition-[opacity,transform] duration-150 motion-reduce:transition-none",
+												"absolute inset-0 size-icon-base text-success transition-[opacity,transform] duration-normal motion-reduce:transition-none",
 												urlCopied ? "scale-100 opacity-100" : "scale-75 opacity-0",
 											)}
 										/>
@@ -1755,7 +1756,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 						transition={
 							prefersReducedMotion
 								? { duration: 0 }
-								: { duration: 0.18, ease: [0.22, 1, 0.36, 1] }
+								: { duration: MOTION_S.moderate, ease: EASE_OUT }
 						}
 					>
 						{annotationToolbar}

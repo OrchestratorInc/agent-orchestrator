@@ -18,6 +18,7 @@ import type {
 import type { BrowserProfileViewState } from "../../shared/browser-profiles";
 import { aoBridge } from "../lib/bridge";
 import { subscribeBrowserOverlaySync } from "../lib/browser-overlay-sync";
+import { INSPECTOR_SWEEP_END, INSPECTOR_SWEEP_START } from "../lib/inspector-width";
 
 export type { BrowserNavState };
 
@@ -272,14 +273,24 @@ function publishBrowserHole(viewId: string, rect: BrowserRect | null): void {
 // the `is-resizing-x` watcher below). Keep in sync with tokens.css.
 const RESIZE_HANDLE_RESERVE_PX = 6;
 
+// The inspector rail opens and closes by sweeping a clip across a panel that
+// never moves (SessionInspectorRail). A native page cannot be clipped, and
+// narrowing it would reflow it every frame, so it shows only while the rail's
+// gap is as wide as the panel: once the sweep lands, and not after a close starts.
+function inspectorRailSweeping(panel: HTMLElement): boolean {
+	if (panel.dataset.slot !== "inspector-container") return false;
+	const gap = panel.parentElement?.querySelector<HTMLElement>(':scope > [data-slot="inspector-gap"]');
+	if (!gap) return false;
+	return gap.getBoundingClientRect().width + 1 < panel.getBoundingClientRect().width;
+}
+
 // The native WebContentsView is a window-level overlay, so DOM `overflow:
 // hidden` never clips it — it paints wherever the slot's bounding box lands.
-// Keep the inspector's full viewport width while it slides beyond the right
-// window edge. The native window clips that edge without reflowing the page.
 function visibleSlotRect(node: HTMLElement): BrowserRect {
 	const rect = node.getBoundingClientRect();
 	let { left, top, right, bottom } = rect;
 	const panel = node.closest<HTMLElement>("[data-panel]");
+	if (panel && inspectorRailSweeping(panel)) return { x: left, y: top, width: 0, height: 0 };
 	if (panel) {
 		const bounds = panel.getBoundingClientRect();
 		left = Math.max(left, bounds.left + RESIZE_HANDLE_RESERVE_PX);
@@ -856,11 +867,11 @@ export function useBrowserView({
 		};
 	}, [hasNativeBrowser, scheduleSettleMeasure]);
 
-	// The inspector opens and closes as a CSS slide: the rail's gap animates its
-	// width and the panel its transform. The native page is not a DOM node, so it
-	// follows only through setBounds. Resize observers miss the transform, and on
-	// open they reached the page only ~110 ms into a 300 ms slide, so the page
-	// jumped in behind the panel. Track every frame of the slide instead.
+	// The inspector opens and closes as the rail's gap animates its width while
+	// a clip sweeps across the panel. The native page is not a DOM node, so it
+	// follows only through setBounds: it must hide the frame a close starts and
+	// show the frame an open lands (visibleSlotRect), which resize observers
+	// would see late. Track every frame of the sweep instead.
 	useEffect(() => {
 		if (!hasNativeBrowser) return;
 		const running = new Set<string>();
@@ -877,7 +888,10 @@ export function useBrowserView({
 			frame = null;
 			if (!activeRef.current) return;
 			measureAndSend();
-			if (running.size > 0 && performance.now() < deadline) frame = window.requestAnimationFrame(step);
+			// Past the backstop, forget motions whose end never came (a rail
+			// unmounted mid-sweep), so they cannot hold back later settles.
+			if (performance.now() >= deadline) running.clear();
+			if (running.size > 0) frame = window.requestAnimationFrame(step);
 		};
 		const onRun = (event: TransitionEvent) => {
 			if (!isInspectorSlide(event) || !activeRef.current) return;
@@ -886,9 +900,19 @@ export function useBrowserView({
 			deadline = performance.now() + 1_000;
 			if (frame === null) frame = window.requestAnimationFrame(step);
 		};
+		const onSweepStart = () => {
+			if (!activeRef.current) return;
+			running.add("sweep");
+			deadline = performance.now() + 1_000;
+			if (frame === null) frame = window.requestAnimationFrame(step);
+		};
+		const onSweepEnd = () => settle("sweep");
 		const onEnd = (event: TransitionEvent) => {
 			if (!isInspectorSlide(event)) return;
-			running.delete(`${(event.target as Element).getAttribute("data-slot")}:${event.propertyName}`);
+			settle(`${(event.target as Element).getAttribute("data-slot")}:${event.propertyName}`);
+		};
+		function settle(key: string) {
+			running.delete(key);
 			if (running.size > 0) return;
 			// The slide has landed: send the final rect now and drop the frame
 			// already queued for it.
@@ -897,14 +921,18 @@ export function useBrowserView({
 				frame = null;
 			}
 			if (activeRef.current) measureAndSend();
-		};
+		}
 		document.addEventListener("transitionrun", onRun);
 		document.addEventListener("transitionend", onEnd);
 		document.addEventListener("transitioncancel", onEnd);
+		document.addEventListener(INSPECTOR_SWEEP_START, onSweepStart);
+		document.addEventListener(INSPECTOR_SWEEP_END, onSweepEnd);
 		return () => {
 			document.removeEventListener("transitionrun", onRun);
 			document.removeEventListener("transitionend", onEnd);
 			document.removeEventListener("transitioncancel", onEnd);
+			document.removeEventListener(INSPECTOR_SWEEP_START, onSweepStart);
+			document.removeEventListener(INSPECTOR_SWEEP_END, onSweepEnd);
 			if (frame !== null) window.cancelAnimationFrame(frame);
 		};
 	}, [hasNativeBrowser, measureAndSend]);

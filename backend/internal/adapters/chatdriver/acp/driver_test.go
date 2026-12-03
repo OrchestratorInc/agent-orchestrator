@@ -832,6 +832,9 @@ func TestPersistentACPReconnectAcknowledgesAlreadyCommittedPrompt(t *testing.T) 
 
 type fakeAgent struct {
 	conn *acpsdk.AgentSideConnection
+	// wire is the agent's end of the connection, for a frame the SDK will not
+	// send, such as a notification whose method has no "_" prefix.
+	wire io.Writer
 
 	mu                sync.Mutex
 	initParams        acpsdk.InitializeRequest
@@ -879,6 +882,7 @@ type fakeAgent struct {
 	configNotFound      bool // SetSessionConfigOption returns -32601
 	configErr           error
 	newSessionUpdates   []acpsdk.SessionUpdate
+	newErr              error // NewSession answers with this error
 	options             map[string]string
 	newConfig           []acpsdk.SessionConfigOption
 	setConfig           []acpsdk.SessionConfigOption
@@ -1147,7 +1151,11 @@ func (a *fakeAgent) NewSession(ctx context.Context, params acpsdk.NewSessionRequ
 	a.mu.Lock()
 	a.newParams = params
 	updates := append([]acpsdk.SessionUpdate(nil), a.newSessionUpdates...)
+	newErr := a.newErr
 	a.mu.Unlock()
+	if newErr != nil {
+		return acpsdk.NewSessionResponse{}, newErr
+	}
 	for _, update := range updates {
 		if err := a.conn.SessionUpdate(ctx, acpsdk.SessionNotification{SessionId: "claude-session-1", Update: update}); err != nil {
 			return acpsdk.NewSessionResponse{}, err
@@ -5469,6 +5477,7 @@ func fakeSpawn(agent *fakeAgent) spawnFunc {
 		clientToAgentR, clientToAgentW := io.Pipe()
 		agentToClientR, agentToClientW := io.Pipe()
 		agent.conn = acpsdk.NewAgentSideConnection(agent, agentToClientW, clientToAgentR)
+		agent.wire = agentToClientW
 		var once sync.Once
 		return &process{
 			stdin: clientToAgentW, stdout: agentToClientR,
