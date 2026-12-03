@@ -7688,10 +7688,29 @@ describe("SessionInspector modular sidebar", () => {
     act(() => runAppShortcut({ id: "reopen-closed-tab" }));
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["Summary", "Files"]);
 
-    // Working outside the sidebar leaves its tabs alone.
-    act(() => leaveInspectorShortcutScope());
+    // Clicking outside the sidebar hands the shortcuts back to the centre pane.
+    await userEvent.click(document.body);
     act(() => runAppShortcut({ id: "next-tab" }));
     expect(selected()).toBe("Files");
+  });
+
+  it("leaves a collapsed sidebar's tabs alone even after a click inside it", async () => {
+    useUiStore.setState({ developerMode: true, modularSidebar: true });
+    leaveInspectorShortcutScope();
+    renderWithQuery(
+      <div data-state="collapsed" data-testid="panel-inspector">
+        <SessionInspector isInspectorVisible session={session([], { outputType: "pr" })} />
+      </div>,
+    );
+    await userEvent.click(screen.getByTestId("inspector-add-tab"));
+    await userEvent.click(screen.getByTestId("inspector-launcher-item-files"));
+    const selected = () => screen.getAllByRole("tab").find((tab) => tab.getAttribute("aria-selected") === "true")?.textContent?.trim();
+    expect(selected()).toBe("Files");
+
+    act(() => runAppShortcut({ id: "next-tab" }));
+    act(() => runAppShortcut({ id: "close-shell-terminal" }));
+    expect(selected()).toBe("Files");
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["Summary", "Files"]);
   });
 
   it("lists Computer use in the New tab launcher with its new-step dot, so a closed tab can come back", async () => {
