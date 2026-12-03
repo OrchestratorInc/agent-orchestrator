@@ -93,10 +93,21 @@ func TestReviewCommandAppliesFinalReadOnlyAgentPermissions(t *testing.T) {
 	encoded := base64.StdEncoding.EncodeToString([]byte(`{"event":"COMMENT","body":"Use 'x' > 0"}`))
 	for _, command := range []string{
 		"gh api repos/o/r/pulls/1",
+		"gh api repos/o/r/pulls/1 --jq .base.sha",
+		"gh api repos/o/r/pulls/1 -q .head.sha",
+		"gh api repos/o/r/pulls/1/files --paginate",
+		"gh api repos/o/r/pulls/1/files --paginate --jq .[].filename",
 		"git diff HEAD^ HEAD",
+		"git log",
 		"git log --oneline",
 		"git show HEAD",
+		"git status",
 		"git status --short",
+		"git rev-parse HEAD",
+		"git merge-base base head",
+		"git rev-list --count base..head",
+		"git cat-file -p head:README.md",
+		"git ls-tree -r --name-only head",
 		"ao review post-github",
 		"printf '%s' '" + encoded + "'",
 		"base64 --decode",
@@ -127,6 +138,48 @@ func TestReviewCommandAppliesFinalReadOnlyAgentPermissions(t *testing.T) {
 		"ao review submit --session ao-1 --run run-1 --verdict approved --body - <<'AO_REVIEW_EOF'\nok\nAO_REVIEW_EOF\nmore text\nAO_REVIEW_EOF",
 		"ao review submit --session ao-1 --body - <<EOF\nok\nEOF",
 		"git log <<'AO_REVIEW_EOF'\nok\nAO_REVIEW_EOF",
+
+		// Read options do not carry a write, header, host, or disguised option.
+		"gh api repos/o/r/pulls/1/merge --jq .sha -X PUT",
+		"gh api repos/o/r/pulls/1/merge --paginate -XPUT --jq .sha",
+		"gh api repos/o/r/issues/1/comments --jq .id -f body=x",
+		"gh api repos/o/r/issues/1/comments --jq .id -Fbody=x",
+		"gh api repos/o/r/issues/1/comments --jq .id --field body=x",
+		"gh api repos/o/r/issues/1/comments --jq .id --raw-field body=x",
+		"gh api repos/o/r/pulls/1/reviews --jq .id --input review.json",
+		"gh api repos/o/r/pulls/1/merge --jq .sha --method=PUT",
+		"gh api repos/o/r/pulls/1/merge --paginate -iXPUT",
+		"gh api repos/o/r/pulls/1 --jq .sha -H 'X-HTTP-Method-Override: PUT'",
+		"gh api repos/o/r/pulls/1 --jq .sha --hostname example.com",
+		"gh api repos/o/r/pulls/1/merge --jq .sha \"-X\" PUT",
+		"gh api repos/o/r/pulls/1/merge --jq .sha -'X' PUT",
+		"gh api repos/o/r/pulls/1/merge --jq .sha -\\X PUT",
+		"gh api repos/o/r/pulls/1/merge --jq .sha --meth\\od PUT",
+		"gh api repos/o/r/pulls/1/merge --jq .sha $'-X' PUT",
+		"gh api repos/o/r/pulls/1/merge --jq .sha {-X,PUT}",
+		"gh api repos/o/r/pulls/1/merge --jq .sha -[X]PUT",
+		"gh api repos/o/r/pulls/1/merge --jq .sha\t-X\tPUT",
+		"gh api repos/o/r/pulls/1 --jq .sha > f",
+		"gh api repos/o/r/pulls/1 --jq .sha 2>&1",
+		"gh api repos/o/r/pulls/1 --preview x",
+		"gh api 'repos/o/r/pulls/1'",
+		"gh api /repos/o/r/pulls/1",
+		"gh api --paginate repos/o/r/pulls/1/files",
+
+		// Commands that are not listed, or listed ones with extra shell syntax.
+		"gh pr view 1 --json baseRefOid",
+		"git -C /tmp log",
+		"git --no-pager log",
+		"GIT_PAGER=cat git log",
+		"git log 2>&1",
+		"git log | head -5",
+		"git rev-parse HEAD 2>&1",
+		"git merge-base base head > f",
+		"git cat-file --textconv head:README.md",
+		"git cat-file --filters head:README.md",
+		"git fetch origin",
+		"git grep -O x",
+		"git blame README.md",
 	} {
 		if permissionEffect(agent.Permissions, "shell", command) != "deny" {
 			t.Errorf("unlisted shell command %q was allowed", command)
@@ -409,11 +462,17 @@ func permissionEffect(rules []permissionRule, action, resource string) string {
 	return effect
 }
 
+// globMatches follows OpenCode 2's documented wildcard matching: backslashes
+// compare as "/", case is ignored, * and ? span any characters (including
+// newlines), and a pattern ending in " *" also matches the bare command.
 func globMatches(pattern, value string) bool {
-	expr := regexp.QuoteMeta(pattern)
+	expr := regexp.QuoteMeta(strings.ReplaceAll(pattern, `\`, "/"))
 	expr = strings.ReplaceAll(expr, `\*`, ".*")
 	expr = strings.ReplaceAll(expr, `\?`, ".")
-	return regexp.MustCompile("(?s)^" + expr + "$").MatchString(value)
+	if trimmed, ok := strings.CutSuffix(expr, " .*"); ok {
+		expr = trimmed + "( .*)?"
+	}
+	return regexp.MustCompile("(?si)^" + expr + "$").MatchString(strings.ReplaceAll(value, `\`, "/"))
 }
 
 // dropDataHome drops the worker's data-home and TUI-settings assignments,
