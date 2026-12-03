@@ -209,46 +209,9 @@ func (c *SessionsController) deleteCanvasFrames(w http.ResponseWriter, r *http.R
 	envelope.WriteJSON(w, http.StatusOK, canvasResponse(doc))
 }
 
-// canvasPickScript lets the canvas ask a frame's page what is at a point, so
-// the user can pick an element to comment on. The page answers only its
-// parent, with the element's box (in the frame's own pixels), a selector,
-// its tag and its text.
-const canvasPickScript = `<script>(function () {
-  function selector(el) {
-    var parts = [];
-    while (el && el.nodeType === 1 && el !== document.body && el !== document.documentElement && parts.length < 6) {
-      var part = el.tagName.toLowerCase();
-      if (el.id) { parts.unshift(part + "#" + CSS.escape(el.id)); break; }
-      var cls = (el.getAttribute("class") || "").trim().split(/\s+/).filter(Boolean)[0];
-      if (cls) part += "." + CSS.escape(cls);
-      var parent = el.parentElement;
-      if (parent) {
-        var same = Array.prototype.filter.call(parent.children, function (c) { return c.tagName === el.tagName; });
-        if (same.length > 1) part += ":nth-of-type(" + (same.indexOf(el) + 1) + ")";
-      }
-      parts.unshift(part);
-      el = parent;
-    }
-    return parts.join(" > ") || "body";
-  }
-  window.addEventListener("message", function (event) {
-    var data = event.data;
-    if (!data || data.type !== "ao-canvas:probe" || event.source !== window.parent) return;
-    var el = document.elementFromPoint(data.x, data.y);
-    var out = { type: "ao-canvas:element", id: data.id };
-    if (el && el !== document.documentElement && el !== document.body) {
-      var box = el.getBoundingClientRect();
-      out.rect = { x: box.left, y: box.top, width: box.width, height: box.height };
-      out.selector = selector(el);
-      out.tag = el.tagName.toLowerCase();
-      out.text = (el.innerText || el.getAttribute("aria-label") || el.getAttribute("alt") || "").replace(/\s+/g, " ").trim().slice(0, 120);
-    }
-    window.parent.postMessage(out, "*");
-  });
-})();</script>`
-
 // canvasFrame serves a frame's page in the render sandbox, with the theme
-// bootstrap, the way an HTML artifact is served, plus the pick script.
+// bootstrap, the way an HTML artifact is served. The bootstrap also answers
+// the canvas's element probes and design previews (render_bootstrap.js).
 func (c *SessionsController) canvasFrame(w http.ResponseWriter, r *http.Request) {
 	if _, ok := c.canvasSession(w, r, http.MethodGet, canvasFramePath); !ok {
 		return
@@ -264,8 +227,7 @@ func (c *SessionsController) canvasFrame(w http.ResponseWriter, r *http.Request)
 	if notModified(w, r, renderContentSecurityPolicy, pageTag(r, tag)) {
 		return
 	}
-	page := append(append([]byte{}, html...), canvasPickScript...)
-	serveSandboxedPage(w, r, renderContentSecurityPolicy, page, tag)
+	serveSandboxedPage(w, r, renderContentSecurityPolicy, html, tag)
 }
 
 func (c *SessionsController) canvasFrameSource(w http.ResponseWriter, r *http.Request) {

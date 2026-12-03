@@ -5512,7 +5512,7 @@ type CanvasResponse struct {
 // CanvasElementRef names the element inside a frame's page a comment is
 // about, as the page reported it when the user picked it.
 type CanvasElementRef struct {
-	Selector string `json:"selector" description:"A CSS selector for the element within the frame's page."`
+	Selector string `json:"selector" description:"The element's path within the frame's page, from <body>: each tag with its 1-based place among same-tag siblings (body>main:1>h1:1)."`
 	Tag      string `json:"tag"`
 	Text     string `json:"text,omitempty" description:"The element's visible text, shortened."`
 }

@@ -12,10 +12,14 @@ import {
 	canvasFrameUrl,
 	type CanvasComment,
 	type CanvasFrame,
+	readCanvasFrameSource,
 	resolveCanvasComments,
+	saveCanvasFrameHtml,
 	type SessionCanvas,
 	sessionCanvasQueryKey,
 } from "../hooks/useSessionCanvas";
+import { CanvasDesignBar, type DesignChange } from "./CanvasDesignBar";
+import { applyDesignEdit, type DesignEdit, mergeDesignEdits } from "../lib/canvas-design";
 import { describeElement, type PickedElement, readPickedElement } from "../lib/canvas-comments";
 import { apiClient, apiErrorMessage } from "../lib/api-client";
 import { wheelZoomFactor } from "../lib/artifact-zoom";
@@ -42,6 +46,8 @@ const EMPTY_FRAMES: CanvasFrame[] = [];
 const EMPTY_COMMENTS: CanvasComment[] = [];
 /** How long a frame's page has to answer what is under a point. */
 const PROBE_TIMEOUT_MS = 500;
+/** How long after the last design change it is saved into the frame. */
+const DESIGN_SAVE_MS = 450;
 /** Programmatic moves (fit, zoom buttons) glide; gestures follow the fingers 1:1. */
 const ANIMATE_MS = 240;
 const ANIMATE_EASE = "cubic-bezier(0.16, 1, 0.3, 1)";
@@ -271,53 +277,118 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 	// A frame that is gone cannot stay selected or hold a mark or a draft; a
 	// rewritten one may have moved its elements, so its marks go too.
 	const lastRevisions = useRef(new Map<string, number>());
+	const keepMarks = useRef(new Set<string>());
 	useEffect(() => {
 		const previous = lastRevisions.current;
 		const next = new Map(frames.map((frame) => [frame.id, frame.revision]));
 		lastRevisions.current = next;
-		const stale = (frameId: string) => !next.has(frameId) || (previous.has(frameId) && previous.get(frameId) !== next.get(frameId));
+		// A rewrite by the canvas's own design save keeps the marks: it changed only the selected element's look.
+		const changed = [...previous.keys()].filter((frameId) => next.has(frameId) && previous.get(frameId) !== next.get(frameId));
+		const staleIds = new Set([...previous.keys()].filter((frameId) => !next.has(frameId)));
+		for (const frameId of changed) {
+			if (!keepMarks.current.delete(frameId)) staleIds.add(frameId);
+		}
+		const stale = (frameId: string) => staleIds.has(frameId);
 		setSelectedId((id) => (id && !next.has(id) ? null : id));
 		setSelectedMark((mark) => (mark && stale(mark.frameId) ? null : mark));
 		setHoverMark((mark) => (mark && stale(mark.frameId) ? null : mark));
 		setDraft((current) => (current && !next.has(current.frameId) ? null : current));
 	}, [frames]);
 
-	// Asking a frame's page what is under a point. Pages are sandboxed on an
-	// opaque origin, so a reply is trusted only from the frame that was asked.
-	const probeSeq = useRef(0);
-	const probes = useRef(new Map<number, { source: Window; resolve: (element: PickedElement | null) => void }>());
+	// Asking a frame's page through its render bootstrap (render_bootstrap.js):
+	// what is under a point (ao/commentProbe) or a style or text preview on one
+	// element (ao/designApply). Pages are sandboxed on an opaque origin, so a
+	// reply is trusted only from the frame that was asked, under its id.
+	const requestSeq = useRef(0);
+	const requests = useRef(new Map<number, { source: Window; resolve: (reply: unknown) => void }>());
 	useEffect(() => {
-		const pending = probes.current;
+		const pending = requests.current;
 		const onMessage = (event: MessageEvent) => {
-			const data = event.data as { type?: unknown; id?: unknown } | null;
-			if (!data || data.type !== "ao-canvas:element" || typeof data.id !== "number") return;
-			const probe = pending.get(data.id);
-			if (!probe || probe.source !== event.source) return;
+			const data = event.data as { jsonrpc?: unknown; id?: unknown; params?: unknown } | null;
+			if (!data || data.jsonrpc !== "2.0" || typeof data.id !== "number") return;
+			const request = pending.get(data.id);
+			if (!request || request.source !== event.source) return;
 			pending.delete(data.id);
-			probe.resolve(readPickedElement(data));
+			request.resolve(data.params);
 		};
 		window.addEventListener("message", onMessage);
 		return () => {
 			window.removeEventListener("message", onMessage);
-			for (const probe of pending.values()) probe.resolve(null);
+			for (const request of pending.values()) request.resolve(null);
 			pending.clear();
 		};
 	}, []);
-	const probeAt = useCallback((frameId: string, point: Point) => new Promise<PickedElement | null>((resolve) => {
+	const frameRequest = useCallback((frameId: string, method: "ao/commentProbe" | "ao/designApply", params: Record<string, unknown>) => new Promise<unknown>((resolve) => {
 		const iframe = viewportRef.current?.querySelector<HTMLIFrameElement>(`[data-canvas-frame="${CSS.escape(frameId)}"] iframe[data-shown]`);
 		const source = iframe?.contentWindow;
 		if (!source) {
 			resolve(null);
 			return;
 		}
-		probeSeq.current += 1;
-		const id = probeSeq.current;
-		probes.current.set(id, { source, resolve });
-		source.postMessage({ type: "ao-canvas:probe", id, x: point.x, y: point.y }, "*");
+		requestSeq.current += 1;
+		const id = requestSeq.current;
+		requests.current.set(id, { source, resolve });
+		source.postMessage({ jsonrpc: "2.0", id, method, params }, "*");
 		setTimeout(() => {
-			if (probes.current.delete(id)) resolve(null);
+			if (requests.current.delete(id)) resolve(null);
 		}, PROBE_TIMEOUT_MS);
 	}), []);
+	const probeAt = useCallback(
+		(frameId: string, point: Point) => frameRequest(frameId, "ao/commentProbe", { x: point.x, y: point.y }).then(readPickedElement),
+		[frameRequest],
+	);
+
+	// Design edits on the selected element: previewed in its page at once
+	// (ao/designApply) and saved into the frame's source shortly after the last
+	// change, one save at a time. The save rewrites the frame, which keeps its
+	// selection (keepMarks, above).
+	const selectedMarkRef = useRef(selectedMark);
+	selectedMarkRef.current = selectedMark;
+	const [designError, setDesignError] = useState<string | null>(null);
+	const pendingDesign = useRef<{ frameId: string; edit: DesignEdit } | null>(null);
+	const designTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+	const designSaving = useRef<Promise<void>>(Promise.resolve());
+	const flushDesign = useCallback(() => {
+		clearTimeout(designTimer.current);
+		const next = pendingDesign.current;
+		pendingDesign.current = null;
+		if (!next) return;
+		designSaving.current = designSaving.current.then(async () => {
+			try {
+				const result = applyDesignEdit(await readCanvasFrameSource(sessionId, next.frameId), next.edit);
+				if ("error" in result) {
+					setDesignError(t(result.error === "markup" ? "canvas.design.errorMarkup" : "canvas.design.errorMissing"));
+					return;
+				}
+				keepMarks.current.add(next.frameId);
+				queryClient.setQueryData(sessionCanvasQueryKey(sessionId), await saveCanvasFrameHtml(sessionId, next.frameId, result.html));
+				setDesignError(null);
+			} catch {
+				keepMarks.current.delete(next.frameId);
+				setDesignError(t("canvas.design.errorSave"));
+			}
+		});
+	}, [queryClient, sessionId, t]);
+	useEffect(() => flushDesign, [flushDesign]);
+	const selectedPath = selectedMark ? `${selectedMark.frameId} ${selectedMark.element.selector}` : null;
+	useEffect(() => setDesignError(null), [selectedPath]);
+	const editSelection = useCallback((change: DesignChange) => {
+		const mark = selectedMarkRef.current;
+		if (!mark) return;
+		const edit: DesignEdit = { path: mark.element.selector, tag: mark.element.tag, style: change.style ?? {}, text: change.text };
+		void frameRequest(mark.frameId, "ao/designApply", { path: edit.path, style: edit.style, ...(edit.text === undefined ? {} : { text: edit.text }) })
+			.then(readPickedElement)
+			.then((element) => {
+				if (!element) return;
+				setSelectedMark((current) => (current && current.frameId === mark.frameId && current.element.selector === element.selector ? { frameId: mark.frameId, element } : current));
+			});
+		// Another element's edit is saved first, then this one waits for the next pause.
+		const pending = pendingDesign.current;
+		if (pending && (pending.frameId !== mark.frameId || pending.edit.path !== edit.path)) flushDesign();
+		pendingDesign.current = { frameId: mark.frameId, edit: mergeDesignEdits(pendingDesign.current?.edit ?? null, edit) };
+		clearTimeout(designTimer.current);
+		designTimer.current = setTimeout(flushDesign, DESIGN_SAVE_MS);
+	}, [flushDesign, frameRequest]);
 
 	/** A screen point as a point on a frame's page, in its own pixels. */
 	const framePoint = useCallback((frameId: string, clientX: number, clientY: number): Point | null => {
@@ -690,13 +761,24 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 					// The tools, as in Figma's toolbar: Move pans and selects; Annotate
 					// outlines elements on hover, comments on a click and on a dragged area.
 					<div
-						className="flex shrink-0 items-center gap-0.5 border-b border-border p-(--canvas-tool-inset)"
+						className="flex shrink-0 flex-wrap items-center gap-0.5 border-b border-border p-(--canvas-tool-inset)"
 						data-canvas-chrome=""
 						role="toolbar"
 						aria-label={t("canvas.tools")}
 					>
 						<ToolButton active={!commenting} icon={<MousePointer2 />} keys="V" label={t("canvas.toolMove")} onClick={() => setTool(false)} />
 						<ToolButton active={commenting} icon={<MessageSquarePlus />} keys="C" label={t("canvas.toolAnnotate")} onClick={() => setTool(!commenting)} />
+						{selectedMark && !draft ? (
+							<>
+								<div aria-hidden="true" className="mx-1 h-4 w-px shrink-0 bg-border" />
+								<CanvasDesignBar element={selectedMark.element} onChange={editSelection} />
+							</>
+						) : null}
+						{designError ? (
+							<span className="ml-auto min-w-0 truncate pl-2 text-xs text-destructive" role="status">
+								{designError}
+							</span>
+						) : null}
 					</div>
 				) : null}
 				<div

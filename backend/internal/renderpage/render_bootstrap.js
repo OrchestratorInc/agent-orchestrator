@@ -568,6 +568,70 @@
   document.addEventListener("keydown", function (e) {
     if (commentOn && e.key === "Escape") notify("ao/commentEscape", {});
   }, true);
+  // The design canvas, whose frames keep the pointer for itself, asks what is
+  // under a point (ao/commentProbe) by the rules a click uses in comment mode
+  // above, and previews a style or text edit on one element by its path
+  // (ao/designApply) while it saves the same edit to the page's source. A path
+  // is the comments' `body>main:1>h1:1`: each tag with its 1-based place among
+  // same-tag siblings. Both answer with the element as it is now, under the
+  // request's id.
+  var DESIGN_PROPS = ["color", "background-color", "font-family", "font-size", "font-weight", "font-style", "line-height", "letter-spacing", "text-align"];
+  function pathOf(el) {
+    var parts = [];
+    for (; el && el !== document.body; el = el.parentElement) {
+      if (!el.parentElement) return null;
+      var n = 1;
+      for (var s = el.previousElementSibling; s; s = s.previousElementSibling) if (s.localName === el.localName) n++;
+      parts.unshift(el.localName + ":" + n);
+    }
+    return el ? ["body"].concat(parts).join(">") : null;
+  }
+  function atPath(path) {
+    var steps = typeof path === "string" && path.length <= 2048 ? path.split(">") : [];
+    if (steps.shift() !== "body" || !document.body) return null;
+    var el = document.body;
+    for (var i = 0; i < steps.length && el; i++) {
+      var step = /^([a-z][a-z0-9-]*):([1-9][0-9]*)$/i.exec(steps[i]);
+      if (!step) return null;
+      var n = Number(step[2]), found = null;
+      for (var c = el.firstElementChild; c; c = c.nextElementSibling) {
+        if (c.localName === step[1].toLowerCase() && --n === 0) { found = c; break; }
+      }
+      el = found;
+    }
+    return el;
+  }
+  function designOf(el) {
+    var text = (el.textContent || "").replace(/\s+/g, " ").trim();
+    var name = text ? "" : (el.getAttribute("alt") || el.getAttribute("aria-label") || el.getAttribute("title") || "").replace(/\s+/g, " ").trim();
+    var computed = window.getComputedStyle(el), style = {};
+    DESIGN_PROPS.forEach(function (prop) { style[prop] = computed.getPropertyValue(prop); });
+    // Only an element holding text alone has text the canvas may replace: one
+    // with inner markup (an <em>, a <br>) would lose it.
+    var plain = el.childElementCount === 0 && !/^(img|svg|video|canvas|iframe|input|textarea|select)$/.test(el.localName);
+    return { path: pathOf(el), tag: el.localName, text: text.slice(0, 600), name: name.slice(0, 200), rect: boxOf(el.getBoundingClientRect()), style: style, plainText: plain };
+  }
+  window.addEventListener("message", function (e) {
+    var d = e.data, p = d && d.params;
+    if (e.source !== window.parent || !d || d.jsonrpc !== "2.0" || !p || typeof d.id !== "number") return;
+    if (d.method === "ao/commentProbe") {
+      if (typeof p.x !== "number" || typeof p.y !== "number" || !isFinite(p.x) || !isFinite(p.y)) return;
+      var hit = pickable(document.elementFromPoint(p.x, p.y));
+      notify("ao/commentProbe", hit ? designOf(hit) : {}, d.id);
+    } else if (d.method === "ao/designApply") {
+      var el = atPath(p.path);
+      if (!el) { notify("ao/designApply", {}, d.id); return; }
+      if (p.style && typeof p.style === "object") {
+        DESIGN_PROPS.forEach(function (prop) {
+          var value = p.style[prop];
+          if (typeof value !== "string" || value.length > 200) return;
+          if (value) el.style.setProperty(prop, value); else el.style.removeProperty(prop);
+        });
+      }
+      if (typeof p.text === "string" && p.text.length <= 5000 && el.childElementCount === 0) el.textContent = p.text;
+      notify("ao/designApply", designOf(el), d.id);
+    }
+  });
   document.addEventListener("scroll", function () {
     if (picking && hovered) showPickBox(hovered);
     // Any scroller may move the commented text, the page's or one inside it.

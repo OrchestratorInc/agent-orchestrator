@@ -141,7 +141,7 @@ import {
 import { attachmentPreviewKind, attachmentURL, IMAGE_ATTACHMENT_PATH, isInlineImagePath, proseBesideImages, removeInlineImagePath, withAttachmentReferences } from "./messageAttachments";
 import { CanvasCommentTile, ComposerAttachmentTile, ComposerPendingTile } from "./ComposerAttachmentTile";
 import { useQueryClient } from "@tanstack/react-query";
-import { canvasCommentTile, formatCanvasComments } from "../../lib/canvas-comments";
+import { canvasCommentTile, formatCanvasCommentsWithMessage } from "../../lib/canvas-comments";
 import { markCanvasCommentsSent, resolveCanvasComments, sessionCanvasQueryKey, useCanvasForComposer, type SessionCanvas } from "../../hooks/useSessionCanvas";
 import { AttachmentStrip } from "./StagedAttachmentItems";
 import { rememberAttachmentName } from "../../lib/chat-attachment-names";
@@ -2116,11 +2116,16 @@ export const ChatComposer = memo(function ChatComposer({
 				recordSentComposerTokens(boundarySessionId ? sessionTokenScope(boundarySessionId) : messageTokenScope(body), tokens);
 			}
 		}
-		// Canvas comments waiting as tiles go after what was typed. A retry
-		// already carries the ones it was first sent with.
-		const sentCanvasComments = !recoveringDelivery && !savingQueuedEdit ? pendingCanvasComments : [];
-		if (sentCanvasComments.length > 0) {
-			body = [body, formatCanvasComments(sentCanvasComments, canvasFrames)].filter(Boolean).join("\n\n");
+		// Canvas comments waiting as tiles go as an artifact comment batch with
+		// what was typed after it, as many as fit; the rest wait for the next
+		// message. A retry already carries the ones it was first sent with.
+		let sentCanvasIds: string[] = [];
+		if (!recoveringDelivery && !savingQueuedEdit && pendingCanvasComments.length > 0) {
+			const carried = formatCanvasCommentsWithMessage(pendingCanvasComments, canvasFrames, body, LOCAL_CHAT_MESSAGE_BYTES);
+			if (carried) {
+				body = carried.message;
+				sentCanvasIds = carried.ids;
+			}
 		}
 		const hasAttachments = settledAttachments.length > 0 || visibleRetainedAttachments.length > 0;
 		// Files this chat cannot take stay with their reason (attachmentError);
@@ -2144,9 +2149,9 @@ export const ChatComposer = memo(function ChatComposer({
 			}
 			return;
 		}
-		if (sentCanvasComments.length > 0 && canvasSessionId) {
+		if (sentCanvasIds.length > 0 && canvasSessionId) {
 			// Their tiles go at once; the daemon keeps the record for other windows and reloads.
-			const ids = sentCanvasComments.map((comment) => comment.id);
+			const ids = sentCanvasIds;
 			setCanvas((canvas) => ({ ...canvas, comments: canvas.comments.map((comment) => (ids.includes(comment.id) ? { ...comment, sent: true } : comment)) }));
 			void markCanvasCommentsSent(canvasSessionId, ids).then(
 				(canvas) => queryClient.setQueryData(sessionCanvasQueryKey(canvasSessionId), canvas),

@@ -156,7 +156,7 @@ import { ConversationBranchNavigator } from "./ConversationBranchNavigator";
 import { ConversationContentItems } from "./ConversationContentItems";
 import { AttachmentStrip, StagedAttachmentItems } from "./StagedAttachmentItems";
 import { CanvasCommentTile } from "./ComposerAttachmentTile";
-import { splitCanvasComments } from "../../lib/canvas-comments";
+import { CANVAS_COMMENTS_PATH, splitCanvasComments } from "../../lib/canvas-comments";
 import { UsageLimitMarker, UsageLimitNotice } from "./UsageLimitNotice";
 import {
 	ACTIVITY_SUMMARY_BUTTON_CLASS,
@@ -1459,9 +1459,13 @@ export function HumanMessage({
 	// A cloud message's files are listed by the message itself; the references
 	// its local echo carries until the server's copy arrives are not prose.
 	// Artifact comments sent with the message are drawn as their own line, above it.
-	const carried = parseArtifactCommentMessage(humanVisibleText(splitCloudAttachmentReferences(message.text).text));
+	const visibleText = humanVisibleText(splitCloudAttachmentReferences(message.text).text);
+	const outerComments = parseArtifactCommentMessage(visibleText);
+	// A canvas batch is drawn as tiles (below), not as an artifact's comment line;
+	// it may also sit inside an artifact's batch, as the user's message there.
+	const carried = outerComments && outerComments.batch.path !== CANVAS_COMMENTS_PATH ? outerComments : null;
 	// Canvas comments the message carried are drawn as tiles, not as their text.
-	const canvasParts = splitCanvasComments(carried ? carried.message : humanVisibleText(splitCloudAttachmentReferences(message.text).text));
+	const canvasParts = splitCanvasComments(carried ? carried.message : visibleText);
 	const visibleMessageText = canvasParts.text;
 	const excerptReferences = (message.content ?? []).filter(
 		(content) => (content.type === "excerpt" && (Boolean(content.text) || content.snapshot?.badgeOnly === true)) || Boolean(content.fileReference),

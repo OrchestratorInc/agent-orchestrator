@@ -20609,7 +20609,8 @@ components:
     CanvasElementRef:
       properties:
         selector:
-          description: A CSS selector for the element within the frame's page.
+          description: 'The element''s path within the frame''s page, from <body>:
+            each tag with its 1-based place among same-tag siblings (body>main:1>h1:1).'
           type: string
         tag:
           type: string

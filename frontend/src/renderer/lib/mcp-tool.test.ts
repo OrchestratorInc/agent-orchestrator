@@ -231,7 +231,7 @@ describe("canvas calls", () => {
 		expect(view).toMatchObject({ label: "Checked “Kindred — Hero”", note: "1 console error" });
 		expect(view?.lines).toEqual([{ tone: "error", text: "x is not defined" }]);
 		const failed = aoToolView(claude("canvas_edit_frame", { id: "hero", edits: [] }, ["edits[0].find is not in the page"], "failed"));
-		expect(failed).toMatchObject({ label: "Couldn't edit “hero”", state: "failed", error: "Edits[0].find is not in the page" });
+		expect(failed).toMatchObject({ label: "Couldn't edit “hero”", state: "failed", error: "edits[0].find is not in the page" });
 	});
 
 	it("sums up a run of canvas calls in one line", () => {

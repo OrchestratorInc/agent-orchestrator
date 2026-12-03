@@ -56,6 +56,20 @@ export async function markCanvasCommentsSent(sessionId: string, ids: string[]): 
 	return normalizeCanvas(data);
 }
 
+/** A frame's page as the agent wrote it (or a design edit saved it). */
+export async function readCanvasFrameSource(sessionId: string, frameId: string): Promise<string> {
+	const { data, error } = await apiClient.GET("/api/v1/sessions/{sessionId}/canvas/frames/{frameId}/source", { params: { path: { sessionId, frameId } } });
+	if (error || !data) throw apiErrorException(error, "couldn't read the frame");
+	return data.html;
+}
+
+/** Replaces a frame's page, leaving its place and size; resolves to the canvas after the change. */
+export async function saveCanvasFrameHtml(sessionId: string, frameId: string, html: string): Promise<SessionCanvas> {
+	const { data, error } = await apiClient.POST("/api/v1/sessions/{sessionId}/canvas/frames", { params: { path: { sessionId } }, body: { frames: [{ id: frameId, html }] } });
+	if (error || !data) throw apiErrorException(error, "couldn't save the frame");
+	return normalizeCanvas(data.canvas);
+}
+
 /** Where a frame's page is served, versioned so a rewrite reloads it. */
 export function canvasFrameUrl(sessionId: string, frame: Pick<CanvasFrame, "id" | "revision">): string {
 	return `${getApiBaseUrl()}/api/v1/sessions/${encodeURIComponent(sessionId)}/canvas/frames/${encodeURIComponent(frame.id)}?v=${frame.revision}`;

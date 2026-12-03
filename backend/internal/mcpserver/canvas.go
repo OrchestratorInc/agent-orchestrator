@@ -427,8 +427,10 @@ const canvasGuide = `The design canvas is an infinite board in the Canvas tab be
 	`The frame clips what does not fit, so set html and body to the frame's size and give the page its own background. ` +
 	`Lay frames out deliberately: variants of one screen side by side in a row, steps of a flow left to right, separate ideas on separate rows, with gaps of about 80 px. ` +
 	`Coordinates are CSS pixels; x grows right and y grows down. A new frame without x and y goes to the right of the others. ` +
-	`The user can pin comments on frames, each at a point on the page (x, y), on an area of it (x, y, width, height) or on one element (a CSS selector, its tag and text). ` +
-	`canvas_read lists the open ones; when you have dealt with a comment, resolve it with canvas_resolve_comments. ` +
+	`The user can pin comments on frames, each at a point on the page (x, y), on an area of it (x, y, width, height) or on one element ` +
+	`(its path from <body>, each tag with its place among same-tag siblings, like body>main:1>h1:1, and its tag and text). ` +
+	`canvas_read lists the open ones. Comments the user sends from the chat arrive as comments on the artifact "Design canvas" (File: canvas), ` +
+	`each naming its comment id in brackets, its frame and where on it. When you have dealt with a comment, resolve it with canvas_resolve_comments. ` +
 	`Writing a page returns its screenshot, so look at it and fix what is off. ` +
 	`For fixes, use canvas_edit_frame with small find-and-replace changes instead of resending the whole page: it is much faster.`
 

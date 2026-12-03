@@ -72,7 +72,9 @@ type Doc struct {
 }
 
 // ElementRef names the element inside a frame's page a comment is about, as
-// the page reported it when the user picked it.
+// the page reported it when the user picked it. Selector is the element's path
+// from <body> in the artifact comments' form (body>main:1>h1:1); comments made
+// before that hold a CSS selector there.
 type ElementRef struct {
 	Selector string `json:"selector"`
 	Tag      string `json:"tag"`

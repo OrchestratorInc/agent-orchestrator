@@ -7004,7 +7004,7 @@ export interface components {
             y: number;
         };
         CanvasElementRef: {
-            /** @description A CSS selector for the element within the frame's page. */
+            /** @description The element's path within the frame's page, from <body>: each tag with its 1-based place among same-tag siblings (body>main:1>h1:1). */
             selector: string;
             tag: string;
             /** @description The element's visible text, shortened. */
