@@ -430,7 +430,9 @@ function mergeReadinessRows(pr: SessionPRSummary, options: { noChecks?: boolean 
 	} else if (pr.ci.state === "pending") {
 		rows.push(withChecks(cardStatus("ci", "pr.card.checksPending", "neutral", undefined, [], undefined, true)));
 	} else {
-		rows.push(cardStatus("ci", options.noChecks && pr.ci.state === "unknown" ? "pr.tab.noChecks" : "pr.card.checksUnknown", "passive"));
+		// An undecided state can still have checks listed (an older daemon called
+		// an all-skipped head unknown); keep them reachable from the row.
+		rows.push(withChecks(cardStatus("ci", options.noChecks && pr.ci.state === "unknown" ? "pr.tab.noChecks" : "pr.card.checksUnknown", "passive")));
 	}
 	rows.push(reviewReadinessRow(pr));
 	return rows;
