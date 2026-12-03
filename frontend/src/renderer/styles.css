@@ -237,6 +237,7 @@ html[data-window-translucent="true"]::view-transition-old(root) {
 	--transition-duration-moderate: var(--duration-moderate);
 	--transition-duration-slow: var(--duration-slow);
 	--transition-duration-panel: var(--duration-panel);
+	--transition-duration-shell: var(--duration-shell);
 
 	/* Motion — press-feedback scale for interactive elements */
 	--scale-press: 0.97;
@@ -7692,7 +7693,7 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .sidebar-hidden .center-pane
  * instead of the panel swapping frames in one frame. */
 html[data-new-desktop-ui] {
 	/* SHELL_PANEL_DRAWER, the sidebar's slide under Interface v2. */
-	--ease-shell-panel: var(--duration-panel) var(--ease-drawer);
+	--ease-shell-panel: var(--duration-shell) var(--ease-drawer);
 }
 
 /* The animated top is a separate, non-inherited property that only the

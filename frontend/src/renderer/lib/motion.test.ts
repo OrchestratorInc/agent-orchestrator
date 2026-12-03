@@ -41,14 +41,14 @@ describe("SHELL_SPRING", () => {
 		return xs;
 	};
 
-	it("lands on its target without overshooting, settling in about the panel step", () => {
+	it("lands on its target without overshooting, settling in about the shell step", () => {
 		const state = { x: 0, v: 0 };
 		const xs = run(state, 500, 120);
 		expect(Math.max(...xs)).toBeLessThanOrEqual(500);
 		expect(state).toEqual({ x: 500, v: 0 });
-		// 98% of the way there by about MOTION_MS.panel.
+		// 98% of the way there by about MOTION_MS.shell.
 		const nearly = xs.findIndex((x) => x >= 490);
-		expect(((nearly + 1) / 60) * 1000).toBeLessThanOrEqual(MOTION_MS.panel + 40);
+		expect(((nearly + 1) / 60) * 1000).toBeLessThanOrEqual(MOTION_MS.shell + 40);
 	});
 
 	it("keeps its momentum when reversed mid-flight, then turns back smoothly", () => {
