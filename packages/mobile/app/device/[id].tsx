@@ -538,7 +538,9 @@ function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, o
 					})}
 				</View>
 			) : null}
-			<View style={styles.capsule}>
+			{/* Three slots wide whichever platform is shown (iOS has no Back, so its
+			    two share them), so switching moves nothing in the row. */}
+			<View style={[styles.capsule, named && styles.capsuleIcons]}>
 				{buttons.map(({ button, icon, label }, index) => <Pressable key={button} accessibilityRole="button" accessibilityLabel={label} disabled={!live} onPress={() => press(button)} style={({ pressed }) => [styles.capsuleButton, named && styles.capsuleIconButton, index > 0 && styles.capsuleDivider, (!live || pressed) && styles.dimmed]}>
 					<Feather name={icon} size={iconSize.sm} color={t.textPrimary} />
 					{named ? null : <Text style={styles.capsuleLabel}>{label}</Text>}
@@ -550,6 +552,8 @@ function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, o
 
 const PILL_HEIGHT = 52;
 const CAPSULE_HEIGHT = 48;
+/** One icon-only device button: a 15pt glyph with 18pt either side. */
+const ICON_SLOT_WIDTH = 52;
 
 const makeStyles = (t: Theme) => StyleSheet.create({
 	screenCover: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, zIndex: 2, alignItems: "center", justifyContent: "center", gap: space.lg, backgroundColor: "#000" },
@@ -573,7 +577,8 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	bottomRow: { position: "absolute", left: space.md, right: space.md, flexDirection: "row", justifyContent: "center", alignItems: "center", gap: space.sm },
 	capsule: { height: CAPSULE_HEIGHT, flexDirection: "row", alignItems: "center", borderRadius: CAPSULE_HEIGHT / 2, borderCurve: "continuous", overflow: "hidden", backgroundColor: t.bgElevated, borderWidth: StyleSheet.hairlineWidth, borderColor: t.borderDefault },
 	capsuleButton: { height: CAPSULE_HEIGHT, flexDirection: "row", alignItems: "center", gap: space.xs, paddingHorizontal: space.lg },
-	capsuleIconButton: { paddingHorizontal: space.md + space.xs },
+	capsuleIcons: { width: 3 * ICON_SLOT_WIDTH },
+	capsuleIconButton: { flex: 1, justifyContent: "center", paddingHorizontal: 0 },
 	// The selected platform takes the Done button's inner surface, inset like it.
 	platformButton: { height: CAPSULE_HEIGHT, justifyContent: "center", paddingHorizontal: space.xs },
 	platformFace: { height: CAPSULE_HEIGHT - space.sm, paddingHorizontal: space.md, borderRadius: (CAPSULE_HEIGHT - space.sm) / 2, borderCurve: "continuous", alignItems: "center", justifyContent: "center" },
