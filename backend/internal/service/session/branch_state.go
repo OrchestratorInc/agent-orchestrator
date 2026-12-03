@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -24,6 +25,22 @@ type branchTarget struct {
 	head     string // detached HEAD commit
 	baseRefs []string
 	baseSHA  string
+	// pr is the session PR the Files tab compares against, when there is one.
+	// Its target branch is the base the provider counts the PR against, so it
+	// outranks the session's recorded base, which can be a stale fork's.
+	pr    domain.PullRequest
+	hasPR bool
+	// prRef is the PR target's remote-tracking ref in the PR's own
+	// repository, such as "refs/remotes/upstream/main". Empty when no remote
+	// of the checkout points at that repository.
+	prRef string
+}
+
+// branchRemoteURLs is one repository's remote URLs by remote name, kept with
+// the stat of the config file they were read from.
+type branchRemoteURLs struct {
+	stamp string
+	urls  map[string]string
 }
 
 // ReconcileBranchStates refreshes every live session's persisted branch facts.
@@ -93,13 +110,22 @@ func (s *Service) reconcileBranchStates(ctx context.Context, writer branchStateW
 		if !ok {
 			continue
 		}
-		repos[commonDir] = append(repos[commonDir], branchTarget{
+		defaultBranch := defaultBranchForProject(project.rec, project.ok)
+		target := branchTarget{
 			rec:      rec,
 			branch:   branch,
 			head:     head,
-			baseRefs: branchBaseRefs(rec.Metadata.DiffBaseRef, defaultBranchForProject(project.rec, project.ok)),
+			baseRefs: branchBaseRefs(rec.Metadata.DiffBaseRef, defaultBranch),
 			baseSHA:  strings.TrimSpace(rec.Metadata.DiffBaseSHA),
-		})
+		}
+		// A failed PR read leaves this session on its recorded base rather
+		// than stopping every other session's refresh.
+		if prs, err := s.workspaceComparePRs(ctx, rec.ID); err == nil {
+			if pr, ok := selectWorkspaceComparePR(prs, defaultBranch); ok && strings.TrimSpace(pr.TargetBranch) != "" {
+				target.pr, target.hasPR = pr, true
+			}
+		}
+		repos[commonDir] = append(repos[commonDir], target)
 	}
 	if full {
 		for id := range s.branchTips {
@@ -109,7 +135,11 @@ func (s *Service) reconcileBranchStates(ctx context.Context, writer branchStateW
 		}
 	}
 
-	for _, targets := range repos {
+	if s.branchRemotes == nil {
+		s.branchRemotes = map[string]branchRemoteURLs{}
+	}
+	for commonDir, targets := range repos {
+		s.attachPRRefs(ctx, commonDir, targets)
 		tips, ok := readRefTips(ctx, targets)
 		if !ok {
 			continue
@@ -141,13 +171,25 @@ func (s *Service) reconcileBranchTarget(ctx context.Context, writer branchStateW
 			break
 		}
 	}
+	prTip := ""
+	if target.prRef != "" {
+		prTip = tips[target.prRef]
+	}
 	rec := target.rec
-	fingerprint := target.branch + " " + local + " " + remote + " " + base + " " + baseRef
+	// The PR's facts are part of the fingerprint: a provider base update or a
+	// fetch of the PR's target moves the count without any session ref moving.
+	fingerprint := target.branch + " " + local + " " + remote + " " + base + " " + baseRef +
+		" " + target.pr.TargetBranch + " " + target.pr.BaseSHA + " " + prTip
 	if rec.BranchState != nil && s.branchTips[rec.ID] == fingerprint {
 		return nil
 	}
 
 	root := rec.Metadata.WorkspacePath
+	if target.hasPR {
+		if sha, ref, ok := prBranchBase(ctx, root, target.pr, target.prRef, prTip); ok {
+			base, baseRef = sha, ref
+		}
+	}
 	state := domain.SessionBranchState{Branch: target.branch, Head: local}
 	switch {
 	case base != "" && baseRef != "":
@@ -219,6 +261,9 @@ func readRefTips(ctx context.Context, targets []branchTarget) (map[string]string
 		for _, ref := range target.baseRefs {
 			add(ref)
 		}
+		if target.prRef != "" {
+			add(target.prRef)
+		}
 	}
 	out, err := gitWorkspaceOutput(ctx, targets[0].rec.Metadata.WorkspacePath, args...)
 	if err != nil {
@@ -267,6 +312,90 @@ func branchBaseNames(ref string) (name, display string) {
 	}
 	name = strings.TrimPrefix(ref, "refs/heads/")
 	return name, name
+}
+
+// attachPRRefs points each PR target at its remote-tracking ref in the PR's
+// own repository. A fork checkout keeps that repository on a remote other than
+// origin, whose same-named branch can lag it by thousands of commits.
+func (s *Service) attachPRRefs(ctx context.Context, commonDir string, targets []branchTarget) {
+	var remotes map[string]string
+	for i := range targets {
+		if !targets[i].hasPR {
+			continue
+		}
+		if remotes == nil {
+			remotes = s.repoRemoteURLs(ctx, commonDir, targets[i].rec.Metadata.WorkspacePath)
+		}
+		if name := prRemote(remotes, targets[i].pr); name != "" {
+			targets[i].prRef = "refs/remotes/" + name + "/" + strings.TrimSpace(targets[i].pr.TargetBranch)
+		}
+	}
+}
+
+// prRemote names the remote whose URL is the PR's repository, preferring
+// origin when several are.
+func prRemote(remotes map[string]string, pr domain.PullRequest) string {
+	if remoteURLMatchesPR(remotes[branchStateRemote], pr) {
+		return branchStateRemote
+	}
+	names := make([]string, 0, len(remotes))
+	for name := range remotes {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if remoteURLMatchesPR(remotes[name], pr) {
+			return name
+		}
+	}
+	return ""
+}
+
+// repoRemoteURLs reads a repository's remote URLs, reusing the last read while
+// its config file is unchanged so an idle pass starts no git process for it.
+func (s *Service) repoRemoteURLs(ctx context.Context, commonDir, root string) map[string]string {
+	stamp := ""
+	if info, err := os.Stat(filepath.Join(commonDir, "config")); err == nil {
+		stamp = info.ModTime().String() + " " + strconv.FormatInt(info.Size(), 10)
+	}
+	if cached, ok := s.branchRemotes[commonDir]; ok && stamp != "" && cached.stamp == stamp {
+		return cached.urls
+	}
+	urls := map[string]string{}
+	// Exit status 1 means no remote has a URL: an empty, cacheable answer.
+	out, _ := gitWorkspaceOutput(ctx, root, "config", "--get-regexp", `^remote\..*\.url$`)
+	for _, line := range strings.Split(out, "\n") {
+		key, value, ok := strings.Cut(strings.TrimSpace(line), " ")
+		if !ok {
+			continue
+		}
+		name, ok := strings.CutSuffix(strings.TrimPrefix(key, "remote."), ".url")
+		if ok && name != "" {
+			urls[name] = strings.TrimSpace(value)
+		}
+	}
+	s.branchRemotes[commonDir] = branchRemoteURLs{stamp: stamp, urls: urls}
+	return urls
+}
+
+// prBranchBase is the tip of the PR's target branch: the provider's base
+// snapshot or the PR repository's tracking ref, whichever is further along.
+// When they diverge, the target was rewritten and the provider's word wins.
+// The ref names the base for people; without a tracking ref it is the bare
+// target branch. ok is false when neither commit is available locally, which
+// leaves the session's recorded base in place.
+func prBranchBase(ctx context.Context, root string, pr domain.PullRequest, prRef, prTip string) (sha, ref string, ok bool) {
+	ref = prRef
+	if ref == "" {
+		ref = "refs/heads/" + strings.TrimSpace(pr.TargetBranch)
+	}
+	sha = prTip
+	if snapshot := strings.TrimSpace(pr.BaseSHA); snapshot != "" && snapshot != sha && gitCommitExists(ctx, root, snapshot) {
+		if sha == "" || !gitIsAncestor(ctx, root, snapshot, sha) {
+			sha = snapshot
+		}
+	}
+	return sha, ref, sha != ""
 }
 
 // readGitHead reads a worktree's common git dir and HEAD from the files git

@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -301,5 +302,233 @@ func countGitCalls(t *testing.T) func() int {
 	return func() int {
 		raw, _ := os.ReadFile(log)
 		return strings.Count(string(raw), "\n")
+	}
+}
+
+// newStaleForkRepo builds a fork checkout: origin is the fork, whose main still
+// sits where the fork was made, and upstream is the PR's repository, whose main
+// is upstreamCommits commits further on. The session branch feat/x is cut from
+// upstream's main, adds shared.go, and is pushed to origin.
+func newStaleForkRepo(t *testing.T, upstreamCommits int) (repo, upstreamTip string) {
+	t.Helper()
+	repo = newPushableRepo(t)
+	runGit(t, repo, "checkout", "-b", "upstream-work")
+	for i := 0; i < upstreamCommits; i++ {
+		commitFile(t, repo, "upstream"+strconv.Itoa(i)+".go")
+	}
+	upstreamTip = strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
+	// The URL only identifies the repository; nothing is fetched from it.
+	runGit(t, repo, "remote", "add", "upstream", "https://github.com/acme/app.git")
+	runGit(t, repo, "update-ref", "refs/remotes/upstream/main", upstreamTip)
+	runGit(t, repo, "checkout", "-b", "feat/x")
+	runGit(t, repo, "branch", "-D", "upstream-work")
+	writeWorkspaceFile(t, repo, "shared.go", "package main\n\nconst side = \"branch\"\n")
+	runGit(t, repo, "add", "shared.go")
+	runGit(t, repo, "commit", "-m", "task")
+	runGit(t, repo, "push", "-u", "origin", "feat/x")
+	return repo, upstreamTip
+}
+
+// advanceUpstream lands a commit on top of parent that edits shared.go against
+// the session branch, without checking it out, and returns it.
+func advanceUpstream(t *testing.T, repo, parent string) string {
+	t.Helper()
+	runGit(t, repo, "checkout", "-b", "upstream-next", parent)
+	writeWorkspaceFile(t, repo, "shared.go", "package main\n\nconst side = \"upstream\"\n")
+	runGit(t, repo, "add", "shared.go")
+	runGit(t, repo, "commit", "-m", "upstream edits shared")
+	next := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
+	runGit(t, repo, "checkout", "feat/x")
+	runGit(t, repo, "branch", "-D", "upstream-next")
+	return next
+}
+
+func acmePR(baseSHA string) domain.PullRequest {
+	return domain.PullRequest{Provider: "github", Host: "github.com", Repo: "acme/app", Number: 7, TargetBranch: "main", BaseSHA: baseSHA}
+}
+
+// A fork's origin/main lags the PR's real target, so counting against it
+// would report every upstream commit since the fork as the session's work and
+// never see the branch fall behind or conflict.
+func TestReconcileBranchStateCountsAgainstThePRTargetOfAStaleFork(t *testing.T) {
+	repo, upstreamTip := newStaleForkRepo(t, 5)
+	pushed := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
+	st := &branchStateStore{fakeStore: newFakeStore()}
+	st.sessions["ao-1"] = domain.SessionRecord{ID: "ao-1", Metadata: domain.SessionMetadata{
+		WorkspacePath: repo, DiffBaseRef: "origin/main",
+	}}
+	pushedState := func(want domain.SessionBranchState) domain.SessionBranchState {
+		want.Branch, want.RemoteBranch, want.RemoteHead = "feat/x", "origin/feat/x", pushed
+		return headed(t, repo, want)
+	}
+
+	// Without a PR the recorded base still applies.
+	want := pushedState(domain.SessionBranchState{Commits: 6, Base: "main", BaseRef: "origin/main"})
+	if got := reconcileOne(t, st, "ao-1"); got == nil || *got != want {
+		t.Fatalf("no PR: branch state = %+v, want %+v", got, want)
+	}
+
+	st.prs["ao-1"] = []domain.PullRequest{acmePR(upstreamTip)}
+	want = pushedState(domain.SessionBranchState{Commits: 1, Base: "main", BaseRef: "upstream/main"})
+	if got := reconcileOne(t, st, "ao-1"); got == nil || *got != want {
+		t.Fatalf("with PR: branch state = %+v, want %+v", got, want)
+	}
+
+	// A fetch moves only the PR target's tracking ref; the provider snapshot is
+	// older. The fingerprint must still notice, and the further tip wins.
+	next := advanceUpstream(t, repo, upstreamTip)
+	runGit(t, repo, "update-ref", "refs/remotes/upstream/main", next)
+	want = pushedState(domain.SessionBranchState{Commits: 1, Base: "main", BaseRef: "upstream/main", Behind: 1, Conflicts: true})
+	if got := reconcileOne(t, st, "ao-1"); got == nil || *got != want {
+		t.Fatalf("after upstream moved: branch state = %+v, want %+v", got, want)
+	}
+
+	writes := st.writes
+	reconcileOne(t, st, "ao-1")
+	if st.writes != writes {
+		t.Fatalf("unchanged facts were rewritten (%d writes, want %d)", st.writes, writes)
+	}
+}
+
+// With no remote for the PR's repository, the provider's base snapshot is the
+// target; a snapshot whose commit is not local leaves the recorded base.
+func TestReconcileBranchStateUsesTheProviderBaseWithoutAMatchingRemote(t *testing.T) {
+	repo, upstreamTip := newStaleForkRepo(t, 3)
+	runGit(t, repo, "remote", "remove", "upstream")
+	st := &branchStateStore{fakeStore: newFakeStore()}
+	st.sessions["ao-1"] = domain.SessionRecord{ID: "ao-1", Metadata: domain.SessionMetadata{
+		WorkspacePath: repo, DiffBaseRef: "origin/main",
+	}}
+	check := func(baseSHA string, commits, behind int, conflicts bool, baseRef string) {
+		t.Helper()
+		st.prs["ao-1"] = []domain.PullRequest{acmePR(baseSHA)}
+		got := reconcileOne(t, st, "ao-1")
+		if got == nil || got.Commits != commits || got.Behind != behind || got.Conflicts != conflicts || got.Base != "main" || got.BaseRef != baseRef {
+			t.Fatalf("base %s: branch state = %+v, want %d commits, %d behind, conflicts %v, against %s", baseSHA, got, commits, behind, conflicts, baseRef)
+		}
+	}
+	check(upstreamTip, 1, 0, false, "main")
+	// Only the provider snapshot moves: no local ref does.
+	check(advanceUpstream(t, repo, upstreamTip), 1, 1, true, "main")
+	check(strings.Repeat("f", 40), 4, 0, false, "origin/main")
+}
+
+// A stacked PR targets its parent's branch, so the parent's commits are not
+// the session's even though the recorded base is main.
+func TestReconcileBranchStateCountsAStackedPRAgainstItsParent(t *testing.T) {
+	repo := newPushableRepo(t)
+	runGit(t, repo, "checkout", "-b", "feat/parent")
+	commitFile(t, repo, "p1.go")
+	commitFile(t, repo, "p2.go")
+	parent := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
+	runGit(t, repo, "checkout", "-b", "feat/child")
+	commitFile(t, repo, "c1.go")
+	st := &branchStateStore{fakeStore: newFakeStore()}
+	st.sessions["ao-1"] = domain.SessionRecord{ID: "ao-1", Metadata: domain.SessionMetadata{
+		WorkspacePath: repo, DiffBaseRef: "origin/main",
+	}}
+	if got := reconcileOne(t, st, "ao-1"); got == nil || got.Commits != 3 {
+		t.Fatalf("no PR: branch state = %+v, want 3 commits on main", got)
+	}
+	st.prs["ao-1"] = []domain.PullRequest{{Provider: "github", Host: "github.com", Repo: "acme/app", Number: 8, TargetBranch: "feat/parent", BaseSHA: parent}}
+	want := headed(t, repo, domain.SessionBranchState{Branch: "feat/child", Commits: 1, Unpushed: 1, Base: "feat/parent", BaseRef: "feat/parent"})
+	if got := reconcileOne(t, st, "ao-1"); got == nil || *got != want {
+		t.Fatalf("stacked PR: branch state = %+v, want %+v", got, want)
+	}
+}
+
+func TestPRBranchBasePicksTheFurtherTargetTip(t *testing.T) {
+	repo := newWorkspaceRepo(t)
+	runGit(t, repo, "branch", "-M", "main")
+	older := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
+	commitFile(t, repo, "newer.go")
+	newer := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
+	runGit(t, repo, "checkout", "-b", "rewritten", older)
+	commitFile(t, repo, "rewritten.go")
+	rewritten := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
+	const ref = "refs/remotes/upstream/main"
+	for name, tc := range map[string]struct {
+		snapshot, tip, wantSHA, wantRef string
+		ok                              bool
+	}{
+		"snapshot ahead of the tracking ref": {snapshot: newer, tip: older, wantSHA: newer, wantRef: ref, ok: true},
+		"tracking ref ahead of the snapshot": {snapshot: older, tip: newer, wantSHA: newer, wantRef: ref, ok: true},
+		"rewritten target trusts provider":   {snapshot: rewritten, tip: newer, wantSHA: rewritten, wantRef: ref, ok: true},
+		"snapshot not available locally":     {snapshot: strings.Repeat("f", 40), tip: older, wantSHA: older, wantRef: ref, ok: true},
+		"no tracking ref":                    {snapshot: newer, wantSHA: newer, wantRef: "refs/heads/main", ok: true},
+		"nothing available":                  {snapshot: strings.Repeat("f", 40), wantRef: "refs/heads/main"},
+	} {
+		prRef := ref
+		if tc.tip == "" {
+			prRef = ""
+		}
+		sha, gotRef, ok := prBranchBase(context.Background(), repo, domain.PullRequest{TargetBranch: "main", BaseSHA: tc.snapshot}, prRef, tc.tip)
+		if sha != tc.wantSHA || gotRef != tc.wantRef || ok != tc.ok {
+			t.Errorf("%s: prBranchBase = %q, %q, %v; want %q, %q, %v", name, sha, gotRef, ok, tc.wantSHA, tc.wantRef, tc.ok)
+		}
+	}
+}
+
+func TestPRRemotePrefersOriginAndMatchesTheRepository(t *testing.T) {
+	pr := acmePR("")
+	remotes := map[string]string{
+		"fork":     "https://github.com/me/app.git",
+		"upstream": "git@github.com:acme/app.git",
+		"mirror":   "https://github.com/acme/app",
+	}
+	if got := prRemote(remotes, pr); got != "mirror" {
+		t.Fatalf("prRemote = %q, want the first matching remote by name", got)
+	}
+	remotes["origin"] = "https://github.com/ACME/app.git"
+	if got := prRemote(remotes, pr); got != "origin" {
+		t.Fatalf("prRemote = %q, want origin", got)
+	}
+	if got := prRemote(map[string]string{"fork": "https://github.com/me/app.git"}, pr); got != "" {
+		t.Fatalf("prRemote = %q, want no match", got)
+	}
+	if got := prRemote(remotes, domain.PullRequest{Provider: "github", Host: "github.com", TargetBranch: "main"}); got != "" {
+		t.Fatalf("prRemote without a PR repository = %q, want no match", got)
+	}
+}
+
+// Matching a PR to its remote must not cost an idle pass any git process
+// beyond the for-each-ref, and must notice a remote added later.
+func TestReconcileBranchStatesWithAPRRunsGitOnlyWhenSomethingMoves(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("counts git through a shell wrapper")
+	}
+	repo, upstreamTip := newStaleForkRepo(t, 2)
+	runGit(t, repo, "remote", "remove", "upstream")
+	st := &branchStateStore{fakeStore: newFakeStore()}
+	st.sessions["ao-1"] = domain.SessionRecord{ID: "ao-1", Metadata: domain.SessionMetadata{
+		WorkspacePath: repo, DiffBaseRef: "origin/main",
+	}}
+	st.prs["ao-1"] = []domain.PullRequest{acmePR(upstreamTip)}
+	svc := &Service{store: st}
+	gitCalls := countGitCalls(t)
+	pass := func() int {
+		t.Helper()
+		before := gitCalls()
+		if err := svc.ReconcileBranchStates(context.Background()); err != nil {
+			t.Fatalf("reconcile: %v", err)
+		}
+		return gitCalls() - before
+	}
+	pass()
+	if got := pass(); got != 1 {
+		t.Fatalf("idle pass ran %d git processes, want only the for-each-ref", got)
+	}
+	if got := st.sessions["ao-1"].BranchState; got == nil || got.BaseRef != "main" || got.Commits != 1 {
+		t.Fatalf("branch state = %+v, want 1 commit on the provider base", got)
+	}
+
+	runGit(t, repo, "remote", "add", "upstream", "https://github.com/acme/app.git")
+	runGit(t, repo, "update-ref", "refs/remotes/upstream/main", upstreamTip)
+	pass()
+	if got := st.sessions["ao-1"].BranchState; got == nil || got.BaseRef != "upstream/main" || got.Commits != 1 {
+		t.Fatalf("after adding the PR's remote: branch state = %+v, want 1 commit on upstream/main", got)
+	}
+	if got := pass(); got != 1 {
+		t.Fatalf("idle pass after adding a remote ran %d git processes, want only the for-each-ref", got)
 	}
 }

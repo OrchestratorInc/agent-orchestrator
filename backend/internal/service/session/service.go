@@ -268,6 +268,9 @@ type Service struct {
 	// each session's last reconciled branch, remote, and base tips.
 	branchStateMu sync.Mutex
 	branchTips    map[domain.SessionID]string
+	// branchRemotes caches each repository's remote URLs for matching a PR to
+	// its remote, keyed by common git dir. Guarded by branchStateMu.
+	branchRemotes map[string]branchRemoteURLs
 	// conflicts remembers the conflicting files of a PR's head against its base.
 	conflicts conflictCache
 	// signalCapable reports whether a harness has a hook pipeline that can
