@@ -3073,8 +3073,10 @@ func (s *Service) SetConfigOption(
 // tiers both run as its accept-edits mode (sessionModeForAgent in agyacp), and
 // AO sets the mode from its own tier at every turn, so the list can neither
 // show those tiers nor keep agy's own auto. Without it the composer keeps AO's
-// approval picker, as before the chat opened. The separate server's modes map
-// one to one onto AO's tiers and stay.
+// approval picker, as before the chat opened. Agy's own auto and plan modes go
+// with the list on purpose, and with plan the Plan Mode toggle: AO re-sends
+// the mode from its tier on every turn, so neither could take effect. The
+// separate server's modes map one to one onto AO's tiers and stay.
 func composerConfigOptions(harness domain.AgentHarness, options []ports.ChatConfigOption) []ports.ChatConfigOption {
 	if harness != domain.HarnessAgy {
 		return options
