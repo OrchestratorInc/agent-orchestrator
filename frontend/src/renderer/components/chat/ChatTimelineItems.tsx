@@ -3572,7 +3572,16 @@ function AutoReviewRow({ activity }: { activity: ConversationActivity }) {
 									{paths.length ? (
 										<>
 											<dt className="text-muted-foreground/70">files</dt>
-											<dd className="min-w-0 break-all">{paths.map((path) => shortenPaths(path)).join(", ")}</dd>
+											<dd className="flex min-w-0 flex-wrap gap-1 font-sans">
+												{paths.map((path) => {
+													const named = namedPath(path);
+													return named ? (
+														<StepChipView key={path} chip={{ kind: named.kind, path, text: shortenPaths(path) }} />
+													) : (
+														<span key={path} className="break-all font-mono">{shortenPaths(path)}</span>
+													);
+												})}
+											</dd>
 										</>
 									) : null}
 									{detail?.decisionSource ? (
@@ -4720,12 +4729,20 @@ function FileLocationLabel({
 	className?: string;
 }) {
 	const location = fileLocationLabel(locationPath ?? path, locationOldPath ?? oldPath);
-	// A row's chip is there to scan, so it gets no tooltip.
+	// A row's chip is there to scan, so it gets no tooltip. A rename chips both names.
 	if (chip) {
-		return (
-			<span className={cn(STEP_FILE_CHIP_CLASS, className)} data-step-file-chip="" title="">
+		const newChip = (
+			<span className={cn(STEP_FILE_CHIP_CLASS, !oldPath && className)} data-step-file-chip="file" title="">
 				<ChatFileIcon path={path} />
 				<span className="min-w-0 truncate">{fileBasename(path)}</span>
+			</span>
+		);
+		if (!oldPath || oldPath === path) return newChip;
+		return (
+			<span className={cn("inline-flex min-w-0 items-center gap-1", className)}>
+				<StepChipView chip={{ kind: "file", path: oldPath, text: fileBasename(oldPath) }} />
+				<span className="shrink-0 text-muted-foreground">→</span>
+				{newChip}
 			</span>
 		);
 	}

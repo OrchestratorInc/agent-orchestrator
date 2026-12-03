@@ -82,6 +82,26 @@ describe("step rows", () => {
 		expect(chip.className).not.toMatch(/chat-file/);
 	});
 
+	it("chips both names of a renamed file", () => {
+		const { container } = render(
+			<ActivityRow
+				activity={activity({ activityKind: "file_change", summary: "Rename", detail: { files: [{ path: "/w/src/new.ts", oldPath: "/w/src/old.ts", status: "renamed", additions: 0, deletions: 0 }] } } as Partial<ConversationActivity>)}
+			/>,
+		);
+		const chips = [...container.querySelectorAll("[data-step-file-chip]")].map((chip) => chip.textContent);
+		expect(chips).toEqual(["old.ts", "new.ts"]);
+	});
+
+	it("chips the files an auto-approval allowed", async () => {
+		const { container, getByRole } = render(
+			<ActivityRow activity={activity({ activityKind: "auto_review", summary: "Edit files", detail: { status: "approved", files: ["/w/src/a.ts", "/w/docs/"] } } as Partial<ConversationActivity>)} />,
+		);
+		getByRole("button", { name: /Auto-approved/ }).click();
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		const chips = [...container.querySelectorAll("[data-step-file-chip]")].map((chip) => `${chip.getAttribute("data-step-file-chip")}:${chip.textContent}`);
+		expect(chips).toEqual(["file:/w/src/a.ts", "dir:/w/docs/"]);
+	});
+
 	it("chips every file and folder a step names", () => {
 		const chips = (command: string) => {
 			const view = render(<ActivityRow activity={activity({ summary: "run", detail: { command, output: "", exitCode: 0 } })} />);

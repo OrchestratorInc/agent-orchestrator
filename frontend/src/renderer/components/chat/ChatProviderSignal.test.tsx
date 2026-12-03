@@ -274,7 +274,8 @@ describe("auto review", () => {
 			/>,
 		);
 		await userEvent.click(screen.getByRole("button"));
-		expect(screen.getByText("src/a.ts, src/b.ts")).toBeInTheDocument();
+		expect(screen.getByText("src/a.ts").closest("[data-step-file-chip]")).toHaveAttribute("data-step-file-chip", "file");
+		expect(screen.getByText("src/b.ts").closest("[data-step-file-chip]")).toHaveAttribute("data-step-file-chip", "file");
 	});
 });
 
