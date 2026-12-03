@@ -707,6 +707,22 @@ describe("ChatMarkdown", () => {
 		expect(worded).toHaveTextContent(/^the plan$/);
 	});
 
+	it("chips a bare artifact name its session lists, and leaves other names as code", () => {
+		linkSource.workspaces = [{ id: "project", sessions: [{ id: "worker-1", artifactFiles: [{ path: "release-notes.md" }, { path: "a/dup.md" }, { path: "b/dup.md" }] }] }];
+		renderWithQueries(
+			<ChatLinkProvider sessionId="worker-1" onSessionLinkOpen={vi.fn()}>
+				<ChatMarkdown text="Wrote `release-notes.md`, `dup.md` and `missing.md`." />
+			</ChatLinkProvider>,
+		);
+		const link = screen.getByRole("link", { name: "release-notes.md" });
+		expect(link).toHaveAttribute("data-chat-chip", "");
+		expect(link).toHaveAttribute("href", "ao://sessions/project/worker-1/artifacts/release-notes.md");
+		// Two artifacts of one name, or none: no guess, the name stays code.
+		expect(screen.getAllByRole("link")).toHaveLength(1);
+		expect(screen.getByText("dup.md").tagName).toBe("CODE");
+		expect(screen.getByText("missing.md").tagName).toBe("CODE");
+	});
+
 	it("keeps an artifact link's own words even when they end in its file's name", () => {
 		renderWithSessionLinkHandler("[Read plans/q3.md](/tmp/ao/artifacts/worker-9/q3.md) and [plans/q3.md](/tmp/ao/artifacts/worker-9/plans/q3.md)", vi.fn());
 		const [worded, bare] = screen.getAllByRole("link");
