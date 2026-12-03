@@ -1185,6 +1185,22 @@ export function useChatLinkWorkspaces(): WorkspaceSummary[] {
  * preview and showing `children`; a path the session does not list shows
  * `unlisted` (default `children`).
  */
+/**
+ * Inline code that is only a file's name (`release-notes.md`), linked to the one
+ * artifact of that name this chat's session lists. Any other name, or a name two
+ * of its artifacts share, shows `unlisted`.
+ */
+function ArtifactNameCode({ name, sessionId, children, unlisted }: { name: string; sessionId: string; children: ReactNode; unlisted: ReactNode }) {
+	const workspaces = useChatLinkWorkspaces();
+	const href = useMemo(() => {
+		const paths = workspaces.flatMap((workspace) => workspace.sessions
+			.filter((session) => session.id === sessionId)
+			.flatMap((session) => (session.artifactFiles ?? []).filter((file) => file.path.split("/").at(-1) === name).map((file) => file.path)));
+		return paths.length === 1 ? artifactLinkForPath(`${sessionId}/${paths[0]}`, workspaces) : undefined;
+	}, [name, sessionId, workspaces]);
+	return useMemo(() => (href ? <MarkdownLink href={href}>{children}</MarkdownLink> : <>{unlisted}</>), [children, href, unlisted]);
+}
+
 export function ArtifactPathCode({ text, children, unlisted = children }: { text: string; children: ReactNode; unlisted?: ReactNode }) {
 	const workspaces = useChatLinkWorkspaces();
 	const href = artifactLinkForPath(text, workspaces);
@@ -1240,7 +1256,7 @@ function NamedPathChip({ named, children, className, ...props }: ComponentPropsW
 
 function InlineCode({ children, className, node }: { children?: ReactNode; className?: string; node?: HastElement }) {
 	const positions = excerptElementProps(node);
-	const { openSession, findDir } = useContext(OpenChatLink);
+	const { openSession, sessionId } = useContext(OpenChatLink);
 	const safeOrigin = useContext(SafeOriginContent);
 	const insideLink = useContext(InsideMarkdownLink);
 	const insideFileChip = useContext(InsideFileChip);
@@ -1269,6 +1285,10 @@ function InlineCode({ children, className, node }: { children?: ReactNode; class
 		if (text?.includes("/") && openSession) {
 			const fileName = text.replace(/[\\/]+$/, "").split(/[\\/]/).at(-1) || text;
 			return <ArtifactPathCode text={text} unlisted={code}><span {...positions} data-excerpt-block="">{fileName}</span></ArtifactPathCode>;
+		}
+		// A bare file name this session lists as an artifact reads as that artifact's chip.
+		if (text && openSession && sessionId && /^[^\s/\\]+\.[A-Za-z0-9]+$/.test(text)) {
+			return <ArtifactNameCode name={text} sessionId={sessionId} unlisted={code}><span {...positions} data-excerpt-kind="inline-code">{children}</span></ArtifactNameCode>;
 		}
 		const path = text ? explicitWorkspaceFilePath(text) : undefined;
 		return path ? <ChatPathMenu path={path}>{code}</ChatPathMenu> : code;
