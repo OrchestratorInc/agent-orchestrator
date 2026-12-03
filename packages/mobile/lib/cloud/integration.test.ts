@@ -342,6 +342,30 @@ describe("board actions on cloud rows", () => {
 			expect(await refusedDeps.attempts!.get("c")).toBeUndefined();
 		});
 
+		it("sends nothing when the phone can't keep the start's key", async () => {
+			const broken = new Error("disk full");
+			for (const attempts of [
+				{ ...memoryStore(), set: async () => { throw broken; } },
+				{ ...memoryStore(), get: async () => { throw broken; } },
+			]) {
+				const client = fileClient();
+				const error = await spawnCloudWorker(fileContext(client, { files: fileDeps({ attempts }) }), { projectId: "p1", harness: "codex", attachments: files, clientRequestId: "k" }).catch((cause: unknown) => cause);
+				expect((error as Error).message).toBe("The phone couldn't save this start, so nothing was sent. Try again.");
+				// No status: the page keeps the request id, so the next tap is the same start.
+				expect((error as { status?: number }).status).toBeUndefined();
+				expect(client.createSession).not.toHaveBeenCalled();
+			}
+		});
+
+		it("still starts when saving its progress fails after the key is kept", async () => {
+			const store = memoryStore();
+			let writes = 0;
+			const attempts = { ...store, set: async (id: string, attempt: CloudFileStartAttempt) => { writes += 1; if (writes > 1) throw new Error("disk full"); await store.set(id, attempt); } };
+			const client = fileClient();
+			await spawnCloudWorker(fileContext(client, { files: fileDeps({ attempts }) }), { projectId: "p1", harness: "codex", attachments: files, clientRequestId: "k" });
+			expect(client.sendMessage).toHaveBeenCalledTimes(1);
+		});
+
 		it("treats only dropped, timed-out, throttled and server failures as worth another try", () => {
 			expect(transientCloudFailure(offline())).toBe(true);
 			expect(transientCloudFailure(new CloudError("x", { status: 408 }))).toBe(true);

@@ -286,11 +286,22 @@ async function startChatWithFiles<Body extends CreateCloudStandaloneAgentInput, 
 
 	const attempts = deps.attempts ?? fallbackAttempts;
 	const requestId = start.key;
-	const kept = requestId === undefined ? undefined : await attempts.get(requestId).catch(() => undefined);
-	const attempt: CloudFileStartAttempt = kept ? { ...kept } : { key: newAttemptKey(requestId) };
+	let attempt: CloudFileStartAttempt = { key: newAttemptKey(requestId) };
+	if (requestId !== undefined) {
+		// Read and saved before anything goes out: a retried Start finds its key
+		// here, and without it would send the create under a new key and could
+		// start a second task. Nothing was sent yet, so the retry is safe.
+		try {
+			const kept = await attempts.get(requestId);
+			if (kept) attempt = { ...kept };
+			await attempts.set(requestId, attempt);
+		} catch (cause) {
+			throw new Error("The phone couldn't save this start, so nothing was sent. Try again.", { cause });
+		}
+	}
+	// Progress after that is best kept: losing it only sends a file again, never a second task.
 	const remember = async () => { if (requestId !== undefined) await attempts.set(requestId, attempt).catch(() => {}); };
 	const settle = async () => { if (requestId !== undefined) await attempts.delete(requestId).catch(() => {}); };
-	await remember();
 
 	let created: Created;
 	try {
