@@ -3,17 +3,9 @@ import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useMemo, useRe
 import { useTranslation } from "react-i18next";
 import { type Bot, botRepoInputs, useBots, useReplaceBotRepos, useUpdateBot } from "../../hooks/useBots";
 import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
+import type { MessageKey } from "../../i18n";
 import { apiErrorMessage } from "../../lib/api-client";
 import { BOT_CHARACTER_LABEL_KEYS, parseBotLook } from "../../lib/bot-palette";
-import {
-	BOT_ROLE_HINT_KEYS,
-	BOT_ROLE_LABEL_KEYS,
-	type BotRole,
-	botRoleOf,
-	botRoleWorksInSeveralRepos,
-	botSettingsWithRole,
-	NAMED_BOT_ROLES,
-} from "../../lib/bot-role";
 import {
 	answerSetup,
 	type BotSetupRecord,
@@ -22,29 +14,23 @@ import {
 	isLater,
 	openSetupStep,
 	reopenSetupStep,
-	setupRole,
 	setupSteps,
 } from "../../lib/bot-setup";
 import { cn } from "../../lib/utils";
 import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID } from "../../types/workspace";
 import { Button } from "../ui/button";
-import { Input } from "../ui/input";
 import { BotLookPopover } from "./BotLookPopover";
 import { useBotRepoAdding } from "./BotRepoAdder";
 
 const LETTERS = ["A", "B", "C", "D", "E", "F"];
 
-function useSetupQuestion(record: BotSetupRecord, step: BotSetupStep): string {
-	const { t } = useTranslation();
-	if (step === "role") return t("bots.setup.roleQuestion");
-	return botRoleWorksInSeveralRepos(setupRole(record)) ? t("bots.setup.reposQuestion") : t("bots.setup.repoQuestion");
-}
+/** The question each setup step asks. */
+const SETUP_QUESTION_KEYS = { repos: "bots.setup.reposQuestion" } as const satisfies Record<BotSetupStep, MessageKey>;
 
 function useSetupAnswer(record: BotSetupRecord, step: BotSetupStep): string {
 	const { t } = useTranslation();
 	const answer = record[step];
 	if (!answer || isLater(answer)) return t("bots.setup.later");
-	if ("role" in answer) return answer.role === "custom" && answer.text ? answer.text : t(BOT_ROLE_LABEL_KEYS[answer.role]);
 	return answer.names.join(", ");
 }
 
@@ -55,7 +41,7 @@ function SetupRecord({ record, step, onChange, disabled }: {
 	disabled?: boolean;
 }) {
 	const { t } = useTranslation();
-	const question = useSetupQuestion(record, step);
+	const question = t(SETUP_QUESTION_KEYS[step]);
 	const answer = useSetupAnswer(record, step);
 	return (
 		<li className="flex flex-col items-stretch gap-1.5" data-setup-record={step}>
@@ -104,8 +90,6 @@ type Choice = {
 	badge?: string;
 	/** Set on a choice that toggles (a repo): listed after the lettered choices, with a check box. */
 	checked?: boolean;
-	/** Opens a field for the user's own words. */
-	field?: { placeholder: string; onSubmit: (text: string) => void };
 	onChoose?: () => void;
 };
 
@@ -140,8 +124,7 @@ const choiceClass = (active: boolean) =>
 
 /**
  * One open question as a card of lettered choices. Answer by click, by the
- * letter key, or with the arrows and Enter. A choice with a field opens it in
- * place; Enter there saves it and Escape closes it. Choices that toggle (repos)
+ * letter key, or with the arrows and Enter. Choices that toggle (repos)
  * come after the lettered ones, under `listLabel`, with `listHint` below them.
  */
 function QuestionCard({ question, choices: given, busy, error, footer, listLabel, listHint }: {
@@ -158,12 +141,8 @@ function QuestionCard({ question, choices: given, busy, error, footer, listLabel
 	const choices = [...lettered, ...toggles];
 	const cardRef = useRef<HTMLDivElement>(null);
 	const [active, setActive] = useState(0);
-	const [fieldOpen, setFieldOpen] = useState<string>();
-	const [draft, setDraft] = useState("");
 	useEffect(() => {
 		setActive(0);
-		setFieldOpen(undefined);
-		setDraft("");
 		cardRef.current?.focus({ preventScroll: true });
 	}, [question]);
 
@@ -171,10 +150,6 @@ function QuestionCard({ question, choices: given, busy, error, footer, listLabel
 		const choice = choices[index];
 		if (!choice || busy) return;
 		setActive(index);
-		if (choice.field) {
-			setFieldOpen(choice.id);
-			return;
-		}
 		choice.onChoose?.();
 	};
 
@@ -211,38 +186,6 @@ function QuestionCard({ question, choices: given, busy, error, footer, listLabel
 						<li aria-hidden="true" className="px-2.5 pt-3 pb-1 text-xs font-medium text-muted-foreground">{listLabel}</li>
 					) : null;
 					const letter = LETTERS[index] ?? "";
-					if (choice.field && fieldOpen === choice.id) {
-						const submit = () => {
-							const text = draft.trim();
-							if (text) choice.field?.onSubmit(text);
-						};
-						return (
-							<li key={choice.id} className="flex items-center gap-3 px-2.5 py-1">
-								<span aria-hidden="true" className="flex size-6 shrink-0 items-center justify-center rounded-md border border-border text-xs font-medium text-muted-foreground">{letter}</span>
-								<Input
-									aria-label={choice.label}
-									autoFocus
-									value={draft}
-									maxLength={4096}
-									disabled={busy}
-									placeholder={choice.field.placeholder}
-									onChange={(event) => setDraft(event.target.value)}
-									onKeyDown={(event) => {
-										if (event.key === "Enter") {
-											event.preventDefault();
-											submit();
-										}
-										if (event.key === "Escape") {
-											event.preventDefault();
-											setFieldOpen(undefined);
-											cardRef.current?.focus();
-										}
-									}}
-									className="h-8"
-								/>
-							</li>
-						);
-					}
 					return (
 						<Fragment key={choice.id}>
 						{heading}
@@ -273,8 +216,8 @@ function QuestionCard({ question, choices: given, busy, error, footer, listLabel
 
 /**
  * A new bot's page while it is being set up: its look and name, a greeting,
- * then its questions one at a time (its role, then its repos),
- * each answered question kept as a record with Change. Answers save to the bot
+ * then its questions one at a time (every bot is an orchestrator, so only its
+ * repos), each answered question kept as a record with Change. Answers save to the bot
  * through the API and are never sent to it as messages. The last answer marks
  * the setup done, which turns the page into the bot's chat.
  */
@@ -290,8 +233,6 @@ export function BotSetup({ bot, record, onRecord }: {
 	const { data: workspaces = [] } = useWorkspaceQuery();
 	const [error, setError] = useState<string>();
 	const step = openSetupStep(record);
-	// Only the question's wording depends on the role: every bot can pick several repos.
-	const coordinates = botRoleWorksInSeveralRepos(setupRole(record));
 	const busy = update.isPending || replaceRepos.isPending;
 	const { character } = parseBotLook(bot.color);
 
@@ -317,17 +258,6 @@ export function BotSetup({ bot, record, onRecord }: {
 		}
 	};
 
-	const pickRole = (role: BotRole, text?: string) =>
-		save(
-			() => update.mutateAsync({ botId: bot.id, settings: botSettingsWithRole(bot, role, text) }),
-			() => answerSetup(record, "role", text ? { role, text } : { role }),
-		);
-	// Add later leaves the role unset, clearing one picked before a Change.
-	const roleLater = () =>
-		save(
-			() => (botRoleOf(bot).role ? update.mutateAsync({ botId: bot.id, settings: botSettingsWithRole(bot, undefined) }) : Promise.resolve()),
-			() => answerSetup(record, "role", { later: true }),
-		);
 	const nameOf = (path: string) =>
 		bot.repos.find((repo) => repo.path === path)?.name
 		?? [...candidates, ...added].find((repo) => repo.path === path)?.name
@@ -340,7 +270,7 @@ export function BotSetup({ bot, record, onRecord }: {
 			}),
 			() => answerSetup(record, "repos", { names: paths.map(nameOf) }),
 		);
-	// Add later leaves the bot with no repo, clearing ones picked before a Change, as the role's does.
+	// Add later leaves the bot with no repo, clearing ones picked before a Change.
 	const reposLater = () =>
 		save(
 			() => (bot.repos.length > 0 ? replaceRepos.mutateAsync({ botId: bot.id, repos: [] }) : Promise.resolve()),
@@ -354,18 +284,7 @@ export function BotSetup({ bot, record, onRecord }: {
 
 	let choices: Choice[] = [];
 	let footer: ReactNode;
-	if (step === "role") {
-		choices = [
-			...NAMED_BOT_ROLES.map((role): Choice => ({
-				id: role,
-				label: t(BOT_ROLE_LABEL_KEYS[role]),
-				hint: t(BOT_ROLE_HINT_KEYS[role]),
-				onChoose: () => void pickRole(role),
-			})),
-			{ id: "custom", label: t("bots.setup.other"), field: { placeholder: t("bots.setup.otherPlaceholder"), onSubmit: (text) => void pickRole("custom", text) } },
-			{ id: "later", label: t("bots.setup.later"), onChoose: () => void roleLater() },
-		];
-	} else if (step === "repos") {
+	if (step === "repos") {
 		const shown = [...candidates, ...added.filter((repo) => !candidates.some((candidate) => candidate.path === repo.path)).map((repo) => ({ ...repo, lastUsed: false }))];
 		choices = [
 			{ id: "folder", label: t("bots.repos.openFolder"), onChoose: adding.openFolder },
@@ -407,13 +326,13 @@ export function BotSetup({ bot, record, onRecord }: {
 					<BotSetupRecords record={record} disabled={busy} onChange={(answered) => onRecord(reopenSetupStep(record, answered))} />
 					{step ? (
 						<QuestionCard
-							question={step === "role" ? t("bots.setup.roleQuestion") : coordinates ? t("bots.setup.reposQuestion") : t("bots.setup.repoQuestion")}
+							question={t(SETUP_QUESTION_KEYS[step])}
 							choices={choices}
 							busy={busy}
 							error={error}
 							footer={footer}
-							listLabel={step === "repos" ? t("bots.setup.yourRepos") : undefined}
-							listHint={step === "repos" && picked.length > 0 ? t("bots.setup.pickMore") : undefined}
+							listLabel={t("bots.setup.yourRepos")}
+							listHint={picked.length > 0 ? t("bots.setup.pickMore") : undefined}
 						/>
 					) : null}
 					{adding.elements}

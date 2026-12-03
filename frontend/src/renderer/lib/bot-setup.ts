@@ -1,19 +1,17 @@
 import { useCallback, useSyncExternalStore } from "react";
 import type { Bot } from "../hooks/useBots";
-import type { BotRole } from "./bot-role";
 
 /**
  * A new bot's setup on its page: questions asked one at a time, each answer
- * kept as a record in the thread. The answers themselves are saved through the
- * bots API; this keeps which questions were answered and how they read, per
- * bot on this machine, so a bot left half-answered reopens on the open one.
+ * kept as a record in the thread. Every bot is an orchestrator, so the only
+ * question is its repos. The answers themselves are saved through the bots
+ * API; this keeps which questions were answered and how they read, per bot on
+ * this machine, so a bot left half-answered reopens on the open one.
  */
-export type BotSetupStep = "role" | "repos";
+export type BotSetupStep = "repos";
 export type BotSetupLater = { later: true };
-export type BotSetupRoleAnswer = BotSetupLater | { role: BotRole; text?: string };
 export type BotSetupReposAnswer = BotSetupLater | { names: string[] };
 export type BotSetupRecord = {
-	role?: BotSetupRoleAnswer;
 	repos?: BotSetupReposAnswer;
 	done?: boolean;
 };
@@ -22,14 +20,9 @@ export function isLater(answer: object | undefined): answer is BotSetupLater {
 	return Boolean(answer && "later" in answer);
 }
 
-/** The role the setup's answer picked, if it picked one. */
-export function setupRole(record: BotSetupRecord): BotRole | undefined {
-	return record.role && !isLater(record.role) ? record.role.role : undefined;
-}
-
 /** The questions this setup asks, in order. */
 export function setupSteps(_record: BotSetupRecord): BotSetupStep[] {
-	return ["role", "repos"];
+	return ["repos"];
 }
 
 /** The first question not answered yet; none once setup is done. */
@@ -51,18 +44,13 @@ export function reopenSetupStep(record: BotSetupRecord, step: BotSetupStep): Bot
 	return next;
 }
 
-/** A record saved before Specialist was dropped: its job question and role. */
-type StoredBotSetupRecord = Omit<BotSetupRecord, "role"> & {
-	role?: BotSetupLater | { role: string; text?: string };
-	job?: BotSetupLater | { text: string };
-};
+/** A record saved while setup still asked a role (and, before that, a job). */
+type StoredBotSetupRecord = BotSetupRecord & { role?: unknown; job?: unknown };
 
-/** Reads a saved Specialist answer as Something else, in the job's words. */
-function withoutSpecialist({ job, ...record }: StoredBotSetupRecord): BotSetupRecord {
-	const role = record.role;
-	if (!role || isLater(role) || role.role !== "specialist") return record as BotSetupRecord;
-	const text = job && !isLater(job) ? job.text : role.text;
-	return { ...record, role: text ? { role: "custom", text } : { later: true } };
+/** Drops the role and job answers older records kept: neither is asked now. */
+function withoutRole({ role: _role, job: _job, ...record }: StoredBotSetupRecord): BotSetupRecord {
+	if (record.done === false && record.repos) record.done = true;
+	return record;
 }
 
 const STORAGE_PREFIX = "ao.bots.setup.";
@@ -73,7 +61,7 @@ function parse(raw: string | null): BotSetupRecord | undefined {
 	if (!raw) return undefined;
 	try {
 		const value: unknown = JSON.parse(raw);
-		return value && typeof value === "object" && !Array.isArray(value) ? withoutSpecialist(value as StoredBotSetupRecord) : undefined;
+		return value && typeof value === "object" && !Array.isArray(value) ? withoutRole(value as StoredBotSetupRecord) : undefined;
 	} catch {
 		return undefined;
 	}

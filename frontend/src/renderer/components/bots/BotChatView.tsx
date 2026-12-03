@@ -8,7 +8,6 @@ import { useBotsExperience } from "../../hooks/useBotsExperience";
 import { useSettings } from "../../hooks/useSettings";
 import { useWorkspaceSession } from "../../hooks/useWorkspaceQuery";
 import { isBotChatItemVisible } from "../../lib/bot-chat";
-import { botRoleOf } from "../../lib/bot-role";
 import { useBotSetupRecord } from "../../lib/bot-setup";
 import { apiErrorMessage } from "../../lib/api-client";
 import { SessionChatSurface } from "../chat/SessionChatSurface";
@@ -102,7 +101,7 @@ function Notice({ children, alert }: { children: string; alert?: boolean }) {
 /**
  * A bot's chat: the ordinary chat view on the bot's home session, under a
  * header with the bot's mascot, name and repos. A new bot (no messages, no
- * role) first shows its setup page, with the sidebar out of the way: its
+ * repos) first shows its setup page, with the sidebar out of the way: its
  * questions, answered in place and saved to the bot, never sent to it. Once
  * setup is done the page is the chat, with the answers at the top of the
  * thread, a small overview card at the right, and the details in the same
@@ -137,9 +136,9 @@ export function BotChatView({ botId, panelOpen, onPanelOpenChange }: {
 	const lastMessage = useBotLastMessage(enabled && homeSessionId ? homeSessionId : undefined);
 	const update = useUpdateBot();
 	const [setupRecord, setSetupRecord] = useBotSetupRecord(bot?.id);
-	// A bot with no messages and no role is new: it is set up on its page. One
+	// A bot with no messages and no repos is new: it is set up on its page. One
 	// with a setup record follows that record until its setup is done.
-	const isNew = Boolean(bot && !botRoleOf(bot).role) && lastMessage.isSuccess && !lastMessage.data;
+	const isNew = Boolean(bot && bot.repos.length === 0) && lastMessage.isSuccess && !lastMessage.data;
 	const setupActive = Boolean(bot) && (setupRecord ? !setupRecord.done : isNew);
 	const setupUnknown = Boolean(bot) && !setupRecord && lastMessage.isPending;
 	useEffect(() => {

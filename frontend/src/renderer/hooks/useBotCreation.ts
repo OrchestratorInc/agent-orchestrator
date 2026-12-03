@@ -19,11 +19,12 @@ export function useOpenBot() {
 
 /**
  * Quick create: a bot with defaults (the next "Bot N", the next unused colour,
- * the default agent), then its page, where it asks its role and repos. The API
+ * the default agent), then its page, where it asks its repos. The API
  * takes a while (it starts the bot's home session), so the sidebar shows a
  * Creating… row at once and more bots can be started meanwhile; each takes
  * a name and colour none of the others has. The new bot's page opens only if
- * the user is still where they started it.
+ * the user is still where they started it: `startedAt` is the location at the
+ * click, taken before anything is awaited (by default, when this is called).
  */
 export function useQuickCreateBot() {
 	const { t } = useTranslation();
@@ -38,7 +39,7 @@ export function useQuickCreateBot() {
 		setErrorState(message);
 		if (message) useUiStore.getState().showGlobalToast(message, undefined, { tone: "error" });
 	};
-	const quickCreate = async (): Promise<Bot | undefined> => {
+	const quickCreate = async (startedAt = router.state?.location.href): Promise<Bot | undefined> => {
 		setError(undefined);
 		// Readiness may still be loading when + is pressed early: wait for it.
 		const agent = await defaultAgent.resolve().catch(() => "");
@@ -46,7 +47,6 @@ export function useQuickCreateBot() {
 			setError(t("bots.noAgent"));
 			return undefined;
 		}
-		const startedAt = router.state?.location.href;
 		const key = crypto.randomUUID();
 		try {
 			const bots = await queryClient.fetchQuery({ ...botsQueryOptions, staleTime: 0 });
@@ -87,15 +87,18 @@ export function useQuickCreateBot() {
  */
 export function useStartBotCreation() {
 	const queryClient = useQueryClient();
+	const router = useRouter();
 	const quick = useQuickCreateBot();
 	const start = async () => {
+		// Where the user clicked, before any wait: moving on meanwhile keeps them there.
+		const startedAt = router.state?.location.href;
 		const bots = await queryClient.fetchQuery({ ...botsQueryOptions, staleTime: 0 }).catch(() => undefined);
 		const creating = useBotPendingStore.getState().creating.length > 0;
 		if (!creating && (!bots || bots.length === 0)) {
 			openBotOnboarding();
 			return;
 		}
-		await quick.quickCreate();
+		await quick.quickCreate(startedAt);
 	};
 	return { start, error: quick.error };
 }
