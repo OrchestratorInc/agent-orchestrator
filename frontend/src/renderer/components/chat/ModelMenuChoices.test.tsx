@@ -371,4 +371,32 @@ describe("ModelMenuChoices", () => {
 		rerender(renderList(loaded));
 		expect(screen.getByRole("menuitemradio", { name: "GPT X" })).toHaveFocus();
 	});
+
+	it("falls back focus to the header when an async catalog replaces the focused row with only disabled models", () => {
+		const placeholder = [{ id: "agy ", label: "Default", disabled: false }];
+		const unavailableOnly = [{ id: "agy old", label: "Old Model", disabled: true }];
+		const renderList = (models: { id: string; label: string; disabled: boolean }[]) => (
+			<ModelMenuChoices
+				models={models}
+				browse={models}
+				browseKey="agy"
+				searchable
+				header={<button type="button" tabIndex={0}>AGY</button>}
+				onBrowseStep={() => true}
+			>
+				{(matches) => matches.map((model) => (
+					<button key={model.id} type="button" role="menuitemradio" data-disabled={model.disabled ? "" : undefined}>
+						{model.label}
+					</button>
+				))}
+			</ModelMenuChoices>
+		);
+		const { rerender } = render(renderList(placeholder));
+		const defaultRow = screen.getByRole("menuitemradio", { name: "Default" });
+		act(() => defaultRow.focus());
+		expect(defaultRow).toHaveFocus();
+
+		rerender(renderList(unavailableOnly));
+		expect(screen.getByRole("button", { name: "AGY" })).toHaveFocus();
+	});
 });

@@ -222,7 +222,7 @@ export function ModelMenuChoices<T extends { id: string; label: string }>({
 		const target = scroller?.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]:not([data-disabled])')
 			?? scroller?.querySelector<HTMLElement>('[role^="menuitem"]:not([data-disabled])');
 		if (target) target.focus();
-		else if (stepped) {
+		else {
 			listFocusedRef.current = false;
 			focusHeader();
 		}
