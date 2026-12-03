@@ -241,6 +241,7 @@ func writeBotError(w http.ResponseWriter, r *http.Request, err error) {
 
 func botAPIError(err error) error {
 	var typed *apierr.Error
+	var notReady *botsvc.RepoNotReadyError
 	var incomplete *botsvc.IncompleteBotError
 	switch {
 	case errors.As(err, &incomplete):
@@ -258,6 +259,8 @@ func botAPIError(err error) error {
 		return apierr.Conflict("BOT_REPO_NAME_EXISTS", err.Error(), nil)
 	case errors.Is(err, domain.ErrBotRepoPathExists):
 		return apierr.Conflict("BOT_REPO_PATH_EXISTS", err.Error(), nil)
+	case errors.As(err, &notReady):
+		return apierr.Conflict("BOT_REPO_NOT_READY", err.Error(), map[string]any{"path": notReady.Path, "gaps": notReady.Gaps})
 	case errors.Is(err, domain.ErrInvalidBotName),
 		errors.Is(err, domain.ErrInvalidBotColor),
 		errors.Is(err, domain.ErrInvalidBotObjective),

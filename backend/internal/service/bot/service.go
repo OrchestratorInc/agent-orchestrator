@@ -79,6 +79,9 @@ type Deps struct {
 	Repos    RepoInspector
 	Folders  Folders
 	Logger   *slog.Logger
+	// GH runs the gh CLI in a folder when a GitHub remote is created. Nil
+	// runs the real gh.
+	GH func(ctx context.Context, dir string, args ...string) (string, error)
 	// Clock and NewID default to the wall clock and random UUIDs.
 	Clock func() time.Time
 	NewID func() string
@@ -90,6 +93,7 @@ type Service struct {
 	sessions Sessions
 	repos    RepoInspector
 	folders  Folders
+	git      folderGit
 	logger   *slog.Logger
 	clock    func() time.Time
 	newID    func() string
@@ -102,6 +106,7 @@ func New(deps Deps) *Service {
 		sessions: deps.Sessions,
 		repos:    deps.Repos,
 		folders:  deps.Folders,
+		git:      folderGit{gh: deps.GH},
 		logger:   deps.Logger,
 		clock:    deps.Clock,
 		newID:    deps.NewID,
@@ -117,6 +122,9 @@ func New(deps Deps) *Service {
 	}
 	if s.repos == nil {
 		s.repos = GitRepos{}
+	}
+	if s.git.gh == nil {
+		s.git.gh = ghOutput
 	}
 	return s
 }
@@ -492,9 +500,16 @@ func (s *Service) resolveRepos(ctx context.Context, botID domain.BotID, existing
 	for _, repo := range existing {
 		byName[repo.Name] = repo
 	}
+	held := make(map[string]bool, len(existing))
+	for _, repo := range existing {
+		held[filepath.Clean(repo.Path)] = true
+	}
 	taken := make(map[string]bool, len(in))
 	out := make([]domain.BotRepo, 0, len(in))
 	for _, input := range in {
+		if err := s.checkReady(ctx, input.Path, held); err != nil {
+			return nil, err
+		}
 		facts, err := s.repos.InspectRepo(ctx, input.Path)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %s: %w", domain.ErrInvalidBotRepo, input.Path, err)
@@ -527,6 +542,30 @@ func (s *Service) resolveRepos(ctx context.Context, botID domain.BotID, existing
 		out = append(out, repo)
 	}
 	return out, nil
+}
+
+// repoReadiness is the add-time check: a folder joins a bot only once it is
+// a Git repo with a commit and an origin. GitRepos has it; an inspector
+// without it (a test fake) skips the check.
+type repoReadiness interface {
+	RepoGaps(ctx context.Context, path string) ([]RepoGapID, error)
+}
+
+// checkReady refuses a new folder that still has gaps. A repo the bot already
+// holds is kept as it is, even if it was added before this check existed.
+func (s *Service) checkReady(ctx context.Context, path string, held map[string]bool) error {
+	readiness, ok := s.repos.(repoReadiness)
+	if !ok || held[filepath.Clean(strings.TrimSpace(path))] {
+		return nil
+	}
+	gaps, err := readiness.RepoGaps(ctx, path)
+	if err != nil {
+		return fmt.Errorf("%w: %s: %w", domain.ErrInvalidBotRepo, path, err)
+	}
+	if len(gaps) > 0 {
+		return &RepoNotReadyError{Path: filepath.Clean(strings.TrimSpace(path)), Gaps: gaps}
+	}
+	return nil
 }
 
 var repoNameUnsafe = regexp.MustCompile(`[^A-Za-z0-9._-]+`)

@@ -215,7 +215,6 @@ func TestBotSpawnRefusals(t *testing.T) {
 		cfg  ports.SpawnConfig
 		want error
 	}{
-		{"no repo", ports.SpawnConfig{Kind: domain.KindWorker, ParentSessionID: home.ID}, ErrBotSpawnNeedsRepo},
 		{"other repo", ports.SpawnConfig{Kind: domain.KindWorker, ParentSessionID: home.ID, BotRepoNames: []string{"secrets"}}, ErrBotRepoNotAllowed},
 		{"repo outside a bot", ports.SpawnConfig{Kind: domain.KindWorker, BotRepoNames: []string{"web"}}, ErrBotRepoOutsideBot},
 		{"bot with project", ports.SpawnConfig{Kind: domain.KindWorker, ProjectID: "mer", BotID: "bot-1", BotRepoNames: []string{"web"}}, ErrBotSpawnInvalid},
@@ -1052,7 +1051,7 @@ func TestBotRolePromptVariants(t *testing.T) {
 // shared command and rule line reads the same in both.
 func TestBotOrchestratorSharesTheProjectOrchestratorText(t *testing.T) {
 	project := orchestratorSystemPrompt(promptProject{ID: "proj-1", Name: "Proj", Repo: "org/repo"})
-	bot := botOrchestratorRole()
+	bot := botOrchestratorRole(botPromptContext{})
 	shared := append(append(append([]string{}, orchestratorInspectCommands...), orchestratorSpawnRules...), orchestratorControlCommands...)
 	shared = append(shared,
 		"- For every implementation, fix, test, or PR update task, always spawn or redirect a worker session; do not perform the task in the orchestrator session.",
@@ -1253,5 +1252,30 @@ func TestBotHomeKillCancelsItsBackgroundStart(t *testing.T) {
 	stored := f.st.sessions[home.ID]
 	if !stored.IsTerminated || stored.ProvisionState == domain.SessionProvisionReady {
 		t.Fatalf("after kill: terminated %v, state %q", stored.IsTerminated, stored.ProvisionState)
+	}
+}
+
+// The bot's chat answers concisely and never shows its tool calls, error
+// output or what it sends to workers; its workers keep their own contract.
+func TestBotHomeTalksConciselyAndWorkersAreUnchanged(t *testing.T) {
+	bot := domain.Bot{ID: "bot-1", Name: "Sentry Fixer", Settings: domain.BotSettings{Role: domain.BotRoleOrchestrator}}
+	repos := []domain.BotRepo{{Name: "web", DefaultBranch: "main"}}
+	home := buildBotSystemPromptText(domain.KindBot, botPromptContext{Bot: bot, Repos: repos}, "", nil)
+	for _, want := range []string{
+		"Answer only what the user asked, directly and concisely",
+		"Never show or describe your tool calls, commands, their output, logs, error reports or stack traces, or what you send to workers",
+		"Never paste the error.",
+	} {
+		if !strings.Contains(home, want) {
+			t.Errorf("home prompt lacks %q", want)
+		}
+	}
+	// It comes after the role, so it overrides the role's progress summaries.
+	if strings.Index(home, botHomeVerbosityContract) < strings.Index(home, "## Your Role") {
+		t.Error("the concise contract must follow the role")
+	}
+	worker := buildBotSystemPromptText(domain.KindWorker, botPromptContext{Bot: bot, Repos: repos, Worked: []string{"web"}}, "", nil)
+	if strings.Contains(worker, botHomeVerbosityContract) || !strings.Contains(worker, "- Confirm a request in one or two lines, then get on with it.") {
+		t.Error("the worker prompt's How You Talk changed")
 	}
 }

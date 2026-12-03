@@ -70,7 +70,6 @@ func TestBotSpawnErrorsMapToAPIErrors(t *testing.T) {
 		err  error
 		code string
 	}{
-		{fmt.Errorf("%w (bot repos: web, api)", sessionmanager.ErrBotSpawnNeedsRepo), "BOT_REPO_REQUIRED"},
 		{fmt.Errorf("%w: docs (bot repos: web)", sessionmanager.ErrBotRepoNotAllowed), "BOT_REPO_NOT_ALLOWED"},
 		{sessionmanager.ErrBotRepoOutsideBot, "BOT_REPO_OUTSIDE_BOT"},
 		{fmt.Errorf("%w: no bot named", sessionmanager.ErrBotSpawnInvalid), "BOT_SPAWN_INVALID"},

@@ -612,3 +612,52 @@ func TestSymlinkedSessionFolderIsRefused(t *testing.T) {
 		t.Fatalf("worktree placed outside the root: %v", err)
 	}
 }
+
+// A scratch folder is torn down by the scratch workspace, which does not read
+// Track's record, so ReleaseOwned first removes what Orchestrator made and the
+// record itself, keeping any entry the agent wrote inside.
+func TestReleaseOwnedRemovesWhatTrackRecorded(t *testing.T) {
+	w := New(filepath.Join(t.TempDir(), "bots"))
+	folder, _ := w.SessionDir("bot-1", "s-1")
+	if err := os.MkdirAll(folder, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Track(folder, func() error {
+		if err := os.MkdirAll(filepath.Join(folder, ".claude", "skills", "x"), 0o750); err != nil {
+			return err
+		}
+		return os.MkdirAll(filepath.Join(folder, ".agents"), 0o750)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	notes := filepath.Join(folder, ".claude", "notes.md")
+	if err := os.WriteFile(notes, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.ReleaseOwned(folder); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(folder, ".agents")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf(".agents should be gone: %v", err)
+	}
+	if _, err := os.Stat(notes); err != nil {
+		t.Fatalf("the agent's file inside .claude was removed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(folder, ownedFile)); err != nil {
+		t.Fatalf("the record must stay while .claude is kept: %v", err)
+	}
+
+	if err := os.Remove(notes); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.ReleaseOwned(folder); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("folder still holds %v", entries)
+	}
+}

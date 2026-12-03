@@ -180,3 +180,50 @@ func preparedPaths(folder string) (map[string]bool, error) {
 	}
 	return paths, nil
 }
+
+// ReleaseOwned removes, from a session folder that holds no repos, every
+// top-level entry Track recorded Orchestrator made, and then the record
+// itself, so a scratch teardown that follows sees only the agent's own files.
+// An entry the agent wrote inside of is kept whole, and so is the record while
+// anything it lists is still there.
+func (w *Workspace) ReleaseOwned(folder string) error {
+	if err := w.inside(folder); err != nil {
+		return err
+	}
+	o, err := readOwned(folder)
+	if err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(folder)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	kept := false
+	for _, entry := range entries {
+		name := entry.Name()
+		if !o.Files[name] {
+			continue
+		}
+		stray, err := o.stray(folder, name)
+		if err != nil {
+			return err
+		}
+		if stray != "" {
+			kept = true
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(folder, name)); err != nil {
+			return err
+		}
+	}
+	if kept {
+		return nil
+	}
+	if err := os.Remove(filepath.Join(folder, ownedFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
