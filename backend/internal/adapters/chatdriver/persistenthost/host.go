@@ -384,6 +384,13 @@ func ConnectOrStart(ctx context.Context, cfg Config) (*Transport, error) {
 		return nil, atCause(errid.ChatdriverPersistenthostStartRequestCheckCauses, errid.ChatdriverPersistenthostCauseInvalidRequest,
 			errors.New("chat host start requires an absolute workdir"))
 	}
+	// A host that lost its descriptor still holds the session's provider: a
+	// Codex app-server keeps its thread's writer, so a second host cannot resume
+	// the thread. Nothing can attach to it, so stop it before starting another.
+	if err := stopOrphanHosts(cfg.DataDir, cfg.SessionID); err != nil {
+		return nil, atCause(errid.ChatdriverPersistenthostExistingHostAttachCauses, errid.ChatdriverPersistenthostCauseOwnershipInconclusive,
+			fmt.Errorf("%w: %w", ErrOwnershipInconclusive, err))
+	}
 	if cfg.Prepare != nil {
 		prepared, err := cfg.Prepare(ctx)
 		if err != nil {
@@ -522,7 +529,107 @@ func Reconcile(ctx context.Context, dataDir string, keep map[string]struct{}) er
 			errs = append(errs, fmt.Errorf("reap chat host %s: %w", sessionID, shutdownErr))
 		}
 	}
+	// Hosts no descriptor names, kept session or not, are unreachable leftovers
+	// of an earlier daemon. Stop them before sessions resume onto new hosts.
+	errs = append(errs, stopOrphanHosts(dataDir, ""))
 	return errors.Join(errs...)
+}
+
+// orphanHostMinAge spares an unnamed host this young: it may still be
+// starting, before it takes its launch lock.
+var orphanHostMinAge = startupTimeout
+
+// hostProcess is a live chat host found in the process table.
+type hostProcess struct {
+	pid       int
+	sessionID string
+	age       time.Duration
+}
+
+// stopOrphanHosts stops the live chat hosts serving dataDir that neither the
+// descriptor nor the launch lock of their session names, for sessionID or, when
+// it is "", for every session. Such a host lost its descriptor, or another host
+// replaced it, so nothing can attach to it or shut it down, yet it keeps its
+// provider running.
+func stopOrphanHosts(dataDir, sessionID string) error {
+	hosts, err := listHostProcesses(dataDir)
+	if err != nil {
+		return fmt.Errorf("list chat hosts: %w", err)
+	}
+	var errs []error
+	for _, h := range hosts {
+		if (sessionID != "" && h.sessionID != sessionID) || h.age < orphanHostMinAge || namesHost(dataDir, h.sessionID, h.pid) {
+			continue
+		}
+		if err := stopHostTree(h.pid); err != nil {
+			errs = append(errs, fmt.Errorf("stop orphan chat host %s (pid %d): %w", h.sessionID, h.pid, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// namesHost reports whether the session's descriptor or launch lock names pid.
+// Ownership files that exist but cannot be read are never proof of an orphan.
+func namesHost(dataDir, sessionID string, pid int) bool {
+	d, err := readDescriptor(dataDir, sessionID)
+	if (err == nil && d.PID == pid) || (err != nil && !errors.Is(err, os.ErrNotExist)) {
+		return true
+	}
+	path, err := lockPath(dataDir, sessionID)
+	if err != nil {
+		return true
+	}
+	owner, err := os.ReadFile(path) //nolint:gosec // AO-owned path derived from validated session id.
+	if err != nil {
+		return !errors.Is(err, os.ErrNotExist)
+	}
+	return strings.TrimSpace(string(owner)) == strconv.Itoa(pid)
+}
+
+// parseHostProcesses reads `ps -o pid=,etime=,command=` output for the hosts
+// serving dataDir. A host's arguments begin `chat-host <session> <data dir>`;
+// the packaged ao-chat-host binary's name ends in that `chat-host`.
+func parseHostProcesses(ps, dataDir string, self int) []hostProcess {
+	var hosts []hostProcess
+	for _, line := range strings.Split(ps, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 3 {
+			continue
+		}
+		pid, err := strconv.Atoi(fields[0])
+		if err != nil || pid <= 1 || pid == self {
+			continue
+		}
+		_, args, found := strings.Cut(line, "chat-host ")
+		sessionID, rest, _ := strings.Cut(args, " ")
+		if !found || sessionID == "" || !strings.HasPrefix(rest, dataDir+" ") {
+			continue
+		}
+		hosts = append(hosts, hostProcess{pid: pid, sessionID: sessionID, age: parseElapsed(fields[1])})
+	}
+	return hosts
+}
+
+// parseElapsed reads ps's `[[dd-]hh:]mm:ss` elapsed time. Anything else reads
+// as zero, which spares the host.
+func parseElapsed(s string) time.Duration {
+	days := 0
+	if d, rest, ok := strings.Cut(s, "-"); ok {
+		n, err := strconv.Atoi(d)
+		if err != nil {
+			return 0
+		}
+		days, s = n, rest
+	}
+	seconds := 0
+	for _, part := range strings.Split(s, ":") {
+		n, err := strconv.Atoi(part)
+		if err != nil {
+			return 0
+		}
+		seconds = seconds*60 + n
+	}
+	return time.Duration(days*86400+seconds) * time.Second
 }
 
 func attach(ctx context.Context, d Descriptor, reconnected bool) (*Transport, error) {
@@ -641,7 +748,16 @@ func readShutdownDescriptor(ctx context.Context, dataDir, sessionID string) (Des
 	return readDescriptorContext(ctx, dataDir, sessionID)
 }
 
+// shutdown stops the host the descriptor names, then any host it does not: a
+// session that is killed, archived or ended keeps no provider running.
 func shutdown(ctx context.Context, dataDir, sessionID string, quick bool) error {
+	if err := shutdownNamedHost(ctx, dataDir, sessionID, quick); err != nil {
+		return err
+	}
+	return stopOrphanHosts(dataDir, sessionID)
+}
+
+func shutdownNamedHost(ctx context.Context, dataDir, sessionID string, quick bool) error {
 	d, err := readShutdownDescriptor(ctx, dataDir, sessionID)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
