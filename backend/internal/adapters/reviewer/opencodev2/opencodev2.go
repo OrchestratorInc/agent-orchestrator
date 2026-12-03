@@ -362,9 +362,14 @@ func reviewerPermissions(taskPromptRoot string) []permissionRule {
 		"git diff *--output*",
 		"git log *--output*",
 		"git show *--output*",
-		// These run the repository's configured conversion commands.
-		"git cat-file *--filters*",
-		"git cat-file *--textconv*",
+		// cat-file's --textconv and --filters run the repository's configured
+		// conversion commands, and git also accepts any unambiguous prefix of
+		// them, so every long option is denied; -p, -t, -s, and -e remain.
+		// Quotes, escapes, and expansions could build a long option the
+		// shell would pass on, so they are denied too.
+		"git cat-file *--*",
+		"git cat-file *\"*", "git cat-file *'*", "git cat-file *$*", "git cat-file *{*",
+		"git cat-file *[*", "git cat-file *-/*",
 	} {
 		rules = append(rules, permissionRule{Action: "shell", Resource: resource, Effect: "deny"})
 	}

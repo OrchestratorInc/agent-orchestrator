@@ -103,7 +103,7 @@ func TestOpenCodeV2PromptListsPermittedShellCommands(t *testing.T) {
 		"Your shell runs only these read commands",
 		"`base.sha` in `gh api repos/{owner}/{repo}/pulls/{number}`",
 		"only `--paginate` and `--jq <expression>` (or `-q`), with no quotes",
-		"`git rev-parse`, `git merge-base`, `git rev-list`, `git cat-file`, and `git ls-tree`",
+		"`git rev-parse`, `git merge-base`, `git rev-list`, `git cat-file` (`-p`, `-t`, `-s`, or `-e` only), and `git ls-tree`",
 		"no `git -C` or `git --no-pager`",
 		"without pipes, redirections (including `2>&1`), chaining, or environment assignments",
 		"such as `gh pr view`",

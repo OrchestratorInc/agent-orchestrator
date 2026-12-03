@@ -71,7 +71,7 @@ func reviewShellText(spec LaunchSpec) string {
 	return `
 Your shell runs only these read commands; use the read, glob, and grep tools for files:
 - ` + "`gh api repos/{owner}/{repo}/...`" + ` for PR metadata. The base commit is ` + "`base.sha`" + ` in ` + "`gh api repos/{owner}/{repo}/pulls/{number}`" + `. After the endpoint you may add only ` + "`--paginate`" + ` and ` + "`--jq <expression>`" + ` (or ` + "`-q`" + `), with no quotes, for example ` + "`gh api repos/{owner}/{repo}/pulls/{number}/files --paginate --jq .[].filename`" + `.
-- ` + "`git diff`, `git log`, `git show`, `git status`, `git rev-parse`, `git merge-base`, `git rev-list`, `git cat-file`, and `git ls-tree`" + `, with the subcommand first: no ` + "`git -C`" + ` or ` + "`git --no-pager`" + `.
+- ` + "`git diff`, `git log`, `git show`, `git status`, `git rev-parse`, `git merge-base`, `git rev-list`, `git cat-file` (`-p`, `-t`, `-s`, or `-e` only), and `git ls-tree`" + `, with the subcommand first: no ` + "`git -C`" + ` or ` + "`git --no-pager`" + `.
 Run each one alone, without pipes, redirections (including ` + "`2>&1`" + `), chaining, or environment assignments. Every other command, such as ` + "`gh pr view`" + `, ` + "`ls`" + `, ` + "`cat`" + `, or ` + "`head`" + `, is denied; use an allowed command instead of retrying a denied one. The submit commands below are the only pipelines allowed.
 `
 }
