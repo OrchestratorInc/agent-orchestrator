@@ -1,5 +1,6 @@
 import { ChevronDown } from "@/components/app-icons";
 import type { TFunction } from "i18next";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ApprovalDecision, ApprovalMode, PendingApproval } from "../../lib/approvals";
 import { offersSiteRule } from "../../lib/approval-site-rule";
@@ -9,15 +10,12 @@ import {
 	DropdownMenu,
 	DropdownMenuContent,
 	DropdownMenuItem,
-	DropdownMenuLabel,
-	DropdownMenuRadioGroup,
-	DropdownMenuRadioItem,
 	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 } from "../ui/dropdown-menu";
-import { useSessionApprovalMode } from "./ApprovalModeMenu";
+import { ApprovalModeMenuItems, ApprovalModeMenuRow, useSessionApprovalMode, type ApprovalModeMenuLook } from "./ApprovalModeMenu";
 
-const MODES: ApprovalMode[] = ["off", "risky", "every-submit"];
+const MODES: ApprovalMode[] = ["risky", "every-submit", "off"];
 
 /** "shop.example" for "https://shop.example"; the value itself when it is not a URL. */
 export function siteHost(site: string): string {
@@ -65,12 +63,19 @@ export function ApprovalAllowButton({
 	const { t } = useTranslation();
 	const siteRule = siteRuleInMenu && offersSiteRule(request);
 	const modes = request.kind !== "credential-use";
-	const { mode, choose } = useSessionApprovalMode(request.sessionId, request.hostId, modes);
 	const host = request.site ? siteHost(request.site) : "";
 
-	const chooseMode = async (next: string) => {
-		const saved = await choose(next as ApprovalMode);
-		if (saved === "off") onDecide("allow-once");
+	const state = useSessionApprovalMode(request.sessionId, request.hostId, modes);
+	const [view, setView] = useState<"root" | "modes">("root");
+	const look: ApprovalModeMenuLook = {
+		label: t("approvals.sessionMode.label"),
+		icon: false,
+		options: MODES,
+		optionLabel: (option) => t(`approvals.sessionMode.option.${option}`),
+		modeLabel: (option) => t(`approvals.sessionMode.short.${option}`),
+		state,
+		// "Don't ask again" answers the waiting request too.
+		onChosen: (saved) => saved === "off" && onDecide("allow-once"),
 	};
 
 	return (
@@ -87,7 +92,7 @@ export function ApprovalAllowButton({
 				{always ? t("approvals.allow") : t("approvals.allowOnce")}
 			</Button>
 			{siteRule || modes ? (
-				<DropdownMenu>
+				<DropdownMenu onOpenChange={(open) => !open && setView("root")}>
 					<DropdownMenuTrigger asChild>
 						<Button
 							type="button"
@@ -108,29 +113,17 @@ export function ApprovalAllowButton({
 						// Escape closes the menu, not the prompt (which would deny).
 						onEscapeKeyDown={(event) => event.stopPropagation()}
 					>
-						{siteRule ? (
+						{siteRule && view === "root" ? (
 							<DropdownMenuItem disabled={busy} data-approval-allow="" onSelect={() => onDecide("allow-site")}>
 								{allowSiteLabel(t, request.category, host)}
 							</DropdownMenuItem>
 						) : null}
-						{siteRule && modes ? <DropdownMenuSeparator /> : null}
-						{modes ? (
-							<>
-								<DropdownMenuLabel>{t("approvals.sessionMode.label")}</DropdownMenuLabel>
-								<DropdownMenuRadioGroup value={mode ?? ""} onValueChange={(next) => void chooseMode(next)}>
-									{MODES.map((option) => (
-										<DropdownMenuRadioItem key={option} value={option} disabled={busy || !mode} className="items-start">
-											<span className="flex min-w-0 flex-col">
-												<span>{t(`approvals.sessionMode.option.${option}`)}</span>
-												<span className="text-caption leading-snug text-muted-foreground">
-													{t(`approvals.sessionMode.${option}`)}
-												</span>
-											</span>
-										</DropdownMenuRadioItem>
-									))}
-								</DropdownMenuRadioGroup>
-								<p className="px-2 pb-1.5 pt-1 text-caption leading-snug text-passive">{t("approvals.sessionMode.note")}</p>
-							</>
+						{siteRule && modes && view === "root" ? <DropdownMenuSeparator /> : null}
+						{modes && view === "root" ? (
+							<ApprovalModeMenuRow sessionId={request.sessionId} hostId={request.hostId} onOpen={() => setView("modes")} look={look} />
+						) : null}
+						{modes && view === "modes" ? (
+							<ApprovalModeMenuItems sessionId={request.sessionId} hostId={request.hostId} onBack={() => setView("root")} look={look} />
 						) : null}
 					</DropdownMenuContent>
 				</DropdownMenu>

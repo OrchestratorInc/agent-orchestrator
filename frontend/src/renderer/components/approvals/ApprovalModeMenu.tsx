@@ -3,6 +3,7 @@ import { useContext, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, ChevronRight, ShieldCheck } from "@/components/app-icons";
 import { fetchApprovalPolicy, setApprovalMode, type ApprovalMode } from "../../lib/approvals";
+import { cn } from "../../lib/utils";
 import { DropdownMenuItem } from "../ui/dropdown-menu";
 
 const MODES: ApprovalMode[] = ["off", "risky", "every-submit"];
@@ -39,10 +40,46 @@ export function useSessionApprovalMode(sessionId: string, hostId?: string, enabl
 	return { mode, choose };
 }
 
+type SessionModeState = ReturnType<typeof useSessionApprovalMode>;
+
+/**
+ * How a host names the mode menu. The Browser menu uses the defaults; an
+ * approval prompt names it "This session" and lists its options in its own
+ * words, and passes the mode it already read so its menu opens complete.
+ */
+export type ApprovalModeMenuLook = {
+	label?: string;
+	icon?: boolean;
+	options?: ApprovalMode[];
+	optionLabel?: (mode: ApprovalMode) => string;
+	/** The short form shown on the root row. */
+	modeLabel?: (mode: ApprovalMode) => string;
+	state?: SessionModeState;
+	/** Called with the saved mode after a choice. */
+	onChosen?: (mode: ApprovalMode) => void;
+};
+
+function useModeState(sessionId: string, hostId: string | undefined, state?: SessionModeState): SessionModeState {
+	const own = useSessionApprovalMode(sessionId, hostId, !state);
+	return state ?? own;
+}
+
 /** Root row of the Browser menu: this session's approval mode. */
-export function ApprovalModeMenuRow({ sessionId, hostId, onOpen }: { sessionId: string; hostId?: string; onOpen: () => void }) {
+export function ApprovalModeMenuRow({
+	sessionId,
+	hostId,
+	onOpen,
+	look = {},
+}: {
+	sessionId: string;
+	hostId?: string;
+	onOpen: () => void;
+	look?: ApprovalModeMenuLook;
+}) {
 	const { t } = useTranslation();
-	const { mode } = useSessionApprovalMode(sessionId, hostId);
+	const { mode } = useModeState(sessionId, hostId, look.state);
+	const label = look.label ?? t("browser.approvals.label");
+	const modeText = mode ? (look.modeLabel ? look.modeLabel(mode) : t(`approvals.mode.${mode}`)) : "";
 	return (
 		<DropdownMenuItem
 			className="gap-2"
@@ -51,17 +88,17 @@ export function ApprovalModeMenuRow({ sessionId, hostId, onOpen }: { sessionId: 
 				onOpen();
 			}}
 		>
-			<ShieldCheck aria-hidden="true" className="size-icon-base shrink-0" />
+			{look.icon === false ? null : <ShieldCheck aria-hidden="true" className="size-icon-base shrink-0" />}
 			{/* The label keeps its width and the mode gives way first; a label longer
 			    than the whole space (some translations) ellipsizes instead of
 			    pushing the mode and chevron out of the menu. */}
 			<span className="flex min-w-0 flex-1 items-baseline gap-2 overflow-hidden">
-				<span className="max-w-full shrink-0 truncate" title={t("browser.approvals.label")}>
-					{t("browser.approvals.label")}
+				<span className="max-w-full shrink-0 truncate" title={label}>
+					{label}
 				</span>
 				{mode ? (
-					<span className="ml-auto min-w-0 max-w-20 truncate text-caption text-passive" title={t(`approvals.mode.${mode}`)}>
-						{t(`approvals.mode.${mode}`)}
+					<span className={cn("ml-auto min-w-0 truncate text-caption text-passive", look.label ? "max-w-32" : "max-w-20")} title={modeText}>
+						{modeText}
 					</span>
 				) : null}
 			</span>
@@ -71,9 +108,24 @@ export function ApprovalModeMenuRow({ sessionId, hostId, onOpen }: { sessionId: 
 }
 
 /** The approval-mode sub-view: back, then the three modes. */
-export function ApprovalModeMenuItems({ sessionId, hostId, onBack }: { sessionId: string; hostId?: string; onBack: () => void }) {
+export function ApprovalModeMenuItems({
+	sessionId,
+	hostId,
+	onBack,
+	look = {},
+}: {
+	sessionId: string;
+	hostId?: string;
+	onBack: () => void;
+	look?: ApprovalModeMenuLook;
+}) {
 	const { t } = useTranslation();
-	const { mode, choose } = useSessionApprovalMode(sessionId, hostId);
+	const { mode, choose } = useModeState(sessionId, hostId, look.state);
+	const label = look.label ?? t("browser.approvals.label");
+	const choose_ = async (option: ApprovalMode) => {
+		const saved = await choose(option);
+		if (saved) look.onChosen?.(saved);
+	};
 	return (
 		<>
 			<DropdownMenuItem
@@ -84,15 +136,15 @@ export function ApprovalModeMenuItems({ sessionId, hostId, onBack }: { sessionId
 				}}
 			>
 				<ChevronRight aria-hidden="true" className="size-3.5 rotate-180 text-passive" />
-				{t("browser.approvals.label")}
+				{label}
 			</DropdownMenuItem>
 			<div className="my-1 h-px bg-border" role="separator" />
-			{MODES.map((option) => (
-				<DropdownMenuItem key={option} className="gap-2" disabled={!mode} onSelect={() => void choose(option)}>
+			{(look.options ?? MODES).map((option) => (
+				<DropdownMenuItem key={option} className="gap-2" disabled={!mode} onSelect={() => void choose_(option)}>
 					<span className="flex size-4 shrink-0 items-center justify-center">
 						{mode === option ? <Check aria-hidden="true" className="text-accent" /> : null}
 					</span>
-					<span className="flex-1 truncate">{t(`approvals.mode.${option}`)}</span>
+					<span className="flex-1 truncate">{look.optionLabel ? look.optionLabel(option) : t(`approvals.mode.${option}`)}</span>
 				</DropdownMenuItem>
 			))}
 		</>
