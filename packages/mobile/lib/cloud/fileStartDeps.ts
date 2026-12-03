@@ -1,5 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { AppState } from "react-native";
+import { SPAWN_DRAFT_KEEP_MS } from "../spawnDraftKeep";
 import type { CloudFileStartAttempt, CloudFileStartDeps, CloudFileStartStore } from "./actions";
 
 // The phone's side of starting a Cloud task with files (actions.ts): where an
@@ -7,26 +8,35 @@ import type { CloudFileStartAttempt, CloudFileStartDeps, CloudFileStartStore } f
 // hash each upload names.
 
 const ATTEMPTS_KEY = "ao.cloud.fileStarts.v1";
-/** A start older than this is past any retry the spawn page would still send. */
-const ATTEMPT_TTL_MS = 24 * 60 * 60 * 1000;
+/**
+ * As long as the spawn page keeps the draft that holds the request id: any
+ * Start from a restored draft still finds its attempt and replays the same
+ * keys, so it reaches the task it started instead of starting a second one.
+ */
+const ATTEMPT_TTL_MS = SPAWN_DRAFT_KEEP_MS;
 /** The longest a retry waits for the app to come back before trying anyway. */
 const FOREGROUND_WAIT_MS = 10 * 60 * 1000;
 
 type Kept = Record<string, CloudFileStartAttempt & { at: number }>;
 
 async function readKept(storage: Pick<typeof AsyncStorage, "getItem">): Promise<Kept> {
+	// A read that fails throws: taken as empty, the next write would drop every kept start.
+	const raw = await storage.getItem(ATTEMPTS_KEY);
+	if (raw === null) return {};
 	try {
-		const parsed: unknown = JSON.parse((await storage.getItem(ATTEMPTS_KEY)) ?? "{}");
+		const parsed: unknown = JSON.parse(raw);
 		return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Kept : {};
 	} catch {
+		// Unreadable for good: nothing in it can be recovered.
 		return {};
 	}
 }
 
 /**
- * Unsettled starts, kept on the phone: closed mid-start, the app's draft keeps
- * the request id, and its retry continues the same attempt (the same session)
- * rather than starting a second sandbox. Old entries are dropped as it writes.
+ * Starts with files, kept on the phone: closed mid-start (or right after), the
+ * app's draft keeps the request id, and its Start continues the same attempt
+ * (the same session) rather than starting a second sandbox. Old entries are
+ * dropped as it writes.
  */
 export function storedFileStartAttempts(storage: Pick<typeof AsyncStorage, "getItem" | "setItem"> = AsyncStorage, now: () => number = Date.now): CloudFileStartStore {
 	// Writes go one after another, so two steps of one start never race.

@@ -12,6 +12,7 @@ vi.mock("react-native", () => ({
 }));
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: { getItem: vi.fn(async () => null), setItem: vi.fn(async () => {}) } }));
 
+import { SPAWN_DRAFT_KEEP_MS } from "../spawnDraftKeep";
 import { storedFileStartAttempts, whenAppActive } from "./fileStartDeps";
 
 function memoryStorage() {
@@ -23,7 +24,7 @@ function memoryStorage() {
 	};
 }
 
-describe("unsettled Cloud starts kept on the phone", () => {
+describe("Cloud starts with files kept on the phone", () => {
 	it("keeps an attempt for a retry after the app was closed, until it settles", async () => {
 		const storage = memoryStorage();
 		const first = storedFileStartAttempts(storage, () => 1_000);
@@ -35,12 +36,14 @@ describe("unsettled Cloud starts kept on the phone", () => {
 		expect(await later.get("req-1")).toBeUndefined();
 	});
 
-	it("drops attempts older than a day", async () => {
+	it("keeps an attempt as long as the draft that holds its request id, then drops it", async () => {
 		const storage = memoryStorage();
 		let now = 0;
 		const attempts = storedFileStartAttempts(storage, () => now);
 		await attempts.set("old", { key: "old:files:a" });
-		now = 24 * 60 * 60 * 1000 + 1;
+		now = SPAWN_DRAFT_KEEP_MS - 1;
+		expect(await attempts.get("old")).toEqual({ key: "old:files:a" });
+		now = SPAWN_DRAFT_KEEP_MS;
 		expect(await attempts.get("old")).toBeUndefined();
 		await attempts.set("new", { key: "new:files:a" });
 		expect(Object.keys(JSON.parse(storage.items.get("ao.cloud.fileStarts.v1")!))).toEqual(["new"]);
@@ -51,6 +54,20 @@ describe("unsettled Cloud starts kept on the phone", () => {
 		const attempts = storedFileStartAttempts(storage);
 		await Promise.all([attempts.set("a", { key: "a:1" }), attempts.set("b", { key: "b:1" }), attempts.delete("a")]);
 		expect(Object.keys(JSON.parse(storage.items.get("ao.cloud.fileStarts.v1")!))).toEqual(["b"]);
+	});
+
+	it("fails a write when storage can't be read, instead of writing over every kept start", async () => {
+		const storage = memoryStorage();
+		const attempts = storedFileStartAttempts(storage);
+		await attempts.set("a", { key: "a:1" });
+		storage.getItem.mockRejectedValueOnce(new Error("busy"));
+		await expect(attempts.set("b", { key: "b:1" })).rejects.toThrow("busy");
+		expect(Object.keys(JSON.parse(storage.items.get("ao.cloud.fileStarts.v1")!))).toEqual(["a"]);
+		storage.getItem.mockRejectedValueOnce(new Error("busy"));
+		await expect(attempts.get("a")).rejects.toThrow("busy");
+		// The queue goes on after a failed write.
+		await attempts.set("b", { key: "b:1" });
+		expect(Object.keys(JSON.parse(storage.items.get("ao.cloud.fileStarts.v1")!))).toEqual(["a", "b"]);
 	});
 
 	it("reads storage it can't parse as empty", async () => {

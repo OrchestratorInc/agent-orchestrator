@@ -167,11 +167,12 @@ export class CloudTaskFilesUncertainError extends Error {
  * Where a start with files got to, by the page's request id. A retry with the
  * same id continues it under the same keys: the create and the brief replay
  * (the control plane answers a replayed key with the original result) and the
- * files already uploaded are not sent again.
+ * files already uploaded are not sent again. A finished start is kept too, so
+ * a Start from a draft that outlived it returns the same task.
  */
 export type CloudFileStartAttempt = { key: string; sessionId?: string; attachmentIds?: string[] };
 
-/** Keeps unsettled attempts; the phone's survives the app being closed (see fileStartDeps.ts). */
+/** Keeps start attempts; the phone's survives the app being closed (see fileStartDeps.ts). */
 export type CloudFileStartStore = {
 	get(requestId: string): Promise<CloudFileStartAttempt | undefined>;
 	set(requestId: string, attempt: CloudFileStartAttempt): Promise<void>;
@@ -335,7 +336,11 @@ async function startChatWithFiles<Body extends CreateCloudStandaloneAgentInput, 
 			...(body.model ? { model: body.model } : {}),
 			...(body.reasoningEffort ? { reasoningEffort: body.reasoningEffort } : {}),
 			...(body.approvalMode ? { approvalMode: body.approvalMode } : {}),
-		}, `${attempt.key}:brief`), deps);
+		}, `${attempt.key}:brief`), deps).catch((cause: unknown) => {
+			// This key is this attempt's brief: a conflict means an earlier try of it
+			// landed (with files a lost progress save sent again), so the task started.
+			if (!idempotencyConflict(cause)) throw cause;
+		});
 	} catch (cause) {
 		const message = cause instanceof CloudError ? cloudErrorMessage(cause) : cause instanceof Error ? cause.message : String(cause);
 		// Unanswered, the brief may have started the task: deleting it would end
@@ -349,8 +354,15 @@ async function startChatWithFiles<Body extends CreateCloudStandaloneAgentInput, 
 		if (cause instanceof CloudError) throw cause;
 		throw new CloudTaskFilesUndeliveredError(message, { cause });
 	}
-	await settle();
+	// Kept, not settled: if the app closes before the page clears the draft, the
+	// restored draft's Start replays the create and the brief under these keys
+	// and gets this task back. It ages out with the draft (fileStartDeps.ts).
 	return created;
+}
+
+/** The control plane's answer to a key reused with a different command. */
+function idempotencyConflict(cause: unknown): boolean {
+	return cause instanceof CloudError && cause.code?.toUpperCase() === "IDEMPOTENCY_CONFLICT";
 }
 
 /**

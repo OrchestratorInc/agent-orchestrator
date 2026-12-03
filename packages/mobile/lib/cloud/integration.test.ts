@@ -311,7 +311,31 @@ describe("board actions on cloud rows", () => {
 			expect(client.uploadAttachment).toHaveBeenCalledTimes(2);
 			expect(new Set(sendMessage.mock.calls.map((call) => call[3])).size).toBe(1);
 			expect(sendMessage.mock.calls[3][2]).toMatchObject({ attachmentIds: ["att-notes.txt", "att-attachment-2"] });
-			expect(await deps.attempts!.get("retry-1")).toBeUndefined();
+			// Kept after it started, for a Start from a draft that outlives it.
+			expect(await deps.attempts!.get("retry-1")).toMatchObject({ sessionId: "new", attachmentIds: ["att-notes.txt", "att-attachment-2"] });
+		});
+
+		it("returns the same task when a finished start is sent again from its draft", async () => {
+			const client = fileClient();
+			const ctx = fileContext(client);
+			const request = { projectId: "p1", harness: "codex", prompt: "x", attachments: files, clientRequestId: "done-1" };
+			await spawnCloudWorker(ctx, request);
+			// The app closed before the page cleared the draft; its Start comes again.
+			const again = await spawnCloudWorker(ctx, request);
+			expect(again.id).toBe("new");
+			expect(client.createSession.mock.calls[1][2]).toBe(client.createSession.mock.calls[0][2]);
+			expect(client.uploadAttachment).toHaveBeenCalledTimes(2);
+			expect(client.sendMessage.mock.calls[1][3]).toBe(client.sendMessage.mock.calls[0][3]);
+			expect(client.deleteSession).not.toHaveBeenCalled();
+		});
+
+		it("takes a brief whose key was already used as delivered, and never deletes that task", async () => {
+			const sendMessage = vi.fn(async () => { throw new CloudError("That key was used for a different request.", { status: 409, code: "IDEMPOTENCY_CONFLICT" }); });
+			const client = fileClient({ sendMessage });
+			const row = await spawnCloudWorker(fileContext(client), { projectId: "p1", harness: "codex", prompt: "x", attachments: files, clientRequestId: "k2" });
+			expect(row.id).toBe("new");
+			expect(sendMessage).toHaveBeenCalledTimes(1);
+			expect(client.deleteSession).not.toHaveBeenCalled();
 		});
 
 		it("resumes after the last file that went up when the session could not be deleted", async () => {
