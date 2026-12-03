@@ -25,7 +25,8 @@ func TestPRNudgeClientIDRoundTripsItsKey(t *testing.T) {
 			t.Fatalf("prNudgeKeyFromClientID(%q) = %q, %v; want %q", id, got, ok, key)
 		}
 	}
-	if prNudgeClientID("ci:x", uniqueNudgeDiscriminator()) == prNudgeClientID("ci:x", uniqueNudgeDiscriminator()) {
+	first, second := prNudgeClientID("ci:x", uniqueNudgeDiscriminator()), prNudgeClientID("ci:x", uniqueNudgeDiscriminator())
+	if first == second {
 		t.Fatal("two CI sends share a client message id; Chat would drop the second as a duplicate")
 	}
 	for _, id := range []string{"", "review-done:run-1:0", "review-feedback:abc:0", "pr-nudge:", "pr-nudge:%%%:x", "pr-nudge::x"} {
@@ -37,7 +38,8 @@ func TestPRNudgeClientIDRoundTripsItsKey(t *testing.T) {
 
 func TestReviewFeedbackClientIDIsDeterministicPerAttempt(t *testing.T) {
 	key := commentNudgeKey(donePR, ports.PRCommentObservation{ID: "c1"})
-	if reviewFeedbackClientID(key, "sig", 0) != reviewFeedbackClientID(key, "sig", 0) {
+	attempt0, again := reviewFeedbackClientID(key, "sig", 0), reviewFeedbackClientID(key, "sig", 0)
+	if attempt0 != again {
 		t.Fatal("the same attempt must map to the same id, so its delivery can be read back")
 	}
 	if reviewFeedbackClientID(key, "sig", 0) == reviewFeedbackClientID(key, "sig", 1) {
