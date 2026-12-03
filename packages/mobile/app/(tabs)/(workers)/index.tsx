@@ -1,7 +1,9 @@
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, FlatList, Keyboard, StyleSheet, View } from "react-native";
-import { useLargeTitle } from "../../../lib/largeTitle";
+import { ActivityIndicator, FlatList, Keyboard, Platform, StyleSheet, View } from "react-native";
+import { useInlineLargeTitle } from "../../../lib/inlineLargeTitle";
+import { BoardSidebar } from "../../../lib/BoardSidebar";
+import { WorkerProjectTitle, workerBoardTitle } from "../../../lib/WorkerProjectTitle";
 import { useTabBarFrost } from "../../../lib/frost";
 import { boardTitle } from "../../../lib/board-tabs";
 import { FreshnessLine } from "../../../lib/FreshnessLine";
@@ -165,10 +167,16 @@ export default function FleetScreen() {
 		setWorkerEnvironmentId(environmentId);
 		setWorkerProjectId((projectId) => workerProjectForEnvironment(allProjects, environmentId, projectId));
 	}, [allProjects]);
+	const [sidebarOpen, setSidebarOpen] = useState(false);
+	const openSidebar = useCallback(() => setSidebarOpen(true), []);
+	const closeSidebar = useCallback(() => setSidebarOpen(false), []);
 	// The header's filter is the projects alone; machines are the chip row's. One
 	// project leaves nothing for it to narrow the board to.
 	const filterable = allProjects.length > 1;
-	const filterMenu = useMemo(() => filterable ? workerFilterMenu({
+	// iOS names the project in the large title, which opens the project menu
+	// (WorkerProjectTitle); Android's large title is the bar's own, so the
+	// header keeps its filter menu there.
+	const filterMenu = useMemo(() => filterable && Platform.OS === "android" ? workerFilterMenu({
 		selectedEnvironmentId: workerEnvironmentId,
 		projects: allProjects,
 		selectedProjectId: workerProjectId,
@@ -263,7 +271,12 @@ export default function FleetScreen() {
 		: <FreshnessLine hostId={boardEmpty ? undefined : lineHostId} onRetry={retry} />;
 	// The title's accessory: under the large title on iOS, pinned under the bar
 	// on Android.
-	const largeTitle = useLargeTitle(boardTitle("(workers)"), undefined, { accessory: unpaired ? null : freshnessLine, resetKey: boardIdentityKey });
+	// "All", or the project the board is narrowed to: the title is the filter.
+	const titleText = unpaired ? boardTitle("(workers)") : workerBoardTitle(workerProjectOptions(allProjects, workerEnvironmentId), workerProjectId);
+	const titleContent = useMemo(() => unpaired ? undefined : (
+		<WorkerProjectTitle projects={allProjects} environmentId={workerEnvironmentId} projectId={workerProjectId} onSelectProject={setWorkerProjectId} />
+	), [allProjects, unpaired, workerEnvironmentId, workerProjectId]);
+	const largeTitle = useInlineLargeTitle(titleText, { accessory: unpaired ? null : freshnessLine, resetKey: boardIdentityKey, titleContent });
 	// The expired-session banner shows on the unpaired board too: an account
 	// that only used Cloud has no machine left to keep the board paired.
 	const listHeader = unpaired ? <>{largeTitle.header}<AccountExpiredBanner /></> : (
@@ -377,13 +390,15 @@ export default function FleetScreen() {
 			{unpaired ? (
 				// Settings is where pairing starts; there is nothing yet to filter
 				// or spawn.
-				<BoardHeaderItems unread={0} notifications={false} />
+				<BoardHeaderItems unread={0} notifications={false} onMenu={openSidebar} />
 			) : (
 				// New task is the round button beside the tab bar (see
 				// app/(tabs)/_layout), which starts it on this page's filters through
 				// `setNewTaskHandler`; the header keeps settings and alerts.
-				<BoardHeaderItems unread={unreadCount} filter={filterMenu} />
+				<BoardHeaderItems unread={unreadCount} filter={filterMenu} onMenu={openSidebar} menuBadge={unreadCount} />
 			)}
+			{/* Pull Requests, Notifications and Settings, behind the menu button. */}
+			<BoardSidebar visible={sidebarOpen} onClose={closeSidebar} unread={unreadCount} paired={!unpaired} />
 		</View>
 	);
 }

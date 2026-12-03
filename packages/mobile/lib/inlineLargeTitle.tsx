@@ -1,7 +1,7 @@
 import { useNavigation } from "expo-router";
 import { useHeaderHeight } from "expo-router/react-navigation";
 import { useCallback, useLayoutEffect, useMemo, useRef, type ReactElement, type ReactNode } from "react";
-import { Platform, Pressable, StyleSheet, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
+import { Platform, Pressable, StyleSheet, Text, View, type NativeScrollEvent, type NativeSyntheticEvent, type StyleProp, type TextStyle } from "react-native";
 import Animated, { useAnimatedStyle, useSharedValue, withTiming, type SharedValue } from "react-native-reanimated";
 import { AppSymbol } from "./AppSymbol";
 import { useLargeTitle } from "./largeTitle";
@@ -50,14 +50,22 @@ export function inlineTitleCollapsed(offsetY: number, restY: number): boolean {
  * scroll view (on iOS it is the title row), and the scroll view takes
  * `onScroll`, which calls the one passed in too.
  */
-export function useInlineLargeTitle(title: string, { action, onScroll, accessory }: { action?: ReactNode; onScroll?: ScrollHandler; accessory?: ReactNode } = {}): {
+export function useInlineLargeTitle(title: string, { action, onScroll, accessory, titleContent, resetKey }: {
+	action?: ReactNode;
+	onScroll?: ScrollHandler;
+	accessory?: ReactNode;
+	/** Drawn in the title's place on iOS, such as a menu that names the page's scope (see `LargeTitleText`); the bar's collapsed title still reads `title`. */
+	titleContent?: ReactNode;
+	/** Passed to Android's large title, which settles back to the top when it changes (see useLargeTitle). */
+	resetKey?: string;
+} = {}): {
 	header: ReactElement | null;
 	edge: ReactElement | null;
 	onScroll: ScrollHandler | undefined;
 	topInset: number;
 	accessory: ReactNode;
 } {
-	const largeTitle = useLargeTitle(title, onScroll, { accessory });
+	const largeTitle = useLargeTitle(title, onScroll, { accessory, resetKey });
 	const ios = Platform.OS === "ios";
 	const navigation = useNavigation();
 	const headerHeight = useHeaderHeight();
@@ -82,20 +90,26 @@ export function useInlineLargeTitle(title: string, { action, onScroll, accessory
 		last.current = next;
 		onScroll?.(event);
 	}, [collapsed, onScroll, restY]);
-	const header = useMemo(() => <TitleRow title={title} action={action} />, [action, title]);
+	const header = useMemo(() => <TitleRow title={title} action={action} content={titleContent} />, [action, title, titleContent]);
 	if (!ios) return largeTitle;
 	return { header, edge: null, onScroll: handle, topInset: 0, accessory: accessory ?? null };
 }
 
 /** The page's large title and its action, on one line at the top of the list. */
-function TitleRow({ title, action }: { title: string; action?: ReactNode }) {
+function TitleRow({ title, action, content }: { title: string; action?: ReactNode; content?: ReactNode }) {
 	const styles = useThemedStyles(makeStyles);
 	return (
 		<View style={styles.row}>
-			<Text accessibilityRole="header" numberOfLines={1} style={styles.title}>{title}</Text>
+			{content ?? <Text accessibilityRole="header" numberOfLines={1} style={styles.title}>{title}</Text>}
 			{action}
 		</View>
 	);
+}
+
+/** The large title's own text, for a page that draws its title itself (`titleContent`). */
+export function LargeTitleText({ children, style }: { children: ReactNode; style?: StyleProp<TextStyle> }) {
+	const styles = useThemedStyles(makeStyles);
+	return <Text accessibilityRole="header" numberOfLines={1} style={[styles.title, styles.titleText, style]}>{children}</Text>;
 }
 
 /**
@@ -140,6 +154,8 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	// The system's large title: its face, size and tracking, at the weight the
 	// board tabs set it (`largeTitleScreenOptions`).
 	title: { flex: 1, minWidth: 0, color: t.textPrimary, fontSize: 34, lineHeight: 41, letterSpacing: 0.4, fontWeight: "800" },
+	// Sized to its text, for a title drawn beside something of its own.
+	titleText: { flex: 0, flexShrink: 1 },
 	action: { width: ACTION_SIZE, height: ACTION_SIZE, alignItems: "center", justifyContent: "center", borderRadius: radius.pill, overflow: "hidden", backgroundColor: t.bgElevated },
 });
 
