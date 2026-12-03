@@ -166,6 +166,7 @@ function RestartToUpdateDialogBody() {
 			<DialogContent
 				className={settingsDialogContentClass}
 				data-dialog-layout="confirm"
+				data-dialog-size="wide"
 				data-testid="restart-to-update-dialog"
 				showCloseButton={false}
 				onEscapeKeyDown={(event) => {
@@ -211,7 +212,7 @@ function RestartToUpdateDialogBody() {
 					{releaseNotes ? (
 						<DesktopReleaseNotes
 							notes={releaseNotes}
-							textClassName="settings-thin-scrollbar min-h-0 max-h-60 overflow-y-auto text-pretty text-control leading-5 text-settings-label"
+							textClassName="settings-thin-scrollbar min-h-0 max-h-[min(26rem,50svh)] overflow-y-auto text-pretty text-control leading-5 text-settings-label"
 						/>
 					) : null}
 

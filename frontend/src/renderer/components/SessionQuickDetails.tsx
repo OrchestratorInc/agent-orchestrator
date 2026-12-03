@@ -27,6 +27,8 @@ import { agentModelDisplayLabel } from "../lib/agent-model-choices";
 import { agentLabel } from "../lib/agent-options";
 import type { ArtifactRow } from "../lib/artifacts";
 import { aoBridge } from "../lib/bridge";
+import { prQuickStatus } from "../lib/pr-display";
+import { openPR as openPRInSession } from "../lib/pr-tabs";
 import { claudeModelName } from "../lib/cloud-model-catalog";
 import { sessionUiKey } from "../lib/hosts";
 import { isMacPlatform } from "../lib/platform";
@@ -40,7 +42,6 @@ import {
 	sortedPRs,
 	STANDALONE_WORKSPACE_ID,
 	type PRState,
-	type PullRequestFacts,
 	type SessionArtifact,
 	type WorkspaceSession,
 } from "../types/workspace";
@@ -204,17 +205,6 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	const limitedPrs = limitBoardPullRequests(prs);
 	const visiblePrs = prsExpanded || limitedPrs.hiddenCount === 0 ? prs : limitedPrs.visible;
 
-	const prStatus = (pr: PullRequestFacts): { label: string; className: string } => {
-		if (pr.state === "merged") return { label: t("pr.tab.state.merged"), className: "text-status-merged" };
-		if (pr.state === "closed") return { label: t("pr.tab.state.closed"), className: "text-error" };
-		if (pr.state === "draft") return { label: t("pr.tab.state.draft"), className: "text-passive" };
-		if (pr.mergeability === "conflicting") return { label: t("pr.card.mergeConflict"), className: "text-error" };
-		if (pr.ci === "failing") return { label: t("pr.card.checksFailing"), className: "text-error" };
-		if (pr.review === "changes_requested") return { label: t("pr.review.changesRequested"), className: "text-warning" };
-		if (pr.ci === "pending") return { label: t("pr.card.checksPending"), className: "text-passive" };
-		if (pr.mergeability === "mergeable") return { label: t("pr.card.readyToMerge"), className: "text-success" };
-		return { label: t("pr.tab.state.open"), className: "text-passive" };
-	};
 
 	const deliverables = sessionDeliverables(session);
 	const artifacts = deliverables.length > 0 ? deliverables : (session.artifactFiles ?? []);
@@ -231,8 +221,14 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 		onOpenInspectorView(view);
 	};
 
+	// A local session's PR opens in the right sidebar's PR tab; a Cloud one, which
+	// has no PR view there, on its provider.
 	const openPR = (url: string) => {
 		if (!url) return;
+		if (!session.cloud) {
+			openPRInSession(uiSessionId, url);
+			return;
+		}
 		void aoBridge.app.openExternal(url).catch(() => undefined);
 	};
 
@@ -353,7 +349,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 					<div className="flex flex-col gap-0.5" data-testid="quick-details-prs-section">
 						{visiblePrs.map((pr) => {
 							const PrIcon = prIcons[pr.state].icon;
-							const status = prStatus(pr);
+							const status = prQuickStatus(pr);
 							return (
 								<QuickRow
 									icon={<PrIcon aria-hidden="true" className={cn("size-icon-sm shrink-0", prIcons[pr.state].className)} />}

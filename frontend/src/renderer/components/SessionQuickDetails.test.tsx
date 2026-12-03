@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { conversationModelsQueryKey, conversationQueryKey } from "../hooks/useConversation";
 import { sessionWorkspaceFilesQueryKey, type WorkspaceFilesResponse } from "../hooks/useSessionWorkspaceFiles";
+import { resetPRTabs, usePRTabs } from "../lib/pr-tabs";
 import { useUiStore } from "../stores/ui-store";
 import type { WorkspaceSession } from "../types/workspace";
 import {
@@ -111,7 +112,8 @@ function renderWithProviders(ui: ReactNode, queryClient = makeQueryClient()) {
 beforeEach(() => {
 	openExternalMock.mockClear();
 	window.localStorage.removeItem("ao.quickDetails.open");
-	useUiStore.setState({ inspectorSessions: {}, isQuickDetailsOpen: true });
+	useUiStore.setState({ developerMode: false, inspectorSessions: {}, isQuickDetailsOpen: true, modularSidebar: false });
+	resetPRTabs();
 });
 
 describe("SessionQuickDetailsPanel", () => {
@@ -255,7 +257,8 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(onOpenInspectorView).toHaveBeenLastCalledWith("summary");
 	});
 
-	it("lists all PRs with status and opens each PR URL externally when clicked", () => {
+	it("lists all PRs with status and opens each in the right sidebar's PR tab", () => {
+		useUiStore.setState({ developerMode: true, modularSidebar: true });
 		const session = makeSession({
 			prs: [
 				{
@@ -309,14 +312,44 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(rows[2]).toHaveTextContent("#138");
 		expect(rows[2]).toHaveTextContent("Merged");
 
-		fireEvent.click(rows[0]);
+		const tabs = renderHook(() => usePRTabs("sess-1"));
+		for (const [index, number] of [[0, 141], [1, 142], [2, 138]] as const) {
+			fireEvent.click(rows[index]);
+			expect(tabs.result.current.sidebar?.url).toBe(`https://github.com/org/repo/pull/${number}`);
+		}
+		// Each PR opens in a sidebar tab of its own; the last one clicked is in front.
+		const inspector = useUiStore.getState().inspectorSessions["sess-1"];
+		expect(inspector).toMatchObject({ isOpen: true, view: "pr:https://github.com/org/repo/pull/138" });
+		expect(inspector?.openTabs).toEqual(expect.arrayContaining([141, 142, 138].map((number) => `pr:https://github.com/org/repo/pull/${number}`)));
+		expect(openExternalMock).not.toHaveBeenCalled();
+	});
+
+	it("opens a Cloud session's PR on its provider, which has no sidebar PR view", () => {
+		useUiStore.setState({ developerMode: true, modularSidebar: true });
+		const session = makeSession({
+			cloud: { orgId: "org-1" } as WorkspaceSession["cloud"],
+			prs: [{
+				url: "https://github.com/org/repo/pull/141",
+				number: 141,
+				state: "open",
+				ci: "failing",
+				review: "none",
+				mergeability: "unstable",
+				reviewComments: false,
+				updatedAt: "2026-11-23T08:15:00Z",
+			}],
+		});
+		renderWithProviders(
+			<SessionQuickDetailsPanel
+				onOpenInspectorView={vi.fn()}
+				orchestrator={false}
+				session={session}
+				subagentsAvailable={false}
+			/>,
+		);
+		fireEvent.click(screen.getByTestId("quick-details-pr-row"));
 		expect(openExternalMock).toHaveBeenLastCalledWith("https://github.com/org/repo/pull/141");
-
-		fireEvent.click(rows[1]);
-		expect(openExternalMock).toHaveBeenLastCalledWith("https://github.com/org/repo/pull/142");
-
-		fireEvent.click(rows[2]);
-		expect(openExternalMock).toHaveBeenLastCalledWith("https://github.com/org/repo/pull/138");
+		expect(useUiStore.getState().inspectorSessions["sess-1"]?.isOpen).not.toBe(true);
 	});
 
 	it("updates model and effort reactively when conversation cache populates or changes after mount", () => {
