@@ -27,6 +27,8 @@ const MOVE_STATE_TEXT = {
  */
 const MOVE_REFUSAL_TEXT = {
 	INTERFACE_TRANSITION_IN_PROGRESS: "move.switchInProgress",
+	// Connecting the repository to Cloud found neither the GitHub App nor a saved GitHub token.
+	token_missing: "move.githubAccessNeeded",
 } as const;
 
 /** The translated text for a move-state code, or undefined for any other. */

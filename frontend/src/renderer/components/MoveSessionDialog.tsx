@@ -17,7 +17,7 @@ import { CLOUD_AGENT_PROVIDERS, isCloudHarnessConnected } from "../lib/cloud-age
 import { clientForSessionHost, labelForHost } from "../lib/host-clients";
 import { LOCAL_HOST, type HostId } from "../lib/hosts";
 import { CloudCpError } from "../lib/cloud-cp";
-import { CLOUD_BRANCH_FEATURE, cloudHarness, localHarness, MoveError, moveLeftSessionAsItWas, moveSession, moveSessionHere, TRANSCRIPT_NOT_CAPTURED, type MoveDeps, type MoveHereResult, type MoveResult, type MoveStep, type MoveTarget, type MoveWarning } from "../lib/move-session";
+import { CLOUD_BRANCH_FEATURE, cloudHarness, localHarness, MoveError, moveLeftSessionAsItWas, moveSession, moveSessionHere, TRANSCRIPT_NOT_CAPTURED, type MoveDeps, type MoveHereResult, type MoveNewProject, type MoveResult, type MoveStep, type MoveTarget, type MoveWarning } from "../lib/move-session";
 import { useNavigateToSession } from "../lib/navigate-to-session";
 import { repoKey } from "../lib/repo-key";
 import { moveErrorText, withMoveStateText } from "../lib/cloud-move-state";
@@ -26,6 +26,7 @@ import { useUiStore } from "../stores/ui-store";
 import type { WorkspaceSession } from "../types/workspace";
 import { formatBytes } from "./ReadOnlyFileView";
 import { LAST_CLONE_DESTINATION_KEY } from "./CloneRepositoryDialog";
+import { useCloudGitHubAppConnection } from "./CloudProjectSetup";
 import { Button } from "./ui/button";
 import {
 	Dialog,
@@ -61,6 +62,13 @@ const STATUS_LETTER = { added: "A", modified: "M", deleted: "D" } as const;
 // Stand-ins until the move is seeded (MoveSessionDialogBody): no move runs then.
 const NO_CLOUD_REQUEST: NonNullable<MoveDeps["cloudRequest"]> = Object.freeze({});
 const NO_CREATED_PROJECT: { current: string | undefined } = Object.freeze({ current: undefined as string | undefined });
+// The move dialog has no sign-in of its own: a lapsed sign-in shows as signed out.
+const NO_AUTH_PROMPT = () => undefined;
+
+/** Whether someone has a valid GitHub token saved in Orchestrator Cloud (projects made before the GitHub App). */
+function hasSavedGitHubToken(connections: { provider: string; validationState?: string }[] | undefined): boolean {
+	return (connections ?? []).some((connection) => connection.provider === "github" && connection.validationState === "valid");
+}
 
 function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession; onClose: () => void }) {
 	const { t } = useTranslation();
@@ -150,17 +158,40 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 	});
 	const signedIn = Boolean(cloudClient && org);
 	const connections = useProviderConnections(signedIn);
-	const loading = signedIn && (sourceRepo.isPending || cloudProjects.isPending || cloudSessions.isPending || preview.isPending || connections.isPending);
 	const repo = sourceRepo.data?.key ?? "";
+	const repoName = repo.split("/").slice(1).join("/");
 	const project = repo ? (cloudProjects.data ?? []).find((candidate) => repoKey(candidate.repositoryUrl) === repo) : undefined;
+	// Cloud has no project for this GitHub repository: the move connects the
+	// repository to Cloud first, through the organization's GitHub App.
+	const needsProject = signedIn && !sourceRepo.isPending && !cloudProjects.isPending && !project && repo.startsWith("github.com/");
+	const github = useCloudGitHubAppConnection(NO_AUTH_PROMPT, needsProject);
+	const grant = needsProject ? github.repositories.data?.find((candidate) => repoKey(candidate.htmlUrl) === repo) : undefined;
+	// Still finding out whether the App reaches the repository: its
+	// installations, their repositories while they sync, then the repositories.
+	const githubPending =
+		needsProject &&
+		!grant &&
+		(github.installationsPending ||
+			(github.appConnected && !github.allActiveInstallationsReady && !github.appRepositorySyncFailed) ||
+			(github.appRepositoriesReady && github.repositories.isPending));
+	const loading = signedIn && (sourceRepo.isPending || cloudProjects.isPending || cloudSessions.isPending || preview.isPending || connections.isPending || githubPending);
 	// The repository's default branch: the daemon resolves it from origin when
 	// the project only knows it as "auto", which Cloud would take literally.
 	const localDefault = sourceRepo.data?.defaultBranch === "auto" ? "" : sourceRepo.data?.defaultBranch;
 	const defaultBranch = preview.data?.defaultBranch || localDefault || "";
-	// Cloud has no project for this GitHub repository: the move creates one first.
-	const newProject = !loading && !project && repo.startsWith("github.com/")
-		? { displayName: sourceRepo.data?.name || repo.split("/").at(-1) || repo, repositoryUrl: `https://${repo}`, defaultBranch }
+	const displayName = sourceRepo.data?.name || repo.split("/").at(-1) || repo;
+	// Only a Cloud project is made, for the repository that exists: through the
+	// GitHub App when it grants the repository, else from its URL for someone
+	// who still has a GitHub token saved in Cloud from before the App.
+	const newProject: MoveNewProject | undefined = !loading && needsProject
+		? grant
+			? { kind: "github", repositoryKey: repo, request: { githubRepositoryId: grant.githubRepositoryId, displayName } }
+			: hasSavedGitHubToken(connections.data)
+				? { kind: "token", repositoryKey: repo, request: { displayName, repositoryUrl: `https://${repo}`, defaultBranch } }
+				: undefined
 		: undefined;
+	// Neither the App nor a saved token reaches the repository: what to do.
+	const githubAction = !loading && needsProject && !newProject ? (github.appConnected ? "install" : "connect") : undefined;
 	const harness = cloudHarness(session.provider);
 	const branch = preview.data?.branch ?? "";
 	// Cloud refuses a second live session on a branch, but only after the push.
@@ -171,14 +202,19 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 			: undefined;
 	// Refused here so nothing is pushed: Cloud would start the session on the
 	// project's default branch, and the push would land the work on it.
-	const onCloudDefault = Boolean(project && branch && project.defaultBranch === branch);
+	const cloudDefault = project?.defaultBranch ?? (newProject?.kind === "github" ? grant?.defaultBranch : undefined);
+	const onCloudDefault = Boolean(cloudDefault && branch && cloudDefault === branch);
 	const unavailable = !signedIn
 		? t("move.signedOut")
 		: loading
 			? undefined
-			: !project && !newProject
-				? // Without an origin there is no repository to look up; the daemon says why.
-					(!repo && preview.error?.message) || t("move.noCloudProject")
+			: !project && !newProject && !(finishing && createdProject.current)
+				? githubAction === "install"
+					? t("move.githubAppNeeded", { repo: repoName })
+					: githubAction === "connect"
+						? t("move.githubConnectNeeded", { repo: repoName })
+						: // Without an origin there is no repository to look up; the daemon says why.
+							(!repo && preview.error?.message) || t("move.noCloudProject")
 				: !offering.features.includes(CLOUD_BRANCH_FEATURE)
 					? t("move.cloudNeedsUpdate")
 					: finishing
@@ -191,7 +227,7 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 									? preview.error.message
 									: onCloudDefault
 										? t("move.onDefaultBranch", { branch })
-										: newProject && !defaultBranch
+										: newProject?.kind === "token" && !defaultBranch
 											? t("move.noDefaultBranch")
 											: branchHolder
 												? t("move.branchInUse", { branch, session: branchHolder.displayName })
@@ -303,7 +339,31 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 								{t("move.loading")}
 							</p>
 						) : unavailable ? (
-							<p className="text-sm text-settings-muted">{unavailable}</p>
+							<div className="space-y-3">
+								<p className="text-sm text-settings-muted">{unavailable}</p>
+								{githubAction ? (
+									<div className="flex items-center gap-2">
+										<Button type="button" variant="secondary" size="sm" disabled={github.busy} onClick={() => void github.connect()}>
+											{github.busy ? (
+												<>
+													<Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />
+													{t("move.githubWaiting")}
+												</>
+											) : githubAction === "install" ? (
+												t("move.githubInstallApp", { repo: repoName })
+											) : (
+												t("move.githubConnect")
+											)}
+										</Button>
+										{github.busy ? (
+											<Button type="button" variant="ghost" size="sm" onClick={github.cancelConnect}>
+												{t("confirm.cancel")}
+											</Button>
+										) : null}
+									</div>
+								) : null}
+								{github.error ? <p role="alert" className="text-sm text-destructive">{github.error}</p> : null}
+							</div>
 						) : saved ? (
 							<p className="text-sm text-settings-muted">{t("move.finishEarlier")}</p>
 						) : (
@@ -313,10 +373,13 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 									<dd className="min-w-0 truncate font-mono text-settings-label">{branch}</dd>
 									<dt className="text-settings-muted">{t("move.cloudProject")}</dt>
 									{project ? (
-										<dd className="min-w-0 truncate text-settings-label">{project.displayName}</dd>
+										<dd className="flex min-w-0 gap-2">
+											<span className="truncate text-settings-label">{project.displayName}</span>
+											<span className="truncate text-settings-muted">{t("move.useCloudProject", { repo: repoName })}</span>
+										</dd>
 									) : (
 										<dd className="flex min-w-0 gap-2">
-											<span className="truncate text-settings-label">{newProject?.displayName}</span>
+											<span className="truncate text-settings-label">{newProject?.request.displayName}</span>
 											<span className="truncate text-settings-muted">{t("move.newCloudProject")}</span>
 										</dd>
 									)}
@@ -361,7 +424,7 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 							lastFailed={Boolean(result?.completeError)}
 							label={(candidate) =>
 								candidate === "project"
-									? t("move.step.project", { repo: repo.split("/").slice(1).join("/") })
+									? t("move.step.project", { repo: repoName })
 									: t(`move.step.${candidate as Exclude<MoveStep, "clone" | "project">}`, { branch })}
 						/>
 					)}
