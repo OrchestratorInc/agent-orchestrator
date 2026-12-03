@@ -4,6 +4,7 @@ import (
 	"io"
 	"log/slog"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -53,5 +54,31 @@ func TestClaudeSDKSessionStateBecomesProviderState(t *testing.T) {
 	case event := <-conv.events:
 		t.Fatalf("unexpected event %+v", event)
 	default:
+	}
+}
+
+func TestNativeIdleCompactionFollowsTheInitializeFlag(t *testing.T) {
+	conv := &conversation{}
+	if conv.NativeIdleCompaction() {
+		t.Fatal("native idle compaction without the flag")
+	}
+	conv.handshake.AgentCapabilities.Meta = map[string]any{claudeIdleCompactionMetaKey: true}
+	if !conv.NativeIdleCompaction() {
+		t.Fatal("flag not read")
+	}
+}
+
+func TestRateLimitKeepsTheLatestReport(t *testing.T) {
+	conv := &conversation{}
+	conv.trackClaudeRateLimit(map[string]any{"_claude/rateLimit": map[string]any{
+		"status": "allowed_warning", "utilization": 0.4, "rateLimitType": "five_hour",
+	}}, time.Now())
+	got := conv.RateLimit()
+	if got.Status != "allowed_warning" || got.Utilization == nil || *got.Utilization != 0.4 || got.SurpassedThreshold != nil {
+		t.Fatalf("rate limit = %+v", got)
+	}
+	conv.trackClaudeRateLimit(map[string]any{"_claude/rateLimit": map[string]any{"status": "allowed"}}, time.Now())
+	if got := conv.RateLimit(); got.Status != "allowed" || got.Utilization != nil {
+		t.Fatalf("rate limit = %+v, want the newer report alone", got)
 	}
 }

@@ -33,6 +33,9 @@ type hibernationConversation struct {
 	backgroundErr     error
 	backgroundChecks  atomic.Int32
 	onBackgroundCheck func(context.Context)
+	compacts          atomic.Int32
+	rateLimit         atomic.Pointer[ports.ChatRateLimit]
+	nativeIdleCompact atomic.Bool
 	// afterNextRead runs once, after the next session read and before that
 	// read's (now possibly stale) record is returned.
 	afterNextRead atomic.Pointer[func()]
@@ -95,8 +98,18 @@ func (c *hibernationConversation) Hibernate() error {
 func (c *hibernationConversation) SetTitle(context.Context, string) error { return nil }
 
 func (c *hibernationConversation) Compact(context.Context) (ports.ChatCompactionResult, error) {
+	c.compacts.Add(1)
 	return ports.ChatCompactionResult{}, nil
 }
+
+func (c *hibernationConversation) RateLimit() ports.ChatRateLimit {
+	if limit := c.rateLimit.Load(); limit != nil {
+		return *limit
+	}
+	return ports.ChatRateLimit{}
+}
+
+func (c *hibernationConversation) NativeIdleCompaction() bool { return c.nativeIdleCompact.Load() }
 
 func settledHibernationHarness(t *testing.T, state domain.TurnState, gate ...func() bool) (*harness, *hibernationConversation) {
 	t.Helper()

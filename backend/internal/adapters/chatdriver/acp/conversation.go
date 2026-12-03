@@ -337,6 +337,8 @@ type conversation struct {
 	contextTurn string
 
 	claudeRejectedLimits map[string]time.Time
+	// claudeRateLimit is the latest Claude rate-limit report.
+	claudeRateLimit ports.ChatRateLimit
 
 	eventMu      sync.RWMutex
 	events       chan ports.ChatEvent
@@ -366,6 +368,8 @@ var _ ports.ChatSteerer = (*conversation)(nil)
 var _ ports.ChatInputResponder = (*conversation)(nil)
 var _ ports.ChatProviderPreserver = (*conversation)(nil)
 var _ ports.ChatProviderTerminator = (*conversation)(nil)
+var _ ports.ChatRateLimitReader = (*conversation)(nil)
+var _ ports.ChatNativeIdleCompactor = (*conversation)(nil)
 var _ ports.ChatProviderHibernator = (*conversation)(nil)
 var _ ports.ChatLiveReconnector = (*conversation)(nil)
 var _ ports.ChatLiveReconnectActivator = (*conversation)(nil)
