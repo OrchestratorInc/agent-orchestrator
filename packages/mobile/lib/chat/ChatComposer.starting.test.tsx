@@ -75,3 +75,12 @@ it("stops shimmering once the agent is ready", async () => {
 	expect(renderer.root.findAllByType(ComposerStartingShimmer)).toHaveLength(0);
 	expect(field().props.placeholder).not.toBe("Queued until Claude Code is ready");
 });
+
+// A new session shows its start-up checklist, which also names the agent; the
+// field still says a message typed now is queued for it.
+it("prefers the queue placeholder over the start-up one", async () => {
+	await act(async () => { renderer = create(<ChatComposer {...props("completed")} starting startingAgentName="Claude Code" queuePlaceholder="Queued until Claude Code is ready" />); });
+	expect(field().props.placeholder).toBe("Queued until Claude Code is ready");
+	await act(async () => { renderer.update(<ChatComposer {...props("completed")} startingAgentName="Claude Code" />); });
+	expect(field().props.placeholder).toBe("Claude Code is starting…");
+});

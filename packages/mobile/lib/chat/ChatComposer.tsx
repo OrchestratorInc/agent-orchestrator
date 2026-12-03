@@ -772,7 +772,7 @@ function Composer({
 		closeEffort();
 		showPRList();
 	}, [pullRequestListRequest, closeEffort, showPRList]);
-	const placeholder = stopped ? "Agent is stopped" : startingAgentName ? `${startingAgentName} is starting…` : queuePlaceholder ?? deliveryPresentation.placeholder;
+	const placeholder = stopped ? "Agent is stopped" : queuePlaceholder ?? (startingAgentName ? `${startingAgentName} is starting…` : deliveryPresentation.placeholder);
 	const prChip = pullRequests && onOpenPullRequest ? pullRequests : undefined;
 	const sendBlocked = Boolean(disabled || stopped || pending || submitting || (draftKey && !draftLoaded));
 	const nothingToSend = !hasDraft && attachments.length === 0;
