@@ -250,6 +250,29 @@ describe("content operations", () => {
 			expect(disarm(token)).toEqual({ mismatch: false, released: true });
 		});
 
+		it("lets a label's click through to the control it activates", () => {
+			const label = document.querySelector('label[for="email"]')!;
+			const input = document.getElementById("email")!;
+			const token = arm(registry.refFor(label), { presses: true });
+			stack(document, [label, document.body]);
+			expect(release(label, "pointerdown")).toBe(false);
+			expect(release(label, "pointerup")).toBe(false);
+			expect(release(label, "click")).toBe(false);
+			// The label then clicks its control, from the control and at no pointer position.
+			stack(document, [document.body]);
+			expect(release(input, "click")).toBe(false);
+			expect(disarm(token)).toEqual({ mismatch: false, released: true });
+		});
+
+		it("looks through a drag's source, which drag UIs keep under the pointer", () => {
+			const save = document.getElementById("save")!;
+			const dragged = document.getElementById("status")!;
+			const token = arm(refFor("Save"), { source: registry.refFor(dragged) });
+			stack(document, [dragged, save, document.body]);
+			expect(release(dragged, "mouseup")).toBe(false);
+			expect(disarm(token)).toEqual({ mismatch: false, released: true });
+		});
+
 		it("keeps holding back once a press has missed, even if the target is back under the pointer", () => {
 			const save = document.getElementById("save")!;
 			const cover = document.createElement("div");

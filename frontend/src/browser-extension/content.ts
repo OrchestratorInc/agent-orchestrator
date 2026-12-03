@@ -127,10 +127,14 @@ type ReleaseGuard = { token: string; stop: () => void; mismatch: boolean; releas
 let releaseGuard: ReleaseGuard | undefined;
 // The topmost element at (x, y), followed into open shadow roots, where
 // snapshot refs can live: the document's own hit test stops at the host.
-function hitAt(document: Document, x: number, y: number): Element | null {
-	let hit = document.elementFromPoint?.(x, y) ?? null;
+// Anything inside skip (a drag's source, which drag UIs often keep under the
+// pointer) is looked through.
+function hitAt(document: Document, x: number, y: number, skip?: Element): Element | null {
+	const topmost = (root: Document | ShadowRoot) =>
+		skip ? ((root.elementsFromPoint?.(x, y) ?? []).find((element) => !within(skip, element)) ?? null) : (root.elementFromPoint?.(x, y) ?? null);
+	let hit = topmost(document);
 	for (let root = hit?.shadowRoot; hit && root; root = hit.shadowRoot) {
-		const inner = root.elementFromPoint(x, y);
+		const inner = topmost(root);
 		if (!inner || inner === hit) break;
 		hit = inner;
 	}
@@ -151,7 +155,7 @@ const RELEASE_GUARD_TTL_MS = 10_000;
 const RELEASE_EVENTS = ["pointerup", "mouseup", "drop"];
 const PRESS_EVENTS = ["pointerdown", "mousedown"];
 const AFTER_RELEASE_EVENTS = ["click", "auxclick", "dblclick"];
-function armReleaseGuard(document: Document, target: Element | null, presses: boolean): string {
+function armReleaseGuard(document: Document, target: Element | null, presses: boolean, source?: Element): string {
 	releaseGuard?.stop();
 	const token = typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
 	const view = document.defaultView;
@@ -174,8 +178,12 @@ function armReleaseGuard(document: Document, target: Element | null, presses: bo
 				const { clientX, clientY } = event as MouseEvent;
 				// Where the event starts, through shadow roots it was retargeted out of.
 				const origin = event.composedPath()[0] ?? event.target;
+				// A label's click activates its control with a click of its own,
+				// which starts at the control and carries no pointer position.
+				const control = event.type === "click" && target.tagName === "LABEL" ? (target as HTMLLabelElement).control : null;
+				if (control && origin instanceof Element && within(control, origin)) return;
 				const reached = !presses || (origin instanceof Element && within(target, origin));
-				if (reached && within(target, hitAt(document, clientX, clientY))) {
+				if (reached && within(target, hitAt(document, clientX, clientY, source))) {
 					if (RELEASE_EVENTS.includes(event.type)) guard.released = true;
 					return;
 				}
@@ -266,7 +274,14 @@ export function handleContentRequest(document: Document, registry: RefRegistry, 
 			} catch {
 				throw new BridgeError("BROWSER_TARGET_CHANGED", "The element the user approved is no longer on the page. Take a new snapshot and try again.");
 			}
-			return { token: armReleaseGuard(document, target, request.presses === true) };
+			// A drag's source, if it is still on the page.
+			let source: Element | undefined;
+			try {
+				source = typeof request.source === "string" ? registry.resolve(request.source) : undefined;
+			} catch {
+				source = undefined;
+			}
+			return { token: armReleaseGuard(document, target, request.presses === true, source) };
 		}
 		case "disarm-release": {
 			// No guard at all: this is a new document, most likely one the release

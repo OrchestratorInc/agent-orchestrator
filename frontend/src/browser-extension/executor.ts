@@ -31,6 +31,9 @@ const APPROVAL_CAPTURE_TIMEOUT_MS = 2_000;
 // How long an approved gesture may keep sending once its page-side guards
 // are armed; they last longer (RELEASE_GUARD_TTL_MS in content.ts).
 const RELEASE_GUARD_WINDOW_MS = 8_000;
+// How long arming a guard in another frame may take before the gesture goes
+// ahead with that frame unguarded (a release there is still noticed).
+const OUTSIDE_ARM_TIMEOUT_MS = 1_500;
 export const POLICY_KEY = "aoSitePolicy";
 
 type FrameLink = { frameId: number; parentFrameId: number; ref: string };
@@ -84,6 +87,12 @@ export class Executor {
 			this.frameCommits.set(key, (this.frameCommits.get(key) ?? 0) + 1);
 		};
 		this.deps.chrome.webNavigation.onCommitted.addListener((details) => count(details.tabId, details.frameId));
+		// A closed tab's counters are of no further use (in-flight gestures on
+		// it fail anyway).
+		this.deps.chrome.tabs.onRemoved.addListener((tabId) => {
+			this.navigationCounts.delete(tabId);
+			for (const key of this.frameCommits.keys()) if (key.startsWith(`${tabId}:`)) this.frameCommits.delete(key);
+		});
 		// Disarm the release guards a dialog kept armed as soon as it closes,
 		// once trusted input has noted the dialog gone.
 		this.deps.chrome.debugger.onEvent.addListener((source, method) => {
@@ -760,6 +769,7 @@ export class Executor {
 		approvalBinding: unknown,
 		ref: string,
 		presses: boolean,
+		source: string | undefined,
 		binding: InputBinding | undefined,
 		gesture: (binding: InputBinding | undefined) => Promise<T>,
 	): Promise<T> {
@@ -770,9 +780,23 @@ export class Executor {
 		// Whether the approved frame saw the release; unknown when its document
 		// is gone (most likely navigated by the release itself).
 		let reached: boolean | undefined;
-		const arm = async (frameId: number, approved: boolean, request: Record<string, unknown>) => {
-			const { token } = (await this.content(page, ctx, { op: "arm-release", presses, ...request }, frameId)) as { token?: unknown };
-			armed.push({ frameId, token, approved });
+		const arm = (frameId: number, request: Record<string, unknown>) =>
+			this.content(page, ctx, { op: "arm-release", presses, ...request }, frameId) as Promise<{ token?: unknown }>;
+		// Every other frame at once, each briefly: one slow frame (an ad that
+		// never answers) must not use up the gesture's window. A frame that
+		// misses its time stays unguarded, and a guard it arms later is taken
+		// down at once.
+		const armOutside = async (frameId: number) => {
+			const arming = arm(frameId, { outside: true });
+			const armedInTime = await Promise.race([arming, sleep(OUTSIDE_ARM_TIMEOUT_MS).then(() => undefined)]).catch(() => undefined);
+			if (armedInTime) {
+				armed.push({ frameId, token: armedInTime.token, approved: false });
+				return;
+			}
+			arming.then(
+				({ token }) => this.content(page, ctx, { op: "disarm-release", token }, frameId).catch(() => undefined),
+				() => undefined,
+			);
 		};
 		const disarm = async () => {
 			for (const { frameId, token, approved } of armed.splice(0)) {
@@ -801,12 +825,14 @@ export class Executor {
 				// Before arming: the page-side guards last longer than this.
 				deadline = Date.now() + RELEASE_GUARD_WINDOW_MS;
 				try {
-					await arm(approvedFrame, true, { expectDocument: (approvalBinding as Record<string, unknown>).document, ref });
+					const { token } = await arm(approvedFrame, { expectDocument: (approvalBinding as Record<string, unknown>).document, ref, ...(source ? { source } : {}) });
+					armed.push({ frameId: approvedFrame, token, approved: true });
+					// A frame Orchestrator cannot reach stays unguarded too; a release
+					// that goes there never reaches the approved frame, noticed below.
 					const frames = (await this.deps.chrome.webNavigation.getAllFrames({ tabId: page.tabId })) ?? [];
-					for (const { frameId } of frames) {
-						// A frame Orchestrator cannot reach stays unguarded; a release
-						// that goes there never reaches the approved frame, noticed below.
-						if (frameId !== approvedFrame) await arm(frameId, false, { outside: true }).catch(() => undefined);
+					await Promise.all(frames.filter(({ frameId }) => frameId !== approvedFrame).map(({ frameId }) => armOutside(frameId)));
+					if (Date.now() >= deadline) {
+						throw new BridgeError("BROWSER_PAGE_UNRESPONSIVE", "The page took too long to get ready for the approved action, so nothing was sent. Try again.");
 					}
 				} catch (error) {
 					await disarm();
@@ -843,7 +869,7 @@ export class Executor {
 				case "dblclick":
 					if (trusted) {
 						const point = await this.point(ctx, page, ref);
-						const input = await this.guardedRelease(ctx, page, args.approvalBinding, ref, true, binding, (guarded) =>
+						const input = await this.guardedRelease(ctx, page, args.approvalBinding, ref, true, undefined, binding, (guarded) =>
 							this.deps.trusted.click(page.tabId, point, {
 								clicks: action === "dblclick" ? 2 : 1,
 								human: args.human === true,
