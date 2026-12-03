@@ -886,6 +886,14 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		queuedBeforeFirstController = firstController && len(running) == 0
 		preserveUndispatchedQueue = len(running) == 0 && (sessionRecord.ProvisionState.IsProvisioning() || waking)
 	}
+	// A switch to another agent starts under the same session, so the start below
+	// would settle the chat's queued messages as work a dead controller left. The
+	// switch says when they are not that: they are what a failed turn's queue hold
+	// kept waiting (a usage limit), and they go on to the new agent with the chat.
+	// Only the switch decides this, after reading the hold; no other start does.
+	if sessionFound && cfg.ProviderSwitch != nil && cfg.ProviderSwitch.KeepQueue {
+		preserveUndispatchedQueue = true
+	}
 	providerBoundaryID := ""
 	if cfg.ProviderSwitch != nil {
 		providerBoundaryID = s.newID()

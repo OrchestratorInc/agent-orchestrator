@@ -3765,6 +3765,10 @@ type ProviderSwitchRequest struct {
 	// PermissionMode is the mode picked for the new agent; empty keeps the chat's.
 	PermissionMode string `json:"permissionMode,omitempty" enum:"default,accept-edits,auto,bypass-permissions"`
 	Force          bool   `json:"force,omitempty"`
+	// ResumeTurnID is the usage-limited turn being resumed on the new agent. The
+	// handoff note hands its request over, which a failed turn's is otherwise left
+	// out of. It must still be the chat's latest turn, or the switch is refused.
+	ResumeTurnID string `json:"resumeTurnId,omitempty" maxLength:"200"`
 	// Message is sent to the new agent as its first turn once the switch
 	// completes, in the same request. Attachments are sent separately.
 	Message *SendConversationMessageRequest `json:"message,omitempty"`
