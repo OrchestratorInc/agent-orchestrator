@@ -767,6 +767,30 @@ describe("Executor", () => {
 			await expect(run("click", { ref: binding.ref, approvalBinding: binding })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
 		});
 
+		it("fails closed when the approved frame does not answer whether the click landed", async () => {
+			const { fake, chrome, run, approve } = setup();
+			await approve("s1", true);
+			await run("open", { url: "https://shop.test/" });
+			const { binding } = (await run("describe", { action: "act", instruction: "the buy now button" })) as { binding: Record<string, unknown> };
+			const buy = document.getElementById("buy")!;
+			under = [buy, document.body];
+			fake.onMouse = (params) => {
+				if (params.type === "mousePressed") deliver(buy, "mousedown", params);
+				if (params.type !== "mouseReleased") return;
+				deliver(buy, "mouseup", params);
+				deliver(buy, "click", params);
+			};
+			// The page stops answering before the guard can report.
+			const original = chrome.tabs.sendMessage;
+			vi.spyOn(chrome.tabs, "sendMessage").mockImplementation((tabId, message, options) =>
+				(message as { op?: string }).op === "disarm-release"
+					? Promise.reject(new BridgeError("BROWSER_PAGE_UNRESPONSIVE", "The page did not respond"))
+					: original(tabId, message, options),
+			);
+
+			await expect(run("click", { ref: binding.ref, approvalBinding: binding })).rejects.toMatchObject({ code: "BROWSER_PAGE_UNRESPONSIVE" });
+		});
+
 		it("does not let a frame that never answers hold up an approved click", async () => {
 			const { fake, chrome, run, approve } = setup();
 			await approve("s1", true);

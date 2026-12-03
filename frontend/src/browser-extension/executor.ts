@@ -31,6 +31,10 @@ const APPROVAL_CAPTURE_TIMEOUT_MS = 2_000;
 // How long an approved gesture may keep sending once its page-side guards
 // are armed; they last longer (RELEASE_GUARD_TTL_MS in content.ts).
 const RELEASE_GUARD_WINDOW_MS = 8_000;
+// Disarm failures that mean the frame's document is gone, most likely
+// navigated by the release itself. Any other failure leaves the outcome
+// unknown, and the gesture fails closed.
+const DOCUMENT_GONE_CODES = new Set(["BROWSER_PAGE_RESTRICTED", "BROWSER_TARGET_UNAVAILABLE", "FRAME_NOT_FOUND", "BROWSER_SITE_BLOCKED"]);
 // How long arming a guard in another frame may take before the gesture goes
 // ahead with that frame unguarded (a release there is still noticed).
 const OUTSIDE_ARM_TIMEOUT_MS = 1_500;
@@ -780,6 +784,8 @@ export class Executor {
 		// Whether the approved frame saw the release; unknown when its document
 		// is gone (most likely navigated by the release itself).
 		let reached: boolean | undefined;
+		// The approved frame could not say whether its guard held anything back.
+		let unanswered = false;
 		const arm = (frameId: number, request: Record<string, unknown>) =>
 			this.content(page, ctx, { op: "arm-release", presses, ...request }, frameId) as Promise<{ token?: unknown }>;
 		// Every other frame at once, each briefly: one slow frame (an ad that
@@ -806,14 +812,17 @@ export class Executor {
 						const pending = this.pendingReleaseDisarms.get(page.tabId) ?? { page, ctx, guards: [] };
 						pending.guards.push({ frameId, token });
 						this.pendingReleaseDisarms.set(page.tabId, pending);
+						return { gone: true };
 					}
-					return { gone: true };
+					return error instanceof BridgeError && DOCUMENT_GONE_CODES.has(error.code) ? { gone: true } : { unanswered: true };
 				})) as {
 					mismatch?: boolean;
 					released?: boolean;
 					gone?: boolean;
+					unanswered?: boolean;
 				};
 				if (result.mismatch === true) mismatch = true;
+				if (approved && result.unanswered === true) unanswered = true;
 				if (approved) reached = result.gone === true ? undefined : result.released === true;
 			}
 		};
@@ -844,6 +853,12 @@ export class Executor {
 		});
 		// A release held back by an open dialog was never sent.
 		const dialogOpened = isRecord(result) && result.dialogOpened === true;
+		if (unanswered && !mismatch) {
+			throw new BridgeError(
+				"BROWSER_PAGE_UNRESPONSIVE",
+				"The page stopped answering before Orchestrator could confirm the approved action landed on what the user approved. Check the page and take a new snapshot before trying again.",
+			);
+		}
 		if (mismatch || (reached === false && !dialogOpened)) {
 			throw new BridgeError(
 				"BROWSER_TARGET_CHANGED",
