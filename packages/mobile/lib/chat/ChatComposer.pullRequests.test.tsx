@@ -46,6 +46,7 @@ vi.mock("./RequestCard", () => ({ RequestCard: "RequestCard" }));
 vi.mock("../effort-slider", () => ({ EffortSliderOverlay: "EffortSliderOverlay" }));
 vi.mock("./PRChip", () => ({ PRChipContent: "PRChipContent", prChipAccessibilityLabel: (pr: { number: number }, _summary: unknown, badge?: { more: number }) => `Pull request ${pr.number}${badge?.more ? ` and ${badge.more} more` : ""}` }));
 vi.mock("../pull-request-picker", () => ({ PullRequestPickerOverlay: "PullRequestPickerOverlay" }));
+vi.mock("../permission-picker", () => ({ PermissionPickerHost: "PermissionPickerHost", PermissionPickerButton: "PermissionPickerButton" }));
 // A real switch for the effort slider, with a level to pick, so the two overlays can close each other.
 vi.mock("./useChatEffort", async () => {
 	const React = await import("react");
@@ -129,6 +130,14 @@ it("the list and the effort slider close each other", async () => {
 	act(() => chip().props.onPress());
 	expect(picker()).toHaveLength(1);
 	expect(effortOpen()).toBe(false);
+});
+
+it("the permission picker opening closes the list", async () => {
+	await render({ pullRequests: model(pr(9137, "open"), pr(9125, "merged")) });
+	act(() => chip().props.onPress());
+	expect(picker()).toHaveLength(1);
+	act(() => renderer.root.findByType(ChatTurnSettingsControl).props.permissions.slider.setOpen(true));
+	expect(picker()).toHaveLength(0);
 });
 
 // Review Focus 3: the touch that closed the actions sheet is not a touch outside the list.
