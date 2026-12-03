@@ -707,6 +707,23 @@ describe("ChatMarkdown", () => {
 		expect(worded).toHaveTextContent(/^the plan$/);
 	});
 
+	it("keeps an artifact link's own words even when they end in its file's name", () => {
+		renderWithSessionLinkHandler("[Read plans/q3.md](/tmp/ao/artifacts/worker-9/q3.md) and [plans/q3.md](/tmp/ao/artifacts/worker-9/plans/q3.md)", vi.fn());
+		const [worded, bare] = screen.getAllByRole("link");
+		expect(worded).toHaveAttribute("data-chat-chip", "");
+		expect(worded).toHaveTextContent(/^Read plans\/q3\.md$/);
+		expect(bare).toHaveTextContent(/^q3\.md$/);
+	});
+
+	it("never nests a session link inside a session chip whose words are code", () => {
+		linkSource.workspaces = [{ id: "project", sessions: [{ id: "worker-1", title: "Audit usage" }] }];
+		renderWithSessionLinkHandler("Ask [`worker-1`](ao://sessions/project/worker-1).", vi.fn());
+		const links = screen.getAllByRole("link");
+		expect(links).toHaveLength(1);
+		expect(links[0]).toHaveAttribute("data-chat-chip", "");
+		expect(links[0]!.querySelector("a")).toBeNull();
+	});
+
 	it("chips a link into an artifacts folder the session doesn't list, named by its file", () => {
 		renderWithSessionLinkHandler("[/tmp/ao/artifacts/worker-9/notes.md](/tmp/ao/artifacts/worker-9/notes.md)", vi.fn());
 		const link = screen.getByRole("link");

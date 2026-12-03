@@ -613,10 +613,21 @@ function linkedFileName(href: string): string | undefined {
 	}
 }
 
-/** Whether a link's text is just its path (or the file's name), with no words of its own. */
-function isBarePathText(text: string, fileName: string): boolean {
+/**
+ * Whether a link's text is just its path, with no words of its own: the file's name,
+ * or the link's own path or its tail (`plans/q3.md`). Words that end in the name,
+ * like `Read plans/q3.md`, are the link's own and stay.
+ */
+function isBarePathText(text: string, href: string, fileName: string): boolean {
 	const trimmed = text.trim().replace(/^`|`$/g, "");
-	return trimmed === fileName || (/[\\/]/.test(trimmed) && trimmed.split(/[\\/]/).pop() === fileName);
+	if (trimmed === fileName) return true;
+	let path = href.split(/[?#]/, 1)[0]!.replace(/\/+$/, "");
+	try {
+		path = decodeURIComponent(path);
+	} catch {
+		// A malformed escape: compare it as written.
+	}
+	return path === trimmed || path.endsWith(`/${trimmed.replace(/^\/+/, "")}`);
 }
 
 function MarkdownLinkTarget({ href, children, className, menuPath, node, labelText, preview }: MarkdownLinkProps) {
@@ -656,7 +667,8 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 		? linkSiteLabel(href)
 		: undefined;
 	// A link to another session reads as that session's chip, with Orchestrator's mark.
-	const sessionChip = Boolean(href && sessionLink && isSessionLink(href) && !linksImage(node));
+	// A link styled by its caller (a worker's row) keeps that look.
+	const sessionChip = Boolean(href && !className && sessionLink && isSessionLink(href) && !linksImage(node));
 	// A web link with words of its own is the same chip: its site's icon, then its words.
 	const worded = Boolean(href && !className && !chip && !site && !sessionLink && isWebLink(href) && !linksImage(node));
 	// A link to an artifact, or to a file in an artifacts folder, is the same chip:
@@ -665,7 +677,7 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 		&& ((sessionLink && !isSessionLink(href)) || (!sessionLink && !isWebLink(href) && hasArtifactDirectorySegment(href)))
 		? linkedFileName(href)
 		: undefined;
-	const artifactLabel = artifactName && text !== undefined && isBarePathText(text, artifactName) ? artifactName : undefined;
+	const artifactLabel = artifactName && text !== undefined && isBarePathText(text, href!, artifactName) ? artifactName : undefined;
 	return (
 		<AppLink
 			href={href}
@@ -711,7 +723,8 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 			) : sessionChip ? (
 				<>
 					<SessionChipMark href={href!} />
-					<span data-session-chip="">{children}</span>
+					{/* Inside the link: code in its words never makes a link of its own. */}
+					<span data-session-chip=""><InsideMarkdownLink.Provider value>{children}</InsideMarkdownLink.Provider></span>
 				</>
 			) : artifactName ? (
 				<>

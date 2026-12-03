@@ -3720,8 +3720,11 @@ function ProviderErrorLink({ href }: { href: string }) {
 				event.preventDefault();
 				void openLinkInSystemBrowser(href);
 			}}
-			// A bare address reads as its site's chip, as it does in a reply.
+			// A bare address reads as its site's chip, as it does in a reply; the whole
+			// address is its tooltip and name, so two pages on one site tell apart.
 			className={PULL_REQUEST_CHIP_CLASS}
+			title={href}
+			aria-label={href}
 		>
 			<LinkSiteChipContent url={href} />
 		</AppLink>
