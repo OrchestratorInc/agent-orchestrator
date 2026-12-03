@@ -294,6 +294,10 @@ type Controller struct {
 	sendingTurnID string
 	// A compact request can be accepted before its provider turn starts.
 	compactionPending bool
+	// idle is the idle-compaction timer, guarded by idleMu rather than mu; see
+	// idle_compaction.go.
+	idleMu sync.Mutex
+	idle   idleCompaction
 	// Provider calls keep automatic hibernation out without blocking explicit Kill.
 	operations int
 	// ackedTurnID is the turn the PROVIDER has confirmed it started, which lags
@@ -537,6 +541,7 @@ func (c *Controller) start() {
 	if c.harness != domain.HarnessCodex {
 		go c.readRateLimits()
 	}
+	c.planIdleCompaction()
 }
 
 type nativeHistoryHighWater struct {
@@ -2943,6 +2948,7 @@ func (c *Controller) Compact(ctx context.Context) (ports.ChatCompactionResult, e
 	c.mu.Lock()
 	c.compactionPending = true
 	c.mu.Unlock()
+	c.disarmIdleCompaction()
 	result, err := compactor.Compact(ctx)
 	if err != nil {
 		c.mu.Lock()
@@ -4241,6 +4247,7 @@ func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, pr
 	switch event.Kind {
 	case ports.ChatEventTurnStarted:
 		if primaryTurn {
+			c.disarmIdleCompaction()
 			c.reportActivity(ctx, domain.ActivityActive, "chat.turn.started", now)
 			// A turn after a refused login hints the login is back. Reading the
 			// account again confirms it and clears the sign-in notice now, not
@@ -4273,6 +4280,7 @@ func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, pr
 		releaseQueue := settledTurnState(event) == domain.TurnStateCompleted ||
 			errors.Is(event.Err, ports.ErrChatPromptStalled)
 		_ = c.drainLocked(ctx, releaseQueue) // drain logs failures.
+		c.planIdleCompaction()
 	case ports.ChatEventProviderState:
 		c.reportProviderState(ctx, event.ThreadState, now)
 	case ports.ChatEventApprovalRequested:
@@ -4301,6 +4309,7 @@ func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, pr
 		if settled {
 			_ = c.drainLocked(ctx, true)
 		}
+		c.planIdleCompaction()
 	case ports.ChatEventControllerState:
 		// Volatile state moves only after the provider event and all of its durable
 		// cleanup committed. Otherwise a rollback can say "stopped" in memory while
@@ -4361,8 +4370,10 @@ func (c *Controller) reportProviderState(ctx context.Context, state *ports.ChatT
 	}
 	switch state.Status {
 	case domain.ThreadStatusActive:
+		c.disarmIdleCompaction()
 		c.reportActivity(ctx, domain.ActivityActive, "chat.provider.running", now)
 	case domain.ThreadStatusIdle:
+		c.planIdleCompaction()
 		// An open approval or question still waits on the user.
 		if pending, err := c.store.HasPendingConversationInteractions(ctx, c.conversation.ID); err != nil || pending {
 			return

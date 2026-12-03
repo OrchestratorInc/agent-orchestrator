@@ -240,6 +240,12 @@ func (o hibernateOptions) eligible(s *Service, rec domain.SessionRecord) bool {
 	return !o.versionRefresh || (rec.StaleBinary != nil && rec.StaleBinary.SwitchFailedAt == nil)
 }
 
+// holdsForIdleCompaction keeps a provider with an armed idle compaction alive
+// until it runs or lapses. An update cannot wait for it.
+func (o hibernateOptions) holdsForIdleCompaction(s *Service, controller *Controller) bool {
+	return !o.forUpdate && controller.idleCompactionArmed(s.now())
+}
+
 func (o hibernateOptions) viewed(s *Service, id domain.SessionID) bool {
 	return !o.ignoreViews && s.HasChatView(id)
 }
@@ -298,7 +304,7 @@ func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts h
 	}
 	controller, err := s.Controller(id)
 	if err != nil || controller.State() != ports.ChatControllerReady ||
-		!controller.Capabilities().Has(ports.ChatCapabilityResume) {
+		!controller.Capabilities().Has(ports.ChatCapabilityResume) || opts.holdsForIdleCompaction(s, controller) {
 		gate.unlock()
 		return false, nil
 	}
@@ -338,7 +344,7 @@ func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts h
 		controller.pendingTurnID != "" || controller.dispatchingTurnID != "" ||
 		controller.compactionPending || controller.operations != 0
 	controller.mu.Unlock()
-	if busy {
+	if busy || opts.holdsForIdleCompaction(s, controller) {
 		controller.sendMu.Unlock()
 		return false, nil
 	}

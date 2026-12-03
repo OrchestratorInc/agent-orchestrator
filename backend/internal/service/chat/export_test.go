@@ -44,3 +44,14 @@ var (
 	ContinuedRequest = continuedRequest
 	HasAttachments   = hasAttachments
 )
+
+// SetIdleCompactionAfterFunc replaces the idle compaction timer for tests and
+// returns a restore function.
+func SetIdleCompactionAfterFunc(afterFunc func(time.Duration, func()) func() bool) (restore func()) {
+	previous := idleCompactionAfterFunc
+	idleCompactionAfterFunc = afterFunc
+	return func() { idleCompactionAfterFunc = previous }
+}
+
+// IdleCompactionArmed reports an armed idle compaction whose deadline has not lapsed.
+func (c *Controller) IdleCompactionArmed(now time.Time) bool { return c.idleCompactionArmed(now) }

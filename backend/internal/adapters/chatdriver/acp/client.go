@@ -1702,6 +1702,15 @@ func (c *conversation) trackClaudeRateLimit(meta map[string]any, now time.Time) 
 	overage := overageStatus == "allowed" || overageStatus == "allowed_warning" || usingOverage || overageInUse
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if status != "" {
+		c.claudeRateLimit = ports.ChatRateLimit{Status: status}
+		if utilization, ok := number(info["utilization"]); ok {
+			c.claudeRateLimit.Utilization = &utilization
+		}
+		if threshold, ok := number(info["surpassedThreshold"]); ok {
+			c.claudeRateLimit.SurpassedThreshold = &threshold
+		}
+	}
 	switch {
 	case status == "rejected" && !overage:
 		var reset time.Time
@@ -1717,6 +1726,24 @@ func (c *conversation) trackClaudeRateLimit(meta map[string]any, now time.Time) 
 	case status == "allowed" || status == "allowed_warning" || overage:
 		delete(c.claudeRejectedLimits, kind)
 	}
+}
+
+// RateLimit is Claude's latest rate-limit report.
+func (c *conversation) RateLimit() ports.ChatRateLimit {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.claudeRateLimit
+}
+
+// claudeIdleCompactionMetaKey is the initialize _meta flag a claude-agent-acp
+// build sets when it runs Claude Code's idle compaction itself.
+const claudeIdleCompactionMetaKey = "ao/idleCompaction"
+
+// NativeIdleCompaction reports an adapter that runs idle compaction itself.
+func (c *conversation) NativeIdleCompaction() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.handshake.AgentCapabilities.Meta[claudeIdleCompactionMetaKey] == true
 }
 
 func (c *conversation) claudeUsageLimitReset(now time.Time) (time.Time, bool) {
