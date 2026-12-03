@@ -78,9 +78,13 @@ func TestNightlySendsOutsideTheSampleAtFullRate(t *testing.T) {
 	SetPlan("free")
 
 	CaptureBackground(context.Background(), errors.New("boom"), "reaper", "reaper_tick", nil)
-	event := <-transport.events
-	if event.Tags["sample_rate"] != fatalErrorRate || event.Tags["plan"] != "free" {
-		t.Fatalf("nightly capture tags = %+v", event.Tags)
+	select {
+	case event := <-transport.events:
+		if event.Tags["sample_rate"] != fatalErrorRate || event.Tags["plan"] != "free" {
+			t.Fatalf("nightly capture tags = %+v", event.Tags)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("an unsampled nightly install sent nothing")
 	}
 
 	// Stable keeps the per-install sample.

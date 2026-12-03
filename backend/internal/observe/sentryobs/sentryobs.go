@@ -45,6 +45,11 @@ var installID atomic.Pointer[string]
 // (frontend/src/shared/sentry-config.ts installInErrorSample).
 var sampled atomic.Bool
 
+// fullRate is set for nightly builds: every install sends non-fatal errors,
+// tagged at rate 1, through the nightly key's daily rate limit
+// (frontend/src/shared/sentry-config.ts NIGHTLY_DAEMON_SENTRY_DSN).
+var fullRate atomic.Bool
+
 // plan is the install's AO Cloud plan, as the desktop last reported it
 // (frontend/src/shared/cloud-plan.ts). Every event is tagged with it, and a
 // paid plan sends non-fatal errors outside the sample; budgets still apply.
@@ -315,7 +320,6 @@ func Init(cfg Config) error {
 	errorBudget.groups = make(map[string]errorBudgetGroup)
 	errorBudget.Unlock()
 	installID.Store(&cfg.InstallID)
-	sampled.Store(InstallInErrorSample(cfg.InstallID))
 	version := cfg.Release
 	if !safeRelease.MatchString(version) {
 		version = "unknown"
@@ -328,6 +332,8 @@ func Init(cfg Config) error {
 	}
 	release.Store(&version)
 	environment.Store(&channel)
+	fullRate.Store(channel == "nightly")
+	sampled.Store(fullRate.Load() || InstallInErrorSample(cfg.InstallID))
 	if cfg.DSN == "" {
 		return nil
 	}
@@ -793,7 +799,7 @@ func applyTags(scope *sentry.Scope, level sentry.Level, tags map[string]string, 
 		plan = currentPlan()
 	}
 	scope.SetTag("plan", plan)
-	if level == sentry.LevelFatal || isPaidPlan(plan) {
+	if level == sentry.LevelFatal || isPaidPlan(plan) || fullRate.Load() {
 		scope.SetTag("sample_rate", fatalErrorRate)
 	} else {
 		scope.SetTag("sample_rate", sampledErrorRate)
