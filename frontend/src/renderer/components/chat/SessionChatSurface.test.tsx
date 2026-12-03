@@ -1,5 +1,5 @@
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
@@ -103,6 +103,7 @@ const sideMocks = vi.hoisted(() => ({
 	activeId: "existing-side" as string | undefined,
 	attach: undefined as undefined | ((excerpt: ChatDraftExcerptReference) => Promise<void>),
 	agentSwitch: undefined as AgentSwitchProps | undefined,
+	retryControl: undefined as { resumeOnPick?: (turnId: string) => Promise<unknown>; retry: (turnId: string) => unknown } | undefined,
 	stageAttachments: undefined as unknown,
 	settingsReady: undefined as boolean | undefined,
 	workspaceSend: undefined as
@@ -111,6 +112,9 @@ const sideMocks = vi.hoisted(() => ({
 	sentOutsideTranscript: Symbol("chat.sentOutsideTranscript"),
 }));
 const stageAttachmentsMock = vi.hoisted(() => vi.fn());
+// A plain function, not a vi.fn(): mock resets must not leave the lease
+// renewal without a promise to chain on.
+const updateAttachmentLeasesMock = vi.hoisted(() => async (): Promise<string[]> => []);
 vi.mock("./IndependentSideChats", () => ({
 	useIndependentSideChats: () => ({ ...sideMocks, panel: null }),
 }));
@@ -160,6 +164,7 @@ vi.mock("../../hooks/useConversation", () => ({
 	useConversationModels: vi.fn(() => ({ models: [], loaded: true })),
 	useConversationSkills: vi.fn(() => ({ skills: [] })),
 	useStageAttachments: () => stageAttachmentsMock,
+	useAttachmentLeases: () => updateAttachmentLeasesMock,
 	useWorkspaceFilePaths: () => ({ paths: workspacePathsState.paths, truncated: false }),
 }));
 
@@ -172,6 +177,7 @@ vi.mock("./ChatWorkspace", async () => {
 		continuableTurnId: (snapshot: ConversationSnapshot) => snapshot.continueTurnId ?? "",
 		ChatWorkspace: ({
 			agentSwitch,
+			retryControl,
 			agentInputDisabled,
 			annotationNavigationRequest,
 			headerActions,
@@ -195,7 +201,9 @@ vi.mock("./ChatWorkspace", async () => {
 			importBlock,
 			findRequest,
 			onFindRequestHandled,
+			welcomeHeading,
 		}: {
+			welcomeHeading?: string;
 			importBlock?: string;
 			onSend: typeof sideMocks.workspaceSend;
 			onStageAttachments?: unknown;
@@ -205,6 +213,7 @@ vi.mock("./ChatWorkspace", async () => {
 			findRequest?: { id: string; query: string; messageId?: string };
 			onFindRequestHandled?: (id: string) => void;
 			agentSwitch?: AgentSwitchProps;
+			retryControl?: typeof sideMocks.retryControl;
 			annotationNavigationRequest?: { id: string; text: string; messageId?: string };
 			agentInputDisabled?: boolean;
 			headerActions?: ReactNode;
@@ -226,6 +235,7 @@ vi.mock("./ChatWorkspace", async () => {
 			sideMocks.settingsReady = settingsReady;
 			sideMocks.attach = onAddToSideChat;
 			sideMocks.agentSwitch = agentSwitch;
+			sideMocks.retryControl = retryControl;
 			const [mountedSessionId] = useState(snapshot.sessionId);
 			return (
 				<div>
@@ -251,6 +261,7 @@ vi.mock("./ChatWorkspace", async () => {
 					))}
 					{snapshot.harness === "claude-code" && <TurnSettingsBar models={models} settings={snapshot.settings} harness={snapshot.harness} configOptions={configOptions} onChangeConfigOption={() => {}} />}
 					<div data-testid="prompt-suggestion">{promptSuggestion?.text}</div>
+					<div data-testid="welcome-heading">{welcomeHeading}</div>
 					<div data-testid="conversation-id">{snapshot.conversationId}</div>
 					<div data-testid="find-request" data-request-id={findRequest?.id ?? ""}>{findRequest ? `${findRequest.query}@${findRequest.messageId ?? ""}` : ""}</div>
 					<button type="button" onClick={() => { if (findRequest) onFindRequestHandled?.(findRequest.id); }}>Apply find request</button>
@@ -313,6 +324,7 @@ beforeEach(() => {
 	postMock.mockReset().mockResolvedValue({ data: {}, error: undefined });
 	providerSwitchMock.mockReset().mockResolvedValue({});
 	sideMocks.agentSwitch = undefined;
+	sideMocks.retryControl = undefined;
 	sideMocks.activeId = "existing-side";
 	sideMocks.attach = undefined;
 	sideMocks.stageAttachments = undefined;
@@ -545,6 +557,373 @@ describe("SessionChatSurface pending switch effort", () => {
 		}));
 		expect(providerSwitchMock).not.toHaveBeenCalled();
 		expect(conversationCommandState.echoBeforeSend).not.toHaveBeenCalled();
+	});
+
+	it("omits switchDisplay when switching before any message has been sent", async () => {
+		conversationState.snapshot = { ...snapshotFor(session.id), harness: "claude-code", turns: [], items: [] };
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "antigravity", model: "gemini-4-neon", effort: "high" });
+		});
+		await act(async () => {
+			await sideMocks.workspaceSend?.("hello", undefined, "first-message");
+		});
+		expect(conversationCommandState.send).toHaveBeenCalledWith(expect.objectContaining({
+			text: "hello",
+			clientMessageId: "first-message",
+			providerSwitch: expect.objectContaining({ targetHarness: "antigravity", model: "gemini-4-neon", effort: "high" }),
+			switchDisplay: undefined,
+		}));
+	});
+
+	it("includes switchDisplay when switching after prior conversation exists", async () => {
+		conversationState.snapshot = {
+			...snapshotFor(session.id),
+			harness: "claude-code",
+			items: [{
+				kind: "message",
+				id: "msg-1",
+				sequence: 1,
+				revision: 1,
+				role: "user",
+				origin: "human",
+				text: "earlier question",
+				streaming: false,
+				createdAt: "2026-08-08T00:00:00Z",
+			}],
+		};
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "antigravity", model: "gemini-4-neon", effort: "high" });
+		});
+		await act(async () => {
+			await sideMocks.workspaceSend?.("follow up", undefined, "second-message");
+		});
+		expect(conversationCommandState.send).toHaveBeenCalledWith(expect.objectContaining({
+			text: "follow up",
+			clientMessageId: "second-message",
+			providerSwitch: expect.objectContaining({ targetHarness: "antigravity" }),
+			switchDisplay: expect.objectContaining({ sourceHarness: "claude-code", targetModel: "gemini-4-neon", targetEffort: "high" }),
+		}));
+	});
+
+	it("includes switchDisplay when earlier history exists on previous pages (hasMoreBefore)", async () => {
+		conversationState.snapshot = {
+			...snapshotFor(session.id),
+			harness: "claude-code",
+			turns: [],
+			items: [],
+			hasMoreBefore: true,
+		};
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "antigravity", model: "gemini-4-neon", effort: "high" });
+		});
+		await act(async () => {
+			await sideMocks.workspaceSend?.("follow up", undefined, "paged-message");
+		});
+		expect(conversationCommandState.send).toHaveBeenCalledWith(expect.objectContaining({
+			text: "follow up",
+			clientMessageId: "paged-message",
+			providerSwitch: expect.objectContaining({ targetHarness: "antigravity" }),
+			switchDisplay: expect.objectContaining({ sourceHarness: "claude-code", targetModel: "gemini-4-neon", targetEffort: "high" }),
+		}));
+	});
+});
+
+describe("SessionChatSurface usage-limited chat", () => {
+	const limited = { id: "turn-limited", state: "failed", requestedAt: "2026-08-25T09:00:00Z", usageLimit: { autoResume: false } } as const;
+	const queued = { id: "turn-queued", state: "queued", requestedAt: "2026-08-25T09:00:01Z" } as const;
+	const withTurns = (turns: unknown[]) => {
+		conversationState.snapshot = { ...snapshotFor(session.id), harness: "claude-code", turns } as typeof conversationState.snapshot;
+	};
+
+	it("lets the user pick another agent while messages only wait behind the failed turn", () => {
+		withTurns([limited, queued]);
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		expect(sideMocks.agentSwitch?.disabled).toBe(false);
+	});
+
+	it.each([
+		["a turn is running", [{ id: "turn-running", state: "running", requestedAt: "2026-08-25T09:00:00Z" }, queued]],
+		["the queue follows a completed turn", [{ id: "turn-done", state: "completed", requestedAt: "2026-08-25T09:00:00Z" }, queued]],
+	])("still blocks the picker when %s", (_name, turns) => {
+		withTurns(turns);
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		expect(sideMocks.agentSwitch?.disabled).toBe(true);
+	});
+
+	it("resumes on the picked agent, switching in the same request", async () => {
+		withTurns([limited]);
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		expect(sideMocks.retryControl?.resumeOnPick).toBeUndefined();
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex", model: "chosen-model" });
+		});
+		await act(async () => {
+			await sideMocks.retryControl?.resumeOnPick?.("turn-limited");
+		});
+		// A plain message: the daemon refuses to continue a task that failed instead of stopping.
+		const sent = conversationCommandState.send.mock.calls[0]![0];
+		expect(sent).toEqual(expect.objectContaining({
+			text: expect.stringContaining("usage limit"),
+			// The limited turn is named, so the daemon hands its request to the new agent: a
+			// failed turn is left out of the handoff, and the message itself only says "carry on".
+			providerSwitch: expect.objectContaining({ targetHarness: "codex", model: "chosen-model", resumeTurnId: "turn-limited" }),
+		}));
+		expect(sent.continuation).toBeUndefined();
+	});
+
+	it("names the limited turn for each Resume, and no turn for an ordinary message with a pick", async () => {
+		withTurns([limited]);
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex" });
+		});
+		await act(async () => {
+			await sideMocks.workspaceSend?.("Use the other agent", undefined, "plain-message");
+		});
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex" });
+		});
+		await act(async () => {
+			await sideMocks.retryControl?.resumeOnPick?.("turn-limited-2");
+		});
+		const [plain, resumed] = conversationCommandState.send.mock.calls.map(([input]) => input as { providerSwitch?: { resumeTurnId?: string } });
+		expect(plain?.providerSwitch?.resumeTurnId).toBeUndefined();
+		expect(resumed?.providerSwitch?.resumeTurnId).toBe("turn-limited-2");
+	});
+
+	it.each([
+		{ name: "asks for Ultracode when Claude Code is picked with it on", harness: "claude-code", ultracode: true, ultra: true },
+		{ name: "sends the plain prompt when Ultracode is off", harness: "claude-code", ultracode: false, ultra: false },
+		{ name: "sends the plain prompt to another agent even with Ultracode on", harness: "opencode", ultracode: true, ultra: false },
+	])("Resume $name", async ({ harness, ultracode, ultra }) => {
+		conversationState.snapshot = { ...snapshotFor(session.id), harness: "codex", turns: [limited] } as typeof conversationState.snapshot;
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness, ultracode });
+		});
+		await act(async () => {
+			await sideMocks.retryControl?.resumeOnPick?.("turn-limited");
+		});
+		const text = (conversationCommandState.send.mock.calls[0]![0] as { text: string }).text;
+		expect(text.startsWith("Ultracode:\n")).toBe(ultra);
+	});
+
+	it("clears an earlier switch failure when a later Resume goes through", async () => {
+		withTurns([limited]);
+		conversationCommandState.send = vi.fn()
+			.mockRejectedValueOnce(new switchFailure.ProviderSwitchFailed({ message: "the provider is still working" }))
+			.mockResolvedValue(undefined);
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex" });
+		});
+		await act(async () => {
+			await sideMocks.retryControl?.resumeOnPick?.("turn-limited").catch(() => undefined);
+		});
+		expect(await screen.findByText("Couldn't switch agent")).toBeInTheDocument();
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex" });
+		});
+		await act(async () => {
+			await sideMocks.retryControl?.resumeOnPick?.("turn-limited");
+		});
+		expect(screen.queryByText("Couldn't switch agent")).toBeNull();
+	});
+
+	it("reuses one message id for a Resume whose request got no answer, and a new one for the next", async () => {
+		withTurns([limited]);
+		conversationCommandState.send = vi.fn().mockRejectedValueOnce(new Error("no answer")).mockResolvedValue(undefined);
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex" });
+		});
+		await act(async () => {
+			await sideMocks.retryControl?.resumeOnPick?.("turn-limited").catch(() => undefined);
+		});
+		await act(async () => {
+			await sideMocks.retryControl?.resumeOnPick?.("turn-limited");
+		});
+		const [first, second] = conversationCommandState.send.mock.calls.map(([input]) => (input as { clientMessageId: string }).clientMessageId);
+		expect(first).toBeTruthy();
+		expect(second).toBe(first);
+		// Resolved: the next Resume, for another turn, is a new message.
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex" });
+		});
+		await act(async () => {
+			await sideMocks.retryControl?.resumeOnPick?.("turn-limited-2");
+		});
+		expect((conversationCommandState.send.mock.calls[2]![0] as { clientMessageId: string }).clientMessageId).not.toBe(first);
+	});
+});
+
+describe("SessionChatSurface startup check", () => {
+	const listed = (client: QueryClient, target: WorkspaceSession) =>
+		client.setQueryData(["workspaces"], [{ id: target.workspaceId, sessions: [target] }]);
+	const checking = { ...session, statusReadiness: "checking" } satisfies WorkspaceSession;
+	function RemoteSessionView({ read }: { read: () => Promise<unknown> }) {
+		useQuery({ queryKey: ["remote-workspaces", "h_air"], queryFn: read, refetchOnMount: false });
+		return <SessionChatSurface session={checking} hostId="h_air" />;
+	}
+	const sendDuringCheck = async (target: WorkspaceSession, cached: WorkspaceSession = target, seed?: (client: QueryClient) => void) => {
+		conversationState.snapshot = { ...snapshotFor(session.id), controller: { state: "stopped" } };
+		conversationCommandState.send = vi.fn().mockResolvedValue({});
+		const client = new QueryClient();
+		listed(client, cached);
+		seed?.(client);
+		const view = render(<Wrapper client={client}><SessionChatSurface session={target} /></Wrapper>);
+		await act(async () => {
+			await sideMocks.workspaceSend?.("go on", undefined, "held-1");
+		});
+		const whenReady = conversationCommandState.send.mock.calls[0]?.[1] as Promise<void> | undefined;
+		let released = false;
+		void whenReady?.then(() => { released = true; }, () => {});
+		await act(async () => {});
+		return { client, view, whenReady, released: () => released };
+	};
+
+	it("holds a message sent during the check until the check is over", async () => {
+		const { client, whenReady, released } = await sendDuringCheck(checking);
+		expect(whenReady).toBeInstanceOf(Promise);
+		expect(released()).toBe(false);
+		await act(async () => { listed(client, { ...session, statusReadiness: "ready" }); });
+		expect(released()).toBe(true);
+	});
+
+	it("keeps holding after the chat view goes away, until that session's check is over", async () => {
+		const { client, view, released } = await sendDuringCheck(checking);
+		view.unmount();
+		await act(async () => {});
+		expect(released()).toBe(false);
+		await act(async () => { listed(client, { ...session, statusReadiness: "ready" }); });
+		expect(released()).toBe(true);
+	});
+
+	it("waits for the resume when the check finds the agent exited", async () => {
+		const { client, released } = await sendDuringCheck(checking);
+		await act(async () => { listed(client, { ...session, statusReadiness: "ready", activity: { state: "exited", lastActivityAt: "2026-08-08T00:00:00Z" } }); });
+		expect(released()).toBe(false);
+		await act(async () => { listed(client, { ...session, statusReadiness: "ready", activity: { state: "idle", lastActivityAt: "2026-08-08T00:00:00Z" } }); });
+		expect(released()).toBe(true);
+	});
+
+	it("waits on the session's own lookup when the list has no row for it", async () => {
+		const { client, released } = await sendDuringCheck(checking, { ...session, id: "another" }, (seeded) => seeded.setQueryData(["session", session.id], checking));
+		expect(released()).toBe(false);
+		await act(async () => { client.setQueryData(["session", session.id], { ...session, statusReadiness: "ready" }); });
+		expect(released()).toBe(true);
+	});
+
+	it("hands the message back when a new chat takes over the session's id", async () => {
+		const held = { ...checking, createdAt: "2026-11-28T00:00:00Z" };
+		const { client, whenReady } = await sendDuringCheck(held);
+		const outcome = whenReady?.catch((error: unknown) => error);
+		await act(async () => { listed(client, { ...session, statusReadiness: "ready", createdAt: "2026-11-28T01:00:00Z" }); });
+		await expect(outcome).resolves.toMatchObject({ code: "SESSION_NOT_FOUND" });
+	});
+
+	it("hands the message back when the session is deleted during the check", async () => {
+		const { client, whenReady } = await sendDuringCheck(checking);
+		const outcome = whenReady?.catch((error: unknown) => error);
+		await act(async () => { client.setQueryData(["workspaces"], [{ id: session.workspaceId, sessions: [] }]); });
+		await expect(outcome).resolves.toMatchObject({ code: "SESSION_NOT_FOUND" });
+	});
+
+	it("hands the message back when the session's own lookup finds it gone while the list is failing", async () => {
+		const { client, whenReady } = await sendDuringCheck(checking, { ...session, id: "another" }, (seeded) => seeded.setQueryData(["session", session.id], checking));
+		const outcome = whenReady?.catch((error: unknown) => error);
+		await act(async () => {
+			await client.prefetchQuery({ queryKey: ["workspaces"], retry: false, queryFn: () => Promise.reject({ code: "PROJECTS_FAILED" }) });
+		});
+		expect(client.getQueryState(["workspaces"])?.status).toBe("error");
+		await act(async () => {
+			await client.prefetchQuery({ queryKey: ["session", session.id], retry: false, queryFn: () => Promise.reject({ code: "SESSION_NOT_FOUND" }) });
+		});
+		await expect(outcome).resolves.toMatchObject({ code: "SESSION_NOT_FOUND" });
+	});
+
+	it("sends at once when the check is already over", async () => {
+		const { released } = await sendDuringCheck(checking, { ...session, statusReadiness: "ready" });
+		expect(released()).toBe(true);
+	});
+
+	it("restores an archived chat instead of holding its message", async () => {
+		const { whenReady } = await sendDuringCheck({ ...session, isTerminated: true, statusReadiness: "checking" });
+		expect(whenReady).toBeUndefined();
+	});
+
+	it("hands /btw back during the check instead of sending it to the main chat", async () => {
+		await sendDuringCheck(checking);
+		conversationCommandState.send.mockClear();
+		sideMocks.create.mockReset();
+		await expect(sideMocks.workspaceSend!("/btw what is this?", undefined, "side-1")).rejects.toMatchObject({ code: "CHAT_SIDE_NOT_READY" });
+		expect(conversationCommandState.send).not.toHaveBeenCalled();
+		expect(sideMocks.create).not.toHaveBeenCalled();
+	});
+
+	it("holds Continue during the check", async () => {
+		await sendDuringCheck(checking);
+		conversationCommandState.send.mockClear();
+		await userEvent.click(screen.getByRole("button", { name: "Continue test turn" }));
+		expect(conversationCommandState.send).toHaveBeenCalledWith(expect.objectContaining({ continuation: true }), expect.any(Promise));
+	});
+
+	it.each(["BAD_PASSWORD", "DEVICE_REVOKED"])("hands the message back when the remote host refuses this device with %s", async (code) => {
+		vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+		try {
+			conversationState.snapshot = { ...snapshotFor(session.id), controller: { state: "stopped" } };
+			conversationCommandState.send = vi.fn().mockResolvedValue({});
+			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			let refused = false;
+			const read = vi.fn(async () => {
+				if (refused) throw { code, message: "This computer is no longer paired." };
+				return [{ id: session.workspaceId, sessions: [checking] }];
+			});
+			await client.prefetchQuery({ queryKey: ["remote-workspaces", "h_air"], queryFn: read });
+			render(<Wrapper client={client}><RemoteSessionView read={read} /></Wrapper>);
+			await act(async () => {
+				await sideMocks.workspaceSend?.("go on", undefined, "held-1");
+			});
+			const outcome = (conversationCommandState.send.mock.calls[0]?.[1] as Promise<void>).catch((error: unknown) => error);
+			refused = true;
+			await act(async () => { vi.advanceTimersByTime(1_000); });
+			await expect(outcome).resolves.toMatchObject({ code: "CHAT_CONTROLLER_NOT_READY" });
+			await act(async () => { vi.advanceTimersByTime(5_000); });
+			expect(read).toHaveBeenCalledTimes(2);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("refreshes a remote host's sessions only while its check runs", async () => {
+		vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+		try {
+			conversationState.snapshot = { ...snapshotFor(session.id), controller: { state: "stopped" } };
+			conversationCommandState.send = vi.fn().mockResolvedValue({});
+			const client = new QueryClient();
+			let readiness: WorkspaceSession["statusReadiness"] = "checking";
+			const read = vi.fn(async () => [{ id: session.workspaceId, sessions: [{ ...session, statusReadiness: readiness }] }]);
+			await client.prefetchQuery({ queryKey: ["remote-workspaces", "h_air"], queryFn: read });
+			render(<Wrapper client={client}><RemoteSessionView read={read} /></Wrapper>);
+			await act(async () => {
+				await sideMocks.workspaceSend?.("go on", undefined, "held-1");
+			});
+			const whenReady = conversationCommandState.send.mock.calls[0]?.[1] as Promise<void>;
+			await act(async () => { vi.advanceTimersByTime(1_000); });
+			expect(read).toHaveBeenCalledTimes(2);
+			readiness = "ready";
+			await act(async () => {
+				vi.advanceTimersByTime(1_000);
+				await whenReady;
+			});
+			await act(async () => { vi.advanceTimersByTime(5_000); });
+			expect(read).toHaveBeenCalledTimes(3);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });
 
@@ -809,6 +1188,27 @@ describe("SessionChatSurface link routing", () => {
 		view.rerender(tree("ready"));
 		expect(screen.getByText(`Mounted ${session.id}`)).toBe(mounted);
 		expect(useUiStore.getState().provisioningProjectIds.has(session.workspaceId)).toBe(false);
+	});
+
+	it("asks an orchestrator for the project's first task until the project shows a worker", () => {
+		const orchestrator = { ...session, id: "proj-1-orchestrator", kind: "orchestrator" as const };
+		const project = (sessions: WorkspaceSession[]) => [{ id: session.workspaceId, name: "proj", kind: "single_repo", path: "/tmp/proj", type: "main", sessions }];
+		const headingWith = (projects: ReturnType<typeof project> | undefined, chat: WorkspaceSession = orchestrator) => {
+			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			if (projects) queryClient.setQueryData(workspaceQueryKey, projects);
+			conversationState.snapshot = snapshotFor(chat.id);
+			const view = render(<Wrapper client={queryClient}><SessionChatSurface session={chat} /></Wrapper>);
+			const text = screen.getByTestId("welcome-heading").textContent;
+			view.unmount();
+			return text;
+		};
+		// The project list hasn't loaded: "first task", so a new project never switches heading.
+		expect(headingWith(undefined)).toBe("Give your orchestrator its first task");
+		expect(headingWith(project([orchestrator]))).toBe("Give your orchestrator its first task");
+		// Once the project has a worker, the chat's usual orchestrator heading.
+		expect(headingWith(project([orchestrator, session]))).toBe("");
+		// A worker's chat keeps the chat's own heading.
+		expect(headingWith(project([orchestrator, session]), session)).toBe("");
 	});
 
 	it("releases project loading to show a failed orchestrator's retry UI", () => {

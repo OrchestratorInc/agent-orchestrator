@@ -18,6 +18,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
 )
 
 // ErrNoController reports a command for a session with no live Chat controller.
@@ -79,6 +80,7 @@ type Service struct {
 	reports          *reportsvc.Coordinator
 	renders          RenderFiles
 	dataDir          string
+	skillSharing     func(context.Context) bool
 	reconcileOutput  func(context.Context, domain.SessionID) error
 	renderCheck      RenderCheck
 	renderMeasure    RenderMeasure
@@ -87,6 +89,7 @@ type Service struct {
 	sides              *sideManager
 	wakeChat           func(context.Context, domain.SessionID) error
 	resumeAgent        func(context.Context, domain.SessionID) error
+	coldSwitchLaunch   ColdSwitchLauncher
 	hibernationEnabled func() bool
 	// versionRefresh reports whether open sessions move to a newly installed
 	// harness release, and how long they must be quiet first.
@@ -216,6 +219,11 @@ type Options struct {
 	// DataDir locates a session's artifact directory when its record names
 	// none, for a render kept as an artifact.
 	DataDir string
+	// SkillSharingEnabled reports the "Share skills between agents" setting.
+	// While it is off, chats offer no shared skills in their / menu and add no
+	// shared skill's instructions to a message, even in sessions launched while
+	// it was on. Nil is off.
+	SkillSharingEnabled func(context.Context) bool
 	// PRChanged is told when a finished agent command probably changed the
 	// session's pull request (`gh pr merge`, `git push`), so the SCM observer
 	// can re-read it early. Nil leaves it to the regular poll.
@@ -260,6 +268,7 @@ func New(opts Options) *Service {
 		stopProviderHost:       opts.StopProviderHost,
 		renders:                opts.Renders,
 		dataDir:                opts.DataDir,
+		skillSharing:           opts.SkillSharingEnabled,
 		reconcileOutput:        opts.ReconcileOutputType,
 		hibernationEnabled:     opts.HibernationEnabled,
 		versionRefresh:         opts.VersionRefresh,
@@ -531,7 +540,7 @@ func (s *Service) Start(ctx context.Context, cfg StartConfig) (*Controller, erro
 	owner := conversationOwner(cfg)
 	gate := s.controllerGate(owner)
 	if err := gate.lock(ctx); err != nil {
-		return nil, err
+		return nil, atPlace(errid.ServiceChatControllerGateWaitCauses, err)
 	}
 	defer gate.unlock()
 	return s.startLocked(ctx, cfg)
@@ -665,7 +674,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 
 	driver, err := s.drivers.Driver(cfg.Harness)
 	if err != nil {
-		return nil, fmt.Errorf("chat driver for %s: %w", cfg.Harness, err)
+		return nil, atPlace(errid.ServiceChatDriverLookupCauses, fmt.Errorf("chat driver for %s: %w", cfg.Harness, err))
 	}
 	resume := driver.Resume
 	if cfg.ReconnectOnly {
@@ -712,10 +721,10 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	if cfg.ProviderConversationID == "" {
 		caps, err = s.driverCapabilities(ctx, cfg.Harness, driver)
 		if err != nil {
-			return nil, err
+			return nil, atPlace(errid.ServiceChatCapabilitiesProbeCauses, err)
 		}
 		if err := chatAdmissionError(driver, cfg.Harness, caps, cfg.Permissions); err != nil {
-			return nil, err
+			return nil, atPlace(errid.ServiceChatAdmissionCheckCauses, err)
 		}
 	}
 
@@ -728,7 +737,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		var readErr error
 		sessionRecord, sessionFound, readErr = s.sessions.GetSession(ctx, cfg.SessionID)
 		if readErr != nil {
-			return nil, fmt.Errorf("read chat session before start: %w", readErr)
+			return nil, atPlace(errid.ServiceChatSessionReadCauses, fmt.Errorf("read chat session before start: %w", readErr))
 		}
 	}
 	firstController := sessionFound && sessionRecord.ProvisionState.IsProvisioning() &&
@@ -806,7 +815,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			ctx, conversationID, scope, cfg.ProjectID, cfg.SessionID, now)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("open conversation: %w", err)
+		return nil, atPlace(errid.ServiceChatConversationOpenCauses, fmt.Errorf("open conversation: %w", err))
 	}
 	var repairedBranch domain.ConversationBranch
 	var restoredProviderOwner bool
@@ -814,7 +823,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		repairedBranch, restoredProviderOwner, err = s.store.RepairIncompleteConversationEdit(
 			ctx, cfg.SessionID, conversation.ID, s.now())
 		if err != nil {
-			return nil, fmt.Errorf("repair incomplete conversation edit: %w", err)
+			return nil, atPlace(errid.ServiceChatEditRepairCauses, fmt.Errorf("repair incomplete conversation edit: %w", err))
 		}
 	}
 	if repairedBranch.ID != "" {
@@ -828,7 +837,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	}
 	activeBranch, err := s.store.ConversationBranch(ctx, conversation.ID, conversation.ActiveBranchID)
 	if err != nil {
-		return nil, fmt.Errorf("load active conversation branch: %w", err)
+		return nil, atPlace(errid.ServiceChatBranchLoadCauses, fmt.Errorf("load active conversation branch: %w", err))
 	}
 	if note := strings.TrimSpace(cfg.ForkHandoffNote); note != "" && cfg.ProviderSwitch == nil && activeBranch.HandoffNote == "" {
 		keeper, ok := s.store.(forkHandoffNoteKeeper)
@@ -871,10 +880,18 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		hadProviderHistory = sessionRecord.Metadata.ProviderConversationID != ""
 		running, listErr := s.store.ListVisibleRunningTurnProviderIDs(ctx, conversation.ID)
 		if listErr != nil {
-			return nil, fmt.Errorf("read running chat turns before start: %w", listErr)
+			return nil, atPlace(errid.ServiceChatRunningTurnsReadCauses, fmt.Errorf("read running chat turns before start: %w", listErr))
 		}
 		queuedBeforeFirstController = firstController && len(running) == 0
 		preserveUndispatchedQueue = len(running) == 0 && (sessionRecord.ProvisionState.IsProvisioning() || waking)
+	}
+	// A switch to another agent starts under the same session, so the start below
+	// would settle the chat's queued messages as work a dead controller left. The
+	// switch says when they are not that: they are what a failed turn's queue hold
+	// kept waiting (a usage limit), and they go on to the new agent with the chat.
+	// Only the switch decides this, after reading the hold; no other start does.
+	if sessionFound && cfg.ProviderSwitch != nil && cfg.ProviderSwitch.KeepQueue {
+		preserveUndispatchedQueue = true
 	}
 	providerBoundaryID := ""
 	if cfg.ProviderSwitch != nil {
@@ -947,7 +964,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	if compactionOff {
 		env, err := withOpenCodeAutoCompactOff(cfg.Env)
 		if err != nil {
-			return nil, err
+			return nil, atPlace(errid.ServiceChatCompactionConfigCauses, err)
 		}
 		cfg.Env = env
 	}
@@ -959,7 +976,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		conversation.Settings.ReasoningEffort = cfg.Effort
 		conversation.Settings.ApprovalMode = cfg.Permissions
 		if err := s.store.SetConversationSettings(ctx, conversation.ID, conversation.Settings, s.now()); err != nil {
-			return nil, fmt.Errorf("record initial conversation settings: %w", err)
+			return nil, atPlace(errid.ServiceChatForkSettingsRecordCauses, fmt.Errorf("record initial conversation settings: %w", err))
 		}
 	}
 	// Conversation settings are durable user choices. Restore the selected
@@ -970,7 +987,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	}
 	if cfg.ProviderConversationID == "" {
 		if err := chatAdmissionError(driver, cfg.Harness, caps, cfg.Permissions); err != nil {
-			return nil, err
+			return nil, atPlace(errid.ServiceChatAdmissionRecheckCauses, err)
 		}
 		conversation.Settings.Model = cfg.Model
 		conversation.Settings.ReasoningEffort = cfg.Effort
@@ -978,7 +995,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		// A switch target's settings are saved by the switch's commit.
 		if cfg.ProviderSwitch == nil && (cfg.Harness != domain.HarnessAgy || providerBoundaryID == "" || cfg.ControllerReady == nil) {
 			if err := s.store.SetConversationSettings(ctx, conversation.ID, conversation.Settings, s.now()); err != nil {
-				return nil, fmt.Errorf("record initial conversation settings: %w", err)
+				return nil, atPlace(errid.ServiceChatSettingsRecordCauses, fmt.Errorf("record initial conversation settings: %w", err))
 			}
 		}
 	}
@@ -988,7 +1005,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		prepareEnv = func(prepareCtx context.Context) (map[string]string, error) {
 			env, prepareErr := cfg.PrepareControllerEnv(prepareCtx, cfg.ExpectedControllerOwner)
 			if prepareErr != nil {
-				return nil, fmt.Errorf("prepare chat controller environment: %w", prepareErr)
+				return nil, atPlace(errid.ServiceChatEnvPrepareCauses, fmt.Errorf("prepare chat controller environment: %w", prepareErr))
 			}
 			if compactionOff {
 				return withOpenCodeAutoCompactOff(env)
@@ -1051,7 +1068,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		})
 	}
 	if err != nil {
-		return nil, err
+		return nil, atPlace(errid.ServiceChatDriverStartCauses, err)
 	}
 	liveReconnect := false
 	if reconnected, ok := conv.(ports.ChatLiveReconnector); ok {
@@ -1114,7 +1131,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	if !liveReconnect && isOpenCodeHarness(cfg.Harness) && conversation.Settings.OpenCodeMode != "" {
 		if err := restoreOpenCodeMode(ctx, conv, conversation.Settings.OpenCodeMode); err != nil {
 			_ = cleanupUnpublishedConversation(conv, cfg.ProviderConversationID == "")
-			return nil, err
+			return nil, atPlace(errid.ServiceChatOpenCodeModeRestoreCauses, err)
 		}
 	}
 	if !liveReconnect && cfg.Harness == domain.HarnessCopilot && cfg.ProviderConversationID != "" {
@@ -1155,7 +1172,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	// durable successful turns can still prove recovery for that epoch.
 	if _, err := s.store.ReconcileConversationAuthentication(ctx, conversation.ID, "", "", s.now()); err != nil {
 		_ = cleanupUnpublishedConversation(conv, false)
-		return nil, fmt.Errorf("reconcile conversation authentication: %w", err)
+		return nil, atPlace(errid.ServiceChatAuthReconcileCauses, fmt.Errorf("reconcile conversation authentication: %w", err))
 	}
 
 	// Claim the durable fence before the controller starts consuming events. A
@@ -1178,7 +1195,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			}
 		} else if err := s.claimChatController(ctx, cfg.SessionID, generation, liveReconnect); err != nil {
 			_ = cleanupUnpublishedConversation(conv, cfg.ProviderConversationID == "")
-			return nil, fmt.Errorf("claim chat controller: %w", err)
+			return nil, atPlace(errid.ServiceChatControllerClaimCauses, fmt.Errorf("claim chat controller: %w", err))
 		}
 	}
 	if liveReconnect {
@@ -1240,12 +1257,14 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		cfg.SessionID, owner, conversation, generation, cfg.Harness, cfg.WorkspacePath, conv, s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.recheckAccount, s.prChanged, s.onCodexCapacityChanged, s.reader)
 	if owner.Kind != domain.ConversationOwnerReview {
 		controller.artifactDir = s.sessionArtifactDir(ctx, cfg.SessionID)
+		controller.dataDir = s.dataDir
+		controller.skillSharing = s.skillSharing
 	}
 	var commitProviderHistory func(context.Context) error
 	if liveReconnect {
 		if err := s.store.FailReservedQueuedBatch(ctx, conversation.ID, s.now()); err != nil {
 			_ = cleanupUnpublishedConversation(conv, false)
-			return nil, fmt.Errorf("settle uncertain queued batch: %w", err)
+			return nil, atPlace(errid.ServiceChatQueuedBatchSettleCauses, fmt.Errorf("settle uncertain queued batch: %w", err))
 		}
 		providerTurnID := controller.restoreLiveTurnOwnership(liveRows.Turns)
 		if activator, ok := conv.(ports.ChatLiveReconnectActivator); ok {
@@ -1371,7 +1390,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		commitModel, modelErr := s.prepareAgyOpeningModel(ctx, controller, cfg.Model, providerBoundary)
 		if modelErr != nil {
 			_ = cleanupUnpublishedConversation(conv, cfg.ProviderConversationID == "")
-			return nil, modelErr
+			return nil, atPlace(errid.ServiceChatAgyModelPrepareCauses, modelErr)
 		}
 		if providerBoundary != nil && cfg.ControllerReady != nil {
 			commitHistory := commitProviderHistory
@@ -1402,7 +1421,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	)
 	if err != nil {
 		_ = cleanupUnpublishedConversation(conv, cfg.ProviderConversationID == "")
-		return nil, err
+		return nil, atPlace(errid.ServiceChatControllerReadyNotifyCauses, err)
 	}
 	if providerBoundary != nil {
 		if cfg.ControllerReady == nil {
@@ -2168,7 +2187,8 @@ func (s *Service) TerminateAll(ctx context.Context) error {
 	}
 	s.mu.RLock()
 	owners := make([]domain.ConversationOwner, 0, len(s.ownerControllers))
-	for owner := range s.ownerControllers {
+	for owner, controller := range s.ownerControllers {
+		controller.markQuitStop()
 		owners = append(owners, owner)
 	}
 	s.mu.RUnlock()
@@ -3022,7 +3042,12 @@ func (s *Service) SetConfigOption(
 		}
 	}
 	options = permissionConfigOptions(record.Harness, options)
-	settings, _ := settingsFromConfigOptions(previous, options)
+	settings, _ := settingsFromConfigOptions(record.Harness, previous, options)
+	if configID == "mode" {
+		if mode, ok := explicitModeApproval(options, value.Select); ok {
+			settings.ApprovalMode = mode
+		}
+	}
 	if record.Harness == domain.HarnessClaudeCode {
 		// A picked "default" is saved so a relaunch passes --model default and gets
 		// the model the picker showed; without it Claude uses settings.json's model.
@@ -3075,7 +3100,25 @@ func restoreOpenCodeMode(ctx context.Context, conv ports.ChatConversation, mode 
 	return fmt.Errorf("restore OpenCode mode %q: provider did not confirm selected mode", mode)
 }
 
+// explicitModeApproval applies a mode the user picked through the config-option
+// route, overriding the passive catalog reconciliation that keeps agy's shared
+// accept-edits mode from downgrading auto and bypass.
+func explicitModeApproval(options []ports.ChatConfigOption, selected string) (domain.PermissionMode, bool) {
+	for _, option := range options {
+		if option.ID != "mode" || option.Current.Select != selected {
+			continue
+		}
+		for _, choice := range option.Choices {
+			if choice.Value == selected && choice.PermissionMode != "" {
+				return choice.PermissionMode, true
+			}
+		}
+	}
+	return "", false
+}
+
 func settingsFromConfigOptions(
+	harness domain.AgentHarness,
 	settings domain.ConversationSettings,
 	options []ports.ChatConfigOption,
 ) (domain.ConversationSettings, bool) {
@@ -3084,6 +3127,13 @@ func settingsFromConfigOptions(
 	for _, option := range options {
 		for _, choice := range option.Choices {
 			if choice.Value == option.Current.Select && choice.PermissionMode != "" {
+				// agy acp reports accept-edits for AO's auto and bypass tiers too,
+				// so a passive echo must not downgrade them. An explicit mode
+				// selection is applied by explicitModeApproval.
+				if harness == domain.HarnessAgy && choice.Value == "accept-edits" &&
+					(settings.ApprovalMode == domain.PermissionModeAuto || settings.ApprovalMode == domain.PermissionModeBypassPermissions) {
+					continue
+				}
 				next.ApprovalMode = choice.PermissionMode
 			}
 		}
@@ -3553,7 +3603,7 @@ func agyApprovalTier(value string) (domain.PermissionMode, string, bool) {
 	switch value {
 	case "default":
 		return domain.PermissionModeDefault, "Use agent permissions", true
-	case "auto_edit":
+	case "accept-edits", "auto_edit":
 		return domain.PermissionModeAcceptEdits, "Accept edits", true
 	case "yolo":
 		return domain.PermissionModeAuto, "Auto-approve", true

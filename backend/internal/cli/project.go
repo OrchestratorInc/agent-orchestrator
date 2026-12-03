@@ -136,10 +136,15 @@ type projectConfig struct {
 	TrackerIntake         trackerIntakeConfig  `json:"trackerIntake,omitempty"`
 	AutoReview            bool                 `json:"autoReview,omitempty"`
 	TerminateOnPRMerge    *bool                `json:"terminateOnPrMerge,omitempty"`
+	// The auto-fix defaults for new sessions round-trip so a CLI edit keeps them.
+	AutoInjectCI     *bool `json:"autoInjectCI,omitempty"`
+	AutoInjectReview *bool `json:"autoInjectReview,omitempty"`
 	// WorkersRequestReview must round-trip through set-config so a CLI edit
 	// of another field never silently turns it off.
-	WorkersRequestReview bool             `json:"workersRequestReview,omitempty"`
-	Reviewers            []reviewerConfig `json:"reviewers,omitempty"`
+	WorkersRequestReview bool `json:"workersRequestReview,omitempty"`
+	// BrowserTemporary must round-trip through set-config like the other toggles.
+	BrowserTemporary bool             `json:"browserTemporary,omitempty"`
+	Reviewers        []reviewerConfig `json:"reviewers,omitempty"`
 	// Attribution must round-trip too, so a CLI edit keeps a project's opt-out.
 	Attribution *attributionConfig `json:"attribution,omitempty"`
 }

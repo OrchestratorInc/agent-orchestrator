@@ -47,6 +47,11 @@ export function isCloudWorkerStarting(error: unknown): error is CloudCpError {
 	return startingAnswer(error) !== undefined;
 }
 
+/** Whether an answer is a timeout (a bare 504, WORKER_TIMEOUT or TRANSPORT_TIMEOUT) rather than the control plane saying the worker is starting. */
+export function isCloudWorkerTimeout(error: unknown): error is CloudCpError {
+	return startingAnswer(error) === "timeout";
+}
+
 const FIRST_WAIT_MS = 5_000;
 const MAX_WAIT_MS = 60_000;
 const MIN_RETRY_AFTER_MS = 1_000;

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { SessionProvisionStep } from "../api";
 import type { ConversationSnapshot, ConversationTurn } from "../chat/types";
 import {
+	errorIdLabel,
 	formatStepDuration,
 	newlyFinishedSteps,
 	sessionStartupView,
@@ -9,6 +10,7 @@ import {
 	stepElapsedMs,
 	stepLabel,
 	stepStatus,
+	withErrorId,
 } from "./sessionStartup";
 
 const step = (id: SessionProvisionStep["id"], status: SessionProvisionStep["status"], over: Partial<SessionProvisionStep> = {}): SessionProvisionStep => ({ id, status, ...over });
@@ -121,5 +123,45 @@ describe("steps", () => {
 	it("reports only steps that finished since the last read", () => {
 		expect(newlyFinishedSteps(undefined, finished)).toEqual([]);
 		expect(newlyFinishedSteps(running, [step("fetch", "done"), step("worktree", "done"), step("setup", "running"), step("agent", "pending")])).toEqual(["worktree"]);
+	});
+});
+
+describe("a failed start's error ID", () => {
+	it("is shown grouped", () => {
+		expect(errorIdLabel("1418000121")).toBe("Error ID 1-418-0001-21");
+		expect(errorIdLabel("1-418-0001-21")).toBe("Error ID 1-418-0001-21");
+	});
+
+	it("is absent when the daemon sent none or sent something else", () => {
+		for (const value of [undefined, null, "", "WORKSPACE_CREATE_FAILED", "141800012", "0418000121"]) expect(errorIdLabel(value)).toBeUndefined();
+	});
+
+	it("rides on the startup view of a failed start, and only then", () => {
+		const failed = sessionStartupView({ provisionState: "failed", provisionError: "could not create the worktree", provisionErrorId: "1418000121" }, undefined);
+		expect(failed).toMatchObject({ failed: true, error: "could not create the worktree", errorIdLabel: "Error ID 1-418-0001-21" });
+
+		const noId = sessionStartupView({ provisionState: "failed", provisionError: "could not create the worktree" }, undefined);
+		expect(noId?.error).toBe("could not create the worktree");
+		expect(noId?.errorIdLabel).toBeUndefined();
+
+		// A retry is provisioning again: an ID left from the last read is not shown.
+		const retrying = sessionStartupView({ provisionState: "provisioning", provisionErrorId: "1418000121" }, undefined);
+		expect(retrying?.errorIdLabel).toBeUndefined();
+	});
+});
+
+describe("a refused start's error ID", () => {
+	it("goes on its own line under the reason", () => {
+		// The shape of ApiError: the daemon's errorId is a property of the error.
+		const refused = Object.assign(new Error("409 Conflict - could not create the worktree"), { status: 409, code: "WORKSPACE_CREATE_FAILED", errorId: "1418000121" });
+		expect(withErrorId("Could not create the worktree.", refused)).toBe("Could not create the worktree.\nError ID 1-418-0001-21");
+	});
+
+	it("leaves the reason exactly as it was when there is no ID", () => {
+		const reason = "Couldn't start the worker. Try again.";
+		expect(withErrorId(reason, Object.assign(new Error("409 Conflict"), { status: 409 }))).toBe(reason);
+		expect(withErrorId(reason, Object.assign(new Error("x"), { errorId: "not-an-id" }))).toBe(reason);
+		expect(withErrorId(reason, new TypeError("Network request failed"))).toBe(reason);
+		expect(withErrorId(reason, undefined)).toBe(reason);
 	});
 });
