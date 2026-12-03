@@ -1,7 +1,8 @@
 import type { DashboardSession, OrchestratorLink, SessionMode } from "../api";
 import { cloudAgentLabel, cloudTaskTitle, defaultCloudAgent } from "./agents";
+import { attachmentSizeLabel, base64Bytes, cloudAttachmentLimit, MAX_CLOUD_ATTACHMENTS, uploadCloudSource, type CloudUploadDeps } from "./attachments";
 import { collectPages, type CloudClient } from "./client";
-import { CloudError, cloudErrorMessage } from "./errors";
+import { CloudAuthError, CloudError, cloudErrorMessage, PLAN_REFUSAL_CODES } from "./errors";
 import { cloudOrchestratorLink, cloudSessionRow, cloudStandaloneAgentRow } from "./mapping";
 import type { CloudApprovalMode, CloudOrganization, CloudProject, CloudProviderConnection, CloudSession, CreateCloudSessionInput, CreateCloudStandaloneAgentInput } from "./types";
 
@@ -24,6 +25,8 @@ export type CloudActionContext = {
 	upsertProject?(project: CloudProject): void;
 	/** The list writes for a request starting now, which drop an answer that lands after the account or organization changed. */
 	scoped?(): Pick<CloudActionContext, "upsertSession" | "upsertProject">;
+	/** What a task started with files needs from the phone: hashing, a lasting attempt store, foreground waits. */
+	files?: CloudFileStartDeps;
 };
 
 /**
@@ -60,9 +63,15 @@ export type CloudSpawnRequest = {
 	/** The opening turn's approval mode; omitted lets the worker derive it. */
 	approvalMode?: CloudApprovalMode;
 	mode?: SessionMode;
-	attachments?: readonly unknown[];
+	/** Files the task starts with, as the spawn page holds them (base64 bytes). */
+	attachments?: readonly CloudSpawnFile[];
 	clientRequestId?: string;
+	/** Told as each of the task's files goes up. */
+	onProgress?: (progress: CloudFileStartProgress) => void;
 };
+
+/** A file a new Cloud task starts with: its name, its type, and its bytes as base64. */
+export type CloudSpawnFile = { name?: string; mimeType: string; data: string };
 
 /**
  * Start a cloud worker the way the desktop's task composer does: the prompt's
@@ -80,7 +89,6 @@ async function spawnWorker(context: CloudActionContext, request: CloudSpawnReque
 	// account and organization are still the ones shown.
 	const writes = context.scoped?.() ?? context;
 	if (!request.standalone && !request.projectId) throw new Error("Pick a cloud project first.");
-	if (request.attachments?.length) throw new Error("Cloud tasks can't take attachments yet. Remove them, or describe the files in the prompt.");
 	// A standalone agent has no project whose worker settings name an agent.
 	const projectAgent = request.standalone ? undefined : context.projects.find((item) => item.id === request.projectId)?.config?.worker?.agent;
 	const harness = request.harness || defaultCloudAgent(context.connections, projectAgent);
@@ -89,7 +97,8 @@ async function spawnWorker(context: CloudActionContext, request: CloudSpawnReque
 	const wantsChat = (request.mode ?? "chat") === "chat" && context.chatHarnesses.includes(harness);
 	const body: CreateCloudStandaloneAgentInput = {
 		harness,
-		displayName: cloudTaskTitle(prompt, cloudAgentLabel(harness)),
+		// With files and no prompt, the first file names the task.
+		displayName: cloudTaskTitle(prompt, request.attachments?.[0]?.name || cloudAgentLabel(harness)),
 		prompt,
 		...(request.model ? { model: request.model } : {}),
 		...(request.effort ? { reasoningEffort: request.effort } : {}),
@@ -99,6 +108,22 @@ async function spawnWorker(context: CloudActionContext, request: CloudSpawnReque
 	};
 	// The sheet's request id makes a retried tap the same request; the client mints one otherwise.
 	const key = request.clientRequestId;
+	const files = request.attachments ?? [];
+	if (files.length > 0) {
+		const start = { files, wantsChat, harness, key, onProgress: request.onProgress };
+		if (request.standalone) {
+			const created = await startChatWithFiles(context, orgId, body, start, (input, idempotencyKey) => context.client.createStandaloneAgent(orgId, input, idempotencyKey));
+			writes.upsertProject?.(created.project);
+			writes.upsertSession(created.session);
+			void context.refreshSessions();
+			return cloudStandaloneAgentRow(created.session);
+		}
+		const input: CreateCloudSessionInput = { projectId: request.projectId ?? "", kind: "worker", ...body };
+		const created = await startChatWithFiles(context, orgId, input, start, (next, idempotencyKey) => context.client.createSession(orgId, next, idempotencyKey));
+		writes.upsertSession(created.session);
+		void context.refreshSessions();
+		return cloudSessionRow(created.session);
+	}
 	if (request.standalone) {
 		// The agent and its own project come back together; the project is
 		// listed now so the new session reads as standalone at once.
@@ -113,6 +138,208 @@ async function spawnWorker(context: CloudActionContext, request: CloudSpawnReque
 	writes.upsertSession(created.session);
 	void context.refreshSessions();
 	return cloudSessionRow(created.session);
+}
+
+/** A task's files did not reach its session, and the session was deleted again: nothing is left behind. */
+export class CloudTaskFilesUndeliveredError extends Error {
+	readonly code = "CLOUD_TASK_FILES_UNDELIVERED";
+	constructor(message: string, options?: { cause?: unknown }) {
+		super(message, options);
+		this.name = "CloudTaskFilesUndeliveredError";
+	}
+}
+
+/**
+ * A task with files may have started, or left a session behind: its brief went
+ * unanswered (it may have landed), or the cleanup could not delete the session.
+ * It carries no status, so the page keeps the request id and a retried Start
+ * continues the same attempt and reaches that session instead of a second one.
+ */
+export class CloudTaskFilesUncertainError extends Error {
+	readonly code = "CLOUD_TASK_FILES_UNCERTAIN";
+	constructor(message: string) {
+		super(message);
+		this.name = "CloudTaskFilesUncertainError";
+	}
+}
+
+/**
+ * Where a start with files got to, by the page's request id. A retry with the
+ * same id continues it under the same keys: the create and the brief replay
+ * (the control plane answers a replayed key with the original result) and the
+ * files already uploaded are not sent again.
+ */
+export type CloudFileStartAttempt = { key: string; sessionId?: string; attachmentIds?: string[] };
+
+/** Keeps unsettled attempts; the phone's survives the app being closed (see fileStartDeps.ts). */
+export type CloudFileStartStore = {
+	get(requestId: string): Promise<CloudFileStartAttempt | undefined>;
+	set(requestId: string, attempt: CloudFileStartAttempt): Promise<void>;
+	delete(requestId: string): Promise<void>;
+};
+
+/** What starting a task with files needs from the platform; injected so this stays testable. */
+export type CloudFileStartDeps = {
+	sha256: CloudUploadDeps["sha256"];
+	attempts?: CloudFileStartStore;
+	/** Resolves once the app is in the foreground, where requests can go out. */
+	whenActive?: () => Promise<void>;
+	sleep?: (ms: number) => Promise<void>;
+};
+
+/** Progress of a task's files going up, for the page to show on a slow link. */
+export type CloudFileStartProgress = { uploaded: number; total: number };
+
+/** An attempt store for the app's run only, where none is given. */
+function memoryAttempts(): CloudFileStartStore {
+	const held = new Map<string, CloudFileStartAttempt>();
+	return {
+		get: async (id) => held.get(id),
+		set: async (id, attempt) => { held.set(id, { ...attempt }); },
+		delete: async (id) => { held.delete(id); },
+	};
+}
+const fallbackAttempts = memoryAttempts();
+
+function newAttemptKey(requestId: string | undefined): string {
+	const random = () => Math.random().toString(36).slice(2);
+	return `${requestId ?? `${Date.now().toString(36)}-${random()}`}:files:${random()}${random()}`;
+}
+
+/** Waits between tries of one step: a dropped or overloaded request is tried twice more. */
+const RETRY_DELAYS_MS = [1_000, 4_000] as const;
+/** The longest a Retry-After is honored before trying again. */
+const MAX_RETRY_WAIT_MS = 15_000;
+
+/**
+ * A failure another try may get past: no answer (offline, a timeout, the app
+ * suspended mid-request), a 408, a 429 that is not the plan's limit, or a 5xx.
+ * A refusal, the sign-in ending, or a cancel is final.
+ */
+export function transientCloudFailure(cause: unknown): boolean {
+	if (!(cause instanceof CloudError) || cause instanceof CloudAuthError) return false;
+	if (cause.code === "insecure_address" || (cause.code && PLAN_REFUSAL_CODES.has(cause.code))) return false;
+	return cause.status === 0 || cause.status === 408 || cause.status === 429 || cause.status >= 500;
+}
+
+/** Runs a step, trying a transient failure again once the app is in the foreground. */
+async function retrying<T>(work: () => Promise<T>, deps: CloudFileStartDeps): Promise<T> {
+	const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+	for (let tries = 0; ; tries += 1) {
+		try {
+			return await work();
+		} catch (cause) {
+			if (tries >= RETRY_DELAYS_MS.length || !transientCloudFailure(cause)) throw cause;
+			await sleep(Math.min(MAX_RETRY_WAIT_MS, (cause as CloudError).retryAfterMs ?? RETRY_DELAYS_MS[tries]));
+			await deps.whenActive?.();
+		}
+	}
+}
+
+/** The decoded size of standard base64, without decoding it. */
+function base64Size(data: string): number {
+	const clean = data.replace(/\s/g, "");
+	const padding = clean.endsWith("==") ? 2 : clean.endsWith("=") ? 1 : 0;
+	return Math.max(0, Math.floor((clean.length * 3) / 4) - padding);
+}
+
+/**
+ * Starts a Chat task whose brief carries files, as the desktop's task composer
+ * does (createCloudChatSessionWithFiles): files are uploaded to a session that
+ * exists, and a session created with its prompt runs that prompt at once,
+ * without them. So the session is created with no prompt, the files are
+ * uploaded to it one at a time (on a slow uplink, files sent together share it
+ * and each times out), and the brief goes as its first message with them, with
+ * the task's model, effort and approval mode.
+ *
+ * Each step tries a dropped request again under the same key. A session the
+ * files did not reach is deleted, so the page keeps the task to send again; a
+ * brief that went unanswered may have started the task, so its session is kept
+ * and a retried Start replays the brief, which the control plane answers once.
+ */
+async function startChatWithFiles<Body extends CreateCloudStandaloneAgentInput, Created extends { session: CloudSession }>(
+	context: CloudActionContext,
+	orgId: string,
+	body: Body,
+	start: { files: readonly CloudSpawnFile[]; wantsChat: boolean; harness: string; key?: string; onProgress?: (progress: CloudFileStartProgress) => void },
+	create: (body: Body, idempotencyKey: string) => Promise<Created>,
+): Promise<Created> {
+	const { files } = start;
+	// Final refusals: nothing is left behind, so the page starts the next try under a new request id.
+	const refuse = (message: string) => new CloudError(message, { status: 400, code: "CLOUD_ATTACHMENTS_REFUSED" });
+	const deps = context.files;
+	const limit = cloudAttachmentLimit(context.org);
+	if (!limit || !deps) throw refuse("This organization's plan doesn't take attachments. Remove the files to start this task.");
+	if (!start.wantsChat) {
+		throw refuse(context.chatHarnesses.includes(start.harness)
+			? "Files can start a Cloud task only in Chat. Switch the task to Chat, or remove the files."
+			: `Files can start a Cloud task only in Chat, which ${cloudAgentLabel(start.harness)} doesn't run in on Cloud. Choose another agent, or remove the files.`);
+	}
+	if (files.length > MAX_CLOUD_ATTACHMENTS) throw refuse(`A Cloud task can start with up to ${MAX_CLOUD_ATTACHMENTS} files.`);
+	// Sized from the base64, and decoded only as each goes up, so a large set is never held twice.
+	const sources = files.map((file, index) => {
+		const size = base64Size(file.data);
+		const name = file.name || `attachment-${index + 1}`;
+		if (size === 0 || size > limit) throw refuse(`${name} is over ${attachmentSizeLabel(limit)}, the most a Cloud task takes. Remove it to start.`);
+		return { name, mimeType: file.mimeType, size, read: async () => base64Bytes(file.data) };
+	});
+
+	const attempts = deps.attempts ?? fallbackAttempts;
+	const requestId = start.key;
+	const kept = requestId === undefined ? undefined : await attempts.get(requestId).catch(() => undefined);
+	const attempt: CloudFileStartAttempt = kept ? { ...kept } : { key: newAttemptKey(requestId) };
+	const remember = async () => { if (requestId !== undefined) await attempts.set(requestId, attempt).catch(() => {}); };
+	const settle = async () => { if (requestId !== undefined) await attempts.delete(requestId).catch(() => {}); };
+	await remember();
+
+	let created: Created;
+	try {
+		created = await retrying(() => create({ ...body, prompt: "", interfaceMode: "chat" }, attempt.key), deps);
+	} catch (cause) {
+		// A refusal made nothing; unanswered, the session may exist, so a retry replays this create.
+		if (cause instanceof CloudError && !transientCloudFailure(cause) && cause.status >= 400 && cause.status < 500) await settle();
+		throw cause;
+	}
+	const sessionId = created.session.id;
+	let briefSent = false;
+	try {
+		if (created.session.interfaceMode !== "chat") throw refuse("Orchestrator Cloud started this task in the terminal, where files can't go. Remove the files to start it.");
+		// Files a retry of this attempt already put in this session are not sent again.
+		const uploaded = attempt.sessionId === sessionId ? [...(attempt.attachmentIds ?? [])].slice(0, sources.length) : [];
+		Object.assign(attempt, { sessionId, attachmentIds: uploaded });
+		await remember();
+		for (let index = uploaded.length; index < sources.length; index += 1) {
+			start.onProgress?.({ uploaded: index, total: sources.length });
+			const source = sources[index];
+			const attachment = await retrying(() => uploadCloudSource(context.client, { orgId, sessionId }, source, limit, deps.sha256), deps);
+			uploaded.push(attachment.id);
+			attempt.attachmentIds = [...uploaded];
+			await remember();
+		}
+		start.onProgress?.({ uploaded: sources.length, total: sources.length });
+		briefSent = true;
+		await retrying(() => context.client.sendMessage(orgId, sessionId, {
+			text: body.prompt,
+			attachmentIds: uploaded,
+			...(body.model ? { model: body.model } : {}),
+			...(body.reasoningEffort ? { reasoningEffort: body.reasoningEffort } : {}),
+			...(body.approvalMode ? { approvalMode: body.approvalMode } : {}),
+		}, `${attempt.key}:brief`), deps);
+	} catch (cause) {
+		const message = cause instanceof CloudError ? cloudErrorMessage(cause) : cause instanceof Error ? cause.message : String(cause);
+		// Unanswered, the brief may have started the task: deleting it would end
+		// work that is running. Kept, a retried Start replays the brief and the
+		// control plane answers it once.
+		if (briefSent && transientCloudFailure(cause)) throw new CloudTaskFilesUncertainError(message);
+		const deleted = await context.client.deleteSession(orgId, sessionId).then(() => true, () => false);
+		// Still there: the attempt stays, so a retried Start reaches this session.
+		if (!deleted) throw new CloudTaskFilesUncertainError(message);
+		await settle();
+		if (cause instanceof CloudError) throw cause;
+		throw new CloudTaskFilesUndeliveredError(message, { cause });
+	}
+	await settle();
+	return created;
 }
 
 /**

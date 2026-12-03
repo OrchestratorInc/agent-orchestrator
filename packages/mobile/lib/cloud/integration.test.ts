@@ -3,9 +3,9 @@ import { boardZoneOf, isArchived } from "../agentsView";
 import { rankAgents } from "../agentPicker";
 import { hostedProjectSections } from "../hostedRows";
 import { workerContextActions } from "../worker-action-model";
-import { archiveCloudSession, launchCloudOrchestrator, renameCloudSession, resumeCloudAgent, setCloudSessionPinned, spawnCloudWorker, unsupportedCloudAction, type CloudActionContext } from "./actions";
+import { archiveCloudSession, CloudTaskFilesUncertainError, launchCloudOrchestrator, transientCloudFailure, type CloudFileStartAttempt, type CloudFileStartDeps, type CloudFileStartStore, renameCloudSession, resumeCloudAgent, setCloudSessionPinned, spawnCloudWorker, unsupportedCloudAction, type CloudActionContext } from "./actions";
 import type { CloudClient } from "./client";
-import { CloudError } from "./errors";
+import { CloudAuthError, CloudError } from "./errors";
 import { CLOUD_HOST_ID, cloudPullRequest, cloudSessionRow, createCloudEnvironment, isCloudHost } from "./mapping";
 import { STANDALONE_PROJECT } from "../projectFilter";
 import { cloudAgentCatalog, cloudModelCatalog, cloudProjectDetail, cloudSpawnProjectOptions, NEW_CLOUD_PROJECT } from "./spawnSource";
@@ -153,7 +153,206 @@ describe("board actions on cloud rows", () => {
 		expect(createStandaloneAgent.mock.calls[0][1]).toMatchObject({ harness: "codex", interfaceMode: "chat" });
 		expect(createStandaloneAgent.mock.calls[1][1]).not.toHaveProperty("interfaceMode");
 		expect(createStandaloneAgent.mock.calls[1][2]).toBe("k:legacy");
-		await expect(spawnCloudWorker(context(), { standalone: true, attachments: [{}] })).rejects.toThrow(/attachments/);
+	});
+
+	describe("a task that starts with files", () => {
+		// "hello" and "hi" as base64.
+		const files = [{ name: "notes.txt", mimeType: "text/plain", data: "aGVsbG8=" }, { mimeType: "image/png", data: "aGk=" }];
+		const withFiles = { id: "o", slug: "o", displayName: "Acme", role: "owner", offering: { providers: [], defaultProvider: "", billingMode: "off" as const, kind: "none" as const, features: [], maxAttachmentBytes: 1024 } };
+		const offline = () => new CloudError("Couldn't reach Orchestrator Cloud.", { status: 0 });
+		type Upload = { name: string; sha256: string };
+		const fileClient = (overrides: Partial<Record<string, unknown>> = {}) => ({
+			createSession: vi.fn(async (..._args: unknown[]) => ({ session: session({ id: "new" }) })),
+			createStandaloneAgent: vi.fn(async (..._args: unknown[]) => ({ project: project({ id: "a1", standaloneAgent: true }), session: session({ id: "new", projectId: "a1" }) })),
+			uploadAttachment: vi.fn(async (_org: string, _session: string, input: Upload) => ({ id: `att-${input.name}`, fileName: input.name, contentType: "", size: 1 })),
+			sendMessage: vi.fn(async (..._args: unknown[]) => ({ event: {} })),
+			deleteSession: vi.fn(async () => ({ session: { id: "new" } })),
+			...overrides,
+		});
+		const memoryStore = (): CloudFileStartStore => {
+			const held = new Map<string, CloudFileStartAttempt>();
+			return { get: async (id) => held.get(id), set: async (id, attempt) => { held.set(id, { ...attempt }); }, delete: async (id) => { held.delete(id); } };
+		};
+		const fileDeps = (overrides: Partial<CloudFileStartDeps> = {}): CloudFileStartDeps => ({
+			sha256: async (bytes) => `sha-${bytes.byteLength}`,
+			attempts: memoryStore(),
+			sleep: vi.fn(async () => {}),
+			whenActive: vi.fn(async () => {}),
+			...overrides,
+		});
+		const fileContext = (client: ReturnType<typeof fileClient>, overrides: Partial<CloudActionContext> = {}) => context({ org: withFiles, files: fileDeps(), ...overrides }, client as never);
+		const names = (client: ReturnType<typeof fileClient>) => client.uploadAttachment.mock.calls.map((call) => (call[2] as Upload).name);
+
+		it("creates the Chat session without its prompt, uploads the files one at a time, then sends the brief with them", async () => {
+			const client = fileClient();
+			const progress = vi.fn();
+			const row = await spawnCloudWorker(fileContext(client), { projectId: "p1", prompt: "Read these", harness: "codex", model: "gpt-5", effort: "high", approvalMode: "auto", attachments: files, clientRequestId: "req-1", onProgress: progress });
+			expect(row.id).toBe("new");
+			const [, body, key] = client.createSession.mock.calls[0] as [string, Record<string, unknown>, string];
+			expect(body).toMatchObject({ projectId: "p1", kind: "worker", harness: "codex", prompt: "", interfaceMode: "chat", displayName: "Read these" });
+			expect(key).toMatch(/^req-1:files:/);
+			expect(client.uploadAttachment.mock.calls.map((call) => [call[1], (call[2] as Upload).name, (call[2] as Upload).sha256])).toEqual([["new", "notes.txt", "sha-5"], ["new", "attachment-2", "sha-2"]]);
+			expect(client.sendMessage).toHaveBeenCalledWith("o", "new", { text: "Read these", attachmentIds: ["att-notes.txt", "att-attachment-2"], model: "gpt-5", reasoningEffort: "high", approvalMode: "auto" }, `${key}:brief`);
+			expect(progress.mock.calls.map((call) => call[0])).toEqual([{ uploaded: 0, total: 2 }, { uploaded: 1, total: 2 }, { uploaded: 2, total: 2 }]);
+			expect(client.deleteSession).not.toHaveBeenCalled();
+		});
+
+		it("sends one file only after the one before it went up", async () => {
+			let release!: () => void;
+			const first = new Promise<void>((resolve) => { release = resolve; });
+			const uploadAttachment = vi.fn(async (_org: string, _session: string, input: Upload) => {
+				if (input.name === "notes.txt") await first;
+				return { id: `att-${input.name}`, fileName: input.name, contentType: "", size: 1 };
+			});
+			const client = fileClient({ uploadAttachment });
+			const pending = spawnCloudWorker(fileContext(client), { projectId: "p1", harness: "codex", attachments: files });
+			await vi.waitFor(() => expect(uploadAttachment).toHaveBeenCalledTimes(1));
+			await Promise.resolve();
+			expect(uploadAttachment).toHaveBeenCalledTimes(1);
+			release();
+			await pending;
+			expect(uploadAttachment).toHaveBeenCalledTimes(2);
+		});
+
+		it("starts a standalone agent with files the same way, named after its first file when it has no prompt", async () => {
+			const client = fileClient();
+			const upsertProject = vi.fn();
+			const row = await spawnCloudWorker(fileContext(client, { upsertProject }), { standalone: true, harness: "claude-code", attachments: files.slice(0, 1) });
+			expect(client.createStandaloneAgent.mock.calls[0][1]).toMatchObject({ prompt: "", interfaceMode: "chat", displayName: "notes.txt" });
+			expect(client.createSession).not.toHaveBeenCalled();
+			expect(client.sendMessage).toHaveBeenCalledWith("o", "new", { text: "", attachmentIds: ["att-notes.txt"] }, expect.stringMatching(/:brief$/));
+			expect(upsertProject).toHaveBeenCalled();
+			expect(row).toMatchObject({ id: "new", projectId: "" });
+		});
+
+		it("refuses files the organization, the interface or the size can't take, before creating anything", async () => {
+			const client = fileClient();
+			await expect(spawnCloudWorker(context({ files: fileDeps() }, client as never), { projectId: "p1", harness: "codex", attachments: files })).rejects.toThrow(/plan doesn't take attachments/);
+			await expect(spawnCloudWorker(fileContext(client, { files: undefined }), { projectId: "p1", harness: "codex", attachments: files })).rejects.toThrow(/plan doesn't take attachments/);
+			await expect(spawnCloudWorker(fileContext(client), { projectId: "p1", harness: "codex", mode: "tui", attachments: files })).rejects.toThrow(/only in Chat. Switch/);
+			await expect(spawnCloudWorker(fileContext(client), { projectId: "p1", harness: "opencode", attachments: files })).rejects.toThrow(/doesn't run in on Cloud/);
+			const big = { name: "big.bin", mimeType: "application/octet-stream", data: btoa("x".repeat(2048)) };
+			await expect(spawnCloudWorker(fileContext(client), { projectId: "p1", harness: "codex", attachments: [big] })).rejects.toThrow(/big.bin is over 1 KB/);
+			// A final refusal: the page starts the next try under a new request id.
+			const refusal = await spawnCloudWorker(fileContext(client), { projectId: "p1", harness: "codex", mode: "tui", attachments: files }).catch((error: unknown) => error);
+			expect((refusal as { cause?: { status?: number } }).cause?.status).toBe(400);
+			expect(client.createSession).not.toHaveBeenCalled();
+		});
+
+		it("deletes a session started in the terminal, and one a file was refused for", async () => {
+			const terminal = fileClient({ createSession: vi.fn(async () => ({ session: session({ id: "new", interfaceMode: "tui" }) })) });
+			await expect(spawnCloudWorker(fileContext(terminal), { projectId: "p1", harness: "codex", attachments: files })).rejects.toThrow(/started this task in the terminal/);
+			expect(terminal.uploadAttachment).not.toHaveBeenCalled();
+			expect(terminal.deleteSession).toHaveBeenCalledWith("o", "new");
+
+			const refused = fileClient({ uploadAttachment: vi.fn(async () => { throw new CloudError("That type of file can't be attached.", { status: 415 }); }) });
+			const deps = fileDeps();
+			await expect(spawnCloudWorker(fileContext(refused, { files: deps }), { projectId: "p1", harness: "codex", attachments: files, clientRequestId: "r" })).rejects.toThrow(/can't be attached/);
+			// A refusal is not tried again.
+			expect(refused.uploadAttachment).toHaveBeenCalledTimes(1);
+			expect(refused.sendMessage).not.toHaveBeenCalled();
+			expect(refused.deleteSession).toHaveBeenCalledWith("o", "new");
+			expect(await deps.attempts!.get("r")).toBeUndefined();
+		});
+
+		it("tries a dropped or overloaded step again, once the app is back in the foreground", async () => {
+			const uploadAttachment = vi.fn()
+				.mockRejectedValueOnce(offline())
+				.mockRejectedValueOnce(new CloudError("busy", { status: 503, retryAfterMs: 60_000 }))
+				.mockImplementation(async (_org: string, _session: string, input: Upload) => ({ id: `att-${input.name}`, fileName: input.name, contentType: "", size: 1 }));
+			const createSession = vi.fn().mockRejectedValueOnce(new CloudError("slow", { status: 504 })).mockResolvedValue({ session: session({ id: "new" }) });
+			const client = fileClient({ uploadAttachment, createSession });
+			const deps = fileDeps();
+			await spawnCloudWorker(fileContext(client, { files: deps }), { projectId: "p1", harness: "codex", attachments: files.slice(0, 1), clientRequestId: "r" });
+			// The create's retry is the same request.
+			expect(createSession.mock.calls[1][2]).toBe(createSession.mock.calls[0][2]);
+			expect(uploadAttachment).toHaveBeenCalledTimes(3);
+			// A Retry-After is honored up to a cap; the app is in the foreground before each retry.
+			expect((deps.sleep as ReturnType<typeof vi.fn>).mock.calls.map((call) => call[0])).toEqual([1_000, 1_000, 15_000]);
+			expect(deps.whenActive).toHaveBeenCalledTimes(3);
+			expect(client.deleteSession).not.toHaveBeenCalled();
+		});
+
+		it("never retries a sign-in that ended or the plan's limit", async () => {
+			for (const failure of [new CloudAuthError("expired", { status: 401 }), new CloudError("limit", { status: 429, code: "WINDOW_LIMIT_REACHED" })]) {
+				const createSession = vi.fn(async () => { throw failure; });
+				const deps = fileDeps();
+				await expect(spawnCloudWorker(fileContext(fileClient({ createSession }), { files: deps }), { projectId: "p1", harness: "codex", attachments: files })).rejects.toThrow();
+				expect(createSession).toHaveBeenCalledTimes(1);
+				expect(deps.sleep).not.toHaveBeenCalled();
+			}
+		});
+
+		it("deletes the session when a file still can't go up after its retries", async () => {
+			const client = fileClient({ uploadAttachment: vi.fn(async () => { throw offline(); }) });
+			const deps = fileDeps();
+			const error = await spawnCloudWorker(fileContext(client, { files: deps }), { projectId: "p1", harness: "codex", attachments: files, clientRequestId: "r" }).catch((cause: unknown) => cause);
+			expect(client.uploadAttachment).toHaveBeenCalledTimes(3);
+			expect(error).toBeInstanceOf(Error);
+			expect((error as Error).message).toMatch(/Couldn't reach Orchestrator Cloud/);
+			expect(client.deleteSession).toHaveBeenCalledWith("o", "new");
+			expect(await deps.attempts!.get("r")).toBeUndefined();
+		});
+
+		it("keeps a session whose brief went unanswered, and a retry replays the brief without uploading again", async () => {
+			const sendMessage = vi.fn()
+				.mockRejectedValueOnce(offline()).mockRejectedValueOnce(offline()).mockRejectedValueOnce(offline())
+				.mockResolvedValue({ event: {} });
+			const client = fileClient({ sendMessage });
+			const deps = fileDeps();
+			const ctx = fileContext(client, { files: deps });
+			const first = await spawnCloudWorker(ctx, { projectId: "p1", harness: "codex", prompt: "x", attachments: files, clientRequestId: "retry-1" }).catch((cause: unknown) => cause);
+			// It may have started the task: not deleted, and no status, so the page keeps the request id.
+			expect(first).toBeInstanceOf(CloudTaskFilesUncertainError);
+			expect((first as { status?: number }).status).toBeUndefined();
+			expect(client.deleteSession).not.toHaveBeenCalled();
+			await spawnCloudWorker(ctx, { projectId: "p1", harness: "codex", prompt: "x", attachments: files, clientRequestId: "retry-1" });
+			expect(client.createSession.mock.calls[1][2]).toBe(client.createSession.mock.calls[0][2]);
+			expect(client.uploadAttachment).toHaveBeenCalledTimes(2);
+			expect(new Set(sendMessage.mock.calls.map((call) => call[3])).size).toBe(1);
+			expect(sendMessage.mock.calls[3][2]).toMatchObject({ attachmentIds: ["att-notes.txt", "att-attachment-2"] });
+			expect(await deps.attempts!.get("retry-1")).toBeUndefined();
+		});
+
+		it("resumes after the last file that went up when the session could not be deleted", async () => {
+			const uploadAttachment = vi.fn()
+				.mockImplementationOnce(async () => ({ id: "att-1", fileName: "notes.txt", contentType: "", size: 5 }))
+				.mockRejectedValueOnce(new CloudError("Too large", { status: 413 }))
+				.mockImplementation(async () => ({ id: "att-2", fileName: "attachment-2", contentType: "", size: 2 }));
+			const client = fileClient({ uploadAttachment, deleteSession: vi.fn(async () => { throw offline(); }) });
+			const ctx = fileContext(client);
+			const first = await spawnCloudWorker(ctx, { projectId: "p1", harness: "codex", attachments: files, clientRequestId: "r2" }).catch((cause: unknown) => cause);
+			expect(first).toBeInstanceOf(CloudTaskFilesUncertainError);
+			await spawnCloudWorker(ctx, { projectId: "p1", harness: "codex", attachments: files, clientRequestId: "r2" });
+			expect(uploadAttachment).toHaveBeenCalledTimes(3);
+			expect(client.sendMessage.mock.calls[0][2]).toMatchObject({ attachmentIds: ["att-1", "att-2"] });
+		});
+
+		it("replays an unanswered create under its key, and forgets a refused one", async () => {
+			const createSession = vi.fn(async () => { throw offline(); });
+			const deps = fileDeps();
+			const ctx = fileContext(fileClient({ createSession }), { files: deps });
+			await expect(spawnCloudWorker(ctx, { projectId: "p1", harness: "codex", attachments: files, clientRequestId: "c" })).rejects.toThrow();
+			expect(new Set(createSession.mock.calls.map((call) => (call as unknown[])[2])).size).toBe(1);
+			expect(await deps.attempts!.get("c")).toBeDefined();
+
+			const refused = vi.fn(async () => { throw new CloudError("No", { status: 403 }); });
+			const refusedDeps = fileDeps();
+			await expect(spawnCloudWorker(fileContext(fileClient({ createSession: refused }), { files: refusedDeps }), { projectId: "p1", harness: "codex", attachments: files, clientRequestId: "c" })).rejects.toThrow();
+			expect(await refusedDeps.attempts!.get("c")).toBeUndefined();
+		});
+
+		it("treats only dropped, timed-out, throttled and server failures as worth another try", () => {
+			expect(transientCloudFailure(offline())).toBe(true);
+			expect(transientCloudFailure(new CloudError("x", { status: 408 }))).toBe(true);
+			expect(transientCloudFailure(new CloudError("x", { status: 429 }))).toBe(true);
+			expect(transientCloudFailure(new CloudError("x", { status: 502 }))).toBe(true);
+			expect(transientCloudFailure(new CloudError("x", { status: 400 }))).toBe(false);
+			expect(transientCloudFailure(new CloudError("x", { status: 0, code: "insecure_address" }))).toBe(false);
+			expect(transientCloudFailure(new CloudError("x", { status: 429, code: "WEEKLY_LIMIT_REACHED" }))).toBe(false);
+			expect(transientCloudFailure(new CloudAuthError("x", { status: 401 }))).toBe(false);
+			expect(transientCloudFailure(Object.assign(new Error("Request cancelled"), { name: "AbortError" }))).toBe(false);
+		});
 	});
 
 	it("lists a create's answer only through the writes taken before it was sent", async () => {
@@ -182,7 +381,6 @@ describe("board actions on cloud rows", () => {
 	});
 
 	it("refuses what a cloud task cannot take, in words a person can act on", async () => {
-		await expect(spawnCloudWorker(context(), { projectId: "p1", attachments: [{}] })).rejects.toThrow(/attachments/);
 		await expect(spawnCloudWorker(context(), {})).rejects.toThrow(/cloud project/);
 		await expect(spawnCloudWorker(context({ connections: [] }), { projectId: "p1" })).rejects.toThrow(/Connect a coding agent/);
 		await expect(spawnCloudWorker(context({ org: null }), { projectId: "p1" })).rejects.toThrow(/Sign in/);
