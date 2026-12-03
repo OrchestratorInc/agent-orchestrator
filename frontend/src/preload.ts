@@ -626,7 +626,8 @@ const api = {
 		},
 	},
 	cloudArtifact: {
-		fetch: (url: string) => ipcRenderer.invoke("cloudArtifact:fetch", url) as Promise<Uint8Array>,
+		/** Refuses a file over `maxBytes` (and over the 100 MiB the control plane allows) without reading the rest. */
+		fetch: (url: string, maxBytes?: number) => ipcRenderer.invoke("cloudArtifact:fetch", url, maxBytes) as Promise<Uint8Array>,
 		/**
 		 * Copies the given artifacts of a cloud session to its folder under ~/.ao, replacing an earlier copy, and opens it,
 		 * or shows `reveal` in it; with `open: "browser"`, opens the copied `reveal` file in the default browser instead.

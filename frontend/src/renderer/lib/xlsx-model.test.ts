@@ -4,12 +4,12 @@ import JSZip from "jszip";
 import { describe, expect, it } from "vitest";
 import { readXlsx } from "./xlsx-model";
 
-async function read(build: (workbook: ExcelJS.Workbook) => void, options: { maxCells?: number; patch?: (zip: JSZip) => Promise<void> } = {}) {
+async function read(build: (workbook: ExcelJS.Workbook) => void, options: { maxCells?: number; maxText?: number; patch?: (zip: JSZip) => Promise<void> } = {}) {
 	const workbook = new ExcelJS.Workbook();
 	build(workbook);
 	const zip = await JSZip.loadAsync(await workbook.xlsx.writeBuffer() as unknown as ArrayBuffer);
 	await options.patch?.(zip);
-	return readXlsx(await zip.generateAsync({ type: "uint8array" }), options.maxCells);
+	return readXlsx(await zip.generateAsync({ type: "uint8array" }), options.maxCells, options.maxText);
 }
 
 describe("readXlsx", () => {
@@ -104,6 +104,7 @@ describe("readXlsx", () => {
 		`<row r="&#57;00000000"><c r="A1"><v>1</v></c></row>`,
 		`<row spans=">" r = '900000000'/>`,
 		`<row r="2"><c t="n" r='A900000000'/></row>`,
+		`<row spans=' r="1"' r="900000000"/>`,
 	])("refuses a place outside a sheet: %s", async (row) => {
 		await expect(read((workbook) => {
 			workbook.addWorksheet("S").addRow(["a"]);
@@ -115,6 +116,27 @@ describe("readXlsx", () => {
 			},
 		})).rejects.toThrow("Unsupported row number");
 	}, 5_000);
+
+	it("reads past a place written in a comment", async () => {
+		const { sheets: [sheet] } = await read((workbook) => {
+			workbook.addWorksheet("S").addRow(["a"]);
+		}, {
+			patch: async (zip) => {
+				const part = "xl/worksheets/sheet1.xml";
+				const xml = await zip.file(part)!.async("string");
+				zip.file(part, xml.replace("</sheetData>", `<!-- <row r="900000000"/> --></sheetData>`));
+			},
+		});
+		expect(sheet).toMatchObject({ rowCount: 1, truncated: false });
+	});
+
+	it("stops keeping cells once a workbook's text runs out, across sheets", async () => {
+		const { sheets } = await read((workbook) => {
+			workbook.addWorksheet("A").addRows([["aaaa"], ["bbbb"]]);
+			workbook.addWorksheet("B").addRows([["cccc"]]);
+		}, { maxText: 6 });
+		expect(sheets.map((sheet) => [sheet.cells.map((cell) => cell.text), sheet.truncated])).toEqual([[["aaaa"], true], [[], true]]);
+	});
 
 	it("rejects an archive that is not a workbook", async () => {
 		const zip = new JSZip();

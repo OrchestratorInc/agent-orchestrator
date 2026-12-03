@@ -52,6 +52,16 @@ async function readBytes(src: string, signal: AbortSignal): Promise<Uint8Array> 
 	return bytes;
 }
 
+async function fetchCloudBytes(src: string): Promise<Uint8Array> {
+	try {
+		return await aoBridge.cloudArtifact.fetch(src, MAX_OFFICE_BYTES);
+	} catch (error) {
+		// The message crosses from the main process inside Electron's own words.
+		if (error instanceof Error && error.message.includes("Artifact is too large")) throw new OfficeTooLargeError();
+		throw error;
+	}
+}
+
 /**
  * A Word, Excel or PowerPoint artifact, read only. Nothing in the file runs or
  * reaches the network, and a file that would unpack to far more than it weighs
@@ -89,7 +99,7 @@ export function OfficePreview({ fallback, kind, path, sessionId, size, source, v
 		void (async () => {
 			if (size > MAX_OFFICE_BYTES) throw new OfficeTooLargeError();
 			if (!src) throw new AoError("OFFICE_READ_ERROR", "No file URL");
-			const bytes = cloud ? await aoBridge.cloudArtifact.fetch(src) : await readBytes(src, abort.signal);
+			const bytes = cloud ? await fetchCloudBytes(src) : await readBytes(src, abort.signal);
 			if (abort.signal.aborted) return;
 			if (bytes.byteLength > MAX_OFFICE_BYTES) throw new OfficeTooLargeError();
 			try {

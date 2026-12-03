@@ -7,9 +7,18 @@ export type XlsxParserResponse = { ok: true; workbook: XlsxWorkbook } | { ok: fa
 
 const worker = self as unknown as Worker;
 
+const failure = (error: unknown): XlsxParserResponse => ({ ok: false, error: error instanceof Error ? error.message : String(error) });
+
 worker.addEventListener("message", (event: MessageEvent<Uint8Array>) => {
 	readXlsx(event.data).then(
-		(workbook) => worker.postMessage({ ok: true, workbook } satisfies XlsxParserResponse),
-		(error: unknown) => worker.postMessage({ ok: false, error: error instanceof Error ? error.message : String(error) } satisfies XlsxParserResponse),
+		(workbook) => {
+			try {
+				worker.postMessage({ ok: true, workbook } satisfies XlsxParserResponse);
+			} catch (error) {
+				// The workbook could not be copied back, as when memory runs out.
+				worker.postMessage(failure(error));
+			}
+		},
+		(error: unknown) => worker.postMessage(failure(error)),
 	);
 });

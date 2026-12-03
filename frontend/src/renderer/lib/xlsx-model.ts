@@ -16,6 +16,11 @@ const MAX_COLUMNS = 16_384;
 const MAX_MERGES = 10_000;
 /** Cell text past this is cut: Excel's own limit. */
 const MAX_CELL_TEXT = 32_767;
+/**
+ * The most characters of cell text kept from a workbook. Cells that share a
+ * string share it in the worker, but each gets its own copy on the way back.
+ */
+export const MAX_WORKBOOK_TEXT = 16 * 1024 * 1024;
 
 const DEFAULT_COLUMN_PX = 64;
 const DEFAULT_ROW_PX = 20;
@@ -83,7 +88,9 @@ function parseMerges(xml: string): XlsxMerge[] {
 
 /** A row or cell tag and its attributes, in either quotes. A tag this does not read is not well formed. */
 const PLACED_TAG = /<(?:[^\s<>/:=]+:)?(?:row|c)((?:\s+[^\s<>/=]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*\/?>/g;
-const PLACE = /\sr\s*=\s*(?:"([^"]*)"|'([^']*)')/;
+const ATTRIBUTE = /([^\s<>/=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+/** Comments and character data, which hold no elements. */
+const NOT_MARKUP = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>/g;
 
 /**
  * Throws for a row or cell placed outside what a sheet can hold: exceljs goes
@@ -91,11 +98,12 @@ const PLACE = /\sr\s*=\s*(?:"([^"]*)"|'([^']*)')/;
  * as with character references, is refused too.
  */
 function checkPlaces(xml: string): void {
-	for (const [, attributes] of xml.matchAll(PLACED_TAG)) {
-		const place = PLACE.exec(attributes);
-		if (!place) continue;
-		const row = /^[A-Z]{0,3}(\d{1,7})$/.exec(place[1] ?? place[2] ?? "")?.[1];
-		if (row === undefined || Number(row) > MAX_ROWS) throw new AoError("XLSX_READ_ERROR", "Unsupported row number");
+	for (const [, attributes] of xml.replace(NOT_MARKUP, "").matchAll(PLACED_TAG)) {
+		for (const [, name, double, single] of attributes.matchAll(ATTRIBUTE)) {
+			if (name !== "r") continue;
+			const row = /^[A-Z]{0,3}(\d{1,7})$/.exec(double ?? single ?? "")?.[1];
+			if (row === undefined || Number(row) > MAX_ROWS) throw new AoError("XLSX_READ_ERROR", "Unsupported row number");
+		}
 	}
 }
 
@@ -208,7 +216,7 @@ const columnPx = (width: number) => px(width * 7 + 5, MAX_COLUMN_PX);
 /** A row height is in points. */
 const rowPx = (height: number) => px(height * 4 / 3, MAX_ROW_PX);
 
-function readSheet(sheet: ExcelJS.Worksheet, { columns, merges }: { columns: ColumnRange[]; merges: XlsxMerge[] }, theme: string[], styleIndex: (style: XlsxStyle) => number | undefined, maxCells: number): XlsxSheet {
+function readSheet(sheet: ExcelJS.Worksheet, { columns, merges }: { columns: ColumnRange[]; merges: XlsxMerge[] }, theme: string[], styleIndex: (style: XlsxStyle) => number | undefined, maxCells: number, budget: { text: number }): XlsxSheet {
 	const cells: XlsxCell[] = [];
 	const columnWidths: Record<number, number> = {};
 	const rowHeights: Record<number, number> = {};
@@ -221,13 +229,15 @@ function readSheet(sheet: ExcelJS.Worksheet, { columns, merges }: { columns: Col
 		else if (row.height) rowHeights[rowNumber - 1] = rowPx(row.height);
 		row.eachCell((cell, columnNumber) => {
 			if (columnNumber > MAX_COLUMNS) return;
+			if (truncated) return;
 			const text = cellText(cell).slice(0, MAX_CELL_TEXT);
 			const style = cellStyle(cell, theme);
 			if (!text && !style.background) return;
-			if (cells.length >= maxCells) {
+			if (cells.length >= maxCells || text.length > budget.text) {
 				truncated = true;
 				return;
 			}
+			budget.text -= text.length;
 			cells.push({ row: rowNumber - 1, column: columnNumber - 1, text, style: styleIndex(style) });
 			rowCount = Math.max(rowCount, rowNumber);
 			columnCount = Math.max(columnCount, columnNumber);
@@ -249,7 +259,7 @@ function readSheet(sheet: ExcelJS.Worksheet, { columns, merges }: { columns: Col
 }
 
 /** Reads a workbook's visible sheets. The archive has passed checkOfficeZip. */
-export async function readXlsx(bytes: Uint8Array, maxCells = MAX_SHEET_CELLS): Promise<XlsxWorkbook> {
+export async function readXlsx(bytes: Uint8Array, maxCells = MAX_SHEET_CELLS, maxText = MAX_WORKBOOK_TEXT): Promise<XlsxWorkbook> {
 	const source = await JSZip.loadAsync(bytes);
 	// exceljs gets only the parts that are drawn, without the named ranges,
 	// which it expands cell by cell.
@@ -284,10 +294,11 @@ export async function readXlsx(bytes: Uint8Array, maxCells = MAX_SHEET_CELLS): P
 		indexes.set(key, styles.length);
 		return styles.push(style) - 1;
 	};
+	const budget = { text: maxText };
 	return {
 		styles,
 		sheets: workbook.worksheets.filter((sheet) => sheet.state === "visible" || sheet.state === undefined)
-			.map((sheet) => readSheet(sheet, parts.get(targets.get(sheet.name) ?? "") ?? { columns: [], merges: [] }, theme, styleIndex, maxCells)),
+			.map((sheet) => readSheet(sheet, parts.get(targets.get(sheet.name) ?? "") ?? { columns: [], merges: [] }, theme, styleIndex, maxCells, budget)),
 	};
 }
 

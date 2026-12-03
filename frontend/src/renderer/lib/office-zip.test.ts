@@ -31,6 +31,11 @@ describe("checkOfficeZip", () => {
 		await expect(checkOfficeZip(await archive({ "a.xml": " ".repeat(1_001) }), limits)).rejects.toBeInstanceOf(OfficeTooLargeError);
 	});
 
+	it("counts a part named as text, whatever it holds", async () => {
+		await expect(checkOfficeZip(await archive({ "ppt/theme/theme1.xml": "x".repeat(1_001) }), limits)).rejects.toBeInstanceOf(OfficeTooLargeError);
+		await expect(checkOfficeZip(await archive({ "ppt/media/a.png": "x".repeat(1_001) }), limits)).resolves.toBeUndefined();
+	});
+
 	it("allows Word far less text than Excel", () => {
 		expect(OFFICE_ZIP_LIMITS.docx.xml).toBeLessThan(OFFICE_ZIP_LIMITS.xlsx.xml);
 	});

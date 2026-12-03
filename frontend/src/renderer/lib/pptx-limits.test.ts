@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { OfficeTooLargeError } from "./office-zip";
 import { checkSlides } from "./pptx-limits";
 
-const deck = (slide: string, layout = "", master = "") => ({
+const deck = (slide: string, layout = "", master = "", drawing = "", chart = "") => ({
+	charts: new Map([["c", chart]]), diagramDrawings: new Map([["d", drawing]]),
 	slides: new Map([["s", slide]]), slideLayouts: new Map([["l", layout]]), slideMasters: new Map([["m", master]]),
 });
 const shape = "<p:sp><p:spPr/></p:sp>";
@@ -21,5 +22,12 @@ describe("checkSlides", () => {
 		expect(() => checkSlides(deck(xml))).toThrow(OfficeTooLargeError);
 		expect(() => checkSlides(deck("", xml))).toThrow(OfficeTooLargeError);
 		expect(() => checkSlides(deck("", "", xml))).toThrow(OfficeTooLargeError);
+		expect(() => checkSlides(deck("", "", "", xml.replaceAll("p:", "dsp:")))).toThrow(OfficeTooLargeError);
+	});
+
+	it("accepts a chart with many points, and refuses one with too many", () => {
+		const points = (count: number) => `<c:ser><c:val><c:numRef><c:numCache><c:ptCount val="${count}"/>${'<c:pt idx="0"><c:v>1</c:v></c:pt>'.repeat(count)}</c:numCache></c:numRef></c:val></c:ser>`;
+		expect(() => checkSlides(deck("", "", "", "", points(200_000)))).not.toThrow();
+		expect(() => checkSlides(deck("", "", "", "", points(200_001)))).toThrow(OfficeTooLargeError);
 	});
 });

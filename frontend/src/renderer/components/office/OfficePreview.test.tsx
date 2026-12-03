@@ -60,8 +60,16 @@ describe("OfficePreview", () => {
 		const rawUrl = "https://cp.test/api/cloud/v1/artifact-files/t/report.docx?v=1";
 		render(<OfficePreview {...props} source={{ kind: "artifact", cloud: true, rawUrl }} />);
 		expect(await screen.findByText("drawn cloud")).toBeInTheDocument();
-		expect(cloudFetch).toHaveBeenCalledWith(rawUrl);
+		expect(cloudFetch).toHaveBeenCalledWith(rawUrl, 25 * 1024 * 1024);
 		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it("says a cloud file is too large when the main process stops reading it", async () => {
+		vi.spyOn(aoBridge.cloudArtifact, "fetch").mockRejectedValue(new Error("Error invoking remote method 'cloudArtifact:fetch': Error: Artifact is too large"));
+		const onAccessRefused = vi.fn();
+		render(<OfficePreview {...props} size={0} source={{ kind: "artifact", cloud: true, onAccessRefused, rawUrl: "https://cp.test/api/cloud/v1/artifact-files/t/report.docx" }} />);
+		expect(await screen.findByText("This file is too large to preview.")).toBeInTheDocument();
+		expect(onAccessRefused).not.toHaveBeenCalled();
 	});
 
 	it("takes a fresh link when a cloud file cannot be read, and another on Retry", async () => {

@@ -8,11 +8,14 @@ import { OfficeTooLargeError } from "./office-zip";
  */
 const MAX_SLIDE_OBJECTS = 500;
 const MAX_SLIDE_TEXT = 12_000;
+/** Data points in one chart, its categories counted too. One of 100,000 draws in about two seconds. */
+const MAX_CHART_POINTS = 200_000;
 
 // A name's prefix is the file's to choose.
 const OBJECT = /<(?:[^\s<>/:]+:)?(?:sp|pic|cxnSp|graphicFrame)[\s>/]/g;
 /** Paragraphs, runs, breaks and fields. */
 const TEXT = /<(?:[^\s<>/:]+:)?(?:p|r|br|fld)[\s>/]/g;
+const POINT = /<(?:[^\s<>/:]+:)?pt[\s>/]/g;
 
 function exceeds(xml: string, pattern: RegExp, limit: number): boolean {
 	let count = 0;
@@ -20,9 +23,13 @@ function exceeds(xml: string, pattern: RegExp, limit: number): boolean {
 	return false;
 }
 
-/** Throws OfficeTooLargeError for a presentation with a slide that would hold up the app while it draws. */
-export function checkSlides(files: Pick<PptxFiles, "slideLayouts" | "slideMasters" | "slides">): void {
-	for (const parts of [files.slides, files.slideLayouts, files.slideMasters]) {
+/**
+ * Throws OfficeTooLargeError for a presentation with a slide, or a SmartArt
+ * drawing or chart on one, that would hold up the app while it draws.
+ */
+export function checkSlides(files: Pick<PptxFiles, "charts" | "diagramDrawings" | "slideLayouts" | "slideMasters" | "slides">): void {
+	for (const parts of [files.slides, files.slideLayouts, files.slideMasters, files.diagramDrawings]) {
 		for (const xml of parts.values()) if (exceeds(xml, OBJECT, MAX_SLIDE_OBJECTS) || exceeds(xml, TEXT, MAX_SLIDE_TEXT)) throw new OfficeTooLargeError();
 	}
+	for (const xml of files.charts.values()) if (exceeds(xml, POINT, MAX_CHART_POINTS)) throw new OfficeTooLargeError();
 }

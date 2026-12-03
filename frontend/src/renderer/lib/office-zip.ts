@@ -45,7 +45,7 @@ const LOCAL_ENTRY = 0x04034b50;
 const END_SIZE = 22;
 const MAX_COMMENT = 0xffff;
 
-type Entry = { compressed: number; method: number; offset: number; size: number };
+type Entry = { compressed: number; method: number; name: string; offset: number; size: number };
 
 function readDirectory(bytes: Uint8Array): Entry[] {
 	const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -73,6 +73,7 @@ function readDirectory(bytes: Uint8Array): Entry[] {
 		entries.push({
 			compressed: view.getUint32(at + 20, true),
 			method,
+			name: new TextDecoder().decode(bytes.subarray(at + 46, at + 46 + nameLength)),
 			offset: view.getUint32(at + 42, true),
 			size: view.getUint32(at + 24, true),
 		});
@@ -83,10 +84,15 @@ function readDirectory(bytes: Uint8Array): Entry[] {
 	return entries;
 }
 
+/** A name parsers read as text. */
+const TEXT_NAME = /\.(xml|rels|vml)$/i;
+
 /**
- * Whether bytes begin like XML. What a part holds decides its limit, never its
- * name: the archive names it twice, and a relationship may call any part the
- * document. Undefined until a byte that is not white space or a byte order mark.
+ * Whether bytes begin like XML. A part counts as text when it begins like XML
+ * or either of the archive's two names for it says it is: a relationship may
+ * call any part the document, and parsers pick some parts by name, decoding
+ * them whatever they hold. Undefined until a byte that is not white space or
+ * a byte order mark.
  */
 function beginsLikeXml(bytes: Uint8Array): boolean | undefined {
 	const first = bytes.find((byte) => byte !== 0x20 && byte !== 0x09 && byte !== 0x0a && byte !== 0x0d && byte !== 0xef && byte !== 0xbb && byte !== 0xbf);
@@ -100,11 +106,13 @@ function beginsLikeXml(bytes: Uint8Array): boolean | undefined {
 async function verifyEntry(bytes: Uint8Array, entry: Entry, xmlRoom: number): Promise<number> {
 	const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 	if (entry.offset + 30 > bytes.byteLength || view.getUint32(entry.offset, true) !== LOCAL_ENTRY) throw new OfficeZipError("Corrupted zip entry");
-	const start = entry.offset + 30 + view.getUint16(entry.offset + 26, true) + view.getUint16(entry.offset + 28, true);
+	const localNameLength = view.getUint16(entry.offset + 26, true);
+	const start = entry.offset + 30 + localNameLength + view.getUint16(entry.offset + 28, true);
 	if (start + entry.compressed > bytes.byteLength) throw new OfficeZipError("Corrupted zip entry");
+	const localName = new TextDecoder().decode(bytes.subarray(entry.offset + 30, entry.offset + 30 + localNameLength));
 	const packed = bytes.subarray(start, start + entry.compressed);
 	let total = 0;
-	let xml: boolean | undefined;
+	let xml = (TEXT_NAME.test(entry.name) || TEXT_NAME.test(localName) ? true : undefined) as boolean | undefined;
 	const take = (chunk: Uint8Array) => {
 		total += chunk.byteLength;
 		xml ??= beginsLikeXml(chunk);
