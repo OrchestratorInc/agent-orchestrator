@@ -15,6 +15,7 @@ import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import type { IpcMain, Session } from "electron";
+import { AoError } from "../../../packages/shared/telemetry/ao-error";
 import { isBrowserArtifactPath } from "../shared/editor-handoff";
 
 /** The control plane refuses artifact files over 100 MiB. */
@@ -34,6 +35,9 @@ const ARTIFACT_FILES_ROUTE = "/api/cloud/v1/artifact-files/";
 /** A copy is written here first, then moved over the session's folder. */
 const STAGING_PREFIX = ".staging-";
 
+/** Keeps the message the renderer matches on, since IPC passes messages only. */
+const tooLarge = () => new AoError("CLOUD_ARTIFACT_TOO_LARGE", "Artifact is too large");
+
 /** Request a cloud artifact file through `session`, refusing any other URL and a file declared too large. */
 async function requestCloudArtifact(session: Pick<Session, "fetch">, url: string, limit = MAX_CLOUD_ARTIFACT_BYTES): Promise<Response> {
 	let parsed: URL;
@@ -50,7 +54,7 @@ async function requestCloudArtifact(session: Pick<Session, "fetch">, url: string
 	const declared = Number(response.headers.get("content-length"));
 	if (Number.isFinite(declared) && declared > limit) {
 		void response.body?.cancel().catch(() => undefined);
-		throw new Error("Artifact is too large");
+		throw tooLarge();
 	}
 	return response;
 }
@@ -64,7 +68,7 @@ export async function fetchCloudArtifact(session: Pick<Session, "fetch">, url: s
 	const response = await requestCloudArtifact(session, url, limit);
 	if (!response.body) {
 		const bytes = new Uint8Array(await response.arrayBuffer());
-		if (bytes.byteLength > limit) throw new Error("Artifact is too large");
+		if (bytes.byteLength > limit) throw tooLarge();
 		return bytes;
 	}
 	const reader = response.body.getReader();
@@ -76,7 +80,7 @@ export async function fetchCloudArtifact(session: Pick<Session, "fetch">, url: s
 		total += value.byteLength;
 		if (total > limit) {
 			void reader.cancel().catch(() => undefined);
-			throw new Error("Artifact is too large");
+			throw tooLarge();
 		}
 		chunks.push(value);
 	}

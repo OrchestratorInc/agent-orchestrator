@@ -27,7 +27,7 @@ export function readXlsxInWorker(bytes: Uint8Array, signal: AbortSignal): Promis
 		// A script that fails to load raises a plain event; one that throws, an ErrorEvent.
 		worker.addEventListener("error", (event) => finish(() => reject(event instanceof ErrorEvent && event.message
 			? new AoError("XLSX_READ_ERROR", "The workbook reader failed")
-			: new OfficeChunkError(new Error("The workbook reader did not load")))));
+			: new OfficeChunkError(new AoError("XLSX_READER_LOAD_FAILED", "The workbook reader did not load")))));
 		worker.postMessage(bytes);
 	});
 }
