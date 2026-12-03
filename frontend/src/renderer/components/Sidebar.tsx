@@ -3717,7 +3717,7 @@ function AccountInitials({ size, sizeClass, user }: { size: "md" | "sm" | "lg"; 
 	if (!initials) {
 		return size === "lg" ? (
 			<span aria-hidden="true" className="grid size-6 shrink-0 place-items-center rounded-full bg-[var(--color-bg-tertiary)] text-settings-label [&_svg]:size-icon-md">
-				<User />
+				<User className="translate-none" />
 			</span>
 		) : <User aria-hidden="true" />;
 	}

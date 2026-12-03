@@ -70,7 +70,7 @@ function VersionItem({
 						<GithubAvatar className="size-full" login={login} />
 					) : (
 						<span aria-hidden="true" className="flex size-full items-center justify-center rounded-full bg-muted text-muted-foreground">
-							<User className="size-3" />
+							<User className="size-3 translate-none" />
 						</span>
 					)
 				) : (

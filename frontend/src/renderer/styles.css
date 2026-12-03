@@ -1743,9 +1743,11 @@ body {
  * within 0.12px. Metrics are the system font's from CoreText and Geist's
  * hhea/OS2 tables (ascent, descent, cap height in em).
  *
- * Icon-only buttons and icons alone in a round chip stay geometrically
- * centred. The rule is in the base layer, so an icon's own translate-*
- * utility replaces it (translate-none opts out).
+ * Icon-only Button sizes stay geometrically centred. An icon alone in a
+ * shape (a round chip, an avatar) opts out with translate-none: selectors
+ * cannot tell an icon-only chip from an icon followed by a bare text node.
+ * The rule is in the base layer, so an icon's own translate-* utility
+ * replaces it.
  */
 @layer base {
 	:root {
@@ -1768,8 +1770,7 @@ body {
 			);
 	}
 
-	:is([data-size="icon"], [data-size^="icon-"]) :is(.icon, .lucide),
-	.rounded-full > :is(.icon, .lucide):only-child {
+	:is([data-size="icon"], [data-size^="icon-"]) :is(.icon, .lucide) {
 		translate: none;
 	}
 }

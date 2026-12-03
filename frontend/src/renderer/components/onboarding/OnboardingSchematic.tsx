@@ -705,7 +705,7 @@ function Composer({
 						{t("settings.project.permissionAuto")}
 					</span>
 					<span className={cn("grid size-6 place-items-center rounded-full border", LINE, TEXT)}>
-						<ArrowUp className="size-3" {...ICON} />
+						<ArrowUp className="size-3 translate-none" {...ICON} />
 					</span>
 				</div>
 			</div>

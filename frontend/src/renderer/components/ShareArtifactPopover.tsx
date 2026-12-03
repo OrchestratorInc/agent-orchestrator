@@ -1207,7 +1207,7 @@ function SharePanel({
 					{titled(t("artifacts.share.title.publishing"))}
 					<div className="mt-3.5 flex items-start gap-2.5 rounded-md bg-muted/40 py-2 pr-2 pl-2.5" data-share-uploading="">
 						<span className={cn("grid size-6 shrink-0 place-items-center rounded-full bg-muted", iconClass)} aria-hidden="true">
-							<Icon className="size-3.5" />
+							<Icon className="size-3.5 translate-none" />
 						</span>
 						<span className="flex min-w-0 flex-col">
 							<span className="text-control font-medium text-foreground">{accessName(t, phase.access, phase.invited)}</span>

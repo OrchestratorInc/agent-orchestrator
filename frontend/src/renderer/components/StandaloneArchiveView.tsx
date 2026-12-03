@@ -168,7 +168,7 @@ function StandaloneArchiveEmpty() {
 		>
 			<div className="flex w-full max-w-preview-content flex-col items-center px-6 pb-empty-offset-y text-center">
 				<div className="mb-4 grid size-12 place-items-center rounded-full border border-border bg-surface text-muted-foreground">
-					<Archive className="size-icon-lg" aria-hidden="true" />
+					<Archive className="size-icon-lg translate-none" aria-hidden="true" />
 				</div>
 				<h2 className="text-subtitle font-semibold tracking-tight text-foreground">
 					{t("standalone.archive.empty.title")}
