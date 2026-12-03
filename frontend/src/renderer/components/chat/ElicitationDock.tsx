@@ -2,6 +2,7 @@ import { createContext, Fragment, useContext, useEffect, useId, useMemo, useRef,
 import { ChevronDown, ChevronLeft, CornerDownLeft, ExternalLink } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { aoBridge } from "../../lib/bridge";
+import { isWebLink } from "../../lib/external-link-policy";
 import { cn } from "../../lib/utils";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { AnsweredQuestions, cardQuestions, PickBox } from "./BotQuestionCard";
@@ -17,8 +18,7 @@ import { CloseButton } from "../ui/close-button";
 import { Input } from "../ui/input";
 import { ShortcutCaps } from "../ui/kbd";
 import { Pressable } from "../ui/pressable";
-import { Textarea } from "../ui/textarea";
-import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
+import { SiteLinkChip } from "./LinkSiteChip";
 
 export type InputAction = "accept" | "decline" | "cancel";
 type InputValue = string | number | boolean | string[];
@@ -192,7 +192,11 @@ export function ElicitationHistory({ activity, harness }: { activity: Conversati
 					<DockText text={message} className="font-medium text-foreground" />
 					{schema?.description ? <DockText text={schema.description} /> : null}
 					{activity.detail?.inputMode === "url" && activity.detail.url ? (
-						<p className="break-all text-muted-foreground">{activity.detail.url}</p>
+						isWebLink(activity.detail.url) ? (
+							<p className="m-0"><SiteLinkChip href={activity.detail.url} /></p>
+						) : (
+							<p className="break-all text-muted-foreground">{activity.detail.url}</p>
+						)
 					) : null}
 					{showsAnswers ? <HistoryAnswers properties={properties} content={content} labelled /> : ending}
 				</div>
