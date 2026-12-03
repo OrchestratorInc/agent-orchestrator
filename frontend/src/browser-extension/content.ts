@@ -121,8 +121,9 @@ function armPressGuard(document: Document, expectFocus: string): void {
 //
 // The executor arms and disarms a guard while it holds the tab's debugger,
 // and only the gesture that armed one (its token) can disarm it. A guard that
-// outlives its time is treated as missed, so a late event is never let
-// through unchecked; the executor sends nothing after that time either.
+// outlives its time stops listening, so a later event is not checked; it
+// records a miss, so the gesture still fails. What keeps late events out is
+// the executor, which sends nothing after its own shorter window.
 type ReleaseGuard = { token: string; stop: () => void; mismatch: boolean; released: boolean };
 let releaseGuard: ReleaseGuard | undefined;
 // The topmost element at (x, y), followed into open shadow roots, where
@@ -182,8 +183,12 @@ function armReleaseGuard(document: Document, target: Element | null, presses: bo
 				// which starts at the control and carries no pointer position.
 				const control = event.type === "click" && target.tagName === "LABEL" ? (target as HTMLLabelElement).control : null;
 				if (control && origin instanceof Element && within(control, origin)) return;
-				const reached = !presses || (origin instanceof Element && within(target, origin));
-				if (reached && within(target, hitAt(document, clientX, clientY, source))) {
+				// A control's labels stand in for it: a hidden checkbox is pressed
+				// through the styled label over it.
+				const labels = "labels" in target ? [...((target as HTMLInputElement).labels ?? [])] : [];
+				const approved = (element: Element | null) => within(target, element) || labels.some((label) => within(label, element));
+				const reached = !presses || (origin instanceof Element && approved(origin));
+				if (reached && approved(hitAt(document, clientX, clientY, source))) {
 					if (RELEASE_EVENTS.includes(event.type)) guard.released = true;
 					return;
 				}

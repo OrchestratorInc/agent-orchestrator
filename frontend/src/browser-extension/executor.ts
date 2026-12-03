@@ -35,9 +35,9 @@ const RELEASE_GUARD_WINDOW_MS = 8_000;
 // navigated by the release itself. Any other failure leaves the outcome
 // unknown, and the gesture fails closed.
 const DOCUMENT_GONE_CODES = new Set(["BROWSER_PAGE_RESTRICTED", "BROWSER_TARGET_UNAVAILABLE", "FRAME_NOT_FOUND", "BROWSER_SITE_BLOCKED"]);
-// How long arming a guard in another frame may take before the gesture goes
-// ahead with that frame unguarded (a release there is still noticed).
-const OUTSIDE_ARM_TIMEOUT_MS = 1_500;
+// How long arming (or disarming) a guard in another frame may take before the
+// gesture goes ahead without it (a release there is still noticed).
+const OUTSIDE_GUARD_TIMEOUT_MS = 1_500;
 export const POLICY_KEY = "aoSitePolicy";
 
 type FrameLink = { frameId: number; parentFrameId: number; ref: string };
@@ -95,6 +95,7 @@ export class Executor {
 		// it fail anyway).
 		this.deps.chrome.tabs.onRemoved.addListener((tabId) => {
 			this.navigationCounts.delete(tabId);
+			this.pendingReleaseDisarms.delete(tabId);
 			for (const key of this.frameCommits.keys()) if (key.startsWith(`${tabId}:`)) this.frameCommits.delete(key);
 		});
 		// Disarm the release guards a dialog kept armed as soon as it closes,
@@ -795,7 +796,7 @@ export class Executor {
 		// down at once.
 		const armOutside = async (frameId: number) => {
 			const arming = arm(frameId, { outside: true });
-			const armedInTime = await Promise.race([arming, sleep(OUTSIDE_ARM_TIMEOUT_MS).then(() => undefined)]).catch(() => undefined);
+			const armedInTime = await Promise.race([arming, sleep(OUTSIDE_GUARD_TIMEOUT_MS).then(() => undefined)]).catch(() => undefined);
 			if (armedInTime) {
 				armed.push({ frameId, token: armedInTime.token, approved: false });
 				return;
@@ -806,26 +807,34 @@ export class Executor {
 			);
 		};
 		const disarm = async () => {
-			for (const { frameId, token, approved } of armed.splice(0)) {
-				const result = (await this.content(page, ctx, { op: "disarm-release", token }, frameId).catch((error: unknown) => {
-					// The gesture opened a dialog: disarm once the page can answer.
-					if (error instanceof BridgeError && error.code === "BROWSER_DIALOG_OPEN") {
-						const pending = this.pendingReleaseDisarms.get(page.tabId) ?? { page, ctx, guards: [] };
-						pending.guards.push({ frameId, token });
-						this.pendingReleaseDisarms.set(page.tabId, pending);
-						return { gone: true };
-					}
-					return error instanceof BridgeError && DOCUMENT_GONE_CODES.has(error.code) ? { gone: true } : { unanswered: true };
-				})) as {
-					mismatch?: boolean;
-					released?: boolean;
-					gone?: boolean;
-					unanswered?: boolean;
-				};
-				if (result.mismatch === true) mismatch = true;
-				if (approved && result.unanswered === true) unanswered = true;
-				if (approved) reached = result.gone === true ? undefined : result.released === true;
-			}
+			await Promise.all(
+				armed.splice(0).map(async ({ frameId, token, approved }) => {
+					const disarming = this.content(page, ctx, { op: "disarm-release", token }, frameId).catch((error: unknown) => {
+						// The gesture opened a dialog: disarm once the page can answer.
+						if (error instanceof BridgeError && error.code === "BROWSER_DIALOG_OPEN") {
+							const pending = this.pendingReleaseDisarms.get(page.tabId) ?? { page, ctx, guards: [] };
+							pending.guards.push({ frameId, token });
+							this.pendingReleaseDisarms.set(page.tabId, pending);
+							return { gone: true };
+						}
+						return error instanceof BridgeError && DOCUMENT_GONE_CODES.has(error.code) ? { gone: true } : { unanswered: true };
+					});
+					// The approved frame's answer decides the outcome, so wait for it.
+					// Another frame only has to let go: a slow one is not waited on
+					// (its guard goes when it answers), and a release held back there
+					// never reached the approved frame, noticed below.
+					const result = (approved ? await disarming : await Promise.race([disarming, sleep(OUTSIDE_GUARD_TIMEOUT_MS).then(() => ({}))])) as {
+						mismatch?: boolean;
+						released?: boolean;
+						gone?: boolean;
+						unanswered?: boolean;
+					};
+					if (result.mismatch === true) mismatch = true;
+					if (!approved) return;
+					if (result.unanswered === true) unanswered = true;
+					reached = result.gone === true ? undefined : result.released === true;
+				}),
+			);
 		};
 		const result = await gesture({
 			verify: async () => {

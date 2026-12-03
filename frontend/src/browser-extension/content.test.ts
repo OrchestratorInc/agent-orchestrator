@@ -264,6 +264,22 @@ describe("content operations", () => {
 			expect(disarm(token)).toEqual({ mismatch: false, released: true });
 		});
 
+		it("lets a hidden checkbox be pressed through the styled label over it", () => {
+			const checkbox = document.getElementById("agree")!;
+			const label = checkbox.closest("label")!;
+			const box = document.createElement("span");
+			label.append(box);
+			const token = arm(registry.refFor(checkbox), { presses: true });
+			// The checkbox is visually hidden: the styled box is what is hit and pressed.
+			stack(document, [box, label, document.body]);
+			expect(release(box, "pointerdown")).toBe(false);
+			expect(release(box, "pointerup")).toBe(false);
+			expect(release(box, "click")).toBe(false);
+			// The label then clicks the checkbox itself.
+			expect(release(checkbox, "click")).toBe(false);
+			expect(disarm(token)).toEqual({ mismatch: false, released: true });
+		});
+
 		it("looks through a drag's source, which drag UIs keep under the pointer", () => {
 			const save = document.getElementById("save")!;
 			const dragged = document.getElementById("status")!;

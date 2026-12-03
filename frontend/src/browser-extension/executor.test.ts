@@ -581,9 +581,11 @@ describe("Executor", () => {
 		fake.events.navCommitted.fire({ tabId: 999, frameId: 0 });
 		fake.events.navCommitted.fire({ tabId: 999, frameId: 3 });
 		fake.events.navCommitted.fire({ tabId: 1000, frameId: 3 });
+		const internals = executor as unknown as { frameCommits: Map<string, number>; pendingReleaseDisarms: Map<number, unknown> };
+		internals.pendingReleaseDisarms.set(999, { guards: [] });
 		fake.events.tabsRemoved.fire(999, {});
-		const commits = (executor as unknown as { frameCommits: Map<string, number> }).frameCommits;
-		expect([...commits.keys()]).toEqual(["1000:3"]);
+		expect([...internals.frameCommits.keys()]).toEqual(["1000:3"]);
+		expect(internals.pendingReleaseDisarms.has(999)).toBe(false);
 	});
 
 	it("describes an action's target for the approval gate without dispatching input", async () => {
@@ -858,6 +860,36 @@ describe("Executor", () => {
 			};
 
 			await expect(run("drag", { ref: refOf("Help"), targetRef: refOf("Buy now"), approvalBinding: binding })).resolves.toMatchObject({ dragged: true });
+		});
+
+		it("does not wait on a frame that stalls while letting go of its guard", async () => {
+			const { fake, chrome, run, approve } = setup();
+			await approve("s1", true);
+			await run("open", { url: "https://shop.test/" });
+			const { refs } = (await run("snapshot", { interactive: true })) as { refs: Record<string, { name: string }> };
+			const refOf = (name: string) => Object.entries(refs).find(([, info]) => info.name === name)![0];
+			const { binding } = (await run("describe", { action: "drag", ref: refOf("Buy now") })) as { binding: Record<string, unknown> };
+			// An ad frame arms its guard in time, then is busy when asked to let go.
+			fake.frames = [
+				{ frameId: 0, parentFrameId: -1, url: "https://shop.test/" },
+				{ frameId: 5, parentFrameId: 0, url: "https://ads.test/slot" },
+			];
+			const original = chrome.tabs.sendMessage;
+			vi.spyOn(chrome.tabs, "sendMessage").mockImplementation((tabId, message, options) => {
+				if (options?.frameId !== 5) return original(tabId, message, options);
+				return (message as { op?: string }).op === "arm-release" ? Promise.resolve({ ok: true, value: { token: "token-5" } }) : new Promise(() => undefined);
+			});
+			const buy = document.getElementById("buy")!;
+			fake.onMouse = (params) => {
+				if (params.type !== "mouseReleased") return;
+				under = [buy, document.body];
+				release(buy, params);
+			};
+
+			const started = Date.now();
+			await expect(run("drag", { ref: refOf("Help"), targetRef: refOf("Buy now"), approvalBinding: binding })).resolves.toMatchObject({ dragged: true });
+			// Not the page's full answer time for the stalled frame.
+			expect(Date.now() - started).toBeLessThan(5_000);
 		});
 
 		it("completes an approved drag onto an unchanged target, even when the dragged element captures the pointer", async () => {
@@ -1211,11 +1243,16 @@ describe("Executor", () => {
 			[0, true],
 			[1, true],
 		]);
-		// Each guard is disarmed by its own token.
-		expect(guards.filter((guard) => guard.message.op === "disarm-release").map((guard) => [guard.frameId, guard.message.token])).toEqual([
-			[2, "token-2"],
+		// Each guard is disarmed by its own token (in parallel, so in any order).
+		expect(
+			guards
+				.filter((guard) => guard.message.op === "disarm-release")
+				.map((guard) => [guard.frameId, guard.message.token])
+				.sort(([a], [b]) => Number(a) - Number(b)),
+		).toEqual([
 			[0, "token-0"],
 			[1, "token-1"],
+			[2, "token-2"],
 		]);
 	});
 
