@@ -13,10 +13,11 @@ const MODES: ApprovalMode[] = ["off", "risky", "every-submit"];
  * refreshes shared queries only when a client exists. hostId is the remote
  * host that runs the session, whose daemon holds its mode.
  */
-function useSessionApprovalMode(sessionId: string, hostId?: string) {
+export function useSessionApprovalMode(sessionId: string, hostId?: string, enabled = true) {
 	const queryClient = useContext(QueryClientContext);
 	const [mode, setMode] = useState<ApprovalMode>();
 	useEffect(() => {
+		if (!enabled) return;
 		let cancelled = false;
 		fetchApprovalPolicy(sessionId, hostId).then(
 			(policy) => !cancelled && setMode(policy.mode),
@@ -25,9 +26,16 @@ function useSessionApprovalMode(sessionId: string, hostId?: string) {
 		return () => {
 			cancelled = true;
 		};
-	}, [sessionId, hostId]);
-	const choose = (next: ApprovalMode) =>
-		void setApprovalMode(sessionId, next, queryClient, hostId).then((policy) => setMode(policy.mode), () => undefined);
+	}, [sessionId, hostId, enabled]);
+	/** Resolves to the saved mode, or undefined when saving failed. */
+	const choose = (next: ApprovalMode): Promise<ApprovalMode | undefined> =>
+		setApprovalMode(sessionId, next, queryClient, hostId).then(
+			(policy) => {
+				setMode(policy.mode);
+				return policy.mode;
+			},
+			() => undefined,
+		);
 	return { mode, choose };
 }
 
@@ -80,7 +88,7 @@ export function ApprovalModeMenuItems({ sessionId, hostId, onBack }: { sessionId
 			</DropdownMenuItem>
 			<div className="my-1 h-px bg-border" role="separator" />
 			{MODES.map((option) => (
-				<DropdownMenuItem key={option} className="gap-2" disabled={!mode} onSelect={() => choose(option)}>
+				<DropdownMenuItem key={option} className="gap-2" disabled={!mode} onSelect={() => void choose(option)}>
 					<span className="flex size-4 shrink-0 items-center justify-center">
 						{mode === option ? <Check aria-hidden="true" className="text-accent" /> : null}
 					</span>

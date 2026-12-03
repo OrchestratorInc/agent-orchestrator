@@ -411,11 +411,11 @@ func (s *Service) remotePreflight(ctx context.Context, sessionID domain.SessionI
 			}
 		}
 		if identified && partial && !verdict.NeedsApproval {
-			verdict = approval.Verdict{NeedsApproval: true, Category: approval.CategoryScript,
+			verdict = approval.Verdict{NeedsApproval: true, Category: approval.CategoryUnidentified,
 				Summary: summary,
 				Reason:  "Orchestrator could not read the form this element belongs to, so it asks first."}
 		} else if !identified {
-			verdict = approval.Verdict{NeedsApproval: true, Category: approval.CategoryScript,
+			verdict = approval.Verdict{NeedsApproval: true, Category: approval.CategoryUnidentified,
 				Summary: summary,
 				Reason:  "Orchestrator could not identify the element this acts on, so it asks first."}
 		}

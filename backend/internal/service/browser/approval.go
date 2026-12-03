@@ -103,7 +103,7 @@ func (s *Service) preflight(ctx context.Context, sessionID domain.SessionID, rt 
 	}
 	if !verdict.NeedsApproval && (!described.identified || described.partial) {
 		// The element (or its form) could not be read: ask rather than guess.
-		verdict = approval.Verdict{NeedsApproval: true, Category: approval.CategoryScript,
+		verdict = approval.Verdict{NeedsApproval: true, Category: approval.CategoryUnidentified,
 			Summary: unidentifiedSummary(action, args, target.PageURL),
 			Reason:  "Orchestrator could not read what this acts on, so it asks first."}
 	}

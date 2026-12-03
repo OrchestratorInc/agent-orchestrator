@@ -22,6 +22,17 @@ function page(html: string): Document {
 }
 
 describe("describeApprovalTarget", () => {
+	it("finds a control inside an open shadow root", () => {
+		const doc = page(`<dash-toolbar></dash-toolbar>`);
+		const host = doc.querySelector("dash-toolbar")!;
+		host.attachShadow({ mode: "open" }).innerHTML = `<button type="button">Purge cache</button>`;
+		expect(describeApprovalTarget(doc, { mode: "match", role: "button", name: "Purge cache" })).toMatchObject({
+			role: "button",
+			name: "Purge cache",
+			isSubmit: false,
+		});
+	});
+
 	it("finds a checkout button by role and name and reports its payment form", () => {
 		const doc = page(`
 			<form action="/orders" method="post">

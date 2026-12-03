@@ -129,11 +129,18 @@ export function describeApprovalTarget(
 	if (request.mode === "match") {
 		const wantName = normalized(request.name);
 		const wantRole = request.role.toLowerCase();
-		const candidates = Array.from(
-			doc.querySelectorAll(
-				"button, a[href], input, textarea, select, summary, [role], [contenteditable=''], [contenteditable='true']",
-			),
-		);
+		// Open shadow roots too: web-component dashboards keep their controls
+		// there, and the accessibility tree the agent addressed includes them.
+		const selector = "button, a[href], input, textarea, select, summary, [role], [contenteditable=''], [contenteditable='true']";
+		const candidates: Element[] = [];
+		const collect = (root: Document | ShadowRoot, depth: number) => {
+			candidates.push(...Array.from(root.querySelectorAll(selector)));
+			if (depth >= 8) return;
+			for (const host of Array.from(root.querySelectorAll("*"))) {
+				if (host.shadowRoot) collect(host.shadowRoot, depth + 1);
+			}
+		};
+		collect(doc, 0);
 		// The exact accessible name first. A normalized match ("Continue!" vs
 		// "Continue") is used only when it is the only one: picking the first of
 		// several could describe another control's form.

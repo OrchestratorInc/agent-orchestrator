@@ -4,6 +4,7 @@ import type { ApprovalDecision, PendingApproval } from "../../lib/approvals";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { offersSiteRule } from "../../lib/approval-site-rule";
+import { ApprovalAllowButton, allowSiteLabel, siteHost } from "./ApprovalAllowButton";
 
 /** "1:05" until the request is denied for lack of an answer. */
 export function approvalTimeLeft(expiresAt: string, now: number): string {
@@ -147,16 +148,12 @@ export function ApprovalPrompt({
 							Esc
 						</kbd>
 					</Button>
-					{/* "script" is the catch-all (eval, unknown commands, unreadable
-					    targets): the daemon refuses a site rule for it. */}
 					{offersSiteRule(request) ? (
 						<Button type="button" variant="ghost" size="sm" disabled={busy} data-approval-allow="" onClick={() => onDecide("allow-site")}>
-							{t("approvals.allowSite", { site: request.site })}
+							{allowSiteLabel(t, request.category, siteHost(request.site))}
 						</Button>
 					) : null}
-					<Button type="button" variant="accent" size="sm" disabled={busy} data-approval-allow="" onClick={() => onDecide("allow-once")}>
-						{t("approvals.allowOnce")}
-					</Button>
+					<ApprovalAllowButton request={request} onDecide={onDecide} busy={busy} siteRuleInMenu={false} />
 				</div>
 			</div>
 		</div>
