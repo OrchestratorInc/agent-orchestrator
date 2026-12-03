@@ -2,7 +2,9 @@ package session
 
 import (
 	"context"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -209,7 +211,12 @@ func (s *Service) reconcileBranchTarget(ctx context.Context, writer branchStateW
 
 	missingSnapshot := ""
 	if target.hasPR {
-		sha, ref, ok, snapshotMissing := prBranchBase(ctx, root, target.pr, target.prRef, prTip)
+		sha, ref, ok, snapshotMissing, known := prBranchBase(ctx, root, target.pr, target.prRef, prTip)
+		if !known {
+			// Which tip is further along is unknown: write nothing and keep the
+			// fingerprint, so the next pass decides again.
+			return nil
+		}
 		if ok {
 			base, baseRef = sha, ref
 		}
@@ -468,20 +475,46 @@ func readRemoteURLs(ctx context.Context, root string) (urls map[string]string, f
 // target branch. ok is false when neither commit is available locally, which
 // leaves the session's recorded base in place. snapshotMissing reports a
 // provider snapshot whose commit is not local yet, so it can be rechecked.
-func prBranchBase(ctx context.Context, root string, pr domain.PullRequest, prRef, prTip string) (sha, ref string, ok, snapshotMissing bool) {
+// known is false when git could not say which tip is further along.
+func prBranchBase(ctx context.Context, root string, pr domain.PullRequest, prRef, prTip string) (sha, ref string, ok, snapshotMissing, known bool) {
 	ref = prRef
 	if ref == "" {
 		ref = "refs/heads/" + strings.TrimSpace(pr.TargetBranch)
 	}
 	sha = prTip
 	if snapshot := strings.TrimSpace(pr.BaseSHA); snapshot != "" && snapshot != sha {
-		if !gitCommitExists(ctx, root, snapshot) {
+		switch {
+		case !gitCommitExists(ctx, root, snapshot):
 			snapshotMissing = true
-		} else if sha == "" || !gitIsAncestor(ctx, root, snapshot, sha) {
+		case sha == "":
 			sha = snapshot
+		default:
+			behindTip, answered := gitAncestry(ctx, root, snapshot, sha)
+			if !answered {
+				return "", "", false, false, false
+			}
+			if !behindTip {
+				sha = snapshot
+			}
 		}
 	}
-	return sha, ref, sha != "", snapshotMissing
+	return sha, ref, sha != "", snapshotMissing, true
+}
+
+// gitAncestry reports whether ancestor is reachable from descendant. Unlike
+// gitIsAncestor, a failed query is unanswered rather than a "no": git answers
+// "no" with exit status 1 and nothing else.
+func gitAncestry(ctx context.Context, root, ancestor, descendant string) (isAncestor, answered bool) {
+	err := workspaceGitCommand(ctx, root, "merge-base", "--is-ancestor", ancestor, descendant).Run()
+	var exitErr *exec.ExitError
+	switch {
+	case err == nil:
+		return true, true
+	case errors.As(err, &exitErr) && exitErr.ExitCode() == 1:
+		return false, true
+	default:
+		return false, false
+	}
 }
 
 // readGitHead reads a worktree's common git dir and HEAD from the files git

@@ -476,7 +476,11 @@ func TestPRBranchBasePicksTheFurtherTargetTip(t *testing.T) {
 		if tc.tip == "" {
 			prRef = ""
 		}
-		sha, gotRef, ok, missing := prBranchBase(context.Background(), repo, domain.PullRequest{TargetBranch: "main", BaseSHA: tc.snapshot}, prRef, tc.tip)
+		sha, gotRef, ok, missing, known := prBranchBase(context.Background(), repo, domain.PullRequest{TargetBranch: "main", BaseSHA: tc.snapshot}, prRef, tc.tip)
+		if !known {
+			t.Errorf("%s: prBranchBase could not order the tips", name)
+			continue
+		}
 		if sha != tc.wantSHA || gotRef != tc.wantRef || ok != tc.ok || missing != tc.missing {
 			t.Errorf("%s: prBranchBase = %q, %q, %v, missing %v; want %q, %q, %v, missing %v", name, sha, gotRef, ok, missing, tc.wantSHA, tc.wantRef, tc.ok, tc.missing)
 		}
@@ -645,22 +649,29 @@ func TestReconcileBranchStateRechecksAProviderBaseThatArrivesLater(t *testing.T)
 	check(1)
 }
 
-// failGitConfigReads puts a git first on PATH that fails every remote-URL
-// read and passes everything else through, until the returned func restores it.
-func failGitConfigReads(t *testing.T) (restore func()) {
+// failGitWhenArg puts a git first on PATH that fails, with exit status 128,
+// every command given arg and passes everything else through, until the
+// returned func restores PATH.
+func failGitWhenArg(t *testing.T, arg string) (restore func()) {
 	t.Helper()
 	realGit, err := exec.LookPath("git")
 	if err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	script := "#!/bin/sh\nfor arg in \"$@\"; do [ \"$arg\" = --show-origin ] && exit 128; done\nexec '" + realGit + "' \"$@\"\n"
+	script := "#!/bin/sh\nfor arg in \"$@\"; do [ \"$arg\" = '" + arg + "' ] && exit 128; done\nexec '" + realGit + "' \"$@\"\n"
 	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	path := os.Getenv("PATH")
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+path)
 	return func() { t.Setenv("PATH", path) }
+}
+
+// failGitConfigReads fails every remote-URL read.
+func failGitConfigReads(t *testing.T) (restore func()) {
+	t.Helper()
+	return failGitWhenArg(t, "--show-origin")
 }
 
 // A failed remote read leaves the PR's base unknown, so the pass must keep the
@@ -739,5 +750,32 @@ func TestRepoRemoteURLsFollowsIncludedConfig(t *testing.T) {
 	writeIncluded("https://github.com/someone-else/app.git")
 	if url, _ := read(); url != "https://github.com/someone-else/app.git" {
 		t.Fatalf("after editing the included file: upstream = %q, want the new URL", url)
+	}
+}
+
+// A failed ancestry query is not "not an ancestor": reading it that way would
+// pick the provider's older snapshot over a newer tracking tip and cache it.
+func TestReconcileBranchStateWritesNothingWhenAncestryIsUnknown(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fails git through a shell wrapper")
+	}
+	repo, upstreamTip := newStaleForkRepo(t, 2)
+	next := advanceUpstream(t, repo, upstreamTip)
+	runGit(t, repo, "update-ref", "refs/remotes/upstream/main", next)
+	st := &branchStateStore{fakeStore: newFakeStore()}
+	st.sessions["ao-1"] = domain.SessionRecord{ID: "ao-1", Metadata: domain.SessionMetadata{
+		WorkspacePath: repo, DiffBaseRef: "origin/main",
+	}}
+	// The provider's snapshot is local but older than the tracking tip.
+	st.prs["ao-1"] = []domain.PullRequest{acmePR(upstreamTip)}
+	svc := &Service{store: st}
+
+	restore := failGitWhenArg(t, "--is-ancestor")
+	if got := reconcileWith(t, svc, st, "ao-1"); got != nil || st.writes != 0 {
+		t.Fatalf("with ancestry unknown: branch state = %+v (%d writes), want nothing written", got, st.writes)
+	}
+	restore()
+	if got := reconcileWith(t, svc, st, "ao-1"); got == nil || got.BaseRef != "upstream/main" || got.Behind != 1 || !got.Conflicts {
+		t.Fatalf("after ancestry recovers: branch state = %+v, want 1 behind upstream/main with conflicts", got)
 	}
 }
