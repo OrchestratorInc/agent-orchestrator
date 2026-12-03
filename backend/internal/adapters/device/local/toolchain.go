@@ -225,7 +225,7 @@ func writeLeaseWrapper(path, shim string, flags []string, aoCommand, sessionID s
 		": > " + shellQuote(used) + " 2>/dev/null\n" +
 		"if [ -e " + shellQuote(asleep) + " ]; then\n" +
 		"  if [ -n \"$AO_DEVICE_WOKEN\" ]; then\n" +
-		"    echo \"This session's device did not start again. Run \\`ao device open\\` to start it.\" >&2\n" +
+		"    echo \"This session's device did not start again. Run \\`ao device open --platform " + string(platform) + "\\` to start it.\" >&2\n" +
 		"    exit 1\n" +
 		"  fi\n" +
 		"  echo \"Starting this session's device again: it was shut down while unused.\" >&2\n" +

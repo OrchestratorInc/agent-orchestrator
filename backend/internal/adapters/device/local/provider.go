@@ -83,6 +83,10 @@ type Provider struct {
 	// in the hub, so a restarted hub would stream at full size (~90 Mbit/s for
 	// a simulator) until something asked again; they are put back instead.
 	tuned map[string]tunedStream
+	// streamLocks orders the quality changes of each device (by id): a put
+	// back after a boot or hub restart reads the quality to apply under it,
+	// so it cannot undo a change that landed while it waited.
+	streamLocks map[string]*sync.Mutex
 	// bootIDs holds the boot each leased simulator was on when last seen
 	// running, and ownBoots the simulators this provider is booting, whose
 	// next boot is expected (see NoteBooted). replacingHub guards against a
@@ -283,7 +287,7 @@ func (p *Provider) EnsureReady(ctx context.Context) error {
 func (p *Provider) retune(streams []tunedStream) {
 	for _, t := range streams {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		if err := p.SetStreamQuality(ctx, t.device, t.quality); err != nil {
+		if err := p.putBackStreamQuality(ctx, t.device); err != nil {
 			p.log.Debug("restore device stream quality", "device", t.device.ID, "err", err)
 		}
 		cancel()
@@ -466,6 +470,45 @@ var (
 
 // SetStreamQuality retunes the device's stream through the hub.
 func (p *Provider) SetStreamQuality(ctx context.Context, device ports.DeviceInfo, quality ports.DeviceStreamQuality) error {
+	lock := p.streamLock(device.ID)
+	lock.Lock()
+	defer lock.Unlock()
+	return p.applyStreamQuality(ctx, device, quality)
+}
+
+// putBackStreamQuality applies the device's last set quality again (high
+// when none was set), read under the device's stream lock.
+func (p *Provider) putBackStreamQuality(ctx context.Context, device ports.DeviceInfo) error {
+	lock := p.streamLock(device.ID)
+	lock.Lock()
+	defer lock.Unlock()
+	quality := ports.DeviceQualityHigh
+	p.mu.Lock()
+	if t, ok := p.tuned[device.ID]; ok {
+		quality = t.quality
+	}
+	p.mu.Unlock()
+	return p.applyStreamQuality(ctx, device, quality)
+}
+
+// streamLock returns the lock ordering the device's quality changes.
+func (p *Provider) streamLock(deviceID string) *sync.Mutex {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.streamLocks == nil {
+		p.streamLocks = map[string]*sync.Mutex{}
+	}
+	lock := p.streamLocks[deviceID]
+	if lock == nil {
+		lock = &sync.Mutex{}
+		p.streamLocks[deviceID] = lock
+	}
+	return lock
+}
+
+// applyStreamQuality sends the preset to the hub and keeps it to put back.
+// Callers hold the device's stream lock.
+func (p *Provider) applyStreamQuality(ctx context.Context, device ports.DeviceInfo, quality ports.DeviceStreamQuality) error {
 	var path string
 	var preset map[string]any
 	switch device.Platform {
@@ -1257,13 +1300,7 @@ func (p *Provider) resetSimulatorHelper(ctx context.Context, device ports.Device
 // size (~90 Mbit/s for a scrolling simulator). Best effort; the device service
 // calls it after Boot (ports.DeviceStreamRestorer).
 func (p *Provider) RestoreStreamQuality(ctx context.Context, device ports.DeviceInfo) {
-	quality := ports.DeviceQualityHigh
-	p.mu.Lock()
-	if t, ok := p.tuned[device.ID]; ok {
-		quality = t.quality
-	}
-	p.mu.Unlock()
-	if err := p.SetStreamQuality(ctx, device, quality); err != nil {
+	if err := p.putBackStreamQuality(ctx, device); err != nil {
 		p.log.Debug("restore stream quality after boot", "device", device.ID, "err", err)
 	}
 }
@@ -1378,7 +1415,29 @@ func (p *Provider) AgentControl(device ports.DeviceInfo, sessionID string) (port
 	if err := writeLeaseWrapper(path, p.ShimPath(), []string{"--platform", string(device.Platform), selector, device.ID, "--session", driverSession(sessionID, device.Platform)}, p.aoCommand(), sessionID, device.Platform); err != nil {
 		return ports.DeviceAgentControl{}, err
 	}
+	p.adoptSessionUse(sessionID, device.Platform)
 	return ports.DeviceAgentControl{Command: path}, nil
+}
+
+// adoptSessionUse moves the last run a session's command recorded before a
+// session could hold a device per platform (the used file in the session's
+// folder, beside that command) to the platform's own record, so a device the
+// agent drove just before an upgrade does not count as unused after it. A
+// newer platform record is kept. Best effort: losing it costs one idle window.
+func (p *Provider) adoptSessionUse(sessionID string, platform ports.DevicePlatform) {
+	legacy := filepath.Join(p.sessionDir(sessionID), leaseUsedFile)
+	old, err := os.Stat(legacy)
+	if err != nil {
+		return
+	}
+	used := filepath.Join(p.leaseDir(sessionID, platform), leaseUsedFile)
+	if mine, err := os.Stat(used); err != nil || mine.ModTime().Before(old.ModTime()) {
+		if f, err := os.OpenFile(used, os.O_CREATE|os.O_WRONLY, 0o600); err == nil { //nolint:gosec // A path under AO's own lease folder.
+			_ = f.Close()
+			_ = os.Chtimes(used, old.ModTime(), old.ModTime())
+		}
+	}
+	_ = os.Remove(legacy)
 }
 
 // aoCommand is the ao executable lease commands call to wake their device.
@@ -1409,6 +1468,15 @@ func (p *Provider) BindSessionCommand(sessionID string, commands map[ports.Devic
 			return nil
 		}
 		return writeRevokedWrapper(path)
+	}
+	for platform, command := range commands {
+		// A lease whose command could not move to its platform's folder still
+		// runs this path (a daemon from before kept it here): writing the
+		// session-wide command over it would make it run itself. It stays
+		// until every command has moved.
+		if filepath.Clean(command) == path {
+			return fmt.Errorf("the %s device's command is still the session-wide one", platform)
+		}
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return fmt.Errorf("create lease dir: %w", err)

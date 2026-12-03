@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -161,10 +162,11 @@ func TestTheSessionCommandFollowsTheSessionsDevices(t *testing.T) {
 // An ended session releases both its devices.
 func TestAnEndedSessionReleasesBothDevices(t *testing.T) {
 	p := dualFleet()
-	gone := map[domain.SessionID]bool{}
+	// Read by the reaper while the test ends the session.
+	var ended atomic.Bool
 	svc := newAvailable(Config{DataDir: t.TempDir(), Provider: p, MemoryBudget: 4 * androidDeviceMemory, Now: func() time.Time { return time.Unix(1, 0) },
 		Sessions: func(_ context.Context, id domain.SessionID) (SessionInfo, error) {
-			return SessionInfo{Terminated: gone[id]}, nil
+			return SessionInfo{Terminated: id == "s-1" && ended.Load()}, nil
 		}})
 	t.Cleanup(func() { _ = svc.Shutdown() })
 	if _, err := svc.Setup(context.Background()); err != nil {
@@ -173,7 +175,7 @@ func TestAnEndedSessionReleasesBothDevices(t *testing.T) {
 	ctx := context.Background()
 	openOn(t, svc, p, "s-1", OpenRequest{Platform: ports.DevicePlatformIOS})
 	openOn(t, svc, p, "s-1", OpenRequest{Platform: ports.DevicePlatformAndroid})
-	gone["s-1"] = true
+	ended.Store(true)
 	svc.pruneEnded(ctx)
 	if got := svc.Leases("s-1"); len(got) != 0 {
 		t.Fatalf("leases after the session ended = %v, want none", leaseIDs(got))
@@ -286,5 +288,59 @@ func TestARestartMovesOldLeasesToTheirPlatformsCommand(t *testing.T) {
 	}
 	if commands[ports.DevicePlatformIOS] != "/leases/s-1/ios/agent-device" {
 		t.Fatalf("session command = %v, want it to run the ios command", commands)
+	}
+}
+
+// A device named with its platform given is that platform's, even when a
+// device of the other platform has the same name; unnamed, the name decides.
+func TestANamedDeviceIsOfTheRequestedPlatform(t *testing.T) {
+	svc := New(Config{DataDir: t.TempDir(), Provider: dualFleet()})
+	devices := []ports.DeviceInfo{
+		{ID: "UDID-D", Name: "Demo", Platform: ports.DevicePlatformIOS},
+		{ID: "Demo", Name: "Demo", Platform: ports.DevicePlatformAndroid},
+	}
+	got, err := svc.pickLocked(devices, ports.DevicePlatformAndroid, ports.DevicePlatformAndroid, "Demo", "s-1")
+	if err != nil || got.Platform != ports.DevicePlatformAndroid {
+		t.Fatalf("picked %+v, %v; want the Android Demo", got, err)
+	}
+	if _, err := svc.pickLocked(devices[:1], ports.DevicePlatformAndroid, ports.DevicePlatformAndroid, "Demo", "s-1"); err == nil {
+		t.Fatal("an Android request named the iOS Demo")
+	}
+	if got, err := svc.pickLocked(devices, ports.DevicePlatformAndroid, "", "UDID-D", "s-1"); err != nil || got.Platform != ports.DevicePlatformIOS {
+		t.Fatalf("picked %+v, %v; want the iOS device the name picks", got, err)
+	}
+}
+
+// The summary leaves an ended session's devices out without freeing them,
+// which runs the driver: the reaper does that.
+func TestTheSummaryLeavesEndedSessionsOutWithoutTheDriver(t *testing.T) {
+	p := dualFleet()
+	var ended atomic.Bool
+	svc := newAvailable(Config{DataDir: t.TempDir(), Provider: p, MemoryBudget: 4 * androidDeviceMemory, Now: func() time.Time { return time.Unix(1, 0) },
+		Sessions: func(_ context.Context, id domain.SessionID) (SessionInfo, error) {
+			return SessionInfo{Terminated: id == "s-1" && ended.Load()}, nil
+		}})
+	t.Cleanup(func() { _ = svc.Shutdown() })
+	if _, err := svc.Setup(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	openOn(t, svc, p, "s-1", OpenRequest{Platform: ports.DevicePlatformIOS})
+	openOn(t, svc, p, "s-2", OpenRequest{Platform: ports.DevicePlatformAndroid})
+	p.mu.Lock()
+	p.released = nil
+	p.mu.Unlock()
+	ended.Store(true)
+	got := svc.Support(context.Background())
+	if len(got.Leases) != 1 || got.Leases[0].SessionID != "s-2" {
+		t.Fatalf("summary leases = %+v, want only s-2's", got.Leases)
+	}
+	p.mu.Lock()
+	released := slices.Clone(p.released)
+	p.mu.Unlock()
+	if len(released) != 0 {
+		t.Fatalf("the summary ran the driver: released %v", released)
+	}
+	if len(svc.Leases("s-1")) != 1 {
+		t.Fatal("the summary freed the ended session's device")
 	}
 }

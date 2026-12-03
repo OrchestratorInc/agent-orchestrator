@@ -1460,3 +1460,65 @@ func TestEachPlatformHasItsOwnCommand(t *testing.T) {
 		t.Fatalf("android command lost its binding:\n%s", kept)
 	}
 }
+
+// A lease whose command is still the session-wide path (its move to the
+// platform's folder failed) keeps that command: the session-wide one written
+// over it would run itself.
+func TestTheSessionCommandIsNotWrittenOverALeaseStillRunningIt(t *testing.T) {
+	p := New(Config{DataDir: t.TempDir()})
+	session := filepath.Join(p.sessionDir("aa-47"), "agent-device")
+	if err := os.MkdirAll(filepath.Dir(session), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	legacy := "#!/bin/sh\necho legacy\n"
+	if err := os.WriteFile(session, []byte(legacy), 0o755); err != nil { //nolint:gosec // test fixture must be executable
+		t.Fatal(err)
+	}
+	if err := p.BindSessionCommand("aa-47", map[ports.DevicePlatform]string{ports.DevicePlatformIOS: session}); err == nil {
+		t.Fatal("bound the session command to itself")
+	}
+	if got, _ := os.ReadFile(session); string(got) != legacy { //nolint:gosec // test reads its own fixture
+		t.Fatalf("session command = %q, want the old one kept", got)
+	}
+}
+
+// The last run an upgraded session's command recorded beside it carries over
+// to the platform it moves to, unless that platform has a newer one.
+func TestAMovedCommandKeepsItsLastRun(t *testing.T) {
+	p := New(Config{DataDir: t.TempDir()})
+	legacy := filepath.Join(p.sessionDir("aa-47"), leaseUsedFile)
+	if err := os.MkdirAll(filepath.Dir(legacy), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	ran := time.Now().Add(-time.Minute).Truncate(time.Second)
+	if err := os.WriteFile(legacy, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(legacy, ran, ran); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.AgentControl(ports.DeviceInfo{ID: "UDID-1", Platform: ports.DevicePlatformIOS}, "aa-47"); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.AgentLastUsed("aa-47", ports.DevicePlatformIOS); !got.Equal(ran) {
+		t.Fatalf("ios last used = %v, want the session command's %v", got, ran)
+	}
+	if _, err := os.Stat(legacy); !os.IsNotExist(err) {
+		t.Fatalf("the session folder's record is still there: %v", err)
+	}
+
+	// A newer platform record stays.
+	if err := os.WriteFile(legacy, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	older := ran.Add(-time.Hour)
+	if err := os.Chtimes(legacy, older, older); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.AgentControl(ports.DeviceInfo{ID: "UDID-1", Platform: ports.DevicePlatformIOS}, "aa-47"); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.AgentLastUsed("aa-47", ports.DevicePlatformIOS); !got.Equal(ran) {
+		t.Fatalf("ios last used = %v, want its own newer %v", got, ran)
+	}
+}
