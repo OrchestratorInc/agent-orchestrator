@@ -3381,8 +3381,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							className="relative z-chrome flex h-toolbar w-full shrink-0 overflow-hidden"
 							data-testid="session-topbar-host"
 						/>
-						{/* Offers Orchestrator Cloud to a long local task on a low battery. */}
-						{session && !session.cloud && !hostId ? <CloudSuggestionSessionBanner sessionId={session.id} /> : null}
+						{/* Offers Orchestrator Cloud to a long local task on a low battery, and, in the
+						    terminal, to an orchestrator's worker plan (Chat draws that card in the chat). */}
+						{session && !session.cloud && !hostId ? <CloudSuggestionSessionBanner sessionId={session.id} terminal={session.mode !== "chat"} /> : null}
 						{!session?.cloud && !chatShowsApprovals ? <SessionApprovalDock sessionId={sessionId} hostId={hostId} /> : null}
 						{session && freeCloudReason ? <FreeCloudUsedDock session={session} reason={freeCloudReason} /> : null}
 						<div
