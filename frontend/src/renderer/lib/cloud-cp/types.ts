@@ -2533,6 +2533,14 @@ export interface CloudCpBillingSummary {
 	freeCloud?: CloudCpFreeCloud;
 }
 
+/** GET /public/free-cloud: the deployment's free first hour, read without signing in. */
+export interface CloudCpPublicFreeCloud {
+	/** The deployment offers the free first hour. */
+	enabled: boolean;
+	/** Working minutes it gives each person; 0 when it is not offered. */
+	minutesTotal: number;
+}
+
 /** `freeCloud` on the billing summary: the one-time free working minutes. */
 export interface CloudCpFreeCloud {
 	/** The allowance is configured and this org's kind can use it. */

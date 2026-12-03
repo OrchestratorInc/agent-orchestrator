@@ -9,12 +9,18 @@
  * - The FREE_CLOUD_USED refusals the desktop saw, per session, so a session
  *   whose wake was refused shows the free-hour-used card.
  * - What the first contact surfaces (onboarding, Add Project) say the cloud
- *   costs: the free hour when it is offered, otherwise Starter.
+ *   costs: the free hour when it is offered, otherwise Starter. Signed out
+ *   (or before the org's billing is read) the deployment's public offer
+ *   (GET /public/free-cloud, cached per install) says whether it is.
  */
 
+import { useQuery } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
-import { useEffect, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import { useCloudBilling } from "../hooks/useCloudBilling";
+import { useCloudCp } from "../hooks/useCloudCp";
+import { useCloudGate } from "../hooks/useCloudGate";
+import type { CloudCpClient } from "./cloud-cp/client";
 import type { CloudCpBillingSummary, CloudCpPlanOffer } from "./cloud-cp/types";
 import { useCloudSession } from "./cloud-session";
 
@@ -65,15 +71,7 @@ export function freeCloudFromSummary(summary: Pick<CloudCpBillingSummary, "freeC
  */
 export function useFreeCloud(orgId?: string): FreeCloudState | null {
 	const billing = useCloudBilling();
-	const state = orgId !== undefined && orgId !== billing.orgId ? null : freeCloudFromSummary(billing.data);
-	// Remember what this deployment offers, for the signed-out first contact.
-	const offered = state?.enabled;
-	const total = state?.minutesTotal;
-	useEffect(() => {
-		if (billing.data === undefined || (orgId !== undefined && orgId !== billing.orgId)) return;
-		rememberFreeCloudOffer(offered === true ? { offered: true, minutesTotal: total ?? 0 } : { offered: false });
-	}, [billing.data, billing.orgId, offered, orgId, total]);
-	return state;
+	return orgId !== undefined && orgId !== billing.orgId ? null : freeCloudFromSummary(billing.data);
 }
 
 /** The org runs on the free allowance right now: minutes left, not used up, not entitled. */
@@ -93,21 +91,29 @@ export function freeCloudOffered(state: FreeCloudState | null | undefined): stat
 /** "free": the free hour badge; "starter": the plan cloud needs. */
 export type CloudOfferBadge = { kind: "free"; minutes: number } | { kind: "starter" };
 
-const OFFER_KEY = "ao.cloudFree.offer";
-/** How long a remembered offer is trusted while signed out. */
-const OFFER_TTL_MS = 30 * 24 * 60 * 60_000;
-
 /**
- * Whether a signed-out install that has never seen a billing summary assumes
- * the free hour is offered. Off: a fresh install cannot ask the control plane
- * before sign-in, so it names Starter rather than promise an allowance the
- * deployment may not have. Flip it once production offers the free hour.
+ * Last resort when neither the org's billing summary nor the public read (and
+ * no cached answer) says whether the free hour is offered: name Starter rather
+ * than promise an allowance the deployment may not have.
  */
 export const FREE_CLOUD_SIGNED_OUT_DEFAULT = false;
-/** The allowance the signed-out default names. */
+/** The allowance the last-resort default would name. */
 const DEFAULT_FREE_MINUTES = 60;
 
-type RememberedOffer = { offered: true; minutesTotal: number } | { offered: false };
+// ---------------------------------------------------------------------------
+// The deployment's offer, read without signing in (GET /public/free-cloud)
+// ---------------------------------------------------------------------------
+
+/** GET /public/free-cloud: the deployment offers the free hour, and its length. */
+export type PublicFreeCloudOffer = { enabled: boolean; minutesTotal: number };
+
+/** The read gives up after this long: the badge never waits on it, and names Starter meanwhile. */
+export const PUBLIC_FREE_CLOUD_TIMEOUT_MS = 3_000;
+/** The control plane says clients may cache the answer for five minutes; read it again after that. */
+const PUBLIC_FREE_CLOUD_STALE_MS = 5 * 60_000;
+/** A cached answer is shown at once, and kept through a failed read, for this long. */
+const PUBLIC_FREE_CLOUD_CACHE_TTL_MS = 24 * 60 * 60_000;
+const PUBLIC_FREE_CLOUD_KEY = "ao.cloudFree.public";
 
 function storage(): Pick<Storage, "getItem" | "setItem"> | undefined {
 	try {
@@ -117,83 +123,149 @@ function storage(): Pick<Storage, "getItem" | "setItem"> | undefined {
 	}
 }
 
-/** Notes what this deployment's billing summary said about the free hour, for later signed-out views. */
-export function rememberFreeCloudOffer(offer: RememberedOffer, now = Date.now()): void {
+/** The public read's body, checked; null when malformed. */
+export function publicFreeCloudFromBody(body: unknown): PublicFreeCloudOffer | null {
+	const raw = body as { enabled?: unknown; minutesTotal?: unknown } | null;
+	if (!raw || typeof raw !== "object" || typeof raw.enabled !== "boolean") return null;
+	const minutesTotal = minutes(raw.minutesTotal);
+	if (minutesTotal === undefined) return null;
+	return { enabled: raw.enabled, minutesTotal };
+}
+
+/** Keeps this install's last answer for the control plane at baseUrl. */
+export function cachePublicFreeCloud(baseUrl: string, offer: PublicFreeCloudOffer, now = Date.now()): void {
 	try {
-		storage()?.setItem(OFFER_KEY, JSON.stringify({ ...offer, at: now }));
+		storage()?.setItem(PUBLIC_FREE_CLOUD_KEY, JSON.stringify({ baseUrl, ...offer, at: now }));
 	} catch {
-		// Best effort: without storage the signed-out copy falls back to the default.
+		// Best effort: without storage each launch reads it again.
 	}
 }
 
-/** The offer this install last saw, while recent enough; undefined when none. */
-export function rememberedFreeCloudOffer(now = Date.now()): RememberedOffer | undefined {
+/** This install's cached answer for baseUrl while it is recent enough; undefined otherwise. */
+export function cachedPublicFreeCloud(baseUrl: string, now = Date.now()): PublicFreeCloudOffer | undefined {
 	try {
-		const raw = storage()?.getItem(OFFER_KEY);
+		const raw = storage()?.getItem(PUBLIC_FREE_CLOUD_KEY);
 		if (!raw) return undefined;
-		const parsed = JSON.parse(raw) as { offered?: unknown; minutesTotal?: unknown; at?: unknown };
-		if (typeof parsed.at !== "number" || now - parsed.at > OFFER_TTL_MS) return undefined;
-		if (parsed.offered === true) return { offered: true, minutesTotal: minutes(parsed.minutesTotal) ?? DEFAULT_FREE_MINUTES };
-		if (parsed.offered === false) return { offered: false };
-		return undefined;
+		const parsed = JSON.parse(raw) as { baseUrl?: unknown; at?: unknown };
+		if (parsed.baseUrl !== baseUrl || typeof parsed.at !== "number" || parsed.at > now || now - parsed.at > PUBLIC_FREE_CLOUD_CACHE_TTL_MS) return undefined;
+		return publicFreeCloudFromBody(parsed) ?? undefined;
 	} catch {
 		return undefined;
 	}
 }
 
 /**
- * The price badge a first contact with the cloud shows. Signed in: the free
- * hour while the person can still use it; nothing for an org that already
- * pays or has no self-serve plans; Starter otherwise. Signed out: the offer
- * this install last saw, else the signed-out default. Never Pro: Starter is
- * the plan cloud starts on.
+ * Reads the deployment's offer, giving up after timeoutMs, and caches a good
+ * answer. Throws on a failed, slow or malformed answer: the caller falls back
+ * to the cache, then Starter.
+ */
+export async function fetchPublicFreeCloud(
+	client: Pick<CloudCpClient, "getPublicFreeCloud">,
+	baseUrl: string,
+	options: { signal?: AbortSignal; timeoutMs?: number; now?: () => number } = {},
+): Promise<PublicFreeCloudOffer> {
+	const controller = new AbortController();
+	const abort = () => controller.abort(options.signal?.reason);
+	options.signal?.addEventListener("abort", abort, { once: true });
+	const timer = setTimeout(() => controller.abort(new Error("The free hour read timed out.")), options.timeoutMs ?? PUBLIC_FREE_CLOUD_TIMEOUT_MS);
+	try {
+		const offer = publicFreeCloudFromBody(await client.getPublicFreeCloud({ signal: controller.signal }));
+		if (!offer) throw new TypeError("The free hour read answered something else.");
+		cachePublicFreeCloud(baseUrl, offer, options.now?.() ?? Date.now());
+		return offer;
+	} finally {
+		clearTimeout(timer);
+		options.signal?.removeEventListener("abort", abort);
+	}
+}
+
+/** Query key of the public read; the control plane's URL follows it. */
+export const publicFreeCloudQueryKey = ["cloud-public-free-cloud"] as const;
+
+/**
+ * The deployment's offer for a client that is not signed in, or has not read
+ * its org's billing yet: the fresh answer, else this install's cached one
+ * (shown at once, and kept through a failed read), else undefined (Starter).
+ * settled turns true once there is an answer to show or the read ended.
+ */
+export function usePublicFreeCloud(): { offer: PublicFreeCloudOffer | undefined; settled: boolean } {
+	const { client, baseUrl } = useCloudCp();
+	const { cloudEnabled } = useCloudGate();
+	const enabled = cloudEnabled && baseUrl !== "";
+	const query = useQuery({
+		queryKey: [...publicFreeCloudQueryKey, baseUrl],
+		enabled,
+		queryFn: ({ signal }) => fetchPublicFreeCloud(client, baseUrl, { signal }),
+		staleTime: PUBLIC_FREE_CLOUD_STALE_MS,
+		retry: false,
+		refetchOnWindowFocus: false,
+	});
+	const cached = enabled ? cachedPublicFreeCloud(baseUrl) : undefined;
+	const offer = query.data ?? cached;
+	return { offer, settled: !enabled || offer !== undefined || query.isError };
+}
+
+/**
+ * The price badge a first contact with the cloud shows; never Pro, Starter is
+ * the plan cloud starts on. Signed in, the org's billing decides once it is
+ * read: nothing for an org that already pays or has no self-serve plans, the
+ * free hour while the person can still use it, else Starter. Signed out, or
+ * before billing is read, the deployment's public offer decides: the free
+ * hour when it is offered, else Starter (also when it could not be read).
  */
 export function cloudOfferBadge(input: {
 	signedIn: boolean;
-	/** Signed in: the org's offering and billing have loaded (or failed), so nothing flashes. */
-	loaded?: boolean;
+	/** Signed in: the org's billing summary has been read. */
+	billingKnown?: boolean;
 	freeCloud: FreeCloudState | null;
 	/** The org's billing mode is self-serve; undefined while unknown. */
 	selfServe?: boolean;
 	/** The org's subscription may run billed sessions now. */
 	entitled?: boolean;
-	remembered?: RememberedOffer;
+	/** The deployment's public offer, fresh or cached; undefined when unknown. */
+	publicOffer?: PublicFreeCloudOffer;
 	signedOutDefault?: boolean;
 }): CloudOfferBadge | null {
 	if (input.signedIn) {
-		if (freeCloudOffered(input.freeCloud) && input.freeCloud.minutesLeft > 0) return { kind: "free", minutes: input.freeCloud.minutesTotal };
-		if (input.loaded === false || input.selfServe !== true || input.entitled === true) return null;
-		return { kind: "starter" };
+		if (input.selfServe === false || input.entitled === true) return null;
+		if (input.billingKnown) {
+			return freeCloudOffered(input.freeCloud) && input.freeCloud.minutesLeft > 0
+				? { kind: "free", minutes: input.freeCloud.minutesTotal }
+				: { kind: "starter" };
+		}
 	}
-	const remembered = input.remembered;
-	if (remembered?.offered) return { kind: "free", minutes: remembered.minutesTotal || DEFAULT_FREE_MINUTES };
-	if (!remembered && (input.signedOutDefault ?? FREE_CLOUD_SIGNED_OUT_DEFAULT)) return { kind: "free", minutes: DEFAULT_FREE_MINUTES };
-	return { kind: "starter" };
+	const offer = input.publicOffer;
+	if (offer) return offer.enabled && offer.minutesTotal > 0 ? { kind: "free", minutes: offer.minutesTotal } : { kind: "starter" };
+	return (input.signedOutDefault ?? FREE_CLOUD_SIGNED_OUT_DEFAULT) ? { kind: "free", minutes: DEFAULT_FREE_MINUTES } : { kind: "starter" };
 }
 
 /**
- * The price badge for the signed-in org, or this install's last-seen offer
- * while signed out. ready is false until the sign-in state, and signed in the
- * org's offering and billing, are known, so a caller can wait to record it.
+ * The price badge for the onboarding perk and the Add Project tile. ready is
+ * false until what it is based on is known (the sign-in state, then the org's
+ * billing, or signed out the public read or its cache), so a caller can wait
+ * to record it; the badge itself never waits.
  */
 export function useCloudOffer(): { badge: CloudOfferBadge | null; ready: boolean; signedIn: boolean } {
 	const { status } = useCloudSession();
 	const billing = useCloudBilling();
 	const freeCloud = useFreeCloud();
+	const publicFree = usePublicFreeCloud();
 	const signedIn = status === "authenticated";
 	const selfServe = billing.offering.loaded ? billing.offering.selfServeBilling : undefined;
-	const loaded = billing.offering.loaded && (!selfServe || billing.data !== undefined || billing.isError);
+	const billingKnown = billing.data !== undefined;
 	// Until the sign-in state is read, say nothing rather than flash the signed-out badge.
 	if (status === "loading") return { badge: null, ready: false, signedIn: false };
 	const badge = cloudOfferBadge({
 		signedIn,
-		loaded,
+		billingKnown,
 		freeCloud,
 		selfServe,
 		entitled: billing.data?.entitled,
-		remembered: signedIn ? undefined : rememberedFreeCloudOffer(),
+		publicOffer: publicFree.offer,
 	});
-	return { badge, ready: !signedIn || loaded || billing.offering.isError, signedIn };
+	// An org without self-serve billing never reads a summary: its offering settles it.
+	const billingSettled = billing.offering.loaded && (!selfServe || billingKnown || billing.isError);
+	return { badge, ready: signedIn ? billingSettled || billing.offering.isError : publicFree.settled, signedIn };
 }
 
 /** The price badge alone; see useCloudOffer. */
@@ -201,11 +273,11 @@ export function useCloudOfferBadge(): CloudOfferBadge | null {
 	return useCloudOffer().badge;
 }
 
-/** The badge's words: "1 hour free", "90 min free", or "Starter". */
+/** The badge's words: "1 hour free" for an hour, else "90 min free", or "Starter". */
 export function cloudOfferBadgeLabel(badge: CloudOfferBadge, t: TFunction): string {
 	if (badge.kind === "starter") return t("cloudFree.badgeStarter");
-	return badge.minutes > 0 && badge.minutes % 60 === 0
-		? t("cloudFree.badgeHours", { count: badge.minutes / 60 })
+	return badge.minutes === 60
+		? t("cloudFree.badgeHours", { count: 1 })
 		: t("cloudFree.badgeMinutes", { minutes: badge.minutes });
 }
 

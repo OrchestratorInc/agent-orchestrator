@@ -1,4 +1,4 @@
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,7 +6,7 @@ import { appI18n } from "../i18n";
 import type { CloudCpBillingSummary } from "./cloud-cp/types";
 
 const mocks = vi.hoisted(() => ({
-	client: { getBilling: vi.fn(), me: vi.fn() },
+	client: { getBilling: vi.fn(), me: vi.fn(), getPublicFreeCloud: vi.fn() },
 	status: "authenticated" as "authenticated" | "unauthenticated" | "loading",
 	orgId: "org-1",
 }));
@@ -29,8 +29,12 @@ import {
 	freeCloudTrialOffer,
 	noteBillingEntitlement,
 	noteFreeCloudRefusal,
-	rememberedFreeCloudOffer,
-	rememberFreeCloudOffer,
+	cachedPublicFreeCloud,
+	cachePublicFreeCloud,
+	fetchPublicFreeCloud,
+	publicFreeCloudFromBody,
+	useCloudOffer,
+	usePublicFreeCloud,
 	refusalTarget,
 	resetFreeCloudForTest,
 	useFreeCloud,
@@ -57,6 +61,7 @@ beforeEach(async () => {
 	window.localStorage.clear();
 	mocks.status = "authenticated";
 	mocks.orgId = "org-1";
+	mocks.client.getPublicFreeCloud.mockReset().mockResolvedValue({ enabled: true, minutesTotal: 60 });
 	mocks.client.me.mockResolvedValue({
 		user: { id: "user-1" },
 		organizations: [{ id: "org-1", role: "owner", offering: { providers: ["freestyle"], defaultProvider: "freestyle", billingMode: "self_serve", kind: "b2c", features: [] } }],
@@ -107,15 +112,12 @@ describe("useFreeCloud", () => {
 		await waitFor(() => expect(mocks.client.getBilling).toHaveBeenCalled());
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		expect(result.current).toBeNull();
-		// The signed-out first contact remembers that this deployment offers none.
-		await waitFor(() => expect(rememberedFreeCloudOffer()).toEqual({ offered: false }));
 	});
 
-	it("reads an eligible allowance and remembers the offer", async () => {
+	it("reads an eligible allowance", async () => {
 		mocks.client.getBilling.mockResolvedValue(summary({ freeCloud: freeCloud() }));
 		const { result } = renderHook(() => useFreeCloud("org-1"), { wrapper });
 		await waitFor(() => expect(result.current).toEqual(freeCloud()));
-		await waitFor(() => expect(rememberedFreeCloudOffer()).toEqual({ offered: true, minutesTotal: 60 }));
 	});
 
 	it("reads an exhausted allowance", async () => {
@@ -134,40 +136,139 @@ describe("useFreeCloud", () => {
 });
 
 describe("cloudOfferBadge", () => {
-	it("names the free hour while the person can use it, else Starter, never Pro", () => {
-		expect(cloudOfferBadge({ signedIn: true, loaded: true, selfServe: true, entitled: false, freeCloud: freeCloud() })).toEqual({ kind: "free", minutes: 60 });
-		expect(cloudOfferBadge({ signedIn: true, loaded: true, selfServe: true, entitled: false, freeCloud: freeCloud({ exhausted: true, minutesLeft: 0 }) }))
-			.toEqual({ kind: "starter" });
-		expect(cloudOfferBadge({ signedIn: true, loaded: true, selfServe: true, entitled: false, freeCloud: null })).toEqual({ kind: "starter" });
+	const billed = { signedIn: true, billingKnown: true, selfServe: true, entitled: false } as const;
+
+	it("signed in, names the free hour while the person can use it, else Starter, never Pro", () => {
+		expect(cloudOfferBadge({ ...billed, freeCloud: freeCloud() })).toEqual({ kind: "free", minutes: 60 });
+		expect(cloudOfferBadge({ ...billed, freeCloud: freeCloud({ exhausted: true, minutesLeft: 0 }) })).toEqual({ kind: "starter" });
+		expect(cloudOfferBadge({ ...billed, freeCloud: null })).toEqual({ kind: "starter" });
 	});
 
-	it("says nothing for an org that pays, has no plans, or has not loaded", () => {
-		expect(cloudOfferBadge({ signedIn: true, loaded: true, selfServe: true, entitled: true, freeCloud: null })).toBeNull();
-		expect(cloudOfferBadge({ signedIn: true, loaded: true, selfServe: false, freeCloud: null })).toBeNull();
-		expect(cloudOfferBadge({ signedIn: true, loaded: false, selfServe: true, freeCloud: null })).toBeNull();
+	it("lets the org's billing override the public offer once it is read", () => {
+		const publicOffer = { enabled: true, minutesTotal: 60 };
+		// Used up elsewhere, or no allowance for this org: Starter, whatever the deployment offers.
+		expect(cloudOfferBadge({ ...billed, freeCloud: freeCloud({ eligible: false, exhausted: true, minutesLeft: 0 }), publicOffer })).toEqual({ kind: "starter" });
+		expect(cloudOfferBadge({ ...billed, freeCloud: null, publicOffer })).toEqual({ kind: "starter" });
+		expect(cloudOfferBadge({ ...billed, freeCloud: freeCloud({ minutesTotal: 90, minutesLeft: 90 }), publicOffer: { enabled: false, minutesTotal: 0 } }))
+			.toEqual({ kind: "free", minutes: 90 });
+		// Before billing is read, the public offer stands in.
+		expect(cloudOfferBadge({ signedIn: true, billingKnown: false, freeCloud: null, publicOffer })).toEqual({ kind: "free", minutes: 60 });
 	});
 
-	it("signed out, uses the offer this install last saw, else Starter unless the default says free", () => {
-		expect(cloudOfferBadge({ signedIn: false, freeCloud: null, remembered: { offered: true, minutesTotal: 90 } })).toEqual({ kind: "free", minutes: 90 });
-		expect(cloudOfferBadge({ signedIn: false, freeCloud: null, remembered: { offered: false } })).toEqual({ kind: "starter" });
+	it("says nothing for an org that pays or has no self-serve plans", () => {
+		expect(cloudOfferBadge({ ...billed, entitled: true, freeCloud: null, publicOffer: { enabled: true, minutesTotal: 60 } })).toBeNull();
+		expect(cloudOfferBadge({ signedIn: true, selfServe: false, freeCloud: null, publicOffer: { enabled: true, minutesTotal: 60 } })).toBeNull();
+	});
+
+	it("signed out, follows the public offer, and names Starter when it is off or unknown", () => {
+		expect(cloudOfferBadge({ signedIn: false, freeCloud: null, publicOffer: { enabled: true, minutesTotal: 60 } })).toEqual({ kind: "free", minutes: 60 });
+		expect(cloudOfferBadge({ signedIn: false, freeCloud: null, publicOffer: { enabled: true, minutesTotal: 90 } })).toEqual({ kind: "free", minutes: 90 });
+		expect(cloudOfferBadge({ signedIn: false, freeCloud: null, publicOffer: { enabled: false, minutesTotal: 0 } })).toEqual({ kind: "starter" });
+		expect(cloudOfferBadge({ signedIn: false, freeCloud: null, publicOffer: { enabled: true, minutesTotal: 0 } })).toEqual({ kind: "starter" });
 		expect(cloudOfferBadge({ signedIn: false, freeCloud: null })).toEqual({ kind: "starter" });
+		// The last-resort default applies only when nothing answered.
 		expect(cloudOfferBadge({ signedIn: false, freeCloud: null, signedOutDefault: true })).toEqual({ kind: "free", minutes: 60 });
-		// A deployment seen offering none wins over the default.
-		expect(cloudOfferBadge({ signedIn: false, freeCloud: null, remembered: { offered: false }, signedOutDefault: true })).toEqual({ kind: "starter" });
+		expect(cloudOfferBadge({ signedIn: false, freeCloud: null, publicOffer: { enabled: false, minutesTotal: 0 }, signedOutDefault: true })).toEqual({ kind: "starter" });
 	});
 
-	it("words the badge in hours when whole, else minutes", () => {
+	it("words an hour as 1 hour free and any other length in minutes", () => {
 		const t = appI18n.t.bind(appI18n);
 		expect(cloudOfferBadgeLabel({ kind: "free", minutes: 60 }, t)).toBe("1 hour free");
-		expect(cloudOfferBadgeLabel({ kind: "free", minutes: 120 }, t)).toBe("2 hours free");
 		expect(cloudOfferBadgeLabel({ kind: "free", minutes: 90 }, t)).toBe("90 min free");
+		expect(cloudOfferBadgeLabel({ kind: "free", minutes: 120 }, t)).toBe("120 min free");
 		expect(cloudOfferBadgeLabel({ kind: "starter" }, t)).toBe("Starter");
 	});
+});
 
-	it("forgets a remembered offer after 30 days", () => {
-		rememberFreeCloudOffer({ offered: true, minutesTotal: 60 }, 1_000);
-		expect(rememberedFreeCloudOffer(1_000 + 29 * 24 * 60 * 60_000)).toEqual({ offered: true, minutesTotal: 60 });
-		expect(rememberedFreeCloudOffer(1_000 + 31 * 24 * 60 * 60_000)).toBeUndefined();
+describe("the public free hour read", () => {
+	const client = () => ({ getPublicFreeCloud: mocks.client.getPublicFreeCloud });
+
+	it("reads an offered free hour and caches it per control plane", async () => {
+		await expect(fetchPublicFreeCloud(client(), "https://cp.test", { now: () => 1_000 })).resolves.toEqual({ enabled: true, minutesTotal: 60 });
+		expect(cachedPublicFreeCloud("https://cp.test", 2_000)).toEqual({ enabled: true, minutesTotal: 60 });
+		expect(cachedPublicFreeCloud("https://other.test", 2_000)).toBeUndefined();
+		// A day later the cache no longer stands on its own.
+		expect(cachedPublicFreeCloud("https://cp.test", 1_000 + 25 * 60 * 60_000)).toBeUndefined();
+	});
+
+	it("reads a deployment that offers none", async () => {
+		mocks.client.getPublicFreeCloud.mockResolvedValue({ enabled: false, minutesTotal: 0 });
+		await expect(fetchPublicFreeCloud(client(), "https://cp.test")).resolves.toEqual({ enabled: false, minutesTotal: 0 });
+		expect(cachedPublicFreeCloud("https://cp.test")).toEqual({ enabled: false, minutesTotal: 0 });
+	});
+
+	it("fails on a network error, a malformed answer or a slow one, and caches nothing", async () => {
+		mocks.client.getPublicFreeCloud.mockRejectedValueOnce(new TypeError("fetch failed"));
+		await expect(fetchPublicFreeCloud(client(), "https://cp.test")).rejects.toThrow("fetch failed");
+		mocks.client.getPublicFreeCloud.mockResolvedValueOnce({ enabled: "yes" });
+		await expect(fetchPublicFreeCloud(client(), "https://cp.test")).rejects.toThrow();
+		mocks.client.getPublicFreeCloud.mockImplementationOnce((options?: { signal?: AbortSignal }) => new Promise((_resolve, reject) => {
+			options?.signal?.addEventListener("abort", () => reject(options.signal?.reason), { once: true });
+		}));
+		await expect(fetchPublicFreeCloud(client(), "https://cp.test", { timeoutMs: 10 })).rejects.toThrow("timed out");
+		expect(cachedPublicFreeCloud("https://cp.test")).toBeUndefined();
+	});
+
+	it("checks the body", () => {
+		expect(publicFreeCloudFromBody({ enabled: true, minutesTotal: 60 })).toEqual({ enabled: true, minutesTotal: 60 });
+		expect(publicFreeCloudFromBody({ enabled: true })).toBeNull();
+		expect(publicFreeCloudFromBody(null)).toBeNull();
+	});
+});
+
+describe("usePublicFreeCloud and useCloudOffer", () => {
+	it("signed out, shows 1 hour free when the deployment offers it", async () => {
+		mocks.status = "unauthenticated";
+		const { result } = renderHook(() => useCloudOffer(), { wrapper });
+		await waitFor(() => expect(result.current).toEqual({ badge: { kind: "free", minutes: 60 }, ready: true, signedIn: false }));
+	});
+
+	it("signed out, shows Starter when the deployment offers none", async () => {
+		mocks.status = "unauthenticated";
+		mocks.client.getPublicFreeCloud.mockResolvedValue({ enabled: false, minutesTotal: 0 });
+		const { result } = renderHook(() => useCloudOffer(), { wrapper });
+		await waitFor(() => expect(result.current.ready).toBe(true));
+		expect(result.current.badge).toEqual({ kind: "starter" });
+	});
+
+	it("fails closed to Starter when the read fails, without waiting on it", async () => {
+		mocks.status = "unauthenticated";
+		let fail: (error: Error) => void = () => undefined;
+		mocks.client.getPublicFreeCloud.mockReturnValue(new Promise((_resolve, reject) => { fail = reject; }));
+		const { result } = renderHook(() => useCloudOffer(), { wrapper });
+		// Rendered at once, before any answer.
+		expect(result.current.badge).toEqual({ kind: "starter" });
+		expect(result.current.ready).toBe(false);
+		act(() => fail(new TypeError("fetch failed")));
+		await waitFor(() => expect(result.current.ready).toBe(true));
+		expect(result.current.badge).toEqual({ kind: "starter" });
+	});
+
+	it("shows this install's cached answer at once, and keeps it through a failed read", async () => {
+		mocks.status = "unauthenticated";
+		cachePublicFreeCloud("https://cp.test", { enabled: true, minutesTotal: 90 });
+		mocks.client.getPublicFreeCloud.mockRejectedValue(new TypeError("fetch failed"));
+		const { result } = renderHook(() => usePublicFreeCloud(), { wrapper });
+		expect(result.current).toEqual({ offer: { enabled: true, minutesTotal: 90 }, settled: true });
+		await waitFor(() => expect(mocks.client.getPublicFreeCloud).toHaveBeenCalled());
+		await act(async () => undefined);
+		expect(result.current.offer).toEqual({ enabled: true, minutesTotal: 90 });
+	});
+
+	it("signed in, lets the org's billing override the public offer", async () => {
+		mocks.client.getBilling.mockResolvedValue(summary({ freeCloud: freeCloud({ eligible: false, exhausted: true, minutesUsed: 60, minutesLeft: 0 }) }));
+		const { result } = renderHook(() => useCloudOffer(), { wrapper });
+		await waitFor(() => expect(result.current.ready).toBe(true));
+		expect(mocks.client.getPublicFreeCloud).toHaveBeenCalled();
+		expect(result.current).toEqual({ badge: { kind: "starter" }, ready: true, signedIn: true });
+	});
+
+	it("signed in, names the free hour from billing while the person can use it", async () => {
+		mocks.client.getPublicFreeCloud.mockResolvedValue({ enabled: false, minutesTotal: 0 });
+		mocks.client.getBilling.mockResolvedValue(summary({ freeCloud: freeCloud() }));
+		const { result } = renderHook(() => useCloudOffer(), { wrapper });
+		await waitFor(() => expect(result.current.badge).toEqual({ kind: "free", minutes: 60 }));
+		expect(result.current.ready).toBe(true);
 	});
 });
 

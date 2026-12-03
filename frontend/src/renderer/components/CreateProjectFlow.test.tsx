@@ -9,7 +9,6 @@ import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { ShellProvider, type ShellContextValue } from "../lib/shell-context";
 import { TooltipProvider } from "./ui/tooltip";
 import { CloudCpError } from "../lib/cloud-cp";
-import { rememberFreeCloudOffer } from "../lib/cloud-free";
 import { resetTileCopyBucketForTest } from "../lib/cloud-tile-bucket";
 
 // Import preparation assumes GitHub is ready. The setup panel's real auth and
@@ -126,6 +125,7 @@ const cloudMocks = vi.hoisted(() => ({
 	createStandaloneProject: vi.fn(),
 	getCoderTemplateParameters: vi.fn(),
 	listProjects: vi.fn(),
+	getPublicFreeCloud: vi.fn(),
 	signIn: vi.fn(),
 }));
 
@@ -192,6 +192,7 @@ vi.mock("../hooks/useCloudCp", () => ({
 			evaluateCoderTemplateParameters: (orgId: string, templateId: string, _values: unknown, options: unknown) =>
 				cloudMocks.getCoderTemplateParameters(orgId, templateId, options),
 			listProjects: cloudMocks.listProjects,
+			getPublicFreeCloud: cloudMocks.getPublicFreeCloud,
 		},
 		ready: cloudMocks.cloudEnabled && cloudMocks.sessionStatus === "authenticated",
 		baseUrl: "https://cp.example.com",
@@ -434,7 +435,9 @@ beforeEach(() => {
 	placementEvents.shown.mockReset();
 	placementEvents.chosen.mockReset();
 	placementEvents.backedOut.mockReset();
-	window.localStorage.removeItem("ao.cloudFree.offer");
+	window.localStorage.removeItem("ao.cloudFree.public");
+	// The deployment's public free-hour read: unreachable unless a test answers it.
+	cloudMocks.getPublicFreeCloud.mockReset().mockRejectedValue(new TypeError("fetch failed"));
 	cloudMocks.cloudEnabled = false;
 	cloudMocks.gateLoading = false;
 	cloudMocks.coderAvailable = false;
@@ -2179,7 +2182,7 @@ describe("CreateProjectFlow project import validation", () => {
 
 		const tile = screen.getByTestId("placement-cloud");
 		expect(tile).toHaveAttribute("data-cloud-tile-variant", "benefit");
-		// Signed out on a fresh install, the plan cloud starts on; never Pro.
+		// Signed out, with the public free-hour read unreachable: the plan cloud starts on; never Pro.
 		expect(tile).toHaveAccessibleName("Orchestrator Cloud, Starter");
 		expect(tile).toHaveTextContent("Keeps working when your laptop sleeps");
 		expect(within(tile).getByTestId("cloud-offer-badge")).toHaveTextContent("Starter");
@@ -2190,14 +2193,15 @@ describe("CreateProjectFlow project import validation", () => {
 		expect(placementEvents.backedOut).not.toHaveBeenCalled();
 	});
 
-	it("names the free hour on the badge once this install has seen it offered", async () => {
+	it("names the free hour on the badge when the deployment offers it, read signed out", async () => {
 		resetTileCopyBucketForTest(0);
-		rememberFreeCloudOffer({ offered: true, minutesTotal: 60 });
+		cloudMocks.getPublicFreeCloud.mockResolvedValue({ enabled: true, minutesTotal: 60 });
 		cloudMocks.cloudEnabled = true;
 		render(<CreateProjectFlow embedded mode="choose" {...noop} />, { wrapper: CloudTestProviders });
 
-		expect(screen.getByTestId("placement-cloud")).toHaveAccessibleName("Orchestrator Cloud, 1 hour free");
-		await waitFor(() => expect(placementEvents.shown).toHaveBeenCalledWith({ variant: "benefit", badge: "free", signedIn: false }));
+		await waitFor(() => expect(screen.getByTestId("placement-cloud")).toHaveAccessibleName("Orchestrator Cloud, 1 hour free"));
+		expect(placementEvents.shown).toHaveBeenCalledTimes(1);
+		expect(placementEvents.shown).toHaveBeenCalledWith({ variant: "benefit", badge: "free", signedIn: false });
 	});
 
 	it("keeps the earlier copy on the control side and counts leaving the step without a choice", async () => {
