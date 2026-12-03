@@ -380,10 +380,11 @@ ao_processes() {
 		done
 	else
 		command -v lsof >/dev/null 2>&1 || return 1
-		# Every program of this user, in one scan whose exit status counts. It always
-		# lists this shell, so a scan that fails or comes back without it is no
-		# inventory (lsof exits 1 when nothing matches, so -c would hide a failure).
-		scan="$(lsof -a -u "$(id -u)" -d txt -Fpcn 2>/dev/null)" || return 1
+		# Every program of this user, in one scan. It always lists this shell, so a
+		# scan that comes back without it is no inventory. Its exit status alone
+		# proves nothing: lsof exits 1 when one process cannot be read, or nothing
+		# matches, though the rest of the scan is complete.
+		scan="$(lsof -a -u "$(id -u)" -d txt -Fpcn 2>/dev/null)" || true
 		printf '%s\n' "$scan" | awk -v self="$$" '
 			/^p/ { pid = substr($0, 2); if (pid == self) seen = 1 }
 			/^c/ { cmd = substr($0, 2) }

@@ -373,9 +373,11 @@ if [[ "$(uname -s)" == Darwin ]]; then
 	[[ "$out" == *"Kept older releases"* ]] || { other stop >/dev/null 2>&1; fail "pruned on an lsof scan that missed this shell"; }
 fi
 other stop >/dev/null 2>&1 || true
+# `ao stop` can return while the daemon is still exiting; wait for its programs.
+for _ in $(seq 100); do pgrep -f "$d_first/" >/dev/null 2>&1 || break; sleep 0.1; done
 "$kept" || fail "pruned the release of a daemon on another data dir"
-sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "upgrade after the other daemon stopped"
-[[ ! -d "$d_first" ]] || fail "kept a release after its daemon stopped"
+out="$(sh "$installer" --bundle "$bundle" --sha256 "$digest" 2>&1)" || { printf '%s\n' "$out"; fail "upgrade after the other daemon stopped"; }
+[[ ! -d "$d_first" ]] || { printf '%s\n' "$out"; pgrep -fl "$d_first" || true; fail "kept a release after its daemon stopped"; }
 pass "daemon on another data dir keeps its release until it stops"
 
 # 21. Links are checked whole: a target with spaces that climbs out is refused, a
