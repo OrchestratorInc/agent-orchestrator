@@ -324,10 +324,10 @@ func readRefTips(ctx context.Context, targets []branchTarget) (refTips, bool) {
 	for _, target := range targets {
 		if target.branch != "" {
 			add("refs/heads/" + target.branch)
-			// for-each-ref matches patterns as paths, so * stays within one
-			// segment: every remote whose name has no slash. A slash in a
-			// remote name is legal but rare; such a branch reads as unpushed.
-			add("refs/remotes/*/" + target.branch)
+			// The branch on every remote, at any depth: a remote's name can
+			// itself contain a slash (team/fork). Which part of a matched ref
+			// names the remote is settled against git config in branchRemoteRef.
+			add("refs/remotes/**/" + target.branch)
 		}
 		for _, ref := range target.baseRefs {
 			add(ref)
@@ -363,7 +363,8 @@ func readRefTips(ctx context.Context, targets []branchTarget) (refTips, bool) {
 //
 // A ref's path alone does not say which remote owns it: for a branch
 // fork/topic, refs/remotes/team/fork/topic may be remote team/fork's topic.
-// So a fallback candidate counts only when it names a configured remote.
+// So a fallback candidate counts only when it names a configured remote,
+// which also lets a remote whose own name has a slash be found.
 // remotes reads them, and is called only when there is a candidate to check;
 // ok is false when that read failed.
 func branchRemoteRef(branch, local string, tips refTips, remotes func() (map[string]string, bool)) (remote, ref string, ok bool) {
@@ -380,7 +381,7 @@ func branchRemoteRef(branch, local string, tips refTips, remotes func() (map[str
 			continue
 		}
 		remote, matches := strings.CutSuffix(rest, suffix)
-		if !matches || remote == "" || strings.Contains(remote, "/") {
+		if !matches || remote == "" {
 			continue
 		}
 		candidates = append(candidates, remote)

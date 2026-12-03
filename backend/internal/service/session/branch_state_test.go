@@ -881,6 +881,32 @@ func TestReconcileSessionBranchStateIgnoresAnotherBranchOfASlashNamedRemote(t *t
 	}
 }
 
+// A push remote whose name has a slash is read like any other: a commit only
+// it has means the branch must sync before it can push.
+func TestReconcileSessionBranchStateReadsAConfiguredSlashNamedPushRemote(t *testing.T) {
+	repo := newPushableRepo(t)
+	addBareRemote(t, repo, "team/fork")
+	runGit(t, repo, "checkout", "-b", "topic")
+	commitFile(t, repo, "a.go")
+	commitFile(t, repo, "b.go")
+	runGit(t, repo, "push", "team/fork", "topic")
+	forkTip := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
+	// The fork has b.go that the local branch drops for c.go; origin holds the
+	// local tip, which the fallback would otherwise prefer.
+	runGit(t, repo, "reset", "--hard", "HEAD~1")
+	commitFile(t, repo, "c.go")
+	runGit(t, repo, "push", "origin", "topic")
+	runGit(t, repo, "config", "branch.topic.pushRemote", "team/fork")
+	st := &branchStateStore{fakeStore: newFakeStore()}
+	st.sessions["ao-1"] = domain.SessionRecord{ID: "ao-1", Metadata: domain.SessionMetadata{
+		WorkspacePath: repo, DiffBaseRef: "refs/remotes/origin/main",
+	}}
+	want := headed(t, repo, domain.SessionBranchState{Branch: "topic", Commits: 2, RemoteBranch: "team/fork/topic", RemoteHead: forkTip, Unpushed: 1, RemoteAhead: 1, Base: "main", BaseRef: "origin/main"})
+	if got := reconcileOne(t, st, "ao-1"); got == nil || *got != want {
+		t.Fatalf("branch state = %+v, want %+v", got, want)
+	}
+}
+
 func TestBranchRemoteRef(t *testing.T) {
 	const local, other = "1111", "2222"
 	all := map[string]string{"origin": "o", "upstream": "u", "fork": "f", "a": "a", "zeta": "z", "beta": "b", "team/fork": "t"}
@@ -906,6 +932,8 @@ func TestBranchRemoteRef(t *testing.T) {
 		// Remote team/fork's branch topic reads like a remote "team" with fork/topic.
 		{name: "a slash-named remote's ref is not its first segment's", branch: "fork/topic", shas: map[string]string{"refs/remotes/team/fork/topic": local}, remotes: all, wantOK: true},
 		{name: "a ref of no configured remote does not count", branch: "feat/x", shas: map[string]string{"refs/remotes/gone/feat/x": local, "refs/remotes/upstream/feat/x": other}, remotes: all, wantRemote: "upstream", wantOK: true},
+		{name: "a configured push remote with a slash in its name", branch: "topic", push: "team/fork", shas: map[string]string{"refs/remotes/origin/topic": local, "refs/remotes/team/fork/topic": other}, remotes: all, wantRemote: "team/fork", wantOK: true},
+		{name: "a slash-named remote found by fallback", branch: "topic", shas: map[string]string{"refs/remotes/team/fork/topic": local}, remotes: all, wantRemote: "team/fork", wantOK: true},
 		{name: "unknown when the remotes cannot be read", branch: "feat/x", shas: map[string]string{"refs/remotes/upstream/feat/x": local}},
 	}
 	for _, tt := range tests {
