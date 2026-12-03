@@ -693,17 +693,19 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	}, [currentHostId, router, session.projectId]);
 	const switcherTitle = "projectName" in session ? session.projectName : sessionName;
 	const switcherHostName = headerHost?.name;
+	const switcherHostAppearance = headerHost?.appearance;
 	const switcherRequest = useMemo(() => agents.length > 1 ? {
 		owner: session.id,
 		title: switcherTitle,
 		project: { hostId: currentHostId, id: session.projectId },
 		hostName: switcherHostName,
+		hostAppearance: switcherHostAppearance,
 		agents,
 		config,
 		machine,
 		onSelect: selectAgent,
 		onNew: startTask,
-	} : null, [agents, config, currentHostId, machine, selectAgent, session.id, session.projectId, startTask, switcherHostName, switcherTitle]);
+	} : null, [agents, config, currentHostId, machine, selectAgent, session.id, session.projectId, startTask, switcherHostAppearance, switcherHostName, switcherTitle]);
 	const openSwitcher = useAgentSwitcher(switcherRequest);
 	const menuReady = Boolean(menuSnapshot);
 	// The daemon refuses to rename the project orchestrator.

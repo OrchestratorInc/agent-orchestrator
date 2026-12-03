@@ -12,7 +12,10 @@ import { Feather } from "../icons";
 import { ProjectIcon } from "../ProjectIcon";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles, useThemeState } from "../ThemeProvider";
-import { font, fontScaleCap, iconSize, prose, radius, space, type } from "../tokens";
+import { MachineAvatar } from "../MachineIdentity";
+import type { MachineAppearance } from "../machineAppearance";
+import { dockRestingInset } from "../session/keyboardInset";
+import { font, fontScaleCap, iconSize, prose, radius, space, touchTarget, type } from "../tokens";
 import { useReducedMotion } from "../useReducedMotion";
 import { workerRowIndicator } from "../workerRowMarker";
 import { loadAgentPreviews, primeAgentChat, useAgentPreview, type AgentPreview, type TurnMark } from "./agentPreviews";
@@ -314,9 +317,14 @@ function SwitcherOverlay({ request, open }: { request: AgentSwitcherRequest; ope
 		cards.value = withTiming(0, FADE_AWAY);
 		backdrop.value = withTiming(0, FADE_AWAY, (done) => { if (done) runOnJS(finishAgentSwitcher)(); });
 	};
-	/** A card at full size, over its own chat: it fades off, and the chat is what it was. */
+	/**
+	 * A card at full size, over its own chat: it fades off, and the chat is what
+	 * it was. The card hides the backdrop whole by now; faded with it, the
+	 * backdrop greyed the chat through the card's fade. With Reduce Motion the
+	 * card never grew, so the backdrop still fades with it.
+	 */
 	const reveal = () => {
-		backdrop.value = withTiming(0, REVEAL);
+		backdrop.value = reduceMotion ? withTiming(0, REVEAL) : 0;
 		cards.value = withTiming(0, REVEAL, (done) => { if (done) runOnJS(finishAgentSwitcher)(); });
 	};
 	/** Grows the card at `at` from wherever it sits in the row to fill the screen. */
@@ -456,9 +464,12 @@ function SwitcherOverlay({ request, open }: { request: AgentSwitcherRequest; ope
 					) : null}
 				</View>
 			</Animated.View>
-			{/* Drawn hidden ahead of the tap: its loaders stay still until it opens. */}
+			{/* Drawn hidden ahead of the tap: its loaders stay still until it opens.
+			    Faded as one picture (needsOffscreenAlphaCompositing, used only below
+			    full opacity): faded layer by layer, a card's white grounds showed
+			    through its dark mic and text halfway off the chat. */}
 			<LatticeActiveContext.Provider value={open}>
-				<Animated.View style={[styles.row, { top: cardTop - SHADOW_ROOM, height: cardHeight + SHADOW_ROOM * 2 }, rowStyle]}>
+				<Animated.View style={[styles.row, { top: cardTop - SHADOW_ROOM, height: cardHeight + SHADOW_ROOM * 2 }, rowStyle]} needsOffscreenAlphaCompositing>
 					<Animated.ScrollView
 						ref={scroller}
 						horizontal
@@ -482,6 +493,7 @@ function SwitcherOverlay({ request, open }: { request: AgentSwitcherRequest; ope
 								machine={machine}
 								project={request.project}
 								subtitle={subtitleOf(agent)}
+								hostAppearance={agent.orchestrator ? request.hostAppearance : undefined}
 								crew={agent.orchestrator ? `${crewActive}/${crewIdle}` : undefined}
 								scrollX={scrollX}
 								zoom={zoom}
@@ -520,7 +532,7 @@ function PageDot({ at, scrollX, step }: { at: number; scrollX: SharedValue<numbe
 
 type Screen = { width: number; height: number; insets: EdgeInsets };
 
-const AgentCard = memo(function AgentCard({ agent, at, near, geometry, screen, machine, project, subtitle, crew, scrollX, zoom, onChoose }: {
+const AgentCard = memo(function AgentCard({ agent, at, near, geometry, screen, machine, project, subtitle, hostAppearance, crew, scrollX, zoom, onChoose }: {
 	agent: SwitcherAgent;
 	at: number;
 	/** Within a couple of cards of the one on show: drawn in full, the rest as outlines until swiped near. */
@@ -530,6 +542,8 @@ const AgentCard = memo(function AgentCard({ agent, at, near, geometry, screen, m
 	machine: string;
 	project?: { hostId?: string; id: string };
 	subtitle: string;
+	/** The orchestrator's machine glyph, before its name. */
+	hostAppearance?: MachineAppearance;
 	/** The orchestrator's crew as its pill counts it, active/idle. */
 	crew?: string;
 	scrollX: SharedValue<number>;
@@ -565,7 +579,7 @@ const AgentCard = memo(function AgentCard({ agent, at, near, geometry, screen, m
 						pointerEvents="none"
 						style={{ position: "absolute", width: screen.width, height: screen.height, left: (cardWidth - screen.width) / 2, top: (cardHeight - screen.height) / 2, transform: [{ scale }] }}
 					>
-						<Miniature agent={agent} preview={near ? preview : undefined} screen={screen} project={project} subtitle={subtitle} crew={crew} />
+						<Miniature agent={agent} preview={near ? preview : undefined} screen={screen} project={project} subtitle={subtitle} hostAppearance={hostAppearance} crew={crew} />
 					</View>
 				</Pressable>
 			</Animated.View>
@@ -578,7 +592,7 @@ const AgentCard = memo(function AgentCard({ agent, at, near, geometry, screen, m
  * capsule and menu, the latest messages from the top (the newest kept in view
  * when they run past the composer), and the composer.
  */
-const Miniature = memo(function Miniature({ agent, preview, screen, project, subtitle, crew }: { agent: SwitcherAgent; preview?: AgentPreview; screen: Screen; project?: { hostId?: string; id: string }; subtitle: string; crew?: string }) {
+const Miniature = memo(function Miniature({ agent, preview, screen, project, subtitle, hostAppearance, crew }: { agent: SwitcherAgent; preview?: AgentPreview; screen: Screen; project?: { hostId?: string; id: string }; subtitle: string; hostAppearance?: MachineAppearance; crew?: string }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const stateColor = agent.needsYou ? t.amber : agent.working ? t.orange : t.green;
@@ -592,6 +606,7 @@ const Miniature = memo(function Miniature({ agent, preview, screen, project, sub
 						<Text numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.title} style={styles.miniTitle}>{agent.title}</Text>
 						<View style={styles.miniSubtitleRow}>
 							<View style={[styles.miniStateDot, { backgroundColor: stateColor }]} />
+							{hostAppearance ? <MachineAvatar appearance={hostAppearance} size={12} color={t.textTertiary} /> : null}
 							<Text numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.miniSubtitle}>{subtitle}</Text>
 						</View>
 					</View>
@@ -607,7 +622,7 @@ const Miniature = memo(function Miniature({ agent, preview, screen, project, sub
 				<View style={styles.miniSpacer} />
 			</View>
 			{crew ? <View style={styles.miniPillRow}><AgentsPill active={Number(crew.split("/")[0])} idle={Number(crew.split("/")[1])} onPress={noop} /></View> : null}
-			<View style={[styles.miniComposer, { marginBottom: screen.insets.bottom + space.sm }]}>
+			<View style={[styles.miniComposer, { marginBottom: dockRestingInset(screen.insets.bottom) }]}>
 				<View style={styles.miniAttach}><AppSymbol name="add" size={iconSize.lg} color={t.textSecondary} /></View>
 				<Text style={styles.miniPlaceholder} numberOfLines={1}>Message this worker…</Text>
 				<View style={styles.miniMic}><AppSymbol name="mic" size={iconSize.md} color={t.bgBase} /></View>
@@ -693,12 +708,18 @@ export function plainText(markdown: string): string {
 // The chat's own metrics (HeaderPill, ChatTimeline, the composer), so a card
 // at full size lines up with the chat it stands for.
 const BAR_PILL = 44;
-const COMPOSER = 58;
+// The agents pill's lift. A box shadow, not Android's elevation: an elevation
+// shadow ignores its ancestors' opacity, so on a card fading off the chat the
+// pill's shadow stayed whole, a grey pill over the chat's, until the very end.
+const PILL_SHADOW = "0px 1px 3px rgba(0, 0, 0, 0.12), 0px 4px 12px rgba(0, 0, 0, 0.08)";
+// The chat's resting composer: a touch target inside the pill's inset
+// (composerStyles' COMPOSER_HEIGHT), under the dock's top padding.
+const COMPOSER = touchTarget + space.xs * 2;
 const COMPOSER_BUTTON = 34;
 
 const makeStyles = (t: Theme) =>
 	StyleSheet.create({
-		pill: { flexDirection: "row", alignItems: "center", gap: space.md, height: 32, paddingHorizontal: space.md, borderRadius: radius.pill, backgroundColor: t.bgSurface, borderWidth: StyleSheet.hairlineWidth, borderColor: t.borderDefault, shadowColor: "#000", shadowOpacity: 0.08, shadowRadius: 8, shadowOffset: { width: 0, height: 2 }, elevation: 2 },
+		pill: { flexDirection: "row", alignItems: "center", gap: space.md, height: 32, paddingHorizontal: space.md, borderRadius: radius.pill, backgroundColor: t.bgSurface, borderWidth: StyleSheet.hairlineWidth, borderColor: t.borderDefault, boxShadow: PILL_SHADOW },
 		pillPressed: { backgroundColor: t.bgElevated },
 		pillCountGroup: { flexDirection: "row", alignItems: "center", gap: 5 },
 		pillCount: { fontFamily: "DMSans_500Medium", color: t.textPrimary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight, fontWeight: "500", fontVariant: ["tabular-nums"] },
@@ -760,8 +781,9 @@ const makeStyles = (t: Theme) =>
 		miniGhostBubble: { width: "62%", height: 64 },
 		miniGhostLine: { height: 14, borderRadius: 7, backgroundColor: t.bgElevated },
 		miniPillRow: { alignItems: "center", paddingBottom: space.sm },
-		miniComposer: { height: COMPOSER, marginHorizontal: space.sm, flexDirection: "row", alignItems: "center", gap: space.md, paddingHorizontal: space.md, borderRadius: radius.pill, backgroundColor: t.bgSurface, borderWidth: rowDividerWidth, borderColor: t.borderDefault },
+		miniComposer: { height: COMPOSER, marginTop: space.xs, marginHorizontal: space.sm, flexDirection: "row", alignItems: "center", gap: space.md, paddingHorizontal: space.md, borderRadius: radius.pill, backgroundColor: t.bgSurface, borderWidth: rowDividerWidth, borderColor: t.borderDefault },
 		miniAttach: { width: COMPOSER_BUTTON, height: COMPOSER_BUTTON, borderRadius: COMPOSER_BUTTON / 2, alignItems: "center", justifyContent: "center", backgroundColor: t.bgElevated },
-		miniPlaceholder: { ...type.body, flex: 1, color: t.textFaint },
+		// The composer field's own type (composerStyles' input), so the line lands on the chat's.
+		miniPlaceholder: { fontFamily: font.regular, fontSize: type.subheadline.fontSize, flex: 1, color: t.textFaint },
 		miniMic: { width: COMPOSER_BUTTON, height: COMPOSER_BUTTON, borderRadius: COMPOSER_BUTTON / 2, alignItems: "center", justifyContent: "center", backgroundColor: t.textPrimary },
 	});

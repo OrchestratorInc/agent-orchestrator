@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { ServerConfig } from "../config";
+import type { MachineAppearance } from "../machineAppearance";
 
 /*
  * The agent switcher is drawn once, over the whole app (AgentSwitcherLayer in
@@ -30,6 +31,8 @@ export type AgentSwitcherRequest = {
 	project?: { hostId?: string; id: string };
 	/** The machine's name, under the orchestrator's title as its chat shows it. */
 	hostName?: string;
+	/** The machine's glyph, before that name as the chat draws it. */
+	hostAppearance?: MachineAppearance;
 	agents: readonly SwitcherAgent[];
 	config: ServerConfig | null;
 	/** Whose conversations these are (the store's machine), keying the cards' previews. */
