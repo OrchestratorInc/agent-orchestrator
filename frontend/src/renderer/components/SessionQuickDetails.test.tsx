@@ -1,9 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { conversationModelsQueryKey, conversationQueryKey } from "../hooks/useConversation";
 import { sessionWorkspaceFilesQueryKey, type WorkspaceFilesResponse } from "../hooks/useSessionWorkspaceFiles";
+import { resetPRTabs, usePRTabs } from "../lib/pr-tabs";
+import { sessionScmSummaryQueryKey, type SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { useUiStore } from "../stores/ui-store";
 import type { WorkspaceSession } from "../types/workspace";
 import {
@@ -111,7 +113,8 @@ function renderWithProviders(ui: ReactNode, queryClient = makeQueryClient()) {
 beforeEach(() => {
 	openExternalMock.mockClear();
 	window.localStorage.removeItem("ao.quickDetails.open");
-	useUiStore.setState({ inspectorSessions: {}, isQuickDetailsOpen: true });
+	useUiStore.setState({ developerMode: false, inspectorSessions: {}, isQuickDetailsOpen: true, modularSidebar: false });
+	resetPRTabs();
 });
 
 describe("SessionQuickDetailsPanel", () => {
@@ -166,6 +169,59 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(screen.getByTestId("quick-details-link-summary")).toBeInTheDocument();
 	});
 
+	it("caps PRs and artifact previews like the board's cards, expanding each in place", () => {
+		const onOpenInspectorView = vi.fn();
+		const session = makeSession({
+			prs: Array.from({ length: 5 }, (_, index) => ({
+				url: `https://github.com/org/repo/pull/${100 + index}`,
+				number: 100 + index,
+				state: "merged" as const,
+				ci: "passing" as const,
+				review: "approved" as const,
+				mergeability: "mergeable" as const,
+				reviewComments: false,
+				updatedAt: `2026-11-23T08:0${index}:00Z`,
+			})),
+			artifactFiles: Array.from({ length: 12 }, (_, index) => ({
+				id: `art-${index}`,
+				kind: "markdown" as const,
+				name: `note-${index}.md`,
+				path: `note-${index}.md`,
+				size: 120,
+				updatedAt: "2026-11-23T08:00:00Z",
+				registered: true,
+			})),
+		});
+		renderWithProviders(
+			<SessionQuickDetailsPanel
+				onOpenInspectorView={onOpenInspectorView}
+				orchestrator={false}
+				session={session}
+				subagentsAvailable={false}
+			/>,
+		);
+
+		// Settled PRs show three at a time, as on a card.
+		expect(screen.getAllByTestId("quick-details-pr-row")).toHaveLength(3);
+		const prToggle = screen.getByTestId("quick-details-pr-overflow-toggle");
+		expect(prToggle).toHaveTextContent("+2 more");
+		fireEvent.click(prToggle);
+		expect(screen.getAllByTestId("quick-details-pr-row")).toHaveLength(5);
+		expect(prToggle).toHaveTextContent("Show less");
+		fireEvent.click(prToggle);
+		expect(screen.getAllByTestId("quick-details-pr-row")).toHaveLength(3);
+
+		// Two artifact previews, ten when expanded, then the inspector for the rest.
+		expect(screen.getAllByTestId("quick-details-artifact-preview")).toHaveLength(2);
+		const artifactToggle = screen.getByTestId("quick-details-artifact-overflow-toggle");
+		expect(artifactToggle).toHaveTextContent("+10 more");
+		expect(screen.queryByRole("button", { name: "Open in inspector" })).not.toBeInTheDocument();
+		fireEvent.click(artifactToggle);
+		expect(screen.getAllByTestId("quick-details-artifact-preview")).toHaveLength(10);
+		fireEvent.click(screen.getByRole("button", { name: "Open in inspector" }));
+		expect(onOpenInspectorView).toHaveBeenCalledWith("artifacts");
+	});
+
 	it("jumps to the target inspector tab or opens clicked artifact preview without dismissing quick details state", () => {
 		const session = makeSession();
 		const onOpenInspectorView = vi.fn();
@@ -202,7 +258,8 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(onOpenInspectorView).toHaveBeenLastCalledWith("summary");
 	});
 
-	it("lists all PRs with status and opens each PR URL externally when clicked", () => {
+	it("lists all PRs with status and opens each in the right sidebar's PR tab", () => {
+		useUiStore.setState({ developerMode: true, modularSidebar: true });
 		const session = makeSession({
 			prs: [
 				{
@@ -256,14 +313,106 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(rows[2]).toHaveTextContent("#138");
 		expect(rows[2]).toHaveTextContent("Merged");
 
-		fireEvent.click(rows[0]);
+		const tabs = renderHook(() => usePRTabs("sess-1"));
+		for (const [index, number] of [[0, 141], [1, 142], [2, 138]] as const) {
+			fireEvent.click(rows[index]);
+			expect(tabs.result.current.sidebar?.url).toBe(`https://github.com/org/repo/pull/${number}`);
+		}
+		// Each PR opens in a sidebar tab of its own; the last one clicked is in front.
+		const inspector = useUiStore.getState().inspectorSessions["sess-1"];
+		expect(inspector).toMatchObject({ isOpen: true, view: "pr:https://github.com/org/repo/pull/138" });
+		expect(inspector?.openTabs).toEqual(expect.arrayContaining([141, 142, 138].map((number) => `pr:https://github.com/org/repo/pull/${number}`)));
+		expect(openExternalMock).not.toHaveBeenCalled();
+	});
+
+	it("says how far a PR's checks have got once the session's PR summary lists them", () => {
+		const queryClient = makeQueryClient();
+		const pr = (number: number, statuses: string[], title?: string) => ({
+			url: `https://github.com/org/repo/pull/${number}`,
+			number,
+			title,
+			ci: { state: "pending", autoInjectCI: false, failingChecks: [], checks: statuses.map((status, index) => ({ name: `check-${index}`, status })) },
+		});
+		queryClient.setQueryData(sessionScmSummaryQueryKey("sess-1", undefined), {
+			prs: [pr(141, ["failed", "passed", "in_progress"], "fix(sidebar): fix sidebar shortcuts"), pr(142, ["passed", "passed", "queued", "skipped"])] as unknown as SessionPRSummary[],
+			linkedPrs: [],
+		});
+		const fact = (number: number, ci: "failing" | "pending") => ({
+			url: `https://github.com/org/repo/pull/${number}`,
+			number,
+			state: "open" as const,
+			ci,
+			review: "none",
+			mergeability: "unknown",
+			reviewComments: false,
+			updatedAt: "2026-11-23T08:15:00Z",
+		});
+		renderWithProviders(
+			<SessionQuickDetailsPanel
+				onOpenInspectorView={vi.fn()}
+				orchestrator={false}
+				session={makeSession({ prs: [fact(141, "failing"), fact(142, "pending")] })}
+				subagentsAvailable={false}
+			/>,
+			queryClient,
+		);
+		const rows = screen.getAllByTestId("quick-details-pr-row");
+		const titled = rows.find((row) => row.textContent?.includes("#141"))!;
+		// The title leads and the number follows it; the count is short, its wording read out.
+		expect(titled).toHaveTextContent("Fix sidebar shortcuts");
+		// A conventional-commit prefix comes off the row; the hover keeps the whole title.
+		expect(titled).toHaveAttribute("title", "fix(sidebar): fix sidebar shortcuts #141");
+		// A long title wraps once at most.
+		expect(titled.querySelector("[data-quick-row-label]")).toHaveClass("line-clamp-2");
+		expect(within(titled).getByText("1/3 checks failing")).toHaveClass("sr-only");
+		expect(titled.querySelector('[data-checks-state="failed"]')).toHaveTextContent("1/3");
+		const untitled = rows.find((row) => row.textContent?.includes("#142"))!;
+		expect(untitled).toHaveTextContent("2/3 checks passed");
+		expect(untitled.querySelector('[data-checks-state="running"]')).not.toBeNull();
+	});
+
+	it("opens a PR in the browser on Cmd/Ctrl-click instead of the sidebar", () => {
+		useUiStore.setState({ developerMode: true, modularSidebar: true });
+		renderWithProviders(
+			<SessionQuickDetailsPanel
+				onOpenInspectorView={vi.fn()}
+				orchestrator={false}
+				session={makeSession()}
+				subagentsAvailable={false}
+			/>,
+		);
+		const row = screen.getByTestId("quick-details-pr-row");
+		fireEvent.click(row, { metaKey: true, ctrlKey: true });
+		expect(openExternalMock).toHaveBeenLastCalledWith("https://github.com/org/repo/pull/42");
+		expect(useUiStore.getState().inspectorSessions["sess-1"]?.isOpen).not.toBe(true);
+	});
+
+	it("opens a Cloud session's PR on its provider, which has no sidebar PR view", () => {
+		useUiStore.setState({ developerMode: true, modularSidebar: true });
+		const session = makeSession({
+			cloud: { orgId: "org-1" } as WorkspaceSession["cloud"],
+			prs: [{
+				url: "https://github.com/org/repo/pull/141",
+				number: 141,
+				state: "open",
+				ci: "failing",
+				review: "none",
+				mergeability: "unstable",
+				reviewComments: false,
+				updatedAt: "2026-11-23T08:15:00Z",
+			}],
+		});
+		renderWithProviders(
+			<SessionQuickDetailsPanel
+				onOpenInspectorView={vi.fn()}
+				orchestrator={false}
+				session={session}
+				subagentsAvailable={false}
+			/>,
+		);
+		fireEvent.click(screen.getByTestId("quick-details-pr-row"));
 		expect(openExternalMock).toHaveBeenLastCalledWith("https://github.com/org/repo/pull/141");
-
-		fireEvent.click(rows[1]);
-		expect(openExternalMock).toHaveBeenLastCalledWith("https://github.com/org/repo/pull/142");
-
-		fireEvent.click(rows[2]);
-		expect(openExternalMock).toHaveBeenLastCalledWith("https://github.com/org/repo/pull/138");
+		expect(useUiStore.getState().inspectorSessions["sess-1"]?.isOpen).not.toBe(true);
 	});
 
 	it("updates model and effort reactively when conversation cache populates or changes after mount", () => {
@@ -398,6 +547,31 @@ describe("SessionQuickDetailsFloatingPanel and SessionQuickDetailsTrigger", () =
 		expect(onDismiss).toHaveBeenCalledTimes(1);
 	});
 
+	it("dismisses a floating card only on clicks inside its session, not elsewhere in the app", () => {
+		const onDismiss = vi.fn();
+		render(
+			<QueryClientProvider client={makeQueryClient()}>
+				<TooltipProvider>
+					<nav data-testid="app-sidebar"><button type="button">Another session</button></nav>
+					<div className="session-split">
+						<div data-testid="session-chat">Chat</div>
+						<SessionQuickDetailsFloatingPanel isOpen onDismiss={onDismiss} reserveSpace={false} sessionKey="s1">
+							<div>Card body</div>
+						</SessionQuickDetailsFloatingPanel>
+					</div>
+				</TooltipProvider>
+			</QueryClientProvider>,
+		);
+
+		// Switching sessions from the sidebar keeps the global panel open.
+		fireEvent.pointerDown(screen.getByRole("button", { name: "Another session" }));
+		expect(onDismiss).not.toHaveBeenCalled();
+		fireEvent.pointerDown(screen.getByText("Card body"));
+		expect(onDismiss).not.toHaveBeenCalled();
+		fireEvent.pointerDown(screen.getByTestId("session-chat"));
+		expect(onDismiss).toHaveBeenCalledTimes(1);
+	});
+
 	it("keeps quick details open globally by default across sessions while pausing behind an open right sidebar", () => {
 		expect(useUiStore.getState().isQuickDetailsOpen).toBe(true);
 
@@ -478,7 +652,7 @@ describe("SessionQuickDetailsFloatingPanel and SessionQuickDetailsTrigger", () =
 		);
 
 		expect(card).toHaveAttribute("data-state", "collapsed");
-		expect(card).toHaveAttribute("data-motion", "animated");
+		expect(card).toHaveAttribute("data-motion", "instant");
 		expect(card).toHaveAttribute("data-transition", "handover");
 
 		// Closing the right sidebar returns to quick details in handover mode too.
@@ -499,7 +673,7 @@ describe("SessionQuickDetailsFloatingPanel and SessionQuickDetailsTrigger", () =
 		);
 
 		expect(card).toHaveAttribute("data-state", "expanded");
-		expect(card).toHaveAttribute("data-motion", "animated");
+		expect(card).toHaveAttribute("data-motion", "instant");
 		expect(card).toHaveAttribute("data-transition", "handover");
 
 		// Closing quick details on its own (inspector stays closed) uses slide mode.
