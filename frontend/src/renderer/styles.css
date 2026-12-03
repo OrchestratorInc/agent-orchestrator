@@ -1733,6 +1733,47 @@ body {
 	user-select: none;
 }
 
+/*
+ * Icons sit on the ink of the text beside them, not on its line box.
+ * A row that centres an icon centres it on the text's content area, whose
+ * middle is (ascent − descent) / 2 above the baseline, with Chromium rounding
+ * ascent and descent to whole pixels. The ink's middle is half the cap
+ * height (SF Symbols align the same way). The gap is the shift below,
+ * per font size: SF Pro puts icons 0.3–0.6px high at 11–16px; Geist is
+ * within 0.12px. Metrics are the system font's from CoreText and Geist's
+ * hhea/OS2 tables (ascent, descent, cap height in em).
+ *
+ * Icon-only buttons and icons alone in a round chip stay geometrically
+ * centred. The rule is in the base layer, so an icon's own translate-*
+ * utility replaces it (translate-none opts out).
+ */
+@layer base {
+	:root {
+		--ink-ascent: 1.005;
+		--ink-descent: 0.295;
+		--ink-cap-height: 0.71;
+	}
+
+	:root[data-ao-platform="darwin"] {
+		--ink-ascent: 0.9669;
+		--ink-descent: 0.2108;
+		--ink-cap-height: 0.7046;
+	}
+
+	:is(.icon, .lucide) {
+		translate: 0
+			calc(
+				(round(nearest, calc(var(--ink-ascent) * 1em), 1px) - round(nearest, calc(var(--ink-descent) * 1em), 1px)) / 2 -
+					var(--ink-cap-height) * 0.5em
+			);
+	}
+
+	:is([data-size="icon"], [data-size^="icon-"]) :is(.icon, .lucide),
+	.rounded-full > :is(.icon, .lucide):only-child {
+		translate: none;
+	}
+}
+
 /* Form controls inherit their font from Tailwind's preflight, inside
  * `@layer base`. Do not repeat that rule here: unlayered CSS beats every
  * layered utility, so `text-*` and `font-*` on buttons and inputs would be

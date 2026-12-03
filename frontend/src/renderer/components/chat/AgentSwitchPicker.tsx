@@ -1181,7 +1181,7 @@ export function ComposerErrorNotice(
 			data-composer-notice
 			className="flex min-w-0 items-start gap-2 rounded-t-(--radius-chat-composer) border-b border-destructive/30 bg-destructive/10 px-3 py-2 text-xs"
 		>
-			<TriangleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-destructive" />
+			<TriangleAlert aria-hidden="true" className="mt-px size-3.5 shrink-0 text-destructive" />
 			<div className="min-w-0 flex-1">
 				<p className="font-medium text-foreground">{title}</p>
 				<p className="break-words text-muted-foreground">{message}</p>

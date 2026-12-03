@@ -978,7 +978,7 @@ function PullRequestFeedbackLine({ messages, queued }: { messages: readonly Conv
 							strong: <span className="font-medium text-foreground" />,
 							pr: <ForgeLink url={pr.url} className="relative z-[1] font-medium text-foreground" />,
 							who: <Reviewers authors={authors} />,
-							fail: <CircleX aria-hidden="true" className="mr-1 inline size-3.5 align-[-2px] text-status-exited" />,
+							fail: <CircleX aria-hidden="true" className="mr-1 inline size-3.5 translate-none align-[calc(0.35em-7px)] text-status-exited" />,
 						}}
 					/>
 				</span>
