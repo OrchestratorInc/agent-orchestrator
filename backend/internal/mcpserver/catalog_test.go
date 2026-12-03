@@ -349,7 +349,7 @@ func TestCatalogToolsAreHiddenWhileDeveloperModeIsOff(t *testing.T) {
 	daemon := startFakeDaemon(t, map[string]func() (int, string){availabilityRoute: fixed(200, `{"enabled":false}`)})
 	replies := runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, mcpCall("session_read", map[string]any{"session": "ao-2"}))
 	for _, tool := range replies[0].Result.Tools {
-		if _, ok := findCatalogTool(tool.Name); ok {
+		if isCatalogTool(tool.Name) {
 			t.Errorf("tool %q is listed while Developer mode is off", tool.Name)
 		}
 	}

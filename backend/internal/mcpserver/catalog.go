@@ -76,15 +76,6 @@ func (s *server) addCatalogTools() {
 	}
 }
 
-func findCatalogTool(name string) (catalogTool, bool) {
-	for _, t := range catalog {
-		if t.name == name {
-			return t, true
-		}
-	}
-	return catalogTool{}, false
-}
-
 func (s *server) callCatalog(ctx context.Context, t catalogTool, raw json.RawMessage) *mcp.CallToolResult {
 	args := map[string]any{}
 	if len(raw) > 0 {

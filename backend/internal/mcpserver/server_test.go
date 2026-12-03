@@ -95,10 +95,11 @@ type mcpListedTool struct {
 
 // withoutCatalog drops the catalog tools from a tools/list answer.
 func withoutCatalog(tools []mcpListedTool) []mcpListedTool {
-	return slices.DeleteFunc(slices.Clone(tools), func(tool mcpListedTool) bool {
-		_, ok := findCatalogTool(tool.Name)
-		return ok
-	})
+	return slices.DeleteFunc(slices.Clone(tools), func(tool mcpListedTool) bool { return isCatalogTool(tool.Name) })
+}
+
+func isCatalogTool(name string) bool {
+	return slices.ContainsFunc(catalog, func(t catalogTool) bool { return t.name == name })
 }
 
 func mcpCall(tool string, args map[string]any) string {
