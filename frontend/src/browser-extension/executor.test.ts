@@ -810,6 +810,30 @@ describe("Executor", () => {
 			await expect(run("drag", { ref: refOf("Help"), targetRef: refOf("Buy now"), approvalBinding: binding })).resolves.toMatchObject({ dragged: true });
 		});
 
+		it("fails closed when the approved frame does not answer whether the drop landed", async () => {
+			const { fake, chrome, run, approve } = setup();
+			await approve("s1", true);
+			await run("open", { url: "https://shop.test/" });
+			const { refs } = (await run("snapshot", { interactive: true })) as { refs: Record<string, { name: string }> };
+			const refOf = (name: string) => Object.entries(refs).find(([, info]) => info.name === name)![0];
+			const { binding } = (await run("describe", { action: "drag", ref: refOf("Buy now") })) as { binding: Record<string, unknown> };
+			const buy = document.getElementById("buy")!;
+			fake.onMouse = (params) => {
+				if (params.type !== "mouseReleased") return;
+				under = [buy, document.body];
+				release(buy, params);
+			};
+			// The page stops answering before the guard can report.
+			const original = chrome.tabs.sendMessage;
+			vi.spyOn(chrome.tabs, "sendMessage").mockImplementation((tabId, message, options) =>
+				(message as { op?: string }).op === "disarm-release"
+					? Promise.reject(new BridgeError("BROWSER_PAGE_UNRESPONSIVE", "The page did not respond"))
+					: original(tabId, message, options),
+			);
+
+			await expect(run("drag", { ref: refOf("Help"), targetRef: refOf("Buy now"), approvalBinding: binding })).rejects.toMatchObject({ code: "BROWSER_PAGE_UNRESPONSIVE" });
+		});
+
 		it("does not let a frame that never answers hold up an approved drag", async () => {
 			const { fake, chrome, run, approve } = setup();
 			await approve("s1", true);
