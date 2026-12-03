@@ -1,6 +1,7 @@
 package review
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -142,10 +143,40 @@ func TestSingleLineSubmitExamples(t *testing.T) {
 			if strings.Contains(cmd, "<<") || strings.Contains(cmd, "\n") || !strings.HasPrefix(cmd, "printf '%s'") {
 				t.Errorf("%s expected single-line pipeline, got %q", harness, cmd)
 			}
-			if strings.Contains(cmd, " | base64 --decode | ") != (harness == domain.ReviewerKiro || harness == domain.ReviewerOpenCodeV2) {
+			if strings.Contains(cmd, " | base64 --decode | ") != (harness == domain.ReviewerKiro) {
 				t.Errorf("%s unexpected encoding in %q", harness, cmd)
 			}
 		}
+		if strings.HasSuffix(record, " --body-json -") != (harness == domain.ReviewerOpenCodeV2) {
+			t.Errorf("%s unexpected record body flag in %q", harness, record)
+		}
+	}
+}
+
+// OpenCode 2's policy allows no base64 encoder and denies shell-special
+// characters in printf, so its bodies are JSON with those characters escaped.
+func TestOpenCodeV2SubmitsJSONWithShellSafeEscapes(t *testing.T) {
+	post, record, rules := reviewSubmitExamples(LaunchSpec{Harness: domain.ReviewerOpenCodeV2, WorkerID: "worker-1"})
+	if post != "printf '%s' '<review JSON>' | ao review post-github" {
+		t.Fatalf("post = %q", post)
+	}
+	if want := "printf '%s' '<review Markdown as one JSON string>' | ao review submit --session worker-1 --run <run-id> --verdict <approved|changes_requested> --review-id <id-from-step-1> --body-json -"; record != want {
+		t.Fatalf("record = %q, want %q", record, want)
+	}
+	for _, r := range "'$`|;&<>" {
+		if want := fmt.Sprintf("%c as \\"+"u%04x", r, r); !strings.Contains(rules, want) {
+			t.Errorf("rules missing %q:\n%s", want, rules)
+		}
+	}
+	for _, want := range []string{`"endpoint":"repos/{owner}/{repo}/pulls/{number}/reviews"`, "one JSON string in double quotes", "Do not use base64."} {
+		if !strings.Contains(rules, want) {
+			t.Errorf("rules missing %q:\n%s", want, rules)
+		}
+	}
+	spec := launchSpec()
+	spec.Harness = domain.ReviewerOpenCodeV2
+	if prompt, _ := reviewTexts(spec); strings.Contains(prompt, "base64 --decode") {
+		t.Fatalf("OpenCode 2 prompt still asks for base64:\n%s", prompt)
 	}
 }
 
