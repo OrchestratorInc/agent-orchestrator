@@ -53,7 +53,8 @@ describe("SHELL_SPRING", () => {
 
 	it("keeps its momentum when reversed mid-flight, then turns back smoothly", () => {
 		const state = { x: 0, v: 0 };
-		run(state, 500, 5);
+		// About 45% of the way: mid-flight for a sweep that lands in about 12 frames.
+		run(state, 500, 3);
 		const turnAt = state.x;
 		stepSpring(state, 0, 1 / 60);
 		expect(state.x).toBeGreaterThan(turnAt);
