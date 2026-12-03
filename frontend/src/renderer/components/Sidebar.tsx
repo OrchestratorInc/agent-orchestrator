@@ -1,6 +1,7 @@
 import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
+import { noteAddProjectClosed } from "./onboarding/FirstTaskFunnel";
 import { useQueryClient } from "@tanstack/react-query";
-import { useProjectAvatars } from "../hooks/useProjectAvatars";
+import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
 import { paidPlanBadge, useCloudBilling } from "../hooks/useCloudBilling";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams, useRouterState } from "@tanstack/react-router";
@@ -43,9 +44,12 @@ import {
 	TriangleAlert,
 	User,
 	ArrowLeft,
+	MessagesSquare,
 } from "@/components/app-icons";
 import {
+	createContext,
 	useCallback,
+	useContext,
 	useEffect,
 	useLayoutEffect,
 	memo,
@@ -61,6 +65,7 @@ import {
 import { flushSync } from "react-dom";
 import { artifactCount, groupArtifactsByProject, withKeptArtifacts } from "../lib/artifacts";
 import { useKeptArtifacts } from "../hooks/useKeptArtifacts";
+import { useTitleMarquee } from "../hooks/useTitleMarquee";
 import {
 	newestActiveOrchestrator,
 	openPRs,
@@ -90,7 +95,8 @@ import { useEdgeFade } from "../hooks/useEdgeFade";
 import { canResumeAgent, resumeAgentOnOpen, useCanResumeAgent } from "../hooks/useCanResumeAgent";
 import { cloudSessionsQueryKey, workspaceQueryKey, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { useCloudOffering } from "../hooks/useCloudOffering";
-import { conversationQueryKey, conversationQueryOptions } from "../hooks/useConversation";
+import { useUnreadCommentThreads } from "../hooks/useCommentThreads";
+import { conversationQueryKey, conversationQueryOptions, refreshLocalConversationOnce, refreshRemoteConversationOnce } from "../hooks/useConversation";
 import { usePinSession, useUnpinSession } from "../hooks/usePinSession";
 import { spawnCloudOrchestrator } from "../lib/cloud-orchestrator";
 import { resumeOrchestrator, spawnOrchestrator } from "../lib/spawn-orchestrator";
@@ -212,11 +218,10 @@ const FOOTER_UPDATES_CLASS = "flex flex-col gap-0.5 pt-2 empty:hidden";
 /** The footer's bottom row, under any update rows. */
 const FOOTER_BOTTOM_ROW_CLASS = "flex w-full items-center gap-0.5 pt-2";
 
-/** Expanded footer icon action: a 36px square with the growing highlight. */
-const FOOTER_ICON_BUTTON_CLASS = cn(
-	NAV_ROW_HIGHLIGHT_HOST_CLASS,
-	"inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground [&_svg]:size-icon-md",
-);
+// The footer's icon buttons (account, Usage, Mobile, Settings): the quiet
+// Button at 30px, a step larger than the topbar's 28px icon-sm so the bottom
+// bar reads. Paired with size="none", since the size scale has no 30px step.
+const FOOTER_ICON_BUTTON_SIZE = "size-7.5";
 
 // Top-of-sidebar rows (Search, Automations) and project rows: one 32px row with
 // a 10px inset, 8px icon gap, and 14px icons so edges match the section headers
@@ -303,7 +308,7 @@ function sortableRowStyle({ transform, transition, isDragging, dropTransitionDis
 		transform: transform ? CSS.Transform.toString({ ...transform, x: 0, scaleX: 1, scaleY: 1 }) : undefined,
 		// The active row must clear its drag transform immediately on drop; its
 		// siblings retain dnd-kit's smooth displacement while the pointer moves.
-		transition: isDragging || dropTransitionDisabled ? "none" : (transition ?? "transform 180ms cubic-bezier(0.22, 1, 0.36, 1)"),
+		transition: isDragging || dropTransitionDisabled ? "none" : (transition ?? "transform var(--duration-moderate) var(--ease-out)"),
 	};
 }
 
@@ -560,6 +565,7 @@ function useSelection() {
 	const goHome = useCallback(() => void navigate({ to: "/" }), [navigate]);
 	const goAutomations = useCallback(() => void navigate({ to: "/automations" }), [navigate]);
 	const goArtifacts = useCallback(() => void navigate({ to: "/artifacts" }), [navigate]);
+	const goThreads = useCallback(() => void navigate({ to: "/threads" }), [navigate]);
 	const goUsage = useCallback(() => void navigate({ to: "/usage" }), [navigate]);
 	const goStandaloneBoard = useCallback(() => void navigate({ to: "/sessions" }), [navigate]);
 	const goGlobalSettings = useCallback(() => openGlobalSettings(), [openGlobalSettings]);
@@ -587,6 +593,7 @@ function useSelection() {
 		isHome: pathname === "/",
 		isAutomations: pathname === "/automations",
 		isArtifacts: pathname === "/artifacts",
+		isThreads: pathname === "/threads",
 		isUsage: pathname === "/usage",
 		activeRemoteHostId: params.hostId,
 		activeRemoteProjectId: params.hostId ? params.projectId : undefined,
@@ -596,6 +603,7 @@ function useSelection() {
 		goHome,
 		goAutomations,
 		goArtifacts,
+		goThreads,
 		goUsage,
 		goStandaloneBoard,
 		// Settings is a modal — open it in place so the current page (session
@@ -605,8 +613,11 @@ function useSelection() {
 		goSettings,
 		goProject,
 		goSession,
-	}), [goArtifacts, goAutomations, goUsage, goConnectMobile, goGlobalSettings, goHome, goProject, goSession, goSettings, goStandaloneBoard, params.hostId, params.projectId, params.sessionId, pathname]);
+	}), [goArtifacts, goAutomations, goThreads, goUsage, goConnectMobile, goGlobalSettings, goHome, goProject, goSession, goSettings, goStandaloneBoard, params.hostId, params.projectId, params.sessionId, pathname]);
 }
+
+// The sidebar's resize line traces the center panel's left border, wherever its inset puts it.
+const centerPanelEdge = () => document.querySelector(".center-panel-surface");
 
 // A marker that asks the user to act now: the agent's question, or the red alert.
 function isUrgentMarker(marker: ReturnType<typeof getSessionRowIndicator>): boolean {
@@ -742,6 +753,15 @@ export {
 // _shell owns the persistent open state. Collapsed sidebars move fully off-canvas.
 // Memoized: the shell re-renders several times per route change, and each
 // sidebar render reaches every project row's presence wrapper and footer.
+type SessionRowMutations = {
+	pinSession: (session: WorkspaceSession) => void;
+	unpinSession: (session: WorkspaceSession) => void;
+	terminateSession: (session: WorkspaceSession & { deleteArtifacts?: boolean }, onKilled?: (session: WorkspaceSession) => void) => void;
+	killingSessionId: string | null;
+};
+
+const SessionRowMutationsContext = createContext<SessionRowMutations | null>(null);
+
 export const Sidebar = memo(function Sidebar({
 	underTopbar = true,
 	topbarOffset = "toolbar",
@@ -790,6 +810,8 @@ export const Sidebar = memo(function Sidebar({
 	const cloudArtifacts = useCloudOffering().artifacts;
 	// Kept artifacts are listed there too.
 	const kept = useKeptArtifacts().data;
+	// The Threads item and its unread count, once the control plane has the threads view.
+	const threads = useUnreadCommentThreads();
 	const artifactTotal = useMemo(
 		() => artifactCount(withKeptArtifacts(groupArtifactsByProject(cloudArtifacts ? workspaces : workspaces.filter((workspace) => workspace.kind !== "cloud")), kept, workspaces, "")),
 		[cloudArtifacts, workspaces, kept],
@@ -1105,8 +1127,31 @@ export const Sidebar = memo(function Sidebar({
 		handleProjectDragEnd();
 	}, [handleProjectDragEnd, projectIds, setProjectOrder]);
 
+	const { mutate: pinSessionMutate } = usePinSession();
+	const { mutate: unpinSessionMutate } = useUnpinSession();
+	const pendingOnKilledRef = useRef<((session: WorkspaceSession) => void) | undefined>(undefined);
+	const { mutate: terminateSessionMutate, isPending: isTerminating, variables: terminatingSession } = useTerminateSession({
+		onOptimistic: (killed) => {
+			pendingOnKilledRef.current?.(killed);
+		},
+	});
+	const killingSessionId = isTerminating ? (terminatingSession?.id ?? null) : null;
+	const sessionRowMutations = useMemo<SessionRowMutations>(
+		() => ({
+			pinSession: pinSessionMutate,
+			unpinSession: unpinSessionMutate,
+			terminateSession: (target, onKilled) => {
+				pendingOnKilledRef.current = onKilled;
+				terminateSessionMutate(target);
+			},
+			killingSessionId,
+		}),
+		[killingSessionId, pinSessionMutate, terminateSessionMutate, unpinSessionMutate],
+	);
+
 	return (
 		// Pinned sidebars start below shell chrome.
+		<SessionRowMutationsContext.Provider value={sessionRowMutations}>
 		<SidebarRoot
 			collapsible={collapsible}
 			resizeScopeRef={resizeScopeRef}
@@ -1209,15 +1254,21 @@ export const Sidebar = memo(function Sidebar({
 							trailing={artifactTotal > 0 ? String(artifactTotal) : undefined}
 						/>
 					</SidebarMenuItem>
-					<SidebarMenuItem>
-						<SidebarTopNavRow
-							active={selection.isUsage}
-							icon={<Gauge aria-hidden="true" />}
-							label={t("usage.title")}
-							onClick={selection.goUsage}
-							tooltip={isCollapsed ? t("usage.title") : undefined}
-						/>
-					</SidebarMenuItem>
+					{/* The comment threads the person is in, once the control plane has the view. */}
+					{threads.supported ? (
+						<SidebarMenuItem>
+							<SidebarTopNavRow
+								active={selection.isThreads}
+								icon={<MessagesSquare aria-hidden="true" />}
+								label={t("threads.title")}
+								onClick={selection.goThreads}
+								tooltip={isCollapsed ? t("threads.title") : undefined}
+								trailing={threads.count > 0 ? String(threads.count) : undefined}
+								trailingLabel={threads.count > 0 ? t("threads.unreadCount", { count: threads.count }) : undefined}
+								trailingTone="unread"
+							/>
+						</SidebarMenuItem>
+					) : null}
 				</SidebarMenu>
 			</div>
 
@@ -1282,7 +1333,7 @@ export const Sidebar = memo(function Sidebar({
 											<ProjectItem
 												key={workspace.id}
 												workspace={workspace}
-												avatarUrl={projectAvatars.get(workspace.id)}
+												avatarUrl={projectAvatars.get(projectAvatarKey(workspace))}
 												expanded={expandedIds.has(workspace.id) || (initialActiveSessionProjectId === workspace.id && !dismissedInitialActiveProjectIds.has(workspace.id))}
 												selection={selection}
 												isDragged={draggingProjectId === workspace.id}
@@ -1340,7 +1391,7 @@ export const Sidebar = memo(function Sidebar({
 										<div
 											aria-hidden="true"
 											data-project-drop-line=""
-											className="pointer-events-none absolute inset-x-0 z-[70] h-px rounded-full bg-foreground transition-opacity duration-100"
+											className="pointer-events-none absolute inset-x-0 z-[70] h-px rounded-full bg-foreground transition-opacity duration-fast"
 											style={{ top: dropLine.top, opacity: dropLine.visible ? 1 : 0 }}
 										/>
 									</SidebarMenu>
@@ -1369,7 +1420,7 @@ export const Sidebar = memo(function Sidebar({
 			    as icons. No divider. Bottom spacing stays inside the footer so
 			    there is no empty strip beneath it. */}
 			<SidebarFooter
-				className="relative mt-auto gap-0 overflow-hidden px-2 !pb-2 !pt-0 transition-[padding] duration-200 ease-linear group-data-[collapsible=icon]:min-h-20 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:overflow-visible group-data-[collapsible=icon]:px-1.5 group-data-[collapsible=icon]:!pb-2 group-data-[collapsible=icon]:!pt-1.5"
+				className="relative mt-auto gap-0 overflow-hidden px-2 !pb-2 !pt-0 transition-[padding] duration-moderate ease-linear group-data-[collapsible=icon]:min-h-20 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:overflow-visible group-data-[collapsible=icon]:px-1.5 group-data-[collapsible=icon]:!pb-2 group-data-[collapsible=icon]:!pt-1.5"
 			>
 				{/* Always-present daemon status mirror for the smoke suite: no visible
 				    daemon-state copy is guaranteed to be mounted elsewhere. */}
@@ -1415,6 +1466,8 @@ export const Sidebar = memo(function Sidebar({
 						<FooterAccountRow
 							onConnectMobile={() => selection.goConnectMobile()}
 							onOpenSettings={() => selection.goGlobalSettings()}
+							onOpenUsage={selection.goUsage}
+							usageActive={selection.isUsage}
 							tabIndex={isCollapsed ? -1 : 0}
 						/>
 					)}
@@ -1427,7 +1480,7 @@ export const Sidebar = memo(function Sidebar({
 					<div
 						aria-hidden={!isCollapsed || undefined}
 						data-sidebar-rail-footer=""
-						className="pointer-events-none absolute inset-x-1.5 bottom-0 top-auto flex min-h-row-md flex-col items-center justify-end gap-1 opacity-0 transition-opacity duration-150 ease-out group-data-[collapsible=icon]:pointer-events-auto group-data-[collapsible=icon]:!bottom-2 group-data-[collapsible=icon]:opacity-100"
+						className="pointer-events-none absolute inset-x-1.5 bottom-0 top-auto flex min-h-row-md flex-col items-center justify-end gap-1 opacity-0 transition-opacity duration-normal ease-out group-data-[collapsible=icon]:pointer-events-auto group-data-[collapsible=icon]:!bottom-2 group-data-[collapsible=icon]:opacity-100"
 					>
 						<SidebarUpdateRail
 							onRequestInstall={openUpdateInstallPrompt}
@@ -1436,6 +1489,25 @@ export const Sidebar = memo(function Sidebar({
 						/>
 						<CloudSignInRailButton tabIndex={isCollapsed ? 0 : -1} />
 						<CloudAccountRailButton tabIndex={isCollapsed ? 0 : -1} />
+						<Tooltip>
+							<TooltipTrigger asChild>
+								<Pressable
+									data-telemetry-id="sidebar.usage"
+									aria-current={selection.isUsage ? "page" : undefined}
+									aria-label={t("usage.title")}
+									className={FOOTER_RAIL_BUTTON_CLASS}
+									onClick={selection.goUsage}
+									tabIndex={isCollapsed ? 0 : -1}
+									type="button"
+								>
+									<NavRowHighlight active={selection.isUsage} />
+									<span className="relative z-[1] grid place-items-center [&_svg]:size-icon-base">
+										<Gauge aria-hidden="true" />
+									</span>
+								</Pressable>
+							</TooltipTrigger>
+							<TooltipContent side="right">{t("usage.title")}</TooltipContent>
+						</Tooltip>
 						<Tooltip>
 							<TooltipTrigger asChild>
 								<Pressable
@@ -1479,7 +1551,7 @@ export const Sidebar = memo(function Sidebar({
 					<div
 						aria-hidden={!isCollapsed || undefined}
 						data-sidebar-rail-footer=""
-						className="pointer-events-none absolute inset-x-1.5 bottom-0 top-auto flex flex-col items-center justify-end opacity-0 transition-opacity duration-150 ease-out"
+						className="pointer-events-none absolute inset-x-1.5 bottom-0 top-auto flex flex-col items-center justify-end opacity-0 transition-opacity duration-normal ease-out"
 					>
 						<Tooltip>
 							<TooltipTrigger asChild>
@@ -1506,6 +1578,7 @@ export const Sidebar = memo(function Sidebar({
 			{/* useResizable owns clamp. */}
 			<ResizeHandle
 				className="group-data-[state=collapsed]:hidden"
+				edge={centerPanelEdge}
 				onDoubleClick={onResizeDoubleClick}
 				onPointerDown={onResizePointerDown}
 				side="right"
@@ -1519,6 +1592,7 @@ export const Sidebar = memo(function Sidebar({
 				onPointerDown={onCollapsedResizePointerDown}
 			/>
 		</SidebarRoot>
+		</SessionRowMutationsContext.Provider>
 	);
 });
 
@@ -1638,8 +1712,6 @@ const ProjectItem = memo(function ProjectItem({
 	// user (the question mark replaces the icon), then one whose agent is working, then a
 	// finished turn the user has not opened (both a corner dot on the icon, like
 	// the orchestrator button's).
-	const readAt = useSessionReadStore((state) => state.readAt);
-	const readBaseline = useSessionReadStore((state) => state.baseline);
 	const markRead = useSessionReadStore((state) => state.markRead);
 	const openSessionId = selection.activeSessionId;
 	const viewedSession = visibleSessions.find((session) => session.id === openSessionId);
@@ -1650,17 +1722,24 @@ const ProjectItem = memo(function ProjectItem({
 		const updated = Date.parse(viewedSession.updatedAt);
 		if (Number.isFinite(updated)) markRead(sessionReadKey(viewedSession), updated);
 	}, [markRead, viewedSession]);
-	const projectActivity = useMemo(() => {
-		if (projectNeedsInput) return "input" as const;
-		const indicators = visibleSessions.map((session) => getSessionRowIndicator(session));
-		if (indicators.includes("working")) return "working" as const;
-		const read = { readAt, baseline: readBaseline };
+	const sessionIndicators = useMemo(
+		() => visibleSessions.map((session) => getSessionRowIndicator(session)),
+		[visibleSessions],
+	);
+	const projectWorking = !projectNeedsInput && sessionIndicators.includes("working");
+	const projectHasUnread = useSessionReadStore((state) => {
+		if (projectNeedsInput || projectWorking) return false;
 		return visibleSessions.some(
-			(session, index) => session.id !== openSessionId && indicators[index] === null && isSessionUnread(session, read),
-		)
-			? ("unread" as const)
-			: null;
-	}, [openSessionId, projectNeedsInput, readAt, readBaseline, visibleSessions]);
+			(session, index) => session.id !== openSessionId && sessionIndicators[index] === null && isSessionUnread(session, state),
+		);
+	});
+	const projectActivity = projectNeedsInput
+		? ("input" as const)
+		: projectWorking
+			? ("working" as const)
+			: projectHasUnread
+				? ("unread" as const)
+				: null;
 	const [sessionOrder, setSessionOrder] = useGroupOrder(visibleSessions);
 	// Pinned sessions lead the project's own list; the rest float attention
 	// until the user drags an order of their own.
@@ -2070,7 +2149,7 @@ const ProjectItem = memo(function ProjectItem({
 											className={cn(
 												"absolute inline-flex size-icon-md scale-[0.8] items-center justify-center opacity-0",
 												// Only expanding or collapsing turns it; the hover swap is instant.
-												"transition-[rotate] duration-normal ease-[var(--ease-out)]",
+												"transition-[rotate] duration-normal ease-out",
 												"motion-reduce:transition-none",
 												expanded && "rotate-90",
 											)}
@@ -2333,7 +2412,7 @@ const ProjectItem = memo(function ProjectItem({
 					/>
 				</li>
 			</ContextMenuTrigger>
-			<ContextMenuContent className="min-w-44">
+			<ContextMenuContent className="w-48">
 				<LazyMenuEntries build={buildMenuEntries} />
 			</ContextMenuContent>
 		</ContextMenu>
@@ -2804,8 +2883,10 @@ const SessionRow = memo(function SessionRow({
 		[setPreviewRow, setSortableNode],
 	);
 	const lastTouchAtRef = useRef(0);
+	const { boxRef: titleRef, textRef: titleTrackRef } = useTitleMarquee();
 	const suppressTouchOpenRef = useRef(false);
 	const hoverTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+	const marqueeTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 	// A remote chat prefetches its page too; only a local agent can be woken from here.
 	const canPrefetchChat = session.mode === "chat" && !session.cloud && !active && !listIsDragging && !reorder?.isDragging;
 	const canPrefetch = canPrefetchChat && !session.hostId;
@@ -2815,13 +2896,22 @@ const SessionRow = memo(function SessionRow({
 	// The row's menus (right-click and ⋮) open on their final rows: their data is
 	// read once the pointer rests on the row, or at once on a press or focus.
 	const menuPrefetchTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
-	useEffect(() => () => clearTimeout(menuPrefetchTimerRef.current), []);
+	useEffect(() => () => {
+		clearTimeout(menuPrefetchTimerRef.current);
+		clearTimeout(marqueeTimerRef.current);
+	}, []);
 	const prefetchMenu = () => {
 		clearTimeout(menuPrefetchTimerRef.current);
 		prefetchEditorHandoffState(queryClient, session);
 	};
 	const prefetchConversation = () => {
-		if (!canPrefetchChat || (!session.hostId && !hasTrustedApiBaseUrl()) || queryClient.getQueryData(conversationQueryKey(session.id, session.hostId))) return;
+		if (!canPrefetchChat || (!session.hostId && !hasTrustedApiBaseUrl())) return;
+		const cached = queryClient.getQueryState(conversationQueryKey(session.id, session.hostId));
+		if (cached?.data !== undefined) {
+			if (session.hostId) refreshRemoteConversationOnce(queryClient, session.id, session.hostId);
+			else if (cached.isInvalidated) refreshLocalConversationOnce(queryClient, session.id);
+			return;
+		}
 		void queryClient.prefetchInfiniteQuery(conversationQueryOptions(session.id, session.hostId));
 	};
 	// Reads the chat once the pointer rests on the row, not as it passes over: every
@@ -2923,11 +3013,20 @@ const SessionRow = memo(function SessionRow({
 					data-preview-open={preview.open ? "" : undefined}
 					onFocusCapture={prefetchMenu}
 					onPointerDownCapture={prefetchMenu}
-					onPointerEnter={() => {
+					onPointerEnter={(event) => {
+						const rowEl = event.currentTarget;
 						clearTimeout(menuPrefetchTimerRef.current);
 						menuPrefetchTimerRef.current = setTimeout(prefetchMenu, CHAT_PREFETCH_REST_MS);
+						clearTimeout(marqueeTimerRef.current);
+						marqueeTimerRef.current = setTimeout(() => {
+							rowEl.dataset.marqueeReady = "";
+						}, CHAT_PREFETCH_REST_MS);
 					}}
-					onPointerLeave={() => clearTimeout(menuPrefetchTimerRef.current)}
+					onPointerLeave={(event) => {
+						clearTimeout(menuPrefetchTimerRef.current);
+						clearTimeout(marqueeTimerRef.current);
+						delete event.currentTarget.dataset.marqueeReady;
+					}}
 				>
 					<NavRowHighlight active={active} disabled={Boolean(reorder?.isDragging)} />
 					<div className={cn("relative z-[1] flex min-w-0 flex-1", reorder?.isDragging && "cursor-grabbing")}>
@@ -2943,7 +3042,11 @@ const SessionRow = memo(function SessionRow({
 								// reference's 8px inset from the pill's edge.
 								tree ? cn("pl-0.5", TREE_ROW_HIT_CLASS) : "pl-1.5",
 								(session.isPinned || (session.lastInteractionAt ?? session.lastUserMessageAt)) ? "pr-[36px]" : "pr-2.5",
+								// Hovered, the title box narrows to end before the archive and
+								// pin/unpin buttons, so they never sit on the text. A shared row
+								// shows neither and keeps its padding.
 								!reorder?.isDragging &&
+									!session.cloud?.shared &&
 									"group-hover/session-row:pr-sidebar-project-actions focus-visible-in-session-row:pr-sidebar-project-actions",
 								reorder && "cursor-grab active:cursor-grabbing",
 								reorder?.isDragging && "!cursor-grabbing",
@@ -2986,7 +3089,9 @@ const SessionRow = memo(function SessionRow({
 							<span className="flex min-w-0 flex-1 items-center gap-1.5">
 								<span
 									className={cn(
-										"min-w-0 flex-1 truncate",
+										// One line that fades at its cut edge instead of an ellipsis and
+										// scrolls to its end while the row is hovered (see .session-title).
+										"session-title min-w-0 flex-1",
 										// Only a session that needs you reads at full brightness; the
 										// rest sit back, so the list has a clear lead.
 										active || isUrgentMarker(marker)
@@ -2995,6 +3100,7 @@ const SessionRow = memo(function SessionRow({
 										shimmer && "relative",
 									)}
 									data-session-name=""
+									ref={titleRef}
 									onPointerUp={(event) => {
 										if (event.pointerType !== "touch") return;
 										const now = Date.now();
@@ -3005,8 +3111,8 @@ const SessionRow = memo(function SessionRow({
 										lastTouchAtRef.current = now;
 									}}
 								>
-									{session.title}
-									{shimmer ? <span aria-hidden="true" className="sidebar-working-shimmer"><span><span>{session.title}</span></span></span> : null}
+									<span className="session-title-track" ref={titleTrackRef}>{session.title}</span>
+									{shimmer ? <span aria-hidden="true" className="sidebar-working-shimmer"><span><span><span className="session-title-track">{session.title}</span></span></span></span> : null}
 								</span>
 								{hostLabel ? <Badge variant="outline" className="h-4 min-w-0 max-w-1/2 shrink justify-start px-1.5 text-2xs"><span className="truncate">{hostLabel}</span></Badge> : null}
 								{cloud ? <CloudMark /> : null}
@@ -3016,6 +3122,7 @@ const SessionRow = memo(function SessionRow({
 					{/* The timestamp is stable at the right edge. Pin and kill use label
 					    space while idle, then reveal without changing the row footprint. */}
 					<SessionActions
+						active={active}
 						archiveOpen={archiveOpen}
 						isDragging={Boolean(reorder?.isDragging)}
 						onArchiveOpenChange={setArchiveOpen}
@@ -3028,22 +3135,26 @@ const SessionRow = memo(function SessionRow({
 			</ContextMenuTrigger>
 			{/* The board card, still: hovering a row previews the session without opening
 			    it, and the pointer can move onto the card to use its PR links. */}
-			<HoverCardContent
-				align="center"
-				animation={preview.animation}
-				className="w-[17rem] border-0 bg-transparent p-0"
-				collisionPadding={8}
-				side="right"
-				sideOffset={12}
-				{...preview.contentProps}
-			>
-				<SessionPreviewCardAdapter session={session} />
-			</HoverCardContent>
+			{preview.open ? (
+				<HoverCardContent
+					align="center"
+					animation={preview.animation}
+					className="w-[17rem] border-0 bg-transparent p-0"
+					collisionPadding={8}
+					side="right"
+					sideOffset={12}
+					{...preview.contentProps}
+				>
+					<SessionPreviewCardAdapter session={session} />
+				</HoverCardContent>
+			) : null}
 			</HoverCard>
-			<ContextMenuContent className="min-w-44">
-				{/* Archiving is the owner workspace's; a guest's archive would always be refused. */}
-				<SessionContextMenuItems onArchive={session.cloud?.shared ? undefined : () => setArchiveOpen(true)} onRename={beginRename} session={session} />
-			</ContextMenuContent>
+			{contextMenuOpen ? (
+				<ContextMenuContent className="w-48">
+					{/* Archiving is the owner workspace's; a guest's archive would always be refused. */}
+					<SessionContextMenuItems onArchive={session.cloud?.shared ? undefined : () => setArchiveOpen(true)} onRename={beginRename} session={session} />
+				</ContextMenuContent>
+			) : null}
 		</ContextMenu>
 	);
 });
@@ -3067,29 +3178,23 @@ const SessionMessageAge = memo(function SessionMessageAge({ session }: { session
 
 const SessionActions = memo(function SessionActions({
 	session,
+	active = false,
 	isDragging,
 	archiveOpen,
 	onArchiveOpenChange,
 	onKilled,
 }: {
 	session: WorkspaceSession;
+	/** The row's session is the one on screen, which the archive shortcut acts on. */
+	active?: boolean;
 	isDragging: boolean;
 	archiveOpen: boolean;
 	onArchiveOpenChange: (open: boolean) => void;
 	onKilled?: (session: WorkspaceSession) => void;
 }) {
 	const { t } = useTranslation();
-	const { mutate: pinSession } = usePinSession();
-	const { mutate: unpinSession } = useUnpinSession();
-	// Optimistic: navigate + drop the row as soon as kill starts (onMutate),
-	// not after the daemon round-trip.
-	const onKilledRef = useRef(onKilled);
-	onKilledRef.current = onKilled;
-	const { mutate: terminateSession, isPending: isKilling } = useTerminateSession({
-		onOptimistic: (killed) => {
-			onKilledRef.current?.(killed);
-		},
-	});
+	const mutations = useContext(SessionRowMutationsContext);
+	const isKilling = mutations?.killingSessionId === session.id;
 
 	// The row used to archive on the bare click while the session page asked
 	// first; both surfaces now open the same confirm before anything moves.
@@ -3100,7 +3205,7 @@ const SessionActions = memo(function SessionActions({
 
 	const confirmArchive = ({ deleteArtifacts }: SessionArchiveChoice) => {
 		onArchiveOpenChange(false);
-		terminateSession({ ...session, deleteArtifacts });
+		mutations?.terminateSession({ ...session, deleteArtifacts }, onKilled);
 	};
 
 	const pinned = session.isPinned === true;
@@ -3113,7 +3218,7 @@ const SessionActions = memo(function SessionActions({
 			className={SESSION_ACTION_CLASS}
 			onClick={(event) => {
 				event.stopPropagation();
-				pinned ? unpinSession(session) : pinSession(session);
+				pinned ? mutations?.unpinSession(session) : mutations?.pinSession(session);
 			}}
 			type="button"
 		>
@@ -3130,11 +3235,11 @@ const SessionActions = memo(function SessionActions({
 		>
 			<div
 				className={cn(
-					/* 1.3 — pin/kill appear on hover at once: scale and opacity snap */
+					/* 1.3 — pin/kill appear on hover at once: opacity snaps without allocating a transform layer */
 					ROW_ACTIONS_CLASS,
-					"origin-center scale-[0.8] opacity-0",
+					"opacity-0",
 					!isDragging &&
-						"focus-visible-in-session-row:pointer-events-auto focus-visible-in-session-row:scale-100 focus-visible-in-session-row:opacity-100",
+						"focus-visible-in-session-row:pointer-events-auto focus-visible-in-session-row:opacity-100",
 				)}
 				data-session-action-buttons=""
 			>
@@ -3164,7 +3269,7 @@ const SessionActions = memo(function SessionActions({
 										</Button>
 									</span>
 								</TooltipTrigger>
-								<TooltipContent side="top">{t("shell.archiveSession")}</TooltipContent>
+								<TooltipContent side="top" shortcut={active ? "archive-session" : undefined}>{t("shell.archiveSession")}</TooltipContent>
 							</Tooltip>
 						}
 					/>
@@ -3253,26 +3358,32 @@ function CloudSignInRailButton({ tabIndex }: { tabIndex: number }) {
 }
 
 /**
- * The footer's bottom row: the account on the left, then the Mobile menu and
- * Settings as icons. Without AO Cloud the left side is the labelled
+ * The footer's bottom row: the account on the left, then Usage, the Mobile
+ * menu and Settings as icons. Without AO Cloud the left side is the labelled
  * Settings row instead, so Settings never shows twice. While the cloud session
- * is still loading the left side stays empty and the icons hold their place.
+ * is still loading the left side stays empty at full height, so nothing moves.
  */
 function FooterAccountRow({
 	onConnectMobile,
 	onOpenSettings,
+	onOpenUsage,
 	tabIndex,
+	usageActive,
 }: {
 	onConnectMobile: () => void;
 	onOpenSettings: () => void;
+	onOpenUsage: () => void;
 	tabIndex: number;
+	usageActive: boolean;
 }) {
 	const { t } = useTranslation();
 	const { configured } = useCloudSession();
 
 	return (
 		<div className={FOOTER_BOTTOM_ROW_CLASS}>
-			<div className="flex min-w-0 flex-1">
+			{/* Held at the Sign in row's 36px, so signing in, loading and the 30px
+			    avatar all keep the row (and the sidebar above it) still. */}
+			<div className="flex h-9 min-w-0 flex-1 items-center">
 				{configured ? (
 					<>
 						<CloudSignInRow tabIndex={tabIndex} />
@@ -3295,23 +3406,43 @@ function FooterAccountRow({
 					</Pressable>
 				)}
 			</div>
+			<Tooltip>
+				<TooltipTrigger asChild>
+					<Button
+						data-telemetry-id="sidebar.usage"
+						aria-current={usageActive ? "page" : undefined}
+						aria-label={t("usage.title")}
+						onClick={onOpenUsage}
+						tabIndex={tabIndex}
+						data-active={usageActive || undefined}
+						className={FOOTER_ICON_BUTTON_SIZE}
+						size="none"
+						variant="quiet"
+					>
+						<span className="relative z-[1] grid place-items-center">
+							<Gauge aria-hidden="true" />
+						</span>
+					</Button>
+				</TooltipTrigger>
+				<TooltipContent>{t("usage.title")}</TooltipContent>
+			</Tooltip>
 			<FooterMobileMenu onConnectMobile={onConnectMobile} tabIndex={tabIndex} />
 			{configured ? (
 				<Tooltip>
 					<TooltipTrigger asChild>
-						<Pressable
+						<Button
 							data-telemetry-id="sidebar.settings"
 							aria-label={t("shell.settings")}
-							className={FOOTER_ICON_BUTTON_CLASS}
 							onClick={onOpenSettings}
 							tabIndex={tabIndex}
-							type="button"
+							className={FOOTER_ICON_BUTTON_SIZE}
+							size="none"
+							variant="quiet"
 						>
-							<NavRowHighlight />
 							<span className="relative z-[1] grid place-items-center">
 								<Settings aria-hidden="true" />
 							</span>
-						</Pressable>
+						</Button>
 					</TooltipTrigger>
 					<TooltipContent shortcut="open-settings">{t("shell.settings")}</TooltipContent>
 				</Tooltip>
@@ -3350,16 +3481,16 @@ function FooterMobileMenu({ onConnectMobile, tabIndex }: { onConnectMobile: () =
 		return (
 			<Tooltip>
 				<TooltipTrigger asChild>
-					<Pressable
+					<Button
 						aria-label={label}
-						className={FOOTER_ICON_BUTTON_CLASS}
 						onClick={onConnectMobile}
 						tabIndex={tabIndex}
-						type="button"
+						className={FOOTER_ICON_BUTTON_SIZE}
+						size="none"
+						variant="quiet"
 					>
-						<NavRowHighlight />
 						{icon}
-					</Pressable>
+					</Button>
 				</TooltipTrigger>
 				<TooltipContent>{label}</TooltipContent>
 			</Tooltip>
@@ -3371,16 +3502,16 @@ function FooterMobileMenu({ onConnectMobile, tabIndex }: { onConnectMobile: () =
 			<Tooltip>
 				<TooltipTrigger asChild>
 					<DropdownMenuTrigger asChild>
-						<Pressable
+						<Button
 							aria-label={label}
-							className={FOOTER_ICON_BUTTON_CLASS}
 							data-testid="footer-mobile-menu"
 							tabIndex={tabIndex}
-							type="button"
+							className={FOOTER_ICON_BUTTON_SIZE}
+							size="none"
+							variant="quiet"
 						>
-							<NavRowHighlight />
 							{icon}
-						</Pressable>
+						</Button>
 					</DropdownMenuTrigger>
 				</TooltipTrigger>
 				<TooltipContent>{label}</TooltipContent>
@@ -3474,9 +3605,9 @@ function useConfirmedCloudSignOut() {
 	return { requestSignOut: () => setOpen(true), signOutDialog: dialog };
 }
 
-// CloudAccountRow: avatar and name for an existing cloud session (the
-// signed-in state), opening the account menu. One line, no email: the email
-// and plan live in the menu header. At the narrowest sidebar the name truncates.
+// CloudAccountRow: the avatar alone for an existing cloud session (the
+// signed-in state), opening the account menu. The name, email and plan live in
+// the menu header, so the footer row never truncates a name.
 // The sign-in entry point is CloudSignInRow.
 function CloudAccountRow({ tabIndex }: { tabIndex: number }) {
 	const { t } = useTranslation();
@@ -3488,36 +3619,23 @@ function CloudAccountRow({ tabIndex }: { tabIndex: number }) {
 	return (
 		<DropdownMenu>
 			<DropdownMenuTrigger asChild>
-				<Pressable
+				<Button
 					aria-label={t("shell.signedInAs", {
 						email: email ?? "Orchestrator Cloud",
 					})}
-					className={cn(NAV_ROW_HIGHLIGHT_HOST_CLASS, "flex h-9 w-full min-w-0 items-center rounded-lg px-1.5 text-left")}
+					// Centres the avatar under the nav and project row icons.
+					className={cn(FOOTER_ICON_BUTTON_SIZE, "ml-[3px]")}
+					size="none"
 					tabIndex={tabIndex}
-					title={email}
-					type="button"
+					variant="quiet"
 				>
-					<NavRowHighlight />
-					<span className="relative z-[1] flex min-w-0 flex-1 items-center gap-2">
-						<AccountAvatar size="lg" user={session?.user} />
-						<span className="min-w-0 truncate text-sm font-medium tracking-tight text-foreground">
-							{accountShortName(session?.user)}
-						</span>
-					</span>
-				</Pressable>
+					<AccountAvatar size="sm" user={session?.user} />
+				</Button>
 			</DropdownMenuTrigger>
 			<CloudAccountMenuContent side="top" onSignOut={requestSignOut} />
 			{signOutDialog}
 		</DropdownMenu>
 	);
-}
-
-/** The name for the one-line footer row: the display name, else the email's local part. */
-function accountShortName(user: { displayName?: string; email?: string } | undefined): string {
-	const display = user?.displayName?.trim();
-	if (display && display !== user?.email) return display;
-	const local = user?.email?.split("@")[0];
-	return local || "Orchestrator Cloud";
 }
 
 /** The signed-in person's name, falling back to their email. */
@@ -3527,28 +3645,71 @@ function accountName(user: { displayName?: string; email?: string } | undefined)
 	return user?.email ?? "Orchestrator Cloud";
 }
 
-/** The profile picture from the sign-in provider, or the person's initials. */
+// Every account avatar shows the same picture, so one that loads tells the
+// others to retry a load that failed: the footer's avatar lives as long as the
+// window, and opening the account menu draws the picture again.
+const accountAvatarLoads = new EventTarget();
+
+/**
+ * The profile picture from the sign-in provider, over the person's initials,
+ * which stay while the picture loads and when it cannot. A failed load is
+ * retried when the network comes back or another copy of the picture loads.
+ */
 function AccountAvatar({
 	size = "md",
 	user,
 }: {
-	size?: "md" | "lg";
+	size?: "md" | "sm" | "lg";
 	user: { displayName?: string; email?: string; avatarUrl?: string } | undefined;
 }) {
-	const [broken, setBroken] = useState(false);
-	const sizeClass = size === "lg" ? "size-6" : "size-icon-md";
-	if (user?.avatarUrl && !broken) {
-		return (
-			<img
-				src={user.avatarUrl}
-				alt=""
-				aria-hidden="true"
-				referrerPolicy="no-referrer"
-				className={cn(sizeClass, "shrink-0 rounded-full object-cover")}
-				onError={() => setBroken(true)}
-			/>
-		);
-	}
+	const url = user?.avatarUrl;
+	const [loadedUrl, setLoadedUrl] = useState<string>();
+	const [failedUrl, setFailedUrl] = useState<string>();
+	useEffect(() => {
+		if (!failedUrl) return;
+		const retry = () => setFailedUrl(undefined);
+		window.addEventListener("online", retry);
+		accountAvatarLoads.addEventListener(failedUrl, retry);
+		return () => {
+			window.removeEventListener("online", retry);
+			accountAvatarLoads.removeEventListener(failedUrl, retry);
+		};
+	}, [failedUrl]);
+	const sizeClass = size === "lg" ? "size-6" : size === "sm" ? "size-5" : "size-icon-md";
+	const showImage = Boolean(url) && failedUrl !== url;
+	const loaded = showImage && loadedUrl === url;
+	const markLoaded = (loadedSrc: string) => {
+		setLoadedUrl(loadedSrc);
+		accountAvatarLoads.dispatchEvent(new Event(loadedSrc));
+	};
+	const image = showImage && url ? (
+		<img
+			key={url}
+			src={url}
+			alt=""
+			aria-hidden="true"
+			referrerPolicy="no-referrer"
+			className={cn(sizeClass, "shrink-0 rounded-full object-cover", !loaded && "invisible absolute inset-0")}
+			onLoad={() => markLoaded(url)}
+			onError={() => {
+				setLoadedUrl(undefined);
+				setFailedUrl(url);
+			}}
+			// A cached picture can finish before React attaches onLoad.
+			ref={(node) => {
+				if (node?.complete && node.naturalWidth > 0 && loadedUrl !== url) markLoaded(url);
+			}}
+		/>
+	) : null;
+	return (
+		<span className="relative inline-grid shrink-0 place-items-center">
+			{loaded ? null : <AccountInitials sizeClass={sizeClass} size={size} user={user} />}
+			{image}
+		</span>
+	);
+}
+
+function AccountInitials({ size, sizeClass, user }: { size: "md" | "sm" | "lg"; sizeClass: string; user: { displayName?: string; email?: string } | undefined }) {
 	const source = accountName(user);
 	const initials = source.includes("@")
 		? source.charAt(0).toUpperCase()
@@ -3663,7 +3824,7 @@ function SectionDisclosure({
 			{collapsible ? (
 				<ChevronRight
 					aria-hidden="true"
-					className={cn("size-3.5! shrink-0 transition-transform duration-150", open && "rotate-90")}
+					className={cn("size-3.5! shrink-0 transition-transform duration-normal", open && "rotate-90")}
 				/>
 			) : null}
 		</>
@@ -3686,15 +3847,23 @@ function SectionDisclosure({
 				className={cn(
 					SECTION_ROW_CLASS,
 					NAV_ROW_HIGHLIGHT_HOST_CLASS,
-					"rounded-lg pr-1",
+					// The toggle takes the row's left padding and the gap before the
+					// trailing control, so the whole row toggles except that control.
+					"gap-0 rounded-lg pl-0 pr-1",
 					className,
 				)}
+				// Pointer clicks on row area that isn't a control (the right padding,
+				// trailing wrappers' padding) toggle too; the toggle and trailing
+				// buttons handle their own clicks. Keyboard users have the button.
+				onClick={(event) => {
+					if (!(event.target as Element).closest("button, a, input, [role='button']")) onToggle?.();
+				}}
 			>
 				<NavRowHighlight />
 				<Pressable
 					aria-expanded={open}
 					aria-label={label}
-					className="relative z-[1] flex min-w-0 flex-1 self-stretch items-center gap-2 text-left"
+					className="relative z-[1] flex min-w-0 flex-1 self-stretch items-center gap-2 pl-2.5 pr-2 text-left"
 					onClick={onToggle}
 					type="button"
 				>
@@ -3736,6 +3905,8 @@ function SidebarTopNavRow({
 	onClick,
 	tooltip,
 	trailing,
+	trailingLabel,
+	trailingTone,
 }: {
 	active?: boolean;
 	disabled?: boolean;
@@ -3744,10 +3915,14 @@ function SidebarTopNavRow({
 	onClick: () => void;
 	tooltip?: string;
 	trailing?: string;
+	/** Says what the trailing number counts, for assistive tech. */
+	trailingLabel?: string;
+	/** "unread": a count of things the person hasn't read, in the working blue. */
+	trailingTone?: "unread";
 }) {
 	return (
 		<SidebarMenuButton
-			aria-label={label}
+			aria-label={trailingLabel ? `${label}, ${trailingLabel}` : label}
 			className={cn(
 				NAV_ROW_CLASS,
 				SIDEBAR_ROW_CLASS,
@@ -3767,7 +3942,13 @@ function SidebarTopNavRow({
 				{label}
 			</span>
 			{trailing ? (
-				<span className="sidebar-expanded-chrome relative z-[1] ml-auto shrink-0 font-sans text-caption text-passive group-data-[collapsible=icon]:hidden">
+				<span
+					className={cn(
+						"sidebar-expanded-chrome relative z-[1] ml-auto shrink-0 font-sans text-caption group-data-[collapsible=icon]:hidden",
+						trailingTone === "unread" ? "font-medium text-status-working" : "text-passive",
+					)}
+					data-trailing-tone={trailingTone}
+				>
 					{trailing}
 				</span>
 			) : null}
@@ -3856,7 +4037,12 @@ function CreateProjectButton({
 			hostLabel={host?.label ?? hostId}
 			connected={!hostId || host?.status === "connected"}
 			onSelectHost={setHostId}
-			onDismiss={() => setHostId(undefined)}
+			onDismiss={() => {
+				setHostId(undefined);
+				// Onboarding opens this flow for a new install; closing it with no
+				// project is a signal for its funnel (FirstTaskFunnel).
+				noteAddProjectClosed();
+			}}
 			mode="choose"
 			onCloneProject={onCloneProject}
 			onCreateProject={async (input) => {

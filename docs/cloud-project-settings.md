@@ -71,8 +71,11 @@ not alter that run. Older runs without a snapshot retain their session agent.
 Missing reviewer config uses the session agent, model, and permissions.
 
 `autoReview` seeds each new worker session's automatic-review toggle, as local
-projects do; missing means off. Afterwards the session's own toggle alone
-decides whether automatic reviews start. Session `autoInjectReview` controls
+projects do; missing means off. Changing it also updates the project's live
+workers whose own toggle was never set; a worker toggled for itself keeps its
+value. The session's toggle decides whether automatic reviews start. An
+automatic review never wakes a paused session that counts against the plan:
+it starts when the session next runs. Session `autoInjectReview` controls
 delivery of review feedback to the worker; disabling injection does not disable
 reviews. Issue Intake and session prefix are not
 exposed because the Cloud settings launch path does not consume them.

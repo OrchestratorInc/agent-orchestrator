@@ -142,6 +142,16 @@ func TestSessionOptionsSelectOnlyAChosenModel(t *testing.T) {
 	}
 }
 
+func TestSessionOptionsRestoreTheModelAndEffortSavedAfterFallback(t *testing.T) {
+	want := []acpdriver.SessionOption{
+		{ID: "model", Value: "gemini-3.8-flash", Optional: true},
+		{ID: thinkingLevelOption, Value: "low", Optional: true},
+	}
+	if got := sessionOptions(ports.ChatTurnSettings{Model: "gemini-3.8-flash", Effort: "low"}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("restored options = %v, want %v", got, want)
+	}
+}
+
 func TestSessionPreambleCarriesStandingInstructionsAsText(t *testing.T) {
 	if got := sessionPreamble(acpdriver.LaunchConfig{SystemPrompt: "  "}); got != nil {
 		t.Fatalf("blank prompt preamble = %v", got)
@@ -616,6 +626,11 @@ func TestCLISignedInFollowsAgyModelsExitStatus(t *testing.T) {
 	}
 	if check(script("out", "echo 'Please sign in' >&2; exit 1")) {
 		t.Error("a failing agy models is no sign-in")
+	}
+	// An account session's folder is checked through agy's own flag.
+	inFolder := script("folder", `[ "$1" = --gemini_dir=/accounts/a1 ] && [ "$2" = models ]`)
+	if !cliSignedIn(func(context.Context) (string, error) { return inFolder, nil })(context.Background(), map[string]string{"GEMINI_HOME": "/accounts/a1"}) {
+		t.Error("the session's GEMINI_HOME was not passed as agy's folder flag")
 	}
 	if cliSignedIn(nil)(context.Background(), nil) {
 		t.Error("no CLI is no sign-in")

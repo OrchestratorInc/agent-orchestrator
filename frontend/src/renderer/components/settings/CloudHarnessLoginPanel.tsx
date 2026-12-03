@@ -220,7 +220,7 @@ export function CloudHarnessLoginPanel({ agent, account, onClose }: { agent: Clo
 									<Trans
 										i18nKey={key}
 										values={{ command: "claude setup-token", prefix: "sk-ant-oat" }}
-										components={{ code: <code className="rounded bg-muted px-1 py-px font-mono text-[11px] text-settings-label" /> }}
+										components={{ code: <code className="rounded bg-muted px-1 py-px font-mono text-caption text-settings-label" /> }}
 									/>
 								</li>
 							))}
@@ -233,7 +233,7 @@ export function CloudHarnessLoginPanel({ agent, account, onClose }: { agent: Clo
 							autoComplete="off"
 							spellCheck={false}
 							autoFocus
-							className="h-8 min-w-0 flex-1 text-[13px]"
+							className="h-8 min-w-0 flex-1 text-control"
 							placeholder={placeholder}
 							disabled={busy}
 							value={secret}

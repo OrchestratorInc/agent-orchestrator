@@ -7,6 +7,7 @@ import { sessionUiKey } from "../lib/hosts";
 import type { ProjectSettingsSection as ProjectFormSection } from "../components/ProjectSettingsForm";
 import type { TerminalTarget } from "../types/terminal";
 import type { TerminalClickMode } from "../lib/terminal-mouse";
+import type { WorkspaceSession } from "../types/workspace";
 import type { FilesSelection } from "../hooks/useSessionWorkspaceFiles";
 import type { CloudCpWorkspaceReviewScope } from "../lib/cloud-cp";
 import type { BackgroundTask } from "../hooks/useBackgroundTasks";
@@ -35,6 +36,7 @@ export type GlobalSettingsSection =
 	| "general"
 	| "harness"
 	| "teams"
+	| "notifications"
 	| "billing"
 	| "remoteHosts"
 	| "coder"
@@ -83,7 +85,8 @@ export type SettingsModal =
 
 /** Worker detail view toggles — Changes (Git rail) is the default. */
 export type WorkbenchTab = "changes" | "files" | "terminal";
-export type InspectorView = "summary" | "reviews" | "browser" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "task";
+/** A tab's id: a panel, or one pull request's own tab (`pr:<url>`), so several can be open at once. */
+export type InspectorView = "summary" | "reviews" | "browser" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "task" | "pr" | `pr:${string}`;
 
 /**
  * A background task listed in the side panel's Background tasks tab. `task` is
@@ -133,6 +136,8 @@ export type CloudReviewUiState = {
 	filter?: string;
 	selectedPath?: string | null;
 	commitBrowserOpen?: boolean;
+	/** The branch (or PR) and changes under review; unset follows the checked-out branch. */
+	filesSelection?: FilesSelection;
 	pane?: {
 		selectionKey: string;
 		files: Record<string, { fingerprint: string; collapsed: boolean; loadedDeferred: boolean }>;
@@ -142,6 +147,8 @@ export type CloudReviewUiState = {
 export type InspectorSessionState = {
 	isOpen: boolean;
 	view: InspectorView;
+	/** Open modular inspector tabs for this session; `"summary"` is always pinned first. */
+	openTabs?: InspectorView[];
 	/** The current non-empty browser content lifecycle has already been revealed. */
 	browserContentRevealed?: boolean;
 	/** Real browser activity occurred while Browser was not visible. */
@@ -161,6 +168,8 @@ export type InspectorSessionState = {
 	cloudReviewUi?: Record<string, CloudReviewUiState>;
 	/** Files: display mode picked per path in a centre tab, restored for the same open request after a remount. */
 	fileDisplayModes?: Record<string, RememberedFileDisplayMode>;
+	/** Artifacts: the view as it was left, put back when the tab or the session is shown again. In memory only, like the tab itself. */
+	artifactsView?: RememberedArtifactsView;
 	/** The session-entry defaulting (Summary tab, baseline browser reveal) has already run once for this session's lifetime. */
 	initialized?: boolean;
 	/** The background tasks the side panel lists, in the order first seen. In memory only: they go with the app. */
@@ -175,6 +184,27 @@ export type FileDisplayMode = "diff" | "file" | "rendered";
 
 export type RememberedFileDisplayMode = { mode: FileDisplayMode; requestKey: number };
 
+/** Where a scrolled view was, in CSS pixels. */
+export type ScrollPosition = { x: number; y: number };
+
+/** The inspector's Artifacts view as it was left: the open file and how it was being viewed, or the list. */
+export type RememberedArtifactsView = {
+	/** The open file; null shows the list. */
+	path: string | null;
+	/** The file was asked for before the session listed it, so it still waits for the list. */
+	awaited?: boolean;
+	/** An HTML artifact showed its source rather than its page. */
+	htmlSource?: boolean;
+	/** The saved version being looked at in place of the live file. */
+	previewVersion?: number;
+	/** The viewer's zoom, 1 at fit. */
+	zoom?: number;
+	/** Where the open file, or the list, was scrolled. */
+	scroll?: ScrollPosition;
+	/** The last open request the view acted on, so coming back does not act on it again. */
+	requestKey?: number;
+};
+
 export type GlobalToast = {
 	title: string;
 	body?: string;
@@ -186,10 +216,12 @@ export type GlobalToast = {
 	dedupeKey?: string;
 	/** One button on the toast, such as Undo or Open; pressing it dismisses the toast. */
 	action?: { label: string; run: () => void };
+	/** One line until hovered or focused: the body opens on hover or keyboard focus, and the action is the ✕. */
+	compact?: boolean;
 	nonce: number;
 };
 
-export type GlobalToastOptions = Pick<GlobalToast, "tone" | "placement" | "dismissible" | "durationMs" | "dedupeKey" | "action">;
+export type GlobalToastOptions = Pick<GlobalToast, "tone" | "placement" | "dismissible" | "durationMs" | "dedupeKey" | "action" | "compact">;
 
 export type WorkspaceFileOpenRequest = {
 	sessionId: string;
@@ -275,6 +307,8 @@ export type UiState = {
 	workbenchTab: WorkbenchTab;
 	/** The user's durable sidebar preference. */
 	isSidebarOpen: boolean;
+	/** Global Quick Details panel preference (open by default; paused on sessions with the right sidebar open). */
+	isQuickDetailsOpen: boolean;
 	inspectorSessions: Record<string, InspectorSessionState>;
 	isCommandPaletteOpen: boolean;
 	/** The new chat page has sent its first message and is waiting to hand off to the session. */
@@ -299,6 +333,8 @@ export type UiState = {
 	newDesktopUi: boolean;
 	/** The PR view: a PR's own tab, its comments, stacks and actions. Only takes effect in Developer mode. Default off. */
 	prView: boolean;
+	/** Compact Quick Details panel, left chat scroll scrubber, and modular right-sidebar tabs. Only takes effect in Developer mode. Default off. */
+	modularSidebar: boolean;
 	/** Developer Mode, macOS only: blur the desktop behind a translucent window. */
 	windowTranslucency: boolean;
 	/** Copy the terminal selection to the clipboard on mouse-up, like native terminals. Default on. */
@@ -391,6 +427,7 @@ export type UiState = {
 	setSplitPanes: (enabled: boolean) => void;
 	setNewDesktopUi: (enabled: boolean) => void;
 	setPRView: (enabled: boolean) => void;
+	setModularSidebar: (enabled: boolean) => void;
 	setWindowTranslucency: (enabled: boolean) => void;
 	setTerminalCopyOnSelect: (enabled: boolean) => void;
 	setTerminalClickMode: (mode: TerminalClickMode) => void;
@@ -401,6 +438,10 @@ export type UiState = {
 	setProjectAvatars: (enabled: boolean) => void;
 	/** True while the restart-to-update confirmation is open. */
 	updateInstallPromptOpen: boolean;
+	/** The session the Move dialog is open for; null when it is closed. */
+	moveSessionTarget: WorkspaceSession | null;
+	openMoveSession: (session: WorkspaceSession) => void;
+	closeMoveSession: () => void;
 	openUpdateInstallPrompt: () => void;
 	closeUpdateInstallPrompt: () => void;
 	openGlobalSettings: (section?: GlobalSettingsSection, options?: { focusAgentId?: string; hostId?: string; harnessView?: "local" | "cloud"; startLogin?: boolean; loginAccountId?: string; startPairing?: boolean; showDiagnostics?: HarnessDiagnosticsRequest; preserveProject?: boolean; focusSetting?: string }) => void;
@@ -426,6 +467,8 @@ export type UiState = {
 	toggleSidebar: () => void;
 	setInspectorOpen: (sessionId: string, isOpen: boolean) => void;
 	toggleInspector: (sessionId: string) => void;
+	setQuickDetailsOpen: (isOpen: boolean, options?: { closeInspectorSessionId?: string }) => void;
+	toggleQuickDetails: (sessionId: string, options?: { closeInspector?: boolean }) => void;
 	setInspectorView: (sessionId: string, view: InspectorView) => void;
 	/** Opens a background task in the side panel's Background tasks tab. */
 	openTaskTab: (sessionId: string, task: BackgroundTask) => void;
@@ -437,6 +480,9 @@ export type UiState = {
 	syncTaskTabs: (sessionId: string, tasks: BackgroundTask[]) => void;
 	/** Records that a failed task run was shown in its tab, so the composer strip stops raising it. */
 	acknowledgeFailedTask: (sessionId: string, task: BackgroundTask) => void;
+	openInspectorTab: (sessionId: string, view: InspectorView) => void;
+	closeInspectorTab: (sessionId: string, view: InspectorView) => void;
+	reorderInspectorTabs: (sessionId: string, orderedTabs: InspectorView[]) => void;
 	/**
 	 * Runs the "entering this session" defaults — Summary tab, baseline browser
 	 * reveal — exactly once per session's lifetime. Backed by persisted store
@@ -457,6 +503,8 @@ export type UiState = {
 	setCloudReviewRepository: (sessionId: string, repository: string) => void;
 	setCloudReviewUi: (sessionId: string, repository: string | undefined, changes: CloudReviewUiState) => void;
 	setFileDisplayMode: (sessionId: string, path: string, mode: FileDisplayMode, requestKey: number) => void;
+	/** Remembers how the session's Artifacts view was left. */
+	setArtifactsView: (sessionId: string, view: RememberedArtifactsView) => void;
 	setCommandPaletteOpen: (open: boolean) => void;
 	setNewChatSending: (sending: boolean) => void;
 	setProjectRestarting: (projectId: string, restarting: boolean, hostId?: string) => void;
@@ -491,11 +539,13 @@ export type OrchestratorReplacementFailure = {
 };
 
 const sidebarStorageKey = "ao.sidebar.open";
+const quickDetailsStorageKey = "ao.quickDetails.open";
 const remoteHostsStorageKey = "ao.remoteHosts";
 const autoUpdateRemoteHostsStorageKey = "ao.autoUpdateRemoteHosts";
 const diagnosticsStorageKey = "ao.diagnostics";
 const splitPanesStorageKey = "ao.splitPanes";
 const prViewStorageKey = "ao.prView";
+const modularSidebarStorageKey = "ao.modularSidebar";
 const terminalCopyOnSelectStorageKey = "ao.terminalCopyOnSelect";
 const terminalClickModeStorageKey = "ao.terminalClickMode";
 const terminalSelectHintShownStorageKey = "ao.terminalSelectHintShown";
@@ -516,6 +566,10 @@ function getLocalStorage() {
 
 function initialSidebarOpen() {
 	return getLocalStorage()?.getItem(sidebarStorageKey) !== "false";
+}
+
+function initialQuickDetailsOpen() {
+	return getLocalStorage()?.getItem(quickDetailsStorageKey) !== "false";
 }
 
 function initialDeveloperMode() {
@@ -564,8 +618,49 @@ function loginTaken(state: UiState, waiting: LoginReturn): Partial<UiState> {
 	};
 }
 
+function sameArtifactsView(a: RememberedArtifactsView | undefined, b: RememberedArtifactsView): boolean {
+	return a !== undefined && a.path === b.path && a.awaited === b.awaited && a.htmlSource === b.htmlSource
+		&& a.previewVersion === b.previewVersion && a.zoom === b.zoom && a.requestKey === b.requestKey
+		&& a.scroll?.x === b.scroll?.x && a.scroll?.y === b.scroll?.y;
+}
+
 function inspectorState(sessions: Record<string, InspectorSessionState>, sessionId: string): InspectorSessionState {
 	return sessions[sessionId] ?? { isOpen: false, view: "summary" };
+}
+
+/** Ensures `"summary"` is always present in the modular inspector tab list while preserving reordered positions. */
+export function normalizeInspectorOpenTabs(openTabs?: InspectorView[], includeView?: InspectorView): InspectorView[] {
+	const result: InspectorView[] = [];
+	for (const tab of openTabs ?? []) {
+		if (!result.includes(tab)) result.push(tab);
+	}
+	if (!result.includes("summary")) {
+		result.unshift("summary");
+	}
+	if (includeView && !result.includes(includeView)) {
+		result.push(includeView);
+	}
+	return result;
+}
+
+/**
+ * Applies a reorder of the visible tabs to the slots they already occupy, so a
+ * tab hidden from the strip (e.g. Reviews with no reviewable PR) keeps its place.
+ */
+export function mergeVisibleInspectorTabOrder(openTabs: InspectorView[], orderedVisible: InspectorView[]): InspectorView[] {
+	const prevTabs = normalizeInspectorOpenTabs(openTabs);
+	const visible = orderedVisible.filter((tab, index) => prevTabs.includes(tab) && orderedVisible.indexOf(tab) === index);
+	const queue = [...visible];
+	const merged = prevTabs.map((tab) => (visible.includes(tab) ? (queue.shift() ?? tab) : tab));
+	for (const tab of orderedVisible) {
+		if (!merged.includes(tab)) merged.push(tab);
+	}
+	return normalizeInspectorOpenTabs(merged);
+}
+
+export function inspectorOpenTabs(sessions: Record<string, InspectorSessionState>, sessionId: string): InspectorView[] {
+	const current = sessions[sessionId];
+	return normalizeInspectorOpenTabs(current?.openTabs, current?.view);
 }
 
 /** Opening a session keeps the inspector closed until the user (or a browser
@@ -628,6 +723,7 @@ const initialDeveloperModeValue = initialDeveloperMode();
 export const useUiStore = create<UiState>((set, get) => ({
 	workbenchTab: "changes",
 	isSidebarOpen: initialSidebarOpen(),
+	isQuickDetailsOpen: initialQuickDetailsOpen(),
 	inspectorSessions: {},
 	isCommandPaletteOpen: false,
 	newChatSending: false,
@@ -643,6 +739,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	splitPanes: getLocalStorage()?.getItem(splitPanesStorageKey) === "true",
 	newDesktopUi: getLocalStorage()?.getItem(newDesktopUiStorageKey) === "true",
 	prView: getLocalStorage()?.getItem(prViewStorageKey) === "true",
+	modularSidebar: getLocalStorage()?.getItem(modularSidebarStorageKey) === "true",
 	windowTranslucency: readStoredWindowTranslucency(),
 	terminalCopyOnSelect: initialTerminalCopyOnSelect(),
 	terminalClickMode: initialTerminalClickMode(),
@@ -787,6 +884,10 @@ export const useUiStore = create<UiState>((set, get) => ({
 		getLocalStorage()?.setItem(prViewStorageKey, String(prView));
 		set({ prView });
 	},
+	setModularSidebar: (modularSidebar) => {
+		getLocalStorage()?.setItem(modularSidebarStorageKey, String(modularSidebar));
+		set({ modularSidebar });
+	},
 	setWindowTranslucency: (windowTranslucency) => {
 		getLocalStorage()?.setItem(windowTranslucencyStorageKey, String(windowTranslucency));
 		set({ windowTranslucency });
@@ -820,6 +921,9 @@ export const useUiStore = create<UiState>((set, get) => ({
 		set({ chatSendKeyMode });
 	},
 	updateInstallPromptOpen: false,
+	moveSessionTarget: null,
+	openMoveSession: (session) => set({ moveSessionTarget: session }),
+	closeMoveSession: () => set({ moveSessionTarget: null }),
 	openUpdateInstallPrompt: () => set({ updateInstallPromptOpen: true }),
 	closeUpdateInstallPrompt: () => set({ updateInstallPromptOpen: false }),
 	openGlobalSettings: (section, options) => set((state) => ({
@@ -919,15 +1023,105 @@ export const useUiStore = create<UiState>((set, get) => ({
 				},
 			};
 		}),
+	setQuickDetailsOpen: (isQuickDetailsOpen, options) =>
+		set((state) => {
+			const closeSessionId = isQuickDetailsOpen ? options?.closeInspectorSessionId : undefined;
+			const closeCurrent = closeSessionId ? inspectorState(state.inspectorSessions, closeSessionId) : undefined;
+			if (state.isQuickDetailsOpen === isQuickDetailsOpen && (!closeCurrent || !closeCurrent.isOpen)) {
+				return state;
+			}
+			getLocalStorage()?.setItem(quickDetailsStorageKey, String(isQuickDetailsOpen));
+			if (closeSessionId && closeCurrent?.isOpen) {
+				return {
+					isQuickDetailsOpen,
+					inspectorSessions: {
+						...state.inspectorSessions,
+						[closeSessionId]: { ...closeCurrent, isOpen: false },
+					},
+				};
+			}
+			return { isQuickDetailsOpen };
+		}),
+	toggleQuickDetails: (sessionId, options) =>
+		set((state) => {
+			const current = inspectorState(state.inspectorSessions, sessionId);
+			// Quick Details is global and stays on while paused behind an open right
+			// sidebar; toggling while paused reveals it (closing that session's right
+			// sidebar) rather than turning the global preference off.
+			const currentlyVisible = state.isQuickDetailsOpen && !current.isOpen;
+			if (currentlyVisible) {
+				getLocalStorage()?.setItem(quickDetailsStorageKey, "false");
+				return { isQuickDetailsOpen: false };
+			}
+			getLocalStorage()?.setItem(quickDetailsStorageKey, "true");
+			const closeInspector = options?.closeInspector ?? true;
+			if (closeInspector && current.isOpen) {
+				return {
+					isQuickDetailsOpen: true,
+					inspectorSessions: {
+						...state.inspectorSessions,
+						[sessionId]: { ...current, isOpen: false },
+					},
+				};
+			}
+			return { isQuickDetailsOpen: true };
+		}),
 	setInspectorView: (sessionId, view) =>
 		set((state) => {
 			const current = inspectorState(state.inspectorSessions, sessionId);
 			const browserUnseen = view === "browser" ? false : current.browserUnseen;
 			const artifactsUnseen = view === "artifacts" ? false : current.artifactsUnseen;
+			const openTabs = normalizeInspectorOpenTabs(current.openTabs, view);
 			return {
 				inspectorSessions: {
 					...state.inspectorSessions,
-					[sessionId]: { ...current, view, browserUnseen, artifactsUnseen },
+					[sessionId]: { ...current, view, openTabs, browserUnseen, artifactsUnseen },
+				},
+			};
+		}),
+	openInspectorTab: (sessionId, view) =>
+		set((state) => {
+			const current = inspectorState(state.inspectorSessions, sessionId);
+			const openTabs = normalizeInspectorOpenTabs(current.openTabs, view);
+			const browserUnseen = view === "browser" ? false : current.browserUnseen;
+			const artifactsUnseen = view === "artifacts" ? false : current.artifactsUnseen;
+			return {
+				inspectorSessions: {
+					...state.inspectorSessions,
+					[sessionId]: { ...current, view, openTabs, browserUnseen, artifactsUnseen },
+				},
+			};
+		}),
+	closeInspectorTab: (sessionId, view) =>
+		set((state) => {
+			if (view === "summary") return state;
+			const current = inspectorState(state.inspectorSessions, sessionId);
+			const prevTabs = normalizeInspectorOpenTabs(current.openTabs);
+			const index = prevTabs.indexOf(view);
+			if (index === -1) return state;
+			const nextTabs = prevTabs.filter((tab) => tab !== view);
+			const nextView = current.view === view
+				? (nextTabs[Math.min(Math.max(index - 1, 0), nextTabs.length - 1)] ?? "summary")
+				: current.view;
+			return {
+				inspectorSessions: {
+					...state.inspectorSessions,
+					[sessionId]: { ...current, openTabs: nextTabs, view: nextView },
+				},
+			};
+		}),
+	reorderInspectorTabs: (sessionId, orderedTabs) =>
+		set((state) => {
+			const current = inspectorState(state.inspectorSessions, sessionId);
+			const prevTabs = normalizeInspectorOpenTabs(current.openTabs, current.view);
+			const nextTabs = mergeVisibleInspectorTabOrder(prevTabs, orderedTabs);
+			if (nextTabs.length === prevTabs.length && nextTabs.every((tab, index) => tab === prevTabs[index])) {
+				return state;
+			}
+			return {
+				inspectorSessions: {
+					...state.inspectorSessions,
+					[sessionId]: { ...current, openTabs: nextTabs },
 				},
 			};
 		}),
@@ -938,10 +1132,11 @@ export const useUiStore = create<UiState>((set, get) => ({
 			const taskTabs = tabs.some((tab) => tab.task.id === task.id)
 				? tabs.map((tab) => (tab.task.id === task.id ? { task } : tab))
 				: [...tabs, { task }];
+			const openTabs = normalizeInspectorOpenTabs(current.openTabs, "task");
 			return {
 				inspectorSessions: {
 					...state.inspectorSessions,
-					[sessionId]: { ...current, isOpen: true, view: "task", taskTabs, activeTaskTab: task.id },
+					[sessionId]: { ...current, isOpen: true, view: "task", openTabs, taskTabs, activeTaskTab: task.id },
 				},
 			};
 		}),
@@ -1009,6 +1204,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 						...current,
 						initialized: true,
 						view: "summary",
+						openTabs: normalizeInspectorOpenTabs(current.openTabs),
 						browserContentRevealed: current.browserContentRevealed ?? hasBrowserContent,
 					},
 				},
@@ -1146,6 +1342,12 @@ export const useUiStore = create<UiState>((set, get) => ({
 					[sessionId]: { ...current, fileDisplayModes: { ...current.fileDisplayModes, [path]: { mode, requestKey } } },
 				},
 			};
+		}),
+	setArtifactsView: (sessionId, view) =>
+		set((state) => {
+			const current = inspectorState(state.inspectorSessions, sessionId);
+			if (sameArtifactsView(current.artifactsView, view)) return state;
+			return { inspectorSessions: { ...state.inspectorSessions, [sessionId]: { ...current, artifactsView: view } } };
 		}),
 	setCommandPaletteOpen: (isCommandPaletteOpen) => set({ isCommandPaletteOpen }),
 	setNewChatSending: (newChatSending) => set({ newChatSending }),
