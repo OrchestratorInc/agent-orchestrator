@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 func TestAgyLimitsParsing(t *testing.T) {
@@ -325,17 +324,14 @@ exit 1
 		}
 	})
 
-	t.Run("rejects isolated home folders", func(t *testing.T) {
-		a := &Agy{Binary: func(context.Context) (string, error) { return "/bin/true", nil }}
-		probe := a.ReadAccount(context.Background(), "/some/isolated/home")
-		if !errors.Is(probe.IdentityErr, ports.ErrAgentAccountProviderMismatch) {
-			t.Fatalf("isolated home probe = %+v, want ErrAgentAccountProviderMismatch", probe)
-		}
-		if _, err := a.LoginArgv(context.Background()); !errors.Is(err, ports.ErrAgentAccountProviderMismatch) {
-			t.Fatalf("LoginArgv err = %v", err)
-		}
-		if err := a.Logout(context.Background(), ""); !errors.Is(err, ports.ErrAgentAccountProviderMismatch) {
-			t.Fatalf("Logout err = %v", err)
+	t.Run("a folder without a sign-in is signed out without running agy", func(t *testing.T) {
+		a := &Agy{Binary: func(context.Context) (string, error) {
+			t.Fatal("agy ran for a folder with no sign-in")
+			return "", nil
+		}}
+		probe := a.ReadAccount(context.Background(), t.TempDir())
+		if probe.IdentityErr != nil || probe.Identity.SignedIn || probe.Identity.LoggedIn || probe.Limits != nil {
+			t.Fatalf("unsigned folder probe = %+v, want signed out", probe)
 		}
 		if a.Provider() != domain.AgentAccountProviderAgy {
 			t.Fatalf("Provider = %q", a.Provider())

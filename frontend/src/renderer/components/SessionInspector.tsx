@@ -16,7 +16,7 @@ import { AppLink } from "./AppLink";
 import { buildReviewBlocks, type ReviewComment, type ReviewPRBlock } from "../lib/review-comments";
 import { reviewCommentsWorkerMessage, reviewCommentWorkerMessage } from "../../../../packages/shared/review/review-messages";
 import { ReviewCommentsSection, type ReviewCommentActions } from "./review/ReviewComments";
-import { ArtifactThumbnail } from "./ArtifactThumbnail";
+import { ArtifactTileThumbnail } from "./ArtifactSnapshotThumbnail";
 import type { ArtifactRow } from "../lib/artifacts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -30,8 +30,11 @@ import {
 	SessionInspectorSummaryView,
 	inspectorEmptyClass,
 	type InspectorLauncherItem,
+	type InspectorTab,
 	type InspectorPullRequest,
 	type InspectorTimelineEvent,
+	inspectorViewKind,
+	type InspectorPanel,
 	type InspectorView,
 } from "@aoagents/product-ui";
 import {
@@ -66,7 +69,8 @@ import { SessionArtifactsView, type ArtifactOpenRequest } from "./SessionArtifac
 import { OrchestratorChildrenSection } from "./OrchestratorChildrenSection";
 import { SessionForksSection } from "./SessionForksSection";
 import { ProductExternalLink } from "./ProductExternalLink";
-import { openPRTab } from "../lib/pr-tabs";
+import { openPR, prSidebarUrl, prSidebarView, usePRTabs } from "../lib/pr-tabs";
+import { PRTabPane } from "./PRTabPane";
 import { usePRViewEnabled } from "../lib/pr-view";
 import { ClassicSessionBranchSummary } from "./ClassicSessionBranchSummary";
 import { CopyButton } from "./chat/CopyButton";
@@ -93,7 +97,7 @@ import { sessionWorkerMessageMaxBytes, useSendToSessionWorker } from "../hooks/u
 import { pendingMergeRequestFor, useMergeRequestActions, useProjectMergeRequests } from "../hooks/useProjectMergeRequests";
 import { useSessionBrowserLink } from "../hooks/useSessionBrowserLink";
 import { clearTerminateSessionState, useTerminateSession } from "../hooks/useTerminateSession";
-import { prBrowserUrl, prCanMerge, prCardPresentation, prHasNoChecks, prMergeRoute, prNounKeys, prRepositoryFromUrl, prsSpanRepositories, sessionBranchPR, sessionPRDisplaySummaries, prRepositoryShortName } from "../lib/pr-display";
+import { prBrowserUrl, prCanMerge, prCardPresentation, prHasNoChecks, prMergeRoute, prNounKeys, prRepositoryFromUrl, prsSpanRepositories, sessionBranchPR, sessionPRDisplaySummaries, prRepositoryShortName, samePRUrl, prQuickStatus } from "../lib/pr-display";
 import type { SessionArtifact, WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 import {
 	openPRs,
@@ -141,7 +145,7 @@ import {
 } from "../lib/session-reviews";
 import type { CloudCpAOReviewRun, CloudCpProjectRepo, CloudCpSessionReviewState, CloudCpPullRequestSummary } from "../lib/cloud-cp";
 
-const INSPECTOR_SURFACES: Record<InspectorView, UiSurface> = {
+const INSPECTOR_SURFACES: Record<InspectorPanel, UiSurface> = {
 	summary: "inspector_summary",
 	reviews: "inspector_reviews",
 	browser: "inspector_browser",
@@ -152,6 +156,7 @@ const INSPECTOR_SURFACES: Record<InspectorView, UiSurface> = {
 	artifacts: "inspector_artifacts",
 	task: "inspector_background_tasks",
 	computerUse: "inspector_computer_use",
+	pr: "pr_tab",
 };
 
 type ProjectConfig = components["schemas"]["ProjectConfig"];
@@ -161,11 +166,11 @@ type ReviewerSurface = components["schemas"]["DomainReviewerSurface"];
 export type { InspectorView } from "@aoagents/product-ui";
 
 // Computer use is listed only once the session has made a call (availableViewDefs).
-const LAUNCHER_ORDER: readonly InspectorView[] = ["browser", "files", "reviews", "device", "computerUse", "artifacts", "sideChat", "subagents", "task"];
+const LAUNCHER_ORDER: readonly InspectorPanel[] = ["browser", "files", "reviews", "pr", "device", "computerUse", "artifacts", "sideChat", "subagents", "task"];
 
 const VIEW_DEFS: {
-	id: InspectorView;
-	labelKey: "inspector.summary" | "inspector.reviewTab" | "inspector.browser" | "inspector.device" | "inspector.computerUse" | "inspector.sideChat" | "inspector.subagents" | "inspector.files" | "artifacts.title" | "backgroundTasks.title";
+	id: InspectorPanel;
+	labelKey: "inspector.summary" | "inspector.reviewTab" | "inspector.browser" | "inspector.device" | "inspector.computerUse" | "inspector.sideChat" | "inspector.subagents" | "inspector.files" | "artifacts.title" | "backgroundTasks.title" | "inspector.pullRequest";
 	icon: ReactNode;
 }[] = [
 	{ id: "summary", labelKey: "inspector.summary", icon: <List /> },
@@ -178,6 +183,7 @@ const VIEW_DEFS: {
 	{ id: "subagents", labelKey: "inspector.subagents", icon: <SubagentIcon aria-hidden="true" /> },
 	{ id: "artifacts", labelKey: "artifacts.title", icon: <Package /> },
 	{ id: "task", labelKey: "backgroundTasks.title", icon: <SquareTerminal /> },
+	{ id: "pr", labelKey: "inspector.pullRequest", icon: <GitPullRequest /> },
 ];
 
 const prStateLabelKeys: Record<SessionPRSummary["state"], MessageKey> = {
@@ -212,6 +218,7 @@ export const SessionInspector = memo(function SessionInspector({
 	onOpenFiles,
 	onOpenReviewFile,
 	onOpenReviewerChat,
+	onViewPRThreadInDiff,
 	onWorkerMessageSent,
 	filesView,
 	browserView,
@@ -242,6 +249,8 @@ export const SessionInspector = memo(function SessionInspector({
 	onOpenFiles?: () => void;
 	onOpenReviewFile?: (target: { line?: number; path: string }) => void;
 	onOpenReviewerChat?: (reviewId: string) => void;
+	/** Opens a PR review thread's file at its line, for the PR tab's "View in diff". */
+	onViewPRThreadInDiff?: (target: { line?: number; path: string; threadId?: string }) => void;
 	onWorkerMessageSent?: () => void;
 	filesView?: ReactNode;
 	browserView?: BrowserViewModel;
@@ -327,7 +336,9 @@ export const SessionInspector = memo(function SessionInspector({
 	// Data refreshes leave it open, including the availability fallback below,
 	// which marks the view it switches to in fallbackViewRef.
 	const fallbackViewRef = useRef<InspectorView | null>(null);
-	const revealSignalKey = `${artifactRequest?.key ?? ""}:${launcherDismissSignal ?? 0}`;
+	// Each PR asked for (its request key) is an explicit reveal too.
+	const prTabState = usePRTabs(uiSessionId ?? "");
+	const revealSignalKey = `${artifactRequest?.key ?? ""}:${prTabState.sidebar?.key ?? ""}:${launcherDismissSignal ?? 0}`;
 	const lastRevealRef = useRef({ view: viewProp, signal: revealSignalKey });
 	useEffect(() => {
 		const last = lastRevealRef.current;
@@ -396,6 +407,34 @@ export const SessionInspector = memo(function SessionInspector({
 	// A persisted/controlled Reviews selection can outlive the last reviewable PR.
 	// Keep the shell on a real, visible tab instead of rendering an empty, unlabelled body.
 	const reviewsAvailable = reviewsTabVisible(session);
+	// The modular sidebar is where a local session's PRs open: its PR tab shows
+	// the one last opened, or the session's first PR (open ones first) when the
+	// tab comes from the launcher or that PR is gone.
+	// Candidates come from the same list the Summary card shows, so a PR
+	// known only from the SCM summary stays selectable once clicked.
+	const sidebarPRsEnabled = modularSidebar && session !== undefined && !session.cloud;
+	const sidebarScmSummary = useSessionScmSummary(sidebarPRsEnabled ? session.id : undefined, sidebarPRsEnabled, undefined, false, hostId);
+	const sidebarPRs = sidebarPRsEnabled ? sessionPRDisplaySummaries(session, sidebarScmSummary.data?.prs).filter((pr) => Boolean(pr.url)) : [];
+	// Each PR opens in a tab of its own (`pr:<url>`). Quick Details asks with the
+	// session fact's URL; the list may hold the SCM summary's spelling of the same
+	// PR, so match by canonical identity.
+	const sidebarPRFor = (target: InspectorView | undefined) => {
+		const url = prSidebarUrl(target);
+		return url === undefined ? undefined : sidebarPRs.find((pr) => samePRUrl(pr.url, url));
+	};
+	const storedTabIds = uiSessionId ? (storedOpenTabs ?? internalOpenTabs) : internalOpenTabs;
+	// The launcher's Pull request opens the next listed PR without a tab, or the first.
+	const launcherPR = sidebarPRs.find((pr) => !storedTabIds.some((id) => samePRUrl(prSidebarUrl(id), pr.url))) ?? sidebarPRs[0];
+	const launcherPROpen = sidebarPRs.length > 0 && launcherPR !== undefined && storedTabIds.some((id) => samePRUrl(prSidebarUrl(id), launcherPR.url));
+	// A bare "pr" (the launcher's entry) means that PR's tab: the one already
+	// open, under whatever spelling of its URL it was opened with, or a new one.
+	const launcherPRView = launcherPR
+		? (storedTabIds.find((id) => samePRUrl(prSidebarUrl(id), launcherPR.url)) ?? prSidebarView(launcherPR.url))
+		: undefined;
+	const resolvedRequestedView: InspectorView = requestedView === "pr" && launcherPRView ? launcherPRView : requestedView;
+	// A PR asked for from another session can land before its PR list loads:
+	// show Summary through that gap but keep the PR view, so it opens once listed.
+	const awaitingPR = sidebarPRsEnabled && prSidebarUrl(resolvedRequestedView) !== undefined && sidebarPRFor(resolvedRequestedView) === undefined && sidebarScmSummary.isPending;
 	// Simulators and emulators run on this machine: the Device tab serves
 	// local worker sessions only until remote and cloud providers exist, and
 	// only with Developer mode on.
@@ -416,13 +455,18 @@ export const SessionInspector = memo(function SessionInspector({
 			&& (entry.id !== "subagents" || subagentsView !== undefined)
 			&& (entry.id !== "device" || deviceAvailable)
 			&& (entry.id !== "computerUse" || hasComputerUse)
+			&& (entry.id !== "pr" || sidebarPRs.length > 0)
 			// Artifacts shows whenever the session lists files, or while an artifact
 			// link waits for the list to refresh.
 			&& (entry.id !== "artifacts" || (session?.artifactFiles?.length ?? 0) > 0 || artifactRequestPending)
 			// Background tasks shows once the chat has run one.
 			&& (entry.id !== "task" || Boolean(taskTabs?.length)));
-	const view: InspectorView = availableViewDefs.some((entry) => entry.id === requestedView) ? requestedView : "summary";
-	useTelemetrySurface(INSPECTOR_SURFACES[view], Boolean(isInspectorVisible));
+	const viewAvailable = (target: InspectorView) => prSidebarUrl(target) !== undefined
+		? sidebarPRFor(target) !== undefined
+		: target !== "pr" && availableViewDefs.some((entry) => entry.id === target);
+	const view: InspectorView = viewAvailable(resolvedRequestedView) ? resolvedRequestedView : "summary";
+	const activePR = sidebarPRFor(view);
+	useTelemetrySurface(INSPECTOR_SURFACES[inspectorViewKind(view)], Boolean(isInspectorVisible));
 	// A failure shown in its tab has been seen: the composer strip stops raising it.
 	const shownFailure = view === "task" && isInspectorVisible && activeTaskTab && !activeTaskTab.ended && activeTaskTab.task.state === "failed"
 		? activeTaskTab.task
@@ -434,7 +478,7 @@ export const SessionInspector = memo(function SessionInspector({
 	// The chat reports its subagents just after it mounts, so on the way back to a
 	// session the Subagents tab is briefly missing. Show Summary through that gap but
 	// keep the reader's choice, so the tab comes back selected.
-	const awaitingSubagents = requestedView === "subagents" && subagentsView === undefined;
+	const awaitingSubagents = (requestedView === "subagents" && subagentsView === undefined) || awaitingPR;
 	// Likewise keep a Computer Use selection while the session's timeline loads.
 	const awaitingComputerUse = requestedView === "computerUse" && computerUseSessionId !== undefined && computerUseTimeline.isPending;
 	useEffect(() => {
@@ -445,10 +489,8 @@ export const SessionInspector = memo(function SessionInspector({
 		onViewChange?.(view);
 	}, [awaitingComputerUse, awaitingSubagents, onViewChange, orchestrator, requestedView, sessionLoaded, view]);
 	const availableById = new Map(availableViewDefs.map((entry) => [entry.id, entry]));
-	const openTabIds = normalizeInspectorOpenTabs(
-		uiSessionId ? (storedOpenTabs ?? internalOpenTabs) : internalOpenTabs,
-		view,
-	).filter((id) => availableById.has(id));
+	const openTabIds = normalizeInspectorOpenTabs(storedTabIds, view)
+		.filter((id) => (prSidebarUrl(id) !== undefined ? sidebarPRFor(id) !== undefined : id !== "pr" && availableById.has(id as InspectorPanel)));
 	const openTabSet = new Set(openTabIds);
 	const handleCloseTab = useCallback((target: InspectorView) => {
 		if (target === "summary") return;
@@ -482,12 +524,34 @@ export const SessionInspector = memo(function SessionInspector({
 			label,
 		};
 	};
-	const tabs = modularSidebar
-		? openTabIds
-			.map((id) => availableById.get(id))
-			.filter((entry): entry is (typeof VIEW_DEFS)[number] => entry !== undefined)
-			.map(buildTab)
-		: availableViewDefs.map(buildTab);
+	// A PR's tab shows its number and its state's icon and colour, as Quick
+	// Details does; a status needing attention (or ready to land) adds a dot.
+	// Its name says which PR it is and where it stands.
+	const buildPRTab = (id: InspectorView, pr: SessionPRSummary): InspectorTab => {
+		const number = t("pr.others.short", { number: pr.number });
+		const facts = session ? sortedPRs(session).find((candidate) => samePRUrl(candidate.url, pr.url)) : undefined;
+		// The shown summary's state wins: just after a merge the session's facts can
+		// still say open and mergeable. The facts add checks, review and conflicts.
+		const status = prQuickStatus({ ...facts, state: pr.state });
+		const state = prStateIcon[pr.state];
+		const Icon = state.icon;
+		return {
+			closable: true,
+			displayLabel: number,
+			icon: <Icon aria-hidden="true" className={state.className} data-pr-state={pr.state} />,
+			id,
+			label: `${t("inspector.pullRequest")} ${number}, ${status.label}`,
+			statusDotClassName: status.dotClassName,
+		};
+	};
+	const tabs: InspectorTab[] = modularSidebar
+		? openTabIds.flatMap((id) => {
+			const pr = sidebarPRFor(id);
+			if (pr) return [buildPRTab(id, pr)];
+			const entry = availableById.get(id as InspectorPanel);
+			return entry ? [buildTab(entry)] : [];
+		})
+		: availableViewDefs.filter((entry) => entry.id !== "pr").map(buildTab);
 	const totalModularTabs = modularSidebar ? tabs.length + (activeNewTabOpen ? 1 : 0) : 0;
 	const {
 		scrollRef: modularTabScrollRef,
@@ -526,7 +590,7 @@ export const SessionInspector = memo(function SessionInspector({
 						: undefined,
 			icon: entry.icon,
 			id: entry.id,
-			isOpen: openTabSet.has(entry.id),
+			isOpen: entry.id === "pr" ? launcherPROpen : openTabSet.has(entry.id),
 			label: t(entry.labelKey),
 			shortcut: entry.id === "files" ? diffShortcutLabel : undefined,
 		}));
@@ -615,10 +679,25 @@ export const SessionInspector = memo(function SessionInspector({
 				onNewTabOpenChange={modularSidebar ? setNewTabOpen : undefined}
 				onOpenLauncherTab={modularSidebar ? (next) => {
 					setNewTabOpen(false);
-					setView(next);
+					setView(next === "pr" && launcherPRView ? launcherPRView : next);
 				} : undefined}
 				onReorderTabs={modularSidebar ? handleReorderTabs : undefined}
 				onViewChange={setView}
+				prView={
+					session && activePR ? (
+						<PRTabPane
+							// The inspector reports this view's surface; the pane's own would count it twice.
+							active={false}
+							hostId={hostId}
+							key={`${sessionUiKey(session.id, hostId)}:${activePR.url}`}
+							onViewInDiff={onViewPRThreadInDiff ?? onOpenReviewFile}
+							request={samePRUrl(prTabState.sidebar?.url, activePR.url) ? prTabState.sidebar : undefined}
+							session={session}
+							url={activePR.url}
+							variant="sidebar"
+						/>
+					) : undefined
+				}
 				reviewsView={
 					session ? <ReviewsView hostId={hostId} key={sessionUiKey(session.id, hostId)} onOpenReviewFile={onOpenReviewFile} onOpenReviewerTerminal={onOpenReviewerTerminal} onOpenReviewerChat={onOpenReviewerChat} onWorkerMessageSent={onWorkerMessageSent} session={session} /> : undefined
 				}
@@ -1518,7 +1597,7 @@ function PRViewSummaryCard({
 					icon={state.icon}
 					iconClassName={state.className}
 					label={titleLabel}
-					onClick={() => openPRTab(sessionUiKey(sessionId, hostId), pr.url)}
+					onClick={() => openPR(sessionUiKey(sessionId, hostId), pr.url)}
 					title={pr.title}
 				/>
 			) : (
@@ -1711,8 +1790,6 @@ function ClassicPRSummaryCard({
 const ARTIFACT_PREVIEW_MIN_WIDTH = 88;
 const ARTIFACT_PREVIEW_GAP = 8;
 const ARTIFACT_PREVIEW_MAX = 4;
-/** Fills a 5:4 preview tile with a page laid out 1000 wide. */
-const ARTIFACT_PREVIEW_PAGE_HEIGHT = 800;
 const ARTIFACT_ROWS_COLLAPSED = 3;
 
 /**
@@ -1810,7 +1887,7 @@ function ArtifactPreviewTile({
 			title={artifact.path}
 		>
 			<span className="relative block aspect-[5/4] overflow-hidden rounded-md bg-[var(--solid-muted,var(--muted))] ring-1 ring-border transition-shadow group-hover:ring-foreground/20 group-focus-visible:ring-foreground/20">
-				<ArtifactThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} pageHeight={ARTIFACT_PREVIEW_PAGE_HEIGHT} previewLive={previewLive} row={row} />
+				<ArtifactTileThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} previewLive={previewLive} row={row} />
 			</span>
 			<span className="flex min-w-0 flex-col">
 				<span className="truncate text-caption font-medium leading-4 text-foreground">{artifact.name}</span>
