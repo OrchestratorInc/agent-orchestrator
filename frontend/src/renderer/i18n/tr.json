@@ -3327,6 +3327,7 @@
 	"artifacts.previous": "Önceki çıktı",
 	"artifacts.next": "Sonraki çıktı",
 	"artifacts.sourceTooLarge": "Bu sayfanın kaynağı gösterilemeyecek kadar büyük ({{size}}).",
+	"artifacts.sourceTooLargeUnsized": "Bu sayfanın kaynağı gösterilemeyecek kadar büyük.",
 	"artifacts.showIn": "{{name}} içinde göster",
 	"artifacts.zoom": "Yakınlaştırma",
 	"artifacts.zoomIn": "Yakınlaştır",

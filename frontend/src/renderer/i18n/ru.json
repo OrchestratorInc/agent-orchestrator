@@ -3382,6 +3382,7 @@
 	"artifacts.previous": "Предыдущий артефакт",
 	"artifacts.next": "Следующий артефакт",
 	"artifacts.sourceTooLarge": "Исходный код этой страницы слишком велик для показа ({{size}}).",
+	"artifacts.sourceTooLargeUnsized": "Исходный код этой страницы слишком велик для показа.",
 	"artifacts.showIn": "Показать в {{name}}",
 	"artifacts.zoom": "Масштаб",
 	"artifacts.zoomIn": "Увеличить",

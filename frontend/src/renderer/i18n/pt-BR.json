@@ -2885,6 +2885,7 @@
 	"artifacts.previous": "Artefato anterior",
 	"artifacts.next": "Próximo artefato",
 	"artifacts.sourceTooLarge": "O código-fonte desta página é grande demais para ser exibido ({{size}}).",
+	"artifacts.sourceTooLargeUnsized": "O código-fonte desta página é grande demais para ser exibido.",
 	"artifacts.showIn": "Mostrar no {{name}}",
 	"artifacts.zoom": "Zoom",
 	"artifacts.zoomIn": "Aumentar zoom",
