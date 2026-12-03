@@ -66,15 +66,15 @@ func run(root string, check bool, basePath string) error {
 		return nil
 	}
 	for _, out := range outputs {
-		content := renderTS(reg.entries(out.digit))
-		if !out.ts {
-			content = renderGo(reg.entries(out.digit)) + reg.renderGoCauses(out.digit)
+		render := renderGo
+		if out.ts {
+			render = renderTS
 		}
 		path := filepath.Join(root, out.path)
 		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 			return fmt.Errorf("create %s: %w", filepath.Dir(path), err)
 		}
-		if err := os.WriteFile(path, []byte(content), 0o644); err != nil { //nolint:gosec // G306: a committed source file
+		if err := os.WriteFile(path, []byte(render(reg.entries(out.digit))), 0o644); err != nil { //nolint:gosec // G306: a committed source file
 			return fmt.Errorf("write %s: %w", path, err)
 		}
 	}

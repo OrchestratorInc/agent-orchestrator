@@ -156,20 +156,6 @@ func (cb codebase) validateAreas(p *problems, cbWhere string, shared map[int]sha
 	numbers := map[int]bool{}
 	names := map[string]bool{}
 	constants := map[string]string{}
-	// The cause constants and tables exist only in Go output, so only a
-	// codebase with one reserves their names.
-	goOutput := hasGoOutput(cb.Digit)
-	if goOutput {
-		for _, sc := range shared {
-			constants["Cause"+sc.Name] = "shared cause " + sc.Name
-		}
-	}
-	claim := func(where, name string) {
-		if other, dup := constants[name]; dup {
-			p.addf("%s: constant %s is also produced by %s", where, name, other)
-		}
-		constants[name] = where
-	}
 	for _, a := range cb.Areas {
 		where := fmt.Sprintf("%s area %03d %s", cbWhere, a.Number, a.Name)
 		if a.Number < 1 || a.Number > maxArea {
@@ -195,51 +181,11 @@ func (cb codebase) validateAreas(p *problems, cbWhere string, shared map[int]sha
 			p.addf("%s: places is missing", where)
 		}
 		a.validatePlaces(p, where, shared)
-		a.validateAreaCauses(p, where)
 		for _, e := range entriesOf(cb.Digit, a, shared) {
-			claim(where, e.Name)
-		}
-		if !goOutput {
-			continue
-		}
-		for _, c := range areaCauses(a) {
-			claim(where, a.Name+"Cause"+c.Name)
-		}
-		for _, pl := range a.Places {
-			if pl.Status != statusRetired {
-				claim(where, a.Name+pl.Name+"Causes")
+			if other, dup := constants[e.Name]; dup {
+				p.addf("%s: constant %s is also produced by %s", where, e.Name, other)
 			}
-		}
-	}
-}
-
-// hasGoOutput reports whether the codebase with this digit is written to Go.
-func hasGoOutput(digit int) bool {
-	for _, out := range outputs {
-		if out.digit == digit && !out.ts {
-			return true
-		}
-	}
-	return false
-}
-
-// validateAreaCauses keeps an area's own causes the same at every place: a
-// name has one number and a number one name, so each becomes one constant.
-func (a area) validateAreaCauses(p *problems, areaWhere string) {
-	numbers := map[string]int{}
-	names := map[int]string{}
-	for _, pl := range a.Places {
-		for _, c := range pl.Causes {
-			if c.Shared || c.Name == "" {
-				continue
-			}
-			if n, ok := numbers[c.Name]; ok && n != c.Number {
-				p.addf("%s: cause %s is %02d at one place and %02d at another", areaWhere, c.Name, n, c.Number)
-			}
-			if name, ok := names[c.Number]; ok && name != c.Name {
-				p.addf("%s: cause %02d is %s at one place and %s at another", areaWhere, c.Number, name, c.Name)
-			}
-			numbers[c.Name], names[c.Number] = c.Number, c.Name
+			constants[e.Name] = where
 		}
 	}
 }
