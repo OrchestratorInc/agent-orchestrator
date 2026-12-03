@@ -195,9 +195,11 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 	}, [orgId, sessionId]);
 
 	// Reads overlap (the polls, a worker-up read, a resume's follow-up) and may
-	// answer out of order: only the newest one started is applied, so an older
-	// row never replaces a newer one.
+	// answer out of order: an answer is applied unless one from a read started
+	// after it already was, so an older row never replaces a newer one, and
+	// reads slower than the poll still land.
 	const sessionRead = useRef(0);
+	const sessionApplied = useRef(0);
 	const loadSession = useCallback(async () => {
 		if (!orgId) return;
 		const requested = `${orgId}/${sessionId}`;
@@ -207,11 +209,12 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 		const ticket = ++sessionRead.current;
 		try {
 			const { session: next } = await client.getSession(orgId, sessionId);
-			if (sessionKeyRef.current !== requested || ticket !== sessionRead.current) return;
+			if (sessionKeyRef.current !== requested || ticket < sessionApplied.current) return;
+			sessionApplied.current = ticket;
 			setSession(next);
 			setError(null);
 		} catch (cause) {
-			if (sessionKeyRef.current !== requested || ticket !== sessionRead.current) return;
+			if (sessionKeyRef.current !== requested || ticket < sessionApplied.current) return;
 			setError(cloudErrorMessage(cause));
 		}
 	}, [client, orgId, sessionId]);

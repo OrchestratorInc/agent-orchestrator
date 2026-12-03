@@ -370,6 +370,21 @@ describe("opening a session whose agent is not connected", () => {
 		expect(chat.session?.runtimeConnected).toBe(true);
 	});
 
+	it("applies a read that answers while a later one is still out", async () => {
+		const { client } = withSession(STARTING);
+		act(() => { renderer = create(<Opened client={client} initial={STARTING} />); });
+		await settle();
+		let answerFirst: (value: { session: CloudSession }) => void = () => {};
+		const getSession = client.getSession as ReturnType<typeof vi.fn>;
+		getSession.mockImplementationOnce(() => new Promise((resolve) => { answerFirst = resolve; }));
+		getSession.mockImplementationOnce(() => new Promise(() => {}));
+		void chat.refresh();
+		void chat.refresh();
+		await act(async () => { answerFirst({ session: SESSION }); });
+		await settle();
+		expect(chat.session?.runtimeConnected).toBe(true);
+	});
+
 	it("keeps the new session's first read when the last session's wake settles late", async () => {
 		const { client, resumeSession } = withSession(STARTING);
 		let settleWake: () => void = () => {};
