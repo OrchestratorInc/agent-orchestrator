@@ -3448,6 +3448,7 @@
 	"displayStatus.reviewing": "리뷰 중",
 	"displayStatus.retryingReview": "리뷰 재시도 중",
 	"displayStatus.draft": "초안",
+	"displayStatus.waitingOnCI": "CI 대기 중",
 	"displayStatus.awaitingReview": "리뷰 대기 중",
 	"displayStatus.reviewFailed": "리뷰 실패",
 	"displayStatus.reviewCancelled": "리뷰 취소됨",

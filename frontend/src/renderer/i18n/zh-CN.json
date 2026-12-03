@@ -3518,6 +3518,7 @@
 	"displayStatus.reviewing": "审查中",
 	"displayStatus.retryingReview": "正在重试审查",
 	"displayStatus.draft": "草稿",
+	"displayStatus.waitingOnCI": "等待 CI",
 	"displayStatus.awaitingReview": "等待审查",
 	"displayStatus.reviewFailed": "审查失败",
 	"displayStatus.reviewCancelled": "审查已取消",

@@ -3448,6 +3448,7 @@
 	"displayStatus.reviewing": "レビュー中",
 	"displayStatus.retryingReview": "レビューを再試行中",
 	"displayStatus.draft": "ドラフト",
+	"displayStatus.waitingOnCI": "CI待ち",
 	"displayStatus.awaitingReview": "レビュー待ち",
 	"displayStatus.reviewFailed": "レビュー失敗",
 	"displayStatus.reviewCancelled": "レビューはキャンセルされました",

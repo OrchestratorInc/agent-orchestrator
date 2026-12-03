@@ -3523,6 +3523,7 @@
 	"displayStatus.reviewing": "Em revisão",
 	"displayStatus.retryingReview": "Tentando revisar novamente",
 	"displayStatus.draft": "Rascunho",
+	"displayStatus.waitingOnCI": "Aguardando CI",
 	"displayStatus.awaitingReview": "Aguardando revisão",
 	"displayStatus.reviewFailed": "Falha na revisão",
 	"displayStatus.reviewCancelled": "Revisão cancelada",

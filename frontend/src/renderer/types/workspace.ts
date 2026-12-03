@@ -196,9 +196,9 @@ export type WorkspaceSession = {
 	scmStatus?: SessionStatus;
 	/**
 	 * Board lane derived by the daemon from durable delivery facts (PR
-	 * lifecycle, review runs, review ownership). `validating` and
-	 * `needs_review` are the same review-feedback loop seen from either side:
-	 * AO turning it, or a person taking the next turn. The board groups by this
+	 * lifecycle, CI, review threads, review runs). `validating` holds work not
+	 * yet ready for a person's approval; `needs_review` holds PRs waiting only
+	 * on a person to approve and merge them. The board groups by this
 	 * and never re-derives a lane from {@link status}. For a daemon too old to
 	 * send one, {@link toKanbanColumn} keeps the placement the status already
 	 * implied rather than inventing a new one.
