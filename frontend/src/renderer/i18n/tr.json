@@ -5951,6 +5951,8 @@
 	"chat.compaction.failed": "Konuşma sıkıştırılamadı",
 	"chat.compaction.stopped": "Durduruldu",
 	"chat.compaction.full": "%{{percent}} dolu",
+	"chat.promptCache.expired": "İstem önbelleğinin süresi doldu. Sonraki mesaj {{tokens}} token'ı yeniden gönderir.",
+	"chat.promptCache.dismiss": "Kapatın",
 	"artifactComments.button": "Yorumlar",
 	"artifactComments.buttonCount": "Yorumlar, {{n}} açık",
 	"artifactComments.title": "Yorumlar",

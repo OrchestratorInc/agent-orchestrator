@@ -5971,6 +5971,8 @@
 	"chat.compaction.failed": "会話を圧縮できませんでした",
 	"chat.compaction.stopped": "停止しました",
 	"chat.compaction.full": "{{percent}}% 使用",
+	"chat.promptCache.expired": "プロンプトキャッシュの有効期限が切れました。次のメッセージで {{tokens}} トークンを再送信します。",
+	"chat.promptCache.dismiss": "閉じる",
 	"artifactComments.button": "コメント",
 	"artifactComments.buttonCount": "コメント、未解決 {{n}} 件",
 	"artifactComments.title": "コメント",

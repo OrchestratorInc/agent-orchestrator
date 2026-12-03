@@ -10543,6 +10543,51 @@ paths:
       summary: List the models the provider offers for a chat session
       tags:
       - conversations
+  /api/v1/sessions/{sessionId}/conversation/prompt-cache:
+    get:
+      operationId: getSessionConversationPromptCache
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersConversationPromptCacheResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read the agent's prompt cache for a chat session
+      tags:
+      - conversations
   /api/v1/sessions/{sessionId}/conversation/prompt-suggestion:
     post:
       operationId: suggestSessionConversationPrompt
@@ -21801,6 +21846,31 @@ components:
       - extensionBundled
       - hostPath
       - channels
+      type: object
+    ControllersConversationPromptCacheResponse:
+      properties:
+        compactThreshold:
+          format: int64
+          type: integer
+        contextTokens:
+          format: int64
+          type: integer
+        expired:
+          type: boolean
+        expiresAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        offerCompact:
+          type: boolean
+        requestId:
+          type: string
+      required:
+      - expired
+      - contextTokens
+      - compactThreshold
+      - offerCompact
       type: object
     ControllersConversationTurnArtifactResponse:
       properties:

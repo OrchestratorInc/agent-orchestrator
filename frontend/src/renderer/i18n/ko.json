@@ -5971,6 +5971,8 @@
 	"chat.compaction.failed": "대화를 압축하지 못했습니다",
 	"chat.compaction.stopped": "중지됨",
 	"chat.compaction.full": "{{percent}}% 사용",
+	"chat.promptCache.expired": "프롬프트 캐시가 만료되었습니다. 다음 메시지에서 {{tokens}} 토큰을 다시 보냅니다.",
+	"chat.promptCache.dismiss": "닫기",
 	"artifactComments.button": "댓글",
 	"artifactComments.buttonCount": "댓글, 열린 항목 {{n}}개",
 	"artifactComments.title": "댓글",

@@ -152,6 +152,7 @@ func (c *ConversationsController) Register(r chi.Router) {
 	r.Post("/sessions/{sessionId}/conversation/turns/{turnId}/queue/edit", c.editQueuedTurn)
 	r.Post("/sessions/{sessionId}/conversation/queue/reorder", c.reorderQueuedTurns)
 	r.Post("/sessions/{sessionId}/conversation/compact", c.compact)
+	r.Get("/sessions/{sessionId}/conversation/prompt-cache", c.promptCache)
 	r.Post("/agents/{agent}/chat/prewarm", c.prewarmAgent)
 	r.Get("/agents/chat/unavailable", c.unavailableChatAgents)
 	r.Get("/agents/chat/permission-modes", c.chatPermissionModes)
@@ -738,6 +739,33 @@ func (c *ConversationsController) compact(w http.ResponseWriter, r *http.Request
 		TokensBefore: result.TokensBefore,
 		TokensAfter:  result.TokensAfter,
 	})
+}
+
+// promptCacheReader reads a live chat's prompt cache.
+type promptCacheReader interface {
+	PromptCache(ctx context.Context, session domain.SessionID) (chatsvc.PromptCacheStatus, error)
+}
+
+func (c *ConversationsController) promptCache(w http.ResponseWriter, r *http.Request) {
+	reader, ok := c.Svc.(promptCacheReader)
+	if c.Svc == nil || !ok {
+		apispec.NotImplemented(w, r, "GET", "/api/v1/sessions/{sessionId}/conversation/prompt-cache")
+		return
+	}
+	status, err := reader.PromptCache(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")))
+	if err != nil {
+		writeConversationError(w, r, err)
+		return
+	}
+	response := ConversationPromptCacheResponse{
+		RequestID: status.RequestID, Expired: status.Expired, ContextTokens: status.ContextTokens,
+		CompactThreshold: status.CompactThreshold, OfferCompact: status.OfferCompact,
+	}
+	if !status.ExpiresAt.IsZero() {
+		expiresAt := status.ExpiresAt.UTC()
+		response.ExpiresAt = &expiresAt
+	}
+	envelope.WriteJSON(w, http.StatusOK, response)
 }
 
 // chatPrewarmer runs an agent's Chat readiness check ahead of need.

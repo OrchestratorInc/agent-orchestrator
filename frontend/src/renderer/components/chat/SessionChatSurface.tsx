@@ -67,6 +67,7 @@ import { ComposerErrorNotice, switchEffort, type PendingAgentSwitch } from "./Ag
 import { AGENT_SWITCH_FAILED } from "../../lib/composer-send-failure";
 import { SessionBackgroundTasks } from "../BackgroundTasks";
 import { SessionRestoreComposerRow } from "../SessionRestoreComposerRow";
+import { PromptCacheCompactRow } from "./PromptCacheCompactRow";
 import type { BackgroundTask } from "../../hooks/useBackgroundTasks";
 import { useUiStore } from "../../stores/ui-store";
 import { useTranscriptTiming } from "../../lib/performance-telemetry";
@@ -792,11 +793,28 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// fade): they played when it was on screen.
 	const surfaceRef = useRef<HTMLDivElement>(null);
 	useQuietReveal(surfaceRef);
+	// Claude's prompt cache is readable; offer to compact once it lapses over a large context.
+	const lastTurn = snapshot?.turns.at(-1);
+	const promptCacheKey = `${lastTurn?.id ?? ""}:${lastTurn?.state ?? ""}:${snapshot?.compactedAt ?? ""}:${snapshot?.controller.state ?? ""}`;
+	const promptCacheReadable = snapshot?.harness === "claude-code" && snapshot.controller.state === "ready" &&
+		!currentTurn && sessionIsActive(session) && !newWorkDisabled && !savedCopy;
+	// commands.compact is new each render; the row keeps one function so the notice stays memoized.
+	const compactCommand = useRef(commands.compact);
+	compactCommand.current = commands.compact;
+	const compactFromRow = useCallback(() => compactCommand.current(), []);
 	const composerNotice = useMemo(
 		() => (
 			<>
 				<SessionBackgroundTasks session={session} hostId={hostId} onOpenTask={openBackgroundTask} />
 				<SessionRestoreComposerRow key={`restore-row-${session.id}`} session={session} hostId={hostId} readOnly={newWorkDisabled || savedCopy} />
+				<PromptCacheCompactRow
+					key={`prompt-cache-row-${session.id}`}
+					sessionId={session.id}
+					hostId={hostId}
+					enabled={promptCacheReadable}
+					refreshKey={promptCacheKey}
+					onCompact={compactFromRow}
+				/>
 				{interfaceSwitch?.errorNotice ?? (switchError ? (
 					<ComposerErrorNotice
 						title={t("agentSwitch.couldNotSwitch")}
@@ -818,6 +836,9 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			openBackgroundTask,
 			newWorkDisabled,
 			savedCopy,
+			promptCacheReadable,
+			promptCacheKey,
+			compactFromRow,
 			interfaceSwitch?.errorNotice,
 			switchError,
 			clearSwitchError,

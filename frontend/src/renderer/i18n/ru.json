@@ -6281,6 +6281,8 @@
 	"chat.compaction.failed": "Не удалось сжать переписку",
 	"chat.compaction.stopped": "Остановлено",
 	"chat.compaction.full": "Заполнено на {{percent}}%",
+	"chat.promptCache.expired": "Кэш промпта истёк. Следующее сообщение заново отправит {{tokens}} токенов.",
+	"chat.promptCache.dismiss": "Скрыть",
 	"device.loading": "Загрузка устройств…",
 	"device.unavailable": "Поддержка устройств недоступна.",
 	"device.offLive": "{{name}} выключено",
