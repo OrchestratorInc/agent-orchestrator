@@ -140,11 +140,9 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// Actions taken while the machine's route is checked again (after a return
 	// to the app, or a re-race) wait for it rather than failing.
 	const conversation = useMobileConversation(config, machine, session.id, { waitForConnection });
-	// When the conversation may draw during the push: an uncached one is held
-	// until the slide settles (see `awaitingConversation`), a small cached one
-	// mounts its timeline a frame after the push starts, a large cached one once
-	// the slide settles. See useChatPushTiming.
-	const { holdArrivingSnapshot, timelineMounted } = useChatPushTiming(conversation.snapshot);
+	// The transcript mounts a frame after the push starts, or at once on a page
+	// opened under the launch. See useChatPushTiming.
+	const timelineMounted = useChatPushTiming();
 	// Opening a hibernated chat wakes it, and only the lease request says when.
 	// The catalog is asked for again too if it has none of its own yet: a page
 	// cached as ready loads it before the wake, and that load can fail unseen.
@@ -367,7 +365,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// conversation stays readable behind a banner, dismissed requests included.
 	const switchCardShown = mobileInterfaceTransitionStoppingSource(interfaceSwitch.transition) || handoff.pending;
 	// Opening the session is timed until its messages are drawn and not covered by the switch card.
-	useSessionContentShown(Boolean(conversation.snapshot) && !holdArrivingSnapshot && timelineMounted && !conversation.unavailable && !switchCardShown);
+	useSessionContentShown(Boolean(conversation.snapshot) && timelineMounted && !conversation.unavailable && !switchCardShown);
 	// The usage sheet follows the conversation while it is up: the numbers move
 	// with every turn.
 	const latestSnapshot = useRef<ConversationSnapshot | undefined>(conversation.snapshot);
@@ -956,13 +954,9 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		return <Failure><EmptyState icon="warning" iconColor={t.red} title="Session failed to start" message={failedStart} action={recoverable ? <Button title="Retry" icon="refresh" loading={resuming} onPress={() => void resume()} /> : undefined} /></Failure>;
 	}
 	// A session that is still starting shows its checklist straight away rather than a bare spinner.
-	// A conversation that arrives while the page is still sliding in waits for
-	// the slide to finish: mounting the timeline mid-push stalled the UI thread
-	// for hundreds of milliseconds, so the slide froze and then jumped to its
-	// end. One already cached renders the page at once and its timeline after:
-	// a frame later if small, once the slide settles if large (see
-	// useChatPushTiming).
-	const awaitingConversation = (conversation.loading && !conversation.snapshot) || holdArrivingSnapshot;
+	// A conversation that arrives while the page is still sliding in is drawn as
+	// it arrives (see useChatPushTiming).
+	const awaitingConversation = conversation.loading && !conversation.snapshot;
 	if (awaitingConversation && startupView && !startupView.failed) {
 		return <View style={[styles.startupLoading, { paddingTop: space.md + headerOverlap }]}><SessionStartupStatus startup={startupView} /></View>;
 	}

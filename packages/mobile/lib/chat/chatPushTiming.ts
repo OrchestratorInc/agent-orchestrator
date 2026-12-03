@@ -1,53 +1,33 @@
 import { useState } from "react";
+import { launchFrameShown } from "../launchFrame";
 import { useAfterPush } from "../useAfterPush";
-import { usePushSettled } from "../usePushSettled";
-import type { ConversationSnapshot } from "./types";
 
 /**
- * Rows (`snapshot.items`) above which a cached transcript waits for the push to
- * settle instead of mounting a frame after it starts.
+ * When the chat page may mount its transcript.
  *
- * A chat's live page holds at most `CHAT_INITIAL_PAGE_SIZE` (50, in api.ts)
- * rows, and that is all a cache holds until history is paged in, 200 rows a
- * page. The `useAfterPush` timings (page committed ~40 ms after the tap,
- * transcript mounted ~80 ms) were taken on ordinary chat opens, so a cache of
- * about that size is the measured case. Twice the live page leaves room for a
- * short conversation's whole history, and any cache holding a full history
- * page (250 rows or more) waits for the slide.
- * A plain number, not imported: api.ts would pull the network client into this
- * hook.
- */
-export const LARGE_CACHED_TRANSCRIPT_ROWS = 100;
-
-type Opened = "uncached" | "small" | "large";
-
-/**
- * When the chat page may draw its conversation, judged by what the page opened
- * with, so a snapshot arriving or growing later never moves the rule.
+ * - Under the launch (the app's first frame is not drawn yet: a launch that
+ *   reopens the chat it was closed in, a notification, a link): at once. Nothing
+ *   slides, and no `transitionEnd` ever arrives to wait for.
+ * - Pushed: one frame after the push starts (`useAfterPush`), so the page's
+ *   frame (header, composer) commits first and the slide starts at once.
  *
- * - Uncached: the page shows "Loading conversation…" and a snapshot that
- *   arrives mid-slide is held (`holdArrivingSnapshot`) until the slide settles
- *   (`usePushSettled`).
- * - Cached and small: the timeline mounts one frame after the push starts
- *   (`useAfterPush`), so the slide starts at once and the rows are ready long
- *   before it ends.
- * - Cached and large (over `LARGE_CACHED_TRANSCRIPT_ROWS`): the header and
- *   composer draw at once, and the timeline waits for the slide to settle, since
- *   mounting that many rows mid-slide stalls the UI thread and the slide jumps
- *   to its end.
+ * The transcript's size does not move the rule, and a conversation that arrives
+ * mid-slide (the page saved on the phone, a fast first read) is drawn as it
+ * arrives. Both used to wait for the slide to end, on the reasoning that a
+ * large mount stalls the slide on the UI thread. The list mounts its four
+ * newest rows and then four more per batch whatever the transcript holds, so
+ * that cost is the same for every size, and the wait was most of what opening a
+ * chat took: nearly every real transcript counted as large (a page of 50
+ * messages carries its tool activity too, well past the 100-row limit).
+ *
+ * Measured on Release builds, tap to transcript laid out (medians): iOS 698 →
+ * 246 ms from the saved page and 648 → 214 ms from memory; Android 746 → 360 ms
+ * and 406 → 189 ms, with fewer janky frames and fewer slow UI-thread frames
+ * over the push than waiting gave (the pop-in after the slide was the jank).
+ * The same held for a transcript with 185 tool activities.
  */
-export function useChatPushTiming(snapshot: ConversationSnapshot | undefined): {
-	holdArrivingSnapshot: boolean;
-	timelineMounted: boolean;
-} {
-	const pushSettled = usePushSettled();
+export function useChatPushTiming(): boolean {
 	const pushed = useAfterPush();
-	const [opened] = useState<Opened>(() => {
-		if (!snapshot) return "uncached";
-		return snapshot.items.length > LARGE_CACHED_TRANSCRIPT_ROWS ? "large" : "small";
-	});
-	return {
-		holdArrivingSnapshot: opened === "uncached" && !pushSettled && Boolean(snapshot),
-		timelineMounted: opened === "large" ? pushSettled : pushed,
-	};
+	const [underLaunch] = useState(() => !launchFrameShown());
+	return underLaunch || pushed;
 }

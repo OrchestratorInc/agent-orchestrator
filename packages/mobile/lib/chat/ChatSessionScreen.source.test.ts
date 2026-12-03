@@ -84,7 +84,7 @@ describe("active turn controls", () => {
 		expect(screenSource).toContain("onRetry: recoverable ? retryStart : undefined");
 		expect(screenSource).toContain('action={!recoverable ? undefined : resuming ? "Retrying…" : "Retry"}');
 		// A starting session shows its checklist while the conversation loads, not a bare spinner.
-		expect(screenSource).toContain("const awaitingConversation = (conversation.loading && !conversation.snapshot) || holdArrivingSnapshot;");
+		expect(screenSource).toContain("const awaitingConversation = conversation.loading && !conversation.snapshot;");
 		expect(screenSource).toContain("if (awaitingConversation && startupView && !startupView.failed) {");
 		expect(screenSource).toContain("<SessionStartupStatus startup={startupView} />");
 		// While the checklist reports setup, the yellow "Starting the agent…" banner stands down.
