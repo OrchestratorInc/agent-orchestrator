@@ -1,5 +1,6 @@
 import { EXIT_FEEDBACK_EVENTS, EXIT_FEEDBACK_TIMEOUT_MS, sanitizeExitFeedbackProperties, type ExitFeedbackVersion } from "../shared/exit-feedback";
 import { sanitizeSensitiveString } from "../shared/telemetry-text";
+import { cloudEnvironment } from "../shared/cloud-environment";
 
 /** Spent the moment the dialog appears, whatever the outcome. Lives in the AO data dir. */
 export const EXIT_FEEDBACK_MARKER = "exit_feedback_shown";
@@ -308,11 +309,13 @@ const CONTEXT_KEYS = new Set([
 	"release_channel", "version_channel", "build_mode", "telemetry_schema_version", "experiment_cohort",
 	"arch", "install_source", "installed_at", "is_ci", "is_container", "days_since_install",
 	"lifetime_sessions", "is_signed_in", "github_actor", "ao_cloud_user_id", "cloud_org_kind",
-	"cloud_billing_mode", "cloud_org_id_hash",
+	"cloud_billing_mode", "cloud_org_id_hash", "cloud_environment",
 ]);
 const MAX_CONTEXT_STRING = 256;
 
-function contextValue(value: unknown): unknown {
+function contextValue(value: unknown, key: string): unknown {
+	// A fixed vocabulary, never a URL.
+	if (key === "cloud_environment") return cloudEnvironment(value);
 	if (typeof value === "string") return sanitizeSensitiveString(value).slice(0, MAX_CONTEXT_STRING);
 	if (typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))) return value;
 	return undefined;
@@ -340,7 +343,7 @@ export function validateExitFeedbackEvent(input: unknown, projectKey: string): R
 	const properties: Record<string, unknown> = {};
 	for (const [key, value] of Object.entries(received)) {
 		if (!CONTEXT_KEYS.has(key) && !key.startsWith("$")) continue;
-		const safe = contextValue(value);
+		const safe = contextValue(value, key);
 		if (safe !== undefined) properties[key] = safe;
 	}
 	Object.assign(properties, feedback);

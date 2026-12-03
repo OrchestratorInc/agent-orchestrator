@@ -54,6 +54,8 @@ type Identity struct {
 	// persistFailed is set while the last SetCloudUserID could not persist.
 	persistFailed bool
 	githubLogin   string
+	// cloudEnvironment is the desktop's cloud_environment, "" until handed off.
+	cloudEnvironment string
 }
 
 // NewIdentity loads (or creates) the install ID under dataDir.
@@ -269,6 +271,26 @@ func (i *Identity) SetGitHubLogin(login string) {
 	i.mu.Lock()
 	i.githubLogin = login
 	i.mu.Unlock()
+}
+
+// SetCloudEnvironment implements ports.TelemetryIdentityStore. Only the fixed
+// vocabulary is kept; the desktop derives the value and never sends the URL.
+func (i *Identity) SetCloudEnvironment(env string) error {
+	if !ports.ValidCloudEnvironment(env) {
+		return ports.ErrInvalidCloudEnvironment
+	}
+	i.mu.Lock()
+	i.cloudEnvironment = env
+	i.mu.Unlock()
+	return nil
+}
+
+// CloudEnvironment is the cloud_environment the desktop handed off, or ""
+// before it has (a daemon started without the desktop never learns it).
+func (i *Identity) CloudEnvironment() string {
+	i.mu.RLock()
+	defer i.mu.RUnlock()
+	return i.cloudEnvironment
 }
 
 // Snapshot implements ports.TelemetryIdentityStore. Opted-out installs report

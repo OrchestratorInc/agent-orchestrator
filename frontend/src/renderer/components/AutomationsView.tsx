@@ -1373,6 +1373,8 @@ function AutomationFormDialog({
 			? null
 			: {
 					project_id: projectId,
+					// A cloud project's key is unsalted; a local one's is salted per install.
+					...(isCloud ? { cloud_project: true } : {}),
 					// Telemetry still files Weekdays under custom, where it lived before it was a preset.
 					...(calling ? {} : { schedule_preset: schedule.preset === "weekdays" ? "custom" : schedule.preset }),
 					prompt_length_bucket: automationPromptLengthBucket(prompt.trim()),

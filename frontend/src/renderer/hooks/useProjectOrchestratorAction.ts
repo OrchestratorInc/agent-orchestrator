@@ -130,6 +130,7 @@ export function useProjectOrchestratorAction({
 			void captureRendererException(cause, {
 				source: "orchestrator-open", operation: "open_orchestrator",
 				surface: sessionId ? "session_detail" : "project_board", project_id: projectId,
+				cloud_project: !hostId && project?.kind === CLOUD_PROJECT_KIND,
 			});
 		},
 	});
@@ -141,6 +142,7 @@ export function useProjectOrchestratorAction({
 		void addRendererExceptionStep("Orchestrator open requested", {
 			source: "orchestrator-open", operation: "open_orchestrator",
 			surface: sessionId ? "session_detail" : "project_board", project_id: projectId,
+			cloud_project: !hostId && project?.kind === CLOUD_PROJECT_KIND,
 		});
 		if (resumableOrchestrator) {
 			mutation.mutate(mode);

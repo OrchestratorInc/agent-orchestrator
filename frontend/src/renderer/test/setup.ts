@@ -313,6 +313,7 @@ if (typeof window !== "undefined") {
 			getAnalyticsOptOut: async () => false,
 			setAnalyticsOptOut: async (optedOut: boolean) => optedOut,
 			onAnalyticsOptOut: () => () => undefined,
+			onCloudEnvironment: () => () => undefined,
 			setCloudUser: async () => false,
 			setPlan: async () => false,
 			getGithubLogin: async () => null,

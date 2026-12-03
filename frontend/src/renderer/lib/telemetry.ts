@@ -18,6 +18,7 @@ import { isWebDistinctId } from "../../shared/cloud-account";
 import { DEFAULT_POSTHOG_HOST, DEFAULT_POSTHOG_PROJECT_KEY } from "../../shared/posthog-config";
 import { EDITOR_IDS } from "../../shared/editor-handoff";
 import { cloudPlan as cloudPlanValue, isPaidCloudPlan, type CloudPlan } from "../../shared/cloud-plan";
+import { cloudEnvironment, type CloudEnvironment } from "../../shared/cloud-environment";
 import type { TelemetryInstallContext } from "../../shared/telemetry";
 import { captureExceptionToSentry, initSentry } from "./sentry";
 import { reserveException } from "./reported-errors";
@@ -127,6 +128,44 @@ export function reserveCapture(name: string, now = Date.now()): boolean {
 // feature), so several can land in the same minute at launch. Only the daily
 // ceiling applies to them.
 const DAILY_SLOT_EVENTS = new Set(["ao.surfaces.viewed", "ao.features.first_used", "ao.ui.rage_clicked"]);
+
+// Session lifecycle events each describe one session's start, so the
+// per-minute cap would drop a heavy user's real burst of orchestrator starts.
+// They are instead sent once per session (a repeat, such as opening an
+// orchestrator that is already running, is dropped) under a higher daily
+// ceiling, matching the daemon's RateLimitedSink.UseSessionLifecycle. One that
+// names no session (a start that failed before its session existed) cannot be
+// deduplicated, so it keeps the per-minute cap like any error stream.
+export const SESSION_LIFECYCLE_EVENTS = new Set(["ao.orchestrators.spawned", "ao.orchestrators.spawn_failed"]);
+export const SESSION_LIFECYCLE_EVENTS_PER_NAME_PER_DAY = 2_000;
+// A week covers a session that is opened again days after it started.
+const SESSION_DEDUPE_RETENTION_MS = 7 * DAY_MS;
+const sessionLifecycleKeys = new Map<string, number>();
+let sessionLifecyclePrunedAt = 0;
+
+/**
+ * Reserves a session lifecycle capture. sessionKey is the event's
+ * session_id_hash: with one, a repeat for the same session is dropped and no
+ * per-minute cap applies; without one, the per-minute cap
+ * (EVENTS_PER_NAME_PER_MINUTE) applies. Both share the session daily ceiling.
+ */
+export function reserveSessionLifecycleCapture(name: string, sessionKey: unknown, now = Date.now()): boolean {
+	if (typeof sessionKey !== "string" || sessionKey === "") {
+		if (!reserveWindow(minuteWindows, name, now, MINUTE_MS, EVENTS_PER_NAME_PER_MINUTE)) return false;
+		return reserveWindow(dayWindows, name, now, DAY_MS, SESSION_LIFECYCLE_EVENTS_PER_NAME_PER_DAY);
+	}
+	const key = `${name}\u0000${sessionKey}`;
+	if (sessionLifecycleKeys.has(key)) return false;
+	if (!reserveWindow(dayWindows, name, now, DAY_MS, SESSION_LIFECYCLE_EVENTS_PER_NAME_PER_DAY)) return false;
+	sessionLifecycleKeys.set(key, now);
+	if (now - sessionLifecyclePrunedAt >= 60 * MINUTE_MS) {
+		sessionLifecyclePrunedAt = now;
+		for (const [seen, at] of sessionLifecycleKeys) {
+			if (now - at >= SESSION_DEDUPE_RETENTION_MS) sessionLifecycleKeys.delete(seen);
+		}
+	}
+	return true;
+}
 
 type PendingUpdateDay = { day: string; failure_count: number };
 
@@ -370,7 +409,28 @@ export function withTelemetryContext(properties: TelemetryProperties): Telemetry
 	// Anonymous until an AO Cloud sign-in identifies this install. Once signed in
 	// the flag is left to the SDK, which processes the identified person.
 	const currentAge = installTimestampMs === undefined ? undefined : Math.floor((Date.now() - installTimestampMs) / 86_400_000);
-	return { ...telemetryContext, ...cloudContext, ...properties, ...(currentAge === undefined || currentAge < 0 ? {} : { days_since_install: currentAge }), is_signed_in: cloudUser !== null, ...(cloudUser ? {} : { $process_person_profile: false }), install_id: installId };
+	return { ...telemetryContext, ...cloudContext, ...properties, ...(currentAge === undefined || currentAge < 0 ? {} : { days_since_install: currentAge }), is_signed_in: cloudUser !== null, ...(cloudUser ? {} : { $process_person_profile: false }), ...cloudEnvironmentProperties(), install_id: installId };
+}
+
+// Which AO Cloud this app is configured for (shared/cloud-environment.ts):
+// production, other or none, never the URL. Electron main derives it and hands
+// it over on the telemetry bootstrap and, when it changes or is learned after
+// launch, through setCloudEnvironmentContext. Absent until known.
+let currentCloudEnvironment: CloudEnvironment | undefined;
+// A value main sent after launch is newer than the bootstrap's.
+let cloudEnvironmentUpdated = false;
+
+function cloudEnvironmentProperties(): TelemetryProperties {
+	return currentCloudEnvironment ? { cloud_environment: currentCloudEnvironment } : {};
+}
+
+/** Applies cloud_environment from main to every later event and to the PostHog super properties. */
+export function setCloudEnvironmentContext(value: unknown): void {
+	const environment = cloudEnvironment(value);
+	if (!environment) return;
+	cloudEnvironmentUpdated = true;
+	currentCloudEnvironment = environment;
+	if (posthogReady && !analyticsOptedOut) posthog.register(cloudEnvironmentProperties());
 }
 
 // Who this install is. The GitHub login and AO Cloud user ID ride every event as
@@ -399,6 +459,7 @@ function registerBaseProperties(): void {
 		surface: "renderer",
 		...(githubLogin ? { github_actor: githubLogin } : {}),
 		...(cloudUser ? { ao_cloud_user_id: cloudUser.id } : {}),
+		...cloudEnvironmentProperties(),
 	});
 }
 
@@ -878,6 +939,83 @@ export async function hashedTelemetryID(value: unknown): Promise<string | undefi
 	return sha256Hex(trimmed);
 }
 
+/** project_key's length in hex characters: the whole digest, as session_id_hash. */
+const PROJECT_KEY_LENGTH = 64;
+const PROJECT_KEY_PATTERN = /^[0-9a-f]{64}$/;
+
+function asProjectKey(digest: string | undefined): string | undefined {
+	const key = digest?.slice(0, PROJECT_KEY_LENGTH);
+	return key && PROJECT_KEY_PATTERN.test(key) ? key : undefined;
+}
+
+/**
+ * project_key groups one project's events under one value whichever process
+ * sent them. Its form depends on where the project lives, and
+ * contracts/telemetry/project-key.json pins both:
+ *
+ * - An AO Cloud project's ID is a random UUID, so its key is the unsalted
+ *   SHA-256 hex digest of the trimmed ID (this function), which AO Cloud
+ *   computes the same way to join its server-side events.
+ * - A local project's ID is its lowercased folder name, which a dictionary of
+ *   public repository names would reverse, so its key is salted with the
+ *   install ID (localProjectKey).
+ */
+export async function cloudProjectKey(projectId: unknown): Promise<string | undefined> {
+	return asProjectKey(await hashedTelemetryID(projectId));
+}
+
+/**
+ * A local project's project_key: the SHA-256 hex digest of the trimmed install
+ * ID, a colon and the trimmed project ID, exactly as the daemon computes it
+ * (projectKey in adapters/telemetry). Keyed by the install, it cannot be
+ * reversed with a dictionary or joined across installs. None without an
+ * install ID: a local project never falls back to the unsalted form.
+ */
+export async function localProjectKey(salt: unknown, projectId: unknown): Promise<string | undefined> {
+	if (typeof salt !== "string" || typeof projectId !== "string") return undefined;
+	const install = salt.trim();
+	const id = projectId.trim();
+	if (!install || !id) return undefined;
+	return asProjectKey(await sha256Hex(`${install}:${id}`));
+}
+
+/**
+ * The install ID that salts a local project's key. It arrives with the
+ * telemetry bootstrap, so an event sanitized while init is in flight waits for
+ * it; with no init under way there is no salt and the event carries no key.
+ */
+async function projectKeySalt(): Promise<string> {
+	if (!installId && initPromise) await initPromise;
+	return installId;
+}
+
+/**
+ * Whether an event's project_id names an AO Cloud project. The cloud events
+ * always do; an event a local or a cloud project can send (a task, a session
+ * kill, a project removal, an exception) says so with `cloud_project: true`,
+ * which is read here and never exported. Anything else is a local project.
+ */
+function namesCloudProject(properties?: TelemetryProperties): boolean {
+	return properties?.cloud_project === true;
+}
+
+/**
+ * The project hashes an event carries: project_id_hash, kept for continuity
+ * (the unsalted digest in the renderer), and project_key beside it, in the
+ * form for a cloud or a local project.
+ */
+async function projectHashProperties(projectId: unknown, cloud: boolean): Promise<TelemetryProperties> {
+	const hash = await hashedTelemetryID(projectId);
+	if (!hash) return {};
+	const key = cloud ? await cloudProjectKey(projectId) : await localProjectKey(await projectKeySalt(), projectId);
+	return key ? { project_id_hash: hash, project_key: key } : { project_id_hash: hash };
+}
+
+/** Sets the install ID that salts local project keys, for tests that never run init. */
+export function setTelemetryInstallIdForTest(id: string): void {
+	installId = id;
+}
+
 function sanitizePostHogValue(value: unknown): unknown {
 	if (typeof value === "string") return sanitizeSensitiveString(value);
 	if (Array.isArray(value)) return value.map((item) => sanitizePostHogValue(item));
@@ -922,10 +1060,7 @@ async function sanitizeRendererContextProperties(properties?: TelemetryPropertie
 	if (typeof properties?.unhandled === "boolean") {
 		safe.unhandled = properties.unhandled;
 	}
-	const projectIDHash = await hashedTelemetryID(properties?.project_id);
-	if (projectIDHash) {
-		safe.project_id_hash = projectIDHash;
-	}
+	Object.assign(safe, await projectHashProperties(properties?.project_id, namesCloudProject(properties)));
 	const sessionIDHash = await hashedTelemetryID(properties?.session_id);
 	if (sessionIDHash) {
 		safe.session_id_hash = sessionIDHash;
@@ -986,8 +1121,8 @@ async function sanitizeCloudFunnelProperties(event: string, properties?: Telemet
 		case "ao.renderer.cloud_session_ready":
 		case "ao.renderer.cloud_session_failed": {
 			safe.provider = enumValue(properties?.provider, CLOUD_PROVIDERS, "other");
-			const projectIDHash = await hashedTelemetryID(properties?.project_id);
-			if (projectIDHash) safe.project_id_hash = projectIDHash;
+			// These name AO Cloud projects only.
+			Object.assign(safe, await projectHashProperties(properties?.project_id, true));
 			if (event !== "ao.renderer.cloud_project_created") {
 				safe.session_kind = enumValue(properties?.session_kind, CLOUD_SESSION_KINDS, "other");
 			}
@@ -1166,8 +1301,7 @@ export async function sanitizeRendererProperties(
 		case "ao.sessions.kill_failed":
 		case "ao.settings.saved":
 		case "ao.renderer.settings_save_failed": {
-			const projectIDHash = await hashedTelemetryID(properties?.project_id);
-			if (projectIDHash) safe.project_id_hash = projectIDHash;
+			Object.assign(safe, await projectHashProperties(properties?.project_id, namesCloudProject(properties)));
 			if ((event === "ao.tasks.create_failed" || event === "ao.tasks.created") && properties?.scope === "standalone") {
 				safe.scope = "standalone";
 			}
@@ -1177,8 +1311,7 @@ export async function sanitizeRendererProperties(
 		case "ao.renderer.cloud_orchestrator_spawn_failed": {
 			// Cloud orchestrator spawns are the adoption signal for the hosted
 			// offering's core loop; only a hashed project id rides along.
-			const cloudProjectIDHash = await hashedTelemetryID(properties?.project_id);
-			if (cloudProjectIDHash) safe.project_id_hash = cloudProjectIDHash;
+			Object.assign(safe, await projectHashProperties(properties?.project_id, true));
 			break;
 		}
 		case "ao.renderer.cloud_workers_viewed":
@@ -1193,8 +1326,12 @@ export async function sanitizeRendererProperties(
 			break;
 		case "ao.orchestrators.spawned":
 		case "ao.orchestrators.spawn_failed": {
-			const projectIDHash = await hashedTelemetryID(properties?.project_id);
-			if (projectIDHash) safe.project_id_hash = projectIDHash;
+			Object.assign(safe, await projectHashProperties(properties?.project_id, namesCloudProject(properties)));
+			// The orchestrator session a spawn answered with. It joins the daemon's
+			// ao.sessions.spawned and keys the once-per-session limit
+			// (reserveSessionLifecycleCapture).
+			const sessionIDHash = await hashedTelemetryID(properties?.session_id);
+			if (sessionIDHash) safe.session_id_hash = sessionIDHash;
 			if (typeof properties?.source === "string" && ORCHESTRATOR_SPAWN_SOURCE_SET.has(properties.source)) safe.source = properties.source;
 			if (event === "ao.orchestrators.spawn_failed") {
 				if (typeof properties?.error_code === "string" && /^[A-Z0-9_]+$/.test(properties.error_code)) safe.error_code = properties.error_code;
@@ -1208,8 +1345,7 @@ export async function sanitizeRendererProperties(
 		case "ao.renderer.automation_create_failed": {
 			// Which kind of automation a prompt describes stays on the machine;
 			// only the schedule shape and a size band ride along.
-			const projectIDHash = await hashedTelemetryID(properties?.project_id);
-			if (projectIDHash) safe.project_id_hash = projectIDHash;
+			Object.assign(safe, await projectHashProperties(properties?.project_id, namesCloudProject(properties)));
 			if (typeof properties?.schedule_preset === "string" && AUTOMATION_SCHEDULE_PRESET_SET.has(properties.schedule_preset)) {
 				safe.schedule_preset = properties.schedule_preset;
 			}
@@ -1300,8 +1436,8 @@ export async function sanitizeRendererProperties(
 			break;
 		}
 		case "ao.editor.opened": {
-			const projectIDHash = await hashedTelemetryID(properties?.project_id);
-			if (projectIDHash) safe.project_id_hash = projectIDHash;
+			// An editor opens a local checkout, so these name local projects only.
+			Object.assign(safe, await projectHashProperties(properties?.project_id, false));
 			if (typeof properties?.editor_id === "string" && EDITOR_ID_SET.has(properties.editor_id)) {
 				safe.editor_id = properties.editor_id;
 			}
@@ -1311,8 +1447,7 @@ export async function sanitizeRendererProperties(
 			break;
 		}
 		case "ao.renderer.open_in_editor_failed": {
-			const projectIDHash = await hashedTelemetryID(properties?.project_id);
-			if (projectIDHash) safe.project_id_hash = projectIDHash;
+			Object.assign(safe, await projectHashProperties(properties?.project_id, false));
 			break;
 		}
 		case "ao.renderer.session_state_unknown":
@@ -1578,6 +1713,7 @@ export async function initTelemetry(): Promise<boolean> {
 		if (analyticsOptedOut) return false;
 		telemetryContext = buildTelemetryContext(bootstrap.appVersion, bootstrap.platform, channel, bootstrap.install, bootstrap.experimentCohort);
 		installTimestampMs = bootstrap.installTimestampMs;
+		if (!cloudEnvironmentUpdated) currentCloudEnvironment = cloudEnvironment(bootstrap.cloudEnvironment) ?? currentCloudEnvironment;
 		if (bootstrap.daysSinceInstall !== undefined) telemetryContext.days_since_install = bootstrap.daysSinceInstall;
 		if (bootstrap.lifetimeSessions !== undefined) telemetryContext.lifetime_sessions = bootstrap.lifetimeSessions;
 		posthog = await loadPostHog();
@@ -1710,6 +1846,8 @@ export async function captureRendererEvent(event: string, properties?: Record<st
 		if (!reserveRouteViewCapture(telemetryStorage(), surface)) return false;
 	} else if (DAILY_SLOT_EVENTS.has(event)) {
 		if (!reserveWindow(dayWindows, event, Date.now(), DAY_MS, EVENTS_PER_NAME_PER_DAY)) return false;
+	} else if (SESSION_LIFECYCLE_EVENTS.has(event)) {
+		if (!reserveSessionLifecycleCapture(event, sanitizedProperties.session_id_hash)) return false;
 	} else if (event !== "ao.updates.failed" && !reserveCapture(onboardingRateLimitKey(event, sanitizedProperties) ?? event)) {
 		return false;
 	}

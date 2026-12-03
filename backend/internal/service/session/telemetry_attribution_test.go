@@ -321,3 +321,47 @@ func TestKillReportsEndWhenCleanupFailsAfterTermination(t *testing.T) {
 		}
 	}
 }
+
+// A usable start that handed the agent a prompt is timed to its first output;
+// an unprompted start or a retry (no acceptance time) is not.
+func TestSpawnedSessionsWithAPromptAreTimedToFirstOutput(t *testing.T) {
+	sink := &fakeTelemetrySink{}
+	delivery := deliverytelemetry.New(sink, deliveryFakeStore{})
+	svc := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: newFakeStore(), Telemetry: sink, Delivery: delivery})
+	trace := func(prompted bool) *sessionmanager.SpawnTrace {
+		ctx, trace := sessionmanager.WithSpawnTrace(context.Background())
+		sessionmanager.NoteSpawnLaunch(ctx, domain.SessionModeChat, true)
+		sessionmanager.NoteSpawnPrompt(ctx, prompted)
+		return trace
+	}
+	accepted := time.Now().Add(-2 * time.Second)
+	prompted := domain.SessionRecord{ID: "prompted", ProjectID: "my-app", Kind: domain.KindWorker, Harness: domain.HarnessCodex}
+	svc.emitSpawned(prompted, 1, 1, false, false, spawnFacts{createdBy: domain.SessionCreatedByOrchestrator, trace: trace(true), acceptedAt: accepted})
+	idle := domain.SessionRecord{ID: "idle", ProjectID: "my-app", Kind: domain.KindOrchestrator, Harness: domain.HarnessCodex}
+	svc.emitSpawned(idle, 1, 1, false, false, spawnFacts{createdBy: domain.SessionCreatedByUser, trace: trace(false), acceptedAt: accepted})
+	retry := domain.SessionRecord{ID: "retry", ProjectID: "my-app", Kind: domain.KindWorker, Harness: domain.HarnessCodex}
+	svc.emitSpawned(retry, 1, 1, false, false, spawnFacts{createdBy: domain.SessionCreatedByUser, trace: trace(true)})
+	for _, id := range []domain.SessionID{"prompted", "idle", "retry"} {
+		delivery.AgentOutput(id)
+	}
+
+	var outputs []ports.TelemetryEvent
+	for _, ev := range sink.events {
+		if ev.Name == "ao.sessions.first_output" {
+			outputs = append(outputs, ev)
+		}
+	}
+	if len(outputs) != 1 || *outputs[0].SessionID != "prompted" {
+		t.Fatalf("first output events = %#v, want one for the prompted start", outputs)
+	}
+	p := outputs[0].Payload
+	if ms, _ := p["first_output_ms"].(int64); ms < 2000 {
+		t.Fatalf("first_output_ms = %#v, want at least the 2s since acceptance", p["first_output_ms"])
+	}
+	if p["kind"] != "worker" || p["harness"] != "codex" || p["mode"] != "chat" || p["created_by"] != "orchestrator" {
+		t.Fatalf("payload = %#v", p)
+	}
+	if outputs[0].ProjectID == nil || *outputs[0].ProjectID != "my-app" {
+		t.Fatalf("project = %v, want my-app", outputs[0].ProjectID)
+	}
+}

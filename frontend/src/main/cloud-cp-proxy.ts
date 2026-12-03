@@ -110,9 +110,22 @@ export interface CloudCpStreamSender {
 	once(event: "destroyed", listener: () => void): unknown;
 }
 
+/** A main-process request's own options (CloudCpProxy.request). */
+export interface CloudCpInternalRequest {
+	/** Keep host tokens in an account-hosts answer; main uses them itself. */
+	hostTokens?: true;
+	signal?: AbortSignal;
+	/** The account the request is for: its token only, never another's. */
+	userId?: string;
+}
+
 export interface CloudCpProxy {
-	/** internal is for the main process only: renderer requests never carry it. */
-	request(init: unknown, internal?: { hostTokens: true; signal?: AbortSignal }): Promise<CloudCpProxyResponse>;
+	/**
+	 * internal is for the main process only: renderer requests never carry it.
+	 * userId pins the request to that account: when another one is signed in,
+	 * it answers 401 unsent instead of using that account's token.
+	 */
+	request(init: unknown, internal?: CloudCpInternalRequest): Promise<CloudCpProxyResponse>;
 	/** sender is the WebContents that asked: its requests end when it goes away. */
 	requestBinary(init: unknown, sender?: CloudCpBinarySender): Promise<CloudCpProxyBinaryResponse>;
 	/** Abort one of a WebContents' binary requests; another's is never touched. */
@@ -425,11 +438,11 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 		}
 	}
 
-	async function request(init: unknown, internal?: { hostTokens: true; signal?: AbortSignal }): Promise<CloudCpProxyResponse> {
+	async function request(init: unknown, internal?: CloudCpInternalRequest): Promise<CloudCpProxyResponse> {
 		const valid = validateInit(init);
 		const url = await pinnedTargetUrl(valid, options.controlPlaneUrl);
 		const redact = internal?.hostTokens !== true && isAccountHostsUrl(url);
-		const token = await getCloudAccessToken(getDataDir());
+		const token = await getCloudAccessToken(getDataDir(), internal?.userId);
 		// 401-shaped without touching the network, so the renderer client's
 		// standard auth-error path handles signed-out exactly like a server 401.
 		if (token === null || token === "") return unauthorizedResponse();

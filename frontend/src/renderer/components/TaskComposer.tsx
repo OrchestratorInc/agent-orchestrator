@@ -425,10 +425,10 @@ export function useTaskLaunch({ projectId, hostId }: {
 				// new session on the board immediately.
 				seedCreatedFreestyleSession(queryClient, cloudBaseUrl, cloudOrg.id, session);
 				void queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
-				void captureRendererEvent("ao.tasks.created", { project_id: input.projectId });
+				void captureRendererEvent("ao.tasks.created", { project_id: input.projectId, cloud_project: true });
 				return session.id;
 			} catch (err) {
-				void captureRendererEvent("ao.tasks.create_failed", { project_id: input.projectId });
+				void captureRendererEvent("ao.tasks.create_failed", { project_id: input.projectId, cloud_project: true });
 				// Cloud refused a model the account's list lacks: the list the picker
 				// showed is older than Cloud's, so it is read again (the message says why).
 				if (err instanceof CloudCpError && err.code === "MODEL_UNAVAILABLE" && cloudOrg?.id && input.agent) {

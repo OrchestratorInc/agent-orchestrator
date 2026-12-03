@@ -382,6 +382,16 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 		"outcome":              {},
 		"waiting_input_count":  {},
 	},
+	// The start a person waits through: from the spawn being accepted to the
+	// agent's first output (internal/deliverytelemetry/first_output.go).
+	// session_id_hash and project_key come from the event's IDs.
+	"ao.sessions.first_output": {
+		"first_output_ms": {},
+		"kind":            {},
+		"harness":         {},
+		"mode":            {},
+		"created_by":      {},
+	},
 	"ao.sessions.input_wait_started": {
 		"state": {},
 	},
@@ -772,6 +782,11 @@ func (s *PostHogSink) propertiesWithCount(ev ports.TelemetryEvent, lifetimeSessi
 	}
 	if ev.ProjectID != nil && s.ident != nil {
 		props["project_id_hash"] = sha256String(s.ident.InstallID() + ":" + string(*ev.ProjectID))
+		// project_key rides beside project_id_hash, which stays for continuity.
+		// Stamped here from the event's project, never copied from a payload.
+		if key := projectKey(s.ident.InstallID(), string(*ev.ProjectID)); key != "" {
+			props["project_key"] = key
+		}
 	}
 	if ev.SessionID != nil {
 		props["session_id_hash"] = sha256String(string(*ev.SessionID))
@@ -788,6 +803,12 @@ func (s *PostHogSink) propertiesWithCount(ev ports.TelemetryEvent, lifetimeSessi
 		// The durable binding (telemetry_bound_user) restores a sign-in across
 		// restarts, so no binding means not signed in on this install.
 		props["is_signed_in"] = s.ident.Snapshot().CloudUserID != ""
+		// Which AO Cloud the desktop is configured for (production, other or
+		// none), once the desktop has handed it off; never the URL. A payload
+		// cannot set it: this runs after the payload's allowlisted fields.
+		if env := s.ident.CloudEnvironment(); env != "" {
+			props["cloud_environment"] = env
+		}
 	}
 	return props
 }
@@ -1127,6 +1148,30 @@ func writeFileAtomic(path string, data []byte) error {
 func sha256String(raw string) string {
 	sum := sha256.Sum256([]byte(raw))
 	return hex.EncodeToString(sum[:])
+}
+
+// projectKeyLength is project_key's length in hex characters: the whole
+// SHA-256 digest, the same length as session_id_hash.
+const projectKeyLength = 64
+
+// projectKey is a local project's grouping, computed the same way by the
+// daemon and the desktop renderer (localProjectKey in
+// frontend/src/renderer/lib/telemetry.ts), so one project's events group
+// under one value whichever process sent them: the SHA-256 hex digest of the
+// trimmed install ID, a colon and the trimmed project ID. A local project ID
+// is its folder name, which a dictionary of public repository names would
+// reverse, so the key is salted per install: it can be neither reversed nor
+// joined across installs. The daemon only has local projects; AO Cloud
+// projects (random UUIDs) use the unsalted form in the renderer. A blank
+// install or project ID has none (""). contracts/telemetry/project-key.json
+// (localCases) pins the result for both implementations.
+func projectKey(installID, projectID string) string {
+	install := strings.TrimSpace(installID)
+	project := strings.TrimSpace(projectID)
+	if install == "" || project == "" {
+		return ""
+	}
+	return sha256String(install + ":" + project)[:projectKeyLength]
 }
 
 func telemetryLogger(log *slog.Logger) *slog.Logger {

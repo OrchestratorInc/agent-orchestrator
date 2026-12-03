@@ -365,12 +365,16 @@ func mountTelemetry(r chi.Router, cfg config.Config, sink ports.EventSink) {
 }
 
 type telemetryIdentityRequest struct {
-	// Absent leaves the identity alone only when Plan is set; a body with
-	// neither keeps the old meaning, a sign-out.
+	// Absent leaves the identity alone only when Plan or CloudEnvironment is
+	// set; a body with none of them keeps the old meaning, a sign-out.
 	CloudUserID *string `json:"cloudUserId"`
 	// Plan is the install's AO Cloud plan from a fixed vocabulary
 	// (sentryobs.SetPlan), kept in memory for Sentry tags and sampling.
 	Plan *string `json:"plan,omitempty"`
+	// CloudEnvironment is which AO Cloud the desktop is configured for
+	// (ports.ValidCloudEnvironment: production, other or none), kept in memory
+	// and stamped on exported events as cloud_environment. Never the URL.
+	CloudEnvironment *string `json:"cloudEnvironment,omitempty"`
 	// Sequence orders hand-offs from one desktop. A request cannot be recalled
 	// once sent (a client timeout leaves it in flight), so the daemon, not the
 	// client, rejects one older than what it already applied. Zero means unordered.
@@ -388,8 +392,8 @@ func mountTelemetryIdentity(r chi.Router, ident ports.TelemetryIdentityStore) {
 	var (
 		seqMu   sync.Mutex
 		lastSeq int64
-		// Plan-only bodies are ordered on their own counter, so they never
-		// advance or reject the identity sequence.
+		// Context-only bodies (a plan, a cloud environment) are ordered on their
+		// own counter, so they never advance or reject the identity sequence.
 		lastPlanSeq int64
 	)
 	r.Post("/internal/telemetry/identity", func(w http.ResponseWriter, req *http.Request) {
@@ -404,25 +408,40 @@ func mountTelemetryIdentity(r chi.Router, ident ports.TelemetryIdentityStore) {
 			envelope.WriteAPIError(w, req, http.StatusBadRequest, "bad_request", "INVALID_JSON", "request body must be valid JSON", nil)
 			return
 		}
-		if body.Plan != nil && body.CloudUserID == nil {
+		// Only the fixed vocabulary is accepted, before anything is applied.
+		if body.CloudEnvironment != nil && !ports.ValidCloudEnvironment(*body.CloudEnvironment) {
+			envelope.WriteAPIError(w, req, http.StatusBadRequest, "bad_request", "INVALID_CLOUD_ENVIRONMENT", "cloudEnvironment must be production, other or none", nil)
+			return
+		}
+		applyContext := func() {
+			if body.Plan != nil {
+				sentryobs.SetPlan(*body.Plan)
+			}
+			if body.CloudEnvironment != nil {
+				_ = ident.SetCloudEnvironment(*body.CloudEnvironment)
+			}
+		}
+		if (body.Plan != nil || body.CloudEnvironment != nil) && body.CloudUserID == nil {
 			// Check-and-apply in one critical section, like the identity below: a
-			// plan POST delayed in transit cannot replace a newer one.
+			// context POST delayed in transit cannot replace a newer one.
 			seqMu.Lock()
 			defer seqMu.Unlock()
 			if body.Sequence > 0 {
 				if body.Sequence < lastPlanSeq {
-					envelope.WriteAPIError(w, req, http.StatusConflict, "conflict", "STALE_TELEMETRY_PLAN", "a newer telemetry plan was already applied", map[string]any{"lastSequence": lastPlanSeq})
+					code, message := "STALE_TELEMETRY_PLAN", "a newer telemetry plan was already applied"
+					if body.Plan == nil {
+						code, message = "STALE_TELEMETRY_CLOUD_ENVIRONMENT", "a newer telemetry cloud environment was already applied"
+					}
+					envelope.WriteAPIError(w, req, http.StatusConflict, "conflict", code, message, map[string]any{"lastSequence": lastPlanSeq})
 					return
 				}
 				lastPlanSeq = body.Sequence
 			}
-			sentryobs.SetPlan(*body.Plan)
+			applyContext()
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		if body.Plan != nil {
-			sentryobs.SetPlan(*body.Plan)
-		}
+		applyContext()
 		cloudUserID := ""
 		if body.CloudUserID != nil {
 			cloudUserID = *body.CloudUserID

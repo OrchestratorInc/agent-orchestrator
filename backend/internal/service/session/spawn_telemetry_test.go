@@ -77,6 +77,11 @@ func TestSpawnFailedCarriesStepsCauseAndLaunchFacts(t *testing.T) {
 	if len(sink.events) != 1 || sink.events[0].Name != "ao.sessions.spawn_failed" {
 		t.Fatalf("events = %#v, want one spawn_failed", sink.events)
 	}
+	// A synchronous start that failed before its session existed names none,
+	// so the remote limiter keeps its per-minute cap.
+	if sink.events[0].SessionID != nil {
+		t.Fatalf("a start that failed before its session existed named session %q", *sink.events[0].SessionID)
+	}
 	payload := sink.events[0].Payload
 	for key, want := range map[string]any{
 		"failed_step": "worktree", "cause": "branch_exists", "mode": "chat", "async": false,

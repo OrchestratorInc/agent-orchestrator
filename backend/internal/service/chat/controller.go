@@ -26,6 +26,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -189,6 +190,13 @@ type ActivityRecorder interface {
 	ApplyActivitySignal(ctx context.Context, id domain.SessionID, s ports.ActivitySignal) error
 }
 
+// agentOutputRecorder is the optional half of an ActivityRecorder that times a
+// session's first agent output (ao.sessions.first_output). The lifecycle
+// manager implements it; terminal sessions report through their hooks.
+type agentOutputRecorder interface {
+	RecordAgentOutput(id domain.SessionID)
+}
+
 // IDFactory mints the identifiers AO assigns. Injected so tests get stable ids.
 type IDFactory func() string
 
@@ -230,6 +238,9 @@ type Controller struct {
 	// skillSharing reports the skill sharing setting; nil is off.
 	skillSharing func(context.Context) bool
 	started      time.Time
+	// firstOutputNoted is set once this controller reported its agent's first
+	// output, so the streaming path pays one atomic load after that.
+	firstOutputNoted atomic.Bool
 
 	conv                   ports.ChatConversation
 	backgroundMu           sync.Mutex
@@ -3555,6 +3566,7 @@ func (c *Controller) projectUnit(
 			"session", c.sessionID, "kind", event.Kind, "error", err)
 		captureChatFault(ctx, err, c.harness, "chat_projection", "")
 	} else if projected {
+		c.noteFirstOutput(event)
 		c.afterProject(ctx, event, primaryTurn)
 	}
 	if lifecycle {
@@ -4892,6 +4904,38 @@ func (c *Controller) reportActivity(
 		c.log.Debug("chat activity signal rejected",
 			"session", c.sessionID, "event", event, "error", err)
 	}
+}
+
+// noteFirstOutput reports the first agent output this controller projects:
+// streamed text or reasoning, a tool step, a plan, or a question or approval
+// for the user. Nested agent work of another native thread does not count,
+// and a review's controller reports nothing, as with activity.
+func (c *Controller) noteFirstOutput(event ports.ChatEvent) {
+	if c.reviewID != "" || c.firstOutputNoted.Load() || !isChatAgentOutput(event.Kind) {
+		return
+	}
+	if event.ProviderConversationID != "" && event.ProviderConversationID != c.conv.ProviderConversationID() {
+		return
+	}
+	recorder, ok := c.activity.(agentOutputRecorder)
+	if !ok {
+		return
+	}
+	if c.firstOutputNoted.CompareAndSwap(false, true) {
+		recorder.RecordAgentOutput(c.sessionID)
+	}
+}
+
+// isChatAgentOutput reports event kinds only the agent's reply produces.
+func isChatAgentOutput(kind ports.ChatEventKind) bool {
+	switch kind {
+	case ports.ChatEventMessageDelta, ports.ChatEventMessageCompleted, ports.ChatEventReasoningDelta,
+		ports.ChatEventActivityStarted, ports.ChatEventActivityCompleted, ports.ChatEventActivityText,
+		ports.ChatEventCommandOutputDelta, ports.ChatEventCommandInput, ports.ChatEventPlanUpdated,
+		ports.ChatEventApprovalRequested, ports.ChatEventInputRequested:
+		return true
+	}
+	return false
 }
 
 // commandDetailMayChangePR reads a finished command activity's normalized

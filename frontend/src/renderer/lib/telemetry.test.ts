@@ -1,7 +1,15 @@
-import { describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PostHog } from "posthog-js/dist/module.full.no-external";
 import {
+	SESSION_LIFECYCLE_EVENTS,
+	SESSION_LIFECYCLE_EVENTS_PER_NAME_PER_DAY,
 	automationPromptLengthBucket,
+	cloudProjectKey,
+	localProjectKey,
+	reserveSessionLifecycleCapture,
+	setTelemetryInstallIdForTest,
 	buildPostHogConfig,
 	resumePostHogAfterOptIn,
 	stopPostHogForOptOut,
@@ -27,6 +35,18 @@ import {
 } from "./telemetry";
 import { ORCHESTRATOR_SPAWN_SOURCES } from "./orchestrator-spawn-sources";
 
+// The install ID that salts local project keys; init sets it in the app.
+const TEST_INSTALL_ID = "0b9f6a2e-5c1d-4e8a-9f3b-7d2c4a6e8b10";
+// contracts/telemetry/project-key.json: "my-app" salted with TEST_INSTALL_ID,
+// and the unsalted cloud form of the same string.
+const LOCAL_MY_APP_DIGEST = "e7a774bf695658bc69b4ad09e0e6465c336076b75f000af117bc141bfa3a2bd6";
+const UNSALTED_MY_APP_DIGEST = "4c9a75cca717efb68c856f26ba8250737f44e6980d33193c94fa0b8e9cd7618c";
+
+function useTestInstallId() {
+	beforeEach(() => setTelemetryInstallIdForTest(TEST_INSTALL_ID));
+	afterEach(() => setTelemetryInstallIdForTest(""));
+}
+
 function memoryStorage(initial: Record<string, string> = {}) {
 	const values = new Map(Object.entries(initial));
 	return {
@@ -38,6 +58,8 @@ function memoryStorage(initial: Record<string, string> = {}) {
 }
 
 describe("telemetry sanitizers", () => {
+	useTestInstallId();
+
 	it("keeps no properties on the retired first-run prompt events", async () => {
 		// No longer sent since #7767; any properties they carried are dropped.
 		expect(await sanitizeRendererProperties("ao.onboarding.first_run_experiment_exposed", { variant: "prompt", path: "/private/repo" })).toEqual({});
@@ -473,7 +495,7 @@ describe("telemetry sanitizers", () => {
 			display_name: "Nightly CI triage",
 		});
 
-		expect(Object.keys(props).sort()).toEqual(["project_id_hash", "prompt_length_bucket", "schedule_preset"]);
+		expect(Object.keys(props).sort()).toEqual(["project_id_hash", "project_key", "prompt_length_bucket", "schedule_preset"]);
 		expect(props.schedule_preset).toBe("weekly");
 		expect(props.prompt_length_bucket).toBe("m");
 		expect(props.project_id_hash).toMatch(/^[0-9a-f]{64}$/);
@@ -657,11 +679,39 @@ describe("telemetry sanitizers", () => {
 				title: "raw user text",
 				error: "raw error with /Users/alice/path",
 			});
-			expect(Object.keys(props)).toEqual(["project_id_hash"]);
+			expect(Object.keys(props).sort()).toEqual(["project_id_hash", "project_key"]);
 		}
 		expect(await sanitizeRendererProperties("ao.tasks.create_failed", { scope: "standalone", title: "raw" })).toEqual({
 			scope: "standalone",
 		});
+	});
+
+	it("keys a local project per install and a marked cloud project unsalted", async () => {
+		for (const event of ["ao.tasks.created", "ao.tasks.create_failed", "ao.sessions.killed", "ao.sessions.kill_failed", "ao.projects.removed"]) {
+			const local = await sanitizeRendererProperties(event, { project_id: "my-app" });
+			expect(local.project_key, event).toBe(LOCAL_MY_APP_DIGEST);
+			const cloud = await sanitizeRendererProperties(event, { project_id: "my-app", cloud_project: true });
+			expect(cloud.project_key, event).toBe(UNSALTED_MY_APP_DIGEST);
+			// The marker picks the form and is never exported.
+			expect(Object.keys(cloud).sort(), event).toEqual(["project_id_hash", "project_key"]);
+			// Only true marks a cloud project.
+			expect((await sanitizeRendererProperties(event, { project_id: "my-app", cloud_project: "yes" })).project_key, event).toBe(LOCAL_MY_APP_DIGEST);
+		}
+		const exception = await sanitizeRendererExceptionProperties(new Error("x"), { project_id: "my-app", cloud_project: true });
+		expect(exception.project_key).toBe(UNSALTED_MY_APP_DIGEST);
+		expect(exception).not.toHaveProperty("cloud_project");
+		const automation = await sanitizeRendererProperties("ao.renderer.automation_create_succeeded", { project_id: "my-app", cloud_project: true, schedule_preset: "daily" });
+		expect(automation.project_key).toBe(UNSALTED_MY_APP_DIGEST);
+		expect(automation).not.toHaveProperty("cloud_project");
+	});
+
+	it("sends no key for a local project before the install ID is known", async () => {
+		setTelemetryInstallIdForTest("");
+		const props = await sanitizeRendererProperties("ao.tasks.created", { project_id: "my-app" });
+		// Never the unsalted form as a fallback.
+		expect(props).toEqual({ project_id_hash: UNSALTED_MY_APP_DIGEST });
+		// A cloud project needs no salt.
+		expect((await sanitizeRendererProperties("ao.tasks.created", { project_id: "my-app", cloud_project: true })).project_key).toBe(UNSALTED_MY_APP_DIGEST);
 	});
 
 	it("keeps only the scope, error code and status on artifact session starts", async () => {
@@ -722,7 +772,7 @@ describe("telemetry sanitizers", () => {
 			provider_kind: "local",
 			spawn_reason: "board",
 		});
-		expect(Object.keys(props).sort()).toEqual(["project_id_hash", "source"]);
+		expect(Object.keys(props).sort()).toEqual(["project_id_hash", "project_key", "source"]);
 		expect(props.source).toBe("board");
 
 		const badSource = await sanitizeRendererProperties("ao.orchestrators.spawn_failed", {
@@ -754,7 +804,7 @@ describe("telemetry sanitizers", () => {
 				project_id: "demo-project",
 				source,
 			});
-			expect(Object.keys(props).sort()).toEqual(["project_id_hash", "source"]);
+			expect(Object.keys(props).sort()).toEqual(["project_id_hash", "project_key", "source"]);
 			expect(props.source).toBe(source);
 		}
 	});
@@ -790,7 +840,7 @@ describe("telemetry sanitizers", () => {
 			editor_id: "vscode",
 			target_kind: "editor",
 		});
-		expect(Object.keys(props).sort()).toEqual(["editor_id", "project_id_hash", "target_kind"]);
+		expect(Object.keys(props).sort()).toEqual(["editor_id", "project_id_hash", "project_key", "target_kind"]);
 		expect(props.editor_id).toBe("vscode");
 		expect(props.target_kind).toBe("editor");
 
@@ -810,7 +860,7 @@ describe("telemetry sanitizers", () => {
 			editor_id: "cursor",
 			target_kind: "editor",
 		});
-		expect(Object.keys(props).sort()).toEqual(["editor_id", "project_id_hash", "target_kind"]);
+		expect(Object.keys(props).sort()).toEqual(["editor_id", "project_id_hash", "project_key", "target_kind"]);
 		expect(props.editor_id).toBe("cursor");
 		expect(props.target_kind).toBe("editor");
 	});
@@ -821,7 +871,7 @@ describe("telemetry sanitizers", () => {
 			// Never part of the contract; must not leak through.
 			error: "EDITOR_LAUNCH_FAILED: Could not launch VS Code",
 		});
-		expect(Object.keys(props)).toEqual(["project_id_hash"]);
+		expect(Object.keys(props).sort()).toEqual(["project_id_hash", "project_key"]);
 	});
 
 	it("allowlists ao.setup.checked to booleans, bounded counts and registry ids", async () => {
@@ -922,6 +972,123 @@ describe("reserveCapture", () => {
 		}
 		expect(reserveCapture(name, start)).toBe(false);
 		expect(reserveCapture(name, start + 24 * 60 * 60_000)).toBe(true);
+	});
+});
+
+describe("session lifecycle captures", () => {
+	it("sends a burst of 50 orchestrator starts in one minute", () => {
+		const start = 30_000_000;
+		let allowed = 0;
+		for (let i = 0; i < 50; i += 1) {
+			if (reserveSessionLifecycleCapture("ao.orchestrators.spawned", `burst-session-${i}`, start + i)) allowed += 1;
+		}
+		expect(allowed).toBe(50);
+		expect(SESSION_LIFECYCLE_EVENTS.has("ao.orchestrators.spawn_failed")).toBe(true);
+	});
+
+	it("drops a repeat for the same session", () => {
+		const start = 31_000_000;
+		expect(reserveSessionLifecycleCapture("ao.orchestrators.spawned", "repeat-session", start)).toBe(true);
+		expect(reserveSessionLifecycleCapture("ao.orchestrators.spawned", "repeat-session", start + 3 * 24 * 60 * 60_000)).toBe(false);
+		// The same session's other lifecycle event is its own key.
+		expect(reserveSessionLifecycleCapture("ao.orchestrators.spawn_failed", "repeat-session", start)).toBe(true);
+	});
+
+	it("keeps the per-minute cap for starts that name no session", () => {
+		// A start that failed before its session existed cannot be deduplicated,
+		// so a retry loop exports what the standard minute cap allows.
+		const name = "ao.orchestrators.spawn_failed";
+		const start = 900_000_000;
+		let sessionless = 0;
+		for (let i = 0; i < 50; i += 1) {
+			if (reserveSessionLifecycleCapture(name, i % 2 === 0 ? undefined : "", start + i * 1_000)) sessionless += 1;
+		}
+		expect(sessionless).toBe(5);
+		// Failures that name distinct sessions are all exported in the same minute.
+		let named = 0;
+		for (let i = 0; i < 50; i += 1) {
+			if (reserveSessionLifecycleCapture(name, `failed-session-${i}`, start + i * 1_000)) named += 1;
+		}
+		expect(named).toBe(50);
+		// A repeat for the same session is dropped.
+		expect(reserveSessionLifecycleCapture(name, "failed-session-7", start + 50_000)).toBe(false);
+		// The minute window reopens for session-less failures.
+		expect(reserveSessionLifecycleCapture(name, undefined, start + 60_000)).toBe(true);
+	});
+
+	it("still holds the daily ceiling, with or without a session", () => {
+		const start = 500_000_000;
+		let allowed = 0;
+		for (let i = 0; i < SESSION_LIFECYCLE_EVENTS_PER_NAME_PER_DAY + 10; i += 1) {
+			if (reserveSessionLifecycleCapture("ao.orchestrators.spawned", `cap-session-${i}`, start + i)) allowed += 1;
+		}
+		expect(allowed).toBe(SESSION_LIFECYCLE_EVENTS_PER_NAME_PER_DAY);
+		expect(reserveSessionLifecycleCapture("ao.orchestrators.spawned", "cap-next-day", start + 24 * 60 * 60_000 + 1)).toBe(true);
+
+		// Session-less failures paced under their minute cap (5 a minute) stop at the same ceiling.
+		const failedStart = 2_000_000_000;
+		let failed = 0;
+		for (let i = 0; i < SESSION_LIFECYCLE_EVENTS_PER_NAME_PER_DAY + 10; i += 1) {
+			if (reserveSessionLifecycleCapture("ao.orchestrators.spawn_failed", undefined, failedStart + i * 12_000)) failed += 1;
+		}
+		expect(failed).toBe(SESSION_LIFECYCLE_EVENTS_PER_NAME_PER_DAY);
+	});
+
+	describe("orchestrator start properties", () => {
+		useTestInstallId();
+
+		it("keys orchestrator starts by the hashed session and carries project_key", async () => {
+			const props = await sanitizeRendererProperties("ao.orchestrators.spawned", {
+				project_id: "my-app", source: "sidebar", session_id: "ao-orchestrator-1",
+			});
+			expect(Object.keys(props).sort()).toEqual(["project_id_hash", "project_key", "session_id_hash", "source"]);
+			expect(props.session_id_hash).toMatch(/^[0-9a-f]{64}$/);
+			// A daemon project: the install-salted key, as the daemon computes it.
+			expect(props.project_key).toBe(LOCAL_MY_APP_DIGEST);
+		});
+	});
+});
+
+describe("project_key", () => {
+	useTestInstallId();
+
+	// The daemon test reads the same file (adapters/telemetry/project_key_test.go).
+	const fixture = JSON.parse(readFileSync(resolve(__dirname, "../../../../contracts/telemetry/project-key.json"), "utf8")) as {
+		cases: { projectId: string; expected: string | null }[];
+		localCases: { installId: string; projectId: string; expected: string | null }[];
+	};
+
+	it("matches the shared fixture for AO Cloud projects", async () => {
+		expect(fixture.cases.length).toBeGreaterThan(0);
+		for (const { projectId, expected } of fixture.cases) {
+			expect(await cloudProjectKey(projectId)).toBe(expected ?? undefined);
+		}
+	});
+
+	it("matches the shared daemon fixture for local projects", async () => {
+		expect(fixture.localCases.length).toBeGreaterThan(0);
+		for (const { installId, projectId, expected } of fixture.localCases) {
+			expect(await localProjectKey(installId, projectId)).toBe(expected ?? undefined);
+		}
+		const [first] = fixture.localCases;
+		expect(first?.installId).toBe(TEST_INSTALL_ID);
+		expect(first?.expected).toBe(LOCAL_MY_APP_DIGEST);
+	});
+
+	it("rides beside project_id_hash on every event that carries one", async () => {
+		const cloud = await sanitizeRendererProperties("ao.renderer.cloud_session_ready", {
+			project_id: "3f2b5c1e-8d4a-4b6e-9c2f-1a7d3e5b9c04", provider: "freestyle", session_kind: "worker",
+		});
+		// A cloud event always names an AO Cloud project: the unsalted form AO Cloud joins on.
+		expect(cloud.project_key).toBe("9a5850e06e0fa6ebaa4c3a96bd674b951264df4d23aa69bef536a77af0cea23d");
+		expect(cloud.project_id_hash).toBe(cloud.project_key);
+		const cloudSpawn = await sanitizeRendererProperties("ao.renderer.cloud_orchestrator_spawn_succeeded", { project_id: "my-app" });
+		expect(cloudSpawn.project_key).toBe(UNSALTED_MY_APP_DIGEST);
+		// Anything else names a local project unless marked: the install-salted form.
+		const exception = await sanitizeRendererExceptionProperties(new Error("x"), { project_id: "my-app" });
+		expect(exception.project_key).toBe(LOCAL_MY_APP_DIGEST);
+		expect(exception.project_id_hash).toBe(UNSALTED_MY_APP_DIGEST);
+		expect(await sanitizeRendererProperties("ao.projects.added", { project_id: "   " })).toEqual({});
 	});
 });
 

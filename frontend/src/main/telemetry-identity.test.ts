@@ -55,6 +55,39 @@ describe("TelemetryIdentityController plan hand-off", () => {
 	});
 });
 
+describe("TelemetryIdentityController cloud environment hand-off", () => {
+	it("posts the environment alone, replays it to a restarted daemon, and keeps the plan when an older daemon refuses it", async () => {
+		const { ctl, fetcher } = await controller();
+		const bodies = () => fetcher.mock.calls.map((call) => JSON.parse((call as unknown as [string, RequestInit])[1].body as string) as Record<string, unknown>);
+		await ctl.setCloudEnvironment("production");
+		await ctl.setCloudEnvironment("production");
+		expect(bodies()).toEqual([{ cloudEnvironment: "production", sequence: expect.any(Number) }]);
+		// A restarted daemon gets it again.
+		ctl.invalidate();
+		await ctl.flush();
+		expect(bodies().map((body) => body.cloudEnvironment)).toEqual(["production", "production"]);
+		await ctl.setCloudEnvironment("other");
+		expect(bodies().at(-1)).toEqual({ cloudEnvironment: "other", sequence: expect.any(Number) });
+
+		// A daemon that predates the field refuses it (400): the plan, sent on its
+		// own, is still delivered, and neither is retried.
+		fetcher.mockImplementation((async (_url: string, init: RequestInit) =>
+			new Response(null, { status: "cloudEnvironment" in JSON.parse(init.body as string) ? 400 : 204 })) as never);
+		ctl.invalidate();
+		await ctl.setPlan("pro");
+		const sent = bodies().slice(3);
+		expect(sent).toEqual([{ plan: "pro", sequence: expect.any(Number) }, { cloudEnvironment: "other", sequence: expect.any(Number) }]);
+		await ctl.flush();
+		expect(bodies()).toHaveLength(5);
+		// Never a cloudUserId or a URL; strictly increasing context sequences.
+		expect(bodies().every((body) => !("cloudUserId" in body))).toBe(true);
+		expect(JSON.stringify(bodies())).not.toContain("http");
+		const sequences = bodies().map((body) => body.sequence as number);
+		expect(sequences).toEqual([...sequences].sort((a, b) => a - b));
+		expect(new Set(sequences).size).toBe(sequences.length);
+	});
+});
+
 describe("TelemetryIdentityController plan hand-off across a daemon restart", () => {
 	it("ignores a late acknowledgment from a daemon that left ready", async () => {
 		let answer: (response: Response) => void = () => undefined;

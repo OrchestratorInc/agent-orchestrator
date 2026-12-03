@@ -34,6 +34,18 @@ var aggregatedEventNames = []string{
 	"ao.daemon.panic",
 }
 
+// sessionLifecycleEventNames each describe one moment of one session, so a
+// heavy user's burst of real spawns must not be cut by the per-minute cap.
+// The rate limiter instead drops a repeat for the same session and caps each
+// name per day (RateLimitedSink.UseSessionLifecycle).
+var sessionLifecycleEventNames = []string{
+	"ao.sessions.spawned",
+	"ao.sessions.spawn_failed",
+	"ao.sessions.spawn_cancelled",
+	"ao.sessions.ended",
+	"ao.sessions.first_output",
+}
+
 // newTelemetrySink also returns the live telemetry identity (nil when the data
 // dir is unknown), shared with the remote sink so a sign-in or opt-out seen by
 // the identity routes is what the exporter stamps and honors.
@@ -69,6 +81,7 @@ func newTelemetrySink(cfg config.Config, store *sqlite.Store, log *slog.Logger) 
 	rateLimited.SkipMinuteWindow("ao.usage.cli_usage_errors")
 	rateLimited.SkipMinuteWindow("ao.usage.messages_sent", "ao.usage.worker_pr_associated", "ao.usage.worker_pr_merged", "ao.prs.closed")
 	rateLimited.UseUsageDailyWindow("ao.usage.messages_sent", "ao.usage.worker_pr_associated", "ao.usage.worker_pr_merged", "ao.prs.closed")
+	rateLimited.UseSessionLifecycle(sessionLifecycleEventNames...)
 	aggregated := telemetryadapter.NewAggregatingSink(rateLimited, aggregatedEventNames, time.Minute)
 	// Keep the full local error stream. Remote HTTP 5xx carries only a count
 	// per minute; the rate limit is a backstop. CLI usage is one

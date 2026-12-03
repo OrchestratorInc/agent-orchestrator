@@ -167,3 +167,66 @@ func TestMergeTeardownReportsEndWhenCleanupFailsAfterTermination(t *testing.T) {
 		}
 	}
 }
+
+func firstOutputEvents(sink *telemetrySink) []ports.TelemetryEvent {
+	var out []ports.TelemetryEvent
+	for _, ev := range sink.events {
+		if ev.Name == "ao.sessions.first_output" {
+			out = append(out, ev)
+		}
+	}
+	return out
+}
+
+// A terminal agent's first output is its first tool step, permission dialog
+// or finished turn. The prompt it was handed and its own start are not output.
+func TestTerminalHookOutputTimesTheFirstOutput(t *testing.T) {
+	for _, tc := range []struct {
+		event  string
+		state  domain.ActivityState
+		output bool
+	}{
+		{"user-prompt-submit", domain.ActivityActive, false},
+		{"session-start", domain.ActivityIdle, false},
+		{"terminal-active", domain.ActivityActive, false},
+		{"stop-failure", domain.ActivityIdle, false},
+		{"pre-tool-use", domain.ActivityActive, true},
+		{"permission-request", domain.ActivityBlocked, true},
+		{"stop", domain.ActivityIdle, true},
+	} {
+		t.Run(tc.event, func(t *testing.T) {
+			m, st, sink := newDeliveryManager()
+			now := time.Unix(100, 0).UTC()
+			m.clock = func() time.Time { return now }
+			st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Mode: domain.SessionModeTUI, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: now}}
+			m.DeliveryTelemetry().SpawnAccepted(st.sessions["mer-1"], deliverytelemetry.FirstOutputFacts{Kind: "worker", Harness: "claude-code", Mode: "terminal"}, 0)
+			if err := m.ApplyActivitySignal(ctx, "mer-1", ports.ActivitySignal{Valid: true, State: tc.state, Timestamp: now.Add(time.Second), Event: tc.event}); err != nil {
+				t.Fatal(err)
+			}
+			if got := len(firstOutputEvents(sink)); got != map[bool]int{true: 1, false: 0}[tc.output] {
+				t.Fatalf("first output events after %s = %d", tc.event, got)
+			}
+		})
+	}
+}
+
+// A subagent's tool step and a Chat session's hook-shaped signal do not count:
+// a Chat session reports through its controller (RecordAgentOutput).
+func TestFirstOutputIgnoresSubagentsAndChatHooks(t *testing.T) {
+	m, st, sink := newDeliveryManager()
+	now := time.Unix(100, 0).UTC()
+	m.clock = func() time.Time { return now }
+	st.sessions["tui"] = domain.SessionRecord{ID: "tui", Mode: domain.SessionModeTUI, Activity: domain.Activity{State: domain.ActivityActive, LastActivityAt: now}}
+	st.sessions["chat"] = domain.SessionRecord{ID: "chat", Mode: domain.SessionModeChat, Activity: domain.Activity{State: domain.ActivityActive, LastActivityAt: now}}
+	m.DeliveryTelemetry().SpawnAccepted(st.sessions["tui"], deliverytelemetry.FirstOutputFacts{Kind: "standalone"}, 0)
+	m.DeliveryTelemetry().SpawnAccepted(st.sessions["chat"], deliverytelemetry.FirstOutputFacts{Kind: "standalone"}, 0)
+	_ = m.ApplyActivitySignal(ctx, "tui", ports.ActivitySignal{Valid: true, State: domain.ActivityActive, Timestamp: now, Event: "pre-tool-use", SubagentID: "child-1", ToolUseID: "t1"})
+	_ = m.ApplyActivitySignal(ctx, "chat", ports.ActivitySignal{Valid: true, State: domain.ActivityActive, Timestamp: now, Event: "pre-tool-use"})
+	if got := firstOutputEvents(sink); len(got) != 0 {
+		t.Fatalf("first output reported: %+v", got)
+	}
+	m.RecordAgentOutput("chat")
+	if got := firstOutputEvents(sink); len(got) != 1 || *got[0].SessionID != "chat" {
+		t.Fatalf("chat first output = %+v, want one for chat", got)
+	}
+}

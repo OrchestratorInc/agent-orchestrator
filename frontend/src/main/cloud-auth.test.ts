@@ -883,6 +883,21 @@ describe("native WorkOS authentication", () => {
     expect(mocks.notifyRenderers).toHaveBeenCalledWith(null);
   });
 
+  it("hands a request made for one account only that account's token", async () => {
+    await beginCloudSignIn(dataDir);
+    await handleCloudDeepLink(
+      "ao-app://callback?code=code_123&state=state_123",
+      dataDir,
+    );
+    mocks.notifyRenderers.mockClear();
+
+    await expect(getCloudAccessToken(dataDir, "user_123")).resolves.toBe(ACCESS_TOKEN);
+    // Another account is signed in now: no token, and no one is signed out.
+    await expect(getCloudAccessToken(dataDir, "user_456")).resolves.toBeNull();
+    expect(mocks.notifyRenderers).not.toHaveBeenCalled();
+    await expect(getCloudAccessToken(dataDir)).resolves.toBe(ACCESS_TOKEN);
+  });
+
   it("preserves encrypted credentials after a retryable refresh failure", async () => {
     mocks.authenticateWithCode.mockResolvedValueOnce({
       accessToken: EXPIRED_ACCESS_TOKEN,

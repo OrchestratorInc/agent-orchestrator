@@ -2,6 +2,7 @@ import { access, link, lstat, mkdir, readFile, rmdir, stat, unlink, writeFile } 
 import os from "node:os";
 import path from "node:path";
 import { randomInt, randomUUID } from "node:crypto";
+import type { CloudEnvironment } from "./cloud-environment";
 import type { TelemetryPolicySnapshot } from "./telemetry-policy";
 import { detectCiEnvironment, installDay, normalizeInstallSource, safeOsVersion } from "./install-environment";
 
@@ -51,6 +52,11 @@ export type TelemetryBootstrap = {
 	install?: TelemetryInstallContext;
 	/** This install's fixed 0-99 experiment bucket; absent when unreadable. */
 	experimentCohort?: number;
+	/**
+	 * Which AO Cloud this app is configured for (cloud-environment.ts), once
+	 * main has read the control plane from the daemon; absent before that.
+	 */
+	cloudEnvironment?: CloudEnvironment;
 };
 
 /** Reads the install context for the bootstrap. Never throws. */

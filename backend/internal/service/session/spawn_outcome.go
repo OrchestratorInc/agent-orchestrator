@@ -80,6 +80,9 @@ type spawnFacts struct {
 	requestID   string
 	// trace is the start's step timings and launch facts; nil for a retry.
 	trace *sessionmanager.SpawnTrace
+	// acceptedAt is when the service accepted the spawn (monoNow), the start
+	// of ao.sessions.first_output. Zero for a retry, which is not timed.
+	acceptedAt time.Time
 }
 
 type asyncSpawnAttempt struct {
@@ -149,6 +152,7 @@ func (s *Service) openAsyncSpawn(ctx context.Context, rec domain.SessionRecord) 
 		acc.deferred, acc.sessionID = true, rec.ID
 		attempt.start, attempt.acceptance, attempt.firstEligible = acc.start, acc, acc.firstEligible
 		attempt.facts = s.spawnFactsFromRequest(ctx, acc.createdBy, false)
+		attempt.facts.acceptedAt = acc.start
 	} else {
 		// A retry of a failed start: a fresh attempt timed from its own
 		// request. It is the install's first session only if no other exists.
@@ -203,7 +207,9 @@ func (s *Service) settleAsyncSpawn(rec domain.SessionRecord, attempt *asyncSpawn
 	// (context.DeadlineExceeded) still reports as failed.
 	report := func(answered int64) {
 		if !ready {
-			s.emitSpawnFailed(spawnFailure{kind: rec.Kind, harness: rec.Harness, projectID: rec.ProjectID, mode: rec.Mode, facts: attempt.facts}, cause, answered, elapsed)
+			// The session exists, so the failure names it: a start retried
+			// and failing again under the same session is counted once.
+			s.emitSpawnFailed(spawnFailure{kind: rec.Kind, harness: rec.Harness, projectID: rec.ProjectID, mode: rec.Mode, facts: attempt.facts, sessionID: rec.ID}, cause, answered, elapsed)
 			return
 		}
 		s.emitSpawned(rec, answered, elapsed, firstForInstall, firstKnown, attempt.facts)

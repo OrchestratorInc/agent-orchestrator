@@ -130,6 +130,11 @@ func TestAsyncChatSpawnFailureKeepsFirstSessionClaimForTheRetry(t *testing.T) {
 	if len(failed) != 1 || failed[0].Payload["spawn_duration_ms"] != int64(2065) || failed[0].Payload["duration_ms"] != int64(65) || failed[0].Payload["harness"] != "codex" {
 		t.Fatalf("spawn_failed = %#v", failed)
 	}
+	// The session exists, so its failure names it (session_id_hash), which
+	// lets the remote limiter count it once per session.
+	if failed[0].SessionID == nil || *failed[0].SessionID != "chat-1" {
+		t.Fatalf("spawn_failed session = %v, want chat-1", failed[0].SessionID)
+	}
 	if len(named(sink, "ao.sessions.spawned")) != 0 || milestones["session_spawned"] {
 		t.Fatal("a failed start must not report spawned or spend the first_for_install claim")
 	}
@@ -190,8 +195,12 @@ func TestAsyncChatSpawnErrorAfterGoingAsyncReportsOneFailure(t *testing.T) {
 		t.Fatal("Spawn succeeded")
 	}
 	settle(cmd, domain.SessionProvisionFailed, nil)
-	if got := len(named(sink, "ao.sessions.spawn_failed")); got != 1 || len(named(sink, "ao.sessions.spawned")) != 0 {
+	failed := named(sink, "ao.sessions.spawn_failed")
+	if len(failed) != 1 || len(named(sink, "ao.sessions.spawned")) != 0 {
 		t.Fatalf("events = %#v, want exactly one spawn_failed", sink.events)
+	}
+	if failed[0].SessionID == nil || *failed[0].SessionID != "chat-1" {
+		t.Fatalf("spawn_failed session = %v, want the session the start went asynchronous with", failed[0].SessionID)
 	}
 }
 
@@ -262,10 +271,19 @@ func TestCancelledAsyncChatStartIsNotASpawnFailure(t *testing.T) {
 		t.Fatal("a cancelled start must not spend the first_for_install claim")
 	}
 
+	if got := named(sink, "ao.sessions.spawn_cancelled"); len(got) != 1 || got[0].SessionID == nil || *got[0].SessionID != "chat-1" {
+		t.Fatalf("spawn_cancelled = %#v, want one naming chat-1", got)
+	}
+
+	// The retried start's failure names the same session.
 	cmd.observer(context.Background(), domain.SessionRecord{ID: "chat-1", ProjectID: "mer"}, domain.SessionProvisionProvisioning, nil)
 	settle(cmd, domain.SessionProvisionFailed, context.DeadlineExceeded)
-	if got := named(sink, "ao.sessions.spawn_failed"); len(got) != 1 {
+	got := named(sink, "ao.sessions.spawn_failed")
+	if len(got) != 1 {
 		t.Fatalf("spawn_failed = %d, want 1 for a start that timed out", len(got))
+	}
+	if got[0].SessionID == nil || *got[0].SessionID != "chat-1" {
+		t.Fatalf("retried spawn_failed session = %v, want chat-1", got[0].SessionID)
 	}
 }
 

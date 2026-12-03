@@ -75,6 +75,33 @@ func (i TelemetryIdentity) DistinctID() string {
 // ErrInvalidCloudUserID is returned for an id that is not a plausible user id.
 var ErrInvalidCloudUserID = errors.New("invalid cloud user id")
 
+// ErrInvalidCloudEnvironment is returned for a cloud_environment outside its
+// vocabulary (ValidCloudEnvironment).
+var ErrInvalidCloudEnvironment = errors.New("invalid cloud environment")
+
+// Cloud environments: which AO Cloud the desktop is configured for, stamped on
+// telemetry events as cloud_environment so events from builds pointed at a
+// non-production cloud can be filtered out. Never the URL itself.
+const (
+	// CloudEnvironmentProduction is the AO Cloud API base a release build
+	// ships with.
+	CloudEnvironmentProduction = "production"
+	// CloudEnvironmentOther is any other configured AO Cloud API base.
+	CloudEnvironmentOther = "other"
+	// CloudEnvironmentNone means no AO Cloud is configured.
+	CloudEnvironmentNone = "none"
+)
+
+// ValidCloudEnvironment reports whether env is in the cloud_environment
+// vocabulary.
+func ValidCloudEnvironment(env string) bool {
+	switch env {
+	case CloudEnvironmentProduction, CloudEnvironmentOther, CloudEnvironmentNone:
+		return true
+	}
+	return false
+}
+
 // TelemetryIdentityStore holds the live telemetry identity for the daemon.
 type TelemetryIdentityStore interface {
 	Snapshot() TelemetryIdentity
@@ -85,6 +112,10 @@ type TelemetryIdentityStore interface {
 	// and another error when the identity state could not be made durable, in
 	// which case remote export stays suppressed until a later call succeeds.
 	SetCloudUserID(ctx context.Context, id string) error
+	// SetCloudEnvironment records the cloud_environment the desktop handed
+	// off, in memory (the desktop replays it to a restarted daemon). It returns
+	// ErrInvalidCloudEnvironment for a value outside the vocabulary.
+	SetCloudEnvironment(env string) error
 	// MarkInstalledEvent reserves the one install event before queueing it.
 	MarkInstalledEvent(ctx context.Context) (bool, error)
 	SetGitHubLogin(login string)

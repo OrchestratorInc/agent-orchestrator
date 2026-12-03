@@ -343,6 +343,13 @@ describe("createExitFeedbackSender", () => {
 		});
 	});
 
+	it("keeps cloud_environment only from its vocabulary", () => {
+		const props = (cloud_environment: unknown) =>
+			validateExitFeedbackEvent(event({ properties: { ...event().properties, cloud_environment } }), KEY)?.properties as Record<string, unknown> | undefined;
+		expect(props("other")?.cloud_environment).toBe("other");
+		expect(props("https://cloud.example.test")).not.toHaveProperty("cloud_environment");
+	});
+
 	it("drops an answered event whose answer is not one of its version's", () => {
 		const properties = { token: KEY, distinct_id: "ins_1", version: "no_project", answer: "not_comfortable", text: "orphaned" };
 		expect(validateExitFeedbackEvent(event({ properties }), KEY)).toBeNull();

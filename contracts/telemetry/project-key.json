@@ -1,0 +1,18 @@
+{
+  "description": "project_key fixtures, 64 hex characters like session_id_hash. cases: the AO Cloud project form, the unsalted SHA-256 hex digest of the trimmed project ID (a random UUID); the desktop renderer (frontend/src/renderer/lib/telemetry.ts, cloudProjectKey) and AO Cloud both compute it, so cloud events join. localCases: the local project form, the SHA-256 hex digest of the trimmed installId, a colon and the trimmed project ID; the daemon (backend/internal/adapters/telemetry, projectKey) and the desktop renderer (localProjectKey) both compute it. A local project ID is a folder name, so its key is salted per install: it cannot be reversed with a dictionary or joined across installs. A blank project ID, or a blank installId for a local project, has none (null).",
+  "cases": [
+    { "projectId": "my-app", "expected": "4c9a75cca717efb68c856f26ba8250737f44e6980d33193c94fa0b8e9cd7618c" },
+    { "projectId": "  my-app\n", "expected": "4c9a75cca717efb68c856f26ba8250737f44e6980d33193c94fa0b8e9cd7618c" },
+    { "projectId": "3f2b5c1e-8d4a-4b6e-9c2f-1a7d3e5b9c04", "expected": "9a5850e06e0fa6ebaa4c3a96bd674b951264df4d23aa69bef536a77af0cea23d" },
+    { "projectId": "café", "expected": "850f7dc43910ff890f8879c0ed26fe697c93a067ad93a7d50f466a7028a9bf4e" },
+    { "projectId": "   ", "expected": null }
+  ],
+  "localCases": [
+    { "installId": "0b9f6a2e-5c1d-4e8a-9f3b-7d2c4a6e8b10", "projectId": "my-app", "expected": "e7a774bf695658bc69b4ad09e0e6465c336076b75f000af117bc141bfa3a2bd6" },
+    { "installId": " 0b9f6a2e-5c1d-4e8a-9f3b-7d2c4a6e8b10\n", "projectId": "  my-app\n", "expected": "e7a774bf695658bc69b4ad09e0e6465c336076b75f000af117bc141bfa3a2bd6" },
+    { "installId": "5e7d9c1b-3a2f-4b6d-8e0c-1f9a7b5d3c20", "projectId": "my-app", "expected": "0d7ea79d426d2ac90b7af769ae8d0db05cd4dd9988d5db1bb5232cd9b2fc1299" },
+    { "installId": "0b9f6a2e-5c1d-4e8a-9f3b-7d2c4a6e8b10", "projectId": "café", "expected": "157b657c929bfca6f8372599f388b89e20e01c45c2409b15089239106a9b98dc" },
+    { "installId": "0b9f6a2e-5c1d-4e8a-9f3b-7d2c4a6e8b10", "projectId": "   ", "expected": null },
+    { "installId": "", "projectId": "my-app", "expected": null }
+  ]
+}

@@ -129,6 +129,81 @@ paths:
                 $ref: "#/components/schemas/ErrorEnvelope"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/analytics:
+    get:
+      operationId: getAnalyticsPreference
+      tags: [Account]
+      description: >-
+        Whether the caller opted out of product analytics. The setting is the
+        signed-in user's own, across every organization. While optedOut is
+        true, AO Cloud sends none of the caller's server-side product events
+        (session lifecycle facts, durations, outcomes, plan and usage
+        summaries) to its analytics service. It never covers prompts,
+        messages, repository or branch names, or error text, which AO Cloud
+        does not send there at all. A user who never chose reads false.
+      responses:
+        "200":
+          description: The caller's analytics preference.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AnalyticsPreference"
+        "401":
+          description: unauthorized. The caller is not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: forbidden. The caller is not signed in with an AO Cloud (WorkOS) account.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: putAnalyticsPreference
+      tags: [Account]
+      description: >-
+        Record the caller's analytics opt-out. The desktop app sends its
+        "Share usage analytics" switch here when the user signs in and
+        whenever the switch changes, so one switch covers the desktop's own
+        analytics and AO Cloud's server-side product events for the account.
+        The last write wins; sending the stored value again changes nothing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AnalyticsPreference"
+      responses:
+        "200":
+          description: The caller's analytics preference as stored.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AnalyticsPreference"
+        "400":
+          description: invalid_request. optedOut is missing or not a boolean.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "401":
+          description: unauthorized. The caller is not signed in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: forbidden. The caller is not signed in with an AO Cloud (WorkOS) account.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/me/providers:
     get:
       operationId: listUserProviderConnections
@@ -8020,6 +8095,17 @@ components:
         defaultProvider:
           type: string
           description: A provider from the organization's offering, or empty to clear the choice.
+    AnalyticsPreference:
+      type: object
+      additionalProperties: false
+      description: The caller's product analytics choice.
+      required: [optedOut]
+      properties:
+        optedOut:
+          type: boolean
+          description: >-
+            True when the caller turned product analytics off: AO Cloud then
+            sends none of their server-side product events.
     DataRetention:
       type: object
       additionalProperties: false

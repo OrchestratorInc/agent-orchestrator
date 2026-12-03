@@ -642,13 +642,22 @@ export async function getCloudSessionCached(
  * getCloudSession, then reads the (possibly rotated) token back out of the
  * store. Main-process only: the token must never be sent to a renderer or
  * exposed over IPC.
+ *
+ * With expectedUserId, the token is returned only when the same read of the
+ * store names that account, so a request made for one account never carries
+ * the token of another that signed in meanwhile. A mismatch returns null and
+ * signs no one out.
  */
 export async function getCloudAccessToken(
   dataDir: string,
+  expectedUserId?: string,
 ): Promise<string | null> {
   const store = await readAuthStore(dataDir);
   // The local opaque token is returned verbatim (no JWT refresh path).
-  if (isLocalSession(store.session)) return store.session.accessToken;
+  if (isLocalSession(store.session)) {
+    if (expectedUserId !== undefined && store.session.user.id !== expectedUserId) return null;
+    return store.session.accessToken;
+  }
   const account = await getCloudSession(dataDir);
   if (account === null) {
     // The auth store may also have been cleared by another dev-app process.
@@ -660,6 +669,7 @@ export async function getCloudAccessToken(
     return null;
   }
   const refreshed = await readAuthStore(dataDir);
+  if (expectedUserId !== undefined && refreshed.session?.user.id !== expectedUserId) return null;
   return refreshed.session?.accessToken ?? null;
 }
 
