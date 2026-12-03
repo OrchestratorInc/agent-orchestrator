@@ -71,6 +71,18 @@ func TestGrokDeviceOnlyAccountLifecycle(t *testing.T) {
 		t.Fatalf("SessionLimits = %q, %+v, %v", accountID, limits, err)
 	}
 
+	// A failed utilization refresh keeps the confirmed identity and last good
+	// reading, but must not write a fabricated percentage to history.
+	currentProbe.Limits = nil
+	currentProbe.LimitsErr = errors.New("grok billing reported invalid credit usage percent")
+	views, err = svc.List(ctx, true)
+	if err != nil || len(views) != 1 || !views[0].SignedIn || !views[0].LoggedIn || views[0].LimitsErr == "" || views[0].Limits == nil || len(views[0].Limits.Windows) != 1 || views[0].Limits.Windows[0].UsedPercent != 21 {
+		t.Fatalf("failed refresh = %+v, %v; want previous limits and confirmed login", views, err)
+	}
+	if len(limitLog.readings) != 1 {
+		t.Fatalf("invalid refresh wrote history: %+v", limitLog.readings)
+	}
+
 	// Multi-account actions refuse Grok, and nothing is bound for it.
 	if _, err := svc.StartLogin(ctx, domain.AgentAccountProviderGrok, LoginRequest{}); !errors.Is(err, ports.ErrAgentAccountProviderMismatch) {
 		t.Fatalf("StartLogin(grok) = %v, want ErrAgentAccountProviderMismatch", err)

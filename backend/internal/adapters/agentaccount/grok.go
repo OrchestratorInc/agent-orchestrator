@@ -143,11 +143,16 @@ func (g *Grok) ReadAccount(ctx context.Context, home string) ports.AgentAccountP
 	if g.Email != nil {
 		email = strings.TrimSpace(g.Email(ctx))
 	}
-	limits := billing.limits(grokNow().UTC())
-	return ports.AgentAccountProbe{
+	probe := ports.AgentAccountProbe{
 		Identity: domain.AgentAccountIdentityCheck{SignedIn: true, LoggedIn: true, Email: email, Plan: billing.plan()},
-		Limits:   &limits,
 	}
+	limits, err := billing.limits(grokNow().UTC())
+	if err != nil {
+		probe.LimitsErr = err
+		return probe
+	}
+	probe.Limits = &limits
+	return probe
 }
 
 // grokRPCError is a JSON-RPC error answer.
@@ -325,7 +330,7 @@ func (w *grokStderr) String() string { return w.buf.String() }
 // grokBillingResult is the part of Grok's billing answer AO shows.
 type grokBillingResult struct {
 	Config *struct {
-		CreditUsagePercent *float64           `json:"creditUsagePercent"`
+		CreditUsagePercent json.RawMessage    `json:"creditUsagePercent"`
 		CurrentPeriod      *grokBillingPeriod `json:"currentPeriod"`
 		BillingPeriodStart string             `json:"billingPeriodStart"`
 		BillingPeriodEnd   string             `json:"billingPeriodEnd"`
@@ -345,21 +350,17 @@ const grokPeriodTypePrefix = "USAGE_PERIOD_TYPE_"
 // limits turns the plan's credit usage into one usage window. The window's
 // length comes from the period's own start and end, so a period type AO has not
 // seen still paces correctly.
-func (r grokBillingResult) limits(now time.Time) domain.AgentAccountLimits {
+func (r grokBillingResult) limits(now time.Time) (domain.AgentAccountLimits, error) {
+	if r.Config == nil || len(r.Config.CreditUsagePercent) == 0 || bytes.Equal(bytes.TrimSpace(r.Config.CreditUsagePercent), []byte("null")) {
+		return domain.AgentAccountLimits{}, errors.New("grok billing did not report credit usage percent")
+	}
+	// Decode utilization separately from identity so a malformed number does not
+	// turn a confirmed subscription login into a failed identity check.
+	var used float64
+	if err := json.Unmarshal(r.Config.CreditUsagePercent, &used); err != nil || math.IsNaN(used) || math.IsInf(used, 0) || used < 0 || used > 100 {
+		return domain.AgentAccountLimits{}, errors.New("grok billing reported invalid credit usage percent")
+	}
 	out := domain.AgentAccountLimits{Windows: []domain.AgentAccountLimitWindow{}, FetchedAt: now}
-	if r.Config == nil || r.Config.CreditUsagePercent == nil {
-		out.Incomplete = true
-		return out
-	}
-	used := *r.Config.CreditUsagePercent
-	if math.IsNaN(used) || math.IsInf(used, 0) {
-		out.Incomplete = true
-		return out
-	}
-	if used < 0 || used > 100 {
-		out.Incomplete = true
-		used = min(max(used, 0), 100)
-	}
 
 	period := grokBillingPeriod{Start: r.Config.BillingPeriodStart, End: r.Config.BillingPeriodEnd}
 	if current := r.Config.CurrentPeriod; current != nil {
@@ -383,7 +384,7 @@ func (r grokBillingResult) limits(now time.Time) domain.AgentAccountLimits {
 		window.ResetsAt = &end
 	}
 	out.Windows = append(out.Windows, window)
-	return out
+	return out, nil
 }
 
 func parseGrokTime(raw string) (time.Time, bool) {

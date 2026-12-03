@@ -30,7 +30,10 @@ func decodeGrokBilling(t *testing.T, raw string) grokBillingResult {
 func TestGrokLimitsParsing(t *testing.T) {
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	billing := decodeGrokBilling(t, grokWeeklyBilling)
-	limits := billing.limits(now)
+	limits, err := billing.limits(now)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if limits.Incomplete || !limits.FetchedAt.Equal(now) || len(limits.Windows) != 1 {
 		t.Fatalf("limits = %+v", limits)
 	}
@@ -54,8 +57,7 @@ func TestGrokLimitsPeriods(t *testing.T) {
 		wantDuration int
 		wantUsed     float64
 		wantReset    string
-		incomplete   bool
-		noWindow     bool
+		wantErr      bool
 	}{
 		{
 			name:   "daily period",
@@ -88,29 +90,35 @@ func TestGrokLimitsPeriods(t *testing.T) {
 			wantID: "billing_period", wantLabel: "Billing period", wantDuration: 0, wantUsed: 12, wantReset: "2026-12-05T00:00:00Z",
 		},
 		{
-			name:   "usage over 100 is clamped and flagged",
-			raw:    `{"config":{"creditUsagePercent":130,"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY"}}}`,
-			wantID: "weekly", wantLabel: "Weekly", wantDuration: 7 * 1440, wantUsed: 100, incomplete: true,
+			name:    "usage over 100 is rejected",
+			raw:     `{"config":{"creditUsagePercent":130,"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY"}}}`,
+			wantErr: true,
 		},
 		{
 			name:   "epoch zero reset is dropped",
 			raw:    `{"config":{"creditUsagePercent":1,"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","start":"1970-01-01T00:00:00Z","end":"1970-01-01T00:00:00Z"}}}`,
 			wantID: "weekly", wantLabel: "Weekly", wantDuration: 7 * 1440, wantUsed: 1,
 		},
-		{name: "no usage figure is incomplete", raw: `{"config":{"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY"}}}`, incomplete: true, noWindow: true},
-		{name: "no config is incomplete", raw: `{"subscription_tier":"SuperGrok"}`, incomplete: true, noWindow: true},
+		{name: "no usage figure", raw: `{"config":{"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY"}}}`, wantErr: true},
+		{name: "no config", raw: `{"subscription_tier":"SuperGrok"}`, wantErr: true},
+		{name: "negative usage", raw: `{"config":{"creditUsagePercent":-5}}`, wantErr: true},
+		{name: "null usage", raw: `{"config":{"creditUsagePercent":null}}`, wantErr: true},
+		{name: "string usage", raw: `{"config":{"creditUsagePercent":"0"}}`, wantErr: true},
+		{name: "overflowing usage", raw: `{"config":{"creditUsagePercent":1e999}}`, wantErr: true},
+		{name: "boolean usage", raw: `{"config":{"creditUsagePercent":false}}`, wantErr: true},
+		{name: "exactly 100", raw: `{"config":{"creditUsagePercent":100}}`, wantID: "billing_period", wantLabel: "Billing period", wantUsed: 100},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			limits := decodeGrokBilling(t, tt.raw).limits(now)
-			if limits.Incomplete != tt.incomplete {
-				t.Fatalf("Incomplete = %v, want %v: %+v", limits.Incomplete, tt.incomplete, limits)
-			}
-			if tt.noWindow {
-				if len(limits.Windows) != 0 {
-					t.Fatalf("windows = %+v, want none", limits.Windows)
+			limits, err := decodeGrokBilling(t, tt.raw).limits(now)
+			if tt.wantErr {
+				if err == nil || len(limits.Windows) != 0 {
+					t.Fatalf("limits = %+v, err = %v; want error without windows", limits, err)
 				}
 				return
+			}
+			if err != nil || limits.Incomplete {
+				t.Fatalf("limits = %+v, err = %v; want complete limits", limits, err)
 			}
 			if len(limits.Windows) != 1 {
 				t.Fatalf("windows = %+v, want 1", limits.Windows)
@@ -213,6 +221,40 @@ case "$billing" in *'"method":"_x.ai/billing"'*) ;; *) echo "bad billing: $billi
 			t.Fatalf("limits = %+v", probe.Limits)
 		}
 	})
+
+	for _, tt := range []struct {
+		name    string
+		config  string
+		wantErr bool
+	}{
+		{"missing", "{}", true},
+		{"null", `{"creditUsagePercent":null}`, true},
+		{"negative", `{"creditUsagePercent":-5}`, true},
+		{"over 100", `{"creditUsagePercent":130}`, true},
+		{"malformed", `{"creditUsagePercent":"invalid"}`, true},
+		{"overflow", `{"creditUsagePercent":1e999}`, true},
+		{"valid zero", `{"creditUsagePercent":0}`, false},
+	} {
+		t.Run("utilization "+tt.name, func(t *testing.T) {
+			result := `{"config":` + tt.config + `,"subscription_tier":"SuperGrok"}`
+			bin := writeStub(t, handshake+"printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":"+result+"}'")
+			g := reader(bin)
+			probe := g.ReadAccount(context.Background(), "")
+			if probe.IdentityErr != nil || !probe.Identity.SignedIn || !probe.Identity.LoggedIn || probe.Identity.Plan != "SuperGrok" || probe.Identity.Email != "dev@example.com" {
+				t.Fatalf("identity must survive invalid utilization: %+v", probe)
+			}
+			if tt.wantErr {
+				if probe.LimitsErr == nil || probe.Limits != nil {
+					t.Fatalf("probe = %+v, want limits error without windows", probe)
+				}
+				if _, err := g.Limits(context.Background(), ""); err == nil {
+					t.Fatal("Limits must propagate invalid utilization")
+				}
+			} else if probe.LimitsErr != nil || probe.Limits == nil || len(probe.Limits.Windows) != 1 || probe.Limits.Windows[0].UsedPercent != 0 {
+				t.Fatalf("valid zero probe = %+v", probe)
+			}
+		})
+	}
 
 	t.Run("Identity and Limits read through the same probe", func(t *testing.T) {
 		bin := writeStub(t, handshake+"printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":"+grokWeeklyBilling+"}'")
