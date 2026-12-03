@@ -779,3 +779,119 @@ func TestReconcileBranchStateWritesNothingWhenAncestryIsUnknown(t *testing.T) {
 		t.Fatalf("after ancestry recovers: branch state = %+v, want 1 behind upstream/main with conflicts", got)
 	}
 }
+
+// addBareRemote adds a bare repository as remote name of repo.
+func addBareRemote(t *testing.T, repo, name string) {
+	t.Helper()
+	remote := t.TempDir()
+	runGit(t, remote, "init", "--bare")
+	runGit(t, repo, "remote", "add", name, remote)
+}
+
+func TestReconcileSessionBranchStateReadsTheRemoteTheBranchWasPushedTo(t *testing.T) {
+	repo := newPushableRepo(t)
+	addBareRemote(t, repo, "upstream")
+	runGit(t, repo, "checkout", "-b", "feat/x")
+	commitFile(t, repo, "a.go")
+	st := &branchStateStore{fakeStore: newFakeStore()}
+	st.sessions["ao-1"] = domain.SessionRecord{ID: "ao-1", Metadata: domain.SessionMetadata{
+		WorkspacePath: repo, DiffBaseRef: "refs/remotes/origin/main",
+	}}
+
+	// A same-repository PR pushed to a remote other than origin, without
+	// setting an upstream: the branch is pushed, not "1 commit not pushed".
+	runGit(t, repo, "push", "upstream", "feat/x")
+	tip := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
+	want := headed(t, repo, domain.SessionBranchState{Branch: "feat/x", Commits: 1, RemoteBranch: "upstream/feat/x", RemoteHead: tip, Base: "main", BaseRef: "origin/main"})
+	if got := reconcileOne(t, st, "ao-1"); got == nil || *got != want {
+		t.Fatalf("branch state = %+v, want %+v", got, want)
+	}
+
+	// The remote git config pushes the branch to wins over one at the tip.
+	runGit(t, repo, "push", "origin", "feat/x")
+	commitFile(t, repo, "b.go")
+	runGit(t, repo, "push", "upstream", "feat/x")
+	runGit(t, repo, "config", "branch.feat/x.pushRemote", "origin")
+	want = headed(t, repo, domain.SessionBranchState{Branch: "feat/x", Commits: 2, RemoteBranch: "origin/feat/x", RemoteHead: tip, Unpushed: 1, Base: "main", BaseRef: "origin/main"})
+	if got := reconcileOne(t, st, "ao-1"); got == nil || *got != want {
+		t.Fatalf("with pushRemote=origin: branch state = %+v, want %+v", got, want)
+	}
+
+	// remote.pushDefault is honoured the same way.
+	runGit(t, repo, "config", "--unset", "branch.feat/x.pushRemote")
+	runGit(t, repo, "config", "remote.pushDefault", "upstream")
+	pushed := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
+	want = headed(t, repo, domain.SessionBranchState{Branch: "feat/x", Commits: 2, RemoteBranch: "upstream/feat/x", RemoteHead: pushed, Base: "main", BaseRef: "origin/main"})
+	if got := reconcileOne(t, st, "ao-1"); got == nil || *got != want {
+		t.Fatalf("with pushDefault=upstream: branch state = %+v, want %+v", got, want)
+	}
+}
+
+func TestReconcileSessionBranchStateCountsCommitsOnlyTheRemoteHas(t *testing.T) {
+	repo := newPushableRepo(t)
+	runGit(t, repo, "checkout", "-b", "feat/x")
+	commitFile(t, repo, "a.go")
+	commitFile(t, repo, "b.go")
+	runGit(t, repo, "push", "-u", "origin", "feat/x")
+	remoteTip := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
+	// The local branch drops the pushed b.go and takes a different commit, as
+	// after the remote branch was force-moved or another clone pushed: the two
+	// have diverged by one commit each.
+	runGit(t, repo, "reset", "--hard", "HEAD~1")
+	commitFile(t, repo, "c.go")
+	st := &branchStateStore{fakeStore: newFakeStore()}
+	st.sessions["ao-1"] = domain.SessionRecord{ID: "ao-1", Metadata: domain.SessionMetadata{
+		WorkspacePath: repo, DiffBaseRef: "refs/remotes/origin/main",
+	}}
+	want := headed(t, repo, domain.SessionBranchState{Branch: "feat/x", Commits: 2, RemoteBranch: "origin/feat/x", RemoteHead: remoteTip, Unpushed: 1, RemoteAhead: 1, Base: "main", BaseRef: "origin/main"})
+	if got := reconcileOne(t, st, "ao-1"); got == nil || *got != want {
+		t.Fatalf("branch state = %+v, want %+v", got, want)
+	}
+
+	// Taking the remote commit in clears it; only the local one is left to push.
+	runGit(t, repo, "merge", "--no-edit", "origin/feat/x")
+	want = headed(t, repo, domain.SessionBranchState{Branch: "feat/x", Commits: 4, RemoteBranch: "origin/feat/x", RemoteHead: remoteTip, Unpushed: 2, Base: "main", BaseRef: "origin/main"})
+	if got := reconcileOne(t, st, "ao-1"); got == nil || *got != want {
+		t.Fatalf("after merging the remote: branch state = %+v, want %+v", got, want)
+	}
+}
+
+func TestBranchRemoteRef(t *testing.T) {
+	const local, other = "1111", "2222"
+	tests := []struct {
+		name       string
+		branch     string
+		shas       map[string]string
+		push       string
+		wantRemote string
+	}{
+		{name: "not on any remote", branch: "feat/x", shas: map[string]string{"refs/heads/feat/x": local}},
+		{name: "only on a non-origin remote", branch: "feat/x", shas: map[string]string{"refs/remotes/upstream/feat/x": other}, wantRemote: "upstream"},
+		{name: "configured push remote wins", branch: "feat/x", push: "fork", shas: map[string]string{"refs/remotes/origin/feat/x": local, "refs/remotes/fork/feat/x": other}, wantRemote: "fork"},
+		{name: "configured remote without the branch falls back", branch: "feat/x", push: "fork", shas: map[string]string{"refs/remotes/upstream/feat/x": other}, wantRemote: "upstream"},
+		{name: "remote at the local tip first", branch: "feat/x", shas: map[string]string{"refs/remotes/origin/feat/x": other, "refs/remotes/upstream/feat/x": local}, wantRemote: "upstream"},
+		{name: "then origin", branch: "feat/x", shas: map[string]string{"refs/remotes/origin/feat/x": other, "refs/remotes/a/feat/x": other}, wantRemote: "origin"},
+		{name: "then by name", branch: "feat/x", shas: map[string]string{"refs/remotes/zeta/feat/x": other, "refs/remotes/beta/feat/x": other}, wantRemote: "beta"},
+		// Another session's branch feat/x in the same repository is not branch x.
+		{name: "a longer branch name is not this branch", branch: "x", shas: map[string]string{"refs/remotes/origin/feat/x": local}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tips := refTips{shas: tt.shas, pushRemotes: map[string]string{}}
+			if tt.push != "" {
+				tips.pushRemotes["refs/heads/"+tt.branch] = tt.push
+			}
+			remote, ref := branchRemoteRef(tt.branch, local, tips)
+			if remote != tt.wantRemote {
+				t.Fatalf("remote = %q, want %q", remote, tt.wantRemote)
+			}
+			wantRef := ""
+			if tt.wantRemote != "" {
+				wantRef = "refs/remotes/" + tt.wantRemote + "/" + tt.branch
+			}
+			if ref != wantRef {
+				t.Fatalf("ref = %q, want %q", ref, wantRef)
+			}
+		})
+	}
+}
