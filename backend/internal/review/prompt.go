@@ -28,7 +28,7 @@ func reviewTexts(spec LaunchSpec) (prompt, systemPrompt string) {
 Complete every review task in the queue autonomously. Do not ask the user whether to continue to the next PR, and do not stop after the first PR unless the provider or checkout is genuinely unusable for every queued task.
 
 For each task, use its queued head commit as the review target. Read PR metadata to identify the base commit, then use `+"`git diff <base-sha>...<head-commit-from-queue>`"+` to compare the PR's merge base with that target. Read source and tests at the target commit with `+"`git show`"+`. The worker may change the checkout while you review: do not substitute the working tree, local HEAD, or a newer PR head for the queued commit. Inspect relevant callers, callees, and repository guidance before drawing conclusions.
-
+%[6]s
 Do these steps in order for each PR:
 1. Post a separate review on the pull request and capture its id in one call. Use the command below to attach inline comments and return the created GitHub review ID.
 
@@ -57,8 +57,23 @@ Do these steps in order for each PR:
 
 If step 2 reports that the run was superseded, skip it without retrying and continue with the next queued PR.
 Do not retry a failing submit command more than twice. If step 1 still fails, go on to step 2 without --review-id. If step 2 still fails, stop and report the command's error output in your final message instead of trying again.`,
-		spec.WorkerID, queueText, post, record, rules)
+		spec.WorkerID, queueText, post, record, rules, reviewShellText(spec))
 	return prompt, systemPrompt
+}
+
+// reviewShellText describes the shell commands a reviewer harness permits when
+// its policy denies everything else, so the reviewer does not spend its turn on
+// denied variants. It must match that harness's permission rules.
+func reviewShellText(spec LaunchSpec) string {
+	if spec.Harness != domain.ReviewerOpenCodeV2 {
+		return ""
+	}
+	return `
+Your shell runs only these read commands; use the read, glob, and grep tools for files:
+- ` + "`gh api repos/{owner}/{repo}/...`" + ` for PR metadata. The base commit is ` + "`base.sha`" + ` in ` + "`gh api repos/{owner}/{repo}/pulls/{number}`" + `. After the endpoint you may add only ` + "`--paginate`" + ` and ` + "`--jq <expression>`" + ` (or ` + "`-q`" + `), with no quotes, for example ` + "`gh api repos/{owner}/{repo}/pulls/{number}/files --paginate --jq .[].filename`" + `.
+- ` + "`git diff`, `git log`, `git show`, `git status`, `git rev-parse`, `git merge-base`, `git rev-list`, `git cat-file`, and `git ls-tree`" + `, with the subcommand first: no ` + "`git -C`" + ` or ` + "`git --no-pager`" + `.
+Run each one alone, without pipes, redirections (including ` + "`2>&1`" + `), chaining, or environment assignments. Every other command, such as ` + "`gh pr view`" + `, ` + "`ls`" + `, ` + "`cat`" + `, or ` + "`head`" + `, is denied; use an allowed command instead of retrying a denied one. The submit commands below are the only pipelines allowed.
+`
 }
 
 func reviewSubmitExamples(spec LaunchSpec) (post, record, rules string) {

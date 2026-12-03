@@ -93,6 +93,37 @@ func TestReviewPromptSubmitsThroughHeredocWithBoundedFallback(t *testing.T) {
 	}
 }
 
+// OpenCode 2's reviewer policy denies every shell command it does not list, so
+// its prompt names the permitted commands and the shell syntax that is denied.
+func TestOpenCodeV2PromptListsPermittedShellCommands(t *testing.T) {
+	spec := launchSpec()
+	spec.Harness = domain.ReviewerOpenCodeV2
+	prompt, _ := reviewTexts(spec)
+	for _, want := range []string{
+		"Your shell runs only these read commands",
+		"`base.sha` in `gh api repos/{owner}/{repo}/pulls/{number}`",
+		"only `--paginate` and `--jq <expression>` (or `-q`), with no quotes",
+		"`git rev-parse`, `git merge-base`, `git rev-list`, `git cat-file`, and `git ls-tree`",
+		"no `git -C` or `git --no-pager`",
+		"without pipes, redirections (including `2>&1`), chaining, or environment assignments",
+		"such as `gh pr view`",
+		"The submit commands below are the only pipelines allowed.",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("OpenCode 2 review prompt missing %q:\n%s", want, prompt)
+		}
+	}
+	if !strings.Contains(prompt, "conclusions.\n\nYour shell runs only") || !strings.Contains(prompt, "allowed.\n\nDo these steps") {
+		t.Fatalf("OpenCode 2 shell rules are not a separate paragraph:\n%s", prompt)
+	}
+
+	spec.Harness = domain.ReviewerClaudeCode
+	prompt, _ = reviewTexts(spec)
+	if strings.Contains(prompt, "Your shell runs only") || !strings.Contains(prompt, "conclusions.\n\nDo these steps") {
+		t.Fatalf("shell rules leaked into another harness's prompt:\n%s", prompt)
+	}
+}
+
 func TestSingleLineSubmitExamples(t *testing.T) {
 	for _, harness := range []domain.ReviewerHarness{domain.ReviewerAider, domain.ReviewerKimchi, domain.ReviewerOpenCodeV2, domain.ReviewerCodex, domain.ReviewerKiro} {
 		post, record, _ := reviewSubmitExamples(LaunchSpec{Harness: harness, WorkerID: "worker-1"})

@@ -296,8 +296,13 @@ func reviewerPermissions(taskPromptRoot string) []permissionRule {
 	// every rule below matches a single command, never a whole pipeline.
 	for _, resource := range []string{
 		"gh api repos/*",
+		"git cat-file *",
 		"git diff *",
 		"git log *",
+		"git ls-tree *",
+		"git merge-base *",
+		"git rev-list *",
+		"git rev-parse *",
 		"git show *",
 		"git status *",
 		"ao review submit --session * --run * --verdict * --body -",
@@ -311,9 +316,26 @@ func reviewerPermissions(taskPromptRoot string) []permissionRule {
 	// Later rules win, so the mutating shapes below override the broad allows
 	// above. The fixed post-github command validates the endpoint and passes
 	// it directly to gh, so the shell only needs read access through gh api.
+	// Options are denied, then the read-only output options are allowed again
+	// after the endpoint; every rule after them still applies.
+	for _, resource := range []string{"gh api -*", "gh api * -*"} {
+		rules = append(rules, permissionRule{Action: "shell", Resource: resource, Effect: "deny"})
+	}
+	for _, resource := range []string{"gh api repos/* --jq *", "gh api repos/* -q *", "gh api repos/* --paginate"} {
+		rules = append(rules, permissionRule{Action: "shell", Resource: resource, Effect: "allow"})
+	}
 	for _, resource := range []string{
-		"gh api -*",
-		"gh api * -*",
+		// Every other gh api short option, which also covers clusters such
+		// as -iXPOST, and the long options that write, add headers, or
+		// change the host. Matching ignores case, so -f also covers -F.
+		"gh api * -f*", "gh api * -h*", "gh api * -i*", "gh api * -p*", "gh api * -t*", "gh api * -x*",
+		"gh api * --cache*", "gh api * --field*", "gh api * --header*", "gh api * --hostname*",
+		"gh api * --input*", "gh api * --method*", "gh api * --raw-field*", "gh api * --verbose*",
+		// Quoting, escapes, and expansions could spell an option the rules
+		// above do not see. OpenCode reads a backslash as "/", so a slash
+		// after an option is treated as an escape.
+		"gh api *\"*", "gh api *'*", "gh api *$*", "gh api *{*", "gh api *\t*", "gh api *\n*",
+		"gh api * -*/*", "gh api * -[*",
 		"gh api *>*",
 		"git *>*",
 		"ao review submit *>*",
@@ -338,6 +360,9 @@ func reviewerPermissions(taskPromptRoot string) []permissionRule {
 		"git diff *--output*",
 		"git log *--output*",
 		"git show *--output*",
+		// These run the repository's configured conversion commands.
+		"git cat-file *--filters*",
+		"git cat-file *--textconv*",
 	} {
 		rules = append(rules, permissionRule{Action: "shell", Resource: resource, Effect: "deny"})
 	}
