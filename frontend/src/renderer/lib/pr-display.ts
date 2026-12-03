@@ -1254,11 +1254,11 @@ export function prsSpanRepositories(prs: ReadonlyArray<{ url?: string; htmlUrl?:
  * its state once it is no longer open, else the first thing it needs (a
  * conflict, failing checks, requested changes), else where it stands. A status
  * that asks for attention or says it can land also gets a dot colour.
- */
-/**
- * A PR's one-line status. Given its checks, it says how many: "2/40 checks
- * failing", "12/40 checks passed". Skipped and cancelled checks never count, so
- * a run whose only red marks are cancellations reads as passed, in green.
+ *
+ * Given its checks, it says how many: "2/40 checks failing", "12/40 checks
+ * passed". Skipped and cancelled checks never count, so a run whose only red
+ * marks are cancellations reads as passed, in green, and one where every check
+ * was cancelled reads as cancelled rather than failing.
  */
 export function prQuickStatus(
 	pr: Pick<PullRequestFacts, "state"> & Partial<Pick<PullRequestFacts, "mergeability" | "ci" | "review">>,
@@ -1273,13 +1273,14 @@ export function prQuickStatus(
 	const cancelled = listed.some((check) => check.status === "cancelled");
 	// The provider calls a run with a cancelled check failing; the checks that
 	// actually ran say whether it is still going or passed.
-	const ci = pr.ci === "failing" && cancelled && failed === 0 && total > 0
-		? (waiting > 0 ? "pending" : "passing")
+	const ci = pr.ci === "failing" && cancelled && failed === 0
+		? (total === 0 ? "cancelled" : waiting > 0 ? "pending" : "passing")
 		: pr.ci;
 	if (pr.state === "merged") return { label: appI18n.t("pr.tab.state.merged"), className: "text-status-merged" };
 	if (pr.state === "closed") return { label: appI18n.t("pr.tab.state.closed"), className: "text-error" };
 	if (pr.state === "draft") return { label: appI18n.t("pr.tab.state.draft"), className: "text-passive" };
 	if (pr.mergeability === "conflicting") return { label: appI18n.t("pr.card.mergeConflict"), className: "text-error", dotClassName: "bg-error" };
+	if (ci === "cancelled") return { label: appI18n.t("pr.card.checksCancelled"), className: "text-muted-foreground" };
 	if (ci === "failing") {
 		const label = failed > 0 ? appI18n.t("pr.card.checksFailingCount", { failed, total }) : appI18n.t("pr.card.checksFailing");
 		return { label, className: "text-error", dotClassName: "bg-error" };

@@ -1432,6 +1432,10 @@ describe("prQuickStatus", () => {
 		expect(prQuickStatus({ state: "open", ci: "failing", mergeability: "mergeable" }, checks("passed", "cancelled")).label).toBe("Ready to merge");
 	});
 
+	it("reads a run where every check was cancelled as cancelled, not failing", () => {
+		expect(prQuickStatus({ state: "open", ci: "failing" }, checks("cancelled", "cancelled", "skipped"))).toEqual({ label: "Checks cancelled", className: "text-muted-foreground" });
+	});
+
 	it("keeps a run with cancellations running while other checks still run", () => {
 		const status = prQuickStatus({ state: "open", ci: "failing" }, checks("passed", "cancelled", "in_progress"));
 		expect(status).toEqual({ label: "1/2 checks passed", className: "text-muted-foreground" });
