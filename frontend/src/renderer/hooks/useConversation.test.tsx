@@ -2382,6 +2382,47 @@ describe("opening a local chat it has cached", () => {
 		second.unmount();
 	});
 
+	it("reads only the tail after a send instead of re-paging the chat", async () => {
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		const turn = (id: string, state: string, second: number) => ({ id, state, requestedAt: `2026-11-16T00:00:0${second}Z` });
+		const message = (id: string, turnId: string, sequence: number, role: "user" | "assistant", text: string) =>
+			({ id, turnId, sequence, revision: 1, role, origin: role === "user" ? "human" : "provider", text, createdAt: "" });
+		const live = {
+			conversationId: "conv-1", sessionId: "ao-1", harness: "codex", mode: "chat", controller: "ready", settings: {},
+			latestSequence: 4, oldestSequence: 1, hasMoreBefore: true,
+			turns: [turn("t1", "completed", 1), turn("t2", "completed", 2)],
+			messages: [message("m1", "t1", 1, "user", "hi"), message("r1", "t1", 2, "assistant", "hello"), message("m2", "t2", 3, "user", "work"), message("r2", "t2", 4, "assistant", "done")],
+			activities: [],
+		};
+		const tail = {
+			...live, controller: "busy", afterSequence: 2, latestSequence: 5, oldestSequence: 3, hasMoreBefore: false,
+			turns: [turn("t2", "completed", 2), turn("t3", "running", 3)],
+			messages: [message("m2", "t2", 3, "user", "work"), message("r2", "t2", 4, "assistant", "done"), message("m3", "t3", 5, "user", "more")],
+		};
+		getMock.mockReset()
+			.mockResolvedValueOnce({ data: live, error: undefined })
+			.mockResolvedValueOnce({ data: tail, error: undefined })
+			.mockRejectedValue(new Error("re-paged the whole chat"));
+		postMock.mockResolvedValue({ data: { duplicate: false, state: "running", turnId: "t3" }, error: undefined });
+		const view = mount(queryClient);
+		await waitFor(() => expect(view.result.current.snapshot?.latestSequence).toBe(4));
+		const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+		const commands = renderHook(() => useConversationCommands("ao-1"), {
+			wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
+		});
+
+		await act(async () => { await commands.result.current.send("more"); });
+
+		await waitFor(() => expect(view.result.current.snapshot?.items.map((item) => item.id)).toEqual(["m1", "r1", "m2", "r2", "m3"]));
+		expect(getMock).toHaveBeenCalledTimes(2);
+		expect(getMock.mock.calls[1][1]).toMatchObject({ params: { query: { afterSequence: 2, limit: 30 } } });
+		// The live page keeps its oldest rows: nothing above the view is dropped and remounted.
+		expect(view.result.current.snapshot).toMatchObject({ oldestSequence: 1, hasMoreBefore: true });
+		expect(invalidate).not.toHaveBeenCalledWith({ queryKey: conversationQueryKey("ao-1") });
+		commands.unmount();
+		view.unmount();
+	});
+
 	it("keeps the chat stale when it changes again before its open read lands", async () => {
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		const key = conversationQueryKey("ao-1");

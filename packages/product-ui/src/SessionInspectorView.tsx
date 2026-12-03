@@ -813,7 +813,7 @@ export function InspectorSection({
 						 * `:last-child` makes Chromium restyle the whole document whenever a node is
 						 * added to <body>, which every tooltip and hover card does.
 						 */}
-						<div className="min-w-0 px-3 pt-0.5 pb-3.5 [:last-child>*>&]:pb-0" id={contentId}>
+						<div className="min-w-0 px-3 pt-0.5 pb-3.5 [:last-child>*>&]:pb-0" data-inspector-section-body="" id={contentId}>
 							{surface ? <div className="overflow-hidden bg-settings-row py-1">{children}</div> : children}
 						</div>
 					</motion.div>
@@ -867,8 +867,11 @@ export function SessionInspectorSummaryView({
 }) {
 	return (
 		// An empty footer is still the last child, so the section above it drops
-		// its bottom padding here, as it would if it were last.
-		<div className="[&>section:has(+[data-inspector-footer]:empty:last-child)>*>div]:pb-0" role="tabpanel">
+		// its bottom padding here, as it would if it were last. The padded body is
+		// matched by its attribute, not as `div`: a bare tag after a `:has()` makes
+		// Chromium restyle every div under a changed node, the whole chat on each
+		// streamed row.
+		<div className="[&>section:has(+[data-inspector-footer]:empty:last-child)>*>[data-inspector-section-body]]:pb-0" role="tabpanel">
 			{workers}
 			{context}
 			{branch}

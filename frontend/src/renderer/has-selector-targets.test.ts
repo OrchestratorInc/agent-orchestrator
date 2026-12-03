@@ -1,0 +1,79 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+
+/**
+ * A `:has()` on an ancestor (`X:has(…) … target`) makes Chromium re-check the
+ * target under X whenever the `:has()` might change, and it finds targets by
+ * their rarest key: id, then class, then attribute name, then tag. A target
+ * that is only a tag (`div`, `button`, `svg`) or only `[data-slot]` (on nearly
+ * every shadcn element) matches most of the page, so every streamed chat row
+ * restyled the whole transcript: sending a message dropped most frames of the
+ * glide. Give such a target its own class or attribute instead.
+ */
+
+const css = readFileSync(resolve(process.cwd(), "src/renderer/styles.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+
+/** Splits at top-level commas or combinators, ignoring those inside parentheses and brackets. */
+function splitTopLevel(text: string, at: (char: string) => boolean): string[] {
+	const parts: string[] = [];
+	let depth = 0;
+	let start = 0;
+	for (let i = 0; i < text.length; i += 1) {
+		const char = text[i]!;
+		if (char === "(" || char === "[") depth += 1;
+		else if (char === ")" || char === "]") depth -= 1;
+		else if (depth === 0 && at(char)) {
+			parts.push(text.slice(start, i));
+			start = i + 1;
+		}
+	}
+	parts.push(text.slice(start));
+	return parts.map((part) => part.trim()).filter(Boolean);
+}
+
+/** Whether a compound carries a key rarer than a tag or `data-slot`, counting each `:is()`/`:where()` branch. */
+function hasSpecificKey(compound: string): boolean {
+	const own = compound.replace(/:(?:not|has)\((?:[^()]|\([^()]*\))*\)/g, "");
+	const branches = [...own.matchAll(/:(?:is|where)\(((?:[^()]|\([^()]*\))*)\)/g)].map((match) => match[1]!);
+	const outside = own.replace(/:(?:is|where)\((?:[^()]|\([^()]*\))*\)/g, "");
+	const keyed = (text: string) => /[.#]-?[_a-zA-Z\\]/.test(text) || /\[(?!data-slot\b)[a-zA-Z-]+/.test(text);
+	if (keyed(outside)) return true;
+	return branches.length > 0 && branches.every((branch) => splitTopLevel(branch, (char) => char === ",").every(keyed));
+}
+
+function ancestorHasTargets(): { selector: string; target: string }[] {
+	const found: { selector: string; target: string }[] = [];
+	for (const match of css.matchAll(/([^{};]+)\{/g)) {
+		const prelude = match[1]!.trim();
+		if (prelude.startsWith("@") || !prelude.includes(":has(")) continue;
+		for (const selector of splitTopLevel(prelude, (char) => char === ",")) {
+			const compounds = splitTopLevel(selector.replace(/\s*([>+~])\s*/g, "$1"), (char) => /[\s>+~]/.test(char));
+			const target = compounds.at(-1)!;
+			if (target.includes(":has(") || !compounds.slice(0, -1).some((compound) => compound.includes(":has("))) continue;
+			found.push({ selector, target });
+		}
+	}
+	return found;
+}
+
+describe("styles.css :has() rules", () => {
+	it("finds the ancestor-:has() rules it checks", () => {
+		expect(ancestorHasTargets().length).toBeGreaterThan(10);
+	});
+
+	it("gives every element matched under an ancestor :has() a class or a rare attribute", () => {
+		const broad = ancestorHasTargets().filter(({ target }) => !hasSpecificKey(target.replace(/::?(?:before|after|marker|placeholder)$/, "")));
+		expect(broad).toEqual([]);
+	});
+
+	it("flags the shapes that restyled the whole chat", () => {
+		expect(hasSpecificKey("div")).toBe(false);
+		expect(hasSpecificKey("svg:not(.ml-auto, .open-target-icon)")).toBe(false);
+		expect(hasSpecificKey('[data-slot="session-content"]')).toBe(false);
+		expect(hasSpecificKey(':is([data-slot="dialog-header"], [data-slot="dialog-title"]):not(.dialog-section-header)')).toBe(false);
+		expect(hasSpecificKey("[data-session-content]")).toBe(true);
+		expect(hasSpecificKey(":is([data-dialog-header], [data-dialog-title]):not(.dialog-section-header)")).toBe(true);
+		expect(hasSpecificKey(".topbar-divider")).toBe(true);
+	});
+});

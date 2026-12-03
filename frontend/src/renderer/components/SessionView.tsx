@@ -3283,6 +3283,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 						<div
 							className="relative flex min-h-0 flex-1 overflow-hidden"
 							data-slot="session-content"
+							data-session-content=""
 							// A docked Quick Details card makes room below the topbar only
 							// (styles.css pads this while the rail is closed; the rail trades
 							// it for its own column frame by frame across a handover).

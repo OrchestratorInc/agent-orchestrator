@@ -845,10 +845,24 @@ function applyLiveConversationPage(queryClient: QueryClient, key: QueryKey, late
  * above its floor and merge them into the live page, instead of refetching every
  * loaded page on each event of a streaming turn. Answers false, having written
  * nothing, when the tail cannot replace those rows (a turn started or settled, an
- * undo, a branch switch, compaction, a read that failed) or when anything wrote
- * the live page during the read; the caller then refetches the chat as before.
+ * undo, a branch switch, compaction, a read that failed) or when a full reload
+ * wrote the live page during the read; the caller then refetches the chat as before.
  */
 export async function refreshLocalConversationTail(queryClient: QueryClient, sessionId: string): Promise<boolean> {
+	// Another tail merged during the read (a send's own refresh racing the event it
+	// caused) leaves a newer live page with its own floor: read again from there.
+	// Falling back to a full reload instead re-pages the chat, dropping and
+	// remounting its oldest turn while the prompt glides up.
+	for (let attempt = 0; attempt < LOCAL_TAIL_ATTEMPTS; attempt += 1) {
+		const outcome = await readLocalConversationTail(queryClient, sessionId);
+		if (outcome !== "raced") return outcome;
+	}
+	return false;
+}
+
+const LOCAL_TAIL_ATTEMPTS = 3;
+
+async function readLocalConversationTail(queryClient: QueryClient, sessionId: string): Promise<boolean | "raced"> {
 	// The open read of a chat that changed while it was closed writes a whole live
 	// page when it lands, possibly one read before this event. A tail merged first
 	// would be overwritten by it, while a full reload started now lands after it.
@@ -871,12 +885,14 @@ export async function refreshLocalConversationTail(queryClient: QueryClient, ses
 		return false;
 	}
 	const current = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key);
+	// A chat marked stale during the read (it closed and an event arrived) keeps the
+	// mark: writing data would clear it, and its next open would skip the read that
+	// catches it up.
+	if (wire.afterSequence !== floor || !current || queryClient.getQueryState(key)?.isInvalidated) return false;
 	// A refetch or an optimistic edit that landed during the read is newer than
-	// this tail's view of the page, so the tail must not overwrite it. A chat
-	// marked stale during the read (it closed and an event arrived) keeps the
-	// mark: writing data would clear it, and its next open would skip the read
-	// that catches it up.
-	if (wire.afterSequence !== floor || current?.pages[0] !== prior || queryClient.getQueryState(key)?.isInvalidated) return false;
+	// this tail's view of the page, so the tail must not overwrite it. A full reload
+	// still running owns the page; anything else is read again.
+	if (current.pages[0] !== prior) return queryClient.isFetching({ queryKey: key }) > 0 ? false : "raced";
 	const merged = mergeRemoteConversationTail(prior, toSnapshot(wire), floor);
 	if (!merged) return false;
 	queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, { ...current, pages: [merged, ...current.pages.slice(1)] });
@@ -1253,8 +1269,17 @@ export function useConversationCommands(
 	const hasActiveTurn = turnActive || trackedDispatch !== undefined;
 	const invalidateSession = useCallback(
 		async (targetSessionId: string) => {
-			if (hostId) await refreshRemoteConversation(queryClient, targetSessionId, hostId);
-			else await queryClient.invalidateQueries({ queryKey: conversationQueryKey(targetSessionId) });
+			if (hostId) {
+				await refreshRemoteConversation(queryClient, targetSessionId, hostId);
+				return;
+			}
+			// Read only the rows that can still change, as a conversation event does. A
+			// full refetch re-pages the live page after a send, dropping its oldest turn
+			// and remounting it while the prompt glides up. A fetch already in flight may
+			// predate this write, and a tail that cannot merge reads every page as before.
+			const queryKey = conversationQueryKey(targetSessionId);
+			if (queryClient.isFetching({ queryKey }) === 0 && (await refreshLocalConversationTail(queryClient, targetSessionId))) return;
+			await queryClient.invalidateQueries({ queryKey });
 		},
 		[hostId, queryClient],
 	);
