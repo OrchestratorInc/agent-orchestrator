@@ -464,9 +464,10 @@ export function gitActionPlan(facts: GitFacts, openPRNumber: number | undefined,
 			? ["resolveConflicts"]
 			: behind ? ["updateBase"] : [];
 	// The remote copy has commits this branch lacks: a plain push would be
-	// refused (or, forced, would drop them), so taking them in comes before any
-	// push, commit-and-push, or PR. Committing alone stays on offer.
-	if (branchRemoteAhead(facts.branch) > 0) return { primary: "syncRemote", menu: dirty ? ["commit", ...update] : update };
+	// refused (or, forced, would drop them), so taking them in comes before
+	// anything that ends in a push: push, commit-and-push, a PR, and updating
+	// from or resolving conflicts with the base. Committing alone stays on offer.
+	if (branchRemoteAhead(facts.branch) > 0) return { primary: "syncRemote", menu: dirty ? ["commit"] : [] };
 	// Work comes first: nothing offers a PR until every change is committed and pushed.
 	if (dirty) return { primary: "commitPush", menu: ["commit", ...update] };
 	if (unpushed > 0) return { primary: "push", menu: update };
