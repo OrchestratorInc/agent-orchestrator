@@ -74,6 +74,22 @@ describe("SessionsBoardView", () => {
 				status: "mergeable",
 				title: "ready task",
 			},
+			{
+				...baseSession,
+				id: "attention",
+				kanbanColumn: "needs_attention",
+				status: "ci_failed",
+				displayStatus: "CI failing",
+				title: "attention task",
+			},
+			{
+				...baseSession,
+				id: "finished",
+				kanbanColumn: "finished",
+				status: "merged",
+				displayStatus: "Merged",
+				title: "finished task",
+			},
 		];
 		render(
 			<SessionsBoardGridView
@@ -103,10 +119,12 @@ describe("SessionsBoardView", () => {
 		).toEqual(["later task", "portable task"]);
 		expect(buildingLane.querySelectorAll(".overflow-y-auto")).toHaveLength(1);
 
-		expect(within(screen.getByRole("region", { name: "Ready sessions" })).getByTestId("card-ready")).toBeInTheDocument();
-		// Empty lanes still render, so the four-column grid never collapses.
+		expect(within(screen.getByRole("region", { name: "Ready to merge sessions" })).getByTestId("card-ready")).toBeInTheDocument();
+		expect(within(screen.getByRole("region", { name: "Needs attention sessions" })).getByTestId("card-attention")).toBeInTheDocument();
+		expect(within(screen.getByRole("region", { name: "Finished sessions" })).getByTestId("card-finished")).toBeInTheDocument();
+		// Empty lanes still render, so the five-column grid never collapses.
 		expect(screen.getByRole("region", { name: "Validating sessions" })).toBeInTheDocument();
-		expect(screen.getByRole("region", { name: "In review sessions" })).toBeInTheDocument();
+		expect(screen.queryByRole("region", { name: "In review sessions" })).not.toBeInTheDocument();
 		expect(screen.getByTestId("board-horizontal-scroll")).toHaveClass("board-horizontal-scrollbar");
 	});
 
@@ -160,7 +178,7 @@ describe("SessionsBoardView", () => {
 					{
 						...baseSession,
 						id: "newer-neutral",
-						kanbanColumn: "needs_review",
+						kanbanColumn: "validating",
 						status: "idle",
 						title: "newer neutral",
 						updatedAt: "2026-08-09T12:00:00Z",
@@ -169,7 +187,7 @@ describe("SessionsBoardView", () => {
 						...baseSession,
 						id: "older-attention",
 						displayStatus: "Changes requested",
-						kanbanColumn: "needs_review",
+						kanbanColumn: "validating",
 						status: "idle",
 						title: "older attention",
 						updatedAt: "2026-08-08T09:00:00Z",
@@ -178,7 +196,7 @@ describe("SessionsBoardView", () => {
 			/>,
 		);
 
-		const lane = screen.getByRole("region", { name: "In review sessions" });
+		const lane = screen.getByRole("region", { name: "Validating sessions" });
 		expect(
 			within(lane)
 				.getAllByTestId(/^card-/)
@@ -780,8 +798,8 @@ describe("SessionsBoardView", () => {
 		};
 		const session: BoardSessionPresentation = {
 			...baseSession,
-			displayStatus: "Awaiting review",
-			kanbanColumn: "needs_review",
+			displayStatus: "Needs approval",
+			kanbanColumn: "ready",
 			prMix: { lead: "2 awaiting review", detail: "1 waiting on #8277" },
 			status: "review_pending",
 		};
@@ -794,7 +812,7 @@ describe("SessionsBoardView", () => {
 			/>,
 		);
 		expect(screen.getByTestId("session-status")).toHaveTextContent("2 awaiting review · 1 waiting on #8277");
-		expect(screen.queryByText("Awaiting review")).not.toBeInTheDocument();
+		expect(screen.queryByText("Needs approval")).not.toBeInTheDocument();
 
 		// The daemon's phrase decides the tone even where the older derived status still reads mergeable.
 		rerender(
@@ -802,7 +820,7 @@ describe("SessionsBoardView", () => {
 				externalLink={ExternalLink}
 				labels={labels}
 				renderAvatar={(provider) => <span role="img" aria-label={provider}>C</span>}
-				session={{ ...baseSession, displayStatus: "Waiting on base PR", kanbanColumn: "needs_review", status: "mergeable" }}
+				session={{ ...baseSession, displayStatus: "Waiting on base PR", kanbanColumn: "ready", status: "mergeable" }}
 			/>,
 		);
 		expect(screen.getByTestId("session-status")).toHaveTextContent("Waiting on base PR");
