@@ -887,6 +887,16 @@ export async function getDeviceStatus(cfg: ServerConfig, init?: Pick<RequestInit
 	return (await res.json()) as DeviceStatus;
 }
 
+/**
+ * Whether device support is on, without platforms or the device list: the
+ * daemon answers it without asking the device tools (most of a second). A
+ * daemon from before the summary ignores it and sends the full status.
+ */
+export async function getDeviceSupport(cfg: ServerConfig, init?: Pick<RequestInit, "signal">): Promise<DeviceStatus> {
+	const res = await req(cfg, `${API}/devices?summary=true`, init);
+	return (await res.json()) as DeviceStatus;
+}
+
 /** The simulator or emulator this session holds, or null. */
 export async function getSessionDevice(cfg: ServerConfig, id: string, init?: Pick<RequestInit, "signal">): Promise<SessionDeviceLease | null> {
 	const res = await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device`, init);
