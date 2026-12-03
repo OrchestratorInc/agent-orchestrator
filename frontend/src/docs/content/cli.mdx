@@ -15,7 +15,7 @@ The desktop app bundles the CLI and does not add it to your PATH. Until you link
 
 On Windows and Linux the binary is `daemon/ao` (`ao.exe` on Windows) inside the app's `resources` folder.
 
-To use the short `ao` name in any terminal on macOS or Linux, open **Settings → General**, turn on **Developer mode**, and choose **Link** beside **Global ao command**. The link stays up to date with the app. On macOS, move the app to Applications before linking; an AppImage install cannot be linked. Sessions that Orchestrator starts already have `ao` on their PATH.
+To use the short `ao` name in any terminal on macOS or Linux, open **Settings → General** and choose **Install** beside **ao command**. A new install makes this link by itself on first launch, when no `ao` is on your `PATH` yet and one of `/usr/local/bin`, `/opt/homebrew/bin` (macOS), `~/.local/bin` or `~/bin` is on your `PATH` and writable without a password. When none of those folders can be used, **Install** puts the link in `~/.local/bin` and offers **Add to PATH**, which adds one line to your shell startup file (`.zshrc`, fish's `config.fish`, or `.bashrc` on Linux). The link stays up to date with the app. On macOS, move the app to Applications first; an AppImage install does not show this row. Sessions that Orchestrator starts already have `ao` on their PATH.
 
 To have a coding agent run these commands for you, see [Set up with your coding agent](/guides/agent-setup).
 
@@ -45,7 +45,8 @@ ao
 ├── review                         ls, trigger, cancel, submit
 ├── preview                        select/clear a target; start, status, stop a server
 ├── browser                        Control the selected session browser
-├── remote-host                    status, enable, disable, link
+├── login, logout                  Sign in to your Orchestrator account
+├── hosts                          List your machines; status, share, pair, devices
 ├── import                         Import projects from legacy product data
 ├── completion                     Generate shell completions
 └── version                        Print build information
@@ -443,21 +444,21 @@ Network capture is off by default. When enabled, it records bounded metadata onl
 
 ## Remote access
 
-### `ao remote-host`
+### `ao login`, `ao hosts`, `ao remote`
 
-Lets your other devices use this machine through its authenticated remote listener.
+Sign in to your Orchestrator account, run commands on any of its machines, and let your other devices use this machine through its authenticated remote listener.
 
 | Command | Purpose |
 | --- | --- |
-| `ao remote-host status` | Show the host ID, addresses, and whether the address is fixed. Add `--show-password` to also print the pairing password; treat that output as a credential. |
-| `ao remote-host pair` | Print the address and a one-time pairing code. One device can use it, within 10 minutes, and gets its own token. |
-| `ao remote-host devices` | List the devices that can reach this machine. `devices revoke <ID>` revokes one; `devices revoke --all` revokes every device and unlinks the account. |
-| `ao remote-host require-device-credentials on\|off` | Stop accepting the pairing password, so each device needs its own token or the linked account's. |
-| `ao remote-host enable` | Turn on remote access. `--tunnel-only` serves it only through a Cloudflare tunnel; `--tunnel` keeps the LAN listener too. |
-| `ao remote-host disable` | Turn off remote access. Sessions keep running. |
-| `ao remote-host link` | Add this machine to your AO account: it prints a sign-in link and a QR code, and waits up to 5 minutes for you to sign in from any device. The machine then gets a fixed address and appears on every device signed in to the account. `--label` sets its name (default: the name the account already has for it, else the hostname); `--no-qr` prints only the link. On a LAN-only listener it adds a Cloudflare tunnel, as `--tunnel` does. |
+| `ao login` | Sign in to your Orchestrator account from this machine: it prints a sign-in link and a QR code, and waits up to 5 minutes for you to sign in from any device. It does not add this machine to the account; `ao remote on` does. `--no-qr` prints only the link. |
+| `ao logout` | Forget this machine's sign-in. The machine stays on the account. |
+| `ao hosts` | List your account's machines and whether each is online. Add `--host NAME` to `task`, `session`, `project`, `send`, `orchestrator`, `pr`, `review`, `automation`, `cue` or `search` to run it on one of them. |
+| `ao remote` | Show the host ID, addresses, and whether the address is fixed. Add `--show-password` to also print the pairing password; treat that output as a credential. |
+| `ao remote on\|off` | Turn remote access on or off. `on` serves it through a Cloudflare tunnel, signs in first when needed, and adds this machine to your account, so it gets a fixed address and appears on every device signed in to it. `--lan` keeps a LAN listener too; `--lan-only` serves only the LAN and needs no account. `--label` sets its name (default: the name the account already has for it, else the hostname); `--no-qr` prints only the sign-in link. Turning it off keeps sessions running. |
+| `ao remote pair` | Print the address and a one-time pairing code. One device can use it, within 10 minutes, and gets its own token. |
+| `ao remote devices` | List the devices that can reach this machine. `devices revoke <ID>` revokes one; `devices revoke --all` revokes every device and rotates the pairing password. A machine signed in with `ao login` stays on the account; otherwise the account is unlinked too. |
 
-`link` is how a VM or other machine without the desktop app joins your account. See [Connect a VM or other headless machine](/configuration/remote-access#connect-a-vm-or-other-headless-machine).
+`ao remote on` is how a VM or other machine without the desktop app joins your account. See [Connect a VM or other headless machine](/configuration/remote-access#connect-a-vm-or-other-headless-machine). Releases before these commands name them `ao remote-host link`, `status`, `enable`, `disable`, `pair`, `devices` and `require-device-credentials`, and have no `ao login` or `ao hosts`. Newer releases still accept `ao remote-host` for now and print the new name.
 
 ## Migration and shell integration
 

@@ -188,7 +188,7 @@ func newTaskStartCommand(ctx *commandContext) *cobra.Command {
 			if !opts.json && res.sess != nil {
 				res.picks = taskPicks(*res.sess, cfg, opts)
 			}
-			return writeTaskResult(cmd, res, opts.json)
+			return ctx.writeTaskResult(cmd, res, opts.json)
 		},
 	}
 	f := cmd.Flags()
@@ -213,7 +213,7 @@ func newTaskStatusCommand(ctx *commandContext) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return writeTaskResult(cmd, ctx.taskStatus(cmd.Context(), id), asJSON)
+			return ctx.writeTaskResult(cmd, ctx.taskStatus(cmd.Context(), id), asJSON)
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Print the result as JSON")
@@ -237,7 +237,7 @@ func newTaskWaitCommand(ctx *commandContext) *cobra.Command {
 			runCtx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			res := ctx.waitTask(runCtx, taskResult{TaskID: id.String()}, opts.timeout)
-			return writeTaskResult(cmd, res, opts.json)
+			return ctx.writeTaskResult(cmd, res, opts.json)
 		},
 	}
 	cmd.Flags().DurationVar(&opts.timeout, "timeout", defaultTaskTimeout, "How long to wait before failing")
@@ -387,7 +387,8 @@ func parseTaskID(raw string) (taskID, error) {
 	return taskID{session: session, turn: turn}, nil
 }
 
-func writeTaskResult(cmd *cobra.Command, res taskResult, asJSON bool) error {
+func (c *commandContext) writeTaskResult(cmd *cobra.Command, res taskResult, asJSON bool) error {
+	res.Fix = c.onHost(res.Fix)
 	if res.SessionIDs == nil {
 		res.SessionIDs = []string{}
 	}
