@@ -373,7 +373,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 									key={pr.url || pr.number}
 									label={title || number}
 									labelDetail={title ? number : undefined}
-									meta={status.checks ? <QuickChecksMeta status={status} /> : status.label}
+									meta={status.checks ? <QuickChecksMeta checks={status.checks} label={status.label} /> : status.label}
 									metaClassName={status.className}
 									title={title ? `${title} ${number}` : undefined}
 									wrap
@@ -549,17 +549,17 @@ function QuickOverflowToggle({
  * checks failing") read out and shown on hover. A running run's ring fills as
  * its checks pass.
  */
-function QuickChecksMeta({ status }: { status: PRQuickStatus & { checks: NonNullable<PRQuickStatus["checks"]> } }) {
-	const { state, count, total } = status.checks;
+function QuickChecksMeta({ checks, label }: { checks: NonNullable<PRQuickStatus["checks"]>; label: string }) {
+	const { state, count, total } = checks;
 	const glyph =
 		state === "failed" ? <CircleX aria-hidden="true" className="size-3 shrink-0" />
 			: state === "passed" ? <CircleCheck aria-hidden="true" className="size-3 shrink-0" />
 				: <QuickChecksRing fraction={total > 0 ? count / total : 0} />;
 	return (
-		<span className="inline-flex items-center gap-1" data-checks-state={state} title={status.label}>
+		<span className="inline-flex items-center gap-1" data-checks-state={state} title={label}>
 			{glyph}
 			<span aria-hidden="true" className="tabular-nums">{count}/{total}</span>
-			<span className="sr-only">{status.label}</span>
+			<span className="sr-only">{label}</span>
 		</span>
 	);
 }
