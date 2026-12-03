@@ -1421,6 +1421,22 @@ describe("prQuickStatus", () => {
 		expect(prQuickStatus({ state: "open", ci: "pending" }, checks("passed", "passed", "queued", "in_progress", "skipped")).label).toBe("2/4 checks passed");
 	});
 
+	it("does not count cancelled checks as failures", () => {
+		const status = prQuickStatus({ state: "open", ci: "failing" }, checks("failed", "cancelled", "passed", "passed"));
+		expect(status.label).toBe("1/3 checks failing");
+	});
+
+	it("shows green when every check that ran passed and the rest were cancelled", () => {
+		const status = prQuickStatus({ state: "open", ci: "failing", mergeability: "blocked" }, checks("passed", "passed", "cancelled", "skipped"));
+		expect(status).toEqual({ label: "2/2 checks passed", className: "text-success" });
+		expect(prQuickStatus({ state: "open", ci: "failing", mergeability: "mergeable" }, checks("passed", "cancelled")).label).toBe("Ready to merge");
+	});
+
+	it("keeps a run with cancellations running while other checks still run", () => {
+		const status = prQuickStatus({ state: "open", ci: "failing" }, checks("passed", "cancelled", "in_progress"));
+		expect(status).toEqual({ label: "1/2 checks passed", className: "text-muted-foreground" });
+	});
+
 	it("keeps the plain wording when the checks are not listed", () => {
 		expect(prQuickStatus({ state: "open", ci: "pending" }).label).toBe("Checks running");
 		expect(prQuickStatus({ state: "open", ci: "failing" }, []).label).toBe("Checks failing");

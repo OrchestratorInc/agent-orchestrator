@@ -1256,30 +1256,40 @@ export function prsSpanRepositories(prs: ReadonlyArray<{ url?: string; htmlUrl?:
  * that asks for attention or says it can land also gets a dot colour.
  */
 /**
- * A PR's one-line status. Given its checks, a failing or running status says how
- * many: "2/40 checks failing", "12/40 checks passed". Skipped checks never count.
+ * A PR's one-line status. Given its checks, it says how many: "2/40 checks
+ * failing", "12/40 checks passed". Skipped and cancelled checks never count, so
+ * a run whose only red marks are cancellations reads as passed, in green.
  */
 export function prQuickStatus(
 	pr: Pick<PullRequestFacts, "state"> & Partial<Pick<PullRequestFacts, "mergeability" | "ci" | "review">>,
 	checks?: readonly Pick<SessionPRSummary["ci"]["checks"][number], "status">[],
 ): { label: string; className: string; dotClassName?: string } {
-	const counted = (checks ?? []).filter((check) => check.status !== "skipped");
+	const listed = checks ?? [];
+	const counted = listed.filter((check) => check.status !== "skipped" && check.status !== "cancelled");
 	const total = counted.length;
-	const failed = counted.filter((check) => prCheckState[check.status] === "failed").length;
+	const failed = counted.filter((check) => check.status === "failed").length;
 	const passed = counted.filter((check) => check.status === "passed").length;
+	const waiting = total - failed - passed;
+	const cancelled = listed.some((check) => check.status === "cancelled");
+	// The provider calls a run with a cancelled check failing; the checks that
+	// actually ran say whether it is still going or passed.
+	const ci = pr.ci === "failing" && cancelled && failed === 0 && total > 0
+		? (waiting > 0 ? "pending" : "passing")
+		: pr.ci;
 	if (pr.state === "merged") return { label: appI18n.t("pr.tab.state.merged"), className: "text-status-merged" };
 	if (pr.state === "closed") return { label: appI18n.t("pr.tab.state.closed"), className: "text-error" };
 	if (pr.state === "draft") return { label: appI18n.t("pr.tab.state.draft"), className: "text-passive" };
 	if (pr.mergeability === "conflicting") return { label: appI18n.t("pr.card.mergeConflict"), className: "text-error", dotClassName: "bg-error" };
-	if (pr.ci === "failing") {
+	if (ci === "failing") {
 		const label = failed > 0 ? appI18n.t("pr.card.checksFailingCount", { failed, total }) : appI18n.t("pr.card.checksFailing");
 		return { label, className: "text-error", dotClassName: "bg-error" };
 	}
 	if (pr.review === "changes_requested") return { label: appI18n.t("pr.review.changesRequested"), className: "text-warning", dotClassName: "bg-warning" };
-	if (pr.ci === "pending") {
+	if (ci === "pending") {
 		const label = total > 0 && failed === 0 ? appI18n.t("pr.card.checksPassedCount", { passed, total }) : appI18n.t("pr.card.checksPending");
-		return { label, className: "text-passive" };
+		return { label, className: "text-muted-foreground" };
 	}
 	if (pr.mergeability === "mergeable") return { label: appI18n.t("pr.card.readyToMerge"), className: "text-success", dotClassName: "bg-success" };
+	if (ci === "passing" && total > 0 && passed === total) return { label: appI18n.t("pr.card.checksPassedCount", { passed, total }), className: "text-success" };
 	return { label: appI18n.t("pr.tab.state.open"), className: "text-passive" };
 }
