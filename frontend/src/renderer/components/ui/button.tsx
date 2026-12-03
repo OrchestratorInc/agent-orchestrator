@@ -93,8 +93,6 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
 		return (
 			<Comp
 				className={cn(buttonVariants({ variant, size: resolvedSize, shape, className }))}
-				// Icon-only sizes keep their icon geometrically centred (styles.css, icon ink alignment).
-				data-size={resolvedSize ?? undefined}
 				ref={ref}
 				{...props}
 			/>

@@ -47,7 +47,7 @@ export function GeneralAccessCard({ scope, access, restricted, locale, label = t
 			{label ? <p className="text-xs text-muted-foreground">{t("share.generalAccess")}</p> : null}
 			<div className={cn("flex items-start gap-2.5 rounded-md bg-muted/40 py-2 pr-1.5 pl-2.5", busy && "opacity-70")} aria-busy={busy || undefined}>
 				<span className="grid size-6 shrink-0 place-items-center rounded-full bg-muted text-muted-foreground" aria-hidden="true">
-					<Icon className="size-3.5 translate-none" />
+					<Icon className="size-3.5" />
 				</span>
 				<div className="flex min-w-0 flex-1 flex-col">
 					{access.loading ? (
