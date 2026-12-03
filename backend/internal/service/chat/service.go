@@ -100,7 +100,10 @@ type Service struct {
 	// versionSwitches holds the release each stopped-for-refresh session is
 	// moving to, until its wake succeeds or fails.
 	versionSwitchMu sync.Mutex
-	versionSwitches map[domain.SessionID]string
+	// queuedDeliveryCheck revalidates a queued automated message just before
+	// its delivery; see SetQueuedDeliveryCheck.
+	queuedDeliveryCheck queuedDeliveryCheckSlot
+	versionSwitches     map[domain.SessionID]string
 	// versionSwitchObserver hears how each such move ended.
 	versionSwitchObserver func(id domain.SessionID, version, result string)
 	viewMu                sync.Mutex
@@ -1337,6 +1340,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		controller.dataDir = s.dataDir
 		controller.skillSharing = s.skillSharing
 	}
+	controller.queuedDeliveryCheck = &s.queuedDeliveryCheck
 	var commitProviderHistory func(context.Context) error
 	if liveReconnect {
 		if err := s.store.FailReservedQueuedBatch(ctx, conversation.ID, s.now()); err != nil {

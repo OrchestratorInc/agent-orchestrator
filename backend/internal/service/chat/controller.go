@@ -231,7 +231,10 @@ type Controller struct {
 	dataDir string
 	// skillSharing reports the skill sharing setting; nil is off.
 	skillSharing func(context.Context) bool
-	started      time.Time
+	// queuedDeliveryCheck is the Service's late-bound check for queued
+	// automated messages that no longer apply; nil when there is none.
+	queuedDeliveryCheck *queuedDeliveryCheckSlot
+	started             time.Time
 
 	conv                   ports.ChatConversation
 	backgroundMu           sync.Mutex
@@ -2563,6 +2566,9 @@ func (c *Controller) drainLockedWithLimit(ctx context.Context, allowDispatch boo
 	if held, err := c.queueHeld(ctx); err != nil || held {
 		return err
 	}
+	// A message queued behind a long turn may no longer apply; drop those
+	// before anything is claimed for dispatch.
+	c.dropStaleQueuedAutomation(ctx)
 
 	take := limit
 	for {
