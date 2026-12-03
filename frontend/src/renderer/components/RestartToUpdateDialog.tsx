@@ -176,7 +176,7 @@ function RestartToUpdateDialogBody() {
 					if (installing.current) event.preventDefault();
 				}}
 			>
-				<div data-slot="dialog-header" className={cn(settingsDialogHeaderClass, "border-b-0")}>
+				<div data-slot="dialog-header" data-dialog-header="" className={cn(settingsDialogHeaderClass, "border-b-0")}>
 					<DialogTitle>{t("update.restart.title")}</DialogTitle>
 					{/* On failure the main process turns off install-on-quit, so the
 					    line names the build alone rather than contradict the error. */}
