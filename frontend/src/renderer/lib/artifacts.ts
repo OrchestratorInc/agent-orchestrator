@@ -111,18 +111,6 @@ export function sharedArtifactRow(item: SharedArtifactLink): ArtifactRow {
 }
 
 /**
- * The row of a link listed under Recently opened: a shared link's row, named
- * `untitled` when the link had no name. It opens through the link's viewer
- * access like any shared row; nothing of the file is kept here.
- */
-export function recentSharedArtifactRow(
-	entry: Pick<SharedArtifactLink, "linkId" | "name" | "contentType" | "updatedAt" | "access" | "viewerUrl">,
-	untitled: string,
-): ArtifactRow {
-	return sharedArtifactRow({ ...entry, name: entry.name.trim() ? entry.name : untitled });
-}
-
-/**
  * The links shared with this person as one Cloud group, newest change first,
  * or undefined when there are none.
  */

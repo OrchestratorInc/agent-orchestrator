@@ -32,7 +32,6 @@ import {
 	filterArtifactGroups,
 	groupArtifactsByProject,
 	hostArtifactLocation,
-	recentSharedArtifactRow,
 	sharedArtifactGroup,
 	sharedArtifactRow,
 	withHostShareLinks,
@@ -405,7 +404,8 @@ export function ArtifactsView() {
 		if (!showSections) return [];
 		const others = recentOthers.map((entry) => ({
 			entry,
-			row: recentSharedArtifactRow(entry, untitled),
+			// A link stored without a name reads as untitled; it opens like any shared row.
+			row: sharedArtifactRow({ ...entry, name: entry.name.trim() ? entry.name : untitled }),
 			time: Date.parse(entry.openedAt) || 0,
 		}));
 		const own = cards
@@ -434,10 +434,11 @@ export function ArtifactsView() {
 		return live;
 	}, [recentCards, recentFolded, cards]);
 	const [confirmingRecentClear, setConfirmingRecentClear] = useState(false);
-	const removeRecent = (linkId: string) => {
+	// Stable, so the memoized cards it is passed to redraw only when their own props change.
+	const removeRecent = useCallback((linkId: string) => {
 		if (!useRecentlyOpenedStore.getState().remove(linkId)) return;
 		void captureRendererEvent("ao.artifacts.recent_removed", { action: "remove", count: 1 });
-	};
+	}, []);
 	const clearRecent = () => {
 		// Only the links shown: hidden ones (published from this computer) stay, as everywhere else.
 		const count = useRecentlyOpenedStore.getState().clear(new Set(recentOthers.map((entry) => entry.linkId)));
@@ -508,7 +509,7 @@ export function ArtifactsView() {
 							onPreview={openRecentShared}
 							selection={selectionFor(item.row, t("artifacts.owner.shared"))}
 							openedAt={item.entry.openedAt}
-							onRemove={() => removeRecent(item.entry.linkId)}
+							onRemove={removeRecent}
 						/>
 					);
 				}
@@ -914,8 +915,8 @@ const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, o
 	className?: string;
 	/** Someone else's link under Recently opened: when it was last opened here, shown instead of its last change. */
 	openedAt?: string;
-	/** Takes it off Recently opened. */
-	onRemove?: () => void;
+	/** Takes someone else's link off Recently opened, by its link ID. */
+	onRemove?: (linkId: string) => void;
 	/** Someone else's link drawn live from its file host in the gallery (Recently opened). */
 	sharedPreview?: boolean;
 }) {
@@ -929,7 +930,8 @@ const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, o
 	const KindIcon = artifactFileIcon(row);
 	const selectionDescriptionId = useId();
 	const context = artifactContext(t, row, placeName, owner);
-	const removeButton = onRemove ? (
+	const sharedLinkId = row.shared?.linkId;
+	const removeButton = onRemove && sharedLinkId ? (
 		<Tooltip>
 			<TooltipTrigger asChild>
 				<Button
@@ -938,7 +940,7 @@ const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, o
 					variant="quiet"
 					aria-label={t("artifacts.recentlyOpened.remove")}
 					className="bg-[var(--solid-bg-secondary,var(--color-bg-secondary))] hover:bg-[var(--solid-accent,var(--accent))] dark:hover:bg-[var(--solid-accent,var(--accent))] transition-none duration-0 [@media(hover:hover)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 group-hover/artifact:opacity-100 group-focus-within/artifact:opacity-100"
-					onClick={onRemove}
+					onClick={() => onRemove(sharedLinkId)}
 				>
 					<X aria-hidden="true" className="size-icon-sm" />
 				</Button>
@@ -1023,7 +1025,7 @@ const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, o
 							<span className="hidden @lg:group-hover/artifact:inline @lg:group-focus-within/artifact:inline">{openedAt ? t("artifacts.recentlyOpened.openedAgo", { time: formatTimeCompact(time) }) : t("shell.updatedAt", { time: formatTimeCompact(time) })}</span>
 						</time>
 					</div>
-					{selection ? null : <div className={cn("relative z-[2] flex shrink-0 items-center gap-1", !onRemove && "@max-lg:[&>button]:hidden")}>
+					{selection ? null : <div className={cn("relative z-[2] flex shrink-0 items-center gap-1", !removeButton && "@max-lg:[&>button]:hidden")}>
 						{removeButton}
 						{row.bundle || row.shared ? null : <DeferredArtifactActionsMenu
 							artifact={row}
