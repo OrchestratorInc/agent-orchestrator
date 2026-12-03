@@ -26,6 +26,8 @@ vi.mock("./haptics", () => ({ haptics: { select: () => {} } }));
 vi.mock("./ThemeProvider", () => { const theme = new Proxy({}, { get: () => "#888" }); return { useTheme: () => theme, useThemedStyles: (make: (t: object) => object) => make(theme) }; });
 vi.mock("./useReducedMotion", () => ({ useReducedMotion: () => false }));
 vi.mock("../assets/icons/pull-request.png", () => ({ default: 1 }));
+vi.mock("../assets/mascot.png", () => ({ default: 2 }));
+vi.mock("./icons", () => ({ Feather: "Feather" }));
 
 import { BoardSidebar, useBoardSidebar } from "./BoardSidebar";
 
@@ -47,9 +49,10 @@ const rows = (root: ReturnType<typeof render>) => root.findAll((node) => (node.t
 const scrims = (root: ReturnType<typeof render>) => root.findAll((node) => (node.type as unknown) === "Pressable" && node.props.testID === "board-sidebar-scrim");
 
 describe("BoardSidebar", () => {
-	it("lists Pull requests and Notifications, with Settings at its foot, badging the unread count", () => {
+	it("is headed by the mascot and name, lists the pages, and keeps Settings at its foot", () => {
 		const root = render({ unread: 3 });
-		expect(rows(root).map((row) => row.props.accessibilityLabel)).toEqual(["Pull requests", "Notifications, 3 unread", "Settings"]);
+		expect(root.findByProps({ accessibilityRole: "header" }).props.accessibilityLabel).toBe("Orchestrator");
+		expect(rows(root).map((row) => row.props.accessibilityLabel)).toEqual(["Pull requests", "Artifacts", "Usage", "Notifications, 3 unread", "Settings"]);
 	});
 
 	// Pull requests and notifications come from a paired machine; Settings is where pairing starts.

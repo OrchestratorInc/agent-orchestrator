@@ -10,8 +10,10 @@ import type { Theme } from "./theme";
 import { useTheme, useThemedStyles } from "./ThemeProvider";
 import { iconSize, radius, space, type } from "./tokens";
 import { useReducedMotion } from "./useReducedMotion";
+import { Feather } from "./icons";
 // The app's own pull-request glyph, as the header drew it (see BoardHeaderItems).
 import PULL_REQUEST_GLYPH from "../assets/icons/pull-request.png";
+import MASCOT from "../assets/mascot.png";
 
 /** What the badge prints; past this it stops growing. */
 const MAX_BADGE = 99;
@@ -36,7 +38,8 @@ export function useBoardSidebar(): SidebarControl {
 /**
  * The board's sidebar, around the tabs: the whole board, header and tab bar
  * included, slides aside with rounded corners to show the panel under it, as
- * ChatGPT's and Claude's apps do. The panel holds Pull requests and
+ * ChatGPT's and Claude's apps do. The panel is headed by Orchestrator's
+ * mascot and name, and holds Pull requests, Artifacts, Usage and
  * Notifications, with Settings at its foot. A tap on the board, or dragging
  * it back, slides it home; a destination opens over everything as the board
  * slides home under it.
@@ -133,7 +136,14 @@ export function BoardSidebar({ unread = 0, paired = true, children }: {
 					testID="board-sidebar"
 				>
 					<View style={styles.group}>
+						{/* Who it is: the mascot and the app's name, as desktop's sidebar is headed. */}
+						<View style={styles.brand} accessible accessibilityRole="header" accessibilityLabel="Orchestrator">
+							<Image source={MASCOT} style={styles.mascot} resizeMode="contain" />
+							<Text style={styles.brandName}>Orchestrator</Text>
+						</View>
 						{paired ? row("prs", "Pull requests", "/prs", <Image source={PULL_REQUEST_GLYPH} style={[styles.glyph, { tintColor: t.textPrimary }]} />) : null}
+						{paired ? row("artifacts", "Artifacts", "/artifacts", <Feather name="file-text" size={iconSize.lg} color={t.textPrimary} strokeWidth={1.75} />) : null}
+						{paired ? row("usage", "Usage", "/usage", <Feather name="bar-chart" size={iconSize.lg} color={t.textPrimary} strokeWidth={1.75} />) : null}
 						{paired ? row("notifications", "Notifications", "/notifications", <AppSymbol name="notifications" size={iconSize.lg} color={t.textPrimary} />, unread) : null}
 					</View>
 					<View style={styles.group}>
@@ -162,6 +172,9 @@ const makeStyles = (t: Theme) =>
 		root: { flex: 1, backgroundColor: t.bgColumn },
 		panel: { position: "absolute", top: 0, bottom: 0, left: 0, justifyContent: "space-between", paddingHorizontal: space.sm },
 		group: { gap: space.xxs },
+		brand: { flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: space.md, paddingBottom: space.lg },
+		mascot: { width: 36, height: 28 },
+		brandName: { ...type.title3, fontSize: 20, fontFamily: "DMSans_600SemiBold", fontWeight: "600", color: t.textPrimary },
 		board: { flex: 1, overflow: "hidden", borderCurve: "continuous", backgroundColor: t.bgBase, shadowColor: "#000", shadowOpacity: 0.16, shadowRadius: 24, shadowOffset: { width: -4, height: 0 } },
 		shade: { backgroundColor: "#000" },
 		row: { flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 50, paddingHorizontal: space.md, borderRadius: radius.lg, borderCurve: "continuous" },
