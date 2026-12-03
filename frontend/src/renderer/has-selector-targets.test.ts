@@ -50,7 +50,8 @@ function ancestorHasTargets(): { selector: string; target: string }[] {
 		for (const selector of splitTopLevel(prelude, (char) => char === ",")) {
 			const compounds = splitTopLevel(selector.replace(/\s*([>+~])\s*/g, "$1"), (char) => /[\s>+~]/.test(char));
 			const target = compounds.at(-1)!;
-			if (target.includes(":has(") || !compounds.slice(0, -1).some((compound) => compound.includes(":has("))) continue;
+			// The target's own `:has()` does not key it; hasSpecificKey looks past it.
+			if (!compounds.slice(0, -1).some((compound) => compound.includes(":has("))) continue;
 			found.push({ selector, target });
 		}
 	}
@@ -75,5 +76,6 @@ describe("styles.css :has() rules", () => {
 		expect(hasSpecificKey("[data-session-content]")).toBe(true);
 		expect(hasSpecificKey(":is([data-dialog-header], [data-dialog-title]):not(.dialog-section-header)")).toBe(true);
 		expect(hasSpecificKey(".topbar-divider")).toBe(true);
+		expect(hasSpecificKey("svg:has(> path)")).toBe(false);
 	});
 });

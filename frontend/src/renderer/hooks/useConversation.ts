@@ -889,6 +889,14 @@ async function readLocalConversationTail(queryClient: QueryClient, sessionId: st
 	// mark: writing data would clear it, and its next open would skip the read that
 	// catches it up.
 	if (wire.afterSequence !== floor || !current || queryClient.getQueryState(key)?.isInvalidated) return false;
+	// An older-page load copied the pages as it started and writes them back when it
+	// lands, which would put the live page from before this tail (a stopped turn
+	// still running) back over it. Let it land, then read again from what it leaves.
+	const query = queryClient.getQueryCache().find({ queryKey: key, exact: true });
+	if (query?.state.fetchStatus === "fetching" && query.state.fetchMeta?.fetchMore) {
+		await query.promise?.catch(() => {});
+		return "raced";
+	}
 	// A refetch or an optimistic edit that landed during the read is newer than
 	// this tail's view of the page, so the tail must not overwrite it. A full reload
 	// still running owns the page; anything else is read again.
