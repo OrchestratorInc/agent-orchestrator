@@ -207,8 +207,8 @@ export async function stopFrameRecording(page: Page, from: number, to: number) {
 		const bench = w.__sendBench;
 		bench.stop = true;
 		const frames = bench.frames.filter((t) => t >= from && t <= to);
-		// From Enter itself, so a stall before the first frame counts as one.
-		const edges = [from, ...frames];
+		// From Enter to the deadline, so a stall before the first frame or after the last counts.
+		const edges = [from, ...frames, to];
 		const gaps = edges.slice(1).map((t, i) => t - edges[i]!);
 		const sorted = [...gaps].sort((a, b) => a - b);
 		const loafs = bench.loafs.filter((l) => l.start >= from - 50 && l.start <= to);
