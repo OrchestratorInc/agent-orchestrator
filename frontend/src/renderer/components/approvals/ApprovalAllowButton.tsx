@@ -47,6 +47,7 @@ export function ApprovalAllowButton({
 	variant = "accent",
 	pill = false,
 	siteRuleInMenu = true,
+	always = false,
 }: {
 	request: PendingApproval;
 	onDecide: (decision: ApprovalDecision) => void;
@@ -55,6 +56,8 @@ export function ApprovalAllowButton({
 	pill?: boolean;
 	/** False when the caller shows "Always allow on <site>" as its own button. */
 	siteRuleInMenu?: boolean;
+	/** The caller's "always allow" box is ticked: the button saves the site rule. */
+	always?: boolean;
 }) {
 	const { t } = useTranslation();
 	const siteRule = siteRuleInMenu && offersSiteRule(request);
@@ -76,9 +79,9 @@ export function ApprovalAllowButton({
 				className="rounded-none"
 				disabled={busy}
 				data-approval-allow=""
-				onClick={() => onDecide("allow-once")}
+				onClick={() => onDecide(always ? "allow-site" : "allow-once")}
 			>
-				{t("approvals.allowOnce")}
+				{always ? t("approvals.allow") : t("approvals.allowOnce")}
 			</Button>
 			{siteRule || modes ? (
 				<DropdownMenu>
