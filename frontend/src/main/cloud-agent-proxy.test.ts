@@ -181,9 +181,11 @@ describe("cloud agent proxy", () => {
 		expect(seen).toHaveLength(1);
 		// Waits 1 s, then 2 s, then 5 s, and stays at 5 s.
 		for (const wait of [1_000, 2_000, 5_000, 5_000]) {
+			const asked = seen.length;
 			now += wait - 1;
 			expect(await ask()).toBe("");
-			const asked = seen.length;
+			// Not yet: no request before the wait is over.
+			expect(seen).toHaveLength(asked);
 			now += 1;
 			expect(await ask()).toBe("");
 			expect(seen).toHaveLength(asked + 1);
