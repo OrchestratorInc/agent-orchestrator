@@ -127,19 +127,42 @@ func AccountEmail() string {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
+	// Prefer the x.ai issuer's OIDC entry, which the CLI bills with, then any
+	// other OIDC login. Legacy sign-in and API-key scopes never name the account.
+	fallback := ""
 	for _, key := range keys {
+		scope := strings.ToLower(strings.TrimSpace(key))
+		if strings.HasPrefix(scope, grokLegacySignInScope) || strings.HasSuffix(scope, "api_key") {
+			continue
+		}
 		var entry struct {
-			Email string `json:"email"`
+			Email        string `json:"email"`
+			AccessToken  string `json:"access_token"`
+			RefreshToken string `json:"refresh_token"`
 		}
 		if json.Unmarshal(entries[key], &entry) != nil {
 			continue
 		}
-		if email := strings.TrimSpace(entry.Email); email != "" {
+		email := strings.TrimSpace(entry.Email)
+		if email == "" {
+			continue
+		}
+		if strings.HasPrefix(scope, grokIssuerScope) {
 			return email
 		}
+		if fallback == "" && (strings.TrimSpace(entry.AccessToken) != "" || strings.TrimSpace(entry.RefreshToken) != "") {
+			fallback = email
+		}
 	}
-	return ""
+	return fallback
 }
+
+const (
+	// grokIssuerScope prefixes auth.json's x.ai OIDC entries ("https://auth.x.ai::<client-id>").
+	grokIssuerScope = "https://auth.x.ai"
+	// grokLegacySignInScope is the legacy sign-in entry Grok Build no longer bills with.
+	grokLegacySignInScope = "https://accounts.x.ai/sign-in"
+)
 
 // grokConfigDir follows Grok Build's GROK_HOME override for all local state.
 func grokConfigDir() (string, error) {

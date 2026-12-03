@@ -22,10 +22,22 @@ func TestAccountEmail(t *testing.T) {
 			t.Fatalf("AccountEmail() = %q, want dev@example.com", got)
 		}
 	})
-	t.Run("skips entries that are not logins and takes the first email in key order", func(t *testing.T) {
-		writeGrokAuth(t, `{"b":{"email":"second@example.com"},"a":{"key":"x"},"c":"not an object","0":{"email":"first@example.com"}}`)
-		if got := AccountEmail(); got != "first@example.com" {
-			t.Fatalf("AccountEmail() = %q, want first@example.com", got)
+	t.Run("takes the x.ai issuer login over a legacy sign-in that sorts first", func(t *testing.T) {
+		writeGrokAuth(t, `{"https://accounts.x.ai/sign-in":{"email":"legacy@example.com","refresh_token":"old"},"https://auth.x.ai::abc":{"email":"active@example.com","refresh_token":"r"}}`)
+		if got := AccountEmail(); got != "active@example.com" {
+			t.Fatalf("AccountEmail() = %q, want active@example.com", got)
+		}
+	})
+	t.Run("never names the account from legacy or API-key entries", func(t *testing.T) {
+		writeGrokAuth(t, `{"https://accounts.x.ai/sign-in":{"email":"legacy@example.com","refresh_token":"old"},"xai::api_key":{"email":"key@example.com","key":"k"}}`)
+		if got := AccountEmail(); got != "" {
+			t.Fatalf("AccountEmail() = %q, want empty", got)
+		}
+	})
+	t.Run("without an issuer entry falls back to another OIDC login", func(t *testing.T) {
+		writeGrokAuth(t, `{"a":{"email":"no-token@example.com"},"c":"not an object","z":{"email":"oidc@example.com","access_token":"t"}}`)
+		if got := AccountEmail(); got != "oidc@example.com" {
+			t.Fatalf("AccountEmail() = %q, want oidc@example.com", got)
 		}
 	})
 	t.Run("no email, unreadable JSON and a missing file read as empty", func(t *testing.T) {
