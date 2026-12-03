@@ -26,7 +26,7 @@ import { Button } from "../ui";
 import { useReducedMotion } from "../useReducedMotion";
 import { DictationField } from "../voice/DictationField";
 import { useVoiceInput } from "../voice/useVoiceInput";
-import { activeTurn, sendWaitsInQueue, type ChatConfigOption, type ChatExcerpt, type ChatImage, type ChatModel, type ChatResource, type ChatSkill, type ConversationSnapshot, type TurnSettings } from "./types";
+import { activeTurn, sendWaitsInQueue, type ApprovalMode, type ChatConfigOption, type ChatExcerpt, type ChatImage, type ChatModel, type ChatResource, type ChatSkill, type ConversationSnapshot, type TurnSettings } from "./types";
 import {
 	findComposerSuggestion,
 	rankComposerCatalog,
@@ -778,7 +778,22 @@ function Composer({
 	// Read as the message goes.
 	ultracodeOn.current = effort.sendsUltracode;
 	keepUltracode.current = effort.keepUltracode;
-	const permissions = useChatPermissions(settingsProps);
+	// With another agent picked for the next message, the picker shows the mode
+	// it will start in, from its own modes, and a pick is the switch's own
+	// (desktop's pending switch).
+	const pendingAgent = otherAgents?.pending;
+	const pendingSwitchPermissions = useMemo(() => {
+		if (!pendingAgent || !otherAgents) return undefined;
+		const pick = otherAgents.onPick;
+		return {
+			harness: pendingAgent.harness,
+			label: otherAgents.agents.find((agent) => agent.id === pendingAgent.harness)?.label ?? pendingAgent.harness,
+			approvalMode: pendingAgent.approvalMode,
+			modes: otherAgents.pendingPermissionModes,
+			onPick: (mode: ApprovalMode) => pick({ ...pendingAgent, approvalMode: mode }),
+		};
+	}, [pendingAgent, otherAgents]);
+	const permissions = useChatPermissions({ ...settingsProps, pendingSwitch: pendingSwitchPermissions });
 	// Fast mode and Ultracode over the slider are the running agent's. With a
 	// switch to another agent picked, the next message goes to that one, so
 	// they are the switch's own, sent with it as desktop's pending switch has
@@ -1180,7 +1195,7 @@ function Composer({
 			    ComposerOverlay's overKeyboard). */}
 			{requestCard ? null : <>
 				<EffortSliderHost slider={effort.slider} choices={effort.choices} busy={effort.busy} onChoose={effort.choose} onRelease={effort.commit} onClose={effort.commit} fast={effortFast} ultracode={effortUltracode} overKeyboard />
-				<PermissionPickerHost slider={permissions.slider} choices={permissions.choices} busy={permissions.busy} onChoose={permissions.choose} />
+				<PermissionPickerHost slider={permissions.slider} choices={permissions.choices} busy={permissions.busy} onChoose={permissions.choose} note={permissions.note} />
 				<ModelWheelHost
 					slider={modelWheel.slider}
 					busy={modelWheel.busy}

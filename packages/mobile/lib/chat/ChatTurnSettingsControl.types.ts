@@ -5,6 +5,7 @@ import type { PermissionChoice } from "../permission-picker";
 import type { ChatConfigOption, ChatModel, ConversationSnapshot, TurnSettings } from "./types";
 import type { AgentSwitchMenu } from "./useAgentSwitchMenu";
 import type { PendingAgentSwitch } from "../agentSwitch";
+import type { ApprovalMode } from "./types";
 
 export type ChatTurnSettingsControlProps = {
 	snapshot: ConversationSnapshot;
@@ -42,6 +43,8 @@ export type ChatTurnSettingsControlProps = {
 	 */
 	otherAgents?: AgentSwitchMenu & {
 		pending?: PendingAgentSwitch;
+		/** The permission modes the pending agent runs in, once read (useSwitchPermissionModes). */
+		pendingPermissionModes?: readonly ApprovalMode[];
 		/** The agent is working; a switch waits until it is idle. */
 		disabled?: boolean;
 		onPick(pick: PendingAgentSwitch | undefined): void;

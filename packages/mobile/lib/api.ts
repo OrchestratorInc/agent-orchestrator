@@ -1254,6 +1254,17 @@ export async function getAgentModels(cfg: ServerConfig, agent: string, projectId
 }
 
 /**
+ * The permission modes each agent's chat runs in, as the machine checked them
+ * (desktop's useChatPermissionModes): what a switch to that agent can start
+ * in. An agent whose check has not finished is left out.
+ */
+export async function getChatPermissionModes(cfg: ServerConfig, agents: readonly string[]): Promise<Map<string, ApprovalMode[]>> {
+	const res = await req(cfg, `${API}/agents/chat/permission-modes?agents=${encodeURIComponent(agents.join(","))}`);
+	const body = await res.json() as { agents?: { agent: string; modes: ApprovalMode[] }[] };
+	return new Map((body.agents ?? []).map((entry) => [entry.agent, entry.modes]));
+}
+
+/**
  * The skills an agent offers in a project before any session of it runs, read
  * by the machine from the agent's own skill folders: the new task page's "/"
  * list. Without a project only the user's own skills come back. A machine on a

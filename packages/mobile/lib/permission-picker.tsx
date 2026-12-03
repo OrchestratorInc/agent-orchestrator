@@ -13,7 +13,7 @@ import { useWarmAfterIdle } from "./effort-slider-host";
 import { haptics } from "./haptics";
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles } from "./ThemeProvider";
-import { iconSize, space, touchTarget, type } from "./tokens";
+import { font, iconSize, space, touchTarget, type } from "./tokens";
 import { markTouchInside } from "./touchOutside";
 import { useTouchDownPress } from "./useTouchDownPress";
 import { useEffortSliderOpen, useEffortSliderSwitchOpen, type EffortSliderSwitch } from "./useEffortSlider";
@@ -38,6 +38,8 @@ export type PermissionChoice = {
 	look?: ApprovalMode;
 	/** Claude's Don't Ask, which refuses what is not allowed: its own mark, not Manual's hand (isDontAskChoice). */
 	refuses?: boolean;
+	/** A mode the agent picked for a switch cannot run in: shown, dimmed, and not picked. */
+	disabled?: boolean;
 };
 
 // Every button this tall: a full thumb's press, whatever its name.
@@ -122,11 +124,13 @@ export function PermissionPickerButton({ slider, choices, disabled, onPress, tes
  * a tap outside, the keyboard, back, or a pick. No timeout: it is a list to
  * read. Memoised against a composer re-rendering under a streaming reply.
  */
-export const PermissionPickerHost = memo(function PermissionPickerHost({ slider, choices, busy, onChoose }: {
+export const PermissionPickerHost = memo(function PermissionPickerHost({ slider, choices, busy, onChoose, note }: {
 	slider: EffortSliderSwitch;
 	choices: readonly PermissionChoice[];
 	busy: boolean;
 	onChoose: (value: string) => void;
+	/** Under the heading: why the mode in force is not the one asked for (an agent switch). */
+	note?: string;
 }) {
 	const { open } = useEffortSliderOpen(choices, busy, undefined, slider, null);
 	// As the effort slider's host: a request card replacing the composer must
@@ -139,6 +143,7 @@ export const PermissionPickerHost = memo(function PermissionPickerHost({ slider,
 			visible={open}
 			onDismiss={() => slider.setOpen(false)}
 			choices={choices}
+			note={note}
 			onChoose={(value) => {
 				slider.setOpen(false);
 				onChoose(value);
@@ -147,19 +152,19 @@ export const PermissionPickerHost = memo(function PermissionPickerHost({ slider,
 	);
 });
 
-export function PermissionPickerOverlay({ visible = true, onDismiss, choices, onChoose }: { visible?: boolean; onDismiss?: () => void; choices: readonly PermissionChoice[]; onChoose: (value: string) => void }) {
+export function PermissionPickerOverlay({ visible = true, onDismiss, choices, onChoose, note }: { visible?: boolean; onDismiss?: () => void; choices: readonly PermissionChoice[]; onChoose: (value: string) => void; note?: string }) {
 	// Low, its foot over the keys' top strip, melting into them below as the
 	// model list does. A tile may come up over the button that opened it: the
 	// grid takes no press from that opening touch (see PermissionPicker).
 	const keysOverlap = GRID_KEYS_OVERLAP;
 	return (
 		<ComposerOverlay overKeyboard keysOverlap={keysOverlap} veilFall={GRID_VEIL_FALL} onDismiss={onDismiss} visible={visible} fill>
-			<PermissionPicker choices={choices} onChoose={onChoose} visible={visible} />
+			<PermissionPicker choices={choices} onChoose={onChoose} visible={visible} note={note} />
 		</ComposerOverlay>
 	);
 }
 
-export function PermissionPicker({ choices, onChoose, visible = true }: { choices: readonly PermissionChoice[]; onChoose: (value: string) => void; visible?: boolean }) {
+export function PermissionPicker({ choices, onChoose, visible = true, note }: { choices: readonly PermissionChoice[]; onChoose: (value: string) => void; visible?: boolean; note?: string }) {
 	// The touch that opened the grid is no pick: a tile that comes up under
 	// the finger on the button took that touch's lift as one. A press is taken
 	// only once the grid has been up a moment.
@@ -174,6 +179,7 @@ export function PermissionPicker({ choices, onChoose, visible = true }: { choice
 	return (
 		<View style={styles.stack}>
 			{current ? <OverlayHeading title="Permissions" value={current.label} /> : null}
+			{note ? <Text style={styles.note} accessibilityRole="alert">{note}</Text> : null}
 			<View style={styles.grid} accessibilityRole="radiogroup" accessibilityLabel="Permissions" testID="permission-picker">
 				{rows.map((pair) => (
 					<View key={pair[0].value} style={styles.row}>
@@ -184,16 +190,17 @@ export function PermissionPicker({ choices, onChoose, visible = true }: { choice
 								<Pressable
 									key={choice.value}
 									onPress={() => {
-										if (!settled()) return;
+										if (!settled() || choice.disabled) return;
 										if (!choice.selected) haptics.select();
 										onChoose(choice.value);
 									}}
+									disabled={choice.disabled}
 									accessibilityRole="radio"
-									accessibilityState={{ checked: choice.selected }}
+									accessibilityState={{ checked: choice.selected, disabled: Boolean(choice.disabled) }}
 									accessibilityLabel={choice.label}
 									accessibilityHint={choice.description}
 									testID={`permission-${choice.value}`}
-									style={({ pressed }) => [styles.tile, choice.selected ? styles.tileSelected : pressed && styles.tilePressed]}
+									style={({ pressed }) => [styles.tile, choice.selected ? styles.tileSelected : pressed && styles.tilePressed, choice.disabled && styles.tileDisabled]}
 								>
 									<Icon size={iconSize.md} strokeWidth={2} color={warning ? t.amber : choice.selected ? t.textPrimary : t.textSecondary} />
 									<Text style={[styles.title, !choice.selected && styles.titleIdle, warning && styles.warning]} numberOfLines={1}>{choice.label}</Text>
@@ -217,6 +224,10 @@ const makeStyles = (t: Theme) =>
 		stack: { gap: space.xs, alignItems: "center", alignSelf: "stretch" },
 		grid: { alignSelf: "stretch", padding: LIST_INSET, gap: TILE_GAP },
 		row: { flexDirection: "row", gap: TILE_GAP },
+		// Under the heading, a line on why the mode shown is not the one asked for.
+		note: { fontFamily: font.regular, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, color: t.amber, textAlign: "center", paddingHorizontal: space.md },
+		// A mode the agent picked for a switch cannot run in.
+		tileDisabled: { opacity: 0.4 },
 		tile: {
 			flex: 1,
 			height: TILE_HEIGHT,

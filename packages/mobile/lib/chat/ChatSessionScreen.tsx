@@ -40,6 +40,7 @@ import { useChatPushTiming } from "./chatPushTiming";
 import { useKeepUnchanged } from "../keepUnchanged";
 import { useStableFunctionProps } from "../useStableFunctionProps";
 import { FloatingComposerLayout } from "./FloatingComposerLayout";
+import { useSwitchPermissionModes } from "./useSwitchPermissionModes";
 import { keyboardDragOffset } from "../session/keyboardInset";
 import { ChatLinkProvider } from "./ChatMarkdown";
 import { ChatTimeline } from "./ChatTimeline";
@@ -268,9 +269,11 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		if (config && pendingHarness) void prewarmChatAgent(config, pendingHarness).catch(() => {});
 	}, [config, pendingHarness]);
 	const agentBusy = sendWaitsInQueue(conversation.snapshot);
+	// What the agent picked for a switch runs in (desktop's pendingPermissionModes).
+	const pendingPermissionModes = useSwitchPermissionModes(config, pendingSwitch?.harness);
 	const otherAgents = useMemo(
-		() => (agentSwitchMenu ? { ...agentSwitchMenu, pending: pendingSwitch, disabled: agentBusy, onPick: setChosenSwitch } : undefined),
-		[agentBusy, agentSwitchMenu, pendingSwitch],
+		() => (agentSwitchMenu ? { ...agentSwitchMenu, pending: pendingSwitch, pendingPermissionModes, disabled: agentBusy, onPick: setChosenSwitch } : undefined),
+		[pendingPermissionModes, agentBusy, agentSwitchMenu, pendingSwitch],
 	);
 	const agentSwitchSending = conversation.pendingSends.some((item) => item.state === "sending" && Boolean(item.providerSwitch));
 	const sendConversation = conversation.send;
@@ -330,6 +333,8 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 						// Fast only where the model picked has it, by the catalog as it
 						// stands now: the daemon refuses it for any other model.
 						fastMode: pendingSwitch.fastMode && switchOffersFast(pendingSwitch, agentSwitchMenu?.fast) ? true : undefined,
+						// The mode picked for it; none keeps the chat's (desktop's switchRequest).
+						permissionMode: pendingSwitch.approvalMode,
 					} : undefined,
 					anchor?.clientMessageId,
 					typed,

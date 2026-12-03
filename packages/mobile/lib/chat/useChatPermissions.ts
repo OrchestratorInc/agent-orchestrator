@@ -2,7 +2,7 @@ import { useCallback, useMemo, useRef } from "react";
 import { isDontAskChoice } from "../../../shared/chat/config-options";
 import type { PermissionChoice } from "../permission-picker";
 import { useEffortSliderSwitch } from "../useEffortSlider";
-import { approvalLook } from "./approvalCopy";
+import { approvalChoiceCopy, approvalLook, approvalOrder } from "./approvalCopy";
 import type { ChatTurnSettingsControlProps } from "./ChatTurnSettingsControl.types";
 import { turnSettingsRows, turnSettingTopic, turnSettingWrite, type TurnSettingRow } from "./turnSettingsModel";
 import type { ApprovalMode, ChatConfigOption, ChatModel, ConversationSnapshot } from "./types";
@@ -35,10 +35,60 @@ export function permissionChoices(snapshot: Pick<ConversationSnapshot, "harness"
 	return { row, choices };
 }
 
-export function useChatPermissions({ snapshot, models, options, disabled, onSettings, onOption }: ChatTurnSettingsControlProps) {
-	const { row, choices } = useMemo(() => permissionChoices(snapshot, models, options), [snapshot, models, options]);
+/**
+ * Another agent picked for the next message (desktop's pending switch): the
+ * picker shows the mode it will start in, from its own modes, as the desktop's
+ * does. `modes` is what that agent runs in, once read.
+ */
+export type PendingSwitchPermissions = {
+	harness: string;
+	label: string;
+	approvalMode?: ApprovalMode;
+	modes?: readonly ApprovalMode[];
+	onPick(mode: ApprovalMode): void;
+};
+
+/**
+ * The picked agent's modes in its own words, each it cannot run marked so,
+ * the one it will start in selected: the one picked for it, else the chat's
+ * own, else, where it cannot run that, the first it can (and `note` says so).
+ */
+export function pendingSwitchChoices(pending: PendingSwitchPermissions, chatMode: ApprovalMode): { choices: PermissionChoice[]; mode: ApprovalMode; note?: string } {
+	const runs = (mode: ApprovalMode) => !pending.modes || pending.modes.includes(mode);
+	const wanted = pending.approvalMode ?? chatMode;
+	const mode = runs(wanted) ? wanted : pending.modes?.[0] ?? wanted;
+	const unsupported = `${pending.label} can't run in this mode`;
+	const choices = approvalOrder(pending.harness).map((value) => {
+		const copy = approvalChoiceCopy(pending.harness, value);
+		return {
+			value,
+			label: copy.label,
+			description: runs(value) ? copy.description : unsupported,
+			selected: value === mode,
+			look: approvalLook(pending.harness, value),
+			disabled: !runs(value),
+		};
+	});
+	const note = mode === wanted ? undefined
+		: `${pending.label} can't run in ${approvalChoiceCopy(pending.harness, wanted).label}. It will start in ${approvalChoiceCopy(pending.harness, mode).label}.`;
+	return { choices, mode, note };
+}
+
+export function useChatPermissions({ snapshot, models, options, disabled, onSettings, onOption, pendingSwitch }: ChatTurnSettingsControlProps & { pendingSwitch?: PendingSwitchPermissions }) {
+	const chat = useMemo(() => permissionChoices(snapshot, models, options), [snapshot, models, options]);
+	const { row } = chat;
+	// The mode the chat runs in now: the agent's own choice's, else AO's setting.
+	const chatMode = chat.choices.find((choice) => choice.selected)?.permissionMode ?? snapshot.settings.approvalMode ?? "default";
+	const pending = useMemo(() => (pendingSwitch ? pendingSwitchChoices(pendingSwitch, chatMode) : undefined), [pendingSwitch, chatMode]);
+	const choices = pending?.choices ?? chat.choices;
 	const latest = useRef<(value: string) => void>(() => {});
 	latest.current = (value) => {
+		// With another agent picked, a mode is the switch's own, saved with it.
+		if (pendingSwitch) {
+			const picked = pending?.choices.find((choice) => choice.value === value);
+			if (picked && !picked.disabled) pendingSwitch.onPick(value as ApprovalMode);
+			return;
+		}
 		if (!row || row.choices.find((choice) => choice.value === value)?.selected) return;
 		const write = turnSettingWrite(snapshot.settings, row, value);
 		void (write.kind === "option" ? onOption(write.id, write.value) : onSettings(write.settings)).catch(() => {});
@@ -48,5 +98,5 @@ export function useChatPermissions({ snapshot, models, options, disabled, onSett
 	const choose = useCallback((value: string) => latest.current(value), []);
 	const slider = useEffortSliderSwitch();
 	const close = useCallback(() => slider.setOpen(false), [slider]);
-	return { choices, slider, busy: Boolean(disabled), close, choose };
+	return { choices, note: pending?.note, slider, busy: Boolean(disabled), close, choose };
 }

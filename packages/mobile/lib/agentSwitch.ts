@@ -5,6 +5,7 @@
 // choice. The switch runs with the next message: one POST to
 // /sessions/{id}/provider-switch that switches the agent and then sends.
 import type { RankedAgent } from "./agentPicker";
+import type { ApprovalMode } from "./chat/types";
 
 /** The menu's default-model row (spawn's "__auto__"): send no model, the agent picks. */
 export const AUTOMATIC_MODEL = "__auto__";
@@ -23,6 +24,11 @@ export type PendingAgentSwitch = {
 	 * in every one after it (desktop's pending switch). Claude Code only.
 	 */
 	ultracode?: boolean;
+	/**
+	 * The permission mode picked for that agent (desktop's pending switch).
+	 * Empty keeps the chat's, where the agent runs in it.
+	 */
+	approvalMode?: ApprovalMode;
 };
 
 /**
@@ -55,6 +61,7 @@ export function repickedSwitch(next: PendingAgentSwitch, held: PendingAgentSwitc
 		...next,
 		...(held.fastMode && switchOffersFast(next, fast) ? { fastMode: true } : {}),
 		...(held.ultracode ? { ultracode: true } : {}),
+		...(held.approvalMode ? { approvalMode: held.approvalMode } : {}),
 	};
 }
 

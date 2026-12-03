@@ -4,7 +4,7 @@ import type { ChatConfigOption, ConversationSnapshot } from "./types";
 
 vi.mock("react-native", () => ({ BackHandler: { addEventListener: () => ({ remove: () => {} }) }, Keyboard: { addListener: () => ({ remove: () => {} }) } }));
 
-import { permissionChoices, useChatPermissions } from "./useChatPermissions";
+import { pendingSwitchChoices, permissionChoices, useChatPermissions } from "./useChatPermissions";
 
 const snapshot = (over: Partial<ConversationSnapshot> = {}): ConversationSnapshot => ({
 	conversationId: "c",
@@ -27,11 +27,11 @@ let permissions: ReturnType<typeof useChatPermissions>;
 beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); });
 afterEach(() => { act(() => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
 
-function render(over: { snapshot?: ConversationSnapshot; disabled?: boolean } = {}) {
+function render(over: { snapshot?: ConversationSnapshot; disabled?: boolean; pendingSwitch?: Parameters<typeof useChatPermissions>[0]["pendingSwitch"] } = {}) {
 	const onSettings = vi.fn(() => Promise.resolve());
 	const onOption = vi.fn(() => Promise.resolve([] as ChatConfigOption[]));
 	function Harness() {
-		permissions = useChatPermissions({ snapshot: over.snapshot ?? snapshot(), models: [], options: [], disabled: over.disabled, onSettings, onOption });
+		permissions = useChatPermissions({ snapshot: over.snapshot ?? snapshot(), models: [], options: [], disabled: over.disabled, onSettings, onOption, pendingSwitch: over.pendingSwitch });
 		return null;
 	}
 	act(() => { renderer = create(<Harness />); });
@@ -93,5 +93,39 @@ describe("chat permissions", () => {
 			["dontAsk", true, undefined],
 			["bypassPermissions", false, "bypass-permissions"],
 		]);
+	});
+
+	// Another agent picked for the next message: its modes, as desktop's picker
+	// shows them, and the one it will start in.
+	it("shows the picked agent's modes, the one it will start in selected", () => {
+		const pick = { harness: "codex", label: "Codex", onPick: () => {} };
+		// The chat's own mode, where the agent runs it.
+		expect(pendingSwitchChoices(pick, "auto").choices.map((choice) => [choice.value, choice.label, choice.selected])).toEqual([
+			["default", "Full access", false],
+			["accept-edits", "Ask for approval", false],
+			["auto", "Approve for me", true],
+			["bypass-permissions", "Bypass permissions", false],
+		]);
+		// One picked for the switch wins.
+		expect(pendingSwitchChoices({ ...pick, approvalMode: "default" }, "auto").mode).toBe("default");
+	});
+
+	it("starts an agent that cannot run the chat's mode in its first, and says so", () => {
+		const pi = pendingSwitchChoices({ harness: "pi", label: "Pi", modes: ["bypass-permissions"], onPick: () => {} }, "auto");
+		expect(pi.mode).toBe("bypass-permissions");
+		expect(pi.note).toBe("Pi can't run in Auto-approve. It will start in Bypass permissions.");
+		expect(pi.choices.filter((choice) => choice.disabled).map((choice) => choice.value)).toEqual(["default", "accept-edits", "auto"]);
+		expect(pi.choices.find((choice) => choice.value === "auto")?.description).toBe("Pi can't run in this mode");
+	});
+
+	it("saves a pick to the switch, not the chat, and never one the agent cannot run", () => {
+		const onPick = vi.fn();
+		const { onSettings, onOption } = render({ pendingSwitch: { harness: "pi", label: "Pi", modes: ["auto", "bypass-permissions"], onPick } });
+		act(() => permissions.choose("default"));
+		expect(onPick).not.toHaveBeenCalled();
+		act(() => permissions.choose("bypass-permissions"));
+		expect(onPick).toHaveBeenCalledExactlyOnceWith("bypass-permissions");
+		expect(onSettings).not.toHaveBeenCalled();
+		expect(onOption).not.toHaveBeenCalled();
 	});
 });

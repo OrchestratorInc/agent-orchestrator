@@ -82,7 +82,7 @@ describe("permission picker", () => {
 		expect(tiles.map((tile) => icon(tile).props.color)).toEqual(["#textSecondary", "#textPrimary", "#amber"]);
 		// The mode in force sits in a low wash, outlined, not ticked.
 		expect(tiles.map((tile) => (tile.props.style as { backgroundColor?: string }[]).some((style) => style?.backgroundColor === "#accentTint"))).toEqual([false, true, false]);
-		expect(tiles.map((tile) => tile.props.accessibilityState)).toEqual([{ checked: false }, { checked: true }, { checked: false }]);
+		expect(tiles.map((tile) => tile.props.accessibilityState)).toEqual([{ checked: false, disabled: false }, { checked: true, disabled: false }, { checked: false, disabled: false }]);
 	});
 
 	// Centred on the composer's control row, where the thumb already is: a

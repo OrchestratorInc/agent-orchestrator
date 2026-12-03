@@ -187,7 +187,7 @@ export async function sendConversationMessage(
 }
 
 /** Which agent the next message switches to, and on which model. */
-export type ProviderSwitchInput = { targetHarness: string; model?: string; fastMode?: boolean };
+export type ProviderSwitchInput = { targetHarness: string; model?: string; fastMode?: boolean; permissionMode?: ApprovalMode };
 
 /**
  * Switch the chat's agent and send the message to the new one, in one request
@@ -208,6 +208,7 @@ export async function switchProviderAndSend(
 			targetHarness: providerSwitch.targetHarness,
 			...(providerSwitch.model ? { model: providerSwitch.model } : {}),
 			...(providerSwitch.fastMode ? { fastMode: true } : {}),
+			...(providerSwitch.permissionMode ? { permissionMode: providerSwitch.permissionMode } : {}),
 			idempotencyKey: message.clientMessageId,
 			message,
 		}),
