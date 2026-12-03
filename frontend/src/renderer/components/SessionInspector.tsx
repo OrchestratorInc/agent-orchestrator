@@ -9,6 +9,7 @@ import { useReconciledShareLinks, type ShareAccessByUrl } from "./ShareArtifactP
 import { Chat, CheckWaves, Folder, List, MousePointerClick, Package, Smartphone, SquareTerminal } from "@/components/app-icons";
 import { ComputerUsePanel } from "./ComputerUsePanel";
 import { localComputerUseSessionId, pollsComputerUseTimeline, useComputerUseTimeline } from "../hooks/useComputerUseTimeline";
+import { useComputerUseRunsElsewhere } from "../hooks/useComputerUseRunsElsewhere";
 import { useSettings } from "../hooks/useSettings";
 import { DevicePanel } from "./DevicePanel";
 import { useDevicesEnabled } from "../lib/devices-enabled";
@@ -356,8 +357,11 @@ export const SessionInspector = memo(function SessionInspector({
 	// timeline. The tab appears once the session has made a call.
 	const computerUseSessionId = localComputerUseSessionId(session, hostId);
 	const { settings: localSettings } = useSettings(undefined, computerUseSessionId !== undefined);
+	// Calls also come while computer use runs on another computer, even with it
+	// off here or no Cua Driver on this one; the tab then holds the Runs on picker.
+	const computerUseRunsElsewhere = useComputerUseRunsElsewhere(computerUseSessionId !== undefined);
 	const computerUseTimeline = useComputerUseTimeline(computerUseSessionId, {
-		live: pollsComputerUseTimeline(session, localSettings?.computerUse === true),
+		live: pollsComputerUseTimeline(session, localSettings?.computerUse === true || computerUseRunsElsewhere),
 		open: requestedView === "computerUse" && isInspectorVisible,
 	});
 	const computerUseEntries = computerUseTimeline.data ?? [];

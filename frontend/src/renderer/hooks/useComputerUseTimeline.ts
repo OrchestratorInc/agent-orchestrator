@@ -19,12 +19,13 @@ export function localComputerUseSessionId(session: WorkspaceSession | undefined,
 }
 
 /**
- * Whether a session's timeline is polled: while it runs and agents may use
- * the computer. Only the session on screen mounts a SessionView and its
- * inspector, and both pass this, so they poll on the same terms.
+ * Whether a session's timeline is polled: while it runs and its computer-use
+ * calls can happen, because agents may use this computer or another one is
+ * chosen. Only the session on screen mounts a SessionView and its inspector,
+ * and both pass this, so they poll on the same terms.
  */
-export function pollsComputerUseTimeline(session: WorkspaceSession | undefined, computerUseOn: boolean): boolean {
-	return computerUseOn && session !== undefined && sessionIsActive(session);
+export function pollsComputerUseTimeline(session: WorkspaceSession | undefined, callsCanRun: boolean): boolean {
+	return callsCanRun && session !== undefined && sessionIsActive(session);
 }
 
 /**
