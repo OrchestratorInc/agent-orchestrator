@@ -55,6 +55,23 @@ func (GitRepos) InspectRepo(ctx context.Context, path string) (RepoFacts, error)
 	return facts, nil
 }
 
+func ghOutput(ctx context.Context, dir string, args ...string) (string, error) {
+	cmd := aoprocess.CommandContext(ctx, "gh", args...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// gitRaw is gitOutput without trimming, for -z output.
+func gitRaw(ctx context.Context, dir string, args ...string) (string, error) {
+	cmd := aoprocess.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	out, err := cmd.Output()
+	return string(out), err
+}
+
 func gitOutput(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd := aoprocess.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
 	out, err := cmd.Output()

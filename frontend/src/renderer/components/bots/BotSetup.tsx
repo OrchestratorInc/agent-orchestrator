@@ -1,7 +1,7 @@
 import { Check } from "@/components/app-icons";
-import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { type Bot, botRepoInputs, useBots, useReplaceBotRepos, useUpdateBot } from "../../hooks/useBots";
+import { type Bot, botRepoInputs, checkBotRepo, useBots, useReplaceBotRepos, useUpdateBot } from "../../hooks/useBots";
 import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import type { MessageKey } from "../../i18n";
 import { apiErrorMessage } from "../../lib/api-client";
@@ -16,13 +16,12 @@ import {
 	reopenSetupStep,
 	setupSteps,
 } from "../../lib/bot-setup";
-import { cn } from "../../lib/utils";
 import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID } from "../../types/workspace";
 import { Button } from "../ui/button";
 import { BotLookPopover } from "./BotLookPopover";
 import { useBotRepoAdding } from "./BotRepoAdder";
-
-const LETTERS = ["A", "B", "C", "D", "E", "F"];
+import { BotRepoSetupQueue, type BotRepoToSetUp } from "./BotRepoSetup";
+import { type Choice, QuestionCard } from "./SetupQuestionCard";
 
 /** The question each setup step asks. */
 const SETUP_QUESTION_KEYS = { repos: "bots.setup.reposQuestion" } as const satisfies Record<BotSetupStep, MessageKey>;
@@ -83,137 +82,6 @@ export function BotSetupRecords({ record, onChange, disabled }: {
 	);
 }
 
-type Choice = {
-	id: string;
-	label: string;
-	hint?: string;
-	badge?: string;
-	/** Set on a choice that toggles (a repo): listed after the lettered choices, with a check box. */
-	checked?: boolean;
-	onChoose?: () => void;
-};
-
-function ChoiceBody({ letter, choice }: { letter: string; choice: Choice }) {
-	return (
-		<>
-			{choice.checked === undefined ? (
-				<span aria-hidden="true" className="flex size-6 shrink-0 items-center justify-center rounded-md border border-border text-xs font-medium text-muted-foreground">{letter}</span>
-			) : (
-				<span aria-hidden="true" className="flex size-6 shrink-0 items-center justify-center">
-					<span className={cn("flex size-4 items-center justify-center rounded border", choice.checked ? "border-foreground bg-foreground text-background" : "border-border")}>
-						{choice.checked ? <Check className="size-3" /> : null}
-					</span>
-				</span>
-			)}
-			<span className="flex min-w-0 flex-1 flex-col">
-				<span className="flex min-w-0 items-center gap-2 text-sm text-foreground">
-					<span className="truncate">{choice.label}</span>
-					{choice.badge ? <span className="shrink-0 text-xs text-muted-foreground">{choice.badge}</span> : null}
-				</span>
-				{choice.hint ? <span className="truncate text-xs text-muted-foreground">{choice.hint}</span> : null}
-			</span>
-		</>
-	);
-}
-
-const choiceClass = (active: boolean) =>
-	cn(
-		"flex w-full min-w-0 items-center justify-start gap-3 whitespace-normal rounded-lg px-2.5 py-2 text-left focus-visible:ring-2 focus-visible:ring-ring/60",
-		active && "bg-accent/50",
-	);
-
-/**
- * One open question as a card of lettered choices. Answer by click, by the
- * letter key, or with the arrows and Enter. Choices that toggle (repos)
- * come after the lettered ones, under `listLabel`, with `listHint` below them.
- */
-function QuestionCard({ question, choices: given, busy, error, footer, listLabel, listHint }: {
-	question: string;
-	choices: Choice[];
-	busy: boolean;
-	error?: string;
-	footer?: ReactNode;
-	listLabel?: string;
-	listHint?: string;
-}) {
-	const lettered = given.filter((choice) => choice.checked === undefined);
-	const toggles = given.filter((choice) => choice.checked !== undefined);
-	const choices = [...lettered, ...toggles];
-	const cardRef = useRef<HTMLDivElement>(null);
-	const [active, setActive] = useState(0);
-	useEffect(() => {
-		setActive(0);
-		cardRef.current?.focus({ preventScroll: true });
-	}, [question]);
-
-	const choose = (index: number) => {
-		const choice = choices[index];
-		if (!choice || busy) return;
-		setActive(index);
-		choice.onChoose?.();
-	};
-
-	const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-		if (event.target instanceof HTMLInputElement || event.metaKey || event.ctrlKey || event.altKey) return;
-		const letter = LETTERS.indexOf(event.key.toUpperCase());
-		if (event.key.length === 1 && letter >= 0 && letter < lettered.length) {
-			event.preventDefault();
-			choose(letter);
-		} else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-			event.preventDefault();
-			const step = event.key === "ArrowDown" ? 1 : -1;
-			setActive((current) => (current + step + choices.length) % choices.length);
-		} else if (event.key === "Enter" && event.target === cardRef.current) {
-			event.preventDefault();
-			choose(active);
-		}
-	};
-
-	return (
-		<div
-			ref={cardRef}
-			tabIndex={-1}
-			role="group"
-			aria-label={question}
-			onKeyDown={onKeyDown}
-			className="flex flex-col gap-2 rounded-xl border border-border bg-card p-3 outline-none"
-			data-setup-question=""
-		>
-			<p className="px-1 text-sm font-medium text-foreground">{question}</p>
-			<ul className="flex flex-col gap-0.5">
-				{choices.map((choice, index) => {
-					const heading = index === lettered.length && listLabel ? (
-						<li aria-hidden="true" className="px-2.5 pt-3 pb-1 text-xs font-medium text-muted-foreground">{listLabel}</li>
-					) : null;
-					const letter = LETTERS[index] ?? "";
-					return (
-						<Fragment key={choice.id}>
-						{heading}
-						<li>
-							<Button
-								type="button"
-								variant="ghost"
-								size="none"
-								disabled={busy}
-								aria-pressed={choice.checked}
-								className={choiceClass(active === index)}
-								onMouseEnter={() => setActive(index)}
-								onClick={() => choose(index)}
-							>
-								<ChoiceBody letter={letter} choice={choice} />
-							</Button>
-						</li>
-						</Fragment>
-					);
-				})}
-			</ul>
-			{listHint ? <p className="px-2.5 text-xs text-muted-foreground">{listHint}</p> : null}
-			{error ? <p role="alert" className="px-1 text-sm text-error">{error}</p> : null}
-			{footer ? <div className="flex justify-end px-1">{footer}</div> : null}
-		</div>
-	);
-}
-
 /**
  * A new bot's page while it is being set up: its look and name, a greeting,
  * then its questions one at a time (every bot is an orchestrator, so only its
@@ -232,8 +100,11 @@ export function BotSetup({ bot, record, onRecord }: {
 	const { data: bots = [] } = useBots();
 	const { data: workspaces = [] } = useWorkspaceQuery();
 	const [error, setError] = useState<string>();
+	// Picked folders that aren't Git repos on a remote yet, set up one at a time before the repos are saved.
+	const [toSetUp, setToSetUp] = useState<BotRepoToSetUp[]>();
+	const [checking, setChecking] = useState(false);
 	const step = openSetupStep(record);
-	const busy = update.isPending || replaceRepos.isPending;
+	const busy = update.isPending || replaceRepos.isPending || checking;
 	const { character } = parseBotLook(bot.color);
 
 	const projects = useMemo(
@@ -270,6 +141,24 @@ export function BotSetup({ bot, record, onRecord }: {
 			}),
 			() => answerSetup(record, "repos", { names: paths.map(nameOf) }),
 		);
+	// A folder joins only once it's a Git repo on a remote: check the new ones first.
+	const continueRepos = async (paths: string[]) => {
+		setError(undefined);
+		setChecking(true);
+		let pending: BotRepoToSetUp[];
+		try {
+			const fresh = paths.filter((path) => !bot.repos.some((repo) => repo.path === path));
+			const checks = await Promise.all(fresh.map(async (path) => ({ path, check: await checkBotRepo(path) })));
+			pending = checks.filter((item) => !item.check.ready);
+		} catch (err) {
+			setError(apiErrorMessage(err, t("bots.repos.addFailed")));
+			return;
+		} finally {
+			setChecking(false);
+		}
+		if (pending.length) setToSetUp(pending);
+		else await setRepos(paths);
+	};
 	// Add later leaves the bot with no repo, clearing ones picked before a Change.
 	const reposLater = () =>
 		save(
@@ -300,7 +189,7 @@ export function BotSetup({ bot, record, onRecord }: {
 			})),
 		];
 		footer = (
-			<Button variant="primary" size="sm" disabled={busy || picked.length === 0} onClick={() => void setRepos(picked)}>
+			<Button variant="primary" size="sm" disabled={busy || picked.length === 0} onClick={() => void continueRepos(picked)}>
 				{t("bots.setup.continue")}
 			</Button>
 		);
@@ -324,7 +213,19 @@ export function BotSetup({ bot, record, onRecord }: {
 					</div>
 					<p className="text-sm text-foreground">{t("bots.setup.intro", { name: bot.name })}</p>
 					<BotSetupRecords record={record} disabled={busy} onChange={(answered) => onRecord(reopenSetupStep(record, answered))} />
-					{step ? (
+					{step === "repos" && toSetUp ? (
+						<BotRepoSetupQueue
+							items={toSetUp}
+							onReady={() => {
+								setToSetUp(undefined);
+								void setRepos(picked);
+							}}
+							onPickOther={(path) => {
+								setToSetUp(undefined);
+								setPicked((current) => current.filter((item) => item !== path));
+							}}
+						/>
+					) : step ? (
 						<QuestionCard
 							question={t(SETUP_QUESTION_KEYS[step])}
 							choices={choices}

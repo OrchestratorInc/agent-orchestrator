@@ -4,12 +4,13 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot } from "../../hooks/useBots";
 
-const { update, replace } = vi.hoisted(() => ({ update: vi.fn(), replace: vi.fn() }));
+const { update, replace, checkRepo } = vi.hoisted(() => ({ update: vi.fn(), replace: vi.fn(), checkRepo: vi.fn() }));
 
 vi.mock("../../hooks/useBots", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../../hooks/useBots")>()),
 	useUpdateBot: () => ({ mutate: update, isPending: false, error: null, reset: vi.fn() }),
 	useReplaceBotRepos: () => ({ mutateAsync: replace, isPending: false, error: null }),
+	checkBotRepo: checkRepo,
 }));
 vi.mock("./BotSessionList", () => ({ BotSessionList: () => <p>sessions</p> }));
 vi.mock("./BotRepoAdder", () => ({
@@ -37,6 +38,7 @@ describe("BotPanel", () => {
 	beforeEach(() => {
 		update.mockReset();
 		replace.mockReset().mockResolvedValue(undefined);
+		checkRepo.mockReset().mockImplementation(async (path: string) => ({ path, name: path.split("/").pop(), ready: true }));
 	});
 
 	it("renames the bot when the name field is left", async () => {
@@ -76,6 +78,17 @@ describe("BotPanel", () => {
 		expect(replace).toHaveBeenLastCalledWith({ botId: "b1", repos: [{ name: "web", path: "/src/web", setup: {} }, { path: "/src/new" }] });
 		await userEvent.click(screen.getByRole("button", { name: "Remove web" }));
 		expect(replace).toHaveBeenLastCalledWith({ botId: "b1", repos: [] });
+	});
+
+	it("shows a setup card instead of adding a folder that isn't ready", async () => {
+		checkRepo.mockResolvedValue({ path: "/src/new", name: "new", ready: false, gaps: [{ id: "no_remote", options: [{ id: "create_github", recommended: true }, { id: "pick_other" }] }] });
+		render(<BotPanel bot={bot} />);
+		await userEvent.click(screen.getByRole("button", { name: "Add repo" }));
+		const card = await screen.findByRole("group", { name: "new isn't on GitHub yet." });
+		expect(replace).not.toHaveBeenCalled();
+		await userEvent.click(screen.getByRole("button", { name: /Pick another repo/ }));
+		expect(card).not.toBeInTheDocument();
+		expect(replace).not.toHaveBeenCalled();
 	});
 
 	it("has no role to choose or edit: every bot is an orchestrator", () => {

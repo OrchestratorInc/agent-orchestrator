@@ -11,6 +11,7 @@ import { Input } from "../ui/input";
 import { BotLookPopover } from "./BotLookPopover";
 import type { BotPanelSection } from "./BotOverviewCard";
 import { BotRepoAdder } from "./BotRepoAdder";
+import { useBotRepoAdd } from "./BotRepoSetup";
 import { BotSessionList } from "./BotSessionList";
 
 function Section({ id, title, action, children }: { id?: string; title: string; action?: ReactNode; children: ReactNode }) {
@@ -69,15 +70,17 @@ function ReposSection({ bot }: { bot: Bot }) {
 	const { t } = useTranslation();
 	const replace = useReplaceBotRepos();
 	const setRepos = (repos: ReturnType<typeof botRepoInputs>) => replace.mutateAsync({ botId: bot.id, repos });
+	// A folder that isn't a Git repo on a remote yet gets a setup card here and joins once it's set up.
+	const adding = useBotRepoAdd(bot, setRepos);
 	return (
 		<Section
 			id="bot-panel-repos"
 			title={t("bots.repos.title")}
 			action={
 				<BotRepoAdder
-					disabled={replace.isPending}
+					disabled={replace.isPending || adding.settingUp}
 					existingPaths={bot.repos.map((repo) => repo.path)}
-					onAdd={(path) => setRepos([...botRepoInputs(bot.repos), { path }])}
+					onAdd={adding.add}
 				/>
 			}
 		>
@@ -102,6 +105,7 @@ function ReposSection({ bot }: { bot: Bot }) {
 			) : (
 				<p className="text-sm text-muted-foreground">{t("bots.repos.empty")}</p>
 			)}
+			{adding.element}
 			<ErrorText error={replace.error ? apiErrorMessage(replace.error, t("bots.saveFailed")) : undefined} />
 		</Section>
 	);
