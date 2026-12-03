@@ -897,7 +897,6 @@ type Session struct {
 	MovedTo                          string
 	MoveConversationPlaced           int64
 	MoveStarted                      string
-	ProvisionErrorID                 string
 	BotID                            *domain.BotID
 	BotRepoID                        *domain.BotRepoID
 	ParentSessionID                  *domain.SessionID

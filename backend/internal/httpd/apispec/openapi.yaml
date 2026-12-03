@@ -18324,11 +18324,6 @@ components:
           type: object
         error:
           type: string
-        errorId:
-          description: The 10-digit ID of the place and cause this failure came from,
-            when the daemon knows it. Shown to people grouped, as 1-418-0001-21.
-          pattern: ^[1-9][0-9]{9}$
-          type: string
         message:
           type: string
         reporting_owner:
@@ -22598,9 +22593,6 @@ components:
         projectId:
           type: string
         provisionError:
-          type: string
-        provisionErrorId:
-          pattern: ^[1-9][0-9]{9}$
           type: string
         provisionState:
           enum:

@@ -59,7 +59,7 @@ func (s *Service) relaunchAPIError(ctx context.Context, id domain.SessionID, err
 	original := ownership.Own(err, ownership.OwnerHTTP)
 	mapped := apierr.Conflict("CHAT_USAGE_LIMITED", modelUsageLimitMessage(model, terminated, otherAccount),
 		map[string]any{"model": model, "modelLimited": true, "otherAccount": otherAccount})
-	return ownership.Preserve(original, apierr.KeepID(mapped, original))
+	return ownership.Preserve(original, mapped)
 }
 
 func modelUsageLimitMessage(model string, terminated, otherAccount bool) string {
