@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ConversationActivity } from "../../types/conversation";
-import { actionDetailLines, describeConversationActivity, isFailedSpawn, isOrdinaryActivity, isSpawnFailure, mergeFailedSpawns, summarizeAOActions } from "./activity-action";
+import { actionDetailLines, describeConversationActivity, dropRepeatedTerminations, isFailedSpawn, isOrdinaryActivity, isSpawnFailure, mergeFailedSpawns, summarizeAOActions } from "./activity-action";
 
 function activity(overrides: Partial<ConversationActivity>): ConversationActivity {
 	return {
@@ -175,5 +175,28 @@ describe("mergeFailedSpawns", () => {
 		const succeeded = [spawnCall("c1", 1, "completed"), record("r1", 2, "completed")];
 		expect(mergeFailedSpawns(succeeded)).toBe(succeeded);
 		expect(mergeFailedSpawns([spawnCall("c1", 1, "completed"), record("r1", 2)]).map((each) => each.id)).toEqual(["c1", "r1"]);
+	});
+});
+
+describe("dropRepeatedTerminations", () => {
+	const kill = (command: string): ConversationActivity => activity({ id: "c1", activityKind: "command", summary: command, detail: { command, exitCode: 0 } });
+	const record = (target: string, status: ConversationActivity["status"] = "completed"): ConversationActivity => activity({
+		id: `r-${target}`, sequence: 2, status, summary: "Terminated an agent",
+		detail: { action: "session.terminated", operationId: `${target}:generation:0`, targetSessionId: target },
+	});
+
+	it("drops the record of a kill the turn's own call made", () => {
+		const items = [kill("ao session kill market-place-7 2>&1 | tail -2; sleep 5; ao session get standalone-2"), record("market-place-7")];
+		expect(dropRepeatedTerminations(items).map((each) => each.id)).toEqual(["c1"]);
+		expect(dropRepeatedTerminations([kill("bash -lc 'ao session kill s-1'"), record("s-1")]).map((each) => each.id)).toEqual(["c1"]);
+	});
+
+	it("keeps a failed record, one for another session, and one beside a mere mention", () => {
+		const failed = [kill("ao session kill s-1"), record("s-1", "failed")];
+		expect(dropRepeatedTerminations(failed)).toBe(failed);
+		const other = [kill("ao session kill s-1"), record("s-2")];
+		expect(dropRepeatedTerminations(other)).toBe(other);
+		const mention = [kill("grep -rn 'ao session kill s-1' docs/"), record("s-1")];
+		expect(dropRepeatedTerminations(mention)).toBe(mention);
 	});
 });

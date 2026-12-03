@@ -2272,7 +2272,9 @@ function AOActionRow({ activity }: { activity: ConversationActivity }) {
 	const reducedMotion = useReducedMotion();
 	const label = descriptor?.label ?? activity.summary;
 	const href = descriptor?.href;
-	const hasBody = lines.length > 0 || Boolean(href);
+	// "Terminated an agent" says all there is: its name, harness and status would only repeat it.
+	const bare = activity.detail?.action === "session.terminated" && activity.status === "completed";
+	const hasBody = !bare && (lines.length > 0 || Boolean(href));
 	const open = override ?? false;
 	return (
 		<div className="flex min-w-0 max-w-full flex-col">

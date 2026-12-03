@@ -181,6 +181,21 @@ function isAOSpawn(segment: Segment, depth: number): boolean {
 	return inline !== undefined && commandSegments(inline, true).some((inner) => isAOSpawn(inner, depth + 1));
 }
 
+/** The sessions the command ends with `ao session kill <id>`, here or in a `bash -lc` script. */
+export function aoKilledSessions(command: string): string[] {
+	return commandSegments(command, true).flatMap((segment) => killedBy(segment, 0));
+}
+
+function killedBy(segment: Segment, depth: number): string[] {
+	if (segment.binary === "ao") {
+		const [area, action, id] = positionals(segment.args, AO_VALUE_FLAGS);
+		return area === "session" && action === "kill" && id ? [id] : [];
+	}
+	if (depth > 1 || !SHELLS.has(segment.binary)) return [];
+	const inline = flagValue(segment.args, ["-c", "-lc", "-ic"]);
+	return inline === undefined ? [] : commandSegments(inline, true).flatMap((inner) => killedBy(inner, depth + 1));
+}
+
 /**
  * A line with no program to name, only shell setup, names that instead: `cd src`,
  * `export CI=1`, `source .env`, `test -f a`.
@@ -762,6 +777,7 @@ function aoStep(args: string[]): CommandStep {
 				return { done: "Took over PR", live: "Taking over PR", target: number ? `#${number}` : undefined, icon: "pr" };
 			}
 			if (action === "ls" || action === "list") return { done: "Listed sessions", live: "Listing sessions", icon: "list" };
+			if (action === "kill") return { done: "Terminated", live: "Terminating", target: values[2], icon: "tool" };
 			return { done: "Checked session", live: "Checking session", target: values[2], icon: "tool" };
 		case "project":
 			return { done: "Checked projects", live: "Checking projects", icon: "list" };
