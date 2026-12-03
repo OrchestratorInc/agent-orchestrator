@@ -294,14 +294,17 @@ func reviewerPermissions(taskPromptRoot string) []permissionRule {
 	// OpenCode 2's shell scanner checks each command node separately (a pipeline
 	// is split, and a redirected command's resource includes its redirect), so
 	// every rule below matches a single command, never a whole pipeline.
+	//
+	// git rev-list (--output writes a file) and git cat-file (--textconv and
+	// --filters run configured commands) are not listed: a rule cannot match a
+	// literal * or ?, so an unquoted glob could expand to such an option from
+	// a file name in the checkout. git show <commit>:<path> reads files.
 	for _, resource := range []string{
 		"gh api repos/*",
-		"git cat-file *",
 		"git diff *",
 		"git log *",
 		"git ls-tree *",
 		"git merge-base *",
-		"git rev-list *",
 		"git rev-parse *",
 		"git show *",
 		"git status *",
@@ -365,23 +368,6 @@ func reviewerPermissions(taskPromptRoot string) []permissionRule {
 		"git diff *--output*",
 		"git log *--output*",
 		"git show *--output*",
-		// rev-list parses diff options too, so --output would open and
-		// truncate a file. Git does not accept an abbreviation of it, but
-		// quotes, escapes, and expansions could spell it. A backslash escape
-		// reads as "/" between its letters in any argument position, so any
-		// command with those letters in order after a hyphen is denied; a ref
-		// whose name contains them needs its commit id instead.
-		"git rev-list *-*o*u*t*p*u*t*",
-		"git rev-list *\"*", "git rev-list *'*", "git rev-list *$*", "git rev-list *{*",
-		"git rev-list *[*",
-		// cat-file's --textconv and --filters run the repository's configured
-		// conversion commands, and git also accepts any unambiguous prefix of
-		// them, so every long option is denied; -p, -t, -s, and -e remain.
-		// Quotes, escapes, and expansions could build a long option the
-		// shell would pass on, so they are denied too.
-		"git cat-file *--*",
-		"git cat-file *\"*", "git cat-file *'*", "git cat-file *$*", "git cat-file *{*",
-		"git cat-file *[*", "git cat-file *-/*",
 	} {
 		rules = append(rules, permissionRule{Action: "shell", Resource: resource, Effect: "deny"})
 	}
