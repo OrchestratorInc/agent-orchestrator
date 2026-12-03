@@ -365,8 +365,13 @@ func (r grokBillingResult) limits(now time.Time) (domain.AgentAccountLimits, err
 	period := grokBillingPeriod{Start: r.Config.BillingPeriodStart, End: r.Config.BillingPeriodEnd}
 	if current := r.Config.CurrentPeriod; current != nil {
 		period.Type = current.Type
-		if strings.TrimSpace(current.Start) != "" || strings.TrimSpace(current.End) != "" {
-			period.Start, period.End = current.Start, current.End
+		// billingPeriodStart/End are the deprecated forms of currentPeriod's
+		// bounds, so fall back to them per field when currentPeriod omits one.
+		if strings.TrimSpace(current.Start) != "" {
+			period.Start = current.Start
+		}
+		if strings.TrimSpace(current.End) != "" {
+			period.End = current.End
 		}
 	}
 	start, startOK := parseGrokTime(period.Start)

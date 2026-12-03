@@ -80,6 +80,16 @@ func TestGrokLimitsPeriods(t *testing.T) {
 			wantID: "weekly", wantLabel: "Weekly", wantDuration: 7 * 1440, wantUsed: 30, wantReset: "2026-12-05T00:00:00Z",
 		},
 		{
+			name:   "a current period with only a start keeps the billing period end",
+			raw:    `{"config":{"creditUsagePercent":15,"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","start":"2026-11-29T00:00:00Z"},"billingPeriodStart":"2026-11-28T00:00:00Z","billingPeriodEnd":"2026-12-05T00:00:00Z"}}`,
+			wantID: "weekly", wantLabel: "Weekly", wantDuration: 6 * 1440, wantUsed: 15, wantReset: "2026-12-05T00:00:00Z",
+		},
+		{
+			name:   "a current period with only an end keeps the billing period start",
+			raw:    `{"config":{"creditUsagePercent":15,"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","end":"2026-12-06T00:00:00Z"},"billingPeriodStart":"2026-11-28T00:00:00Z","billingPeriodEnd":"2026-12-05T00:00:00Z"}}`,
+			wantID: "weekly", wantLabel: "Weekly", wantDuration: 8 * 1440, wantUsed: 15, wantReset: "2026-12-06T00:00:00Z",
+		},
+		{
 			name:   "no dates and a known type keeps the type's length with no reset",
 			raw:    `{"config":{"creditUsagePercent":0,"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY"}}}`,
 			wantID: "weekly", wantLabel: "Weekly", wantDuration: 7 * 1440, wantUsed: 0,
