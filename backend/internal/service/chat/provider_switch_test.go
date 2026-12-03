@@ -1464,12 +1464,12 @@ func TestSwitchProviderAndSendBeforeFirstMessageHasNoSwitchMarker(t *testing.T) 
 	h, _, driver := newEditHarness(t, false)
 	ctx := context.Background()
 
-	_, switched, err := h.svc.SwitchProviderAndSend(ctx, testSession, domain.ProviderSwitchRequest{
+	result, err := h.svc.SwitchProviderAndSend(ctx, testSession, domain.ProviderSwitchRequest{
 		TargetHarness:  domain.HarnessClaudeCode,
 		IdempotencyKey: "initial-send-switch",
 	}, ports.ChatUserMessage{Text: "hello", ClientMessageID: "first-msg"})
-	if err != nil || !switched {
-		t.Fatalf("SwitchProviderAndSend: switched=%v err=%v", switched, err)
+	if err != nil || !result.Switched {
+		t.Fatalf("SwitchProviderAndSend: switched=%v err=%v", result.Switched, err)
 	}
 	if prompt := lastStart(driver).SystemPrompt; strings.Contains(prompt, domain.HandoffNotePrefix) {
 		t.Fatalf("initial SwitchProviderAndSend injected a handoff note: %q", prompt)
