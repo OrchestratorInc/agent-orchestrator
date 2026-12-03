@@ -29,6 +29,7 @@ import { sessionBranchPresentation } from "../lib/session-branch";
 import { BranchNamingLabel } from "./BranchNamingLabel";
 import { formatTimeCompact } from "../lib/format-time";
 import { prBrowserUrl, sessionPRDisplaySummaries } from "../lib/pr-display";
+import type { PRTabSection } from "../lib/pr-tabs";
 import { sessionPRMix } from "../lib/session-pr-mix";
 import { agentLabel } from "../lib/agent-options";
 import type { SessionArtifact, WorkspaceSession } from "../types/workspace";
@@ -176,14 +177,14 @@ export function SessionPreviewCardAdapter({
 	session,
 }: {
 	/** Opens one of the session's PRs in the app's PR view instead of the browser. */
-	onOpenPR?: (url: string) => void;
+	onOpenPR?: (url: string, section?: PRTabSection) => void;
 	session: WorkspaceSession;
 }) {
 	return <DesktopSessionCard interactive={false} onOpenPR={onOpenPR} session={session} still />;
 }
 
 /** Maps a card link's href to the PR it opens in the app, when it is one of the card's PRs. */
-const CardPRLinkContext = createContext<((href: string) => (() => void) | undefined) | null>(null);
+const CardPRLinkContext = createContext<((href: string) => ((section?: PRTabSection) => void) | undefined) | null>(null);
 
 /** The card's links: its PRs open in the app's PR view when the card offers it, the rest in the browser. */
 function SessionCardLink(props: ExternalLinkProps) {
@@ -199,7 +200,7 @@ function SessionCardLink(props: ExternalLinkProps) {
 			onClick={(event) => {
 				event.preventDefault();
 				event.stopPropagation();
-				open();
+				open(props.section);
 			}}
 			onPointerDown={(event) => event.stopPropagation()}
 			title={props.title}
@@ -331,7 +332,7 @@ function DesktopSessionCard({
 	onOpenArtifact?: (path: string) => void;
 	onOpenArtifacts?: () => void;
 	/** Opens a PR in the app's PR view; without it the card's PR links open in the browser. */
-	onOpenPR?: (url: string) => void;
+	onOpenPR?: (url: string, section?: PRTabSection) => void;
 	onShare?: () => void;
 	onTerminate?: (choice: SessionArchiveChoice) => void;
 	selected?: boolean;
@@ -356,7 +357,7 @@ function DesktopSessionCard({
 	const openPRFor = onOpenPR
 		? (href: string) => {
 			const pr = summaries.find((candidate) => prBrowserUrl(candidate) === href);
-			return pr ? () => onOpenPR(pr.url) : undefined;
+			return pr ? (section?: PRTabSection) => onOpenPR(pr.url, section) : undefined;
 		}
 		: null;
 	// Archiving is the owner workspace's; a guest's archive would always be refused.

@@ -11,7 +11,7 @@ vi.mock("motion/react", async (importOriginal) => {
 		AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
 	};
 });
-import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, createEvent, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useSyncExternalStore } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -44,6 +44,7 @@ import { useRemoteWorkspaces } from "../hooks/useWorkspaceQuery";
 import { clearOptimisticSessionKill, trackOptimisticSessionKill } from "../hooks/optimistic-session-kills";
 import { useRemoteUnpinStore } from "../stores/remote-unpin-store";
 import { sessionUiKey } from "../lib/hosts";
+import { resetPRTabs, usePRTabs } from "../lib/pr-tabs";
 
 type DragOverTestEvent = {
 	active: {
@@ -573,6 +574,7 @@ beforeEach(() => {
 	useUiStore.setState({
 		developerMode: false,
 		newDesktopUi: false,
+		prView: false,
 		isCommandPaletteOpen: false,
 		newTaskRequest: null,
 		settingsModal: null,
@@ -580,6 +582,7 @@ beforeEach(() => {
 		restartingProjectIds: new Set(),
 		updateInstallPromptOpen: false,
 	});
+	resetPRTabs();
 	getMock.mockReset();
 	getMock.mockResolvedValue({
 		data: {
@@ -3754,6 +3757,28 @@ describe("Sidebar", () => {
 		expect(card.closest('[data-slot="hover-card-content"]')?.className).not.toMatch(/pointer-events-none/);
 
 		await user.unhover(card);
+		await waitFor(() => expect(screen.queryByTestId("board-session-card")).not.toBeInTheDocument());
+	});
+
+	it("opens a PR from the preview card in the session's PR view, not the browser", async () => {
+		const user = userEvent.setup();
+		useUiStore.setState({ developerMode: true, prView: true });
+		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+		renderSidebar({
+			workspaces: [
+				{ ...workspace, sessions: [{ ...session, id: "proj-1-pr", title: "pr task", status: "working", prs: [sidebarPR()] }] },
+			],
+		});
+
+		resetSessionPreviewWarmth();
+		await user.hover(screen.getByLabelText("Open pr task"));
+		const card = await screen.findByTestId("board-session-card");
+		const tabs = renderHook(() => usePRTabs("proj-1-pr"));
+		await user.click(within(card).getByRole("link", { name: /PR #7/ }));
+
+		expect(tabs.result.current).toMatchObject({ active: sidebarPR().url, open: [sidebarPR().url] });
+		expect(navigateMock).toHaveBeenCalledWith(expect.objectContaining({ params: expect.objectContaining({ sessionId: "proj-1-pr" }) }));
+		expect(openExternal).not.toHaveBeenCalled();
 		await waitFor(() => expect(screen.queryByTestId("board-session-card")).not.toBeInTheDocument());
 	});
 
