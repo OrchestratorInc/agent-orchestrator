@@ -8,7 +8,9 @@ import {
 	getSessionPR,
 	getSessionReviews,
 	killSessionReviewer,
+	loadPRDetails,
 	mergeSessionPR,
+	postPRComment,
 	requestSessionRereview,
 	resolveSessionReviewComment,
 	restoreSessionReviewer,
@@ -28,7 +30,7 @@ import {
 import { cloudAgentLabel } from "./cloud/agents";
 import { formatReviewSummaryMessage } from "./reviewFeedback";
 import type { ReviewPolicyKey } from "./review-actions-sheet.types";
-import { defaultReviewerHarness, reviewerChoices, reviewerSwitchSelection } from "./reviewerControls";
+import { defaultReviewerHarness, inheritedReviewerConfig, reviewerChoices, reviewerSwitchSelection } from "./reviewerControls";
 import { useCloud } from "./cloud/CloudProvider";
 import { cloudErrorMessage } from "./cloud/errors";
 import { cloudSessionRow, isCloudHost } from "./cloud/mapping";
@@ -36,6 +38,7 @@ import { cloudPRSummary, cloudSessionReviews } from "./cloud/pullRequests";
 import type { CloudClient } from "./cloud/client";
 import type { ServerConfig } from "./config";
 import { useApp } from "./store";
+import { SEND_MESSAGE_MAX_BYTES } from "../../shared/review/review-messages";
 
 /**
  * Where a pull request's review page reads and acts: the paired machine's
@@ -57,6 +60,8 @@ export type ReviewBackend = {
 	cancel(sessionId: string): Promise<void>;
 	/** A message from the person, as the worker's chat sends it. */
 	sendToWorker(sessionId: string, text: string): Promise<void>;
+	/** The longest text sendToWorker takes, in UTF-8 bytes: the daemon's /send limit; Cloud has none. */
+	messageMaxBytes?: number;
 	/** Sends a finished Orchestrator review to the worker (Cloud sends its stored run, and records it). */
 	sendRun(sessionId: string, run: ReviewRun): Promise<void>;
 	merge(sessionId: string, pr: Pick<SessionPRSummary, "number" | "url" | "headSha">): Promise<void>;
@@ -73,6 +78,10 @@ export type ReviewBackend = {
 	rerequest?(sessionId: string, prUrl: string, reviewerId: string): Promise<void>;
 	/** Resolve a review comment on GitHub; a daemon's only. */
 	resolveComment?(sessionId: string, prUrl: string, commentUrl: string): Promise<void>;
+	/** Reply on the provider, into a thread when one is named; a daemon's only. */
+	reply?(pr: { number: number; url: string }, body: string, threadId?: string): Promise<void>;
+	/** Read a PR's threads and comments when none are stored; a daemon's only. */
+	loadDetails?(pr: { number: number; url: string }): Promise<void>;
 };
 
 /** The review actions sheet's reviewer choice and automation switches. */
@@ -83,7 +92,10 @@ export type ReviewSettings = {
 	selectedReviewer: string;
 	/** Who reviews when the session names nobody. */
 	defaultReviewer: string;
+	/** The session's own reviewer settings; an empty field inherits. */
 	reviewerConfig: ReviewerAgentConfig;
+	/** What an empty session field inherits from the project, by reviewer agent. */
+	inheritedConfig: Readonly<Record<string, ReviewerAgentConfig>>;
 	policies: Record<ReviewPolicyKey, boolean>;
 };
 
@@ -91,6 +103,7 @@ export function daemonReviewBackend(config: ServerConfig): ReviewBackend {
 	return {
 		key: JSON.stringify([config.hostId, config.host, config.httpPort, config.secure, config.password]),
 		cloud: false,
+		messageMaxBytes: SEND_MESSAGE_MAX_BYTES,
 		reviews: (sessionId) => getSessionReviews(config, sessionId),
 		pullRequests: (sessionId) => getSessionPR(config, sessionId),
 		worker: (sessionId) => getSession(config, sessionId),
@@ -104,11 +117,16 @@ export function daemonReviewBackend(config: ServerConfig): ReviewBackend {
 		settings: async (sessionId) => {
 			const [catalog, session] = await Promise.all([getAgents(config), getSession(config, sessionId)]);
 			const project = session.projectId ? await getProject(config, session.projectId).catch(() => undefined) : undefined;
+			const reviewers = reviewerChoices(catalog).map((agent) => ({ id: agent.id, label: agent.label || agent.id, selectable: agent.selectable }));
+			const selectedReviewer = session.reviewerHarness || "";
+			const defaultReviewer = defaultReviewerHarness(project?.config?.reviewers, session.harness ?? undefined);
+			const harnesses = new Set([...reviewers.map((agent) => agent.id), selectedReviewer, defaultReviewer].filter(Boolean));
 			return {
-				reviewers: reviewerChoices(catalog).map((agent) => ({ id: agent.id, label: agent.label || agent.id, selectable: agent.selectable })),
-				selectedReviewer: session.reviewerHarness || "",
-				defaultReviewer: defaultReviewerHarness(project?.config?.reviewers, session.harness ?? undefined),
+				reviewers,
+				selectedReviewer,
+				defaultReviewer,
 				reviewerConfig: session.reviewerConfig ?? {},
+				inheritedConfig: Object.fromEntries([...harnesses].map((harness) => [harness, inheritedReviewerConfig(project?.config, harness)])),
 				policies: {
 					autoReviewEnabled: session.autoReviewEnabled ?? false,
 					autoInjectReview: session.autoInjectReview ?? true,
@@ -128,6 +146,8 @@ export function daemonReviewBackend(config: ServerConfig): ReviewBackend {
 		reviewerModels: (harness, signal) => getAgentModels(config, harness, undefined, signal),
 		rerequest: (sessionId, prUrl, reviewerId) => requestSessionRereview(config, sessionId, prUrl, reviewerId),
 		resolveComment: (sessionId, prUrl, commentUrl) => resolveSessionReviewComment(config, sessionId, prUrl, commentUrl),
+		reply: (pr, body, threadId) => postPRComment(config, pr, body, threadId),
+		loadDetails: (pr) => loadPRDetails(config, pr),
 	};
 }
 
@@ -176,6 +196,7 @@ export function cloudReviewBackend(client: CloudClient, orgId: string): ReviewBa
 				selectedReviewer: selected,
 				defaultReviewer: state.reviewerHarness || session.harness,
 				reviewerConfig: {},
+				inheritedConfig: {},
 				policies: {
 					autoReviewEnabled: session.autoReviewEnabled === true,
 					autoInjectReview: session.autoInjectReview ?? true,

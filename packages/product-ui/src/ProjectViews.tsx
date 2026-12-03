@@ -119,10 +119,10 @@ export function ProjectSourcePickerView({
 					{workspaceIcon}
 				</span>
 				<span className="min-w-0 flex-1">
-					<span className={dialog ? "block text-sm font-medium text-foreground" : "block text-[15px] font-bold leading-5 text-[var(--color-text-import-title)]"}>
+					<span className={dialog ? "block text-sm font-medium text-foreground" : "block text-subtitle font-bold leading-5 text-[var(--color-text-import-title)]"}>
 						{labels.workspace}
 					</span>
-					<span className={dialog ? "mt-0.5 block text-xs text-muted-foreground" : "mt-1 block text-pretty text-[13px] leading-5 text-[var(--color-text-import-muted)]"}>
+					<span className={dialog ? "mt-0.5 block text-xs text-muted-foreground" : "mt-1 block text-pretty text-control leading-5 text-[var(--color-text-import-muted)]"}>
 						{labels.workspaceDescription}
 					</span>
 				</span>
@@ -197,7 +197,7 @@ function ProjectSourceButton({
 							)}
 						>
 						<span className="shrink-0">{icon}</span>
-						<span className="truncate font-mono text-[12px] leading-4">{example}</span>
+						<span className="truncate font-mono text-label leading-4">{example}</span>
 					</span>
 					<span className="flex items-center gap-2 px-4 py-3">
 						<span className="size-2 shrink-0 rounded-full bg-accent-strong" aria-hidden="true" />
@@ -205,7 +205,7 @@ function ProjectSourceButton({
 								className={
 									dialog
 										? "font-mono text-xs font-medium text-foreground"
-										: "font-mono text-[12px] font-bold leading-4 text-[var(--color-text-import-title)]"
+										: "font-mono text-label font-bold leading-4 text-[var(--color-text-import-title)]"
 								}
 							>
 							{branch}
@@ -218,7 +218,7 @@ function ProjectSourceButton({
 					className={
 						dialog
 							? "text-sm font-medium text-foreground"
-							: "text-[16px] font-bold leading-6 text-[var(--color-text-import-title)]"
+							: "text-brand font-bold leading-6 text-[var(--color-text-import-title)]"
 					}
 				>
 					{title}
@@ -227,7 +227,7 @@ function ProjectSourceButton({
 					className={
 						dialog
 							? "text-xs text-muted-foreground"
-							: "text-pretty text-[14px] font-normal leading-[23px] text-[var(--color-text-import-muted)]"
+							: "text-pretty text-body font-normal leading-[23px] text-[var(--color-text-import-muted)]"
 					}
 				>
 					{description}
@@ -297,8 +297,6 @@ export type ProjectSetupAlert = {
 
 export function ProjectSetupFormView({
 	actions,
-	agentControls,
-	agents,
 	alert,
 	canSubmit,
 	intakeControl,
@@ -306,17 +304,6 @@ export function ProjectSetupFormView({
 	setupNotice,
 }: {
 	actions: ReactNode;
-	// Left out when the project starts on its default agents without asking.
-	agentControls?: { worker: ReactNode; orchestrator: ReactNode };
-	agents?: {
-		cacheMessage?: string;
-		error?: string | null;
-		loading: boolean;
-		loadingMessage: string;
-		onRetry?: () => void;
-		retrying?: boolean;
-		retryLabel?: string;
-	};
 	alert?: ProjectSetupAlert | null;
 	canSubmit: boolean;
 	intakeControl: ReactNode;
@@ -329,44 +316,6 @@ export function ProjectSetupFormView({
 	};
 	return (
 		<form className="space-y-5 p-4" onSubmit={submit}>
-			{agentControls && (
-				<div className="grid gap-4 sm:grid-cols-2">
-					{agentControls.worker}
-					{agentControls.orchestrator}
-				</div>
-			)}
-
-			{agents?.loading && (
-				<p className="text-xs leading-row text-[var(--color-text-agents-sheet-description)]" role="status">
-					{agents.loadingMessage}
-				</p>
-			)}
-
-			{agents?.cacheMessage ? (
-				<p className="text-xs leading-row text-[var(--color-text-agents-sheet-description)]">
-					{agents.cacheMessage}
-				</p>
-			) : null}
-
-			{agents?.error && (
-				<div
-					className="flex items-center justify-between gap-3 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs leading-row text-destructive"
-					role="alert"
-				>
-					<span>{agents.error}</span>
-					{agents.onRetry && (
-						<button
-							type="button"
-							className="shrink-0 rounded text-[var(--color-text-agents-sheet-title)] underline-offset-2 hover:underline disabled:pointer-events-none disabled:opacity-50"
-							disabled={agents.retrying}
-							onClick={agents.onRetry}
-						>
-							{agents.retryLabel}
-						</button>
-					)}
-				</div>
-			)}
-
 			<div>{intakeControl}</div>
 
 			{setupNotice && (
@@ -461,19 +410,23 @@ export function ProjectSettingsRow({
 }
 
 export function ProjectSettingsInputRow({
+	describedBy,
 	editIcon,
 	editLabel,
 	icon,
 	id,
+	invalid,
 	label,
 	onChange,
 	placeholder,
 	value,
 }: {
+	describedBy?: string;
 	editIcon?: ReactNode;
 	editLabel: string;
 	icon?: ReactNode;
 	id: string;
+	invalid?: boolean;
 	label: string;
 	onChange: (value: string) => void;
 	placeholder?: string;
@@ -507,6 +460,8 @@ export function ProjectSettingsInputRow({
 					ref={inputRef}
 					id={id}
 					aria-label={label}
+					aria-describedby={describedBy}
+					aria-invalid={invalid || undefined}
 					className="settings-inline-edit-input"
 					value={value}
 					onChange={(event) => onChange(event.target.value)}
@@ -519,6 +474,7 @@ export function ProjectSettingsInputRow({
 					type="button"
 					className="settings-inline-edit-trigger"
 					aria-label={editLabel}
+					aria-describedby={describedBy}
 					onClick={() => setEditing(true)}
 				>
 					<span className="settings-row-value" title={value || placeholder}>

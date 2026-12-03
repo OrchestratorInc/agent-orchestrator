@@ -1,4 +1,5 @@
 import type { TurnArtifactChange } from "../../../shared/artifacts/turn-artifacts";
+import type { PullRequestAutomation } from "../../../shared/chat/pull-request-automation";
 import type { SessionMode } from "../api";
 
 export type ControllerState = "connecting" | "ready" | "busy" | "recovering" | "hibernated" | "stopped";
@@ -60,6 +61,15 @@ export type ConversationTurn = {
 	 */
 	artifacts?: TurnArtifactChange[];
 	plan?: ConversationPlan;
+	/** Set when the provider refused the turn for a usage limit. */
+	usageLimit?: ConversationUsageLimit;
+	/** The failed turn this one sends again. */
+	retryOfTurnId?: string;
+	/** A retry of this turn has been asked for, even if it has no turn yet. */
+	hasRetryAttempt?: boolean;
+	/** The turn answers a person's prompt, not an automation's. */
+	hasHumanPrompt?: boolean;
+	hasEventPrompt?: boolean;
 	/**
 	 * Where the turn sorts when its prompt is above the loaded history (a Cloud
 	 * chat read newest first): just before the loaded events, which its first
@@ -68,7 +78,16 @@ export type ConversationTurn = {
 	anchorSequence?: number;
 };
 
-export type DeliveryState = "queued" | "sending" | "accepted" | "uncertain" | "failed";
+/** A turn refused for a usage limit; the daemon owns resuming it at the reset. */
+export type ConversationUsageLimit = {
+	/** The person asked the daemon to send the prompt again at the reset. */
+	autoResume: boolean;
+	resetsAt?: string | null;
+	/** Why the last automatic retry failed. */
+	resumeError?: string;
+};
+
+export type DeliveryState ="queued" | "sending" | "accepted" | "uncertain" | "failed";
 export type ChatExcerpt = { conversationId: string; messageId: string; revision: number; text: string };
 export type ConversationContentSummary = { type: string; text?: string; sourceMessageId?: string; sourceRevision?: number };
 /** A file a message carries as an upload (a cloud session's attachment), not as a worktree path in its text. */
@@ -92,12 +111,17 @@ export type ConversationMessage = {
 	senderSessionId?: string;
 	senderProjectId?: string;
 	senderDisplayName?: string;
+	/** The pull request event an automation message reports, when AO Cloud sent it with the message. */
+	pullRequestEvent?: PullRequestAutomation;
 	/** The daemon can branch before this human prompt and resend it edited. */
 	editAvailable?: boolean;
+	/** The idempotency key the sender gave a human message. */
+	clientMessageId?: string;
 	createdAt: string;
 };
 
-export type DecisionOption = { id: string; label: string };
+/** `kind` is the agent's own category for the option, when it sends one: allow_once, allow_always, reject_once, reject_always. */
+export type DecisionOption = { id: string; label: string; kind?: string };
 export type FileChange = DiffFile & { patch?: string; patchTruncated?: boolean };
 export type InputProperty = {
 	type?: "string" | "number" | "integer" | "boolean" | "array";
@@ -167,6 +191,9 @@ export type ActivityDetail = {
 	host?: string;
 	commandSource?: string;
 	event?: "compaction" | "model.rerouted" | "auth.reauth_required" | "steer" | "plan" | string;
+	/** provider.failure: the kind of failure ("limit", "connection") and how serious. */
+	category?: string;
+	severity?: string;
 	/** A provider_switch marker's sides, as the daemon records them (see providerSwitchModel). */
 	sourceHarness?: string;
 	targetHarness?: string;
@@ -178,6 +205,10 @@ export type ActivityDetail = {
 	senderSessionId?: string;
 	senderProjectId?: string;
 	senderDisplayName?: string;
+	/** steer: the pull request event an AO Cloud feedback message it carried reports. */
+	pullRequestEvent?: PullRequestAutomation;
+	/** steer: the person deleted the queued message while the agent was taking it; it was delivered. */
+	deliveredBeforeDelete?: boolean;
 	fromModel?: string;
 	toModel?: string;
 	origin?: string;
@@ -323,6 +354,15 @@ export type ChatResource = { uri: string; name: string; mimeType?: string; text?
 
 export function activeTurn(snapshot: ConversationSnapshot): ConversationTurn | undefined {
 	return snapshot.turns.find((turn) => turn.state === "running") ?? snapshot.turns.find((turn) => turn.state === "queued");
+}
+
+/**
+ * Whether a message sent now waits in the queue behind work under way: the
+ * agent is busy, or a turn is running or queued. Such a send has nothing to
+ * show until the daemon has queued it (ChatComposer, ChatSessionScreen).
+ */
+export function sendWaitsInQueue(snapshot: ConversationSnapshot | undefined): boolean {
+	return snapshot?.controller.state === "busy" || Boolean(snapshot?.turns.some((turn) => turn.state === "running" || turn.state === "queued"));
 }
 
 export function can(snapshot: ConversationSnapshot | undefined, capability: string): boolean {

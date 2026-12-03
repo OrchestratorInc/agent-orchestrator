@@ -1,11 +1,12 @@
 import { Fragment, useId, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import type { ExternalLinkComponent } from "./external-link";
-import { ArrowUpRightIcon, CheckStateIcon, ChevronIcon, GitBranchIcon } from "./icons";
+import { ArrowUpRightIcon, CheckStateIcon, ChevronIcon, GitBranchIcon, MessageSquareIcon, UserCheckIcon } from "./icons";
 import { UserAvatar } from "./UserAvatar";
 import { scmUserAvatarUrl } from "./scm-avatar";
 import type {
 	PRCardPresentation,
+	PRCardSignal,
 	PRCardStatus,
 	PRCheckState,
 	PRChecksTally,
@@ -35,6 +36,7 @@ export function PRSummaryMeta({
 	className,
 	countNounLabel = defaultCountNounLabel,
 	externalLink: ExternalLink,
+	hideDiffCounts = false,
 	inline = false,
 	leading,
 	openedViaLabel = "via Orchestrator",
@@ -43,6 +45,8 @@ export function PRSummaryMeta({
 	className?: string;
 	countNounLabel?: CountNounLabel;
 	externalLink: ExternalLinkComponent;
+	/** The compact line leaves +/− out: something beside it states the same numbers. */
+	hideDiffCounts?: boolean;
 	/** The author and the diff stats share one line, as the PR view's card shows them. */
 	inline?: boolean;
 	leading?: string;
@@ -51,7 +55,7 @@ export function PRSummaryMeta({
 	pr: PRSummaryMetadata;
 }) {
 	if (inline) {
-		return <PRCompactMeta className={className} countNounLabel={countNounLabel} externalLink={ExternalLink} leading={leading} openedViaLabel={openedViaLabel} pr={pr} />;
+		return <PRCompactMeta className={className} countNounLabel={countNounLabel} externalLink={ExternalLink} hideDiffCounts={hideDiffCounts} leading={leading} openedViaLabel={openedViaLabel} pr={pr} />;
 	}
 	const branchRange = prBranchRange(pr);
 	const hasDiff = hasDiffMetadata(pr);
@@ -150,6 +154,7 @@ function PRCompactMeta({
 	className,
 	countNounLabel,
 	externalLink: ExternalLink,
+	hideDiffCounts = false,
 	leading,
 	openedViaLabel,
 	pr,
@@ -157,6 +162,7 @@ function PRCompactMeta({
 	className?: string;
 	countNounLabel: CountNounLabel;
 	externalLink: ExternalLinkComponent;
+	hideDiffCounts?: boolean;
 	leading?: string;
 	openedViaLabel: string;
 	pr: PRSummaryMetadata;
@@ -208,7 +214,7 @@ function PRCompactMeta({
 			{hasDiff || avatar ? (
 				<span className="flex shrink-0 items-center gap-2 tabular-nums">
 					{pr.changedFiles > 0 ? <span>{countNounLabel(pr.changedFiles, "file")}</span> : null}
-					{changed ? (
+					{changed && !hideDiffCounts ? (
 						<span className="inline-flex items-center gap-1">
 							{pr.additions > 0 ? <span aria-hidden="true" className="text-success">+{formatCount(pr.additions)}</span> : null}
 							{pr.deletions > 0 ? <span aria-hidden="true" className="text-error">−{formatCount(pr.deletions)}</span> : null}
@@ -313,8 +319,8 @@ export function PRCardStatusSummary({
 				explained={presentation.readinessExplained === true}
 				externalLink={externalLink}
 				readiness={presentation.readiness}
-				reviewDetailsAction={reviewDetailsAction}
 				rows={presentation.readinessRows}
+				signals={presentation.readinessSignals}
 			/>
 		);
 	}
@@ -417,6 +423,7 @@ function StatusRow({
 	dot = false,
 	externalLink: ExternalLink,
 	reviewDetailsAction,
+	signals,
 	status,
 }: {
 	/** What opens from this row (such as which checks failed). */
@@ -425,9 +432,12 @@ function StatusRow({
 	dot?: boolean;
 	externalLink: ExternalLinkComponent;
 	reviewDetailsAction?: ReactNode;
+	/** Small counts at the line's right edge, before its chevron. */
+	signals?: PRCardSignal[];
 	status: PRCardStatus;
 }) {
 	const [open, setOpen] = useState(false);
+	const signalCounts = signals && signals.length > 0 ? <ReadinessSignals signals={signals} /> : null;
 	const regionId = useId();
 	const reduceMotion = useReducedMotion();
 	// The checks row says its counts instead of a verdict; their glyphs carry the state.
@@ -441,8 +451,8 @@ function StatusRow({
 		: fact
 			? (
 				<span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1" data-testid="pr-status-fact">
-					<span>{fact.title}</span>
-					<span className="inline-flex min-w-0 items-center gap-1" data-state={fact.state}>
+					<span className={rowLabelClass}>{fact.title}</span>
+					<span className={`${rowStateClass} ${cn("inline-flex min-w-0 items-center gap-1", attentionClass[status.tone])}`} data-state={fact.state}>
 						<CheckStateGlyph className={toneClass[status.tone]} state={fact.state} />
 						<span className="min-w-0 truncate">{fact.value}</span>
 					</span>
@@ -466,7 +476,8 @@ function StatusRow({
 							type="button"
 						>
 							{line ?? <span className="min-w-0 truncate">{status.label}</span>}
-							<ChevronIcon aria-hidden="true" className={cn("size-icon-2xs shrink-0", plain && "ml-auto text-muted-foreground")} direction={open ? "up" : "down"} />
+							{signalCounts}
+							<ChevronIcon aria-hidden="true" className={cn("size-icon-2xs shrink-0", plain && !signalCounts && "ml-auto", plain && "text-muted-foreground")} direction={open ? "up" : "down"} />
 						</button>
 						{status.href ? (
 							<ExternalLink
@@ -479,13 +490,13 @@ function StatusRow({
 						) : null}
 					</>
 				) : line ? (
-					line
+					<>{line}{signalCounts}</>
 				) : (
 					<PRCardStatusLink externalLink={ExternalLink} status={status} />
 				)}
 			</div>
 			{status.detail || (status.key === "review" && reviewDetailsAction) ? (
-				<div className={cn("mt-0.5 flex min-w-0 items-baseline gap-2 text-xs leading-4", dot && "pl-4")}>
+				<div className={cn("mt-0.5 flex min-w-0 items-baseline gap-2 text-xs leading-4", dot ? "pl-4" : plain && rowChildClass)}>
 					{status.detail ? <span className="text-muted-foreground">{status.detail}</span> : null}
 					{status.key === "review" && reviewDetailsAction ? reviewDetailsAction : null}
 				</div>
@@ -516,13 +527,56 @@ const checkStateClass: Record<PRCheckState, string> = {
 	skipped: "text-passive",
 };
 
-/** A check state's glyph in its colour; a running check's spins unless motion is reduced. */
-export function CheckStateGlyph({ className, state }: { className?: string; state: PRCheckState }) {
+// A row's label leads at the row's own size, with its state two sizes below it.
+const rowLabelClass = "text-foreground";
+// Joined outside cn(): tailwind-merge reads this size as a colour and drops it for one.
+const rowStateClass = "text-micro";
+// What belongs to a row sits in from it, slightly.
+const rowChildClass = "pl-1.5";
+
+/** A state that is in the way takes its colour on the words too; one that is fine stays plain. */
+const attentionClass: Partial<Record<PRDisplayTone, string>> = {
+	review: "text-status-in-review",
+	warning: "text-warning",
+	error: "text-error",
+};
+
+const glyphSizeClass = { xs: "size-icon-xs", sm: "size-icon-sm" };
+
+/**
+ * A check state's glyph in its colour; a running check's spins unless motion is
+ * reduced. `size` is a prop because the two icon sizes don't override each other
+ * as classes.
+ */
+export function CheckStateGlyph({ className, size = "xs", state }: { className?: string; size?: keyof typeof glyphSizeClass; state: PRCheckState }) {
 	return (
 		<CheckStateIcon
-			className={cn("size-icon-xs shrink-0", checkStateClass[state], state === "running" && "motion-safe:animate-spin", className)}
+			className={cn(glyphSizeClass[size], "shrink-0", checkStateClass[state], state === "running" && "motion-safe:animate-spin", className)}
 			state={state}
 		/>
+	);
+}
+
+const signalIcon = { comments: MessageSquareIcon, approvals: UserCheckIcon };
+
+/**
+ * Unresolved comments and approvals as small counts at the line's right edge.
+ * The number is what shows; the words are its tooltip and what a screen reader hears.
+ */
+function ReadinessSignals({ signals }: { signals: PRCardSignal[] }) {
+	return (
+		<span className="ml-auto flex shrink-0 items-center gap-2" data-testid="pr-readiness-signals">
+			{signals.map((signal) => {
+				const Icon = signalIcon[signal.key];
+				return (
+					<span className={cn("inline-flex items-center gap-1 tabular-nums", toneClass[signal.tone])} data-signal={signal.key} key={signal.key} title={signal.label}>
+						<Icon className="size-icon-xs shrink-0" />
+						<span aria-hidden="true">{signal.of === undefined ? signal.count : `${signal.count}/${signal.of}`}</span>
+						<span className="sr-only">{signal.label}</span>
+					</span>
+				);
+			})}
+		</span>
 	);
 }
 
@@ -533,10 +587,13 @@ export function CheckStateGlyph({ className, state }: { className?: string; stat
 function ChecksTally({ tally }: { tally: PRChecksTally }) {
 	return (
 		<span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1" data-testid="pr-checks-tally">
-			<span>{tally.title}</span>
+			<span className={rowLabelClass}>{tally.title}</span>
 			{tally.counts.map((count, index) => (
 				<span
-					className={cn("inline-flex items-center gap-1 tabular-nums", index === 0 ? "text-foreground" : "font-normal text-muted-foreground")}
+					className={`${rowStateClass} ${cn(
+						"inline-flex items-center gap-1 tabular-nums",
+						index === 0 ? (count.state === "failed" ? "text-error" : "text-foreground") : "font-normal text-muted-foreground",
+					)}`}
 					data-state={count.state}
 					key={count.state}
 				>
@@ -548,20 +605,15 @@ function ChecksTally({ tally }: { tally: PRChecksTally }) {
 	);
 }
 
-/** The fact worth a whole line: what's in the way, else where the checks stand. */
-function leadingFact(facts: PRCardStatus[]): PRCardStatus | undefined {
-	const tones: PRDisplayTone[] = ["error", "warning", "review"];
-	for (const tone of tones) {
-		const fact = facts.find((status) => status.tone === tone);
-		if (fact) return fact;
-	}
-	return facts.find((status) => status.key === "ci") ?? facts[0];
-}
+/** Worst first: what is in the way leads, then what is waiting, then what is fine. */
+const factToneRank: Record<PRDisplayTone, number> = { error: 0, warning: 1, review: 2, neutral: 3, success: 4, passive: 5 };
 
 /**
- * One dropdown for what decides the merge. Its line is the fact that matters
- * most: a failing check already says the PR can't merge, so the verdict only
- * takes the line when no fact explains it. One click shows everything else.
+ * What decides the merge, as one aligned list: a muted label column (Review,
+ * Checks, Conflicts) and each fact's state beside it, worst first. Only a row
+ * with something under it (the checks, the conflicting files) opens, and what
+ * opens sits under its value. Unresolved comments ride on the Review row; the
+ * approvals count is left off there, since the row already says it.
  */
 function ReadinessFacts({
 	action,
@@ -570,8 +622,8 @@ function ReadinessFacts({
 	explained,
 	externalLink,
 	readiness,
-	reviewDetailsAction,
 	rows,
+	signals,
 }: {
 	action?: ReactNode;
 	className?: string;
@@ -579,37 +631,141 @@ function ReadinessFacts({
 	explained: boolean;
 	externalLink: ExternalLinkComponent;
 	readiness: NonNullable<PRCardPresentation["readiness"]>;
-	reviewDetailsAction?: ReactNode;
 	rows: PRCardStatus[];
+	signals?: PRCardSignal[];
 }) {
 	// A passive row ("No reviews yet") decides nothing.
-	const facts = rows.filter((status) => status.tone !== "passive");
-	const lead = explained ? leadingFact(facts) : undefined;
-	const others = facts.filter((status) => status !== lead);
-	const leadMore = lead ? details?.[lead.key] : readiness.detail;
-	const more = leadMore || others.length > 0 ? (
-		<div className="grid min-w-0 grid-cols-1 gap-y-1.5">
-			{leadMore ? <div className="min-w-0 text-xs leading-4 text-muted-foreground">{leadMore}</div> : null}
-			{others.map((status) => (
-				<div className="min-w-0" key={status.key}>
-					<StatusRow externalLink={externalLink} reviewDetailsAction={reviewDetailsAction} status={status} />
-					{details?.[status.key] ? <div className="mt-1 min-w-0">{details[status.key]}</div> : null}
-				</div>
-			))}
-		</div>
-	) : undefined;
+	const facts = rows
+		.filter((status) => status.tone !== "passive")
+		.map((status, index) => ({ status, index }))
+		.sort((a, b) => factToneRank[a.status.tone] - factToneRank[b.status.tone] || a.index - b.index)
+		.map(({ status }) => status);
+	const review = facts.find((status) => status.key === "review");
+	const signalHost = review ?? facts[0];
+	const hostSignals = review ? signals?.filter((signal) => signal.key !== "approvals") : signals;
 	return (
-		<div className={cn("flex min-w-0 items-start justify-between gap-3 border-t border-border pt-2", className)}>
-			<div className="min-w-0 flex-1">
-				<StatusRow
-					details={more}
-					externalLink={externalLink}
-					reviewDetailsAction={reviewDetailsAction}
-					status={lead ?? { key: "merge", label: readiness.label, links: [], tone: readiness.tone }}
-				/>
-			</div>
-			{action ? <div className="shrink-0">{action}</div> : null}
+		<div className={cn("min-w-0 border-t border-border pt-2", className)} data-testid="pr-readiness">
+			{/* Without a fact that explains it, the verdict itself says where the merge stands. */}
+			{!explained || facts.length === 0 ? (
+				<div className="mb-1 min-w-0 text-xs leading-5">
+					<p className={cn("m-0 font-medium", toneClass[readiness.tone])}>{readiness.label}</p>
+					{readiness.detail ? <p className="m-0 text-muted-foreground">{readiness.detail}</p> : null}
+				</div>
+			) : null}
+			{facts.length > 0 ? (
+				<div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-3 text-xs leading-5">
+					{facts.map((status) => (
+						<FactRow
+							details={details?.[status.key]}
+							externalLink={externalLink}
+							key={status.key}
+							signals={status === signalHost ? hostSignals : undefined}
+							status={status}
+						/>
+					))}
+				</div>
+			) : null}
+			{action ? <div className="mt-2 flex justify-end">{action}</div> : null}
 		</div>
+	);
+}
+
+/** One fact: its label, its state, any counts at the right, and what opens under it. */
+function FactRow({
+	details,
+	externalLink: ExternalLink,
+	signals,
+	status,
+}: {
+	details?: ReactNode;
+	externalLink: ExternalLinkComponent;
+	signals?: PRCardSignal[];
+	status: PRCardStatus;
+}) {
+	const [open, setOpen] = useState(false);
+	const regionId = useId();
+	const reduceMotion = useReducedMotion();
+	const tally = status.checks && status.checks.counts.length > 0 ? status.checks : undefined;
+	const title = tally?.title ?? status.fact?.title;
+	const value = tally ? (
+		<ChecksCounts tally={tally} />
+	) : status.fact ? (
+		<span className={cn("inline-flex min-w-0 items-center gap-1.5", attentionClass[status.tone] ?? "text-foreground")} data-state={status.fact.state} data-testid="pr-status-fact">
+			<CheckStateGlyph className={toneClass[status.tone]} state={status.fact.state} />
+			<span className="min-w-0 truncate">{status.fact.value}</span>
+		</span>
+	) : (
+		<span className={cn("min-w-0 truncate", attentionClass[status.tone] ?? "text-foreground")}>
+			<PRCardStatusLink externalLink={ExternalLink} status={status} />
+		</span>
+	);
+	// The label column is for the eye; the line says it too, so the row's button is named "Checks …".
+	const line = (
+		<>
+			{title ? <span className="sr-only">{title} </span> : null}
+			<span className="min-w-0 flex-1">{value}</span>
+			{signals && signals.length > 0 ? <ReadinessSignals signals={signals} /> : null}
+			{details ? <ChevronIcon aria-hidden="true" className="size-icon-2xs shrink-0 text-muted-foreground" direction={open ? "up" : "down"} /> : null}
+		</>
+	);
+	return (
+		<>
+			{/* A fact that names itself ("Checks passing") spans both columns. */}
+			{title ? <span aria-hidden="true" className="min-h-6 py-0.5 text-muted-foreground">{title}</span> : null}
+			<div className={cn("min-w-0", !title && "col-span-2")} data-fact={status.key}>
+				{details ? (
+					<button
+						aria-controls={open ? regionId : undefined}
+						aria-expanded={open}
+						className="flex min-h-6 w-full min-w-0 items-center gap-2 rounded-sm py-0.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+						onClick={() => setOpen((value) => !value)}
+						type="button"
+					>
+						{line}
+					</button>
+				) : (
+					<div className="flex min-h-6 min-w-0 items-center gap-2 py-0.5">{line}</div>
+				)}
+				{status.detail ? <p className="m-0 text-muted-foreground">{status.detail}</p> : null}
+				<AnimatePresence initial={false}>
+					{details && open ? (
+						<motion.div
+							animate={{ height: "auto", opacity: 1, transitionEnd: { overflow: "visible" } }}
+							className="min-w-0"
+							exit={{ height: 0, opacity: 0, overflow: "hidden" }}
+							id={regionId}
+							initial={{ height: 0, opacity: 0, overflow: "hidden" }}
+							transition={reduceMotion ? { duration: 0 } : { duration: 0.15, ease: [0.23, 1, 0.32, 1] }}
+						>
+							<div className="min-w-0 pb-1">{details}</div>
+						</motion.div>
+					) : null}
+				</AnimatePresence>
+			</div>
+		</>
+	);
+}
+
+/** Settled counts stay quiet; what still needs a look reads at full strength, a failure in red. */
+const countTextClass: Record<PRCheckState, string> = {
+	failed: "text-error",
+	running: "text-foreground",
+	pending: "text-foreground",
+	passed: "text-muted-foreground",
+	skipped: "text-muted-foreground",
+};
+
+/** A Checks row's value: each state's count with its glyph, worst first. */
+function ChecksCounts({ tally }: { tally: PRChecksTally }) {
+	return (
+		<span className="flex min-w-0 flex-wrap items-center gap-x-3" data-testid="pr-checks-tally">
+			{tally.counts.map((count) => (
+				<span className={cn("inline-flex items-center gap-1.5 tabular-nums", countTextClass[count.state])} data-state={count.state} key={count.state}>
+					<CheckStateGlyph state={count.state} />
+					{count.label}
+				</span>
+			))}
+		</span>
 	);
 }
 

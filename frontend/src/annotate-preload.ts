@@ -21,6 +21,7 @@ import { createDictationController } from "./shared/dictation-controller";
 import { dictationIpc } from "./shared/dictation-ipc";
 import { DICTATION_METER_BARS, dictationMeterSteps, drawDictationBars, runDictationMeter } from "./shared/dictation-meter";
 import { isTrustedUserEvent } from "./shared/trusted-event";
+import { cssEase, EASE_IN_OUT, EASE_OUT, MOTION_MS, MOTION_S } from "./renderer/lib/motion";
 
 let enabled = false;
 let session = createBrowserAnnotationSession(window.location.href, document.title || undefined);
@@ -81,10 +82,13 @@ const ADJUSTMENT_MIN_HEIGHT = 180;
  * shares with the element glued in place while the panel settles; the previous
  * symmetric ease-in-out spent its first third barely moving and then lurched.
  */
-const COMPOSER_TRANSITION_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
-const COMPOSER_OPEN_MS = 0.3;
-const COMPOSER_CLOSE_MS = 0.22;
-const SPACING_SECTION_MS = 0.22;
+const COMPOSER_TRANSITION_EASE: [number, number, number, number] = [...EASE_OUT];
+const COMPOSER_OPEN_MS = MOTION_S.slow;
+const COMPOSER_CLOSE_MS = MOTION_S.moderate;
+const SPACING_SECTION_MS = MOTION_S.moderate;
+/** The overlay CSS below runs inside web pages, where AO's CSS variables do not exist. */
+const OVERLAY_EASE = cssEase(EASE_OUT);
+const OVERLAY_MOVE_EASE = cssEase(EASE_IN_OUT);
 let adjustmentPanelAnimation: { stop: () => void } | null = null;
 /** While true the panel animation owns the card's edge, so a scroll, resize or
  *  input event mid-flight must not re-anchor the composer underneath it. */
@@ -1628,7 +1632,7 @@ function overlayStyles(): string {
 		.hover{
 			position:fixed;box-sizing:border-box;border:2px solid #4d8dff;border-radius:var(--radius);
 			background:rgba(77,141,255,.10);pointer-events:none;
-			transition:left 180ms ease,top 180ms ease,width 180ms ease,height 180ms ease;
+			transition:left ${MOTION_MS.moderate}ms ${OVERLAY_MOVE_EASE},top ${MOTION_MS.moderate}ms ${OVERLAY_MOVE_EASE},width ${MOTION_MS.moderate}ms ${OVERLAY_MOVE_EASE},height ${MOTION_MS.moderate}ms ${OVERLAY_MOVE_EASE};
 		}
 		.hover--tracking{transition:none}
 		.marker{
@@ -1641,7 +1645,7 @@ function overlayStyles(): string {
 			display:inline-flex;height:var(--control);align-items:center;justify-content:center;
 			border:1px solid transparent;border-radius:var(--radius);background:var(--muted);color:var(--fg);
 			padding:0 10px;font:400 12px/1 "Geist Variable",system-ui,sans-serif;cursor:pointer;
-			transition:background-color 120ms ease,border-color 120ms ease,color 120ms ease,opacity 120ms ease;
+			transition:background-color ${MOTION_MS.fast}ms ${OVERLAY_EASE},border-color ${MOTION_MS.fast}ms ${OVERLAY_EASE},color ${MOTION_MS.fast}ms ${OVERLAY_EASE},opacity ${MOTION_MS.fast}ms ${OVERLAY_EASE};
 		}
 		button:hover{background:color-mix(in oklch,var(--muted) 88%,var(--fg))}
 		button:disabled{opacity:.5;cursor:default}
@@ -1663,7 +1667,7 @@ function overlayStyles(): string {
 		.composer-input-row{display:flex;min-width:0;align-items:flex-start;gap:var(--gap)}
 		.adjust-button{
 			transform-origin:center;
-			transition:background-color 120ms ease,color 120ms ease,opacity 120ms ease,transform 120ms ease;
+			transition:background-color ${MOTION_MS.fast}ms ${OVERLAY_EASE},color ${MOTION_MS.fast}ms ${OVERLAY_EASE},opacity ${MOTION_MS.fast}ms ${OVERLAY_EASE},transform ${MOTION_MS.fast}ms ${OVERLAY_EASE};
 		}
 		.adjust-button:not(:disabled):active{transform:scale(0.98)}
 		.adjust-button{
@@ -1678,7 +1682,7 @@ function overlayStyles(): string {
 			width:var(--control);height:var(--control);flex:0 0 var(--control);align-self:flex-start;
 			border:0;border-radius:var(--radius);background:transparent;color:var(--muted-fg);padding:0;
 			transform-origin:center;
-			transition:background-color 120ms ease,color 120ms ease,opacity 120ms ease,transform 120ms ease;
+			transition:background-color ${MOTION_MS.fast}ms ${OVERLAY_EASE},color ${MOTION_MS.fast}ms ${OVERLAY_EASE},opacity ${MOTION_MS.fast}ms ${OVERLAY_EASE},transform ${MOTION_MS.fast}ms ${OVERLAY_EASE};
 		}
 		.add-button:not(:disabled):hover{background:var(--muted);color:var(--fg)}
 		.add-button:not(:disabled):active{transform:scale(0.98)}
@@ -1691,7 +1695,7 @@ function overlayStyles(): string {
 			display:inline-flex;align-items:center;justify-content:center;overflow:hidden;
 			border:0;border-radius:var(--radius);background:transparent;color:var(--muted-fg);padding:0;
 			transform-origin:center;
-			transition:width 200ms cubic-bezier(0.23,1,0.32,1),background-color 120ms ease,color 120ms ease,transform 120ms ease;
+			transition:width ${MOTION_MS.moderate}ms ${OVERLAY_EASE},background-color ${MOTION_MS.fast}ms ${OVERLAY_EASE},color ${MOTION_MS.fast}ms ${OVERLAY_EASE},transform ${MOTION_MS.fast}ms ${OVERLAY_EASE};
 		}
 		.dictate-button:hover{background:var(--muted);color:var(--fg)}
 		.dictate-button:active{transform:scale(0.98)}
@@ -1726,7 +1730,7 @@ function overlayStyles(): string {
 		/* Fades the edge the content runs past, where the scrollbar would be. */
 		.adjustment-panel::before,.adjustment-panel::after{
 			content:"";position:absolute;inset-inline:0;height:16px;pointer-events:none;
-			opacity:0;transition:opacity 150ms ease-out;
+			opacity:0;transition:opacity ${MOTION_MS.normal}ms ${OVERLAY_EASE};
 		}
 		.adjustment-panel::before{top:0;background:linear-gradient(to bottom,var(--bg),transparent)}
 		.adjustment-panel::after{bottom:0;background:linear-gradient(to top,var(--bg),transparent)}
@@ -1770,7 +1774,7 @@ function overlayStyles(): string {
 			align-items:center;gap:4px;box-sizing:border-box;
 			min-width:0;height:var(--control);padding-inline:10px;
 			border-radius:var(--radius);background:color-mix(in oklch,var(--muted) 70%,transparent);
-			transition:background-color 120ms ease,box-shadow 120ms ease;
+			transition:background-color ${MOTION_MS.fast}ms ${OVERLAY_EASE},box-shadow ${MOTION_MS.fast}ms ${OVERLAY_EASE};
 		}
 		.field--wide{grid-column:span 2}
 		.field:hover{background:color-mix(in oklch,var(--muted) 88%,transparent)}
@@ -1780,7 +1784,7 @@ function overlayStyles(): string {
 			min-width:0;overflow:hidden;color:var(--muted-fg);
 			font:500 10px/1 "Geist Variable",system-ui,sans-serif;
 			text-overflow:ellipsis;white-space:nowrap;user-select:none;
-			transition:opacity 120ms ease;
+			transition:opacity ${MOTION_MS.fast}ms ${OVERLAY_EASE};
 		}
 		.field input,.field select,.property-textarea{
 			box-sizing:border-box;min-width:0;width:100%;height:var(--control);
@@ -1815,7 +1819,7 @@ function overlayStyles(): string {
 			display:inline-flex;width:24px;height:24px;align-items:center;justify-content:center;
 			border:0;border-radius:6px;background:transparent;color:var(--fg);padding:0;
 			opacity:0;pointer-events:none;transform:translateY(-50%) scale(0.25);
-			transition:opacity 120ms ease,transform 120ms ease,background-color 120ms ease;
+			transition:opacity ${MOTION_MS.fast}ms ${OVERLAY_EASE},transform ${MOTION_MS.fast}ms ${OVERLAY_EASE},background-color ${MOTION_MS.fast}ms ${OVERLAY_EASE};
 		}
 		.field-reset svg{width:12px;height:12px}
 		.field-reset--on{pointer-events:auto}
@@ -1836,7 +1840,7 @@ function overlayStyles(): string {
 			border:0;border-radius:var(--radius);
 			background:transparent;color:var(--muted-fg);padding:0;
 			transform-origin:center;
-			transition:background-color 120ms ease,color 120ms ease,opacity 120ms ease,transform 120ms ease;
+			transition:background-color ${MOTION_MS.fast}ms ${OVERLAY_EASE},color ${MOTION_MS.fast}ms ${OVERLAY_EASE},opacity ${MOTION_MS.fast}ms ${OVERLAY_EASE},transform ${MOTION_MS.fast}ms ${OVERLAY_EASE};
 		}
 		.link-button:not(:disabled):hover,.link-button--active{background:var(--muted);color:var(--fg)}
 		.link-button:not(:disabled):active{transform:scale(0.98)}
@@ -1849,13 +1853,13 @@ function overlayStyles(): string {
 			display:flex;align-items:center;justify-content:space-between;gap:var(--gap);
 			cursor:pointer;color:var(--muted-fg);font-size:12px;font-weight:500;
 			padding:var(--pad) 0;list-style:none;user-select:none;
-			transition:color 120ms ease;
+			transition:color ${MOTION_MS.fast}ms ${OVERLAY_EASE};
 		}
 		.panel-section summary:hover{color:var(--fg)}
 		.panel-section summary::-webkit-details-marker{display:none}
 		.panel-section summary::after{
 			content:"›";flex:0 0 auto;font-size:16px;line-height:13px;
-			transform:rotate(90deg);transition:transform 120ms ease;
+			transform:rotate(90deg);transition:transform ${MOTION_MS.fast}ms ${OVERLAY_EASE};
 		}
 		.panel-section[open] summary::after{transform:rotate(-90deg)}
 		/* The animated box carries no padding or margin of its own: anything outside

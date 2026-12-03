@@ -1,15 +1,16 @@
 import { TriangleAlert } from "lucide-react";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { agentAccountLabel, agentAccountProviderNames, type AgentAccount, type AgentAccountLimitWindow } from "../../hooks/useAgentAccounts";
+import { agentAccountLabel, agentAccountProviderHarness, agentAccountProviderNames, describeAccountProblem, type AgentAccount, type AgentAccountLimitWindow } from "../../hooks/useAgentAccounts";
 import { agentTone } from "../../lib/agent-tone";
-import { formatCountdown, groupAccounts, limitWindowPace, PROVIDER_HARNESS, usedPercent } from "../../lib/usage-limits";
+import { formatCountdown, groupAccounts, limitWindowPace, usedPercent } from "../../lib/usage-limits";
 import { formatRelativeTime } from "../../lib/usage-format";
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
 import { AgentAvatar } from "../AgentAvatar";
 import { formatPlanName } from "../settings/AgentAccountsSection";
 import { Button } from "../ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 
 function usedTone(used: number): string | null {
 	return used >= 100 ? "bg-error" : used >= 75 ? "bg-warning" : null;
@@ -36,7 +37,7 @@ export function UsageLimits({ accounts, now }: { accounts: readonly AgentAccount
 				<section key={entry.provider} aria-labelledby={`usage-limits-${entry.provider}`} className="flex flex-col gap-4">
 					<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
 						<h2 id={`usage-limits-${entry.provider}`} className="inline-flex items-center gap-2 text-control font-medium text-foreground">
-							<AgentAvatar provider={PROVIDER_HARNESS[entry.provider]} decorative className="size-4" />
+							<AgentAvatar provider={agentAccountProviderHarness[entry.provider]} decorative className="size-4" />
 							{agentAccountProviderNames[entry.provider]}
 						</h2>
 						<span className="text-xs text-muted-foreground">{t("usage.limits.accounts", { count: entry.accounts.length })}</span>
@@ -46,7 +47,7 @@ export function UsageLimits({ accounts, now }: { accounts: readonly AgentAccount
 					</div>
 					<div className="grid grid-cols-[minmax(7rem,auto)_5.5rem_minmax(0,1fr)_auto] items-center gap-x-4 gap-y-3">
 						{entry.accounts.map((account, index) => (
-							<AccountLimitRows key={account.id} account={account} peers={entry.accounts} harness={PROVIDER_HARNESS[entry.provider]} first={index === 0} now={now} />
+							<AccountLimitRows key={account.id} account={account} peers={entry.accounts} harness={agentAccountProviderHarness[entry.provider]} first={index === 0} now={now} />
 						))}
 					</div>
 				</section>
@@ -66,7 +67,10 @@ function AccountLimitRows({ account, peers, harness, first, now }: { account: Ag
 		account.default ? t("settings.agentAccounts.default") : null,
 		resetCredits > 0 ? t("usage.limits.resetCredits", { value: resetCredits }) : null,
 	].filter(Boolean).join(" · ");
-	const issue = account.problem || (account.signedIn ? null : t("usage.limits.signedOut"));
+	const problem = describeAccountProblem(account, t);
+	const issue = problem?.text ?? (account.signedIn ? null : account.loggedIn ? t("settings.agentAccounts.noSubscription") : t("usage.limits.signedOut"));
+	// A check that failed on its own clears by itself, and an API-key login has no limits to fix.
+	const needsUser = problem ? problem.actionable : Boolean(issue) && !account.loggedIn;
 	const fetchedAt = account.limits?.fetchedAt;
 	const staleFrom = issue && windows.length > 0 && fetchedAt ? t("usage.limits.staleFrom", { value: formatRelativeTime(fetchedAt, now, i18n.language) }) : null;
 	return (
@@ -75,9 +79,10 @@ function AccountLimitRows({ account, peers, harness, first, now }: { account: Ag
 				<span className="truncate text-control font-medium text-foreground">{agentAccountLabel(account, peers, t)}</span>
 				{meta ? <span className="text-xs text-muted-foreground">{meta}</span> : null}
 				{issue ? (
-					<span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-						<TriangleAlert aria-hidden="true" className="size-icon-sm self-center text-warning" />
+					<span className="inline-flex items-center gap-1 text-xs text-muted-foreground" data-account-problem={problem ? account.problemKind ?? "unavailable" : undefined}>
+						{needsUser ? <TriangleAlert aria-hidden="true" className="size-icon-sm self-center text-warning" /> : null}
 						{staleFrom ? `${issue} · ${staleFrom}` : issue}
+						{problem?.detail ? <Tooltip><TooltipTrigger asChild><button type="button" className="underline decoration-dotted underline-offset-2 hover:text-foreground focus-visible:text-foreground">{t("settings.agentAccounts.problemDetails")}</button></TooltipTrigger><TooltipContent className="max-w-sm break-words font-mono">{problem.detail}</TooltipContent></Tooltip> : null}
 					</span>
 				) : null}
 			</div>

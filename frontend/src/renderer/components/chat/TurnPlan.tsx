@@ -25,6 +25,7 @@ import { cn } from "../../lib/utils";
 import { Pressable } from "../ui/pressable";
 import type { ConversationPlan, PlanStepStatus } from "../../types/conversation";
 import { syncEdgeFade as syncViewportEdgeFade } from "../../hooks/useEdgeFade";
+import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
 const STEP_LABEL: Record<PlanStepStatus, string> = {
 	pending: "not started",
@@ -127,7 +128,7 @@ export const TurnPlan = memo(function TurnPlan({
 				<ChevronDown
 					aria-hidden="true"
 					className={cn(
-						"size-4 shrink-0 text-muted-foreground/50 transition-[transform,color] duration-200 group-hover/plan:text-foreground motion-reduce:transition-none",
+						"size-4 shrink-0 text-muted-foreground/50 transition-[transform,color] duration-moderate group-hover/plan:text-foreground motion-reduce:transition-none",
 						expanded && "rotate-180",
 					)}
 				/>
@@ -140,7 +141,7 @@ export const TurnPlan = memo(function TurnPlan({
 						initial={{ height: 0, opacity: 0 }}
 						animate={{ height: "auto", opacity: 1 }}
 						exit={{ height: 0, opacity: 0 }}
-						transition={{ duration: reducedMotion ? 0 : 0.2, ease: [0.22, 1, 0.36, 1] }}
+						transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 						className="overflow-hidden"
 					>
 						{plan.explanation ? (
@@ -169,7 +170,7 @@ export const TurnPlan = memo(function TurnPlan({
 										    being ticked off fades its line in, even across a wrapped line. */}
 										<span
 											className={cn(
-												"min-w-0 flex-1 text-sm leading-6 line-through transition-[color,text-decoration-color] duration-300 motion-reduce:transition-none",
+												"min-w-0 flex-1 text-sm leading-6 line-through transition-[color,text-decoration-color] duration-slow motion-reduce:transition-none",
 												step.status === "completed"
 													? "text-muted-foreground/60 decoration-muted-foreground/50"
 													: "decoration-transparent",
@@ -196,7 +197,7 @@ function PlanMark({ done }: { done: boolean }) {
 		<span aria-hidden="true" className="relative grid size-[18px] shrink-0 place-items-center">
 			<ListChecks
 				className={cn(
-					"absolute size-4 text-muted-foreground transition-[opacity,scale] duration-200 motion-reduce:transition-none",
+					"absolute size-4 text-muted-foreground transition-[opacity,scale] duration-moderate motion-reduce:transition-none",
 					done ? "scale-75 opacity-0" : "scale-100 opacity-100",
 				)}
 			/>
@@ -205,7 +206,7 @@ function PlanMark({ done }: { done: boolean }) {
 				className={cn(
 					// A finished plan is completed work, not an actionable success, so the
 					// tick takes the success hue at reduced strength rather than full ready green.
-					"absolute size-[18px] text-success/70 transition-[opacity,scale] duration-200 motion-reduce:transition-none",
+					"absolute size-[18px] text-success/70 transition-[opacity,scale] duration-moderate motion-reduce:transition-none",
 					done ? "scale-100 opacity-100" : "scale-75 opacity-0",
 				)}
 			>
@@ -232,6 +233,23 @@ function activeStepIndex(plan: ConversationPlan): number {
 	return next >= 0 ? next : plan.steps.length - 1;
 }
 
+/** The arc's fade (duration-moderate on the step marks). */
+const ARC_FADE_MS = 200;
+
+/** True while `on` is, and for `ms` after it turns false. */
+function useTrailing(on: boolean, ms: number): boolean {
+	const [trailing, setTrailing] = useState(on);
+	useEffect(() => {
+		if (on) {
+			setTrailing(true);
+			return undefined;
+		}
+		const timer = window.setTimeout(() => setTrailing(false), ms);
+		return () => window.clearTimeout(timer);
+	}, [on, ms]);
+	return on || trailing;
+}
+
 /**
  * The mark for one step, in a fixed-size slot.
  *
@@ -243,10 +261,15 @@ function activeStepIndex(plan: ConversationPlan): number {
  * The arc shows only while the turn runs. A turn that has ended, failed or been
  * stopped is not working on anything, so its unfinished step keeps only the faint
  * ring. The arc keeps turning as it fades, so it does not jump back first.
+ *
+ * Once faded out the arc stops turning. Every step draws one, and every plan in
+ * the transcript keeps its steps: a spinning SVG circle is not composited, so
+ * each invisible arc cost a style update and a repaint on every frame.
  */
 function StepMark({ status, live }: { status: PlanStepStatus; live: boolean }) {
 	const shown = (mark: PlanStepStatus) =>
-		cn("transition-opacity duration-200 motion-reduce:transition-none", status === mark ? "opacity-100" : "opacity-0");
+		cn("transition-opacity duration-moderate motion-reduce:transition-none", status === mark ? "opacity-100" : "opacity-0");
+	const turning = useTrailing(status === "in_progress" && live, ARC_FADE_MS);
 	return (
 		<span aria-hidden="true" className="flex h-6 w-4 shrink-0 items-center justify-center">
 			<svg viewBox="0 0 16 16" className="size-4 overflow-visible">
@@ -275,9 +298,11 @@ function StepMark({ status, live }: { status: PlanStepStatus; live: boolean }) {
 						strokeLinecap="round"
 						strokeDasharray="12 43"
 						className={cn(
-							"origin-center animate-spin transition-opacity duration-200 [transform-box:fill-box] motion-reduce:animate-none motion-reduce:transition-none",
+							"origin-center animate-spin transition-opacity duration-moderate [transform-box:fill-box] motion-reduce:animate-none motion-reduce:transition-none",
 							!live && "opacity-0",
+							!turning && "[animation-play-state:paused]",
 						)}
+						data-turning={turning ? "" : undefined}
 					/>
 				</g>
 				{/* Done: an outlined circle whose tick draws itself in as the step finishes. */}
@@ -293,7 +318,7 @@ function StepMark({ status, live }: { status: PlanStepStatus; live: boolean }) {
 						strokeLinejoin="round"
 						strokeDasharray={1}
 						strokeDashoffset={status === "completed" ? 0 : 1}
-						className="transition-[stroke-dashoffset] delay-75 duration-300 ease-out motion-reduce:transition-none"
+						className="transition-[stroke-dashoffset] delay-75 duration-slow ease-out motion-reduce:transition-none"
 					/>
 				</g>
 			</svg>

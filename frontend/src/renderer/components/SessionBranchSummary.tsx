@@ -1,13 +1,14 @@
 import { apiErrorException } from "../lib/api-error-exception";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useState, type ReactNode } from "react";
-import { branchTopic, InspectorSection } from "@aoagents/product-ui";
+import { branchTopic, InspectorSection, type BoardTrackerIssue } from "@aoagents/product-ui";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import {
 	ArrowUpFromLine,
 	ChevronDown,
 	ChevronRight,
+	CircleDot,
 	GitBranch,
 	GitCommitHorizontal,
 	GitMerge,
@@ -19,6 +20,7 @@ import {
 } from "@/components/app-icons";
 import { sessionWorkspaceFilesQueryOptions, type WorkspaceFileSummary } from "../hooks/useSessionWorkspaceFiles";
 import { clientForSessionHost } from "../lib/host-clients";
+import { useCloudCp } from "../hooks/useCloudCp";
 import { sessionUiKey } from "../lib/hosts";
 import { sessionBranchPresentation } from "../lib/session-branch";
 import { cn } from "../lib/utils";
@@ -27,7 +29,9 @@ import { ChangeCounts, ChangedFilesList } from "./ChangedFilesList";
 import { usesPreviewWorkspaceData as usePreviewData } from "../lib/preview-mode";
 import { useSessionGitActionStore, type SessionGitActionKind } from "../stores/session-git-action-store";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
-import { type SessionBranchState, type WorkspaceSession, sessionWorkspaceReady } from "../types/workspace";
+import { type SessionBranchState, type WorkspaceSession, sessionIsActive, sessionWorkspaceReady } from "../types/workspace";
+import { ProductExternalLink } from "./ProductExternalLink";
+import { useSessionIssueLink } from "../hooks/useSessionIssueLink";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./ui/dropdown-menu";
@@ -73,7 +77,13 @@ export type BranchGitStep = {
 };
 
 /** The branch rows and git step, handed to the PR card new commits land on. */
-export type BranchWork = { content: ReactNode; hasRows: boolean; git?: BranchGitStep };
+export type BranchWork = {
+	content: ReactNode;
+	hasRows: boolean;
+	git?: BranchGitStep;
+	/** The diff the commits row states, when there is one; the card leaves the same numbers off its own line. */
+	diff?: { additions: number; deletions: number };
+};
 
 export function SessionBranchSummary({
 	conflictFiles,
@@ -111,6 +121,7 @@ export function SessionBranchSummary({
 	title: string;
 }) {
 	const { t } = useTranslation();
+	const issue = useSessionIssueLink(session, hostId);
 	// Cloud sessions have no local workspace facts; orchestrators coordinate
 	// workers rather than shipping a branch of their own. An imported chat has
 	// no branch until it is opened.
@@ -137,7 +148,10 @@ export function SessionBranchSummary({
 	};
 	if (!showGit) {
 		const cards = renderCards(undefined);
-		return cards ? <InspectorSection surface={false} title={title}>{cards}</InspectorSection> : null;
+		return issue || cards ? <InspectorSection surface={false} title={title}>
+			{issue ? <section aria-label={t("inspector.branch")} data-testid="inspector-branch"><SessionIssueLine issue={issue} /></section> : null}
+			{cards}
+		</InspectorSection> : null;
 	}
 
 	const commitsRow = commitsRowView(facts, t);
@@ -146,7 +160,7 @@ export function SessionBranchSummary({
 	const behind = behindBase ? (facts.branch?.behind ?? 0) : 0;
 	const hasWork = facts.uncommitted.length > 0 || commitsRow !== null || behind > 0;
 	const { branch, naming } = sessionBranchPresentation(session);
-	if (!branch && !naming && !pullRequests && !hasWork) return null;
+	if (!issue && !branch && !naming && !pullRequests && !hasWork) return null;
 
 	let action: ReactNode = null;
 	if (pending) {
@@ -166,6 +180,8 @@ export function SessionBranchSummary({
 		);
 	}
 
+	const committedAdditions = sum(facts.committed, "additions");
+	const committedDeletions = sum(facts.committed, "deletions");
 	const rows = (
 		<>
 			{facts.uncommitted.length > 0 ? (
@@ -181,8 +197,8 @@ export function SessionBranchSummary({
 			) : null}
 			{commitsRow ? (
 				<GitStatusRow
-					additions={sum(facts.committed, "additions")}
-					deletions={sum(facts.committed, "deletions")}
+					additions={committedAdditions}
+					deletions={committedDeletions}
 					icon={<GitCommitHorizontal aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
 					files={facts.committed}
 					label={commitsRow.label}
@@ -227,12 +243,30 @@ export function SessionBranchSummary({
 	return (
 		<InspectorSection surface={false} title={title}>
 			<section aria-label={t("inspector.branch")} className="flex flex-col" data-testid="inspector-branch">
+				{issue ? <SessionIssueLine issue={issue} /> : null}
 				{/* A PR's card names its own branches; the line is for a branch without one. */}
 				{(branch || naming) && !pullRequests ? <BranchLine base={facts.base} branch={branch} naming={naming} /> : null}
-				{renderCards(workInPR ? { content: rows, hasRows: hasWork, git: gitStep } : undefined)}
+				{renderCards(workInPR ? { content: rows, hasRows: hasWork, git: gitStep, diff: commitsRow ? { additions: committedAdditions, deletions: committedDeletions } : undefined } : undefined)}
 				{workInPR ? null : workRows}
 			</section>
 		</InspectorSection>
+	);
+}
+
+export function SessionIssueLine({ issue }: { issue: BoardTrackerIssue }) {
+	const { t } = useTranslation();
+	const id = `${issue.repo}#${issue.number}`;
+	return (
+		<div className="flex min-w-0 pb-1.5 last:pb-0">
+			<ProductExternalLink
+				ariaLabel={issue.intake ? t("shell.intakeIssue", { id }) : t("shell.issueLink", { id })}
+				className="inline-flex min-w-0 items-center gap-1.5 font-mono text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+				href={issue.url}
+			>
+				<CircleDot aria-hidden="true" className="size-icon-2xs shrink-0" />
+				<span className="min-w-0 truncate">{id}</span>
+			</ProductExternalLink>
+		</div>
 	);
 }
 
@@ -447,9 +481,15 @@ export function useAgentGitAction(session: WorkspaceSession, hostId: string | un
 	const startPending = useSessionGitActionStore((state) => state.start);
 	const updatePending = useSessionGitActionStore((state) => state.update);
 	const clearPending = useSessionGitActionStore((state) => state.clear);
+	const { client: cloudClient } = useCloudCp(Boolean(session.cloud));
 	const send = useMutation({
 		mutationFn: async ({ message }: { kind: SessionGitActionKind; message: string }) => {
 			if (usePreviewData) return;
+			// A Cloud session's agent takes the step as a message, through the control plane.
+			if (session.cloud) {
+				await cloudClient.sendSessionMessage(session.cloud.orgId, session.id, { text: message });
+				return;
+			}
 			const { error } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/send", {
 				params: { path: { sessionId: session.id } },
 				body: { message },
@@ -500,7 +540,9 @@ export function useOtherPRConflictStep(session: WorkspaceSession, hostId: string
 	const { t } = useTranslation();
 	const conflicting = pr?.mergeability.state === "conflicting";
 	const { pending, run, error } = useAgentGitAction(session, hostId, pr ? `pr:${pr.url}` : "pr", () => !conflicting);
-	const applies = Boolean(pr && conflicting && (pr.state === "open" || pr.state === "draft") && !session.cloud && session.kind !== "orchestrator");
+	// An archived Cloud session's agent takes no message: the control plane refuses it.
+	const reachable = !session.cloud || sessionIsActive(session);
+	const applies = Boolean(pr && conflicting && (pr.state === "open" || pr.state === "draft") && session.kind !== "orchestrator" && reachable);
 	if (!pr || (!applies && !pending)) return undefined;
 	return {
 		primary: applies ? { kind: "resolveConflicts", label: t("inspector.git.resolveConflicts") } : undefined,

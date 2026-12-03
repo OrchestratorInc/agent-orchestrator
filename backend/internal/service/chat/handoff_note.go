@@ -16,7 +16,9 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/sessionfork"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionmove"
 )
 
 // SessionTurns returns every turn AO holds for a session, oldest first: the
@@ -46,9 +48,16 @@ func (s *Service) SessionTurns(ctx context.Context, id domain.SessionID) ([]doma
 	return turns, nil
 }
 
-// chatHandoffTurns reduces a conversation to one request and one final response
-// per completed turn. A request is what a person typed or what was sent to the
-// session through AO; the daemon's own messages are not requests.
+// chatHandoffTurns reduces a conversation to one request and its latest response
+// per turn the agent took up. A request is what a person typed or what was sent
+// to the session through AO; the daemon's own messages are not requests.
+//
+// A turn that ended before the agent finished it (interrupted or failed) is kept
+// and marked unfinished, with or without a response: it is often the very
+// request the next agent is asked to continue. A recovered turn's outcome is
+// unknown, so it is marked unfinished only when it has no response. Queued, running,
+// and withdrawn turns are left out, as are queued messages Stop swept to
+// interrupted before they reached the provider (see continuationRelevantTurn).
 //
 // Each turn is credited to the provider that answered it: the one the newest
 // switch marker before it brought in. Turns before the first marker were the
@@ -83,11 +92,16 @@ func chatHandoffTurns(turns []domain.ConversationTurn, messages []domain.Convers
 	}
 	type exchange struct {
 		user, assistant *domain.ConversationMessage
+		state           domain.TurnState
 	}
 	exchanges := make(map[string]*exchange, len(turns))
 	for _, turn := range turns {
-		if turn.State == domain.TurnStateCompleted && turn.RolledBackAt == nil {
-			exchanges[turn.ID] = &exchange{}
+		if !continuationRelevantTurn(turn) {
+			continue
+		}
+		switch turn.State {
+		case domain.TurnStateCompleted, domain.TurnStateInterrupted, domain.TurnStateFailed, domain.TurnStateRecovered:
+			exchanges[turn.ID] = &exchange{state: turn.State}
 		}
 	}
 	for index := range messages {
@@ -110,14 +124,20 @@ func chatHandoffTurns(turns []domain.ConversationTurn, messages []domain.Convers
 	}
 	complete := make([]*exchange, 0, len(exchanges))
 	for _, pair := range exchanges {
-		if pair.user != nil && pair.assistant != nil && strings.TrimSpace(pair.user.Text) != "" {
+		if pair.user != nil && (pair.assistant != nil || pair.state != domain.TurnStateCompleted) && strings.TrimSpace(pair.user.Text) != "" {
 			complete = append(complete, pair)
 		}
 	}
 	sort.Slice(complete, func(i, j int) bool { return complete[i].user.Sequence < complete[j].user.Sequence })
 	out := make([]domain.HandoffTurn, 0, len(complete))
 	for _, pair := range complete {
-		out = append(out, domain.HandoffTurn{UserRequest: pair.user.Text, AgentResponse: pair.assistant.Text, At: pair.user.CreatedAt, Harness: answeredBy(pair.user.Sequence)})
+		var response string
+		if pair.assistant != nil {
+			response = pair.assistant.Text
+		}
+		unfinished := pair.state == domain.TurnStateInterrupted || pair.state == domain.TurnStateFailed ||
+			(pair.state == domain.TurnStateRecovered && pair.assistant == nil)
+		out = append(out, domain.HandoffTurn{UserRequest: pair.user.Text, AgentResponse: response, At: pair.user.CreatedAt, Harness: answeredBy(pair.user.Sequence), Unfinished: unfinished})
 	}
 	return out
 }
@@ -131,6 +151,77 @@ func (s *Service) HandoffNote(ctx context.Context, record domain.SessionRecord, 
 		return "", err
 	}
 	input.ChangedFiles = handoffChangedFiles(ctx, record.Metadata.WorkspacePath, record.Metadata.DiffBaseSHA)
+	return domain.BuildHandoffNote(input), nil
+}
+
+// ForkHandoffNote builds the note a text-handoff fork's fresh agent starts
+// with: source's conversation as AO recorded it, pointed at the fork's own
+// worktree and artifact folder. terminalOutput is the end of source's
+// terminal screen, for a terminal session. A non-zero upTo leaves out turns
+// asked after it, so the note stops at the turn the fork copies.
+func (s *Service) ForkHandoffNote(ctx context.Context, source domain.SessionRecord, target ports.ForkTarget, terminalOutput string, upTo time.Time) (string, error) {
+	input, err := s.handoffNoteInput(ctx, source, source.Harness, "")
+	if err != nil {
+		return "", err
+	}
+	if !upTo.IsZero() {
+		kept := input.Turns[:0]
+		for _, turn := range input.Turns {
+			if !turn.At.After(upTo) {
+				kept = append(kept, turn)
+			}
+		}
+		input.Turns = kept
+	}
+	input.Fork = &domain.HandoffFork{SourceSessionID: source.ID, SourceTitle: sessionfork.Title(source)}
+	// The fork's own name, worktree, and branch are in its standing
+	// instructions; the original's would send it to the wrong place.
+	input.SessionTitle, input.Branch = "", ""
+	input.WorkspacePath = target.WorkspacePath
+	if target.SessionID != "" {
+		input.ArtifactDir = filepath.ToSlash(sessionartifacts.Dir(s.dataDir, target.SessionID))
+	}
+	input.TerminalOutput = terminalOutput
+	// A source that was itself a text-copy fork keeps its conversation from
+	// before it in its saved note, not in its own turns. A terminal source
+	// may have no conversation at all.
+	conversation, err := s.store.ConversationForSession(ctx, source.ID)
+	switch {
+	case errors.Is(err, domain.ErrNoConversation):
+	case err != nil:
+		return "", fmt.Errorf("read conversation of %s: %w", source.ID, err)
+	default:
+		branch, err := s.store.ConversationBranch(ctx, conversation.ID, conversation.ActiveBranchID)
+		if err != nil {
+			return "", fmt.Errorf("read conversation branch of %s: %w", source.ID, err)
+		}
+		input.Inherited = branch.HandoffNote
+	}
+	// The fork starts with the same uncommitted changes.
+	input.ChangedFiles = handoffChangedFiles(ctx, source.Metadata.WorkspacePath, source.Metadata.DiffBaseSHA)
+	return domain.BuildHandoffNote(input), nil
+}
+
+// MoveNote builds the note a session starts from after it moves to another
+// machine. It leaves out what only exists on movedFrom, writes paths under the
+// user's home folder with a placeholder, and keeps within maxBytes when the
+// destination sets a smaller prompt limit.
+//
+// wipCommit is the commit the move made of the uncommitted work, or "" when
+// there was none; the note names it, so the agent does not take it for its own.
+func (s *Service) MoveNote(ctx context.Context, record domain.SessionRecord, movedFrom, wipCommit string, maxBytes int) (string, error) {
+	input, err := s.handoffNoteInput(ctx, record, record.Harness, "")
+	if err != nil {
+		return "", err
+	}
+	input.ChangedFiles = handoffChangedFiles(ctx, record.Metadata.WorkspacePath, record.Metadata.DiffBaseSHA)
+	input.MovedFrom, input.MovedWIP, input.MaxBytes = movedFrom, wipCommit != "", maxBytes
+	if wipCommit != "" {
+		input.MovedWIPCommit, input.MovedWIPSHA = sessionmove.WIPCommitSubject, wipCommit
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		input.HomeDir = home
+	}
 	return domain.BuildHandoffNote(input), nil
 }
 

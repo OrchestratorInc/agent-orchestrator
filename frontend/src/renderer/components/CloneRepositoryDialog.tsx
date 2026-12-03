@@ -1,3 +1,4 @@
+import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import * as Dialog from "@radix-ui/react-dialog";
 import { ChevronLeft, Folder, Link2, LoaderCircle } from "@/components/app-icons";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
@@ -9,12 +10,13 @@ import type { MessageKey } from "../i18n/messages";
 import { apiErrorMessage } from "../lib/api-client";
 import { aoBridge } from "../lib/bridge";
 import { isMacPlatform, isWindowsPlatform } from "../lib/platform";
-import { AnimatedStepBody, FirstRunGitHubStep, type GitHubState, FirstRunSources, FirstRunWelcome, NO_GITHUB_STATE, WithGitHubState } from "./FirstRunSteps";
+import { AnimatedStepBody, FirstRunGitHubStep, type GitHubState, FirstRunImport, FirstRunSources, FirstRunWelcome, NO_GITHUB_STATE, WithGitHubState, WithImportOffer } from "./FirstRunSteps";
 import { GitHubRepoPicker } from "./GitHubRepoPicker";
 import { Button } from "./ui/button";
 import { CloseButton } from "./ui/close-button";
 import { Input } from "./ui/input";
 import { Label } from "./ui/label";
+import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
 export type CloneRepositoryDetails = {
 	remoteUrl: string;
@@ -38,6 +40,7 @@ export default function CloneRepositoryDialog({
 	firstRun = false,
 	onOpenLocalFolder,
 	onStartStandaloneAgent,
+	onChatsImported,
 	cloning = false,
 	disabled,
 	error,
@@ -61,6 +64,8 @@ export default function CloneRepositoryDialog({
 	firstRun?: boolean;
 	onOpenLocalFolder?: () => void;
 	onStartStandaloneAgent?: () => void;
+	/** Set when first run may offer the import step; runs once the import finished. */
+	onChatsImported?: () => void;
 	cloning?: boolean;
 	disabled: boolean;
 	error: string | null;
@@ -96,7 +101,9 @@ export default function CloneRepositoryDialog({
 	const [choosingDestination, setChoosingDestination] = useState(false);
 	const [repositoryFieldTouched, setRepositoryFieldTouched] = useState(false);
 	const [shake, setShake] = useState(false);
-	const [firstRunStep, setFirstRunStep] = useState<"welcome" | "github" | "sources" | "clone">(firstRun ? "welcome" : "clone");
+	const [firstRunStep, setFirstRunStep] = useState<"welcome" | "import" | "github" | "sources" | "clone">(firstRun ? "welcome" : "clone");
+	// Back from the project step returns to the import step only if it was shown.
+	const [importOffered, setImportOffered] = useState(false);
 	const [destinationPickerError, setDestinationPickerError] = useState<string | null>(null);
 	const repositoryName = repositoryNameFromGitUrl(value.remoteUrl);
 	const repositoryAvatar = repositoryAvatarFromGitUrl(value.remoteUrl);
@@ -266,10 +273,11 @@ export default function CloneRepositoryDialog({
 		});
 	};
 
+	useTelemetrySurface("onboarding", open && firstRun);
 	return (
 		<Dialog.Root open={open} onOpenChange={(next) => !next && !disabled && !firstRun && onClose()}>
 			<Dialog.Portal>
-				<Dialog.Content onEscapeKeyDown={firstRun ? (event) => event.preventDefault() : undefined} onInteractOutside={firstRun ? (event) => event.preventDefault() : undefined} className={`fixed left-1/2 top-1/2 z-overlay flex max-h-[min(640px,calc(100svh-24px))] w-[min(560px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-lg border border-(--color-border-overlay) bg-popover p-0 text-popover-foreground shadow-(--shadow-popover) data-[state=open]:animate-modal-in data-[state=closed]:animate-modal-out motion-reduce:animate-none ${shake || externalShake ? "modal-shake" : ""}`}>
+				<Dialog.Content data-telemetry-surface={firstRun ? "onboarding" : undefined} onEscapeKeyDown={firstRun ? (event) => event.preventDefault() : undefined} onInteractOutside={firstRun ? (event) => event.preventDefault() : undefined} className={`fixed left-1/2 top-1/2 z-overlay flex max-h-[min(640px,calc(100svh-24px))] w-[min(560px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-lg border border-(--color-border-overlay) bg-popover p-0 text-popover-foreground shadow-(--shadow-popover) data-[state=open]:animate-modal-in data-[state=closed]:animate-modal-out motion-reduce:animate-none ${shake || externalShake ? "modal-shake" : ""}`}>
 					{(() => {
 						const render = (gh: GitHubState) => {
 						const showRepoPicker = firstRun && gh.hasGitHub;
@@ -280,7 +288,33 @@ export default function CloneRepositoryDialog({
 						};
 						const stepContent = (<>
 					{firstRun && firstRunStep === "welcome" ? (
-						<FirstRunWelcome disabled={disabled} onNext={() => setFirstRunStep("sources")} />
+						onChatsImported ? (
+							<WithImportOffer>
+								{(offer) => (
+									<FirstRunWelcome
+										disabled={disabled}
+										onNext={() => {
+											setImportOffered(offer);
+											setFirstRunStep(offer ? "import" : "sources");
+										}}
+									/>
+								)}
+							</WithImportOffer>
+						) : (
+							<FirstRunWelcome disabled={disabled} onNext={() => setFirstRunStep("sources")} />
+						)
+					) : null}
+					{firstRun && firstRunStep === "import" && onChatsImported ? (
+						<FirstRunImport
+							onBack={() => setFirstRunStep("welcome")}
+							onClose={onClose}
+							onSkip={() => setFirstRunStep("sources")}
+							onNothingToImport={() => {
+								setImportOffered(false);
+								setFirstRunStep("sources");
+							}}
+							onImported={onChatsImported}
+						/>
 					) : null}
 					{firstRun && firstRunStep === "github" ? <FirstRunGitHubStep
 						onBack={() => setFirstRunStep("sources")}
@@ -291,7 +325,7 @@ export default function CloneRepositoryDialog({
 						<FirstRunSources
 							disabled={disabled}
 							gh={gh}
-							onBack={() => setFirstRunStep("welcome")}
+							onBack={() => setFirstRunStep(importOffered ? "import" : "welcome")}
 							onClose={onClose}
 							onPickRepo={(remoteUrl) => {
 								onChange({ ...value, remoteUrl });
@@ -318,10 +352,10 @@ export default function CloneRepositoryDialog({
 							<ChevronLeft className="size-4" aria-hidden="true" />
 						</Button>
 						<div className="min-w-0 flex-1 pr-8">
-							<Dialog.Title className="text-[18px] text-balance font-semibold text-[var(--color-text-import-title)]">
+							<Dialog.Title className="text-dialog-title text-balance font-semibold text-[var(--color-text-import-title)]">
 								{firstRun ? t("firstRun.startProject") : t("createProject.cloneTitle")}
 							</Dialog.Title>
-							<Dialog.Description className={firstRun ? "mt-1 text-[13px] leading-5 text-muted-foreground" : "sr-only"}>
+							<Dialog.Description className={firstRun ? "mt-1 text-control leading-5 text-muted-foreground" : "sr-only"}>
 								{firstRun ? t("firstRun.description") : t(remote ? "remote.cloneDescription" : "createProject.cloneDescription")}
 							</Dialog.Description>
 						</div>
@@ -335,14 +369,14 @@ export default function CloneRepositoryDialog({
 					<form className="min-h-0 overflow-y-auto" onSubmit={submit}>
 						<div className="space-y-4 px-4 pb-1 pt-4">
 							{parentError || destinationPickerError ? (
-								<div className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-pretty text-[12px] leading-5 text-destructive" role="alert">
+								<div className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-pretty text-label leading-5 text-destructive" role="alert">
 									{destinationPickerError ?? parentError}
 								</div>
 							) : null}
 
 							<div className="space-y-2">
 								<div className="relative">
-									<Label htmlFor="cloneRepositoryUrl" className="text-[13px] font-semibold text-[var(--color-text-import-title)]">
+									<Label htmlFor="cloneRepositoryUrl" className="text-control font-semibold text-[var(--color-text-import-title)]">
 										{showRepoPicker ? t("firstRun.pickRepo") : t("createProject.cloneRepositoryUrl")}
 									</Label>
 									<AnimatePresence initial={false}>
@@ -353,8 +387,8 @@ export default function CloneRepositoryDialog({
 												initial={{ opacity: 0, filter: "blur(2px)" }}
 												animate={{ opacity: 1, filter: "blur(0px)" }}
 												exit={{ opacity: 0, filter: "blur(2px)" }}
-												transition={{ duration: 0.15, ease: "easeOut" }}
-												className="absolute right-0 top-0 max-w-[65%] truncate overflow-hidden whitespace-nowrap text-right text-[12px] leading-5 text-destructive"
+												transition={{ duration: MOTION_S.normal, ease: EASE_OUT }}
+												className="absolute right-0 top-0 max-w-[65%] truncate overflow-hidden whitespace-nowrap text-right text-label leading-5 text-destructive"
 												role="alert"
 											>
 												{inlineRepositoryError}
@@ -372,7 +406,7 @@ export default function CloneRepositoryDialog({
 										autoComplete="off"
 										aria-describedby={`cloneRepositoryUrlHelp${inlineRepositoryError ? " cloneRepositoryUrlError" : ""}`}
 										aria-invalid={urlError || duplicateError ? true : undefined}
-										className={`bg-[var(--color-bg-import-card)] pl-10 pr-10 text-[13px] ${firstRun ? "" : "font-mono"}`}
+										className={`bg-[var(--color-bg-import-card)] pl-10 pr-10 text-control ${firstRun ? "" : "font-mono"}`}
 										disabled={disabled}
 										placeholder={t("createProject.cloneRepositoryUrlPlaceholder")}
 										spellCheck={false}
@@ -391,15 +425,16 @@ export default function CloneRepositoryDialog({
 							</div>
 
 							<div className="space-y-2">
-								<Label htmlFor="cloneDestination" className="text-[13px] font-semibold text-[var(--color-text-import-title)]">
+								<Label htmlFor="cloneDestination" className="text-control font-semibold text-[var(--color-text-import-title)]">
 									{t("createProject.cloneDestination")}
 								</Label>
-								<div className="flex h-control-form items-center overflow-hidden rounded-md border border-transparent bg-[var(--color-bg-import-card)] text-[13px] text-foreground">
+								<div data-field="field" className="flex h-control-form items-center overflow-hidden rounded-md border border-transparent bg-[var(--color-bg-import-card)] text-control text-foreground">
 									<div className="relative min-w-0 flex-1">
 										<Folder className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[var(--color-text-import-muted)]" aria-hidden="true" />
 										<Input
 											id="cloneDestination"
-											className={`border-transparent bg-transparent pl-10 text-[13px] ${firstRun ? "" : "font-mono"}`}
+											data-field="none"
+											className={`border-transparent bg-transparent pl-10 text-control ${firstRun ? "" : "font-mono"}`}
 											aria-describedby={`cloneDestinationHelp${destinationError ? " cloneDestinationError" : ""}`}
 											aria-invalid={Boolean(destinationError)}
 											disabled={disabled || choosingDestination}
@@ -423,7 +458,7 @@ export default function CloneRepositoryDialog({
 										{t("createProject.cloneChoose")}
 									</Button>
 								</div>
-								<p id="cloneDestinationHelp" className="text-pretty text-[12px] leading-5 text-[var(--color-text-import-muted)]">
+								<p id="cloneDestinationHelp" className="text-pretty text-label leading-5 text-[var(--color-text-import-muted)]">
 									{cloning && targetPath
 										? t("createProject.cloneDestinationInProgress", { path: targetPath })
 										: targetPath
@@ -431,19 +466,19 @@ export default function CloneRepositoryDialog({
 											: t("createProject.cloneDestinationHelp")}
 								</p>
 								{currentCheck?.kind === "error" ? (
-									<div role="alert" className="space-y-2 text-[12px] text-destructive">
+									<div role="alert" className="space-y-2 text-label text-destructive">
 										<p>{currentCheck.message}</p>
 										<Button type="button" variant="secondary" disabled={disabled} onClick={() => setCheckAttempt((attempt) => attempt + 1)}>{t("createProject.retry")}</Button>
 									</div>
 								) : null}
 								{destination?.exists ? (
-									<div className="space-y-2 text-[12px]" role="status">
+									<div className="space-y-2 text-label" role="status">
 										<p>{t("createProject.cloneDestinationConflict", { path: destination.path })}</p>
 										{destination.canUseExisting ? <Button type="button" variant="secondary" disabled={disabled} onClick={() => onUseExisting(destination.path)}>{t("createProject.cloneUseExisting")}</Button> : null}
 									</div>
 								) : null}
 								{destinationError ? (
-									<p id="cloneDestinationError" className="text-pretty text-[12px] leading-5 text-destructive" role="alert">
+									<p id="cloneDestinationError" className="text-pretty text-label leading-5 text-destructive" role="alert">
 										{destinationError}
 									</p>
 								) : null}
@@ -511,7 +546,7 @@ function CloneActivityRow({
 				? t("createProject.cloneStep", { step: t(clonePhaseKeys[phase]), seconds: elapsed })
 				: t("createProject.cloneStepPercent", { step: t(clonePhaseKeys[phase]), percent, seconds: elapsed });
 	return (
-		<div className="flex items-center gap-2 px-4 pt-3 text-[12px] leading-5 text-muted-foreground" role="status" aria-live="polite">
+		<div className="flex items-center gap-2 px-4 pt-3 text-label leading-5 text-muted-foreground" role="status" aria-live="polite">
 			<LoaderCircle className="size-4 shrink-0 animate-spin" aria-hidden="true" />
 			<span className="relative block h-5 min-w-0 flex-1 overflow-hidden">
 				<AnimatePresence initial={false}>
@@ -519,8 +554,8 @@ function CloneActivityRow({
 						key={step}
 						className="chat-working-shimmer absolute inset-x-0 top-0 truncate tabular-nums"
 						initial={reducedMotion ? false : { opacity: 0, y: "100%" }}
-						animate={{ opacity: 1, y: 0, transition: { duration: reducedMotion ? 0 : 0.24, ease: "easeOut" } }}
-						exit={reducedMotion ? { opacity: 0, transition: { duration: 0 } } : { opacity: 0, y: "-100%", transition: { duration: 0.2, ease: "easeIn" } }}
+						animate={{ opacity: 1, y: 0, transition: { duration: reducedMotion ? 0 : MOTION_S.slow, ease: EASE_OUT } }}
+						exit={reducedMotion ? { opacity: 0, transition: { duration: 0 } } : { opacity: 0, y: "-100%", transition: { duration: MOTION_S.moderate, ease: EASE_OUT } }}
 					>
 						{label}
 					</motion.span>
@@ -566,7 +601,7 @@ function RepositoryOwnerIcon({
 					/>
 				) : null}
 				{showSkeleton ? <span className="absolute inset-0 size-4 animate-pulse rounded-full bg-muted-foreground/40" /> : null}
-				{showFallback ? <span className="absolute inset-0 size-4 rounded-full bg-muted text-center text-[9px] font-semibold leading-4 text-muted-foreground">{ownerInitials(owner)}</span> : null}
+				{showFallback ? <span className="absolute inset-0 size-4 rounded-full bg-muted text-center text-glyph font-semibold leading-4 text-muted-foreground">{ownerInitials(owner)}</span> : null}
 			</span>
 		</span>
 	);
