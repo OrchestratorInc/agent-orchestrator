@@ -4791,12 +4791,32 @@ function FileLocationLabel({
 	);
 }
 
+/** A link chip's look, without the hover and focus of a link, for a step's fetched site. */
+const STEP_SITE_CHIP_CLASS = "inline-flex h-5 min-w-0 items-baseline gap-1 rounded bg-interactive-active px-1.5 text-control font-medium leading-5 whitespace-nowrap text-foreground outline-none";
+
+function webHost(url: string): string | undefined {
+	try {
+		return new URL(url).host;
+	} catch {
+		return undefined;
+	}
+}
+
 /**
  * What a command step acted on, after its verb: a file, a pattern, a PR number.
  * Styled like a file edit's name. A shortened target keeps the whole one in a tooltip.
  */
 function StepTarget({ text, title }: { text: string; title?: string }) {
-	const label = <span className="min-w-0 truncate text-xs text-foreground/65 outline-none" title="">{text}</span>;
+	// A fetched page names its site the way a link to it reads in a reply: the
+	// site's chip. The row is the button, so the chip is drawn, not a second link.
+	const site = title && isWebLink(title) && text === webHost(title);
+	const label = site ? (
+		<span data-chat-chip="" data-step-site-chip="" className={STEP_SITE_CHIP_CLASS} title="">
+			<LinkSiteChipContent url={title} />
+		</span>
+	) : (
+		<span className="min-w-0 truncate text-xs text-foreground/65 outline-none" title="">{text}</span>
+	);
 	// A short target that is shown whole needs no tooltip repeating it.
 	if ((!title || title === text) && text.length <= 48) return label;
 	return (

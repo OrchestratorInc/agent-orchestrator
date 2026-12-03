@@ -89,6 +89,16 @@ describe("reasoning", () => {
 });
 
 describe("MCP tool call", () => {
+	it("names a fetched page's site in a link chip", () => {
+		const { container } = render(
+			<ActivityRow activity={activity({ activityKind: "mcp_tool", summary: "Fetch", detail: { providerToolName: "WebFetch", toolKind: "fetch", input: { url: "https://docs.anthropic.com/en/api" } } })} />,
+		);
+		const chip = container.querySelector("[data-step-site-chip]");
+		expect(chip).toHaveTextContent("docs.anthropic.com");
+		// The row is the button: the chip is drawn inside it, not a second link.
+		expect(chip?.closest("a")).toBeNull();
+	});
+
 	const call = activity({
 		activityKind: "mcp_tool",
 		summary: "search_issues",

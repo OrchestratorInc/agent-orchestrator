@@ -131,7 +131,8 @@ describe("ElicitationHistory", () => {
 			inputResponse: { action: "accept" },
 		})} />);
 		expect(screen.getByText("Connect the account")).toBeVisible();
-		expect(screen.getByText("https://example.com/connect")).toBeVisible();
+		// The address reads as its site's chip, as a bare link does in a reply.
+		expect(screen.getByRole("link", { name: "example.com" })).toHaveAttribute("href", "https://example.com/connect");
 		expect(screen.queryByText("Answer unavailable")).not.toBeInTheDocument();
 	});
 });

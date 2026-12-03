@@ -4,13 +4,15 @@
  * own words keeps them beside the icon (ChatMarkdown).
  */
 
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, type ReactNode } from "react";
 import { cn } from "../../lib/utils";
 import { isHostLocalWebLink } from "../../lib/loopback";
 import { canLoadLinkFavicon, preloadLinkFavicon } from "../../lib/link-preload";
 import { useCachedLinkFavicons } from "../../hooks/useLinkPreview";
 import { LinkFavicon } from "../LinkPreviewCard";
-import { GitHubMark } from "./PullRequestLink";
+import { openLinkInSystemBrowser } from "../../lib/external-link-policy";
+import { AppLink } from "../AppLink";
+import { GitHubMark, PULL_REQUEST_CHIP_CLASS } from "./PullRequestLink";
 
 /** Where a link points, as a chip or a list row names it: `anthropic.com`, `localhost:3000`. */
 export function linkSiteLabel(url: string): string {
@@ -65,5 +67,34 @@ export function LinkSiteIcon({ url, className }: { url: string; className?: stri
 			// Centred on the chip's line, as a pull request's mark is (the chip lines up by baseline).
 			className={cn("size-3.5 shrink-0 self-center", className)}
 		/>
+	);
+}
+
+/**
+ * A web link outside a reply's markdown, as the chip it would be inside one: a bare
+ * address reads as its site, a link with words keeps them beside the site's icon.
+ */
+export function SiteLinkChip({ href, children }: { href: string; children?: ReactNode }) {
+	return (
+		<AppLink
+			href={href}
+			target="_blank"
+			rel="noreferrer noopener"
+			onClick={(event) => {
+				event.preventDefault();
+				void openLinkInSystemBrowser(href);
+			}}
+			data-chat-chip=""
+			className={cn(PULL_REQUEST_CHIP_CLASS, "max-w-full")}
+		>
+			{children ? (
+				<>
+					<LinkSiteIcon url={href} />
+					<span className="min-w-0 truncate">{children}</span>
+				</>
+			) : (
+				<LinkSiteChipContent url={href} />
+			)}
+		</AppLink>
 	);
 }
