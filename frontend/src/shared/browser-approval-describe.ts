@@ -66,7 +66,8 @@ export function describeApprovalTarget(
 	// out the field's own content, which is what the agent typed.
 	const labelText = (el: Element): string => {
 		const id = el.id;
-		const byFor = id ? doc.querySelector(`label[for="${typeof CSS !== "undefined" && CSS.escape ? CSS.escape(id) : id.replace(/["\\]/g, "\\$&")}"]`) : null;
+		const scope = el.getRootNode() as Document | ShadowRoot;
+		const byFor = id ? scope.querySelector(`label[for="${typeof CSS !== "undefined" && CSS.escape ? CSS.escape(id) : id.replace(/["\\]/g, "\\$&")}"]`) : null;
 		if (byFor) return clean(byFor.textContent);
 		const wrap = el.closest("label");
 		if (!wrap) return "";
@@ -82,7 +83,7 @@ export function describeApprovalTarget(
 		if (labelled) {
 			const text = labelled
 				.split(/\s+/)
-				.map((id) => doc.getElementById(id)?.textContent ?? "")
+				.map((id) => (el.getRootNode() as Document | ShadowRoot).getElementById(id)?.textContent ?? "")
 				.join(" ");
 			if (clean(text)) return clean(text);
 		}
@@ -175,7 +176,10 @@ export function describeApprovalTarget(
 		// that includes fields outside the form tag that join it with
 		// form="id" and image buttons (which form.elements leaves out), and a
 		// field named "elements" or "action" cannot shadow the lookup.
-		const controls = Array.from(doc.querySelectorAll("input, select, textarea, button")).filter(
+		// A form owns controls only in its own tree, so a form inside a shadow
+		// root is read from that root: the document cannot see its fields.
+		const formRoot = form.getRootNode() as Document | ShadowRoot;
+		const controls = Array.from(formRoot.querySelectorAll("input, select, textarea, button")).filter(
 			(el) => (el as HTMLInputElement).form === form,
 		);
 		const submitControl = (el: Element) =>

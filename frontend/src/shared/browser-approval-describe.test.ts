@@ -22,6 +22,19 @@ function page(html: string): Document {
 }
 
 describe("describeApprovalTarget", () => {
+	it("reads a shadow-root form's own fields, so a payment form there is not benign", () => {
+		const doc = page(`<checkout-panel></checkout-panel>`);
+		doc.querySelector("checkout-panel")!.attachShadow({ mode: "open" }).innerHTML =
+			`<form method="post"><input autocomplete="cc-number"><input type="password" autocomplete="new-password"><button>Continue</button></form>`;
+		expect(describeApprovalTarget(doc, { mode: "match", role: "button", name: "Continue" })).toMatchObject({
+			isSubmit: true,
+			formHasPayment: true,
+			formHasPassword: true,
+			formHasNewPassword: true,
+			formMethod: "post",
+		});
+	});
+
 	it("finds a control inside an open shadow root", () => {
 		const doc = page(`<dash-toolbar></dash-toolbar>`);
 		const host = doc.querySelector("dash-toolbar")!;
