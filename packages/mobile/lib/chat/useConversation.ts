@@ -35,30 +35,37 @@ import {
 	type ConversationPage,
 } from "./api";
 import type { ChatConfigOption, ChatExcerpt, ChatImage, ChatModel, ChatResource, ChatSkill, ConversationSnapshot, TurnSettings } from "./types";
-import { cachedConversationState, createMobileConversationPageCache, discardHistoricalPages, olderPageFits, withLivePage } from "./snapshot";
+import { cacheConversationPages, cachedConversationState, createMobileConversationPageCache, discardHistoricalPages, olderPageFits, streamingTextChanges, withLivePage } from "./snapshot";
+import { createLiveReplies, type LiveReplies } from "./liveReplies";
 import { conversationActionError, conversationErrorCode, conversationErrorIsPermanent, ignoreStaleApproval } from "./conversationErrors";
 import { subscribeConversationEvents } from "./conversationEvents";
 import { conversationPollIntervalFor } from "./conversationPoll";
 import { createAsyncValueCache } from "./asyncValueCache";
-import { createRequestGate } from "./requestGate";
+import { createRefreshQueue } from "./refreshQueue";
+import { monotonicNow, nextRefreshCost, REFRESH_INTERVAL_MS, refreshGapFor } from "./refreshPacing";
+import { conversationSaver, loadSavedConversation } from "./savedConversations";
 import { withAttachmentReferences } from "./messageAttachments";
 import { isEmptyTurnOptionCatalog, loadTurnOptionCatalog } from "./turnOptionsCatalog";
 import { rememberedTurnOptions, rememberTurnOptions, type TurnOptions } from "./lastTurnOptions";
 import { NOT_PAIRED_ACTION_COPY, RECONNECTING_ACTION_COPY } from "../connectionError";
+import { timeConnectionWait, type ConnectionWaitAction } from "../telemetry/connectionWaits";
 import { excerptDraftText } from "./responseQuotes";
 import { clearPendingSend, needsAttachmentRecovery, pendingSendKey, readPendingSend, reservePendingSend } from "./pendingSend";
 
-const REFRESH_DEBOUNCE_MS = 120;
+// The base pace lives with the pacing rule; tests read it from here.
+export { REFRESH_INTERVAL_MS };
 const conversationPageCache = createMobileConversationPageCache();
 const turnOptionsCache = createAsyncValueCache<string, TurnOptions>(16, 30_000);
 const skillsCache = createAsyncValueCache<string, ChatSkill[]>(16, 30_000);
+const NO_SKILLS: ChatSkill[] = [];
 
 export type PendingSend = {
 	id: string;
 	draftText: string;
 	text: string;
 	kind?: "send" | "steer";
-	state: "sending" | "failed";
+	/** "waiting": held until the machine's connection is checked (see waitForConnection); nothing is reserved yet. */
+	state: "waiting" | "sending" | "failed";
 	error?: string;
 	attachments?: ChatImage[];
 	resources?: ChatResource[];
@@ -87,8 +94,17 @@ export type ConversationAction =
 
 export type MobileConversation = {
 	snapshot?: ConversationSnapshot;
+	/**
+	 * Streaming replies' newer text than `snapshot` holds: a read that changed
+	 * nothing but that text is published here rather than re-rendering the screen.
+	 */
+	liveReplies: LiveReplies;
+	/**
+	 * The snapshot is the page saved on the phone (see savedPageView), shown
+	 * read-only until the first live read replaces it.
+	 */
+	saved?: boolean;
 	loading: boolean;
-	refreshing: boolean;
 	loadingOlder: boolean;
 	error?: string;
 	unavailable?: { code?: string; message: string };
@@ -97,6 +113,8 @@ export type MobileConversation = {
 	skills: ChatSkill[];
 	pendingSends: PendingSend[];
 	completedRetry?: { id: string; draftText: string };
+	/** The last plain send discarded from its banner, whose text the composer takes back. */
+	discardedSend?: { id: string; text: string };
 	pendingActions: readonly ConversationAction[];
 	actionError?: string;
 	actionErrors: Partial<Record<ConversationAction, string>>;
@@ -110,11 +128,12 @@ export type MobileConversation = {
 	loadTurnOptions(options?: { refresh?: boolean; ifMissing?: boolean }): Promise<{ models: ChatModel[]; configOptions: ChatConfigOption[] }>;
 	loadSkills(): Promise<ChatSkill[]>;
 	/** With `providerSwitch`, the chat switches to that agent and sends to it in one request. */
-	send(text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], providerSwitch?: ProviderSwitchInput): Promise<string>;
+	/** `id` is the send's `clientMessageId` when the caller needs it up front (see ChatTimeline's optimistic message). */
+	send(text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], providerSwitch?: ProviderSwitchInput, id?: string): Promise<string>;
 	retrySend(id: string): Promise<void>;
 	discardSend(id: string): Promise<void>;
 	acknowledgeSend(id: string): Promise<void>;
-	steer(text: string): Promise<string>;
+	steer(text: string, id?: string): Promise<string>;
 	promoteQueuedTurn(turnId: string): Promise<void>;
 	cancelQueuedTurn(turnId: string): Promise<void>;
 	interrupt(): Promise<void>;
@@ -145,7 +164,17 @@ export function useMobileConversation(
 	verified: ServerConfig | null,
 	machine: string,
 	sessionId: string,
-	options?: { reviewId?: string; eventSessionId?: string },
+	options?: {
+		reviewId?: string;
+		eventSessionId?: string;
+		/**
+		 * The machine's verified connection once its running check finds one
+		 * (useApp's waitForConnection). Actions taken while the connection is
+		 * being re-established wait for it instead of failing; without it they
+		 * are refused as reconnecting.
+		 */
+		waitForConnection?: () => Promise<ServerConfig>;
+	},
 ): MobileConversation {
 	const scope = options?.reviewId ? `review:${options.reviewId}` : sessionId;
 	const cacheKey = machine ? conversationPageCacheKey(machine, scope) : "";
@@ -156,12 +185,43 @@ export function useMobileConversation(
 	// connection is reconnecting, not unpaired: the screen stays up through an
 	// app switch and an endpoint race, so actions can be tried in that window.
 	const offline = cfg ? "" : machine ? RECONNECTING_ACTION_COPY : NOT_PAIRED_ACTION_COPY;
+	const waitForConnectionRef = useRef(options?.waitForConnection);
+	waitForConnectionRef.current = options?.waitForConnection;
+	const machineRef = useRef(machine);
+	machineRef.current = machine;
+	// The connection an action goes over: the verified one, or the one the
+	// machine's running check finds. Used to throw "Still reconnecting… try
+	// again" here, and a second tap a moment later worked.
+	const connection = useCallback(async (action: ConnectionWaitAction = "other"): Promise<ServerConfig> => {
+		if (cfg) return cfg;
+		const wait = waitForConnectionRef.current;
+		if (!machine || !wait) throw new Error(offline);
+		const found = await timeConnectionWait(action, () => wait());
+		// Another machine was selected while this waited: not this conversation's.
+		if (machineIdentity(found) !== machineRef.current) throw new Error(RECONNECTING_ACTION_COPY);
+		return found;
+	}, [cfg, machine, offline]);
+	const withConnection = useCallback(
+		async <T,>(action: (cfg: ServerConfig) => Promise<T>): Promise<T> => action(await connection()),
+		[connection],
+	);
 	const [initialState] = useState(() => cacheKey
 		? cachedConversationState(conversationPageCache, cacheKey)
 		: { pages: [] as ConversationPage[], loading: true });
 	const [pages, setPages] = useState<ConversationPage[]>(initialState.pages);
+	// The newest pages: `pages`, or ahead of it by streaming text published to
+	// `liveReplies` alone. Each read builds on these.
+	const newestPages = useRef(pages);
+	const shownPages = useRef(pages);
+	if (shownPages.current !== pages) {
+		shownPages.current = pages;
+		newestPages.current = pages;
+	}
+	const [liveReplies] = useState(createLiveReplies);
 	const [loading, setLoading] = useState(initialState.loading);
-	const [refreshing, setRefreshing] = useState(false);
+	// The page loaded from the phone, and whether no live read has answered since.
+	const [savedShown, setSavedShown] = useState(false);
+	const savedPage = useRef<ConversationPage | undefined>(undefined);
 	const [loadingOlder, setLoadingOlder] = useState(false);
 	const [error, setError] = useState<string>();
 	const [unavailable, setUnavailable] = useState<{ code?: string; message: string }>();
@@ -170,9 +230,22 @@ export function useMobileConversation(
 	const [initialCatalog] = useState(() => rememberedTurnOptions(cacheKey, initialState.pages.length ? mergeConversationPages(initialState.pages)?.harness : undefined));
 	const [models, setModels] = useState<ChatModel[]>(() => initialCatalog?.models ?? []);
 	const [configOptions, setConfigOptions] = useState<ChatConfigOption[]>(() => initialCatalog?.configOptions ?? []);
-	const [skills, setSkills] = useState<ChatSkill[]>([]);
+	// With the agent that reported them: see `skills` below.
+	const [reportedSkills, setReportedSkills] = useState<{ harness?: string; skills: ChatSkill[] }>({ skills: NO_SKILLS });
 	const [pendingSends, setPendingSends] = useState<PendingSend[]>([]);
+	// The conversation on screen. The chat screen stays mounted when it moves to
+	// another conversation, so a send still running (waiting for the connection,
+	// or in delivery) belongs to the one it started in: nothing it does may show
+	// in, restore into or be retried from the next one.
+	const pendingKeyRef = useRef(pendingKey);
+	pendingKeyRef.current = pendingKey;
+	const cacheKeyRef = useRef(cacheKey);
+	cacheKeyRef.current = cacheKey;
+	const setPendingSendsFor = useCallback((key: string, update: (old: PendingSend[]) => PendingSend[]) => {
+		if (pendingKeyRef.current === key) setPendingSends(update);
+	}, []);
 	const [completedRetry, setCompletedRetry] = useState<{ id: string; draftText: string }>();
+	const [discardedSend, setDiscardedSend] = useState<{ id: string; text: string }>();
 	const [pendingActions, setPendingActions] = useState<ConversationAction[]>([]);
 	const [actionError, setActionError] = useState<string>();
 	const [actionErrors, setActionErrors] = useState<Partial<Record<ConversationAction, string>>>({});
@@ -185,7 +258,14 @@ export function useMobileConversation(
 	const turnOptionsRequest = useRef(0);
 	const turnOptionsInFlight = useRef<Promise<unknown> | undefined>(undefined);
 	const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-	const refreshGate = useRef(createRequestGate()).current;
+	// When the last read started (monotonicNow); unset until the first, which is read at once.
+	const lastRefreshAt = useRef<number | null>(null);
+	// What showing a read costs (render, commit and layout), which paces the
+	// reads after it (see refreshPacing). `shownFrom` is set when a read changed
+	// the pages and is cleared once the change is on screen.
+	const refreshCost = useRef(0);
+	const shownFrom = useRef<number | null>(null);
+	const refreshQueue = useRef(createRefreshQueue()).current;
 
 	const snapshot = useMemo(() => mergeConversationPages(pages), [pages]);
 	// The agent the chat runs, for a retried switch's send (see deliver).
@@ -198,6 +278,10 @@ export function useMobileConversation(
 	// clearConversationProviderCatalogs).
 	const harnessShown = useRef<{ cacheKey: string; harness: string } | undefined>(undefined);
 	const snapshotHarness = snapshot?.harness;
+	// Only the chat's current agent's: in the render that first names a new agent
+	// the outgoing agent's list would otherwise still be here, and the screen
+	// would remember it for the new agent (rememberedSkills).
+	const skills = reportedSkills.harness === snapshotHarness ? reportedSkills.skills : NO_SKILLS;
 	useEffect(() => {
 		if (!snapshotHarness) return;
 		const previous = harnessShown.current;
@@ -217,50 +301,98 @@ export function useMobileConversation(
 		turnOptionsCache.delete(cacheKey);
 		setModels([]);
 		setConfigOptions([]);
+		// Its "/" list too, which the New task page reuses (rememberedSkills).
+		skillsCache.delete(cacheKey);
+		setReportedSkills({ skills: NO_SKILLS });
 	}, [cacheKey, snapshotHarness]);
 
 	const refresh = useCallback(async () => {
 		if (!cfg) return;
-		const request = refreshGate.begin();
-		setRefreshing(true);
-		try {
-			const live = options?.reviewId
-				? await getReviewerConversationPage(cfg, options.reviewId)
-				: await getConversationPage(cfg, sessionId);
-			if (!mounted.current || !refreshGate.isCurrent(request)) return;
-			setPages((old) => {
+		// One read at a time, at most one more queued (see refreshQueue): every
+		// answer is shown, where a newer request used to discard the older one's.
+		// On a slow link that left the transcript still for the whole reply.
+		await refreshQueue.run(async (isCurrent) => {
+			try {
+				const live = options?.reviewId
+					? await getReviewerConversationPage(cfg, options.reviewId)
+					: await getConversationPage(cfg, sessionId);
+				if (!mounted.current || !isCurrent()) return;
+				const old = newestPages.current;
 				const next = withLivePage(old, live);
-				conversationPageCache.set(cacheKey, next);
-				return next;
-			});
-			setUnavailable(undefined);
-			setError(undefined);
-		} catch (cause) {
-			if (!mounted.current || !refreshGate.isCurrent(request)) return;
-			const classified = classifyConversationError(cause, Boolean(options?.reviewId));
-			if (classified.permanent) setUnavailable({ code: classified.code, message: classified.message });
-			else setError(classified.message);
-		} finally {
-			if (mounted.current && refreshGate.isCurrent(request)) {
-				setLoading(false);
-				setRefreshing(false);
+				cacheConversationPages(conversationPageCache, cacheKey, old, next);
+				if (next !== old) {
+					// Also on the phone, for after the app is closed (see savedConversations).
+					conversationSaver.schedule(cacheKey, next[0]);
+					newestPages.current = next;
+					// Only a streaming reply's text grew: only that reply renders.
+					const grown = old[0] && next[0] && next.length === old.length && next.every((page, index) => index === 0 || page === old[index])
+						? streamingTextChanges(old[0], next[0])
+						: null;
+					if (grown) {
+						liveReplies.publish(grown);
+						// Only the reply renders, which is cheap: the reads speed back up.
+						refreshCost.current = nextRefreshCost(refreshCost.current, 0);
+					} else {
+						// The screen renders the new pages: what that costs paces the next reads.
+						shownFrom.current = monotonicNow();
+						// From the state itself: another update (older history) may have landed since.
+						setPages((state) => state === old ? next : withLivePage(state, live));
+					}
+				}
+				setSavedShown(false);
+				setUnavailable(undefined);
+				setError(undefined);
+			} catch (cause) {
+				if (!mounted.current || !isCurrent()) return;
+				const classified = classifyConversationError(cause, Boolean(options?.reviewId));
+				if (classified.permanent) setUnavailable({ code: classified.code, message: classified.message });
+				else setError(classified.message);
+			} finally {
+				if (mounted.current && isCurrent()) setLoading(false);
 			}
-		}
-	}, [cacheKey, cfg, options?.reviewId, refreshGate, sessionId]);
+		});
+	}, [cacheKey, cfg, options?.reviewId, refreshQueue, sessionId]);
 
+	// A read that changed the pages is on screen once this runs: what it took
+	// from the read's answer to here paces the reads after it.
+	useEffect(() => {
+		if (shownFrom.current === null) return;
+		refreshCost.current = nextRefreshCost(refreshCost.current, monotonicNow() - shownFrom.current);
+		shownFrom.current = null;
+	}, [pages]);
+
+	// The first change is read at once; changes after it at most every
+	// REFRESH_INTERVAL_MS, or longer when showing a read costs a lot
+	// (refreshGapFor). One timer covers every change made while it waits. The
+	// gap is checked again when the timer fires: the last read's cost may have
+	// been measured after the timer was set, and then the read waits longer.
 	const scheduleRefresh = useCallback(() => {
-		if (refreshTimer.current) clearTimeout(refreshTimer.current);
-		refreshTimer.current = setTimeout(() => void refresh(), REFRESH_DEBOUNCE_MS);
+		if (refreshTimer.current) return;
+		const remaining = () => lastRefreshAt.current === null
+			? 0
+			: Math.max(0, lastRefreshAt.current + refreshGapFor(refreshCost.current) - monotonicNow());
+		const fire = () => {
+			const wait = remaining();
+			if (wait > 0) {
+				refreshTimer.current = setTimeout(fire, wait);
+				return;
+			}
+			refreshTimer.current = null;
+			lastRefreshAt.current = monotonicNow();
+			void refresh();
+		};
+		refreshTimer.current = setTimeout(fire, remaining());
 	}, [refresh]);
 
 	const loadOlder = useCallback(async () => {
 		if (!cfg || !snapshot?.hasMoreBefore || loadingOlder) return;
 		setLoadingOlder(true);
+		const before = snapshot.oldestSequence;
 		try {
 			const older = options?.reviewId
-				? await getReviewerConversationPage(cfg, options.reviewId, snapshot.oldestSequence)
-				: await getConversationPage(cfg, sessionId, snapshot.oldestSequence);
-			if (mounted.current) setPages((old) => olderPageFits(old, older) ? [...old, older] : old);
+				? await getReviewerConversationPage(cfg, options.reviewId, before)
+				: await getConversationPage(cfg, sessionId, before);
+			if (mounted.current) setPages((old) => olderPageFits(old, older, before) ? [...old, older] : old);
 		} catch (cause) {
 			if (mounted.current) setActionError(conversationActionError(cause));
 		} finally {
@@ -276,9 +408,23 @@ export function useMobileConversation(
 			? cachedConversationState(conversationPageCache, cacheKey)
 			: { pages: [] as ConversationPage[], loading: true };
 		setPages(cached.pages);
+		liveReplies.clear();
 		setLoading(cached.loading);
 		setUnavailable(undefined);
-	}, [cacheKey]);
+		setSavedShown(false);
+		// Nothing in memory (the app was closed since): the page saved on the phone
+		// shows, read-only, until the first read answers, which replaces it.
+		if (!cacheKey || cached.pages.length) return;
+		let active = true;
+		void loadSavedConversation(cacheKey).then((saved) => {
+			if (!active || !saved) return;
+			savedPage.current = saved;
+			setPages((current) => current.length ? current : [saved]);
+			setSavedShown(true);
+			setLoading(false);
+		});
+		return () => { active = false; };
+	}, [cacheKey, liveReplies]);
 
 	// Asks the machine whenever a verified connection to it is (again) available.
 	useEffect(() => {
@@ -286,14 +432,21 @@ export function useMobileConversation(
 		void refresh();
 		return () => {
 			mounted.current = false;
-			refreshGate.invalidate();
+			refreshQueue.invalidate();
 			if (refreshTimer.current) clearTimeout(refreshTimer.current);
+			refreshTimer.current = null;
 		};
-	}, [refresh, refreshGate]);
+	}, [refresh, refreshQueue]);
 
 	useEffect(() => {
 		setPendingSends([]);
 		setCompletedRetry(undefined);
+		setDiscardedSend(undefined);
+		// Another conversation's actions (busy, failed) are not this one's.
+		setPendingActions([]);
+		setActionError(undefined);
+		setActionErrors({});
+		setActionCodes({});
 		if (!pendingKey) return;
 		let active = true;
 		void readPendingSend(pendingKey).then((saved) => {
@@ -351,9 +504,15 @@ export function useMobileConversation(
 
 	const loadSkills = useCallback(async () => {
 		if (!cfg || unavailable || !hasConversation) return skills;
+		const harness = harnessRef.current;
 		try {
 			const next = await skillsCache.load(cacheKey, () => getConversationSkills(cfg, sessionId));
-			if (mounted.current) setSkills(next);
+			// A list read for the agent the chat has since switched from is not this one's.
+			if (harnessRef.current !== harness) {
+				skillsCache.delete(cacheKey);
+				return [];
+			}
+			if (mounted.current) setReportedSkills({ harness, skills: next });
 			return next;
 		} catch {
 			return skills;
@@ -384,38 +543,57 @@ export function useMobileConversation(
 		// `banner: false` keeps a failure out of the screen banner when the control
 		// that acted already shows it in place (the inline message editor).
 		async <T,>(kind: ConversationAction, action: () => Promise<T>, resetHistoricalPages = false, banner = true): Promise<T> => {
+			// The conversation the action started in: an action that waited for the
+			// connection can end after the screen moved to another one, whose busy
+			// and error state it must not touch.
+			const key = pendingKeyRef.current;
+			const here = () => pendingKeyRef.current === key;
 			setPendingActions((old) => old.includes(kind) ? old : [...old, kind]);
 			setActionError(undefined);
 			setActionErrors((old) => ({ ...old, [kind]: undefined }));
 			setActionCodes((old) => ({ ...old, [kind]: undefined }));
 			try {
 				const result = await action();
-				if (resetHistoricalPages) setPages(discardHistoricalPages);
+				if (resetHistoricalPages && here()) setPages(discardHistoricalPages);
 				await refresh();
 				return result;
 			} catch (cause) {
 				const message = conversationActionError(cause);
-				if (banner) setActionError(message);
-				setActionErrors((old) => ({ ...old, [kind]: message }));
 				const code = conversationErrorCode(cause);
-				setActionCodes((old) => ({ ...old, [kind]: code }));
+				if (here()) {
+					if (banner) setActionError(message);
+					setActionErrors((old) => ({ ...old, [kind]: message }));
+					setActionCodes((old) => ({ ...old, [kind]: code }));
+				}
 				throw Object.assign(new Error(message), { code });
 			} finally {
-				setPendingActions((old) => old.filter((candidate) => candidate !== kind));
+				if (here()) setPendingActions((old) => old.filter((candidate) => candidate !== kind));
 			}
 		},
 		[refresh],
 	);
 
 	const deliver = useCallback(
-		async (pending: PendingSend) => {
-			if (!cfg) throw new Error(offline);
-			setPendingSends((old) => upsertPending(old, { ...pending, state: "sending", error: undefined }));
+		async (pending: PendingSend, via?: ServerConfig) => {
+			let route = via ?? cfg;
+			if (!route) {
+				// A Retry while the connection is re-established: the record is
+				// already reserved, so it stays, waiting, and fails as before.
+				setPendingSendsFor(pendingKey, (old) => upsertPending(old, { ...pending, state: "waiting", error: undefined }));
+				try {
+					route = await connection(pending.kind === "steer" ? "steer" : "send");
+				} catch (cause) {
+					const message = conversationActionError(cause);
+					setPendingSendsFor(pendingKey, (old) => upsertPending(old, { ...pending, state: "failed", error: message }));
+					throw new Error(message);
+				}
+			}
+			setPendingSendsFor(pendingKey, (old) => upsertPending(old, { ...pending, state: "sending", error: undefined }));
 			try {
 				if (needsAttachmentRecovery(Boolean(pending.restored), pending.hasAttachments, Boolean(pending.attachments?.length || pending.resources?.length))) {
 					if (options?.reviewId) throw new Error("Check review history first. If the reply is absent, discard it here, then reattach the files and send again.");
 					try {
-						await recoverSentConversationMessage(cfg, sessionId, pending.id);
+						await recoverSentConversationMessage(route, sessionId, pending.id);
 					} catch (cause) {
 						if (conversationErrorCode(cause) === "CHAT_STEER_UNCERTAIN") {
 							throw new Error("This attachment message was not found. Discard it here, then reattach the files and send again.");
@@ -423,7 +601,7 @@ export function useMobileConversation(
 						throw cause;
 					}
 				} else if (pending.kind === "steer") {
-					await steerConversation(cfg, sessionId, pending.text, pending.id);
+					await steerConversation(route, sessionId, pending.text, pending.id);
 				} else {
 					const message = {
 						text: pending.text,
@@ -437,51 +615,95 @@ export function useMobileConversation(
 					const providerSwitch = !options?.reviewId && pending.providerSwitch?.targetHarness !== harnessRef.current
 						? pending.providerSwitch
 						: undefined;
-					if (providerSwitch) await switchProviderAndSend(cfg, sessionId, providerSwitch, message);
-					else await (options?.reviewId ? sendReviewerConversationMessage : sendConversationMessage)(cfg, options?.reviewId ?? sessionId, message);
+					if (providerSwitch) await switchProviderAndSend(route, sessionId, providerSwitch, message);
+					else await (options?.reviewId ? sendReviewerConversationMessage : sendConversationMessage)(route, options?.reviewId ?? sessionId, message);
 				}
-				setPendingSends((old) => old.filter((item) => item.id !== pending.id));
+				setPendingSendsFor(pendingKey, (old) => old.filter((item) => item.id !== pending.id));
 				await refresh();
 			} catch (cause) {
 				const message = conversationActionError(cause);
-				if (pending.kind === "steer") setActionCodes((old) => ({ ...old, steer: conversationErrorCode(cause) }));
-				setPendingSends((old) => upsertPending(old, { ...pending, state: "failed", error: message }));
-				throw new Error(message);
+				if (pending.kind === "steer" && pendingKeyRef.current === pendingKey) setActionCodes((old) => ({ ...old, steer: conversationErrorCode(cause) }));
+				setPendingSendsFor(pendingKey, (old) => upsertPending(old, { ...pending, state: "failed", error: message }));
+				// The record stays for the banner's Retry, which resends it under the
+				// same key: the composer leaves it to that (ChatComposer's `deliveryUncertain`).
+				throw Object.assign(new Error(message), { deliveryUncertain: true });
 			}
 		},
-		[cfg, offline, options?.reviewId, sessionId, refresh],
+		[cfg, connection, options?.reviewId, pendingKey, sessionId, refresh, setPendingSendsFor],
 	);
 
+	// The connection for a new send or steer, shown in the conversation as
+	// waiting while the machine's check runs. Nothing is reserved until there
+	// is somewhere to send it: a reserved record that never reached the machine
+	// would block the next send with "Resolve the previous message". A wait that
+	// fails takes a new send's entry away, and the composer puts the text back.
+	// A resend of a failed message reuses its reserved id: that one goes back to
+	// failed, keeping its Retry and Discard, since its record is still reserved.
+	// `restore` does that (or takes a new send's entry away) for a send that
+	// fails after the wait but before its delivery takes the entry over.
+	const pendingSendsRef = useRef(pendingSends);
+	pendingSendsRef.current = pendingSends;
+	const connectionForSend = useCallback(async (waiting: PendingSend): Promise<{ cfg: ServerConfig; restore: () => void }> => {
+		if (cfg) return { cfg, restore: () => {} };
+		const key = pendingKey;
+		const replaced = pendingSendsRef.current.find((item) => item.id === waiting.id && item.state !== "waiting");
+		const restore = () => setPendingSendsFor(key, (old) => replaced
+			? upsertPending(old, replaced)
+			: old.filter((item) => !(item.id === waiting.id && item.state === "waiting")));
+		setPendingSendsFor(key, (old) => upsertPending(old, waiting));
+		let found: ServerConfig;
+		try {
+			found = await connection(waiting.kind === "steer" ? "steer" : "send");
+		} catch (cause) {
+			restore();
+			throw cause;
+		}
+		// Moved to another conversation while this waited: it is not that one's
+		// to send, and the composer it came from keeps its draft.
+		if (pendingKeyRef.current !== key) throw new Error("Not sent: the conversation changed while it waited for the connection.");
+		// A new send's entry goes now; a resend's stays waiting until its delivery
+		// takes it over, or `restore` puts it back.
+		if (!replaced) restore();
+		return { cfg: found, restore };
+	}, [cfg, connection, pendingKey, setPendingSendsFor]);
+
 	const send = useCallback(
-		async (text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], providerSwitch?: ProviderSwitchInput) => {
+		async (text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], providerSwitch?: ProviderSwitchInput, requestedId?: string) => {
 			if (!pendingKey) throw new Error(NOT_PAIRED_ACTION_COPY);
+			const id = requestedId ?? clientMessageId();
 			// Before anything is reserved: a record written here that never reaches
 			// `pendingSends` would block the next send with nothing to resolve.
-			if (!cfg) throw new Error(offline);
-			const id = clientMessageId();
+			const { cfg, restore } = await connectionForSend({
+				id, draftText: excerptDraftText(text, excerpts), text, excerpts, kind: "send", state: "waiting",
+				hasAttachments: Boolean(attachments?.length || resources?.length),
+			});
 			let message = text;
 			let nativeAttachments = attachments;
-			if (attachments?.length) {
-				if (options?.reviewId && !sessionId.trim()) throw new Error("Attachments are unavailable until the worker session is linked.");
-				if (excerpts?.length && !options?.reviewId) {
-					await requireConfig(cfg, offline, (c) => requireConversationExcerptSupport(c, sessionId));
+			let saved: Awaited<ReturnType<typeof reservePendingSend>>;
+			try {
+				if (attachments?.length) {
+					if (options?.reviewId && !sessionId.trim()) throw new Error("Attachments are unavailable until the worker session is linked.");
+					if (excerpts?.length && !options?.reviewId) await requireConversationExcerptSupport(cfg, sessionId);
+					const paths = await stageConversationAttachments(cfg, sessionId, attachments);
+					message = withAttachmentReferences(message, paths);
+					if (!snapshot?.capabilities?.includes("images")) nativeAttachments = undefined;
 				}
-				const paths = await requireConfig(cfg, offline, (c) => stageConversationAttachments(c, sessionId, attachments));
-				message = withAttachmentReferences(message, paths);
-				if (!snapshot?.capabilities?.includes("images")) nativeAttachments = undefined;
+				saved = await reservePendingSend(pendingKey, {
+					id, draftText: excerptDraftText(text, excerpts), text: message, excerpts, hasAttachments: Boolean(attachments?.length || resources?.length), kind: "send",
+					...(providerSwitch ? { providerSwitch } : {}),
+				});
+			} catch (cause) {
+				restore();
+				throw cause;
 			}
-			const saved = await reservePendingSend(pendingKey, {
-				id, draftText: excerptDraftText(text, excerpts), text: message, excerpts, hasAttachments: Boolean(attachments?.length || resources?.length), kind: "send",
-				...(providerSwitch ? { providerSwitch } : {}),
-			});
 			await deliver({
 				...saved, text: attachments?.length || resources?.length ? message : saved.text,
 				state: "sending", attachments: nativeAttachments, resources,
 				restored: saved.id !== id,
-			});
+			}, cfg);
 			return saved.id;
 		},
-		[cfg, offline, options?.reviewId, sessionId, snapshot?.capabilities, deliver, pendingKey],
+		[connectionForSend, options?.reviewId, sessionId, snapshot?.capabilities, deliver, pendingKey],
 	);
 
 	const retrySend = useCallback(
@@ -496,112 +718,126 @@ export function useMobileConversation(
 	);
 
 	const discardSend = useCallback(async (id: string) => {
+		const discarded = pendingSends.find((item) => item.id === id);
 		if (pendingKey) await clearPendingSend(pendingKey, id);
 		setPendingSends((old) => old.filter((item) => item.id !== id));
-	}, [pendingKey]);
+		// Plain text only: one with files or quotes cannot come back whole.
+		if (discarded && !discarded.hasAttachments && !discarded.excerpts?.length) setDiscardedSend({ id, text: discarded.draftText });
+	}, [pendingKey, pendingSends]);
 	const acknowledgeSend = useCallback(async (id: string) => {
 		if (pendingKey) await clearPendingSend(pendingKey, id);
 		setCompletedRetry((current) => current?.id === id ? undefined : current);
 	}, [pendingKey]);
-	const steer = useCallback(async (text: string) => {
+	const steer = useCallback(async (text: string, requestedId?: string) => {
 		if (!pendingKey) throw new Error(NOT_PAIRED_ACTION_COPY);
-		if (!cfg) throw new Error(offline);
-		const id = clientMessageId();
-		const saved = await reservePendingSend(pendingKey, { id, draftText: text, text, hasAttachments: false, kind: "steer" });
-		await deliver({ ...saved, state: "sending", restored: saved.id !== id });
+		const id = requestedId ?? clientMessageId();
+		const { cfg, restore } = await connectionForSend({ id, draftText: text, text, hasAttachments: false, kind: "steer", state: "waiting" });
+		let saved: Awaited<ReturnType<typeof reservePendingSend>>;
+		try {
+			saved = await reservePendingSend(pendingKey, { id, draftText: text, text, hasAttachments: false, kind: "steer" });
+		} catch (cause) {
+			restore();
+			throw cause;
+		}
+		await deliver({ ...saved, state: "sending", restored: saved.id !== id }, cfg);
 		setActionCodes((old) => ({ ...old, steer: undefined }));
 		return saved.id;
-	}, [cfg, offline, pendingKey, deliver]);
+	}, [connectionForSend, pendingKey, deliver]);
 	const cancelQueuedTurn = useCallback(
-		(turnId: string) => runAction("queue", () => requireConfig(cfg, offline, (c) => cancelQueuedConversationTurn(c, sessionId, turnId))),
-		[cfg, offline, runAction, sessionId],
+		(turnId: string) => runAction("queue", () => withConnection((c) => cancelQueuedConversationTurn(c, sessionId, turnId))),
+		[withConnection, runAction, sessionId],
 	);
 	const promoteQueuedTurn = useCallback(
-		(turnId: string) => runAction("queue", () => requireConfig(cfg, offline, (c) => promoteQueuedConversationTurn(c, sessionId, turnId))),
-		[cfg, offline, runAction, sessionId],
+		(turnId: string) => runAction("queue", () => withConnection((c) => promoteQueuedConversationTurn(c, sessionId, turnId))),
+		[withConnection, runAction, sessionId],
 	);
 	const interrupt = useCallback(
-		() => runAction("interrupt", () => requireConfig(cfg, offline, (c) => options?.reviewId
+		() => runAction("interrupt", () => withConnection((c) => options?.reviewId
 			? interruptReviewerConversation(c, options.reviewId)
 			: interruptConversation(c, sessionId))),
-		[cfg, offline, options?.reviewId, runAction, sessionId],
+		[withConnection, options?.reviewId, runAction, sessionId],
 	);
 	const resolveApprovalAction = useCallback(
 		(requestId: string, decisionId: string) =>
-			runAction("approval", () => ignoreStaleApproval(() => requireConfig(cfg, offline, (c) => options?.reviewId
+			runAction("approval", () => ignoreStaleApproval(() => withConnection((c) => options?.reviewId
 				? resolveReviewerApproval(c, options.reviewId, requestId, decisionId)
 				: resolveApproval(c, sessionId, requestId, decisionId)))),
-		[cfg, offline, options?.reviewId, runAction, sessionId],
+		[withConnection, options?.reviewId, runAction, sessionId],
 	);
 	const resolveInputAction = useCallback(
 		(requestId: string, action: "accept" | "decline" | "cancel", content?: Record<string, unknown>) =>
-			runAction("input", () => requireConfig(cfg, offline, (c) => options?.reviewId
+			runAction("input", () => withConnection((c) => options?.reviewId
 				? resolveReviewerInput(c, options.reviewId, requestId, action, content)
 				: resolveInput(c, sessionId, requestId, action, content))),
-		[cfg, offline, options?.reviewId, runAction, sessionId],
+		[withConnection, options?.reviewId, runAction, sessionId],
 	);
 	const compact = useCallback(
-		() => runAction("compact", () => requireConfig(cfg, offline, (c) => compactConversation(c, sessionId))),
-		[cfg, offline, runAction, sessionId],
+		() => runAction("compact", () => withConnection((c) => compactConversation(c, sessionId))),
+		[withConnection, runAction, sessionId],
 	);
 	const rollback = useCallback(
-		(turnId: string) => runAction("rollback", () => requireConfig(cfg, offline, (c) => rollbackConversation(c, sessionId, turnId)), true),
-		[cfg, offline, runAction, sessionId],
+		(turnId: string) => runAction("rollback", () => withConnection((c) => rollbackConversation(c, sessionId, turnId)), true),
+		[withConnection, runAction, sessionId],
 	);
 	// The usage-limit notice shows these failures in place, not in the banner.
 	const retryTurn = useCallback(
-		(turnId: string) => runAction("retry", () => requireConfig(cfg, offline, (c) => retryConversationTurn(c, sessionId, turnId)), false, false),
-		[cfg, offline, runAction, sessionId],
+		(turnId: string) => runAction("retry", () => withConnection((c) => retryConversationTurn(c, sessionId, turnId)), false, false),
+		[withConnection, runAction, sessionId],
 	);
 	const setTurnAutoResume = useCallback(
 		(turnId: string, enabled: boolean) =>
-			runAction("autoResume", () => requireConfig(cfg, offline, (c) => setConversationTurnAutoResume(c, sessionId, turnId, enabled)), false, false),
-		[cfg, offline, runAction, sessionId],
+			runAction("autoResume", () => withConnection((c) => setConversationTurnAutoResume(c, sessionId, turnId, enabled)), false, false),
+		[withConnection, runAction, sessionId],
 	);
 	const editMessage = useCallback(
 		(turnId: string, text: string, clientMessageId: string) =>
-			runAction("edit", () => requireConfig(cfg, offline, (c) => editConversationMessage(c, sessionId, turnId, text, clientMessageId)), true, false),
-		[cfg, offline, runAction, sessionId],
+			runAction("edit", () => withConnection((c) => editConversationMessage(c, sessionId, turnId, text, clientMessageId)), true, false),
+		[withConnection, runAction, sessionId],
 	);
 	const chooseSettings = useCallback(
-		(settings: TurnSettings) => runAction("settings", () => requireConfig(cfg, offline, (c) => setConversationSettings(c, sessionId, settings))),
-		[cfg, offline, runAction, sessionId],
+		(settings: TurnSettings) => runAction("settings", () => withConnection((c) => setConversationSettings(c, sessionId, settings))),
+		[withConnection, runAction, sessionId],
 	);
 	const setConfigOption = useCallback(
 		(optionId: string, value: { value: string } | { enabled: boolean }) =>
 			runAction("config", async () => {
 				const harness = harnessRef.current;
-				const options = await requireConfig(cfg, offline, (c) => setConversationConfigOption(c, sessionId, optionId, value));
+				const options = await withConnection((c) => setConversationConfigOption(c, sessionId, optionId, value));
 				// An agent switch during the request leaves these options the previous
 				// agent's: neither shown nor remembered for the new one.
 				if (harnessRef.current !== harness) return options;
-				// The provider's own post-change catalog: a load still in flight is older.
+				// The provider's own post-change catalog, kept for its conversation.
+				turnOptionsCache.set(cacheKey, { models, configOptions: options });
+				rememberTurnOptions(cacheKey, { models, configOptions: options }, harness);
+				// The screen moved to another conversation (it stays mounted across
+				// them): these options are not that one's to show.
+				if (cacheKeyRef.current !== cacheKey) return options;
+				// A load still in flight is older.
 				turnOptionsRequest.current++;
 				setConfigOptions(options);
-				turnOptionsCache.set(cacheKey, { models, configOptions: options });
-				rememberTurnOptions(cacheKey, { models, configOptions: options }, harnessRef.current);
 				if (options.length) turnOptionsLoaded.current = true;
 				return options;
 			}),
-		[cacheKey, cfg, offline, models, runAction, sessionId],
+		[cacheKey, withConnection, models, runAction, sessionId],
 	);
 	const reloadMcp = useCallback(
 		async () => {
-			await runAction("mcp", () => requireConfig(cfg, offline, (c) => reloadMcpServers(c, sessionId)));
+			await runAction("mcp", () => withConnection((c) => reloadMcpServers(c, sessionId)));
 			skillsCache.delete(cacheKey);
-			setSkills([]);
+			setReportedSkills({ skills: NO_SKILLS });
 		},
-		[cacheKey, cfg, offline, runAction, sessionId],
+		[cacheKey, withConnection, runAction, sessionId],
 	);
 	const rename = useCallback(
-		(title: string) => runAction("rename", () => requireConfig(cfg, offline, (c) => setConversationTitle(c, sessionId, title))),
-		[cfg, offline, runAction, sessionId],
+		(title: string) => runAction("rename", () => withConnection((c) => setConversationTitle(c, sessionId, title))),
+		[withConnection, runAction, sessionId],
 	);
 
 	return {
 		snapshot,
+		liveReplies,
+		saved: savedShown && pages[0] !== undefined && pages[0] === savedPage.current,
 		loading,
-		refreshing,
 		loadingOlder,
 		error,
 		unavailable,
@@ -610,6 +846,7 @@ export function useMobileConversation(
 		skills,
 		pendingSends,
 		completedRetry,
+		discardedSend,
 		pendingActions,
 		actionError,
 		actionErrors,
@@ -638,11 +875,6 @@ export function useMobileConversation(
 		reloadMcp,
 		rename,
 	};
-}
-
-async function requireConfig<T>(cfg: ServerConfig | null, offline: string, action: (cfg: ServerConfig) => Promise<T>): Promise<T> {
-	if (!cfg) throw new Error(offline || NOT_PAIRED_ACTION_COPY);
-	return action(cfg);
 }
 
 export function clientMessageId(): string {

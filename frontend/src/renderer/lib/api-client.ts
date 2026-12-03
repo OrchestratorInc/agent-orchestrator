@@ -7,6 +7,7 @@ import { IS_DEV } from "./is-dev";
 import { captureRendererEvent } from "./telemetry";
 import { captureApiErrorToSentry } from "./sentry";
 import { markApiError, withApiErrorOwnership } from "./reported-errors";
+import { errorIdOf, type ErrorId } from "../../../../packages/shared/telemetry/error-id";
 
 function devApiBaseUrl(): string {
 	return typeof window === "undefined" ? "http://127.0.0.1:3001" : window.location.origin;
@@ -106,6 +107,7 @@ const ROUTE_TEMPLATES = [
 	"/api/v1/agents/readiness",
 	"/api/v1/agents/readiness/ensure",
 	"/api/v1/agents/{agent}/auth",
+	"/api/v1/agents/{agent}/endpoint",
 	"/api/v1/agents/{agent}/auth/operations",
 	"/api/v1/agents/{agent}/auth/operations/{operationId}",
 	"/api/v1/agents/{agent}/auth/operations/{operationId}/code",
@@ -136,12 +138,19 @@ const ROUTE_TEMPLATES = [
 	"/api/v1/agents/{agent}/models",
 	"/api/v1/agents/{agent}/models/refresh",
 	"/api/v1/agents/{agent}/probe",
+	"/api/v1/agents/{agent}/skills",
 	"/api/v1/agents/{agent}/verify",
 	"/api/v1/desktop/sessions/{sessionId}/workspace",
 	"/api/v1/events",
 	"/api/v1/import",
 	"/api/v1/imports/prepare-git",
 	"/api/v1/imports/validate",
+	"/api/v1/approvals",
+	"/api/v1/approvals/stream",
+	"/api/v1/approvals/{id}/decision",
+	"/api/v1/approvals/audit",
+	"/api/v1/approvals/policy",
+	"/api/v1/approvals/sites",
 	"/api/v1/notifications",
 	"/api/v1/notifications/{id}",
 	"/api/v1/notifications/read-all",
@@ -163,6 +172,10 @@ const ROUTE_TEMPLATES = [
 	"/api/v1/prs/{id}/comments",
 	"/api/v1/prs/{id}/attachment-access",
 	"/api/v1/sessions",
+	"/api/v1/sessions/background-tasks",
+	"/api/v1/sessions/{sessionId}/background-tasks",
+	"/api/v1/sessions/{sessionId}/background-tasks/{taskId}/output",
+	"/api/v1/sessions/{sessionId}/background-tasks/{taskId}/stop",
 	"/api/v1/sessions/{sessionId}",
 	"/api/v1/sessions/{sessionId}/activity",
 	"/api/v1/sessions/{sessionId}/exit-agent",
@@ -270,6 +283,10 @@ const EXPECTED_API_ERROR_CODES = new Set([
 	"HOST_IDENTITY_UNVERIFIED",
 	"CODEX_ACCOUNT_MANAGEMENT_UNAVAILABLE",
 	"SHELL_TERMINAL_NOT_FOUND",
+	// A page or pull request its host would not return to a link hover. The
+	// daemon keeps these 502s out of its own Sentry too.
+	"LINK_PREVIEW_FETCH_FAILED",
+	"PR_PREVIEW_FETCH_FAILED",
 ]);
 
 // Conversation probes that 409 while the chat controller is not ready.
@@ -280,6 +297,9 @@ const EXPECTED_PROBE_CONFLICTS = new Set([
 	"GET /api/v1/sessions/:id/conversation/config-options",
 	"GET /api/v1/sessions/:id/conversation/models",
 	"GET /api/v1/sessions/:id/conversation/skills",
+	// A remote host older than the new chat page's skill scan answers 404; the
+	// page keeps the list a session last reported.
+	"GET /api/v1/agents/:id/skills",
 ]);
 
 function expectedProbeConflict(operation: string, status?: number): boolean {
@@ -293,6 +313,7 @@ function reportApiError(
 	status?: number,
 	code?: string,
 	requestId?: string,
+	message?: string,
 ): void {
 	const key = `${operation}|${category}|${status ?? ""}`;
 	const now = Date.now();
@@ -306,7 +327,7 @@ function reportApiError(
 		error_code: code,
 	});
 	if (category !== "daemon_unavailable" && !(status !== undefined && status >= 400 && status < 500 && EXPECTED_PROBE_CONFLICTS.has(operation))) {
-		captureApiErrorToSentry(operation, category, status, code, requestId);
+		captureApiErrorToSentry(operation, category, status, code, requestId, message);
 	}
 }
 
@@ -315,9 +336,11 @@ function reportApiError(
 async function reportResponseError(operation: string, response: Response): Promise<void> {
 	let code: string | undefined;
 	let requestId: string | undefined;
+	let message: string | undefined;
 	try {
 		const body = (await response.clone().json()) as Partial<components["schemas"]["APIError"]>;
 		if (typeof body?.code === "string" && body.code !== "") code = body.code;
+		if (typeof body?.message === "string") message = body.message;
 		if (typeof body?.requestId === "string" && body.requestId !== "") requestId = body.requestId;
 	} catch {
 		// Non-JSON or empty body: fall back to status-only classification.
@@ -328,6 +351,7 @@ async function reportResponseError(operation: string, response: Response): Promi
 		response.status,
 		code,
 		requestId,
+		message,
 	);
 }
 
@@ -478,6 +502,14 @@ export function apiErrorCode(error: unknown): string | undefined {
 		if (typeof body.code === "string" && body.code !== "") return body.code;
 	}
 	return undefined;
+}
+
+/**
+ * The error ID from the daemon's error envelope, or from an error thrown with
+ * that envelope as its cause: the ten digits naming the place and cause.
+ */
+export function apiErrorId(error: unknown): ErrorId | undefined {
+	return errorIdOf(error);
 }
 
 /** Structured recovery metadata from the daemon's stable error envelope. */

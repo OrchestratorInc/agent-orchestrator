@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/gitworktree"
@@ -151,7 +152,7 @@ func TestCancelledClaimedPreparationAccountsForPartialWorkspace(t *testing.T) {
 		{name: "clean worktree is removed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			m, st, _ := newChatManager(&recordingLauncher{})
+			m, st, _ := newChatManager(t, &recordingLauncher{})
 			workspace := &cancelledClaimedWorkspace{fakeWorkspace: m.workspace.(*fakeWorkspace),
 				entered: make(chan struct{}), release: make(chan struct{}), destroyErr: tc.destroyErr}
 			m.workspace = workspace
@@ -373,7 +374,7 @@ func TestTaskPreparationSerializesWorkspaceCreationPerProject(t *testing.T) {
 }
 
 func TestAsyncPreparedSpawnAnswersWhilePreparationOwnsWorkspaceGate(t *testing.T) {
-	m, st, _ := newChatManager(&recordingLauncher{})
+	m, st, _ := newChatManager(t, &recordingLauncher{})
 	ws := &blockedPreparationWorkspace{
 		fakeWorkspace: m.workspace.(*fakeWorkspace),
 		firstEntered:  make(chan struct{}), secondEntered: make(chan struct{}), releaseFirst: make(chan struct{}),
@@ -770,7 +771,7 @@ func TestCancelTaskPreparationCanRetryAfterCleanupFailure(t *testing.T) {
 
 func TestClaimedPreparationRollsBackWhenChatQueueFails(t *testing.T) {
 	launcher := &recordingLauncher{queueErr: errors.New("queue unavailable")}
-	m, st, _ := newChatManager(launcher)
+	m, st, _ := newChatManager(t, launcher)
 	m.runBackground = func(work func()) { work() }
 	ws := m.workspace.(*fakeWorkspace)
 
@@ -817,6 +818,49 @@ func TestTaskPreparationExpires(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 	t.Fatal("preparation did not expire")
+}
+
+func TestTaskPreparationRenewalDelaysExpiry(t *testing.T) {
+	// Fake time: expiry fires only when the bubble's clock passes the TTL.
+	synctest.Test(t, func(t *testing.T) {
+		m, st, _, _ := newManager()
+		m.runBackground = func(work func()) { work() }
+		m.taskPreparationTTL = time.Minute
+
+		token, err := m.PrepareTaskWorkspace(context.Background(), st.projects["mer"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		active := func() bool {
+			m.taskPreparationsMu.Lock()
+			defer m.taskPreparationsMu.Unlock()
+			_, ok := m.taskPreparations[token]
+			return ok
+		}
+		// Renewed just before each expiry, it outlives several TTLs.
+		for range 5 {
+			time.Sleep(m.taskPreparationTTL - time.Second)
+			m.RenewTaskPreparation(token)
+			synctest.Wait()
+			if !active() {
+				t.Fatal("a renewed preparation expired")
+			}
+		}
+		// Left alone, it expires one TTL after the last renewal.
+		time.Sleep(m.taskPreparationTTL - time.Second)
+		synctest.Wait()
+		if !active() {
+			t.Fatal("preparation expired before a full TTL since the last renewal")
+		}
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		if active() {
+			t.Fatal("preparation did not expire after renewals stopped")
+		}
+		// Renewing a token that is gone does nothing.
+		m.RenewTaskPreparation(token)
+		m.RenewTaskPreparation("unknown")
+	})
 }
 
 func TestTaskPreparationExpiryDeletesUnmodifiedBranch(t *testing.T) {

@@ -4,9 +4,9 @@ import {
 	sessionWorkspaceReady,
 	attentionZone,
 	canArchiveWorkerSession,
-	canonicalTrackerIssueId,
 	findProjectOrchestrator,
 	newestActiveOrchestrator,
+	orchestratorAgentSettingChanged,
 	orchestratorHealth,
 	sessionAgentExited,
 	sessionCueTargetAvailable,
@@ -21,6 +21,7 @@ import {
 	primaryPR,
 	sessionArtifacts,
 	sortedPRs,
+	trackerIssueLink,
 	type AttentionZone,
 	type PRState,
 	type PullRequestFacts,
@@ -30,11 +31,107 @@ import {
 	type WorkspaceSummary,
 } from "./workspace";
 
-describe("canonicalTrackerIssueId", () => {
-	it("keeps provider-prefixed intake ids and rejects manual task titles", () => {
-		expect(canonicalTrackerIssueId("github:acme/project#42")).toBe("github:acme/project#42");
-		expect(canonicalTrackerIssueId("Fix fallback renderer")).toBeUndefined();
-		expect(canonicalTrackerIssueId(undefined)).toBeUndefined();
+describe("trackerIssueLink", () => {
+	it.each([
+		["acme/project#42", "https://github.com/acme/project.git", "https://github.com/acme/project/issues/42", "acme/project", 42],
+		["https://github.com/acme/project/issues/42", undefined, "https://github.com/acme/project/issues/42", "acme/project", 42],
+		["https://gitlab.com/group/sub/repo/-/issues/7", undefined, "https://gitlab.com/group/sub/repo/-/issues/7", "group/sub/repo", 7],
+		["acme/project#42", "git@github.com:acme/project.git", "https://github.com/acme/project/issues/42", "acme/project", 42],
+		["group/sub/repo#7", "https://gitlab.com:8443/group/sub/repo.git", "https://gitlab.com:8443/group/sub/repo/-/issues/7", "group/sub/repo", 7],
+	])("links manual issue %s with repository %s", (issueId, repository, url, repo, number) => {
+		expect(trackerIssueLink(issueId, repository)).toEqual({ number, repo, url });
+	});
+
+	it.each([
+		["group/repo#7", "https://gitlab.com/group/repo.git", undefined, "https://gitlab.com/group/repo/-/issues/7"],
+		["group/sub/repo#7", "git@gitlab.com:group/sub/repo.git", undefined, "https://gitlab.com/group/sub/repo/-/issues/7"],
+		["other/sub/repo#7", "http://gitlab.local:8080/group/repo.git", "gitlab", "http://gitlab.local:8080/other/sub/repo/-/issues/7"],
+		["team/app#5", "https://acme.ghe.com/team/app.git", undefined, "https://acme.ghe.com/team/app/issues/5"],
+		["team/app#5", "https://code.acme.test:8443/team/app.git", "github", "https://code.acme.test:8443/team/app/issues/5"],
+		["team/app#5", "https://code.example.com/team/app.git", undefined, undefined],
+		["team/app#5", undefined, undefined, undefined],
+		["team/app#5", "https://github.com/team/app.git", undefined, "https://github.com/team/app/issues/5"],
+	] as const)("resolves typed issue %s with repository %s and provider %s", (issueId, repository, provider, url) => {
+		expect(trackerIssueLink(issueId, repository, provider)?.url).toBe(url);
+	});
+
+	it.each(["42", "#42"])("leaves bare number %s unlinked even with a repository", (issueId) => {
+		expect(trackerIssueLink(issueId, "https://github.com/acme/project.git", "github")).toBeUndefined();
+	});
+
+	it.each([
+		["https://example.com/acme/project/issues/42", undefined],
+		["https://example.com/acme/project/issues/42", "https://github.com/acme/project.git"],
+		["https://gitlab.local:8443/group/repo/-/issues/7", undefined],
+		["https://gitlab.local:8443/group/repo/-/issues/7", "https://gitlab.local/group/repo.git"],
+		["https://github.com/acme/project/-/issues/42", undefined],
+		["https://gitlab.com/group/repo/issues/7", undefined],
+	])("leaves issue URL %s unlinked with repository %s", (issueId, repository) => {
+		expect(trackerIssueLink(issueId, repository, "gitlab")).toBeUndefined();
+	});
+
+	it("links an issue URL on the project's own self-hosted forge", () => {
+		expect(trackerIssueLink("https://gitlab.local:8443/group/repo/-/issues/7", "https://gitlab.local:8443/group/repo.git", "gitlab")).toEqual({
+			number: 7,
+			repo: "group/repo",
+			url: "https://gitlab.local:8443/group/repo/-/issues/7",
+		});
+	});
+
+	it("uses the known web origin for an SSH port", () => {
+		expect(trackerIssueLink("acme/project#42", "ssh://git@github.com:22/acme/project.git")?.url).toBe("https://github.com/acme/project/issues/42");
+	});
+
+	it("keeps an explicit HTTP browser origin", () => {
+		expect(trackerIssueLink("acme/project#42", "http://gitlab.com:8080/acme/project.git")?.url).toBe("http://gitlab.com:8080/acme/project/-/issues/42");
+	});
+
+	it.each(["https://bitbucket.org/acme/project.git", "https://code.example.com/acme/project.git"])("leaves an unproven browser origin unlinked: %s", (repository) => {
+		expect(trackerIssueLink("acme/project#42", repository)).toBeUndefined();
+	});
+
+	it("leaves a self-hosted SSH browser port unresolved", () => {
+		expect(trackerIssueLink("acme/project#42", "ssh://git@gitlab.local:2222/acme/project.git", "gitlab")).toBeUndefined();
+	});
+
+	it("uses explicit provider metadata for a self-hosted repository", () => {
+		expect(trackerIssueLink("acme/project#42", "https://code.example.com:8443/acme/project.git", "gitlab")?.url).toBe("https://code.example.com:8443/acme/project/-/issues/42");
+	});
+
+	it.each([
+		["github:acme/project#42", { number: 42, repo: "acme/project", url: "https://github.com/acme/project/issues/42" }],
+		["github:acme/.github#3", { number: 3, repo: "acme/.github", url: "https://github.com/acme/.github/issues/3" }],
+		["gitlab:group/sub/repo#7", { number: 7, repo: "group/sub/repo", url: "https://gitlab.com/group/sub/repo/-/issues/7" }],
+		[
+			"github:team/app#12@acme.ghe.com",
+			{ number: 12, repo: "team/app", url: "https://acme.ghe.com/team/app/issues/12" },
+		],
+		[
+			"gitlab:group/repo#7@gitlab.local:8443",
+			{ number: 7, repo: "group/repo", url: "https://gitlab.local:8443/group/repo/-/issues/7" },
+		],
+	])("links intake id %s to its forge page", (issueId, link) => {
+		expect(trackerIssueLink(issueId)).toEqual({ ...link, intake: true });
+	});
+
+	it.each([
+		undefined,
+		"Fix fallback renderer",
+		"42",
+		"github:42",
+		"github:acme/project#0",
+		"github:acme/project/extra#42",
+		"github:acme/project#42@acme.ghe.com/path",
+		"gitlab:repo#7",
+		"gitlab:group/repo#7@evil.example/path",
+		"github:acme/project#42 extra",
+		"https://github.com/acme/project/issues/0",
+		"https://user:password@github.com/acme/project/issues/42",
+		"javascript://github.com/acme/project/issues/42",
+		"github:acme/..#42",
+		"github:acme/project#9007199254740992",
+	])("leaves %s unlinked", (issueId) => {
+		expect(trackerIssueLink(issueId)).toBeUndefined();
 	});
 });
 
@@ -280,47 +377,70 @@ describe("sessionNeedsAttention", () => {
 });
 
 describe("orchestratorHealth", () => {
-	it("reports restart_needed when the configured orchestrator agent differs from the newest active orchestrator", () => {
-		const older = sessionWith({
-			id: "skills-1",
+	const orchestratorWith = (overrides: Partial<WorkspaceSession>) =>
+		sessionWith({
+			id: "skills-orchestrator",
 			kind: "orchestrator",
-			provider: "codex",
-			status: "working",
-			createdAt: "2026-01-01T00:00:00Z",
-			updatedAt: "2026-01-01T00:00:00Z",
-		});
-		const newest = sessionWith({
-			id: "skills-2",
-			kind: "orchestrator",
-			provider: "claude-code",
 			status: "working",
 			createdAt: "2026-01-02T00:00:00Z",
 			updatedAt: "2026-01-02T00:00:00Z",
+			...overrides,
 		});
+	const project = (sessions: WorkspaceSession[], orchestratorAgent: WorkspaceSummary["orchestratorAgent"] = "codex"): WorkspaceSummary => ({
+		id: "skills",
+		name: "skills",
+		path: "/tmp/skills",
+		orchestratorAgent,
+		sessions,
+	});
 
-		expect(
-			orchestratorHealth({
-				id: "skills",
-				name: "skills",
-				path: "/tmp/skills",
-				orchestratorAgent: "codex",
-				sessions: [older, newest],
-			}),
-		).toEqual({
+	it("reports duplicates before anything else", () => {
+		const older = orchestratorWith({ id: "skills-1", provider: "codex", createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z" });
+		const newest = orchestratorWith({ id: "skills-2", provider: "claude-code", roleAgent: "codex" });
+		expect(orchestratorHealth(project([older, newest]))).toEqual({
 			state: "duplicates",
 			message:
 				"Multiple orchestrators are active. The newest one is used; stale ones will be cleaned up on daemon reconcile.",
 		});
+	});
 
-		expect(
-			orchestratorHealth({
-				id: "skills",
-				name: "skills",
-				path: "/tmp/skills",
-				orchestratorAgent: "codex",
-				sessions: [newest],
-			}).state,
-		).toBe("restart_needed");
+	it("is ok after the orchestrator was switched to another agent", () => {
+		// The project still names Codex; the user switched its orchestrator to Claude Code.
+		expect(orchestratorHealth(project([orchestratorWith({ provider: "claude-code", roleAgent: "codex" })]))).toEqual({ state: "ok" });
+	});
+
+	it("is ok for an orchestrator from before the daemon recorded its role agent", () => {
+		expect(orchestratorHealth(project([orchestratorWith({ provider: "claude-code" })]))).toEqual({ state: "ok" });
+	});
+
+	it("is ok when the setting changed to the agent the orchestrator already runs", () => {
+		expect(orchestratorHealth(project([orchestratorWith({ provider: "claude-code", roleAgent: "codex" })], "claude-code"))).toEqual({ state: "ok" });
+	});
+
+	it("reports a setting changed after the orchestrator's agent was chosen, without pressing for a restart", () => {
+		const health = orchestratorHealth(project([orchestratorWith({ provider: "codex", roleAgent: "codex" })], "claude-code"));
+		expect(health).toEqual({
+			state: "agent_setting_changed",
+			message:
+				"This project's orchestrator agent is now Claude Code. The running orchestrator stays on Codex; a restart starts a new one on Claude Code.",
+		});
+	});
+});
+
+describe("orchestratorAgentSettingChanged", () => {
+	it("never reads the running agent alone as drift", () => {
+		expect(orchestratorAgentSettingChanged({ orchestratorAgent: "codex" }, { provider: "claude-code" })).toBe(false);
+		expect(orchestratorAgentSettingChanged({ orchestratorAgent: "codex" }, { provider: "claude-code", roleAgent: "codex" })).toBe(false);
+	});
+
+	it("reads a later change to the setting as drift until the orchestrator runs that agent", () => {
+		expect(orchestratorAgentSettingChanged({ orchestratorAgent: "goose" }, { provider: "claude-code", roleAgent: "codex" })).toBe(true);
+		expect(orchestratorAgentSettingChanged({ orchestratorAgent: "goose" }, { provider: "goose", roleAgent: "codex" })).toBe(false);
+	});
+
+	it("reports nothing without a configured agent or an orchestrator", () => {
+		expect(orchestratorAgentSettingChanged({}, { provider: "claude-code", roleAgent: "codex" })).toBe(false);
+		expect(orchestratorAgentSettingChanged({ orchestratorAgent: "codex" }, undefined)).toBe(false);
 	});
 });
 

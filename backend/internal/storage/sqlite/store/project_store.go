@@ -203,21 +203,56 @@ func (s *Store) ListProjects(ctx context.Context) ([]domain.ProjectRecord, error
 // config for an active project. It returns ok=false when the project is missing
 // or archived.
 func (s *Store) UpdateProjectSettings(ctx context.Context, id, displayName string, config domain.ProjectConfig) (bool, error) {
-	encodedConfig, err := marshalProjectConfig(config)
-	if err != nil {
-		return false, err
-	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	rows, err := s.qw.UpdateProjectSettings(ctx, gen.UpdateProjectSettingsParams{
-		ID:          domain.ProjectID(id),
-		DisplayName: displayName,
-		Config:      encodedConfig,
+	var updated bool
+	err := s.inTx(ctx, "update project settings", func(q *gen.Queries) error {
+		if err := preserveChatOrchestratorSelection(ctx, q, domain.ProjectID(id), &config); err != nil {
+			return err
+		}
+		encodedConfig, err := marshalProjectConfig(config)
+		if err != nil {
+			return err
+		}
+		rows, err := q.UpdateProjectSettings(ctx, gen.UpdateProjectSettingsParams{
+			ID: domain.ProjectID(id), DisplayName: displayName, Config: encodedConfig,
+		})
+		updated = rows > 0
+		return err
 	})
-	if err != nil {
-		return false, fmt.Errorf("update project settings %s: %w", id, err)
-	}
-	return rows > 0, nil
+	return updated, err
+}
+
+// FillProjectRoleAgents gives agent to the project's worker and orchestrator
+// roles that name none, in one transaction so a concurrent settings save is
+// never overwritten. Roles that already name an agent are kept. It returns the
+// stored row and whether anything changed.
+func (s *Store) FillProjectRoleAgents(ctx context.Context, id string, agent domain.AgentHarness) (domain.ProjectRecord, bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	var row domain.ProjectRecord
+	var changed bool
+	err := s.inTx(ctx, "fill project role agents", func(q *gen.Queries) error {
+		stored, err := q.GetProject(ctx, domain.ProjectID(id))
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		row = projectRowFromGen(stored)
+		if !row.ArchivedAt.IsZero() || !row.Config.FillRoleAgents(agent) {
+			return nil
+		}
+		config, err := marshalProjectConfig(row.Config)
+		if err != nil {
+			return err
+		}
+		rows, err := q.UpdateProjectSettings(ctx, gen.UpdateProjectSettingsParams{ID: domain.ProjectID(id), DisplayName: row.DisplayName, Config: config})
+		changed = rows > 0
+		return err
+	})
+	return row, changed, err
 }
 
 // CountProjectsIncludingArchived returns all registry rows, including projects

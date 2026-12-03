@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -117,6 +118,72 @@ func TestSettledRediscoveryWaitsForTheFloorBetweenReads(t *testing.T) {
 	now = now.Add(time.Hour)
 	if svc.claimSettledRediscovery("cursor", "", false) {
 		t.Fatal("a non-settled failure was rediscovered on read")
+	}
+}
+
+// The floor runs from the end of a read's rediscovery, not its start. A run
+// slower than the views' 3 s poll must not be followed at once by another one
+// started by the poll that sees its result, or open views would keep the CLI
+// running every floor.
+func TestSlowSettledRediscoveryIsNotRestartedByTheNextPoll(t *testing.T) {
+	discoverer := &blockingSubsequentModelDiscoverer{
+		fakeModelDiscoverer: successfulModelDiscoverer(),
+		started:             make(chan struct{}),
+		release:             make(chan struct{}),
+	}
+	discoverer.err = errors.New("cursor model discovery: exit status 1: Error: Authentication required. Run 'agent login'")
+	svc := newService([]agentregistry.HarnessAgent{harnessAgent("cursor", "Cursor", nil)}, &fakeModelCache{}, discoverer)
+	var clockMu sync.Mutex
+	now := time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)
+	svc.now = func() time.Time { clockMu.Lock(); defer clockMu.Unlock(); return now }
+	advance := func(d time.Duration) { clockMu.Lock(); now = now.Add(d); clockMu.Unlock() }
+	if _, err := svc.Models(context.Background(), "cursor", "", true); err != nil {
+		t.Fatal(err)
+	}
+	read := func() ports.AgentModelCatalog {
+		t.Helper()
+		got, err := svc.Models(context.Background(), "cursor", "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := read(); got.RefreshState != "refreshing" {
+		t.Fatalf("first read reports %q, want refreshing", got.RefreshState)
+	}
+	<-discoverer.started
+	// The rediscovery outlasts the floor; polls meanwhile keep reporting it.
+	advance(modelCatalogSettledReadFloor + 2*time.Second)
+	if got := read(); got.RefreshState != "refreshing" {
+		t.Fatalf("poll during the rediscovery reports %q, want refreshing", got.RefreshState)
+	}
+	close(discoverer.release)
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		svc.modelCallMu.Lock()
+		running := len(svc.modelCalls) > 0
+		svc.modelCallMu.Unlock()
+		if !running && discoverer.discoverCalls.Load() == 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("rediscovery did not finish: %d discoveries", discoverer.discoverCalls.Load())
+		}
+		time.Sleep(time.Millisecond)
+	}
+	// The next poll, 3 s later, sees the failure and stops polling.
+	advance(3 * time.Second)
+	if got := read(); got.RefreshState == "refreshing" {
+		t.Fatal("the poll after a slow rediscovery started another one")
+	}
+	time.Sleep(20 * time.Millisecond)
+	if got := discoverer.discoverCalls.Load(); got != 2 {
+		t.Fatalf("discoveries = %d, want 2", got)
+	}
+	// A floor after the run ended, a read rediscovers again.
+	advance(modelCatalogSettledReadFloor)
+	if got := read(); got.RefreshState != "refreshing" {
+		t.Fatalf("read a floor after the run reports %q, want refreshing", got.RefreshState)
 	}
 }
 

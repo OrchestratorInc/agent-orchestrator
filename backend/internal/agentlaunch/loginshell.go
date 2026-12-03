@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
 )
 
 // A login shell runs the user's startup files after AO pins its ao first on
@@ -36,7 +38,8 @@ const bashEnvWrapper = "# Written by Orchestrator: runs your BASH_ENV, then keep
 // pinned PATH first in zsh and bash once the user's startup files have run.
 // configured and getenv supply the user's own ZDOTDIR, BASH_ENV and
 // PROMPT_COMMAND, which still run. It returns nil on Windows.
-func LoginShellEnv(path string, getenv func(string) string, configured map[string]string, dataDir string) (map[string]string, error) {
+func LoginShellEnv(path string, getenv func(string) string, configured map[string]string, dataDir string) (_ map[string]string, err error) {
+	defer func() { err = atPlace(errid.AgentlaunchLoginShellEnvBuildCauses, err) }()
 	if runtime.GOOS == "windows" {
 		return nil, nil
 	}
