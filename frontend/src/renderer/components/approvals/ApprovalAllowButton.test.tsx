@@ -125,6 +125,30 @@ describe("ApprovalAllowButton", () => {
 		expect(result.current.mode).toBe("every-submit");
 	});
 
+	it("a later save that fails does not hide an earlier one that succeeded", async () => {
+		const { result } = renderHook(() => useSessionApprovalMode("ao-1"));
+		await waitFor(() => expect(result.current.mode).toBe("risky"));
+		let finishFirst = () => {};
+		api.setApprovalMode
+			.mockImplementationOnce(
+				(_session: string, mode: ApprovalMode) =>
+					new Promise((resolve) => (finishFirst = () => resolve({ mode, defaultMode: "risky", sites: [] }))),
+			)
+			.mockImplementationOnce(async () => {
+				throw new Error("offline");
+			});
+		let first!: Promise<unknown>;
+		await act(async () => {
+			first = result.current.choose("every-submit");
+			await result.current.choose("off");
+		});
+		await act(async () => {
+			finishFirst();
+			await first;
+		});
+		expect(result.current.mode).toBe("every-submit");
+	});
+
 	it("'Don't ask again' turns this session's approvals off and approves the waiting action", async () => {
 		const onDecide = vi.fn();
 		render(<ApprovalAllowButton request={request()} onDecide={onDecide} busy={false} />);

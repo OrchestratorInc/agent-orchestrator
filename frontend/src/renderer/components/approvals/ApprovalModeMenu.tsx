@@ -22,9 +22,11 @@ export function useSessionApprovalMode(sessionId: string, hostId?: string, enabl
 	const [reads, setReads] = useState(0);
 	// Only the newest read may set the mode, and a save that succeeds sets it
 	// and voids every read still in flight, so a read that started before the
-	// save landed cannot put back the older mode. A newer save outranks an older one.
+	// save landed cannot put back the older mode. A newer successful save
+	// outranks an older one; a save that fails changes nothing.
 	const latestRead = useRef(0);
 	const latestSave = useRef(0);
+	const appliedSave = useRef(0);
 	useEffect(() => {
 		if (!enabled) return;
 		let cancelled = false;
@@ -43,7 +45,8 @@ export function useSessionApprovalMode(sessionId: string, hostId?: string, enabl
 		const ticket = ++latestSave.current;
 		return setApprovalMode(sessionId, next, queryClient, hostId).then(
 			(policy) => {
-				if (ticket === latestSave.current) {
+				if (ticket > appliedSave.current) {
+					appliedSave.current = ticket;
 					latestRead.current++;
 					setMode(policy.mode);
 				}
