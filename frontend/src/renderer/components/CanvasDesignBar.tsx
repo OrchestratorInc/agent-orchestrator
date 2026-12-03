@@ -31,11 +31,12 @@ export function CanvasDesignBar({ element, onChange }: { element: PickedElement;
 			<ColorControl label={t("canvas.design.textColor")} value={element.style.color} onPick={(color) => onChange({ style: { color } })} />
 			<ColorControl label={t("canvas.design.fill")} value={element.style["background-color"]} onPick={(color) => onChange({ style: { "background-color": color } })} />
 			<Select value={familyValue} onValueChange={(value) => value !== PAGE_FONT && onChange({ style: { "font-family": value } })}>
-				<SelectTrigger aria-label={t("canvas.design.font")} className="h-7 max-w-28 px-2 text-xs" size="sm">
+				<SelectTrigger aria-label={t("canvas.design.font")} className="h-control-md max-w-32 px-2.5" data-field="compact" size="sm">
 					<SelectValue />
 				</SelectTrigger>
 				<SelectContent>
-					<SelectItem value={PAGE_FONT}>{firstFontFamily(pageFamily) || t("canvas.design.pageFont")}</SelectItem>
+					{/* The page's own font, unless it is one of the presets below. */}
+					{familyValue === PAGE_FONT ? <SelectItem value={PAGE_FONT}>{firstFontFamily(pageFamily) || t("canvas.design.pageFont")}</SelectItem> : null}
 					{DESIGN_FONTS.map((font) => (
 						<SelectItem key={font.value} value={font.value}>
 							<span style={{ fontFamily: font.value }}>{font.label}</span>
@@ -45,7 +46,7 @@ export function CanvasDesignBar({ element, onChange }: { element: PickedElement;
 			</Select>
 			<SizeControl label={t("canvas.design.size")} value={pxNumber(element.style["font-size"])} onCommit={(size) => onChange({ style: { "font-size": `${size}px` } })} />
 			<Select value={(DESIGN_WEIGHTS as readonly string[]).includes(weight) ? weight : "400"} onValueChange={(value) => onChange({ style: { "font-weight": value } })}>
-				<SelectTrigger aria-label={t("canvas.design.weight")} className="h-7 px-2 text-xs" size="sm">
+				<SelectTrigger aria-label={t("canvas.design.weight")} className="h-control-md px-2.5" data-field="compact" size="sm">
 					<SelectValue />
 				</SelectTrigger>
 				<SelectContent>
@@ -109,7 +110,7 @@ function SizeControl({ label, value, onCommit }: { label: string; value: number 
 			<TooltipTrigger asChild>
 				<Input
 					aria-label={label}
-					className="h-7 w-14 px-2 text-xs tabular-nums"
+					className="h-control-md w-14 px-2 tabular-nums" data-field="compact"
 					inputMode="numeric"
 					max={MAX_SIZE}
 					min={MIN_SIZE}
@@ -161,6 +162,7 @@ function TextControl({ text, onSave }: { text: string; onSave: (text: string) =>
 					aria-label={t("canvas.design.editText")}
 					autoFocus
 					className="field-sizing-content max-h-40 min-h-16 w-full resize-none rounded-(--radius-control) bg-input/50 px-2 py-1.5 text-sm text-foreground outline-none"
+						data-field="textarea"
 					onChange={(event) => setDraft(event.target.value)}
 					onKeyDown={(event) => {
 						if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
