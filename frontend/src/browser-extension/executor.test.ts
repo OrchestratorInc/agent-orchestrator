@@ -886,6 +886,30 @@ describe("Executor", () => {
 		expect(await run("get", { property: "title" })).toBeDefined();
 	});
 
+	it("reports a held-back trusted Enter once its dialog closes", async () => {
+		const { fake, run, approve } = setup();
+		await approve("s1", true);
+		await run("open", { url: "https://shop.test/" });
+		const field = document.getElementById("q") as HTMLInputElement;
+		const buy = document.getElementById("buy") as HTMLButtonElement;
+		field.focus();
+		const { binding } = (await run("describe", { action: "press", key: "Enter" })) as { binding: Record<string, unknown> };
+		const tabId = [...fake.tabs.keys()][0]!;
+		// Focus moves and the page opens a dialog before the key lands: the
+		// guard holds the key back, but the page cannot report it yet.
+		fake.beforeKey = () => {
+			buy.focus();
+			fake.events.debuggerEvent.fire({ tabId }, "Page.javascriptDialogOpening", { type: "alert", message: "Hi" });
+		};
+		await run("press", { key: "Enter", approvalBinding: binding }).catch(() => undefined);
+		fake.beforeKey = undefined;
+		fake.events.debuggerEvent.fire({ tabId }, "Page.javascriptDialogClosed", {});
+		// The next command learns that the approved Enter never went through.
+		await expect(run("snapshot", { interactive: true })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
+		// Reported once; later commands run.
+		expect(await run("snapshot", { interactive: true })).toBeDefined();
+	});
+
 	it("disarms an approved click's release guards once the dialog it opened closes", async () => {
 		const { fake, run, approve } = setup();
 		await approve("s1", true);
@@ -921,30 +945,6 @@ describe("Executor", () => {
 		} finally {
 			delete (document as { elementFromPoint?: unknown }).elementFromPoint;
 		}
-	});
-
-	it("reports a held-back trusted Enter once its dialog closes", async () => {
-		const { fake, run, approve } = setup();
-		await approve("s1", true);
-		await run("open", { url: "https://shop.test/" });
-		const field = document.getElementById("q") as HTMLInputElement;
-		const buy = document.getElementById("buy") as HTMLButtonElement;
-		field.focus();
-		const { binding } = (await run("describe", { action: "press", key: "Enter" })) as { binding: Record<string, unknown> };
-		const tabId = [...fake.tabs.keys()][0]!;
-		// Focus moves and the page opens a dialog before the key lands: the
-		// guard holds the key back, but the page cannot report it yet.
-		fake.beforeKey = () => {
-			buy.focus();
-			fake.events.debuggerEvent.fire({ tabId }, "Page.javascriptDialogOpening", { type: "alert", message: "Hi" });
-		};
-		await run("press", { key: "Enter", approvalBinding: binding }).catch(() => undefined);
-		fake.beforeKey = undefined;
-		fake.events.debuggerEvent.fire({ tabId }, "Page.javascriptDialogClosed", {});
-		// The next command learns that the approved Enter never went through.
-		await expect(run("snapshot", { interactive: true })).rejects.toMatchObject({ code: "BROWSER_TARGET_CHANGED" });
-		// Reported once; later commands run.
-		expect(await run("snapshot", { interactive: true })).toBeDefined();
 	});
 
 	it("answers an approved dialog only on the tab the user approved", async () => {
