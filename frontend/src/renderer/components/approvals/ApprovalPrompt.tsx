@@ -5,6 +5,7 @@ import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { offersSiteRule } from "../../lib/approval-site-rule";
 import { ApprovalAllowButton, allowSiteLabel, siteHost } from "./ApprovalAllowButton";
+import { nextFoldWidth } from "./approval-fold";
 
 /** "1:05" until the request is denied for lack of an answer. */
 export function approvalTimeLeft(expiresAt: string, now: number): string {
@@ -15,7 +16,8 @@ export function approvalTimeLeft(expiresAt: string, now: number): string {
 /**
  * Whether the action row has to fold "Always allow on <site>" into the Allow
  * menu to stay on one line. It folds only when the full row would wrap, and
- * unfolds once the row has the width it needed, so a resize never flickers.
+ * unfolds once the row is comfortably wider than it needed (nextFoldWidth), so
+ * a resize never flickers or loops.
  */
 function useFoldedRow(enabled: boolean) {
 	const ref = useRef<HTMLDivElement>(null);
@@ -24,15 +26,15 @@ function useFoldedRow(enabled: boolean) {
 		const row = ref.current;
 		if (!row || !enabled) return;
 		const check = () => {
-			const width = row.clientWidth;
-			if (needed !== null) {
-				if (width >= needed) setNeeded(null);
-				return;
-			}
 			const items = Array.from(row.children) as HTMLElement[];
-			if (items.length < 2 || items.every((item) => item.offsetTop === items[0]!.offsetTop)) return;
-			const gap = parseFloat(getComputedStyle(row).columnGap) || 0;
-			setNeeded(items.reduce((sum, item) => sum + item.offsetWidth, 0) + gap * (items.length - 1));
+			const next = nextFoldWidth({
+				needed,
+				rowWidth: row.getBoundingClientRect().width,
+				wrapped: items.length > 1 && items.some((item) => item.offsetTop !== items[0]!.offsetTop),
+				itemWidths: items.map((item) => item.getBoundingClientRect().width),
+				gap: parseFloat(getComputedStyle(row).columnGap) || 0,
+			});
+			if (next !== needed) setNeeded(next);
 		};
 		check();
 		const observer = new ResizeObserver(check);
