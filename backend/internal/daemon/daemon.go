@@ -809,12 +809,7 @@ func Run(buildVersion string) (retErr error) {
 		agentSvc.SetSavedDefaultSignIn(agentAccountSvc.DefaultSignIn)
 		agentSvc.SetSavedDefaultLaunchEnv(agentAccountSvc.DefaultLaunchEnv)
 		agentAccountSvc.SetDefaultChanged(func(p domain.AgentAccountProvider) {
-			harness := map[domain.AgentAccountProvider]domain.AgentHarness{
-				domain.AgentAccountProviderClaude: domain.HarnessClaudeCode,
-				domain.AgentAccountProviderCodex:  domain.HarnessCodex,
-				domain.AgentAccountProviderAgy:    domain.HarnessAgy,
-			}[p]
-			if harness != "" {
+			if harness, ok := domain.AgentHarnessFor(p); ok {
 				agentSvc.InvalidateAgentAuthentication(string(harness))
 			}
 		})
@@ -2181,8 +2176,8 @@ func stabilizeWorkingDirectory(dataDir string) error {
 // code field as signing the CLI in, instead of a terminal.
 type accountUILogin struct{ auth *agentauth.Service }
 
-func (l accountUILogin) StartAccountLogin(ctx context.Context, harness domain.AgentHarness, method, secret string, env map[string]string) (string, error) {
-	snapshot, err := l.auth.StartAccountLogin(ctx, string(harness), method, secret, env)
+func (l accountUILogin) StartAccountLogin(ctx context.Context, harness domain.AgentHarness, method, secret string, folder ports.AgentAccountFolder) (string, error) {
+	snapshot, err := l.auth.StartAccountLogin(ctx, string(harness), method, secret, folder)
 	return snapshot.ID, err
 }
 
@@ -2191,7 +2186,7 @@ func (l accountUILogin) CancelAccountLogin(ctx context.Context, harness domain.A
 	return err
 }
 
-// newAgentAccounts builds the Claude Code and Codex account catalog. Each
+// newAgentAccounts builds the Claude Code, Codex and Antigravity account catalog. Each
 // account is a config folder under the state dir; "This computer" is the CLI's
 // own folder, which AO never changes the login of.
 func newAgentAccounts(cfg config.Config, store *sqlite.Store, codexHome string, codexAccounts ports.CodexAccountClientFactory, log *slog.Logger) *agentaccounts.Service {
@@ -2202,6 +2197,9 @@ func newAgentAccounts(cfg config.Config, store *sqlite.Store, codexHome string, 
 		claudeHome, claudeConfig = filepath.Join(home, ".claude"), filepath.Join(home, ".claude.json")
 	}
 	claudePlugin := claudecodeagent.New()
+	// A saved agy account shares the computer's own agy folder; without it,
+	// Prepare refuses to set one up.
+	geminiHome, _ := agyagent.GeminiHome(nil)
 	providers := []ports.AgentAccountProviderCLI{
 		&agentaccount.Claude{
 			Binary: claudePlugin.ResolveBinary, DeviceHome: claudeHome, DeviceConfig: claudeConfig,
@@ -2212,7 +2210,7 @@ func newAgentAccounts(cfg config.Config, store *sqlite.Store, codexHome string, 
 			},
 		},
 		&agentaccount.Codex{Binary: codexagent.New().ResolveBinary, Accounts: codexAccounts, DeviceHome: codexHome},
-		&agentaccount.Agy{Binary: agyagent.New().ResolveBinary},
+		&agentaccount.Agy{Binary: agyagent.New().ResolveBinary, DeviceHome: geminiHome},
 	}
 	accounts := agentaccounts.New(store, providers, filepath.Join(cfg.StateDir, "agent-accounts"), nil, log)
 	// A harness on a custom endpoint sends its key, not an account's sign-in.

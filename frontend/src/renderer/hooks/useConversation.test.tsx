@@ -220,6 +220,28 @@ describe("accepted conversation sends", () => {
 		await waitFor(() => expect(result.current.localEchos).toEqual([]));
 	});
 
+	it("does not queue a send to an idle agent because an older page saw its turn running", async () => {
+		postMock.mockReturnValue(new Promise(() => {}));
+		const queryClient = new QueryClient({
+			defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+		});
+		// The older page was read while turn-1 ran and is never read again; the
+		// live page says it finished.
+		const older = toSnapshot({ ...WIRE, sessionId: "ao-idle" } as never);
+		const live = toSnapshot({ ...WIRE, sessionId: "ao-idle", turns: [{ ...WIRE.turns[0], state: "completed" }] } as never);
+		queryClient.setQueryData(conversationQueryKey("ao-idle"), { pages: [live, older], pageParams: [undefined, 1] });
+		const HookWrapper = ({ children }: { children: ReactNode }) => (
+			<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+		);
+		const { result } = renderHook(() => useConversationCommands("ao-idle"), { wrapper: HookWrapper });
+
+		act(() => {
+			void result.current.send("hello again");
+		});
+		await waitFor(() => expect(result.current.localEchos).toHaveLength(1));
+		expect(result.current.localEchos[0]?.queued).toBe(false);
+	});
+
 	it("keeps each accepted turn attached to the session that initiated it", async () => {
 		const firstResponse = deferred<{
 			data: { turnId: string };

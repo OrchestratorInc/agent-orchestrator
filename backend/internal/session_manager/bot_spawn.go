@@ -268,7 +268,7 @@ func (m *Manager) botAgentConfig(ctx context.Context, cfg ports.SpawnConfig, cho
 	if err := validateSpawnModel(cfg.Harness, resolved.Model); err != nil {
 		return ports.AgentConfig{}, fmt.Errorf("%w: %s", ErrUnsupportedModel, err.Error())
 	}
-	if strings.TrimSpace(resolved.Effort) != "" && !harnessTakesEffort(cfg.Harness) {
+	if strings.TrimSpace(resolved.Effort) != "" && !botHarnessTakesEffort(cfg.Harness) {
 		if cfg.EffortOverride {
 			return ports.AgentConfig{}, fmt.Errorf("%w for harness %q", ports.ErrUnsupportedEffort, cfg.Harness)
 		}
@@ -289,14 +289,10 @@ func (m *Manager) botAgentConfig(ctx context.Context, cfg ports.SpawnConfig, cho
 	return resolved, nil
 }
 
-// harnessTakesEffort lists the agents that accept an effort level in Chat.
-func harnessTakesEffort(harness domain.AgentHarness) bool {
-	switch harness {
-	case domain.HarnessCodex, domain.HarnessClaudeCode, domain.HarnessCommandCode, domain.HarnessHermes,
-		domain.HarnessKiro, domain.HarnessPi, domain.HarnessPrimeAgent, domain.HarnessOpenInterpreter, domain.HarnessGrok:
-		return true
-	}
-	return false
+// botHarnessTakesEffort reports whether a bot session's agent takes an effort
+// level. Bot sessions run in Chat, where Grok takes one too.
+func botHarnessTakesEffort(harness domain.AgentHarness) bool {
+	return harnessTakesEffort(harness) || harness == domain.HarnessGrok
 }
 
 // botTerminateOnPRMerge is a bot session's merge policy: the request's, else
