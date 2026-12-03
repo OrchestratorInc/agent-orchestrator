@@ -157,24 +157,23 @@ describe("plan", () => {
 		expect(screen.getAllByText("2/2")).toHaveLength(2);
 	});
 
-	// Above the loaded history, the copy a turn carried on from is not here to
-	// subtract, so a settled turn's list waits for that page rather than showing
-	// the earlier prompts' finished steps as its own.
-	it("holds back the oldest loaded turn's carried list until older history loads", () => {
+	// Every Claude list spans turns, so with older history unloaded a settled turn's
+	// list may be the first one or may carry earlier steps. It shows in full until
+	// the older page loads rather than vanishing once its turn ends.
+	it("shows the oldest loaded turn's list in full while older history is unloaded", () => {
 		const current = chatFixture.turns[1]!.plan!;
 		const truncated: ConversationSnapshot = {
 			...chatFixture,
 			hasMoreBefore: true,
 			turns: chatFixture.turns.map((turn) => ({
 				...turn,
+				state: "completed" as const,
 				plan: turn.id === "turn-1" ? undefined : { ...current, spansTurns: true },
 			})),
 		};
-		const { rerender } = render(<ChatWorkspace snapshot={{ ...truncated, turns: truncated.turns.map((turn) => ({ ...turn, state: "completed" as const })) }} />);
-		expect(screen.queryByRole("region", { name: "Agent plan" })).not.toBeInTheDocument();
-		// A running turn shows its list regardless.
-		rerender(<ChatWorkspace snapshot={truncated} />);
+		render(<ChatWorkspace snapshot={truncated} />);
 		expect(screen.getByRole("region", { name: "Agent plan" })).toBeInTheDocument();
+		expect(screen.getByText(`1/${current.steps.length}`)).toBeInTheDocument();
 	});
 
 	// Claude can keep working after its turn ends (a background job finishing). That

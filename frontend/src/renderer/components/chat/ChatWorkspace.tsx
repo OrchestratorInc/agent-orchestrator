@@ -8719,12 +8719,12 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 			if (!turn.plan.spansTurns) {
 				group.plan = turn.plan;
 			} else {
-				// With older history not loaded yet, the copy this one carried on from is
-				// not here to subtract. Rather than show the earlier prompts' finished steps
-				// as this turn's, wait for that page; a running turn shows regardless.
-				const unknownCarry = !previousSpanning && snapshot.hasMoreBefore && turn.state !== "running";
+				// With older history not loaded, the copy this one carried on from may not be
+				// here to subtract, and every Claude list spans turns, so there is no telling.
+				// The list shows in full until that page loads rather than hiding a plan
+				// that may well be the first one.
 				const current = !turn.plan.superseded || index < lastSpanningTurn;
-				if (current && !unknownCarry) group.plan = turnOwnPlan(turn.plan, previousSpanning);
+				if (current) group.plan = turnOwnPlan(turn.plan, previousSpanning);
 				// A copy a later run superseded is not shown, so that run's row shows the
 				// whole list rather than subtracting a copy the reader never saw.
 				if (current) previousSpanning = turn.plan;
