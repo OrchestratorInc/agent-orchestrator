@@ -1532,6 +1532,8 @@
 	"pr.botSuffix": "{{name}} бот",
 	"pr.card.changesRequested": "Запрошены изменения",
 	"pr.card.checksFailing": "Есть ошибки проверок",
+	"pr.card.checksFailingCount": "Проверки с ошибками: {{failed}}/{{total}}",
+	"pr.card.checksPassedCount": "Проверки пройдены: {{passed}}/{{total}}",
 	"pr.card.checksLoading": "Проверка готовности к слиянию",
 	"pr.card.checksPassing": "Проверки пройдены",
 	"pr.card.checksPending": "Проверки выполняются",

@@ -554,7 +554,7 @@ export const SessionInspector = memo(function SessionInspector({
 		const facts = session ? sortedPRs(session).find((candidate) => samePRUrl(candidate.url, pr.url)) : undefined;
 		// The shown summary's state wins: just after a merge the session's facts can
 		// still say open and mergeable. The facts add checks, review and conflicts.
-		const status = prQuickStatus({ ...facts, state: pr.state });
+		const status = prQuickStatus({ ...facts, state: pr.state }, pr.ci.checks);
 		const state = prStateIcon[pr.state];
 		const Icon = state.icon;
 		return {

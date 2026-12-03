@@ -1589,6 +1589,8 @@
 	"pr.botSuffix": "{{name}} bot",
 	"pr.card.changesRequested": "변경 요청됨",
 	"pr.card.checksFailing": "검사 실패",
+	"pr.card.checksFailingCount": "검사 {{failed}}/{{total}}개 실패",
+	"pr.card.checksPassedCount": "검사 {{passed}}/{{total}}개 통과",
 	"pr.card.checksLoading": "병합 가능 여부 확인 중",
 	"pr.card.checksPassing": "검사 통과",
 	"pr.card.checksPending": "검사 실행 중",
