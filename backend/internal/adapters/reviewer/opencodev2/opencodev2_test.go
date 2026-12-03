@@ -244,6 +244,14 @@ func TestReviewPromptReadinessWaitsForReviewerAgent(t *testing.T) {
 		{name: "version only", bottomRow: "  2.4.1", want: true},
 		{name: "MCP connected", bottomRow: "  ⊙ 1 MCP /mcps                      2.4.1", want: true},
 		{name: "MCP failed", bottomRow: "  ⊙ 1 MCP failed /mcps               2.4.1", want: true},
+		{name: "wide failed plugins", bottomRow: "  ⊙ 2 plugins failed /plugins                      2.4.1", want: true},
+		{name: "medium failed plugin without command", bottomRow: "  ⊙ 1 plugin failed                         2.4.1", want: true},
+		{name: "MCP and plugins", bottomRow: "  ⊙ 1 MCP /mcps  ⊙ 2 plugins failed /plugins       2.4.1", want: true},
+		{name: "MCP and extension status", bottomRow: "  ⊙ 1 MCP /mcps  index ready                        2.4.1", want: true},
+		{name: "narrow MCP count only", bottomRow: "  ⊙ 1 MCP", want: true},
+		{name: "narrow MCP and plugin counts", bottomRow: "  ⊙ 1 MCP failed  ⊙ 2 plugins failed", want: true},
+		{name: "narrow failed plugin count", bottomRow: "  ⊙ 1 plugin failed", want: true},
+		{name: "unrelated marker without version", bottomRow: "  ⊙ Settings"},
 		{name: "unrelated version suffix", bottomRow: "  Settings                         2.4.1"},
 		{name: "MCP status without version", bottomRow: "  ⊙ 1 MCP /mcps"},
 	} {
@@ -255,6 +263,17 @@ func TestReviewPromptReadinessWaitsForReviewerAgent(t *testing.T) {
 	}
 	if hints.MatchRenderedScreen("review-w1", centered+"\n  ┃  Build · Test model\n  ╹▀▀▀▀▀") {
 		t.Fatal("older reviewer box hid the currently selected agent")
+	}
+	for _, box := range []string{
+		"  ┃  Build · Test model\n  ╹▀▀▀▀▀",
+		"  ┃  Ao-Review-W2 · Test model\n  ╹▀▀▀▀▀",
+		"  ┃  Ao-Review-W1 ·\n  ╹▀▀▀▀▀",
+	} {
+		for _, bottomRow := range []string{"  ⊙ 1 MCP", "  ⊙ 2 plugins failed /plugins      2.4.1"} {
+			if hints.MatchRenderedScreen("review-w1", box+strings.Repeat("\n", 18)+bottomRow) {
+				t.Fatalf("status row %q made the wrong or incomplete prompt ready: %q", bottomRow, box)
+			}
+		}
 	}
 	if hints.MatchRenderedScreen("review-w1", centered+"\n  Settings") {
 		t.Fatal("reviewer box above unrelated rendered UI was recognized")

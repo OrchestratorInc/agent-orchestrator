@@ -115,10 +115,24 @@ func (r *Reviewer) ReviewPromptReadinessHints(ctx context.Context) (ports.Prompt
 	}, nil
 }
 
-// The centered home layout shows the OpenCode release on its bottom row,
-// optionally alongside MCP status. Keep the row anchored so an unrelated
-// screen ending in a version does not make an old reviewer prompt ready.
-var reviewerHomeFooter = regexp.MustCompile(`^(?:⊙[ \t]+\d+[ \t]+MCP(?:[ \t]+failed)?[ \t]+/mcps[ \t]+)?v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$`)
+// The centered OpenCode home can show multiple status segments before its
+// version (MCP, plugin failures, and extension text). Only accept text ahead
+// of the version on a marked status row, not an unrelated version suffix.
+var reviewerHomeVersionFooter = regexp.MustCompile(`^(?:⊙[ \t]+[^\r\n]+[ \t]+)?v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$`)
+
+// At 44–63 columns OpenCode 2.4.1 drops the version and command hints.
+// Without the version, require the exact shape of the built-in counters.
+const (
+	reviewerHomeMCPCount    = `⊙[ \t]+\d+[ \t]+MCP(?:[ \t]+failed)?`
+	reviewerHomePluginCount = `⊙[ \t]+\d+[ \t]+plugins?[ \t]+failed`
+)
+
+var reviewerHomeCompactFooter = regexp.MustCompile(`^(?:` + reviewerHomeMCPCount + `(?:[ \t]+` + reviewerHomePluginCount + `)?|` + reviewerHomePluginCount + `)$`)
+
+func matchReviewerHomeFooter(row string) bool {
+	row = strings.TrimSpace(row)
+	return reviewerHomeVersionFooter.MatchString(row) || reviewerHomeCompactFooter.MatchString(row)
+}
 
 // matchReviewerFooter recognizes the actual prompt metadata row, which sits
 // immediately above the bottom edge of the prompt box. A previous turn's
@@ -132,7 +146,7 @@ func matchReviewerFooter(reviewerID, screen string) bool {
 		if !strings.HasPrefix(edge, "╹▀") {
 			continue
 		}
-		if i < len(lines)-8 && !reviewerHomeFooter.MatchString(strings.TrimSpace(lines[len(lines)-1])) {
+		if i < len(lines)-8 && !matchReviewerHomeFooter(lines[len(lines)-1]) {
 			return false
 		}
 		row := strings.TrimLeft(lines[i-1], " \t")
