@@ -103,6 +103,33 @@ describe("fileCardPath", () => {
 });
 
 describe("file cards in the timeline", () => {
+	it("shows a 2,000-line edit as the part the daemon stores, inside the card's scroll box", () => {
+		// Codex's adapter keeps the first 16 KB of a patch and cuts it mid-line.
+		const whole = ["@@ -0,0 +1,2000 @@", ...Array.from({ length: 2000 }, (_, index) => `+export const value${index} = ${index};`)].join("\n");
+		const patch = whole.slice(0, 16 * 1024);
+		const { container } = render(
+			<ActivityRow
+				activity={activity({
+					activityKind: "file_change",
+					summary: "Add src/values.ts",
+					detail: { files: [{ path: `${root}/src/values.ts`, status: "added", additions: 2000, deletions: 0, patch, patchTruncated: true }] },
+				})}
+			/>,
+		);
+		fireEvent.click(screen.getByRole("button", { name: /values\.ts/ }));
+		const rows = container.querySelectorAll("[data-tool-diff-row]");
+		// Only what was stored is drawn, the last line as far as it was kept.
+		expect(rows.length).toBe(patch.split("\n").length - 1);
+		expect(rows.length).toBeLessThan(600);
+		expect(rows[0]).toHaveTextContent("export const value0 = 0;");
+		expect(rows[rows.length - 1]!.getAttribute("data-kind")).toBe("add");
+		// The header keeps the whole change's count, and the card says where the rest is.
+		expect(container.querySelector("[data-chat-file-card]")).toHaveTextContent("+2000");
+		expect(screen.getByText(/longer than Orchestrator stores/)).toBeInTheDocument();
+		// A fixed-height box the reader scrolls inside, not 2,000 lines down the chat.
+		expect(container.querySelector("[data-chat-file-card] .max-h-80.overflow-auto")).not.toBeNull();
+	});
+
 	it("opens an edit onto the file's diff, named by its workspace path", () => {
 		render(
 			<ActivityRow
