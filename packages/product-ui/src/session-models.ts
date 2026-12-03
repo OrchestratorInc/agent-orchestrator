@@ -68,6 +68,7 @@ export const DISPLAY_STATUSES = [
 	"Reviewing",
 	"Retrying review",
 	"Draft",
+	"Waiting on CI",
 	"Awaiting review",
 	"Review failed",
 	"Review cancelled",

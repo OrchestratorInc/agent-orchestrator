@@ -3512,6 +3512,7 @@
 	"displayStatus.reviewing": "Wird überprüft",
 	"displayStatus.retryingReview": "Review wird wiederholt",
 	"displayStatus.draft": "Entwurf",
+	"displayStatus.waitingOnCI": "Wartet auf CI",
 	"displayStatus.awaitingReview": "Wartet auf Review",
 	"displayStatus.reviewFailed": "Review fehlgeschlagen",
 	"displayStatus.reviewCancelled": "Review abgebrochen",

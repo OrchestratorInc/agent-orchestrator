@@ -77,11 +77,14 @@ func toContractKanbanPRFacts(prs []domain.PRFacts, runs []domain.CurrentHeadRevi
 			Merged:       pr.Merged,
 			Closed:       pr.Closed,
 			CI:           pr.CI,
+			CIChangedAt:  pr.CIChangedAt,
 			Review:       pr.Review,
 			Mergeability: pr.Mergeability,
-			UpdatedAt:    pr.UpdatedAt,
-			SettledAt:    prSettledAt(pr),
-			ReviewRun:    byPR[pr.URL],
+			// The same unresolved, non-bot review rows behind the THREADS count.
+			UnresolvedThreads: pr.ReviewComments,
+			UpdatedAt:         pr.UpdatedAt,
+			SettledAt:         prSettledAt(pr),
+			ReviewRun:         byPR[pr.URL],
 			ExternalReview: contract.KanbanExternalReviewFacts{
 				Approved:         pr.ExternalApproved,
 				ChangesRequested: pr.ExternalChangesRequested,
