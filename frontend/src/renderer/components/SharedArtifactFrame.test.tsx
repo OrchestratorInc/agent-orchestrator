@@ -1,14 +1,14 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CloudCpError } from "../lib/cloud-cp";
 import { SharedArtifactFrame } from "./SharedArtifactFrame";
 
 const mocks = vi.hoisted(() => ({ ready: true, view: vi.fn() }));
-vi.mock("../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: { viewArtifactShare: mocks.view }, ready: mocks.ready, baseUrl: "https://cp.test" }) }));
+vi.mock("../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: { viewArtifactShare: mocks.view }, ready: mocks.ready, baseUrl: "https://cp.test", userId: "user-1" }) }));
 
-function renderFrame() {
-	return render(<QueryClientProvider client={new QueryClient()}><SharedArtifactFrame linkId="q3-report" title="q3.html" /></QueryClientProvider>);
+function renderFrame(onShown?: () => void) {
+	return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><SharedArtifactFrame linkId="q3-report" onShown={onShown} title="q3.html" /></QueryClientProvider>);
 }
 
 describe("SharedArtifactFrame", () => {
@@ -59,5 +59,74 @@ describe("SharedArtifactFrame", () => {
 		renderFrame();
 		expect(screen.getByText("Sign in to Orchestrator Cloud to open artifacts shared with you.")).toBeInTheDocument();
 		expect(mocks.view).not.toHaveBeenCalled();
+	});
+
+	it("says it is shown once the page loads, not while the link is fetched", async () => {
+		let resolve: (value: unknown) => void = () => undefined;
+		mocks.view.mockReturnValue(new Promise((done) => { resolve = done; }));
+		const onShown = vi.fn();
+		renderFrame(onShown);
+		expect(onShown).not.toHaveBeenCalled();
+		resolve({ linkId: "q3-report", name: "q3.html", contentType: "text/html", size: 1, updatedAt: "", contentUrl: "https://q3-report.share.test/" });
+		const frame = await screen.findByTitle("q3.html");
+		onShown.mockClear();
+		fireEvent.load(frame);
+		expect(onShown).toHaveBeenCalledTimes(1);
+	});
+
+	it("says it is shown when a message takes the page's place", async () => {
+		mocks.view.mockRejectedValue(new CloudCpError("not found", { status: 404, code: "not_found" }));
+		const onShown = vi.fn();
+		renderFrame(onShown);
+		await waitFor(() => expect(onShown).toHaveBeenCalled());
+		const signedOut = vi.fn();
+		mocks.ready = false;
+		renderFrame(signedOut);
+		expect(signedOut).toHaveBeenCalled();
+	});
+
+	it("says the link opened, once, with the account it opened for", async () => {
+		const view = { linkId: "q3-report", name: "q3.html", contentType: "text/html", size: 1, updatedAt: "", contentUrl: "https://q3-report.share.test/" };
+		mocks.view.mockResolvedValue(view);
+		const onViewed = vi.fn();
+		const onFailed = vi.fn();
+		const { rerender } = render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><SharedArtifactFrame linkId="q3-report" onFailed={onFailed} onViewed={onViewed} title="q3.html" /></QueryClientProvider>);
+		await screen.findByTitle("q3.html");
+		expect(onViewed).toHaveBeenCalledTimes(1);
+		expect(onViewed).toHaveBeenCalledWith(view, { baseUrl: "https://cp.test", userId: "user-1" });
+		rerender(<QueryClientProvider client={new QueryClient()}><SharedArtifactFrame linkId="q3-report" onFailed={onFailed} onViewed={onViewed} title="q3.html" /></QueryClientProvider>);
+		expect(onViewed).toHaveBeenCalledTimes(1);
+		expect(onFailed).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		["gone", new CloudCpError("not found", { status: 404, code: "not_found" })],
+		["not shared with them", new CloudCpError("denied", { status: 403, code: "artifact_access_denied" })],
+	])("says a link that is %s failed, never that it opened, and shows what to do about it", async (_case, error) => {
+		mocks.view.mockRejectedValue(error);
+		const onViewed = vi.fn();
+		const onFailed = vi.fn();
+		render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><SharedArtifactFrame linkId="q3-report" onFailed={onFailed} onViewed={onViewed} title="q3.html" unavailableAction={<button type="button">Forget it</button>} /></QueryClientProvider>);
+		expect(await screen.findByRole("button", { name: "Forget it" })).toBeInTheDocument();
+		await waitFor(() => expect(onFailed).toHaveBeenCalledWith("not_found"));
+		expect(onFailed).toHaveBeenCalledTimes(1);
+		expect(onViewed).not.toHaveBeenCalled();
+		// Asked once: trying again cannot change the answer.
+		expect(mocks.view).toHaveBeenCalledTimes(1);
+	});
+
+	it("says any other failure is an error, and nothing while signed out", async () => {
+		mocks.view.mockRejectedValue(new CloudCpError("unavailable", { status: 503 }));
+		const onFailed = vi.fn();
+		render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><SharedArtifactFrame linkId="q3-report" onFailed={onFailed} title="q3.html" /></QueryClientProvider>);
+		// Not until its one retry has failed too.
+		await waitFor(() => expect(onFailed).toHaveBeenCalledWith("error"), { timeout: 4000 });
+		expect(onFailed).toHaveBeenCalledTimes(1);
+		mocks.ready = false;
+		const signedOut = vi.fn();
+		const onViewed = vi.fn();
+		render(<QueryClientProvider client={new QueryClient()}><SharedArtifactFrame linkId="q3-report" onFailed={signedOut} onViewed={onViewed} title="q3.html" /></QueryClientProvider>);
+		expect(signedOut).not.toHaveBeenCalled();
+		expect(onViewed).not.toHaveBeenCalled();
 	});
 });

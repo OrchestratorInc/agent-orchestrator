@@ -39,7 +39,7 @@ If `ao` isn't on your `PATH`, call the bundled copy by its full path:
 | Windows | `resources\daemon\ao.exe` inside the app's install folder |
 | Linux `.deb` / `.rpm` | `resources/daemon/ao` inside the app's install folder |
 
-Use the bundled `ao`, not the legacy npm package `@aoagents/ao`, which is frozen at `0.10.3`. To put the bundled `ao` on the `PATH` on macOS, or on Linux with a `.deb` or `.rpm` install, a person can turn on **Developer mode** in **Settings → General** and choose **Link** beside **Global ao command**. See [Run the CLI](/cli#run-the-cli).
+Use the bundled `ao`, not the legacy npm package `@aoagents/ao`, which is frozen at `0.10.3`. To put the bundled `ao` on the `PATH` on macOS, or on Linux with a `.deb` or `.rpm` install, a person can open **Settings → General** and choose **Install** beside **ao command**. See [Run the CLI](/cli#run-the-cli).
 
 An AppImage install can't be linked, and its bundled `ao` isn't at a fixed path. On Linux, install the `.deb` or `.rpm` package instead when an agent needs `ao`.
 
@@ -115,7 +115,7 @@ Some steps need a browser or a person's account. Ask the person to do them, then
 
 | Step | Ask the person to | Check with |
 | --- | --- | --- |
-| Sign in to a coding agent | Open **Settings → Harness** in the app, select the agent, and choose **Login** (or **Install** first). Or run the agent's own login command in a terminal, for example `codex login`, or `claude` and then `/login`. | `ao agent ls --refresh` |
+| Sign in to a coding agent | Open **Settings → Agents** in the app, select the agent, and choose **Login** (or **Install** first). Or run the agent's own login command in a terminal, for example `codex login`, or `claude` and then `/login`. | `ao agent ls --refresh` |
 | Sign in to GitHub | Run `gh auth login` in a terminal and finish the browser sign-in. | `gh auth status` |
 | Approve the macOS first launch | If macOS blocks the app, right-click it in Finder, choose **Open**, and confirm. | `ao status --json` |
 

@@ -411,7 +411,7 @@ export function HarnessUpdateNotice({ enabled }: { enabled: boolean }) {
 				<Button type="button" size="sm" variant="secondary" className="shrink-0" aria-expanded={isExpanded} aria-controls={stackId}
 					onClick={() => setExpanded(!isExpanded)}>
 					{isExpanded ? t("settings.harness.hideUpdateStack") : t("settings.harness.showUpdateStack", { count: updates.length })}
-					<ChevronDown className={cn("size-icon-2xs transition-transform duration-200 motion-reduce:transition-none", isExpanded && "rotate-180")} aria-hidden="true" />
+					<ChevronDown className={cn("size-icon-2xs transition-transform duration-moderate motion-reduce:transition-none", isExpanded && "rotate-180")} aria-hidden="true" />
 				</Button>
 				<span className="flex-1" />
 				{updateAllButton}
@@ -419,7 +419,7 @@ export function HarnessUpdateNotice({ enabled }: { enabled: boolean }) {
 			{/* Mounted while closed, so opening only animates: building every row on
 			    the click would stall the first frames. */}
 			<div inert={!isExpanded} aria-hidden={!isExpanded || undefined}
-				className={cn("-mx-3 overflow-hidden transition-[height,opacity] duration-200 ease-out [interpolate-size:allow-keywords] motion-reduce:transition-none",
+				className={cn("-mx-3 overflow-hidden transition-[height,opacity] duration-moderate ease-out [interpolate-size:allow-keywords] motion-reduce:transition-none",
 					isExpanded ? "h-auto opacity-100" : "h-0 opacity-0")}>
 				<div id={stackId} ref={stackRef} onScroll={updateStackCue}
 					className={cn("mt-2 max-h-[min(280px,calc(100dvh-240px))] divide-y divide-(--color-border-overlay) overflow-x-hidden overflow-y-auto overscroll-contain border-y border-(--color-border-overlay)",
@@ -450,7 +450,9 @@ function SwipeCard({ variant, role, label, icon, title, help, dismissLabel, onDi
 	children?: ReactNode;
 }) {
 	const ref = useRef<HTMLElement>(null);
-	const leave = useSwipeToDismiss(ref, onDismiss, swipeable);
+	// Opaque throughout a swipe: the card floats over the chat, so a fading card
+	// lets the transcript show through its text. The frame's clip hides it as it leaves.
+	const leave = useSwipeToDismiss(ref, onDismiss, swipeable, { fade: false });
 	return <article ref={ref} aria-label={label} role={role}
 		// The chat model selector's menu surface, so it reads as a floating menu
 		// apart from the composer and other cards it can sit over.
@@ -565,7 +567,7 @@ function NoticeFrame({ label, children }: { label: string; children: ReactNode }
 			// Its own compositor layer: the card's height animation repaints only the card.
 			// Below the page's top bar when it has one, sliding to match as pages
 			// change; `translate` stays clear of the enter animation's transform.
-			className={cn("harness-update-notice pointer-events-auto absolute top-3 right-3 w-[min(320px,calc(100%-24px))] text-card-foreground will-change-transform transition-[translate] duration-200 ease-out motion-reduce:transition-none",
+			className={cn("harness-update-notice pointer-events-auto absolute top-3 right-3 w-[min(320px,calc(100%-24px))] text-card-foreground will-change-transform transition-[translate] duration-moderate ease-out motion-reduce:transition-none",
 				covered && "invisible", "toast-enter")}
 			// The window's drag region would otherwise swallow the notice's clicks.
 			style={{ WebkitAppRegion: "no-drag", translate: `0 ${panel?.topInset ?? 0}px` } as CSSProperties}>
