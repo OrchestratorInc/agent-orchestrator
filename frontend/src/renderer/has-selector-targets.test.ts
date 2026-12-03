@@ -32,11 +32,36 @@ function splitTopLevel(text: string, at: (char: string) => boolean): string[] {
 	return parts.map((part) => part.trim()).filter(Boolean);
 }
 
+/** Takes the named pseudo-classes out of `text`, at any nesting depth, returning what is left and their arguments. */
+function extractPseudo(text: string, names: string[]): { rest: string; args: string[] } {
+	const args: string[] = [];
+	let rest = "";
+	let i = 0;
+	while (i < text.length) {
+		const name = names.find((candidate) => text.startsWith(`:${candidate}(`, i));
+		if (!name) {
+			rest += text[i];
+			i += 1;
+			continue;
+		}
+		const start = i + name.length + 2;
+		let depth = 1;
+		let end = start;
+		while (end < text.length && depth > 0) {
+			if (text[end] === "(") depth += 1;
+			else if (text[end] === ")") depth -= 1;
+			end += 1;
+		}
+		args.push(text.slice(start, end - 1));
+		i = end;
+	}
+	return { rest, args };
+}
+
 /** Whether a compound carries a key rarer than a tag or `data-slot`, counting each `:is()`/`:where()` branch. */
 function hasSpecificKey(compound: string): boolean {
-	const own = compound.replace(/:(?:not|has)\((?:[^()]|\([^()]*\))*\)/g, "");
-	const branches = [...own.matchAll(/:(?:is|where)\(((?:[^()]|\([^()]*\))*)\)/g)].map((match) => match[1]!);
-	const outside = own.replace(/:(?:is|where)\((?:[^()]|\([^()]*\))*\)/g, "");
+	const own = extractPseudo(compound, ["not", "has"]).rest;
+	const { rest: outside, args: branches } = extractPseudo(own, ["is", "where"]);
 	const keyed = (text: string) => /[.#]-?[_a-zA-Z\\]/.test(text) || /\[(?!data-slot\b)[a-zA-Z-]+/.test(text);
 	if (keyed(outside)) return true;
 	return branches.length > 0 && branches.every((branch) => splitTopLevel(branch, (char) => char === ",").every(keyed));
@@ -77,5 +102,7 @@ describe("styles.css :has() rules", () => {
 		expect(hasSpecificKey(":is([data-dialog-header], [data-dialog-title]):not(.dialog-section-header)")).toBe(true);
 		expect(hasSpecificKey(".topbar-divider")).toBe(true);
 		expect(hasSpecificKey("svg:has(> path)")).toBe(false);
+		expect(hasSpecificKey("div:has(:is(.selected, :not(.hidden)))")).toBe(false);
+		expect(hasSpecificKey(":is(.a, .b):not(:is(.c, :not(.d)))")).toBe(true);
 	});
 });
