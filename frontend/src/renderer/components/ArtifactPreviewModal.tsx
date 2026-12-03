@@ -1,5 +1,5 @@
 import { ArrowUpRight, ExternalLink, MessageSquarePlus } from "@/components/app-icons";
-import { useRef } from "react";
+import { useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { isInlineArtifactUrl } from "../../shared/agent-page-url";
 import { useArtifactFileChanges } from "../hooks/useArtifactFileChanges";
@@ -20,7 +20,8 @@ import { ShareArtifactButton, useArtifactShareFile } from "./ShareArtifactPopove
 import { ArtifactFileView } from "./ArtifactFileView";
 import { ArtifactPageFrame } from "./ArtifactPageFrame";
 import { CloudArtifactFrame } from "./CloudArtifactFrame";
-import { SharedArtifactFrame } from "./SharedArtifactFrame";
+import { SharedArtifactFrame, type SharedViewAccount } from "./SharedArtifactFrame";
+import type { CloudCpArtifactShareView } from "../lib/cloud-cp";
 import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
 import { Button } from "./ui/button";
 import { CloseButton } from "./ui/close-button";
@@ -29,10 +30,16 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 import { ArtifactFindScope } from "./ArtifactFindScope";
 
-export function ArtifactPreviewModal({ artifact, projectName, onClose }: {
+export function ArtifactPreviewModal({ artifact, projectName, onClose, onSharedFailed, onSharedViewed, sharedUnavailableAction }: {
 	artifact: ArtifactRow | null;
 	projectName: string;
 	onClose: () => void;
+	/** Someone else's link opened for this account (see SharedArtifactFrame's onViewed). */
+	onSharedViewed?: (view: CloudCpArtifactShareView, account: SharedViewAccount) => void;
+	/** Someone else's link did not open. */
+	onSharedFailed?: (reason: "not_found" | "error") => void;
+	/** Shown when someone else's link is no longer shared. */
+	sharedUnavailableAction?: ReactNode;
 }) {
 	const { t } = useTranslation();
 	const navigateToSession = useNavigateToSession();
@@ -125,7 +132,7 @@ export function ArtifactPreviewModal({ artifact, projectName, onClose }: {
 					<div className="min-h-0 flex-1 overflow-hidden">
 						<ArtifactFindScope identity={artifactKey(artifact)} enabled={!artifact.cloud && !artifact.hostId && !artifact.shared}>
 							{artifact.shared
-								? <SharedArtifactFrame key={artifactKey(artifact)} linkId={artifact.shared.linkId} title={artifact.name} />
+								? <SharedArtifactFrame key={artifactKey(artifact)} linkId={artifact.shared.linkId} onFailed={onSharedFailed} onViewed={onSharedViewed} title={artifact.name} unavailableAction={sharedUnavailableAction} />
 								: <ArtifactPreviewBody artifact={artifact} key={artifactKey(artifact)} />}
 						</ArtifactFindScope>
 					</div>
