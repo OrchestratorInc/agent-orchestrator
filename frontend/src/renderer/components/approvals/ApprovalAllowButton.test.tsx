@@ -1,18 +1,25 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApprovalMode, PendingApproval } from "../../lib/approvals";
 
 const api = vi.hoisted(() => ({
 	mode: "risky" as string,
 	setApprovalMode: vi.fn(),
+	/** When set, policy reads wait for this instead of answering at once. */
+	gate: undefined as Promise<void> | undefined,
 }));
 
 vi.mock("../../lib/approvals", () => ({
-	fetchApprovalPolicy: async () => ({ mode: api.mode, defaultMode: "risky", sites: [] }),
+	fetchApprovalPolicy: async () => {
+		const mode = api.mode;
+		if (api.gate) await api.gate;
+		return { mode, defaultMode: "risky", sites: [] };
+	},
 	setApprovalMode: api.setApprovalMode,
 }));
 
 import { ApprovalAllowButton } from "./ApprovalAllowButton";
+import { useSessionApprovalMode } from "./ApprovalModeMenu";
 
 function request(overrides: Partial<PendingApproval> = {}): PendingApproval {
 	return {
@@ -31,8 +38,12 @@ async function openMenu() {
 describe("ApprovalAllowButton", () => {
 	beforeEach(() => {
 		api.mode = "risky";
+		api.gate = undefined;
 		api.setApprovalMode.mockReset();
-		api.setApprovalMode.mockImplementation(async (_session: string, mode: ApprovalMode) => ({ mode, defaultMode: "risky", sites: [] }));
+		api.setApprovalMode.mockImplementation(async (_session: string, mode: ApprovalMode) => {
+			api.mode = mode;
+			return { mode, defaultMode: "risky", sites: [] };
+		});
 	});
 
 	it("lists the site rule, then this session's mode on one row", async () => {
@@ -65,6 +76,25 @@ describe("ApprovalAllowButton", () => {
 		fireEvent.pointerEnter(trigger);
 		fireEvent.keyDown(trigger, { key: "ArrowDown" });
 		expect(await screen.findByRole("menuitem", { name: /This session\s*Don't ask/ })).toBeInTheDocument();
+	});
+
+	it("a read that started before a save cannot put back the older mode", async () => {
+		const { result } = renderHook(() => useSessionApprovalMode("ao-1"));
+		await waitFor(() => expect(result.current.mode).toBe("risky"));
+		// A refresh starts reading "risky" but answers only after the save.
+		let release = () => {};
+		api.gate = new Promise<void>((resolve) => (release = resolve));
+		act(() => result.current.refresh());
+		await act(async () => {
+			await result.current.choose("every-submit");
+		});
+		expect(result.current.mode).toBe("every-submit");
+		api.mode = "risky"; // what the stale read saw
+		await act(async () => {
+			release();
+			await new Promise((resolve) => setTimeout(resolve, 10));
+		});
+		expect(result.current.mode).toBe("every-submit");
 	});
 
 	it("'Don't ask again' turns this session's approvals off and approves the waiting action", async () => {

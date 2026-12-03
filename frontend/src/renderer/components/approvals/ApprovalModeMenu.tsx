@@ -1,5 +1,5 @@
 import { QueryClientContext } from "@tanstack/react-query";
-import { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, ChevronRight, ShieldCheck } from "@/components/app-icons";
 import { fetchApprovalPolicy, setApprovalMode, type ApprovalMode } from "../../lib/approvals";
@@ -20,11 +20,15 @@ export function useSessionApprovalMode(sessionId: string, hostId?: string, enabl
 	const [mode, setMode] = useState<ApprovalMode>();
 	// Bumped to read again, e.g. as a host's menu is about to open.
 	const [reads, setReads] = useState(0);
+	// Each read and save takes a number; only the newest may set the mode, so a
+	// read that started before a save cannot put back the older mode.
+	const latest = useRef(0);
 	useEffect(() => {
 		if (!enabled) return;
 		let cancelled = false;
+		const ticket = ++latest.current;
 		fetchApprovalPolicy(sessionId, hostId).then(
-			(policy) => !cancelled && setMode(policy.mode),
+			(policy) => !cancelled && ticket === latest.current && setMode(policy.mode),
 			() => undefined,
 		);
 		return () => {
@@ -33,14 +37,16 @@ export function useSessionApprovalMode(sessionId: string, hostId?: string, enabl
 	}, [sessionId, hostId, enabled, reads]);
 	const refresh = () => setReads((count) => count + 1);
 	/** Resolves to the saved mode, or undefined when saving failed. */
-	const choose = (next: ApprovalMode): Promise<ApprovalMode | undefined> =>
-		setApprovalMode(sessionId, next, queryClient, hostId).then(
+	const choose = (next: ApprovalMode): Promise<ApprovalMode | undefined> => {
+		const ticket = ++latest.current;
+		return setApprovalMode(sessionId, next, queryClient, hostId).then(
 			(policy) => {
-				setMode(policy.mode);
+				if (ticket === latest.current) setMode(policy.mode);
 				return policy.mode;
 			},
 			() => undefined,
 		);
+	};
 	return { mode, choose, refresh };
 }
 
