@@ -6,7 +6,7 @@ import { mkdtemp, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { ElectronMainOptions, ErrorEvent } from "@sentry/electron/main";
-import { DEFAULT_ELECTRON_SENTRY_DSN } from "../shared/sentry-config";
+import { DEFAULT_ELECTRON_SENTRY_DSN, NIGHTLY_ELECTRON_SENTRY_DSN } from "../shared/sentry-config";
 import { DesktopTelemetryController } from "./desktop-telemetry-controller";
 import { clearMainSentryCache, createErrorBudget, ERROR_BUDGET_FILE, electronMainSentryDsn, initMainSentry, installInErrorSample, sanitizeRendererCapture, setMainSentryPlan } from "./sentry-main";
 
@@ -715,6 +715,26 @@ describe("Electron main error sampling and budget", () => {
 				setMainSentryPlan(plan);
 				expect(beforeSend(mainError(plan === "pro" ? "main" : "other"))?.tags).toMatchObject({ plan, sample_rate: "1" });
 			}
+		} finally {
+			rmSync(unsampledDir, { recursive: true, force: true });
+		}
+	});
+
+	it("sends every non-fatal error from a nightly install at rate 1 through the nightly key", async () => {
+		vi.stubEnv("AO_ELECTRON_SENTRY_DSN", undefined);
+		const nightly = "0.15.10-nightly.202612022056";
+		expect(NIGHTLY_ELECTRON_SENTRY_DSN).not.toBe(DEFAULT_ELECTRON_SENTRY_DSN);
+		expect(electronMainSentryDsn(nightly, false)).toBe(NIGHTLY_ELECTRON_SENTRY_DSN);
+		expect(electronMainSentryDsn("0.15.9", false)).toBe(DEFAULT_ELECTRON_SENTRY_DSN);
+		expect(electronMainSentryDsn("0.15.9-rc.1", false)).toBe(DEFAULT_ELECTRON_SENTRY_DSN);
+		installId.value = "ins_unsampled_0";
+		const unsampledDir = mkdtempSync(path.join(os.tmpdir(), "ao-sentry-main-"));
+		try {
+			await initMainSentry(nightly, unsampledDir, "/tmp/ao-electron-test");
+			expect(sdk.init.mock.calls.at(-1)?.[0]).toMatchObject({ dsn: NIGHTLY_ELECTRON_SENTRY_DSN, environment: "nightly" });
+			expect(beforeSendOf()(mainError("main"))?.tags).toMatchObject({ sample_rate: "1" });
+			await initMainSentry("0.15.9", unsampledDir, "/tmp/ao-electron-test");
+			expect(beforeSendOf()(mainError("main"))).toBeNull();
 		} finally {
 			rmSync(unsampledDir, { recursive: true, force: true });
 		}

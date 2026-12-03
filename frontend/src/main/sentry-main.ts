@@ -6,7 +6,7 @@ import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import path from "node:path";
 import type { RendererTelemetryCapture } from "../shared/telemetry-policy";
-import { DEFAULT_ELECTRON_SENTRY_DSN, isPublishedSentryBuild, SAFE_APP_ASSET, SAFE_FUNCTION, safeSentryExceptionType, safeSentryFunctionName, sentryEnvironment } from "../shared/sentry-config";
+import { DEFAULT_ELECTRON_SENTRY_DSN, NIGHTLY_ELECTRON_SENTRY_DSN, isPublishedSentryBuild, SAFE_APP_ASSET, SAFE_FUNCTION, safeSentryExceptionType, safeSentryFunctionName, sentryEnvironment } from "../shared/sentry-config";
 import { AoError, safeSentryCode, sentryErrorCode } from "../../../packages/shared/telemetry/ao-error";
 import { sentryIdentityTitle, sentryMessageIdentity, sentryExceptionValue } from "../../../packages/shared/telemetry/sentry-message";
 import { loadOrCreateTelemetryInstallId } from "../shared/telemetry";
@@ -16,7 +16,10 @@ import { onboardingFailureCause, onboardingInstallMethod, onboardingSentryTarget
 import { cloudPlan, isPaidCloudPlan, type CloudPlan } from "../shared/cloud-plan";
 
 export function electronMainSentryDsn(version: string, isDev: boolean): string {
-	return process.env.AO_ELECTRON_SENTRY_DSN ?? (isPublishedSentryBuild(version, isDev) ? DEFAULT_ELECTRON_SENTRY_DSN : "");
+	const override = process.env.AO_ELECTRON_SENTRY_DSN;
+	if (override !== undefined) return override;
+	if (!isPublishedSentryBuild(version, isDev)) return "";
+	return sentryEnvironment(version) === "nightly" ? NIGHTLY_ELECTRON_SENTRY_DSN : DEFAULT_ELECTRON_SENTRY_DSN;
 }
 
 // One install in ten sends non-fatal errors: sha256(install_id) read as a
@@ -83,12 +86,14 @@ export function createErrorBudget(file: string): (fingerprint: readonly string[]
 	};
 }
 
-function admitMainSentryEvent(event: Sentry.ErrorEvent | null, sampled: boolean, budget: (fingerprint: readonly string[]) => boolean): Sentry.ErrorEvent | null {
+// fullRate: a nightly install sends every non-fatal error (no install sample)
+// through its rate-limited key; the daily caps still apply.
+function admitMainSentryEvent(event: Sentry.ErrorEvent | null, sampled: boolean, fullRate: boolean, budget: (fingerprint: readonly string[]) => boolean): Sentry.ErrorEvent | null {
 	if (!event) return null;
 	const alwaysSent = alwaysSentEvent(event);
-	if (!alwaysSent && !sampled) return null;
+	if (!alwaysSent && !fullRate && !sampled) return null;
 	if (!budget(event.fingerprint ?? [])) return null;
-	return { ...event, tags: { ...event.tags, plan: currentPlan, sample_rate: alwaysSent ? "1" : ERROR_SAMPLE_RATE } };
+	return { ...event, tags: { ...event.tags, plan: currentPlan, sample_rate: alwaysSent || fullRate ? "1" : ERROR_SAMPLE_RATE } };
 }
 
 const CAPTURE_KEYS = new Set(["consentGeneration", "kind", "level", "message", "tags", "exception"]);
@@ -350,6 +355,7 @@ export async function initMainSentry(version: string, dataDir: string, cacheRoot
 	const sampled = installInErrorSample(installId);
 	const budget = createErrorBudget(path.join(dataDir, ERROR_BUDGET_FILE));
 	const environment = sentryEnvironment(appVersion);
+	const fullRate = environment === "nightly";
 	const queuePath = sentryQueuePath(cacheRoot);
 	let accepting = true;
 	const inFlight = new Set<Promise<unknown>>();
@@ -389,7 +395,7 @@ export async function initMainSentry(version: string, dataDir: string, cacheRoot
 		tracesSampleRate: 0,
 		skipOpenTelemetrySetup: true,
 		beforeBreadcrumb: () => null,
-		beforeSend: (event, hint) => admitMainSentryEvent(scrubMainSentryEvent(event, installId, version, environment, hint?.originalException), sampled, budget),
+		beforeSend: (event, hint) => admitMainSentryEvent(scrubMainSentryEvent(event, installId, version, environment, hint?.originalException), sampled, fullRate, budget),
 	});
 	const uncaughtListeners = process.listeners("uncaughtException").filter((listener) => !priorUncaught.has(listener));
 	const rejectionListeners = process.listeners("unhandledRejection").filter((listener) => !priorRejections.has(listener));
