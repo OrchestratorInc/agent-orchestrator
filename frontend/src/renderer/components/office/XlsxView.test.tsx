@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readXlsxInWorker } from "../../lib/read-xlsx";
 import type { XlsxSheet } from "../../lib/xlsx-model";
@@ -85,6 +85,8 @@ describe("XlsxView", () => {
 		expect(await screen.findByText(text)).toBeInTheDocument();
 		expect(screen.getByText(text).parentElement).toHaveStyle({ left: `${48 + 20 * 64}px` });
 		expect(screen.queryByText("far left")).not.toBeInTheDocument();
+		// Let the grid's 150 ms end-of-scroll timer run while the test page still exists.
+		await act(() => new Promise((resolve) => setTimeout(resolve, 200)));
 	});
 
 	it("says when a sheet is cut, and when it is empty", async () => {
