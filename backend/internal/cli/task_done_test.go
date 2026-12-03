@@ -999,7 +999,7 @@ func TestTaskWaitUntilDoneDeletedSupersededWorker(t *testing.T) {
 
 // followUpFixture is an orchestrator conversation: task turn t2 started w0,
 // then each later turn answers reports. turns and extra are appended JSON.
-func followUpFixture(t *testing.T, conv string, workers map[string]string) {
+func followUpFixture(t *testing.T, conv string, workers map[string]string) *taskDaemon {
 	t.Helper()
 	d := newTaskDaemon(t)
 	d.set("GET /api/v1/sessions/repo-orchestrator", 200, chatSession("repo-orchestrator", "waiting_input"))
@@ -1012,6 +1012,7 @@ func followUpFixture(t *testing.T, conv string, workers map[string]string) {
 		d.set("GET /api/v1/sessions/"+id, 200, chatSession(id, "waiting_input"))
 		d.set("GET /api/v1/sessions/"+id+"/conversation", 200, `{"turns":[{"id":"w1","state":"`+state+`"}]}`)
 	}
+	return d
 }
 
 func spawnAct(id, turn, worker string) string {
@@ -1665,17 +1666,19 @@ func TestTaskWaitUntilDoneReusedWorkerIsNotThisTasks(t *testing.T) {
 	for _, tc := range []struct {
 		name, t5, extra, w1 string
 	}{
-		{"B's report answered", `{"id":"t5","state":"completed"}`, `,` + reportMsg("m5", "t5", 7, "w1") + `,{"id":"m5r","turnId":"t5","sequence":8,"role":"assistant","origin":"provider","text":"FINAL B: docs updated."}`, "completed"},
-		{"B's report turn running", `{"id":"t5","state":"running"}`, `,` + reportMsg("m5", "t5", 7, "w1"), "completed"},
+		{"B's report answered", `{"id":"t5","state":"completed","requestedAt":"2026-12-01T10:40:00Z"}`, `,` + reportMsg("m5", "t5", 7, "w1") + `,{"id":"m5r","turnId":"t5","sequence":8,"role":"assistant","origin":"provider","text":"FINAL B: docs updated."}`, "completed"},
+		{"B's report turn running", `{"id":"t5","state":"running","requestedAt":"2026-12-01T10:40:00Z"}`, `,` + reportMsg("m5", "t5", 7, "w1"), "completed"},
 		{"w1 still working on B", ``, ``, "running"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			turns := `{"id":"t2","state":"completed"},{"id":"t3","state":"completed"},{"id":"t4","state":"completed"}`
+			turns := `{"id":"t2","state":"completed","requestedAt":"2026-12-01T10:00:00Z"},{"id":"t3","state":"completed","requestedAt":"2026-12-01T10:10:00Z"},{"id":"t4","state":"completed","requestedAt":"2026-12-01T10:20:00Z"}`
 			if tc.t5 != "" {
 				turns += "," + tc.t5
 			}
 			conv := `{"turns":[` + turns + `],"messages":[` + head + tc.extra + `],"activities":[` + spawnAct("a0", "t2", "w1") + `]}`
-			followUpFixture(t, conv, map[string]string{"w1": tc.w1})
+			d := followUpFixture(t, conv, map[string]string{"w1": tc.w1})
+			// w1's latest turn is task B's docs work, started after t4 was requested.
+			d.set("GET /api/v1/sessions/w1/conversation", 200, `{"turns":[{"id":"x1","state":"completed","requestedAt":"2026-12-01T10:01:00Z"},{"id":"x2","state":"`+tc.w1+`","requestedAt":"2026-12-01T10:21:00Z"}]}`)
 			out, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-orchestrator:t2", "--until", "done", "--timeout", "2m", "--json")
 			res := decodeTaskDoneResult(t, out)
 			w := res["workers"].([]any)[0].(map[string]any)
@@ -1736,17 +1739,43 @@ func TestTaskWaitUntilDoneForgedHeaderInANoteDoesNotFinishASibling(t *testing.T)
 // releases a worker that had already finished: its new work is not this
 // task's.
 func TestTaskWaitUntilDoneSharedTurnReleasesAFinishedWorker(t *testing.T) {
-	conv := `{"turns":[{"id":"t2","state":"completed"},{"id":"t3","state":"completed"},{"id":"t4","state":"completed"}],"messages":[
+	conv := `{"turns":[{"id":"t2","state":"completed","requestedAt":"2026-12-01T10:00:00Z"},{"id":"t3","state":"completed","requestedAt":"2026-12-01T10:10:00Z"},{"id":"t4","state":"completed","requestedAt":"2026-12-01T10:20:00Z"}],"messages":[
 		{"id":"m2","turnId":"t2","sequence":2,"role":"assistant","origin":"provider","text":"Started w1 and w2."},
 		` + reportMsg("m3", "t3", 3, "w1") + `,
 		{"id":"m3r","turnId":"t3","sequence":4,"role":"assistant","origin":"provider","text":"w1 is done; waiting on w2."},
 		{"id":"m4","turnId":"t4","sequence":5,"role":"user","origin":"human","text":"Task B: have w1 update the docs\n\n<ao-worker-reports>\nReports since your previous turn:\n\n[done] [b](ao://sessions/repo/w2)\n</ao-worker-reports>"},
 		{"id":"m4r","turnId":"t4","sequence":6,"role":"assistant","origin":"provider","text":"FINAL A: w1 and w2 are done; sent w1 the docs for B."}],"activities":[` +
 		spawnAct("a0", "t2", "w1") + `,` + spawnAct("a1", "t2", "w2") + `]}`
-	followUpFixture(t, conv, map[string]string{"w1": "running", "w2": "completed"})
+	d := followUpFixture(t, conv, map[string]string{"w1": "running", "w2": "completed"})
+	// w1's latest turn is task B's docs work, started after t4 was requested.
+	d.set("GET /api/v1/sessions/w1/conversation", 200, `{"turns":[{"id":"x1","state":"completed","requestedAt":"2026-12-01T10:01:00Z"},{"id":"x2","state":"running","requestedAt":"2026-12-01T10:21:00Z"}]}`)
 	out, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-orchestrator:t2", "--until", "done", "--timeout", "2m", "--json")
 	res := decodeTaskDoneResult(t, out)
 	if err != nil || res["status"] != "done" || res["reply"] != "FINAL A: w1 and w2 are done; sent w1 the docs for B." {
 		t.Fatalf("exit %d, result = %v", ExitCode(err), res)
+	}
+}
+
+// A worker this task sent more work after answering its done report stays on
+// this task when another task's brief arrives: the wait keeps reading it
+// rather than ending with the in-between reply.
+func TestTaskWaitUntilDoneKeepsAWorkerThisTaskGaveMoreWork(t *testing.T) {
+	conv := `{"turns":[{"id":"t2","state":"completed","requestedAt":"2026-12-01T10:00:00Z"},{"id":"t3","state":"completed","requestedAt":"2026-12-01T10:10:00Z"},{"id":"t4","state":"completed","requestedAt":"2026-12-01T10:20:00Z"}],"messages":[
+		{"id":"m2","turnId":"t2","sequence":2,"role":"assistant","origin":"provider","text":"Started w1."},
+		` + reportMsg("m3", "t3", 3, "w1") + `,
+		{"id":"m3r","turnId":"t3","sequence":4,"role":"assistant","origin":"provider","text":"Tests fail; sent w1 a follow-up to fix them."},
+		{"id":"m4","turnId":"t4","sequence":5,"role":"user","origin":"human","text":"Task B: write the changelog"},
+		{"id":"m4r","turnId":"t4","sequence":6,"role":"assistant","origin":"provider","text":"Started on the changelog."}],"activities":[` +
+		spawnAct("a0", "t2", "w1") + `]}`
+	d := followUpFixture(t, conv, map[string]string{"w1": "running"})
+	// w1's latest turn is task A's follow-up from t3, started before t4.
+	d.set("GET /api/v1/sessions/w1/conversation", 200, `{"turns":[{"id":"x1","state":"completed","requestedAt":"2026-12-01T10:01:00Z"},{"id":"x2","state":"running","requestedAt":"2026-12-01T10:11:00Z"}]}`)
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-orchestrator:t2", "--until", "done", "--timeout", "1m", "--json")
+	res := decodeTaskDoneResult(t, out)
+	if ExitCode(err) != taskExitStillQueued || res["status"] != "running" {
+		t.Fatalf("exit %d, result = %v; want still running while w1 works on this task", ExitCode(err), res)
+	}
+	if strings.Contains(fmt.Sprint(res["reason"]), "finished its part") {
+		t.Fatalf("w1 was released although this task gave it more work: %v", res)
 	}
 }

@@ -989,9 +989,13 @@ type taskFollowUp struct {
 	// leaves out those of a follow-up attempt a retry superseded.
 	spawned, spawnedCurrent []string
 	// released are workers that finished their part of this task (a report
-	// turn answered their done report) and were then left to other work.
+	// turn answered their done report) and were then given other work.
 	released map[string]bool
 }
+
+// workerStartedAfter says whether a worker's latest turn began after a given
+// time; ok is false when that cannot be read.
+type workerStartedAfter func(worker string, at time.Time) (after, ok bool)
 
 // workerReportState is what the daemon's report list says about a task's
 // workers' reports.
@@ -1177,8 +1181,10 @@ func classifyReportMessage(msg taskMessage, workers []string, confirmedDone map[
 // workerFollowUps reads the turns after turnID that carry reports from the
 // task's workers. Turns that carry none, such as another task's brief, are
 // skipped, not a stop: a report turn can come after them. The orchestrator
-// often gives its final answer in a report turn.
-func (conv *taskConversation) workerFollowUps(turnID string, workers []string, confirmedDone map[string]bool) taskFollowUp {
+// often gives its final answer in a report turn. startedAfter tells whether a
+// finished worker took up new work after a turn for other work arrived; nil
+// releases it as soon as such a turn arrives.
+func (conv *taskConversation) workerFollowUps(turnID string, workers []string, confirmedDone map[string]bool, startedAfter workerStartedAfter) taskFollowUp {
 	out := taskFollowUp{replySequence: -1, released: map[string]bool{}}
 	start := -1
 	for i, turn := range conv.Turns {
@@ -1209,9 +1215,11 @@ func (conv *taskConversation) workerFollowUps(turnID string, workers []string, c
 	superseded := map[string]bool{}
 	doneIn := map[string][]string{}
 	// finished: workers whose done report a completed report turn answered.
-	// Once a turn for other work follows, such a worker is released: an
-	// orchestrator may reuse it for that work, so its later reports are not
-	// this task's.
+	// Once a turn for other work follows and the worker's latest turn started
+	// after it, the worker is released: the orchestrator reused it for that
+	// work, so its later reports are not this task's. A worker this task sent
+	// more work before that turn (an answer to its done report) is still on
+	// this task, so it is kept, and so is one whose turns cannot be read.
 	finished := map[string]bool{}
 	var order []string
 	for _, turn := range conv.Turns[start+1:] {
@@ -1244,7 +1252,12 @@ func (conv *taskConversation) workerFollowUps(turnID string, workers []string, c
 			// A turn with other work in it (on its own, or shared with this
 			// task's reports) may reassign a finished worker to that work.
 			for w := range finished {
-				if !slices.Contains(reporting, w) {
+				if out.released[w] || slices.Contains(reporting, w) {
+					continue
+				}
+				if startedAfter == nil {
+					out.released[w] = true
+				} else if after, ok := startedAfter(w, turn.RequestedAt); ok && after {
 					out.released[w] = true
 				}
 			}
@@ -1320,6 +1333,27 @@ func (c *commandContext) fetchTaskSession(ctx context.Context, id string) (taskS
 		return taskSession{}, fmt.Errorf("read session %s: %w", id, err)
 	}
 	return res.Session, nil
+}
+
+// workerStartedAfter reads each worker's latest turn once per evaluation. A
+// worker counts as started after a time only when its latest turn was
+// requested later; a zero time or an unreadable worker proves nothing.
+func (c *commandContext) workerStartedAfter(ctx context.Context) workerStartedAfter {
+	latest := map[string]time.Time{}
+	read := map[string]bool{}
+	return func(worker string, at time.Time) (bool, bool) {
+		if !read[worker] {
+			read[worker] = true
+			if conv, err := c.fetchTaskConversation(ctx, taskID{session: worker, latest: true}); err == nil && len(conv.Turns) > 0 {
+				latest[worker] = conv.Turns[len(conv.Turns)-1].RequestedAt
+			}
+		}
+		t, ok := latest[worker]
+		if !ok || t.IsZero() || at.IsZero() {
+			return false, false
+		}
+		return t.After(at), true
+	}
 }
 
 // fetchTaskConversation reads the conversation and pages back until the
@@ -1574,8 +1608,9 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) taskObserva
 			// pass adds at least one new worker from a finite set, so this
 			// ends with every worker found.
 			workers = slices.Clone(workers)
+			startedAfter := c.workerStartedAfter(ctx)
 			for {
-				follow = conv.workerFollowUps(eval.turnID, workers, reports.doneReporters())
+				follow = conv.workerFollowUps(eval.turnID, workers, reports.doneReporters(), startedAfter)
 				added := false
 				for _, w := range follow.spawned {
 					if !slices.Contains(workers, w) {
