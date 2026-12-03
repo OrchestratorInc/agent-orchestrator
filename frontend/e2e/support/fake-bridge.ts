@@ -761,7 +761,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					case "no_signal":
 					case "ci_failed":
 					case "changes_requested":
-						return "needs_review";
+						return "needs_attention";
 					default:
 						return "building";
 				}

@@ -850,13 +850,13 @@ function exampleCards(tasks: ReturnType<typeof useExampleTasks>, stage: WorkStag
 	if (stage === "none") return [];
 	const working = (task: (typeof tasks)[number]): PreviewCard => ({ ...task, column: "building", status: "working", displayStatus: "Working", working: true, minutesAgo: 0 });
 	if (stage === "working") return tasks.map(working);
-	// Most of the work lands ready to merge; one change is in review and one
-	// worker waits on you. Cards not yet reached keep working in Building.
+	// Most of the work lands ready to merge; one change still needs approval
+	// and one worker waits on you. Cards not yet reached keep working in Building.
 	const settled: PreviewCard[] = [
 		{ ...task1, column: "ready", status: "mergeable", displayStatus: "Mergeable", pr: 41, minutesAgo: 2 },
 		{ ...task2, column: "building", status: "needs_input", minutesAgo: 4 },
 		{ ...task3, column: "ready", status: "mergeable", displayStatus: "Mergeable", pr: 42, minutesAgo: 1 },
-		{ ...task4, column: "needs_review", status: "review_pending", displayStatus: "Review pending", pr: 43, minutesAgo: 3 },
+		{ ...task4, column: "ready", status: "review_pending", displayStatus: "Needs approval", pr: 43, minutesAgo: 3 },
 	];
 	const reached = new Set<number>(SORT_ORDER.slice(0, sortBeat));
 	return tasks.map((task, index) => (reached.has(index) ? settled[index]! : working(task)));

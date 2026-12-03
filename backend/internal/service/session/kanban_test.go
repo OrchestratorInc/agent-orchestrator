@@ -44,13 +44,13 @@ func TestSessionListDerivesKanbanColumn(t *testing.T) {
 			want:   domain.KanbanValidating,
 		},
 		{
-			name:   "a finished pass with auto review off hands over to a person",
+			name:   "a finished pass with auto review off leaves a clean pr ready to merge",
 			record: domain.SessionRecord{ID: "mer-1", ProjectID: "mer"},
 			pr:     &domain.PRFacts{URL: "pr1", HeadSHA: "head1"},
 			runs: []domain.CurrentHeadReviewRun{
 				{PRURL: "pr1", Status: domain.ReviewRunCompleted, Verdict: domain.VerdictApproved},
 			},
-			want: domain.KanbanNeedsReview,
+			want: domain.KanbanReady,
 		},
 		{
 			name:   "auto review keeps a changes-requested head validating, even without auto-inject",
@@ -82,13 +82,13 @@ func TestSessionListDerivesKanbanColumn(t *testing.T) {
 			want: domain.KanbanReady,
 		},
 		{
-			name:   "a mergeable pr stacked on an open pr waits in review",
+			name:   "a mergeable pr stacked on an open pr stays ready to merge, waiting on its base",
 			record: domain.SessionRecord{ID: "mer-1", ProjectID: "mer"},
 			pr: &domain.PRFacts{
 				URL: "pr1", HeadSHA: "head1", Mergeability: domain.MergeMergeable,
 				CI: domain.CIPassing, StackParent: 8277,
 			},
-			want: domain.KanbanNeedsReview,
+			want: domain.KanbanReady,
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -367,11 +367,11 @@ func TestSessionGetUsesLatestCurrentHeadRunPerHarness(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.KanbanColumn != domain.KanbanNeedsReview {
-		t.Fatalf("kanban column = %q, want %q after approved rerun on same head", got.KanbanColumn, domain.KanbanNeedsReview)
+	if got.KanbanColumn != domain.KanbanReady {
+		t.Fatalf("kanban column = %q, want %q after approved rerun on same head", got.KanbanColumn, domain.KanbanReady)
 	}
-	if got.DisplayStatus != contract.DisplayAwaitingReview {
-		t.Fatalf("display status = %q, want %q after approved rerun on same head", got.DisplayStatus, contract.DisplayAwaitingReview)
+	if got.DisplayStatus != contract.DisplayNeedsApproval {
+		t.Fatalf("display status = %q, want %q after approved rerun on same head", got.DisplayStatus, contract.DisplayNeedsApproval)
 	}
 }
 

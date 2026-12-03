@@ -43,6 +43,8 @@ const DISPLAY_BUCKETS: Readonly<Record<string, PRMixBucket>> = {
 	"CI failing": "ciFailing",
 	"Merge conflicts": "conflicts",
 	"Changes requested": "changesRequested",
+	"Needs approval": "awaitingReview",
+	// An older daemon's phrase for the same thing.
 	"Awaiting review": "awaitingReview",
 	Draft: "draft",
 	"Waiting on base PR": "waitingOnBase",
