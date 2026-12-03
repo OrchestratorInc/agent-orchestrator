@@ -79,7 +79,9 @@ export function CloudTokenUsage({ usage, accounts }: { usage: readonly CloudCpAg
 				</div>
 			</section>
 			{sorted.map((account) => {
-				const name = names.get(account.accountId) ?? t("usage.cloud.removedAccount", { agent: agentLabel(account.agent) });
+				// "Removed" only when the account list loaded without it; while it
+				// loads, or if it failed, the agent's name stands in.
+				const name = names.get(account.accountId) ?? (accounts ? t("usage.cloud.removedAccount", { agent: agentLabel(account.agent) }) : agentLabel(account.agent));
 				const models = [...account.byModel].sort((a, b) => b.totalTokens - a.totalTokens);
 				return (
 					<section key={account.accountId} aria-labelledby={`cloud-usage-${account.accountId}`} className="flex flex-col gap-3" data-cloud-usage-account={account.accountId}>

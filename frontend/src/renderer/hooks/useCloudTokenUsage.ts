@@ -5,7 +5,7 @@
  * forwards it, by the hour, so the window here is whole hours.
  */
 
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import type { CloudCpAgentAccountTokenUsageResponse } from "../lib/cloud-cp";
 import { useCloudSession } from "../lib/cloud-session";
 import { useCloudCp } from "./useCloudCp";
@@ -30,13 +30,18 @@ export function useCloudTokenUsageAvailable(): boolean {
 }
 
 export function useCloudTokenUsage(days: number, offset: number, enabled: boolean, now: Date) {
-	const { client, ready } = useCloudCp(enabled);
+	const { client, ready, baseUrl, userId } = useCloudCp(enabled);
 	const window = cloudTokenUsageWindow(days, offset, now);
 	return useQuery({
-		queryKey: [...cloudTokenUsageQueryKey, window.since, window.until],
+		// Usage belongs to one person on one control plane: both are in the key,
+		// so another sign-in never reads this one's cached counts.
+		queryKey: [...cloudTokenUsageQueryKey, baseUrl, userId, window.since, window.until],
 		enabled: ready && enabled,
 		queryFn: ({ signal }): Promise<CloudCpAgentAccountTokenUsageResponse> => client.getAgentAccountTokenUsage(window, { signal }),
-		placeholderData: keepPreviousData,
+		// The previous window stays on screen while the next loads, only for
+		// the same person and control plane.
+		placeholderData: (previous, previousQuery) =>
+			previousQuery?.queryKey[1] === baseUrl && previousQuery?.queryKey[2] === userId ? previous : undefined,
 		refetchInterval: 60_000,
 	});
 }

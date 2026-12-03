@@ -73,6 +73,12 @@ describe("CloudTokenUsage", () => {
 		expect(container.querySelector("[data-cloud-usage-unreported]")).toHaveTextContent("Responses without reported usage: 1");
 	});
 
+	it("names an account by its agent, not as removed, while the account list is unavailable", () => {
+		render(<CloudTokenUsage usage={[codex]} accounts={undefined} />);
+		expect(screen.getByRole("table", { name: "Codex by model" })).toBeInTheDocument();
+		expect(screen.queryByText(/Removed/)).not.toBeInTheDocument();
+	});
+
 	it("says nothing about unreported responses when every response reported usage", () => {
 		const { container } = render(<CloudTokenUsage usage={[claude]} accounts={accounts} />);
 		expect(container.querySelector("[data-cloud-usage-unreported]")).toBeNull();
