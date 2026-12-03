@@ -16,20 +16,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 )
 
-// requestLogger emits one structured access-log line per request via the
-// daemon's slog logger. Chi's built-in middleware.Logger writes to stdout
-// using stdlib log; reusing the daemon's slog keeps every line on stderr in
-// the same key=value shape as the rest of the daemon (one stream for the
-// Electron supervisor to capture, one format to grep).
-//
-// Status, bytes, and duration come from a wrapped ResponseWriter so the log
-// is accurate even when the handler returns without calling WriteHeader. The
-// request id is read off the context populated by middleware.RequestID, so
-// this middleware must be mounted after it.
-//
-// A 5xx line additionally carries the raw service error recorded by
-// envelope.WriteError: the wire envelope hides internals ("Internal server
-// error"), so without this the cause of a 500 was lost entirely.
 // routineRequestMaxDuration bounds what counts as a routine read: a slow one is
 // worth a line at info even when it succeeded.
 const routineRequestMaxDuration = 500 * time.Millisecond
@@ -48,6 +34,20 @@ func routineRequest(method string, status int, took time.Duration) bool {
 	return status < http.StatusBadRequest && took < routineRequestMaxDuration
 }
 
+// requestLogger emits one structured access-log line per request via the
+// daemon's slog logger. Chi's built-in middleware.Logger writes to stdout
+// using stdlib log; reusing the daemon's slog keeps every line on stderr in
+// the same key=value shape as the rest of the daemon (one stream for the
+// Electron supervisor to capture, one format to grep).
+//
+// Status, bytes, and duration come from a wrapped ResponseWriter so the log
+// is accurate even when the handler returns without calling WriteHeader. The
+// request id is read off the context populated by middleware.RequestID, so
+// this middleware must be mounted after it.
+//
+// A 5xx line additionally carries the raw service error recorded by
+// envelope.WriteError: the wire envelope hides internals ("Internal server
+// error"), so without this the cause of a 500 was lost entirely.
 func requestLogger(log *slog.Logger, sink ports.EventSink) func(http.Handler) http.Handler {
 	return requestLoggerWithCapture(log, sink, sentryobs.CaptureErrorAsync)
 }
