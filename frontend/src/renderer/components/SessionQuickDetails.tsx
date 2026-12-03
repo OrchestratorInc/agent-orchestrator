@@ -1,7 +1,7 @@
 import { hashKey, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { branchTopic, limitBoardPullRequests } from "@aoagents/product-ui";
 import { useReducedMotion } from "motion/react";
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	CheckWaves,
@@ -29,7 +29,7 @@ import { agentModelDisplayLabel } from "../lib/agent-model-choices";
 import { agentLabel } from "../lib/agent-options";
 import type { ArtifactRow } from "../lib/artifacts";
 import { aoBridge } from "../lib/bridge";
-import { prQuickStatus, samePRUrl, type PRQuickStatus } from "../lib/pr-display";
+import { prDisplayTitle, prQuickStatus, samePRUrl, type PRQuickStatus } from "../lib/pr-display";
 import { useSessionScmSummary } from "../hooks/useSessionScmSummary";
 import { openPR as openPRInSession } from "../lib/pr-tabs";
 import { claudeModelName } from "../lib/cloud-model-catalog";
@@ -237,13 +237,15 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 
 	// A local session's PR opens in the right sidebar's PR tab; a Cloud one, which
 	// has no PR view there, on its provider.
-	const openPR = (url: string) => {
+	// ⌘-click (Ctrl-click off macOS) opens it on its provider instead, as a link would.
+	const openPR = (url: string, event?: { metaKey: boolean; ctrlKey: boolean }, browserUrl = url) => {
 		if (!url) return;
-		if (!session.cloud) {
+		const inBrowser = Boolean(event && (isMacPlatform() ? event.metaKey : event.ctrlKey));
+		if (!session.cloud && !inBrowser) {
 			openPRInSession(uiSessionId, url);
 			return;
 		}
-		void aoBridge.app.openExternal(url).catch(() => undefined);
+		void aoBridge.app.openExternal(browserUrl).catch(() => undefined);
 	};
 
 	return (
@@ -366,7 +368,8 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 							const summary = prSummary(pr.url);
 							const status = prQuickStatus(pr, summary?.ci.checks);
 							const number = t("pr.others.short", { number: pr.number });
-							const title = summary?.title?.trim();
+							const fullTitle = summary?.title?.trim();
+							const title = fullTitle ? prDisplayTitle(fullTitle) : undefined;
 							return (
 								<QuickRow
 									icon={<PrIcon aria-hidden="true" className={cn("size-icon-sm shrink-0", prIcons[pr.state].className)} />}
@@ -375,9 +378,9 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 									labelDetail={title ? number : undefined}
 									meta={status.checks ? <QuickChecksMeta checks={status.checks} label={status.label} /> : status.label}
 									metaClassName={status.className}
-									title={title ? `${title} ${number}` : undefined}
+									title={fullTitle ? `${fullTitle} ${number}` : undefined}
 									wrap
-									onClick={() => openPR(pr.url)}
+									onClick={(event) => openPR(pr.url, event, summary?.htmlUrl || pr.url)}
 									testId="quick-details-pr-row"
 								/>
 							);
@@ -609,7 +612,7 @@ function QuickRow({
 	metaClassName?: string;
 	badge?: boolean;
 	muted?: boolean;
-	onClick: () => void;
+	onClick: (event: MouseEvent<HTMLButtonElement>) => void;
 	testId: string;
 }) {
 	return (
@@ -632,7 +635,7 @@ function QuickRow({
 					<span className="flex h-5 shrink-0 items-center">{icon}</span>
 					<span className="line-clamp-2 min-w-0 [overflow-wrap:anywhere]" data-quick-row-label="">
 						{label}
-						{labelDetail ? <span className="text-passive group-hover:text-muted-foreground"> {labelDetail}</span> : null}
+						{labelDetail ? <span className="text-muted-foreground group-hover:text-foreground/85"> {labelDetail}</span> : null}
 					</span>
 				</span>
 			) : (

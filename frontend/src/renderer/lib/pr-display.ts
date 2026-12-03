@@ -1249,6 +1249,19 @@ export function prsSpanRepositories(prs: ReadonlyArray<{ url?: string; htmlUrl?:
 	return repositories.size > 1;
 }
 
+const CONVENTIONAL_TITLE = /^(?:feat|fix|chore|docs|refactor|perf|test|build|ci|style|revert)(?:\([^)]+\))?!?:\s+(\S.*)$/i;
+
+/**
+ * A PR title for a narrow row: a conventional-commit prefix ("feat(pr): …")
+ * comes off and the rest starts with a capital, so the row starts with what the
+ * PR does. Mobile's prRowTitle does the same.
+ */
+export function prDisplayTitle(title: string): string {
+	const trimmed = title.trim();
+	const rest = CONVENTIONAL_TITLE.exec(trimmed)?.[1];
+	return rest ? rest.charAt(0).toUpperCase() + rest.slice(1) : trimmed;
+}
+
 /**
  * A PR's one-line status. `checks` is set when it is a count of checks, so a
  * narrow row can show a glyph and "2/32" with `label` as its full wording.

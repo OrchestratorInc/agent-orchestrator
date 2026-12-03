@@ -23,6 +23,7 @@ import {
 	prSummaryParts,
 	sessionBranchPR,
 	sessionPRDisplaySummaries,
+	prDisplayTitle,
 	prQuickStatus,
 } from "./pr-display";
 
@@ -1445,5 +1446,14 @@ describe("prQuickStatus", () => {
 	it("keeps the plain wording when the checks are not listed", () => {
 		expect(prQuickStatus({ state: "open", ci: "pending" }).label).toBe("Checks running");
 		expect(prQuickStatus({ state: "open", ci: "failing" }, []).label).toBe("Checks failing");
+	});
+});
+
+describe("prDisplayTitle", () => {
+	it("drops a conventional-commit prefix and capitalizes the rest", () => {
+		expect(prDisplayTitle("feat(pr): count checks in Quick Details")).toBe("Count checks in Quick Details");
+		expect(prDisplayTitle("fix!: stop the crash")).toBe("Stop the crash");
+		expect(prDisplayTitle("  Add floating quick details panel ")).toBe("Add floating quick details panel");
+		expect(prDisplayTitle("feature: not a conventional type")).toBe("feature: not a conventional type");
 	});
 });

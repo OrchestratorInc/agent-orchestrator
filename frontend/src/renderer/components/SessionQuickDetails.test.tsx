@@ -334,7 +334,7 @@ describe("SessionQuickDetailsPanel", () => {
 			ci: { state: "pending", autoInjectCI: false, failingChecks: [], checks: statuses.map((status, index) => ({ name: `check-${index}`, status })) },
 		});
 		queryClient.setQueryData(sessionScmSummaryQueryKey("sess-1", undefined), {
-			prs: [pr(141, ["failed", "passed", "in_progress"], "Fix sidebar shortcuts"), pr(142, ["passed", "passed", "queued", "skipped"])] as unknown as SessionPRSummary[],
+			prs: [pr(141, ["failed", "passed", "in_progress"], "fix(sidebar): fix sidebar shortcuts"), pr(142, ["passed", "passed", "queued", "skipped"])] as unknown as SessionPRSummary[],
 			linkedPrs: [],
 		});
 		const fact = (number: number, ci: "failing" | "pending") => ({
@@ -360,7 +360,8 @@ describe("SessionQuickDetailsPanel", () => {
 		const titled = rows.find((row) => row.textContent?.includes("#141"))!;
 		// The title leads and the number follows it; the count is short, its wording read out.
 		expect(titled).toHaveTextContent("Fix sidebar shortcuts");
-		expect(titled).toHaveAttribute("title", "Fix sidebar shortcuts #141");
+		// A conventional-commit prefix comes off the row; the hover keeps the whole title.
+		expect(titled).toHaveAttribute("title", "fix(sidebar): fix sidebar shortcuts #141");
 		// A long title wraps once at most.
 		expect(titled.querySelector("[data-quick-row-label]")).toHaveClass("line-clamp-2");
 		expect(within(titled).getByText("1/3 checks failing")).toHaveClass("sr-only");
@@ -368,6 +369,22 @@ describe("SessionQuickDetailsPanel", () => {
 		const untitled = rows.find((row) => row.textContent?.includes("#142"))!;
 		expect(untitled).toHaveTextContent("2/3 checks passed");
 		expect(untitled.querySelector('[data-checks-state="running"]')).not.toBeNull();
+	});
+
+	it("opens a PR in the browser on Cmd/Ctrl-click instead of the sidebar", () => {
+		useUiStore.setState({ developerMode: true, modularSidebar: true });
+		renderWithProviders(
+			<SessionQuickDetailsPanel
+				onOpenInspectorView={vi.fn()}
+				orchestrator={false}
+				session={makeSession()}
+				subagentsAvailable={false}
+			/>,
+		);
+		const row = screen.getByTestId("quick-details-pr-row");
+		fireEvent.click(row, { metaKey: true, ctrlKey: true });
+		expect(openExternalMock).toHaveBeenLastCalledWith("https://github.com/org/repo/pull/42");
+		expect(useUiStore.getState().inspectorSessions["sess-1"]?.isOpen).not.toBe(true);
 	});
 
 	it("opens a Cloud session's PR on its provider, which has no sidebar PR view", () => {
