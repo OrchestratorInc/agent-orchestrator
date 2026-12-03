@@ -930,6 +930,17 @@ func (s *Service) Status(ctx context.Context) Status {
 	return out
 }
 
+// Support is Status without platform availability or the device list: what
+// a viewer checks before polling a session's devices. Listing asks simctl,
+// adb and the hub (about 0.7 s); this answers from memory.
+func (s *Service) Support(ctx context.Context) Status {
+	s.pruneEnded(ctx)
+	s.mu.Lock()
+	out := Status{Available: s.Available(), Enabled: Enabled(s.cfg.DataDir), State: s.state, Error: s.setupErr, Leases: s.sortedLeasesLocked()}
+	s.mu.Unlock()
+	return out
+}
+
 // pruneEnded frees the leases of sessions that terminated or no longer
 // exist, so a killed session's device is free for the next one. The device
 // keeps running here; one this service booted is parked, and the reaper

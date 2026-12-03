@@ -22,6 +22,9 @@ import (
 // DeviceService is the device surface the controller drives.
 type DeviceService interface {
 	Status(ctx context.Context) devices.Status
+	// Support is Status without platforms or devices, answered without
+	// listing anything.
+	Support(ctx context.Context) devices.Status
 	SetAvailable(available bool)
 	Setup(ctx context.Context) (devices.Status, error)
 	Open(ctx context.Context, id domain.SessionID, req devices.OpenRequest) (devices.Lease, error)
@@ -86,6 +89,10 @@ func (c *DevicesController) Register(r chi.Router) {
 func (c *DevicesController) status(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, http.MethodGet, "/api/v1/devices")
+		return
+	}
+	if r.URL.Query().Get("summary") == "true" {
+		envelope.WriteJSON(w, http.StatusOK, deviceStatusView(c.Svc.Support(r.Context())))
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, deviceStatusView(c.Svc.Status(r.Context())))

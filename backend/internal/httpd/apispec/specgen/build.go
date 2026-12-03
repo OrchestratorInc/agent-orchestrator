@@ -1387,8 +1387,9 @@ func deviceOperations() []operation {
 	return []operation{
 		{
 			method: http.MethodGet, path: "/api/v1/devices", id: "getDeviceStatus", tag: "devices",
-			summary: "Report device support: opt-in, platform availability, simulators and emulators, and leases",
-			resps:   []respUnit{{http.StatusOK, controllers.DeviceStatusResponse{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+			summary:    "Report device support: opt-in, platform availability, simulators and emulators, and leases",
+			pathParams: []any{controllers.DeviceStatusQuery{}},
+			resps:      []respUnit{{http.StatusOK, controllers.DeviceStatusResponse{}}, {http.StatusNotImplemented, envelope.APIError{}}},
 		},
 		{
 			method: http.MethodPut, path: "/api/v1/devices/availability", id: "setDeviceAvailability", tag: "devices",

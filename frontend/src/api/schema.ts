@@ -17199,7 +17199,10 @@ export interface operations {
     };
     getDeviceStatus: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description When true, skip platform availability and the device list (both empty), which take the device tools most of a second to answer: enough to tell whether device support is on. */
+                summary?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;

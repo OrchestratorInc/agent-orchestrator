@@ -5456,6 +5456,11 @@ type DeviceStatusResponse struct {
 	Leases    []DeviceLease          `json:"leases"`
 }
 
+// DeviceStatusQuery narrows the device status to what a viewer needs.
+type DeviceStatusQuery struct {
+	Summary bool `query:"summary,omitempty" description:"When true, skip platform availability and the device list (both empty), which take the device tools most of a second to answer: enough to tell whether device support is on."`
+}
+
 // DeviceAvailabilityRequest turns devices on or off; the desktop app sends its
 // Developer mode.
 type DeviceAvailabilityRequest struct {

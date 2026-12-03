@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -423,6 +424,71 @@ func TestDeviceAvailabilityFollowsDeveloperMode(t *testing.T) {
 	}
 	if code, raw := do(http.MethodPost, "/api/v1/sessions/ao-1/device/close", `{}`); code >= 300 {
 		t.Fatalf("close while unavailable = %d %s, want success", code, raw)
+	}
+}
+
+// countingProvider counts the calls that ask the device tools.
+type countingProvider struct {
+	hubOnlyProvider
+	asked *atomic.Int32
+}
+
+func (p countingProvider) Platforms(ctx context.Context) []ports.DevicePlatformAvailability {
+	p.asked.Add(1)
+	return p.hubOnlyProvider.Platforms(ctx)
+}
+func (p countingProvider) List(ctx context.Context) ([]ports.DeviceInfo, error) {
+	p.asked.Add(1)
+	return p.hubOnlyProvider.List(ctx)
+}
+
+// A viewer only needs to know device support is on before it reads a
+// session's devices: the summary answers without asking the device tools,
+// which take most of a second.
+func TestDeviceStatusSummarySkipsTheDeviceTools(t *testing.T) {
+	asked := &atomic.Int32{}
+	svc := devices.New(devices.Config{DataDir: t.TempDir(), Provider: countingProvider{hubOnlyProvider{hub: "http://127.0.0.1:1"}, asked}})
+	svc.SetAvailable(true)
+	if _, err := svc.Setup(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil,
+		httpd.APIDeps{Sessions: newFakeSessionService(), Devices: svc, SessionCapabilities: fixedCapabilities{}}, httpd.ControlDeps{}))
+	t.Cleanup(srv.Close)
+	status := func(path string) controllers.DeviceStatusResponse {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodGet, srv.URL+path, nil)
+		req.Header.Set("Cookie", "ao_conn=host-password")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		var st controllers.DeviceStatusResponse
+		if raw, _ := io.ReadAll(res.Body); res.StatusCode != http.StatusOK || json.Unmarshal(raw, &st) != nil {
+			t.Fatalf("GET %s = %d %s", path, res.StatusCode, raw)
+		}
+		return st
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for status("/api/v1/devices?summary=true").State != string(devices.SetupReady) {
+		if time.Now().After(deadline) {
+			t.Fatal("device support never became ready")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	before := asked.Load()
+	summary := status("/api/v1/devices?summary=true")
+	if n := asked.Load() - before; n != 0 {
+		t.Fatalf("summary asked the device tools %d times, want 0", n)
+	}
+	if !summary.Available || !summary.Enabled || len(summary.Platforms) != 0 || len(summary.Devices) != 0 {
+		t.Fatalf("summary = %+v, want available and enabled with no platforms or devices", summary)
+	}
+	full := status("/api/v1/devices")
+	if asked.Load() == before || len(full.Platforms) == 0 || len(full.Devices) == 0 {
+		t.Fatalf("full status = %+v, want platforms and devices from the device tools", full)
 	}
 }
 

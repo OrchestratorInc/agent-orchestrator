@@ -4599,6 +4599,17 @@ paths:
   /api/v1/devices:
     get:
       operationId: getDeviceStatus
+      parameters:
+      - description: 'When true, skip platform availability and the device list (both
+          empty), which take the device tools most of a second to answer: enough to
+          tell whether device support is on.'
+        in: query
+        name: summary
+        schema:
+          description: 'When true, skip platform availability and the device list
+            (both empty), which take the device tools most of a second to answer:
+            enough to tell whether device support is on.'
+          type: boolean
       responses:
         "200":
           content:
