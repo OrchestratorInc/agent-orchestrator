@@ -1,4 +1,4 @@
-import { InfiniteQueryObserver, QueryClient, type InfiniteData } from "@tanstack/react-query";
+import { QueryClient, type InfiniteData } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ConversationItem, ConversationSnapshot, ConversationTurn } from "../types/conversation";
 
@@ -108,33 +108,6 @@ describe("refreshLocalConversationTail", () => {
 		expect(getMock).toHaveBeenCalledTimes(3);
 		// The last write stays; no tail read lands over it.
 		expect(cached()!.pages[0].settings).toEqual({ n: 3 });
-	});
-
-	it("lets an older-page load in flight land first, so it cannot put the page from before the tail back", async () => {
-		// Scrolling up during a Stop's refresh: the older load copied the pages, with t2
-		// still running, when it started, and writes them back when it lands.
-		let landOlder!: (snapshot: ConversationSnapshot) => void;
-		const observer = new InfiniteQueryObserver<ConversationSnapshot, Error, InfiniteData<ConversationSnapshot>, ReturnType<typeof conversationQueryKey>, number | undefined>(client, {
-			queryKey: key,
-			queryFn: () => new Promise<ConversationSnapshot>((resolve) => { landOlder = resolve; }),
-			initialPageParam: undefined,
-			getNextPageParam: () => 0,
-			staleTime: Infinity,
-		});
-		const unsubscribe = observer.subscribe(() => {});
-		const loadingOlder = observer.fetchNextPage();
-		getMock.mockResolvedValue(wire({ controller: "ready", afterSequence: 3, oldestSequence: 4, turns: [wireTurn("t2", "completed")], messages: [wireMessage("m2", "t2", 4), wireMessage("r2", "t2", 6, "done")] }));
-		const refreshed = refreshLocalConversationTail(client, "s1");
-		await vi.waitFor(() => expect(getMock).toHaveBeenCalledOnce());
-		await new Promise((resolve) => setTimeout(resolve, 0));
-		landOlder(page([turn("tz", "completed")], [message("mz", "tz", -1)]));
-		await loadingOlder;
-		await expect(refreshed).resolves.toBe(true);
-		expect(getMock).toHaveBeenCalledTimes(2);
-		const data = cached()!;
-		expect(data.pages).toHaveLength(3);
-		expect(data.pages[0].turns.find((entry) => entry.id === "t2")?.state).toBe("completed");
-		unsubscribe();
 	});
 
 	it("reads the whole chat when a running turn or an unsettled row reaches an older loaded page", async () => {

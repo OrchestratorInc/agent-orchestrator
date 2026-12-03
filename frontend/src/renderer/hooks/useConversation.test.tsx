@@ -2423,6 +2423,54 @@ describe("opening a local chat it has cached", () => {
 		view.unmount();
 	});
 
+	it("reloads the chat after a send when an older-page read overlapped its tail", async () => {
+		// The older read copied the live page before the tail merged and writes it back
+		// when it lands, so the send takes the full reload instead of trusting the tail.
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		const turn = (id: string, state: string, second: number) => ({ id, state, requestedAt: `2026-11-16T00:00:0${second}Z` });
+		const message = (id: string, turnId: string, sequence: number, role: "user" | "assistant", text: string) =>
+			({ id, turnId, sequence, revision: 1, role, origin: role === "user" ? "human" : "provider", text, createdAt: "" });
+		const live = {
+			conversationId: "conv-1", sessionId: "ao-1", harness: "codex", mode: "chat", controller: "ready", settings: {},
+			latestSequence: 6, oldestSequence: 3, hasMoreBefore: true,
+			turns: [turn("t1", "completed", 1), turn("t2", "completed", 2)],
+			messages: [message("m1", "t1", 3, "user", "hi"), message("r1", "t1", 4, "assistant", "hello"), message("m2", "t2", 5, "user", "work"), message("r2", "t2", 6, "assistant", "done")],
+			activities: [],
+		};
+		const olderPage = { ...live, latestSequence: 2, oldestSequence: 1, hasMoreBefore: false, turns: [turn("t0", "completed", 0)], messages: [message("m0", "t0", 1, "user", "old"), message("r0", "t0", 2, "assistant", "older")] };
+		const tail = { ...live, controller: "busy", afterSequence: 4, latestSequence: 7, oldestSequence: 5, hasMoreBefore: false, turns: [turn("t2", "completed", 2), turn("t3", "running", 3)], messages: [message("m2", "t2", 5, "user", "work"), message("r2", "t2", 6, "assistant", "done"), message("m3", "t3", 7, "user", "more")] };
+		const tailRead = deferred<{ data: typeof tail; error: undefined }>();
+		const olderRead = deferred<{ data: typeof olderPage; error: undefined }>();
+		getMock.mockReset().mockImplementation((_path: string, init: { params: { query: { afterSequence?: number; beforeSequence?: number } } }) => {
+			const { afterSequence, beforeSequence } = init.params.query;
+			if (afterSequence) return tailRead.promise;
+			if (beforeSequence) return olderRead.promise;
+			return Promise.resolve({ data: live, error: undefined });
+		});
+		postMock.mockResolvedValue({ data: { duplicate: false, state: "running", turnId: "t3" }, error: undefined });
+		const view = mount(queryClient);
+		await waitFor(() => expect(view.result.current.snapshot?.latestSequence).toBe(6));
+		const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+		const commands = renderHook(() => useConversationCommands("ao-1"), {
+			wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
+		});
+
+		let sent: Promise<unknown> | undefined;
+		act(() => { sent = commands.result.current.send("more"); });
+		await waitFor(() => expect(getMock.mock.calls.some((call) => call[1].params.query.afterSequence)).toBe(true));
+		act(() => view.result.current.loadOlder());
+		await waitFor(() => expect(getMock.mock.calls.some((call) => call[1].params.query.beforeSequence)).toBe(true));
+		await act(async () => {
+			tailRead.resolve({ data: tail, error: undefined });
+			await sent;
+		});
+
+		await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: conversationQueryKey("ao-1") }));
+		olderRead.resolve({ data: olderPage, error: undefined });
+		commands.unmount();
+		view.unmount();
+	});
+
 	it("keeps the chat stale when it changes again before its open read lands", async () => {
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		const key = conversationQueryKey("ao-1");
