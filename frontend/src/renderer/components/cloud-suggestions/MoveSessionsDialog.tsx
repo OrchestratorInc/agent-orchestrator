@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Check, CircleAlert, Loader2 } from "@/components/app-icons";
+import { Check, Circle, CircleAlert, Loader2 } from "@/components/app-icons";
 import { useSessionMove, type SessionMove } from "../../hooks/useSessionMove";
 import { workspaceQueryOptions } from "../../hooks/useWorkspaceQuery";
 import { emitSuggestionEvent } from "../../lib/cloud-suggestions/emit";
@@ -88,8 +88,15 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 	const start = async () => {
 		setRunning(true);
 		let moved = movedCount;
+		// Sessions of one repository share its Cloud project: the first move
+		// creates it when Cloud has none, and the rest move into it.
+		const createdProjects = new Map<string, string>();
 		for (const session of ready) {
-			const result = await moves.current.get(session.id)?.start();
+			const move = moves.current.get(session.id);
+			if (!move) continue;
+			const result = await move.start({ projectId: move.repo ? createdProjects.get(move.repo) : undefined });
+			const created = result?.projectId ?? move.createdProjectId();
+			if (move.repo && created && !move.project) createdProjects.set(move.repo, created);
 			if (result) moved += 1;
 		}
 		setRunning(false);
@@ -156,7 +163,10 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 									? t("move.moving")
 									: failedCount > 0
 										? t("move.retry")
-										: t("cloudSuggest.batch.submit", { count: ready.length })}
+										: ready.length > 0
+											? t("cloudSuggest.batch.submit", { count: ready.length })
+											: // Nothing can move (yet): no count, as the single-session dialog's disabled button.
+												t("move.submit")}
 							</Button>
 						</>
 					)}
@@ -213,7 +223,12 @@ function BatchMoveRow({ session, onState }: { session: WorkspaceSession; onState
 					<Check className="size-icon-sm text-success" />
 				) : status === "failed" ? (
 					<CircleAlert className="size-icon-sm text-destructive" />
-				) : null}
+				) : status === "unavailable" ? (
+					<CircleAlert className="size-icon-sm text-muted-foreground" />
+				) : (
+					// Ready: a hollow muted ring holds the status slot until the move starts.
+					<Circle className="size-icon-sm text-passive" />
+				)}
 			</span>
 			<span className="min-w-0 flex-1">
 				<span className="block truncate text-settings-label">{session.title}</span>

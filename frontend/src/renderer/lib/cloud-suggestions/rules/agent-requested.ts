@@ -1,4 +1,4 @@
-import type { CloudSuggestion, CloudSuggestionRule, SessionFact } from "../types";
+import type { AgentSuggestionRequest, CloudSuggestion, CloudSuggestionRule, SessionFact, SuggestionHistory } from "../types";
 import { movableLocalSessions } from "../sessions";
 import { sanitizeAgentReason } from "../reason";
 
@@ -26,7 +26,7 @@ export const agentRequestedRule: CloudSuggestionRule = {
 		const sessions = signals.sessions ?? [];
 		const handled = new Set(signals.history?.handledRequests ?? []);
 		const suggestions: CloudSuggestion[] = [];
-		for (const request of signals.agentRequests ?? []) {
+		for (const request of withOpenRequests(signals.agentRequests ?? [], signals.history)) {
 			if (handled.has(request.id)) continue;
 			const subject = sessions.find((session) => session.id === request.sessionId);
 			if (!subject) continue;
@@ -42,12 +42,35 @@ export const agentRequestedRule: CloudSuggestionRule = {
 				targetSessionIds: targets.map((session) => session.id),
 				workers: targets.length,
 				requestId: request.id,
+				requestedAt: request.requestedAt,
+				...(request.workers ? { requestedWorkers: request.workers } : {}),
 				reason: agentText ? { agentText } : {},
 			});
 		}
 		return suggestions;
 	},
 };
+
+/**
+ * The daemon's pending requests, and those whose card is open: a request
+ * leaves the pending list once the app reports it shown, but its card stays
+ * until answered and keeps taking in the workers the agent starts after it.
+ */
+function withOpenRequests(pending: readonly AgentSuggestionRequest[], history: SuggestionHistory | undefined): AgentSuggestionRequest[] {
+	const requests = [...pending];
+	for (const { suggestion } of Object.values(history?.open ?? {})) {
+		if (suggestion.ruleId !== AGENT_REQUESTED || !suggestion.requestId || !suggestion.subjectSessionId || typeof suggestion.requestedAt !== "number") continue;
+		if (requests.some((request) => request.id === suggestion.requestId)) continue;
+		requests.push({
+			id: suggestion.requestId,
+			sessionId: suggestion.subjectSessionId,
+			reason: suggestion.reason.agentText ?? "",
+			requestedAt: suggestion.requestedAt,
+			...(typeof suggestion.requestedWorkers === "number" && suggestion.requestedWorkers > 0 ? { workers: suggestion.requestedWorkers } : {}),
+		});
+	}
+	return requests;
+}
 
 function requestTargets(subject: SessionFact, sessions: readonly SessionFact[], requestedAt: number, workers: number | undefined): SessionFact[] {
 	if (subject.kind !== "orchestrator") return movableLocalSessions([subject]);

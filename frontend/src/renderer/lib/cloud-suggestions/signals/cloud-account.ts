@@ -1,9 +1,9 @@
+import type { CloudCpOffering } from "../../cloud-cp/types";
 import type { CloudAccountSignal } from "../types";
 import { defineSignal } from "./environment";
 
-function offeringAvailable(offering: unknown): boolean | undefined {
-	if (offering === null || typeof offering !== "object") return undefined;
-	const providers = (offering as { providers?: unknown }).providers;
+function offeringAvailable(offering: CloudCpOffering | undefined): boolean | undefined {
+	const providers = offering?.providers;
 	return Array.isArray(providers) ? providers.length > 0 : undefined;
 }
 

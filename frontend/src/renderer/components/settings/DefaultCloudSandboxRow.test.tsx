@@ -104,7 +104,7 @@ describe("DefaultCloudSandboxRow", () => {
 			renderRow(DefaultCloudSandboxSection);
 			expect(screen.queryByRole("heading", { name: "Cloud" })).not.toBeInTheDocument();
 			expect(screen.queryByRole("button", { name: "Default cloud sandbox" })).not.toBeInTheDocument();
-			expect(screen.queryByRole("switch", { name: "Suggest Orchestrator Cloud when this Mac is busy" })).not.toBeInTheDocument();
+			expect(screen.queryByRole("switch", { name: "Suggest Orchestrator Cloud when this computer is busy" })).not.toBeInTheDocument();
 		});
 
 		it.each([
@@ -116,7 +116,7 @@ describe("DefaultCloudSandboxRow", () => {
 			renderRow(DefaultCloudSandboxSection);
 			expect(screen.getByRole("heading", { name: "Cloud" })).toBeInTheDocument();
 			expect(screen.queryByRole("button", { name: "Default cloud sandbox" })).not.toBeInTheDocument();
-			expect(screen.getByRole("switch", { name: "Suggest Orchestrator Cloud when this Mac is busy" })).toBeChecked();
+			expect(screen.getByRole("switch", { name: "Suggest Orchestrator Cloud when this computer is busy" })).toBeChecked();
 		});
 	});
 });

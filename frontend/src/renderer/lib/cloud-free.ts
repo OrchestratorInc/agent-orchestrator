@@ -15,6 +15,7 @@
  */
 
 import { useQuery } from "@tanstack/react-query";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import type { TFunction } from "i18next";
 import { useSyncExternalStore } from "react";
 import { useCloudBilling } from "../hooks/useCloudBilling";
@@ -167,7 +168,7 @@ export async function fetchPublicFreeCloud(
 	const controller = new AbortController();
 	const abort = () => controller.abort(options.signal?.reason);
 	options.signal?.addEventListener("abort", abort, { once: true });
-	const timer = setTimeout(() => controller.abort(new Error("The free hour read timed out.")), options.timeoutMs ?? PUBLIC_FREE_CLOUD_TIMEOUT_MS);
+	const timer = setTimeout(() => controller.abort(new AoError("FREE_CLOUD_READ_TIMEOUT", "The free hour read timed out.")), options.timeoutMs ?? PUBLIC_FREE_CLOUD_TIMEOUT_MS);
 	try {
 		const offer = publicFreeCloudFromBody(await client.getPublicFreeCloud({ signal: controller.signal }));
 		if (!offer) throw new TypeError("The free hour read answered something else.");

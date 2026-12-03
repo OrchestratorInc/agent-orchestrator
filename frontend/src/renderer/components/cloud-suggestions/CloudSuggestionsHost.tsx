@@ -10,7 +10,7 @@ import { workspaceQueryOptions } from "../../hooks/useWorkspaceQuery";
 import { apiClient } from "../../lib/api-client";
 import { apiErrorException } from "../../lib/api-error-exception";
 import { aoBridge } from "../../lib/bridge";
-import { useFreeCloud } from "../../lib/cloud-free";
+import { useFreeCloud, usePublicFreeCloud } from "../../lib/cloud-free";
 import { useCloudSession } from "../../lib/cloud-session";
 import { agentRequestsQueryKey, fetchAgentRequests, reportRequestOutcome, reportState } from "../../lib/cloud-suggestions/daemon";
 import { emitSuggestionEvent } from "../../lib/cloud-suggestions/emit";
@@ -86,6 +86,7 @@ export function CloudSuggestionsHost() {
 	const offering = useCloudOffering(cloudEnabled && signedIn);
 	const billing = useCloudBilling();
 	const freeCloud = useFreeCloud(offering.org?.id);
+	const publicFree = usePublicFreeCloud();
 	const local = useQuery({ ...workspaceQueryOptions, notifyOnChangeProps: ["data"] });
 	const stayAwake = useStayAwake(isMacPlatform());
 	const moveTarget = useUiStore((state) => state.moveSessionTarget);
@@ -163,6 +164,7 @@ export function CloudSuggestionsHost() {
 			offering: offering.org?.offering,
 			billing: billing.data,
 			freeCloud,
+			...(signedIn || !publicFree.offer ? {} : { publicFreeCloud: publicFree.offer }),
 		},
 		userEnabled,
 		remoteHostInView: Boolean(params.hostId),
@@ -238,6 +240,7 @@ export function CloudSuggestionsHost() {
 		offering.org?.id,
 		billing.dataUpdatedAt,
 		JSON.stringify(freeCloud),
+		JSON.stringify(publicFree.offer),
 		userEnabled,
 		params.hostId,
 		requests.dataUpdatedAt,
@@ -258,7 +261,8 @@ export function CloudSuggestionsHost() {
 		}
 		if (!signedIn) return;
 		const store = useCloudSuggestionsStore.getState();
-		const suggestion = store.visible.find((candidate) => instanceKey(candidate) === signingIn.key) ?? store.history.open[signingIn.key]?.suggestion;
+		const suggestion =
+			store.visible.find((candidate) => instanceKey(candidate) === signingIn.key) ?? store.history.open[signingIn.key]?.suggestion ?? signingIn.suggestion;
 		store.setSigningIn(undefined);
 		const ids = suggestion?.targetSessionIds ?? signingIn.sessionIds;
 		if (ids) openMoveFlow(queryClient, ids, signingIn.surface, suggestion);

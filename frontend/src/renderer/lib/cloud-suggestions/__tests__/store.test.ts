@@ -91,8 +91,15 @@ describe("store", () => {
 		expect(useCloudSuggestionsStore.getState().history.snoozedUntil).toBeUndefined();
 	});
 
+	it("keeps a sign-in started signed out when it lands as an account", () => {
+		useCloudSuggestionsStore.getState().setSigningIn({ key: "k", surface: "orchestrator_chat", startedAt: 1, sessionIds: ["w1"] });
+		useCloudSuggestionsStore.getState().setScope("cp|u1");
+		expect(useCloudSuggestionsStore.getState().signingIn).toEqual({ key: "k", surface: "orchestrator_chat", startedAt: 1, sessionIds: ["w1"] });
+	});
+
 	it("loads another account's history when the scope changes", () => {
 		saveHistory("cp|u2", { ...emptyHistory(), snoozedUntil: 5 });
+		useCloudSuggestionsStore.getState().setScope("cp|u1");
 		useCloudSuggestionsStore.getState().setSigningIn({ key: "k", surface: "orchestrator_chat", startedAt: 1 });
 		useCloudSuggestionsStore.getState().setScope("cp|u2");
 		const state = useCloudSuggestionsStore.getState();

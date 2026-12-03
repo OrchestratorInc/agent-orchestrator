@@ -12,7 +12,8 @@ const env = vi.hoisted(() => ({
 }));
 vi.mock("../../../hooks/useCloudGate", () => ({ useCloudGate: () => ({ cloudEnabled: env.cloudEnabled, localEnabled: true, client: "", loading: false }) }));
 vi.mock("../../../lib/cloud-session", () => ({ useCloudSession: () => ({ status: env.status }) }));
-vi.mock("../../../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: {}, ready: true, baseUrl: "https://cp.test", userId: "u1" }) }));
+// Signed out there is no account, so the suggestion history switches scope on sign-in, as in the app.
+vi.mock("../../../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: {}, ready: true, baseUrl: "https://cp.test", userId: env.status === "authenticated" ? "u1" : "" }) }));
 vi.mock("../../../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ org: { id: "org-1", offering: { providers: ["freestyle"], cloudSuggestions: { workersMin: 3 } } } }) }));
 vi.mock("../../../hooks/useCloudBilling", () => ({ useCloudBilling: () => ({ data: undefined, dataUpdatedAt: 0 }) }));
 vi.mock("../../../hooks/useStayAwake", () => ({ useStayAwake: () => ({ lidOn: env.lidOn }) }));
@@ -121,6 +122,18 @@ describe("CloudSuggestionsHost", () => {
 		await waitFor(() => expect(capture).toHaveBeenCalledWith("ao.renderer.cloud_suggestion_accepted", expect.objectContaining({ rule: "plan_workers_strain", result: "moved" })));
 		expect(useCloudSuggestionsStore.getState().pendingMove).toBeUndefined();
 		expect(useCloudSuggestionsStore.getState().history.open).toEqual({});
+	});
+
+	it("continues a card's accepted suggestion into the batch move once sign-in lands", async () => {
+		env.status = "unauthenticated";
+		const { rerender } = renderWithApp(<CloudSuggestionsHost />, [orchestrator, ...workers]);
+		const suggestion = { ruleId: "plan_workers_strain", surface: "orchestrator_chat" as const, priority: 50, subjectSessionId: "o1", projectId: "p1", targetSessionIds: ["w1", "w2", "w3"], workers: 3, reason: {} };
+		act(() => useCloudSuggestionsStore.getState().setSigningIn({ key: "plan_workers_strain:o1:", surface: "orchestrator_chat", startedAt: Date.now(), sessionIds: suggestion.targetSessionIds, suggestion }));
+		env.status = "authenticated";
+		rerender(<CloudSuggestionsHost />);
+		await waitFor(() => expect(useCloudSuggestionsStore.getState().batchMove?.sessionIds).toEqual(["w1", "w2", "w3"]));
+		expect(useCloudSuggestionsStore.getState().batchMove?.suggestion).toEqual(suggestion);
+		expect(useCloudSuggestionsStore.getState().signingIn).toBeUndefined();
 	});
 
 	it("continues into the move once a sign-in started from a suggestion lands", async () => {

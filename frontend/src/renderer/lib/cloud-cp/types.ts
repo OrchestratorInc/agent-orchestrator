@@ -98,33 +98,12 @@ export interface CloudCpOffering {
 	cloudSuggestions?: CloudCpCloudSuggestions;
 }
 
-/** `offering.cloudSuggestions`: every field optional, with the default named on each. */
-export interface CloudCpCloudSuggestions {
-	/** The orchestrator is about to start at least this many workers. Default 4. */
-	workersMin?: number;
-	/** While memory use is at least this percentage (or on battery). Default 85. */
-	memoryUsedPct?: number;
-	/** Running on battery counts as strain for the workers trigger. Default true. */
-	onBattery?: boolean;
-	/** Local sessions running at once that trigger a suggestion. Default 5. */
-	parallelSessionsMin?: number;
-	/** Run time after which a low battery suggests continuing in the cloud. Default 30. */
-	longSessionMinutes?: number;
-	/** Battery level, not charging, for the long-session trigger. Default 20. */
-	batteryLowPct?: number;
-	/** Offer Orchestrator Cloud next to the lid-closed setting. Default true. */
-	lidClosed?: boolean;
-	/** How long "Not now" or "Don't suggest" stays quiet, in days. Default 7. */
-	snoozeDays?: number;
-	/** Most suggestions in one session. Default 1. */
-	maxPerSession?: number;
-	/** Suggest only when the cloud can clone the repository. Default true. */
-	requireGithubRemote?: boolean;
-	/** Percentage of installs that see the new Orchestrator Cloud tile copy in Add Project. Default 50. */
-	tileCopySplitPct?: number;
-	/** Suggestions are on for this organization. Default true. */
-	enabled?: boolean;
-}
+/**
+ * `offering.cloudSuggestions`, typed from the cloud contract: every field is
+ * optional and a client applies the default named on each one when it is
+ * absent (lib/cloud-suggestions/config.ts and lib/cloud-tile-experiment.ts).
+ */
+export type CloudCpCloudSuggestions = OfferingCloudSuggestions;
 
 /** GET /me */
 export interface CloudCpMeResponse {
@@ -596,7 +575,7 @@ export interface CloudCpProjectListQuery extends CloudCpListQuery {
 // ---------------------------------------------------------------------------
 
 import type { ChatFileReference, FileAnnotationResolution } from "../../../shared/chat-file-reference";
-import type { AddAgentAccountInput, CloudAgentAccount, SessionAgentAccount } from "../../../../../packages/cloud-client/src/types";
+import type { AddAgentAccountInput, CloudAgentAccount, OfferingCloudSuggestions, SessionAgentAccount } from "../../../../../packages/cloud-client/src/types";
 import type { Project as CloudProjectSchema, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectRoleConfig, ProjectReviewer, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, Cue, CueDefinitionInput, InvokeCueResult, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput } from "../../../../../packages/cloud-client/src/types";
 
 export type CloudCpProjectAgentConfig = ProjectAgentConfig;

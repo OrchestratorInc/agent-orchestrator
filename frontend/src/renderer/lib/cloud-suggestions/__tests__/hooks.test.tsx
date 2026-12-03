@@ -4,9 +4,9 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { workspaceQueryKey } from "../../../hooks/useWorkspaceQuery";
 import { useUiStore } from "../../../stores/ui-store";
 import type { WorkspaceSession, WorkspaceSummary } from "../../../types/workspace";
-import { canMoveToCloud, movableSessions, openMoveFlow, useCloudSuggestion, useCloudSuggestionsConfig, useCloudSuggestionsEnabled } from "../hooks";
+import { canMoveToCloud, movableSessions, openMoveFlow, useCloudSuggestion, useCloudSuggestionsEnabled } from "../hooks";
 import { resetCloudSuggestionsStore, useCloudSuggestionsStore } from "../store";
-import { config, suggestion } from "./fixtures";
+import { suggestion } from "./fixtures";
 
 function ws(id: string, overrides: Partial<WorkspaceSession> = {}): WorkspaceSession {
 	return { id, workspaceId: "p1", workspaceName: "api", title: id, provider: "claude-code", status: "working", kind: "worker", updatedAt: "", prs: [], ...overrides } as WorkspaceSession;
@@ -69,11 +69,7 @@ describe("surface hooks", () => {
 		expect(renderHook(() => useCloudSuggestion("lid_setting")).result.current).toBeNull();
 	});
 
-	it("exposes the server's config and the switch", () => {
-		const { result } = renderHook(() => useCloudSuggestionsConfig());
-		expect(result.current.tileCopySplitPct).toBe(50);
-		act(() => useCloudSuggestionsStore.getState().publish({ visible: [], signals: { config: config({ tileCopySplitPct: 0 }) }, now: 0 }));
-		expect(result.current.tileCopySplitPct).toBe(0);
+	it("exposes the user's switch", () => {
 		const toggle = renderHook(() => useCloudSuggestionsEnabled());
 		expect(toggle.result.current[0]).toBe(true);
 		act(() => toggle.result.current[1](false));

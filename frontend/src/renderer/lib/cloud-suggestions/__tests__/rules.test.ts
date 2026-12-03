@@ -173,6 +173,19 @@ describe("agent_requested", () => {
 		expect(run(agentRequestedRule, signals({ sessions, agentRequests: [{ ...request, sessionId: "zz" }] }))).toEqual([]);
 	});
 
+	it("keeps an open card following the workers once the request has left the daemon's pending list", () => {
+		// Shown when the first worker started; the daemon then stops listing the request.
+		const first = [orchestrator, session({ id: "w1", startedAt: NOW - 30_000 })];
+		const [shown] = run(agentRequestedRule, signals({ sessions: first, agentRequests: [request] }));
+		expect(shown).toMatchObject({ targetSessionIds: ["w1"], requestedAt: request.requestedAt, requestedWorkers: 3 });
+		const history = { shown: { "session:o1": 1 }, handledRequests: [], open: { "agent_requested:o1:r1": { suggestion: shown, openedAt: NOW } } };
+		const all = [...first, session({ id: "w2", startedAt: NOW - 20_000 }), session({ id: "w3", startedAt: NOW - 10_000 })];
+		const [later] = run(agentRequestedRule, signals({ sessions: all, agentRequests: [], history }));
+		expect(later).toMatchObject({ requestId: "r1", targetSessionIds: ["w1", "w2", "w3"], workers: 3, reason: { agentText: "6 parallel workers" } });
+		// Answered: nothing comes back.
+		expect(run(agentRequestedRule, signals({ sessions: all, agentRequests: [], history: { ...history, handledRequests: ["r1"] } }))).toEqual([]);
+	});
+
 	it("sanitises the agent's words before they can show", () => {
 		const sessions = [orchestrator, session({ id: "w1", startedAt: NOW })];
 		const [out] = run(agentRequestedRule, signals({ sessions, agentRequests: [{ ...request, reason: "<b>Busy</b> see https://x.example" }] }));

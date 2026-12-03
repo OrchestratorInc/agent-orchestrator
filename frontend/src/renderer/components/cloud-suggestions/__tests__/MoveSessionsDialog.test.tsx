@@ -1,6 +1,6 @@
 import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MoveError, type MoveResult } from "../../../lib/move-session";
 import type { WorkspaceSession } from "../../../types/workspace";
@@ -10,15 +10,18 @@ vi.mock("../../../lib/telemetry", async (importOriginal) => ({ ...(await importO
 vi.mock("../../../lib/cloud-suggestions/daemon", async (importOriginal) => ({ ...(await importOriginal<object>()), reportRequestOutcome: vi.fn(async () => undefined) }));
 
 // Each session's move is scripted: what its checks find and how its move ends.
-type Script = { unavailable?: string; changes?: number; untracked?: boolean; withheld?: number; outcome: "moved" | "failed" };
+type Script = { unavailable?: string; changes?: number; untracked?: boolean; withheld?: number; outcome: "moved" | "failed"; newProject?: boolean };
 const scripts = vi.hoisted(() => new Map<string, Script>());
 const started = vi.hoisted(() => [] as string[]);
+// The Cloud project each start was told to move into ("" for none: it creates one when Cloud has none).
+const startedInto = vi.hoisted(() => [] as string[]);
 vi.mock("../../../hooks/useSessionMove", () => ({
 	useSessionMove: (session: WorkspaceSession) => {
 		const script = scripts.get(session.id) ?? { outcome: "moved" };
 		const [result, setResult] = useState<MoveResult>();
 		const [error, setError] = useState<Error>();
 		const [moving, setMoving] = useState(false);
+		const created = useRef<string>(undefined);
 		return {
 			loading: false,
 			unavailable: script.unavailable,
@@ -27,20 +30,26 @@ vi.mock("../../../hooks/useSessionMove", () => ({
 			withheld: Array.from({ length: script.withheld ?? 0 }, (_, i) => `.env${i}`),
 			branch: `branch-${session.id}`,
 			repo: "github.com/acme/api",
+			project: script.newProject ? undefined : { id: "cp" },
 			step: moving ? "export" : undefined,
 			result,
 			error,
 			moving,
-			start: async () => {
+			createdProjectId: () => created.current,
+			start: async (options: { projectId?: string } = {}) => {
 				started.push(session.id);
+				startedInto.push(options.projectId ?? "");
 				setMoving(true);
 				await Promise.resolve();
 				setMoving(false);
+				// With no Cloud project for the repository, the move creates one unless told which to use.
+				const projectId = script.newProject ? options.projectId ?? `created-by-${session.id}` : "cp";
+				if (script.newProject && !options.projectId) created.current = projectId;
 				if ((scripts.get(session.id) ?? script).outcome === "failed") {
 					setError(new MoveError("push refused", "export", "MOVE_REMOTE_AHEAD", true));
 					return undefined;
 				}
-				const moved = { projectId: "cp", sessionId: `cloud-${session.id}`, conversation: "transcript" } as MoveResult;
+				const moved = { projectId, sessionId: `cloud-${session.id}`, conversation: "transcript" } as MoveResult;
 				setError(undefined);
 				setResult(moved);
 				return moved;
@@ -71,6 +80,7 @@ beforeEach(() => {
 	resetCloudSuggestionsStore();
 	scripts.clear();
 	started.length = 0;
+	startedInto.length = 0;
 	capture.mockClear();
 	useUiStore.setState({ globalToast: null } as never);
 });
@@ -105,6 +115,35 @@ describe("moving several sessions", () => {
 		expect(capture).toHaveBeenCalledWith("ao.renderer.cloud_suggestion_accepted", expect.objectContaining({ rule: "plan_workers_strain", result: "moved" }));
 		expect(useCloudSuggestionsStore.getState().history.open).toEqual({});
 		expect(useCloudSuggestionsStore.getState().visible).toEqual([]);
+	});
+
+	it("creates a repository's Cloud project once and moves the rest into it", async () => {
+		for (const id of ["w1", "w2", "w3"]) scripts.set(id, { outcome: "moved", newProject: true });
+		renderWithApp(<MoveSessionsDialog />, sessions);
+		open();
+		await userEvent.click(screen.getByRole("button", { name: "Move 3 to Orchestrator Cloud" }));
+		await waitFor(() => expect(screen.queryByTestId("move-sessions-dialog")).not.toBeInTheDocument());
+		expect(started).toEqual(["w1", "w2", "w3"]);
+		expect(startedInto).toEqual(["", "created-by-w1", "created-by-w1"]);
+	});
+
+	it("reuses a project the first move created even when that move failed later", async () => {
+		scripts.set("w1", { outcome: "failed", newProject: true });
+		scripts.set("w2", { outcome: "moved", newProject: true });
+		scripts.set("w3", { outcome: "moved", newProject: true });
+		renderWithApp(<MoveSessionsDialog />, sessions);
+		open();
+		await userEvent.click(screen.getByRole("button", { name: "Move 3 to Orchestrator Cloud" }));
+		await screen.findByText(/2 of 3 moved/);
+		expect(startedInto).toEqual(["", "created-by-w1", "created-by-w1"]);
+	});
+
+	it("names no count while nothing can move", () => {
+		for (const id of ["w1", "w2", "w3"]) scripts.set(id, { unavailable: "Claude Code isn't connected in Orchestrator Cloud.", outcome: "moved" });
+		renderWithApp(<MoveSessionsDialog />, sessions);
+		open();
+		expect(screen.getByRole("button", { name: "Move to Orchestrator Cloud" })).toBeDisabled();
+		expect(screen.queryByRole("button", { name: /Move 0/ })).not.toBeInTheDocument();
 	});
 
 	it("skips a session that cannot move and says why", () => {

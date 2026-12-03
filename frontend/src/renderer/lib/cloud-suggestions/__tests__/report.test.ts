@@ -27,7 +27,6 @@ describe("state report for ao cloud advise", () => {
 			strainBattery: true,
 		});
 		expect(report.config).toMatchObject({ enabled: true, userEnabled: true, workersMin: 4, memoryUsedPct: 85, maxPerSession: 1 });
-		expect(report.config).not.toHaveProperty("tileCopySplitPct");
 	});
 
 	it("says, per running local session, whether a suggestion would show, ignoring its own turn", () => {

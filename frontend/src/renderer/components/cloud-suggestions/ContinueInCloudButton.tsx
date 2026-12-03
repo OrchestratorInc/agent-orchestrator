@@ -7,7 +7,7 @@ import { apiErrorException } from "../../lib/api-error-exception";
 import { aoBridge } from "../../lib/bridge";
 import { useCloudSession } from "../../lib/cloud-session";
 import { noteSignInSource } from "../../lib/cloud-telemetry";
-import { canMoveToCloud, openMoveFlow } from "../../lib/cloud-suggestions/hooks";
+import { canMoveToCloud, openMoveFlow, useCloudSuggestion } from "../../lib/cloud-suggestions/hooks";
 import { isGitHubRemote } from "../../lib/cloud-suggestions/signals/projects";
 import { useCloudSuggestionsStore } from "../../lib/cloud-suggestions/store";
 import { useUiStore } from "../../stores/ui-store";
@@ -41,9 +41,11 @@ export function ContinueInCloudButton({ session }: { session: WorkspaceSession }
 		},
 	});
 	const signingIn = useCloudSuggestionsStore((state) => state.signingIn?.key === `header:${session.id}`);
+	// The session's own banner already offers the same move; one offer at a time.
+	const bannerShown = useCloudSuggestion("session_banner", session.id) !== null;
 	const moving = useUiStore((state) => state.moveSessionTarget?.id === session.id);
 	const repo = (project.data as { repo?: unknown } | undefined)?.repo;
-	if (!movable || typeof repo !== "string" || !isGitHubRemote(repo)) return null;
+	if (!movable || bannerShown || typeof repo !== "string" || !isGitHubRemote(repo)) return null;
 
 	const onClick = () => {
 		if (status !== "authenticated") {

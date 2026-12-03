@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { WorkspaceSession, WorkspaceSummary } from "../../../types/workspace";
+import type { CloudCpOffering } from "../../cloud-cp/types";
+import type { EntitlementSignal } from "../types";
 import { emptyHistory } from "../history";
 import { cloudAccountSignal } from "../signals/cloud-account";
 import { configSignal } from "../signals/config";
@@ -16,6 +18,11 @@ import { sessionFact, sessionsSignal } from "../signals/sessions";
 import { thermalSignal } from "../signals/thermal";
 import { BURST_WINDOW_MS, workerBurstsSignal } from "../signals/worker-bursts";
 import { MIN, NOW, session } from "./fixtures";
+
+/** An org offering with only the fields a test reads. */
+function offering(fields: Partial<CloudCpOffering>): CloudCpOffering {
+	return fields as CloudCpOffering;
+}
 
 function ws(overrides: Partial<WorkspaceSession> & { id: string }): WorkspaceSession {
 	return { workspaceId: "p1", workspaceName: "api", title: overrides.id, provider: "claude-code", status: "working", updatedAt: "2026-12-04T12:00:00Z", prs: [], kind: "worker", createdAt: new Date(NOW - 5 * MIN).toISOString(), ...overrides } as WorkspaceSession;
@@ -126,9 +133,9 @@ describe("signal providers", () => {
 	});
 
 	it("cloud account: cloud on, signed in, and whether the offering runs sessions", () => {
-		expect(read(cloudAccountSignal, env({ cloud: { cloudEnabled: true, signedIn: true, orgId: "org", offering: { providers: ["freestyle"] }, freeCloud: null } }))).toEqual({ cloudEnabled: true, signedIn: true, orgId: "org", offeringAvailable: true });
-		expect(read(cloudAccountSignal, env({ cloud: { cloudEnabled: true, signedIn: true, offering: { providers: [] }, freeCloud: null } }))).toMatchObject({ offeringAvailable: false });
-		expect(read(cloudAccountSignal, env({ cloud: { cloudEnabled: false, signedIn: false, offering: { providers: [] }, freeCloud: null } }))).toEqual({ cloudEnabled: false, signedIn: false });
+		expect(read(cloudAccountSignal, env({ cloud: { cloudEnabled: true, signedIn: true, orgId: "org", offering: offering({ providers: ["freestyle"] }), freeCloud: null } }))).toEqual({ cloudEnabled: true, signedIn: true, orgId: "org", offeringAvailable: true });
+		expect(read(cloudAccountSignal, env({ cloud: { cloudEnabled: true, signedIn: true, offering: offering({ providers: [] }), freeCloud: null } }))).toMatchObject({ offeringAvailable: false });
+		expect(read(cloudAccountSignal, env({ cloud: { cloudEnabled: false, signedIn: false, offering: offering({ providers: [] }), freeCloud: null } }))).toEqual({ cloudEnabled: false, signedIn: false });
 	});
 
 	it("entitlement: plan, the recommended plan on offer, and the free allowance", () => {
@@ -143,8 +150,18 @@ describe("signal providers", () => {
 		expect(read(entitlementSignal, env())).toEqual({ entitled: false, freeCloud: null });
 	});
 
+	it("entitlement signed out: the deployment's public free hour, as the onboarding badge shows it", () => {
+		const signedOut = (publicFreeCloud?: { enabled: boolean; minutesTotal: number }) =>
+			read(entitlementSignal, env({ cloud: { cloudEnabled: true, signedIn: false, freeCloud: null, ...(publicFreeCloud ? { publicFreeCloud } : {}) } })) as EntitlementSignal | undefined;
+		expect(signedOut({ enabled: true, minutesTotal: 60 })?.freeCloud).toEqual({ enabled: true, eligible: true, minutesTotal: 60, minutesUsed: 0, minutesLeft: 60, exhausted: false, idlePauseMinutes: 0 });
+		expect(signedOut({ enabled: false, minutesTotal: 0 })?.freeCloud).toBeNull();
+		expect(signedOut()?.freeCloud).toBeNull();
+		// Signed in, only the org's own allowance counts.
+		expect((read(entitlementSignal, env({ cloud: { cloudEnabled: true, signedIn: true, freeCloud: null, publicFreeCloud: { enabled: true, minutesTotal: 60 } } })) as EntitlementSignal | undefined)?.freeCloud).toBeNull();
+	});
+
 	it("config, switch, remote host, requests and history pass through", () => {
-		expect(read(configSignal, env({ cloud: { cloudEnabled: true, signedIn: true, offering: { cloudSuggestions: { workersMin: 6 } }, freeCloud: null } }))).toMatchObject({ workersMin: 6, memoryUsedPct: 85 });
+		expect(read(configSignal, env({ cloud: { cloudEnabled: true, signedIn: true, offering: offering({ cloudSuggestions: { workersMin: 6 } }), freeCloud: null } }))).toMatchObject({ workersMin: 6, memoryUsedPct: 85 });
 		expect(read(userEnabledSignal, env({ userEnabled: false }))).toBe(false);
 		expect(read(remoteHostSignal, env({ remoteHostInView: true }))).toBe(true);
 		const request = { id: "r", sessionId: "o", reason: "x", requestedAt: NOW };

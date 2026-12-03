@@ -1,4 +1,5 @@
 import { useTranslation } from "react-i18next";
+import { Cloud } from "@/components/app-icons";
 import { useCloudSuggestion, useMarkShown, useSuggestionActions } from "../../lib/cloud-suggestions/hooks";
 import type { CloudSuggestion } from "../../lib/cloud-suggestions/types";
 import { Button } from "../ui/button";
@@ -21,7 +22,8 @@ function LidRow({ suggestion }: { suggestion: CloudSuggestion }) {
 	const copy = useSuggestionCopy(suggestion);
 	const { accept, signingIn } = useSuggestionActions(suggestion, "lid_setting");
 	return (
-		<SettingsRow label={copy.title} description={copy.reason} data-testid="cloud-suggestion-lid">
+		// An icon like its neighbours, so its label lines up with Keep this Mac awake above it.
+		<SettingsRow icon={Cloud} label={copy.title} description={copy.reason} data-testid="cloud-suggestion-lid">
 			<Button type="button" variant="secondary" size="sm" onClick={accept} disabled={signingIn} data-testid="cloud-suggestion-accept">
 				{signingIn ? t("cloudSuggest.signingInShort") : copy.accept}
 			</Button>

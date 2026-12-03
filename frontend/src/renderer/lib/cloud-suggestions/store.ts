@@ -36,8 +36,12 @@ export interface CloudSuggestionsState {
 	visible: CloudSuggestion[];
 	signals: SignalSnapshot;
 	evaluatedAt: number;
-	/** A suggestion waiting for the user to finish signing in, by instance key. */
-	signingIn?: { key: string; surface: CloudSuggestionSurface | "session_header"; startedAt: number; sessionIds?: string[] };
+	/**
+	 * A suggestion waiting for the user to finish signing in, by instance key,
+	 * with what it would move: signing in switches the history scope, which
+	 * no longer holds the suggestion.
+	 */
+	signingIn?: { key: string; surface: CloudSuggestionSurface | "session_header"; startedAt: number; sessionIds?: string[]; suggestion?: CloudSuggestion };
 	pendingMove?: PendingMove;
 	batchMove?: BatchMoveRequest;
 
@@ -72,8 +76,12 @@ export const useCloudSuggestionsStore = create<CloudSuggestionsState>((set, get)
 	evaluatedAt: 0,
 
 	setScope(scope) {
-		if (scope === get().scope) return;
-		set({ scope, history: loadHistory(scope), visible: [], signingIn: undefined, pendingMove: undefined, batchMove: undefined });
+		const previous = get();
+		if (scope === previous.scope) return;
+		// A sign-in started from a suggestion lands as a new scope: it carries on
+		// into the move. Any other switch (sign-out, another account) drops it.
+		const signingIn = previous.scope === LOCAL_SCOPE ? previous.signingIn : undefined;
+		set({ scope, history: loadHistory(scope), visible: [], signingIn, pendingMove: undefined, batchMove: undefined });
 	},
 	setUserEnabled(enabled) {
 		saveUserEnabled(enabled);

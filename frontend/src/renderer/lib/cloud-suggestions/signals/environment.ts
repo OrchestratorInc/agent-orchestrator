@@ -1,4 +1,5 @@
-import type { CloudCpBillingSummary } from "../../cloud-cp/types";
+import type { PublicFreeCloudOffer } from "../../cloud-free";
+import type { CloudCpBillingSummary, CloudCpOffering } from "../../cloud-cp/types";
 import type { WorkspaceSummary } from "../../../types/workspace";
 import type { SystemLoadReading } from "../../../../shared/system-load";
 import type { AgentSuggestionRequest, FreeCloudSignal, SignalId, SignalSnapshot, SignalValues, SuggestionHistory } from "../types";
@@ -34,10 +35,12 @@ export interface SignalEnvironment {
 		cloudEnabled: boolean;
 		signedIn: boolean;
 		orgId?: string;
-		/** The active org's raw offering (it carries cloudSuggestions); undefined signed out or while loading. */
-		offering?: unknown;
+		/** The active org's offering (it carries cloudSuggestions); undefined signed out or while loading. */
+		offering?: CloudCpOffering;
 		billing?: CloudCpBillingSummary;
 		freeCloud: FreeCloudSignal | null;
+		/** Signed out: the deployment's public free-hour offer (GET /public/free-cloud), when known. */
+		publicFreeCloud?: PublicFreeCloudOffer;
 	};
 	/** The user's switch: Suggest Orchestrator Cloud when this Mac is busy. */
 	userEnabled: boolean;

@@ -9,6 +9,9 @@ export type OrganizationRole = Schemas["OrganizationRole"];
 export type CurrentUser = Schemas["CurrentUser"];
 export type OrganizationMembership = Schemas["OrganizationMembership"];
 export type CurrentAccount = Schemas["CurrentAccount"];
+export type Offering = Schemas["Offering"];
+/** offering.cloudSuggestions: when the desktop suggests Orchestrator Cloud; every field optional. */
+export type OfferingCloudSuggestions = NonNullable<Offering["cloudSuggestions"]>;
 
 export type AgentCapability = Schemas["AgentCapability"];
 export type AgentInstallationState = Schemas["AgentInstallationState"];

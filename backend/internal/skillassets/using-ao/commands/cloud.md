@@ -2,8 +2,8 @@
 
 Check whether this computer is strained, and ask the desktop app to suggest
 moving the work to Orchestrator Cloud. The app decides whether the suggestion
-shows: it applies the user's switch ("Suggest Orchestrator Cloud when this Mac
-is busy"), their snoozes and a cap per session, and the user chooses. Never move
+shows: it applies the user's switch ("Suggest Orchestrator Cloud when this
+computer is busy"), their snoozes and a cap per session, and the user chooses. Never move
 sessions yourself.
 
 ```bash

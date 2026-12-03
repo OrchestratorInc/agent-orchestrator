@@ -1963,12 +1963,13 @@ repository, org name, email, price or Stripe ID is sent.
 ## Cloud suggestions
 
 While you work locally, the desktop app may suggest moving agents to
-Orchestrator Cloud: when an orchestrator starts several workers on a Mac short
-of memory or on battery, when many agents run at once, when a long task meets a
-low battery, or under the lid-closed keep-awake setting. You can turn this off
-in Settings, General, Cloud ("Suggest Orchestrator Cloud when this Mac is
-busy"). The app reads this Mac's memory use, power source, battery level and
-thermal state locally to decide; it never sends those readings as they are.
+Orchestrator Cloud: when an orchestrator starts several workers on a computer
+short of memory or on battery, when many agents run at once, when a long task
+meets a low battery, or under the lid-closed keep-awake setting (macOS). You can
+turn this off in Settings, General, Cloud ("Suggest Orchestrator Cloud when this
+Mac is busy", or "when this computer is busy" on Windows and Linux). The app
+reads the computer's memory use, power source, battery level and thermal state
+locally to decide; it never sends those readings as they are.
 
 It sends `ao.renderer.cloud_suggestion_shown`, `_accepted` (once a move
 succeeds), `_dismissed` and `_snoozed`, each with only:

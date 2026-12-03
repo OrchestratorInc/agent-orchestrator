@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
+import type { CloudCpCloudSuggestions } from "../../cloud-cp/types";
 import { CLOUD_SUGGESTIONS_RANGES, cloudSuggestionsFromOffering, DEFAULT_CLOUD_SUGGESTIONS_CONFIG, parseCloudSuggestionsConfig } from "../config";
 
 describe("parseCloudSuggestionsConfig", () => {
 	it("uses the SPEC defaults when the server sends nothing", () => {
+		// The wire value is checked again whatever the contract says it is.
 		for (const raw of [undefined, null, "on", 7, [], [1, 2]]) {
-			expect(parseCloudSuggestionsConfig(raw)).toEqual(DEFAULT_CLOUD_SUGGESTIONS_CONFIG);
+			expect(parseCloudSuggestionsConfig(raw as CloudCpCloudSuggestions)).toEqual(DEFAULT_CLOUD_SUGGESTIONS_CONFIG);
 		}
 		expect(DEFAULT_CLOUD_SUGGESTIONS_CONFIG).toEqual({
 			enabled: true,
@@ -18,7 +20,6 @@ describe("parseCloudSuggestionsConfig", () => {
 			snoozeDays: 7,
 			maxPerSession: 1,
 			requireGithubRemote: true,
-			tileCopySplitPct: 50,
 		});
 	});
 
@@ -39,7 +40,6 @@ describe("parseCloudSuggestionsConfig", () => {
 			snoozeDays: 0,
 			maxPerSession: 3,
 			requireGithubRemote: false,
-			tileCopySplitPct: 100,
 		};
 		expect(parseCloudSuggestionsConfig(all)).toEqual(all);
 	});
@@ -55,21 +55,20 @@ describe("parseCloudSuggestionsConfig", () => {
 			snoozeDays: 400,
 			maxPerSession: null,
 			lidClosed: 1,
-			tileCopySplitPct: 101,
-		});
+		} as unknown as CloudCpCloudSuggestions);
 		expect(parsed).toEqual(DEFAULT_CLOUD_SUGGESTIONS_CONFIG);
 	});
 
 	it("rounds fractional numbers and keeps the range ends", () => {
 		expect(parseCloudSuggestionsConfig({ workersMin: 4.6, snoozeDays: 0, memoryUsedPct: 100 })).toMatchObject({ workersMin: 5, snoozeDays: 0, memoryUsedPct: 100 });
 		for (const [key, [min, max]] of Object.entries(CLOUD_SUGGESTIONS_RANGES)) {
-			expect(parseCloudSuggestionsConfig({ [key]: min })[key as keyof typeof CLOUD_SUGGESTIONS_RANGES]).toBe(min);
-			expect(parseCloudSuggestionsConfig({ [key]: max })[key as keyof typeof CLOUD_SUGGESTIONS_RANGES]).toBe(max);
+			expect(parseCloudSuggestionsConfig({ [key]: min } as CloudCpCloudSuggestions)[key as keyof typeof CLOUD_SUGGESTIONS_RANGES]).toBe(min);
+			expect(parseCloudSuggestionsConfig({ [key]: max } as CloudCpCloudSuggestions)[key as keyof typeof CLOUD_SUGGESTIONS_RANGES]).toBe(max);
 		}
 	});
 
 	it("ignores unknown fields", () => {
-		expect(parseCloudSuggestionsConfig({ futureKnob: 3 })).toEqual(DEFAULT_CLOUD_SUGGESTIONS_CONFIG);
+		expect(parseCloudSuggestionsConfig({ futureKnob: 3 } as CloudCpCloudSuggestions)).toEqual(DEFAULT_CLOUD_SUGGESTIONS_CONFIG);
 	});
 
 	it("never shares the defaults object", () => {
@@ -80,10 +79,10 @@ describe("parseCloudSuggestionsConfig", () => {
 });
 
 describe("cloudSuggestionsFromOffering", () => {
-	it("reads the field off any offering shape", () => {
-		expect(cloudSuggestionsFromOffering({ providers: [], cloudSuggestions: { workersMin: 3 } })).toEqual({ workersMin: 3 });
-		expect(cloudSuggestionsFromOffering({ providers: [] })).toBeUndefined();
+	it("reads the field off the org's offering", () => {
+		expect(cloudSuggestionsFromOffering({ cloudSuggestions: { workersMin: 3 } })).toEqual({ workersMin: 3 });
+		expect(cloudSuggestionsFromOffering({})).toBeUndefined();
 		expect(cloudSuggestionsFromOffering(undefined)).toBeUndefined();
-		expect(cloudSuggestionsFromOffering("x")).toBeUndefined();
+		expect(cloudSuggestionsFromOffering(null)).toBeUndefined();
 	});
 });

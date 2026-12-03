@@ -20,12 +20,13 @@ function SessionBanner({ suggestion }: { suggestion: CloudSuggestion }) {
 	const copy = useSuggestionCopy(suggestion);
 	const { accept, dismiss, signingIn } = useSuggestionActions(suggestion, "session_banner");
 	return (
+		// Docked under the top bar like the approval dock: same surface, edge and entry.
 		<div className="relative z-chrome shrink-0 px-3 pt-2">
 			<section
 				aria-label={t("cloudSuggest.region")}
 				data-testid="cloud-suggestion-session"
 				data-cloud-suggestion={suggestion.ruleId}
-				className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-border px-3 py-2"
+				className="animate-in fade-in-0 slide-in-from-top-1 duration-moderate flex flex-wrap items-center gap-x-3 gap-y-2 rounded-[var(--radius-chat-composer)] border border-border-strong bg-surface py-2.5 pr-2.5 pl-4"
 			>
 				<p className="min-w-0 flex-[1_1_16rem] text-sm leading-snug text-foreground/90">{copy.reason}</p>
 				<div className="ml-auto flex items-center gap-1.5">

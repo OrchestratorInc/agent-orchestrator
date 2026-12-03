@@ -7,6 +7,9 @@ vi.mock("../../../lib/telemetry", async (importOriginal) => ({ ...(await importO
 const outcome = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock("../../../lib/cloud-suggestions/daemon", async (importOriginal) => ({ ...(await importOriginal<object>()), reportRequestOutcome: outcome }));
 const signIn = vi.hoisted(() => vi.fn(async () => undefined));
+// "this Mac" on macOS, "this computer" elsewhere.
+const platform = vi.hoisted(() => ({ mac: true }));
+vi.mock("../../../lib/platform", async (importOriginal) => ({ ...(await importOriginal<object>()), isMacPlatform: () => platform.mac }));
 vi.mock("../../../lib/bridge", async (importOriginal) => {
 	const actual = await importOriginal<{ aoBridge: Record<string, unknown> }>();
 	return { aoBridge: { ...actual.aoBridge, cloud: { ...(actual.aoBridge.cloud as object), signIn } } };
@@ -52,6 +55,7 @@ beforeEach(() => {
 	capture.mockClear();
 	outcome.mockClear();
 	signIn.mockClear();
+	platform.mac = true;
 	useUiStore.setState({ moveSessionTarget: null });
 });
 
@@ -70,7 +74,7 @@ describe("orchestrator chat card", () => {
 		expect(card).toHaveAttribute("data-cloud-suggestion", "plan_workers_strain");
 		expect(within(card).getByText("Run these 6 workers in Orchestrator Cloud?")).toBeInTheDocument();
 		expect(within(card).getByText("This Mac is at 86% memory and on battery. In the cloud they keep working when you close the lid.")).toBeInTheDocument();
-		expect(within(card).getByTestId("cloud-suggestion-price")).toHaveTextContent("First hour free, then Starter $20/mo");
+		expect(within(card).getByTestId("cloud-suggestion-price")).toHaveTextContent("First hour free, then Starter, $20 a month");
 		expect(within(card).getByRole("button", { name: "Run 6 in cloud" })).toBeEnabled();
 		expect(within(card).getByRole("button", { name: "Run on this Mac" })).toBeEnabled();
 		expect(within(card).getByRole("button", { name: "Don't suggest for 7 days" })).toBeEnabled();
@@ -200,5 +204,30 @@ describe("settings switch", () => {
 		await userEvent.click(toggle);
 		expect(toggle).not.toBeChecked();
 		expect(window.localStorage.getItem("ao.cloudSuggestions.enabled.v1")).toBe("false");
+	});
+});
+
+describe("off macOS", () => {
+	it("says this computer, not this Mac", () => {
+		platform.mac = false;
+		show(planCard);
+		renderWithApp(
+			<>
+				<CloudSuggestionChatCard sessionId="o1" />
+				<CloudSuggestionsSettingRow />
+			</>,
+		);
+		const card = screen.getByRole("region", { name: "Orchestrator Cloud suggestion" });
+		expect(within(card).getByText("This computer is at 86% memory and on battery. In the cloud they keep working when you close the lid.")).toBeInTheDocument();
+		expect(within(card).getByRole("button", { name: "Run on this computer" })).toBeEnabled();
+		expect(screen.getByRole("switch", { name: "Suggest Orchestrator Cloud when this computer is busy" })).toBeChecked();
+		expect(document.body.textContent).not.toMatch(/this Mac/);
+	});
+
+	it("titles the session list banner with this computer", () => {
+		platform.mac = false;
+		show({ ruleId: "parallel_sessions", surface: "session_list", priority: 30, targetSessionIds: ["w1", "w2", "w3"], reason: { runningSessions: 6 } });
+		renderWithApp(<CloudSuggestionSidebarBanner />);
+		expect(screen.getByText("6 agents running on this computer")).toBeInTheDocument();
 	});
 });

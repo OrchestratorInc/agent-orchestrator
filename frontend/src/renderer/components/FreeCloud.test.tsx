@@ -13,7 +13,9 @@ const mocks = vi.hoisted(() => ({
 	moveHere: true,
 	openMoveSession: vi.fn(),
 	cardShown: vi.fn(),
+	mac: false,
 }));
+vi.mock("../lib/platform", async (importOriginal) => ({ ...(await importOriginal<object>()), isMacPlatform: () => mocks.mac }));
 
 vi.mock("../hooks/useCloudGate", () => ({ useCloudGate: () => ({ cloudEnabled: true }) }));
 vi.mock("../lib/cloud-session", () => ({ useCloudSession: () => ({ status: "authenticated" }) }));
@@ -78,6 +80,7 @@ beforeEach(async () => {
 	takeUpgradeSource();
 	mocks.role = "owner";
 	mocks.moveHere = true;
+	mocks.mac = false;
 	useUiStore.setState({ openMoveSession: mocks.openMoveSession, settingsModal: null });
 	mocks.client.me.mockResolvedValue({
 		user: { id: "user-1" },
@@ -111,6 +114,24 @@ describe("FreeCloudChip", () => {
 
 		mocks.client.getBilling.mockResolvedValue(summary({ freeCloud: free }));
 		render(wrap(<FreeCloudChip session={session({}, { shared: true })} />));
+		await act(async () => undefined);
+		expect(screen.queryByTestId("free-cloud-chip")).not.toBeInTheDocument();
+	});
+
+	it("hides the minutes as soon as the session says the free hour is used, before billing is read again", async () => {
+		// Billing still says minutes are left; the session list already carries the pause.
+		mocks.client.getBilling.mockResolvedValue(summary({ freeCloud: { ...free, minutesLeft: 2, minutesUsed: 58 } }));
+		render(wrap(<FreeCloudChip session={session({}, { pausedReason: "free_cloud_used" })} />));
+		await waitFor(() => expect(mocks.client.getBilling).toHaveBeenCalled());
+		await act(async () => undefined);
+		expect(screen.queryByTestId("free-cloud-chip")).not.toBeInTheDocument();
+	});
+
+	it("hides the minutes once waking the session was refused for the free hour", async () => {
+		mocks.client.getBilling.mockResolvedValue(summary({ freeCloud: { ...free, minutesLeft: 2, minutesUsed: 58 } }));
+		act(() => noteFreeCloudRefusal({ orgId: "org-1", sessionId: "session-1" }));
+		render(wrap(<FreeCloudChip session={session()} />));
+		await waitFor(() => expect(mocks.client.getBilling).toHaveBeenCalled());
 		await act(async () => undefined);
 		expect(screen.queryByTestId("free-cloud-chip")).not.toBeInTheDocument();
 	});
@@ -152,6 +173,15 @@ describe("FreeCloudUsedCard", () => {
 		expect(within(card).queryByRole("button", { name: "Start 7-day trial" })).not.toBeInTheDocument();
 		expect(card).not.toHaveTextContent("Card needed");
 		expect(within(card).getByRole("button", { name: "Move back to this computer" })).toBeInTheDocument();
+	});
+
+	it("names this Mac on macOS", async () => {
+		mocks.mac = true;
+		mocks.client.getBilling.mockResolvedValue(summary({ freeCloud: used }));
+		render(wrap(<FreeCloudUsedCard session={session({}, { pausedReason: "free_cloud_used" })} reason="paused" />));
+		const card = await screen.findByTestId("free-cloud-used");
+		expect(await within(card).findByRole("button", { name: "Move back to this Mac" })).toBeInTheDocument();
+		expect(card).not.toHaveTextContent("this computer");
 	});
 
 	it("hides Move back when the session cannot move here", async () => {

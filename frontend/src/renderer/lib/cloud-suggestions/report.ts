@@ -25,7 +25,7 @@ export interface StateReport {
 		strainMemory: boolean;
 		strainBattery: boolean;
 	};
-	config: Omit<CloudSuggestionsConfig, "lidClosed" | "tileCopySplitPct"> & { userEnabled: boolean };
+	config: Omit<CloudSuggestionsConfig, "lidClosed"> & { userEnabled: boolean };
 	sessions: { sessionId: string; wouldShow: boolean; blockedBy?: string; showing?: string }[];
 }
 

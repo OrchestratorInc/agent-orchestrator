@@ -3,6 +3,7 @@
 // the suggestions they produce. See README.md in this folder for how to add a
 // signal provider or a rule.
 
+import type { FreeCloudState } from "../cloud-free";
 import type { CloudSuggestionsConfig } from "./config";
 
 /** Where a suggestion is drawn. */
@@ -74,15 +75,8 @@ export interface CloudAccountSignal {
 	offeringAvailable?: boolean;
 }
 
-export interface FreeCloudSignal {
-	enabled: boolean;
-	eligible: boolean;
-	minutesTotal: number;
-	minutesUsed: number;
-	minutesLeft: number;
-	exhausted: boolean;
-	idlePauseMinutes: number;
-}
+/** The org's free first hour, as lib/cloud-free.ts reads it from billing. */
+export type FreeCloudSignal = FreeCloudState;
 
 export interface PlanOfferSignal {
 	name: string;
@@ -185,6 +179,13 @@ export interface CloudSuggestion {
 	reason: SuggestionReason;
 	/** Set for agent_requested: the request this answers. */
 	requestId?: string;
+	/**
+	 * Set for agent_requested: when the agent asked and how many workers it
+	 * named. A request leaves the daemon's pending list once shown, so an open
+	 * card keeps following the workers it is about from these.
+	 */
+	requestedAt?: number;
+	requestedWorkers?: number;
 }
 
 /** What a rule sees when it evaluates. */

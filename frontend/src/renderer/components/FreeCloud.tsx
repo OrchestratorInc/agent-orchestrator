@@ -17,13 +17,13 @@ import {
 } from "../lib/cloud-free";
 import { noteCheckoutSource, reportFreeCloudCardShown, type FreeCloudCardReason } from "../lib/cloud-telemetry";
 import { openCloudUpgrade } from "../lib/cloud-upgrade";
+import { isMacPlatform } from "../lib/platform";
 import type { CloudCpClient } from "../lib/cloud-cp/client";
 import type { CloudCpBillingSummary } from "../lib/cloud-cp/types";
 import { cn } from "../lib/utils";
 import { useUiStore } from "../stores/ui-store";
 import type { WorkspaceSession } from "../types/workspace";
 import { noDragStyle } from "./PageTopbar";
-import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
@@ -37,11 +37,14 @@ const CHECKOUT_POLL_MS = 3 * 60_000;
  * the free allowance. Nothing for a session shared from another org (it runs
  * on the owner's plan) or once the allowance is used or the org is entitled.
  */
-export function FreeCloudChip({ session }: { session: Pick<WorkspaceSession, "cloud"> }) {
+export function FreeCloudChip({ session }: { session: Pick<WorkspaceSession, "cloud" | "id" | "isTerminated"> }) {
 	const { t } = useTranslation();
 	const orgId = session.cloud && !session.cloud.shared ? session.cloud.orgId : undefined;
 	const freeCloud = useFreeCloud(orgId ?? "");
-	const running = orgId !== undefined && freeCloudRunning(freeCloud);
+	// The session can say the free hour is used before the next billing read
+	// does: the free-hour-used card shows then, and the minutes would contradict it.
+	const used = useFreeCloudUsedSession(session) !== undefined;
+	const running = orgId !== undefined && !used && freeCloudRunning(freeCloud);
 	// Minutes only count while an agent works, so they are read again now and then rather than counted down here.
 	useCloudBilling({ refreshMs: running ? CHIP_REFRESH_MS : undefined });
 	if (!running || !freeCloud) return null;
@@ -51,16 +54,16 @@ export function FreeCloudChip({ session }: { session: Pick<WorkspaceSession, "cl
 			<TooltipTrigger asChild>
 				{/* Shrinks before the topbar's actions do, as the owner tag beside it does. */}
 				<span className="inline-flex min-w-0 shrink" style={noDragStyle}>
-					<Badge
-						variant="neutral"
-						className="h-5 min-w-0 max-w-full shrink justify-start px-2 text-2xs tabular-nums focus-visible:ring-2 focus-visible:ring-ring/60"
+					{/* Quiet metadata, drawn like the owner tag beside it (SessionOwnerTag). */}
+					<span
+						className="inline-flex min-w-0 max-w-full items-center rounded-full bg-muted px-2 py-0.5 text-2xs font-medium tabular-nums text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
 						data-testid="free-cloud-chip"
 						data-free-cloud-minutes-left={freeCloud.minutesLeft}
 						tabIndex={0}
 						aria-label={label}
 					>
 						<span className="min-w-0 truncate">{label}</span>
-					</Badge>
+					</span>
 				</span>
 			</TooltipTrigger>
 			<TooltipContent side="bottom">{t("cloudFree.chipTooltip", { minutes: freeCloud.idlePauseMinutes })}</TooltipContent>
@@ -73,7 +76,7 @@ export function FreeCloudChip({ session }: { session: Pick<WorkspaceSession, "cl
  * paused it because the free hour ran out, or waking it was refused with
  * FREE_CLOUD_USED. A session shared from another org is the sharer's to pay for.
  */
-export function useFreeCloudUsedSession(session: WorkspaceSession | undefined, hostId?: string): FreeCloudCardReason | undefined {
+export function useFreeCloudUsedSession(session: Pick<WorkspaceSession, "cloud" | "id" | "isTerminated"> | undefined, hostId?: string): FreeCloudCardReason | undefined {
 	const cloud = session?.cloud;
 	const own = Boolean(cloud && !cloud.shared && !hostId && session && !session.isTerminated);
 	const refused = useFreeCloudRefused(own ? cloud?.orgId : undefined, own ? session?.id : undefined);
@@ -134,7 +137,7 @@ function useStartFreeCloudTrial(orgId: string) {
 /**
  * "Your free hour is used": the session is paused with its work kept. An
  * owner or admin starts the 7-day trial here (Stripe Checkout); a member is
- * told to ask one. Move back to this computer is offered when this session
+ * told to ask one. Move back to this Mac (this computer elsewhere) is offered when this session
  * can move here. Once the org is entitled the control plane resumes the
  * session, and the card says so until it does.
  */
@@ -207,7 +210,7 @@ export function FreeCloudUsedCard({
 						{moveHere ? (
 							<Button type="button" variant="secondary" size="sm" onClick={() => openMoveSession(session)}>
 								<Laptop className="size-icon-sm" aria-hidden="true" />
-								{t("cloudFree.moveHere")}
+								{isMacPlatform() ? t("cloudFree.moveHere.mac") : t("cloudFree.moveHere.other")}
 							</Button>
 						) : null}
 						{manager && trialDays > 0 ? (

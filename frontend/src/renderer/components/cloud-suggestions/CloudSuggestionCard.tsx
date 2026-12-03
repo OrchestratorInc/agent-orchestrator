@@ -42,7 +42,8 @@ function SuggestionCard({ suggestion }: { suggestion: CloudSuggestion }) {
 						{t("cloudSuggest.signingIn")}
 					</span>
 				) : copy.snooze ? (
-					<Button type="button" variant="quiet" size="sm" onClick={snooze} data-testid="cloud-suggestion-snooze">
+					// Pulled out by its own padding so its label lines up with the text above.
+					<Button type="button" variant="quiet" size="sm" className="-ms-2.5" onClick={snooze} data-testid="cloud-suggestion-snooze">
 						{copy.snooze}
 					</Button>
 				) : null}

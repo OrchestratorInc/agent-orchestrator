@@ -179,9 +179,16 @@ export function useSessionMove(session: WorkspaceSession) {
 	const carriesTranscript =
 		offering.features.includes(CLOUD_TRANSCRIPT_FEATURE) && Boolean(transcript && !transcript.unavailable && transcript.bytes > 0);
 
-	const start = async (): Promise<MoveResult | undefined> => {
+	/**
+	 * projectId moves into a Cloud project created after this session was
+	 * checked (another session of the same repository, moved just before it in
+	 * one batch), so the project is not created twice.
+	 */
+	const start = async (options: { projectId?: string } = {}): Promise<MoveResult | undefined> => {
 		if (!target || !cloudClient) return undefined;
-		if (!target.projectId && step === undefined) setSteps(["project", ...MOVE_STEPS]);
+		if (!target.projectId && options.projectId) createdProject.current = options.projectId;
+		const projectId = target.projectId || createdProject.current || "";
+		if (!projectId && step === undefined) setSteps(["project", ...MOVE_STEPS]);
 		setError(undefined);
 		setResult(undefined);
 		try {
@@ -189,8 +196,8 @@ export function useSessionMove(session: WorkspaceSession) {
 				{
 					sessionId: session.id,
 					moveId,
-					target,
-					...(target.projectId || !newProject ? {} : { createProject: newProject }),
+					target: { ...target, projectId },
+					...(projectId || !newProject ? {} : { createProject: newProject }),
 					...(sourceHost !== LOCAL_HOST ? { sourceLabel: labelForHost(sourceHost) } : {}),
 				},
 				{
@@ -245,6 +252,8 @@ export function useSessionMove(session: WorkspaceSession) {
 	return {
 		sourceHost, step, steps, result, error, moving, saved, loading, unavailable, repo, project, newProject, branch,
 		target, changes, withheld, transcript, carriesTranscript, start,
+		/** The Cloud project this move created, once it has. */
+		createdProjectId: () => createdProject.current,
 	};
 }
 

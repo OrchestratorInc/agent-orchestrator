@@ -2,6 +2,8 @@
 // account's plan. Pure, so every variant is unit-tested.
 
 import type { TFunction } from "i18next";
+import { formatMoney } from "../cloud-billing-format";
+import { freeCloudRunning } from "../cloud-free";
 import { AGENT_REQUESTED } from "./rules/agent-requested";
 import { LID_CLOSED } from "./rules/lid-closed";
 import { LONG_TASK_LOW_BATTERY } from "./rules/long-task-low-battery";
@@ -11,27 +13,13 @@ import type { CloudSuggestion, EntitlementSignal } from "./types";
 export interface SuggestionCopy {
 	title: string;
 	reason: string;
-	/** The free-hour or price line; empty when there is nothing to say (already on a plan, or signed out). */
+	/** The free-hour or price line; empty when there is nothing to say (already on a plan, or no offer known). Signed out it names the public free hour. */
 	price: string;
 	accept: string;
-	/** "Run on this Mac" or "Not now"; empty where the surface has no dismiss. */
+	/** "Run on this Mac" (this computer off macOS) or "Not now"; empty where the surface has no dismiss. */
 	dismiss: string;
 	/** "Don't suggest for N days"; empty where the surface has no snooze or snoozing is off. */
 	snooze: string;
-}
-
-/** Stripe's zero-decimal currencies, whose amounts are whole units rather than hundredths. */
-const ZERO_DECIMAL_CURRENCIES = new Set(["bif", "clp", "djf", "gnf", "jpy", "kmf", "krw", "mga", "pyg", "rwf", "vnd", "vuv", "xaf", "xof", "xpf"]);
-
-/** A Stripe amount in the currency's smallest unit, as money: 2000 usd is $20. */
-export function formatPlanPrice(minorUnits: number, currency: string, locale?: string): string {
-	const scale = ZERO_DECIMAL_CURRENCIES.has(currency.toLowerCase()) ? 1 : 100;
-	const units = minorUnits / scale;
-	try {
-		return new Intl.NumberFormat(locale, { style: "currency", currency: currency.toUpperCase(), maximumFractionDigits: minorUnits % scale === 0 ? 0 : 2 }).format(units);
-	} catch {
-		return `${scale === 1 ? String(units) : units.toFixed(2)} ${currency.toUpperCase()}`;
-	}
 }
 
 function planName(name: string): string {
@@ -39,16 +27,16 @@ function planName(name: string): string {
 }
 
 /** The line under a suggestion that says what cloud costs this person now. */
-export function priceLine(entitlement: EntitlementSignal | undefined, t: TFunction, locale?: string): string {
+export function priceLine(entitlement: EntitlementSignal | undefined, t: TFunction): string {
 	if (!entitlement || entitlement.entitled) return "";
 	const offer = entitlement.planOffer;
 	const plan = offer && offer.unitAmount !== undefined && offer.currency
-		? t(offer.interval === "year" ? "cloudSuggest.price.planYear" : "cloudSuggest.price.plan", { plan: planName(offer.name), price: formatPlanPrice(offer.unitAmount, offer.currency, locale) })
+		? t(offer.interval === "year" ? "cloudSuggest.price.planYear" : "cloudSuggest.price.plan", { plan: planName(offer.name), price: formatMoney(offer.unitAmount, offer.currency) })
 		: offer
 			? planName(offer.name)
 			: "";
 	const free = entitlement.freeCloud;
-	if (free?.enabled && free.eligible && !free.exhausted && free.minutesLeft > 0) {
+	if (freeCloudRunning(free)) {
 		const freeText = free.minutesLeft >= free.minutesTotal && free.minutesTotal === 60
 			? t("cloudSuggest.price.firstHourFree")
 			: t("cloudSuggest.price.minutesFree", { count: free.minutesLeft });
@@ -58,21 +46,25 @@ export function priceLine(entitlement: EntitlementSignal | undefined, t: TFuncti
 	return offer?.trialDays ? t("cloudSuggest.price.trialThenPlan", { days: offer.trialDays, plan }) : plan;
 }
 
-function strainReason(suggestion: CloudSuggestion, t: TFunction): string {
+function strainReason(suggestion: CloudSuggestion, t: TFunction, mac: boolean): string {
 	const { memoryUsedPct, onBattery } = suggestion.reason;
-	if (memoryUsedPct !== undefined && onBattery) return t("cloudSuggest.reason.memoryAndBattery", { pct: memoryUsedPct });
-	if (memoryUsedPct !== undefined) return t("cloudSuggest.reason.memory", { pct: memoryUsedPct });
-	if (onBattery) return t("cloudSuggest.reason.battery");
+	if (memoryUsedPct !== undefined && onBattery) return mac ? t("cloudSuggest.reason.memoryAndBattery.mac", { pct: memoryUsedPct }) : t("cloudSuggest.reason.memoryAndBattery.other", { pct: memoryUsedPct });
+	if (memoryUsedPct !== undefined) return mac ? t("cloudSuggest.reason.memory.mac", { pct: memoryUsedPct }) : t("cloudSuggest.reason.memory.other", { pct: memoryUsedPct });
+	if (onBattery) return mac ? t("cloudSuggest.reason.battery.mac") : t("cloudSuggest.reason.battery.other");
 	return "";
 }
 
+/**
+ * The words of one suggestion. mac says "this Mac" where other platforms say
+ * "this computer" (the lid-closed row only exists on macOS).
+ */
 export function suggestionCopy(
 	suggestion: CloudSuggestion,
-	options: { entitlement?: EntitlementSignal; snoozeDays: number; t: TFunction; locale?: string },
+	options: { entitlement?: EntitlementSignal; snoozeDays: number; t: TFunction; mac: boolean },
 ): SuggestionCopy {
-	const { t, snoozeDays } = options;
+	const { t, snoozeDays, mac } = options;
 	const count = suggestion.workers ?? suggestion.targetSessionIds.length;
-	const price = priceLine(options.entitlement, t, options.locale);
+	const price = priceLine(options.entitlement, t);
 	const snooze = snoozeDays > 0 ? t("cloudSuggest.snooze", { count: snoozeDays }) : "";
 	switch (suggestion.ruleId) {
 		case LONG_TASK_LOW_BATTERY:
@@ -86,7 +78,9 @@ export function suggestionCopy(
 			};
 		case PARALLEL_SESSIONS:
 			return {
-				title: t("cloudSuggest.parallel.title", { count: suggestion.reason.runningSessions ?? count }),
+				title: mac
+					? t("cloudSuggest.parallel.title.mac", { count: suggestion.reason.runningSessions ?? count })
+					: t("cloudSuggest.parallel.title.other", { count: suggestion.reason.runningSessions ?? count }),
 				reason: t("cloudSuggest.parallel.reason", { count }),
 				price,
 				accept: t("cloudSuggest.moveN", { count }),
@@ -105,7 +99,7 @@ export function suggestionCopy(
 			};
 		default: {
 			const single = count === 1 && suggestion.subjectSessionId !== undefined && suggestion.targetSessionIds[0] === suggestion.subjectSessionId;
-			const strain = strainReason(suggestion, t);
+			const strain = strainReason(suggestion, t, mac);
 			const agent = suggestion.ruleId === AGENT_REQUESTED ? suggestion.reason.agentText ?? "" : "";
 			const lead = suggestion.ruleId === AGENT_REQUESTED ? agent || strain : strain;
 			const benefit = single ? t("cloudSuggest.plan.benefitOne") : t("cloudSuggest.plan.benefit");
@@ -114,7 +108,7 @@ export function suggestionCopy(
 				reason: lead ? `${lead} ${benefit}` : benefit,
 				price,
 				accept: single ? t("cloudSuggest.continueInCloud") : t("cloudSuggest.plan.accept", { count }),
-				dismiss: t("cloudSuggest.plan.dismiss"),
+				dismiss: mac ? t("cloudSuggest.plan.dismiss.mac") : t("cloudSuggest.plan.dismiss.other"),
 				snooze,
 			};
 		}

@@ -1,7 +1,10 @@
 // The tunable numbers behind cloud suggestions. The control plane sends them
 // with the organization's offering (`offering.cloudSuggestions`, every field
 // optional) so they can change without a desktop release; anything absent or
-// invalid falls back to the defaults below, field by field.
+// invalid falls back to the defaults below, field by field. The Add Project
+// tile's copy split in the same object is read by lib/cloud-tile-experiment.ts.
+
+import type { CloudCpCloudSuggestions, CloudCpOffering } from "../cloud-cp/types";
 
 export interface CloudSuggestionsConfig {
 	/** Server-side switch for every suggestion. */
@@ -26,8 +29,6 @@ export interface CloudSuggestionsConfig {
 	maxPerSession: number;
 	/** Suggest only for projects whose repository cloud can clone (a GitHub remote). */
 	requireGithubRemote: boolean;
-	/** Share of installs that see the new Add Project Cloud tile wording (read by the UI track). */
-	tileCopySplitPct: number;
 }
 
 export const DEFAULT_CLOUD_SUGGESTIONS_CONFIG: Readonly<CloudSuggestionsConfig> = Object.freeze({
@@ -42,7 +43,6 @@ export const DEFAULT_CLOUD_SUGGESTIONS_CONFIG: Readonly<CloudSuggestionsConfig> 
 	snoozeDays: 7,
 	maxPerSession: 1,
 	requireGithubRemote: true,
-	tileCopySplitPct: 50,
 });
 
 type NumericField = {
@@ -65,7 +65,6 @@ export const CLOUD_SUGGESTIONS_RANGES: Readonly<Record<NumericField, readonly [n
 	batteryLowPct: [1, 100],
 	snoozeDays: [0, 365],
 	maxPerSession: [0, 100],
-	tileCopySplitPct: [0, 100],
 });
 
 const BOOLEAN_FIELDS: readonly BooleanField[] = ["enabled", "onBattery", "lidClosed", "requireGithubRemote"];
@@ -79,9 +78,10 @@ function readNumber(value: unknown, [min, max]: readonly [number, number]): numb
 /**
  * The config from a control plane's `offering.cloudSuggestions`: absent, null
  * or not an object gives the defaults; each field that is present and valid
- * overrides its default; unknown fields are ignored.
+ * overrides its default; unknown fields are ignored. The contract types the
+ * object, but its values come off the wire, so each one is checked again.
  */
-export function parseCloudSuggestionsConfig(raw: unknown): CloudSuggestionsConfig {
+export function parseCloudSuggestionsConfig(raw: CloudCpCloudSuggestions | null | undefined): CloudSuggestionsConfig {
 	const config: CloudSuggestionsConfig = { ...DEFAULT_CLOUD_SUGGESTIONS_CONFIG };
 	if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return config;
 	const fields = raw as Record<string, unknown>;
@@ -96,8 +96,7 @@ export function parseCloudSuggestionsConfig(raw: unknown): CloudSuggestionsConfi
 	return config;
 }
 
-/** Reads `cloudSuggestions` off an offering object without trusting its type. */
-export function cloudSuggestionsFromOffering(offering: unknown): unknown {
-	if (offering === null || typeof offering !== "object") return undefined;
-	return (offering as { cloudSuggestions?: unknown }).cloudSuggestions;
+/** The org offering's `cloudSuggestions`; undefined signed out, while loading and from older control planes. */
+export function cloudSuggestionsFromOffering(offering: Pick<CloudCpOffering, "cloudSuggestions"> | null | undefined): CloudCpCloudSuggestions | undefined {
+	return offering?.cloudSuggestions ?? undefined;
 }
