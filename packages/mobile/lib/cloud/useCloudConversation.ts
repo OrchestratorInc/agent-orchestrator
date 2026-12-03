@@ -201,6 +201,9 @@ export function useCloudConversation(input: { client: CloudClient; orgId: string
 	const loadSession = useCallback(async () => {
 		if (!orgId) return;
 		const requested = `${orgId}/${sessionId}`;
+		// A read for a session this view has left (its wake settling late) takes
+		// no ticket, so it can't drop the read for the one shown now.
+		if (sessionKeyRef.current !== requested) return;
 		const ticket = ++sessionRead.current;
 		try {
 			const { session: next } = await client.getSession(orgId, sessionId);

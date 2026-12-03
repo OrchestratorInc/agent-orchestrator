@@ -369,4 +369,28 @@ describe("opening a session whose agent is not connected", () => {
 		await act(async () => { answerOld({ session: STARTING }); await older; });
 		expect(chat.session?.runtimeConnected).toBe(true);
 	});
+
+	it("keeps the new session's first read when the last session's wake settles late", async () => {
+		const { client, resumeSession } = withSession(STARTING);
+		let settleWake: () => void = () => {};
+		resumeSession.mockImplementationOnce(() => new Promise((resolve) => { settleWake = () => resolve({ session: { id: "s1" } }); }));
+		function Switching({ id, initial }: { id: string; initial: CloudSession }) {
+			chat = useCloudConversation({ client, orgId: "org", sessionId: id, initial, active: true });
+			return null;
+		}
+		act(() => { renderer = create(<Switching id="s1" initial={STARTING} />); });
+		await settle();
+		const getSession = client.getSession as ReturnType<typeof vi.fn>;
+		const OTHER = { ...SESSION, id: "s2" } as CloudSession;
+		let answerOther: (value: { session: CloudSession }) => void = () => {};
+		getSession.mockImplementation((_org: string, id: string) => id === "s2" ? new Promise((resolve) => { answerOther = resolve; }) : Promise.resolve({ session: STARTING }));
+		act(() => { renderer!.update(<Switching id="s2" initial={{ ...STARTING, id: "s2" }} />); });
+		await settle();
+		await act(async () => { settleWake(); });
+		await settle();
+		await act(async () => { answerOther({ session: OTHER }); });
+		await settle();
+		expect(chat.session?.id).toBe("s2");
+		expect(chat.session?.runtimeConnected).toBe(true);
+	});
 });
