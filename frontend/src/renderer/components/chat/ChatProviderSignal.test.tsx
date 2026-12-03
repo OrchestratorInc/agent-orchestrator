@@ -573,7 +573,7 @@ describe("provider error", () => {
 		expect(screen.getByText(/You have no credits remaining/i)).toBeInTheDocument();
 		expect(
 			screen.getByRole("link", {
-				name: "platform.openai.com",
+				name: "https://platform.openai.com/settings/organization/billing",
 			}),
 		).toHaveAttribute("href", "https://platform.openai.com/settings/organization/billing");
 		// The raw envelope must not paint as the row label — that is what overflowed the column.
@@ -598,7 +598,7 @@ describe("provider error", () => {
 		expect(screen.getByText(/You have no credits remaining/i)).toBeInTheDocument();
 		expect(
 			screen.getByRole("link", {
-				name: "platform.openai.com",
+				name: "https://platform.openai.com/settings/organization/billing",
 			}),
 		).toHaveAttribute("href", "https://platform.openai.com/settings/organization/billing");
 		expect(screen.queryByText(/codexErrorInfo/i)).not.toBeInTheDocument();
@@ -621,7 +621,10 @@ describe("provider error", () => {
 			/>,
 		);
 
-		const link = screen.getByRole("link", { name: "billing.example.test" });
+		const link = screen.getByRole("link", { name: "http://billing.example.test/renew" });
+		// The chip shows the site; the whole address is its tooltip, so two pages on one site tell apart.
+		expect(link).toHaveTextContent("billing.example.test");
+		expect(link).toHaveAttribute("title", "http://billing.example.test/renew");
 		expect(link).toHaveAttribute("href", "http://billing.example.test/renew");
 		await user.click(link);
 		expect(openExternal).toHaveBeenCalledWith("http://billing.example.test/renew");
@@ -647,7 +650,7 @@ describe("provider error", () => {
 		expect(screen.getByText(/You have no credits remaining/i)).toBeInTheDocument();
 		expect(
 			screen.getByRole("link", {
-				name: "platform.openai.com",
+				name: "https://platform.openai.com/settings/organization/billing",
 			}),
 		).toHaveAttribute("href", "https://platform.openai.com/settings/organization/billing");
 	});
