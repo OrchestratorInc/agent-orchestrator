@@ -5971,6 +5971,8 @@
 	"chat.compaction.failed": "Unterhaltung konnte nicht komprimiert werden",
 	"chat.compaction.stopped": "Gestoppt",
 	"chat.compaction.full": "{{percent}} % belegt",
+	"chat.promptCache.expired": "Prompt-Cache abgelaufen. Die nächste Nachricht sendet {{tokens}} Tokens erneut.",
+	"chat.promptCache.dismiss": "Schließen",
 	"artifactComments.button": "Kommentare",
 	"artifactComments.buttonCount": "Kommentare, {{n}} offen",
 	"artifactComments.title": "Kommentare",

@@ -6157,6 +6157,8 @@
 	"chat.compaction.failed": "Impossible de compacter la conversation",
 	"chat.compaction.stopped": "Arrêté",
 	"chat.compaction.full": "Plein à {{percent}} %",
+	"chat.promptCache.expired": "Le cache du prompt a expiré. Le prochain message renvoie {{tokens}} jetons.",
+	"chat.promptCache.dismiss": "Ignorer",
 	"artifactComments.button": "Commentaires",
 	"artifactComments.buttonCount": "Commentaires, {{n}} ouverts",
 	"artifactComments.title": "Commentaires",

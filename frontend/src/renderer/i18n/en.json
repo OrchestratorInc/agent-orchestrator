@@ -5951,6 +5951,8 @@
 	"chat.compaction.failed": "Couldn't compact conversation",
 	"chat.compaction.stopped": "Stopped",
 	"chat.compaction.full": "{{percent}}% full",
+	"chat.promptCache.expired": "Prompt cache expired. The next message resends {{tokens}} tokens.",
+	"chat.promptCache.dismiss": "Dismiss",
 	"artifactComments.button": "Comments",
 	"artifactComments.buttonCount": "Comments, {{n}} open",
 	"artifactComments.title": "Comments",

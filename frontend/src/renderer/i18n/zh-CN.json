@@ -5953,6 +5953,8 @@
 	"chat.compaction.failed": "无法压缩对话",
 	"chat.compaction.stopped": "已停止",
 	"chat.compaction.full": "已用 {{percent}}%",
+	"chat.promptCache.expired": "提示缓存已过期。下一条消息将重新发送 {{tokens}} 个 token。",
+	"chat.promptCache.dismiss": "关闭",
 	"artifactComments.button": "评论",
 	"artifactComments.buttonCount": "评论，{{n}} 条未解决",
 	"artifactComments.title": "评论",

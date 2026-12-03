@@ -4108,6 +4108,21 @@ type ResolveConversationInputRequest struct {
 	Content map[string]any `json:"content,omitempty"`
 }
 
+// ConversationPromptCacheResponse is the agent's prompt cache, as far as AO can
+// read it from the agent's own transcript.
+type ConversationPromptCacheResponse struct {
+	// RequestID is the request the cache was written for, empty when unknown.
+	RequestID string `json:"requestId,omitempty"`
+	// ExpiresAt is when the cache lapses, absent when unknown.
+	ExpiresAt        *time.Time `json:"expiresAt,omitempty"`
+	Expired          bool       `json:"expired"`
+	ContextTokens    int64      `json:"contextTokens"`
+	CompactThreshold int64      `json:"compactThreshold"`
+	// OfferCompact means the cache expired over a context at or above the
+	// agent's idle compaction threshold.
+	OfferCompact bool `json:"offerCompact"`
+}
+
 // CompactConversationResponse reports a compaction the provider accepted.
 //
 // Accepted, not finished. The provider takes the request and does the work as its
