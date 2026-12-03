@@ -53,11 +53,11 @@ func TestChangesRequestedPushReviewAndRestart(t *testing.T) {
 	// GitHub retains its aggregate verdict, while the review row targeted the old head.
 	pr.HeadSHA, pr.ExternalChangesRequested, pr.StaleChangesRequested = "new-head", false, true
 	st.prFacts[id] = []domain.PRFacts{pr}
-	read(domain.ReviewRequired, domain.StatusReviewPending, "needs_review", "Awaiting review")
+	read(domain.ReviewRequired, domain.StatusReviewPending, "ready", "Needs approval")
 	st.reviewRuns[id] = []domain.CurrentHeadReviewRun{{PRURL: url, Verdict: domain.VerdictChangesRequested}}
 	read(domain.ReviewChangesRequest, domain.StatusChangesRequested, "validating", "Changes requested")
 	st.reviewRuns[id] = []domain.CurrentHeadReviewRun{{PRURL: url + "-other", Verdict: domain.VerdictChangesRequested}}
-	read(domain.ReviewRequired, domain.StatusReviewPending, "needs_review", "Awaiting review")
+	read(domain.ReviewRequired, domain.StatusReviewPending, "ready", "Needs approval")
 	delete(st.reviewRuns, id)
 	if st.prFacts[id][0].Review != domain.ReviewChangesRequest {
 		t.Fatal("read changed durable provider decision")

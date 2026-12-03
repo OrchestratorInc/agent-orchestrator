@@ -923,7 +923,7 @@ type SpawnGlyph = "loader" | "alert" | "review" | "ready" | "merged" | "exited" 
 type WaitingState = { label: string; glyph: SpawnGlyph };
 
 const PR_STATES = {
-	review: { label: "In review", glyph: "review" },
+	review: { label: "Needs approval", glyph: "review" },
 	ready: { label: "Ready to merge", glyph: "ready" },
 	merged: { label: "Merged", glyph: "merged" },
 } as const satisfies Record<string, WaitingState>;
