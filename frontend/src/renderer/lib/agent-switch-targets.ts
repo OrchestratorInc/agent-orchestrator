@@ -9,7 +9,7 @@ export const CHAT_SWITCH_TARGETS = [
 // Agents that have it typed in after start stay out until each passes a real switch.
 // Gemini CLI is no longer supported.
 export const TERMINAL_SWITCH_TARGETS = [
-	...CHAT_SWITCH_TARGETS.filter((agent) => agent !== "unreal-agent"),
+	...CHAT_SWITCH_TARGETS.filter((agent) => agent !== "unreal-agent" && agent !== "docker-agent"),
 	"continue", "devin", "muse", "kilocode", "mimo-code", "prime-agent",
 	"auggie", "autohand", "vibe",
 ] as const;
