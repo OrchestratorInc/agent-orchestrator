@@ -22,6 +22,7 @@ Natural-language-to-command mappings for common Orchestrator tasks.
 | Message a running agent | `ao send --session <id> --message "..."` |
 | Kill a session | `ao session kill <id>` |
 | List sessions | `ao session ls` |
+| Set up Orchestrator for a new user | Choose the repository, then run `ao setup --path <repo> --json`; see [commands/setup.md](commands/setup.md) |
 | Register a repo as a project | `ao project add --path <abs-path> --name <name>` |
 | List projects | `ao project ls` |
 | Check installed agent harnesses and readiness | `ao agent ls --refresh` |
@@ -38,6 +39,7 @@ Natural-language-to-command mappings for common Orchestrator tasks.
 | Run health checks | `ao doctor` |
 | Clear the preview panel | `ao preview clear` |
 | List orchestrator sessions | `ao orchestrator ls` |
+| Attach a PR you just opened | `ao session claim-pr "$AO_SESSION_ID" <pr-url> --no-takeover` right after `gh pr create`, unless it already shows on your session |
 | Claim an existing PR for the current session | `ao session claim-pr <pr-ref>` (`AO_SESSION_ID`) |
 | Claim an existing PR for another session | `ao session claim-pr <id> <pr-ref>` |
 | Merge a pull request | `ao pr merge <pr-number> --url <pr-url> --expected-head-sha <sha>` |

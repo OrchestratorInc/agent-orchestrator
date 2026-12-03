@@ -28,6 +28,7 @@ type Store interface {
 	DeleteAutomation(context.Context, domain.AutomationID) (bool, error)
 	ListAutomationRuns(context.Context, domain.AutomationRunFilter) (domain.AutomationRunPage, error)
 	ListLatestAutomationRuns(context.Context, []domain.AutomationID) (map[domain.AutomationID]domain.AutomationRun, error)
+	ListActiveAutomationRuns(context.Context) ([]domain.AutomationRun, error)
 }
 
 // Deps are the automation service's injectable dependencies.
@@ -48,6 +49,7 @@ type Service struct {
 	spawner   SessionSpawner
 	clock     func() time.Time
 	newID     func() string
+	kick      chan struct{}
 }
 
 // New constructs the daemon-owned automation service.
@@ -58,7 +60,7 @@ func New(deps Deps) *Service {
 	if deps.NewID == nil {
 		deps.NewID = uuid.NewString
 	}
-	return &Service{store: deps.Store, telemetry: deps.Telemetry, spawner: deps.Spawner, clock: deps.Clock, newID: deps.NewID}
+	return &Service{store: deps.Store, telemetry: deps.Telemetry, spawner: deps.Spawner, clock: deps.Clock, newID: deps.NewID, kick: make(chan struct{}, 1)}
 }
 
 // CreateInput is the validated user intent for one recurring definition.
@@ -77,6 +79,12 @@ type CreateInput struct {
 	Cron        string
 	Timezone    string
 	Enabled     *bool
+
+	Trigger             string
+	HookSecret          string
+	HookSignatureHeader string
+	HookFilters         []string
+	HookDedupeKey       string
 }
 
 // UpdateInput distinguishes omitted fields from explicit false/empty values.
@@ -94,6 +102,11 @@ type UpdateInput struct {
 	Cron        *string
 	Timezone    *string
 	Enabled     *bool
+
+	HookSecret          *string
+	HookSignatureHeader *string
+	HookFilters         *[]string
+	HookDedupeKey       *string
 }
 
 // Create validates, canonicalizes, and persists an automation definition.
@@ -113,12 +126,18 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 	if !domain.ValidAutomationUseCase(input.UseCase) {
 		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_USE_CASE", "Unknown automation use case", nil)
 	}
-	project, ok, err := s.store.GetProject(ctx, string(input.ProjectID))
-	if err != nil {
-		return domain.Automation{}, apierr.Internal("AUTOMATION_CREATE_FAILED", "Failed to create automation")
-	}
-	if !ok || !project.ArchivedAt.IsZero() {
-		return domain.Automation{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
+	if input.ProjectID == "" {
+		if err := validateScratchpad(input.Kind, input.Harness); err != nil {
+			return domain.Automation{}, err
+		}
+	} else {
+		project, ok, err := s.store.GetProject(ctx, string(input.ProjectID))
+		if err != nil {
+			return domain.Automation{}, apierr.Internal("AUTOMATION_CREATE_FAILED", "Failed to create automation")
+		}
+		if !ok || !project.ArchivedAt.IsZero() {
+			return domain.Automation{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
+		}
 	}
 	displayName := strings.TrimSpace(input.DisplayName)
 	if displayName == "" || utf8.RuneCountInString(displayName) > maxDisplayNameRunes {
@@ -135,11 +154,31 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_HARNESS", "Unknown automation harness", nil)
 	}
 	now := s.clock().UTC()
-	schedule, err := CanonicalizeSchedule(ScheduleInput{
-		RRule: input.RRule, Cron: input.Cron, Timezone: input.Timezone,
-	}, now)
-	if err != nil {
-		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_SCHEDULE", err.Error(), nil)
+	schedule := Schedule{NextRunAt: now}
+	var err error
+	hookKey := ""
+	switch input.Trigger {
+	case "", domain.AutomationTriggerSchedule:
+		input.Trigger = domain.AutomationTriggerSchedule
+		if input.HookSecret != "" || input.HookSignatureHeader != "" || len(input.HookFilters) > 0 || input.HookDedupeKey != "" {
+			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_HOOK", "Hook settings only apply to an automation that runs when called", nil)
+		}
+		if schedule, err = CanonicalizeSchedule(ScheduleInput{
+			RRule: input.RRule, Cron: input.Cron, Timezone: input.Timezone,
+		}, now); err != nil {
+			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_SCHEDULE", err.Error(), nil)
+		}
+	case domain.AutomationTriggerCall:
+		if input.RRule != "" || input.Cron != "" || input.Timezone != "" {
+			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_SCHEDULE", "An automation that runs when called has no schedule", nil)
+		}
+		input.HookSignatureHeader = strings.TrimSpace(input.HookSignatureHeader)
+		if err := validateHook(input.HookSecret, input.HookSignatureHeader, input.HookFilters, input.HookDedupeKey); err != nil {
+			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_HOOK", err.Error(), nil)
+		}
+		hookKey = newHookKey()
+	default:
+		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_TRIGGER", "Trigger must be schedule or call", nil)
 	}
 	enabled := true
 	if input.Enabled != nil {
@@ -163,6 +202,13 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 		NextRunAt:   schedule.NextRunAt,
 		CreatedAt:   now,
 		UpdatedAt:   now,
+
+		Trigger:             input.Trigger,
+		HookKey:             hookKey,
+		HookSecret:          input.HookSecret,
+		HookSignatureHeader: input.HookSignatureHeader,
+		HookFilters:         input.HookFilters,
+		HookDedupeKey:       input.HookDedupeKey,
 	}
 	created, err := s.store.CreateAutomation(ctx, rec)
 	if err != nil {
@@ -178,14 +224,11 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 	return created, nil
 }
 
-// Get returns one automation definition.
+// Get returns one automation definition with its latest and active runs.
 func (s *Service) Get(ctx context.Context, id domain.AutomationID) (domain.Automation, error) {
-	rec, ok, err := s.store.GetAutomation(ctx, id)
+	rec, err := s.definition(ctx, id)
 	if err != nil {
-		return domain.Automation{}, apierr.Internal("AUTOMATION_READ_FAILED", "Failed to read automation")
-	}
-	if !ok {
-		return domain.Automation{}, apierr.NotFound("AUTOMATION_NOT_FOUND", "Unknown automation")
+		return domain.Automation{}, err
 	}
 	latest, err := s.store.ListLatestAutomationRuns(ctx, []domain.AutomationID{id})
 	if err != nil {
@@ -193,6 +236,28 @@ func (s *Service) Get(ctx context.Context, id domain.AutomationID) (domain.Autom
 	}
 	if run, found := latest[id]; found {
 		rec.LatestRun = &run
+	}
+	active, err := s.store.ListActiveAutomationRuns(ctx)
+	if err != nil {
+		return domain.Automation{}, apierr.Internal("AUTOMATION_READ_FAILED", "Failed to read automation")
+	}
+	for _, run := range active {
+		if run.AutomationID == id {
+			rec.ActiveRun = &run
+		}
+	}
+	return rec, nil
+}
+
+// definition returns one automation definition without the run projections Get
+// adds, for callers that only need its settings.
+func (s *Service) definition(ctx context.Context, id domain.AutomationID) (domain.Automation, error) {
+	rec, ok, err := s.store.GetAutomation(ctx, id)
+	if err != nil {
+		return domain.Automation{}, apierr.Internal("AUTOMATION_READ_FAILED", "Failed to read automation")
+	}
+	if !ok {
+		return domain.Automation{}, apierr.NotFound("AUTOMATION_NOT_FOUND", "Unknown automation")
 	}
 	return rec, nil
 }
@@ -217,10 +282,22 @@ func (s *Service) List(ctx context.Context, filter domain.AutomationFilter) (dom
 	if err != nil {
 		return domain.AutomationPage{}, apierr.Internal("AUTOMATION_LIST_FAILED", "Failed to list automations")
 	}
+	activeRuns, err := s.store.ListActiveAutomationRuns(ctx)
+	if err != nil {
+		return domain.AutomationPage{}, apierr.Internal("AUTOMATION_LIST_FAILED", "Failed to list automations")
+	}
+	active := make(map[domain.AutomationID]domain.AutomationRun, len(activeRuns))
+	for _, run := range activeRuns {
+		active[run.AutomationID] = run
+	}
 	for i := range page.Items {
 		if run, ok := latest[page.Items[i].ID]; ok {
 			latestRun := run
 			page.Items[i].LatestRun = &latestRun
+		}
+		if run, ok := active[page.Items[i].ID]; ok {
+			activeRun := run
+			page.Items[i].ActiveRun = &activeRun
 		}
 	}
 	return page, nil
@@ -267,6 +344,11 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 		}
 		rec.Harness = *input.Harness
 	}
+	if rec.ProjectID == "" {
+		if err := validateScratchpad(rec.Kind, rec.Harness); err != nil {
+			return domain.Automation{}, err
+		}
+	}
 	if input.Model != nil {
 		rec.Model = strings.TrimSpace(*input.Model)
 	}
@@ -278,6 +360,31 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 	}
 	now := s.clock().UTC()
 	scheduleChanged := input.RRule != nil || input.Cron != nil || input.Timezone != nil
+	hookChanged := input.HookSecret != nil || input.HookSignatureHeader != nil || input.HookFilters != nil || input.HookDedupeKey != nil
+	called := rec.Trigger == domain.AutomationTriggerCall
+	if called && scheduleChanged {
+		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_SCHEDULE", "An automation that runs when called has no schedule", nil)
+	}
+	if !called && hookChanged {
+		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_HOOK", "Hook settings only apply to an automation that runs when called", nil)
+	}
+	if hookChanged {
+		if input.HookSecret != nil {
+			rec.HookSecret = *input.HookSecret
+		}
+		if input.HookSignatureHeader != nil {
+			rec.HookSignatureHeader = strings.TrimSpace(*input.HookSignatureHeader)
+		}
+		if input.HookFilters != nil {
+			rec.HookFilters = *input.HookFilters
+		}
+		if input.HookDedupeKey != nil {
+			rec.HookDedupeKey = *input.HookDedupeKey
+		}
+		if err := validateHook(rec.HookSecret, rec.HookSignatureHeader, rec.HookFilters, rec.HookDedupeKey); err != nil {
+			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_HOOK", err.Error(), nil)
+		}
+	}
 	if scheduleChanged {
 		rruleText, cronText, timezone := "", "", rec.Timezone
 		if input.RRule != nil {
@@ -302,7 +409,7 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 	if input.Enabled != nil {
 		wasEnabled := rec.Enabled
 		rec.Enabled = *input.Enabled
-		if !wasEnabled && rec.Enabled && !scheduleChanged {
+		if !wasEnabled && rec.Enabled && !scheduleChanged && !called {
 			next, nextErr := NextOccurrence(rec.RRuleText, rec.Timezone, now)
 			if nextErr != nil {
 				return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_SCHEDULE", nextErr.Error(), nil)
@@ -319,6 +426,19 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 		return domain.Automation{}, apierr.NotFound("AUTOMATION_NOT_FOUND", "Unknown automation")
 	}
 	return s.Get(ctx, id)
+}
+
+// validateScratchpad holds a Scratchpad automation, one with no project, to the
+// rules of the standalone session each of its runs starts: a worker, with its
+// harness named.
+func validateScratchpad(kind domain.SessionKind, harness domain.AgentHarness) error {
+	if kind != domain.KindWorker {
+		return apierr.Invalid("INVALID_AUTOMATION_KIND", "Scratchpad automations must be workers", nil)
+	}
+	if harness == "" {
+		return apierr.Invalid("INVALID_AUTOMATION_HARNESS", "Scratchpad automations need a harness", nil)
+	}
+	return nil
 }
 
 // Delete removes a definition and its run history. Linked sessions survive by

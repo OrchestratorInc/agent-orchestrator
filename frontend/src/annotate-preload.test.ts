@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createBrowserAnnotationSession, type BrowserAnnotationSession } from "./shared/browser-annotations";
+import { EASE_OUT, MOTION_S } from "./renderer/lib/motion";
 
 const electronMocks = vi.hoisted(() => {
 	const listeners = new Map<string, (...args: unknown[]) => void>();
@@ -197,7 +198,7 @@ describe("annotation adjustment preload", () => {
 		expect(motionMocks.animate).toHaveBeenCalledWith(
 			0,
 			expect.any(Number),
-			expect.objectContaining({ duration: 0.3, ease: [0.22, 1, 0.36, 1], type: "tween" }),
+			expect.objectContaining({ duration: MOTION_S.slow, ease: [...EASE_OUT], type: "tween" }),
 		);
 		// The flipped layout belongs to the adjustment panel: the comment composer
 		// keeps its own padding when it sits above the element too.
@@ -214,7 +215,7 @@ describe("annotation adjustment preload", () => {
 		expect(motionMocks.animate).toHaveBeenCalledWith(
 			expect.any(Number),
 			0,
-			expect.objectContaining({ duration: 0.22, ease: [0.22, 1, 0.36, 1] }),
+			expect.objectContaining({ duration: MOTION_S.moderate, ease: [...EASE_OUT] }),
 		);
 		expect(root.querySelector(".composer--comment")).not.toBeNull();
 		expect(root.querySelector("[data-adjustment-panel]")).toBeNull();
@@ -306,7 +307,7 @@ describe("annotation adjustment preload", () => {
 		expect(motionMocks.animate).toHaveBeenCalledWith(
 			0,
 			expect.any(Number),
-			expect.objectContaining({ duration: 0.22, ease: [0.22, 1, 0.36, 1], type: "tween" }),
+			expect.objectContaining({ duration: MOTION_S.moderate, ease: [...EASE_OUT], type: "tween" }),
 		);
 		await vi.waitFor(() => expect(panel.style.height).not.toBe("0px"));
 
@@ -316,7 +317,7 @@ describe("annotation adjustment preload", () => {
 		expect(motionMocks.animate).toHaveBeenCalledWith(
 			expect.any(Number),
 			0,
-			expect.objectContaining({ duration: 0.22, ease: [0.22, 1, 0.36, 1] }),
+			expect.objectContaining({ duration: MOTION_S.moderate, ease: [...EASE_OUT] }),
 		);
 	});
 

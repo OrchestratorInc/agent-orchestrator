@@ -173,3 +173,61 @@ describe("the account's machine directory", () => {
 		expect(fetchImpl).not.toHaveBeenCalled();
 	});
 });
+
+// Settings › General reads and changes the user's own retention period
+// through the text channel; no main-process route of its own is needed.
+describe("the user's data retention", () => {
+	it("reads and changes the period with the main process's token, never the renderer's", async () => {
+		const retention = { retentionDays: 180, defaultDays: 180, options: [30, 60, 90, 180, 365], updatedAt: null };
+		const fetchImpl = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+			expect(new Headers(init?.headers).get("authorization")).toBe("Bearer token-1");
+			const body = init?.method === "PUT" ? { ...retention, sessionsToDelete: 2 } : retention;
+			return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+		});
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: fetchImpl as typeof fetch });
+		const target = { baseUrl: "https://cp.example.com", path: "/api/cloud/v1/me/data-retention", headers: { Authorization: "Bearer forged" } };
+
+		const read = await proxy.request({ ...target, method: "GET" });
+		expect(JSON.parse(read.body)).toEqual(retention);
+		const dryRun = await proxy.request({ ...target, method: "PUT", body: JSON.stringify({ retentionDays: 30, dryRun: true }) });
+		expect(JSON.parse(dryRun.body)).toMatchObject({ sessionsToDelete: 2 });
+
+		expect(fetchImpl).toHaveBeenCalledTimes(2);
+		expect(fetchImpl.mock.calls[1][0]).toBe("https://cp.example.com/api/cloud/v1/me/data-retention");
+		expect(fetchImpl.mock.calls[1][1]).toMatchObject({ method: "PUT", body: JSON.stringify({ retentionDays: 30, dryRun: true }) });
+	});
+});
+
+// A connect timeout or a dropped network is the user being offline or Cloud
+// being unreachable, not an app fault: it still rejects to the renderer with
+// fetch's own text, but as an expected IPC error that is not sent to Sentry
+// (AO-ELECTRON-4D / -Z).
+describe("cloud control-plane requests while unreachable", () => {
+	const offline = () => Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("Connect Timeout Error"), { code: "UND_ERR_CONNECT_TIMEOUT" }) });
+	const me = { ...base, path: "/api/cloud/v1/me", method: "GET" };
+
+	it("rejects text, binary and stream requests as expected errors with fetch's message", async () => {
+		const { ExpectedIpcError } = await import("./main-error-capture");
+		const fetchImpl = vi.fn(async () => { throw offline(); });
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: fetchImpl as unknown as typeof fetch });
+		const sender = { id: 1, isDestroyed: () => false, send: vi.fn(), once: vi.fn() };
+		for (const attempt of [
+			() => proxy.request(me),
+			() => proxy.requestBinary({ ...base, body: new Uint8Array([1]) }),
+			() => proxy.openStream(sender as never, me),
+		]) {
+			const error = await attempt().then(() => null, (cause: unknown) => cause);
+			expect(error).toBeInstanceOf(ExpectedIpcError);
+			expect((error as Error).message).toBe("fetch failed");
+			expect(((error as Error).cause as TypeError).message).toBe("fetch failed");
+		}
+	});
+
+	it("keeps an unexpected fetch failure reportable", async () => {
+		const { ExpectedIpcError } = await import("./main-error-capture");
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: vi.fn(async () => { throw new TypeError("Invalid header value"); }) as unknown as typeof fetch });
+		const error = await proxy.request(me).then(() => null, (cause: unknown) => cause);
+		expect(error).toBeInstanceOf(TypeError);
+		expect(error).not.toBeInstanceOf(ExpectedIpcError);
+	});
+});

@@ -22,7 +22,7 @@ import {
   DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
 import { Pressable } from "./ui/pressable";
-import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
+import { Tooltip, TooltipContent, TooltipTrigger, useShortcutKeys } from "./ui/tooltip";
 
 // Windows-only: macOS keeps its system menu bar and inset traffic lights; Linux
 // keeps the existing minimal chrome. Only Windows loses the native title bar and
@@ -142,6 +142,8 @@ function WindowControls({
 
 export function WindowTitlebar({ onBack }: { onBack?: () => void }) {
   const { t } = useTranslation();
+  // The person's own binding for the shortcuts list, not a fixed Ctrl+/.
+  const shortcutsKeys = useShortcutKeys("keyboard-shortcuts");
   const toggleSidebar = useUiStore((state) => state.toggleSidebar);
   const isSidebarOpen = useUiStore(sidebarIsVisible);
   const router = useRouter();
@@ -301,7 +303,7 @@ export function WindowTitlebar({ onBack }: { onBack?: () => void }) {
         >
           <DropdownMenuItem onSelect={act("help.shortcuts")}>
             {t("settings.keyboardShortcuts")}
-            <DropdownMenuShortcut>Ctrl+/</DropdownMenuShortcut>
+            {shortcutsKeys ? <DropdownMenuShortcut>{shortcutsKeys.join("+")}</DropdownMenuShortcut> : null}
           </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={act("help.about")}>

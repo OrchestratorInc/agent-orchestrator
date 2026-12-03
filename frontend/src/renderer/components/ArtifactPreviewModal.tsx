@@ -7,6 +7,7 @@ import { useRestoreFocusOnClose } from "../hooks/useRestoreFocusOnClose";
 import { useCloudArtifactAccess, usePinnedArtifactUrl } from "../hooks/useCloudArtifacts";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { artifactContentUrl } from "../lib/artifact-content-url";
+import { useArtifactFrameEscape } from "../lib/artifact-escape";
 import { artifactKey, type ArtifactRow } from "../lib/artifacts";
 import { LOCAL_HOST } from "../lib/hosts";
 import { useNavigateToSession } from "../lib/navigate-to-session";
@@ -17,6 +18,7 @@ import { useArtifactsViewStore } from "../stores/artifacts-view-store";
 import { ArtifactActionsMenu } from "./ArtifactActionsMenu";
 import { ShareArtifactButton, useArtifactShareFile } from "./ShareArtifactPopover";
 import { ArtifactFileView } from "./ArtifactFileView";
+import { ArtifactPageFrame } from "./ArtifactPageFrame";
 import { CloudArtifactFrame } from "./CloudArtifactFrame";
 import { SharedArtifactFrame } from "./SharedArtifactFrame";
 import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
@@ -24,6 +26,8 @@ import { Button } from "./ui/button";
 import { CloseButton } from "./ui/close-button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, settingsDialogContentClass } from "./ui/dialog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
+
+import { ArtifactFindScope } from "./ArtifactFindScope";
 
 export function ArtifactPreviewModal({ artifact, projectName, onClose }: {
 	artifact: ArtifactRow | null;
@@ -35,6 +39,8 @@ export function ArtifactPreviewModal({ artifact, projectName, onClose }: {
 	const requestWorkspaceFileOpen = useUiStore((state) => state.requestWorkspaceFileOpen);
 	const restoreFocusOnClose = useRestoreFocusOnClose(Boolean(artifact));
 	const titleRef = useRef<HTMLHeadingElement>(null);
+	// Escape pressed in the previewed page never reaches the dialog's own handler.
+	useArtifactFrameEscape(Boolean(artifact), () => titleRef.current?.closest("[role='dialog']") ?? null, onClose);
 	const id = artifact ? artifactKey(artifact) : "";
 	const pinned = useArtifactsViewStore((state) => state.pinnedArtifactIds.includes(id));
 	const togglePinnedArtifact = useArtifactsViewStore((state) => state.togglePinnedArtifact);
@@ -117,9 +123,11 @@ export function ArtifactPreviewModal({ artifact, projectName, onClose }: {
 						</div>}
 					</header>
 					<div className="min-h-0 flex-1 overflow-hidden">
-						{artifact.shared
-							? <SharedArtifactFrame key={artifactKey(artifact)} linkId={artifact.shared.linkId} title={artifact.name} />
-							: <ArtifactPreviewBody artifact={artifact} key={artifactKey(artifact)} />}
+						<ArtifactFindScope identity={artifactKey(artifact)} enabled={!artifact.cloud && !artifact.hostId && !artifact.shared}>
+							{artifact.shared
+								? <SharedArtifactFrame key={artifactKey(artifact)} linkId={artifact.shared.linkId} title={artifact.name} />
+								: <ArtifactPreviewBody artifact={artifact} key={artifactKey(artifact)} />}
+						</ArtifactFindScope>
 					</div>
 				</DialogContent>
 			) : null}
@@ -155,7 +163,7 @@ function ArtifactPreviewBody({ artifact }: { artifact: ArtifactRow }) {
 		return <CloudArtifactFrame key={`${artifact.rawUrl}:${artifact.updatedAt}`} source="host" title={artifact.name} url={artifact.rawUrl} />;
 	}
 	if (page) {
-		return <iframe className="h-full w-full border-0 bg-background" key={`${page}:${artifact.updatedAt}`} sandbox="allow-scripts allow-same-origin" src={page} title={artifact.name} />;
+		return <ArtifactPageFrame className="h-full w-full border-0 bg-background" key={`${page}:${artifact.updatedAt}`} src={page} title={artifact.name} />;
 	}
 	if (!contentUrl) return <PanelMessage>{t("artifactLink.noPreview")}</PanelMessage>;
 	return <ArtifactFileView artifactName={artifact.name} hostId={artifact.hostId} path={artifact.path} rawUrl={artifact.rawUrl} noFeedback={artifact.archived} readOnly sessionId={artifact.sessionId} />;

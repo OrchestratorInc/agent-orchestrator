@@ -1,6 +1,9 @@
 package domain
 
-import "fmt"
+import (
+	"encoding/json"
+	"fmt"
+)
 
 // PermissionMode controls how much review an agent requires before acting. It
 // lives in domain (not ports) so the typed AgentConfig can carry it; ports
@@ -24,7 +27,11 @@ const (
 // real form rather than arbitrary JSON. An empty value (IsZero) means unset.
 type AgentConfig struct {
 	// Model overrides the agent's default model (e.g. claude-opus-4-5).
+	// An explicit empty JSON model selects the provider default instead of inheriting.
 	Model string `json:"model,omitempty"`
+	// DefaultModel retains an explicit empty model through storage and API JSON.
+	// It uses the existing model field, so the wire shape stays unchanged.
+	DefaultModel bool `json:"-"`
 	// Effort selects a model-advertised reasoning level. Empty defers to the
 	// provider/model default.
 	Effort string `json:"effort,omitempty"`
@@ -35,9 +42,45 @@ type AgentConfig struct {
 	// project/role preference; new sessions fall back to Auto when none is saved.
 	// Other adapter callers retain their existing baseline for an empty value.
 	Permissions PermissionMode `json:"permissions,omitempty"`
+	// TerminateOnPRMerge controls whether sessions auto-terminate when their PR
+	// is merged. Nil falls back to surrounding project/global configuration.
+	TerminateOnPRMerge *bool `json:"terminateOnPrMerge,omitempty"`
 	// Launch carries one session's own launch choices to its adapter. It is
 	// never part of a saved or served project config.
 	Launch AgentLaunchOptions `json:"-"`
+}
+
+// MarshalJSON preserves the difference between an inherited model (omitted)
+// and a deliberate provider default ("model":"").
+func (c AgentConfig) MarshalJSON() ([]byte, error) {
+	type plain AgentConfig
+	var model *string
+	if c.Model != "" || c.DefaultModel {
+		model = &c.Model
+	}
+	return json.Marshal(struct {
+		plain
+		Model *string `json:"model,omitempty"`
+	}{plain: plain(c), Model: model})
+}
+
+// UnmarshalJSON retains explicit provider defaults while accepting unknown
+// settings from configs saved by other versions.
+func (c *AgentConfig) UnmarshalJSON(data []byte) error {
+	type plain AgentConfig
+	var wire struct {
+		plain
+		Model *string `json:"model,omitempty"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	*c = AgentConfig(wire.plain)
+	if wire.Model != nil {
+		c.Model = *wire.Model
+		c.DefaultModel = c.Model == ""
+	}
+	return nil
 }
 
 // AgentLaunchOptions are choices a terminal agent only reads when it starts.
@@ -50,7 +93,8 @@ type AgentLaunchOptions struct {
 	FastModeOff bool `json:"fastModeOff,omitempty"`
 	// Ultracode starts Claude Code with Ultracode on.
 	Ultracode bool `json:"ultracode,omitempty"`
-	// AutoCompactWindow is where Claude Code compacts on its own: "200k" or "1m".
+	// AutoCompactWindow is where Claude Code compacts on its own: "200k", "500k" or "1m".
+	// "off" turns compaction off on agents that can (see CanTurnOffAutoCompact).
 	AutoCompactWindow string `json:"autoCompactWindow,omitempty"`
 	// HandoffNote is a terminal switch target's note, kept until the target has
 	// started. A relaunch that finds it follows a switch cut short by a daemon
@@ -59,7 +103,43 @@ type AgentLaunchOptions struct {
 }
 
 // AutoCompactTokens is each compaction window choice as a token count.
-var AutoCompactTokens = map[string]int{"200k": 200_000, "1m": 1_000_000}
+var AutoCompactTokens = map[string]int{"200k": 200_000, "500k": 500_000, "1m": 1_000_000}
+
+// AutoCompactOff turns an agent's own compaction off, on agents that can (OpenCode).
+const AutoCompactOff = "off"
+
+// CanTurnOffAutoCompact reports whether AutoCompactOff reaches the harness when it starts.
+func CanTurnOffAutoCompact(harness AgentHarness) bool {
+	return harness == HarnessOpenCode || harness == HarnessOpenCodeV2
+}
+
+// AutoCompactWindowProblem says why harness cannot take an auto-compaction
+// choice, or returns "" when it can. Empty, the agent's own default, suits
+// every agent.
+func AutoCompactWindowProblem(harness AgentHarness, window string) string {
+	switch {
+	case window == "":
+		return ""
+	case AutoCompactTokens[window] > 0:
+		if harness == HarnessClaudeCode {
+			return ""
+		}
+		return fmt.Sprintf("auto-compaction window %q is for Claude Code; %s takes none", window, harness)
+	case window == AutoCompactOff:
+		if CanTurnOffAutoCompact(harness) {
+			return ""
+		}
+		return fmt.Sprintf("%s cannot turn auto-compaction off", harness)
+	default:
+		return fmt.Sprintf("auto-compaction window %q is not one of 200k, 500k, 1m, off", window)
+	}
+}
+
+// CanUseFastMode reports whether a Fast mode choice reaches harness. Only
+// Codex reads it.
+func CanUseFastMode(harness AgentHarness) bool {
+	return harness == HarnessCodex
+}
 
 // IsZero reports whether the config carries no settings, so storage can persist
 // SQL NULL and resolution can skip an empty config.
