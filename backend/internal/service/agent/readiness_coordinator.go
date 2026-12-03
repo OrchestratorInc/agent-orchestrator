@@ -725,6 +725,10 @@ func (c *readinessCoordinator) Invalidate(agentID string, invalidation readiness
 		entry.snapshot.Authentication.Freshness = domain.AgentReadinessStale
 	}
 	entry.nextRetryAt = time.Time{}
+	// A login, install or forced re-check starts a fresh retry budget, so a
+	// failure after it still gets its background retries even when earlier
+	// failures, such as timeouts in the launch burst, spent them.
+	entry.failures = 0
 }
 
 func (c *readinessCoordinator) Warm() <-chan struct{} {

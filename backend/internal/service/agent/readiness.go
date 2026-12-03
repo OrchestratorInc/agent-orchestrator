@@ -130,23 +130,27 @@ func (s *Service) RecheckAgent(agentID string) {
 // WarmReadiness starts the coordinator's bounded asynchronous warm-up and
 // signals after its installation and authentication passes finish. Model
 // catalog updates wait for the first pass; the saved catalog is served before it.
+// It returns at once: the daemon calls it while starting, and listing the
+// sessions to choose the harnesses to sign-in check reads every record.
 func (s *Service) WarmReadiness() <-chan struct{} {
-	var done <-chan struct{}
-	if used, ok := s.usedHarnesses(s.readiness.ctx); ok {
-		done = s.readiness.WarmUsed(used)
-	} else {
-		done = s.readiness.Warm()
-	}
-	if s.readinessWarm == nil {
-		return done
-	}
 	out := make(chan struct{})
 	go func() {
-		<-done
-		s.readinessWarmOnce.Do(func() { close(s.readinessWarm) })
+		<-s.warmReadiness()
+		if s.readinessWarm != nil {
+			s.readinessWarmOnce.Do(func() { close(s.readinessWarm) })
+		}
 		close(out)
 	}()
 	return out
+}
+
+// warmReadiness checks sign-in at launch only for the harnesses this install
+// has sessions for, or for every harness when the sessions cannot be read.
+func (s *Service) warmReadiness() <-chan struct{} {
+	if used, ok := s.usedHarnesses(s.readiness.ctx); ok {
+		return s.readiness.WarmUsed(used)
+	}
+	return s.readiness.Warm()
 }
 
 func (s *Service) withReadinessUsage(ctx context.Context, snapshots []domain.AgentReadinessSnapshot) (Readiness, error) {
