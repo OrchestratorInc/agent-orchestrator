@@ -327,13 +327,14 @@ describe("SessionQuickDetailsPanel", () => {
 
 	it("says how far a PR's checks have got once the session's PR summary lists them", () => {
 		const queryClient = makeQueryClient();
-		const pr = (number: number, statuses: string[]) => ({
+		const pr = (number: number, statuses: string[], title?: string) => ({
 			url: `https://github.com/org/repo/pull/${number}`,
 			number,
+			title,
 			ci: { state: "pending", autoInjectCI: false, failingChecks: [], checks: statuses.map((status, index) => ({ name: `check-${index}`, status })) },
 		});
 		queryClient.setQueryData(sessionScmSummaryQueryKey("sess-1", undefined), {
-			prs: [pr(141, ["failed", "passed", "in_progress"]), pr(142, ["passed", "passed", "queued", "skipped"])] as unknown as SessionPRSummary[],
+			prs: [pr(141, ["failed", "passed", "in_progress"], "Fix sidebar shortcuts"), pr(142, ["passed", "passed", "queued", "skipped"])] as unknown as SessionPRSummary[],
 			linkedPrs: [],
 		});
 		const fact = (number: number, ci: "failing" | "pending") => ({
@@ -356,8 +357,15 @@ describe("SessionQuickDetailsPanel", () => {
 			queryClient,
 		);
 		const rows = screen.getAllByTestId("quick-details-pr-row");
-		expect(rows.find((row) => row.textContent?.includes("#141"))).toHaveTextContent("1/3 checks failing");
-		expect(rows.find((row) => row.textContent?.includes("#142"))).toHaveTextContent("2/3 checks passed");
+		const titled = rows.find((row) => row.textContent?.includes("#141"))!;
+		// The title leads and the number follows it; the count is short, its wording read out.
+		expect(titled).toHaveTextContent("Fix sidebar shortcuts");
+		expect(titled).toHaveAttribute("title", "Fix sidebar shortcuts #141");
+		expect(within(titled).getByText("1/3 checks failing")).toHaveClass("sr-only");
+		expect(titled.querySelector('[data-checks-state="failed"]')).toHaveTextContent("1/3");
+		const untitled = rows.find((row) => row.textContent?.includes("#142"))!;
+		expect(untitled).toHaveTextContent("2/3 checks passed");
+		expect(untitled.querySelector('[data-checks-state="running"]')).not.toBeNull();
 	});
 
 	it("opens a Cloud session's PR on its provider, which has no sidebar PR view", () => {

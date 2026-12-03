@@ -5,6 +5,8 @@ import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyn
 import { useTranslation } from "react-i18next";
 import {
 	CheckWaves,
+	CircleCheck,
+	CircleX,
 	FileDiff,
 	GitBranch,
 	GitMerge,
@@ -27,7 +29,7 @@ import { agentModelDisplayLabel } from "../lib/agent-model-choices";
 import { agentLabel } from "../lib/agent-options";
 import type { ArtifactRow } from "../lib/artifacts";
 import { aoBridge } from "../lib/bridge";
-import { prQuickStatus, samePRUrl } from "../lib/pr-display";
+import { prQuickStatus, samePRUrl, type PRQuickStatus } from "../lib/pr-display";
 import { useSessionScmSummary } from "../hooks/useSessionScmSummary";
 import { openPR as openPRInSession } from "../lib/pr-tabs";
 import { claudeModelName } from "../lib/cloud-model-catalog";
@@ -205,16 +207,17 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	const prs = sortedPRs(session);
 	const limitedPrs = limitBoardPullRequests(prs);
 	const visiblePrs = prsExpanded || limitedPrs.hiddenCount === 0 ? prs : limitedPrs.visible;
-	// The session's PR summary lists each check, so a running or failing PR can
-	// say how far its checks have got. The sidebar reads the same cached query.
+	// The session's PR summary has each PR's title and lists its checks, so a row
+	// can name the PR and say how far its checks have got. The sidebar reads the
+	// same cached query.
 	const scmSummary = useSessionScmSummary(
 		session.id,
-		prs.some((pr) => pr.state === "open" || pr.state === "draft"),
+		prs.length > 0,
 		session.cloud?.orgId,
 		session.cloud ? session.autoInjectCI === true : false,
 		hostId,
 	);
-	const prChecks = (url: string) => scmSummary.data?.prs.find((summary) => samePRUrl(summary.url, url))?.ci.checks;
+	const prSummary = (url: string) => scmSummary.data?.prs.find((summary) => samePRUrl(summary.url, url));
 
 
 	const deliverables = sessionDeliverables(session);
@@ -360,14 +363,19 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 					<div className="flex flex-col gap-0.5" data-testid="quick-details-prs-section">
 						{visiblePrs.map((pr) => {
 							const PrIcon = prIcons[pr.state].icon;
-							const status = prQuickStatus(pr, prChecks(pr.url));
+							const summary = prSummary(pr.url);
+							const status = prQuickStatus(pr, summary?.ci.checks);
+							const number = t("pr.others.short", { number: pr.number });
+							const title = summary?.title?.trim();
 							return (
 								<QuickRow
 									icon={<PrIcon aria-hidden="true" className={cn("size-icon-sm shrink-0", prIcons[pr.state].className)} />}
 									key={pr.url || pr.number}
-									label={t("pr.others.short", { number: pr.number })}
-									meta={status.label}
+									label={title || number}
+									labelDetail={title ? number : undefined}
+									meta={status.checks ? <QuickChecksMeta status={status} /> : status.label}
 									metaClassName={status.className}
+									title={title ? `${title} ${number}` : undefined}
 									onClick={() => openPR(pr.url)}
 									testId="quick-details-pr-row"
 								/>
@@ -535,9 +543,49 @@ function QuickOverflowToggle({
 	);
 }
 
+/**
+ * A PR's checks in little width: a glyph and "2/32", the full wording ("2/32
+ * checks failing") read out and shown on hover. A running run's ring fills as
+ * its checks pass.
+ */
+function QuickChecksMeta({ status }: { status: PRQuickStatus & { checks: NonNullable<PRQuickStatus["checks"]> } }) {
+	const { state, count, total } = status.checks;
+	const glyph =
+		state === "failed" ? <CircleX aria-hidden="true" className="size-3 shrink-0" />
+			: state === "passed" ? <CircleCheck aria-hidden="true" className="size-3 shrink-0" />
+				: <QuickChecksRing fraction={total > 0 ? count / total : 0} />;
+	return (
+		<span className="inline-flex items-center gap-1" data-checks-state={state} title={status.label}>
+			{glyph}
+			<span aria-hidden="true" className="tabular-nums">{count}/{total}</span>
+			<span className="sr-only">{status.label}</span>
+		</span>
+	);
+}
+
+function QuickChecksRing({ fraction }: { fraction: number }) {
+	const circumference = 2 * Math.PI * 4.5;
+	return (
+		<svg aria-hidden="true" className="size-3 shrink-0 -rotate-90" viewBox="0 0 12 12">
+			<circle cx="6" cy="6" fill="none" r="4.5" stroke="currentColor" strokeOpacity={0.3} strokeWidth="1.5" />
+			<circle
+				cx="6"
+				cy="6"
+				fill="none"
+				r="4.5"
+				stroke="currentColor"
+				strokeDasharray={`${circumference * Math.min(Math.max(fraction, 0), 1)} ${circumference}`}
+				strokeLinecap="round"
+				strokeWidth="1.5"
+			/>
+		</svg>
+	);
+}
+
 function QuickRow({
 	icon,
 	label,
+	labelDetail,
 	count,
 	meta,
 	metaClassName,
@@ -545,11 +593,15 @@ function QuickRow({
 	muted = false,
 	onClick,
 	testId,
+	title,
 }: {
 	icon: ReactNode;
 	label: string;
+	/** Quieter text after the label that never truncates, such as a PR's number after its title. */
+	labelDetail?: string;
 	count?: number;
-	meta?: string;
+	meta?: ReactNode;
+	title?: string;
 	metaClassName?: string;
 	badge?: boolean;
 	muted?: boolean;
@@ -566,11 +618,13 @@ function QuickRow({
 			data-quick-details-row=""
 			data-testid={testId}
 			onClick={onClick}
+			title={title}
 			type="button"
 		>
 			<span className="flex min-w-0 items-center gap-2">
 				{icon}
 				<span className="truncate">{label}</span>
+				{labelDetail ? <span className="shrink-0 text-passive group-hover:text-muted-foreground">{labelDetail}</span> : null}
 			</span>
 			<span className="flex shrink-0 items-center gap-1.5">
 				{badge ? <span aria-hidden="true" className="size-1.5 rounded-full bg-primary" /> : null}

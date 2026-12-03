@@ -1415,6 +1415,7 @@ describe("prQuickStatus", () => {
 		const status = prQuickStatus({ state: "open", ci: "failing" }, checks("failed", "passed", "passed", "in_progress", "skipped"));
 		expect(status.label).toBe("1/4 checks failing");
 		expect(status.className).toBe("text-error");
+		expect(status.checks).toEqual({ state: "failed", count: 1, total: 4 });
 	});
 
 	it("says how many checks passed while they run", () => {
@@ -1428,7 +1429,7 @@ describe("prQuickStatus", () => {
 
 	it("shows green when every check that ran passed and the rest were cancelled", () => {
 		const status = prQuickStatus({ state: "open", ci: "failing", mergeability: "blocked" }, checks("passed", "passed", "cancelled", "skipped"));
-		expect(status).toEqual({ label: "2/2 checks passed", className: "text-success" });
+		expect(status).toEqual({ label: "2/2 checks passed", className: "text-success", checks: { state: "passed", count: 2, total: 2 } });
 		expect(prQuickStatus({ state: "open", ci: "failing", mergeability: "mergeable" }, checks("passed", "cancelled")).label).toBe("Ready to merge");
 	});
 
@@ -1438,7 +1439,7 @@ describe("prQuickStatus", () => {
 
 	it("keeps a run with cancellations running while other checks still run", () => {
 		const status = prQuickStatus({ state: "open", ci: "failing" }, checks("passed", "cancelled", "in_progress"));
-		expect(status).toEqual({ label: "1/2 checks passed", className: "text-muted-foreground" });
+		expect(status).toEqual({ label: "1/2 checks passed", className: "text-muted-foreground", checks: { state: "running", count: 1, total: 2 } });
 	});
 
 	it("keeps the plain wording when the checks are not listed", () => {

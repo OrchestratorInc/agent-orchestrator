@@ -1250,6 +1250,17 @@ export function prsSpanRepositories(prs: ReadonlyArray<{ url?: string; htmlUrl?:
 }
 
 /**
+ * A PR's one-line status. `checks` is set when it is a count of checks, so a
+ * narrow row can show a glyph and "2/32" with `label` as its full wording.
+ */
+export type PRQuickStatus = {
+	label: string;
+	className: string;
+	dotClassName?: string;
+	checks?: { state: "failed" | "running" | "passed"; count: number; total: number };
+};
+
+/**
  * A PR's one-line status, as Quick Details and the sidebar's PR tabs show it:
  * its state once it is no longer open, else the first thing it needs (a
  * conflict, failing checks, requested changes), else where it stands. A status
@@ -1263,7 +1274,7 @@ export function prsSpanRepositories(prs: ReadonlyArray<{ url?: string; htmlUrl?:
 export function prQuickStatus(
 	pr: Pick<PullRequestFacts, "state"> & Partial<Pick<PullRequestFacts, "mergeability" | "ci" | "review">>,
 	checks?: readonly Pick<SessionPRSummary["ci"]["checks"][number], "status">[],
-): { label: string; className: string; dotClassName?: string } {
+): PRQuickStatus {
 	const listed = checks ?? [];
 	const counted = listed.filter((check) => check.status !== "skipped" && check.status !== "cancelled");
 	const total = counted.length;
@@ -1282,15 +1293,17 @@ export function prQuickStatus(
 	if (pr.mergeability === "conflicting") return { label: appI18n.t("pr.card.mergeConflict"), className: "text-error", dotClassName: "bg-error" };
 	if (ci === "cancelled") return { label: appI18n.t("pr.card.checksCancelled"), className: "text-muted-foreground" };
 	if (ci === "failing") {
-		const label = failed > 0 ? appI18n.t("pr.card.checksFailingCount", { failed, total }) : appI18n.t("pr.card.checksFailing");
-		return { label, className: "text-error", dotClassName: "bg-error" };
+		if (failed === 0) return { label: appI18n.t("pr.card.checksFailing"), className: "text-error", dotClassName: "bg-error" };
+		return { label: appI18n.t("pr.card.checksFailingCount", { failed, total }), className: "text-error", dotClassName: "bg-error", checks: { state: "failed", count: failed, total } };
 	}
 	if (pr.review === "changes_requested") return { label: appI18n.t("pr.review.changesRequested"), className: "text-warning", dotClassName: "bg-warning" };
 	if (ci === "pending") {
-		const label = total > 0 && failed === 0 ? appI18n.t("pr.card.checksPassedCount", { passed, total }) : appI18n.t("pr.card.checksPending");
-		return { label, className: "text-muted-foreground" };
+		if (total === 0 || failed > 0) return { label: appI18n.t("pr.card.checksPending"), className: "text-muted-foreground" };
+		return { label: appI18n.t("pr.card.checksPassedCount", { passed, total }), className: "text-muted-foreground", checks: { state: "running", count: passed, total } };
 	}
 	if (pr.mergeability === "mergeable") return { label: appI18n.t("pr.card.readyToMerge"), className: "text-success", dotClassName: "bg-success" };
-	if (ci === "passing" && total > 0 && passed === total) return { label: appI18n.t("pr.card.checksPassedCount", { passed, total }), className: "text-success" };
+	if (ci === "passing" && total > 0 && passed === total) {
+		return { label: appI18n.t("pr.card.checksPassedCount", { passed, total }), className: "text-success", checks: { state: "passed", count: passed, total } };
+	}
 	return { label: appI18n.t("pr.tab.state.open"), className: "text-passive" };
 }
