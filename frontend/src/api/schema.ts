@@ -4,6 +4,92 @@
  */
 
 export interface paths {
+    "/api/v1/access/actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the actions a caller with a grant can run */
+        get: operations["listAccessActions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/access/actions/{actionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Show one catalog action with its input shape */
+        get: operations["getAccessAction"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/access/tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List this machine's agent tokens */
+        get: operations["listAccessTokens"];
+        put?: never;
+        /** Create a named agent token with a grant */
+        post: operations["createAccessToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/access/tokens/{tokenId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Revoke an agent token by id or name */
+        delete: operations["revokeAccessToken"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/access/whoami": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Show who the daemon takes the caller to be, and its grant */
+        get: operations["getAccessWhoami"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agents": {
         parameters: {
             query?: never;
@@ -1453,7 +1539,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Run one Cua Driver tool; screenshots are saved to files and returned as paths */
+        /** Run one Cua Driver tool, here or on the computer chosen under Run computer use on; screenshots are saved to files and returned as paths */
         post: operations["callComputerUseTool"];
         delete?: never;
         options?: never;
@@ -1506,6 +1592,109 @@ export interface paths {
         put?: never;
         /** Ask macOS for Cua Driver's Accessibility and Screen Recording permissions; progress shows in status */
         post: operations["grantComputerUsePermissions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/computer-use/remote": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read whether other computers may use this one and which computer this one's agents run computer use on */
+        get: operations["getComputerUseRemote"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/computer-use/remote/allow": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Let agents on the user's other computers use this computer's Cua Driver, or stop */
+        put: operations["setComputerUseRemoteAllow"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/computer-use/remote/target": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Run this computer's agents' computer use on another computer; the desktop app sends the credential it holds for it */
+        put: operations["setComputerUseRemoteTarget"];
+        post?: never;
+        /** Run this computer's agents' computer use on this computer again */
+        delete: operations["clearComputerUseRemoteTarget"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/computer-use/sessions/{sessionId}/screenshots/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read one screenshot an AO session's computer-use call saved */
+        get: operations["getComputerUseScreenshot"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/computer-use/sessions/{sessionId}/target": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Report where an AO session's computer-use calls run */
+        get: operations["getComputerUseSessionTarget"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/computer-use/sessions/{sessionId}/timeline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List an AO session's computer-use calls, oldest first, with the screenshots each one saved */
+        get: operations["getComputerUseTimeline"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2761,6 +2950,57 @@ export interface paths {
         post?: never;
         /** Unpair this phone from the daemon, removing it from the roster */
         delete: operations["unpairPushDevice"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/remote-computer-use/agent-tools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the computer-use tools agents on other computers paired as devices get here */
+        get: operations["listRemoteComputerUseAgentTools"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/remote-computer-use/call": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run one Cua Driver tool for an agent on another computer paired as a device; screenshots come back inline */
+        post: operations["callRemoteComputerUseTool"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/remote-computer-use/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Report whether agents on other computers can use this computer now */
+        get: operations["getRemoteComputerUseOffer"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -5967,12 +6207,69 @@ export interface components {
                 [key: string]: unknown;
             };
             error: string;
-            /** @description The 10-digit ID of the place and cause this failure came from, when the daemon knows it. Shown to people grouped, as 1-418-0001-21. */
-            errorId?: string;
             message: string;
             /** @enum {string} */
             reporting_owner?: "http";
             requestId?: string;
+        };
+        AccessActionDetailResponse: {
+            /** @description Whether the caller's grant reaches the action's level. Project limits are checked on the call. */
+            allowed: boolean;
+            /** @description The JSON body schema, when the action takes a body. */
+            body?: {
+                [key: string]: unknown;
+            };
+            id: string;
+            /**
+             * @description The lowest grant level that reaches the action.
+             * @enum {string}
+             */
+            level: "read" | "operate" | "manage";
+            method: string;
+            /** @description The path and query parameters, as OpenAPI parameter objects. */
+            parameters: {
+                [key: string]: unknown;
+            }[];
+            path: string;
+            summary?: string;
+        };
+        AccessActionEnvelope: {
+            action: components["schemas"]["AccessActionDetailResponse"];
+        };
+        AccessActionResponse: {
+            /** @description Whether the caller's grant reaches the action's level. Project limits are checked on the call. */
+            allowed: boolean;
+            id: string;
+            /**
+             * @description The lowest grant level that reaches the action.
+             * @enum {string}
+             */
+            level: "read" | "operate" | "manage";
+            method: string;
+            path: string;
+            summary?: string;
+        };
+        AccessGrantResponse: {
+            /** @description True when the grant has expired. */
+            ended?: boolean;
+            /** Format: date-time */
+            expiresAt?: null | string;
+            /**
+             * @description read looks, operate also runs work, manage also changes setup and deletes.
+             * @enum {string}
+             */
+            level: "read" | "operate" | "manage";
+            /** @description Project ids the grant is limited to. Empty means every project. */
+            projects?: string[];
+        };
+        AccessTokenResponse: {
+            /** Format: date-time */
+            createdAt: string;
+            grant: components["schemas"]["AccessGrantResponse"];
+            id: string;
+            /** Format: date-time */
+            lastUsedAt?: null | string;
+            name: string;
         };
         AcknowledgeSessionInterfaceTransitionNoticeResponse: {
             ok: boolean;
@@ -7171,12 +7468,16 @@ export interface components {
             };
             /** @description AO session the call is made for. Screenshots are saved under it, and calls for the same AO session share one Cua Driver session unless arguments.session names another. */
             sessionId?: string;
+            /** @description Where the calling session was told computer use runs: "local" or the remote host ID chosen under Run computer use on. When it no longer matches, the call is refused. Empty skips the check. */
+            target?: string;
             /** @description Driver tool name, e.g. list_windows or get_window_state. */
             tool: string;
         };
         ComputerUseCallResult: {
             /** @description Screenshots this call saved. Open them with an image viewer. */
             images: components["schemas"]["ComputerUseImage"][];
+            /** @description Set when the user moved this session's computer use to another computer than the one it started with: which computer the call ran on. */
+            notice?: string;
             /** @description The tool's JSON output. Inline images are replaced by *_file_path fields. After an action, observation holds AO's read of the window: the tree diff and a screenshot file. */
             result: unknown;
             tool: string;
@@ -7205,6 +7506,42 @@ export interface components {
              */
             screenRecording: "granted" | "missing" | "unknown";
         };
+        ComputerUseRemoteActivity: {
+            /** @description The other computer's random ID. */
+            caller: string;
+            /**
+             * Format: date-time
+             * @description When its latest call arrived.
+             */
+            lastAt: string;
+            /** @description The other computer's name, when it sent one. */
+            name?: string;
+            /**
+             * Format: date-time
+             * @description When this run of calls began.
+             */
+            started: string;
+        };
+        ComputerUseRemoteSettings: {
+            /** @description Other computers whose agents used this computer in the last two minutes, most recent first. */
+            activity: components["schemas"]["ComputerUseRemoteActivity"][];
+            /** @description Agents on the user's other computers may use this computer's Cua Driver. */
+            allowRemote: boolean;
+            /** @description The other computer this computer's agents run computer use on; absent runs it here. */
+            target?: components["schemas"]["ComputerUseRemoteTarget"];
+        };
+        ComputerUseRemoteTarget: {
+            /** @description The other computer's Orchestrator host ID. */
+            hostId: string;
+            /** @description The name this computer lists it under. */
+            label: string;
+            /** @description The other computer's remote-host address. */
+            url: string;
+        };
+        ComputerUseSessionTargetResponse: {
+            /** @description Where the session's computer-use calls run: "local" or the remote host ID. A session that started before "Run computer use on" changed keeps its own, unless the user moved it from its panel. Absent when the daemon has not seen the session start or call since it started. */
+            target?: string;
+        };
         ComputerUseStatus: {
             /** @description The cua-driver executable AO runs. */
             binaryPath?: string;
@@ -7225,6 +7562,25 @@ export interface components {
             releaseNotesUrl?: string;
             updateAvailable: boolean;
             version?: string;
+        };
+        ComputerUseTimelineEntry: {
+            /** @description The arguments the agent passed, without the ones AO sets itself. */
+            arguments?: {
+                [key: string]: unknown;
+            };
+            /** Format: date-time */
+            at: string;
+            error?: string;
+            id: string;
+            ok: boolean;
+            /** @description The other computer the call ran on, chosen under Run computer use on; absent when it ran on this computer. */
+            ranOn?: string;
+            /** @description Screenshot file names, served by GET /api/v1/computer-use/sessions/{sessionId}/screenshots/{name}. */
+            screenshots: string[];
+            tool: string;
+        };
+        ComputerUseTimelineResponse: {
+            entries: components["schemas"]["ComputerUseTimelineEntry"][];
         };
         ConsumeAgentAccountResetCreditRequest: {
             idempotencyKey: string;
@@ -7623,7 +7979,6 @@ export interface components {
             previewUrl?: string;
             projectId?: string;
             provisionError?: string;
-            provisionErrorId?: string;
             /** @enum {string} */
             provisionState?: "provisioning" | "ready" | "failed";
             provisionSteps?: components["schemas"]["SessionProvisionStep"][];
@@ -7668,7 +8023,7 @@ export interface components {
         };
         ControllersSignInAgentAccountAgainRequest: {
             /** @enum {string} */
-            method?: "browser" | "console" | "sso" | "setup_token" | "device_code" | "api_key" | "access_token";
+            method?: "browser" | "console" | "sso" | "setup_token" | "device_code" | "api_key" | "access_token" | "cloud_project";
             secret?: string;
         };
         ConversationAccountPayload: {
@@ -7759,6 +8114,7 @@ export interface components {
             additions: number;
             deletions: number;
             oldPath?: string;
+            outsideWorkspace?: boolean;
             path: string;
             rolledBack?: boolean;
             /** @enum {string} */
@@ -8035,6 +8391,18 @@ export interface components {
             outputTokens: number;
             /** Format: int64 */
             totalTokens: number;
+        };
+        CreateAccessTokenRequest: {
+            /** Format: date-time */
+            expiresAt?: null | string;
+            /** @enum {string} */
+            level: "read" | "operate" | "manage";
+            name: string;
+            projects?: string[];
+        };
+        CreateAccessTokenResponse: {
+            secret: string;
+            token: components["schemas"]["AccessTokenResponse"];
         };
         CreateAutomationRequest: {
             cron?: string;
@@ -8557,6 +8925,12 @@ export interface components {
             title?: string;
             url: string;
         };
+        ListAccessActionsResponse: {
+            actions: components["schemas"]["AccessActionResponse"][];
+        };
+        ListAccessTokensResponse: {
+            tokens: components["schemas"]["AccessTokenResponse"][];
+        };
         ListAgentAuthPlansResponse: {
             plans: components["schemas"]["AgentAuthPlan"][];
         };
@@ -8915,7 +9289,7 @@ export interface components {
             target: components["schemas"]["NotificationTarget"];
             title: string;
             /** @enum {string} */
-            type: "needs_input" | "ready_to_merge" | "pr_merged" | "pr_closed_unmerged" | "review_completed" | "review_changes_requested";
+            type: "needs_input" | "ready_to_merge" | "pr_merged" | "pr_closed_unmerged" | "review_completed" | "review_changes_requested" | "browser_approval";
         };
         NotificationTarget: {
             /** @enum {string} */
@@ -9169,6 +9543,7 @@ export interface components {
             model?: string;
             /** @enum {string} */
             permissionMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
+            resumeTurnId?: string;
             targetHarness: string;
             ultracode?: boolean;
         };
@@ -9252,6 +9627,38 @@ export interface components {
         };
         ReloadConversationMCPServersResponse: {
             servers: components["schemas"]["ConversationMCPServerPayload"][];
+        };
+        RemoteComputerUseCallRequest: {
+            arguments?: {
+                [key: string]: unknown;
+            };
+            /** @description Ignored: the paired device whose token authenticated the call is its caller, so sessions with the same ID on two computers stay apart. */
+            caller?: string;
+            /** @description The calling computer's name, shown here while its agents use this computer when its paired device has no registered name. */
+            callerName?: string;
+            /** @description The calling computer's AO session; with caller it names this computer's screenshot folder and Cua Driver session for the calls. */
+            sessionId?: string;
+            tool: string;
+        };
+        RemoteComputerUseCallResult: {
+            images: components["schemas"]["RemoteComputerUseImage"][];
+            result: unknown;
+            /** @description Which run_steps step failed and why; the batch's report is still in result. */
+            stepError?: string;
+            tool: string;
+        };
+        RemoteComputerUseImage: {
+            /** @description The image, base64-encoded. */
+            data: string;
+            mimeType: string;
+            /** @description The screenshot's file name; the result's fields name it where they name the screenshot. */
+            path: string;
+        };
+        RemoteComputerUseOffer: {
+            /** @description Agents on other computers can run computer use here now: Cua Driver is installed and both "Let agents use this computer" and "Let agents on your other computers use this computer" are on. */
+            offered: boolean;
+            /** @description Operating system this computer runs: darwin, linux, or windows. */
+            platform: string;
         };
         RemoteHostUpdateResponse: {
             error?: string;
@@ -9544,6 +9951,7 @@ export interface components {
             recent: components["schemas"]["SessionStepResponse"][];
         };
         SessionAgentAccountsResponse: {
+            agy?: string;
             claude?: string;
             codex?: string;
         };
@@ -9597,6 +10005,7 @@ export interface components {
             /** Format: date-time */
             at: string;
             harness?: string;
+            unfinished?: boolean;
             userRequest: string;
         };
         SessionImportCandidate: {
@@ -9862,6 +10271,8 @@ export interface components {
             line?: number;
             path?: string;
             resolved: boolean;
+            /** @description LEFT when line counts in the old file (a comment on a deleted line); otherwise it counts in the new one. */
+            side?: string;
         };
         SessionPRUnresolvedReviewer: {
             count: number;
@@ -10058,6 +10469,17 @@ export interface components {
         SetChatViewRequest: {
             active: boolean;
             viewId: string;
+        };
+        SetComputerUseRemoteTargetRequest: {
+            /** @description This computer's name, shown on the other computer while this computer's agents use it. */
+            callerName?: string;
+            /** @description The bearer credential this computer uses for the remote host. Stored with mode 0600 and never returned. */
+            credential: string;
+            hostId: string;
+            label: string;
+            /** @description The AO session the computer was chosen from. That session's calls run on it from now on, though the session started with computer use elsewhere; other sessions that started elsewhere are refused. */
+            sessionId?: string;
+            url: string;
         };
         SetConversationConfigOptionRequest: {
             enabled?: null | boolean;
@@ -10421,10 +10843,10 @@ export interface components {
         };
         StartAgentAccountLoginRequest: {
             /** @enum {string} */
-            method?: "browser" | "console" | "sso" | "setup_token" | "device_code" | "api_key" | "access_token";
+            method?: "browser" | "console" | "sso" | "setup_token" | "device_code" | "api_key" | "access_token" | "cloud_project";
             name?: string;
             /** @enum {string} */
-            provider: "claude" | "codex";
+            provider: "claude" | "codex" | "agy";
             secret?: string;
         };
         StartAgentAccountLoginResponse: {
@@ -10432,7 +10854,7 @@ export interface components {
             authOperationId?: string;
             operationId?: string;
             /** @enum {string} */
-            provider: "claude" | "codex";
+            provider: "claude" | "codex" | "agy";
             shellTerminal?: components["schemas"]["CodexAccountLoginTerminalResponse"];
         };
         StartAgentAuthResponse: {
@@ -10714,6 +11136,9 @@ export interface components {
         UpdateCommitAttributionRequest: {
             enabled: null | boolean;
         };
+        UpdateComputerUseRemoteAllowRequest: {
+            enabled: null | boolean;
+        };
         UpdateComputerUseRequest: {
             enabled: null | boolean;
         };
@@ -10920,6 +11345,17 @@ export interface components {
             account?: components["schemas"]["AgentAccountResponse"];
             /** @enum {string} */
             status: "waiting" | "complete" | "duplicate" | "mismatch" | "not_subscription";
+        };
+        WhoamiResponse: {
+            grant?: components["schemas"]["AccessGrantResponse"];
+            id?: string;
+            /**
+             * @description user is a caller on this machine with no token. A session is named by its own header, which is not a proof.
+             * @enum {string}
+             */
+            kind: "user" | "session" | "token" | "device";
+            /** @description The token name. */
+            name?: string;
         };
         WorkspaceBranchResponse: {
             checkedOut: boolean;
@@ -11213,6 +11649,305 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    listAccessActions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListAccessActionsResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getAccessAction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Catalog action id, for example session.spawn. */
+                actionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessActionEnvelope"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listAccessTokens: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListAccessTokensResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    createAccessToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateAccessTokenRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateAccessTokenResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    revokeAccessToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Agent token id or name. */
+                tokenId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getAccessWhoami: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WhoamiResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     listAgents: {
         parameters: {
             query?: never;
@@ -12495,7 +13230,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Agent account identifier; device-claude and device-codex are this computer's own logins. */
+                /** @description Agent account identifier; device-claude, device-codex and device-agy are this computer's own logins. */
                 accountId: string;
             };
             cookie?: never;
@@ -12545,7 +13280,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Agent account identifier; device-claude and device-codex are this computer's own logins. */
+                /** @description Agent account identifier; device-claude, device-codex and device-agy are this computer's own logins. */
                 accountId: string;
             };
             cookie?: never;
@@ -12608,7 +13343,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Agent account identifier; device-claude and device-codex are this computer's own logins. */
+                /** @description Agent account identifier; device-claude, device-codex and device-agy are this computer's own logins. */
                 accountId: string;
             };
             cookie?: never;
@@ -12680,7 +13415,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Agent account identifier; device-claude and device-codex are this computer's own logins. */
+                /** @description Agent account identifier; device-claude, device-codex and device-agy are this computer's own logins. */
                 accountId: string;
             };
             cookie?: never;
@@ -12721,7 +13456,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Agent account identifier; device-claude and device-codex are this computer's own logins. */
+                /** @description Agent account identifier; device-claude, device-codex and device-agy are this computer's own logins. */
                 accountId: string;
             };
             cookie?: never;
@@ -12793,7 +13528,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Agent account identifier; device-claude and device-codex are this computer's own logins. */
+                /** @description Agent account identifier; device-claude, device-codex and device-agy are this computer's own logins. */
                 accountId: string;
             };
             cookie?: never;
@@ -16308,6 +17043,357 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getComputerUseRemote: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputerUseRemoteSettings"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    setComputerUseRemoteAllow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateComputerUseRemoteAllowRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputerUseRemoteSettings"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    setComputerUseRemoteTarget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetComputerUseRemoteTargetRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputerUseRemoteSettings"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    clearComputerUseRemoteTarget: {
+        parameters: {
+            query?: {
+                /** @description The AO session the change was made from. That session's calls run on this computer from now on, though it started with computer use elsewhere. */
+                sessionId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputerUseRemoteSettings"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getComputerUseScreenshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+                /** @description Screenshot file name from a timeline entry. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getComputerUseSessionTarget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputerUseSessionTargetResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getComputerUseTimeline: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputerUseTimelineResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -20549,6 +21635,187 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listRemoteComputerUseAgentTools: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputerUseAgentToolsResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    callRemoteComputerUseTool: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemoteComputerUseCallRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemoteComputerUseCallResult"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getRemoteComputerUseOffer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemoteComputerUseOffer"];
+                };
             };
             /** @description Internal Server Error */
             500: {

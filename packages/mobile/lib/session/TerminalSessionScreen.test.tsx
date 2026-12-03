@@ -84,6 +84,7 @@ vi.mock("@fressh/react-native-xtermjs-webview", async () => {
 	return { XtermJsWebView: (props: object) => React.createElement("XtermJsWebView", props) };
 });
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }) }));
+vi.mock("../approvals/LocalSessionApprovals", () => ({ LocalSessionApprovals: () => null }));
 vi.mock("../api", () => ({
 	ApiError: class ApiError extends Error {},
 	getPreview: fixtures.getPreview,

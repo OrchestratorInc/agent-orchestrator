@@ -1,10 +1,12 @@
 import { hashKey, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
-import { branchTopic } from "@aoagents/product-ui";
+import { branchTopic, limitBoardPullRequests } from "@aoagents/product-ui";
 import { useReducedMotion } from "motion/react";
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	CheckWaves,
+	CircleCheck,
+	CircleX,
 	FileDiff,
 	GitBranch,
 	GitMerge,
@@ -27,6 +29,9 @@ import { agentModelDisplayLabel } from "../lib/agent-model-choices";
 import { agentLabel } from "../lib/agent-options";
 import type { ArtifactRow } from "../lib/artifacts";
 import { aoBridge } from "../lib/bridge";
+import { prDisplayTitle, prQuickStatus, samePRUrl, type PRQuickStatus } from "../lib/pr-display";
+import { useSessionScmSummary } from "../hooks/useSessionScmSummary";
+import { openPR as openPRInSession } from "../lib/pr-tabs";
 import { claudeModelName } from "../lib/cloud-model-catalog";
 import { sessionUiKey } from "../lib/hosts";
 import { isMacPlatform } from "../lib/platform";
@@ -40,7 +45,6 @@ import {
 	sortedPRs,
 	STANDALONE_WORKSPACE_ID,
 	type PRState,
-	type PullRequestFacts,
 	type SessionArtifact,
 	type WorkspaceSession,
 } from "../types/workspace";
@@ -50,6 +54,7 @@ import { SubagentIcon } from "./icons";
 import { MenuKitContext, dropdownMenuKit } from "./menu-model";
 import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMenuItems";
 import { INSPECTOR_SPRING_MS } from "./SessionInspectorRail";
+import { BOARD_ARTIFACT_EXPANDED_LIMIT, BOARD_ARTIFACT_LIMIT } from "./SessionsBoardAdapters";
 import { formatEffortLabel } from "./settings/EffortPicker";
 import { Button } from "./ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "./ui/dropdown-menu";
@@ -66,7 +71,6 @@ export const QUICK_DETAILS_INSET_PX = 10;
 /** Total horizontal width reserved on wide windows (card + right inset + left breathing gap). */
 export const QUICK_DETAILS_RESERVE_PX = QUICK_DETAILS_WIDTH_PX + QUICK_DETAILS_INSET_PX * 2;
 
-const QUICK_DETAILS_MAX_ARTIFACT_PREVIEWS = 4;
 const noDragStyle = isMacPlatform() ? ({ WebkitAppRegion: "no-drag" } as CSSProperties) : undefined;
 const numberFormat = new Intl.NumberFormat();
 
@@ -173,6 +177,9 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	const copyToClipboard = useCopyToClipboard();
 	const hostId = hostIdProp ?? session.hostId;
 	const uiSessionId = sessionUiKey(session.id, hostId);
+	// Capped like the board's cards; each list expands in place.
+	const [prsExpanded, setPrsExpanded] = useState(false);
+	const [artifactsExpanded, setArtifactsExpanded] = useState(false);
 
 	const artifactsUnseen = useUiStore((state) => Boolean(state.inspectorSessions[uiSessionId]?.artifactsUnseen));
 
@@ -198,23 +205,25 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	const { branch } = sessionBranchPresentation(session);
 	const showBranch = !orchestrator && Boolean(branch);
 	const prs = sortedPRs(session);
+	const limitedPrs = limitBoardPullRequests(prs);
+	const visiblePrs = prsExpanded || limitedPrs.hiddenCount === 0 ? prs : limitedPrs.visible;
+	// The session's PR summary has each PR's title and lists its checks, so a row
+	// can name the PR and say how far its checks have got. The sidebar reads the
+	// same cached query.
+	const scmSummary = useSessionScmSummary(
+		session.id,
+		prs.length > 0,
+		session.cloud?.orgId,
+		session.cloud ? session.autoInjectCI === true : false,
+		hostId,
+	);
+	const prSummary = (url: string) => scmSummary.data?.prs.find((summary) => samePRUrl(summary.url, url));
 
-	const prStatus = (pr: PullRequestFacts): { label: string; className: string } => {
-		if (pr.state === "merged") return { label: t("pr.tab.state.merged"), className: "text-status-merged" };
-		if (pr.state === "closed") return { label: t("pr.tab.state.closed"), className: "text-error" };
-		if (pr.state === "draft") return { label: t("pr.tab.state.draft"), className: "text-passive" };
-		if (pr.mergeability === "conflicting") return { label: t("pr.card.mergeConflict"), className: "text-error" };
-		if (pr.ci === "failing") return { label: t("pr.card.checksFailing"), className: "text-error" };
-		if (pr.review === "changes_requested") return { label: t("pr.review.changesRequested"), className: "text-warning" };
-		if (pr.ci === "pending") return { label: t("pr.card.checksPending"), className: "text-passive" };
-		if (pr.mergeability === "mergeable") return { label: t("pr.card.readyToMerge"), className: "text-success" };
-		return { label: t("pr.tab.state.open"), className: "text-passive" };
-	};
 
 	const deliverables = sessionDeliverables(session);
 	const artifacts = deliverables.length > 0 ? deliverables : (session.artifactFiles ?? []);
 	const artifactCount = artifacts.length;
-	const artifactPreviews = artifacts.slice(0, QUICK_DETAILS_MAX_ARTIFACT_PREVIEWS);
+	const artifactPreviews = artifacts.slice(0, artifactsExpanded ? BOARD_ARTIFACT_EXPANDED_LIMIT : BOARD_ARTIFACT_LIMIT);
 	const showReviews = !orchestrator && (Boolean(session.cloud) || prs.some((p) => p.state === "open" || p.state === "draft"));
 	const showChanges = !orchestrator && (!session.needsResume || diff.files > 0);
 	const title =
@@ -226,9 +235,17 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 		onOpenInspectorView(view);
 	};
 
-	const openPR = (url: string) => {
+	// A local session's PR opens in the right sidebar's PR tab; a Cloud one, which
+	// has no PR view there, on its provider.
+	// ⌘-click (Ctrl-click off macOS) opens it on its provider instead, as a link would.
+	const openPR = (url: string, event?: { metaKey: boolean; ctrlKey: boolean }, browserUrl = url) => {
 		if (!url) return;
-		void aoBridge.app.openExternal(url).catch(() => undefined);
+		const inBrowser = Boolean(event && (isMacPlatform() ? event.metaKey : event.ctrlKey));
+		if (!session.cloud && !inBrowser) {
+			openPRInSession(uiSessionId, url);
+			return;
+		}
+		void aoBridge.app.openExternal(browserUrl).catch(() => undefined);
 	};
 
 	return (
@@ -246,7 +263,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 					{showBranch && branch ? (
 						<button
 							aria-label={t("command.copyBranch")}
-							className="mt-1 inline-flex max-w-full min-w-0 items-center gap-2 rounded-sm font-mono text-xs text-passive hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+							className="mt-1 inline-flex max-w-full min-w-0 items-center gap-2 rounded-sm text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
 							onClick={() => copyToClipboard(branch)}
 							title={branch}
 							type="button"
@@ -295,7 +312,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 						<FileDiff aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground group-hover:text-foreground" />
 						<span className="truncate font-medium">{t("quickDetails.changes")}</span>
 						{diff.files > 0 && (diff.additions > 0 || diff.deletions > 0) ? (
-							<span className="shrink-0 text-xs text-passive group-hover:text-muted-foreground">
+							<span className="shrink-0 text-xs text-muted-foreground group-hover:text-foreground">
 								{t("quickDetails.filesChanged", { count: diff.files })}
 							</span>
 						) : null}
@@ -306,7 +323,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 							{diff.deletions > 0 ? <span className="text-error">-{numberFormat.format(diff.deletions)}</span> : null}
 						</span>
 					) : (
-						<span className="shrink-0 text-xs text-passive group-hover:text-muted-foreground">
+						<span className="shrink-0 text-xs text-muted-foreground group-hover:text-foreground">
 							{diff.files > 0
 								? t("quickDetails.filesChanged", { count: diff.files })
 								: diff.loaded
@@ -346,21 +363,36 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 				<>
 					<div className="mx-2 my-1.5 border-t border-border" data-quick-details-divider="" />
 					<div className="flex flex-col gap-0.5" data-testid="quick-details-prs-section">
-						{prs.map((pr) => {
+						{visiblePrs.map((pr) => {
 							const PrIcon = prIcons[pr.state].icon;
-							const status = prStatus(pr);
+							const summary = prSummary(pr.url);
+							const status = prQuickStatus(pr, summary?.ci.checks);
+							const number = t("pr.others.short", { number: pr.number });
+							const fullTitle = summary?.title?.trim();
+							const title = fullTitle ? prDisplayTitle(fullTitle) : undefined;
 							return (
 								<QuickRow
 									icon={<PrIcon aria-hidden="true" className={cn("size-icon-sm shrink-0", prIcons[pr.state].className)} />}
 									key={pr.url || pr.number}
-									label={t("pr.others.short", { number: pr.number })}
-									meta={status.label}
+									label={title || number}
+									labelDetail={title ? number : undefined}
+									meta={status.checks ? <QuickChecksMeta checks={status.checks} label={status.label} /> : status.label}
 									metaClassName={status.className}
-									onClick={() => openPR(pr.url)}
+									title={fullTitle ? `${fullTitle} ${number}` : undefined}
+									wrap
+									onClick={(event) => openPR(pr.url, event, summary?.htmlUrl || pr.url)}
 									testId="quick-details-pr-row"
 								/>
 							);
 						})}
+						{limitedPrs.hiddenCount > 0 ? (
+							<QuickOverflowToggle
+								expanded={prsExpanded}
+								moreLabel={t("pr.checks.more", { count: limitedPrs.hiddenCount })}
+								onToggle={() => setPrsExpanded((current) => !current)}
+								testId="quick-details-pr-overflow-toggle"
+							/>
+						) : null}
 					</div>
 				</>
 			) : null}
@@ -393,6 +425,25 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 								/>
 							))}
 						</div>
+						{artifactCount > BOARD_ARTIFACT_LIMIT ? (
+							<div className="-mt-1 flex flex-wrap items-center gap-x-3 pb-1">
+								<QuickOverflowToggle
+									expanded={artifactsExpanded}
+									moreLabel={t("shell.moreArtifacts", { count: artifactCount - BOARD_ARTIFACT_LIMIT })}
+									onToggle={() => setArtifactsExpanded((current) => !current)}
+									testId="quick-details-artifact-overflow-toggle"
+								/>
+								{artifactsExpanded && artifactCount > BOARD_ARTIFACT_EXPANDED_LIMIT ? (
+									<button
+										className="rounded-sm px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+										onClick={() => jumpTo("artifacts")}
+										type="button"
+									>
+										{t("shell.openArtifactsInInspector")}
+									</button>
+								) : null}
+							</div>
+						) : null}
 					</div>
 				</>
 			) : null}
@@ -470,9 +521,75 @@ function QuickArtifactPreviewTile({
 	);
 }
 
+/** "+N more" / "Show less" under a capped list, as on the board's cards. */
+function QuickOverflowToggle({
+	expanded,
+	moreLabel,
+	onToggle,
+	testId,
+}: {
+	expanded: boolean;
+	moreLabel: string;
+	onToggle: () => void;
+	testId: string;
+}) {
+	const { t } = useTranslation();
+	return (
+		<button
+			aria-expanded={expanded}
+			className="self-start rounded-sm px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+			data-testid={testId}
+			onClick={onToggle}
+			type="button"
+		>
+			{expanded ? t("shell.showLess") : moreLabel}
+		</button>
+	);
+}
+
+/**
+ * A PR's checks in little width: a glyph and "2/32", the full wording ("2/32
+ * checks failing") read out and shown on hover. A running run's ring fills as
+ * its checks pass.
+ */
+function QuickChecksMeta({ checks, label }: { checks: NonNullable<PRQuickStatus["checks"]>; label: string }) {
+	const { state, count, total } = checks;
+	const glyph =
+		state === "failed" ? <CircleX aria-hidden="true" className="size-3 shrink-0" />
+			: state === "passed" ? <CircleCheck aria-hidden="true" className="size-3 shrink-0" />
+				: <QuickChecksRing fraction={total > 0 ? count / total : 0} />;
+	return (
+		<span className="inline-flex items-center gap-1" data-checks-state={state} title={label}>
+			{glyph}
+			<span aria-hidden="true" className="tabular-nums">{count}/{total}</span>
+			<span className="sr-only">{label}</span>
+		</span>
+	);
+}
+
+function QuickChecksRing({ fraction }: { fraction: number }) {
+	const circumference = 2 * Math.PI * 4.5;
+	return (
+		<svg aria-hidden="true" className="size-3 shrink-0 -rotate-90" viewBox="0 0 12 12">
+			<circle cx="6" cy="6" fill="none" r="4.5" stroke="currentColor" strokeOpacity={0.3} strokeWidth="1.5" />
+			<circle
+				cx="6"
+				cy="6"
+				fill="none"
+				r="4.5"
+				stroke="currentColor"
+				strokeDasharray={`${circumference * Math.min(Math.max(fraction, 0), 1)} ${circumference}`}
+				strokeLinecap="round"
+				strokeWidth="1.5"
+			/>
+		</svg>
+	);
+}
+
 function QuickRow({
 	icon,
 	label,
+	labelDetail,
 	count,
 	meta,
 	metaClassName,
@@ -480,34 +597,55 @@ function QuickRow({
 	muted = false,
 	onClick,
 	testId,
+	title,
+	wrap = false,
 }: {
 	icon: ReactNode;
 	label: string;
+	/** Quieter text after the label, such as a PR's number after its title. */
+	labelDetail?: string;
+	/** Let the label wrap onto a second line (never more) instead of truncating on one. */
+	wrap?: boolean;
 	count?: number;
-	meta?: string;
+	meta?: ReactNode;
+	title?: string;
 	metaClassName?: string;
 	badge?: boolean;
 	muted?: boolean;
-	onClick: () => void;
+	onClick: (event: MouseEvent<HTMLButtonElement>) => void;
 	testId: string;
 }) {
 	return (
 		<button
 			className={cn(
-				"group flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
+				"group flex w-full min-w-0 cursor-pointer justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
+				wrap ? "items-start" : "items-center",
 				muted ? "text-muted-foreground hover:text-foreground" : "text-foreground/85 hover:text-foreground",
 			)}
 			data-muted={muted ? "true" : undefined}
 			data-quick-details-row=""
 			data-testid={testId}
 			onClick={onClick}
+			title={title}
 			type="button"
 		>
-			<span className="flex min-w-0 items-center gap-2">
-				{icon}
-				<span className="truncate">{label}</span>
-			</span>
-			<span className="flex shrink-0 items-center gap-1.5">
+			{wrap ? (
+				// The icon and the meta sit on the first line; the label and its detail wrap together.
+				<span className="flex min-w-0 items-start gap-2">
+					<span className="flex h-5 shrink-0 items-center">{icon}</span>
+					<span className="line-clamp-2 min-w-0 [overflow-wrap:anywhere]" data-quick-row-label="">
+						{label}
+						{labelDetail ? <span className="text-muted-foreground group-hover:text-foreground/85"> {labelDetail}</span> : null}
+					</span>
+				</span>
+			) : (
+				<span className="flex min-w-0 items-center gap-2">
+					{icon}
+					<span className="truncate">{label}</span>
+					{labelDetail ? <span className="shrink-0 text-passive group-hover:text-muted-foreground">{labelDetail}</span> : null}
+				</span>
+			)}
+			<span className={cn("flex shrink-0 items-center gap-1.5", wrap && "h-5")}>
 				{badge ? <span aria-hidden="true" className="size-1.5 rounded-full bg-primary" /> : null}
 				{meta ? <span className={cn("text-xs", metaClassName ?? "text-passive group-hover:text-muted-foreground")}>{meta}</span> : null}
 				{count !== undefined && count > 0 ? (
@@ -548,7 +686,9 @@ function useQuickDetailsMotion(sessionKey: string, isOpen: boolean, inspectorOpe
 			sessionKey,
 			isOpen,
 			inspectorOpen,
-			animate: sameSession && (visibilityChanged ? true : motionState.animate),
+			// Handing over with the right sidebar is instant: the card hides the
+			// frame the sidebar opens and is back the frame it closes.
+			animate: sameSession && (visibilityChanged ? !inspectorChanged : motionState.animate),
 			transition:
 				sameSession && visibilityChanged
 					? inspectorChanged
@@ -635,6 +775,11 @@ export function SessionQuickDetailsFloatingPanel({
 			const target = event.target as HTMLElement | null;
 			if (!target) return;
 			if (cardRef.current?.contains(target)) return;
+			// Only a click in this session's own area dismisses it. Quick Details is
+			// global, so a click elsewhere in the app (the sidebar switching to
+			// another session) must not turn it off for every session.
+			const area = cardRef.current?.closest(".session-split");
+			if (!area?.contains(target)) return;
 			if (target.closest('[data-testid="quick-details-trigger"], [data-telemetry-id="topbar.inspector"]')) return;
 			if (target.closest("[data-radix-popper-content-wrapper], [role='dialog'], [role='menu']")) return;
 			onDismiss();
@@ -689,6 +834,9 @@ export function SessionQuickDetailsFloatingPanel({
 				data-embedded={embedded ? "true" : undefined}
 				data-mode={reserveSpace ? "docked" : "floating"}
 				data-motion={motionMode}
+				// Read by the session content's padding transition (styles.css). A rare
+				// attribute keeps that `:has()` from re-checking the chat on every row.
+				data-quick-details-slide={motionMode === "animated" && transition === "slide" ? "" : undefined}
 				data-settled={settledClosed ? "true" : "false"}
 				data-slot="quick-details-card"
 				data-state={isOpen ? "expanded" : "collapsed"}

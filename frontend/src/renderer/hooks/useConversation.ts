@@ -497,6 +497,115 @@ export function remoteConversationFloor(page: ConversationSnapshot): number {
 	return floor;
 }
 
+function deepEqualValue(a: unknown, b: unknown): boolean {
+	if (Object.is(a, b)) return true;
+	if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+	if (Array.isArray(a)) {
+		if (!Array.isArray(b) || a.length !== b.length) return false;
+		for (let i = 0; i < a.length; i++) {
+			if (!deepEqualValue(a[i], b[i])) return false;
+		}
+		return true;
+	}
+	if (Array.isArray(b)) return false;
+	const aObj = a as Record<string, unknown>;
+	const bObj = b as Record<string, unknown>;
+	const aKeys = Object.keys(aObj);
+	const bKeys = Object.keys(bObj);
+	if (aKeys.length !== bKeys.length) return false;
+	for (const key of aKeys) {
+		if (!Object.prototype.hasOwnProperty.call(bObj, key) || !deepEqualValue(aObj[key], bObj[key])) return false;
+	}
+	return true;
+}
+
+function shallowEqualRecord(
+	a: Record<string, unknown> | undefined,
+	b: Record<string, unknown> | undefined,
+): boolean {
+	return deepEqualValue(a, b);
+}
+
+function sameDecisions(a: DecisionOption[] | undefined, b: DecisionOption[] | undefined): boolean {
+	if (a === b) return true;
+	if (!a || !b || a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i++) {
+		if (a[i]!.id !== b[i]!.id || a[i]!.label !== b[i]!.label || a[i]!.kind !== b[i]!.kind) return false;
+	}
+	return true;
+}
+
+function sameConversationItem(a: ConversationItem, b: ConversationItem): boolean {
+	if (a === b) return true;
+	if (
+		a.kind !== b.kind ||
+		a.id !== b.id ||
+		a.sequence !== b.sequence ||
+		a.revision !== b.revision ||
+		a.turnId !== b.turnId ||
+		a.createdAt !== b.createdAt
+	) {
+		return false;
+	}
+	if (a.kind === "message" && b.kind === "message") {
+		const aContent = a.content ?? [];
+		const bContent = b.content ?? [];
+		if (
+			a.role !== b.role ||
+			a.origin !== b.origin ||
+			a.text !== b.text ||
+			a.streaming !== b.streaming ||
+			a.editAvailable !== b.editAvailable ||
+			a.continuation !== b.continuation ||
+			a.authoredByUser !== b.authoredByUser ||
+			a.senderSessionId !== b.senderSessionId ||
+			a.senderProjectId !== b.senderProjectId ||
+			a.senderDisplayName !== b.senderDisplayName ||
+			a.clientMessageId !== b.clientMessageId ||
+			aContent.length !== bContent.length
+		) {
+			return false;
+		}
+		if (aContent.length === 0) return true;
+		for (let i = 0; i < aContent.length; i++) {
+			if (!shallowEqualRecord(aContent[i] as unknown as Record<string, unknown>, bContent[i] as unknown as Record<string, unknown>)) {
+				return false;
+			}
+		}
+		return true;
+	}
+	if (a.kind === "activity" && b.kind === "activity") {
+		if (
+			a.activityKind !== b.activityKind ||
+			a.status !== b.status ||
+			a.summary !== b.summary ||
+			a.requestId !== b.requestId ||
+			a.providerItemId !== b.providerItemId ||
+			!sameDecisions(a.decisions, b.decisions) ||
+			!shallowEqualRecord(a.detail as Record<string, unknown> | undefined, b.detail as Record<string, unknown> | undefined)
+		) {
+			return false;
+		}
+		if (a.inputResponse === b.inputResponse) return true;
+		if (!a.inputResponse || !b.inputResponse) return false;
+		return (
+			a.inputResponse.action === b.inputResponse.action &&
+			shallowEqualRecord(a.inputResponse.content, b.inputResponse.content)
+		);
+	}
+	return false;
+}
+
+function sameConversationTurn(
+	a: ConversationSnapshot["turns"][number],
+	b: ConversationSnapshot["turns"][number],
+): boolean {
+	return shallowEqualRecord(
+		a as unknown as Record<string, unknown>,
+		b as unknown as Record<string, unknown>,
+	);
+}
+
 /**
  * A tail holds every row that can still change, so it replaces the rows above its
  * floor — including turns above the floor that started or settled. A rollback, a
@@ -509,19 +618,77 @@ export function mergeRemoteConversationTail(prior: ConversationSnapshot, tail: C
 	if (tail.conversationId !== prior.conversationId || tail.activeBranchId !== prior.activeBranchId || tail.hasMoreBefore) return undefined;
 	if (tail.compactedAt !== prior.compactedAt || tail.nativeForkAvailableAfterSequence !== prior.nativeForkAvailableAfterSequence) return undefined;
 	if (tail.latestSequence < prior.latestSequence) return undefined;
-	const kept = prior.items.filter((item) => item.sequence <= floor);
-	const keptTurnIds = new Set(kept.map((item) => item.turnId));
+	const kept: ConversationItem[] = [];
+	const priorAboveFloor = new Map<string, ConversationItem>();
+	const priorIds = new Set<string>();
+	const keptTurnIds = new Set<string | undefined>();
+	let keptSorted = true;
+	let lastKeptSeq = -Infinity;
+	for (const item of prior.items) {
+		priorIds.add(item.id);
+		if (item.sequence <= floor) {
+			kept.push(item);
+			keptTurnIds.add(item.turnId);
+			if (item.sequence < lastKeptSeq) keptSorted = false;
+			lastKeptSeq = item.sequence;
+		} else {
+			priorAboveFloor.set(`${item.kind}:${item.id}`, item);
+		}
+	}
 	const priorTurns = new Map(prior.turns.map((turn) => [turn.id, turn]));
-	const turnsCompatible = tail.turns.every((turn) => {
+	const reusedTailTurns = tail.turns.map((turn) => {
+		const before = priorTurns.get(turn.id);
+		return before && sameConversationTurn(before, turn) ? before : turn;
+	});
+	const turnsCompatible = reusedTailTurns.every((turn) => {
 		const before = priorTurns.get(turn.id);
 		if (Boolean(before?.rolledBack) !== Boolean(turn.rolledBack)) return false;
 		if (keptTurnIds.has(turn.id) && before?.state !== turn.state) return false;
 		return true;
 	});
 	if (!turnsCompatible) return undefined;
-	const priorIds = new Set(prior.items.map((item) => item.id));
-	if (tail.items.some((item) => item.kind === "activity" && item.activityKind === "plan" && item.detail?.spansTurns && !priorIds.has(item.id))) return undefined;
-	return mergeConversationPages([tail, { ...prior, items: kept, turns: prior.turns.filter((turn) => keptTurnIds.has(turn.id)) }]);
+	let tailSortedAfterFloor = keptSorted;
+	let lastTailSeq = lastKeptSeq;
+	const reusedTailItems: ConversationItem[] = [];
+	for (const item of tail.items) {
+		if (item.kind === "activity" && item.activityKind === "plan" && item.detail?.spansTurns && !priorIds.has(item.id)) return undefined;
+		const prev = priorAboveFloor.get(`${item.kind}:${item.id}`);
+		const resolved = prev && sameConversationItem(prev, item) ? prev : item;
+		if (resolved.sequence <= lastTailSeq) tailSortedAfterFloor = false;
+		lastTailSeq = resolved.sequence;
+		reusedTailItems.push(resolved);
+	}
+	// Fast path: kept items (<= floor) and tail items (> floor) are disjoint and already
+	// sorted by sequence, avoiding a full Map rebuild and O(N log N) re-sort on every tick.
+	if (tailSortedAfterFloor && !prior.batchedDeliveries?.length && !tail.batchedDeliveries?.length) {
+		const tailTurnIds = new Set(reusedTailTurns.map((t) => t.id));
+		const mergedTurns: ConversationSnapshot["turns"] = [];
+		for (const turn of prior.turns) {
+			if (keptTurnIds.has(turn.id) && !tailTurnIds.has(turn.id)) mergedTurns.push(turn);
+		}
+		for (const turn of reusedTailTurns) mergedTurns.push(turn);
+		// Ensure turns remain ordered by requestedAt (only sort if out of order).
+		let turnsSorted = true;
+		for (let i = 1; i < mergedTurns.length; i++) {
+			if (mergedTurns[i - 1]!.requestedAt.localeCompare(mergedTurns[i]!.requestedAt) > 0) {
+				turnsSorted = false;
+				break;
+			}
+		}
+		if (!turnsSorted) mergedTurns.sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
+		return {
+			...tail,
+			oldestSequence: prior.oldestSequence,
+			hasMoreBefore: prior.hasMoreBefore,
+			items: [...kept, ...reusedTailItems],
+			turns: mergedTurns,
+			batchedDeliveries: undefined,
+		};
+	}
+	return mergeConversationPages([
+		{ ...tail, items: reusedTailItems, turns: reusedTailTurns },
+		{ ...prior, items: kept, turns: prior.turns.filter((turn) => keptTurnIds.has(turn.id)) },
+	]);
 }
 
 /** Refresh only the live page; refetching an infinite query downloads all older history. */
@@ -678,10 +845,25 @@ function applyLiveConversationPage(queryClient: QueryClient, key: QueryKey, late
  * above its floor and merge them into the live page, instead of refetching every
  * loaded page on each event of a streaming turn. Answers false, having written
  * nothing, when the tail cannot replace those rows (a turn started or settled, an
- * undo, a branch switch, compaction, a read that failed) or when anything wrote
- * the live page during the read; the caller then refetches the chat as before.
+ * undo, a branch switch, compaction, a read that failed) or when a full reload
+ * wrote the live page during the read; the caller then refetches the chat as before.
  */
 export async function refreshLocalConversationTail(queryClient: QueryClient, sessionId: string): Promise<boolean> {
+	// Another tail merged during the read (a send's own refresh racing the event it
+	// caused) leaves a newer live page with its own floor: read again from there.
+	// Falling back to a full reload instead re-pages the chat, dropping and
+	// remounting its oldest turn while the prompt glides up.
+	for (let attempt = 0; attempt < LOCAL_TAIL_ATTEMPTS; attempt += 1) {
+		const outcome = await readLocalConversationTail(queryClient, sessionId);
+		if (outcome !== "raced") return outcome;
+	}
+	return false;
+}
+
+const LOCAL_TAIL_ATTEMPTS = 3;
+const CONVERSATION_SETTINGS_MUTATION_KEY = ["conversation-settings"];
+
+async function readLocalConversationTail(queryClient: QueryClient, sessionId: string): Promise<boolean | "raced"> {
 	// The open read of a chat that changed while it was closed writes a whole live
 	// page when it lands, possibly one read before this event. A tail merged first
 	// would be overwritten by it, while a full reload started now lands after it.
@@ -704,15 +886,21 @@ export async function refreshLocalConversationTail(queryClient: QueryClient, ses
 		return false;
 	}
 	const current = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key);
+	// A chat marked stale during the read (it closed and an event arrived) keeps the
+	// mark: writing data would clear it, and its next open would skip the read that
+	// catches it up.
+	if (wire.afterSequence !== floor || !current || queryClient.getQueryState(key)?.isInvalidated) return false;
 	// A refetch or an optimistic edit that landed during the read is newer than
-	// this tail's view of the page, so the tail must not overwrite it. A chat
-	// marked stale during the read (it closed and an event arrived) keeps the
-	// mark: writing data would clear it, and its next open would skip the read
-	// that catches it up.
-	if (wire.afterSequence !== floor || current?.pages[0] !== prior || queryClient.getQueryState(key)?.isInvalidated) return false;
+	// this tail's view of the page, so the tail must not overwrite it. A full reload
+	// still running owns the page; anything else is read again.
+	if (current.pages[0] !== prior) return queryClient.isFetching({ queryKey: key }) > 0 ? false : "raced";
 	const merged = mergeRemoteConversationTail(prior, toSnapshot(wire), floor);
 	if (!merged) return false;
-	queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, { ...current, pages: [merged, ...current.pages.slice(1)] });
+	// A settings pick whose write is still pending is newer than the daemon's answer.
+	const picking = queryClient.getMutationCache().findAll({ mutationKey: CONVERSATION_SETTINGS_MUTATION_KEY, status: "pending" })
+		.some((mutation) => (mutation.state.variables as { targetSessionId?: string } | undefined)?.targetSessionId === sessionId);
+	const live = picking ? { ...merged, settings: current.pages[0].settings } : merged;
+	queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, { ...current, pages: [live, ...current.pages.slice(1)] });
 	return true;
 }
 
@@ -1085,9 +1273,21 @@ export function useConversationCommands(
 	const trackedDispatch = stateSessionId ? trackedDispatches[stateSessionId] : undefined;
 	const hasActiveTurn = turnActive || trackedDispatch !== undefined;
 	const invalidateSession = useCallback(
-		async (targetSessionId: string) => {
-			if (hostId) await refreshRemoteConversation(queryClient, targetSessionId, hostId);
-			else await queryClient.invalidateQueries({ queryKey: conversationQueryKey(targetSessionId) });
+		async (targetSessionId: string, { tail = false }: { tail?: boolean } = {}) => {
+			if (hostId) {
+				await refreshRemoteConversation(queryClient, targetSessionId, hostId);
+				return;
+			}
+			// After a send, read only the rows that can still change, as a conversation
+			// event does: a full refetch re-pages the live page, dropping its oldest turn
+			// and remounting it while the prompt glides up. Other commands can change
+			// rows below the tail's floor (an older turn's auto-resume), so they reload.
+			// A fetch in flight before or during the tail read (an older page the user
+			// scrolled to) copied the pages before the merge and writes them back when it
+			// lands, so it is replaced by a full reload, as before.
+			const queryKey = conversationQueryKey(targetSessionId);
+			if (tail && queryClient.isFetching({ queryKey }) === 0 && (await refreshLocalConversationTail(queryClient, targetSessionId)) && queryClient.isFetching({ queryKey }) === 0) return;
+			await queryClient.invalidateQueries({ queryKey });
 		},
 		[hostId, queryClient],
 	);
@@ -1100,8 +1300,8 @@ export function useConversationCommands(
 		}
 	}, [invalidateSession, sessionId]);
 	const refreshSessionInBackground = useCallback(
-		(targetSessionId: string) => {
-			void invalidateSession(targetSessionId).catch(() => {});
+		(targetSessionId: string, options?: { tail?: boolean }) => {
+			void invalidateSession(targetSessionId, options).catch(() => {});
 		},
 		[invalidateSession],
 	);
@@ -1111,10 +1311,12 @@ export function useConversationCommands(
 			const current = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(
 				conversationQueryKey(variables.targetSessionId, hostId),
 			);
-			const backgroundWake = current?.pages.some((page) => page.controller.state === "hibernated") ?? false;
-			const turnActive = current?.pages.some((page) =>
-				page.turns.some((turn) => turn.state === "running" || turn.state === "queued"),
-			) ?? false;
+			// Only the live page is read again: older pages keep the controller and
+			// turn states from when the reader scrolled up, so a turn running then
+			// would mark every later send to an idle agent as queued.
+			const live = current?.pages[0];
+			const backgroundWake = live?.controller.state === "hibernated";
+			const turnActive = live?.turns.some((turn) => turn.state === "running" || turn.state === "queued") ?? false;
 			addConversationLocalEcho(queryClient, stateKey(variables.targetSessionId), {
 				...sendLocalEcho(variables.clientMessageId, variables.input),
 				backgroundWake,
@@ -1225,7 +1427,7 @@ export function useConversationCommands(
 			// background so a slow conversation refetch cannot keep send.isPending
 			// true and leave the composer disabled or spinning after the daemon
 			// accepted the message.
-			void refreshSessionInBackground(variables.targetSessionId);
+			void refreshSessionInBackground(variables.targetSessionId, { tail: true });
 		},
 		onError: (_error, variables) => {
 			releaseConversationDispatch(
@@ -1386,6 +1588,8 @@ export function useConversationCommands(
 			} : current,
 		);
 	const chooseSettings = useMutation({
+		// A tail refresh keeps a pick on screen while its write is pending (refreshLocalConversationTail).
+		mutationKey: CONVERSATION_SETTINGS_MUTATION_KEY,
 		// Shown at once, so the next pick builds on this one rather than on the saved settings.
 		onMutate: async ({ targetSessionId, settings }: { targetSessionId: string; settings: TurnSettings }) => {
 			await queryClient.cancelQueries({ queryKey: conversationQueryKey(targetSessionId, hostId) });
@@ -2683,6 +2887,7 @@ export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 							deletions: file.deletions,
 							status: file.status as DiffStatus,
 							oldPath: file.oldPath || undefined,
+							outsideWorkspace: file.outsideWorkspace || undefined,
 						})),
 						truncated: turn.diff.truncated,
 					}
@@ -2754,24 +2959,20 @@ function applyQueuedTurnOrderToPages(
 	};
 }
 
-/** Merge the newest live page with any older pages loaded on demand. */
-export function mergeConversationPages(pages: ConversationSnapshot[]): ConversationSnapshot | undefined {
-	const live = pages[0];
-	if (!live) return undefined;
-	if (pages.length === 1) return live;
+const olderAggregateCache = new WeakMap<ConversationSnapshot, { tailPages: ConversationSnapshot[]; merged: ConversationSnapshot }>();
 
+function mergePagesList(pages: ConversationSnapshot[]): ConversationSnapshot {
+	const live = pages[0]!;
+	if (pages.length === 1) return live;
 	const items = new Map<string, ConversationItem>();
 	const turns = new Map<string, ConversationSnapshot["turns"][number]>();
-	// Each page carries only its own batches' deliveries.
 	const deliveries = new Map<string, NonNullable<ConversationSnapshot["batchedDeliveries"]>[number]>();
-	// Walk oldest to newest so the live page wins when a row changed after an older
-	// page was fetched (for example, a streamed message settling).
-	for (const page of [...pages].reverse()) {
+	for (let i = pages.length - 1; i >= 0; i--) {
+		const page = pages[i]!;
 		for (const item of page.items) items.set(`${item.kind}:${item.id}`, item);
 		for (const turn of page.turns) turns.set(turn.id, turn);
 		for (const delivery of page.batchedDeliveries ?? []) deliveries.set(delivery.turnId, delivery);
 	}
-
 	const oldest = pages[pages.length - 1] ?? live;
 	return {
 		...live,
@@ -2781,6 +2982,59 @@ export function mergeConversationPages(pages: ConversationSnapshot[]): Conversat
 		turns: [...turns.values()].sort((a, b) => a.requestedAt.localeCompare(b.requestedAt)),
 		batchedDeliveries: deliveries.size > 0 ? [...deliveries.values()] : undefined,
 	};
+}
+
+function getOlderPagesAggregate(olderPages: ConversationSnapshot[]): ConversationSnapshot {
+	if (olderPages.length === 1) return olderPages[0]!;
+	const newestOlder = olderPages[0]!;
+	const cached = olderAggregateCache.get(newestOlder);
+	if (
+		cached &&
+		cached.tailPages.length === olderPages.length &&
+		cached.tailPages.every((page, idx) => page === olderPages[idx])
+	) {
+		return cached.merged;
+	}
+	const merged = mergePagesList(olderPages);
+	olderAggregateCache.set(newestOlder, { tailPages: olderPages, merged });
+	return merged;
+}
+
+/** Merge the newest live page with any older pages loaded on demand. */
+export function mergeConversationPages(pages: ConversationSnapshot[]): ConversationSnapshot | undefined {
+	const live = pages[0];
+	if (!live) return undefined;
+	if (pages.length === 1) return live;
+
+	const older = getOlderPagesAggregate(pages.slice(1));
+	// Fast path: older aggregate ends strictly before live page starts and neither carries batched deliveries.
+	const olderLast = older.items.length > 0 ? older.items[older.items.length - 1]!.sequence : -Infinity;
+	const liveFirst = live.items.length > 0 ? live.items[0]!.sequence : Infinity;
+	if (olderLast < liveFirst && !older.batchedDeliveries?.length && !live.batchedDeliveries?.length) {
+		const liveTurnIds = new Set(live.turns.map((t) => t.id));
+		const mergedTurns: ConversationSnapshot["turns"] = [];
+		for (const turn of older.turns) {
+			if (!liveTurnIds.has(turn.id)) mergedTurns.push(turn);
+		}
+		for (const turn of live.turns) mergedTurns.push(turn);
+		let turnsSorted = true;
+		for (let i = 1; i < mergedTurns.length; i++) {
+			if (mergedTurns[i - 1]!.requestedAt.localeCompare(mergedTurns[i]!.requestedAt) > 0) {
+				turnsSorted = false;
+				break;
+			}
+		}
+		if (!turnsSorted) mergedTurns.sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
+		return {
+			...live,
+			oldestSequence: older.oldestSequence,
+			hasMoreBefore: older.hasMoreBefore,
+			items: [...older.items, ...live.items],
+			turns: mergedTurns,
+			batchedDeliveries: undefined,
+		};
+	}
+	return mergePagesList([live, older]);
 }
 
 function toMessage(wire: WireMessage): ConversationMessage {

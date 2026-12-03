@@ -3,6 +3,7 @@ import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import type { PullRequestFacts, SessionBranchState, WorkspaceSession } from "../types/workspace";
 import {
 	readinessSignals,
+	samePRUrl,
 	noPRDetails,
 	prBrowserUrl,
 	prCanMerge,
@@ -22,6 +23,8 @@ import {
 	prSummaryParts,
 	sessionBranchPR,
 	sessionPRDisplaySummaries,
+	prDisplayTitle,
+	prQuickStatus,
 } from "./pr-display";
 
 const summary = (overrides: Partial<SessionPRSummary> = {}): SessionPRSummary => ({
@@ -1393,5 +1396,64 @@ describe("merge queue", () => {
 		expect(prCanMerge(summary())).toBe(true);
 		expect(prCardPresentation(summary()).primary.label).toBe("Ready to merge");
 		expect(prCardPresentation(summary({ mergeability: blocked })).primary.label).toBe("Merge unavailable");
+	});
+});
+
+describe("samePRUrl", () => {
+	it("matches one PR spelled two ways, never by number alone", () => {
+		expect(samePRUrl("https://github.com/acme/repo/pull/7", "https://github.com/acme/repo/pull/7?tab=files#top")).toBe(true);
+		expect(samePRUrl("https://github.com/acme/repo/issues/7", "https://github.com/acme/repo/pull/7")).toBe(true);
+		expect(samePRUrl("https://github.com/acme/repo/pull/7", "https://github.com/acme/other/pull/7")).toBe(false);
+		expect(samePRUrl("not a url 7", "also not 7")).toBe(false);
+		expect(samePRUrl(undefined, "https://github.com/acme/repo/pull/7")).toBe(false);
+	});
+});
+
+describe("prQuickStatus", () => {
+	const checks = (...statuses: SessionPRSummary["ci"]["checks"][number]["status"][]) => statuses.map((status) => ({ status }));
+
+	it("counts failing checks out of the ones that count", () => {
+		const status = prQuickStatus({ state: "open", ci: "failing" }, checks("failed", "passed", "passed", "in_progress", "skipped"));
+		expect(status.label).toBe("1/4 checks failing");
+		expect(status.className).toBe("text-error");
+		expect(status.checks).toEqual({ state: "failed", count: 1, total: 4 });
+	});
+
+	it("says how many checks passed while they run", () => {
+		expect(prQuickStatus({ state: "open", ci: "pending" }, checks("passed", "passed", "queued", "in_progress", "skipped")).label).toBe("2/4 checks passed");
+	});
+
+	it("does not count cancelled checks as failures", () => {
+		const status = prQuickStatus({ state: "open", ci: "failing" }, checks("failed", "cancelled", "passed", "passed"));
+		expect(status.label).toBe("1/3 checks failing");
+	});
+
+	it("shows green when every check that ran passed and the rest were cancelled", () => {
+		const status = prQuickStatus({ state: "open", ci: "failing", mergeability: "blocked" }, checks("passed", "passed", "cancelled", "skipped"));
+		expect(status).toEqual({ label: "2/2 checks passed", className: "text-success", checks: { state: "passed", count: 2, total: 2 } });
+		expect(prQuickStatus({ state: "open", ci: "failing", mergeability: "mergeable" }, checks("passed", "cancelled")).label).toBe("Ready to merge");
+	});
+
+	it("reads a run where every check was cancelled as cancelled, not failing", () => {
+		expect(prQuickStatus({ state: "open", ci: "failing" }, checks("cancelled", "cancelled", "skipped"))).toEqual({ label: "Checks cancelled", className: "text-muted-foreground" });
+	});
+
+	it("keeps a run with cancellations running while other checks still run", () => {
+		const status = prQuickStatus({ state: "open", ci: "failing" }, checks("passed", "cancelled", "in_progress"));
+		expect(status).toEqual({ label: "1/2 checks passed", className: "text-muted-foreground", checks: { state: "running", count: 1, total: 2 } });
+	});
+
+	it("keeps the plain wording when the checks are not listed", () => {
+		expect(prQuickStatus({ state: "open", ci: "pending" }).label).toBe("Checks running");
+		expect(prQuickStatus({ state: "open", ci: "failing" }, []).label).toBe("Checks failing");
+	});
+});
+
+describe("prDisplayTitle", () => {
+	it("drops a conventional-commit prefix and capitalizes the rest", () => {
+		expect(prDisplayTitle("feat(pr): count checks in Quick Details")).toBe("Count checks in Quick Details");
+		expect(prDisplayTitle("fix!: stop the crash")).toBe("Stop the crash");
+		expect(prDisplayTitle("  Add floating quick details panel ")).toBe("Add floating quick details panel");
+		expect(prDisplayTitle("feature: not a conventional type")).toBe("feature: not a conventional type");
 	});
 });

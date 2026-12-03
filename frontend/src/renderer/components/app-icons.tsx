@@ -162,7 +162,9 @@ import {
 	Edit as MynaEdit,
 } from "@mynaui/icons-react";
 import {
+	AlignLeft as LucideAlignLeft,
 	ArrowDownUp as LucideArrowDownUp,
+	Braces as LucideBraces,
 	BellOff as LucideBellOff,
 	Bot as LucideBot,
 	Brain as LucideBrain,
@@ -394,6 +396,10 @@ export const Heading3 = fromMyna(MynaHeading3, "heading-3");
 export const Heading4 = fromMyna(MynaHeading4, "heading-4");
 export const Heading5 = fromMyna(MynaHeading5, "heading-5");
 export const Hammer = fromLucide(LucideHammer, "hammer");
+
+// Marks on a chat tool box's header: a call's JSON (arguments, result) and its text output.
+export const ToolBoxJson = fromLucide(LucideBraces, "tool-box-json");
+export const ToolBoxText = fromLucide(LucideAlignLeft, "tool-box-text");
 export const History = fromLucide(LucideHistory, "history");
 export const Hourglass = fromLucide(LucideHourglass, "hourglass");
 export const House = fromMyna(MynaHome, "house");

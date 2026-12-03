@@ -14,7 +14,7 @@
  * Only a call that failed shows without being asked for, under the line that folds it.
  */
 
-import { useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { memo, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { ChevronRight, Loader2 } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
@@ -32,7 +32,7 @@ import { activityCommandStep, activityToolStep, isExploratoryTool, type CommandS
 import { fileChangeFiles, type ConversationActivity } from "../../types/conversation";
 import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
-export function ActivityRun({
+export const ActivityRun = memo(function ActivityRun({
 	activities: recorded,
 	disclosureKey,
 	disclosureOverrides,
@@ -106,11 +106,14 @@ export function ActivityRun({
 				aria-expanded={open}
 				className={cn(ACTIVITY_SUMMARY_BUTTON_CLASS, "activity-run-toggle")}
 			>
-				<span className="activity-summary-label min-w-0 truncate text-xs text-muted-foreground">
+				{/* The summary and its notes ("2 failed", "+3 −1") share a baseline: they are
+				    different sizes, and centring each on its own sets the smaller one high. */}
+				<span className="flex min-w-0 items-baseline gap-2">
+				<span className="activity-summary-label min-w-0 truncate text-control text-muted-foreground">
 					<ActivityTransition value={summary} inline enter={entering}>{summary}</ActivityTransition>
 				</span>
 				{nonzeroExits > 0 ? (
-					<span className="text-caption text-muted-foreground/70">
+					<span className="activity-row-target text-xs text-muted-foreground/70">
 						{nonzeroExits} exited
 					</span>
 				) : null}
@@ -120,12 +123,12 @@ export function ActivityRun({
 					</span>
 				) : null}
 				{cancelled > 0 ? (
-					<span className="text-caption text-muted-foreground/70">
+					<span className="activity-row-target text-xs text-muted-foreground/70">
 						{cancelled} stopped
 					</span>
 				) : null}
 				{diffTotals.additions > 0 || diffTotals.deletions > 0 ? (
-					<span className="shrink-0 font-mono text-micro tabular-nums text-muted-foreground/70">
+					<span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground/70">
 						{diffTotals.additions > 0 ? (
 							<span className="text-success">+{diffTotals.additions}</span>
 						) : null}
@@ -135,6 +138,7 @@ export function ActivityRun({
 						) : null}
 					</span>
 				) : null}
+				</span>
 				{running ? (
 					<Loader2 aria-hidden="true" className="size-3 animate-spin text-muted-foreground/60" />
 				) : null}
@@ -178,7 +182,20 @@ export function ActivityRun({
 			<FailedCalls activities={activities} folded={!open} />
 		</motion.div>
 	);
-}
+}, (prev, next) => {
+	if (
+		prev.disclosureKey !== next.disclosureKey ||
+		prev.disclosureOverrides !== next.disclosureOverrides ||
+		prev.onDisclosureChange !== next.onDisclosureChange ||
+		prev.activities.length !== next.activities.length
+	) {
+		return false;
+	}
+	for (let i = 0; i < prev.activities.length; i++) {
+		if (prev.activities[i] !== next.activities[i]) return false;
+	}
+	return true;
+});
 
 /**
  * The calls that failed, kept on screen while the disclosure holding them is folded.
@@ -331,7 +348,7 @@ function ActivitySubgroup({
 				aria-expanded={open}
 				className={cn(ACTIVITY_SUMMARY_BUTTON_CLASS, "activity-subgroup-toggle")}
 			>
-				<span className="activity-summary-label min-w-0 truncate text-xs text-muted-foreground">
+				<span className="activity-summary-label min-w-0 truncate text-control text-muted-foreground">
 					<ActivityTransition value={summary} inline enter={entering}>
 						{summary}
 					</ActivityTransition>
@@ -469,7 +486,7 @@ function NestedAgentRun({ nodes }: { nodes: ActivityNode[] }) {
 				onClick={() => setOpen(!open)}
 				aria-label={`Subagent ${count} ${count === 1 ? "step" : "steps"}`}
 				aria-expanded={open}
-				className="activity-row-toggle flex min-h-8 w-full select-none items-center gap-2 text-xs text-muted-foreground hover:text-foreground"
+				className="activity-row-toggle flex min-h-7 w-full select-none items-center gap-2 text-control text-muted-foreground hover:text-foreground"
 			>
 				<span className="font-medium text-foreground/80">Subagent</span>
 				<span>{count} {count === 1 ? "step" : "steps"}</span>

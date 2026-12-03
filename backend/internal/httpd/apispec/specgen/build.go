@@ -100,7 +100,7 @@ func Build() ([]byte, error) {
 		*(&openapi31.Tag{Name: "system"}).WithDescription(
 			"Local machine readiness checks the desktop app runs before showing the board"),
 		*(&openapi31.Tag{Name: "computer-use"}).WithDescription(
-			"Cua Driver computer-use integration behind Settings and the agents' computer-use tools (loopback only)"),
+			"Cua Driver computer-use integration behind Settings and the agents' computer-use tools (loopback only, except /remote-computer-use, which the user's other computers call)"),
 		*(&openapi31.Tag{Name: "link-preview"}).WithDescription(
 			"Server-side unfurl of external links for the CSP-locked renderer"),
 		*(&openapi31.Tag{Name: "github"}).WithDescription(
@@ -589,14 +589,26 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"SystemcheckRequirement":        "SystemRequirement",
 	"ControllersInstallTargetParam": "InstallTargetParam",
 	// service/computeruse: the Cua Driver integration behind Settings and the computer-use tools.
-	"ComputeruseStatus":                        "ComputerUseStatus",
-	"ComputerusePermissions":                   "ComputerUsePermissions",
-	"ComputeruseCallRequest":                   "ComputerUseCallRequest",
-	"ComputeruseCallResult":                    "ComputerUseCallResult",
-	"ComputeruseImage":                         "ComputerUseImage",
-	"ControllersComputerUseDoctorResponse":     "ComputerUseDoctorResponse",
-	"ComputeruseAgentTool":                     "ComputerUseAgentTool",
-	"ControllersComputerUseAgentToolsResponse": "ComputerUseAgentToolsResponse",
+	"ComputeruseStatus":                              "ComputerUseStatus",
+	"ComputerusePermissions":                         "ComputerUsePermissions",
+	"ComputeruseCallRequest":                         "ComputerUseCallRequest",
+	"ComputeruseCallResult":                          "ComputerUseCallResult",
+	"ComputeruseImage":                               "ComputerUseImage",
+	"ControllersComputerUseDoctorResponse":           "ComputerUseDoctorResponse",
+	"ComputeruseAgentTool":                           "ComputerUseAgentTool",
+	"ControllersComputerUseAgentToolsResponse":       "ComputerUseAgentToolsResponse",
+	"ComputeruseRemoteSettings":                      "ComputerUseRemoteSettings",
+	"ComputeruseRemoteTarget":                        "ComputerUseRemoteTarget",
+	"ComputeruseRemoteActivity":                      "ComputerUseRemoteActivity",
+	"ControllersUpdateComputerUseRemoteAllowRequest": "UpdateComputerUseRemoteAllowRequest",
+	"ComputeruseSetRemoteTargetRequest":              "SetComputerUseRemoteTargetRequest",
+	"ComputeruseRemoteOffer":                         "RemoteComputerUseOffer",
+	"ComputeruseRemoteCallRequest":                   "RemoteComputerUseCallRequest",
+	"ComputeruseRemoteCallResult":                    "RemoteComputerUseCallResult",
+	"ComputeruseRemoteImage":                         "RemoteComputerUseImage",
+	"ComputeruseTimelineEntry":                       "ComputerUseTimelineEntry",
+	"ControllersComputerUseTimelineResponse":         "ComputerUseTimelineResponse",
+	"ControllersComputerUseSessionTargetResponse":    "ComputerUseSessionTargetResponse",
 	// service/systeminstall: Job backs both StartInstallResponse and
 	// InstallStatusResponse (they're the same Go type), so it reflects to one
 	// shared component — name it after the domain concept, not either alias.
@@ -693,14 +705,26 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersOpenCodexAccountLoginTerminalResponse": "OpenCodexAccountLoginTerminalResponse",
 	"ControllersCodexAccountLoginTerminalResponse":     "CodexAccountLoginTerminalResponse",
 	// httpd/controllers — project cue wire envelopes
-	"ControllersCueIDParam":           "CueIDParam",
-	"ControllersCueProjectIDParam":    "CueProjectIDParam",
-	"ControllersCueDefinitionRequest": "CueDefinitionRequest",
-	"ControllersCueResponse":          "CueResponse",
-	"ControllersListCuesResponse":     "ListCuesResponse",
-	"ControllersInvokeCueRequest":     "InvokeCueRequest",
-	"ControllersInvokeCueResponse":    "InvokeCueResponse",
-	"ControllersCueEnvelope":          "CueEnvelope",
+	"ControllersCueIDParam":                 "CueIDParam",
+	"ControllersCueProjectIDParam":          "CueProjectIDParam",
+	"ControllersCueDefinitionRequest":       "CueDefinitionRequest",
+	"ControllersCueResponse":                "CueResponse",
+	"ControllersListCuesResponse":           "ListCuesResponse",
+	"ControllersInvokeCueRequest":           "InvokeCueRequest",
+	"ControllersInvokeCueResponse":          "InvokeCueResponse",
+	"ControllersCueEnvelope":                "CueEnvelope",
+	"ControllersAccessGrantResponse":        "AccessGrantResponse",
+	"ControllersWhoamiResponse":             "WhoamiResponse",
+	"ControllersAccessActionResponse":       "AccessActionResponse",
+	"ControllersListAccessActionsResponse":  "ListAccessActionsResponse",
+	"ControllersAccessActionDetailResponse": "AccessActionDetailResponse",
+	"ControllersAccessActionEnvelope":       "AccessActionEnvelope",
+	"ControllersAccessActionIDParam":        "AccessActionIDParam",
+	"ControllersAccessTokenResponse":        "AccessTokenResponse",
+	"ControllersListAccessTokensResponse":   "ListAccessTokensResponse",
+	"ControllersCreateAccessTokenRequest":   "CreateAccessTokenRequest",
+	"ControllersCreateAccessTokenResponse":  "CreateAccessTokenResponse",
+	"ControllersAccessTokenIDParam":         "AccessTokenIDParam",
 	// httpd/controllers — PR wire envelopes
 	"ControllersMergePRRequest":             "MergePRRequest",
 	"ControllersPRStackLayerResponse":       "PRStackLayerResponse",
@@ -944,6 +968,7 @@ func operations() []operation {
 	ops = append(ops, cueOperations()...)
 	ops = append(ops, systemOperations()...)
 	ops = append(ops, computerUseOperations()...)
+	ops = append(ops, remoteComputerUseOperations()...)
 	ops = append(ops, identityOperations()...)
 	ops = append(ops, endpointsOperations()...)
 	ops = append(ops, hostUpdateOperations()...)
@@ -951,7 +976,26 @@ func operations() []operation {
 	ops = append(ops, linkPreviewOperations()...)
 	ops = append(ops, prPreviewOperations()...)
 	ops = append(ops, sessionSearchOperations()...)
+	ops = append(ops, accessOperations()...)
 	return ops
+}
+
+func accessOperations() []operation {
+	tokenErrors := []respUnit{
+		{http.StatusBadRequest, envelope.APIError{}},
+		{http.StatusForbidden, envelope.APIError{}},
+		{http.StatusNotFound, envelope.APIError{}},
+		{http.StatusInternalServerError, envelope.APIError{}},
+		{http.StatusNotImplemented, envelope.APIError{}},
+	}
+	return []operation{
+		{method: http.MethodGet, path: "/api/v1/access/whoami", id: "getAccessWhoami", tag: "access", summary: "Show who the daemon takes the caller to be, and its grant", resps: []respUnit{{http.StatusOK, controllers.WhoamiResponse{}}, {http.StatusUnauthorized, envelope.APIError{}}}},
+		{method: http.MethodGet, path: "/api/v1/access/actions", id: "listAccessActions", tag: "access", summary: "List the actions a caller with a grant can run", resps: []respUnit{{http.StatusOK, controllers.ListAccessActionsResponse{}}, {http.StatusUnauthorized, envelope.APIError{}}}},
+		{method: http.MethodGet, path: "/api/v1/access/actions/{actionId}", id: "getAccessAction", tag: "access", summary: "Show one catalog action with its input shape", pathParams: []any{controllers.AccessActionIDParam{}}, resps: []respUnit{{http.StatusOK, controllers.AccessActionEnvelope{}}, {http.StatusUnauthorized, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}}},
+		{method: http.MethodGet, path: "/api/v1/access/tokens", id: "listAccessTokens", tag: "access", summary: "List this machine's agent tokens", resps: append([]respUnit{{http.StatusOK, controllers.ListAccessTokensResponse{}}}, tokenErrors...)},
+		{method: http.MethodPost, path: "/api/v1/access/tokens", id: "createAccessToken", tag: "access", summary: "Create a named agent token with a grant", reqBody: controllers.CreateAccessTokenRequest{}, resps: append([]respUnit{{http.StatusCreated, controllers.CreateAccessTokenResponse{}}}, tokenErrors...)},
+		{method: http.MethodDelete, path: "/api/v1/access/tokens/{tokenId}", id: "revokeAccessToken", tag: "access", summary: "Revoke an agent token by id or name", pathParams: []any{controllers.AccessTokenIDParam{}}, resps: append([]respUnit{{http.StatusNoContent, nil}}, tokenErrors...)},
+	}
 }
 
 func automationOperations() []operation {
@@ -1269,13 +1313,126 @@ func computerUseOperations() []operation {
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/computer-use/call", id: "callComputerUseTool", tag: "computer-use",
-			summary: "Run one Cua Driver tool; screenshots are saved to files and returned as paths",
+			summary: "Run one Cua Driver tool, here or on the computer chosen under Run computer use on; screenshots are saved to files and returned as paths",
 			reqBody: controllers.ComputerUseCallRequest{},
 			resps: []respUnit{
 				{http.StatusOK, controllers.ComputerUseCallResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusForbidden, envelope.APIError{}},
 				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+				{http.StatusServiceUnavailable, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/computer-use/sessions/{sessionId}/timeline", id: "getComputerUseTimeline", tag: "computer-use",
+			summary:    "List an AO session's computer-use calls, oldest first, with the screenshots each one saved",
+			pathParams: []any{controllers.SessionIDParam{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.ComputerUseTimelineResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/computer-use/sessions/{sessionId}/target", id: "getComputerUseSessionTarget", tag: "computer-use",
+			summary:    "Report where an AO session's computer-use calls run",
+			pathParams: []any{controllers.SessionIDParam{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.ComputerUseSessionTargetResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/computer-use/sessions/{sessionId}/screenshots/{name}", id: "getComputerUseScreenshot", tag: "computer-use",
+			summary:    "Read one screenshot an AO session's computer-use call saved",
+			pathParams: []any{controllers.SessionIDParam{}, controllers.ComputerUseScreenshotParam{}},
+			resps: []respUnit{
+				{http.StatusOK, ""},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+			contentTypes: map[int]string{http.StatusOK: "application/octet-stream"},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/computer-use/remote", id: "getComputerUseRemote", tag: "computer-use",
+			summary: "Read whether other computers may use this one and which computer this one's agents run computer use on",
+			resps:   remoteResps(),
+		},
+		{
+			method: http.MethodPut, path: "/api/v1/computer-use/remote/allow", id: "setComputerUseRemoteAllow", tag: "computer-use",
+			summary: "Let agents on the user's other computers use this computer's Cua Driver, or stop",
+			reqBody: controllers.UpdateComputerUseRemoteAllowRequest{},
+			resps:   remoteResps(http.StatusBadRequest, http.StatusConflict),
+		},
+		{
+			method: http.MethodPut, path: "/api/v1/computer-use/remote/target", id: "setComputerUseRemoteTarget", tag: "computer-use",
+			summary: "Run this computer's agents' computer use on another computer; the desktop app sends the credential it holds for it",
+			reqBody: controllers.SetComputerUseRemoteTargetRequest{},
+			resps:   remoteResps(http.StatusBadRequest),
+		},
+		{
+			method: http.MethodDelete, path: "/api/v1/computer-use/remote/target", id: "clearComputerUseRemoteTarget", tag: "computer-use",
+			summary:    "Run this computer's agents' computer use on this computer again",
+			pathParams: []any{controllers.ClearComputerUseRemoteTargetQuery{}},
+			resps:      remoteResps(http.StatusBadRequest),
+		},
+	}
+}
+
+func remoteResps(extra ...int) []respUnit {
+	resps := []respUnit{{http.StatusOK, controllers.ComputerUseRemoteSettings{}}}
+	for _, status := range extra {
+		resps = append(resps, respUnit{status, envelope.APIError{}})
+	}
+	return append(resps,
+		respUnit{http.StatusInternalServerError, envelope.APIError{}},
+		respUnit{http.StatusNotImplemented, envelope.APIError{}},
+	)
+}
+
+// remoteComputerUseOperations declares the routes agents on the user's other
+// computers call. They are the only computer-use routes the authenticated
+// remote-host listener serves, and they refuse calls until the user lets other
+// computers use this one. Screenshots travel inline, since the caller cannot
+// read this computer's files.
+func remoteComputerUseOperations() []operation {
+	return []operation{
+		{
+			method: http.MethodGet, path: "/api/v1/remote-computer-use/status", id: "getRemoteComputerUseOffer", tag: "computer-use",
+			summary: "Report whether agents on other computers can use this computer now",
+			resps: []respUnit{
+				{http.StatusOK, controllers.RemoteComputerUseOfferResponse{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/remote-computer-use/agent-tools", id: "listRemoteComputerUseAgentTools", tag: "computer-use",
+			summary: "List the computer-use tools agents on other computers paired as devices get here",
+			resps: []respUnit{
+				{http.StatusOK, controllers.ComputerUseAgentToolsResponse{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/remote-computer-use/call", id: "callRemoteComputerUseTool", tag: "computer-use",
+			summary: "Run one Cua Driver tool for an agent on another computer paired as a device; screenshots come back inline",
+			reqBody: controllers.RemoteComputerUseCallRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.RemoteComputerUseCallResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusTooManyRequests, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 				{http.StatusServiceUnavailable, envelope.APIError{}},
