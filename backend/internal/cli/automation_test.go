@@ -390,6 +390,28 @@ func TestAutomationUpdateModelAndEffort(t *testing.T) {
 	}
 }
 
+// The daemon owns effort checks: create and update print its refusal as-is.
+func TestAutomationEffortSurfacesDaemonRefusal(t *testing.T) {
+	const refusal = `{"error":"invalid","code":"UNSUPPORTED_EFFORT","message":"unsupported model effort for harness \"aider\": effort is only supported for codex","requestId":"req-1"}`
+	for name, args := range map[string][]string{
+		"create": {"automation", "create", "--project", "demo", "--name", "Morning", "--prompt", "Review", "--cron", "0 9 * * *", "--timezone", "UTC", "--harness", "aider", "--effort", "turbo"},
+		"update": {"automation", "update", "automation-1", "--effort", "turbo"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := setConfigEnv(t)
+			server, _ := automationServer(t, http.StatusBadRequest, refusal)
+			writeRunFileFor(t, cfg, server)
+			_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }, Now: func() time.Time { return time.Now() }}, args...)
+			if err == nil || ExitCode(err) != 1 {
+				t.Fatalf("err=%v exit=%d, want daemon error exit 1", err, ExitCode(err))
+			}
+			if !strings.Contains(err.Error(), "UNSUPPORTED_EFFORT") || !strings.Contains(err.Error(), `effort is only supported for codex`) {
+				t.Fatalf("err=%v, want the daemon's UNSUPPORTED_EFFORT message", err)
+			}
+		})
+	}
+}
+
 func TestAutomationGetPrintsModelAndEffort(t *testing.T) {
 	cases := []struct {
 		name, response string
