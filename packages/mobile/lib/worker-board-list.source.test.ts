@@ -54,7 +54,7 @@ describe("worker row working indicator", () => {
 	// a turning Lucide loader, which only imitated the system's indicator. A
 	// starting row does not breathe, and was left with that loader standing still.
 	it("shows the desktop's lattice in a working or starting row's lead", () => {
-		expect(row).toContain("const indicator = workerRowIndicator(session);");
+		expect(row).toContain("const indicator = workerRowIndicator(session, { live });");
 		expect(row).toContain('{indicator === "working" ? <LatticeCometLoader color={t.orange} />');
 		expect(spinner).toContain("<ActivityIndicator");
 	});

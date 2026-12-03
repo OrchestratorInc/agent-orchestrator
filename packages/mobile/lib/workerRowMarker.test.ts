@@ -34,4 +34,12 @@ describe("workerRowIndicator", () => {
 	])("%o → %s", (overrides, expected) => {
 		expect(workerRowIndicator(session(overrides))).toBe(expected);
 	});
+
+	it("suppresses the working lattice when live is false, falling back to durable markers", () => {
+		expect(workerRowIndicator(session({ status: "working", activity: "active" }), { live: false })).toBeNull();
+		expect(workerRowIndicator(session({ status: "spawning" }), { live: false })).toBeNull();
+		expect(workerRowIndicator(session({ provisionState: "provisioning", status: "idle", activity: "idle" }), { live: false })).toBeNull();
+		expect(workerRowIndicator(session({ activity: "active", status: "ci_failed", kanbanColumn: "needs_review" }), { live: false })).toBe("attention");
+		expect(workerRowIndicator(session({ activity: "active", status: "mergeable", kanbanColumn: "ready", displayStatus: "Mergeable" }), { live: false })).toBe("ready");
+	});
 });

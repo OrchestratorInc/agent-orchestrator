@@ -92,4 +92,13 @@ describe("workerRowAccessibilityLabel", () => {
 	it("says just now for a fresh row", () => {
 		expect(workerRowAccessibilityLabel({ ...base, indicator: "working", updated: "now" })).toBe("Fix login. Working. web. Updated just now.");
 	});
+
+	it("flags cached or updating rows without claiming the machine is unreachable", () => {
+		expect(workerRowAccessibilityLabel({ ...base, indicator: null, displayStatus: "Working", stale: true })).toBe(
+			"Fix login. Working. web. Updated 5 minutes ago. Last known; updating.",
+		);
+		expect(workerRowAccessibilityLabel({ ...base, indicator: null, displayStatus: "Working", stale: true, unreachable: true })).toBe(
+			"Fix login. Working. web. Updated 5 minutes ago. Last known; its machine can't be reached.",
+		);
+	});
 });

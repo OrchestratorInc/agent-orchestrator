@@ -66,6 +66,12 @@ export function workerRowMarker(session: MarkerSession): WorkerRowMarker | null 
 	}
 }
 
-export function workerRowIndicator(session: MarkerSession): WorkerRowIndicator {
-	return workerRowWorking(session) ? "working" : workerRowMarker(session);
+/**
+ * The row's lead indicator. When `live` is false (cached, lagging, unverified,
+ * or unreachable rows), never claim active work with the animated lattice —
+ * fall back to any durable marker (attention, PR state) or the quiet ring.
+ */
+export function workerRowIndicator(session: MarkerSession, { live = true }: { live?: boolean } = {}): WorkerRowIndicator {
+	if (live && workerRowWorking(session)) return "working";
+	return workerRowMarker(session);
 }

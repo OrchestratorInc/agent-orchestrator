@@ -9,6 +9,7 @@ import { shouldKeepPolling, userFacingError } from "./connectionError";
 import type { Endpoint } from "./endpoints";
 import { findHost, type Host } from "./hosts";
 import { EMPTY_LINK_TRACKER, failedPollOutcome, recordPoll, SLOW_POLL_MS, type LinkTracker, type PollOutcome } from "./linkHealth";
+import type { RowsState } from "./machineFreshness";
 import { machineAppearance, type MachineAppearance } from "./machineAppearance";
 import { createConnectionWaiters, MachineUnreachableError, nextReach, reachConnection, reachIsLoading, UNKNOWN_REACH, type ConnectionWaiters, type MachineReach, type ReachEvent } from "./machineConnection";
 import { pollIntervalFor } from "./pollInterval";
@@ -47,6 +48,12 @@ export type HostSnapshot = {
 	notificationsUnread: number;
 	lastSyncAt: number;
 	/**
+	 * Whether `sessions` came from a live poll in this foreground run, a saved
+	 * board hydrated from disk on cold start, or suspended state kept across
+	 * backgrounding while waiting for the first post-resume poll.
+	 */
+	rowsState?: RowsState;
+	/**
 	 * Recent poll and race outcomes, classified with the phone's network by
 	 * classifyLink, so this machine gets the same grace period as the selected
 	 * one instead of reading as offline after a single unanswered poll.
@@ -80,6 +87,7 @@ export function emptyHostSnapshot(host: Host): HostSnapshot {
 		stats: {},
 		notificationsUnread: 0,
 		lastSyncAt: 0,
+		rowsState: "live",
 	};
 }
 
@@ -133,6 +141,7 @@ export function withSavedBoard(snapshot: HostSnapshot, saved: SavedBoard): HostS
 		notificationsUnread: saved.notificationsUnread,
 		...(snapshot.projectsKnown ? {} : { projects: saved.projects ?? [], projectsKnown: saved.projects !== null }),
 		lastSyncAt: saved.savedAt,
+		rowsState: "saved",
 	};
 }
 
@@ -317,6 +326,7 @@ function createOtherHostRunner(host: Host, previous: HostSnapshot | undefined, p
 				orchestratorId: answer.orchestratorId,
 				stats: answer.stats,
 				lastSyncAt: Date.now(),
+				rowsState: "live",
 			});
 			connected = true;
 			if (stopped || runner.config !== c) return;
@@ -493,7 +503,12 @@ export function useOtherHosts(hosts: Host[], selectedHostId: string | null, appA
 			commitSnapshots((current) => Object.fromEntries(hosts.map((host) => {
 				const previous = current[host.id] ?? emptyHostSnapshot(host);
 				const reach = nextReach(previous.reach, "suspend");
-				return [host.id, { ...previous, name: host.name, appearance: machineAppearance(host), endpoints: host.endpoints, config: null, ...reachPatch(reach, null) }];
+				const rowsState: RowsState | undefined = previous.rowsState === "saved"
+					? "saved"
+					: previous.sessions.length > 0 || previous.lastSyncAt > 0
+						? "suspended"
+						: previous.rowsState;
+				return [host.id, { ...previous, name: host.name, appearance: machineAppearance(host), endpoints: host.endpoints, config: null, rowsState, ...reachPatch(reach, null) }];
 			})));
 			for (const host of hosts) waiters.reject(host.id, new MachineUnreachableError(host.name));
 			return;

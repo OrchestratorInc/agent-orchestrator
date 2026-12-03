@@ -28,7 +28,7 @@ import { usePressFeedback } from "./pressFeedback";
 import { refreshControlColors } from "./refreshControlColors";
 import { Spinner } from "./Spinner";
 import { useApp } from "./store";
-import type { MachineFreshness } from "./machineFreshness";
+import { rowFreshness, type RowFreshness } from "./machineFreshness";
 import { useMachineFreshness } from "./useMachineFreshness";
 import type { Theme } from "./theme";
 import { statusVisual } from "./theme";
@@ -198,9 +198,10 @@ function WorkerBoard({
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const router = useRouter();
-	const { projects, allProjects, currentHostId, connection, hostStates, kill, renameWorker, setWorkerPinned, restore, resumeAgent } = useApp();
+	const { projects, allProjects, currentHostId, connection, hostStates, phoneOffline, linkHealth, kill, renameWorker, setWorkerPinned, restore, resumeAgent } = useApp();
 	// Each machine's dot beside its name on the rows; only drawn where rows name their machine.
 	const freshness = useMachineFreshness();
+	const boardOffline = Boolean(phoneOffline) || linkHealth === "phone-offline";
 	const [renamingWorkerId, setRenamingWorkerId] = useState<string>();
 	// The rows are memoised on their session, so a live text-size change would
 	// leave them drawn at the old size's measurements, cut into fragments,
@@ -533,6 +534,21 @@ function WorkerBoard({
 	// rather than hostStates, which is a new array on every poll.
 	const offlineKey = hostStates.filter((host) => host.connection !== "open").map((host) => host.hostId).join("\n");
 	const offlineHosts = useMemo(() => new Set(offlineKey ? offlineKey.split("\n") : []), [offlineKey]);
+	// Keyed on non-live hosts alone so steady-state polls keep one map identity
+	// and never re-render untouched memoised rows.
+	const rowsStateKey = hostStates
+		.filter((host) => host.rowsState && host.rowsState !== "live")
+		.map((host) => `${host.hostId}=${host.rowsState}`)
+		.join("\n");
+	const rowsStateByHost = useMemo(() => {
+		const map = new Map<string, "saved" | "suspended">();
+		if (!rowsStateKey) return map;
+		for (const entry of rowsStateKey.split("\n")) {
+			const split = entry.lastIndexOf("=");
+			if (split > 0) map.set(entry.slice(0, split), entry.slice(split + 1) as "saved" | "suspended");
+		}
+		return map;
+	}, [rowsStateKey]);
 	const machineOffline = useCallback((session: DashboardSession) => {
 		const hostId = sessionHostId(session);
 		// A row without a host id belongs to this board's own connection (HostScope
@@ -589,13 +605,19 @@ function WorkerBoard({
 			projectName={showProject ? projectNameFor(item.session) : item.session.harness || "Agent"}
 			restoring={restoringKey === item.key} restoreDisabled={restoringKey !== undefined}
 			offline={machineOffline(item.session)} restoreError={restoreErrors[item.key]} onRestore={restoreArchived} showMachine={showMachine} />;
+		const sessionHost = sessionHostId(item.session) ?? currentHostId ?? "";
+		const status = rowFreshness({
+			machine: freshness.get(sessionHost),
+			rowsState: rowsStateByHost.get(sessionHost),
+			phoneOffline: boardOffline,
+		});
 		return <BoardRowScope rowKey={item.key}><BoundWorkerRow session={item.session} hostId={currentHostId} nowBucket={nowBucket}
 			projectName={showProject ? projectNameFor(item.session) : item.session.harness || "Agent"}
 			isRenaming={renamingWorkerId === item.key} activeSwipeId={activeSwipeId}
 			onSwipeOpen={openExclusiveSwipe} onSwipeClose={closeExclusiveSwipe} actions={actions} showMachine={showMachine}
-			freshness={freshness.get(sessionHostId(item.session) ?? currentHostId ?? "")} /></BoardRowScope>;
+			rowFreshness={status} /></BoardRowScope>;
 	}, [archiveCount, archiveOpen, pagedArchive.loading, pagedArchive.error, pagedArchive.hasMore, pagedArchive.retry, pagedArchive.loadMore, toggleArchive, toggleSection, currentHostId, nowBucket, showProject, showMachine, projectNameFor,
-		renamingWorkerId, activeSwipeId, openExclusiveSwipe, closeExclusiveSwipe, actions, restoringKey, restoreErrors, restoreArchived, machineOffline, freshness]);
+		renamingWorkerId, activeSwipeId, openExclusiveSwipe, closeExclusiveSwipe, actions, restoringKey, restoreErrors, restoreArchived, machineOffline, freshness, rowsStateByHost, boardOffline]);
 
 	// An empty board's message is centred in what the bars leave of the page.
 	// Grown to the list's frame, as `flexGrow` grows it, an iOS list inset for
@@ -689,8 +711,8 @@ const SECTION_ICONS: Record<string, AppSymbolProps["name"]> = {
 type BoundWorkerRowProps = Pick<ComponentProps<typeof WorkerListRow>,
 	"session" | "hostId" | "projectName" | "nowBucket" | "isRenaming" | "activeSwipeId" | "onSwipeOpen" | "onSwipeClose"> & {
 	showMachine: boolean;
-	/** The row's machine's freshness: dims the row once it can't be reached. */
-	freshness?: MachineFreshness;
+	/** How current this row's data is: dims stale/unreachable rows and holds back live working animation. */
+	rowFreshness?: RowFreshness;
 	actions: {
 		renameStart(id: string | undefined): void;
 		rename(id: string, title: string, hostId?: string): Promise<void>;
@@ -701,10 +723,11 @@ type BoundWorkerRowProps = Pick<ComponentProps<typeof WorkerListRow>,
 };
 
 // Bind once per changed session, not once per whole-board context publication.
-const BoundWorkerRow = memo(function BoundWorkerRow({ actions, showMachine, freshness, ...props }: BoundWorkerRowProps) {
+const BoundWorkerRow = memo(function BoundWorkerRow({ actions, showMachine, rowFreshness: status, ...props }: BoundWorkerRowProps) {
 	const session = props.session;
 	const rowKey = hostedSessionKey(session);
-	// Freshness shows once, on the machine's filter chip; rows only dim when it can't be reached.
+	// Freshness dot shows once, on the machine's filter chip; rows dim and hold
+	// back live working animation while their data is cached, lagging, or unreachable.
 	const machine = useMemo(() => (showMachine ? sessionMachineIdentity(session) : undefined), [session, showMachine]);
 	const handlers = useMemo(() => ({
 		onRenameStart: () => actions.renameStart(rowKey),
@@ -715,7 +738,7 @@ const BoundWorkerRow = memo(function BoundWorkerRow({ actions, showMachine, fres
 		onResume: () => { void actions.recover(session, "resume"); },
 		onRestore: () => { void actions.recover(session, "restore"); },
 	}), [actions, session, rowKey]);
-	return <WorkerListRow {...props} rowKey={rowKey} machine={machine} unreachable={freshness === "unreachable"} {...handlers} />;
+	return <WorkerListRow {...props} rowKey={rowKey} machine={machine} unreachable={status === "unreachable"} rowFreshness={status} {...handlers} />;
 });
 
 /**

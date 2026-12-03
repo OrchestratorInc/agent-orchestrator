@@ -16,7 +16,7 @@ const boardStore = vi.hoisted(() => ({
 const archivePages = vi.hoisted(() => ({
 	requests: [] as { hostId?: string; cursor?: string | null; resolve(page: { sessions: unknown[]; nextCursor: string | null }): void; reject(cause: unknown): void }[],
 }));
-vi.mock("./chat/LatticeCometLoader", () => ({ LatticeCometLoader: () => null }));
+vi.mock("./chat/LatticeCometLoader", () => ({ LatticeCometLoader: (props: { color: string }) => createElement("LatticeCometLoader", props) }));
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: { getItem: vi.fn(), setItem: vi.fn(), removeItem: vi.fn() } }));
 vi.mock("expo-secure-store", () => ({ getItemAsync: vi.fn(), setItemAsync: vi.fn(), deleteItemAsync: vi.fn() }));
 vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
@@ -264,6 +264,45 @@ describe("WorkerListRow", () => {
 		// The whole row dims as one, lead and lines together.
 		expect(dimmed.length).toBeGreaterThanOrEqual(1);
 		expect(renderer.root.findAll((node) => typeof node.props.accessibilityLabel === "string" && node.props.accessibilityLabel.endsWith("Last known; its machine can't be reached.")).length).toBeGreaterThan(0);
+		expect(renderer.root.findAllByType("LatticeCometLoader" as never)).toHaveLength(0);
+		expect(renderer.root.findByProps({ testID: "worker-status-ring" })).toBeTruthy();
+		act(() => renderer.unmount());
+	});
+
+	it("holds back the working lattice on stale and unverified rows, and wakes when rowFreshness becomes live", () => {
+		let renderer!: ReactTestRenderer;
+		const working = { ...session, status: "working", activity: "active", displayStatus: "Working" } as DashboardSession;
+		const handlers = {
+			onSwipeOpen: vi.fn(), onSwipeClose: vi.fn(), onRenameStart: vi.fn(), onRenameCancel: vi.fn(),
+			onRename: vi.fn(async () => {}), onSetPinned: vi.fn(async () => {}), onDelete: vi.fn(), onResume: vi.fn(), onRestore: vi.fn(),
+		};
+		const hasDim = () => renderer.root.findAll((node) => Array.isArray(node.props.style) && node.props.style.some((value: { opacity?: number } | false) => value && value.opacity === 0.5)).length > 0;
+
+		// Stale (e.g. cold-start saved board or 5h-old suspended board on resume):
+		// dimmed, no animated working lattice, and announced as last-known updating.
+		act(() => {
+			renderer = create(<WorkerListRow session={working} projectName="Standalone" rowFreshness="stale" isRenaming={false} nowBucket={1} {...handlers} />);
+		});
+		expect(hasDim()).toBe(true);
+		expect(renderer.root.findAllByType("LatticeCometLoader" as never)).toHaveLength(0);
+		expect(renderer.root.findByProps({ testID: "worker-status-ring" })).toBeTruthy();
+		expect(renderer.root.findAll((node) => typeof node.props.accessibilityLabel === "string" && node.props.accessibilityLabel.endsWith("Last known; updating.")).length).toBeGreaterThan(0);
+
+		// Unverified (short background resume): no whole-board dim flash, still no working lattice.
+		act(() => {
+			renderer.update(<WorkerListRow session={working} projectName="Standalone" rowFreshness="unverified" isRenaming={false} nowBucket={1} {...handlers} />);
+		});
+		expect(hasDim()).toBe(false);
+		expect(renderer.root.findAllByType("LatticeCometLoader" as never)).toHaveLength(0);
+
+		// Live poll confirms the exact same session reference is still active:
+		// memo wakes up, clears dimming, and shows the animated orange lattice.
+		act(() => {
+			renderer.update(<WorkerListRow session={working} projectName="Standalone" rowFreshness="live" isRenaming={false} nowBucket={1} {...handlers} />);
+		});
+		expect(hasDim()).toBe(false);
+		expect(renderer.root.findAllByType("LatticeCometLoader" as never)).toHaveLength(1);
+		act(() => renderer.unmount());
 	});
 
 });

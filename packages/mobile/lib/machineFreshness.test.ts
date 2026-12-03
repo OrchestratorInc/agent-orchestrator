@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { EMPTY_LINK_TRACKER, recordPoll, UNREACHABLE_AFTER_FAILURES, UNREACHABLE_AFTER_MS, type LinkTracker, type PollOutcome } from "./linkHealth";
-import { freshnessByHost, freshnessKey, freshnessLine, machineFreshness, type FreshnessInput } from "./machineFreshness";
+import { freshnessByHost, freshnessKey, freshnessLine, machineFreshness, rowFreshness, type FreshnessInput } from "./machineFreshness";
 import { STALE_AFTER_MS } from "./screenState";
 
 const online = { connected: true, internet: true };
@@ -99,5 +99,32 @@ describe("freshnessLine", () => {
 
 	it("puts the phone being offline first, with no retry", () => {
 		expect(freshnessLine({ ...base, freshness: "unreachable", phoneOffline: true })).toEqual({ tone: "muted", text: "You're offline · updated 3m ago", retry: false });
+	});
+});
+
+describe("rowFreshness", () => {
+	it("is live only when the machine is live, rows are verified, and the phone is online", () => {
+		expect(rowFreshness({ machine: "live", rowsState: "live", phoneOffline: false })).toBe("live");
+		expect(rowFreshness({ machine: undefined, rowsState: undefined, phoneOffline: false })).toBe("live");
+	});
+
+	it("marks cold-start saved boards as stale even before the stale-age threshold", () => {
+		expect(rowFreshness({ machine: "live", rowsState: "saved", phoneOffline: false })).toBe("stale");
+	});
+
+	it("marks lagging machines and offline phones as stale", () => {
+		expect(rowFreshness({ machine: "lagging", rowsState: "live", phoneOffline: false })).toBe("stale");
+		expect(rowFreshness({ machine: "lagging", rowsState: "suspended", phoneOffline: false })).toBe("stale");
+		expect(rowFreshness({ machine: "live", rowsState: "live", phoneOffline: true })).toBe("stale");
+		expect(rowFreshness({ machine: undefined, rowsState: undefined, phoneOffline: true })).toBe("stale");
+	});
+
+	it("marks briefly suspended rows as unverified until the first post-resume poll answers", () => {
+		expect(rowFreshness({ machine: "live", rowsState: "suspended", phoneOffline: false })).toBe("unverified");
+	});
+
+	it("keeps unreachable ahead of stale and unverified states", () => {
+		expect(rowFreshness({ machine: "unreachable", rowsState: "saved", phoneOffline: false })).toBe("unreachable");
+		expect(rowFreshness({ machine: "unreachable", rowsState: "suspended", phoneOffline: true })).toBe("unreachable");
 	});
 });

@@ -36,7 +36,7 @@ vi.mock("expo-network", () => ({
 vi.mock("./api", () => ({ ApiError: class extends Error {}, getSessions: state.sessions, getNotifications: state.notifications }));
 vi.mock("./resolveConfig", () => ({ resolveActiveConfig: state.resolve, runtimeResolveDeps: () => ({}) }));
 vi.mock("./race", () => ({ IncompatibleHostVersionError: class extends Error {} }));
-vi.mock("./connectRuntime", () => ({ rejectedEndpointNeedsRace: () => false }));
+vi.mock("./connectRuntime", () => ({ endpointStillAnswers: async () => false, rejectedEndpointNeedsRace: () => false }));
 vi.mock("./hosts", () => ({
 	activeHost: async () => ({ id: state.selected, name: state.selected, endpoints: [], token: "secret" }),
 	loadHosts: async () => state.paired, sameHostConnections: (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b),
@@ -180,5 +180,64 @@ it("shows the saved board on a cold launch with the machine unreachable", async 
 	expect(state.resolve.mock.calls.length).toBeGreaterThan(1);
 	expect(current.sessions.map((session) => session.displayName)).toEqual(["Saved B"]);
 	expect(current.getPrimaryLastSyncAt("b")).toBe(savedAt);
+	expect(current.hostStates[0].rowsState).toBe("saved");
 	expect(state.sessions).not.toHaveBeenCalled();
+});
+
+it("marks saved and suspended rows unverified until a live poll reconciles them, without aborting the first poll", async () => {
+	state.paired = [{ id: "a", name: "Macbook", endpoints: [], token: "secret" }];
+	const savedWorking: SessionsResponse = {
+		projects: [], orchestrators: [], orchestratorId: null, stats: {},
+		sessions: [{
+			id: "standalone-43", projectId: "", status: "working", activity: "active", mode: "chat", branch: null,
+			issueId: null, issueTitle: null, userPrompt: null, displayName: "revenue maximizing agent", summary: null,
+			isPinned: true, createdAt: "2026-12-03T11:47:07Z", lastActivityAt: "2026-12-03T12:21:02Z", lastEventAt: "2026-12-03T12:21:02Z",
+		}],
+	};
+	const liveIdle: SessionsResponse = {
+		projects: [], orchestrators: [], orchestratorId: null, stats: {},
+		sessions: [{
+			...savedWorking.sessions[0],
+			status: "idle", activity: "idle", displayStatus: "Idle",
+			lastActivityAt: "2026-12-03T15:42:55Z", lastEventAt: "2026-12-03T15:42:55Z",
+		}],
+	};
+	saveBoard("host.a", savedWorking);
+
+	let resolvePoll!: (answer: SessionsResponse) => void;
+	state.sessions.mockImplementationOnce(() => new Promise<SessionsResponse>((resolve) => { resolvePoll = resolve; }));
+	await mount();
+	await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+
+	// Before the first live poll answers: the saved board is shown, marked "saved",
+	// and the in-flight first poll was started once without being aborted by configResolved.
+	expect(current.sessions[0]?.activity).toBe("active");
+	expect(current.hostStates[0]?.rowsState).toBe("saved");
+	expect(state.sessions).toHaveBeenCalledTimes(1);
+	const firstSignal = state.sessions.mock.calls[0]?.[2]?.signal as AbortSignal | undefined;
+	expect(firstSignal?.aborted).toBe(false);
+
+	// First live poll answers: rows reconcile to idle and rowsState flips to "live".
+	await act(async () => { resolvePoll(liveIdle); });
+	await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+	expect(current.sessions[0]?.activity).toBe("idle");
+	expect(current.hostStates[0]?.rowsState).toBe("live");
+
+	// Leaving the app marks retained rows "suspended" until the post-resume poll answers.
+	await act(async () => { state.onState!("background"); });
+	expect(current.hostStates[0]?.rowsState).toBe("suspended");
+
+	let resolveResumePoll!: (answer: SessionsResponse) => void;
+	state.sessions.mockImplementationOnce(() => new Promise<SessionsResponse>((resolve) => { resolveResumePoll = resolve; }));
+	await act(async () => { state.onState!("active"); });
+	await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+	expect(current.config).not.toBeNull();
+	expect(current.hostStates[0]?.rowsState).toBe("suspended");
+	expect(state.sessions).toHaveBeenCalledTimes(2);
+	const resumeSignal = state.sessions.mock.calls[1]?.[2]?.signal as AbortSignal | undefined;
+	expect(resumeSignal?.aborted).toBe(false);
+
+	await act(async () => { resolveResumePoll(liveIdle); });
+	await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+	expect(current.hostStates[0]?.rowsState).toBe("live");
 });

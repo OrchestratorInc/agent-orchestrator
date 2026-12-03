@@ -71,6 +71,7 @@ import { mobileTelemetry, trackFeature } from "./telemetry/runtime";
 import { useConversationEventTransport } from "./chat/conversationEvents";
 import { commitHostSwitch, hostRouteMatches, promotableHostConfig } from "./hostRoute";
 import { emptyHostSnapshot, useOtherHosts, type HostSnapshot } from "./otherHosts";
+import type { RowsState } from "./machineFreshness";
 import { sameArchiveSummary, type ArchiveSummary } from "./archive/archiveSummary";
 import { createHostedRowsCache, type HostedOrchestrator, type HostedProject, type HostedSession } from "./hostedRows";
 import { reconcileRows } from "./rowSharing";
@@ -426,6 +427,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 	const knownProjectsRef = useRef(knownProjects);
 	knownProjectsRef.current = knownProjects;
 	const [sessions, setSessions] = useState<DashboardSession[]>([]);
+	const [rowsState, setRowsState] = useState<RowsState>("live");
 	const [archive, setArchive] = useState<ArchiveSummary | null>(null);
 	const [orchestrators, setOrchestrators] = useState<OrchestratorLink[]>([]);
 	const [sessionMachine, setSessionMachine] = useState("");
@@ -645,6 +647,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 				setConfig(null);
 				setConfigResolved(false);
 				setSessions([]);
+				setRowsState("live");
 				setArchive(null);
 				setOrchestrators([]);
 				setSessionMachine("");
@@ -687,8 +690,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
 					if (resolution !== configResolution.current || cfgRef.current || selectedHostIdRef.current !== resumeFrom.hostId) return null;
 					cfgRef.current = resumeFrom;
 					setConfig(resumeFrom);
-					// Set with the config so the poll starts once, not again when the
-					// race's `finally` marks the resolution done.
+					// Mark resolved alongside the verified config so screens don't wait
+					// on the full race's `finally` to leave their resolving state.
 					setConfigResolved(true);
 					resumeTimer.connected(selected.id, "previous", resumeFrom.endpointKind);
 					return resumeFrom;
@@ -829,6 +832,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
 				cfgRef.current = null;
 				setConfig(null);
 				setConfigResolved(false);
+				// Retained rows must not read as live active work on return until a
+				// fresh post-resume poll confirms them.
+				setRowsState((current) => (current === "saved" ? "saved" : lastSyncAtRef.current > 0 ? "suspended" : current));
 				// The machine itself is what it was: connected stays connected until
 				// the check on return says otherwise. An action still waiting is
 				// failed now; its text goes back to the composer.
@@ -913,6 +919,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 				known: incoming.projectsKnown,
 			});
 			setSessions(incoming.sessions);
+			setRowsState(incoming.rowsState ?? "live");
 			setArchive(incoming.archive ?? null);
 			setOrchestrators(incoming.orchestrators);
 			setSessionMachine(machineIdentity(incoming.config));
@@ -1158,6 +1165,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 			// the one this machine sent before, so that one is what gets saved.
 			const shownProjects = retainProjects(knownProjectsRef.current, answer, machine);
 			setSessions((previous) => reconcileRows(previous, sess.sessions));
+			setRowsState("live");
 			setArchive((previous) => (sameArchiveSummary(previous, sess.archive) ? previous : sess.archive ?? null));
 			setOrchestrators((previous) => reconcileRows(previous, sess.orchestrators));
 			setSessionMachine(machineIdentity(c));
@@ -1260,6 +1268,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 		void loadBoard(machine).then((saved) => {
 			if (!active || !saved || publishedFor.current === machine || selectedHostIdRef.current !== selectedHostId) return;
 			setSessions((current) => current.length ? current : saved.sessions);
+			setRowsState("saved");
 			setOrchestrators((current) => current.length ? current : saved.orchestrators);
 			setArchive((current) => current ?? saved.archive);
 			setStats(saved.stats);
@@ -1381,7 +1390,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 			stopped = true;
 			if (primaryLoadRef.current?.config === config) primaryLoadRef.current.controller.abort();
 		};
-	}, [config, fetchAll, appActive, reloadConfig, configResolved]);
+	}, [config, fetchAll, appActive, reloadConfig]);
 
 	// The phone's own network. Before this the app had no way to tell "this
 	// phone has no signal" from "the machine is down", and blamed the machine
@@ -1481,11 +1490,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
 			stats,
 			notificationsUnread,
 			lastSyncAt: lastSyncAtRef.current,
+			rowsState,
 			// Travels with the snapshot when this machine stops being the selected one.
 			linkTracker: linkTrackerRef.current,
 		};
 		// linkHealth is listed so the tracker (a ref) is re-read when it changes.
-	}), [pairedHosts, selectedHostId, otherHosts.snapshots, activeEndpoints, config, reach, connection, loading, error, errorStatus, projects, projectsKnown, visibleSessions, visibleArchive, visibleOrchestrators, orchestratorId, stats, notificationsUnread, linkHealth]);
+	}), [pairedHosts, selectedHostId, otherHosts.snapshots, activeEndpoints, config, reach, connection, loading, error, errorStatus, projects, projectsKnown, visibleSessions, visibleArchive, visibleOrchestrators, orchestratorId, stats, notificationsUnread, rowsState, linkHealth]);
 	// Published after commit, never during render: an interrupted or replayed
 	// render must not hand switchHost a snapshot that never reached the screen.
 	// A layout effect runs before any user event can call switchHost.

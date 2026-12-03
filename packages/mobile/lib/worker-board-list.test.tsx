@@ -8,6 +8,8 @@ const fixtures = vi.hoisted(() => ({
 	scrollToOffset: vi.fn(),
 	theme: new Proxy({}, { get: (_, key) => `#${String(key)}` }),
 	storage: new Map<string, string>(),
+	hostStates: [] as Array<{ hostId: string; connection: "open" | "connecting" | "closed"; loading: boolean; error: string | null; errorStatus?: number | null; lastSyncAt: number; rowsState?: "live" | "saved" | "suspended" }>,
+	phoneOffline: false,
 }));
 
 vi.mock("expo-router", async () => {
@@ -51,7 +53,9 @@ vi.mock("@react-native-async-storage/async-storage", () => ({ default: {
 	setItem: async (key: string, value: string) => { fixtures.storage.set(key, value); },
 } }));
 vi.mock("./store", () => ({ useApp: () => ({
-	projects: [], allProjects: [], currentHostId: "mac", connection: "open", hostStates: [],
+	projects: [], allProjects: [], currentHostId: "mac", connection: "open", hostStates: fixtures.hostStates,
+	phoneOffline: fixtures.phoneOffline, phoneNetwork: { connected: !fixtures.phoneOffline, internet: !fixtures.phoneOffline },
+	getPrimaryLastSyncAt: () => undefined,
 	kill: vi.fn(), renameWorker: vi.fn(), setWorkerPinned: vi.fn(), restore: vi.fn(), resumeAgent: vi.fn(),
 }) }));
 vi.mock("./ThemeProvider", () => ({
@@ -107,6 +111,8 @@ function holdNews(props: Partial<Parameters<typeof WorkerBoardList>[0]> = {}) {
 
 beforeEach(() => {
 	fixtures.platform = "ios";
+	fixtures.hostStates = [];
+	fixtures.phoneOffline = false;
 	fixtures.scrollToOffset.mockClear();
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 });
@@ -300,5 +306,36 @@ describe("WorkerBoardList's Pinned section", () => {
 		expect(header("Pinned")!.props.open).toBe(false);
 		await act(async () => { await rowFor("older")!.props.onSetPinned(false); });
 		expect(header("Pinned")!.props.open).toBe(false);
+	});
+});
+
+describe("WorkerBoardList's row freshness", () => {
+	const hosted = (id: string, hostId: string) => ({ ...worker(id, "2026-11-01T01:00:00Z"), hostId } as DashboardSession);
+	const freshnessFor = (id: string) => renderer.root.findAllByType("WorkerListRow" as never).find((row) => row.props.session.id === id)?.props.rowFreshness;
+
+	it("marks cold-start saved, suspended, lagging, and offline rows non-live until a fresh poll answers", () => {
+		const now = Date.now();
+		fixtures.hostStates = [
+			{ hostId: "saved-mac", connection: "connecting", loading: true, error: null, lastSyncAt: now - 5_000, rowsState: "saved" },
+			{ hostId: "resumed-mac", connection: "open", loading: false, error: null, lastSyncAt: now - 5_000, rowsState: "suspended" },
+			{ hostId: "lagging-mac", connection: "open", loading: false, error: null, lastSyncAt: now - 5 * 60_000, rowsState: "suspended" },
+			{ hostId: "live-mac", connection: "open", loading: false, error: null, lastSyncAt: now - 1_000, rowsState: "live" },
+		];
+		const rows = [
+			hosted("s-saved", "saved-mac"),
+			hosted("s-resumed", "resumed-mac"),
+			hosted("s-lagging", "lagging-mac"),
+			hosted("s-live", "live-mac"),
+		];
+		act(() => { renderer = create(board(rows)); });
+		expect(freshnessFor("s-saved")).toBe("stale");
+		expect(freshnessFor("s-resumed")).toBe("unverified");
+		expect(freshnessFor("s-lagging")).toBe("stale");
+		expect(freshnessFor("s-live")).toBe("live");
+
+		// Phone offline marks every row stale even while machine chips stay neutral.
+		fixtures.phoneOffline = true;
+		act(() => { renderer.update(board(rows)); });
+		expect(freshnessFor("s-live")).toBe("stale");
 	});
 });

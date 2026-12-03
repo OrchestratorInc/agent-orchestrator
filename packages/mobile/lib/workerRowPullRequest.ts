@@ -120,7 +120,7 @@ const INDICATOR_WORDS: Record<Exclude<WorkerRowIndicator, null | "attention">, s
  * words. The state follows the same source as the mark (the board's display
  * status), so a red "needs you" mark is never read out as "PR open".
  */
-export function workerRowAccessibilityLabel({ title, project, indicator, displayStatus, statusLabel, pr, machine, updated, unreachable }: {
+export function workerRowAccessibilityLabel({ title, project, indicator, displayStatus, statusLabel, pr, machine, updated, unreachable, stale = false }: {
 	title: string;
 	project: string;
 	indicator: WorkerRowIndicator;
@@ -133,6 +133,8 @@ export function workerRowAccessibilityLabel({ title, project, indicator, display
 	/** `relativeTime`'s short form, such as `5m`, or `now`. */
 	updated: string;
 	unreachable: boolean;
+	/** Cached or delayed rows awaiting a fresh poll. */
+	stale?: boolean;
 }): string {
 	const state = indicator === "attention"
 		? displayStatus || "Needs you"
@@ -146,7 +148,12 @@ export function workerRowAccessibilityLabel({ title, project, indicator, display
 	// One sentence for where it runs: "web on Studio", not "web. on Studio".
 	parts.push(machine ? `${project} on ${machine}` : project);
 	if (updated) parts.push(`Updated ${spokenAge(updated)}`);
-	return `${parts.join(". ")}.${unreachable ? " Last known; its machine can't be reached." : ""}`;
+	const freshnessNote = unreachable
+		? " Last known; its machine can't be reached."
+		: stale
+			? " Last known; updating."
+			: "";
+	return `${parts.join(". ")}.${freshnessNote}`;
 }
 
 /** `, and 3 more merged`, or `, and 3 more: 2 merged, 1 closed`; the colour alone says nothing to a screen reader. */

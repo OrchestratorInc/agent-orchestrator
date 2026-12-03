@@ -24,6 +24,43 @@ import type { Theme } from "./theme";
  */
 export type MachineFreshness = "live" | "lagging" | "unreachable";
 
+/**
+ * Where a machine's currently rendered rows came from:
+ * - live: answered by a poll in this foreground run (or empty).
+ * - saved: hydrated from disk on cold start / host switch, before a live poll answers.
+ * - suspended: retained from before leaving the app, before a post-resume poll answers.
+ */
+export type RowsState = "live" | "saved" | "suspended";
+
+/**
+ * How trustworthy a worker row's live activity state is right now:
+ * - live: refreshed by a live poll in this foreground run, within the stale threshold.
+ * - unverified: suspended across a short background switch (< STALE_AFTER_MS),
+ *   waiting for the first post-resume poll; suppresses the live working animation
+ *   without dimming the whole board on quick app switches.
+ * - stale: cached from disk on cold start, lagging/reconnecting, older than
+ *   STALE_AFTER_MS, or while the phone is offline. Dimmed and never animates
+ *   active work.
+ * - unreachable: the machine cannot be reached (or rejected the phone). Dimmed,
+ *   never animates active work, and tells screen readers why.
+ */
+export type RowFreshness = "live" | "unverified" | "stale" | "unreachable";
+
+export function rowFreshness({
+	machine,
+	rowsState,
+	phoneOffline,
+}: {
+	machine: MachineFreshness | undefined;
+	rowsState?: RowsState;
+	phoneOffline: boolean;
+}): RowFreshness {
+	if (machine === "unreachable") return "unreachable";
+	if (phoneOffline || machine === "lagging" || rowsState === "saved") return "stale";
+	if (rowsState === "suspended") return "unverified";
+	return "live";
+}
+
 export type FreshnessInput = {
 	connection: "closed" | "connecting" | "open";
 	loading: boolean;

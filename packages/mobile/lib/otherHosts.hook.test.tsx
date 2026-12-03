@@ -229,8 +229,9 @@ describe("other host ownership handoff", () => {
 				await Promise.resolve();
 			});
 			// The credentials go; the machines stay connected (not loading, not
-			// offline) until the check on return says otherwise.
-			const suspended = { config: null, reach: { phase: "connected", attempting: false }, connection: "connecting", loading: false };
+			// offline) until the check on return says otherwise, and retained rows
+			// are marked suspended until the first post-resume poll answers.
+			const suspended = { config: null, reach: { phase: "connected", attempting: false }, connection: "connecting", loading: false, rowsState: "suspended" };
 			expect(current.snapshots.b).toMatchObject(suspended);
 			expect(current.snapshots.c).toMatchObject(suspended);
 
@@ -240,7 +241,9 @@ describe("other host ownership handoff", () => {
 				await Promise.resolve();
 			});
 			expect(current.snapshots.b.connection).toBe("open");
+			expect(current.snapshots.b.rowsState).toBe("live");
 			expect(current.snapshots.c.connection).toBe("open");
+			expect(current.snapshots.c.rowsState).toBe("live");
 			expect(callsFor(vi.mocked(connectToHost), "b")).toBe(2);
 			expect(callsFor(vi.mocked(connectToHost), "c")).toBe(2);
 		} finally {
@@ -328,6 +331,7 @@ describe("other machines' saved boards", () => {
 				connection: "closed",
 				config: null,
 				lastSyncAt: savedAt,
+				rowsState: "saved",
 				projects: [{ id: "project", name: "Project" }],
 				projectsKnown: true,
 				notificationsUnread: 2,

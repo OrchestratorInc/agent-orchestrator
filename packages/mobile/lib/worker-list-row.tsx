@@ -31,6 +31,7 @@ import { reviewRouteForPR } from "./reviewView";
 import { isCloudHost } from "./cloud/mapping";
 import { MachineAvatar } from "./MachineIdentity";
 import type { MachineAppearance } from "./machineAppearance";
+import type { RowFreshness } from "./machineFreshness";
 
 export const WorkerListRow = memo(
 	function WorkerListRow({
@@ -40,6 +41,7 @@ export const WorkerListRow = memo(
 	projectName,
 	machine,
 	unreachable = false,
+	rowFreshness,
 	isRenaming,
 	activeSwipeId,
 	nowBucket,
@@ -64,6 +66,13 @@ export const WorkerListRow = memo(
 	 * heard. Dimmed rather than hidden: the rows are still worth reading.
 	 */
 	unreachable?: boolean;
+	/**
+	 * How current this row's data is (see rowFreshness). Defaults from
+	 * `unreachable` when omitted so callers that only know reachability keep
+	 * working. Anything other than "live" suppresses the animated working
+	 * lattice; "stale" and "unreachable" also dim the row.
+	 */
+	rowFreshness?: RowFreshness;
 	isRenaming: boolean;
 	activeSwipeId?: string;
 	/**
@@ -100,7 +109,11 @@ export const WorkerListRow = memo(
 	// render twice: choosing a machine on the board builds every row again.
 	const [renameTitle, setRenameTitle] = useState(row.title);
 	const visual = statusVisual(t, session.status);
-	const indicator = workerRowIndicator(session);
+	const effectiveFreshness: RowFreshness = rowFreshness ?? (unreachable ? "unreachable" : "live");
+	const isUnreachable = effectiveFreshness === "unreachable";
+	const dimmed = effectiveFreshness === "unreachable" || effectiveFreshness === "stale";
+	const live = effectiveFreshness === "live";
+	const indicator = workerRowIndicator(session, { live });
 	// The subtitle is project and machine alone (no branch: a long worktree path
 	// the session's header still shows), with the pull request in a pill: the
 	// live one's number, in its own lifecycle's colour and glyph.
@@ -241,7 +254,8 @@ export const WorkerListRow = memo(
 				pr,
 				machine: machine?.name,
 				updated,
-				unreachable,
+				unreachable: isUnreachable,
+				stale: effectiveFreshness === "stale" || effectiveFreshness === "unverified",
 			})}
 			onPress={openSession}
 			actions={contextActions}
@@ -258,7 +272,7 @@ export const WorkerListRow = memo(
 					updated={updated}
 					harness={session.harness}
 					machine={machine}
-					unreachable={unreachable}
+					dimmed={dimmed}
 					isRenaming
 					renameTitle={renameTitle}
 					renameSaving={renameSaving}
@@ -276,7 +290,7 @@ export const WorkerListRow = memo(
 					updated={updated}
 					harness={session.harness}
 					machine={machine}
-					unreachable={unreachable}
+					dimmed={dimmed}
 					styles={styles}
 					t={t}
 				/>
@@ -294,6 +308,7 @@ export const WorkerListRow = memo(
 		prev.machine?.name === next.machine?.name &&
 		prev.machine?.appearance.symbol === next.machine?.appearance.symbol &&
 		prev.unreachable === next.unreachable &&
+		prev.rowFreshness === next.rowFreshness &&
 		prev.isRenaming === next.isRenaming &&
 		prev.activeSwipeId === next.activeSwipeId &&
 		prev.session === next.session &&
@@ -310,7 +325,7 @@ function WorkerRowContents({
 	updated,
 	harness,
 	machine,
-	unreachable = false,
+	dimmed = false,
 	isRenaming = false,
 	renameTitle = "",
 	renameSaving = false,
@@ -326,7 +341,7 @@ function WorkerRowContents({
 	updated: string;
 	harness: DashboardSession["harness"];
 	machine?: { name: string; appearance: MachineAppearance };
-	unreachable?: boolean;
+	dimmed?: boolean;
 	isRenaming?: boolean;
 	renameTitle?: string;
 	renameSaving?: boolean;
@@ -342,7 +357,7 @@ function WorkerRowContents({
 	return (
 		// The mark leads the title's line; the subtitle runs out to the row's edge
 		// under it rather than indented under the title, so the line has room.
-		<View style={[styles.stack, unreachable && styles.lastKnown]}>
+		<View style={[styles.stack, dimmed && styles.lastKnown]}>
 			<View style={styles.line}>
 				{/* The row's state at a glance, as the desktop sidebar draws it: the
 				    lattice while the agent works, an icon only for what asks something
@@ -511,7 +526,8 @@ const makeStyles = (t: Theme) =>
 		shrink: { flexShrink: 1 },
 		pill: { flexDirection: "row", alignItems: "center", gap: 3, flexShrink: 0, height: 20, paddingHorizontal: 7, borderRadius: 10 },
 		pillText: { fontFamily: "DMSans_500Medium", fontSize: 12, lineHeight: 15, fontWeight: "500", fontVariant: ["tabular-nums"] },
-		// A row whose machine can't be reached shows the last thing heard, so it
-		// must not read as live: the spinner and status stay, at a lower voice.
+		// A row whose data is cached, delayed, or from an unreachable machine shows
+		// the last thing heard, so it must not read as live: dimmed to a lower voice
+		// while the live working lattice is held back until a fresh poll confirms it.
 		lastKnown: { opacity: 0.5 },
 	});
