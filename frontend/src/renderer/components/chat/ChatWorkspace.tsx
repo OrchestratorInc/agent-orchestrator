@@ -470,6 +470,8 @@ export interface ChatWorkspaceProps {
 	promptSuggestion?: ComposerPromptSuggestion;
 	/** Drawn after the last turn, above the prompt spacer: the session's pending browser approval. */
 	timelineEnd?: ReactNode;
+	/** Drawn before the first turn, such as a bot's setup answers. */
+	timelineStart?: ReactNode;
 	/** Renderer-owned state identity; the snapshot's sessionId remains the daemon wire ID. */
 	uiSessionId?: string;
 	/** Durable draft owner for a conversation that is not a worker session. */
@@ -820,6 +822,10 @@ export interface ChatWorkspaceProps {
 	/** An empty header strip sits above: center the empty chat in the window, not below the strip. */
 	centerInWindow?: boolean;
 	welcomeHeading?: string;
+	/** Shown above the empty chat's heading, such as a bot's mascot. */
+	welcomeLead?: ReactNode;
+	/** Off where the empty chat should offer no sample prompts, such as a bot's first page. */
+	welcomePrompts?: boolean;
 	/** The project has a setup script, so the start-up checklist lists that step. */
 	showSetupStep?: boolean;
 	/** Keep files the workspace cannot take yet in the composer, sent with the message. */
@@ -920,6 +926,7 @@ function ChatWorkspaceContent({
 	snapshot,
 	promptSuggestion,
 	timelineEnd,
+	timelineStart,
 	sessionTitle,
 	sessionRole = "worker",
 	assetBaseUrl,
@@ -1075,6 +1082,8 @@ function ChatWorkspaceContent({
 	parkUnsentSends = true,
 	centerInWindow = false,
 	welcomeHeading,
+	welcomeLead,
+	welcomePrompts = true,
 	showSetupStep = true,
 	holdAttachments,
 	onHeldAttachmentsChange,
@@ -2603,6 +2612,7 @@ function ChatWorkspaceContent({
 								{conversationEmpty ? <ForkTextCopyNotice /> : null}
 								<Timeline
 									shownAt={panelShownAt}
+									timelineStart={timelineStart}
 									timelineEnd={timelineEnd}
 							onAddToSideChat={onAddToSideChat}
 									subagentPanel={subagentPanel}
@@ -2717,6 +2727,8 @@ function ChatWorkspaceContent({
 									{conversationEmpty ? (
 										<WelcomeStack
 											heading={emptyChatHeading}
+											lead={welcomeLead}
+											showPrompts={welcomePrompts}
 											// While an orchestrator starts the prompts stay put, disabled, so they don't
 											// pop in at the handoff. Other fenced chats keep them hidden.
 											promptsOpen={composerEmpty && (!newWorkDisabled || pendingInPlaceStart || orchestratorStarting)}
@@ -3680,6 +3692,7 @@ function minimapCrowdsText(track: HTMLElement, content: HTMLElement, side: "left
  * this behavior while keeping its own composer.
  */
 export function Timeline({
+	timelineStart,
 	timelineEnd,
 	onAddToSideChat,
 	subagentPanel,
@@ -3738,6 +3751,8 @@ export function Timeline({
 	findRequest,
 	onFindRequestHandled,
 }: {
+	/** Shown before the first message once the oldest messages are loaded, such as a bot's setup answers. */
+	timelineStart?: ReactNode;
 	timelineEnd?: ReactNode;
 	/** The agent controller is really gone; a turn still marked running settles with an unknown outcome. */
 	controllerStopped?: boolean;
@@ -6426,6 +6441,7 @@ export function Timeline({
 							</Button>
 						</div>
 					) : null}
+					{hasOlder ? null : timelineStart}
 					<div ref={virtualContent} className={virtualized ? "relative w-full" : "contents"}
 						style={virtualized ? { height: virtualHeight } : undefined}>
 					{renderedGroups.map(({ group, row, index }) => {
@@ -9171,7 +9187,9 @@ const WELCOME_SETTLE = { duration: MOTION_S.panel, ease: EASE_DRAWER } as const;
  * an opacity, so the animation that starts on the first keystroke never relays out
  * the page while the user types.
  */
-function WelcomeStack({ heading, promptsOpen, kind, unavailable = false, onPick, onRoom }: { heading: string; promptsOpen: boolean; kind: WelcomeKind; unavailable?: boolean; onPick: (text: string) => void; onRoom: (height: number) => void }) {
+function WelcomeStack({ heading, lead, showPrompts = true, promptsOpen: promptsWanted, kind, unavailable = false, onPick, onRoom }: { heading: string; lead?: ReactNode; showPrompts?: boolean; promptsOpen: boolean; kind: WelcomeKind; unavailable?: boolean; onPick: (text: string) => void; onRoom: (height: number) => void }) {
+	const promptsOpen = showPrompts && promptsWanted;
+	const hasLead = Boolean(lead);
 	const { t } = useTranslation();
 	const reducedMotion = useReducedMotion();
 	const { label, prompts } = WELCOME_PROMPTS[kind];
@@ -9185,22 +9203,26 @@ function WelcomeStack({ heading, promptsOpen, kind, unavailable = false, onPick,
 	// keeps the prompts hidden, and it never changes as typing hides or shows them.
 	// The composer keeps that room above it, so it stays put.
 	const headingRef = useRef<HTMLHeadingElement>(null);
+	const leadRef = useRef<HTMLDivElement>(null);
 	const ghostRef = useRef<HTMLUListElement>(null);
 	const [promptsHeight, setPromptsHeight] = useState(0);
 	useLayoutEffect(() => {
 		const heading = headingRef.current;
 		const ghost = ghostRef.current;
-		if (!heading || !ghost) return;
+		const leadBox = leadRef.current;
+		if (!heading) return;
 		const measure = () => {
-			setPromptsHeight(ghost.offsetHeight);
-			onRoom(heading.offsetHeight + (Number.parseFloat(getComputedStyle(heading).marginBottom) || 0) + ghost.offsetHeight);
+			const ghostHeight = ghost?.offsetHeight ?? 0;
+			setPromptsHeight(ghostHeight);
+			onRoom((leadBox?.offsetHeight ?? 0) + heading.offsetHeight + (Number.parseFloat(getComputedStyle(heading).marginBottom) || 0) + ghostHeight);
 		};
 		measure();
 		const observer = new ResizeObserver(measure);
 		observer.observe(heading);
-		observer.observe(ghost);
+		if (ghost) observer.observe(ghost);
+		if (leadBox) observer.observe(leadBox);
 		return () => observer.disconnect();
-	}, [onRoom]);
+	}, [hasLead, onRoom, showPrompts]);
 	const chips = (onClick?: (text: string) => void) => prompts.map(({ prompt, chip, icon: Icon }) => (
 		<li key={prompt}>
 			<Button
@@ -9220,6 +9242,7 @@ function WelcomeStack({ heading, promptsOpen, kind, unavailable = false, onPick,
 	));
 	return (
 		<div className="pointer-events-none absolute inset-x-0 bottom-full flex flex-col items-center [clip-path:inset(-100vh_-100vw_0_-100vw)]">
+			{lead ? <div ref={leadRef} className="pointer-events-auto mb-3 flex justify-center transition-opacity duration-150 ease-out motion-reduce:transition-none [[data-chat-composer-box]:has([data-composer-suggest-menu])>*>&]:pointer-events-none [[data-chat-composer-box]:has([data-composer-suggest-menu])>*>&]:opacity-0">{lead}</div> : null}
 			<motion.h1
 				ref={headingRef}
 				layout={reducedMotion ? false : "position"}
@@ -9236,9 +9259,11 @@ function WelcomeStack({ heading, promptsOpen, kind, unavailable = false, onPick,
 				{heading}
 			</motion.h1>
 			<div aria-hidden="true" className="w-full shrink-0" style={{ height: promptsOpen ? promptsHeight : 0 }} />
-			<ul ref={ghostRef} aria-hidden="true" className="invisible absolute inset-x-0 bottom-0 flex flex-wrap justify-center gap-2 pb-4">
-				{chips()}
-			</ul>
+			{showPrompts ? (
+				<ul ref={ghostRef} aria-hidden="true" className="invisible absolute inset-x-0 bottom-0 flex flex-wrap justify-center gap-2 pb-4">
+					{chips()}
+				</ul>
+			) : null}
 			<AnimatePresence initial={false}>
 				{promptsOpen ? (
 					<motion.div

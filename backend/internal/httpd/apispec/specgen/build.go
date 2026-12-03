@@ -231,6 +231,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersUpdateComputerUseRequest":                  "UpdateComputerUseRequest",
 	"ControllersUpdateCommitAttributionRequest":            "UpdateCommitAttributionRequest",
 	"ControllersUpdateSkillSharingRequest":                 "UpdateSkillSharingRequest",
+	"ControllersUpdateBotsExperienceRequest":               "UpdateBotsExperienceRequest",
 	"ControllersUpdateSessionRetentionRequest":             "UpdateSessionRetentionRequest",
 	"ControllersUpdateAccountHandoffRequest":               "UpdateAccountHandoffRequest",
 	"ControllersConversationSnapshotResponse":              "ConversationSnapshotResponse",
@@ -724,6 +725,17 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersListBotsResponse":       "ListBotsResponse",
 	"DomainBotSettings":                 "BotSettings",
 	"DomainBotRepoSetup":                "BotRepoSetup",
+	// httpd/controllers — bot folder wire envelopes
+	"ControllersBotFolderPathRequest":      "BotFolderPathRequest",
+	"ControllersInitBotFolderRequest":      "InitBotFolderRequest",
+	"ControllersBotFolderGitHubRemote":     "BotFolderGitHubRemote",
+	"ControllersSetBotFolderRemoteRequest": "SetBotFolderRemoteRequest",
+	"ControllersBotFolderResponse":         "BotFolderResponse",
+	"ControllersBotFolderEnvelope":         "BotFolderEnvelope",
+	"ControllersBotRepoCheckEnvelope":      "BotRepoCheckEnvelope",
+	"ControllersBotRepoPlanEnvelope":       "BotRepoPlanEnvelope",
+	"ControllersBotRepoSetupEnvelope":      "BotRepoSetupEnvelope",
+	"ControllersBotRepoSetupStreamEvent":   "BotRepoSetupStreamEvent",
 	// httpd/controllers — PR wire envelopes
 	"ControllersMergePRRequest":             "MergePRRequest",
 	"ControllersPRStackLayerResponse":       "PRStackLayerResponse",
@@ -966,6 +978,7 @@ func operations() []operation {
 	ops = append(ops, shellTerminalOperations()...)
 	ops = append(ops, cueOperations()...)
 	ops = append(ops, botOperations()...)
+	ops = append(ops, botFolderOperations()...)
 	ops = append(ops, systemOperations()...)
 	ops = append(ops, computerUseOperations()...)
 	ops = append(ops, remoteComputerUseOperations()...)
@@ -1904,6 +1917,17 @@ func shellTerminalOperations() []operation {
 			method: http.MethodPatch, path: "/api/v1/settings/skill-sharing", id: "updateSkillSharing", tag: "settings",
 			summary: "Turn sharing the user's skills with every agent on or off",
 			reqBody: controllers.UpdateSkillSharingRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SettingsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPatch, path: "/api/v1/settings/bots-experience", id: "updateBotsExperience", tag: "settings",
+			summary: "Show or hide bots in the app",
+			reqBody: controllers.UpdateBotsExperienceRequest{},
 			resps: []respUnit{
 				{http.StatusOK, controllers.SettingsResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},

@@ -60,7 +60,7 @@ import type { ShellTerminal } from "../../hooks/useShellTerminals";
 import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation";
 import type { Theme } from "../../stores/ui-store";
 import { activeTurn, can } from "../../types/conversation";
-import type { ConversationSnapshot, TurnSettings } from "../../types/conversation";
+import type { ConversationItem, ConversationSnapshot, TurnSettings } from "../../types/conversation";
 import type { TerminalTarget } from "../../types/terminal";
 import { STANDALONE_WORKSPACE_ID, sessionIsActive, workerSessions, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
 import { ComposerErrorNotice, switchEffort, type PendingAgentSwitch } from "./AgentSwitchPicker";
@@ -138,7 +138,28 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	arriving,
 	onConversationWorkChange,
 	interfaceSwitch,
+	itemFilter,
+	welcomeHeading,
+	welcomeLead,
+	welcomePrompts,
+	composerTray,
+	timelineStart,
 }: {
+	/**
+	 * Keeps only the timeline items this returns true for, such as a bot's chat
+	 * hiding its workers' reports. Absent shows every item.
+	 */
+	itemFilter?: (item: ConversationItem) => boolean;
+	/** The empty chat's heading, in place of the usual one (a bot's first page). */
+	welcomeHeading?: string;
+	/** Shown above the empty chat's heading, such as a bot's mascot. */
+	welcomeLead?: ReactNode;
+	/** Off to show no sample prompts in the empty chat. */
+	welcomePrompts?: boolean;
+	/** A tray tucked under the composer while the chat is empty, such as a bot's repos. */
+	composerTray?: ReactNode;
+	/** Shown before the first message, such as a bot's setup answers. */
+	timelineStart?: ReactNode;
 	/** The switch to the terminal view, for states without the tab strip and its menu, and its error. */
 	interfaceSwitch?: { control: ReactNode; errorNotice?: ReactNode };
 	sideChatContainer?: HTMLDivElement | null;
@@ -644,6 +665,10 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		(renderShellFallback
 			? unavailableConversationSnapshot(session)
 			: undefined);
+	const shownSnapshot = useMemo(
+		() => (itemFilter && renderSnapshot ? { ...renderSnapshot, items: renderSnapshot.items.filter(itemFilter) } : renderSnapshot),
+		[itemFilter, renderSnapshot],
+	);
 	const startupHold = statusReadiness === "checking" && sessionIsActive(session) && renderSnapshot?.controller.state === "stopped";
 	const sendWhenReady = (input: Parameters<typeof commands.send>[0]) => startupHold
 		? commands.send(input, whenSessionRecovered(queryClient, session, hostId))
@@ -890,7 +915,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				uiSessionId={uiSessionId}
 				assetBaseUrl={assetBaseUrl}
 				remoteHostId={hostId}
-				snapshot={renderSnapshot}
+				snapshot={itemFilter && shownSnapshot ? shownSnapshot : renderSnapshot}
 				promptSuggestion={promptSuggestion}
 				timelineEnd={showApprovals ? <SessionChatApprovalCard sessionId={session.id} hostId={hostId} /> : undefined}
 				newWorkDisabled={newWorkDisabled || savedCopy}
@@ -902,7 +927,11 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				hostLocalLinks={loopbackReach && sessionIsActive(session)}
 				onSessionLinkOpen={openSessionLink}
 				sessionTitle={session.title}
-				welcomeHeading={orchestratorHeading}
+				welcomeHeading={welcomeHeading ?? orchestratorHeading}
+				welcomeLead={welcomeLead}
+				welcomePrompts={welcomePrompts}
+				composerTray={composerTray}
+				timelineStart={timelineStart}
 				sessionRole={session.kind}
 				session={session}
 				onSessionRenamed={onSessionRenamed}

@@ -65,6 +65,7 @@ type APIDeps struct {
 	ShellTerminals     controllers.ShellTerminalService
 	Cues               controllers.CueService
 	Bots               controllers.BotService
+	BotFolders         controllers.BotFolderService
 	// Conversations is nil until a Chat driver is wired; the controller then
 	// answers 501 rather than panicking, matching the other optional surfaces.
 	Conversations controllers.ConversationService
@@ -196,6 +197,7 @@ type API struct {
 	shellTerms    *controllers.ShellTerminalsController
 	cues          *controllers.CuesController
 	bots          *controllers.BotsController
+	botFolders    *controllers.BotFoldersController
 	conversations *controllers.ConversationsController
 	settings      *controllers.SettingsController
 	dev           *controllers.DevController
@@ -273,6 +275,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		shellTerms:    &controllers.ShellTerminalsController{Svc: deps.ShellTerminals},
 		cues:          &controllers.CuesController{Svc: deps.Cues},
 		bots:          &controllers.BotsController{Svc: deps.Bots},
+		botFolders:    &controllers.BotFoldersController{Svc: deps.BotFolders},
 		conversations: &controllers.ConversationsController{Svc: deps.Conversations, Renders: attachmentstore.New(cfg.DataDir), Search: deps.ConversationSearch, UserMessages: userMessageRecorder(deps.Sessions), Models: deps.Agents},
 		settings:      &controllers.SettingsController{Svc: deps.Settings},
 		dev:           &controllers.DevController{Import: deps.DevImport},
@@ -378,7 +381,9 @@ func (a *API) Register(root chi.Router) {
 					// A clone downloads the whole repository inside the request,
 					// which takes minutes for a large repository.
 					if pattern := chi.RouteContext(req.Context()).RoutePattern(); pattern == "/api/v1/projects/clone" ||
-						pattern == "/api/v1/projects/clone/prepare" || pattern == "/api/v1/projects/clone/prepare/stream" {
+						pattern == "/api/v1/projects/clone/prepare" || pattern == "/api/v1/projects/clone/prepare/stream" ||
+						// Setting up a bot repo pushes the whole folder to GitHub.
+						pattern == "/api/v1/bots/repos/apply" || pattern == "/api/v1/bots/repos/apply/stream" {
 						clone.ServeHTTP(w, req)
 						return
 					}
@@ -473,6 +478,7 @@ func (a *API) Register(root chi.Router) {
 			a.shellTerms.Register(r)
 			a.cues.Register(r)
 			a.bots.Register(r)
+			a.botFolders.Register(r)
 			a.conversations.Register(r)
 			a.settings.Register(r)
 			a.dev.Register(r)
