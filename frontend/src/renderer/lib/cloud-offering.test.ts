@@ -7,6 +7,7 @@ import {
 	CLOUD_MAX_ATTACHMENT_BYTES,
 	billingModeFromSummary,
 	cachedCloudBillingMode,
+	cachedCloudOffersFeature,
 	canManageBilling,
 	cloudMeQueryKey,
 	offeringKindFor,
@@ -199,6 +200,17 @@ describe("cachedCloudBillingMode", () => {
 		expect(cachedCloudBillingMode(client)).toBe("contract");
 		client.setQueryData([...cloudMeQueryKey, "https://cp", "u-1"], { user, organizations: [], offering: offering({ billingMode: "self_serve" }) });
 		expect(cachedCloudBillingMode(client)).toBe("self_serve");
+	});
+});
+
+describe("cachedCloudOffersFeature", () => {
+	it("reads only the /me of the control plane asked about", () => {
+		const client = new QueryClient();
+		expect(cachedCloudOffersFeature(client, "https://cp", "session.browserPreferences")).toBe(false);
+		client.setQueryData([...cloudMeQueryKey, "https://other", "u-1"], { user, organizations: [], offering: offering({ features: ["session.browserPreferences"] }) });
+		expect(cachedCloudOffersFeature(client, "https://cp", "session.browserPreferences")).toBe(false);
+		client.setQueryData([...cloudMeQueryKey, "https://cp", "u-1"], { user, organizations: [], offering: offering({ features: ["session.browserPreferences"] }) });
+		expect(cachedCloudOffersFeature(client, "https://cp", "session.browserPreferences")).toBe(true);
 	});
 });
 

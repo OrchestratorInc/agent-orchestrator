@@ -61,7 +61,7 @@ export function createRendererCloudCpClient(baseUrl: string): CloudCpClient {
 			void queryClient.invalidateQueries({ queryKey: cloudMeQueryKey });
 		},
 		onPlanRefused: (code) => reportPlanRefusal(code, openUpgradeAfterPlanRefusal()),
-	}), () => cachedCloudOffersFeature(queryClient, BROWSER_PREFERENCES_FEATURE)));
+	}), () => cachedCloudOffersFeature(queryClient, baseUrl, BROWSER_PREFERENCES_FEATURE)));
 }
 
 /** How often a plan refusal may open the Upgrade page; retries must not keep reopening it. */

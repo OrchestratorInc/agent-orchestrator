@@ -217,12 +217,14 @@ export const cloudMeQueryKey = ["cloud-me"] as const;
 const cloudBillingQueryPrefix = ["cloud-billing"] as const;
 
 /**
- * Whether a cached /me offering lists feature, for code outside React (a
- * create deciding which optional fields this control plane takes). False when
- * nothing has loaded yet: an optional field is then left out.
+ * Whether the /me offering cached for the control plane at baseUrl lists
+ * feature, for code outside React (a create deciding which optional fields
+ * that control plane takes). Only that control plane's /me counts: another's
+ * may offer what this one rejects. False when nothing has loaded yet: an
+ * optional field is then left out.
  */
-export function cachedCloudOffersFeature(queryClient: QueryClient, feature: string): boolean {
-	for (const [, me] of queryClient.getQueriesData<CloudCpMeResponse>({ queryKey: cloudMeQueryKey })) {
+export function cachedCloudOffersFeature(queryClient: QueryClient, baseUrl: string, feature: string): boolean {
+	for (const [, me] of queryClient.getQueriesData<CloudCpMeResponse>({ queryKey: [...cloudMeQueryKey, baseUrl] })) {
 		if (resolveCloudOffering(me)?.features.includes(feature)) return true;
 	}
 	return false;
