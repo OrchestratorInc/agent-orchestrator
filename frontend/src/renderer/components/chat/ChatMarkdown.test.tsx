@@ -624,12 +624,32 @@ describe("ChatMarkdown", () => {
 		const { container } = renderWithQueries(<ChatLinkProvider onSessionLinkOpen={onSessionLinkOpen} onLinkOpen={onLinkOpen}><ChatMarkdown streaming text="[open](ao://sessions/project/session), ao://sessions/project/other and [site](https://example.com)" /></ChatLinkProvider>);
 		expect(screen.getByRole("link", { name: "site" })).toHaveAttribute("href", "https://example.com");
 		expect(container.querySelector("[data-link-words]")).toHaveTextContent("site");
-		expect(screen.getByRole("link", { name: "ao://sessions/project/other" })).toHaveAttribute("href", "ao://sessions/project/other");
+		// A bare session link is named by its session (its id, when the chat knows no title).
+		expect(screen.getByRole("link", { name: "other" })).toHaveAttribute("href", "ao://sessions/project/other");
 		const user = userEvent.setup();
 		await user.click(screen.getByRole("link", { name: "open" }));
 		expect(onSessionLinkOpen).toHaveBeenCalledWith("ao://sessions/project/session");
 		await user.click(screen.getByRole("link", { name: "site" }));
 		expect(onLinkOpen).toHaveBeenCalledWith("https://example.com");
+	});
+
+	it("names a bare session link, or one written as code, by its session in a chip", () => {
+		linkSource.workspaces = [{ id: "project", sessions: [{ id: "worker-1", title: "Cart audit" }] }];
+		const { container } = renderWithSessionLinkHandler("Started <ao://sessions/project/worker-1> and `ao://sessions/project/worker-1`.", vi.fn());
+		const links = screen.getAllByRole("link", { name: "Cart audit" });
+		expect(links).toHaveLength(2);
+		for (const link of links) {
+			expect(link).toHaveAttribute("href", "ao://sessions/project/worker-1");
+			expect(link).toHaveAttribute("data-chat-chip", "");
+		}
+		expect(container.querySelector("code")).toBeNull();
+	});
+
+	it("draws an email link as a chip with the address, or the link's own words", () => {
+		renderWithLinkHandler("Write to <mailto:someone@example.com?subject=hi> or [the team](mailto:team@example.com).", vi.fn());
+		const bare = screen.getByRole("link", { name: "someone@example.com" });
+		expect(bare).toHaveAttribute("data-chat-chip", "");
+		expect(screen.getByRole("link", { name: "the team" })).toHaveAttribute("data-chat-chip", "");
 	});
 
 	it("shows a finished image while streaming and still escapes raw HTML", () => {

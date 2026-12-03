@@ -459,7 +459,8 @@ describe("steer message", () => {
 		expect(screen.getByRole("button", { name: "Show full report" })).toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Show full report" }));
 		expect(screen.getByRole("button", { name: "Hide report" })).toBeInTheDocument();
-		expect(screen.getByRole("link", { name: "ao://sessions/project-2/worker-2" })).toHaveAttribute(
+		// A bare session link is named by its session (its id, when the chat knows no title).
+		expect(screen.getByRole("link", { name: "worker-2" })).toHaveAttribute(
 			"href",
 			"ao://sessions/project-2/worker-2",
 		);

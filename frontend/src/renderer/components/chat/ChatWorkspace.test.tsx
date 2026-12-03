@@ -580,7 +580,8 @@ describe("HumanMessage attachments", () => {
 
 		const body = container.querySelector(".cursor-chat-human-message [data-chat-message-body]")!;
 		expect(body.querySelector("ul em")).toHaveTextContent("bug");
-		expect(screen.getByRole("link", { name: "ao://sessions/proj/sess" })).toBeInTheDocument();
+		// A bare session link is named by its session (its id, when the chat knows no title).
+		expect(screen.getByRole("link", { name: "sess" })).toHaveAttribute("href", "ao://sessions/proj/sess");
 		expect(body.querySelector("blockquote")).toHaveTextContent("write test");
 		expect(body.querySelector("h1, h2, h3, h4, h5, h6")).toBeNull();
 		expect(body).toHaveTextContent("# not a heading");

@@ -44,7 +44,7 @@ import remarkGfm from "remark-gfm";
 import type { Root, RootContent } from "mdast";
 import type { Processor } from "unified";
 import { Markdown as WordsMarkdown, type ReactiveIslands } from "@pierre/words/react";
-import { WrapText } from "@/components/app-icons";
+import { Mail, WrapText } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
 import { useLatestCallback } from "../../hooks/useStable";
 import { Button } from "../ui/button";
@@ -57,7 +57,7 @@ import { pageHidden } from "../../lib/page-hidden";
 import { ChatEntrance, isChatQuiet } from "./chat-entrance";
 import { createDollarDelimiters, isInlineMath, remarkMath } from "../../lib/remark-math";
 import { useUiStore } from "../../stores/ui-store";
-import { artifactLinkForPath, artifactLinkForTarget, findSessionLinks, hasArtifactDirectorySegment, isAoLink, isSessionLink, remarkSessionLinks, sessionArtifactPath } from "../../lib/session-links";
+import { artifactLinkForPath, artifactLinkForTarget, findSessionLinks, hasArtifactDirectorySegment, isAoLink, isSessionLink, parseSessionLink, remarkSessionLinks, sessionArtifactPath } from "../../lib/session-links";
 import { useSessionLinkSource } from "../../lib/use-session-link-navigation";
 import type { WorkspaceSummary } from "../../types/workspace";
 import {
@@ -580,6 +580,25 @@ function isBareLinkText(href: string, text: string): boolean {
 	return bare(text) !== "" && bare(text) === bare(href);
 }
 
+/** The address an email link writes to, without its query: `mailto:a@b.co?subject=x` is `a@b.co`. */
+function emailAddress(href: string): string {
+	const address = href.replace(/^mailto:/i, "").split("?", 1)[0]!;
+	try {
+		return decodeURIComponent(address);
+	} catch {
+		return address;
+	}
+}
+
+/** A session link's chip label: the session's title where the chat knows it, else its id. */
+function SessionChipName({ href, fallback }: { href: string; fallback: ReactNode }) {
+	const workspaces = useChatLinkWorkspaces();
+	const target = parseSessionLink(href);
+	if (!target) return <>{fallback}</>;
+	const session = workspaces.find((workspace) => workspace.id === target.projectId)?.sessions.find((entry) => entry.id === target.sessionId);
+	return <>{session?.title || target.sessionId}</>;
+}
+
 /** The file a link points at, by its last path segment: `.../artifacts/s-1/notes.md` is `notes.md`. */
 function linkedFileName(href: string): string | undefined {
 	const last = href.split(/[?#]/, 1)[0]!.replace(/\/+$/, "").split("/").pop();
@@ -644,6 +663,10 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 		? linkedFileName(href)
 		: undefined;
 	const artifactLabel = artifactName && text !== undefined && isBarePathText(text, artifactName) ? artifactName : undefined;
+	// An email address is the same chip, with a mail mark: the address, or the link's own words.
+	const email = href && !className && !sessionLink && /^mailto:/i.test(href) && !linksImage(node) ? emailAddress(href) : undefined;
+	// A bare session link names the session, as a worded one does, not its address.
+	const bareSession = sessionChip && text !== undefined && text.trim() === href!.trim();
 	return (
 		<AppLink
 			href={href}
@@ -681,15 +704,22 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 			}}
 			target="_blank"
 			rel="noreferrer noopener"
-			data-chat-chip={chip || site || sessionChip || worded || artifactName ? "" : undefined}
-			className={chip || site || sessionChip ? PULL_REQUEST_CHIP_CLASS : worded || artifactName ? cn(PULL_REQUEST_CHIP_CLASS, "max-w-full") : className ?? MARKDOWN_LINK_CLASS}
+			data-chat-chip={chip || site || sessionChip || worded || artifactName || email ? "" : undefined}
+			className={chip || site || sessionChip ? PULL_REQUEST_CHIP_CLASS : worded || artifactName || email ? cn(PULL_REQUEST_CHIP_CLASS, "max-w-full") : className ?? MARKDOWN_LINK_CLASS}
 		>
 			{chip && href ? <PullRequestChipContent href={href} repo={chip.repo} number={chip.number} /> : site && href ? (
 				<LinkSiteChipContent url={href} />
 			) : sessionChip ? (
 				<>
 					<AOMascot className="size-3.5 shrink-0 self-center" />
-					<span data-session-chip="">{children}</span>
+					<span data-session-chip="">{bareSession ? <SessionChipName href={href!} fallback={children} /> : children}</span>
+				</>
+			) : email ? (
+				<>
+					<Mail aria-hidden="true" className="size-3.5 shrink-0 self-center text-muted-foreground" />
+					<span data-link-words="" className="min-w-0 truncate">
+						{text !== undefined && emailAddress(text.trim()) === email ? email : <InsideMarkdownLink.Provider value>{children}</InsideMarkdownLink.Provider>}
+					</span>
 				</>
 			) : artifactName ? (
 				<>
@@ -901,6 +931,10 @@ function InlineCode({ children, className, node }: { children?: ReactNode; class
 		</code>
 	);
 	if (insideLink) return code;
+	// A session's link written as code is still a link to it: its chip, named by the session.
+	if (!safeOrigin && openSession && text && isSessionLink(text.trim())) {
+		return <MarkdownLink href={text.trim()} labelText={text.trim()}><span {...positions} data-excerpt-block="">{text}</span></MarkdownLink>;
+	}
 	if (!file) {
 		if (!safeOrigin && openSession && text && /^[^\s/\\]+-\d+$/u.test(text)) return <InlineSessionReference id={text} node={node} fallback={code} />;
 		// A listed artifact's path reads as its chip, named by the file alone; the name
