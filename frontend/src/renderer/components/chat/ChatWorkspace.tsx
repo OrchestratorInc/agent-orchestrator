@@ -8785,6 +8785,12 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 		};
 	}
 
+	// A run whose only row was a plan with nothing of its own left has nothing to
+	// draw, and every later step reads a group's last item.
+	for (let index = groups.length - 1; index >= 0; index -= 1) {
+		if (!groups[index]!.turnId && groups[index]!.items.length === 0) groups.splice(index, 1);
+	}
+
 	const conversation = subagentsOfConversation(snapshot.items, groups, controllerStopped);
 	const beside = turnsBeside(groups, byTurn);
 	const split = groups.flatMap((group) => splitTurn(group, beside.get(group) ?? []));

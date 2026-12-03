@@ -309,6 +309,39 @@ describe("plan", () => {
 		expect(screen.getAllByText("1/1")).toHaveLength(3);
 	});
 
+	// A run between turns that only re-sent the previous turn's finished steps has
+	// nothing of its own; its now-empty group must not reach the transcript.
+	it("draws nothing for a run between turns that only repeated finished steps", () => {
+		const done = (text: string) => ({ text, status: "completed" as const });
+		const repeated: ConversationSnapshot = {
+			...chatFixture,
+			turns: chatFixture.turns.map((turn) => ({
+				...turn,
+				state: "completed" as const,
+				plan:
+					turn.id === "turn-1"
+						? { spansTurns: true, superseded: true, steps: [done("Read the logs")] }
+						: { spansTurns: true, steps: [done("Read the logs"), done("Ship it")] },
+			})),
+			items: [
+				...chatFixture.items,
+				{
+					kind: "activity" as const,
+					id: "plan-repeat",
+					sequence: 6.5,
+					revision: 0,
+					activityKind: "plan" as const,
+					status: "completed" as const,
+					summary: "",
+					detail: { event: "plan" as const, spansTurns: true, superseded: true, steps: [done("Read the logs")] },
+					createdAt: new Date().toISOString(),
+				},
+			].sort((a, b) => a.sequence - b.sequence),
+		};
+		render(<ChatWorkspace snapshot={repeated} />);
+		expect(screen.getAllByRole("region", { name: "Agent plan" })).toHaveLength(2);
+	});
+
 	// Provider turns AO never correlated each carry their own plan row. Without the
 	// cross-turn flag those are separate plans, not revisions of one, so each shows.
 	it("keeps each plan row that is not a copy of a cross-turn list", () => {
