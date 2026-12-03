@@ -103,7 +103,7 @@ type GitHubRemote struct {
 // Folder errors. The API maps each to a 4xx.
 var (
 	ErrFolderUnsafe         = errors.New("this folder is too broad to make a repo; pick a project folder")
-	ErrFolderNotReadable    = errors.New("Orchestrator can't read this folder; on macOS, allow it in System Settings > Privacy & Security, or pick another folder")
+	ErrFolderNotReadable    = errors.New("can't read this folder; on macOS, allow Orchestrator in System Settings > Privacy & Security, or pick another folder")
 	ErrFolderNeedsConfirm   = errors.New("this folder has files; confirm to commit them in a new repo")
 	ErrFolderNotInitable    = errors.New("this folder cannot be made a repo")
 	ErrFolderHasGitignore   = errors.New("this folder already has a .gitignore")
@@ -293,7 +293,7 @@ func folderReadError(path string, err error) error {
 		}
 	}
 	if errors.Is(err, fs.ErrPermission) {
-		return fmt.Errorf("%w: %v", ErrFolderNotReadable, err)
+		return fmt.Errorf("%w: %w", ErrFolderNotReadable, err)
 	}
 	return err
 }
