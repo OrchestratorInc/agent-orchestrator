@@ -875,7 +875,7 @@ type fakeAgent struct {
 	agentInfo           *acpsdk.Implementation
 	mode                string
 	effectiveMode       string // the single provider state both setters write
-	modeNotFound        bool // SetSessionMode returns -32601
+	modeNotFound        bool   // SetSessionMode returns -32601
 	modeRequiresOption  SessionOption
 	configNotFound      bool // SetSessionConfigOption returns -32601
 	configErr           error
@@ -3027,9 +3027,9 @@ func TestACPDriverConsecutivePlanTurnsKeepPlanMode(t *testing.T) {
 		selectConfigOption("mode", "Mode", "mode", "build", "build", "plan"),
 	}}
 	driver := New(Config{
-		Harness: domain.HarnessOpenCodeV2,
-		Probe:   func(context.Context) error { return nil },
-		Launch:  func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		Harness:     domain.HarnessOpenCodeV2,
+		Probe:       func(context.Context) error { return nil },
+		Launch:      func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
 		SessionMode: func(ports.PermissionMode) string { return "build" },
 		SessionOptions: func(settings ports.ChatTurnSettings) []SessionOption {
 			mode := "build"
