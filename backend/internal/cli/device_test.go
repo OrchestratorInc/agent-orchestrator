@@ -193,6 +193,24 @@ func TestDeviceClose_SaysWhenThereIsNothingToRelease(t *testing.T) {
 	}
 }
 
+func TestDeviceClose_NamesThePlatformItHasNoDeviceOf(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "aa-47")
+	cfg := setConfigEnv(t)
+	srv, capture := deviceServer(t, http.StatusOK, `{"lease":null}`)
+	writeRunFileFor(t, cfg, srv)
+
+	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "device", "close", "--platform", "android")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(capture.requests, []string{"GET /api/v1/sessions/aa-47/device?platform=android"}) {
+		t.Fatalf("requests = %q, want only the android lease read", capture.requests)
+	}
+	if strings.TrimSpace(out) != "This session has no Android device." {
+		t.Fatalf("output = %q", out)
+	}
+}
+
 func TestDeviceClose_ReleasesAHeldDevice(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", "aa-47")
 	cfg := setConfigEnv(t)

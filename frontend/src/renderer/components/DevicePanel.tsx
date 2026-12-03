@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -50,14 +50,21 @@ type SessionDevices = { lease: DeviceLease | null; leases: DeviceLease[] };
 
 /**
  * The session's devices with one just opened in them: in place of the lease of
- * its platform (a wake keeps its place), or added as the newest. The newest is
- * the one a viewer without a platform shows, as the daemon answers.
+ * its platform, or added, then oldest first by when each was opened, as the
+ * daemon answers (a wake keeps its place; a device opened in place of another
+ * is the newest). The newest is the one a viewer without a platform shows.
  */
 export function withOpenedLease(held: SessionDevices | undefined, opened: DeviceLease): SessionDevices {
 	const leases = held?.leases ?? [];
 	const at = leases.findIndex((l) => l.device.platform === opened.device.platform);
-	const next = at >= 0 ? leases.map((l, i) => (i === at ? opened : l)) : [...leases, opened];
+	const next = (at >= 0 ? leases.map((l, i) => (i === at ? opened : l)) : [...leases, opened]).sort((a, b) => openedMs(a) - openedMs(b));
 	return { lease: next.at(-1) ?? null, leases: next };
+}
+
+/** When a lease was opened, in ms; one without a time counts as the oldest. */
+function openedMs(lease: DeviceLease): number {
+	const ms = lease.openedAt ? Date.parse(lease.openedAt) : Number.NaN;
+	return Number.isNaN(ms) ? Number.MIN_SAFE_INTEGER : ms;
 }
 
 async function fetchSessionDevice(sessionId: string): Promise<SessionDevices> {
@@ -656,6 +663,9 @@ function DeviceLive({
 	const { t } = useTranslation();
 	const { device } = lease;
 	const platform = device.platform;
+	const switching = leases.length > 1;
+	// The switch's tabs control the device shown under the strip.
+	const panelId = useId();
 	return (
 		<div className="flex h-full min-h-0 flex-col">
 			{/* One short strip, so the frame keeps the height: the device's name, the
@@ -678,7 +688,7 @@ function DeviceLive({
 								// The logo names the platform, so the label is only its version.
 								const version = held.device.version?.replace(/^(iOS|Android)\s+/i, "");
 								return [
-									<TabsTrigger aria-label={held.device.version || t(name)} key={key} value={key}>
+									<TabsTrigger aria-controls={panelId} aria-label={held.device.version || t(name)} id={`${panelId}-${key}`} key={key} value={key}>
 										<Logo aria-hidden="true" className="size-icon-sm" />
 										{version || t(name)}
 									</TabsTrigger>,
@@ -709,18 +719,20 @@ function DeviceLive({
 			</div>
 			{/* Keyed by platform: switching device stops the shown one's stream and
 			    input socket and starts the other's from scratch. */}
-			<DeviceScreen
-				error={error}
-				isActive={isActive}
-				key={platform}
-				lease={lease}
-				onStart={onStart}
-				releasing={releasing}
-				sessionId={sessionId}
-				startError={startError}
-				starting={starting}
-				waitingForRoom={waitingForRoom}
-			/>
+			<div aria-labelledby={switching ? `${panelId}-${platform}` : undefined} className="flex min-h-0 flex-1 flex-col" id={panelId} role={switching ? "tabpanel" : undefined}>
+				<DeviceScreen
+					error={error}
+					isActive={isActive}
+					key={platform}
+					lease={lease}
+					onStart={onStart}
+					releasing={releasing}
+					sessionId={sessionId}
+					startError={startError}
+					starting={starting}
+					waitingForRoom={waitingForRoom}
+				/>
+			</div>
 		</div>
 	);
 }

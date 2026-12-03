@@ -2,6 +2,7 @@ package devices
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -100,29 +101,65 @@ func TestMakingRoomOverlapsTheBootOnlyWithMemoryToSpare(t *testing.T) {
 			svc, _ := dualService(t, p, c.budget)
 			ios := viewOn(t, svc, p, "s-1", OpenRequest{Platform: ports.DevicePlatformIOS})
 			setPressure(svc, c.pressure)
-			gate := make(chan struct{})
+			gate, entered := make(chan struct{}), make(chan string, 4)
 			p.mu.Lock()
-			p.events, p.shutdownGate = nil, gate
+			p.events, p.shutdownGate, p.shutdownEntered = nil, gate, entered
 			p.mu.Unlock()
 			opened := make(chan error, 1)
 			go func() {
 				_, err := svc.Open(AsViewer(context.Background()), "s-1", OpenRequest{Platform: ports.DevicePlatformAndroid})
 				opened <- err
 			}()
-			bootedFirst := false
-			for deadline := time.Now().Add(300 * time.Millisecond); time.Now().Before(deadline) && !bootedFirst; time.Sleep(5 * time.Millisecond) {
+			booted := func() bool {
 				p.mu.Lock()
-				for _, e := range p.events {
-					bootedFirst = bootedFirst || strings.HasPrefix(e, "boot:")
+				defer p.mu.Unlock()
+				return slices.ContainsFunc(p.events, func(e string) bool { return strings.HasPrefix(e, "boot:") })
+			}
+			stalled := time.After(10 * time.Second)
+			select {
+			case <-entered:
+			case <-stalled:
+				t.Fatal("the ios device never started shutting down")
+			}
+			if c.overlap {
+				// The boot starts while the shutdown is still held.
+				for !booted() {
+					select {
+					case <-stalled:
+						t.Fatal("the android boot did not start while ios was shutting down")
+					case <-time.After(5 * time.Millisecond):
+					}
 				}
-				p.mu.Unlock()
+			} else {
+				// Room for a wrong boot to show up before the shutdown finishes.
+				time.Sleep(50 * time.Millisecond)
 			}
 			close(gate)
 			if err := <-opened; err != nil {
 				t.Fatalf("open android: %v", err)
 			}
-			if bootedFirst != c.overlap {
-				t.Fatalf("booted while %s was still shutting down = %v, want %v", ios.Device.ID, bootedFirst, c.overlap)
+			// With overlap the open does not wait for the shutdown to end.
+			var events []string
+			for {
+				p.mu.Lock()
+				events = slices.Clone(p.events)
+				p.mu.Unlock()
+				if slices.Contains(events, "shutdown:"+ios.Device.ID) {
+					break
+				}
+				select {
+				case <-stalled:
+					t.Fatalf("events = %v: %s never finished shutting down", events, ios.Device.ID)
+				case <-time.After(5 * time.Millisecond):
+				}
+			}
+			boot := slices.IndexFunc(events, func(e string) bool { return strings.HasPrefix(e, "boot:") })
+			shut := slices.Index(events, "shutdown:"+ios.Device.ID)
+			if boot < 0 || shut < 0 {
+				t.Fatalf("events = %v, want a boot and %s's shutdown", events, ios.Device.ID)
+			}
+			if bootedFirst := boot < shut; bootedFirst != c.overlap {
+				t.Fatalf("booted while %s was still shutting down = %v, want %v (events %v)", ios.Device.ID, bootedFirst, c.overlap, events)
 			}
 			if l, _ := svc.Lease("s-1", ports.DevicePlatformIOS); !l.Suspended {
 				t.Fatalf("ios lease = %+v, want it asleep", l)

@@ -3675,17 +3675,17 @@ describe("SessionInspector tabs", () => {
       return (common as (path: string, ...rest: unknown[]) => unknown)(path, ...rest);
     });
     act(() => useUiStore.setState({ developerMode: true }));
-    const view = renderWithQuery(<SessionInspector session={session([pr(1, "open")])} />);
+    let client!: QueryClient;
+    renderWithQuery(<SessionInspector session={session([pr(1, "open")])} />, undefined, (c) => {
+      client = c;
+    });
     const deviceTab = screen.getByRole("tab", { name: "Device" });
     expect(await within(deviceTab).findByTestId("browser-unseen-indicator")).toBeInTheDocument();
-    view.unmount();
 
-    // Asleep (shut down after going unused): no dot.
+    // Asleep (shut down after going unused): the dot goes.
     held = [lease(false, true)];
-    renderWithQuery(<SessionInspector session={session([pr(1, "open")])} />);
-    await waitFor(() => expect(getMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/device", expect.anything()));
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(within(screen.getByRole("tab", { name: "Device" })).queryByTestId("browser-unseen-indicator")).not.toBeInTheDocument();
+    await act(() => client.invalidateQueries({ queryKey: ["session-device"] }));
+    await waitFor(() => expect(within(screen.getByRole("tab", { name: "Device" })).queryByTestId("browser-unseen-indicator")).not.toBeInTheDocument());
   });
 
   it("offers a Subagents tab after Side chat while the chat passes its panel", async () => {
