@@ -11,7 +11,7 @@ describe("an orchestrator's chat", () => {
 	});
 
 	it("counts its workers in the agents pill instead", () => {
-		expect(screen).toContain("<AgentsPill active={crewNeedsYou + crewWorking} idle={agents.length - 1 - crewNeedsYou - crewWorking} onPress={() => setSwitcherOpen(true)} />");
+		expect(screen).toContain("<AgentsPill active={crewNeedsYou + crewWorking} idle={agents.length - 1 - crewNeedsYou - crewWorking} onPress={openSwitcher} />");
 	});
 
 	// Its header is its project's: the project's icon, and the machine under the title.

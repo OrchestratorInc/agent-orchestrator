@@ -132,7 +132,7 @@ vi.mock("./useChatKeyboard", () => ({
 }));
 vi.mock("./ConversationTitle", async () => ({ ConversationTitle: await host("ConversationTitle") }));
 vi.mock("../ProjectIcon", async () => ({ ProjectIcon: await host("ProjectIcon") }));
-vi.mock("./AgentSwitcher", async () => ({ AgentSwitcher: await host("AgentSwitcher"), AgentsPill: await host("AgentsPill"), switcherAgents: () => [] }));
+vi.mock("./AgentSwitcher", async () => ({ AgentsPill: await host("AgentsPill"), switcherAgents: () => [], useAgentSwitcher: () => () => {} }));
 vi.mock("./chatSheetRegistry", () => ({ chatSheetRoute: () => "/sheet" }));
 vi.mock("./conversationMenuModel", () => ({ conversationMenuGroups: () => [] }));
 vi.mock("./conversationChrome", () => ({ quotaWarning: () => undefined, contextReadout: () => undefined }));

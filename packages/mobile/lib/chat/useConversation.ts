@@ -35,7 +35,8 @@ import {
 	type ConversationPage,
 } from "./api";
 import type { ChatConfigOption, ChatExcerpt, ChatImage, ChatModel, ChatResource, ChatSkill, ConversationSnapshot, TurnSettings } from "./types";
-import { cacheConversationPages, cachedConversationState, createMobileConversationPageCache, discardHistoricalPages, olderPageFits, withLivePage } from "./snapshot";
+import { cacheConversationPages, cachedConversationState, discardHistoricalPages, olderPageFits, withLivePage } from "./snapshot";
+import { conversationPageCache, conversationPageCacheKey } from "./conversationPageCache";
 import { conversationActionError, conversationErrorCode, conversationErrorIsPermanent, ignoreStaleApproval } from "./conversationErrors";
 import { subscribeConversationEvents } from "./conversationEvents";
 import { conversationPollIntervalFor } from "./conversationPoll";
@@ -57,7 +58,6 @@ import { clearPendingSend, needsAttachmentRecovery, pendingSendKey, readPendingS
  * every change held a streaming reply back until it stopped).
  */
 export const REFRESH_INTERVAL_MS = 250;
-const conversationPageCache = createMobileConversationPageCache();
 const turnOptionsCache = createAsyncValueCache<string, TurnOptions>(16, 30_000);
 const skillsCache = createAsyncValueCache<string, ChatSkill[]>(16, 30_000);
 const NO_SKILLS: ChatSkill[] = [];
@@ -718,6 +718,3 @@ function classifyConversationError(error: unknown, reviewer = false): { permanen
 	};
 }
 
-function conversationPageCacheKey(machine: string, scope: string): string {
-	return `${machine}/${scope}`;
-}

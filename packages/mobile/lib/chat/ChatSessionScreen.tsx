@@ -89,7 +89,7 @@ import { useChangeSummary } from "../files/useChangeSummary";
 import { sessionLink } from "./automationMessages";
 import { readSession } from "./sessionLookup";
 import { rememberChatSkills } from "./rememberedSkills";
-import { AgentSwitcher, AgentsPill, switcherAgents, type SwitcherAgent } from "./AgentSwitcher";
+import { AgentsPill, switcherAgents, useAgentSwitcher, type SwitcherAgent } from "./AgentSwitcher";
 import { ProjectIcon } from "../ProjectIcon";
 import { MachineAvatar } from "../MachineIdentity";
 import { workersOf } from "../orchestratorView";
@@ -678,15 +678,33 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// An orchestrator's chat counts its workers in a pill over the composer,
 	// which opens the project's agents as cards to switch between: the
 	// orchestrator (this chat), then its workers. Workers' chats carry none.
-	const [switcherOpen, setSwitcherOpen] = useState(false);
 	const crew = useMemo(() => isOrchestrator ? workersOf(sessions, session.projectId, { id: session.id } as OrchestratorLink).filter((worker) => !isArchived(worker)) : [], [isOrchestrator, sessions, session.projectId, session.id]);
 	const agents = useMemo(() => crew.length ? switcherAgents({ id: session.id, title: sessionName, working: turnActive }, crew, workerTitle) : [], [crew, session.id, sessionName, turnActive]);
 	const crewNeedsYou = agents.filter((agent) => !agent.orchestrator && agent.needsYou).length;
 	const crewWorking = agents.filter((agent) => !agent.orchestrator && !agent.needsYou && agent.working).length;
-	// Opens a worker under the switcher, which then fades off it (see AgentSwitcher's choose).
+	// Opens an agent under the switcher, which stands over it until it has
+	// drawn and then fades off it (see AgentSwitcher's choose): pushed without
+	// the page's slide, which would still be running under it.
 	const selectAgent = useCallback((agent: SwitcherAgent) => {
-		router.push({ pathname: "/session/[id]", params: { id: agent.id, projectId: session.projectId, hostId: currentHostId } });
+		router.push({ pathname: "/session/[id]", params: { id: agent.id, projectId: session.projectId, hostId: currentHostId, via: "switcher" } });
 	}, [currentHostId, router, session.projectId]);
+	const startTask = useCallback(() => {
+		router.push({ pathname: "/spawn", params: { projectId: session.projectId, hostId: currentHostId } });
+	}, [currentHostId, router, session.projectId]);
+	const switcherTitle = "projectName" in session ? session.projectName : sessionName;
+	const switcherHostName = headerHost?.name;
+	const switcherRequest = useMemo(() => agents.length > 1 ? {
+		owner: session.id,
+		title: switcherTitle,
+		project: { hostId: currentHostId, id: session.projectId },
+		hostName: switcherHostName,
+		agents,
+		config,
+		machine,
+		onSelect: selectAgent,
+		onNew: startTask,
+	} : null, [agents, config, currentHostId, machine, selectAgent, session.id, session.projectId, startTask, switcherHostName, switcherTitle]);
+	const openSwitcher = useAgentSwitcher(switcherRequest);
 	const menuReady = Boolean(menuSnapshot);
 	// The daemon refuses to rename the project orchestrator.
 	const menuCanCompact = Boolean(menuSnapshot && can(menuSnapshot, "compaction")) && !conversationActionUnsupported("compact", conversation.actionCodes.compact);
@@ -1096,7 +1114,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 			{/* While a send carries an agent switch, the line desktop draws in the
 			    transcript; the daemon's own marker replaces it once it lands. */}
 			{agentSwitchSending ? <View style={styles.switchingLine}><ProviderSwitchLine switching /></View> : null}
-			{agents.length > 1 && !editingMessage ? <View style={styles.agentsRow}><AgentsPill active={crewNeedsYou + crewWorking} idle={agents.length - 1 - crewNeedsYou - crewWorking} onPress={() => setSwitcherOpen(true)} /></View> : null}
+			{agents.length > 1 && !editingMessage ? <View style={styles.agentsRow}><AgentsPill active={crewNeedsYou + crewWorking} idle={agents.length - 1 - crewNeedsYou - crewWorking} onPress={openSwitcher} /></View> : null}
 			<View style={editingMessage ? styles.composerHidden : undefined}>
 				<StableChatComposer
 					key={composerKey}
@@ -1150,7 +1168,6 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 				/>
 			</View>
 		</KeyboardFollower>
-		{agents.length > 1 ? <AgentSwitcher visible={switcherOpen} title={"projectName" in session ? session.projectName : sessionName} project={{ hostId: currentHostId, id: session.projectId }} agents={agents} config={config} onSelect={selectAgent} onClose={() => setSwitcherOpen(false)} onNew={() => router.push({ pathname: "/spawn", params: { projectId: session.projectId, hostId: currentHostId } })} /> : null}
 		</View>
 		</KeyboardMotionScope>
 	);

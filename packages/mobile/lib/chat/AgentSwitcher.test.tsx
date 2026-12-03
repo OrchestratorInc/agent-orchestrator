@@ -3,14 +3,16 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("react-native", async () => {
 	const React = await import("react");
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) => React.createElement(name, props, children);
-	return { StyleSheet: { create: (styles: object) => styles, hairlineWidth: 1 }, Pressable: host("Pressable"), Text: host("Text"), View: host("View") };
+	return { StyleSheet: { create: (styles: object) => styles, hairlineWidth: 1, absoluteFill: {} }, Platform: { OS: "ios" }, Pressable: host("Pressable"), Text: host("Text"), View: host("View"), BackHandler: { addEventListener: () => ({ remove: () => {} }) }, Keyboard: { dismiss: () => {} }, useWindowDimensions: () => ({ width: 390, height: 844 }) };
 });
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
 vi.mock("../AppSymbol", () => ({ AppSymbol: "AppSymbol" }));
 vi.mock("../haptics", () => ({ haptics: { select: () => {}, detent: () => {} } }));
 vi.mock("../ProjectIcon", () => ({ ProjectIcon: "ProjectIcon" }));
 vi.mock("../icons", () => ({ Feather: "Feather" }));
-vi.mock("react-native-reanimated", () => ({ default: { View: "AnimatedView" }, Easing: { bezier: () => () => 0, in: () => () => 0, out: () => () => 0, cubic: () => 0 }, interpolate: () => 0, runOnJS: (fn: unknown) => fn, useAnimatedStyle: () => ({}), useSharedValue: (value: unknown) => ({ value }), withTiming: (value: unknown) => value, withDelay: (_delay: number, value: unknown) => value }));
+vi.mock("react-native-reanimated", () => ({ default: { View: "AnimatedView", ScrollView: "AnimatedScrollView" }, Easing: { bezier: () => () => 0, in: () => () => 0, out: () => () => 0, cubic: () => 0, quad: () => 0 }, runOnJS: (fn: unknown) => fn, useAnimatedRef: () => ({ current: null }), useAnimatedScrollHandler: () => () => {}, useAnimatedStyle: () => ({}), useSharedValue: (value: unknown) => ({ value }), withTiming: (value: unknown) => value, withDelay: (_delay: number, value: unknown) => value }));
+vi.mock("../AgentLogo", () => ({ AgentLogo: "AgentLogo" }));
+vi.mock("../cupertinoChevron", () => ({ CupertinoChevron: "CupertinoChevron" }));
 vi.mock("../useReducedMotion", () => ({ useReducedMotion: () => false }));
 vi.mock("../ThemeProvider", () => ({ useTheme: () => ({}), useThemeState: () => ({ scheme: "light" }), useThemedStyles: () => ({}) }));
 vi.mock("./LatticeCometLoader", () => ({ LatticeCometLoader: "LatticeCometLoader" }));

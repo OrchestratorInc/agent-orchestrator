@@ -80,6 +80,7 @@ const OPENING_REVEAL_CAP_MS = 600;
 /** The longest a focused request field waits for the keyboard to open (none comes with a hardware keyboard). */
 const FIELD_REVEAL_WAIT_MS = 600;
 import { useMessageEdit } from "./useMessageEdit";
+import { announceSessionShown } from "./agentSwitcherStore";
 import { MessageContextMenu } from "./MessageContextMenu";
 import type {
 	ConversationActivity,
@@ -310,6 +311,9 @@ function Timeline({
 		const cap = setTimeout(() => setOpened(true), OPENING_REVEAL_CAP_MS);
 		return () => { clearTimeout(cap); clearTimeout(openingSettle.current); };
 	}, []);
+	// Shown: an agent switcher standing over this chat fades off it now (AgentSwitcher).
+	const shownSessionId = snapshot.sessionId;
+	useEffect(() => { if (opened && shownSessionId) announceSessionShown(shownSessionId); }, [opened, shownSessionId]);
 	// Held above the virtualized list so a "Worked for" fold keeps its state when its row scrolls away and back.
 	const [openWorked, setOpenWorked] = useState<ReadonlySet<string>>(() => new Set());
 	const toggleWorked = useCallback((key: string) => {
