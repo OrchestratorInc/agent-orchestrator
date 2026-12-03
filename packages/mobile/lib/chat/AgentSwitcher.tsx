@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BackHandler, Keyboard, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { BackHandler, Keyboard, type LayoutChangeEvent, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import Animated, { Easing, runOnJS, runOnUI, scrollTo, useAnimatedRef, useAnimatedScrollHandler, useAnimatedStyle, useSharedValue, withDelay, withTiming, type SharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets, type EdgeInsets } from "react-native-safe-area-context";
 import type { DashboardSession } from "../api";
@@ -133,6 +133,11 @@ export function AgentSwitcherLayer() {
 // Most of the screen a card takes; its neighbours show at the sides.
 const MAX_CARD_SHARE = 0.74;
 const CARD_GAP = space.md;
+// Room above and below the cards inside their scroller, which clips: the
+// light theme's card shadow falls about 32 below a card, and cut at the card's
+// edge it drew a hard grey band. Even above and below, so the row's centre,
+// which the zoom grows about, stays the card's.
+const SHADOW_ROOM = 40;
 const HEADER = 52;
 const DOTS = 24;
 const TOOLBAR = 72;
@@ -143,15 +148,15 @@ const PRESS_SHRINK = 0.03;
 /*
  * The motion. `zoom` is 1 with a card filling the screen, 0 with the cards in
  * their row, and a little below 0 as the switcher shrinks away. Opening, the
- * chat's card comes in over the chat at full size and settles into the row
- * on iOS's drawer curve while the backdrop fills in behind it; the title and
- * toolbar follow once the cards have mostly landed. Choosing a card grows it
- * back to full size and the chat underneath takes its place.
+ * chat's card takes the chat's place at once, at full size over a solid
+ * backdrop, then settles into the row on iOS's drawer curve; the title and
+ * toolbar follow once the cards have mostly landed. Faded in instead, the
+ * card and the chat showed through each other, a step apart, for the first
+ * frames of the zoom. Choosing a card grows it back to full size and the chat
+ * underneath takes its place.
  */
 const ZOOM_OUT = { duration: 420, easing: Easing.bezier(0.32, 0.72, 0, 1) };
 const ZOOM_IN = { duration: 340, easing: Easing.bezier(0.32, 0.72, 0, 1) };
-const CARD_IN = { duration: 120, easing: Easing.out(Easing.quad) };
-const BACKDROP_IN = { duration: 200, easing: Easing.out(Easing.quad) };
 const CHROME_IN = { duration: 220, easing: Easing.out(Easing.cubic) };
 const CHROME_IN_DELAY = 180;
 const CHROME_OUT = { duration: 120, easing: Easing.in(Easing.quad) };
@@ -204,7 +209,17 @@ function SwitcherOverlay({ request, open }: { request: AgentSwitcherRequest; ope
 	const { scheme } = useThemeState();
 	const styles = useThemedStyles(makeStyles);
 	const insets = useSafeAreaInsets();
-	const { width, height } = useWindowDimensions();
+	// Its own frame, the area the chat draws in: the window can be shorter on
+	// Android, edge to edge, and a card sized from it would not line up with
+	// the chat it stands in for.
+	const window = useWindowDimensions();
+	const [frame, setFrame] = useState<{ width: number; height: number } | null>(null);
+	const width = frame?.width ?? window.width;
+	const height = frame?.height ?? window.height;
+	const onFrame = useCallback((event: LayoutChangeEvent) => {
+		const { width: w, height: h } = event.nativeEvent.layout;
+		setFrame((was) => (was && was.width === w && was.height === h ? was : { width: w, height: h }));
+	}, []);
 	const reduceMotion = useReducedMotion();
 	const { machine, config } = request;
 	const agents = useSteadyAgents(request.agents);
@@ -254,8 +269,10 @@ function SwitcherOverlay({ request, open }: { request: AgentSwitcherRequest; ope
 			shownIndex.value = at;
 			focusX.value = 0;
 			zoom.value = reduce ? 0 : 1;
-			cards.value = 0;
-			backdrop.value = 0;
+			// At full size the card covers the chat exactly: it and the backdrop
+			// behind it are on screen whole from the first frame.
+			cards.value = reduce ? 0 : 1;
+			backdrop.value = reduce ? 0 : 1;
 			chrome.value = 0;
 			requestAnimationFrame(() => {
 				if (reduce) {
@@ -264,8 +281,6 @@ function SwitcherOverlay({ request, open }: { request: AgentSwitcherRequest; ope
 					backdrop.value = withTiming(1, REDUCED, (done) => { if (done) runOnJS(settle)(); });
 					return;
 				}
-				cards.value = withTiming(1, CARD_IN);
-				backdrop.value = withTiming(1, BACKDROP_IN);
 				zoom.value = withTiming(0, ZOOM_OUT, (done) => { if (done) runOnJS(settle)(); });
 				chrome.value = withDelay(CHROME_IN_DELAY, withTiming(1, CHROME_IN));
 			});
@@ -407,6 +422,7 @@ function SwitcherOverlay({ request, open }: { request: AgentSwitcherRequest; ope
 	return (
 		<View
 			style={StyleSheet.absoluteFill}
+			onLayout={onFrame}
 			// Opening and leaving only change its touch and accessibility props; let
 			// go, the view would be flattened away on open and back on leaving, and
 			// every card under it re-hung and redrawn in the first frame of the motion.
@@ -442,7 +458,7 @@ function SwitcherOverlay({ request, open }: { request: AgentSwitcherRequest; ope
 			</Animated.View>
 			{/* Drawn hidden ahead of the tap: its loaders stay still until it opens. */}
 			<LatticeActiveContext.Provider value={open}>
-				<Animated.View style={[styles.row, { top: cardTop, height: cardHeight }, rowStyle]}>
+				<Animated.View style={[styles.row, { top: cardTop - SHADOW_ROOM, height: cardHeight + SHADOW_ROOM * 2 }, rowStyle]}>
 					<Animated.ScrollView
 						ref={scroller}
 						horizontal
@@ -453,7 +469,7 @@ function SwitcherOverlay({ request, open }: { request: AgentSwitcherRequest; ope
 						disableIntervalMomentum
 						onScroll={onScroll}
 						scrollEventThrottle={16}
-						contentContainerStyle={{ paddingHorizontal: side }}
+						contentContainerStyle={{ paddingHorizontal: side, paddingVertical: SHADOW_ROOM }}
 					>
 						{agents.map((agent, at) => (
 							<AgentCard
