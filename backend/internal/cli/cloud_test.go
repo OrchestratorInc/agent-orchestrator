@@ -366,6 +366,43 @@ func TestCloudAgentSpawnWaitsForTheSessionAndPrintsJSON(t *testing.T) {
 	}
 }
 
+// A caller retrying after an uncertain failure reuses its key, so AO Cloud
+// returns the first agent or message instead of making a second.
+func TestCloudIdempotencyKeyCanBeReused(t *testing.T) {
+	f := newCloudFixture(t)
+	f.login()
+	if _, _, err := f.run("agent", "spawn", "--harness", "codex", "--idempotency-key", "retry-1", "do it"); err != nil {
+		t.Fatal(err)
+	}
+	if req, _ := f.lastRequest(); req.Header.Get("Idempotency-Key") != "retry-1" {
+		t.Fatalf("spawn Idempotency-Key = %q, want retry-1", req.Header.Get("Idempotency-Key"))
+	}
+	if _, _, err := f.run("session", "send", "--idempotency-key", "retry-2", "sess-1", "hi"); err != nil {
+		t.Fatal(err)
+	}
+	if req, _ := f.lastRequest(); req.Header.Get("Idempotency-Key") != "retry-2" {
+		t.Fatalf("send Idempotency-Key = %q, want retry-2", req.Header.Get("Idempotency-Key"))
+	}
+}
+
+// With --json, a failed --wait still prints the ids of the agent it made.
+func TestCloudAgentSpawnWaitFailurePrintsTheIDs(t *testing.T) {
+	f := newCloudFixture(t)
+	f.login()
+	f.pollsToStart = 1 << 30 // never connects
+	out, _, err := f.run("agent", "spawn", "--harness", "codex", "--wait", "--json", "do it")
+	if err == nil || !strings.Contains(err.Error(), "not running") {
+		t.Fatalf("err = %v, want a wait timeout", err)
+	}
+	var got struct {
+		Project map[string]any `json:"project"`
+		Session map[string]any `json:"session"`
+	}
+	if jsonErr := json.Unmarshal([]byte(out), &got); jsonErr != nil || got.Project["id"] != "proj-1" || got.Session["id"] != "sess-1" {
+		t.Fatalf("stdout = %q (%v), want the created ids", out, jsonErr)
+	}
+}
+
 func TestCloudAgentSpawnNeedsAHarnessAndAPrompt(t *testing.T) {
 	f := newCloudFixture(t)
 	f.login()

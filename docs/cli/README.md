@@ -95,11 +95,18 @@ daemon, so it also runs on a VM or over SSH.
 | `ao cloud session get/send/kill <sessionId>` | Show, message or stop a cloud session. |
 
 Every command takes `--json`, `--org <org>` (for one call) and `--cloud-url`.
-The URL is `--cloud-url`, else `AO_CLOUD_URL`, else the daemon's AO Cloud
-setting, else `https://api.aoagents.dev`. The sign-in is kept in
-`cloud-cli-auth.json` (mode 0600) under the AO state dir, apart from `ao login`'s and the desktop
-app's, and is renewed automatically. It is bound to the AO Cloud it was made
-for: a command pointed at another URL is refused until you sign in there.
+`ao cloud login` signs in to `--cloud-url`, else `AO_CLOUD_URL`, else the
+daemon's AO Cloud setting, else `https://api.aoagents.dev`. The sign-in is kept
+in `cloud-cli-auth.json` (mode 0600) under the AO state dir, apart from the
+sign-ins of `ao login` and the desktop app, and is renewed automatically. Every
+other command uses the URL saved at sign-in, even if the daemon's setting
+changes later; a `--cloud-url` or `AO_CLOUD_URL` naming another AO Cloud is
+refused until you sign in there.
+
+`agent spawn` and `session send` send a new `Idempotency-Key` each run. To
+retry one safely after an unclear failure, such as a timeout, pass the same
+`--idempotency-key` both times: AO Cloud returns the first result instead of
+starting a second agent or sending the message twice.
 
 ### Report a problem
 

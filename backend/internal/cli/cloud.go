@@ -372,11 +372,22 @@ func newCloudOrgCommand(ctx *commandContext, flags *cloudFlags) *cobra.Command {
 	return cmd
 }
 
+// idempotencyKeyHelp documents --idempotency-key on commands that create.
+const idempotencyKeyHelp = "Idempotency key for this request (default: a new UUID). Reuse the same key to retry safely: AO Cloud returns the first result instead of acting twice"
+
+// idempotencyKeyOrNew returns the caller's key, or a new one for this call.
+func idempotencyKeyOrNew(key string) string {
+	if key = strings.TrimSpace(key); key != "" {
+		return key
+	}
+	return uuid.NewString()
+}
+
 // --- agent spawn ---------------------------------------------------------
 
 type cloudSpawnOptions struct {
-	harness, model, effort, name, approvalMode, provider string
-	wait                                                 bool
+	harness, model, effort, name, approvalMode, provider, idempotencyKey string
+	wait                                                                 bool
 }
 
 func newCloudAgentCommand(ctx *commandContext, flags *cloudFlags) *cobra.Command {
@@ -406,6 +417,7 @@ func newCloudAgentCommand(ctx *commandContext, flags *cloudFlags) *cobra.Command
 	spawn.Flags().StringVar(&opts.approvalMode, "approval-mode", "", "Approval mode: default, accept-edits, auto or bypass-permissions")
 	spawn.Flags().StringVar(&opts.provider, "provider", "", "Sandbox provider (default: the organization's default)")
 	spawn.Flags().BoolVar(&opts.wait, "wait", false, "Wait until the session's sandbox is running")
+	spawn.Flags().StringVar(&opts.idempotencyKey, "idempotency-key", "", idempotencyKeyHelp)
 	_ = spawn.MarkFlagRequired("harness")
 	cmd.AddCommand(spawn)
 	return cmd
@@ -448,7 +460,7 @@ func (c *commandContext) runCloudAgentSpawn(ctx context.Context, out io.Writer, 
 		ApprovalMode:    strings.TrimSpace(opts.approvalMode),
 		Provider:        strings.TrimSpace(opts.provider),
 	}
-	created, err := conn.client.CreateStandaloneAgent(ctx, conn.orgID, uuid.NewString(), input)
+	created, err := conn.client.CreateStandaloneAgent(ctx, conn.orgID, idempotencyKeyOrNew(opts.idempotencyKey), input)
 	if err != nil {
 		return cloudCallError(err)
 	}
@@ -463,6 +475,10 @@ func (c *commandContext) runCloudAgentSpawn(ctx context.Context, out io.Writer, 
 		}
 		session, err := c.waitForCloudSession(ctx, conn, created.Session.ID)
 		if err != nil {
+			// The agent exists; a script still needs its ids.
+			if flags.json {
+				_ = writeJSON(out, created)
+			}
 			return err
 		}
 		created.Session = session
@@ -568,7 +584,8 @@ func newCloudSessionCommand(ctx *commandContext, flags *cloudFlags) *cobra.Comma
 		},
 	})
 
-	cmd.AddCommand(&cobra.Command{
+	var sendKey string
+	send := &cobra.Command{
 		Use:   "send <sessionId> <message>",
 		Short: "Send a message to a cloud session",
 		Long:  "Send a message to a cloud session. The message is the rest of the command line.",
@@ -583,7 +600,7 @@ func newCloudSessionCommand(ctx *commandContext, flags *cloudFlags) *cobra.Comma
 				return err
 			}
 			sessionID := strings.TrimSpace(args[0])
-			event, err := conn.client.SendMessage(cmd.Context(), conn.orgID, sessionID, uuid.NewString(), cloudapi.MessageInput{Text: text})
+			event, err := conn.client.SendMessage(cmd.Context(), conn.orgID, sessionID, idempotencyKeyOrNew(sendKey), cloudapi.MessageInput{Text: text})
 			if err != nil {
 				return cloudCallError(err)
 			}
@@ -593,7 +610,9 @@ func newCloudSessionCommand(ctx *commandContext, flags *cloudFlags) *cobra.Comma
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Sent to %s.\n", sessionID)
 			return err
 		},
-	})
+	}
+	send.Flags().StringVar(&sendKey, "idempotency-key", "", idempotencyKeyHelp)
+	cmd.AddCommand(send)
 
 	cmd.AddCommand(&cobra.Command{
 		Use:   "kill <sessionId>",
