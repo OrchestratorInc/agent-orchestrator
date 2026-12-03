@@ -74,6 +74,7 @@ const shellMocks = vi.hoisted(() => {
 		}),
 		resolveQuitConfirm: vi.fn(),
 		reportSessionsShown: vi.fn(),
+		shellShown: vi.fn(),
 		onNewShellTerminalShortcut: vi.fn((listener: () => void) => {
 			state.newShellTerminalListener = listener;
 			return vi.fn();
@@ -179,6 +180,9 @@ vi.mock("../lib/bridge", () => ({
 			onNewSessionShortcut: shellMocks.onNewSessionShortcut,
 			onKeyboardShortcutsHelp: shellMocks.onKeyboardShortcutsHelp,
 			onQuitConfirmRequest: shellMocks.onQuitConfirmRequest,
+			onExitFeedbackRequest: () => () => undefined,
+			onExitFeedbackSecondClose: () => () => undefined,
+			reportExitFeedback: () => undefined,
 			resolveQuitConfirm: shellMocks.resolveQuitConfirm,
 			reportSessionsShown: shellMocks.reportSessionsShown,
 			onNewShellTerminalShortcut: shellMocks.onNewShellTerminalShortcut,
@@ -201,6 +205,7 @@ vi.mock("../lib/bridge", () => ({
 			onOpenSession: () => () => undefined,
 		},
 		remotes: { list: shellMocks.listRemoteHosts },
+		updates: { shellShown: shellMocks.shellShown },
 	},
 }));
 
@@ -209,6 +214,9 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspacePolling: () => undefined,
 	useRemoteWorkspaces: () => ({ data: shellMocks.state.remoteWorkspaces, failedHostIds: shellMocks.state.remoteFailedHostIds, loadedProjectHostIds: shellMocks.state.remoteLoadedProjectHostIds, loadedSessionHostIds: shellMocks.state.remoteLoadedSessionHostIds }),
 	useWorkspaceTraySessions: () => ({ data: [] }),
+	useWorkspaceScope: () => ({ data: undefined }),
+	useCloudProjectsQuery: () => ({ data: undefined }),
+	useCloudSessionsQuery: () => ({ data: undefined }),
 	workspaceQueryKey: ["workspaces"],
 	remoteWorkspaceQueryKey: (hostId: string) => ["remote-workspaces", hostId],
 	remoteProjectsQueryKey: (hostId: string) => ["remote-workspaces", hostId, "projects"],
@@ -363,10 +371,10 @@ vi.mock("../lib/shell-context", () => ({
 		return children;
 	},
 }));
-// First-run onboarding and the guided tour after it load their own queries;
+// First-run onboarding and the funnel after it load their own queries;
 // this harness has no query provider and doesn't exercise them.
 vi.mock("../components/onboarding/FirstRunOnboarding", () => ({ FirstRunOnboarding: () => null }));
-vi.mock("../components/onboarding/GuidedTour", () => ({ GuidedTour: () => null }));
+vi.mock("../components/onboarding/FirstTaskFunnel", () => ({ FirstTaskFunnel: () => null }));
 vi.mock("../components/ui/sidebar", () => ({
 	SidebarProvider: ({ children, open }: PropsWithChildren<{ open?: boolean }>) => (
 		<div data-open={open ? "true" : "false"} data-testid="sidebar-provider">
@@ -579,6 +587,14 @@ describe("shell workspace startup", () => {
 		expect(screen.getByTestId("daemon-startup-loader")).toBeInTheDocument();
 		await new Promise((resolve) => setTimeout(resolve, 100));
 		expect(shellMocks.reportSessionsShown).not.toHaveBeenCalled();
+	});
+
+	it("acknowledges an update restart while the startup loader is up", async () => {
+		shellMocks.shellShown.mockClear();
+		shellMocks.state.daemonStatus = { state: "starting", port: 4777 };
+		await renderShell();
+		expect(screen.getByTestId("daemon-startup-loader")).toBeInTheDocument();
+		expect(shellMocks.shellShown).toHaveBeenCalledTimes(1);
 	});
 
 	it("opens the shared Project settings dialog for the selected remote host", async () => {

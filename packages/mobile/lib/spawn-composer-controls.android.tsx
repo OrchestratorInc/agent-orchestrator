@@ -48,9 +48,6 @@ export function SpawnComposerControls({
 	projects,
 	projectId,
 	onSelectProject,
-	accounts = [],
-	accountId,
-	onSelectAccount,
 	agents,
 	harness,
 	agentModels,
@@ -93,7 +90,6 @@ export function SpawnComposerControls({
 	const selectedProject = projects.find((project) => project.id === projectId);
 	const hostLabel = hosts.find((host) => host.id === hostId)?.label ?? "Choose machine";
 	const projectLabel = selectedProject?.label ?? "Choose project";
-	const accountLabel = accounts.find((account) => account.id === accountId)?.label ?? "Default account";
 	const harnessLabel = agents.find((agent) => agent.id === harness)?.label ?? "Choose harness";
 	// The model the task runs: the one picked or pinned, else the catalog's own
 	// default by name, and the agent's name only when the catalog names none.
@@ -134,18 +130,6 @@ export function SpawnComposerControls({
 						onSelect={choose(projectId, onSelectProject)}
 						testTag="spawn-project"
 					/>
-					{accounts.length > 1 && onSelectAccount ? (
-						<SelectorMenu
-							{...menu("account")}
-							label={accountLabel}
-							accessibilityLabel={`Account, ${accountLabel}`}
-							leading={<Icon source={materialDrawable("account_circle")} size={iconSize.lg} tint={t.textSecondary} />}
-							options={accounts}
-							selectedId={accountId ?? null}
-							onSelect={choose(accountId ?? null, onSelectAccount)}
-							testTag="spawn-account"
-						/>
-					) : null}
 				</Column>
 			</Host>
 

@@ -1,5 +1,6 @@
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { StyleSheet, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from "react-native";
+import { KeyboardGestureArea } from "react-native-keyboard-controller";
 import { KeyboardFollower } from "./KeyboardFollower";
 import { KeyboardMotionScope } from "./keyboardMotion";
 import type { useChatKeyboard } from "./useChatKeyboard";
@@ -21,7 +22,7 @@ import type { useChatKeyboard } from "./useChatKeyboard";
  * trusted (Android's `floatingRootStyle`); otherwise it is the content's own
  * to keep clear of the composer.
  */
-export function FloatingComposerLayout({ keyboard, style, content, composer, riding, overlay, onComposerLayout }: {
+export function FloatingComposerLayout({ keyboard, style, content, composer, riding, overlay, onComposerLayout, gestureArea }: {
 	keyboard: Pick<ReturnType<typeof useChatKeyboard>, "floatingRootStyle" | "composerLift">;
 	style?: StyleProp<ViewStyle>;
 	content: ReactNode;
@@ -34,11 +35,20 @@ export function FloatingComposerLayout({ keyboard, style, content, composer, rid
 	/** Drawn over the composer, outside its follower (a Cloud session's switch card). */
 	overlay?: ReactNode;
 	onComposerLayout?: (event: LayoutChangeEvent) => void;
+	/**
+	 * Lets a drag down the content that reaches the keyboard move it with the
+	 * finger (the chat's). The composer stays outside the area, so a drag on a
+	 * long draft scrolls it and leaves the keyboard alone. Below Android 11
+	 * keyboard-controller renders the area's children alone, without its style,
+	 * so the content's root is the view inside it.
+	 */
+	gestureArea?: Omit<ComponentProps<typeof KeyboardGestureArea>, "style" | "children">;
 }) {
+	const root = <View style={[styles.screen, keyboard.floatingRootStyle]}>{content}</View>;
 	return (
 		<KeyboardMotionScope>
 			<View style={[styles.screen, style]}>
-				<View style={[styles.screen, keyboard.floatingRootStyle]}>{content}</View>
+				{gestureArea ? <KeyboardGestureArea style={styles.screen} {...gestureArea}>{root}</KeyboardGestureArea> : root}
 				<KeyboardFollower lift={keyboard.composerLift} style={styles.floating} onLayout={onComposerLayout}>{composer}</KeyboardFollower>
 				{riding ? <KeyboardFollower lift={keyboard.composerLift} style={StyleSheet.absoluteFill}>{riding}</KeyboardFollower> : null}
 				{overlay}

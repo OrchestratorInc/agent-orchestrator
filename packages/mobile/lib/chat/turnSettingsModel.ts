@@ -350,18 +350,24 @@ function isPermissionRow(row: TurnSettingRow): boolean {
 }
 
 /**
- * A provider option as a row. `followsAgentModel`: no model was picked in AO
- * (the daemon saves every pick), so a model row ticks the agent's own choice
- * even while the provider reports the model that resolves to. Claude Code
- * reports "opus" for a session nobody pointed at Opus when its own settings
- * name it. A choice folded into another (one model under two ids) ticks the
- * one that stands for it.
+ * A provider option as a row. The ticked choice is the one the provider
+ * reports, which is also the one the capsule names; a choice folded into
+ * another (one model under two ids) ticks the one that stands for it.
+ * `followsAgentModel`: no model was picked in AO (the daemon saves every
+ * pick), so when the reported model is none of the choices, the model row
+ * ticks the agent's own choice rather than nothing. A reported model the
+ * agent's own choice resolves to was folded into it already (see
+ * `resolveDefaultChoices`). One it does not resolve to keeps its own tick:
+ * Claude Code runs Opus when its own settings name it, whatever the account's
+ * default, and ticking the default then named another model than the capsule
+ * (#9295). Same as desktop.
  */
 function providerRow(option: ChatConfigOption, kind: ProviderTurnControlKind, followsAgentModel: boolean): TurnSettingRow {
-	const follows = followsAgentModel && kind === "model" && option.choices.some((choice) => choice.value === "default");
+	const model = kind === "model";
 	const current = option.currentValue;
 	const stands = (choice: ChatConfigChoice) => choice.value === current || Boolean(current && aliasesOf(choice).includes(current));
 	const selected = option.choices.find(stands);
+	const follows = followsAgentModel && model && !selected && option.choices.some((choice) => choice.value === "default");
 	return {
 		id: `option:${option.id}`,
 		label: option.name,

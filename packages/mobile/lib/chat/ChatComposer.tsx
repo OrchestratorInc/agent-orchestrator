@@ -26,7 +26,7 @@ import { Button } from "../ui";
 import { useReducedMotion } from "../useReducedMotion";
 import { DictationField } from "../voice/DictationField";
 import { useVoiceInput } from "../voice/useVoiceInput";
-import { activeTurn, type ChatConfigOption, type ChatExcerpt, type ChatImage, type ChatModel, type ChatResource, type ChatSkill, type ConversationSnapshot, type TurnSettings } from "./types";
+import { activeTurn, sendWaitsInQueue, type ChatConfigOption, type ChatExcerpt, type ChatImage, type ChatModel, type ChatResource, type ChatSkill, type ConversationSnapshot, type TurnSettings } from "./types";
 import {
 	findComposerSuggestion,
 	rankComposerCatalog,
@@ -46,6 +46,9 @@ import { EffortSliderHost } from "../effort-slider-host";
 import { effortGaugeToggles } from "../effort-gauge";
 import { ModelWheelHost } from "../model-wheel";
 import { PermissionPickerHost } from "../permission-picker";
+import { PullRequestPickerOverlay } from "../pull-request-picker";
+import type { SessionPullRequests } from "../sessionPullRequests";
+import { usePullRequestPickerOpen } from "../usePullRequestPicker";
 import { useChatEffort } from "./useChatEffort";
 import { isSentDraft, ULTRACODE_HARNESS, ultracodeKey, withUltracode } from "./ultracode";
 import { useChatModelWheel } from "./useChatModelWheel";
@@ -60,7 +63,7 @@ import type { RequestDockModel } from "./requestDockModel";
 import { createRequestGate } from "./requestGate";
 import { queuedConversationMessages } from "./timelineModel";
 import { userFacingError } from "../connectionError";
-import type { DashboardPR, SessionPRSummary } from "../api";
+import type { DashboardPR } from "../api";
 import { PRChipContent, prChipAccessibilityLabel } from "./PRChip";
 import { decodeResponseDraft, encodeResponseDraft, responseReplyText, responseExcerpts, isChatExcerpt, type ResponseQuote, type ResponseQuoteRequest } from "./responseQuotes";
 import { afterDraftWrites } from "./pendingSend";
@@ -109,6 +112,23 @@ const OPEN_FIELD_INSET = space.xs;
 // The waveform's inset from the pill's leading edge while the mic is open.
 const DICTATION_INSET = space.md;
 
+/**
+ * Plain sends in flight, by draft key: the text each emptied from its field.
+ * A composer opened on the same conversation while one is in flight (the
+ * person left and came back) must not load that text as a draft, nor save
+ * its own empty field over the stored copy; if the send fails, the text goes
+ * back into whichever composer is open.
+ */
+const sendsInFlight = new Map<string, string>();
+const failedSendListeners = new Map<string, Set<(text: string) => void>>();
+/** Whether a failed send left a record the daemon may already hold (useConversation's `deliver`). */
+function deliveryUncertain(cause: unknown): boolean {
+	return typeof cause === "object" && cause !== null && (cause as { deliveryUncertain?: unknown }).deliveryUncertain === true;
+}
+function sendFailed(draftKey: string, text: string) {
+	for (const listener of [...(failedSendListeners.get(draftKey) ?? [])]) listener(text);
+}
+
 /** The chat's composer, sharing the screen's keyboard handler when there is one (see KeyboardMotionScope). */
 export function ChatComposer(props: ComponentProps<typeof Composer>) {
 	return <KeyboardMotionScope><Composer {...props} /></KeyboardMotionScope>;
@@ -117,9 +137,9 @@ export function ChatComposer(props: ComponentProps<typeof Composer>) {
 function Composer({
 	quoteRequest,
 	onQuoteHandled,
-	reviewPR,
-	reviewPRSummary,
-	onOpenReview,
+	pullRequests,
+	onOpenPullRequest,
+	pullRequestListRequest,
 	onExpandedChange,
 	sessionId,
 	config,
@@ -141,6 +161,8 @@ function Composer({
 	onSend,
 	onAcknowledgeSend,
 	completedRetry,
+	discardedSend,
+	onSendStart,
 	onSteer,
 	onPromoteQueuedTurn,
 	onCancelQueuedTurn,
@@ -168,10 +190,12 @@ function Composer({
 }: {
 	quoteRequest?: ResponseQuoteRequest;
 	onQuoteHandled?(id: string): void;
-	reviewPR?: DashboardPR;
-	reviewPRSummary?: SessionPRSummary;
-	/** Opens the PR's review, from its chip. */
-	onOpenReview?(): void;
+	/** Every PR the session raised, for its chip and the list the chip opens. */
+	pullRequests?: SessionPullRequests;
+	/** Opens one PR's review: the chip's with one PR, a picked row's with several. */
+	onOpenPullRequest?(pr: DashboardPR): void;
+	/** Bumped by the screen (its ⋯ menu) to open the PR list; the first value opens nothing. */
+	pullRequestListRequest?: number;
 	/** Told as the pill opens and closes, so the screen can clear what floats over it. */
 	onExpandedChange?(expanded: boolean): void;
 	sessionId: string;
@@ -198,12 +222,27 @@ function Composer({
 	onSend(text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], typed?: string): Promise<string>;
 	onAcknowledgeSend(id: string): Promise<void>;
 	completedRetry?: { id: string; draftText: string };
+	/**
+	 * A send whose delivery was uncertain, discarded from its banner: its text
+	 * comes back to the field (see `deliveryUncertain`).
+	 */
+	discardedSend?: { id: string; text: string };
+	/**
+	 * Told just before a send or steer goes out whether it closes the keyboard
+	 * (the send button does; Return on a hardware keyboard keeps it), so the
+	 * timeline lays the message out for the keyboard's resting state.
+	 */
+	onSendStart?(closesKeyboard: boolean): void;
 	onSteer(text: string, typed?: string): Promise<string>;
 	/** Steers with a queued message. Left out where the host can't, which hides the action. */
 	onPromoteQueuedTurn?(turnId: string): Promise<void>;
 	/** Deletes a queued message. Left out where the host can't, which hides the action. */
 	onCancelQueuedTurn?(turnId: string): Promise<void>;
-	onInterrupt(): void;
+	/**
+	 * Stops the turn under way. Left out while the host has no turn it can stop
+	 * (a Cloud message no worker has taken yet), which hides Stop.
+	 */
+	onInterrupt?(): void;
 	onSettings(settings: TurnSettings): Promise<void>;
 	onConfigOption(id: string, value: { value: string } | { enabled: boolean }): Promise<ChatConfigOption[]>;
 	/** The model menu's other agents; choosing one's model switches the session's agent. */
@@ -260,7 +299,6 @@ function Composer({
 	// The keyboard's own progress, 0 closed to 1 open. This is the same value the
 	// keyboard is animating with, so the dock moves in lockstep with it.
 	const keyboard = useReanimatedKeyboardAnimation();
-	const reviewPromptAvailable = Boolean(reviewPR && onOpenReview);
 	// Every docked composer rides the keyboard the same way (see composerDock).
 	const dockRise = useComposerDockRise(restingInset, dockRiseOverride);
 	const [text, setText] = useState("");
@@ -288,6 +326,8 @@ function Composer({
 	const [cancellingQueuedTurnId, setCancellingQueuedTurnId] = useState<string>();
 	const [hiddenQueuedTurnIds, setHiddenQueuedTurnIds] = useState<Set<string>>(() => new Set());
 	const active = Boolean(activeTurn(snapshot));
+	// A send now would wait in the queue: nothing shows it until the daemon has it.
+	const sendWaits = sendWaitsInQueue(snapshot);
 	const queuedMessages = useMemo(() => queuedConversationMessages(snapshot, openingTurnId), [openingTurnId, snapshot]);
 	const visibleQueuedMessages = useMemo(() => queuedMessages.filter((entry) => !hiddenQueuedTurnIds.has(entry.turnId)), [hiddenQueuedTurnIds, queuedMessages]);
 	// Absent below 70%: a permanent token gauge is chrome nobody reads.
@@ -352,7 +392,7 @@ function Composer({
 	const held = !dictating && (keyboardSend.holding || hasDraft || attachments.length > 0);
 	const heldOpen = useSharedValue(held);
 	useEffect(() => { heldOpen.value = held; }, [held, heldOpen]);
-	const primaryAction = composerPrimaryAction({ active, hasDraft, hasAttachments: attachments.length > 0 });
+	const primaryAction = composerPrimaryAction({ stoppable: active && Boolean(onInterrupt), hasDraft, hasAttachments: attachments.length > 0 });
 	const steerEligible = Boolean(canSteer && hasDraft && attachments.length === 0 && quotes.length === 0);
 	const deliveryPresentation = composerDeliveryPresentation({ active, canSteer: Boolean(canSteer && quotes.length === 0), hasDraft, hasAttachments: attachments.length > 0, hasQueued: visibleQueuedMessages.length > 0 });
 	const stopped = snapshot.controller.state === "stopped";
@@ -391,17 +431,43 @@ function Composer({
 			.then((value) => {
 				if (!mounted) return;
 				const draft = decodeResponseDraft(value);
+				// The stored copy of a send still in flight is not a draft (see `sendsInFlight`).
+				const text = draft.text === sendsInFlight.get(draftKey) ? "" : draft.text;
 				// Text typed before the read finished wins, and so does its caret.
 				if (!latestText.current) setCursor(undefined);
-				setText((current) => current || draft.text);
+				setText((current) => current || text);
 				setQuotes((current) => [...draft.quotes.filter((quote) => !current.some((item) => item.id === quote.id)), ...current]);
 			})
 			.catch(() => {})
 			.finally(() => { if (mounted) setDraftLoaded(true); });
 		return () => { mounted = false; };
 	}, [draftKey]);
+	// A send this conversation's composer made, in this one or one since closed, failed: its text comes back.
 	useEffect(() => {
+		if (!draftKey) return;
+		const restore = (sent: string) => {
+			if (latestText.current) return;
+			latestText.current = sent;
+			setText(sent);
+		};
+		const listeners = failedSendListeners.get(draftKey) ?? new Set();
+		failedSendListeners.set(draftKey, listeners);
+		listeners.add(restore);
+		return () => {
+			listeners.delete(restore);
+			if (!listeners.size) failedSendListeners.delete(draftKey);
+		};
+	}, [draftKey]);
+	// Whether the field has held anything since a send emptied it (or since it opened).
+	const heldSinceSend = useRef(false);
+	useEffect(() => {
+		if (text || quotes.length) heldSinceSend.current = true;
 		if (!draftKey || !draftLoaded) return;
+		// The field emptied by a send in flight is not a draft: saving it would
+		// drop the stored message, and a send that then fails with the
+		// conversation closed would leave nothing to restore. The send removes it
+		// once it lands. A draft typed since and cleared again is saved as cleared.
+		if (sendsInFlight.has(draftKey) && !text && quotes.length === 0 && !heldSinceSend.current) return;
 		draftTimer.current = setTimeout(() => {
 			const value = encodeResponseDraft(text, quotes);
 			void afterDraftWrites(draftKey, () => value ? AsyncStorage.setItem(draftKey, value) : AsyncStorage.removeItem(draftKey)).catch(() => {});
@@ -428,6 +494,16 @@ function Composer({
 			await onAcknowledgeSend(completedRetry.id);
 		})().catch((cause) => setLocalError(userFacingError(cause)));
 	}, [completedRetry, draftKey, onAcknowledgeSend, clearAttachments]);
+	// Discarding an uncertain send from its banner gives its text back to edit,
+	// unless something was typed since.
+	const restoredDiscard = useRef<string | undefined>(undefined);
+	useEffect(() => {
+		if (!discardedSend || restoredDiscard.current === discardedSend.id) return;
+		restoredDiscard.current = discardedSend.id;
+		if (latestText.current || latestQuotes.current.length) return;
+		latestText.current = discardedSend.text;
+		setText(discardedSend.text);
+	}, [discardedSend]);
 
 
 	// Whether a send can start now. Hardware Return is taken only then; otherwise it
@@ -456,10 +532,24 @@ function Composer({
 		// straight after, as at a desk.
 		if (from === "keyboard") keyboardSend.begin();
 		else Keyboard.dismiss();
+		onSendStart?.(from !== "keyboard");
 		setLocalError(undefined);
 		dismissAttachmentNotice();
 		setSubmitting(true);
 		if (draftTimer.current) clearTimeout(draftTimer.current);
+		const route = composerDeliveryRoute(intent, steerEligible);
+		// A plain message leaves the field the moment it is sent, as the
+		// conversation shows it at once (ChatTimeline's optimistic message); a send
+		// that fails puts it back. One with files or quotes stays until it lands,
+		// and so does one that waits in the queue, which nothing shows until then.
+		const clearedAtSend = attachments.length === 0 && quotes.length === 0 && (route === "steer" || !sendWaits);
+		if (clearedAtSend) {
+			if (draftKey) sendsInFlight.set(draftKey, text);
+			heldSinceSend.current = false;
+			latestText.current = "";
+			setText("");
+			setCursor(undefined);
+		}
 		try {
 			// Submission cancels the debounce; persist before a preflight can reject.
 			if (draftKey) {
@@ -468,7 +558,6 @@ function Composer({
 			const excerpts = responseExcerpts(quotes);
 			const images = attachments.filter((item): item is Extract<Attachment, { kind: "image" }> => item.kind === "image").map((item) => item.image);
 			const resources = attachments.filter((item): item is Extract<Attachment, { kind: "resource" }> => item.kind === "resource").map((item) => item.resource);
-			const route = composerDeliveryRoute(intent, steerEligible);
 			// With Ultracode's prefix added, the draft as typed goes too: a retry's
 			// completion matches the composer against it, exactly.
 			// Ultracode is Claude Code's. A send that switches the chat goes to the
@@ -492,11 +581,16 @@ function Composer({
 			if (draftKey) {
 				const current = latestText.current;
 				const currentQuotes = latestQuotes.current;
-				const unchanged = current === text && currentQuotes === quotes;
-				await afterDraftWrites(draftKey, () => unchanged ? AsyncStorage.removeItem(draftKey) : AsyncStorage.setItem(draftKey, encodeResponseDraft(current, currentQuotes)));
+				const unchanged = (clearedAtSend ? current === "" : current === text) && currentQuotes === quotes;
+				const sentDraft = encodeResponseDraft(text, quotes);
+				await afterDraftWrites(draftKey, async () => {
+					if (!unchanged) return AsyncStorage.setItem(draftKey, encodeResponseDraft(current, currentQuotes));
+					// Only the sent copy: a composer opened since may have saved a new draft.
+					if (!clearedAtSend || await AsyncStorage.getItem(draftKey) === sentDraft) await AsyncStorage.removeItem(draftKey);
+				});
 			}
 			await onAcknowledgeSend(id);
-			if (latestText.current === text && latestQuotes.current === quotes) {
+			if (!clearedAtSend && latestText.current === text && latestQuotes.current === quotes) {
 				latestText.current = "";
 				setText("");
 				latestQuotes.current = [];
@@ -505,10 +599,33 @@ function Composer({
 			forgetComposerAttachments(sentKey, sent);
 			haptics.success();
 		} catch (cause) {
+			// A send the daemon may have taken stays with its banner, whose Retry
+			// resends it under the same key and whose Discard gives the text back.
+			// Restoring it here as well offered a second way to send it, and one
+			// sent from the field after a Discard could arrive twice.
+			if (clearedAtSend && deliveryUncertain(cause)) {
+				if (draftKey) {
+					const sentDraft = encodeResponseDraft(text, quotes);
+					await afterDraftWrites(draftKey, async () => {
+						if (await AsyncStorage.getItem(draftKey) === sentDraft) await AsyncStorage.removeItem(draftKey);
+					}).catch(() => {});
+				}
+			} else if (clearedAtSend && draftKey) {
+				// Unless something new was typed meanwhile; a composer opened since gets it instead.
+				// Only this send's entry: a composer opened since may have one in flight.
+				if (sendsInFlight.get(draftKey) === text) sendsInFlight.delete(draftKey);
+				sendFailed(draftKey, text);
+			} else if (clearedAtSend && latestText.current === "") {
+				latestText.current = text;
+				setText(text);
+			}
 			setLocalError(userFacingError(cause));
 			haptics.error();
-		} finally { setSubmitting(false); }
-	}, [text, quotes, attachments, steerEligible, onSteer, onSend, onAcknowledgeSend, draftKey, canSubmit, keyboardSend.begin, attachmentKey, dismissAttachmentNotice, cloud]);
+		} finally {
+			if (clearedAtSend && draftKey && sendsInFlight.get(draftKey) === text) sendsInFlight.delete(draftKey);
+			setSubmitting(false);
+		}
+	}, [text, quotes, attachments, steerEligible, sendWaits, onSteer, onSend, onSendStart, onAcknowledgeSend, draftKey, canSubmit, keyboardSend.begin, attachmentKey, dismissAttachmentNotice, cloud]);
 
 	// Pasting is a way to attach too, so it follows the same gate as the menu.
 	const pasteLayout = useImagePaste(stopped || submitting || attachmentsUnavailable ? null : (assets, overflow) => {
@@ -690,13 +807,49 @@ function Composer({
 	// A picker opened with the keyboard down brings it up with it (useKeysWithPickers).
 	useKeysWithPickers(inputRef, [effort.slider, permissions.slider, modelWheel.slider]);
 	const overlays = useMemo(() => [effort.slider, permissions.slider, modelWheel.slider], [effort.slider, permissions.slider, modelWheel.slider]);
-	// Typing is a tap outside the slider and the picker that the keyboard, not
-	// the app, hears.
+	// The PR list floats over the composer as the pickers do; each closes the others.
+	const prList = usePullRequestPickerOpen(onOpenPullRequest ? pullRequests?.rows.length ?? 0 : 0, Boolean(requestCard));
+	// The pill's height for the PR list, read when it opens and as the pill
+	// changes while it is up.
+	const latestPillHeight = useRef(0);
+	const [pillHeight, setPillHeight] = useState<number>();
+	useEffect(() => { if (prList.open) setPillHeight(latestPillHeight.current); }, [prList.open]);
+	// Typing is a tap outside the slider, the pickers and the list that the
+	// keyboard, not the app, hears.
 	const closeEffort = effort.close;
 	const closePermissions = permissions.close;
+	const closePRList = prList.close;
 	useEffect(() => { closeEffort(); closePermissions(); }, [text, closeEffort, closePermissions]);
+	useEffect(() => { closePRList(); }, [text, closePRList]);
+	const { show: showPRList } = prList;
+	// The slider and the picker open through their switches: the PR list goes as either does.
+	useEffect(() => effort.slider.subscribe(() => { if (effort.slider.isOpen()) closePRList(); }), [effort.slider, closePRList]);
+	useEffect(() => permissions.slider.subscribe(() => { if (permissions.slider.isOpen()) closePRList(); }), [permissions.slider, closePRList]);
+	useEffect(() => modelWheel.slider.subscribe(() => { if (modelWheel.slider.isOpen()) closePRList(); }), [modelWheel.slider, closePRList]);
+	const openPullRequests = () => {
+		if (!pullRequests || !onOpenPullRequest) return;
+		if (pullRequests.rows.length < 2) return onOpenPullRequest(pullRequests.lead);
+		// The keyboard closing is not a tap outside: the list stays up as it goes.
+		Keyboard.dismiss();
+		closeEffort();
+		closePermissions();
+		modelWheel.slider.setOpen(false);
+		showPRList();
+	};
+	// The screen's ⋯ menu asks for the list by bumping the request; the value it
+	// starts at asks for nothing. Each request is consumed as it is handled, so
+	// the PRs or the busy state changing later (a new showPRList) never replays it.
+	const handledListRequest = useRef(pullRequestListRequest);
+	useEffect(() => {
+		if (pullRequestListRequest === undefined || pullRequestListRequest === handledListRequest.current) return;
+		handledListRequest.current = pullRequestListRequest;
+		closeEffort();
+		closePermissions();
+		modelWheel.slider.setOpen(false);
+		showPRList();
+	}, [pullRequestListRequest, closeEffort, closePermissions, modelWheel.slider, showPRList]);
 	const placeholder = stopped ? "Agent is stopped" : startingAgentName ? `${startingAgentName} is starting…` : deliveryPresentation.placeholder;
-	const activeReviewPR = reviewPromptAvailable ? reviewPR : undefined;
+	const prChip = pullRequests && onOpenPullRequest ? pullRequests : undefined;
 	const sendBlocked = Boolean(disabled || stopped || pending || submitting || (draftKey && !draftLoaded));
 	const nothingToSend = !hasDraft && attachments.length === 0;
 	// A full touch target around a compact tinted disc, so the controls row keeps
@@ -724,7 +877,7 @@ function Composer({
 	// keyboard: the card stays open while the mic is.
 	const primary = listening ? "stopDictation" : transcribing ? "transcribing" : primaryAction === "stop" ? "stopTurn" : nothingToSend && canDictate ? "dictate" : "send";
 	const roundButton = primary === "stopTurn"
-		? <Pressable accessibilityRole="button" accessibilityLabel="Stop turn" accessibilityState={{ busy: interrupting, disabled: disabled || interrupting }} disabled={disabled || interrupting} android_ripple={buttonFeedback.android_ripple} onPress={() => { haptics.tap(); void onInterrupt(); }} style={({ pressed }) => [styles.roundTarget, pressed && buttonFeedback.pressed, (disabled || interrupting) && styles.inactive]}><View style={[styles.roundDisc, styles.roundStop]}>{interrupting ? <ActivityIndicator size="small" color={t.textPrimary} /> : <AppSymbol name="stop" size={iconSize.xs} weight="bold" color={t.textPrimary} />}</View></Pressable>
+		? <Pressable accessibilityRole="button" accessibilityLabel="Stop turn" accessibilityState={{ busy: interrupting, disabled: disabled || interrupting }} disabled={disabled || interrupting} android_ripple={buttonFeedback.android_ripple} onPress={() => { haptics.tap(); onInterrupt?.(); }} style={({ pressed }) => [styles.roundTarget, pressed && buttonFeedback.pressed, (disabled || interrupting) && styles.inactive]}><View style={[styles.roundDisc, styles.roundStop]}>{interrupting ? <ActivityIndicator size="small" color={t.textPrimary} /> : <AppSymbol name="stop" size={iconSize.xs} weight="bold" color={t.textPrimary} />}</View></Pressable>
 		: primary === "send"
 			? <Pressable accessibilityRole="button" accessibilityLabel={active ? "Queue message" : "Send message"} accessibilityState={{ disabled: sendBlocked }} disabled={sendBlocked || nothingToSend} android_ripple={sendFeedback.android_ripple} onPress={() => void submit("send")} style={({ pressed }) => [styles.roundTarget, pressed && sendFeedback.pressed, (sendBlocked || nothingToSend) && styles.inactive]}><View style={[styles.roundDisc, styles.roundAccent]}>{pending || submitting ? <ActivityIndicator size="small" color={t.onAccent} /> : <AppSymbol name="send" size={iconSize.sm} weight="bold" color={t.onAccent} />}</View></Pressable>
 			: <Pressable
@@ -824,7 +977,7 @@ function Composer({
 	// The session's state as chips over the composer, open or not: the account's
 	// quota once that matters, its PR, what it changed, the device it holds, and
 	// how full the context is once that matters.
-	const chips = activeReviewPR || changes || device || contextMeter || quotaChip ? <Animated.View entering={FadeIn.duration(COMPOSER_FADE_MS)} exiting={FadeOut.duration(COMPOSER_FADE_MS)}>
+	const chips = prChip || changes || device || contextMeter || quotaChip ? <Animated.View entering={FadeIn.duration(COMPOSER_FADE_MS)} exiting={FadeOut.duration(COMPOSER_FADE_MS)}>
 		<ScrollView key={fieldSize.fontScale} horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.chips}>
 			{/* First: the row scrolls with no indicator, and this is the only quota
 			    warning, so it must not start off screen behind the PR and changes chips. */}
@@ -832,8 +985,8 @@ function Composer({
 				<AppSymbol name="warning" size={iconSize.xs} color={quotaChip.severity === "critical" ? t.red : t.amber} />
 				<Text numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.chrome} style={[styles.contextText, styles.tabular, { color: quotaChip.severity === "critical" ? t.red : t.amber }]}>{quotaChip.label}</Text>
 			</ComposerChip> : null}
-			{activeReviewPR ? <ComposerChip accessibilityLabel={prChipAccessibilityLabel(activeReviewPR, reviewPRSummary)} accessibilityHint="Opens the pull request review" onPress={onOpenReview}>
-				<PRChipContent pr={activeReviewPR} summary={reviewPRSummary} />
+			{prChip ? <ComposerChip accessibilityLabel={prChipAccessibilityLabel(prChip.lead, prChip.leadSummary, prChip.badge, prChip.leadMerging)} accessibilityHint={prChip.rows.length > 1 ? "Lists this worker's pull requests" : "Opens the pull request review"} onPress={openPullRequests}>
+				<PRChipContent pr={prChip.lead} summary={prChip.leadSummary} merging={prChip.leadMerging} more={prChip.badge.more > 0 ? { count: prChip.badge.more, tone: prChip.badge.moreTone } : undefined} />
 			</ComposerChip> : null}
 			{changes ? <ComposerChip accessibilityLabel={changesAccessibilityLabel(changes)} accessibilityHint="Opens the changed files" onPress={changes.onOpen}>
 				<AppSymbol name="diff" size={iconSize.xs} color={t.textSecondary} />
@@ -947,7 +1100,11 @@ function Composer({
 			/> : null}
 			{/* The field spans the pill between its two controls, so a touch on the
 			    pill focuses it and the pill opens. */}
-			{requestCard ?? <View style={[styles.composer, stopped && styles.inactive]}>
+			{/* The pill's height, for the PR list floating over it while it is up. */}
+			{requestCard ?? <View style={[styles.composer, stopped && styles.inactive]} onLayout={(event) => {
+				latestPillHeight.current = event.nativeEvent.layout.height;
+				if (prList.open) setPillHeight(latestPillHeight.current);
+			}}>
 				<ComposerGlass radius={COMPOSER_RADIUS} />
 				{quotes.length ? <ScrollView style={styles.quotes} keyboardShouldPersistTaps="handled">
 					{quotes.map((quote) => <View key={quote.id} style={styles.quote}>
@@ -1015,6 +1172,8 @@ function Composer({
 				<View style={[styles.corner, styles.cornerTrailing]}>
 					{roundButton}
 				</View>
+				{/* The session's PR list floats over the pill, over the chips. */}
+				{prList.open && pillHeight && pullRequests && onOpenPullRequest ? <PullRequestPickerOverlay bottom={pillHeight} rows={pullRequests.rows} onChoose={(pr) => { closePRList(); onOpenPullRequest(pr); }} /> : null}
 			</View>}
 			{/* The effort slider and the permission picker open over the
 			    keyboard, in a window of their own, as ChatGPT's do (see

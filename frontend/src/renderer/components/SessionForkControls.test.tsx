@@ -5,8 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "../stores/ui-store";
 import type { WorkspaceSession } from "../types/workspace";
 import { ForkableTurnContext, ForkSessionContext, ForkTextCopyNotice, LatestForkTurnContext, TurnForkButton, useForkSessionFromMenu } from "./SessionForkControls";
+import { KeepRecentAlive } from "./KeepRecentAlive";
 import { useSessionMenuEntries } from "./SessionContextMenuItems";
 import { TooltipProvider } from "./ui/tooltip";
+import { queryShown } from "../lib/dom-selectors";
 
 const { getMock, postMock, navigateMock, remote } = vi.hoisted(() => ({
 	getMock: vi.fn(),
@@ -195,7 +197,7 @@ describe("session fork controls", () => {
 		expect(screen.queryByTestId("fork-text-copy-notice")).toBeNull();
 	});
 
-	it("greys out the menu's Fork session with the reason when forking isn't possible", async () => {
+	it("greys out the menu's Fork session with the reason as its tooltip when forking isn't possible", async () => {
 		getMock.mockResolvedValue({ data: { allowed: false, refusal: { code: "FORK_ORCHESTRATOR", message: "Orchestrators can't be forked." } } });
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		const remote = { ...session, hostId: "host-1", prs: [] } as unknown as WorkspaceSession;
@@ -204,7 +206,9 @@ describe("session fork controls", () => {
 		});
 		await waitFor(() => {
 			const fork = result.current.find((entry) => entry.id === "session-fork");
-			expect(fork).toMatchObject({ disabled: true, description: "Orchestrators can't be forked." });
+			expect(fork).toMatchObject({ disabled: true, title: "Orchestrators can't be forked." });
+			// No second line under the label: it would widen the fixed-width menu.
+			expect(fork).not.toHaveProperty("description");
 		});
 	});
 
@@ -270,5 +274,40 @@ describe("session fork controls", () => {
 		});
 		await waitFor(() => expect(button).toHaveAttribute("aria-disabled", "false"));
 		expect(getMock).toHaveBeenCalledTimes(1);
+	});
+
+	it("allows retrying Fork when a failed fork settles while hidden in KeepRecentAlive", async () => {
+		let resolveFirst!: (value: unknown) => void;
+		postMock
+			.mockReturnValueOnce(new Promise((resolve) => { resolveFirst = resolve; }))
+			.mockResolvedValueOnce({ data: { sessionId: "p-10", displayName: "Fork 2" } });
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		const other = { ...session, id: "p-2", title: "Other" } as unknown as WorkspaceSession;
+		const view = (active: WorkspaceSession) => (
+			<QueryClientProvider client={client}>
+				<TooltipProvider>
+					<KeepRecentAlive activeKey={active.id}>
+						<div key={active.id}>{latestTurnFork(active)}</div>
+					</KeepRecentAlive>
+				</TooltipProvider>
+			</QueryClientProvider>
+		);
+		const { rerender } = render(view(session));
+		const button = await screen.findByRole("button", { name: "Fork" });
+		await waitFor(() => expect(button).toHaveAttribute("aria-disabled", "false"));
+		fireEvent.click(button);
+		await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
+
+		act(() => rerender(view(other)));
+		await act(async () => {
+			resolveFirst({ error: { code: "FORK_SOURCE_BUSY", message: "Busy" } });
+			await Promise.resolve();
+		});
+
+		act(() => rerender(view(session)));
+		const visibleButton = queryShown<HTMLButtonElement>('[data-testid="fork-turn"]')!;
+		await waitFor(() => expect(visibleButton).toHaveAttribute("aria-disabled", "false"));
+		fireEvent.click(visibleButton);
+		await waitFor(() => expect(postMock).toHaveBeenCalledTimes(2));
 	});
 });

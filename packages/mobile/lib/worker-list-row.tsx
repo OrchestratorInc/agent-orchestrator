@@ -2,6 +2,7 @@ import { useRouter } from "expo-router";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { Alert, BackHandler, Keyboard, StyleSheet, Text, TextInput, View } from "react-native";
 import type { DashboardSession } from "./api";
+import { canRestore } from "./sessionStatus";
 import { AgentLogo } from "./AgentLogo";
 import { haptics } from "./haptics";
 import { sessionHostId } from "./hostedRows";
@@ -15,6 +16,7 @@ import { workerRowIndicator, type WorkerRowIndicator, type WorkerRowMarker } fro
 import Animated, { useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming } from "react-native-reanimated";
 import { useReducedMotion } from "./useReducedMotion";
 import { workerRowAccessibilityLabel, workerRowPullRequest, type WorkerRowPullRequest } from "./workerRowPullRequest";
+import { prMergeKey, usePRMerges } from "./prMergeTracker";
 import { textSelectionColors } from "./textSelection";
 import { workerContextActions, type WorkerActionId } from "./worker-action-model";
 import { WorkerRowActions } from "./worker-row-actions";
@@ -102,7 +104,11 @@ export const WorkerListRow = memo(
 	// The subtitle is project and machine alone (no branch: a long worktree path
 	// the session's header still shows), with the pull request in a pill: the
 	// live one's number, in its own lifecycle's colour and glyph.
-	const pr = workerRowPullRequest(session);
+	// A merge started from the PR page shows here too: the user leaves that
+	// page for this board while it runs.
+	const merges = usePRMerges();
+	const mergeHost = sessionHostId(session) ?? hostId;
+	const pr = workerRowPullRequest(session, (item) => item.url ? merges.get(prMergeKey(mergeHost, item.url))?.status : undefined);
 	// When the worker last changed, the time the board orders it by; `nowBucket`
 	// re-renders the row as the minute turns.
 	const updated = relativeTime(eventAtOf(session));
@@ -184,6 +190,7 @@ export const WorkerListRow = memo(
 	const contextActions = workerContextActions({
 		pinned: Boolean(session.isPinned),
 		terminated,
+		restorable: canRestore(session),
 		// A live session whose agent has stopped: exited or crashed, but the AO
 		// session around it is still intact, so resuming is the lighter fix.
 		stopped: !terminated && (session.status === "exited" || session.status === "errored"),
@@ -443,14 +450,19 @@ export function pullRequestLabel(session: DashboardSession): string | null {
  * The worker's live pull request as an icon-and-number pill, in its own
  * lifecycle's hue over the matching tint and glyph: open, draft, merged or
  * closed reads by colour and shape at a glance. The worker's state is the
- * lead mark's, so the two never disagree about the same thing.
+ * lead mark's, so the two never disagree about the same thing. The `+N` for
+ * its other pull requests takes their tone, not the lead's, so three merged
+ * ones beside an open lead read purple rather than green.
  */
 function PullRequestPill({ pr, t, styles }: { pr: WorkerRowPullRequest; t: Theme; styles: ReturnType<typeof makeStyles> }) {
 	const color = toneColor(t, pr.tone);
 	return (
 		<View testID="worker-pr-pill" style={[styles.pill, { backgroundColor: statusTint(t, color) }]}>
 			<Feather name={pr.glyph} size={iconSize.xs} color={color} />
-			<Text style={[styles.pillText, { color }]} numberOfLines={1}>{pr.label}</Text>
+			<Text style={[styles.pillText, { color }]} numberOfLines={1}>
+				{pr.merging ? `#${pr.number} · Merging…` : `#${pr.number}`}
+				{pr.more > 0 ? <Text style={pr.moreTone ? { color: toneColor(t, pr.moreTone) } : undefined}>{` +${pr.more}`}</Text> : null}
+			</Text>
 		</View>
 	);
 }
