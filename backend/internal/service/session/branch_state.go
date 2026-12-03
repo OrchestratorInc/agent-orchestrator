@@ -181,7 +181,7 @@ func (s *Service) reconcileBranchTarget(ctx context.Context, writer branchStateW
 	// The PR's facts are part of the fingerprint: a provider base update or a
 	// fetch of the PR's target moves the count without any session ref moving.
 	fingerprint := target.branch + " " + local + " " + remote + " " + base + " " + baseRef +
-		" " + target.pr.TargetBranch + " " + target.pr.BaseSHA + " " + prTip
+		" " + target.pr.TargetBranch + " " + target.pr.BaseSHA + " " + target.prRef + " " + prTip
 	if rec.BranchState != nil && s.branchTips[rec.ID] == fingerprint {
 		return nil
 	}

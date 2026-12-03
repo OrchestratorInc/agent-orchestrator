@@ -559,3 +559,31 @@ func TestRepoRemoteURLsCachesAnswersButNotFailures(t *testing.T) {
 		t.Fatalf("read after a failure: urls = %v, want upstream", urls)
 	}
 }
+
+// When the remote matching the PR's repository changes but both tracking refs
+// hold the same commit, no tip moves; the base must still be relabelled.
+func TestReconcileBranchStateRelabelsTheBaseWhenThePRRemoteChanges(t *testing.T) {
+	repo, upstreamTip := newStaleForkRepo(t, 2)
+	runGit(t, repo, "update-ref", "refs/remotes/origin/main", upstreamTip)
+	st := &branchStateStore{fakeStore: newFakeStore()}
+	st.sessions["ao-1"] = domain.SessionRecord{ID: "ao-1", Metadata: domain.SessionMetadata{
+		WorkspacePath: repo, DiffBaseRef: "origin/main",
+	}}
+	st.prs["ao-1"] = []domain.PullRequest{acmePR(upstreamTip)}
+	svc := &Service{store: st}
+	reconcile := func(wantRef string) {
+		t.Helper()
+		if err := svc.ReconcileSessionBranchState(context.Background(), "ao-1"); err != nil {
+			t.Fatalf("reconcile: %v", err)
+		}
+		if got := st.sessions["ao-1"].BranchState; got == nil || got.BaseRef != wantRef || got.Commits != 1 {
+			t.Fatalf("branch state = %+v, want 1 commit against %s", got, wantRef)
+		}
+	}
+	reconcile("upstream/main")
+	// origin now points at the PR's repository and upstream elsewhere; both
+	// main refs still hold the same commit.
+	runGit(t, repo, "remote", "set-url", "upstream", "https://github.com/someone-else/app.git")
+	runGit(t, repo, "remote", "set-url", "origin", "https://github.com/acme/app.git")
+	reconcile("origin/main")
+}
