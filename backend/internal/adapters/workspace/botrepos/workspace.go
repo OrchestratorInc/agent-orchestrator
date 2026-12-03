@@ -323,9 +323,11 @@ func (w *Workspace) ownedWorktrees(ctx context.Context, folder string, entries [
 				return nil, fmt.Errorf("%s is no longer the worktree Orchestrator placed: %w", dir, ErrDirty)
 			}
 			worktrees = append(worktrees, dir)
-		case owned.Files[name]:
+		case owned.Files[name] || name == attachmentsTop:
 			// Everything below an entry Orchestrator made must be its too:
-			// the agent may have written its own files inside it.
+			// the agent may have written its own files inside it. The
+			// attachments folder is Orchestrator's, the rest of its parent
+			// only if recorded.
 			if stray, err := owned.stray(folder, name); err != nil {
 				return nil, err
 			} else if stray != "" {

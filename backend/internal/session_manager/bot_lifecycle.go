@@ -72,8 +72,9 @@ func (m *Manager) cleanupBotOne(ctx context.Context, rec domain.SessionRecord) (
 		defer release()
 	}
 	src, srcErr := m.sessionSource(ctx, rec)
+	botGone := errors.Is(srcErr, domain.ErrBotNotFound)
 	savedSteps := false
-	if errors.Is(srcErr, domain.ErrBotNotFound) {
+	if botGone {
 		// A folder kept when its bot was deleted carries the cleanup steps
 		// saved for it then.
 		saved, ok, err := loadPendingBotCleanup(folder)
@@ -98,6 +99,12 @@ func (m *Manager) cleanupBotOne(ctx context.Context, rec domain.SessionRecord) (
 			return ports.WorkspaceReclaimRemoved, cleanupRefusalFor(err)
 		}
 	}
+	// The folder's copies of the session's attachments go with it; keep
+	// them in durable storage first, like a project session's teardown.
+	if err := m.importAttachments(ctx, rec); err != nil {
+		m.logger.Warn("bot cleanup: attachment preservation failed; keeping the folder", "sessionID", rec.ID, "error", err)
+		return ports.WorkspaceReclaimRemoved, refusedAttachmentsFailed
+	}
 	teardown, cancel := context.WithTimeout(context.WithoutCancel(ctx), killTeardownBudget)
 	defer cancel()
 	if err := m.botWorkspace().Destroy(teardown, folder, false); err != nil {
@@ -111,8 +118,9 @@ func (m *Manager) cleanupBotOne(ctx context.Context, rec domain.SessionRecord) (
 	if err := removePendingBotCleanup(folder); err != nil {
 		m.logger.Warn("bot cleanup: remove saved cleanup steps", "sessionID", rec.ID, "error", err)
 	}
-	if savedSteps {
-		// The deleted bot's folder goes once the last kept folder in it does.
+	if botGone {
+		// The deleted bot's folder goes once the last kept folder in it does;
+		// Remove fails while anything else is still in it.
 		_ = os.Remove(filepath.Dir(folder))
 	}
 	return ports.WorkspaceReclaimRemoved, cleanupRefusal{}
@@ -689,7 +697,18 @@ func (m *Manager) RemoveBotFolders(ctx context.Context, bot domain.BotID) error 
 			m.recordSettledWorkspaceCleanup(ctx, rec, domain.DispositionRemoved)
 			continue
 		}
-		// The home session's copies, or a folder no session owns.
+		// The home session's copies, or a folder no session owns. The home
+		// chat's attachments are kept in durable storage first.
+		if ok {
+			if err := m.importAttachments(ctx, rec); err != nil {
+				kept++
+				m.logger.Warn("bot delete: attachment preservation failed; keeping the folder", "bot", bot, "sessionID", rec.ID, "error", err)
+				if recErr := m.recordWorkspaceCleanupResult(ctx, rec, refusedAttachmentsFailed, false); recErr != nil {
+					m.logger.Warn("record kept bot session folder", "sessionID", rec.ID, "error", recErr)
+				}
+				continue
+			}
+		}
 		if err := m.botWorkspace().Destroy(ctx, folder, false); err != nil {
 			kept++
 			m.logger.Warn("bot delete: session folder kept", "bot", bot, "folder", folder, "error", err)

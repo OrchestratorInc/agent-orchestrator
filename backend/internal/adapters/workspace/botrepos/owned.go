@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 )
 
 // ownedFile records, in a session folder, what Orchestrator put there, so a
@@ -17,6 +19,23 @@ const ownedFile = ".ao-owned.json"
 // SetupMarkerPrefix starts the name of the file that marks a repo whose setup
 // is still owed. Destroy treats these files as Orchestrator's.
 const SetupMarkerPrefix = ".setup-pending-"
+
+// attachmentsDir is where Orchestrator stages a session's attachments. They
+// are Orchestrator's even though Track does not record them: they arrive at
+// any time (with the spawn, and with each chat message), and the session
+// manager copies them to durable storage before it removes a folder.
+const attachmentsDir = attachmentstore.WorkspaceDir
+
+// attachmentsTop is the top-level entry attachments are staged under.
+var attachmentsTop = strings.SplitN(attachmentsDir, "/", 2)[0]
+
+// isAttachmentPath reports whether rel, relative to a session folder with
+// forward slashes, is the attachments folder, inside it, or one of its
+// parents.
+func isAttachmentPath(rel string) bool {
+	return rel == attachmentsDir || strings.HasPrefix(rel, attachmentsDir+"/") ||
+		strings.HasPrefix(attachmentsDir, rel+"/")
+}
 
 type owned struct {
 	// Repos are the worktrees Ensure placed, by name.
@@ -28,8 +47,8 @@ type owned struct {
 }
 
 // stray returns the first path under the top-level entry name that
-// Orchestrator did not record, or "" when it made all of it. Symlinks are not
-// followed.
+// Orchestrator did not record, or "" when it made all of it. Staged
+// attachments count as Orchestrator's. Symlinks are not followed.
 func (o owned) stray(folder, name string) (string, error) {
 	var found string
 	err := filepath.WalkDir(filepath.Join(folder, name), func(path string, _ os.DirEntry, err error) error {
@@ -40,7 +59,7 @@ func (o owned) stray(folder, name string) (string, error) {
 		if err != nil {
 			return err
 		}
-		if !o.Files[filepath.ToSlash(rel)] {
+		if rel = filepath.ToSlash(rel); !o.Files[rel] && !isAttachmentPath(rel) {
 			found = rel
 			return filepath.SkipAll
 		}
