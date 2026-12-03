@@ -271,6 +271,10 @@ type Service struct {
 	// branchRemotes caches each repository's remote URLs for matching a PR to
 	// its remote, keyed by common git dir. Guarded by branchStateMu.
 	branchRemotes map[string]branchRemoteURLs
+	// branchMissingBases holds, per session, a PR base snapshot whose commit
+	// was not local at the last reconcile, so an idle pass rechecks it.
+	// Guarded by branchStateMu.
+	branchMissingBases map[domain.SessionID]string
 	// conflicts remembers the conflicting files of a PR's head against its base.
 	conflicts conflictCache
 	// signalCapable reports whether a harness has a hook pipeline that can

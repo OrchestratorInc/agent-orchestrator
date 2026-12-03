@@ -166,6 +166,16 @@ func TestReconcileBranchStatesRunsGitOnlyWhenTipsMove(t *testing.T) {
 	}
 }
 
+// reconcileWith reconciles id on svc, whose fingerprint cache persists across
+// calls, and returns the stored state.
+func reconcileWith(t *testing.T, svc *Service, st *branchStateStore, id domain.SessionID) *domain.SessionBranchState {
+	t.Helper()
+	if err := svc.ReconcileSessionBranchState(context.Background(), id); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	return st.sessions[id].BranchState
+}
+
 func reconcileOne(t *testing.T, st *branchStateStore, id domain.SessionID) *domain.SessionBranchState {
 	t.Helper()
 	if err := (&Service{store: st}).ReconcileSessionBranchState(context.Background(), id); err != nil {
@@ -357,6 +367,8 @@ func TestReconcileBranchStateCountsAgainstThePRTargetOfAStaleFork(t *testing.T) 
 	st.sessions["ao-1"] = domain.SessionRecord{ID: "ao-1", Metadata: domain.SessionMetadata{
 		WorkspacePath: repo, DiffBaseRef: "origin/main",
 	}}
+	// One service across passes, so its fingerprint cache is in play.
+	svc := &Service{store: st}
 	pushedState := func(want domain.SessionBranchState) domain.SessionBranchState {
 		want.Branch, want.RemoteBranch, want.RemoteHead = "feat/x", "origin/feat/x", pushed
 		return headed(t, repo, want)
@@ -364,13 +376,13 @@ func TestReconcileBranchStateCountsAgainstThePRTargetOfAStaleFork(t *testing.T) 
 
 	// Without a PR the recorded base still applies.
 	want := pushedState(domain.SessionBranchState{Commits: 6, Base: "main", BaseRef: "origin/main"})
-	if got := reconcileOne(t, st, "ao-1"); got == nil || *got != want {
+	if got := reconcileWith(t, svc, st, "ao-1"); got == nil || *got != want {
 		t.Fatalf("no PR: branch state = %+v, want %+v", got, want)
 	}
 
 	st.prs["ao-1"] = []domain.PullRequest{acmePR(upstreamTip)}
 	want = pushedState(domain.SessionBranchState{Commits: 1, Base: "main", BaseRef: "upstream/main"})
-	if got := reconcileOne(t, st, "ao-1"); got == nil || *got != want {
+	if got := reconcileWith(t, svc, st, "ao-1"); got == nil || *got != want {
 		t.Fatalf("with PR: branch state = %+v, want %+v", got, want)
 	}
 
@@ -379,12 +391,12 @@ func TestReconcileBranchStateCountsAgainstThePRTargetOfAStaleFork(t *testing.T) 
 	next := advanceUpstream(t, repo, upstreamTip)
 	runGit(t, repo, "update-ref", "refs/remotes/upstream/main", next)
 	want = pushedState(domain.SessionBranchState{Commits: 1, Base: "main", BaseRef: "upstream/main", Behind: 1, Conflicts: true})
-	if got := reconcileOne(t, st, "ao-1"); got == nil || *got != want {
+	if got := reconcileWith(t, svc, st, "ao-1"); got == nil || *got != want {
 		t.Fatalf("after upstream moved: branch state = %+v, want %+v", got, want)
 	}
 
 	writes := st.writes
-	reconcileOne(t, st, "ao-1")
+	reconcileWith(t, svc, st, "ao-1")
 	if st.writes != writes {
 		t.Fatalf("unchanged facts were rewritten (%d writes, want %d)", st.writes, writes)
 	}
@@ -399,10 +411,12 @@ func TestReconcileBranchStateUsesTheProviderBaseWithoutAMatchingRemote(t *testin
 	st.sessions["ao-1"] = domain.SessionRecord{ID: "ao-1", Metadata: domain.SessionMetadata{
 		WorkspacePath: repo, DiffBaseRef: "origin/main",
 	}}
+	// One service across passes, so its fingerprint cache is in play.
+	svc := &Service{store: st}
 	check := func(baseSHA string, commits, behind int, conflicts bool, baseRef string) {
 		t.Helper()
 		st.prs["ao-1"] = []domain.PullRequest{acmePR(baseSHA)}
-		got := reconcileOne(t, st, "ao-1")
+		got := reconcileWith(t, svc, st, "ao-1")
 		if got == nil || got.Commits != commits || got.Behind != behind || got.Conflicts != conflicts || got.Base != "main" || got.BaseRef != baseRef {
 			t.Fatalf("base %s: branch state = %+v, want %d commits, %d behind, conflicts %v, against %s", baseSHA, got, commits, behind, conflicts, baseRef)
 		}
@@ -449,22 +463,22 @@ func TestPRBranchBasePicksTheFurtherTargetTip(t *testing.T) {
 	const ref = "refs/remotes/upstream/main"
 	for name, tc := range map[string]struct {
 		snapshot, tip, wantSHA, wantRef string
-		ok                              bool
+		ok, missing                     bool
 	}{
 		"snapshot ahead of the tracking ref": {snapshot: newer, tip: older, wantSHA: newer, wantRef: ref, ok: true},
 		"tracking ref ahead of the snapshot": {snapshot: older, tip: newer, wantSHA: newer, wantRef: ref, ok: true},
 		"rewritten target trusts provider":   {snapshot: rewritten, tip: newer, wantSHA: rewritten, wantRef: ref, ok: true},
-		"snapshot not available locally":     {snapshot: strings.Repeat("f", 40), tip: older, wantSHA: older, wantRef: ref, ok: true},
+		"snapshot not available locally":     {snapshot: strings.Repeat("f", 40), tip: older, wantSHA: older, wantRef: ref, ok: true, missing: true},
 		"no tracking ref":                    {snapshot: newer, wantSHA: newer, wantRef: "refs/heads/main", ok: true},
-		"nothing available":                  {snapshot: strings.Repeat("f", 40), wantRef: "refs/heads/main"},
+		"nothing available":                  {snapshot: strings.Repeat("f", 40), wantRef: "refs/heads/main", missing: true},
 	} {
 		prRef := ref
 		if tc.tip == "" {
 			prRef = ""
 		}
-		sha, gotRef, ok := prBranchBase(context.Background(), repo, domain.PullRequest{TargetBranch: "main", BaseSHA: tc.snapshot}, prRef, tc.tip)
-		if sha != tc.wantSHA || gotRef != tc.wantRef || ok != tc.ok {
-			t.Errorf("%s: prBranchBase = %q, %q, %v; want %q, %q, %v", name, sha, gotRef, ok, tc.wantSHA, tc.wantRef, tc.ok)
+		sha, gotRef, ok, missing := prBranchBase(context.Background(), repo, domain.PullRequest{TargetBranch: "main", BaseSHA: tc.snapshot}, prRef, tc.tip)
+		if sha != tc.wantSHA || gotRef != tc.wantRef || ok != tc.ok || missing != tc.missing {
+			t.Errorf("%s: prBranchBase = %q, %q, %v, missing %v; want %q, %q, %v, missing %v", name, sha, gotRef, ok, missing, tc.wantSHA, tc.wantRef, tc.ok, tc.missing)
 		}
 	}
 }
@@ -586,4 +600,44 @@ func TestReconcileBranchStateRelabelsTheBaseWhenThePRRemoteChanges(t *testing.T)
 	runGit(t, repo, "remote", "set-url", "upstream", "https://github.com/someone-else/app.git")
 	runGit(t, repo, "remote", "set-url", "origin", "https://github.com/acme/app.git")
 	reconcile("origin/main")
+}
+
+// A provider base that was not local can arrive later through a ref branch
+// state never reads, as the PR files view fetches it into refs/ao/pr. The next
+// pass must pick it up although no ref it reads moved.
+func TestReconcileBranchStateRechecksAProviderBaseThatArrivesLater(t *testing.T) {
+	repo, upstreamTip := newStaleForkRepo(t, 2)
+	// The provider's base is one commit past the tracking ref and exists only
+	// in another clone for now.
+	other := filepath.Join(t.TempDir(), "other")
+	runGit(t, t.TempDir(), "clone", "--quiet", repo, other)
+	runGit(t, other, "checkout", "--quiet", "-b", "next", upstreamTip)
+	commitFile(t, other, "upstream-next.go")
+	next := strings.TrimSpace(runGit(t, other, "rev-parse", "HEAD"))
+
+	st := &branchStateStore{fakeStore: newFakeStore()}
+	st.sessions["ao-1"] = domain.SessionRecord{ID: "ao-1", Metadata: domain.SessionMetadata{
+		WorkspacePath: repo, DiffBaseRef: "origin/main",
+	}}
+	st.prs["ao-1"] = []domain.PullRequest{acmePR(next)}
+	// One service across passes, so its fingerprint cache is in play.
+	svc := &Service{store: st}
+	check := func(behind int) {
+		t.Helper()
+		if err := svc.ReconcileSessionBranchState(context.Background(), "ao-1"); err != nil {
+			t.Fatalf("reconcile: %v", err)
+		}
+		got := st.sessions["ao-1"].BranchState
+		if got == nil || got.Commits != 1 || got.Behind != behind || got.BaseRef != "upstream/main" {
+			t.Fatalf("branch state = %+v, want 1 commit, %d behind upstream/main", got, behind)
+		}
+	}
+	check(0)
+	writes := st.writes
+	check(0)
+	if st.writes != writes {
+		t.Fatal("unchanged facts were rewritten while the provider base was missing")
+	}
+	runGit(t, repo, "fetch", "--quiet", other, "next:refs/ao/pr/7/base")
+	check(1)
 }

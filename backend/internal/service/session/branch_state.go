@@ -83,6 +83,9 @@ func (s *Service) reconcileBranchStates(ctx context.Context, writer branchStateW
 	if s.branchTips == nil {
 		s.branchTips = map[domain.SessionID]string{}
 	}
+	if s.branchMissingBases == nil {
+		s.branchMissingBases = map[domain.SessionID]string{}
+	}
 
 	type projectLookup struct {
 		rec domain.ProjectRecord
@@ -133,6 +136,7 @@ func (s *Service) reconcileBranchStates(ctx context.Context, writer branchStateW
 		for id := range s.branchTips {
 			if !live[id] {
 				delete(s.branchTips, id)
+				delete(s.branchMissingBases, id)
 			}
 		}
 	}
@@ -182,14 +186,26 @@ func (s *Service) reconcileBranchTarget(ctx context.Context, writer branchStateW
 	// fetch of the PR's target moves the count without any session ref moving.
 	fingerprint := target.branch + " " + local + " " + remote + " " + base + " " + baseRef +
 		" " + target.pr.TargetBranch + " " + target.pr.BaseSHA + " " + target.prRef + " " + prTip
+	root := rec.Metadata.WorkspacePath
 	if rec.BranchState != nil && s.branchTips[rec.ID] == fingerprint {
-		return nil
+		// A provider snapshot that was not local can arrive without any ref
+		// this pass reads moving, such as the PR files view fetching it into
+		// refs/ao/pr. Only that one object is rechecked; a snapshot already
+		// resolved keeps the idle pass free of git processes.
+		missing := s.branchMissingBases[rec.ID]
+		if missing == "" || !gitCommitExists(ctx, root, missing) {
+			return nil
+		}
 	}
 
-	root := rec.Metadata.WorkspacePath
+	missingSnapshot := ""
 	if target.hasPR {
-		if sha, ref, ok := prBranchBase(ctx, root, target.pr, target.prRef, prTip); ok {
+		sha, ref, ok, snapshotMissing := prBranchBase(ctx, root, target.pr, target.prRef, prTip)
+		if ok {
 			base, baseRef = sha, ref
+		}
+		if snapshotMissing {
+			missingSnapshot = strings.TrimSpace(target.pr.BaseSHA)
 		}
 	}
 	state := domain.SessionBranchState{Branch: target.branch, Head: local}
@@ -241,6 +257,11 @@ func (s *Service) reconcileBranchTarget(ctx context.Context, writer branchStateW
 		}
 	}
 	s.branchTips[rec.ID] = fingerprint
+	if missingSnapshot != "" {
+		s.branchMissingBases[rec.ID] = missingSnapshot
+	} else {
+		delete(s.branchMissingBases, rec.ID)
+	}
 	return nil
 }
 
@@ -408,19 +429,22 @@ func readRemoteURLs(ctx context.Context, root string) (map[string]string, bool) 
 // When they diverge, the target was rewritten and the provider's word wins.
 // The ref names the base for people; without a tracking ref it is the bare
 // target branch. ok is false when neither commit is available locally, which
-// leaves the session's recorded base in place.
-func prBranchBase(ctx context.Context, root string, pr domain.PullRequest, prRef, prTip string) (sha, ref string, ok bool) {
+// leaves the session's recorded base in place. snapshotMissing reports a
+// provider snapshot whose commit is not local yet, so it can be rechecked.
+func prBranchBase(ctx context.Context, root string, pr domain.PullRequest, prRef, prTip string) (sha, ref string, ok, snapshotMissing bool) {
 	ref = prRef
 	if ref == "" {
 		ref = "refs/heads/" + strings.TrimSpace(pr.TargetBranch)
 	}
 	sha = prTip
-	if snapshot := strings.TrimSpace(pr.BaseSHA); snapshot != "" && snapshot != sha && gitCommitExists(ctx, root, snapshot) {
-		if sha == "" || !gitIsAncestor(ctx, root, snapshot, sha) {
+	if snapshot := strings.TrimSpace(pr.BaseSHA); snapshot != "" && snapshot != sha {
+		if !gitCommitExists(ctx, root, snapshot) {
+			snapshotMissing = true
+		} else if sha == "" || !gitIsAncestor(ctx, root, snapshot, sha) {
 			sha = snapshot
 		}
 	}
-	return sha, ref, sha != ""
+	return sha, ref, sha != "", snapshotMissing
 }
 
 // readGitHead reads a worktree's common git dir and HEAD from the files git
