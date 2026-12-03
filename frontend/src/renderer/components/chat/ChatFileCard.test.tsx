@@ -72,7 +72,7 @@ describe("chatDiff", () => {
 
 describe("readFileLines", () => {
 	it("takes Read's and cat -n's numbers and drops a reminder", () => {
-		expect(readFileLines("1\tone\n2\t\n     3\tthree\n<system-reminder>x</system-reminder>\n")?.lines).toEqual([
+		expect(readFileLines("1\tone\n2\t\n     3\tthree\n<system-reminder>x</system-reminder>\n", { numbered: true })?.lines).toEqual([
 			{ no: 1, text: "one" },
 			{ no: 2, text: "" },
 			{ no: 3, text: "three" },
@@ -80,7 +80,14 @@ describe("readFileLines", () => {
 	});
 
 	it("counts a plain copy from its first line", () => {
-		expect(readFileLines("a\nb", 10)?.lines).toEqual([{ no: 10, text: "a" }, { no: 11, text: "b" }]);
+		expect(readFileLines("a\nb", { start: 10 })?.lines).toEqual([{ no: 10, text: "a" }, { no: 11, text: "b" }]);
+	});
+
+	it("keeps a plain copy's leading numbers as its text", () => {
+		expect(readFileLines("1\talice\n2\tbob", { start: 1 })?.lines).toEqual([
+			{ no: 1, text: "1\talice" },
+			{ no: 2, text: "2\tbob" },
+		]);
 	});
 });
 
@@ -163,6 +170,48 @@ describe("file cards in the timeline", () => {
 		expect(screen.queryByText("Arguments")).not.toBeInTheDocument();
 	});
 
+	it("draws the first 400 lines of a long read, and the rest on Show all", () => {
+		const output = Array.from({ length: 2000 }, (_, index) => `${index + 1}\tconst line${index + 1} = ${index};`).join("\n");
+		render(
+			<ActivityRow
+				activity={activity({
+					activityKind: "mcp_tool",
+					summary: "Read src/big.ts",
+					detail: { protocol: "acp", providerToolName: "Read", toolKind: "read", input: { file_path: `${root}/src/big.ts` }, output },
+				} as Partial<ConversationActivity>)}
+			/>,
+		);
+		fireEvent.click(screen.getByRole("button", { name: /big\.ts/ }));
+		const card = document.querySelector('[data-chat-file-card="read"]')!;
+		expect(card).toHaveTextContent("const line400 = 399;");
+		expect(card).not.toHaveTextContent("const line401 = 400;");
+		fireEvent.click(screen.getByRole("button", { name: "Show all 2,000 lines" }));
+		expect(card).toHaveTextContent("const line2000 = 1999;");
+		expect(screen.queryByRole("button", { name: /Show all/ })).not.toBeInTheDocument();
+	});
+
+	it("keeps the tool card for a cut read and for a read of several paths", () => {
+		const open = (detail: Record<string, unknown>) => {
+			const view = render(
+				<ActivityRow
+					activity={activity({
+						activityKind: "mcp_tool",
+						summary: "ReadFile",
+						detail: { protocol: "acp", toolKind: "read", input: { path: `${root}/a.ts` }, output: "one\ntwo", ...detail },
+					} as Partial<ConversationActivity>)}
+				/>,
+			);
+			fireEvent.click(screen.getByRole("button", { expanded: false }));
+			const card = document.querySelector('[data-chat-file-card="read"]');
+			view.unmount();
+			return card;
+		};
+		expect(open({})).not.toBeNull();
+		expect(open({ outputBytes: 900_000 })).toBeNull();
+		expect(open({ outputTruncated: true })).toBeNull();
+		expect(open({ locations: [{ path: `${root}/a.ts` }, { path: `${root}/b.ts` }] })).toBeNull();
+	});
+
 	it("gives a command's read a card only when its harness reported a clean exit", () => {
 		const read = (exitCode?: number) => activity({
 			activityKind: "command",
@@ -176,6 +225,28 @@ describe("file cards in the timeline", () => {
 		render(<ActivityRow activity={read(0)} />);
 		fireEvent.click(screen.getByRole("button", { expanded: false }));
 		expect(document.querySelector('[data-chat-file-card="read"]')).not.toBeNull();
+	});
+
+	it("leaves a range's lines unnumbered when the output came back short of the range", () => {
+		const open = (command: string, output: string) => {
+			const view = render(<ActivityRow activity={activity({ summary: "read", detail: { command, output, exitCode: 0 } })} />);
+			fireEvent.click(screen.getAllByRole("button")[0]!);
+			const text = document.querySelector('[data-chat-file-card="read"]')?.textContent;
+			view.unmount();
+			return text;
+		};
+		// docs/PLAN.md is "# Plan", a blank line, then this one. The harness trimmed the
+		// blank line 2 off the front, so numbering this line 2 would be wrong.
+		const trimmed = open("sed -n '2,3p' docs/PLAN.md", "Shipping rules for the demo shop.");
+		expect(trimmed).toContain("Shipping rules for the demo shop.");
+		expect(trimmed).not.toMatch(/\dShipping/);
+		// A range that came back whole keeps its numbers.
+		expect(open("sed -n '2,3p' docs/PLAN.md", "\nShipping rules for the demo shop.\n")).toMatch(/2\s*3Shipping rules/);
+		expect(open("head -3 README.md", "# Demo\nA shop.\nShipping rules.\n")).toContain("1# Demo2A shop.3Shipping rules.");
+		// Short of its count: unnumbered, not counted from 1.
+		const short = open("head -n 3 README.md", "A shop.\nShipping rules.\n");
+		expect(short).toContain("A shop.");
+		expect(short).not.toMatch(/\dA shop/);
 	});
 
 	it("shows sed -n's lines numbered from where it started, and a piped read as a command", () => {
