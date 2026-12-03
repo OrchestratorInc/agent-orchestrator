@@ -90,7 +90,7 @@ func TestGrokDeviceOnlyAccountLifecycle(t *testing.T) {
 	if len(store.bindings) != 0 {
 		t.Fatalf("BindSession(grok) wrote bindings: %+v", store.bindings)
 	}
-	if env, err := svc.SessionLaunchEnv(ctx, "sess-1"); err != nil || len(env) != 0 {
+	if env, err := svc.SessionLaunchEnv(ctx, "sess-1", domain.HarnessGrok); err != nil || len(env) != 0 {
 		t.Fatalf("SessionLaunchEnv = %v, %v", env, err)
 	}
 	if target, err := svc.HandoffTarget(ctx, "sess-1", domain.HarnessGrok, "grok-4.7"); err != nil || target != "" {

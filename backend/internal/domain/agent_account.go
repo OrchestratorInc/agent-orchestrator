@@ -20,12 +20,10 @@ const (
 // AgentAccountProviders lists every provider in display order.
 var AgentAccountProviders = []AgentAccountProvider{AgentAccountProviderClaude, AgentAccountProviderCodex, AgentAccountProviderAgy, AgentAccountProviderGrok}
 
-// MultiAccount reports whether AO can manage separate isolated config folders
-// (saved accounts, default switching, and session handoff) for this provider.
-// Agy stores its Google sign-in in a single OS keyring entry, and Grok Build
-// keeps one login in its own auth file, so only the computer's own login exists.
+// MultiAccount reports whether AO manages separate login folders and session bindings.
+// Grok Build uses only the computer's own login.
 func (p AgentAccountProvider) MultiAccount() bool {
-	return p == AgentAccountProviderClaude || p == AgentAccountProviderCodex
+	return p == AgentAccountProviderClaude || p == AgentAccountProviderCodex || p == AgentAccountProviderAgy
 }
 
 // AgentAccountProviderFor reports the account provider behind a harness, or
@@ -40,6 +38,21 @@ func AgentAccountProviderFor(h AgentHarness) (AgentAccountProvider, bool) {
 		return AgentAccountProviderAgy, true
 	case HarnessGrok:
 		return AgentAccountProviderGrok, true
+	}
+	return "", false
+}
+
+// AgentHarnessFor is the harness that runs a provider's accounts.
+func AgentHarnessFor(p AgentAccountProvider) (AgentHarness, bool) {
+	switch p {
+	case AgentAccountProviderClaude:
+		return HarnessClaudeCode, true
+	case AgentAccountProviderCodex:
+		return HarnessCodex, true
+	case AgentAccountProviderAgy:
+		return HarnessAgy, true
+	case AgentAccountProviderGrok:
+		return HarnessGrok, true
 	}
 	return "", false
 }
@@ -65,7 +78,7 @@ const (
 )
 
 // AgentAccount is one login AO can launch a provider's CLI with. Home is the
-// CLI config folder (CLAUDE_CONFIG_DIR or CODEX_HOME); it is empty for the
+// CLI config folder (CLAUDE_CONFIG_DIR, CODEX_HOME or agy's --gemini_dir); it is empty for the
 // device account, whose folder is the CLI's own default. Name and KeyHint (the
 // key's last four characters) are set only on an API key account.
 type AgentAccount struct {
@@ -244,6 +257,34 @@ func (l AgentAccountLimits) HandoffHeadroom(p AgentAccountProvider, model string
 		return 0, false
 	}
 	return 100 - fullest, true
+}
+
+// ModelLimited reports a limit only model hit: a meter scoped to it is full
+// while every account-wide meter still has room. Without an account-wide
+// reading nothing shows other models have room, so it reports false. Matching
+// is as Claude's meters name models ("opus", "Fable"), in either direction.
+func (l AgentAccountLimits) ModelLimited(model string) bool {
+	model = normalizeLimitScope(model)
+	if model == "" || l.Incomplete {
+		return false
+	}
+	meters := append([]AgentAccountLimitWindow{}, l.Windows...)
+	for _, scope := range l.ReachedScopes {
+		meters = append(meters, AgentAccountLimitWindow{Scope: scope, UsedPercent: 100})
+	}
+	modelFull, accountWide := false, false
+	for _, w := range meters {
+		scope := normalizeLimitScope(w.Scope)
+		switch {
+		case scope == "" && w.UsedPercent >= 100:
+			return false
+		case scope == "":
+			accountWide = true
+		case w.UsedPercent >= 100 && (strings.Contains(model, scope) || strings.Contains(scope, model)):
+			modelFull = true
+		}
+	}
+	return modelFull && accountWide
 }
 
 func normalizeLimitScope(s string) string {

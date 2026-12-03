@@ -10,8 +10,7 @@ import { sessionInterfaceTransitionQueryKey } from "./useSessionInterfaceTransit
 
 export type AgentAccount = components["schemas"]["AgentAccountResponse"];
 export type AgentAccountProvider = AgentAccount["provider"];
-/** Providers whose CLI supports multiple isolated account folders managed by Orchestrator. */
-export type ManagedAgentAccountProvider = components["schemas"]["StartAgentAccountLoginRequest"]["provider"];
+export type ManagedAgentAccountProvider = Exclude<AgentAccountProvider, "grok">;
 export type AgentAccountColor = NonNullable<AgentAccount["color"]>;
 /** How an account signs in: a method, its credential, and a new account's name. */
 export type AgentAccountLoginRequest = Omit<components["schemas"]["StartAgentAccountLoginRequest"], "provider">;
@@ -31,11 +30,12 @@ const usageQueryKey = (hostId?: HostId) => [...agentAccountsQueryKeyFor(hostId),
 const sessionAccountsKey = (sessionId: string, hostId?: HostId) => [...agentAccountsQueryKeyFor(hostId), "session", sessionId];
 const client = (hostId?: HostId) => clientForSessionHost(remoteHost(hostId));
 
-/** The managed multi-account provider a harness signs in with, or null when it has none. */
+/** The harness whose CLI each account provider signs in. */
+export const agentAccountProviderHarness = { claude: "claude-code", codex: "codex", agy: "agy", grok: "grok" } as const satisfies Record<AgentAccountProvider, string>;
+
+/** The account a harness signs in with, or null when it has none. */
 export function agentAccountProviderFor(harness: string | undefined): ManagedAgentAccountProvider | null {
-	if (harness === "claude-code") return "claude";
-	if (harness === "codex") return "codex";
-	return null;
+	return (Object.keys(agentAccountProviderHarness) as AgentAccountProvider[]).find((provider): provider is ManagedAgentAccountProvider => provider !== "grok" && agentAccountProviderHarness[provider] === harness) ?? null;
 }
 
 /** New sessions start on a saved account, so readiness is that account's

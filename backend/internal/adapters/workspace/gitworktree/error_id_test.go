@@ -253,6 +253,7 @@ func TestCreatePlacesAttachTheirErrorID(t *testing.T) {
 func TestUnresolvedDefaultKeepsTheGitdefaultID(t *testing.T) {
 	f := newErrorIDFixture(t)
 	runGit(t, f.git, f.repo, "remote", "set-head", "origin", "-d")
+	runGit(t, f.git, f.repo, "update-ref", "-d", "refs/remotes/origin/main")
 	origin := filepath.Join(filepath.Dir(f.repo), "origin.git")
 	if err := os.Rename(origin, origin+".offline"); err != nil {
 		t.Fatal(err)

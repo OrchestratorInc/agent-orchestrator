@@ -60,6 +60,9 @@ var _ ports.AgentAccountCombinedReader = (*Grok)(nil)
 // Provider names Grok.
 func (*Grok) Provider() domain.AgentAccountProvider { return domain.AgentAccountProviderGrok }
 
+// OptionalCLI hides the device account until Grok Build is installed.
+func (*Grok) OptionalCLI() bool { return true }
+
 // LaunchEnv returns nil: Grok always launches with the computer's own login.
 func (*Grok) LaunchEnv(string) map[string]string { return nil }
 

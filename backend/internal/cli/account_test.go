@@ -226,7 +226,7 @@ func TestAccountShowDefaultsToThisSession(t *testing.T) {
 	if err != nil {
 		t.Fatalf("account show: %v", err)
 	}
-	if out != "claude-code: work\ncodex: device-codex\n" {
+	if out != "claude-code: work\ncodex: device-codex\nagy: -\n" {
 		t.Fatalf("unexpected output:\n%q", out)
 	}
 }
