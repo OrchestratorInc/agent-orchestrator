@@ -82,6 +82,8 @@ var catalog = []Action{
 	onSession("session.resume-agent", LevelOperate, http.MethodPost, "/resume-agent"),
 	onSession("session.claim-pr", LevelOperate, http.MethodPost, "/pr/claim"),
 	onSession("session.rollback", LevelOperate, http.MethodPost, "/rollback"),
+	onSession("session.fork", LevelOperate, http.MethodPost, "/fork"),
+	onSession("session.switch-agent", LevelOperate, http.MethodPost, "/provider-switch"),
 	{ID: "report.create", Level: LevelOperate, Method: http.MethodPost, Path: "/api/v1/reports", Project: ProjectBodySession, Key: "sessionId"},
 	machine("agent.refresh", LevelOperate, http.MethodPost, "/api/v1/agents/refresh"),
 	machine("agent.ensure-ready", LevelOperate, http.MethodPost, "/api/v1/agents/readiness/ensure"),
@@ -117,6 +119,7 @@ var catalog = []Action{
 	everyProject("automation.delete", LevelManage, http.MethodDelete, "/api/v1/automations/{automationId}"),
 
 	machine("agent.list", LevelRead, http.MethodGet, "/api/v1/agents"),
+	machine("agent.models", LevelRead, http.MethodGet, "/api/v1/agents/{agent}/models"),
 	machine("account.list", LevelRead, http.MethodGet, "/api/v1/agents/accounts"),
 	machine("account.usage", LevelRead, http.MethodGet, "/api/v1/agents/accounts/usage"),
 	{ID: "account.session", Level: LevelRead, Method: http.MethodGet, Path: "/api/v1/agents/accounts/sessions/{sessionId}", Project: ProjectSession, Key: "sessionId"},
