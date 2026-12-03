@@ -147,7 +147,7 @@ export type CloudReviewUiState = {
 export type InspectorSessionState = {
 	isOpen: boolean;
 	view: InspectorView;
-	/** Open modular inspector tabs for this session; `"summary"` is always pinned first. */
+	/** Open modular inspector tabs for this session, in order; Summary can be closed like the rest. */
 	openTabs?: InspectorView[];
 	/** The current non-empty browser content lifecycle has already been revealed. */
 	browserContentRevealed?: boolean;
@@ -631,18 +631,21 @@ function inspectorState(sessions: Record<string, InspectorSessionState>, session
 	return sessions[sessionId] ?? { isOpen: false, view: "summary" };
 }
 
-/** Ensures `"summary"` is always present in the modular inspector tab list while preserving reordered positions. */
+/**
+ * The modular inspector's open tabs, deduplicated in their order, with the shown
+ * view added. Summary can be closed like any tab; a list left empty falls back
+ * to it, so the sidebar always opens on something.
+ */
 export function normalizeInspectorOpenTabs(openTabs?: InspectorView[], includeView?: InspectorView): InspectorView[] {
 	const result: InspectorView[] = [];
-	for (const tab of openTabs ?? []) {
+	// A session with no saved tabs yet starts on Summary.
+	for (const tab of openTabs ?? ["summary"]) {
 		if (!result.includes(tab)) result.push(tab);
-	}
-	if (!result.includes("summary")) {
-		result.unshift("summary");
 	}
 	if (includeView && !result.includes(includeView)) {
 		result.push(includeView);
 	}
+	if (result.length === 0) result.push("summary");
 	return result;
 }
 
@@ -1099,7 +1102,6 @@ export const useUiStore = create<UiState>((set, get) => ({
 		}),
 	closeInspectorTab: (sessionId, view) =>
 		set((state) => {
-			if (view === "summary") return state;
 			const current = inspectorState(state.inspectorSessions, sessionId);
 			const prevTabs = normalizeInspectorOpenTabs(current.openTabs);
 			const index = prevTabs.indexOf(view);

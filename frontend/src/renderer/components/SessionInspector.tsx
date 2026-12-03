@@ -114,6 +114,9 @@ import type { BrowserViewModel } from "../hooks/useBrowserView";
 import { useTabScrollEdges } from "../hooks/useTabScrollEdges";
 import { FilesActionsHostContext, FilesTopbarHostContext } from "./files-topbar-host";
 import { mergeVisibleInspectorTabOrder, normalizeInspectorOpenTabs, useUiStore } from "../stores/ui-store";
+import { aoBridge } from "../lib/bridge";
+import { isSettingsPageOpen, onDedicatedShortcut, useSessionShortcut } from "../hooks/useAppShortcut";
+import { leaveInspectorShortcutScope, tabShortcutsTargetInspector, useTabShortcutsTargetInspector } from "../lib/inspector-shortcut-scope";
 import { isMacPlatform } from "../lib/platform";
 import { useModularSidebarEnabled } from "../lib/modular-sidebar";
 import { effectiveShortcutBindings, shortcutBindingLabel } from "../../shared/shortcuts";
@@ -167,7 +170,7 @@ type ReviewerSurface = components["schemas"]["DomainReviewerSurface"];
 export type { InspectorView } from "@aoagents/product-ui";
 
 // Computer use is listed only once the session has made a call (availableViewDefs).
-const LAUNCHER_ORDER: readonly InspectorPanel[] = ["browser", "files", "reviews", "pr", "device", "computerUse", "artifacts", "sideChat", "subagents", "task"];
+const LAUNCHER_ORDER: readonly InspectorPanel[] = ["summary", "browser", "files", "reviews", "pr", "device", "computerUse", "artifacts", "sideChat", "subagents", "task"];
 
 const VIEW_DEFS: {
 	id: InspectorPanel;
@@ -496,10 +499,25 @@ export const SessionInspector = memo(function SessionInspector({
 	const openTabIds = normalizeInspectorOpenTabs(storedTabIds, view)
 		.filter((id) => (prSidebarUrl(id) !== undefined ? sidebarPRFor(id) !== undefined : id !== "pr" && availableById.has(id as InspectorPanel)));
 	const openTabSet = new Set(openTabIds);
+	// Closed tabs, newest last, for Reopen closed tab while working in the sidebar.
+	const closedTabsRef = useRef<InspectorView[]>([]);
 	const handleCloseTab = useCallback((target: InspectorView) => {
-		if (target === "summary") return;
 		const index = openTabIds.indexOf(target);
+		if (index === -1) return;
 		const nextTabIds = openTabIds.filter((id) => id !== target);
+		closedTabsRef.current = [...closedTabsRef.current.filter((id) => id !== target), target].slice(-20);
+		// Every tab can close, Summary too. Closing the last one closes the
+		// sidebar, which opens on Summary next time.
+		if (nextTabIds.length === 0) {
+			setInternalOpenTabs(["summary"]);
+			setInternalView("summary");
+			if (uiSessionId) {
+				closeInspectorTab(uiSessionId, target);
+				useUiStore.getState().setInspectorOpen(uiSessionId, false);
+			}
+			onViewChange?.("summary");
+			return;
+		}
 		const nextView = target === view
 			? (nextTabIds[Math.min(Math.max(index - 1, 0), nextTabIds.length - 1)] ?? "summary")
 			: view;
@@ -519,7 +537,7 @@ export const SessionInspector = memo(function SessionInspector({
 		return {
 			...entry,
 			badge: (entry.id === "browser" && browserUnseen) || (entry.id === "artifacts" && artifactsUnseen) || (entry.id === "computerUse" && computerUseUnseen),
-			closable: modularSidebar && entry.id !== "summary",
+			closable: modularSidebar,
 			count: entry.id === "files" ? filesChangedCount : undefined,
 			displayLabel:
 				entry.id === "files" && filesChangedCount !== undefined && (filesChangedCount > 0 || hasWorkspaceInventory)
@@ -556,6 +574,58 @@ export const SessionInspector = memo(function SessionInspector({
 			return entry ? [buildTab(entry)] : [];
 		})
 		: availableViewDefs.filter((entry) => entry.id !== "pr").map(buildTab);
+	// The tab shortcuts act on these tabs while the person works in the sidebar
+	// (lib/inspector-shortcut-scope); the centre pane's own handlers stand aside.
+	const tabShortcutsLive = modularSidebar && Boolean(isInspectorVisible) && session !== undefined;
+	const inspectorScoped = useTabShortcutsTargetInspector();
+	const tabShortcuts = useRef({ cycle: (_step: number) => {}, close: () => {}, reopen: () => {} });
+	tabShortcuts.current = {
+		cycle: (step) => {
+			const ids = tabs.map((tab) => tab.id);
+			if (ids.length < 2) return;
+			const index = ids.indexOf(view);
+			setView(ids[(Math.max(index, 0) + step + ids.length) % ids.length]!);
+		},
+		close: () => {
+			if (activeNewTabOpen) {
+				setNewTabOpen(false);
+				updateLauncherOpen(false);
+			} else handleCloseTab(view);
+		},
+		reopen: () => {
+			const id = closedTabsRef.current.pop();
+			if (id) setView(id);
+		},
+	};
+	useEffect(() => {
+		if (!tabShortcutsLive) return;
+		const when = (run: () => void) => () => {
+			if (!isSettingsPageOpen() && tabShortcutsTargetInspector()) run();
+		};
+		const disposers = [
+			onDedicatedShortcut("previous-tab", (handler) => aoBridge.app.onPreviousTabShortcut(handler), when(() => tabShortcuts.current.cycle(-1))),
+			onDedicatedShortcut("next-tab", (handler) => aoBridge.app.onNextTabShortcut(handler), when(() => tabShortcuts.current.cycle(1))),
+			onDedicatedShortcut("close-shell-terminal", (handler) => aoBridge.app.onCloseShellTerminalShortcut(handler), when(() => tabShortcuts.current.close())),
+		];
+		return () => {
+			for (const dispose of disposers) dispose();
+		};
+	}, [tabShortcutsLive]);
+	useSessionShortcut("reopen-closed-tab", () => {
+		if (tabShortcutsTargetInspector()) tabShortcuts.current.reopen();
+	}, tabShortcutsLive);
+	// A closed sidebar hands the tab shortcuts straight back to the centre pane.
+	const wasVisibleRef = useRef(isInspectorVisible);
+	useEffect(() => {
+		if (wasVisibleRef.current && !isInspectorVisible) leaveInspectorShortcutScope();
+		wasVisibleRef.current = isInspectorVisible;
+	}, [isInspectorVisible]);
+	// Working in the sidebar, Close tab is ours to handle (every tab can close).
+	useEffect(() => {
+		if (!tabShortcutsLive || !inspectorScoped) return;
+		aoBridge.app.setCloseShellTerminalShortcutEnabled(true);
+		return () => aoBridge.app.setCloseShellTerminalShortcutEnabled(false);
+	}, [inspectorScoped, tabShortcutsLive]);
 	const totalModularTabs = modularSidebar ? tabs.length + (activeNewTabOpen ? 1 : 0) : 0;
 	const {
 		scrollRef: modularTabScrollRef,
