@@ -273,7 +273,6 @@ export function DevicePanel({ isActive, sessionId }: { isActive: boolean; sessio
 				addable={addable}
 				error={release.error?.message}
 				isActive={onScreen}
-				key={platform}
 				lease={live}
 				leases={leases}
 				onAdd={setAdding}
@@ -657,6 +656,100 @@ function DeviceLive({
 	const { t } = useTranslation();
 	const { device } = lease;
 	const platform = device.platform;
+	return (
+		<div className="flex h-full min-h-0 flex-col">
+			{/* One short strip, so the frame keeps the height: the device's name, the
+			    switcher centred when the session holds both platforms (each side
+			    names its OS, so the version needs no line of its own), and one menu
+			    for what an icon cannot say (giving the device back, powering it off).
+			    It stays mounted across a switch, so the focused tab keeps focus. */}
+			<div className={cn("grid h-10 shrink-0 items-center gap-2 border-b border-border px-3", leases.length > 1 ? "grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]" : "grid-cols-[minmax(0,1fr)_auto]")}>
+				<p className="flex min-w-0 items-baseline gap-1.5 text-control leading-5" title={device.version ? `${device.name} · ${device.version}` : device.name}>
+					<span className="truncate font-medium text-foreground">{device.name}</span>
+					{device.version && leases.length < 2 ? <span className="shrink-0 text-muted-foreground">{device.version}</span> : null}
+				</p>
+				{leases.length > 1 ? (
+					<Tabs onValueChange={(next) => onShow(next as DevicePlatform)} value={platform}>
+						<TabsList aria-label={t("device.switcher")} variant="segmented">
+							{(["ios", "android"] as const).flatMap((key) => {
+								const held = leases.find((l) => l.device.platform === key);
+								if (!held) return [];
+								const { icon: Logo, name } = platformMeta[key];
+								// The logo names the platform, so the label is only its version.
+								const version = held.device.version?.replace(/^(iOS|Android)\s+/i, "");
+								return [
+									<TabsTrigger aria-label={held.device.version || t(name)} key={key} value={key}>
+										<Logo aria-hidden="true" className="size-icon-sm" />
+										{version || t(name)}
+									</TabsTrigger>,
+								];
+							})}
+						</TabsList>
+					</Tabs>
+				) : null}
+				<div className="justify-self-end">
+					<DropdownMenu>
+						<DropdownMenuTrigger asChild>
+							<Button aria-label={t("device.options")} size="icon-sm" type="button" variant="ghost">
+								<Ellipsis aria-hidden="true" className="size-icon-sm" />
+							</Button>
+						</DropdownMenuTrigger>
+						<DropdownMenuContent align="end">
+							{addable ? (
+								<>
+									<DropdownMenuItem onSelect={() => onAdd(addable)}>{t("device.addPlatform", { platform: t(platformMeta[addable].name) })}</DropdownMenuItem>
+									<DropdownMenuSeparator />
+								</>
+							) : null}
+							<DropdownMenuItem disabled={releasing} onSelect={() => onRelease(false)}>{t("device.release")}</DropdownMenuItem>
+							<DropdownMenuItem disabled={releasing} onSelect={() => onRelease(true)} variant="destructive">{t("device.shutdown")}</DropdownMenuItem>
+						</DropdownMenuContent>
+					</DropdownMenu>
+				</div>
+			</div>
+			{/* Keyed by platform: switching device stops the shown one's stream and
+			    input socket and starts the other's from scratch. */}
+			<DeviceScreen
+				error={error}
+				isActive={isActive}
+				key={platform}
+				lease={lease}
+				onStart={onStart}
+				releasing={releasing}
+				sessionId={sessionId}
+				startError={startError}
+				starting={starting}
+				waitingForRoom={waitingForRoom}
+			/>
+		</div>
+	);
+}
+
+/** The shown device's frame, stream, input and buttons. */
+function DeviceScreen({
+	error,
+	isActive,
+	lease,
+	onStart,
+	releasing,
+	sessionId,
+	startError,
+	starting,
+	waitingForRoom,
+}: {
+	error?: string;
+	isActive: boolean;
+	lease: DeviceLease;
+	onStart: () => void;
+	releasing: boolean;
+	sessionId: string;
+	startError?: string;
+	starting: boolean;
+	waitingForRoom: boolean;
+}) {
+	const { t } = useTranslation();
+	const { device } = lease;
+	const platform = device.platform;
 	const routes = deviceStreamRoutes(getApiBaseUrl(), sessionId, platform, device.id);
 	const [hasFrame, setHasFrame] = useState(false);
 	// The screen's shape, from the stream, so the frame around it fits.
@@ -813,55 +906,7 @@ function DeviceLive({
 	];
 
 	return (
-		<div className="flex h-full min-h-0 flex-col">
-			{/* One short strip, so the frame keeps the height: the device's name, the
-			    switcher centred when the session holds both platforms (each side
-			    names its OS, so the version needs no line of its own), and one menu
-			    for what an icon cannot say (giving the device back, powering it off). */}
-			<div className={cn("grid h-10 shrink-0 items-center gap-2 border-b border-border px-3", leases.length > 1 ? "grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]" : "grid-cols-[minmax(0,1fr)_auto]")}>
-				<p className="flex min-w-0 items-baseline gap-1.5 text-control leading-5" title={device.version ? `${device.name} · ${device.version}` : device.name}>
-					<span className="truncate font-medium text-foreground">{device.name}</span>
-					{device.version && leases.length < 2 ? <span className="shrink-0 text-muted-foreground">{device.version}</span> : null}
-				</p>
-				{leases.length > 1 ? (
-					<Tabs onValueChange={(next) => onShow(next as DevicePlatform)} value={platform}>
-						<TabsList aria-label={t("device.switcher")} variant="segmented">
-							{(["ios", "android"] as const).flatMap((key) => {
-								const held = leases.find((l) => l.device.platform === key);
-								if (!held) return [];
-								const { icon: Logo, name } = platformMeta[key];
-								// The logo names the platform, so the label is only its version.
-								const version = held.device.version?.replace(/^(iOS|Android)\s+/i, "");
-								return [
-									<TabsTrigger aria-label={held.device.version || t(name)} key={key} value={key}>
-										<Logo aria-hidden="true" className="size-icon-sm" />
-										{version || t(name)}
-									</TabsTrigger>,
-								];
-							})}
-						</TabsList>
-					</Tabs>
-				) : null}
-				<div className="justify-self-end">
-					<DropdownMenu>
-						<DropdownMenuTrigger asChild>
-							<Button aria-label={t("device.options")} size="icon-sm" type="button" variant="ghost">
-								<Ellipsis aria-hidden="true" className="size-icon-sm" />
-							</Button>
-						</DropdownMenuTrigger>
-						<DropdownMenuContent align="end">
-							{addable ? (
-								<>
-									<DropdownMenuItem onSelect={() => onAdd(addable)}>{t("device.addPlatform", { platform: t(platformMeta[addable].name) })}</DropdownMenuItem>
-									<DropdownMenuSeparator />
-								</>
-							) : null}
-							<DropdownMenuItem disabled={releasing} onSelect={() => onRelease(false)}>{t("device.release")}</DropdownMenuItem>
-							<DropdownMenuItem disabled={releasing} onSelect={() => onRelease(true)} variant="destructive">{t("device.shutdown")}</DropdownMenuItem>
-						</DropdownMenuContent>
-					</DropdownMenu>
-				</div>
-			</div>
+		<>
 			{/* A size container, so the device frame can be as large as fits both ways. */}
 			<div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden p-4 [container-type:size]">
 				{/* The frame stays whatever the device is doing: AO starting it, asleep,
@@ -929,6 +974,6 @@ function DeviceLive({
 					))}
 				</div>
 			</div>
-		</div>
+		</>
 	);
 }

@@ -284,6 +284,21 @@ describe("DevicePanel", () => {
 		expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
 	});
 
+	it("keeps keyboard focus on the switch as it changes device", async () => {
+		const bothAvailable = status({ platforms: [{ platform: "ios", available: true }, { platform: "android", available: true }] });
+		mockApi({ deviceStatus: bothAvailable, lease: androidLease, leases: [iosLease, androidLease] });
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		const android = await screen.findByRole("tab", { name: "Android 16" });
+		act(() => android.focus());
+		await userEvent.keyboard("{ArrowLeft}");
+		expect(await screen.findByText("iPhone 17 Pro")).toBeInTheDocument();
+		expect(screen.getByRole("tab", { name: "iOS 26.5" })).toHaveAttribute("aria-selected", "true");
+		expect(screen.getByRole("tab", { name: "iOS 26.5" })).toHaveFocus();
+		await userEvent.keyboard("{ArrowRight}");
+		expect(await screen.findByText("Pixel 9")).toBeInTheDocument();
+		expect(screen.getByRole("tab", { name: "Android 16" })).toHaveFocus();
+	});
+
 	it("adds a device of the other platform from the device menu", async () => {
 		const bothAvailable = status({
 			platforms: [{ platform: "ios", available: true }, { platform: "android", available: true }],
