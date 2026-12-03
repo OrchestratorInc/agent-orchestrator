@@ -287,77 +287,98 @@ async function startChatWithFiles<Body extends CreateCloudStandaloneAgentInput, 
 
 	const attempts = deps.attempts ?? fallbackAttempts;
 	const requestId = start.key;
-	let attempt: CloudFileStartAttempt = { key: newAttemptKey(requestId) };
-	if (requestId !== undefined) {
-		// Read and saved before anything goes out: a retried Start finds its key
-		// here, and without it would send the create under a new key and could
-		// start a second task. Nothing was sent yet, so the retry is safe.
-		try {
-			const kept = await attempts.get(requestId);
-			if (kept) attempt = { ...kept };
-			await attempts.set(requestId, attempt);
-		} catch (cause) {
-			throw new Error("The phone couldn't save this start, so nothing was sent. Try again.", { cause });
+	// One run per request id at a time: a second Start with the same id (another
+	// open page, or a tap while the first is still going) waits for the first and
+	// then replays its saved keys, so both get the same task and no file goes twice.
+	return oneAtATime(requestId, async () => {
+		let attempt: CloudFileStartAttempt = { key: newAttemptKey(requestId) };
+		if (requestId !== undefined) {
+			// Read and saved before anything goes out: a retried Start finds its key
+			// here, and without it would send the create under a new key and could
+			// start a second task. Nothing was sent yet, so the retry is safe.
+			try {
+				const kept = await attempts.get(requestId);
+				if (kept) attempt = { ...kept };
+				await attempts.set(requestId, attempt);
+			} catch (cause) {
+				throw new Error("The phone couldn't save this start, so nothing was sent. Try again.", { cause });
+			}
 		}
-	}
-	// Progress after that is best kept: losing it only sends a file again, never a second task.
-	const remember = async () => { if (requestId !== undefined) await attempts.set(requestId, attempt).catch(() => {}); };
-	const settle = async () => { if (requestId !== undefined) await attempts.delete(requestId).catch(() => {}); };
+		// Progress after that is best kept: losing it only sends a file again, never a second task.
+		const remember = async () => { if (requestId !== undefined) await attempts.set(requestId, attempt).catch(() => {}); };
+		const settle = async () => { if (requestId !== undefined) await attempts.delete(requestId).catch(() => {}); };
 
-	let created: Created;
-	try {
-		created = await retrying(() => create({ ...body, prompt: "", interfaceMode: "chat" }, attempt.key), deps);
-	} catch (cause) {
-		// A refusal made nothing; unanswered, the session may exist, so a retry replays this create.
-		if (cause instanceof CloudError && !transientCloudFailure(cause) && cause.status >= 400 && cause.status < 500) await settle();
-		throw cause;
-	}
-	const sessionId = created.session.id;
-	let briefSent = false;
-	try {
-		if (created.session.interfaceMode !== "chat") throw refuse("Orchestrator Cloud started this task in the terminal, where files can't go. Remove the files to start it.");
-		// Files a retry of this attempt already put in this session are not sent again.
-		const uploaded = attempt.sessionId === sessionId ? [...(attempt.attachmentIds ?? [])].slice(0, sources.length) : [];
-		Object.assign(attempt, { sessionId, attachmentIds: uploaded });
-		await remember();
-		for (let index = uploaded.length; index < sources.length; index += 1) {
-			start.onProgress?.({ uploaded: index, total: sources.length });
-			const source = sources[index];
-			const attachment = await retrying(() => uploadCloudSource(context.client, { orgId, sessionId }, source, limit, deps.sha256), deps);
-			uploaded.push(attachment.id);
-			attempt.attachmentIds = [...uploaded];
-			await remember();
+		let created: Created;
+		try {
+			created = await retrying(() => create({ ...body, prompt: "", interfaceMode: "chat" }, attempt.key), deps);
+		} catch (cause) {
+			// A refusal made nothing; unanswered, the session may exist, so a retry replays this create.
+			if (cause instanceof CloudError && !transientCloudFailure(cause) && cause.status >= 400 && cause.status < 500) await settle();
+			throw cause;
 		}
-		start.onProgress?.({ uploaded: sources.length, total: sources.length });
-		briefSent = true;
-		await retrying(() => context.client.sendMessage(orgId, sessionId, {
-			text: body.prompt,
-			attachmentIds: uploaded,
-			...(body.model ? { model: body.model } : {}),
-			...(body.reasoningEffort ? { reasoningEffort: body.reasoningEffort } : {}),
-			...(body.approvalMode ? { approvalMode: body.approvalMode } : {}),
-		}, `${attempt.key}:brief`), deps).catch((cause: unknown) => {
-			// This key is this attempt's brief: a conflict means an earlier try of it
-			// landed (with files a lost progress save sent again), so the task started.
-			if (!idempotencyConflict(cause)) throw cause;
-		});
-	} catch (cause) {
-		const message = cause instanceof CloudError ? cloudErrorMessage(cause) : cause instanceof Error ? cause.message : String(cause);
-		// Unanswered, the brief may have started the task: deleting it would end
-		// work that is running. Kept, a retried Start replays the brief and the
-		// control plane answers it once.
-		if (briefSent && transientCloudFailure(cause)) throw new CloudTaskFilesUncertainError(message);
-		const deleted = await context.client.deleteSession(orgId, sessionId).then(() => true, () => false);
-		// Still there: the attempt stays, so a retried Start reaches this session.
-		if (!deleted) throw new CloudTaskFilesUncertainError(message);
-		await settle();
-		if (cause instanceof CloudError) throw cause;
-		throw new CloudTaskFilesUndeliveredError(message, { cause });
+		const sessionId = created.session.id;
+		let briefSent = false;
+		try {
+			if (created.session.interfaceMode !== "chat") throw refuse("Orchestrator Cloud started this task in the terminal, where files can't go. Remove the files to start it.");
+			// Files a retry of this attempt already put in this session are not sent again.
+			const uploaded = attempt.sessionId === sessionId ? [...(attempt.attachmentIds ?? [])].slice(0, sources.length) : [];
+			Object.assign(attempt, { sessionId, attachmentIds: uploaded });
+			await remember();
+			for (let index = uploaded.length; index < sources.length; index += 1) {
+				start.onProgress?.({ uploaded: index, total: sources.length });
+				const source = sources[index];
+				const attachment = await retrying(() => uploadCloudSource(context.client, { orgId, sessionId }, source, limit, deps.sha256), deps);
+				uploaded.push(attachment.id);
+				attempt.attachmentIds = [...uploaded];
+				await remember();
+			}
+			start.onProgress?.({ uploaded: sources.length, total: sources.length });
+			briefSent = true;
+			await retrying(() => context.client.sendMessage(orgId, sessionId, {
+				text: body.prompt,
+				attachmentIds: uploaded,
+				...(body.model ? { model: body.model } : {}),
+				...(body.reasoningEffort ? { reasoningEffort: body.reasoningEffort } : {}),
+				...(body.approvalMode ? { approvalMode: body.approvalMode } : {}),
+			}, `${attempt.key}:brief`), deps).catch((cause: unknown) => {
+				// This key is this attempt's brief: a conflict means an earlier try of it
+				// landed (with files a lost progress save sent again), so the task started.
+				if (!idempotencyConflict(cause)) throw cause;
+			});
+		} catch (cause) {
+			const message = cause instanceof CloudError ? cloudErrorMessage(cause) : cause instanceof Error ? cause.message : String(cause);
+			// Unanswered, the brief may have started the task: deleting it would end
+			// work that is running. Kept, a retried Start replays the brief and the
+			// control plane answers it once.
+			if (briefSent && transientCloudFailure(cause)) throw new CloudTaskFilesUncertainError(message);
+			const deleted = await context.client.deleteSession(orgId, sessionId).then(() => true, () => false);
+			// Still there: the attempt stays, so a retried Start reaches this session.
+			if (!deleted) throw new CloudTaskFilesUncertainError(message);
+			await settle();
+			if (cause instanceof CloudError) throw cause;
+			throw new CloudTaskFilesUndeliveredError(message, { cause });
+		}
+		// Kept, not settled: if the app closes before the page clears the draft, the
+		// restored draft's Start replays the create and the brief under these keys
+		// and gets this task back. It ages out with the draft (fileStartDeps.ts).
+		return created;
+	});
+}
+
+/** Runs in flight, by request id. */
+const startsInFlight = new Map<string, Promise<unknown>>();
+
+/** Runs work after any earlier run for the same request id has finished, however it ended. */
+async function oneAtATime<T>(requestId: string | undefined, work: () => Promise<T>): Promise<T> {
+	if (requestId === undefined) return work();
+	const run = (startsInFlight.get(requestId) ?? Promise.resolve()).then(work, work);
+	const done = run.then(() => {}, () => {});
+	startsInFlight.set(requestId, done);
+	try {
+		return await run;
+	} finally {
+		if (startsInFlight.get(requestId) === done) startsInFlight.delete(requestId);
 	}
-	// Kept, not settled: if the app closes before the page clears the draft, the
-	// restored draft's Start replays the create and the brief under these keys
-	// and gets this task back. It ages out with the draft (fileStartDeps.ts).
-	return created;
 }
 
 /** The control plane's answer to a key reused with a different command. */

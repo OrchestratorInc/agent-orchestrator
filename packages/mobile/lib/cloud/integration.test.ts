@@ -329,6 +329,22 @@ describe("board actions on cloud rows", () => {
 			expect(client.deleteSession).not.toHaveBeenCalled();
 		});
 
+		it("runs two Starts with one request id one after the other, so both get the same task", async () => {
+			const client = fileClient();
+			const ctx = fileContext(client);
+			const request = { projectId: "p1", harness: "codex", prompt: "x", attachments: files, clientRequestId: "twice" };
+			// Two open pages (or a second tap) send the same request before the first answers.
+			const [first, second] = await Promise.all([spawnCloudWorker(ctx, request), spawnCloudWorker(ctx, request)]);
+			expect([first.id, second.id]).toEqual(["new", "new"]);
+			expect(new Set(client.createSession.mock.calls.map((call) => call[2])).size).toBe(1);
+			expect(client.uploadAttachment).toHaveBeenCalledTimes(2);
+			expect(new Set(client.sendMessage.mock.calls.map((call) => call[3])).size).toBe(1);
+			// Other request ids don't wait on each other.
+			const other = fileClient();
+			await Promise.all([spawnCloudWorker(fileContext(other), { ...request, clientRequestId: "a" }), spawnCloudWorker(fileContext(other), { ...request, clientRequestId: "b" })]);
+			expect(new Set(other.createSession.mock.calls.map((call) => call[2])).size).toBe(2);
+		});
+
 		it("takes a brief whose key was already used as delivered, and never deletes that task", async () => {
 			const sendMessage = vi.fn(async () => { throw new CloudError("That key was used for a different request.", { status: 409, code: "IDEMPOTENCY_CONFLICT" }); });
 			const client = fileClient({ sendMessage });
