@@ -273,3 +273,73 @@ it("drops a session read that answers after the view moved to another session", 
 	await settle();
 	expect(chat.session?.id).toBe("s2");
 });
+
+// Seen on the phone: a Cloud chat sat on "Starting agent" far longer than the
+// same session opened on the desktop, which resumes every session it opens.
+// A resume makes the control plane reconcile the sandbox now, not after its
+// retry backoff, so the phone asks too, and reads the row as soon as the
+// worker's connect arrives in the chat's events.
+describe("opening a session whose agent is not connected", () => {
+	const STARTING = { ...SESSION, runtimeConnected: false, desiredState: "running", observedState: "failed" } as CloudSession;
+	const PAUSED = { ...SESSION, runtimeConnected: false, desiredState: "paused", observedState: "stopped" } as CloudSession;
+	function withSession(row: CloudSession) {
+		const client = cloud();
+		(client.getSession as ReturnType<typeof vi.fn>).mockImplementation(async () => ({ session: row }));
+		const resumeSession = vi.fn(async () => ({ session: { id: "s1" } }));
+		Object.assign(client, { resumeSession });
+		return { client, resumeSession };
+	}
+	function Opened({ client, initial }: { client: CloudClient; initial: CloudSession }) {
+		chat = useCloudConversation({ client, orgId: "org", sessionId: "s1", initial, active: true });
+		return null;
+	}
+
+	it("nudges a session still starting, once, without the waking notice", async () => {
+		const { client, resumeSession } = withSession(STARTING);
+		act(() => { renderer = create(<Opened client={client} initial={STARTING} />); });
+		await settle();
+		expect(resumeSession).toHaveBeenCalledTimes(1);
+		expect(chat.wake.phase).toBe("idle");
+		await act(async () => { await chat.refresh(); });
+		await settle();
+		expect(resumeSession).toHaveBeenCalledTimes(1);
+	});
+
+	it("keeps quiet when the nudge is refused, and reads the row again", async () => {
+		const { client, resumeSession } = withSession(STARTING);
+		resumeSession.mockRejectedValueOnce(new Error("startup_retry_required"));
+		act(() => { renderer = create(<Opened client={client} initial={STARTING} />); });
+		await settle();
+		expect(chat.wake.phase).toBe("idle");
+		expect(chat.error).toBeNull();
+		expect((client.getSession as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThanOrEqual(2);
+	});
+
+	it("wakes a paused session once, not again as it starts", async () => {
+		const { client, resumeSession } = withSession(PAUSED);
+		act(() => { renderer = create(<Opened client={client} initial={PAUSED} />); });
+		await settle();
+		(client.getSession as ReturnType<typeof vi.fn>).mockImplementation(async () => ({ session: STARTING }));
+		await act(async () => { await chat.refresh(); });
+		await settle();
+		expect(resumeSession).toHaveBeenCalledTimes(1);
+	});
+
+	it("leaves a connected session alone", async () => {
+		const { client, resumeSession } = withSession(SESSION);
+		act(() => { renderer = create(<Opened client={client} initial={SESSION} />); });
+		await settle();
+		expect(resumeSession).not.toHaveBeenCalled();
+	});
+
+	it("reads the row as soon as the worker's connect is streamed", async () => {
+		const { client } = withSession(STARTING);
+		act(() => { renderer = create(<Opened client={client} initial={STARTING} />); });
+		await settle();
+		const reads = (client.getSession as ReturnType<typeof vi.fn>).mock.calls.length;
+		const connect = { sessionId: "s1", sequence: 451, createdAt: "2026-11-09T12:00:00Z", type: "worker.connected", payload: {} };
+		await act(async () => { streams.onEvents?.([connect]); });
+		await settle();
+		expect((client.getSession as ReturnType<typeof vi.fn>).mock.calls.length).toBe(reads + 1);
+	});
+});
