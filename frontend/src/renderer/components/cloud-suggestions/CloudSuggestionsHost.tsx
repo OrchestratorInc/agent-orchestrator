@@ -25,7 +25,7 @@ import { readSignals, type SignalCache } from "../../lib/cloud-suggestions/signa
 import { useCloudSuggestionsStore } from "../../lib/cloud-suggestions/store";
 import { isMacPlatform } from "../../lib/platform";
 import { useUiStore } from "../../stores/ui-store";
-import { CLOUD_PROJECT_KIND, sessionIsActive, isOrchestratorSession, type WorkspaceSummary } from "../../types/workspace";
+import { CLOUD_PROJECT_KIND, sessionIsActive, type WorkspaceSummary } from "../../types/workspace";
 import { MoveSessionsDialog } from "./MoveSessionsDialog";
 
 /** How often the engine re-reads this Mac and re-evaluates. */
@@ -60,13 +60,14 @@ async function readSystemLoad() {
 	return aoBridge.systemLoad?.read();
 }
 
-/** Projects with a running local worker: the only ones whose remote a suggestion needs. */
-function projectsWithWorkers(workspaces: readonly WorkspaceSummary[] | undefined): WorkspaceSummary[] {
+/**
+ * Local projects with a running session: the only ones whose remote a
+ * suggestion needs. An orchestrator alone counts, since `ao cloud advise`
+ * answers before its workers start.
+ */
+function activeLocalProjects(workspaces: readonly WorkspaceSummary[] | undefined): WorkspaceSummary[] {
 	return (workspaces ?? []).filter(
-		(workspace) =>
-			workspace.kind !== CLOUD_PROJECT_KIND &&
-			!workspace.hostId &&
-			workspace.sessions.some((session) => !isOrchestratorSession(session) && sessionIsActive(session) && !session.cloud),
+		(workspace) => workspace.kind !== CLOUD_PROJECT_KIND && !workspace.hostId && workspace.sessions.some((session) => sessionIsActive(session) && !session.cloud),
 	);
 }
 
@@ -110,9 +111,9 @@ export function CloudSuggestionsHost() {
 		return () => window.removeEventListener("storage", onStorage);
 	}, []);
 
-	const withWorkers = projectsWithWorkers(local.data);
+	const activeProjects = activeLocalProjects(local.data);
 	const projectDetails = useQueries({
-		queries: withWorkers.map((project) => ({
+		queries: activeProjects.map((project) => ({
 			// Shares the project details cache the rest of the app reads.
 			queryKey: ["project", project.id],
 			staleTime: 30_000,
@@ -125,14 +126,14 @@ export function CloudSuggestionsHost() {
 		})),
 	});
 	const projectRepos: Record<string, string> = {};
-	withWorkers.forEach((project, index) => {
+	activeProjects.forEach((project, index) => {
 		const query = projectDetails[index];
 		if (!query || query.isPending) return;
 		const repo = (query.data as { repo?: unknown } | undefined)?.repo;
 		projectRepos[project.id] = typeof repo === "string" ? repo : "";
 	});
 
-	const anyLocalRunning = withWorkers.length > 0 || (local.data ?? []).some((workspace) => workspace.kind !== CLOUD_PROJECT_KIND && workspace.sessions.some(sessionIsActive));
+	const anyLocalRunning = activeProjects.length > 0;
 	const requests = useQuery({
 		queryKey: agentRequestsQueryKey,
 		queryFn: fetchAgentRequests,
@@ -174,37 +175,51 @@ export function CloudSuggestionsHost() {
 	const cache = useRef<SignalCache>(new Map());
 	const lastReport = useRef<{ json: string; at: number }>({ json: "", at: 0 });
 	const running = useRef(false);
+	const again = useRef(false);
 
+	const evaluate = useCallback(async () => {
+		const now = Date.now();
+		const store = useCloudSuggestionsStore.getState();
+		const signals = await readSignals(envRef.current, { now, cache: cache.current });
+		const evaluation = evaluateSuggestions({ now, signals, appShown: store.appShown });
+		store.publish({ visible: evaluation.visible, signals, now });
+
+		// Tell agents whose requests can never show why, once.
+		const handled = new Set(store.history.handledRequests);
+		const refused = evaluation.decisions.filter(
+			(decision) => decision.ruleId === AGENT_REQUESTED && decision.requestId && decision.blockedBy && FINAL_GATES.has(decision.blockedBy) && !handled.has(decision.requestId),
+		);
+		if (refused.length > 0) {
+			store.markRequestsHandled(refused.map((decision) => decision.requestId as string));
+			for (const decision of refused) void reportRequestOutcome(decision.requestId as string, "blocked", decision.blockedBy);
+		}
+
+		const report = buildStateReport(signals, evaluation.config, now, evaluation.visible, store.appShown);
+		const json = JSON.stringify(report);
+		if (json !== lastReport.current.json || now - lastReport.current.at > REPORT_EVERY_MS) {
+			lastReport.current = { json, at: now };
+			void reportState(report);
+		}
+	}, []);
+
+	// One evaluation at a time; a change that lands during one runs another
+	// right after it, so nothing waits for the next tick.
 	const cycle = useCallback(async () => {
-		if (running.current) return;
+		if (running.current) {
+			again.current = true;
+			return;
+		}
 		running.current = true;
 		try {
-			const now = Date.now();
-			const store = useCloudSuggestionsStore.getState();
-			const signals = await readSignals(envRef.current, { now, cache: cache.current });
-			const evaluation = evaluateSuggestions({ now, signals, appShown: store.appShown });
-			store.publish({ visible: evaluation.visible, signals, now });
-
-			// Tell agents whose requests can never show why, once.
-			const handled = new Set(store.history.handledRequests);
-			const refused = evaluation.decisions.filter(
-				(decision) => decision.ruleId === AGENT_REQUESTED && decision.requestId && decision.blockedBy && FINAL_GATES.has(decision.blockedBy) && !handled.has(decision.requestId),
-			);
-			if (refused.length > 0) {
-				store.markRequestsHandled(refused.map((decision) => decision.requestId as string));
-				for (const decision of refused) void reportRequestOutcome(decision.requestId as string, "blocked", decision.blockedBy);
-			}
-
-			const report = buildStateReport(signals, evaluation.config, now, evaluation.visible, store.appShown);
-			const json = JSON.stringify(report);
-			if (json !== lastReport.current.json || now - lastReport.current.at > REPORT_EVERY_MS) {
-				lastReport.current = { json, at: now };
-				void reportState(report);
-			}
+			do {
+				again.current = false;
+				// A failed evaluation leaves the last suggestions up; the next tick retries.
+				await evaluate().catch(() => undefined);
+			} while (again.current);
 		} finally {
 			running.current = false;
 		}
-	}, []);
+	}, [evaluate]);
 
 	useEffect(() => {
 		void cycle();

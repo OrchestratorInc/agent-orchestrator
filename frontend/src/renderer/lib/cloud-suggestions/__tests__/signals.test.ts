@@ -91,6 +91,8 @@ describe("signal providers", () => {
 		expect(sessionFact(ws({ id: "b", activity: { state: "blocked" } as WorkspaceSession["activity"] }), "p1", new Set()).turnInProgress).toBe(true);
 		expect(sessionFact(ws({ id: "c", activity: { state: "waiting_input" } as WorkspaceSession["activity"] }), "p1", new Set()).turnInProgress).toBe(false);
 		expect(sessionFact(ws({ id: "d", createdAt: "not a date" }), "p1", new Set()).startedAt).toBeUndefined();
+		expect(sessionFact(ws({ id: "e", activity: { state: "exited" } as WorkspaceSession["activity"] }), "p1", new Set()).running).toBe(false);
+		expect(sessionFact(ws({ id: "f", needsResume: true }), "p1", new Set()).running).toBe(false);
 	});
 
 	it("projects: a GitHub remote, none, or not known yet", () => {

@@ -52,15 +52,15 @@ Thresholds come from the server (`offering.cloudSuggestions`, parsed in
 
    ```ts
    export const hotMacRule: CloudSuggestionRule = {
-   	id: "hot_mac",
-   	signals: ["thermal", "sessions"],
-   	priority: 35,
-   	surface: "session_list",
-   	evaluate({ signals }) {
-   		if (signals.thermal !== "serious" && signals.thermal !== "critical") return null;
-   		const targets = movableLocalSessions(signals.sessions ?? []);
-   		return targets.length ? { ruleId: "hot_mac", surface: "session_list", priority: 35, targetSessionIds: targets.map((s) => s.id), reason: {} } : null;
-   	},
+     id: "hot_mac",
+     signals: ["thermal", "sessions"],
+     priority: 35,
+     surface: "session_list",
+     evaluate({ signals }) {
+       if (signals.thermal !== "serious" && signals.thermal !== "critical") return null;
+       const targets = movableLocalSessions(signals.sessions ?? []);
+       return targets.length ? { ruleId: "hot_mac", surface: "session_list", priority: 35, targetSessionIds: targets.map((s) => s.id), reason: {} } : null;
+     },
    };
    ```
 

@@ -1,11 +1,12 @@
 import { QueryClient } from "@tanstack/react-query";
+import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import { workspaceQueryKey } from "../../../hooks/useWorkspaceQuery";
 import { useUiStore } from "../../../stores/ui-store";
 import type { WorkspaceSession, WorkspaceSummary } from "../../../types/workspace";
-import { canMoveToCloud, movableSessions, openMoveFlow } from "../hooks";
+import { canMoveToCloud, movableSessions, openMoveFlow, useCloudSuggestion, useCloudSuggestionsConfig, useCloudSuggestionsEnabled } from "../hooks";
 import { resetCloudSuggestionsStore, useCloudSuggestionsStore } from "../store";
-import { suggestion } from "./fixtures";
+import { config, suggestion } from "./fixtures";
 
 function ws(id: string, overrides: Partial<WorkspaceSession> = {}): WorkspaceSession {
 	return { id, workspaceId: "p1", workspaceName: "api", title: id, provider: "claude-code", status: "working", kind: "worker", updatedAt: "", prs: [], ...overrides } as WorkspaceSession;
@@ -54,5 +55,28 @@ describe("the move flow from a suggestion", () => {
 		expect(openMoveFlow(client([ws("w1", { isTerminated: true })]), ["w1"], "session_list")).toBe(0);
 		expect(useCloudSuggestionsStore.getState().batchMove).toBeUndefined();
 		expect(useUiStore.getState().moveSessionTarget).toBeNull();
+	});
+});
+
+describe("surface hooks", () => {
+	it("picks the suggestion for a surface and session", () => {
+		const card = suggestion();
+		const banner = suggestion({ ruleId: "parallel_sessions", surface: "session_list", subjectSessionId: undefined });
+		act(() => useCloudSuggestionsStore.getState().publish({ visible: [card, banner], signals: {}, now: 0 }));
+		expect(renderHook(() => useCloudSuggestion("orchestrator_chat", "o1")).result.current).toBe(card);
+		expect(renderHook(() => useCloudSuggestion("orchestrator_chat", "o2")).result.current).toBeNull();
+		expect(renderHook(() => useCloudSuggestion("session_list")).result.current).toBe(banner);
+		expect(renderHook(() => useCloudSuggestion("lid_setting")).result.current).toBeNull();
+	});
+
+	it("exposes the server's config and the switch", () => {
+		const { result } = renderHook(() => useCloudSuggestionsConfig());
+		expect(result.current.tileCopySplitPct).toBe(50);
+		act(() => useCloudSuggestionsStore.getState().publish({ visible: [], signals: { config: config({ tileCopySplitPct: 0 }) }, now: 0 }));
+		expect(result.current.tileCopySplitPct).toBe(0);
+		const toggle = renderHook(() => useCloudSuggestionsEnabled());
+		expect(toggle.result.current[0]).toBe(true);
+		act(() => toggle.result.current[1](false));
+		expect(toggle.result.current[0]).toBe(false);
 	});
 });

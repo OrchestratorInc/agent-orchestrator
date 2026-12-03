@@ -1,4 +1,4 @@
-import { CLOUD_PROJECT_KIND, isOrchestratorSession, sessionIsActive, type WorkspaceSession } from "../../../types/workspace";
+import { CLOUD_PROJECT_KIND, isOrchestratorSession, sessionAgentExited, sessionIsActive, type WorkspaceSession } from "../../../types/workspace";
 import type { SessionFact } from "../types";
 import { defineSignal } from "./environment";
 
@@ -14,7 +14,9 @@ export function sessionFact(session: WorkspaceSession, projectId: string, moving
 		id: session.id,
 		projectId,
 		kind: isOrchestratorSession(session) ? "orchestrator" : "worker",
-		running: sessionIsActive(session) && !session.movedTo,
+		// Its agent is alive: not archived, not moved away, and not an exited
+		// agent or an imported chat that has not started one.
+		running: sessionIsActive(session) && !session.movedTo && !session.needsResume && !sessionAgentExited(session),
 		turnInProgress: state === "active" || state === "blocked",
 		startedAt: startedAt(session),
 		inCloud: Boolean(session.cloud || session.movedTo),

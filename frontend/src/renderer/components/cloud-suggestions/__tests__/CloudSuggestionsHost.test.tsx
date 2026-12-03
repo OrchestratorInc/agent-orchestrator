@@ -75,6 +75,22 @@ describe("CloudSuggestionsHost", () => {
 		expect(lastReport()?.config).toMatchObject({ workersMin: 3, userEnabled: true });
 	});
 
+	it("answers advise for an orchestrator before it starts any worker", async () => {
+		renderWithApp(<CloudSuggestionsHost />, [orchestrator]);
+		await waitFor(() => expect(lastReport()?.sessions).toEqual([{ sessionId: "o1", wouldShow: true }]));
+		expect(useCloudSuggestionsStore.getState().visible).toEqual([]);
+	});
+
+	it("reports a project without a GitHub remote", async () => {
+		api.GET.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/projects/{id}") return { data: { status: "ok", project: { repo: "https://gitlab.com/acme/api" } } };
+			return { data: { requests: [] }, response: { status: 200 } };
+		});
+		renderWithApp(<CloudSuggestionsHost />, [orchestrator, ...workers]);
+		await waitFor(() => expect(lastReport()?.sessions.find((s) => s.sessionId === "o1")).toEqual({ sessionId: "o1", wouldShow: false, blockedBy: "no_github_remote" }));
+		expect(useCloudSuggestionsStore.getState().visible).toEqual([]);
+	});
+
 	it("shows nothing and says why when the user turned suggestions off", async () => {
 		useCloudSuggestionsStore.getState().setUserEnabled(false);
 		env.requests = [{ id: "r1", sessionId: "o1", reason: "3 workers", workers: 3, requestedAt: new Date(now).toISOString() }];

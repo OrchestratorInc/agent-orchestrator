@@ -1915,6 +1915,34 @@ server-side events are off unless the AO Cloud operator configures PostHog and
 are not controlled by the desktop opt-out below, which cannot reach the hosted
 service. Contact us to have an account's data removed.
 
+## Cloud suggestions
+
+While you work locally, the desktop app may suggest moving agents to
+Orchestrator Cloud: when an orchestrator starts several workers on a Mac short
+of memory or on battery, when many agents run at once, when a long task meets a
+low battery, or under the lid-closed keep-awake setting. You can turn this off
+in Settings, General, Cloud ("Suggest Orchestrator Cloud when this Mac is
+busy"). The app reads this Mac's memory use, power source, battery level and
+thermal state locally to decide; it never sends those readings as they are.
+
+It sends `ao.renderer.cloud_suggestion_shown`, `_accepted` (once a move
+succeeds), `_dismissed` and `_snoozed`, each with only:
+
+- `rule`: `plan_workers_strain`, `parallel_sessions`, `long_task_low_battery`,
+  `lid_closed`, `agent_requested`, or `other`.
+- `surface`: `orchestrator_chat`, `session_list`, `session_banner`,
+  `lid_setting`, `session_header`, or `other`.
+- `workers` (`0`, `1`, `2_3`, `4_5`, `6_10`, `11_plus`), `memory` (`unknown`,
+  `under_70`, `70_84`, `85_94`, `95_plus`), `battery` (`unknown`, `under_10`,
+  `10_19`, `20_49`, `50_plus`), `power` (`unknown`, `battery`, `ac`),
+  `sessions` (`0`, `1_2`, `3_4`, `5_9`, `10_plus`) and `run_minutes`
+  (`unknown`, `under_30`, `30_59`, `60_119`, `120_plus`): coarse buckets.
+- `signed_in` (boolean), and on `_accepted` `result` (`moved` or `partial`).
+
+No session or request ids, paths, repository names, or the text an agent gave
+as its reason are sent. A sign-in started from a suggestion carries `source`
+`cloud_suggestion` on `ao.renderer.cloud_signed_in`.
+
 ## Sharing your GitHub handle
 
 Orchestrator.inc resolves the GitHub account signed in to its GitHub integration (at

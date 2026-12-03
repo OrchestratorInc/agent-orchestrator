@@ -2,6 +2,7 @@
 // requests waiting for the app, their outcomes, and the state report behind
 // `ao cloud advise`.
 
+import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { apiClient } from "../api-client";
 import type { StateReport } from "./report";
 import type { AgentSuggestionRequest } from "./types";
@@ -15,7 +16,7 @@ export async function fetchAgentRequests(): Promise<AgentSuggestionRequest[]> {
 	const { data, response } = await apiClient.GET("/api/v1/desktop/cloud-suggestions/requests");
 	if (!data) {
 		if (response?.status === 404 || response?.status === 501) return [];
-		throw new Error("Could not read cloud suggestion requests");
+		throw new AoError("CLOUD_SUGGESTION_REQUESTS_FAILED", "Could not read cloud suggestion requests");
 	}
 	const requests: AgentSuggestionRequest[] = [];
 	for (const request of data.requests ?? []) {

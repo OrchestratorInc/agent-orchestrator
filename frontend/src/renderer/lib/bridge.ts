@@ -468,7 +468,7 @@ export const aoBridge: AoBridge =
 		systemLoad: {
 			// The browser preview has no main process; cloud suggestions then read no load.
 			read: async () => {
-				throw new Error("System load requires the desktop app.");
+				throw new AoError("SYSTEM_LOAD_UNAVAILABLE", "System load requires the desktop app.");
 			},
 		},
 		uiSettings: {

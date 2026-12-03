@@ -64,6 +64,8 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 	const [rows, setRows] = useState<Record<string, RowState>>({});
 	const [running, setRunning] = useState(false);
 	const [finished, setFinished] = useState(false);
+	// The suggestion counts as accepted once, at the first move that lands; Try again does not count it again.
+	const accepted = useRef(false);
 
 	const register = useCallback((id: string, move: SessionMove, state: RowState) => {
 		moves.current.set(id, move);
@@ -94,7 +96,8 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 		setFinished(true);
 		const total = sessions.length;
 		const suggestion = request.suggestion;
-		if (moved > 0 && suggestion) {
+		if (moved > 0 && suggestion && !accepted.current) {
+			accepted.current = true;
 			const store = useCloudSuggestionsStore.getState();
 			emitSuggestionEvent("accepted", suggestion, request.surface, store.signals, { result: moved === total ? "moved" : "partial" });
 			store.answer(suggestion, "accepted", Date.now(), 0);
@@ -110,7 +113,8 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 			<DialogContent
 				className={settingsDialogContentClass}
 				data-testid="move-sessions-dialog"
-				showCloseButton={finished}
+				// The footer always holds the way out (Cancel, then Close), so no corner ✕ (DESIGN.md, modal composition).
+				showCloseButton={false}
 				onEscapeKeyDown={(event) => running && event.preventDefault()}
 				onInteractOutside={(event) => running && event.preventDefault()}
 			>

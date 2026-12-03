@@ -10,7 +10,7 @@ import { noteSignInSource } from "../cloud-telemetry";
 import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
 import { useUiStore } from "../../stores/ui-store";
 import { CLOUD_PROJECT_KIND, isOrchestratorSession, sessionIsActive, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
-import { DEFAULT_CLOUD_SUGGESTIONS_CONFIG } from "./config";
+import { DEFAULT_CLOUD_SUGGESTIONS_CONFIG, type CloudSuggestionsConfig } from "./config";
 import { emitSuggestionEvent } from "./emit";
 import { instanceKey, needsSignIn } from "./gates";
 import { useCloudSuggestionsStore, type SuggestionAnswer } from "./store";
@@ -132,4 +132,12 @@ export function useCloudSuggestionsEnabled(): [boolean, (enabled: boolean) => vo
 	const enabled = useCloudSuggestionsStore((state) => state.userEnabled);
 	const setEnabled = useCloudSuggestionsStore((state) => state.setUserEnabled);
 	return [enabled, setEnabled];
+}
+
+/**
+ * The server's cloud suggestion config (offering.cloudSuggestions over the
+ * defaults) as the engine last read it, e.g. for tileCopySplitPct.
+ */
+export function useCloudSuggestionsConfig(): CloudSuggestionsConfig {
+	return useCloudSuggestionsStore((state) => state.signals.config ?? DEFAULT_CLOUD_SUGGESTIONS_CONFIG);
 }

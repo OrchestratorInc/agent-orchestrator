@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MoveError, type MoveResult } from "../../../lib/move-session";
 import type { WorkspaceSession } from "../../../types/workspace";
 
-const capture = vi.hoisted(() => vi.fn(async () => true));
+const capture = vi.hoisted(() => vi.fn(async (_event: string, _properties?: Record<string, unknown>) => true));
 vi.mock("../../../lib/telemetry", async (importOriginal) => ({ ...(await importOriginal<object>()), captureRendererEvent: capture }));
 vi.mock("../../../lib/cloud-suggestions/daemon", async (importOriginal) => ({ ...(await importOriginal<object>()), reportRequestOutcome: vi.fn(async () => undefined) }));
 
@@ -36,11 +36,12 @@ vi.mock("../../../hooks/useSessionMove", () => ({
 				setMoving(true);
 				await Promise.resolve();
 				setMoving(false);
-				if (script.outcome === "failed") {
+				if ((scripts.get(session.id) ?? script).outcome === "failed") {
 					setError(new MoveError("push refused", "export", "MOVE_REMOTE_AHEAD", true));
 					return undefined;
 				}
 				const moved = { projectId: "cp", sessionId: `cloud-${session.id}`, conversation: "transcript" } as MoveResult;
+				setError(undefined);
 				setResult(moved);
 				return moved;
 			},
@@ -123,6 +124,12 @@ describe("moving several sessions", () => {
 		expect(screen.getAllByRole("alert").some((node) => node.textContent?.includes("push refused"))).toBe(true);
 		expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
 		expect(capture).toHaveBeenCalledWith("ao.renderer.cloud_suggestion_accepted", expect.objectContaining({ result: "partial" }));
+		// Trying again moves the failed one and closes, without counting the acceptance twice.
+		scripts.set("w2", { outcome: "moved" });
+		await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+		await waitFor(() => expect(screen.queryByTestId("move-sessions-dialog")).not.toBeInTheDocument());
+		expect(started).toEqual(["w1", "w2", "w3", "w2"]);
+		expect(capture.mock.calls.filter(([event]) => event === "ao.renderer.cloud_suggestion_accepted")).toHaveLength(1);
 	});
 
 	it("does not record acceptance when nothing moved", async () => {
