@@ -861,6 +861,7 @@ export async function refreshLocalConversationTail(queryClient: QueryClient, ses
 }
 
 const LOCAL_TAIL_ATTEMPTS = 3;
+const CONVERSATION_SETTINGS_MUTATION_KEY = ["conversation-settings"];
 
 async function readLocalConversationTail(queryClient: QueryClient, sessionId: string): Promise<boolean | "raced"> {
 	// The open read of a chat that changed while it was closed writes a whole live
@@ -895,7 +896,11 @@ async function readLocalConversationTail(queryClient: QueryClient, sessionId: st
 	if (current.pages[0] !== prior) return queryClient.isFetching({ queryKey: key }) > 0 ? false : "raced";
 	const merged = mergeRemoteConversationTail(prior, toSnapshot(wire), floor);
 	if (!merged) return false;
-	queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, { ...current, pages: [merged, ...current.pages.slice(1)] });
+	// A settings pick whose write is still pending is newer than the daemon's answer.
+	const picking = queryClient.getMutationCache().findAll({ mutationKey: CONVERSATION_SETTINGS_MUTATION_KEY, status: "pending" })
+		.some((mutation) => (mutation.state.variables as { targetSessionId?: string } | undefined)?.targetSessionId === sessionId);
+	const live = picking ? { ...merged, settings: current.pages[0].settings } : merged;
+	queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, { ...current, pages: [live, ...current.pages.slice(1)] });
 	return true;
 }
 
@@ -1268,20 +1273,20 @@ export function useConversationCommands(
 	const trackedDispatch = stateSessionId ? trackedDispatches[stateSessionId] : undefined;
 	const hasActiveTurn = turnActive || trackedDispatch !== undefined;
 	const invalidateSession = useCallback(
-		async (targetSessionId: string) => {
+		async (targetSessionId: string, { tail = false }: { tail?: boolean } = {}) => {
 			if (hostId) {
 				await refreshRemoteConversation(queryClient, targetSessionId, hostId);
 				return;
 			}
-			// Read only the rows that can still change, as a conversation event does. A
-			// full refetch re-pages the live page after a send, dropping its oldest turn
-			// and remounting it while the prompt glides up. A fetch already in flight may
-			// predate this write, and a tail that cannot merge reads every page as before.
-			// A fetch that started during the tail read (an older page the user scrolled
-			// to) copied the pages before the merge and writes them back when it lands,
-			// so it is replaced by a full reload, as before.
+			// After a send, read only the rows that can still change, as a conversation
+			// event does: a full refetch re-pages the live page, dropping its oldest turn
+			// and remounting it while the prompt glides up. Other commands can change
+			// rows below the tail's floor (an older turn's auto-resume), so they reload.
+			// A fetch in flight before or during the tail read (an older page the user
+			// scrolled to) copied the pages before the merge and writes them back when it
+			// lands, so it is replaced by a full reload, as before.
 			const queryKey = conversationQueryKey(targetSessionId);
-			if (queryClient.isFetching({ queryKey }) === 0 && (await refreshLocalConversationTail(queryClient, targetSessionId)) && queryClient.isFetching({ queryKey }) === 0) return;
+			if (tail && queryClient.isFetching({ queryKey }) === 0 && (await refreshLocalConversationTail(queryClient, targetSessionId)) && queryClient.isFetching({ queryKey }) === 0) return;
 			await queryClient.invalidateQueries({ queryKey });
 		},
 		[hostId, queryClient],
@@ -1295,8 +1300,8 @@ export function useConversationCommands(
 		}
 	}, [invalidateSession, sessionId]);
 	const refreshSessionInBackground = useCallback(
-		(targetSessionId: string) => {
-			void invalidateSession(targetSessionId).catch(() => {});
+		(targetSessionId: string, options?: { tail?: boolean }) => {
+			void invalidateSession(targetSessionId, options).catch(() => {});
 		},
 		[invalidateSession],
 	);
@@ -1422,7 +1427,7 @@ export function useConversationCommands(
 			// background so a slow conversation refetch cannot keep send.isPending
 			// true and leave the composer disabled or spinning after the daemon
 			// accepted the message.
-			void refreshSessionInBackground(variables.targetSessionId);
+			void refreshSessionInBackground(variables.targetSessionId, { tail: true });
 		},
 		onError: (_error, variables) => {
 			releaseConversationDispatch(
@@ -1583,6 +1588,8 @@ export function useConversationCommands(
 			} : current,
 		);
 	const chooseSettings = useMutation({
+		// A tail refresh keeps a pick on screen while its write is pending (refreshLocalConversationTail).
+		mutationKey: CONVERSATION_SETTINGS_MUTATION_KEY,
 		// Shown at once, so the next pick builds on this one rather than on the saved settings.
 		onMutate: async ({ targetSessionId, settings }: { targetSessionId: string; settings: TurnSettings }) => {
 			await queryClient.cancelQueries({ queryKey: conversationQueryKey(targetSessionId, hostId) });

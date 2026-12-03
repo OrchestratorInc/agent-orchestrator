@@ -110,6 +110,17 @@ describe("refreshLocalConversationTail", () => {
 		expect(cached()!.pages[0].settings).toEqual({ n: 3 });
 	});
 
+	it("keeps a settings pick whose write is still pending over the daemon's older settings", async () => {
+		client.setQueryData<InfiniteData<ConversationSnapshot>>(key, { pages: [{ ...live, settings: { model: "picked" } } as ConversationSnapshot, older], pageParams: [undefined, 1] });
+		const pick = client.getMutationCache().build(client, { mutationKey: ["conversation-settings"], mutationFn: () => new Promise<never>(() => {}) });
+		void pick.execute({ targetSessionId: "s1", settings: { model: "picked" } });
+		getMock.mockResolvedValueOnce(wire({ settings: { model: "saved" }, afterSequence: 3, oldestSequence: 4, turns: [wireTurn("t2", "running")], messages: [wireMessage("m2", "t2", 4), wireMessage("r2", "t2", 6, "partial and more")] }));
+		await expect(refreshLocalConversationTail(client, "s1")).resolves.toBe(true);
+		const livePage = cached()!.pages[0];
+		expect(livePage.settings).toEqual({ model: "picked" });
+		expect(livePage.items.find((item) => item.id === "r2")).toMatchObject({ text: "partial and more" });
+	});
+
 	it("reads the whole chat when a running turn or an unsettled row reaches an older loaded page", async () => {
 		// t2 is long enough to span pages: its streaming command sits on the older page, below the live page's floor.
 		const liveSplit = page([turn("t2", "running")], [message("r2", "t2", 5, "partial"), tool("a3", "t2", 6, "running")], { hasMoreBefore: true, oldestSequence: 5 });
