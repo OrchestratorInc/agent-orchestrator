@@ -765,6 +765,24 @@ func TestSetQualityAppliesAndResetsWhenTheLeaseEnds(t *testing.T) {
 	}
 }
 
+// waitRelisted waits for the refresh behind an aged read to land at.
+func waitRelisted(t *testing.T, svc *Service, at time.Time) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		svc.mu.Lock()
+		done := !svc.relisting && svc.listedAt.Equal(at)
+		svc.mu.Unlock()
+		if done {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the aged device list was never refreshed")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 // A device shut down outside AO reads as off on the session's lease, so the
 // Device tab and the phone can say so instead of holding the last frame.
 func TestLiveLeaseReportsADeviceShutDownOutsideAO(t *testing.T) {
@@ -785,6 +803,12 @@ func TestLiveLeaseReportsADeviceShutDownOutsideAO(t *testing.T) {
 	}
 	p.setBooted(lease.Device.ID, false)
 	now = now.Add(liveListTTL + time.Second)
+	// The aged list answers at once, without waiting on the device tools, and
+	// is refreshed behind: the next read tells.
+	if live, _ := svc.LiveLease(ctx, "s-1", ""); !live.Device.Booted {
+		t.Fatal("a read past the list's age waited for a new list")
+	}
+	waitRelisted(t, svc, now)
 	if live, _ := svc.LiveLease(ctx, "s-1", ""); live.Device.Booted {
 		t.Fatal("a device shut down outside AO still reads as running")
 	}
@@ -817,11 +841,14 @@ func TestLiveLeaseTellsTheProviderWhichBootADeviceIsOn(t *testing.T) {
 	p.noted = nil
 	p.mu.Unlock()
 	now = now.Add(liveListTTL + time.Second)
+	// Open dropped the list: this read lists the device as it is now.
 	if _, ok := svc.LiveLease(ctx, "s-1", ""); !ok {
 		t.Fatal("no live lease")
 	}
 	p.setBooted(lease.Device.ID, false)
 	now = now.Add(liveListTTL + time.Second)
+	svc.LiveLease(ctx, "s-1", "") // aged: the boot was noted when it was fresh
+	waitRelisted(t, svc, now)
 	svc.LiveLease(ctx, "s-1", "")
 	p.mu.Lock()
 	defer p.mu.Unlock()

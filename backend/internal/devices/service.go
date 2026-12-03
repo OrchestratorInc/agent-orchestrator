@@ -135,6 +135,8 @@ type Service struct {
 	// poll every couple of seconds.
 	listed   []ports.DeviceInfo
 	listedAt time.Time
+	// relisting is set while an aged list is being refreshed behind a read.
+	relisting bool
 	// booting holds the devices (by deviceKey) an Open is booting. The
 	// simulator reports booted as soon as it starts, but its stream is only
 	// ready when the boot returns; a viewer that connected in between got a
@@ -1731,8 +1733,12 @@ func (s *Service) restoreStream(device ports.DeviceInfo) {
 	}()
 }
 
-// liveListTTL is how long LiveLease trusts the last device list.
+// liveListTTL is how long LiveLease trusts the last device list. Past it, a
+// read answers from that list and refreshes it behind (see listedDevice).
 const liveListTTL = 3 * time.Second
+
+// relistTimeout bounds a refresh of the device list behind a read.
+const relistTimeout = 30 * time.Second
 
 // LiveLease is the session's lease with the device's running state as it is
 // now, not as it was when the lease opened: a simulator shut down outside AO
@@ -1778,11 +1784,12 @@ func (s *Service) LiveLeases(ctx context.Context, id domain.SessionID) []Lease {
 // liveLease sets a lease's running and starting state from the device as it
 // is now.
 func (s *Service) liveLease(ctx context.Context, l Lease) Lease {
-	if listed, found := s.listedDevice(ctx, l.Device); found {
+	if listed, found, aged := s.viewedDevice(ctx, l.Device); found {
 		l.Device.Booted = listed.Booted
 		// Viewers poll this while they watch: a reboot outside AO is noticed
-		// within seconds, before anyone taps into a dead touch input.
-		if watcher, ok := s.cfg.Provider.(ports.DeviceBootWatcher); ok && listed.Booted {
+		// within seconds, before anyone taps into a dead touch input. An aged
+		// list's boot was noted when it was fresh.
+		if watcher, ok := s.cfg.Provider.(ports.DeviceBootWatcher); ok && listed.Booted && !aged {
 			watcher.NoteBooted(listed)
 		}
 	}
@@ -1799,11 +1806,28 @@ func (s *Service) liveLease(ctx context.Context, l Lease) Lease {
 // A running emulator is listed by its serial and a stopped one by its AVD
 // name, so Android matches on the name (see deviceKey).
 func (s *Service) listedDevice(ctx context.Context, device ports.DeviceInfo) (ports.DeviceInfo, bool) {
+	listed, found, _ := s.lookUpListed(ctx, device, false)
+	return listed, found
+}
+
+// viewedDevice is listedDevice for viewers, which poll every few seconds: an
+// aged list (not one a boot, wake or release dropped) answers at once and is
+// refreshed behind, so a poll never waits on the device tools (most of a
+// second); the next poll sees the device as it is now. It also says whether
+// the list had aged. Decisions (open, sleep) keep listedDevice.
+func (s *Service) viewedDevice(ctx context.Context, device ports.DeviceInfo) (ports.DeviceInfo, bool, bool) {
+	return s.lookUpListed(ctx, device, true)
+}
+
+func (s *Service) lookUpListed(ctx context.Context, device ports.DeviceInfo, agedOK bool) (ports.DeviceInfo, bool, bool) {
 	s.mu.Lock()
 	devices, fresh := s.listed, s.cfg.Now().Sub(s.listedAt) < liveListTTL && s.listed != nil
 	ready := s.state == SetupReady
 	s.mu.Unlock()
-	if !fresh && ready {
+	aged := agedOK && !fresh && ready && devices != nil
+	if aged {
+		s.relistBehind()
+	} else if !fresh && ready {
 		s.mu.Lock()
 		listGen := s.bootGen
 		s.mu.Unlock()
@@ -1821,10 +1845,37 @@ func (s *Service) listedDevice(ctx context.Context, device ports.DeviceInfo) (po
 	key := deviceKey(device)
 	for _, d := range devices {
 		if deviceKey(d) == key {
-			return d, true
+			return d, true, aged
 		}
 	}
-	return ports.DeviceInfo{}, false
+	return ports.DeviceInfo{}, false, aged
+}
+
+// relistBehind refreshes the aged device list in the background, one refresh
+// at a time. A list dropped or replaced meanwhile is newer than this one, so
+// this one is not kept.
+func (s *Service) relistBehind() {
+	s.mu.Lock()
+	if s.relisting {
+		s.mu.Unlock()
+		return
+	}
+	s.relisting = true
+	agedAt, listGen := s.listedAt, s.bootGen
+	s.mu.Unlock()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), relistTimeout)
+		defer cancel()
+		listed, err := s.cfg.Provider.List(ctx)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.relisting = false
+		if err != nil || s.listed == nil || !s.listedAt.Equal(agedAt) || s.bootGen != listGen {
+			return
+		}
+		s.listed, s.listedAt = listed, s.cfg.Now()
+		s.forgetRebootedLocked(listed, listGen)
+	}()
 }
 
 // requireLease returns the session's lease of platform for viewer work
