@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { useState, type ComponentProps, type ReactNode } from "react";
@@ -9,6 +9,7 @@ import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { ShellProvider, type ShellContextValue } from "../lib/shell-context";
 import { TooltipProvider } from "./ui/tooltip";
 import { CloudCpError } from "../lib/cloud-cp";
+import { resetTileCopyBucketForTest } from "../lib/cloud-tile-bucket";
 
 // Import preparation assumes GitHub is ready. The setup panel's real auth and
 // terminal lifecycle are covered in the board empty states integration suite.
@@ -124,6 +125,7 @@ const cloudMocks = vi.hoisted(() => ({
 	createStandaloneProject: vi.fn(),
 	getCoderTemplateParameters: vi.fn(),
 	listProjects: vi.fn(),
+	getPublicFreeCloud: vi.fn(),
 	signIn: vi.fn(),
 }));
 
@@ -141,6 +143,14 @@ vi.mock("../hooks/useCloudOffering", () => ({
 			isLoading: false,
 		};
 	},
+}));
+
+const placementEvents = vi.hoisted(() => ({ shown: vi.fn(), chosen: vi.fn(), backedOut: vi.fn() }));
+vi.mock("../lib/cloud-telemetry", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../lib/cloud-telemetry")>()),
+	reportProjectPlacementShown: placementEvents.shown,
+	reportProjectPlacementChosen: placementEvents.chosen,
+	reportProjectPlacementBackedOut: placementEvents.backedOut,
 }));
 
 vi.mock("../hooks/useOrgCoderConfig", () => ({
@@ -182,6 +192,7 @@ vi.mock("../hooks/useCloudCp", () => ({
 			evaluateCoderTemplateParameters: (orgId: string, templateId: string, _values: unknown, options: unknown) =>
 				cloudMocks.getCoderTemplateParameters(orgId, templateId, options),
 			listProjects: cloudMocks.listProjects,
+			getPublicFreeCloud: cloudMocks.getPublicFreeCloud,
 		},
 		ready: cloudMocks.cloudEnabled && cloudMocks.sessionStatus === "authenticated",
 		baseUrl: "https://cp.example.com",
@@ -421,6 +432,12 @@ beforeEach(() => {
 	hostMocks.aGet.mockReset(); hostMocks.aPost.mockReset();
 	hostMocks.bGet.mockReset(); hostMocks.bPost.mockReset();
 	apiMocks.apiErrorMessage.mockClear();
+	placementEvents.shown.mockReset();
+	placementEvents.chosen.mockReset();
+	placementEvents.backedOut.mockReset();
+	window.localStorage.removeItem("ao.cloudFree.public");
+	// The deployment's public free-hour read: unreachable unless a test answers it.
+	cloudMocks.getPublicFreeCloud.mockReset().mockRejectedValue(new TypeError("fetch failed"));
 	cloudMocks.cloudEnabled = false;
 	cloudMocks.gateLoading = false;
 	cloudMocks.coderAvailable = false;
@@ -2118,8 +2135,8 @@ describe("CreateProjectFlow project import validation", () => {
 		render(<CreateProjectFlow embedded mode="choose" {...noop} />, { wrapper: CloudTestProviders });
 
 		await user.click(screen.getByRole("button", { name: "Cloud" }));
-		expect(screen.getByText(/sign in to Cloud to give each agent its own hosted sandbox/i)).toBeInTheDocument();
-		await user.click(screen.getByRole("button", { name: "Sign in to cloud" }));
+		expect(screen.getByText(/sign in to Orchestrator Cloud to give each agent its own hosted sandbox/i)).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Sign in to Orchestrator Cloud" }));
 		expect(cloudMocks.signIn).toHaveBeenCalledOnce();
 	});
 
@@ -2129,7 +2146,7 @@ describe("CreateProjectFlow project import validation", () => {
 
 		view.rerender(<CreateProjectFlow mode="choose" sourceSignal={{ source: "cloud", nonce: 1 }} {...noop} />);
 
-		expect(await screen.findByText(/sign in to Cloud to give each agent its own hosted sandbox/i)).toBeInTheDocument();
+		expect(await screen.findByText(/sign in to Orchestrator Cloud to give each agent its own hosted sandbox/i)).toBeInTheDocument();
 	});
 
 	it("asks Local or Cloud before showing any project sources", async () => {
@@ -2155,6 +2172,59 @@ describe("CreateProjectFlow project import validation", () => {
 
 		expect(screen.getByRole("button", { name: "Cloud" })).toBeInTheDocument();
 		await waitFor(() => expect(screen.queryByRole("button", { name: "Open a local folder" })).not.toBeInTheDocument());
+	});
+
+	it("shows the Orchestrator Cloud copy and its price badge on the experiment's new side", async () => {
+		resetTileCopyBucketForTest(0);
+		cloudMocks.cloudEnabled = true;
+		const user = userEvent.setup();
+		render(<CreateProjectFlow embedded mode="choose" {...noop} />, { wrapper: CloudTestProviders });
+
+		const tile = screen.getByTestId("placement-cloud");
+		expect(tile).toHaveAttribute("data-cloud-tile-variant", "benefit");
+		// Signed out, with the public free-hour read unreachable: the plan cloud starts on; never Pro.
+		expect(tile).toHaveAccessibleName("Orchestrator Cloud, Starter");
+		expect(tile).toHaveTextContent("Keeps working when your laptop sleeps");
+		expect(within(tile).getByTestId("cloud-offer-badge")).toHaveTextContent("Starter");
+		await waitFor(() => expect(placementEvents.shown).toHaveBeenCalledWith({ variant: "benefit", badge: "starter", signedIn: false }));
+
+		await user.click(tile);
+		expect(placementEvents.chosen).toHaveBeenCalledWith({ variant: "benefit", badge: "starter", signedIn: false }, "cloud");
+		expect(placementEvents.backedOut).not.toHaveBeenCalled();
+	});
+
+	it("names the free hour on the badge when the deployment offers it, read signed out", async () => {
+		resetTileCopyBucketForTest(0);
+		cloudMocks.getPublicFreeCloud.mockResolvedValue({ enabled: true, minutesTotal: 60 });
+		cloudMocks.cloudEnabled = true;
+		render(<CreateProjectFlow embedded mode="choose" {...noop} />, { wrapper: CloudTestProviders });
+
+		await waitFor(() => expect(screen.getByTestId("placement-cloud")).toHaveAccessibleName("Orchestrator Cloud, 1 hour free"));
+		expect(placementEvents.shown).toHaveBeenCalledTimes(1);
+		expect(placementEvents.shown).toHaveBeenCalledWith({ variant: "benefit", badge: "free", signedIn: false });
+	});
+
+	it("keeps the earlier copy on the control side and counts leaving the step without a choice", async () => {
+		cloudMocks.cloudEnabled = true;
+		cloudMocks.sessionStatus = "authenticated";
+		const user = userEvent.setup();
+		const view = render(<CreateProjectFlow embedded mode="choose" {...noop} />, { wrapper: CloudTestProviders });
+
+		const tile = screen.getByTestId("placement-cloud");
+		expect(tile).toHaveAttribute("data-cloud-tile-variant", "control");
+		expect(tile).toHaveAccessibleName("Cloud");
+		expect(within(tile).queryByTestId("cloud-offer-badge")).not.toBeInTheDocument();
+		await waitFor(() => expect(placementEvents.shown).toHaveBeenCalledWith({ variant: "control", badge: "none", signedIn: true }));
+
+		// Choosing this computer is a choice, not backing out; Back shows the step again.
+		await user.click(screen.getByRole("button", { name: "On this computer" }));
+		expect(placementEvents.chosen).toHaveBeenCalledWith({ variant: "control", badge: "none", signedIn: true }, "local");
+		await user.click(screen.getByRole("button", { name: "Back" }));
+		await waitFor(() => expect(placementEvents.shown).toHaveBeenCalledTimes(2));
+
+		view.unmount();
+		expect(placementEvents.backedOut).toHaveBeenCalledTimes(1);
+		expect(placementEvents.backedOut).toHaveBeenCalledWith({ variant: "control", badge: "none", signedIn: true });
 	});
 
 	it("waits for the cloud gate instead of flashing the local sources", () => {

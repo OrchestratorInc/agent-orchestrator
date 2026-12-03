@@ -3365,13 +3365,39 @@ export interface paths {
          *     plans do not apply and nothing is enforced. A self-serve organization
          *     without an entitled subscription (active, trialing, or past due
          *     within the grace period) is on Free, which runs no billed sessions:
-         *     creating or waking one answers 402 PLAN_REQUIRED. Usage counts every
+         *     creating or waking one answers 402 PLAN_REQUIRED. While the free first
+         *     hour applies (freeCloud.eligible), a Free organization runs on the
+         *     Starter plan's limits instead; once it is used, running free sessions
+         *     pause (pausedReason free_cloud_used, work kept) and creating or waking
+         *     one answers 402 FREE_CLOUD_USED, with the same envelope as
+         *     PLAN_REQUIRED and the message "Your free hour in Orchestrator Cloud is
+         *     used. Start a 7-day trial to keep going.". PLAN_REQUIRED stays for a
+         *     Free organization whose person is not eligible, or when no allowance
+         *     is configured. When the organization becomes entitled, sessions paused
+         *     for free_cloud_used resume on their own. Usage counts every
          *     running billed session per minute. Plans lists what the organization
          *     can buy, cheapest first, for self-serve organizations only; a plan
          *     also sold yearly carries that price as yearly, and billingInterval
          *     says which one the organization pays.
          *      */
         get: operations["getOrgBilling"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/public/free-cloud": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Whether this deployment offers the free first hour of Orchestrator Cloud, and how many working minutes it gives, for a client that is not signed in yet or has not read its organization's billing summary. Needs no sign-in and says nothing about any person or organization: whether someone can still use the allowance is the billing summary's freeCloud once they sign in. enabled is false, and minutesTotal 0, when no allowance is configured. Clients may cache the answer for five minutes. */
+        get: operations["getPublicFreeCloud"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3795,6 +3821,19 @@ export interface components {
             features: string[];
             /** @description Plans the organization can choose, cheapest first; empty unless billingMode is self_serve. */
             plans: components["schemas"]["PlanOffer"][];
+            /** @description The free first hour: a one-time allowance of working minutes per person. A minute counts when at least one of the organization's cloud sessions had an agent turn running in it. Absent when the server has no allowance configured. */
+            freeCloud?: {
+                /** @description The allowance is configured and this organization's kind can use it. */
+                enabled: boolean;
+                /** @description This organization can use free minutes right now (not entitled, and the person has not used the allowance elsewhere). */
+                eligible: boolean;
+                minutesTotal: number;
+                minutesUsed: number;
+                minutesLeft: number;
+                exhausted: boolean;
+                /** @description Free sandboxes pause after this many idle minutes and stop counting. */
+                idlePauseMinutes: number;
+            };
         };
         /** @description A plan's limits, from its Stripe product metadata. */
         PlanLimits: {
@@ -3868,6 +3907,13 @@ export interface components {
             interval: string;
             /** @description Days of free trial that a Checkout at this price starts. Present only while the organization can still start a free trial of it. */
             trialDays?: number;
+        };
+        /** @description The deployment's free first hour, as a client that is not signed in sees it. */
+        PublicFreeCloud: {
+            /** @description The deployment offers the free first hour. */
+            enabled: boolean;
+            /** @description Working minutes the free first hour gives each person; 0 when it is not offered. */
+            minutesTotal: number;
         };
         PutPushDeviceInput: {
             /** @description The Expo push token the app minted. */
@@ -4247,6 +4293,33 @@ export interface components {
             artifacts?: boolean;
             /** @description A Coder session whose worker runs as the dedicated ao-worker user checks the main repository out in the project's working folder (AO_CLOUD_CODER_WORKER_WORKING_FOLDER). When false, a project's working folder applies only with the workspace user. Absent from older control planes; clients treat absent as false. */
             coderWorkerWorkingFolder?: boolean;
+            /** @description When the desktop suggests Orchestrator Cloud while people work locally, and the Add Project Cloud tile's copy experiment. Every field is optional; a client uses the default named in each field when it is absent, and when the whole object is absent (older control planes). */
+            cloudSuggestions?: {
+                /** @description The orchestrator is about to start at least this many workers. Default 4. */
+                workersMin?: number;
+                /** @description While memory use is at least this percentage (or on battery, see onBattery). Default 85. */
+                memoryUsedPct?: number;
+                /** @description Running on battery counts as strain for the workers trigger. Default true. */
+                onBattery?: boolean;
+                /** @description Local sessions running at once that trigger a suggestion. Default 5. */
+                parallelSessionsMin?: number;
+                /** @description Run time after which a low battery suggests continuing in the cloud. Default 30. */
+                longSessionMinutes?: number;
+                /** @description Battery level, not charging, for the long-session trigger. Default 20. */
+                batteryLowPct?: number;
+                /** @description Offer Orchestrator Cloud next to the lid-closed setting. Default true. */
+                lidClosed?: boolean;
+                /** @description How long "Not now" or "Don't suggest" stays quiet, in days. Default 7. */
+                snoozeDays?: number;
+                /** @description Most suggestions in one session. Default 1. */
+                maxPerSession?: number;
+                /** @description Suggest only when the cloud can clone the repository (it has a GitHub remote). Default true. */
+                requireGithubRemote?: boolean;
+                /** @description Percentage of installs that see the new Orchestrator Cloud tile copy in Add Project. Default 50. */
+                tileCopySplitPct?: number;
+                /** @description Suggestions are on for this organization. Default true. */
+                enabled?: boolean;
+            };
         };
         /** @description Legacy provider selector data; the same values as offering.providers and offering.defaultProvider. */
         SandboxProviders: {
@@ -6200,6 +6273,8 @@ export interface components {
             runtimeConnected: boolean;
             runtimeState?: string;
             runtimeError?: string;
+            /** @description Why the control plane paused the session's sandbox, other than for being idle: free_cloud_used while the organization's free first hour is used (its work is kept, and it resumes on its own once the organization is entitled). Absent for any other session. */
+            pausedReason?: string;
             startupError?: components["schemas"]["SessionStartupError"];
             /**
              * Format: uri
@@ -14439,6 +14514,29 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getPublicFreeCloud: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The deployment's free first hour. */
+            200: {
+                headers: {
+                    /** @description public, max-age=300 */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicFreeCloud"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };

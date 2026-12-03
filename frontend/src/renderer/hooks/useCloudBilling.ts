@@ -1,9 +1,13 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
 import { isPaidBillingSummary } from "../../shared/cloud-plan";
+import { noteBillingEntitlement } from "../lib/cloud-free";
 import type { CloudCpBillingSummary } from "../lib/cloud-cp/types";
 import { useCloudSession } from "../lib/cloud-session";
 import { useCloudCp } from "./useCloudCp";
-import { cloudBillingQueryKey, useCloudOffering } from "./useCloudOffering";
+import { cloudBillingQueryKey } from "../lib/cloud-offering";
+import { useCloudOffering } from "./useCloudOffering";
+import { refreshCloudSessionLifecycle } from "./useWorkspaceQuery";
 
 export { cloudBillingQueryKey };
 
@@ -12,9 +16,10 @@ export { cloudBillingQueryKey };
  * loading, and never fetched for an org that is not on self-serve billing
  * (contract, billing off): those orgs have no plans to show. The fallback for
  * an older control plane reads the same cache entry to learn the billing mode,
- * but only a self-serve org polls it.
+ * but only a self-serve org polls it. refreshMs reads it again on that
+ * interval while the caller is mounted.
  */
-export function useCloudBilling(options: { pollUntil?: number } = {}) {
+export function useCloudBilling(options: { pollUntil?: number; refreshMs?: number } = {}) {
 	const { status } = useCloudSession();
 	const { client, ready } = useCloudCp();
 	const offering = useCloudOffering();
@@ -25,9 +30,21 @@ export function useCloudBilling(options: { pollUntil?: number } = {}) {
 		queryFn: ({ signal }) => client.getBilling(orgId, { signal }),
 		staleTime: 30_000,
 		refetchOnWindowFocus: offering.selfServeBilling,
+		// Quickly while a Checkout or Portal visit may be changing the plan; otherwise
+		// as often as a caller showing live usage (the free hour's minutes) asks.
 		refetchInterval: () =>
-			offering.selfServeBilling && options.pollUntil && Date.now() < options.pollUntil ? 5_000 : false,
+			!offering.selfServeBilling ? false
+				: options.pollUntil && Date.now() < options.pollUntil ? 5_000
+					: options.refreshMs ?? false,
 	});
+	// A trial or plan that just started resumes the sessions the control plane
+	// paused for the free hour: read the sessions again so the resume shows at once.
+	const queryClient = useQueryClient();
+	const summary = query.data;
+	useEffect(() => {
+		if (!summary || orgId === "") return;
+		noteBillingEntitlement(orgId, summary, () => void refreshCloudSessionLifecycle(queryClient));
+	}, [orgId, queryClient, summary]);
 	return { ...query, orgId, offering };
 }
 
