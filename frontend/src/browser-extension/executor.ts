@@ -69,6 +69,11 @@ export class Executor {
 	private readonly frameCommits = new Map<string, number>();
 	/** Tabs whose approved trusted Enter opened a dialog before its key guard could report. */
 	private readonly pendingPressChecks = new Set<number>();
+	/**
+	 * Release guards an approved gesture could not disarm because it opened a
+	 * dialog (the page cannot answer until it closes), by tab.
+	 */
+	private readonly pendingReleaseDisarms = new Map<number, { page: ActiveTab; ctx: Context; guards: { frameId: number; token: unknown }[] }>();
 
 	constructor(private readonly deps: ExecutorDeps) {}
 
@@ -79,6 +84,23 @@ export class Executor {
 			this.frameCommits.set(key, (this.frameCommits.get(key) ?? 0) + 1);
 		};
 		this.deps.chrome.webNavigation.onCommitted.addListener((details) => count(details.tabId, details.frameId));
+		// Disarm the release guards a dialog kept armed as soon as it closes,
+		// once trusted input has noted the dialog gone.
+		this.deps.chrome.debugger.onEvent.addListener((source, method) => {
+			const tabId = source.tabId;
+			if (method === "Page.javascriptDialogClosed" && tabId !== undefined && this.pendingReleaseDisarms.has(tabId)) {
+				setTimeout(() => void this.flushReleaseDisarms(tabId), 0);
+			}
+		});
+	}
+
+	private async flushReleaseDisarms(tabId: number): Promise<void> {
+		const pending = this.pendingReleaseDisarms.get(tabId);
+		if (!pending || this.deps.trusted.pendingDialog(tabId)) return;
+		this.pendingReleaseDisarms.delete(tabId);
+		for (const { frameId, token } of pending.guards) {
+			await this.content(pending.page, pending.ctx, { op: "disarm-release", token }, frameId).catch(() => undefined);
+		}
 	}
 
 	private extrasFor(sessionId: string): SessionExtras {
@@ -194,10 +216,9 @@ export class Executor {
 							"The active tab changed while the action waited for approval, so this dialog is not the one the user approved. Check the dialog and try again.",
 						);
 					}
-					return {
-						...(await this.deps.trusted.dialog(page.tabId, operation, typeof args.text === "string" ? args.text : undefined, ctx.signal)),
-						target: this.target(page),
-					};
+					const answered = await this.deps.trusted.dialog(page.tabId, operation, typeof args.text === "string" ? args.text : undefined, ctx.signal);
+					await this.flushReleaseDisarms(page.tabId);
+					return { ...answered, target: this.target(page) };
 				}, { allowBlocked: true });
 			case "screenshot":
 				return this.screenshot(ctx, args.annotate === true);
@@ -291,6 +312,9 @@ export class Executor {
 				);
 			}
 		}
+		// Guards an approved gesture's dialog kept armed must not hold back this
+		// command's input.
+		if (request.op !== "disarm-release") await this.flushReleaseDisarms(page.tabId);
 		// The tab's own address is checked by withPage; a selected frame (or an
 		// ancestor of it) may host a site the policy denies.
 		await this.assertFrameAllowed(ctx, page, frameId);
@@ -753,7 +777,15 @@ export class Executor {
 		};
 		const disarm = async () => {
 			for (const { frameId, token, approved } of armed.splice(0)) {
-				const result = (await this.content(page, ctx, { op: "disarm-release", token }, frameId).catch(() => ({ gone: true }))) as {
+				const result = (await this.content(page, ctx, { op: "disarm-release", token }, frameId).catch((error: unknown) => {
+					// The gesture opened a dialog: disarm once the page can answer.
+					if (error instanceof BridgeError && error.code === "BROWSER_DIALOG_OPEN") {
+						const pending = this.pendingReleaseDisarms.get(page.tabId) ?? { page, ctx, guards: [] };
+						pending.guards.push({ frameId, token });
+						this.pendingReleaseDisarms.set(page.tabId, pending);
+					}
+					return { gone: true };
+				})) as {
 					mismatch?: boolean;
 					released?: boolean;
 					gone?: boolean;

@@ -923,6 +923,41 @@ describe("Executor", () => {
 		expect(await run("get", { property: "title" })).toBeDefined();
 	});
 
+	it("disarms an approved drag's release guards once the dialog its drop opened closes", async () => {
+		const { fake, run, approve } = setup();
+		await approve("s1", true);
+		await run("open", { url: "https://shop.test/" });
+		const { refs } = (await run("snapshot", { interactive: true })) as { refs: Record<string, { name: string }> };
+		const refOf = (name: string) => Object.entries(refs).find(([, info]) => info.name === name)![0];
+		const { binding } = (await run("describe", { action: "drag", ref: refOf("Buy now") })) as { binding: Record<string, unknown> };
+		const tabId = [...fake.tabs.keys()][0]!;
+		const buy = document.getElementById("buy")!;
+		const help = document.querySelector("a")!;
+		let under: Element = buy;
+		Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => under });
+		// The drop lands on the approved target, and the page answers it with a
+		// confirm dialog.
+		fake.onMouse = (params) => {
+			if (params.type !== "mouseReleased") return;
+			buy.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, clientX: Number(params.x), clientY: Number(params.y) }));
+			fake.events.debuggerEvent.fire({ tabId }, "Page.javascriptDialogOpening", { type: "confirm", message: "Sure?" });
+		};
+		try {
+			expect(await run("drag", { ref: refOf("Help"), targetRef: refOf("Buy now"), approvalBinding: binding })).toMatchObject({ dragged: true, dialogOpened: true });
+			fake.onMouse = undefined;
+			fake.events.debuggerEvent.fire({ tabId }, "Page.javascriptDialogClosed", {});
+			// Once the dialog is gone, the page's own releases elsewhere are not held back.
+			under = help;
+			await vi.waitFor(() => {
+				const later = new MouseEvent("mouseup", { bubbles: true, cancelable: true });
+				help.dispatchEvent(later);
+				expect(later.defaultPrevented).toBe(false);
+			});
+		} finally {
+			delete (document as { elementFromPoint?: unknown }).elementFromPoint;
+		}
+	});
+
 	it("reports a held-back trusted Enter once its dialog closes", async () => {
 		const { fake, run, approve } = setup();
 		await approve("s1", true);
