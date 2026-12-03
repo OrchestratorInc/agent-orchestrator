@@ -120,6 +120,30 @@ describe("LeaveShareDialog", () => {
 		expect(queryClient.getQueryData<WorkspaceSummary[]>(listKey)?.map((workspace) => workspace.id)).toEqual(["proj-1", "proj-2"]);
 	});
 
+	it("treats a coded 404 as already gone: off the list, and Leave stays available", async () => {
+		mocks.params = { projectId: "proj-1" };
+		mocks.client.leaveSharedProject.mockRejectedValue(new CloudCpError("The requested resource was not found.", { status: 404, code: "not_found" }));
+		const queryClient = mount(projectTarget);
+		await userEvent.click(screen.getByRole("button", { name: "Leave" }));
+		await waitFor(() => expect(queryClient.getQueryData<WorkspaceSummary[]>(listKey)?.map((workspace) => workspace.id)).toEqual(["proj-2"]));
+		expect(useLeaveShareSupportStore.getState().unsupported).toBe(false);
+		expect(useUiStore.getState().leaveShareTarget).toBeNull();
+		expect(mocks.navigate).toHaveBeenCalledWith({ to: "/", replace: true });
+	});
+
+	it("goes home from the board of a project whose last shared session was left", async () => {
+		mocks.params = { projectId: "proj-1" };
+		const oneSession = {
+			...wholeProject,
+			shared: { byName: "Alice", sessions: { "s-1": { byName: "Alice" } } },
+			sessions: [sharedSession("s-1")],
+		} as WorkspaceSummary;
+		const queryClient = mount({ kind: "session", orgId: "org-2", projectId: "proj-1", sessionId: "s-1", name: "s-1" }, [oneSession]);
+		await userEvent.click(screen.getByRole("button", { name: "Leave" }));
+		await waitFor(() => expect(queryClient.getQueryData<WorkspaceSummary[]>(listKey)).toEqual([]));
+		expect(mocks.navigate).toHaveBeenCalledWith({ to: "/", replace: true });
+	});
+
 	it("shows the control plane's reason in the dialog when it refuses", async () => {
 		mocks.client.leaveSharedProject.mockRejectedValue(new CloudCpError(
 			"You're a member of this project's workspace, so it isn't shared with you and there's nothing to leave. To stop seeing it, leave the workspace.",

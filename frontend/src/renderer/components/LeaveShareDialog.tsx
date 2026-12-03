@@ -32,39 +32,51 @@ function LeaveShareDialogBody({ target, onClose }: { target: LeaveShareTarget; o
 		mutationFn: () => target.kind === "project"
 			? client.leaveSharedProject(target.orgId, target.projectId)
 			: client.leaveSharedSession(target.orgId, target.sessionId),
-		onSuccess: async () => {
-			const { showGlobalToast } = useUiStore.getState();
-			onClose();
-			// Leave a page that shows what was left before it goes from the
-			// lists, so nothing renders a project or session that is gone.
-			// Replace, so Back does not return to it either.
-			const left = new Set(sharedLists().flatMap(([, workspaces]) => [...sessionsLeftBy(workspaces ?? [], target)]));
-			const viewing = !route.hostId && (
-				(route.sessionId !== undefined && left.has(route.sessionId)) ||
-				(target.kind === "project" && route.projectId === target.projectId && route.sessionId === undefined)
-			);
-			if (viewing) {
-				try {
-					await navigate({ to: "/", replace: true });
-				} catch {
-					// The lists still drop it; the route falls back on its own.
-				}
-			}
-			queryClient.setQueriesData<WorkspaceSummary[]>({ queryKey: sharedCloudWorkspacesQueryKey }, (current) =>
-				current && withoutLeftShare(current, target));
-			void queryClient.invalidateQueries({ queryKey: sharedCloudWorkspacesQueryKey });
-			showGlobalToast(t("share.left", { name: target.name }), undefined, "success");
-		},
+		onSuccess: () => finish(),
 		onError: (error) => {
-			// A control plane from before leaving shares has no such route: the
-			// action hides from now on, and nothing was left.
-			if (error instanceof CloudCpError && error.status === 404) {
+			// A control plane from before leaving shares has no such route and
+			// answers its router's bare 404, with no error code: the action hides
+			// from now on, and nothing was left.
+			if (leaveUnavailable(error)) {
 				useLeaveShareSupportStore.getState().markUnsupported();
 				onClose();
 				useUiStore.getState().showGlobalToast(t("share.leaveUnsupported"), undefined, "error");
+				return;
 			}
+			// A coded 404 is about what was left: the owner revoked it, or
+			// archived or deleted it, before the list refreshed. It is gone
+			// either way, so it leaves the lists as a leave would.
+			if (error instanceof CloudCpError && error.status === 404) void finish();
 		},
 	});
+	// What a leave does once the item is no longer shared with the person.
+	async function finish() {
+		const { showGlobalToast } = useUiStore.getState();
+		onClose();
+		// Leave a page that shows what was left before it goes from the lists,
+		// so nothing renders a project or session that is gone: a session left,
+		// or a project that leaves the list altogether (its last shared session
+		// left included). Replace, so Back does not return to it either.
+		const lists = sharedLists();
+		const left = new Set(lists.flatMap(([, workspaces]) => [...sessionsLeftBy(workspaces ?? [], target)]));
+		const projectGone = !lists.some(([, workspaces]) => workspaces && withoutLeftShare(workspaces, target)
+			.some((workspace) => workspace.id === target.projectId && workspace.cloudOrgId === target.orgId));
+		const viewing = !route.hostId && (
+			(route.sessionId !== undefined && left.has(route.sessionId)) ||
+			(route.projectId === target.projectId && route.sessionId === undefined && (target.kind === "project" || projectGone))
+		);
+		if (viewing) {
+			try {
+				await navigate({ to: "/", replace: true });
+			} catch {
+				// The lists still drop it; the route falls back on its own.
+			}
+		}
+		queryClient.setQueriesData<WorkspaceSummary[]>({ queryKey: sharedCloudWorkspacesQueryKey }, (current) =>
+			current && withoutLeftShare(current, target));
+		void queryClient.invalidateQueries({ queryKey: sharedCloudWorkspacesQueryKey });
+		showGlobalToast(t("share.left", { name: target.name }), undefined, "success");
+	}
 	const error = leave.error && !(leave.error instanceof CloudCpError && leave.error.status === 404)
 		? (leave.error instanceof CloudCpError && leave.error.message) || t("share.leaveFailed")
 		: null;
@@ -89,4 +101,14 @@ function LeaveShareDialogBody({ target, onClose }: { target: LeaveShareTarget; o
 			}}
 		/>
 	);
+}
+
+/**
+ * A control plane without the leave routes answers them with its router's
+ * bare 404, which carries no error code. A 404 with a code ("not_found") is
+ * about the project or session, not about leaving, and must not hide Leave
+ * for every other share in the app run (as teamsUnavailable decides).
+ */
+function leaveUnavailable(error: unknown): boolean {
+	return error instanceof CloudCpError && error.status === 404 && !error.code;
 }
