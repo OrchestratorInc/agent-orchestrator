@@ -50,14 +50,21 @@ type SessionDevices = { lease: DeviceLease | null; leases: DeviceLease[] };
 
 /**
  * The session's devices with one just opened in them: in place of the lease of
- * its platform (a wake keeps its place), or added as the newest. The newest is
- * the one a viewer without a platform shows, as the daemon answers.
+ * its platform, or added, then oldest first by when each was opened, as the
+ * daemon answers (a wake keeps its place; a device opened in place of another
+ * is the newest). The newest is the one a viewer without a platform shows.
  */
 export function withOpenedLease(held: SessionDevices | undefined, opened: DeviceLease): SessionDevices {
 	const leases = held?.leases ?? [];
 	const at = leases.findIndex((l) => l.device.platform === opened.device.platform);
-	const next = at >= 0 ? leases.map((l, i) => (i === at ? opened : l)) : [...leases, opened];
+	const next = (at >= 0 ? leases.map((l, i) => (i === at ? opened : l)) : [...leases, opened]).sort((a, b) => openedMs(a) - openedMs(b));
 	return { lease: next.at(-1) ?? null, leases: next };
+}
+
+/** When a lease was opened, in ms; one without a time counts as the oldest. */
+function openedMs(lease: DeviceLease): number {
+	const ms = lease.openedAt ? Date.parse(lease.openedAt) : Number.NaN;
+	return Number.isNaN(ms) ? Number.MIN_SAFE_INTEGER : ms;
 }
 
 async function fetchSessionDevice(sessionId: string): Promise<SessionDevices> {
