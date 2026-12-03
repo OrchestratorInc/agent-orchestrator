@@ -6,17 +6,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"net/url"
 	"os"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 )
 
 type accessGrantDTO struct {
@@ -332,69 +332,20 @@ func (c *commandContext) catalogAction(ctx context.Context, id string) (accessAc
 	return res.Action, err
 }
 
-func scalarString(value any) (string, bool) {
-	switch v := value.(type) {
-	case string:
-		return v, true
-	case bool:
-		return strconv.FormatBool(v), true
-	case json.Number:
-		return v.String(), true
-	}
-	return "", false
-}
-
 func actionRequest(action accessActionDTO, input map[string]any) (path string, body any, err error) {
-	path = action.Path
-	query := url.Values{}
-	for _, parameter := range action.Parameters {
-		name, _ := parameter["name"].(string)
-		value, given := input[name]
-		delete(input, name)
-		switch parameter["in"] {
-		case "path":
-			text, ok := scalarString(value)
-			if !given || !ok || text == "" {
-				return "", nil, usageError{fmt.Errorf("%s needs %q in --input", action.ID, name)}
-			}
-			path = strings.ReplaceAll(path, "{"+name+"}", url.PathEscape(text))
-		case "query":
-			if !given {
-				continue
-			}
-			values, isList := value.([]any)
-			if !isList {
-				values = []any{value}
-			}
-			for _, item := range values {
-				text, ok := scalarString(item)
-				if !ok {
-					return "", nil, usageError{fmt.Errorf("%s: %q must be a string, a number or a boolean", action.ID, name)}
-				}
-				query.Add(name, text)
-			}
-		}
+	call := access.ActionCall{ID: action.ID, Method: action.Method, Path: action.Path, Parameters: action.Parameters, HasBody: action.Body != nil}
+	path, body, err = call.Request(input)
+	var bad *access.InputError
+	if !errors.As(err, &bad) {
+		return path, body, err
 	}
-	if strings.Contains(path, "{") {
-		return "", nil, fmt.Errorf("%s: the catalog path %s has a parameter the daemon did not describe", action.ID, action.Path)
+	switch {
+	case bad.Missing != "":
+		return "", nil, usageError{fmt.Errorf("%s needs %q in --input", action.ID, bad.Missing)}
+	case bad.NotScalar != "":
+		return "", nil, usageError{bad}
 	}
-	if encoded := query.Encode(); encoded != "" {
-		path += "?" + encoded
-	}
-	if action.Method == http.MethodGet || action.Method == http.MethodDelete || action.Body == nil {
-		if len(input) > 0 {
-			unknown := make([]string, 0, len(input))
-			for name := range input {
-				unknown = append(unknown, name)
-			}
-			sort.Strings(unknown)
-			return "", nil, usageError{fmt.Errorf("%s takes no %s; see `ao actions show %s`", action.ID, strings.Join(unknown, ", "), action.ID)}
-		}
-		if action.Method == http.MethodGet || action.Method == http.MethodDelete {
-			return path, nil, nil
-		}
-	}
-	return path, input, nil
+	return "", nil, usageError{fmt.Errorf("%s takes no %s; see `ao actions show %s`", action.ID, strings.Join(bad.Unknown, ", "), action.ID)}
 }
 
 func callTimeout(action string) time.Duration {
