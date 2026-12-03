@@ -2,8 +2,8 @@ package opencodev2_test
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -88,9 +88,11 @@ func TestReviewCommandAppliesFinalReadOnlyAgentPermissions(t *testing.T) {
 	if permissionEffect(append(config.Permissions, agent.Permissions...), "edit", "src/main.go") != "deny" {
 		t.Fatalf("edit remained allowed after caller and agent rules: global=%#v agent=%#v", config.Permissions, agent.Permissions)
 	}
-	// The shell sees only base64 characters, even when quoted review prose
-	// contains a quote followed by whitespace and a redirect character.
-	encoded := base64.StdEncoding.EncodeToString([]byte(`{"event":"COMMENT","body":"Use 'x' > 0"}`))
+	// The shell sees no shell-special character, even when the review prose
+	// quotes code with quotes, redirects, pipes, variables, and backticks:
+	// the prompt has the reviewer write each as a JSON escape.
+	escaped := jsonEscapeShellChars(`{"event":"COMMENT","body":"Use 'x' > 0 | y; $z & ` + "`w`" + ` < 1"}`)
+	markdown := jsonEscapeShellChars(`"## Review\nUse 'x' > 0 | y; $z & ` + "`w`" + ` < 1"`)
 	for _, command := range []string{
 		"gh api repos/o/r/pulls/1",
 		"gh api repos/o/r/pulls/1 --jq .base.sha",
@@ -108,11 +110,11 @@ func TestReviewCommandAppliesFinalReadOnlyAgentPermissions(t *testing.T) {
 		"git show head:README.md",
 		"git ls-tree -r --name-only head",
 		"ao review post-github",
-		"printf '%s' '" + encoded + "'",
-		"base64 --decode",
-		"base64 -D",
+		"printf '%s' '" + escaped + "'",
+		"printf '%s' '" + markdown + "'",
 		"printf '%s' '{ \"reviews\": [] }'",
-		"ao review submit --session ao-1 --run run-1 --verdict approved --body -",
+		"ao review submit --session ao-1 --run run-1 --verdict approved --body-json -",
+		"ao review submit --session ao-1 --run run-1 --verdict changes_requested --review-id 42 --body-json -",
 	} {
 		if permissionEffect(agent.Permissions, "shell", command) != "allow" {
 			t.Errorf("allowed shell command %q was denied", command)
@@ -186,6 +188,11 @@ func TestReviewCommandAppliesFinalReadOnlyAgentPermissions(t *testing.T) {
 		"git diff HEAD \\--output=README.md",
 		// rev-list and cat-file are not listed in any form: an unquoted glob
 		// could expand to --output or --textconv from a checkout file name.
+		// Bodies are JSON with escapes, so neither base64 nor raw Markdown
+		// on stdin is part of the policy.
+		"base64 --decode",
+		"base64 -D",
+		"ao review submit --session ao-1 --run run-1 --verdict approved --body -",
 		"git rev-list --count base..head",
 		"git rev-list --left-right --count origin/main...feature/x",
 		"git rev-list --out?ut=README.md HEAD",
@@ -494,6 +501,20 @@ func slicesContain(values []string, want string) bool {
 // permissionEffect returns the last matching rule's effect. OpenCode can match
 // with or without case folding, so the policy must give the same effect both
 // ways; a difference is reported as "case-dependent" and fails every check.
+// jsonEscapeShellChars writes each character the printf denies as its JSON
+// unicode escape, as the OpenCode 2 review prompt instructs.
+func jsonEscapeShellChars(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if strings.ContainsRune("'$`|;&<>", r) {
+			fmt.Fprintf(&b, `\`+"u%04x", r)
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
 func permissionEffect(rules []permissionRule, action, resource string) string {
 	folded := lastEffect(rules, action, resource, true)
 	if exact := lastEffect(rules, action, resource, false); exact != folded {

@@ -90,19 +90,36 @@ func reviewSubmitExamples(spec LaunchSpec) (post, record, rules string) {
 - Run the command exactly as shown: no other commands, redirections, or files around it.
 
 If a heredoc command fails because the shell cannot create a temp file for the here document (some reviewer sandboxes are read-only), run the same command once more with the text piped through printf instead: `+"`printf '%%s' '<the same text>' | <the same command without the heredoc>`"+`. In that form, replace every single quote in the text with '\''.`, delimiter, delimiter)
-	case domain.ReviewerKiro, domain.ReviewerOpenCodeV2:
-		body, target := payload, gh
-		if spec.Harness == domain.ReviewerOpenCodeV2 {
-			target = "ao review post-github"
-			body = `{"endpoint":"repos/{owner}/{repo}/pulls/{number}/reviews","review":` + payload + "}"
-		}
+	case domain.ReviewerOpenCodeV2:
+		// The shell policy denies these characters anywhere in a printf, and
+		// allows no base64 encoder, so the bodies travel as JSON with escapes.
+		body := `{"endpoint":"repos/{owner}/{repo}/pulls/{number}/reviews","review":` + payload + "}"
+		record := strings.TrimSuffix(ao, " --body -") + " --body-json -"
+		return "printf '%s' '<review JSON>' | ao review post-github",
+			"printf '%s' '<review Markdown as one JSON string>' | " + record,
+			"Write each body as JSON on one line inside the single quotes. Step 1 is a JSON object shaped like " + body + ". Step 2 is the whole review Markdown as one JSON string in double quotes. In both, write each newline inside a string as \\n, escape double quotes and backslashes as usual, and wherever these characters appear write their JSON escapes instead: " + shellSafeJSONEscapes() + ". Do not use base64."
+	case domain.ReviewerKiro:
 		const pipe = "' | base64 --decode | "
-		return "printf '%s' '<base64 of review JSON>" + pipe + target, "printf '%s' '<base64 of review Markdown>" + pipe + ao, "Encode each UTF-8 body as one unwrapped base64 string. Use base64 -D if your platform requires it. Step 1's JSON shape is " + body
+		return "printf '%s' '<base64 of review JSON>" + pipe + gh, "printf '%s' '<base64 of review Markdown>" + pipe + ao, "Encode each UTF-8 body as one unwrapped base64 string. Use base64 -D if your platform requires it. Step 1's JSON shape is " + payload
 	default:
 		post = "printf '%s' '" + payload + "' | " + gh
 	}
 	return post, "printf '%s' '<one-paragraph review Markdown>' | " + ao, `Keep each command on one physical line. In each printf operand replace every single quote with '\''. Encode newlines in JSON strings as \n.`
 
+}
+
+// openCodeV2DeniedPrintfChars are the characters the OpenCode 2 reviewer policy
+// denies in a printf operand (besides newline); see reviewerPermissions.
+const openCodeV2DeniedPrintfChars = "'$`|;&<>"
+
+// shellSafeJSONEscapes lists each denied character with its four-digit JSON
+// unicode escape, for example a dollar sign as backslash, u, 0024.
+func shellSafeJSONEscapes() string {
+	parts := make([]string, 0, len(openCodeV2DeniedPrintfChars))
+	for _, r := range openCodeV2DeniedPrintfChars {
+		parts = append(parts, fmt.Sprintf("%c as \\"+"u%04x", r, r))
+	}
+	return strings.Join(parts, ", ")
 }
 
 func reviewSystemPrompt() string {

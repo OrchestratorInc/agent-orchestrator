@@ -308,10 +308,10 @@ func reviewerPermissions(taskPromptRoot string) []permissionRule {
 		"git rev-parse *",
 		"git show *",
 		"git status *",
-		"ao review submit --session * --run * --verdict * --body -",
+		"ao review submit --session * --run * --verdict * --body-json -",
 		"ao review post-github",
-		"base64 --decode",
-		"base64 -D",
+		// Both review bodies are JSON on one line, with every character the
+		// printf denies below spelled as a JSON escape, so no encoder is needed.
 		"printf '%s' '*'",
 	} {
 		rules = append(rules, permissionRule{Action: "shell", Resource: resource, Effect: "allow"})
@@ -373,8 +373,8 @@ func reviewerPermissions(taskPromptRoot string) []permissionRule {
 	}
 	for _, resource := range []string{
 		"ao review submit *--reviews*",
-		// Reviewer payloads are base64, so shell syntax is never needed
-		// anywhere in the printf resource.
+		// Reviewer payloads spell these characters as JSON escapes, so shell
+		// syntax is never needed anywhere in the printf resource.
 		"printf *>*", "printf *<*", "printf *|*", "printf *;*", "printf *&*",
 		"printf *$*", "printf *`*", "printf *\n*",
 	} {

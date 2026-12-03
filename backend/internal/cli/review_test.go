@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -97,6 +98,82 @@ func TestReviewSubmitReadsBodyFromStdin(t *testing.T) {
 	}
 	if req.Body != "please fix from stdin" {
 		t.Fatalf("body = %q, want the stdin contents", req.Body)
+	}
+}
+
+// A shell-restricted reviewer sends its Markdown as one JSON string, spelling
+// characters its shell policy rejects as \u escapes.
+func TestReviewSubmitReadsBodyJSONFromStdin(t *testing.T) {
+	cfg := setReviewEnv(t)
+	srv, capture := reviewServer(t, http.StatusOK, `{"review":{"id":"run-1","verdict":"changes_requested"}}`)
+	writeRunFileFor(t, cfg, srv)
+
+	want := "## Review\nUse $x | y; it's `a` < b & c > d \"q\" \\ e."
+	stdin := shellSafeJSONString(want)
+	if strings.ContainsAny(stdin, "'$`|;&<>\n") {
+		t.Fatalf("escaped body %q still contains a shell-special character", stdin)
+	}
+	deps := aliveDeps()
+	deps.In = strings.NewReader(stdin)
+	_, errOut, err := executeCLI(t, deps,
+		"review", "submit", "mer-1", "--run", "run-1", "--verdict", "changes_requested", "--review-id", "42", "--body-json", "-")
+	if err != nil {
+		t.Fatalf("unexpected error: %v\nstderr=%s", err, errOut)
+	}
+	var req submitReviewRequest
+	if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
+		t.Fatalf("decode body: %v", err)
+	}
+	if req.Body != want || req.GithubReviewID != "42" {
+		t.Fatalf("request = %+v, want body %q and review id 42", req, want)
+	}
+}
+
+// shellSafeJSONString encodes s as the OpenCode 2 reviewer prompt asks: one
+// JSON string with each shell-special character, quote, and backslash written
+// as a 4-digit unicode escape and each newline as the two-character escape.
+func shellSafeJSONString(s string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range s {
+		switch {
+		case r == '\n':
+			b.WriteString(`\n`)
+		case strings.ContainsRune("'$`|;&<>\"\\", r):
+			fmt.Fprintf(&b, `\`+"u%04x", r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
+func TestReviewSubmitRejectsInvalidBodyJSON(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		stdin string
+		args  []string
+	}{
+		{name: "object instead of string", stdin: `{"body":"x"}`, args: []string{"--body-json", "-"}},
+		{name: "raw Markdown", stdin: "## Review", args: []string{"--body-json", "-"}},
+		{name: "both body flags", stdin: `"x"`, args: []string{"--body", "-", "--body-json", "-"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := setReviewEnv(t)
+			srv, capture := reviewServer(t, http.StatusOK, `{"review":{"id":"run-1","verdict":"approved"}}`)
+			writeRunFileFor(t, cfg, srv)
+
+			deps := aliveDeps()
+			deps.In = strings.NewReader(tc.stdin)
+			args := append([]string{"review", "submit", "mer-1", "--run", "run-1", "--verdict", "approved"}, tc.args...)
+			if _, _, err := executeCLI(t, deps, args...); err == nil {
+				t.Fatal("submit succeeded, want a usage error")
+			}
+			if capture.method != "" {
+				t.Fatalf("submit reached the daemon: %s %s", capture.method, capture.path)
+			}
+		})
 	}
 }
 
