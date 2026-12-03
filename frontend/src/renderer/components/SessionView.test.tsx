@@ -5578,7 +5578,7 @@ describe("SessionView", () => {
 		try {
 			render(<SessionView sessionId="sess-1" />);
 			expect(screen.getByTestId("panel-group")).toHaveStyle({
-				"--session-inspector-motion-duration": "var(--duration-panel)",
+				"--session-inspector-motion-duration": "var(--duration-shell)",
 				"--session-inspector-motion-easing": "var(--ease-drawer)",
 			});
 		} finally {
