@@ -531,6 +531,9 @@ export const SessionInspector = memo(function SessionInspector({
 				closeInspectorTab(uiSessionId, target);
 				if (!modularSidebar) useUiStore.getState().setInspectorOpen(uiSessionId, false);
 			}
+			// A controlled parent hands "summary" back as viewProp; mark it ours so
+			// the reveal effect doesn't take it for a reveal and drop the New tab page.
+			if (modularSidebar && viewProp !== undefined && viewProp !== "summary") fallbackViewRef.current = "summary";
 			onViewChange?.("summary");
 			if (modularSidebar) {
 				setTabsCleared(true);
@@ -548,7 +551,7 @@ export const SessionInspector = memo(function SessionInspector({
 			setInternalView(nextView);
 			onViewChange?.(nextView);
 		}
-	}, [closeInspectorTab, modularSidebar, onViewChange, openTabIds, setTabsCleared, uiSessionId, updateLauncherOpen, view]);
+	}, [closeInspectorTab, modularSidebar, onViewChange, openTabIds, setTabsCleared, uiSessionId, updateLauncherOpen, view, viewProp]);
 	// The New tab page standing alone is the last tab: closing it closes the sidebar.
 	const handleNewTabOpenChange = useCallback((open: boolean) => {
 		setNewTabOpen(open);

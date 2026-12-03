@@ -7664,6 +7664,25 @@ describe("SessionInspector modular sidebar", () => {
     expect(screen.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true");
   });
 
+  it("keeps the New tab page when a controlled parent hands back the Summary view after the last tab closes", async () => {
+    useUiStore.setState({ developerMode: true, modularSidebar: true });
+    type View = NonNullable<ComponentProps<typeof SessionInspector>["view"]>;
+    function Controlled() {
+      const [view, setView] = useState<View>("summary");
+      return <SessionInspector isInspectorVisible onViewChange={setView} session={session([], { outputType: "pr" })} view={view} />;
+    }
+    renderWithQuery(<Controlled />);
+
+    await userEvent.click(screen.getByTestId("inspector-add-tab"));
+    await userEvent.click(screen.getByTestId("inspector-launcher-item-files"));
+    await userEvent.click(screen.getByRole("button", { name: "Close Summary" }));
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["Files"]);
+
+    await userEvent.click(screen.getByRole("button", { name: "Close Files" }));
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["New tab"]);
+    expect(screen.getByTestId("inspector-launcher-item-summary")).toBeInTheDocument();
+  });
+
   it("replaces the last tab with the New tab page, and closes the sidebar when that closes too", async () => {
     useUiStore.setState({ developerMode: true, modularSidebar: true });
     const key = sessionUiKey("sess-1");
