@@ -45,10 +45,12 @@ type fakeProvider struct {
 	bootID func(ports.DeviceInfo) string
 	// releaseGate, when set, holds a full release (no session kept) until closed.
 	releaseGate chan struct{}
-	// shutdownGate, when set, holds Shutdown until closed.
-	shutdownGate chan struct{}
-	installed    []string
-	released     []string
+	// shutdownGate, when set, holds Shutdown until closed; shutdownEntered,
+	// when set, is told each device a Shutdown starts on, before that gate.
+	shutdownGate    chan struct{}
+	shutdownEntered chan string
+	installed       []string
+	released        []string
 	// bound records each agent command written, as session=device; revoked
 	// each session whose command was turned off.
 	bound   []string
@@ -228,6 +230,9 @@ func (f *fakeProvider) rebootOutside(id string) {
 	}
 }
 func (f *fakeProvider) Shutdown(_ context.Context, d ports.DeviceInfo) error {
+	if f.shutdownEntered != nil {
+		f.shutdownEntered <- d.ID
+	}
 	if f.shutdownGate != nil {
 		<-f.shutdownGate
 	}

@@ -211,6 +211,11 @@ func newDeviceCommand(ctx *commandContext) *cobra.Command {
 			// Say so rather than claim a release when there was nothing to release.
 			var held sessionDeviceDTO
 			if err := ctx.sessionDeviceGet(cmd.Context(), platform, &held); err == nil && held.Lease == nil {
+				if platform != "" && !jsonOutput {
+					// The session may still hold its device of the other platform.
+					_, err := fmt.Fprintf(cmd.OutOrStdout(), "This session has no %s device.\n", map[string]string{"ios": "iOS", "android": "Android"}[platform])
+					return err
+				}
 				return writeDeviceLease(cmd.OutOrStdout(), held, jsonOutput, false)
 			}
 			var out sessionDeviceDTO
