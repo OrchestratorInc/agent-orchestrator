@@ -611,6 +611,21 @@ export const ChatComposer = memo(function ChatComposer({
 		if (!canvasSessionId) return;
 		queryClient.setQueryData<SessionCanvas>(sessionCanvasQueryKey(canvasSessionId), (current) => (current ? update(current) : current));
 	}, [canvasSessionId, queryClient]);
+	// Canvas comments a message carries, by its client message id, until the
+	// daemon accepts it: their tiles are hidden meanwhile, recorded as sent only
+	// on acceptance, and shown again when the message is refused or never goes.
+	const canvasCommentsInFlight = useRef(new Map<string, string[]>());
+	const holdCanvasComments = useCallback((ids: readonly string[], held: boolean) => {
+		if (ids.length === 0) return;
+		setCanvas((canvas) => ({ ...canvas, comments: canvas.comments.map((comment) => (ids.includes(comment.id) ? { ...comment, sent: held } : comment)) }));
+	}, [setCanvas]);
+	const confirmCanvasComments = useCallback((ids: readonly string[]) => {
+		if (ids.length === 0 || !canvasSessionId) return;
+		void markCanvasCommentsSent(canvasSessionId, [...ids]).then(
+			(canvas) => queryClient.setQueryData(sessionCanvasQueryKey(canvasSessionId), canvas),
+			() => undefined,
+		);
+	}, [canvasSessionId, queryClient]);
 	const attachmentScopeKey = queuedDraftScope
 		? chatQueuedAttachmentScopeKey(queuedDraftScope, draftSeed?.id ?? "undefined")
 		: draftScopeKey;
@@ -2147,15 +2162,6 @@ export const ChatComposer = memo(function ChatComposer({
 			}
 			return;
 		}
-		if (sentCanvasIds.length > 0 && canvasSessionId) {
-			// Their tiles go at once; the daemon keeps the record for other windows and reloads.
-			const ids = sentCanvasIds;
-			setCanvas((canvas) => ({ ...canvas, comments: canvas.comments.map((comment) => (ids.includes(comment.id) ? { ...comment, sent: true } : comment)) }));
-			void markCanvasCommentsSent(canvasSessionId, ids).then(
-				(canvas) => queryClient.setQueryData(sessionCanvasQueryKey(canvasSessionId), canvas),
-				() => undefined,
-			);
-		}
 		// A draft left open past the lease expiry can hold a chip whose file was
 		// already reclaimed (by a later stage or the startup pass). Renew right
 		// before sending: a file reported gone loses its chip and nothing is sent,
@@ -2252,6 +2258,7 @@ export const ChatComposer = memo(function ChatComposer({
 		}
 		if (!draftScope || savingQueuedEdit) {
 			setSubmitting(true);
+			holdCanvasComments(sentCanvasIds, true);
 			// A plain-text send has a local timeline echo — clear the editor immediately
 			// so the user sees one acknowledgement rather than their draft stranded until
 			// the daemon round-trip completes. Attachments retain the retry path.
@@ -2265,6 +2272,7 @@ export const ChatComposer = memo(function ChatComposer({
 						? await onSteer(message, nativePayloads)
 						: await onSteer(message);
 					if (outcome?.status === "not-accepted") {
+						holdCanvasComments(sentCanvasIds, false);
 						setSteerOutcomeNotice(outcome.reason);
 						return;
 					}
@@ -2284,9 +2292,11 @@ export const ChatComposer = memo(function ChatComposer({
 					await onSend(message);
 				}
 				submitAccepted.current = true;
+				confirmCanvasComments(sentCanvasIds);
 				if (!clearForLocalEcho) clearEditorView();
 				fileAttachments.clear();
 			} catch (error) {
+				holdCanvasComments(sentCanvasIds, false);
 				if (clearForLocalEcho && !textRef.current) {
 					textRef.current = currentText;
 					hasTextRef.current = currentText.trim().length > 0;
@@ -2365,6 +2375,15 @@ export const ChatComposer = memo(function ChatComposer({
 			return;
 		}
 		const delivery = prepared.mutation;
+		// The prepared delivery carries its comments' text: a retry sends them with it.
+		if (sentCanvasIds.length > 0) canvasCommentsInFlight.current.set(delivery.clientMessageId, sentCanvasIds);
+		const carriedCanvasIds = canvasCommentsInFlight.current.get(delivery.clientMessageId) ?? [];
+		holdCanvasComments(carriedCanvasIds, true);
+		const settleCanvasComments = (accepted: boolean) => {
+			canvasCommentsInFlight.current.delete(delivery.clientMessageId);
+			if (accepted) confirmCanvasComments(carriedCanvasIds);
+			else holdCanvasComments(carriedCanvasIds, false);
+		};
 		if (!prepared.recovered && delivery.draft) clearEditorView();
 		synchronouslyClearedDeliveryRevision.current = undefined;
 		setDeliveryUncertain(false);
@@ -2380,6 +2399,7 @@ export const ChatComposer = memo(function ChatComposer({
 				: null,
 		);
 		if (delivery.state === "accepted") {
+			settleCanvasComments(true);
 			acceptAndClearDurableDelivery(delivery);
 			submitAccepted.current = true;
 			return;
@@ -2400,6 +2420,7 @@ export const ChatComposer = memo(function ChatComposer({
 					? await onSteer(delivery.requestText, steerAttachments, delivery.clientMessageId, prepared.recovered, sentMentions)
 					: await onSteer(delivery.requestText, steerAttachments, delivery.clientMessageId, prepared.recovered);
 				if (outcome?.status === "not-accepted") {
+					settleCanvasComments(false);
 					const cleared = clearRejectedChatComposerDelivery(
 						draftScope,
 						delivery.clientMessageId,
@@ -2438,6 +2459,7 @@ export const ChatComposer = memo(function ChatComposer({
     }
 			}
 			acceptAndClearDurableDelivery(delivery, mutationToken);
+			settleCanvasComments(true);
 			mutationFinished = true;
 			submitAccepted.current = true;
 		} catch (error) {
@@ -2459,6 +2481,7 @@ export const ChatComposer = memo(function ChatComposer({
 				if (draftScopeKey) writeDraftMentions(draftScopeKey, delivery.mentions ?? []);
 			}
 			if (refused) {
+				settleCanvasComments(false);
 				const cleared = unsavedText.current
 					? { ok: false, draft: readChatSessionDraft(draftScope) }
 					: clearRejectedChatComposerDelivery(draftScope, delivery.clientMessageId, delivery.revision);

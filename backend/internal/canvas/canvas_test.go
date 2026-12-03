@@ -386,3 +386,30 @@ func TestPutReadsAndReplacesAnUnversionedPage(t *testing.T) {
 		t.Fatalf("pages after the rewrite = %v", names)
 	}
 }
+
+func TestPutRefusesAChangeMadeFromAStaleRevision(t *testing.T) {
+	store := NewStore(t.TempDir())
+	if _, _, err := store.Put(session, []FrameInput{newFrame("Card", 300, 200, "<p>v1</p>")}); err != nil {
+		t.Fatal(err)
+	}
+	html, revision, err := store.FrameSource(session, "card")
+	if err != nil || string(html) != "<p>v1</p>" || revision != 1 {
+		t.Fatalf("source = %q r%d, %v", html, revision, err)
+	}
+	// The agent rewrites the frame after the page was read.
+	if _, _, err := store.Put(session, []FrameInput{{ID: "card", HTML: ptr("<p>agent</p>")}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.Put(session, []FrameInput{{ID: "card", HTML: ptr("<p>v1 edited</p>"), BaseRevision: ptr(revision)}}); !errors.Is(err, ErrFrameChanged) {
+		t.Fatalf("stale write: err = %v", err)
+	}
+	if html, _ := store.FrameHTML(session, "card"); string(html) != "<p>agent</p>" {
+		t.Fatalf("stale write replaced the page: %q", html)
+	}
+	if _, _, err := store.Put(session, []FrameInput{{ID: "gone", HTML: ptr("<p>x</p>"), BaseRevision: ptr(1)}}); !errors.Is(err, ErrFrameChanged) {
+		t.Fatalf("write to a missing frame: err = %v", err)
+	}
+	if _, _, err := store.Put(session, []FrameInput{{ID: "card", HTML: ptr("<p>agent edited</p>"), BaseRevision: ptr(2)}}); err != nil {
+		t.Fatalf("current write: %v", err)
+	}
+}

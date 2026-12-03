@@ -1141,6 +1141,7 @@
 	"canvas.design.errorMissing": "保存できません：この要素はページのスクリプトが生成しています。エージェントに依頼してください。",
 	"canvas.design.errorMarkup": "ここではこのテキストを編集できません：内部にスタイルがあります。エージェントに依頼してください。",
 	"canvas.design.errorSave": "変更を保存できませんでした。",
+	"canvas.design.errorChanged": "その間にエージェントがこのフレームを変更したため、変更は保存されませんでした。",
 	"device.loading": "デバイスを読み込んでいます…",
 	"device.unavailable": "デバイスサポートを利用できません。",
 	"device.offLive": "{{name}} はオフです",

@@ -1148,6 +1148,7 @@
 	"canvas.design.errorMissing": "Не удалось сохранить: этот элемент создаёт скрипт страницы. Попросите агента.",
 	"canvas.design.errorMarkup": "Этот текст нельзя изменить здесь: внутри есть оформление. Попросите агента.",
 	"canvas.design.errorSave": "Не удалось сохранить изменение.",
+	"canvas.design.errorChanged": "Агент тем временем изменил этот фрейм; ваше изменение не сохранено.",
 	"inspector.browserInCenter": "Предпросмотр браузера находится на центральной панели.",
 	"inspector.completion": "Завершение",
 	"inspector.sessionControls": "Управление сессией",

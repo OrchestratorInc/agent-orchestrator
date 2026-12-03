@@ -20693,6 +20693,12 @@ components:
       type: object
     CanvasFrameInput:
       properties:
+        baseRevision:
+          description: The frame revision this change was made from. The write is
+            refused (409 CANVAS_FRAME_CHANGED) if the frame has been written since.
+          type:
+          - "null"
+          - integer
         height:
           description: Height in CSS pixels, 32-16384.
           type:
@@ -20731,8 +20737,12 @@ components:
       properties:
         html:
           type: string
+        revision:
+          description: The frame revision this page belongs to.
+          type: integer
       required:
       - html
+      - revision
       type: object
     CanvasResponse:
       properties:

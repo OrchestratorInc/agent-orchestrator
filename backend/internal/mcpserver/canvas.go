@@ -197,6 +197,12 @@ func applyCanvasEdits(html string, edits []CanvasEdit) (string, error) {
 			return "", fmt.Errorf("edits[%d].find is not in the page; canvas_screenshot shows the page, and find must match its source exactly", i)
 		case n > 1 && !edit.All:
 			return "", fmt.Errorf("edits[%d].find matches %d places; add more of the surrounding text, or set all to change every one", i, n)
+		default:
+			// The result's size is known before it is built, so an edit that
+			// multiplies the page is refused without allocating it.
+			if grown := len(html) + n*(len(edit.Replace)-len(edit.Find)); grown > maxCanvasFrameBytes {
+				return "", fmt.Errorf("edits[%d] makes the page %d bytes; a frame holds at most %d", i, grown, maxCanvasFrameBytes)
+			}
 		}
 		html = strings.ReplaceAll(html, edit.Find, edit.Replace)
 	}

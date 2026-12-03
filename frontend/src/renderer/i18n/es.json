@@ -1150,6 +1150,7 @@
 	"canvas.design.errorMissing": "No se puede guardar: el script de la página crea este elemento. Pídeselo al agente.",
 	"canvas.design.errorMarkup": "Este texto no se puede editar aquí: tiene estilos internos. Pídeselo al agente.",
 	"canvas.design.errorSave": "No se pudo guardar el cambio.",
+	"canvas.design.errorChanged": "El agente cambió este marco mientras tanto; tu cambio no se guardó.",
 	"device.loading": "Cargando dispositivos…",
 	"device.unavailable": "La compatibilidad con dispositivos no está disponible.",
 	"device.offLive": "{{name}} está apagado",

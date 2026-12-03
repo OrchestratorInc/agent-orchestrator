@@ -1141,6 +1141,7 @@
 	"canvas.design.errorMissing": "저장할 수 없습니다: 이 요소는 페이지 스크립트가 만듭니다. 에이전트에게 요청하세요.",
 	"canvas.design.errorMarkup": "여기서는 이 텍스트를 편집할 수 없습니다: 내부 스타일이 있습니다. 에이전트에게 요청하세요.",
 	"canvas.design.errorSave": "변경 사항을 저장하지 못했습니다.",
+	"canvas.design.errorChanged": "그 사이 에이전트가 이 프레임을 변경해 변경 사항이 저장되지 않았습니다.",
 	"device.loading": "기기를 불러오는 중…",
 	"device.unavailable": "기기 지원을 사용할 수 없습니다.",
 	"device.offLive": "{{name}}이(가) 꺼져 있습니다",

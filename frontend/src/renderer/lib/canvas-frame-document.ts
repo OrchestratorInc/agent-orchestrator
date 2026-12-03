@@ -15,6 +15,8 @@ const FOCUSABLE = "a[href], area[href], button, input, select, textarea, summary
 /** Hosts whose stylesheets only declare web fonts: they are loaded into the app's document, where @font-face works. */
 const FONT_HOSTS = new Set(["fonts.googleapis.com", "fonts.bunny.net", "api.fontshare.com", "rsms.me", "use.typekit.net", "fonts.cdnfonts.com", "cdn.jsdelivr.net"]);
 /** The 1-based place of an element among its same-tag siblings: `body>main:1>h1:1`, as the comments store it. */
+/** The most of an element's text the canvas reads: comments keep this much. */
+const MAX_TEXT = 600;
 const PATH_STEP = /^([a-z][a-z0-9-]*):([1-9][0-9]*)$/i;
 
 export type FrameDocument = {
@@ -102,7 +104,8 @@ export function buildFrameDocument(html: string, baseUrl: string, doc: Document 
 	const parsed = new DOMParser().parseFromString(html, "text/html");
 	const fontLinks: string[] = [];
 	const fontFaces: string[] = [];
-	for (const element of [...parsed.documentElement.querySelectorAll("*")]) {
+	// The root is cleaned too: querySelectorAll("*") lists only its descendants.
+	for (const element of [parsed.documentElement, ...parsed.documentElement.querySelectorAll("*")]) {
 		if (!element.isConnected) continue;
 		const name = element.localName;
 		if (DROPPED.has(name) || (name === "link" && !/\bstylesheet\b/i.test(element.getAttribute("rel") ?? ""))) {
@@ -296,11 +299,12 @@ export function describeFrameElement(element: Element, body: Element, host: Elem
 	for (const prop of DESIGN_PROPS) style[prop] = computed.getPropertyValue(prop);
 	const { rect: hostRect, scale } = frameScale(host, frameWidth);
 	const box = element.getBoundingClientRect();
-	const plainText = element.childElementCount === 0 && !/^(?:img|svg|video|canvas|iframe|input|textarea|select)$/.test(element.localName);
+	// Text is editable only when it is read whole: an edit replaces all of it.
+	const plainText = element.childElementCount === 0 && text.length <= MAX_TEXT && !/^(?:img|svg|video|canvas|iframe|input|textarea|select)$/.test(element.localName);
 	return {
 		path: framePathOf(element, body),
 		tag: element.localName,
-		text: text.slice(0, 600),
+		text: text.slice(0, MAX_TEXT),
 		name: name.slice(0, 200),
 		rect: { x: (box.left - hostRect.left) / scale, y: (box.top - hostRect.top) / scale, w: box.width / scale, h: box.height / scale },
 		style,

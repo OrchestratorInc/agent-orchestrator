@@ -1150,6 +1150,7 @@
 	"canvas.design.errorMissing": "Não foi possível salvar: o script da página cria este elemento. Peça ao agente.",
 	"canvas.design.errorMarkup": "Não dá para editar este texto aqui: ele tem estilos internos. Peça ao agente.",
 	"canvas.design.errorSave": "Não foi possível salvar a alteração.",
+	"canvas.design.errorChanged": "O agente alterou este quadro nesse meio-tempo; sua alteração não foi salva.",
 	"device.loading": "Carregando dispositivos…",
 	"device.unavailable": "O suporte a dispositivos não está disponível.",
 	"device.offLive": "{{name}} está desligado",

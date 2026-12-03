@@ -50,6 +50,10 @@ var ErrInvalid = errors.New("invalid canvas input")
 // ErrFrameNotFound reports a frame id the canvas does not hold.
 var ErrFrameNotFound = errors.New("canvas frame not found")
 
+// ErrFrameChanged reports a write based on a revision of a frame that has
+// since been written again, so it would overwrite a change it never saw.
+var ErrFrameChanged = errors.New("canvas frame changed")
+
 // ErrCommentNotFound reports a comment id the canvas does not hold.
 var ErrCommentNotFound = errors.New("canvas comment not found")
 
@@ -141,6 +145,10 @@ type FrameInput struct {
 	Width  *int
 	Height *int
 	HTML   *string
+	// BaseRevision, when set, is the frame revision the change was made
+	// from: the write is refused with ErrFrameChanged if the frame is gone
+	// or has moved past it.
+	BaseRevision *int
 }
 
 // Store reads and writes canvases under a data directory.
@@ -227,24 +235,31 @@ func (s *Store) listedFrame(id domain.SessionID, frameID string) (Frame, bool, e
 
 // FrameHTML returns a frame's page as the agent wrote it.
 func (s *Store) FrameHTML(id domain.SessionID, frameID string) ([]byte, error) {
+	html, _, err := s.FrameSource(id, frameID)
+	return html, err
+}
+
+// FrameSource returns a frame's page and the frame revision it belongs to, so
+// a change made from the page can say which revision it was made from.
+func (s *Store) FrameSource(id domain.SessionID, frameID string) ([]byte, int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	frame, listed, err := s.listedFrame(id, frameID)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if !listed {
-		return nil, ErrFrameNotFound
+		return nil, 0, ErrFrameNotFound
 	}
 	dir, err := s.Dir(id)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	data, err := os.ReadFile(filepath.Join(dir, "frames", frame.pageFile()))
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, ErrFrameNotFound
+		return nil, 0, ErrFrameNotFound
 	}
-	return data, err
+	return data, frame.Revision, err
 }
 
 // Put creates or updates frames in one change and returns the canvas and the
@@ -338,6 +353,9 @@ func apply(doc *Doc, in FrameInput, now time.Time) (Frame, *string, error) {
 			return Frame{}, nil, fmt.Errorf("%w: id %q must be 1-64 lowercase letters, digits or hyphens, starting with a letter or digit", ErrInvalid, in.ID)
 		}
 		index = slices.IndexFunc(doc.Frames, func(f Frame) bool { return f.ID == in.ID })
+	}
+	if in.BaseRevision != nil && (index < 0 || doc.Frames[index].Revision != *in.BaseRevision) {
+		return Frame{}, nil, fmt.Errorf("%w: %q was written again since revision %d; reread it and redo the change", ErrFrameChanged, in.ID, *in.BaseRevision)
 	}
 	var frame Frame
 	if index >= 0 {

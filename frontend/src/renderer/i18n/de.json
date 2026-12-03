@@ -1141,6 +1141,7 @@
 	"canvas.design.errorMissing": "Speichern nicht möglich: Das Skript der Seite erzeugt dieses Element. Frag den Agenten.",
 	"canvas.design.errorMarkup": "Dieser Text lässt sich hier nicht bearbeiten: Er enthält innere Formatierung. Frag den Agenten.",
 	"canvas.design.errorSave": "Die Änderung konnte nicht gespeichert werden.",
+	"canvas.design.errorChanged": "Der Agent hat diesen Frame inzwischen geändert; deine Änderung wurde nicht gespeichert.",
 	"device.loading": "Geräte werden geladen…",
 	"device.unavailable": "Geräteunterstützung ist nicht verfügbar.",
 	"device.offLive": "{{name}} ist ausgeschaltet",

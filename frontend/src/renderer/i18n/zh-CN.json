@@ -1141,6 +1141,7 @@
 	"canvas.design.errorMissing": "无法保存：此元素由页面脚本生成。请让智能体修改。",
 	"canvas.design.errorMarkup": "无法在此编辑该文本：其中含有内部样式。请让智能体修改。",
 	"canvas.design.errorSave": "无法保存更改。",
+	"canvas.design.errorChanged": "代理在此期间修改了这个画框，你的更改未保存。",
 	"device.loading": "正在加载设备…",
 	"device.unavailable": "设备支持不可用。",
 	"device.offLive": "{{name}} 已关闭",

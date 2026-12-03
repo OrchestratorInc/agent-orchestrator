@@ -19,6 +19,12 @@ describe("buildFrameDocument", () => {
 		expect(root.querySelectorAll("img")[1]?.getAttribute("src")).toBe("http://127.0.0.1:3501/api/v1/sessions/s/canvas/frames/pic.png");
 	});
 
+	it("cleans the html element itself", () => {
+		const { root } = buildFrameDocument(`<html onanimationstart="x()" style="height:100vh"><body>b</body></html>`, BASE);
+		expect(root.hasAttribute("onanimationstart")).toBe(false);
+		expect(root.getAttribute("style")).toBe("height:100cqh");
+	});
+
 	it("collects font stylesheets and @font-face for the app's document", () => {
 		const { root, fontLinks, fontFaces } = buildFrameDocument(
 			`<html><head><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter"><link rel="preload" href="x.js">` +

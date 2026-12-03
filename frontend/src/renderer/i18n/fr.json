@@ -1150,6 +1150,7 @@
 	"canvas.design.errorMissing": "Impossible d'enregistrer : le script de la page crée cet élément. Demandez à l'agent.",
 	"canvas.design.errorMarkup": "Impossible de modifier ce texte ici : il contient une mise en forme interne. Demandez à l'agent.",
 	"canvas.design.errorSave": "Impossible d'enregistrer la modification.",
+	"canvas.design.errorChanged": "L'agent a modifié ce cadre entre-temps ; votre modification n'a pas été enregistrée.",
 	"device.loading": "Chargement des appareils…",
 	"device.unavailable": "La prise en charge des appareils est indisponible.",
 	"device.offLive": "{{name}} est éteint",

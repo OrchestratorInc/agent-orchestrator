@@ -73,6 +73,8 @@ func writeCanvasError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, canvas.ErrInvalid):
 		envelope.WriteError(w, r, apierr.Invalid("INVALID_CANVAS", strings.TrimPrefix(err.Error(), canvas.ErrInvalid.Error()+": "), nil))
+	case errors.Is(err, canvas.ErrFrameChanged):
+		envelope.WriteError(w, r, apierr.Conflict("CANVAS_FRAME_CHANGED", strings.TrimPrefix(err.Error(), canvas.ErrFrameChanged.Error()+": "), nil))
 	case errors.Is(err, canvas.ErrFrameNotFound):
 		envelope.WriteError(w, r, apierr.NotFound("CANVAS_FRAME_NOT_FOUND", err.Error()))
 	case errors.Is(err, canvas.ErrCommentNotFound):
@@ -182,7 +184,7 @@ func (c *SessionsController) putCanvasFrames(w http.ResponseWriter, r *http.Requ
 	}
 	inputs := make([]canvas.FrameInput, 0, len(in.Frames))
 	for _, f := range in.Frames {
-		inputs = append(inputs, canvas.FrameInput{ID: f.ID, Title: f.Title, X: f.X, Y: f.Y, Width: f.Width, Height: f.Height, HTML: f.HTML})
+		inputs = append(inputs, canvas.FrameInput{ID: f.ID, Title: f.Title, X: f.X, Y: f.Y, Width: f.Width, Height: f.Height, HTML: f.HTML, BaseRevision: f.BaseRevision})
 	}
 	doc, ids, err := c.Canvas.Put(sessionID(r), inputs)
 	if err != nil {
@@ -233,12 +235,12 @@ func (c *SessionsController) canvasFrameSource(w http.ResponseWriter, r *http.Re
 	if _, ok := c.canvasSession(w, r, http.MethodGet, canvasFrameSourcePath); !ok {
 		return
 	}
-	html, err := c.Canvas.FrameHTML(sessionID(r), chi.URLParam(r, "frameId"))
+	html, revision, err := c.Canvas.FrameSource(sessionID(r), chi.URLParam(r, "frameId"))
 	if err != nil {
 		writeCanvasError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusOK, CanvasFrameSourceResponse{HTML: string(html)})
+	envelope.WriteJSON(w, http.StatusOK, CanvasFrameSourceResponse{HTML: string(html), Revision: revision})
 }
 
 // exportCanvasFrames writes each frame's page into the session's artifact
@@ -272,8 +274,13 @@ func (c *SessionsController) exportCanvasFrames(w http.ResponseWriter, r *http.R
 	for _, f := range doc.Frames {
 		titles[f.ID] = f.Title
 	}
-	files := make([]ExportedCanvasFrame, 0, len(in.IDs))
-	paths := make([]string, 0, len(in.IDs))
+	// Every frame is read before any file is written, so a missing one leaves
+	// nothing behind.
+	type page struct {
+		frameID, title string
+		html           []byte
+	}
+	pages := make([]page, 0, len(in.IDs))
 	for _, frameID := range in.IDs {
 		title, found := titles[frameID]
 		if !found {
@@ -285,15 +292,30 @@ func (c *SessionsController) exportCanvasFrames(w http.ResponseWriter, r *http.R
 			writeCanvasError(w, r, err)
 			return
 		}
-		name, err := writeCanvasExport(dir, title, html)
+		pages = append(pages, page{frameID: frameID, title: title, html: html})
+	}
+	files := make([]ExportedCanvasFrame, 0, len(pages))
+	paths := make([]string, 0, len(pages))
+	var created []string
+	for _, p := range pages {
+		name, fresh, err := writeCanvasExport(dir, p.title, p.html)
 		if err != nil {
+			// Only files this request created go; one reused for its same bytes stays.
+			for _, made := range created {
+				_ = os.Remove(filepath.Join(dir, made))
+			}
 			envelope.WriteError(w, r, err)
 			return
 		}
+		if fresh {
+			created = append(created, name)
+		}
 		abs := filepath.Join(dir, name)
-		files = append(files, ExportedCanvasFrame{FrameID: frameID, Path: name, AbsPath: abs})
+		files = append(files, ExportedCanvasFrame{FrameID: p.frameID, Path: name, AbsPath: abs})
 		paths = append(paths, abs)
 	}
+	// A registration error leaves the files: registration can commit before it
+	// fails (its listing), and the files are then registered deliverables.
 	if _, err := c.Svc.RegisterArtifacts(r.Context(), id, "", paths); err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -302,15 +324,16 @@ func (c *SessionsController) exportCanvasFrames(w http.ResponseWriter, r *http.R
 }
 
 // writeCanvasExport writes html as "<title>.html" in dir, or the next free
-// "<title> (n).html". A file of that name with the same bytes is reused, so
-// exporting an unchanged frame again adds nothing.
-func writeCanvasExport(dir, title string, html []byte) (string, error) {
+// "<title> (n).html", and reports whether it created the file. A file of that
+// name with the same bytes is reused, so exporting an unchanged frame again
+// adds nothing.
+func writeCanvasExport(dir, title string, html []byte) (string, bool, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", fmt.Errorf("create artifact directory: %w", err)
+		return "", false, fmt.Errorf("create artifact directory: %w", err)
 	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return "", fmt.Errorf("open artifact directory: %w", err)
+		return "", false, fmt.Errorf("open artifact directory: %w", err)
 	}
 	defer func() { _ = root.Close() }()
 	stem := strings.TrimSuffix(renderpage.FileName(title), ".html")
@@ -320,14 +343,14 @@ func writeCanvasExport(dir, title string, html []byte) (string, error) {
 			name = fmt.Sprintf("%s (%d).html", stem, n)
 		}
 		if sameFileContent(root, name, html) {
-			return name, nil
+			return name, false, nil
 		}
 		f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if errors.Is(err, fs.ErrExist) {
 			continue
 		}
 		if err != nil {
-			return "", fmt.Errorf("export frame: %w", err)
+			return "", false, fmt.Errorf("export frame: %w", err)
 		}
 		_, err = f.Write(html)
 		if closeErr := f.Close(); err == nil {
@@ -335,11 +358,11 @@ func writeCanvasExport(dir, title string, html []byte) (string, error) {
 		}
 		if err != nil {
 			_ = root.Remove(name)
-			return "", fmt.Errorf("export frame: %w", err)
+			return "", false, fmt.Errorf("export frame: %w", err)
 		}
-		return name, nil
+		return name, true, nil
 	}
-	return "", fmt.Errorf("export frame: %s and the next %d names are taken", stem+".html", maxCanvasExportNames-1)
+	return "", false, fmt.Errorf("export frame: %s and the next %d names are taken", stem+".html", maxCanvasExportNames-1)
 }
 
 // sameFileContent reports whether name in root is a regular file holding data.

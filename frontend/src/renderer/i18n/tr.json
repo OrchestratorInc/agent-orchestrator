@@ -1138,6 +1138,7 @@
 	"canvas.design.errorMissing": "Kaydedilemiyor: bu öğeyi sayfanın betiği oluşturuyor. Ajana sor.",
 	"canvas.design.errorMarkup": "Bu metin burada düzenlenemiyor: içinde biçimlendirme var. Ajana sor.",
 	"canvas.design.errorSave": "Değişiklik kaydedilemedi.",
+	"canvas.design.errorChanged": "Ajan bu çerçeveyi bu arada değiştirdi; değişikliğiniz kaydedilmedi.",
 	"device.loading": "Cihazlar yükleniyor…",
 	"device.unavailable": "Cihaz desteği kullanılamıyor.",
 	"device.offLive": "{{name}} kapalı",

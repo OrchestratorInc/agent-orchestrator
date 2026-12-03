@@ -5570,6 +5570,8 @@ type CanvasFrameInput struct {
 	Width  *int    `json:"width,omitempty" description:"Width in CSS pixels, 32-4096."`
 	Height *int    `json:"height,omitempty" description:"Height in CSS pixels, 32-16384."`
 	HTML   *string `json:"html,omitempty" description:"The frame's complete, self-contained HTML page, at most 2 MiB."`
+	// BaseRevision guards a change made from a page read earlier.
+	BaseRevision *int `json:"baseRevision,omitempty" description:"The frame revision this change was made from. The write is refused (409 CANVAS_FRAME_CHANGED) if the frame has been written since."`
 }
 
 // PutCanvasFramesRequest creates or updates frames in one change.
@@ -5590,7 +5592,8 @@ type DeleteCanvasFramesRequest struct {
 
 // CanvasFrameSourceResponse is a frame's page as the agent wrote it.
 type CanvasFrameSourceResponse struct {
-	HTML string `json:"html"`
+	HTML     string `json:"html"`
+	Revision int    `json:"revision" description:"The frame revision this page belongs to."`
 }
 
 // ExportCanvasFramesRequest keeps frames as session artifacts.

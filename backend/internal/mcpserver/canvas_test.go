@@ -116,6 +116,12 @@ func TestApplyCanvasEditsRefusesMissingAndAmbiguousMatches(t *testing.T) {
 	if got, err := applyCanvasEdits(page, []CanvasEdit{{Find: "<p>a</p>", Replace: "x", All: true}}); err != nil || got != "xx" {
 		t.Fatalf("all: got %q, %v", got, err)
 	}
+	// Doubling every byte of a large page is refused before the result is built.
+	big := strings.Repeat("a", maxCanvasFrameBytes/2+1)
+	edits := []CanvasEdit{{Find: "a", Replace: "aa", All: true}}
+	if _, err := applyCanvasEdits(big, edits); err == nil || !strings.Contains(err.Error(), "a frame holds at most") {
+		t.Fatalf("growth: err = %v", err)
+	}
 }
 
 func TestCanvasPutFramesNeedsFrames(t *testing.T) {

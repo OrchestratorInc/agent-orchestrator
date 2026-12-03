@@ -68,16 +68,25 @@ export async function markCanvasCommentsSent(sessionId: string, ids: string[]): 
 	return normalizeCanvas(data);
 }
 
-/** A frame's page as the agent wrote it (or a design edit saved it). */
-export async function readCanvasFrameSource(sessionId: string, frameId: string): Promise<string> {
+/** A frame's page as the agent wrote it (or a design edit saved it), with the frame revision it belongs to. */
+export async function readCanvasFramePage(sessionId: string, frameId: string): Promise<{ html: string; revision: number }> {
 	const { data, error } = await apiClient.GET("/api/v1/sessions/{sessionId}/canvas/frames/{frameId}/source", { params: { path: { sessionId, frameId } } });
 	if (error || !data) throw apiErrorException(error, "couldn't read the frame");
-	return data.html;
+	return { html: data.html, revision: data.revision };
 }
 
-/** Replaces a frame's page, leaving its place and size; resolves to the canvas after the change. */
-export async function saveCanvasFrameHtml(sessionId: string, frameId: string, html: string): Promise<SessionCanvas> {
-	const { data, error } = await apiClient.POST("/api/v1/sessions/{sessionId}/canvas/frames", { params: { path: { sessionId } }, body: { frames: [{ id: frameId, html }] } });
+/** A frame's page as the agent wrote it (or a design edit saved it). */
+export async function readCanvasFrameSource(sessionId: string, frameId: string): Promise<string> {
+	return (await readCanvasFramePage(sessionId, frameId)).html;
+}
+
+/**
+ * Replaces a frame's page, leaving its place and size; resolves to the canvas
+ * after the change. The daemon refuses it (CANVAS_FRAME_CHANGED) when the frame
+ * was written again after `baseRevision`, the revision the page was read at.
+ */
+export async function saveCanvasFrameHtml(sessionId: string, frameId: string, html: string, baseRevision: number): Promise<SessionCanvas> {
+	const { data, error } = await apiClient.POST("/api/v1/sessions/{sessionId}/canvas/frames", { params: { path: { sessionId } }, body: { frames: [{ id: frameId, html, baseRevision }] } });
 	if (error || !data) throw apiErrorException(error, "couldn't save the frame");
 	return normalizeCanvas(data.canvas);
 }

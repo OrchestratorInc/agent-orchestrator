@@ -1138,6 +1138,7 @@
 	"canvas.design.errorMissing": "Can't save: the page's script builds this element. Ask the agent.",
 	"canvas.design.errorMarkup": "Can't edit this text here: it has inner styling. Ask the agent.",
 	"canvas.design.errorSave": "Couldn't save the change.",
+	"canvas.design.errorChanged": "The agent changed this frame meanwhile; your change wasn't saved.",
 	"device.loading": "Loading devices…",
 	"device.unavailable": "Device support is unavailable.",
 	"device.offLive": "{{name}} is off",

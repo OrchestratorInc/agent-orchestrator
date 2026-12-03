@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -82,8 +84,20 @@ func TestCanvasRoutesDrawServeExportAndDelete(t *testing.T) {
 	var source struct {
 		HTML string `json:"html"`
 	}
-	if err := json.Unmarshal([]byte(body), &source); status != http.StatusOK || err != nil || source.HTML != "<main>home</main>" {
+	if err := json.Unmarshal([]byte(body), &source); status != http.StatusOK || err != nil || source.HTML != "<main>home</main>" || !strings.Contains(body, `"revision":1`) {
 		t.Fatalf("frame source = %d %s", status, body)
+	}
+	// A change made from an older revision is refused, not written over the newer page.
+	if status, body = canvasCall(t, srv, http.MethodPost, "/api/v1/sessions/ao-1/canvas/frames", `{"frames":[{"id":"home-screen","html":"<main>x</main>","baseRevision":0}]}`); status != http.StatusConflict || !strings.Contains(body, "CANVAS_FRAME_CHANGED") {
+		t.Fatalf("stale write = %d %s", status, body)
+	}
+
+	// A selection naming a missing frame writes nothing, not even the frames before it.
+	if status, body = canvasCall(t, srv, http.MethodPost, "/api/v1/sessions/ao-1/canvas/export", `{"ids":["home-screen","gone"]}`); status != http.StatusNotFound {
+		t.Fatalf("export with a missing frame = %d %s", status, body)
+	}
+	if _, err := os.Stat(filepath.Join(artifacts, "Home screen.html")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("failed export left a file: %v", err)
 	}
 
 	status, body = canvasCall(t, srv, http.MethodPost, "/api/v1/sessions/ao-1/canvas/export", `{"ids":["home-screen"]}`)

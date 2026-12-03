@@ -12,6 +12,7 @@ import {
 	canvasFrameUrl,
 	type CanvasComment,
 	type CanvasFrame,
+	readCanvasFramePage,
 	readCanvasFrameSource,
 	resolveCanvasComments,
 	saveCanvasFrameHtml,
@@ -22,7 +23,7 @@ import { CanvasDesignBar, type DesignChange } from "./CanvasDesignBar";
 import { applyDesignEdit, type DesignEdit, mergeDesignEdits } from "../lib/canvas-design";
 import { describeElement, type PickedElement, readPickedElement } from "../lib/canvas-comments";
 import { applyFrameDesign, describeFrameElement, frameBody, frameElementAt, frameElementAtPoint, renderFrameDocument } from "../lib/canvas-frame-document";
-import { apiClient, apiErrorMessage } from "../lib/api-client";
+import { apiClient, apiErrorCode, apiErrorMessage } from "../lib/api-client";
 import { wheelZoomFactor } from "../lib/artifact-zoom";
 import {
 	boundsOf,
@@ -337,20 +338,23 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 		if (!next) return;
 		designSaving.current = designSaving.current.then(async () => {
 			try {
-				const result = applyDesignEdit(await readCanvasFrameSource(sessionId, next.frameId), next.edit);
+				// The save names the revision it was made from, so an agent rewrite in
+				// between is refused rather than overwritten.
+				const page = await readCanvasFramePage(sessionId, next.frameId);
+				const result = applyDesignEdit(page.html, next.edit);
 				if ("error" in result) {
 					setDesignError(t(result.error === "markup" ? "canvas.design.errorMarkup" : "canvas.design.errorMissing"));
 					return;
 				}
 				keepMarks.current.add(next.frameId);
-				const saved = await saveCanvasFrameHtml(sessionId, next.frameId, result.html);
+				const saved = await saveCanvasFrameHtml(sessionId, next.frameId, result.html, page.revision);
 				const savedFrame = saved.frames.find((frame) => frame.id === next.frameId);
 				if (savedFrame) quietRevisions.current.add(`${savedFrame.id}:${savedFrame.revision}`);
 				queryClient.setQueryData(sessionCanvasQueryKey(sessionId), saved);
 				setDesignError(null);
-			} catch {
+			} catch (cause) {
 				keepMarks.current.delete(next.frameId);
-				setDesignError(t("canvas.design.errorSave"));
+				setDesignError(t(apiErrorCode(cause instanceof Error ? cause.cause : cause) === "CANVAS_FRAME_CHANGED" ? "canvas.design.errorChanged" : "canvas.design.errorSave"));
 			}
 		});
 	}, [queryClient, sessionId, t]);

@@ -7042,6 +7042,8 @@ export interface components {
             y: number;
         };
         CanvasFrameInput: {
+            /** @description The frame revision this change was made from. The write is refused (409 CANVAS_FRAME_CHANGED) if the frame has been written since. */
+            baseRevision?: null | number;
             /** @description Height in CSS pixels, 32-16384. */
             height?: null | number;
             /** @description The frame's complete, self-contained HTML page, at most 2 MiB. */
@@ -7057,6 +7059,8 @@ export interface components {
         };
         CanvasFrameSourceResponse: {
             html: string;
+            /** @description The frame revision this page belongs to. */
+            revision: number;
         };
         CanvasResponse: {
             /** @description Open comments the user pinned on frames, oldest first. */
