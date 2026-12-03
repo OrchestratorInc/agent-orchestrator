@@ -6,7 +6,10 @@ import { GitHubIcon } from "./GitHubIcon";
 import { artifactFileIcon } from "./artifact-file-icon";
 import { ArtifactShareMark } from "./ArtifactShareMark";
 import { useReconciledShareLinks, type ShareAccessByUrl } from "./ShareArtifactPopover";
-import { Chat, CheckWaves, Folder, List, Package, Smartphone, SquareTerminal } from "@/components/app-icons";
+import { Chat, CheckWaves, Folder, List, MousePointerClick, Package, Smartphone, SquareTerminal } from "@/components/app-icons";
+import { ComputerUsePanel } from "./ComputerUsePanel";
+import { localComputerUseSessionId, pollsComputerUseTimeline, useComputerUseTimeline } from "../hooks/useComputerUseTimeline";
+import { useSettings } from "../hooks/useSettings";
 import { DevicePanel } from "./DevicePanel";
 import { useDevicesEnabled } from "../lib/devices-enabled";
 import { AppLink } from "./AppLink";
@@ -152,6 +155,7 @@ const INSPECTOR_SURFACES: Record<InspectorPanel, UiSurface> = {
 	files: "inspector_files",
 	artifacts: "inspector_artifacts",
 	task: "inspector_background_tasks",
+	computerUse: "inspector_computer_use",
 	pr: "pr_tab",
 };
 
@@ -161,11 +165,12 @@ type ReviewerSurface = components["schemas"]["DomainReviewerSurface"];
 
 export type { InspectorView } from "@aoagents/product-ui";
 
-const LAUNCHER_ORDER: readonly InspectorPanel[] = ["browser", "files", "reviews", "pr", "device", "artifacts", "sideChat", "subagents", "task"];
+// Computer use is listed only once the session has made a call (availableViewDefs).
+const LAUNCHER_ORDER: readonly InspectorPanel[] = ["browser", "files", "reviews", "pr", "device", "computerUse", "artifacts", "sideChat", "subagents", "task"];
 
 const VIEW_DEFS: {
 	id: InspectorPanel;
-	labelKey: "inspector.summary" | "inspector.reviewTab" | "inspector.browser" | "inspector.device" | "inspector.sideChat" | "inspector.subagents" | "inspector.files" | "artifacts.title" | "backgroundTasks.title" | "inspector.pullRequest";
+	labelKey: "inspector.summary" | "inspector.reviewTab" | "inspector.browser" | "inspector.device" | "inspector.computerUse" | "inspector.sideChat" | "inspector.subagents" | "inspector.files" | "artifacts.title" | "backgroundTasks.title" | "inspector.pullRequest";
 	icon: ReactNode;
 }[] = [
 	{ id: "summary", labelKey: "inspector.summary", icon: <List /> },
@@ -173,6 +178,7 @@ const VIEW_DEFS: {
 	{ id: "reviews", labelKey: "inspector.reviewTab", icon: <CheckWaves /> },
 	{ id: "browser", labelKey: "inspector.browser", icon: <BrowserIcon aria-hidden="true" /> },
 	{ id: "device", labelKey: "inspector.device", icon: <Smartphone aria-hidden="true" /> },
+	{ id: "computerUse", labelKey: "inspector.computerUse", icon: <MousePointerClick aria-hidden="true" /> },
 	{ id: "sideChat", labelKey: "inspector.sideChat", icon: <Chat /> },
 	{ id: "subagents", labelKey: "inspector.subagents", icon: <SubagentIcon aria-hidden="true" /> },
 	{ id: "artifacts", labelKey: "artifacts.title", icon: <Package /> },
@@ -195,7 +201,7 @@ const prStateLabelKeys: Record<SessionPRSummary["state"], MessageKey> = {
 export const InspectorPanelVisibleContext = createContext(true);
 
 /**
- * Tabbed inspector rail beside the terminal (Summary · Files · Reviews · Browser · Side chat · Artifacts).
+ * Tabbed inspector rail beside the terminal (Summary · Files · Reviews · Browser · Computer use · Side chat · Artifacts).
  */
 export const SessionInspector = memo(function SessionInspector({
 	orchestrator = false,
@@ -286,6 +292,9 @@ export const SessionInspector = memo(function SessionInspector({
 	const artifactsUnseen = useUiStore((state) =>
 		uiSessionId ? Boolean(state.inspectorSessions[uiSessionId]?.artifactsUnseen) : false,
 	);
+	const computerUseUnseen = useUiStore((state) =>
+		session ? Boolean(state.inspectorSessions[sessionUiKey(session.id, hostId)]?.computerUseUnseen) : false,
+	);
 	// The Background tasks tab: every task this chat ran, and one at a time when opened.
 	const uiKey = session ? sessionUiKey(session.id, hostId) : "";
 	const taskTabs = useUiStore((state) => (uiKey ? state.inspectorSessions[uiKey]?.taskTabs : undefined));
@@ -343,6 +352,16 @@ export const SessionInspector = memo(function SessionInspector({
 		updateLauncherOpen(false);
 	}, [revealSignalKey, updateLauncherOpen, viewProp]);
 	const inspectorQueryClient = useQueryClient();
+	// Computer use runs on this machine only, so only a local session has a
+	// timeline. The tab appears once the session has made a call.
+	const computerUseSessionId = localComputerUseSessionId(session, hostId);
+	const { settings: localSettings } = useSettings(undefined, computerUseSessionId !== undefined);
+	const computerUseTimeline = useComputerUseTimeline(computerUseSessionId, {
+		live: pollsComputerUseTimeline(session, localSettings?.computerUse === true),
+		open: requestedView === "computerUse" && isInspectorVisible,
+	});
+	const computerUseEntries = computerUseTimeline.data ?? [];
+	const hasComputerUse = computerUseEntries.length > 0;
 	// An imported chat has no AO workspace until it is opened and resumes.
 	const localFilesChangedCount = useSessionWorkspaceFilesChangedCount(
 		orchestrator || session?.cloud || session?.needsResume || (session && !sessionWorkspaceReady(session)) ? undefined : session?.id,
@@ -425,6 +444,7 @@ export const SessionInspector = memo(function SessionInspector({
 	// opened one. Its chat accepts /btw, so Side chat must be able to open here.
 	const availableViewDefs = orchestrator ? VIEW_DEFS.filter((entry) =>
 		entry.id === "summary" || entry.id === "browser"
+		|| (entry.id === "computerUse" && hasComputerUse)
 		|| (entry.id === "sideChat" && sideChatView !== undefined)
 		|| (entry.id === "subagents" && subagentsView !== undefined)
 		|| (entry.id === "task" && Boolean(taskTabs?.length))
@@ -434,6 +454,7 @@ export const SessionInspector = memo(function SessionInspector({
 			&& (entry.id !== "sideChat" || sideChatView !== undefined)
 			&& (entry.id !== "subagents" || subagentsView !== undefined)
 			&& (entry.id !== "device" || deviceAvailable)
+			&& (entry.id !== "computerUse" || hasComputerUse)
 			&& (entry.id !== "pr" || sidebarPRs.length > 0)
 			// Artifacts shows whenever the session lists files, or while an artifact
 			// link waits for the list to refresh.
@@ -458,13 +479,15 @@ export const SessionInspector = memo(function SessionInspector({
 	// session the Subagents tab is briefly missing. Show Summary through that gap but
 	// keep the reader's choice, so the tab comes back selected.
 	const awaitingSubagents = (requestedView === "subagents" && subagentsView === undefined) || awaitingPR;
+	// Likewise keep a Computer Use selection while the session's timeline loads.
+	const awaitingComputerUse = requestedView === "computerUse" && computerUseSessionId !== undefined && computerUseTimeline.isPending;
 	useEffect(() => {
 		// Until the session loads, its tabs are unknown: keep the requested view.
-		if (view === requestedView || (!sessionLoaded && !orchestrator) || awaitingSubagents) return;
+		if (view === requestedView || (!sessionLoaded && !orchestrator) || awaitingSubagents || awaitingComputerUse) return;
 		fallbackViewRef.current = view;
 		setInternalView(view);
 		onViewChange?.(view);
-	}, [awaitingSubagents, onViewChange, orchestrator, requestedView, sessionLoaded, view]);
+	}, [awaitingComputerUse, awaitingSubagents, onViewChange, orchestrator, requestedView, sessionLoaded, view]);
 	const availableById = new Map(availableViewDefs.map((entry) => [entry.id, entry]));
 	const openTabIds = normalizeInspectorOpenTabs(storedTabIds, view)
 		.filter((id) => (prSidebarUrl(id) !== undefined ? sidebarPRFor(id) !== undefined : id !== "pr" && availableById.has(id as InspectorPanel)));
@@ -491,7 +514,7 @@ export const SessionInspector = memo(function SessionInspector({
 		const label = t(entry.labelKey);
 		return {
 			...entry,
-			badge: (entry.id === "browser" && browserUnseen) || (entry.id === "artifacts" && artifactsUnseen),
+			badge: (entry.id === "browser" && browserUnseen) || (entry.id === "artifacts" && artifactsUnseen) || (entry.id === "computerUse" && computerUseUnseen),
 			closable: modularSidebar && entry.id !== "summary",
 			count: entry.id === "files" ? filesChangedCount : undefined,
 			displayLabel:
@@ -558,7 +581,7 @@ export const SessionInspector = memo(function SessionInspector({
 		.map((id) => availableById.get(id))
 		.filter((entry): entry is (typeof VIEW_DEFS)[number] => entry !== undefined)
 		.map((entry) => ({
-			badge: (entry.id === "browser" && browserUnseen) || (entry.id === "artifacts" && artifactsUnseen),
+			badge: (entry.id === "browser" && browserUnseen) || (entry.id === "artifacts" && artifactsUnseen) || (entry.id === "computerUse" && computerUseUnseen),
 			count:
 				entry.id === "files"
 					? filesChangedCount
@@ -615,6 +638,11 @@ export const SessionInspector = memo(function SessionInspector({
 				}
 				browserPoppedOut={browserPoppedOut}
 				deviceView={session && deviceAvailable ? <DevicePanel isActive={isInspectorVisible && !activeLauncherOpen} key={session.id} sessionId={session.id} /> : undefined}
+				computerUseView={
+					computerUseSessionId && hasComputerUse ? (
+						<ComputerUsePanel entries={computerUseEntries} key={computerUseSessionId} sessionId={computerUseSessionId} />
+					) : undefined
+				}
 				browserView={
 					session && (!hostId || browserView) ? (
 						<BrowserView
