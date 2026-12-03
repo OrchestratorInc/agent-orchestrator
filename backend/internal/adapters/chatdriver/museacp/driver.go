@@ -4,6 +4,7 @@ package museacp
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"strings"
 
@@ -39,6 +40,9 @@ func newDriver(plugin nativeacp.Plugin, probe nativeacp.VersionProbe, log *slog.
 		SessionMode:  sessionMode,
 		HideCommand:  hiddenCommand,
 		VersionProbe: probe,
+		// Bypass turns the sandbox off at launch, which a running process cannot
+		// undo or take up.
+		ValidateTurnSettings: validateTurnSettings,
 		Capabilities: ports.ChatCapabilities{
 			// Muse asks over session/request_permission in its asking modes.
 			ports.ChatCapabilityApprovals: true,
@@ -64,6 +68,29 @@ func configure(_ context.Context, cfg acpdriver.LaunchConfig) ([]string, map[str
 		env[muse.DeveloperPromptEnvVar] = prompt
 	}
 	return args, env, nil
+}
+
+// validateTurnSettings keeps a running chat on the side of the sandbox it
+// launched on. Bypass starts `muse acp` with --disable-sandbox and the other
+// modes start it sandboxed, while all but default share Muse's allowAll mode.
+// Changing the mode alone would leave a chat launched in bypass unsandboxed
+// after a switch to auto or accept-edits, and one launched sandboxed still
+// sandboxed after a switch to bypass. Changes within one side apply live.
+func validateTurnSettings(initial ports.PermissionMode, settings ports.ChatTurnSettings) error {
+	if settings.Approval == "" {
+		return nil
+	}
+	initial = ports.NormalizePermissionMode(initial)
+	requested := ports.NormalizePermissionMode(settings.Approval)
+	if unsandboxed(initial) != unsandboxed(requested) {
+		return fmt.Errorf("%w: Muse turns its sandbox on or off when Chat starts; restart Chat to change permissions from %q to %q",
+			ports.ErrChatPermissionModeUnsupported, initial, requested)
+	}
+	return nil
+}
+
+func unsandboxed(mode ports.PermissionMode) bool {
+	return mode == ports.PermissionModeBypassPermissions
 }
 
 // sessionMode maps AO's approvals onto Muse's modes as the terminal UI maps

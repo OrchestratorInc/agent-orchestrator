@@ -153,7 +153,7 @@ func (c *commandContext) steerMessage(
 	}
 	if result.State == string(domain.TurnStateQueued) {
 		_, _ = fmt.Fprintf(c.deps.Out,
-			"The agent is working and cannot take guidance mid-turn. Message queued as its next turn with delivery handle %s; it is delivered when the current turn ends.\n",
+			"Message queued as the agent's next turn with delivery handle %s; it is delivered when the agent can take it.\n",
 			clientMessageID)
 		return nil
 	}

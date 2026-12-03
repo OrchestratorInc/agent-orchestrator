@@ -2,6 +2,7 @@ package museacp
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"testing"
 
@@ -98,6 +99,37 @@ func TestVersionFloor(t *testing.T) {
 	} {
 		if err := validateVersionOutput(output); (err == nil) != ok {
 			t.Errorf("validateVersionOutput(%q) = %v, want ok=%v", output, err, ok)
+		}
+	}
+}
+
+// Bypass launches muse acp without its sandbox and the other modes with it, so
+// a running chat refuses a change across that line in either direction and
+// takes one within a side. Every mode can still start a chat.
+func TestPermissionChangesStayOnTheirSandboxSide(t *testing.T) {
+	modes := []ports.PermissionMode{
+		ports.PermissionModeDefault, ports.PermissionModeAcceptEdits,
+		ports.PermissionModeAuto, ports.PermissionModeBypassPermissions,
+	}
+	for _, initial := range modes {
+		if err := validateTurnSettings(initial, ports.ChatTurnSettings{}); err != nil {
+			t.Errorf("%q with no change: %v", initial, err)
+		}
+		for _, requested := range modes {
+			err := validateTurnSettings(initial, ports.ChatTurnSettings{Approval: requested})
+			crosses := (initial == ports.PermissionModeBypassPermissions) != (requested == ports.PermissionModeBypassPermissions)
+			if crosses && !errors.Is(err, ports.ErrChatPermissionModeUnsupported) {
+				t.Errorf("%q -> %q = %v, want refused", initial, requested, err)
+			}
+			if !crosses && err != nil {
+				t.Errorf("%q -> %q = %v, want allowed", initial, requested, err)
+			}
+		}
+	}
+	checker := New(muse.New(), nil).(ports.ChatPermissionModeChecker)
+	for _, mode := range modes {
+		if !checker.SupportsPermissionMode(mode) {
+			t.Errorf("SupportsPermissionMode(%q) = false, want true", mode)
 		}
 	}
 }

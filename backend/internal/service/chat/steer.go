@@ -31,8 +31,9 @@ import (
 // again".
 var (
 	// ErrSteerUnsupported reports a driver whose provider cannot take guidance into
-	// a running turn. Permanent for that harness — a client should stop offering the
-	// control rather than retry.
+	// a running turn. Permanent for that harness: a client should stop offering
+	// /steer rather than retry. /steer-or-send does not return it; for such a
+	// harness it queues the message as the next turn instead.
 	ErrSteerUnsupported = errors.New("chat driver cannot steer a running turn")
 	// ErrTurnNotSteerable reports a turn that is running but cannot absorb guidance.
 	// Codex refuses a compaction or review turn this way. Retryable once that turn

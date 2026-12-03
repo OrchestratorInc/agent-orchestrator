@@ -167,8 +167,9 @@ func TestSend_SteerIdleStartsOneNormalChatTurn(t *testing.T) {
 	}
 }
 
-// An agent that cannot take guidance mid-turn queues the message as its next
-// turn; the CLI says so instead of claiming no turn was active.
+// A queued steer-or-send, from an agent that cannot take guidance mid-turn or
+// from a queue held after a usage limit, is reported as queued without saying
+// why, instead of claiming no turn was active.
 func TestSend_SteerBusyAgentWithoutSteeringQueues(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", "")
 	cfg := setConfigEnv(t)
@@ -189,7 +190,8 @@ func TestSend_SteerBusyAgentWithoutSteeringQueues(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v\nstderr=%s", err, errOut)
 	}
-	if !strings.Contains(out, "queued as its next turn with delivery handle handle-1") || strings.Contains(out, "No active turn") {
+	want := "Message queued as the agent's next turn with delivery handle handle-1; it is delivered when the agent can take it."
+	if !strings.Contains(out, want) || strings.Contains(out, "No active turn") || strings.Contains(out, "mid-turn") {
 		t.Fatalf("output = %q", out)
 	}
 }
