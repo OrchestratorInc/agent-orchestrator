@@ -555,8 +555,8 @@ func TestRepoRemoteURLsCachesAnswersButNotFailures(t *testing.T) {
 	commonDir := filepath.Join(repo, ".git")
 	svc := &Service{branchRemotes: map[string]branchRemoteURLs{}}
 
-	if urls := svc.repoRemoteURLs(context.Background(), commonDir, repo); len(urls) != 0 {
-		t.Fatalf("no remotes: urls = %v, want none", urls)
+	if urls, ok := svc.repoRemoteURLs(context.Background(), commonDir, repo); !ok || len(urls) != 0 {
+		t.Fatalf("no remotes: urls = %v, ok %v; want none, ok", urls, ok)
 	}
 	if _, cached := svc.branchRemotes[commonDir]; !cached {
 		t.Fatal("git's no-match answer was not cached")
@@ -565,11 +565,11 @@ func TestRepoRemoteURLsCachesAnswersButNotFailures(t *testing.T) {
 	runGit(t, repo, "remote", "add", "upstream", "https://github.com/acme/app.git")
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
-	if urls := svc.repoRemoteURLs(canceled, commonDir, repo); urls != nil {
-		t.Fatalf("failed read: urls = %v, want nil", urls)
+	if urls, ok := svc.repoRemoteURLs(canceled, commonDir, repo); ok || urls != nil {
+		t.Fatalf("failed read: urls = %v, ok %v; want nil, not ok", urls, ok)
 	}
 	// The config is unchanged since the failure, so only a retry finds it.
-	if urls := svc.repoRemoteURLs(context.Background(), commonDir, repo); urls["upstream"] != "https://github.com/acme/app.git" {
+	if urls, _ := svc.repoRemoteURLs(context.Background(), commonDir, repo); urls["upstream"] != "https://github.com/acme/app.git" {
 		t.Fatalf("read after a failure: urls = %v, want upstream", urls)
 	}
 }
@@ -640,4 +640,59 @@ func TestReconcileBranchStateRechecksAProviderBaseThatArrivesLater(t *testing.T)
 	}
 	runGit(t, repo, "fetch", "--quiet", other, "next:refs/ao/pr/7/base")
 	check(1)
+}
+
+// failGitConfigReads puts a git first on PATH that fails every remote-URL
+// read and passes everything else through, until the returned func restores it.
+func failGitConfigReads(t *testing.T) (restore func()) {
+	t.Helper()
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	script := "#!/bin/sh\nfor arg in \"$@\"; do [ \"$arg\" = --get-regexp ] && exit 128; done\nexec '" + realGit + "' \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := os.Getenv("PATH")
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+path)
+	return func() { t.Setenv("PATH", path) }
+}
+
+// A failed remote read leaves the PR's base unknown, so the pass must keep the
+// last facts rather than fall back as if no remote matched, and retry later.
+func TestReconcileBranchStateKeepsFactsWhenTheRemoteReadFails(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fails git through a shell wrapper")
+	}
+	repo, upstreamTip := newStaleForkRepo(t, 2)
+	next := advanceUpstream(t, repo, upstreamTip)
+	runGit(t, repo, "update-ref", "refs/remotes/upstream/main", next)
+	st := &branchStateStore{fakeStore: newFakeStore()}
+	st.sessions["ao-1"] = domain.SessionRecord{ID: "ao-1", Metadata: domain.SessionMetadata{
+		WorkspacePath: repo, DiffBaseRef: "origin/main",
+	}}
+	st.prs["ao-1"] = []domain.PullRequest{acmePR(next)}
+	svc := &Service{store: st}
+	before := reconcileWith(t, svc, st, "ao-1")
+	if before == nil || before.BaseRef != "upstream/main" || before.Behind != 1 || !before.Conflicts {
+		t.Fatalf("branch state = %+v, want 1 behind upstream/main with conflicts", before)
+	}
+	kept := *before
+
+	// The provider snapshot falls back to the fork point, and the config file
+	// changes so the cached remotes are read again, which now fails.
+	st.prs["ao-1"] = []domain.PullRequest{acmePR(upstreamTip)}
+	runGit(t, repo, "config", "ao.test", "touched")
+	restore := failGitConfigReads(t)
+	writes := st.writes
+	if got := reconcileWith(t, svc, st, "ao-1"); got == nil || *got != kept || st.writes != writes {
+		t.Fatalf("after a failed remote read: branch state = %+v (%d writes), want the last facts %+v kept", got, st.writes-writes, kept)
+	}
+
+	restore()
+	if got := reconcileWith(t, svc, st, "ao-1"); got == nil || got.BaseRef != "upstream/main" || got.Behind != 1 {
+		t.Fatalf("after the read recovers: branch state = %+v, want 1 behind upstream/main", got)
+	}
 }

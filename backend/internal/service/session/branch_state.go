@@ -36,6 +36,9 @@ type branchTarget struct {
 	// repository, such as "refs/remotes/upstream/main". Empty when no remote
 	// of the checkout points at that repository.
 	prRef string
+	// remotesUnread marks a PR target whose repository's remotes could not be
+	// read this pass. Its base is unknown, so the pass leaves its last facts.
+	remotesUnread bool
 }
 
 // branchRemoteURLs is one repository's remote URLs by remote name, kept with
@@ -151,6 +154,11 @@ func (s *Service) reconcileBranchStates(ctx context.Context, writer branchStateW
 			continue
 		}
 		for _, target := range targets {
+			if target.remotesUnread {
+				// A failed read is not "no matching remote": keep the last
+				// facts, and leave the fingerprint so the next pass retries.
+				continue
+			}
 			if err := s.reconcileBranchTarget(ctx, writer, target, tips); err != nil {
 				return err
 			}
@@ -342,13 +350,18 @@ func branchBaseNames(ref string) (name, display string) {
 // origin, whose same-named branch can lag it by thousands of commits.
 func (s *Service) attachPRRefs(ctx context.Context, commonDir string, targets []branchTarget) {
 	var remotes map[string]string
-	read := false
+	read, readOK := false, false
 	for i := range targets {
 		if !targets[i].hasPR {
 			continue
 		}
 		if !read {
-			remotes, read = s.repoRemoteURLs(ctx, commonDir, targets[i].rec.Metadata.WorkspacePath), true
+			remotes, readOK = s.repoRemoteURLs(ctx, commonDir, targets[i].rec.Metadata.WorkspacePath)
+			read = true
+		}
+		if !readOK {
+			targets[i].remotesUnread = true
+			continue
 		}
 		if name := prRemote(remotes, targets[i].pr); name != "" {
 			targets[i].prRef = "refs/remotes/" + name + "/" + strings.TrimSpace(targets[i].pr.TargetBranch)
@@ -377,22 +390,23 @@ func prRemote(remotes map[string]string, pr domain.PullRequest) string {
 
 // repoRemoteURLs reads a repository's remote URLs, reusing the last read while
 // its config file is unchanged so an idle pass starts no git process for it.
-func (s *Service) repoRemoteURLs(ctx context.Context, commonDir, root string) map[string]string {
+// ok is false when git failed; an empty map with ok true means no remotes.
+func (s *Service) repoRemoteURLs(ctx context.Context, commonDir, root string) (urls map[string]string, ok bool) {
 	stamp := ""
 	if info, err := os.Stat(filepath.Join(commonDir, "config")); err == nil {
 		stamp = info.ModTime().String() + " " + strconv.FormatInt(info.Size(), 10)
 	}
-	if cached, ok := s.branchRemotes[commonDir]; ok && stamp != "" && cached.stamp == stamp {
-		return cached.urls
+	if cached, hit := s.branchRemotes[commonDir]; hit && stamp != "" && cached.stamp == stamp {
+		return cached.urls, true
 	}
-	urls, ok := readRemoteURLs(ctx, root)
+	urls, ok = readRemoteURLs(ctx, root)
 	if !ok {
 		// A failed read is not "no remotes": leave it uncached so the next
-		// pass asks again, and match no remote this time.
-		return nil
+		// pass asks again.
+		return nil, false
 	}
 	s.branchRemotes[commonDir] = branchRemoteURLs{stamp: stamp, urls: urls}
-	return urls
+	return urls, true
 }
 
 // readRemoteURLs lists a repository's remote URLs by remote name. ok is false
