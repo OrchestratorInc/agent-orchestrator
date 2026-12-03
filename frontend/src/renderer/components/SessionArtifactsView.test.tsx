@@ -32,6 +32,18 @@ vi.mock("../hooks/useSettings", async (importOriginal) => {
 	};
 });
 
+// An HTML page larger than the artifact text read cap (256 KB): it renders as a page, but its source cannot be read.
+const BIG_PAGE = vi.hoisted(() => ({
+	kind: "html" as const,
+	name: "big.html",
+	path: "big.html",
+	previewUrl: "http://artifact.localhost/big.html",
+	rawUrl: "http://artifact.localhost/big.html?raw=true",
+	inlineUrl: "http://ao-inline-artifact.sess-1.localhost/big.html",
+	size: 554_177,
+	updatedAt: "2026-09-24T00:00:00Z",
+	registered: true,
+}));
 const listCommentsMock = vi.hoisted(() => vi.fn());
 const { artifactFileChangesMock, capturedSave, cloudAccessMock, createArtifactAccessMock, deleteArtifactMock, deleteCloudArtifactMock, listArtifactsMock, openPreviewMock, saveCloudArtifactMock, sendSessionMessageMock } = vi.hoisted(() => ({
 	artifactFileChangesMock: vi.fn(),
@@ -52,7 +64,12 @@ vi.mock("../hooks/useSessionWorkspaceFiles", () => ({
 	deleteSessionArtifactFile: deleteArtifactMock,
 	sessionArtifactFileQueryOptions: (sessionId: string, path: string) => ({
 		queryKey: ["artifact-file", sessionId, path],
-		queryFn: async () => (/\.(png|zip)$/.test(path) ? { binary: true, content: "" } : { content: `contents of ${path}`, editable: true, fileFingerprint: "fingerprint" }),
+		queryFn: async () => (/\.(png|zip)$/.test(path)
+			? { binary: true, content: "" }
+			// Over the text read cap: the read is cut short, as fetchSessionArtifactFile reports it.
+			: path === BIG_PAGE.path
+				? { content: "", contentTruncated: true, editable: false, fileFingerprint: "", size: BIG_PAGE.size }
+				: { content: `contents of ${path}`, editable: true, fileFingerprint: "fingerprint" }),
 	}),
 }));
 vi.mock("../hooks/useArtifactFileChanges", () => ({ useArtifactFileChanges: artifactFileChangesMock }));
@@ -669,6 +686,37 @@ describe("SessionArtifactsView", () => {
 		expect(document.querySelector("iframe")).not.toBeNull();
 		// The header keeps only Share and full screen beside the menu.
 		expect(screen.queryByRole("button", { name: "View source" })).not.toBeInTheDocument();
+	});
+
+	it("offers the page in place of an HTML source too large to read", async () => {
+		renderView(<SessionArtifactsView session={session([...artifacts, BIG_PAGE])} />);
+		await userEvent.click(screen.getByRole("button", { name: /^big\.html/ }));
+		expect(document.querySelector('iframe[title="big.html"]')).not.toBeNull();
+		await userEvent.click(screen.getByRole("button", { name: "big.html" }));
+		await userEvent.click(screen.getByRole("menuitemradio", { name: "View source" }));
+		// Not the file view's dead end: the source cannot be read, so the page is offered.
+		expect(await screen.findByText("This page's source is too large to show (541 KB).")).toBeInTheDocument();
+		expect(screen.queryByTestId("artifact-view")).toBeNull();
+		await userEvent.click(screen.getByRole("button", { name: "Rich preview" }));
+		expect(document.querySelector('iframe[title="big.html"]')).not.toBeNull();
+		expect(screen.queryByText(/too large to show/)).toBeNull();
+	});
+
+	it("offers the page when an HTML file too large to read is opened to edit", async () => {
+		renderView(<SessionArtifactsView session={session([...artifacts, BIG_PAGE])} />);
+		await userEvent.click(screen.getByRole("button", { name: "Edit file: big.html" }));
+		expect(await screen.findByText("This page's source is too large to show (541 KB).")).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Rich preview" }));
+		expect(document.querySelector('iframe[title="big.html"]')).not.toBeNull();
+	});
+
+	it("still shows the source of an HTML file small enough to read", async () => {
+		renderView(<SessionArtifactsView session={session()} />);
+		await userEvent.click(screen.getByRole("button", { name: /^report\.html/ }));
+		await userEvent.click(screen.getByRole("button", { name: "report.html" }));
+		await userEvent.click(screen.getByRole("menuitemradio", { name: "View source" }));
+		expect(await screen.findByTestId("artifact-view")).toHaveTextContent("viewer:report.html");
+		expect(screen.queryByText(/too large to show/)).toBeNull();
 	});
 
 	it("scopes Find to the viewer body, so its floating bar stays below the header", async () => {
@@ -1713,6 +1761,13 @@ describe("SessionArtifactsView comes back as it was left", () => {
 		expect(document.querySelector('iframe[title="report.html"]')).toBeNull();
 	});
 
+	it("comes back to a page, not its source, when the source is too large to read", () => {
+		act(() => useUiStore.getState().setArtifactsView("sess-1", { path: "big.html", htmlSource: true }));
+		renderView(<SessionArtifactsView session={session([...artifacts, BIG_PAGE])} />);
+		expect(document.querySelector('iframe[title="big.html"]')).not.toBeNull();
+		expect(screen.queryByText(/too large/)).toBeNull();
+	});
+
 	it("scrolls the open file, and the list, back to where they were left", async () => {
 		const restoreScroll = stickyScroll();
 		try {
@@ -1752,6 +1807,11 @@ describe("initialArtifactsView", () => {
 	it("keeps waiting for a requested file the list did not have yet", () => {
 		expect(initialArtifactsView({ path: "fresh.md", awaited: true, requestKey: 3 }, { key: 3, path: "fresh.md" }, artifacts, false))
 			.toMatchObject({ path: "fresh.md", awaited: true });
+	});
+
+	it("brings back an HTML file's source only when the source can be read", () => {
+		expect(initialArtifactsView({ path: "report.html", htmlSource: true }, null, artifacts, false).htmlSource).toBe(true);
+		expect(initialArtifactsView({ path: "big.html", htmlSource: true }, null, [...artifacts, BIG_PAGE], false).htmlSource).toBe(false);
 	});
 
 	it("drops a saved version for a renamed file, which belongs to the old path", () => {

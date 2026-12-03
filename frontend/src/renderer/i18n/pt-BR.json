@@ -2340,6 +2340,7 @@
 	"artifacts.unavailable": "Este arquivo não está mais disponível.",
 	"artifacts.accessError": "Não foi possível carregar os artefatos desta sessão. Tente novamente.",
 	"artifacts.back": "Voltar aos artefatos",
+	"artifacts.sourceTooLarge": "O código-fonte desta página é grande demais para ser exibido ({{size}}).",
 	"artifacts.showIn": "Mostrar no {{name}}",
 	"artifacts.zoom": "Zoom",
 	"artifacts.zoomIn": "Aumentar zoom",
