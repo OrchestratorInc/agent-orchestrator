@@ -8,17 +8,29 @@ const { navigate, create, state, toast, router } = vi.hoisted(() => ({
 	router: { state: { location: { href: "/" } } },
 	create: vi.fn(),
 	toast: vi.fn(),
-	state: { agent: "codex", resolved: undefined as string | undefined, bots: [] as unknown[] },
+	state: {
+		agent: "codex",
+		resolved: undefined as string | undefined,
+		bots: [] as unknown[],
+		onResolve: undefined as (() => void) | undefined,
+		onList: undefined as (() => void) | undefined,
+	},
 }));
 
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate, useRouter: () => router }));
 vi.mock("./useDefaultBotAgent", async (importOriginal) => ({
 	...(await importOriginal<typeof import("./useDefaultBotAgent")>()),
-	useDefaultBotAgent: () => ({ agent: state.agent, loading: false, resolve: async () => state.agent || (state.resolved ?? "") }),
+	useDefaultBotAgent: () => ({ agent: state.agent, loading: false, resolve: async () => {
+		state.onResolve?.();
+		return state.agent || (state.resolved ?? "");
+	} }),
 }));
 vi.mock("./useBots", async (importOriginal) => ({
 	...(await importOriginal<typeof import("./useBots")>()),
-	botsQueryOptions: { queryKey: ["bots"], queryFn: async () => state.bots },
+	botsQueryOptions: { queryKey: ["bots"], queryFn: async () => {
+		state.onList?.();
+		return state.bots;
+	} },
 	useCreateBot: () => ({ mutateAsync: create, isPending: false }),
 }));
 vi.mock("../stores/ui-store", () => ({ useUiStore: { getState: () => ({ showGlobalToast: toast }) } }));
@@ -41,6 +53,8 @@ describe("bot creation entry", () => {
 		state.agent = "codex";
 		state.resolved = undefined;
 		state.bots = [];
+		state.onResolve = undefined;
+		state.onList = undefined;
 		useBotOnboardingStore.setState({ open: false });
 		useBotPendingStore.setState({ creating: [], deleting: {} });
 		router.state.location.href = "/";
@@ -131,6 +145,28 @@ describe("bot creation entry", () => {
 		await act(() => result.current.start());
 		expect(navigate).not.toHaveBeenCalled();
 		expect(useBotPendingStore.getState().creating).toEqual([]);
+	});
+
+	it("stays where the user moved to while + was still loading the bots list", async () => {
+		state.bots = [{ id: "b1", name: "Bot 1", color: "red", repos: [] }];
+		state.onList = () => {
+			router.state.location.href = "/sessions/s1";
+		};
+		const { result } = renderHook(() => useStartBotCreation(), { wrapper });
+		await act(() => result.current.start());
+		expect(create).toHaveBeenCalled();
+		expect(navigate).not.toHaveBeenCalled();
+	});
+
+	it("stays where the user moved to while the bot's agent was still being resolved", async () => {
+		state.bots = [{ id: "b1", name: "Bot 1", color: "red", repos: [] }];
+		state.onResolve = () => {
+			router.state.location.href = "/sessions/s1";
+		};
+		const { result } = renderHook(() => useStartBotCreation(), { wrapper });
+		await act(() => result.current.start());
+		expect(create).toHaveBeenCalled();
+		expect(navigate).not.toHaveBeenCalled();
 	});
 
 	it("drops the Creating… row and shows a toast when the create fails", async () => {

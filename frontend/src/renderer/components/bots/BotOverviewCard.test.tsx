@@ -33,26 +33,10 @@ describe("BotOverviewCard", () => {
 		expect(screen.queryByRole("button", { name: /Role/ })).not.toBeInTheDocument();
 	});
 
-	it("shows the role in place of an objective, and opens the panel at it", async () => {
-		const onOpen = vi.fn();
-		render(<BotOverviewCard bot={{ ...bot, objective: "Old objective", settings: { version: 1, role: "quick" } }} onOpen={onOpen} />);
-		const role = screen.getByRole("button", { name: /Role/ });
-		expect(role).toHaveTextContent("Quick tasks");
-		expect(screen.queryByText("Old objective")).not.toBeInTheDocument();
-		await userEvent.click(role);
-		expect(onOpen).toHaveBeenCalledWith("role");
-	});
-
-	it("never shows Specialist: a bot saved with it reads as its job's words", () => {
-		render(<BotOverviewCard bot={{ ...bot, settings: { version: 1, role: "specialist" as "custom", roleDetail: "Review pull requests" } }} onOpen={vi.fn()} />);
-		const role = screen.getByRole("button", { name: /Role/ });
-		expect(role).toHaveTextContent("Review pull requests");
-		expect(role).not.toHaveTextContent("Specialist");
-	});
-
-	it("names a role of the user's own by their words", () => {
-		render(<BotOverviewCard bot={{ ...bot, settings: { version: 1, role: "custom", roleDetail: "Release captain" } }} onOpen={vi.fn()} />);
-		expect(screen.getByRole("button", { name: /Role/ })).toHaveTextContent("Release captain");
+	it("shows no role or objective: every bot is an orchestrator", () => {
+		render(<BotOverviewCard bot={{ ...bot, objective: "Old objective", settings: { version: 1, role: "quick", roleDetail: "Release captain" } }} onOpen={vi.fn()} />);
+		expect(screen.queryByRole("button", { name: /Role/ })).not.toBeInTheDocument();
+		expect(screen.queryByText(/Quick tasks|Release captain|Old objective/)).not.toBeInTheDocument();
 	});
 
 	it("opens the details at the line that was clicked", async () => {

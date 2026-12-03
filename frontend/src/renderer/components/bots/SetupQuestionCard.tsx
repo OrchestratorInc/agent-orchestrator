@@ -2,7 +2,6 @@ import { Check } from "@/components/app-icons";
 import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
-import { Input } from "../ui/input";
 
 const LETTERS = ["A", "B", "C", "D", "E", "F"];
 
@@ -16,8 +15,6 @@ export type Choice = {
 	badge?: string;
 	/** Set on a choice that toggles (a repo): listed after the lettered choices, with a check box. */
 	checked?: boolean;
-	/** Opens a field for the user's own words. */
-	field?: { placeholder: string; onSubmit: (text: string) => void };
 	onChoose?: () => void;
 };
 
@@ -52,8 +49,7 @@ const choiceClass = (active: boolean) =>
 
 /**
  * One open question as a card of lettered choices. Answer by click, by the
- * letter key, or with the arrows and Enter. A choice with a field opens it in
- * place; Enter there saves it and Escape closes it. Choices that toggle (repos)
+ * letter key, or with the arrows and Enter. Choices that toggle (repos)
  * come after the lettered ones, under `listLabel`, with `listHint` below them.
  */
 export function QuestionCard({ question, choices: given, busy, error, footer, listLabel, listHint }: {
@@ -70,12 +66,8 @@ export function QuestionCard({ question, choices: given, busy, error, footer, li
 	const choices = [...lettered, ...toggles];
 	const cardRef = useRef<HTMLDivElement>(null);
 	const [active, setActive] = useState(0);
-	const [fieldOpen, setFieldOpen] = useState<string>();
-	const [draft, setDraft] = useState("");
 	useEffect(() => {
 		setActive(0);
-		setFieldOpen(undefined);
-		setDraft("");
 		cardRef.current?.focus({ preventScroll: true });
 	}, [question]);
 
@@ -83,10 +75,6 @@ export function QuestionCard({ question, choices: given, busy, error, footer, li
 		const choice = choices[index];
 		if (!choice || busy) return;
 		setActive(index);
-		if (choice.field) {
-			setFieldOpen(choice.id);
-			return;
-		}
 		choice.onChoose?.();
 	};
 
@@ -123,38 +111,6 @@ export function QuestionCard({ question, choices: given, busy, error, footer, li
 						<li aria-hidden="true" className="px-2.5 pt-3 pb-1 text-xs font-medium text-muted-foreground">{listLabel}</li>
 					) : null;
 					const letter = LETTERS[index] ?? "";
-					if (choice.field && fieldOpen === choice.id) {
-						const submit = () => {
-							const text = draft.trim();
-							if (text) choice.field?.onSubmit(text);
-						};
-						return (
-							<li key={choice.id} className="flex items-center gap-3 px-2.5 py-1">
-								<span aria-hidden="true" className="flex size-6 shrink-0 items-center justify-center rounded-md border border-border text-xs font-medium text-muted-foreground">{letter}</span>
-								<Input
-									aria-label={choice.label}
-									autoFocus
-									value={draft}
-									maxLength={4096}
-									disabled={busy}
-									placeholder={choice.field.placeholder}
-									onChange={(event) => setDraft(event.target.value)}
-									onKeyDown={(event) => {
-										if (event.key === "Enter") {
-											event.preventDefault();
-											submit();
-										}
-										if (event.key === "Escape") {
-											event.preventDefault();
-											setFieldOpen(undefined);
-											cardRef.current?.focus();
-										}
-									}}
-									className="h-8"
-								/>
-							</li>
-						);
-					}
 					return (
 						<Fragment key={choice.id}>
 						{heading}

@@ -54,7 +54,7 @@ vi.mock("./BotOverviewCard", () => ({
 vi.mock("./BotSetup", () => ({
 	BotSetup: ({ onRecord }: { onRecord: (record: object) => void }) => (
 		<div data-testid="setup">
-			<button type="button" onClick={() => onRecord({ role: { role: "quick" }, repos: { names: ["web"] }, done: true })}>finish setup</button>
+			<button type="button" onClick={() => onRecord({ repos: { names: ["web"] }, done: true })}>finish setup</button>
 		</div>
 	),
 	BotSetupRecords: () => <ol data-testid="records" />,
@@ -121,6 +121,7 @@ describe("BotChatView", () => {
 	});
 
 	it("sets a new bot up on its page, with the sidebar hidden, and none of it goes to the chat", () => {
+		state.bot = { ...bot, repos: [] };
 		state.last = { isSuccess: true, data: null };
 		render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
 		expect(screen.getByTestId("setup")).toBeInTheDocument();
@@ -132,6 +133,7 @@ describe("BotChatView", () => {
 	});
 
 	it("turns the page into the chat once setup is done, with the answers at the top of the thread", async () => {
+		state.bot = { ...bot, repos: [] };
 		state.last = { isSuccess: true, data: null };
 		render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
 		sidebar.open = false;
@@ -147,14 +149,14 @@ describe("BotChatView", () => {
 	});
 
 	it("reopens a half-answered setup on its page even after the chat has messages", () => {
-		window.localStorage.setItem("ao.bots.setup.b1", JSON.stringify({ role: { role: "orchestrator" } }));
+		window.localStorage.setItem("ao.bots.setup.b1", JSON.stringify({ done: false }));
 		render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
 		expect(screen.getByTestId("setup")).toBeInTheDocument();
 	});
 
-	it("opens a bot that already has a role on its chat, without setup", () => {
+	it("opens a bot that already has repos on its chat, without setup", () => {
 		state.last = { isSuccess: true, data: null };
-		state.bot = { ...bot, settings: { version: 1, role: "orchestrator" } };
+		state.bot = { ...bot, repos: [{ id: "r1", name: "web", path: "/src/web", addedAt: "2026-12-01T00:00:00Z", setup: {} }] };
 		render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
 		expect(screen.queryByTestId("setup")).not.toBeInTheDocument();
 		expect(screen.getByTestId("chat")).toBeInTheDocument();
@@ -170,6 +172,7 @@ describe("BotChatView", () => {
 	});
 
 	it("lets the sidebar be opened by hand on the bot's page, and leaves it open", () => {
+		state.bot = { ...bot, repos: [] };
 		state.last = { isSuccess: true, data: null };
 		const hide = sidebar.setOpen;
 		const { rerender } = render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);

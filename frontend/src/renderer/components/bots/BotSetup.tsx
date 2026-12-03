@@ -3,17 +3,9 @@ import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { type Bot, botRepoInputs, checkBotRepo, useBots, useReplaceBotRepos, useUpdateBot } from "../../hooks/useBots";
 import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
+import type { MessageKey } from "../../i18n";
 import { apiErrorMessage } from "../../lib/api-client";
 import { BOT_CHARACTER_LABEL_KEYS, parseBotLook } from "../../lib/bot-palette";
-import {
-	BOT_ROLE_HINT_KEYS,
-	BOT_ROLE_LABEL_KEYS,
-	type BotRole,
-	botRoleOf,
-	botRoleWorksInSeveralRepos,
-	botSettingsWithRole,
-	NAMED_BOT_ROLES,
-} from "../../lib/bot-role";
 import {
 	answerSetup,
 	type BotSetupRecord,
@@ -22,7 +14,6 @@ import {
 	isLater,
 	openSetupStep,
 	reopenSetupStep,
-	setupRole,
 	setupSteps,
 } from "../../lib/bot-setup";
 import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID } from "../../types/workspace";
@@ -32,17 +23,13 @@ import { useBotRepoAdding } from "./BotRepoAdder";
 import { BotRepoSetupQueue, type BotRepoToSetUp } from "./BotRepoSetup";
 import { type Choice, QuestionCard } from "./SetupQuestionCard";
 
-function useSetupQuestion(record: BotSetupRecord, step: BotSetupStep): string {
-	const { t } = useTranslation();
-	if (step === "role") return t("bots.setup.roleQuestion");
-	return botRoleWorksInSeveralRepos(setupRole(record)) ? t("bots.setup.reposQuestion") : t("bots.setup.repoQuestion");
-}
+/** The question each setup step asks. */
+const SETUP_QUESTION_KEYS = { repos: "bots.setup.reposQuestion" } as const satisfies Record<BotSetupStep, MessageKey>;
 
 function useSetupAnswer(record: BotSetupRecord, step: BotSetupStep): string {
 	const { t } = useTranslation();
 	const answer = record[step];
 	if (!answer || isLater(answer)) return t("bots.setup.later");
-	if ("role" in answer) return answer.role === "custom" && answer.text ? answer.text : t(BOT_ROLE_LABEL_KEYS[answer.role]);
 	return answer.names.join(", ");
 }
 
@@ -53,7 +40,7 @@ function SetupRecord({ record, step, onChange, disabled }: {
 	disabled?: boolean;
 }) {
 	const { t } = useTranslation();
-	const question = useSetupQuestion(record, step);
+	const question = t(SETUP_QUESTION_KEYS[step]);
 	const answer = useSetupAnswer(record, step);
 	return (
 		<li className="flex flex-col items-stretch gap-1.5" data-setup-record={step}>
@@ -97,8 +84,8 @@ export function BotSetupRecords({ record, onChange, disabled }: {
 
 /**
  * A new bot's page while it is being set up: its look and name, a greeting,
- * then its questions one at a time (its role, then its repos),
- * each answered question kept as a record with Change. Answers save to the bot
+ * then its questions one at a time (every bot is an orchestrator, so only its
+ * repos), each answered question kept as a record with Change. Answers save to the bot
  * through the API and are never sent to it as messages. The last answer marks
  * the setup done, which turns the page into the bot's chat.
  */
@@ -117,8 +104,6 @@ export function BotSetup({ bot, record, onRecord }: {
 	const [toSetUp, setToSetUp] = useState<BotRepoToSetUp[]>();
 	const [checking, setChecking] = useState(false);
 	const step = openSetupStep(record);
-	// Only the question's wording depends on the role: every bot can pick several repos.
-	const coordinates = botRoleWorksInSeveralRepos(setupRole(record));
 	const busy = update.isPending || replaceRepos.isPending || checking;
 	const { character } = parseBotLook(bot.color);
 
@@ -144,17 +129,6 @@ export function BotSetup({ bot, record, onRecord }: {
 		}
 	};
 
-	const pickRole = (role: BotRole, text?: string) =>
-		save(
-			() => update.mutateAsync({ botId: bot.id, settings: botSettingsWithRole(bot, role, text) }),
-			() => answerSetup(record, "role", text ? { role, text } : { role }),
-		);
-	// Add later leaves the role unset, clearing one picked before a Change.
-	const roleLater = () =>
-		save(
-			() => (botRoleOf(bot).role ? update.mutateAsync({ botId: bot.id, settings: botSettingsWithRole(bot, undefined) }) : Promise.resolve()),
-			() => answerSetup(record, "role", { later: true }),
-		);
 	const nameOf = (path: string) =>
 		bot.repos.find((repo) => repo.path === path)?.name
 		?? [...candidates, ...added].find((repo) => repo.path === path)?.name
@@ -185,7 +159,7 @@ export function BotSetup({ bot, record, onRecord }: {
 		if (pending.length) setToSetUp(pending);
 		else await setRepos(paths);
 	};
-	// Add later leaves the bot with no repo, clearing ones picked before a Change, as the role's does.
+	// Add later leaves the bot with no repo, clearing ones picked before a Change.
 	const reposLater = () =>
 		save(
 			() => (bot.repos.length > 0 ? replaceRepos.mutateAsync({ botId: bot.id, repos: [] }) : Promise.resolve()),
@@ -199,18 +173,7 @@ export function BotSetup({ bot, record, onRecord }: {
 
 	let choices: Choice[] = [];
 	let footer: ReactNode;
-	if (step === "role") {
-		choices = [
-			...NAMED_BOT_ROLES.map((role): Choice => ({
-				id: role,
-				label: t(BOT_ROLE_LABEL_KEYS[role]),
-				hint: t(BOT_ROLE_HINT_KEYS[role]),
-				onChoose: () => void pickRole(role),
-			})),
-			{ id: "custom", label: t("bots.setup.other"), field: { placeholder: t("bots.setup.otherPlaceholder"), onSubmit: (text) => void pickRole("custom", text) } },
-			{ id: "later", label: t("bots.setup.later"), onChoose: () => void roleLater() },
-		];
-	} else if (step === "repos") {
+	if (step === "repos") {
 		const shown = [...candidates, ...added.filter((repo) => !candidates.some((candidate) => candidate.path === repo.path)).map((repo) => ({ ...repo, lastUsed: false }))];
 		choices = [
 			{ id: "folder", label: t("bots.repos.openFolder"), onChoose: adding.openFolder },
@@ -264,13 +227,13 @@ export function BotSetup({ bot, record, onRecord }: {
 						/>
 					) : step ? (
 						<QuestionCard
-							question={step === "role" ? t("bots.setup.roleQuestion") : coordinates ? t("bots.setup.reposQuestion") : t("bots.setup.repoQuestion")}
+							question={t(SETUP_QUESTION_KEYS[step])}
 							choices={choices}
 							busy={busy}
 							error={error}
 							footer={footer}
-							listLabel={step === "repos" ? t("bots.setup.yourRepos") : undefined}
-							listHint={step === "repos" && picked.length > 0 ? t("bots.setup.pickMore") : undefined}
+							listLabel={t("bots.setup.yourRepos")}
+							listHint={picked.length > 0 ? t("bots.setup.pickMore") : undefined}
 						/>
 					) : null}
 					{adding.elements}

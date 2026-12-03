@@ -91,30 +91,11 @@ describe("BotPanel", () => {
 		expect(replace).not.toHaveBeenCalled();
 	});
 
-	it("offers a role when there is none, and saves it", async () => {
-		render(<BotPanel bot={bot} />);
-		expect(screen.getByRole("region", { name: "Role" })).toHaveTextContent("No role yet.");
-		await userEvent.click(screen.getByRole("button", { name: "Choose a role" }));
-		await userEvent.click(screen.getByRole("button", { name: "Orchestrator" }));
-		await userEvent.click(screen.getByRole("button", { name: "Save" }));
-		expect(update).toHaveBeenCalledWith({ botId: "b1", settings: { version: 1, role: "orchestrator" } }, expect.anything());
-	});
-
-	it("reads a bot saved as a specialist as Something else in its job's words, and saves it as custom", async () => {
-		render(<BotPanel bot={{ ...bot, settings: { version: 1, rules: "Be brief", role: "specialist" as "custom", roleDetail: "Keep CI green" } }} />);
-		const role = screen.getByRole("region", { name: "Role" });
-		expect(role).toHaveTextContent("Keep CI green");
-		expect(role).not.toHaveTextContent("Specialist");
-		await userEvent.click(screen.getByRole("button", { name: "Edit" }));
-		expect(screen.getAllByRole("button", { pressed: false }).map((button) => button.textContent)).toEqual(["Orchestrator", "Quick tasks"]);
-		const detail = screen.getByRole("textbox", { name: "Details" });
-		expect(detail).toHaveValue("Keep CI green");
-		await userEvent.clear(detail);
-		await userEvent.type(detail, "Review pull requests");
-		await userEvent.click(screen.getByRole("button", { name: "Save" }));
-		expect(update).toHaveBeenLastCalledWith({ botId: "b1", settings: { version: 1, rules: "Be brief", role: "custom", roleDetail: "Review pull requests" } }, expect.anything());
-		await userEvent.clear(screen.getByRole("textbox", { name: "Details" }));
-		expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+	it("has no role to choose or edit: every bot is an orchestrator", () => {
+		render(<BotPanel bot={{ ...bot, settings: { version: 1, role: "quick", roleDetail: "Keep CI green" } }} />);
+		expect(screen.queryByRole("region", { name: "Role" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /Choose a role|Edit/ })).not.toBeInTheDocument();
+		expect(screen.queryByText(/Quick tasks|Keep CI green/)).not.toBeInTheDocument();
 	});
 
 	it("shows no objective any more", () => {
