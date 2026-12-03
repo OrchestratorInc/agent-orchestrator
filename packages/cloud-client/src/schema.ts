@@ -2065,6 +2065,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/conversation/skills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        /** @description The named skills (slash commands) this session's agent accepts, for the Chat composer's "/" menu. Each item has the shape of the local daemon's listSessionConversationSkills answer. The list is what the agent last reported, plus the skills in the folders it loads them from (the workspace's and the agent's own). A skill is invoked as ordinary message text beginning with /name. This is a background read: it never wakes or holds a paused session, which answers 200 with no skills and unavailable `paused`. A control plane without the route answers 404; a client then offers no "/" menu. */
+        get: operations["listChatSkills"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/turns/{turnId}/cancel": {
         parameters: {
             query?: never;
@@ -5511,6 +5531,24 @@ export interface components {
         };
         ChatApprovalDecisionInput: {
             decisionId: string;
+        };
+        ChatSkillsResponse: {
+            skills: components["schemas"]["ChatSkill"][];
+            /**
+             * @description Set when no list could be read now, so a client keeps the list it already has. paused: the session is paused, and a list never wakes it. worker_outdated: the session's worker predates the list.
+             * @enum {string}
+             */
+            unavailable?: "paused" | "worker_outdated";
+        };
+        ChatSkill: {
+            /** @description The invocable name, what a client puts after "/" in the message text. */
+            name: string;
+            displayName: string;
+            description?: string;
+            /** @description The agent's short placeholder for the command's arguments. */
+            inputHint?: string;
+            /** @description Where the skill came from: agent (reported by the running agent, or a Claude Code skill folder), or the scope of a Codex skill folder (repo, user, system). */
+            source?: string;
         };
         ChatModel: {
             id: string;
@@ -12301,6 +12339,30 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChatModelsResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listChatSkills: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session's skills. An empty list with no unavailable reason means the agent offers none. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatSkillsResponse"];
                 };
             };
             default: components["responses"]["Error"];
