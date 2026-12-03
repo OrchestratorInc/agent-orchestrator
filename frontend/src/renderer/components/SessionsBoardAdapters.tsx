@@ -555,8 +555,8 @@ function SessionRenameDialog({
 	);
 }
 
-const BOARD_ARTIFACT_LIMIT = 2;
-const BOARD_ARTIFACT_EXPANDED_LIMIT = 10;
+export const BOARD_ARTIFACT_LIMIT = 2;
+export const BOARD_ARTIFACT_EXPANDED_LIMIT = 10;
 const BOARD_ARTIFACT_HOVER_DELAY = 300;
 
 /** The session's most recently updated artifacts, newest first. */

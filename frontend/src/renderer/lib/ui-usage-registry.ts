@@ -58,6 +58,7 @@ export const UI_CONTROLS = [
 	"inspector.tab_side_chat",
 	"inspector.tab_subagents",
 	"inspector.tab_background_tasks",
+	"inspector.tab_pr",
 	// Board
 	"board.card",
 	// Toasts and banners

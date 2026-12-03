@@ -1083,14 +1083,14 @@ paths:
     delete:
       operationId: removeAgentAccount
       parameters:
-      - description: Agent account identifier; device-claude and device-codex are
-          this computer's own logins.
+      - description: Agent account identifier; device-claude, device-codex and device-agy
+          are this computer's own logins.
         in: path
         name: accountId
         required: true
         schema:
-          description: Agent account identifier; device-claude and device-codex are
-            this computer's own logins.
+          description: Agent account identifier; device-claude, device-codex and device-agy
+            are this computer's own logins.
           type: string
       responses:
         "200":
@@ -1123,14 +1123,14 @@ paths:
     patch:
       operationId: updateAgentAccount
       parameters:
-      - description: Agent account identifier; device-claude and device-codex are
-          this computer's own logins.
+      - description: Agent account identifier; device-claude, device-codex and device-agy
+          are this computer's own logins.
         in: path
         name: accountId
         required: true
         schema:
-          description: Agent account identifier; device-claude and device-codex are
-            this computer's own logins.
+          description: Agent account identifier; device-claude, device-codex and device-agy
+            are this computer's own logins.
           type: string
       requestBody:
         content:
@@ -1176,14 +1176,14 @@ paths:
     put:
       operationId: replaceAgentAccountAPIKey
       parameters:
-      - description: Agent account identifier; device-claude and device-codex are
-          this computer's own logins.
+      - description: Agent account identifier; device-claude, device-codex and device-agy
+          are this computer's own logins.
         in: path
         name: accountId
         required: true
         schema:
-          description: Agent account identifier; device-claude and device-codex are
-            this computer's own logins.
+          description: Agent account identifier; device-claude, device-codex and device-agy
+            are this computer's own logins.
           type: string
       requestBody:
         content:
@@ -1235,14 +1235,14 @@ paths:
     post:
       operationId: setDefaultAgentAccount
       parameters:
-      - description: Agent account identifier; device-claude and device-codex are
-          this computer's own logins.
+      - description: Agent account identifier; device-claude, device-codex and device-agy
+          are this computer's own logins.
         in: path
         name: accountId
         required: true
         schema:
-          description: Agent account identifier; device-claude and device-codex are
-            this computer's own logins.
+          description: Agent account identifier; device-claude, device-codex and device-agy
+            are this computer's own logins.
           type: string
       responses:
         "200":
@@ -1270,14 +1270,14 @@ paths:
     post:
       operationId: signInAgentAccountAgain
       parameters:
-      - description: Agent account identifier; device-claude and device-codex are
-          this computer's own logins.
+      - description: Agent account identifier; device-claude, device-codex and device-agy
+          are this computer's own logins.
         in: path
         name: accountId
         required: true
         schema:
-          description: Agent account identifier; device-claude and device-codex are
-            this computer's own logins.
+          description: Agent account identifier; device-claude, device-codex and device-agy
+            are this computer's own logins.
           type: string
       requestBody:
         content:
@@ -1328,14 +1328,14 @@ paths:
     post:
       operationId: consumeAgentAccountResetCredit
       parameters:
-      - description: Agent account identifier; device-claude and device-codex are
-          this computer's own logins.
+      - description: Agent account identifier; device-claude, device-codex and device-agy
+          are this computer's own logins.
         in: path
         name: accountId
         required: true
         schema:
-          description: Agent account identifier; device-claude and device-codex are
-            this computer's own logins.
+          description: Agent account identifier; device-claude, device-codex and device-agy
+            are this computer's own logins.
           type: string
       requestBody:
         content:
@@ -22779,6 +22779,7 @@ components:
           - device_code
           - api_key
           - access_token
+          - cloud_project
           type: string
         secret:
           type: string
@@ -26760,6 +26761,9 @@ components:
           - auto
           - bypass-permissions
           type: string
+        resumeTurnId:
+          maxLength: 200
+          type: string
         targetHarness:
           type: string
         ultracode:
@@ -27754,6 +27758,8 @@ components:
       type: object
     SessionAgentAccountsResponse:
       properties:
+        agy:
+          type: string
         claude:
           type: string
         codex:
@@ -27881,6 +27887,8 @@ components:
           type: string
         harness:
           type: string
+        unfinished:
+          type: boolean
         userRequest:
           type: string
       required:
@@ -30025,6 +30033,7 @@ components:
           - device_code
           - api_key
           - access_token
+          - cloud_project
           type: string
         name:
           type: string
@@ -30032,6 +30041,7 @@ components:
           enum:
           - claude
           - codex
+          - agy
           type: string
         secret:
           type: string
@@ -30050,6 +30060,7 @@ components:
           enum:
           - claude
           - codex
+          - agy
           type: string
         shellTerminal:
           $ref: '#/components/schemas/CodexAccountLoginTerminalResponse'
