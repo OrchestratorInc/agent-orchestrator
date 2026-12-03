@@ -562,7 +562,7 @@ export interface CloudCpProjectListQuery extends CloudCpListQuery {
 // ---------------------------------------------------------------------------
 
 import type { ChatFileReference, FileAnnotationResolution } from "../../../shared/chat-file-reference";
-import type { AddAgentAccountInput, CloudAgentAccount, CloudAgentAccountTokenUsage, CloudTokenCounts, CloudTokenUsageByModel, CloudTokenUsageHour, SessionAgentAccount } from "../../../../../packages/cloud-client/src/types";
+import type { AddAgentAccountInput, CloudAgentAccount, CloudAgentAccountLimits, CloudAgentAccountLimitWindow, CloudAgentAccountTokenUsage, CloudTokenCounts, CloudTokenUsageByModel, CloudTokenUsageHour, SessionAgentAccount } from "../../../../../packages/cloud-client/src/types";
 import type { Project as CloudProjectSchema, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectRoleConfig, ProjectReviewer, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, Cue, CueDefinitionInput, InvokeCueResult, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput } from "../../../../../packages/cloud-client/src/types";
 
 export type CloudCpProjectAgentConfig = ProjectAgentConfig;
@@ -2316,6 +2316,15 @@ export interface CloudCpTokenUsageHoursResponse {
 	since: string;
 	until: string;
 	tokenUsageHours: CloudCpTokenUsageHour[];
+}
+
+/** A subscription account's plan usage, as its latest reading reported it. */
+export type CloudCpAgentAccountLimits = CloudAgentAccountLimits;
+export type CloudCpAgentAccountLimitWindow = CloudAgentAccountLimitWindow;
+
+/** GET /me/agent-accounts/limits */
+export interface CloudCpAgentAccountLimitsResponse {
+	agentAccountLimits: CloudCpAgentAccountLimits[];
 }
 
 /** POST /me/agent-accounts and the account's own routes. */

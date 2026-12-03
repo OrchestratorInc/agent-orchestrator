@@ -26,6 +26,7 @@ import type {
 	CloudCpAgentAccountsResponse,
 	CloudCpAgentAccountTokenUsageResponse,
 	CloudCpTokenUsageHoursResponse,
+	CloudCpAgentAccountLimitsResponse,
 	CloudCpSessionAgentAccount,
 	CloudCpSwitchSessionAgentAccountRequest,
 	CloudCpCancelTurnResponse,
@@ -779,6 +780,8 @@ export interface CloudCpClient {
 	getAgentAccountTokenUsage(query: { since?: string; until?: string }, options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountTokenUsageResponse>;
 	/** Every hourly row of the model tokens the caller's accounts used in a window, per session and model. Cursor sessions never appear. */
 	listTokenUsageHours(query: { since?: string; until?: string }, options?: CloudCpRequestOptions): Promise<CloudCpTokenUsageHoursResponse>;
+	/** Each account's latest plan-usage reading; refresh asks the vendor first where it can (Codex). */
+	listAgentAccountLimits(query?: { refresh?: boolean }, options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountLimitsResponse>;
 	/** Saves a login or key as another account; the agent's first account becomes its default. 409 AGENT_ACCOUNT_DUPLICATE: already saved. */
 	addAgentAccount(body: CloudCpAddAgentAccountRequest, options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountResponse>;
 	renameAgentAccount(accountId: string, name: string, options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountResponse>;
@@ -1672,6 +1675,8 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("GET", "/me/agent-accounts/token-usage", { query: { since: query.since, until: query.until }, signal: o?.signal }),
 		listTokenUsageHours: (query, o) =>
 			requestJson("GET", "/me/token-usage/hours", { query: { since: query.since, until: query.until }, signal: o?.signal }),
+		listAgentAccountLimits: (query, o) =>
+			requestJson("GET", "/me/agent-accounts/limits", { query: query?.refresh ? { refresh: "true" } : undefined, signal: o?.signal }),
 		addAgentAccount: (body, o) => requestJson("POST", "/me/agent-accounts", { body, signal: o?.signal }),
 		renameAgentAccount: (accountId, name, o) =>
 			requestJson("PATCH", `/me/agent-accounts/${seg(accountId)}`, { body: { name }, signal: o?.signal }),

@@ -9,7 +9,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { agentLabel } from "../lib/agent-options";
-import type { CloudCpAgentAccount } from "../lib/cloud-cp";
+import { CloudCpError, type CloudCpAgentAccount, type CloudCpAgentAccountLimits } from "../lib/cloud-cp";
 import { useCloudCp } from "./useCloudCp";
 import { providerConnectionsQueryKey } from "./useProviderConnections";
 import { sessionInterfaceTransitionQueryKey } from "./useSessionInterfaceTransition";
@@ -24,6 +24,38 @@ export function useCloudAgentAccounts(enabled = true) {
 		enabled: ready && enabled,
 		staleTime: 30_000,
 		queryFn: async (): Promise<CloudCpAgentAccount[]> => (await client.listAgentAccounts()).agentAccounts,
+	});
+}
+
+/** Under the accounts' key, so anything that refreshes the accounts refreshes their limits too. */
+export const cloudAgentAccountLimitsQueryKey = [...cloudAgentAccountsQueryKey, "limits"] as const;
+
+/** A control plane that keeps accounts but predates their limits answers without the route. */
+function limitsUnsupported(error: unknown): boolean {
+	return error instanceof CloudCpError && (error.status === 404 || error.status === 405 || error.status === 501);
+}
+
+/**
+ * Each Cloud account's latest plan-usage reading (GET /me/agent-accounts/limits),
+ * or null when the control plane does not report limits. Claude's arrives with
+ * the account's own sessions; Codex's can also be asked for, which
+ * useCloudAgentAccountActions().refreshLimits does.
+ */
+export function useCloudAgentAccountLimits(enabled = true) {
+	const { client, ready } = useCloudCp(enabled);
+	return useQuery({
+		queryKey: cloudAgentAccountLimitsQueryKey,
+		enabled: ready && enabled,
+		staleTime: 30_000,
+		refetchInterval: 60_000,
+		queryFn: async ({ signal }): Promise<CloudCpAgentAccountLimits[] | null> => {
+			try {
+				return (await client.listAgentAccountLimits(undefined, { signal })).agentAccountLimits;
+			} catch (error) {
+				if (limitsUnsupported(error)) return null;
+				throw error;
+			}
+		},
 	});
 }
 
@@ -65,6 +97,18 @@ export function useCloudAgentAccountActions() {
 	]);
 	return {
 		refresh,
+		/** Asks for fresh readings where the vendor answers (Codex), then reloads the accounts. */
+		refreshLimits: async () => {
+			let readings: CloudCpAgentAccountLimits[] | null;
+			try {
+				readings = (await client.listAgentAccountLimits({ refresh: true })).agentAccountLimits;
+			} catch (error) {
+				if (!limitsUnsupported(error)) throw error;
+				readings = null;
+			}
+			queryClient.setQueryData(cloudAgentAccountLimitsQueryKey, readings);
+			await queryClient.invalidateQueries({ queryKey: cloudAgentAccountsQueryKey, exact: true });
+		},
 		makeDefault: async (accountId: string) => {
 			await client.makeAgentAccountDefault(accountId);
 			await refresh();

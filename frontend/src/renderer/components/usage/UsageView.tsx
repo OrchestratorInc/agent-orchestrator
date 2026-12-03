@@ -4,6 +4,7 @@ import { ScrollArea } from "radix-ui";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAgentAccountActions, useAgentAccounts } from "../../hooks/useAgentAccounts";
+import { useCloudAgentAccountActions, useCloudAgentAccountLimits, useCloudAgentAccounts } from "../../hooks/useCloudAgentAccounts";
 import { useCloudTokenUsage, useCloudTokenUsageAvailable } from "../../hooks/useCloudTokenUsage";
 import { useUsageReport } from "../../hooks/useUsageReport";
 import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
@@ -26,6 +27,7 @@ import {
 } from "../ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { CloudTokenUsage } from "./CloudTokenUsage";
+import { CloudUsageLimits } from "./CloudUsageLimits";
 import { UsageLimits } from "./UsageLimits";
 import { UsageSkeleton } from "./UsageSkeleton";
 import { UsageSpend } from "./UsageSpend";
@@ -83,10 +85,18 @@ export function UsageView() {
 	const accountActions = useAgentAccountActions();
 	const isLimits = !isCloud && tab === "limits";
 	const showPeriod = isCloud || tab === "spend";
+	// AO Cloud's subscription accounts and their plan limits show in the Cloud view, beside its token usage.
+	const cloudAccounts = useCloudAgentAccounts(isCloud);
+	const cloudLimits = useCloudAgentAccountLimits(isCloud);
+	const cloudActions = useCloudAgentAccountActions();
 
 	const refresh = async () => {
 		if (isCloud) {
-			await cloudUsage.refetch();
+			try {
+				await Promise.all([cloudUsage.refetch(), cloudActions.refreshLimits()]);
+			} catch (error) {
+				showGlobalToast(t("usage.limits.refreshFailed"), error instanceof Error ? error.message : undefined, "error");
+			}
 			return;
 		}
 		if (!isLimits) {
@@ -102,12 +112,20 @@ export function UsageView() {
 			setRefreshingLimits(false);
 		}
 	};
-	const refreshing = isCloud ? cloudUsage.isFetching : isLimits ? refreshingLimits || accounts.isFetching : report.isFetching;
+	const refreshing = isCloud ? cloudUsage.isFetching || cloudLimits.isFetching : isLimits ? refreshingLimits || accounts.isFetching : report.isFetching;
 	const loading = <UsageSkeleton view={isLimits ? "limits" : "spend"} />;
 	const failed = (error: Error) => <p role="alert" className="py-16 text-center text-sm text-destructive">{error.message}</p>;
 	const staleError = (error: Error | null) => (error ? <p role="alert" className="mb-4 text-xs text-destructive">{error.message}</p> : null);
 	const rangeSource = isCloud ? cloudUsage.data?.report : report.data;
 	const range = rangeSource ? formatRange(rangeSource.since, rangeSource.until, i18n.language) : null;
+	const cloudLimitsError = isCloud ? cloudAccounts.error ?? cloudLimits.error : null;
+	// null: the control plane keeps accounts but does not report their limits.
+	const cloudLimitsSection = isCloud && cloudLimits.data !== null ? (
+		<>
+			{cloudLimitsError ? <p role="alert" className="mb-4 text-xs text-destructive">{cloudLimitsError.message}</p> : null}
+			<CloudUsageLimits className="mb-10" accounts={cloudAccounts.data ?? []} limits={cloudLimits.data ?? []} now={now} />
+		</>
+	) : null;
 	const selectedProjectName = projectFilter === ALL_PROJECTS ? null : projectNames.get(projectFilter) ?? projectFilter;
 
 	return (
@@ -210,18 +228,21 @@ export function UsageView() {
 					<ScrollArea.Viewport className="h-full w-full overscroll-contain focus-visible:outline-none">
 						<div className="mx-auto w-full max-w-6xl px-6 pt-5 pb-6">
 							{isCloud ? (
-								cloudUsage.data ? (
-									<>
-										{staleError(cloudUsage.error)}
-										<div className={cn("transition-opacity", cloudUsage.isPlaceholderData && "opacity-60")}>
-											<CloudTokenUsage usage={cloudUsage.data} unit={unit} onUnitChange={setUnit} />
-										</div>
-									</>
-								) : cloudUsage.error ? (
-									failed(cloudUsage.error)
-								) : (
-									loading
-								)
+								<>
+									{cloudLimitsSection}
+									{cloudUsage.data ? (
+										<>
+											{staleError(cloudUsage.error)}
+											<div className={cn("transition-opacity", cloudUsage.isPlaceholderData && "opacity-60")}>
+												<CloudTokenUsage usage={cloudUsage.data} unit={unit} onUnitChange={setUnit} />
+											</div>
+										</>
+									) : cloudUsage.error ? (
+										failed(cloudUsage.error)
+									) : (
+										loading
+									)}
+								</>
 							) : isLimits ? (
 								accounts.data ? (
 									<>

@@ -15,6 +15,10 @@ const mocks = vi.hoisted(() => ({
 	cloudAvailable: false,
 	cloudUsage: vi.fn(),
 	cloudRefetch: vi.fn(),
+	cloudEnabled: [] as boolean[],
+	localRefresh: vi.fn(),
+	cloudRefreshLimits: vi.fn(),
+	cloudLimits: [] as unknown[] | null,
 }));
 
 vi.mock("../../hooks/useWorkspaceQuery", () => ({ useWorkspaceQuery: () => ({ data: mocks.workspaces }) }));
@@ -26,7 +30,15 @@ vi.mock("../../hooks/useUsageReport", () => ({
 }));
 vi.mock("../../hooks/useAgentAccounts", () => ({
 	useAgentAccounts: () => ({ data: [], isLoading: false, isFetching: false, error: null }),
-	useAgentAccountActions: () => ({ refresh: vi.fn() }),
+	useAgentAccountActions: () => ({ refresh: mocks.localRefresh }),
+}));
+vi.mock("../../hooks/useCloudAgentAccounts", () => ({
+	useCloudAgentAccounts: (enabled: boolean) => {
+		mocks.cloudEnabled.push(enabled);
+		return { data: enabled ? [] : undefined, isFetching: false, error: null };
+	},
+	useCloudAgentAccountLimits: () => ({ data: mocks.cloudLimits, isFetching: false, error: null }),
+	useCloudAgentAccountActions: () => ({ refreshLimits: mocks.cloudRefreshLimits }),
 }));
 vi.mock("./UsageLimits", () => ({ UsageLimits: () => <p>Limits content</p> }));
 vi.mock("../../hooks/useCloudTokenUsage", () => ({
@@ -43,6 +55,7 @@ vi.mock("../../hooks/useCloudTokenUsage", () => ({
 	},
 }));
 vi.mock("./CloudTokenUsage", () => ({ CloudTokenUsage: () => <p>Cloud usage content</p> }));
+vi.mock("./CloudUsageLimits", () => ({ CloudUsageLimits: () => <p>Cloud limits content</p> }));
 
 function renderView() {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -56,7 +69,11 @@ describe("UsageView", () => {
 		mocks.workspaces = [{ id: "demo", name: "Demo" }, { id: "web", name: "Web app" }];
 		mocks.cloudAvailable = false;
 		mocks.cloudUsage.mockReset();
-		mocks.cloudRefetch.mockReset();
+		mocks.cloudRefetch.mockReset().mockResolvedValue(undefined);
+		mocks.cloudEnabled = [];
+		mocks.cloudLimits = [];
+		mocks.localRefresh.mockReset().mockResolvedValue(undefined);
+		mocks.cloudRefreshLimits.mockReset().mockResolvedValue(undefined);
 		useUiStore.setState({ developerMode: false });
 	});
 
@@ -137,5 +154,43 @@ describe("UsageView", () => {
 		await user.click(within(scope).getByRole("button", { name: "Local" }));
 		expect(screen.queryByText("Cloud usage content")).not.toBeInTheDocument();
 		expect(screen.getByRole("group", { name: "Usage view" })).toBeInTheDocument();
+	});
+
+	it("keeps Local Limits to this computer's logins", async () => {
+		mocks.cloudAvailable = true;
+		const user = userEvent.setup();
+		renderView();
+		await user.click(screen.getByRole("button", { name: "Limits" }));
+		expect(screen.getByText("Limits content")).toBeInTheDocument();
+		expect(screen.queryByText("Cloud limits content")).not.toBeInTheDocument();
+		expect(mocks.cloudEnabled.every((enabled) => !enabled)).toBe(true);
+		await user.click(screen.getByRole("button", { name: "Refresh" }));
+		expect(mocks.localRefresh).toHaveBeenCalledTimes(1);
+		expect(mocks.cloudRefreshLimits).not.toHaveBeenCalled();
+	});
+
+	it("shows AO Cloud's plan limits above Cloud token usage and refreshes both", async () => {
+		mocks.cloudAvailable = true;
+		const user = userEvent.setup();
+		renderView();
+		await user.click(screen.getByRole("button", { name: "Cloud" }));
+		const limits = screen.getByText("Cloud limits content");
+		const usage = screen.getByText("Cloud usage content");
+		expect(limits.compareDocumentPosition(usage) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		await user.click(screen.getByRole("button", { name: "Refresh" }));
+		expect(mocks.cloudRefetch).toHaveBeenCalledTimes(1);
+		expect(mocks.cloudRefreshLimits).toHaveBeenCalledTimes(1);
+		expect(mocks.localRefresh).not.toHaveBeenCalled();
+	});
+
+	it("leaves plan limits out of Cloud when the control plane does not report them", async () => {
+		mocks.cloudAvailable = true;
+		mocks.cloudLimits = null;
+		const user = userEvent.setup();
+		renderView();
+		await user.click(screen.getByRole("button", { name: "Cloud" }));
+		expect(screen.getByText("Cloud usage content")).toBeInTheDocument();
+		expect(screen.queryByText("Cloud limits content")).not.toBeInTheDocument();
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 	});
 });
