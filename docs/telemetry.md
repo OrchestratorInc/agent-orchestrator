@@ -178,6 +178,14 @@ sampled by install rather than by event:
   `/internal/telemetry/identity` route. An install on `starter`, `pro` or
   `enterprise` sends non-fatal errors outside the sample; the daily caps below
   still apply.
+- A published nightly build sends non-fatal errors from every install, outside
+  the sample, tagged `sample_rate` `1`. It uses separate `ao-electron` and
+  `ao-daemon` client keys (`NIGHTLY_*_SENTRY_DSN` in
+  `frontend/src/shared/sentry-config.ts`), each with a low daily rate limit in
+  Sentry. The limits bound how much of the shared error quota nightly can use;
+  accepted nightly events still count against that quota, so the limits do not
+  reserve capacity for stable. Stable and release candidates keep the sample. The daily
+  caps below still apply.
 - Every event carries a `sample_rate` tag: `0.1` for sampled non-fatal events
   and `1` for always-sent events. Multiply counts of `sample_rate:0.1`
   events by 10 to estimate the real volume.
@@ -537,7 +545,7 @@ New (`historical: false`) PR outcomes add:
 | Event | When it is sent | Properties |
 | --- | --- | --- |
 | `ao.sessions.spawned` | A session becomes usable: a synchronous start returns, or an asynchronous Chat start finishes its worktree, Setup, controller start and opening prompt | `kind`, `harness`, `spawn_duration_ms`, `duration_ms`, `created_by`, `mode`, `async`, `model`, the step timings below and, for sessions a request started, `surface` |
-| `ao.sessions.spawn_failed` | A start attempt fails, including an asynchronous Chat start that fails in the background | `kind`, `harness`, `spawn_duration_ms`, `duration_ms`, `error_kind`, `error_code`, `error_id`, `failed_step`, `cause`, `created_by`, `surface`, `mode`, `async`, `model` and the step timings below |
+| `ao.sessions.spawn_failed` | A start attempt fails, including an asynchronous Chat start that fails in the background | `kind`, `harness`, `spawn_duration_ms`, `duration_ms`, `error_kind`, `error_code`, `failed_step`, `cause`, `created_by`, `surface`, `mode`, `async`, `model` and the step timings below |
 | `ao.sessions.spawn_cancelled` | A start attempt is cancelled on purpose (`SPAWN_CANCELLED`: the client left, the session was killed while starting, or the daemon shut down) | The same properties as `ao.sessions.spawn_failed` |
 | `ao.sessions.ended` | A session is killed, replaced, torn down after its pull requests merged or its issue closed, or its runtime dies | `kind` (`standalone`, `worker`, or `orchestrator`), `harness`, `outcome`, `duration_ms`, `had_pr`, `waiting_input_count`, `created_by`, `session_telemetry_id`, and for project sessions `project_telemetry_id`. Project sessions use the same grouping IDs as the usage counts; a standalone session's `session_telemetry_id` is a one-way hash of its session ID salted with the installation identifier |
 
@@ -596,10 +604,6 @@ New (`historical: false`) PR outcomes add:
     `exited` (the agent process exited or disconnected while starting),
     `no_response` (the agent did not answer in time) and `incompatible` (the
     agent's version does not speak the protocol AO expects).
-- `error_id` is the failure's error ID: ten digits naming the place in the
-  code and the cause (see `contracts/errors/ids.json`), never text. It is sent
-  only when the failure carries one, and also on `ao.session.relaunch_failed`.
-  Values that are not ten digits are dropped.
 - `mode` is `chat` or `terminal` (absent when the start failed before a mode
   was chosen), `async` is whether the start went on in the background after
   the request was answered, and `model` is a fixed Claude family alias
@@ -708,6 +712,10 @@ project name, raw error message, or the people a link is shared with.
 | `ao.artifacts.publish_blocked` | The Publish popover opens on a refusal, before any attempt: the link limit, or a file type that cannot be published yet (once per popover) | `is_republish`, `reason` |
 | `ao.artifacts.link_copied` | You copy a published link | `surface` |
 | `ao.artifacts.unpublished` | Unpublishing succeeds | none |
+| `ao.artifacts.recent_recorded` | Someone else's artifact you opened in the app is added to Recently opened on the Artifacts page, once its link opens for you. Opening one already listed again sends nothing | `source`, `access`, `evicted` |
+| `ao.artifacts.recent_opened` | You open a card under Recently opened | `owner` |
+| `ao.artifacts.recent_open_failed` | A link opened from Recently opened does not open, once per open | `reason` |
+| `ao.artifacts.recent_removed` | You remove a link from Recently opened, or clear the list | `action`, `count` |
 
 - `scope` is `standalone` for the Scratchpad, `project` for a project, and
   `cloud` for an AO Cloud project.
@@ -743,6 +751,19 @@ project name, raw error message, or the people a link is shared with.
 - `reason` on `publish_blocked` is `limit` or `unsupported`.
 - `surface` on `link_copied` is `panel` (the Publish popover) or `menu` (the
   artifact's ⋯ menu).
+- `source` on `recent_recorded` is `link` (opened from the artifact's web
+  page with "Open on orchestrator") or `shared_with_me` (opened from a link
+  listed as shared with you). `access` is `restricted` (only the people it is
+  shared with) or `anyone`. `evicted` is true when the list was full and its
+  oldest link was dropped. Recently opened is kept in the app on this
+  computer, per account; only these values leave it, never the link or its
+  name.
+- `owner` on `recent_opened` is `mine` (your own artifact, listed because it
+  changed lately) or `shared` (someone else's link you opened before).
+- `reason` on `recent_open_failed` is `not_found` (the link is gone or no
+  longer shared with you) or `error`.
+- `action` on `recent_removed` is `remove` (one link) or `clear` (the whole
+  list); `count` is how many links left it.
 
 `ao.renderer.cloud_signed_in` also carries `source`: `artifact_publish` when
 the sign-in finished within 30 minutes of clicking Sign in in the Publish
@@ -800,7 +821,7 @@ heatmap and no session replay.
 - `surface` is one of `sidebar`, `topbar` (the top bar and its tabs), `chat`
   (the transcript), `composer`, `new_chat`, `board`, `pr_tab`,
   `inspector_summary`, `inspector_reviews`, `inspector_browser`,
-  `inspector_device`, `inspector_files`, `inspector_artifacts`, `inspector_side_chat`,
+  `inspector_device`, `inspector_computer_use`, `inspector_files`, `inspector_artifacts`, `inspector_side_chat`,
   `inspector_subagents`, `inspector_background_tasks`, `cmdk`,
   `notifications_panel`, `archive_modal`,
   `model_picker`, `slash_menu`, `mention_menu`, `split_view`, `terminal`,
@@ -819,7 +840,7 @@ heatmap and no session replay.
   `attachment`, `steer`, `queue`, `keyboard_send`, `split_pane`,
   `terminal_tab`, `side_chat`, `board`, `pin_session`, `archive_modal`,
   `dictation`, `swipe_navigation`, `notifications_panel`, `inspector_summary`,
-  `inspector_reviews`, `inspector_browser`, `inspector_device`,
+  `inspector_reviews`, `inspector_browser`, `inspector_device`, `inspector_computer_use`,
   `inspector_files`, `inspector_artifacts`, `inspector_subagents`, or
   `inspector_background_tasks`. Opening a surface counts as
   using its feature only when you opened it (`opened_by` is not `restore` or
@@ -945,7 +966,7 @@ label:
   `composer.model_picker`, `composer.dictation`
 - Chat: `chat.retry`
 - Inspector tabs: `inspector.tab_summary`, `inspector.tab_reviews`,
-  `inspector.tab_browser`, `inspector.tab_device`, `inspector.tab_files`, `inspector.tab_artifacts`,
+  `inspector.tab_browser`, `inspector.tab_device`, `inspector.tab_computer_use`, `inspector.tab_files`, `inspector.tab_artifacts`,
   `inspector.tab_side_chat`, `inspector.tab_subagents`,
   `inspector.tab_background_tasks`, `inspector.tab_pr`
 - Board: `board.card`
@@ -1938,11 +1959,6 @@ code, or by a bounded cause type when no code exists. Ordinary Go errors carry
 no synthetic throw stack. Recovered panics retain the interrupted AO function.
 Agent relaunches group by operation and failure step, with a fixed step tag
 and no HTTP route tag.
-A daemon error that carries an error ID also has an `error_id` tag (ten digits,
-anything else is dropped) and adds the ID to its existing grouping key (the
-method, route and error code of an HTTP fault; the operation and step of a
-relaunch). Different IDs never share an issue, but one ID can appear in several
-issues when it fails on different routes or operations.
 An event may include a bounded `git`, `db`, `agent`, or `network` area when the
 error provides evidence. Panic events keep function and line information, but
 remove stack paths, request data, project, session, repository and branch

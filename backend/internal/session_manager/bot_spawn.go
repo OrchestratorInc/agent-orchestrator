@@ -589,6 +589,11 @@ func (m *Manager) runBotStart(ctx context.Context, in botChatLaunch) error {
 // message with any pending bot context on it, and worker reports), then marks
 // it ready.
 func (m *Manager) finishBotStart(ctx context.Context, id domain.SessionID) error {
+	// Attachments sent while it was starting reached only durable storage;
+	// put them in the folder before the messages that name them go out.
+	if err := m.restoreBotAttachments(ctx, id); err != nil {
+		return wrapSpawnStage(id, ErrSpawnAttachments, err)
+	}
 	if err := m.chat.DrainChatQueue(ctx, id); err != nil {
 		return wrapSpawnStage(id, ErrSpawnDeliverPrompt, err)
 	}
@@ -596,6 +601,21 @@ func (m *Manager) finishBotStart(ctx context.Context, id domain.SessionID) error
 		return wrapSpawnStage(id, ErrSpawnCommit, err)
 	}
 	return nil
+}
+
+// restoreBotAttachments copies a bot session's attachments from durable
+// storage into its folder. Unlike a project worktree, the folder is not a
+// repo, so there is nothing to exclude them from.
+func (m *Manager) restoreBotAttachments(ctx context.Context, id domain.SessionID) error {
+	rec, err := m.getRecord(ctx, id)
+	if err != nil {
+		return err
+	}
+	if rec.Metadata.WorkspacePath == "" {
+		return nil
+	}
+	_, err = m.attachments.MaterializeWorkspace(ctx, id, rec.Metadata.WorkspacePath, nil)
+	return err
 }
 
 // retryFailedBotStart starts again a bot session whose start in the

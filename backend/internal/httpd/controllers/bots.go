@@ -236,7 +236,7 @@ func botResponse(bot domain.Bot, repos []domain.BotRepo) BotResponse {
 // service already shaped (a home session that failed to start, say) keep
 // their own code.
 func writeBotError(w http.ResponseWriter, r *http.Request, err error) {
-	envelope.WriteError(w, r, apierr.KeepID(botAPIError(err), err))
+	envelope.WriteError(w, r, botAPIError(err))
 }
 
 func botAPIError(err error) error {

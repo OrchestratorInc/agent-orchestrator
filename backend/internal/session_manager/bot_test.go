@@ -1255,3 +1255,128 @@ func TestBotHomeKillCancelsItsBackgroundStart(t *testing.T) {
 		t.Fatalf("after kill: terminated %v, state %q", stored.IsTerminated, stored.ProvisionState)
 	}
 }
+
+// stageBotAttachment puts a file where chat and spawn attachments land in a
+// session's folder.
+func stageBotAttachment(t *testing.T, folder, name string) {
+	t.Helper()
+	path := filepath.Join(folder, attachmentsDir, name)
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(name), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// assertAttachmentKept checks a session's attachment is in durable storage,
+// by putting it into an empty folder.
+func assertAttachmentKept(t *testing.T, f *botFixture, id domain.SessionID, name string) {
+	t.Helper()
+	out := t.TempDir()
+	if _, err := f.m.attachments.MaterializeWorkspace(context.Background(), id, out, nil); err != nil {
+		t.Fatalf("materialize attachments of %s: %v", id, err)
+	}
+	if _, err := os.Stat(filepath.Join(out, attachmentsDir, name)); err != nil {
+		t.Fatalf("attachment %s of %s not kept: %v", name, id, err)
+	}
+}
+
+// A worker with an attachment in its chat is cleaned up on kill like any
+// other: the attachment is kept in durable storage, not reported as the
+// agent's uncommitted work.
+func TestBotWorkerKillWithAnAttachmentRemovesItsFolder(t *testing.T) {
+	f := newBotFixture(t)
+	home := f.spawnHome(t)
+	worker := f.spawnWorker(t, home, "web")
+	folder := f.folder(worker.ID)
+	stageBotAttachment(t, folder, "image-1.png")
+
+	freed, err := f.m.Kill(context.Background(), worker.ID)
+	if err != nil || !freed {
+		t.Fatalf("kill worker with an attachment: freed %v err %v", freed, err)
+	}
+	if _, err := os.Stat(folder); !os.IsNotExist(err) {
+		t.Fatalf("worker folder still there after kill: %v", err)
+	}
+	assertAttachmentKept(t, f, worker.ID, "image-1.png")
+}
+
+// A bot delete removes every folder whatever attachments its chats had, and
+// keeps the attachments.
+func TestBotDeleteWithAttachmentsRemovesTheBotFolder(t *testing.T) {
+	f := newBotFixture(t)
+	ctx := context.Background()
+	home := f.spawnHome(t)
+	worker := f.spawnWorker(t, home, "web")
+	stageBotAttachment(t, f.folder(home.ID), "image-2.png")
+	stageBotAttachment(t, f.folder(worker.ID), "image-1.png")
+	for _, id := range []domain.SessionID{home.ID, worker.ID} {
+		if _, err := f.m.Kill(ctx, id); err != nil {
+			t.Fatalf("kill %s: %v", id, err)
+		}
+	}
+	if err := f.m.RemoveBotFolders(ctx, "bot-1"); err != nil {
+		t.Fatalf("remove bot folders: %v", err)
+	}
+	if _, err := os.Stat(filepath.Dir(f.folder(home.ID))); !os.IsNotExist(err) {
+		t.Fatalf("bot folder still there: %v", err)
+	}
+	assertAttachmentKept(t, f, home.ID, "image-2.png")
+	assertAttachmentKept(t, f, worker.ID, "image-1.png")
+}
+
+// Cleaning the last kept folder of a deleted bot removes the bot's folder
+// too, even with no cleanup steps saved for it.
+func TestBotCleanupOfADeletedBotLeavesNoEmptyBotFolder(t *testing.T) {
+	f := newBotFixture(t)
+	ctx := context.Background()
+	home := f.spawnHome(t)
+	worker := f.spawnWorker(t, home, "web")
+	folder := f.folder(worker.ID)
+	wip := filepath.Join(folder, "web", "wip.txt")
+	if err := os.WriteFile(wip, []byte("wip"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []domain.SessionID{home.ID, worker.ID} {
+		if _, err := f.m.Kill(ctx, id); err != nil {
+			t.Fatalf("kill %s: %v", id, err)
+		}
+	}
+	if err := f.m.RemoveBotFolders(ctx, "bot-1"); err != nil {
+		t.Fatalf("remove bot folders: %v", err)
+	}
+	delete(f.st.bots, "bot-1")
+	if err := removePendingBotCleanup(folder); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(wip); err != nil {
+		t.Fatal(err)
+	}
+	if _, refusal := f.m.cleanupBotOne(ctx, f.st.sessions[worker.ID]); refusal.refused() {
+		t.Fatalf("cleanup refused: %+v", refusal)
+	}
+	if _, err := os.Stat(filepath.Dir(folder)); !os.IsNotExist(err) {
+		t.Fatalf("empty bot folder left behind: %v", err)
+	}
+}
+
+// An attachment sent while the home session was starting reached only
+// durable storage; finishing the start puts it in the folder before the
+// queued message that names it goes out.
+func TestBotStartPutsEarlyAttachmentsInTheFolder(t *testing.T) {
+	f := newBotFixture(t)
+	ctx := context.Background()
+	home := f.spawnHome(t)
+	early := t.TempDir()
+	stageBotAttachment(t, early, "attachment-1.png")
+	if err := f.m.attachments.ImportWorkspace(ctx, home.ID, early); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.m.finishBotStart(ctx, home.ID); err != nil {
+		t.Fatalf("finish start: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(f.folder(home.ID), attachmentsDir, "attachment-1.png")); err != nil {
+		t.Fatalf("early attachment not in the home folder: %v", err)
+	}
+}

@@ -172,7 +172,6 @@ export function toWorkspaceSession(
 		provisionState: session.provisionState,
 		...(typeof session.workspacePublished === "boolean" ? { workspacePublished: session.workspacePublished } : {}),
 		provisionError: session.provisionError || undefined,
-		provisionErrorId: session.provisionErrorId || undefined,
 		provisionSteps: session.provisionSteps?.map((step) => ({
 			id: step.id,
 			status: step.status,
@@ -288,7 +287,6 @@ function toLocalWorkspaceSession(
 		provisionState: session.provisionState,
 		...(typeof session.workspacePublished === "boolean" ? { workspacePublished: session.workspacePublished } : {}),
 		provisionError: session.provisionError || undefined,
-		provisionErrorId: session.provisionErrorId || undefined,
 		provisionSteps: session.provisionSteps?.map((step) => ({
 			id: step.id,
 			status: step.status,

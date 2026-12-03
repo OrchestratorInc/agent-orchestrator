@@ -612,3 +612,42 @@ func TestSymlinkedSessionFolderIsRefused(t *testing.T) {
 		t.Fatalf("worktree placed outside the root: %v", err)
 	}
 }
+
+// Attachments Orchestrator staged in a folder (with the spawn or a chat
+// message) are its own: they never keep the folder. Anything else the agent
+// puts beside them in .ao still does.
+func TestDestroyRemovesStagedAttachments(t *testing.T) {
+	ctx := context.Background()
+	web := newRepo(t, "web")
+	w := New(filepath.Join(t.TempDir(), "bots"))
+	folder, _ := w.SessionDir("bot-1", "s-1")
+	if _, err := w.Ensure(ctx, folder, []Repo{{Name: "web", Path: web, Ref: "main", Branch: "w"}}); err != nil {
+		t.Fatal(err)
+	}
+	shot := filepath.Join(folder, ".ao", "attachments", "shot.png")
+	if err := os.MkdirAll(filepath.Dir(shot), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(shot, []byte("png"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	notes := filepath.Join(folder, ".ao", "notes.md")
+	if err := os.WriteFile(notes, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Destroy(ctx, folder, false); !errors.Is(err, ErrDirty) {
+		t.Fatalf("Destroy with the agent's file in .ao: %v", err)
+	}
+	if err := os.Remove(notes); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Destroy(ctx, folder, false); err != nil {
+		t.Fatalf("Destroy with only staged attachments: %v", err)
+	}
+	if _, err := os.Stat(folder); !os.IsNotExist(err) {
+		t.Fatalf("folder still there: %v", err)
+	}
+	if strings.Contains(git(t, web, "worktree", "list"), folder) {
+		t.Fatal("worktree still registered")
+	}
+}
