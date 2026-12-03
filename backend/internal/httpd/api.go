@@ -10,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/approval"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
@@ -140,6 +141,8 @@ type APIDeps struct {
 	DeviceAccess controllers.DeviceAccess
 	// AccessDevices links push registrations to device tokens.
 	AccessDevices *mobilebridge.AccessDevices
+	// Access holds the agent tokens and their grants. Nil accepts none.
+	Access *access.Registry
 }
 
 // normalizeAPIDeps closes the Presence/DeviceLive duplication trap structurally.
@@ -213,6 +216,7 @@ type API struct {
 	prPreview     *controllers.PRPreviewController
 	sessionSearch *controllers.SessionSearchController
 	github        *controllers.GitHubController
+	access        *controllers.AccessController
 	events        *EventsController
 }
 
@@ -272,6 +276,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		cues:          &controllers.CuesController{Svc: deps.Cues},
 		conversations: &controllers.ConversationsController{Svc: deps.Conversations, Renders: attachmentstore.New(cfg.DataDir), Search: deps.ConversationSearch, UserMessages: userMessageRecorder(deps.Sessions), Models: deps.Agents},
 		settings:      &controllers.SettingsController{Svc: deps.Settings},
+		access:        &controllers.AccessController{Registry: deps.Access},
 		dev:           &controllers.DevController{Import: deps.DevImport},
 		browser:       &controllers.BrowserController{Svc: deps.Browser, Chrome: deps.BrowserChrome},
 		devices:       &controllers.DevicesController{Svc: deps.Devices, Sessions: deps.Sessions, Capabilities: deps.SessionCapabilities},
@@ -282,7 +287,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		hostUpdate:    &controllers.HostUpdateController{Updater: deps.HostUpdate},
 		telemetryID:   &controllers.TelemetryIdentityController{Source: deps.TelemetryIdentity, LifetimeSessions: deps.LifetimeSessions, LifetimeWork: deps.LifetimeWork, DaemonVersion: deps.DaemonVersion},
 		systemInstall: &controllers.SystemInstallController{Installer: deps.Installer},
-		computerUse:   &controllers.ComputerUseController{Svc: deps.ComputerUse},
+		computerUse:   &controllers.ComputerUseController{Svc: deps.ComputerUse, DeviceName: accessDeviceName(deps.AccessDevices)},
 		approvals:     &controllers.ApprovalsController{Svc: deps.Approvals},
 		agentAuth:     &controllers.AgentAuthController{Svc: deps.AgentAuth},
 		linkPreview:   &controllers.LinkPreviewController{Svc: deps.LinkPreview},
@@ -382,7 +387,8 @@ func (a *API) Register(root chi.Router) {
 					// A run_steps batch may run for the driver's full 60 s before
 					// its step report and closing window read, and an action is
 					// followed by its own read: either outlasts the REST budget.
-					if chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/computer-use/call" {
+					if pattern := chi.RouteContext(req.Context()).RoutePattern(); pattern == "/api/v1/computer-use/call" ||
+						pattern == "/api/v1/remote-computer-use/call" {
 						computerUse.ServeHTTP(w, req)
 						return
 					}
@@ -487,6 +493,7 @@ func (a *API) Register(root chi.Router) {
 			a.prPreview.Register(r)
 			a.sessionSearch.Register(r)
 			a.github.Register(r)
+			a.access.Register(r)
 			// Sibling REST controllers plug in here.
 		})
 		// Long-lived streams intentionally bypass the REST timeout middleware.
@@ -601,4 +608,20 @@ func deviceCommandRoute(req *http.Request) bool {
 		return true
 	}
 	return false
+}
+
+// accessDeviceName looks a paired device's name up by ID, or nil without a
+// device registry.
+func accessDeviceName(devices *mobilebridge.AccessDevices) func(id string) (string, bool) {
+	if devices == nil {
+		return nil
+	}
+	return func(id string) (string, bool) {
+		for _, device := range devices.List() {
+			if device.ID == id {
+				return device.Name, true
+			}
+		}
+		return "", false
+	}
 }

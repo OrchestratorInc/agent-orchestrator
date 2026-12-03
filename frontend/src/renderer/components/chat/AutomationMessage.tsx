@@ -978,7 +978,7 @@ function PullRequestFeedbackLine({ messages, queued }: { messages: readonly Conv
 							strong: <span className="font-medium text-foreground" />,
 							pr: <ForgeLink url={pr.url} className="relative z-[1] font-medium text-foreground" />,
 							who: <Reviewers authors={authors} />,
-							fail: <CircleX aria-hidden="true" className="mr-1 inline size-3.5 align-[-2px] text-status-exited" />,
+							fail: <CircleX aria-hidden="true" className="mr-1 inline size-3.5 align-[calc(0.35em-7px)] text-status-exited" />,
 						}}
 					/>
 				</span>
@@ -1183,7 +1183,7 @@ function FailedCheckLine({ check }: { check: FailedCheck }) {
 				) : null}
 			</div>
 			{open && check.log ? (
-				<pre className="mt-1.5 max-h-64 overflow-auto rounded-md bg-surface p-2 font-mono text-caption leading-relaxed text-muted-foreground">{check.log}</pre>
+				<pre className="mt-1.5 mb-0 max-h-64 overflow-auto rounded-[var(--radius-panel)] border border-border bg-background px-3 py-2.5 font-mono text-xs leading-normal text-muted-foreground">{check.log}</pre>
 			) : null}
 		</li>
 	);

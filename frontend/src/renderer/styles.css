@@ -237,6 +237,7 @@ html[data-window-translucent="true"]::view-transition-old(root) {
 	--transition-duration-moderate: var(--duration-moderate);
 	--transition-duration-slow: var(--duration-slow);
 	--transition-duration-panel: var(--duration-panel);
+	--transition-duration-shell: var(--duration-shell);
 
 	/* Motion — press-feedback scale for interactive elements */
 	--scale-press: 0.97;
@@ -2596,11 +2597,10 @@ html[data-new-desktop-ui] .chat-tree.chat-tree-updates {
 .chat-md-stream [data-markdown="th"] { @apply border-b border-border px-2.5 py-1.5 text-left font-medium text-muted-foreground; }
 .chat-md-stream [data-markdown="td"] { @apply border-b border-border/60 px-2.5 py-1.5 align-top; }
 .chat-md-stream :not(pre) > [data-markdown="code"] { @apply rounded bg-surface px-[5px] py-[2px] font-mono text-xs text-markdown-code [overflow-wrap:anywhere]; }
-.chat-md-stream [data-markdown="code-block"] { @apply my-2.5 overflow-hidden rounded-lg border border-border bg-surface; }
-.chat-md-stream [data-markdown="code-header"] { @apply flex items-center gap-2 border-b border-border bg-raised/40 px-2.5 py-1 text-caption text-muted-foreground; min-height: calc(var(--size-control-md) + 0.5rem + 1px); }
-.chat-md-stream [data-markdown="code-block"] pre { @apply scrollbar-none m-0 overflow-x-auto px-3 py-2.5; }
-.chat-md-stream [data-markdown="code-header"] > span:last-child { @apply ml-auto flex items-center opacity-0 transition-opacity duration-150; }
-.chat-md-stream [data-markdown="code-block"]:is(:hover, :focus-within) [data-markdown="code-header"] > span:last-child { @apply opacity-100; }
+.chat-md-stream [data-markdown="code-block"] { @apply my-2.5 overflow-hidden rounded-[var(--radius-panel)] border border-border bg-background; }
+.chat-md-stream [data-markdown="code-header"] { @apply flex min-h-10 items-center gap-2.5 pt-1 pr-2 pl-3 text-control leading-5 text-muted-foreground; }
+.chat-md-stream [data-markdown="code-block"] pre { @apply scrollbar-none m-0 overflow-x-auto px-3 pt-1 pb-3; }
+.chat-md-stream [data-markdown="code-header"] > span:last-child { @apply ml-auto flex items-center; }
 .chat-md-stream pre > [data-markdown="code"] { @apply font-mono text-xs leading-[1.6] text-foreground; }
 .chat-md-stream [data-animated="true"] { animation: stream-char-in var(--duration-slow) var(--ease-out) backwards; }
 .chat-md-stream :is(pre, [data-markdown="code"]) [data-animated="true"] { animation: none; }
@@ -3039,7 +3039,10 @@ body.is-resizing-x [data-slot="inspector-container"] {
 	padding-right: var(--quick-details-reserve);
 }
 
-.session-split:has([data-slot="quick-details-card"][data-motion="animated"][data-transition="slide"]) [data-slot="session-content"] {
+/* Matched by rare attributes, not data-slot: with a common attribute on either
+ * side of a `:has()`, Chromium restyles every data-slot element under any
+ * changed node, which is the whole chat on each streamed row. */
+.session-split:has([data-quick-details-slide]) [data-session-content] {
 	transition: padding-right var(--session-inspector-motion-duration, 300ms)
 		var(--session-inspector-motion-easing, ease-out);
 }
@@ -3441,7 +3444,8 @@ html.sidebar-reordering * {
 
 .cursor-chat-timeline .chat-md code,
 .cursor-chat-timeline .chat-code code,
-.cursor-chat-timeline .chat-code span {
+/* The code's own spans (syntax colours), not a box header's label. */
+.cursor-chat-timeline .chat-code pre span {
 	font-size: var(--chat-readable-code-font-size);
 }
 
@@ -3994,31 +3998,18 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	background: color-mix(in srgb, var(--color-bg-secondary) 62%, transparent);
 }
 
-/* Explore / command expansion: one soft chat card; command and output share
-   the surface and split on a hairline — no nested near-black wells. */
-.cursor-chat-explore-box {
-	border-color: color-mix(in oklch, var(--color-border-strong) 55%, transparent);
-	background: color-mix(in srgb, var(--color-bg-elevated) 42%, var(--color-bg-secondary));
-}
-
-.cursor-chat-explore-command {
-	background: color-mix(in srgb, var(--color-bg-elevated) 28%, transparent);
-	color: color-mix(in oklch, var(--color-text-primary) 88%, transparent);
-}
-
+/* An opened command's output, inside its Shell card. */
 .cursor-chat-explore-output {
 	background: transparent;
 	color: color-mix(in oklch, var(--color-text-muted) 96%, var(--color-text-primary));
 }
 
-/* Long shell lines scroll horizontally; hide the native track so the explore card
+/* Long output lines scroll horizontally; hide the native track so the Shell card
    stays visually flat (wheel/trackpad scrolling still works). */
-.cursor-chat-explore-command,
 .cursor-chat-explore-output {
 	scrollbar-width: none;
 }
 
-.cursor-chat-explore-command::-webkit-scrollbar,
 .cursor-chat-explore-output::-webkit-scrollbar {
 	width: 0;
 	height: 0;
@@ -4093,15 +4084,6 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	border-color: color-mix(in oklch, var(--color-text-primary) 12%, transparent);
 }
 
-:root[data-theme="light"] .cursor-chat-explore-box {
-	border-color: color-mix(in oklch, var(--color-text-primary) 12%, transparent);
-	background: color-mix(in srgb, var(--color-bg-secondary) 82%, var(--color-bg-tertiary));
-}
-
-:root[data-theme="light"] .cursor-chat-explore-command {
-	background: color-mix(in srgb, var(--color-bg-tertiary) 55%, transparent);
-	color: color-mix(in oklch, var(--color-text-primary) 86%, transparent);
-}
 
 :root[data-theme="light"] .cursor-chat-explore-output {
 	background: transparent;
@@ -5962,8 +5944,8 @@ html[data-shell-linux] body > .files-popout-overlay {
 
 /* In flow, but still the positioning box for the filter's search icon. It
    keeps its width while focused: widening would push the pickers aside. */
-.files-popout-titlebar:has(> .files-popout-titlebar__start) > label,
-.files-popout-titlebar:has(> .files-popout-titlebar__start) > label:focus-within {
+.files-popout-titlebar:has(> .files-popout-titlebar__start) > .files-popout-titlebar__filter,
+.files-popout-titlebar:has(> .files-popout-titlebar__start) > .files-popout-titlebar__filter:focus-within {
 	position: relative;
 	left: auto;
 	order: 1;
@@ -6193,7 +6175,7 @@ html[data-shell-linux] body > .files-popout-overlay {
 	padding-inline: var(--space-1);
 	pointer-events: none;
 	font-size: var(--font-size-sm);
-	line-height: 1;
+	line-height: 16px;
 }
 
 .browser-panel__annotation-status-dot {
@@ -6397,8 +6379,11 @@ html[data-shell-linux] body > .files-popout-overlay {
 	display: none;
 }
 
-/* With its close gone, the title does not fade out under it. */
-.browser-panel__tab-strip:has(> .browser-panel__tab:nth-child(8)) > .browser-panel__tab:not(:has([data-active])) [data-terminal-tab-frame] > button {
+/* With its close gone, the title does not fade out under it. The title is
+ * matched by its attribute, not as `button`: a bare tag after a `:has()` makes
+ * Chromium restyle every button under any changed node, which is the whole
+ * chat on each streamed row. */
+.browser-panel__tab-strip:has(> .browser-panel__tab:nth-child(8)) > .browser-panel__tab:not(:has([data-active])) [data-terminal-tab-frame] > [data-terminal-tab-select] {
 	mask-image: none;
 }
 
@@ -7708,7 +7693,7 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .sidebar-hidden .center-pane
  * instead of the panel swapping frames in one frame. */
 html[data-new-desktop-ui] {
 	/* SHELL_PANEL_DRAWER, the sidebar's slide under Interface v2. */
-	--ease-shell-panel: var(--duration-panel) var(--ease-drawer);
+	--ease-shell-panel: var(--duration-shell) var(--ease-drawer);
 }
 
 /* The animated top is a separate, non-inherited property that only the
@@ -8438,9 +8423,19 @@ html[data-new-desktop-ui] [role="menu"] :is([role="menuitem"], [role="menuitemch
  * ("Open in" and its apps), which names the row faster than its word. A
  * menu that lists apps keeps every row's icon, so "Copy path" lines up, and so
  * does one that marks itself with .menu-keeps-icons (the new chat's project
- * picker, whose avatars name each project). */
-html[data-new-desktop-ui] [role="menu"]:not(:has(> [role="menuitem"]:not([aria-haspopup]) > .open-target-icon), .menu-keeps-icons) .action-menu-item > svg:not(.ml-auto, .open-target-icon) {
-	display: none;
+ * picker, whose avatars name each project).
+ *
+ * The menu decides and its rows read the answer through a style query. A
+ * `:has()` on the menu with the icon as the matched element makes Chromium
+ * restyle every svg under any changed node, the whole chat on each streamed row. */
+html[data-new-desktop-ui] [role="menu"]:not(:has(> [role="menuitem"]:not([aria-haspopup]) > .open-target-icon), .menu-keeps-icons) {
+	--action-menu-icons: none;
+}
+
+@container style(--action-menu-icons: none) {
+	html[data-new-desktop-ui] [role="menu"] .action-menu-item > svg:not(.ml-auto, .open-target-icon) {
+		display: none;
+	}
 }
 
 /* A submenu row that opens a list of apps ("Open in") names no single app,
@@ -8913,7 +8908,7 @@ html[data-new-desktop-ui] [data-slot="dialog-content"]:has(> [data-dialog-x]) > 
 
 /* A bare dialog (title straight inside the content's 16px padding) keeps its
  * title clear of the ✕ too: 16px + 28px ends it at the ✕'s 44px. */
-html[data-new-desktop-ui] [data-slot="dialog-content"]:has(> [data-dialog-x]) > :is([data-slot="dialog-header"], [data-slot="dialog-title"]):not(.dialog-section-header) {
+html[data-new-desktop-ui] [data-slot="dialog-content"]:has(> [data-dialog-x]) > :is([data-dialog-header], [data-dialog-title]):not(.dialog-section-header) {
 	padding-right: 28px;
 }
 
@@ -8936,13 +8931,18 @@ html[data-new-desktop-ui] [data-dialog-layout="confirm"] {
 	width: min(400px, calc(100vw - 24px));
 }
 
+/* A confirm that carries reading material (release notes) gets more room. */
+html[data-new-desktop-ui] [data-dialog-layout="confirm"][data-dialog-size="wide"] {
+	width: min(520px, calc(100vw - 24px));
+}
+
 html[data-new-desktop-ui] [data-dialog-layout="confirm"] > [data-slot="dialog-header"] {
 	gap: 4px;
 	padding: 18px 20px 0;
 }
 
 /* Cancel closes a confirm, so it has no ✕; the title keeps the ✕'s room only when one is drawn. */
-html[data-new-desktop-ui] [data-dialog-layout="confirm"]:has(> [data-dialog-x]) > [data-slot="dialog-header"] {
+html[data-new-desktop-ui] [data-dialog-layout="confirm"]:has(> [data-dialog-x]) > [data-dialog-header] {
 	padding-right: 52px;
 }
 
@@ -8975,15 +8975,17 @@ html[data-new-desktop-ui] [data-slot="dialog-content"] .button-raised:not(.butto
 }
 
 /* Quick Details panel joins the Interface v2 overlay family: concentric corners
- * (R = r + d: 8px rows + 6px inner padding + 1px border = 15px), quiet 5%
- * foreground hairline, and lifted popover fill (6% lighter in translucent dark
- * so it stays above the darker centre plate). Docked mode drops the transient
- * shadow; floating mode keeps --shadow-popover. */
+ * (R = r + d: 8px rows + 6px inner padding + 1px border = 15px) and a quiet 5%
+ * foreground hairline. It is filled with the frame's colour (the left sidebar
+ * and top bar), so it reads as a piece of the shell resting on the darker
+ * centre panel. Docked mode drops the transient shadow; floating mode keeps
+ * --shadow-popover. */
 html[data-new-desktop-ui] [data-slot="quick-details-card"] {
 	--quick-details-radius: calc(var(--radius-overlay-row) + 1px + 6px);
 	border-color: color-mix(in oklab, var(--foreground) 5%, transparent);
-	/* Half way from the popover lift back to the page, so its text reads clearly. */
-	background-color: color-mix(in oklab, var(--popover) 50%, var(--background));
+	/* Opaque, the frame is --sidebar (the dark swap sets it on body; the centre
+	 * panel only swaps --background). */
+	background-color: var(--sidebar);
 	color: var(--popover-foreground);
 	box-shadow: var(--shadow-popover);
 }
@@ -8992,8 +8994,21 @@ html[data-new-desktop-ui] [data-slot="quick-details-card"][data-mode="docked"] {
 	box-shadow: none;
 }
 
+/* Translucent, the frame is the shell tint (75% of the sidebar, or of the
+ * canvas for named themes) over the vibrancy. The card can float over the
+ * chat, so it stays opaque: the same tint over a solid stand-in for the dark
+ * material (#444, measured from the frame), and the white-pushed sidebar in
+ * default light. */
 html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light"]) [data-slot="quick-details-card"] {
-	background-color: color-mix(in oklab, var(--ao-float-fill) 70%, black);
+	background-color: color-mix(in srgb, var(--sidebar) 75%, #444);
+}
+
+html[data-new-desktop-ui][data-window-translucent="true"][data-style-theme]:not([data-theme="light"]) [data-slot="quick-details-card"] {
+	background-color: color-mix(in srgb, var(--background) 75%, #444);
+}
+
+html[data-new-desktop-ui][data-window-translucent="true"][data-theme="light"]:not([data-style-theme]) [data-slot="quick-details-card"] {
+	background-color: color-mix(in srgb, var(--sidebar), white 75%);
 }
 
 html[data-new-desktop-ui] [data-slot="quick-details-card"] [data-quick-details-row] {

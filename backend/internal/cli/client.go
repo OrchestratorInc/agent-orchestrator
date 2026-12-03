@@ -15,10 +15,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
 )
 
 // commandTimeout bounds a mutating daemon call. Calls do real work (tmux
@@ -31,13 +31,17 @@ const commandTimeout = 2 * time.Minute
 // discards for keep-alive reuse without an unbounded read.
 const maxDrainedBodyBytes = 4 << 10
 
+const agentTokenEnv = "AO_TOKEN"
+
+type rawResponse struct{ body []byte }
+
+const maxRawResponseBytes = 64 << 20
+
 // apiError is the subset of the daemon's JSON error envelope the CLI surfaces.
 // RequestID is surfaced so a failed command can be correlated with daemon logs.
-// ErrorID is the 10-digit ID of the place and cause, when the daemon sent one.
 type apiError struct {
 	Message   string `json:"message"`
 	Code      string `json:"code"`
-	ErrorID   string `json:"errorId"`
 	RequestID string `json:"requestId"`
 }
 
@@ -87,18 +91,12 @@ func (e apiResponseError) Error() string {
 	return e.ErrorBody.String()
 }
 
-// String renders the envelope for the user:
-// "<message> (<code>) [error <grouped id>] [request <id>]", omitting whichever
-// parts the daemon left empty. The error ID is shown grouped, as
-// 1-418-0001-21, so it can be read aloud and quoted in a bug report; a value
-// that is not an error ID is not shown.
+// String renders the envelope for the user: "<message> (<code>) [request <id>]",
+// omitting whichever parts the daemon left empty.
 func (e apiError) String() string {
 	msg := e.Message
 	if e.Code != "" {
 		msg = fmt.Sprintf("%s (%s)", msg, e.Code)
-	}
-	if id, ok := errid.Parse(e.ErrorID); ok {
-		msg = fmt.Sprintf("%s [error %s]", msg, id.Display())
 	}
 	if e.RequestID != "" {
 		msg = fmt.Sprintf("%s [request %s]", msg, e.RequestID)
@@ -200,6 +198,13 @@ func (c *commandContext) doJSONPathWithHeadersAndTimeout(
 		_ = json.NewDecoder(resp.Body).Decode(&e)
 		return apiResponseError{StatusCode: resp.StatusCode, ErrorBody: e}
 	}
+	if raw, ok := out.(*rawResponse); ok {
+		raw.body, err = io.ReadAll(io.LimitReader(resp.Body, maxRawResponseBytes+1))
+		if err == nil && len(raw.body) > maxRawResponseBytes {
+			return fmt.Errorf("the response is over %d MiB; narrow the request", maxRawResponseBytes>>20)
+		}
+		return err
+	}
 	if out == nil {
 		// Explicitly bodyless call (telemetry/activity hooks, fire-and-forget
 		// posts). Drain only a bounded remainder so the connection can be
@@ -269,8 +274,8 @@ func (c *commandContext) sendToDaemon(ctx context.Context, method, path string, 
 	if err != nil {
 		return nil, err
 	}
-	if callerID := callerSession(); callerID != "" {
-		req.Header.Set(caller.Header, callerID)
+	if err := identifyCaller(req); err != nil {
+		return nil, err
 	}
 	if sideID := os.Getenv("AO_SIDE_CONVERSATION_ID"); sideID != "" {
 		req.Header.Set("X-AO-Side-Conversation", sideID)
@@ -445,6 +450,21 @@ func newJSONRequest(ctx context.Context, method, target string, payload []byte, 
 		req.Header.Set(name, value)
 	}
 	return req, nil
+}
+
+func identifyCaller(req *http.Request) error {
+	callerID := callerSession()
+	if raw := os.Getenv(agentTokenEnv); raw != "" && callerID == "" && req.Header.Get("Authorization") == "" {
+		token := strings.TrimSpace(raw)
+		if !strings.HasPrefix(token, access.TokenPrefix) {
+			return exitError{code: exitRefused, err: fmt.Errorf("%s is not an agent token: it must start with %s", agentTokenEnv, access.TokenPrefix)}
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	if callerID != "" {
+		req.Header.Set(caller.Header, callerID)
+	}
+	return nil
 }
 
 // callerSession is the agent session running this command, so the daemon can
