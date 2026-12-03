@@ -33,6 +33,7 @@ import { useApp } from "../lib/store";
 import { useCloud } from "../lib/cloud/CloudProvider";
 import { attachmentSizeLabel, cloudAttachmentLimit } from "../lib/cloud/attachments";
 import { connectedAgents } from "../lib/cloud/agents";
+import { keepCloudFileStart } from "../lib/cloud/fileStartDeps";
 import { CLOUD_HOST_ID, CLOUD_HOST_NAME, isCloudHost } from "../lib/cloud/mapping";
 import { cloudPlanBlock, cloudSessionBilled, planBlocksCloudSetup } from "../lib/cloud/plan";
 import { useCloudPlan } from "../lib/cloud/planStore";
@@ -320,6 +321,8 @@ function SpawnPage() {
 			? { ...draftOwner, hostId: restoredHostId.current }
 			: draftOwner;
 		draftSaver.schedule({ prompt, attachments, owner, selections: draftSelections, ...(current ? { request: current } : {}) });
+		// A Cloud start with files kept for this request id lives as long as the draft that can send it again.
+		if (current) keepCloudFileStart(current.id);
 	}, [accountKnown, attachments, draftOwner, draftRestored, draftSaver, draftSelections, prompt, selectedHostId]);
 	// Puts back what a restored draft had picked. The machine is picked once the
 	// list of machines is known (above); a model or agent picked stays picked.

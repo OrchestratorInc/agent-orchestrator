@@ -177,6 +177,8 @@ export type CloudFileStartStore = {
 	get(requestId: string): Promise<CloudFileStartAttempt | undefined>;
 	set(requestId: string, attempt: CloudFileStartAttempt): Promise<void>;
 	delete(requestId: string): Promise<void>;
+	/** Keeps an attempt that exists from aging out, while a draft still holds its request id. */
+	touch?(requestId: string): Promise<void>;
 };
 
 /** What starting a task with files needs from the platform; injected so this stays testable. */

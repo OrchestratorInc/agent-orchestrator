@@ -9,11 +9,15 @@ import type { CloudFileStartAttempt, CloudFileStartDeps, CloudFileStartStore } f
 
 const ATTEMPTS_KEY = "ao.cloud.fileStarts.v1";
 /**
- * As long as the spawn page keeps the draft that holds the request id: any
- * Start from a restored draft still finds its attempt and replays the same
- * keys, so it reaches the task it started instead of starting a second one.
+ * Longer than the spawn page keeps a draft. The page refreshes the attempt as
+ * it saves the draft that holds its request id (touch), so the attempt always
+ * outlives that draft: any Start from it finds the attempt and replays the
+ * same keys, reaching the task it started instead of starting a second one.
+ * The extra day covers the draft save's debounce and the refresh's throttle.
  */
-const ATTEMPT_TTL_MS = SPAWN_DRAFT_KEEP_MS;
+const ATTEMPT_TTL_MS = SPAWN_DRAFT_KEEP_MS + 24 * 60 * 60 * 1000;
+/** A refresh within this long of the last one writes nothing: a draft saves on every edit. */
+const TOUCH_EVERY_MS = 60 * 60 * 1000;
 /** The longest a retry waits for the app to come back before trying anyway. */
 const FOREGROUND_WAIT_MS = 10 * 60 * 1000;
 
@@ -41,12 +45,13 @@ async function readKept(storage: Pick<typeof AsyncStorage, "getItem">): Promise<
 export function storedFileStartAttempts(storage: Pick<typeof AsyncStorage, "getItem" | "setItem"> = AsyncStorage, now: () => number = Date.now): CloudFileStartStore {
 	// Writes go one after another, so two steps of one start never race.
 	let queue: Promise<unknown> = Promise.resolve();
-	const update = (change: (kept: Kept) => void) => {
+	// A change that returns false leaves storage as it is.
+	const update = (change: (kept: Kept) => boolean | void) => {
 		const next = queue.then(async () => {
 			const kept = await readKept(storage);
 			const cutoff = now() - ATTEMPT_TTL_MS;
 			for (const [id, attempt] of Object.entries(kept)) if (!(attempt.at > cutoff)) delete kept[id];
-			change(kept);
+			if (change(kept) === false) return;
 			await storage.setItem(ATTEMPTS_KEY, JSON.stringify(kept));
 		});
 		queue = next.catch(() => {});
@@ -62,7 +67,20 @@ export function storedFileStartAttempts(storage: Pick<typeof AsyncStorage, "getI
 		},
 		set: (id, attempt) => update((kept) => { kept[id] = { ...attempt, at: now() }; }),
 		delete: (id) => update((kept) => { delete kept[id]; }),
+		touch: (id) => update((kept) => {
+			const attempt = kept[id];
+			if (!attempt || now() - attempt.at < TOUCH_EVERY_MS) return false;
+			attempt.at = now();
+		}),
 	};
+}
+
+/**
+ * Called as the spawn page saves a draft that holds a request id: that
+ * request's start, if it has one, lives on with the draft. Never fails.
+ */
+export function keepCloudFileStart(requestId: string): void {
+	void phoneFileStartDeps.attempts?.touch?.(requestId).catch(() => {});
 }
 
 /** Resolves once the app is in the foreground, where iOS and Android let requests out. */

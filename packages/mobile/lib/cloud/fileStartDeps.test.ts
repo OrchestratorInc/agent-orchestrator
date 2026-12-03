@@ -15,6 +15,8 @@ vi.mock("@react-native-async-storage/async-storage", () => ({ default: { getItem
 import { SPAWN_DRAFT_KEEP_MS } from "../spawnDraftKeep";
 import { storedFileStartAttempts, whenAppActive } from "./fileStartDeps";
 
+const DAY = 24 * 60 * 60 * 1000;
+
 function memoryStorage() {
 	const items = new Map<string, string>();
 	return {
@@ -41,9 +43,9 @@ describe("Cloud starts with files kept on the phone", () => {
 		let now = 0;
 		const attempts = storedFileStartAttempts(storage, () => now);
 		await attempts.set("old", { key: "old:files:a" });
-		now = SPAWN_DRAFT_KEEP_MS - 1;
-		expect(await attempts.get("old")).toEqual({ key: "old:files:a" });
 		now = SPAWN_DRAFT_KEEP_MS;
+		expect(await attempts.get("old")).toEqual({ key: "old:files:a" });
+		now = SPAWN_DRAFT_KEEP_MS + DAY;
 		expect(await attempts.get("old")).toBeUndefined();
 		await attempts.set("new", { key: "new:files:a" });
 		expect(Object.keys(JSON.parse(storage.items.get("ao.cloud.fileStarts.v1")!))).toEqual(["new"]);
@@ -54,6 +56,40 @@ describe("Cloud starts with files kept on the phone", () => {
 		const attempts = storedFileStartAttempts(storage);
 		await Promise.all([attempts.set("a", { key: "a:1" }), attempts.set("b", { key: "b:1" }), attempts.delete("a")]);
 		expect(Object.keys(JSON.parse(storage.items.get("ao.cloud.fileStarts.v1")!))).toEqual(["b"]);
+	});
+
+	it("lives on while the draft holding its request id is saved again", async () => {
+		const storage = memoryStorage();
+		let now = 0;
+		const attempts = storedFileStartAttempts(storage, () => now);
+		await attempts.set("r", { key: "r:files:a" });
+		// The draft is saved again on day 6, so it can be restored until day 13.
+		now = 6 * DAY;
+		await attempts.touch!("r");
+		now = 12 * DAY;
+		expect(await attempts.get("r")).toEqual({ key: "r:files:a" });
+		// Without a refresh it would have gone after the draft's first week.
+		const untouched = storedFileStartAttempts(memoryStorage(), () => now);
+		now = 0;
+		await untouched.set("r", { key: "r:files:a" });
+		now = 12 * DAY;
+		expect(await untouched.get("r")).toBeUndefined();
+	});
+
+	it("refreshes at most hourly, and never makes an attempt that isn't there", async () => {
+		const storage = memoryStorage();
+		let now = 0;
+		const attempts = storedFileStartAttempts(storage, () => now);
+		await attempts.touch!("missing");
+		expect(storage.setItem).not.toHaveBeenCalled();
+		await attempts.set("r", { key: "r:files:a" });
+		now = 30 * 60 * 1000;
+		await attempts.touch!("r");
+		expect(storage.setItem).toHaveBeenCalledTimes(1);
+		now = 2 * 60 * 60 * 1000;
+		await attempts.touch!("r");
+		expect(storage.setItem).toHaveBeenCalledTimes(2);
+		expect(JSON.parse(storage.items.get("ao.cloud.fileStarts.v1")!).r.at).toBe(now);
 	});
 
 	it("fails a write when storage can't be read, instead of writing over every kept start", async () => {
