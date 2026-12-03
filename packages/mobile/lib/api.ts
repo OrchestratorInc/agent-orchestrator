@@ -55,7 +55,8 @@ export type DashboardPR = {
  * discarded it and re-derived its own grouping, which is how the two boards
  * came to disagree about the same session.
  */
-export const KANBAN_COLUMNS = ["building", "validating", "needs_review", "ready", "archive"] as const;
+// needs_review is only sent by daemons from before Ready to merge absorbed it.
+export const KANBAN_COLUMNS = ["building", "validating", "needs_attention", "needs_review", "ready", "finished", "archive"] as const;
 export type KanbanColumn = (typeof KANBAN_COLUMNS)[number];
 
 export function isKanbanColumn(value: string | null | undefined): value is KanbanColumn {

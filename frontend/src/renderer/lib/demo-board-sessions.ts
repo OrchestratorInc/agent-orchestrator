@@ -49,9 +49,9 @@ export function demoBoardSessions(workspaceId: string): WorkspaceSession[] {
 		{
 			...base,
 			branch: "ao/demo-review",
-			displayStatus: "Awaiting review",
+			displayStatus: "Needs approval",
 			id: "demo-needs-review",
-			kanbanColumn: "needs_review",
+			kanbanColumn: "ready",
 			prs: [
 				{
 					ci: "passing",

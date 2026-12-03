@@ -48,6 +48,10 @@ export function workerRowMarker(session: MarkerSession): WorkerRowMarker | null 
 	if (!display && (status === "ci_failed" || status === "changes_requested")) return "attention";
 
 	switch (kanbanColumnOf(session)) {
+		case "needs_attention":
+			// Failing CI or conflicts nobody is fixing, whatever the card says now.
+			return "attention";
+		// Only an older daemon sends needs_review.
 		case "needs_review":
 			// A draft is still the author's, and a PR waiting on its stack parent is
 			// waiting on another PR, so both stay quiet.
@@ -57,10 +61,14 @@ export function workerRowMarker(session: MarkerSession): WorkerRowMarker | null 
 			// AO's own review loop needs nothing from the user unless it failed.
 			return display === "Review failed" ? "review" : null;
 		case "ready":
+			// An older daemon leaves merged PRs here.
 			if (display ? display === "Merged" : status === "merged") return "merged";
-			return (display ? display === "Mergeable" || display === "Approved" : status === "mergeable" || status === "approved")
-				? "ready"
-				: null;
+			if (display ? display === "Mergeable" || display === "Approved" : status === "mergeable" || status === "approved") return "ready";
+			// Otherwise a person's approval is next, unless the PR is waiting on
+			// its stack parent.
+			return display === "Waiting on base PR" ? null : "review";
+		case "finished":
+			return "merged";
 		default:
 			return null;
 	}
