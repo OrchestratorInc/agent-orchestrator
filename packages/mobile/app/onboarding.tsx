@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useNavigation, useRouter } from "expo-router";
+import { useIsFocused, useNavigation, useRouter } from "expo-router";
 import { Alert, Image, StyleSheet, Text, View } from "react-native";
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withRepeat, withTiming, type SharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -35,6 +35,7 @@ export default function OnboardingScreen() {
 	const styles = useThemedStyles(makeStyles);
 	const router = useRouter();
 	const navigation = useNavigation();
+	const focused = useIsFocused();
 	const insets = useSafeAreaInsets();
 	const { reloadConfig } = useApp();
 	const { client: cloudClient } = useCloud();
@@ -58,11 +59,13 @@ export default function OnboardingScreen() {
 		mobileTelemetry()?.capture(MOBILE_EVENTS.onboardingStarted);
 	}, []);
 
-	// Keyed on the account alone: bringIn reads the latest state when it runs.
+	// Only while this screen is in front: under the scanner or the manual form,
+	// going on to the board would close the pairing under way. Back here, it
+	// carries on. bringIn reads the latest state when it runs.
 	useEffect(() => {
-		if (!signedInId || running.current || broughtIn.current === signedInId) return;
+		if (!focused || !signedInId || running.current || broughtIn.current === signedInId) return;
 		bringIn(loadAccount);
-	}, [signedInId]);
+	}, [focused, signedInId]);
 
 	// The same sign-in as Settings, which an unpaired phone can't reach: the
 	// account's machines come in and the first one opens the board. An account
@@ -87,7 +90,11 @@ export default function OnboardingScreen() {
 			broughtIn.current = account.id;
 			await syncAccountHosts(account);
 			await reloadConfig();
-			if ((await loadHosts()).length > 0 || await hasCloud()) {
+			const ready = (await loadHosts()).length > 0 || await hasCloud();
+			// Left for pairing meanwhile: that flow is not cut short, and coming
+			// back here finishes this.
+			if (!navigation.isFocused()) { broughtIn.current = null; return; }
+			if (ready) {
 				mobileTelemetry()?.capture(MOBILE_EVENTS.onboardingCompleted);
 				completeOnboarding(navigation);
 				return;
