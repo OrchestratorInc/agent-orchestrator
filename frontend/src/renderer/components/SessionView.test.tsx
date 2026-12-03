@@ -680,7 +680,7 @@ vi.mock("./SessionFileExplorer", () => ({
 	},
 }));
 vi.mock("./SessionFileWorkspace", () => ({
-	SessionFileWorkspace: ({ active, annotation, initialEditing, initialLine, initialMode, initialRequestKey, onInitialLineConsumed, path, previousPath, scope, split }: {
+	SessionFileWorkspace: ({ active, annotation, initialEditing, initialLine, initialMode, initialRequestKey, onInitialLineConsumed, path, previousPath, scope, source, split }: {
 		annotation: {
 			begin: (target: { path: string; scope: string; side: string; surface: string }) => void;
 			draftFor: (target: { path: string }) => string;
@@ -696,10 +696,11 @@ vi.mock("./SessionFileWorkspace", () => ({
 		path: string;
 		previousPath?: string;
 		scope?: string;
+		source?: { kind: string };
 		split: boolean;
 	}) => {
 		return (
-			<div data-active={String(active)} data-main-view-visible={String(useMainViewVisible())} data-previous-path={previousPath} data-editing={String(Boolean(initialEditing))} data-line={initialLine} data-mode={initialMode} data-request-key={initialRequestKey} data-split={String(split)} data-testid="session-file-workspace">
+			<div data-active={String(active)} data-main-view-visible={String(useMainViewVisible())} data-previous-path={previousPath} data-editing={String(Boolean(initialEditing))} data-line={initialLine} data-mode={initialMode} data-request-key={initialRequestKey} data-source={source?.kind ?? ""} data-split={String(split)} data-testid="session-file-workspace">
 				{path}
 				{initialLine != null ? <button onClick={() => onInitialLineConsumed?.(path, initialRequestKey ?? 0)} type="button">consume initial line</button> : null}
 				<button onClick={() => annotation.begin({ path, scope: scope ?? "combined", side: "file", surface: "focused" })} type="button">header feedback</button>
@@ -790,11 +791,15 @@ vi.mock("./DeviceRevealWatcher", () => ({
 		return null;
 	},
 }));
-vi.mock("./SessionInspector", () => ({
+vi.mock("./SessionInspector", async () => {
+	const { createContext, useContext } = await import("react");
+	const InspectorPanelVisibleContext = createContext(true);
+	return {
+	InspectorPanelVisibleContext,
 	SessionInspector: ({
 		artifactRequest,
 		filesView,
-		isInspectorVisible = true,
+		isInspectorVisible: isInspectorVisibleProp,
 		onArtifactRequestConsumed,
 		onOpenArtifact,
 		onOpenFiles,
@@ -818,6 +823,8 @@ vi.mock("./SessionInspector", () => ({
 		onWorkerMessageSent?: () => void;
 		view?: string;
 	}) => {
+		const panelVisible = useContext(InspectorPanelVisibleContext);
+		const isInspectorVisible = isInspectorVisibleProp ?? panelVisible;
 		inspectorVisibilityRenders.push(isInspectorVisible);
 		return (
 			<div>
@@ -864,7 +871,8 @@ vi.mock("./SessionInspector", () => ({
 			</div>
 		);
 	},
-}));
+	};
+});
 vi.mock("../lib/shell-context", async (importOriginal) => ({
 	...await importOriginal<typeof import("../lib/shell-context")>(),
 	useShell: () => ({ daemonStatus: { state: "ready" } }),
@@ -1088,6 +1096,7 @@ describe("SessionView", () => {
 			activeShellTerminalHandleId: null,
 			developerMode: false,
 			prView: false,
+			modularSidebar: false,
 			workspaceFileOpenRequest: null,
 			// Opening a session leaves the inspector closed (covered by the
 			// "keeps the inspector closed" test); most tests here exercise the
@@ -1098,6 +1107,7 @@ describe("SessionView", () => {
 				"sess-cross-project": { isOpen: true, view: "summary" },
 			},
 			isSidebarOpen: true,
+			isQuickDetailsOpen: true,
 			visibleTerminalKindBySession: {},
 		});
 		useTerminalResetStore.setState({ baselineEpoch: {}, nonces: {}, reconnecting: {} });
@@ -2775,6 +2785,30 @@ describe("SessionView", () => {
 		expect(document.querySelector("[data-cloud-lifecycle-stage=paused]")).not.toBeInTheDocument();
 	});
 
+	it("badges a waking Freestyle Chat session that is waiting on its sandbox provider", () => {
+		const session = workerSession("sess-2");
+		session.mode = "chat";
+		session.runtimeConnected = false;
+		session.cloud = {
+			orgId: "cloud-org",
+			sandboxProvider: "freestyle",
+			desiredState: "running",
+			observedState: "stopped",
+			runtimeState: "stopped",
+			startupError: { code: "provider_unavailable", message: "Waiting on the sandbox provider.", at: "2026-11-28T13:00:00Z" },
+		};
+
+		const view = render(<SessionView sessionId="sess-2" />);
+		expect(screen.queryByTestId("cloud-session-loader-screen")).not.toBeInTheDocument();
+		expect(screen.getByRole("status")).toHaveAttribute("data-cloud-lifecycle-stage", "waiting_on_provider");
+		expect(screen.getByRole("status")).toHaveTextContent("Waiting on the sandbox provider");
+
+		// The provider answers and the session moves on: the badge goes.
+		session.cloud = { ...session.cloud, observedState: "bootstrapping", runtimeState: "bootstrapping", startupError: undefined };
+		view.rerender(<SessionView sessionId="sess-2" />);
+		expect(document.querySelector("[data-cloud-lifecycle-stage=waiting_on_provider]")).not.toBeInTheDocument();
+	});
+
 	it("keeps a restored Coder Chat session's loader while its workspace comes back", () => {
 		const session = workerSession("sess-2");
 		session.mode = "chat";
@@ -2988,6 +3022,30 @@ describe("SessionView", () => {
 				`${startupError.message} Orchestrator is still retrying.`,
 			);
 			expect(screen.queryByTestId("cloud-session-startup-error")).not.toBeInTheDocument();
+		});
+
+		// The control plane says it is waiting on the sandbox provider (an
+		// outage) and still retrying: the session says so in the app's words,
+		// with nothing that looks failed and no Retry to click again.
+		it("shows a provider outage as waiting on the sandbox provider, not as failed", () => {
+			const providerWait = { code: "provider_unavailable", message: "Waiting on the sandbox provider, which isn't responding right now.", at: "2026-11-28T13:00:00Z" };
+			failedCloudSession({ runtimeState: "restoring", observedState: "restoring", startupError: providerWait });
+			render(<SessionView sessionId="sess-2" />);
+			expect(screen.getByTestId("cloud-session-loader-screen")).toBeInTheDocument();
+			expect(screen.getByTestId("cloud-session-startup-note")).toHaveTextContent(
+				"Waiting on the sandbox provider. Orchestrator is still retrying.",
+			);
+			expect(screen.queryByTestId("cloud-session-startup-error")).not.toBeInTheDocument();
+			expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+		});
+
+		it("names the provider when AO stopped waiting on it", () => {
+			const parked = { code: "provider_unavailable", message: "The sandbox provider didn't respond for 10 minutes.", at: "2026-11-28T13:10:00Z" };
+			failedCloudSession({ runtimeState: "terminated", startupError: parked });
+			render(<SessionView sessionId="sess-2" />);
+			const errorState = screen.getByTestId("cloud-session-startup-error");
+			expect(within(errorState).getByRole("heading", { name: "The sandbox provider didn't respond" })).toBeInTheDocument();
+			expect(within(errorState).getByRole("button", { name: "Retry" })).toBeInTheDocument();
 		});
 
 		it("never leaves an ended cloud session blank without a startup reason", () => {
@@ -5482,6 +5540,20 @@ describe("SessionView", () => {
 		},
 	);
 
+	it("opens the inspector on the left sidebar's drawer slide under Interface v2", () => {
+		const { developerMode, newDesktopUi } = useUiStore.getState();
+		useUiStore.setState({ developerMode: true, newDesktopUi: true });
+		try {
+			render(<SessionView sessionId="sess-1" />);
+			expect(screen.getByTestId("panel-group")).toHaveStyle({
+				"--session-inspector-motion-duration": "var(--duration-panel)",
+				"--session-inspector-motion-easing": "var(--ease-drawer)",
+			});
+		} finally {
+			useUiStore.setState({ developerMode, newDesktopUi });
+		}
+	});
+
 	it("opens the inspector with the shared sidebar spring tokens", () => {
 		render(<SessionView sessionId="sess-1" />);
 
@@ -5511,6 +5583,48 @@ describe("SessionView", () => {
 		expect(inspectorOpen("sess-1")).toBe(true);
 		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-state", "expanded");
 		expect(inspectorButton()).toHaveAttribute("data-view", "summary");
+	});
+
+	it("hides quick details when the Modular sidebar Developer mode option is off, and hides the trigger while the right sidebar is open when enabled", () => {
+		useUiStore.setState({ developerMode: false, modularSidebar: false, inspectorSessions: {} });
+		render(<SessionView sessionId="sess-1" />);
+
+		expect(screen.queryByTestId("quick-details-trigger")).not.toBeInTheDocument();
+		expect(screen.queryByTestId("panel-quick-details")).not.toBeInTheDocument();
+
+		act(() => useUiStore.setState({ developerMode: true, modularSidebar: true }));
+
+		const quickDetailsButton = screen.getByTestId("quick-details-trigger");
+		expect(quickDetailsButton).toBeInTheDocument();
+		// Global quick details starts open by default for every session whose right sidebar is closed.
+		expect(screen.getByTestId("panel-quick-details")).toHaveAttribute("data-state", "expanded");
+
+		// Toggling closes and reopens quick details globally with the standalone slide transition.
+		fireEvent.click(quickDetailsButton);
+		expect(useUiStore.getState().isQuickDetailsOpen).toBe(false);
+		expect(screen.getByTestId("panel-quick-details")).toHaveAttribute("data-state", "collapsed");
+		expect(screen.getByTestId("panel-quick-details")).toHaveAttribute("data-transition", "slide");
+
+		fireEvent.click(quickDetailsButton);
+		expect(useUiStore.getState().isQuickDetailsOpen).toBe(true);
+		expect(screen.getByTestId("panel-quick-details")).toHaveAttribute("data-state", "expanded");
+		expect(screen.getByTestId("panel-quick-details")).toHaveAttribute("data-transition", "slide");
+
+		act(() => appShortcutBus.emit({ id: "toggle-inspector" }));
+
+		expect(inspectorOpen("sess-1")).toBe(true);
+		expect(useUiStore.getState().isQuickDetailsOpen).toBe(true);
+		expect(screen.queryByTestId("quick-details-trigger")).not.toBeInTheDocument();
+		expect(screen.getByTestId("panel-quick-details")).toHaveAttribute("data-state", "collapsed");
+		expect(screen.getByTestId("panel-quick-details")).toHaveAttribute("data-transition", "handover");
+
+		act(() => appShortcutBus.emit({ id: "toggle-inspector" }));
+
+		expect(inspectorOpen("sess-1")).toBe(false);
+		expect(useUiStore.getState().isQuickDetailsOpen).toBe(true);
+		expect(screen.getByTestId("quick-details-trigger")).toBeInTheDocument();
+		expect(screen.getByTestId("panel-quick-details")).toHaveAttribute("data-state", "expanded");
+		expect(screen.getByTestId("panel-quick-details")).toHaveAttribute("data-transition", "handover");
 	});
 
 	it("treats a merged terminated session as terminated for Browser preview", () => {
@@ -5576,6 +5690,19 @@ describe("SessionView", () => {
 		const openingRenders = inspectorVisibilityRenders.slice(renderCountBeforeOpening);
 		expect(openingRenders.length).toBeGreaterThan(0);
 		expect(openingRenders).not.toContain(false);
+	});
+
+	it("starts closing the inspector without re-rendering the session view or its content", () => {
+		render(<SessionView sessionId="sess-1" />);
+		const rendersBeforeToggle = inspectorVisibilityRenders.length;
+
+		act(() => useUiStore.getState().setInspectorOpen("sess-1", false));
+
+		// The rail's host and the top bar button follow the store; the inspector
+		// (not memoized in this mock) only re-renders once the slide settles.
+		expect(inspectorVisibilityRenders).toHaveLength(rendersBeforeToggle);
+		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-state", "collapsed");
+		expect(screen.getByRole("button", { name: "Open inspector panel" })).toHaveAttribute("aria-pressed", "false");
 	});
 
 	it("does not rerender the memoized chat surface when the inspector toggles", () => {
@@ -5828,6 +5955,7 @@ describe("SessionView", () => {
 	it("keeps session chrome expanded when Browser is active", () => {
 		useUiStore.setState({
 			isSidebarOpen: true,
+			isQuickDetailsOpen: true,
 			inspectorSessions: { "sess-1": { initialized: true, isOpen: true, view: "browser" } },
 		});
 
@@ -6167,6 +6295,17 @@ describe("SessionView", () => {
 		render(<SessionView sessionId="sess-orch" />);
 		fireEvent.click(screen.getByRole("button", { name: "open chat absolute path" }));
 		expect(await screen.findByTestId("session-file-workspace")).toHaveTextContent("/Users/me/worktrees/s/src/App.tsx");
+	});
+
+	it("opens an absolute chat path to a session memory file in the center file workspace", async () => {
+		mockAbsolutePathLookup({ data: { sessionId: "sess-orch", kind: "memory", path: "no-artifacts-use-repo.md" }, error: undefined });
+		workerSession("sess-orch").mode = "chat";
+		render(<SessionView sessionId="sess-orch" />);
+		fireEvent.click(screen.getByRole("button", { name: "open chat absolute path" }));
+		const workspace = await screen.findByTestId("session-file-workspace");
+		expect(workspace).toHaveTextContent("no-artifacts-use-repo.md");
+		expect(workspace).toHaveAttribute("data-mode", "file");
+		expect(workspace).toHaveAttribute("data-source", "memory");
 	});
 
 	it("does not guess from the file list when the daemon cannot resolve an absolute chat path", async () => {

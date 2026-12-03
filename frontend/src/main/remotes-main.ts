@@ -8,6 +8,7 @@ import { findRemote, removeSavedRemote, toHostViews, updateSavedRemote } from ".
 import type { RemoteRegistry } from "./remote-registry";
 import { ACCOUNT_TOKEN, DEVICE_TOKEN_PREFIX, addRemote, holdsAccountToken, holdsPairingPassword, readRemotes, updateRemote, type RemoteChanges, type RemoteEntry } from "./remotes-store";
 import { captureMainError, ExpectedIpcError } from "./main-error-capture";
+import { isUnreachableFetchError } from "./network-unreachable";
 
 // An isolated desktop run must not read or write the real user's credentials.
 // Without an override, keep the existing ~/.ao location.
@@ -297,7 +298,9 @@ export function registerRemotesIpc(
 				? await Promise.race([pending, new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }))])
 				: await pending;
 		} catch (error) {
-			if (error instanceof ExpectedIpcError) throw error;
+			// The Cloud proxy rejects a dropped connection as an expected error with
+			// fetch's own text; this sync says it in its own words instead.
+			if (error instanceof ExpectedIpcError && !isUnreachableFetchError(error.cause)) throw error;
 			throw new ExpectedIpcError("Orchestrator Cloud did not answer the host sync.");
 		}
 		if (response.status >= 300) throw new ExpectedIpcError(`Orchestrator Cloud host sync failed (${response.status}).`);

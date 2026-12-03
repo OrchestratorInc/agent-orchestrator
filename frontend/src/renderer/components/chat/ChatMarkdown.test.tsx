@@ -229,6 +229,25 @@ describe("ChatMarkdown", () => {
 		expect(screen.getByText("--resume").closest("button")).toBeNull();
 	});
 
+	it("keeps shell commands mentioning workspace files as plain wrapping inline code", () => {
+		const command = "vitest run src/renderer/components/chat/SessionChatSurface.test.tsx src/renderer/components/chat/ChatWorkspace.test.tsx";
+		renderWithLinkHandler(
+			`- \`${command}\``,
+			vi.fn(),
+			[
+				"frontend/src/renderer/components/chat/SessionChatSurface.test.tsx",
+				"frontend/src/renderer/components/chat/ChatWorkspace.test.tsx",
+			],
+			vi.fn(),
+		);
+
+		const code = screen.getByText(command);
+		expect(code.tagName).toBe("CODE");
+		expect(code.closest("button")).toBeNull();
+		expect(code).toHaveClass("text-markdown-code", "[overflow-wrap:anywhere]");
+		expect(document.querySelector("[data-file-icon]")).toBeNull();
+	});
+
 	it("shows an openable file with its Files-tree icon and leaves code names plain", () => {
 		renderWithLinkHandler("Open `backend/service.go:42` but keep `--resume` as code.", vi.fn(), ["backend/service.go"], vi.fn());
 

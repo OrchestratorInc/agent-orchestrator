@@ -395,6 +395,10 @@ func (m *Manager) reviewDoneMessage(ctx context.Context, run domain.ReviewRun) (
 	return msg, true, nil
 }
 
+// formatReviewDoneNotice writes the fixed line format that the chat renderer parses
+// in frontend/src/renderer/components/chat/AutomationMessage.tsx (readReviewDone).
+// Update that parser alongside any new or changed fields here (and in reviewDoneMessage)
+// so notices do not fall back to the raw automation card.
 func formatReviewDoneNotice(run domain.ReviewRun) string {
 	var msg strings.Builder
 	fmt.Fprintf(&msg, "AO review done: %s\nPR: %s\nReviewed commit: %s\nRun: %s", reviewDoneVerdict(run), domain.SanitizeControlChars(run.PRURL), domain.SanitizeControlChars(run.TargetSHA), run.ID)
