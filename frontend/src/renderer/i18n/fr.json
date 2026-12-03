@@ -6355,7 +6355,9 @@
 	"standalone.placement.question": "Où cet agent doit-il s'exécuter ?",
 	"standalone.placement.localDesc": "S'exécute ici, dans votre bloc-notes",
 	"standalone.placement.cloudDesc": "Un bac à sable hébergé, sans dépôt",
-	"createProject.cloudStartStandaloneAgent": "Démarrer plutôt un agent autonome",
 	"newTask.cloudStandaloneSignedOut": "Connectez-vous à AO Cloud pour démarrer un agent autonome dans le cloud.",
-	"newTask.cloudStandaloneUnavailable": "AO Cloud ne propose pas encore d'agents autonomes pour votre organisation."
+	"newTask.cloudStandaloneUnavailable": "AO Cloud ne propose pas encore d'agents autonomes pour votre organisation.",
+	"createProject.cloudKindAgent": "Agent autonome",
+	"createProject.cloudStandaloneAgentHint": "Un agent dans un bac à sable hébergé, sans projet ni dépôt. Ensuite, vous choisissez son agent et son modèle et écrivez son premier prompt.",
+	"createProject.cloudStandaloneAgentStart": "Continuer"
 }

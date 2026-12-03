@@ -6164,7 +6164,9 @@
 	"standalone.placement.question": "このエージェントをどこで実行しますか？",
 	"standalone.placement.localDesc": "このコンピューターのスクラッチパッドで実行",
 	"standalone.placement.cloudDesc": "ホスト型サンドボックス。リポジトリは不要",
-	"createProject.cloudStartStandaloneAgent": "代わりにスタンドアロンエージェントを開始",
 	"newTask.cloudStandaloneSignedOut": "Cloud のスタンドアロンエージェントを開始するには AO Cloud にサインインしてください。",
-	"newTask.cloudStandaloneUnavailable": "AO Cloud はまだこの組織でスタンドアロンエージェントを提供していません。"
+	"newTask.cloudStandaloneUnavailable": "AO Cloud はまだこの組織でスタンドアロンエージェントを提供していません。",
+	"createProject.cloudKindAgent": "スタンドアロンエージェント",
+	"createProject.cloudStandaloneAgentHint": "プロジェクトやリポジトリなしで、ホスト型サンドボックスで動く1つのエージェント。次にエージェントとモデルを選び、最初のプロンプトを書きます。",
+	"createProject.cloudStandaloneAgentStart": "続ける"
 }

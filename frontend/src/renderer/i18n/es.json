@@ -6355,7 +6355,9 @@
 	"standalone.placement.question": "¿Dónde debe ejecutarse este agente?",
 	"standalone.placement.localDesc": "Se ejecuta aquí, en tu bloc de notas",
 	"standalone.placement.cloudDesc": "Un sandbox alojado, sin repositorio",
-	"createProject.cloudStartStandaloneAgent": "Iniciar un agente independiente",
 	"newTask.cloudStandaloneSignedOut": "Inicia sesión en AO Cloud para iniciar un agente independiente en la nube.",
-	"newTask.cloudStandaloneUnavailable": "AO Cloud aún no ofrece agentes independientes para tu organización."
+	"newTask.cloudStandaloneUnavailable": "AO Cloud aún no ofrece agentes independientes para tu organización.",
+	"createProject.cloudKindAgent": "Agente independiente",
+	"createProject.cloudStandaloneAgentHint": "Un agente en un sandbox alojado, sin proyecto ni repositorio. Después eliges su agente y modelo y escribes su primer prompt.",
+	"createProject.cloudStandaloneAgentStart": "Continuar"
 }

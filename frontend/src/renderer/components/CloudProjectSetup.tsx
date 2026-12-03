@@ -574,17 +574,21 @@ export function useMountedRef() {
 	return mounted;
 }
 
-/** What a new cloud project is: one main repository (and more beside it), or a workspace. */
-export type CloudCreateKind = "project" | "workspace";
+/**
+ * What to create in the cloud: a project with one main repository (and more
+ * beside it), a workspace, or a standalone agent (one session, no project).
+ */
+export type CloudCreateKind = "project" | "workspace" | "agent";
 
-/** Switches the cloud creation card between a project and a workspace. */
-export function CloudCreateKindTabs({ value, onChange, disabled }: { value: CloudCreateKind; onChange: (kind: CloudCreateKind) => void; disabled?: boolean }) {
+/** Switches the cloud creation card between a project, a workspace and, where offered, a standalone agent. */
+export function CloudCreateKindTabs({ value, onChange, disabled, offerAgent = false }: { value: CloudCreateKind; onChange: (kind: CloudCreateKind) => void; disabled?: boolean; offerAgent?: boolean }) {
 	const { t } = useTranslation();
 	return (
 		<Tabs value={value} onValueChange={(next) => onChange(next as CloudCreateKind)}>
 			<TabsList aria-label={t("createProject.cloudKind", { defaultValue: "What to create" })}>
 				<TabsTrigger value="project" disabled={disabled}>{t("createProject.cloudKindProject", { defaultValue: "Project" })}</TabsTrigger>
 				<TabsTrigger value="workspace" disabled={disabled}>{t("createProject.cloudKindWorkspace", { defaultValue: "Workspace" })}</TabsTrigger>
+				{offerAgent ? <TabsTrigger value="agent" disabled={disabled}>{t("createProject.cloudKindAgent")}</TabsTrigger> : null}
 			</TabsList>
 		</Tabs>
 	);

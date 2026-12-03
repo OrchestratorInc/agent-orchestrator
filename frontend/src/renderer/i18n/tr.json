@@ -6144,7 +6144,9 @@
 	"standalone.placement.question": "Bu aracı nerede çalışsın?",
 	"standalone.placement.localDesc": "Burada, karalama defterinizde çalışır",
 	"standalone.placement.cloudDesc": "Barındırılan bir sandbox, depo gerekmez",
-	"createProject.cloudStartStandaloneAgent": "Bunun yerine bağımsız bir aracı başlat",
 	"newTask.cloudStandaloneSignedOut": "Bağımsız bir Cloud aracısı başlatmak için AO Cloud'da oturum açın.",
-	"newTask.cloudStandaloneUnavailable": "AO Cloud henüz kuruluşunuz için bağımsız aracılar sunmuyor."
+	"newTask.cloudStandaloneUnavailable": "AO Cloud henüz kuruluşunuz için bağımsız aracılar sunmuyor.",
+	"createProject.cloudKindAgent": "Bağımsız aracı",
+	"createProject.cloudStandaloneAgentHint": "Proje veya depo olmadan, barındırılan bir sandbox'ta tek bir aracı. Sonra aracısını ve modelini seçip ilk istemini yazarsınız.",
+	"createProject.cloudStandaloneAgentStart": "Devam"
 }

@@ -3378,7 +3378,7 @@ describe("CreateProjectFlow project import validation", () => {
 		expect(useSidebarOrderStore.getState().projectOrder).toEqual(["cp-standalone", "existing-b", "existing-a"]);
 	});
 
-	it("offers a Cloud standalone agent beside a project without a repository, where the offering starts them", async () => {
+	it("offers a Cloud standalone agent as a choice beside project and workspace, where the offering starts them", async () => {
 		cloudMocks.cloudEnabled = true;
 		cloudMocks.sessionStatus = "authenticated";
 		cloudMocks.features = ["standalone_agents"];
@@ -3390,8 +3390,10 @@ describe("CreateProjectFlow project import validation", () => {
 			{ wrapper: CloudTestProviders },
 		);
 		await user.click(screen.getByRole("button", { name: "Cloud" }));
-		await user.click(await screen.findByRole("button", { name: "Start without a repo" }));
-		await user.click(screen.getByRole("button", { name: "Start a standalone agent instead" }));
+		await user.click(await screen.findByRole("tab", { name: "Standalone agent" }));
+		expect(screen.getByRole("heading", { name: "Start a standalone agent" })).toBeInTheDocument();
+		expect(onCreateCloudStandaloneAgent).not.toHaveBeenCalled();
+		await user.click(screen.getByRole("button", { name: "Continue" }));
 		expect(onCreateCloudStandaloneAgent).toHaveBeenCalledOnce();
 		expect(onCreateStandaloneAgent).not.toHaveBeenCalled();
 		expect(cloudMocks.createStandaloneProject).not.toHaveBeenCalled();
@@ -3406,8 +3408,8 @@ describe("CreateProjectFlow project import validation", () => {
 			{ wrapper: CloudTestProviders },
 		);
 		await user.click(screen.getByRole("button", { name: "Cloud" }));
-		await user.click(await screen.findByRole("button", { name: "Start without a repo" }));
-		expect(screen.queryByRole("button", { name: "Start a standalone agent instead" })).not.toBeInTheDocument();
+		expect(await screen.findByRole("tab", { name: "Workspace" })).toBeInTheDocument();
+		expect(screen.queryByRole("tab", { name: "Standalone agent" })).not.toBeInTheDocument();
 	});
 
 	it("does not offer additional coder session repositories in the Coder dev-kit rows", async () => {
