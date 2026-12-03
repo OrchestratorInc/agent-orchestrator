@@ -8975,15 +8975,17 @@ html[data-new-desktop-ui] [data-slot="dialog-content"] .button-raised:not(.butto
 }
 
 /* Quick Details panel joins the Interface v2 overlay family: concentric corners
- * (R = r + d: 8px rows + 6px inner padding + 1px border = 15px), quiet 5%
- * foreground hairline, and lifted popover fill (6% lighter in translucent dark
- * so it stays above the darker centre plate). Docked mode drops the transient
- * shadow; floating mode keeps --shadow-popover. */
+ * (R = r + d: 8px rows + 6px inner padding + 1px border = 15px) and a quiet 5%
+ * foreground hairline. It is filled with the frame's colour (the left sidebar
+ * and top bar), so it reads as a piece of the shell resting on the darker
+ * centre panel. Docked mode drops the transient shadow; floating mode keeps
+ * --shadow-popover. */
 html[data-new-desktop-ui] [data-slot="quick-details-card"] {
 	--quick-details-radius: calc(var(--radius-overlay-row) + 1px + 6px);
 	border-color: color-mix(in oklab, var(--foreground) 5%, transparent);
-	/* Half way from the popover lift back to the page, so its text reads clearly. */
-	background-color: color-mix(in oklab, var(--popover) 50%, var(--background));
+	/* Opaque, the frame is --sidebar (the dark swap sets it on body; the centre
+	 * panel only swaps --background). */
+	background-color: var(--sidebar);
 	color: var(--popover-foreground);
 	box-shadow: var(--shadow-popover);
 }
@@ -8992,8 +8994,21 @@ html[data-new-desktop-ui] [data-slot="quick-details-card"][data-mode="docked"] {
 	box-shadow: none;
 }
 
+/* Translucent, the frame is the shell tint (75% of the sidebar, or of the
+ * canvas for named themes) over the vibrancy. The card can float over the
+ * chat, so it stays opaque: the same tint over a solid stand-in for the dark
+ * material (#444, measured from the frame), and the white-pushed sidebar in
+ * default light. */
 html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light"]) [data-slot="quick-details-card"] {
-	background-color: color-mix(in oklab, var(--ao-float-fill) 70%, black);
+	background-color: color-mix(in srgb, var(--sidebar) 75%, #444);
+}
+
+html[data-new-desktop-ui][data-window-translucent="true"][data-style-theme]:not([data-theme="light"]) [data-slot="quick-details-card"] {
+	background-color: color-mix(in srgb, var(--background) 75%, #444);
+}
+
+html[data-new-desktop-ui][data-window-translucent="true"][data-theme="light"]:not([data-style-theme]) [data-slot="quick-details-card"] {
+	background-color: color-mix(in srgb, var(--sidebar), white 75%);
 }
 
 html[data-new-desktop-ui] [data-slot="quick-details-card"] [data-quick-details-row] {
