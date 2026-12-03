@@ -276,7 +276,10 @@ async function startChatWithFiles<Body extends CreateCloudStandaloneAgentInput, 
 	create: (body: Body, idempotencyKey: string) => Promise<Created>,
 ): Promise<Created> {
 	const { files } = start;
-	// Final refusals: nothing is left behind, so the page starts the next try under a new request id.
+	// A refusal (a 4xx) tells the page nothing was left behind, so its next Start
+	// goes under a new request id. A failure that may have left a task behind
+	// leaves as CloudTaskFilesUncertainError, with no status: the page keeps the
+	// id, and its next Start reaches that task.
 	const refuse = (message: string) => new CloudError(message, { status: 400, code: "CLOUD_ATTACHMENTS_REFUSED" });
 	const deps = context.files;
 	const limit = cloudAttachmentLimit(context.org);
@@ -334,7 +337,8 @@ async function startChatWithFiles<Body extends CreateCloudStandaloneAgentInput, 
 			// later Start replays this create rather than making a second one. So is a
 			// conflict's, which means a session exists under this key.
 			const refused = cause instanceof CloudError && !transientCloudFailure(cause) && cause.status >= 400 && cause.status < 500;
-			if (refused && !createMayHaveLanded && !idempotencyConflict(cause)) await settle();
+			if (refused && createMayHaveLanded && !idempotencyConflict(cause)) throw new CloudTaskFilesUncertainError(cloudErrorMessage(cause));
+			if (refused && !idempotencyConflict(cause)) await settle();
 			throw cause;
 		}
 		const sessionId = created.session.id;

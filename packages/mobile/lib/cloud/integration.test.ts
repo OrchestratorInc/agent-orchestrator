@@ -460,13 +460,19 @@ describe("board actions on cloud rows", () => {
 				.mockRejectedValueOnce(new CloudAuthError("expired", { status: 401 }));
 			const deps = fileDeps();
 			const client = fileClient({ createSession });
-			await expect(spawnCloudWorker(fileContext(client, { files: deps }), { projectId: "p1", harness: "codex", attachments: files, clientRequestId: "c" })).rejects.toThrow();
+			// No status, on the error or its cause: the page keeps the request id, so its next Start reaches this attempt.
+			const statusOf = (error: unknown) => (error as { status?: number }).status ?? ((error as { cause?: { status?: number } }).cause)?.status;
+			const error = await spawnCloudWorker(fileContext(client, { files: deps }), { projectId: "p1", harness: "codex", attachments: files, clientRequestId: "c" }).catch((cause: unknown) => cause);
+			expect(error).toBeInstanceOf(CloudTaskFilesUncertainError);
+			expect(statusOf(error)).toBeUndefined();
 			const kept = await deps.attempts!.get("c");
 			expect(kept?.key).toBe(createSession.mock.calls[0][2]);
 
 			// A later Start whose create is refused still keeps it: the earlier one may have landed.
 			createSession.mockRejectedValueOnce(new CloudError("No", { status: 403 }));
-			await expect(spawnCloudWorker(fileContext(client, { files: deps }), { projectId: "p1", harness: "codex", attachments: files, clientRequestId: "c" })).rejects.toThrow();
+			const later = await spawnCloudWorker(fileContext(client, { files: deps }), { projectId: "p1", harness: "codex", attachments: files, clientRequestId: "c" }).catch((cause: unknown) => cause);
+			expect(later).toBeInstanceOf(CloudTaskFilesUncertainError);
+			expect(statusOf(later)).toBeUndefined();
 			expect((await deps.attempts!.get("c"))?.key).toBe(kept?.key);
 			expect(client.deleteSession).not.toHaveBeenCalled();
 		});
