@@ -110,6 +110,9 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			if opts.review && opts.claimPR == "" {
 				return usageError{fmt.Errorf("--review requires --claim-pr")}
 			}
+			if opts.review && opts.kind != "" && opts.kind != "worker" {
+				return usageError{fmt.Errorf("--review sessions must be workers; --kind orchestrator is not supported with --review")}
+			}
 			name := strings.TrimSpace(opts.name)
 			if name == "" {
 				return usageError{fmt.Errorf("--name is required")}
@@ -179,7 +182,19 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			reviewerHarnessMatches := false
 			if reviewer != nil {
 				pinned := strings.TrimSpace(reviewer.Harness)
-				reviewerHarnessMatches = pinned == "" || pinned == opts.harness
+				// An empty pinned harness in the config must NOT match every harness
+				// the caller passes; it means "whatever the resolver chose", which is
+				// opts.harness after resolveSpawnHarness ran. Only treat it as a match
+				// when the resolver already resolved the reviewer's own harness from the
+				// config (i.e. no explicit --agent was passed that overrides the reviewer).
+				if pinned == "" {
+					// Empty config harness: match only when the caller did not force a
+					// different agent (the resolved harness came from the reviewer config).
+					explicit := strings.TrimSpace(opts.harness) // already resolved
+					reviewerHarnessMatches = explicit == "" || explicit == resolveSpawnHarness("", "reviewer", project)
+				} else {
+					reviewerHarnessMatches = pinned == opts.harness
+				}
 			}
 			// Only inherit reviewer model when role is reviewer and no explicit model
 			if role == "reviewer" && reviewerHarnessMatches && opts.model == "" &&
@@ -204,12 +219,13 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			// A review spawn can run on a different agent than the worker. The
 			// daemon merges the worker role's permissions into any worker-kind
 			// session, so inherit the reviewer's own permission policy when it
-			// has one, and otherwise pin a non-escalating mode rather than let a
-			// worker's bypass-permissions reach a rerouted reviewer agent.
+			// has one and the harness matches the reviewer config, and otherwise
+			// pin a non-escalating mode rather than let a worker's
+			// bypass-permissions reach a rerouted reviewer agent.
 			approvalMode := strings.TrimSpace(opts.permission)
 			if role == "reviewer" && approvalMode == "" {
 				switch {
-				case reviewer != nil && reviewer.AgentConfig != nil && strings.TrimSpace(reviewer.AgentConfig.Permissions) != "":
+				case reviewerHarnessMatches && reviewer != nil && reviewer.AgentConfig != nil && strings.TrimSpace(reviewer.AgentConfig.Permissions) != "":
 					approvalMode = strings.TrimSpace(reviewer.AgentConfig.Permissions)
 				case reviewerRunsOnDifferentAgent(project, opts.harness):
 					approvalMode = string(domain.PermissionModeDefault)
@@ -562,12 +578,22 @@ func resolveSpawnHarness(explicit, kind string, project projectDetails) string {
 // harness other than the project's configured worker. When it does, the daemon
 // would otherwise merge the worker role's permissions into the worker-kind
 // review session.
+//
+// When worker.agent is empty (no pin), the daemon selects its preferred agent
+// for the worker. We cannot know that choice at CLI time, so treat an empty
+// worker as "different": the safe fallback is to pin the non-escalating default
+// rather than risk inheriting an unrelated agent's bypass-permissions.
 func reviewerRunsOnDifferentAgent(project projectDetails, harness string) bool {
 	if project.Config == nil {
 		return false
 	}
 	worker := strings.TrimSpace(project.Config.Worker.Agent)
-	return worker != "" && strings.TrimSpace(harness) != "" && worker != strings.TrimSpace(harness)
+	if worker == "" {
+		// No configured worker agent: reviewer harness is unknown relative to
+		// whatever the daemon will choose, so default to the safe side.
+		return strings.TrimSpace(harness) != ""
+	}
+	return strings.TrimSpace(harness) != "" && worker != strings.TrimSpace(harness)
 }
 
 func (c *commandContext) preflightSpawnAgentAuth(ctx context.Context, cmd *cobra.Command, agentID string) error {

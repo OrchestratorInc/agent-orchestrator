@@ -1849,6 +1849,64 @@ func TestSpawnEffortSurfacesDaemonUnsupportedEffort(t *testing.T) {
 	}
 }
 
+// reviewSpawnServerOpts configures a reviewSpawnServer for a single test scenario.
+type reviewSpawnServerOpts struct {
+	// projectJSON is the full JSON for the project response body (required).
+	projectJSON string
+	// sessionID is the ID the server returns for spawned sessions (default: "demo-10").
+	sessionID string
+	// agentJSON is the readiness JSON (default: authorizedAgentsJSON("claude-code")).
+	agentJSON string
+	// captureSpawn receives the decoded spawnRequest (may be nil).
+	captureSpawn *spawnRequest
+}
+
+// newReviewSpawnServer builds an httptest.Server that handles the standard
+// review-spawn route sequence: GET project, POST readiness, POST sessions,
+// PATCH auto-inject-*, PUT auto-review, POST pr/claim.  Routes outside this
+// set answer 404.
+//
+// Tests that care about individual auto-inject bodies (e.g.
+// TestSpawnReviewTurnsSwitchesOffBeforeClaim) must keep their own server
+// because they assert on the request bodies of those routes. This helper is
+// for tests that only care about the spawn request or the top-level outcome.
+func newReviewSpawnServer(t *testing.T, opts reviewSpawnServerOpts) *httptest.Server {
+	t.Helper()
+	if opts.sessionID == "" {
+		opts.sessionID = "demo-10"
+	}
+	if opts.agentJSON == "" {
+		opts.agentJSON = authorizedAgentsJSON("claude-code")
+	}
+	sid := opts.sessionID
+	projectPath := "/api/v1/projects/demo"
+	sessionPath := "/api/v1/sessions/" + sid
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == projectPath:
+			_, _ = io.WriteString(w, opts.projectJSON)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/agents/readiness/ensure":
+			_, _ = io.WriteString(w, opts.agentJSON)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/sessions":
+			if opts.captureSpawn != nil {
+				_ = json.NewDecoder(r.Body).Decode(opts.captureSpawn)
+			}
+			_, _ = io.WriteString(w, `{"session":{"id":"`+sid+`","status":"idle"}}`)
+		case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, sessionPath+"/auto-inject"):
+			_, _ = io.WriteString(w, `{"ok":true}`)
+		case r.Method == http.MethodPut && r.URL.Path == sessionPath+"/auto-review":
+			_, _ = io.WriteString(w, `{"session":{"id":"`+sid+`","status":"idle"}}`)
+		case r.Method == http.MethodPost && r.URL.Path == sessionPath+"/pr/claim":
+			_, _ = io.WriteString(w, `{"ok":true,"sessionId":"`+sid+`","prs":[{"url":"https://github.com/o/r/pull/42","number":42}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
 // spawnStartServer answers a project spawn as provisioning, then reports the
 // given provision states one GET at a time.
 func spawnStartServer(t *testing.T, states []string, requests *[]string, spawnBody *map[string]any) *httptest.Server {
@@ -1925,5 +1983,190 @@ func TestSpawnReportsBackgroundStartFailure(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "ao session resume-agent demo-9") {
 		t.Fatalf("err = %v, want the retry command", err)
+	}
+}
+
+// TestSpawnReviewKindOrchestratorRejected: --review --kind orchestrator must be
+// rejected before hitting the network because review sessions must be workers
+// (the reviewer harness runs as a worker-kind session that claims the PR).
+func TestSpawnReviewKindOrchestratorRejected(t *testing.T) {
+	_, _, err := executeCLI(t, Deps{}, "spawn", "--project", "demo", "--name", "rev", "--claim-pr", "42", "--review", "--kind", "orchestrator")
+	if err == nil || ExitCode(err) != 2 {
+		t.Fatalf("err=%v exit=%d, want usage error exit 2", err, ExitCode(err))
+	}
+	if !strings.Contains(err.Error(), "--review sessions must be workers") {
+		t.Fatalf("err=%v, want --review-must-be-workers message", err)
+	}
+}
+
+// TestSpawnPermissionFlagOverridesReviewerConfig: an explicit --permission on a
+// review spawn must win over the reviewer's configured permissions.
+func TestSpawnPermissionFlagOverridesReviewerConfig(t *testing.T) {
+	cfg := setConfigEnv(t)
+	var spawnReq spawnRequest
+	srv := newReviewSpawnServer(t, reviewSpawnServerOpts{
+		projectJSON:  `{"status":"ok","project":{"id":"demo","name":"Demo","path":"/repo/demo","repo":"https://github.com/aoagents/agent-orchestrator","defaultBranch":"main","config":{"worker":{"agent":"codex"},"reviewers":[{"harness":"claude-code","agentConfig":{"permissions":"accept-edits"}}]}}}`,
+		agentJSON:    authorizedAgentsJSON("claude-code"),
+		captureSpawn: &spawnReq,
+	})
+	writeRunFileFor(t, cfg, srv)
+
+	_, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+		"spawn", "--project", "demo", "--name", "review-pr-42", "--claim-pr", "42", "--review", "--permission", "auto")
+	if err != nil {
+		t.Fatalf("spawn --permission failed: %v stderr=%s", err, errOut)
+	}
+	if spawnReq.ApprovalMode != "auto" {
+		t.Fatalf("spawnReq.ApprovalMode = %q, want caller-explicit auto", spawnReq.ApprovalMode)
+	}
+}
+
+// TestSpawnReviewNoReviewersConfigured: when no reviewers are set in the
+// project config, --review must still succeed using the worker's resolved
+// harness and send no ApprovalMode if the reviewer runs on the same agent.
+func TestSpawnReviewNoReviewersConfigured(t *testing.T) {
+	cfg := setConfigEnv(t)
+	var spawnReq spawnRequest
+	srv := newReviewSpawnServer(t, reviewSpawnServerOpts{
+		// Project with worker configured, no reviewers section.
+		projectJSON:  `{"status":"ok","project":{"id":"demo","name":"Demo","path":"/repo/demo","repo":"https://github.com/aoagents/agent-orchestrator","defaultBranch":"main","config":{"worker":{"agent":"codex"}}}}`,
+		agentJSON:    authorizedAgentsJSON("codex"),
+		captureSpawn: &spawnReq,
+	})
+	writeRunFileFor(t, cfg, srv)
+
+	_, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+		"spawn", "--project", "demo", "--name", "review-pr-42", "--claim-pr", "42", "--review")
+	if err != nil {
+		t.Fatalf("spawn --review without reviewers config failed: %v stderr=%s", err, errOut)
+	}
+	if spawnReq.Kind != "worker" {
+		t.Fatalf("spawnReq.Kind = %q, want worker", spawnReq.Kind)
+	}
+	// No reviewers configured: harness falls back to worker agent via reviewer rule.
+	if spawnReq.Harness == "" {
+		t.Fatalf("spawnReq.Harness is empty, expected fallback harness")
+	}
+	// Reviewer runs on worker's agent (same): no approval mode override expected.
+	if spawnReq.ApprovalMode != "" {
+		t.Fatalf("spawnReq.ApprovalMode = %q, want empty (same harness as worker)", spawnReq.ApprovalMode)
+	}
+}
+
+// TestSpawnReviewModelEqualsReviewerModel: when --model equals the reviewer's
+// configured model, effort should still be inherited (modelMatchesReviewer = true).
+func TestSpawnReviewModelEqualsReviewerModel(t *testing.T) {
+	cfg := setConfigEnv(t)
+	var spawnReq spawnRequest
+	srv := newReviewSpawnServer(t, reviewSpawnServerOpts{
+		projectJSON:  `{"status":"ok","project":{"id":"demo","name":"Demo","path":"/repo/demo","repo":"https://github.com/aoagents/agent-orchestrator","defaultBranch":"main","config":{"worker":{"agent":"codex"},"reviewers":[{"harness":"claude-code","agentConfig":{"model":"sonnet","effort":"high"}}]}}}`,
+		agentJSON:    authorizedAgentsJSON("claude-code"),
+		captureSpawn: &spawnReq,
+	})
+	writeRunFileFor(t, cfg, srv)
+
+	_, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+		"spawn", "--project", "demo", "--name", "review-pr-42", "--claim-pr", "42", "--review", "--model", "sonnet")
+	if err != nil {
+		t.Fatalf("spawn failed: %v stderr=%s", err, errOut)
+	}
+	// Model equals reviewer model: effort should be inherited.
+	if spawnReq.Model != "sonnet" {
+		t.Fatalf("spawnReq.Model = %q, want sonnet", spawnReq.Model)
+	}
+	if spawnReq.Effort != "high" {
+		t.Fatalf("spawnReq.Effort = %q, want high (inherited, model matches reviewer)", spawnReq.Effort)
+	}
+	if spawnReq.EffortOverride == nil || *spawnReq.EffortOverride != false {
+		t.Fatalf("spawnReq.EffortOverride = %v, want false (inherited effort)", spawnReq.EffortOverride)
+	}
+}
+
+// TestSpawnReviewClaudeCodeInheritsEffortWithoutExplicitOverride covers the
+// claude-code case for inherited effort (the existing tests cover grok TUI and opencode).
+func TestSpawnReviewClaudeCodeInheritsEffortWithoutExplicitOverride(t *testing.T) {
+	cfg := setConfigEnv(t)
+	var spawnReq spawnRequest
+	srv := newReviewSpawnServer(t, reviewSpawnServerOpts{
+		projectJSON:  `{"status":"ok","project":{"id":"demo","name":"Demo","path":"/repo/demo","repo":"https://github.com/aoagents/agent-orchestrator","defaultBranch":"main","config":{"worker":{"agent":"claude-code"},"reviewers":[{"harness":"claude-code","agentConfig":{"model":"opus","effort":"medium"}}]}}}`,
+		agentJSON:    authorizedAgentsJSON("claude-code"),
+		captureSpawn: &spawnReq,
+	})
+	writeRunFileFor(t, cfg, srv)
+
+	_, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+		"spawn", "--project", "demo", "--name", "review-pr-42", "--claim-pr", "42", "--review")
+	if err != nil {
+		t.Fatalf("spawn --review failed: %v stderr=%s", err, errOut)
+	}
+	if spawnReq.Harness != "claude-code" {
+		t.Fatalf("spawnReq.Harness = %q, want claude-code", spawnReq.Harness)
+	}
+	if spawnReq.Effort != "medium" {
+		t.Fatalf("spawnReq.Effort = %q, want medium", spawnReq.Effort)
+	}
+	if spawnReq.EffortOverride == nil || *spawnReq.EffortOverride != false {
+		t.Fatalf("spawnReq.EffortOverride = %v, want false (inherited)", spawnReq.EffortOverride)
+	}
+}
+
+// TestSpawnReviewEmptyWorkerHarnessDefaultsPermission: when the project has no
+// configured worker.agent but the reviewer harness runs as a named agent, the
+// CLI cannot know if they match; it should fall back to the non-escalating default
+// rather than send no approvalMode.
+func TestSpawnReviewEmptyWorkerHarnessDefaultsPermission(t *testing.T) {
+	cfg := setConfigEnv(t)
+	var spawnReq spawnRequest
+	srv := newReviewSpawnServer(t, reviewSpawnServerOpts{
+		// No worker.agent set; reviewer specifies cursor with no permissions config.
+		projectJSON:  `{"status":"ok","project":{"id":"demo","name":"Demo","path":"/repo/demo","repo":"https://github.com/aoagents/agent-orchestrator","defaultBranch":"main","config":{"reviewers":[{"harness":"cursor"}]}}}`,
+		agentJSON:    authorizedAgentsJSON("cursor"),
+		captureSpawn: &spawnReq,
+	})
+	writeRunFileFor(t, cfg, srv)
+
+	_, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+		"spawn", "--project", "demo", "--name", "review-pr-42", "--claim-pr", "42", "--review")
+	if err != nil {
+		t.Fatalf("spawn --review failed: %v stderr=%s", err, errOut)
+	}
+	if spawnReq.Harness != "cursor" {
+		t.Fatalf("spawnReq.Harness = %q, want cursor", spawnReq.Harness)
+	}
+	// Empty worker with explicit reviewer harness: reviewerRunsOnDifferentAgent
+	// returns true (safe side), so approvalMode must be "default".
+	if spawnReq.ApprovalMode != "default" {
+		t.Fatalf("spawnReq.ApprovalMode = %q, want default (empty worker, named reviewer harness)", spawnReq.ApprovalMode)
+	}
+}
+
+// TestSpawnReviewHarnessMismatchDoesNotApplyReviewerPermissions: when --agent
+// overrides the reviewer's configured harness, the reviewer's permissions must
+// NOT be applied (they're tuned for a different agent). The safety fallback
+// (non-escalating default) should apply if the overridden harness differs from
+// the worker.
+func TestSpawnReviewHarnessMismatchDoesNotApplyReviewerPermissions(t *testing.T) {
+	cfg := setConfigEnv(t)
+	var spawnReq spawnRequest
+	// Reviewer configured with cursor + accept-edits; caller forces codex.
+	srv := newReviewSpawnServer(t, reviewSpawnServerOpts{
+		projectJSON:  `{"status":"ok","project":{"id":"demo","name":"Demo","path":"/repo/demo","repo":"https://github.com/aoagents/agent-orchestrator","defaultBranch":"main","config":{"worker":{"agent":"claude-code","agentConfig":{"permissions":"bypass-permissions"}},"reviewers":[{"harness":"cursor","agentConfig":{"permissions":"accept-edits"}}]}}}`,
+		agentJSON:    authorizedAgentsJSON("codex"),
+		captureSpawn: &spawnReq,
+	})
+	writeRunFileFor(t, cfg, srv)
+
+	_, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+		"spawn", "--project", "demo", "--agent", "codex", "--name", "review-pr-42", "--claim-pr", "42", "--review")
+	if err != nil {
+		t.Fatalf("spawn --review --agent codex failed: %v stderr=%s", err, errOut)
+	}
+	// Harness mismatch: reviewer config's accept-edits must NOT be inherited.
+	// Worker runs on claude-code, codex is different → safe fallback = "default".
+	if spawnReq.ApprovalMode == "accept-edits" {
+		t.Fatalf("spawnReq.ApprovalMode = %q, reviewer permissions must not apply when harness mismatches", spawnReq.ApprovalMode)
+	}
+	if spawnReq.ApprovalMode != "default" {
+		t.Fatalf("spawnReq.ApprovalMode = %q, want default (safe fallback when rerouted to unrelated agent)", spawnReq.ApprovalMode)
 	}
 }
