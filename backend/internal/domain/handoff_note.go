@@ -32,6 +32,9 @@ type HandoffTurn struct {
 	AgentResponse string       `json:"agentResponse"`
 	At            time.Time    `json:"at"`
 	Harness       AgentHarness `json:"harness,omitempty"`
+	// Unfinished marks a turn that ended before the agent finished it: it was
+	// interrupted, failed, or lost in a crash. Its request may still be open.
+	Unfinished bool `json:"unfinished,omitempty"`
 }
 
 // HandoffNoteInput is everything a handoff note is rendered from. Turns holds
@@ -130,7 +133,7 @@ const (
 func BuildHandoffNote(in HandoffNoteInput) string {
 	turns := make([]handoffnote.Turn, len(in.Turns))
 	for index, turn := range in.Turns {
-		turns[index] = handoffnote.Turn{UserRequest: turn.UserRequest, AgentResponse: turn.AgentResponse, At: turn.At, Harness: string(turn.Harness)}
+		turns[index] = handoffnote.Turn{UserRequest: turn.UserRequest, AgentResponse: turn.AgentResponse, At: turn.At, Harness: string(turn.Harness), Unfinished: turn.Unfinished}
 	}
 	artifacts := make([]handoffnote.Artifact, len(in.Artifacts))
 	for index, file := range in.Artifacts {

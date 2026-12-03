@@ -84,18 +84,19 @@ function PreviewFavicon({ src, className }: { src: string; className: string }) 
 	const [failed, setFailed] = useState(settled === "failed");
 	// Unset until the icon has loaded; the shimmering globe holds its place until then.
 	const [tone, setTone] = useState<FaviconTone | undefined>(settled === "failed" ? undefined : settled);
-	// Each source gets its own window to load, so switching to a theme's other
-	// icon later is not cut off by the first one's.
+	// Each source gets its own window to shimmer, so switching to a theme's other
+	// icon later is not cut off by the first one's. The window only stills the
+	// globe: the image stays mounted, so a slow icon still replaces it in place.
 	const [expired, setExpired] = useState(false);
 	useEffect(() => {
 		if (tone || failed) return;
 		const timer = window.setTimeout(() => setExpired(true), FAVICON_TIMEOUT_MS);
 		return () => window.clearTimeout(timer);
 	}, [failed, tone]);
-	if (failed || (expired && !tone)) return <GlobeMark className={className} />;
+	if (failed) return <GlobeMark className={className} />;
 	return (
 		<>
-			{tone ? null : <GlobeMark className={className} loading />}
+			{tone ? null : <GlobeMark className={className} loading={!expired} />}
 			<img
 				key={corsFailed ? "plain" : "cors"}
 				src={src}
@@ -125,7 +126,8 @@ function PreviewFavicon({ src, className }: { src: string; className: string }) 
  * A site's favicon for the app's color scheme (the page's dark icon in a dark
  * theme, when it names one). The globe shimmers while the icon is on its way
  * (`pending`, then the image loading) and stays, still, once there is none, it
- * fails, or FAVICON_TIMEOUT_MS passes for the lookup or the image. Both fill
+ * fails, or FAVICON_TIMEOUT_MS passes for the lookup or the image. An icon
+ * that arrives after that still replaces the still globe. Both fill
  * the same box, so nothing around it moves when it settles.
  */
 export function LinkFavicon({ faviconUrl, faviconDarkUrl, pending = false, className = "size-3.5 shrink-0" }: {
@@ -136,8 +138,8 @@ export function LinkFavicon({ faviconUrl, faviconDarkUrl, pending = false, class
 	className?: string;
 }) {
 	const src = (useResolvedTheme() === "dark" && faviconDarkUrl) || faviconUrl;
-	// Only the lookup is timed here: an address that arrives after it gave up
-	// keeps the still globe. Once there is one, the image times itself.
+	// Only the lookup's shimmer is timed here: an address that arrives after it
+	// stops still shows its icon. Once there is one, the image times itself.
 	const hasSrc = Boolean(src);
 	const [lookupExpired, setLookupExpired] = useState(false);
 	useEffect(() => {
@@ -145,7 +147,7 @@ export function LinkFavicon({ faviconUrl, faviconDarkUrl, pending = false, class
 		const timer = window.setTimeout(() => setLookupExpired(true), FAVICON_TIMEOUT_MS);
 		return () => window.clearTimeout(timer);
 	}, [hasSrc]);
-	return src && !lookupExpired
+	return src
 		? <PreviewFavicon key={src} src={src} className={className} />
 		: <GlobeMark className={className} loading={!src && pending && !lookupExpired} />;
 }

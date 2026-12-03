@@ -330,6 +330,22 @@ describe("CloudSessionStartupError", () => {
 		expect(await screen.findByText("This session can't be retried right now.")).toBeInTheDocument();
 	});
 
+	// A retry after workspace_create_failed goes to the startup retry (which
+	// creates the compute again) and a request that got no answer says so in
+	// place, instead of the click looking like it did nothing.
+	it("retries a workspace that could not be created, and says when the control plane did not answer", async () => {
+		retrySessionStartup.mockRejectedValueOnce(new CloudCpError("The control plane did not answer in time.", { status: 0, code: "START_REQUEST_TIMEOUT" }));
+		mount({ phase: "failed", code: "workspace_create_failed", message: "AO couldn't create this session's workspace (the sandbox provider timed out). Try again shortly.", at: "2026-11-29T00:00:00Z" });
+
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		expect(await screen.findByText("AO Cloud didn't answer in time. Try again.")).toBeInTheDocument();
+		expect(retrySessionStartup).toHaveBeenCalledWith("org-1", "sess-1");
+
+		retrySessionStartup.mockResolvedValue({ session: { id: "sess-1" } });
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		await waitFor(() => expect(retrySessionStartup).toHaveBeenCalledTimes(2));
+	});
+
 	it("offers no retry for a runtime that ended without a startup reason", () => {
 		mount({ phase: "unavailable" });
 		expect(screen.getByRole("heading", { name: "This session isn't running" })).toBeInTheDocument();

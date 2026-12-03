@@ -303,3 +303,25 @@ func TestBuildNoteQuotesAndKeepsTheUnfinishedRequest(t *testing.T) {
 		t.Errorf("the unfinished request escaped its quote:\n%s", got)
 	}
 }
+
+// A turn the user stopped is often the one the next agent is asked to
+// continue, so the note must keep it and say it never finished.
+func TestBuildHandoffNoteMarksUnfinishedTurns(t *testing.T) {
+	got := Build(Input{Turns: []Turn{
+		{UserRequest: "make the fonts lighter", AgentResponse: "done", Harness: "codex"},
+		{UserRequest: "copy the colorful fade-in", AgentResponse: "I'll inspect the intro first.", Harness: "codex", Unfinished: true},
+	}})
+	for _, want := range []string{
+		"copy the colorful fade-in",
+		"Assistant (codex, stopped before finishing; the request may still be open):\nI'll inspect the intro first.",
+		"Assistant (codex):\ndone",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("note is missing %q:\n%s", want, got)
+		}
+	}
+	silent := Build(Input{Turns: []Turn{{UserRequest: "start the server", Unfinished: true}}})
+	if !strings.Contains(silent, "Assistant (stopped before finishing; the request may still be open):\n(stopped before any response)") {
+		t.Fatalf("an unfinished turn with no response must say so:\n%s", silent)
+	}
+}

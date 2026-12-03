@@ -620,7 +620,7 @@ function UpdateActions({
 								<span
 									aria-hidden="true"
 									data-testid="update-progress-fill"
-									className="pointer-events-none absolute inset-y-0 left-0 -z-10 rounded-[inherit] bg-current/15 transition-[width] duration-200 ease-out motion-reduce:transition-none"
+									className="pointer-events-none absolute inset-y-0 left-0 -z-10 rounded-[inherit] bg-current/15 transition-[width] duration-moderate ease-out motion-reduce:transition-none"
 									style={{ width: `${fillPercent}%` }}
 								/>
 							) : null}

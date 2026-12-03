@@ -106,6 +106,33 @@ describe("Electron main Sentry configuration", () => {
 		expect(JSON.stringify(event)).not.toContain("/private/session");
 	});
 
+	it("tells frameless window errors apart by hash without sending their text", async () => {
+		await initMainSentry("1.0.0", dataDir, "/tmp/ao-electron-test");
+		const beforeSend = sdk.init.mock.calls[0]?.[0].beforeSend as (event: ErrorEvent) => ErrorEvent | null;
+		const windowError = (value: string) => beforeSend({
+			type: undefined,
+			tags: { "ao.origin": "renderer", "ao.kind": "exception", "ao.category": "renderer_exception", "ao.code": "WINDOW_ERROR" },
+			exception: { values: [{ type: "Error", value }] },
+		});
+		const prose = "Request failed: my private prompt contains the launch plan";
+		const event = windowError(prose);
+		expect(event?.message).toBe("Renderer Error in unknown (WINDOW_ERROR)");
+		expect(event?.tags?.message_hash).toBe(hashParts(prose.toLowerCase())[1]);
+		expect(JSON.stringify(event)).not.toMatch(/private prompt|launch plan/);
+		expect(windowError("a different failure")?.tags?.message_hash).not.toBe(event?.tags?.message_hash);
+	});
+
+	it("keeps a coded renderer error in one issue across builds", async () => {
+		await initMainSentry("1.0.0", dataDir, "/tmp/ao-electron-test");
+		const beforeSend = sdk.init.mock.calls[0]?.[0].beforeSend as (event: ErrorEvent) => ErrorEvent | null;
+		const coded = (filename: string) => beforeSend({
+			type: undefined,
+			tags: { "ao.origin": "renderer", "ao.kind": "exception", "ao.category": "renderer_exception", "ao.code": "SESSION_WORKSPACE_NOT_FOUND" },
+			exception: { values: [{ type: "WorkspaceRequestError", value: "missing", stacktrace: { frames: [{ function: "renderer_frame", filename, lineno: 4, colno: 12986 }] } }] },
+		});
+		expect(coded("assets/AppLink-DzNcVpMu.js")?.fingerprint).toEqual(coded("assets/useSessionWorkspaceFiles-DRAZJrV6.js")?.fingerprint);
+	});
+
 	it("reports handled main failures with a scrubbed title", async () => {
 		const transport = await initMainSentry("1.0.0", dataDir, "/tmp/ao-electron-test");
 		const beforeSend = sdk.init.mock.calls[0]?.[0].beforeSend as (event: ErrorEvent) => ErrorEvent | null;
@@ -333,7 +360,7 @@ describe("Electron main Sentry configuration", () => {
 			tags: { "ao.origin": "renderer", "ao.kind": "exception", "ao.category": "http_5xx", "ao.code": "WORKSPACE_GIT_READ_FAILED", branch: "private" },
 			exception: { values: [{ type: "Error", value: "get project ai-sports-coach-113", stacktrace: { frames: [{ function: "ChatWorkspace", filename: "/Users/alice/private-repo/file.ts", context_line: "private" }] } }] },
 		});
-		expect(result).toMatchObject({ message: "Renderer Error in ChatWorkspace (WORKSPACE_GIT_READ_FAILED)", user: { id: "ins_sampled_5" }, fingerprint: ["electron", "exception", "WORKSPACE_GIT_READ_FAILED", "Error", "ChatWorkspace", "renderer", "code", "WORKSPACE_GIT_READ_FAILED"] });
+		expect(result).toMatchObject({ message: "Renderer Error in ChatWorkspace (WORKSPACE_GIT_READ_FAILED)", user: { id: "ins_sampled_5" }, fingerprint: ["electron", "exception", "WORKSPACE_GIT_READ_FAILED", "Error", "renderer", "code", "WORKSPACE_GIT_READ_FAILED"] });
 		const encoded = JSON.stringify(result);
 		for (const secret of ["ai-sports-coach-113", "private-repo", "private branch", "private@example.test", "private-host", "file:///"]) expect(encoded).not.toContain(secret);
 		expect(result.exception?.values?.[0]?.stacktrace?.frames?.[0]).toEqual({ function: "ChatWorkspace", in_app: true });
@@ -398,6 +425,36 @@ describe("Electron main Sentry configuration", () => {
 		expect(event.message).toBe("Renderer API error in new_api_operation (NEW_API_FAILURE)");
 		expect(event.tags).toMatchObject({ code: "NEW_API_FAILURE", category: "http_5xx", operation: "new_api_operation" });
 		expect(JSON.stringify(event)).not.toContain("private session");
+	});
+
+	it("keeps the failing API route and status on an untyped renderer 5xx, and splits issues by route", async () => {
+		const transport = await initMainSentry("1.0.0", dataDir, "/tmp/ao-electron-test");
+		const beforeSend = sdk.init.mock.calls[0]?.[0].beforeSend as (event: ErrorEvent) => ErrorEvent;
+		const send = (route: string, status = "500") => {
+			transport.capture({ consentGeneration: "generation-1", kind: "message", message: "private session", level: "error", tags: { category: "http_5xx", operation: route, route, http_status: status } });
+			return beforeSend(sdk.captureEvent.mock.calls.at(-1)?.[0] as ErrorEvent);
+		};
+		const sessions = send("GET /api/v1/sessions/:id");
+		expect(sessions.tags).toMatchObject({ route: "GET /api/v1/sessions/:id", http_status: "500" });
+		expect(send("GET /api/v1/projects").fingerprint).not.toEqual(sessions.fingerprint);
+		// Anything that is not a method plus a template path never becomes a tag.
+		const odd = send("GET /api/v1/sessions/ab cd?token=secret", "5xx");
+		expect(odd.tags).not.toHaveProperty("route");
+		expect(odd.tags).not.toHaveProperty("http_status");
+		expect(JSON.stringify(sessions)).not.toContain("private session");
+	});
+
+	it("keeps a listed error class on a window error, splits issues by it, and drops any other value", async () => {
+		const transport = await initMainSentry("1.0.0", dataDir, "/tmp/ao-electron-test");
+		const beforeSend = sdk.init.mock.calls[0]?.[0].beforeSend as (event: ErrorEvent) => ErrorEvent;
+		const send = (errorClass: string) => {
+			transport.capture({ consentGeneration: "generation-1", kind: "exception", message: "private", level: "error", tags: { category: "renderer_exception", code: "WINDOW_ERROR", error_class: errorClass }, exception: { type: "Error", frames: [] } });
+			return beforeSend(sdk.captureEvent.mock.calls.at(-1)?.[0] as ErrorEvent);
+		};
+		const chunk = send("chunk_load");
+		expect(chunk.tags).toMatchObject({ code: "WINDOW_ERROR", error_class: "chunk_load" });
+		expect(send("null_property").fingerprint).not.toEqual(chunk.fingerprint);
+		expect(send("alice@example.com").tags).not.toHaveProperty("error_class");
 	});
 
 	it("titles and groups a failed onboarding action by its action and reason alone", async () => {

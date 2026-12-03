@@ -333,11 +333,13 @@ func TestResumeOnAnotherAgentHandsOverTheRequestThatHitTheLimit(t *testing.T) {
 	if !found || !strings.Contains(unfinished, "migrate the billing tables") {
 		t.Fatalf("the target's note does not hand over the request that hit the limit:\n%s", note)
 	}
-	// The earlier task that did finish is the latest turn the note shows, and the failed
-	// request is told apart from it, not mistaken for a handled one.
-	if latest, _, _ := strings.Cut(note, "## Unfinished request"); !strings.Contains(latest, "## Latest turn\nUser:\nwrite the README") ||
-		strings.Contains(latest, "migrate the billing tables") {
-		t.Fatalf("the note's turns must be the finished task alone, got:\n%s", latest)
+	// The earlier task that did finish stays a handled turn. The failed request is in the
+	// note's turns too, since stopped and failed turns are kept, but marked as unfinished,
+	// not mistaken for a handled one.
+	turns, _, _ := strings.Cut(note, "## Unfinished request")
+	if !strings.Contains(turns, "## Previous turns, oldest first\n\nUser:\nwrite the README\nAssistant:") ||
+		!strings.Contains(turns, "## Latest turn\nUser:\nmigrate the billing tables\nAssistant (stopped before finishing") {
+		t.Fatalf("the note's turns must show the finished task as handled and the failed one as unfinished, got:\n%s", turns)
 	}
 	if strings.Contains(note, "queued behind it") {
 		t.Fatalf("the queued follow-up is delivered as a message, not written into the note:\n%s", note)
@@ -391,8 +393,10 @@ func TestResumeOnAnotherAgentHandsOverAFirstRequestThatHitTheLimit(t *testing.T)
 	}
 	note := lastStart(driver).SystemPrompt
 	_, unfinished, found := strings.Cut(note, "## Unfinished request")
-	if !found || !strings.Contains(unfinished, "migrate the billing tables") || strings.Contains(note, "## Latest turn") {
-		t.Fatalf("the note must carry the first request alone, as unfinished:\n%s", note)
+	if !found || !strings.Contains(unfinished, "migrate the billing tables") ||
+		!strings.Contains(note, "## Latest turn\nUser:\nmigrate the billing tables\nAssistant (stopped before finishing") ||
+		strings.Contains(note, "## Previous turns") {
+		t.Fatalf("the note must carry the first request alone, marked unfinished:\n%s", note)
 	}
 	conversation, err := h.st.ConversationForSession(ctx, testSession)
 	if err != nil {
@@ -501,8 +505,9 @@ func TestResumeOnAnotherAgentRefusesUnsupportedImageBeforeSwitch(t *testing.T) {
 	}
 }
 
-// A switch that does not resume anything hands over only what finished.
-func TestPlainProviderSwitchLeavesTheLimitedRequestOutOfTheNote(t *testing.T) {
+// A switch that does not resume anything adds no "Unfinished request" section; the failed
+// turn is in the note only as an unfinished turn, as upstream keeps stopped turns.
+func TestPlainProviderSwitchAddsNoUnfinishedRequestSection(t *testing.T) {
 	h, _, driver := newEditHarness(t, false)
 	finishEarlierTurn(t, h, "write the README", "provider-turn-1")
 	holdQueueBehindUsageLimitOn(t, h, h.conv, "provider-turn-2", "migrate the billing tables")
@@ -513,8 +518,11 @@ func TestPlainProviderSwitchLeavesTheLimitedRequestOutOfTheNote(t *testing.T) {
 		t.Fatalf("SwitchProvider: %v", err)
 	}
 	note := lastStart(driver).SystemPrompt
-	if strings.Contains(note, "Unfinished request") || strings.Contains(note, "migrate the billing tables") {
-		t.Fatalf("a switch that resumes nothing must not add the failed request:\n%s", note)
+	// The failed turn is kept in the turns, marked unfinished; only a Resume that names it
+	// adds the "Unfinished request" section.
+	if strings.Contains(note, "Unfinished request") ||
+		!strings.Contains(note, "User:\nmigrate the billing tables\nAssistant (stopped before finishing") {
+		t.Fatalf("a switch that resumes nothing must keep the failed turn as an unfinished turn and add no section:\n%s", note)
 	}
 	if !strings.Contains(note, "Requests in it were already handled; do not carry them out again.") {
 		t.Fatalf("the note lost its rule that its requests are done:\n%s", note)
