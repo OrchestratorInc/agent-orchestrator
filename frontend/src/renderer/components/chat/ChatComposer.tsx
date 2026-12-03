@@ -140,9 +140,8 @@ import {
 } from "../../lib/chat-drafts";
 import { attachmentPreviewKind, attachmentURL, IMAGE_ATTACHMENT_PATH, isInlineImagePath, proseBesideImages, removeInlineImagePath, withAttachmentReferences } from "./messageAttachments";
 import { CanvasCommentTile, ComposerAttachmentTile, ComposerPendingTile } from "./ComposerAttachmentTile";
-import { useQueryClient } from "@tanstack/react-query";
 import { canvasCommentTile, formatCanvasCommentsWithMessage } from "../../lib/canvas-comments";
-import { markCanvasCommentsSent, resolveCanvasComments, sessionCanvasQueryKey, useCanvasForComposer, type SessionCanvas } from "../../hooks/useSessionCanvas";
+import { markCanvasCommentsSent, resolveCanvasComments, sessionCanvasQueryKey, useComposerCanvas, type SessionCanvas } from "../../hooks/useSessionCanvas";
 import { AttachmentStrip } from "./StagedAttachmentItems";
 import { rememberAttachmentName } from "../../lib/chat-attachment-names";
 import { noteComposerDropTargetFocus, registerComposerDropTarget, type ComposerDropTarget } from "../../lib/composer-drop-targets";
@@ -601,9 +600,8 @@ export const ChatComposer = memo(function ChatComposer({
 	const draftScopeKey = draftScope ? chatDraftScopeKey(draftScope) : undefined;
 	// Comments pinned on the design canvas wait here as tiles until a message
 	// takes them to the agent. Only a local session's own composer offers them.
-	const queryClient = useQueryClient();
 	const canvasSessionId = assetSessionId ?? draftSessionId;
-	const canvasQuery = useCanvasForComposer(canvasSessionId, !remoteHost && !queuedDraftScope && !editingQueuedTurnId);
+	const { query: canvasQuery, client: queryClient } = useComposerCanvas(canvasSessionId, !remoteHost && !queuedDraftScope && !editingQueuedTurnId);
 	const pendingCanvasComments = useMemo(
 		() => (canvasQuery.data?.comments ?? []).filter((comment) => !comment.sent),
 		[canvasQuery.data],

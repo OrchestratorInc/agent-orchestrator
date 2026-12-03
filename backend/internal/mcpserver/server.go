@@ -126,7 +126,7 @@ func (s *server) handleMCP(ctx context.Context, state *mcpState, line []byte) *m
 	case "ping":
 		resp.Result = map[string]any{}
 	case "tools/list":
-		tools := append(append(append([]map[string]any{}, mcpTools...), canvasTools...), s.cuaTools(ctx, state)...)
+		tools := append(append(append([]map[string]any{}, mcpTools...), offeredCanvasTools()...), s.cuaTools(ctx, state)...)
 		resp.Result = map[string]any{"tools": tools}
 	case "tools/call":
 		var p struct {
@@ -140,9 +140,11 @@ func (s *server) handleMCP(ctx context.Context, state *mcpState, line []byte) *m
 		case "html_render":
 			resp.Result = s.callHTMLRender(ctx, p.Arguments)
 		default:
-			if result, ok := s.callCanvasTool(ctx, p.Name, p.Arguments); ok {
-				resp.Result = result
-				break
+			if canvasOffered() {
+				if result, ok := s.callCanvasTool(ctx, p.Name, p.Arguments); ok {
+					resp.Result = result
+					break
+				}
 			}
 			if s.cuaTools(ctx, state) != nil && state.cuaNames[p.Name] {
 				resp.Result = s.callCua(ctx, p.Name, p.Arguments)

@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"os"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 )
 
 // The design canvas tools: the agent draws frames (self-contained HTML pages)
@@ -575,6 +577,18 @@ var canvasTools = []map[string]any{
 }
 
 // callCanvasTool runs a canvas tool, or reports false for another name.
+// canvasOffered reports whether this session's tool server offers the canvas
+// tools: the design canvas (Developer mode) was on as the session started.
+func canvasOffered() bool { return os.Getenv(config.EnvCanvas) == "1" }
+
+// offeredCanvasTools is the canvas tools when the canvas is on, else none.
+func offeredCanvasTools() []map[string]any {
+	if !canvasOffered() {
+		return nil
+	}
+	return canvasTools
+}
+
 func (s *server) callCanvasTool(ctx context.Context, name string, raw json.RawMessage) (map[string]any, bool) {
 	switch name {
 	case "canvas_read":

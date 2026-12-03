@@ -632,6 +632,9 @@ type Manager struct {
 	// commitAttribution reports the Orchestrator attribution beta; nil is off.
 	commitAttributionMu sync.Mutex
 	commitAttribution   func(context.Context) bool
+	// canvas reports the design canvas setting; nil is off.
+	canvasMu sync.Mutex
+	canvas   func(context.Context) bool
 	// skillSharing reports the skill sharing setting; nil is off.
 	skillSharingMu sync.Mutex
 	skillSharing   func(context.Context) bool

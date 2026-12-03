@@ -17210,6 +17210,43 @@ paths:
         and retries its prompt
       tags:
       - settings
+  /api/v1/settings/canvas:
+    patch:
+      operationId: updateCanvas
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateCanvasRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettingsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Turn the design canvas (Developer mode) on or off for new chat sessions
+      tags:
+      - settings
   /api/v1/settings/chat-hibernation:
     patch:
       operationId: updateChatHibernation
@@ -29400,6 +29437,10 @@ components:
             another signed-in account of the same agent with room, and the prompt
             is retried there once (Settings, Agent accounts).
           type: boolean
+        canvas:
+          description: 'Developer mode: new chat sessions get the design canvas tools
+            and the app shows the Canvas tab.'
+          type: boolean
         chatHarnesses:
           items:
             type: string
@@ -29458,6 +29499,7 @@ components:
       - accountHandoff
       - commitAttribution
       - skillSharing
+      - canvas
       - sessionRetentionDays
       - cloudEnabled
       - cloudControlPlaneUrl
@@ -30886,6 +30928,15 @@ components:
           type:
           - "null"
           - string
+      type: object
+    UpdateCanvasRequest:
+      properties:
+        enabled:
+          type:
+          - "null"
+          - boolean
+      required:
+      - enabled
       type: object
     UpdateChatHibernationRequest:
       properties:

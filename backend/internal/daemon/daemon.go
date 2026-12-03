@@ -896,6 +896,8 @@ func Run(buildVersion string) (retErr error) {
 	// first poll spawns already sees the setting.
 	sessMgr.SetCommitAttributionEnabled(settingsSvc.CommitAttributionEnabled)
 	sessMgr.SetSkillSharingEnabled(settingsSvc.SkillSharingEnabled)
+	// The design canvas (Developer mode) gives new chat sessions the canvas tools.
+	sessMgr.SetCanvasEnabled(settingsSvc.CanvasEnabled)
 	lifecycleMessenger.Bind(sessionLifecycleMessenger{sessMgr})
 	lcStack.LCM.SetCompletionTerminator(sessMgr)
 	// Lifecycle reactions deliberately do not hold Session Manager's input

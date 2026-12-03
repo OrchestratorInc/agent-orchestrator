@@ -3,6 +3,8 @@ package mcpserver
 import (
 	"strings"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 )
 
 func TestStaticFramePageDropsWhatRuns(t *testing.T) {
@@ -26,5 +28,18 @@ func TestStaticFramePageKeepsACleanPage(t *testing.T) {
 	page := "<!doctype html>\n<p>home</p>"
 	if got := staticFramePage(page); got != page {
 		t.Fatalf("clean page rewritten: %q", got)
+	}
+}
+
+func TestMCPHasNoCanvasToolsWithoutIt(t *testing.T) {
+	t.Setenv(config.EnvCanvas, "")
+	replies := runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, mcpCall("canvas_read", map[string]any{}))
+	for _, tool := range replies[0].Result.Tools {
+		if strings.HasPrefix(tool.Name, "canvas_") {
+			t.Fatalf("listed %s with the canvas off", tool.Name)
+		}
+	}
+	if replies[1].Error == nil || !strings.Contains(replies[1].Error.Message, `unknown tool "canvas_read"`) {
+		t.Fatalf("canvas_read reply = %+v", replies[1])
 	}
 }

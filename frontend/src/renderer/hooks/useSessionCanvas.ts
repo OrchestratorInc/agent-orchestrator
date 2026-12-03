@@ -1,9 +1,11 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { QueryClient, QueryClientContext, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useContext, useEffect } from "react";
 import type { components } from "../../api/schema";
 import { apiClient, eventStreamBaseUrl, getApiBaseUrl, hasTrustedApiBaseUrl, subscribeApiBaseUrl } from "../lib/api-client";
 import { apiErrorException } from "../lib/api-error-exception";
 import { computeSseRetryDelayMs } from "../lib/sse-backoff";
+import { useUiStore } from "../stores/ui-store";
+import { settingsQueryOptions, useSettings } from "./useSettings";
 
 export type SessionCanvas = components["schemas"]["CanvasResponse"];
 export type CanvasFrame = components["schemas"]["CanvasFrame"];
@@ -11,6 +13,16 @@ export type CanvasComment = components["schemas"]["CanvasComment"];
 export type CanvasElementRef = components["schemas"]["CanvasElementRef"];
 
 const EVENTSOURCE_CLOSED = 2;
+
+/**
+ * Whether the design canvas is on: a Developer mode switch (Settings, General)
+ * the daemon owns, since it decides which sessions get the canvas tools.
+ */
+export function useCanvasEnabled(): boolean {
+	const developerMode = useUiStore((state) => state.developerMode);
+	const { settings } = useSettings();
+	return developerMode && settings?.canvas === true;
+}
 
 export const sessionCanvasQueryKey = (sessionId: string) => ["session-canvas", sessionId] as const;
 
@@ -98,19 +110,34 @@ export function useSessionCanvas(sessionId: string | undefined, enabled: boolean
 	});
 }
 
+/** Stands in where a composer renders without the app's query client (component tests); never fetches. */
+const detachedQueryClient = new QueryClient();
+
 /**
- * The canvas as the chat composer needs it: the comments waiting to be sent.
- * No live stream of its own: the Canvas tab writes each new comment into the
- * same query, and a refocus catches anything else.
+ * The canvas as the chat composer needs it: the comments waiting to be sent,
+ * while the canvas is on. No live stream of its own: the Canvas tab writes each
+ * new comment into the same query, and a refocus catches anything else.
+ * Returns the query client the comments live in, for the composer's writes.
  */
-export function useCanvasForComposer(sessionId: string | undefined, enabled: boolean) {
-	return useQuery({
+export function useComposerCanvas(sessionId: string | undefined, wanted: boolean) {
+	const appClient = useContext(QueryClientContext);
+	const client = appClient ?? detachedQueryClient;
+	const developerMode = useUiStore((state) => state.developerMode);
+	const setting = useQuery({
+		...settingsQueryOptions(),
+		select: (settings) => settings.canvas === true,
+		// The shell polls settings; this only reads them.
+		staleTime: Number.POSITIVE_INFINITY,
+		enabled: Boolean(appClient) && developerMode,
+	}, client);
+	const query = useQuery({
 		queryKey: sessionCanvasQueryKey(sessionId ?? ""),
 		queryFn: ({ signal }) => fetchCanvas(sessionId ?? "", signal),
-		enabled: enabled && Boolean(sessionId),
+		enabled: Boolean(appClient) && developerMode && setting.data === true && wanted && Boolean(sessionId),
 		staleTime: 30_000,
 		retry: false,
-	});
+	}, client);
+	return { query, client };
 }
 
 function openCanvasStream(sessionId: string, onChange: () => void): () => void {

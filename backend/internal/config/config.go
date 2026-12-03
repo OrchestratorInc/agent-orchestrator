@@ -23,6 +23,11 @@ import (
 // the CLI reads it.
 const EnvComputerUse = "AO_COMPUTER_USE"
 
+// EnvCanvas is set to "1" on a chat session's `ao mcp` server when the design
+// canvas (Developer mode) was on as the session started; the server then
+// offers the canvas tools.
+const EnvCanvas = "AO_CANVAS"
+
 // EnvTerminateOnPRMerge sets the daemon-wide default for whether sessions
 // auto-terminate when their PR is merged.
 const EnvTerminateOnPRMerge = "AO_TERMINATE_ON_PR_MERGE"
