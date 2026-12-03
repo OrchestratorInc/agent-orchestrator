@@ -55,14 +55,11 @@ const englishLabels: Record<SessionPresentationMessageKey, string> = {
 	"zone.done": "Terminated",
 	"column.building": "Building",
 	"column.validating": "Validating",
-	// Deliberate: this lane is the review-feedback loop, not a queue of PRs
-	// awaiting a first human review. It is the fallthrough of
-	// derivePRKanbanColumn, so a card lands here whenever the PR is in its
-	// review cycle and no AO loop is turning it -- awaiting review, carrying
-	// feedback someone has to answer, or holding a failing check someone has to
-	// decide about. The next turn is a person's, but the loop is the same one
-	// "validating" holds while AO turns it. The enum stays needs_review, so
-	// different wording later is one string per locale.
+	// Deliberate: a card lands here only when a person approving and merging
+	// the PR is all that is left (see prKanbanColumnOnItsOwn): CI finished
+	// green, no unresolved threads, no changes requested, no conflicts, and no
+	// AO loop on it. Anything short of that stays in "validating". The enum
+	// stays needs_review, so different wording later is one string per locale.
 	"column.needs_review": "In review",
 	"column.ready": "Ready",
 	"column.archive": "Archive",
@@ -83,6 +80,7 @@ const englishLabels: Record<SessionPresentationMessageKey, string> = {
 	"displayStatus.reviewing": "Reviewing",
 	"displayStatus.retryingReview": "Retrying review",
 	"displayStatus.draft": "Draft",
+	"displayStatus.waitingOnCI": "Waiting on CI",
 	"displayStatus.awaitingReview": "Awaiting review",
 	"displayStatus.reviewFailed": "Review failed",
 	"displayStatus.reviewCancelled": "Review cancelled",
@@ -117,6 +115,7 @@ export const displayStatusLabelKeys: Record<DisplayStatus, `displayStatus.${stri
 	Reviewing: "displayStatus.reviewing",
 	"Retrying review": "displayStatus.retryingReview",
 	Draft: "displayStatus.draft",
+	"Waiting on CI": "displayStatus.waitingOnCI",
 	"Awaiting review": "displayStatus.awaitingReview",
 	"Review failed": "displayStatus.reviewFailed",
 	"Review cancelled": "displayStatus.reviewCancelled",
@@ -336,8 +335,8 @@ export const boardAttentionZoneOrder: AttentionZone[] = ["working", "action", "p
 
 /**
  * Board lanes in delivery order: building -> validating -> in review ->
- * ready. The middle two are the same review-feedback loop seen from either
- * side: validating while AO turns it, in review while a person does.
+ * ready. Validating holds everything not yet ready for a person's approval;
+ * in review holds PRs waiting only on a person to approve and merge them.
  * `archive` is deliberately absent — terminated sessions render in the archive
  * sheet, not as a lane.
  */

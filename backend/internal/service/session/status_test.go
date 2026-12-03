@@ -41,12 +41,12 @@ func TestChangesRequestedPushReviewAndRestart(t *testing.T) {
 		}
 	}
 
-	read(domain.ReviewChangesRequest, domain.StatusChangesRequested, "needs_review", "Changes requested")
+	read(domain.ReviewChangesRequest, domain.StatusChangesRequested, "validating", "Changes requested")
 	active := rec
 	active.Activity.State = domain.ActivityActive
 	st.sessions[id] = active
 	working, err := (&Service{store: st, clock: func() time.Time { return statusNow }}).Get(context.Background(), id)
-	if err != nil || working.KanbanColumn != "needs_review" || string(working.DisplayStatus) != "Addressing comments" {
+	if err != nil || working.KanbanColumn != "validating" || string(working.DisplayStatus) != "Addressing comments" {
 		t.Fatalf("active worker with requested changes = column %q, display %q, err %v", working.KanbanColumn, working.DisplayStatus, err)
 	}
 	st.sessions[id] = rec
@@ -65,7 +65,7 @@ func TestChangesRequestedPushReviewAndRestart(t *testing.T) {
 	// A current-head request and then approval each replace the awaiting state.
 	pr.ExternalChangesRequested = true
 	st.prFacts[id] = []domain.PRFacts{pr}
-	read(domain.ReviewChangesRequest, domain.StatusChangesRequested, "needs_review", "Changes requested")
+	read(domain.ReviewChangesRequest, domain.StatusChangesRequested, "validating", "Changes requested")
 	pr.Review, pr.ExternalChangesRequested = domain.ReviewApproved, false
 	st.prFacts[id] = []domain.PRFacts{pr}
 	approved, err := (&Service{store: st, clock: func() time.Time { return statusNow }}).Get(context.Background(), id)
