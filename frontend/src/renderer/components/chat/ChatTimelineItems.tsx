@@ -2367,7 +2367,8 @@ function GenericActivityRow({
 	// A command too long for its row, or on several lines, is cut there: the row then
 	// opens onto its `$` line, which shows the whole of it.
 	const commandTitled = Boolean(commandTitle) && !commandIsCut(commandTitle);
-	const hasBody = genericActivityHasBody(activity, commandTitled);
+	// Folded calls can differ: the row opens when any of them has something to show.
+	const hasBody = [activity, ...repeats].some((each) => genericActivityHasBody(each, commandTitled));
 	// A command that is not a file step reads as itself, with the terminal mark.
 	const StepMark = stepIcon[commandTitle ? "run" : stepIconName ?? "run"];
 	// Commands and file edits share the explore-style summary line: a small mark for
@@ -2605,8 +2606,18 @@ function genericActivityHasBody(activity: ConversationActivity, commandTitled = 
 	return Boolean(
 		isSpawnFailure(activity) ||
 		detail?.command ||
+		summaryCommand(activity) ||
 		(!isFileChange && (detail?.output || detail?.reason || detail?.text || detail?.terminalInput)) || hasFileBody,
 	);
+}
+
+/**
+ * A command a provider gave only as its backticked title (Claude Code), with no
+ * command line in the detail. Prose titles never yield one.
+ */
+function summaryCommand(activity: ConversationActivity): string | undefined {
+	if (activity.activityKind !== "command" || ranCommand(activity.detail)) return undefined;
+	return activityCommandStep(activity).command;
 }
 
 /** What a step's row opens onto: the command and its output, a patch, or a file list. */
@@ -2624,7 +2635,7 @@ function GenericActivityBody({ activity, commandTitled = false }: {
 	}
 	if (
 		activity.activityKind === "command" &&
-		(detail?.command || detail?.output || detail?.terminalInput)
+		(detail?.command || detail?.output || detail?.terminalInput || summaryCommand(activity))
 	) {
 		return <CommandExploreBody activity={activity} showCommand={!commandTitled} />;
 	}
@@ -2699,7 +2710,7 @@ const LiveStepDetail = memo(function LiveStepDetail({ activity }: { activity: Co
  */
 function CommandExploreBody({ activity, showCommand = true }: { activity: ConversationActivity; showCommand?: boolean }) {
 	const detail = activity.detail;
-	const command = ranCommand(detail);
+	const command = ranCommand(detail) ?? summaryCommand(activity);
 	const reason = (detail?.reason ?? detail?.text)?.trim();
 	const binary = command ? commandBinaryLabel(command) : undefined;
 	const showPrompt = Boolean(reason && reason !== command);

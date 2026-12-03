@@ -227,7 +227,10 @@ describe("TurnChangedFiles", () => {
 
 	it("adds no tab stop to a file label that is not outside the workspace", () => {
 		render(<TurnChangedFiles diff={diff()} />);
-		expect(screen.getByText("a.ts")).not.toHaveAttribute("tabindex");
+		// The tab stop would sit on the label's wrapper (the span around the path segments).
+		const label = screen.getByText("a.ts").closest("[title]");
+		expect(label).not.toBeNull();
+		expect(label).not.toHaveAttribute("tabindex");
 	});
 
 	it("shows the full path on card label hover", async () => {

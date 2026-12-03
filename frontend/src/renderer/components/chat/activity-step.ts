@@ -188,6 +188,8 @@ export function isFileStepCommand(command: string): boolean {
 				continue;
 			}
 			if (FILE_STEP_SEARCHERS.has(binary) || binary === "tee") {
+				// `fd -x rm` runs a command on each match: that is the step, not the search.
+				if ((binary === "fd" || binary === "fdfind") && args.some((arg) => /^(?:-x|-X|--exec|--exec-batch)(?:=|$)/.test(arg))) return false;
 				fileStep = true;
 				continue;
 			}

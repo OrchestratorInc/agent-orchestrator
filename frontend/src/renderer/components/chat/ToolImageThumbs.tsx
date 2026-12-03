@@ -21,7 +21,9 @@ export function toolImagePath(activity: ConversationActivity, sessionId: string)
 	if (activity.activityKind !== "mcp_tool" || activity.status !== "completed") return undefined;
 	const detail = activity.detail;
 	if (!detail || !hasImageContent(detail.content)) return undefined;
-	const input = detail.input && typeof detail.input === "object" ? (detail.input as Record<string, unknown>) : {};
+	// Hermes moves the input to `arguments`, which wins over `input` as in mcp-tool.ts.
+	const args = (detail as { arguments?: unknown }).arguments;
+	const input = (args && typeof args === "object" ? args : detail.input && typeof detail.input === "object" ? detail.input : {}) as Record<string, unknown>;
 	const locations = (detail as { locations?: unknown }).locations;
 	const located = Array.isArray(locations) ? (locations[0] as { path?: unknown } | undefined)?.path : undefined;
 	const path = [input.file_path, input.path, input.filePath, input.absolute_path, input.absolutePath, located].find(
@@ -65,6 +67,8 @@ function workspaceRelative(path: string, cwd: string | undefined, sessionId: str
 	// Where the step ran, within this session's worktree ("" at its root).
 	const sub = inWorktree && inWorktree[1] === sessionId ? (inWorktree[2] ?? "") : undefined;
 	if (!normalized.startsWith("/") && !/^[A-Za-z]:\//.test(normalized)) {
+		// Relative to another session's worktree, it names that session's file.
+		if (inWorktree && inWorktree[1] !== sessionId) return undefined;
 		const relative = normalized.replace(/^\.\//, "");
 		return sub ? `${sub}/${relative}` : relative;
 	}

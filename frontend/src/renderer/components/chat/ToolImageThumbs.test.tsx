@@ -36,6 +36,14 @@ describe("toolImagePath", () => {
 		expect(toolImagePath(read("/repo/app/logo.svg", { cwd: "/repo" }), "shop-1")).toBe("app/logo.svg");
 	});
 
+	it("reads the path Hermes reports in `arguments`, before `input`", () => {
+		expect(toolImagePath(read("ignored.png", { arguments: { path: "docs/chart.png" } }), "shop-1")).toBe("docs/chart.png");
+	});
+
+	it("names no image for a relative path read in another session's worktree", () => {
+		expect(toolImagePath(read("shot.png", { cwd: "/Users/me/.ao/data/worktrees/shop/shop-2/frontend" }), "shop-1")).toBeUndefined();
+	});
+
 	it("names a path from the workspace root when the step ran in a subfolder", () => {
 		expect(toolImagePath(read("shot.png", { cwd: `${WT}/frontend` }), "shop-1")).toBe("frontend/shot.png");
 		expect(toolImagePath(read(`${WT}/frontend/shot.png`, { cwd: `${WT}/frontend` }), "shop-1")).toBe("frontend/shot.png");
