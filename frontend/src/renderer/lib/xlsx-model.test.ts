@@ -77,6 +77,24 @@ describe("readXlsx", () => {
 		expect(sheet).toMatchObject({ rowCount: 4, rowHeights: { 1: 0, 2: 60 } });
 	});
 
+	it("reads sheets whose names exceljs cannot hold, under their own names", async () => {
+		const long = "A quarterly summary of every region";
+		const { sheets } = await read((workbook) => {
+			const first = workbook.addWorksheet("One");
+			first.getCell("A1").value = "first";
+			first.getColumn(1).width = 20;
+			workbook.addWorksheet("Two").getCell("A1").value = "second";
+			workbook.addWorksheet("Three").getCell("A1").value = "third";
+		}, {
+			patch: async (zip) => {
+				const book = await zip.file("xl/workbook.xml")!.async("string");
+				zip.file("xl/workbook.xml", book.replace('name="One"', `name="${long} &amp; more"`).replace('name="Two"', `name='${long} &#38; more, again'`).replace('name="Three"', 'name="History"'));
+			},
+		});
+		expect(sheets.map((sheet) => [sheet.name, sheet.cells[0].text])).toEqual([[`${long} & more`, "first"], [`${long} & more, again`, "second"], ["History", "third"]]);
+		expect(sheets[0].columnWidths).toEqual({ 0: 145 });
+	});
+
 	it("resolves theme colors with their tint", async () => {
 		const { sheets: [sheet], styles } = await read((workbook) => {
 			const cell = workbook.addWorksheet("S").getCell("A1");

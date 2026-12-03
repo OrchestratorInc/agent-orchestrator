@@ -1,7 +1,7 @@
 // @vitest-environment node
 import JSZip from "jszip";
 import { describe, expect, it } from "vitest";
-import { checkOfficeZip, OFFICE_ZIP_LIMITS, OfficeTooLargeError } from "./office-zip";
+import { checkOfficeZip, OFFICE_ZIP_LIMITS, OfficeTooLargeError, withoutPictures } from "./office-zip";
 
 const archive = (files: Record<string, string>, compression: "DEFLATE" | "STORE" = "DEFLATE") => {
 	const zip = new JSZip();
@@ -21,7 +21,7 @@ const limits = { entries: 3, total: 2_000, xml: 1_000 };
 
 describe("checkOfficeZip", () => {
 	it.each(["DEFLATE", "STORE"] as const)("accepts an archive within the limits (%s)", async (compression) => {
-		await expect(checkOfficeZip(await archive({ "a.xml": "x".repeat(500), "word/media/i.png": "y".repeat(900) }, compression), limits)).resolves.toBeUndefined();
+		await expect(checkOfficeZip(await archive({ "a.xml": "x".repeat(500), "word/media/i.png": "y".repeat(900) }, compression), limits)).resolves.toEqual([]);
 	});
 
 	it("refuses text by what it holds, whatever its part is called", async () => {
@@ -33,7 +33,28 @@ describe("checkOfficeZip", () => {
 
 	it("counts a part named as text, whatever it holds", async () => {
 		await expect(checkOfficeZip(await archive({ "ppt/theme/theme1.xml": "x".repeat(1_001) }), limits)).rejects.toBeInstanceOf(OfficeTooLargeError);
-		await expect(checkOfficeZip(await archive({ "ppt/media/a.png": "x".repeat(1_001) }), limits)).resolves.toBeUndefined();
+		await expect(checkOfficeZip(await archive({ "ppt/media/a.png": "x".repeat(1_001) }), limits)).resolves.toEqual([]);
+	});
+
+	it("refuses an entry its local header names differently", async () => {
+		const bytes = await archive({ "word/document.xml": "<w/>" });
+		const local = bytes.indexOf("d".charCodeAt(0), 30);
+		const renamed = bytes.slice();
+		renamed[local] = "e".charCodeAt(0);
+		await expect(checkOfficeZip(renamed, limits)).rejects.toThrow("Corrupted zip entry");
+	});
+
+	it("names pictures too large to show, and blanks them", async () => {
+		const png = (width: number, height: number) => String.fromCharCode(0x89, ..."PNG\r\n\x1a\n".split("").map((c) => c.charCodeAt(0)), 0, 0, 0, 13, ..."IHDR".split("").map((c) => c.charCodeAt(0)), ...[width, height].flatMap((v) => [v >>> 24, (v >> 16) & 0xff, (v >> 8) & 0xff, v & 0xff]));
+		const zip = new JSZip();
+		zip.file("ppt/media/huge.png", png(10_000, 10_000), { binary: true, createFolders: false });
+		zip.file("ppt/media/small.png", png(100, 100), { binary: true, createFolders: false });
+		zip.file("ppt/media/named.xml", png(10_000, 10_000), { binary: true, createFolders: false });
+		const bytes = await zip.generateAsync({ type: "uint8array" });
+		expect(await checkOfficeZip(bytes, { ...limits, total: 10_000 })).toEqual(["ppt/media/huge.png", "ppt/media/named.xml"]);
+		const blanked = await JSZip.loadAsync(await withoutPictures(bytes, ["ppt/media/huge.png"]));
+		expect((await blanked.file("ppt/media/huge.png")!.async("uint8array")).byteLength).toBeLessThan(100);
+		expect(await blanked.file("ppt/media/small.png")!.async("binarystring")).toBe(png(100, 100));
 	});
 
 	it("allows Word far less text than Excel", () => {
@@ -42,7 +63,7 @@ describe("checkOfficeZip", () => {
 
 	it("refuses text parts that unpack past their limit, and media past the total", async () => {
 		await expect(checkOfficeZip(await archive({ "a.xml": `<a>${"x".repeat(1_001)}` }), limits)).rejects.toBeInstanceOf(OfficeTooLargeError);
-		await expect(checkOfficeZip(await archive({ "word/media/i.png": "x".repeat(1_900) }), limits)).resolves.toBeUndefined();
+		await expect(checkOfficeZip(await archive({ "word/media/i.png": "x".repeat(1_900) }), limits)).resolves.toEqual([]);
 		await expect(checkOfficeZip(await archive({ "word/media/i.png": "x".repeat(2_001) }), limits)).rejects.toBeInstanceOf(OfficeTooLargeError);
 	});
 

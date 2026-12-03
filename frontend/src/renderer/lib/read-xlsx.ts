@@ -1,6 +1,7 @@
 import XlsxParserWorker from "../workers/xlsx-parser.worker?worker";
 import type { XlsxParserResponse } from "../workers/xlsx-parser.worker";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
+import { OfficeChunkError } from "./office-chunk";
 import type { XlsxWorkbook } from "./xlsx-model";
 
 /** A workbook that takes longer is given up on, its worker stopped. */
@@ -23,7 +24,10 @@ export function readXlsxInWorker(bytes: Uint8Array, signal: AbortSignal): Promis
 			const response = event.data;
 			finish(() => response.ok ? resolve(response.workbook) : reject(new AoError("XLSX_READ_ERROR", response.error)));
 		});
-		worker.addEventListener("error", () => finish(() => reject(new AoError("XLSX_READ_ERROR", "The workbook reader failed"))));
+		// A script that fails to load raises a plain event; one that throws, an ErrorEvent.
+		worker.addEventListener("error", (event) => finish(() => reject(event instanceof ErrorEvent && event.message
+			? new AoError("XLSX_READ_ERROR", "The workbook reader failed")
+			: new OfficeChunkError(new Error("The workbook reader did not load")))));
 		worker.postMessage(bytes);
 	});
 }

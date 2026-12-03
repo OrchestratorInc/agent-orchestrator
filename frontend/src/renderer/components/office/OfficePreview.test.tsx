@@ -3,12 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { aoBridge } from "../../lib/bridge";
 import { OfficeChunkError } from "../../lib/office-chunk";
 import { MAX_OFFICE_BYTES } from "../../lib/office-files";
-import { checkOfficeZip, OfficeTooLargeError } from "../../lib/office-zip";
+import { checkOfficeZip, OfficeTooLargeError, withoutPictures } from "../../lib/office-zip";
 import { captureRendererException } from "../../lib/telemetry";
 import { OfficePreview } from "./OfficePreview";
 
 vi.mock("../../lib/api-client", () => ({ getApiBaseUrl: () => "http://127.0.0.1:3001" }));
-vi.mock("../../lib/office-zip", async (original) => ({ ...await original<typeof import("../../lib/office-zip")>(), checkOfficeZip: vi.fn(async () => {}) }));
+vi.mock("../../lib/office-zip", async (original) => ({ ...await original<typeof import("../../lib/office-zip")>(), checkOfficeZip: vi.fn(async () => []), withoutPictures: vi.fn(async () => new TextEncoder().encode("blanked")) }));
 const view = vi.hoisted(() => ({ fail: false, crash: false, error: null as unknown }));
 vi.mock("../../lib/telemetry", async (original) => ({ ...await original<typeof import("../../lib/telemetry")>(), captureRendererException: vi.fn(async () => {}) }));
 vi.mock("./DocxView", async () => {
@@ -36,7 +36,7 @@ describe("OfficePreview", () => {
 		fetchMock.mockImplementation(async () => body("file"));
 		vi.stubGlobal("fetch", fetchMock);
 		vi.mocked(checkOfficeZip).mockReset();
-		vi.mocked(checkOfficeZip).mockResolvedValue(undefined);
+		vi.mocked(checkOfficeZip).mockResolvedValue([]);
 	});
 	afterEach(() => {
 		vi.unstubAllGlobals();
@@ -88,6 +88,13 @@ describe("OfficePreview", () => {
 		expect(await screen.findByRole("button", { name: "Reload" })).toBeInTheDocument();
 		expect(screen.queryByText("file card")).not.toBeInTheDocument();
 		expect(captureRendererException).toHaveBeenCalledWith(view.error, expect.objectContaining({ operation: "lazy_chunk" }));
+	});
+
+	it("draws a document with its oversized pictures blanked", async () => {
+		vi.mocked(checkOfficeZip).mockResolvedValue(["word/media/huge.png"]);
+		render(<OfficePreview {...props} />);
+		expect(await screen.findByText("drawn blanked")).toBeInTheDocument();
+		expect(withoutPictures).toHaveBeenCalledWith(expect.any(Uint8Array), ["word/media/huge.png"]);
 	});
 
 	it("says a file is too large when its view finds that out", async () => {

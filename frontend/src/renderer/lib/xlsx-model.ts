@@ -290,10 +290,24 @@ export async function readXlsx(bytes: Uint8Array, maxCells = MAX_SHEET_CELLS, ma
 	const kept = new JSZip();
 	const parts = new Map<string, { columns: ColumnRange[]; merges: XlsxMerge[] }>();
 	let theme: string[] = [];
+	// exceljs cuts a sheet's name at 31 characters, and throws for two alike or
+	// one called History, which Excel never writes but other tools may. It reads
+	// each sheet under a stand-in, and the sheet keeps its own name.
+	const names = new Map<string, string>();
 	for (const name of Object.keys(source.files)) {
 		if (!KEPT_PARTS.test(name)) continue;
 		let xml = await source.files[name].async("string");
-		if (name === "xl/workbook.xml") xml = xml.replace(/<(\w+:)?definedNames\b[\s\S]*?<\/(\w+:)?definedNames>/g, "");
+		if (name === "xl/workbook.xml") {
+			xml = xml.replace(/<(\w+:)?definedNames\b[\s\S]*?<\/(\w+:)?definedNames>/g, "")
+				.replace(/<((?:\w+:)?sheet)\b([^>]*)>/g, (_, tag: string, attributes: string) => {
+					const standIn = `S${names.size + 1}`;
+					const renamed = attributes.replace(/(\sname\s*=\s*)(?:"([^"]*)"|'([^']*)')/, (_name, before: string, double?: string, single?: string) => {
+						names.set(standIn, decodeXml(double ?? single ?? ""));
+						return `${before}"${standIn}"`;
+					});
+					return `<${tag}${renamed}>`;
+				});
+		}
 		if (name.startsWith("xl/theme/")) {
 			if (theme.length === 0) theme = parseTheme(xml);
 			continue;
@@ -322,12 +336,21 @@ export async function readXlsx(bytes: Uint8Array, maxCells = MAX_SHEET_CELLS, ma
 	return {
 		styles,
 		sheets: workbook.worksheets.filter((sheet) => sheet.state === "visible" || sheet.state === undefined)
-			.map((sheet) => readSheet(sheet, parts.get(targets.get(sheet.name) ?? "") ?? { columns: [], merges: [] }, theme, styleIndex, maxCells, budget)),
+			.map((sheet) => ({
+				...readSheet(sheet, parts.get(targets.get(sheet.name) ?? "") ?? { columns: [], merges: [] }, theme, styleIndex, maxCells, budget),
+				name: names.get(sheet.name) ?? sheet.name,
+			})),
 	};
 }
 
 function decodeXml(value: string): string {
-	return value.replace(/&(lt|gt|quot|apos|amp);/g, (_, name: string) => ({ lt: "<", gt: ">", quot: '"', apos: "'", amp: "&" })[name] ?? "");
+	return value.replace(/&(#x[0-9a-fA-F]{1,6}|#\d{1,7}|lt|gt|quot|apos|amp);/g, (_, name: string) => {
+		if (name.startsWith("#")) {
+			const code = name[1] === "x" ? Number.parseInt(name.slice(2), 16) : Number(name.slice(1));
+			return code <= 0x10ffff ? String.fromCodePoint(code) : "";
+		}
+		return ({ lt: "<", gt: ">", quot: '"', apos: "'", amp: "&" } as Record<string, string>)[name] ?? "";
+	});
 }
 
 /** Each sheet's part, by the sheet's name. */

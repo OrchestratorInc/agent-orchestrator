@@ -4,6 +4,7 @@
  */
 
 import type { OfficeKind } from "./office-files";
+import { IMAGE_HEAD_BYTES, imagePixels } from "./image-size";
 
 export type OfficeZipLimits = {
 	entries: number;
@@ -14,17 +15,20 @@ export type OfficeZipLimits = {
 };
 
 const MiB = 1024 * 1024;
+/** A picture past this many pixels, 200 MB once decoded, is left out of the preview. */
+export const MAX_IMAGE_PIXELS = 50_000_000;
 
 /**
  * Word's text limit is far lower: its pages are built whole, on the main
  * thread, at about 0.4 s and 150 MB per MiB of text. Excel is read in a
- * worker, and a presentation draws slides as they are reached
+ * worker, where exceljs builds every cell first: 58 MiB took 1.2 GB, and a
+ * million cells take 36 MiB. A presentation draws slides as they are reached
  * (lib/pptx-limits).
  */
 export const OFFICE_ZIP_LIMITS: Record<OfficeKind, OfficeZipLimits> = {
 	docx: { entries: 10_000, total: 200 * MiB, xml: 8 * MiB },
 	pptx: { entries: 10_000, total: 200 * MiB, xml: 64 * MiB },
-	xlsx: { entries: 10_000, total: 200 * MiB, xml: 64 * MiB },
+	xlsx: { entries: 10_000, total: 200 * MiB, xml: 40 * MiB },
 };
 
 /** The file is a readable archive, over a limit once unpacked. */
@@ -99,29 +103,45 @@ function beginsLikeXml(bytes: Uint8Array): boolean | undefined {
 	return first === undefined ? undefined : first === 0x3c;
 }
 
+/** What one entry holds: its bytes of XML, and whether it is a picture too large to show. */
+type EntryCheck = { xml: number; oversized: boolean };
+
 /**
- * Unpacks one entry, keeping nothing, and throws when it holds more than its
- * directory entry says, or more XML than there is room for. Returns its XML bytes.
+ * Unpacks one entry, keeping only the start of a picture, and throws when it
+ * holds more than its directory entry says, or more XML than there is room for.
  */
-async function verifyEntry(bytes: Uint8Array, entry: Entry, xmlRoom: number): Promise<number> {
+async function verifyEntry(bytes: Uint8Array, entry: Entry, xmlRoom: number): Promise<EntryCheck> {
 	const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 	if (entry.offset + 30 > bytes.byteLength || view.getUint32(entry.offset, true) !== LOCAL_ENTRY) throw new OfficeZipError("Corrupted zip entry");
 	const localNameLength = view.getUint16(entry.offset + 26, true);
 	const start = entry.offset + 30 + localNameLength + view.getUint16(entry.offset + 28, true);
 	if (start + entry.compressed > bytes.byteLength) throw new OfficeZipError("Corrupted zip entry");
+	// An archive that names an entry two ways is read differently by different readers.
 	const localName = new TextDecoder().decode(bytes.subarray(entry.offset + 30, entry.offset + 30 + localNameLength));
+	if (localName !== entry.name) throw new OfficeZipError("Corrupted zip entry");
 	const packed = bytes.subarray(start, start + entry.compressed);
 	let total = 0;
-	let xml = (TEXT_NAME.test(entry.name) || TEXT_NAME.test(localName) ? true : undefined) as boolean | undefined;
+	const namedText = TEXT_NAME.test(entry.name);
+	let looksXml: boolean | undefined;
+	// The start of a part that does not begin like XML, whatever its name, to see whether it is a picture.
+	let head: Uint8Array | undefined;
 	const take = (chunk: Uint8Array) => {
+		looksXml ??= beginsLikeXml(chunk);
+		if (looksXml === false) {
+			head ??= new Uint8Array(Math.min(entry.size, IMAGE_HEAD_BYTES));
+			if (total < head.byteLength) head.set(chunk.subarray(0, head.byteLength - total), total);
+		}
 		total += chunk.byteLength;
-		xml ??= beginsLikeXml(chunk);
-		if (total > entry.size || (xml !== false && total > xmlRoom)) throw new OfficeTooLargeError();
+		if (total > entry.size || ((namedText || looksXml !== false) && total > xmlRoom)) throw new OfficeTooLargeError();
 	};
+	const result = (): EntryCheck => ({
+		xml: namedText || looksXml !== false ? total : 0,
+		oversized: head !== undefined && (imagePixels(head.subarray(0, Math.min(total, head.byteLength))) ?? 0) > MAX_IMAGE_PIXELS,
+	});
 	if (entry.method === 0) {
 		if (entry.size !== entry.compressed) throw new OfficeZipError("Corrupted zip entry");
 		take(packed);
-		return xml === false ? 0 : total;
+		return result();
 	}
 	const stream = new DecompressionStream("deflate-raw");
 	const writer = stream.writable.getWriter();
@@ -131,7 +151,7 @@ async function verifyEntry(bytes: Uint8Array, entry: Entry, xmlRoom: number): Pr
 	const reader = stream.readable.getReader();
 	for (;;) {
 		const { done, value } = await reader.read();
-		if (done) return xml === false ? 0 : total;
+		if (done) return result();
 		try {
 			take(value);
 		} catch (error) {
@@ -145,12 +165,29 @@ async function verifyEntry(bytes: Uint8Array, entry: Entry, xmlRoom: number): Pr
  * Throws OfficeTooLargeError for an archive over the limits, and another
  * error for one that cannot be read. The declared sizes are checked first,
  * then each entry is unpacked once to see that it keeps to its size and how
- * much of it is XML.
+ * much of it is XML. Returns the names of pictures too large to show.
  */
-export async function checkOfficeZip(bytes: Uint8Array, limits: OfficeZipLimits): Promise<void> {
+export async function checkOfficeZip(bytes: Uint8Array, limits: OfficeZipLimits): Promise<string[]> {
 	const entries = readDirectory(bytes);
 	if (entries.length > limits.entries) throw new OfficeTooLargeError();
 	if (entries.reduce((total, entry) => total + entry.size, 0) > limits.total) throw new OfficeTooLargeError();
 	let xml = 0;
-	for (const entry of entries) xml += await verifyEntry(bytes, entry, limits.xml - xml);
+	const oversized: string[] = [];
+	for (const entry of entries) {
+		const check = await verifyEntry(bytes, entry, limits.xml - xml);
+		xml += check.xml;
+		if (check.oversized) oversized.push(entry.name);
+	}
+	return oversized;
+}
+
+/** A transparent pixel, in place of a picture too large to show. */
+const BLANK_PNG = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="), (character) => character.charCodeAt(0));
+
+/** The archive with each named picture replaced by a transparent pixel. The archive has passed checkOfficeZip. */
+export async function withoutPictures(bytes: Uint8Array, names: string[]): Promise<Uint8Array> {
+	const { default: JSZip } = await import("jszip");
+	const zip = await JSZip.loadAsync(bytes);
+	for (const name of names) zip.file(name, BLANK_PNG);
+	return zip.generateAsync({ type: "uint8array", compression: "DEFLATE" });
 }

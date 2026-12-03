@@ -35,6 +35,22 @@ describe("XlsxView", () => {
 		expect(screen.queryByText("Revenue")).not.toBeInTheDocument();
 	});
 
+	it("switches between two sheets that share a name", async () => {
+		vi.mocked(readXlsxInWorker).mockResolvedValue({ sheets: [sheet("S", [{ row: 0, column: 0, text: "first" }]), sheet("S", [{ row: 0, column: 0, text: "second" }])], styles: [] });
+		render(<XlsxView bytes={bytes} onError={vi.fn()} onShown={vi.fn()} path="book.xlsx" />);
+		expect(await screen.findByText("first")).toBeInTheDocument();
+		fireEvent.click(screen.getAllByRole("tab", { name: "S" })[1]);
+		expect(screen.getByText("second")).toBeInTheDocument();
+		expect(screen.getAllByRole("tab", { name: "S" }).map((tab) => tab.getAttribute("aria-selected"))).toEqual(["false", "true"]);
+	});
+
+	it("draws cells beside many merges", async () => {
+		const merges = Array.from({ length: 10_000 }, (_, index) => ({ top: 0, left: 0, bottom: 0, right: index + 1 }));
+		vi.mocked(readXlsxInWorker).mockResolvedValue({ sheets: [sheet("S", [{ row: 0, column: 0, text: "Title" }, { row: 2, column: 0, text: "below" }], { merges })], styles: [] });
+		render(<XlsxView bytes={bytes} onError={vi.fn()} onShown={vi.fn()} path="book.xlsx" />);
+		expect(await screen.findByText("below")).toBeInTheDocument();
+	});
+
 	it("draws a merged cell once, across its columns", async () => {
 		vi.mocked(readXlsxInWorker).mockResolvedValue({ sheets: [sheet("S", [{ row: 0, column: 0, text: "Title" }], { merges: [{ top: 0, left: 0, bottom: 1, right: 2 }] })], styles: [] });
 		render(<XlsxView bytes={bytes} onError={vi.fn()} onShown={vi.fn()} path="book.xlsx" />);

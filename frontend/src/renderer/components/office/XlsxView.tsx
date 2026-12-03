@@ -14,6 +14,7 @@ const OVERSCAN = 8;
 /** How far one cell's text may run over empty cells, and what it is measured by. */
 const MAX_OVERFLOW_PX = 1_200;
 const MAX_OVERFLOW_COLUMNS = 256;
+const MAX_COVER_SEARCH = 50_000;
 const CHARACTER_PX = 7;
 const CELL_PADDING_PX = 10;
 
@@ -80,7 +81,8 @@ export function XlsxView({ bytes, onError, onShown, path }: {
 						<Pressable
 							aria-selected={at === index}
 							className={cn("shrink-0 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-interactive-hover hover:text-foreground", at === index && "bg-interactive-hover text-foreground")}
-							key={entry.name}
+							// Two sheets may share a name.
+							key={at}
 							onClick={() => setSelected(at)}
 							role="tab"
 						>
@@ -124,8 +126,22 @@ function SheetGrid({ label, sheet, styles }: { label: string; sheet: XlsxSheet; 
 	const columnEnd = (column: number) => columns.measurementsCache[column]?.end ?? 0;
 	const inView = (merge: XlsxMerge) => merge.top <= lastRow && merge.bottom >= firstRow && merge.left <= lastColumn && merge.right >= firstColumn;
 	const merges = sheet.merges.filter(inView);
-	// A cell under a merge is drawn by the merge, from its top-left cell.
-	const covered = (row: number, column: number) => merges.some((merge) => row >= merge.top && row <= merge.bottom && column >= merge.left && column <= merge.right);
+	// A cell under a merge is drawn by the merge, from its top-left cell. Those in
+	// view are found once; Excel never overlaps merges, and in a file that does,
+	// the search stops at a limit.
+	const coveredInView = new Set<string>();
+	let search = 0;
+	cover: for (const merge of merges) {
+		for (let row = Math.max(merge.top, firstRow); row <= Math.min(merge.bottom, lastRow); row += 1) {
+			for (let column = Math.max(merge.left, firstColumn); column <= Math.min(merge.right, lastColumn); column += 1) {
+				if (++search > MAX_COVER_SEARCH) break cover;
+				coveredInView.add(cellKey(row, column));
+			}
+		}
+	}
+	const covered = (row: number, column: number) => row >= firstRow && row <= lastRow && column >= firstColumn && column <= lastColumn
+		? coveredInView.has(cellKey(row, column))
+		: merges.some((merge) => row >= merge.top && row <= merge.bottom && column >= merge.left && column <= merge.right);
 	// Text that does not fit runs over the empty cells after it, as in Excel.
 	const textWidth = (cell: XlsxCell, width: number) => {
 		const style = cell.style === undefined ? undefined : styles[cell.style];

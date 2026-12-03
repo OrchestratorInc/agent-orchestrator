@@ -6,7 +6,7 @@ import { artifactContentUrl } from "../../lib/artifact-content-url";
 import { aoBridge } from "../../lib/bridge";
 import { OfficeChunkError, loadChunk } from "../../lib/office-chunk";
 import { MAX_OFFICE_BYTES, type OfficeKind } from "../../lib/office-files";
-import { checkOfficeZip, OFFICE_ZIP_LIMITS, OfficeTooLargeError } from "../../lib/office-zip";
+import { checkOfficeZip, OFFICE_ZIP_LIMITS, OfficeTooLargeError, withoutPictures } from "../../lib/office-zip";
 import { captureRendererException } from "../../lib/telemetry";
 import { LazyChunkErrorPanel } from "../LazyChunkBoundary";
 import { PanelMessage, RetryButton } from "../WorkspaceDiffView";
@@ -99,16 +99,20 @@ export function OfficePreview({ fallback, kind, path, sessionId, size, source, v
 		void (async () => {
 			if (size > MAX_OFFICE_BYTES) throw new OfficeTooLargeError();
 			if (!src) throw new AoError("OFFICE_READ_ERROR", "No file URL");
-			const bytes = cloud ? await fetchCloudBytes(src) : await readBytes(src, abort.signal);
+			let bytes = cloud ? await fetchCloudBytes(src) : await readBytes(src, abort.signal);
 			if (abort.signal.aborted) return;
 			if (bytes.byteLength > MAX_OFFICE_BYTES) throw new OfficeTooLargeError();
+			let oversized: string[];
 			try {
-				await checkOfficeZip(bytes, OFFICE_ZIP_LIMITS[kind]);
+				oversized = await checkOfficeZip(bytes, OFFICE_ZIP_LIMITS[kind]);
 			} catch (error) {
 				if (error instanceof OfficeTooLargeError) throw error;
 				if (!abort.signal.aborted) setState({ status: "unsupported" });
 				return;
 			}
+			// Excel's pictures are not drawn.
+			if (oversized.length > 0 && kind !== "xlsx") bytes = await withoutPictures(bytes, oversized);
+			if (abort.signal.aborted) return;
 			if (!abort.signal.aborted) setState({ status: "ready", bytes });
 		})().catch((error: unknown) => {
 			if (abort.signal.aborted) return;
