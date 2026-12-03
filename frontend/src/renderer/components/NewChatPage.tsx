@@ -7,9 +7,11 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useTranslation } from "react-i18next";
 import { useRemoteWorkspaces, useWorkspaceQuery, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { useHostConnection } from "../hooks/useHostConnection";
+import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
 import { fetchWorkspaceFilePaths, seedOpeningLocalEcho, useStageAttachments, type ConversationLocalEcho } from "../hooks/useConversation";
 import { purgeFileAttachments, type FileAttachmentPayload } from "../hooks/useFileAttachments";
 import { apiErrorMessage } from "../lib/api-client";
+import { errorIdOf } from "../../../../packages/shared/telemetry/error-id";
 import { PLAN_REFUSAL_CODES } from "../lib/cloud-cp/client";
 import { dropReportPrompt, sessionNameFromBrief } from "../lib/report-problem";
 import { chatDraftScopeKey, newChatDraftScope, readChatSessionDraft, writeChatAttachments, writeChatComposerText } from "../lib/chat-drafts";
@@ -17,7 +19,7 @@ import { labelForHost } from "../lib/host-clients";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { openComposerModelPicker, toggleComposerDictation } from "../lib/composer-shortcuts";
 import { useSessionShortcut } from "../hooks/useAppShortcut";
-import { CLOUD_PROJECT_KIND, CLOUD_STANDALONE_WORKSPACE_ID, isScratchpadWorkspace, STANDALONE_WORKSPACE_ID } from "../types/workspace";
+import { CLOUD_PROJECT_KIND, CLOUD_STANDALONE_WORKSPACE_ID, isScratchpadWorkspace, sessionLastMessageTimestamp, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../types/workspace";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { STANDALONE_AGENTS_FEATURE } from "../lib/cloud-offering";
 import { standaloneAgentProjectId } from "../lib/cloud-standalone-agents";
@@ -36,11 +38,14 @@ import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
 import { fetchDevices, isPhone, mobileDevicesQueryKey } from "./settings/MobileDevicesSection";
 import { useUiStore } from "../stores/ui-store";
 import { BareTopbarDragStrip } from "./BareTopbarDragStrip";
+import { CloudMark } from "./CloudMark";
+import { ProjectIcon } from "./ProjectIcon";
 import { SessionTabsTopbar } from "./PageTopbar";
 import { useTaskLaunch, type LaunchReplay } from "./TaskComposer";
 import { agentAccountChoiceOption, agentAccountUsable, oneRowPerLogin, useAgentAccounts } from "../hooks/useAgentAccounts";
 import type { AccountChoice } from "./chat/AgentSwitchPicker";
 import { accountLetters } from "../lib/account-identity";
+import { ErrorIdNote } from "./ErrorIdNote";
 import { Button } from "./ui/button";
 import { cn } from "../lib/utils";
 import { MAX_CLOUD_CP_BINARY_BYTES } from "../../shared/cloud-binary";
@@ -106,6 +111,8 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 	const [reportedLoadError, setReportedLoadError] = useState<string>();
 	// Why the daemon refused a retry of a send whose first answer was lost.
 	const [refusedRetry, setRefusedRetry] = useState<string>();
+	// The daemon's error ID for that refusal; read only while it is shown.
+	const [refusedRetryId, setRefusedRetryId] = useState<string>();
 	// A fallback start keeps its request id until it is answered, so a retry after a
 	// lost response cannot create a second session.
 	const fallbackRequest = useRef<string | undefined>(undefined);
@@ -380,7 +387,10 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 			// stays uncertain, so the composer retries with the same request id. A refused
 			// retry says nothing about the attempt whose answer was lost: the composer
 			// still holds it, so it stays pinned to its project and settings.
-			if (saved && !sendIsUncertain(error)) setRefusedRetry(apiErrorMessage(error, t("newTask.unableToStart")));
+			if (saved && !sendIsUncertain(error)) {
+				setRefusedRetryId(errorIdOf(error));
+				setRefusedRetry(apiErrorMessage(error, t("newTask.unableToStart")));
+			}
 			if (sendIsUncertain(error) || saved) throw error;
 			resolveLaunch(clientMessageId);
 			keepFollowUpBelowBrief();
@@ -462,7 +472,11 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 	const loadErrorInComposer = task.remoteLoadError === reportedLoadError;
 	const notice = pending ? null : task.error && (task.errorAction || fallbackFailed) ? (
 		<div role="alert" className="flex items-center gap-2 px-1 text-xs text-destructive">
-			<span>{task.error}</span>
+			<div className="min-w-0">
+				<span>{task.error}</span>
+				{/* A refused send already shows its ID in the composer. A failed fallback is shown only here. */}
+				<ErrorIdNote errorId={fallbackFailed ? task.errorId : undefined} />
+			</div>
 			{task.errorAction ? <div className="flex items-center gap-2">
 				{task.errorAction.input ? <input
 					aria-label={task.errorAction.input.label}
@@ -481,7 +495,10 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 			<Button size="sm" variant="secondary" disabled={attachmentsPreparing} onClick={() => void sendFallback()}>{task.fallbackLabel}</Button>
 		</div>
 	) : pendingLaunch && refusedRetry ? (
-		<p role="alert" className="px-1 text-xs text-destructive">{refusedRetry}</p>
+		<div role="alert" className="px-1">
+			<p className="text-xs text-destructive">{refusedRetry}</p>
+			<ErrorIdNote errorId={refusedRetryId} />
+		</div>
 	) : task.remoteLoadError && (!loadErrorInComposer || task.remoteLoadErrorAction) ? (
 		<div role={loadErrorInComposer ? undefined : "alert"} className="flex items-center gap-2 px-1 text-xs text-destructive">
 			{loadErrorInComposer ? null : <span>{task.remoteLoadError}</span>}
@@ -734,21 +751,22 @@ function NewChatProjectPicker({ projectId, hostId, disabled, onChange }: { proje
 	// this machine's Cloud workspace starts them.
 	const offering = useCloudOffering(!hostId);
 	const cloudStandalone = !hostId && offering.ready && Boolean(offering.org) && offering.features.includes(STANDALONE_AGENTS_FEATURE);
-	// A Cloud project's page lists Cloud projects beside local ones; a local
-	// project's page lists local projects only, as it always has.
-	const onCloudProject = projectId === CLOUD_STANDALONE_WORKSPACE_ID ||
-		workspaces.some((workspace) => workspace.id === projectId && workspace.kind === CLOUD_PROJECT_KIND);
-	// Scratchpads, the local one and Cloud standalone agents' projects, are not projects to pick.
-	const projects = workspaces.filter(
-		(workspace) => workspace.id !== STANDALONE_WORKSPACE_ID && !isScratchpadWorkspace(workspace) &&
-			(onCloudProject || workspace.kind !== CLOUD_PROJECT_KIND),
-	);
+	// Local and Cloud projects together, wherever the chat starts, most recently
+	// active first; projects with no activity keep their listed order at the end.
+	// Scratchpads, the local one and Cloud standalone agents' projects, are not projects to pick,
+	// nor a Cloud project shared from another organization: a new task launches only in
+	// the person's own Cloud projects (useTaskLaunch).
+	const projects = workspaces
+		.filter((workspace) => workspace.id !== STANDALONE_WORKSPACE_ID && !isScratchpadWorkspace(workspace) && !workspace.shared)
+		.map((workspace) => ({ workspace, at: projectActivityAt(workspace) }))
+		.sort((left, right) => right.at - left.at)
+		.map(({ workspace }) => workspace);
 	const cloudProjectIds = new Set([
 		CLOUD_STANDALONE_WORKSPACE_ID,
 		...projects.filter((project) => project.kind === CLOUD_PROJECT_KIND).map((project) => project.id),
 	]);
 	const projectOptions = [
-		{ value: STANDALONE_WORKSPACE_ID, label: t("standalone.workspaceName") },
+		{ value: STANDALONE_WORKSPACE_ID, label: t("standalone.sessionOption") },
 		...(cloudStandalone || projectId === CLOUD_STANDALONE_WORKSPACE_ID
 			? [{ value: CLOUD_STANDALONE_WORKSPACE_ID, label: t("standalone.cloudWorkspaceName") }]
 			: []),
@@ -757,12 +775,17 @@ function NewChatProjectPicker({ projectId, hostId, disabled, onChange }: { proje
 	// A project that is not (or not yet) listed, such as one still loading or deleted,
 	// reads as unselected rather than as the scratchpad.
 	const selectedProjectName = projectId === STANDALONE_WORKSPACE_ID
-		? t("standalone.workspaceName")
+		? t("standalone.sessionOption")
 		: projectId === CLOUD_STANDALONE_WORKSPACE_ID
 			? t("standalone.cloudWorkspaceName")
 			: projects.find((project) => project.id === projectId)?.name ?? t("newTask.selectProject");
 	const hostLabel = hostId ? labelForHost(hostId) ?? hostId : undefined;
 	const requestCreateProject = useUiStore((state) => state.requestCreateProject);
+	const projectAvatars = useProjectAvatars(projects);
+	const projectIcon = (id: string, size: string, className?: string) => {
+		const project = projects.find((candidate) => candidate.id === id);
+		return <NewChatProjectIcon project={project} projectId={id} avatarUrl={project ? projectAvatars.get(projectAvatarKey(project)) : undefined} size={size} className={className} />;
+	};
 	return (
 		<SettingsOptionMenu
 			aria-label={`${t("newTask.project")}: ${selectedProjectName}`}
@@ -771,7 +794,7 @@ function NewChatProjectPicker({ projectId, hostId, disabled, onChange }: { proje
 			onChange={onChange}
 			disabled={disabled}
 			menuAlign="start"
-			menuClassName="w-48 max-h-72"
+			menuClassName="menu-keeps-icons w-48 max-h-72"
 			triggerVariant="ghost"
 			triggerClassName={cn(TRIGGER_CLASS, "w-fit shrink-0")}
 			showCaret={false}
@@ -785,24 +808,40 @@ function NewChatProjectPicker({ projectId, hostId, disabled, onChange }: { proje
 			}}
 			renderTrigger={() => (
 				<span className="inline-flex min-w-0 items-center gap-1.5">
-					<ProjectIcon projectId={projectId} cloud={cloudProjectIds.has(projectId)} className="size-3.5 text-muted-foreground" />
+					{projectIcon(projectId, "size-icon-md", "text-muted-foreground")}
 					<span className="min-w-0 truncate">{selectedProjectName}</span>
+					{cloudProjectIds.has(projectId) && projectId !== CLOUD_STANDALONE_WORKSPACE_ID ? <CloudMark /> : null}
 					{hostLabel ? <span className="shrink-0 text-muted-foreground">· {hostLabel}</span> : null}
 				</span>
 			)}
 			renderMenuItem={(option) => (
 				<>
-					<ProjectIcon projectId={option.value} cloud={cloudProjectIds.has(option.value)} className="size-icon-sm" />
+					{projectIcon(option.value, "size-icon-lg")}
 					<span className="min-w-0 truncate">{option.label}</span>
+					{cloudProjectIds.has(option.value) && option.value !== CLOUD_STANDALONE_WORKSPACE_ID ? <CloudMark className="ml-auto" /> : null}
 				</>
 			)}
 		/>
 	);
 }
 
-function ProjectIcon({ projectId, cloud, className }: { projectId: string; cloud?: boolean; className: string }) {
-	const Icon = projectId === STANDALONE_WORKSPACE_ID ? StickyNote : cloud ? Cloud : Folder;
-	return <Icon aria-hidden="true" className={cn("shrink-0", className)} />;
+/** When the project was last active: its newest session, timed as the sidebar times it. */
+function projectActivityAt(workspace: WorkspaceSummary): number {
+	return workspace.sessions.reduce((latest, session) => Math.max(latest, sessionLastMessageTimestamp(session)), 0);
+}
+
+// A project draws the sidebar's icon (its repository owner's avatar, or the
+// letter tile or folder); the scratchpads keep their own glyphs. `size` is a
+// size-icon-* class: menu rows size their icons to size-icon-lg, so labels line up.
+function NewChatProjectIcon({ project, projectId, avatarUrl, size, className }: { project?: WorkspaceSummary; projectId: string; avatarUrl?: string; size: string; className?: string }) {
+	if (projectId === STANDALONE_WORKSPACE_ID) return <StickyNote aria-hidden="true" className={cn(size, "shrink-0", className)} />;
+	if (projectId === CLOUD_STANDALONE_WORKSPACE_ID) return <Cloud aria-hidden="true" className={cn(size, "shrink-0", className)} />;
+	if (!project) return <Folder aria-hidden="true" className={cn(size, "shrink-0", className)} />;
+	return (
+		<span aria-hidden="true" className={cn("inline-flex shrink-0 [&>svg]:size-full", size, className)}>
+			<ProjectIcon avatarUrl={avatarUrl} expanded={false} name={project.name} seed={project.path || project.id} />
+		</span>
+	);
 }
 
 /** Shown while a paired phone has the app open, so a task started here can be followed there. */

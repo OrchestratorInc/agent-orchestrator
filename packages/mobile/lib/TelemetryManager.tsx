@@ -3,6 +3,7 @@ import { useSegments } from "expo-router";
 import * as Updates from "expo-updates";
 import { useEffect, useRef } from "react";
 import { AppState, type AppStateStatus } from "react-native";
+import { onAccountEvent } from "./account";
 import { useCloud } from "./cloud/CloudProvider";
 import { captureMobileException, setMobileSentryContext } from "./sentry";
 import { useApp } from "./store";
@@ -17,6 +18,7 @@ import {
 	mobileTelemetry,
 	syncDesktopTelemetryIdentity,
 	telemetryActiveStorage,
+	trackAccountEvent,
 } from "./telemetry/runtime";
 import { surfaceForSegments } from "./telemetry/surfaces";
 import { createAppStateTelemetry } from "./telemetry/appStateTelemetry";
@@ -58,6 +60,9 @@ export function TelemetryManager() {
 	const connectedKey = JSON.stringify(connected.map(({ hostId, host, httpPort, secure, password }) => [hostId, host, httpPort, secure, password]));
 	const connectedRef = useRef(connected);
 	connectedRef.current = connected;
+
+	// Sign-in outcomes and why the phone stopped being signed in.
+	useEffect(() => onAccountEvent(trackAccountEvent), []);
 
 	useEffect(() => {
 		initMobileTelemetry();

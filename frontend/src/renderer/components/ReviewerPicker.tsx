@@ -168,10 +168,10 @@ export function ReviewerPicker({
 			{row.unavailableReason ? (
 				<span className="min-w-0">
 					<span className="block truncate">{row.label}</span>
-					<span className="block whitespace-normal text-[10px] text-muted-foreground">{row.unavailableReason}</span>
+					<span className="block whitespace-normal text-micro text-muted-foreground">{row.unavailableReason}</span>
 				</span>
 			) : <span className="min-w-0 truncate">{row.label}</span>}
-			{row.id === defaultID ? <span className="ml-2 shrink-0 text-[10px] text-muted-foreground/70">{t("agentSwitch.defaultModel")}</span> : null}
+			{row.id === defaultID ? <span className="ml-2 shrink-0 text-micro text-muted-foreground/70">{t("agentSwitch.defaultModel")}</span> : null}
 		</OptionMenuItem>
 	);
 
@@ -193,7 +193,7 @@ export function ReviewerPicker({
 				{shownEffort ? <span className="shrink-0 text-muted-foreground">{effortLabel}</span> : null}
 				{needsSetup ? <span className="shrink-0 text-muted-foreground">{t("agentSelector.needsSetup")}</span> : null}
 			</OptionMenuTrigger>
-			<OptionMenuContent align="end" steady className="chat-settings-menu w-64 text-[12px]!" onCloseAutoFocus={management.onCloseAutoFocus}>
+			<OptionMenuContent align="end" steady className="chat-settings-menu w-64 text-label!" onCloseAutoFocus={management.onCloseAutoFocus}>
 				<ModelMenuChoices models={rows} selectedId={runsWith} searchable searchPlaceholder={t("settings.models.searchPlaceholder")}>
 					{(matches, searchActiveID, optionID, query) => query ? matches.map((row) => modelRow(row, optionID?.(row.id), row.id === searchActiveID)) : (
 						<>
