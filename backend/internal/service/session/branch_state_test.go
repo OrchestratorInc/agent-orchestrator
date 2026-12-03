@@ -611,6 +611,9 @@ func TestReconcileBranchStateRechecksAProviderBaseThatArrivesLater(t *testing.T)
 	// in another clone for now.
 	other := filepath.Join(t.TempDir(), "other")
 	runGit(t, t.TempDir(), "clone", "--quiet", repo, other)
+	// A clone does not copy the source's local identity, and CI has no global one.
+	runGit(t, other, "config", "user.email", "ao@example.com")
+	runGit(t, other, "config", "user.name", "AO Tests")
 	runGit(t, other, "checkout", "--quiet", "-b", "next", upstreamTip)
 	commitFile(t, other, "upstream-next.go")
 	next := strings.TrimSpace(runGit(t, other, "rev-parse", "HEAD"))
