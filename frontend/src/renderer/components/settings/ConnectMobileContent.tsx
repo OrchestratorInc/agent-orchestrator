@@ -1096,7 +1096,7 @@ function KeepAwakeRow({
 						<TooltipTrigger asChild>
 							<Pressable
 								aria-label={t("mobile.keepAwake.details")}
-								className="ml-1 inline-flex align-[-0.125em] text-settings-muted hover:text-foreground"
+								className="ml-1 inline-flex align-[calc(0.35em-7px)] text-settings-muted hover:text-foreground"
 							>
 								<Info className="size-3.5" aria-hidden="true" />
 							</Pressable>
