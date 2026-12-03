@@ -85,8 +85,10 @@ import { HighlightedCode } from "./HighlightedCode";
 import { MermaidBlock } from "./MermaidBlock";
 import { formulaHtml, MathFormula, useKatex } from "./MathFormula";
 import { CopyButton } from "./CopyButton";
-import { FileChip } from "./ChatFileIcon";
+import { ChatFileIcon, FileChip } from "./ChatFileIcon";
+import { LinkSiteChipContent, LinkSiteIcon, linkSiteLabel } from "./LinkSiteChip";
 import { ChatImage, ChatImageGallery, ChatImageLinkScope, isImageOnlyParagraph } from "./ChatImage";
+import { AOMascot } from "../AOMascot";
 import "./code-theme.css";
 import { MOTION_MS } from "@/lib/motion";
 
@@ -572,6 +574,29 @@ export function InlineLinkFavicon({ href }: { href: string }) {
 	);
 }
 
+/** Whether a link's text is just its address (`https://a.com/x`, `a.com/x/`), not words of its own. */
+function isBareLinkText(href: string, text: string): boolean {
+	const bare = (value: string) => value.trim().replace(/^https?:\/\//i, "").replace(/\/$/, "").toLowerCase();
+	return bare(text) !== "" && bare(text) === bare(href);
+}
+
+/** The file a link points at, by its last path segment: `.../artifacts/s-1/notes.md` is `notes.md`. */
+function linkedFileName(href: string): string | undefined {
+	const last = href.split(/[?#]/, 1)[0]!.replace(/\/+$/, "").split("/").pop();
+	if (!last) return undefined;
+	try {
+		return decodeURIComponent(last);
+	} catch {
+		return last;
+	}
+}
+
+/** Whether a link's text is just its path (or the file's name), with no words of its own. */
+function isBarePathText(text: string, fileName: string): boolean {
+	const trimmed = text.trim().replace(/^`|`$/g, "");
+	return trimmed === fileName || (/[\\/]/.test(trimmed) && trimmed.split(/[\\/]/).pop() === fileName);
+}
+
 function MarkdownLinkTarget({ href, children, className, menuPath, node, labelText, preview }: MarkdownLinkProps) {
 	const safeOriginContent = useContext(SafeOriginContent);
 	const { sessionId, open: onLinkOpen, openFile: onFileOpen, openSession: onSessionLinkOpen, remoteHost, hostLocalLinks, sessionLinkHostId, sessionLinkSourceKind, workspacePaths, findFile } = useContext(OpenChatLink);
@@ -603,6 +628,22 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 	const pullRequest = href && !sessionLink && !linksImage(node) ? parsePullRequestLink(href) : undefined;
 	const text = labelText ?? hastLinkText(node);
 	const chip = pullRequest && href && text !== undefined ? pullRequestChipLabel(href, text) : undefined;
+	// A bare web address reads as its site, in the same chip as a pull request:
+	// `anthropic.com`, `localhost:3000`. A link with its own words keeps them.
+	const site = href && !chip && !sessionLink && isWebLink(href) && !linksImage(node) && text !== undefined && isBareLinkText(href, text)
+		? linkSiteLabel(href)
+		: undefined;
+	// A link to another session reads as that session's chip, with Orchestrator's mark.
+	const sessionChip = Boolean(href && sessionLink && isSessionLink(href) && !linksImage(node));
+	// A web link with words of its own is the same chip: its site's icon, then its words.
+	const worded = Boolean(href && !className && !chip && !site && !sessionLink && isWebLink(href) && !linksImage(node));
+	// A link to an artifact, or to a file in an artifacts folder, is the same chip:
+	// the file's icon, then its name. A bare path reads as the file's name; words keep.
+	const artifactName = href && !className && !chip && !sessionChip && !linksImage(node)
+		&& ((sessionLink && !isSessionLink(href)) || (!sessionLink && !isWebLink(href) && hasArtifactDirectorySegment(href)))
+		? linkedFileName(href)
+		: undefined;
+	const artifactLabel = artifactName && text !== undefined && isBarePathText(text, artifactName) ? artifactName : undefined;
 	return (
 		<AppLink
 			href={href}
@@ -640,9 +681,35 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 			}}
 			target="_blank"
 			rel="noreferrer noopener"
-			className={chip ? PULL_REQUEST_CHIP_CLASS : className ?? MARKDOWN_LINK_CLASS}
+			data-chat-chip={chip || site || sessionChip || worded || artifactName ? "" : undefined}
+			className={chip || site || sessionChip ? PULL_REQUEST_CHIP_CLASS : worded || artifactName ? cn(PULL_REQUEST_CHIP_CLASS, "max-w-full") : className ?? MARKDOWN_LINK_CLASS}
 		>
-			{chip && href ? <PullRequestChipContent href={href} repo={chip.repo} number={chip.number} /> : (
+			{chip && href ? <PullRequestChipContent href={href} repo={chip.repo} number={chip.number} /> : site && href ? (
+				<LinkSiteChipContent url={href} />
+			) : sessionChip ? (
+				<>
+					<AOMascot className="size-3.5 shrink-0 self-center" />
+					<span data-session-chip="">{children}</span>
+				</>
+			) : artifactName ? (
+				<>
+					<ChatFileIcon path={artifactName} className="shrink-0 self-center" />
+					<span data-link-words="" className="min-w-0 truncate">
+						{artifactLabel ?? (
+							<InsideMarkdownLink.Provider value>
+								<InsideArtifactLink.Provider value>{children}</InsideArtifactLink.Provider>
+							</InsideMarkdownLink.Provider>
+						)}
+					</span>
+				</>
+			) : worded && href ? (
+				<>
+					<LinkSiteIcon url={href} />
+					<span data-link-words="" className="min-w-0 truncate">
+						<InsideMarkdownLink.Provider value>{children}</InsideMarkdownLink.Provider>
+					</span>
+				</>
+			) : (
 				<>
 					{href && !sessionLink && isWebLink(href) && !linksImage(node) ? <InlineLinkFavicon href={href} /> : null}
 					<ChatImageLinkScope>
@@ -836,7 +903,12 @@ function InlineCode({ children, className, node }: { children?: ReactNode; class
 	if (insideLink) return code;
 	if (!file) {
 		if (!safeOrigin && openSession && text && /^[^\s/\\]+-\d+$/u.test(text)) return <InlineSessionReference id={text} node={node} fallback={code} />;
-		if (text?.includes("/") && openSession) return <ArtifactPathCode text={text} unlisted={code}>{name}</ArtifactPathCode>;
+		// A listed artifact's path reads as its chip, named by the file alone; the name
+		// stands for the whole path when the reader quotes it.
+		if (text?.includes("/") && openSession) {
+			const fileName = text.replace(/[\\/]+$/, "").split(/[\\/]/).at(-1) || text;
+			return <ArtifactPathCode text={text} unlisted={code}><span {...positions} data-excerpt-block="">{fileName}</span></ArtifactPathCode>;
+		}
 		const path = text ? explicitWorkspaceFilePath(text) : undefined;
 		return path ? <ChatPathMenu path={path}>{code}</ChatPathMenu> : code;
 	}

@@ -142,6 +142,8 @@ import { ActivityTitle, ChatMarkdown, OriginPreviewMarkdown, SessionLabelLink, S
 import { HighlightedCode } from "./HighlightedCode";
 import { ProviderMark } from "./ProviderMark";
 import { CopyButton } from "./CopyButton";
+import { LinkSiteChipContent } from "./LinkSiteChip";
+import { PULL_REQUEST_CHIP_CLASS } from "./PullRequestLink";
 import { CollapsibleHumanBody } from "./CollapsibleHumanBody";
 import { MentionedText, MentionTintContext } from "./MentionChip";
 import { asideBoxClass, markdownPreviewLines, NO_MENTION_TINT, useAsideMarker } from "./AsideMarker";
@@ -3718,9 +3720,10 @@ function ProviderErrorLink({ href }: { href: string }) {
 				event.preventDefault();
 				void openLinkInSystemBrowser(href);
 			}}
-			className="text-markdown-link underline decoration-markdown-link/45 underline-offset-2 transition-colors hover:text-markdown-link-hover hover:decoration-markdown-link-hover/75"
+			// A bare address reads as its site's chip, as it does in a reply.
+			className={PULL_REQUEST_CHIP_CLASS}
 		>
-			{href}
+			<LinkSiteChipContent url={href} />
 		</AppLink>
 	);
 }
