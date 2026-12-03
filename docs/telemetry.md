@@ -300,6 +300,13 @@ Orchestrator.inc sends structured events in a few broad categories:
   `ao.projects.first_added` events (formerly `ao.onboarding.first_*`) are
   deprecated: they fire again whenever the session or project list is empty,
   and are kept only so existing dashboards continue
+- The version an installation first ran, `first_app_version`, on every
+  desktop and daemon event. It is recorded once, on the first run of a new
+  installation, in `~/.ao/data/telemetry_first_version`, and never changes
+  when the app updates, so installations can be grouped by the release they
+  started on. Installations from before this was added have no value: their
+  current version is not their first, so none is guessed. When you are
+  signed in to AO Cloud it is also set once on your PostHog person profile
 - A fixed experiment bucket, `experiment_cohort` (a whole number from 0 to
   99), on every desktop and daemon event. It is picked at random on the first
   run that reaches it and stored in `~/.ao/data/telemetry_experiment_cohort`,

@@ -51,6 +51,8 @@ export type TelemetryBootstrap = {
 	install?: TelemetryInstallContext;
 	/** This install's fixed 0-99 experiment bucket; absent when unreadable. */
 	experimentCohort?: number;
+	/** The version this install first ran; absent for installs that predate it. */
+	firstAppVersion?: string;
 };
 
 /** Reads the install context for the bootstrap. Never throws. */
@@ -149,6 +151,58 @@ export async function loadOrAssignExperimentCohort(dataDir: string): Promise<num
 			await writeFile(temporary, `${cohort}\n`, { mode: 0o600, flag: "wx" });
 			await link(temporary, file);
 			return cohort;
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "EEXIST") return undefined;
+		} finally {
+			await unlink(temporary).catch(() => {});
+		}
+	}
+	return undefined;
+}
+
+/** Version-number shape only (0.15.8, 0.16.0-nightly.202612030602). Matches the daemon. */
+const FIRST_VERSION_PATTERN = /^\d+\.\d+\.\d+(?:[.+-][A-Za-z0-9.+-]+)?$/;
+/** An install ID older than this predates the file and has already updated, so its first version is unknown. */
+const FIRST_VERSION_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+function validFirstVersion(value: string): boolean {
+	return value.length <= 64 && FIRST_VERSION_PATTERN.test(value);
+}
+
+/**
+ * The version this install first ran, recorded once (by the desktop app or the
+ * daemon, whichever gets there first) and never changed, so events can be
+ * grouped by the release an install started on after it updates. Only an
+ * install ID created within the last day records one: an older install has
+ * already updated, and its current version would be a wrong guess. The daemon
+ * reads and creates the same file
+ * (backend/internal/adapters/telemetry/firstversion.go). Never throws: unknown
+ * is reported as absent.
+ */
+export async function loadOrRecordFirstAppVersion(dataDir: string, appVersion: string, now = Date.now()): Promise<string | undefined> {
+	const file = path.join(dataDir, "telemetry_first_version");
+	for (let attempt = 0; attempt < 3; attempt++) {
+		try {
+			const value = (await readFile(file, "utf8")).trim();
+			return validFirstVersion(value) ? value : undefined;
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") return undefined;
+		}
+		const version = appVersion.trim();
+		if (!validFirstVersion(version)) return undefined;
+		try {
+			const created = (await stat(path.join(dataDir, "telemetry_install_id"))).mtimeMs;
+			if (now - created >= FIRST_VERSION_WINDOW_MS) return undefined;
+		} catch {
+			return undefined;
+		}
+		// A complete temp file linked into place: the link fails if the daemon
+		// won the race, and a reader never sees a half-written file.
+		const temporary = path.join(dataDir, `.telemetry_first_version_${randomUUID()}`);
+		try {
+			await writeFile(temporary, `${version}\n`, { mode: 0o600, flag: "wx" });
+			await link(temporary, file);
+			return version;
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== "EEXIST") return undefined;
 		} finally {
@@ -327,6 +381,7 @@ export async function buildTelemetryBootstrap(
 	const eventsEnabled = policy.eventsEnabled && policy.acknowledged;
 	const experimentCohort = await loadOrAssignExperimentCohort(dataDir);
 	const installId = await loadOrCreateTelemetryInstallId(dataDir);
+	const firstAppVersion = await loadOrRecordFirstAppVersion(dataDir, appVersion);
 	let daysSinceInstall: number | undefined;
 	let installTimestampMs: number | undefined;
 	try {
@@ -350,5 +405,6 @@ export async function buildTelemetryBootstrap(
 		consentGeneration: policy.consentGeneration,
 		...(install ? { install } : {}),
 		...(experimentCohort === undefined ? {} : { experimentCohort }),
+		...(firstAppVersion === undefined ? {} : { firstAppVersion }),
 	};
 }
