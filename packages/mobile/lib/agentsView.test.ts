@@ -40,7 +40,7 @@ describe("kanbanColumnOf", () => {
 	it("falls back to deriving from status", () => {
 		expect(kanbanColumnOf(session({ status: "mergeable" }))).toBe("ready");
 		expect(kanbanColumnOf(session({ status: "pr_open" }))).toBe("validating");
-		expect(kanbanColumnOf(session({ status: "ci_failed" }))).toBe("needs_review");
+		expect(kanbanColumnOf(session({ status: "ci_failed" }))).toBe("needs_attention");
 		expect(kanbanColumnOf(session({ status: "working" }))).toBe("building");
 		expect(kanbanColumnOf(session({ status: null }))).toBe("building");
 	});
@@ -69,7 +69,8 @@ describe("boardZoneOf", () => {
 	// sections would second-guess that.
 	it("leaves PR-level states in their daemon column", () => {
 		expect(boardZoneOf(session({ status: "ci_failed", kanbanColumn: "validating" }))).toBe("validating");
-		expect(boardZoneOf(session({ status: "changes_requested", kanbanColumn: "needs_review" }))).toBe("needs_review");
+		expect(boardZoneOf(session({ status: "ci_failed", kanbanColumn: "needs_attention" }))).toBe("needs_attention");
+		expect(boardZoneOf(session({ status: "merged", kanbanColumn: "finished" }))).toBe("finished");
 		expect(boardZoneOf(session({ status: "mergeable", kanbanColumn: "ready" }))).toBe("ready");
 	});
 

@@ -55,13 +55,14 @@ const englishLabels: Record<SessionPresentationMessageKey, string> = {
 	"zone.done": "Terminated",
 	"column.building": "Building",
 	"column.validating": "Validating",
-	// Deliberate: a card lands here only when a person approving and merging
-	// the PR is all that is left (see prKanbanColumnOnItsOwn): CI finished
-	// green, no unresolved threads, no changes requested, no conflicts, and no
-	// AO loop on it. Anything short of that stays in "validating". The enum
-	// stays needs_review, so different wording later is one string per locale.
+	"column.needs_attention": "Needs attention",
+	// Not a board lane any more: older daemons send needs_review, and
+	// toKanbanColumn moves it onto a current lane.
 	"column.needs_review": "In review",
-	"column.ready": "Ready",
+	// The wire value stays "ready": only a person's approval, where still
+	// needed, and the merge are left (see derivePRKanbanColumn).
+	"column.ready": "Ready to merge",
+	"column.finished": "Finished",
 	"column.archive": "Archive",
 	"timeline.no_signal": "No Signal",
 	"timeline.ci_failed": "CI Failed",
@@ -82,6 +83,7 @@ const englishLabels: Record<SessionPresentationMessageKey, string> = {
 	"displayStatus.draft": "Draft",
 	"displayStatus.waitingOnCI": "Waiting on CI",
 	"displayStatus.awaitingReview": "Awaiting review",
+	"displayStatus.needsApproval": "Needs approval",
 	"displayStatus.reviewFailed": "Review failed",
 	"displayStatus.reviewCancelled": "Review cancelled",
 	"displayStatus.ciFailing": "CI failing",
@@ -117,6 +119,7 @@ export const displayStatusLabelKeys: Record<DisplayStatus, `displayStatus.${stri
 	Draft: "displayStatus.draft",
 	"Waiting on CI": "displayStatus.waitingOnCI",
 	"Awaiting review": "displayStatus.awaitingReview",
+	"Needs approval": "displayStatus.needsApproval",
 	"Review failed": "displayStatus.reviewFailed",
 	"Review cancelled": "displayStatus.reviewCancelled",
 	"CI failing": "displayStatus.ciFailing",
@@ -334,17 +337,20 @@ export const attentionZoneOrder: AttentionZone[] = ["merge", "action", "pending"
 export const boardAttentionZoneOrder: AttentionZone[] = ["working", "action", "pending", "merge"];
 
 /**
- * Board lanes in delivery order: building -> validating -> in review ->
- * ready. Validating holds everything not yet ready for a person's approval;
- * in review holds PRs waiting only on a person to approve and merge them.
- * `archive` is deliberately absent — terminated sessions render in the archive
- * sheet, not as a lane.
+ * Board lanes in delivery order: building -> validating -> needs attention ->
+ * ready to merge -> finished. Validating holds PRs still on their way that no
+ * person has to unblock; needs attention holds failing CI or conflicts nobody
+ * is fixing; ready to merge holds PRs where only approval and the merge are
+ * left; finished holds sessions whose PRs all merged or closed. `archive` is
+ * deliberately absent — terminated sessions render in the archive sheet, not
+ * as a lane.
  */
 export const boardKanbanColumnOrder: KanbanColumn[] = [
 	"building",
 	"validating",
-	"needs_review",
+	"needs_attention",
 	"ready",
+	"finished",
 ];
 
 /**
@@ -352,19 +358,27 @@ export const boardKanbanColumnOrder: KanbanColumn[] = [
  * durable delivery facts and clients render what it sends; this only fills the
  * gap when the field is absent or unrecognized.
  *
- * The fallback keeps the placement the session already had. A daemon that
- * predates `kanbanColumn` still reports `status`, and mapping that through the
- * attention zone reproduces exactly the lane the board used before the column
- * existed — so a mixed-version upgrade leaves cards where the user last saw
- * them instead of collapsing every live session into the leftmost lane.
+ * The fallback places the session by its `status`, which every daemon
+ * reports: a person-action status needs attention, a mergeable or approved one
+ * is ready to merge, a merged one is finished. A mixed-version upgrade so keeps
+ * every card on a lane near where the daemon would put it instead of
+ * collapsing every live session into the leftmost lane, and an older daemon's
+ * needs_review, no longer a lane, splits the same way.
  */
 export function toKanbanColumn(column: string | undefined, status: SessionStatus): KanbanColumn {
+	// An older daemon's needs_review was a person's turn: something to fix, or
+	// a review to give. Its status says which current lane that is; a draft is
+	// still the author's.
+	if (column === "needs_review") {
+		if (attentionZone(status) === "action") return "needs_attention";
+		return status === "draft" ? "validating" : "ready";
+	}
 	if (column && isKanbanColumn(column)) return column;
 	switch (attentionZone(status)) {
 		case "merge":
-			return "ready";
+			return status === "merged" ? "finished" : "ready";
 		case "action":
-			return "needs_review";
+			return "needs_attention";
 		case "pending":
 			return "validating";
 		case "done":
@@ -407,6 +421,15 @@ const kanbanColumnBases: Record<KanbanColumn, KanbanColumnBase> = {
 		titleClassName: "text-status-validating",
 		dotClassName: "bg-status-validating",
 	},
+	needs_attention: {
+		column: "needs_attention",
+		labelKey: "column.needs_attention",
+		glow: "color-mix(in srgb, var(--color-status-needs-you) 5%, transparent)",
+		dot: "var(--color-status-needs-you)",
+		dotGlow: false,
+		titleClassName: "text-status-needs-you",
+		dotClassName: "bg-status-needs-you",
+	},
 	needs_review: {
 		column: "needs_review",
 		labelKey: "column.needs_review",
@@ -424,6 +447,15 @@ const kanbanColumnBases: Record<KanbanColumn, KanbanColumnBase> = {
 		dotGlow: true,
 		titleClassName: "text-status-ready",
 		dotClassName: "bg-status-ready",
+	},
+	finished: {
+		column: "finished",
+		labelKey: "column.finished",
+		glow: "color-mix(in srgb, var(--color-status-merged) 5%, transparent)",
+		dot: "var(--color-status-merged)",
+		dotGlow: false,
+		titleClassName: "text-status-merged",
+		dotClassName: "bg-status-merged",
 	},
 	archive: {
 		column: "archive",

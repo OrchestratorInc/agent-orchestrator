@@ -29,6 +29,11 @@ describe("workerRowIndicator", () => {
 		[{ status: "pr_open", kanbanColumn: "validating", displayStatus: "Review failed" }, "review"],
 		[{ status: "mergeable", kanbanColumn: "ready", displayStatus: "Mergeable" }, "ready"],
 		[{ status: "merged", kanbanColumn: "ready", displayStatus: "Merged" }, "merged"],
+		[{ status: "ci_failed", kanbanColumn: "needs_attention", displayStatus: "Exited" }, "attention"],
+		[{ status: "review_pending", kanbanColumn: "ready", displayStatus: "Needs approval" }, "review"],
+		[{ status: "approved", kanbanColumn: "ready", displayStatus: "Approved" }, "ready"],
+		[{ status: "mergeable", kanbanColumn: "ready", displayStatus: "Waiting on base PR" }, null],
+		[{ status: "merged", kanbanColumn: "finished", displayStatus: "Merged" }, "merged"],
 		[{ status: "idle", activity: "idle", kanbanColumn: "building" }, null],
 		[{ status: "terminated", isTerminated: true, activity: "active" }, null],
 	])("%o → %s", (overrides, expected) => {

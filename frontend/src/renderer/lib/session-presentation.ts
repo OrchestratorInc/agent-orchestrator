@@ -97,9 +97,10 @@ export function getSessionStatusDotView(
 	if (sessionNeedsYou(session)) return dot("bg-status-needs-you");
 
 	const column = toKanbanColumn(session.kanbanColumn, sectionStatus);
-	// The card paints a merged PR purple inside the Ready lane; the dot follows.
+	// An older daemon leaves a merged PR in Ready; the card paints it purple
+	// there, and the dot follows. A current daemon moves it to Finished.
 	const merged = session.displayStatus ? session.displayStatus === "Merged" : sectionStatus === "merged";
-	if (column === "ready" && merged) {
+	if (merged && (column === "ready" || column === "finished")) {
 		return { className: getSessionStatusView("merged", t).dotClassName, breathe: false };
 	}
 	return dot(getKanbanColumnView(column, t).dotClassName);
@@ -114,6 +115,7 @@ export function getSessionStatusDotView(
  *  - "attention", red: something went wrong that you have to fix (CI failing,
  *    merge conflicts or changes requested)
  *  - "ready", green: a PR you can merge
+ *  (a needs-attention session always flags red)
  *  - "review", amber alert: a person's review is next (same amber as "input";
  *    the shape tells them apart)
  *  - "merged", purple and dimmed: a PR that has landed, nothing left to do
@@ -144,20 +146,23 @@ export function getSessionRowMarker(session: {
 	}
 
 	switch (toKanbanColumn(session.kanbanColumn, sectionStatus)) {
-		case "needs_review":
-			// The review lane is the person's turn, short of the red states above.
-			// A draft is still the author's, and a PR waiting on its stack parent
-			// is waiting on another PR, so both stay quiet.
-			if (display === "Waiting on base PR") return null;
-			return (display ? display === "Draft" : sectionStatus === "draft") ? null : "review";
+		case "needs_attention":
+			// Failing CI or conflicts nobody is fixing, whatever the card says now.
+			return "attention";
 		case "validating":
 			// AO's own review loop needs nothing from the user unless it failed.
 			return display === "Review failed" ? "review" : null;
 		case "ready":
+			// An older daemon leaves merged PRs here.
 			if (display ? display === "Merged" : sectionStatus === "merged") return "merged";
-			return (display ? display === "Mergeable" || display === "Approved" : sectionStatus === "mergeable" || sectionStatus === "approved")
-				? "ready"
-				: null;
+			if (display ? display === "Mergeable" || display === "Approved" : sectionStatus === "mergeable" || sectionStatus === "approved") {
+				return "ready";
+			}
+			// Otherwise a person's approval is next, unless the PR is waiting on
+			// its stack parent.
+			return display === "Waiting on base PR" ? null : "review";
+		case "finished":
+			return "merged";
 		default:
 			return null;
 	}

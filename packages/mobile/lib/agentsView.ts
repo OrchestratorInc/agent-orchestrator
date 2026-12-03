@@ -17,13 +17,13 @@ import { statusVisual, type Theme } from "./theme";
  * The board's sections: desktop's delivery lanes, plus one mobile-only section
  * above them.
  *
- * Four of these are the daemon's own Kanban columns, so the two apps place a
+ * The others are the daemon's own Kanban columns, so the two apps place a
  * session identically. `needs_you` is deliberately mobile's: a worker blocked
  * on a person has no PR yet, so desktop files it under Building alongside every
  * other agent that happens to be running. That is right for a pipeline view and
  * wrong for a phone, which is opened to find what is stuck.
  */
-export type BoardZone = "needs_you" | "needs_review" | "ready" | "building" | "validating";
+export type BoardZone = "needs_you" | Exclude<KanbanColumn, "archive">;
 
 /**
  * Statuses where the agent itself is waiting on a person.
@@ -55,13 +55,13 @@ export function kanbanColumnOf(session: DashboardSession): KanbanColumn {
 	if (session.kanbanColumn) return session.kanbanColumn;
 	switch (attentionOf(session)) {
 		case "merge":
+		case "review":
 			return "ready";
 		case "pending":
 			return "validating";
 		case "respond":
 		case "action":
-		case "review":
-			return "needs_review";
+			return "needs_attention";
 		case "done":
 			return "archive";
 		default:
