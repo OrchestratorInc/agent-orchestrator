@@ -78,7 +78,7 @@ type SettingsEntry = {
 	label: MessageKey;
 	keywords: string[];
 	/** Shown only where the settings page shows the row. */
-	when?: "developerMode" | "mac";
+	when?: "developerMode" | "mac" | "notWindows";
 };
 
 /**
@@ -122,10 +122,11 @@ const SETTINGS_ENTRIES: SettingsEntry[] = [
 	{ id: "analytics", section: "general", label: "settings.analytics.label", keywords: ["telemetry", "tracking", "opt out", "posthog"] },
 	{ id: "error-events", section: "general", label: "settings.telemetryEvents.label", keywords: ["crash reports", "sentry", "telemetry"] },
 	{ id: "developer-mode", section: "general", label: "settings.developerMode", keywords: ["advanced", "debug", "experimental"] },
-	{ id: "cli-link", section: "general", label: "settings.cliLink.label", keywords: ["cli", "terminal command", "install"], when: "developerMode" },
+	{ id: "cli-link", section: "general", label: "settings.cliLink.label", keywords: ["cli", "terminal command", "install"], when: "notWindows" },
 	{ id: "split-panes", section: "general", label: "settings.splitPanes", keywords: ["split", "side by side", "panes", "drag tabs"], when: "developerMode" },
 	{ id: "harness", section: "harness", label: "settings.harness", keywords: [] },
 	{ id: "harness-logins", section: "harness", label: "settings.harness.viewLabel", keywords: ["login", "agent login", "api key", "provider key", "environment variable", "anthropic", "openai", "openrouter"] },
+	{ id: "connectors", section: "connectors", label: "settings.connectors", keywords: ["mcp", "mcp servers", "tools", "integrations"], when: "developerMode" },
 	{ id: "remote-hosts", section: "remoteHosts", label: "settings.remoteHosts", keywords: [] },
 	{ id: "remote-enable", section: "remoteHosts", label: "remote.enable", keywords: ["remote access"] },
 	{ id: "saved-hosts", section: "remoteHosts", label: "remote.savedHosts", keywords: ["servers", "ssh"] },
@@ -225,13 +226,14 @@ export function choiceValue(itemId: string): string | undefined {
 	return itemId.startsWith("choice:") ? itemId.split(":").slice(2).join(":") : undefined;
 }
 
-type SettingsVisibility = { developerMode: boolean; diagnostics: boolean; mac?: boolean; prefs?: PalettePreferences };
+type SettingsVisibility = { developerMode: boolean; diagnostics: boolean; mac?: boolean; windows?: boolean; prefs?: PalettePreferences };
 
 /** Mirrors the settings catalog's and General page's visibility rules for the entries here. */
-function entryVisible(entry: SettingsEntry, { developerMode, diagnostics, mac = false }: SettingsVisibility): boolean {
+function entryVisible(entry: SettingsEntry, { developerMode, diagnostics, mac = false, windows = false }: SettingsVisibility): boolean {
 	if (entry.section === "diagnostics" && !(developerMode && diagnostics)) return false;
 	if (entry.when === "developerMode") return developerMode;
 	if (entry.when === "mac") return mac;
+	if (entry.when === "notWindows") return !windows;
 	return true;
 }
 

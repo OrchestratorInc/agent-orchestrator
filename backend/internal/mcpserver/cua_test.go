@@ -49,7 +49,7 @@ func TestMCPOffersComputerUseToolsWhenTheSessionHasIt(t *testing.T) {
 	t.Setenv(config.EnvComputerUse, "1")
 	tools := cuaToolsBody
 	cuaDaemon(t, &tools, nil)
-	listed := runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)[0].Result.Tools
+	listed := withoutCatalog(runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)[0].Result.Tools)
 	names := []string{}
 	for _, tool := range listed {
 		names = append(names, tool.Name)
@@ -78,7 +78,7 @@ func TestMCPHasNoComputerUseToolsWithoutIt(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			setup(t)
 			replies := runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, mcpCall("click", map[string]any{"element_token": "s1:2"}))
-			if len(replies[0].Result.Tools) != 2 {
+			if len(withoutCatalog(replies[0].Result.Tools)) != 2 {
 				t.Fatalf("tools = %+v", replies[0].Result.Tools)
 			}
 			if replies[1].Error == nil || !strings.Contains(replies[1].Error.Message, `unknown tool "click"`) {

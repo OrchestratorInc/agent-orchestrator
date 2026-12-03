@@ -18,8 +18,9 @@ import (
 
 // This is the stdio MCP server AO passes to every chat session (ao-mcp, or
 // `ao mcp` without it), so the agent sees html_preview and html_render in its
-// tool list, and the computer use tools when the session has computer use
-// (cua.go). The agent's harness spawns it outside the shell sandbox, so it
+// tool list, the catalog tools for reading and running other sessions while
+// connectors are on (catalog.go), and the computer use tools when the session
+// has computer use (cua.go). The agent's harness spawns it outside the shell sandbox, so it
 // reaches the loopback daemon even when the agent's own shell commands cannot.
 // The protocol (framing, version negotiation, lifecycle, errors) is the
 // official MCP Go SDK's; this package only defines the tools.
@@ -36,6 +37,7 @@ var Version = "dev"
 type Daemon interface {
 	GetJSON(ctx context.Context, path string, out any) error
 	PostJSON(ctx context.Context, path string, body, out any) error
+	DoJSON(ctx context.Context, method, path string, body, out any) error
 }
 
 type server struct {
@@ -51,6 +53,9 @@ type server struct {
 // Serve answers MCP messages from in on out until in ends.
 func Serve(ctx context.Context, in io.Reader, out io.Writer, daemon Daemon, version string) error {
 	s := newServer(daemon, version)
+	if s.catalogOn(ctx) {
+		s.addCatalogTools()
+	}
 	transport := &mcp.IOTransport{Reader: io.NopCloser(in), Writer: nopWriteCloser{out}}
 	return s.mcp.Run(ctx, transport)
 }

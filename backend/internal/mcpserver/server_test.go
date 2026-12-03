@@ -20,25 +20,13 @@ type mcpReply struct {
 		ProtocolVersion string                     `json:"protocolVersion"`
 		Capabilities    map[string]json.RawMessage `json:"capabilities"`
 		ServerInfo      struct{ Name string }      `json:"serverInfo"`
-		Tools           []struct {
-			Name        string
-			InputSchema struct {
-				Properties map[string]map[string]any
-				Required   []string
-			}
-			Annotations map[string]any
-		} `json:"tools"`
-		Content []struct {
+		Tools           []mcpListedTool            `json:"tools"`
+		Content         []struct {
 			Type, Text, MimeType, Data string
 		} `json:"content"`
 		IsError bool `json:"isError"`
 	} `json:"result"`
 	Error *mcpError `json:"error"`
-}
-
-type mcpError struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
 }
 
 const mcpInitialize = `{"jsonrpc":"2.0","id":"init","method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test"}}}`
@@ -96,6 +84,23 @@ func serveMCPLines(t *testing.T, lines []string) []mcpReply {
 	return replies
 }
 
+type mcpListedTool struct {
+	Name        string
+	InputSchema struct {
+		Properties map[string]map[string]any
+		Required   []string
+	}
+	Annotations map[string]any
+}
+
+// withoutCatalog drops the catalog tools from a tools/list answer.
+func withoutCatalog(tools []mcpListedTool) []mcpListedTool {
+	return slices.DeleteFunc(slices.Clone(tools), func(tool mcpListedTool) bool {
+		_, ok := findCatalogTool(tool.Name)
+		return ok
+	})
+}
+
 func mcpCall(tool string, args map[string]any) string {
 	params, _ := json.Marshal(map[string]any{"name": tool, "arguments": args})
 	return `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":` + string(params) + `}`
@@ -134,9 +139,10 @@ func TestMCPInitializeNegotiatesTheProtocolVersion(t *testing.T) {
 }
 
 func TestMCPListsBothTools(t *testing.T) {
-	tools := runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)[0].Result.Tools
-	if len(tools) != 2 || tools[0].Name != "html_preview" || tools[1].Name != "html_render" {
-		t.Fatalf("tools = %+v", tools)
+	all := runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)[0].Result.Tools
+	tools := withoutCatalog(all)
+	if len(all) != 2+len(catalog) || len(tools) != 2 || tools[0].Name != "html_preview" || tools[1].Name != "html_render" {
+		t.Fatalf("tools = %+v", all)
 	}
 	for _, tool := range tools {
 		// html_render can write an artifact file, so only html_preview is read-only.
