@@ -856,24 +856,57 @@ func TestReconcileSessionBranchStateCountsCommitsOnlyTheRemoteHas(t *testing.T) 
 	}
 }
 
+// A remote named team/fork keeps its branch topic at
+// refs/remotes/team/fork/topic, a path that also reads as a remote "team"
+// holding a branch fork/topic. No remote team exists, so the local fork/topic
+// branch is not pushed.
+func TestReconcileSessionBranchStateIgnoresAnotherBranchOfASlashNamedRemote(t *testing.T) {
+	repo := newPushableRepo(t)
+	addBareRemote(t, repo, "team/fork")
+	runGit(t, repo, "checkout", "-b", "topic")
+	commitFile(t, repo, "theirs.go")
+	runGit(t, repo, "push", "team/fork", "topic")
+	runGit(t, repo, "checkout", "-b", "fork/topic", "main")
+	commitFile(t, repo, "mine.go")
+	if got := strings.TrimSpace(runGit(t, repo, "for-each-ref", "--format=%(refname)", "refs/remotes/team/fork/topic")); got == "" {
+		t.Fatal("fixture: team/fork's topic was not fetched into refs/remotes/team/fork/topic")
+	}
+	st := &branchStateStore{fakeStore: newFakeStore()}
+	st.sessions["ao-1"] = domain.SessionRecord{ID: "ao-1", Metadata: domain.SessionMetadata{
+		WorkspacePath: repo, DiffBaseRef: "refs/remotes/origin/main",
+	}}
+	want := headed(t, repo, domain.SessionBranchState{Branch: "fork/topic", Commits: 1, Unpushed: 1, Base: "main", BaseRef: "origin/main"})
+	if got := reconcileOne(t, st, "ao-1"); got == nil || *got != want {
+		t.Fatalf("branch state = %+v, want %+v", got, want)
+	}
+}
+
 func TestBranchRemoteRef(t *testing.T) {
 	const local, other = "1111", "2222"
+	all := map[string]string{"origin": "o", "upstream": "u", "fork": "f", "a": "a", "zeta": "z", "beta": "b", "team/fork": "t"}
 	tests := []struct {
 		name       string
 		branch     string
 		shas       map[string]string
 		push       string
+		remotes    map[string]string // nil: the read fails
 		wantRemote string
+		wantOK     bool
 	}{
-		{name: "not on any remote", branch: "feat/x", shas: map[string]string{"refs/heads/feat/x": local}},
-		{name: "only on a non-origin remote", branch: "feat/x", shas: map[string]string{"refs/remotes/upstream/feat/x": other}, wantRemote: "upstream"},
-		{name: "configured push remote wins", branch: "feat/x", push: "fork", shas: map[string]string{"refs/remotes/origin/feat/x": local, "refs/remotes/fork/feat/x": other}, wantRemote: "fork"},
-		{name: "configured remote without the branch falls back", branch: "feat/x", push: "fork", shas: map[string]string{"refs/remotes/upstream/feat/x": other}, wantRemote: "upstream"},
-		{name: "remote at the local tip first", branch: "feat/x", shas: map[string]string{"refs/remotes/origin/feat/x": other, "refs/remotes/upstream/feat/x": local}, wantRemote: "upstream"},
-		{name: "then origin", branch: "feat/x", shas: map[string]string{"refs/remotes/origin/feat/x": other, "refs/remotes/a/feat/x": other}, wantRemote: "origin"},
-		{name: "then by name", branch: "feat/x", shas: map[string]string{"refs/remotes/zeta/feat/x": other, "refs/remotes/beta/feat/x": other}, wantRemote: "beta"},
+		{name: "not on any remote", branch: "feat/x", shas: map[string]string{"refs/heads/feat/x": local}, remotes: all, wantOK: true},
+		{name: "only on a non-origin remote", branch: "feat/x", shas: map[string]string{"refs/remotes/upstream/feat/x": other}, remotes: all, wantRemote: "upstream", wantOK: true},
+		{name: "configured push remote wins", branch: "feat/x", push: "fork", shas: map[string]string{"refs/remotes/origin/feat/x": local, "refs/remotes/fork/feat/x": other}, remotes: all, wantRemote: "fork", wantOK: true},
+		{name: "configured remote without the branch falls back", branch: "feat/x", push: "fork", shas: map[string]string{"refs/remotes/upstream/feat/x": other}, remotes: all, wantRemote: "upstream", wantOK: true},
+		{name: "remote at the local tip first", branch: "feat/x", shas: map[string]string{"refs/remotes/origin/feat/x": other, "refs/remotes/upstream/feat/x": local}, remotes: all, wantRemote: "upstream", wantOK: true},
+		{name: "then origin", branch: "feat/x", shas: map[string]string{"refs/remotes/origin/feat/x": other, "refs/remotes/a/feat/x": other}, remotes: all, wantRemote: "origin", wantOK: true},
+		{name: "then by name", branch: "feat/x", shas: map[string]string{"refs/remotes/zeta/feat/x": other, "refs/remotes/beta/feat/x": other}, remotes: all, wantRemote: "beta", wantOK: true},
 		// Another session's branch feat/x in the same repository is not branch x.
-		{name: "a longer branch name is not this branch", branch: "x", shas: map[string]string{"refs/remotes/origin/feat/x": local}},
+		{name: "a longer branch name is not this branch", branch: "feat/x", shas: map[string]string{"refs/remotes/origin/feat/feat/x": local}, remotes: all, wantOK: true},
+		{name: "a deeper ref is not a shorter branch", branch: "x", shas: map[string]string{"refs/remotes/origin/feat/x": local}, remotes: all, wantOK: true},
+		// Remote team/fork's branch topic reads like a remote "team" with fork/topic.
+		{name: "a slash-named remote's ref is not its first segment's", branch: "fork/topic", shas: map[string]string{"refs/remotes/team/fork/topic": local}, remotes: all, wantOK: true},
+		{name: "a ref of no configured remote does not count", branch: "feat/x", shas: map[string]string{"refs/remotes/gone/feat/x": local, "refs/remotes/upstream/feat/x": other}, remotes: all, wantRemote: "upstream", wantOK: true},
+		{name: "unknown when the remotes cannot be read", branch: "feat/x", shas: map[string]string{"refs/remotes/upstream/feat/x": local}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -881,7 +914,11 @@ func TestBranchRemoteRef(t *testing.T) {
 			if tt.push != "" {
 				tips.pushRemotes["refs/heads/"+tt.branch] = tt.push
 			}
-			remote, ref := branchRemoteRef(tt.branch, local, tips)
+			remotes := func() (map[string]string, bool) { return tt.remotes, tt.remotes != nil }
+			remote, ref, ok := branchRemoteRef(tt.branch, local, tips, remotes)
+			if ok != tt.wantOK {
+				t.Fatalf("ok = %v, want %v", ok, tt.wantOK)
+			}
 			if remote != tt.wantRemote {
 				t.Fatalf("remote = %q, want %q", remote, tt.wantRemote)
 			}

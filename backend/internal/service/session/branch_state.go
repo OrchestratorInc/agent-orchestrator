@@ -24,11 +24,12 @@ type branchStateWriter interface {
 const defaultBranchRemote = "origin"
 
 type branchTarget struct {
-	rec      domain.SessionRecord
-	branch   string // empty on a detached HEAD
-	head     string // detached HEAD commit
-	baseRefs []string
-	baseSHA  string
+	rec       domain.SessionRecord
+	commonDir string // the repository's common git dir, keying its remote cache
+	branch    string // empty on a detached HEAD
+	head      string // detached HEAD commit
+	baseRefs  []string
+	baseSHA   string
 	// pr is the session PR the Files tab compares against, when there is one.
 	// Its target branch is the base the provider counts the PR against, so it
 	// outranks the session's recorded base, which can be a stale fork's.
@@ -124,11 +125,12 @@ func (s *Service) reconcileBranchStates(ctx context.Context, writer branchStateW
 		}
 		defaultBranch := defaultBranchForProject(project.rec, project.ok)
 		target := branchTarget{
-			rec:      rec,
-			branch:   branch,
-			head:     head,
-			baseRefs: branchBaseRefs(rec.Metadata.DiffBaseRef, defaultBranch),
-			baseSHA:  strings.TrimSpace(rec.Metadata.DiffBaseSHA),
+			rec:       rec,
+			commonDir: commonDir,
+			branch:    branch,
+			head:      head,
+			baseRefs:  branchBaseRefs(rec.Metadata.DiffBaseRef, defaultBranch),
+			baseSHA:   strings.TrimSpace(rec.Metadata.DiffBaseSHA),
 		}
 		// A failed PR read leaves this session on its recorded base rather
 		// than stopping every other session's refresh.
@@ -176,7 +178,15 @@ func (s *Service) reconcileBranchTarget(ctx context.Context, writer branchStateW
 	remote, remoteName, remoteRef := "", "", ""
 	if target.branch != "" {
 		local = tips.shas["refs/heads/"+target.branch]
-		remoteName, remoteRef = branchRemoteRef(target.branch, local, tips)
+		remotes := func() (map[string]string, bool) {
+			return s.repoRemoteURLs(ctx, target.commonDir, target.rec.Metadata.WorkspacePath)
+		}
+		var ok bool
+		if remoteName, remoteRef, ok = branchRemoteRef(target.branch, local, tips, remotes); !ok {
+			// The remotes could not be read, so which one has the branch is
+			// unknown: keep the last facts and leave the fingerprint to retry.
+			return nil
+		}
 		remote = tips.shas[remoteRef]
 	}
 	if local == "" {
@@ -346,31 +356,51 @@ func readRefTips(ctx context.Context, targets []branchTarget) (refTips, bool) {
 
 // branchRemoteRef picks the remote-tracking ref that says how much of branch is
 // pushed, and the remote it belongs to. The remote git config names for the
-// branch wins when it has the branch. Otherwise, of the remotes that have the
-// branch, one at the local tip is preferred (it is the one the work was
-// pushed to), then origin, then the first by name, so the choice is stable.
-// An empty ref means no remote has the branch.
-func branchRemoteRef(branch, local string, tips refTips) (remote, ref string) {
+// branch wins when it has the branch. Otherwise, of the configured remotes
+// that have the branch, one at the local tip is preferred (it is the one the
+// work was pushed to), then origin, then the first by name, so the choice is
+// stable. An empty ref means no remote has the branch.
+//
+// A ref's path alone does not say which remote owns it: for a branch
+// fork/topic, refs/remotes/team/fork/topic may be remote team/fork's topic.
+// So a fallback candidate counts only when it names a configured remote.
+// remotes reads them, and is called only when there is a candidate to check;
+// ok is false when that read failed.
+func branchRemoteRef(branch, local string, tips refTips, remotes func() (map[string]string, bool)) (remote, ref string, ok bool) {
 	if configured := tips.pushRemotes["refs/heads/"+branch]; configured != "" {
 		if ref := "refs/remotes/" + configured + "/" + branch; tips.shas[ref] != "" {
-			return configured, ref
+			return configured, ref, true
 		}
 	}
 	suffix := "/" + branch
 	var candidates []string
 	for name := range tips.shas {
-		rest, ok := strings.CutPrefix(name, "refs/remotes/")
-		if !ok {
+		rest, isRemote := strings.CutPrefix(name, "refs/remotes/")
+		if !isRemote {
 			continue
 		}
-		remote, ok := strings.CutSuffix(rest, suffix)
-		if !ok || remote == "" || strings.Contains(remote, "/") {
+		remote, matches := strings.CutSuffix(rest, suffix)
+		if !matches || remote == "" || strings.Contains(remote, "/") {
 			continue
 		}
 		candidates = append(candidates, remote)
 	}
 	if len(candidates) == 0 {
-		return "", ""
+		return "", "", true
+	}
+	configured, read := remotes()
+	if !read {
+		return "", "", false
+	}
+	known := candidates[:0]
+	for _, remote := range candidates {
+		if _, isConfigured := configured[remote]; isConfigured {
+			known = append(known, remote)
+		}
+	}
+	candidates = known
+	if len(candidates) == 0 {
+		return "", "", true
 	}
 	rank := func(remote string) int {
 		switch {
@@ -388,7 +418,7 @@ func branchRemoteRef(branch, local string, tips refTips) (remote, ref string) {
 		}
 		return candidates[i] < candidates[j]
 	})
-	return candidates[0], "refs/remotes/" + candidates[0] + suffix
+	return candidates[0], "refs/remotes/" + candidates[0] + suffix, true
 }
 
 // branchBaseRefs returns the full ref names the session's diff base resolves
