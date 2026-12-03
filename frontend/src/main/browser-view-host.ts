@@ -3806,10 +3806,11 @@ export function createBrowserViewHost(
     isAnnotationDictationSender: (contents) => {
       const entry = tabsByWebContentsId.get(contents.id);
       if (!entry?.annotationEnabled || !entry.annotationDictation) return false;
-      // Only the tab on screen, whose composer the user can see and finish.
+      // Only the tab on screen, in a panel on screen, whose composer the user
+      // can see and finish.
       const viewId = viewIdsBySessionId.get(entry.sessionId);
       const session = viewId ? entries.get(viewId) : undefined;
-      return session?.activeTabId === entry.tabId;
+      return Boolean(session?.visible) && session?.activeTabId === entry.tabId;
     },
     hasVisiblePanel: () =>
       [...entries.values()].some((session) => session.visible && session.tabs.size > 0),

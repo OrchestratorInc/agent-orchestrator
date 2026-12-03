@@ -290,7 +290,7 @@ function handleKeyDown(event: KeyboardEvent): void {
 	if (event.key === "Escape") {
 		event.preventDefault();
 		// Escape belongs to dictation while it runs, as in the chat composer.
-		if (dictation.phase !== "idle") dictation.stop();
+		if (dictation.phase !== "idle") finishDictation();
 		else if (session.draft) closeComposer();
 		else setEnabled(false, "escape");
 	} else if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
@@ -480,6 +480,16 @@ function resizeOpenComposer(): void {
 
 function toggleDictation(): void {
 	if (dictation.phase === "idle") startDictation();
+	else finishDictation();
+}
+
+/**
+ * Escape or the mic while dictating: finish with the recognizer's final
+ * wording, or, if it is already finishing (slow, or stalled), stop at once
+ * and keep the words so far, so the comment is never stuck.
+ */
+function finishDictation(): void {
+	if (dictation.phase === "finishing") dictation.halt();
 	else dictation.stop();
 }
 
@@ -494,12 +504,12 @@ function syncDictationButton(): void {
 	const button = shadow?.querySelector<HTMLButtonElement>('[data-action="dictate"]');
 	if (!button) return;
 	const dictating = dictation.phase !== "idle";
-	const label = dictating ? "Finish dictation" : "Dictate";
 	const widening = button.classList.contains("dictate-button--active") !== dictating;
 	button.classList.toggle("dictate-button--active", dictating);
+	// A toggle keeps one name and reports its state through aria-pressed; only
+	// the tooltip says what a click does now.
 	button.setAttribute("aria-pressed", String(dictating));
-	button.setAttribute("aria-label", label);
-	button.title = label;
+	button.title = dictating ? "Finish dictation" : "Dictate";
 	const meter = button.querySelector(".dictation-meter");
 	if (dictating && !meter)
 		button.innerHTML = `<span class="dictation-meter" aria-hidden="true">${'<span class="dictation-bar"></span>'.repeat(DICTATION_METER_BARS)}</span>`;
@@ -618,7 +628,7 @@ function renderComposer(): void {
 	textarea.addEventListener("keydown", (event) => {
 		event.stopPropagation();
 		if (event.key === "Enter" && !event.shiftKey && !event.metaKey && !event.ctrlKey) { event.preventDefault(); saveDraft(); }
-		else if (event.key === "Escape" && dictation.phase !== "idle") { event.preventDefault(); dictation.stop(); }
+		else if (event.key === "Escape" && dictation.phase !== "idle") { event.preventDefault(); finishDictation(); }
 		else if (event.key === "Escape") { event.preventDefault(); closeComposer(); }
 		else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void submitBatch(); }
 	});
@@ -628,7 +638,7 @@ function renderComposer(): void {
 		event.stopPropagation();
 		if (event.key === "Escape") {
 			event.preventDefault();
-			if (dictation.phase !== "idle") dictation.stop();
+			if (dictation.phase !== "idle") finishDictation();
 			else closeComposer();
 		}
 	});

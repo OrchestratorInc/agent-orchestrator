@@ -6107,9 +6107,10 @@ describe("agent browser screenshot", () => {
 
 describe("annotation dictation", () => {
 	it("only lets the active annotating tab dictate, and stops a tab's dictation when it is hidden", async () => {
-		const { host, invoke, views } = setupTabHost();
+		const { emit, host, invoke, views } = setupTabHost();
 		const { viewId } = (await invoke("browser:ensure", "sess-1")) as BrowserNavState;
 		await invoke("browser:annotation:setMode", { viewId, enabled: true, dictation: true });
+		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 20, y: 30, width: 700, height: 500 }, visible: true });
 		const first = views[0].webContents;
 		expect(host.isAnnotationDictationSender(first)).toBe(true);
 
@@ -6144,6 +6145,16 @@ describe("annotation dictation", () => {
 		} finally {
 			vi.useRealTimers();
 		}
+	});
+
+	it("does not start dictation in a tab whose panel is hidden", async () => {
+		const { emit, host, invoke, views } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as BrowserNavState;
+		await invoke("browser:annotation:setMode", { viewId, enabled: true, dictation: true });
+		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 20, y: 30, width: 700, height: 500 }, visible: true });
+		emit("browser:setBounds", { viewId, revision: 2, rect: { x: 0, y: 0, width: 0, height: 0 }, visible: false });
+
+		expect(host.isAnnotationDictationSender(views[0].webContents)).toBe(false);
 	});
 
 	it("does not offer dictation while annotation is off", async () => {

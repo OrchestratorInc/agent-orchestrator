@@ -963,6 +963,39 @@ describe("annotation composer dictation", () => {
 		expect(textarea.value).toBe("typed fresh");
 	});
 
+	it("stops at once, keeping the words, on Escape while already finishing", () => {
+		setMode(true, createBrowserAnnotationSession(window.location.href), true);
+		const root = openComment("dictate-stalled");
+		const mic = root.querySelector<HTMLButtonElement>('[data-action="dictate"]')!;
+		const textarea = root.querySelector<HTMLTextAreaElement>(".composer-note")!;
+		mic.click();
+		emitDictation({ type: "text", text: "Almost there" });
+		const escape = () => textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+		escape();
+		expect(electronMocks.invoke).toHaveBeenCalledWith("dictation:stop");
+
+		// The recognizer never sends its final wording.
+		escape();
+
+		expect(electronMocks.invoke).toHaveBeenCalledWith("dictation:cancel");
+		expect(mic.getAttribute("aria-pressed")).toBe("false");
+		expect(textarea.value).toBe("Almost there");
+		// The next Escape closes the comment as usual.
+		escape();
+		expect(overlayRoot().querySelector(".composer")).toBeNull();
+	});
+
+	it("keeps one accessible name and reports dictating through aria-pressed", () => {
+		setMode(true, createBrowserAnnotationSession(window.location.href), true);
+		const mic = openComment("dictate-name").querySelector<HTMLButtonElement>('[data-action="dictate"]')!;
+
+		mic.click();
+
+		expect(mic.getAttribute("aria-label")).toBe("Dictate");
+		expect(mic.getAttribute("aria-pressed")).toBe("true");
+		expect(mic.title).toBe("Finish dictation");
+	});
+
 	it("finishes dictation on Escape instead of closing the composer", () => {
 		setMode(true, createBrowserAnnotationSession(window.location.href), true);
 		const root = openComment("dictate-escape");
