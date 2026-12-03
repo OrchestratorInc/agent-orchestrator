@@ -358,10 +358,12 @@ async function startChatWithFiles<Body extends CreateCloudStandaloneAgentInput, 
 			});
 		} catch (cause) {
 			const message = cause instanceof CloudError ? cloudErrorMessage(cause) : cause instanceof Error ? cause.message : String(cause);
-			// Unanswered, the brief may have started the task: deleting it would end
-			// work that is running. Kept, a retried Start replays the brief and the
-			// control plane answers it once.
-			if (briefSent && transientCloudFailure(cause)) throw new CloudTaskFilesUncertainError(message);
+			// Sent, the brief may have started the task unless Cloud plainly refused it
+			// (a 2xx whose body can't be read, or a reset while reading it, is no
+			// refusal): deleting it would end work that is running. Kept, a retried
+			// Start replays the brief and the control plane answers it once.
+			const refusedBrief = cause instanceof CloudError && !transientCloudFailure(cause);
+			if (briefSent && !refusedBrief) throw new CloudTaskFilesUncertainError(message);
 			const deleted = await context.client.deleteSession(orgId, sessionId).then(() => true, () => false);
 			// Still there: the attempt stays, so a retried Start reaches this session.
 			if (!deleted) throw new CloudTaskFilesUncertainError(message);

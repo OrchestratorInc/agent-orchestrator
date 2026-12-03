@@ -365,6 +365,17 @@ describe("board actions on cloud rows", () => {
 			expect(await conflicted.attempts!.get("c2")).toBeDefined();
 		});
 
+		it("keeps the task when the brief's answer can't be read, and deletes it only when Cloud refuses the brief", async () => {
+			const unreadable = fileClient({ sendMessage: vi.fn(async () => { throw new SyntaxError("Unexpected end of JSON input"); }) });
+			const error = await spawnCloudWorker(fileContext(unreadable), { projectId: "p1", harness: "codex", prompt: "x", attachments: files, clientRequestId: "u" }).catch((cause: unknown) => cause);
+			expect(error).toBeInstanceOf(CloudTaskFilesUncertainError);
+			expect(unreadable.deleteSession).not.toHaveBeenCalled();
+
+			const refused = fileClient({ sendMessage: vi.fn(async () => { throw new CloudError("That message can't be sent.", { status: 422 }); }) });
+			await expect(spawnCloudWorker(fileContext(refused), { projectId: "p1", harness: "codex", prompt: "x", attachments: files, clientRequestId: "v" })).rejects.toThrow(/can't be sent/);
+			expect(refused.deleteSession).toHaveBeenCalledWith("o", "new");
+		});
+
 		it("takes a brief whose key was already used as delivered, and never deletes that task", async () => {
 			const sendMessage = vi.fn(async () => { throw new CloudError("That key was used for a different request.", { status: 409, code: "IDEMPOTENCY_CONFLICT" }); });
 			const client = fileClient({ sendMessage });
