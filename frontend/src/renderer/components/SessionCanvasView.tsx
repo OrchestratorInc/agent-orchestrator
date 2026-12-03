@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Frame as FrameIcon, MessageSquarePlus, Minus, MousePointer2, Plus } from "@/components/app-icons";
 import { Button } from "./ui/button";
@@ -20,7 +20,8 @@ import {
 } from "../hooks/useSessionCanvas";
 import { CanvasDesignBar, type DesignChange } from "./CanvasDesignBar";
 import { applyDesignEdit, type DesignEdit, mergeDesignEdits } from "../lib/canvas-design";
-import { describeElement, type PickedElement, readPickedElement } from "../lib/canvas-comments";
+import { describeElement, type DesignStyle, type PickedElement, readPickedElement } from "../lib/canvas-comments";
+import { applyFrameDesign, describeFrameElement, frameBody, frameElementAt, frameElementAtPoint, renderFrameDocument } from "../lib/canvas-frame-document";
 import { apiClient, apiErrorMessage } from "../lib/api-client";
 import { wheelZoomFactor } from "../lib/artifact-zoom";
 import {
@@ -38,14 +39,12 @@ import {
 	zoomTo,
 } from "../lib/canvas-camera";
 import { isMacPlatform } from "../lib/platform";
-import { readRenderTheme, renderThemeFragment } from "../lib/render-frame";
 import { cn } from "../lib/utils";
 import { useUiStore } from "../stores/ui-store";
 
 const EMPTY_FRAMES: CanvasFrame[] = [];
 const EMPTY_COMMENTS: CanvasComment[] = [];
 /** How long a frame's page has to answer what is under a point. */
-const PROBE_TIMEOUT_MS = 500;
 /** How long after the last design change it is saved into the frame. */
 const DESIGN_SAVE_MS = 450;
 /** Programmatic moves (fit, zoom buttons) glide; gestures follow the fingers 1:1. */
@@ -164,8 +163,6 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 	const picking = modHeld || commenting;
 	const pickingRef = useRef(picking);
 	pickingRef.current = picking;
-	// Pages read the app theme before first paint, as renders in the thread do.
-	const themeFragment = useMemo(() => renderThemeFragment(readRenderTheme(), "fullscreen"), []);
 
 	// The zoom the screen-size parts (titles, pins, outlines) are drawn for. It
 	// changes only once the view stops: changing it re-lays those parts out, and
@@ -298,44 +295,26 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 		setDraft((current) => (current && !next.has(current.frameId) ? null : current));
 	}, [frames]);
 
-	// Asking a frame's page through its render bootstrap (render_bootstrap.js):
-	// what is under a point (ao/commentProbe) or a style or text preview on one
-	// element (ao/designApply). Pages are sandboxed on an opaque origin, so a
-	// reply is trusted only from the frame that was asked, under its id.
-	const requestSeq = useRef(0);
-	const requests = useRef(new Map<number, { source: Window; resolve: (reply: unknown) => void }>());
-	useEffect(() => {
-		const pending = requests.current;
-		const onMessage = (event: MessageEvent) => {
-			const data = event.data as { jsonrpc?: unknown; id?: unknown; params?: unknown } | null;
-			if (!data || data.jsonrpc !== "2.0" || typeof data.id !== "number") return;
-			const request = pending.get(data.id);
-			if (!request || request.source !== event.source) return;
-			pending.delete(data.id);
-			request.resolve(data.params);
-		};
-		window.addEventListener("message", onMessage);
-		return () => {
-			window.removeEventListener("message", onMessage);
-			for (const request of pending.values()) request.resolve(null);
-			pending.clear();
-		};
-	}, []);
-	const frameRequest = useCallback((frameId: string, method: "ao/commentProbe" | "ao/designApply", params: Record<string, unknown>) => new Promise<unknown>((resolve) => {
-		const iframe = viewportRef.current?.querySelector<HTMLIFrameElement>(`[data-canvas-frame="${CSS.escape(frameId)}"] iframe[data-shown]`);
-		const source = iframe?.contentWindow;
-		if (!source) {
-			resolve(null);
-			return;
+	// Asking a frame's page what is under a point (ao/commentProbe), or
+	// previewing a style or text edit on one element (ao/designApply). Frames
+	// are drawn in this page (canvas-frame-document.ts), so this reads their
+	// DOM directly, answering in the shape the render bootstrap used to.
+	const frameRequest = useCallback((frameId: string, method: "ao/commentProbe" | "ao/designApply", params: Record<string, unknown>): Promise<unknown> => {
+		const host = viewportRef.current?.querySelector<HTMLElement>(`[data-canvas-frame="${CSS.escape(frameId)}"] [data-canvas-frame-host]`);
+		const frame = framesRef.current.find((entry) => entry.id === frameId);
+		const body = host ? frameBody(host) : null;
+		if (!host || !body || !frame) return Promise.resolve(null);
+		if (method === "ao/commentProbe") {
+			const { x, y } = params;
+			if (typeof x !== "number" || typeof y !== "number" || !Number.isFinite(x) || !Number.isFinite(y)) return Promise.resolve(null);
+			const hit = frameElementAtPoint(host, frame.width, x, y);
+			return Promise.resolve(hit ? describeFrameElement(hit, body, host, frame.width) : {});
 		}
-		requestSeq.current += 1;
-		const id = requestSeq.current;
-		requests.current.set(id, { source, resolve });
-		source.postMessage({ jsonrpc: "2.0", id, method, params }, "*");
-		setTimeout(() => {
-			if (requests.current.delete(id)) resolve(null);
-		}, PROBE_TIMEOUT_MS);
-	}), []);
+		const element = typeof params.path === "string" ? frameElementAt(body, params.path) : null;
+		if (!element) return Promise.resolve({});
+		applyFrameDesign(element, (params.style ?? {}) as DesignStyle, typeof params.text === "string" ? params.text : undefined);
+		return Promise.resolve(describeFrameElement(element, body, host, frame.width));
+	}, []);
 	const probeAt = useCallback(
 		(frameId: string, point: Point) => frameRequest(frameId, "ao/commentProbe", { x: point.x, y: point.y }).then(readPickedElement),
 		[frameRequest],
@@ -831,7 +810,6 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 								selected={selectedId === frame.id}
 								titleRoom={selectedId === frame.id && !selectedMark && !draft}
 								sessionId={sessionId}
-								themeFragment={themeFragment}
 							/>
 						))}
 						{hoverShown ? <ElementOutline frame={frameById.get(hoverShown.frameId)} mark={hoverShown} /> : null}
@@ -986,16 +964,14 @@ const counterScale: CSSProperties = { transform: "scale(calc(1 / var(--canvas-zo
 
 /**
  * One frame: its name above it at a constant screen size, as in Figma, and
- * its page. A rewrite loads in a hidden second frame and swaps in once it has
- * painted, so the agent's edits never flash the frame blank. Hovering or
- * selecting a frame outlines it and its name in blue.
+ * its page, drawn in this page (CanvasFrameDocument). Hovering or selecting a
+ * frame outlines it and its name in blue.
  */
 const CanvasFrameView = memo(function CanvasFrameView({
 	sessionId,
 	frame,
 	selected,
 	quiet,
-	themeFragment,
 	onSelect,
 	onZoomTo,
 	onComment,
@@ -1009,7 +985,6 @@ const CanvasFrameView = memo(function CanvasFrameView({
 	quiet: boolean;
 	/** The frame's Comment chip shares the title's line, so the title stops short of it. */
 	titleRoom: boolean;
-	themeFragment: string;
 	onSelect: (id: string) => void;
 	onZoomTo: (id: string) => void;
 	onComment: (id: string) => void;
@@ -1017,8 +992,6 @@ const CanvasFrameView = memo(function CanvasFrameView({
 }) {
 	const { t } = useTranslation();
 	const mac = useMemo(isMacPlatform, []);
-	const [shownRevision, setShownRevision] = useState(frame.revision);
-	const revisions = frame.revision === shownRevision || quiet ? [shownRevision] : [shownRevision, frame.revision];
 	const [writing, setWriting] = useState(false);
 	const firstRevision = useRef(frame.revision);
 	useEffect(() => {
@@ -1057,18 +1030,7 @@ const CanvasFrameView = memo(function CanvasFrameView({
 								: "[box-shadow:0_0_0_calc(1px/var(--canvas-zoom))_var(--color-border)] group-hover/frame:[box-shadow:0_0_0_calc(1.5px/var(--canvas-zoom))_var(--color-brand-logo)]",
 						)}
 					>
-						{revisions.map((revision) => (
-							<iframe
-								className={cn("pointer-events-none absolute inset-0 h-full w-full border-0 bg-transparent", revision !== shownRevision && "opacity-0")}
-								data-shown={revision === shownRevision ? "" : undefined}
-								key={revision}
-								onLoad={revision !== shownRevision ? () => setShownRevision(revision) : undefined}
-								sandbox="allow-scripts allow-forms"
-								src={`${canvasFrameUrl(sessionId, { id: frame.id, revision })}${themeFragment}`}
-								tabIndex={-1}
-								title={frame.title}
-							/>
-						))}
+						<CanvasFrameDocument frame={frame} quiet={quiet} sessionId={sessionId} />
 					</div>
 					{selected ? (
 						<div className="pointer-events-none absolute left-1/2 top-full flex justify-center" data-canvas-overlay="" style={{ transform: "translateX(-50%)" }}>
@@ -1094,6 +1056,33 @@ const CanvasFrameView = memo(function CanvasFrameView({
 		</ContextMenu>
 	);
 });
+
+/**
+ * A frame's page, cleaned of anything that runs (canvas-frame-document.ts) and
+ * drawn in a shadow root sized to the frame. A rewrite builds beside the page
+ * shown and swaps in once its styles and fonts have loaded, so the agent's
+ * edits never flash it blank. A revision from the canvas's own design save is
+ * already on screen (previewed in place), so it is not redrawn.
+ */
+function CanvasFrameDocument({ sessionId, frame, quiet }: { sessionId: string; frame: CanvasFrame; quiet: boolean }) {
+	const hostRef = useRef<HTMLDivElement>(null);
+	const drawn = useRef(false);
+	const { data: html } = useQuery({
+		queryKey: ["session-canvas-frame-source", sessionId, frame.id, frame.revision],
+		queryFn: () => readCanvasFrameSource(sessionId, frame.id),
+		staleTime: Number.POSITIVE_INFINITY,
+		gcTime: 30_000,
+		retry: 1,
+	});
+	const baseUrl = canvasFrameUrl(sessionId, frame);
+	useEffect(() => {
+		const host = hostRef.current;
+		if (!host || html === undefined || (quiet && drawn.current)) return;
+		drawn.current = true;
+		void renderFrameDocument(host, html, baseUrl);
+	}, [baseUrl, html, quiet]);
+	return <div ref={hostRef} aria-label={frame.title} className="pointer-events-none absolute inset-0" data-canvas-frame-host="" role="img" />;
+}
 
 /** The selection's Comment action, a chip like its size and tag labels. */
 function CommentChip({ onComment }: { onComment: () => void }) {

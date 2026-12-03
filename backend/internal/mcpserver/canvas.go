@@ -273,7 +273,7 @@ func findCanvasFrame(doc Canvas, id string) (CanvasFrame, bool) {
 func (s *server) canvasFrameShot(ctx context.Context, frame CanvasFrame, html string) []any {
 	sessionID := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
 	width := min(max(frame.Width, 240), 1600)
-	resp, _, err := s.postRenderCheck(ctx, sessionID, html, width)
+	resp, _, err := s.postRenderCheck(ctx, sessionID, staticFramePage(html), width)
 	if err != nil {
 		return []any{mcpText(fmt.Sprintf("No screenshot of %s: %v", frame.ID, err))}
 	}
@@ -423,6 +423,8 @@ func (s *server) callCanvasExport(ctx context.Context, raw json.RawMessage) map[
 const canvasGuide = `The design canvas is an infinite board in the Canvas tab beside this chat, where the user watches you design live. ` +
 	`Use it when the user asks you to design, mock up, sketch, explore or compare UI: screens, components, flows, variants, posters, slides. ` +
 	`Each frame is one self-contained HTML page shown at exactly its width and height, like an artboard in Figma: ` +
+	`Frames are static HTML and CSS: the canvas does not run JavaScript, so scripts, event handlers and iframes are dropped. ` +
+	`CSS animations, transitions, :hover styles, inline SVG, images and web fonts (Google Fonts links or @font-face) all work. ` +
 	`give it a real size (390x844 for a phone, 1440x900 for a desktop screen, 1280x720 for a slide) and design the page to fill it. ` +
 	`The frame clips what does not fit, so set html and body to the frame's size and give the page its own background. ` +
 	`Lay frames out deliberately: variants of one screen side by side in a row, steps of a flow left to right, separate ideas on separate rows, with gaps of about 80 px. ` +
@@ -448,7 +450,7 @@ var canvasFrameItemSchema = map[string]any{
 		"height": map[string]any{"type": "integer", "minimum": 32, "maximum": 16384},
 		"html": map[string]any{
 			"type": "string", "minLength": 1, "maxLength": maxMCPHTMLChars,
-			"description": "The frame's complete HTML page with its CSS and JavaScript inline. Send it only for a new page or a redesign; for fixes use canvas_edit_frame. To move or resize a frame, send just id with x, y, width or height.",
+			"description": "The frame's complete HTML page with its CSS inline (no JavaScript: the canvas shows frames as static HTML and CSS). Send it only for a new page or a redesign; for fixes use canvas_edit_frame. To move or resize a frame, send just id with x, y, width or height.",
 		},
 	},
 }
