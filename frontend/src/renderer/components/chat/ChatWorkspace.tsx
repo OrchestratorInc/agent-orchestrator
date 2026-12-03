@@ -21,6 +21,7 @@ import { cloudAttachmentReference } from "../../lib/cloud-attachments";
 import { cloudChatStartingInPlace } from "../../lib/cloud-lifecycle";
 import { notifyComposerSent } from "../../lib/guided-tour-signals";
 import { isSettingsPageOpen, onDedicatedShortcut } from "../../hooks/useAppShortcut";
+import { tabShortcutsTargetInspector, useTabShortcutsTargetInspector } from "../../lib/inspector-shortcut-scope";
 import { agentAccountProviderFor, fetchSessionAgentAccounts } from "../../hooks/useAgentAccounts";
 import { useLatestCallback, useStableSet } from "../../hooks/useStable";
 import { useEdgeFadeRef } from "../../hooks/useEdgeFade";
@@ -1965,6 +1966,8 @@ function ChatWorkspaceContent({
 	useEffect(
 		() =>
 			!hideHeader ? onDedicatedShortcut("close-shell-terminal", (handler) => aoBridge.app.onCloseShellTerminalShortcut(handler), () => {
+				// Working in the right sidebar, the shortcut closes its tab instead.
+				if (tabShortcutsTargetInspector()) return;
 				if (closeFocusedSplitPane) closeFocusedSplitPane();
 				else if (activeWorkspaceTab?.onClose) activeWorkspaceTab.onClose();
 				else if (shellTarget) onCloseShellTerminal?.(shellTarget.handleId);
@@ -1975,10 +1978,10 @@ function ChatWorkspaceContent({
 	useEffect(() => {
 		if (hideHeader) return;
 		const disposePrevious = onDedicatedShortcut("previous-tab", (handler) => aoBridge.app.onPreviousTabShortcut(handler), () => {
-			if (!isSettingsPageOpen()) selectAdjacentTab(-1);
+			if (!isSettingsPageOpen() && !tabShortcutsTargetInspector()) selectAdjacentTab(-1);
 		});
 		const disposeNext = onDedicatedShortcut("next-tab", (handler) => aoBridge.app.onNextTabShortcut(handler), () => {
-			if (!isSettingsPageOpen()) selectAdjacentTab(1);
+			if (!isSettingsPageOpen() && !tabShortcutsTargetInspector()) selectAdjacentTab(1);
 		});
 		return () => {
 			disposePrevious();
@@ -1986,13 +1989,15 @@ function ChatWorkspaceContent({
 		};
 	}, [hideHeader, selectAdjacentTab]);
 
+	const inspectorScoped = useTabShortcutsTargetInspector();
 	useEffect(() => {
-		if (hideHeader) return;
+		// The right sidebar decides while the person works in it.
+		if (hideHeader || inspectorScoped) return;
 		aoBridge.app.setCloseShellTerminalShortcutEnabled(
 			Boolean(closeFocusedSplitPane) || Boolean(activeWorkspaceTab?.onClose) || Boolean(shellTarget && onCloseShellTerminal),
 		);
 		return () => aoBridge.app.setCloseShellTerminalShortcutEnabled(false);
-	}, [activeWorkspaceTab, closeFocusedSplitPane, hideHeader, onCloseShellTerminal, shellTarget]);
+	}, [activeWorkspaceTab, closeFocusedSplitPane, hideHeader, inspectorScoped, onCloseShellTerminal, shellTarget]);
 
 	// Keep the rollback affordance mounted while a new turn runs; disable it until
 	// the daemon can safely accept it so the action row never shifts.
@@ -3532,10 +3537,10 @@ function ControllerBanner({
 			{loading ? (
 				<Loader2
 					aria-hidden="true"
-					className="mt-0.5 size-3.5 shrink-0 animate-spin text-muted-foreground"
+					className="mt-px size-3.5 shrink-0 animate-spin text-muted-foreground"
 				/>
 			) : (
-				<TriangleAlert aria-hidden="true" className={cn("mt-0.5 size-3.5 shrink-0", shown.tone)} />
+				<TriangleAlert aria-hidden="true" className={cn("mt-px size-3.5 shrink-0", shown.tone)} />
 			)}
 			<div className="flex min-w-0 flex-1 flex-col gap-0.5">
 				<strong className={cn("text-xs font-medium", shown.tone)}>{shown.title}</strong>

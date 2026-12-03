@@ -4,8 +4,9 @@ import { developerModeStorageKey } from "./window-translucency";
 export const newDesktopUiStorageKey = "ao.newDesktopUi";
 
 /**
- * The new desktop UI is a Developer mode preview, off by default. It is
- * styling only: `styles.css` scopes every rule for it under
+ * The new desktop UI is a Developer mode preview, on by default once Developer
+ * mode is on (a missing preference counts as on; only an explicit "false" turns
+ * it off). It is styling only: `styles.css` scopes every rule for it under
  * `html[data-new-desktop-ui]`, so turning it off is exactly the current UI.
  */
 export function newDesktopUiEnabled(state: { developerMode: boolean; newDesktopUi: boolean }): boolean {
@@ -16,7 +17,7 @@ export function newDesktopUiEnabled(state: { developerMode: boolean; newDesktopU
 export function readStoredNewDesktopUi(): boolean {
 	if (typeof window === "undefined" || !window.localStorage) return false;
 	const storage = window.localStorage;
-	return storage.getItem(developerModeStorageKey) === "true" && storage.getItem(newDesktopUiStorageKey) === "true";
+	return storage.getItem(developerModeStorageKey) === "true" && storage.getItem(newDesktopUiStorageKey) !== "false";
 }
 
 /** What the main process last heard. It starts with Interface v2 off. */

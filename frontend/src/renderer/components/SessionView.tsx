@@ -194,6 +194,7 @@ import { SessionAccessTag } from "./teams/SessionAccessTag";
 import { SharedProjectPanel } from "./SharedProjectPanel";
 import { useSessionMenuAvailable } from "../hooks/useAppMenuCommand";
 import { focusAfterPaint, useSessionShortcut } from "../hooks/useAppShortcut";
+import { tabShortcutsTargetInspector } from "../lib/inspector-shortcut-scope";
 import { queryShown } from "../lib/dom-selectors";
 import { KeepRecentAlive } from "./KeepRecentAlive";
 import { openComposerModelPicker, toggleComposerDictation } from "../lib/composer-shortcuts";
@@ -3270,6 +3271,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	useSessionShortcut(
 		"reopen-closed-tab",
 		() => {
+			// Working in the right sidebar, it reopens the sidebar's last closed tab.
+			if (tabShortcutsTargetInspector()) return;
 			const path = closedFilePathsRef.current[uiSessionId]?.pop();
 			if (path) {const request=centerFileRequestsBySession[uiSessionId]?.[path];openCenterFile(request?.path ?? path, { ...request, editing:false, mode: "file" });}
 		},
@@ -3377,6 +3380,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 						<div
 							className="relative flex min-h-0 flex-1 overflow-hidden"
 							data-slot="session-content"
+							data-session-content=""
 							// A docked Quick Details card makes room below the topbar only
 							// (styles.css pads this while the rail is closed; the rail trades
 							// it for its own column frame by frame across a handover).
