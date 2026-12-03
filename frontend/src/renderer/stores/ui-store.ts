@@ -331,7 +331,7 @@ export type UiState = {
 	diagnostics: boolean;
 	/** Drag center tabs side by side into split panes. Only takes effect in Developer mode. Default off. */
 	splitPanes: boolean;
-	/** Interface v2 (shell, surfaces, motion). Only takes effect in Developer mode. Default off. */
+	/** Interface v2 (shell, surfaces, motion). Only takes effect in Developer mode. Default on. */
 	newDesktopUi: boolean;
 	/** The PR view: a PR's own tab, its comments, stacks and actions. Only takes effect in Developer mode. Default off. */
 	prView: boolean;
@@ -740,7 +740,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	autoUpdateRemoteHosts: getLocalStorage()?.getItem(autoUpdateRemoteHostsStorageKey) === "true",
 	diagnostics: initialDiagnostics(),
 	splitPanes: getLocalStorage()?.getItem(splitPanesStorageKey) === "true",
-	newDesktopUi: getLocalStorage()?.getItem(newDesktopUiStorageKey) === "true",
+	newDesktopUi: getLocalStorage()?.getItem(newDesktopUiStorageKey) !== "false",
 	prView: getLocalStorage()?.getItem(prViewStorageKey) === "true",
 	modularSidebar: getLocalStorage()?.getItem(modularSidebarStorageKey) === "true",
 	windowTranslucency: readStoredWindowTranslucency(),
