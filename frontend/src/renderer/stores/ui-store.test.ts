@@ -651,6 +651,34 @@ describe("palette search requests", () => {
 	});
 });
 
+describe("Interface v2 default", () => {
+	beforeEach(() => {
+		window.localStorage.clear();
+		vi.resetModules();
+	});
+
+	it("is on in Developer mode for someone who never touched the switch", async () => {
+		window.localStorage.setItem("ao.developerMode", "true");
+		const { newDesktopUiEnabled, readStoredNewDesktopUi } = await import("../lib/new-desktop-ui");
+
+		expect(newDesktopUiEnabled((await bootStore()).getState())).toBe(true);
+		expect(readStoredNewDesktopUi()).toBe(true);
+	});
+
+	it("stays off for someone who switched it off, and outside Developer mode", async () => {
+		window.localStorage.setItem("ao.developerMode", "true");
+		window.localStorage.setItem("ao.newDesktopUi", "false");
+		const { newDesktopUiEnabled, readStoredNewDesktopUi } = await import("../lib/new-desktop-ui");
+
+		expect(newDesktopUiEnabled((await bootStore()).getState())).toBe(false);
+		expect(readStoredNewDesktopUi()).toBe(false);
+
+		window.localStorage.removeItem("ao.newDesktopUi");
+		window.localStorage.setItem("ao.developerMode", "false");
+		expect(readStoredNewDesktopUi()).toBe(false);
+	});
+});
+
 describe("retired new sidebar design switch", () => {
 	beforeEach(() => {
 		window.localStorage.clear();
