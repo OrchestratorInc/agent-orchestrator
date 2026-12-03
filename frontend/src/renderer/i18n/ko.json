@@ -1914,6 +1914,8 @@
 	"pr.noun.check_other": "검사",
 	"pr.noun.comment_one": "댓글",
 	"pr.noun.comment_other": "댓글",
+	"pr.noun.commit_one": "커밋",
+	"pr.noun.commit_other": "커밋",
 	"pr.noun.file_one": "파일",
 	"pr.noun.file_other": "파일",
 	"pr.noun.line_one": "줄",

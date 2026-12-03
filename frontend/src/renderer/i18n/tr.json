@@ -1903,6 +1903,8 @@
 	"pr.noun.check_other": "denetim",
 	"pr.noun.comment_one": "yorum",
 	"pr.noun.comment_other": "yorum",
+	"pr.noun.commit_one": "commit",
+	"pr.noun.commit_other": "commit",
 	"pr.noun.file_one": "dosya",
 	"pr.noun.file_other": "dosya",
 	"pr.noun.line_one": "satır",
