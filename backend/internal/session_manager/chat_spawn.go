@@ -13,7 +13,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
 )
 
 // The chat-mode controller launch.
@@ -378,7 +377,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 				m.markSpawnFailedTerminatedAfterFailure(ctx, id, false)
 			}
 			if completionErr != nil {
-				return domain.SessionRecord{}, wrapSpawnStage(id, ErrSpawnCommit, atPlace(errid.SessionManagerChatCommitCauses, completionErr))
+				return domain.SessionRecord{}, wrapSpawnStage(id, ErrSpawnCommit, completionErr)
 			}
 			return domain.SessionRecord{}, wrapSpawnStage(id, ErrChatController, agentlaunch.RedactError(err, in.project.Config.Env))
 		}
@@ -405,7 +404,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 			m.stopChatAfterSpawnFailure(ctx, id)
 			m.rollbackPreparedSpawnWorkspaceAfterFailure(ctx, in.record, in.workspace, in.workspaceProject, true)
 			m.markSpawnFailedTerminatedAfterFailure(ctx, id, false)
-			return domain.SessionRecord{}, wrapSpawnStage(id, ErrSpawnDeliverPrompt, redactedAt(errid.SessionManagerChatPromptDeliverCauses, err, in.project.Config.Env))
+			return domain.SessionRecord{}, wrapSpawnStage(id, ErrSpawnDeliverPrompt, agentlaunch.RedactError(err, in.project.Config.Env))
 		}
 	}
 
@@ -440,6 +439,12 @@ func (m *Manager) aoMCPServers(ctx context.Context, harness domain.AgentHarness,
 	}
 	if m.computerUseEnabled(ctx) {
 		serverEnv[envComputerUse] = "1"
+		target := "local"
+		if hostID, _ := m.takeComputerUseTarget(ctx, domain.SessionID(env[EnvSessionID])); hostID != "" {
+			target = hostID
+		}
+		serverEnv[envComputerUseTarget] = target
+		m.bindComputerUse(domain.SessionID(env[EnvSessionID]), target)
 	}
 	command, args := mcpServerCommand(executable)
 	return []ports.ChatMCPServerConfig{{
@@ -573,6 +578,9 @@ func (m *Manager) resumeChatController(
 		return RestoreResult{}, fmt.Errorf("%s %s: %w: chat mode is not available in this build",
 			operation, rec.ID, ports.ErrChatUnsupported)
 	}
+	// Recorded only once the controller is live: a failed resume keeps the account.
+	commitComputerLogin, releaseComputerLogin := m.beginImportedComputerLogin(ctx, rec)
+	defer releaseComputerLogin()
 	releaseCodexAdmission, err := m.acquireCodexControllerAdmission(ctx, rec.Harness)
 	if err != nil {
 		return RestoreResult{}, relaunchFailed("controller admission", fmt.Errorf("%s %s: %w", operation, rec.ID, err))
@@ -790,9 +798,12 @@ func (m *Manager) resumeChatController(
 			defer cancel()
 			err = errors.Join(err, m.versionMoveStage(cleanup, rec.ID, domain.VersionMoveRetry))
 		}
+		// The sign-in demand skips sessions under an account override.
+		releaseComputerLogin()
 		m.requireChatLogin(ctx, rec.ID, err)
 		return RestoreResult{}, relaunchFailed("chat start", fmt.Errorf("%s %s: resume chat: %w", operation, rec.ID, agentlaunch.RedactError(err, project.Config.Env)))
 	}
+	commitComputerLogin(ctx)
 
 	restored, err := m.getRecord(ctx, rec.ID)
 	if err != nil {

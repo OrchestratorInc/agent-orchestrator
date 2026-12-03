@@ -90,11 +90,10 @@ type sessionDTO struct {
 	// session's workspace, empty when none has been recorded.
 	WorkspaceCleanup string `json:"workspaceCleanup,omitempty"`
 	// ProvisionState is "failed" when the session never started;
-	// ProvisionError is the reason, and ProvisionErrorID its error ID.
-	ProvisionState   string `json:"provisionState,omitempty"`
-	ProvisionError   string `json:"provisionError,omitempty"`
-	ProvisionErrorID string `json:"provisionErrorId,omitempty"`
-	StatusReadiness  string `json:"statusReadiness,omitempty"`
+	// ProvisionError is the reason.
+	ProvisionState  string `json:"provisionState,omitempty"`
+	ProvisionError  string `json:"provisionError,omitempty"`
+	StatusReadiness string `json:"statusReadiness,omitempty"`
 }
 
 type sessionArtifactDTO struct {
@@ -1430,7 +1429,6 @@ func writeSessionDetails(cmd *cobra.Command, sess sessionDTO) error {
 		if startFailure == "" {
 			startFailure = "unknown error"
 		}
-		startFailure = withProvisionErrorID(startFailure, sess.ProvisionErrorID)
 	}
 	fields := [][2]string{
 		{"id", sess.ID},

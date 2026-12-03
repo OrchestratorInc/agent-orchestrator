@@ -2768,6 +2768,56 @@ type ComputerUseAgentToolsResponse struct {
 	Tools []computeruse.AgentTool `json:"tools"`
 }
 
+// ComputerUseRemoteSettings is the body of GET /api/v1/computer-use/remote and
+// of every change to it. It never carries the stored credential.
+type ComputerUseRemoteSettings = computeruse.RemoteSettings
+
+// UpdateComputerUseRemoteAllowRequest turns "Let agents on your other
+// computers use this computer" on or off.
+type UpdateComputerUseRemoteAllowRequest struct {
+	Enabled *bool `json:"enabled"`
+}
+
+// SetComputerUseRemoteTargetRequest is the body of PUT
+// /api/v1/computer-use/remote/target.
+type SetComputerUseRemoteTargetRequest = computeruse.SetRemoteTargetRequest
+
+// ClearComputerUseRemoteTargetQuery names the session computer use was moved
+// back to this computer from, for DELETE /api/v1/computer-use/remote/target.
+type ClearComputerUseRemoteTargetQuery struct {
+	SessionID string `query:"sessionId,omitempty" description:"The AO session the change was made from. That session's calls run on this computer from now on, though it started with computer use elsewhere."`
+}
+
+// RemoteComputerUseOfferResponse is the body of GET
+// /api/v1/remote-computer-use/status.
+type RemoteComputerUseOfferResponse = computeruse.RemoteOffer
+
+// RemoteComputerUseCallRequest is the body of POST
+// /api/v1/remote-computer-use/call.
+type RemoteComputerUseCallRequest = computeruse.RemoteCallRequest
+
+// RemoteComputerUseCallResponse is the body of POST
+// /api/v1/remote-computer-use/call.
+type RemoteComputerUseCallResponse = computeruse.RemoteCallResult
+
+// ComputerUseTimelineResponse is the body of
+// GET /api/v1/computer-use/sessions/{sessionId}/timeline: the session's
+// computer-use calls, oldest first.
+type ComputerUseTimelineResponse struct {
+	Entries []computeruse.TimelineEntry `json:"entries"`
+}
+
+// ComputerUseSessionTargetResponse is the body of
+// GET /api/v1/computer-use/sessions/{sessionId}/target.
+type ComputerUseSessionTargetResponse struct {
+	Target string `json:"target,omitempty" description:"Where the session's computer-use calls run: \"local\" or the remote host ID. A session that started before \"Run computer use on\" changed keeps its own, unless the user moved it from its panel. Absent when the daemon has not seen the session start or call since it started."`
+}
+
+// ComputerUseScreenshotParam names one saved screenshot.
+type ComputerUseScreenshotParam struct {
+	Name string `path:"name" description:"Screenshot file name from a timeline entry."`
+}
+
 // StartInstallResponse is the body of POST /api/v1/system/install/{target} (202).
 type StartInstallResponse = systeminstall.Job
 
@@ -3956,6 +4006,10 @@ type ProviderSwitchRequest struct {
 	// PermissionMode is the mode picked for the new agent; empty keeps the chat's.
 	PermissionMode string `json:"permissionMode,omitempty" enum:"default,accept-edits,auto,bypass-permissions"`
 	Force          bool   `json:"force,omitempty"`
+	// ResumeTurnID is the usage-limited turn being resumed on the new agent. The
+	// handoff note hands its request over, which a failed turn's is otherwise left
+	// out of. It must still be the chat's latest turn, or the switch is refused.
+	ResumeTurnID string `json:"resumeTurnId,omitempty" maxLength:"200"`
 	// Message is sent to the new agent as its first turn once the switch
 	// completes, in the same request. Attachments are sent separately.
 	Message *SendConversationMessageRequest `json:"message,omitempty"`
@@ -4371,6 +4425,10 @@ type ConversationDiffFileResponse struct {
 	Status    string `json:"status" enum:"added,modified,deleted,renamed"`
 	// OldPath is set only for a rename.
 	OldPath string `json:"oldPath,omitempty"`
+	// OutsideWorkspace marks a path in neither the session worktree nor its
+	// artifact directory, such as an agent's own memory file. The Files panel
+	// cannot open it, so a client lists it without offering to.
+	OutsideWorkspace bool `json:"outsideWorkspace,omitempty"`
 	// RolledBack marks a turn an undo discarded. Its messages and activities are
 	// absent from this snapshot because the agent no longer remembers them; the turn
 	// is still reported so a client can say what was taken back rather than letting
@@ -5092,7 +5150,7 @@ type SideLabelRequest struct {
 
 // AgentAccountIDParam documents an agent account route identifier.
 type AgentAccountIDParam struct {
-	AccountID string `path:"accountId" description:"Agent account identifier; device-claude and device-codex are this computer's own logins."`
+	AccountID string `path:"accountId" description:"Agent account identifier; device-claude, device-codex and device-agy are this computer's own logins."`
 }
 
 // AgentAccountLoginIDParam documents a sign-in operation route identifier.
@@ -5162,10 +5220,10 @@ type AgentAccountsResponse struct {
 // background and the app follows it as a UI login (its authOperationId). A
 // setup token is saved at once.
 type StartAgentAccountLoginRequest struct {
-	Provider domain.AgentAccountProvider `json:"provider" enum:"claude,codex"`
+	Provider domain.AgentAccountProvider `json:"provider" enum:"claude,codex,agy"`
 	// Method is the sign-in method; Secret its credential when it takes one
 	// (a setup token, an OpenAI API key or access token).
-	Method string `json:"method,omitempty" enum:"browser,console,sso,setup_token,device_code,api_key,access_token"`
+	Method string `json:"method,omitempty" enum:"browser,console,sso,setup_token,device_code,api_key,access_token,cloud_project"`
 	Secret string `json:"secret,omitempty"`
 	// Name labels a new account that has no email of its own.
 	Name string `json:"name,omitempty"`
@@ -5175,7 +5233,7 @@ type StartAgentAccountLoginRequest struct {
 // with a method that makes its own kind of account. An empty body opens the
 // CLI's own sign-in in a terminal.
 type SignInAgentAccountAgainRequest struct {
-	Method string `json:"method,omitempty" enum:"browser,console,sso,setup_token,device_code,api_key,access_token"`
+	Method string `json:"method,omitempty" enum:"browser,console,sso,setup_token,device_code,api_key,access_token,cloud_project"`
 	Secret string `json:"secret,omitempty"`
 }
 
@@ -5209,7 +5267,7 @@ type ReplaceAgentAccountAPIKeyRequest struct {
 type StartAgentAccountLoginResponse struct {
 	// OperationID verifies or cancels the sign-in; empty when Account is set.
 	OperationID string                      `json:"operationId,omitempty"`
-	Provider    domain.AgentAccountProvider `json:"provider" enum:"claude,codex"`
+	Provider    domain.AgentAccountProvider `json:"provider" enum:"claude,codex,agy"`
 	// ShellTerminal is a sign-in running in a terminal. AuthOperationID is one
 	// running in the background, read and answered through the harness's
 	// /auth/operations routes. Account is the account a setup token saved.
@@ -5269,6 +5327,7 @@ type AgentAccountUsageByModel struct {
 type SessionAgentAccountsResponse struct {
 	Claude string `json:"claude,omitempty"`
 	Codex  string `json:"codex,omitempty"`
+	Agy    string `json:"agy,omitempty"`
 }
 
 // SwitchSessionAgentAccountRequest moves a session to another account.

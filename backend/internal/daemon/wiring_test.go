@@ -1040,6 +1040,10 @@ func (*fakeSessionLifecycle) SessionRuntimeEnv(context.Context, domain.SessionRe
 func (*fakeSessionLifecycle) SetVersionTelemetry(ports.EventSink)                                {}
 func (*fakeSessionLifecycle) SetVersionRefreshPolicy(func() sessionmanager.VersionRefreshPolicy) {}
 func (*fakeSessionLifecycle) SetComputerUseEnabled(func(context.Context) bool)                   {}
+func (*fakeSessionLifecycle) SetComputerUseRemote(func(context.Context) (string, string))        {}
+func (*fakeSessionLifecycle) SetComputerUseBinding(func(string, string))                         {}
+func (*fakeSessionLifecycle) SetComputerUseSessionTarget(func(context.Context, string) (string, string, bool)) {
+}
 func (*fakeSessionLifecycle) SetSessionConnectors(func(context.Context, sessionmanager.SessionConnectorsInput) []ports.ChatMCPServerConfig) {
 }
 func (*fakeSessionLifecycle) SetDevicesOffered(func() bool)                             {}

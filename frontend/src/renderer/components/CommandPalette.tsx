@@ -1447,9 +1447,9 @@ export const CommandPalette = memo(function CommandPalette() {
 						{notices.length > 0 && (
 							<div
 								role="alert"
-								className="mx-[var(--size-command-item-inset)] mt-2 flex items-start gap-2 rounded-md bg-destructive/10 px-3 py-2 text-control wrap-break-word text-destructive"
+								className="mx-[var(--size-command-item-inset)] mt-2 flex items-start gap-2 rounded-md bg-destructive/10 px-3 py-2 text-control leading-5 wrap-break-word text-destructive"
 							>
-								<CircleAlert className="mt-0.5 size-icon-md shrink-0" aria-hidden="true" />
+								<CircleAlert className="mt-0.75 size-icon-md shrink-0" aria-hidden="true" />
 								<span className="min-w-0">{notices.join(" ")}</span>
 							</div>
 						)}

@@ -162,7 +162,7 @@ export const ThreadStateBanner = memo(function ThreadStateBanner({
 			aria-atomic="true"
 			className="flex shrink-0 items-start gap-2.5 border-b border-border bg-surface px-4 py-2.5"
 		>
-			<TriangleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-warning" />
+			<TriangleAlert aria-hidden="true" className="mt-px size-3.5 shrink-0 text-warning" />
 			<div className="flex min-w-0 flex-col gap-0.5">
 				<strong className="text-xs font-medium text-warning">{copy.title}</strong>
 				<span className="text-xs leading-snug text-muted-foreground">{copy.body}</span>

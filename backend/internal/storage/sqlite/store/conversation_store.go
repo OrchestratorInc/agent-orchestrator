@@ -1402,9 +1402,7 @@ func (s *Store) appendUserMessage(
 			if err != nil {
 				return fmt.Errorf("read auto-resume source: %w", err)
 			}
-			changed, err := q.SessionAgentAccountChangedSince(ctx, gen.SessionAgentAccountChangedSinceParams{
-				SessionID: source.HandledBySessionID, RequestedAt: source.RequestedAt,
-			})
+			changed, err := sessionAgentAccountChangedSince(ctx, q, source.HandledBySessionID, source.RequestedAt)
 			if err != nil {
 				return fmt.Errorf("read auto-resume account binding: %w", err)
 			}
@@ -4037,9 +4035,7 @@ func (s *Store) SetTurnAutoResume(ctx context.Context, conversationID, turnID st
 			if !errors.Is(retryErr, sql.ErrNoRows) {
 				return fmt.Errorf("read turn retry receipt: %w", retryErr)
 			}
-			changed, err := s.qw.SessionAgentAccountChangedSince(ctx, gen.SessionAgentAccountChangedSinceParams{
-				SessionID: turn.HandledBySessionID, RequestedAt: turn.RequestedAt,
-			})
+			changed, err := sessionAgentAccountChangedSince(ctx, s.qw, turn.HandledBySessionID, turn.RequestedAt)
 			if err != nil {
 				return fmt.Errorf("read turn account binding: %w", err)
 			}
@@ -4882,9 +4878,7 @@ func (s *Store) dropMovedAccountResets(ctx context.Context, turns []domain.Conve
 		if limit == nil || limit.ResetsAt == nil {
 			continue
 		}
-		changed, err := s.qr.SessionAgentAccountChangedSince(ctx, gen.SessionAgentAccountChangedSinceParams{
-			SessionID: turns[i].HandledBySessionID, RequestedAt: turns[i].RequestedAt,
-		})
+		changed, err := sessionAgentAccountChangedSince(ctx, s.qr, turns[i].HandledBySessionID, turns[i].RequestedAt)
 		if err != nil {
 			return fmt.Errorf("read turn account binding: %w", err)
 		}
