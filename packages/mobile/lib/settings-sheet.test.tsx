@@ -23,7 +23,7 @@ vi.mock("./ThemeProvider", () => ({ ThemeProvider: "ThemeProvider", useTheme: ()
 vi.mock("./themeStore", () => ({ loadThemeSettings: async () => ({ preference: "system", style: "orchestrate" }) }));
 vi.mock("./store", () => ({ AppProvider: "AppProvider", startLaunchConnect: () => {} }));
 vi.mock("./KeyboardPreloader", () => ({ KeyboardPreloader: () => null }));
-vi.mock("./warmSentryNative", () => ({ warmSentryNative: () => {} }));
+vi.mock("./warmMainQueueModules", () => ({ warmMainQueueModules: () => {} }));
 vi.mock("./cloud/CloudProvider", () => ({ CloudProvider: "CloudProvider" }));
 vi.mock("./OnboardingGate", () => ({ OnboardingGate: () => null }));
 vi.mock("./RouteRestorer", () => ({ RouteRestorer: () => null }));

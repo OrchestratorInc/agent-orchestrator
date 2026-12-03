@@ -27,7 +27,7 @@ import { boardTitle } from "../lib/board-tabs";
 import { pillHeaderOptions } from "../lib/headerPill";
 import { GLASS_HEADER_OPTIONS, stackScreenOptions } from "../lib/stackScreenOptions";
 import { AppProvider, startLaunchConnect } from "../lib/store";
-import { warmSentryNative } from "../lib/warmSentryNative";
+import { warmMainQueueModules } from "../lib/warmMainQueueModules";
 import { CloudProvider } from "../lib/cloud/CloudProvider";
 import { appFonts } from "../lib/appFonts";
 import { symbolFonts } from "../lib/symbolFonts";
@@ -99,8 +99,8 @@ export const unstable_settings = { initialRouteName: "(tabs)" };
 void SplashScreen.preventAutoHideAsync().catch(() => {});
 // The machine is asked for while the fonts load and the app first renders.
 startLaunchConnect();
-// Set up before the first frame keeps the main thread busy (see warmSentryNative).
-warmSentryNative();
+// Set up before the first frame keeps the main thread busy (see warmMainQueueModules).
+warmMainQueueModules();
 
 export default function RootLayout() {
 	// The app's family (DM Sans), loaded before anything else

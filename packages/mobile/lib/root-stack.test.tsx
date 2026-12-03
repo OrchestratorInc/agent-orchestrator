@@ -31,7 +31,7 @@ const boardSections = vi.hoisted(() => ({ gate: undefined as Promise<void> | und
 vi.mock("./boardSectionsStore", () => ({ loadBoardSections: () => boardSections.gate ?? Promise.resolve() }));
 vi.mock("./store", () => ({ AppProvider: "AppProvider", startLaunchConnect: () => {} }));
 vi.mock("./KeyboardPreloader", () => ({ KeyboardPreloader: () => null }));
-vi.mock("./warmSentryNative", () => ({ warmSentryNative: () => {} }));
+vi.mock("./warmMainQueueModules", () => ({ warmMainQueueModules: () => {} }));
 vi.mock("./cloud/CloudProvider", () => ({ CloudProvider: "CloudProvider" }));
 vi.mock("./OnboardingGate", () => ({ OnboardingGate: () => null }));
 vi.mock("./RouteRestorer", () => ({ RouteRestorer: () => null }));
