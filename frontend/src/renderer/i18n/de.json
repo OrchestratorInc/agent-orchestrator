@@ -4329,7 +4329,7 @@
 	"remote.emptyHosts": "Noch keine Hosts. Fügen Sie unten einen hinzu.",
 	"remote.editHost": "{{label}} bearbeiten",
 	"remote.removeHost": "{{label}} entfernen",
-	"remote.setupHint": "Führen Sie ao remote-host pair auf dem anderen Computer aus, um die Adresse und einen einmaligen Kopplungscode zu erhalten. Ist der Fernzugriff aus, führen Sie zuerst ao remote-host enable aus; mit --tunnel ist er auch außerhalb des Netzwerks erreichbar.",
+	"remote.setupHint": "Führen Sie ao remote pair auf dem anderen Computer aus, um die Adresse und einen einmaligen Kopplungscode zu erhalten. Ist der Fernzugriff aus, führen Sie dort zuerst ao remote on aus.",
 	"remote.keepPassword": "Leer lassen, um das aktuelle Passwort beizubehalten",
 	"remote.saving": "Wird gespeichert…",
 	"remote.saveHost": "Host speichern",
