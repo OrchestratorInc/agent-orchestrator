@@ -144,6 +144,9 @@ func TestReviewCommandAppliesFinalReadOnlyAgentPermissions(t *testing.T) {
 		"gh api repos/o/r/pulls/1/merge --paginate -XPUT --jq .sha",
 		"gh api repos/o/r/issues/1/comments --jq .id -f body=x",
 		"gh api repos/o/r/issues/1/comments --jq .id -Fbody=x",
+		"gh api repos/o/r/issues/1/comments -q .id -F body=x",
+		"gh api repos/o/r/pulls/1/merge --jq .sha -XPOST",
+		"gh api repos/o/r/pulls/1 --paginate -HX-HTTP-Method-Override:PUT",
 		"gh api repos/o/r/issues/1/comments --jq .id --field body=x",
 		"gh api repos/o/r/issues/1/comments --jq .id --raw-field body=x",
 		"gh api repos/o/r/pulls/1/reviews --jq .id --input review.json",
@@ -452,10 +455,21 @@ func slicesContain(values []string, want string) bool {
 	return false
 }
 
+// permissionEffect returns the last matching rule's effect. OpenCode can match
+// with or without case folding, so the policy must give the same effect both
+// ways; a difference is reported as "case-dependent" and fails every check.
 func permissionEffect(rules []permissionRule, action, resource string) string {
+	folded := lastEffect(rules, action, resource, true)
+	if exact := lastEffect(rules, action, resource, false); exact != folded {
+		return "case-dependent"
+	}
+	return folded
+}
+
+func lastEffect(rules []permissionRule, action, resource string, foldCase bool) string {
 	effect := ""
 	for _, rule := range rules {
-		if (rule.Action == "*" || rule.Action == action) && globMatches(rule.Resource, resource) {
+		if (rule.Action == "*" || rule.Action == action) && globMatches(rule.Resource, resource, foldCase) {
 			effect = rule.Effect
 		}
 	}
@@ -463,16 +477,21 @@ func permissionEffect(rules []permissionRule, action, resource string) string {
 }
 
 // globMatches follows OpenCode 2's documented wildcard matching: backslashes
-// compare as "/", case is ignored, * and ? span any characters (including
-// newlines), and a pattern ending in " *" also matches the bare command.
-func globMatches(pattern, value string) bool {
+// compare as "/", * and ? span any characters (including newlines), and a
+// pattern ending in " *" also matches the bare command. foldCase selects
+// case-insensitive matching.
+func globMatches(pattern, value string, foldCase bool) bool {
 	expr := regexp.QuoteMeta(strings.ReplaceAll(pattern, `\`, "/"))
 	expr = strings.ReplaceAll(expr, `\*`, ".*")
 	expr = strings.ReplaceAll(expr, `\?`, ".")
 	if trimmed, ok := strings.CutSuffix(expr, " .*"); ok {
 		expr = trimmed + "( .*)?"
 	}
-	return regexp.MustCompile("(?si)^" + expr + "$").MatchString(strings.ReplaceAll(value, `\`, "/"))
+	flags := "(?s)"
+	if foldCase {
+		flags = "(?si)"
+	}
+	return regexp.MustCompile(flags + "^" + expr + "$").MatchString(strings.ReplaceAll(value, `\`, "/"))
 }
 
 // dropDataHome drops the worker's data-home and TUI-settings assignments,
