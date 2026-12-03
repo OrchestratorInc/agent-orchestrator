@@ -38,6 +38,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { CueRunMenu } from "./chat/CueRunMenu";
 import { captureTopbarAction } from "../lib/topbar-telemetry";
 import { SessionOwnerTag } from "./SessionOwnerTag";
+import { FreeCloudChip } from "./FreeCloud";
 
 // The action cluster a session's tab strip hosts: open-in-editor, cues, and
 // the orchestrator / board / new-task launchers. The page frame itself is
@@ -126,6 +127,8 @@ export function SessionTopbarActions({
 			data-testid="workspace-topbar-actions"
 		>
 			{session ? <SessionOwnerTag session={session} /> : null}
+			{/* While the org runs on the free hour, the minutes it has left. */}
+			{session?.cloud && !hostId ? <FreeCloudChip session={session} /> : null}
 			{isOrchestrator ? <ProjectTerminationFeedback projectId={projectId} hostId={hostId} /> : null}
 			{/* A worker's way back to its orchestrator leads the row. */}
 			{!isOrchestrator && supportsProjectActions ? (

@@ -200,8 +200,13 @@ export interface CloudCpClientOptions {
 	 * re-resolve the current org so callers stop hammering a dead org.
 	 */
 	onForbidden?: () => void;
-	/** Called when the control plane refuses work for plan reasons (no plan, slots full, usage limit). */
-	onPlanRefused?: (code: string) => void;
+	/**
+	 * Called when the control plane refuses work for plan reasons (no plan, slots
+	 * full, usage limit, the free hour used). `request` names the refused call by
+	 * method and path (under /api/cloud/v1, without the query), so a refusal can
+	 * be tied to the session it named.
+	 */
+	onPlanRefused?: (code: string, request: { method: string; path: string }) => void;
 }
 
 export interface CloudCpRequestOptions {
@@ -904,6 +909,8 @@ const VIEW_PREPARING_RETRIES = 3;
 /** Error codes the control plane uses when a plan does not allow the request. */
 export const PLAN_REFUSAL_CODES: ReadonlySet<string> = new Set([
 	"PLAN_REQUIRED",
+	// The free first hour is used: a trial (or plan) is what lets it run again.
+	"FREE_CLOUD_USED",
 	"ORCHESTRATOR_SLOTS_FULL",
 	"WORKER_SLOTS_FULL",
 	"SESSION_LIMIT_REACHED",
@@ -1011,7 +1018,7 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			// org-scoped call. Fire before throwing so callers still see the error.
 			if (response.status === 403 && init.resourceForbidden !== true) onForbidden?.();
 			const error = await errorFromResponse(response);
-			if (error.code && PLAN_REFUSAL_CODES.has(error.code)) onPlanRefused?.(error.code);
+			if (error.code && PLAN_REFUSAL_CODES.has(error.code)) onPlanRefused?.(error.code, { method, path });
 			throw error;
 		}
 		return response;

@@ -13,6 +13,7 @@ import type { CloudCpBillingSummary, CloudCpMeResponse, CloudCpOrganization } fr
 import {
 	CODER_PROVIDER,
 	canManageBilling,
+	cloudBillingQueryKey,
 	cloudMeQueryKey,
 	offersProviderChoice,
 	resolveCloudOffering,
@@ -21,7 +22,7 @@ import {
 import { useCloudCp } from "./useCloudCp";
 import { useCloudOrg } from "./useCloudOrg";
 
-export const cloudBillingQueryKey = ["cloud-billing"] as const;
+export { cloudBillingQueryKey };
 
 export interface UseCloudOfferingResult extends Omit<ResolvedCloudOffering, "source"> {
 	source: ResolvedCloudOffering["source"] | undefined;

@@ -319,6 +319,8 @@ export type WorkspaceSession = {
 		/** The epoch of the session's latest worker connection; absent until a worker has ever connected. */
 		workerEpoch?: number;
 		runtimeError?: string;
+		/** Why the control plane paused the sandbox other than idling ("free_cloud_used"); absent otherwise. */
+		pausedReason?: string;
 		/** Why the worker has not started; cleared once it connects. */
 		startupError?: { code: string; message: string; at: string; detail?: string };
 		/** Bring-your-own Coder workspace page; absent for managed compute. */

@@ -90,6 +90,40 @@ export interface CloudCpOffering {
 	 * applies only with the workspace user.
 	 */
 	coderWorkerWorkingFolder?: boolean;
+	/**
+	 * When the desktop suggests Orchestrator Cloud, and the Add Project tile's
+	 * copy experiment. Every field is optional; absent fields (and an absent
+	 * object, from older control planes) take the client defaults.
+	 */
+	cloudSuggestions?: CloudCpCloudSuggestions;
+}
+
+/** `offering.cloudSuggestions`: every field optional, with the default named on each. */
+export interface CloudCpCloudSuggestions {
+	/** The orchestrator is about to start at least this many workers. Default 4. */
+	workersMin?: number;
+	/** While memory use is at least this percentage (or on battery). Default 85. */
+	memoryUsedPct?: number;
+	/** Running on battery counts as strain for the workers trigger. Default true. */
+	onBattery?: boolean;
+	/** Local sessions running at once that trigger a suggestion. Default 5. */
+	parallelSessionsMin?: number;
+	/** Run time after which a low battery suggests continuing in the cloud. Default 30. */
+	longSessionMinutes?: number;
+	/** Battery level, not charging, for the long-session trigger. Default 20. */
+	batteryLowPct?: number;
+	/** Offer Orchestrator Cloud next to the lid-closed setting. Default true. */
+	lidClosed?: boolean;
+	/** How long "Not now" or "Don't suggest" stays quiet, in days. Default 7. */
+	snoozeDays?: number;
+	/** Most suggestions in one session. Default 1. */
+	maxPerSession?: number;
+	/** Suggest only when the cloud can clone the repository. Default true. */
+	requireGithubRemote?: boolean;
+	/** Percentage of installs that see the new Orchestrator Cloud tile copy in Add Project. Default 50. */
+	tileCopySplitPct?: number;
+	/** Suggestions are on for this organization. Default true. */
+	enabled?: boolean;
 }
 
 /** GET /me */
@@ -1027,6 +1061,12 @@ export interface CloudCpSession {
 	observedState?: string;
 	runtimeState?: string;
 	runtimeError?: string;
+	/**
+	 * Why the control plane paused the sandbox, other than for being idle:
+	 * "free_cloud_used" while the org's free first hour is used (work kept;
+	 * it resumes on its own once the org is entitled). Absent otherwise.
+	 */
+	pausedReason?: string;
 	/**
 	 * Why the session's worker has not started yet. Set while AO is retrying
 	 * startup and kept once it gives up (`runtimeState === "terminated"`);
@@ -2486,6 +2526,25 @@ export interface CloudCpBillingSummary {
 	usage?: CloudCpBillingUsage;
 	/** Plans available for checkout, cheapest first. */
 	plans?: CloudCpPlanOffer[];
+	/**
+	 * The free first hour of Orchestrator Cloud, once per person. Absent when
+	 * the server has no allowance configured, and from older control planes.
+	 */
+	freeCloud?: CloudCpFreeCloud;
+}
+
+/** `freeCloud` on the billing summary: the one-time free working minutes. */
+export interface CloudCpFreeCloud {
+	/** The allowance is configured and this org's kind can use it. */
+	enabled: boolean;
+	/** This org can use free minutes right now: not entitled, and the person has not used the allowance elsewhere. */
+	eligible: boolean;
+	minutesTotal: number;
+	minutesUsed: number;
+	minutesLeft: number;
+	exhausted: boolean;
+	/** Free sandboxes pause after this many idle minutes and stop counting. */
+	idlePauseMinutes: number;
 }
 
 /** A plan the org can choose, priced from Stripe. Price fields are absent when Stripe could not be read. */
