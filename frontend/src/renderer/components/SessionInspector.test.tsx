@@ -7664,6 +7664,28 @@ describe("SessionInspector modular sidebar", () => {
     expect(screen.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true");
   });
 
+  it("replaces the last tab with the New tab page, and closes the sidebar when that closes too", async () => {
+    useUiStore.setState({ developerMode: true, modularSidebar: true });
+    const key = sessionUiKey("sess-1");
+    useUiStore.getState().setInspectorOpen(key, true);
+    renderWithQuery(<SessionInspector isInspectorVisible session={session([], { outputType: "pr" })} />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Close Summary" }));
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["New tab"]);
+    expect(screen.getByRole("tab", { name: "New tab" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByTestId("inspector-launcher-item-summary")).toBeInTheDocument();
+    expect(useUiStore.getState().inspectorSessions[key]?.isOpen).toBe(true);
+
+    // Picking from the page opens that tab in its place.
+    await userEvent.click(screen.getByTestId("inspector-launcher-item-files"));
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["Files"]);
+
+    await userEvent.click(screen.getByRole("button", { name: "Close Files" }));
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["New tab"]);
+    await userEvent.click(screen.getByTestId("inspector-close-tab-new"));
+    expect(useUiStore.getState().inspectorSessions[key]?.isOpen).toBe(false);
+  });
+
   it("runs the tab shortcuts on the sidebar's tabs while working in the sidebar", async () => {
     useUiStore.setState({ developerMode: true, modularSidebar: true });
     leaveInspectorShortcutScope();

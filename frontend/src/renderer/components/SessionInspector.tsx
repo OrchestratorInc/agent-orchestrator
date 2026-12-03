@@ -278,6 +278,8 @@ export const SessionInspector = memo(function SessionInspector({
 	const [internalView, setInternalView] = useState<InspectorView>("summary");
 	const [internalOpenTabs, setInternalOpenTabs] = useState<InspectorView[]>(["summary"]);
 	const [newTabOpen, setNewTabOpen] = useState(false);
+	// The last tab was closed and the New tab page stands in for it, alone.
+	const [tabsCleared, setTabsCleared] = useState(false);
 	const [launcherOpen, setLauncherOpen] = useState(false);
 	const [browserTopbarHost, setBrowserTopbarHost] = useState<HTMLDivElement | null>(null);
 	const [filesTopbarHost, setFilesTopbarHost] = useState<HTMLDivElement | null>(null);
@@ -327,11 +329,13 @@ export const SessionInspector = memo(function SessionInspector({
 	}, [onLauncherOpenChange]);
 	useEffect(() => {
 		setNewTabOpen(false);
+		setTabsCleared(false);
 		updateLauncherOpen(false);
 	}, [modularSidebar, uiSessionId, updateLauncherOpen]);
 	useEffect(() => {
 		if (!isInspectorVisible) {
 			setNewTabOpen(false);
+			setTabsCleared(false);
 			updateLauncherOpen(false);
 		}
 	}, [isInspectorVisible, updateLauncherOpen]);
@@ -353,6 +357,7 @@ export const SessionInspector = memo(function SessionInspector({
 		const explicitView = last.view !== viewProp && viewProp !== fallbackView;
 		if (!explicitView && last.signal === revealSignalKey) return;
 		setNewTabOpen(false);
+		setTabsCleared(false);
 		updateLauncherOpen(false);
 	}, [revealSignalKey, updateLauncherOpen, viewProp]);
 	const inspectorQueryClient = useQueryClient();
@@ -402,6 +407,7 @@ export const SessionInspector = memo(function SessionInspector({
 	}, [artifactRequest, session?.artifactFiles]);
 	const setView = useCallback((next: InspectorView) => {
 		updateLauncherOpen(false);
+		setTabsCleared(false);
 		setInternalView(next);
 		setInternalOpenTabs((prev) => normalizeInspectorOpenTabs(prev, next));
 		if (uiSessionId) openInspectorTab(uiSessionId, next);
@@ -496,7 +502,7 @@ export const SessionInspector = memo(function SessionInspector({
 		onViewChange?.(view);
 	}, [awaitingComputerUse, awaitingSubagents, onViewChange, orchestrator, requestedView, sessionLoaded, view]);
 	const availableById = new Map(availableViewDefs.map((entry) => [entry.id, entry]));
-	const openTabIds = normalizeInspectorOpenTabs(storedTabIds, view)
+	const openTabIds = tabsCleared ? [] : normalizeInspectorOpenTabs(storedTabIds, view)
 		.filter((id) => (prSidebarUrl(id) !== undefined ? sidebarPRFor(id) !== undefined : id !== "pr" && availableById.has(id as InspectorPanel)));
 	const openTabSet = new Set(openTabIds);
 	// Closed tabs, newest last, for Reopen closed tab while working in the sidebar.
@@ -506,16 +512,24 @@ export const SessionInspector = memo(function SessionInspector({
 		if (index === -1) return;
 		const nextTabIds = openTabIds.filter((id) => id !== target);
 		closedTabsRef.current = [...closedTabsRef.current.filter((id) => id !== target), target].slice(-20);
-		// Every tab can close, Summary too. Closing the last one closes the
-		// sidebar, which opens on Summary next time.
+		// Every tab can close, Summary too. Closing the last one leaves the New
+		// tab page in its place (closing that too closes the sidebar); the
+		// classic layout closes the sidebar at once. Either way the sidebar
+		// opens on Summary next time.
 		if (nextTabIds.length === 0) {
-			setInternalOpenTabs(["summary"]);
+			// Empty in the modular layout, so a pick from the New tab page opens alone.
+			setInternalOpenTabs(modularSidebar ? [] : ["summary"]);
 			setInternalView("summary");
 			if (uiSessionId) {
 				closeInspectorTab(uiSessionId, target);
-				useUiStore.getState().setInspectorOpen(uiSessionId, false);
+				if (!modularSidebar) useUiStore.getState().setInspectorOpen(uiSessionId, false);
 			}
 			onViewChange?.("summary");
+			if (modularSidebar) {
+				setTabsCleared(true);
+				setNewTabOpen(true);
+				updateLauncherOpen(true);
+			}
 			return;
 		}
 		const nextView = target === view
@@ -527,7 +541,15 @@ export const SessionInspector = memo(function SessionInspector({
 			setInternalView(nextView);
 			onViewChange?.(nextView);
 		}
-	}, [closeInspectorTab, onViewChange, openTabIds, uiSessionId, view]);
+	}, [closeInspectorTab, modularSidebar, onViewChange, openTabIds, uiSessionId, updateLauncherOpen, view]);
+	// The New tab page standing alone is the last tab: closing it closes the sidebar.
+	const handleNewTabOpenChange = useCallback((open: boolean) => {
+		setNewTabOpen(open);
+		if (open || !tabsCleared) return;
+		setTabsCleared(false);
+		updateLauncherOpen(false);
+		if (uiSessionId) useUiStore.getState().setInspectorOpen(uiSessionId, false);
+	}, [tabsCleared, uiSessionId, updateLauncherOpen]);
 	const handleReorderTabs = useCallback((orderedVisible: InspectorView[]) => {
 		setInternalOpenTabs((prev) => mergeVisibleInspectorTabOrder(prev, orderedVisible));
 		if (uiSessionId) reorderInspectorTabs(uiSessionId, orderedVisible);
@@ -588,8 +610,8 @@ export const SessionInspector = memo(function SessionInspector({
 		},
 		close: () => {
 			if (activeNewTabOpen) {
-				setNewTabOpen(false);
 				updateLauncherOpen(false);
+				handleNewTabOpenChange(false);
 			} else handleCloseTab(view);
 		},
 		reopen: () => {
@@ -750,7 +772,7 @@ export const SessionInspector = memo(function SessionInspector({
 				newTabOpen={activeNewTabOpen}
 				onCloseTab={modularSidebar ? handleCloseTab : undefined}
 				onLauncherOpenChange={modularSidebar ? updateLauncherOpen : undefined}
-				onNewTabOpenChange={modularSidebar ? setNewTabOpen : undefined}
+				onNewTabOpenChange={modularSidebar ? handleNewTabOpenChange : undefined}
 				onOpenLauncherTab={modularSidebar ? (next) => {
 					setNewTabOpen(false);
 					setView(next === "pr" && launcherPRView ? launcherPRView : next);
