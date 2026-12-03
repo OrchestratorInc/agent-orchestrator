@@ -615,12 +615,15 @@ function linkedFileName(href: string): string | undefined {
 
 /**
  * Whether a link's text is just its path, with no words of its own: the file's name,
- * or the link's own path or its tail (`plans/q3.md`). Words that end in the name,
- * like `Read plans/q3.md`, are the link's own and stay.
+ * a path with no spaces ending in it (`/tmp/ao/artifacts/s-1/q3.md`), or the link's
+ * own path or its tail (`plans/my plan.md`). Words that end in the name, like
+ * `Read plans/q3.md`, are the link's own and stay.
  */
 function isBarePathText(text: string, href: string, fileName: string): boolean {
 	const trimmed = text.trim().replace(/^`|`$/g, "");
 	if (trimmed === fileName) return true;
+	// The link's href may already be its in-app route, so a written path is checked on its own.
+	if (!/\s/.test(trimmed) && /[\\/]/.test(trimmed) && trimmed.split(/[\\/]/).pop() === fileName) return true;
 	let path = href.split(/[?#]/, 1)[0]!.replace(/\/+$/, "");
 	try {
 		path = decodeURIComponent(path);

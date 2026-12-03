@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -713,6 +713,10 @@ describe("ChatMarkdown", () => {
 		expect(worded).toHaveAttribute("data-chat-chip", "");
 		expect(worded).toHaveTextContent(/^Read plans\/q3\.md$/);
 		expect(bare).toHaveTextContent(/^q3\.md$/);
+		cleanup();
+		// A written path whose link is already its in-app route still reads as the file's name.
+		renderWithSessionLinkHandler("[/tmp/ao/artifacts/worker-1/plans/q3.md](ao://sessions/project/worker-1/artifacts/plans/q3.md)", vi.fn());
+		expect(screen.getByRole("link")).toHaveTextContent(/^q3\.md$/);
 	});
 
 	it("never nests a session link inside a session chip whose words are code", () => {
