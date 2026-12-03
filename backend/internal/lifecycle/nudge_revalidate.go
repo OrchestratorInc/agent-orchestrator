@@ -1,0 +1,197 @@
+package lifecycle
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"fmt"
+	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+)
+
+// A PR reaction nudge can reach a Chat session long after it was decided on:
+// when the agent is mid-turn, Chat queues the message and delivers it once the
+// turn ends, which can be many minutes later (#9596). By then the thread may be
+// resolved, CI green, the conflict gone, or the PR merged or closed, and the
+// agent would act on feedback that no longer applies.
+//
+// So every PR nudge is sent under a client message id that names its reaction
+// key, and Chat asks QueuedNudgeStale right before it dispatches a queued
+// message. The answer comes from stored PR facts only: Chat dispatch must not
+// wait on the provider, and the SCM observer keeps those facts fresh, including
+// re-reading unresolved review threads on a bounded interval.
+
+// prNudgeClientIDPrefix marks a client message id minted for a PR reaction
+// nudge. Chat only revalidates queued automation messages carrying it.
+const prNudgeClientIDPrefix = "pr-nudge:"
+
+// prNudgeClientID is the client message id a PR reaction nudge is sent under:
+// the prefix, the reaction key (base64url, so URLs and colons survive), and a
+// discriminator that keeps distinct sends distinct.
+func prNudgeClientID(key, discriminator string) string {
+	return prNudgeClientIDPrefix + base64.RawURLEncoding.EncodeToString([]byte(key)) + ":" + discriminator
+}
+
+// prNudgeKeyFromClientID returns the reaction key a prNudgeClientID carries.
+func prNudgeKeyFromClientID(clientMessageID string) (string, bool) {
+	rest, ok := strings.CutPrefix(clientMessageID, prNudgeClientIDPrefix)
+	if !ok {
+		return "", false
+	}
+	encoded, _, ok := strings.Cut(rest, ":")
+	if !ok || encoded == "" {
+		return "", false
+	}
+	key, err := base64.RawURLEncoding.DecodeString(encoded)
+	if err != nil || len(key) == 0 {
+		return "", false
+	}
+	return string(key), true
+}
+
+// uniqueNudgeDiscriminator makes each CI or merge-conflict send its own Chat
+// message. Their dedup state can be re-armed (a conflict cleared and came
+// back), so a deterministic id could equal an earlier delivered message's and
+// Chat would drop the new one as a duplicate.
+func uniqueNudgeDiscriminator() string {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "x"
+	}
+	return hex.EncodeToString(b[:])
+}
+
+// reviewFeedbackClientID is the deterministic id a review-comment nudge is sent
+// under; the comment relay reads that exact message's Chat delivery back.
+func reviewFeedbackClientID(key, sig string, attempt int) string {
+	sum := sha256.Sum256([]byte(key + "\x00" + sig))
+	return prNudgeClientID(key, fmt.Sprintf("%x:%d", sum[:8], attempt))
+}
+
+// legacyReviewFeedbackClientID is the id review-comment nudges were sent under
+// before they named their reaction key. It is only read back, so a message an
+// older daemon queued is still settled instead of being sent a second time.
+func legacyReviewFeedbackClientID(key, sig string, attempt int) string {
+	return fmt.Sprintf("review-feedback:%x:%d", sha256.Sum256([]byte(key+"\x00"+sig)), attempt)
+}
+
+// nudgeTarget is a reaction key split into what it reacts to.
+type nudgeTarget struct {
+	kind   string // "ci", "merge-conflict", "review" or "comment"
+	prURL  string
+	detail string // the review id for "review", the comment id for "comment"
+}
+
+// parseNudgeKey splits the keys applyPRObservation builds: "ci:<url>",
+// "merge-conflict:<url>", "review:<url>:<review id>" and
+// "comment:<url>:<comment id>". A PR URL contains colons, so the trailing id is
+// split off at the last one.
+func parseNudgeKey(key string) (nudgeTarget, bool) {
+	kind, rest, ok := strings.Cut(key, ":")
+	if !ok || rest == "" {
+		return nudgeTarget{}, false
+	}
+	switch kind {
+	case "ci", "merge-conflict":
+		return nudgeTarget{kind: kind, prURL: rest}, true
+	case "review", "comment":
+		i := strings.LastIndex(rest, ":")
+		if i <= 0 {
+			return nudgeTarget{}, false
+		}
+		return nudgeTarget{kind: kind, prURL: rest[:i], detail: rest[i+1:]}, true
+	}
+	return nudgeTarget{}, false
+}
+
+// QueuedNudgeStale reports whether a PR reaction nudge Chat queued for session
+// id no longer applies, with a short reason, so Chat can drop it instead of
+// delivering it. Anything that is not a PR nudge, or a PR AO no longer knows,
+// is never stale: an unknown is delivered as before.
+func (m *Manager) QueuedNudgeStale(ctx context.Context, id domain.SessionID, clientMessageID string) (bool, string, error) {
+	key, ok := prNudgeKeyFromClientID(clientMessageID)
+	if !ok {
+		return false, "", nil
+	}
+	target, ok := parseNudgeKey(key)
+	if !ok {
+		return false, "", nil
+	}
+	pr, found, err := m.store.GetPR(ctx, target.prURL)
+	if err != nil {
+		return false, "", errors.Errorf("load %s to revalidate a queued nudge: %w", target.prURL, err)
+	}
+	if !found {
+		return false, "", nil
+	}
+	switch {
+	case pr.Merged:
+		return true, "the PR was merged", nil
+	case pr.Closed:
+		return true, "the PR was closed", nil
+	case pr.SessionID != "" && pr.SessionID != id:
+		return true, "the PR now belongs to another session", nil
+	}
+	switch target.kind {
+	case "ci":
+		if pr.CI != domain.CIFailing {
+			return true, "CI on the PR is no longer failing", nil
+		}
+	case "merge-conflict":
+		if mergeabilityClearsConflict(pr.Mergeability) {
+			return true, "the PR no longer has merge conflicts", nil
+		}
+	case "review":
+		if pr.Review != domain.ReviewChangesRequest {
+			return true, "changes are no longer requested on the PR", nil
+		}
+	case "comment":
+		return m.queuedCommentStale(ctx, target)
+	}
+	return false, "", nil
+}
+
+// queuedCommentStale reports a review-comment nudge stale once its thread is
+// resolved, or once the comment is no longer stored for the PR (deleted on the
+// provider, or its thread pruned by a complete re-read).
+func (m *Manager) queuedCommentStale(ctx context.Context, target nudgeTarget) (bool, string, error) {
+	comments, err := m.store.ListPRComments(ctx, target.prURL)
+	if err != nil {
+		return false, "", errors.Errorf("load comments of %s to revalidate a queued nudge: %w", target.prURL, err)
+	}
+	var match *domain.PullRequestComment
+	for i := range comments {
+		c := &comments[i]
+		if c.ID == target.detail || (strings.TrimSpace(c.ID) == "" && c.ThreadID == target.detail) {
+			match = c
+			break
+		}
+	}
+	if match == nil {
+		// A key built from a thread id (the comment had none) still matches
+		// that thread's other comments.
+		for i := range comments {
+			if comments[i].ThreadID == target.detail {
+				match = &comments[i]
+				break
+			}
+		}
+	}
+	if match == nil {
+		return true, "the review comment is no longer on the PR", nil
+	}
+	if match.Resolved {
+		return true, "the review thread was resolved", nil
+	}
+	m.react.mu.Lock()
+	resolved := match.ThreadID != "" && m.react.resolvedThreads[target.prURL][match.ThreadID]
+	m.react.mu.Unlock()
+	if resolved {
+		return true, "the review thread was resolved", nil
+	}
+	return false, "", nil
+}

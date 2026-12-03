@@ -1192,7 +1192,14 @@ func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key,
 			return m.guard.NudgeUrgent(ctx, id, msg, m.urgentNudgeWaitingInputSafe)
 		}
 	}
-	outcome, err := nudge(ctx, id, msg)
+	sendCtx := ctx
+	if _, ok := parseNudgeKey(key); ok {
+		// Name the reaction on the message, so a Chat session that queues it
+		// behind a running turn can ask QueuedNudgeStale before delivering it.
+		// Terminal sessions deliver at once and ignore the id.
+		sendCtx = ports.WithClientMessageID(ctx, prNudgeClientID(key, uniqueNudgeDiscriminator()))
+	}
+	outcome, err := nudge(sendCtx, id, msg)
 	if err != nil {
 		if outcome != sessionguard.Sent {
 			return sendOnceSuppressed, err
