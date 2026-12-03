@@ -278,6 +278,9 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 	// rewritten one may have moved its elements, so its marks go too.
 	const lastRevisions = useRef(new Map<string, number>());
 	const keepMarks = useRef(new Set<string>());
+	// Revisions written by the canvas's own design saves ("frame:revision"): the
+	// live page already shows the change, so the frame keeps it instead of reloading.
+	const quietRevisions = useRef(new Set<string>());
 	useEffect(() => {
 		const previous = lastRevisions.current;
 		const next = new Map(frames.map((frame) => [frame.id, frame.revision]));
@@ -361,7 +364,10 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 					return;
 				}
 				keepMarks.current.add(next.frameId);
-				queryClient.setQueryData(sessionCanvasQueryKey(sessionId), await saveCanvasFrameHtml(sessionId, next.frameId, result.html));
+				const saved = await saveCanvasFrameHtml(sessionId, next.frameId, result.html);
+				const savedFrame = saved.frames.find((frame) => frame.id === next.frameId);
+				if (savedFrame) quietRevisions.current.add(`${savedFrame.id}:${savedFrame.revision}`);
+				queryClient.setQueryData(sessionCanvasQueryKey(sessionId), saved);
 				setDesignError(null);
 			} catch {
 				keepMarks.current.delete(next.frameId);
@@ -821,6 +827,7 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 								onKeep={keepAsArtifact}
 								onSelect={setSelectedId}
 								onZoomTo={zoomToFrame}
+								quiet={quietRevisions.current.has(`${frame.id}:${frame.revision}`)}
 								selected={selectedId === frame.id}
 								titleRoom={selectedId === frame.id && !selectedMark && !draft}
 								sessionId={sessionId}
@@ -987,6 +994,7 @@ const CanvasFrameView = memo(function CanvasFrameView({
 	sessionId,
 	frame,
 	selected,
+	quiet,
 	themeFragment,
 	onSelect,
 	onZoomTo,
@@ -997,6 +1005,8 @@ const CanvasFrameView = memo(function CanvasFrameView({
 	sessionId: string;
 	frame: CanvasFrame;
 	selected: boolean;
+	/** The revision is the canvas's own design save, already shown live: keep the page, no reload or flash. */
+	quiet: boolean;
 	/** The frame's Comment chip shares the title's line, so the title stops short of it. */
 	titleRoom: boolean;
 	themeFragment: string;
@@ -1008,15 +1018,15 @@ const CanvasFrameView = memo(function CanvasFrameView({
 	const { t } = useTranslation();
 	const mac = useMemo(isMacPlatform, []);
 	const [shownRevision, setShownRevision] = useState(frame.revision);
-	const revisions = frame.revision === shownRevision ? [shownRevision] : [shownRevision, frame.revision];
+	const revisions = frame.revision === shownRevision || quiet ? [shownRevision] : [shownRevision, frame.revision];
 	const [writing, setWriting] = useState(false);
 	const firstRevision = useRef(frame.revision);
 	useEffect(() => {
-		if (frame.revision === firstRevision.current) return;
+		if (frame.revision === firstRevision.current || quiet) return;
 		setWriting(true);
 		const timer = setTimeout(() => setWriting(false), WRITE_FLASH_MS);
 		return () => clearTimeout(timer);
-	}, [frame.revision]);
+	}, [frame.revision, quiet]);
 
 	const highlighted = selected || writing;
 
