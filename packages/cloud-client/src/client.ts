@@ -1136,7 +1136,7 @@ export class CloudClient {
 
   listUserAgentModels(
     orgId: string,
-    provider: "claude-code" | "codex" | "cursor" | "opencode",
+    provider: "claude-code" | "codex" | "cursor" | "opencode" | "agy",
     options: RequestOptions = {},
   ): Promise<ChatModelsResponse> {
     return this.request(

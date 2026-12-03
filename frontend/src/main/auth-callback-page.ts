@@ -23,7 +23,7 @@
 
 import logoSvg from "../../assets/ao-logo.svg?raw";
 
-export type AuthCallbackProvider = "cloud" | "claude-code" | "github";
+export type AuthCallbackProvider = "cloud" | "claude-code" | "github" | "agy";
 
 /**
  * Brings Orchestrator to the front. No ao-app:// handler acts on this host, so
@@ -61,6 +61,7 @@ const PROVIDER_NAME: Record<AuthCallbackProvider, string> = {
 	cloud: "Orchestrator",
 	"claude-code": "Claude Code",
 	github: "GitHub",
+	agy: "Antigravity",
 };
 
 function escapeHtml(value: string): string {

@@ -155,7 +155,7 @@ paths:
         required: true
         schema:
           type: string
-          enum: [claude-code, codex, cursor, opencode]
+          enum: [claude-code, codex, cursor, opencode, agy]
     put:
       operationId: putUserAgentConnection
       tags: [Providers]
@@ -192,7 +192,7 @@ paths:
       tags: [Providers]
       description: >-
         The authenticated user's coding-agent accounts: every login or key
-        they saved for Claude Code, Codex, Cursor and opencode. Present only
+        they saved for Claude Code, Codex, Cursor, opencode and agy. Present only
         on a control plane whose CurrentAccount reports agentAccounts.
       responses:
         "200":
@@ -1070,7 +1070,7 @@ paths:
         required: true
         schema:
           type: string
-          enum: [claude-code, codex, cursor, opencode]
+          enum: [claude-code, codex, cursor, opencode, agy]
     get:
       operationId: listUserAgentModels
       tags: [Providers]
@@ -5086,7 +5086,7 @@ paths:
         required: true
         schema:
           type: string
-          enum: [claude-code, codex, cursor, opencode]
+          enum: [claude-code, codex, cursor, opencode, agy]
     put:
       operationId: putAgentProviderConnection
       tags: [Providers]
@@ -8520,7 +8520,7 @@ components:
           type: string
     CloudAgentHarness:
       type: string
-      enum: [claude-code, codex, cursor, opencode]
+      enum: [claude-code, codex, cursor, opencode, agy]
     ProjectAgentConfig:
       type: object
       additionalProperties: false
@@ -16327,7 +16327,7 @@ components:
               type: boolean
     ProviderName:
       type: string
-      enum: [daytona, claude-code, codex, cursor, opencode, github, coder, nodeops]
+      enum: [daytona, claude-code, codex, cursor, opencode, agy, github, coder, nodeops]
     ProviderPublicConfig:
       type: object
       additionalProperties: false
@@ -16340,7 +16340,7 @@ components:
           enum: [us, eu]
         credentialType:
           type: string
-          enum: [oauth_token, api_key, access_token, auth_json, personal_access_token, opencode_api_key, anthropic_api_key, openai_api_key, openrouter_api_key]
+          enum: [oauth_token, api_key, access_token, auth_json, personal_access_token, opencode_api_key, anthropic_api_key, openai_api_key, openrouter_api_key, google_oauth]
         baseUrl:
           type: string
           format: uri
@@ -16368,7 +16368,7 @@ components:
       properties:
         credentialType:
           type: string
-          enum: [oauth_token, api_key, access_token, auth_json, opencode_api_key, anthropic_api_key, openai_api_key, openrouter_api_key]
+          enum: [oauth_token, api_key, access_token, auth_json, opencode_api_key, anthropic_api_key, openai_api_key, openrouter_api_key, google_oauth]
         secret:
           type: string
           minLength: 1
@@ -16423,7 +16423,7 @@ components:
           description: The name the user gave the account; empty when they gave none.
         credentialType:
           type: string
-          enum: [oauth_token, api_key, access_token, auth_json, opencode_api_key, anthropic_api_key, openai_api_key, openrouter_api_key]
+          enum: [oauth_token, api_key, access_token, auth_json, opencode_api_key, anthropic_api_key, openai_api_key, openrouter_api_key, google_oauth]
         isDefault:
           type: boolean
           description: New sessions of the agent run on it.
@@ -16460,7 +16460,7 @@ components:
           maxLength: 80
         credentialType:
           type: string
-          enum: [oauth_token, api_key, access_token, auth_json, opencode_api_key, anthropic_api_key, openai_api_key, openrouter_api_key]
+          enum: [oauth_token, api_key, access_token, auth_json, opencode_api_key, anthropic_api_key, openai_api_key, openrouter_api_key, google_oauth]
         secret:
           type: string
           minLength: 1
