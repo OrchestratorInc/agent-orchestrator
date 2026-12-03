@@ -28,12 +28,21 @@ type DeviceSummary = components["schemas"]["DeviceSummary"];
 type DevicePlatformStatus = components["schemas"]["DevicePlatformStatus"];
 
 const devicesQueryKey = ["devices"] as const;
+// Under devicesQueryKey, so invalidating the status refreshes it too.
+const deviceSupportQueryKey = ["devices", "support"] as const;
 const sessionDeviceQueryKey = (sessionId: string) => ["session-device", sessionId] as const;
 
 async function fetchDeviceStatus(): Promise<DeviceStatus> {
 	const { data, error } = await apiClient.GET("/api/v1/devices");
 	if (error || !data) throw apiErrorException(error, "device status unavailable");
 	return data;
+}
+
+/** Whether device support is on, without the device list that takes the daemon most of a second. */
+async function fetchDeviceSupportOn(): Promise<boolean> {
+	const { data, error } = await apiClient.GET("/api/v1/devices", { params: { query: { summary: true } } });
+	if (error || !data) throw apiErrorException(error, "device status unavailable");
+	return data.enabled && data.state !== "off";
 }
 
 /** The session's devices, at most one per platform: oldest first, and the most recently opened. */
@@ -59,16 +68,22 @@ async function fetchSessionDevice(sessionId: string): Promise<SessionDevices> {
 	return { lease, leases: data.leases ?? (lease ? [lease] : []) };
 }
 
-/** Whether device support is on, checked rarely: nothing about a session's device is worth polling while it is off. */
-function useDeviceSupportOn(enabled: boolean) {
-	return useQuery({
-		queryKey: devicesQueryKey,
-		queryFn: fetchDeviceStatus,
+/**
+ * Whether device support is on, checked rarely: nothing about a session's
+ * device is worth polling while it is off. Undefined until the first answer.
+ */
+function useDeviceSupportOn(enabled: boolean): boolean | undefined {
+	const support = useQuery({
+		queryKey: deviceSupportQueryKey,
+		queryFn: fetchDeviceSupportOn,
 		enabled,
 		refetchInterval: 30_000,
-		select: (status) => status.enabled && status.state !== "off",
-	}).data;
+	});
+	// A failed check counts as off, as before: a dead daemon is not polled.
+	return support.isError ? false : support.data;
 }
+
+const noDevices: SessionDevices = { lease: null, leases: [] };
 
 /**
  * The session's lease, so an agent's `ao device open` shows up. Polled only
@@ -103,9 +118,12 @@ function useSessionDevicesQuery<T>(sessionId: string, enabled: boolean, watching
 	return useQuery({
 		queryKey: sessionDeviceQueryKey(sessionId),
 		queryFn: () => fetchSessionDevice(sessionId),
-		enabled: enabled && supportOn === true,
+		// Read alongside the support check rather than after it, so a session's
+		// device shows as soon as the session does; polling stops once support
+		// turns out to be off, and what was read then counts as nothing.
+		enabled: enabled && supportOn !== false,
 		refetchInterval: (query) => (query.state.status === "error" ? 30_000 : watching || query.state.data?.lease ? 2_000 : 10_000),
-		select,
+		select: (held) => select(supportOn === false ? noDevices : held),
 	});
 }
 
