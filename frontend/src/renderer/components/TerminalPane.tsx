@@ -1121,6 +1121,12 @@ function bannerText(
 	cloud: { hasConnectingCover: boolean; paused: boolean } | undefined,
 	error?: string,
 ): string | undefined {
+	if (state === "connecting") {
+		// A Cloud shell tab's first attach can wait on its sandbox waking. An agent
+		// pane's centered cover owns this message, and a local terminal shows none.
+		if (!cloud || cloud.hasConnectingCover) return undefined;
+		return t("terminal.cloudConnecting");
+	}
 	if (state === "reattaching") {
 		// A local terminal keeps its original "disconnected — reattaching" wording.
 		if (!cloud) return t("terminal.reattaching");

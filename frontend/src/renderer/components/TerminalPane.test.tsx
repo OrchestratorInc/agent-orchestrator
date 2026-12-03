@@ -912,11 +912,18 @@ describe("TerminalPane replay cover", () => {
 		} satisfies TerminalTarget;
 		const running = { ...worker, terminalHandleId: "term-1", cloud: { orgId: "cloud-org", sandboxProvider: "freestyle", desiredState: "running", observedState: "running" } } as WorkspaceSession;
 		const paused = { ...running, cloud: { orgId: "cloud-org", sandboxProvider: "freestyle", desiredState: "paused", observedState: "stopped" } } as WorkspaceSession;
-		terminalState.value = "reattaching";
-
-		// A new Cloud shell tab has no connecting cover, so the banner says it is connecting.
+		// A new Cloud shell tab has no connecting cover, so the banner says it is
+		// connecting, on its first attach and while that attach is retried.
 		hasAttached.value = false;
+		terminalState.value = "connecting";
 		let view = renderPane(running, undefined, undefined, shellTarget);
+		try {
+			expect(screen.getByText("Connecting to terminal…")).toBeInTheDocument();
+		} finally {
+			view.restore();
+		}
+		terminalState.value = "reattaching";
+		view = renderPane(running, undefined, undefined, shellTarget);
 		try {
 			expect(screen.getByText("Connecting to terminal…")).toBeInTheDocument();
 			expect(screen.queryByText("Terminal disconnected — reattaching…")).not.toBeInTheDocument();
