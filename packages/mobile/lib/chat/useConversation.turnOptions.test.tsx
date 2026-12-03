@@ -14,12 +14,14 @@ const fixture = vi.hoisted(() => ({
 	patch: undefined as Promise<unknown[]> | undefined,
 	// Holds the next options read until released, to cross it with a save.
 	readGate: undefined as Promise<void> | undefined,
+	// The chat's event stream listener, to announce a change made elsewhere.
+	listener: undefined as ((event: unknown) => void) | undefined,
 }));
 vi.mock("../api", () => ({ apiRequest: fixture.request, ApiError: class extends Error {}, ATTACHMENT_REQUEST_TIMEOUT_MS: 1 }));
 vi.mock("../config", () => ({ machineIdentity: () => "qa-host", authHeaders: () => ({}), httpBase: () => "http://qa-host" }));
 vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: { getItem: async () => null, setItem: async () => {}, removeItem: async () => {} } }));
-vi.mock("./conversationEvents", () => ({ subscribeConversationEvents: () => () => {} }));
+vi.mock("./conversationEvents", () => ({ subscribeConversationEvents: (_cfg: unknown, _id: string, listener: (event: unknown) => void) => { fixture.listener = listener; return () => {}; } }));
 vi.mock("./conversationPoll", () => ({ conversationPollIntervalFor: () => null }));
 // Saving the transcript for after a restart is not under test here.
 vi.mock("./savedConversations", () => ({ conversationSaver: { schedule: () => {}, flush: async () => {} }, loadSavedConversation: async () => null }));
@@ -344,6 +346,18 @@ it("drops a read that a save of its own crossed", async () => {
 	await act(async () => { await conversation.setConfigOption("mode", { value: "dontAsk" }); });
 	expect(modeShown()).toBe("dontAsk");
 	await act(async () => { release(); });
+	await act(async () => {});
+	expect(modeShown()).toBe("dontAsk");
+});
+
+// A daemon that announces the change (turnSettings) has the options read again
+// at once, rather than at the next poll.
+it("reads the agent's options again when the daemon announces a change", async () => {
+	fixture.options = [modeOption("default")];
+	await open("announced-elsewhere");
+	await act(async () => { await conversation.loadTurnOptions(); });
+	fixture.options = [modeOption("dontAsk")];
+	await act(async () => { fixture.listener?.({ seq: 1, projectId: "p", type: "session_updated", payload: { conversationId: "c", turnSettings: true }, createdAt: "" }); });
 	await act(async () => {});
 	expect(modeShown()).toBe("dontAsk");
 });

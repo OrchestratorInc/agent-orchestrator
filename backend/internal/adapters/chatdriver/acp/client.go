@@ -903,6 +903,11 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 		// The update is a complete replacement, not a delta. Model changes can
 		// rebuild effort and fast-mode choices, including removing an option.
 		c.replaceConfigOptions(update.ConfigOptionUpdate.ConfigOptions)
+		// Clients with the chat open read them again: a mode switched from
+		// another client, or by the agent, shows at once.
+		if !c.historyReplayActive() {
+			emit(ports.ChatEvent{Kind: ports.ChatEventConfigOptions})
+		}
 	case update.AvailableCommandsUpdate != nil:
 		// Like config options, ACP command updates replace the entire catalog. The
 		// provider may discover project commands after session setup or remove one

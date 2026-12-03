@@ -535,11 +535,17 @@ export function useMobileConversation(
 		}
 	}, [cacheKey, cfg, hasConversation, sessionId, skills, unavailable]);
 
+	// The newest syncTurnSettings, for the event stream's listener (defined below).
+	const syncTurnSettingsRef = useRef<() => void>(() => {});
 	useEffect(() => {
 		const eventSessionId = options?.eventSessionId ?? sessionId;
 		if (!cfg || unavailable || !eventSessionId) return;
 		return subscribeConversationEvents(cfg, eventSessionId, (event) => {
+			// A daemon that announces a change to the chat's settings or the agent's
+			// options (turnSettings) has them read again at once, not at the next
+			// TURN_SETTINGS_POLL_MS; the transcript is read again either way.
 			if (event.payload?.conversationId) scheduleRefresh();
+			if (event.payload?.turnSettings === true) syncTurnSettingsRef.current();
 		});
 	}, [cfg, options?.eventSessionId, sessionId, scheduleRefresh, unavailable]);
 
@@ -867,6 +873,7 @@ export function useMobileConversation(
 			rememberTurnOptions(cacheKey, { models, configOptions: options }, harness);
 		}, () => {});
 	}, [cacheKey, cfg, hasConversation, models, scheduleRefresh, sessionId, unavailable]);
+	syncTurnSettingsRef.current = syncTurnSettings;
 
 	return {
 		snapshot,

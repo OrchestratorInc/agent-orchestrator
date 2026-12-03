@@ -2399,3 +2399,8 @@ WHERE member.conversation_id = sqlc.arg(conversation_id)
         AND loaded.promoted_to_turn_id IS NOT NULL
         AND loaded.batch_delivery_kind != ''
   );
+
+-- name: BumpConversationConfigOptionsRevision :exec
+UPDATE conversations
+SET config_options_revision = config_options_revision + 1, updated_at = ?
+WHERE id = ?;
