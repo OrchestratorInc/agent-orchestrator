@@ -344,7 +344,7 @@ function ChatExcerptPreview({ annotation, index, disabled, onNavigate, bare = fa
 			<Pressable disabled={disabled} onClick={event => { if (event.detail === 0) dragged.current = false; navigate(); }} aria-label={annotation.text || t("chat.excerpt.flowchartAttached")}
 				className="block w-full min-w-0 select-text text-left text-popover-foreground hover:text-foreground">
 				{text ? (
-					<span ref={(node) => { preview.current = node; }} id={previewId} className={cn("block whitespace-pre-wrap break-words text-sm leading-[1.55]", expanded ? "max-h-48 overflow-auto" : "line-clamp-5")}>
+					<span ref={(node) => { preview.current = node; }} id={previewId} className={cn("block whitespace-pre-wrap break-words text-sm leading-[1.55]", !expanded && "line-clamp-5")}>
 						{t("chat.excerpt.quoted", { text: expanded ? text : shortened + (clipped ? "…" : "") })}
 					</span>
 				) : <span className="text-sm text-muted-foreground">{t("chat.excerpt.flowchartAttached")}</span>}
@@ -356,7 +356,7 @@ function ChatExcerptPreview({ annotation, index, disabled, onNavigate, bare = fa
 				<span className="min-w-0 flex-1 font-semibold">{index}. {t("chat.excerpt.selectedText")}</span>
 				{annotation.snapshot?.containsFlowchart ? <span className="shrink-0 rounded bg-background/60 px-1.5 py-0.5 font-mono text-micro">{t("chat.excerpt.flowchartAttached")}</span> : null}
 			</Pressable>
-			{text ? <pre ref={(node) => { preview.current = node; }} id={previewId} className={cn("whitespace-pre-wrap break-words font-sans text-xs leading-5 select-text", expanded ? "max-h-48 overflow-auto" : "line-clamp-6")}>{expanded ? text : shortened + (clipped ? "…" : "")}</pre> : null}
+			{text ? <pre ref={(node) => { preview.current = node; }} id={previewId} className={cn("whitespace-pre-wrap break-words font-sans text-xs leading-5 select-text", !expanded && "line-clamp-6")}>{expanded ? text : shortened + (clipped ? "…" : "")}</pre> : null}
 			</>
 		)}
 		{clipped || overflow ? <Button type="button" variant="link" disabled={disabled} className="mt-1 text-xs text-muted-foreground" aria-expanded={expanded} aria-controls={previewId} onClick={() => setExpanded(value => !value)}>{t(expanded ? "chat.fileAnnotationShowLess" : "chat.fileAnnotationShowMore")}</Button> : null}
