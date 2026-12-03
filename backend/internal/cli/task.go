@@ -754,9 +754,7 @@ type taskSession struct {
 	IsTerminated   bool      `json:"isTerminated"`
 	ProvisionState string    `json:"provisionState"`
 	ProvisionError string    `json:"provisionError"`
-	// ProvisionErrorID is the error ID of a start that failed in the background.
-	ProvisionErrorID string `json:"provisionErrorId"`
-	Activity         struct {
+	Activity       struct {
 		State          string    `json:"state"`
 		LastActivityAt time.Time `json:"lastActivityAt"`
 	} `json:"activity"`
@@ -1228,7 +1226,6 @@ func evaluateLiveTask(sess taskSession, conv *taskConversation, turnID string, l
 		if reason == "" {
 			reason = "unknown error"
 		}
-		reason = withProvisionErrorID(reason, sess.ProvisionErrorID)
 		return taskEvaluation{status: taskStatusFailed, reason: "session failed to start: " + reason}
 	case "provisioning":
 		return taskEvaluation{status: taskStatusStarting, reason: "preparing the workspace", phase: taskPhaseProvisioning}

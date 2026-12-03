@@ -146,6 +146,10 @@ const computerUseTimelineState = vi.hoisted(() => ({
 // A step made before the test's session came on screen, and one made after.
 const stepBefore = (id: string) => ({ id, at: "2020-01-01T00:00:00Z" });
 const stepNow = (id: string) => ({ id, at: new Date(Date.now() + 1_000).toISOString() });
+const computerUseElsewhereState = vi.hoisted(() => ({ runsElsewhere: false }));
+vi.mock("../hooks/useComputerUseRunsElsewhere", () => ({
+	useComputerUseRunsElsewhere: (enabled: boolean) => enabled && computerUseElsewhereState.runsElsewhere,
+}));
 vi.mock("../hooks/useComputerUseTimeline", async (importOriginal) => ({
 	localComputerUseSessionId: (await importOriginal<typeof import("../hooks/useComputerUseTimeline")>()).localComputerUseSessionId,
 	pollsComputerUseTimeline: (await importOriginal<typeof import("../hooks/useComputerUseTimeline")>()).pollsComputerUseTimeline,
@@ -6502,14 +6506,34 @@ describe("SessionView", () => {
 		}
 	});
 
-	it("does not open Computer use for a session that already had steps when entered", () => {
+	it("opens Computer use when a new run starts after a quiet gap, though the session had steps when entered", () => {
 		computerUseTimelineState.steps = [stepBefore("1")];
 		try {
 			const view = render(<SessionView sessionId="sess-1" />);
+			expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).not.toBe("computerUse");
 			computerUseTimelineState.steps = [stepBefore("1"), stepNow("2")];
 			view.rerender(<SessionView sessionId="sess-1" />);
 
-			expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).not.toBe("computerUse");
+			expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).toBe("computerUse");
+		} finally {
+			computerUseTimelineState.steps = undefined;
+		}
+	});
+
+	it("only badges Computer use for later steps of a run the user moved away from", () => {
+		computerUseTimelineState.steps = undefined;
+		const view = render(<SessionView sessionId="sess-1" />);
+		try {
+			const first = stepNow("1");
+			computerUseTimelineState.steps = [first];
+			view.rerender(<SessionView sessionId="sess-1" />);
+			expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).toBe("computerUse");
+
+			act(() => useUiStore.getState().setInspectorView("sess-1", "summary"));
+			computerUseTimelineState.steps = [first, stepNow("2")];
+			view.rerender(<SessionView sessionId="sess-1" />);
+
+			expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).toBe("summary");
 			expect(useUiStore.getState().inspectorSessions["sess-1"]?.computerUseUnseen).toBe(true);
 		} finally {
 			computerUseTimelineState.steps = undefined;
@@ -6528,14 +6552,20 @@ describe("SessionView", () => {
 		}
 	});
 
-	it("does not reopen Computer use once the session's earlier steps leave the timeline window", () => {
-		computerUseTimelineState.steps = [stepBefore("1")];
+	it("does not take a run's next step for a new run once the window drops the step before it", () => {
+		computerUseTimelineState.steps = undefined;
+		const view = render(<SessionView sessionId="sess-1" />);
 		try {
-			const view = render(<SessionView sessionId="sess-1" />);
-			// Later calls push the pre-entry step out of the window.
+			computerUseTimelineState.steps = [stepNow("1")];
+			view.rerender(<SessionView sessionId="sess-1" />);
+			expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).toBe("computerUse");
+
+			act(() => useUiStore.getState().setInspectorView("sess-1", "summary"));
+			// Later calls of the same run push step 1 out of the window.
 			computerUseTimelineState.steps = [stepNow("2")];
 			view.rerender(<SessionView sessionId="sess-1" />);
-			expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).not.toBe("computerUse");
+
+			expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).toBe("summary");
 			expect(useUiStore.getState().inspectorSessions["sess-1"]?.computerUseUnseen).toBe(true);
 		} finally {
 			computerUseTimelineState.steps = undefined;
@@ -6553,6 +6583,23 @@ describe("SessionView", () => {
 			expect(useUiStore.getState().inspectorSessions[uiKey]?.view).toBe("computerUse");
 		} finally {
 			computerUseTimelineState.steps = undefined;
+		}
+	});
+
+	it("polls the computer-use timeline while computer use runs on another computer, though it is off here", () => {
+		const worker = workerSession("sess-1");
+		settingsState.computerUse = false;
+		computerUseElsewhereState.runsElsewhere = true;
+		try {
+			const view = render(<SessionView sessionId="sess-1" />);
+			expect(computerUseTimelineState.live).toBe(true);
+			worker.isTerminated = true;
+			view.rerender(<SessionView sessionId="sess-1" />);
+			expect(computerUseTimelineState.live).toBe(false);
+		} finally {
+			settingsState.computerUse = undefined;
+			computerUseElsewhereState.runsElsewhere = false;
+			delete worker.isTerminated;
 		}
 	});
 
