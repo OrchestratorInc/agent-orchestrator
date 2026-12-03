@@ -2,7 +2,9 @@ package session
 
 import (
 	"context"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -319,12 +321,13 @@ func branchBaseNames(ref string) (name, display string) {
 // origin, whose same-named branch can lag it by thousands of commits.
 func (s *Service) attachPRRefs(ctx context.Context, commonDir string, targets []branchTarget) {
 	var remotes map[string]string
+	read := false
 	for i := range targets {
 		if !targets[i].hasPR {
 			continue
 		}
-		if remotes == nil {
-			remotes = s.repoRemoteURLs(ctx, commonDir, targets[i].rec.Metadata.WorkspacePath)
+		if !read {
+			remotes, read = s.repoRemoteURLs(ctx, commonDir, targets[i].rec.Metadata.WorkspacePath), true
 		}
 		if name := prRemote(remotes, targets[i].pr); name != "" {
 			targets[i].prRef = "refs/remotes/" + name + "/" + strings.TrimSpace(targets[i].pr.TargetBranch)
@@ -361,10 +364,33 @@ func (s *Service) repoRemoteURLs(ctx context.Context, commonDir, root string) ma
 	if cached, ok := s.branchRemotes[commonDir]; ok && stamp != "" && cached.stamp == stamp {
 		return cached.urls
 	}
+	urls, ok := readRemoteURLs(ctx, root)
+	if !ok {
+		// A failed read is not "no remotes": leave it uncached so the next
+		// pass asks again, and match no remote this time.
+		return nil
+	}
+	s.branchRemotes[commonDir] = branchRemoteURLs{stamp: stamp, urls: urls}
+	return urls
+}
+
+// readRemoteURLs lists a repository's remote URLs by remote name. ok is false
+// when git failed, as distinct from the repository having no remote URLs.
+func readRemoteURLs(ctx context.Context, root string) (map[string]string, bool) {
+	// Run directly rather than through gitWorkspaceOutput: exit status 1 is an
+	// ordinary answer here, not a workspace read failure to report.
+	out, err := workspaceGitCommand(ctx, root, "config", "--get-regexp", `^remote\..*\.url$`).Output()
+	var exitErr *exec.ExitError
+	switch {
+	case err == nil:
+	case errors.As(err, &exitErr) && exitErr.ExitCode() == 1:
+		// No key matched: no remote has a URL.
+		return map[string]string{}, true
+	default:
+		return nil, false
+	}
 	urls := map[string]string{}
-	// Exit status 1 means no remote has a URL: an empty, cacheable answer.
-	out, _ := gitWorkspaceOutput(ctx, root, "config", "--get-regexp", `^remote\..*\.url$`)
-	for _, line := range strings.Split(out, "\n") {
+	for _, line := range strings.Split(string(out), "\n") {
 		key, value, ok := strings.Cut(strings.TrimSpace(line), " ")
 		if !ok {
 			continue
@@ -374,8 +400,7 @@ func (s *Service) repoRemoteURLs(ctx context.Context, commonDir, root string) ma
 			urls[name] = strings.TrimSpace(value)
 		}
 	}
-	s.branchRemotes[commonDir] = branchRemoteURLs{stamp: stamp, urls: urls}
-	return urls
+	return urls, true
 }
 
 // prBranchBase is the tip of the PR's target branch: the provider's base

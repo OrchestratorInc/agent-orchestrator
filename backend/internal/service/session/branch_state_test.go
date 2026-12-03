@@ -532,3 +532,30 @@ func TestReconcileBranchStatesWithAPRRunsGitOnlyWhenSomethingMoves(t *testing.T)
 		t.Fatalf("idle pass after adding a remote ran %d git processes, want only the for-each-ref", got)
 	}
 }
+
+// A failed remote read must not be cached as "no remotes", or the PR's
+// tracking ref would stay unused until the config file next changes. Git's
+// no-match answer, by contrast, is a real empty result worth caching.
+func TestRepoRemoteURLsCachesAnswersButNotFailures(t *testing.T) {
+	repo := newWorkspaceRepo(t)
+	commonDir := filepath.Join(repo, ".git")
+	svc := &Service{branchRemotes: map[string]branchRemoteURLs{}}
+
+	if urls := svc.repoRemoteURLs(context.Background(), commonDir, repo); len(urls) != 0 {
+		t.Fatalf("no remotes: urls = %v, want none", urls)
+	}
+	if _, cached := svc.branchRemotes[commonDir]; !cached {
+		t.Fatal("git's no-match answer was not cached")
+	}
+
+	runGit(t, repo, "remote", "add", "upstream", "https://github.com/acme/app.git")
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if urls := svc.repoRemoteURLs(canceled, commonDir, repo); urls != nil {
+		t.Fatalf("failed read: urls = %v, want nil", urls)
+	}
+	// The config is unchanged since the failure, so only a retry finds it.
+	if urls := svc.repoRemoteURLs(context.Background(), commonDir, repo); urls["upstream"] != "https://github.com/acme/app.git" {
+		t.Fatalf("read after a failure: urls = %v, want upstream", urls)
+	}
+}
