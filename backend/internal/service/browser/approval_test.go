@@ -352,7 +352,7 @@ func TestUndescribableTargetAsksInsteadOfPassing(t *testing.T) {
 	if apiErrorCode(err) != "BROWSER_ACTION_DENIED" || slices.Contains(rt.received(), "click") {
 		t.Fatalf("err=%v received=%v", err, rt.received())
 	}
-	if p := <-asked; p.Category != approval.CategoryScript || p.Reason == "" {
+	if p := <-asked; p.Category != approval.CategoryUnidentified || p.Reason == "" {
 		t.Fatalf("prompt = %+v", p)
 	}
 }
@@ -413,7 +413,7 @@ func TestPartialDescriptionAsks(t *testing.T) {
 	if apiErrorCode(err) != "BROWSER_ACTION_DENIED" || slices.Contains(rt.received(), "click") {
 		t.Fatalf("err=%v received=%v", err, rt.received())
 	}
-	if p := <-asked; p.Category != approval.CategoryScript {
+	if p := <-asked; p.Category != approval.CategoryUnidentified {
 		t.Fatalf("prompt = %+v", p)
 	}
 	// A complete description of the same plain control still passes.
@@ -739,7 +739,7 @@ func TestDragOntoAnUnreadableTargetAsks(t *testing.T) {
 	if _, _, err := svc.Execute(context.Background(), "s1", token, "drag", map[string]interface{}{"ref": "e1", "targetRef": "e2"}); apiErrorCode(err) != "BROWSER_ACTION_DENIED" {
 		t.Fatalf("err = %v", err)
 	}
-	if p := <-asked; p.Category != approval.CategoryScript || p.Action != "Drag e1 onto element e2 on mail.example" {
+	if p := <-asked; p.Category != approval.CategoryUnidentified || p.Action != "Drag e1 onto element e2 on mail.example" {
 		t.Fatalf("prompt = %+v", p)
 	}
 }

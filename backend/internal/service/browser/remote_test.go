@@ -217,7 +217,7 @@ func TestRemoteFailsClosedWhenDescribeFails(t *testing.T) {
 	if apiErrorCode(err) != "BROWSER_ACTION_DENIED" {
 		t.Fatalf("err = %v", err)
 	}
-	if p := <-asked; p.Category != approval.CategoryScript {
+	if p := <-asked; p.Category != approval.CategoryUnidentified {
 		t.Fatalf("prompt = %+v", p)
 	}
 }
@@ -421,7 +421,7 @@ func TestRemoteStuckDiscoveryStillLeavesTimeToDecide(t *testing.T) {
 	if waited := p.CreatedAt.Sub(started); waited > time.Second {
 		t.Fatalf("prompt appeared after %s", waited)
 	}
-	if p.Category != approval.CategoryScript || p.Action != "Click @e2" {
+	if p.Category != approval.CategoryUnidentified || p.Action != "Click @e2" {
 		t.Fatalf("prompt = %+v", p)
 	}
 }
@@ -552,7 +552,7 @@ func TestRemoteStalledURLReReadStillAsks(t *testing.T) {
 	if _, err := svc.ExecuteRemote(context.Background(), "s1", token, []string{"click", "@e2"}, nil); apiErrorCode(err) != "BROWSER_ACTION_DENIED" {
 		t.Fatalf("err = %v", err)
 	}
-	if p := <-asked; p.Category != approval.CategoryScript || p.Action != "Click @e2 on shop.example" {
+	if p := <-asked; p.Category != approval.CategoryUnidentified || p.Action != "Click @e2 on shop.example" {
 		t.Fatalf("prompt = %+v", p)
 	}
 }
