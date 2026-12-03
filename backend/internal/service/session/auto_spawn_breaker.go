@@ -39,6 +39,10 @@ const autoSpawnFailureSpacing = 10 * time.Second
 // pause whose cooldown ended this long ago.
 const autoSpawnStaleAfter = 24 * time.Hour
 
+// autoSpawnStoreTimeout bounds one breaker store call. Store calls ignore the
+// daemon's shutdown, so a start that shutdown cancels still clears its row.
+const autoSpawnStoreTimeout = 5 * time.Second
+
 // automaticSpawn reports a start no person asked for just now: tracker intake
 // (CreatedBy automation) or a schedule occurrence (AutomationRunID). Manual
 // starts from the desktop, CLI or mobile, and agents running `ao spawn`, are
@@ -93,6 +97,9 @@ type autoSpawnBreaker struct {
 	ctx     context.Context
 	logger  *slog.Logger
 	loaded  bool
+	// cleared holds streaks ended before the store could be read, so the
+	// first successful read neither restores them nor keeps their rows.
+	cleared map[autoSpawnKey]bool
 }
 
 // load reads the stored streaks once, after forgetting stale ones. A failed
@@ -104,7 +111,8 @@ func (b *autoSpawnBreaker) load(now time.Time) {
 	if b.store == nil || b.loaded {
 		return
 	}
-	ctx := b.context()
+	ctx, cancel := b.storeContext()
+	defer cancel()
 	if err := b.store.PruneAutoSpawnStreaks(ctx, now.Add(-autoSpawnStaleAfter), now.Add(-autoSpawnCooldown-autoSpawnStaleAfter)); err != nil {
 		b.warn("prune", err)
 	}
@@ -114,12 +122,20 @@ func (b *autoSpawnBreaker) load(now time.Time) {
 		return
 	}
 	b.loaded = true
+	cleared := b.cleared
+	b.cleared = nil
 	for _, row := range rows {
 		key := autoSpawnKey{project: row.ProjectID, automation: row.AutomationID, harness: row.Harness, model: row.Model, effort: row.Effort, kind: row.Kind}
 		if _, ok := b.streaks[key]; ok {
 			continue // changed in memory while the store was unreadable
 		}
-		b.streaks[key] = &autoSpawnStreak{code: row.ErrorCode, message: row.Message, count: row.Failures, failedAt: row.FailedAt, settings: row.Settings, pausedAt: row.PausedAt, stored: true}
+		streak := &autoSpawnStreak{stored: true}
+		if cleared[key] {
+			b.forget(key, streak) // ended while the store was unreadable
+			continue
+		}
+		streak.code, streak.message, streak.count, streak.failedAt, streak.settings, streak.pausedAt = row.ErrorCode, row.Message, row.Failures, row.FailedAt, row.Settings, row.PausedAt
+		b.streaks[key] = streak
 	}
 }
 
@@ -131,7 +147,10 @@ func (b *autoSpawnBreaker) save(key autoSpawnKey, streak *autoSpawnStreak) {
 		return
 	}
 	streak.stored = true
-	if err := b.store.SaveAutoSpawnStreak(b.context(), domain.AutoSpawnStreak{
+	delete(b.cleared, key)
+	ctx, cancel := b.storeContext()
+	defer cancel()
+	if err := b.store.SaveAutoSpawnStreak(ctx, domain.AutoSpawnStreak{
 		ProjectID: key.project, AutomationID: key.automation, Harness: key.harness, Model: key.model, Effort: key.effort, Kind: key.kind,
 		Settings: streak.settings, ErrorCode: streak.code, Message: streak.message, Failures: streak.count, FailedAt: streak.failedAt, PausedAt: streak.pausedAt,
 	}); err != nil {
@@ -139,22 +158,35 @@ func (b *autoSpawnBreaker) save(key autoSpawnKey, streak *autoSpawnStreak) {
 	}
 }
 
-// forget drops key's streak, from the store too when it was written there.
+// forget drops key's streak, from the store too when it was written there or
+// the store has not been read yet.
 func (b *autoSpawnBreaker) forget(key autoSpawnKey, streak *autoSpawnStreak) {
 	delete(b.streaks, key)
-	if b.store == nil || !streak.stored {
+	if b.store == nil {
 		return
 	}
-	if err := b.store.DeleteAutoSpawnStreak(b.context(), domain.AutoSpawnStreak{ProjectID: key.project, AutomationID: key.automation, Harness: key.harness, Model: key.model, Effort: key.effort, Kind: key.kind}); err != nil {
+	if !b.loaded {
+		if b.cleared == nil {
+			b.cleared = map[autoSpawnKey]bool{}
+		}
+		b.cleared[key] = true
+	} else if !streak.stored {
+		return
+	}
+	ctx, cancel := b.storeContext()
+	defer cancel()
+	if err := b.store.DeleteAutoSpawnStreak(ctx, domain.AutoSpawnStreak{ProjectID: key.project, AutomationID: key.automation, Harness: key.harness, Model: key.model, Effort: key.effort, Kind: key.kind}); err != nil {
 		b.warn("delete", err)
 	}
 }
 
-func (b *autoSpawnBreaker) context() context.Context {
-	if b.ctx == nil {
-		return context.Background()
+// storeContext keeps the daemon context's values but not its cancellation.
+func (b *autoSpawnBreaker) storeContext() (context.Context, context.CancelFunc) {
+	ctx := context.Background()
+	if b.ctx != nil {
+		ctx = context.WithoutCancel(b.ctx)
 	}
-	return b.ctx
+	return context.WithTimeout(ctx, autoSpawnStoreTimeout)
 }
 
 func (b *autoSpawnBreaker) warn(op string, err error) {

@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -234,5 +235,68 @@ func TestScheduledRunMakesNoAttemptsAfterRestartWhilePaused(t *testing.T) {
 	run(20)
 	if lab.attempts != autoSpawnFailureLimit {
 		t.Fatalf("attempts after restart = %d, want still %d", lab.attempts, autoSpawnFailureLimit)
+	}
+}
+
+// flakyStreakStore fails its first streak read, as a store busy at daemon
+// start would.
+type flakyStreakStore struct {
+	*sqlitestore.Store
+	failed bool
+}
+
+func (s *flakyStreakStore) ListAutoSpawnStreaks(ctx context.Context) ([]domain.AutoSpawnStreak, error) {
+	if !s.failed {
+		s.failed = true
+		return nil, errors.New("database is locked")
+	}
+	return s.Store.ListAutoSpawnStreaks(ctx)
+}
+
+func TestAutoSpawnSuccessBeforeLoadIsNotUndoneByStoredPause(t *testing.T) {
+	lab := newRestartLab(t)
+	svc := lab.daemon()
+	for i := 0; i < autoSpawnFailureLimit; i++ {
+		_ = lab.start(t, svc)
+	}
+	// Restart with a store whose first read fails; the start that follows
+	// runs on the in-memory breaker and succeeds.
+	svc = NewWithDeps(Deps{Manager: lab.fc, Store: &flakyStreakStore{Store: lab.store}, Clock: func() time.Time { return lab.now }})
+	lab.fc.spawnErr = nil
+	if err := lab.start(t, svc); err != nil {
+		t.Fatalf("start while the store is unreadable = %v", err)
+	}
+	// The next read succeeds; the stored pause must not come back.
+	if pauses := svc.AutoSpawnPauses(t.Context(), lab.project(t)); len(pauses) != 0 {
+		t.Fatalf("pauses after a success = %+v, want none", pauses)
+	}
+	if rows, err := lab.store.ListAutoSpawnStreaks(t.Context()); err != nil || len(rows) != 0 {
+		t.Fatalf("stored streaks after a success = %+v, %v; want none", rows, err)
+	}
+	lab.fc.spawnErr = fmt.Errorf("spawn: %w", sessionmanager.ErrWorkspaceCreate)
+	if err := lab.start(t, lab.daemon()); spawnCode(err) == "AUTO_SPAWN_PAUSED" {
+		t.Fatal("a cleared pause came back after a restart")
+	}
+}
+
+// A start cancelled by daemon shutdown must still clear its stored streak,
+// though the shutdown already cancelled the daemon's background context.
+func TestAutoSpawnShutdownCancelledProbeClearsStoredStreak(t *testing.T) {
+	lab := newRestartLab(t)
+	svc := lab.daemon()
+	for i := 0; i < autoSpawnFailureLimit; i++ {
+		_ = lab.start(t, svc)
+	}
+	lab.now = lab.now.Add(autoSpawnCooldown)
+	stopped, stop := context.WithCancel(context.Background())
+	svc = NewWithDeps(Deps{Manager: lab.fc, Store: lab.store, Clock: func() time.Time { return lab.now }, BackgroundContext: stopped})
+	svc.AutoSpawnPauses(t.Context(), lab.project(t)) // read the store before shutdown
+	stop()
+	lab.fc.spawnErr = fmt.Errorf("spawn: %w", context.Canceled)
+	if err := lab.start(t, svc); spawnCode(err) == "AUTO_SPAWN_PAUSED" {
+		t.Fatalf("probe = %v, want it admitted", err)
+	}
+	if rows, err := lab.store.ListAutoSpawnStreaks(t.Context()); err != nil || len(rows) != 0 {
+		t.Fatalf("stored streaks after a cancelled probe = %+v, %v; want none", rows, err)
 	}
 }
