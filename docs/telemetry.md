@@ -968,8 +968,10 @@ project name, raw error message, or the people a link is shared with.
 - `source` is `artifacts_tab` for a worker started by New artifact, otherwise
   `worker` or `orchestrator`: the kind of session that ran `ao artifact add`.
 - `content_category` comes from the file's extension: `markdown`, `html`,
-  `image`, `video`, `audio`, `pdf`, `text`, or `other` (a bundle directory is
-  `other`).
+  `image`, `video`, `audio`, `pdf`, `document` (doc, docx, odt), `spreadsheet`
+  (xls, xlsx, ods), `presentation` (ppt, pptx, odp), `text`, or `other` (a
+  bundle directory is `other`). App versions before the Office categories count
+  those files as `other`.
 - `size_bucket` is `xs` (under 10 KB), `s` (under 100 KB), `m` (under 1 MB),
   `l` (under 10 MB), or `xl`. A bundle directory's size is that of the files in
   it. It is omitted when the daemon could not list the files.
