@@ -173,6 +173,28 @@ func launchEnv(cfg ports.LaunchConfig, key string) string {
 	return os.Getenv(key)
 }
 
+// The OpenCode 2 reviewer types its task after start the same way, so it
+// shares these instead of keeping its own copies.
+const (
+	// NoProviderSelected is noProviderSelected for other adapters.
+	NoProviderSelected = noProviderSelected
+	// CLIConfigEnv is cliConfigEnv for other adapters.
+	CLIConfigEnv = cliConfigEnv
+)
+
+// AgentLabel is how the TUI footer names the agent called name.
+func AgentLabel(name string) string { return agentLabel(name) }
+
+// SessionAgentLabel is the displayed name of the configured session agent.
+func SessionAgentLabel(sessionID string) string { return agentLabel(aoAgentName(sessionID)) }
+
+// CLIConfigContent returns OPENCODE_CLI_CONFIG_CONTENT with release highlights
+// off, keeping the other settings from env (falling back to the daemon's
+// environment), as a launch that types its own task gets it.
+func CLIConfigContent(env map[string]string) (string, error) {
+	return prepareCLIConfigContent(launchEnv(ports.LaunchConfig{Env: env}, cliConfigEnv))
+}
+
 func prepareCLIConfigContent(existing string) (string, error) {
 	config := map[string]json.RawMessage{}
 	if strings.TrimSpace(existing) != "" {

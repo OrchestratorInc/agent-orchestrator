@@ -186,6 +186,50 @@ describe("TurnChangedFiles", () => {
 		expect(onOpenFile).toHaveBeenCalledWith(path);
 	});
 
+	it("lists a file outside the workspace without offering to open it", async () => {
+		const onOpenFile = vi.fn();
+		const memory = "/Users/me/.claude/projects/demo/memory/rate-limiting-deferred.md";
+		render(
+			<TurnChangedFiles
+				diff={diff({
+					files: [
+						{ path: "src/a.ts", additions: 1, deletions: 0, status: "modified" },
+						{ path: memory, additions: 11, deletions: 0, status: "added", outsideWorkspace: true },
+					],
+				})}
+				onOpenFile={onOpenFile}
+			/>,
+		);
+		expect(screen.getByText("rate-limiting-deferred.md")).toBeInTheDocument();
+		expect(screen.getByText("Outside workspace")).toBeInTheDocument();
+		expect(screen.getByText("+11")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /rate-limiting-deferred\.md/ })).not.toBeInTheDocument();
+		await userEvent.click(screen.getByText("rate-limiting-deferred.md"));
+		expect(onOpenFile).not.toHaveBeenCalled();
+		// The workspace file beside it still opens.
+		await userEvent.click(screen.getByRole("button", { name: /Open src\/a\.ts in Files/ }));
+		expect(onOpenFile).toHaveBeenCalledWith("src/a.ts");
+	});
+
+	it("lets a keyboard user reach an outside file's path", async () => {
+		const memory = "/Users/me/.claude/projects/demo/memory/rate-limiting-deferred.md";
+		render(
+			<TurnChangedFiles
+				diff={diff({ files: [{ path: memory, additions: 11, deletions: 0, status: "added", outsideWorkspace: true }] })}
+				onOpenFile={vi.fn()}
+			/>,
+		);
+		await userEvent.tab();
+		// The label shows the path as segments, so focus lands on the label around them.
+		expect(document.activeElement).toContainElement(screen.getByText("rate-limiting-deferred.md"));
+		expect(await screen.findByRole("tooltip")).toHaveTextContent("~/.claude/projects/demo/memory/rate-limiting-deferred.md");
+	});
+
+	it("adds no tab stop to a file label that is not outside the workspace", () => {
+		render(<TurnChangedFiles diff={diff()} />);
+		expect(screen.getByText("a.ts")).not.toHaveAttribute("tabindex");
+	});
+
 	it("shows the full path on card label hover", async () => {
 		const user = userEvent.setup();
 		render(<TurnChangedFiles diff={diff()} />);
@@ -277,8 +321,30 @@ describe("TurnChangedFiles", () => {
 
 	it("says the list was cut rather than presenting it as the whole change", () => {
 		render(<TurnChangedFiles diff={diff({ truncated: true })} onReview={() => {}} />);
-		expect(screen.getByText(/changed more files than Orchestrator lists/i)).toBeInTheDocument();
-		expect(screen.getByText(/Use Review for the whole change/i)).toBeInTheDocument();
+		expect(screen.getByText("Preview shortened. Open Review for the full diff.")).toBeInTheDocument();
+	});
+
+	it("points at the Files tab when there is no Review to open", () => {
+		render(<TurnChangedFiles diff={diff({ truncated: true })} />);
+		expect(screen.getByText("Preview shortened. Open the Files tab for the full diff.")).toBeInTheDocument();
+	});
+
+	it("words the shortened preview as information, not a warning", () => {
+		render(<TurnChangedFiles diff={diff({ truncated: true })} onReview={() => {}} />);
+		const note = screen.getByText(/^Preview shortened\./);
+		expect(note).toHaveClass("text-muted-foreground");
+		expect(note).not.toHaveClass("text-warning");
+	});
+
+	it("says nothing about a shortened preview when the diff is whole", () => {
+		for (const whole of [diff(), diff({ truncated: false })]) {
+			const { unmount } = render(<TurnChangedFiles diff={whole} onReview={() => {}} />);
+			expect(screen.getByText("2 Files Changed")).toBeInTheDocument();
+			expect(screen.queryByText(/Preview shortened/)).not.toBeInTheDocument();
+			unmount();
+		}
+		render(<TurnChangedFiles diff={diff({ truncated: false })} />);
+		expect(screen.queryByText(/Preview shortened/)).not.toBeInTheDocument();
 	});
 
 	it("expands beyond the preview with Show N more", async () => {

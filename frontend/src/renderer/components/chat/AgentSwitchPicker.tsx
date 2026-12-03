@@ -18,7 +18,7 @@ import { agentModelDisplayLabel, mergeSameNamedModels, offeredCatalogModels, rec
 import { agentLabel } from "../../lib/agent-options";
 import { chatSwitchTargets, TERMINAL_ONE_SHOT_TARGETS, TERMINAL_SWITCH_TARGETS } from "../../lib/agent-switch-targets";
 import { clientForSessionHost } from "../../lib/host-clients";
-import { rememberLastModel, useLastModels } from "../../lib/last-models";
+import { rememberLastEffort, rememberLastModel, useLastEfforts, useLastModels } from "../../lib/last-models";
 import {
 	collapseModelVariants,
 	groupModelsByVendor,
@@ -47,7 +47,7 @@ import {
 import { Switch } from "../ui/switch";
 import { CloseButton } from "../ui/close-button";
 import { Pressable } from "../ui/pressable";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, useShortcutKeys } from "../ui/tooltip";
 import { ModelMenuChoices } from "./ModelMenuChoices";
 import { ProviderMark } from "./ProviderMark";
 import { AccountChip, ProviderMarkWithAccount } from "../AccountBadge";
@@ -175,10 +175,10 @@ export interface PickerSource {
 }
 
 const TRIGGER_CLASS = cn(
-	"h-7 gap-1.5 bg-transparent rounded-lg px-2 text-[12px]! leading-none text-foreground",
+	"h-7 gap-1.5 bg-transparent rounded-lg px-2 text-label! leading-none text-foreground",
 	GHOST_PILL_CLASS,
 );
-const SUB_CLASS = "chat-settings-menu min-w-48 text-[12px]!";
+const SUB_CLASS = "chat-settings-menu min-w-48 text-label!";
 // Model rows shown before the list scrolls, so a long catalog never stretches the menu.
 const VISIBLE_MODEL_ROWS = 7;
 const DIVIDER = "mt-1 border-t border-border pt-1";
@@ -194,6 +194,8 @@ function variantSource(
 	t: TFunction,
 ): PickerSource {
 	const families = collapseModelVariants(models);
+	// Families drop each variant's availability, so the variants that cannot run now are kept apart.
+	const unavailable = new Set(models.filter((model) => model.unavailableReason).map((model) => model.id));
 	const selected = findModelVariant(families, selectedId);
 	const family = selected?.family;
 	const variant = selected?.variant;
@@ -201,13 +203,21 @@ function variantSource(
 		? (want: Partial<ModelVariant>) => onPick(pickModelVariant(family, { ...variant, ...want }), family.label)
 		: undefined;
 	return {
-		models: families.map((entry) => ({ id: entry.id, label: entry.label, group: entry.group, sendId: entry.defaultVariant.id })),
+		// A running agent lists its variants as they are, so a model remembered from one names its family,
+		// unless that variant cannot run now.
+		models: families.map((entry) => ({
+			id: entry.id, label: entry.label, group: entry.group, sendId: entry.defaultVariant.id,
+			aliases: entry.variants.map((candidate) => candidate.id).filter((id) => !unavailable.has(id)),
+		})),
 		modelId: family?.id,
 		sendId: variant?.id,
 		modelLabel: family?.label ?? fallbackLabel,
 		onPickModel: onPick && ((id) => {
 			const next = families.find((entry) => entry.id === id);
-			if (next) onPick(next.defaultVariant, next.label);
+			if (next) return onPick(next.defaultVariant, next.label);
+			// A variant's own id picks that variant, where it can run.
+			const found = unavailable.has(id) ? undefined : findModelVariant(families, id);
+			if (found) onPick(found.variant, found.family.label);
 		}),
 		efforts: (family?.efforts ?? []).map((value) => ({ value, label: formatEffortLabel(value, t) })),
 		effort: variant?.effort,
@@ -260,6 +270,10 @@ export function AgentModelPicker({
 	onCloseAutoFocus?: (event: Event) => void;
 }) {
 	const { t } = useTranslation();
+	// The chip's own shortcut, named in its hover title. A Radix tooltip here
+	// would take over the menu trigger's data-state, which its open look uses.
+	const pickerKeys = useShortcutKeys(terminal ? undefined : "model-picker");
+	const pickerShortcut = pickerKeys ? (pickerKeys.every((key) => key.length === 1) ? pickerKeys.join("") : pickerKeys.join("+")) : undefined;
 	const { pending, onPendingChange, projectId, hostId } = agentSwitch;
 	const cloudCatalogOptions = useCloudAgentCatalogOptions(agentSwitch.cloudOrgId);
 	// Each agent's model list: Cloud's for a Cloud task, else this computer's.
@@ -317,11 +331,14 @@ export function AgentModelPicker({
 		() => railAgents.filter((agent) => !agent.unavailable || agent.id === currentHarness || agent.id === pending?.harness),
 		[railAgents, currentHarness, pending?.harness],
 	);
-	const management = useAgentManagementMenu(undefined, hostId, agentSwitch.harnessView);
+	// A Cloud picker (its models are the Cloud org's) manages the Cloud agents, even
+	// where the caller, like a new chat in a Cloud project, names no view.
+	const management = useAgentManagementMenu(undefined, hostId, agentSwitch.harnessView ?? (agentSwitch.cloudOrgId ? "cloud" : undefined));
 	const [open, setOpen] = useState(false);
 	// The composer's model menu; a terminal's agent menu is not counted as one.
 	const markModelPick = useTelemetrySurface("model_picker", open && !terminal, { choice: true });
 	const lastModels = useLastModels();
+	const lastEfforts = useLastEfforts();
 	const keepCurrent = () => { if (pending) onPendingChange(undefined); };
 	// Cursor's command-line ids fold settings into the model; a running Cursor chat reports its own, kept as is.
 	const live = listsModelVariants(currentHarness) && current.efforts.length === 0 && current.thinking === undefined
@@ -359,15 +376,36 @@ export function AgentModelPicker({
 		queries: others.map((agent) => ({ ...catalogOptions(agent.id), enabled: open })),
 	});
 	// A pending agent offers the models its own session will, so the catalog is narrowed to match.
-	const otherSource = (harness: string, held?: PendingAgentSwitch) => otherAgentSource(
+	const otherSource = (harness: string, held?: PendingAgentSwitch, onPick: (next: PendingAgentSwitch) => void = onPendingChange) => otherAgentSource(
 		harness,
 		offeredCatalogModels(
 			catalogs[others.findIndex((agent) => agent.id === harness)]?.data,
 			hostSettings?.harnessDefaults?.[harness]?.disabledModels,
 			[held?.model],
 		),
-		held, onPendingChange, t,
+		held, onPick, t,
 	);
+	// The effort last picked for the agent, where the switch's model offers it. Its other settings stay.
+	const withRememberedEffort = (held: PendingAgentSwitch): PendingAgentSwitch => {
+		const picked = { next: held };
+		const effort = lastEfforts[held.harness];
+		const source = otherSource(held.harness, held, (next) => { picked.next = next; });
+		if (effort && effort !== source.effort && source.efforts.some((choice) => choice.value === effort)) source.onPickEffort?.(effort);
+		return picked.next;
+	};
+	// A switch to another agent starts on the model and effort last picked for it in any chat,
+	// where its list still offers them; otherwise on its own defaults.
+	const rememberedSwitch = (harness: string, model = lastModels[harness]): PendingAgentSwitch => {
+		const picked: { next: PendingAgentSwitch } = { next: { harness } };
+		const bare = otherSource(harness, undefined, (next) => { picked.next = next; });
+		// A Cursor or Agy variant remembered by its own id is listed under its family.
+		if (model) {
+			// A model it no longer offers starts it on its defaults, the effort too.
+			if (!bare.models.some((row) => (row.id === model || Boolean(row.aliases?.includes(model))) && !row.unavailableReason)) return picked.next;
+			bare.onPickModel?.(model);
+		}
+		return withRememberedEffort(picked.next);
+	};
 	// The rows below always describe who answers next: the pending agent, or the running one.
 	const shownHarness = pending?.harness ?? currentHarness;
 	const source = pending ? otherSource(pending.harness, pending) : currentSource;
@@ -406,7 +444,15 @@ export function AgentModelPicker({
 		countModelPick(harness, [id]);
 		// Remembered in every chat, so this agent's list starts with it next time.
 		rememberLastModel(harness, id);
-		if (harness !== currentHarness) return otherSource(harness, pending?.harness === harness ? pending : undefined).onPickModel?.(id);
+		if (harness !== currentHarness) {
+			// Another model for the pending agent, or one of another agent's found by search: either at
+			// the effort last picked for that agent.
+			if (pending?.harness !== harness) return onPendingChange(rememberedSwitch(harness, id));
+			const picked: { next?: PendingAgentSwitch } = {};
+			otherSource(harness, pending, (next) => { picked.next = next; }).onPickModel?.(id);
+			if (picked.next) onPendingChange(withRememberedEffort(picked.next));
+			return;
+		}
 		keepCurrent();
 		currentSource.onPickModel?.(id);
 	};
@@ -453,7 +499,7 @@ export function AgentModelPicker({
 	const pickAgent = (id: string) => {
 		markModelPick();
 		if (id === currentHarness) keepCurrent();
-		else if (id !== pending?.harness) onPendingChange({ harness: id });
+		else if (id !== pending?.harness) onPendingChange(rememberedSwitch(id));
 	};
 	// Seen on the rail but not pickable from it now: a terminal's one-shot agent, or any other while switching is refused.
 	const blockedReason = (id: string): string | undefined => {
@@ -501,6 +547,8 @@ export function AgentModelPicker({
 							disabled={!source.onPickEffort}
 							onSelect={() => {
 								markModelPick();
+								// Remembered in every chat, so a switch to this agent starts at it next time.
+								if (source.onPickEffort) rememberLastEffort(shownHarness, choice.value);
 								if (choice.value !== source.effort) source.onPickEffort?.(choice.value);
 							}}
 							className="text-xs text-foreground"
@@ -595,7 +643,7 @@ export function AgentModelPicker({
 				onPointerEnter={warmCatalogs}
 				onFocus={warmCatalogs}
 				aria-label={terminal ? t("agentSwitch.terminalAgent") : t("agentSwitch.pickerLabel")}
-				title={title ?? (terminal ? t("agentSwitch.switchAnother") : t("agentSwitch.pickerLabel"))}
+				title={title ?? (terminal ? t("agentSwitch.switchAnother") : pickerShortcut ? `${t("agentSwitch.pickerLabel")} (${pickerShortcut})` : t("agentSwitch.pickerLabel"))}
 				className={cn(TRIGGER_CLASS, terminal ? "w-full justify-start" : undefined)}
 				showCaret={false}
 				data-shortcut-target={terminal ? undefined : "model-picker"}
@@ -631,7 +679,7 @@ export function AgentModelPicker({
 			    list to two rows, so the menu is capped by the room beside the trigger instead. A
 			    window too short for it still shrinks the list, which then scrolls. */}
 			<OptionMenuContent align="start" side={terminal ? "right" : "top"} steady
-				className="chat-settings-menu w-64 max-h-(--radix-dropdown-menu-content-available-height)! text-[12px]!"
+				className="chat-settings-menu w-64 max-h-(--radix-dropdown-menu-content-available-height)! text-label!"
 				onCloseAutoFocus={(event) => {
 					management.onCloseAutoFocus(event);
 					if (!event.defaultPrevented) onCloseAutoFocus?.(event);
@@ -713,10 +761,10 @@ export function AgentModelPicker({
 													{model.unavailableReason ? (
 														<span className="min-w-0">
 															<span className="block truncate">{model.label}</span>
-															<span className="block whitespace-normal text-[10px] text-muted-foreground">{model.unavailableReason}</span>
+															<span className="block whitespace-normal text-micro text-muted-foreground">{model.unavailableReason}</span>
 														</span>
 													) : <span className="min-w-0 truncate">{model.label}</span>}
-													{model.hint ? <span className="ml-2 shrink-0 text-[10px] text-muted-foreground/70">{model.hint === "default" ? t("agentSwitch.defaultModel") : model.hint}</span> : null}
+													{model.hint ? <span className="ml-2 shrink-0 text-micro text-muted-foreground/70">{model.hint === "default" ? t("agentSwitch.defaultModel") : model.hint}</span> : null}
 												</OptionMenuItem>
 											</Fragment>
 										);
@@ -812,7 +860,7 @@ function AgentRail({ agents, selected, blockedReason, onPick, onSetup, onManage 
 		if (id && next.getAttribute("aria-disabled") !== "true" && id !== selected) onPick(id);
 	};
 	return (
-		<TooltipProvider delayDuration={400} skipDelayDuration={300}>
+		<TooltipProvider>
 			<div className="flex items-center gap-1" onKeyDown={onKeyDown}>
 				<div
 					ref={scrollRef}

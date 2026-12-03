@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { aoBridge } from "../lib/bridge";
@@ -350,7 +350,7 @@ describe("NotificationCenter", () => {
 		expect(bell?.classList.contains("size-icon-base")).toBe(true);
 		expect(badge?.classList.contains("h-3")).toBe(true);
 		expect(badge?.classList.contains("min-w-3")).toBe(true);
-		expect(badge?.classList.contains("text-[7px]")).toBe(true);
+		expect(badge?.classList.contains("text-glyph-xs")).toBe(true);
 	});
 
 	it("opens once on click without a hover/focus remount and dismisses outside", async () => {
@@ -573,6 +573,40 @@ describe("NotificationCenter", () => {
 		expect(markAllMock.mock.calls[1][0]).toHaveLength(2);
 		await waitFor(() => expect(screen.queryByText("network down")).not.toBeInTheDocument());
 		expect(screen.getByText("Checkout flow needs input").className).toContain("font-medium");
+	});
+
+	it("does not acknowledge later unread pages exposed by a read-state refresh", async () => {
+		const rows = Array.from({ length: 250 }, (_, index) => ({
+			...allNotifications[1], id: `page-row-${index}`, title: `Page row ${index}`,
+		}));
+		const acknowledged = new Set<string>();
+		markAllMock.mockImplementation(async (ids: string[]) => {
+			for (const id of ids) acknowledged.add(id);
+			return ids.length;
+		});
+		notificationQueryMock.mockImplementation((status: NotificationListStatus) => {
+			const updated = rows.map((row) => acknowledged.has(row.id) ? { ...row, status: "read" as const } : row);
+			const matching = status === "unread" ? updated.filter((row) => row.status === "unread") : updated;
+			return {
+				...notificationQueryResult(status, { hasNextPage: true }),
+				data: { pageParams: [""], pages: [{
+					notifications: matching.slice(0, 100), nextCursor: "older",
+					unreadCount: 250 - acknowledged.size, unresolvedCount: 250,
+				}] },
+			};
+		});
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const panel = () => <QueryClientProvider client={queryClient}><TooltipProvider><NotificationCenter /></TooltipProvider></QueryClientProvider>;
+		const view = render(panel());
+		await clickOpen();
+		// An HTTP/SSE read refresh replaces unread page one with older unread
+		// rows, while the displayed all-history page still contains rows 0-99.
+		await act(async () => { view.rerender(panel()); });
+		expect(screen.getByText("Page row 99")).toBeInTheDocument();
+		expect(screen.queryByText("Page row 100")).not.toBeInTheDocument();
+		expect(acknowledged.size).toBe(100);
+		expect(markAllMock).toHaveBeenCalledTimes(1);
+		expect(screen.getByRole("button", { name: "150 unread notifications" })).toBeInTheDocument();
 	});
 
 	it("keeps later unread pages highlighted when they load after open", async () => {
@@ -835,6 +869,26 @@ describe("NotificationCenter", () => {
 			),
 		).toBeInTheDocument();
 		expect(screen.queryByText("Checkout flow is ready to merge")).not.toBeInTheDocument();
+	});
+
+	it("marks a browser approval row with its own shield icon in the needs-you colour", async () => {
+		const approval: NotificationDTO = {
+			...allNotifications[1],
+			id: "ntf_apr",
+			type: "browser_approval",
+			title: "Approval needed",
+			body: "Checkout flow wants to pay on shop.example",
+		};
+		notificationQueryMock.mockImplementation((status: NotificationListStatus) => ({
+			...notificationQueryResult(status),
+			data: { pageParams: [""], pages: [{ notifications: [approval], unreadCount: 1, unresolvedCount: 1 }] },
+		}));
+		renderNotificationCenter();
+		await clickOpen();
+
+		const icon = rowOf("Checkout flow wants to pay on shop.example").querySelector(".icon-shield-alert");
+		expect(icon).not.toBeNull();
+		expect(icon?.parentElement).toHaveClass("text-warning");
 	});
 
 	it("opens the session with the keyboard from a focused row", async () => {

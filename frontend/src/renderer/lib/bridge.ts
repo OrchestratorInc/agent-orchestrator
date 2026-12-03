@@ -84,6 +84,10 @@ export const aoBridge: AoBridge =
 			setEngaged: () => undefined,
 			onShortcut: () => () => undefined,
 		},
+		artifactEscape: {
+			setArmed: () => undefined,
+			onEscape: () => () => undefined,
+		},
 		window: {
 			getZoomFactor: async () => 1,
 			onZoomFactor: () => () => undefined,
@@ -427,6 +431,7 @@ export const aoBridge: AoBridge =
 		notifications: {
 			show: async () => undefined,
 			setBadge: async () => undefined,
+			keepAlertingInBackground: async () => undefined,
 			devBounce: async () => undefined,
 			onClick: () => () => undefined,
 			onPlaySound: () => () => undefined,
@@ -477,6 +482,7 @@ export const aoBridge: AoBridge =
 			install: async () => undefined,
 			isPostUpdateRelaunch: async () => false,
 			relaunch: async () => undefined,
+			shellShown: () => undefined,
 			onStatus: () => () => undefined,
 			onTelemetry: () => () => undefined,
 		},
@@ -500,6 +506,7 @@ export const aoBridge: AoBridge =
 			checkHostUpdate: async () => { throw new AoError("REMOTE_HOSTS_NEED_DESKTOP", "remote hosts need the desktop app"); },
 			startHostUpdate: async () => { throw new AoError("REMOTE_HOSTS_NEED_DESKTOP", "remote hosts need the desktop app"); },
 			computerName: async () => { throw new Error("remote hosts need the desktop app"); },
+			setComputerUseTarget: async () => { throw new Error("remote hosts need the desktop app"); },
 			previewUrl: async (_hostId: string, _sessionId: string, sourceUrl: string) => sourceUrl,
 			resolvePreviewUrl: async (_hostId: string, _sessionId: string, viewedUrl: string) => viewedUrl,
 			agentBrowserUrl: async () => "",

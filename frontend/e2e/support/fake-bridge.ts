@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 
+import type { components } from "../../src/api/schema";
 import type { UpdateSettings, UpdateStatus } from "../../src/main/update-settings";
 import type { AoBridge } from "../../src/preload";
 import type { DaemonStatus } from "../../src/shared/daemon-status";
@@ -145,6 +146,10 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 				artifactZoom: {
 					setEngaged: () => undefined,
 					onShortcut: () => () => undefined,
+				},
+				artifactEscape: {
+					setArmed: () => undefined,
+					onEscape: () => () => undefined,
 				},
 				window: {
 					getZoomFactor: async () => 1,
@@ -431,6 +436,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					onClick: unsubscribe,
 					onPlaySound: unsubscribe,
 					reportSoundFailure: () => undefined,
+					keepAlertingInBackground: async () => undefined,
 				},
 				tray: {
 					setAttentionState: () => undefined,
@@ -481,6 +487,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					install: async () => undefined,
 					isPostUpdateRelaunch: async () => false,
 					relaunch: async () => undefined,
+					shellShown: () => undefined,
 					onStatus: (listener: (status: UpdateStatus) => void) => {
 						updateListeners.add(listener);
 						return () => {
@@ -516,6 +523,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					checkHostUpdate: async (url: string) => {
 						throw new Error(`No fake remote for ${url}`);
 					},
+					setComputerUseTarget: async () => undefined,
 					startHostUpdate: async (url: string) => {
 						throw new Error(`No fake remote for ${url}`);
 					},
@@ -596,6 +604,7 @@ export type FakeWorker = {
 	activity?: "active" | "idle" | "waiting_input" | "exited";
 	previewUrl?: string;
 	previewRevision?: number;
+	artifactFiles?: components["schemas"]["SessionArtifact"][];
 };
 
 export type FakeAgentOptions = {
@@ -749,6 +758,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 				activity: { state: w.activity ?? "active", lastActivityAt: new Date().toISOString() },
 				previewUrl: w.previewUrl,
 				previewRevision: w.previewRevision,
+				artifactFiles: w.artifactFiles,
 				prs: [],
 			});
 
@@ -1201,6 +1211,10 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					setEngaged: () => undefined,
 					onShortcut: () => () => undefined,
 				},
+				artifactEscape: {
+					setArmed: () => undefined,
+					onEscape: () => () => undefined,
+				},
 				window: {
 					getZoomFactor: async () => 1,
 					onZoomFactor: () => () => undefined,
@@ -1483,6 +1497,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					onClick: unsubscribe,
 					onPlaySound: unsubscribe,
 					reportSoundFailure: () => undefined,
+					keepAlertingInBackground: async () => undefined,
 				},
 				tray: { setAttentionState: () => undefined, onOpenSession: unsubscribe },
 				appState: { getMigration: async () => ({ status: "completed" }), setMigration: async () => undefined, getExperimentCohort: async () => null, claimFirstRunExperimentExposure: async () => false, getFirstRunProjectPrompt: async () => "seen", markFirstRunProjectPromptSeen: async () => undefined },
@@ -1525,6 +1540,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					install: async () => undefined,
 					isPostUpdateRelaunch: async () => false,
 					relaunch: async () => undefined,
+					shellShown: () => undefined,
 					onStatus: unsubscribe,
 					onTelemetry: unsubscribe,
 				},
@@ -1555,6 +1571,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					checkHostUpdate: async (url: string) => {
 						throw new Error(`No fake remote for ${url}`);
 					},
+					setComputerUseTarget: async () => undefined,
 					startHostUpdate: async (url: string) => {
 						throw new Error(`No fake remote for ${url}`);
 					},

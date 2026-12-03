@@ -11,6 +11,7 @@ import { setApiBaseUrl } from "../../lib/api-client";
 import { renderMermaidDiagram } from "../../lib/mermaid-diagram";
 import { useUiStore } from "../../stores/ui-store";
 import { ActivityTitle, ArtifactPathCode, ChatLinkProvider, ChatMarkdown } from "./ChatMarkdown";
+import { ChatEntrance, createChatEntranceGate, STREAM_OPEN_QUIET_MS } from "./chat-entrance";
 import { WorkerUpdateRows } from "./WorkerUpdates";
 import { ChatImageSourceProvider } from "./chat-image-source";
 
@@ -226,6 +227,25 @@ describe("ChatMarkdown", () => {
 
 		expect(onFileOpen).toHaveBeenCalledWith("backend/service.go", 42);
 		expect(screen.getByText("--resume").closest("button")).toBeNull();
+	});
+
+	it("keeps shell commands mentioning workspace files as plain wrapping inline code", () => {
+		const command = "vitest run src/renderer/components/chat/SessionChatSurface.test.tsx src/renderer/components/chat/ChatWorkspace.test.tsx";
+		renderWithLinkHandler(
+			`- \`${command}\``,
+			vi.fn(),
+			[
+				"frontend/src/renderer/components/chat/SessionChatSurface.test.tsx",
+				"frontend/src/renderer/components/chat/ChatWorkspace.test.tsx",
+			],
+			vi.fn(),
+		);
+
+		const code = screen.getByText(command);
+		expect(code.tagName).toBe("CODE");
+		expect(code.closest("button")).toBeNull();
+		expect(code).toHaveClass("text-markdown-code", "[overflow-wrap:anywhere]");
+		expect(document.querySelector("[data-file-icon]")).toBeNull();
 	});
 
 	it("shows an openable file with its Files-tree icon and leaves code names plain", () => {
@@ -1375,6 +1395,37 @@ describe("ChatMarkdown block streaming", () => {
 		expect(new Set(ids).size).toBe(ids.length);
 		expect(container.textContent).toContain("Alpha");
 		expect(container.textContent).toContain("Beta");
+	});
+
+	it("skips streaming fade-in while the chat entrance gate is quiet, and animates live chunks after", () => {
+		let wallMs = 1_700_000_000_000;
+		let monoMs = 10_000;
+		const dateNow = vi.spyOn(Date, "now").mockImplementation(() => wallMs);
+		const perfNow = vi.spyOn(performance, "now").mockImplementation(() => monoMs);
+		try {
+			const gate = createChatEntranceGate();
+			gate.settled = true;
+			const { container, rerender } = render(
+				<ChatEntrance.Provider value={gate}><ChatMarkdown text="Hello" streaming /></ChatEntrance.Provider>,
+			);
+			// Catch-up chunk arriving right after open must not stamp animated spans.
+			rerender(<ChatEntrance.Provider value={gate}><ChatMarkdown text="Hello world from catch-up" streaming /></ChatEntrance.Provider>);
+			expect(container.querySelectorAll('[data-animated="true"]')).toHaveLength(0);
+
+			// Once the open quiet window has elapsed, live chunks animate normally.
+			wallMs += STREAM_OPEN_QUIET_MS + 50;
+			rerender(<ChatEntrance.Provider value={gate}><ChatMarkdown text="Hello world from catch-up live token" streaming /></ChatEntrance.Provider>);
+			const liveAnimated = container.querySelectorAll('[data-animated="true"]').length;
+			expect(liveAnimated).toBeGreaterThan(0);
+
+			// A later catch-up batch suppresses new fade-in spans again.
+			gate.catchUpAt = monoMs;
+			rerender(<ChatEntrance.Provider value={gate}><ChatMarkdown text="Hello world from catch-up live token synced silently" streaming /></ChatEntrance.Provider>);
+			expect(container.querySelectorAll('[data-animated="true"]').length).toBeLessThanOrEqual(liveAnimated);
+		} finally {
+			dateNow.mockRestore();
+			perfNow.mockRestore();
+		}
 	});
 
 });
