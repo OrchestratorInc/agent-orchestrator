@@ -80,7 +80,7 @@ const {
 		cloudGateState: { cloudEnabled: true, localEnabled: true, client: "" },
 		cloudSessionState: {
 			configured: false,
-			session: null as null | { user: { email: string; displayName?: string } },
+			session: null as null | { user: { email: string; displayName?: string; avatarUrl?: string } },
 			status: "unauthenticated" as "authenticated" | "loading" | "unauthenticated",
 			signIn: vi.fn(),
 			signOut: vi.fn().mockResolvedValue(undefined),
@@ -765,7 +765,7 @@ describe("Sidebar", () => {
 		expect(screen.getAllByLabelText("Signed in as user@example.com")).toHaveLength(2);
 	});
 
-	it("shows only the name in the footer row and the email in the account menu", async () => {
+	it("shows only the avatar in the footer row and the name and email in the account menu", async () => {
 		const user = userEvent.setup();
 		cloudSessionState.configured = true;
 		cloudSessionState.status = "authenticated";
@@ -773,7 +773,8 @@ describe("Sidebar", () => {
 		renderSidebar();
 
 		const account = screen.getAllByLabelText("Signed in as ada@example.com").find((el) => el.tabIndex === 0)!;
-		expect(account).toHaveTextContent("Ada Park");
+		// The avatar alone: initials for a person without a picture, no name or email.
+		expect(account).not.toHaveTextContent("Ada Park");
 		expect(account).not.toHaveTextContent("ada@example.com");
 
 		await user.click(account);
@@ -784,6 +785,40 @@ describe("Sidebar", () => {
 		// Signing out asks first, like logging out of an agent.
 		expect(await screen.findByRole("dialog", { name: "Sign out of Orchestrator Cloud?" })).toBeVisible();
 		expect(cloudSessionState.signOut).not.toHaveBeenCalled();
+	});
+
+	it("retries a footer picture that failed once the account menu draws it, or the network returns", async () => {
+		const user = userEvent.setup();
+		cloudSessionState.configured = true;
+		cloudSessionState.status = "authenticated";
+		cloudSessionState.session = { user: { email: "ada@example.com", displayName: "Ada Park", avatarUrl: "https://example.com/ada.png" } };
+		renderSidebar();
+
+		const account = screen.getAllByLabelText("Signed in as ada@example.com").find((el) => el.tabIndex === 0)!;
+		// Initials stay under the picture until it loads.
+		expect(account).toHaveTextContent("AP");
+		fireEvent.error(account.querySelector("img")!);
+		expect(account.querySelector("img")).toBeNull();
+		expect(account).toHaveTextContent("AP");
+
+		await user.click(account);
+		const menu = await screen.findByRole("menu");
+		fireEvent.load(menu.querySelector("img")!);
+		const retried = account.querySelector("img")!;
+		expect(retried).toHaveAttribute("src", "https://example.com/ada.png");
+		fireEvent.load(retried);
+		expect(account).not.toHaveTextContent("AP");
+
+		fireEvent.error(account.querySelector("img")!);
+		expect(account.querySelector("img")).toBeNull();
+		act(() => {
+			window.dispatchEvent(new Event("online"));
+		});
+		// The retried picture is new: initials stay until it loads too.
+		expect(account.querySelector("img")).not.toBeNull();
+		expect(account).toHaveTextContent("AP");
+		fireEvent.load(account.querySelector("img")!);
+		expect(account).not.toHaveTextContent("AP");
 	});
 
 	it("keeps the Cloud sign-in when the sign-out is cancelled", async () => {
@@ -908,6 +943,29 @@ describe("Sidebar", () => {
 		expect(artifacts.textContent).toBe("Artifacts");
 	});
 
+	it("opens Usage from the footer, not the top nav, and marks it active on its route", async () => {
+		const user = userEvent.setup();
+		renderSidebar();
+
+		const footer = document.querySelector('[data-sidebar="footer"]')!;
+		const usage = within(footer as HTMLElement).getAllByRole("button", { name: "Usage" }).find((el) => el.tabIndex === 0)!;
+		expect(usage).toHaveClass("size-7.5");
+		expect(usage).not.toHaveAttribute("aria-current");
+		expect(screen.getAllByRole("button", { name: "Usage" }).every((el) => footer.contains(el))).toBe(true);
+
+		await user.click(usage);
+		expect(navigateMock).toHaveBeenCalledWith({ to: "/usage" });
+	});
+
+	it("marks the footer Usage button as the current page on /usage", () => {
+		mockLocation.pathname = "/usage";
+		renderSidebar();
+
+		const usage = screen.getAllByRole("button", { name: "Usage" }).find((el) => el.tabIndex === 0)!;
+		expect(usage).toHaveAttribute("aria-current", "page");
+		expect(usage).toHaveAttribute("data-active", "true");
+	});
+
 	it("navigates home from the brand row", async () => {
 		const user = userEvent.setup();
 		mockParams.projectId = "proj-1";
@@ -933,7 +991,7 @@ describe("Sidebar", () => {
 		expect(footer).not.toHaveClass("border-t");
 		expect(footer?.querySelector(".border-t")).toBeNull();
 		expect(screen.getAllByRole("button", { name: "Settings" })[0]).toHaveClass("h-9");
-		expect(screen.getAllByRole("button", { name: "Mobile" })[0]).toHaveClass("size-9");
+		expect(screen.getAllByRole("button", { name: "Mobile" })[0]).toHaveClass("size-7.5");
 		expect(footer?.className).not.toContain("--size-center-panel-bottom-inset");
 		expect(footer?.className).not.toContain("--size-center-panel-inset-mac");
 	});
@@ -1179,6 +1237,10 @@ describe("Sidebar", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Archived sessions" }));
 
 		expect(navigateMock).toHaveBeenCalledWith({ to: "/sessions" });
+		// The archive button doesn't toggle the section; its wrapper's padding does.
+		expect(screen.getByRole("button", { name: "Scratchpad" })).toHaveAttribute("aria-expanded", "true");
+		fireEvent.click(archiveAction as HTMLElement);
+		expect(screen.getByRole("button", { name: "Scratchpad" })).toHaveAttribute("aria-expanded", "false");
 	});
 
 	it("opens a new ad hoc agent directly from the ad hoc row action", async () => {
@@ -1666,7 +1728,7 @@ describe("Sidebar", () => {
 		expect(screen.getByLabelText("Archive session")).toHaveProperty("tabIndex", 0);
 	});
 
-	it("fades the message age out in favor of the overlaid hover actions", () => {
+	it("fades the message age out and narrows the title for the hover actions", () => {
 		const lastUserMessageAt = "2026-06-29T23:55:00Z";
 		renderSidebar({
 			workspaces: [{ ...workspace, sessions: [{ ...session, lastUserMessageAt }] }],
@@ -1683,16 +1745,17 @@ describe("Sidebar", () => {
 			"group-hover/session-row:pr-sidebar-project-actions",
 			"focus-visible-in-session-row:pr-sidebar-project-actions",
 		);
-		expect(label).toHaveClass("min-w-0", "flex-1", "truncate");
+		// The text rides a track inside the title box, which fades (not ellipsizes) its cut edge.
+		expect(label).toHaveClass("session-title-track");
+		expect(label.parentElement).toHaveClass("session-title", "min-w-0", "flex-1");
+		expect(label.parentElement).not.toHaveClass("truncate");
 		expect(actions).toHaveAttribute("data-session-actions");
 		expect(actionButtons).toHaveClass(
 			"absolute",
 			"right-1",
 			"gap-0.5",
 			"opacity-0",
-			"scale-[0.8]",
 			"focus-visible-in-session-row:pointer-events-auto",
-			"focus-visible-in-session-row:scale-100",
 			"focus-visible-in-session-row:opacity-100",
 		);
 		// Hover shows them at once, with no transition.
@@ -3229,6 +3292,10 @@ describe("Sidebar", () => {
 		expect(screen.getByText("Project One")).toBeInTheDocument();
 		expect(screen.getByTestId("sidebar-projects-scroller")).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: /Show (more|fewer) projects/ })).not.toBeInTheDocument();
+
+		// The row's own padding beside the trailing + toggles it as well.
+		await user.click(screen.getByRole("button", { name: "Projects" }).parentElement as HTMLElement);
+		expect(screen.getByRole("button", { name: "Projects" })).toHaveAttribute("aria-expanded", "false");
 	});
 
 	it("keeps the project list capped behind Show more while the sidebar is toggled off", () => {
@@ -3615,8 +3682,8 @@ describe("Sidebar", () => {
 		resetSessionPreviewWarmth();
 		expect(screen.queryByTestId("board-session-card")).not.toBeInTheDocument();
 		await user.hover(screen.getByLabelText("Open preview task"));
-		// The preview opens on hover, with no wait.
-		const card = screen.getByTestId("board-session-card");
+		// The preview opens after the brief hover-intent delay.
+		const card = await screen.findByTestId("board-session-card");
 		expect(card).toHaveTextContent("preview task");
 		expect(within(card).getByTestId("session-status")).toHaveTextContent("Blocked");
 		// Static: attention styling without the pulse, and no card-level click target.
@@ -3737,7 +3804,7 @@ describe("Sidebar", () => {
 
 		await new Promise((resolve) => setTimeout(resolve, 400));
 		await user.hover(row);
-		const card = screen.getByTestId("board-session-card");
+		const card = await screen.findByTestId("board-session-card");
 		expect(card.closest('[data-slot="hover-card-content"]')?.className).not.toMatch(/animate-in/);
 	});
 
@@ -3754,7 +3821,7 @@ describe("Sidebar", () => {
 		const dialog = await screen.findByRole("dialog", { name: "Are you sure you want to archive this session?" });
 		await waitFor(() => expect(screen.queryByTestId("board-session-card")).not.toBeInTheDocument());
 
-		await user.click(within(dialog).getByRole("button", { name: "No" }));
+		await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
 		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 		await waitFor(() => expect(within(row).getByLabelText("Archive session")).toHaveFocus());
 		await new Promise((resolve) => setTimeout(resolve, 300));
@@ -3788,7 +3855,7 @@ describe("Sidebar", () => {
 		await new Promise((resolve) => setTimeout(resolve, 300));
 		expect(screen.queryByTestId("board-session-card")).not.toBeInTheDocument();
 
-		await user.click(within(dialog).getByRole("button", { name: "No" }));
+		await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
 		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 		await new Promise((resolve) => setTimeout(resolve, 300));
 		expect(screen.queryByTestId("board-session-card")).not.toBeInTheDocument();
@@ -4054,7 +4121,7 @@ describe("Sidebar", () => {
 			name: "Are you sure you want to archive this session?",
 		});
 		expect(dialog).toHaveTextContent("You can always restore it from the Archive section later.");
-		fireEvent.click(within(dialog).getByRole("button", { name: "No" }));
+		fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
 		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 		expect(postMock).not.toHaveBeenCalled();
 

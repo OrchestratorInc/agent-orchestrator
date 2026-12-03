@@ -48,6 +48,7 @@ import (
 )
 
 type fakeSessionService struct {
+	restorePicks          sessionsvc.RestoreSettings
 	artifactsRegistered   []string
 	artifactsWorkingDir   string
 	artifactsUnregistered []string
@@ -425,7 +426,8 @@ func (f *fakeSessionService) SetAutoReview(_ context.Context, id domain.SessionI
 	return s, nil
 }
 
-func (f *fakeSessionService) Restore(_ context.Context, id domain.SessionID) (sessionsvc.RestoreOutcome, error) {
+func (f *fakeSessionService) RestoreWithSettings(_ context.Context, id domain.SessionID, picks sessionsvc.RestoreSettings) (sessionsvc.RestoreOutcome, error) {
+	f.restorePicks = picks
 	s := f.sessions[id]
 	s.IsTerminated = false
 	s.Status = domain.StatusIdle
@@ -769,6 +771,14 @@ func (f *fakeSessionService) UpdateWorkspaceFile(_ context.Context, id domain.Se
 	file.Path = input.Path
 	file.Content = input.Content
 	return file, f.workspaceErr
+}
+
+func (f *fakeSessionService) GetMemoryFile(ctx context.Context, id domain.SessionID, path, _ string) (sessionsvc.WorkspaceFileDetail, error) {
+	return f.GetWorkspaceFile(ctx, id, path, "")
+}
+
+func (f *fakeSessionService) UpdateMemoryFile(ctx context.Context, id domain.SessionID, input sessionsvc.UpdateWorkspaceFileInput, _ string) (sessionsvc.WorkspaceFileDetail, error) {
+	return f.UpdateWorkspaceFile(ctx, id, input)
 }
 
 func (f *fakeSessionService) GetWorkspaceFileBlob(_ context.Context, id domain.SessionID, path string, side sessionsvc.WorkspaceFileBlobSide) (sessionsvc.WorkspaceFileBlob, error) {
@@ -1409,6 +1419,20 @@ func TestSessionsAPI_ListSpawnGetAndActions(t *testing.T) {
 	mustJSON(t, body, &restored)
 	if restored.SessionID != "ao-2" || restored.RestoreMode != "native" {
 		t.Fatalf("restore response = %#v", restored)
+	}
+	if svc.restorePicks != (sessionsvc.RestoreSettings{}) {
+		t.Fatalf("an empty restore body picked %+v", svc.restorePicks)
+	}
+	body, status, _ = doRequest(t, srv, "POST", "/api/v1/sessions/ao-2/restore", `{"model":" opus ","effort":"high"}`)
+	if status != http.StatusOK || svc.restorePicks != (sessionsvc.RestoreSettings{Model: "opus", Effort: "high"}) {
+		t.Fatalf("restore on a model = %d picks=%+v body=%s", status, svc.restorePicks, body)
+	}
+	svc.restorePicks = sessionsvc.RestoreSettings{}
+	if _, status, _ = doRequest(t, srv, "POST", "/api/v1/sessions/ao-2/restore", `{"model":"`+strings.Repeat("m", 257)+`"}`); status != http.StatusBadRequest || svc.restorePicks != (sessionsvc.RestoreSettings{}) {
+		t.Fatalf("oversized model = %d picks=%+v, want 400 and no restore", status, svc.restorePicks)
+	}
+	if _, status, _ = doRequest(t, srv, "POST", "/api/v1/sessions/ao-2/restore", `{"model":`); status != http.StatusBadRequest {
+		t.Fatalf("malformed restore body = %d, want 400", status)
 	}
 
 	body, status, _ = doRequest(t, srv, "POST", "/api/v1/sessions/ao-2/exit-agent", "")
@@ -2899,6 +2923,62 @@ func TestSessionsAPI_PreviewFileDoesNotCrossSessionThroughCanonicalSymlink(t *te
 		"/api/v1/sessions/ao-2/preview/files/.ao/attachments/"+name, "")
 	if status != http.StatusNotFound || !bytes.Contains(body, []byte(`"code":"PREVIEW_FILE_NOT_FOUND"`)) {
 		t.Fatalf("cross-session preview = %d, %s; want PREVIEW_FILE_NOT_FOUND", status, body)
+	}
+}
+
+type preparationAttachmentSessionService struct {
+	*fakeSessionService
+	preparations map[domain.SessionID]domain.SessionRecord
+}
+
+func (s *preparationAttachmentSessionService) GetAttachmentRecord(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error) {
+	if rec, ok := s.preparations[id]; ok {
+		return rec, nil
+	}
+	return s.GetRecord(ctx, id)
+}
+
+func TestSessionsAPI_PreviewFileServesPreparedSessionAttachmentsOnly(t *testing.T) {
+	dataDir := t.TempDir()
+	workspace := t.TempDir()
+	want := []byte("\x89PNG\r\n\x1a\nprepared-image")
+	store := attachmentstore.New(dataDir)
+	if err := store.Put(context.Background(), "ao-prep", workspace, "attachment-1.png", want); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workspace, "secret.txt"), []byte("nope"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := &preparationAttachmentSessionService{
+		fakeSessionService: newFakeSessionService(),
+		preparations: map[domain.SessionID]domain.SessionRecord{
+			"ao-prep": {
+				ID:                "ao-prep",
+				IsTaskPreparation: true,
+				Metadata:          domain.SessionMetadata{WorkspacePath: workspace},
+			},
+		},
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv := httptest.NewServer(httpd.NewRouterWithControl(
+		config.Config{DataDir: dataDir}, log, nil, httpd.APIDeps{Sessions: svc}, httpd.ControlDeps{},
+	))
+	t.Cleanup(srv.Close)
+
+	body, status, _ := doRequest(t, srv, http.MethodGet,
+		"/api/v1/sessions/ao-prep/preview/files/.ao/attachments/attachment-1.png", "")
+	if status != http.StatusOK {
+		t.Fatalf("prepared attachment preview = %d, body=%s", status, body)
+	}
+	if !bytes.Equal(body, want) {
+		t.Fatalf("prepared attachment body = %q, want %q", body, want)
+	}
+
+	otherBody, otherStatus, _ := doRequest(t, srv, http.MethodGet,
+		"/api/v1/sessions/ao-prep/preview/files/secret.txt", "")
+	if otherStatus != http.StatusNotFound || !bytes.Contains(otherBody, []byte(`"code":"SESSION_NOT_FOUND"`)) {
+		t.Fatalf("non-attachment file on preparation = %d, %s; want SESSION_NOT_FOUND", otherStatus, otherBody)
 	}
 }
 
@@ -4839,6 +4919,58 @@ func TestSessionsAPI_ResolveWorkspacePath(t *testing.T) {
 	mustJSON(t, body, &got)
 	if got.SessionID != "ao-1" || got.Kind != sessionsvc.WorkspacePathKindWorkspace || got.Path != "src/app.ts" {
 		t.Fatalf("response = %#v", got)
+	}
+}
+
+func TestSessionsAPI_MemoryFile(t *testing.T) {
+	svc := newFakeSessionService()
+	svc.workspaceFile = sessionsvc.WorkspaceFileDetail{
+		SessionID:       "ao-1",
+		Path:            "no-artifacts-use-repo.md",
+		Status:          sessionsvc.WorkspaceFileUnmodified,
+		Content:         "# Rule\n",
+		Editable:        true,
+		FileFingerprint: "fp-1",
+	}
+	srv := newSessionTestServer(t, svc)
+
+	body, status, headers := doRequest(t, srv, http.MethodGet, "/api/v1/sessions/ao-1/memory/file?path="+url.QueryEscape("no-artifacts-use-repo.md"), "")
+	assertJSON(t, headers)
+	if status != http.StatusOK {
+		t.Fatalf("GET memory file = %d body=%s", status, body)
+	}
+	var got controllers.WorkspaceFileResponse
+	mustJSON(t, body, &got)
+	if got.Path != "no-artifacts-use-repo.md" || got.Content != "# Rule\n" {
+		t.Fatalf("GET response = %#v", got)
+	}
+
+	_, status, _ = doRequest(t, srv, http.MethodGet, "/api/v1/sessions/ao-1/memory/file", "")
+	if status != http.StatusBadRequest {
+		t.Fatalf("GET memory file without path = %d, want 400", status)
+	}
+
+	body, status, _ = doRequest(t, srv, http.MethodPut, "/api/v1/sessions/ao-1/memory/file", `{"path":"no-artifacts-use-repo.md","content":"# New\n","expectedFileFingerprint":"fp-1"}`)
+	if status != http.StatusOK {
+		t.Fatalf("PUT memory file = %d body=%s", status, body)
+	}
+	mustJSON(t, body, &got)
+	if got.Content != "# New\n" {
+		t.Fatalf("PUT response = %#v", got)
+	}
+
+	_, status, _ = doRequest(t, srv, http.MethodPut, "/api/v1/sessions/ao-1/memory/file", `{"path":"no-artifacts-use-repo.md","expectedFileFingerprint":"fp-1"}`)
+	if status != http.StatusBadRequest {
+		t.Fatalf("PUT memory file without content = %d, want 400", status)
+	}
+
+	body, status, _ = doRequest(t, srv, http.MethodPut, "/api/v1/sessions/ao-1/memory/file", `{"path":"no-artifacts-use-repo.md","content":"","expectedFileFingerprint":"fp-1"}`)
+	if status != http.StatusOK {
+		t.Fatalf("PUT memory file with explicit empty content = %d body=%s", status, body)
+	}
+	mustJSON(t, body, &got)
+	if got.Content != "" {
+		t.Fatalf("PUT empty content response = %#v", got)
 	}
 }
 

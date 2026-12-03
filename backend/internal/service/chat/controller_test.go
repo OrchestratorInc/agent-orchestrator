@@ -3192,6 +3192,8 @@ type harness struct {
 	accountRechecks atomic.Int32
 	renders         *attachmentstore.Store
 	rendersDir      string
+	// skillSharingOff switches the skill sharing setting off; it is on.
+	skillSharingOff atomic.Bool
 	// workspace is the directory the controller was started in.
 	workspace string
 	// reconciled lists the sessions whose output type a save asked to update;
@@ -3320,9 +3322,10 @@ func newHarnessInWorkspace(
 			counter++
 			return fmt.Sprintf("id-%03d", counter)
 		},
-		Now:     h.now,
-		Renders: h.renders,
-		DataDir: h.rendersDir,
+		Now:                 h.now,
+		Renders:             h.renders,
+		DataDir:             h.rendersDir,
+		SkillSharingEnabled: func(context.Context) bool { return !h.skillSharingOff.Load() },
 		ReconcileOutputType: func(_ context.Context, id domain.SessionID) error {
 			h.reconciled = append(h.reconciled, id)
 			return h.reconcileErr
@@ -4742,7 +4745,8 @@ func TestNestedTurnCompletionDoesNotDrainQueueWhilePrimaryTurnRuns(t *testing.T)
 		ProviderConversationID: "thread-1", TurnState: domain.TurnStateCompleted,
 	})
 	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
-		return turnStateByText(t, s)["queued automation"] == domain.TurnStateRunning
+		return turnStateByText(t, s)["queued automation"] == domain.TurnStateRunning &&
+			len(h.conv.sentTexts()) >= 2
 	})
 	if got := h.conv.sentTexts(); len(got) != 2 || got[1] != "queued automation" {
 		t.Fatalf("provider received %v, want automation only after root completion", got)
@@ -5314,6 +5318,37 @@ func TestServiceTerminateAllTerminatesPersistentConversation(t *testing.T) {
 	}
 	if !provider.terminated.Load() {
 		t.Fatal("desktop quit detached the persistent provider instead of terminating it")
+	}
+}
+
+func TestServiceTerminateAllSettlesRunningTurnAsInterrupted(t *testing.T) {
+	provider := &terminatingConversation{fakeConversation: newFakeConversation()}
+	h := newHarnessWithConversation(t, provider)
+	ctx := context.Background()
+	if _, err := h.ctrl.Send(ctx, ports.ChatUserMessage{Text: "still running when app quits"}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Turns) == 1 && s.Turns[0].State == domain.TurnStateRunning
+	})
+
+	if err := h.svc.TerminateAll(ctx); err != nil {
+		t.Fatalf("TerminateAll: %v", err)
+	}
+
+	snapshot, err := h.st.LoadConversationSnapshot(ctx, h.ctrl.ConversationID())
+	if err != nil {
+		t.Fatalf("LoadConversationSnapshot: %v", err)
+	}
+	if len(snapshot.Turns) != 1 {
+		t.Fatalf("turns = %d, want 1", len(snapshot.Turns))
+	}
+	if snapshot.Turns[0].State != domain.TurnStateInterrupted {
+		t.Fatalf("turn state = %q, want %q (error=%q)", snapshot.Turns[0].State, domain.TurnStateInterrupted, snapshot.Turns[0].ErrorMessage)
+	}
+	if snapshot.Turns[0].ErrorMessage != "" {
+		t.Fatalf("error message = %q, want empty", snapshot.Turns[0].ErrorMessage)
 	}
 }
 
@@ -5941,7 +5976,9 @@ func TestMessageTypedAfterStopIsStillDelivered(t *testing.T) {
 	})
 
 	snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
-		return turnStateByText(t, s)["after stop"] == domain.TurnStateRunning
+		// The drain marks the turn running before it sends it to the provider.
+		return turnStateByText(t, s)["after stop"] == domain.TurnStateRunning &&
+			len(h.conv.sentTexts()) >= 2
 	})
 	states := turnStateByText(t, snapshot)
 	if states["before stop"] != domain.TurnStateInterrupted {
@@ -6653,7 +6690,7 @@ func testStartSettlesWorkLeftByAKilledController(t *testing.T, queuedOnly bool) 
 	// Retry moves an interrupted async start back to provisioning. That state
 	// must not hide the running turn left by its previous controller.
 	if !queuedOnly {
-		if _, err := h.st.SetSessionProvisionState(ctx, testSession, domain.SessionProvisionProvisioning, "", h.now()); err != nil {
+		if _, err := h.st.SetSessionProvisionState(ctx, testSession, domain.SessionProvisionProvisioning, "", "", h.now()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -7017,6 +7054,82 @@ func TestCompactionReplayDoesNotDuplicateTheRow(t *testing.T) {
 	}
 	if compactions != 1 {
 		t.Fatalf("got %d compaction rows for one compaction", compactions)
+	}
+}
+
+// A compaction a driver sees start is one row that runs, then settles in place.
+// While it runs the history is still what it was, so the conversation is not
+// marked compacted until the row settles.
+func TestCompactionRowRunsThenSettlesInPlace(t *testing.T) {
+	conv := newCompactingConversation()
+	h := newHarnessWithConversation(t, conv)
+
+	conv.emit(ports.ChatEvent{
+		Kind: ports.ChatEventCompacted, ProviderItemID: "cc-1",
+		ActivityStatus: domain.ActivityStatusRunning,
+		Detail:         []byte(`{"tokensBefore":180000,"contextWindow":200000}`),
+	})
+	running := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Activities) == 1 })
+	if row := running.Activities[0]; row.Status != domain.ActivityStatusRunning || row.Summary != "Compacting the conversation history" {
+		t.Fatalf("running row = %q %q", row.Status, row.Summary)
+	}
+	if running.Conversation.CompactedAt != nil {
+		t.Fatal("conversation marked compacted while its compaction runs")
+	}
+
+	conv.emit(ports.ChatEvent{
+		Kind: ports.ChatEventCompacted, ProviderItemID: "cc-1",
+		Summary: "Compacted history, freeing 156.0k tokens of context",
+		Detail:  []byte(`{"tokensBefore":180000,"tokensAfter":24000,"tokensReclaimed":156000,"contextWindow":200000}`),
+	})
+	settled := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Activities) == 1 && s.Activities[0].Status == domain.ActivityStatusCompleted && s.Conversation.CompactedAt != nil
+	})
+	var detail struct {
+		Event           string `json:"event"`
+		TokensReclaimed int64  `json:"tokensReclaimed"`
+	}
+	if err := json.Unmarshal(settled.Activities[0].Detail, &detail); err != nil {
+		t.Fatalf("detail: %v", err)
+	}
+	if detail.Event != "compaction" || detail.TokensReclaimed != 156000 {
+		t.Fatalf("detail = %+v", detail)
+	}
+}
+
+// A failed compaction left the history as it was. Its row keeps the provider's
+// reason apart from its label, and the conversation is not marked compacted.
+func TestFailedCompactionKeepsItsReasonAndTheHistory(t *testing.T) {
+	conv := newCompactingConversation()
+	h := newHarnessWithConversation(t, conv)
+
+	conv.emit(ports.ChatEvent{
+		Kind: ports.ChatEventCompacted, ProviderItemID: "cc-1",
+		ActivityStatus: domain.ActivityStatusFailed, Summary: "Conversation too long",
+	})
+	// A marker after it, so the flag is checked after the compaction projected.
+	conv.emit(ports.ChatEvent{
+		Kind: ports.ChatEventActivityCompleted, ProviderItemID: "exec-1",
+		ActivityKind: domain.ActivityKindCommand, ActivityStatus: domain.ActivityStatusCompleted,
+		Summary: "date -u",
+	})
+	snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Activities) == 2 })
+	row := snapshot.Activities[0]
+	if row.Status != domain.ActivityStatusFailed || row.Summary != "Could not compact the conversation history: Conversation too long" {
+		t.Fatalf("failed row = %q %q", row.Status, row.Summary)
+	}
+	var detail struct {
+		Event string `json:"event"`
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(row.Detail, &detail); err != nil {
+		t.Fatalf("detail: %v", err)
+	}
+	if detail.Event != "compaction" || detail.Error != "Conversation too long" {
+		t.Fatalf("detail = %+v", detail)
+	}
+	if snapshot.Conversation.CompactedAt != nil {
+		t.Fatal("a failed compaction marked the conversation compacted")
 	}
 }
 

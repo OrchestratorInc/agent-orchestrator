@@ -392,7 +392,7 @@ func TestUpdateSessionPreservesConcurrentProvisionState(t *testing.T) {
 			if err != nil || !ok {
 				t.Fatalf("get session: %v, %v", ok, err)
 			}
-			if applied, err := s.SetSessionProvisionState(ctx, created.ID, tc.state, tc.cause, created.UpdatedAt.Add(time.Second)); err != nil || !applied {
+			if applied, err := s.SetSessionProvisionState(ctx, created.ID, tc.state, tc.cause, "", created.UpdatedAt.Add(time.Second)); err != nil || !applied {
 				t.Fatalf("publish provision state: %v, %v", applied, err)
 			}
 			published, ok, err := s.GetSession(ctx, created.ID)
@@ -2883,5 +2883,32 @@ func TestFillProjectRoleAgentsSkipsArchivedAndMissingProjects(t *testing.T) {
 	}
 	if row, changed, err := s.FillProjectRoleAgents(ctx, "nope", domain.HarnessClaudeCode); err != nil || changed || row.ID != "" {
 		t.Fatalf("missing fill: row=%+v changed=%v err=%v", row, changed, err)
+	}
+}
+
+func TestReviewThreadSideRoundTrips(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "mer")
+	r, _ := s.CreateSession(ctx, sampleRecord("mer"))
+	now := time.Now().UTC().Truncate(time.Second)
+	pr := domain.PullRequest{URL: "https://github.com/o/r/pull/1", SessionID: r.ID, Number: 1, UpdatedAt: now}
+	write := func(side string) string {
+		t.Helper()
+		if err := s.WriteSCMObservation(ctx, pr, nil, nil,
+			[]domain.PullRequestReviewThread{{ThreadID: "thread-1", Path: "a.go", Line: 3, Side: side, UpdatedAt: now}}, nil, ports.ReviewWriteReplace); err != nil {
+			t.Fatal(err)
+		}
+		threads, err := s.ListPRReviewThreads(ctx, pr.URL)
+		if err != nil || len(threads) != 1 {
+			t.Fatalf("threads = %+v, %v", threads, err)
+		}
+		return threads[0].Side
+	}
+	if got := write("LEFT"); got != "LEFT" {
+		t.Errorf("side = %q, want LEFT", got)
+	}
+	if got := write(""); got != "" {
+		t.Errorf("side after the next write = %q, want none", got)
 	}
 }

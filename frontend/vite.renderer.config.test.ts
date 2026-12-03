@@ -1,7 +1,8 @@
 // @vitest-environment node
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ARTIFACT_SNAPSHOT_SCHEME } from "./src/shared/artifact-snapshot";
-import { contentSecurityPolicy } from "./vite.renderer.config";
+import { contentSecurityPolicy, inlineScriptHashes } from "./vite.renderer.config";
 
 describe("packaged renderer CSP", () => {
 	it.each(["build", "serve"] as const)("allows media from the app, loopback preview and control-plane origins in %s", (mode) => {
@@ -53,6 +54,26 @@ describe("packaged renderer CSP", () => {
 			.split("; ")
 			.find((directive) => directive.startsWith("connect-src"));
 		expect(connectSrc?.split(" ")).toContain("data:");
+	});
+
+	it("hashes only inline scripts and adds them to script-src without unsafe-inline", () => {
+		const html = '<script type="module" src="/assets/main.js"></script><script>window.__boot=1;</script>';
+		const hashes = inlineScriptHashes(html);
+		expect(hashes).toHaveLength(1);
+		expect(hashes[0]).toMatch(/^'sha256-[A-Za-z0-9+/=]+'$/);
+
+		const scriptSrc = contentSecurityPolicy("build", hashes)
+			.split("; ")
+			.find((directive) => directive.startsWith("script-src "));
+		expect(scriptSrc).toBe(`script-src 'self' 'wasm-unsafe-eval' ${hashes[0]}`);
+		expect(scriptSrc).not.toContain("'unsafe-inline'");
+	});
+
+	it("hashes the inline startup theme script in index.html", () => {
+		const html = readFileSync(new URL("./index.html", import.meta.url), "utf8");
+		const hashes = inlineScriptHashes(html);
+		expect(hashes).toHaveLength(1);
+		expect(hashes[0]).toMatch(/^'sha256-[A-Za-z0-9+/=]+'$/);
 	});
 });
 

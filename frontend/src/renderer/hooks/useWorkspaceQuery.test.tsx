@@ -778,6 +778,7 @@ describe("useWorkspaceQuery", () => {
 			name: "cloud-app",
 			kind: "cloud",
 			path: "",
+			repo: "https://github.com/acme/cloud-app",
 			sessions: [],
 		});
 		expect(result.current.data?.[2]).toMatchObject({ id: "__standalone__", name: "Sessions" });
@@ -1260,5 +1261,10 @@ describe("toCloudWorkspace", () => {
 		const workspace = toCloudWorkspace(project({ repos: [{ url: "https://github.com/acme/web" }] }) as never, [], "org-1");
 		expect(workspace.cloudLayout).toBeUndefined();
 		expect(workspace.workspaceRepos).toBeUndefined();
+	});
+
+	it("keeps the main repository for the project's avatar, except on a standalone agent", () => {
+		expect(toCloudWorkspace(project({}) as never, [], "org-1").repo).toBe("https://github.com/acme/api");
+		expect(toCloudWorkspace({ ...project({}), repositoryUrl: "", standaloneAgent: true } as never, [], "org-1").repo).toBeUndefined();
 	});
 });
