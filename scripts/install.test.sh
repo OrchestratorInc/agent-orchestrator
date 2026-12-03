@@ -409,6 +409,17 @@ ln -s 'up/../../ESC' "$root/hop/resources/a/b/x"
 tar -czf "$root/hop.tar.gz" -C "$root/hop" resources
 if sh "$installer" --bundle "$root/hop.tar.gz" >"$root/hop.out" 2>&1; then fail "accepted a link that climbs after descending"; fi
 grep -q "link that points outside resources/" "$root/hop.out" || { cat "$root/hop.out"; fail "climb-after-descend message"; }
+# Names must be plain: a "." component would make resources/./l look one folder
+# deeper than it is, so its "../ESC" would pass the depth check yet resolve outside.
+python3 - "$root/dot.tar.gz" <<'PY'
+import sys, tarfile
+with tarfile.open(sys.argv[1], "w:gz") as t:
+    for name, kind, target in (("resources", tarfile.DIRTYPE, ""), ("resources/./l", tarfile.SYMTYPE, "../ESC")):
+        i = tarfile.TarInfo(name); i.type = kind; i.linkname = target; i.mode = 0o755
+        t.addfile(i)
+PY
+if sh "$installer" --bundle "$root/dot.tar.gz" >"$root/dot.out" 2>&1; then fail "accepted a link named through a . component"; fi
+grep -q "paths outside resources/" "$root/dot.out" || { cat "$root/dot.out"; fail "dot-component message"; }
 pass "links checked whole: spaced escape and hard link refused, spaced safe link accepted"
 
 # --version with only a "v" is refused like an empty one, in both spellings.

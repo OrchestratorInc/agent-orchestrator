@@ -256,9 +256,10 @@ if [ -n "$expected" ]; then
 fi
 
 # --- unpack ---------------------------------------------------------------
-# Only plain paths under resources/; no absolute paths and no "..".
+# Only plain paths under resources/: no absolute paths, and no ".", ".." or empty
+# components, so each name counts its real folder depth (the link check needs that).
 tar -tzf "$archive" > "$stage/list" || die "$asset is not a valid .tar.gz"
-if grep -Ev '^resources(/|$)' "$stage/list" | grep -q . || grep -Eq '(^|/)\.\.(/|$)' "$stage/list"; then
+if grep -Ev '^resources(/|$)' "$stage/list" | grep -q . || grep -Eq '(^|/)\.\.?(/|$)|//' "$stage/list"; then
 	die "$asset contains paths outside resources/; refusing to unpack it"
 fi
 # Links may only point inside resources/ (a link out, then a file through it, could
