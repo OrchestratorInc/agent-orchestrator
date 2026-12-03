@@ -3,6 +3,7 @@ package automation
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,12 +15,19 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
-// configSpawner records each launch request and stops the launch there, so a
-// claimed run is released back to pending.
-type configSpawner struct{ calls []ports.SpawnConfig }
+// configSpawner records each launch request and stops the launch there with
+// err (a plain, retryable error by default), so a claimed scheduled run is
+// released back to pending and a manual run fails.
+type configSpawner struct {
+	calls []ports.SpawnConfig
+	err   error
+}
 
 func (s *configSpawner) Spawn(_ context.Context, cfg ports.SpawnConfig) (domain.Session, int, int, error) {
 	s.calls = append(s.calls, cfg)
+	if s.err != nil {
+		return domain.Session{}, 0, 0, s.err
+	}
 	return domain.Session{}, 0, 0, errors.New("stop after recording the launch")
 }
 
@@ -175,7 +183,9 @@ func TestRunNowRefusesCalledUnknownAndArchived(t *testing.T) {
 }
 
 // A manual run waiting when a scheduled occurrence comes due is not failed as
-// superseded; it launches first, and the occurrence waits its turn.
+// superseded; it launches first. When that launch fails, the manual run ends
+// on its own error and the occurrence launches on the next pass instead of
+// being superseded or held back.
 func TestRunNowIsNotSupersededByScheduledOccurrence(t *testing.T) {
 	f := newRunNowFixture(t)
 	auto := f.createHourly(t, true) // next run 09:30
@@ -190,8 +200,8 @@ func TestRunNowIsNotSupersededByScheduledOccurrence(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("manual run ok=%v err=%v", ok, err)
 	}
-	if manual.Status != domain.AutomationRunPending || manual.ErrorMessage == "Superseded by a newer scheduled occurrence" {
-		t.Fatalf("manual run = %s %q, want it pending again after its released launch, not superseded", manual.Status, manual.ErrorMessage)
+	if manual.Status != domain.AutomationRunFailed || manual.ErrorMessage != "stop after recording the launch" {
+		t.Fatalf("manual run = %s %q, want it failed on its own launch error, not superseded", manual.Status, manual.ErrorMessage)
 	}
 	if len(f.spawner.calls) != 1 || f.spawner.calls[0].AutomationRunID == nil || *f.spawner.calls[0].AutomationRunID != run.ID {
 		t.Fatalf("launches = %+v, want the manual run launched first", f.spawner.calls)
@@ -200,9 +210,121 @@ func TestRunNowIsNotSupersededByScheduledOccurrence(t *testing.T) {
 	if err != nil || page.Total != 2 {
 		t.Fatalf("runs = %+v err=%v, want the manual run and the 09:30 occurrence", page, err)
 	}
+	var occurrence domain.AutomationRun
 	for _, r := range page.Items {
-		if r.Status != domain.AutomationRunPending {
-			t.Fatalf("run %s = %s %q, want both pending", r.ID, r.Status, r.ErrorMessage)
+		if r.ID != run.ID {
+			occurrence = r
 		}
+	}
+	if occurrence.Status != domain.AutomationRunPending || occurrence.Manual {
+		t.Fatalf("occurrence = %+v, want the 09:30 occurrence pending", occurrence)
+	}
+
+	_ = f.svc.Tick(f.ctx, f.now.Add(15*time.Second))
+	if len(f.spawner.calls) != 2 || f.spawner.calls[1].AutomationRunID == nil || *f.spawner.calls[1].AutomationRunID != occurrence.ID || f.spawner.calls[1].ManualStart {
+		t.Fatalf("launches = %+v, want the 09:30 occurrence launched next as a scheduled start", f.spawner.calls)
+	}
+	after, ok, err := f.store.GetAutomationRun(f.ctx, occurrence.ID)
+	if err != nil || !ok {
+		t.Fatalf("occurrence ok=%v err=%v", ok, err)
+	}
+	// A scheduled occurrence keeps retrying a retryable launch error.
+	if after.Status != domain.AutomationRunPending || after.AttemptCount != 1 {
+		t.Fatalf("occurrence after its launch = %s attempts=%d, want it released for a retry", after.Status, after.AttemptCount)
+	}
+}
+
+// A Run now ends on its first launch error, even one a schedule would retry,
+// so it neither retries every pass nor blocks the next Run now.
+func TestRunNowFailsOnFirstRetryableLaunchError(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"conflict", apierr.Conflict("AGENT_AUTH_REQUIRED", "The agent is installed but the project credential was rejected", nil), "The agent is installed but the project credential was rejected"},
+		{"internal", apierr.Internal("RUNTIME_CREATE_FAILED", "runtime create failed"), "runtime create failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRunNowFixture(t)
+			f.spawner.err = tc.err
+			auto := f.createHourly(t, false)
+			run, err := f.svc.RunNow(f.ctx, auto.ID)
+			if err != nil {
+				t.Fatalf("RunNow: %v", err)
+			}
+			if err := f.svc.Tick(f.ctx, *f.now); err == nil {
+				t.Fatal("Tick: want the launch error")
+			}
+			_ = f.svc.Tick(f.ctx, f.now.Add(15*time.Second))
+			if len(f.spawner.calls) != 1 {
+				t.Fatalf("launches = %d, want one attempt", len(f.spawner.calls))
+			}
+			got, ok, err := f.store.GetAutomationRun(f.ctx, run.ID)
+			if err != nil || !ok {
+				t.Fatalf("run ok=%v err=%v", ok, err)
+			}
+			if got.Status != domain.AutomationRunFailed || got.AttemptCount != 1 || got.FinishedAt == nil || !strings.Contains(got.ErrorMessage, tc.want) {
+				t.Fatalf("run = %s attempts=%d finished=%v %q, want failed after one attempt with %q", got.Status, got.AttemptCount, got.FinishedAt, got.ErrorMessage, tc.want)
+			}
+			if _, err := f.svc.RunNow(f.ctx, auto.ID); err != nil {
+				t.Fatalf("RunNow after the failed run = %v, want a new run", err)
+			}
+		})
+	}
+}
+
+// An earlier Run now whose agent exited, or whose session ended, no longer
+// holds the one-run slot on a paused automation, where no scheduled occurrence
+// comes due to release it. A run whose agent is still alive keeps it.
+func TestRunNowClosesAnEndedManualRun(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		activity   domain.ActivityState
+		terminated bool
+		wantStatus domain.AutomationRunStatus
+		wantError  string
+		wantQueued bool
+	}{
+		{"agent exited", domain.ActivityExited, false, domain.AutomationRunFailed, exitedBeforeDoneMessage, true},
+		{"session ended", domain.ActivityExited, true, domain.AutomationRunCompleted, "", true},
+		{"agent still idle", domain.ActivityIdle, false, domain.AutomationRunRunning, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRunNowFixture(t)
+			auto := f.createHourly(t, false)
+			first, err := f.svc.RunNow(f.ctx, auto.ID)
+			if err != nil {
+				t.Fatalf("RunNow: %v", err)
+			}
+			if _, ok, err := f.store.ClaimNextAutomationRun(f.ctx, *f.now, f.now.Add(time.Minute)); err != nil || !ok {
+				t.Fatalf("claim ok=%v err=%v", ok, err)
+			}
+			rec := domain.SessionRecord{ProjectID: "p1", Kind: domain.KindWorker, IsTerminated: tc.terminated, CreatedAt: *f.now, UpdatedAt: *f.now}
+			rec.Activity.State = tc.activity
+			session, err := f.store.CreateSession(f.ctx, rec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ok, err := f.store.MarkAutomationRunRunning(f.ctx, first.ID, session.ID, *f.now); err != nil || !ok {
+				t.Fatalf("mark running ok=%v err=%v", ok, err)
+			}
+
+			next, err := f.svc.RunNow(f.ctx, auto.ID)
+			if tc.wantQueued {
+				if err != nil || next.ID == first.ID || next.Status != domain.AutomationRunPending {
+					t.Fatalf("RunNow = %+v, %v, want a new pending run", next, err)
+				}
+			} else if apiErrorCode(err) != "AUTOMATION_RUN_IN_PROGRESS" {
+				t.Fatalf("RunNow = %v, want AUTOMATION_RUN_IN_PROGRESS while the agent is alive", err)
+			}
+			got, ok, err := f.store.GetAutomationRun(f.ctx, first.ID)
+			if err != nil || !ok {
+				t.Fatalf("first run ok=%v err=%v", ok, err)
+			}
+			if got.Status != tc.wantStatus || got.ErrorMessage != tc.wantError {
+				t.Fatalf("first run = %s %q, want %s %q", got.Status, got.ErrorMessage, tc.wantStatus, tc.wantError)
+			}
+		})
 	}
 }

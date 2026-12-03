@@ -179,6 +179,13 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 		// A paused project fails this occurrence rather than re-queueing it: the
 		// pause holds until a person starts a session or changes its settings.
 		permanent := errors.As(spawnErr, &apiError) && (apiError.Kind == apierr.KindInvalid || apiError.Kind == apierr.KindNotFound || apiError.Code == "AUTO_SPAWN_PAUSED")
+		// A Run now ends on its first launch error, which stays on the run: its
+		// failures never count toward the automatic-start pause and it is never
+		// superseded, so a retry would repeat every pass and hold back the
+		// schedule. Only a scheduler that is stopping hands it back.
+		if run.Manual && ctx.Err() == nil {
+			permanent = true
+		}
 		if permanent {
 			_, markErr := store.FailAutomationRun(context.WithoutCancel(ctx), run.ID, runError(spawnErr), now)
 			return errors.Join(spawnErr, markErr)

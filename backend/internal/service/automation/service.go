@@ -484,11 +484,22 @@ func (s *Service) RunNow(ctx context.Context, id domain.AutomationID) (domain.Au
 		return domain.AutomationRun{}, apierr.Invalid("AUTOMATION_RUN_NOW_UNSUPPORTED", "An automation that runs when called fills its prompt from each call, so it cannot be run now", nil)
 	}
 	now := s.clock().UTC()
-	run, inserted, err := store.InsertManualAutomationRun(ctx, domain.AutomationRun{
-		ID: domain.AutomationRunID("automation-run-" + s.newID()), AutomationID: id,
-		ScheduledFor: now, Status: domain.AutomationRunPending, CreatedAt: now, UpdatedAt: now,
-		Manual: true,
-	})
+	queue := func() (domain.AutomationRun, bool, error) {
+		return store.InsertManualAutomationRun(ctx, domain.AutomationRun{
+			ID: domain.AutomationRunID("automation-run-" + s.newID()), AutomationID: id,
+			ScheduledFor: now, Status: domain.AutomationRunPending, CreatedAt: now, UpdatedAt: now,
+			Manual: true,
+		})
+	}
+	run, inserted, err := queue()
+	if err == nil && !inserted {
+		// The open run may have ended without reporting done; close it, then
+		// queue again. Queueing again even when this call closed nothing covers
+		// a scheduler pass that settled the run in between.
+		if _, err = s.closeEndedManualRun(ctx, run, now); err == nil {
+			run, inserted, err = queue()
+		}
+	}
 	if err != nil {
 		return domain.AutomationRun{}, apierr.Internal("AUTOMATION_RUN_FAILED", "Failed to run automation")
 	}
@@ -499,6 +510,40 @@ func (s *Service) RunNow(ctx context.Context, id domain.AutomationID) (domain.Au
 	}
 	s.wake()
 	return run, nil
+}
+
+// exitedBeforeDoneMessage ends a Run now whose agent process exited without
+// reporting done.
+const exitedBeforeDoneMessage = "The agent exited before reporting done"
+
+// closeEndedManualRun ends an earlier Run now that is still running although
+// its session has ended, so it no longer holds the one-run-at-a-time slot. On
+// a paused automation no scheduled occurrence comes due to release it. A
+// terminated session settles the run as the scheduler would; an exited agent
+// fails it, as a newer occurrence fails a run whose agent exited. Scheduled
+// runs, and runs whose agent is still alive, are left alone.
+func (s *Service) closeEndedManualRun(ctx context.Context, run domain.AutomationRun, now time.Time) (bool, error) {
+	if !run.Manual || run.Status != domain.AutomationRunRunning || run.SessionID == nil {
+		return false, nil
+	}
+	store, err := s.schedulerStore()
+	if err != nil {
+		return false, err
+	}
+	session, found, err := store.GetSession(ctx, *run.SessionID)
+	if err != nil || !found {
+		return false, err
+	}
+	switch {
+	case session.IsTerminated && run.ErrorMessage == "":
+		return store.CompleteAutomationRun(ctx, run.ID, now)
+	case session.IsTerminated:
+		return store.FailAutomationRun(ctx, run.ID, run.ErrorMessage, now)
+	case session.Activity.State == domain.ActivityExited:
+		return store.FailAutomationRun(ctx, run.ID, exitedBeforeDoneMessage, now)
+	default:
+		return false, nil
+	}
 }
 
 // Runs returns one definition's newest-first durable run history.
