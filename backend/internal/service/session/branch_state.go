@@ -2,10 +2,9 @@ package session
 
 import (
 	"context"
-	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -42,8 +41,10 @@ type branchTarget struct {
 }
 
 // branchRemoteURLs is one repository's remote URLs by remote name, kept with
-// the stat of the config file they were read from.
+// every config file git read to answer, included files among them, and those
+// files' stats when they were read.
 type branchRemoteURLs struct {
+	files []string
 	stamp string
 	urls  map[string]string
 }
@@ -389,53 +390,75 @@ func prRemote(remotes map[string]string, pr domain.PullRequest) string {
 }
 
 // repoRemoteURLs reads a repository's remote URLs, reusing the last read while
-// its config file is unchanged so an idle pass starts no git process for it.
-// ok is false when git failed; an empty map with ok true means no remotes.
+// every config file behind it is unchanged, so an idle pass starts no git
+// process for it. ok is false when git failed; an empty map with ok true means
+// no remotes.
 func (s *Service) repoRemoteURLs(ctx context.Context, commonDir, root string) (urls map[string]string, ok bool) {
-	stamp := ""
-	if info, err := os.Stat(filepath.Join(commonDir, "config")); err == nil {
-		stamp = info.ModTime().String() + " " + strconv.FormatInt(info.Size(), 10)
-	}
-	if cached, hit := s.branchRemotes[commonDir]; hit && stamp != "" && cached.stamp == stamp {
+	if cached, hit := s.branchRemotes[commonDir]; hit && cached.stamp == configFilesStamp(cached.files) {
 		return cached.urls, true
 	}
-	urls, ok = readRemoteURLs(ctx, root)
+	urls, files, ok := readRemoteURLs(ctx, root)
 	if !ok {
 		// A failed read is not "no remotes": leave it uncached so the next
 		// pass asks again.
 		return nil, false
 	}
-	s.branchRemotes[commonDir] = branchRemoteURLs{stamp: stamp, urls: urls}
+	// The repository's own config is watched even when it sets nothing, so a
+	// remote or include added to it later is noticed.
+	if repoConfig := filepath.Clean(filepath.Join(commonDir, "config")); !slices.Contains(files, repoConfig) {
+		files = append(files, repoConfig)
+	}
+	sort.Strings(files)
+	s.branchRemotes[commonDir] = branchRemoteURLs{files: files, stamp: configFilesStamp(files), urls: urls}
 	return urls, true
 }
 
-// readRemoteURLs lists a repository's remote URLs by remote name. ok is false
-// when git failed, as distinct from the repository having no remote URLs.
-func readRemoteURLs(ctx context.Context, root string) (map[string]string, bool) {
-	// Run directly rather than through gitWorkspaceOutput: exit status 1 is an
-	// ordinary answer here, not a workspace read failure to report.
-	out, err := workspaceGitCommand(ctx, root, "config", "--get-regexp", `^remote\..*\.url$`).Output()
-	var exitErr *exec.ExitError
-	switch {
-	case err == nil:
-	case errors.As(err, &exitErr) && exitErr.ExitCode() == 1:
-		// No key matched: no remote has a URL.
-		return map[string]string{}, true
-	default:
-		return nil, false
-	}
-	urls := map[string]string{}
-	for _, line := range strings.Split(string(out), "\n") {
-		key, value, ok := strings.Cut(strings.TrimSpace(line), " ")
-		if !ok {
-			continue
+// configFilesStamp summarizes config files' stats; it changes when any file
+// is edited, created, or removed.
+func configFilesStamp(files []string) string {
+	var b strings.Builder
+	for _, file := range files {
+		b.WriteString(file)
+		if info, err := os.Stat(file); err == nil {
+			b.WriteString(" " + info.ModTime().String() + " " + strconv.FormatInt(info.Size(), 10))
+		} else {
+			b.WriteString(" absent")
 		}
-		name, ok := strings.CutSuffix(strings.TrimPrefix(key, "remote."), ".url")
-		if ok && name != "" {
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+// readRemoteURLs lists a repository's remote URLs by remote name, with every
+// config file git read for them, included files among them. ok is false when
+// git failed.
+func readRemoteURLs(ctx context.Context, root string) (urls map[string]string, files []string, ok bool) {
+	// Run directly rather than through gitWorkspaceOutput, whose failures are
+	// reported as workspace read errors; this one just retries next pass.
+	out, err := workspaceGitCommand(ctx, root, "config", "--list", "--show-origin", "-z").Output()
+	if err != nil {
+		return nil, nil, false
+	}
+	urls = map[string]string{}
+	seen := map[string]bool{}
+	// Entries alternate: "file:<path>", then "<key>\n<value>".
+	fields := strings.Split(string(out), "\x00")
+	for i := 0; i+1 < len(fields); i += 2 {
+		if path, isFile := strings.CutPrefix(fields[i], "file:"); isFile && path != "" {
+			if !filepath.IsAbs(path) {
+				path = filepath.Join(root, path)
+			}
+			if path = filepath.Clean(path); !seen[path] {
+				seen[path] = true
+				files = append(files, path)
+			}
+		}
+		key, value, _ := strings.Cut(fields[i+1], "\n")
+		if name, isURL := strings.CutSuffix(strings.TrimPrefix(key, "remote."), ".url"); isURL && strings.HasPrefix(key, "remote.") && name != "" {
 			urls[name] = strings.TrimSpace(value)
 		}
 	}
-	return urls, true
+	return urls, files, true
 }
 
 // prBranchBase is the tip of the PR's target branch: the provider's base

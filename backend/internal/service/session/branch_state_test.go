@@ -654,7 +654,7 @@ func failGitConfigReads(t *testing.T) (restore func()) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	script := "#!/bin/sh\nfor arg in \"$@\"; do [ \"$arg\" = --get-regexp ] && exit 128; done\nexec '" + realGit + "' \"$@\"\n"
+	script := "#!/bin/sh\nfor arg in \"$@\"; do [ \"$arg\" = --show-origin ] && exit 128; done\nexec '" + realGit + "' \"$@\"\n"
 	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -697,5 +697,47 @@ func TestReconcileBranchStateKeepsFactsWhenTheRemoteReadFails(t *testing.T) {
 	restore()
 	if got := reconcileWith(t, svc, st, "ao-1"); got == nil || got.BaseRef != "upstream/main" || got.Behind != 1 {
 		t.Fatalf("after the read recovers: branch state = %+v, want 1 behind upstream/main", got)
+	}
+}
+
+// Git answers the remote query from included config files too, so an edit to
+// one must refresh the cached remotes, while an unchanged set stays a cache
+// hit that starts no git process.
+func TestRepoRemoteURLsFollowsIncludedConfig(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("counts git through a shell wrapper")
+	}
+	repo := newWorkspaceRepo(t)
+	commonDir := filepath.Join(repo, ".git")
+	included := filepath.Join(t.TempDir(), "remotes.cfg")
+	writeIncluded := func(url string) {
+		t.Helper()
+		if err := os.WriteFile(included, []byte("[remote \"upstream\"]\n\turl = "+url+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeIncluded("https://github.com/acme/app.git")
+	runGit(t, repo, "config", "include.path", included)
+	svc := &Service{branchRemotes: map[string]branchRemoteURLs{}}
+	gitCalls := countGitCalls(t)
+	read := func() (string, int) {
+		t.Helper()
+		before := gitCalls()
+		urls, ok := svc.repoRemoteURLs(context.Background(), commonDir, repo)
+		if !ok {
+			t.Fatal("remote read failed")
+		}
+		return urls["upstream"], gitCalls() - before
+	}
+
+	if url, _ := read(); url != "https://github.com/acme/app.git" {
+		t.Fatalf("upstream = %q, want the included URL", url)
+	}
+	if _, calls := read(); calls != 0 {
+		t.Fatalf("unchanged config ran %d git processes, want a cache hit", calls)
+	}
+	writeIncluded("https://github.com/someone-else/app.git")
+	if url, _ := read(); url != "https://github.com/someone-else/app.git" {
+		t.Fatalf("after editing the included file: upstream = %q, want the new URL", url)
 	}
 }
