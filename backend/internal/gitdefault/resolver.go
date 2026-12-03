@@ -308,7 +308,7 @@ func (r *Resolver) liveRemoteHeadWithAuth(ctx, remoteCtx context.Context, repo, 
 	if err == nil {
 		return branch, nil, nil
 	}
-	if remoteCtx.Err() != nil || gitCause(err) != errid.CauseNotSignedIn {
+	if remoteCtx.Err() != nil || !gitAuthFailed(err) {
 		return "", nil, err
 	}
 	if !r.isGitHubHTTPSRemote(ctx, repo, remote) || !r.hasGH() {
@@ -557,7 +557,37 @@ func runCommand(ctx context.Context, binary string, args ...string) ([]byte, err
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=Never")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return out, fmt.Errorf("%s %s: %w: %s", binary, strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+		return out, commandError{command: binary + " " + strings.Join(args, " "), output: strings.TrimSpace(string(out)), err: err}
 	}
 	return out, nil
+}
+
+// commandError is a failed git command. Its text names the command and its
+// arguments, so git's own words are kept apart in output.
+type commandError struct {
+	command, output string
+	err             error
+}
+
+func (e commandError) Error() string { return fmt.Sprintf("%s: %v: %s", e.command, e.err, e.output) }
+func (e commandError) Unwrap() error { return e.err }
+
+// gitAuthFailed reports whether git failed because it had no usable
+// credentials and could not ask for them. It reads git's own output only: the
+// command line can hold a repository path that looks like a message.
+func gitAuthFailed(err error) bool {
+	var command commandError
+	if !errors.As(err, &command) {
+		return false
+	}
+	text := strings.ToLower(command.output)
+	for _, fragment := range []string{
+		"authentication failed", "could not read username", "could not read password", "permission denied (publickey)",
+		"terminal prompts disabled", "invalid username or password", "host key verification failed",
+	} {
+		if strings.Contains(text, fragment) {
+			return true
+		}
+	}
+	return false
 }
