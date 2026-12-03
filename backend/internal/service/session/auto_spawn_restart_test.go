@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"testing"
@@ -94,6 +95,34 @@ func TestAutoSpawnPauseSurvivesDaemonRestart(t *testing.T) {
 	svc = lab.daemon()
 	if err := lab.start(t, svc); spawnCode(err) != "AUTO_SPAWN_PAUSED" || lab.attempts != autoSpawnFailureLimit+1 {
 		t.Fatalf("after a second restart = %v after %d attempts, want paused", err, lab.attempts)
+	}
+}
+
+// The desktop keys a pause's acknowledgement on the served pausedAt, so a
+// restart must serve exactly the value it served before, even when the clock
+// has finer precision than the store.
+func TestAutoSpawnPauseIsServedIdenticallyAfterRestart(t *testing.T) {
+	lab := newRestartLab(t)
+	lab.now = lab.now.Add(123456789 * time.Nanosecond)
+	svc := lab.daemon()
+	for i := 0; i < autoSpawnFailureLimit; i++ {
+		_ = lab.start(t, svc)
+	}
+	served := func(svc *Service) string {
+		t.Helper()
+		pauses := svc.AutoSpawnPauses(t.Context(), lab.project(t))
+		if len(pauses) != 1 {
+			t.Fatalf("pauses = %+v, want one", pauses)
+		}
+		body, err := json.Marshal(pauses)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(body)
+	}
+	before := served(svc)
+	if after := served(lab.daemon()); after != before {
+		t.Fatalf("pause served after a restart = %s, want the one served before it: %s", after, before)
 	}
 }
 

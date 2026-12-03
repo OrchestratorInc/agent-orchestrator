@@ -43,6 +43,14 @@ const autoSpawnStaleAfter = 24 * time.Hour
 // daemon's shutdown, so a start that shutdown cancels still clears its row.
 const autoSpawnStoreTimeout = 5 * time.Second
 
+// autoSpawnTime is now at the store's precision. The breaker stamps and
+// compares only this, so a failure or pause read back after a restart is the
+// same instant the daemon served before it: the desktop keys a pause's
+// acknowledgement on its pausedAt.
+func autoSpawnTime(now time.Time) time.Time {
+	return now.Truncate(time.Millisecond)
+}
+
 // automaticSpawn reports a start no person asked for just now: tracker intake
 // (CreatedBy automation) or a schedule occurrence (AutomationRunID). Manual
 // starts from the desktop, CLI or mobile, and agents running `ao spawn`, are
@@ -226,6 +234,7 @@ func autoSpawnAttemptFrom(ctx context.Context) *autoSpawnAttempt {
 
 // begin admits an attempt, or refuses an automatic one with the pause in force.
 func (b *autoSpawnBreaker) begin(key autoSpawnKey, settings string, automatic bool, now time.Time) (*autoSpawnAttempt, *domain.AutoSpawnPause) {
+	now = autoSpawnTime(now)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.load(now)
@@ -265,6 +274,7 @@ func (b *autoSpawnBreaker) finish(attempt *autoSpawnAttempt, code, message strin
 	if attempt == nil {
 		return false
 	}
+	now = autoSpawnTime(now)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if attempt.settled {
@@ -314,6 +324,7 @@ func (b *autoSpawnBreaker) finish(attempt *autoSpawnAttempt, code, message strin
 
 // pauses lists the pauses in force for a project.
 func (b *autoSpawnBreaker) pauses(project domain.ProjectID, settings string, now time.Time) []domain.AutoSpawnPause {
+	now = autoSpawnTime(now)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.load(now)
