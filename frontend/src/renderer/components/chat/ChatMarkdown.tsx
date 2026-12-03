@@ -57,7 +57,7 @@ import { pageHidden } from "../../lib/page-hidden";
 import { ChatEntrance, isChatQuiet } from "./chat-entrance";
 import { createDollarDelimiters, isInlineMath, remarkMath } from "../../lib/remark-math";
 import { useUiStore } from "../../stores/ui-store";
-import { artifactLinkForPath, artifactLinkForTarget, findSessionLinks, hasArtifactDirectorySegment, isAoLink, isSessionLink, remarkSessionLinks, sessionArtifactPath } from "../../lib/session-links";
+import { artifactLinkForPath, artifactLinkForTarget, findSessionLinks, hasArtifactDirectorySegment, isAoLink, isSessionLink, parseSessionLink, remarkSessionLinks, sessionArtifactPath } from "../../lib/session-links";
 import { useSessionLinkSource } from "../../lib/use-session-link-navigation";
 import type { WorkspaceSummary } from "../../types/workspace";
 import {
@@ -89,6 +89,7 @@ import { ChatFileIcon, FileChip } from "./ChatFileIcon";
 import { LinkSiteChipContent, LinkSiteIcon, linkSiteLabel } from "./LinkSiteChip";
 import { ChatImage, ChatImageGallery, ChatImageLinkScope, isImageOnlyParagraph } from "./ChatImage";
 import { AOMascot } from "../AOMascot";
+import { ProviderMark } from "./ProviderMark";
 import "./code-theme.css";
 import { MOTION_MS } from "@/lib/motion";
 
@@ -574,6 +575,27 @@ export function InlineLinkFavicon({ href }: { href: string }) {
 	);
 }
 
+/**
+ * A session chip's mark: the logo of the agent that session runs (Claude, Codex…),
+ * or Orchestrator's mark while the chat does not know the session.
+ */
+function SessionChipMark({ href }: { href: string }) {
+	const workspaces = useChatLinkWorkspaces();
+	const provider = useMemo(() => {
+		const target = parseSessionLink(href);
+		if (!target) return undefined;
+		for (const workspace of workspaces) {
+			if (workspace.id !== target.projectId) continue;
+			const session = workspace.sessions.find((candidate) => candidate.id === target.sessionId);
+			if (session) return session.provider;
+		}
+		return undefined;
+	}, [href, workspaces]);
+	return provider
+		? <ProviderMark provider={provider} className="size-3.5! self-center" />
+		: <AOMascot className="size-3.5 shrink-0 self-center" />;
+}
+
 /** Whether a link's text is just its address (`https://a.com/x`, `a.com/x/`), not words of its own. */
 function isBareLinkText(href: string, text: string): boolean {
 	const bare = (value: string) => value.trim().replace(/^https?:\/\//i, "").replace(/\/$/, "").toLowerCase();
@@ -688,7 +710,7 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 				<LinkSiteChipContent url={href} />
 			) : sessionChip ? (
 				<>
-					<AOMascot className="size-3.5 shrink-0 self-center" />
+					<SessionChipMark href={href!} />
 					<span data-session-chip="">{children}</span>
 				</>
 			) : artifactName ? (

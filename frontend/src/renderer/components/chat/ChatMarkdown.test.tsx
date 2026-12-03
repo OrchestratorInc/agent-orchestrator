@@ -24,7 +24,7 @@ vi.mock("../SessionLinkPreviewCard", () => ({
 	},
 }));
 
-const linkSource = vi.hoisted(() => ({ reads: 0, workspaces: [] as Array<{ id: string; sessions: Array<{ id: string; title?: string; artifactFiles?: Array<{ path: string }> }> }> }));
+const linkSource = vi.hoisted(() => ({ reads: 0, workspaces: [] as Array<{ id: string; sessions: Array<{ id: string; title?: string; provider?: string; artifactFiles?: Array<{ path: string }> }> }> }));
 // Like the real source, this reads through the query client, so a render
 // without one fails here as it would in the app.
 vi.mock("../../lib/use-session-link-navigation", async () => {
@@ -555,6 +555,20 @@ describe("ChatMarkdown", () => {
 		await screen.findByTestId("session-link-preview");
 		await userEvent.click(link);
 		expect(open).toHaveBeenCalledWith("ao://sessions/project/worker-94");
+	});
+
+	it("marks a session's chip with its agent's logo, and Orchestrator's while the session is unknown", () => {
+		linkSource.workspaces = [{ id: "project", sessions: [{ id: "worker-94", title: "Trace session sharing", provider: "codex" }] }];
+		renderWithSessionLinkHandler("Ask [the worker](ao://sessions/project/worker-94) or [another](ao://sessions/project/worker-999).", vi.fn());
+		const [known, unknown] = screen.getAllByRole("link");
+		expect(known).toHaveAttribute("data-chat-chip", "");
+		expect(known).toHaveTextContent(/^the worker$/);
+		// Orchestrator's mascot is the fallback, not the mark of a session the chat knows.
+		// The agent's logo, not Orchestrator's mascot, which stays the fallback.
+		const mark = (link: HTMLElement) => link.querySelector("img")?.getAttribute("src");
+		expect(mark(known)).toBeTruthy();
+		expect(mark(unknown)).toBeTruthy();
+		expect(mark(known)).not.toBe(mark(unknown));
 	});
 
 	it("names an inline session ID while streaming, as once settled", () => {
