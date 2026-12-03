@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import type { ApprovalDecision, PendingApproval } from "../../lib/approvals";
 import { cn } from "../../lib/utils";
@@ -10,6 +10,36 @@ import { ApprovalAllowButton, allowSiteLabel, siteHost } from "./ApprovalAllowBu
 export function approvalTimeLeft(expiresAt: string, now: number): string {
 	const seconds = Math.max(0, Math.ceil((Date.parse(expiresAt) - now) / 1000));
 	return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+/**
+ * Whether the action row has to fold "Always allow on <site>" into the Allow
+ * menu to stay on one line. It folds only when the full row would wrap, and
+ * unfolds once the row has the width it needed, so a resize never flickers.
+ */
+function useFoldedRow(enabled: boolean) {
+	const ref = useRef<HTMLDivElement>(null);
+	const [needed, setNeeded] = useState<number | null>(null);
+	useLayoutEffect(() => {
+		const row = ref.current;
+		if (!row || !enabled) return;
+		const check = () => {
+			const width = row.clientWidth;
+			if (needed !== null) {
+				if (width >= needed) setNeeded(null);
+				return;
+			}
+			const items = Array.from(row.children) as HTMLElement[];
+			if (items.length < 2 || items.every((item) => item.offsetTop === items[0]!.offsetTop)) return;
+			const gap = parseFloat(getComputedStyle(row).columnGap) || 0;
+			setNeeded(items.reduce((sum, item) => sum + item.offsetWidth, 0) + gap * (items.length - 1));
+		};
+		check();
+		const observer = new ResizeObserver(check);
+		observer.observe(row);
+		return () => observer.disconnect();
+	}, [enabled, needed]);
+	return { ref, folded: enabled && needed !== null };
 }
 
 export function useNow(intervalMs = 1000): number {
@@ -52,6 +82,7 @@ export function ApprovalPrompt({
 	const { t } = useTranslation();
 	const now = useNow();
 	const ref = useRef<HTMLDivElement>(null);
+	const row = useFoldedRow(offersSiteRule(request));
 	const categoryKey = `approvals.category.${request.category}` as const;
 	const category = t(categoryKey as "approvals.category.payment", { defaultValue: request.category });
 	const label = request.kind === "credential-use" ? t("approvals.credentialLabel") : t("approvals.label");
@@ -141,19 +172,19 @@ export function ApprovalPrompt({
 						{more > 0 ? <span className="text-caption text-passive">{t("approvals.more", { count: more })}</span> : null}
 					</div>
 				) : null}
-				<div className="flex flex-wrap justify-end gap-1.5">
+				<div ref={row.ref} className="flex min-w-0 flex-1 flex-wrap justify-end gap-1.5">
 					<Button type="button" variant="secondary" size="sm" disabled={busy} onClick={() => onDecide("deny")}>
 						{t("approvals.deny")}
 						<kbd className="rounded-full bg-foreground/10 px-1.5 py-0.5 font-sans text-caption leading-none text-muted-foreground">
 							Esc
 						</kbd>
 					</Button>
-					{offersSiteRule(request) ? (
+					{offersSiteRule(request) && !row.folded ? (
 						<Button type="button" variant="ghost" size="sm" disabled={busy} data-approval-allow="" onClick={() => onDecide("allow-site")}>
 							{allowSiteLabel(t, request.category, siteHost(request.site))}
 						</Button>
 					) : null}
-					<ApprovalAllowButton request={request} onDecide={onDecide} busy={busy} siteRuleInMenu={false} />
+					<ApprovalAllowButton request={request} onDecide={onDecide} busy={busy} siteRuleInMenu={row.folded} />
 				</div>
 			</div>
 		</div>

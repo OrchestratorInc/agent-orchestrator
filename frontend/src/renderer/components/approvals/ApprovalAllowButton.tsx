@@ -48,6 +48,7 @@ export function ApprovalAllowButton({
 	pill = false,
 	siteRuleInMenu = true,
 	always = false,
+	className,
 }: {
 	request: PendingApproval;
 	onDecide: (decision: ApprovalDecision) => void;
@@ -58,6 +59,8 @@ export function ApprovalAllowButton({
 	siteRuleInMenu?: boolean;
 	/** The caller's "always allow" box is ticked: the button saves the site rule. */
 	always?: boolean;
+	/** Extra classes for the Allow button itself (the notice card keeps its min width). */
+	className?: string;
 }) {
 	const { t } = useTranslation();
 	const siteRule = siteRuleInMenu && offersSiteRule(request);
@@ -76,7 +79,7 @@ export function ApprovalAllowButton({
 				type="button"
 				variant={variant}
 				size="sm"
-				className="rounded-none"
+				className={cn("rounded-none", className)}
 				disabled={busy}
 				data-approval-allow=""
 				onClick={() => onDecide(always ? "allow-site" : "allow-once")}
@@ -100,8 +103,8 @@ export function ApprovalAllowButton({
 					</DropdownMenuTrigger>
 					<DropdownMenuContent
 						align="end"
-						side="top"
-						className="w-72"
+						side="bottom"
+						className="min-w-52 max-w-72"
 						// Escape closes the menu, not the prompt (which would deny).
 						onEscapeKeyDown={(event) => event.stopPropagation()}
 					>
@@ -118,7 +121,7 @@ export function ApprovalAllowButton({
 									{MODES.map((option) => (
 										<DropdownMenuRadioItem key={option} value={option} disabled={busy || !mode} className="items-start">
 											<span className="flex min-w-0 flex-col">
-												<span>{t(`approvals.mode.${option}`)}</span>
+												<span>{t(`approvals.sessionMode.option.${option}`)}</span>
 												<span className="text-caption leading-snug text-muted-foreground">
 													{t(`approvals.sessionMode.${option}`)}
 												</span>

@@ -152,7 +152,7 @@ export function ApprovalNoticeCard({
 						{t("approvals.preview")}
 					</Button>
 				) : null}
-				<ApprovalAllowButton request={request} onDecide={onDecide} busy={busy} variant="primary" siteRuleInMenu={false} always={always} />
+				<ApprovalAllowButton request={request} onDecide={onDecide} busy={busy} variant="primary" siteRuleInMenu={false} always={always} className="min-w-20" />
 			</div>
 		</div>
 	);
