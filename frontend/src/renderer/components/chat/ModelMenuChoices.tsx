@@ -255,6 +255,16 @@ export function ModelMenuChoices<T extends { id: string; label: string }>({
 							)?.click();
 							return;
 						}
+						if (
+							!search
+							&& onBrowseStep
+							&& (event.key === "ArrowLeft" || event.key === "ArrowRight")
+							&& !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
+						) {
+							event.preventDefault();
+							onBrowseStep(event.key === "ArrowRight" ? 1 : -1);
+							return;
+						}
 						if (event.key === "ArrowDown" && !normalizedQuery && focusHeader()) {
 							event.preventDefault();
 							return;

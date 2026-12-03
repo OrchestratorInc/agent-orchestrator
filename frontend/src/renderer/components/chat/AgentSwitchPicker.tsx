@@ -693,6 +693,17 @@ export function AgentModelPicker({
 			    window too short for it still shrinks the list, which then scrolls. */}
 			<OptionMenuContent align="start" side={terminal ? "right" : "top"} steady
 				className="chat-settings-menu w-64 max-h-(--radix-dropdown-menu-content-available-height)! text-label!"
+				onKeyDown={(event) => {
+					if (
+						event.target === event.currentTarget
+						&& (event.key === "ArrowLeft" || event.key === "ArrowRight")
+						&& !event.nativeEvent.isComposing
+						&& !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
+					) {
+						event.preventDefault();
+						stepAgent(event.key === "ArrowRight" ? 1 : -1);
+					}
+				}}
 				onCloseAutoFocus={(event) => {
 					management.onCloseAutoFocus(event);
 					if (!event.defaultPrevented) onCloseAutoFocus?.(event);

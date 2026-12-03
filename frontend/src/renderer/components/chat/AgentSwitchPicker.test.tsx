@@ -539,6 +539,50 @@ describe("AgentModelPicker", () => {
 		expect(await screen.findByRole("menuitemradio", { name: /Gemini 3 Pro/ })).toHaveFocus();
 	});
 
+	it("switches agents with Left and Right immediately after opening the picker and from an empty search box", async () => {
+		const user = userEvent.setup();
+		hostSettings.value = { chatHarnesses: ["claude-code", "codex", "agy"] };
+		function StatefulPicker() {
+			const [pending, setPending] = useState<PendingAgentSwitch | undefined>(undefined);
+			return (
+				<QueryClientProvider client={new QueryClient()}>
+					<AgentModelPicker
+						currentHarness="claude-code"
+						current={{
+							models: [{ id: "opus", label: "Opus" }],
+							modelId: "opus",
+							modelLabel: "Opus",
+							onPickModel: vi.fn(),
+							efforts: [],
+							onPickEffort: vi.fn(),
+						}}
+						agentSwitch={{ projectId: "p", pending, onPendingChange: setPending }}
+					/>
+				</QueryClientProvider>
+			);
+		}
+		render(<StatefulPicker />);
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+		// Right immediately after opening (without arrowing down first) switches from Claude Code to Codex.
+		await user.keyboard("{ArrowRight}");
+		expect(screen.getByRole("radio", { name: "Codex" })).toHaveAttribute("aria-checked", "true");
+		await user.keyboard("{ArrowLeft}");
+		expect(screen.getByRole("radio", { name: "Claude Code" })).toHaveAttribute("aria-checked", "true");
+
+		// When the search input is focused and empty, Right/Left also switches agents.
+		const search = screen.getByPlaceholderText("Search agents and models");
+		act(() => search.focus());
+		await user.keyboard("{ArrowRight}");
+		expect(screen.getByRole("radio", { name: "Codex" })).toHaveAttribute("aria-checked", "true");
+		expect(search).toHaveFocus();
+
+		// Once text is typed into search, Left/Right moves the caret instead of switching agents.
+		await user.type(search, "gpt");
+		await user.keyboard("{ArrowLeft}");
+		await user.clear(search);
+		expect(screen.getByRole("radio", { name: "Codex" })).toHaveAttribute("aria-checked", "true");
+	});
+
 	it("does not switch agents on Left/Right while searching or when focused on the footer's Effort submenu", async () => {
 		const user = userEvent.setup();
 		const { onPendingChange } = open();
