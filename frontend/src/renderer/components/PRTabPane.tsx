@@ -8,7 +8,7 @@ import { usePRNoChecksClock } from "../hooks/usePRNoChecksClock";
 import { usePRStack } from "../hooks/usePRStack";
 import { useSessionScmSummary, type SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { formatTimeCompact } from "../lib/format-time";
-import { prBrowserUrl, prCanMerge, prChecksUrl, prHasNoChecks, prMergeQueueEntry, prMergeRoute, prReviewers, prSummaryBlockReason, sessionPRDisplaySummaries, type PRReviewer } from "../lib/pr-display";
+import { prBrowserUrl, prCanMerge, prChecksUrl, prDetailsStatus, prDetailsStatusMessage, prHasNoChecks, prMergeQueueEntry, prMergeRoute, prReviewers, prSummaryBlockReason, sessionPRDisplaySummaries, type PRDetailsStatus, type PRReviewer } from "../lib/pr-display";
 import { stackBlocker, stackLayersToLand } from "../lib/pr-stack";
 import type { PRTabSection } from "../lib/pr-tabs";
 import { cn } from "../lib/utils";
@@ -26,9 +26,13 @@ import { TabCloseButton, TerminalTabFrame } from "./TerminalTabFrame";
 import { Skeleton } from "./ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
 
-/** The session's PR with this URL, as the inspector's card shows it. */
+/**
+ * The session's PR with this URL, as the inspector's card shows it. An AO Cloud
+ * session reads its PRs from the control plane, as the inspector does; without
+ * that its tab would only have the session's bare PR facts.
+ */
 export function useSessionPR(session: WorkspaceSession | undefined, url: string, hostId?: string): SessionPRSummary | undefined {
-	const query = useSessionScmSummary(session?.id, Boolean(session) && !session?.cloud, undefined, false, hostId);
+	const query = useSessionScmSummary(session?.id, Boolean(session), session?.cloud?.orgId, session?.cloud ? session.autoInjectCI === true : false, hostId);
 	if (!session) return undefined;
 	return sessionPRDisplaySummaries(session, query.data?.prs).find((pr) => pr.url === url);
 }
@@ -138,6 +142,10 @@ function PRTabSide({ detailsFailed, hostId, pr, session, sidebar = false }: { de
 	const stack = usePRStack(pr, hostId, !session.cloud).data;
 	const stackSection = usePRStackSection(pr, session, stack);
 	const loaded = Boolean(pr.detailsObservedAt);
+	// Details that are not coming say so; only a read still on its way is a shape.
+	const detailsStatus = prDetailsStatus(pr, { cloud: Boolean(session.cloud), failed: detailsFailed });
+	const notLoaded = (status: PRDetailsStatus | undefined) =>
+		status === "pending" || status === undefined ? <SideLoading /> : <SideEmpty>{t(prDetailsStatusMessage[status])}</SideEmpty>;
 	const reviewers = prReviewers(pr);
 	const checks = sortedChecks(pr.ci.checks ?? []);
 	const hiddenChecks = checks.length - PR_TAB_CHECKS_SHOWN;
@@ -184,7 +192,7 @@ function PRTabSide({ detailsFailed, hostId, pr, session, sidebar = false }: { de
 							);
 						})}
 					</ul>
-				) : loaded ? <SideEmpty>{t("pr.tab.noReviewers")}</SideEmpty> : detailsFailed ? <SideEmpty>{t("pr.description.unavailable")}</SideEmpty> : <SideLoading />}
+				) : loaded ? <SideEmpty>{t("pr.tab.noReviewers")}</SideEmpty> : notLoaded(detailsStatus)}
 			</SideGroup>
 			<SideGroup label={t("pr.tab.checks")} note={checksNote}>
 				{checks.length > 0 ? (
@@ -205,7 +213,7 @@ function PRTabSide({ detailsFailed, hostId, pr, session, sidebar = false }: { de
 							</li>
 						) : null}
 					</ul>
-				) : loaded ? <SideEmpty>{t("pr.tab.noChecks")}</SideEmpty> : detailsFailed ? <SideEmpty>{t("pr.description.unavailable")}</SideEmpty> : <SideLoading />}
+				) : loaded ? <SideEmpty>{t("pr.tab.noChecks")}</SideEmpty> : notLoaded(detailsStatus)}
 			</SideGroup>
 			{merge ? (
 				<SideGroup>
@@ -370,7 +378,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 					</div>
 					<div className={cn("min-w-0", sidebar ? "py-4" : "py-5")} ref={bodyRef}>
 						<TabsContent className="min-w-0 data-[state=inactive]:hidden" forceMount value="summary">
-							<PRDescriptionBody cloud={false} detailsFailed={detailsFailed} pr={pr} />
+							<PRDescriptionBody cloud={Boolean(session.cloud)} detailsFailed={detailsFailed} pr={pr} />
 						</TabsContent>
 						<TabsContent className="min-w-0 data-[state=inactive]:hidden" forceMount value="comments">
 							<PRComments detailsFailed={detailsFailed} hostId={hostId} onViewInDiff={onViewInDiff} pr={pr} session={session} />

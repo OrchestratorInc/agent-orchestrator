@@ -10,6 +10,8 @@ import {
 	prCardPresentation,
 	prChecksTally,
 	prCheckedOut,
+	prDetailsStatus,
+	prDetailsStatusMessage,
 	prDiffSummary,
 	prHasNoChecks,
 	prMergeRoute,
@@ -1455,5 +1457,30 @@ describe("prDisplayTitle", () => {
 		expect(prDisplayTitle("fix!: stop the crash")).toBe("Stop the crash");
 		expect(prDisplayTitle("  Add floating quick details panel ")).toBe("Add floating quick details panel");
 		expect(prDisplayTitle("feature: not a conventional type")).toBe("feature: not a conventional type");
+	});
+});
+
+describe("prDetailsStatus", () => {
+	it("says nothing once details are stored", () => {
+		expect(prDetailsStatus(summary({ detailsObservedAt: "2026-06-16T00:00:00Z" }), { cloud: true, failed: true })).toBeUndefined();
+	});
+
+	it("waits for a local GitHub PR's details, and says so once their reads failed", () => {
+		expect(prDetailsStatus(summary(), { cloud: false })).toBe("pending");
+		expect(prDetailsStatus(summary(), { cloud: false, failed: true })).toBe("unavailable");
+	});
+
+	// Only the local daemon reads details, and only from GitHub: elsewhere they never come.
+	it("doesn't wait for details that never come to an AO Cloud session or another provider", () => {
+		expect(prDetailsStatus(summary(), { cloud: true })).toBe("unsupported");
+		expect(prDetailsStatus(summary({ provider: "gitlab" }), { cloud: false })).toBe("unsupported");
+	});
+
+	it("names a sentence for every status", () => {
+		expect(prDetailsStatusMessage).toEqual({
+			pending: "pr.description.pending",
+			unavailable: "pr.description.unavailable",
+			unsupported: "pr.description.unsupported",
+		});
 	});
 });
