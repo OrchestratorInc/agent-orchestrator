@@ -327,7 +327,9 @@ func reviewerPermissions(taskPromptRoot string) []permissionRule {
 	for _, resource := range []string{
 		// Every other gh api short option, which also covers clusters such
 		// as -iXPOST, and the long options that write, add headers, or
-		// change the host. Matching ignores case, so -f also covers -F.
+		// change the host. Matching can be case-sensitive, so the uppercase
+		// short options have their own rules.
+		"gh api * -F*", "gh api * -H*", "gh api * -X*",
 		"gh api * -f*", "gh api * -h*", "gh api * -i*", "gh api * -p*", "gh api * -t*", "gh api * -x*",
 		"gh api * --cache*", "gh api * --field*", "gh api * --header*", "gh api * --hostname*",
 		"gh api * --input*", "gh api * --method*", "gh api * --raw-field*", "gh api * --verbose*",
