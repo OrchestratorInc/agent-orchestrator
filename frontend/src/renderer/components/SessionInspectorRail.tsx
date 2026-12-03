@@ -189,8 +189,13 @@ export function SessionInspectorRail({
 	const springRef = useRef<{ gap: SpringState; reveal: SpringState } | null>(null);
 	// Interface v2's sidebars sweep on the quicker shell spring; the classic
 	// layout keeps its own. Read per frame, so a flip mid-sweep doesn't restart it.
-	const springConfigRef = useRef<typeof SHELL_SPRING | typeof CLASSIC_INSPECTOR_SPRING>(SHELL_SPRING);
-	springConfigRef.current = useUiStore(newDesktopUiEnabled) ? SHELL_SPRING : CLASSIC_INSPECTOR_SPRING;
+	// Written on commit, not during render, so a discarded render can't leave the
+	// ref on a mode the layout never showed.
+	const sweepSpring = useUiStore(newDesktopUiEnabled) ? SHELL_SPRING : CLASSIC_INSPECTOR_SPRING;
+	const springConfigRef = useRef<typeof SHELL_SPRING | typeof CLASSIC_INSPECTOR_SPRING>(sweepSpring);
+	useLayoutEffect(() => {
+		springConfigRef.current = sweepSpring;
+	}, [sweepSpring]);
 	const restOpenRef = useRef(isOpen);
 	useLayoutEffect(() => {
 		const gap = gapRef.current;
