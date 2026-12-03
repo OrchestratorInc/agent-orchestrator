@@ -335,9 +335,12 @@ func reviewerPermissions(taskPromptRoot string) []permissionRule {
 		"gh api * --input*", "gh api * --method*", "gh api * --raw-field*", "gh api * --verbose*",
 		// Quoting, escapes, and expansions could spell an option the rules
 		// above do not see. OpenCode reads a backslash as "/", so a slash
-		// after an option is treated as an escape.
+		// after an option, or a word starting with "/-", is an escape.
 		"gh api *\"*", "gh api *'*", "gh api *$*", "gh api *{*", "gh api *\t*", "gh api *\n*",
-		"gh api * -*/*", "gh api * -[*",
+		"gh api * -*/*", "gh api * -[*", "gh api * /-*",
+		// No git argument starts with an escaped hyphen, but the shell would
+		// pass one on as an option such as --output.
+		"git * /-*", "git *\t/-*",
 		"gh api *>*",
 		"git *>*",
 		"ao review submit *>*",
