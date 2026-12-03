@@ -94,6 +94,7 @@ function fakeQueryClient(openChats: Array<[string, string]> = []) {
 	return {
 		invalidateQueries: vi.fn().mockResolvedValue(undefined),
 		isFetching: vi.fn().mockReturnValue(0),
+		isMutating: vi.fn().mockReturnValue(0),
 		refetchQueries: vi.fn().mockResolvedValue(undefined),
 		setQueryData: vi.fn(),
 		getQueryData: vi.fn(),
@@ -1103,6 +1104,17 @@ describe("turn settings changed elsewhere", () => {
 		await new Promise((resolve) => setTimeout(resolve, 200));
 		cdcSources()[0].emit("session_updated", JSON.stringify({ sessionId: "chat-1", payload: { conversationId: "conv-1", turnSettings: true } }));
 		await vi.waitFor(() => expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["conversation-config-options", "chat-1"] }, { cancelRefetch: false }));
+		disconnect();
+	});
+
+	it("reads nothing while a pick of the chat's options is being saved", async () => {
+		const client = fakeQueryClient();
+		vi.mocked(client.isMutating).mockImplementation((filters) => (JSON.stringify(filters?.mutationKey) === JSON.stringify(["conversation-config-options", "chat-1", "write"]) ? 1 : 0));
+		const disconnect = createEventTransport(client).connect();
+		cdcSources()[0].emit("session_updated", JSON.stringify({ sessionId: "chat-1", payload: { conversationId: "conv-1", turnSettings: true } }));
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		expect(client.invalidateQueries).toHaveBeenCalled();
+		expect(client.invalidateQueries).not.toHaveBeenCalledWith({ queryKey: ["conversation-config-options", "chat-1"] }, { cancelRefetch: false });
 		disconnect();
 	});
 });

@@ -14,7 +14,8 @@ import (
 
 // The agent's options live in the driver's memory: a new set it pushes (its
 // permission mode switched from another client, say) is announced, so the
-// controller can tell every client with the chat open to read them again.
+// controller can tell every client with the chat open to read them again. The
+// same set pushed again changes nothing and is not announced.
 func TestACPDriverAnnouncesPushedConfigOptions(t *testing.T) {
 	agent := &fakeAgent{newConfig: []acpsdk.SessionConfigOption{selectConfigOption("mode", "Mode", "mode", "default", "default", "dontAsk")}}
 	driver := New(Config{
@@ -34,9 +35,11 @@ func TestACPDriverAnnouncesPushedConfigOptions(t *testing.T) {
 	agent.mu.Lock()
 	agent.customPrompt = func(ctx context.Context, params acpsdk.PromptRequest) (acpsdk.PromptResponse, error) {
 		switched := selectConfigOption("mode", "Mode", "mode", "dontAsk", "default", "dontAsk")
-		_ = agent.conn.SessionUpdate(ctx, acpsdk.SessionNotification{SessionId: params.SessionId, Update: acpsdk.SessionUpdate{
-			ConfigOptionUpdate: &acpsdk.SessionConfigOptionUpdate{ConfigOptions: []acpsdk.SessionConfigOption{switched}},
-		}})
+		for range 2 {
+			_ = agent.conn.SessionUpdate(ctx, acpsdk.SessionNotification{SessionId: params.SessionId, Update: acpsdk.SessionUpdate{
+				ConfigOptionUpdate: &acpsdk.SessionConfigOptionUpdate{ConfigOptions: []acpsdk.SessionConfigOption{switched}},
+			}})
+		}
 		return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn}, nil
 	}
 	agent.mu.Unlock()
@@ -49,18 +52,18 @@ func TestACPDriverAnnouncesPushedConfigOptions(t *testing.T) {
 			t.Fatalf("StartDeferredTurn: %v", err)
 		}
 	}
-	announced := false
+	announced := 0
 	for {
 		ev := nextEvent(t, opened.Events())
 		if ev.Kind == ports.ChatEventConfigOptions {
-			announced = true
+			announced++
 		}
 		if ev.Kind == ports.ChatEventTurnCompleted {
 			break
 		}
 	}
-	if !announced {
-		t.Fatal("a pushed set of options was not announced")
+	if announced != 1 {
+		t.Fatalf("announced %d times, want once: a new set is announced, the same set again is not", announced)
 	}
 	options, err := opened.(ports.ChatConfigOptionController).ListConfigOptions(context.Background())
 	if err != nil {

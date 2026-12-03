@@ -4553,17 +4553,17 @@ func (c *Controller) applyThreadState(
 	return c.store.RecordThreadState(ctx, c.conversation.ID, state)
 }
 
-// applyMCPServers merges one server's report into the list and records it.
-//
-// The provider announces servers one at a time and re-announces all of them on
-// every turn, so this is a merge by name. First-seen order is preserved so the list
-// a client renders does not reshuffle between polls.
 // NoteConfigOptionsChanged tells clients with the chat open that the agent's
 // own options changed, so they read them again (see the store's method).
 func (c *Controller) NoteConfigOptionsChanged(ctx context.Context, now time.Time) error {
 	return c.store.NoteConfigOptionsChanged(ctx, c.conversation.ID, now)
 }
 
+// applyMCPServers merges one server's report into the list and records it.
+//
+// The provider announces servers one at a time and re-announces all of them on
+// every turn, so this is a merge by name. First-seen order is preserved so the list
+// a client renders does not reshuffle between polls.
 func (c *Controller) applyMCPServers(ctx context.Context, updates []ports.ChatMCPServer) error {
 	c.mcpPersistMu.Lock()
 	defer c.mcpPersistMu.Unlock()
