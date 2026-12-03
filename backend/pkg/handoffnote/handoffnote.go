@@ -57,6 +57,9 @@ type Turn struct {
 	At            time.Time
 	// Harness is the agent that answered it, when known.
 	Harness string
+	// Unfinished marks a turn that ended before the agent finished it, so its
+	// request may still be open.
+	Unfinished bool
 }
 
 // Artifact is one file in the session's artifact directory.
@@ -425,10 +428,17 @@ func handoffTaskShownInFull(task string, recent []Turn) bool {
 // handoffAssistantLabel names the agent that answered a turn when AO knows it;
 // without it the reader credits every answer to the agent it took over from.
 func handoffAssistantLabel(turn Turn) string {
+	var notes []string
 	if harness := strings.TrimSpace(turn.Harness); harness != "" {
-		return "Assistant (" + harness + ")"
+		notes = append(notes, harness)
 	}
-	return "Assistant"
+	if turn.Unfinished {
+		notes = append(notes, "stopped before finishing; the request may still be open")
+	}
+	if len(notes) == 0 {
+		return "Assistant"
+	}
+	return "Assistant (" + strings.Join(notes, ", ") + ")"
 }
 
 func handoffHarnessLabel(harness string) string {
@@ -456,6 +466,9 @@ func budgetHandoffTurn(turn Turn, budget, userCap int, oneLine bool) (user, agen
 	}
 	user = quoteHandoffText(userText, userCap, marker)
 	if agentText == "" {
+		if turn.Unfinished {
+			return user, "(stopped before any response)"
+		}
 		return user, "(no final response recorded)"
 	}
 	return user, quoteHandoffText(agentText, budget-utf8.RuneCountInString(user), marker)

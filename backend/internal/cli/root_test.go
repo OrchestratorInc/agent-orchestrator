@@ -22,6 +22,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/daemonmeta"
 	"github.com/aoagents/agent-orchestrator/backend/internal/datadirlock"
 	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 )
 
@@ -45,6 +46,12 @@ func TestRootHelpDoesNotShowDaemon(t *testing.T) {
 func TestExitCodeDataDirLocked(t *testing.T) {
 	if got := ExitCode(fmt.Errorf("acquire: %w", datadirlock.ErrLocked)); got != 75 {
 		t.Fatalf("ExitCode = %d, want 75", got)
+	}
+}
+
+func TestExitCodeSchemaNewer(t *testing.T) {
+	if got := ExitCode(fmt.Errorf("open store: %w", sqlite.ErrSchemaNewer)); got != 65 {
+		t.Fatalf("ExitCode = %d, want 65", got)
 	}
 }
 

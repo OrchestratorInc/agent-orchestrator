@@ -18,6 +18,7 @@ import {
 } from "./agentsView";
 import type { DashboardSession } from "./api";
 import { AppSymbol } from "./AppSymbol";
+import { setSectionFolded, useFoldedSections } from "./boardSectionsStore";
 import type { AppSymbolProps } from "./AppSymbol.types";
 import { ArchivedWorkerRow } from "./archived-worker-row";
 import { useArchivedSessions, type ArchiveSource } from "./archive/useArchivedSessions";
@@ -39,7 +40,7 @@ import { isCloudHost } from "./cloud/mapping";
 import { ARCHIVE_SESSION_CONFIRM } from "./worker-action-model";
 import { WorkerListRow } from "./worker-list-row";
 import { filterWorkerSessions } from "./worker-search";
-import { iconSize, radius, space, touchTarget, type } from "./tokens";
+import { fontScaleCap, iconSize, radius, space, touchTarget, type } from "./tokens";
 import { userFacingError } from "./connectionError";
 
 // The archive rides along as one more section so it scrolls with the board
@@ -55,12 +56,12 @@ type ListSection =
  * Sections that never fold, whatever the user has toggled.
  *
  * Search results are a transient answer — folding the thing you just asked for
- * is a way to lose it. `needs_you` is the reason the app was opened at all,
- * `pinned` is what someone deliberately put at the top, and `recent` is the
- * ordinary list beneath a plain text separator. Archive has its own disclosure
- * control below the live board.
+ * is a way to lose it. `needs_you` is the reason the app was opened at all, and
+ * `recent` is the ordinary list beneath a plain text separator. `pinned` folds,
+ * so a long pinned list can be put away to reach the rest of the board. Archive
+ * has its own disclosure control below the live board.
  */
-const ALWAYS_OPEN = new Set<ListSection["zone"]>(["search", "needs_you", "pinned", "recent"]);
+const ALWAYS_OPEN = new Set<ListSection["zone"]>(["search", "needs_you", "recent"]);
 const boardRowKey = (item: BoardRow) => item.key;
 
 /**
@@ -99,8 +100,8 @@ export const BOARD_LIST_WINDOW = { initialNumToRender: 12, maxToRenderPerBatch: 
 const BOARD_ROW_VIEWABILITY = { itemVisiblePercentThreshold: 1, minimumViewTime: 0 } as const;
 
 /**
- * The Workers board's grouped list: Pinned, Needs you, Recent, and a
- * collapsible Archive, with every row action wired.
+ * The Workers board's grouped list: a collapsible Pinned, Needs you, Recent,
+ * and a collapsible Archive, with every row action wired.
  *
  * Extracted so a project's own page shows its workers exactly as the Workers tab
  * does — same grouping, same ordering, same swipe and long-press actions —
@@ -210,9 +211,10 @@ function WorkerBoard({
 	// Collapsed by default, like desktop's archive strip: it is history, and on a
 	// long-running project it is most of the sessions.
 	const [archiveOpen, setArchiveOpen] = useState(initialArchiveOpen);
-	// Any future optional group may be folded away. The current live groups stay
-	// open; Archive has its own disclosure row below them.
-	const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
+	// Folded groups, by zone: Pinned is the one live group that folds; Archive
+	// has its own disclosure row below them. The phone's choice, kept across
+	// launches and shared by every board (see boardSectionsStore).
+	const collapsedSections = useFoldedSections();
 	// Minute-granular, so a memoised row still updates its relative timestamp even
 	// when nothing about the session itself has changed.
 	const nowBucket = Math.floor(Date.now() / 60_000);
@@ -279,7 +281,6 @@ function WorkerBoard({
 		setShownIdentity(identityKey);
 		setSnapshot(snapshotOrder(freshLive, hostedSessionKey));
 		setArchiveOpen(initialArchiveOpen);
-		setCollapsedSections({});
 		setRenamingWorkerId(undefined);
 		setActiveSwipeId(undefined);
 	}
@@ -451,8 +452,8 @@ function WorkerBoard({
 	// Disclosure and plain presses stay silent; haptics mark an outcome (a pin, a
 	// recovery, a restore) or a destructive confirmation.
 	const toggleSection = useCallback((zone: string) => {
-		setCollapsedSections((current) => ({ ...current, [zone]: !current[zone] }));
-	}, []);
+		setSectionFolded(zone, !collapsedSections[zone]);
+	}, [collapsedSections]);
 
 	// The swipeable's callbacks reach JS after the UI thread has already begun
 	// opening the next rail. Close the previous row synchronously so two action
@@ -469,6 +470,9 @@ function WorkerBoard({
 	}, []);
 
 	const updateWorkerPin = useCallback(async (session: DashboardSession, pinned: boolean) => {
+		// A worker pinned into a folded Pinned would vanish from the board, so
+		// pinning opens it. Unpinning leaves the fold alone.
+		if (pinned) setSectionFolded("pinned", false);
 		try {
 			await setWorkerPinned(session.id, pinned, sessionHostId(session));
 			haptics.success();
@@ -754,13 +758,15 @@ function UpdatesPill({ count, overlayTopInset, headerHeight, restingTop, scrollY
 			accessibilityRole="button"
 			accessibilityLabel={`${label}. Show latest.`}
 			android_ripple={feedback.android_ripple}
-			// The capsule stays compact; its touch area reaches the platform's target.
-			hitSlop={space.sm}
+			// No touch margin past the capsule: at rest it sits on the first section
+			// header, and a margin took taps meant to fold Pinned.
 			onPress={onPress}
 			style={({ pressed }) => [styles.updatesPill, { top }, pressed && feedback.pressed]}
 		>
 			<AppSymbol name={{ ios: "arrow.up", android: "arrow_upward" }} size={iconSize.sm} color={t.onAccent} />
-			<Text style={styles.updatesLabel}>{label}</Text>
+			{/* Capped as a pill: uncapped, the largest text size grew it over the
+			    "Pinned" label and chevron it rests beside. */}
+			<Text maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.updatesLabel}>{label}</Text>
 		</Pressable>
 	);
 }

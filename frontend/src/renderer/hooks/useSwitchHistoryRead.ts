@@ -3,7 +3,13 @@ import { useCallback, useLayoutEffect, useMemo, useSyncExternalStore } from "rea
 import { hasTrustedApiBaseUrl } from "../lib/api-client";
 import { savedConversationQueryKey } from "../lib/local-chat-cache";
 import type { WorkspaceSummary } from "../types/workspace";
-import { conversationQueryKey, conversationQueryOptions } from "./useConversation";
+import {
+	conversationQueryKey,
+	conversationQueryOptions,
+	isLocalConversationRefreshing,
+	refreshLocalConversationOnce,
+	subscribeLocalConversationRefresh,
+} from "./useConversation";
 import { workspaceQueryKey } from "./useWorkspaceQuery";
 
 /** A local chat whose history can be read before its view renders (the sidebar's hover prefetch, on a switch). */
@@ -18,31 +24,42 @@ function readsChatHistory(queryClient: QueryClient, sessionId: string): boolean 
 }
 
 /**
- * Starts reading a local chat's history as a switch to it begins, alongside
- * the destination's render rather than after it: a keyboard or palette switch,
- * or a click faster than the sidebar's hover prefetch, otherwise asked only
- * once the destination had rendered its loading state. One page, and only for
- * a chat with nothing cached.
+ * Starts reading a local chat's history (or catching up a cached chat that
+ * changed while closed) as a switch to it begins, alongside the destination's
+ * render rather than after it.
  *
- * Returns whether that chat's first read is still in flight, whoever started
- * it: the switch holds the session on screen until it lands (useHeldSession).
+ * Returns whether that chat's first read or reopen catch-up is still in flight,
+ * whoever started it: the switch holds the session on screen until it lands
+ * (useHeldSession).
  */
 export function useSwitchHistoryRead(sessionId: string | undefined): boolean {
 	const queryClient = useQueryClient();
 	useLayoutEffect(() => {
-		if (!sessionId || queryClient.getQueryState(conversationQueryKey(sessionId))?.data !== undefined) return;
-		if (!readsChatHistory(queryClient, sessionId)) return;
-		void queryClient.prefetchInfiniteQuery(conversationQueryOptions(sessionId));
+		if (!sessionId || !readsChatHistory(queryClient, sessionId)) return;
+		const state = queryClient.getQueryState(conversationQueryKey(sessionId));
+		if (state?.data === undefined) {
+			void queryClient.prefetchInfiniteQuery(conversationQueryOptions(sessionId));
+		} else if (state.isInvalidated) {
+			refreshLocalConversationOnce(queryClient, sessionId);
+		}
 	}, [queryClient, sessionId]);
 	const hash = useMemo(() => (sessionId ? hashKey(conversationQueryKey(sessionId)) : undefined), [sessionId]);
 	const savedHash = useMemo(() => (sessionId ? hashKey(savedConversationQueryKey(sessionId)) : undefined), [sessionId]);
-	const subscribe = useCallback((onChange: () => void) => queryClient.getQueryCache().subscribe(onChange), [queryClient]);
+	const subscribe = useCallback((onChange: () => void) => {
+		const stopCache = queryClient.getQueryCache().subscribe(onChange);
+		const stopRefresh = subscribeLocalConversationRefresh(queryClient, onChange);
+		return () => {
+			stopCache();
+			stopRefresh();
+		};
+	}, [queryClient]);
 	// A boolean, so the chat's streamed updates (cache events too) re-render nothing.
-	const firstReadInFlight = useCallback(() => {
-		if (!hash || !savedHash) return false;
+	const readInFlight = useCallback(() => {
+		if (!sessionId || !hash || !savedHash) return false;
+		if (isLocalConversationRefreshing(queryClient, sessionId)) return true;
 		const cache = queryClient.getQueryCache();
 		const state = cache.get(hash)?.state;
 		return state !== undefined && state.data === undefined && state.fetchStatus === "fetching" && cache.get(savedHash)?.state.data === undefined;
-	}, [hash, queryClient, savedHash]);
-	return useSyncExternalStore(subscribe, firstReadInFlight, firstReadInFlight);
+	}, [hash, queryClient, savedHash, sessionId]);
+	return useSyncExternalStore(subscribe, readInFlight, readInFlight);
 }

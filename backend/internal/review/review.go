@@ -160,7 +160,7 @@ func New(d Deps) *Engine {
 	if newID == nil {
 		newID = uuid.NewString
 	}
-	return &Engine{
+	e := &Engine{
 		store:        d.Store,
 		harnessUse:   d.HarnessUse,
 		sessions:     d.Sessions,
@@ -174,6 +174,10 @@ func New(d Deps) *Engine {
 		chatRecoveryDone: d.ChatRecoveryDone,
 		runs:             newRunLifecycleState(d.RunLifecycle, clock(), d.AwaitBootPass),
 	}
+	if reporter, ok := d.Launcher.(deliveryFailureReporter); ok {
+		reporter.OnDeliveryFailure(e.failUndeliveredRuns)
+	}
+	return e
 }
 
 // lockWorker serialises Trigger calls for a single worker session and returns
@@ -444,11 +448,18 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	}
 	// Kiro only warns about an unknown level and runs at the model default, so
 	// a per-pass level for a Kiro reviewer is checked here, where it can still
-	// fail the trigger. Saved and inherited levels are checked by the adapter.
+	// fail the trigger: an unknown level, or any level on a CLI without --effort,
+	// which the adapter would otherwise drop. That matches a Kiro worker, whose
+	// requested level fails the spawn. Saved and inherited levels are checked by
+	// the adapter, which drops them.
 	if harness == domain.ReviewerKiro && strings.TrimSpace(overrideConfig.Effort) != "" {
 		if _, ok := kiroagent.NormalizeEffort(overrideConfig.Effort); !ok {
 			return TriggerResult{}, fmt.Errorf("%w: reviewer config: effort %q is not a Kiro level (%s)",
 				ErrInvalid, overrideConfig.Effort, strings.Join(kiroagent.EffortLevels, ", "))
+		}
+		if supported, known, version := kiroEffortProbe(ctx); known && !supported {
+			return TriggerResult{}, fmt.Errorf("%w: reviewer config: Kiro CLI %s has no --effort; it needs %s or newer",
+				ErrInvalid, version, kiroagent.MinimumEffortVersion)
 		}
 	}
 	reviewRows, err := e.store.ListReviewsBySession(ctx, workerID)
@@ -540,6 +551,21 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		return TriggerResult{}, err
 	}
 
+	// A live pane or a resumed native session keeps the model its launch
+	// started with (OpenCode 2 stores it on the session), so a pass that wants
+	// another model needs a fresh reviewer even when no override was passed,
+	// for example after the project's reviewer model changed. While a pass is
+	// still running, its reviewer is left alone: replacing the pane would kill
+	// that review, which is not restarted here. The new task then queues behind
+	// it on the serving model and is recorded with that model, so the change
+	// is still seen, and applied, on the next trigger.
+	servingModel, servingKnown := launchedModel(runs, harness, reviewRow.ReviewerLaunchID)
+	modelChanged := servingKnown && servingModel != strings.TrimSpace(config.Model)
+	keepServingReviewer := modelChanged && hadRunningReviewer && !hasConfigOverride
+	runModel := config.Model
+	if keepServingReviewer {
+		runModel = servingModel
+	}
 	var created []domain.ReviewRun
 	type staleSupersede struct {
 		prURL     string
@@ -604,7 +630,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 			// Completion refreshes this snapshot before delivery. Keeping the
 			// trigger-time value also makes a running pass truthful in the API.
 			AutoInjectReview: worker.AutoInjectReview,
-			ReviewerModel:    config.Model,
+			ReviewerModel:    runModel,
 		}
 		if err := e.store.InsertReviewRun(ctx, run); err != nil {
 			if errors.Is(err, domain.ErrDuplicateReviewRun) {
@@ -705,12 +731,13 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	queueRuns = append(queueRuns, created...)
 	queue := reviewQueue(queueRuns)
 	launchRun := queueRuns[0]
+	freshReviewer := hasConfigOverride || (modelChanged && !keepServingReviewer)
 	launchAgentSessionID := reviewRow.AgentSessionID
-	if hasConfigOverride || selectedMode == domain.ReviewerInterfaceChat {
+	if freshReviewer || selectedMode == domain.ReviewerInterfaceChat {
 		launchAgentSessionID = ""
 	}
 	persistedAgentSessionID := launchAgentSessionID
-	if !hasConfigOverride && reviewRow.ReviewerHandleID != "" && reviewerPaneReusable(reviewRow, hadRunningReviewer) {
+	if !freshReviewer && reviewRow.ReviewerHandleID != "" && reviewerPaneReusable(reviewRow, hadRunningReviewer) {
 		alive, err := e.launcher.Alive(ctx, reviewRow.ReviewerHandleID, reviewRow.ReviewerLaunchID)
 		if err != nil {
 			return TriggerResult{}, failRuns(domain.ReviewFailureLaunchFailed, err)
@@ -807,7 +834,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 			return TriggerResult{}, failRuns(domain.ReviewFailureLaunchFailed, err)
 		}
 	}
-	if hasConfigOverride && persistedAgentSessionID == "" && reviewRow.ID != "" {
+	if freshReviewer && persistedAgentSessionID == "" && reviewRow.ID != "" {
 		if _, err := e.store.UpdateReviewAgentSessionID(ctx, reviewRow.ID, ""); err != nil {
 			if previousReview.IsArchived || modeChanging {
 				return TriggerResult{}, rollbackReplacement(err)
@@ -1059,6 +1086,31 @@ func (e *Engine) SwitchReviewer(
 		return SessionReviews{}, err
 	}
 	return e.listLocked(ctx, workerID, selected)
+}
+
+// launchedModel returns the model the reviewer's current launch started
+// with: the one recorded on that launch's earliest run. Later runs a kept pane
+// serves record the same model, and a launch's native session keeps it.
+// ok is false when no run of the current launch is known.
+func launchedModel(runs []domain.ReviewRun, harness domain.ReviewerHarness, launchID string) (string, bool) {
+	launchID = strings.TrimSpace(launchID)
+	if launchID == "" {
+		return "", false
+	}
+	var first *domain.ReviewRun
+	for i := range runs {
+		run := &runs[i]
+		if run.Harness != harness || strings.TrimSpace(run.LaunchID) != launchID {
+			continue
+		}
+		if first == nil || run.CreatedAt.Before(first.CreatedAt) {
+			first = run
+		}
+	}
+	if first == nil {
+		return "", false
+	}
+	return strings.TrimSpace(first.ReviewerModel), true
 }
 
 func reviewerPaneReusable(reviewRow domain.Review, hadRunningReviewer bool) bool {
@@ -2057,6 +2109,10 @@ func (e *Engine) reviewerSelection(
 	}
 	return e.projectReviewerSelection(ctx, worker)
 }
+
+// kiroEffortProbe reports whether the installed Kiro CLI accepts
+// `chat --effort` (see kiroagent.ProbeEffortFlag). Tests replace it.
+var kiroEffortProbe = kiroagent.ProbeEffortFlag
 
 func mergeReviewerAgentConfig(base, override domain.AgentConfig) domain.AgentConfig {
 	if override.Model != "" {
