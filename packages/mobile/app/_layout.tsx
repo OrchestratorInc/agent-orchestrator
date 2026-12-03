@@ -26,7 +26,7 @@ import { boardTitle } from "../lib/board-tabs";
 import { pillHeaderOptions } from "../lib/headerPill";
 import { GLASS_HEADER_OPTIONS, stackScreenOptions } from "../lib/stackScreenOptions";
 import { AppProvider } from "../lib/store";
-import { AgentSwitcherLayer } from "../lib/chat/AgentSwitcher";
+import { AgentSwitcherLayer, UnderSwitcher } from "../lib/chat/AgentSwitcher";
 import { openedFromSwitcher } from "../lib/chat/switcherArrival";
 import { CloudProvider } from "../lib/cloud/CloudProvider";
 import { appFonts } from "../lib/appFonts";
@@ -191,6 +191,8 @@ function Shell() {
 			<OnboardingGate />
 			{/* Reopens the last screen after the phone closed the app in the background. */}
 			<RouteRestorer />
+			{/* Not drawn while the agent switcher covers it (UnderSwitcher). */}
+			<UnderSwitcher>
 			{/* The navigator paints surfaces of its own, and it reads them from *its*
 			    theme, not from the palette above. Two of those surfaces are visible
 			    only while a page moves: the stack's own container, which shows
@@ -359,6 +361,7 @@ function Shell() {
 				/>
 			</Stack>
 			</NavigationThemeProvider>
+			</UnderSwitcher>
 			{/* Over every page, so a chosen agent's chat can open beneath it. */}
 			<AgentSwitcherLayer />
 		</View>

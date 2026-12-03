@@ -3,25 +3,28 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("react-native", async () => {
 	const React = await import("react");
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) => React.createElement(name, props, children);
-	return { StyleSheet: { create: (styles: object) => styles, hairlineWidth: 1, absoluteFill: {} }, Platform: { OS: "ios" }, Pressable: host("Pressable"), Text: host("Text"), View: host("View"), BackHandler: { addEventListener: () => ({ remove: () => {} }) }, Keyboard: { dismiss: () => {} }, useWindowDimensions: () => ({ width: 390, height: 844 }) };
+	return { StyleSheet: { create: (styles: object) => styles, hairlineWidth: 1, absoluteFill: {} }, Platform: { OS: "ios", select: (spec: { ios?: unknown; default?: unknown }) => spec.ios ?? spec.default }, Pressable: host("Pressable"), Text: host("Text"), View: host("View"), BackHandler: { addEventListener: () => ({ remove: () => {} }) }, Keyboard: { dismiss: () => {} }, useWindowDimensions: () => ({ width: 390, height: 844 }) };
 });
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
 vi.mock("../AppSymbol", () => ({ AppSymbol: "AppSymbol" }));
 vi.mock("../haptics", () => ({ haptics: { select: () => {}, detent: () => {} } }));
 vi.mock("../ProjectIcon", () => ({ ProjectIcon: "ProjectIcon" }));
 vi.mock("../icons", () => ({ Feather: "Feather" }));
-vi.mock("react-native-reanimated", () => ({ default: { View: "AnimatedView", ScrollView: "AnimatedScrollView" }, Easing: { bezier: () => () => 0, in: () => () => 0, out: () => () => 0, cubic: () => 0, quad: () => 0 }, runOnJS: (fn: unknown) => fn, useAnimatedRef: () => ({ current: null }), useAnimatedScrollHandler: () => () => {}, useAnimatedStyle: () => ({}), useSharedValue: (value: unknown) => ({ value }), withTiming: (value: unknown) => value, withDelay: (_delay: number, value: unknown) => value }));
+vi.mock("react-native-reanimated", () => ({ default: { View: "AnimatedView", ScrollView: "AnimatedScrollView" }, Easing: { bezier: () => () => 0, in: () => () => 0, out: () => () => 0, cubic: () => 0, quad: () => 0 }, makeMutable: (value: unknown) => ({ value }), runOnJS: (fn: unknown) => fn, useAnimatedRef: () => ({ current: null }), useAnimatedScrollHandler: () => () => {}, useAnimatedStyle: () => ({}), useSharedValue: (value: unknown) => ({ value }), withTiming: (value: unknown) => value, withDelay: (_delay: number, value: unknown) => value }));
 vi.mock("../AgentLogo", () => ({ AgentLogo: "AgentLogo" }));
 vi.mock("../cupertinoChevron", () => ({ CupertinoChevron: "CupertinoChevron" }));
 vi.mock("../useReducedMotion", () => ({ useReducedMotion: () => false }));
 vi.mock("../ThemeProvider", () => ({ useTheme: () => ({}), useThemeState: () => ({ scheme: "light" }), useThemedStyles: () => ({}) }));
 vi.mock("./LatticeCometLoader", () => ({ LatticeCometLoader: "LatticeCometLoader" }));
+vi.mock("./ChatMarkdown", () => ({ ChatMarkdown: "ChatMarkdown" }));
 vi.mock("./api", () => ({ getConversationPage: vi.fn() }));
 
 import type { DashboardSession } from "../api";
 import { createElement } from "react";
 import { act, create, type ReactTestInstance } from "react-test-renderer";
-import { AgentsPill, plainText, switcherAgents } from "./AgentSwitcher";
+import { AgentsPill, replyTail, switcherAgents } from "./AgentSwitcher";
+import { space, touchTarget } from "../tokens";
+import { COMPOSER_HEIGHT, composerOpenRoom } from "./composerStyles";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -51,9 +54,33 @@ describe("switcherAgents from a worker's chat", () => {
 	});
 });
 
-describe("plainText", () => {
-	it("reads markdown as the plain lines a small card can show", () => {
-		expect(plainText("## Plan\n- **Fix** the `queue`\n- see [docs](https://x)\n```ts\nconst a = 1;\n```\nDone")).toBe("Plan\nFix the queue\nsee docs\n\nDone");
+// A card draws a reply as its chat does, scrolled to the end: only the end of a long one.
+describe("replyTail", () => {
+	const words = (count: number, word = "word") => Array.from({ length: count }, () => word).join(" ");
+
+	it("keeps a reply that fits whole", () => {
+		expect(replyTail("## Plan\n- **Fix** it")).toBe("## Plan\n- **Fix** it");
+	});
+
+	it("starts a long reply's end at a paragraph", () => {
+		const tail = replyTail(`${words(600, "early")}\n\n${words(500, "late")}\n\nDone.`);
+		expect(tail.startsWith("late")).toBe(true);
+		expect(tail.endsWith("Done.")).toBe(true);
+	});
+
+	it("opens a code block again when the end starts inside one", () => {
+		const tail = replyTail(`${words(100)}\n\n\`\`\`ts\n${Array.from({ length: 400 }, (_, at) => `const a${at} = 1;\n\n`).join("")}\`\`\`\n\nDone.`);
+		expect(tail.startsWith("```ts\n")).toBe(true);
+		expect(tail.endsWith("```\n\nDone.")).toBe(true);
+	});
+});
+
+// A card ends where its chat's list does, which keeps the opened composer's room clear.
+describe("composerOpenRoom", () => {
+	it("is the controls row, less what the closed pill's floor already holds", () => {
+		// An empty field 44 tall closes under the floor; one 90 tall stands over it.
+		expect(composerOpenRoom(44)).toBe(44 + 2 * space.xs + touchTarget - COMPOSER_HEIGHT);
+		expect(composerOpenRoom(90)).toBe(touchTarget);
 	});
 });
 

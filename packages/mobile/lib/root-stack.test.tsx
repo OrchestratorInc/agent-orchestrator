@@ -28,7 +28,7 @@ vi.mock("react-native-safe-area-context", () => ({ SafeAreaProvider: "SafeAreaPr
 vi.mock("./ThemeProvider", () => ({ ThemeProvider: "ThemeProvider", useTheme: () => fixtures.theme, useThemeState: () => ({ scheme: "dark" }) }));
 vi.mock("./themeStore", () => ({ loadThemeSettings: async () => ({ preference: "system", style: "orchestrate" }) }));
 vi.mock("./store", () => ({ AppProvider: "AppProvider" }));
-vi.mock("./chat/AgentSwitcher", () => ({ AgentSwitcherLayer: () => null }));
+vi.mock("./chat/AgentSwitcher", () => ({ AgentSwitcherLayer: () => null, UnderSwitcher: ({ children }: { children: unknown }) => children }));
 vi.mock("./chat/switcherArrival", () => ({ openedFromSwitcher: () => false }));
 vi.mock("./cloud/CloudProvider", () => ({ CloudProvider: "CloudProvider" }));
 vi.mock("./OnboardingGate", () => ({ OnboardingGate: () => null }));

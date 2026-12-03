@@ -1,6 +1,6 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BackHandler, Keyboard, type LayoutChangeEvent, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
-import Animated, { Easing, runOnJS, runOnUI, scrollTo, useAnimatedRef, useAnimatedScrollHandler, useAnimatedStyle, useSharedValue, withDelay, withTiming, type SharedValue } from "react-native-reanimated";
+import { memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { BackHandler, Keyboard, type LayoutChangeEvent, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View, type ViewStyle } from "react-native";
+import Animated, { Easing, makeMutable, runOnJS, runOnUI, scrollTo, useAnimatedRef, useAnimatedScrollHandler, useAnimatedStyle, useSharedValue, withDelay, withTiming, type SharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets, type EdgeInsets } from "react-native-safe-area-context";
 import type { DashboardSession } from "../api";
 import { AgentLogo } from "../AgentLogo";
@@ -14,15 +14,19 @@ import type { Theme } from "../theme";
 import { useTheme, useThemedStyles, useThemeState } from "../ThemeProvider";
 import { MachineAvatar } from "../MachineIdentity";
 import type { MachineAppearance } from "../machineAppearance";
-import { dockRestingInset } from "../session/keyboardInset";
-import { font, fontScaleCap, iconSize, prose, radius, space, touchTarget, type } from "../tokens";
+import { CONVERSATION_END_GAP, dockRestingInset } from "../session/keyboardInset";
+import { font, fontScaleCap, iconSize, radius, space, touchTarget, type } from "../tokens";
 import { useReducedMotion } from "../useReducedMotion";
 import { workerRowIndicator } from "../workerRowMarker";
 import { loadAgentPreviews, primeAgentChat, useAgentPreview, type AgentPreview, type TurnMark } from "./agentPreviews";
 import { dropAgentSwitcher, finishAgentSwitcher, onSessionShown, openAgentSwitcher, updateAgentSwitcher, useAgentSwitcherState, warmAgentSwitcher, type AgentSwitcherRequest, type SwitcherAgent } from "./agentSwitcherStore";
+import { humanVisibleText } from "./automationMessages";
 import { userMessageSurfaceStyle } from "./chatChrome";
+import { ChatMarkdown } from "./ChatMarkdown";
+import { composerOpenRoom, useComposerFieldSize } from "./composerStyles";
 import { LatticeCometLoader } from "./LatticeCometLoader";
 import { LatticeActiveContext } from "./latticeActivity";
+import { stagedAttachmentParts } from "./messageAttachments";
 import type { ConversationItem } from "./types";
 
 /*
@@ -133,6 +137,23 @@ export function AgentSwitcherLayer() {
 	return request ? <SwitcherOverlay request={request} open={open} /> : null;
 }
 
+// 1 while the switcher covers the whole screen, from its first frame open
+// until it starts to leave.
+const covering = makeMutable(0);
+const FILL = { flex: 1 } as const;
+
+/**
+ * Holds the app's screens, which go undrawn while the switcher covers them.
+ * Android draws every view under an opaque one: drawn, the chat behind the
+ * switcher made each frame's GPU work 9 ms instead of 6 as the cards moved,
+ * over a 120 Hz frame's 8.3. Its views stay laid out, so it shows again at once.
+ */
+export function UnderSwitcher({ children }: { children: ReactNode }) {
+	const style = useAnimatedStyle(() => ({ opacity: covering.value ? 0 : 1 }));
+	if (Platform.OS !== "android") return children;
+	return <Animated.View style={[FILL, style]} collapsable={false}>{children}</Animated.View>;
+}
+
 // Most of the screen a card takes; its neighbours show at the sides.
 const MAX_CARD_SHARE = 0.74;
 const CARD_GAP = space.md;
@@ -152,14 +173,19 @@ const PRESS_SHRINK = 0.03;
  * The motion. `zoom` is 1 with a card filling the screen, 0 with the cards in
  * their row, and a little below 0 as the switcher shrinks away. Opening, the
  * chat's card takes the chat's place at once, at full size over a solid
- * backdrop, then settles into the row on iOS's drawer curve; the title and
+ * backdrop, then settles into the row; the title and
  * toolbar follow once the cards have mostly landed. Faded in instead, the
  * card and the chat showed through each other, a step apart, for the first
  * frames of the zoom. Choosing a card grows it back to full size and the chat
  * underneath takes its place.
  */
-const ZOOM_OUT = { duration: 420, easing: Easing.bezier(0.32, 0.72, 0, 1) };
-const ZOOM_IN = { duration: 340, easing: Easing.bezier(0.32, 0.72, 0, 1) };
+// Quick out of the gate, as iOS's drawer curve, but landing: that curve's flat
+// end (0, 1) left the cards moving under a pixel a frame for its last 150 ms,
+// so they settled in single-pixel steps, a visible stutter. This one spends
+// about 60 ms there.
+const ZOOM_EASING = Easing.bezier(0.33, 0.75, 0.45, 1);
+const ZOOM_OUT = { duration: 380, easing: ZOOM_EASING };
+const ZOOM_IN = { duration: 340, easing: ZOOM_EASING };
 const CHROME_IN = { duration: 220, easing: Easing.out(Easing.cubic) };
 const CHROME_IN_DELAY = 180;
 const CHROME_OUT = { duration: 120, easing: Easing.in(Easing.quad) };
@@ -229,6 +255,10 @@ function SwitcherOverlay({ request, open }: { request: AgentSwitcherRequest; ope
 	const geometry = useMemo(() => switcherGeometry(width, height, insets), [width, height, insets]);
 	const { scale, cardHeight, step, side, cardTop, lift } = geometry;
 	const [index, setIndex] = useState(() => currentIndex(agents));
+	// The card the full drawings centre on. It follows a swipe only once the
+	// card has landed: a card drawn in full mid-snap held up the snap's frames.
+	// The cards beside the one on show stay drawn in full all the while.
+	const [drawnAround, setDrawnAround] = useState(() => currentIndex(agents));
 	const [leaving, setLeaving] = useState(false);
 	const [settled, setSettled] = useState(false);
 	const scroller = useAnimatedRef<Animated.ScrollView>();
@@ -243,11 +273,15 @@ function SwitcherOverlay({ request, open }: { request: AgentSwitcherRequest; ope
 	const cleanup = useRef<(() => void)[]>([]);
 	const openedAt = useRef(currentIndex(agents));
 
-	useEffect(() => () => { for (const undo of cleanup.current) undo(); }, []);
+	useEffect(() => () => {
+		for (const undo of cleanup.current) undo();
+		covering.value = 0;
+	}, []);
 
 	// Put back while hidden, so opening commits nothing but `open` itself.
 	useEffect(() => {
 		if (open) return;
+		covering.value = 0;
 		setLeaving(false);
 		setSettled(false);
 	}, [open]);
@@ -262,6 +296,7 @@ function SwitcherOverlay({ request, open }: { request: AgentSwitcherRequest; ope
 		setLeaving(false);
 		setSettled(false);
 		setIndex(at);
+		setDrawnAround(at);
 		const settle = () => setSettled(true);
 		const x = at * step;
 		const reduce = reduceMotion;
@@ -276,12 +311,17 @@ function SwitcherOverlay({ request, open }: { request: AgentSwitcherRequest; ope
 			// behind it are on screen whole from the first frame.
 			cards.value = reduce ? 0 : 1;
 			backdrop.value = reduce ? 0 : 1;
+			covering.value = reduce ? 0 : 1;
 			chrome.value = 0;
 			requestAnimationFrame(() => {
 				if (reduce) {
 					cards.value = withTiming(1, REDUCED);
 					chrome.value = withTiming(1, REDUCED);
-					backdrop.value = withTiming(1, REDUCED, (done) => { if (done) runOnJS(settle)(); });
+					backdrop.value = withTiming(1, REDUCED, (done) => {
+						if (!done) return;
+						covering.value = 1;
+						runOnJS(settle)();
+					});
 					return;
 				}
 				zoom.value = withTiming(0, ZOOM_OUT, (done) => { if (done) runOnJS(settle)(); });
@@ -302,6 +342,8 @@ function SwitcherOverlay({ request, open }: { request: AgentSwitcherRequest; ope
 	const leave = () => {
 		if (leavingRef.current || !open) return false;
 		leavingRef.current = true;
+		// Every way out uncovers the chat, so it is drawn before anything shows it.
+		covering.value = 0;
 		setLeaving(true);
 		return true;
 	};
@@ -394,6 +436,8 @@ function SwitcherOverlay({ request, open }: { request: AgentSwitcherRequest; ope
 	const count = agents.length;
 	const onIndex = useCallback((next: number) => {
 		setIndex(next);
+		// Caught up at once only if a card beside it would be left an outline.
+		setDrawnAround((was) => (Math.abs(next - was) > 1 ? next : was));
 		haptics.detent();
 	}, []);
 	const onScroll = useAnimatedScrollHandler({
@@ -404,6 +448,9 @@ function SwitcherOverlay({ request, open }: { request: AgentSwitcherRequest; ope
 				shownIndex.value = next;
 				runOnJS(onIndex)(next);
 			}
+		},
+		onMomentumEnd: () => {
+			runOnJS(setDrawnAround)(shownIndex.value);
 		},
 	});
 
@@ -421,7 +468,11 @@ function SwitcherOverlay({ request, open }: { request: AgentSwitcherRequest; ope
 		};
 	});
 
-	const screen = useMemo(() => ({ width, height, insets }), [width, height, insets]);
+	const { field } = useComposerFieldSize();
+	// The chat's list ends the conversation's gap above its dock as the dock
+	// stands opened (ChatTimeline, ChatComposer's `openDeficit`).
+	const listEnd = CONVERSATION_END_GAP + composerOpenRoom(field.minHeight);
+	const screen = useMemo(() => ({ width, height, insets, listEnd }), [width, height, insets, listEnd]);
 	// The orchestrator's chat carries the agents pill over its composer; its card does too.
 	const crewActive = agents.filter((agent) => !agent.orchestrator && (agent.needsYou || agent.working)).length;
 	const crewIdle = agents.length - 1 - crewActive;
@@ -473,6 +524,7 @@ function SwitcherOverlay({ request, open }: { request: AgentSwitcherRequest; ope
 					<Animated.ScrollView
 						ref={scroller}
 						horizontal
+						style={styles.scroller}
 						contentOffset={{ x: openedAt.current * step, y: 0 }}
 						showsHorizontalScrollIndicator={false}
 						snapToInterval={step}
@@ -487,7 +539,7 @@ function SwitcherOverlay({ request, open }: { request: AgentSwitcherRequest; ope
 								key={agent.id}
 								agent={agent}
 								at={at}
-								near={Math.abs(at - index) <= 2}
+								near={Math.abs(at - drawnAround) <= 2}
 								geometry={geometry}
 								screen={screen}
 								machine={machine}
@@ -530,7 +582,8 @@ function PageDot({ at, scrollX, step }: { at: number; scrollX: SharedValue<numbe
 	return <Animated.View style={[styles.dot, style]} />;
 }
 
-type Screen = { width: number; height: number; insets: EdgeInsets };
+/** The screen a card's chat is drawn at; `listEnd` is the room its chat's list keeps clear under its end. */
+type Screen = { width: number; height: number; insets: EdgeInsets; listEnd: number };
 
 const AgentCard = memo(function AgentCard({ agent, at, near, geometry, screen, machine, project, subtitle, hostAppearance, crew, scrollX, zoom, onChoose }: {
 	agent: SwitcherAgent;
@@ -574,10 +627,14 @@ const AgentCard = memo(function AgentCard({ agent, at, near, geometry, screen, m
 					style={[styles.card, scheme === "dark" ? styles.cardDark : styles.cardLight, { width: cardWidth, height: cardHeight }]}
 					testID={`agent-card-${agent.id}`}
 				>
-					{/* The chat at the screen's own size, scaled down about the card's centre. */}
+					{/* The chat at the screen's own size, scaled down about the card's
+					    centre. Placed from inside the card's border, so offset back by
+					    it: left there, a grown card stood its border's width, grown
+					    with it, right of and below its chat, and its text doubled as
+					    it faded off. */}
 					<View
 						pointerEvents="none"
-						style={{ position: "absolute", width: screen.width, height: screen.height, left: (cardWidth - screen.width) / 2, top: (cardHeight - screen.height) / 2, transform: [{ scale }] }}
+						style={{ position: "absolute", width: screen.width, height: screen.height, left: (cardWidth - screen.width) / 2 - rowDividerWidth, top: (cardHeight - screen.height) / 2 - rowDividerWidth, transform: [{ scale }] }}
 					>
 						<Miniature agent={agent} preview={near ? preview : undefined} screen={screen} project={project} subtitle={subtitle} hostAppearance={hostAppearance} crew={crew} />
 					</View>
@@ -613,13 +670,14 @@ const Miniature = memo(function Miniature({ agent, preview, screen, project, sub
 				</View>
 				<View style={styles.miniMenu}><AppSymbol name="more" size={iconSize.lg} color={t.textPrimary} /></View>
 			</View>
-			<View style={styles.miniTranscript}>
-				<View style={styles.miniLines}>
+			{/* A link or code block in a reply takes no touch: the card does. */}
+			<View style={styles.miniTranscript} pointerEvents="none">
+				<View style={styles.miniSpacer} />
+				<View style={[styles.miniLines, { paddingBottom: screen.listEnd }]}>
 					{preview === undefined ? <MiniatureLoading /> : preview.items.length ? preview.items.map((item) => <MiniatureItem key={item.id} item={item} mark={preview.marks[item.id]} />) : agent.summary ? (
 						<View style={styles.miniUserRow}><View style={styles.miniBubble}><Text style={styles.miniUserText} numberOfLines={10}>{agent.summary}</Text></View></View>
 					) : null}
 				</View>
-				<View style={styles.miniSpacer} />
 			</View>
 			{crew ? <View style={styles.miniPillRow}><AgentsPill active={Number(crew.split("/")[0])} idle={Number(crew.split("/")[1])} onPress={noop} /></View> : null}
 			<View style={[styles.miniComposer, { marginBottom: dockRestingInset(screen.insets.bottom) }]}>
@@ -659,8 +717,12 @@ function MiniatureItem({ item, mark }: { item: ConversationItem; mark?: TurnMark
 			</View>
 		);
 	}
-	const text = messageTail(plainText(item.text));
-	if (!text) return null;
+	// Each as its chat draws it, so the card that grows into a chat lands on
+	// the same lines: a prompt as the bubble's text, a reply in markdown laid
+	// out as one text surface (the chat's `continuousSelection`: a list's
+	// numbers inline, not in a column of their own). Nothing on a card selects.
+	const text = item.role === "user" ? stagedAttachmentParts(humanVisibleText(item.text)).body : replyTail(item.text);
+	if (!text.trim()) return null;
 	return item.role === "user" ? (
 		<>
 			<View style={styles.miniUserRow}><View style={styles.miniBubble}><Text style={styles.miniUserText}>{text}</Text></View></View>
@@ -668,7 +730,7 @@ function MiniatureItem({ item, mark }: { item: ConversationItem; mark?: TurnMark
 		</>
 	) : (
 		<>
-			<View style={styles.miniAssistantRow}><Text style={styles.miniProse}>{text}</Text></View>
+			<View style={styles.miniAssistantRow}><ChatMarkdown text={text} continuousSelection diagrams={false} /></View>
 			{mark?.time ? (
 				<View style={styles.miniTimeRow}>
 					<View style={styles.miniCopy}><Feather name="copy" size={iconSize.sm} color={t.textTertiary} /></View>
@@ -679,35 +741,37 @@ function MiniatureItem({ item, mark }: { item: ConversationItem; mark?: TurnMark
 	);
 }
 
-// About a screen of prose: past it, only a message's end could show anyway.
-const TAIL_CHARS = 1_200;
+// About two screens of a reply: a card shows only its end, and stays light to draw.
+const TAIL_CHARS = 3_000;
 
 /**
- * A message's end, as the chat shows it scrolled to the newest line: a long
- * reply's opening lines sit above the screen there, so a card shows its last
- * lines, not its first.
+ * A long reply's end, as its chat shows it scrolled to the newest line. Cut
+ * between paragraphs, and inside a code block it opens the block again, so
+ * the end draws as it does in the chat.
  */
-function messageTail(text: string): string {
-	if (text.length <= TAIL_CHARS) return text;
-	const cut = text.slice(-TAIL_CHARS);
-	return `…${cut.slice(Math.max(0, cut.search(/\s/)) + 1)}`;
-}
-
-/** Markdown read as plain lines: what a card this small can show. */
-export function plainText(markdown: string): string {
-	return markdown
-		.replace(/```[\s\S]*?```/g, "")
-		.replace(/`([^`]*)`/g, "$1")
-		.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-		.replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+\.)\s+/gm, "")
-		.replace(/(\*\*|__|\*|_|~~)(.+?)\1/g, "$2")
-		.replace(/\n{3,}/g, "\n\n")
-		.trim();
+export function replyTail(markdown: string): string {
+	if (markdown.length <= TAIL_CHARS) return markdown;
+	const from = markdown.length - TAIL_CHARS;
+	const paragraph = markdown.indexOf("\n\n", from);
+	const cut = paragraph >= 0 ? paragraph + 2 : Math.max(from, markdown.indexOf("\n", from) + 1);
+	const fences = markdown.slice(0, cut).match(/^ {0,3}(`{3,}|~{3,}).*$/gm) ?? [];
+	const tail = markdown.slice(cut);
+	return fences.length % 2 ? `${fences[fences.length - 1]}\n${tail}` : tail;
 }
 
 // The chat's own metrics (HeaderPill, ChatTimeline, the composer), so a card
 // at full size lines up with the chat it stands for.
 const BAR_PILL = 44;
+// A light-theme card's lift. Android draws a blurred box shadow again on every
+// frame the cards scale, which put the zoom over a 120 Hz frame's GPU budget
+// (9-14 ms against 8.3) and dropped frames as it settled; its own elevation
+// shadow is computed, not blurred. Elevation ignores an ancestor's opacity
+// when that is applied view by view, but the row fades as one picture
+// (needsOffscreenAlphaCompositing), so the shadows fade with their cards.
+const CARD_LIFT = Platform.select<ViewStyle>({
+	android: { elevation: 10, shadowColor: "rgba(0, 0, 0, 0.55)" },
+	default: { boxShadow: "0px 1px 2px rgba(0,0,0,0.05), 0px 10px 28px -6px rgba(0,0,0,0.16)" },
+});
 // The agents pill's lift. A box shadow, not Android's elevation: an elevation
 // shadow ignores its ancestors' opacity, so on a card fading off the chat the
 // pill's shadow stayed whole, a grey pill over the chat's, until the very end.
@@ -728,6 +792,9 @@ const makeStyles = (t: Theme) =>
 		titleRow: { flexDirection: "row", alignItems: "center", gap: space.sm, maxWidth: "100%" },
 		title: { ...type.headline, fontFamily: font.semibold, fontWeight: "600", color: t.textPrimary, flexShrink: 1 },
 		row: { position: "absolute", left: 0, right: 0 },
+		// Unclipped: a card chosen from beside the one on show grows whole, not
+		// just the strip of it that peeked into view.
+		scroller: { overflow: "visible" },
 		// A screen in the hand: the page's own colour, the screen's rounded
 		// corners, and a soft lift off the backdrop in light mode; dark mode's
 		// shadow would not show, so a hairline edges it instead.
@@ -738,7 +805,7 @@ const makeStyles = (t: Theme) =>
 			backgroundColor: t.bgBase,
 			borderWidth: rowDividerWidth,
 		},
-		cardLight: { borderColor: t.borderSubtle, boxShadow: "0px 1px 2px rgba(0,0,0,0.05), 0px 10px 28px -6px rgba(0,0,0,0.16)" },
+		cardLight: { borderColor: t.borderSubtle, ...CARD_LIFT },
 		cardDark: { borderColor: t.borderDefault },
 		bottom: { position: "absolute", left: 0, right: 0, bottom: 0, alignItems: "center" },
 		dots: { height: DOTS, flexDirection: "row", alignItems: "center", gap: 6 },
@@ -760,11 +827,16 @@ const makeStyles = (t: Theme) =>
 		miniStateDot: { width: 7, height: 7, borderRadius: 2.2 },
 		miniSubtitle: { fontFamily: font.regular, flexShrink: 1, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		miniMenu: { width: BAR_PILL, height: BAR_PILL, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", backgroundColor: t.bgSurface, borderWidth: rowDividerWidth, borderColor: t.borderDefault },
-		// Lines from the top, as the chat lays them out, the spacer under them
-		// taking what is left; past the composer there is none left, the column
-		// overflows upward, and the newest stay in view.
-		miniTranscript: { flex: 1, overflow: "hidden", justifyContent: "flex-end" },
-		miniLines: { flexShrink: 0, paddingHorizontal: space.xl, paddingTop: space.md + space.xs, paddingBottom: space.lg },
+		// Laid from the bottom up: the spacer under the lines takes what is left,
+		// so a short chat's lines sit at the top, as the chat lays them out; past
+		// the composer there is none left, and the lines overflow upward with the
+		// newest in view, the chat scrolled to its end. "scroll" clips as "hidden"
+		// does, and has the lines measured at their full height, as in the chat's
+		// list: held to the card's, a long reply's text measured no taller than
+		// the card, which kept its opening in view and cut its end off.
+		miniTranscript: { flex: 1, overflow: "scroll", flexDirection: "column-reverse" },
+		// Its foot is the screen's `listEnd`, where the chat's list ends.
+		miniLines: { flexShrink: 0, paddingHorizontal: space.xl, paddingTop: space.md + space.xs },
 		miniSpacer: { flexGrow: 1, flexShrink: 1, flexBasis: 0 },
 		miniUserRow: { alignItems: "flex-end", paddingTop: space.md, paddingBottom: space.xs },
 		miniBubble: { maxWidth: "88%", backgroundColor: userMessageSurfaceStyle(t).backgroundColor, borderRadius: radius.xl, borderCurve: "continuous", paddingHorizontal: space.lg, paddingVertical: space.md },
@@ -775,7 +847,6 @@ const makeStyles = (t: Theme) =>
 		miniTimeRow: { height: 28, flexDirection: "row", alignItems: "center", gap: space.xxs },
 		miniCopy: { width: 28, height: 28, alignItems: "center", justifyContent: "center", marginLeft: -(28 - iconSize.sm) / 2 },
 		miniTime: { fontFamily: font.regular, paddingHorizontal: space.xs, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontVariant: ["tabular-nums"] },
-		miniProse: { ...prose, color: t.textPrimary },
 		miniActivity: { flexDirection: "row", alignItems: "center", gap: space.sm, paddingVertical: space.sm },
 		miniActivityText: { ...type.footnote, color: t.textTertiary, flexShrink: 1 },
 		miniGhostBubble: { width: "62%", height: 64 },
