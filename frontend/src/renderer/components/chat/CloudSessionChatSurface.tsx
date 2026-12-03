@@ -11,6 +11,7 @@ import { useCloudOffering } from "../../hooks/useCloudOffering";
 import { MENTIONS_FEATURE, QUEUED_DELETE_FEATURE, QUEUED_EDIT_FEATURE, QUEUED_STEER_FEATURE } from "../../lib/cloud-offering";
 import type { ShellTerminal } from "../../hooks/useShellTerminals";
 import { useRestoreSession } from "../../hooks/useRestoreSession";
+import { SessionRestoreComposerRow } from "../SessionRestoreComposerRow";
 import { useCloudSessionStartRequestInFlight, useCloudWorkspaceReady } from "../../hooks/useCloudWorkspaceReady";
 import { WORKER_STARTING_CODE, cloudWorkerReadRetry, cloudWorkerRequest, cloudWorkerStartingRetryDelay, cloudWorkerStartingWaits, recordCloudWorkspaceStartupEvent } from "../../lib/cloud-worker-starting";
 import { useChatMessageFocus, useChatNavigationRequest, type ChatMessageFocusTarget } from "../../hooks/useChatMessageFocus";
@@ -42,7 +43,7 @@ import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
 import type { ActivityKind, ApprovalMode, ChatConfigOption, ConversationActivity, ConversationContentSummary, ConversationItem, ConversationMessage, ConversationPlan, ConversationSnapshot, ConversationTurn, ConversationUsage, DiffFile, FileChangeFile, PlanStep, SessionEndedBy, SystemEventDetail, TurnStoppedBy, TurnSettings } from "../../types/conversation";
 import type { TerminalTarget } from "../../types/terminal";
 import type { SessionProvisionStep, WorkspaceSession } from "../../types/workspace";
-import { requestWorkspaceRetry } from "../CloudSessionStartupError";
+import { requestWorkspaceRetry, startupRetryErrorText } from "../CloudSessionStartupError";
 import { CLOUD_STARTUP_STEPS, cloudDelivery, cloudFailedStartupStep, cloudWorkerComingForMessages } from "../../../../../packages/shared/cloud/session-lifecycle";
 import { scriptRunStatusText, scriptRunTitle } from "../ScriptRunPanel";
 import { agentLabel } from "../../lib/agent-options";
@@ -3053,18 +3054,23 @@ export function CloudSessionChatSurface({
 							: modelsError
 			}
 			headerActions={headerActions}
-			composerNotice={switchError ? (
-				<ComposerErrorNotice
-					title={appI18n.t("agentSwitch.couldNotSwitch")}
-					message={apiErrorMessage(switchError)}
-					onDismiss={() => setSwitchError(undefined)}
-				/>
-			) : planRefusal?.key === refusalKey || live ? (
+			composerNotice={
 				<>
-					{planRefusal?.key === refusalKey && <PlanLimitNotice code={planRefusal.code} shared={cloud?.shared === true} onDismiss={() => setPlanRefusal(undefined)} />}
-					{live && <SharedComposerNotice live={live} lease={lease} userId={me} />}
+					<SessionRestoreComposerRow key={`restore-row-${session.id}`} session={session} readOnly={readOnly} />
+					{switchError ? (
+						<ComposerErrorNotice
+							title={appI18n.t("agentSwitch.couldNotSwitch")}
+							message={apiErrorMessage(switchError)}
+							onDismiss={() => setSwitchError(undefined)}
+						/>
+					) : planRefusal?.key === refusalKey || live ? (
+						<>
+							{planRefusal?.key === refusalKey && <PlanLimitNotice code={planRefusal.code} shared={cloud?.shared === true} onDismiss={() => setPlanRefusal(undefined)} />}
+							{live && <SharedComposerNotice live={live} lease={lease} userId={me} />}
+						</>
+					) : null}
 				</>
-			) : undefined}
+			}
 			// Only the sharer's organization can restore it, and a message to an archived
 			// session would wait unanswered, so a guest cannot send one whatever their role.
 			composerLockedPlaceholder={session.isTerminated === true && cloud?.shared
@@ -3172,9 +3178,13 @@ export function CloudSessionChatSurface({
 			}}
 			session={chatSession}
 			settingsReady={!startStopped}
-			onResumeAgent={workspaceFailure ? () => { if (!retryStart.isPending && !startRequestInFlight) retryStart.mutate(); } : undefined}
+			// Retry is never dropped: a resume or checkout already in flight is
+			// bounded (START_REQUEST_TIMEOUT_MS), and requestWorkspaceRetry waits
+			// out a worker that is still waking, so a click is a real request or
+			// an error shown here.
+			onResumeAgent={workspaceFailure ? () => { if (!retryStart.isPending) retryStart.mutate(); } : undefined}
 			resumingAgent={retryStart.isPending || startRequestInFlight || restoringId === session.id}
-			resumeError={retryStart.error instanceof Error ? retryStart.error.message : undefined}
+			resumeError={retryStart.isError ? startupRetryErrorText(appI18n.t, retryStart.error) : undefined}
 			sessionRole={session.kind}
 			sessionTabAction={sessionTabAction}
 			sessionTitle={session.title}

@@ -114,7 +114,7 @@ func TestOMPProviderCacheUsesModelProviderNotAccountCacheKey(t *testing.T) {
 	}
 	defer func() { _ = db.Close() }()
 	_, err = db.Exec(`CREATE TABLE model_cache (provider_id TEXT, models TEXT);
- INSERT INTO model_cache VALUES ('router:account-private', '[{"id":"org/model","provider":"router","name":"Model","reasoning":true,"thinkingLevelMap":{"high":"high","low":null}}]');`)
+ INSERT INTO model_cache VALUES ('router:account-private', '[{"id":"org/model","provider":"router","name":"Model","reasoning":true,"thinking":{"efforts":["low","medium","high"]}}]');`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func TestOMPProviderCacheUsesModelProviderNotAccountCacheKey(t *testing.T) {
 	if len(catalog.Models) != 1 || catalog.Models[0].Provider != "router" || catalog.Models[0].ID != "router/org/model" {
 		t.Fatalf("catalog = %#v", catalog)
 	}
-	if want := []string{"minimal", "medium", "high"}; !reflect.DeepEqual(catalog.Models[0].Efforts, want) {
+	if want := []string{"low", "medium", "high"}; !reflect.DeepEqual(catalog.Models[0].Efforts, want) {
 		t.Fatalf("efforts = %v, want %v", catalog.Models[0].Efforts, want)
 	}
 	if len(catalog.ConfiguredProviders) != 0 {
@@ -131,13 +131,14 @@ func TestOMPProviderCacheUsesModelProviderNotAccountCacheKey(t *testing.T) {
 }
 
 // TestOMPThinkingEffortsFromRealInstall exercises the thinking.efforts path
-// written by real OMP for Anthropic adaptive models. It checks:
+// written by real OMP for all reasoning models. It checks:
 //   - the full level list including max comes out for a thinking.efforts record;
 //   - an explicit xhigh and max are accepted;
 //   - minimal is accepted when present but unknown levels (e.g. "ultra") are dropped;
 //   - when thinking.efforts filters to nothing, no Pi-default fallback occurs;
 //   - non-reasoning models produce nil efforts;
-//   - a legacy thinkingLevelMap record still works as the fallback.
+//   - a record with only thinkingLevelMap (no thinking.efforts) returns nil — the
+//     thinkingLevelMap fallback was removed because no real OMP models.db uses it.
 func TestOMPThinkingEffortsFromRealInstall(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "models.db")
 	db, err := sql.Open("sqlite", path)
@@ -186,9 +187,10 @@ INSERT INTO model_cache VALUES ('anthropic:account', '[
 	if got := byID["anthropic/claude-unknown-levels"].Efforts; got == nil || len(got) != 0 {
 		t.Errorf("unknown-levels efforts = %v, want empty non-nil slice (no Pi fallback)", got)
 	}
-	// Legacy thinkingLevelMap still works.
-	if want := []string{"minimal", "medium", "high"}; !reflect.DeepEqual(byID["anthropic/claude-legacy"].Efforts, want) {
-		t.Errorf("legacy efforts = %v, want %v", byID["anthropic/claude-legacy"].Efforts, want)
+	// Legacy thinkingLevelMap without thinking.efforts: nil (not Pi defaults).
+	// No real OMP models.db record uses thinkingLevelMap, so the fallback was removed.
+	if byID["anthropic/claude-legacy"].Efforts != nil {
+		t.Errorf("legacy efforts = %v, want nil (thinkingLevelMap fallback removed)", byID["anthropic/claude-legacy"].Efforts)
 	}
 	// No thinking.efforts and no thinkingLevelMap: nil, not Pi defaults.
 	if byID["anthropic/claude-unmapped"].Efforts != nil {

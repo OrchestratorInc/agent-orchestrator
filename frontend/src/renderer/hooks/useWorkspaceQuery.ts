@@ -144,7 +144,6 @@ export function toWorkspaceSession(
 		provisionState: session.provisionState,
 		...(typeof session.workspacePublished === "boolean" ? { workspacePublished: session.workspacePublished } : {}),
 		provisionError: session.provisionError || undefined,
-		provisionErrorId: session.provisionErrorId || undefined,
 		provisionSteps: session.provisionSteps?.map((step) => ({
 			id: step.id,
 			status: step.status,
@@ -258,7 +257,6 @@ function toLocalWorkspaceSession(
 		provisionState: session.provisionState,
 		...(typeof session.workspacePublished === "boolean" ? { workspacePublished: session.workspacePublished } : {}),
 		provisionError: session.provisionError || undefined,
-		provisionErrorId: session.provisionErrorId || undefined,
 		provisionSteps: session.provisionSteps?.map((step) => ({
 			id: step.id,
 			status: step.status,
@@ -1156,6 +1154,7 @@ export function useWorkspaceQuery(options: WorkspaceSubscriptionOptions = {}) {
 		if (!includeCloud || !ready || orgId === undefined || cloudData === undefined || !cloudSessionData) return;
 		refetchCloudProjectsForUnknownSessions(queryClient, cloudBaseUrl, orgId, cloudSessionData);
 	}, [cloudBaseUrl, cloudData, cloudSessionData, includeCloud, orgId, queryClient, ready]);
+	const cloudWorkspaceCache = useRef(new Map<string, { project: CloudCpProject; sessions: CloudCpSession[]; orgId: string; summary: WorkspaceSummary }>());
 	const merged = useMemo(() => {
 		if (!includeCloud) return localData;
 		// Local stays authoritative for loading/error semantics: cloud items only
@@ -1166,7 +1165,35 @@ export function useWorkspaceQuery(options: WorkspaceSubscriptionOptions = {}) {
 		// cloud projects would keep rendering for a signed-out user.
 		if (!ready || orgId === undefined) return localData;
 		const sessions = cloudSessionData ?? [];
-		const own = (cloudData ?? []).map((project) => toCloudWorkspace(project, sessions, orgId));
+		const sessionsByProject = new Map<string, CloudCpSession[]>();
+		for (const session of sessions) {
+			let list = sessionsByProject.get(session.projectId);
+			if (!list) {
+				list = [];
+				sessionsByProject.set(session.projectId, list);
+			}
+			list.push(session);
+		}
+		const prevCache = cloudWorkspaceCache.current;
+		const nextCache = new Map<string, { project: CloudCpProject; sessions: CloudCpSession[]; orgId: string; summary: WorkspaceSummary }>();
+		const own = (cloudData ?? []).map((project) => {
+			const projSessions = sessionsByProject.get(project.id) ?? [];
+			const cached = prevCache.get(project.id);
+			if (
+				cached &&
+				cached.project === project &&
+				cached.orgId === orgId &&
+				cached.sessions.length === projSessions.length &&
+				cached.sessions.every((s, idx) => s === projSessions[idx])
+			) {
+				nextCache.set(project.id, cached);
+				return cached.summary;
+			}
+			const summary = toCloudWorkspace(project, projSessions, orgId);
+			nextCache.set(project.id, { project, sessions: projSessions, orgId, summary });
+			return summary;
+		});
+		cloudWorkspaceCache.current = nextCache;
 		// A project shared from the person's own organization is already listed.
 		const shared = (sharedData ?? []).filter((workspace) => !own.some((ownWorkspace) => ownWorkspace.id === workspace.id));
 		if (own.length === 0 && shared.length === 0) return localData;
@@ -1235,8 +1262,11 @@ export function useWorkspaceSession(sessionId: string, hostId?: string, localLoo
 			return withOptimisticSessionTitle(toWorkspaceSession(session, project), readStartedAt);
 		},
 	});
-	const cloud = useCloudProjectsQuery({ enabled: !hostId });
-	const cloudSessions = useCloudSessionsQuery({ enabled: !hostId });
+	// Only subscribe to cloud queries when this session is not already resolved locally,
+	// so 5s cloud session polls never re-render an open local SessionView.
+	const needsCloudLookup = !hostId && local.data === undefined && direct.data === undefined;
+	const cloud = useCloudProjectsQuery({ enabled: needsCloudLookup, subscribed: needsCloudLookup });
+	const cloudSessions = useCloudSessionsQuery({ enabled: needsCloudLookup, subscribed: needsCloudLookup });
 	const { org, ready } = useCloudOrg();
 	const resolvedDirectSession = useMemo(() => {
 		if (!direct.data) return undefined;
@@ -1347,8 +1377,10 @@ export function useWorkspaceScope(projectId?: string, sessionId?: string, hostId
 	);
 	const local = useQuery({ ...workspaceQueryOptions, select: selectLocalScope, enabled: !hostId });
 	const remote = useQuery({ queryKey: remoteWorkspaceQueryKey(hostId ?? ""), queryFn: () => fetchRemoteWorkspaces(hostId ?? ""), select: selectLocalScope, enabled: Boolean(hostId) });
-	const cloud = useCloudProjectsQuery({ enabled: !hostId });
-	const cloudSessions = useCloudSessionsQuery({ enabled: !hostId });
+	// Only subscribe to cloud queries when this scope is not already resolved locally.
+	const needsCloudLookup = !hostId && !(local.data?.project || local.data?.session);
+	const cloud = useCloudProjectsQuery({ enabled: needsCloudLookup, subscribed: needsCloudLookup });
+	const cloudSessions = useCloudSessionsQuery({ enabled: needsCloudLookup, subscribed: needsCloudLookup });
 	const { org, ready } = useCloudOrg();
 	const cloudScope = useMemo(() => {
 		if (!ready || !org?.id || !cloud.data) return undefined;

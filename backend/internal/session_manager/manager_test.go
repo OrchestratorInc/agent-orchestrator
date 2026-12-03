@@ -369,14 +369,13 @@ func (f *fakeStore) SetTaskPreparationBase(_ context.Context, id domain.SessionI
 	return true, nil
 }
 
-func (f *fakeStore) SetSessionProvisionState(_ context.Context, id domain.SessionID, state domain.SessionProvisionState, message, errorID string, now time.Time) (bool, error) {
+func (f *fakeStore) SetSessionProvisionState(_ context.Context, id domain.SessionID, state domain.SessionProvisionState, message string, now time.Time) (bool, error) {
 	rec, ok := f.sessions[id]
 	if !ok {
 		return false, nil
 	}
 	rec.ProvisionState = state
 	rec.ProvisionError = message
-	rec.ProvisionErrorID = errorID
 	rec.UpdatedAt = now
 	f.sessions[id] = rec
 	return true, nil

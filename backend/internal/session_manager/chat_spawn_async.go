@@ -11,7 +11,6 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
 )
 
 type asyncChatSpawn struct {
@@ -72,7 +71,7 @@ func (m *Manager) beginAsyncChatSpawn(ctx context.Context, in asyncChatSpawn) (d
 	if in.prompt != "" {
 		if _, err := m.chat.QueueChatPrompt(ctx, id, in.prompt); err != nil {
 			rollback()
-			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnDeliverPrompt, atPlace(errid.SessionManagerAsyncPromptQueueCauses, err))
+			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnDeliverPrompt, err)
 		}
 		rec, err = m.getRecord(ctx, id)
 		if err != nil {
@@ -308,7 +307,7 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 	m.logAsyncChatSpawnStage(id, "controller_start", stageStarted)
 	stageStarted = time.Now()
 	if err := m.chat.DrainChatQueue(ctx, id); err != nil {
-		m.failAsyncChatSpawn(ctx, id, wrapSpawnStage(id, ErrSpawnDeliverPrompt, atPlace(errid.SessionManagerAsyncPromptDrainCauses, err)))
+		m.failAsyncChatSpawn(ctx, id, wrapSpawnStage(id, ErrSpawnDeliverPrompt, err))
 		return
 	}
 	m.logAsyncChatSpawnStage(id, "queue_drain", stageStarted)
@@ -418,10 +417,21 @@ func (m *Manager) failAsyncChatSpawn(ctx context.Context, id domain.SessionID, c
 	// ctx is the start's own budget: a stage it killed is a timeout.
 	cause = classifySpawnError(ctx, RelabelSpawnTimeout(cause, ctx))
 	m.logger.Error("spawn: asynchronous chat start failed", "sessionID", id, "error", cause)
+	// The 201 has already gone out, so the request logger never sees this.
+	// The harness id is only a diagnostic tag. Its read gets its own short
+	// deadline, taken from the caller rather than the rollback context, so a
+	// blocked store cannot spend the budget that the
+	// stop and failure-state writes below need.
+	var agent domain.AgentHarness
+	lookupCtx, cancelLookup := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	if rec, ok, err := m.store.GetSession(lookupCtx, id); err == nil && ok {
+		agent = rec.Harness
+	}
+	cancelLookup()
+	// Started after the lookup so recovery keeps its full rollback budget.
 	cleanupCtx, cancel := spawnRollbackContext(ctx)
 	defer cancel()
-	// The 201 has already gone out, so the request logger never sees this.
-	captureBackgroundFault(cleanupCtx, cause, "chat_spawn", "")
+	captureBackgroundFaultFor(cleanupCtx, cause, "chat_spawn", "", agent)
 	m.stopChatBestEffort(cleanupCtx, id)
 	// A failed Setup step already explains itself; the spawn stage prefix is noise.
 	message := cause.Error()
@@ -613,15 +623,7 @@ func (m *Manager) setProvisionStateCause(
 	message string,
 	cause error,
 ) (domain.SessionRecord, error) {
-	// A failed start keeps the error ID of its cause next to the message: the
-	// API answered long ago, so the row is the only way the ID reaches anyone.
-	errorID := ""
-	if state == domain.SessionProvisionFailed {
-		if found, ok := errid.Of(cause); ok {
-			errorID = found.String()
-		}
-	}
-	if _, err := m.store.SetSessionProvisionState(ctx, id, state, message, errorID, m.clock()); err != nil {
+	if _, err := m.store.SetSessionProvisionState(ctx, id, state, message, m.clock()); err != nil {
 		return domain.SessionRecord{}, err
 	}
 	rec, err := m.getRecord(ctx, id)

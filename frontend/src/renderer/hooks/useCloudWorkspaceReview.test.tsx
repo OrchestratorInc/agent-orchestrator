@@ -1,8 +1,9 @@
-import { QueryClient } from "@tanstack/react-query";
-import { describe, expect, it, vi } from "vitest";
+import { focusManager, QueryClient, QueryObserver } from "@tanstack/react-query";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { FILE_REFERENCE_RESOLVE_UNSUPPORTED, type ChatFileReference } from "../../shared/chat-file-reference";
 import { WorkspaceRequestError } from "./useSessionWorkspaceFiles";
 import { CloudCpError, withWorkspaceRepository, type CloudCpClient } from "../lib/cloud-cp";
+import { cloudWorkerStartingWait, resetCloudWorkerStartingForTests, WORKER_STARTING_CODE } from "../lib/cloud-worker-starting";
 import {
 	cloudFileReferenceQueryKey,
 	cloudFilesReviewDataSource,
@@ -14,7 +15,13 @@ import {
 	cloudWorkspaceReviewFileQueryOptions,
 	cloudWorkspaceReviewQueryKey,
 	cloudWorkspaceReviewSearchQueryOptions,
+	cloudWorkspaceReviewSummaryQueryOptions,
+	cloudWorkspaceReviewSummaryRetry,
 	invalidateCloudWorkspaceReviewEvent,
+	REVIEW_SUMMARY_MAX_FAILED_POLLS,
+	reviewSummaryFailedPolls,
+	reviewSummaryPollingStopped,
+	reviewSummaryPollInterval,
 } from "./useCloudWorkspaceReview";
 
 describe("Cloud workspace review queries", () => {
@@ -230,5 +237,190 @@ describe("Cloud workspace review queries", () => {
 		expect(invalidate).toHaveBeenCalledTimes(3);
 		// A read still running started before the event: it is replaced, not kept.
 		expect(invalidate).toHaveBeenLastCalledWith({ queryKey: cloudFileReferenceQueryKey("b", "o", "s") });
+	});
+});
+
+describe("Cloud workspace review summary polling", () => {
+	afterEach(() => {
+		vi.useRealTimers();
+		resetCloudWorkerStartingForTests();
+	});
+
+	it("backs off after a failed poll and stops after too many in a row", () => {
+		expect(reviewSummaryPollInterval(0)).toBe(5_000);
+		expect(reviewSummaryPollInterval(1)).toBe(10_000);
+		expect(reviewSummaryPollInterval(2)).toBe(20_000);
+		expect(reviewSummaryPollInterval(5)).toBe(160_000);
+		expect(reviewSummaryPollInterval(REVIEW_SUMMARY_MAX_FAILED_POLLS)).toBe(false);
+	});
+
+	it("does not ask a timed-out summary again within the same poll", () => {
+		expect(cloudWorkspaceReviewSummaryRetry(0, new CloudCpError("gateway timeout", { status: 504 }))).toBe(false);
+		expect(cloudWorkspaceReviewSummaryRetry(0, new CloudCpError("timed out", { status: 502, code: "WORKER_TIMEOUT" }))).toBe(false);
+		expect(cloudWorkspaceReviewSummaryRetry(0, new CloudCpError("server error", { status: 500 }))).toBe(true);
+		expect(cloudWorkspaceReviewSummaryRetry(0, new CloudCpError("conflict", { status: 409 }))).toBe(false);
+	});
+
+	// cloudWorkerRequest reads the first timeouts in a row as a starting worker,
+	// and a workspace read asks a starting worker again once its wait ends. The
+	// summary still leaves a timeout to its next backed-off poll, while the
+	// control plane's explicit WORKER_STARTING is asked again within the poll.
+	it("leaves a timeout read as a starting worker to the next poll, and asks an explicit starting answer again", async () => {
+		vi.useFakeTimers();
+		const queryClient = new QueryClient();
+		const watch = (sessionId: string, failure: () => CloudCpError) => {
+			const getWorkspaceReview = vi.fn(async () => { throw failure(); });
+			const options = cloudWorkspaceReviewSummaryQueryOptions({
+				client: { getWorkspaceReview } as unknown as CloudCpClient,
+				baseUrl: "https://cloud.example", orgId: "org-1", sessionId, visible: true,
+			});
+			const unsubscribe = new QueryObserver(queryClient, options as never).subscribe(() => undefined);
+			return { getWorkspaceReview, unsubscribe, query: () => queryClient.getQueryCache().find({ queryKey: options.queryKey, exact: true }) };
+		};
+		const timedOut = watch("session-timeout", () => new CloudCpError("The worker did not answer in time.", { status: 504 }));
+		const starting = watch("session-starting", () =>
+			new CloudCpError("The session's workspace is still starting.", { status: 503, code: WORKER_STARTING_CODE, retryAfterMs: 1_000 }));
+		try {
+			await vi.advanceTimersByTimeAsync(1_500);
+			// The timeout is read as a starting worker (the session's reads
+			// wait), yet its poll failed at once rather than asking again.
+			expect(cloudWorkerStartingWait("org-1", "session-timeout")).toBe(true);
+			expect(timedOut.getWorkspaceReview).toHaveBeenCalledTimes(1);
+			expect(timedOut.query()?.state.status).toBe("error");
+			// The starting answer was asked again after its Retry-After, still loading.
+			expect(starting.getWorkspaceReview).toHaveBeenCalledTimes(2);
+			expect(starting.query()?.state.status).toBe("pending");
+
+			// The timed-out summary is asked again by its backed-off poll (10 s), not before.
+			await vi.advanceTimersByTimeAsync(8_000);
+			expect(timedOut.getWorkspaceReview).toHaveBeenCalledTimes(1);
+			await vi.advanceTimersByTimeAsync(1_000);
+			expect(timedOut.getWorkspaceReview).toHaveBeenCalledTimes(2);
+		} finally {
+			timedOut.unsubscribe();
+			starting.unsubscribe();
+			queryClient.clear();
+		}
+	});
+
+	// One session sent about a thousand failing summary requests in 14 hours:
+	// every 5 s poll waited out the control plane's 504 and was retried
+	// twice. A summary that keeps timing out now asks once per backed-off
+	// poll, then stops until the person retries; an answer resumes the poll.
+	it("stops polling a summary that keeps timing out until it is asked again", async () => {
+		vi.useFakeTimers();
+		const queryClient = new QueryClient();
+		let answer = false;
+		const getWorkspaceReview = vi.fn(async () => {
+			if (answer) return { repositories: [], sections: { unstaged: [], staged: [], untracked: [], committed: [] }, summary: { files: 0 }, files: [], commits: [] };
+			throw new CloudCpError("The worker did not answer in time.", { status: 504 });
+		});
+		const options = cloudWorkspaceReviewSummaryQueryOptions({
+			client: { getWorkspaceReview } as unknown as CloudCpClient,
+			baseUrl: "https://cloud.example", orgId: "org-1", sessionId: "session-poll", visible: true,
+		});
+		const observer = new QueryObserver(queryClient, options as never);
+		const unsubscribe = observer.subscribe(() => undefined);
+
+		await vi.advanceTimersByTimeAsync(14 * 60 * 60_000);
+		const sent = getWorkspaceReview.mock.calls.length;
+		expect(sent).toBe(REVIEW_SUMMARY_MAX_FAILED_POLLS);
+		expect(reviewSummaryPollingStopped(queryClient.getQueryCache().find({ queryKey: options.queryKey, exact: true }))).toBe(true);
+
+		// Stopped: nothing more is sent on its own.
+		await vi.advanceTimersByTimeAsync(60 * 60_000);
+		expect(getWorkspaceReview.mock.calls.length).toBe(sent);
+
+		// The person retries and the worker answers: the poll resumes.
+		answer = true;
+		await observer.refetch();
+		expect(getWorkspaceReview.mock.calls.length).toBe(sent + 1);
+		expect(reviewSummaryPollingStopped(queryClient.getQueryCache().find({ queryKey: options.queryKey, exact: true }))).toBe(false);
+		await vi.advanceTimersByTimeAsync(5_000);
+		expect(getWorkspaceReview.mock.calls.length).toBe(sent + 2);
+
+		unsubscribe();
+		queryClient.clear();
+	});
+
+	// The app's queries do not refetch on focus (query-client.ts). A summary
+	// that stopped polling does, so a worker that recovered while the person
+	// was away shows up when they come back, without a Retry; a summary still
+	// polled is not asked again on focus.
+	it("asks a stopped summary again when the window regains focus", async () => {
+		vi.useFakeTimers();
+		const queryClient = new QueryClient({ defaultOptions: { queries: { refetchOnWindowFocus: false } } });
+		queryClient.mount();
+		let answer = false;
+		const getWorkspaceReview = vi.fn(async () => {
+			if (answer) return { repositories: [], sections: { unstaged: [], staged: [], untracked: [], committed: [] }, summary: { files: 0 }, files: [], commits: [] };
+			throw new CloudCpError("The worker did not answer in time.", { status: 504 });
+		});
+		const options = cloudWorkspaceReviewSummaryQueryOptions({
+			client: { getWorkspaceReview } as unknown as CloudCpClient,
+			baseUrl: "https://cloud.example", orgId: "org-1", sessionId: "session-focus", visible: true,
+		});
+		const find = () => queryClient.getQueryCache().find({ queryKey: options.queryKey, exact: true });
+		const observer = new QueryObserver(queryClient, options as never);
+		const unsubscribe = observer.subscribe(() => undefined);
+		const refocus = async () => {
+			focusManager.setFocused(false);
+			focusManager.setFocused(true);
+			await vi.advanceTimersByTimeAsync(0);
+		};
+		try {
+			await vi.advanceTimersByTimeAsync(14 * 60 * 60_000);
+			expect(reviewSummaryPollingStopped(find())).toBe(true);
+			const sent = getWorkspaceReview.mock.calls.length;
+
+			// The worker recovered while the person was away.
+			answer = true;
+			await refocus();
+			expect(getWorkspaceReview.mock.calls.length).toBe(sent + 1);
+			expect(reviewSummaryPollingStopped(find())).toBe(false);
+
+			// Polled again, so a focus asks nothing more.
+			await vi.advanceTimersByTimeAsync(1_000);
+			const polled = getWorkspaceReview.mock.calls.length;
+			await refocus();
+			expect(getWorkspaceReview.mock.calls.length).toBe(polled);
+		} finally {
+			focusManager.setFocused(undefined);
+			unsubscribe();
+			queryClient.unmount();
+			queryClient.clear();
+		}
+	});
+
+	// The streak's baseline belongs to the Query instance: a summary query that
+	// answered after many failures and was then collected (the panel closed past
+	// gcTime) comes back counting from 0, and its first failure backs off rather
+	// than reading as no failure against the old baseline.
+	it("backs off on the first failure of a summary whose earlier query was collected", async () => {
+		const queryClient = new QueryClient();
+		let fail = true;
+		const getWorkspaceReview = vi.fn(async () => {
+			if (fail) throw new CloudCpError("conflict", { status: 409 });
+			return { repositories: [], sections: { unstaged: [], staged: [], untracked: [], committed: [] }, summary: { files: 0 }, files: [], commits: [] };
+		});
+		const options = cloudWorkspaceReviewSummaryQueryOptions({
+			client: { getWorkspaceReview } as unknown as CloudCpClient,
+			baseUrl: "https://cloud.example", orgId: "org-1", sessionId: "session-gc", visible: true,
+		});
+		const find = () => queryClient.getQueryCache().find({ queryKey: options.queryKey, exact: true })!;
+		for (let i = 0; i < 20; i++) await queryClient.fetchQuery({ ...options, retry: false, staleTime: 0 }).catch(() => undefined);
+		fail = false;
+		await queryClient.fetchQuery({ ...options, retry: false, staleTime: 0 });
+		expect(find().state.errorUpdateCount).toBe(20);
+		expect(reviewSummaryFailedPolls(find())).toBe(0);
+
+		// Collected, then read again while the worker fails.
+		queryClient.removeQueries({ queryKey: options.queryKey, exact: true });
+		fail = true;
+		await queryClient.fetchQuery({ ...options, retry: false, staleTime: 0 }).catch(() => undefined);
+		expect(find().state.errorUpdateCount).toBe(1);
+		expect(reviewSummaryFailedPolls(find())).toBe(1);
+		expect(reviewSummaryPollInterval(reviewSummaryFailedPolls(find()))).toBe(10_000);
+		queryClient.clear();
 	});
 });

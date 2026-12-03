@@ -63,6 +63,7 @@ import { SessionOwnerTag } from "./SessionOwnerTag";
 import { MovedHereNote } from "./MovedHereNote";
 import { MovedToCloudNote } from "./MovedToCloudNote";
 import { useSessionContentExpired } from "../stores/content-expired-sessions-store";
+import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
 export function toBoardSessionPresentation(
 	session: WorkspaceSession,
@@ -554,8 +555,8 @@ function SessionRenameDialog({
 	);
 }
 
-const BOARD_ARTIFACT_LIMIT = 2;
-const BOARD_ARTIFACT_EXPANDED_LIMIT = 10;
+export const BOARD_ARTIFACT_LIMIT = 2;
+export const BOARD_ARTIFACT_EXPANDED_LIMIT = 10;
 const BOARD_ARTIFACT_HOVER_DELAY = 300;
 
 /** The session's most recently updated artifacts, newest first. */
@@ -613,7 +614,7 @@ function BoardArtifactLinks({
 							initial={{ height: 0, opacity: 0 }}
 							animate={{ height: "auto", opacity: 1 }}
 							exit={{ height: 0, opacity: 0 }}
-							transition={{ duration: reduceMotion ? 0 : 0.18, ease: [0.22, 1, 0.36, 1] }}
+							transition={{ duration: reduceMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 							className="flex min-w-0 flex-col overflow-hidden"
 						>
 							<HoverCard
@@ -651,7 +652,7 @@ function BoardArtifactLinks({
 										type="button"
 									>
 										<File aria-hidden="true" className="size-icon-2xs shrink-0 text-muted-foreground" />
-										<span className="truncate leading-none">{artifact.name}</span>
+										<span className="-my-[0.15em] truncate py-[0.15em] leading-none">{artifact.name}</span>
 									</Pressable>
 								</HoverCardTrigger>
 								<ArtifactPreviewCard artifact={artifact} session={session} />

@@ -480,6 +480,7 @@ if (typeof window !== "undefined") {
 		notifications: {
 			show: async () => undefined,
 			setBadge: async () => undefined,
+			keepAlertingInBackground: async () => undefined,
 			devBounce: async () => undefined,
 			onClick: () => () => undefined,
 			onPlaySound: () => () => undefined,
@@ -530,6 +531,7 @@ if (typeof window !== "undefined") {
 			install: async () => undefined,
 			isPostUpdateRelaunch: async () => false,
 			relaunch: async () => undefined,
+			shellShown: () => undefined,
 			onStatus: () => () => undefined,
 		onTelemetry: () => () => undefined,
 		},
@@ -550,6 +552,7 @@ if (typeof window !== "undefined") {
 			checkHostUpdate: async () => { throw new Error("no remote hosts in test bridge"); },
 			startHostUpdate: async () => { throw new Error("no remote hosts in test bridge"); },
 			computerName: async () => "Test computer",
+			setComputerUseTarget: async () => ({}),
 			previewUrl: async (_hostId: string, _sessionId: string, sourceUrl: string) => sourceUrl,
 			resolvePreviewUrl: async (_hostId: string, _sessionId: string, viewedUrl: string) => viewedUrl,
 		agentBrowserUrl: async () => "",

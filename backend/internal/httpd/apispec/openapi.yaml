@@ -1083,14 +1083,14 @@ paths:
     delete:
       operationId: removeAgentAccount
       parameters:
-      - description: Agent account identifier; device-claude and device-codex are
-          this computer's own logins.
+      - description: Agent account identifier; device-claude, device-codex and device-agy
+          are this computer's own logins.
         in: path
         name: accountId
         required: true
         schema:
-          description: Agent account identifier; device-claude and device-codex are
-            this computer's own logins.
+          description: Agent account identifier; device-claude, device-codex and device-agy
+            are this computer's own logins.
           type: string
       responses:
         "200":
@@ -1123,14 +1123,14 @@ paths:
     patch:
       operationId: updateAgentAccount
       parameters:
-      - description: Agent account identifier; device-claude and device-codex are
-          this computer's own logins.
+      - description: Agent account identifier; device-claude, device-codex and device-agy
+          are this computer's own logins.
         in: path
         name: accountId
         required: true
         schema:
-          description: Agent account identifier; device-claude and device-codex are
-            this computer's own logins.
+          description: Agent account identifier; device-claude, device-codex and device-agy
+            are this computer's own logins.
           type: string
       requestBody:
         content:
@@ -1176,14 +1176,14 @@ paths:
     put:
       operationId: replaceAgentAccountAPIKey
       parameters:
-      - description: Agent account identifier; device-claude and device-codex are
-          this computer's own logins.
+      - description: Agent account identifier; device-claude, device-codex and device-agy
+          are this computer's own logins.
         in: path
         name: accountId
         required: true
         schema:
-          description: Agent account identifier; device-claude and device-codex are
-            this computer's own logins.
+          description: Agent account identifier; device-claude, device-codex and device-agy
+            are this computer's own logins.
           type: string
       requestBody:
         content:
@@ -1235,14 +1235,14 @@ paths:
     post:
       operationId: setDefaultAgentAccount
       parameters:
-      - description: Agent account identifier; device-claude and device-codex are
-          this computer's own logins.
+      - description: Agent account identifier; device-claude, device-codex and device-agy
+          are this computer's own logins.
         in: path
         name: accountId
         required: true
         schema:
-          description: Agent account identifier; device-claude and device-codex are
-            this computer's own logins.
+          description: Agent account identifier; device-claude, device-codex and device-agy
+            are this computer's own logins.
           type: string
       responses:
         "200":
@@ -1270,14 +1270,14 @@ paths:
     post:
       operationId: signInAgentAccountAgain
       parameters:
-      - description: Agent account identifier; device-claude and device-codex are
-          this computer's own logins.
+      - description: Agent account identifier; device-claude, device-codex and device-agy
+          are this computer's own logins.
         in: path
         name: accountId
         required: true
         schema:
-          description: Agent account identifier; device-claude and device-codex are
-            this computer's own logins.
+          description: Agent account identifier; device-claude, device-codex and device-agy
+            are this computer's own logins.
           type: string
       requestBody:
         content:
@@ -1328,14 +1328,14 @@ paths:
     post:
       operationId: consumeAgentAccountResetCredit
       parameters:
-      - description: Agent account identifier; device-claude and device-codex are
-          this computer's own logins.
+      - description: Agent account identifier; device-claude, device-codex and device-agy
+          are this computer's own logins.
         in: path
         name: accountId
         required: true
         schema:
-          description: Agent account identifier; device-claude and device-codex are
-            this computer's own logins.
+          description: Agent account identifier; device-claude, device-codex and device-agy
+            are this computer's own logins.
           type: string
       requestBody:
         content:
@@ -3853,8 +3853,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Service Unavailable
-      summary: Run one Cua Driver tool; screenshots are saved to files and returned
-        as paths
+      summary: Run one Cua Driver tool, here or on the computer chosen under Run computer
+        use on; screenshots are saved to files and returned as paths
       tags:
       - computer-use
   /api/v1/computer-use/daemon/start:
@@ -3961,6 +3961,279 @@ paths:
           description: Not Implemented
       summary: Ask macOS for Cua Driver's Accessibility and Screen Recording permissions;
         progress shows in status
+      tags:
+      - computer-use
+  /api/v1/computer-use/remote:
+    get:
+      operationId: getComputerUseRemote
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ComputerUseRemoteSettings'
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read whether other computers may use this one and which computer this
+        one's agents run computer use on
+      tags:
+      - computer-use
+  /api/v1/computer-use/remote/allow:
+    put:
+      operationId: setComputerUseRemoteAllow
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateComputerUseRemoteAllowRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ComputerUseRemoteSettings'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Let agents on the user's other computers use this computer's Cua Driver,
+        or stop
+      tags:
+      - computer-use
+  /api/v1/computer-use/remote/target:
+    delete:
+      operationId: clearComputerUseRemoteTarget
+      parameters:
+      - description: The AO session the change was made from. That session's calls
+          run on this computer from now on, though it started with computer use elsewhere.
+        in: query
+        name: sessionId
+        schema:
+          description: The AO session the change was made from. That session's calls
+            run on this computer from now on, though it started with computer use
+            elsewhere.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ComputerUseRemoteSettings'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Run this computer's agents' computer use on this computer again
+      tags:
+      - computer-use
+    put:
+      operationId: setComputerUseRemoteTarget
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetComputerUseRemoteTargetRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ComputerUseRemoteSettings'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Run this computer's agents' computer use on another computer; the desktop
+        app sends the credential it holds for it
+      tags:
+      - computer-use
+  /api/v1/computer-use/sessions/{sessionId}/screenshots/{name}:
+    get:
+      operationId: getComputerUseScreenshot
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: Screenshot file name from a timeline entry.
+        in: path
+        name: name
+        required: true
+        schema:
+          description: Screenshot file name from a timeline entry.
+          type: string
+      responses:
+        "200":
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read one screenshot an AO session's computer-use call saved
+      tags:
+      - computer-use
+  /api/v1/computer-use/sessions/{sessionId}/target:
+    get:
+      operationId: getComputerUseSessionTarget
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ComputerUseSessionTargetResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Report where an AO session's computer-use calls run
+      tags:
+      - computer-use
+  /api/v1/computer-use/sessions/{sessionId}/timeline:
+    get:
+      operationId: getComputerUseTimeline
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ComputerUseTimelineResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List an AO session's computer-use calls, oldest first, with the screenshots
+        each one saved
       tags:
       - computer-use
   /api/v1/computer-use/status:
@@ -7191,6 +7464,131 @@ paths:
       summary: Unpair this phone from the daemon, removing it from the roster
       tags:
       - push
+  /api/v1/remote-computer-use/agent-tools:
+    get:
+      operationId: listRemoteComputerUseAgentTools
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ComputerUseAgentToolsResponse'
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List the computer-use tools agents on other computers paired as devices
+        get here
+      tags:
+      - computer-use
+  /api/v1/remote-computer-use/call:
+    post:
+      operationId: callRemoteComputerUseTool
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RemoteComputerUseCallRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RemoteComputerUseCallResult'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Too Many Requests
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Run one Cua Driver tool for an agent on another computer paired as
+        a device; screenshots come back inline
+      tags:
+      - computer-use
+  /api/v1/remote-computer-use/status:
+    get:
+      operationId: getRemoteComputerUseOffer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RemoteComputerUseOffer'
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Report whether agents on other computers can use this computer now
+      tags:
+      - computer-use
   /api/v1/remote-host/account-token:
     post:
       operationId: issueRemoteHostAccountToken
@@ -12692,6 +13090,121 @@ paths:
       summary: Mark a session terminated and tear down runtime/workspace resources
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/memory/file:
+    get:
+      operationId: getSessionMemoryFile
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: Memory-relative file path to read.
+        in: query
+        name: path
+        required: true
+        schema:
+          description: Memory-relative file path to read.
+          type: string
+      - description: Opaque memory root identifier from workspace/resolve.
+        in: query
+        name: rootId
+        schema:
+          description: Opaque memory root identifier from workspace/resolve.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceFileResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read one session or project agent memory file
+      tags:
+      - sessions
+    put:
+      operationId: updateSessionMemoryFile
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateMemoryFileRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkspaceFileResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Replace one existing text file in a session or project agent memory
+        directory
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/merge-policy:
     patch:
       operationId: setSessionMergePolicy
@@ -14605,6 +15118,11 @@ paths:
         schema:
           description: Session identifier, e.g. project-1.
           type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersRestoreSessionRequest'
       responses:
         "200":
           content:
@@ -14612,6 +15130,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/RestoreSessionResponse'
           description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
         "404":
           content:
             application/json:
@@ -16167,7 +16691,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Classify a path as a workspace file, a session artifact, or neither
+      summary: Classify a path as a workspace file, a session artifact, a memory file,
+        or neither
       tags:
       - sessions
   /api/v1/sessions/{sessionId}/workspace/search:
@@ -17798,11 +18323,6 @@ components:
           additionalProperties: {}
           type: object
         error:
-          type: string
-        errorId:
-          description: The 10-digit ID of the place and cause this failure came from,
-            when the daemon knows it. Shown to people grouped, as 1-418-0001-21.
-          pattern: ^[1-9][0-9]{9}$
           type: string
         message:
           type: string
@@ -20944,6 +21464,11 @@ components:
             it, and calls for the same AO session share one Cua Driver session unless
             arguments.session names another.
           type: string
+        target:
+          description: 'Where the calling session was told computer use runs: "local"
+            or the remote host ID chosen under Run computer use on. When it no longer
+            matches, the call is refused. Empty skips the check.'
+          type: string
         tool:
           description: Driver tool name, e.g. list_windows or get_window_state.
           type: string
@@ -20957,6 +21482,10 @@ components:
           items:
             $ref: '#/components/schemas/ComputerUseImage'
           type: array
+        notice:
+          description: 'Set when the user moved this session''s computer use to another
+            computer than the one it started with: which computer the call ran on.'
+          type: string
         result:
           description: 'The tool''s JSON output. Inline images are replaced by *_file_path
             fields. After an action, observation holds AO''s read of the window: the
@@ -21013,6 +21542,72 @@ components:
       - screenRecording
       - granting
       type: object
+    ComputerUseRemoteActivity:
+      properties:
+        caller:
+          description: The other computer's random ID.
+          type: string
+        lastAt:
+          description: When its latest call arrived.
+          format: date-time
+          type: string
+        name:
+          description: The other computer's name, when it sent one.
+          type: string
+        started:
+          description: When this run of calls began.
+          format: date-time
+          type: string
+      required:
+      - caller
+      - started
+      - lastAt
+      type: object
+    ComputerUseRemoteSettings:
+      properties:
+        activity:
+          description: Other computers whose agents used this computer in the last
+            two minutes, most recent first.
+          items:
+            $ref: '#/components/schemas/ComputerUseRemoteActivity'
+          type: array
+        allowRemote:
+          description: Agents on the user's other computers may use this computer's
+            Cua Driver.
+          type: boolean
+        target:
+          $ref: '#/components/schemas/ComputerUseRemoteTarget'
+          description: The other computer this computer's agents run computer use
+            on; absent runs it here.
+      required:
+      - allowRemote
+      - activity
+      type: object
+    ComputerUseRemoteTarget:
+      properties:
+        hostId:
+          description: The other computer's Orchestrator host ID.
+          type: string
+        label:
+          description: The name this computer lists it under.
+          type: string
+        url:
+          description: The other computer's remote-host address.
+          type: string
+      required:
+      - hostId
+      - label
+      - url
+      type: object
+    ComputerUseSessionTargetResponse:
+      properties:
+        target:
+          description: 'Where the session''s computer-use calls run: "local" or the
+            remote host ID. A session that started before "Run computer use on" changed
+            keeps its own, unless the user moved it from its panel. Absent when the
+            daemon has not seen the session start or call since it started.'
+          type: string
+      type: object
     ComputerUseStatus:
       properties:
         binaryPath:
@@ -21052,6 +21647,48 @@ components:
       - updateAvailable
       - daemon
       - imageDirectory
+      type: object
+    ComputerUseTimelineEntry:
+      properties:
+        arguments:
+          additionalProperties: {}
+          description: The arguments the agent passed, without the ones AO sets itself.
+          type: object
+        at:
+          format: date-time
+          type: string
+        error:
+          type: string
+        id:
+          type: string
+        ok:
+          type: boolean
+        ranOn:
+          description: The other computer the call ran on, chosen under Run computer
+            use on; absent when it ran on this computer.
+          type: string
+        screenshots:
+          description: Screenshot file names, served by GET /api/v1/computer-use/sessions/{sessionId}/screenshots/{name}.
+          items:
+            type: string
+          type: array
+        tool:
+          type: string
+      required:
+      - id
+      - at
+      - tool
+      - ok
+      - screenshots
+      type: object
+    ComputerUseTimelineResponse:
+      properties:
+        entries:
+          items:
+            $ref: '#/components/schemas/ComputerUseTimelineEntry'
+          type: array
+      required:
+      - entries
       type: object
     ConsumeAgentAccountResetCreditRequest:
       properties:
@@ -21693,6 +22330,19 @@ components:
       required:
       - ok
       type: object
+    ControllersRestoreSessionRequest:
+      properties:
+        effort:
+          description: Reasoning effort to restore on; empty keeps the saved one when
+            the model offers it. Control characters are removed and surrounding whitespace
+            trimmed, then a value over 256 bytes is refused with 400 RESTORE_PICK_TOO_LONG.
+          type: string
+        model:
+          description: Model to restore on; empty keeps the saved one. Control characters
+            are removed and surrounding whitespace trimmed, then a value over 256
+            bytes is refused with 400 RESTORE_PICK_TOO_LONG.
+          type: string
+      type: object
     ControllersReviewerMemoryResponse:
       properties:
         harness:
@@ -21944,9 +22594,6 @@ components:
           type: string
         provisionError:
           type: string
-        provisionErrorId:
-          pattern: ^[1-9][0-9]{9}$
-          type: string
         provisionState:
           enum:
           - provisioning
@@ -22124,6 +22771,7 @@ components:
           - device_code
           - api_key
           - access_token
+          - cloud_project
           type: string
         secret:
           type: string
@@ -22356,6 +23004,8 @@ components:
           type: integer
         oldPath:
           type: string
+        outsideWorkspace:
+          type: boolean
         path:
           type: string
         rolledBack:
@@ -25437,6 +26087,7 @@ components:
           - pr_closed_unmerged
           - review_completed
           - review_changes_requested
+          - browser_approval
           type: string
       required:
       - id
@@ -26104,6 +26755,9 @@ components:
           - auto
           - bypass-permissions
           type: string
+        resumeTurnId:
+          maxLength: 200
+          type: string
         targetHarness:
           type: string
         ultracode:
@@ -26283,6 +26937,76 @@ components:
           type: array
       required:
       - servers
+      type: object
+    RemoteComputerUseCallRequest:
+      properties:
+        arguments:
+          additionalProperties: {}
+          type: object
+        caller:
+          description: 'Ignored: the paired device whose token authenticated the call
+            is its caller, so sessions with the same ID on two computers stay apart.'
+          type: string
+        callerName:
+          description: The calling computer's name, shown here while its agents use
+            this computer when its paired device has no registered name.
+          type: string
+        sessionId:
+          description: The calling computer's AO session; with caller it names this
+            computer's screenshot folder and Cua Driver session for the calls.
+          type: string
+        tool:
+          type: string
+      required:
+      - tool
+      type: object
+    RemoteComputerUseCallResult:
+      properties:
+        images:
+          items:
+            $ref: '#/components/schemas/RemoteComputerUseImage'
+          type: array
+        result: {}
+        stepError:
+          description: Which run_steps step failed and why; the batch's report is
+            still in result.
+          type: string
+        tool:
+          type: string
+      required:
+      - tool
+      - result
+      - images
+      type: object
+    RemoteComputerUseImage:
+      properties:
+        data:
+          description: The image, base64-encoded.
+          type: string
+        mimeType:
+          type: string
+        path:
+          description: The screenshot's file name; the result's fields name it where
+            they name the screenshot.
+          type: string
+      required:
+      - path
+      - mimeType
+      - data
+      type: object
+    RemoteComputerUseOffer:
+      properties:
+        offered:
+          description: 'Agents on other computers can run computer use here now: Cua
+            Driver is installed and both "Let agents use this computer" and "Let agents
+            on your other computers use this computer" are on.'
+          type: boolean
+        platform:
+          description: 'Operating system this computer runs: darwin, linux, or windows.'
+          type: string
+      required:
+      - offered
+      - platform
       type: object
     RemoteHostUpdateResponse:
       properties:
@@ -27028,6 +27752,8 @@ components:
       type: object
     SessionAgentAccountsResponse:
       properties:
+        agy:
+          type: string
         claude:
           type: string
         codex:
@@ -27155,6 +27881,8 @@ components:
           type: string
         harness:
           type: string
+        unfinished:
+          type: boolean
         userRequest:
           type: string
       required:
@@ -27877,6 +28605,10 @@ components:
           type: string
         resolved:
           type: boolean
+        side:
+          description: LEFT when line counts in the old file (a comment on a deleted
+            line); otherwise it counts in the new one.
+          type: string
       required:
       - id
       - resolved
@@ -28315,6 +29047,33 @@ components:
       required:
       - viewId
       - active
+      type: object
+    SetComputerUseRemoteTargetRequest:
+      properties:
+        callerName:
+          description: This computer's name, shown on the other computer while this
+            computer's agents use it.
+          type: string
+        credential:
+          description: The bearer credential this computer uses for the remote host.
+            Stored with mode 0600 and never returned.
+          type: string
+        hostId:
+          type: string
+        label:
+          type: string
+        sessionId:
+          description: The AO session the computer was chosen from. That session's
+            calls run on it from now on, though the session started with computer
+            use elsewhere; other sessions that started elsewhere are refused.
+          type: string
+        url:
+          type: string
+      required:
+      - hostId
+      - label
+      - url
+      - credential
       type: object
     SetConversationConfigOptionRequest:
       properties:
@@ -29268,6 +30027,7 @@ components:
           - device_code
           - api_key
           - access_token
+          - cloud_project
           type: string
         name:
           type: string
@@ -29275,6 +30035,7 @@ components:
           enum:
           - claude
           - codex
+          - agy
           type: string
         secret:
           type: string
@@ -29293,6 +30054,7 @@ components:
           enum:
           - claude
           - codex
+          - agy
           type: string
         shellTerminal:
           $ref: '#/components/schemas/CodexAccountLoginTerminalResponse'
@@ -30028,6 +30790,15 @@ components:
       required:
       - enabled
       type: object
+    UpdateComputerUseRemoteAllowRequest:
+      properties:
+        enabled:
+          type:
+          - "null"
+          - boolean
+      required:
+      - enabled
+      type: object
     UpdateComputerUseRequest:
       properties:
         enabled:
@@ -30048,6 +30819,22 @@ components:
           - array
       required:
       - disabledModels
+      type: object
+    UpdateMemoryFileRequest:
+      properties:
+        content:
+          type: string
+        expectedFileFingerprint:
+          type: string
+        path:
+          type: string
+        rootId:
+          description: Opaque memory root identifier from workspace/resolve.
+          type: string
+      required:
+      - path
+      - content
+      - expectedFileFingerprint
       type: object
     UpdateProjectSettingsInput:
       properties:
@@ -31146,9 +31933,13 @@ components:
           enum:
           - workspace
           - artifact
+          - memory
           - outside
           type: string
         path:
+          type: string
+        rootId:
+          description: Opaque memory root identifier when kind is memory.
           type: string
         sessionId:
           type: string
@@ -31285,7 +32076,8 @@ tags:
     the board
   name: system
 - description: Cua Driver computer-use integration behind Settings and the agents'
-    computer-use tools (loopback only)
+    computer-use tools (loopback only, except /remote-computer-use, which the user's
+    other computers call)
   name: computer-use
 - description: Server-side unfurl of external links for the CSP-locked renderer
   name: link-preview

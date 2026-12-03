@@ -268,17 +268,17 @@ func parseOMPModelRecords(raw []byte) []ports.AgentModelInfo {
 }
 
 // ompRecordEfforts extracts thinking effort levels from an OMP model record.
-// It prefers the newer thinking.efforts list (Anthropic adaptive models) over
-// the legacy thinkingLevelMap used by Pi-based records. When thinking.efforts
-// is present it is used as-is — even if it filters to nothing — so the caller
-// never falls back to Pi's minimal–high defaults for OMP records.
+// It reads the thinking.efforts list that OMP writes for all reasoning-capable
+// models (not just Anthropic adaptive ones). When thinking.efforts is present
+// it is used as-is — even if it filters to nothing — so the caller never falls
+// back to Pi's minimal–high defaults for OMP records. Records without
+// thinking.efforts return nil (no known levels).
 func ompRecordEfforts(record map[string]any) []string {
 	if reasoning, _ := record["reasoning"].(bool); !reasoning {
 		return nil
 	}
-	// Prefer the thinking.efforts list written by real OMP installations for
-	// Anthropic adaptive models, e.g.:
-	//   "thinking":{"mode":"anthropic-adaptive","efforts":["low","medium","high","xhigh","max"]}
+	// Use the thinking.efforts list OMP writes for reasoning models, e.g.:
+	//   "thinking":{"efforts":["low","medium","high","xhigh","max"]}
 	if thinkingObj, ok := record["thinking"].(map[string]any); ok {
 		if rawEfforts, ok := thinkingObj["efforts"].([]any); ok {
 			efforts := make([]string, 0, len(rawEfforts))
@@ -299,24 +299,9 @@ func ompRecordEfforts(record map[string]any) []string {
 			return efforts
 		}
 	}
-	// Fall back to the legacy thinkingLevelMap present on Pi-based OMP records.
-	// max is not part of the thinkingLevelMap convention, so it is never emitted
-	// here; that level only comes from the thinking.efforts path above.
-	levels, mapped := record["thinkingLevelMap"].(map[string]any)
-	if !mapped {
-		// No thinking.efforts and no thinkingLevelMap: no known levels.
-		// Return nil so the picker offers nothing rather than inventing levels
-		// OMP may not support (matches parseProviderModelRecords with piRules=false).
-		return nil
-	}
-	var efforts []string
-	for _, level := range []string{"minimal", "low", "medium", "high", "xhigh"} {
-		value, named := levels[level]
-		if value != nil || (!named && level != "xhigh") {
-			efforts = append(efforts, level)
-		}
-	}
-	return efforts
+	// No thinking.efforts: no known levels. Return nil so the picker offers
+	// nothing rather than inventing levels OMP may not support.
+	return nil
 }
 
 // Resolve Pi's own installed dependency, never a package from the repository or

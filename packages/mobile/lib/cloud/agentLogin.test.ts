@@ -18,6 +18,7 @@ import {
 } from "./agentLogin";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+const { TimeoutError } = await import("../request");
 
 describe("Claude Code sign-in", () => {
 	const deps = { randomBytes: (count: number) => new Uint8Array(count).fill(250), sha256Base64: async () => "ab+/cd==" };
@@ -122,6 +123,20 @@ describe("Codex (ChatGPT) device sign-in", () => {
 		} finally {
 			vi.useRealTimers();
 		}
+	});
+
+	// A poll that times out (a stalled request on a weak link) is "not approved
+	// yet", not the end of the sign-in.
+	it("polls again after a poll that timed out", async () => {
+		const answers: Array<() => Promise<Response>> = [
+			async () => { throw new TimeoutError(); },
+			async () => json({}, 403),
+			async () => json({ authorization_code: "auth", code_verifier: "v" }),
+		];
+		const fetch = vi.fn(() => answers.shift()!());
+		const sleep = vi.fn(async () => {});
+		await expect(waitForCodexApproval({ deviceAuthId: "d", userCode: "u", intervalMs: 10, verificationUrl: "" }, { fetch: fetch as unknown as typeof globalThis.fetch, sleep })).resolves.toEqual({ authorizationCode: "auth", codeVerifier: "v" });
+		expect(fetch).toHaveBeenCalledTimes(3);
 	});
 
 	it("stops on a hard failure", async () => {
