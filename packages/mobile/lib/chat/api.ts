@@ -25,7 +25,6 @@ import type {
 import type { TurnArtifactChange } from "../../../shared/artifacts/turn-artifacts";
 import { parseSseFrame, readSseFrameSeq, takeSseFrames, type ConversationEvent } from "./sse";
 import { mergeConversationPages, type ConversationPage } from "./snapshot";
-import { parseErrorId, type ErrorId } from "../../../shared/telemetry/error-id";
 
 export { parseSseFrame } from "./sse";
 export type { ConversationEvent } from "./sse";
@@ -632,18 +631,16 @@ async function streamError(res: Response): Promise<ApiError> {
 	let code: string | undefined;
 	let detail: string | undefined;
 	let requestId: string | undefined;
-	let errorId: ErrorId | undefined;
 	try {
-		const body = (await res.json()) as { message?: string; error?: string; code?: string; requestId?: string; errorId?: unknown };
+		const body = (await res.json()) as { message?: string; error?: string; code?: string; requestId?: string };
 		detail = body.message ?? body.error;
 		if (detail) message += ` - ${detail}`;
 		code = body.code;
 		requestId = typeof body.requestId === "string" ? body.requestId : undefined;
-		errorId = parseErrorId(body.errorId);
 	} catch {
 		// A proxy may answer HTML; the status remains enough to classify it.
 	}
-	return new ApiError(res.status, message, code, requestId, detail || undefined, errorId);
+	return new ApiError(res.status, message, code, requestId, detail || undefined);
 }
 
 /** What the daemon reports about forking a session. */

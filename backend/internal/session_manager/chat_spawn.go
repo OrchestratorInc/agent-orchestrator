@@ -13,7 +13,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
 )
 
 // The chat-mode controller launch.
@@ -378,7 +377,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 				m.markSpawnFailedTerminatedAfterFailure(ctx, id, false)
 			}
 			if completionErr != nil {
-				return domain.SessionRecord{}, wrapSpawnStage(id, ErrSpawnCommit, atPlace(errid.SessionManagerChatCommitCauses, completionErr))
+				return domain.SessionRecord{}, wrapSpawnStage(id, ErrSpawnCommit, completionErr)
 			}
 			return domain.SessionRecord{}, wrapSpawnStage(id, ErrChatController, agentlaunch.RedactError(err, in.project.Config.Env))
 		}
@@ -405,7 +404,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 			m.stopChatAfterSpawnFailure(ctx, id)
 			m.rollbackPreparedSpawnWorkspaceAfterFailure(ctx, in.record, in.workspace, in.workspaceProject, true)
 			m.markSpawnFailedTerminatedAfterFailure(ctx, id, false)
-			return domain.SessionRecord{}, wrapSpawnStage(id, ErrSpawnDeliverPrompt, redactedAt(errid.SessionManagerChatPromptDeliverCauses, err, in.project.Config.Env))
+			return domain.SessionRecord{}, wrapSpawnStage(id, ErrSpawnDeliverPrompt, agentlaunch.RedactError(err, in.project.Config.Env))
 		}
 	}
 

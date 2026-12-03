@@ -6121,8 +6121,6 @@ export interface components {
                 [key: string]: unknown;
             };
             error: string;
-            /** @description The 10-digit ID of the place and cause this failure came from, when the daemon knows it. Shown to people grouped, as 1-418-0001-21. */
-            errorId?: string;
             message: string;
             /** @enum {string} */
             reporting_owner?: "http";
@@ -7836,7 +7834,6 @@ export interface components {
             previewUrl?: string;
             projectId?: string;
             provisionError?: string;
-            provisionErrorId?: string;
             /** @enum {string} */
             provisionState?: "provisioning" | "ready" | "failed";
             provisionSteps?: components["schemas"]["SessionProvisionStep"][];
