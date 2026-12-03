@@ -5,6 +5,7 @@ import { excerptSizeError, fitExcerptContext, LOCAL_CHAT_MESSAGE_BYTES } from ".
 import { upgradeExcerpt } from "../../lib/chat-excerpt-snapshot";
 import { hasCodeSelection } from "../diffs/SelectionStableContent";
 import { asideReplyBoxHasFocus, isDialogOrMenuOpen } from "../../lib/dom-selectors";
+import { artifactFindEngaged } from "../../lib/artifact-find-focus";
 import { useChatDraftTranslation } from "../../lib/chat-draft-messages";
 /**
  * The Chat composer.
@@ -144,6 +145,7 @@ import { rememberSentAttachments } from "../../lib/sent-attachment-previews";
 import { isCloudAttachmentReference } from "../../lib/cloud-attachment-reference";
 import { setChatDraftBoundary } from "../../lib/chat-draft-boundary";
 import { subscribeChatComposerReferences, subscribeChatComposerText, takeComposerHandoff, type ComposerHandoff } from "../../lib/chat-context-bus";
+import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
 /**
  * AO's own `/model`: it opens the composer's agent and model menu instead of
@@ -199,8 +201,8 @@ function ComposerBand({ band }: { band?: ReactNode }) {
 						className="chat-composer-band-tray"
 						initial={{ y: "100%" }}
 						// --duration-normal (150ms), DESIGN.md's small panel movement.
-						animate={{ y: 0, transition: { duration: reducedMotion ? 0 : 0.15, ease: "easeOut" } }}
-						exit={{ y: "100%", transition: { duration: reducedMotion ? 0 : 0.15, ease: "easeIn" } }}
+						animate={{ y: 0, transition: { duration: reducedMotion ? 0 : MOTION_S.normal, ease: EASE_OUT } }}
+						exit={{ y: "100%", transition: { duration: reducedMotion ? 0 : MOTION_S.normal, ease: EASE_OUT } }}
 					>
 						{band}
 					</motion.div>
@@ -1253,7 +1255,7 @@ export const ChatComposer = memo(function ChatComposer({
 		if (!autoFocus) return;
 
 		const onWindowFocus = () => {
-			if (isDialogOrMenuOpen() || window.getSelection()?.isCollapsed === false || hasCodeSelection(document.body)) return;
+			if (isDialogOrMenuOpen() || artifactFindEngaged() || window.getSelection()?.isCollapsed === false || hasCodeSelection(document.body)) return;
 			// A click that activates the window can land in another field (the Browser
 			// address bar, a terminal) before this fires; taking focus would send the
 			// user's typing into the composer instead.
@@ -2878,7 +2880,8 @@ export const ChatComposer = memo(function ChatComposer({
 				{contextChip || (staged && !stripConcealed) || pendingAttachments.length > 0 || contextReferences.length > 0 ? (
 					<AttachmentStrip
 						// The top and right padding leave room for each tile's corner remove control and its focus ring.
-						className="-mr-1 -mt-1 max-w-none pr-2.5 pt-2.5"
+						// The top is pulled back by as much, so the tiles keep the composer's own padding above them.
+						className="-mr-1 -mt-2.5 max-w-none pr-2.5 pt-2.5"
 						itemCount={stripAttachments.length + pendingAttachments.length}
 						data-testid="composer-attachments-and-annotations"
 					>
@@ -3071,7 +3074,7 @@ export const ChatComposer = memo(function ChatComposer({
 											alignOffset={addMenuBox?.shift}
 											avoidCollisions={false}
 											style={addMenuBox ? { width: addMenuBox.width } : undefined}
-											className="chat-settings-menu max-w-none text-[12px]!"
+											className="chat-settings-menu max-w-none text-label!"
 										>
 											<OptionMenuLabel>Add</OptionMenuLabel>
 											<ComposerMenuRow
@@ -3133,7 +3136,7 @@ export const ChatComposer = memo(function ChatComposer({
 											aria-label={dictating ? "Finish dictation" : "Dictate"}
 											aria-pressed={dictating}
 											className={cn(
-												"mr-1 h-7 overflow-hidden p-0 transition-[width,background-color,color] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+												"mr-1 h-7 overflow-hidden p-0 transition-[width,background-color,color] duration-moderate ease-out motion-reduce:transition-none",
 												dictating ? "w-[76px]" : "w-7",
 											)}
 										>
@@ -3145,7 +3148,7 @@ export const ChatComposer = memo(function ChatComposer({
 										</Button>
 									</span>
 								</TooltipTrigger>
-								<TooltipContent side="bottom">{dictating ? "Finish dictation" : "Dictate"}</TooltipContent>
+								<TooltipContent side="bottom" shortcut="dictate">{dictating ? "Finish dictation" : "Dictate"}</TooltipContent>
 							</Tooltip>
 						) : null}
 						<Tooltip>

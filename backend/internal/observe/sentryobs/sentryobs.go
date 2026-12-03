@@ -44,6 +44,11 @@ var installID atomic.Pointer[string]
 // (frontend/src/shared/sentry-config.ts installInErrorSample).
 var sampled atomic.Bool
 
+// fullRate is set for nightly builds: every install sends non-fatal errors,
+// tagged at rate 1, through the nightly key's daily rate limit
+// (frontend/src/shared/sentry-config.ts NIGHTLY_DAEMON_SENTRY_DSN).
+var fullRate atomic.Bool
+
 // plan is the install's AO Cloud plan, as the desktop last reported it
 // (frontend/src/shared/cloud-plan.ts). Every event is tagged with it, and a
 // paid plan sends non-fatal errors outside the sample; budgets still apply.
@@ -186,6 +191,7 @@ var relaunchSteps = map[string]struct{}{
 
 // Only literal codes used for reportable daemon errors belong here. A new
 // error code stays out of Sentry until it is deliberately added to this list.
+// Each is a fixed string in AO's source, never text from a request or an error.
 var safeErrorCodes = map[string]struct{}{
 	"AGENT_RESUME_FAILED":                       {},
 	"AGENT_AUTH_DATA_HOME_UNAVAILABLE":          {},
@@ -202,7 +208,10 @@ var safeErrorCodes = map[string]struct{}{
 	"CODEX_ACCOUNT_MANAGEMENT_UNSUPPORTED":      {},
 	"CODEX_GLOBAL_CREDENTIAL_STORE_UNSUPPORTED": {},
 	"CODEX_RESET_CREDIT_UNSUPPORTED":            {},
+	"COMPUTER_USE_TIMELINE_UNREADABLE":          {},
 	"GITHUB_AUTH_TERMINAL_UNAVAILABLE":          {},
+	"HOOKS_UNAVAILABLE":                         {},
+	"HOOK_CALL_FAILED":                          {},
 	"INTERNAL":                                  {},
 	"INTERNAL_ERROR":                            {},
 	"MEMORY_UNSUPPORTED":                        {},
@@ -239,6 +248,58 @@ var safeErrorCodes = map[string]struct{}{
 	"SPAWN_SYSTEM_PROMPT_FAILED":                {},
 	"TERMINAL_FAILED":                           {},
 	"WORKSPACE_GIT_READ_FAILED":                 {},
+	// Every other code the daemon answers a server fault with. Without these
+	// the issue arrives as an untitled "HTTP server error". The list is checked
+	// against the source by TestServerFaultCodesAreSafeForSentry.
+	"AGENT_AUTH_STORE_UNAVAILABLE":        {},
+	"AGENT_ENDPOINT_STORE_FAILED":         {},
+	"AGENT_ENDPOINT_UNAVAILABLE":          {},
+	"AGENT_SHUTDOWN_UNAVAILABLE":          {},
+	"AGENT_TOKENS_UNREADABLE":             {},
+	"AGENT_TOKEN_NOT_REVOKED":             {},
+	"AGENT_TOKEN_NOT_SAVED":               {},
+	"APPROVAL_AUDIT_UNREADABLE":           {},
+	"APPROVAL_DECISION_FAILED":            {},
+	"APPROVAL_POLICY_UNWRITABLE":          {},
+	"ATTACHMENT_LEASE_FAILED":             {},
+	"AWAKE":                               {},
+	"BROWSER_CHROME_REMOVE_FAILED":        {},
+	"BROWSER_COMMAND_FAILED":              {},
+	"BROWSER_COMMAND_TIMEOUT":             {},
+	"CHAT_FIND_UNAVAILABLE":               {},
+	"CHAT_SIDE_STREAM_UNAVAILABLE":        {},
+	"DEVICE_DELETE_FAILED":                {},
+	"DEVICE_PAIRING":                      {},
+	"DEVICE_UNPAIR_FAILED":                {},
+	"EVENT_CURSOR_FAILED":                 {},
+	"HOST_UPDATE_FAILED":                  {},
+	"LINK_PREVIEW_FETCH_FAILED":           {},
+	"MOBILE_BROWSER_CONTROL":              {},
+	"MOBILE_DISABLE":                      {},
+	"MOBILE_ENABLE":                       {},
+	"MOBILE_ENABLE_LAN_ONLY":              {},
+	"MOBILE_KEEP_AWAKE":                   {},
+	"MOBILE_REGEN":                        {},
+	"MOBILE_REMOTE_ACCESS":                {},
+	"MOBILE_REQUIRE_DEVICE_CREDENTIALS":   {},
+	"MOBILE_SECURE_PAIRING":               {},
+	"MOVE_GIT_FAILED":                     {},
+	"MOVE_UNSUPPORTED":                    {},
+	"ORCHESTRATOR_REPLACEMENT_UNVERIFIED": {},
+	"PANE_COMMAND_ENCODE":                 {},
+	"PANE_COMMAND_TIMEOUT":                {},
+	"PANE_LAYOUT_INVALID":                 {},
+	"PR_OPERATION_FAILED":                 {},
+	"PR_PREVIEW_FETCH_FAILED":             {},
+	"PUSH_REGISTER":                       {},
+	"PUSH_UNREGISTER":                     {},
+	"REMOTE_HOST_ACCOUNT_TOKEN":           {},
+	"SCM_UNSUPPORTED":                     {},
+	"SESSION_DELETE_UNSUPPORTED":          {},
+	"SESSION_FORK_FAILED":                 {},
+	"SESSION_IMPORT_RESUME_FAILED":        {},
+	"SSE_UNSUPPORTED":                     {},
+	"TELEMETRY_IDENTITY_NOT_PERSISTED":    {},
 }
 
 // Config configures the daemon Sentry client.
@@ -261,7 +322,6 @@ func Init(cfg Config) error {
 	errorBudget.groups = make(map[string]errorBudgetGroup)
 	errorBudget.Unlock()
 	installID.Store(&cfg.InstallID)
-	sampled.Store(InstallInErrorSample(cfg.InstallID))
 	version := cfg.Release
 	if !safeRelease.MatchString(version) {
 		version = "unknown"
@@ -274,6 +334,8 @@ func Init(cfg Config) error {
 	}
 	release.Store(&version)
 	environment.Store(&channel)
+	fullRate.Store(channel == "nightly")
+	sampled.Store(fullRate.Load() || InstallInErrorSample(cfg.InstallID))
 	if cfg.DSN == "" {
 		return nil
 	}
@@ -724,7 +786,7 @@ func applyTags(scope *sentry.Scope, level sentry.Level, tags map[string]string, 
 		plan = currentPlan()
 	}
 	scope.SetTag("plan", plan)
-	if level == sentry.LevelFatal || isPaidPlan(plan) {
+	if level == sentry.LevelFatal || isPaidPlan(plan) || fullRate.Load() {
 		scope.SetTag("sample_rate", fatalErrorRate)
 	} else {
 		scope.SetTag("sample_rate", sampledErrorRate)

@@ -3,6 +3,7 @@
 package sessionmanager
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -21,6 +22,7 @@ import (
 	"github.com/google/uuid"
 
 	codexagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
+	kiroagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/kiro"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/memcode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/modelcatalog"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
@@ -536,6 +538,9 @@ type Manager struct {
 	// they don't need real binaries on PATH. Returns ports.ErrAgentBinaryNotFound
 	// when the binary is missing so the sentinel propagates through toAPIError.
 	lookPath func(string) (string, error)
+	// kiroEffortProbe reports whether the installed Kiro CLI accepts
+	// `chat --effort`. Nil skips the check and leaves it to the CLI.
+	kiroEffortProbe func(context.Context) (supported, known bool, version string)
 	// executable resolves the daemon's own binary (os.Executable in
 	// production); its directory is prepended to spawned sessions' PATH so the
 	// workspace hook commands resolve back to this daemon. Tests inject a stub.
@@ -617,8 +622,17 @@ type Manager struct {
 	versionPolicyMu sync.Mutex
 	versionPolicy   func() VersionRefreshPolicy
 	// computerUse reports the "Let agents use this computer" setting; nil is off.
-	computerUseMu sync.Mutex
-	computerUse   func(context.Context) bool
+	computerUseMu     sync.Mutex
+	computerUse       func(context.Context) bool
+	computerUseRemote func(context.Context) (hostID, label string)
+	// computerUseSessionTarget is where a session that ran before starts
+	// computer use again; see SetComputerUseSessionTarget.
+	computerUseSessionTarget func(ctx context.Context, sessionID string) (hostID, label string, ok bool)
+	// computerUseBind reports a starting session's computer-use target.
+	computerUseBind func(sessionID, target string)
+	// computerUseSpawns holds the target each starting session saw, so its
+	// prompt and its tool server are bound to the same computer.
+	computerUseSpawns map[domain.SessionID]computerUseSnapshot
 	// devicesOffered reports whether devices are on (Developer mode) and the
 	// user opted in; nil is off.
 	devicesMu      sync.Mutex
@@ -1069,6 +1083,7 @@ func New(d Deps) *Manager {
 		taskPreparationTTL:             defaultTaskPreparationTTL,
 		openTranscriptFile:             os.Open,
 		lookPath:                       d.LookPath,
+		kiroEffortProbe:                kiroagent.ProbeEffortFlag,
 		executable:                     d.Executable,
 		newLaunchID:                    d.NewLaunchID,
 		codexOperationGate:             defaultCodexOperationGate(d.CodexOperationGate),
@@ -2069,16 +2084,19 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 		}
 		return resolved, nil
 	}
-	if cfg.Harness != domain.HarnessCodex && cfg.Harness != domain.HarnessClaudeCode && cfg.Harness != domain.HarnessCommandCode && cfg.Harness != domain.HarnessHermes && cfg.Harness != domain.HarnessPi && cfg.Harness != domain.HarnessPrimeAgent && cfg.Harness != domain.HarnessOpenInterpreter {
+	if !harnessTakesEffort(cfg.Harness) {
 		// Only a flagged explicit override (the spawn API and delegation mark
 		// request-carried effort) fails loudly: the caller asked for something
 		// the harness cannot honor. Unflagged or inherited effort still clears
 		// silently so role/project defaults keep working for every harness.
 		if cfg.EffortOverride && strings.TrimSpace(requested.Effort) != "" {
-			return ports.AgentConfig{}, fmt.Errorf("%w for harness %q: effort is only supported for codex, claude-code, command-code, hermes, pi, prime-agent, and open-interpreter agents, or Grok Chat", ports.ErrUnsupportedEffort, cfg.Harness)
+			return ports.AgentConfig{}, harnessEffortUnsupportedError(cfg.Harness)
 		}
 		resolved.Effort = ""
 		return resolved, nil
+	}
+	if cfg.Harness == domain.HarnessKiro {
+		return m.resolveKiroEffort(ctx, cfg, requested, resolved)
 	}
 	if cfg.Harness == domain.HarnessCommandCode || cfg.Harness == domain.HarnessHermes {
 		// Command Code's `cmd --list-models` catalog advertises no per-model
@@ -2987,6 +3005,41 @@ func roleConfigName(kind domain.SessionKind) string {
 	return "worker"
 }
 
+// resolveKiroEffort checks a Kiro effort before launch. Kiro's
+// `chat --list-models` catalog lists no per-model levels, and Kiro only warns
+// about an unknown one and runs at the model's default, so AO checks the level
+// against kiroagent.EffortLevels. A CLI older than 2.6 has no --effort at all.
+// A level the request carries fails loudly in both cases. An inherited project
+// or role level, which may be meant for another agent (for example Codex's
+// "minimal"), is dropped as it was before Kiro supported effort.
+func (m *Manager) resolveKiroEffort(ctx context.Context, cfg ports.SpawnConfig, requested, resolved ports.AgentConfig) (ports.AgentConfig, error) {
+	explicit := cfg.EffortOverride || strings.TrimSpace(requested.Effort) != ""
+	effort, ok := kiroagent.NormalizeEffort(resolved.Effort)
+	if !ok {
+		if explicit {
+			return ports.AgentConfig{}, kiroEffortLevelError(cfg.Harness, resolved.Effort)
+		}
+		m.logger.Info("spawn: inherited effort is not a Kiro level; using the model default",
+			"effort", resolved.Effort, "levels", strings.Join(kiroagent.EffortLevels, ","))
+		resolved.Effort = ""
+		return resolved, nil
+	}
+	resolved.Effort = effort
+	if effort == "" || m.kiroEffortProbe == nil {
+		return resolved, nil
+	}
+	if supported, known, version := m.kiroEffortProbe(ctx); known && !supported {
+		if explicit {
+			return ports.AgentConfig{}, fmt.Errorf("%w for harness %q: Kiro CLI %s has no --effort; it needs %s or newer",
+				ports.ErrUnsupportedEffort, cfg.Harness, version, kiroagent.MinimumEffortVersion)
+		}
+		m.logger.Info("spawn: installed Kiro CLI has no --effort; using the model default",
+			"effort", effort, "version", version, "minimum", kiroagent.MinimumEffortVersion)
+		resolved.Effort = ""
+	}
+	return resolved, nil
+}
+
 // effectiveAgentConfig merges the role override's agent config over the
 // project's base agent config; set override fields win.
 //
@@ -3147,6 +3200,51 @@ func validateSpawnModel(harness domain.AgentHarness, model string) error {
 		return nil
 	}
 	return fmt.Errorf("model %q is not supported by harness %q", model, harness)
+}
+
+// resolveRestoreSettings validates a restore's model and effort picks the way a
+// spawn validates them. An effort left out keeps the saved one when the model
+// offers it, and otherwise falls back to the model's default.
+func (m *Manager) resolveRestoreSettings(ctx context.Context, rec domain.SessionRecord, picks RestoreSettings) (string, string, error) {
+	model := cmp.Or(picks.Model, rec.Metadata.Model)
+	if err := validateSpawnModel(rec.Harness, model); err != nil && picks.Model != "" {
+		return "", "", fmt.Errorf("%w: %s", ErrUnsupportedModel, err.Error())
+	}
+	project, err := m.loadProject(ctx, rec.ProjectID)
+	if err != nil {
+		return "", "", err
+	}
+	if model == "" {
+		// The session runs on the agent's default model, so an effort-only pick
+		// keeps it rather than taking today's project or role model.
+		project.Config.AgentConfig.Model = ""
+		project.Config.Worker.AgentConfig.Model = ""
+		project.Config.Orchestrator.AgentConfig.Model = ""
+	}
+	resolve := func(effort string) (ports.AgentConfig, error) {
+		cfg := ports.SpawnConfig{
+			ProjectID: rec.ProjectID, Kind: rec.Kind, Harness: rec.Harness,
+			RequestedMode: domain.NormalizeSessionMode(rec.Mode), EffortOverride: true,
+			AgentConfig: ports.AgentConfig{Model: model, Effort: effort},
+		}
+		if cfg.RequestedMode == domain.SessionModeTUI {
+			return m.resolveTUIAgentConfig(ctx, cfg, project.Config, cfg.AgentConfig)
+		}
+		return m.resolveAgentConfig(ctx, cfg, project.Config)
+	}
+	resolved, err := resolve(cmp.Or(picks.Effort, rec.Metadata.Effort))
+	if err != nil && picks.Effort == "" && rec.Metadata.Effort != "" && errors.Is(err, ports.ErrUnsupportedEffort) {
+		resolved, err = resolve("")
+	}
+	if err != nil && picks.Model == "" && errors.Is(err, ErrUnsupportedModel) {
+		// The saved model has left the catalog. A plain restore still launches
+		// it, so an effort-only pick does too and leaves the agent to judge both.
+		return rec.Metadata.Model, picks.Effort, nil
+	}
+	if err != nil {
+		return "", "", err
+	}
+	return resolved.Model, resolved.Effort, nil
 }
 
 func roleOverride(kind domain.SessionKind, cfg domain.ProjectConfig) domain.RoleOverride {
@@ -3719,7 +3817,26 @@ func (m *Manager) retireWorkspaceProjectForReplacement(ctx context.Context, rec 
 // native resume, a saved-prompt fallback, or a fresh launch. The fallible I/O
 // runs before any durable session write, so a failure never resurrects the row
 // or destroys the worktree (it may hold the agent's prior work).
-func (m *Manager) RestoreWithMode(ctx context.Context, id domain.SessionID) (result RestoreResult, err error) {
+func (m *Manager) RestoreWithMode(ctx context.Context, id domain.SessionID) (RestoreResult, error) {
+	return m.RestoreWithSettings(ctx, id, RestoreSettings{})
+}
+
+// chatModelSaver saves a Chat session's model and effort as its
+// conversation's own settings, which a resumed chat runs on.
+type chatModelSaver interface {
+	SaveConversationModel(ctx context.Context, id domain.SessionID, model, effort string) error
+}
+
+// RestoreSettings are the model and effort a restore relaunches on in place
+// of the saved ones. Empty fields keep the saved choice.
+type RestoreSettings struct {
+	Model  string
+	Effort string
+}
+
+// RestoreWithSettings restores as RestoreWithMode does, on picks validated as
+// a spawn validates them. A refused pick leaves the session untouched.
+func (m *Manager) RestoreWithSettings(ctx context.Context, id domain.SessionID, picks RestoreSettings) (result RestoreResult, err error) {
 	defer func() { m.logRelaunchFailure("restore", id, err) }()
 	if err := m.beginAgentOperation(ctx, id, agentOperationRestore); err != nil {
 		if errors.Is(err, errAgentOperationInProgress) {
@@ -3743,6 +3860,47 @@ func (m *Manager) RestoreWithMode(ctx context.Context, id domain.SessionID) (res
 	}
 	if rec.MovedTo != nil {
 		return RestoreResult{}, fmt.Errorf("restore %s: %w", id, ErrSessionMoved)
+	}
+	picks.Model, picks.Effort = strings.TrimSpace(picks.Model), strings.TrimSpace(picks.Effort)
+	savePicks := func() error { return nil }
+	if picks != (RestoreSettings{}) {
+		// Checked before anything is written, so a refused pick changes nothing.
+		if !rec.IsTerminated {
+			return RestoreResult{}, fmt.Errorf("restore %s: %w", id, ErrNotRestorable)
+		}
+		model, effort, err := m.resolveRestoreSettings(ctx, rec, picks)
+		if err != nil {
+			return RestoreResult{}, fmt.Errorf("restore %s: %w", id, err)
+		}
+		// The relaunch reads the pick from rec; it is saved only once every guard
+		// below has passed, so a refused restore leaves the session as it was.
+		changed := model != rec.Metadata.Model || effort != rec.Metadata.Effort
+		rec.Metadata.Model, rec.Metadata.Effort = model, effort
+		savePicks = func() error {
+			// A resumed chat runs on its conversation's saved model, not the
+			// session's. That is saved first and on every pick, even one the
+			// session already holds, so a retry repairs a save that failed or
+			// settings that drifted apart, and a failure leaves the session as it was.
+			if saver, ok := m.chat.(chatModelSaver); ok && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
+				if err := saver.SaveConversationModel(ctx, id, model, effort); err != nil {
+					return fmt.Errorf("restore %s: save model: %w", id, err)
+				}
+			}
+			if !changed {
+				return nil
+			}
+			// The pick is kept even if the relaunch then fails; the user asked
+			// for it, and the next restore retries on it.
+			current, err := m.getRecord(ctx, id)
+			if err == nil {
+				current.Metadata.Model, current.Metadata.Effort = model, effort
+				err = m.store.UpdateSession(ctx, current)
+			}
+			if err != nil {
+				return fmt.Errorf("restore %s: save model: %w", id, err)
+			}
+			return nil
+		}
 	}
 	if err := m.endMoveHere(ctx, rec); err != nil {
 		return RestoreResult{}, fmt.Errorf("restore %s: %w", id, err)
@@ -3790,6 +3948,9 @@ func (m *Manager) RestoreWithMode(ctx context.Context, id domain.SessionID) (res
 			}
 		}
 		meta.RuntimeHandleID, meta.RuntimeLaunchID = "", ""
+		if err := savePicks(); err != nil {
+			return RestoreResult{}, err
+		}
 		if err := m.lcm.MarkSpawned(ctx, id, meta); err != nil {
 			return RestoreResult{}, fmt.Errorf("restore %s: %w", id, err)
 		}
@@ -3820,6 +3981,9 @@ func (m *Manager) RestoreWithMode(ctx context.Context, id domain.SessionID) (res
 	ws, err := m.restoreSessionWorkspace(ctx, project, rec)
 	if err != nil {
 		return RestoreResult{}, fmt.Errorf("restore %s: workspace: %w", id, err)
+	}
+	if err := savePicks(); err != nil {
+		return RestoreResult{}, err
 	}
 	return m.relaunchRestoredSession(ctx, rec, project, ws)
 }
@@ -4023,7 +4187,7 @@ func (m *Manager) hibernateEligibleChat(ctx context.Context, id domain.SessionID
 // the native provider conversation when there is no live Chat controller. This
 // also retries a failed wake after its durable marker was cleared.
 func (m *Manager) WakeHibernatedChat(ctx context.Context, id domain.SessionID) error {
-	waitCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	waitCtx, cancel := context.WithTimeout(ctx, ports.ChatStartLimit)
 	defer cancel()
 	ticker := time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()
@@ -4380,13 +4544,16 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 			ctx, operation, rec, project, ws, requireNativeHistory, false, reservedGeneration, historyPolicy,
 		)
 	}
+	preparedImportEnv := rec.Metadata.ImportSource != nil && rec.NeedsImportResume()
+	if preparedImportEnv && forceFresh {
+		return RestoreResult{}, ErrNotResumable
+	}
+	// Recorded only once the agent is live: a failed relaunch keeps the account.
+	commitComputerLogin, releaseComputerLogin := m.beginImportedComputerLogin(ctx, rec)
+	defer releaseComputerLogin()
 
 	var env map[string]string
-	preparedImportEnv := rec.Metadata.ImportSource != nil && rec.NeedsImportResume()
 	if preparedImportEnv {
-		if forceFresh {
-			return RestoreResult{}, ErrNotResumable
-		}
 		agent, ok := m.agents.Agent(rec.Harness)
 		if !ok {
 			return RestoreResult{}, relaunchFailed("agent adapter", fmt.Errorf("%s %s: no agent adapter for harness %q", operation, rec.ID, rec.Harness))
@@ -4725,6 +4892,7 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 			return RestoreResult{}, relaunchFailed("adopt import", err)
 		}
 	}
+	commitComputerLogin(ctx)
 	return RestoreResult{Session: updated, Mode: mode}, nil
 }
 
@@ -5430,6 +5598,13 @@ func (m *Manager) restoreAllSession(ctx context.Context, rec domain.SessionRecor
 		}
 		recreated = recreated || missing
 	}
+	if recreated {
+		if err := m.noteSetupOwed(rec.ID); err != nil {
+			m.logger.Error("restore-all: record owed setup failed", "sessionID", rec.ID, "error", err)
+			captureBackgroundFault(ctx, err, "boot_restore", "restore_workspace")
+			return
+		}
+	}
 
 	// Step 1: ensure the worktree exists. workspace.Restore re-creates it
 	// if it was removed by SaveAndTeardownAll.
@@ -5512,11 +5687,13 @@ func (m *Manager) restoreAllSession(ctx context.Context, rec domain.SessionRecor
 	}
 	if recreated {
 		m.restoreForkStartingFiles(ctx, project, rec, ws.Path)
-		if err := m.provisionWorkspaceWith(ctx, project, rec.ID, ws.Path, attributionRecorded, ""); err != nil {
-			m.logger.Error("restore-all: setup recreated workspace failed", "sessionID", rec.ID, "error", err)
-			captureBackgroundFault(ctx, err, "boot_restore", "restore_workspace")
-			return
-		}
+	}
+	if err := m.runOwedSetup(rec.ID, recreated, func() error {
+		return m.provisionWorkspaceWith(ctx, project, rec.ID, ws.Path, attributionRecorded, "")
+	}); err != nil {
+		m.logger.Error("restore-all: setup recreated workspace failed", "sessionID", rec.ID, "error", err)
+		captureBackgroundFault(ctx, err, "boot_restore", "restore_workspace")
+		return
 	}
 
 	// Step 3: relaunch the agent in the restored workspace.
@@ -5586,6 +5763,11 @@ func (m *Manager) restoreSessionWorkspace(ctx context.Context, project domain.Pr
 		if err != nil {
 			return ports.WorkspaceInfo{}, err
 		}
+		if recreated {
+			if err := m.noteSetupOwed(rec.ID); err != nil {
+				return ports.WorkspaceInfo{}, err
+			}
+		}
 		ws, err := m.workspace.Restore(ctx, ports.WorkspaceConfig{
 			ProjectID:     rec.ProjectID,
 			SessionID:     rec.ID,
@@ -5605,9 +5787,11 @@ func (m *Manager) restoreSessionWorkspace(ctx context.Context, project domain.Pr
 		}
 		if recreated {
 			m.restoreForkStartingFiles(ctx, project, rec, ws.Path)
-			if err := m.provisionRecreatedWorkspace(ctx, project, rec.ID, ws.Path); err != nil {
-				return ports.WorkspaceInfo{}, fmt.Errorf("setup recreated workspace: %w", err)
-			}
+		}
+		if err := m.runOwedSetup(rec.ID, recreated, func() error {
+			return m.provisionRecreatedWorkspace(ctx, project, rec.ID, ws.Path)
+		}); err != nil {
+			return ports.WorkspaceInfo{}, fmt.Errorf("setup recreated workspace: %w", err)
 		}
 		return ws, nil
 	}
@@ -5623,6 +5807,11 @@ func (m *Manager) restoreSessionWorkspace(ctx context.Context, project domain.Pr
 		}
 		recreated = recreated || missing
 	}
+	if recreated {
+		if err := m.noteSetupOwed(rec.ID); err != nil {
+			return ports.WorkspaceInfo{}, err
+		}
+	}
 	root, err := m.restoreWorkspaceProjectRows(ctx, rows)
 	if err != nil {
 		return ports.WorkspaceInfo{}, err
@@ -5636,10 +5825,10 @@ func (m *Manager) restoreSessionWorkspace(ctx context.Context, project domain.Pr
 	if err := m.restoreAttachments(ctx, rec.ID, ws); err != nil {
 		return ports.WorkspaceInfo{}, fmt.Errorf("restore attachments: %w", err)
 	}
-	if recreated {
-		if err := m.provisionRecreatedWorkspace(ctx, project, rec.ID, ws.Path); err != nil {
-			return ports.WorkspaceInfo{}, fmt.Errorf("setup recreated workspace: %w", err)
-		}
+	if err := m.runOwedSetup(rec.ID, recreated, func() error {
+		return m.provisionRecreatedWorkspace(ctx, project, rec.ID, ws.Path)
+	}); err != nil {
+		return ports.WorkspaceInfo{}, fmt.Errorf("setup recreated workspace: %w", err)
 	}
 	return ws, nil
 }
@@ -7312,7 +7501,9 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 		cfg.AdditionalSections = append(cfg.AdditionalSections, skills)
 	}
 	if chat && m.computerUseEnabled(ctx) {
-		cfg.AdditionalSections = append(cfg.AdditionalSections, computerUsePrompt(skillassets.Dir(m.dataDir)))
+		cfg.AdditionalSections = append(cfg.AdditionalSections, computerUsePrompt(skillassets.Dir(m.dataDir), m.computerUseRemoteLabel(ctx, sessionID)))
+	} else if chat {
+		m.dropComputerUseTarget(sessionID)
 	}
 	if privacy := macPrivacyPromptFor(chat, desktopOwnedDaemon()); privacy != "" {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, privacy)
@@ -7751,7 +7942,7 @@ func (m *Manager) runtimeEnvChecked(id domain.SessionID, project domain.ProjectI
 	if m.agentBrowserURL != "" {
 		env[EnvAgentBrowserURL] = m.agentBrowserURL
 	}
-	accountErr := m.applyAgentAccountEnv(id, accountID, env, caseInsensitive)
+	accountErr := m.applyAgentAccountEnv(id, harness, accountID, env, caseInsensitive)
 	// The custom endpoint replaces any stored or account credential. It is
 	// applied as ProjectEnv resolved it, with the project's endpoint values
 	// already folded in and validated, and never looked up again here: the
@@ -7780,11 +7971,13 @@ func (m *Manager) runtimeEnvChecked(id domain.SessionID, project domain.ProjectI
 }
 
 // applyAgentAccountEnv runs each provider's CLI under the session's account.
+// A provider whose accounts serve only its own harness (Antigravity) adds
+// nothing to another harness's launch.
 // It wins over project env, because a project value would silently launch the
 // agent under a different login than the one the session shows. A nonempty
 // accountID replaces the session's binding. An error means the env may lack an
 // account's variables.
-func (m *Manager) applyAgentAccountEnv(id domain.SessionID, accountID string, env map[string]string, caseInsensitive bool) error {
+func (m *Manager) applyAgentAccountEnv(id domain.SessionID, harness domain.AgentHarness, accountID string, env map[string]string, caseInsensitive bool) error {
 	// A session without an ID is a Chat admission check before the session
 	// exists: resolving an account would bind the provider default to "".
 	if m.agentAccounts == nil || id == "" {
@@ -7795,9 +7988,9 @@ func (m *Manager) applyAgentAccountEnv(id domain.SessionID, accountID string, en
 	var accountEnv map[string]string
 	var err error
 	if accountID != "" {
-		accountEnv, err = m.agentAccounts.SessionLaunchEnvWith(ctx, id, accountID)
+		accountEnv, err = m.agentAccounts.SessionLaunchEnvWith(ctx, id, harness, accountID)
 	} else {
-		accountEnv, err = m.agentAccounts.SessionLaunchEnv(ctx, id)
+		accountEnv, err = m.agentAccounts.SessionLaunchEnv(ctx, id, harness)
 	}
 	for key, value := range accountEnv {
 		setProtectedEnv(env, key, value, caseInsensitive)
@@ -8882,10 +9075,7 @@ func (m *Manager) wrapAgentProcessWithLaunchID(agent ports.Agent, id domain.Sess
 	if err != nil {
 		return nil, fmt.Errorf("resolve ao executable: %w", err)
 	}
-	wrapped := make([]string, 0, 8+len(argv))
-	wrapped = append(wrapped, executable, "agent-process", "supervise", "--session", string(id), "--launch", launchID, "--")
-	wrapped = append(wrapped, argv...)
-	return wrapped, nil
+	return agentlaunch.WrapCommand([]string{executable, "agent-process", "supervise", "--session", string(id), "--launch", launchID, "--"}, argv), nil
 }
 
 func runtimeHandle(meta domain.SessionMetadata) ports.RuntimeHandle {

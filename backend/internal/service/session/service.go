@@ -96,7 +96,7 @@ type ListFilter struct {
 type commander interface {
 	Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.SessionRecord, int, int, error)
 	RunBackgroundTask(ctx context.Context, id domain.SessionID, systemPrompt, prompt string) (string, error)
-	RestoreWithMode(ctx context.Context, id domain.SessionID) (sessionmanager.RestoreResult, error)
+	RestoreWithSettings(ctx context.Context, id domain.SessionID, picks sessionmanager.RestoreSettings) (sessionmanager.RestoreResult, error)
 	ResumeAgentWithMode(ctx context.Context, id domain.SessionID) (sessionmanager.RestoreResult, error)
 	Kill(ctx context.Context, id domain.SessionID) (bool, error)
 	RequestKill(ctx context.Context, id domain.SessionID) (sessionmanager.KillResult, error)
@@ -229,6 +229,7 @@ type Service struct {
 	preferredAgent func(context.Context) domain.AgentHarness
 	// prMoved tells a live session that another session took its PR.
 	prMoved             PRMovedNotifier
+	usageLimits         UsageLimitAdvisor
 	manager             commander
 	terminalTitles      terminalTitleSource
 	store               Store
@@ -1211,11 +1212,20 @@ func (s *Service) lockOrchestratorProject(projectID domain.ProjectID) func() {
 	return mu.Unlock
 }
 
+// RestoreSettings are the model and effort a restore relaunches on.
+type RestoreSettings = sessionmanager.RestoreSettings
+
 // Restore relaunches a terminated session and returns the API-facing read model.
 func (s *Service) Restore(ctx context.Context, id domain.SessionID) (RestoreOutcome, error) {
-	res, err := s.manager.RestoreWithMode(ctx, id)
+	return s.RestoreWithSettings(ctx, id, RestoreSettings{})
+}
+
+// RestoreWithSettings restores a terminated session on picks, a model and
+// effort in place of the saved ones; empty picks keep them.
+func (s *Service) RestoreWithSettings(ctx context.Context, id domain.SessionID, picks RestoreSettings) (RestoreOutcome, error) {
+	res, err := s.manager.RestoreWithSettings(ctx, id, picks)
 	if err != nil {
-		apiErr := toAPIError(err)
+		apiErr := s.relaunchAPIError(ctx, id, err, true)
 		s.emitRelaunchFailed(ctx, "restore_session", id, err, apiErr)
 		s.recordRestored(ctx, id, domain.SessionRecord{}, actionStatusForError(err), apiErr)
 		return RestoreOutcome{}, apiErr
@@ -1267,7 +1277,7 @@ func (s *Service) ResumeAgent(ctx context.Context, id domain.SessionID) (ResumeA
 				return ResumeAgentOutcome{}, apiErr
 			}
 		}
-		apiErr := toAPIError(err)
+		apiErr := s.relaunchAPIError(ctx, id, err, false)
 		s.emitRelaunchFailed(ctx, "resume_agent", id, err, apiErr)
 		return ResumeAgentOutcome{}, apiErr
 	}
@@ -2151,6 +2161,8 @@ func mapSessionError(err error) error {
 		return apierr.Conflict("AGENT_ACCOUNT_SIGNED_OUT", "The account is signed out; sign it in again first", nil)
 	case errors.Is(err, ports.ErrAgentAccountUnchanged):
 		return apierr.Conflict("AGENT_ACCOUNT_UNCHANGED", "The session already uses this account", nil)
+	case errors.Is(err, ports.ErrAgentAccountImportPinned):
+		return apierr.Conflict("AGENT_ACCOUNT_IMPORT_PINNED", "This imported conversation resumes in its own agy folder, so it stays on this computer's own login and cannot move to a saved account.", nil)
 	case errors.Is(err, ports.ErrAgentAccountNeedsDeveloperMode):
 		return apierr.Conflict("AGENT_ACCOUNT_UNSHARED",
 			"Turn on Windows Developer Mode to use this account: search Windows Settings for Developer Mode (System > Advanced on Windows 11 25H2 and later).",

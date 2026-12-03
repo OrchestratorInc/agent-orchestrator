@@ -31,6 +31,8 @@ const mocks = vi.hoisted(() => ({
 	navigate: vi.fn(),
 	// AO Cloud automations (the cloud hooks below).
 	cloudAvailable: false,
+	// Why AO Cloud gave no model list (unset: it lists the catalog below).
+	cloudCatalogGap: undefined as "failed" | "unavailable" | undefined,
 	cloudAutomations: [] as Array<Record<string, unknown>>,
 	cloudRuns: [] as Array<Record<string, unknown>>,
 	cloudUserId: "u1",
@@ -57,6 +59,10 @@ vi.mock("../lib/platform", async (importOriginal) => ({
 }));
 
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => mocks.navigate }));
+vi.mock("./settings/ConnectMobileContent", async (importOriginal) => ({
+	...await importOriginal<typeof import("./settings/ConnectMobileContent")>(),
+	fetchMobileStatus: async () => ({ endpoints: [{ kind: "tunnel", secure: true, host: "box.example.com", port: 443 }] }),
+}));
 const codexSnapshot = { id: "codex", label: "Codex", installation: { state: "installed", freshness: "fresh" }, authentication: { state: "authorized", freshness: "fresh" }, effectiveReadiness: "ready", usageCount: 3, lastUsedAt: null };
 const ampSnapshot = { ...codexSnapshot, id: "amp", label: "Amp" };
 const cursorSnapshot = { id: "cursor", label: "Cursor", installation: { state: "not_installed", freshness: "fresh" }, authentication: { state: "unknown", freshness: "stale" }, effectiveReadiness: "not_ready", usageCount: 0, lastUsedAt: null };
@@ -89,6 +95,26 @@ vi.mock("../hooks/useAutomations", async (importOriginal) => ({
 	useAutomationRuns: () => ({ data: mocks.runs, isLoading: false, error: mocks.runsError }),
 }));
 vi.mock("../hooks/useProviderConnections", () => ({ useProviderConnections: () => ({ data: mocks.providerConnections }) }));
+// AO Cloud's own model list for the account, as the control plane answers it: the same for each agent here.
+vi.mock("../hooks/useCloudModelCatalog", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../hooks/useCloudModelCatalog")>();
+	const catalog = { models: [
+		{ id: "cloud-pro", displayName: "Cloud Pro", default: true, efforts: ["low", "medium", "high"], defaultEffort: "medium" },
+		{ id: "cloud-lite", displayName: "Cloud Lite", default: false, efforts: ["low", "high"], defaultEffort: "low" },
+	] };
+	return {
+		...actual,
+		useCloudModelCatalog: ({ orgId, enabled }: { orgId?: string; agent: string; enabled: boolean }) => {
+			const active = enabled && Boolean(orgId);
+			const gap = active ? mocks.cloudCatalogGap : undefined;
+			return { catalog: active && !gap ? catalog : undefined, gap, loading: false, isFetching: false, query: { refetch: vi.fn() } };
+		},
+		useCloudAgentCatalogOptions: (orgId?: string) => (agent: string) => orgId
+			// An unreadable list is unreadable on the agent rail too.
+			? { queryKey: ["cloud-models", orgId, agent], queryFn: async () => { if (mocks.cloudCatalogGap) throw new Error("model list unavailable"); return catalog; }, select: (listed: typeof catalog) => actual.cloudCatalogAsAgentCatalog(agent, listed) }
+			: undefined,
+	};
+});
 vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ chatHarnesses: ["claude-code", "codex", "cursor"] }) }));
 vi.mock("../hooks/useCloudAutomations", async (importOriginal) => ({
 	...await importOriginal<typeof import("../hooks/useCloudAutomations")>(),
@@ -103,7 +129,7 @@ vi.mock("../hooks/useCloudAutomations", async (importOriginal) => ({
 
 // Every test starts with AO Cloud automations off, as on a desktop signed out of AO Cloud.
 beforeEach(() => {
-	mocks.cloudAvailable = false; mocks.cloudAutomations = []; mocks.cloudRuns = []; mocks.cloudUserId = "u1"; mocks.providerConnections = undefined; mocks.cloudProjectsLoaded = false; mocks.cloudProjects = undefined;
+	mocks.cloudAvailable = false; mocks.cloudCatalogGap = undefined; mocks.cloudAutomations = []; mocks.cloudRuns = []; mocks.cloudUserId = "u1"; mocks.providerConnections = undefined; mocks.cloudProjectsLoaded = false; mocks.cloudProjects = undefined;
 	mocks.createCloudError = null; mocks.createCloudVariables = undefined; mocks.updateCloudError = null;
 	for (const mock of [mocks.createCloud, mocks.updateCloud, mocks.removeCloud, mocks.runNow, mocks.subscribe, mocks.navigate]) mock.mockReset();
 });
@@ -535,6 +561,37 @@ describe("AutomationsView", () => {
 				rrule: "FREQ=WEEKLY;BYDAY=FR;BYHOUR=9;BYMINUTE=30;BYSECOND=0",
 			}),
 		);
+	});
+
+	it("creates a when-called automation without a schedule and shows its address", async () => {
+		const user = userEvent.setup();
+		const view = renderView();
+		await openBlankCreate(user);
+
+		const dialog = screen.getByRole("dialog", { name: "New automation" });
+		await user.click(within(dialog).getByRole("button", { name: /^Project:/ }));
+		await user.click(screen.getByRole("menuitem", { name: "Demo" }));
+		await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "Issue triage");
+		await user.type(within(dialog).getByRole("textbox", { name: "Prompt" }), "Triage the issue");
+		await user.click(within(dialog).getByRole("combobox", { name: "Schedule" }));
+		await user.click(screen.getByRole("option", { name: "When called" }));
+		expect(within(dialog).queryByLabelText("Time")).not.toBeInTheDocument();
+		await user.type(within(dialog).getByLabelText("Signature header"), "X-Hub-Signature-256");
+		await user.type(within(dialog).getByLabelText("Secret"), "s3cret");
+		await user.type(within(dialog).getByLabelText("Filters"), "body.action=opened");
+		await user.click(within(dialog).getByRole("button", { name: "Create automation" }));
+
+		const body = mocks.create.mock.calls[0]?.[0];
+		expect(body).toMatchObject({ trigger: "call", hookSecret: "s3cret", hookSignatureHeader: "X-Hub-Signature-256", hookFilters: ["body.action=opened"] });
+		expect(body).not.toHaveProperty("rrule");
+		expect(body).not.toHaveProperty("timezone");
+
+		view.unmount();
+		mocks.automations = [{ id: "called", projectId: "demo", displayName: "Issue triage", prompt: "Triage", kind: "worker", harness: "codex", trigger: "call", hookKey: "hk_abc", rrule: "", timezone: "", enabled: true }];
+		renderView();
+		expect(automationRow("Issue triage")).toHaveTextContent("When called");
+		await openDetails(user, "Issue triage");
+		expect(await screen.findByText("https://box.example.com:443/hooks/hk_abc")).toBeInTheDocument();
 	});
 
 	it("reports the create funnel from dialog open through success", async () => {
@@ -1498,12 +1555,143 @@ describe("AO Cloud automations", () => {
 		await openBlankCreate(user);
 		const dialog = screen.getByRole("dialog", { name: "New automation" });
 		await runOnCloud(user, dialog);
-		// The composer's agent, model and effort picker is this computer's: AO Cloud runs the agent's default model.
-		expect(within(dialog).queryByRole("button", { name: PICKER })).not.toBeInTheDocument();
-		const agent = within(dialog).getByRole("button", { name: /^Agent:/ });
-		expect(agent).toHaveTextContent("Codex");
-		await user.click(agent);
-		expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Codex"]);
+		// The same agent, model and effort picker as on This computer, its rail only the agents logged in to AO Cloud.
+		expect(within(dialog).queryByRole("button", { name: /^Agent:/ })).not.toBeInTheDocument();
+		// Its chip names AO Cloud's default model for the agent, as the local one names this computer's.
+		expect(within(dialog).getByRole("button", { name: PICKER })).toHaveTextContent("Cloud Pro");
+		await openPicker(user, dialog);
+		const rail = screen.getByRole("radiogroup", { name: "Agents" });
+		expect(within(rail).getByRole("radio", { name: /Codex/ })).toBeChecked();
+		expect(within(rail).queryByRole("radio", { name: /Claude Code|Cursor/ })).not.toBeInTheDocument();
+	});
+
+	it("picks a cloud automation's model and effort from AO Cloud's list, in the local picker", async () => {
+		const user = userEvent.setup();
+		mocks.cloudAvailable = true;
+		mocks.createCloud.mockReset();
+		mocks.createCloud.mockResolvedValue({});
+		renderView();
+		await openBlankCreate(user);
+		const dialog = screen.getByRole("dialog", { name: "New automation" });
+		await runOnCloud(user, dialog);
+		await chooseProject(user, dialog, "Cloud app");
+		await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "Nightly debt");
+		await user.type(within(dialog).getByRole("textbox", { name: "Prompt" }), "List the top 10 debt items.");
+		await setTime(user, dialog, "0700");
+		// AO Cloud's models for the account, not this computer's.
+		await openPicker(user, dialog);
+		expect(await screen.findByRole("menuitemradio", { name: /^Cloud Lite/ })).toBeInTheDocument();
+		expect(screen.queryByRole("menuitemradio", { name: /^GPT-5/ })).not.toBeInTheDocument();
+		await choose(user, dialog, "Model", /^Cloud Lite/);
+		await choose(user, dialog, "Effort", "High");
+		await user.click(within(dialog).getByRole("button", { name: "Create automation" }));
+		await waitFor(() => expect(mocks.createCloud).toHaveBeenCalled());
+		expect(mocks.createCloud.mock.calls[0][0]).toMatchObject({ projectId: "cloud-1", harness: "claude-code", model: "cloud-lite", reasoningEffort: "high", mode: "trusted" });
+	});
+
+	it("creates a cloud automation on the agent's default model and effort when none is picked", async () => {
+		const user = userEvent.setup();
+		mocks.cloudAvailable = true;
+		mocks.createCloud.mockReset();
+		mocks.createCloud.mockResolvedValue({});
+		renderView();
+		await openBlankCreate(user);
+		const dialog = screen.getByRole("dialog", { name: "New automation" });
+		await runOnCloud(user, dialog);
+		await fillCloudForm(user, dialog, "Cloud app", "Nightly debt", "List the top 10 debt items.");
+		await waitFor(() => expect(mocks.createCloud).toHaveBeenCalled());
+		const body = mocks.createCloud.mock.calls[0][0];
+		expect(body).not.toHaveProperty("model");
+		expect(body).not.toHaveProperty("reasoningEffort");
+	});
+
+	it("creates a cloud automation on the agent's defaults when AO Cloud's model list cannot be read", async () => {
+		const user = userEvent.setup();
+		mocks.cloudAvailable = true;
+		mocks.cloudCatalogGap = "failed";
+		mocks.createCloud.mockReset();
+		mocks.createCloud.mockResolvedValue({});
+		renderView();
+		await openBlankCreate(user);
+		const dialog = screen.getByRole("dialog", { name: "New automation" });
+		await runOnCloud(user, dialog);
+		expect(within(dialog).getByRole("button", { name: "Create automation" })).toBeEnabled();
+		await fillCloudForm(user, dialog, "Cloud app", "Nightly debt", "List the top 10 debt items.");
+		await waitFor(() => expect(mocks.createCloud).toHaveBeenCalled());
+		expect(mocks.createCloud.mock.calls[0][0]).not.toHaveProperty("model");
+	});
+
+	it("lets an agent-only switch save when AO Cloud's model list for that agent cannot be read", async () => {
+		const user = userEvent.setup();
+		mocks.cloudAvailable = true;
+		mocks.cloudCatalogGap = "failed";
+		mocks.cloudAutomations = [{ ...cloudAutomation, canEdit: true, runAs: { userId: "u1", displayName: "Me" } }];
+		mocks.updateCloud.mockReset();
+		mocks.updateCloud.mockResolvedValue({});
+		renderView();
+		const details = await openCloudDetails(user, "Nightly debt");
+		await user.click(within(details).getByRole("button", { name: "Edit Nightly debt" }));
+		const dialog = screen.getByRole("dialog", { name: "Edit automation" });
+		await choose(user, dialog, "Agent", /Claude Code/);
+		const save = within(dialog).getByRole("button", { name: "Save changes" });
+		await waitFor(() => expect(save).toBeEnabled());
+		await user.click(save);
+		await waitFor(() => expect(mocks.updateCloud).toHaveBeenCalledTimes(1));
+		expect(mocks.updateCloud.mock.calls[0][0]).toMatchObject({ id: "c1", body: { harness: "claude-code" } });
+	});
+
+	it("saves a rename of a cloud automation whose saved model AO Cloud no longer lists", async () => {
+		const user = userEvent.setup();
+		mocks.cloudAvailable = true;
+		mocks.cloudAutomations = [{ ...cloudAutomation, model: "retired-model", reasoningEffort: "high", canEdit: true, runAs: { userId: "u1", displayName: "Me" } }];
+		mocks.updateCloud.mockReset();
+		mocks.updateCloud.mockResolvedValue({});
+		renderView();
+		const details = await openCloudDetails(user, "Nightly debt");
+		await user.click(within(details).getByRole("button", { name: "Edit Nightly debt" }));
+		const dialog = screen.getByRole("dialog", { name: "Edit automation" });
+		const name = within(dialog).getByRole("textbox", { name: "Name" });
+		await user.type(name, " v2");
+		const save = within(dialog).getByRole("button", { name: "Save changes" });
+		expect(save).toBeEnabled();
+		await user.click(save);
+		await waitFor(() => expect(mocks.updateCloud).toHaveBeenCalledTimes(1));
+		expect(mocks.updateCloud).toHaveBeenCalledWith({ id: "c1", body: { displayName: "Nightly debt v2" } });
+	});
+
+	it("keeps a saved effort the default model does not list when an edit changes only the name", async () => {
+		const user = userEvent.setup();
+		mocks.cloudAvailable = true;
+		// No model pin: the default (Cloud Pro: low, medium, high) does not offer "minimal", so the picker clears it on its own.
+		mocks.cloudAutomations = [{ ...cloudAutomation, reasoningEffort: "minimal", canEdit: true, runAs: { userId: "u1", displayName: "Me" } }];
+		mocks.updateCloud.mockReset();
+		mocks.updateCloud.mockResolvedValue({});
+		renderView();
+		const details = await openCloudDetails(user, "Nightly debt");
+		await user.click(within(details).getByRole("button", { name: "Edit Nightly debt" }));
+		const dialog = screen.getByRole("dialog", { name: "Edit automation" });
+		await user.type(within(dialog).getByRole("textbox", { name: "Name" }), " v2");
+		await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+		await waitFor(() => expect(mocks.updateCloud).toHaveBeenCalledTimes(1));
+		// That clear is no change of the person's: the save sends no tuning, so it rebinds nothing it did not change.
+		expect(mocks.updateCloud).toHaveBeenCalledWith({ id: "c1", body: { displayName: "Nightly debt v2" } });
+	});
+
+	it("opens a cloud automation's edit on its saved model and effort, and saves only a changed effort", async () => {
+		const user = userEvent.setup();
+		mocks.cloudAvailable = true;
+		mocks.cloudAutomations = [{ ...cloudAutomation, model: "cloud-lite", reasoningEffort: "low", canEdit: true, runAs: { userId: "u1", displayName: "Me" } }];
+		mocks.updateCloud.mockReset();
+		mocks.updateCloud.mockResolvedValue({});
+		renderView();
+		const details = await openCloudDetails(user, "Nightly debt");
+		await user.click(within(details).getByRole("button", { name: "Edit Nightly debt" }));
+		const dialog = screen.getByRole("dialog", { name: "Edit automation" });
+		expect(within(dialog).getByRole("button", { name: PICKER })).toHaveTextContent("Cloud Lite");
+		await choose(user, dialog, "Effort", "High");
+		await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+		await waitFor(() => expect(mocks.updateCloud).toHaveBeenCalledTimes(1));
+		expect(mocks.updateCloud).toHaveBeenCalledWith({ id: "c1", body: { reasoningEffort: "high" } });
 	});
 
 	it("asks for an agent login when none is connected to AO Cloud", async () => {

@@ -50,6 +50,11 @@ type providerSwitchActivityDetail struct {
 	// chat's own when the target cannot run in it, for a later switch to go back to.
 	PermissionMode     ports.PermissionMode `json:"permissionMode,omitempty"`
 	ChatPermissionMode ports.PermissionMode `json:"chatPermissionMode,omitempty"`
+	// Silent hides the marker from the transcript when an untouched chat switched
+	// before its first message, while keeping the newest marker aligned with the
+	// current agent for permission-mode restoration.
+	Silent       bool   `json:"silent,omitempty"`
+	ResumeTurnID string `json:"resumeTurnId,omitempty"`
 }
 
 // SwitchProvider performs an idle-only Chat-to-Chat handoff. It retains the
@@ -63,6 +68,9 @@ func (s *Service) SwitchProvider(ctx context.Context, id domain.SessionID, reque
 // SwitchProviderReport switches as SwitchProvider does and reports what it stopped
 // on the way. Picks for the agent already running are applied to it in place.
 func (s *Service) SwitchProviderReport(ctx context.Context, id domain.SessionID, request domain.ProviderSwitchRequest) (domain.ProviderSwitchResult, error) {
+	if strings.TrimSpace(request.ResumeTurnID) != "" {
+		return domain.ProviderSwitchResult{}, &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: "resuming on another agent requires a message sent with the switch"}
+	}
 	unlock, err := s.lockProviderSwitch(ctx, id)
 	if err != nil {
 		return domain.ProviderSwitchResult{}, err
@@ -100,6 +108,13 @@ func (s *Service) SwitchProviderAndSend(ctx context.Context, id domain.SessionID
 	delivered, err := s.messageDelivered(ctx, id, msg.ClientMessageID)
 	if err != nil {
 		return turn, false, err
+	}
+	request.ResumeTurnID = strings.TrimSpace(request.ResumeTurnID)
+	if request.ResumeTurnID != "" {
+		msg, err = s.resumeSwitchMessage(ctx, id, request, msg, delivered)
+		if err != nil {
+			return turn, false, err
+		}
 	}
 	if !delivered {
 		// A retry after the switch went through finds the target already active,
@@ -361,6 +376,11 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 	if err != nil {
 		return err
 	}
+	// Read before anything stops, so a request that is no longer the chat's latest
+	// refuses the switch while the source still runs.
+	if noteInput.UnfinishedRequest, err = s.unfinishedRequest(ctx, conversation.ID, request.ResumeTurnID); err != nil {
+		return err
+	}
 	startCfg, sourceDriver, err := s.branchLaunchConfig(source)
 	if err != nil {
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalRecoveryRequired, Detail: "source launch configuration is unavailable", Cause: err}
@@ -372,8 +392,14 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 	if err != nil {
 		return err
 	}
+	hasPrior, err := s.hasPriorConversation(ctx, conversation, activeBranch, noteInput.Turns)
+	if err != nil {
+		return err
+	}
+	// Only a switch lets queued messages stay, and only those a failed turn's
+	// queue hold explains; an edit or a branch activation refuses them.
 	beginHandoff := func(ctx context.Context) (domain.ProviderSwitchResult, error) {
-		return domain.ProviderSwitchResult{}, source.BeginIdleBranchHandoff(ctx)
+		return domain.ProviderSwitchResult{}, source.BeginIdleProviderSwitchHandoff(ctx)
 	}
 	if request.Force {
 		beginHandoff = source.BeginForcedBranchHandoff
@@ -402,11 +428,15 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 	sourceModel := cmp.Or(source.Settings().Model, record.Metadata.Model)
 	operationCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), nativeEditHandoffLimit)
 	defer cancel()
-	// The source is idle, so list the changed files while it stops.
-	changedFiles := make(chan []string, 1)
-	go func() {
-		changedFiles <- handoffChangedFiles(operationCtx, record.Metadata.WorkspacePath, record.Metadata.DiffBaseSHA)
-	}()
+	// The source is idle, so list the changed files while it stops when there is
+	// a prior conversation to hand over.
+	var changedFiles chan []string
+	if hasPrior {
+		changedFiles = make(chan []string, 1)
+		go func() {
+			changedFiles <- handoffChangedFiles(operationCtx, record.Metadata.WorkspacePath, record.Metadata.DiffBaseSHA)
+		}()
+	}
 	// restore brings a stopped source back, or the session would sit idle with
 	// no provider behind it.
 	restore := func(err error) error {
@@ -424,8 +454,11 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 		return err
 	}
 	stopped := time.Since(stopStarted)
-	noteInput.ChangedFiles = <-changedFiles
-	handoffNote := domain.BuildHandoffNote(noteInput)
+	var handoffNote string
+	if hasPrior {
+		noteInput.ChangedFiles = <-changedFiles
+		handoffNote = domain.BuildHandoffNote(noteInput)
+	}
 	noteReady := time.Since(stopStarted)
 
 	targetCfg := cloneStartConfig(startCfg)
@@ -437,6 +470,7 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 	targetCfg.ProviderSwitch = &domain.ChatProviderSwitch{
 		ConversationID: conversation.ID, SourceBranchID: activeBranch.ID,
 		SourceSequence: conversation.LatestSequence, Bootstrap: handoffNote,
+		KeepQueue: source.queueKeptThroughHandoff(),
 	}
 	if request.TargetHarness == domain.HarnessClaudeCode || domain.CanTurnOffAutoCompact(request.TargetHarness) {
 		targetCfg.ProviderSwitch.AutoCompactWindow = request.AutoCompactWindow
@@ -447,6 +481,7 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 		harness: source.harness, model: sourceModel,
 		autoCompactWindow: targetCfg.ProviderSwitch.AutoCompactWindow,
 		permissions:       permissions, chatPermissions: chatPermissions,
+		recordMarker: hasPrior,
 	})
 
 	// The context reading is the outgoing model's; the target reports its own.

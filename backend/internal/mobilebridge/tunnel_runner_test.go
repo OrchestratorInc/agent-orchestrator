@@ -606,11 +606,14 @@ func TestTunnelRunnerRechecksAFixedTunnelWhenNudged(t *testing.T) {
 // again at once: the fixed tunnel keeps serving through that, and is given up
 // only when no link comes.
 func TestTunnelRunnerWaitsForARelinkAfterANewPassword(t *testing.T) {
+	// The relink lands ~100 ms into the wait; a loaded CI machine can delay it
+	// by far more.
+	const relinkWait = 2 * time.Second
 	for _, relinked := range []bool{true, false} {
 		cloud, src := newFixedSource(t)
 		bin, _ := fakeCloudflared(t, registeredLine)
 		r := namedRunner(t, bin, src)
-		r.recheckEvery, r.relinkWait = time.Hour, 300*time.Millisecond
+		r.recheckEvery, r.relinkWait = time.Hour, relinkWait
 		nudge := make(chan struct{}, 1)
 		r.nudge = nudge
 
@@ -628,12 +631,18 @@ func TestTunnelRunnerWaitsForARelinkAfterANewPassword(t *testing.T) {
 		if relinked {
 			link(t, src, "new-account-digest")
 		}
+		// Relinked, the runner never returns, so just past the wait proves it
+		// kept the address; not relinked, it returns once the wait ends.
+		bound := relinkWait + 500*time.Millisecond
+		if !relinked {
+			bound = relinkWait + 3*time.Second
+		}
 		select {
 		case err := <-done:
 			if relinked || !errors.Is(err, errFixedTunnelChanged) {
 				t.Fatalf("relinked %v: runOnce = %v", relinked, err)
 			}
-		case <-time.After(time.Second):
+		case <-time.After(bound):
 			if !relinked {
 				t.Fatal("kept the fixed address with no link")
 			}
