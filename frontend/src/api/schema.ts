@@ -7777,7 +7777,7 @@ export interface components {
         };
         ControllersSignInAgentAccountAgainRequest: {
             /** @enum {string} */
-            method?: "browser" | "console" | "sso" | "setup_token" | "device_code" | "api_key" | "access_token";
+            method?: "browser" | "console" | "sso" | "setup_token" | "device_code" | "api_key" | "access_token" | "cloud_project";
             secret?: string;
         };
         ConversationAccountPayload: {
@@ -9667,6 +9667,7 @@ export interface components {
             recent: components["schemas"]["SessionStepResponse"][];
         };
         SessionAgentAccountsResponse: {
+            agy?: string;
             claude?: string;
             codex?: string;
         };
@@ -9720,6 +9721,7 @@ export interface components {
             /** Format: date-time */
             at: string;
             harness?: string;
+            unfinished?: boolean;
             userRequest: string;
         };
         SessionImportCandidate: {
@@ -10548,10 +10550,10 @@ export interface components {
         };
         StartAgentAccountLoginRequest: {
             /** @enum {string} */
-            method?: "browser" | "console" | "sso" | "setup_token" | "device_code" | "api_key" | "access_token";
+            method?: "browser" | "console" | "sso" | "setup_token" | "device_code" | "api_key" | "access_token" | "cloud_project";
             name?: string;
             /** @enum {string} */
-            provider: "claude" | "codex";
+            provider: "claude" | "codex" | "agy";
             secret?: string;
         };
         StartAgentAccountLoginResponse: {
@@ -10559,7 +10561,7 @@ export interface components {
             authOperationId?: string;
             operationId?: string;
             /** @enum {string} */
-            provider: "claude" | "codex";
+            provider: "claude" | "codex" | "agy";
             shellTerminal?: components["schemas"]["CodexAccountLoginTerminalResponse"];
         };
         StartAgentAuthResponse: {
@@ -12628,7 +12630,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Agent account identifier; device-claude and device-codex are this computer's own logins. */
+                /** @description Agent account identifier; device-claude, device-codex and device-agy are this computer's own logins. */
                 accountId: string;
             };
             cookie?: never;
@@ -12678,7 +12680,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Agent account identifier; device-claude and device-codex are this computer's own logins. */
+                /** @description Agent account identifier; device-claude, device-codex and device-agy are this computer's own logins. */
                 accountId: string;
             };
             cookie?: never;
@@ -12741,7 +12743,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Agent account identifier; device-claude and device-codex are this computer's own logins. */
+                /** @description Agent account identifier; device-claude, device-codex and device-agy are this computer's own logins. */
                 accountId: string;
             };
             cookie?: never;
@@ -12813,7 +12815,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Agent account identifier; device-claude and device-codex are this computer's own logins. */
+                /** @description Agent account identifier; device-claude, device-codex and device-agy are this computer's own logins. */
                 accountId: string;
             };
             cookie?: never;
@@ -12854,7 +12856,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Agent account identifier; device-claude and device-codex are this computer's own logins. */
+                /** @description Agent account identifier; device-claude, device-codex and device-agy are this computer's own logins. */
                 accountId: string;
             };
             cookie?: never;
@@ -12926,7 +12928,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Agent account identifier; device-claude and device-codex are this computer's own logins. */
+                /** @description Agent account identifier; device-claude, device-codex and device-agy are this computer's own logins. */
                 accountId: string;
             };
             cookie?: never;
