@@ -423,19 +423,17 @@ export async function identifyCloudUser(user: { id: string; email: string }): Pr
 	// Switching accounts without a sign-out: never layer B onto A's person.
 	if (identifiedId !== null && identifiedId !== user.id) posthog.reset();
 	registerBaseProperties();
+	const personProperties = {
+		email: user.email,
+		ao_cloud_user_id: user.id,
+		...(githubLogin ? { github_login: githubLogin } : {}),
+		...cloudPlanPersonProperties(),
+	};
 	const firstAppVersion = telemetryContext.first_app_version;
-	posthog.identify(
-		user.id,
-		{
-			email: user.email,
-			ao_cloud_user_id: user.id,
-			...(githubLogin ? { github_login: githubLogin } : {}),
-			...cloudPlanPersonProperties(),
-		},
-		// Set once and never overwritten, so the person keeps the release the
-		// install started on even after it updates.
-		typeof firstAppVersion === "string" ? { first_app_version: firstAppVersion } : undefined,
-	);
+	// Set once and never overwritten, so the person keeps the release the
+	// install started on even after it updates.
+	if (typeof firstAppVersion === "string") posthog.identify(user.id, personProperties, { first_app_version: firstAppVersion });
+	else posthog.identify(user.id, personProperties);
 	identifiedId = user.id;
 	identifyCalledFor = user.id;
 	linkPendingWebVisitor(user.id);
