@@ -126,6 +126,32 @@ func TestBuildSystemPrompt_OrchestratorRequiresConfirmationAndAOOnlyDelegation(t
 	}
 }
 
+func TestBuildSystemPrompt_OrchestratorAsksTheAppBeforeSuggestingCloud(t *testing.T) {
+	got := buildSystemPromptText(systemPromptConfig{
+		Role:    sessionPromptRoleOrchestrator,
+		Project: promptProject{ID: "mer", Name: "Mercury"},
+	})
+	for _, want := range []string{
+		"## Orchestrator Cloud",
+		"ao cloud advise --json --workers <N>",
+		"`\"recommend\": true`",
+		"ao cloud suggest --reason",
+		"the human decides",
+		"Never move sessions to the cloud yourself",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("orchestrator prompt missing %q:\n%s", want, got)
+		}
+	}
+	worker := buildSystemPromptText(systemPromptConfig{
+		Role:    sessionPromptRoleWorker,
+		Project: promptProject{ID: "mer", Name: "Mercury"},
+	})
+	if strings.Contains(worker, "ao cloud suggest") {
+		t.Fatal("worker prompt carries the orchestrator's cloud suggestion paragraph")
+	}
+}
+
 func TestBuildSystemPrompt_WorkerHandlesTaskSourcesAndProviderPRRules(t *testing.T) {
 	got := buildSystemPromptText(systemPromptConfig{
 		Role: sessionPromptRoleWorker,

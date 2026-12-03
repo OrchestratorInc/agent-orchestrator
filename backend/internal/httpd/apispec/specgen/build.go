@@ -225,6 +225,16 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersSettingsResponse":                          "SettingsResponse",
 	"ControllersDesktopWorkspaceLocationResponse":          "DesktopWorkspaceLocationResponse",
 	"ControllersDesktopArtifactLocationResponse":           "DesktopArtifactLocationResponse",
+	"ControllersCloudSuggestionSignals":                    "CloudSuggestionSignals",
+	"ControllersCloudSuggestionConfig":                     "CloudSuggestionConfig",
+	"ControllersCloudSuggestionSessionState":               "CloudSuggestionSessionState",
+	"ControllersCloudSuggestionStateRequest":               "CloudSuggestionStateRequest",
+	"ControllersCloudSuggestionRequest":                    "CloudSuggestionRequest",
+	"ControllersCloudSuggestionRequestView":                "CloudSuggestionRequestView",
+	"ControllersCloudSuggestionSubmitResponse":             "CloudSuggestionSubmitResponse",
+	"ControllersCloudAdviceResponse":                       "CloudAdviceResponse",
+	"ControllersCloudSuggestionRequestsResponse":           "CloudSuggestionRequestsResponse",
+	"ControllersCloudSuggestionOutcomeRequest":             "CloudSuggestionOutcomeRequest",
 	"ControllersUpdateSessionInterfaceRequest":             "UpdateSessionInterfaceRequest",
 	"ControllersUpdateChatHibernationRequest":              "UpdateChatHibernationRequest",
 	"ControllersUpdateVersionRefreshRequest":               "UpdateVersionRefreshRequest",
@@ -952,6 +962,7 @@ func operations() []operation {
 	ops = append(ops, approvalOperations()...)
 	ops = append(ops, deviceOperations()...)
 	ops = append(ops, paneOperations()...)
+	ops = append(ops, cloudSuggestionOperations()...)
 	ops = append(ops, shellTerminalOperations()...)
 	ops = append(ops, cueOperations()...)
 	ops = append(ops, systemOperations()...)
@@ -1470,6 +1481,65 @@ func paneOperations() []operation {
 				{http.StatusNotImplemented, envelope.APIError{}},
 				{http.StatusServiceUnavailable, envelope.APIError{}},
 				{http.StatusGatewayTimeout, envelope.APIError{}},
+			},
+		},
+	}
+}
+
+// cloudSuggestionOperations serve `ao cloud advise` and `ao cloud suggest`
+// to agents and the matching state and request routes to the desktop app.
+// They sit under /api/v1/desktop, which the mobile LAN listener never serves.
+func cloudSuggestionOperations() []operation {
+	agentErrors := []respUnit{
+		{http.StatusBadRequest, envelope.APIError{}},
+		{http.StatusForbidden, envelope.APIError{}},
+		{http.StatusNotFound, envelope.APIError{}},
+		{http.StatusConflict, envelope.APIError{}},
+		{http.StatusInternalServerError, envelope.APIError{}},
+		{http.StatusNotImplemented, envelope.APIError{}},
+	}
+	return []operation{
+		{
+			method: http.MethodGet, path: "/api/v1/desktop/cloud-suggestions/sessions/{sessionId}/advice", id: "getCloudSuggestionAdvice", tag: "sessions",
+			summary:    "Whether moving this session's work to Orchestrator Cloud would help, from the desktop app's latest view of this computer",
+			pathParams: []any{controllers.SessionIDParam{}, controllers.CloudAdviceQuery{}, controllers.BrowserCapabilityHeader{}},
+			resps:      append([]respUnit{{http.StatusOK, controllers.CloudAdviceResponse{}}}, agentErrors...),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/desktop/cloud-suggestions/sessions/{sessionId}/requests", id: "requestCloudSuggestion", tag: "sessions",
+			summary:    "Ask the desktop app to suggest Orchestrator Cloud; it still applies every gate and cap",
+			pathParams: []any{controllers.SessionIDParam{}, controllers.BrowserCapabilityHeader{}},
+			reqBody:    controllers.CloudSuggestionRequest{},
+			resps:      append([]respUnit{{http.StatusAccepted, controllers.CloudSuggestionSubmitResponse{}}}, agentErrors...),
+		},
+		{
+			method: http.MethodPut, path: "/api/v1/desktop/cloud-suggestions/state", id: "reportCloudSuggestionState", tag: "sessions",
+			summary: "Report the desktop app's view of this computer and its suggestion verdicts",
+			reqBody: controllers.CloudSuggestionStateRequest{},
+			resps: []respUnit{
+				{http.StatusNoContent, nil},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/desktop/cloud-suggestions/requests", id: "listCloudSuggestionRequests", tag: "sessions",
+			summary: "List the cloud suggestion requests waiting for the desktop app",
+			resps: []respUnit{
+				{http.StatusOK, controllers.CloudSuggestionRequestsResponse{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/desktop/cloud-suggestions/requests/{requestId}/outcome", id: "resolveCloudSuggestionRequest", tag: "sessions",
+			summary:    "Record what became of a cloud suggestion request",
+			pathParams: []any{controllers.CloudSuggestionRequestIDParam{}},
+			reqBody:    controllers.CloudSuggestionOutcomeRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.CloudSuggestionRequestView{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
 			},
 		},
 	}
