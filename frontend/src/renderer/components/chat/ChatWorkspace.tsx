@@ -3663,6 +3663,8 @@ const TRANSCRIPT_SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageD
 
 /** Pointer travel on the minimap before a press becomes a drag rather than a tick click. */
 const MINIMAP_DRAG_SLOP_PX = 3;
+// A tick click's re-aim gives up after about half a second of rows still moving.
+const MARKER_REAIM_MAX_FRAMES = 30;
 
 /**
  * Whether the minimap, in the timeline's gutter, would sit over the
@@ -3905,8 +3907,13 @@ export function Timeline({
 	const drag = useRef<{
 		pointerId: number;
 		startY: number;
+		/** The tick a press lands on when it is released without dragging. */
+		marker: number;
 		/** Past the click slop: the pointer now scrubs the conversation. */
 		scrubbing: boolean;
+		/** The latest pointer position, written to the scroll once per frame. */
+		clientY: number;
+		frame?: number;
 	} | null>(null);
 	// Coming back to a chat the reader left mid-history reopens there, not at the end.
 	const pendingReading = useRef<ReadingPosition | undefined>(readingPositions.get(uiSessionId));
@@ -4514,6 +4521,7 @@ export function Timeline({
 				if (crowded && document.activeElement === track) track.blur();
 			}
 			if (crowded) {
+				if (drag.current?.frame !== undefined) window.cancelAnimationFrame(drag.current.frame);
 				drag.current = null;
 				if (hoveredMarkerRef.current !== null) setHoveredMarker(null);
 			}
@@ -6099,8 +6107,12 @@ export function Timeline({
 	// open something to read. Only the reader's own scrolling arms it, so streamed
 	// growth while unpinned (which moves nothing) never does.
 	const relatchTimer = useRef<number | undefined>(undefined);
-	// A windowed tick click re-aims once, a frame later; any newer navigation drops it.
+	// A windowed tick click re-aims each frame until its row stops moving; any newer
+	// navigation drops it.
 	const markerReaim = useRef<number | undefined>(undefined);
+	// Where a tick click parked the view. Landing near the end is not the reader
+	// going there, so it must not pin the chat; any other position clears it.
+	const markerParkedAt = useRef<number | undefined>(undefined);
 	const cancelMarkerReaim = useCallback(() => {
 		if (markerReaim.current === undefined) return;
 		window.cancelAnimationFrame(markerReaim.current);
@@ -6140,6 +6152,12 @@ export function Timeline({
 		const movedUp = top < lastScrollTop.current - 1;
 		lastScrollTop.current = top;
 		const distance = node.scrollHeight - top - node.clientHeight;
+		// Moved off where a tick click parked it, by anything but our own writes: the
+		// click is over, and its re-aim must not pull the view back.
+		if (markerParkedAt.current !== undefined && Math.abs(top - markerParkedAt.current) > 1 && !isOwnScroll(top)) {
+			markerParkedAt.current = undefined;
+			cancelMarkerReaim();
+		}
 		// Classified by where the scroll landed, not when: our own glide, follow and
 		// anchoring writes are recognized by position and never unpin. A reader scroll
 		// releases the follow once it is away from the end, or whenever it moves up
@@ -6166,7 +6184,7 @@ export function Timeline({
 			const reading = relatchTimer.current !== undefined || performance.now() - readerIntentAt.current < RELATCH_INTENT_MS;
 			if (reading && distance <= relatchBand(node)) scheduleRelatch();
 			else clearRelatch();
-		} else if (!pinnedRef.current && !movedUp) {
+		} else if (!pinnedRef.current && !movedUp && markerParkedAt.current === undefined) {
 			// The reader is already here: the follow layout this re-pin triggers must not
 			// snap the last few pixels under their scroll, which reads as a jitter.
 			clearRelatch();
@@ -6267,29 +6285,44 @@ export function Timeline({
 		cancelMarkerReaim();
 		const group = navigableGroups[index];
 		const groupIndex = virtualized && group ? groups.findIndex((candidate) => candidate.key === group.key) : -1;
-		if (groupIndex < 0 || !group) {
-			node.scrollTop = marker.scrollTop;
+		const park = (scrollTop: number) => {
+			node.scrollTop = scrollTop;
+			markerParkedAt.current = node.scrollTop;
+			// Parked short of the end, even by a few pixels, the chat stops following:
+			// new output must not carry the clicked prompt away.
+			if (pinnedRef.current && node.scrollHeight - node.scrollTop - node.clientHeight > 2) releaseFollow();
 			onScroll();
+		};
+		if (groupIndex < 0 || !group) {
+			park(marker.scrollTop);
 			return;
 		}
-		// An unmeasured row's start is an estimate: land on it, then re-aim once it
-		// has mounted and measured. By key, not index: older history can load above
-		// it before the re-aim runs.
+		// An unmeasured row's start is an estimate: land on it, then re-aim each frame
+		// while rows above it mount and measure, until it holds still for two frames.
+		// By key, not index: older history can load above it before the re-aim runs.
 		const target = () => {
 			const row = virtualizer.measurementsCache.find((candidate) => candidate.key === group.key);
 			const maxScroll = Math.max(0, node.scrollHeight - node.clientHeight);
 			return row ? Math.min(maxScroll, Math.max(0, row.start - promptTopInset(node.clientHeight))) : marker.scrollTop;
 		};
-		node.scrollTop = target();
-		onScroll();
-		markerReaim.current = window.requestAnimationFrame(() => {
+		park(target());
+		let frames = 0;
+		let still = 0;
+		const reaim = () => {
 			markerReaim.current = undefined;
+			// Jump to latest (or a send) took the view to the end since: leave it there.
+			if (pinnedRef.current) return;
 			const next = target();
 			if (Math.abs(node.scrollTop - next) > 1) {
-				node.scrollTop = next;
-				onScroll();
+				park(next);
+				still = 0;
+			} else {
+				still += 1;
 			}
-		});
+			frames += 1;
+			if (still < 2 && frames < MARKER_REAIM_MAX_FRAMES) markerReaim.current = window.requestAnimationFrame(reaim);
+		};
+		markerReaim.current = window.requestAnimationFrame(reaim);
 	}
 
 	/**
@@ -6335,8 +6368,9 @@ export function Timeline({
 		clearRelatch();
 		readerIntentAt.current = Number.NEGATIVE_INFINITY;
 		setHoveredMarker(index);
-		jumpToMarker(index);
-		drag.current = { pointerId: event.pointerId, startY: event.clientY, scrubbing: false };
+		// The jump waits for the release: a press between two ticks that turns into a
+		// drag scrubs from where it was pressed, not from the nearest tick's prompt.
+		drag.current = { pointerId: event.pointerId, startY: event.clientY, marker: index, scrubbing: false, clientY: event.clientY };
 		event.currentTarget.setPointerCapture(event.pointerId);
 	}
 
@@ -6353,17 +6387,34 @@ export function Timeline({
 		if (active.pointerId !== event.pointerId) return;
 		if (!active.scrubbing && Math.abs(event.clientY - active.startY) < MINIMAP_DRAG_SLOP_PX) return;
 		active.scrubbing = true;
-		noteReaderIntent();
+		active.clientY = event.clientY;
 		if (nearest >= 0) setHoveredMarker(nearest);
-		node.scrollTop = scrollTopAtTrack(event.clientY);
-		onScroll();
+		// One scroll write per frame, however fast the pointer moves. The write fires
+		// its own scroll event, which updates the follow and the current tick.
+		active.frame ??= window.requestAnimationFrame(() => scrubTo(active));
+	}
+
+	function scrubTo(active: NonNullable<typeof drag.current>) {
+		active.frame = undefined;
+		const node = scroller.current;
+		if (!node) return;
+		noteReaderIntent();
+		node.scrollTop = scrollTopAtTrack(active.clientY);
 	}
 
 	function stopScrollbarDrag(event: ReactPointerEvent<HTMLDivElement>) {
-		if (drag.current?.pointerId !== event.pointerId) return;
+		const active = drag.current;
+		if (active?.pointerId !== event.pointerId) return;
 		drag.current = null;
 		if (event.currentTarget.hasPointerCapture(event.pointerId)) {
 			event.currentTarget.releasePointerCapture(event.pointerId);
+		}
+		if (active.frame !== undefined) {
+			// The release lands where the pointer let go, not a frame behind it.
+			window.cancelAnimationFrame(active.frame);
+			scrubTo(active);
+		} else if (!active.scrubbing && event.type === "pointerup") {
+			jumpToMarker(active.marker);
 		}
 	}
 

@@ -208,6 +208,11 @@ function stubGeometry(
 	});
 }
 
+/** Lets one animation frame run, as a minimap drag writes its scroll once a frame. */
+async function nextFrame() {
+	await act(async () => { await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined))); });
+}
+
 /**
  * Lays out the minimap track and the centered text column as a chat `width()`
  * pixels wide would: a 768px column inside 16px padding, the 24px track 4px
@@ -4949,6 +4954,7 @@ describe("ChatWorkspace timeline", () => {
 		const markers = screen.getByTestId("chat-conversation-minimap").querySelectorAll("[data-chat-scroll-marker]");
 		expect(markers).toHaveLength(100);
 		fireEvent.pointerDown(markers[40]!, { pointerId: 1, button: 0, clientY: Number.parseFloat((markers[40] as HTMLElement).style.top) });
+		fireEvent.pointerUp(screen.getByTestId("chat-conversation-minimap"), { pointerId: 1 });
 		fireEvent.scroll(log);
 		// The tick's preview names it too: look in the transcript.
 		await waitFor(() => expect(within(log).getByText("Minimap target outside the viewport")).toBeInTheDocument());
@@ -5393,7 +5399,7 @@ describe("ChatWorkspace timeline", () => {
 		}
 	});
 
-	it("jumps to the previewed tick's prompt on click and scrubs the conversation on drag", () => {
+	it("jumps to the previewed tick's prompt on click and scrubs the conversation on drag", async () => {
 		useUiStore.setState({
 			inspectorSessions: { "ao-long": { isOpen: false, view: "summary" } },
 		});
@@ -5425,25 +5431,35 @@ describe("ChatWorkspace timeline", () => {
 			// the click follows the previewed tick and parks its prompt at the inset.
 			fireEvent.pointerMove(scrollbar, { clientY: 297 });
 			expect(markers[1]!.querySelector(".chat-scroll-marker")).toHaveClass("chat-scroll-marker-active");
+			// The press itself moves nothing: the jump waits for the release.
 			fireEvent.pointerDown(markers[2]!, { pointerId: 1, button: 0, clientY: 297 });
-			expect(log.scrollTop).toBe(turnTop(1) - 100);
-			expect(current()).toBe(1);
+			expect(log.scrollTop).toBe(0);
 			// A jitter of a pixel or two is still a click, not a drag.
 			fireEvent.pointerMove(scrollbar, { pointerId: 1, clientY: 298 });
-			expect(log.scrollTop).toBe(turnTop(1) - 100);
-			fireEvent.pointerUp(scrollbar, { pointerId: 1, clientY: 298 });
-
-			// Dragging scrubs: on a tick, that prompt; between ticks, through the turn.
-			fireEvent.pointerDown(markers[0]!, { pointerId: 2, button: 0, clientY: 288 });
+			await nextFrame();
 			expect(log.scrollTop).toBe(0);
+			fireEvent.pointerUp(scrollbar, { pointerId: 1, clientY: 298 });
+			expect(log.scrollTop).toBe(turnTop(1) - 100);
+			expect(current()).toBe(1);
+
+			// Dragging scrubs, once a frame: on a tick, that prompt; between ticks,
+			// through the turn. A press between two ticks scrubs from there, never
+			// jumping to the nearer tick first.
+			fireEvent.pointerDown(markers[0]!, { pointerId: 2, button: 0, clientY: 296 });
 			fireEvent.pointerMove(scrollbar, { pointerId: 2, clientY: 300 });
+			expect(log.scrollTop).toBe(turnTop(1) - 100);
+			await nextFrame();
 			expect(log.scrollTop).toBe(turnTop(1) - 100 + (turnTop(2) - turnTop(1)) / 2);
+			fireEvent.pointerMove(scrollbar, { pointerId: 2, clientY: 302 });
 			fireEvent.pointerMove(scrollbar, { pointerId: 2, clientY: 304 });
+			await nextFrame();
+			fireEvent.scroll(log);
 			expect(log.scrollTop).toBe(turnTop(2) - 100);
 			expect(current()).toBe(2);
+			// The release lands where the pointer let go, without waiting for a frame.
 			fireEvent.pointerMove(scrollbar, { pointerId: 2, clientY: 600 });
-			expect(log.scrollTop).toBe(2200);
 			fireEvent.pointerUp(scrollbar, { pointerId: 2, clientY: 600 });
+			expect(log.scrollTop).toBe(2200);
 			// Released: moving no longer scrolls.
 			fireEvent.pointerMove(scrollbar, { clientY: 288 });
 			expect(log.scrollTop).toBe(2200);
@@ -5463,13 +5479,16 @@ describe("ChatWorkspace timeline", () => {
 		const markers = Array.from(scrollbar.querySelectorAll<HTMLElement>("[data-chat-scroll-marker]"));
 		const tickY = (index: number) => Number.parseFloat(markers[index]!.style.top);
 		fireEvent.pointerDown(markers[40]!, { pointerId: 1, button: 0, clientY: tickY(40) });
-		// Before the next frame, the press turns into a drag up to tick 10.
+		// The press turns into a drag up to tick 10: no jump to tick 40 on the way.
 		fireEvent.pointerMove(scrollbar, { pointerId: 1, clientY: tickY(10) });
+		await nextFrame();
 		const scrubbed = log.scrollTop;
 		expect(scrubbed).toBe(Number(markers[10]!.dataset.scrollTarget));
-		await act(async () => { await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined))); });
+		await nextFrame();
 		expect(log.scrollTop).toBe(scrubbed);
 		fireEvent.pointerUp(scrollbar, { pointerId: 1, clientY: tickY(10) });
+		await nextFrame();
+		expect(log.scrollTop).toBe(scrubbed);
 	});
 
 	it("does not glide a live chat back to the end after a tick click near the end", () => {
@@ -5505,6 +5524,46 @@ describe("ChatWorkspace timeline", () => {
 			act(() => { vi.advanceTimersByTime(3000); });
 			expect(log.scrollTop).toBe(turnTop(3) - 100);
 			expect(screen.getByRole("button", { name: "Jump to latest" })).toBeInTheDocument();
+		} finally {
+			spy.mockRestore();
+			vi.useRealTimers();
+		}
+	});
+
+	it("does not pin a live chat when a tick click parks its prompt just above the end", () => {
+		vi.useFakeTimers();
+		useUiStore.setState({ inspectorSessions: { "ao-long": { isOpen: false, view: "summary" } } });
+		// The last tick parks 40px above the end: close enough that a reader scrolling
+		// there would pin, but a click only parks the prompt.
+		const turnTop = (index: number) => index * 700;
+		const original = HTMLElement.prototype.getBoundingClientRect;
+		const spy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+			if (!this.hasAttribute("data-chat-scroll-anchor")) return original.call(this);
+			const anchors = Array.from(this.parentElement?.querySelectorAll(":scope > [data-chat-scroll-anchor]") ?? []);
+			const log = this.closest<HTMLElement>("[role='log']");
+			const top = turnTop(anchors.indexOf(this)) - (log?.scrollTop ?? 0);
+			return { top, bottom: top + 600, height: 600, left: 0, right: 0, width: 0, x: 0, y: top } as DOMRect;
+		});
+		try {
+			const snapshot = structuredClone(chatFixtureLongHistory(4));
+			snapshot.turns.at(-1)!.state = "running";
+			const { rerender } = render(<ChatWorkspace snapshot={snapshot} />);
+			const log = screen.getByRole("log");
+			const scrollbar = screen.getByTestId("chat-conversation-minimap");
+			stubGeometry(log, { scrollHeight: 2540, clientHeight: 500, scrollTop: 0 });
+			stubGeometry(scrollbar, { scrollHeight: 600, clientHeight: 600, scrollTop: 0 });
+			fireEvent.scroll(log);
+			act(() => { vi.advanceTimersByTime(1000); });
+			const markers = Array.from(scrollbar.querySelectorAll<HTMLElement>("[data-chat-scroll-marker]"));
+			fireEvent.pointerDown(markers[3]!, { pointerId: 1, button: 0, clientY: Number.parseFloat(markers[3]!.style.top) });
+			fireEvent.pointerUp(scrollbar, { pointerId: 1 });
+			fireEvent.scroll(log);
+			expect(log.scrollTop).toBe(turnTop(3) - 100);
+			// More output arrives: a pinned chat would follow it to the new end.
+			stubGeometry(log, { scrollHeight: 2900, clientHeight: 500, scrollTop: log.scrollTop });
+			rerender(<ChatWorkspace snapshot={{ ...poll(snapshot), latestSequence: 999 }} />);
+			act(() => { vi.advanceTimersByTime(3000); });
+			expect(log.scrollTop).toBe(turnTop(3) - 100);
 		} finally {
 			spy.mockRestore();
 			vi.useRealTimers();
