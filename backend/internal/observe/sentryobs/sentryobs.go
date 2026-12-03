@@ -197,6 +197,7 @@ var safeErrorCodes = map[string]struct{}{
 	"AUTOMATION_DELETE_FAILED":                  {},
 	"AUTOMATION_LIST_FAILED":                    {},
 	"AUTOMATION_READ_FAILED":                    {},
+	"AUTOMATION_RUN_FAILED":                     {},
 	"AUTOMATION_RUN_LIST_FAILED":                {},
 	"AUTOMATION_UPDATE_FAILED":                  {},
 	"CLONE_PREPARATION_FAILED":                  {},
