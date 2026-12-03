@@ -2,7 +2,6 @@ package session
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/deliverytelemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/ownership"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
@@ -680,7 +680,7 @@ func (s *Service) spawnWithTelemetry(ctx context.Context, cfg ports.SpawnConfig,
 	ctx, _ = sessionmanager.WithSpawnTrace(ctx)
 	firstSession, err := s.isFirstSession(ctx)
 	if err != nil {
-		return domain.SessionRecord{}, 0, 0, fmt.Errorf("count sessions: %w", err)
+		return domain.SessionRecord{}, 0, 0, errors.Errorf("count sessions: %w", err)
 	}
 	// Registered before Spawn writes its seed row, so a concurrent spawn that
 	// sees that row cannot take this spawn's first_for_install claim.
@@ -753,7 +753,7 @@ func (s *Service) requireProject(ctx context.Context, id domain.ProjectID) (doma
 	}
 	rec, ok, err := s.store.GetProject(ctx, string(id))
 	if err != nil {
-		return domain.ProjectRecord{}, fmt.Errorf("get project %s: %w", id, err)
+		return domain.ProjectRecord{}, errors.Errorf("get project %s: %w", id, err)
 	}
 	if !ok {
 		return domain.ProjectRecord{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project. Register it with `ao project add`")
@@ -1121,7 +1121,7 @@ const orchestratorRetireNotice = "AO is replacing this project orchestrator. Sto
 
 func (s *Service) sendRetireNotice(ctx context.Context, id domain.SessionID) error {
 	if err := s.manager.Send(ctx, id, orchestratorRetireNotice, nil); err != nil {
-		return fmt.Errorf("send retire notice to %s: %w", id, err)
+		return errors.Errorf("send retire notice to %s: %w", id, err)
 	}
 	return nil
 }
@@ -1492,13 +1492,13 @@ func (s *Service) DeleteArtifacts(ctx context.Context, id domain.SessionID) erro
 		return apierr.Conflict("SESSION_NOT_TERMINATED", "Archive the session before deleting its artifacts.", nil)
 	}
 	if s.artifactDeleter == nil {
-		return fmt.Errorf("delete artifacts %s: no artifact deleter", id)
+		return errors.Errorf("delete artifacts %s: no artifact deleter", id)
 	}
 	// The deleter only touches <dataDir>/artifacts/<id>. A row whose files live
 	// elsewhere (written under another data dir) is refused rather than
 	// reported deleted while its files stay where the UI reads them.
 	if stored := rec.Metadata.ArtifactDir; stored != "" && filepath.Clean(stored) != sessionartifacts.Dir(s.dataDir, id) {
-		return fmt.Errorf("delete artifacts %s: artifact dir %q is outside the data dir", id, stored)
+		return errors.Errorf("delete artifacts %s: artifact dir %q is outside the data dir", id, stored)
 	}
 	err = s.artifactDeleter.DeleteSession(ctx, id)
 	if err == nil {
@@ -1573,7 +1573,7 @@ func (s *Service) DeleteExpired(ctx context.Context, days int) error {
 		if err == nil || errors.As(err, &apiErr) && (apiErr.Kind == apierr.KindConflict || apiErr.Kind == apierr.KindNotFound) {
 			continue
 		}
-		errs = append(errs, fmt.Errorf("delete expired session %s: %w", sess.ID, err))
+		errs = append(errs, errors.Errorf("delete expired session %s: %w", sess.ID, err))
 	}
 	return errors.Join(errs...)
 }
@@ -1637,7 +1637,7 @@ func (s *Service) Rename(ctx context.Context, id domain.SessionID, displayName s
 	}
 	rec, ok, err := s.store.GetSession(ctx, id)
 	if err != nil {
-		return fmt.Errorf("rename %s: %w", id, err)
+		return errors.Errorf("rename %s: %w", id, err)
 	}
 	if !ok {
 		return apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
@@ -1647,7 +1647,7 @@ func (s *Service) Rename(ctx context.Context, id domain.SessionID, displayName s
 	}
 	renamed, err := s.store.RenameSession(ctx, id, displayName, time.Now().UTC())
 	if err != nil {
-		wrapped := fmt.Errorf("rename %s: %w", id, err)
+		wrapped := errors.Errorf("rename %s: %w", id, err)
 		s.recordRenamed(ctx, id, rec.DisplayName, displayName, domain.ActivityStatusFailed, wrapped)
 		return wrapped
 	}
@@ -1669,7 +1669,7 @@ func (s *Service) Rename(ctx context.Context, id domain.SessionID, displayName s
 func (s *Service) SetPreview(ctx context.Context, id domain.SessionID, previewURL string) (domain.Session, error) {
 	updated, err := s.store.SetSessionPreviewURL(ctx, id, previewURL, time.Now().UTC())
 	if err != nil {
-		return domain.Session{}, fmt.Errorf("set preview url %s: %w", id, err)
+		return domain.Session{}, errors.Errorf("set preview url %s: %w", id, err)
 	}
 	if !updated {
 		return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
@@ -1682,7 +1682,7 @@ func (s *Service) SetPreview(ctx context.Context, id domain.SessionID, previewUR
 func (s *Service) SetTerminateOnPRMerge(ctx context.Context, id domain.SessionID, terminate bool) (domain.Session, error) {
 	updated, err := s.store.SetSessionTerminateOnPRMerge(ctx, id, terminate, time.Now().UTC())
 	if err != nil {
-		return domain.Session{}, fmt.Errorf("set terminate-on-pr-merge %s: %w", id, err)
+		return domain.Session{}, errors.Errorf("set terminate-on-pr-merge %s: %w", id, err)
 	}
 	if !updated {
 		return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
@@ -1694,7 +1694,7 @@ func (s *Service) SetTerminateOnPRMerge(ctx context.Context, id domain.SessionID
 func (s *Service) SetAutoInjectReview(ctx context.Context, id domain.SessionID, autoInject bool) (domain.Session, error) {
 	updated, err := s.store.SetSessionAutoInjectReview(ctx, id, autoInject, time.Now().UTC())
 	if err != nil {
-		return domain.Session{}, fmt.Errorf("set auto-inject review %s: %w", id, err)
+		return domain.Session{}, errors.Errorf("set auto-inject review %s: %w", id, err)
 	}
 	if !updated {
 		return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
@@ -1707,7 +1707,7 @@ func (s *Service) SetAutoInjectReview(ctx context.Context, id domain.SessionID, 
 func (s *Service) SetAutoInjectCI(ctx context.Context, id domain.SessionID, autoInject bool) (domain.Session, error) {
 	updated, err := s.store.SetSessionAutoInjectCI(ctx, id, autoInject, time.Now().UTC())
 	if err != nil {
-		return domain.Session{}, fmt.Errorf("set auto-inject CI %s: %w", id, err)
+		return domain.Session{}, errors.Errorf("set auto-inject CI %s: %w", id, err)
 	}
 	if !updated {
 		return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
@@ -1720,7 +1720,7 @@ func (s *Service) Pin(ctx context.Context, id domain.SessionID) (domain.Session,
 	now := s.now()
 	updated, err := s.store.SetSessionPinned(ctx, id, true, &now, now)
 	if err != nil {
-		return domain.Session{}, fmt.Errorf("pin %s: %w", id, err)
+		return domain.Session{}, errors.Errorf("pin %s: %w", id, err)
 	}
 	if !updated {
 		return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
@@ -1733,7 +1733,7 @@ func (s *Service) Unpin(ctx context.Context, id domain.SessionID) (domain.Sessio
 	now := s.now()
 	updated, err := s.store.SetSessionPinned(ctx, id, false, nil, now)
 	if err != nil {
-		return domain.Session{}, fmt.Errorf("unpin %s: %w", id, err)
+		return domain.Session{}, errors.Errorf("unpin %s: %w", id, err)
 	}
 	if !updated {
 		return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
@@ -1752,7 +1752,7 @@ func (s *Service) SetReviewerHarness(ctx context.Context, id domain.SessionID, h
 	}
 	updated, err := s.store.SetSessionReviewerConfig(ctx, id, harness, config, time.Now().UTC())
 	if err != nil {
-		return domain.Session{}, fmt.Errorf("set reviewer config %s: %w", id, err)
+		return domain.Session{}, errors.Errorf("set reviewer config %s: %w", id, err)
 	}
 	if !updated {
 		return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
@@ -1764,7 +1764,7 @@ func (s *Service) SetReviewerHarness(ctx context.Context, id domain.SessionID, h
 func (s *Service) SetAutoReview(ctx context.Context, id domain.SessionID, enabled bool) (domain.Session, error) {
 	updated, err := s.store.SetSessionAutoReview(ctx, id, enabled, s.now())
 	if err != nil {
-		return domain.Session{}, fmt.Errorf("set auto review %s: %w", id, err)
+		return domain.Session{}, errors.Errorf("set auto review %s: %w", id, err)
 	}
 	if !updated {
 		return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
@@ -1910,24 +1910,24 @@ func (s *Service) sessionsFromRecords(ctx context.Context, filtered []domain.Ses
 	}
 	prsBySession, err := s.store.ListPRFactsForSessions(ctx, ids)
 	if err != nil {
-		return nil, fmt.Errorf("list pr facts: %w", err)
+		return nil, errors.Errorf("list pr facts: %w", err)
 	}
 	runsBySession, err := s.store.ListCurrentHeadReviewRunsForSessions(ctx, ids)
 	if err != nil {
-		return nil, fmt.Errorf("list review runs: %w", err)
+		return nil, errors.Errorf("list review runs: %w", err)
 	}
 	interrupted, err := s.store.ListInterruptedSessions(ctx, ids)
 	if err != nil {
-		return nil, fmt.Errorf("list interrupted sessions: %w", err)
+		return nil, errors.Errorf("list interrupted sessions: %w", err)
 	}
 	artifactsBySession, err := s.store.ListSessionArtifactsForSessions(ctx, ids)
 	if err != nil {
-		return nil, fmt.Errorf("list session artifacts: %w", err)
+		return nil, errors.Errorf("list session artifacts: %w", err)
 	}
 	var cleanupBySession map[domain.SessionID]domain.SessionCleanupRecord
 	if len(archived) > 0 {
 		if cleanupBySession, err = s.store.ListSessionCleanupFactsForSessions(ctx, archived); err != nil {
-			return nil, fmt.Errorf("list workspace cleanup facts: %w", err)
+			return nil, errors.Errorf("list workspace cleanup facts: %w", err)
 		}
 	}
 	titles := s.storedTerminalTitles(ctx, ids)
@@ -1960,13 +1960,13 @@ func (s *Service) listRecords(ctx context.Context, project domain.ProjectID) ([]
 	if project == "" {
 		recs, err := s.store.ListAllSessions(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("list all sessions: %w", err)
+			return nil, errors.Errorf("list all sessions: %w", err)
 		}
 		return recs, nil
 	}
 	recs, err := s.store.ListSessions(ctx, project)
 	if err != nil {
-		return nil, fmt.Errorf("list %s: %w", project, err)
+		return nil, errors.Errorf("list %s: %w", project, err)
 	}
 	return recs, nil
 }
@@ -2004,7 +2004,7 @@ func matchesSessionFilter(rec domain.SessionRecord, filter ListFilter) bool {
 func (s *Service) GetRecord(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error) {
 	rec, ok, err := s.store.GetSession(ctx, id)
 	if err != nil {
-		return domain.SessionRecord{}, fmt.Errorf("get %s: %w", id, err)
+		return domain.SessionRecord{}, errors.Errorf("get %s: %w", id, err)
 	}
 	if !ok || rec.IsTaskPreparation {
 		return domain.SessionRecord{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
@@ -2018,7 +2018,7 @@ func (s *Service) GetRecord(ctx context.Context, id domain.SessionID) (domain.Se
 func (s *Service) GetAttachmentRecord(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error) {
 	rec, ok, err := s.store.GetSession(ctx, id)
 	if err != nil {
-		return domain.SessionRecord{}, fmt.Errorf("get %s: %w", id, err)
+		return domain.SessionRecord{}, errors.Errorf("get %s: %w", id, err)
 	}
 	if !ok {
 		return domain.SessionRecord{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
@@ -2033,7 +2033,7 @@ func (s *Service) Get(ctx context.Context, id domain.SessionID) (domain.Session,
 	recoveryRevision := s.statusRecoveryRevision()
 	rec, ok, err := s.store.GetSession(ctx, id)
 	if err != nil {
-		return domain.Session{}, fmt.Errorf("get %s: %w", id, err)
+		return domain.Session{}, errors.Errorf("get %s: %w", id, err)
 	}
 	if !ok {
 		return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
@@ -2476,7 +2476,7 @@ func (s *Service) replayClientRequest(ctx context.Context, id, hash string) (dom
 func (s *Service) toSession(ctx context.Context, rec domain.SessionRecord) (domain.Session, error) {
 	prs, err := s.store.ListPRFactsForSession(ctx, rec.ID)
 	if err != nil {
-		return domain.Session{}, fmt.Errorf("pr facts %s: %w", rec.ID, err)
+		return domain.Session{}, errors.Errorf("pr facts %s: %w", rec.ID, err)
 	}
 	runs, err := s.currentHeadReviewRuns(ctx, rec, prs)
 	if err != nil {
@@ -2486,17 +2486,17 @@ func (s *Service) toSession(ctx context.Context, rec domain.SessionRecord) (doma
 	if rec.IsTerminated {
 		facts, found, err := s.store.GetSessionCleanupFacts(ctx, rec.ID)
 		if err != nil {
-			return domain.Session{}, fmt.Errorf("get workspace cleanup facts: %w", err)
+			return domain.Session{}, errors.Errorf("get workspace cleanup facts: %w", err)
 		}
 		cleanup = currentWorkspaceCleanup(rec, facts, found)
 	}
 	interrupted, err := s.store.ListInterruptedSessions(ctx, []domain.SessionID{rec.ID})
 	if err != nil {
-		return domain.Session{}, fmt.Errorf("interrupted turn %s: %w", rec.ID, err)
+		return domain.Session{}, errors.Errorf("interrupted turn %s: %w", rec.ID, err)
 	}
 	artifacts, err := s.store.ListSessionArtifactsForSessions(ctx, []domain.SessionID{rec.ID})
 	if err != nil {
-		return domain.Session{}, fmt.Errorf("list session artifacts %s: %w", rec.ID, err)
+		return domain.Session{}, errors.Errorf("list session artifacts %s: %w", rec.ID, err)
 	}
 	sess, err := s.toSessionWithFacts(ctx, rec, prs, runs, interrupted[rec.ID], artifacts[rec.ID], cleanup)
 	if err != nil {
@@ -2545,7 +2545,7 @@ func (s *Service) currentHeadReviewRuns(ctx context.Context, rec domain.SessionR
 	}
 	runs, err := s.store.ListCurrentHeadReviewRunsForSession(ctx, rec.ID)
 	if err != nil {
-		return nil, fmt.Errorf("review runs %s: %w", rec.ID, err)
+		return nil, errors.Errorf("review runs %s: %w", rec.ID, err)
 	}
 	return runs, nil
 }

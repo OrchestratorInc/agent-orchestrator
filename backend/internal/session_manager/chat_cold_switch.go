@@ -2,11 +2,10 @@ package sessionmanager
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"maps"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // LaunchColdChatSwitch builds the launch for a Chat provider switch whose source
@@ -35,7 +34,7 @@ func (m *Manager) LaunchColdChatSwitch(
 	}
 	defer m.endAgentOperation(id, agentOperationProviderSwitch)
 	if active, err := m.hasActiveInterfaceTransition(ctx, id); err != nil {
-		return fmt.Errorf("switch %s: interface transition: %w", id, err)
+		return errors.Errorf("switch %s: interface transition: %w", id, err)
 	} else if active {
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalBusy, Detail: "an interface switch is already in progress", Cause: ErrInterfaceTransitionInProgress}
 	}
@@ -50,20 +49,20 @@ func (m *Manager) LaunchColdChatSwitch(
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: "only a Chat session can switch without its agent"}
 	}
 	if rec.Metadata.WorkspacePath == "" {
-		return fmt.Errorf("switch %s: %w", id, ErrIncompleteHandle)
+		return errors.Errorf("switch %s: %w", id, ErrIncompleteHandle)
 	}
 	project, err := m.loadProject(ctx, rec.ProjectID)
 	if err != nil {
-		return fmt.Errorf("switch %s: %w", id, err)
+		return errors.Errorf("switch %s: %w", id, err)
 	}
 	releaseHarness, err := m.beginHarnessUse(target)
 	if err != nil {
-		return fmt.Errorf("switch %s: %w", id, err)
+		return errors.Errorf("switch %s: %w", id, err)
 	}
 	defer releaseHarness()
 	releaseCodexAdmission, err := m.acquireCodexControllerAdmission(ctx, target)
 	if err != nil {
-		return fmt.Errorf("switch %s: controller admission: %w", id, err)
+		return errors.Errorf("switch %s: controller admission: %w", id, err)
 	}
 	defer releaseCodexAdmission()
 
@@ -72,15 +71,15 @@ func (m *Manager) LaunchColdChatSwitch(
 	targetRec.Harness = target
 	systemPrompt, err := m.buildSystemPrompt(ctx, rec.Kind, rec.ProjectID, rec.ID, rec.RequestedOutput, true)
 	if err != nil {
-		return fmt.Errorf("switch %s: system prompt: %w", id, err)
+		return errors.Errorf("switch %s: system prompt: %w", id, err)
 	}
 	additionalDirectories, err := m.restoredWorkspaceProjectDirectories(ctx, rec, project, rec.Metadata.WorkspacePath)
 	if err != nil {
-		return fmt.Errorf("switch %s: workspace roots: %w", id, err)
+		return errors.Errorf("switch %s: workspace roots: %w", id, err)
 	}
 	env, err := m.runtimeEnvForHarness(rec.ID, rec.ProjectID, rec.IssueID, project.Config.Env, target)
 	if err != nil {
-		return fmt.Errorf("switch %s: agent env: %w", id, err)
+		return errors.Errorf("switch %s: agent env: %w", id, err)
 	}
 	// The mode the source chat runs with, as its own resume would launch it. A
 	// chat with no stored approval mode hands this to the target rather than the
