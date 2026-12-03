@@ -8993,16 +8993,21 @@ html[data-new-desktop-ui] [data-slot="quick-details-card"][data-mode="docked"] {
 	box-shadow: none;
 }
 
-/* Translucent, the frame is the shell tint over the vibrancy. The card can
- * float over the chat, so it stays opaque and takes the colour that tint is
- * mixed from: the sidebar, pushed toward white in default light, and the
- * canvas for named dark themes. */
-html[data-new-desktop-ui][data-window-translucent="true"][data-theme="light"]:not([data-style-theme]) [data-slot="quick-details-card"] {
-	background-color: color-mix(in srgb, var(--sidebar), white 75%);
+/* Translucent, the frame is the shell tint (75% of the sidebar, or of the
+ * canvas for named themes) over the vibrancy. The card can float over the
+ * chat, so it stays opaque: the same tint over a solid stand-in for the dark
+ * material (#444, measured from the frame), and the white-pushed sidebar in
+ * default light. */
+html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light"]) [data-slot="quick-details-card"] {
+	background-color: color-mix(in srgb, var(--sidebar) 75%, #444);
 }
 
 html[data-new-desktop-ui][data-window-translucent="true"][data-style-theme]:not([data-theme="light"]) [data-slot="quick-details-card"] {
-	background-color: var(--background);
+	background-color: color-mix(in srgb, var(--background) 75%, #444);
+}
+
+html[data-new-desktop-ui][data-window-translucent="true"][data-theme="light"]:not([data-style-theme]) [data-slot="quick-details-card"] {
+	background-color: color-mix(in srgb, var(--sidebar), white 75%);
 }
 
 html[data-new-desktop-ui] [data-slot="quick-details-card"] [data-quick-details-row] {
