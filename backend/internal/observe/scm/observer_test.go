@@ -4307,6 +4307,36 @@ func TestPoll_MaxAgeReadsPRPastUnchangedGuardsOnceCursorExists(t *testing.T) {
 	}
 }
 
+// A merged PR stays a subject while its session waits to terminate on merge.
+// Nothing about it moves any more, so the max-age read must not keep fetching it.
+func TestPoll_MaxAgeSkipsTerminalPRPastUnchangedGuards(t *testing.T) {
+	store := testStoreWithSession()
+	store.sessions[0].TerminateOnPRMerge = true
+	merged := knownPR(1)
+	merged.Merged = true
+	store.prs["p-1"] = []domain.PullRequest{merged}
+	repoKey := prKey(testRepo, 0)
+	commitCacheKey := commitKey(testRepo, "sha1")
+	provider := &fakeProvider{
+		repoGuards:   map[string]ports.SCMGuardResult{repoKey: {ETag: "v1", NotModified: true}},
+		checkGuards:  map[string]ports.SCMGuardResult{commitCacheKey: {ETag: "ci1", NotModified: true}},
+		observations: map[string]ports.SCMObservation{prKey(testRepo, 1): testObs(1)},
+	}
+	now := time.Unix(10_000, 0).UTC()
+	obs := newTestObserver(store, provider, &fakeLifecycle{}, now)
+	obs.Cache.RepoPRListETag[repoKey] = "v1"
+	obs.Cache.CommitChecksETag[commitCacheKey] = "ci1"
+	obs.Cache.LastSyncCursor[repoKey] = now.Add(-time.Hour)
+	obs.Cache.LastPRFetchAt[prKey(testRepo, 1)] = now.Add(-(DefaultPRMaxAge + time.Minute))
+
+	if err := obs.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(provider.fetchBatches) != 0 {
+		t.Fatalf("expected no max-age read of a merged PR, got %d batches: %#v", len(provider.fetchBatches), provider.fetchBatches)
+	}
+}
+
 // When the listing ran and left a tracked GitHub PR out, the PR may have
 // merged or closed, and terminal reconciliation reads it. The max-age read must
 // not promote it as well, or reconciliation skips it and the PR is read twice.

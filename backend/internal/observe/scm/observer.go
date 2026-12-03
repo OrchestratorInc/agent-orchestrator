@@ -1628,9 +1628,11 @@ func (o *Observer) selectRefreshCandidates(ctx context.Context, subjects map[str
 			// guard, so without this read such a PR would never refresh.
 			// A queued PR always gets it: its place moves as other entries
 			// land or leave, which changes neither the PR listing nor its head
-			// checks.
-			queued := s.known.MergeQueue != nil && !s.known.Merged && !s.known.Closed
-			if queued || !leftToTerminalReconciliation(s, guards, listedPRs) {
+			// checks. A merged or closed PR (still a subject while its
+			// session waits to terminate on merge) has nothing left to move.
+			terminal := s.known.Merged || s.known.Closed
+			queued := s.known.MergeQueue != nil && !terminal
+			if !terminal && (queued || !leftToTerminalReconciliation(s, guards, listedPRs)) {
 				last := o.Cache.LastPRFetchAt[key]
 				if last.IsZero() || now.Sub(last) > DefaultPRMaxAge {
 					candidate = true
