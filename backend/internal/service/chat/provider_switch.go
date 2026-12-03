@@ -46,12 +46,19 @@ func (s *Service) SetSessionUsageBinder(binder SessionUsageBinder) {
 	s.usageBinder = binder
 }
 
+// usageBindLimit bounds binding the switched session's transcript to Spend.
+const usageBindLimit = 30 * time.Second
+
 // bindSwitchedUsage asks Spend to follow the agent that just took over. A binding
 // failure leaves the switch in place; the new log stays on disk for a later pass.
+// The bind gets its own deadline: a switch that used up its handoff time still
+// succeeded, and its new agent's log must still be registered.
 func (s *Service) bindSwitchedUsage(ctx context.Context, id domain.SessionID) {
 	if s.usageBinder == nil {
 		return
 	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), usageBindLimit)
+	defer cancel()
 	if err := s.usageBinder.BindLiveSession(ctx, id); err != nil {
 		s.log.Warn("bind usage after provider switch", "session", id, "error", err)
 	}
