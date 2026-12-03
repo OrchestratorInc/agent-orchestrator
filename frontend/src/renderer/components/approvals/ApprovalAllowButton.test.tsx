@@ -97,6 +97,34 @@ describe("ApprovalAllowButton", () => {
 		expect(result.current.mode).toBe("every-submit");
 	});
 
+	it("a read that starts while a save is pending cannot hide the saved mode", async () => {
+		const { result } = renderHook(() => useSessionApprovalMode("ao-1"));
+		await waitFor(() => expect(result.current.mode).toBe("risky"));
+		let finishSave = () => {};
+		api.setApprovalMode.mockImplementationOnce(
+			(_session: string, mode: ApprovalMode) =>
+				new Promise((resolve) => (finishSave = () => resolve({ mode, defaultMode: "risky", sites: [] }))),
+		);
+		let saving!: Promise<unknown>;
+		act(() => {
+			saving = result.current.choose("every-submit");
+		});
+		// A refresh starts mid-save and answers with the old mode, both before and after the save lands.
+		let release = () => {};
+		api.gate = new Promise<void>((resolve) => (release = resolve));
+		act(() => result.current.refresh());
+		await act(async () => {
+			finishSave();
+			await saving;
+		});
+		expect(result.current.mode).toBe("every-submit");
+		await act(async () => {
+			release();
+			await new Promise((resolve) => setTimeout(resolve, 10));
+		});
+		expect(result.current.mode).toBe("every-submit");
+	});
+
 	it("'Don't ask again' turns this session's approvals off and approves the waiting action", async () => {
 		const onDecide = vi.fn();
 		render(<ApprovalAllowButton request={request()} onDecide={onDecide} busy={false} />);

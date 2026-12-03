@@ -20,15 +20,17 @@ export function useSessionApprovalMode(sessionId: string, hostId?: string, enabl
 	const [mode, setMode] = useState<ApprovalMode>();
 	// Bumped to read again, e.g. as a host's menu is about to open.
 	const [reads, setReads] = useState(0);
-	// Each read and save takes a number; only the newest may set the mode, so a
-	// read that started before a save cannot put back the older mode.
-	const latest = useRef(0);
+	// Only the newest read may set the mode, and a save that succeeds sets it
+	// and voids every read still in flight, so a read that started before the
+	// save landed cannot put back the older mode. A newer save outranks an older one.
+	const latestRead = useRef(0);
+	const latestSave = useRef(0);
 	useEffect(() => {
 		if (!enabled) return;
 		let cancelled = false;
-		const ticket = ++latest.current;
+		const ticket = ++latestRead.current;
 		fetchApprovalPolicy(sessionId, hostId).then(
-			(policy) => !cancelled && ticket === latest.current && setMode(policy.mode),
+			(policy) => !cancelled && ticket === latestRead.current && setMode(policy.mode),
 			() => undefined,
 		);
 		return () => {
@@ -38,10 +40,13 @@ export function useSessionApprovalMode(sessionId: string, hostId?: string, enabl
 	const refresh = () => setReads((count) => count + 1);
 	/** Resolves to the saved mode, or undefined when saving failed. */
 	const choose = (next: ApprovalMode): Promise<ApprovalMode | undefined> => {
-		const ticket = ++latest.current;
+		const ticket = ++latestSave.current;
 		return setApprovalMode(sessionId, next, queryClient, hostId).then(
 			(policy) => {
-				if (ticket === latest.current) setMode(policy.mode);
+				if (ticket === latestSave.current) {
+					latestRead.current++;
+					setMode(policy.mode);
+				}
 				return policy.mode;
 			},
 			() => undefined,
