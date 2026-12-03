@@ -170,7 +170,13 @@ export class CloudTaskFilesUncertainError extends Error {
  * files already uploaded are not sent again. A finished start is kept too, so
  * a Start from a draft that outlived it returns the same task.
  */
-export type CloudFileStartAttempt = { key: string; sessionId?: string; attachmentIds?: string[] };
+export type CloudFileStartAttempt = {
+	key: string;
+	/** The task's title as first sent. Without a prompt it comes from the first file's name, which the request id doesn't cover; a replay sends it again so the create matches. */
+	title?: string;
+	sessionId?: string;
+	attachmentIds?: string[];
+};
 
 /** Keeps start attempts; the phone's survives the app being closed (see fileStartDeps.ts). */
 export type CloudFileStartStore = {
@@ -293,7 +299,7 @@ async function startChatWithFiles<Body extends CreateCloudStandaloneAgentInput, 
 	// open page, or a tap while the first is still going) waits for the first and
 	// then replays its saved keys, so both get the same task and no file goes twice.
 	return oneAtATime(requestId, async () => {
-		let attempt: CloudFileStartAttempt = { key: newAttemptKey(requestId) };
+		let attempt: CloudFileStartAttempt = { key: newAttemptKey(requestId), title: body.displayName };
 		if (requestId !== undefined) {
 			// Read and saved before anything goes out: a retried Start finds its key
 			// here, and without it would send the create under a new key and could
@@ -312,10 +318,13 @@ async function startChatWithFiles<Body extends CreateCloudStandaloneAgentInput, 
 
 		let created: Created;
 		try {
-			created = await retrying(() => create({ ...body, prompt: "", interfaceMode: "chat" }, attempt.key), deps);
+			created = await retrying(() => create({ ...body, displayName: attempt.title ?? body.displayName, prompt: "", interfaceMode: "chat" }, attempt.key), deps);
 		} catch (cause) {
-			// A refusal made nothing; unanswered, the session may exist, so a retry replays this create.
-			if (cause instanceof CloudError && !transientCloudFailure(cause) && cause.status >= 400 && cause.status < 500) await settle();
+			// A refusal made nothing; unanswered, the session may exist, so a retry
+			// replays this create. A conflict means a session exists under this key:
+			// its key is kept, so no later Start makes a second one under a new key.
+			const refused = cause instanceof CloudError && !transientCloudFailure(cause) && cause.status >= 400 && cause.status < 500;
+			if (refused && !idempotencyConflict(cause)) await settle();
 			throw cause;
 		}
 		const sessionId = created.session.id;

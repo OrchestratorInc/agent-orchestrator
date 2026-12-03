@@ -345,6 +345,26 @@ describe("board actions on cloud rows", () => {
 			expect(new Set(other.createSession.mock.calls.map((call) => call[2])).size).toBe(2);
 		});
 
+		it("sends a replayed create with its first title, and never forgets a key a create conflicted on", async () => {
+			const createSession = vi.fn()
+				.mockRejectedValueOnce(offline()).mockRejectedValueOnce(offline()).mockRejectedValueOnce(offline())
+				.mockResolvedValue({ session: session({ id: "new" }) });
+			const deps = fileDeps();
+			const ctx = fileContext(fileClient({ createSession }), { files: deps });
+			// No prompt: the first file names the task. The create goes unanswered.
+			await expect(spawnCloudWorker(ctx, { projectId: "p1", harness: "codex", attachments: files, clientRequestId: "t" })).rejects.toThrow();
+			// The same bytes picked again under another name keep the request id.
+			const renamed = [{ ...files[0], name: "renamed.txt" }, files[1]];
+			await spawnCloudWorker(ctx, { projectId: "p1", harness: "codex", attachments: renamed, clientRequestId: "t" });
+			expect(createSession.mock.calls[3][1]).toMatchObject({ displayName: "notes.txt" });
+			expect(createSession.mock.calls[3][2]).toBe(createSession.mock.calls[0][2]);
+
+			const conflicted = fileDeps();
+			const conflict = vi.fn(async () => { throw new CloudError("That key was used for a different request.", { status: 409, code: "IDEMPOTENCY_CONFLICT" }); });
+			await expect(spawnCloudWorker(fileContext(fileClient({ createSession: conflict }), { files: conflicted }), { projectId: "p1", harness: "codex", attachments: files, clientRequestId: "c2" })).rejects.toThrow();
+			expect(await conflicted.attempts!.get("c2")).toBeDefined();
+		});
+
 		it("takes a brief whose key was already used as delivered, and never deletes that task", async () => {
 			const sendMessage = vi.fn(async () => { throw new CloudError("That key was used for a different request.", { status: 409, code: "IDEMPOTENCY_CONFLICT" }); });
 			const client = fileClient({ sendMessage });
