@@ -25,7 +25,7 @@ import { agentLabel } from "../../lib/agent-options";
 import { recordedModelName } from "../../lib/agent-model-choices";
 import { formatEffortLabel } from "../settings/EffortPicker";
 import { useChatArtifactFiles, useChatSessionId } from "./chat-image-source";
-import { ArtifactThumbnail } from "../ArtifactThumbnail";
+import { ArtifactTileThumbnail } from "../ArtifactSnapshotThumbnail";
 import { splitTurnArtifacts, type TurnArtifact } from "../../lib/turn-artifacts";
 import type { ArtifactRow } from "../../lib/artifacts";
 import { useChatEntrance, useRequestedEntrance } from "./chat-entrance";
@@ -4477,9 +4477,6 @@ function fileChangeIcon(status: DiffStatus): StepIcon {
 	}
 }
 
-/** Fills a 5:4 tile with a page laid out 1000 wide, as the Summary's previews do. */
-const TURN_ARTIFACT_PAGE_HEIGHT = 800;
-
 /**
  * The end-of-turn results: deliverables the turn created or edited as preview
  * cards, then every other changed file in the changed-files card. An artifact
@@ -4550,7 +4547,7 @@ export function TurnArtifacts({
 					const body = (
 						<>
 							<span className="relative block aspect-[5/4] overflow-hidden rounded-md bg-[var(--solid-muted,var(--muted))] ring-1 ring-border transition-shadow group-hover:ring-foreground/20 group-focus-visible:ring-foreground/20">
-								<ArtifactThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} pageHeight={TURN_ARTIFACT_PAGE_HEIGHT} row={row} />
+								<ArtifactTileThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} row={row} />
 							</span>
 							<span className="flex min-w-0 flex-col">
 								<span className="truncate text-caption font-medium leading-4 text-foreground">{artifact.name}</span>

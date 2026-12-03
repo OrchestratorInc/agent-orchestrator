@@ -7,7 +7,7 @@ import { stepSpring, type SpringState } from "../lib/motion";
 import { isMacPlatform } from "../lib/platform";
 import { cn } from "../lib/utils";
 import type { InspectorView } from "../stores/ui-store";
-import { ResizeHandle } from "./ResizeHandle";
+import { RESIZE_LINE_WIDTH_PX, ResizeHandle } from "./ResizeHandle";
 
 const inspectorWidthVar = "--ao-inspector-w";
 const noDragStyle = isMacPlatform() ? ({ WebkitAppRegion: "no-drag" } as CSSProperties) : undefined;
@@ -59,19 +59,16 @@ export function sizingGeometryEqual(a: InspectorSizing, b: InspectorSizing): boo
 		a.minWidth === b.minWidth && a.maxPercent === b.maxPercent && a.storageKey === b.storageKey;
 }
 
-// One shared right-rail container for local, cloud, and remote sessions. Both
-// the compact Quick Details panel and the full right sidebar share this single
-// flex gap and container box so opening/closing between them morphs one width
-// without two containers fighting over chat space.
+// The right-rail container for local, cloud, and remote sessions. The Quick
+// Details card renders beside it as its own floating layer, stacked under the
+// rail: it slides in and out on its own and takes no column, and the full
+// right sidebar sweeps open over it.
 export function SessionInspectorRail({
 	sessionKey,
 	children,
 	isOpen,
 	onCloseAnimationComplete,
 	quickDetails,
-	quickDetailsOpen = false,
-	quickDetailsDocked = false,
-	quickDetailsWidthPx = 316,
 	restoreMinWidth,
 	sizing,
 	settledClosed,
@@ -81,12 +78,8 @@ export function SessionInspectorRail({
 	children: ReactNode;
 	isOpen: boolean;
 	onCloseAnimationComplete?: () => void;
-	/** Optional compact Quick Details panel hosted inside the shared right rail. */
+	/** The floating Quick Details card, rendered under the rail so the sidebar opens over it. */
 	quickDetails?: ReactNode;
-	quickDetailsOpen?: boolean;
-	/** True when Quick Details should reserve horizontal width in the shared flex gap. */
-	quickDetailsDocked?: boolean;
-	quickDetailsWidthPx?: number;
 	restoreMinWidth?: number;
 	sizing: InspectorSizing;
 	settledClosed: boolean;
@@ -123,10 +116,7 @@ export function SessionInspectorRail({
 		const gap = Number.parseFloat(getComputedStyle(panel).getPropertyValue("--split-panel-gap"));
 		return Number.isFinite(gap) && gap > 0 ? panel.getBoundingClientRect().left + gap / 2 : null;
 	}, []);
-	const railExpanded = isOpen || quickDetailsOpen;
-	// Quick Details floats below the topbar, so only the full inspector takes a
-	// column out of the session (topbar included). A docked Quick Details card
-	// reserves its room on the content below the topbar instead (SessionView).
+	const railExpanded = isOpen;
 	useAncestorFlag(gapRef, ".session-split", "data-inspector-expanded", isOpen);
 	const minWidth = useCallback(() => {
 		const split = splitRef.current;
@@ -159,37 +149,10 @@ export function SessionInspectorRail({
 	// geometry is plain inline style (not a JS animation) so the first painted
 	// frame of the destination already has its final inspector width: a JS
 	// animation library applies even instant targets after paint.
-	const [motionState, setMotionState] = useState({
-		sessionKey,
-		isOpen,
-		quickDetailsOpen,
-		quickDetailsDocked,
-		fromInspector: false,
-		animate: false,
-	});
-	if (
-		motionState.sessionKey !== sessionKey ||
-		motionState.isOpen !== isOpen ||
-		motionState.quickDetailsOpen !== quickDetailsOpen ||
-		motionState.quickDetailsDocked !== quickDetailsDocked
-	) {
-		setMotionState({
-			sessionKey,
-			isOpen,
-			quickDetailsOpen,
-			quickDetailsDocked,
-			// Sticky through a run of retargets until the motion lands.
-			fromInspector: motionState.isOpen || (motionState.animate && motionState.fromInspector),
-			animate: motionState.sessionKey === sessionKey,
-		});
+	const [motionState, setMotionState] = useState({ sessionKey, isOpen, animate: false });
+	if (motionState.sessionKey !== sessionKey || motionState.isOpen !== isOpen) {
+		setMotionState({ sessionKey, isOpen, animate: motionState.sessionKey === sessionKey });
 	}
-	// Which mode the rail last opened in, so a closing rail keeps that mode's
-	// width and chrome until it is swept away.
-	const [lastOpenMode, setLastOpenMode] = useState<"inspector" | "quick-details">(
-		isOpen ? "inspector" : "quick-details",
-	);
-	if (isOpen && lastOpenMode !== "inspector") setLastOpenMode("inspector");
-	else if (!isOpen && quickDetailsOpen && lastOpenMode !== "quick-details") setLastOpenMode("quick-details");
 	const [railSettledClosed, setRailSettledClosed] = useState(!railExpanded);
 	if (railExpanded && railSettledClosed) setRailSettledClosed(false);
 	// The toggle owns the geometry only until its spring lands, so later
@@ -208,68 +171,87 @@ export function SessionInspectorRail({
 	const inspectorHidden = !isOpen && settledClosed;
 	const containerHidden = !railExpanded && settledClosed && railSettledClosed;
 	const inspectorWidth = `var(${inspectorWidthVar}, ${sizing.defaultWidth}px)`;
-	const quickDetailsWidth = `${quickDetailsWidthPx}px`;
-	// Quick Details floats below the topbar, so only the full inspector takes a
-	// column out of the session.
 	const gapWidth = isOpen ? inspectorWidth : "0px";
-	// A motion to or from the inspector keeps the inspector's box until it
-	// lands: the Quick Details card is pinned to the box's right edge, so the
-	// sweep simply narrows to it instead of the box snapping to the card's width.
-	const panelWidth = isOpen || (animate && motionState.fromInspector)
-		? inspectorWidth
-		: quickDetailsOpen || lastOpenMode === "quick-details"
-			? quickDetailsWidth
-			: inspectorWidth;
-	// A closing Quick Details keeps its transparent chrome until the sweep
-	// lands; otherwise the container's background and border flash in mid-sweep.
-	const railMode = isOpen
-		? "inspector"
-		: quickDetailsOpen || (lastOpenMode === "quick-details" && !railSettledClosed)
-			? "quick-details"
-			: "closed";
+	const panelWidth = inspectorWidth;
+	const railMode = isOpen ? "inspector" : "closed";
+	// The width cap holds until a close has swept away: dropped on the toggle, a
+	// saved width wider than the cap would jump the panel (and the sweep's start)
+	// out toward the chat for the first frames of the close.
+	const widthCapped = isOpen || !railSettledClosed;
 	// The panel never moves: it sits at its open position and a clip sweeps
 	// across it from the right, so the content is revealed in place like the
 	// left sidebar's rail. Two springs run together frame by frame: the gap (the
 	// column the session gives up) and the reveal (how much of the panel shows).
-	// They match for the full inspector; Quick Details reveals its card without
-	// taking a column. Their state outlives a toggle, so reversing mid-sweep
-	// keeps the velocity: the rail slows, turns and lands, where a CSS
-	// transition would replay its reversal in a fraction of its duration and snap.
+	// Their state outlives a toggle, so reversing mid-sweep keeps the velocity:
+	// the rail slows, turns and lands, where a CSS transition would replay its
+	// reversal in a fraction of its duration and snap.
 	const springRef = useRef<{ gap: SpringState; reveal: SpringState } | null>(null);
-	const restModeRef = useRef<"inspector" | "quick-details" | "closed">(isOpen ? "inspector" : quickDetailsOpen ? "quick-details" : "closed");
+	const restOpenRef = useRef(isOpen);
 	useLayoutEffect(() => {
 		const gap = gapRef.current;
 		const panel = panelRef.current;
 		if (!gap || !panel) return;
+		// A docked Quick Details card's room (styles.css pads the content while
+		// the rail is closed). Across a handover the rail's column and that room
+		// trade width frame by frame, so the chat's edge sits at whichever is
+		// wider and moves once, instead of one shrinking while the other grows.
+		const content = splitRef.current?.querySelector<HTMLElement>('[data-slot="session-content"]');
 		if (!animate) {
 			const sweeping = springRef.current !== null;
 			springRef.current = null;
-			restModeRef.current = isOpen ? "inspector" : quickDetailsOpen ? "quick-details" : "closed";
+			restOpenRef.current = isOpen;
 			gap.style.width = gapWidth;
+			content?.style.removeProperty("padding-right");
+			splitRef.current?.querySelector<HTMLElement>('[data-slot="quick-details-card"]')?.style.removeProperty("clip-path");
 			panel.style.removeProperty("clip-path");
 			if (sweeping) gap.dispatchEvent(new Event(INSPECTOR_SWEEP_END, { bubbles: true }));
 			return;
 		}
 		const full = panel.getBoundingClientRect().width;
-		const quick = Math.min(quickDetailsWidthPx, full);
-		const gapTarget = isOpen ? full : 0;
-		const revealTarget = isOpen ? full : quickDetailsOpen ? quick : 0;
+		const target = isOpen ? full : 0;
 		if (!springRef.current) {
-			const rest = restModeRef.current;
-			springRef.current = {
-				gap: { x: rest === "inspector" ? full : 0, v: 0 },
-				reveal: { x: rest === "inspector" ? full : rest === "quick-details" ? quick : 0, v: 0 },
-			};
+			const rest = restOpenRef.current ? full : 0;
+			springRef.current = { gap: { x: rest, v: 0 }, reveal: { x: rest, v: 0 } };
 		}
 		const springs = springRef.current;
 		// Every retarget, so a long run of toggles keeps the page tracking.
 		gap.dispatchEvent(new Event(INSPECTOR_SWEEP_START, { bubbles: true }));
+		// Interface v2 draws the panel a split gap in from its left edge. The
+		// chat's column gives up exactly what the sweep reveals, so a clip at
+		// the swept edge would butt the panel against the chat and grow the gap
+		// in at the very end. Clipping one split gap further in keeps it there
+		// for the whole sweep; at rest the fill already starts there.
+		const splitGap = Number.parseFloat(getComputedStyle(panel).getPropertyValue("--split-panel-gap")) || 0;
+		const reserve = content
+			? Number.parseFloat(getComputedStyle(content).getPropertyValue("--quick-details-reserve")) || 0
+			: 0;
+		// The rail's fill can be translucent (window translucency), so a Quick
+		// Details card beneath it would show through. Clip the card at the rail's
+		// visible edge each frame: it shows only where the sweep has uncovered it.
+		// The rail's box holds still; the card can still be sliding, so it is read
+		// each frame, before this frame's writes.
+		const card = splitRef.current?.querySelector<HTMLElement>('[data-slot="quick-details-card"]');
+		const panelLeft = panel.getBoundingClientRect().left;
 		const paint = () => {
+			const cardRight = card?.getBoundingClientRect().right;
 			gap.style.width = `${springs.gap.x}px`;
+			if (card && cardRight !== undefined) {
+				const railEdge = panelLeft + (full - springs.reveal.x) + splitGap;
+				const hidden = cardRight - railEdge;
+				if (hidden > 0) card.style.clipPath = `inset(0 ${hidden}px 0 0)`;
+				else card.style.removeProperty("clip-path");
+			}
+			// Read each frame: Quick Details turned off mid-sweep gives its room
+			// back at once instead of holding it until the sweep lands.
+			if (content?.hasAttribute("data-quick-details-docked")) {
+				content.style.paddingRight = `${Math.max(0, reserve - springs.gap.x)}px`;
+			} else content?.style.removeProperty("padding-right");
 			const covered = full - springs.reveal.x;
-			// Fully open, the class's clip (2px out for the resize line) applies.
-			if (covered > 0.5) panel.style.clipPath = `inset(0 0 0 ${covered}px)`;
-			else panel.style.removeProperty("clip-path");
+			// Fully open, the clip sits 2px out for the resize line, like the class's.
+			// Barely swept, the open clip holds explicitly: cleared, a closing rail
+			// would fall back to the collapsed class's full clip and vanish for the
+			// first frames, flashing the Quick Details card beneath it.
+			panel.style.clipPath = covered > 0.5 ? `inset(0 0 0 ${covered + splitGap}px)` : `inset(0 0 0 -${RESIZE_LINE_WIDTH_PX}px)`;
 		};
 		paint();
 		let frame = 0;
@@ -277,8 +259,8 @@ export function SessionInspectorRail({
 		const tick = (now: number) => {
 			const dt = last === null ? 1 / 60 : (now - last) / 1000;
 			last = now;
-			const gapLanded = stepSpring(springs.gap, gapTarget, dt);
-			const revealLanded = stepSpring(springs.reveal, revealTarget, dt);
+			const gapLanded = stepSpring(springs.gap, target, dt);
+			const revealLanded = stepSpring(springs.reveal, target, dt);
 			paint();
 			if (gapLanded && revealLanded) {
 				endMotion(motionState);
@@ -288,9 +270,9 @@ export function SessionInspectorRail({
 		};
 		frame = window.requestAnimationFrame(tick);
 		return () => window.cancelAnimationFrame(frame);
-	}, [animate, endMotion, gapWidth, isOpen, motionState, quickDetailsOpen, quickDetailsWidthPx]);
+	}, [animate, endMotion, gapWidth, isOpen, motionState, splitRef]);
 	// Settle a full-inspector close before paint once its sweep has landed (or
-	// when it is instant), whether it closed outright or handed over to Quick Details.
+	// when it is instant).
 	useLayoutEffect(() => {
 		if (isOpen || settledClosed || !onCloseAnimationComplete || animate) return;
 		onCloseAnimationComplete();
@@ -305,9 +287,11 @@ export function SessionInspectorRail({
 	// centered on the divider, which can be the session column's last pixel just
 	// outside the rail, and overflow-hidden would cut the line in half.
 	return <>
+		{/* Before the rail so the sidebar, one layer up, sweeps open over the card. */}
+		{quickDetails}
 		<div
 			aria-hidden="true"
-			className={cn("relative shrink-0", isOpen && "max-w-(--session-inspector-max-width)")}
+			className={cn("relative shrink-0", widthCapped && "max-w-(--session-inspector-max-width)")}
 			data-motion={motionMode}
 			data-rail-mode={railMode}
 			data-slot="inspector-gap"
@@ -318,7 +302,7 @@ export function SessionInspectorRail({
 			aria-hidden={containerHidden}
 			className={cn(
 				"absolute inset-y-0 right-0 z-chrome flex h-full flex-col overflow-visible [clip-path:inset(0_0_0_-2px)] border-l border-border-strong bg-background",
-				isOpen && "max-w-(--session-inspector-max-width)",
+				widthCapped && "max-w-(--session-inspector-max-width)",
 			)}
 			data-motion={motionMode}
 			data-panel=""
@@ -345,7 +329,6 @@ export function SessionInspectorRail({
 			>
 				{children}
 			</div>
-			{quickDetails}
 			{/* After the content: the handle reaches into the inspector's header,
 			    which is a macOS window-drag region, and Electron applies drag and
 			    no-drag in document order, so only a later no-drag punches through. */}
