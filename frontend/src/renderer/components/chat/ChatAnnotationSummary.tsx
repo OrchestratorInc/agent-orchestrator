@@ -227,9 +227,14 @@ export function SentAnnotations({ annotations, onSelect, className }: {
 						{annotation.fileReference ? <FileAnnotationPreview reference={annotation.fileReference} /> : (
 							<Pressable
 								disabled={!onSelect}
-								onClick={() => onSelect?.(annotation)}
+								onClick={(event) => {
+									// A drag that selected the quote's text ends in a click; it is not a jump.
+									const selection = window.getSelection();
+									if (event.detail > 0 && selection && !selection.isCollapsed && selection.rangeCount && selection.getRangeAt(0).intersectsNode(event.currentTarget)) return;
+									onSelect?.(annotation);
+								}}
 								aria-label={annotation.text || t("chat.excerpt.flowchartAttached")}
-								className="block min-w-0 border-l-2 border-primary/60 pl-2 text-control leading-5 text-muted-foreground enabled:hover:text-foreground"
+								className="block min-w-0 select-text border-l-2 border-primary/60 pl-2 text-control leading-5 text-muted-foreground enabled:hover:text-foreground"
 							>
 								<span className="line-clamp-3 break-words">
 									{annotation.snapshot?.badgeOnly || !annotation.text ? t("chat.excerpt.flowchartAttached") : t("chat.excerpt.quoted", { text: annotation.text.replace(/\s+/g, " ").trim() })}

@@ -325,7 +325,13 @@ it("shows a sent message's quotes and comments, numbered only when there are sev
 	expect(screen.getByRole("button", { name: "first line" })).toHaveTextContent("“first line”");
 	expect(screen.getByText("Why?")).toBeVisible();
 	expect(screen.queryByText("1")).toBeNull();
-	await user.click(screen.getByRole("button", { name: "first line" }));
+	const quote = screen.getByRole("button", { name: "first line" });
+	const range = document.createRange(); range.selectNodeContents(quote);
+	window.getSelection()!.removeAllRanges(); window.getSelection()!.addRange(range);
+	fireEvent.click(quote, { detail: 1 });
+	expect(onSelect).not.toHaveBeenCalled();
+	window.getSelection()!.removeAllRanges();
+	await user.click(quote);
 	expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: "one" }));
 	const many = ["d", "c", "b", "a"].map((text, index) => ({ id: text, text, order: 4 - index }));
 	rerender(<SentAnnotations annotations={many} onSelect={onSelect} />);
