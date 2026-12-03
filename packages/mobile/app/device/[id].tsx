@@ -345,11 +345,17 @@ function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, o
 
 	const leave = () => { haptics.tap(); if (router.canGoBack()) router.back(); else router.navigate("/"); };
 	const [releasing, setReleasing] = useState(false);
+	// Counts this device's releases: a start answered after one would bring the
+	// released device back (see start).
+	const released = useRef(0);
 	const release = (shutdown: boolean) => {
 		setActionError(undefined);
 		setReleasing(true);
 		void closeSessionDevice(config, sessionID, { shutdown, platform: target })
-			.then(() => onReleased(device.platform))
+			.then(() => {
+				released.current += 1;
+				onReleased(device.platform);
+			})
 			.catch((cause) => setActionError(userFacingError(cause)))
 			.finally(() => setReleasing(false));
 	};
@@ -379,10 +385,12 @@ function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, o
 	const [startProblem, setStartProblem] = useState<{ reason: string; waitForRoom: boolean }>();
 	const start = () => {
 		setStarting(true);
+		const releasedBefore = released.current;
 		void openSessionDevice(config, sessionID, { deviceId: device.id, platform: device.platform })
 			.then((opened) => {
 				setStartProblem(undefined);
-				if (opened) onOpened(opened);
+				// Released while this start was on its way: the device stays given back.
+				if (opened && released.current === releasedBefore) onOpened(opened);
 			})
 			.catch((cause) => setStartProblem({ reason: userFacingError(cause), waitForRoom: cause instanceof ApiError && cause.code === "NO_DEVICE_ROOM" }))
 			.finally(() => setStarting(false));
