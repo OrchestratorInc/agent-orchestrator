@@ -3,7 +3,7 @@ import { useNavigation, useRouter } from "expo-router";
 import { Alert, Image, StyleSheet, Text, View } from "react-native";
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withRepeat, withTiming, type SharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { loadAccount, signInToAccount, useAccountState } from "../lib/account";
+import { loadAccount, signInToAccount, useAccountState, type Account } from "../lib/account";
 import { syncAccountHosts } from "../lib/accountHosts";
 import { AppSymbol } from "../lib/AppSymbol";
 import { loadHosts } from "../lib/hosts";
@@ -47,10 +47,22 @@ export default function OnboardingScreen() {
 	// sign-in, and bringing its machines in.
 	const running = useRef(false);
 	const [isRunning, setRunning] = useState(false);
+	// The account last taken on to the board from here.
+	const broughtIn = useRef<string | null>(null);
+	// Signed in while this screen is up by anything but its button (an Android
+	// sign-in finished from its browser callback, say): on to the board, once
+	// per account, without asking for a second tap.
+	const signedInId = accountState.kind === "signed-in" || accountState.kind === "refreshing" ? accountState.account.id : null;
 
 	useEffect(() => {
 		mobileTelemetry()?.capture(MOBILE_EVENTS.onboardingStarted);
 	}, []);
+
+	// Keyed on the account alone: bringIn reads the latest state when it runs.
+	useEffect(() => {
+		if (!signedInId || running.current || broughtIn.current === signedInId) return;
+		bringIn(loadAccount);
+	}, [signedInId]);
 
 	// The same sign-in as Settings, which an unpaired phone can't reach: the
 	// account's machines come in and the first one opens the board. An account
@@ -61,11 +73,18 @@ export default function OnboardingScreen() {
 			if (waitingForBrowser) void signInToAccount({ resume: true }).catch(() => {});
 			return;
 		}
+		bringIn(async () => (await loadAccount()) ?? (await signInToAccount(waitingForBrowser ? { resume: true } : undefined)));
+	}
+
+	// The account (signing in first, when `load` does), its machines, and on
+	// to the board.
+	function bringIn(load: () => Promise<Account | null>) {
 		running.current = true;
 		setRunning(true);
 		void (async () => {
-			const account = (await loadAccount()) ?? (await signInToAccount(waitingForBrowser ? { resume: true } : undefined));
+			const account = await load();
 			if (!account) return;
+			broughtIn.current = account.id;
 			await syncAccountHosts(account);
 			await reloadConfig();
 			if ((await loadHosts()).length > 0 || await hasCloud()) {
