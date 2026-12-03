@@ -3389,6 +3389,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/public/free-cloud": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Whether this deployment offers the free first hour of Orchestrator Cloud, and how many working minutes it gives, for a client that is not signed in yet or has not read its organization's billing summary. Needs no sign-in and says nothing about any person or organization: whether someone can still use the allowance is the billing summary's freeCloud once they sign in. enabled is false, and minutesTotal 0, when no allowance is configured. Clients may cache the answer for five minutes. */
+        get: operations["getPublicFreeCloud"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/notifications": {
         parameters: {
             query?: never;
@@ -3890,6 +3907,13 @@ export interface components {
             interval: string;
             /** @description Days of free trial that a Checkout at this price starts. Present only while the organization can still start a free trial of it. */
             trialDays?: number;
+        };
+        /** @description The deployment's free first hour, as a client that is not signed in sees it. */
+        PublicFreeCloud: {
+            /** @description The deployment offers the free first hour. */
+            enabled: boolean;
+            /** @description Working minutes the free first hour gives each person; 0 when it is not offered. */
+            minutesTotal: number;
         };
         PutPushDeviceInput: {
             /** @description The Expo push token the app minted. */
@@ -14490,6 +14514,29 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getPublicFreeCloud: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The deployment's free first hour. */
+            200: {
+                headers: {
+                    /** @description public, max-age=300 */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicFreeCloud"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };

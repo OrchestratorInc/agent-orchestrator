@@ -6339,6 +6339,34 @@ paths:
           $ref: "#/components/responses/BadRequest"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/public/free-cloud:
+    get:
+      operationId: getPublicFreeCloud
+      tags: [Billing]
+      security: []
+      description: >-
+        Whether this deployment offers the free first hour of Orchestrator
+        Cloud, and how many working minutes it gives, for a client that is
+        not signed in yet or has not read its organization's billing summary.
+        Needs no sign-in and says nothing about any person or organization:
+        whether someone can still use the allowance is the billing summary's
+        freeCloud once they sign in. enabled is false, and minutesTotal 0,
+        when no allowance is configured. Clients may cache the answer for five
+        minutes.
+      responses:
+        "200":
+          description: The deployment's free first hour.
+          headers:
+            Cache-Control:
+              description: public, max-age=300
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicFreeCloud"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/notifications:
     get:
       operationId: listCloudNotifications
@@ -7572,6 +7600,19 @@ components:
           type: integer
           minimum: 1
           description: Days of free trial that a Checkout at this price starts. Present only while the organization can still start a free trial of it.
+    PublicFreeCloud:
+      type: object
+      additionalProperties: false
+      description: The deployment's free first hour, as a client that is not signed in sees it.
+      required: [enabled, minutesTotal]
+      properties:
+        enabled:
+          type: boolean
+          description: The deployment offers the free first hour.
+        minutesTotal:
+          type: integer
+          minimum: 0
+          description: Working minutes the free first hour gives each person; 0 when it is not offered.
     PutPushDeviceInput:
       type: object
       additionalProperties: false
