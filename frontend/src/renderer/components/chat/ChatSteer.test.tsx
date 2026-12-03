@@ -581,6 +581,82 @@ describe("ChatWorkspace steering", () => {
 		expect(within(screen.getByTestId("queued-message-dock")).getByText("second queued")).toBeVisible();
 	});
 
+	// A chat that cannot steer a queued message (a Cloud control plane without
+	// queued-steer) offers no Steer on its queue. The button once called nothing
+	// there, yet hid the message and drew it as steered until the next remount
+	// put it back in the queue.
+	it("offers no queued Steer where the chat cannot steer a queued message, and shows a recorded failure on its row", async () => {
+		const snapshot = {
+			...chatFixture,
+			turns: [...chatFixture.turns, { id: "queued-mine", state: "queued" as const, requestedAt: "2026-08-11T10:01:00Z" }],
+			items: [
+				...chatFixture.items,
+				{
+					kind: "message" as const, id: "queued-mine-message", turnId: "queued-mine", sequence: 100, revision: 0,
+					role: "user" as const, origin: "human" as const, text: "my follow-up", streaming: false, createdAt: "2026-08-11T10:01:00Z",
+				},
+			],
+		};
+		const { rerender } = render(<ChatWorkspace snapshot={snapshot} onSteer={vi.fn()} onCancelQueuedTurn={vi.fn()} />);
+		const row = screen.getByTestId("queued-message-queued-mine");
+		expect(within(row).getByText("my follow-up")).toBeVisible();
+		expect(within(row).queryByRole("button", { name: "Steer this queued message into the running turn" })).not.toBeInTheDocument();
+
+		rerender(
+			<ChatWorkspace
+				snapshot={snapshot}
+				onSteer={vi.fn()}
+				onPromoteQueuedTurn={vi.fn().mockResolvedValue(undefined)}
+				onCancelQueuedTurn={vi.fn()}
+				queuedSteerErrors={{ "queued-mine": "Couldn't steer: the agent finished first. It's back in the queue; select Steer to try again." }}
+			/>,
+		);
+		const failed = screen.getByTestId("queued-message-queued-mine");
+		expect(within(failed).getByText("my follow-up")).toBeVisible();
+		expect(within(failed).getByText("Couldn't steer: the agent finished first. It's back in the queue; select Steer to try again.")).toBeVisible();
+		expect(within(failed).getAllByRole("button", { name: "Steer this queued message into the running turn" }).length).toBeGreaterThan(0);
+	});
+
+	// A steer that fails (refused, timed out, the turn ended, the server or the
+	// network failed) never fails silently: the message is back in the queue, in
+	// its place, with the reason on its row, and its Steer tries again.
+	it("puts a queued message whose steer failed back in its place in the queue, with the reason and a retry", async () => {
+		const queued = (id: string, sequence: number, text: string) => ({
+			kind: "message" as const, id: `${id}-message`, turnId: id, sequence, revision: 0,
+			role: "user" as const, origin: "human" as const, text, streaming: false, createdAt: `2026-08-11T10:0${sequence - 99}:00Z`,
+		});
+		const snapshot = {
+			...chatFixture,
+			turns: [
+				...chatFixture.turns,
+				{ id: "queued-a", state: "queued" as const, requestedAt: "2026-08-11T10:01:00Z" },
+				{ id: "queued-b", state: "queued" as const, requestedAt: "2026-08-11T10:02:00Z" },
+			],
+			items: [...chatFixture.items, queued("queued-a", 100, "first"), queued("queued-b", 101, "second")],
+		};
+		let fail: (error: Error) => void = () => undefined;
+		const onPromoteQueuedTurn = vi.fn(() => new Promise((_resolve, reject) => { fail = reject; }));
+		render(<ChatWorkspace snapshot={snapshot} onSteer={vi.fn()} onPromoteQueuedTurn={onPromoteQueuedTurn} onCancelQueuedTurn={vi.fn()} />);
+		const steerOf = (turnId: string) =>
+			within(screen.getByTestId(`queued-message-${turnId}`)).getAllByRole("button", { name: "Steer this queued message into the running turn" })[0];
+
+		await userEvent.click(steerOf("queued-a"));
+		expect(onPromoteQueuedTurn).toHaveBeenCalledWith("queued-a");
+		// While the steer is in flight the message has left the queue.
+		await waitFor(() => expect(screen.queryByTestId("queued-message-queued-a")).not.toBeInTheDocument());
+
+		const reason = "Couldn't steer: the agent finished its turn first. It's back in the queue; select Steer to try again.";
+		await act(async () => { fail(new Error(reason)); });
+		const rows = within(screen.getByTestId("queued-message-dock")).getAllByTestId(/^queued-message-queued-/);
+		expect(rows.map((row) => row.dataset.testid)).toEqual(["queued-message-queued-a", "queued-message-queued-b"]);
+		expect(within(rows[0]).getByText(reason)).toBeVisible();
+		expect(within(rows[1]).queryByText(reason)).not.toBeInTheDocument();
+
+		onPromoteQueuedTurn.mockImplementation(() => Promise.resolve());
+		await userEvent.click(steerOf("queued-a"));
+		expect(onPromoteQueuedTurn).toHaveBeenCalledTimes(2);
+	});
+
 	it("lets the user steer or delete a queued browser annotation, but not edit it", async () => {
 		const annotationText = [
 			"<browser_annotations>",
@@ -921,6 +997,182 @@ describe("ChatWorkspace steering", () => {
 		const carried = screen.getByText(/Rename the pairing helper/);
 		const answer = screen.getByText("Writing the explainer first.");
 		expect(carried.compareDocumentPosition(answer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	});
+
+	it("draws a steer after a subagent turn that finished before it, not above it", () => {
+		const at = (minute: number) => `2026-08-11T10:${String(minute).padStart(2, "0")}:00Z`;
+		render(
+			<ChatWorkspace
+				snapshot={{
+					...chatFixture,
+					latestSequence: 15,
+					turns: [
+						{ id: "run", state: "running", providerTurnId: "provider-run", requestedAt: at(0), startedAt: at(0) },
+						{ id: "child", state: "completed", providerTurnId: "provider-child", requestedAt: at(1), startedAt: at(1), completedAt: at(21) },
+					],
+					items: [
+						{ kind: "message", id: "prompt", turnId: "run", sequence: 10, revision: 0, role: "user", origin: "human", text: "Clean up the copied code", streaming: false, createdAt: at(0) },
+						{ kind: "activity", id: "work", turnId: "run", sequence: 11, revision: 0, activityKind: "command", status: "completed", summary: "go test ./...", detail: { command: "go test ./...", output: "ok" }, createdAt: at(1) },
+						{ kind: "message", id: "child-report", turnId: "child", sequence: 12, revision: 0, role: "assistant", origin: "provider", text: "Four packages passed.", streaming: false, createdAt: at(21) },
+						{ kind: "activity", id: "steer-1", turnId: "run", sequence: 13, revision: 0, activityKind: "system", status: "completed", summary: "what are you stuck on?", detail: { event: "steer", origin: "human", text: "what are you stuck on?", clientMessageId: "steer-1" }, createdAt: at(22) },
+						{ kind: "message", id: "answer", turnId: "run", sequence: 14, revision: 0, role: "assistant", origin: "provider", text: "Rebasing onto main.", streaming: false, createdAt: at(23) },
+					],
+				}}
+			/>,
+		);
+		const report = screen.getByText("Four packages passed.");
+		const steer = screen.getByText("what are you stuck on?");
+		expect(report.compareDocumentPosition(steer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(steer.compareDocumentPosition(screen.getByText("Rebasing onto main.")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	});
+
+	describe("turns that run beside the active one", () => {
+		const at = (minute: number) => `2026-08-11T10:${String(minute).padStart(2, "0")}:00Z`;
+		const said = (id: string, turnId: string, sequence: number, text: string, role: "user" | "assistant" = "assistant") =>
+			({ kind: "message" as const, id, turnId, sequence, revision: 0, role, origin: role === "user" ? "human" as const : "provider" as const, text, streaming: false, createdAt: at(sequence) });
+		const run = { id: "run", state: "running" as const, providerTurnId: "provider-run", requestedAt: at(0), startedAt: at(0) };
+		const child = (id: string, start: number, end: number) =>
+			({ id, state: "completed" as const, providerTurnId: `provider-${id}`, requestedAt: at(start), startedAt: at(start), completedAt: at(end) });
+		const opening = [said("prompt", "run", 1, "Check both platforms", "user"), said("plan", "run", 2, "Starting two checks.")];
+		const parallel = [said("a1", "a", 4, "Linux started."), said("b1", "b", 5, "Mac started."), said("a2", "a", 6, "Linux passed."), said("b2", "b", 7, "Mac passed.")];
+		const snapshot = (turns: (typeof run | ReturnType<typeof child>)[], items: ReturnType<typeof said>[]) =>
+			({ ...chatFixture, turns, items, latestSequence: items.at(-1)!.sequence });
+		const expectOrder = (rows: Element[]) => rows.slice(1).forEach((row, index) =>
+			expect(rows[index]!.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy());
+
+		it("keeps a waiting turn's live row below them, in the part its next row joins", () => {
+			const turns = [run, child("a", 3, 6), child("b", 3, 7)];
+			const view = render(<ChatWorkspace snapshot={snapshot(turns, [...opening, ...parallel])} />);
+			const live = () => [...document.querySelectorAll("[data-turn-live-row]")];
+			const part = () => live()[0]!.closest("[data-chat-turn]")!.getAttribute("data-chat-turn");
+			expect(live()).toHaveLength(1);
+			expectOrder([screen.getByText("Check both platforms"), screen.getByText("Starting two checks."), screen.getByText("Mac passed."), live()[0]!]);
+
+			const waiting = part();
+			view.rerender(<ChatWorkspace snapshot={snapshot(turns, [...opening, ...parallel, said("next", "run", 8, "Both passed.")])} />);
+			expectOrder([screen.getByText("Mac passed."), screen.getByText("Both passed."), live()[0]!]);
+			expect(part()).toBe(waiting);
+		});
+
+		it("leaves turns that run beside each other whole, and draws the answer last once settled", () => {
+			const settled = { ...child("run", 0, 9), id: "run" };
+			render(<ChatWorkspace snapshot={snapshot([settled, child("a", 3, 6), child("b", 4, 7)], [...opening, ...parallel, said("answer", "run", 8, "Both passed.")])} />);
+			expect(document.querySelectorAll("[data-chat-turn]")).toHaveLength(4);
+			expectOrder(["Starting two checks.", "Linux passed.", "Mac passed.", "Both passed."].map((text) => screen.getByText(text)));
+		});
+	});
+
+	it("draws a queued turn that ran after a steered turn below that turn's steer and answer", () => {
+		const at = (minute: number) => `2026-08-11T10:${String(minute).padStart(2, "0")}:00Z`;
+		render(
+			<ChatWorkspace
+				snapshot={{
+					...chatFixture,
+					latestSequence: 15,
+					// B was queued while A ran; C was queued after it and steered into A. B ran once A finished.
+					turns: [
+						{ id: "a", state: "completed", providerTurnId: "provider-a", requestedAt: at(0), startedAt: at(0), completedAt: at(5) },
+						{ id: "b", state: "running", providerTurnId: "provider-b", requestedAt: at(1), startedAt: at(5) },
+					],
+					items: [
+						{ kind: "message", id: "a-prompt", turnId: "a", sequence: 10, revision: 0, role: "user", origin: "human", text: "Fix the flaky test", streaming: false, createdAt: at(0) },
+						{ kind: "message", id: "b-prompt", turnId: "b", sequence: 11, revision: 0, role: "user", origin: "human", text: "Then update the changelog", streaming: false, createdAt: at(1) },
+						{ kind: "activity", id: "steer-c", turnId: "a", sequence: 13, revision: 0, activityKind: "system", status: "completed", summary: "use the unit tests only", detail: { event: "steer", origin: "human", text: "use the unit tests only", clientMessageId: "c" }, createdAt: at(3) },
+						{ kind: "message", id: "a-answer", turnId: "a", sequence: 14, revision: 0, role: "assistant", origin: "provider", text: "Fixed with unit tests only.", streaming: false, createdAt: at(4) },
+						{ kind: "message", id: "b-reply", turnId: "b", sequence: 15, revision: 0, role: "assistant", origin: "provider", text: "Updating the changelog.", streaming: false, createdAt: at(7) },
+					],
+				}}
+			/>,
+		);
+		const follows = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+		const answer = screen.getByText("Fixed with unit tests only.");
+		const prompt = screen.getByText("Then update the changelog");
+		expect(follows(screen.getByText("use the unit tests only"), answer)).toBe(true);
+		expect(follows(answer, prompt)).toBe(true);
+		expect(follows(prompt, screen.getByText("Updating the changelog."))).toBe(true);
+		expect(follows(answer, document.querySelector("[data-turn-live-row]")!)).toBe(true);
+	});
+
+	it("draws queued turns in the order they ran after the queue was reordered", () => {
+		const at = (minute: number) => `2026-08-11T10:${String(minute).padStart(2, "0")}:00Z`;
+		render(
+			<ChatWorkspace
+				snapshot={{
+					...chatFixture,
+					latestSequence: 14,
+					turns: [
+						{ id: "a", state: "completed", providerTurnId: "provider-a", requestedAt: at(0), startedAt: at(0), completedAt: at(3) },
+						{ id: "c", state: "completed", providerTurnId: "provider-c", requestedAt: at(1), startedAt: at(3), completedAt: at(5) },
+						{ id: "b", state: "completed", providerTurnId: "provider-b", requestedAt: at(2), startedAt: at(5), completedAt: at(7) },
+					],
+					items: [
+						{ kind: "message", id: "a-prompt", turnId: "a", sequence: 9, revision: 0, role: "user", origin: "human", text: "Fix the flaky test", streaming: false, createdAt: at(0) },
+						{ kind: "message", id: "b-prompt", turnId: "b", sequence: 10, revision: 0, role: "user", origin: "human", text: "Then update the changelog", streaming: false, createdAt: at(1) },
+						{ kind: "message", id: "c-prompt", turnId: "c", sequence: 11, revision: 0, role: "user", origin: "human", text: "First bump the version", streaming: false, createdAt: at(2) },
+						{ kind: "message", id: "a-answer", turnId: "a", sequence: 12, revision: 0, role: "assistant", origin: "provider", text: "Fixed the test.", streaming: false, createdAt: at(3) },
+						{ kind: "message", id: "c-answer", turnId: "c", sequence: 13, revision: 0, role: "assistant", origin: "provider", text: "Bumped the version.", streaming: false, createdAt: at(5) },
+						{ kind: "message", id: "b-answer", turnId: "b", sequence: 14, revision: 0, role: "assistant", origin: "provider", text: "Updated the changelog.", streaming: false, createdAt: at(7) },
+					],
+				}}
+			/>,
+		);
+		const order = ["Fix the flaky test", "Fixed the test.", "First bump the version", "Bumped the version.", "Then update the changelog", "Updated the changelog."]
+			.map((text) => screen.getByText(text));
+		for (const [index, row] of order.slice(1).entries()) {
+			expect(order[index]!.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		}
+	});
+
+	it("keeps a steered turn's first part where the turn began when its prompt is above the loaded history", () => {
+		const at = (minute: number) => `2026-08-11T10:${String(minute).padStart(2, "0")}:00Z`;
+		render(
+			<ChatWorkspace
+				snapshot={{
+					...chatFixture,
+					latestSequence: 13,
+					oldestSequence: 10,
+					hasMoreBefore: true,
+					turns: [
+						{ id: "x", state: "running", providerTurnId: "provider-x", requestedAt: at(0), startedAt: at(0), anchorSequence: 9.1 },
+						{ id: "y", state: "completed", providerTurnId: "provider-y", requestedAt: at(1), startedAt: at(1), completedAt: at(5), anchorSequence: 9.5 },
+					],
+					items: [
+						{ kind: "message", id: "x-before", turnId: "x", sequence: 10, revision: 0, role: "assistant", origin: "provider", text: "X before the steer.", streaming: false, createdAt: at(2) },
+						{ kind: "message", id: "y-report", turnId: "y", sequence: 11, revision: 0, role: "assistant", origin: "provider", text: "Y report.", streaming: false, createdAt: at(5) },
+						{ kind: "activity", id: "steer-1", turnId: "x", sequence: 12, revision: 0, activityKind: "system", status: "completed", summary: "keep going", detail: { event: "steer", origin: "human", text: "keep going", clientMessageId: "steer-1" }, createdAt: at(6) },
+						{ kind: "message", id: "x-after", turnId: "x", sequence: 13, revision: 0, role: "assistant", origin: "provider", text: "X after the steer.", streaming: false, createdAt: at(7) },
+					],
+				}}
+			/>,
+		);
+		const before = screen.getByText("X before the steer.");
+		const report = screen.getByText("Y report.");
+		expect(before.compareDocumentPosition(report) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(report.compareDocumentPosition(screen.getByText("keep going")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	});
+
+	it("draws a message drained behind an earlier queued report before the reply to it", () => {
+		const at = (second: number) => `2026-08-11T10:00:${String(second).padStart(2, "0")}Z`;
+		render(
+			<ChatWorkspace
+				sessionRole="orchestrator"
+				snapshot={{
+					...chatFixture,
+					latestSequence: 13,
+					turns: [{ id: "leader", state: "running", providerTurnId: "provider-leader", requestedAt: at(0), startedAt: at(2) }],
+					items: [
+						{ kind: "message", id: "report", turnId: "leader", sequence: 10, revision: 0, role: "user", origin: "automation", text: "Reports since your previous turn:\n\n- worker-1 (Fix login) [ready]: PR is green", streaming: false, createdAt: at(0) },
+						{ kind: "message", id: "human", turnId: "follower", sequence: 11, revision: 0, role: "user", origin: "human", text: "also check this bug", streaming: false, createdAt: at(1) },
+						{ kind: "message", id: "answer", turnId: "leader", sequence: 12, revision: 0, role: "assistant", origin: "provider", text: "Looking at the bug now.", streaming: false, createdAt: at(3) },
+						{ kind: "message", id: "later", turnId: "leader", sequence: 13, revision: 0, role: "assistant", origin: "provider", text: "Found it.", streaming: false, createdAt: at(4) },
+					],
+					batchedDeliveries: [{ turnId: "follower", deliveredWithTurnId: "leader" }],
+				}}
+			/>,
+		);
+		const human = screen.getByText("also check this bug");
+		expect(human.compareDocumentPosition(screen.getByText("Looking at the bug now.")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(human.compareDocumentPosition(screen.getByText("Found it.")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 	});
 
 	it("draws carried turns in the order the steer sent them, not the order they were queued", () => {

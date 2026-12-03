@@ -234,15 +234,17 @@ describe("useWorkspaceQuery", () => {
 			sessions: { data: { sessions: [{ id: "s1", projectId: "p1", harness: "codex", status: "working", statusReadiness: "ready",
 				activity: { state: "active", lastActivityAt: "2026-01-01T00:00:00Z" }, updatedAt: "2026-01-01T00:00:00Z", prs: [],
 				artifactFiles: [
-					{ path: "poem.html", name: "poem.html", kind: "html", size: 12, updatedAt: "2026-01-01T00:00:00Z", shareUrl },
+					{ path: "poem.html", name: "poem.html", kind: "html", size: 12, updatedAt: "2026-01-01T00:00:00Z", shareUrl, shareAccess: "anyone" },
 					{ path: "notes.md", name: "notes.md", kind: "markdown", size: 3, updatedAt: "2026-01-01T00:00:00Z" },
 				] }] } },
 		});
 		const { result } = renderHook(() => useWorkspaceQuery(), { wrapper });
 		await waitFor(() => expect(result.current.isSuccess).toBe(true));
 		const [published, unshared] = result.current.data?.[0].sessions[0].artifactFiles ?? [];
-		expect(published).toMatchObject({ path: "poem.html", shareUrl });
+		// With who it opens for, as recorded, so its mark is right before the link list is read.
+		expect(published).toMatchObject({ path: "poem.html", shareUrl, shareAccess: "anyone" });
 		expect(unshared).not.toHaveProperty("shareUrl");
+		expect(unshared).not.toHaveProperty("shareAccess");
 	});
 
 	it("rejects workspace reads while the daemon base URL is untrusted", async () => {
@@ -299,6 +301,7 @@ describe("useWorkspaceQuery", () => {
 							displayName: "fix-bug",
 							issueId: "github:acme/project-one#42",
 							harness: "claude-code",
+							roleAgent: "codex",
 							reviewerHarness: "agy",
 							branch: "qa/modal-worker",
 							status: "mergeable",
@@ -349,6 +352,7 @@ describe("useWorkspaceQuery", () => {
 			title: "fix-bug",
 			issueId: "github:acme/project-one#42",
 			provider: "claude-code",
+			roleAgent: "codex",
 			reviewerHarness: "agy",
 			branch: "qa/modal-worker",
 			status: "mergeable",
@@ -364,6 +368,7 @@ describe("useWorkspaceQuery", () => {
 			id: "sess-2",
 			title: "sess-2",
 			provider: "codex",
+			roleAgent: undefined,
 			reviewerHarness: undefined,
 			status: "unknown",
 			branch: undefined,
@@ -773,6 +778,7 @@ describe("useWorkspaceQuery", () => {
 			name: "cloud-app",
 			kind: "cloud",
 			path: "",
+			repo: "https://github.com/acme/cloud-app",
 			sessions: [],
 		});
 		expect(result.current.data?.[2]).toMatchObject({ id: "__standalone__", name: "Sessions" });
@@ -877,6 +883,56 @@ describe("useWorkspaceQuery", () => {
 		await waitFor(() => expect(result.current.isSuccess).toBe(true));
 
 		expect(listProjectsMock).not.toHaveBeenCalled();
+	});
+
+	it("redraws a component only for the fields it reads, not for every refetch", async () => {
+		respondWith({
+			projects: { data: { projects: [{ id: "p1", name: "Project", path: "/tmp/project" }] } },
+			sessions: { data: { sessions: [{ id: "s1", projectId: "p1", harness: "codex", status: "working", updatedAt: "2026-01-01T00:00:00Z" }] } },
+		});
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } });
+		const shared = ({ children }: { children: ReactNode }) => (
+			<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+		);
+		let dataRenders = 0;
+		const dataReader = renderHook(() => {
+			dataRenders += 1;
+			return useWorkspaceQuery().data;
+		}, { wrapper: shared });
+		const fetchingSeen: boolean[] = [];
+		renderHook(() => {
+			const fetching = useWorkspaceQuery().isFetching;
+			fetchingSeen.push(fetching);
+			return fetching;
+		}, { wrapper: shared });
+		await waitFor(() => expect(dataReader.result.current).toHaveLength(1));
+		await waitFor(() => expect(fetchingSeen.at(-1)).toBe(false));
+		const settledRenders = dataRenders;
+
+		// Hold the refetch open: observers are notified on a later timer, so a
+		// response that settles in microtasks could end before isFetching is drawn.
+		let release!: () => void;
+		const held = new Promise<void>((resolve) => { release = resolve; });
+		const respond = getMock.getMockImplementation()!;
+		getMock.mockImplementation(async (url: string, ...rest: unknown[]) => {
+			if (url === "/api/v1/sessions") await held;
+			return respond(url, ...rest);
+		});
+		let refetch!: Promise<void>;
+		act(() => {
+			refetch = queryClient.refetchQueries({ queryKey: workspaceQueryKey });
+		});
+		// A reader of isFetching still sees the refetch start and end.
+		await waitFor(() => expect(fetchingSeen.at(-1)).toBe(true));
+		await act(async () => {
+			release();
+			await refetch;
+		});
+		await waitFor(() => expect(fetchingSeen.at(-1)).toBe(false));
+
+		expect(getMock.mock.calls.filter(([url]) => url === "/api/v1/sessions")).toHaveLength(2);
+		// Same lists back: the data reader is not drawn again.
+		expect(dataRenders).toBe(settledRenders);
 	});
 
 	it("selects only attention-worthy worker sessions for the always-mounted tray", async () => {
@@ -1205,5 +1261,10 @@ describe("toCloudWorkspace", () => {
 		const workspace = toCloudWorkspace(project({ repos: [{ url: "https://github.com/acme/web" }] }) as never, [], "org-1");
 		expect(workspace.cloudLayout).toBeUndefined();
 		expect(workspace.workspaceRepos).toBeUndefined();
+	});
+
+	it("keeps the main repository for the project's avatar, except on a standalone agent", () => {
+		expect(toCloudWorkspace(project({}) as never, [], "org-1").repo).toBe("https://github.com/acme/api");
+		expect(toCloudWorkspace({ ...project({}), repositoryUrl: "", standaloneAgent: true } as never, [], "org-1").repo).toBeUndefined();
 	});
 });

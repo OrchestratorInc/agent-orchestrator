@@ -11,6 +11,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
 )
 
 type asyncChatSpawn struct {
@@ -27,6 +28,9 @@ type asyncChatSpawn struct {
 	preparation       *taskPreparation
 	releaseHarness    func()
 	retry             bool
+	// attribution is the trailer decision made before the first prompt,
+	// applied by the workspace setup in the background.
+	attribution spawnAttribution
 }
 
 type asyncChatSpawnRun struct {
@@ -58,7 +62,7 @@ func (m *Manager) beginAsyncChatSpawn(ctx context.Context, in asyncChatSpawn) (d
 	if !in.retry && len(in.cfg.Attachments) > 0 {
 		stageStarted := time.Now()
 		for i, attachment := range in.cfg.Attachments {
-			if err := m.attachments.PutCanonical(ctx, id, spawnAttachmentName(i, attachment), attachment.Data); err != nil {
+			if err := m.attachments.PutCanonicalSource(ctx, id, spawnAttachmentName(i, attachment), attachmentSource(attachment)); err != nil {
 				rollback()
 				return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnAttachments, err)
 			}
@@ -68,7 +72,7 @@ func (m *Manager) beginAsyncChatSpawn(ctx context.Context, in asyncChatSpawn) (d
 	if in.prompt != "" {
 		if _, err := m.chat.QueueChatPrompt(ctx, id, in.prompt); err != nil {
 			rollback()
-			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnDeliverPrompt, err)
+			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnDeliverPrompt, atPlace(errid.SessionManagerAsyncPromptQueueCauses, err))
 		}
 		rec, err = m.getRecord(ctx, id)
 		if err != nil {
@@ -213,12 +217,19 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 	stageStarted = time.Now()
 	if !reusePublishedWorkspace || slices.Contains(plan, domain.SessionProvisionStepSetup) {
 		provisioned := BeginSpawnStep(ctx, SpawnStepSetup)
-		err := m.provisionWorkspace(ctx, in.project, ws.Path)
+		err := m.provisionSpawnWorkspace(ctx, in.project, id, ws.Path, in.attribution)
 		provisioned(err)
 		if err != nil {
 			m.cleanupAsyncChatWorkspace(ctx, id, ws, workspaceProject)
 			m.failAsyncChatSpawn(ctx, id, wrapSpawnStage(id, ErrWorkspaceProvision, err))
 			return
+		}
+	} else {
+		// A reused workspace skips Setup but still credits Orchestrator.
+		if in.attribution.decided {
+			m.configureAttribution(ctx, in.project, ws.Path, in.attribution.coAuthor)
+		} else {
+			m.applyCommitAttribution(ctx, in.project, id, ws.Path, attributionFromSettings)
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -297,7 +308,7 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 	m.logAsyncChatSpawnStage(id, "controller_start", stageStarted)
 	stageStarted = time.Now()
 	if err := m.chat.DrainChatQueue(ctx, id); err != nil {
-		m.failAsyncChatSpawn(ctx, id, wrapSpawnStage(id, ErrSpawnDeliverPrompt, err))
+		m.failAsyncChatSpawn(ctx, id, wrapSpawnStage(id, ErrSpawnDeliverPrompt, atPlace(errid.SessionManagerAsyncPromptDrainCauses, err)))
 		return
 	}
 	m.logAsyncChatSpawnStage(id, "queue_drain", stageStarted)
@@ -407,16 +418,31 @@ func (m *Manager) failAsyncChatSpawn(ctx context.Context, id domain.SessionID, c
 	// ctx is the start's own budget: a stage it killed is a timeout.
 	cause = classifySpawnError(ctx, RelabelSpawnTimeout(cause, ctx))
 	m.logger.Error("spawn: asynchronous chat start failed", "sessionID", id, "error", cause)
+	// The 201 has already gone out, so the request logger never sees this.
+	// The harness id is only a diagnostic tag. Its read gets its own short
+	// deadline, taken from the caller rather than the rollback context, so a
+	// blocked store cannot spend the budget that the
+	// stop and failure-state writes below need.
+	var agent domain.AgentHarness
+	lookupCtx, cancelLookup := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	if rec, ok, err := m.store.GetSession(lookupCtx, id); err == nil && ok {
+		agent = rec.Harness
+	}
+	cancelLookup()
+	// Started after the lookup so recovery keeps its full rollback budget.
 	cleanupCtx, cancel := spawnRollbackContext(ctx)
 	defer cancel()
-	// The 201 has already gone out, so the request logger never sees this.
-	captureBackgroundFault(cleanupCtx, cause, "chat_spawn", "")
+	captureBackgroundFaultFor(cleanupCtx, cause, "chat_spawn", "", agent)
 	m.stopChatBestEffort(cleanupCtx, id)
 	// A failed Setup step already explains itself; the spawn stage prefix is noise.
 	message := cause.Error()
 	var setupErr *SetupStepError
 	if errors.As(cause, &setupErr) {
 		message = setupErr.Error()
+	} else if guidance, _, _, ok := ProjectNotARepoGuidance(cause); ok {
+		// A project folder that lost its .git: show how to recover, not
+		// git's raw exit 128 (#8905).
+		message = guidance
 	}
 	if _, err := m.setProvisionStateCause(cleanupCtx, id, domain.SessionProvisionFailed, message, cause); err != nil {
 		m.logger.Error("spawn: record failed start", "sessionID", id, "error", err)
@@ -438,7 +464,7 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 		if err := m.chat.DrainChatQueue(ctx, rec.ID); err != nil {
 			cleanupCtx, cancel := spawnRollbackContext(ctx)
 			defer cancel()
-			if _, writeErr := m.setProvisionState(cleanupCtx, rec.ID, domain.SessionProvisionFailed, err.Error()); writeErr != nil {
+			if _, writeErr := m.setProvisionStateCause(cleanupCtx, rec.ID, domain.SessionProvisionFailed, err.Error(), err); writeErr != nil {
 				return RestoreResult{}, false, errors.Join(err, writeErr)
 			}
 			return RestoreResult{}, false, err
@@ -446,7 +472,7 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 		if _, err := m.setProvisionState(ctx, rec.ID, domain.SessionProvisionReady, ""); err != nil {
 			cleanupCtx, cancel := spawnRollbackContext(ctx)
 			defer cancel()
-			if _, writeErr := m.setProvisionState(cleanupCtx, rec.ID, domain.SessionProvisionFailed, err.Error()); writeErr != nil {
+			if _, writeErr := m.setProvisionStateCause(cleanupCtx, rec.ID, domain.SessionProvisionFailed, err.Error(), err); writeErr != nil {
 				return RestoreResult{}, false, errors.Join(err, writeErr)
 			}
 			return RestoreResult{}, false, err
@@ -465,7 +491,7 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 		fail := func(cause error) (RestoreResult, bool, error) {
 			cleanupCtx, cancel := spawnRollbackContext(ctx)
 			defer cancel()
-			if _, err := m.setProvisionState(cleanupCtx, rec.ID, domain.SessionProvisionFailed, cause.Error()); err != nil {
+			if _, err := m.setProvisionStateCause(cleanupCtx, rec.ID, domain.SessionProvisionFailed, cause.Error(), cause); err != nil {
 				return RestoreResult{}, false, errors.Join(cause, err)
 			}
 			return RestoreResult{}, false, cause
@@ -492,6 +518,9 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 	if err != nil {
 		return RestoreResult{}, false, err
 	}
+	// A retry decides attribution again, before its prompt is written, and
+	// carries the decision to its workspace setup.
+	attribution := spawnAttribution{coAuthor: m.recordSpawnAttributionFor(ctx, project, rec.ID), decided: true}
 	systemPrompt, err := m.buildSystemPrompt(ctx, rec.Kind, rec.ProjectID, rec.ID, rec.RequestedOutput, true)
 	if err != nil {
 		return RestoreResult{}, false, err
@@ -508,6 +537,15 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 		ProjectID: rec.ProjectID, IssueID: rec.IssueID, Kind: rec.Kind,
 		Harness: rec.Harness, RequestedMode: domain.SessionModeChat,
 		AgentConfig: config, AgentConfigResolved: true, Async: true,
+	}
+	if m.forkRetry != nil && m.isSessionFork(ctx, rec.ID) {
+		// A fork that failed to start is copied again from its original;
+		// a plain restart would leave an empty chat in a blank worktree.
+		fork, err := m.forkRetry(ctx, rec)
+		if err != nil {
+			return RestoreResult{}, false, fmt.Errorf("retry fork %s: %w", rec.ID, err)
+		}
+		cfg.Fork = fork
 	}
 	if rec.Harness == domain.HarnessCodex {
 		// ChatUI can change the saved model independently of effort, and provider
@@ -533,6 +571,7 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 		cfg: cfg, project: project, projectKind: projectKind,
 		record: rec, branch: branch, systemPrompt: systemPrompt, systemPromptFile: systemPromptFile,
 		retry: true, releaseHarness: releaseHarness,
+		attribution: attribution,
 	})
 	if err != nil {
 		return RestoreResult{}, false, err
@@ -585,7 +624,15 @@ func (m *Manager) setProvisionStateCause(
 	message string,
 	cause error,
 ) (domain.SessionRecord, error) {
-	if _, err := m.store.SetSessionProvisionState(ctx, id, state, message, m.clock()); err != nil {
+	// A failed start keeps the error ID of its cause next to the message: the
+	// API answered long ago, so the row is the only way the ID reaches anyone.
+	errorID := ""
+	if state == domain.SessionProvisionFailed {
+		if found, ok := errid.Of(cause); ok {
+			errorID = found.String()
+		}
+	}
+	if _, err := m.store.SetSessionProvisionState(ctx, id, state, message, errorID, m.clock()); err != nil {
 		return domain.SessionRecord{}, err
 	}
 	rec, err := m.getRecord(ctx, id)

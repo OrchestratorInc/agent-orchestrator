@@ -110,6 +110,10 @@ func (f *fakeAgentCatalog) RevalidateModels(ctx context.Context, agentID, projec
 	return f.Models(ctx, agentID, projectID, false)
 }
 
+func (f *fakeAgentCatalog) RefreshModels(ctx context.Context, agentID, projectID string, _, _ bool) (ports.AgentModelCatalog, error) {
+	return f.Models(ctx, agentID, projectID, true)
+}
+
 func authorizedCodexInventory() agentsvc.Inventory {
 	info := agentsvc.Info{ID: "codex", Label: "Codex", AuthStatus: "authorized"}
 	return agentsvc.Inventory{
@@ -230,6 +234,7 @@ func TestE2E_SpawnAndProjectAddDTORoundTrip(t *testing.T) {
 			"--issue", "ISS-1",
 			"--name", "my worker",
 			"--model", "gpt-5.6-sol",
+			"--account", "acct-work",
 			"--output", "artifact",
 		})
 		if err := root.Execute(); err != nil {
@@ -257,6 +262,9 @@ func TestE2E_SpawnAndProjectAddDTORoundTrip(t *testing.T) {
 		}
 		if got.AgentConfig.Model != "gpt-5.6-sol" {
 			t.Errorf("AgentConfig.Model = %q, want %q (CLI json:\"model\" vs SpawnSessionRequest)", got.AgentConfig.Model, "gpt-5.6-sol")
+		}
+		if got.AgentAccountID != "acct-work" {
+			t.Errorf("AgentAccountID = %q, want %q (CLI json:\"accountId\" vs SpawnSessionRequest)", got.AgentAccountID, "acct-work")
 		}
 		if got.RequestedOutput != "artifact" {
 			t.Errorf("RequestedOutput = %q, want %q (CLI json:\"requestedOutput\" vs SpawnSessionRequest)", got.RequestedOutput, "artifact")

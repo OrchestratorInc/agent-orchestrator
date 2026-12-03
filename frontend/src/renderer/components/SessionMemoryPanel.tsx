@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
+import { useDocumentFlag } from "../hooks/useElementFlag";
 import type { TFunction } from "i18next";
 import { Check, ChevronDown, ChevronRight, ChevronUp, Copy, Loader2 } from "@/components/app-icons";
 import {
@@ -47,6 +48,7 @@ import {
 	DialogClose,
 	DialogContent,
 	DialogDescription,
+	DialogOverlay,
 	DialogTitle,
 	settingsDialogBodyClass,
 	settingsDialogContentClass,
@@ -183,8 +185,8 @@ function MemoryBar({ app, system }: { app: AppMemoryReading; system: SystemMemor
 		<div className="settings-grouped-rows" data-testid="session-memory-stacked">
 			<div className="settings-content-row flex flex-col gap-3">
 				<div className="flex h-1.5 w-full overflow-hidden rounded-full bg-foreground/[0.06]">
-					<div className={cn("h-full transition-[width] duration-500", aoFill)} style={{ width: pct(app.rssBytes) }} />
-					<div className="h-full bg-success/70 transition-[width] duration-500" style={{ width: pct(system.availableBytes) }} />
+					<div className={cn("h-full transition-[width] duration-slow ease-out", aoFill)} style={{ width: pct(app.rssBytes) }} />
+					<div className="h-full bg-success/70 transition-[width] duration-slow ease-out" style={{ width: pct(system.availableBytes) }} />
 				</div>
 				<div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs tabular-nums text-settings-muted">
 					<LegendItem dot={aoFill} label={t("shell.memoryLegendAO")} value={formatMemory(app.rssBytes)} />
@@ -552,11 +554,19 @@ export function SessionMemoryPanel({
 	projectId?: string;
 }) {
 	const { t } = useTranslation();
+	useDocumentFlag("data-diagnostics-overlay-open", open);
 	useFastMemorySampling();
 	const scroller = useRef<HTMLDivElement>(null);
+	// A fixed height, not one that follows the rows: the window is centred, so
+	// every sample that added or dropped a row (a process, a reviewer, a
+	// session) moved the whole window by half the difference.
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
-			<DialogContent className={cn(settingsDialogContentClass, "w-[min(52rem,calc(100vw-var(--space-8)))]")} showCloseButton={false}>
+			<DialogContent
+				className={cn(settingsDialogContentClass, "h-[min(var(--size-settings-dialog-max-h),calc(100svh-var(--space-8)))] w-[min(52rem,calc(100vw-var(--space-8)))]")}
+				overlay={<DialogOverlay className="diagnostics-dialog-overlay" />}
+				showCloseButton={false}
+			>
 				<div className={cn(settingsDialogHeaderClass, "flex h-auto flex-row items-center justify-between border-b-0 pb-3")}>
 					<div className="min-w-0 flex-1">
 						<DialogTitle className="text-lg font-semibold leading-6 text-settings-label">{t("shell.memoryPanelTitle")}</DialogTitle>
@@ -583,7 +593,7 @@ export function SessionMemoryPanel({
 function GroupRow({ label }: { label: string }) {
 	return (
 		<tr className="memory-group">
-			<td className={cn("pb-1 pt-4 text-xs font-medium leading-4 text-settings-muted in-[tr:first-child]:pt-3", cell.name)} colSpan={columnCount}>{label}</td>
+			<td className={cn("pb-1 pt-4 text-xs font-medium leading-4 text-settings-muted [tr:first-child>&]:pt-3", cell.name)} colSpan={columnCount}>{label}</td>
 		</tr>
 	);
 }
@@ -637,12 +647,14 @@ function ShareCell({ bytes, maxBytes, tone }: { bytes: number; maxBytes: number;
 		<td className={cn(tone ? topLine : "py-1 align-middle", cell.share)}>
 			<div className={cn("flex items-center", tone ? "h-5" : "h-4")}>
 				<div className="h-1 w-full overflow-hidden rounded-full bg-foreground/[0.06]" data-testid={tone ? "session-memory-share" : undefined}>
+					{/* Full width, slid in from the left by the share: the track clips it, so
+					    it looks like a width bar but animates only a transform. */}
 					<div
 						className={cn(
-							"h-full rounded-full transition-[width] duration-500",
+							"h-full w-full rounded-full transition-transform duration-slow ease-out",
 							!tone ? "bg-passive" : tone === "critical" ? "bg-destructive" : tone === "warning" ? "bg-warning" : "bg-accent-strong",
 						)}
-						style={{ width: `${Math.min(100, (bytes / maxBytes) * 100)}%` }}
+						style={{ transform: `translateX(${Math.min(100, (bytes / maxBytes) * 100) - 100}%)` }}
 					/>
 				</div>
 			</div>

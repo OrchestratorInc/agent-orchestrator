@@ -10,20 +10,31 @@ import { createContext, useContext, useMemo, useState, useSyncExternalStore, typ
 import { getApiBaseUrl, subscribeApiBaseUrl } from "../../lib/api-client";
 import { isAbsoluteMarkdownAssetSrc, resolveMarkdownImageSrc } from "../../lib/markdown-image-resolver";
 import type { SessionArtifact, WorkspaceSession } from "../../types/workspace";
-import { isInlineArtifactUrl } from "../../../shared/agent-page-url";
 
-type ChatImageSource = { sessionId: string; version: number; baseUrl?: string; remoteHost: boolean; artifacts?: SessionArtifact[]; cloud?: WorkspaceSession["cloud"] };
+type ChatImageSource = { sessionId: string; version: number; baseUrl?: string; remoteHost: boolean; hostId?: string; artifacts?: SessionArtifact[]; artifactsLoaded: boolean; cloud?: WorkspaceSession["cloud"] };
 
 const ChatImageSourceContext = createContext<ChatImageSource | undefined>(undefined);
 
-export function ChatImageSourceProvider({ sessionId, assetBaseUrl, remoteHost = false, artifacts, cloud, children }: { sessionId: string; assetBaseUrl?: string; remoteHost?: boolean; artifacts?: SessionArtifact[]; cloud?: WorkspaceSession["cloud"]; children: ReactNode }) {
+/**
+ * artifactsLoaded says the session's artifact list has been read even when
+ * `artifacts` is undefined: the daemon leaves an empty list out, so a loaded
+ * session with no artifacts and one not read yet look the same otherwise. It
+ * defaults to whether `artifacts` is set.
+ */
+export function ChatImageSourceProvider({ sessionId, assetBaseUrl, remoteHost = false, hostId, artifacts, artifactsLoaded, cloud, children }: { sessionId: string; assetBaseUrl?: string; remoteHost?: boolean; hostId?: string; artifacts?: SessionArtifact[]; artifactsLoaded?: boolean; cloud?: WorkspaceSession["cloud"]; children: ReactNode }) {
 	// The blob route is no-store, so a mount-specific version makes rewritten
 	// workspace images reload when the chat is reopened.
 	const [version] = useState(() => Date.now());
 	const localBaseUrl = useSyncExternalStore(subscribeApiBaseUrl, getApiBaseUrl, getApiBaseUrl);
 	const baseUrl = remoteHost ? assetBaseUrl : assetBaseUrl ?? localBaseUrl;
-	const value = useMemo(() => ({ sessionId, version, baseUrl, remoteHost, artifacts, cloud }), [sessionId, version, baseUrl, remoteHost, artifacts, cloud]);
+	const loaded = artifactsLoaded ?? artifacts !== undefined;
+	const value = useMemo(() => ({ sessionId, version, baseUrl, remoteHost, hostId, artifacts, artifactsLoaded: loaded, cloud }), [sessionId, version, baseUrl, remoteHost, hostId, artifacts, loaded, cloud]);
 	return <ChatImageSourceContext.Provider value={value}>{children}</ChatImageSourceContext.Provider>;
+}
+
+/** Whether the open chat's session artifact list has been read, even if it holds nothing. */
+export function useChatArtifactsLoaded(): boolean {
+	return useContext(ChatImageSourceContext)?.artifactsLoaded ?? false;
 }
 
 /** Resolve an image source for chat, leaving it unchanged outside a session. */
@@ -53,14 +64,30 @@ export function useChatRemoteHost(): boolean {
 	return useContext(ChatImageSourceContext)?.remoteHost ?? false;
 }
 
-/**
- * What the session lists for one of its artifact files, by path: the Browser
- * panel URL, and the URL that frames the page inline from its own origin.
- */
-export function useChatArtifactLinks(path: string | undefined): { sessionId: string; previewUrl?: string; inlineUrl?: string } | undefined {
+/** The open chat's remote host and session, with the host's proxy base while it is connected; undefined in a local chat. */
+export function useChatRemoteSession(): { hostId?: string; sessionId: string; baseUrl?: string } | undefined {
 	const source = useContext(ChatImageSourceContext);
-	const artifact = path === undefined ? undefined : source?.artifacts?.find((candidate) => candidate.path === path);
+	return source?.remoteHost ? { hostId: source.hostId, sessionId: source.sessionId, baseUrl: source.baseUrl } : undefined;
+}
+
+/**
+ * The listed artifact a chat card names. A card keeps the path the page had
+ * when the agent reported it; a page renamed since is found by that earlier
+ * path, so an old card still shows it.
+ */
+function findChatArtifact(artifacts: readonly SessionArtifact[] | undefined, path: string): SessionArtifact | undefined {
+	return artifacts?.find((candidate) => candidate.path === path)
+		?? artifacts?.find((candidate) => candidate.previousPaths?.includes(path));
+}
+
+/**
+ * Where the session lists one of its artifact files now, with the chat's
+ * session and remote host; undefined when it does not list it, so nothing
+ * offers to open a file the session cannot show.
+ */
+export function useChatArtifactLinks(path: string | undefined): { sessionId: string; hostId?: string; path: string } | undefined {
+	const source = useContext(ChatImageSourceContext);
+	const artifact = path === undefined ? undefined : findChatArtifact(source?.artifacts, path);
 	if (!source || !artifact) return undefined;
-	const inlineUrl = artifact.inlineUrl && isInlineArtifactUrl(artifact.inlineUrl) ? artifact.inlineUrl : undefined;
-	return { sessionId: source.sessionId, previewUrl: artifact.previewUrl, inlineUrl };
+	return { sessionId: source.sessionId, hostId: source.hostId, path: artifact.path };
 }

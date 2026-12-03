@@ -16,16 +16,31 @@
 
 import type { CloudCpClient } from "./cloud-cp/client";
 import type { CloudCpCreateSessionRequest, CloudCpMeResponse, CloudCpSession } from "./cloud-cp/types";
-import { captureRendererEvent, setCloudTelemetryContext } from "./telemetry";
+import { billingSummaryPlan, isPaidBillingSummary, isTrialBillingSummary, type CloudPlan } from "../../shared/cloud-plan";
+import { selectActiveOrganization } from "./cloud-offering";
+import { captureRendererEvent, hashedTelemetryID, setCloudTelemetryContext } from "./telemetry";
 
 /** Pending session creations, keyed by session id, for time-to-ready. */
 const pendingSessions = new Map<string, { requestedAt: number; provider: string; kind: string }>();
 /** A pending session is forgotten after this long without becoming ready. */
 const PENDING_SESSION_TTL_MS = 60 * 60_000;
 const PENDING_CHECKOUT_KEY = "ao.telemetry.cloudCheckoutPending";
+/** Per org, the plans whose Checkout the control plane last said starts a free trial (trialDays). */
+const trialOffers = new Map<string, ReadonlySet<string>>();
+/** A plan's key in trialOffers: the plan name, with ":year" for its yearly price. */
+function trialOfferKey(plan: string, interval: "month" | "year"): string {
+	return interval === "year" ? `${plan}:year` : plan;
+}
 
 let reportedOfferings = new Set<string>();
 let defaultProvider = "";
+/** The signed-in org's offering from /me, re-tagged with the plan when billing loads. */
+let currentOffering: { orgId?: string; orgKind: string; billingMode: string } | undefined;
+/** Per org, the plan the last fresh billing summary showed this run. */
+const billedPlans = new Map<string, { plan: CloudPlan; paid: boolean; trial: boolean }>();
+/** Per hashed org id, the plan last seen, so a change can be reported across launches. */
+const LAST_PLANS_KEY = "ao.telemetry.cloudPlans";
+const PLAN_RANKS = new Map<unknown, number>([["free", 0], ["starter", 1], ["pro", 2], ["enterprise", 3]]);
 
 function errorCode(error: unknown): string {
 	const code = (error as { code?: unknown } | null)?.code;
@@ -37,8 +52,51 @@ function errorStatus(error: unknown): number | undefined {
 	return typeof status === "number" ? status : undefined;
 }
 
+/** Where a sign-in can start, for cloud_signed_in's source. Anything without a note is "other". */
+export type CloudSignInSource = "artifact_publish" | "onboarding";
+/** A sign-in started from a source counts as one for this long. */
+const SIGN_IN_SOURCE_TTL_MS = 30 * 60_000;
+/** The source of the sign-in in progress, kept in memory only. */
+let signInSource: { source: CloudSignInSource; expires: number } | undefined;
+
+/** Notes that a sign-in was started from source, e.g. Publish's Sign in button. */
+export function noteSignInSource(source: CloudSignInSource, now = Date.now()): void {
+	signInSource = { source, expires: now + SIGN_IN_SOURCE_TTL_MS };
+}
+
+/** Forgets a note from source, e.g. when the popover that set it closes. */
+export function clearSignInSource(source: CloudSignInSource): void {
+	if (signInSource?.source === source) signInSource = undefined;
+}
+
+/** The source of the sign-in that just finished, used up once read. */
+function takeSignInSource(now = Date.now()): CloudSignInSource | "other" {
+	const note = signInSource;
+	signInSource = undefined;
+	return note && note.expires > now ? note.source : "other";
+}
+
 /** The signed-in user as last seen by any hook instance; undefined before the first read. */
 let knownCloudUser: string | null | undefined;
+/**
+ * The session stamp (storedAt) of the last sign-in reported. Two paths see a
+ * sign-in, the session notification and main's completed sign-in, so each
+ * reports it only if the other has not.
+ */
+let reportedSignIn: string | undefined;
+
+type SignedInAccount = { authProvider: string; user: { id: string }; storedAt?: string };
+
+/**
+ * same_account is true for signing in again as the account already signed in
+ * (after a server refused its session). Before it was counted, every
+ * cloud_signed_in was a change of account, so same_account != true
+ * reproduces the earlier count.
+ */
+function reportSignIn(account: SignedInAccount, sameAccount: boolean): void {
+	if (account.storedAt) reportedSignIn = account.storedAt;
+	void captureRendererEvent("ao.renderer.cloud_signed_in", { method: account.authProvider, source: takeSignInSource(), same_account: sameAccount });
+}
 
 /**
  * Tracks the cloud session and reports a genuine sign-in: a session for a
@@ -46,14 +104,29 @@ let knownCloudUser: string | null | undefined;
  * token refreshes (which re-send the same user) are not sign-ins.
  */
 export function noteCloudSession(
-	account: { authProvider: string; user: { id: string } } | null,
+	account: SignedInAccount | null,
 	initial: boolean,
 ): void {
 	const userId = account?.user.id ?? null;
 	const previous = knownCloudUser;
 	knownCloudUser = userId;
 	if (initial || !account || previous === userId) return;
-	void captureRendererEvent("ao.renderer.cloud_signed_in", { method: account.authProvider });
+	if (account.storedAt && account.storedAt === reportedSignIn) return;
+	reportSignIn(account, false);
+}
+
+/**
+ * Reports a sign-in main says just completed, unless the session notification
+ * already did. This counts signing in again as the account already signed in,
+ * as after a link refused an expired session, which noteCloudSession cannot
+ * tell from a token refresh.
+ */
+export function noteCloudSignInCompleted(account: SignedInAccount): void {
+	// Either path may run first; the user before this sign-in is known either way.
+	const sameAccount = knownCloudUser === account.user.id;
+	knownCloudUser = account.user.id;
+	if (account.storedAt && account.storedAt === reportedSignIn) return;
+	reportSignIn(account, sameAccount);
 }
 
 interface OfferingShape {
@@ -69,8 +142,14 @@ interface OfferingShape {
  * exception with the hashed org id, kind and billing mode.
  */
 export function reportCloudOffering(me: CloudCpMeResponse): void {
-	const orgId = me.organizations[0]?.id;
-	const offering = ((me as unknown as { offering?: OfferingShape }).offering ?? {}) as OfferingShape;
+	// The org every control-plane call (billing included) is scoped to, and its
+	// offering: its own, else the top-level one when that describes this org.
+	const organizations = me.organizations ?? [];
+	const org = selectActiveOrganization(organizations, me.activeOrganizationId);
+	const orgId = org?.id;
+	const describedByTopLevel = me.activeOrganizationId ? orgId === me.activeOrganizationId : org === organizations[0];
+	const topLevel = (me as unknown as { offering?: OfferingShape }).offering;
+	const offering = ((org as { offering?: OfferingShape } | undefined)?.offering ?? (org === undefined || describedByTopLevel ? topLevel : undefined) ?? {}) as OfferingShape;
 	const providers = Array.isArray(offering.providers)
 		? offering.providers.filter((value): value is string => typeof value === "string")
 		: me.sandboxProviders?.available ?? [];
@@ -78,7 +157,11 @@ export function reportCloudOffering(me: CloudCpMeResponse): void {
 	defaultProvider = typeof offering.defaultProvider === "string" ? offering.defaultProvider : fallbackDefault;
 	const kind = typeof offering.kind === "string" ? offering.kind : "unknown";
 	const billingMode = typeof offering.billingMode === "string" ? offering.billingMode : "unknown";
-	setCloudTelemetryContext({ orgId, orgKind: kind, billingMode });
+	currentOffering = { orgId, orgKind: kind, billingMode };
+	// No org or billing off: no plan. Otherwise the plan the last fresh billing
+	// summary showed for this org, unknown until one has (a contract org never fetches one).
+	const plan = !orgId || billingMode === "off" ? { plan: "none", paid: false, trial: false } : billedPlans.get(orgId) ?? { plan: "unknown", paid: false, trial: false };
+	setCloudTelemetryContext({ ...currentOffering, ...plan });
 	const key = `${orgId ?? ""}:${kind}:${billingMode}:${defaultProvider}`;
 	if (reportedOfferings.has(key)) return;
 	reportedOfferings.add(key);
@@ -87,7 +170,7 @@ export function reportCloudOffering(me: CloudCpMeResponse): void {
 		billing_mode: billingMode,
 		default_provider: defaultProvider,
 		provider_count: providers.length,
-		org_count: me.organizations.length,
+		org_count: organizations.length,
 	});
 }
 
@@ -104,10 +187,15 @@ const LIMIT_CODES = new Set([
 	"WEEKLY_LIMIT_REACHED",
 ]);
 
-/** The control plane refused a request for plan reasons; `shown` is whether Upgrade opened. */
-export function reportPlanRefusal(code: string, shown: boolean): void {
+/**
+ * The control plane refused a request for plan reasons; `shown` is whether
+ * Upgrade opened. `source` is "chat" for a refusal read from an agent's tool
+ * output, which the desktop never saw itself, so it stays out of the rate of
+ * refusals the desktop's own requests turned into an Upgrade prompt.
+ */
+export function reportPlanRefusal(code: string, shown: boolean, source?: "chat"): void {
 	const event = LIMIT_CODES.has(code) ? "ao.renderer.cloud_limit_reached" : "ao.renderer.cloud_plan_refusal_shown";
-	void captureRendererEvent(event, { code, shown });
+	void captureRendererEvent(event, source ? { code, shown, source } : { code, shown });
 }
 
 function storage(): Pick<Storage, "getItem" | "setItem" | "removeItem"> | undefined {
@@ -118,20 +206,25 @@ function storage(): Pick<Storage, "getItem" | "setItem" | "removeItem"> | undefi
 	}
 }
 
-function markCheckoutPending(plan: string, now: number): void {
+function markCheckoutPending(plan: string, interval: "month" | "year", now: number): void {
 	try {
-		storage()?.setItem(PENDING_CHECKOUT_KEY, JSON.stringify({ plan, at: now }));
+		storage()?.setItem(PENDING_CHECKOUT_KEY, JSON.stringify({ plan, interval, at: now }));
 	} catch {
 		// Best effort: without storage the completion is simply not reported.
 	}
 }
 
+/** A billing period as telemetry reports it: month or year, nothing else. */
+function billingInterval(value: unknown): "month" | "year" | undefined {
+	return value === "month" || value === "year" ? value : undefined;
+}
+
 /** Reports checkout completion the first time a pending checkout's org shows an entitled subscription. */
-export function observeBillingSummary(summary: { entitled?: boolean; subscriptionStatus?: string; plan?: string }): void {
-	let pending: { plan?: string; at?: number } | null = null;
+export function observeBillingSummary(summary: { entitled?: boolean; subscriptionStatus?: string; plan?: string; billingInterval?: string }): void {
+	let pending: { plan?: string; interval?: string; at?: number } | null = null;
 	try {
 		const raw = storage()?.getItem(PENDING_CHECKOUT_KEY);
-		pending = raw ? (JSON.parse(raw) as { plan?: string; at?: number }) : null;
+		pending = raw ? (JSON.parse(raw) as { plan?: string; interval?: string; at?: number }) : null;
 	} catch {
 		pending = null;
 	}
@@ -144,10 +237,62 @@ export function observeBillingSummary(summary: { entitled?: boolean; subscriptio
 		// Ignore: a repeat report is bounded by the rate limiter.
 	}
 	const elapsed = typeof pending.at === "number" ? Math.max(0, Date.now() - pending.at) : undefined;
+	// The period the subscription renews at, as the control plane reports it; from one that
+	// does not, the period the Checkout was opened for.
+	const interval = billingInterval(summary.billingInterval) ?? billingInterval(pending.interval);
 	void captureRendererEvent("ao.renderer.cloud_checkout_completed", {
 		plan: summary.plan ?? pending.plan ?? "unknown",
+		...(interval === undefined ? {} : { interval }),
+		// A free trial starts a subscription too; Stripe marks it trialing until it converts or ends.
+		trial: status === "trialing",
 		...(elapsed === undefined ? {} : { duration_ms: elapsed }),
 	});
+}
+
+/**
+ * A fresh billing summary for orgId: tags events with its plan and reports
+ * ao.billing.plan_changed when the plan, or its trial state, differs from the
+ * one last seen for that org. A trial converting to paid on the same plan is
+ * same_tier; from_trial and to_trial tell a trial ending from a paying
+ * customer cancelling. The first summary for an org only records it; "none"
+ * and "unknown" are never compared, and a failed fetch never gets here.
+ */
+export async function observeBillingPlan(orgId: string, summary: Parameters<typeof billingSummaryPlan>[0]): Promise<void> {
+	const plan = billingSummaryPlan(summary);
+	const paid = isPaidBillingSummary(summary);
+	const trial = isTrialBillingSummary(summary);
+	billedPlans.set(orgId, { plan, paid, trial });
+	// A summary that lands after /me said billing is off for this org cannot
+	// bring a plan back, report a change, or become the stored plan.
+	const billingOff = () => currentOffering?.orgId === orgId && currentOffering.billingMode === "off";
+	if (billingOff()) return;
+	if (currentOffering?.orgId === orgId) setCloudTelemetryContext({ ...currentOffering, plan, paid, trial });
+	const to = PLAN_RANKS.get(plan);
+	if (to === undefined) return;
+	const orgHash = await hashedTelemetryID(orgId);
+	// /me may have turned billing off during the await; the rest runs synchronously.
+	if (!orgHash || billingOff()) return;
+	let lastPlans: Record<string, unknown> = {};
+	try {
+		const parsed = JSON.parse(window.localStorage.getItem(LAST_PLANS_KEY) ?? "{}") as unknown;
+		if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) lastPlans = parsed as Record<string, unknown>;
+	} catch {
+		// Unreadable: treated as a first load.
+	}
+	const stored = Object.hasOwn(lastPlans, orgHash) ? (lastPlans[orgHash] as { plan?: unknown; trial?: unknown } | null) : undefined;
+	const previous = stored && typeof stored === "object" ? stored.plan : undefined;
+	const previousTrial = stored && typeof stored === "object" && stored.trial === true;
+	if (previous === plan && previousTrial === trial) return;
+	try {
+		window.localStorage.setItem(LAST_PLANS_KEY, JSON.stringify({ ...lastPlans, [orgHash]: { plan, trial } }));
+	} catch {
+		// Best effort: without storage a change is simply not reported.
+		return;
+	}
+	const from = PLAN_RANKS.get(previous);
+	if (from === undefined) return;
+	const direction = plan === "free" ? "cancel" : to > from ? "upgrade" : to < from ? "downgrade" : "same_tier";
+	void captureRendererEvent("ao.billing.plan_changed", { from_plan: previous, to_plan: plan, direction, from_trial: previousTrial, to_trial: trial });
 }
 
 function prunePending(now: number): void {
@@ -193,8 +338,13 @@ export function observeCloudSessions(sessions: readonly CloudCpSession[], now = 
 export function resetCloudTelemetryForTest(): void {
 	pendingSessions.clear();
 	knownCloudUser = undefined;
+	reportedSignIn = undefined;
+	signInSource = undefined;
 	reportedOfferings = new Set();
 	defaultProvider = "";
+	trialOffers.clear();
+	currentOffering = undefined;
+	billedPlans.clear();
 }
 
 function projectProvider(config: Record<string, unknown> | undefined): string {
@@ -319,13 +469,25 @@ export function instrumentCloudClient(client: CloudCpClient): CloudCpClient {
 	};
 	instrumented.createBillingCheckout = async (orgId, plan, options) => {
 		const response = await client.createBillingCheckout(orgId, plan, options);
-		markCheckoutPending(plan, Date.now());
-		void captureRendererEvent("ao.renderer.cloud_checkout_started", { plan });
+		const interval = options?.interval === "year" ? "year" : "month";
+		markCheckoutPending(plan, interval, Date.now());
+		void captureRendererEvent("ao.renderer.cloud_checkout_started", {
+			plan, interval, trial: trialOffers.get(orgId)?.has(trialOfferKey(plan, interval)) ?? false,
+		});
 		return response;
 	};
 	instrumented.getBilling = async (orgId, options) => {
 		const summary = await client.getBilling(orgId, options);
+		trialOffers.set(orgId, new Set((summary.plans ?? []).flatMap((offer) => [
+			...((offer.trialDays ?? 0) > 0 ? [trialOfferKey(offer.name, "month")] : []),
+			...((offer.yearly?.trialDays ?? 0) > 0 ? [trialOfferKey(offer.name, "year")] : []),
+		])));
 		observeBillingSummary(summary);
+		try {
+			await observeBillingPlan(orgId, summary);
+		} catch {
+			// Telemetry must never break the caller.
+		}
 		return summary;
 	};
 	return instrumented;

@@ -13,6 +13,8 @@ ao report --stuck --note <text> [output flags]
 ao report --done --note <text> [output flags]
 ```
 
+`--note` and free-form text are each limited to 1000 characters.
+
 Output flags are repeatable:
 
 ```text
@@ -34,7 +36,9 @@ artifact directory; mention issues, links, and other URLs in the note.
 `--artifact` does not make a file appear as a session artifact: run
 [`ao artifact add`](artifact.md) for that, before you report it.
 In a chat session, an HTML file from the artifact directory that you attach
-with `--artifact` also shows in the thread.
+with `--artifact` shows in the thread as a row naming it, not as the page
+itself; the reader opens it in the Artifacts tab. If the reader should read the
+page in the thread, use `ao render`.
 
 Routine test logs, command output, scratch notes, and intermediate diagnostics
 are working material, not deliverables. Do not attach them unless requested or
@@ -51,8 +55,12 @@ user-authorized scope.
 
 `--needs-input` requests immediate non-interrupting delivery. `--stuck`
 requests immediate delivery plus a rate-limited interrupt. Informational work
-batches for up to one hour, while the first done report opens a fixed five
-minute settlement window.
+batches for up to one hour. The first done report opens a five minute
+settlement window: the batch, including pending informational reports, is
+scheduled for delivery about 15 seconds after no other project worker is still
+working, and at the latest when the window closes. Provisioning counts as work.
+After provisioning, idle, waiting, or exited workers do not hold the batch.
+Killed workers do not hold it. Reports stay pending without an active orchestrator.
 
 **Examples:**
 

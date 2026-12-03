@@ -18,6 +18,7 @@ import { ProjectBoardActions } from "./ProjectBoardActions";
 import { useProjectOrchestratorAction } from "../hooks/useProjectOrchestratorAction";
 import { sessionInterfaceTransitionQueryKey } from "../hooks/useSessionInterfaceTransition";
 import { sessionInterfaceTransitionStatus } from "../test/interface-transition-fixtures";
+import { OrchestratorSpawnError } from "../lib/spawn-orchestrator";
 
 const { locationMock, navigateMock, onKilledMock, paramsMock, postMock, spawnMock, useWorkspaceQueryMock } = vi.hoisted(() => ({
 	locationMock: { pathname: "/" },
@@ -69,6 +70,8 @@ vi.mock("../lib/api-client", () => ({
 	getApiBaseUrl: () => "http://127.0.0.1:3001",
 	subscribeApiBaseUrl: () => () => undefined,
 	hasTrustedApiBaseUrl: () => false,
+	apiErrorCode: (error: unknown) =>
+		typeof error === "object" && error !== null && "code" in error ? String((error as { code: unknown }).code) : undefined,
 	apiErrorMessage: (error: unknown, fallback = "Request failed") => {
 		if (error instanceof Error) return error.message;
 		if (typeof error === "object" && error !== null && "message" in error) {
@@ -326,6 +329,34 @@ describe("SessionTopbarActions embedded actions", () => {
 		expect(screen.queryByRole("button", { name: "Open orchestrator" })).toBeNull();
 	});
 
+	it("opens the archive confirmation from ⌘⇧A in a Cloud standalone agent, and returns home once confirmed", async () => {
+		const agent = sessionWith({ workspaceId: "agent-1", workspaceName: "Fix the flake", cloud: { orgId: "org" } });
+		const data: WorkspaceSummary[] = [
+			{ id: "agent-1", name: "Fix the flake", path: "", kind: "cloud", cloudOrgId: "org", standaloneAgent: true, sessions: [agent] },
+		];
+		useWorkspaceQueryMock.mockReturnValue({ data, isError: false, isLoading: false, isSuccess: true });
+		paramsMock.projectId = "agent-1";
+		paramsMock.sessionId = agent.id;
+		render(
+			<QueryClientProvider client={new QueryClient()}>
+				<TooltipProvider>
+					<SessionTopbarActions />
+				</TooltipProvider>
+			</QueryClientProvider>,
+		);
+		openArchiveConfirm();
+		await clickKillDialogConfirm();
+		// The Cloud archive goes to the control plane, not the local daemon.
+		expect(postMock).not.toHaveBeenCalled();
+		expect(navigateMock).toHaveBeenCalledWith({ to: "/" });
+	});
+
+	it("leaves ⌘⇧A inert on a Cloud session shared from another organization", () => {
+		renderTopbar(sessionWith({ cloud: { orgId: "org", shared: true } }));
+		openArchiveConfirm();
+		expect(screen.queryByRole("dialog")).toBeNull();
+	});
+
 	it("renders only session actions when embedded in the terminal bar", () => {
 		renderTopbar(
 			sessionWith(),
@@ -507,7 +538,8 @@ describe("SessionTopbarActions orchestrator actions", () => {
 		expect(screen.queryByRole("button", { name: "Archive session" })).not.toBeInTheDocument();
 	});
 
-	it("opens project settings instead of spawning when no orchestrator agent is configured", async () => {
+	it("starts the orchestrator of a project with no orchestrator agent instead of opening settings", async () => {
+		spawnMock.mockResolvedValue("orch-new");
 		useWorkspaceQueryMock.mockReturnValue({
 			data: [
 				{
@@ -532,9 +564,34 @@ describe("SessionTopbarActions orchestrator actions", () => {
 
 		await userEvent.click(screen.getByRole("button", { name: "Open orchestrator" }));
 
-		expect(useUiStore.getState().settingsModal).toEqual({ scope: "project", projectId: "proj-1" });
+		await waitFor(() => expect(spawnMock).toHaveBeenCalled());
+		expect(useUiStore.getState().settingsModal).toBeNull();
+	});
+
+	it("opens local project agent settings when the daemon cannot fill a missing agent", async () => {
+		spawnMock.mockRejectedValueOnce(new OrchestratorSpawnError("Configure an orchestrator agent", "AGENT_REQUIRED"));
+		renderTopbarSessions([worker], worker.id);
+
+		await userEvent.click(screen.getByRole("button", { name: "Open orchestrator" }));
+
+		await waitFor(() => expect(useUiStore.getState().settingsModal).toEqual({
+			scope: "project", projectId: "proj-1", section: "agents",
+		}));
 		expect(navigateMock).not.toHaveBeenCalled();
-		expect(spawnMock).not.toHaveBeenCalled();
+	});
+
+	it("opens remote project agent settings when the daemon cannot fill a missing agent", async () => {
+		paramsMock.hostId = "box-a";
+		spawnMock.mockRejectedValueOnce(new OrchestratorSpawnError("Configure an orchestrator agent", "AGENT_REQUIRED"));
+		renderTopbarSessions([{ ...worker, hostId: "box-a" }], worker.id);
+
+		await userEvent.click(screen.getByRole("button", { name: "Open orchestrator" }));
+
+		await waitFor(() => expect(useUiStore.getState().settingsModal).toEqual({
+			scope: "project", projectId: "proj-1", hostId: "box-a", section: "agents",
+		}));
+		expect(spawnMock).toHaveBeenCalledWith("proj-1", "topbar", false, undefined, undefined, "box-a");
+		expect(navigateMock).not.toHaveBeenCalled();
 	});
 
 	it("opens the project orchestrator from the open-orchestrator shortcut", () => {
@@ -644,7 +701,7 @@ describe("SessionArchiveShortcut", () => {
 
 		const dialog = await screen.findByRole("dialog", { name: "Are you sure you want to archive this session?" });
 		expect(postMock).not.toHaveBeenCalled();
-		await userEvent.click(within(dialog).getByRole("button", { name: "No" }));
+		await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
 		expect(postMock).not.toHaveBeenCalled();
 
 		act(() => appShortcutBus.emit({ id: "archive-session" }));
@@ -661,7 +718,7 @@ describe("SessionArchiveShortcut", () => {
 		const confirmation = screen.getByRole("dialog", { name: "Are you sure you want to archive this session?" });
 		expect(confirmation).toHaveClass("left-[50%]", "top-[50%]", "bg-overlay", "p-0");
 		expect(confirmation).toHaveTextContent("You can always restore it from the Archive section later.");
-		expect(within(confirmation).getByRole("button", { name: "No" })).toBeInTheDocument();
+		expect(within(confirmation).getByRole("button", { name: "Cancel" })).toBeInTheDocument();
 		expect(within(confirmation).getByRole("button", { name: "Confirm, archive session" })).toHaveTextContent("Confirm");
 
 		await clickKillDialogConfirm();
@@ -692,9 +749,9 @@ describe("SessionArchiveShortcut", () => {
 			renderKill(withArtifacts(["report.md", "notes.md"]));
 
 			const dialog = await openDialog();
-			const box = within(dialog).getByRole("checkbox", { name: "Delete 2 artifacts" });
+			const box = within(dialog).getByRole("checkbox", { name: "Also delete 2 artifacts" });
 			expect(box).not.toBeChecked();
-			expect(dialog).toHaveTextContent("Delete 2 artifactsThis can't be undone, and a restored session starts without them.");
+			expect(dialog).toHaveTextContent("Also delete 2 artifactsCan't be undone.");
 			expect(dialog).not.toHaveTextContent("report.md");
 
 			await clickKillDialogConfirm();
@@ -707,8 +764,8 @@ describe("SessionArchiveShortcut", () => {
 			renderKill(withArtifacts(["report.md"]));
 
 			const dialog = await openDialog();
-			expect(dialog).toHaveTextContent("This can't be undone, and a restored session starts without it.");
-			await userEvent.click(within(dialog).getByRole("checkbox", { name: "Delete 1 artifact" }));
+			expect(dialog).toHaveTextContent("Can't be undone.");
+			await userEvent.click(within(dialog).getByRole("checkbox", { name: "Also delete 1 artifact" }));
 			expect(within(dialog).getByRole("button", { name: "Confirm, archive session" })).toHaveClass("[--button-color:var(--color-danger-strong)]");
 			await clickKillDialogConfirm();
 
@@ -724,11 +781,11 @@ describe("SessionArchiveShortcut", () => {
 			renderKill(withArtifacts(["report.md"]));
 
 			let dialog = await openDialog();
-			await userEvent.click(within(dialog).getByRole("checkbox", { name: "Delete 1 artifact" }));
-			await userEvent.click(within(dialog).getByRole("button", { name: "No" }));
+			await userEvent.click(within(dialog).getByRole("checkbox", { name: "Also delete 1 artifact" }));
+			await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
 
 			dialog = await openDialog();
-			expect(within(dialog).getByRole("checkbox", { name: "Delete 1 artifact" })).not.toBeChecked();
+			expect(within(dialog).getByRole("checkbox", { name: "Also delete 1 artifact" })).not.toBeChecked();
 			expect(postMock).not.toHaveBeenCalled();
 		});
 
@@ -739,7 +796,7 @@ describe("SessionArchiveShortcut", () => {
 			renderKill(withArtifacts(["report.md"]));
 
 			const dialog = await openDialog();
-			await userEvent.click(within(dialog).getByRole("checkbox", { name: "Delete 1 artifact" }));
+			await userEvent.click(within(dialog).getByRole("checkbox", { name: "Also delete 1 artifact" }));
 			await clickKillDialogConfirm();
 
 			await waitFor(() =>
@@ -759,7 +816,7 @@ describe("SessionArchiveShortcut", () => {
 			const { queryClient } = renderKill(withArtifacts(["report.md"]));
 
 			const dialog = await openDialog();
-			await userEvent.click(within(dialog).getByRole("checkbox", { name: "Delete 1 artifact" }));
+			await userEvent.click(within(dialog).getByRole("checkbox", { name: "Also delete 1 artifact" }));
 			await clickKillDialogConfirm();
 
 			await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
@@ -774,7 +831,7 @@ describe("SessionArchiveShortcut", () => {
 		renderKill();
 
 		openArchiveConfirm();
-		await userEvent.click(screen.getByRole("button", { name: "No" }));
+		await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 		expect(postMock).not.toHaveBeenCalled();
@@ -885,7 +942,7 @@ describe("SessionArchiveShortcut", () => {
 		view.rerenderTopbar();
 		openArchiveConfirm();
 		expect(screen.getByRole("dialog", { name: "Are you sure you want to archive this session?" })).toBeInTheDocument();
-		await userEvent.click(screen.getByRole("button", { name: "No" }));
+		await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
 		paramsMock.sessionId = "sess-1";
 		view.rerenderTopbar();

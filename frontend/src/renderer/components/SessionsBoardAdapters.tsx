@@ -13,24 +13,29 @@ import {
 	type BoardUsagePresentation,
 	type ProductUITranslator,
 } from "@aoagents/product-ui";
-import { Archive, Check, Copy, File, GitBranch, LoaderCircle, RotateCcw, Trash2 } from "@/components/app-icons";
+import { Archive, Check, Copy, File, GitBranch, LoaderCircle, RotateCcw, Share2, Trash2 } from "@/components/app-icons";
 import type { MessageKey } from "../i18n";
 import { apiClient, apiErrorMessage } from "../lib/api-client";
 import { aoBridge } from "../lib/bridge";
 import { clientForHost } from "../lib/host-clients";
-import { renameCloudSession, renameSession } from "../lib/rename-session";
+import { commitSessionRename } from "../lib/commit-session-rename";
 import { MAX_SESSION_DISPLAY_NAME_LEN } from "../hooks/useSessionRename";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { keptArtifactsQueryKey } from "../hooks/useKeptArtifacts";
+import { useSettings } from "../hooks/useSettings";
+import { prepareUnpublish, sessionDeleteTargets, sessionPublishedCheck, warnLinksStillLive } from "../lib/unpublish-artifacts";
 import { sessionBranchPresentation } from "../lib/session-branch";
 import { BranchNamingLabel } from "./BranchNamingLabel";
 import { formatTimeCompact } from "../lib/format-time";
 import { prBrowserUrl, sessionPRDisplaySummaries } from "../lib/pr-display";
+import { sessionPRMix } from "../lib/session-pr-mix";
 import { agentLabel } from "../lib/agent-options";
 import type { SessionArtifact, WorkspaceSession } from "../types/workspace";
-import { canonicalTrackerIssueId, sessionDeliverables } from "../types/workspace";
+import { sessionDeliverables, trackerIssueLink } from "../types/workspace";
 import { formatCPU, formatMemory, type SessionMemoryReading } from "../hooks/useSessionMemory";
 import type { ChipTone } from "@aoagents/product-ui";
 import { useSessionScmSummary } from "../hooks/useSessionScmSummary";
+import { useSessionIssueLink } from "../hooks/useSessionIssueLink";
 import {
 	clearTerminateSessionState,
 	useTerminateSessionState,
@@ -42,19 +47,27 @@ import { ProductExternalLink } from "./ProductExternalLink";
 import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiveDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SessionContextMenuItems } from "./SessionContextMenuItems";
+import { prefetchEditorHandoffState } from "../hooks/useEditorHandoff";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "./ui/context-menu";
 import { Input } from "./ui/input";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
 import { ArtifactPreviewCard } from "./SessionLinkPreviewCard";
+import { useHostShareLinks } from "./ShareArtifactPopover";
+import { Checkbox } from "./ui/checkbox";
 import { HoverCard, HoverCardTrigger } from "./ui/hover-card";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { someoneElseWorking, type SessionPerson } from "../lib/session-people";
 import { SessionPeopleStack } from "./SessionPeople";
 import { SessionOwnerTag } from "./SessionOwnerTag";
+import { MovedHereNote } from "./MovedHereNote";
+import { MovedToCloudNote } from "./MovedToCloudNote";
+import { useSessionContentExpired } from "../stores/content-expired-sessions-store";
+import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
 export function toBoardSessionPresentation(
 	session: WorkspaceSession,
+	issue = trackerIssueLink(session.issueId),
 ): BoardSessionPresentation {
 	const provisioningStatus =
 		session.provisionState === "provisioning"
@@ -89,12 +102,13 @@ export function toBoardSessionPresentation(
 		isTerminated: session.isTerminated,
 		kanbanColumn: session.kanbanColumn,
 		displayStatus: session.displayStatus,
+		prMix: sessionPRMix(session),
 		provider: session.provider,
 		status: session.status,
 		statusReadiness: session.statusReadiness,
 		statusPresentation: provisioningStatus ?? failedStartStatus ?? importStatus,
 		title: session.title,
-		trackerIssueId: canonicalTrackerIssueId(session.issueId),
+		trackerIssue: issue,
 		updatedAt: session.updatedAt,
 		lastUserMessageAt: session.lastUserMessageAt,
 	};
@@ -107,6 +121,7 @@ export function sessionsBoardLabels(t: TFunction): BoardColumnLabels {
 }
 
 export function BoardSessionCardAdapter({
+	backgroundTasks,
 	me,
 	participants,
 	memory,
@@ -114,9 +129,11 @@ export function BoardSessionCardAdapter({
 	onOpen,
 	onOpenArtifact,
 	onOpenArtifacts,
+	onShare,
 	onTerminate,
 	session,
 }: {
+	backgroundTasks?: ReactNode;
 	/** Live reading of the session's process tree, for the card's resource chip. */
 	memory?: SessionMemoryReading;
 	/** Colour for the chip; neutral unless this card is part of the fix. */
@@ -125,6 +142,8 @@ export function BoardSessionCardAdapter({
 	/** Opens the session with this artifact (by path) shown in the inspector. */
 	onOpenArtifact?: (path: string) => void;
 	onOpenArtifacts?: () => void;
+	/** Opens the share dialog for this session; set only where this person can share it. */
+	onShare?: () => void;
 	onTerminate?: (choice: SessionArchiveChoice) => void;
 	session: WorkspaceSession;
 	/** The people in this session when it is shared. */
@@ -134,6 +153,7 @@ export function BoardSessionCardAdapter({
 }) {
 	return (
 		<DesktopSessionCard
+			footer={backgroundTasks}
 			me={me}
 			participants={participants}
 			memory={memory}
@@ -141,6 +161,7 @@ export function BoardSessionCardAdapter({
 			onOpen={onOpen}
 			onOpenArtifact={onOpenArtifact}
 			onOpenArtifacts={onOpenArtifacts}
+			onShare={onShare}
 			onTerminate={onTerminate}
 			session={session}
 		/>
@@ -184,6 +205,8 @@ export function ArchivedSessionCardAdapter({
 }) {
 	const { t } = useTranslation();
 	const branch = sessionBranchPresentation(session).branch ?? "";
+	// The control plane refused its restore for data retention: say so instead of offering Restore.
+	const contentExpired = useSessionContentExpired(session.cloud ? session.id : undefined);
 	return (
 		<DesktopSessionCard
 			compact={compact}
@@ -196,12 +219,15 @@ export function ArchivedSessionCardAdapter({
 			hideTerminatedStatus={hideTerminatedStatus}
 			action={
 				<div className="flex items-center">
-					<ArchiveRestoreButton
-						isDisabled={isRestoreDisabled}
-						isRestoring={isRestoring}
-						label={t("shell.restoreNamed", { title: session.title })}
-						onClick={restoreAction}
-					/>
+					{/* A session that moved (to Orchestrator Cloud, or a Cloud one to another computer) continues there; the footer says where. */}
+					{contentExpired || session.movedTo || session.cloud?.movedAway ? null : (
+						<ArchiveRestoreButton
+							isDisabled={isRestoreDisabled}
+							isRestoring={isRestoring}
+							label={t("shell.restoreNamed", { title: session.title })}
+							onClick={restoreAction}
+						/>
+					)}
 					{/* The control plane owns a cloud session's record; this daemon cannot delete it. */}
 					{session.cloud ? null : <ArchiveDeleteButton isDisabled={isRestoreDisabled || isRestoring} onRequest={onDelete} session={session} />}
 				</div>
@@ -215,7 +241,15 @@ export function ArchivedSessionCardAdapter({
 					/>
 				) : undefined
 			}
-			footer={<ArchiveRestoreError message={restoreError} />}
+			footer={
+				session.movedTo ? (
+					<MovedToCloudNote session={session} className="border-t border-border px-2 py-1.5" />
+				) : session.cloud?.movedAway ? (
+					<MovedHereNote session={session} className="border-t border-border px-2 py-1.5" />
+				) : (
+					<ArchiveRestoreError message={contentExpired ? t("restoreUnavailable.contentExpired") : restoreError} />
+				)
+			}
 			interactive={Boolean(onOpen)}
 			onOpen={onOpen}
 			session={session}
@@ -239,6 +273,7 @@ function DesktopSessionCard({
 	onOpen,
 	onOpenArtifact,
 	onOpenArtifacts,
+	onShare,
 	onTerminate,
 	selected,
 	session,
@@ -258,6 +293,7 @@ function DesktopSessionCard({
 	onOpen?: () => void;
 	onOpenArtifact?: (path: string) => void;
 	onOpenArtifacts?: () => void;
+	onShare?: () => void;
 	onTerminate?: (choice: SessionArchiveChoice) => void;
 	selected?: boolean;
 	session: WorkspaceSession;
@@ -267,8 +303,11 @@ function DesktopSessionCard({
 }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
+	const issue = useSessionIssueLink(session);
 	const [confirmOpen, setConfirmOpen] = useState(false);
 	const [renameOpen, setRenameOpen] = useState(false);
+	const menuPrefetchTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+	useEffect(() => () => clearTimeout(menuPrefetchTimer.current), []);
 	const summaries = sessionPRDisplaySummaries(
 		session,
 		useSessionScmSummary(session.id, live, session.cloud?.orgId, session.cloud?.orgId ? session.autoInjectCI === true : false, session.hostId).data?.prs,
@@ -332,6 +371,31 @@ function DesktopSessionCard({
 		/>
 	) : undefined;
 
+	// Share sits beside Archive and shows the same way: on hover or focus.
+	const share = interactive && onShare ? onShare : undefined;
+	const shareButton = share ? (
+		<Tooltip>
+			<TooltipTrigger asChild>
+				<Button
+					aria-label={t("share.titleNamed", { name: session.title })}
+					className="rounded-sm pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100"
+					onClick={(event) => {
+						event.stopPropagation();
+						share();
+					}}
+					size="icon-sm"
+					type="button"
+					variant="quiet"
+					data-board-share-session=""
+				>
+					<Share2 className="size-icon-sm" aria-hidden="true" />
+				</Button>
+			</TooltipTrigger>
+			<TooltipContent side="bottom">{t("share.button")}</TooltipContent>
+		</Tooltip>
+	) : null;
+	const people = participants && participants.length > 0 ? participants : undefined;
+
 	const card = (
 		<SessionCardView
 			action={action}
@@ -355,15 +419,18 @@ function DesktopSessionCard({
 			labels={{
 				formatTime: formatTimeCompact,
 				intakeIssue: (id) => t("shell.intakeIssue", { id }),
+				issue: (id) => t("shell.issueLink", { id }),
 				pr: hidePullRequestProgress ? { ...pullRequestLabels(t), progress: undefined } : pullRequestLabels(t),
 				updatedAt: (timestamp: string) =>
 					t("shell.lastMessageAt", { time: formatTimeCompact(timestamp) }),
 			}}
 			onOpen={onOpen}
 			resource={resourcePresentation}
-			overlay={participants && participants.length > 0 ? (
+			overlay={people || shareButton ? (
 				<span className="inline-flex items-center gap-1">
-					<SessionPeopleStack people={participants} me={me} />
+					{/* The circles open the same share dialog, as they do in the session header. */}
+					{people ? <SessionPeopleStack people={people} me={me} onActivate={share} /> : null}
+					{shareButton}
 					{terminationOverlay}
 				</span>
 			) : terminationOverlay}
@@ -385,8 +452,8 @@ function DesktopSessionCard({
 			tag={session.cloud?.requestedBy ? <SessionOwnerTag session={session} /> : undefined}
 			session={
 				hideTerminatedStatus
-					? hideTerminatedCardStatus(toBoardSessionPresentation(session))
-					: withSharedWorkStatus(toBoardSessionPresentation(session), participants, me, t)
+					? hideTerminatedCardStatus(toBoardSessionPresentation(session, issue))
+					: withSharedWorkStatus(toBoardSessionPresentation(session, issue), participants, me, t)
 			}
 			selected={selected}
 			still={still}
@@ -398,9 +465,21 @@ function DesktopSessionCard({
 		<>
 			<ContextMenu>
 				<ContextMenuTrigger asChild>
-					<div>{card}</div>
+					{/* The menu opens on its final rows: its data is read when the pointer
+					    rests on the card, or at once on a press or focus. */}
+					<div
+						onFocusCapture={() => prefetchEditorHandoffState(queryClient, session)}
+						onPointerDownCapture={() => prefetchEditorHandoffState(queryClient, session)}
+						onPointerEnter={() => {
+							clearTimeout(menuPrefetchTimer.current);
+							menuPrefetchTimer.current = setTimeout(() => prefetchEditorHandoffState(queryClient, session), 100);
+						}}
+						onPointerLeave={() => clearTimeout(menuPrefetchTimer.current)}
+					>
+						{card}
+					</div>
 				</ContextMenuTrigger>
-				<ContextMenuContent className="min-w-44">
+				<ContextMenuContent className="w-48">
 					<SessionContextMenuItems
 						onArchive={showTerminate ? () => {
 							clearTerminateSessionState(queryClient, session.id, session.hostId);
@@ -430,17 +509,12 @@ function SessionRenameDialog({
 	const queryClient = useQueryClient();
 	const inputRef = useRef<HTMLInputElement>(null);
 	const [draft, setDraft] = useState(session.title);
-	const [busy, setBusy] = useState(false);
-	const [error, setError] = useState<string | null>(null);
 	// Start each opening from the current title, but keep what is typed if the
 	// title changes while the dialog is open.
 	const [wasOpen, setWasOpen] = useState(open);
 	if (open !== wasOpen) {
 		setWasOpen(open);
-		if (open) {
-			setDraft(session.title);
-			setError(null);
-		}
+		if (open) setDraft(session.title);
 	}
 	useEffect(() => {
 		if (!open) return;
@@ -449,34 +523,18 @@ function SessionRenameDialog({
 		return () => cancelAnimationFrame(frame);
 	}, [open]);
 	const name = draft.trim();
-	const save = async () => {
-		if (name === session.title) {
-			onOpenChange(false);
-			return;
-		}
-		setBusy(true);
-		try {
-			if (session.cloud) {
-				await renameCloudSession(queryClient, { id: session.id, cloud: session.cloud }, name);
-			} else {
-				await renameSession(session.id, name, session.hostId);
-				await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(session.hostId) });
-			}
-			onOpenChange(false);
-		} catch (err) {
-			setError(err instanceof Error ? err.message : String(err));
-		} finally {
-			setBusy(false);
-		}
+	// The card shows the new title as the dialog closes; a failure rolls it back
+	// and says so in a toast.
+	const save = () => {
+		onOpenChange(false);
+		void commitSessionRename(queryClient, session, name);
 	};
 	return (
 		<ConfirmDialog
-			busy={busy}
 			confirmDisabled={!name}
 			confirmLabel={t("shell.rename")}
 			description={null}
-			error={error}
-			onConfirm={() => void save()}
+			onConfirm={save}
 			onOpenChange={onOpenChange}
 			open={open}
 			title={t("shell.renameSession", { title: session.title })}
@@ -486,9 +544,9 @@ function SessionRenameDialog({
 				maxLength={MAX_SESSION_DISPLAY_NAME_LEN}
 				onChange={(event) => setDraft(event.target.value)}
 				onKeyDown={(event) => {
-					if (event.key !== "Enter" || event.nativeEvent.isComposing || !name || busy) return;
+					if (event.key !== "Enter" || event.nativeEvent.isComposing || !name) return;
 					event.preventDefault();
-					void save();
+					save();
 				}}
 				ref={inputRef}
 				value={draft}
@@ -497,8 +555,8 @@ function SessionRenameDialog({
 	);
 }
 
-const BOARD_ARTIFACT_LIMIT = 2;
-const BOARD_ARTIFACT_EXPANDED_LIMIT = 10;
+export const BOARD_ARTIFACT_LIMIT = 2;
+export const BOARD_ARTIFACT_EXPANDED_LIMIT = 10;
 const BOARD_ARTIFACT_HOVER_DELAY = 300;
 
 /** The session's most recently updated artifacts, newest first. */
@@ -556,7 +614,7 @@ function BoardArtifactLinks({
 							initial={{ height: 0, opacity: 0 }}
 							animate={{ height: "auto", opacity: 1 }}
 							exit={{ height: 0, opacity: 0 }}
-							transition={{ duration: reduceMotion ? 0 : 0.18, ease: [0.22, 1, 0.36, 1] }}
+							transition={{ duration: reduceMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 							className="flex min-w-0 flex-col overflow-hidden"
 						>
 							<HoverCard
@@ -682,8 +740,10 @@ function hideTerminatedCardStatus(session: BoardSessionPresentation): BoardSessi
 
 function pullRequestLabels(t: TFunction): BoardPullRequestLabels {
 	return {
+		more: (count) => t("pr.checks.more", { count }),
 		progress: (progress) => pullRequestProgressLabel(progress, t),
 		short: t("pr.short"),
+		showLess: t("shell.showLess"),
 		states: {
 			closed: t("pr.state.closed"),
 			draft: t("pr.state.draft"),
@@ -790,19 +850,37 @@ export function DeleteArchivedSessionDialog({
 	const queryClient = useQueryClient();
 	const [deleting, setDeleting] = useState(false);
 	const [error, setError] = useState<string | null>(null);
-	// Each opening starts without the last attempt's error.
+	const [deleteArtifacts, setDeleteArtifacts] = useState(false);
+	// Each opening starts without the last attempt's error, keeping the artifacts.
 	const [wasOpen, setWasOpen] = useState(open);
 	if (open !== wasOpen) {
 		setWasOpen(open);
-		if (open) setError(null);
+		if (open) {
+			setError(null);
+			setDeleteArtifacts(false);
+		}
 	}
 	const released = session.workspaceCleanup === "removed" || session.workspaceCleanup === "not_applicable";
+	const baseUrl = useSettings().settings?.cloudControlPlaneUrl ?? "";
+	// Only a local or remote host's session is deleted here: its files, matched
+	// to this computer's host links on a remote host, say which are published.
+	const publishedCount = sessionPublishedCheck(session, useHostShareLinks()).known;
+	// This computer's session keeps its artifacts unless the box is checked;
+	// they stay on the Artifacts page. A remote host's are deleted with it.
+	const keepable = !session.hostId;
+	const artifactCount = sessionDeliverables(session).length;
+	const checkboxId = useId();
+	// An empty or stale list is no proof the folder is empty; the daemon deletes
+	// a session without files plainly.
+	const keeping = keepable && !deleteArtifacts;
 	const confirmDelete = async () => {
 		setDeleting(true);
 		setError(null);
 		try {
+			// Looked up while the files are there; unpublished only once they are gone.
+			const links = keeping ? null : await prepareUnpublish(baseUrl, await sessionDeleteTargets(baseUrl, session), { deleting: [{ hostId: session.hostId, sessionId: session.id }] });
 			const { error: deleteError } = await (session.hostId ? clientForHost(session.hostId) : apiClient).DELETE("/api/v1/sessions/{sessionId}", {
-				params: { path: { sessionId: session.id }, query: { cleanup: true } },
+				params: { path: { sessionId: session.id }, query: { cleanup: true, ...(keeping ? { keepArtifacts: true } : {}) } },
 			});
 			if (deleteError) {
 				setError(apiErrorMessage(deleteError, t("deleteSession.failed")));
@@ -810,26 +888,56 @@ export function DeleteArchivedSessionDialog({
 			}
 			onOpenChange(false);
 			onDeleted?.();
-			await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(session.hostId) });
+			if (links) warnLinksStillLive(t, await links.unpublish());
+			await Promise.all([
+				queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(session.hostId) }),
+				...(keepable ? [queryClient.invalidateQueries({ queryKey: keptArtifactsQueryKey })] : []),
+			]);
 		} catch (err) {
 			setError(err instanceof Error ? err.message : t("deleteSession.failed"));
 		} finally {
 			setDeleting(false);
 		}
 	};
+	const body = keepable
+		? released ? t("deleteSession.bodyKeep") : t("deleteSession.bodyKeepCleanup")
+		: released ? t("deleteSession.body") : t("deleteSession.bodyCleanup");
 	return (
 		<ConfirmDialog
 			busy={deleting}
 			confirmAriaLabel={t("deleteSession.confirmAria")}
 			confirmLabel={deleting ? t("deleteSession.deleting") : t("deleteSession.confirm")}
-			description={released ? t("deleteSession.body") : t("deleteSession.bodyCleanup")}
+			description={body}
 			destructive
 			error={error}
 			onConfirm={() => void confirmDelete()}
 			onOpenChange={onOpenChange}
 			open={open}
 			title={t("deleteSession.dialog")}
-		/>
+		>
+			{keepable && artifactCount > 0 ? (
+				<div className="flex items-start gap-2">
+					<Checkbox
+						id={checkboxId}
+						className="mt-0.5"
+						checked={deleteArtifacts}
+						onCheckedChange={(next) => setDeleteArtifacts(next === true)}
+					/>
+					<div className="min-w-0 text-control leading-5">
+						<label htmlFor={checkboxId} className="text-foreground">
+							{t("deleteSession.deleteArtifacts", { count: artifactCount })}
+						</label>
+						<p className="text-settings-muted">
+							{deleteArtifacts
+								? publishedCount > 0 ? t("deleteSession.published", { count: publishedCount }) : t("deleteSession.deleteArtifactsHint", { count: artifactCount })
+								: t("deleteSession.keepArtifactsHint", { count: artifactCount })}
+						</p>
+					</div>
+				</div>
+			) : publishedCount > 0 ? (
+				<p className="text-control leading-5 text-foreground">{t("deleteSession.published", { count: publishedCount })}</p>
+			) : null}
+		</ConfirmDialog>
 	);
 }
 

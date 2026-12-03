@@ -113,6 +113,56 @@ describe("TurnOutcome", () => {
 		expect(screen.getByText("ACP internal detail").closest("details")).toBeInTheDocument();
 	});
 
+	it("ends a refused login on one quiet line under the message, and never the CLI's advice", () => {
+		render(<TurnOutcome state="failed" failureCode="auth_required" error="Not logged in · Please run /login" retry={{ onRetry: vi.fn() }}
+			onRollback={vi.fn()} login={{ status: "queued", align: "end" }} />);
+
+		expect(screen.getByTestId("login-status")).toHaveTextContent("Queued");
+		expect(screen.queryByText("The agent ran into a problem")).not.toBeInTheDocument();
+		expect(screen.queryByText(/Please run \/login/)).not.toBeInTheDocument();
+		// The login is offered on the chat box, so the turn has no action of its own.
+		expect(screen.queryAllByRole("button")).toHaveLength(0);
+		expect(document.querySelector("[data-turn-actions]")).toBeNull();
+	});
+
+	it("ends a refused turn that did work on its own last line, keeping copy and undo", () => {
+		const onRollback = vi.fn();
+		render(<TurnOutcome state="failed" failureCode="auth_required" error="Not logged in · Please run /login" login={{ status: "resend", align: "start" }}
+			retry={{ onRetry: vi.fn() }} copyText="Edited the file" onRollback={onRollback} />);
+		expect(screen.getByTestId("login-status").closest("[data-turn-outcome]")).toBeInTheDocument();
+		expect(screen.getByText("Stopped · send it again once you’re in")).toBeInTheDocument();
+		// Its answer hands copy and undo down to this row, as any stopped turn's does.
+		expect(screen.getByRole("button", { name: "Copy message as markdown" })).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Roll back to here" }));
+		expect(onRollback).toHaveBeenCalledOnce();
+		// Sending it again is the band's, so the row has no Retry.
+		expect(screen.queryByTestId("retry-turn")).toBeNull();
+	});
+
+	it("keeps Retry on an earlier refusal the band no longer offers", () => {
+		const onRetry = vi.fn();
+		const { unmount } = render(<TurnOutcome state="failed" failureCode="auth_required" login={{ status: "stopped", align: "start", ownRetry: true }}
+			retry={{ onRetry }} copyText="Edited the file" onRollback={vi.fn()} />);
+		// A turn that did work: Retry leads its shared row.
+		fireEvent.click(screen.getByTestId("retry-turn"));
+		expect(onRetry).toHaveBeenCalledOnce();
+		unmount();
+
+		// One that did nothing else: on the line, which sits in the message's row.
+		render(<TurnOutcome state="failed" failureCode="auth_required" login={{ status: "stopped", align: "end", ownRetry: true }}
+			retry={{ onRetry, error: "Stop the current turn before retrying this one" }} />);
+		expect(screen.getByTestId("login-status")).toHaveTextContent(/^Stopped$/);
+		fireEvent.click(screen.getByTestId("retry-turn"));
+		expect(onRetry).toHaveBeenCalledTimes(2);
+		expect(screen.getByRole("alert")).toHaveTextContent("Stop the current turn before retrying this one");
+	});
+
+	it("shows a refused login with no way to log in as the plain failure", () => {
+		render(<TurnOutcome state="failed" failureCode="auth_required" error="Not logged in · Please run /login" />);
+		expect(screen.getByText("The agent ran into a problem")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Log in" })).not.toBeInTheDocument();
+	});
+
 	it("leaves generic ACP failures without configuration guidance", () => {
 		render(<TurnOutcome state="failed" error="ACP internal detail" />);
 		expect(screen.getByText("ACP internal detail")).toBeInTheDocument();
@@ -134,9 +184,9 @@ describe("TurnOutcome", () => {
 		expect(screen.getByRole("link", { name: "https://example.com/billing" })).toHaveAttribute("href", "https://example.com/billing");
 	});
 
-	it("resumes an eligible limited prompt after its reset", () => {
+	it("resumes an eligible limited prompt when its reset is unknown", () => {
 		const onRetry = vi.fn();
-		render(<TurnOutcome state="failed" usageLimit={{ resetsAt: "2020-01-01T00:00:00Z", autoResume: false }} retry={{ onRetry }} />);
+		render(<TurnOutcome state="failed" usageLimit={{ autoResume: false }} retry={{ onRetry }} />);
 
 		fireEvent.click(screen.getByRole("button", { name: "Resume" }));
 
@@ -144,7 +194,7 @@ describe("TurnOutcome", () => {
 		expect(screen.queryByText("The agent ran into a problem")).not.toBeInTheDocument();
 	});
 
-	it("waits for a limited prompt's reset before exposing manual recovery", () => {
+	it("offers no manual recovery before or after a known reset", () => {
 		vi.useFakeTimers();
 		vi.setSystemTime(new Date("2026-10-14T15:00:00Z"));
 		const onRetry = vi.fn();
@@ -153,8 +203,7 @@ describe("TurnOutcome", () => {
 		expect(screen.queryByRole("button")).not.toBeInTheDocument();
 		act(() => vi.advanceTimersByTime(60_000));
 
-		expect(screen.getByRole("button", { name: "Resume" })).toBeEnabled();
-		expect(onRetry).not.toHaveBeenCalled();
+		expect(screen.queryByRole("button")).not.toBeInTheDocument();
 	});
 
 	it.each([{ pending: true }, { disabled: true }])("keeps limited-prompt retry errors visible while recovery is unavailable: %j", (control) => {
@@ -216,10 +265,90 @@ describe("TurnOutcome", () => {
 		expect(screen.getByRole("alert")).toHaveTextContent("Stop the agent first");
 	});
 
+	it("says who ended the session for a turn its end cut off, and keeps a Stop's line", () => {
+		const cases = [
+			[undefined, "The agent was interrupted by you"],
+			[{ kind: "orchestrator" }, "The orchestrator ended this session"],
+			[{ kind: "automation" }, "An automation ended this session"],
+			[{ kind: "you" }, "You ended this session"],
+			[{ kind: "user", name: "Ada Lovelace" }, "Ada Lovelace ended this session"],
+			[{ kind: "user" }, "Someone else ended this session"],
+			[{ kind: "unknown" }, "Stopped when the session ended"],
+		] as const;
+		for (const [sessionEnded, label] of cases) {
+			const view = render(<TurnOutcome state="interrupted" sessionEnded={sessionEnded} />);
+			expect(screen.getByText(label)).toBeInTheDocument();
+			view.unmount();
+		}
+		// Only an interrupted turn reads so: a failure keeps its own line.
+		render(<TurnOutcome state="failed" sessionEnded={{ kind: "orchestrator" }} />);
+		expect(screen.getByText("The agent ran into a problem")).toBeInTheDocument();
+	});
+
+	it("says who stopped the agent when the control plane names them, and keeps today's line when not", () => {
+		const cases = [
+			[undefined, "The agent was interrupted by you"],
+			[{ kind: "you" }, "You stopped the agent"],
+			[{ kind: "user", name: "Ada Lovelace" }, "Ada Lovelace stopped the agent"],
+			[{ kind: "user" }, "Someone else stopped the agent"],
+		] as const;
+		for (const [stoppedBy, label] of cases) {
+			const view = render(<TurnOutcome state="interrupted" stoppedBy={stoppedBy} />);
+			expect(screen.getByText(label)).toBeInTheDocument();
+			view.unmount();
+		}
+		// The session's end, when it says so, is how the turn ended.
+		let view = render(<TurnOutcome state="interrupted" sessionEnded={{ kind: "automation" }} stoppedBy={{ kind: "you" }} />);
+		expect(screen.getByText("An automation ended this session")).toBeInTheDocument();
+		view.unmount();
+		// Only an interrupted turn reads so.
+		view = render(<TurnOutcome state="failed" stoppedBy={{ kind: "you" }} />);
+		expect(screen.getByText("The agent ran into a problem")).toBeInTheDocument();
+		view.unmount();
+	});
+
 	it("draws no action row when a stopped turn has nothing to act on", () => {
 		render(<TurnOutcome state="interrupted" />);
 		expect(screen.getByText("The agent was interrupted by you")).toBeInTheDocument();
 		expect(screen.queryByRole("button")).not.toBeInTheDocument();
+	});
+
+	it("presents a cancelled ACP request as a calm stop instead of a raw JSON error", () => {
+		const onRetry = vi.fn();
+		const raw = 'ACP session/prompt: {"code":-32800,"message":"Request cancelled","data":{"error":"context canceled"}}';
+		render(<TurnOutcome state="failed" error={raw} retry={{ onRetry }} />);
+
+		expect(screen.getByText("Stopped before finishing")).toBeInTheDocument();
+		expect(screen.queryByText("The agent ran into a problem")).not.toBeInTheDocument();
+		expect(screen.queryByText(raw)).not.toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Retry this turn" }));
+		expect(onRetry).toHaveBeenCalledOnce();
+	});
+
+	it("presents a controller-ended turn as a calm stop instead of internal jargon", () => {
+		render(<TurnOutcome state="failed" error="controller ended before the turn completed" />);
+
+		expect(screen.getByText("The agent stopped before this turn finished")).toBeInTheDocument();
+		expect(screen.queryByText("The agent ran into a problem")).not.toBeInTheDocument();
+		expect(screen.queryByText(/controller ended/)).not.toBeInTheDocument();
+	});
+
+	it("extracts a readable summary from ACP JSON-RPC errors and tucks raw details behind a disclosure", () => {
+		const raw = 'ACP session/prompt: {"code":-32603,"message":"Internal error: Model is temporarily overloaded","data":{"error":"overloaded"}}';
+		render(<TurnOutcome state="failed" error={raw} />);
+
+		expect(screen.getByText("The agent ran into a problem")).toBeInTheDocument();
+		expect(screen.getByText("Model is temporarily overloaded")).toBeInTheDocument();
+		expect(screen.getByText(raw).closest("details")).toBeInTheDocument();
+	});
+
+	it("keeps non-SDK -32603 errors with extra data fields as failed even if data.error mentions context canceled", () => {
+		const raw = 'ACP session/prompt: {"code":-32603,"message":"Upstream call failed","data":{"error":"context canceled","details":"proxy timeout"}}';
+		render(<TurnOutcome state="failed" error={raw} />);
+
+		expect(screen.getByText("The agent ran into a problem")).toBeInTheDocument();
+		expect(screen.getByText("Upstream call failed")).toBeInTheDocument();
+		expect(screen.getByText(raw).closest("details")).toBeInTheDocument();
 	});
 });
 
@@ -620,6 +749,39 @@ describe("AssistantMessage streaming", () => {
 });
 
 describe("ActivityRow", () => {
+	it("does not print a null tool payload as the row's body", () => {
+		render(
+			<ActivityRow activity={{
+				kind: "activity", id: "delegate", sequence: 1, revision: 1, createdAt: "2026-11-04T00:00:00Z",
+				activityKind: "mcp_tool", status: "completed", summary: "Agent tool",
+				// As the daemon sends it: JSON null for each payload the provider left out.
+				detail: JSON.parse('{"protocol":"acp","arguments":null,"result":null,"content":null}'),
+			}} />,
+		);
+
+		const row = screen.getByRole("button", { name: /Agent tool/ });
+		expect(row).toBeDisabled();
+		fireEvent.click(row);
+		expect(screen.queryByText("null")).not.toBeInTheDocument();
+		expect(screen.queryByText("Arguments")).not.toBeInTheDocument();
+	});
+
+	it("opens a tool row onto its real payload and skips the null ones", () => {
+		render(
+			<ActivityRow activity={{
+				kind: "activity", id: "search", sequence: 1, revision: 1, createdAt: "2026-11-04T00:00:00Z",
+				activityKind: "mcp_tool", status: "completed", summary: "Search files",
+				detail: JSON.parse('{"protocol":"acp","arguments":null,"result":{"matches":2},"content":null}'),
+			}} />,
+		);
+
+		fireEvent.click(screen.getByRole("button", { name: /Search files/ }));
+		expect(screen.getByText("Result")).toBeInTheDocument();
+		expect(document.querySelector("pre code")?.textContent).toContain('"matches": 2');
+		expect(screen.queryByText("Arguments")).not.toBeInTheDocument();
+		expect(screen.queryByText("null")).not.toBeInTheDocument();
+	});
+
 	it("renders inline code in provider activity titles without literal backticks", () => {
 		const path = "/Users/sachin/.ao/worktrees/murdock/docs/system-design.html";
 		const { container } = render(
@@ -783,6 +945,71 @@ describe("HumanMessage", () => {
 			);
 			expect(screen.getByRole("img", { name: "Image 1" })).toHaveClass("h-16");
 			expect(screen.getByText("attachment-b.pdf").closest("li")).toHaveClass("h-16");
+		});
+	});
+
+	describe("branch navigation", () => {
+		const branchPoint = {
+			turnId: "turn-1",
+			position: 2,
+			total: 3,
+			previousBranchId: "branch-prev",
+			nextBranchId: "branch-next",
+		};
+
+		it("disables branch navigation when activateBranchDisabled is true", () => {
+			render(
+				<HumanMessage
+					message={human({ turnId: "turn-1" })}
+					sessionId="s1"
+					branchPoint={branchPoint}
+					onActivateBranch={vi.fn()}
+					activateBranchDisabled
+				/>,
+			);
+			expect(screen.getByRole("button", { name: "Previous conversation branch" })).toBeDisabled();
+			expect(screen.getByRole("button", { name: "Next conversation branch" })).toBeDisabled();
+		});
+
+		it("disables branch navigation globally while activateBranchPending is true regardless of activateBranchTarget", () => {
+			render(
+				<HumanMessage
+					message={human({ turnId: "turn-1" })}
+					sessionId="s1"
+					branchPoint={branchPoint}
+					onActivateBranch={vi.fn()}
+					activateBranchPending
+					activateBranchTarget="unrelated-branch"
+				/>,
+			);
+			expect(screen.getByRole("button", { name: "Previous conversation branch" })).toBeDisabled();
+			expect(screen.getByRole("button", { name: "Next conversation branch" })).toBeDisabled();
+		});
+
+		it("shows activateBranchError only when branch matches activateBranchTarget", () => {
+			const { rerender } = render(
+				<HumanMessage
+					message={human({ turnId: "turn-1" })}
+					sessionId="s1"
+					branchPoint={branchPoint}
+					onActivateBranch={vi.fn()}
+					activateBranchTarget="unrelated-branch"
+					activateBranchError="stop the current turn before switching conversation branches"
+				/>,
+			);
+			expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+			rerender(
+				<HumanMessage
+					message={human({ turnId: "turn-1" })}
+					sessionId="s1"
+					branchPoint={branchPoint}
+					onActivateBranch={vi.fn()}
+					activateBranchTarget="branch-prev"
+					activateBranchError="stop the current turn before switching conversation branches"
+				/>,
+			);
+			expect(screen.getByRole("alert")).toHaveTextContent("stop the current turn before switching conversation branches");
 		});
 	});
 });

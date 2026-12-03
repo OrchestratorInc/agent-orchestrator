@@ -1,4 +1,4 @@
-import { render as rtlRender, screen } from "@testing-library/react";
+import { render as rtlRender, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -11,6 +11,10 @@ import { TooltipProvider } from "../ui/tooltip";
 
 function render(ui: ReactElement) {
 	return rtlRender(<TooltipProvider>{ui}</TooltipProvider>);
+}
+
+function expectCardPath(path: string) {
+	expect(screen.getAllByRole("listitem").some((row) => row.textContent?.includes(path))).toBe(true);
 }
 
 // These cover the two signal rules this surface exists to keep: a changed-file
@@ -48,11 +52,56 @@ describe("TurnChangedFiles", () => {
 	it("shows the bordered summary with files visible", () => {
 		render(<TurnChangedFiles diff={diff()} />);
 		expect(screen.getByText("2 Files Changed")).toBeInTheDocument();
-		expect(screen.getByText("a.ts")).toBeInTheDocument();
-		expect(screen.getByText("new.ts")).toBeInTheDocument();
+		expectCardPath("src/a.ts");
+		expectCardPath("src/new.ts");
 		expect(screen.getByText("+12")).toBeInTheDocument();
 		expect(screen.getByText("+40")).toBeInTheDocument();
 		expect(screen.getByText("−3")).toBeInTheDocument();
+	});
+
+	it.each([true, false])("shows distinct repository paths for changed, created, and renamed files (openable: %s)", async (openable) => {
+		const onOpenFile = vi.fn();
+		render(<TurnChangedFiles diff={{ files: [
+			{ path: "alpha/workspace-test.txt", additions: 1, deletions: 1, status: "modified" },
+			{ path: "beta/workspace-test.txt", additions: 1, deletions: 0, status: "added" },
+			{ path: "alpha/new-name.txt", oldPath: "alpha/old-name.txt", additions: 0, deletions: 0, status: "renamed" },
+		] }} onOpenFile={openable ? onOpenFile : undefined} />);
+		for (const path of ["alpha/workspace-test.txt", "beta/workspace-test.txt", "alpha/new-name.txt"]) {
+			expectCardPath(path);
+			if (openable) {
+				await userEvent.click(screen.getByRole("button", { name: `Open ${path} in Files` }));
+				expect(onOpenFile).toHaveBeenLastCalledWith(path);
+			}
+		}
+	});
+
+	it.each([true, false])("keeps the repository and filename visible around long directories (openable: %s)", async (openable) => {
+		const path = "packages/product-ui/src/components/forms/Button.tsx";
+		render(<TurnChangedFiles diff={{ files: [{ path, additions: 1, deletions: 0, status: "added" }] }} onOpenFile={openable ? vi.fn() : undefined} />);
+		const row = within(screen.getByRole("listitem"));
+		expectCardPath(path);
+		expect(row.getByText("packages/")).toHaveClass("shrink-0");
+		expect(row.getByText("product-ui/src/components/forms/")).toHaveClass("shrink-[100]", "truncate");
+		expect(row.getByText("Button.tsx")).toHaveClass("flex-auto", "truncate");
+		await userEvent.hover(row.getByText("Button.tsx"));
+		expect(await screen.findByRole("tooltip")).toHaveTextContent(path);
+	});
+
+	it("shows the repository from the turn's file change when the diff reports only a basename", async () => {
+		const cwd = "/Users/me/.ao/data/worktrees/demo/demo-1";
+		const path = `${cwd}/alpha/workspace-test.txt`;
+		const onOpenFile = vi.fn();
+		render(<TurnChangedFiles
+			diff={{ files: [{ path: "workspace-test.txt", additions: 1, deletions: 0, status: "added" }] }}
+			items={[
+				commandActivity({ cwd, command: "ls" }),
+				{ ...commandActivity({ files: [{ path, status: "added", additions: 1, deletions: 0 }] }), id: "act-2", activityKind: "file_change" },
+			]}
+			onOpenFile={onOpenFile}
+		/>);
+		expectCardPath("alpha/workspace-test.txt");
+		await userEvent.click(screen.getByRole("button", { name: "Open alpha/workspace-test.txt in Files" }));
+		expect(onOpenFile).toHaveBeenCalledWith(path);
 	});
 
 	it("offers Review when a handler is provided", async () => {
@@ -171,7 +220,8 @@ describe("TurnChangedFiles", () => {
 			/>,
 		);
 		await userEvent.tab();
-		expect(screen.getByText("rate-limiting-deferred.md")).toHaveFocus();
+		// The label shows the path as segments, so focus lands on the label around them.
+		expect(document.activeElement).toContainElement(screen.getByText("rate-limiting-deferred.md"));
 		expect(await screen.findByRole("tooltip")).toHaveTextContent("~/.claude/projects/demo/memory/rate-limiting-deferred.md");
 	});
 
@@ -180,7 +230,7 @@ describe("TurnChangedFiles", () => {
 		expect(screen.getByText("a.ts")).not.toHaveAttribute("tabindex");
 	});
 
-	it("shows the full path on basename hover", async () => {
+	it("shows the full path on card label hover", async () => {
 		const user = userEvent.setup();
 		render(<TurnChangedFiles diff={diff()} />);
 		await user.hover(screen.getByText("a.ts"));
@@ -264,15 +314,37 @@ describe("TurnChangedFiles", () => {
 			/>,
 		);
 		expect(screen.getByText("1 File Changed")).toBeInTheDocument();
-		expect(screen.getByText("new.ts")).toBeInTheDocument();
+		expectCardPath("src/new.ts");
 		await user.hover(screen.getByText("new.ts"));
 		expect(await screen.findByRole("tooltip")).toHaveTextContent("src/old.ts → src/new.ts");
 	});
 
 	it("says the list was cut rather than presenting it as the whole change", () => {
 		render(<TurnChangedFiles diff={diff({ truncated: true })} onReview={() => {}} />);
-		expect(screen.getByText(/changed more files than Orchestrator lists/i)).toBeInTheDocument();
-		expect(screen.getByText(/Use Review for the whole change/i)).toBeInTheDocument();
+		expect(screen.getByText("Preview shortened. Open Review for the full diff.")).toBeInTheDocument();
+	});
+
+	it("points at the Files tab when there is no Review to open", () => {
+		render(<TurnChangedFiles diff={diff({ truncated: true })} />);
+		expect(screen.getByText("Preview shortened. Open the Files tab for the full diff.")).toBeInTheDocument();
+	});
+
+	it("words the shortened preview as information, not a warning", () => {
+		render(<TurnChangedFiles diff={diff({ truncated: true })} onReview={() => {}} />);
+		const note = screen.getByText(/^Preview shortened\./);
+		expect(note).toHaveClass("text-muted-foreground");
+		expect(note).not.toHaveClass("text-warning");
+	});
+
+	it("says nothing about a shortened preview when the diff is whole", () => {
+		for (const whole of [diff(), diff({ truncated: false })]) {
+			const { unmount } = render(<TurnChangedFiles diff={whole} onReview={() => {}} />);
+			expect(screen.getByText("2 Files Changed")).toBeInTheDocument();
+			expect(screen.queryByText(/Preview shortened/)).not.toBeInTheDocument();
+			unmount();
+		}
+		render(<TurnChangedFiles diff={diff({ truncated: false })} />);
+		expect(screen.queryByText(/Preview shortened/)).not.toBeInTheDocument();
 	});
 
 	it("expands beyond the preview with Show N more", async () => {
@@ -285,10 +357,27 @@ describe("TurnChangedFiles", () => {
 			})),
 		};
 		render(<TurnChangedFiles diff={many} />);
-		expect(screen.getByText("file-0.ts")).toBeInTheDocument();
+		expectCardPath("src/file-0.ts");
 		expect(screen.queryByText("file-5.ts")).not.toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: "Show 2 more" }));
-		expect(screen.getByText("file-5.ts")).toBeInTheDocument();
+		expectCardPath("src/file-5.ts");
+	});
+
+	it("marks each row with its file type's icon, like the Files panel", () => {
+		render(
+			<TurnChangedFiles
+				diff={diff({
+					files: [
+						{ path: "src/Button.tsx", additions: 1, deletions: 0, status: "modified" },
+						{ path: "notes.md", additions: 1, deletions: 0, status: "modified" },
+					],
+				})}
+			/>,
+		);
+		const [tsx, markdown] = screen.getAllByRole("listitem").map((row) => row.querySelector("svg"));
+		expect(tsx).not.toBeNull();
+		expect(markdown).not.toBeNull();
+		expect(tsx!.innerHTML).not.toBe(markdown!.innerHTML);
 	});
 
 	it("marks a running turn's diff as still growing", () => {
@@ -507,7 +596,7 @@ describe("ActivityRun with a streaming command", () => {
 		expect(screen.queryByText("2 failed")).not.toBeInTheDocument();
 	});
 
-	it("keeps real grouped failures destructive when mixed with a command exit", () => {
+	it("counts real grouped failures beside a command exit, in the summary's color", () => {
 		const failedPlan = plan("act-2");
 		failedPlan.status = "failed";
 
@@ -521,7 +610,8 @@ describe("ActivityRun with a streaming command", () => {
 		);
 
 		expect(screen.getByText("1 exited")).toHaveClass("text-muted-foreground/70");
-		expect(screen.getByText("1 failed")).toHaveClass("text-destructive");
+		expect(screen.getByText("1 failed")).toHaveClass("text-muted-foreground");
+		expect(screen.getByText("1 failed")).not.toHaveClass("text-destructive");
 	});
 });
 
@@ -585,7 +675,7 @@ describe("ActivityRow command labels", () => {
 			/>,
 		);
 		const row = screen.getByRole("button");
-		expect(row).toHaveClass("py-0.5", "gap-1.5", "select-none");
+		expect(row).toHaveClass("py-0.5", "gap-2", "select-none");
 		expect(screen.getByText("Checked git status")).toHaveClass(
 			"text-xs",
 			"font-normal",
@@ -676,7 +766,7 @@ describe("TurnResults", () => {
 		expect(screen.getByText("1 Artifact")).toBeInTheDocument();
 		expect(screen.getByText("Created")).toBeInTheDocument();
 		expect(screen.getByText("1 File Changed")).toBeInTheDocument();
-		expect(screen.getByText("a.ts")).toBeInTheDocument();
+		expectCardPath("src/a.ts");
 		await userEvent.click(screen.getByRole("button", { name: "Open guide.md, created in this turn" }));
 		// By artifact path, never through the workspace-file opener.
 		expect(onOpenArtifact).toHaveBeenCalledWith({ path: "guide.md" });

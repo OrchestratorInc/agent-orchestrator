@@ -1,6 +1,6 @@
 # ao automation
 
-Manage durable recurring session automations through the daemon API.
+Manage durable recurring or called session automations through the daemon API.
 
 ## Syntax
 
@@ -15,11 +15,11 @@ ao automations <subcommand> [args] [flags]
 
 ### ao automation create
 
-Create a recurring automation for a project.
+Create a recurring automation, or one that runs on each POST to its hook address.
 
 **Syntax:**
 ```text
-ao automation create --project <id> --name <name> --prompt <text> (--rrule <rule> | --cron <expr>) [flags]
+ao automation create --project <id> --name <name> --prompt <text> (--rrule <rule> | --cron <expr> | --when-called) [flags]
 ```
 
 **Flags:**
@@ -29,11 +29,18 @@ ao automation create --project <id> --name <name> --prompt <text> (--rrule <rule
 | `--project string` | Project id that owns the automation | Required |
 | `--name string` | Display name | Required |
 | `--prompt string` | Session task prompt | Required |
-| `--rrule string` | RFC 5545 recurrence rule | Required unless `--cron` is set |
-| `--cron string` | Supported five-field cron expression | Required unless `--rrule` is set |
-| `--timezone string` | IANA timezone | Local zone when resolvable |
+| `--rrule string` | RFC 5545 recurrence rule | One of `--rrule`, `--cron`, `--when-called` |
+| `--cron string` | Supported five-field cron expression | One of `--rrule`, `--cron`, `--when-called` |
+| `--when-called` | Run on each POST to `/hooks/<key>` at this machine's Remote access address | One of `--rrule`, `--cron`, `--when-called` |
+| `--timezone string` | IANA timezone; not with `--when-called` | Local zone when resolvable |
+| `--hook-secret string` | HMAC-SHA256 secret that signs each call's body; `-` reads it from stdin | - |
+| `--hook-signature-header string` | Header carrying the signature; required with `--hook-secret` | - |
+| `--filter string` | `path=a,b`, `path!=a,b`, or `path` under `body`, `headers`, or `query` (repeatable) | - |
+| `--dedupe-key string` | Template naming one delivery, such as `{{headers.X-GitHub-Delivery}}` | - |
 | `--kind string` | Session kind | `worker` |
 | `--harness string` | Agent harness; empty uses project default | - |
+| `--model string` | Agent model for each run, such as `sonnet` or `gpt-5.6-sol` | Agent default |
+| `--effort string` | Reasoning effort for each run, such as `low`, `medium`, or `high` | Agent/model default |
 | `--disabled` | Create disabled | - |
 | `--json` | Print JSON | - |
 
@@ -41,7 +48,13 @@ ao automation create --project <id> --name <name> --prompt <text> (--rrule <rule
 
 ```bash
 ao automation create --project my-app --name "Morning triage" --prompt "Review overnight issues" --cron "0 9 * * *" --timezone America/Los_Angeles
+ao automation create --project my-app --name "Weekly audit" --prompt "Audit dependencies" --cron "0 9 * * 1" --harness codex --model gpt-5.6-sol --effort high
+printf %s "$SECRET" | ao automation create --project my-app --name "Issue triage" --prompt "Triage {{body.issue.title}}" --when-called --hook-secret - --hook-signature-header X-Hub-Signature-256 --filter body.action=opened
 ```
+
+`create` and `update` refuse an `--effort` the harness can never take, with the same `UNSUPPORTED_EFFORT` error as `ao spawn`. The model, and levels that depend on the model or on the project's default harness, are checked when a run starts.
+
+`{{body.*}}`, `{{headers.*}}`, and `{{query.*}}` in a called automation's prompt fill in values from the call, wrapped in tags with a note asking the agent to treat them as data. The note is not a security boundary; use a signing secret and filters to limit who can start a run. The hook answers 202 when it queues a run and 200 when a filter or the dedupe key drops the call. Each queued call launches once the previous one has launched; disabling the automation drops calls that have not started.
 
 ---
 
@@ -73,11 +86,13 @@ Show one automation.
 ao automation get <id> [--json]
 ```
 
+The text output includes `Model:` and `Effort:` lines when the automation sets them.
+
 ---
 
 ### ao automation update
 
-Update automation metadata, schedule, harness, or enabled state.
+Update automation metadata, schedule, hook settings, harness, model, effort, or enabled state.
 
 **Syntax:**
 ```text
@@ -95,10 +110,16 @@ ao automation update <id> [flags]
 | `--timezone string` | IANA timezone |
 | `--kind string` | Session kind |
 | `--harness string` | Agent harness; empty uses project default |
+| `--model string` | New agent model; `--model ""` clears it back to the agent default |
+| `--effort string` | New reasoning effort; `--effort ""` clears it back to the agent/model default |
+| `--hook-secret string` | Replace a called automation's signing secret; `-` reads it from stdin |
+| `--hook-signature-header string` | Replace the signature header |
+| `--filter string` | Replace the filters (repeatable) |
+| `--dedupe-key string` | Replace the dedupe key template |
 | `--enabled bool` | Enable or disable future dispatch |
 | `--json` | Print JSON |
 
-At least one update flag is required. `--rrule` and `--cron` are mutually exclusive.
+At least one update flag is required. Omitted flags keep their current values. Changing `--harness` clears the stored model and effort. To set either one for the new harness, pass `--model` or `--effort` in the same command; a field you do not pass stays cleared. A schedule cannot become a called automation, or the reverse. `--rrule` and `--cron` are mutually exclusive.
 
 ---
 

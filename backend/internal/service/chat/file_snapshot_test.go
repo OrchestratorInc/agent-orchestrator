@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -197,7 +198,12 @@ func TestTurnsAreNotSnapshottedForAnAgentThatCannotRollBack(t *testing.T) {
 // where the preview reads it.
 func newGitHarness(t *testing.T, conv ports.ChatConversation, workspace string) *harness {
 	t.Helper()
-	h := newHarnessInWorkspace(t, conv, func(st *sqlite.Store) chatsvc.Store { return st }, domain.HarnessCodex, workspace)
+	return newGitHarnessFor(t, conv, workspace, domain.HarnessCodex)
+}
+
+func newGitHarnessFor(t *testing.T, conv ports.ChatConversation, workspace string, agent domain.AgentHarness) *harness {
+	t.Helper()
+	h := newHarnessInWorkspace(t, conv, func(st *sqlite.Store) chatsvc.Store { return st }, agent, workspace)
 	record, found, err := h.st.GetSession(context.Background(), testSession)
 	if err != nil || !found {
 		t.Fatalf("read seeded session: found=%v, err=%v", found, err)
@@ -244,4 +250,136 @@ func gitOutputIn(t *testing.T, dir string, args ...string) string {
 		t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
 	}
 	return strings.TrimSpace(string(out))
+}
+
+// With session forks on, a turn of an agent that can fork older turns is
+// snapshotted so such a fork can start from that turn's files, even where
+// rollback can't use them.
+func TestForksSnapshotTurnsForAnAgentThatCannotRollBack(t *testing.T) {
+	chatsvc.EnableForkSnapshots(true)
+	t.Cleanup(func() { chatsvc.EnableForkSnapshots(false) })
+	workspace := gitWorkspace(t)
+	h := newGitHarnessFor(t, nil, workspace, domain.HarnessClaudeCode)
+
+	completeTurn(t, h, "only", "provider-turn-1")
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
+
+	if refs := gitOutputIn(t, workspace, "for-each-ref", "refs/ao/snapshots/"); refs == "" {
+		t.Fatal("no snapshot was saved for the turn")
+	}
+}
+
+// With session forks on, a turn start also keeps the session's artifacts as
+// they are, so a fork of an older turn can copy them as they were.
+func TestForksKeepArtifactsAtEachTurnStart(t *testing.T) {
+	chatsvc.EnableForkSnapshots(true)
+	var mu sync.Mutex
+	var kept []domain.SessionID
+	var keptFor [][]string
+	chatsvc.SetTurnArtifactSnapshot(func(_ context.Context, id domain.SessionID, turnIDs []string) {
+		mu.Lock()
+		defer mu.Unlock()
+		kept = append(kept, id)
+		keptFor = append(keptFor, turnIDs)
+	})
+	t.Cleanup(func() {
+		chatsvc.EnableForkSnapshots(false)
+		chatsvc.SetTurnArtifactSnapshot(nil)
+	})
+	workspace := gitWorkspace(t)
+	h := newGitHarnessFor(t, nil, workspace, domain.HarnessClaudeCode)
+	completeTurn(t, h, "only", "provider-turn-1")
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
+	mu.Lock()
+	defer mu.Unlock()
+	if len(kept) == 0 || kept[0] != testSession {
+		t.Fatalf("artifacts kept for %v", kept)
+	}
+	// Kept under the turn being started, which a fork of the turn before it reads.
+	if len(keptFor[0]) == 0 || keptFor[0][0] == "" {
+		t.Fatalf("artifacts kept under turns %v, want the turn being started", keptFor[0])
+	}
+}
+
+// An agent that can fork only its latest turn never forks from an older
+// turn's snapshot, so its turns don't wait for one, even with forks on.
+func TestForksDontSnapshotAnAgentThatOnlyForksItsLatestTurn(t *testing.T) {
+	chatsvc.EnableForkSnapshots(true)
+	var mu sync.Mutex
+	artifactSnapshots := 0
+	chatsvc.SetTurnArtifactSnapshot(func(context.Context, domain.SessionID, []string) {
+		mu.Lock()
+		defer mu.Unlock()
+		artifactSnapshots++
+	})
+	t.Cleanup(func() {
+		chatsvc.EnableForkSnapshots(false)
+		chatsvc.SetTurnArtifactSnapshot(nil)
+	})
+	workspace := gitWorkspace(t)
+	h := newGitHarnessFor(t, nil, workspace, domain.HarnessCopilot)
+	completeTurn(t, h, "only", "provider-turn-1")
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
+
+	if refs := gitOutputIn(t, workspace, "for-each-ref", "refs/ao/"); refs != "" {
+		t.Fatalf("snapshot refs = %q, want none", refs)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if artifactSnapshots != 0 {
+		t.Fatalf("artifacts were kept %d times, want none", artifactSnapshots)
+	}
+}
+
+// A standalone agent's plain folder keeps its snapshots in a store outside
+// it, so rolling a turn back restores its files like a git worktree's, and
+// nothing is ever written into the folder but the files themselves.
+func TestRollbackWithFilesRestoresAPlainFolder(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	workspace := filepath.Join(root, "folder")
+	if err := os.MkdirAll(workspace, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	filesnapshot.SetDetachedStores(func(path string) (string, bool) {
+		return filepath.Join(root, "stores", "s.git"), filepath.Clean(path) == workspace
+	})
+	t.Cleanup(func() { filesnapshot.SetDetachedStores(nil) })
+	recorder := newHistoryRecorder()
+	h := newGitHarness(t, recorder, workspace)
+	ctx := context.Background()
+
+	completeTurn(t, h, "first", "provider-turn-1")
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
+	writeWorkspaceFile(t, workspace, "a.txt", "first turn\n")
+	second := completeTurn(t, h, "second", "provider-turn-2")
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 4 })
+	writeWorkspaceFile(t, workspace, "a.txt", "second turn\n")
+	writeWorkspaceFile(t, workspace, "added.txt", "second turn\n")
+
+	preview, err := h.svc.RollbackPreview(ctx, testSession, second)
+	if err != nil {
+		t.Fatalf("RollbackPreview: %v", err)
+	}
+	want := []filesnapshot.Change{
+		{Path: "a.txt", Kind: filesnapshot.ChangeReverted},
+		{Path: "added.txt", Kind: filesnapshot.ChangeRemoved},
+	}
+	if preview.Unavailable != "" || !reflect.DeepEqual(preview.Changes, want) {
+		t.Fatalf("preview = %+v, want restorable %+v", preview, want)
+	}
+	if _, err := h.svc.Rollback(ctx, testSession, second, preview.PlanID); err != nil {
+		t.Fatalf("Rollback: %v", err)
+	}
+	if got := readWorkspaceFile(t, workspace, "a.txt"); got != "first turn\n" {
+		t.Fatalf("a.txt = %q, want the first turn's edit", got)
+	}
+	if _, err := os.Stat(filepath.Join(workspace, "added.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("added.txt survived the rollback: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(workspace, ".git")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("snapshots wrote .git into the plain folder: %v", err)
+	}
 }
