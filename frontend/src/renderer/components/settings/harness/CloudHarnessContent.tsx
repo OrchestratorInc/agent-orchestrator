@@ -6,6 +6,7 @@ import { useCloudCp } from "../../../hooks/useCloudCp";
 import { CLOUD_VERSIONED_HARNESSES, describeCloudHarness, useCloudHarnessVersions } from "../../../hooks/useCloudHarnessVersions";
 import { versionLabel } from "../../../hooks/useHarnessUpdates";
 import { useCloudOffering } from "../../../hooks/useCloudOffering";
+import { CUSTOM_MODEL_ENDPOINTS_FEATURE } from "../../../hooks/useCloudCustomModels";
 import { useCloudOrg } from "../../../hooks/useCloudOrg";
 import { providerConnectionsQueryKey, useProviderConnections } from "../../../hooks/useProviderConnections";
 import { CloudCpError, type CloudCpProviderConnection } from "../../../lib/cloud-cp";
@@ -19,6 +20,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../ui/tabs";
 import { CloudHarnessLoginPanel, type CloudHarness } from "../CloudHarnessLoginPanel";
 import { SettingsRow } from "../SettingsRow";
 import { CloudAgentAccountsPanel } from "./CloudAgentAccountsPanel";
+import { CloudCustomModelsPanel } from "./CloudCustomModelsPanel";
 import { CloudHarnessModelsPanel } from "./CloudHarnessModelsPanel";
 import { FOCUS_HIGHLIGHT_MS, HARNESS_TAB_CLASS, HARNESS_TABS_CLASS, HarnessDetailGroup, HarnessDetailRow, HarnessStatusDot, useWideLayout } from "./harness-ui";
 
@@ -31,12 +33,16 @@ export function CloudHarnessContent({ focusAgentId, search, onDetailChange }: { 
 	const { t } = useTranslation();
 	const { org } = useCloudOrg();
 	const connections = useProviderConnections();
+	// Offered only to an organization whose offering lists custom-model-endpoints; never probed.
+	const { features } = useCloudOffering();
+	const customModels = features.includes(CUSTOM_MODEL_ENDPOINTS_FEATURE);
 	if (!org?.id) return <p className="px-3 py-6 text-center text-sm text-settings-muted">{t("settings.cloudAgents.signIn")}</p>;
 	if (connections.error) return <p className="px-3 py-6 text-sm text-error" role="alert">{String(connections.error)}</p>;
 	if (connections.isPending) return null;
 	return <>
 		{/* Mounted once connections are known, so the layout measures its width on mount. */}
 		<CloudHarnessPages connections={connections.data} focusAgentId={focusAgentId} onDetailChange={onDetailChange} orgId={org.id} search={search} />
+		{customModels ? <div className="mt-3 max-h-[50%] shrink-0 overflow-y-auto border-t border-border px-3 pt-3" data-cloud-custom-models=""><CloudCustomModelsPanel orgId={org.id} /></div> : null}
 		{hasSavedGitHubToken(connections.data) ? <div className="mt-3 shrink-0 border-t border-border px-3 pt-3"><SavedGitHubTokenRow /></div> : null}
 	</>;
 }
