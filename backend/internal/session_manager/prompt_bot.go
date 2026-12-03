@@ -212,7 +212,7 @@ func (m *Manager) botSystemPrompt(ctx context.Context, src SessionSource, id dom
 	var additional []string
 	additional = append(additional, m.aoSkillPointer(chat), m.skillIndexPrompt(ctx, id, chat))
 	if chat && m.computerUseEnabled(ctx) {
-		additional = append(additional, computerUsePrompt(skillassets.Dir(m.dataDir)))
+		additional = append(additional, computerUsePrompt(skillassets.Dir(m.dataDir), m.computerUseRemoteLabel(ctx, id)))
 	}
 	additional = append(additional, macPrivacyPromptFor(chat, desktopOwnedDaemon()), m.artifactPrompt(id, chat))
 	if src.Kind != domain.KindBot && output == domain.RequestedOutputArtifact {

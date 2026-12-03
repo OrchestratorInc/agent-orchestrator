@@ -3677,6 +3677,35 @@ describe("SessionInspector tabs", () => {
     expect(screen.getByTestId("subagents-slot")).toBeInTheDocument();
   });
 
+  it("offers a Computer Use tab after Browser once the session has made a computer-use call", async () => {
+    const respond = commonGetsResponder([], "", [reviewState(1, "needs_review")]);
+    getMock.mockImplementation(async (path: string) =>
+      path === "/api/v1/computer-use/sessions/{sessionId}/timeline"
+        ? { data: { entries: [{ id: "c1", at: "2026-11-16T09:00:00Z", tool: "click", ok: true, screenshots: ["shot.png"] }] } }
+        : respond(path),
+    );
+    renderWithQuery(<SessionInspector session={session([pr(1, "open")])} sideChatView={<div />} />);
+
+    await userEvent.click(await screen.findByRole("tab", { name: "Computer use" }));
+    const tabs = screen.getAllByRole("tab").map((el) => el.textContent?.trim());
+    expect(tabs).toEqual(["Summary", "Files", "Reviews", "Browser", "Computer use", "Side chat"]);
+    expect(screen.getByTestId("computer-use-panel")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Runs on" })).toHaveTextContent("This computer");
+  });
+
+  it("leaves the Computer Use tab out until the session makes a computer-use call", async () => {
+    const respond = commonGetsResponder([], "", []);
+    getMock.mockImplementation(async (path: string) =>
+      path === "/api/v1/computer-use/sessions/{sessionId}/timeline" ? { data: { entries: [] } } : respond(path),
+    );
+    renderWithQuery(<SessionInspector session={session([])} sideChatView={<div />} />);
+
+    await waitFor(() =>
+      expect(getMock.mock.calls.some(([path]) => path === "/api/v1/computer-use/sessions/{sessionId}/timeline")).toBe(true),
+    );
+    expect(screen.queryByRole("tab", { name: "Computer use" })).not.toBeInTheDocument();
+  });
+
   it("keeps a Subagents selection while the chat has not reported its subagents yet", () => {
     mockCommonGets([], "", []);
     const onViewChange = vi.fn();
@@ -7614,6 +7643,32 @@ describe("SessionInspector modular sidebar", () => {
     await userEvent.click(screen.getByRole("button", { name: "Close Reviews" }));
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["Summary"]);
     expect(screen.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("lists Computer use in the New tab launcher with its new-step dot, so a closed tab can come back", async () => {
+    useUiStore.setState({ developerMode: true, modularSidebar: true });
+    const respond = commonGetsResponder([], "", []);
+    getMock.mockImplementation(async (path: string) =>
+      path === "/api/v1/computer-use/sessions/{sessionId}/timeline"
+        ? { data: { entries: [{ id: "c1", at: "2026-11-16T09:00:00Z", tool: "click", ok: true, screenshots: [] }] } }
+        : respond(path),
+    );
+    const worker = session([], { outputType: "pr" });
+    act(() => useUiStore.getState().setComputerUseUnseen(sessionUiKey(worker.id, undefined), true));
+    renderWithQuery(<SessionInspector session={worker} />);
+
+    await userEvent.click(screen.getByTestId("inspector-add-tab"));
+    const item = await screen.findByTestId("inspector-launcher-item-computerUse");
+    expect(item.querySelector(".bg-primary")).not.toBeNull();
+
+    await userEvent.click(item);
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["Summary", "Computer use"]);
+    expect(screen.getByTestId("computer-use-panel")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Close Computer use" }));
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["Summary"]);
+    await userEvent.click(screen.getByTestId("inspector-add-tab"));
+    expect(screen.getByTestId("inspector-launcher-item-computerUse")).toBeInTheDocument();
   });
 
   it("closes the New tab launcher when launcherDismissSignal changes", async () => {

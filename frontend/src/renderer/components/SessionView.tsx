@@ -198,6 +198,9 @@ import { queryShown } from "../lib/dom-selectors";
 import { KeepRecentAlive } from "./KeepRecentAlive";
 import { openComposerModelPicker, toggleComposerDictation } from "../lib/composer-shortcuts";
 import { inspectorIsOpen, useResolvedTheme, useUiStore, type InspectorView } from "../stores/ui-store";
+import { localComputerUseSessionId, pollsComputerUseTimeline, useComputerUseTimeline } from "../hooks/useComputerUseTimeline";
+import { useComputerUseRunsElsewhere } from "../hooks/useComputerUseRunsElsewhere";
+import { useSettings } from "../hooks/useSettings";
 import { newDesktopUiEnabled } from "../lib/new-desktop-ui";
 import { useSideChatTab, useSideChatsAvailable } from "../lib/side-chats";
 import {
@@ -657,6 +660,9 @@ function CloudPausedStatus({ stage }: { stage: "paused" | "paused_by_coder" | "w
 	);
 }
 
+/** Quiet time after which the next computer-use step starts a new run, which opens the inspector. */
+const COMPUTER_USE_RUN_GAP_MS = 2 * 60_000;
+
 // Open requests are numbered across the app's life, not per mounted view: the
 // Artifacts view remembers the last one it acted on per session, and a remote
 // host's session view mounts afresh for each session.
@@ -784,6 +790,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const browserInspectorOpen = useUiStore((state) =>
 		inspectorIsOpen(state.inspectorSessions, uiSessionId) && (state.inspectorSessions[uiSessionId]?.view ?? "summary") === "browser",
 	);
+	const computerUseInspectorOpen = useUiStore((state) =>
+		inspectorIsOpen(state.inspectorSessions, uiSessionId) && (state.inspectorSessions[uiSessionId]?.view ?? "summary") === "computerUse",
+	);
 	// Quick Details shows only while the inspector is closed. One derived flag,
 	// so an inspector toggle without Quick Details never re-renders this view.
 	const quickDetailsShown = useUiStore((state) =>
@@ -813,6 +822,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const initializeInspectorSession = useUiStore((state) => state.initializeInspectorSession);
 	const setBrowserContentRevealed = useUiStore((state) => state.setBrowserContentRevealed);
 	const setBrowserUnseen = useUiStore((state) => state.setBrowserUnseen);
+	const setComputerUseUnseen = useUiStore((state) => state.setComputerUseUnseen);
 	const setArtifactsUnseen = useUiStore((state) => state.setArtifactsUnseen);
 	const { daemonStatus } = useShell();
 	const resumeStatus = useSessionInterfaceTransitionStatus(canResumeAgent(session) ? session?.id : undefined, hostId);
@@ -2806,12 +2816,18 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				return;
 			}
 			if (resolved?.kind === "artifact" && await revealResolvedArtifact(resolved.path)) return;
-			// Outside the session, or the daemon could not say. Nothing shows the
-			// path belongs here, so open it as written and let the file pane say
-			// so, rather than a workspace file that happens to share its name.
+			if (resolved?.kind === "outside") {
+				// The Files panel serves only the worktree, so a tab could only say it
+				// cannot open this. Say that without leaving a dead tab behind.
+				showGlobalToast(t("files.error.outsideWorkspace"), reference);
+				return;
+			}
+			// The daemon could not say. Nothing shows the path belongs here, so open
+			// it as written and let the file pane say so, rather than a workspace
+			// file that happens to share its name.
 			openCenterFile(reference, options);
 		},
-		[fetchWorkspaceFiles, hostId, openCenterFile, revealResolvedArtifact, sessionId],
+		[fetchWorkspaceFiles, hostId, openCenterFile, revealResolvedArtifact, sessionId, showGlobalToast, t],
 	);
 
 	const handleOpenFiles = useCallback(() => {
@@ -3127,6 +3143,84 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		},
 		[hostId, navigate, queryClient, session, terminateSession, workspaces],
 	);
+
+	// Computer use: each run of calls that starts while this session is on
+	// screen (its first step, or one after COMPUTER_USE_RUN_GAP_MS of quiet)
+	// opens the inspector on its tab. Later steps of the same run only badge it
+	// while it is not visible, so a user who closed it mid-run stays closed.
+	const computerUseSessionId = localComputerUseSessionId(session, hostId);
+	const { settings: computerUseSettings } = useSettings(undefined, computerUseSessionId !== undefined);
+	// Calls also come while computer use runs on another computer, even with it
+	// off here or no Cua Driver on this one.
+	const computerUseRunsElsewhere = useComputerUseRunsElsewhere(computerUseSessionId !== undefined);
+	const computerUseTimeline = useComputerUseTimeline(computerUseSessionId, {
+		live: pollsComputerUseTimeline(session, computerUseSettings?.computerUse === true || computerUseRunsElsewhere),
+		open: computerUseInspectorOpen,
+	});
+	const latestComputerUseStep = computerUseTimeline.data?.at(-1)?.id ?? null;
+	// One visit to this session: steps made before it came on screen are
+	// history; steps made after are news, even when they land in the visit's
+	// first read. Reset on every session switch, before any read is checked.
+	// lastAt is the newest step's time this visit has read, so a run's next
+	// step is not taken for a run start once the window drops the step before it.
+	const computerUseVisitRef = useRef<{ sessionId: string; enteredAt: number; seen: string | null; lastAt: number | null } | null>(
+		null,
+	);
+	useEffect(() => {
+		computerUseVisitRef.current = { sessionId: uiSessionId, enteredAt: Date.now(), seen: null, lastAt: null };
+	}, [uiSessionId]);
+	useEffect(() => {
+		if (!hasInspector || !computerUseTimeline.isSuccess) return;
+		const visit = computerUseVisitRef.current;
+		if (!visit || visit.sessionId !== uiSessionId || latestComputerUseStep === visit.seen) return;
+		const previousSeen = visit.seen;
+		visit.seen = latestComputerUseStep;
+		const entries = computerUseTimeline.data ?? [];
+		const latest = entries.at(-1);
+		const previousAt = visit.lastAt;
+		visit.lastAt = latest ? Date.parse(latest.at) : previousAt;
+		if (!latest || Date.parse(latest.at) < visit.enteredAt || terminated) return;
+		// The steps that are news: after the last one seen, made on this visit.
+		const seenIndex = previousSeen === null ? -1 : entries.findIndex((entry) => entry.id === previousSeen);
+		const fresh = entries
+			.map((entry, index) => ({ entry, index }))
+			.filter(({ entry, index }) => index > seenIndex && Date.parse(entry.at) >= visit.enteredAt);
+		// A run starts with a step that has no step before it, or only one
+		// longer ago than the gap. The window's first step falls back to the
+		// newest step an earlier read showed.
+		const runStarted = fresh.some(({ entry, index }) => {
+			const beforeAt = index > 0 ? Date.parse(entries[index - 1].at) : previousAt;
+			return beforeAt === null || Date.parse(entry.at) - beforeAt >= COMPUTER_USE_RUN_GAP_MS;
+		});
+		if (runStarted) {
+			setComputerUseUnseen(uiSessionId, false);
+			// A maximized Browser or Files would hide the tab it opens.
+			setBrowserPopOutState({ sessionId, phase: "docked" });
+			setFilesPoppedOut(false);
+			transitionInspectorView("computerUse");
+			setInspectorOpenForSession(uiSessionId, true);
+			return;
+		}
+		const inspector = useUiStore.getState().inspectorSessions;
+		if (!(inspectorIsOpen(inspector, uiSessionId) && inspector[uiSessionId]?.view === "computerUse")) {
+			setComputerUseUnseen(uiSessionId, true);
+		}
+	}, [
+		computerUseTimeline.data,
+		computerUseTimeline.isSuccess,
+		hasInspector,
+		latestComputerUseStep,
+		sessionId,
+		setComputerUseUnseen,
+		setInspectorOpenForSession,
+		terminated,
+		transitionInspectorView,
+		uiSessionId,
+	]);
+	// Reopening the inspector while parked on Computer Use also clears its badge.
+	useEffect(() => {
+		if (hasInspector && computerUseInspectorOpen) setComputerUseUnseen(uiSessionId, false);
+	}, [computerUseInspectorOpen, hasInspector, setComputerUseUnseen, uiSessionId]);
 
 	const handleToggleInspector = useCallback(() => {
 		if (browserOnly && inspectorView === "browser") setBrowserContentRevealed(uiSessionId, true);
