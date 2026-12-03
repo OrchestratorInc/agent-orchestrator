@@ -88,7 +88,11 @@ func TestStaleQueuedNudgeIsDroppedInsteadOfDelivered(t *testing.T) {
 		ports.ChatUserMessage{Text: "failing CI feedback", ClientMessageID: "pr-nudge:live", Origin: domain.MessageOriginAutomation},
 	)
 	finishRunningTurn(h)
-	snapshot := h.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return len(h.conv.sentTexts()) == 2 })
+	// The returned snapshot itself must show the cancellation: one loaded just
+	// before the cancel committed would still list the stale row.
+	snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(h.conv.sentTexts()) == 2 && !inTranscript(s, "pr-nudge:stale")
+	})
 	delivered := h.conv.sentTexts()[1]
 	if strings.Contains(delivered, "resolved thread feedback") {
 		t.Fatalf("a nudge that no longer applies reached the agent: %q", delivered)
