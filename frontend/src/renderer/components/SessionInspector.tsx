@@ -279,7 +279,14 @@ export const SessionInspector = memo(function SessionInspector({
 	const [internalOpenTabs, setInternalOpenTabs] = useState<InspectorView[]>(["summary"]);
 	const [newTabOpen, setNewTabOpen] = useState(false);
 	// The last tab was closed and the New tab page stands in for it, alone.
-	const [tabsCleared, setTabsCleared] = useState(false);
+	const [tabsCleared, setTabsClearedState] = useState(false);
+	// Mirrored in a ref: a pick from the page closes the New tab right after
+	// opening its tab, in the same event, before state has re-rendered.
+	const tabsClearedRef = useRef(false);
+	const setTabsCleared = useCallback((next: boolean) => {
+		tabsClearedRef.current = next;
+		setTabsClearedState(next);
+	}, []);
 	const [launcherOpen, setLauncherOpen] = useState(false);
 	const [browserTopbarHost, setBrowserTopbarHost] = useState<HTMLDivElement | null>(null);
 	const [filesTopbarHost, setFilesTopbarHost] = useState<HTMLDivElement | null>(null);
@@ -331,14 +338,14 @@ export const SessionInspector = memo(function SessionInspector({
 		setNewTabOpen(false);
 		setTabsCleared(false);
 		updateLauncherOpen(false);
-	}, [modularSidebar, uiSessionId, updateLauncherOpen]);
+	}, [modularSidebar, setTabsCleared, uiSessionId, updateLauncherOpen]);
 	useEffect(() => {
 		if (!isInspectorVisible) {
 			setNewTabOpen(false);
 			setTabsCleared(false);
 			updateLauncherOpen(false);
 		}
-	}, [isInspectorVisible, updateLauncherOpen]);
+	}, [isInspectorVisible, setTabsCleared, updateLauncherOpen]);
 	// An explicit reveal closes the launcher: a newly requested view, each new
 	// artifact link (its key covers the already-selected panel), or a shortcut.
 	// Data refreshes leave it open, including the availability fallback below,
@@ -359,7 +366,7 @@ export const SessionInspector = memo(function SessionInspector({
 		setNewTabOpen(false);
 		setTabsCleared(false);
 		updateLauncherOpen(false);
-	}, [revealSignalKey, updateLauncherOpen, viewProp]);
+	}, [revealSignalKey, setTabsCleared, updateLauncherOpen, viewProp]);
 	const inspectorQueryClient = useQueryClient();
 	// Computer use runs on this machine only, so only a local session has a
 	// timeline. The tab appears once the session has made a call.
@@ -414,7 +421,7 @@ export const SessionInspector = memo(function SessionInspector({
 		onViewChange?.(next);
 		if (next === "files") onOpenFiles?.();
 		if (next !== "artifacts" && artifactRequest) setSettledArtifactRequestKey(artifactRequest.key);
-	}, [artifactRequest, onOpenFiles, onViewChange, openInspectorTab, uiSessionId, updateLauncherOpen]);
+	}, [artifactRequest, onOpenFiles, onViewChange, openInspectorTab, setTabsCleared, uiSessionId, updateLauncherOpen]);
 	const openReviews = useCallback(() => setView("reviews"), [setView]);
 	const openFilesView = useCallback(() => setView("files"), [setView]);
 	// A persisted/controlled Reviews selection can outlive the last reviewable PR.
@@ -541,15 +548,15 @@ export const SessionInspector = memo(function SessionInspector({
 			setInternalView(nextView);
 			onViewChange?.(nextView);
 		}
-	}, [closeInspectorTab, modularSidebar, onViewChange, openTabIds, uiSessionId, updateLauncherOpen, view]);
+	}, [closeInspectorTab, modularSidebar, onViewChange, openTabIds, setTabsCleared, uiSessionId, updateLauncherOpen, view]);
 	// The New tab page standing alone is the last tab: closing it closes the sidebar.
 	const handleNewTabOpenChange = useCallback((open: boolean) => {
 		setNewTabOpen(open);
-		if (open || !tabsCleared) return;
+		if (open || !tabsClearedRef.current) return;
 		setTabsCleared(false);
 		updateLauncherOpen(false);
 		if (uiSessionId) useUiStore.getState().setInspectorOpen(uiSessionId, false);
-	}, [tabsCleared, uiSessionId, updateLauncherOpen]);
+	}, [setTabsCleared, uiSessionId, updateLauncherOpen]);
 	const handleReorderTabs = useCallback((orderedVisible: InspectorView[]) => {
 		setInternalOpenTabs((prev) => mergeVisibleInspectorTabOrder(prev, orderedVisible));
 		if (uiSessionId) reorderInspectorTabs(uiSessionId, orderedVisible);

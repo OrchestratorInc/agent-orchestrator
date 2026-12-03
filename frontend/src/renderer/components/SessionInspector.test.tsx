@@ -7676,9 +7676,15 @@ describe("SessionInspector modular sidebar", () => {
     expect(screen.getByTestId("inspector-launcher-item-summary")).toBeInTheDocument();
     expect(useUiStore.getState().inspectorSessions[key]?.isOpen).toBe(true);
 
-    // Picking from the page opens that tab in its place.
+    // Picking from the page opens that tab in its place, with the sidebar still open.
+    await userEvent.click(screen.getByTestId("inspector-launcher-item-summary"));
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["Summary"]);
+    expect(useUiStore.getState().inspectorSessions[key]?.isOpen).toBe(true);
+    await userEvent.click(screen.getByTestId("inspector-add-tab"));
     await userEvent.click(screen.getByTestId("inspector-launcher-item-files"));
+    await userEvent.click(screen.getByRole("button", { name: "Close Summary" }));
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["Files"]);
+    expect(useUiStore.getState().inspectorSessions[key]?.isOpen).toBe(true);
 
     await userEvent.click(screen.getByRole("button", { name: "Close Files" }));
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["New tab"]);

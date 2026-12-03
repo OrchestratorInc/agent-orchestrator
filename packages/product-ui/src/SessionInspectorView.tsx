@@ -713,9 +713,10 @@ export function SessionInspectorShellView({
 									data-testid={`inspector-launcher-item-${item.id}`}
 									key={item.id}
 									onClick={() => {
-										closeNewTab();
+										// Open first: closing the New tab when it stands alone closes the sidebar.
 										if (onOpenLauncherTab) onOpenLauncherTab(item.id);
 										else onViewChange(item.id);
+										closeNewTab();
 									}}
 									type="button"
 								>
