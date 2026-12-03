@@ -235,9 +235,23 @@ func TestReviewPromptReadinessWaitsForReviewerAgent(t *testing.T) {
 	}
 	// 2.4.1 places the composer in the middle of the home screen, with the
 	// version on the bottom row, unlike a resumed conversation.
-	centered := "  ┃  Ao-Review-W1 · Test model\n  ╹▀▀▀▀▀" + strings.Repeat("\n", 18) + "  2.4.1"
-	if !hints.MatchRenderedScreen("review-w1", centered) {
-		t.Fatal("centered fresh reviewer footer was not recognized")
+	centeredPrompt := "  ┃  Ao-Review-W1 · Test model\n  ╹▀▀▀▀▀" + strings.Repeat("\n", 18)
+	centered := centeredPrompt + "  2.4.1"
+	for _, tc := range []struct {
+		name, bottomRow string
+		want            bool
+	}{
+		{name: "version only", bottomRow: "  2.4.1", want: true},
+		{name: "MCP connected", bottomRow: "  ⊙ 1 MCP /mcps                      2.4.1", want: true},
+		{name: "MCP failed", bottomRow: "  ⊙ 1 MCP failed /mcps               2.4.1", want: true},
+		{name: "unrelated version suffix", bottomRow: "  Settings                         2.4.1"},
+		{name: "MCP status without version", bottomRow: "  ⊙ 1 MCP /mcps"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := hints.MatchRenderedScreen("review-w1", centeredPrompt+tc.bottomRow); got != tc.want {
+				t.Fatalf("centered prompt with bottom row %q ready = %t, want %t", tc.bottomRow, got, tc.want)
+			}
+		})
 	}
 	if hints.MatchRenderedScreen("review-w1", centered+"\n  ┃  Build · Test model\n  ╹▀▀▀▀▀") {
 		t.Fatal("older reviewer box hid the currently selected agent")

@@ -115,9 +115,10 @@ func (r *Reviewer) ReviewPromptReadinessHints(ctx context.Context) (ports.Prompt
 	}, nil
 }
 
-// The centered home layout shows the OpenCode release on its bottom row.
-// Do not accept an old prompt above unrelated rendered UI.
-var reviewerHomeVersion = regexp.MustCompile(`^v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$`)
+// The centered home layout shows the OpenCode release on its bottom row,
+// optionally alongside MCP status. Keep the row anchored so an unrelated
+// screen ending in a version does not make an old reviewer prompt ready.
+var reviewerHomeFooter = regexp.MustCompile(`^(?:⊙[ \t]+\d+[ \t]+MCP(?:[ \t]+failed)?[ \t]+/mcps[ \t]+)?v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$`)
 
 // matchReviewerFooter recognizes the actual prompt metadata row, which sits
 // immediately above the bottom edge of the prompt box. A previous turn's
@@ -131,7 +132,7 @@ func matchReviewerFooter(reviewerID, screen string) bool {
 		if !strings.HasPrefix(edge, "╹▀") {
 			continue
 		}
-		if i < len(lines)-8 && !reviewerHomeVersion.MatchString(strings.TrimSpace(lines[len(lines)-1])) {
+		if i < len(lines)-8 && !reviewerHomeFooter.MatchString(strings.TrimSpace(lines[len(lines)-1])) {
 			return false
 		}
 		row := strings.TrimLeft(lines[i-1], " \t")
