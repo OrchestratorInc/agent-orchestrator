@@ -1,8 +1,7 @@
 // Picking elements inside canvas frames and handing comments to the agent.
 //
-// Picking goes through the render bootstrap every frame's page runs, the same
-// one an HTML artifact runs, with the artifact comments' rules for what is
-// pickable (render_bootstrap.js, ao/commentProbe). Comments go to the agent as
+// Picking reads the frame's page, drawn in the app (canvas-frame-document.ts),
+// with the artifact comments' rules for what is pickable. Comments go to the agent as
 // one artifact comment batch on the "Design canvas" (artifact-comment-batch),
 // so the agent reads them, and the chat reads them back, the way it does
 // comments on an artifact.

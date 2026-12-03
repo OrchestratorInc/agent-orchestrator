@@ -20,7 +20,7 @@ import {
 } from "../hooks/useSessionCanvas";
 import { CanvasDesignBar, type DesignChange } from "./CanvasDesignBar";
 import { applyDesignEdit, type DesignEdit, mergeDesignEdits } from "../lib/canvas-design";
-import { describeElement, type DesignStyle, type PickedElement, readPickedElement } from "../lib/canvas-comments";
+import { describeElement, type PickedElement, readPickedElement } from "../lib/canvas-comments";
 import { applyFrameDesign, describeFrameElement, frameBody, frameElementAt, frameElementAtPoint, renderFrameDocument } from "../lib/canvas-frame-document";
 import { apiClient, apiErrorMessage } from "../lib/api-client";
 import { wheelZoomFactor } from "../lib/artifact-zoom";
@@ -295,33 +295,33 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 		setDraft((current) => (current && !next.has(current.frameId) ? null : current));
 	}, [frames]);
 
-	// Asking a frame's page what is under a point (ao/commentProbe), or
-	// previewing a style or text edit on one element (ao/designApply). Frames
-	// are drawn in this page (canvas-frame-document.ts), so this reads their
-	// DOM directly, answering in the shape the render bootstrap used to.
-	const frameRequest = useCallback((frameId: string, method: "ao/commentProbe" | "ao/designApply", params: Record<string, unknown>): Promise<unknown> => {
+	// Frames are drawn in this page (canvas-frame-document.ts), so picking and
+	// design previews read and change their DOM directly. Both answer with the
+	// element as it is now, in the shape readPickedElement reads.
+	const frameParts = useCallback((frameId: string) => {
 		const host = viewportRef.current?.querySelector<HTMLElement>(`[data-canvas-frame="${CSS.escape(frameId)}"] [data-canvas-frame-host]`);
 		const frame = framesRef.current.find((entry) => entry.id === frameId);
 		const body = host ? frameBody(host) : null;
-		if (!host || !body || !frame) return Promise.resolve(null);
-		if (method === "ao/commentProbe") {
-			const { x, y } = params;
-			if (typeof x !== "number" || typeof y !== "number" || !Number.isFinite(x) || !Number.isFinite(y)) return Promise.resolve(null);
-			const hit = frameElementAtPoint(host, frame.width, x, y);
-			return Promise.resolve(hit ? describeFrameElement(hit, body, host, frame.width) : {});
-		}
-		const element = typeof params.path === "string" ? frameElementAt(body, params.path) : null;
-		if (!element) return Promise.resolve({});
-		applyFrameDesign(element, (params.style ?? {}) as DesignStyle, typeof params.text === "string" ? params.text : undefined);
-		return Promise.resolve(describeFrameElement(element, body, host, frame.width));
+		return host && body && frame ? { host, body, width: frame.width } : null;
 	}, []);
-	const probeAt = useCallback(
-		(frameId: string, point: Point) => frameRequest(frameId, "ao/commentProbe", { x: point.x, y: point.y }).then(readPickedElement),
-		[frameRequest],
-	);
+	// What is under a point in a frame, by the artifact comments' rules for what is pickable.
+	const probeAt = useCallback(async (frameId: string, point: Point): Promise<PickedElement | null> => {
+		const parts = frameParts(frameId);
+		if (!parts || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return null;
+		const hit = frameElementAtPoint(parts.host, parts.width, point.x, point.y);
+		return hit ? readPickedElement(describeFrameElement(hit, parts.body, parts.host, parts.width)) : null;
+	}, [frameParts]);
+	// A style or text edit previewed on one element of a frame, found by its path.
+	const previewDesign = useCallback((frameId: string, edit: DesignEdit): PickedElement | null => {
+		const parts = frameParts(frameId);
+		const element = parts ? frameElementAt(parts.body, edit.path) : null;
+		if (!parts || !element) return null;
+		applyFrameDesign(element, edit.style, edit.text);
+		return readPickedElement(describeFrameElement(element, parts.body, parts.host, parts.width));
+	}, [frameParts]);
 
 	// Design edits on the selected element: previewed in its page at once
-	// (ao/designApply) and saved into the frame's source shortly after the last
+	// (previewDesign) and saved into the frame's source shortly after the last
 	// change, one save at a time. The save rewrites the frame, which keeps its
 	// selection (keepMarks, above).
 	const selectedMarkRef = useRef(selectedMark);
@@ -361,19 +361,17 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 		const mark = selectedMarkRef.current;
 		if (!mark) return;
 		const edit: DesignEdit = { path: mark.element.selector, tag: mark.element.tag, style: change.style ?? {}, text: change.text };
-		void frameRequest(mark.frameId, "ao/designApply", { path: edit.path, style: edit.style, ...(edit.text === undefined ? {} : { text: edit.text }) })
-			.then(readPickedElement)
-			.then((element) => {
-				if (!element) return;
-				setSelectedMark((current) => (current && current.frameId === mark.frameId && current.element.selector === element.selector ? { frameId: mark.frameId, element } : current));
-			});
+		const element = previewDesign(mark.frameId, edit);
+		if (element) {
+			setSelectedMark((current) => (current && current.frameId === mark.frameId && current.element.selector === element.selector ? { frameId: mark.frameId, element } : current));
+		}
 		// Another element's edit is saved first, then this one waits for the next pause.
 		const pending = pendingDesign.current;
 		if (pending && (pending.frameId !== mark.frameId || pending.edit.path !== edit.path)) flushDesign();
 		pendingDesign.current = { frameId: mark.frameId, edit: mergeDesignEdits(pendingDesign.current?.edit ?? null, edit) };
 		clearTimeout(designTimer.current);
 		designTimer.current = setTimeout(flushDesign, DESIGN_SAVE_MS);
-	}, [flushDesign, frameRequest]);
+	}, [flushDesign, previewDesign]);
 
 	/** A screen point as a point on a frame's page, in its own pixels. */
 	const framePoint = useCallback((frameId: string, clientX: number, clientY: number): Point | null => {

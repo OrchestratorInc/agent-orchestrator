@@ -1,5 +1,5 @@
 // Direct design edits on a canvas frame: a style or text change on one element,
-// previewed in the live page by its render bootstrap (ao/designApply) and saved
+// previewed on the frame drawn in the app (canvas-frame-document.ts) and saved
 // by the app into the frame's source here, with no agent turn.
 import { DESIGN_PROPS, type DesignStyle } from "./canvas-comments";
 
@@ -20,7 +20,7 @@ export const DESIGN_WEIGHTS = ["300", "400", "500", "600", "700", "800", "900"] 
 
 /**
  * The element at a comments path (body>main:1>h1:1) in a parsed page, found
- * the way the bootstrap finds it (render_bootstrap.js atPath), or null.
+ * the way the canvas finds it on screen (canvas-frame-document.ts frameElementAt), or null.
  */
 export function elementAtPath(doc: Document, path: string): Element | null {
 	const steps = path.split(">");
