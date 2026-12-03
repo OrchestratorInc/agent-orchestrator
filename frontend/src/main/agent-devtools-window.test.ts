@@ -77,6 +77,19 @@ describe("agent DevTools window", () => {
 		expect(devtools.close(VIEWER, other)).toBe(false);
 	});
 
+	it("tells its listeners when a window closes, however it closed", () => {
+		const { devtools, windows } = setup();
+		const closed = vi.fn();
+		devtools.onClosed(closed);
+		devtools.open(VIEWER, PAGE);
+		devtools.open(VIEWER, "FEDCBA9876543210FEDCBA9876543210");
+		windows[0]?.close();
+		expect(closed).toHaveBeenCalledTimes(1);
+		expect(devtools.isOpen(VIEWER, PAGE)).toBe(false);
+		devtools.closeAll();
+		expect(closed).toHaveBeenCalledTimes(2);
+	});
+
 	it("falls back to the remote browser's front end when the built-in one does not load", () => {
 		const { devtools, windows } = setup();
 		devtools.open(VIEWER, PAGE);

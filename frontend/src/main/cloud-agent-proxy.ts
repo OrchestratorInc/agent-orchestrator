@@ -103,7 +103,9 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 	const start = async (key: Buffer): Promise<Running> => {
 		const hosts = new Map<string, Target>();
 		const sockets = new Set<TLSSocket>();
-		const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 256 * 1024 * 1024 });
+		const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false });
+		// DevTools sends large messages (heap snapshots, traces): no size cap.
+		const devtoolsWss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 0 });
 		let port = 0;
 
 		// The registered session a request is for, the viewer's own origin, and
@@ -190,8 +192,10 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 			if (!token || socket.destroyed) return void socket.destroy();
 			const url = cpUrl(found.target, found.tail, found.search);
 			url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-			// DevTools sends large messages (heap snapshots, traces): no size cap.
-			const upstream = new WebSocket(url, { headers: { authorization: `Bearer ${token}` }, perMessageDeflate: false, handshakeTimeout: 8_000, maxPayload: 0 });
+			const upstream = new WebSocket(url, {
+				headers: { authorization: `Bearer ${token}` }, perMessageDeflate: false, handshakeTimeout: 8_000,
+				...(found.tail === "ws/cdp" ? {} : { maxPayload: 0 }),
+			});
 			let client: WebSocket | undefined;
 			// Unheard, a socket error would crash the main process; "close" follows it.
 			upstream.on("error", (error: Error) => warn(`control plane socket failed (${error.message})`));
@@ -201,7 +205,7 @@ export function createCloudAgentProxy(getDataDir: () => string, controlPlaneUrl?
 			upstream.once("open", () => {
 				socket.off("close", abandon);
 				if (socket.destroyed) return void upstream.terminate();
-				wss.handleUpgrade(req, socket, head, (accepted) => {
+				(found.tail === "ws/cdp" ? wss : devtoolsWss).handleUpgrade(req, socket, head, (accepted) => {
 					client = accepted;
 					accepted.on("error", () => undefined);
 					accepted.on("message", (data, isBinary) => upstream.send(data, { binary: isBinary }));

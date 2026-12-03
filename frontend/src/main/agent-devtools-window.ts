@@ -41,6 +41,8 @@ export type AgentDevTools = {
 	toggle: (viewerUrl: string, page: string | undefined, title?: string) => boolean;
 	isOpen: (viewerUrl: string, page: string | undefined) => boolean;
 	closeAll: () => void;
+	/** Calls listener when one of its windows closes, however it closed. */
+	onClosed: (listener: () => void) => void;
 };
 
 /** The socket address (host:port/path) and front-end URLs for one page, or null. */
@@ -64,6 +66,7 @@ export function agentDevToolsUrls(viewerUrl: string, page: string | undefined): 
 
 export function createAgentDevTools(deps: AgentDevToolsDeps): AgentDevTools {
 	const windows = new Map<string, WindowLike>();
+	const closedListeners: (() => void)[] = [];
 
 	const live = (key: string): WindowLike | undefined => {
 		const window = windows.get(key);
@@ -95,6 +98,7 @@ export function createAgentDevTools(deps: AgentDevToolsDeps): AgentDevTools {
 		windows.set(urls.key, window);
 		window.on("closed", () => {
 			if (windows.get(urls.key) === window) windows.delete(urls.key);
+			for (const listener of closedListeners) listener();
 		});
 		// It stays on its front end: links it shows open nowhere.
 		window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
@@ -125,6 +129,7 @@ export function createAgentDevTools(deps: AgentDevToolsDeps): AgentDevTools {
 			const urls = agentDevToolsUrls(viewerUrl, page);
 			return !!urls && !!live(urls.key);
 		},
+		onClosed: (listener) => void closedListeners.push(listener),
 		closeAll: () => {
 			for (const window of windows.values()) if (!window.isDestroyed()) window.close();
 			windows.clear();

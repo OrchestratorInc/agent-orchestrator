@@ -354,6 +354,10 @@ export type BrowserViewHostOptions = {
     open: (viewerUrl: string, page: string | undefined, title?: string) => boolean;
     toggle: (viewerUrl: string, page: string | undefined, title?: string) => boolean;
     close: (viewerUrl: string, page: string | undefined) => boolean;
+    isOpen: (viewerUrl: string, page: string | undefined) => boolean;
+    closeAll: () => void;
+    /** Called when one of its windows closes, however it closed. */
+    onClosed: (listener: () => void) => void;
   };
   mainWindow: BrowserWindowLike;
   shellWebContents?: WebContents;
