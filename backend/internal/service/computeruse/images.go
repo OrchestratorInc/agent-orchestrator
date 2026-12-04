@@ -85,6 +85,51 @@ func (s imageStore) prune(dir string) {
 	}
 }
 
+// remoteScopesFolder holds other computers' screenshot folders, apart from
+// this computer's sessions: it starts with "_", which no session ID may, so
+// expiring them can never reach a session's folder.
+const remoteScopesFolder = "_remote"
+
+// remoteScope returns the folder for another computer's calls, named by
+// remoteScope(), creating it.
+func (s imageStore) remoteScope(name string) (string, error) {
+	return imageStore{root: filepath.Join(s.root, remoteScopesFolder)}.scope(name)
+}
+
+// expireRemoteScopes removes other computers' screenshot folders whose newest
+// file is older than cutoff. Best effort.
+func (s imageStore) expireRemoteScopes(cutoff time.Time) {
+	root := filepath.Join(s.root, remoteScopesFolder)
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		dir := filepath.Join(root, entry.Name())
+		if newestFile(dir).Before(cutoff) {
+			_ = os.RemoveAll(dir)
+		}
+	}
+}
+
+// newestFile is when dir or a file in it last changed.
+func newestFile(dir string) time.Time {
+	newest := time.Time{}
+	if info, err := os.Stat(dir); err == nil {
+		newest = info.ModTime()
+	}
+	entries, _ := os.ReadDir(dir)
+	for _, entry := range entries {
+		if info, err := entry.Info(); err == nil && info.ModTime().After(newest) {
+			newest = info.ModTime()
+		}
+	}
+	return newest
+}
+
 // dropImageFiles removes click's debug_image_out from a call, and it and
 // screenshot_out_file from each of its steps, so no image the driver writes
 // lands outside AO's folder. run_steps takes a get_window_state step as its
