@@ -92,6 +92,25 @@ describe("cloud funnel event allowlist", () => {
 		}
 	});
 
+	it("keeps the website first touch on the visit link event, and sets it once on the person", async () => {
+		const event = "ao.renderer.cloud_web_visitor_link_requested";
+		const visitor = "019a3f5e-8c2b-7d41-b6f0-3e2d1c0b9a87";
+		const firstTouch = { first_touch_source: "search", first_touch_referring_domain: "www.google.com", first_touch_date: "2026-11-30" };
+		expect(
+			await sanitizeRendererProperties(event, {
+				website_distinct_id: visitor,
+				...firstTouch,
+				first_touch_campaign: "a@b.c",
+				first_touch_other: "x",
+				$set_once: { email: "a@b.c" },
+				$set: { first_touch_source: "x" },
+			}),
+		).toEqual({ website_distinct_id: visitor, ...firstTouch, $set_once: firstTouch });
+		// Never without the visitor id it describes.
+		expect(await sanitizeRendererProperties(event, { website_distinct_id: "has space", ...firstTouch })).toEqual({});
+		expect(await sanitizeRendererProperties(event, firstTouch)).toEqual({});
+	});
+
 	it("tags every event and exception with the hashed cloud org, kind and billing mode", async () => {
 		setCloudTelemetryContext({ orgId: "22222222-2222-2222-2222-222222222222", orgKind: "b2c", billingMode: "self_serve" });
 		// The org id is hashed asynchronously; under a loaded suite one tick is not enough.

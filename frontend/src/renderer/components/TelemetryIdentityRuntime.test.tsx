@@ -214,12 +214,13 @@ describe("TelemetryIdentityRuntime", () => {
 			await act(async () => { notify(pending ? (pending as { account: unknown }).account : null); });
 		};
 
-		await notifyWith({ account: account("workos"), signIn: { webDistinctId: "019a3f5e-8c2b" } });
+		const firstTouch = { first_touch_source: "x", first_touch_date: "2026-11-30" };
+		await notifyWith({ account: account("workos"), signIn: { webDistinctId: "019a3f5e-8c2b", webFirstTouch: firstTouch } });
 		await notifyWith(null);
 		await notifyWith({ account: account("local"), signIn: { webDistinctId: "019a3f5e-8c2b" } });
 		expect(hooks.noteCloudSignInWebVisitor.mock.calls).toEqual([
-			["user_01H", "019a3f5e-8c2b"],
-			[null, "019a3f5e-8c2b"],
+			["user_01H", "019a3f5e-8c2b", firstTouch],
+			[null, "019a3f5e-8c2b", undefined],
 		]);
 		// Each completed sign-in is reported to the sign-in count too, once.
 		expect(hooks.noteCloudSignInCompleted.mock.calls).toEqual([[account("workos")], [account("local")]]);
@@ -235,6 +236,6 @@ describe("TelemetryIdentityRuntime", () => {
 		hooks.session = account("workos");
 		render(<TelemetryIdentityRuntime />);
 		await act(async () => {});
-		expect(hooks.noteCloudSignInWebVisitor.mock.calls).toEqual([["user_01H", "019a3f5e-8c2b"]]);
+		expect(hooks.noteCloudSignInWebVisitor.mock.calls).toEqual([["user_01H", "019a3f5e-8c2b", undefined]]);
 	});
 });

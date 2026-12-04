@@ -19,7 +19,7 @@ import { ORCHESTRATOR_SPAWN_SOURCES } from "./orchestrator-spawn-sources";
 import { IMPORTABLE_AGENTS } from "./session-import-agents";
 import { TOPBAR_ACTIONS, TOPBAR_VIEWS } from "./topbar-actions";
 import { isUiUsageEvent, sanitizeUiUsageProperties } from "./ui-usage-registry";
-import { isWebDistinctId } from "../../shared/cloud-account";
+import { isWebDistinctId, pickWebFirstTouch, type WebFirstTouch } from "../../shared/cloud-account";
 import { DEFAULT_POSTHOG_HOST, DEFAULT_POSTHOG_PROJECT_KEY } from "../../shared/posthog-config";
 import { EDITOR_IDS } from "../../shared/editor-handoff";
 import { cloudPlan as cloudPlanValue, isPaidCloudPlan, type CloudPlan } from "../../shared/cloud-plan";
@@ -436,10 +436,11 @@ export async function identifyCloudUser(user: { id: string; email: string }): Pr
 
 // A website visit to link to the account a sign-in just completed. The
 // orchestrator.inc return page adds the visitor's website PostHog id only for
-// visitors who accepted analytics there, and main hands it over once, with that
-// sign-in's notification. Held in memory only, and spent by the first identify
-// of that account, or at once when the account is already identified.
-let pendingWebVisitor: { userId: string; webDistinctId: string } | null = null;
+// visitors who accepted analytics there, with that visit's first touch, and
+// main hands them over once, with that sign-in's notification. Held in memory
+// only, and spent by the first identify of that account, or at once when the
+// account is already identified.
+let pendingWebVisitor: { userId: string; webDistinctId: string; firstTouch?: WebFirstTouch } | null = null;
 // alias() queues $create_alias; PostHog can still refuse the merge (the
 // website id already belongs to an identified person), so this records that
 // the link was asked for, not that it happened.
@@ -447,17 +448,25 @@ const WEB_VISITOR_LINK_REQUESTED_EVENT = "ao.renderer.cloud_web_visitor_link_req
 
 /**
  * Notes a cloud session notification: the signed-in WorkOS user (null when
- * signed out or local) and the website visitor id a new sign-in carried. Another
- * account or a sign-out drops a visit not yet linked; a token refresh of the
- * same account keeps it.
+ * signed out or local) and the website visitor id a new sign-in carried, with
+ * that visit's first touch. Another account or a sign-out drops a visit not yet
+ * linked; a token refresh of the same account keeps it.
  */
-export function noteCloudSignInWebVisitor(userId: string | null, webDistinctId?: unknown): void {
+export function noteCloudSignInWebVisitor(userId: string | null, webDistinctId?: unknown, webFirstTouch?: unknown): void {
 	if (pendingWebVisitor && pendingWebVisitor.userId !== userId) pendingWebVisitor = null;
 	if (!userId || webDistinctId === undefined) return;
 	pendingWebVisitor = null;
 	if (analyticsOptedOut || !isWebDistinctId(webDistinctId) || webDistinctId === userId) return;
-	pendingWebVisitor = { userId, webDistinctId };
+	const firstTouch = webFirstTouchFrom(webFirstTouch);
+	pendingWebVisitor = firstTouch ? { userId, webDistinctId, firstTouch } : { userId, webDistinctId };
 	if (identifiedId === userId) linkPendingWebVisitor(userId);
+}
+
+/** The known first-touch keys of a value that crossed the bridge, each kept only when plain. */
+function webFirstTouchFrom(value: unknown): WebFirstTouch | undefined {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+	const record = value as Record<string, unknown>;
+	return pickWebFirstTouch((key) => record[key]);
 }
 
 function linkPendingWebVisitor(userId: string): void {
@@ -470,7 +479,9 @@ function linkPendingWebVisitor(userId: string): void {
 	// visitor's distinct id into the person already identified as this user.
 	const aliased = posthog.alias(pending.webDistinctId, userId);
 	if (typeof aliased !== "object" || aliased === null) return;
-	void captureRendererEvent(WEB_VISITOR_LINK_REQUESTED_EVENT, { website_distinct_id: pending.webDistinctId });
+	// The event is the exact join (website_distinct_id), whatever PostHog
+	// decides about the merge, and sets the first touch on the person once.
+	void captureRendererEvent(WEB_VISITOR_LINK_REQUESTED_EVENT, { website_distinct_id: pending.webDistinctId, ...pending.firstTouch });
 }
 
 /**
@@ -972,10 +983,20 @@ async function sanitizeCloudFunnelProperties(event: string, properties?: Telemet
 			// Signing in again as the account already signed in; absent on events sent before it was counted.
 			if (typeof properties?.same_account === "boolean") safe.same_account = properties.same_account;
 			break;
-		case "ao.renderer.cloud_web_visitor_link_requested":
+		case "ao.renderer.cloud_web_visitor_link_requested": {
 			// The website's own pseudonymous PostHog id, never anything typed.
 			if (isWebDistinctId(properties?.website_distinct_id)) safe.website_distinct_id = properties.website_distinct_id;
+			// Where that visitor first came from, as the website recorded it: on
+			// the event, and set once on the person, since the website keeps no
+			// person profiles. The first website touch the person was linked
+			// with stays; a later sign-in from another browser only adds an event.
+			const firstTouch = safe.website_distinct_id ? pickWebFirstTouch((key) => properties?.[key]) : undefined;
+			if (firstTouch) {
+				Object.assign(safe, firstTouch);
+				safe.$set_once = { ...firstTouch };
+			}
 			break;
+		}
 		case "ao.renderer.cloud_offering_resolved": {
 			safe.org_kind = enumValue(properties?.org_kind, CLOUD_ORG_KINDS);
 			safe.billing_mode = enumValue(properties?.billing_mode, CLOUD_BILLING_MODES);

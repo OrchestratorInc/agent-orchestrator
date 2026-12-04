@@ -11,7 +11,7 @@ import {
 } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import path from "node:path";
-import { isWebDistinctId, type CloudAccount, type CloudSignInContext } from "../shared/cloud-account";
+import { isWebDistinctId, pickWebFirstTouch, type CloudAccount, type CloudSignInContext } from "../shared/cloud-account";
 // Static import (not dynamic): the dynamic import created a static+dynamic
 // import cycle with cloud-auth-local that made the bundler split chunks
 // incorrectly and panic. Both modules only use each other's exports inside
@@ -827,8 +827,9 @@ export interface CloudDeepLinkSignIn {
   // Present only when this link completed a new sign-in, so a repeated return
   // link never hands it over twice. It holds what the orchestrator.inc return
   // page adds: the website visitor id (web_distinct_id) for visitors who
-  // accepted analytics there, when it is well formed. Analytics only: it
-  // plays no part in signing in, and nothing stores or logs it.
+  // accepted analytics there, when it is well formed, and with it that visit's
+  // first touch (first_touch_*), each kept only when plain. Analytics only:
+  // none of it plays a part in signing in, and nothing stores or logs it.
   signIn?: CloudSignInContext;
 }
 
@@ -856,7 +857,10 @@ export async function handleCloudDeepLink(
   // tells the renderer a sign-in completed, even for the account already
   // signed in, which the session notification alone does not.
   const webDistinctId = url.searchParams.get("web_distinct_id");
-  return { account, signIn: isWebDistinctId(webDistinctId) ? { webDistinctId } : {} };
+  if (!isWebDistinctId(webDistinctId)) return { account, signIn: {} };
+  // The visit's first touch rides along only with its id.
+  const webFirstTouch = pickWebFirstTouch((key) => url.searchParams.get(key));
+  return { account, signIn: webFirstTouch ? { webDistinctId, webFirstTouch } : { webDistinctId } };
 }
 
 function closeLoopbackServer(): void {

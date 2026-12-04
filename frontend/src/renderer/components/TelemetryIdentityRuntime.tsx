@@ -22,7 +22,7 @@ export function TelemetryIdentityRuntime() {
 	const userId = session?.authProvider === "workos" ? session.user.id : null;
 	const email = session?.authProvider === "workos" ? session.user.email : "";
 	// A sign-in completed through the website's return page adds that visit's
-	// id, which main holds until it is taken, once: here on the session's
+	// id and first touch, which main holds until they are taken, once: here on the session's
 	// notification, or on mounting when the sign-in link started the app.
 	// Telemetry links it to the account when it identifies the user, and only if
 	// analytics are on.
@@ -35,7 +35,7 @@ export function TelemetryIdentityRuntime() {
 				if (!mounted || !pending) return;
 				const { account, signIn } = pending;
 				noteCloudSignInCompleted(account);
-				noteCloudSignInWebVisitor(account.authProvider === "workos" ? account.user.id : null, signIn.webDistinctId);
+				noteCloudSignInWebVisitor(account.authProvider === "workos" ? account.user.id : null, signIn.webDistinctId, signIn.webFirstTouch);
 			}, () => undefined);
 		};
 		const unsubscribe = cloud.onSessionChanged(takeSignIn);

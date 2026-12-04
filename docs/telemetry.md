@@ -1893,17 +1893,27 @@ billing request send nothing. No price, org name, email or Stripe ID is sent.
 A release build returns from the sign-in page through
 `https://orchestrator.inc/app/auth/return/` on the Orchestrator.inc website.
 If you accepted analytics on that website, the page passes your website
-PostHog `distinct_id` to the desktop app along with the sign-in result. The
-desktop app uses it only when Share usage analytics is on: right after it
-identifies you, it calls PostHog `alias` once, which links your website visits
-to your AO Cloud person, and sends one `ao.renderer.cloud_web_visitor_link_requested`
-event carrying that website ID as `website_distinct_id`. The event records
-that the link was requested: PostHog can still refuse the merge, for example
-when that website ID already belongs to an identified person. This can link your
-website visit to your AO Cloud account. The website ID plays no part in signing
-in, is not written to disk, settings, or logs, and is not sent again on later
-launches, token refreshes, or a repeated return link. If you did not accept
-website analytics, or desktop analytics are off, nothing is linked. Builds that
+PostHog `distinct_id` to the desktop app along with the sign-in result, and
+with it how that website first saw you: the website's own first-touch values
+(`first_touch_source`, `first_touch_source_detail`, `first_touch_medium`,
+`first_touch_campaign`, `first_touch_content`, `first_touch_referring_domain`,
+`first_touch_landing_path`, `first_touch_redirected_from`,
+`first_touch_in_app_browser`, and `first_touch_date`, a day). The desktop app
+keeps a first-touch value only when it is plain (at most 200 letters, digits,
+spaces and `. _ : / ~ % + -`, and a date as `YYYY-MM-DD`), so never an email
+or free text. The desktop app uses them only when Share usage analytics is on:
+right after it identifies you, it calls PostHog `alias` once, which links your
+website visits to your AO Cloud person, and sends one
+`ao.renderer.cloud_web_visitor_link_requested` event carrying that website ID
+as `website_distinct_id` and the first-touch values under the same names. The
+same first-touch values are set on your AO Cloud person with `$set_once`, so
+the first website visit linked stays. The event records that the link was
+requested: PostHog can still refuse the merge, for example when that website
+ID already belongs to an identified person. This can link your website visit to
+your AO Cloud account. The website ID and first-touch values play no part in
+signing in, are not written to disk, settings, or logs, and are not sent again
+on later launches, token refreshes, or a repeated return link. If you did not
+accept website analytics, or desktop analytics are off, nothing is linked. Builds that
 sign in against another WorkOS environment, and development builds, return
 through other pages that never add a website ID.
 
