@@ -841,6 +841,7 @@
 	"command.navigate": "移動",
 	"command.back": "戻る",
 	"command.copyBranch": "ブランチ名をコピー",
+	"command.copySessionLink": "セッションのリンクをコピー",
 	"command.copyPrUrl": "PR #{{number}} の URL をコピー",
 	"command.failed": "コマンドに失敗しました",
 	"command.group.attention": "対応が必要",

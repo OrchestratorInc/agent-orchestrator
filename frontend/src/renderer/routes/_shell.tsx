@@ -1610,7 +1610,8 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	const pendingSessionDeepLinkRef = useRef<string | null>(null);
 	const handleSessionDeepLink = useCallback(
 		(rawUrl: string) => {
-			const link = `ao://${rawUrl.slice("ao-app://".length)}`;
+			// Main hands over ao-app://sessions/… (ao:// links arrive in that form too).
+			const link = rawUrl.replace(/^ao(?:-app)?:\/\//i, "ao://");
 			const artifact = parseArtifactLink(link);
 			const target = parseSessionLink(link) ?? artifact;
 			const workspaces = workspacesRef.current;
@@ -1651,6 +1652,8 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				useUiStore.getState().showGlobalToast(t("deepLink.sessionTerminated", { sessionId: resolved.sessionId }));
 				return;
 			}
+			// Global settings hides the routed page; close it (its manual close path) so the session shows.
+			if (useUiStore.getState().settingsModal?.scope === "global") useUiStore.getState().closeSettings();
 			if (artifact) useUiStore.getState().requestWorkspaceFileOpen(resolved.sessionId, artifact.path, workspace.hostId, "artifact");
 			void navigate(sessionNavigateTarget(resolved.projectId, resolved.sessionId, workspace.hostId));
 		},

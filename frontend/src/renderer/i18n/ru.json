@@ -848,6 +848,7 @@
 	"command.navigate": "Перейти",
 	"command.back": "Назад",
 	"command.copyBranch": "Копировать имя ветки",
+	"command.copySessionLink": "Копировать ссылку на сессию",
 	"command.copyPrUrl": "Копировать URL PR #{{number}}",
 	"command.failed": "Команда завершилась с ошибкой",
 	"command.group.attention": "Требует внимания",

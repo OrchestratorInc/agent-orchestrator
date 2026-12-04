@@ -841,6 +841,7 @@
 	"command.navigate": "Navigieren",
 	"command.back": "Zurück",
 	"command.copyBranch": "Branch-Namen kopieren",
+	"command.copySessionLink": "Sitzungslink kopieren",
 	"command.copyPrUrl": "PR-URL #{{number}} kopieren",
 	"command.failed": "Befehl fehlgeschlagen",
 	"command.group.attention": "Benötigt Aufmerksamkeit",

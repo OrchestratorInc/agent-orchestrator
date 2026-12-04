@@ -838,6 +838,7 @@
 	"command.navigate": "Gezinin",
 	"command.back": "Geri",
 	"command.copyBranch": "Dal adını kopyala",
+	"command.copySessionLink": "Oturum bağlantısını kopyala",
 	"command.copyPrUrl": "PR URL'sini kopyala #{{number}}",
 	"command.failed": "Komut başarısız oldu",
 	"command.group.attention": "Dikkat gerektiriyor",
