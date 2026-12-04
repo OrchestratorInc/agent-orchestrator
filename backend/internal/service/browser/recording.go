@@ -59,7 +59,7 @@ func (s *Service) record(
 	if err != nil {
 		return browserruntime.Result{}, err
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return browserruntime.Result{}, errors.Errorf("create artifact dir: %w", err)
 	}
 	// Unique per stop: two recordings saved in the same second must not share
