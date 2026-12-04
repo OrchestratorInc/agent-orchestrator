@@ -135,6 +135,10 @@ type Service struct {
 	// poll every couple of seconds.
 	listed   []ports.DeviceInfo
 	listedAt time.Time
+	// listEpoch moves each time the list is stored or dropped (keepListLocked,
+	// dropListLocked): a list read that began before it moved is older than
+	// what is there now, or than a boot or shutdown that dropped it.
+	listEpoch uint64
 	// relisting is set while an aged list is being refreshed behind a read.
 	relisting bool
 	// booting holds the devices (by deviceKey) an Open is booting. The
@@ -703,7 +707,7 @@ func (s *Service) retireParked(ctx context.Context) {
 			// Already off (or deleted): nothing to power off, only forget.
 			delete(s.parked, key)
 			s.disownLocked(key)
-			s.listed = nil
+			s.dropListLocked()
 			s.saveLocked()
 			s.mu.Unlock()
 			continue
@@ -718,7 +722,7 @@ func (s *Service) retireParked(ctx context.Context) {
 		if err == nil {
 			delete(s.parked, key)
 			s.disownLocked(key)
-			s.listed = nil
+			s.dropListLocked()
 			s.saveLocked()
 		}
 		s.mu.Unlock()
@@ -1596,7 +1600,7 @@ func (s *Service) releaseIfGone(ctx context.Context, sl slot, held Lease) bool {
 	}
 	s.disownLocked(deviceKey(held.Device))
 	ended, _ := s.endLeaseLocked(sl)
-	s.listed = nil
+	s.dropListLocked()
 	s.mu.Unlock()
 	_ = s.finishRelease(ctx, id, ended.Device, false)
 	s.log.Info("released the lease of a device that no longer exists", "session", id, "device", held.Device.ID)
@@ -1741,7 +1745,7 @@ func (s *Service) boot(ctx context.Context, device ports.DeviceInfo) (ports.Devi
 	delete(s.bootDone, key)
 	close(done)
 	s.bootGen++
-	s.listed = nil // the next LiveLease reads the device as it is now
+	s.dropListLocked() // the next LiveLease reads the device as it is now
 	if err == nil && s.owned[key] {
 		// Woken: AO's own new boot, recorded before anyone can list it as
 		// a boot outside AO.
@@ -1871,15 +1875,17 @@ func (s *Service) lookUpListed(ctx context.Context, device ports.DeviceInfo, age
 		s.relistBehind()
 	} else if !fresh && ready {
 		s.mu.Lock()
-		listGen, startedAt := s.bootGen, s.listedAt
+		listGen, epoch := s.bootGen, s.listEpoch
 		s.mu.Unlock()
 		if listed, err := s.cfg.Provider.List(ctx); err == nil {
 			devices = listed
 			s.mu.Lock()
-			// A refresh behind that stored its list meanwhile is newer than this
-			// one, which this read still answers from but does not keep.
-			if s.listedAt.Equal(startedAt) {
-				s.listed, s.listedAt = listed, s.cfg.Now()
+			// A list stored meanwhile (a refresh behind) is newer than this one,
+			// and one dropped meanwhile (a boot or shutdown) means this one may
+			// show a device mid-change: this read answers from it but does not
+			// keep it.
+			if s.listEpoch == epoch && s.bootGen == listGen {
+				s.keepListLocked(listed)
 				s.forgetRebootedLocked(listed, listGen)
 			}
 			s.mu.Unlock()
@@ -1907,7 +1913,7 @@ func (s *Service) relistBehind() {
 		return
 	}
 	s.relisting = true
-	agedAt, listGen := s.listedAt, s.bootGen
+	epoch, listGen := s.listEpoch, s.bootGen
 	s.mu.Unlock()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), relistTimeout)
@@ -1916,10 +1922,10 @@ func (s *Service) relistBehind() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.relisting = false
-		if err != nil || s.listed == nil || !s.listedAt.Equal(agedAt) || s.bootGen != listGen {
+		if err != nil || s.listed == nil || s.listEpoch != epoch || s.bootGen != listGen {
 			return
 		}
-		s.listed, s.listedAt = listed, s.cfg.Now()
+		s.keepListLocked(listed)
 		s.forgetRebootedLocked(listed, listGen)
 	}()
 }
@@ -2206,4 +2212,17 @@ func (s *Service) Shutdown() error {
 	}
 	s.background.Wait()
 	return s.cfg.Provider.Close()
+}
+
+// keepListLocked stores a fresh device list. Callers hold s.mu.
+func (s *Service) keepListLocked(listed []ports.DeviceInfo) {
+	s.listed, s.listedAt = listed, s.cfg.Now()
+	s.listEpoch++
+}
+
+// dropListLocked forgets the device list, so the next read lists again.
+// Callers hold s.mu.
+func (s *Service) dropListLocked() {
+	s.listed = nil
+	s.listEpoch++
 }

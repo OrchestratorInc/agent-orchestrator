@@ -448,7 +448,7 @@ func (s *Service) makeRoom(ctx context.Context, plan roomPlan, device ports.Devi
 			// user's): either way nothing of AO's is left to power off.
 			delete(s.parked, key)
 			s.disownLocked(key)
-			s.listed = nil
+			s.dropListLocked()
 			s.saveLocked()
 		}
 		s.mu.Unlock()
@@ -701,7 +701,7 @@ func (s *Service) finishSuspend(ctx context.Context, sl slot, l Lease) bool {
 			s.saveLocked()
 		}
 	}
-	s.listed = nil
+	s.dropListLocked()
 	s.mu.Unlock()
 	switch {
 	case rebooted:
