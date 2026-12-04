@@ -35,6 +35,12 @@ type Sender interface {
 	GetReceipts(ctx context.Context, ids []string) (map[string]Receipt, error)
 }
 
+// Attention reports whether the person is at a desktop app connected to this
+// daemon. Satisfied by *attention.Tracker.
+type Attention interface {
+	Attended() bool
+}
+
 // androidChannelID is the single high-importance channel the client registers so
 // needs-input notifications actually buzz.
 const androidChannelID = "default"
@@ -75,6 +81,9 @@ type Dispatcher struct {
 	hostID  string
 	log     *slog.Logger
 	clock   func() time.Time
+	// attention, when set, holds back pushes while the person is at a desktop,
+	// which already shows them the notification.
+	attention Attention
 
 	mu      sync.Mutex
 	pending []sentTicket // accepted tickets awaiting a delivery receipt
@@ -86,6 +95,13 @@ func NewDispatcher(sub Subscriber, devices DeviceStore, sender Sender, hostID st
 		log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 	return &Dispatcher{sub: sub, devices: devices, sender: sender, hostID: hostID, log: log, clock: time.Now}
+}
+
+// WithAttention makes the dispatcher skip pushes while a is attended. It
+// returns d so it can be chained onto NewDispatcher.
+func (d *Dispatcher) WithAttention(a Attention) *Dispatcher {
+	d.attention = a
+	return d
 }
 
 // Run subscribes and dispatches until ctx is cancelled. It blocks, so callers run
@@ -121,6 +137,12 @@ func (d *Dispatcher) Run(ctx context.Context) {
 func (d *Dispatcher) dispatch(ctx context.Context, rec domain.NotificationRecord) {
 	// Without a host ID the phone cannot safely route a session-scoped push.
 	if d.hostID == "" {
+		return
+	}
+	// The person is at a desktop that shows this notification already; a phone
+	// buzzing beside them would only repeat it.
+	if d.attention != nil && d.attention.Attended() {
+		d.log.Debug("push held back: a desktop is in use", "notification", rec.ID, "type", rec.Type)
 		return
 	}
 	devices := d.devices.List()

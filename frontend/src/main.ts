@@ -148,6 +148,7 @@ import { createTrayController, type TrayController } from "./main/tray";
 import { createTrayLifecycle, isTrayEnabled } from "./main/tray-lifecycle";
 import { createDesktopQuitController, hideWindowsForQuit } from "./main/desktop-quit";
 import { requestDesktopShutdown } from "./main/desktop-shutdown";
+import { createDesktopAttention, type DesktopAttention } from "./main/desktop-attention";
 import { createQuitConfirmController } from "./main/quit-confirm";
 import {
 	TRAY_RENDERER_READY_CHANNEL,
@@ -684,6 +685,9 @@ let isFlashing = false;
 // one object so the id and its criticality can never drift apart; a pending
 // critical bounce is not replaced by a later informational notification.
 let pendingBounce: { id: number; critical: boolean } | null = null;
+// Whether the person is using the app now. The renderer reports it to every
+// connected daemon, which holds back phone pushes while it is true.
+let desktopAttention: DesktopAttention | null = null;
 // Live mirror of the persisted `soundNotificationsEnabled` UI setting, kept in sync by the
 // uiSettings:set handler so a toggle flip takes effect without an app restart.
 let soundNotificationsEnabled = DEFAULT_UI_SETTINGS.soundNotificationsEnabled;
@@ -1619,6 +1623,14 @@ async function createWindowInternal(): Promise<void> {
 	});
 	mainWindow.on("maximize", pushMaximized);
 	mainWindow.on("unmaximize", pushMaximized);
+	// Whether the person is using the app follows the window's focus and visibility.
+	const refreshAttention = () => desktopAttention?.refresh();
+	mainWindow.on("focus", refreshAttention);
+	mainWindow.on("blur", refreshAttention);
+	mainWindow.on("show", refreshAttention);
+	mainWindow.on("hide", refreshAttention);
+	mainWindow.on("minimize", refreshAttention);
+	mainWindow.on("restore", refreshAttention);
 	mainWindow.on("blur", () => {
 		keybindingRecordingActive = false;
 		// Leaving the app (switching apps, hiding, minimizing) finishes dictation.
@@ -1669,6 +1681,7 @@ async function createWindowInternal(): Promise<void> {
 				console.error("AO: window teardown failed:", error);
 			});
 		mainWindow = null;
+		desktopAttention?.refresh();
 		// Drop any pending dock bounce with the window it was attached to: its
 		// focus listener died with the window, so leaving the id set would make
 		// the next bounce skip attaching one to the replacement window.
@@ -4640,6 +4653,8 @@ ipcMain.handle("notifications:keepAlertingInBackground", (event, enabled: boolea
 	event.sender.setBackgroundThrottling(enabled !== true);
 });
 
+ipcMain.handle("attention:get", () => desktopAttention?.attended() ?? false);
+
 ipcMain.handle("notifications:setBadge", (_event, count: number) => {
 	if (!mainWindow) return { error: "no mainWindow" };
 	const n = Number.isFinite(count) && count > 0 ? Math.floor(count) : 0;
@@ -5148,6 +5163,11 @@ app.whenReady().then(async () => {
 	});
 	void purgeRootCachesOnce(session.defaultSession, app.getPath("userData")).catch((error: unknown) => {
 		console.warn("browser storage: root cache purge failed; retrying next launch:", error);
+	});
+	desktopAttention = createDesktopAttention({
+		getWindow: () => mainWindow,
+		powerMonitor,
+		onChange: (attended) => getShellWebContents()?.send("attention:changed", attended),
 	});
 	powerMonitor.on("suspend", () => recordUpdateDiagnostic("power-suspend"));
 	powerMonitor.on("resume", () => recordUpdateDiagnostic("power-resume"));

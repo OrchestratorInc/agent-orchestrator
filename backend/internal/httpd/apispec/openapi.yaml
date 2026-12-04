@@ -2949,6 +2949,82 @@ paths:
       summary: Stream a file to disk for a later attachment to name by uploadId
       tags:
       - sessions
+  /api/v1/attention/{clientId}:
+    delete:
+      operationId: forgetAttention
+      parameters:
+      - description: Random id the desktop app picks per launch, 1 to 128 characters.
+        in: path
+        name: clientId
+        required: true
+        schema:
+          description: Random id the desktop app picks per launch, 1 to 128 characters.
+          type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: End this desktop app's attention lease, as when it quits
+      tags:
+      - push
+    put:
+      operationId: reportAttention
+      parameters:
+      - description: Random id the desktop app picks per launch, 1 to 128 characters.
+        in: path
+        name: clientId
+        required: true
+        schema:
+          description: Random id the desktop app picks per launch, 1 to 128 characters.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReportAttentionRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Report whether the person is using this desktop app, holding back phone
+        pushes while they are
+      tags:
+      - push
   /api/v1/automations:
     get:
       operationId: listAutomations
@@ -30202,6 +30278,20 @@ components:
       - needsGitInit
       - requiredActions
       - blockingErrors
+      type: object
+    ReportAttentionRequest:
+      properties:
+        attended:
+          description: 'True while the person is using the desktop app: its window
+            is focused and the computer has had recent input. False ends the lease
+            at once.'
+          type: boolean
+        ttlSeconds:
+          description: How long an attended lease lasts without renewal. Defaults
+            to 75 and is capped at 120.
+          type: integer
+      required:
+      - attended
       type: object
     ReportOutputRequest:
       properties:

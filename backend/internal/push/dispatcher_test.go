@@ -726,3 +726,54 @@ func TestMessageForBrowserApproval(t *testing.T) {
 		t.Fatalf("needs-input message = %+v", other)
 	}
 }
+
+type fakeAttention struct {
+	mu       sync.Mutex
+	attended bool
+}
+
+func (f *fakeAttention) Attended() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.attended
+}
+
+func (f *fakeAttention) set(attended bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.attended = attended
+}
+
+// While the person is at a desktop, it shows the notification already, so the
+// phone stays quiet. Once they leave, the next notification buzzes it again.
+func TestDispatcherHoldsBackPushWhileDesktopAttended(t *testing.T) {
+	sub := &fakeSubscriber{ch: make(chan domain.NotificationEvent)}
+	store := &fakeDeviceStore{devices: []mobilebridge.PushDevice{{Token: "ExponentPushToken[a]"}}}
+	sender := newFakeSender([]Ticket{{Status: "ok"}})
+	desk := &fakeAttention{attended: true}
+	d := NewDispatcher(sub, store, sender, "h_machine_a", nil).WithAttention(desk)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go d.Run(ctx)
+
+	// An unbuffered channel: the second send returns only after the loop has
+	// finished dispatching the first.
+	sub.ch <- created(domain.NotificationRecord{ID: "ntf_1", Type: domain.NotificationNeedsInput, Title: "t", Body: "b"})
+	sub.ch <- domain.NotificationEvent{Kind: domain.NotificationResolved}
+	sender.mu.Lock()
+	sent := sender.sent
+	sender.mu.Unlock()
+	if sent {
+		t.Fatal("pushed while a desktop was attended")
+	}
+
+	desk.set(false)
+	sub.ch <- created(domain.NotificationRecord{ID: "ntf_2", Type: domain.NotificationNeedsInput, Title: "t", Body: "b"})
+	sender.waitSent(t)
+	sender.mu.Lock()
+	defer sender.mu.Unlock()
+	if len(sender.gotMsgs) != 1 || sender.gotMsgs[0].Data["notificationId"] != "ntf_2" {
+		t.Fatalf("messages = %+v, want only ntf_2", sender.gotMsgs)
+	}
+}
