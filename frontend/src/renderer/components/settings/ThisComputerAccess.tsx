@@ -2,6 +2,7 @@ import { apiErrorException } from "../../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { useSettings } from "../../hooks/useSettings";
 import { deleteAccountRemoteHost, listAccountRemoteHosts } from "../../lib/account-remote-hosts";
 import { apiClient } from "../../lib/api-client";
@@ -92,7 +93,7 @@ export function ThisComputerAccess() {
 			}
 			if (before.useTailscale) {
 				const tailnet = (await fetchMobileStatus()).securePairing;
-				if (!tailnet?.active) throw new Error(t("mobile.useTailscale.stopped"));
+				if (!tailnet?.active) throw new AoError("TAILSCALE_NOT_RUNNING", t("mobile.useTailscale.stopped"));
 				({ hostId, added } = await linkThisComputer(cloudBaseUrl, accountId, before.hostId ?? "", password, { url: `https://${tailnet.host}` }));
 				shared = true;
 				return;
