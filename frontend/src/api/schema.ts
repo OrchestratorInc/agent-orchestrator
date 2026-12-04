@@ -9853,6 +9853,7 @@ export interface components {
             keys: components["schemas"]["ProviderKey"][];
         };
         ListReportsResponse: {
+            recordsDeliveredTurn: boolean;
             reports: components["schemas"]["ReportResponse"][];
         };
         ListReviewsResponse: {

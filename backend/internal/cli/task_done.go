@@ -251,16 +251,25 @@ func sameWorkers(a, b taskResult) bool {
 // doneSettled reports whether an orchestrator task's done reading can be
 // reported, given the reading held before it and how long done has been held.
 //
-// When the daemon names the orchestrator turn each worker's final report went
-// into, and this reading shows every one of those turns finished, nothing is
-// left in flight: done stands at once. Otherwise (an older daemon, or a
-// worker with no final report) it falls back to time: the reading must stand
-// for settleAfter, and the first reading to show every report delivered is
-// not enough on its own, since its conversation was read before its report
-// list and may not show the turn a just-delivered report starts.
+// A daemon that records the turn each report went into leaves no guess:
+//   - every worker's final report is in an orchestrator turn this reading
+//     shows finished: done at once;
+//   - otherwise (a worker that filed no report for its latest turn) done
+//     stands once a second reading of the same worker turns agrees, with no
+//     report pending at either. Reports are filed only during a turn, and the
+//     second reading's report list was read after the first saw those turns
+//     finished, so a report from them would show there.
+//
+// An older daemon falls back to time: the reading must stand for
+// settleAfter, and the first reading to show every report delivered is not
+// enough on its own, since its conversation was read before its report list.
 func doneSettled(held *taskResult, res taskResult, elapsed time.Duration) bool {
-	if res.reportsAnswered {
+	switch {
+	case res.reportsAnswered:
 		return true
+	case res.reportsTracked:
+		return held != nil && held.reportsTracked && sameWorkers(*held, res) &&
+			len(held.pendingReports) == 0 && len(res.pendingReports) == 0
 	}
 	if res.reportsKnown && res.allReported && (held == nil || !held.allReported) {
 		return false

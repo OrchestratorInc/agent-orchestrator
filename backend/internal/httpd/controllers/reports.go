@@ -76,7 +76,7 @@ func (c *ReportsController) list(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteErrorWithCode(w, r, err, "REPORT_LIST_FAILED", "Unable to list reports")
 		return
 	}
-	response := ListReportsResponse{Reports: make([]ReportResponse, len(records))}
+	response := ListReportsResponse{Reports: make([]ReportResponse, len(records)), RecordsDeliveredTurn: true}
 	for i, record := range records {
 		outputs := make([]ReportOutputResponse, len(record.Outputs))
 		for j, output := range record.Outputs {

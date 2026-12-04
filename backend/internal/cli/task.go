@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -133,6 +134,9 @@ type taskResult struct {
 	reportsKnown       bool
 	// allReported: every worker has a final report the orchestrator received.
 	allReported bool
+	// reportsTracked: the daemon records the turn each report is delivered
+	// into, and the report list was read this time.
+	reportsTracked bool
 	// reportsAnswered: every worker's final report was delivered into an
 	// orchestrator turn this reading's conversation shows finished, so nothing
 	// about those reports is still on its way (read by `--until done`).
@@ -1074,6 +1078,8 @@ type workerReportState struct {
 	undelivered []string
 	// known: the daemon reports delivery state (some report carries it).
 	known bool
+	// tracked: the daemon records the turn each report is delivered into.
+	tracked bool
 	// allReported: every worker has a final report (done, needs input or
 	// stuck) that reached the orchestrator.
 	allReported bool
@@ -1101,6 +1107,8 @@ type reportList struct {
 	// read: the list was read. readFailed: the read failed for a passing
 	// reason (an older daemon without the route is neither).
 	read, readFailed bool
+	// tracked: the daemon records each delivered report's turn.
+	tracked bool
 }
 
 // readReports reads the project's reports once per status reading, only those
@@ -1113,7 +1121,8 @@ func (c *commandContext) readReports(ctx context.Context, projectID string, sinc
 		return reportList{}
 	}
 	var out struct {
-		Reports []reportRow `json:"reports"`
+		Reports              []reportRow `json:"reports"`
+		RecordsDeliveredTurn bool        `json:"recordsDeliveredTurn"`
 	}
 	query := url.Values{"projectId": {projectID}}
 	if !since.IsZero() {
@@ -1125,7 +1134,7 @@ func (c *commandContext) readReports(ctx context.Context, projectID string, sinc
 		// failure says nothing at all.
 		return reportList{readFailed: isTransientReadErr(err)}
 	}
-	return reportList{rows: out.Reports, read: true}
+	return reportList{rows: out.Reports, read: true, tracked: out.RecordsDeliveredTurn}
 }
 
 // reportSinceMargin widens the report read's since bound.
@@ -1174,7 +1183,7 @@ func (l reportList) doneReporters() map[string]bool {
 // list, or one without delivery state (an older daemon), is not known, so
 // the wait keeps its fixed settle time.
 func (l reportList) workerReports(workers []string, readings []taskWorkerReport, turnFinished func(turnID string) bool) workerReportState {
-	st := workerReportState{readFailed: l.readFailed}
+	st := workerReportState{readFailed: l.readFailed, known: l.tracked, tracked: l.tracked}
 	if !l.read {
 		return st
 	}
@@ -1528,6 +1537,7 @@ func (c *commandContext) workerStartedAfter(ctx context.Context) workerStartedAf
 		if !read[worker] {
 			read[worker] = true
 			if conv, err := c.fetchTaskConversation(ctx, taskID{session: worker, latest: true}); err == nil {
+				putMemoConversation(ctx, worker, conv)
 				if t, ok := effectiveWorkerTurn(conv.Turns); ok {
 					latest[worker] = t.RequestedAt
 				}
@@ -1565,6 +1575,11 @@ func effectiveWorkerTurn(turns []taskTurn) (taskTurn, bool) {
 // appears too, or history ends. A worker task is its session's first turn, so
 // it reads back to the start.
 func (c *commandContext) fetchTaskConversation(ctx context.Context, id taskID) (*taskConversation, error) {
+	if id.latest {
+		if conv, ok := takeMemoConversation(ctx, id.session); ok {
+			return conv, nil
+		}
+	}
 	path := "sessions/" + url.PathEscape(id.session) + "/conversation"
 	var conv taskConversation
 	if err := c.getJSON(ctx, path, &conv); err != nil {
@@ -1592,8 +1607,6 @@ func (c *commandContext) fetchTaskConversation(ctx context.Context, id taskID) (
 	return &conv, nil
 }
 
-// findTurn returns the index of the turn that carries turnID, following a
-// queued message that was batched into another turn.
 // turnFinished reports whether the conversation shows turnID (or the turn it
 // was batched into) and that turn is no longer queued or running.
 func (conv *taskConversation) turnFinished(turnID string) bool {
@@ -1611,6 +1624,44 @@ func (conv *taskConversation) turnFinished(turnID string) bool {
 	return true
 }
 
+// conversationMemo lets one status reading read a worker's latest
+// conversation page once: the page read to tell whether a finished worker
+// took up new work is taken, once, by the first read of that worker's
+// status. Taking it removes it, so the confirming pass reads afresh.
+type conversationMemo struct {
+	mu    sync.Mutex
+	convs map[string]*taskConversation
+}
+
+type conversationMemoKey struct{}
+
+// withConversationMemo returns ctx carrying a fresh memo.
+func withConversationMemo(ctx context.Context) context.Context {
+	return context.WithValue(ctx, conversationMemoKey{}, &conversationMemo{convs: map[string]*taskConversation{}})
+}
+
+func takeMemoConversation(ctx context.Context, session string) (*taskConversation, bool) {
+	m, _ := ctx.Value(conversationMemoKey{}).(*conversationMemo)
+	if m == nil {
+		return nil, false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	conv, ok := m.convs[session]
+	delete(m.convs, session)
+	return conv, ok
+}
+
+func putMemoConversation(ctx context.Context, session string, conv *taskConversation) {
+	if m, _ := ctx.Value(conversationMemoKey{}).(*conversationMemo); m != nil {
+		m.mu.Lock()
+		m.convs[session] = conv
+		m.mu.Unlock()
+	}
+}
+
+// findTurn returns the index of the turn that carries turnID, following a
+// queued message that was batched into another turn.
 func (conv *taskConversation) findTurn(turnID string) int {
 	target := turnID
 	for _, batched := range conv.BatchedDeliveries {
@@ -1838,6 +1889,9 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) (obs taskOb
 	// An orchestrator task is only as finished as the workers its turn started.
 	if id.turn != "" && len(eval.spawned) > 0 && (res.Status == taskStatusRunning || res.Status == taskStatusDone) {
 		workers, current := eval.spawned, eval.spawnedNow
+		// A worker read while following report turns is not read again by the
+		// first pass over the workers below.
+		ctx := withConversationMemo(ctx)
 		var follow taskFollowUp
 		var reports reportList
 		if id.untilDone && conv != nil && eval.status == taskStatusDone {
@@ -1906,6 +1960,7 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) (obs taskOb
 			res.pendingReports, res.undeliveredReports = rs.pending, rs.undelivered
 			res.reportsKnown, res.allReported, res.reportsReadFailed = rs.known, rs.allReported, rs.readFailed
 			res.reportsAnswered = rs.answered && follow.pending == ""
+			res.reportsTracked = rs.tracked
 		}
 	}
 	res.phase = eval.phase

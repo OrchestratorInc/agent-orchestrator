@@ -111,9 +111,10 @@ With `--json` the object has three more fields, always present in this mode:
   report list cannot be read. The daemon records which orchestrator turn
   each report went into, so once every worker's final report for its
   latest turn is in a turn that has finished, the task is `done` at once.
-  Otherwise (a worker that sends no report, or an older daemon that does
-  not record that turn) the wait confirms for about 20 seconds. A timeout
-  or interrupt before that confirmation exits `4`, not `0`. A report the daemon could not
+  When a worker filed no report for its latest turn, one more poll
+  confirms it. An older daemon that does not record that turn gets about
+  20 seconds instead. A timeout or interrupt before that confirmation
+  exits `4`, not `0`. A report the daemon could not
   deliver (`failed` or `abandoned`) is not waited for: the task can read
   `done`, `reason` names that worker, and `reply` may not reflect its report.
 - `replyTruncated`: `true` when `reply` was shortened.

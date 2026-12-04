@@ -107,6 +107,9 @@ type ReportResponse struct {
 // ListReportsResponse contains a project's ordered persisted reports.
 type ListReportsResponse struct {
 	Reports []ReportResponse `json:"reports"`
+	// RecordsDeliveredTurn says this daemon records each delivered report's
+	// deliveredTurnId, so a missing one means not delivered yet.
+	RecordsDeliveredTurn bool `json:"recordsDeliveredTurn"`
 }
 
 // ListReportsQuery selects reports by stable project identity.

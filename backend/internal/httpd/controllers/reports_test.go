@@ -103,7 +103,7 @@ func TestReportsAPI_ListFiltersBySessionAndSince(t *testing.T) {
 	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Reports: svc}, httpd.ControlDeps{}))
 	defer srv.Close()
 	body, status, _ := doRequest(t, srv, "GET", "/api/v1/reports?projectId=ao&sessionId=worker&sessionId=w2&since=2026-12-04T10:00:00.5%2B05:30", "")
-	if status != http.StatusOK || !reportContainsAll(string(body), `"deliveredTurnId":"turn-9"`) {
+	if status != http.StatusOK || !reportContainsAll(string(body), `"deliveredTurnId":"turn-9"`, `"recordsDeliveredTurn":true`) {
 		t.Fatalf("status=%d body=%s", status, body)
 	}
 	wantSince := time.Date(2026, 12, 4, 4, 30, 0, 500_000_000, time.UTC)
