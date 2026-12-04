@@ -148,6 +148,7 @@ type Service struct {
 	terminalSwitcher   TerminalProviderSwitcher
 	agentChoices       AgentChoiceRecorder
 	turnContext        TurnContext
+	botHomeSync        BotHomeSync
 }
 
 // SetReportCoordinator installs the report piggyback hook after daemon wiring
@@ -169,6 +170,35 @@ type TurnContext interface {
 // constructed both services.
 func (s *Service) SetTurnContext(provider TurnContext) {
 	s.turnContext = provider
+}
+
+// BotHomeSync brings a bot home session's repo copies up to date before the
+// user's message reaches it, so the bot never plans from an old checkout. It
+// is the same refresh a bot invocation runs.
+type BotHomeSync interface {
+	SyncBotHome(ctx context.Context, id domain.SessionID) error
+}
+
+// SetBotHomeSync installs the bot home refresh after daemon wiring has
+// constructed both services.
+func (s *Service) SetBotHomeSync(sync BotHomeSync) {
+	s.botHomeSync = sync
+}
+
+// syncBotHome refreshes a running bot home session's repo copies before a
+// message the user wrote. A home session still starting places its copies
+// itself. A refresh that fails refuses the message before anything is
+// recorded, so the user can retry it once the repo is fixed.
+func (s *Service) syncBotHome(ctx context.Context, record domain.SessionRecord, msg ports.ChatUserMessage) error {
+	if s.botHomeSync == nil || record.Kind != domain.KindBot || record.ProvisionState.IsProvisioning() ||
+		!domain.UserSentMessage(msg.Origin, msg.SenderSessionID, msg.AuthoredByUser) {
+		return nil
+	}
+	if err := s.botHomeSync.SyncBotHome(ctx, record.ID); err != nil {
+		s.log.Warn("chat: refresh bot repo copies", "session", record.ID, "error", err)
+		return apierr.Conflict("BOT_HOME_SYNC_FAILED", "The bot's repo copies could not be updated, so the message was not sent: "+err.Error(), nil)
+	}
+	return nil
 }
 
 // The turn-context envelope trails the user's message, after any worker
@@ -1716,6 +1746,9 @@ func (s *Service) Send(
 	}
 	msg.ClientPayloadHash, err = clientPayloadHash(msg)
 	if err != nil {
+		return domain.ConversationTurn{}, err
+	}
+	if err := s.syncBotHome(ctx, record, msg); err != nil {
 		return domain.ConversationTurn{}, err
 	}
 	var reports reportsvc.PreparedBatch

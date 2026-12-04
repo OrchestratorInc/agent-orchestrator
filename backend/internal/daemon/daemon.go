@@ -942,6 +942,13 @@ func Run(buildVersion string) (retErr error) {
 	// A bot's settings changes ride on the user's next message to its home
 	// session; without this they stay pending.
 	chatSvc.SetTurnContext(botSvc)
+	// The user's messages to a bot reach it on current repo copies, as an
+	// invocation does.
+	homeSync, ok := sessMgr.(chatsvc.BotHomeSync)
+	if !ok {
+		return errors.New("wire bots: session manager lacks bot home sync")
+	}
+	chatSvc.SetBotHomeSync(homeSync)
 	reportDeliveryDone, unsubscribeReportActivity := startReportCoordinator(ctx, cdcPipe.Broadcaster, reportCoordinator)
 	defer func() {
 		unsubscribeReportActivity()

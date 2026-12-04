@@ -461,6 +461,9 @@ type Manager struct {
 	forkRetry ForkRetrier
 	// forkWorkspaces holds new forks' worktree paths until their setup runs.
 	forkWorkspaces sync.Map
+	// botHomeSyncs serializes refreshes of one bot home session's repo
+	// copies: domain.SessionID -> *sync.Mutex.
+	botHomeSyncs sync.Map
 	// agentReadiness is late-bound by SetAgentReadiness.
 	agentReadiness      ports.AgentReadinessProvider
 	backgroundTaskUsage BackgroundTaskUsage
