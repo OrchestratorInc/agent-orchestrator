@@ -80,8 +80,11 @@ func shellSegments(command string) [][]string {
 				endSegment()
 			}
 		case escaped:
-			word.WriteRune(r)
-			inWord = true
+			// A backslash before a newline continues the line: both vanish.
+			if r != '\n' {
+				word.WriteRune(r)
+				inWord = true
+			}
 			escaped = false
 		case r == '\\' && quote != '\'':
 			escaped = true

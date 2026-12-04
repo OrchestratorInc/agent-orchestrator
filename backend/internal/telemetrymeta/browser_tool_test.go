@@ -53,6 +53,8 @@ func TestBrowserToolFamily(t *testing.T) {
 		{"ao browser after cd", cmd, "", `{"command":"cd app && ao browser snapshot"}`, BrowserToolAO},
 		{"npx -y playwright with env", cmd, "", `{"command":"CI=1 npx -y playwright test"}`, BrowserToolPlaywrightScript},
 		{"npx --yes playwright", cmd, "", `{"command":"npx --yes playwright test"}`, BrowserToolPlaywrightScript},
+		{"npx continued on the next line", cmd, "", "{\"command\":\"npx \\\\\\nplaywright test\"}", BrowserToolPlaywrightScript},
+		{"continued after a word", cmd, "", "{\"command\":\"echo ok &&\\\\\\n  ao browser snapshot\"}", BrowserToolAO},
 		{"playwright cli by path", cmd, "", `{"command":"./node_modules/.bin/playwright test"}`, BrowserToolPlaywrightScript},
 		{"escaped chrome path", cmd, "", `{"command":"/Applications/Google\\ Chrome.app/Contents/MacOS/Google\\ Chrome --headless https://x"}`, BrowserToolHeadlessChrome},
 		{"chromium headless", cmd, "", `{"command":"chromium --headless=new --dump-dom https://x"}`, BrowserToolHeadlessChrome},
