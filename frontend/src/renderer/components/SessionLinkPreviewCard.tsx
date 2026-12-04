@@ -21,7 +21,7 @@ import { prCanMerge, prCardPresentation, prMergeRoute, sessionPRDisplaySummaries
 import { useSessionLinkSource } from "../lib/use-session-link-navigation";
 import { isInlineArtifactUrl } from "../../shared/agent-page-url";
 import { LOCAL_HOST } from "../lib/hosts";
-import type { SessionArtifact, WorkspaceSession } from "../types/workspace";
+import { isOrchestratorSession, type SessionArtifact, type WorkspaceSession } from "../types/workspace";
 import { AgentAvatar } from "./AgentAvatar";
 import { HoverCardContent, useHoverCardDismiss } from "./ui/hover-card";
 import { Skeleton } from "./ui/skeleton";
@@ -204,6 +204,7 @@ export function SessionLinkPreviewCard({
 					dismiss();
 					onOpen();
 				} : undefined}
+				data-ph-capture-attribute-ao_card_action={onOpen ? isOrchestratorSession(session) ? "open_orchestrator" : "open_worker_session" : undefined}
 			>
 				<SessionCardBody session={session} detail={detail} />
 			</HoverCardContent>

@@ -1497,7 +1497,19 @@ export function buildPostHogConfig(distinctId: string, identified = false): Post
 	return {
 		api_host: POSTHOG_HOST,
 		defaults: RELEASE_TAG,
-		autocapture: false,
+		// Autocapture clicks, form submits and changes so we can see how people
+		// actually move through the app. Element text and attributes are masked:
+		// AO's UI shows repo names, branches, prompts and file paths, so only the
+		// tag and classes survive. Fixed data-ph-capture-attribute-ao_action
+		// labels identify controls without capturing their text or project data.
+		autocapture: {
+			dom_event_allowlist: ["click", "submit", "change"],
+			capture_copied_text: false,
+		},
+		mask_all_text: true,
+		mask_all_element_attributes: true,
+		rageclick: true,
+		capture_dead_clicks: false,
 		capture_pageview: false,
 		capture_exceptions: false,
 		capture_performance: false,
@@ -1506,11 +1518,15 @@ export function buildPostHogConfig(distinctId: string, identified = false): Post
 		// window that reads the document's scroll size on every scroll of every
 		// list in the app (chat, sidebar, menus).
 		disable_scroll_properties: true,
-		// Session replay is billed per recording, not per event, so it bypasses
-		// every limiter in this file. AO never watches replays, so keep the
-		// recorder off in the client instead of relying on the project-side
-		// toggle staying off.
-		disable_session_recording: true,
+		// Session replay, fully masked: every input and every text node is
+		// replaced before it leaves the app, and no headers, bodies or console
+		// output are recorded. Replay is billed per recording, so keep the
+		// sample rate and minimum duration in the PostHog project settings.
+		// Only runs when analytics consent is on (initTelemetry never creates the
+		// client otherwise), and "$autocapture" / "$snapshot" can be silenced
+		// remotely through the disabled-events kill switch.
+		disable_session_recording: false,
+		enable_recording_console_log: false,
 		// Feature flags load (the SDK default) so experiments can target
 		// installs. advanced_disable_flags is deliberately left out: an explicit
 		// init value would override the set_config an in-session opt-out uses to
@@ -1540,10 +1556,43 @@ export function buildPostHogConfig(distinctId: string, identified = false): Post
 		},
 		before_send: (event) => {
 			if (!event) return event;
+			// The kill switch also covers SDK-generated events ($autocapture,
+			// $rageclick, $snapshot), not just the ones AO captures by hand.
+			if (typeof event.event === "string" && isDeniedEvent(event.event)) return null;
+			if (event.event === "$autocapture" || event.event === "$rageclick") {
+				// The SDK keeps a link's href even with attribute masking on, and a
+				// PR or artifact link names private repos and paths. Drop it.
+				delete event.properties.$external_click_url;
+				// The structured form (the SDK default) carries it as attr__href.
+				const elements: unknown = event.properties.$elements;
+				if (Array.isArray(elements)) for (const element of elements) if (element && typeof element === "object") delete (element as Record<string, unknown>).attr__href;
+				const chain = event.properties.$elements_chain;
+				if (typeof chain === "string") event.properties.$elements_chain = chain.replace(/(?:attr__)?href="(?:[^"\\]|\\.)*"/g, "");
+			}
+			// A card contains independent PR/artifact controls. Its fallback label
+			// must never overwrite the specific action on a nested control.
+			if ((event.event === "$autocapture" || event.event === "$rageclick") && !event.properties.ao_action && event.properties.ao_card_action) {
+				// Unknown secondary controls must not look like opening the card.
+				const chain = event.properties.$elements_chain;
+				const nestedControl = typeof chain === "string" && /(^|;)(button|a|input|select|textarea)(?=[:.#\s;]|$)/.test(chain);
+				if (!nestedControl) event.properties.ao_action = event.properties.ao_card_action;
+			}
 			const safe = sanitizePostHogCaptureResult(event);
 			return handOffExitFeedbackEvent(safe as unknown as Record<string, unknown>) ? null : safe;
 		},
 		session_recording: {
+			maskAllInputs: true,
+			maskTextSelector: "*",
+			// Replay has its own attribute policy, separate from autocapture.
+			maskAllElementAttributes: true,
+			recordHeaders: false,
+			recordBody: false,
+			recordCrossOriginIframes: false,
+			// Canvas frames are pixels, so text masking cannot reach them, and the
+			// terminal, PDF previews, device mirror and pairing QR codes all draw
+			// into canvases. The SDK lets a PostHog project setting turn canvas
+			// recording on unless the client pins it, so pin it off here.
+			captureCanvas: { recordCanvas: false },
 			maskCapturedNetworkRequestFn: (request) => {
 				if (request.name) {
 					request.name = sanitizeReplayRequestName(request.name);
