@@ -517,11 +517,19 @@ func (c *commandContext) createTask(ctx context.Context, project projectDetails,
 		workerFix = "pick a supported agent from `ao agent ls` and pass it with `--worker --agent <agent>`"
 	}
 	probe := func(agent, unsupportedFix string) *taskResult {
-		if agent == "" || probed[agent] || c.dryRun {
+		if agent == "" || probed[agent] {
 			return nil
 		}
 		probed[agent] = true
-		return c.preflightTaskAgent(ctx, agent, unsupportedFix)
+		if !c.dryRun {
+			return c.preflightTaskAgent(ctx, agent, unsupportedFix)
+		}
+		path := "/api/v1/agents/" + url.PathEscape(agent) + "/probe"
+		if verdict, err := c.accessVerdict(ctx, http.MethodPost, path, nil, nil); err == nil && !verdict.Allowed {
+			_ = c.reportVerdict(http.MethodPost, path, verdict)
+			return &taskResult{}
+		}
+		return nil
 	}
 	preflight := func(agent string) *taskResult { return probe(agent, workerFix) }
 

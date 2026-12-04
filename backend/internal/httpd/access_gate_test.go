@@ -20,6 +20,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	previewutil "github.com/aoagents/agent-orchestrator/backend/internal/preview"
@@ -501,6 +502,14 @@ func TestCheckSaysWhatTheGateWouldDoAndRunsNothing(t *testing.T) {
 	}
 	if status, got = f.check("", activity); status != 200 || !got.Allowed || got.Action != "" {
 		t.Errorf("a route outside the catalog, with no grant: %d %+v", status, got)
+	}
+
+	mobile := `{"method":"GET","path":"/api/v1/mobile/status"}`
+	remote := httptest.NewRequest(http.MethodPost, "/api/v1/access/check", strings.NewReader(mobile))
+	remoteReply := httptest.NewRecorder()
+	f.router.ServeHTTP(remoteReply, remote.WithContext(requestscope.WithLAN(remote.Context())))
+	if status, got = f.check("", mobile); status != 200 || !got.Allowed || remoteReply.Code != 404 || !strings.Contains(remoteReply.Body.String(), "CHECK_ROUTE_NOT_FOUND") {
+		t.Errorf("a route closed to remote callers: local %d %+v, remote %d %s", status, got, remoteReply.Code, remoteReply.Body)
 	}
 
 	for body, want := range map[string]string{

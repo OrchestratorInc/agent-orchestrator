@@ -193,15 +193,24 @@ func (c *commandContext) checkAccess(ctx context.Context, method, path string, b
 	if c.dry != nil {
 		return *c.dry
 	}
+	verdict, err := c.accessVerdict(ctx, method, path, body, headers)
+	if err != nil {
+		return err
+	}
+	return c.reportVerdict(method, path, verdict)
+}
+
+func (c *commandContext) accessVerdict(ctx context.Context, method, path string, body any, headers map[string]string) (accessCheckResponse, error) {
 	var verdict accessCheckResponse
 	err := c.doJSONPathWithHeaders(ctx, http.MethodPost, accessCheckPath, accessCheckRequest{Method: method, Path: path, Body: body}, &verdict, headers)
 	var responseErr apiResponseError
 	if errors.As(err, &responseErr) && responseErr.StatusCode == http.StatusNotFound && responseErr.ErrorBody.Code != "CHECK_ROUTE_NOT_FOUND" {
-		return errors.New("--dry-run needs a newer Orchestrator on the machine it checks; update it and run this again. Nothing was changed")
+		err = errors.New("--dry-run needs a newer Orchestrator on the machine it checks; update it and run this again. Nothing was changed")
 	}
-	if err != nil {
-		return err
-	}
+	return verdict, err
+}
+
+func (c *commandContext) reportVerdict(method, path string, verdict accessCheckResponse) error {
 	what := cmp.Or(verdict.Action, method+" "+path)
 	if verdict.Target.Session != "" {
 		what += " on " + verdict.Target.Session
