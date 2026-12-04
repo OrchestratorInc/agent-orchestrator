@@ -57,6 +57,9 @@ type SessionDevices = { lease: DeviceLease | null; leases: DeviceLease[] };
 export function withOpenedLease(held: SessionDevices | undefined, opened: DeviceLease): SessionDevices {
 	const leases = held?.leases ?? [];
 	const at = leases.findIndex((l) => l.device.platform === opened.device.platform);
+	// A newer device of the platform, read while the open was on its way
+	// (opened elsewhere), stays: this answer is the older one.
+	if (at >= 0 && openedMs(leases[at]) > openedMs(opened)) return { lease: held?.lease ?? null, leases };
 	const next = (at >= 0 ? leases.map((l, i) => (i === at ? opened : l)) : [...leases, opened]).sort((a, b) => openedMs(a) - openedMs(b));
 	return { lease: next.at(-1) ?? null, leases: next };
 }
