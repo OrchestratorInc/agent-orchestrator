@@ -13,6 +13,7 @@ import {
 	checkBotRepo,
 	useBotRepoPlan,
 } from "../../hooks/useBots";
+import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
 import { apiErrorMessage } from "../../lib/api-client";
 import { aoBridge } from "../../lib/bridge";
 import { cn } from "../../lib/utils";
@@ -314,7 +315,7 @@ function RepoReviewCard({ item, onBack, onDone }: {
 			setRun((current) => current && { ...current, progress: { ...current.progress, [event.step]: event.state } });
 		try {
 			const result = await applyBotRepoSetup(input, onProgress);
-			if (!result.check.ready) throw new Error(t("bots.repoSetup.applyFailed"));
+			if (!result.check.ready) throw new AoError("BOT_REPO_SETUP_NOT_READY", t("bots.repoSetup.applyFailed"));
 			onDone(result);
 		} catch (err) {
 			const message = apiErrorMessage(err, t("bots.repoSetup.applyFailed"));

@@ -8,6 +8,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { apiClient, apiErrorCode } from "../lib/api-client";
 import { forgetBotSetup } from "../lib/bot-setup";
 import { latestBotMessagePreview, type BotMessagePreview } from "../lib/bot-message-preview";
@@ -277,5 +278,5 @@ export async function applyBotRepoSetup(
 	} finally {
 		void reader.cancel().catch(() => undefined);
 	}
-	throw new Error("The setup ended without a result");
+	throw new AoError("BOT_REPO_SETUP_NO_RESULT", "The setup ended without a result");
 }
