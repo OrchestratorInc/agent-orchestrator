@@ -9049,6 +9049,7 @@ export interface components {
             /** @enum {string} */
             status: "pending" | "in_progress" | "completed";
             text: string;
+            worked?: boolean;
         };
         ConversationPromptSuggestionRequest: {
             turnId: string;
