@@ -353,3 +353,28 @@ func TestTheSummaryLeavesEndedSessionsOutWithoutTheDriver(t *testing.T) {
 		t.Fatal("the summary freed the ended session's device")
 	}
 }
+
+// A name both held devices share does not say which: the platform must.
+// An id, or the name with a platform, still reopens that device.
+func TestANameBothHeldDevicesShareNeedsAPlatform(t *testing.T) {
+	p := dualFleet()
+	p.devices[0].Name, p.devices[2].Name = "Demo", "Demo" // iOS A and Android pixel
+	svc, clock := dualService(t, p, 4*androidDeviceMemory)
+	ctx := context.Background()
+	openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "A"})
+	clock.advance(time.Second)
+	openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "pixel"})
+
+	if _, err := svc.Open(ctx, "s-1", OpenRequest{DeviceID: "Demo"}); apiCode(err) != "DEVICE_PLATFORM_REQUIRED" {
+		t.Fatalf("open by a shared name = %v, want DEVICE_PLATFORM_REQUIRED", err)
+	}
+	if l, err := svc.Open(ctx, "s-1", OpenRequest{DeviceID: "A"}); err != nil || l.Device.Platform != ports.DevicePlatformIOS {
+		t.Fatalf("open by id = %+v, %v, want the iOS device", l.Device, err)
+	}
+	if l, err := svc.Open(ctx, "s-1", OpenRequest{DeviceID: "Demo", Platform: ports.DevicePlatformAndroid}); err != nil || l.Device.Platform != ports.DevicePlatformAndroid {
+		t.Fatalf("open by name with a platform = %+v, %v, want the Android device", l.Device, err)
+	}
+	if got := len(svc.Leases("s-1")); got != 2 {
+		t.Fatalf("leases = %d, want both still held", got)
+	}
+}
