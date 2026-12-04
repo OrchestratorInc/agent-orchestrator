@@ -864,6 +864,21 @@ func newHooksCommand(ctx *commandContext) *cobra.Command {
 // The margin leaves room for process start and reading stdin.
 var claudeHookDeadline = time.Duration(claudecode.HookTimeoutSeconds)*time.Second - 5*time.Second
 
+// claudeToolHookDeadline bounds the hooks Claude Code runs synchronously
+// around every tool call. A slow daemon would otherwise hold each tool call for
+// both hooks' full deadline; a lost activity update costs far less.
+var claudeToolHookDeadline = 5 * time.Second
+
+// claudeHookDeadlineFor returns the deadline for one Claude Code hook event.
+func claudeHookDeadlineFor(event string) time.Duration {
+	switch event {
+	case "pre-tool-use", "post-tool-use", "post-tool-use-failure":
+		return min(claudeToolHookDeadline, claudeHookDeadline)
+	default:
+		return claudeHookDeadline
+	}
+}
+
 // activityBusyRetryDelay is the wait before resending an activity report the
 // daemon refused with ACTIVITY_PROJECTION_BUSY. minActivityAttemptBudget is
 // the time a resend needs left on the hook's deadline to be worth starting.
@@ -875,7 +890,7 @@ const (
 func (c *commandContext) runHook(ctx context.Context, agent, event string) error {
 	if domain.AgentHarness(agent) == domain.HarnessClaudeCode {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, claudeHookDeadline)
+		ctx, cancel = context.WithTimeout(ctx, claudeHookDeadlineFor(event))
 		defer cancel()
 	}
 	observedAt := c.deps.Now()
