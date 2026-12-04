@@ -94,6 +94,11 @@ daemon, so it also runs on a VM or over SSH.
 | `ao cloud session ls [--project <id>] [--limit N]` | List cloud sessions, newest first. |
 | `ao cloud session get/kill <sessionId>` | Show or stop a cloud session. |
 | `ao cloud session send <sessionId> <message>` | Send a message to a cloud session. |
+| `ao cloud session create --project <p> --prompt <task>` | Start a cloud worker or orchestrator on a project; also `wait`, `interrupt`, `transcript`, `resume`, `rename`, `open`. |
+| `ao cloud project`, `automation`, `github`, `account`, `key`, `limits`, `usage`, `artifact`, `cli-sessions` | Everything else the app does with AO Cloud. |
+
+The full reference, service keys (`AO_API_KEY`) for scripts and CI, limits and exit
+codes are in [cli-cloud.md](../cli-cloud.md).
 
 Every command takes `--json`, `--org <org>` (for one call) and `--cloud-url`.
 `ao cloud login` signs in to `--cloud-url`, else `AO_CLOUD_URL`, else the
