@@ -508,7 +508,7 @@ func TestARecordedFailureOutlastsAStaleCompletion(t *testing.T) {
 	if ok, err := f.store.RecordAutomationRunOutcome(f.ctx, first.ID, exitedBeforeDoneMessage, *f.now); err != nil || !ok {
 		t.Fatalf("record ok=%v err=%v", ok, err)
 	}
-	if _, err := f.svc.closeEndedManualRun(f.ctx, stale, *f.now); err != nil {
+	if err := f.svc.closeEndedManualRun(f.ctx, stale, *f.now); err != nil {
 		t.Fatalf("close with a stale run: %v", err)
 	}
 	if err := f.svc.Tick(f.ctx, *f.now); err != nil {

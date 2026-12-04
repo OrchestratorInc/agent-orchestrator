@@ -538,7 +538,7 @@ func (s *Service) RunNow(ctx context.Context, id domain.AutomationID) (domain.Au
 		// The open run may have ended without reporting done; close it, then
 		// queue again. Queueing again even when this call closed nothing covers
 		// a scheduler pass that settled the run in between.
-		if _, err = s.closeEndedManualRun(ctx, run, now); err == nil {
+		if err = s.closeEndedManualRun(ctx, run, now); err == nil {
 			run, inserted, err = queue()
 		}
 	}
@@ -566,28 +566,27 @@ const exitedBeforeDoneMessage = "The agent exited before reporting done"
 // closeEndedManualRun settles an earlier Run now whose session has ended, as
 // the scheduler's next pass would, so it no longer holds the one-run-at-a-time
 // slot. Scheduled runs, and runs whose agent is still alive, are left alone.
-func (s *Service) closeEndedManualRun(ctx context.Context, run domain.AutomationRun, now time.Time) (bool, error) {
+func (s *Service) closeEndedManualRun(ctx context.Context, run domain.AutomationRun, now time.Time) error {
 	if !run.Manual || run.Status != domain.AutomationRunRunning || run.SessionID == nil {
-		return false, nil
+		return nil
 	}
 	store, err := s.schedulerStore()
 	if err != nil {
-		return false, err
+		return err
 	}
 	session, found, err := store.GetSession(ctx, *run.SessionID)
 	if err != nil || !found {
-		return false, err
+		return err
 	}
 	switch {
 	case session.IsTerminated && run.ErrorMessage == "":
-		return store.CompleteAutomationRun(ctx, run.ID, now)
+		_, err = store.CompleteAutomationRun(ctx, run.ID, now)
 	case session.IsTerminated:
-		return store.FailAutomationRun(ctx, run.ID, run.ErrorMessage, now)
+		_, err = store.FailAutomationRun(ctx, run.ID, run.ErrorMessage, now)
 	case session.Activity.State == domain.ActivityExited:
-		return s.failExitedManualRun(ctx, store, run, session, now)
-	default:
-		return false, nil
+		err = s.failExitedManualRun(ctx, store, run, session, now)
 	}
+	return err
 }
 
 // Runs returns one definition's newest-first durable run history.
