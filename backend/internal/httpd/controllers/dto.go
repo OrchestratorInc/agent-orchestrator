@@ -4025,6 +4025,7 @@ type ProviderSwitchRequest struct {
 type ProviderSwitchResponse struct {
 	Status                  string                           `json:"status"`
 	Message                 *SendConversationMessageResponse `json:"message,omitempty"`
+	State                   *domain.ProviderSwitchState      `json:"state,omitempty"`
 	StoppedTurn             bool                             `json:"stoppedTurn,omitempty"`
 	CancelledQueuedMessages int                              `json:"cancelledQueuedMessages,omitempty"`
 	FailedPendingApprovals  bool                             `json:"failedPendingApprovals,omitempty"`
