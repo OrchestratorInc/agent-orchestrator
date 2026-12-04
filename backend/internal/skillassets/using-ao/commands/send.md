@@ -31,7 +31,7 @@ terminal agent may not have submitted it yet. `--wait` (see below) returns when
 the session finishes a turn that began after the send was prepared; that turn
 can belong to another sender, so it does not prove this message was taken up.
 Check the transcript with `ao session get <id> --transcript 5`. `--steer`
-prints its own receipt instead.
+prints its own receipt instead, and `--json` prints only the JSON result.
 
 ## Flags
 
