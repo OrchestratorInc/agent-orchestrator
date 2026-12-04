@@ -11,6 +11,7 @@ const bootstrap: TelemetryBootstrap = {
 	eventsEnabled: true,
 	consentGeneration: "g",
 	experimentCohort: 7,
+	firstAppVersion: "0.11.0",
 	installTimestampMs: 0,
 	install: { arch: "arm64", installSource: "dmg", isCi: false, isContainer: false },
 };
@@ -74,7 +75,7 @@ describe("buildQuitEvent", () => {
 		expect(event?.event).toBe("ao.app.quit_requested");
 		expect(event?.properties).toMatchObject({
 			token: "phc_key", distinct_id: "ins_1", install_id: "ins_1", client: "desktop", app_version: "0.12.0-nightly.3",
-			version_channel: "nightly", experiment_cohort: 7, days_since_install: 2, arch: "arm64", $process_person_profile: false,
+			version_channel: "nightly", experiment_cohort: 7, first_app_version: "0.11.0", days_since_install: 2, arch: "arm64", $process_person_profile: false,
 			method: "cmd_q", result: "quit",
 		});
 	});

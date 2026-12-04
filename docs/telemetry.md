@@ -301,7 +301,9 @@ Orchestrator.inc sends structured events in a few broad categories:
   deprecated: they fire again whenever the session or project list is empty,
   and are kept only so existing dashboards continue
 - The version an installation first ran, `first_app_version`, on every
-  desktop and daemon event. It is recorded once, on the first run of a new
+  desktop, daemon and mobile event. On the phone it is recorded on the launch
+  that created the phone's install ID and kept in the app's storage; a phone
+  that ran an earlier build has no value. It is recorded once, on the first run of a new
   installation, in `~/.ao/data/telemetry_first_version`, and never changes
   when the app updates, so installations can be grouped by the release they
   started on. It is only recorded when the installation identifier was

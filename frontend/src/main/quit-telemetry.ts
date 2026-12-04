@@ -61,6 +61,7 @@ export function buildQuitEvent(
 		is_signed_in: bootstrap.cloudUserId !== undefined,
 		...(bootstrap.cloudUserId ? {} : { $process_person_profile: false }),
 		...(bootstrap.experimentCohort === undefined ? {} : { experiment_cohort: bootstrap.experimentCohort }),
+		...(bootstrap.firstAppVersion ? { first_app_version: bootstrap.firstAppVersion } : {}),
 		...(bootstrap.installTimestampMs === undefined ? {} : { days_since_install: Math.max(0, Math.floor((nowMs - bootstrap.installTimestampMs) / 86_400_000)) }),
 		...(install
 			? {
