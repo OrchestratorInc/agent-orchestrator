@@ -162,6 +162,16 @@ describe("ChatAttachmentMenu on Android", () => {
 		expect(onChooseFile).not.toHaveBeenCalled();
 	});
 
+	// The agent's capabilities can withdraw files with the menu up.
+	it("closes when files can no longer be attached, and its fading file row opens nothing", () => {
+		const { onChoosePhoto, onChooseFile } = render(ChatAttachmentMenu);
+		open();
+		act(() => renderer!.update(<ChatAttachmentMenu disabled={false} canAttachFile={false} onChoosePhoto={onChoosePhoto} onChooseFile={onChooseFile} />));
+		expect(dropdown().props.expanded).toBe(false);
+		act(() => rows()[1].props.onClick());
+		expect(onChooseFile).not.toHaveBeenCalled();
+	});
+
 	// A popup without focus never hears back, so the screen closes it.
 	it("closes on back while open, and leaves back to the screen otherwise", () => {
 		render(ChatAttachmentMenu);
