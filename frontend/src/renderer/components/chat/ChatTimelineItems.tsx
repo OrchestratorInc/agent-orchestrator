@@ -1257,7 +1257,7 @@ function ProseWithInlineImages({
 /** An inline image chip, drawn from the composer's copy while the file was just sent. */
 function InlineStagedImage({ path, sessionId, apiBaseUrl, alt }: { path: string; sessionId: string; apiBaseUrl: string; alt: string }) {
 	// A local copy that fails to draw hands the chip to the daemon's copy.
-	const local = useSentAttachmentPreview(path);
+	const local = useSentAttachmentPreview(path, sessionId);
 	return <ChatImage inline src={local.url ?? attachmentURL(apiBaseUrl, sessionId, path)} alt={alt} onError={local.onError} />;
 }
 
