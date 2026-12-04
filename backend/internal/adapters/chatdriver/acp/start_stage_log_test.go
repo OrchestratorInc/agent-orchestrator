@@ -1,0 +1,140 @@
+package acp
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+)
+
+const startStageEnvSecret = "sk-ant-envsecret-0123"
+
+// startStageLine returns the single start-stage log line for stage.
+func startStageLine(t *testing.T, logs string, stage string) string {
+	t.Helper()
+	var found []string
+	for _, line := range strings.Split(logs, "\n") {
+		if strings.Contains(line, `msg="chat: ACP start stage"`) && strings.Contains(line, " stage="+stage+" ") {
+			found = append(found, line)
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("want one %s start-stage line, got %d in:\n%s", stage, len(found), logs)
+	}
+	return found[0]
+}
+
+func assertLineHas(t *testing.T, line string, want ...string) {
+	t.Helper()
+	for _, w := range want {
+		if !strings.Contains(line, w) {
+			t.Errorf("log line missing %q:\n%s", w, line)
+		}
+	}
+}
+
+func assertLineLacks(t *testing.T, line string, unwanted ...string) {
+	t.Helper()
+	for _, u := range unwanted {
+		if strings.Contains(line, u) {
+			t.Errorf("log line leaks %q:\n%s", u, line)
+		}
+	}
+}
+
+func TestLogStartStageClassifiesAndRedactsErrors(t *testing.T) {
+	long := strings.Repeat("word ", 300)
+	tests := []struct {
+		name   string
+		err    error
+		want   []string
+		unwant []string
+	}{
+		{
+			name:   "success",
+			want:   []string{"level=INFO", "outcome=ok"},
+			unwant: []string{"error="},
+		},
+		{
+			name:   "reconnect finds no host",
+			err:    fmt.Errorf("resume: %w", ports.ErrChatHostNotRunning),
+			want:   []string{"level=INFO", "outcome=host_not_running"},
+			unwant: []string{"error=", "outcome=error"},
+		},
+		{
+			name: "real failure carries redacted cause",
+			err: errors.New("provider exited: key " + startStageEnvSecret +
+				" rejected; Authorization: Bearer abc.def; token=plain-token-xyz"),
+			want:   []string{"level=WARN", "outcome=error", "provider exited", "[REDACTED]", "token=[redacted]"},
+			unwant: []string{startStageEnvSecret, "abc.def", "plain-token-xyz"},
+		},
+		{
+			name:   "long cause is truncated",
+			err:    errors.New(long),
+			want:   []string{"level=WARN", "outcome=error", "…"},
+			unwant: []string{long},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			driver := New(Config{Harness: domain.HarnessClaudeCode}, slog.New(slog.NewTextHandler(&logs, nil)))
+			driver.logStartStage(LaunchConfig{
+				SessionID: "s", Env: map[string]string{"ANTHROPIC_API_KEY": startStageEnvSecret},
+			}, "process_open", time.Now(), tt.err)
+			line := startStageLine(t, logs.String(), "process_open")
+			assertLineHas(t, line, tt.want...)
+			assertLineLacks(t, line, tt.unwant...)
+		})
+	}
+}
+
+// The startup health check after a daemon restart reconnects without a live
+// host. That is an expected outcome and must not read as a failed start.
+func TestReconnectMissingHostLogsExpectedOutcome(t *testing.T) {
+	var logs bytes.Buffer
+	driver := New(Config{Harness: domain.HarnessClaudeCode, Launch: func(context.Context, LaunchConfig) (Launch, error) {
+		t.Fatal("health check tried to launch ACP provider")
+		return Launch{}, nil
+	}}, slog.New(slog.NewTextHandler(&logs, nil)))
+	_, err := driver.Reconnect(context.Background(), ports.ChatResumeConfig{
+		SessionID: "stopped", ProviderConversationID: "native", DataDir: t.TempDir(), WorkspacePath: t.TempDir(),
+	})
+	if !errors.Is(err, ports.ErrChatHostNotRunning) {
+		t.Fatalf("error=%v", err)
+	}
+	line := startStageLine(t, logs.String(), "process_open")
+	assertLineHas(t, line, "level=INFO", "outcome=host_not_running")
+	assertLineLacks(t, logs.String(), "level=WARN", "outcome=error")
+}
+
+// A real startup failure names its cause without leaking launch secrets.
+func TestStartFailureLogsRedactedCause(t *testing.T) {
+	var logs bytes.Buffer
+	driver := New(Config{Harness: domain.HarnessClaudeCode, Launch: func(context.Context, LaunchConfig) (Launch, error) {
+		return Launch{Command: "fake"}, nil
+	}}, slog.New(slog.NewTextHandler(&logs, nil)))
+	driver.connectHost = func(context.Context, persistenthost.Config) (*persistenthost.Transport, error) {
+		return nil, errors.New("host exited before ready: ANTHROPIC_API_KEY=" + startStageEnvSecret)
+	}
+	_, err := driver.Start(context.Background(), ports.ChatStartConfig{
+		SessionID: "failing", DataDir: t.TempDir(), WorkspacePath: t.TempDir(),
+		Env: map[string]string{"ANTHROPIC_API_KEY": startStageEnvSecret},
+	})
+	if !errors.Is(err, ports.ErrChatDriverUnavailable) {
+		t.Fatalf("error=%v", err)
+	}
+	for _, stage := range []string{"process_open", "connect"} {
+		line := startStageLine(t, logs.String(), stage)
+		assertLineHas(t, line, "level=WARN", "outcome=error", "host exited before ready")
+		assertLineLacks(t, line, startStageEnvSecret)
+	}
+}

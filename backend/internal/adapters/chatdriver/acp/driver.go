@@ -19,7 +19,9 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/processenv"
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/lifecyclelog"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -590,7 +592,7 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 	}
 	connectStarted := time.Now()
 	conv, init, live, err := d.connect(ctx, launchCfg, cfg.PrepareEnv)
-	d.logStartStage(cfg.SessionID, "connect", connectStarted, err)
+	d.logStartStage(launchCfg, "connect", connectStarted, err)
 	if err != nil {
 		return nil, err
 	}
@@ -620,7 +622,7 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 		conv.discard()
 		return nil, markAgentAnswered(err)
 	}
-	d.logStartStage(cfg.SessionID, "total", totalStarted, nil)
+	d.logStartStage(launchCfg, "total", totalStarted, nil)
 	return conv, nil
 }
 
@@ -648,7 +650,7 @@ func (d *Driver) openNewSession(
 		AdditionalDirectories: additional,
 		McpServers:            mcpServers,
 	})
-	d.logStartStage(launchCfg.SessionID, "session_new", sessionStarted, err)
+	d.logStartStage(launchCfg, "session_new", sessionStarted, err)
 	if err != nil {
 		return normalizeACPError("ACP session/new", err)
 	}
@@ -671,7 +673,7 @@ func (d *Driver) openNewSession(
 	}
 	settingsStarted := time.Now()
 	err = conv.applyTurnSettings(ctx, settings)
-	d.logStartStage(launchCfg.SessionID, "initial_settings", settingsStarted, err)
+	d.logStartStage(launchCfg, "initial_settings", settingsStarted, err)
 	if err != nil {
 		// Initial model and permission mode may have been applied via launch-time
 		// flags (e.g. kimchiacp passes --model, --auto, --yolo). An agent that
@@ -700,18 +702,34 @@ func (d *Driver) sessionPreamble(cfg LaunchConfig) []acpsdk.ContentBlock {
 	return d.cfg.SessionPreamble(cfg)
 }
 
-func (d *Driver) logStartStage(sessionID domain.SessionID, stage string, started time.Time, err error) {
-	outcome := "ok"
-	if err != nil {
-		outcome = "error"
-	}
-	d.log.Info("chat: ACP start stage",
-		"sessionID", sessionID,
+// maxStartStageErrorBytes bounds the error text one start-stage line carries.
+const maxStartStageErrorBytes = 512
+
+// logStartStage records one start stage. A reconnect-only check that finds no
+// host is an expected outcome, so it stays at INFO; other failures log a
+// redacted cause at WARN.
+func (d *Driver) logStartStage(cfg LaunchConfig, stage string, started time.Time, err error) {
+	attrs := []any{
+		"sessionID", cfg.SessionID,
 		"harness", d.cfg.Harness,
 		"stage", stage,
 		"duration", time.Since(started),
-		"outcome", outcome,
-	)
+	}
+	switch {
+	case err == nil:
+		d.log.Info("chat: ACP start stage", append(attrs, "outcome", "ok")...)
+	case errors.Is(err, ports.ErrChatHostNotRunning):
+		d.log.Info("chat: ACP start stage", append(attrs, "outcome", "host_not_running")...)
+	default:
+		d.log.Warn("chat: ACP start stage", append(attrs, "outcome", "error", "error", startStageError(err, cfg.Env))...)
+	}
+}
+
+// startStageError renders a start failure for the daemon log. Launch errors
+// can echo provider output, so configured env values and credential-shaped
+// text are removed first.
+func startStageError(err error, env map[string]string) string {
+	return lifecyclelog.Scrub(agentlaunch.RedactValues(err.Error(), env), "", maxStartStageErrorBytes)
 }
 
 // Reconnect attaches to a surviving provider without launching a replacement.
@@ -868,7 +886,7 @@ func (d *Driver) resumeSession(
 			init.AgentCapabilities.SessionCapabilities.Close != nil
 		loadStarted := time.Now()
 		resp, err := historyConversation.loadHistory(resumeCtx)
-		d.logStartStage(launchCfg.SessionID, "session_load", loadStarted, err)
+		d.logStartStage(launchCfg, "session_load", loadStarted, err)
 		if err != nil {
 			if cfg.FreshIfMissing && !cfg.ReconnectOnly && isACPResourceNotFound(err) {
 				return d.resumeFresh(ctx, conv, init, launchCfg, cfg, additional, mcpServers)
@@ -887,7 +905,7 @@ func (d *Driver) resumeSession(
 			AdditionalDirectories: additional,
 			McpServers:            mcpServers,
 		})
-		d.logStartStage(launchCfg.SessionID, "session_resume", resumeStarted, err)
+		d.logStartStage(launchCfg, "session_resume", resumeStarted, err)
 		if err != nil {
 			if cfg.FreshIfMissing && !cfg.ReconnectOnly && isACPResourceNotFound(err) {
 				return d.resumeFresh(ctx, conv, init, launchCfg, cfg, additional, mcpServers)
@@ -967,13 +985,13 @@ func (d *Driver) connect(
 	}
 	processStarted := time.Now()
 	proc, err := d.openProcess(ctx, cfg, prepareEnv)
-	d.logStartStage(cfg.SessionID, "process_open", processStarted, err)
+	d.logStartStage(cfg, "process_open", processStarted, err)
 	if err != nil {
 		return nil, acpsdk.InitializeResponse{}, nil, err
 	}
 	initializeStarted := time.Now()
 	conv, init, state, err := d.initialize(ctx, cfg, proc)
-	d.logStartStage(cfg.SessionID, "initialize", initializeStarted, err)
+	d.logStartStage(cfg, "initialize", initializeStarted, err)
 	reopen := func(stage string) (*conversation, acpsdk.InitializeResponse, *persistenthost.ACPState, error) {
 		proc, err := d.openProcess(ctx, cfg, prepareEnv)
 		if err != nil {
@@ -981,7 +999,7 @@ func (d *Driver) connect(
 		}
 		started := time.Now()
 		conv, init, state, err := d.initialize(ctx, cfg, proc)
-		d.logStartStage(cfg.SessionID, stage, started, err)
+		d.logStartStage(cfg, stage, started, err)
 		return conv, init, state, err
 	}
 	if errors.Is(err, errHostNeverStarted) {
