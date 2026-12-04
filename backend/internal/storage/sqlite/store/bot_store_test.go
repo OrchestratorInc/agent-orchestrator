@@ -553,10 +553,11 @@ func TestSessionBotReposRecordedAndDroppedWithTheirRepo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetSessionBotRepos(ctx, worker.ID, []domain.BotRepoID{"r-web", "r-api"}); err != nil {
+	if err := s.SetSessionBotRepos(ctx, worker.ID, []domain.BotRepoID{"r-web", "r-docs", "r-api"}); err != nil {
 		t.Fatalf("record repos: %v", err)
 	}
-	if got, err := s.ListSessionBotRepoIDs(ctx, worker.ID); err != nil || !slices.Equal(got, []domain.BotRepoID{"r-api", "r-web"}) {
+	// In the order chosen, not by id or by when the repo was added.
+	if got, err := s.ListSessionBotRepoIDs(ctx, worker.ID); err != nil || !slices.Equal(got, []domain.BotRepoID{"r-web", "r-docs", "r-api"}) {
 		t.Fatalf("repos = %v, %v", got, err)
 	}
 	if err := s.SetSessionBotRepos(ctx, worker.ID, []domain.BotRepoID{"r-other"}); !errors.Is(err, domain.ErrBotRepoNotOwned) {
@@ -576,7 +577,7 @@ func TestSessionBotReposRecordedAndDroppedWithTheirRepo(t *testing.T) {
 	if _, err := s.ReplaceBotRepos(ctx, "b-1", kept); err != nil {
 		t.Fatalf("remove api: %v", err)
 	}
-	if got, err := s.ListSessionBotRepoIDs(ctx, worker.ID); err != nil || !slices.Equal(got, []domain.BotRepoID{"r-web"}) {
+	if got, err := s.ListSessionBotRepoIDs(ctx, worker.ID); err != nil || !slices.Equal(got, []domain.BotRepoID{"r-web", "r-docs"}) {
 		t.Fatalf("repos after removing api = %v, %v", got, err)
 	}
 }

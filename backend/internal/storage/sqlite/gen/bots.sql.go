@@ -182,16 +182,17 @@ func (q *Queries) InsertBotRepo(ctx context.Context, arg InsertBotRepoParams) er
 }
 
 const insertSessionBotRepo = `-- name: InsertSessionBotRepo :exec
-INSERT INTO session_bot_repos (session_id, bot_repo_id) VALUES (?, ?)
+INSERT INTO session_bot_repos (session_id, bot_repo_id, position) VALUES (?, ?, ?)
 `
 
 type InsertSessionBotRepoParams struct {
 	SessionID domain.SessionID
 	BotRepoID domain.BotRepoID
+	Position  int64
 }
 
 func (q *Queries) InsertSessionBotRepo(ctx context.Context, arg InsertSessionBotRepoParams) error {
-	_, err := q.db.ExecContext(ctx, insertSessionBotRepo, arg.SessionID, arg.BotRepoID)
+	_, err := q.db.ExecContext(ctx, insertSessionBotRepo, arg.SessionID, arg.BotRepoID, arg.Position)
 	return err
 }
 
@@ -272,7 +273,7 @@ func (q *Queries) ListBotsByOwner(ctx context.Context, ownerID string) ([]Bot, e
 }
 
 const listSessionBotRepoIDs = `-- name: ListSessionBotRepoIDs :many
-SELECT bot_repo_id FROM session_bot_repos WHERE session_id = ? ORDER BY bot_repo_id
+SELECT bot_repo_id FROM session_bot_repos WHERE session_id = ? ORDER BY position
 `
 
 func (q *Queries) ListSessionBotRepoIDs(ctx context.Context, sessionID domain.SessionID) ([]domain.BotRepoID, error) {

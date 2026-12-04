@@ -434,9 +434,9 @@ func idValue[T ~string](id *T) T {
 	return *id
 }
 
-// SetSessionBotRepos records the bot repos a worker was started on, in one
-// transaction. Each repo must belong to the session's bot
-// (domain.ErrBotRepoNotOwned otherwise).
+// SetSessionBotRepos records the bot repos a worker was started on, in the
+// order they were chosen, in one transaction. Each repo must belong to the
+// session's bot (domain.ErrBotRepoNotOwned otherwise).
 func (s *Store) SetSessionBotRepos(ctx context.Context, sessionID domain.SessionID, repos []domain.BotRepoID) error {
 	if len(repos) == 0 {
 		return nil
@@ -453,7 +453,7 @@ func (s *Store) SetSessionBotRepos(ctx context.Context, sessionID domain.Session
 	if err != nil {
 		return fmt.Errorf("read bot of session %s: %w", sessionID, err)
 	}
-	for _, repo := range repos {
+	for position, repo := range repos {
 		owner, err := q.GetBotRepoOwner(ctx, repo)
 		if errors.Is(err, sql.ErrNoRows) || (err == nil && (botID == nil || owner != *botID)) {
 			return fmt.Errorf("record repo %s of session %s: %w", repo, sessionID, domain.ErrBotRepoNotOwned)
@@ -461,7 +461,7 @@ func (s *Store) SetSessionBotRepos(ctx context.Context, sessionID domain.Session
 		if err != nil {
 			return fmt.Errorf("read owner of repo %s: %w", repo, err)
 		}
-		if err := q.InsertSessionBotRepo(ctx, gen.InsertSessionBotRepoParams{SessionID: sessionID, BotRepoID: repo}); err != nil {
+		if err := q.InsertSessionBotRepo(ctx, gen.InsertSessionBotRepoParams{SessionID: sessionID, BotRepoID: repo, Position: int64(position)}); err != nil {
 			return fmt.Errorf("record repo %s of session %s: %w", repo, sessionID, err)
 		}
 	}
@@ -469,7 +469,7 @@ func (s *Store) SetSessionBotRepos(ctx context.Context, sessionID domain.Session
 }
 
 // ListSessionBotRepoIDs returns the bot repos a worker was started on that
-// the bot still has. A worker spawned before they were recorded has none.
+// the bot still has, in the order they were chosen. A worker spawned before they were recorded has none.
 func (s *Store) ListSessionBotRepoIDs(ctx context.Context, sessionID domain.SessionID) ([]domain.BotRepoID, error) {
 	ids, err := s.qr.ListSessionBotRepoIDs(ctx, sessionID)
 	if err != nil {

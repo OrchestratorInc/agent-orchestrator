@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/botrepos"
@@ -454,7 +453,7 @@ func (m *Manager) sessionSource(ctx context.Context, rec domain.SessionRecord) (
 
 // botWorkerCandidates are the bot repos a worker may have worked in, so
 // restore probes only those: none for a scratch worker (no branch), and the
-// repos recorded at spawn otherwise. A repo removed from the bot drops out of
+// repos recorded at spawn otherwise, in the order chosen. A repo removed from the bot drops out of
 // that record, so a worker whose repos were all removed probes none. Every
 // repo worker records its repos at spawn (bot workers never ran before
 // that), so there is no fallback to the bot's other repos.
@@ -462,9 +461,14 @@ func botWorkerCandidates(rec domain.SessionRecord, all []domain.BotRepo, used []
 	if rec.Metadata.Branch == "" || len(used) == 0 {
 		return nil
 	}
-	var out []domain.BotRepo
+	// In the order chosen at spawn: a later repo's setup env wins.
+	byID := make(map[domain.BotRepoID]domain.BotRepo, len(all))
 	for _, repo := range all {
-		if slices.Contains(used, repo.ID) {
+		byID[repo.ID] = repo
+	}
+	var out []domain.BotRepo
+	for _, id := range used {
+		if repo, ok := byID[id]; ok {
 			out = append(out, repo)
 		}
 	}

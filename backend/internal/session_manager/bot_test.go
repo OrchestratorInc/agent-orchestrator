@@ -425,6 +425,27 @@ func TestBotWorkerWithAllReposRemovedRestoresWithoutProbingOthers(t *testing.T) 
 	}
 }
 
+// Restore rebuilds a worker's repos in the order they were chosen at spawn,
+// not the bot's order, so a setup env key two repos share keeps its value.
+func TestBotWorkerRestoreKeepsSpawnRepoOrder(t *testing.T) {
+	f := newBotFixture(t)
+	f.st.repos["bot-1"][1].Setup.Env = map[string]string{"FROM_REPO": "2"}
+	home := f.spawnHome(t)
+	worker := f.spawnWorker(t, home, "api", "web")
+	if got := f.chat.started[len(f.chat.started)-1].Env["FROM_REPO"]; got != "1" {
+		t.Fatalf("spawn FROM_REPO = %q, want web's 1 (chosen last)", got)
+	}
+	if _, err := f.m.Kill(context.Background(), worker.ID); err != nil {
+		t.Fatalf("kill worker: %v", err)
+	}
+	if _, err := f.m.RestoreWithMode(context.Background(), worker.ID); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	if got := f.chat.started[len(f.chat.started)-1].Env["FROM_REPO"]; got != "1" {
+		t.Fatalf("restore FROM_REPO = %q, want 1 as at spawn", got)
+	}
+}
+
 // A strict home sync refuses when the copy of a removed repo cannot be
 // dropped (it has local changes), so the bot never reads it as its own.
 func TestBotHomeSyncRefusesAStaleCopyItCannotRemove(t *testing.T) {
