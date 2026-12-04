@@ -33,6 +33,7 @@ ao
 ├── setup                         Set up the daemon, agent, GitHub and project in one command
 ├── doctor                        Check the local Orchestrator environment
 ├── agent ls                      List built-in agent adapters and readiness
+├── agent models <agent>          List the models an agent offers this account
 ├── project                       add, ls, get, set-config, rm
 ├── spawn                         Create a worker or orchestrator session
 ├── task                          start, status, wait: hand off a task and check it started
@@ -217,6 +218,14 @@ Lists the daemon's built-in agent catalog together with local installation and a
 | --- | --- |
 | `--refresh` | Rerun bounded local install/auth probes. |
 | `--json` | Print the raw inventory response. |
+
+### `ao agent models <agent>`
+
+Lists the models an agent offers this account, as its own model picker does, its default first. `STATUS` is `usable` for a model that can be picked; otherwise it shows why not, for example a model that needs a newer agent version. An agent can also accept models it doesn't list. Pass a usable model to `ao session switch <id> --model <model>`, or set it as the project's model with `ao project set-config <project> --model <model>`. On a daemon that just started, the command waits up to 20 seconds for the list to load.
+
+| Flag | Purpose |
+| --- | --- |
+| `--json` | Print `agent`, `models` (each with `id`, `label`, `default`, `usable` and, when it can't be used, `unavailable`) any `warning`, and `loading` when the list was still loading after the wait. |
 
 Agent adapters are compiled into Orchestrator. There is no plugin marketplace or `ao plugin install` command.
 

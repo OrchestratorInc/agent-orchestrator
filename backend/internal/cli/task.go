@@ -791,7 +791,7 @@ func (c *commandContext) createTask(ctx context.Context, project projectDetails,
 			return failedTask("", nil, fmt.Sprintf("could not confirm that the worker started (client request id %s): %s", req.ClientRequestID, err.Error()),
 				"check `ao session ls` before starting the task again, so it does not run twice")
 		case errors.As(err, &apiErr):
-			return c.taskAPIFailure(ctx, nil, workerAgent, "start worker", err)
+			return c.unsupportedModelFix(ctx, project.ID, workerAgent, err, c.taskAPIFailure(ctx, nil, workerAgent, "start worker", err))
 		case err != nil:
 			return failedTask("", nil, fmt.Sprintf("could not confirm that the worker started (client request id %s): %s", req.ClientRequestID, err.Error()),
 				"check `ao session ls` before starting the task again, so it does not run twice")
@@ -818,7 +818,7 @@ func (c *commandContext) createTask(ctx context.Context, project projectDetails,
 		if project.Config != nil {
 			agent = strings.TrimSpace(project.Config.Orchestrator.Agent)
 		}
-		return c.taskAPIFailure(ctx, nil, agent, "start orchestrator", err)
+		return c.unsupportedModelFix(ctx, project.ID, agent, err, c.taskAPIFailure(ctx, nil, agent, "start orchestrator", err))
 	}
 	orchestratorID := strings.TrimSpace(ensured.Orchestrator.ID)
 	if orchestratorID == "" {
@@ -960,6 +960,30 @@ func (c *commandContext) taskAPIFailure(ctx context.Context, sessions []string, 
 	// A definite refusal exits 5; a lost reply is not an API error, so it
 	// never reads as one.
 	res.refused = isRefusalErr(err)
+	return res
+}
+
+// unsupportedModelFix gives a spawn the daemon refused for its model
+// (UNSUPPORTED_MODEL) a fix. No session exists to switch, so it names the
+// project setting, with the first model the agent lists for this account.
+func (c *commandContext) unsupportedModelFix(ctx context.Context, projectID, agent string, err error, res taskResult) taskResult {
+	var apiErr apiResponseError
+	if res.Fix != "" || !errors.As(err, &apiErr) || apiErr.ErrorBody.Code != "UNSUPPORTED_MODEL" {
+		return res
+	}
+	agent = strings.TrimSpace(agent)
+	model := "<model>"
+	if agent != "" {
+		if catalog, err := c.fetchAgentModels(ctx, agent, projectID); err == nil {
+			if ids := catalog.usable(""); len(ids) > 0 {
+				model = ids[0]
+			}
+		}
+	}
+	res.Fix = fmt.Sprintf("set a model this account can use with `ao project set-config %s --model %s`, then start the task again", projectID, model)
+	if agent != "" {
+		res.Fix += fmt.Sprintf("; `ao agent models %s` lists them", agent)
+	}
 	return res
 }
 
@@ -3014,40 +3038,19 @@ func unavailableModelResult(model, session string, usable []string) (reason, fix
 	return reason, fix
 }
 
-// usableModels reads the models the session's agent lists for this account,
-// leaving out the refused one, the agent's default first. Nil when the list
-// cannot be read: the fix then says where to find them.
+// usableModels reads the models the session's agent can start a session on
+// for this account, leaving out the refused one, the agent's default first.
+// Nil when the list cannot be read: the fix then says where to find them.
 func (c *commandContext) usableModels(ctx context.Context, sess taskSession, refused string) []string {
 	agent := strings.TrimSpace(sess.Harness)
 	if agent == "" {
 		return nil
 	}
-	path := "agents/" + url.PathEscape(agent) + "/models"
-	if project := strings.TrimSpace(sess.ProjectID); project != "" {
-		path += "?projectId=" + url.QueryEscape(project)
-	}
-	var catalog struct {
-		Models []struct {
-			ID        string `json:"id"`
-			IsDefault bool   `json:"isDefault"`
-		} `json:"models"`
-	}
-	if err := c.getJSON(ctx, path, &catalog); err != nil {
+	catalog, err := c.fetchAgentModels(ctx, agent, strings.TrimSpace(sess.ProjectID))
+	if err != nil {
 		return nil
 	}
-	var usable []string
-	for _, m := range catalog.Models {
-		id := strings.TrimSpace(m.ID)
-		if id == "" || id == refused || slices.Contains(usable, id) {
-			continue
-		}
-		if m.IsDefault {
-			usable = append([]string{id}, usable...)
-			continue
-		}
-		usable = append(usable, id)
-	}
-	return usable
+	return catalog.usable(refused)
 }
 
 // taskBackgroundTasks is the part of GET /sessions/{id}/background-tasks a

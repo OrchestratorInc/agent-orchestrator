@@ -21,7 +21,9 @@ usage error (exit `2`).
 If Codex refuses the session's model because the signed-in account cannot use
 it, the task fails with the models the account lists and the exact
 `ao session switch` and `ao send` commands that move the session to one and
-resend the brief.
+resend the brief. When the daemon refuses the model before a session starts,
+the fix names `ao project set-config <project> --model <model>` instead.
+`ao agent models <agent>` lists the models the agent offers this account.
 
 ## Syntax
 
