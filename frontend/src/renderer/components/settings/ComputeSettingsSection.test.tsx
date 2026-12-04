@@ -100,9 +100,9 @@ describe("ComputeSettingsSection", () => {
 		expect(mocks.client.listComputeProviders).not.toHaveBeenCalled();
 	});
 
-	it("says sessions run on AO Cloud while nothing is connected", async () => {
+	it("says sessions run on Orchestrator Cloud while nothing is connected", async () => {
 		renderSection();
-		expect(await screen.findByText("No connections yet. Sessions run on AO Cloud.")).toBeInTheDocument();
+		expect(await screen.findByText("No connections yet. Sessions run on Orchestrator Cloud.")).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Add connection" })).toBeEnabled();
 	});
 
@@ -246,7 +246,7 @@ describe("ComputeSettingsSection", () => {
 		await userEvent.click(await screen.findByRole("button", { name: "More actions for Team Daytona" }));
 		await userEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
 		const dialog = await screen.findByRole("dialog", { name: "Delete Team Daytona?" });
-		expect(dialog).toHaveTextContent("Its key is deleted, and projects that use it go back to AO Cloud.");
+		expect(dialog).toHaveTextContent("Its key is deleted, and projects that use it go back to Orchestrator Cloud.");
 		await userEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
 		expect(await within(dialog).findByRole("alert")).toHaveTextContent("Sessions still run on it. End them first.");
 		expect(mocks.telemetry.reportComputeConnectionFailed).toHaveBeenCalledWith("daytona", "delete", "COMPUTE_CONNECTION_IN_USE");
@@ -267,7 +267,7 @@ describe("ComputeSettingsSection", () => {
 		await userEvent.click(within(coderRow).getByRole("button", { name: "Open Coder settings" }));
 		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "coder" });
 		// A Coder connection alone is not "nothing connected".
-		expect(screen.queryByText("No connections yet. Sessions run on AO Cloud.")).toBeNull();
+		expect(screen.queryByText("No connections yet. Sessions run on Orchestrator Cloud.")).toBeNull();
 	});
 
 	it("shows the Coder connection the control plane lists read-only, once", async () => {

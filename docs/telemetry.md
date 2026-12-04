@@ -1851,7 +1851,7 @@ disk space for the rewrite.
 
 ## Bring-your-own compute
 
-When your AO Cloud organization can run sessions on its own compute accounts
+When your Orchestrator Cloud organization can run sessions on its own compute accounts
 (bring-your-own compute, offered only when the control plane lists
 `byo_compute`), the desktop records how connections are set up and which
 compute new tasks start on. These events carry only the provider's type, a

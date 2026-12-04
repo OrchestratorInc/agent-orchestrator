@@ -55,7 +55,7 @@ describe("a session on the org's own compute", () => {
 		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "compute", focusSetting: "Team Daytona" });
 	});
 
-	it("is a plain label for a member, and absent for AO Cloud or without byo_compute", async () => {
+	it("is a plain label for a member, and absent for Orchestrator Cloud or without byo_compute", async () => {
 		mocks.offering = { byoCompute: true, canManageBilling: false, org: { id: "org-1", role: "member" } };
 		const { unmount } = wrap(<SessionComputeBadge orgId="org-1" compute={byo} />);
 		expect(await screen.findByRole("note", { name: "Runs on Team Daytona (Daytona)" })).toBeInTheDocument();
@@ -99,11 +99,11 @@ describe("a session on the org's own compute", () => {
 			/>,
 		);
 		expect(await screen.findByText("The AO worker never checked in.")).toBeInTheDocument();
-		await waitFor(() => expect(screen.getByText("AO failed here, not your Daytona account.")).toBeInTheDocument());
+		await waitFor(() => expect(screen.getByText("Orchestrator failed here, not your Daytona account.")).toBeInTheDocument());
 		expect(screen.queryByRole("button", { name: "Open connection" })).toBeNull();
 	});
 
-	it("keeps the plain message on AO Cloud", () => {
+	it("keeps the plain message on Orchestrator Cloud", () => {
 		wrap(
 			<CloudSessionStartupError
 				orgId="org-1"
@@ -115,7 +115,7 @@ describe("a session on the org's own compute", () => {
 		);
 		expect(screen.getByText("The sandbox could not be created.")).toBeInTheDocument();
 		expect(screen.queryByText(/refused the start/)).toBeNull();
-		// The cloud reads for compute are not even made for an AO Cloud session.
+		// The cloud reads for compute are not even made for an Orchestrator Cloud session.
 		expect(mocks.client.listComputeConnections).not.toHaveBeenCalled();
 	});
 });

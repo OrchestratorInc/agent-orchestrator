@@ -5194,18 +5194,18 @@ describe("useTaskLaunch compute", () => {
 		expect(picked()).toEqual([{ kind: "byo", provider: "daytona", source: "default" }]);
 	});
 
-	it("starts on AO Cloud when the project has no default, or its default cannot run now", async () => {
+	it("starts on Orchestrator Cloud when the project has no default, or its default cannot run now", async () => {
 		const queryClient = computeFixture("c-gone");
 		render(<Wrap queryClient={queryClient}><Launcher /></Wrap>);
 		await screen.findByText("ready");
 		expect(task.compute.value).toBe("");
 		await act(async () => { await task.launch("Fix the bug", { clientRequestId: "req-1" }); });
-		// An empty id is AO Cloud; leaving it out would let the control plane pick the project's default.
+		// An empty id is Orchestrator Cloud; leaving it out would let the control plane pick the project's default.
 		expect(h.cloudCreateSession.mock.calls[0][1]).toMatchObject({ computeConnectionId: "" });
 		expect(picked()).toEqual([{ kind: "ao_cloud", provider: "ao_cloud", source: "default" }]);
 	});
 
-	it("sends the connection picked, and AO Cloud when picked over the default", async () => {
+	it("sends the connection picked, and Orchestrator Cloud when picked over the default", async () => {
 		const queryClient = computeFixture("c-1");
 		render(<Wrap queryClient={queryClient}><Launcher /></Wrap>);
 		await screen.findByText("ready");
@@ -5231,20 +5231,20 @@ describe("useTaskLaunch compute", () => {
 		let outcome: unknown;
 		await act(async () => { outcome = await task.launch("Fix the bug", { clientRequestId: "req-1" }).catch((error: unknown) => error); });
 		expect(outcome).toMatchObject({ name: "TaskCreateError", code: "COMPUTE_NOT_PREPARED", status: 409 });
-		await waitFor(() => expect(task.error).toBe("Team Daytona isn't prepared yet. Prepare the account in Settings > Compute, or run on AO Cloud."));
+		await waitFor(() => expect(task.error).toBe("Team Daytona isn't prepared yet. Prepare the account in Settings > Compute, or run on Orchestrator Cloud."));
 		expect(task.errorAction?.label).toBe("Open Compute settings");
 		act(() => task.errorAction?.onClick());
 		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "compute", focusSetting: "Team Daytona" });
 	});
 
-	it("says a task is out of usage credits, and runs it on AO Cloud on request", async () => {
+	it("says a task is out of usage credits, and runs it on Orchestrator Cloud on request", async () => {
 		const queryClient = computeFixture("c-1");
 		h.cloudCreateSession.mockRejectedValueOnce(new CloudCpError("credits", { status: 402, code: "CREDITS_REQUIRED" }));
 		render(<Wrap queryClient={queryClient}><Launcher /></Wrap>);
 		await screen.findByText("ready");
 		await act(async () => { await task.launch("Fix the bug", { clientRequestId: "req-1" }).catch(() => undefined); });
-		await waitFor(() => expect(task.error).toBe("Out of usage credits. Tasks on your own compute use credits for orchestration. Ask an admin to add credits, or run on AO Cloud."));
-		expect(task.errorAction?.label).toBe("Run on AO Cloud");
+		await waitFor(() => expect(task.error).toBe("Out of usage credits. Tasks on your own compute use credits for orchestration. Ask an admin to add credits, or run on Orchestrator Cloud."));
+		expect(task.errorAction?.label).toBe("Run on Orchestrator Cloud");
 		act(() => task.errorAction?.onClick());
 		await waitFor(() => expect(task.compute.value).toBe(""));
 		expect(task.error).toBeUndefined();
