@@ -187,8 +187,11 @@ function isUnexpanded(target: string | undefined, command: string): boolean {
 	// `bash -c 'ao session get app-$s'` runs its quoted script as shell code, where `$s` expands.
 	const segment = mainSegment(command);
 	const inline = segment && SHELLS.has(segment.binary) ? flagValue(segment.args, ["-c", "-lc", "-ic"]) : undefined;
-	if (inline !== undefined && inline !== command) return isUnexpanded(target, inline);
-	return hasShellExpansion(command.replace(/"(?:\\.|[^"\\])*"|'[^']*'/g, (quoted) => (quoted.startsWith("'") ? "" : quoted)));
+	// The outer shell expands first: `bash -lc "ao session get 'app-$s'"` expands `$s`
+	// before the inner quotes are read, while `\$s` and single-quoted text stay literal.
+	const unquoted = command.replace(/"(?:\\.|[^"\\])*"|'[^']*'/g, (quoted) => (quoted.startsWith("'") ? "" : quoted));
+	if (hasShellExpansion(unquoted.replace(/\\./g, ""))) return true;
+	return inline !== undefined && inline !== command && isUnexpanded(target, inline);
 }
 
 /** A word the shell would still expand: `$s`, `${name}`, `$(cmd)`, `$1`, `$$`, a backtick. */

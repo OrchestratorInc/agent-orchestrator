@@ -320,6 +320,8 @@ describe("Orchestrator CLI", () => {
 		// A `bash -c` script is shell code, so its `$s` expands even inside the outer quotes.
 		expect(done("bash -lc 'ao session get agent-orchestrator-$s'")).toBe("Checked session");
 		expect(done("bash -lc \"ao session get 'agent-orchestrator-\\$s'\"")).toBe("Checked session agent-orchestrator-$s");
+		// Unescaped, the outer double quotes expand `$s` before the inner single quotes apply.
+		expect(done("bash -lc \"ao session get 'agent-orchestrator-$s'\"")).toBe("Checked session");
 	});
 
 	it("names a spawn for the agent it starts", () => {
