@@ -150,6 +150,7 @@ function Composer({
 	interrupting,
 	disabled: disabledProp,
 	lockedPlaceholder,
+	settingsLocked,
 	onSend,
 	onAcknowledgeSend,
 	completedRetry,
@@ -220,6 +221,11 @@ function Composer({
 	 * person only to watch), as the desktop's composerLockedPlaceholder does.
 	 */
 	lockedPlaceholder?: string;
+	/**
+	 * Its model and settings are someone else's to set (the owner of a shared
+	 * session): they show, read-only, as the desktop's settingsLocked does.
+	 */
+	settingsLocked?: boolean;
 	onSend(text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[]): Promise<string>;
 	onAcknowledgeSend(id: string): Promise<void>;
 	completedRetry?: { id: string; draftText: string };
@@ -770,7 +776,7 @@ function Composer({
 		setText(next);
 		setCursor(caret);
 	}, []);
-	const settingsProps = { snapshot, models, options: configOptions ?? NO_OPTIONS, disabled: disabled || stopped || pending || submitting, onSettings, onOption: onConfigOption };
+	const settingsProps = { snapshot, models, options: configOptions ?? NO_OPTIONS, disabled: disabled || settingsLocked || stopped || pending || submitting, onSettings, onOption: onConfigOption };
 	const effort = useChatEffort(settingsProps);
 	// The PR list floats where the effort slider does; one closes the other.
 	const prList = usePullRequestPickerOpen(onOpenPullRequest ? pullRequests?.rows.length ?? 0 : 0, Boolean(requestCard));
@@ -839,7 +845,7 @@ function Composer({
 				disabled={locked || stopped || submitting || transcribing}
 				android_ripple={sendFeedback.android_ripple}
 				onPress={() => { if (primary === "dictate") Keyboard.dismiss(); voice.toggleLatched(); }}
-				style={({ pressed }) => [styles.roundTarget, pressed && sendFeedback.pressed, (stopped || submitting) && styles.inactive]}
+				style={({ pressed }) => [styles.roundTarget, pressed && sendFeedback.pressed, (locked || stopped || submitting) && styles.inactive]}
 			>
 				<View style={[styles.roundDisc, primary === "stopDictation" ? styles.dictating : styles.roundAccent]}>
 					{transcribing ? <ActivityIndicator size="small" color={t.onAccent} /> : <AppSymbol name={primary === "stopDictation" ? "stop" : micDenied ? "micOff" : dictateGlyph} size={iconSize.sm} weight="bold" color={primary === "stopDictation" ? t.onDestructive : t.onAccent} />}

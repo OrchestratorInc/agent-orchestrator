@@ -638,8 +638,8 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		<>
 			<ApprovalOverlay subscribe={subscribeBrowserApprovals} decide={decideBrowserApproval} openedFor={openedApproval} />
 			{sessionNotice?.kind === "archived" && isShared ? (
-				// Only the sharer's organization can restore it.
-				<InlineBanner tone="muted" icon="archive" title="This session is archived" body="Only the owner can restore this archived session." />
+				// Only the sharer's organization can restore it, as the composer says.
+				<InlineBanner tone="muted" icon="archive" title="This session is archived" />
 			) : sessionNotice?.kind === "archived" ? (
 				<InlineBanner tone="muted" icon="archive" title="This session is archived" body="Restore it to continue where it left off." action={busyAction === "restore" ? "Restoring…" : "Restore"} onPress={busyAction ? undefined : restore} />
 			) : sessionNotice?.kind === "wake_refused" && wake.phase === "refused" ? (
@@ -828,6 +828,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 					// The owner sets what a shared session's turns run with: a guest never picks.
 					configOptions={isShared ? undefined : configOptions}
 					models={isShared ? NO_MODELS : conversation.models}
+					settingsLocked={isShared}
 					disabled={terminated || wake.phase === "refused" || tui}
 					lockedPlaceholder={terminated && isShared ? "Only the owner can restore this archived session"
 						: readOnly ? (sharedRole === "viewer" ? "You can view this session but not write to the agent" : "Checking what this session lets you do…")
