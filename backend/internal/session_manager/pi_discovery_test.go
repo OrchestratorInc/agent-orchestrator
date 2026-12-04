@@ -143,10 +143,10 @@ func TestSpawn_TUIOMPDiscoveredEffort(t *testing.T) {
 	defer func() { _ = db.Close() }()
 	_, err = db.Exec(`CREATE TABLE model_cache (provider_id TEXT, models TEXT);
  INSERT INTO model_cache VALUES ('fixture:test', '[
-   {"id":"reasoning","provider":"fixture","name":"Reasoning","reasoning":true,"thinkingLevelMap":{"minimal":null,"low":"low","medium":null,"high":"high","xhigh":null}},
-   {"id":"plain","provider":"fixture","name":"Plain","reasoning":false,"thinkingLevelMap":{"high":"high"}},
+   {"id":"reasoning","provider":"fixture","name":"Reasoning","reasoning":true,"thinking":{"efforts":["low","high"]}},
+   {"id":"plain","provider":"fixture","name":"Plain","reasoning":false},
    {"id":"unmapped","provider":"fixture","name":"Unmapped","reasoning":true},
-   {"id":"partial","provider":"fixture","name":"Partial","reasoning":true,"thinkingLevelMap":{"minimal":null,"max":"max"}}
+   {"id":"partial","provider":"fixture","name":"Partial","reasoning":true,"thinking":{"efforts":["low","medium","high"]}}
  ]');`)
 	if err != nil {
 		t.Fatal(err)
