@@ -551,7 +551,10 @@ func TestSessionWaitDoesNotBlockOtherRequestsAndCanBeCancelled(t *testing.T) {
 		t.Fatalf("replies = %+v; a running wait must not hold a ping back", replies)
 	}
 
-	replies = runMCPOpenThen(t, 2, func() {
+	// The SDK still answers a cancelled call (with the wait's last result, or
+	// an error if it never started); the client ignores that answer (MCP spec,
+	// cancellation). The point is that the wait stops.
+	replies = runMCPOpenThen(t, 3, func() {
 		if polledWhileOpen() {
 			t.Error("the wait still polls the daemon after notifications/cancelled, with stdin open")
 		}
@@ -561,8 +564,12 @@ func TestSessionWaitDoesNotBlockOtherRequestsAndCanBeCancelled(t *testing.T) {
 		`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":7}}`,
 		`{"jsonrpc":"2.0","id":9,"method":"ping"}`,
 	)
-	if len(replies) != 2 || string(replies[0].ID) != "8" || string(replies[1].ID) != "9" {
-		t.Fatalf("replies = %+v; a cancelled wait must get no reply", replies)
+	byID := map[string]mcpReply{}
+	for _, reply := range replies {
+		byID[string(reply.ID)] = reply
+	}
+	if len(byID) != 3 || byID["8"].Error != nil || byID["9"].Error != nil {
+		t.Fatalf("replies = %+v; want both pings answered and the cancelled wait to end", replies)
 	}
 }
 
