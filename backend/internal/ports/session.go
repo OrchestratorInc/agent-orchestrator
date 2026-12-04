@@ -23,6 +23,9 @@ type SpawnConfig struct {
 	// AutomationRunID makes one scheduled occurrence idempotent across daemon
 	// restarts. Ordinary interactive spawns leave this unset.
 	AutomationRunID *domain.AutomationRunID
+	// AutomationID is the schedule behind AutomationRunID. It keeps one
+	// automation's failures from pausing another's automatic starts.
+	AutomationID domain.AutomationID
 	// ClientRequestID and hash identify one optional interactive create request.
 	ClientRequestID   string
 	ClientRequestHash string
@@ -30,6 +33,13 @@ type SpawnConfig struct {
 	// through `ao spawn`. The daemon validates this reference and derives any
 	// inherited settings itself; callers never supply an inherited policy.
 	ParentSessionID domain.SessionID
+	// BotID binds the spawn to a local bot. Callers never choose it: the bot
+	// service sets it for a bot's home session, and Spawn derives it from a
+	// bot-owned parent session for everything a bot starts.
+	BotID domain.BotID
+	// BotRepoNames are the caller bot's repos the session works in
+	// (`ao spawn --repo`). Each must be one of the bot's own repos.
+	BotRepoNames []string
 	// CreatedBy names an unattended source the daemon cannot infer from the
 	// other fields (tracker intake sets automation). Empty derives it: an
 	// AutomationRunID is scheduled, a parent orchestrator is orchestrator, any

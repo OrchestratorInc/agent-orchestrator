@@ -6,9 +6,7 @@ export type ProviderAccounts = {
 	checkedAt: string | null;
 };
 
-const PROVIDER_ORDER: AgentAccountProvider[] = ["codex", "claude"];
-
-export const PROVIDER_HARNESS: Record<AgentAccountProvider, string> = { codex: "codex", claude: "claude-code" };
+const PROVIDER_ORDER: AgentAccountProvider[] = ["codex", "claude", "agy"];
 
 /** Each provider's subscription accounts. A per-token account has no limits, so it is left out. */
 export function groupAccounts(accounts: readonly AgentAccount[]): ProviderAccounts[] {

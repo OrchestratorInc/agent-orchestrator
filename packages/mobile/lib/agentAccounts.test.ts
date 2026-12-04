@@ -151,6 +151,40 @@ describe("useAgentAccounts", () => {
 		return { get: () => state, unmount: () => act(() => renderer.unmount()) };
 	};
 
+	// The connection drops on every app switch and comes back verified: the
+	// accounts read a moment ago stay on screen, with nothing read again. On a
+	// slow link the return's reads held up everything the chat needed.
+	it("does not read the accounts again when only the connection came back", async () => {
+		vi.mocked(fetch).mockImplementation(async (url) => String(url).includes("/sessions/")
+			? json({ claude: "c1" })
+			: json({ accounts: [{ id: "c1", provider: "claude", email: "a@x.dev", signedIn: true, default: true }] }));
+		let live: typeof cfg | null = cfg;
+		let state!: ReturnType<typeof useAgentAccounts>;
+		function Probe() { state = useAgentAccounts(live, "claude-code", "ao-1"); return null; }
+		let renderer!: ReactTestRenderer;
+		act(() => { renderer = create(createElement(Probe)); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+		expect(state.current).toBe("c1");
+		const reads = vi.mocked(fetch).mock.calls.length;
+		live = null;
+		act(() => { renderer.update(createElement(Probe)); });
+		live = { ...cfg };
+		act(() => { renderer.update(createElement(Probe)); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+		expect(vi.mocked(fetch).mock.calls.length).toBe(reads);
+		expect(state.current).toBe("c1");
+		expect(state.accounts.map((account) => account.id)).toEqual(["c1"]);
+		// Old by now: the next return reads them again.
+		live = null;
+		act(() => { renderer.update(createElement(Probe)); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(6 * 60_000); });
+		live = { ...cfg };
+		act(() => { renderer.update(createElement(Probe)); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+		expect(vi.mocked(fetch).mock.calls.length).toBe(reads + 2);
+		act(() => renderer.unmount());
+	});
+
 	it("loads again after a failed first read, with the same config", async () => {
 		let down = true;
 		vi.mocked(fetch).mockImplementation(async (url) => {

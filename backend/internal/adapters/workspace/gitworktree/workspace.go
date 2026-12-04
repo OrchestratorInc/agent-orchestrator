@@ -2149,7 +2149,7 @@ func (w *Workspace) defaultBranchRemedy(ctx context.Context, repo string) string
 	if out, err := w.run(ctx, w.binary, "-C", repo, "remote"); err == nil && strings.TrimSpace(string(out)) == "" {
 		return "add a remote, or for a single-repository project set the project's default branch,"
 	}
-	return fmt.Sprintf("configure this repository's primary remote and cached HEAD (for example, `git -C %q remote set-head <remote> <branch>`)", repo)
+	return fmt.Sprintf("set the project's default branch in Project Settings, or configure this repository's primary remote and cached HEAD (for example, `git -C %q remote set-head <remote> <branch>`)", repo)
 }
 
 func (w *Workspace) resolveWorktreeRefsWithBudget(ctx context.Context, repo, branch, baseBranch string) (worktreeRefs, error) {

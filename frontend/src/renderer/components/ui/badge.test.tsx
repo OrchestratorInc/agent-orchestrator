@@ -20,14 +20,14 @@ describe("Badge", () => {
 
 	it("lets compact call sites override badge height without reintroducing fixed width", () => {
 		render(
-			<Badge variant="neutral" className="h-3.5 px-1 text-[9px] leading-none">
+			<Badge variant="neutral" className="h-3.5 px-1 text-glyph leading-none">
 				2d ago
 			</Badge>,
 		);
 
 		const badge = screen.getByText("2d ago");
 
-		expect(badge).toHaveClass("h-3.5", "px-1", "text-[9px]", "leading-none");
+		expect(badge).toHaveClass("h-3.5", "px-1", "text-glyph", "leading-none");
 		expect(badge.className).not.toMatch(/\b(?:size|h|w|min-w)-icon-xl\b/);
 	});
 });

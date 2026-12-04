@@ -195,6 +195,7 @@ type AppSetting struct {
 	LimitHistory         bool
 	CommitAttribution    bool
 	SkillSharing         bool
+	BotsExperience       bool
 }
 
 type Automation struct {
@@ -245,6 +246,30 @@ type AutomationRun struct {
 type AwakeState struct {
 	ID       int64
 	Document string
+}
+
+type Bot struct {
+	ID            domain.BotID
+	OwnerID       string
+	Name          string
+	Color         string
+	Objective     string
+	Settings      string
+	Runtime       domain.BotRuntime
+	HomeSessionID *domain.SessionID
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+}
+
+type BotRepo struct {
+	ID            domain.BotRepoID
+	BotID         domain.BotID
+	Name          string
+	Path          string
+	OriginURL     string
+	DefaultBranch string
+	Setup         string
+	AddedAt       time.Time
 }
 
 type ChangeLog struct {
@@ -674,6 +699,7 @@ type PRReviewThread struct {
 	IsBot        int64
 	SemanticHash string
 	UpdatedAt    time.Time
+	Side         string
 }
 
 type PRURLAlias struct {
@@ -872,7 +898,9 @@ type Session struct {
 	MovedTo                          string
 	MoveConversationPlaced           int64
 	MoveStarted                      string
-	ProvisionErrorID                 string
+	BotID                            *domain.BotID
+	BotRepoID                        *domain.BotRepoID
+	ParentSessionID                  *domain.SessionID
 }
 
 type SessionAgentAccount struct {
@@ -908,6 +936,12 @@ type SessionArtifactVersion struct {
 	Source       string
 	Harness      string
 	RestoredFrom int64
+}
+
+type SessionBotRepo struct {
+	SessionID domain.SessionID
+	BotRepoID domain.BotRepoID
+	Position  int64
 }
 
 type SessionCleanupFact struct {

@@ -717,6 +717,44 @@ func (q *Queries) DropQueuedConversationTurns(ctx context.Context, arg DropQueue
 	return result.RowsAffected()
 }
 
+const failDetachedSubagentActivities = `-- name: FailDetachedSubagentActivities :exec
+UPDATE conversation_activities
+SET status = 'failed', revision = revision + 1, updated_at = ?1
+WHERE conversation_activities.conversation_id = ?2
+  AND status = 'running'
+  AND turn_id IS NULL
+  AND kind <> 'ao_action'
+  AND json_valid(detail_json)
+  AND COALESCE(json_extract(detail_json, '$.parentProviderItemId'), '') <> ''
+  AND EXISTS (
+      SELECT 1 FROM conversation_activities AS run
+      WHERE run.conversation_id = conversation_activities.conversation_id
+        AND json_valid(run.detail_json)
+        AND json_extract(run.detail_json, '$.providerToolName') = 'SubagentRun'
+        AND json_extract(run.detail_json, '$.parentProviderItemId') =
+            json_extract(conversation_activities.detail_json, '$.parentProviderItemId')
+  )
+`
+
+type FailDetachedSubagentActivitiesParams struct {
+	UpdatedAt      time.Time
+	ConversationID string
+}
+
+// A background child's run (a SubagentRun row under its launch) carries no
+// turn, and so can its steps, since the child runs on its own clock: none of
+// the turn-based settles above reach them. Only the controller that saw the
+// child start can end them, from what it holds in memory. Once that controller
+// is gone, or a new one starts without the child's state, nothing will: settle
+// them as failed, as orphaned work is, rather than leave the launch reading as
+// working forever. Only a launch with a run is touched. Another driver's child
+// rows with no turn (Claude Code's, in a provider cycle) end through whichever
+// controller sees the child's next update, also one that reconnected live.
+func (q *Queries) FailDetachedSubagentActivities(ctx context.Context, arg FailDetachedSubagentActivitiesParams) error {
+	_, err := q.db.ExecContext(ctx, failDetachedSubagentActivities, arg.UpdatedAt, arg.ConversationID)
+	return err
+}
+
 const failOrphanedConversationActivities = `-- name: FailOrphanedConversationActivities :exec
 UPDATE conversation_activities
 SET status = 'failed', revision = revision + 1, updated_at = ?1
@@ -922,7 +960,7 @@ const finalizeConversationPlanActivity = `-- name: FinalizeConversationPlanActiv
 UPDATE conversation_activities
 SET status = 'completed',
     summary = ?1,
-    detail_json = ?2,
+    detail_json = json_patch(CASE WHEN json_valid(detail_json) THEN detail_json ELSE '{}' END, CAST(?2 AS TEXT)),
     revision = revision + 1,
     updated_at = ?3
 WHERE conversation_activities.conversation_id = ?4
@@ -940,7 +978,9 @@ type FinalizeConversationPlanActivityParams struct {
 
 // Successful completion is the terminal fact for a plan even when the provider
 // omits its customary final plan notification. Keep the timeline copy identical
-// to the turn copy that SettleTurn finalizes from the same event.
+// to the turn copy that SettleTurn finalizes from the same event. The plan fields
+// are patched in, so anything else on the row, such as the launch a subagent's
+// plan belongs to, stays.
 func (q *Queries) FinalizeConversationPlanActivity(ctx context.Context, arg FinalizeConversationPlanActivityParams) error {
 	_, err := q.db.ExecContext(ctx, finalizeConversationPlanActivity,
 		arg.Summary,
@@ -1521,6 +1561,36 @@ func (q *Queries) InterruptRolledBackQueuedTurns(ctx context.Context, arg Interr
 	return err
 }
 
+const interruptStoppedControllerTurns = `-- name: InterruptStoppedControllerTurns :exec
+UPDATE conversation_turns
+SET state = CASE WHEN state = 'queued' AND promotion_started_at IS NULL THEN 'cancelled' ELSE 'interrupted' END,
+    error_message = '',
+    completed_at = ?1
+WHERE handled_by_session_id = ?2
+  AND (state = 'running' OR (state = 'queued' AND NOT EXISTS (
+      SELECT 1 FROM conversations
+      JOIN session_interface_transitions AS move
+        ON move.session_id = conversation_turns.handled_by_session_id
+      WHERE conversations.id = conversation_turns.conversation_id
+        AND conversations.queue_held_turn_id IS NOT NULL
+        AND move.target_account_id <> ''
+        AND move.policy = 'drain'
+        AND move.phase NOT IN ('completed', 'failed', 'cancelled', 'recovery_required'))))
+`
+
+type InterruptStoppedControllerTurnsParams struct {
+	CompletedAt        sql.NullTime
+	HandledBySessionID domain.SessionID
+}
+
+// Explicit desktop quit interrupts in-flight turns (including reserved queued
+// turns whose provider delivery may already be in flight, so their prompt stays
+// visible) and cancels unpromoted non-drain-held queued turns cleanly.
+func (q *Queries) InterruptStoppedControllerTurns(ctx context.Context, arg InterruptStoppedControllerTurnsParams) error {
+	_, err := q.db.ExecContext(ctx, interruptStoppedControllerTurns, arg.CompletedAt, arg.HandledBySessionID)
+	return err
+}
+
 const latestVisibleUserTurnSettled = `-- name: LatestVisibleUserTurnSettled :one
 WITH RECURSIVE active_path(branch_id, max_sequence) AS (
     SELECT conversations.active_branch_id, CAST(NULL AS INTEGER)
@@ -1671,6 +1741,96 @@ func (q *Queries) ListConversationBatchedTurnsInRange(ctx context.Context, arg L
 			&i.BatchDeliveryKind,
 			&i.BatchDeliverySteerID,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listFailedLatestTurns = `-- name: ListFailedLatestTurns :many
+WITH RECURSIVE wanted_session AS (
+    SELECT CAST(j.value AS TEXT) AS session_id
+    FROM json_each(?) AS j
+),
+session_conversation AS (
+    SELECT wanted_session.session_id, (
+        SELECT conversations.id FROM conversations
+        WHERE conversations.current_session_id = wanted_session.session_id
+        ORDER BY conversations.scope = 'project' DESC, conversations.created_at DESC, conversations.id DESC
+        LIMIT 1
+    ) AS conversation_id
+    FROM wanted_session
+),
+active_path(conversation_id, branch_id, max_sequence) AS (
+    SELECT conversations.id, conversations.active_branch_id, CAST(NULL AS INTEGER)
+    FROM conversations
+    JOIN session_conversation ON session_conversation.conversation_id = conversations.id
+    UNION ALL
+    SELECT path.conversation_id, branch.parent_branch_id,
+           CASE
+               WHEN path.max_sequence IS NULL THEN branch.fork_after_sequence
+               WHEN branch.fork_after_sequence < path.max_sequence THEN branch.fork_after_sequence
+               ELSE path.max_sequence
+           END
+    FROM active_path AS path
+    JOIN conversation_branches AS branch ON branch.id = path.branch_id
+    WHERE branch.parent_branch_id IS NOT NULL
+)
+SELECT CAST(session_conversation.session_id AS TEXT) AS session_id,
+       conversation_turns.error_message
+FROM session_conversation
+JOIN conversation_turns ON conversation_turns.id = (
+    SELECT latest.id FROM conversation_turns AS latest
+    JOIN active_path AS path
+      ON path.conversation_id = latest.conversation_id AND path.branch_id = latest.branch_id
+    WHERE latest.conversation_id = session_conversation.conversation_id
+      AND latest.promoted_to_turn_id IS NULL
+      AND latest.rolled_back_at IS NULL
+      AND latest.state <> 'cancelled'
+      AND (path.max_sequence IS NULL OR EXISTS (
+          SELECT 1 FROM conversation_messages AS lineage_message
+          WHERE lineage_message.turn_id = latest.id
+            AND lineage_message.conversation_id = latest.conversation_id
+            AND lineage_message.sequence <= path.max_sequence
+          UNION ALL
+          SELECT 1 FROM conversation_activities AS lineage_activity
+          WHERE lineage_activity.turn_id = latest.id
+            AND lineage_activity.conversation_id = latest.conversation_id
+            AND lineage_activity.sequence <= path.max_sequence
+      ))
+    ORDER BY latest.requested_at DESC, latest.rowid DESC
+    LIMIT 1
+)
+WHERE conversation_turns.state = 'failed'
+`
+
+type ListFailedLatestTurnsRow struct {
+	SessionID    string
+	ErrorMessage string
+}
+
+// Sessions in the batch whose latest Chat turn failed, with the provider's
+// error. The conversation is the one SelectConversationBySession picks, and the
+// latest turn is SelectLatestConversationTurn's: on the active branch lineage,
+// not rolled back or promoted. A withdrawn queued turn never counts, so any
+// newer real turn (completed, working, queued) clears the failure.
+func (q *Queries) ListFailedLatestTurns(ctx context.Context, jsonEach interface{}) ([]ListFailedLatestTurnsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listFailedLatestTurns, jsonEach)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListFailedLatestTurnsRow{}
+	for rows.Next() {
+		var i ListFailedLatestTurnsRow
+		if err := rows.Scan(&i.SessionID, &i.ErrorMessage); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

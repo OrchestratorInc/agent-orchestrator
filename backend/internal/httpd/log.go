@@ -98,7 +98,7 @@ func requestLoggerWithCapture(log *slog.Logger, sink ports.EventSink, captureHTT
 					if groupCode == "" {
 						groupCode = strconv.Itoa(ww.Status())
 					}
-					sentryFingerprint := telemetrymeta.FingerprintWithID(capErr, "httpd", "http_request", r.Method, path, groupCode)
+					sentryFingerprint := telemetrymeta.Fingerprint("httpd", "http_request", r.Method, path, groupCode, captured.FailureSite.String())
 					posthogFingerprint := telemetrymeta.Fingerprint("httpd", "http_request", r.Method, path, strconv.Itoa(ww.Status()), errorKind, errorCode)
 					if sink != nil {
 						payload := map[string]any{
@@ -159,7 +159,10 @@ func requestLoggerWithCapture(log *slog.Logger, sink ports.EventSink, captureHTT
 							captureSentry, category = true, "http_timeout"
 						}
 					}
-					if capErr != nil && errorCode == "LINK_PREVIEW_FETCH_FAILED" && ww.Status() == http.StatusBadGateway {
+					// A page or pull request its host would not return is the
+					// preview's expected outcome, not a daemon fault. Only the
+					// controllers' marked 502s qualify.
+					if capErr != nil && (errorCode == "LINK_PREVIEW_FETCH_FAILED" || errorCode == "PR_PREVIEW_FETCH_FAILED") && ww.Status() == http.StatusBadGateway {
 						captureSentry = false
 					}
 					// An unfinished Codex sign-in is user setup state, even when
@@ -226,5 +229,5 @@ func captureFaultCode(r *http.Request, status int, captured envelope.CapturedErr
 		"error_type": errorType,
 		"error_code": errorCode,
 		"area":       sentryobs.Area(captured.Err, errorCode),
-	}, telemetrymeta.FingerprintWithID(captured.Err, "httpd", "http_request", r.Method, path, errorCode), route, captured.FailureSite)
+	}, telemetrymeta.Fingerprint("httpd", "http_request", r.Method, path, errorCode, captured.FailureSite.String()), route, captured.FailureSite)
 }
