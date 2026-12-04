@@ -27,10 +27,11 @@ Orchestrator accepted the message for mer-3; delivery to the agent is not confir
 ```
 
 Accepted is not delivered. A busy Chat session queues the message, and a
-terminal agent may not have submitted it yet. To see the agent take it up, send
-to an idle session with `--wait` (see below), or check
-`ao session get <id> --transcript 5`. `--steer` prints its
-own receipt instead.
+terminal agent may not have submitted it yet. `--wait` (see below) returns when
+the session finishes a turn that began after the send was prepared; that turn
+can belong to another sender, so it does not prove this message was taken up.
+Check the transcript with `ao session get <id> --transcript 5`. `--steer`
+prints its own receipt instead.
 
 ## Flags
 
