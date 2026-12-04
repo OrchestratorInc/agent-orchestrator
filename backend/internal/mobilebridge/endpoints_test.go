@@ -49,6 +49,21 @@ func TestEndpointsPutsTailscaleAfterLAN(t *testing.T) {
 	assertEndpoints(t, got, want)
 }
 
+func TestEndpointsReplacesTailscaleIPsWithHTTPSHost(t *testing.T) {
+	got := Endpoints(EndpointInputs{
+		LANHosts:           []string{"192.168.1.42"},
+		TailscaleHosts:     []string{"100.72.46.7"},
+		TailscaleHTTPSHost: "studio.tail057d04.ts.net",
+		Port:               3011,
+	})
+
+	want := []Endpoint{
+		{Kind: KindLAN, Host: "192.168.1.42", Port: 3011, Secure: false},
+		{Kind: KindTailscale, Host: "studio.tail057d04.ts.net", Port: 443, Secure: true},
+	}
+	assertEndpoints(t, got, want)
+}
+
 func TestEndpointsAppendsReadyTunnelLast(t *testing.T) {
 	// The tunnel reaches any network but is the slowest path, so it sorts last.
 	// It carries its own host and port and is always TLS.

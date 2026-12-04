@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -345,6 +346,33 @@ func TestSecurePairingStatusActive(t *testing.T) {
 	}
 	if sp.Reason != "" {
 		t.Errorf("Reason = %q, want empty when available", sp.Reason)
+	}
+}
+
+func TestSecurePairingAdvertisesTailscaleHTTPSEndpoint(t *testing.T) {
+	target := 3011
+	b := newSecureBridge(t, tsUp, func() int { return target })
+	b.PickLANHosts = func() []string { return nil }
+	b.PickTailscaleHosts = func() []string { return []string{"100.72.46.7"} }
+	if _, err := b.SetSecurePairing(true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Enable(); err != nil {
+		t.Fatal(err)
+	}
+	secure := []mobilebridge.Endpoint{{Kind: mobilebridge.KindTailscale, Host: "prasads-macbook-pro.tail057d04.ts.net", Port: 443, Secure: true}}
+	if got := b.Status().Endpoints; !reflect.DeepEqual(got, secure) {
+		t.Errorf("Status().Endpoints = %+v, want %+v", got, secure)
+	}
+	if got := b.AdvertisedEndpoints(); !reflect.DeepEqual(got, secure) {
+		t.Errorf("AdvertisedEndpoints() = %+v, want %+v", got, secure)
+	}
+
+	// A proxy pointing elsewhere is not active, so the tailnet IP comes back.
+	target = 9999
+	plain := []mobilebridge.Endpoint{{Kind: mobilebridge.KindTailscale, Host: "100.72.46.7", Port: 3011}}
+	if got := b.AdvertisedEndpoints(); !reflect.DeepEqual(got, plain) {
+		t.Errorf("AdvertisedEndpoints() with a stale proxy = %+v, want %+v", got, plain)
 	}
 }
 
