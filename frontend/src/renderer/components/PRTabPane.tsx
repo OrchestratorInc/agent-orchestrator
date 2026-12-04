@@ -8,7 +8,7 @@ import { usePRNoChecksClock } from "../hooks/usePRNoChecksClock";
 import { usePRStack } from "../hooks/usePRStack";
 import { useSessionScmSummary, type SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { formatTimeCompact } from "../lib/format-time";
-import { prBrowserUrl, prCanMerge, prChecksUrl, prHasNoChecks, prMergeQueueEntry, prMergeRoute, prReviewers, prSummaryBlockReason, sessionPRDisplaySummaries, type PRReviewer } from "../lib/pr-display";
+import { prBrowserUrl, prCanMerge, prChecksUrl, prDetailsStatus, prDetailsStatusMessage, prHasNoChecks, prMergeQueueEntry, prMergeRoute, prReviewers, prSummaryBlockReason, samePRUrl, sessionPRDisplaySummaries, type PRDetailsStatus, type PRReviewer } from "../lib/pr-display";
 import { stackBlocker, stackLayersToLand } from "../lib/pr-stack";
 import type { PRTabSection } from "../lib/pr-tabs";
 import { cn } from "../lib/utils";
@@ -26,11 +26,17 @@ import { TabCloseButton, TerminalTabFrame } from "./TerminalTabFrame";
 import { Skeleton } from "./ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
 
-/** The session's PR with this URL, as the inspector's card shows it: a Cloud session's from its control plane. */
+/**
+ * The session's PR with this URL, as the inspector's card shows it. An AO Cloud
+ * session reads its PRs from the control plane, as the inspector does; without
+ * that its tab would only have the session's bare PR facts.
+ */
 export function useSessionPR(session: WorkspaceSession | undefined, url: string, hostId?: string): SessionPRSummary | undefined {
 	const query = useSessionScmSummary(session?.id, Boolean(session), session?.cloud?.orgId, session?.cloud ? session.autoInjectCI === true : false, hostId);
 	if (!session) return undefined;
-	return sessionPRDisplaySummaries(session, query.data?.prs).find((pr) => pr.url === url);
+	// The summary keeps its provider's spelling of the URL, which a tab opened
+	// from elsewhere may not share (issues/N, a query or fragment).
+	return sessionPRDisplaySummaries(session, query.data?.prs).find((pr) => samePRUrl(pr.url, url));
 }
 
 /** A PR's tab in the session's tab strip, beside its chat and files. */
@@ -179,6 +185,11 @@ function PRTabSide({ detailsFailed, hostId, pr, session, sidebar = false }: { de
 	// A Cloud PR's reviews and checks come with the control plane's summary:
 	// loaded once that read lands, not while the session's facts stand in.
 	const loaded = session.cloud ? cloudPRRead(pr) : Boolean(pr.detailsObservedAt);
+	// Local details that are not coming say so; only a read still on its way is a
+	// shape. A Cloud PR is still being read from the control plane until it is loaded.
+	const detailsStatus = session.cloud ? "pending" : prDetailsStatus(pr, { cloud: false, failed: detailsFailed });
+	const notLoaded = (status: PRDetailsStatus | undefined) =>
+		status === "pending" || status === undefined ? <SideLoading /> : <SideEmpty>{t(prDetailsStatusMessage[status])}</SideEmpty>;
 	const reviewers = prReviewers(pr);
 	const cloudChecks = session.cloud ? cloudCheckList(pr) : undefined;
 	const checks = sortedChecks(cloudChecks?.checks ?? pr.ci.checks ?? []);
@@ -227,7 +238,7 @@ function PRTabSide({ detailsFailed, hostId, pr, session, sidebar = false }: { de
 							);
 						})}
 					</ul>
-				) : loaded ? <SideEmpty>{t("pr.tab.noReviewers")}</SideEmpty> : detailsFailed ? <SideEmpty>{t("pr.description.unavailable")}</SideEmpty> : <SideLoading />}
+				) : loaded ? <SideEmpty>{t("pr.tab.noReviewers")}</SideEmpty> : notLoaded(detailsStatus)}
 			</SideGroup>
 			<SideGroup label={t("pr.tab.checks")} note={checksNote}>
 				{checks.length > 0 ? (
@@ -248,7 +259,7 @@ function PRTabSide({ detailsFailed, hostId, pr, session, sidebar = false }: { de
 							</li>
 						) : null}
 					</ul>
-				) : cloudChecks ? <CloudChecksEmpty pr={pr} /> : loaded ? <SideEmpty>{t("pr.tab.noChecks")}</SideEmpty> : detailsFailed ? <SideEmpty>{t("pr.description.unavailable")}</SideEmpty> : <SideLoading />}
+				) : cloudChecks ? <CloudChecksEmpty pr={pr} /> : loaded ? <SideEmpty>{t("pr.tab.noChecks")}</SideEmpty> : notLoaded(detailsStatus)}
 			</SideGroup>
 			{merge ? (
 				<SideGroup>
@@ -429,7 +440,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 					</div>
 					<div className={cn("min-w-0", sidebar ? "py-4" : "py-5")} ref={bodyRef}>
 						<TabsContent className="min-w-0 data-[state=inactive]:hidden" forceMount value="summary">
-							<PRDescriptionBody cloud={false} detailsFailed={detailsFailed} pr={pr} />
+							<PRDescriptionBody cloud={Boolean(session.cloud)} detailsFailed={detailsFailed} pr={pr} />
 						</TabsContent>
 						<TabsContent className="min-w-0 data-[state=inactive]:hidden" forceMount value="comments">
 							<PRComments detailsFailed={detailsFailed} hostId={hostId} onViewInDiff={onViewInDiff} pr={pr} session={session} />

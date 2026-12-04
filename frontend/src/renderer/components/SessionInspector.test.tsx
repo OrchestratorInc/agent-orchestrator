@@ -1036,11 +1036,12 @@ describe("SessionInspector PR section", () => {
   };
 
   // The observer reads details only for the open PRs it follows, so a PR merged
-  // before then asks the daemon for them once, and says so if that fails.
-  it("reads a merged PR's missing details once, and stops showing them as loading when that fails", async () => {
+  // before then asks the daemon for them, and says so once that can't work.
+  // (A transient failure is retried with backoff: see usePRDetailsLoad.test.)
+  it("reads a merged PR's missing details, and stops showing them as loading when the read can't succeed", async () => {
     const merged = prSummary(9, "merged", { url: "https://example.com/pr/9" });
     postMock.mockImplementation(async (path: string) => path === "/api/v1/prs/{id}/details"
-      ? { data: undefined, error: { error: "internal", code: "INTERNAL", message: "GitHub is down" } }
+      ? { data: undefined, error: { error: "not_found", code: "PR_NOT_FOUND", message: "Unknown PR" } }
       : { data: { ok: true }, error: undefined });
     servePRTab(merged);
 
@@ -1067,6 +1068,57 @@ describe("SessionInspector PR section", () => {
     expect(screen.getByRole("menuitem", { name: "Close pull request" })).toBeInTheDocument();
     expect(screen.queryByRole("menuitem", { name: "Merge on GitHub" })).not.toBeInTheDocument();
     expect(cloudCpMock.mergePullRequest).not.toHaveBeenCalled();
+  });
+
+  // A Cloud session's PRs come from the control plane: its tab shows that PR,
+  // and once the control plane has answered, its reviewers and checks are
+  // that answer, never a loading shape that doesn't resolve.
+  it("shows a Cloud session's PR from the control plane, with nothing left loading once it is read", async () => {
+    // As cloudPRSummaryToSessionPRSummary maps a control plane that lists every check.
+    const cloudPR = prSummary(7, "open", { title: "Cloud-side title", checksListed: true });
+    const cloudSession = session([pr(7, "open", { url: cloudPR.url })], { cloud: { orgId: "cloud-org-1" } });
+    renderWithQuery(
+      <PRTabPane session={cloudSession} url={cloudPR.url} />,
+      undefined,
+      (client) => {
+        client.setQueryData(settingsQueryKey, {
+          defaultSessionMode: "tui", chatHarnesses: [], client: "", localEnabled: true,
+          cloudEnabled: true, cloudControlPlaneUrl: "https://cloud.example.test",
+        });
+        client.setQueryData(["cloud-session-scm-summary", "https://cloud.example.test", "cloud-org-1", "sess-1"], { prs: [cloudPR], linkedPrs: [] });
+      },
+    );
+
+    const pane = within(await screen.findByTestId("pr-tab-pane"));
+    // The control plane's summary, not the session's bare PR facts.
+    expect(pane.getByRole("heading", { name: "Cloud-side title" })).toBeInTheDocument();
+    const side = within(pane.getByTestId("pr-tab-side"));
+    expect(side.queryByTestId("pr-tab-side-loading")).not.toBeInTheDocument();
+    expect(side.getByText("No reviewers")).toBeInTheDocument();
+    expect(side.getByText("No checks reported")).toBeInTheDocument();
+    expect(pane.queryByText("Details load on the next sync.")).not.toBeInTheDocument();
+    // The local daemon has no details to read for a Cloud PR.
+    expect(postCallsFor("/api/v1/prs/{id}/details")).toHaveLength(0);
+  });
+
+  it("finds a Cloud PR whose tab was opened under another spelling of its URL", async () => {
+    const cloudPR = prSummary(7, "open", { url: "https://github.com/acme/repo/pull/7", title: "Cloud-side title" });
+    const tabUrl = "https://github.com/acme/repo/issues/7?tab=files";
+    renderWithQuery(
+      <PRTabPane session={session([pr(7, "open", { url: tabUrl })], { cloud: { orgId: "cloud-org-1" } })} url={tabUrl} />,
+      undefined,
+      (client) => {
+        client.setQueryData(settingsQueryKey, {
+          defaultSessionMode: "tui", chatHarnesses: [], client: "", localEnabled: true,
+          cloudEnabled: true, cloudControlPlaneUrl: "https://cloud.example.test",
+        });
+        client.setQueryData(["cloud-session-scm-summary", "https://cloud.example.test", "cloud-org-1", "sess-1"], { prs: [cloudPR], linkedPrs: [] });
+      },
+    );
+
+    const pane = within(await screen.findByTestId("pr-tab-pane"));
+    expect(pane.getByRole("heading", { name: "Cloud-side title" })).toBeInTheDocument();
+    expect(pane.queryByText("Loading pull request…")).not.toBeInTheDocument();
   });
 
   it("merges with the method picked in the PR's action menu", async () => {
@@ -4618,8 +4670,9 @@ describe("SessionInspector summary reviews", () => {
 
   it("says when a PR's comments could not be read and reads them again on Retry", async () => {
     serveProviderPR(prSummary(3, "open"));
+    // An answer another read can't change, so no backoff (usePRDetailsLoad.test covers that).
     postMock.mockImplementation(async (path: string) => path === "/api/v1/prs/{id}/details"
-      ? { error: { code: "PR_DETAILS_FAILED", message: "provider unavailable" }, response: { status: 502 } }
+      ? { error: { code: "PR_NOT_FOUND", message: "Unknown PR" }, response: { status: 404 } }
       : { data: { ok: true } });
 
     renderWithQuery(<SessionInspector session={session([pr(3, "open")])} />);
@@ -4642,8 +4695,9 @@ describe("SessionInspector summary reviews", () => {
         unresolvedBy: [{ reviewerId: "maya", count: 1, links: [{ body: "Guard this optional value.", file: "src/panel.tsx", line: 42, url: "https://github.com/acme/repo/pull/3#discussion_r9", autoInjectReview: false }] }],
       },
     }));
+    // An answer another read can't change, so no backoff (usePRDetailsLoad.test covers that).
     postMock.mockImplementation(async (path: string) => path === "/api/v1/prs/{id}/details"
-      ? { error: { code: "PR_DETAILS_FAILED", message: "provider unavailable" }, response: { status: 502 } }
+      ? { error: { code: "PR_NOT_FOUND", message: "Unknown PR" }, response: { status: 404 } }
       : { data: { ok: true } });
 
     renderWithQuery(<SessionInspector session={session([pr(3, "open")])} />);
