@@ -80,19 +80,25 @@ SELECT EXISTS (
             AND t.state IN ('queued', 'running')
       )
       AND (
-          (s.session_mode = 'chat' AND (
+          (s.session_mode = 'chat' AND COALESCE((
+              SELECT t.state FROM conversations c
+              JOIN conversation_messages m ON m.conversation_id = c.id AND m.client_message_id = ?3
+              JOIN conversation_turns t ON t.id = m.turn_id
+              WHERE (c.session_id = s.id OR c.current_session_id = s.id) AND t.handled_by_session_id = s.id AND m.client_message_id <> ''
+              LIMIT 1
+          ), (
               SELECT t.state FROM conversation_turns t
               JOIN conversations c ON c.id = t.conversation_id
               WHERE t.handled_by_session_id = s.id AND c.scope IN ('session', 'project')
                 AND t.rolled_back_at IS NULL AND t.promoted_to_turn_id IS NULL
                 AND t.branch_id = c.active_branch_id
               ORDER BY t.requested_at DESC, t.rowid DESC LIMIT 1
-          ) = 'completed')
+          )) = 'completed')
           OR (s.session_mode = 'tui' AND EXISTS (
               SELECT 1 FROM reports r
               WHERE r.id = (SELECT id FROM reports WHERE session_id = s.id ORDER BY created_at DESC, rowid DESC LIMIT 1)
                 AND r.state = 'done' AND r.settlement_deadline IS NOT NULL
-                AND r.settlement_deadline <= ?3
+                AND r.settlement_deadline <= ?4
                 AND r.created_at >= s.created_at
                 AND (s.latest_user_prompt_at IS NULL OR r.created_at >= s.latest_user_prompt_at)
           ))
@@ -103,14 +109,20 @@ SELECT EXISTS (
 type AutomationSessionReadyToCompleteParams struct {
 	SessionID domain.SessionID
 	TurnOnly  bool
+	RunID     string
 	Now       sql.NullTime
 }
 
 // Idle alone is not completion: a successful durable turn (Chat) or a settled
 // done report (TUI) is required, with no outstanding work or open PR. With
-// turn_only, a kept session's run completes when its turn does.
+// turn_only, a kept session's run completes when its own turn does.
 func (q *Queries) AutomationSessionReadyToComplete(ctx context.Context, arg AutomationSessionReadyToCompleteParams) (bool, error) {
-	row := q.db.QueryRowContext(ctx, automationSessionReadyToComplete, arg.SessionID, arg.TurnOnly, arg.Now)
+	row := q.db.QueryRowContext(ctx, automationSessionReadyToComplete,
+		arg.SessionID,
+		arg.TurnOnly,
+		arg.RunID,
+		arg.Now,
+	)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err

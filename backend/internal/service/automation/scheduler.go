@@ -31,7 +31,7 @@ type SessionSpawner interface {
 	// The scheduler has no blocking Kill, so no close path can wait on cleanup.
 	RequestKill(context.Context, domain.SessionID) (sessionmanager.KillResult, error)
 	ResumeAgent(context.Context, domain.SessionID) error
-	Send(context.Context, domain.SessionID, string, *ports.SpawnAttachment) error
+	SendWithClientMessageID(context.Context, domain.SessionID, string, string) error
 }
 
 // schedulerStore is deliberately separate from CRUD Store so focused CRUD
@@ -39,7 +39,7 @@ type SessionSpawner interface {
 type schedulerStore interface {
 	ListDueAutomations(context.Context, time.Time, int64) ([]domain.Automation, error)
 	MaterializeAutomationRuns(context.Context, domain.AutomationID, time.Time, []domain.AutomationRun, time.Time, time.Time, time.Time) (bool, error)
-	AutomationSessionReadyToComplete(context.Context, domain.SessionID, bool, time.Time) (bool, error)
+	AutomationSessionReadyToComplete(context.Context, domain.SessionID, domain.AutomationRunID, bool, time.Time) (bool, error)
 	LatestAutomationRunSessionID(context.Context, domain.AutomationID) (domain.SessionID, bool, error)
 	ClaimNextAutomationRun(context.Context, time.Time, time.Time) (domain.AutomationRun, bool, error)
 	ListActiveAutomationRuns(context.Context) ([]domain.AutomationRun, error)
@@ -154,11 +154,13 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 	if run.Prompt != "" {
 		prompt = run.Prompt
 	}
-	if definition.ContinueSession {
-		if id, ok := s.continueSession(ctx, store, definition, prompt); ok {
-			_, err = store.MarkAutomationRunRunning(context.WithoutCancel(ctx), run.ID, id, now)
-			return err
+	if id, ok := s.lastRunSession(ctx, store, definition); ok {
+		if err := s.spawner.SendWithClientMessageID(ctx, id, prompt, string(run.ID)); err != nil {
+			_, markErr := store.FailAutomationRun(context.WithoutCancel(ctx), run.ID, runError(err), now)
+			return errors.Join(err, markErr)
 		}
+		_, err = store.MarkAutomationRunRunning(context.WithoutCancel(ctx), run.ID, id, now)
+		return err
 	}
 	session, _, _, spawnErr := s.spawner.Spawn(ctx, ports.SpawnConfig{
 		ProjectID: definition.ProjectID, Kind: definition.Kind, Harness: definition.Harness,
@@ -199,7 +201,10 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 	return err
 }
 
-func (s *Service) continueSession(ctx context.Context, store schedulerStore, definition domain.Automation, prompt string) (domain.SessionID, bool) {
+func (s *Service) lastRunSession(ctx context.Context, store schedulerStore, definition domain.Automation) (domain.SessionID, bool) {
+	if !definition.ContinueSession {
+		return "", false
+	}
 	id, found, err := store.LatestAutomationRunSessionID(ctx, definition.ID)
 	if err != nil || !found {
 		return "", false
@@ -214,15 +219,11 @@ func (s *Service) continueSession(ctx context.Context, store schedulerStore, def
 			return "", false
 		}
 	}
-	if err := s.spawner.Send(ctx, id, prompt, nil); err != nil {
-		s.logger.Warn("automation run starts a new session: send failed", "automation", definition.ID, "session", id, "err", err)
-		return "", false
-	}
 	return id, true
 }
 
 func (s *Service) continuable(ctx context.Context, definition domain.Automation, session domain.SessionRecord) bool {
-	if !definition.ContinueSession || session.IsTerminated || domain.NormalizeSessionMode(session.Mode) != domain.SessionModeChat {
+	if !definition.ContinueSession || session.IsTerminated || session.Kind != definition.Kind || domain.NormalizeSessionMode(session.Mode) != domain.SessionModeChat {
 		return false
 	}
 	harness := definition.Harness
@@ -327,7 +328,7 @@ func (s *Service) completeAndAdoptActive(ctx context.Context, store schedulerSto
 				continue
 			}
 			keep := s.continuable(ctx, definition, session)
-			ready, readyErr := store.AutomationSessionReadyToComplete(ctx, session.ID, keep, now)
+			ready, readyErr := store.AutomationSessionReadyToComplete(ctx, session.ID, run.ID, keep, now)
 			if readyErr != nil {
 				problems = append(problems, readyErr)
 				continue
@@ -377,7 +378,7 @@ func (s *Service) completeAndAdoptActive(ctx context.Context, store schedulerSto
 		}
 		if session.Kind == domain.KindOrchestrator && s.spawner != nil {
 			keep := s.continuable(ctx, definition, session)
-			finished, err := store.AutomationSessionReadyToComplete(ctx, session.ID, keep, now)
+			finished, err := store.AutomationSessionReadyToComplete(ctx, session.ID, run.ID, keep, now)
 			if err != nil {
 				problems = append(problems, err)
 				continue

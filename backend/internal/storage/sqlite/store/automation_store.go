@@ -564,9 +564,10 @@ func (s *Store) ListAutomationRuns(ctx context.Context, filter domain.Automation
 
 // AutomationSessionReadyToComplete reads durable completion evidence. Idle
 // workers with no successful outcome, unsettled turns, or open PRs stay active.
-// turnOnly asks only whether the session's latest turn finished.
-func (s *Store) AutomationSessionReadyToComplete(ctx context.Context, id domain.SessionID, turnOnly bool, now time.Time) (bool, error) {
-	ready, err := s.qr.AutomationSessionReadyToComplete(ctx, gen.AutomationSessionReadyToCompleteParams{SessionID: id, TurnOnly: turnOnly, Now: timePtrToNullTime(&now)})
+// A Chat run that sent its prompt under its own id is judged by that turn.
+// turnOnly asks only whether the turn finished.
+func (s *Store) AutomationSessionReadyToComplete(ctx context.Context, id domain.SessionID, runID domain.AutomationRunID, turnOnly bool, now time.Time) (bool, error) {
+	ready, err := s.qr.AutomationSessionReadyToComplete(ctx, gen.AutomationSessionReadyToCompleteParams{SessionID: id, RunID: string(runID), TurnOnly: turnOnly, Now: timePtrToNullTime(&now)})
 	if err != nil {
 		return false, fmt.Errorf("read automation session completion: %w", err)
 	}

@@ -15,8 +15,8 @@ import (
 // startAutomations repairs crash-interrupted durable state before launching the
 // cadence-only observer. Reconciliation is best effort so one malformed legacy
 // row cannot prevent daemon readiness.
-func startAutomations(ctx context.Context, store *sqlite.Store, sessions *sessionsvc.Service, telemetry ports.EventSink, logger *slog.Logger) (*automationsvc.Service, <-chan struct{}) {
-	service := automationsvc.New(automationsvc.Deps{Store: store, Spawner: automationSessions{sessions}, Telemetry: telemetry, Logger: logger})
+func startAutomations(ctx context.Context, store *sqlite.Store, sessions *sessionsvc.Service, manager sessionLifecycle, telemetry ports.EventSink, logger *slog.Logger) (*automationsvc.Service, <-chan struct{}) {
+	service := automationsvc.New(automationsvc.Deps{Store: store, Spawner: automationSessions{sessions, manager}, Telemetry: telemetry, Logger: logger})
 	if err := service.Reconcile(ctx); err != nil {
 		logger.Warn("automation startup reconciliation completed with errors", "err", err)
 	}
@@ -24,9 +24,16 @@ func startAutomations(ctx context.Context, store *sqlite.Store, sessions *sessio
 	return service, observer.Start(ctx)
 }
 
-type automationSessions struct{ *sessionsvc.Service }
+type automationSessions struct {
+	*sessionsvc.Service
+	manager sessionLifecycle
+}
 
 func (s automationSessions) ResumeAgent(ctx context.Context, id domain.SessionID) error {
 	_, err := s.Service.ResumeAgent(ctx, id)
 	return err
+}
+
+func (s automationSessions) SendWithClientMessageID(ctx context.Context, id domain.SessionID, message, clientMessageID string) error {
+	return s.manager.SendWithClientMessageID(ctx, id, message, clientMessageID)
 }

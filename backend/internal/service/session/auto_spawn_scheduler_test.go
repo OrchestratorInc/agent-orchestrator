@@ -68,3 +68,7 @@ func (s automationSpawner) ResumeAgent(ctx context.Context, id domain.SessionID)
 	_, err := s.Service.ResumeAgent(ctx, id)
 	return err
 }
+
+func (s automationSpawner) SendWithClientMessageID(ctx context.Context, id domain.SessionID, message, _ string) error {
+	return s.Send(ctx, id, message, nil)
+}
