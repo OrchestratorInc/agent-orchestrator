@@ -397,6 +397,9 @@ SELECT
         FROM pr_checks
         WHERE pr_checks.pr_url = pr.url
     ) AS has_checks,
+    -- Lifecycle's nudge record (domain.NudgeLog): when the agent was told
+    -- about the conflict on the current head.
+    pr.last_nudge_signature,
     EXISTS (
         SELECT 1
         FROM external_review
@@ -603,6 +606,9 @@ SELECT
         FROM pr_checks
         WHERE pr_checks.pr_url = pr.url
     ) AS has_checks,
+    -- Lifecycle's nudge record (domain.NudgeLog): when the agent was told
+    -- about the conflict on the current head.
+    pr.last_nudge_signature,
     EXISTS (
         SELECT 1
         FROM external_review

@@ -84,6 +84,7 @@ func toContractKanbanPRFacts(prs []domain.PRFacts, runs []domain.CurrentHeadRevi
 			// no thread record.
 			UnresolvedThreads: pr.UnresolvedThreads || pr.ReviewComments,
 			HasChecks:         pr.HasChecks,
+			ConflictNudgedAt:  pr.ConflictNudgedAt,
 			UpdatedAt:         pr.UpdatedAt,
 			SettledAt:         prSettledAt(pr),
 			ReviewRun:         byPR[pr.URL],

@@ -21,6 +21,9 @@ type PRFacts struct {
 	Review         ReviewDecision
 	Mergeability   Mergeability
 	ReviewComments bool // has unresolved review comments (any author) to address
+	// ConflictNudgedAt is when Lifecycle told the agent about the merge
+	// conflict on the PR's current head; zero when it has not.
+	ConflictNudgedAt time.Time
 	// UnresolvedThreads reports any unresolved review thread, bots' included:
 	// ReviewComments leaves out threads only bots wrote, but those still block
 	// a merge and still need someone's decision.
