@@ -3502,6 +3502,7 @@ function FooterMobileMenu({ onConnectMobile, tabIndex }: { onConnectMobile: () =
 				<TooltipTrigger asChild>
 					<Button
 						aria-label={label}
+						data-ao-target="mobile-pair"
 						onClick={onConnectMobile}
 						tabIndex={tabIndex}
 						className={FOOTER_ICON_BUTTON_SIZE}
@@ -3524,6 +3525,7 @@ function FooterMobileMenu({ onConnectMobile, tabIndex }: { onConnectMobile: () =
 						<Button
 							aria-label={label}
 							data-testid="footer-mobile-menu"
+							data-ao-target="mobile-pair"
 							tabIndex={tabIndex}
 							className={FOOTER_ICON_BUTTON_SIZE}
 							size="none"

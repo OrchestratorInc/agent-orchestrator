@@ -146,10 +146,20 @@ export function IntroChat() {
 		updateIntroChat({ messagesSent: index, waiting: true, waitingOnUser: false });
 		const started = Date.now();
 		const agent = current.harness ?? harness();
+		const watch = beginWatch();
+		// Once per send: the fixed reply, and why.
 		const fail = (errorCode: string) => {
+			if (watch.failed) return;
+			watch.failed = true;
+			window.clearTimeout(timer);
+			if (ownsWaiting(watch)) updateIntroChat({ waiting: false });
 			void captureRendererEvent("ao.onboarding.chat_reply_failed", { error_code: errorCode, harness: agent, duration_ms: Date.now() - started });
 			fallbackReply();
 		};
+		// From the send itself, so a request that never answers cannot hold the fallback back.
+		const timer = window.setTimeout(() => {
+			if (!watch.replied && getIntroChat().open) fail("REPLY_TIMEOUT");
+		}, INTRO_CHAT_REPLY_TIMEOUT_MS);
 		let sessionId = current.sessionId;
 		// The first message starts the agent; later ones go to its chat.
 		const failure = await (async (): Promise<string | undefined> => {
@@ -181,11 +191,11 @@ export function IntroChat() {
 			}
 		})();
 		if (failure || !sessionId) {
-			updateIntroChat({ waiting: false });
 			fail(failure ?? "SPAWN_FAILED");
 			return;
 		}
-		await watchReplies(sessionId, current.repliedSequence, started, () => fail("REPLY_TIMEOUT"));
+		await watchReplies(sessionId, started, watch);
+		window.clearTimeout(timer);
 	};
 
 	const submit = (event?: FormEvent) => {
@@ -322,37 +332,44 @@ export function IntroChat() {
 	);
 }
 
+type ReplyWatch = { token: number; replied: boolean; failed: boolean };
+// The newest send owns the chat's waiting state; an older watcher still shows
+// replies but never clears a newer send's "Thinking".
+let currentSend = 0;
+function beginWatch(): ReplyWatch {
+	currentSend += 1;
+	return { token: currentSend, replied: false, failed: false };
+}
+function ownsWaiting(watch: ReplyWatch): boolean {
+	return watch.token === currentSend;
+}
+
 /**
- * Shows the agent's replies to the message just sent as they settle, until
- * its turn ends or {@link REPLY_WATCH_MS} passes. No reply by
- * {@link INTRO_CHAT_REPLY_TIMEOUT_MS} calls `onTimeout` once (the fixed
- * fallback); a later reply still shows.
+ * Shows the agent's replies as they settle, until the turn ends or
+ * {@link REPLY_WATCH_MS} passes. Replies after the fallback still show. Every
+ * watcher reads the chat's shown sequence first, so two never show one reply twice.
  */
-async function watchReplies(sessionId: string, afterSequence: number, started: number, onTimeout: () => void) {
-	let replied = false;
-	let timedOut = false;
-	let latest = afterSequence;
+async function watchReplies(sessionId: string, started: number, watch: ReplyWatch) {
 	while (getIntroChat().open && getIntroChat().sessionId === sessionId && Date.now() - started < REPLY_WATCH_MS) {
-		if (!replied && !timedOut && Date.now() - started > INTRO_CHAT_REPLY_TIMEOUT_MS) {
-			timedOut = true;
-			updateIntroChat({ waiting: false });
-			onTimeout();
-		}
 		await new Promise((resolve) => setTimeout(resolve, POLL_MS));
 		const { data } = await apiClient
 			.GET("/api/v1/sessions/{sessionId}/conversation", { params: { path: { sessionId }, query: { limit: 30 } } })
 			.catch(() => ({ data: undefined }));
 		if (!data || !getIntroChat().open) continue;
+		let latest = getIntroChat().repliedSequence;
 		for (const message of data.messages) {
 			if (message.role !== "assistant" || message.streaming || message.sequence <= latest || !message.text.trim()) continue;
 			latest = message.sequence;
-			replied = true;
+			watch.replied = true;
 			appendIntroChatMessage({ from: "ao", text: message.text, agent: true, offer: "projects" });
 		}
-		updateIntroChat({ repliedSequence: latest, waitingOnUser: (data.threadState?.waitingOn?.length ?? 0) > 0 });
+		updateIntroChat({ repliedSequence: latest });
 		const turnOver = data.controller !== "busy" && data.controller !== "connecting";
-		if (replied && turnOver) break;
-		if (!timedOut) updateIntroChat({ waiting: !replied || !turnOver });
+		if (ownsWaiting(watch)) {
+			updateIntroChat({ waitingOnUser: (data.threadState?.waitingOn?.length ?? 0) > 0 });
+			if (!watch.failed) updateIntroChat({ waiting: !watch.replied || !turnOver });
+		}
+		if (watch.replied && turnOver) break;
 	}
-	updateIntroChat({ waiting: false });
+	if (ownsWaiting(watch)) updateIntroChat({ waiting: false });
 }

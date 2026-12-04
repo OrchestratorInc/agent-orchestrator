@@ -138,6 +138,20 @@ describe("IntroChat", () => {
 		expect(apiClient.GET).not.toHaveBeenCalled();
 	});
 
+	it("falls back after 15 seconds even when the start request never answers", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		vi.mocked(apiClient.POST).mockReturnValue(new Promise(() => undefined) as never);
+		render(<IntroChat />);
+		fireEvent.change(screen.getByRole("textbox"), { target: { value: "hi" } });
+		fireEvent.click(screen.getByRole("button", { name: "Send" }));
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(INTRO_CHAT_REPLY_TIMEOUT_MS + 100);
+		});
+		expect(screen.getByText(/Orchestrator runs coding agents like Claude Code and Codex/)).toBeInTheDocument();
+		expect(screen.queryByText("Thinking")).toBeNull();
+		expect(sent("ao.onboarding.chat_reply_failed")).toEqual([expect.objectContaining({ error_code: "REPLY_TIMEOUT" })]);
+	});
+
 	it("opens the orchestrator of a project the agent added", async () => {
 		workspaces.data = [];
 		const view = render(<IntroChat />);

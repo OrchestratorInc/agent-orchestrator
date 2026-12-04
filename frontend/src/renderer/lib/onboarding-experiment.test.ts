@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { setAnalyticsOptedOut } from "./analytics-opt-out";
 import {
 	CHAT_FIRST_ONBOARDING_PERCENT,
 	ONBOARDING_PROBLEM_TTL_MS,
@@ -53,6 +54,20 @@ describe("stored exposure and problem", () => {
 		resetOnboardingExperimentMemory();
 		expect(onboardingProblem(now + ONBOARDING_PROBLEM_TTL_MS)).toBe("mobile");
 		expect(onboardingProblem(now + ONBOARDING_PROBLEM_TTL_MS + 1)).toBeUndefined();
+	});
+
+	it("keeps no answer picked with analytics off, and drops a kept one on opt-out", () => {
+		setAnalyticsOptedOut(true);
+		recordOnboardingProblem("mobile");
+		expect(onboardingProblem()).toBeUndefined();
+		expect(window.localStorage.getItem("ao.onboardingProblem")).toBeNull();
+		setAnalyticsOptedOut(false);
+		recordOnboardingProblem("parallel");
+		expect(onboardingProblem()).toBe("parallel");
+		setAnalyticsOptedOut(true);
+		expect(onboardingProblem()).toBeUndefined();
+		expect(window.localStorage.getItem("ao.onboardingProblem")).toBeNull();
+		setAnalyticsOptedOut(false);
 	});
 
 	it("ignores a tampered stored value", () => {

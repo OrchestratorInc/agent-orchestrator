@@ -61,6 +61,19 @@ describe("ao app highlight in the renderer", () => {
 		expect(capture).toHaveBeenLastCalledWith("ao.app.highlight_shown", { target: "new-chat", source: "onboarding_chat", outcome: "timed_out" });
 	});
 
+	it("keeps whole emoji in an 80-character note and follows its target on scroll", () => {
+		const button = mark("board");
+		const note = "\u{1F449}".repeat(80);
+		expect(highlight("board", note, "ao-1")).toBe("shown");
+		const layer = document.querySelector<HTMLElement>("[data-ao-highlight]");
+		expect(layer?.textContent).toBe(note);
+		const ring = layer?.firstElementChild as HTMLElement;
+		expect(ring.style.top).toBe("6px");
+		button.getBoundingClientRect = () => ({ left: 10, top: 200, width: 100, height: 30, right: 110, bottom: 230, x: 10, y: 200, toJSON: () => ({}) });
+		window.dispatchEvent(new Event("scroll"));
+		expect(ring.style.top).toBe("196px");
+	});
+
 	it("does not count a target covered by something else", () => {
 		mark("settings-agents");
 		document.elementFromPoint = vi.fn(() => document.body);

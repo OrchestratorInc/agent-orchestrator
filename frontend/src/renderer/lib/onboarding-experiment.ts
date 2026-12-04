@@ -1,7 +1,9 @@
+import { isAnalyticsOptedOut, onAnalyticsOptedOut } from "./analytics-opt-out";
+
 // The chat-first onboarding test (docs/onboarding.md). Which variant an install
 // gets after setup, and what it answered in the chat, kept on this machine so
-// every later event can carry them. Pure: no imports from telemetry.ts, which
-// reads this module to stamp its events.
+// every later event can carry them. No imports from telemetry.ts, which reads
+// this module to stamp its events.
 
 /**
  * THE SPLIT. Share of new installs, by `experiment_cohort` (0-99), that get
@@ -95,7 +97,8 @@ export function onboardingVariant(): OnboardingVariant | undefined {
 
 /** Keeps the first answer picked in the chat, for {@link ONBOARDING_PROBLEM_TTL_MS}. */
 export function recordOnboardingProblem(problem: OnboardingProblem, now = Date.now()): void {
-	if (onboardingProblem(now)) return;
+	// Picked with analytics off: never kept, so a later opt-in cannot send it.
+	if (isAnalyticsOptedOut() || onboardingProblem(now)) return;
 	memoryProblem = { problem, at: now };
 	write(PROBLEM_KEY, memoryProblem);
 }
@@ -107,6 +110,16 @@ export function onboardingProblem(now = Date.now()): OnboardingProblem | undefin
 	if (now - stored.at > ONBOARDING_PROBLEM_TTL_MS || now < stored.at) return undefined;
 	return stored.problem as OnboardingProblem;
 }
+
+// An opt-out drops the stored answer, like the rest of the onboarding state.
+onAnalyticsOptedOut(() => {
+	memoryProblem = null;
+	try {
+		window.localStorage.removeItem(PROBLEM_KEY);
+	} catch {
+		// Nothing stored.
+	}
+});
 
 /** Test seam: forget this launch's memory copies. */
 export function resetOnboardingExperimentMemory(): void {

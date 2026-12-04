@@ -44,7 +44,6 @@ export function showAppHighlight(target: AppHighlightTarget, note: string, sessi
 		report(target, sessionId, "not_visible");
 		return "not_visible";
 	}
-	const rect = element.getBoundingClientRect();
 	const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 	const layer = document.createElement("div");
 	layer.setAttribute("aria-hidden", "true");
@@ -58,25 +57,18 @@ export function showAppHighlight(target: AppHighlightTarget, note: string, sessi
 	const ring = document.createElement("div");
 	Object.assign(ring.style, {
 		position: "fixed",
-		left: `${rect.left - 4}px`,
-		top: `${rect.top - 4}px`,
-		width: `${rect.width + 8}px`,
-		height: `${rect.height + 8}px`,
 		borderRadius: "var(--radius-lg)",
 		boxShadow: "0 0 0 2px var(--color-accent)",
 	});
 	layer.append(ring);
-	const text = note.trim().slice(0, APP_HIGHLIGHT_NOTE_MAX);
+	let label: HTMLDivElement | undefined;
+	// Code points, as the CLI and daemon count them, so an emoji is never split.
+	const text = [...note.trim()].slice(0, APP_HIGHLIGHT_NOTE_MAX).join("");
 	if (text) {
-		const label = document.createElement("div");
+		label = document.createElement("div");
 		label.textContent = text;
-		// Beside the target: to its right when there is room, else below it.
-		const right = rect.right + 12 + 240 < window.innerWidth;
 		Object.assign(label.style, {
 			position: "fixed",
-			left: right ? `${rect.right + 12}px` : `${Math.max(8, rect.left)}px`,
-			top: right ? `${rect.top + rect.height / 2}px` : `${rect.bottom + 10}px`,
-			transform: right ? "translateY(-50%)" : "none",
 			maxWidth: "240px",
 			padding: "6px 10px",
 			borderRadius: "var(--radius-md)",
@@ -88,7 +80,28 @@ export function showAppHighlight(target: AppHighlightTarget, note: string, sessi
 		});
 		layer.append(label);
 	}
+	// Follows the target when a scroll or resize moves it.
+	const place = () => {
+		const rect = element.getBoundingClientRect();
+		Object.assign(ring.style, {
+			left: `${rect.left - 4}px`,
+			top: `${rect.top - 4}px`,
+			width: `${rect.width + 8}px`,
+			height: `${rect.height + 8}px`,
+		});
+		if (!label) return;
+		// Beside the target: to its right when there is room, else below it.
+		const right = rect.right + 12 + 240 < window.innerWidth;
+		Object.assign(label.style, {
+			left: right ? `${rect.right + 12}px` : `${Math.max(8, rect.left)}px`,
+			top: right ? `${rect.top + rect.height / 2}px` : `${rect.bottom + 10}px`,
+			transform: right ? "translateY(-50%)" : "none",
+		});
+	};
+	place();
 	document.body.append(layer);
+	window.addEventListener("scroll", place, { capture: true, passive: true });
+	window.addEventListener("resize", place);
 	// The pulse is a loop on opacity only (DESIGN.md, Motion), and none under reduced motion.
 	const pulse = reduceMotion ? undefined : ring.animate?.([{ opacity: 1 }, { opacity: 0.35 }, { opacity: 1 }], { duration: 1200, iterations: Infinity });
 
@@ -101,6 +114,8 @@ export function showAppHighlight(target: AppHighlightTarget, note: string, sessi
 		active = null;
 		window.clearTimeout(timer);
 		document.removeEventListener("pointerdown", onPointer, true);
+		window.removeEventListener("scroll", place, { capture: true });
+		window.removeEventListener("resize", place);
 		pulse?.cancel();
 		layer.remove();
 		report(target, sessionId, outcome);
