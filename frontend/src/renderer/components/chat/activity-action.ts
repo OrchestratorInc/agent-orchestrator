@@ -100,13 +100,19 @@ export function describeConversationActivity(activity: ConversationActivity): Ac
 
 /**
  * Legacy turn-less session renames written before human UI renames stopped being
- * recorded as chat actions. Agent-initiated renames join the agent's turn.
+ * recorded as chat actions. Pre-change rows always targeted their own session
+ * with a self-pointing `ao://sessions/...` link; new agent renames either omit
+ * `href` (self-rename) or carry `sourceSessionId !== targetSessionId` (spawn
+ * parent renaming its child), so turn-less agent renames remain visible.
  */
 export function isStandaloneSessionRename(item: ConversationItem): boolean {
-	return item.kind === "activity"
-		&& item.activityKind === "ao_action"
-		&& !item.turnId
-		&& aoActionName(item) === "session.renamed";
+	if (item.kind !== "activity" || item.activityKind !== "ao_action" || item.turnId || aoActionName(item) !== "session.renamed") {
+		return false;
+	}
+	const sourceSessionId = text(item.detail?.sourceSessionId);
+	const targetSessionId = text(item.detail?.targetSessionId);
+	const href = safeActionHref(item.detail?.href);
+	return Boolean(sourceSessionId) && sourceSessionId === targetSessionId && Boolean(href && isSessionLink(href));
 }
 
 export function isOrdinaryActivity(item: ConversationItem): boolean {

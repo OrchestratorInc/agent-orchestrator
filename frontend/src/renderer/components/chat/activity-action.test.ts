@@ -149,9 +149,42 @@ describe("describeConversationActivity", () => {
 		expect(selfClaim?.linkLabelKey).toBe("chat.action.openPullRequest");
 	});
 
-	it("identifies only turn-less session.renamed actions as legacy standalone renames", () => {
-		expect(isStandaloneSessionRename(activity({ detail: { action: "session.renamed" } }))).toBe(true);
-		expect(isStandaloneSessionRename(activity({ turnId: "turn-1", detail: { action: "session.renamed" } }))).toBe(false);
+	it("identifies only legacy self-linked turn-less session.renamed actions as standalone human renames", () => {
+		expect(isStandaloneSessionRename(activity({
+			detail: {
+				action: "session.renamed",
+				sourceSessionId: "mer-1",
+				targetSessionId: "mer-1",
+				href: "ao://sessions/mer/mer-1",
+			},
+		}))).toBe(true);
+		// Turn-scoped renames stay visible.
+		expect(isStandaloneSessionRename(activity({
+			turnId: "turn-1",
+			detail: {
+				action: "session.renamed",
+				sourceSessionId: "mer-1",
+				targetSessionId: "mer-1",
+				href: "ao://sessions/mer/mer-1",
+			},
+		}))).toBe(false);
+		// New turn-less agent self-renames omit href and stay visible.
+		expect(isStandaloneSessionRename(activity({
+			detail: {
+				action: "session.renamed",
+				sourceSessionId: "mer-1",
+				targetSessionId: "mer-1",
+			},
+		}))).toBe(false);
+		// New turn-less parent renames target a different session and stay visible.
+		expect(isStandaloneSessionRename(activity({
+			detail: {
+				action: "session.renamed",
+				sourceSessionId: "parent",
+				targetSessionId: "mer-1",
+				href: "ao://sessions/mer/mer-1",
+			},
+		}))).toBe(false);
 		expect(isStandaloneSessionRename(activity({ detail: { action: "session.agent_switched" } }))).toBe(false);
 	});
 
