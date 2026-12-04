@@ -149,8 +149,6 @@ surface (`npm run sqlc`, `npm run api`).
 
 - Recurring automation CRUD/run history and daemon scheduler, with IANA
   timezone validation, restricted cron or RRULE input, and bounded catch-up.
-- Project Cues store reusable prompts or direct shell commands. The CLI exposes
-  create/list; desktop handles edit/delete/invoke. Direct commands require loopback.
 - Projectless standalone workers; controller exit/resume separate from session
   kill/restore; worker reports with attention state and artifact/PR outputs.
 - Project `autoReview` defaults copied into sessions, with per-session controls

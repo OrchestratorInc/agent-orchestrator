@@ -50,6 +50,13 @@ func executeWithDeps(deps Deps, args []string) error {
 	if err != nil && errors.As(err, &ue) {
 		(&commandContext{deps: deps}).emitCLIUsageError(context.Background(), args, err)
 	}
+	var dry dryRunResult
+	if errors.As(err, &dry) {
+		if dry.allowed {
+			return nil
+		}
+		return exitError{code: exitRefused, err: errors.New(dry.Error())}
+	}
 	return err
 }
 
@@ -271,7 +278,7 @@ func (d Deps) withDefaults() Deps {
 
 var hostCommands = map[string]bool{
 	"task": true, "session": true, "project": true, "send": true, "orchestrator": true,
-	"pr": true, "review": true, "automation": true, "cue": true, "search": true,
+	"pr": true, "review": true, "automation": true, "search": true,
 }
 
 // NewRootCommand builds a testable root command.
@@ -358,7 +365,6 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	root.AddCommand(newPRCommand(ctx))
 	root.AddCommand(newReviewCommand(ctx))
 	root.AddCommand(newAutomationCommand(ctx))
-	root.AddCommand(newCueCommand(ctx))
 	root.AddCommand(newBotCommand(ctx))
 	root.AddCommand(newConnectorCommand(ctx))
 	root.AddCommand(newSearchCommand(ctx))
@@ -372,6 +378,7 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	for _, cmd := range root.Commands() {
 		if hostCommands[cmd.Name()] {
 			cmd.PersistentFlags().StringVar(&ctx.host, "host", "", "Run on one of your account's machines, by name or ID from `ao hosts`")
+			cmd.PersistentFlags().BoolVar(&ctx.dryRun, "dry-run", false, "Say whether this caller may run the command, without running it")
 		}
 	}
 
@@ -384,6 +391,8 @@ type commandContext struct {
 	host        string
 	hostMu      sync.Mutex
 	hostID      string
+	dryRun      bool
+	dry         *dryRunResult
 	fromSession string
 	// browserResultObserver, when set, receives each successful browser
 	// command's structured result; `ao browser batch` uses it to judge steps.
