@@ -75,7 +75,7 @@ import { cloudTurnLifecycle } from "./turnLifecycle";
 import { useCloudConversation } from "./useCloudConversation";
 import { useComposerLease } from "./useComposerLease";
 import { SharedComposerNotice } from "./SharedComposerNotice";
-import { SessionPeopleStack } from "./SessionPeopleStack";
+import { SessionPeopleStack, sessionPeopleStackWidth } from "./SessionPeopleStack";
 import { sessionPeopleFromLive } from "./sessionPeople";
 import { useCloudPRSummaries } from "./useCloudPRSummaries";
 import { useSessionContentShown } from "../telemetry/useSessionSurface";
@@ -151,6 +151,8 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	leaseRef.current = lease;
 	const others = useMemo(() => live ? sessionPeopleFromLive(live).filter((person) => person.userId !== me) : [], [live, me]);
 	const present = useMemo(() => live ? sessionPeopleFromLive(live) : [], [live]);
+	// The circles take their room in the bar out of the title's.
+	const peopleWidth = others.length ? sessionPeopleStackWidth(others.length) + space.sm : 0;
 	const session = conversation.session ?? listed ?? null;
 	const snapshot = conversation.snapshot;
 	const startup = useCloudStartup(session, snapshot);
@@ -403,10 +405,11 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 					subtitle={[standaloneAgent ? "Standalone" : project?.displayName ?? "Cloud", accessLabel].filter(Boolean).join(" · ")}
 					harness={harness || undefined}
 					state={headerState}
+					trailingWidth={peopleWidth}
 				/>
 			),
 		});
-	}, [accessLabel, harness, headerState, navigation, project?.displayName, standaloneAgent, title]);
+	}, [accessLabel, harness, headerState, navigation, peopleWidth, project?.displayName, standaloneAgent, title]);
 	// The conversation scrolls up under a clear bar, as a local chat's does.
 	useLayoutEffect(() => {
 		if (!CLEAR_HEADER) return;
@@ -846,6 +849,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 							: undefined}
 					notice={live && me ? <SharedComposerNotice live={live} lease={lease} me={me} /> : undefined}
 					onDraftChange={lease.noteDraft}
+					onSendStart={lease.beginSend}
 					// Held while the switch stops this interface: the next one takes the message.
 					pending={conversation.sending || mobileInterfaceTransitionIsBusy(transition)}
 					interrupting={conversation.stopping}

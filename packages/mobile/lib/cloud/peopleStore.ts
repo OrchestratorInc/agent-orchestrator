@@ -12,7 +12,7 @@ import type { CloudSessionParticipant } from "./types";
 
 type Listener = () => void;
 let people = new Map<string, readonly CloudSessionParticipant[]>();
-/** The reader's control-plane user id: their own circle is left off a row. */
+/** The reader's control-plane user id: their circle reads "(you)", and their own work never shows as someone else's. */
 let viewer: string | undefined;
 
 export function setPeopleViewer(userId: string | undefined): void {

@@ -4,6 +4,15 @@ import { useTheme } from "../ThemeProvider";
 import { orderSessionPeople, personInitials, personName, personStateLabel, SESSION_PEOPLE_SHOWN, sessionPeopleLabel, type SessionPerson } from "./sessionPeople";
 
 const RING = 2;
+const OVERLAP = 6;
+const DEFAULT_SIZE = 22;
+
+/** How wide the circles draw for this many people: what a header leaves them. */
+export function sessionPeopleStackWidth(count: number, size = DEFAULT_SIZE): number {
+	const circles = Math.min(count, SESSION_PEOPLE_SHOWN + 1);
+	const outer = size + RING * 2;
+	return circles * outer - Math.max(0, circles - 1) * OVERLAP;
+}
 
 /**
  * The people in a shared Cloud session as overlapping circles, at most two
@@ -11,7 +20,7 @@ const RING = 2;
  * the desktop's SessionPeopleStack draws them. A tap lists everyone and what
  * they are doing (the desktop's hover card).
  */
-export function SessionPeopleStack({ people, list = people, me, size = 22, ringColor }: {
+export function SessionPeopleStack({ people, list = people, me, size = DEFAULT_SIZE, ringColor }: {
 	/** Who the circles show. */
 	people: readonly SessionPerson[];
 	/** Who the list names; the circles' people by default. */
@@ -29,19 +38,20 @@ export function SessionPeopleStack({ people, list = people, me, size = 22, ringC
 	const label = sessionPeopleLabel(listed, me);
 	const outer = size + RING * 2;
 	const ring = ringColor ?? t.bgBase;
+	const width = sessionPeopleStackWidth(ordered.length, size);
 	const openList = () => Alert.alert("People in this session", listed.map((person) => `${personName(person, me)} · ${personStateLabel(person.state)}`).join("\n"));
 	return (
-		<Pressable accessibilityRole="button" accessibilityLabel={label} onPress={openList} hitSlop={8} style={styles.row} testID="session-people">
+		<Pressable accessibilityRole="button" accessibilityLabel={label} onPress={openList} hitSlop={8} style={[styles.row, { width, height: outer }]} testID="session-people">
 			{shown.map((person, index) => (
 				<View
 					key={person.userId}
-					style={[styles.circle, { width: outer, height: outer, borderRadius: outer / 2, borderWidth: RING, borderColor: person.state === "working" ? t.orange : ring, backgroundColor: t.bgElevated }, index > 0 && { marginLeft: -6 }]}
+					style={[styles.circle, { width: outer, height: outer, borderRadius: outer / 2, borderWidth: RING, borderColor: person.state === "working" ? t.orange : ring, backgroundColor: t.bgElevated }, index > 0 && { marginLeft: -OVERLAP }]}
 				>
 					<PersonFace person={person} size={size} />
 				</View>
 			))}
 			{more > 0 ? (
-				<View style={[styles.circle, { width: outer, height: outer, borderRadius: outer / 2, borderWidth: RING, borderColor: ring, backgroundColor: t.bgElevated, marginLeft: -6 }]}>
+				<View style={[styles.circle, { width: outer, height: outer, borderRadius: outer / 2, borderWidth: RING, borderColor: ring, backgroundColor: t.bgElevated, marginLeft: -OVERLAP }]}>
 					<Text allowFontScaling={false} style={[styles.initials, { color: t.textSecondary, fontSize: Math.round(size * 0.42) }]}>+{more}</Text>
 				</View>
 			) : null}

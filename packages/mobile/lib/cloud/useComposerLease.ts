@@ -38,6 +38,12 @@ export type ComposerLeaseState = ComposerLeaseView & {
 	error?: string;
 	/** Report a draft edit or caret move: takes the lease on the first keystroke, shares the draft while holding, releases when cleared. */
 	noteDraft(text: string, caret?: number): void;
+	/**
+	 * A send or steer is starting: the field it clears is not the person letting
+	 * go, since the server releases the lease when it accepts the send. Until the
+	 * person types again, clearing the field releases nothing.
+	 */
+	beginSend(): void;
 	requestTurn(): void;
 	leaveLine(): void;
 	takeOver(): void;
@@ -94,6 +100,7 @@ export function useComposerLease({ client, orgId, sessionId, userId, live, canWr
 	const publishingRef = useRef(false);
 	const publishAgainRef = useRef(false);
 	const epochRef = useRef<number | undefined>(undefined);
+	const sendingRef = useRef(false);
 
 	const view = composerLeaseView(live, userId, canWrite, grant);
 	const { shared, holding, locked, epoch } = view;
@@ -177,9 +184,12 @@ export function useComposerLease({ client, orgId, sessionId, userId, live, canWr
 		caretRef.current = caret;
 		if (!shared) return;
 		if (text.trim() === "") {
-			if (holding && epoch !== undefined && orgId) void run(() => client.releaseComposer(orgId, sessionId, epoch));
+			// Released here, it could pass to the next in line before the send
+			// lands, which the server would then refuse as from a stale grant.
+			if (!sendingRef.current && holding && epoch !== undefined && orgId) void run(() => client.releaseComposer(orgId, sessionId, epoch));
 			return;
 		}
+		sendingRef.current = false;
 		if (edited) typedRef.current = true;
 		if (holding) scheduleDraft();
 		else if (!locked && edited) acquire();
@@ -228,6 +238,7 @@ export function useComposerLease({ client, orgId, sessionId, userId, live, canWr
 		...view,
 		...(error ? { error } : {}),
 		noteDraft,
+		beginSend: () => { sendingRef.current = true; },
 		requestTurn: () => { if (orgId) void run(() => client.requestComposerTurn(orgId, sessionId)); },
 		leaveLine: () => { if (orgId) void run(() => client.leaveComposerQueue(orgId, sessionId)); },
 		takeOver: () => { if (orgId) void run(() => client.takeOverComposer(orgId, sessionId)); },
