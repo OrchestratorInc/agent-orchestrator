@@ -2640,6 +2640,17 @@ function CloudReviewsSection({
 		queryFn: () => client.listSessionPullRequests(orgId, session.id),
 		retry: 1,
 	});
+	// The board and Summary hear of a pull request from the session's own facts.
+	// This list is read once, so it is read again when those facts change: a
+	// draft the agent opened after the panel mounted counts for reviews at once.
+	const prFactsKey = session.prs.map((pr) => `${pr.url} ${pr.state}`).join("\n");
+	const lastPrFactsKey = useRef(prFactsKey);
+	const refetchPullRequests = pullRequestsQuery.refetch;
+	useEffect(() => {
+		if (lastPrFactsKey.current === prFactsKey) return;
+		lastPrFactsKey.current = prFactsKey;
+		if (ready) void refetchPullRequests();
+	}, [prFactsKey, ready, refetchPullRequests]);
 	const reviewsQuery = useQuery({
 		queryKey: ["cloud-session-reviews", baseUrl, orgId, session.id],
 		enabled: ready,
@@ -2736,9 +2747,11 @@ function CloudReviewsSection({
 	const selectedCredentialReady =
 		credentialHarnesses.includes(selectedReviewerHarness) ||
 		(credentialHarnesses.length === 0 && selectedReviewerHarness === session.provider);
+	const listedPRs = (pullRequestsQuery.data?.pullRequests ?? []).map(cloudPullRequestFacts);
 	const cloudSession = {
 		...session,
-		prs: (pullRequestsQuery.data?.pullRequests ?? []).map(cloudPullRequestFacts),
+		// A pull request the session's facts already show counts while the list catches up.
+		prs: [...listedPRs, ...session.prs.filter((pr) => !listedPRs.some((listed) => listed.url === pr.url))],
 	};
 	const reviewState = cloudReviewsToLocal(reviewsQuery.data, effectiveReviewerHarness);
 	const guest = session.cloud?.shared === true;

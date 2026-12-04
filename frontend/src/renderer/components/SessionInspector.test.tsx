@@ -6275,6 +6275,34 @@ describe("SessionInspector Cloud reviews", () => {
     }
     expect(cloudCpMock.triggerSessionReviews).not.toHaveBeenCalled();
   });
+  it("counts a draft pull request the agent opens after Reviews was read", async () => {
+    cloudCpMock.listSessionPullRequests.mockResolvedValue({ sessionId: "sess-1", pullRequests: [] });
+    cloudCpMock.getSessionReviewState.mockResolvedValue({
+      sessionId: "sess-1", reviewerHarness: "claude-code", availableReviewerHarnesses: ["claude-code"], reviews: [], runs: [],
+    });
+    const seed = (client: QueryClient) => client.setQueryData(settingsQueryKey, {
+      defaultSessionMode: "tui", chatHarnesses: [], client: "", localEnabled: true,
+      cloudEnabled: true, cloudControlPlaneUrl: "https://cloud.example.test",
+    });
+    const cloud = { cloud: { orgId: "cloud-org-1" } };
+    const { rerender, queryClient } = renderWithQuery(<SessionInspector session={session([], cloud)} />, undefined, seed);
+    await userEvent.click(screen.getByRole("tab", { name: "Reviews" }));
+    expect(await screen.findByText("Reviews start once the worker opens a pull request.")).toBeInTheDocument();
+    expect(cloudCpMock.listSessionPullRequests).toHaveBeenCalledTimes(1);
+
+    // The board's facts now show the draft; the list has it too on its next read.
+    cloudCpMock.listSessionPullRequests.mockResolvedValue({
+      sessionId: "sess-1",
+      pullRequests: [{ url: "https://example.com/pr/2", number: 2, state: "draft", updatedAt: "2026-06-15T00:00:00Z" }],
+    });
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <TooltipProvider><SessionInspector session={session([pr(2, "draft")], cloud)} /></TooltipProvider>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(screen.queryByText("Reviews start once the worker opens a pull request.")).not.toBeInTheDocument());
+    await waitFor(() => expect(cloudCpMock.listSessionPullRequests).toHaveBeenCalledTimes(2));
+  });
   it("does not report an already-reviewed commit while a cloud review handle is pending", async () => {
     cloudCpMock.listSessionPullRequests.mockResolvedValue({
       sessionId: "sess-1",
