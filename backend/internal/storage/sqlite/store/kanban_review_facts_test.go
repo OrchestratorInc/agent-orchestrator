@@ -629,3 +629,56 @@ func TestListPRFactsForSessionsSplitExternalCommentsFromAOInjectedComments(t *te
 		t.Fatalf("AO batch comments should stay non-external while review comments remain true: %+v", facts)
 	}
 }
+
+// A review thread only bots wrote (Copilot, or a GitHub App replying for a
+// person) still blocks the merge while it is open, so the board sees it even
+// though the human-comment flags leave it out. Both PR-facts reads agree.
+func TestListPRFactsReportsUnresolvedThreadsBotsWrote(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "mer")
+	r, _ := s.CreateSession(ctx, sampleRecord("mer"))
+	now := time.Now().UTC().Truncate(time.Second)
+
+	write := func(url string, number int, resolved bool) {
+		t.Helper()
+		thread := "th-" + url
+		if err := s.WriteSCMObservation(ctx, domain.PullRequest{
+			URL: url, SessionID: r.ID, Number: number, Review: domain.ReviewRequired,
+			HeadSHA: "head1", UpdatedAt: now, ObservedAt: now,
+		}, nil, nil, []domain.PullRequestReviewThread{
+			{ThreadID: thread, Path: "main.go", Line: 3, Resolved: resolved, IsBot: true, UpdatedAt: now},
+		}, []domain.PullRequestComment{{
+			ThreadID: thread, ID: "c-" + url, Author: "copilot-pull-request-reviewer", Body: "not archived",
+			Resolved: resolved, IsBot: true, CreatedAt: now,
+		}}, ports.ReviewWriteReplace); err != nil {
+			t.Fatalf("write %s: %v", url, err)
+		}
+	}
+	write("pr/bot-open", 1, false)
+	write("pr/bot-resolved", 2, true)
+
+	check := func(read string, facts []domain.PRFacts) {
+		t.Helper()
+		byURL := map[string]domain.PRFacts{}
+		for _, f := range facts {
+			byURL[f.URL] = f
+		}
+		if got := byURL["pr/bot-open"]; !got.UnresolvedThreads || got.ReviewComments {
+			t.Fatalf("%s: open bot thread = threads %v, review comments %v; want true, false", read, got.UnresolvedThreads, got.ReviewComments)
+		}
+		if got := byURL["pr/bot-resolved"]; got.UnresolvedThreads {
+			t.Fatalf("%s: resolved bot thread reported as unresolved", read)
+		}
+	}
+	single, err := s.ListPRFactsForSession(ctx, r.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("single", single)
+	batch, err := s.ListPRFactsForSessions(ctx, []domain.SessionID{r.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("batch", batch[r.ID])
+}
