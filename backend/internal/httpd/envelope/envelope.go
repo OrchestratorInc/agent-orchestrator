@@ -156,7 +156,7 @@ func errorEnvelope(r *http.Request, err error) (int, APIError) {
 	// server-side deadline elapsed) is retryable, not a server fault. Map it to
 	// 503 with a stable code so it is not counted or alerted as an
 	// INTERNAL_ERROR 500 and so clients can back off and retry.
-	if isTransient(err) {
+	if ports.IsTransientStoreError(err) {
 		return body(http.StatusServiceUnavailable, "unavailable", "SERVICE_UNAVAILABLE",
 			"The service is momentarily unavailable, please retry.", nil)
 	}
@@ -178,37 +178,11 @@ func errorEnvelope(r *http.Request, err error) (int, APIError) {
 // Classified failures retain their existing status and client envelope.
 func WriteErrorWithCode(w http.ResponseWriter, r *http.Request, err error, code, message string) {
 	var typed *apierr.Error
-	if errors.As(err, &typed) || isTransient(err) || errors.Is(err, ports.ErrWorkspaceRepoUnavailable) {
+	if errors.As(err, &typed) || ports.IsTransientStoreError(err) || errors.Is(err, ports.ErrWorkspaceRepoUnavailable) {
 		WriteError(w, r, err)
 		return
 	}
 	WriteError(w, r, apierr.InternalCause(code, message, err))
-}
-
-// SQLite primary result codes for a busy/locked database. Extended codes (e.g.
-// SQLITE_BUSY_SNAPSHOT) carry these in their low byte. Declared here rather
-// than imported so the envelope layer does not depend on the DB driver; the
-// modernc.org/sqlite error type is matched structurally by its Code() method.
-const (
-	sqliteBusy   = 5
-	sqliteLocked = 6
-)
-
-// isTransient reports whether err is a retryable contention/timeout condition
-// rather than a genuine server fault. It matches the SQLite driver's error via
-// a Code() method (no driver import), plus server-side context deadlines.
-// Context cancellation (the client went away) is deliberately excluded — the
-// response never reaches that caller, and it is not retryable.
-func isTransient(err error) bool {
-	if errors.Is(err, context.DeadlineExceeded) {
-		return true
-	}
-	var coder interface{ Code() int }
-	if errors.As(err, &coder) {
-		c := coder.Code()
-		return c == sqliteBusy || c == sqliteLocked || c&0xFF == sqliteBusy || c&0xFF == sqliteLocked
-	}
-	return false
 }
 
 // httpStatus maps a semantic failure Kind to its HTTP status and wire word.

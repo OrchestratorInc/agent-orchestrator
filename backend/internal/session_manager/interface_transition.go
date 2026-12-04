@@ -24,9 +24,12 @@ const (
 	interfaceTransitionStepLimit          = 45 * time.Second
 	interfaceDeliveryRetry                = 2 * time.Second
 	interfaceDeliveryIdlePoll             = 30 * time.Second
+	interfaceTransitionWriteRetry         = 100 * time.Millisecond
+	interfaceTransitionWriteRetryMax      = 2 * time.Second
 )
 
 var (
+	errTransitionStateWrite      = errors.New("interface transition state write failed")
 	errDrainQuiescenceUnverified = errors.New("the Orchestrator daemon could not verify that the terminal was idle after the latest input. The source interface was left untouched; retry after the terminal settles")
 	errDrainDecisionPending      = errors.New("the Orchestrator daemon found a provider decision waiting in Terminal. The source interface was left untouched; answer it in Terminal and retry, or choose Cancel request and switch")
 )
@@ -290,19 +293,14 @@ func (m *Manager) launchInterfaceTransition(ctx context.Context, transition doma
 		handoff, ok := m.chat.(chatHandoffLauncher)
 		if !ok {
 			err := ErrInterfaceHandoffUnsupported
-			_ = m.finishInterfaceTransition(transition.ID, domain.SessionInterfaceTransitionFailed,
-				"SOURCE_FENCE_FAILED", err.Error())
+			m.recordSourceFenceFailure(ctx, transition, err)
 			return err
 		}
 		// This is the acceptance boundary visible to the caller. The transition
 		// must not return while a Chat completion can still promote queued work;
 		// target preflight and provider cancellation happen asynchronously later.
 		if err := handoff.ArmChatHandoff(ctx, transition.SessionID, transition.Policy); err != nil {
-			finishErr := m.finishInterfaceTransition(transition.ID,
-				domain.SessionInterfaceTransitionFailed, "SOURCE_FENCE_FAILED", err.Error())
-			if finishErr != nil {
-				return errors.Join(err, fmt.Errorf("record source fence failure: %w", finishErr))
-			}
+			m.recordSourceFenceFailure(ctx, transition, err)
 			return err
 		}
 	}
@@ -314,6 +312,16 @@ func (m *Manager) launchInterfaceTransition(ctx context.Context, transition doma
 	m.transitionMu.Unlock()
 	go m.runInterfaceTransition(runCtx, transition, run)
 	return nil
+}
+
+func (m *Manager) recordSourceFenceFailure(ctx context.Context, transition domain.SessionInterfaceTransition, cause error) {
+	writeCtx := context.WithoutCancel(ctx)
+	go func() {
+		if err := m.moveInterfaceTransitionWithNativeID(writeCtx, transition.ID,
+			domain.SessionInterfaceTransitionFailed, "", "SOURCE_FENCE_FAILED", cause.Error()); err != nil {
+			m.logger.Error("interface transition: record source fence failure", "transition", transition.ID, "error", err)
+		}
+	}()
 }
 
 func providerHistoryRecoveryAuthorized(
@@ -570,6 +578,7 @@ func (m *Manager) runInterfaceTransition(
 		transition.NativeConversationID = resolvedID
 	}
 	if err := m.moveInterfaceTransitionWithNativeID(
+		context.WithoutCancel(ctx),
 		transition.ID,
 		domain.SessionInterfaceTransitionSourceStopping,
 		transition.NativeConversationID,
@@ -675,7 +684,7 @@ func (m *Manager) runInterfaceTransition(
 		// A provider that rejected the load outright is not retried: a second
 		// target would spend another full settle budget on the same refusal.
 		if stopErr := m.stopTransitionTargetConclusive(ctx, transition); stopErr != nil {
-			_ = m.retainUnconfirmedTransitionTarget(transition, errors.Join(err, stopErr))
+			_ = m.retainUnconfirmedTransitionTarget(context.WithoutCancel(ctx), transition, errors.Join(err, stopErr))
 			return
 		}
 		err = m.startTransitionTarget(ctx, rec.ID, fresh, replayHistory, transition.HistoryPolicy)
@@ -1545,7 +1554,7 @@ func (m *Manager) rollbackInterfaceTransition(
 		// The target may be running under the new account. Stop it before the
 		// source restarts under the old one, which the binding still names.
 		if stopErr := m.stopTransitionTargetConclusive(ctx, transition); stopErr != nil {
-			_ = m.retainUnconfirmedTransitionTarget(transition, errors.Join(cause, stopErr))
+			_ = m.retainUnconfirmedTransitionTarget(context.Background(), transition, errors.Join(cause, stopErr))
 			return
 		}
 		m.clearAccountOverride(transition.SessionID)
@@ -1555,7 +1564,7 @@ func (m *Manager) rollbackInterfaceTransition(
 		// identify before restoring the old writer. A detached event stream is not
 		// proof that a persistent provider host stopped.
 		if stopErr := m.stopTransitionTargetConclusive(ctx, transition); stopErr != nil {
-			_ = m.retainUnconfirmedTransitionTarget(transition, errors.Join(cause, stopErr))
+			_ = m.retainUnconfirmedTransitionTarget(context.Background(), transition, errors.Join(cause, stopErr))
 			return
 		}
 		if m.lcm == nil {
@@ -1637,10 +1646,10 @@ func (m *Manager) stopTransitionTargetConclusive(ctx context.Context, transition
 	return m.stopSourceControllerConclusive(current)
 }
 
-func (m *Manager) retainUnconfirmedTransitionTarget(transition domain.SessionInterfaceTransition, cause error) error {
+func (m *Manager) retainUnconfirmedTransitionTarget(ctx context.Context, transition domain.SessionInterfaceTransition, cause error) error {
 	// Keep the durable input fence and startup-recovery record. Terminalizing the
 	// saga would let ordinary restore adopt a target that never passed admission.
-	if err := m.moveInterfaceTransition(transition.ID, domain.SessionInterfaceTransitionTargetStarting,
+	if err := m.moveInterfaceTransitionWithNativeID(ctx, transition.ID, domain.SessionInterfaceTransitionTargetStarting, "",
 		"TARGET_STOP_UNCONFIRMED", "Orchestrator could not confirm the target controller stopped. Restart Orchestrator to retry shutdown before restoring the original interface. "+cause.Error()); err != nil {
 		m.logger.Error("interface transition: retain unconfirmed target shutdown", "transition", transition.ID, "error", err)
 		captureBackgroundFault(context.Background(), err, "interface_transition", "state_record")
@@ -1654,10 +1663,11 @@ func (m *Manager) moveInterfaceTransition(
 	next domain.SessionInterfaceTransitionPhase,
 	errorCode, errorDetail string,
 ) error {
-	return m.moveInterfaceTransitionWithNativeID(id, next, "", errorCode, errorDetail)
+	return m.moveInterfaceTransitionWithNativeID(context.Background(), id, next, "", errorCode, errorDetail)
 }
 
 func (m *Manager) moveInterfaceTransitionWithNativeID(
+	ctx context.Context,
 	id string,
 	next domain.SessionInterfaceTransitionPhase,
 	nativeConversationID string,
@@ -1667,12 +1677,42 @@ func (m *Manager) moveInterfaceTransitionWithNativeID(
 	if !ok {
 		return ports.ErrChatUnsupported
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	wait := interfaceTransitionWriteRetry
+	for retrying := false; ; retrying = true {
+		err := m.tryMoveInterfaceTransition(ctx, store, id, next, nativeConversationID, errorCode, errorDetail)
+		if !errors.Is(err, errTransitionStateWrite) {
+			if retrying && err == nil {
+				m.logger.Info("interface transition: state recorded after retrying", "transition", id, "phase", next)
+			}
+			return err
+		}
+		if !retrying {
+			m.logger.Warn("interface transition: state write failed; retrying until it is recorded",
+				"transition", id, "phase", next, "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait):
+		}
+		wait = min(2*wait, interfaceTransitionWriteRetryMax)
+	}
+}
+
+func (m *Manager) tryMoveInterfaceTransition(
+	ctx context.Context,
+	store interfaceTransitionStore,
+	id string,
+	next domain.SessionInterfaceTransitionPhase,
+	nativeConversationID string,
+	errorCode, errorDetail string,
+) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	for attempt := 0; attempt < 4; attempt++ {
 		current, ok, err := store.GetSessionInterfaceTransition(ctx, id)
 		if err != nil {
-			return err
+			return transitionStateWriteError(err)
 		}
 		if !ok {
 			return ErrNotFound
@@ -1694,13 +1734,20 @@ func (m *Manager) moveInterfaceTransitionWithNativeID(
 				nativeConversationID, errorCode, errorDetail, m.clock())
 		}
 		if err != nil {
-			return err
+			return transitionStateWriteError(err)
 		}
 		if moved {
 			return nil
 		}
 	}
 	return fmt.Errorf("transition %s changed concurrently", id)
+}
+
+func transitionStateWriteError(err error) error {
+	if ports.IsTransientStoreError(err) {
+		return fmt.Errorf("%w: %w", errTransitionStateWrite, err)
+	}
+	return err
 }
 
 func (m *Manager) finishInterfaceTransition(
@@ -2096,7 +2143,7 @@ func (m *Manager) recoverInterfaceTransitions(ctx context.Context, transitionID 
 					detail = "The daemon restarted just after the account switch finished; the agent stays on its new account."
 				} else if found && !rec.IsTerminated {
 					if stopErr := m.stopTransitionTargetConclusive(ctx, *transition); stopErr != nil {
-						if err := m.retainUnconfirmedTransitionTarget(*transition, stopErr); err != nil {
+						if err := m.retainUnconfirmedTransitionTarget(ctx, *transition, stopErr); err != nil {
 							return nil, err
 						}
 						m.logger.Error("account transition: session quarantined after unconfirmed target shutdown", "sessionID", transition.SessionID, "transition", transition.ID, "error", stopErr)
@@ -2114,7 +2161,7 @@ func (m *Manager) recoverInterfaceTransitions(ctx context.Context, transitionID 
 			}
 			if found && !rec.IsTerminated && domain.NormalizeSessionMode(rec.Mode) == transition.TargetMode {
 				if stopErr := m.stopTransitionTargetConclusive(ctx, *transition); stopErr != nil {
-					if err := m.retainUnconfirmedTransitionTarget(*transition, stopErr); err != nil {
+					if err := m.retainUnconfirmedTransitionTarget(ctx, *transition, stopErr); err != nil {
 						return nil, err
 					}
 					m.logger.Error("interface transition: session quarantined after unconfirmed target shutdown", "sessionID", transition.SessionID, "transition", transition.ID, "error", stopErr)

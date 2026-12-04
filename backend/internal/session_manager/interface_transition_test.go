@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -36,6 +37,7 @@ type transitionStore struct {
 	messenger      *fakeMessenger
 	markMessageErr error
 	beforeCreate   func(domain.SessionInterfaceTransition)
+	advanceErr     func(domain.SessionInterfaceTransitionPhase) error
 }
 
 type blockingRestoreLifecycle struct {
@@ -268,6 +270,11 @@ func (s *transitionStore) AdvanceSessionInterfaceTransition(_ context.Context, i
 	rec, ok := s.transitions[id]
 	if !ok || rec.Phase != expected {
 		return false, nil
+	}
+	if s.advanceErr != nil {
+		if err := s.advanceErr(next); err != nil {
+			return false, err
+		}
 	}
 	if next == domain.SessionInterfaceTransitionCancelled && s.loseCancelCAS {
 		rec.Phase = domain.SessionInterfaceTransitionSourceStopping
@@ -2816,6 +2823,7 @@ func TestInterfaceTransitionChatToTUIFailsBeforeBackgroundWorkWhenArmFails(t *te
 	if getErr != nil || !found {
 		t.Fatalf("latest failed transition: found=%v err=%v", found, getErr)
 	}
+	latest = awaitTransition(t, store, latest.ID)
 	if latest.Phase != domain.SessionInterfaceTransitionFailed || latest.ErrorCode != "SOURCE_FENCE_FAILED" {
 		t.Fatalf("transition = %+v, want failed SOURCE_FENCE_FAILED", latest)
 	}
@@ -3445,5 +3453,56 @@ func TestInterfaceTransitionAgyFailsWhenSourceDatabaseMissing(t *testing.T) {
 	}
 	if status.ReasonCode != "NATIVE_SESSION_MISSING" {
 		t.Fatalf("status.ReasonCode = %q, want NATIVE_SESSION_MISSING", status.ReasonCode)
+	}
+}
+
+func TestRetainUnconfirmedTargetStopsRetryingWhenRecoveryEnds(t *testing.T) {
+	manager, store, _, _, _ := newTransitionManager(t, domain.SessionModeChat)
+	transition := domain.SessionInterfaceTransition{
+		ID: "transition-1", SessionID: "session-1",
+		SourceMode: domain.SessionModeTUI, TargetMode: domain.SessionModeChat,
+		Phase: domain.SessionInterfaceTransitionTargetStarting,
+	}
+	store.transitions[transition.ID] = transition
+	store.advanceErr = func(domain.SessionInterfaceTransitionPhase) error { return sqliteCodeError(5) }
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+
+	err := manager.retainUnconfirmedTransitionTarget(ctx, transition, errors.New("target stop unconfirmed"))
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("retain error = %v, want the recovery deadline", err)
+	}
+	if got := store.transitions[transition.ID]; got.Phase != domain.SessionInterfaceTransitionTargetStarting {
+		t.Fatalf("phase = %s, want the transition still fenced", got.Phase)
+	}
+}
+
+func TestInterfaceTransitionArmFailureReturnsWhileTheDatabaseIsBusy(t *testing.T) {
+	manager, store, _, chat, _ := newTransitionManager(t, domain.SessionModeChat)
+	chat.armErr = errors.New("arm Chat dispatch gate: context canceled")
+	var busy atomic.Int32
+	busy.Store(3)
+	store.advanceErr = func(next domain.SessionInterfaceTransitionPhase) error {
+		if next.Terminal() && busy.Add(-1) >= 0 {
+			return sqliteCodeError(5)
+		}
+		return nil
+	}
+
+	_, err := manager.StartInterfaceTransition(
+		context.Background(), "session-1", domain.SessionModeTUI,
+		domain.SessionInterfaceTransitionInterrupt, domain.SessionInterfaceTransitionHistoryStrict)
+	if err == nil || !strings.Contains(err.Error(), "context canceled") {
+		t.Fatalf("start transition error = %v, want the arm failure", err)
+	}
+	latest, found, getErr := store.GetLatestSessionInterfaceTransition(context.Background(), "session-1")
+	if getErr != nil || !found {
+		t.Fatalf("latest transition: found=%v err=%v", found, getErr)
+	}
+	if latest.Phase.Terminal() {
+		t.Fatalf("phase = %s, want the failure still being recorded after the request returned", latest.Phase)
+	}
+	if settled := awaitTransition(t, store, latest.ID); settled.ErrorCode != "SOURCE_FENCE_FAILED" {
+		t.Fatalf("transition = %s %s, want failed SOURCE_FENCE_FAILED", settled.Phase, settled.ErrorCode)
 	}
 }
