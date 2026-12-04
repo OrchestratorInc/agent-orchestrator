@@ -22,6 +22,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	agyagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agy"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
 	claudecodeagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
@@ -79,6 +80,7 @@ import (
 	browsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/browser"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/computeruse"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/connectors"
 	cuesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/cue"
 	devimportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/devimport"
 	fsbrowsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/fsbrowser"
@@ -918,6 +920,14 @@ func Run(buildVersion string) (retErr error) {
 	if !ok {
 		return errors.New("wire report delivery: session manager lacks semantic send support")
 	}
+	botSvc, err := wireBots(store, sessionSvc, sessMgr, log)
+	if err != nil {
+		return err
+	}
+	botDeletes, err := wireBotDeletes(ctx, botSvc, cfg.DataDir, log)
+	if err != nil {
+		return err
+	}
 	var reportCoordinator *reportsvc.Coordinator
 	reportSvc := reportsvc.New(reportsvc.Deps{Store: store, Artifacts: chatSvc, OnCreated: func(domain.ReportRecord) {
 		if reportCoordinator != nil {
@@ -929,6 +939,16 @@ func Run(buildVersion string) (retErr error) {
 		Delivery: reportSemanticDelivery{chat: chatSvc, sessions: reportSessions, store: store},
 	})
 	chatSvc.SetReportCoordinator(reportCoordinator)
+	// A bot's settings changes ride on the user's next message to its home
+	// session; without this they stay pending.
+	chatSvc.SetTurnContext(botSvc)
+	// The user's messages to a bot reach it on current repo copies, as an
+	// invocation does.
+	homeSync, ok := sessMgr.(chatsvc.BotHomeSync)
+	if !ok {
+		return errors.New("wire bots: session manager lacks bot home sync")
+	}
+	chatSvc.SetBotHomeSync(homeSync)
 	reportDeliveryDone, unsubscribeReportActivity := startReportCoordinator(ctx, cdcPipe.Broadcaster, reportCoordinator)
 	defer func() {
 		unsubscribeReportActivity()
@@ -997,8 +1017,18 @@ func Run(buildVersion string) (retErr error) {
 	settingsSvc.SetCuaDriverInstalled(computerUse.Installed)
 	systemInstall.SetTelemetry(telemetrySink)
 	sessMgr.SetVersionTelemetry(telemetrySink)
-	// "Let agents use this computer" gives new chat sessions the computer-use tools.
-	sessMgr.SetComputerUseEnabled(settingsSvc.ComputerUseEnabled)
+	// "Let agents use this computer" gives new chat sessions the computer-use
+	// tools, and so does choosing another computer to run computer use on.
+	sessMgr.SetComputerUseEnabled(func(ctx context.Context) bool {
+		hostID, _ := computerUse.CurrentTarget(ctx)
+		return settingsSvc.ComputerUseEnabled(ctx) || hostID != ""
+	})
+	sessMgr.SetComputerUseRemote(computerUse.CurrentTarget)
+	sessMgr.SetComputerUseBinding(computerUse.BindSession)
+	// A restored chat keeps the computer its history names.
+	sessMgr.SetComputerUseSessionTarget(computerUse.SessionBinding)
+	connectorSvc := connectors.New(cfg.DataDir, fmt.Sprintf("http://%s:%d", config.LoopbackHost, cfg.Port))
+	wireConnectors(connectorSvc, store, sessMgr)
 	sessMgr.SetVersionRefreshPolicy(func() sessionmanager.VersionRefreshPolicy {
 		return versionRefreshPolicy(ctx, cfg, settingsSvc)
 	})
@@ -1022,6 +1052,10 @@ func Run(buildVersion string) (retErr error) {
 	accessDevices, accessErr := mobilebridge.LoadAccessDevices(mobilebridge.AccessDevicesPath(cfg.DataDir))
 	if accessErr != nil {
 		log.Warn("load access device registry failed; paired devices must pair again", "err", accessErr)
+	}
+	agentTokens, agentTokensErr := access.LoadRegistry(access.TokensPath(cfg.DataDir))
+	if agentTokensErr != nil {
+		log.Warn("load agent token registry failed", "err", agentTokensErr)
 	}
 	pairingCodes := mobilebridge.NewPairingCodes(nil)
 	bs := &controllers.BridgeService{
@@ -1274,6 +1308,9 @@ func Run(buildVersion string) (retErr error) {
 		return fmt.Errorf("reconcile sessions on boot: %w", reconcileErr)
 	}
 	steps.done(stepStartupReconcile)
+	// Bot deletes left from the last run kill sessions; they wait for the
+	// reconcile above so they never race it.
+	botDeletes.Resume()
 	agentSvc.WarmCodexAccounts()
 	automationSvc, automationDone := startAutomations(ctx, store, sessionSvc, telemetrySink, log)
 	lcStack.automationDone = automationDone
@@ -1444,12 +1481,16 @@ func Run(buildVersion string) (retErr error) {
 		DeviceLive:         presenceTracker,
 		DeviceAccess:       bs,
 		AccessDevices:      accessDevices,
+		Access:             agentTokens,
 		Import:             importsvc.New(importsvc.Deps{Store: store}),
 		SessionImport:      sessionImportSvc,
 		Directories:        fsbrowsersvc.New(),
 		ShellTerminals:     shellTermSvc,
 		PaneTerminals:      shellTermSvc,
+		Bots:               botDeletes,
+		BotFolders:         botSvc,
 		Cues:               cuesvc.New(cuesvc.Deps{Store: store, Sessions: sessionSvc, Terminals: shellTermSvc}),
+		Connectors:         connectorSvc,
 		AgentAuth:          agentAuthSvc,
 		GitHub:             newGitHubStatusService(githubpat.New(cfg.DataDir), prReader),
 		GitHubRepos:        githubRepos,
@@ -1513,6 +1554,7 @@ func Run(buildVersion string) (retErr error) {
 		return err
 	}
 	browserLive.SetLoopbackBaseURL("http://" + srv.Addr().String())
+	connectorSvc.SetBaseURL("http://" + srv.Addr().String())
 	previewDone := preview.NewPoller(store, sessionSvc, "http://"+srv.Addr().String(), preview.PollerConfig{
 		Logger:       log,
 		Wake:         cdcPipe.sessionChanges(),
@@ -1561,6 +1603,7 @@ func Run(buildVersion string) (retErr error) {
 	// the LAN surface and loopback surface never drift apart.
 	lan := httpd.NewMobileLAN(srv.Handler(), hostIdentity.HostID, mobilebridge.DefaultPort, log, telemetrySink)
 	lan.UseDeviceCredentials(accessDevices, pairingCodes)
+	lan.UseAgentTokens(agentTokens)
 	if tcp, ok := srv.Addr().(*net.TCPAddr); ok {
 		lan.SetDaemonPort(tcp.Port)
 	}

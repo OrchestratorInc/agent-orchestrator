@@ -38,7 +38,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/skillassets"
 	"github.com/aoagents/agent-orchestrator/backend/internal/termtheme"
 	"github.com/aoagents/agent-orchestrator/backend/internal/tmuxbin"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
 )
 
 // Sentinel errors returned by the Session Manager; callers match them with
@@ -425,7 +424,7 @@ type Store interface {
 	// Kill and successful RestoreAll must remove these rows to prevent
 	// resurrecting sessions the user intentionally terminated.
 	DeleteSessionWorktrees(ctx context.Context, id domain.SessionID) error
-	SetSessionProvisionState(ctx context.Context, id domain.SessionID, state domain.SessionProvisionState, message, errorID string, now time.Time) (bool, error)
+	SetSessionProvisionState(ctx context.Context, id domain.SessionID, state domain.SessionProvisionState, message string, now time.Time) (bool, error)
 	SetSessionProvisionSteps(ctx context.Context, id domain.SessionID, steps []domain.SessionProvisionStep, now time.Time) error
 	SetSessionProvisionedWorkspace(ctx context.Context, id domain.SessionID, branch, workspacePath, workspaceRepoPath string, now time.Time) (bool, error)
 	SetSessionTaskBranch(ctx context.Context, id domain.SessionID, expectedBranch, branch string, repoBranches map[string]string, now time.Time) (bool, error)
@@ -462,6 +461,9 @@ type Manager struct {
 	forkRetry ForkRetrier
 	// forkWorkspaces holds new forks' worktree paths until their setup runs.
 	forkWorkspaces sync.Map
+	// botHomeSyncs serializes refreshes of one bot home session's repo
+	// copies: domain.SessionID -> *sync.Mutex.
+	botHomeSyncs sync.Map
 	// agentReadiness is late-bound by SetAgentReadiness.
 	agentReadiness      ports.AgentReadinessProvider
 	backgroundTaskUsage BackgroundTaskUsage
@@ -623,8 +625,19 @@ type Manager struct {
 	versionPolicyMu sync.Mutex
 	versionPolicy   func() VersionRefreshPolicy
 	// computerUse reports the "Let agents use this computer" setting; nil is off.
-	computerUseMu sync.Mutex
-	computerUse   func(context.Context) bool
+	computerUseMu     sync.Mutex
+	computerUse       func(context.Context) bool
+	computerUseRemote func(context.Context) (hostID, label string)
+	// computerUseSessionTarget is where a session that ran before starts
+	// computer use again; see SetComputerUseSessionTarget.
+	computerUseSessionTarget func(ctx context.Context, sessionID string) (hostID, label string, ok bool)
+	// computerUseBind reports a starting session's computer-use target.
+	computerUseBind func(sessionID, target string)
+	// computerUseSpawns holds the target each starting session saw, so its
+	// prompt and its tool server are bound to the same computer.
+	computerUseSpawns map[domain.SessionID]computerUseSnapshot
+	connectorsMu      sync.Mutex
+	connectors        func(context.Context, SessionConnectorsInput) []ports.ChatMCPServerConfig
 	// devicesOffered reports whether devices are on (Developer mode) and the
 	// user opted in; nil is off.
 	devicesMu      sync.Mutex
@@ -1149,12 +1162,17 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	defer func() {
 		resultErr = RelabelSpawnTimeout(resultErr, requestCtx, budget)
 	}()
+	if isBot, err := m.isBotSpawn(ctx, &cfg); err != nil {
+		return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w", err)
+	} else if isBot {
+		return m.spawnBot(ctx, cfg)
+	}
 	if cfg.Transfer != nil {
 		// A moved conversation resumes in its CLI's terminal.
 		cfg.RequestedMode = domain.SessionModeTUI
 	}
 	if cfg.RequestedOutput == domain.RequestedOutputArtifact && m.artifactDir("") == "" {
-		return domain.SessionRecord{}, 0, 0, atPlace(errid.SessionManagerArtifactOutputCheckCauses, fmt.Errorf("spawn: %w", ErrArtifactOutputUnavailable))
+		return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w", ErrArtifactOutputUnavailable)
 	}
 	if cfg.ClientRequestID != "" {
 		existing, found, err := m.store.GetSessionByClientRequestID(ctx, cfg.ClientRequestID)
@@ -1237,7 +1255,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 					}
 				}
 				if !allowed {
-					return domain.SessionRecord{}, 0, 0, atPlace(errid.SessionManagerPermissionCeilingCheckCauses, fmt.Errorf("spawn: %w: requested %q exceeds %q", ErrSpawnPermissionExceedsPolicy, requested, ceiling))
+					return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w: requested %q exceeds %q", ErrSpawnPermissionExceedsPolicy, requested, ceiling)
 				}
 			}
 			if isOrchestrator && cfg.AgentConfig.Permissions == "" && projectPermission == "" {
@@ -1249,11 +1267,11 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// so a project can default workers to one agent and orchestrators to another.
 	cfg.Harness = resolvedHarness
 	if cfg.Harness == "" {
-		return domain.SessionRecord{}, 0, 0, atPlace(errid.SessionManagerHarnessRequiredCheckCauses, fmt.Errorf("spawn: %w: configure project %s.agent or pass --harness", ErrMissingHarness, roleConfigName(cfg.Kind)))
+		return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w: configure project %s.agent or pass --harness", ErrMissingHarness, roleConfigName(cfg.Kind))
 	}
 	releaseHarness, err := m.beginHarnessUse(cfg.Harness)
 	if err != nil {
-		return domain.SessionRecord{}, 0, 0, atPlace(errid.SessionManagerHarnessUseBeginCauses, fmt.Errorf("spawn: %w", err))
+		return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w", err)
 	}
 	defer func() {
 		if releaseHarness != nil {
@@ -1264,13 +1282,13 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// after CreateSession would leave a terminated orphan row and waste a
 	// worktree on a spawn that can never launch.
 	if _, ok := m.agents.Agent(cfg.Harness); !ok {
-		return domain.SessionRecord{}, 0, 0, atPlace(errid.SessionManagerHarnessKnownCheckCauses, fmt.Errorf("spawn: %w: %q", ErrUnknownHarness, cfg.Harness))
+		return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w: %q", ErrUnknownHarness, cfg.Harness)
 	}
 	// A chat-only harness has no terminal interface, so Chat is its only mode
 	// and a terminal request is refused before any durable state exists.
 	if cfg.Harness.ChatOnly() {
 		if cfg.RequestedMode == domain.SessionModeTUI {
-			return domain.SessionRecord{}, 0, 0, atPlace(errid.SessionManagerTerminalModeCheckCauses, fmt.Errorf("spawn: %w: %s supports Chat only", ErrTerminalUnsupported, cfg.Harness))
+			return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w: %s supports Chat only", ErrTerminalUnsupported, cfg.Harness)
 		}
 		cfg.RequestedMode = domain.SessionModeChat
 	}
@@ -1280,7 +1298,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	if cfg.Harness == domain.HarnessUnreal {
 		if cfg.AgentConfig.Permissions == "" {
 			if projectPermission != "" && projectPermission != ports.PermissionModeBypassPermissions {
-				return domain.SessionRecord{}, 0, 0, atPlace(errid.SessionManagerUnrealPermissionCheckCauses, fmt.Errorf("spawn: %w: Unreal Agent requires bypass-permissions; choose it explicitly to start this session with project permission %q", ErrSpawnPermissionExceedsPolicy, projectPermission))
+				return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w: Unreal Agent requires bypass-permissions; choose it explicitly to start this session with project permission %q", ErrSpawnPermissionExceedsPolicy, projectPermission)
 			}
 			cfg.AgentConfig.Permissions = ports.PermissionModeBypassPermissions
 		}
@@ -1299,7 +1317,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	explicitModel := cfg.AgentConfig.Model != ""
 	agentConfig := applySpawnAgentConfig(effectiveAgentConfig(cfg.Harness, cfg.Kind, project.Config), cfg.AgentConfig)
 	if err := validateSpawnModel(cfg.Harness, agentConfig.Model); err != nil {
-		return domain.SessionRecord{}, 0, 0, atPlace(errid.SessionManagerModelValidateCauses, fmt.Errorf("spawn: %w: %s", ErrUnsupportedModel, err.Error()))
+		return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w: %s", ErrUnsupportedModel, err.Error())
 	}
 	// Resolve the controller mode here, before anything durable is created, for
 	// the same reason an unknown harness is rejected above: an explicit Chat
@@ -1326,7 +1344,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	if mode == domain.SessionModeChat {
 		if m.chat == nil {
 			if modeExplicitlyRequested {
-				return domain.SessionRecord{}, 0, 0, atPlace(errid.SessionManagerChatModeCheckCauses, fmt.Errorf("spawn: %w: chat mode is not available in this build", ports.ErrChatUnsupported))
+				return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w: chat mode is not available in this build", ports.ErrChatUnsupported)
 			}
 			m.logger.Warn("spawn: default Chat unavailable; falling back to TUI",
 				"harness", cfg.Harness, "error", ports.ErrChatUnsupported)
@@ -1334,7 +1352,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		} else {
 			env, err := m.chatPreflightEnv(cfg, project.Config.Env)
 			if err != nil {
-				return domain.SessionRecord{}, 0, 0, atPlace(errid.SessionManagerChatPreflightEnvCauses, fmt.Errorf("spawn: %w", err))
+				return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w", err)
 			}
 			if err := m.preflightChat(ctx, cfg.Harness, agentConfig.Permissions, env); err != nil {
 				fallbackAllowed := errors.Is(err, ports.ErrChatUnsupported) ||
@@ -1343,7 +1361,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 					errors.Is(err, ports.ErrChatAuthRequired)
 				if modeExplicitlyRequested || !fallbackAllowed ||
 					errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-					return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w", redactedAt(errid.SessionManagerChatPreflightCauses, err, project.Config.Env))
+					return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w", agentlaunch.RedactError(err, project.Config.Env))
 				}
 				m.logger.Warn("spawn: default Chat unavailable; falling back to TUI",
 					"harness", cfg.Harness, "error", agentlaunch.RedactError(err, project.Config.Env))
@@ -1357,7 +1375,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			resolved, err := m.resolveAgentConfig(ctx, chatCfg, project.Config)
 			checked(err)
 			if err != nil {
-				return domain.SessionRecord{}, 0, 0, atPlace(errid.SessionManagerChatAgentConfigResolveCauses, fmt.Errorf("spawn: %w", err))
+				return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w", err)
 			}
 			cfg.AgentConfig = resolved
 			cfg.AgentConfigResolved = true
@@ -1373,7 +1391,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		resolved, err := m.resolveTUIAgentConfig(ctx, cfg, project.Config, agentConfig)
 		checked(err)
 		if err != nil {
-			return domain.SessionRecord{}, 0, 0, atPlace(errid.SessionManagerTUIAgentConfigResolveCauses, fmt.Errorf("spawn: %w", err))
+			return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w", err)
 		}
 		cfg.AgentConfig = resolved
 		cfg.AgentConfigResolved = true
@@ -1392,7 +1410,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// prerequisites are not its concern.
 	if mode == domain.SessionModeTUI {
 		if err := m.validateRuntimePrerequisites(); err != nil {
-			return domain.SessionRecord{}, 0, 0, atPlace(errid.SessionManagerRuntimePrerequisiteCheckCauses, fmt.Errorf("spawn: %w", err))
+			return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w", err)
 		}
 	}
 
@@ -1466,7 +1484,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			} else {
 				m.rollbackSpawnSeedRow(ctx, id)
 			}
-			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnAgentAccount, atPlace(errid.SessionManagerAgentAccountResolveCauses, err))
+			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnAgentAccount, err)
 		}
 	}
 	// The system prompt embeds the artifact directory path, so the directory
@@ -1679,7 +1697,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	provisioned(err)
 	if err != nil {
 		m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, false, false)
-		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrWorkspaceProvision, atPlace(errid.SessionManagerSetupRunCauses, err))
+		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrWorkspaceProvision, err)
 	}
 
 	// CLI agents receive the prompt as text and cannot consume inline binary
@@ -1722,7 +1740,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		}
 		if cfg.AutomationRunID != nil {
 			if err := m.markAutomationLaunchCompleted(ctx, id); err != nil {
-				return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnCommit, atPlace(errid.SessionManagerChatAutomationLaunchCompleteCauses, err))
+				return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnCommit, err)
 			}
 			rec, err = m.getRecord(ctx, id)
 			if err != nil {
@@ -1731,7 +1749,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		}
 		if cfg.ClientRequestID != "" {
 			if err := m.store.CommitClientRequestSession(ctx, id); err != nil {
-				return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnCommit, atPlace(errid.SessionManagerChatClientRequestCommitCauses, err))
+				return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnCommit, err)
 			}
 		}
 		namingHandedOff = true
@@ -1823,14 +1841,14 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	delivery, err := agent.GetPromptDeliveryStrategy(ctx, launchCfg)
 	if err != nil {
 		m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, true, false)
-		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnPromptDelivery, atPlace(errid.SessionManagerPromptDeliveryStrategyCauses, err))
+		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnPromptDelivery, err)
 	}
 	afterStartPrompt := launchPrompt
 	if delivery == ports.PromptDeliveryAfterStart {
 		afterStartPrompt, err = buildAfterStartPrompt(ctx, agent, launchCfg)
 		if err != nil {
 			m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, true, false)
-			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnPromptDelivery, atPlace(errid.SessionManagerAfterStartPromptBuildCauses, err))
+			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnPromptDelivery, err)
 		}
 		launchCfg.Prompt = ""
 	}
@@ -1863,6 +1881,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// path the adapter returned) BEFORE handing the launch to the runtime.
 	// tmux happily creates a session+pane around a missing command, so an
 	// unresolved binary would leak through as a "live" session that never ran.
+	argv = m.terminalConnectors(ctx, agent, cfg.Harness, id, cfg.ProjectID, ws.Path, argv, env)
 	if err := m.validateAgentBinary(argv); err != nil {
 		m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, true, false)
 		return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn %s: %w", id, err)
@@ -1943,31 +1962,31 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			runtimeDestroyed := m.destroySpawnRuntimeAfterFailure(ctx, handle)
 			workspaceDestroyed := m.rollbackPreparedSpawnWorkspaceAfterFailure(ctx, rec, ws, workspaceProject, runtimeDestroyed)
 			m.markSpawnFailedTerminatedAfterFailure(ctx, id, runtimeDestroyed && workspaceDestroyed)
-			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnCommit, atPlace(errid.SessionManagerSessionUpdateCauses, err))
+			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnCommit, err)
 		}
 	}
 	if err := m.lcm.MarkSpawned(ctx, id, metadata); err != nil {
 		runtimeDestroyed := m.destroySpawnRuntimeAfterFailure(ctx, handle)
 		m.rollbackPreparedSpawnWorkspaceAfterFailure(ctx, rec, ws, workspaceProject, runtimeDestroyed)
 		m.markSpawnFailedTerminatedAfterFailure(ctx, id, false)
-		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnCommit, atPlace(errid.SessionManagerMarkSpawnedCauses, err))
+		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnCommit, err)
 	}
 	if delivery == ports.PromptDeliveryAfterStart {
 		if err := m.deliverAfterStartPrompt(ctx, agent, launchCfg, handle, id, afterStartPrompt); err != nil {
 			runtimeDestroyed := m.destroySpawnRuntimeAfterFailure(ctx, handle)
 			workspaceDestroyed := m.rollbackPreparedSpawnWorkspaceAfterFailure(ctx, rec, ws, workspaceProject, runtimeDestroyed)
 			m.markSpawnFailedTerminatedAfterFailure(ctx, id, runtimeDestroyed && workspaceDestroyed)
-			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnDeliverPrompt, atPlace(errid.SessionManagerAfterStartPromptDeliverCauses, err))
+			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnDeliverPrompt, err)
 		}
 	}
 	if cfg.AutomationRunID != nil {
 		if err := m.markAutomationLaunchCompleted(ctx, id); err != nil {
-			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnCommit, atPlace(errid.SessionManagerAutomationLaunchCompleteCauses, err))
+			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnCommit, err)
 		}
 	}
 	if cfg.ClientRequestID != "" {
 		if err := m.store.CommitClientRequestSession(ctx, id); err != nil {
-			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnCommit, atPlace(errid.SessionManagerClientRequestCommitCauses, err))
+			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnCommit, err)
 		}
 	}
 	rec, err = m.getRecord(ctx, id)
@@ -3466,6 +3485,9 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, backgroundClean
 	if !ok {
 		return KillResult{}, nil // already gone: benign race
 	}
+	if m.isBotSession(rec) {
+		return m.killBot(ctx, rec)
+	}
 	m.stopPreviewBestEffort(ctx, id)
 	m.destroyBrowserBestEffort(ctx, id)
 	handle := runtimeHandle(rec.Metadata)
@@ -3849,6 +3871,9 @@ func (m *Manager) RestoreWithSettings(ctx context.Context, id domain.SessionID, 
 	}
 	if !ok {
 		return RestoreResult{}, fmt.Errorf("restore %s: %w", id, ErrNotFound)
+	}
+	if m.isBotSession(rec) {
+		return m.restoreBot(ctx, rec)
 	}
 	if rec.MovedTo != nil {
 		return RestoreResult{}, fmt.Errorf("restore %s: %w", id, ErrSessionMoved)
@@ -4316,6 +4341,9 @@ func (m *Manager) resumeAgentWithMode(ctx context.Context, id domain.SessionID, 
 	if rec.ProvisionState.IsProvisioning() {
 		return RestoreResult{}, fmt.Errorf("resume agent %s: %w", id, ErrResumeInProgress)
 	}
+	if rec.ProvisionState == domain.SessionProvisionFailed && m.isBotSession(rec) {
+		return m.retryFailedBotStart(ctx, rec)
+	}
 	if rec.ProvisionState == domain.SessionProvisionFailed {
 		result, handedOff, err := m.retryFailedChatSpawn(ctx, rec, releaseHarness)
 		if handedOff {
@@ -4459,6 +4487,9 @@ func (m *Manager) resumeAgentRecordWithReservedGeneration(
 	requireNativeHistory bool,
 	reservedGeneration string,
 ) (RestoreResult, error) {
+	if m.isBotSession(rec) {
+		return m.resumeBotRecord(ctx, operation, rec, forceFresh, requireNativeHistory, reservedGeneration)
+	}
 	project, err := m.loadProject(ctx, rec.ProjectID)
 	if err != nil {
 		return RestoreResult{}, fmt.Errorf("%s %s: %w", operation, rec.ID, err)
@@ -4704,6 +4735,7 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 			return RestoreResult{}, relaunchFailed("after-start prompt", fmt.Errorf("%s %s: after-start prompt: %w", operation, rec.ID, err))
 		}
 	}
+	argv = m.terminalConnectors(ctx, agent, rec.Harness, rec.ID, rec.ProjectID, launchPath, argv, env)
 	if err := m.validateAgentBinary(argv); err != nil {
 		m.cleanupSystemPromptDir(rec.ID)
 		return RestoreResult{}, relaunchFailed("agent binary", fmt.Errorf("%s %s: %w", operation, rec.ID, err))
@@ -4971,6 +5003,11 @@ func (m *Manager) SaveAndTeardownAll(ctx context.Context) error {
 		if rec.Metadata.WorkspacePath == "" || rec.Metadata.Branch == "" {
 			continue
 		}
+		if m.isBotSession(rec) {
+			// A bot session keeps its folder across a shutdown and reconnects
+			// at startup like any chat.
+			continue
+		}
 		if err := m.saveAndTeardownOne(ctx, rec); err != nil {
 			m.logger.Error("save-teardown-all: session failed, skipping", "sessionID", rec.ID, "error", err)
 		}
@@ -5065,6 +5102,9 @@ func (m *Manager) saveAndTeardownOne(ctx context.Context, rec domain.SessionReco
 func (m *Manager) reconcileLive(ctx context.Context, rec domain.SessionRecord) error {
 	if rec.NeedsImportResume() || rec.HibernatedAt != nil {
 		return nil
+	}
+	if m.isBotSession(rec) {
+		return m.reconcileBot(ctx, rec)
 	}
 	project, err := m.loadProject(ctx, rec.ProjectID)
 	if err != nil {
@@ -6982,6 +7022,9 @@ func (m *Manager) isWorkspaceInUse(ctx context.Context, projectID domain.Project
 // call) — most commonly because a scoped shell terminal could not be
 // confirmed closed, so reclaiming would pull the ground out from under it.
 func (m *Manager) cleanupOne(ctx context.Context, rec domain.SessionRecord, ws ports.WorkspaceInfo) (ports.WorkspaceReclaim, cleanupRefusal) {
+	if m.isBotSession(rec) {
+		return m.cleanupBotSession(ctx, rec, ws.ReleaseAgentState)
+	}
 	{
 		release := m.acquireWorkspaceGate(rec.ProjectID)
 
@@ -7493,7 +7536,9 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 		cfg.AdditionalSections = append(cfg.AdditionalSections, skills)
 	}
 	if chat && m.computerUseEnabled(ctx) {
-		cfg.AdditionalSections = append(cfg.AdditionalSections, computerUsePrompt(skillassets.Dir(m.dataDir)))
+		cfg.AdditionalSections = append(cfg.AdditionalSections, computerUsePrompt(skillassets.Dir(m.dataDir), m.computerUseRemoteLabel(ctx, sessionID)))
+	} else if chat {
+		m.dropComputerUseTarget(sessionID)
 	}
 	if privacy := macPrivacyPromptFor(chat, desktopOwnedDaemon()); privacy != "" {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, privacy)

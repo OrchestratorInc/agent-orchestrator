@@ -6,8 +6,11 @@ import { nodeCliLinkIo } from "../main/cli-link-fs";
 import {
 	CLI_LINK_DIRECTORY,
 	CLI_LINK_MARKER_FILE,
+	addCliLinkToPath,
+	cliLinkPathSetup,
 	inspectCliLink,
 	linkCli,
+	linkCliOnFirstLaunch,
 	selectCliLinkDirectory,
 	unlinkCli,
 	type CliLinkIo,
@@ -44,7 +47,6 @@ async function executable(directory: string, name: string, version: string): Pro
 
 function request(partial: Partial<CliLinkRequest> & Pick<CliLinkRequest, "appCliPath" | "linkDirectory" | "dataDir">): CliLinkRequest {
 	return {
-		developerMode: true,
 		platform: "darwin",
 		isPackaged: true,
 		...partial,
@@ -67,21 +69,6 @@ function counting(io: CliLinkIo): CliLinkIo & { symlinks: number } {
 const countedHolder = { symlinks: 0 };
 
 describe("cli link", () => {
-	it("refuses the action when developer mode is off without touching the filesystem", async () => {
-		const io: CliLinkIo = {
-			...nodeCliLinkIo(),
-			lstat: () => Promise.reject(new Error("filesystem touched")),
-			version: () => Promise.reject(new Error("filesystem touched")),
-		};
-		const result = await inspectCliLink(io, request({
-			developerMode: false,
-			appCliPath: "/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao",
-			linkDirectory: CLI_LINK_DIRECTORY,
-			dataDir: "/tmp/does-not-matter",
-		}));
-		expect(result).toMatchObject({ ok: false, code: "developer-mode" });
-	});
-
 	it("refuses to inspect a real global bin directory from tests", async () => {
 		await expect(inspectCliLink(nodeCliLinkIo(), request({
 			appCliPath: "/tmp/ao",
@@ -90,16 +77,19 @@ describe("cli link", () => {
 		}))).rejects.toThrow(/real global CLI directory/);
 	});
 
-	it("explains unsupported Windows, AppImage, and unpackaged checkouts", async () => {
+	it("hides the row on Windows and AppImage and explains an unpackaged checkout", async () => {
 		const { linkDirectory, dataDir, apps } = await layout();
 		const appCliPath = await executable(path.join(apps, "current"), "ao", "1.0.0");
 		const base = request({ appCliPath, linkDirectory, dataDir });
 		expect(await inspectCliLink(nodeCliLinkIo(), { ...base, platform: "win32" })).toMatchObject({
 			ok: false,
 			code: "unsupported",
+			hidden: true,
 		});
-		expect((await inspectCliLink(nodeCliLinkIo(), { ...base, appImage: "/opt/AO.AppImage" })).ok).toBe(false);
-		expect(await inspectCliLink(nodeCliLinkIo(), { ...base, isPackaged: false })).toMatchObject({ code: "unsupported" });
+		expect(await inspectCliLink(nodeCliLinkIo(), { ...base, appImage: "/opt/AO.AppImage" })).toMatchObject({ ok: false, hidden: true });
+		const unpackaged = await inspectCliLink(nodeCliLinkIo(), { ...base, isPackaged: false });
+		expect(unpackaged).toMatchObject({ code: "unsupported" });
+		expect(unpackaged.ok || unpackaged.hidden).toBeUndefined();
 		expect(await lstat(path.join(linkDirectory, "ao")).catch(() => null)).toBeNull();
 	});
 
@@ -192,14 +182,16 @@ describe("cli link", () => {
 		expect(result).toMatchObject({ ok: false, code: "missing-app" });
 	});
 
-	it("never claims a user made symlink to the app CLI", async () => {
+	it("shows a user made symlink to the app CLI as linked and never claims it", async () => {
 		const { linkDirectory, dataDir, apps } = await layout();
 		const appCliPath = await executable(apps, "ao", "1.0.0");
 		const linkPath = path.join(linkDirectory, "ao");
 		await symlink(appCliPath, linkPath);
 		const req = request({ appCliPath, linkDirectory, dataDir, confirmReplacement: true, expectedTarget: appCliPath });
-		expect(await linkCli(nodeCliLinkIo(), req)).toMatchObject({ ok: false, code: "foreign" });
+		expect(await inspectCliLink(nodeCliLinkIo(), req)).toMatchObject({ ok: true, status: { current: { kind: "linked", managed: false } } });
+		expect(await linkCli(nodeCliLinkIo(), req)).toMatchObject({ ok: true, changed: false });
 		expect(await unlinkCli(nodeCliLinkIo(), req)).toMatchObject({ ok: false, code: "foreign" });
+		expect(await unlinkCli(nodeCliLinkIo(), { ...req, confirmReplacement: false })).toMatchObject({ ok: false, code: "foreign" });
 		expect(await readlink(linkPath)).toBe(appCliPath);
 		expect(await readFile(path.join(dataDir, CLI_LINK_MARKER_FILE)).catch(() => null)).toBeNull();
 	});
@@ -272,7 +264,7 @@ describe("cli link", () => {
 		const result = await inspectCliLink(nodeCliLinkIo(), request({
 			appCliPath, linkDirectory, dataDir, shellPath: `${earlier}:${linkDirectory}`,
 		}));
-		expect(result.ok && result.status.message).toContain(path.join(earlier, "ao"));
+		expect(result.ok && result.status.shadowedBy).toBe(path.join(earlier, "ao"));
 		expect(await linkCli(nodeCliLinkIo(), request({
 			appCliPath, linkDirectory, dataDir, shellPath: `${earlier}:${linkDirectory}`,
 		}))).toMatchObject({ ok: false, code: "unsupported" });
@@ -292,6 +284,88 @@ describe("cli link", () => {
 		expect(await lstat(path.join(protectedDirectory, "ao")).catch(() => null)).toBeNull();
 	});
 
+	it("selects the directory where a command already points at this app", async () => {
+		const { root, linkDirectory, dataDir, apps } = await layout();
+		const later = path.join(root, "later");
+		await mkdir(later);
+		const appCliPath = await executable(apps, "ao", "1.0.0");
+		await symlink(appCliPath, path.join(later, "ao"));
+		const shellPath = `${linkDirectory}:${later}`;
+		expect(await selectCliLinkDirectory(nodeCliLinkIo(), dataDir, shellPath, [linkDirectory, later], appCliPath)).toBe(later);
+		expect(await inspectCliLink(nodeCliLinkIo(), request({ appCliPath, linkDirectory: later, dataDir, shellPath })))
+			.toMatchObject({ ok: true, status: { current: { kind: "linked", managed: false } } });
+		expect(await selectCliLinkDirectory(nodeCliLinkIo(), dataDir, shellPath, [linkDirectory, later])).toBe(linkDirectory);
+	});
+
+	function firstLaunch() {
+		const state = { pending: true, asked: 0 };
+		return {
+			state,
+			pending: async () => {
+				state.asked += 1;
+				return state.pending;
+			},
+			spend: async () => {
+				state.pending = false;
+			},
+		};
+	}
+
+	it("links on a first launch only when the login shell PATH has no ao", async () => {
+		const { root, linkDirectory, dataDir, apps } = await layout();
+		const appCliPath = await executable(apps, "ao", "1.0.0");
+		const other = path.join(root, "other");
+		await executable(other, "ao", "9.9.9");
+		const io = nodeCliLinkIo();
+		const base = request({ appCliPath, linkDirectory, dataDir });
+		const link = path.join(linkDirectory, "ao");
+
+		const idle = firstLaunch();
+		expect(await linkCliOnFirstLaunch(io, { ...base, isPackaged: false, shellPath: linkDirectory }, idle)).toBeNull();
+		expect(await linkCliOnFirstLaunch(io, base, idle)).toBeNull();
+		expect(idle.state).toEqual({ pending: true, asked: 0 });
+
+		const taken = firstLaunch();
+		expect(await linkCliOnFirstLaunch(io, { ...base, shellPath: `${linkDirectory}:${other}` }, taken)).toBeNull();
+		expect(taken.state.pending).toBe(false);
+		expect(await linkCliOnFirstLaunch(io, { ...base, shellPath: linkDirectory }, taken)).toBeNull();
+		expect(await lstat(link).catch(() => null)).toBeNull();
+		expect(await readFile(path.join(other, "ao"), "utf8")).toContain("9.9.9");
+
+		const fresh = firstLaunch();
+		expect(await linkCliOnFirstLaunch(io, { ...base, shellPath: `${appCliPath}:${linkDirectory}` }, fresh)).toMatchObject({ ok: true, changed: true, linkPath: link });
+		expect(fresh.state.pending).toBe(false);
+		expect(await readlink(link)).toBe(appCliPath);
+		expect(JSON.parse(await readFile(path.join(dataDir, CLI_LINK_MARKER_FILE), "utf8"))).toMatchObject({ linkPath: link, targetPath: appCliPath });
+	});
+
+	it("keeps the first launch attempt when the app CLI does not answer", async () => {
+		const { linkDirectory, dataDir, apps } = await layout();
+		const appCliPath = path.join(apps, "ao");
+		await writeFile(appCliPath, "#!/bin/sh\nexit 3\n");
+		await chmod(appCliPath, 0o755);
+		const attempt = firstLaunch();
+		expect(await linkCliOnFirstLaunch(nodeCliLinkIo(), { ...request({ appCliPath, linkDirectory, dataDir }), shellPath: linkDirectory }, attempt)).toMatchObject({ ok: false, code: "version" });
+		expect(attempt.state.pending).toBe(true);
+		expect(await lstat(path.join(linkDirectory, "ao")).catch(() => null)).toBeNull();
+	});
+
+	it.skipIf(process.getuid?.() === 0)("does not link on a first launch beside a PATH folder it cannot read", async () => {
+		const { root, linkDirectory, dataDir, apps } = await layout();
+		const appCliPath = await executable(apps, "ao", "1.0.0");
+		const closed = path.join(root, "closed");
+		await mkdir(closed);
+		await chmod(closed, 0o000);
+		const attempt = firstLaunch();
+		try {
+			expect(await linkCliOnFirstLaunch(nodeCliLinkIo(), { ...request({ appCliPath, linkDirectory, dataDir }), shellPath: `${closed}:${linkDirectory}` }, attempt)).toBeNull();
+		} finally {
+			await chmod(closed, 0o755);
+		}
+		expect(attempt.state.pending).toBe(false);
+		expect(await lstat(path.join(linkDirectory, "ao")).catch(() => null)).toBeNull();
+	});
+
 	it("keeps an existing AO managed link in its original directory for repair and unlink", async () => {
 		const { root, linkDirectory, dataDir, apps } = await layout();
 		const alternative = path.join(root, "alternative");
@@ -305,12 +379,47 @@ describe("cli link", () => {
 		expect(await lstat(path.join(alternative, "ao")).catch(() => null)).toBeNull();
 	});
 
-	it("refuses to link when the selected directory is absent from the login PATH", async () => {
+	it("links into a directory absent from the login PATH only when asked, never on first launch", async () => {
 		const { root, linkDirectory, dataDir, apps } = await layout();
 		const appCliPath = await executable(apps, "ao", "1.0.0");
 		const req = request({ appCliPath, linkDirectory, dataDir, shellPath: path.join(root, "other") });
-		expect(await linkCli(nodeCliLinkIo(), req)).toMatchObject({ ok: false, code: "unsupported" });
+		const attempt = firstLaunch();
+		expect(await linkCliOnFirstLaunch(nodeCliLinkIo(), req, attempt)).toBeNull();
+		expect(attempt.state.pending).toBe(false);
 		expect(await lstat(path.join(linkDirectory, "ao")).catch(() => null)).toBeNull();
+		expect(await linkCli(nodeCliLinkIo(), req)).toMatchObject({ ok: true, changed: true });
+		expect(await inspectCliLink(nodeCliLinkIo(), req)).toMatchObject({ ok: true, status: { current: { kind: "linked" }, onPath: false } });
+	});
+
+	it("picks the startup file and line for the login shell", () => {
+		const home = "/home/u";
+		const directory = "/home/u/.local/bin";
+		expect(cliLinkPathSetup(directory, home, { SHELL: "/bin/zsh" }, "darwin")).toEqual({ file: "/home/u/.zshrc", line: 'export PATH="$PATH:$HOME/.local/bin"' });
+		expect(cliLinkPathSetup(directory, home, { SHELL: "/bin/zsh", ZDOTDIR: "/home/u/.zsh" }, "darwin")).toMatchObject({ file: "/home/u/.zsh/.zshrc" });
+		expect(cliLinkPathSetup(directory, home, { SHELL: "/usr/bin/fish" }, "linux")).toEqual({ file: "/home/u/.config/fish/config.fish", line: "fish_add_path --append --path $HOME/.local/bin" });
+		expect(cliLinkPathSetup(directory, home, { SHELL: "/bin/bash" }, "linux")).toMatchObject({ file: "/home/u/.bashrc" });
+		expect(cliLinkPathSetup(directory, home, { SHELL: "/bin/bash" }, "darwin")).toBeUndefined();
+		expect(cliLinkPathSetup(directory, home, {}, "linux")).toBeUndefined();
+		expect(cliLinkPathSetup(directory, home, { SHELL: "/bin/zsh", ZDOTDIR: "relative" }, "darwin")).toBeUndefined();
+		expect(cliLinkPathSetup('/opt/a"; touch /tmp/x; "', home, { SHELL: "/bin/zsh" }, "darwin")).toBeUndefined();
+	});
+
+	it("adds the link folder to PATH once, and only for a command Orchestrator installed that runs first", async () => {
+		const { root, linkDirectory, dataDir, apps } = await layout();
+		const appCliPath = await executable(apps, "ao", "1.0.0");
+		const other = path.join(root, "other");
+		const startupFile = path.join(root, ".zshrc");
+		const io = nodeCliLinkIo();
+		const req = request({ appCliPath, linkDirectory, dataDir, shellPath: other, home: root, shellEnv: { SHELL: "/bin/zsh" } });
+		expect(await addCliLinkToPath(io, req)).toMatchObject({ ok: false, code: "unsupported" });
+		expect((await linkCli(io, req)).ok).toBe(true);
+		await executable(other, "ao", "9.9.9");
+		expect(await addCliLinkToPath(io, req)).toMatchObject({ ok: false, code: "unsupported" });
+		expect(await lstat(startupFile).catch(() => null)).toBeNull();
+		await rm(path.join(other, "ao"));
+		expect(await addCliLinkToPath(io, req)).toMatchObject({ ok: true, status: { pathSetup: { file: startupFile, added: true } } });
+		expect(await addCliLinkToPath(io, req)).toMatchObject({ ok: true, status: { pathSetup: { added: true } } });
+		expect(await readFile(startupFile, "utf8")).toBe('\n# Added by Orchestrator\nexport PATH="$PATH:$HOME/bin"\n');
 	});
 
 	it("rejects a stale target changed since the confirmation dialog opened", async () => {
@@ -327,11 +436,11 @@ describe("cli link", () => {
 		expect(await readlink(linkPath)).toBe(oldCli);
 	});
 
-	it("reports a missing link directory as IO instead of permission denial", async () => {
+	it("creates a missing link directory before linking", async () => {
 		const { root, dataDir, apps } = await layout();
 		const appCliPath = await executable(apps, "ao", "1.0.0");
-		const result = await linkCli(nodeCliLinkIo(), request({ appCliPath, dataDir, linkDirectory: path.join(root, "absent") }));
-		expect(result).toMatchObject({ ok: false, code: "io" });
-		expect(result.ok || result.message).toMatch(/does not exist/);
+		const linkDirectory = path.join(root, "absent", "bin");
+		expect(await linkCli(nodeCliLinkIo(), request({ appCliPath, dataDir, linkDirectory }))).toMatchObject({ ok: true, changed: true });
+		expect(await readlink(path.join(linkDirectory, "ao"))).toBe(appCliPath);
 	});
 });

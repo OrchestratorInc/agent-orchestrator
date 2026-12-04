@@ -64,7 +64,7 @@ import { useLastVerifiedConfig } from "../useLastVerifiedConfig";
 import { SessionStartupStatus } from "./SessionStartup";
 import type { TimelineStartup } from "./ChatTimeline";
 import { newestSequence, type SendAnchor } from "./timelineScroll";
-import { errorIdLabel, sessionStartupView, startupVisible } from "../session/sessionStartup";
+import { sessionStartupView, startupVisible } from "../session/sessionStartup";
 import { startSerialPoll } from "../session/serialPoll";
 import { STARTUP_POLL_MS } from "../session/startupPoll";
 import { useStartupSession } from "../session/useStartupSession";
@@ -233,8 +233,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const recoverable = !terminated || restorable;
 	const failedStart = "projectName" in session || session.provisionState !== "failed"
 		? undefined
-		// The error ID, when the daemon sent one, goes on its own line under the reason.
-		: [session.provisionError || "The session did not finish starting.", errorIdLabel(session.provisionErrorId)].filter(Boolean).join("\n");
+		: session.provisionError || "The session did not finish starting.";
 	const interfaceTransitionActive = mobileInterfaceTransitionIsActive(interfaceSwitch.transition);
 	// The switch has finished but the route still shows Chat until the board's
 	// next poll; the card stays up through that gap instead of showing the

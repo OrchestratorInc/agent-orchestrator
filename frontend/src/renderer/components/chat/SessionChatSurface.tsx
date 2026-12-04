@@ -61,12 +61,17 @@ import type { ShellTerminal } from "../../hooks/useShellTerminals";
 import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation";
 import type { Theme } from "../../stores/ui-store";
 import { activeTurn, can } from "../../types/conversation";
-import type { ConversationSnapshot, TurnSettings } from "../../types/conversation";
+import type { ConversationItem, ConversationSnapshot, McpServer, TurnSettings } from "../../types/conversation";
+
+const NO_MCP_SERVERS: readonly McpServer[] = [];
 import type { TerminalTarget } from "../../types/terminal";
 import { STANDALONE_WORKSPACE_ID, sessionIsActive, workerSessions, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
 import { ComposerErrorNotice, switchEffort, type PendingAgentSwitch } from "./AgentSwitchPicker";
 import { AGENT_SWITCH_FAILED } from "../../lib/composer-send-failure";
 import { SessionBackgroundTasks } from "../BackgroundTasks";
+import { useConnectorRestartStore, type ReadyConnector } from "../../stores/connector-restart-store";
+import { ChatConnectorsMenu } from "./ChatConnectorsMenu";
+import { ConnectorProposalDock, connectorAskIn } from "./ConnectorProposalDock";
 import { SessionRestoreComposerRow } from "../SessionRestoreComposerRow";
 import type { BackgroundTask } from "../../hooks/useBackgroundTasks";
 import { useUiStore } from "../../stores/ui-store";
@@ -139,7 +144,28 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	arriving,
 	onConversationWorkChange,
 	interfaceSwitch,
+	itemFilter,
+	welcomeHeading,
+	welcomeLead,
+	welcomePrompts,
+	composerTray,
+	timelineStart,
 }: {
+	/**
+	 * Keeps only the timeline items this returns true for, such as a bot's chat
+	 * hiding its workers' reports. Absent shows every item.
+	 */
+	itemFilter?: (item: ConversationItem) => boolean;
+	/** The empty chat's heading, in place of the usual one (a bot's first page). */
+	welcomeHeading?: string;
+	/** Shown above the empty chat's heading, such as a bot's mascot. */
+	welcomeLead?: ReactNode;
+	/** Off to show no sample prompts in the empty chat. */
+	welcomePrompts?: boolean;
+	/** A tray tucked under the composer while the chat is empty, such as a bot's repos. */
+	composerTray?: ReactNode;
+	/** Shown before the first message, such as a bot's setup answers. */
+	timelineStart?: ReactNode;
 	/** The switch to the terminal view, for states without the tab strip and its menu, and its error. */
 	interfaceSwitch?: { control: ReactNode; errorNotice?: ReactNode };
 	sideChatContainer?: HTMLDivElement | null;
@@ -408,6 +434,32 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		() => ({ value: autoCompactWindow, disabled: applyingAutoCompact || agentBusy, onChange: saveAutoCompact }),
 		[agentBusy, applyingAutoCompact, autoCompactWindow, saveAutoCompact],
 	);
+	const readyConnector = useConnectorRestartStore((state) => state.ready[uiSessionId]);
+	const readyConnectorLoaded = Boolean(readyConnector && snapshot?.mcpServers?.some((server) => server.name === readyConnector.key && server.status === "ready"));
+	const offerConnectorRestart = useCallback((connector?: ReadyConnector) => useConnectorRestartStore.getState().offer(uiSessionId, connector), [uiSessionId]);
+	const restartForConnector = useLatestCallback(async () => {
+		const connector = readyConnector;
+		await commands.restartAgent();
+		offerConnectorRestart();
+		if (!connector) return;
+		await Promise.resolve(commands.send(`The ${connector.key} connector is ready. Continue.`))
+			.catch((error) => useUiStore.getState().showGlobalToast(t("chat.connectorRestart.notSent"), apiErrorMessage(error), "error"));
+	});
+	const connectorRestart = useMemo(
+		() => ({ ready: readyConnectorLoaded ? undefined : readyConnector?.name, busy: agentBusy, offer: offerConnectorRestart, restart: restartForConnector }),
+		[agentBusy, offerConnectorRestart, readyConnector, readyConnectorLoaded, restartForConnector],
+	);
+	const connectorServersKey = JSON.stringify(snapshot?.mcpServers ?? NO_MCP_SERVERS);
+	const connectorServers = useMemo(() => JSON.parse(connectorServersKey) as McpServer[], [connectorServersKey]);
+	const connectorAsk = useMemo(() => connectorAskIn(snapshot?.items ?? []), [snapshot?.items]);
+	const connectorAgent = agentLabel(snapshot?.harness ?? session.provider);
+	const ownSignIn = snapshot ? can(snapshot, "mcp_sign_in") : false;
+	const connectorsOn = useUiStore((state) => state.developerMode);
+	const connectorsMenu = useMemo(
+		() => connectorsOn ? <ChatConnectorsMenu sessionId={session.id} hostId={hostId} agentName={connectorAgent} servers={connectorServers} ownSignIn={ownSignIn} onSignedIn={offerConnectorRestart} /> : undefined,
+		[connectorAgent, connectorServers, connectorsOn, hostId, offerConnectorRestart, ownSignIn, session.id],
+	);
+	const connectorDock = connectorsOn ? <ConnectorProposalDock sessionId={session.id} hostId={hostId} asked={connectorAsk.asked} waiting={connectorAsk.waiting} restart={connectorRestart} /> : null;
 	// A failed turn (a usage limit, an outage) holds the queue: messages wait with nothing running.
 	// That is not the agent working, and the user needs to move off the agent that failed, so
 	// only running or unsettled work blocks the picker. The daemon keeps the queued messages.
@@ -699,6 +751,10 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		(renderShellFallback
 			? unavailableConversationSnapshot(session)
 			: undefined);
+	const shownSnapshot = useMemo(
+		() => (itemFilter && renderSnapshot ? { ...renderSnapshot, items: renderSnapshot.items.filter(itemFilter) } : renderSnapshot),
+		[itemFilter, renderSnapshot],
+	);
 	const startupHold = statusReadiness === "checking" && sessionIsActive(session) && renderSnapshot?.controller.state === "stopped";
 	const sendWhenReady = (input: Parameters<typeof commands.send>[0]) => startupHold
 		? commands.send(input, whenSessionRecovered(queryClient, session, hostId))
@@ -969,7 +1025,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				uiSessionId={uiSessionId}
 				assetBaseUrl={assetBaseUrl}
 				remoteHostId={hostId}
-				snapshot={renderSnapshot}
+				snapshot={itemFilter && shownSnapshot ? shownSnapshot : renderSnapshot}
 				promptSuggestion={promptSuggestion}
 				timelineEnd={showApprovals ? <SessionChatApprovalCard sessionId={session.id} hostId={hostId} /> : undefined}
 				newWorkDisabled={newWorkDisabled || savedCopy}
@@ -981,7 +1037,11 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				hostLocalLinks={loopbackReach && sessionIsActive(session)}
 				onSessionLinkOpen={openSessionLink}
 				sessionTitle={session.title}
-				welcomeHeading={orchestratorHeading}
+				welcomeHeading={welcomeHeading ?? orchestratorHeading}
+				welcomeLead={welcomeLead}
+				welcomePrompts={welcomePrompts}
+				composerTray={composerTray}
+				timelineStart={timelineStart}
 				sessionRole={session.kind}
 				session={session}
 				onSessionRenamed={onSessionRenamed}
@@ -1085,6 +1145,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				onResumeAgent={() => {
 					void commands.resumeAgent().catch(() => {});
 				}}
+				connectorsMenu={connectorsMenu}
+				connectorDock={connectorDock}
 				resumingAgent={commands.resumingAgent || (renderSnapshot.controller.state === "hibernated" && controllerBusy)}
 				resumeError={commands.resumeError ?? controllerResumeError}
 				resumeOpenElsewhere={commands.resumeError ? commands.resumeOpenElsewhere : controllerResumeOpenElsewhere}

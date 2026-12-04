@@ -1230,7 +1230,8 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		createSessionArtifactAccess: (orgId, sessionId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/artifacts/access`, { signal: o?.signal }),
 		listSharedArtifacts: (o) => requestJson("GET", "/me/shared-artifacts", { signal: o?.signal }),
-		viewArtifactShare: (linkId, o) => requestJson("POST", `/artifact-shares/${seg(linkId)}/view`, { signal: o?.signal }),
+		// A 403 is about the link (not shared with this person), not a stale org.
+		viewArtifactShare: (linkId, o) => requestJson("POST", `/artifact-shares/${seg(linkId)}/view`, { resourceForbidden: true, signal: o?.signal }),
 		listArtifactShareComments: async (linkId, o) => {
 			const response = await send("GET", `/artifact-shares/${seg(linkId)}/comments`, {
 				query: { version: o?.version },
