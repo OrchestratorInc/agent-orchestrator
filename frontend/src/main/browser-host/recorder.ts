@@ -237,8 +237,8 @@ class Recording {
 
   // One focus probe at a time; its answer covers the frame that started it,
   // the ones just before it, and every frame until the next answer. A check
-  // that fails counts as sensitive, and an answer about a tab the agent has
-  // since left is dropped and the current tab checked at once.
+  // that fails counts as sensitive. An answer about a tab the agent has since
+  // left still hides that tab's frames, then the current tab is checked.
   private async probe(at: number): Promise<void> {
     if (this.probing) return;
     this.probing = true;
@@ -253,6 +253,9 @@ class Recording {
     }
     if (!this.active) return;
     if (this.entry !== entry) {
+      // The left tab's frames still take its answer; the current tab's state
+      // waits for its own check (its frames stay hidden until then).
+      if (sensitive) this.hideSince(at - SENSITIVE_LOOKBACK_MS);
       await this.probe(this.now());
       return;
     }

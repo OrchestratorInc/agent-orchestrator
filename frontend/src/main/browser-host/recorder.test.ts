@@ -218,6 +218,34 @@ describe("createRecorder", () => {
     ]);
   });
 
+  it("still hides the left tab's frames when its late focus answer is sensitive", async () => {
+    const answers: Array<(sensitive: boolean) => void> = [];
+    const { recorder, encoded } = setup({
+      sensitiveFocus: vi.fn(() => new Promise<boolean>((resolve) => answers.push(resolve))),
+    });
+    const first = fakeTab("t1");
+    const second = fakeTab("t2");
+    const s = session();
+    await recorder.start(s, first.entry, { fps: 10 });
+    first.paint(data(1));
+    await vi.advanceTimersByTimeAsync(100);
+    await vi.advanceTimersByTimeAsync(50);
+    await recorder.follow(s, second.entry);
+    answers[0](true);
+    await vi.advanceTimersByTimeAsync(0);
+    answers[1](false);
+    await vi.advanceTimersByTimeAsync(0);
+    second.paint(data(2));
+    await vi.advanceTimersByTimeAsync(100);
+    answers[2]?.(false);
+    await vi.advanceTimersByTimeAsync(0);
+    await recorder.stop(s, "/tmp/i.gif");
+    expect(encoded[0].map((frame) => [frame.jpeg[0], frame.hidden])).toEqual([
+      [1, true],
+      [2, false],
+    ]);
+  });
+
   it("installs no timers when stopped while the tab is being prepared", async () => {
     let ready: (() => void) | undefined;
     const { recorder } = setup({ prepare: vi.fn(() => new Promise<void>((resolve) => { ready = resolve; })) });
