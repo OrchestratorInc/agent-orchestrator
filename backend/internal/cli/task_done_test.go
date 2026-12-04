@@ -2179,3 +2179,53 @@ func TestTaskWaitUntilDoneUnreportedFollowUpTurn(t *testing.T) {
 		})
 	}
 }
+
+// A refused conversation read exits with the refusal code (5), like a
+// refused session read; an ordinary read failure does not.
+func TestTaskWaitUntilDoneRefusedConversationRead(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+		want   int
+	}{
+		{"refused", 403, `{"error":"forbidden","code":"GRANT_REFUSED","message":"not granted"}`, exitRefused},
+		{"token", 401, `{"error":"unauthorized","code":"AGENT_TOKEN_INVALID","message":"bad token"}`, exitRefused},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newTaskDaemon(t)
+			d.set("GET /api/v1/sessions/repo-1", 200, `{"session":{"id":"repo-1","harness":"codex","mode":"chat","provisionState":"ready","activity":{"state":"active"}}}`)
+			d.set("GET /api/v1/sessions/repo-1/conversation", tc.status, tc.body)
+			_, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-1", "--until", "done", "--timeout", "1m", "--json")
+			if ExitCode(err) != tc.want {
+				t.Fatalf("exit %d, want %d: %v", ExitCode(err), tc.want, err)
+			}
+		})
+	}
+}
+
+// The reports read starts at the first attempt of a retry chain, so a report
+// filed before a retry and delivered into a later turn is still read.
+func TestConversationChainStartFollowsRetries(t *testing.T) {
+	t0 := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	conv := &taskConversation{Turns: []taskTurn{
+		{ID: "t1", RequestedAt: t0},
+		{ID: "t2", RequestedAt: t0.Add(10 * time.Minute), RetryOfTurnID: "t1"},
+		{ID: "t3", RequestedAt: t0.Add(20 * time.Minute), RetryOfTurnID: "t2"},
+		{ID: "other", RequestedAt: t0.Add(30 * time.Minute)},
+	}}
+	if got := conv.chainStart("t3"); !got.Equal(t0) {
+		t.Fatalf("chainStart(t3) = %v, want %v", got, t0)
+	}
+	if got := conv.chainStart("other"); !got.Equal(t0.Add(30 * time.Minute)) {
+		t.Fatalf("chainStart(other) = %v", got)
+	}
+	if got := conv.chainStart("missing"); !got.IsZero() {
+		t.Fatalf("chainStart(missing) = %v, want zero", got)
+	}
+	// A cycle (never written by the daemon) still ends.
+	loop := &taskConversation{Turns: []taskTurn{{ID: "a", RequestedAt: t0, RetryOfTurnID: "b"}, {ID: "b", RequestedAt: t0.Add(time.Minute), RetryOfTurnID: "a"}}}
+	if got := loop.chainStart("b"); !got.Equal(t0) {
+		t.Fatalf("chainStart(loop) = %v", got)
+	}
+}

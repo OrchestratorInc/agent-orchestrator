@@ -1702,6 +1702,26 @@ func putMemoConversation(ctx context.Context, session string, conv *taskConversa
 	}
 }
 
+// chainStart returns when the first attempt of turnID's retry chain was
+// requested: turnID's own request time when it retries nothing, zero when
+// the turn is not found.
+func (conv *taskConversation) chainStart(turnID string) time.Time {
+	var since time.Time
+	seen := map[string]bool{}
+	for i := conv.findTurn(turnID); i >= 0 && !seen[conv.Turns[i].ID]; {
+		turn := conv.Turns[i]
+		seen[turn.ID] = true
+		if !turn.RequestedAt.IsZero() && (since.IsZero() || turn.RequestedAt.Before(since)) {
+			since = turn.RequestedAt
+		}
+		if turn.RetryOfTurnID == "" {
+			break
+		}
+		i = conv.findTurn(turn.RetryOfTurnID)
+	}
+	return since
+}
+
 // findTurn returns the index of the turn that carries turnID, following a
 // queued message that was batched into another turn.
 func (conv *taskConversation) findTurn(turnID string) int {
@@ -1829,7 +1849,7 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) (obs taskOb
 		var apiErr apiResponseError
 		missing := errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound
 		failed := failedTask(id.String(), sessions, err.Error(), "")
-		failed.refused = errors.As(err, &apiErr) && isRefusalCode(apiErr.ErrorBody.Code)
+		failed.refused = isRefusalErr(err)
 		return taskObservation{result: failed, readFailed: true, transient: isTransientReadErr(err), missing: missing}
 	}
 	defer func() { obs.result.sess = &sess }()
@@ -1846,8 +1866,10 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) (obs taskOb
 		case sess.IsTerminated && !isTransientReadErr(err):
 			conv = nil // no readable history: report the archive
 		default:
+			failed := failedTask(id.String(), sessions, fmt.Sprintf("read conversation of %s: %s", id.session, err.Error()), "")
+			failed.refused = isRefusalErr(err)
 			return taskObservation{
-				result:     failedTask(id.String(), sessions, fmt.Sprintf("read conversation of %s: %s", id.session, err.Error()), ""),
+				result:     failed,
 				harness:    sess.Harness,
 				readFailed: true,
 				transient:  isTransientReadErr(err),
@@ -1870,8 +1892,10 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) (obs taskOb
 		hist, histErr := c.fetchTaskHistory(ctx, id)
 		switch {
 		case histErr != nil:
+			failed := failedTask(id.String(), sessions, fmt.Sprintf("read history of %s: %s", id.session, histErr.Error()), "")
+			failed.refused = isRefusalErr(histErr)
 			return taskObservation{
-				result:     failedTask(id.String(), sessions, fmt.Sprintf("read history of %s: %s", id.session, histErr.Error()), ""),
+				result:     failed,
 				harness:    sess.Harness,
 				readFailed: true,
 				transient:  isTransientReadErr(histErr),
@@ -1937,10 +1961,9 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) (obs taskOb
 		var follow taskFollowUp
 		var reports reportList
 		if id.untilDone && conv != nil && eval.status == taskStatusDone {
-			var since time.Time
-			if i := conv.findTurn(eval.turnID); i >= 0 {
-				since = conv.Turns[i].RequestedAt
-			}
+			// Read from the first attempt of the retry chain: a report a
+			// worker filed before a retry may be delivered into a later turn.
+			since := conv.chainStart(eval.turnID)
 			reports = c.readReports(ctx, sess.ProjectID, since)
 			// Workers the orchestrator started while answering its workers'
 			// reports are part of the task too, and may report in turn. Each
@@ -2882,6 +2905,12 @@ func (c *commandContext) waitTask(ctx context.Context, res taskResult, timeout t
 		out.Reason += " (last reading: " + last.Reason + ")"
 	}
 	return out
+}
+
+// isRefusalErr reports whether err is a daemon refusal (exit 5).
+func isRefusalErr(err error) bool {
+	var apiErr apiResponseError
+	return errors.As(err, &apiErr) && isRefusalCode(apiErr.ErrorBody.Code)
 }
 
 // isRefusalCode reports whether a daemon error code is a refusal (exit 5).
