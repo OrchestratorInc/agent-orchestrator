@@ -1,7 +1,9 @@
 package review
 
 import (
+	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -171,6 +173,18 @@ func TestOpenCodeV2SubmitsJSONWithShellSafeEscapes(t *testing.T) {
 	for _, want := range []string{`"endpoint":"repos/{owner}/{repo}/pulls/{number}/reviews"`, "one JSON string in double quotes", `each newline inside a string as \n and each tab as \t`, "Do not use base64."} {
 		if !strings.Contains(rules, want) {
 			t.Errorf("rules missing %q:\n%s", want, rules)
+		}
+	}
+	// Following the instructions literally must produce JSON that decodes to
+	// the original character: exactly one backslash before each u escape.
+	escapes := regexp.MustCompile(`(.) as (\S+u[0-9a-f]{4})`).FindAllStringSubmatch(rules, -1)
+	if len(escapes) != len("'$`|;&<>") {
+		t.Fatalf("found %d escape instructions, want %d:\n%s", len(escapes), len("'$`|;&<>"), rules)
+	}
+	for _, m := range escapes {
+		var decoded string
+		if err := json.Unmarshal([]byte(`"`+m[2]+`"`), &decoded); err != nil || decoded != m[1] {
+			t.Errorf("escape %q for %q decodes to %q (err %v), want the character itself", m[2], m[1], decoded, err)
 		}
 	}
 	spec := launchSpec()
