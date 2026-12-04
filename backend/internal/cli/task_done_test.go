@@ -1924,3 +1924,24 @@ func TestTerminalReplyCommandSelectsTheReplyTurn(t *testing.T) {
 		t.Fatalf("eval = %+v", eval)
 	}
 }
+
+// The turn a worker is on: a running turn wins over later queued or
+// never-started cancelled turns.
+func TestEffectiveWorkerTurn(t *testing.T) {
+	at := func(m int) time.Time { return time.Date(2026, 12, 1, 10, m, 0, 0, time.UTC) }
+	started := at(11)
+	for _, tc := range []struct {
+		name  string
+		turns []taskTurn
+		want  string
+	}{
+		{"running before a cancelled one", []taskTurn{{ID: "x1", State: "completed", RequestedAt: at(1), StartedAt: &started}, {ID: "x2", State: "running", RequestedAt: at(11), StartedAt: &started}, {ID: "x3", State: "cancelled", RequestedAt: at(21)}}, "x2"},
+		{"queued skipped", []taskTurn{{ID: "x1", State: "completed", RequestedAt: at(1), StartedAt: &started}, {ID: "x2", State: "queued", RequestedAt: at(21)}}, "x1"},
+		{"cancelled before it started skipped", []taskTurn{{ID: "x1", State: "completed", RequestedAt: at(1), StartedAt: &started}, {ID: "x2", State: "cancelled", RequestedAt: at(21)}}, "x1"},
+		{"a later completed turn counts", []taskTurn{{ID: "x1", State: "completed", RequestedAt: at(1), StartedAt: &started}, {ID: "x2", State: "completed", RequestedAt: at(21), StartedAt: &started}}, "x2"},
+	} {
+		if got, ok := effectiveWorkerTurn(tc.turns); !ok || got.ID != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got.ID, tc.want)
+		}
+	}
+}

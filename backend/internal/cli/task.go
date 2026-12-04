@@ -1417,11 +1417,8 @@ func (c *commandContext) workerStartedAfter(ctx context.Context) workerStartedAf
 		if !read[worker] {
 			read[worker] = true
 			if conv, err := c.fetchTaskConversation(ctx, taskID{session: worker, latest: true}); err == nil {
-				for i := len(conv.Turns) - 1; i >= 0; i-- {
-					if conv.Turns[i].State != "queued" {
-						latest[worker] = conv.Turns[i].RequestedAt
-						break
-					}
+				if t, ok := effectiveWorkerTurn(conv.Turns); ok {
+					latest[worker] = t.RequestedAt
 				}
 			}
 		}
@@ -1431,6 +1428,25 @@ func (c *commandContext) workerStartedAfter(ctx context.Context) workerStartedAf
 		}
 		return t.After(at), true
 	}
+}
+
+// effectiveWorkerTurn is the turn a worker is on: its running turn if it has
+// one, else its latest turn that actually started. A queued turn, or one
+// cancelled before it started, is not evidence the worker took up other work.
+func effectiveWorkerTurn(turns []taskTurn) (taskTurn, bool) {
+	for i := len(turns) - 1; i >= 0; i-- {
+		if turns[i].State == "running" {
+			return turns[i], true
+		}
+	}
+	for i := len(turns) - 1; i >= 0; i-- {
+		t := turns[i]
+		if t.State == "queued" || (t.StartedAt == nil && (t.State == "cancelled" || t.State == "interrupted")) {
+			continue
+		}
+		return t, true
+	}
+	return taskTurn{}, false
 }
 
 // fetchTaskConversation reads the conversation and pages back until the
