@@ -612,12 +612,13 @@ async function refreshDaemonVersion(): Promise<boolean> {
 		.then(() => aoBridge.telemetry.getDaemonVersion())
 		.catch(() => null);
 	if (typeof version !== "string" || !DAEMON_VERSION_PATTERN.test(version) || analyticsOptedOut) return false;
-	if (generation === daemonVersionGeneration && telemetryContext.daemon_version !== version) {
+	// A read a newer one superseded did not register: keep retrying.
+	if (generation !== daemonVersionGeneration) return false;
+	if (telemetryContext.daemon_version !== version) {
 		telemetryContext = { ...telemetryContext, daemon_version: version };
 		if (posthogReady) registerBaseProperties();
 	}
-	// A read a newer one superseded did not register: keep retrying.
-	return telemetryContext.daemon_version === version;
+	return true;
 }
 
 let daemonVersionWatched = false;
