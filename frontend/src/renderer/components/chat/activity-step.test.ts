@@ -306,6 +306,16 @@ describe("Orchestrator CLI", () => {
 		expect(live("ao preview README.md")).toBe("Previewing README.md");
 	});
 
+	it("names a session only when the command names one literally", () => {
+		expect(done("ao session get agent-orchestrator-13")).toBe("Checked session agent-orchestrator-13");
+		expect(done('ao send --session agent-orchestrator-447 --message "hi"')).toBe("Messaged session agent-orchestrator-447");
+		// A loop variable is not a session id.
+		expect(done("for s in 13 14 15; do ao session get agent-orchestrator-$s --json; done")).toBe("Checked session");
+		expect(live('ao session get "agent-orchestrator-${s}"')).toBe("Checking session");
+		expect(done('ao send --session "$SESSION" --message "hi"')).toBe("Messaged session");
+		expect(done("ao session get $(cat id.txt)")).toBe("Checked session");
+	});
+
 	it("names a spawn for the agent it starts", () => {
 		const spawn = "ao spawn --project market-place --name 'background config snapshot' --prompt 'Read the config'";
 		expect(done(spawn)).toBe("Started background config snapshot");
@@ -386,6 +396,31 @@ describe("activityCommandStep", () => {
 	it("reads the command from detail when there is one", () => {
 		const step = activityCommandStep(commandActivity({ summary: "ls", detail: { command: "rg TODO" } }));
 		expect(text(step, "done")).toBe("Searched for TODO");
+	});
+
+	it("uses the provider's description when the command's target is still a shell variable", () => {
+		const loop = "for s in 13 14 15; do ao session get agent-orchestrator-$s --json; done";
+		const described = commandActivity({ detail: { command: loop, input: { command: loop, description: "Check sessions 13 to 15" } } });
+		expect(activityCommandStep(described)).toEqual({ done: "Check sessions 13 to 15", live: "Check sessions 13 to 15", icon: "tool" });
+		// Without one, the row still does not claim a session called "agent-orchestrator-$s".
+		expect(text(activityCommandStep(commandActivity({ detail: { command: loop } })), "done")).toBe("Checked session");
+		expect(text(activityCommandStep(commandActivity({ detail: { command: loop, input: { command: loop, description: "  " } } })), "done")).toBe(
+			"Checked session",
+		);
+		const read = 'for f in a.ts b.ts; do cat "$f"; done';
+		expect(text(activityCommandStep(commandActivity({ detail: { command: read, input: { description: "Show both files" } } })), "done")).toBe(
+			"Show both files",
+		);
+	});
+
+	it("keeps the command's own name when its target is literal", () => {
+		const input = { description: "Look up session 13" };
+		expect(text(activityCommandStep(commandActivity({ detail: { command: "ao session get agent-orchestrator-13", input } })), "done")).toBe(
+			"Checked session agent-orchestrator-13",
+		);
+		// A `$` that ends a pattern is a regex anchor, not a variable.
+		expect(text(activityCommandStep(commandActivity({ detail: { command: "rg 'TODO$' src", input } })), "done")).toBe("Searched for TODO$");
+		expect(text(activityCommandStep(commandActivity({ detail: { command: "cat README.md", input } })), "done")).toBe("Read README.md");
 	});
 
 	it("names a Codex web search, which has only a summary", () => {

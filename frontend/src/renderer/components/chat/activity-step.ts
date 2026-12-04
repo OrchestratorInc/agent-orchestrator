@@ -56,7 +56,16 @@ const GENERIC_STEP: CommandStep = { done: "Ran command", live: "Running command"
  */
 export function activityCommandStep(activity: ConversationActivity): CommandStep {
 	const command = activity.detail?.command?.trim();
-	if (command) return describeCommandStep(command);
+	if (command) {
+		const step = namedCommandStep(command);
+		// `for s in 1 2; do ao session get app-$s; done` names "app-$s", which no
+		// step acted on. Claude Code sends its own description of the call; that
+		// says what happened, so it names the row instead.
+		if (!step.target || !hasShellExpansion(step.target)) return step;
+		const input = activity.detail?.input;
+		const description = isRecord(input) && typeof input.description === "string" ? input.description.trim() : "";
+		return description ? { done: description, live: description, icon: step.icon } : withoutUnexpandedSession(step);
+	}
 
 	const title = activity.summary.trim();
 	const summary = title.replace(/^`+|`+$/g, "");
@@ -156,6 +165,25 @@ export function pastTenseHoldsOnFailure(step: Pick<CommandStep, "done">): boolea
 
 /** Name one shell command line. Anything unrecognized becomes "Ran <program>". */
 export function describeCommandStep(command: string): CommandStep {
+	return withoutUnexpandedSession(namedCommandStep(command));
+}
+
+/**
+ * `ao session get app-$s` in a loop checks app-13, app-14 and so on, never a
+ * session called "app-$s", so the row does not name one.
+ */
+function withoutUnexpandedSession(step: CommandStep): CommandStep {
+	if (!step.target || !SESSION_STEPS.has(step.done) || !hasShellExpansion(step.target)) return step;
+	const { target: _target, targetTitle: _title, ...rest } = step;
+	return rest;
+}
+
+/** A word the shell would still expand: `$s`, `${name}`, `$(cmd)`, `$1`, a backtick. */
+function hasShellExpansion(value: string): boolean {
+	return /\$[A-Za-z_{(0-9@*#?!]|`/.test(value);
+}
+
+function namedCommandStep(command: string): CommandStep {
 	const lookup = conditionalFileLookup(command);
 	if (lookup) return { done: "Looked for", live: "Looking for", target: lookup, icon: "search" };
 	const step = describeKnownCommand(command);
@@ -1442,6 +1470,8 @@ const SEARCH_VALUE_FLAGS = new Set([
 	"--exclude-dir", "--type-add", "--sort", "--sortr",
 ]);
 const AO_VALUE_FLAGS = new Set(["--session", "--note", "--artifact", "--pr-created", "--pr-reviewed", "--name", "--prompt", "--harness", "--agent", "--model", "--mode", "--effort", "--message", "-m", "--project", "--branch", "--ms", "--timeout", "--tab", "--format", "--url"]);
+/** `ao` steps whose target is a session id. */
+const SESSION_STEPS = new Set(["Checked session", "Messaged session"]);
 const AO_BROWSER_OBSERVERS = new Set(["console", "errors", "snapshot", "screenshot", "get", "eval", "text", "find", "wait"]);
 const GH_VALUE_FLAGS = new Set(["-R", "--repo", "--json", "-q", "--jq", "-t", "--template", "-L", "--limit", "-s", "--state", "-A", "--author", "-B", "--base", "-H", "--head", "-b", "--body", "--title", "-l", "--label", "-X", "--method", "-f", "--raw-field", "-F", "--field", "--input"]);
 const PACKAGE_MANAGER_VALUE_FLAGS = new Set(["--filter", "-F", "-C", "--dir", "--prefix", "--workspace", "--cwd"]);
