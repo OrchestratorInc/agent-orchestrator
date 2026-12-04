@@ -9,6 +9,12 @@ export type PendingSendRecord = {
 	draftText: string;
 	text: string;
 	hasAttachments: boolean;
+	/**
+	 * Every attachment is an image already on the machine, named in `text`: the
+	 * text alone sends them all again. Absent on older records and on sends with
+	 * other resources, which only the phone held.
+	 */
+	attachmentsStaged?: boolean;
 	excerpts?: ChatExcerpt[];
 	/** Absent on records saved by older builds, where every delivery was a send. */
 	kind?: "send" | "steer";
@@ -38,6 +44,7 @@ export async function readPendingSend(key: string): Promise<PendingSendRecord | 
 	if (!raw) return null;
 	const saved = JSON.parse(raw) as PendingSendRecord;
 	if (!saved.id || typeof saved.draftText !== "string" || typeof saved.text !== "string" || typeof saved.hasAttachments !== "boolean" ||
+		(saved.attachmentsStaged !== undefined && typeof saved.attachmentsStaged !== "boolean") ||
 		(saved.kind !== undefined && saved.kind !== "send" && saved.kind !== "steer") ||
 		(saved.excerpts !== undefined && (!Array.isArray(saved.excerpts) || saved.excerpts.length > 8 || !saved.excerpts.every(isChatExcerpt))) ||
 		(saved.providerSwitch !== undefined && (typeof saved.providerSwitch?.targetHarness !== "string" ||
@@ -47,24 +54,34 @@ export async function readPendingSend(key: string): Promise<PendingSendRecord | 
 	return saved;
 }
 
+/**
+ * Why `candidate` cannot go out while `existing` is unresolved, or undefined
+ * when it is the same send and reuses the earlier one's id.
+ */
+export function pendingSendConflict(
+	existing: Pick<PendingSendRecord, "kind" | "draftText" | "providerSwitch">,
+	candidate: Pick<PendingSendRecord, "kind" | "draftText" | "providerSwitch" | "hasAttachments">,
+): string | undefined {
+	if ((existing.kind ?? "send") !== (candidate.kind ?? "send") || existing.draftText !== candidate.draftText) {
+		return "Resolve the previous message before sending another one.";
+	}
+	// The same text sent to another agent or model is a different request:
+	// reusing the record would deliver the earlier switch while the composer
+	// shows the new pick. Retry keeps the original; a new send must not.
+	if (switchTarget(existing.providerSwitch) !== switchTarget(candidate.providerSwitch)) {
+		return "Resolve the previous message first. It was sent to a different agent or model.";
+	}
+	if (candidate.hasAttachments) {
+		return "Resolve the previous message first. Retrying with new attachments could silently discard them.";
+	}
+	return undefined;
+}
+
 export async function reservePendingSend(key: string, candidate: PendingSendRecord): Promise<PendingSendRecord> {
 	const existing = await readPendingSend(key);
 	if (existing) {
-		if ((existing.kind ?? "send") !== (candidate.kind ?? "send")) {
-			throw new Error("Resolve the previous message before sending another one.");
-		}
-		if (existing.draftText !== candidate.draftText) {
-			throw new Error("Resolve the previous message before sending another one.");
-		}
-		// The same text sent to another agent or model is a different request:
-		// reusing the record would deliver the earlier switch while the composer
-		// shows the new pick. Retry keeps the original; a new send must not.
-		if (switchTarget(existing.providerSwitch) !== switchTarget(candidate.providerSwitch)) {
-			throw new Error("Resolve the previous message first. It was sent to a different agent or model.");
-		}
-		if (candidate.hasAttachments) {
-			throw new Error("Resolve the previous message first. Retrying with new attachments could silently discard them.");
-		}
+		const conflict = pendingSendConflict(existing, candidate);
+		if (conflict) throw new Error(conflict);
 		return existing;
 	}
 	// The record lets a send cut short by the app closing be retried under the
