@@ -1,9 +1,8 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { TooltipProvider } from "./ui/tooltip";
 
 const h = vi.hoisted(() => ({
 	realPermissionDiscovery: false,
@@ -1937,31 +1936,6 @@ describe("TaskComposer", () => {
 		fireEvent.click(screen.getByText("Start task"));
 		expect(await screen.findByRole("alert")).toHaveTextContent("no session");
 		expect(h.capture).toHaveBeenCalledWith("ao.tasks.create_failed", { scope: "standalone" });
-	});
-
-	// The New Task form shows a refused start in its alert. The daemon's error ID
-	// goes under the reason, and nothing extra appears when there is none.
-	it("shows the daemon's error ID under a refused start", async () => {
-		h.agentCatalog = { agents: [agentReadiness("codex", "Codex")] };
-		h.post.mockResolvedValue({ error: { code: "WORKSPACE_CREATE_FAILED", message: "could not create the worktree", errorId: "1418000121" } });
-		render(<TooltipProvider><Wrap><TaskComposer projectId="__standalone__" onCreated={vi.fn()} /></Wrap></TooltipProvider>);
-		await waitFor(() => expect(screen.getByLabelText("Agent")).toHaveAttribute("data-value", "codex"));
-		fireEvent.change(task(), { target: { value: "Say hello" } });
-		fireEvent.click(screen.getByText("Start task"));
-		const alert = await screen.findByRole("alert");
-		expect(alert).toHaveTextContent("could not create the worktree");
-		expect(within(alert).getByTestId("error-id")).toHaveTextContent("1-418-0001-21");
-	});
-
-	it("shows no error ID when the refusal has none", async () => {
-		h.agentCatalog = { agents: [agentReadiness("codex", "Codex")] };
-		h.post.mockResolvedValue({ error: { code: "WORKSPACE_CREATE_FAILED", message: "could not create the worktree" } });
-		render(<Wrap><TaskComposer projectId="__standalone__" onCreated={vi.fn()} /></Wrap>);
-		await waitFor(() => expect(screen.getByLabelText("Agent")).toHaveAttribute("data-value", "codex"));
-		fireEvent.change(task(), { target: { value: "Say hello" } });
-		fireEvent.click(screen.getByText("Start task"));
-		expect(await screen.findByRole("alert")).toHaveTextContent("could not create the worktree");
-		expect(screen.queryByTestId("error-id")).not.toBeInTheDocument();
 	});
 
 	it("reports dirty then clears it on unmount", () => {
@@ -4763,44 +4737,6 @@ describe("useTaskLaunch on the new chat page", () => {
 		},
 	);
 
-	// The daemon's error ID rides on the refusal, and survives the hook
-	// rebuilding the error with its own message (DEFAULT_BRANCH_UNRESOLVED does).
-	it.each([
-		["a refusal passed through as it is", "WORKSPACE_CREATE_FAILED", "Daemon refused"],
-		["a refusal rebuilt with a new message", "DEFAULT_BRANCH_UNRESOLVED", "Choose a base branch in project settings, then start again."],
-	])("keeps the daemon's error ID on %s", async (_name, code, message) => {
-		h.post.mockImplementation(async (path: string) => path === "/api/v1/orchestrators/delegate"
-			? { error: { code, message: "Daemon refused", errorId: "1418000121" } }
-			: { data: {} });
-		let launch!: ReturnType<typeof useTaskLaunch>;
-		function Launcher() {
-			launch = useTaskLaunch({ projectId: "proj-1" });
-			return null;
-		}
-		render(<Wrap><Launcher /></Wrap>);
-		await waitFor(() => expect(launch.canSubmit).toBe(true));
-		let refusal: unknown;
-		await act(async () => { refusal = await launch.launch("Fix the build").catch((error: unknown) => error); });
-		expect(refusal).toMatchObject({ name: "TaskCreateError", code, message, errorId: "1418000121" });
-	});
-
-	it("carries no error ID when the daemon sent none", async () => {
-		h.post.mockImplementation(async (path: string) => path === "/api/v1/orchestrators/delegate"
-			? { error: { code: "WORKSPACE_CREATE_FAILED", message: "Daemon refused" } }
-			: { data: {} });
-		let launch!: ReturnType<typeof useTaskLaunch>;
-		function Launcher() {
-			launch = useTaskLaunch({ projectId: "proj-1" });
-			return null;
-		}
-		render(<Wrap><Launcher /></Wrap>);
-		await waitFor(() => expect(launch.canSubmit).toBe(true));
-		let refusal: unknown;
-		await act(async () => { refusal = await launch.launch("Fix the build").catch((error: unknown) => error); });
-		expect(refusal).toMatchObject({ name: "TaskCreateError", code: "WORKSPACE_CREATE_FAILED" });
-		expect((refusal as { errorId?: string }).errorId).toBeUndefined();
-	});
-
 	it("gives the new chat page a project-pinned model the catalog lacks, noted, and never as its default", async () => {
 		h.get.mockImplementation(async (path: string) => {
 			if (path.includes("/models")) {
@@ -5127,6 +5063,42 @@ describe("Chat launch starting settings", () => {
 		const codex = h.post.mock.calls.filter(([route]) => route === path).at(-1)?.[1];
 		expect(codex?.body).not.toHaveProperty("fastMode");
 		expect(codex?.body).not.toHaveProperty("autoCompactWindow");
+	});
+
+	it.each(["agy", "cursor"])("omits separate effort for variant-based harness %s even when passed or remembered", async (harness) => {
+		window.localStorage.setItem("ao.taskComposer.preferences.v1", JSON.stringify({
+			"proj-1": { lastAgent: harness, agents: { [harness]: { model: "gemini-4-neon-high", mode: "", effort: "high" } } },
+		}));
+		h.get.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: [harness, "codex"], agent: harness } };
+			if (path.includes("/models")) {
+				return {
+					data: {
+						agent: harness,
+						selectionMode: "catalog",
+						allowCustom: false,
+						models: [
+							{ id: "gemini-4-neon-medium", label: "Gemini 4 Neon (Medium)", isDefault: true },
+							{ id: "gemini-4-neon-high", label: "Gemini 4 Neon (High)" },
+						],
+					},
+				};
+			}
+			return { data: { status: "ok", project: { id: "proj-1", config: { worker: { agent: harness } } } } };
+		});
+		h.post.mockResolvedValue({ data: { session: { id: "s-1" }, workerId: "proj-1-1" } });
+		let task!: ReturnType<typeof useTaskLaunch>;
+		function Launcher() { task = useTaskLaunch({ projectId: "proj-1" }); return null; }
+		render(<Wrap><Launcher /></Wrap>);
+		await waitFor(() => expect(task.canSubmit).toBe(true));
+		act(() => task.switchAgent(harness, { model: "gemini-4-neon-high", effort: "high" }));
+		expect(task.turnSettings.model).toBe("gemini-4-neon-high");
+		expect(task.turnSettings.reasoningEffort).toBeUndefined();
+		expect(task.launchSnapshot().effort).toBeUndefined();
+		await act(async () => { await task.launch("run variant model"); });
+		const delegate = h.post.mock.calls.filter(([route]) => route === "/api/v1/orchestrators/delegate").at(-1)?.[1];
+		expect(delegate?.body).toMatchObject({ agent: harness, model: "gemini-4-neon-high" });
+		expect(delegate?.body).not.toHaveProperty("effort");
 	});
 });
 
