@@ -4085,7 +4085,7 @@
 	"zone.merge": "Birleştirmeye hazır",
 	"zone.pending": "İnceleniyor",
 	"zone.working": "Çalışıyor",
-	"column.building": "Derleniyor",
+	"column.building": "Çalışıyor",
 	"column.validating": "Doğrulanıyor",
 	"column.needs_attention": "İlgi gerekiyor",
 	"column.needs_review": "İnceleniyor",

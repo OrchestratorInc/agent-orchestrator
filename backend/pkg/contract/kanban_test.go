@@ -7,8 +7,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/pkg/contract"
 )
 
-// deriveColumn asserts only the stage-one placement. The column is derived from
-// lifecycle facts alone, so it needs neither worker activity nor the clock.
+// deriveColumn asserts only the stage-one placement, at the zero clock with no
+// grace: lifecycle facts decide the column unless the worker is active.
 func deriveColumn(session contract.KanbanSessionFacts, prs []contract.KanbanPRFacts) contract.KanbanColumn {
 	return contract.DeriveKanbanPresentation(session, prs, time.Time{}, 0).Column
 }
@@ -28,8 +28,24 @@ func TestDeriveKanbanColumnSessionLevelRules(t *testing.T) {
 			want:    contract.KanbanArchive,
 		},
 		{
-			name:    "no pr is still building",
+			name:    "no pr with its agent stopped needs attention",
 			session: contract.KanbanSessionFacts{},
+			want:    contract.KanbanNeedsAttention,
+		},
+		{
+			name:    "no pr with its agent working is working",
+			session: contract.KanbanSessionFacts{SessionFacts: contract.SessionFacts{Activity: contract.ActivityActive}},
+			want:    contract.KanbanBuilding,
+		},
+		{
+			name:    "an agent that just started and has not reported yet is working",
+			session: contract.KanbanSessionFacts{SessionFacts: contract.SessionFacts{SignalExpected: true}},
+			want:    contract.KanbanBuilding,
+		},
+		{
+			name:    "a working agent takes its session out of its pr's lane",
+			session: contract.KanbanSessionFacts{SessionFacts: contract.SessionFacts{Activity: contract.ActivityActive}},
+			prs:     []contract.KanbanPRFacts{{URL: "pr/1", CI: contract.CIPassing, Mergeability: contract.MergeMergeable}},
 			want:    contract.KanbanBuilding,
 		},
 		{
@@ -527,7 +543,7 @@ func TestDeriveKanbanPresentationInterruptedArtifactSession(t *testing.T) {
 	}
 }
 
-func TestDeriveKanbanPresentationBuilding(t *testing.T) {
+func TestDeriveKanbanPresentationWithoutPR(t *testing.T) {
 	t.Parallel()
 	silent := contract.SessionFacts{
 		HasSignal:      false,
@@ -557,8 +573,13 @@ func TestDeriveKanbanPresentationBuilding(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			got := contract.DeriveKanbanPresentation(tc.session, nil, time.Unix(3600, 0), testGrace)
-			if got.Column != contract.KanbanBuilding {
-				t.Fatalf("column = %q, want %q", got.Column, contract.KanbanBuilding)
+			// Working is the working lane; any stopped agent is a person's turn.
+			wantColumn := contract.KanbanNeedsAttention
+			if tc.want == contract.DisplayWorking {
+				wantColumn = contract.KanbanBuilding
+			}
+			if got.Column != wantColumn {
+				t.Fatalf("column = %q, want %q", got.Column, wantColumn)
 			}
 			if got.DisplayStatus != tc.want {
 				t.Fatalf("display status = %q, want %q", got.DisplayStatus, tc.want)
@@ -606,8 +627,12 @@ func TestDeriveKanbanPresentationAOChangesRequestedNeedsActiveWorker(t *testing.
 					Present: true, ChangesRequested: true, Outcome: true, Running: tc.running,
 				},
 			}}, now, time.Minute)
-			if got.Column != contract.KanbanValidating || got.DisplayStatus != tc.want {
-				t.Fatalf("presentation = %+v, want %s/%s", got, contract.KanbanValidating, tc.want)
+			wantColumn := contract.KanbanValidating
+			if tc.activity == contract.ActivityActive {
+				wantColumn = contract.KanbanBuilding
+			}
+			if got.Column != wantColumn || got.DisplayStatus != tc.want {
+				t.Fatalf("presentation = %+v, want %s/%s", got, wantColumn, tc.want)
 			}
 		})
 	}
@@ -656,7 +681,7 @@ func TestDeriveKanbanPresentationSinglePR(t *testing.T) {
 				AutoInjectCI: true,
 			},
 			pr:         contract.KanbanPRFacts{URL: "pr/1", CI: contract.CIFailing},
-			wantColumn: contract.KanbanValidating,
+			wantColumn: contract.KanbanBuilding,
 			want:       contract.DisplayFixingCI,
 		},
 		{
@@ -682,7 +707,7 @@ func TestDeriveKanbanPresentationSinglePR(t *testing.T) {
 				URL:       "pr/1",
 				ReviewRun: contract.KanbanReviewRunFacts{Present: true, ChangesRequested: true},
 			},
-			wantColumn: contract.KanbanValidating,
+			wantColumn: contract.KanbanBuilding,
 			want:       contract.DisplayAddressingComments,
 		},
 		{
@@ -727,13 +752,13 @@ func TestDeriveKanbanPresentationSinglePR(t *testing.T) {
 			want:       contract.DisplayDraft,
 		},
 		{
-			name: "a working worker outranks a scheduled review",
+			name: "a working worker is in the working lane while its review is scheduled",
 			session: contract.KanbanSessionFacts{
 				SessionFacts: contract.SessionFacts{Activity: contract.ActivityActive},
 				AutoReview:   true,
 			},
 			pr:         contract.KanbanPRFacts{URL: "pr/1"},
-			wantColumn: contract.KanbanValidating,
+			wantColumn: contract.KanbanBuilding,
 			want:       contract.DisplayWorking,
 		},
 		{
@@ -800,10 +825,10 @@ func TestDeriveKanbanPresentationSinglePR(t *testing.T) {
 			want:       contract.DisplayNeedsApproval,
 		},
 		{
-			name:       "a working worker outranks a pr that needs approval",
+			name:       "a working worker is in the working lane whatever its pr ready to merge says",
 			session:    sessionAt(contract.ActivityActive),
 			pr:         contract.KanbanPRFacts{URL: "pr/1"},
-			wantColumn: contract.KanbanReady,
+			wantColumn: contract.KanbanBuilding,
 			want:       contract.DisplayWorking,
 		},
 		{
@@ -984,7 +1009,7 @@ func TestDeriveKanbanPresentationSinglePR(t *testing.T) {
 				ExternalReview:    contract.KanbanExternalReviewFacts{Comments: true},
 				UnresolvedThreads: true,
 			},
-			wantColumn: contract.KanbanValidating,
+			wantColumn: contract.KanbanBuilding,
 			want:       contract.DisplayAddressingComments,
 		},
 		{
@@ -1038,7 +1063,7 @@ func TestDeriveKanbanPresentationSinglePR(t *testing.T) {
 				Review:         contract.ReviewChangesRequest,
 				ExternalReview: contract.KanbanExternalReviewFacts{ChangesRequested: true},
 			},
-			wantColumn: contract.KanbanValidating,
+			wantColumn: contract.KanbanBuilding,
 			want:       contract.DisplayAddressingComments,
 		},
 		{
@@ -1084,10 +1109,10 @@ func TestDeriveKanbanPresentationSinglePR(t *testing.T) {
 			want:       contract.DisplayCIFailing,
 		},
 		{
-			name:       "a working worker outranks a mergeable pr",
+			name:       "a working worker is in the working lane whatever its mergeable pr says",
 			session:    sessionAt(contract.ActivityActive),
 			pr:         contract.KanbanPRFacts{URL: "pr/1", Mergeability: contract.MergeMergeable},
-			wantColumn: contract.KanbanReady,
+			wantColumn: contract.KanbanBuilding,
 			want:       contract.DisplayWorking,
 		},
 		{
@@ -1130,11 +1155,11 @@ func TestDeriveKanbanPresentationSinglePR(t *testing.T) {
 			want:       contract.DisplayMerged,
 		},
 		{
-			name:       "a merged pr is finished and reports the merge while the worker is still working",
+			name:       "a merged pr whose worker is still working is in the working lane",
 			session:    sessionAt(contract.ActivityActive),
 			pr:         contract.KanbanPRFacts{URL: "pr/1", Merged: true},
-			wantColumn: contract.KanbanFinished,
-			want:       contract.DisplayMerged,
+			wantColumn: contract.KanbanBuilding,
+			want:       contract.DisplayWorking,
 		},
 		{
 			name:       "a merged pr is finished and merged",
@@ -1225,7 +1250,7 @@ func TestDeriveKanbanPresentationSpeaksForTheChosenPR(t *testing.T) {
 			time.Unix(3600, 0), testGrace,
 		)
 		want := contract.KanbanPresentation{
-			Column:        contract.KanbanValidating,
+			Column:        contract.KanbanBuilding,
 			DisplayStatus: contract.DisplayFixingCI,
 		}
 		if got != want {
@@ -1252,15 +1277,16 @@ func TestDeriveKanbanPresentationSpeaksForTheChosenPR(t *testing.T) {
 		}
 	})
 
-	t.Run("a pr keeps the card out of building whatever the worker is doing", func(t *testing.T) {
+	t.Run("a working agent puts the card in the working lane whatever its pr says", func(t *testing.T) {
 		t.Parallel()
 		got := contract.DeriveKanbanPresentation(
 			sessionAt(contract.ActivityActive),
 			[]contract.KanbanPRFacts{{URL: "pr/1"}},
 			time.Unix(3600, 0), testGrace,
 		)
-		if got.Column == contract.KanbanBuilding {
-			t.Fatalf("presentation = %+v, want a pr-driven placement", got)
+		want := contract.KanbanPresentation{Column: contract.KanbanBuilding, DisplayStatus: contract.DisplayWorking}
+		if got != want {
+			t.Fatalf("presentation = %+v, want %+v", got, want)
 		}
 	})
 }
@@ -1415,8 +1441,9 @@ func TestDeriveKanbanPresentationResumedAfterPRsSettled(t *testing.T) {
 		return session
 	}
 	done := contract.KanbanPresentation{Column: contract.KanbanFinished, DisplayStatus: contract.DisplayMerged}
-	building := func(status contract.DisplayStatus) contract.KanbanPresentation {
-		return contract.KanbanPresentation{Column: contract.KanbanBuilding, DisplayStatus: status}
+	working := contract.KanbanPresentation{Column: contract.KanbanBuilding, DisplayStatus: contract.DisplayWorking}
+	stopped := func(status contract.DisplayStatus) contract.KanbanPresentation {
+		return contract.KanbanPresentation{Column: contract.KanbanNeedsAttention, DisplayStatus: status}
 	}
 	tests := []struct {
 		name    string
@@ -1437,28 +1464,28 @@ func TestDeriveKanbanPresentationResumedAfterPRsSettled(t *testing.T) {
 			want:    done,
 		},
 		{
-			name:    "a prompt after the merge is building again once idle",
+			name:    "a prompt after the merge needs attention again once idle",
 			session: prompted(contract.ActivityIdle, after),
 			prs:     []contract.KanbanPRFacts{{URL: "pr/1", Merged: true, SettledAt: merged}},
-			want:    building(contract.DisplayIdle),
+			want:    stopped(contract.DisplayIdle),
 		},
 		{
 			name:    "a resumed worker reads as working",
 			session: prompted(contract.ActivityActive, after),
 			prs:     []contract.KanbanPRFacts{{URL: "pr/1", Merged: true, SettledAt: merged}},
-			want:    building(contract.DisplayWorking),
+			want:    working,
 		},
 		{
 			name:    "a resumed worker waiting on input needs input",
 			session: prompted(contract.ActivityWaitingInput, after),
 			prs:     []contract.KanbanPRFacts{{URL: "pr/1", Merged: true, SettledAt: merged}},
-			want:    building(contract.DisplayNeedsInput),
+			want:    stopped(contract.DisplayNeedsInput),
 		},
 		{
 			name:    "a closed pr resumes the same way",
 			session: prompted(contract.ActivityIdle, after),
 			prs:     []contract.KanbanPRFacts{{URL: "pr/1", Closed: true, SettledAt: merged}},
-			want:    building(contract.DisplayIdle),
+			want:    stopped(contract.DisplayIdle),
 		},
 		{
 			name:    "an unknown settle time keeps the session done",
@@ -1482,7 +1509,7 @@ func TestDeriveKanbanPresentationResumedAfterPRsSettled(t *testing.T) {
 				{URL: "pr/1", Merged: true, SettledAt: merged},
 				{URL: "pr/2", Closed: true, SettledAt: after.Add(time.Minute)},
 			},
-			want: building(contract.DisplayIdle),
+			want: stopped(contract.DisplayIdle),
 		},
 		{
 			name: "earlier artifact output does not hold a resumed session in validating",
@@ -1492,7 +1519,7 @@ func TestDeriveKanbanPresentationResumedAfterPRsSettled(t *testing.T) {
 				return session
 			}(),
 			prs:  []contract.KanbanPRFacts{{URL: "pr/1", Merged: true, SettledAt: merged}},
-			want: building(contract.DisplayIdle),
+			want: stopped(contract.DisplayIdle),
 		},
 		{
 			name:    "a live pr still speaks for a resumed session",

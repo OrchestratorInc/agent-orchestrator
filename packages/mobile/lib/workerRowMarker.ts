@@ -50,7 +50,9 @@ export function workerRowMarker(session: MarkerSession): WorkerRowMarker | null 
 	switch (kanbanColumnOf(session)) {
 		case "needs_attention":
 			// Failing CI or conflicts nobody is fixing, whatever the card says now.
-			return "attention";
+			// A session with no PR here only stopped; it stays quiet unless it
+			// asked something (flagged above).
+			return (session.prs?.length ?? 0) > 0 ? "attention" : null;
 		// Only an older daemon sends needs_review.
 		case "needs_review":
 			// A draft is still the author's, and a PR waiting on its stack parent is

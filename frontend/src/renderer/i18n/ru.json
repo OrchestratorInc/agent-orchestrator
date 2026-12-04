@@ -4159,7 +4159,7 @@
 	"zone.merge": "Готово к слиянию",
 	"zone.pending": "На ревью",
 	"zone.working": "В работе",
-	"column.building": "Разработка",
+	"column.building": "В работе",
 	"column.validating": "Проверка",
 	"column.needs_attention": "Требует внимания",
 	"column.needs_review": "На ревью",

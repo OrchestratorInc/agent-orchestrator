@@ -75,7 +75,7 @@ describe("session presentation", () => {
 	});
 
 	it.each([
-		["building", "Building", "bg-status-working"],
+		["building", "Working", "bg-status-working"],
 		["validating", "Validating", "bg-status-validating"],
 		["needs_attention", "Needs attention", "bg-status-needs-you"],
 		["ready", "Ready to merge", "bg-status-ready"],
