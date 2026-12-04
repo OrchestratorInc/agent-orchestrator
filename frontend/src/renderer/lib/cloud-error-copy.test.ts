@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { appI18n } from "../i18n";
-import { CloudCpAuthError, CloudCpError } from "./cloud-cp/errors";
+import { CloudCpAuthError, CloudCpError, statusOnlyCloudCpMessage } from "./cloud-cp/errors";
 import { describeCloudError } from "./cloud-error-copy";
 
 const t = appI18n.t;
@@ -46,5 +46,10 @@ describe("describeCloudError", () => {
 	it("keeps the raw message, code, status and request id as the detail", () => {
 		const copy = describeCloudError(new CloudCpError("upstream timeout", { status: 503, code: "worker_unavailable", requestId: "req-1" }), t, "fallback");
 		expect(copy.detail).toBe("upstream timeout\ncode: worker_unavailable\nstatus: 503\nrequest: req-1");
+	});
+
+	it.each([[409, "This changed in AO Cloud since you opened it. Reload it, then retry."], [429, "AO Cloud is busy. Wait a moment, then retry."], [404, "AO Cloud no longer has this. Refresh, then retry."]])("treats the client's status-only text as no message for %s", (status, summary) => {
+		expect(describeCloudError(new CloudCpError(statusOnlyCloudCpMessage(status), { status }), t, "fallback").summary).toBe(summary);
+		expect(describeCloudError(new CloudCpError(statusOnlyCloudCpMessage(status), { status, code: "WEEKLY_LIMIT_REACHED" }), t, "fallback").summary).toBe("Plan limit reached");
 	});
 });
