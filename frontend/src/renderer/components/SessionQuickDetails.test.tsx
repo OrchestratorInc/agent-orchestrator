@@ -373,7 +373,7 @@ describe("SessionQuickDetailsPanel", () => {
 
 	it("shows the avatars of people who reviewed or commented on a PR, not those only asked to", () => {
 		const queryClient = makeQueryClient();
-		const review = (reviewerId: string, verdict: string, submittedAt: string) => ({ reviewerId, verdict, submittedAt, isBot: false });
+		const review = (reviewerId: string, verdict: string, submittedAt: string, isBot = false) => ({ reviewerId, verdict, submittedAt, isBot });
 		queryClient.setQueryData(sessionScmSummaryQueryKey("sess-1", undefined), {
 			prs: [
 				{
@@ -381,9 +381,9 @@ describe("SessionQuickDetailsPanel", () => {
 					number: 141,
 					author: "me",
 					ci: { state: "passing", autoInjectCI: false, failingChecks: [], checks: [] },
-					review: { reviews: [review("alice", "approved", "2026-11-23T08:00:00Z"), review("bob", "commented", "2026-11-23T09:00:00Z"), review("me", "commented", "2026-11-23T09:30:00Z")] },
-					// carol hasn't answered; bob, asked again, already has.
-					requestedReviewers: [{ login: "carol" }, { login: "bob" }],
+					review: { reviews: [review("alice", "approved", "2026-11-23T08:00:00Z"), review("bob", "commented", "2026-11-23T09:00:00Z"), review("me", "commented", "2026-11-23T09:30:00Z"), review("rabbit[bot]", "commented", "2026-11-23T10:00:00Z", true)] },
+					// carol hasn't answered; bob and the bot, asked again, already have.
+					requestedReviewers: [{ login: "carol" }, { login: "bob" }, { login: "rabbit[bot]" }],
 				},
 				{ url: "https://github.com/org/repo/pull/142", number: 142, author: "me", ci: { state: "passing", autoInjectCI: false, failingChecks: [], checks: [] }, review: {} },
 			] as unknown as SessionPRSummary[],
@@ -411,8 +411,11 @@ describe("SessionQuickDetailsPanel", () => {
 		const rows = screen.getAllByTestId("quick-details-pr-row");
 		const reviewed = rows.find((row) => row.textContent?.includes("#141"))!;
 		// The author's own comments and an unanswered request don't count.
-		expect(within(reviewed).getByTestId("quick-details-pr-reviewers")).toHaveAttribute("aria-label", "Reviewed by alice, bob");
-		expect(within(reviewed).getByTestId("quick-details-pr-reviewers").querySelectorAll("img")).toHaveLength(2);
+		expect(within(reviewed).getByTestId("quick-details-pr-reviewers")).toHaveAttribute("aria-label", "Reviewed by alice, bob, rabbit[bot]");
+		const avatars = within(reviewed).getByTestId("quick-details-pr-reviewers").querySelectorAll("img");
+		expect(avatars).toHaveLength(3);
+		// A re-requested bot keeps its square avatar.
+		expect(avatars[2]).toHaveClass("rounded-sm");
 		const unreviewed = rows.find((row) => row.textContent?.includes("#142"))!;
 		expect(within(unreviewed).queryByTestId("quick-details-pr-reviewers")).toBeNull();
 	});
