@@ -574,7 +574,7 @@ function QuickReviewers({ reviewers }: { reviewers: readonly { login: string; bo
 		<span aria-label={label} className="inline-flex items-center" data-testid="quick-details-pr-reviewers" role="img" title={label}>
 			{shown.map((reviewer, index) => (
 				<span
-					className={cn("inline-flex shrink-0 rounded-full ring-2 ring-[color:var(--quick-details-fill,var(--background))]", index > 0 && "-ml-1")}
+					className={cn("inline-flex shrink-0 rounded-full ring-1 ring-[color:var(--quick-details-fill,var(--background))]", index > 0 && "-ml-1")}
 					key={reviewer.login}
 				>
 					<PRAvatar bot={reviewer.bot} name={reviewer.login} size="sm" />
