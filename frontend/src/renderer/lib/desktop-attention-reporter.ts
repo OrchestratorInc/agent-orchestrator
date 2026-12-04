@@ -1,3 +1,5 @@
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
+
 /**
  * Tells every daemon this desktop is connected to (this computer's and each
  * remote host) whether the person is using the app, so each holds back phone
@@ -79,7 +81,7 @@ export async function withAttentionDeadline<T>(
 		timer = setTimeout(() => {
 			// No reason: an AbortError is not reported as a failed request.
 			controller.abort();
-			reject(new Error("attention request timed out"));
+			reject(new AoError("ATTENTION_REQUEST_TIMEOUT", "attention request timed out"));
 		}, ms);
 	});
 	try {
