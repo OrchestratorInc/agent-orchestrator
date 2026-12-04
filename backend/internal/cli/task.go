@@ -23,6 +23,7 @@ import (
 
 	codexagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/report"
 )
 
 // `ao task` is the scripted way for another tool or coding agent to hand
@@ -1177,14 +1178,14 @@ func (l reportList) workerReports(workers []string, readings []taskWorkerReport)
 // workerReportsHeader starts the message the daemon sends an orchestrator
 // with its workers' reports; each report links its worker as
 // "(ao://sessions/<project>/<worker>)".
-const workerReportsHeader = "Reports since your previous turn:"
+const workerReportsHeader = report.ReportsHeader
 
 // workerReportsEnvelope opens the reports the daemon appends to a person's
 // message when one arrives while reports wait for delivery, as
 // "\n\n<ao-worker-reports>\n...\n</ao-worker-reports>" at the message's end.
 const (
-	workerReportsEnvelope      = "<ao-worker-reports>"
-	workerReportsEnvelopeClose = "</ao-worker-reports>"
+	workerReportsEnvelope      = report.ChatReportOpen
+	workerReportsEnvelopeClose = report.ChatReportClose
 )
 
 // workerReportLine is one report in a worker-report message: its state and

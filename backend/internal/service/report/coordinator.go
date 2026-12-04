@@ -630,9 +630,13 @@ func (b PreparedBatch) maxAttempts() int64 {
 	return maxAttempts
 }
 
+// The text a delivered batch starts with, and the envelope around a batch
+// appended to a person's message. `ao task wait --until done` reads delivered
+// reports back by these, so they are shared rather than copied.
 const (
-	chatReportOpen  = "<ao-worker-reports>"
-	chatReportClose = "</ao-worker-reports>"
+	ReportsHeader   = "Reports since your previous turn:"
+	ChatReportOpen  = "<ao-worker-reports>"
+	ChatReportClose = "</ao-worker-reports>"
 )
 
 // AppendToUserMessage places reports after the user's text in one semantic turn.
@@ -642,7 +646,7 @@ func (b PreparedBatch) AppendToUserMessage(message string) string {
 	if len(b.Reports) == 0 {
 		return message
 	}
-	return message + "\n\n" + chatReportOpen + "\n" + b.Render() + "\n" + chatReportClose
+	return message + "\n\n" + ChatReportOpen + "\n" + b.Render() + "\n" + ChatReportClose
 }
 
 // IdempotencyKey returns the stable durable delivery identity.
@@ -662,7 +666,7 @@ func (b PreparedBatch) IdempotencyKey() string {
 // Render formats compact attributed report context for an orchestrator.
 func (b PreparedBatch) Render() string {
 	var out strings.Builder
-	out.WriteString("Reports since your previous turn:")
+	out.WriteString(ReportsHeader)
 	for _, report := range coalesceReports(b.Reports) {
 		state := string(report.State)
 		if state == "" {

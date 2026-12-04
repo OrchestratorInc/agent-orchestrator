@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/report"
 )
 
 // decodeTaskDoneResult checks the `--until done` JSON shape: the stable task
@@ -1996,5 +1997,26 @@ func TestTaskWaitUntilDoneWaitsForBackgroundTasks(t *testing.T) {
 	out, _, err := executeCLI(t, fakeClockDeps(), "task", "status", "repo-1", "--json")
 	if got := ExitCode(err); got != 0 || !strings.Contains(out, `"status": "done"`) {
 		t.Fatalf("status exit = %d, out = %s", got, out)
+	}
+}
+
+// The reports the daemon really renders parse back to their workers and
+// states, delivered as their own message or appended to a person's: if the
+// report package changes its format, this fails instead of --until done
+// quietly returning an interim reply.
+func TestParseWorkerReportsReadsTheDaemonsRenderedBatch(t *testing.T) {
+	batch := report.PreparedBatch{ProjectID: "repo", Reports: []domain.ReportRecord{
+		{ID: "r1", ProjectID: "repo", SessionID: "repo-2", SessionDisplayName: "fix [calc] average", State: domain.ReportDone,
+			Note: "Fixed it. Same bug as [repo-9](ao://sessions/repo/repo-9)."},
+		{ID: "r2", ProjectID: "repo", SessionID: "repo-3", State: domain.ReportNeedsInput, Note: "Which branch?"},
+	}}
+	want := []workerReportLine{{state: "done", worker: "repo-2"}, {state: "needs_input", worker: "repo-3"}}
+	for name, text := range map[string]string{
+		"own message": batch.Render(),
+		"appended":    batch.AppendToUserMessage("Also check the docs, see <ao-worker-reports> above."),
+	} {
+		if got := parseWorkerReports(text); !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s: parseWorkerReports = %v, want %v\n%s", name, got, want, text)
+		}
 	}
 }
