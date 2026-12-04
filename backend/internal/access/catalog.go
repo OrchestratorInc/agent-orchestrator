@@ -72,6 +72,7 @@ var catalog = []Action{
 
 	{ID: "session.spawn", Level: LevelOperate, Method: http.MethodPost, Path: "/api/v1/sessions", Project: ProjectBody, Key: "projectId"},
 	{ID: "orchestrator.spawn", Level: LevelOperate, Method: http.MethodPost, Path: "/api/v1/orchestrators", Project: ProjectBody, Key: "projectId"},
+	{ID: "orchestrator.delegate", Level: LevelOperate, Method: http.MethodPost, Path: "/api/v1/orchestrators/delegate", Project: ProjectBody, Key: "projectId"},
 	onSession("session.send", LevelOperate, http.MethodPost, "/send"),
 	onSession("session.steer", LevelOperate, http.MethodPost, "/conversation/steer-or-send"),
 	onSession("session.interrupt", LevelOperate, http.MethodPost, "/stop-turn"),
@@ -94,6 +95,7 @@ var catalog = []Action{
 
 	onSession("chat.approval.resolve", LevelOperate, http.MethodPost, "/conversation/approvals/{requestId}/resolve"),
 	onSession("chat.input.resolve", LevelOperate, http.MethodPost, "/conversation/inputs/{requestId}/resolve"),
+	onSession("chat.message.send", LevelOperate, http.MethodPost, "/conversation/messages"),
 
 	everyProject("project.list", LevelRead, http.MethodGet, "/api/v1/projects"),
 	onProject("project.get", LevelRead, http.MethodGet, ""),

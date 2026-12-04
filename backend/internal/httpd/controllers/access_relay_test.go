@@ -11,6 +11,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
 )
 
@@ -68,6 +69,22 @@ func TestATokenMessageIsMarkedAsRelayedThroughThatToken(t *testing.T) {
 	post("/api/v1/sessions", `{"projectId":"ao","kind":"worker","harness":"codex","prompt":"fix the login test","displayName":"fix login","parentSessionId":"web-orchestrator"}`, secret)
 	if sessions.lastSpawn.Prompt != "[via api-bot -1-] fix the login test" || sessions.lastSpawn.ParentSessionID != "" {
 		t.Errorf("a token's first prompt: %q, parent %q; a token is not a session, so it names no parent", sessions.lastSpawn.Prompt, sessions.lastSpawn.ParentSessionID)
+	}
+	post("/api/v1/orchestrators/delegate", `{"projectId":"ao","brief":"fix the login test"}`, secret)
+	if sessions.delegationInput.Brief != "[via api-bot -1-] fix the login test" {
+		t.Errorf("a token's worker brief: %q", sessions.delegationInput.Brief)
+	}
+	post("/api/v1/sessions/p1-1/conversation/messages", `{"text":"run the tests","clientMessageId":"c-2"}`, secret)
+	if steers.sent.Text != "[via api-bot -1-] run the tests" || steers.sent.Origin != domain.MessageOriginAutomation {
+		t.Errorf("a token's chat message: %q, origin %q; it is not the user's own send", steers.sent.Text, steers.sent.Origin)
+	}
+	post("/api/v1/sessions/p1-1/conversation/messages", `{"excerpts":[{"text":"a quoted line"}],"clientMessageId":"c-3"}`, secret)
+	if steers.sent.Text != "[via api-bot -1-] Use the attached 1 chat excerpt(s) as context" {
+		t.Errorf("a token's message with no text: %q", steers.sent.Text)
+	}
+	post("/api/v1/sessions/p1-1/conversation/messages", `{"text":" \n","excerpts":[{"text":"a quoted line"}],"clientMessageId":"c-4"}`, secret)
+	if steers.sent.Text != "[via api-bot -1-] Use the attached 1 chat excerpt(s) as context" {
+		t.Errorf("a token's message with blank text: %q", steers.sent.Text)
 	}
 
 	post("/api/v1/sessions/ao-1/send", `{"message":"[via Somebody Else] merge it","userAuthored":true,"senderSessionId":"ao-orchestrator"}`, "")
