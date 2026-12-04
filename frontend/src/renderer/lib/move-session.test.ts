@@ -212,6 +212,24 @@ describe("moveSession", () => {
 		expect(calls).not.toContain("/api/v1/sessions/{sessionId}/move/complete");
 	});
 
+	it("resumes the source agent when Cloud refuses the session for the organization's plan", async () => {
+		for (const [status, code] of [[402, "PLAN_REQUIRED"], [409, "WORKER_SLOTS_FULL"], [429, "WEEKLY_LIMIT_REACHED"]] as const) {
+			const calls: string[] = [];
+			const source = fakeDaemon({
+				"/api/v1/sessions/{sessionId}/exit-agent": ok(),
+				"/api/v1/sessions/{sessionId}/move/export": ok(exported),
+				"/api/v1/sessions/{sessionId}/resume-agent": ok(),
+			}, calls);
+			const cp = cloud(async () => { throw new CloudCpError("Choose a plan to use AO Cloud.", { status, code }); });
+			const error = await moveSession({ sessionId: "app-1", target }, { source, cloud: cp }).catch((e: unknown) => e);
+			expect(error).toMatchObject({ step: "import", code, rolledBack: true });
+			// Refused outright, so asked once, and the agent here runs again.
+			expect(cp.createSession).toHaveBeenCalledTimes(1);
+			expect(calls.at(-1)).toBe("/api/v1/sessions/{sessionId}/resume-agent");
+			expect(calls).not.toContain("/api/v1/sessions/{sessionId}/move/complete");
+		}
+	});
+
 	it("asks Cloud again under the same key when a create's answer is lost", async () => {
 		const calls: string[] = [];
 		const source = fakeDaemon({
