@@ -15,6 +15,8 @@ export type PendingSendRecord = {
 	 * other resources, which only the phone held.
 	 */
 	attachmentsStaged?: boolean;
+	/** Which files the send carried (attachmentFingerprint); absent on older records. */
+	attachmentsKey?: string;
 	excerpts?: ChatExcerpt[];
 	/** Absent on records saved by older builds, where every delivery was a send. */
 	kind?: "send" | "steer";
@@ -45,6 +47,7 @@ export async function readPendingSend(key: string): Promise<PendingSendRecord | 
 	const saved = JSON.parse(raw) as PendingSendRecord;
 	if (!saved.id || typeof saved.draftText !== "string" || typeof saved.text !== "string" || typeof saved.hasAttachments !== "boolean" ||
 		(saved.attachmentsStaged !== undefined && typeof saved.attachmentsStaged !== "boolean") ||
+		(saved.attachmentsKey !== undefined && typeof saved.attachmentsKey !== "string") ||
 		(saved.kind !== undefined && saved.kind !== "send" && saved.kind !== "steer") ||
 		(saved.excerpts !== undefined && (!Array.isArray(saved.excerpts) || saved.excerpts.length > 8 || !saved.excerpts.every(isChatExcerpt))) ||
 		(saved.providerSwitch !== undefined && (typeof saved.providerSwitch?.targetHarness !== "string" ||
@@ -98,6 +101,46 @@ export async function reservePendingSend(key: string, candidate: PendingSendReco
 /** A switch's target and model as one comparable value; none for a plain send. */
 function switchTarget(providerSwitch: ProviderSwitchInput | undefined): string {
 	return providerSwitch ? `${providerSwitch.targetHarness}\u0000${providerSwitch.model ?? ""}` : "";
+}
+
+/**
+ * Identifies a send's files, so a send with the same text but other files is
+ * not taken for one the machine already has. Images are sampled (at most about
+ * 64k characters each, plus their length) to stay cheap on large photos.
+ */
+export function attachmentFingerprint(images?: readonly { mimeType: string; data: string }[], resources?: readonly { uri: string; name: string }[]): string | undefined {
+	if (!images?.length && !resources?.length) return undefined;
+	let hash = 0x811c9dc5;
+	const mix = (value: string, step = 1) => {
+		for (let i = 0; i < value.length; i += step) hash = Math.imul(hash ^ value.charCodeAt(i), 0x01000193) >>> 0;
+		hash = Math.imul(hash ^ 0xff, 0x01000193) >>> 0;
+	};
+	for (const image of images ?? []) {
+		mix(image.mimeType);
+		mix(String(image.data.length));
+		mix(image.data, Math.max(1, Math.floor(image.data.length / 65_536)));
+	}
+	for (const resource of resources ?? []) {
+		mix(resource.uri);
+		mix(resource.name);
+	}
+	return `${images?.length ?? 0}.${resources?.length ?? 0}.${hash.toString(36)}`;
+}
+
+/**
+ * Whether a new send is the failed one the machine already received: same
+ * kind and text, same agent or model, and the same files. Only then does the
+ * new send stand for it instead of going out; a record from an older build
+ * that had files has no fingerprint, so it never matches one with files.
+ */
+export function receivedAsSameMessage(
+	failed: Pick<PendingSendRecord, "kind" | "draftText" | "providerSwitch" | "hasAttachments" | "attachmentsKey">,
+	candidate: Pick<PendingSendRecord, "kind" | "draftText" | "providerSwitch" | "hasAttachments" | "attachmentsKey">,
+): boolean {
+	if ((failed.kind ?? "send") !== (candidate.kind ?? "send") || failed.draftText !== candidate.draftText) return false;
+	if (switchTarget(failed.providerSwitch) !== switchTarget(candidate.providerSwitch)) return false;
+	if (!failed.hasAttachments && !candidate.hasAttachments) return true;
+	return Boolean(failed.attachmentsKey) && failed.attachmentsKey === candidate.attachmentsKey;
 }
 
 export async function clearPendingSend(key: string, id: string): Promise<void> {
