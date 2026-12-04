@@ -177,6 +177,9 @@ export function describeCommandStep(command: string): CommandStep {
  */
 function withoutUnexpandedTarget(step: CommandStep, command: string): CommandStep {
 	if (!isUnexpanded(step.target, command)) return step;
+	// `bash -lc 'grep "$PATTERN" src'`: the variable is in the script, so that is what is named again.
+	const inline = inlineScript(command);
+	if (inline !== undefined && !expandsInShell(command)) return withoutUnexpandedTarget(step, inline);
 	const blank = namedCommandStep(command.replace(SHELL_TOKENS, (word) => (OPERATORS.has(word) || !expandsInShell(word) ? word : '""')));
 	// The same kind of step, now naming nothing the shell had yet to expand.
 	if (blank.icon === step.icon && !isUnexpanded(blank.target, command)) return blank.target ? blank : untargeted(blank);
@@ -200,13 +203,19 @@ function expandsInShell(text: string): boolean {
  */
 function isUnexpanded(target: string | undefined, command: string): boolean {
 	if (!target || !hasShellExpansion(target)) return false;
-	// `bash -c 'ao session get app-$s'` runs its quoted script as shell code, where `$s` expands.
-	const segment = mainSegment(command);
-	const inline = segment && SHELLS.has(segment.binary) ? flagValue(segment.args, ["-c", "-lc", "-ic"]) : undefined;
 	// The outer shell expands first: `bash -lc "ao session get 'app-$s'"` expands `$s`
 	// before the inner quotes are read, while `\$s` and single-quoted text stay literal.
 	if (expandsInShell(command)) return true;
-	return inline !== undefined && inline !== command && isUnexpanded(target, inline);
+	// `bash -c 'ao session get app-$s'` runs its quoted script as shell code, where `$s` expands.
+	const inline = inlineScript(command);
+	return inline !== undefined && isUnexpanded(target, inline);
+}
+
+/** The script of a `bash -c` / `-lc` / `-ic` command, when it is not the command itself. */
+function inlineScript(command: string): string | undefined {
+	const segment = mainSegment(command);
+	const inline = segment && SHELLS.has(segment.binary) ? flagValue(segment.args, ["-c", "-lc", "-ic"]) : undefined;
+	return inline !== command ? inline : undefined;
 }
 
 /** A word the shell would still expand: `$s`, `${name}`, `$(cmd)`, `$1`, `$$`, a backtick. */

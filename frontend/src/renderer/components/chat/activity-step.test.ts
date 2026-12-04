@@ -332,6 +332,9 @@ describe("Orchestrator CLI", () => {
 		expect(done("ls $DIR")).toBe("Listed files");
 		expect(done("git diff $BASE..HEAD")).toBe("Viewed changes");
 		expect(describeCommandStep("git diff $BASE..HEAD").targetTitle).toBeUndefined();
+		// Inside a `bash -c` script the script is what gets named again.
+		expect(done("bash -lc 'grep \"$PATTERN\" src'")).toBe("Searched files");
+		expect(done("bash -lc \"grep '\\$x' src\"")).toBe("Searched for $x");
 		// Literal operands still name the step.
 		expect(done('ao spawn --name "worker-1" --task x')).toBe("Started worker-1");
 		expect(done("ls src")).toBe("Listed src");
