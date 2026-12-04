@@ -248,6 +248,13 @@ type AwakeState struct {
 	Document string
 }
 
+type BackgroundTaskNudge struct {
+	SessionID string
+	TaskID    string
+	RunID     string
+	NudgedAt  string
+}
+
 type Bot struct {
 	ID            domain.BotID
 	OwnerID       string

@@ -1810,6 +1810,10 @@ func Run(buildVersion string) (retErr error) {
 			defer sentryobs.RecoverBackground()
 			runVersionRefreshSweep(ctx, cfg, settingsSvc, sessMgr, systemInstall, log)
 		}()
+		go func() {
+			defer sentryobs.RecoverBackground()
+			chatSvc.RunBackgroundTaskNudges(ctx)
+		}()
 	})
 
 	shutdownFields := map[string]any{"stopAgents": srv.StopAgentsRequested()}
