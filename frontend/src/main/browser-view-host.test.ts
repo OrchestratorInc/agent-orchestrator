@@ -8567,6 +8567,24 @@ describe("browser view host REPL runner (action: run)", () => {
 		expect(resolveExplicitOrAgentTab(emptySession, undefined)).toBeUndefined();
 	});
 
+	it("excludes popups opened from unrelated user tabs from REPL cleanup even while a run is active", async () => {
+		const { shouldTrackReplPopup } = await import("./browser-host/repl-sessions");
+		// User opens popup from tab-b while agent targets tab-a (fromAgent=false): must NOT be tracked or auto-closed.
+		expect(
+			shouldTrackReplPopup({ fromAgent: false, agentTargetTabId: "tab-a", openerTabId: "tab-b" }),
+		).toBe(false);
+		expect(
+			shouldTrackReplPopup({ fromAgent: false, agentTargetTabId: undefined, openerTabId: "tab-b" }),
+		).toBe(false);
+		// Agent-owned tab popups (fromAgent=true or opener === agentTargetTabId) remain tracked.
+		expect(
+			shouldTrackReplPopup({ fromAgent: true, agentTargetTabId: "tab-a", openerTabId: "tab-a" }),
+		).toBe(true);
+		expect(
+			shouldTrackReplPopup({ fromAgent: false, agentTargetTabId: "tab-a", openerTabId: "tab-a" }),
+		).toBe(true);
+	});
+
 	it("serializes concurrent browser_run admission per session without blocking other sessions or aborted waiters", async () => {
 		const { createSessionRunSerializer } = await import("./browser-host/repl-sessions");
 		const serialize = createSessionRunSerializer();

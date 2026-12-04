@@ -602,6 +602,20 @@ export function resolveExplicitOrAgentTab(
 }
 
 /**
+ * Determine whether a newly opened popup belongs to the REPL run's opener tab
+ * and is eligible for REPL settlement/steering/blank-popup cleanup.
+ * Popups opened by the user from unrelated tabs are always excluded, even while
+ * a REPL run is active on another tab.
+ */
+export function shouldTrackReplPopup(input: {
+  fromAgent: boolean;
+  agentTargetTabId: string | undefined;
+  openerTabId: string;
+}): boolean {
+  return input.fromAgent || input.agentTargetTabId === input.openerTabId;
+}
+
+/**
  * Per-session FIFO serializer for `browser_run` admission so concurrent calls
  * on the same session (e.g. across a browser.sock disconnect/reconnect unwind
  * or direct callers) cannot overwrite `managed.activeRun`, `projectId`,
@@ -1608,7 +1622,13 @@ export function createReplSessionManager(
       (managed.lastRunEndedAt > 0 &&
         Date.now() - managed.lastRunEndedAt <= popupGraceMs);
     if (!withinGrace) return;
-    if (!fromAgent && activeRun === null && session.agentTargetTabId !== opener.tabId) {
+    if (
+      !shouldTrackReplPopup({
+        fromAgent,
+        agentTargetTabId: session.agentTargetTabId,
+        openerTabId: opener.tabId,
+      })
+    ) {
       return;
     }
 
