@@ -114,7 +114,11 @@ describe("dev server daemon proxy", () => {
 	});
 
 	type ServerConfig = { server?: { proxy?: Record<string, { target?: string; ws?: boolean }> }; plugins?: unknown[] };
-	const loadConfig = async () => (await import("./vite.renderer.config")).default as ServerConfig;
+	// The static import above already evaluated the config; re-read it with this test's env.
+	const loadConfig = async () => {
+		vi.resetModules();
+		return (await import("./vite.renderer.config")).default as ServerConfig;
+	};
 	const pluginNames = (config: ServerConfig) =>
 		(config.plugins ?? []).flat(Infinity).map((plugin) => (plugin as { name?: string } | null)?.name);
 
