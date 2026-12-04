@@ -2,6 +2,7 @@ package zcode
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -56,7 +57,11 @@ func TestAuthStatusUnknownWithoutAccessEntry(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(`{"config":{"providerConfigRules":{"providerRules":[{"providerId":"zai","config":{}}}]}}}`), 0o600); err != nil {
+	fixture := `{"config":{"providerConfigRules":{"providerRules":[{"providerId":"zai","config":{}}]}}}`
+	if !json.Valid([]byte(fixture)) {
+		t.Fatalf("fixture is not valid JSON: %s", fixture)
+	}
+	if err := os.WriteFile(path, []byte(fixture), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
