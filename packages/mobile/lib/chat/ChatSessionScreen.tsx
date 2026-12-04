@@ -1005,6 +1005,8 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// controller above all) is the handoff itself, not something to act on.
 	// A browser approval is not: it waits on the user either way, and times
 	// out unseen without a push, so it stays.
+	// A failed send the composer still holds has no banner; its Discard is in the composer.
+	const heldFailedSend = conversation.pendingSends.find((item) => item.state === "failed" && !failedSendBanner(item));
 	const statusBanners = switchCardShown ? null : (
 		<>
 			{interfaceTransitionActive ? (
@@ -1224,6 +1226,9 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 					onAcknowledgeSend={conversation.acknowledgeSend}
 					completedRetry={conversation.completedRetry}
 					discardedSend={conversation.discardedSend}
+					heldSendId={heldFailedSend?.id}
+					heldSendError={heldFailedSend?.error}
+					onDiscardHeldSend={(id) => void conversation.discardSend(id).catch(() => {})}
 					onSendStart={noteSendStart}
 					onSteer={steer}
 					onPromoteQueuedTurn={conversation.promoteQueuedTurn}
