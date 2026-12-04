@@ -114,7 +114,7 @@ import {
 import { purgeFileAttachments, purgeFileAttachmentsForSession } from "../../hooks/useFileAttachments";
 import { setChatDraftBoundary } from "../../lib/chat-draft-boundary";
 import { sameContent, useStableList } from "../../lib/stable-list";
-import { useTabScrollEdges } from "../../hooks/useTabScrollEdges";
+import { revealSelectedTab, useTabScrollEdges } from "../../hooks/useTabScrollEdges";
 import { useSidebarChromeClearanceRef } from "../../hooks/useSidebarChromeGeometry";
 import { apiErrorCode, apiErrorMessage, getApiBaseUrl, subscribeApiBaseUrl } from "../../lib/api-client";
 import type { components } from "../../../api/schema";
@@ -3339,7 +3339,9 @@ function ChatHeader({
 		scrollRef: tabsOverflowRef,
 		scrollToEnd: scrollTabsToEnd,
 	} = useTabScrollEdges([tabScrollWatch], {
-		onResize: () => tabsOverflowRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "auto" }),
+		// A narrower strip (the inspector opening, the window narrowing) must not
+		// leave the selected tab clipped past its edge.
+		onResize: () => revealSelectedTab(tabsOverflowRef.current),
 	});
 	const previousTabCountRef = useRef(orderedAuxiliaryTabs.length);
 	useEffect(() => {

@@ -8065,7 +8065,7 @@ describe("ChatWorkspace shell tabs", () => {
 		expect(onSelectChat).toHaveBeenCalledOnce();
 	});
 
-	it("reveals the selected Cloud chat tab when the header strip narrows", async () => {
+	it("reveals the selected Cloud chat tab when the header strip narrows, scrolling only the strip", async () => {
 		const observers = captureResizeObservers();
 		try {
 			render(<ChatWorkspace snapshot={idleSnapshot()} session={{ ...chatSession, cloud: { orgId: "org-1" } }} />);
@@ -8073,17 +8073,21 @@ describe("ChatWorkspace shell tabs", () => {
 			const strip = tab.closest<HTMLElement>("[data-tab-scroll-region]")!;
 			let width = 600;
 			Object.defineProperty(strip, "clientWidth", { configurable: true, get: () => width });
-			const reveal = vi.fn();
-			tab.scrollIntoView = reveal;
+			strip.getBoundingClientRect = () => ({ left: 0, right: width, top: 0, bottom: 36, width, height: 36, x: 0, y: 0, toJSON: () => ({}) });
+			tab.getBoundingClientRect = () => ({ left: 350, right: 450, top: 0, bottom: 36, width: 100, height: 36, x: 350, y: 0, toJSON: () => ({}) });
+			const scrollTo = vi.fn();
+			strip.scrollTo = scrollTo as typeof strip.scrollTo;
+			const pageReveal = vi.fn();
+			tab.scrollIntoView = pageReveal;
 			act(() => observers.resize(strip, width, 36));
 			// Flush the observer's deferred layout read before changing the width.
 			await act(async () => { await new Promise(requestAnimationFrame); });
-			// The selection effect can reveal on mount; the resize callback must not.
-			expect(reveal).not.toHaveBeenCalledWith({ block: "nearest", inline: "nearest", behavior: "auto" });
-			reveal.mockClear();
+			// A first size is not a resize.
+			expect(scrollTo).not.toHaveBeenCalled();
 			width = 300;
 			act(() => observers.resize(strip, width, 36));
-			await waitFor(() => expect(reveal).toHaveBeenCalledWith({ block: "nearest", inline: "nearest", behavior: "auto" }));
+			await waitFor(() => expect(scrollTo).toHaveBeenCalledWith({ left: 150, behavior: "auto" }));
+			expect(pageReveal).not.toHaveBeenCalledWith(expect.objectContaining({ behavior: "auto" }));
 		} finally {
 			observers.restore();
 		}

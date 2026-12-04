@@ -121,3 +121,19 @@ export function useTabScrollEdges(
 		updateEdges,
 	};
 }
+
+/**
+ * Scrolls a tab strip, and only the strip, so its selected tab is fully in
+ * view. Unlike scrollIntoView it never moves the page or panes around it.
+ */
+export function revealSelectedTab(region: HTMLElement | null, behavior: ScrollBehavior = "auto"): void {
+	const tab = region?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+	if (!region || !tab) return;
+	const regionRect = region.getBoundingClientRect();
+	const tabRect = tab.getBoundingClientRect();
+	let left = region.scrollLeft;
+	if (tabRect.left < regionRect.left) left -= regionRect.left - tabRect.left;
+	else if (tabRect.right > regionRect.right) left += tabRect.right - regionRect.right;
+	if (left === region.scrollLeft) return;
+	region.scrollTo({ left: Math.max(0, left), behavior });
+}

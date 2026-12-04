@@ -1,7 +1,7 @@
 import { act, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { useTabScrollEdges } from "./useTabScrollEdges";
+import { revealSelectedTab, useTabScrollEdges } from "./useTabScrollEdges";
 
 // The session tab strip mounts through a portal after its owner rendered, so
 // the hook must wire the wheel handler when the element appears, not only on
@@ -85,3 +85,41 @@ describe("useTabScrollEdges resize", () => {
 		}
 	});
 });
+
+describe("revealSelectedTab", () => {
+	const rect = (left: number, right: number) => ({ left, right, top: 0, bottom: 30, width: right - left, height: 30, x: left, y: 0, toJSON: () => ({}) });
+	const strip = (tabLeft: number, tabRight: number, scrollLeft = 0) => {
+		const region = document.createElement("div");
+		const tab = document.createElement("div");
+		tab.setAttribute("role", "tab");
+		tab.setAttribute("aria-selected", "true");
+		region.append(tab);
+		region.getBoundingClientRect = () => rect(0, 300);
+		tab.getBoundingClientRect = () => rect(tabLeft, tabRight);
+		region.scrollLeft = scrollLeft;
+		region.scrollTo = vi.fn() as typeof region.scrollTo;
+		tab.scrollIntoView = vi.fn();
+		return { region, tab };
+	};
+
+	it("scrolls the strip right to show a tab clipped past its end, never the page", () => {
+		const { region, tab } = strip(350, 450);
+		revealSelectedTab(region);
+		expect(region.scrollTo).toHaveBeenCalledWith({ left: 150, behavior: "auto" });
+		expect(tab.scrollIntoView).not.toHaveBeenCalled();
+	});
+
+	it("scrolls back left for a tab clipped before its start", () => {
+		const { region } = strip(-40, 60, 100);
+		revealSelectedTab(region, "smooth");
+		expect(region.scrollTo).toHaveBeenCalledWith({ left: 60, behavior: "smooth" });
+	});
+
+	it("leaves a strip alone when the tab is already in view, or there is none", () => {
+		const { region } = strip(20, 120);
+		revealSelectedTab(region);
+		expect(region.scrollTo).not.toHaveBeenCalled();
+		expect(() => revealSelectedTab(null)).not.toThrow();
+	});
+});
+
