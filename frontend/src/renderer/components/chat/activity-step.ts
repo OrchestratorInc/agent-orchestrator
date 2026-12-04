@@ -83,10 +83,13 @@ function describeActivityCommandStep(activity: ConversationActivity): CommandSte
 		// `for s in 1 2; do ao session get app-$s; done` names "app-$s", which no
 		// step acted on. Claude Code sends its own description of the call; that
 		// says what happened, so it names the row instead.
-		if (!isUnexpanded(step.target, command)) return withCommandTitle(step, command);
+		// What expands is read from the command as written: unwrapping `bash -lc "…"` also
+		// drops the outer quotes that expand `$s` before the script's own quotes apply.
+		const written = activity.detail?.rawCommand?.trim() || activity.detail?.command?.trim() || command;
+		if (!isUnexpanded(step.target, written)) return withCommandTitle(step, command);
 		const input = activity.detail?.input;
 		const description = isRecord(input) && typeof input.description === "string" ? input.description.trim() : "";
-		const named = description ? { done: description, live: description, icon: step.icon } : withoutUnexpandedTarget(step, command);
+		const named = description ? { done: description, live: description, icon: step.icon } : withoutUnexpandedTarget(step, written);
 		return withCommandTitle(named, command);
 	}
 

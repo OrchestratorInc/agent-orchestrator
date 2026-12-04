@@ -447,6 +447,19 @@ describe("activityCommandStep", () => {
 		);
 	});
 
+	it("reads what expands from the wrapped command, not the unwrapped one", () => {
+		const row = (rawCommand: string, description?: string) =>
+			text(activityCommandStep(commandActivity({ detail: { command: rawCommand, rawCommand, ...(description ? { input: { description } } : {}) } })), "done");
+		// The outer double quotes expand `$s` before the script's single quotes apply.
+		expect(row(`bash -lc "ao session get 'app-$s'"`)).toBe("Checked session");
+		expect(row(`bash -lc "ao session get 'app-$s'"`, "Check the app sessions")).toBe("Check the app sessions");
+		expect(row(`bash -lc "grep '$x' src"`, "Search for the pattern")).toBe("Search for the pattern");
+		// Escaped for the outer shell, the script's single quotes keep it literal.
+		expect(row(`bash -lc "ao session get 'app-\\$s'"`)).toBe("Checked session app-$s");
+		// A single-quoted script still has its own variable found inside it.
+		expect(row("/bin/zsh -lc 'for s in 1 2; do ao session get app-$s; done'")).toBe("Checked session");
+	});
+
 	it("keeps the command's own name when its target is literal", () => {
 		const input = { description: "Look up session 13" };
 		expect(text(activityCommandStep(commandActivity({ detail: { command: "ao session get agent-orchestrator-13", input } })), "done")).toBe(
