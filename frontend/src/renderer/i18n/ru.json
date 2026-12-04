@@ -843,7 +843,7 @@
 	"command.searching": "Поиск…",
 	"command.scopeFiles": "Файлы в {{session}}",
 	"command.scopeChats": "Все чаты",
-	"command.searchEverywherePlaceholder": "Поиск сессий, файлов, чатов и команд",
+	"command.searchEverywherePlaceholder": "Поиск сессий, чатов и команд",
 	"command.goToFile": "Перейти к файлу",
 	"command.navigate": "Перейти",
 	"command.back": "Назад",

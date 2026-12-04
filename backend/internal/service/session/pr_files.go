@@ -2,7 +2,6 @@ package session
 
 import (
 	"context"
-	"fmt"
 	"regexp"
 	"sort"
 	"strconv"
@@ -10,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
 
@@ -332,7 +332,7 @@ func (s *Service) prFileSource(ctx context.Context, id domain.SessionID, number 
 	}
 	prs, err := s.store.ListPRsBySession(ctx, id)
 	if err != nil {
-		return domain.SessionRecord{}, domain.PullRequest{}, fmt.Errorf("list PRs for files: %w", err)
+		return domain.SessionRecord{}, domain.PullRequest{}, errors.Errorf("list PRs for files: %w", err)
 	}
 	for _, pr := range prs {
 		if pr.Number != number || (sourceURL != "" && !strings.EqualFold(strings.TrimSpace(pr.URL), strings.TrimSpace(sourceURL))) {

@@ -1121,10 +1121,18 @@ export function displayGroups(
 	const searchGroups = groupCommands(searched, t, searchGroupRows);
 	// Keep matches under their category headings (Cursor-style), including while typing.
 	if (!query.trim()) return [...groupCommands(capBlankGroups(visibleForQuery(local, query)), t), ...searchGroups];
-	// A search lists actions and general commands first, then sessions, then
-	// projects and PRs. The palette highlights the best match wherever it sits.
+	// Rank local groups by their strongest selectable match so the selected row
+	// sits at the top of the list; ties follow SEARCH_GROUP_ORDER.
 	const groups = groupCommands(visibleForQuery(local, query), t)
-		.sort((a, b) => searchGroupRank(a.id) - searchGroupRank(b.id));
+		.map((group) => {
+			const ranked = group.items
+				.map((item, index) => ({ item, index, score: matchScore(query, item) }))
+				.sort((a, b) => Number(Boolean(a.item.disabled)) - Number(Boolean(b.item.disabled)) || b.score - a.score || a.index - b.index);
+			const topScore = ranked[0] && !ranked[0].item.disabled ? ranked[0].score : 0;
+			return { group: { ...group, items: ranked.map((entry) => entry.item) }, topScore };
+		})
+		.sort((a, b) => b.topScore - a.topScore || searchGroupRank(a.group.id) - searchGroupRank(b.group.id))
+		.map((entry) => entry.group);
 	return [...groups, ...searchGroups];
 }
 
