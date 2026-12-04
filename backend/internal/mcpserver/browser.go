@@ -23,8 +23,11 @@ const (
 	browserRunMCPTimeout     = 10 * time.Minute
 
 	browserCapabilityHeader = "X-AO-Browser-Capability"
-	browserUntrustedBegin   = "<<<BEGIN UNTRUSTED EXTERNAL CONTENT>>>"
-	browserUntrustedEnd     = "<<<END UNTRUSTED EXTERNAL CONTENT>>>"
+	// browserEntryHeader tells the daemon a command came from MCP rather than
+	// the CLI, for usage counts only.
+	browserEntryHeader    = "X-AO-Browser-Entry"
+	browserUntrustedBegin = "<<<BEGIN UNTRUSTED EXTERNAL CONTENT>>>"
+	browserUntrustedEnd   = "<<<END UNTRUSTED EXTERNAL CONTENT>>>"
 )
 
 var allowedBrowserImageMIMEs = map[string]bool{
@@ -197,7 +200,7 @@ func (s *server) callBrowserRun(ctx context.Context, raw json.RawMessage) map[st
 	var err error
 	if bd, ok := s.daemon.(BrowserDaemon); ok {
 		err = bd.PostJSONWithOptions(ctx, "browser/commands", req, &resp, DaemonRequestOptions{
-			Headers: map[string]string{browserCapabilityHeader: capability},
+			Headers: map[string]string{browserCapabilityHeader: capability, browserEntryHeader: "mcp"},
 			Timeout: browserRunMCPTimeout,
 		})
 	} else {

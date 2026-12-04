@@ -127,6 +127,22 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 		"kind":                 {},
 		"harness":              {},
 	},
+	// Browser commands and browser_run scripts per session and mode: counts,
+	// duration bands, closed error groups and approvals inside runs. Never a
+	// URL, script, selector, typed text or error message.
+	"ao.usage.browser_runs": {
+		"project_telemetry_id": {}, "session_telemetry_id": {}, "kind": {}, "harness": {},
+		"mode": {}, "engine_available": {},
+		"runs": {}, "ok": {}, "failed": {}, "cancelled": {}, "entry_mcp": {}, "entry_cli": {},
+		"duration_lt_1s": {}, "duration_lt_5s": {}, "duration_lt_30s": {}, "duration_lt_2m": {}, "duration_ge_2m": {},
+		"truncated": {}, "images": {},
+		"error_engine_unavailable": {}, "error_timeout": {}, "error_script": {}, "error_sandbox": {},
+		"error_approval_denied": {}, "error_approval_timeout": {}, "error_element": {}, "error_navigation": {},
+		"error_target": {}, "error_secret": {}, "error_cancelled": {}, "error_invalid_argument": {}, "error_other": {},
+		"checks_dom": {}, "checks_dialog": {}, "checks_script": {}, "checks_vault": {}, "prompts": {},
+		"approvals_allow_once": {}, "approvals_allow_site": {}, "approvals_site_allowed": {},
+		"approvals_denied": {}, "approvals_timeout": {}, "approvals_cancelled": {},
+	},
 	// Historical backfill is grouped; new outcomes are one per PR with detail.
 	"ao.usage.worker_pr_associated": {
 		"project_telemetry_id": {},
