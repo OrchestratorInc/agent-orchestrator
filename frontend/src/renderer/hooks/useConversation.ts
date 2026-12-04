@@ -340,6 +340,7 @@ function claimConversationDispatch(
 	operation: ConversationDispatchOperation,
 	sourceTurnId?: string,
 ): boolean {
+	settleAcceptedSendsWithDroppedConversation(queryClient);
 	const current =
 		queryClient.getQueryData<ConversationDispatchTrackingBySession>(
 			conversationDispatchTrackingQueryKey,
