@@ -3008,8 +3008,9 @@ export const ChatComposer = memo(function ChatComposer({
 						{translateDraft(attachmentError)}
 					</p>
 				) : null}
-				{commandError && attachmentError !== commandError ? <p className="px-1.5 text-xs text-error" role="alert">{translateDraft(commandError)}</p> : null}
-				{commandError ? <CloudErrorDetails className="px-1.5" detail={commandErrorDetail} /> : null}
+				{/* One alert at a time: commandError is the last fallback of attachmentError,
+				    and its raw details fold under it only while it is the one shown. */}
+				{commandError && attachmentError === commandError ? <CloudErrorDetails className="px-1.5" detail={commandErrorDetail} /> : null}
 				{canAbandonUncertainSteer ? (
 					<div className="px-1.5">
 						<Button

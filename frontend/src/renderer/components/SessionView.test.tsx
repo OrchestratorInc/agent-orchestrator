@@ -754,14 +754,23 @@ vi.mock("./SessionFileWorkspace", () => ({
 		);
 	},
 }));
-const cloudFileSave = vi.hoisted(() => vi.fn(async (): Promise<true | CloudErrorCopy> => true));
+const cloudFileSave = vi.hoisted(() => vi.fn(async (_path?: string): Promise<true | CloudErrorCopy> => true));
 const snapshotFileSave = vi.hoisted(() => vi.fn(async (): Promise<true | CloudErrorCopy> => ({ summary: "Read-only snapshot", retryable: false })));
 vi.mock("./CloudWorkspaceDiff", () => ({
 	CloudFileContentPane: ({ annotationRange, commitSha, fileKey, initialMode, path, scope, source, onDirtyChange, onSaveReady }: { fileKey?: string; annotationRange?: { line: number; endLine: number; lines: Array<{ newNo: number | null }> }; commitSha?: string; initialMode?: string; path: string; scope?: string; source?: { kind: string; view?: { prNumber?: number }; commitShas?: string[] }; onDirtyChange?: (path: string, dirty: boolean) => void; onSaveReady?: (path: string, save: (() => Promise<true | CloudErrorCopy>) | null) => void }) => {
 		const tabKey = fileKey ?? path;
 		const [dirty, setDirty] = useState(false);
 		const save = source?.kind === "snapshot" ? snapshotFileSave : cloudFileSave;
-		useEffect(() => { onSaveReady?.(tabKey, save); return () => onSaveReady?.(tabKey, null); }, [onSaveReady, tabKey, save]);
+		useEffect(() => {
+			// Like the real pane: a successful save leaves the file clean.
+			const saveFile = async () => {
+				const saved = await save(tabKey);
+				if (saved === true) setDirty(false);
+				return saved;
+			};
+			onSaveReady?.(tabKey, saveFile);
+			return () => onSaveReady?.(tabKey, null);
+		}, [onSaveReady, tabKey, save]);
 		useEffect(() => { onDirtyChange?.(tabKey, dirty); }, [onDirtyChange, tabKey, dirty]);
 		useEffect(() => () => onDirtyChange?.(tabKey, false), [onDirtyChange, tabKey]);
 		return <><div data-commit={commitSha ?? ""} data-mode={initialMode} data-range={annotationRange ? `${annotationRange.line}-${annotationRange.endLine}:${annotationRange.lines.map((row) => row.newNo).join(",")}` : ""} data-scope={scope ?? ""} data-source={source ? `${source.kind}:${source.view?.prNumber ?? ""}:${source.commitShas?.join(",") ?? ""}` : ""} data-testid="cloud-file-workspace">{path}</div><button onClick={() => setDirty(true)} type="button">edit cloud file</button></>;
@@ -7045,6 +7054,35 @@ describe("SessionView", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 		await expect(blocked).resolves.toBe(true);
 		expect(screen.getByTestId("cloud-file-workspace")).toBeInTheDocument();
+	});
+
+	it("retries Save all after a partial failure without saving the already-saved file again", async () => {
+		cloudFileSave.mockReset();
+		cloudFileSave.mockImplementation(async (path?: string) => (path?.includes("other") && cloudFileSave.mock.calls.filter(([called]) => called === path).length === 1
+			? { summary: "Could not save. The file changed.", retryable: false }
+			: true));
+		workerSession("sess-1").cloud = { orgId: "cloud-org", sandboxProvider: "docker" };
+		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		render(<SessionView sessionId="sess-1" />);
+		fireEvent.click(screen.getByRole("button", { name: "open files" }));
+		fireEvent.click(screen.getByRole("button", { name: "open cloud file" }));
+		fireEvent.click(screen.getAllByRole("button", { name: "edit cloud file" })[0]);
+		fireEvent.click(screen.getByRole("button", { name: "open other cloud file" }));
+		fireEvent.click(screen.getAllByRole("button", { name: "edit cloud file" })[1]);
+		let blocked!: Promise<boolean>;
+		act(() => { blocked = Promise.resolve(routeBlockerState.files!.shouldBlockFn(leaving)); });
+		expect(await screen.findByRole("dialog", { name: "Save changes before leaving?" })).toHaveTextContent("2 files have unsaved changes.");
+		fireEvent.click(screen.getByRole("button", { name: "Save all" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("Could not save.");
+		const savedPaths = () => cloudFileSave.mock.calls.map(([path]) => path);
+		expect(savedPaths()).toHaveLength(2);
+		const [first, second] = savedPaths();
+		fireEvent.click(screen.getByRole("button", { name: "Save all" }));
+		await expect(blocked).resolves.toBe(false);
+		// The first file saved once; only the one that failed was tried again.
+		expect(savedPaths()).toEqual([first, second, second]);
+		cloudFileSave.mockReset();
+		cloudFileSave.mockResolvedValue(true);
 	});
 
 	it("does not ask for navigation that stays on the session, or with no edits", async () => {

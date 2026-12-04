@@ -1602,14 +1602,17 @@ describe("send keys", () => {
 		expect(field).not.toHaveFocus();
 	});
 
-	it("keeps a structured Cloud failure visible beside a local send failure", async () => {
+	it("shows one alert: a newer local send failure takes the Cloud failure's place, details included", async () => {
 		const send = vi.fn().mockRejectedValue(new Error("local send failed"));
 		const { field } = renderComposer({ onSend: send, commandError: "Cloud failed", commandErrorDetail: "raw request: req-1" });
+		expect(screen.getByText("Cloud failed")).toBeInTheDocument();
+		expect(screen.getByText("raw request: req-1")).toBeInTheDocument();
 		await typeInComposer(field, "hello");
 		fireEvent.keyDown(field, { key: "Enter" });
 		await waitFor(() => expect(send).toHaveBeenCalled());
-		expect(screen.getByText("Cloud failed")).toBeInTheDocument();
-		expect(screen.getByText("raw request: req-1")).toBeInTheDocument();
+		await waitFor(() => expect(screen.queryByText("Cloud failed")).not.toBeInTheDocument());
+		expect(screen.queryByText("raw request: req-1")).not.toBeInTheDocument();
+		expect(screen.getAllByRole("alert")).toHaveLength(1);
 	});
 
 	it("hides the drawn placeholder while describing the editor", () => {

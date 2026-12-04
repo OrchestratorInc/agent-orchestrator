@@ -90,6 +90,9 @@ export function CloudFileContentPane({
 	const save = useCallback(() => {
 		// A close requested mid-save answers with that save's outcome instead of a second write.
 		if (inFlightSaveRef.current) return inFlightSaveRef.current;
+		// Nothing to write: a file already saved (or never edited) must not be
+		// written again with an empty draft and a stale fingerprint.
+		if (!hasUnsavedChanges) return Promise.resolve(true as const);
 		if (readOnly || !path || !detail || !draftBaseline?.fileFingerprint || saveError?.needsRefresh) return Promise.resolve(saveError ?? { summary: t("files.saveUnavailable"), retryable: false });
 		const expectedFileFingerprint = draftBaseline.fileFingerprint;
 		const run = (async (): Promise<true | CloudErrorCopy> => {
@@ -98,7 +101,7 @@ export function CloudFileContentPane({
 				const result = await client.updateWorkspaceReviewFile(orgId, sessionId, { path, content: draft, expectedFileFingerprint });
 				queryClient.setQueryData(cloudWorkspaceReviewFileQueryOptions({ client, baseUrl, orgId, sessionId, path, scope, commitSha: fileCommitSha, view }).queryKey, { ...detail, ...result });
 				await queryClient.invalidateQueries({ queryKey: cloudWorkspaceReviewQueryKey(baseUrl, orgId, sessionId) });
-				setEditing(false); setDraft("");
+				setEditing(false); setDraft(""); setDraftBaseline(undefined);
 				return true;
 			} catch (error) {
 				const reason = { ...describeCloudError(error, t, t("files.saveError")), needsRefresh: error instanceof CloudCpError && error.code === "WORKSPACE_FILE_STALE" };
@@ -109,7 +112,7 @@ export function CloudFileContentPane({
 		})();
 		inFlightSaveRef.current = run;
 		return run;
-	}, [baseUrl, client, detail, draft, draftBaseline, fileCommitSha, orgId, path, queryClient, readOnly, saveError, scope, sessionId, t, view]);
+	}, [baseUrl, client, detail, draft, draftBaseline, fileCommitSha, hasUnsavedChanges, orgId, path, queryClient, readOnly, saveError, scope, sessionId, t, view]);
 	useEffect(() => {
 		onSaveReady?.(save);
 		return () => onSaveReady?.(null);

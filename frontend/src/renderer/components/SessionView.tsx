@@ -3989,6 +3989,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 					const request = pendingFileClose;
 					const paths = request.kind === "close" ? [request.path] : request.paths;
 					for (const path of paths) {
+						// A retry after a partial failure skips the files that already saved.
+						if (request.kind !== "close" && !cloudDirtyPathsRef.current.includes(path)) continue;
 						const saved = await fileSavesRef.current.get(`${uiSessionId}:${path}`)?.();
 						if (saved !== true) return saved ?? { summary: t("files.saveUnavailable"), retryable: false };
 						setCenterFileDirty(path, false);

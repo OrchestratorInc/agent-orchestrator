@@ -57,6 +57,18 @@ describe("useTabListTabStop", () => {
 		await waitFor(() => expect(owner).toHaveAttribute("aria-owns", `${tabs[0].id} ${tabs[1].id}`));
 	});
 
+	it("keeps one ownership observer across renders of the same list", () => {
+		const observe = vi.spyOn(MutationObserver.prototype, "observe");
+		const disconnect = vi.spyOn(MutationObserver.prototype, "disconnect");
+		const { rerender, unmount } = render(<OwnedTabs keys={["a", "b"]} />);
+		rerender(<OwnedTabs keys={["a", "b", "c"]} />);
+		rerender(<OwnedTabs keys={["c"]} />);
+		expect(observe).toHaveBeenCalledTimes(1);
+		expect(disconnect).not.toHaveBeenCalled();
+		unmount();
+		expect(disconnect).toHaveBeenCalledTimes(1);
+	});
+
 	it("makes the first tab tabbable when none is active", () => {
 		const { container } = render(<Tabs active={null} />);
 		const stops = tabStops(container);

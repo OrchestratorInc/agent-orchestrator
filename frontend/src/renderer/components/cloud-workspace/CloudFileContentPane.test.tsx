@@ -235,6 +235,21 @@ describe("CloudFileContentPane", () => {
 		expect(updateWorkspaceReviewFile).toHaveBeenCalledTimes(1);
 	});
 
+	it("answers a save after a successful one without writing again", async () => {
+		const file = { ...detail, path: "a.ts" };
+		const updateWorkspaceReviewFile = vi.fn().mockResolvedValue({ ...file, content: "# Hello changed", fileFingerprint: "fp-2" });
+		const client = { getWorkspaceReviewFile: vi.fn().mockResolvedValue(file), updateWorkspaceReviewFile } as unknown as CloudCpClient;
+		let save: (() => Promise<true | CloudErrorCopy>) | null = null;
+		renderPane(client, { path: "a.ts", initialMode: "file", initialEditing: true, onSaveReady: (next) => { save = next; } });
+		await userEvent.type(await screen.findByRole("textbox", { name: "editor" }), " changed");
+		await act(async () => { await expect(save!()).resolves.toBe(true); });
+		expect(updateWorkspaceReviewFile).toHaveBeenCalledTimes(1);
+		// A retried "Save all" asks again: the saved file has nothing left to write,
+		// and must not be written with an empty draft and its old fingerprint.
+		await act(async () => { await expect(save!()).resolves.toBe(true); });
+		expect(updateWorkspaceReviewFile).toHaveBeenCalledTimes(1);
+	});
+
 	it.each([false, true])("refreshes a conflict fingerprint without losing the draft (initialEditing=%s)", async (initialEditing) => {
 		const updateWorkspaceReviewFile = vi.fn().mockRejectedValue(new CloudCpError("fingerprint mismatch", { status: 409, code: "WORKSPACE_FILE_STALE" }));
 		const getWorkspaceReviewFile = vi.fn().mockResolvedValueOnce(detail).mockResolvedValue({ ...detail, content: "# External", fileFingerprint: "fp-2" });
