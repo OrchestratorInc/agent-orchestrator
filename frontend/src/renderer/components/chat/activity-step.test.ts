@@ -341,6 +341,20 @@ describe("Orchestrator CLI", () => {
 		expect(describeCommandStep('cp "$SRC" "$DEST"').targetTitle).toBeUndefined();
 		expect(done('mv "$a" "$b"')).toBe("Moved");
 		expect(done('rm "$a" b.txt')).toBe("Deleted 2 items");
+		// The fallback keeps the step's own verb: a new branch is not a switch.
+		expect(done('git checkout -b "$B"')).toBe("Created branch");
+		expect(live('git switch -c "$B"')).toBe("Creating branch");
+		expect(done('git checkout -B "$B" origin/main')).toBe("Created branch");
+		// No label ends waiting for a target.
+		expect(done('echo x >> "$LOG"')).toBe("Appended to file");
+		expect(live('git checkout "$BRANCH"')).toBe("Switching branch");
+		expect(live('chmod +x "$f"')).toBe("Changing permissions");
+		expect(live('which "$BIN"')).toBe("Checking for a command");
+		// A variable in an assignment in front of the program leaves the program named.
+		expect(done('FOO=$BAR grep "$P" src')).toBe("Searched files");
+		expect(done("FOO=$BAR cat src/$f")).toBe("Read file");
+		expect(done("A=$B ls $DIR")).toBe("Listed files");
+		expect(done("PORT=$PORT ao preview http://localhost:$PORT")).toBe("Previewed the page");
 		// Inside a `bash -c` script the script is what gets named again.
 		expect(done("bash -lc 'grep \"$PATTERN\" src'")).toBe("Searched files");
 		expect(done("bash -lc \"grep '\\$x' src\"")).toBe("Searched for $x");

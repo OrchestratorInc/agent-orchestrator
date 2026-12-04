@@ -325,9 +325,13 @@ function withoutUnexpandedTarget(step: CommandStep, command: string): CommandSte
 	// `bash -lc 'grep "$PATTERN" src'`: the variable is in the script, so that is what is named again.
 	const inline = inlineScript(command);
 	if (inline !== undefined && !expandsInShell(command)) return withoutUnexpandedTarget(step, inline);
-	const blank = namedCommandStep(command.replace(SHELL_TOKENS, (word) => (OPERATORS.has(word) || !expandsInShell(word) ? word : '""')));
-	// The same kind of step, now naming nothing the shell had yet to expand.
-	if (blank.icon === step.icon && !isUnexpanded(blank.target, command)) {
+	// `FOO=$BAR grep …` keeps `FOO=` so the assignment is still skipped, not read as the program.
+	const blankWord = (word: string) => /^[A-Za-z_][A-Za-z0-9_]*=/.exec(word)?.[0].concat('""') ?? '""';
+	const blank = namedCommandStep(command.replace(SHELL_TOKENS, (word) => (OPERATORS.has(word) || !expandsInShell(word) ? word : blankWord(word))));
+	// The same step, now naming nothing the shell had yet to expand. Every git step
+	// shares an icon, so the verb is compared: `git checkout -b ""` reads as a switch.
+	const verb = (each: CommandStep) => each.done.split(" ")[0];
+	if (verb(blank) === verb(step) && blank.icon === step.icon && !isUnexpanded(blank.target, command)) {
 		// `cp "$a" "$b"` leaves " → " and `rm "$a" b.txt` ", b.txt": a target with an empty side names nothing whole.
 		const whole = (text: string | undefined) => !text || text.split(/ → |, /).every((part) => part.trim() !== "");
 		return blank.target && whole(blank.target) && whole(blank.targetTitle) ? blank : untargeted(blank);
@@ -335,10 +339,31 @@ function withoutUnexpandedTarget(step: CommandStep, command: string): CommandSte
 	return untargeted(step);
 }
 
+/** A step with its target dropped, worded so it does not end waiting for one. */
 function untargeted(step: CommandStep): CommandStep {
 	const { target: _target, targetTitle: _title, ...rest } = step;
-	return rest;
+	const label = NO_TARGET_LABELS[rest.done];
+	return label ? { ...rest, done: label[0], live: label[1] } : rest;
 }
+
+/** Labels that name a target ("Appended to", "Read") and their wording without one. */
+const NO_TARGET_LABELS: Partial<Record<string, [done: string, live: string]>> = {
+	"Appended to": ["Appended to file", "Appending to file"],
+	Wrote: ["Wrote file", "Writing file"],
+	Edited: ["Edited file", "Editing file"],
+	Read: ["Read file", "Reading file"],
+	Listed: ["Listed files", "Listing files"],
+	"Searched for": ["Searched files", "Searching files"],
+	"Searched the web for": ["Searched the web", "Searching the web"],
+	"Looked for": ["Looked for a file", "Looking for a file"],
+	"Checked for": ["Checked for a command", "Checking for a command"],
+	"Changed permissions on": ["Changed permissions", "Changing permissions"],
+	"Switched to": ["Switched branch", "Switching branch"],
+	Previewed: ["Previewed the page", "Previewing the page"],
+	Opened: ["Opened a page", "Opening a page"],
+	Started: ["Started a session", "Starting a session"],
+	Ran: ["Ran command", "Running command"],
+};
 
 /** Whether the shell expands something in this text: not inside single quotes, not escaped. */
 function expandsInShell(text: string): boolean {
