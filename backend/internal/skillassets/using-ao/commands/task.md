@@ -97,8 +97,8 @@ keep polling until the task is `done`, `failed` or `needs_input`, or the timeout
 started (such as a long shell command) still runs reads `running`, with a reason
 naming that task, until the task ends. A background task started once a later
 turn of the session began running belongs to that turn and doesn't hold the
-earlier task; for a task sent to an orchestrator every background task counts,
-since its later turns may answer its workers' reports. Exit codes in this mode:
+earlier task; for a task that started workers every background task counts,
+since its later turns may answer those workers' reports. Exit codes in this mode:
 
 | Code | Meaning |
 |---|---|

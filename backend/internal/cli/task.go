@@ -1753,9 +1753,9 @@ func (c *commandContext) fetchTaskConversation(ctx context.Context, id taskID) (
 // run one at a time, so a later turn starts only once turnID's own turn has
 // ended, and a job that turn started (even after the later turn was queued)
 // started before it. While the later turn is still queued nothing after
-// turnID has run, so every background task counts and this is zero. An
-// orchestrator task's own report-answer turns come after its turn too, so
-// for one (withWorkers) every background task counts as well.
+// turnID has run, so every background task counts and this is zero. A task
+// whose turn started workers (withWorkers) has its own report-answer turns
+// after that turn too, so for one every background task counts as well.
 func (conv *taskConversation) laterWorkAt(turnID string, withWorkers bool) time.Time {
 	if conv == nil || withWorkers {
 		return time.Time{}
