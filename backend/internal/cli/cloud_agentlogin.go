@@ -15,11 +15,11 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
 // The agent logins `ao cloud agent connect` runs, the same ones the app runs
@@ -36,7 +36,7 @@ const (
 )
 
 // claudeOAuthTokenURL is a variable so tests can point it at a fake.
-var claudeOAuthTokenURL = "https://platform.claude.com/v1/oauth/token"
+var claudeOAuthTokenURL = "https://platform.claude.com/v1/oauth/token" // #nosec G101 -- a public endpoint, not a credential.
 
 func base64URL(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 
@@ -76,7 +76,12 @@ func (cc *cloudCLI) claudeBrowserLogin(ctx context.Context, status io.Writer, ti
 	if err != nil {
 		return "", fmt.Errorf("start the local sign-in callback: %w", err)
 	}
-	port := listener.Addr().(*net.TCPAddr).Port
+	addr, ok := listener.Addr().(*net.TCPAddr)
+	if !ok {
+		_ = listener.Close()
+		return "", errors.New("the local sign-in callback has no TCP port")
+	}
+	port := addr.Port
 	// Bound to 127.0.0.1 but advertised as localhost, as the Claude CLI and
 	// the app do: both loopback forms are registered for this client.
 	redirectURI := fmt.Sprintf("http://localhost:%d/callback", port)
@@ -104,7 +109,7 @@ func (cc *cloudCLI) claudeBrowserLogin(ctx context.Context, status io.Writer, ti
 		q := r.URL.Query()
 		if e := q.Get("error"); e != "" {
 			page(w, http.StatusBadRequest, "Sign-in failed. You can close this tab.")
-			finish(result{err: fmt.Errorf("Anthropic sign-in failed: %s", or(q.Get("error_description"), e))})
+			finish(result{err: fmt.Errorf("the Anthropic sign-in failed: %s", or(q.Get("error_description"), e))})
 			return
 		}
 		if q.Get("code") == "" || q.Get("state") != state {
@@ -167,17 +172,17 @@ func exchangeClaudeCode(ctx context.Context, code, redirectURI, verifier, state 
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	res, err := client.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("Anthropic token exchange: %w", err)
+		return "", fmt.Errorf("the Anthropic token exchange: %w", err)
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("Anthropic token exchange failed (HTTP %d)", res.StatusCode)
+		return "", fmt.Errorf("the Anthropic token exchange failed (HTTP %d)", res.StatusCode)
 	}
 	var tokens struct {
 		AccessToken string `json:"access_token"`
 	}
 	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&tokens); err != nil || !claudeSetupTokenPattern.MatchString(tokens.AccessToken) {
-		return "", errors.New("Anthropic did not return a valid setup token")
+		return "", errors.New("no valid setup token came back from Anthropic")
 	}
 	return tokens.AccessToken, nil
 }
@@ -188,7 +193,7 @@ func exchangeClaudeCode(ctx context.Context, code, redirectURI, verifier, state 
 func (cc *cloudCLI) codexLogin(ctx context.Context, status io.Writer, timeout time.Duration) (string, error) {
 	binary, err := cc.ctx.deps.ResolveAgentBinary(ctx, "codex")
 	if err != nil || binary == "" {
-		return "", needsUser(errors.New("Codex is not installed; install the Codex CLI, or pipe an API key with --secret -"))
+		return "", needsUser(errors.New("the Codex CLI is not installed; install it, or pipe an API key with --secret -"))
 	}
 	cfg, err := config.Load()
 	if err != nil {
@@ -223,7 +228,7 @@ func (cc *cloudCLI) codexLogin(ctx context.Context, status io.Writer, timeout ti
 	if _, err := fmt.Fprintln(status, "Sign in with ChatGPT in the browser Codex opens."); err != nil {
 		return "", err
 	}
-	login := exec.CommandContext(runCtx, binary, "-c", `cli_auth_credentials_store="file"`, "login") // #nosec G204 -- the resolved Codex binary with fixed arguments.
+	login := aoprocess.CommandContext(runCtx, binary, "-c", `cli_auth_credentials_store="file"`, "login") // #nosec G204 -- the resolved Codex binary with fixed arguments.
 	login.Env = append(os.Environ(), "CODEX_HOME="+home)
 	login.Stdout, login.Stderr = status, status
 	if err := login.Start(); err != nil {
@@ -242,7 +247,7 @@ func (cc *cloudCLI) codexLogin(ctx context.Context, status io.Writer, timeout ti
 			if runCtx.Err() != nil && ctx.Err() == nil {
 				return "", needsUser(fmt.Errorf("the Codex sign-in was not finished within %s", timeout))
 			}
-			return "", errors.New("Codex sign-in did not complete")
+			return "", errors.New("the Codex sign-in did not complete")
 		case <-time.After(time.Second):
 			if secret := read(); secret != "" {
 				cancel()

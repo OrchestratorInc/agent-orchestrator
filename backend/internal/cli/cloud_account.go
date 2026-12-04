@@ -306,7 +306,7 @@ func (cc *cloudCLI) agentConnectCommand() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				secret, credentialType = token, "oauth_token"
+				secret, credentialType = token, "oauth_token" // #nosec G101 -- a credential type name, not a credential.
 			case agent == "codex":
 				if currentClientContext() != "interactive" {
 					return needsUser(errors.New("signing in with ChatGPT needs a browser on this machine; run it at a terminal, or pipe an API key with --secret -"))
@@ -399,7 +399,7 @@ func (cc *cloudCLI) uploadAgentCredential(cmd *cobra.Command, agent, account, na
 		return err
 	}
 	if state == "invalid" {
-		return fmt.Errorf("Orchestrator Cloud could not use that %s login; check it and connect again", agent)
+		return fmt.Errorf("the %s login was refused by Orchestrator Cloud; check it and connect again", agent)
 	}
 	return nil
 }
@@ -862,7 +862,7 @@ func writeBilling(out io.Writer, billing map[string]any) error {
 
 // CLI sign-ins ---------------------------------------------------------------------
 
-func (cc *cloudCLI) signinsCommand() *cobra.Command {
+func (cc *cloudCLI) cliSessionsCommand() *cobra.Command {
 	ls := &cobra.Command{
 		Use:   "ls",
 		Short: "List your CLI sign-ins",
@@ -900,7 +900,7 @@ func (cc *cloudCLI) signinsCommand() *cobra.Command {
 		Args:  usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !uuidText.MatchString(args[0]) {
-				return usageError{fmt.Errorf("%q is not a sign-in id; see `ao cloud signins ls`", args[0])}
+				return usageError{fmt.Errorf("%q is not a sign-in id; see `ao cloud cli-sessions ls`", args[0])}
 			}
 			if err := cc.do(cmd.Context(), http.MethodDelete, "/api/cloud/v1/me/cli-sessions/"+strings.ToLower(args[0]), nil, nil); err != nil {
 				return err
@@ -911,5 +911,5 @@ func (cc *cloudCLI) signinsCommand() *cobra.Command {
 			})
 		},
 	}
-	return groupCommand("signins", "Your CLI sign-ins on every machine", "", ls, revoke)
+	return groupCommand("cli-sessions", "Your CLI sign-ins on every machine", "", ls, revoke)
 }

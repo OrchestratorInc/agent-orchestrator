@@ -259,7 +259,7 @@ func (cc *cloudCLI) projectCreateCommand() *cobra.Command {
 			var res struct {
 				Project map[string]any `json:"project"`
 			}
-			if err := cc.do(ctx, http.MethodPost, path, body, &res); err != nil {
+			if err := cc.doKey(ctx, http.MethodPost, path, idempotencyKeyOrNew(""), body, &res); err != nil {
 				return err
 			}
 			var p cloudProject
@@ -633,7 +633,7 @@ func (cc *cloudCLI) changeEnvironment(cmd *cobra.Command, projectRef string, cha
 	vars := map[string]string{}
 	for _, v := range env.Variables {
 		if v.Value == nil {
-			return errors.New("Orchestrator Cloud did not return the current values, so they cannot be kept; nothing changed")
+			return errors.New("the current values did not come back from Orchestrator Cloud, so they cannot be kept; nothing changed")
 		}
 		vars[v.Name] = *v.Value
 	}
@@ -714,7 +714,7 @@ func (cc *cloudCLI) projectSetupCommand() *cobra.Command {
 		Args: usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			config := map[string]any{}
-			collect := func(key string, steps []string, file string, clear bool) error {
+			collect := func(key string, steps []string, file string, clearAll bool) error {
 				if file != "" {
 					text, err := readFileArg(cmd, file)
 					if err != nil {
@@ -726,10 +726,10 @@ func (cc *cloudCLI) projectSetupCommand() *cobra.Command {
 						}
 					}
 				}
-				if clear && len(steps) > 0 {
+				if clearAll && len(steps) > 0 {
 					return usageError{fmt.Errorf("--clear-%s cannot be combined with new commands", map[string]string{"postCreate": "setup", "preRemove": "cleanup"}[key])}
 				}
-				if clear || len(steps) > 0 {
+				if clearAll || len(steps) > 0 {
 					if steps == nil {
 						steps = []string{}
 					}

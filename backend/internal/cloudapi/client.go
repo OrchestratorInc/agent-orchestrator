@@ -223,7 +223,7 @@ func fillPath(template string, params []string) (string, error) {
 // artifact file's short-lived prefix) into w. The path is the credential, so
 // no bearer token is sent.
 func (c *Client) Download(ctx context.Context, path string, w io.Writer) (int64, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(c.BaseURL, "/")+path, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(c.BaseURL, "/")+path, http.NoBody)
 	if err != nil {
 		return 0, err
 	}

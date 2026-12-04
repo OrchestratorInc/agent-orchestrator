@@ -632,16 +632,16 @@ func TestCloudArtifactCommands(t *testing.T) {
 	}
 }
 
-func TestCloudSigninsCommands(t *testing.T) {
+func TestCloudCLISessionsCommands(t *testing.T) {
 	f := signedIn(t)
 	f.json("GET /api/cloud/v1/me/cli-sessions", 200, map[string]any{"sessions": []any{map[string]any{"id": "66666666-6666-4666-8666-666666666666", "deviceName": "laptop", "clientVersion": "dev", "createdAt": "2026-12-05T10:00:00Z", "current": true}}})
 	f.route("DELETE /api/cloud/v1/me/cli-sessions/66666666-6666-4666-8666-666666666666", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
-	out, _, err := runCloud(t, "cloud", "signins", "ls")
+	out, _, err := runCloud(t, "cloud", "cli-sessions", "ls")
 	if err != nil {
 		t.Fatal(err)
 	}
 	wantOutput(t, out, "laptop", "*")
-	if _, _, err := runCloud(t, "cloud", "signins", "revoke", "66666666-6666-4666-8666-666666666666"); err != nil {
+	if _, _, err := runCloud(t, "cloud", "cli-sessions", "revoke", "66666666-6666-4666-8666-666666666666"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -696,5 +696,29 @@ func TestCloudWaitHonoursTheTimeout(t *testing.T) {
 	}
 	if waited := clock.now.Sub(start); waited < 30*time.Second || waited > 40*time.Second {
 		t.Fatalf("waited %s", waited)
+	}
+}
+
+// A missing --harness or prompt is a usage error (exit 2), like every other
+// wrong flag.
+func TestCloudAgentSpawnUsageErrorsExit2(t *testing.T) {
+	signedIn(t)
+	for _, args := range [][]string{{"hello"}, {"--harness", "codex"}} {
+		if _, _, err := runCloud(t, append([]string{"cloud", "agent", "spawn"}, args...)...); ExitCode(err) != 2 {
+			t.Errorf("agent spawn %v: exit %d (%v), want 2", args, ExitCode(err), err)
+		}
+	}
+}
+
+// Creates AO Cloud deduplicates carry an Idempotency-Key, as the contract
+// requires.
+func TestCloudCreatesSendAnIdempotencyKey(t *testing.T) {
+	f := signedIn(t)
+	f.json("POST "+orgBase+"/projects/standalone", 201, map[string]any{"project": projectJSON()})
+	if _, _, err := runCloud(t, "cloud", "project", "create", "--standalone", "--name", "Notes"); err != nil {
+		t.Fatal(err)
+	}
+	if f.last("POST", orgBase+"/projects/standalone").Header.Get("Idempotency-Key") == "" {
+		t.Fatal("createStandaloneProject sent no Idempotency-Key")
 	}
 }

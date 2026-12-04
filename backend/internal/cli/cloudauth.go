@@ -418,7 +418,7 @@ const (
 	serviceKeyPrefix     = "aok_"
 	// cloudAPIKeyEnv is an organization service key for scripts and CI. It
 	// wins over the stored sign-in, the way GH_TOKEN wins over gh's.
-	cloudAPIKeyEnv = "AO_API_KEY"
+	cloudAPIKeyEnv = "AO_API_KEY" // #nosec G101 -- the variable's name, not a credential.
 
 	authKindCLIToken   = "cli_token"
 	authKindWorkOS     = "workos"
@@ -445,7 +445,10 @@ func cloudTLSConfig() *tls.Config {
 
 // newCloudHTTPClient returns an HTTP client for Orchestrator Cloud calls.
 func newCloudHTTPClient(timeout time.Duration) *http.Client {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport := &http.Transport{Proxy: http.ProxyFromEnvironment, ForceAttemptHTTP2: true}
+	if base, ok := http.DefaultTransport.(*http.Transport); ok {
+		transport = base.Clone()
+	}
 	transport.TLSClientConfig = cloudTLSConfig()
 	return &http.Client{Timeout: timeout, Transport: transport}
 }
@@ -519,7 +522,7 @@ func (c *commandContext) exchangeCLIToken(ctx context.Context, base, workOSAcces
 	var pair cliTokenPair
 	err := client.Call(ctx, "exchangeCliToken", nil, nil, "", body, &pair)
 	if err == nil && (!strings.HasPrefix(pair.AccessToken, cliAccessTokenPrefix) || pair.RefreshToken == "") {
-		err = errors.New("Orchestrator Cloud returned no CLI sign-in")
+		err = errors.New("no CLI sign-in in Orchestrator Cloud's answer")
 	}
 	return pair, err
 }

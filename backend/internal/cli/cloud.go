@@ -63,7 +63,7 @@ func newCloudCommand(ctx *commandContext) *cobra.Command {
 	cmd.AddCommand(newCloudSessionCommand(ctx, flags))
 	cc := &cloudCLI{ctx: ctx, flags: flags}
 	cmd.AddCommand(cc.projectCommand(), cc.automationCommand(), cc.githubCommand(), cc.accountCommand(),
-		cc.keyCommand(), cc.limitsCommand(), cc.usageCommand(), cc.artifactCommand(), cc.signinsCommand())
+		cc.keyCommand(), cc.limitsCommand(), cc.usageCommand(), cc.artifactCommand(), cc.cliSessionsCommand())
 	return cmd
 }
 
@@ -600,7 +600,6 @@ func newCloudAgentCommand(ctx *commandContext, flags *cloudFlags) *cobra.Command
 	spawn.Flags().StringVar(&opts.provider, "provider", "", "Sandbox provider (default: the organization's default)")
 	spawn.Flags().BoolVar(&opts.wait, "wait", false, "Wait until the session's sandbox is running")
 	spawn.Flags().StringVar(&opts.idempotencyKey, "idempotency-key", "", idempotencyKeyHelp)
-	_ = spawn.MarkFlagRequired("harness")
 	cmd.AddCommand(spawn)
 	return cmd
 }
@@ -622,6 +621,11 @@ func defaultCloudDisplayName(prompt string) string {
 }
 
 func (c *commandContext) runCloudAgentSpawn(ctx context.Context, out io.Writer, flags *cloudFlags, opts *cloudSpawnOptions, prompt, entry string) error {
+	// Checked here rather than with cobra's MarkFlagRequired, whose error is
+	// not a usage error and would exit 1 instead of 2.
+	if strings.TrimSpace(opts.harness) == "" {
+		return usageError{errors.New(`required flag "harness" not set; pass --harness claude-code, codex, cursor or opencode`)}
+	}
 	if strings.TrimSpace(prompt) == "" {
 		return usageError{errors.New("a prompt is required")}
 	}

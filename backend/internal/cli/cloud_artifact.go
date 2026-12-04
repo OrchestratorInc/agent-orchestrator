@@ -113,7 +113,7 @@ func (cc *cloudCLI) artifactDownloadCommand() *cobra.Command {
 				return err
 			}
 			if !strings.HasPrefix(access.FilesPrefix, "/api/cloud/v1/artifact-files/") {
-				return errors.New("Orchestrator Cloud returned an unexpected file address")
+				return errors.New("unexpected file address from Orchestrator Cloud")
 			}
 			saved := []map[string]any{}
 			for _, f := range want {
@@ -169,7 +169,7 @@ func (cc *cloudCLI) fetchArtifact(cmd *cobra.Command, prefix, filePath, target s
 	if target == "-" {
 		w = cmd.OutOrStdout()
 	} else {
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
 			return 0, err
 		}
 		file, err := os.Create(target) // #nosec G304 -- a path the user chose for the download.

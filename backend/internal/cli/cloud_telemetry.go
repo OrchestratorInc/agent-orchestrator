@@ -130,7 +130,7 @@ func (c *commandContext) emitCLICloudEvent(ctx context.Context, name string, pro
 		return
 	}
 	var apiErr apiResponseError
-	if !errors.Is(err, errDaemonUnavailable) && !(errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound) {
+	if !errors.Is(err, errDaemonUnavailable) && (!errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusNotFound) {
 		// The daemon answered: it decided (an opt-out, a cap, a refusal).
 		return
 	}

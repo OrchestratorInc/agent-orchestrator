@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -274,7 +275,7 @@ func TestCloudLogoutRevokesTheSignIn(t *testing.T) {
 	if len(f.revoked) != 1 || f.revoked[0] != "aor_refresh1" {
 		t.Fatalf("revoked = %v", f.revoked)
 	}
-	if _, err := loadCloudAuth(); err != errCloudSignedOut {
+	if _, err := loadCloudAuth(); !errors.Is(err, errCloudSignedOut) {
 		t.Fatalf("sign-in still saved: %v", err)
 	}
 	wantOutput(t, out, "Signed out of Orchestrator Cloud.")

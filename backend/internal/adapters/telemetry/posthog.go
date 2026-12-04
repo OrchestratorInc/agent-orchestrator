@@ -61,7 +61,7 @@ var remoteCommandTokens = map[string]struct{}{
 	"artifact": {}, "automation": {}, "cloud": {}, "connect": {}, "create": {}, "default": {}, "disable": {},
 	"download": {}, "enable": {}, "end": {}, "env": {}, "github": {}, "interrupt": {}, "key": {}, "limits": {},
 	"open": {}, "org": {}, "portal": {}, "repos": {}, "reset": {}, "resume": {}, "revoke": {}, "run": {},
-	"runs": {}, "set": {}, "settings": {}, "setup": {}, "signins": {}, "transcript": {}, "unset": {},
+	"runs": {}, "set": {}, "settings": {}, "setup": {}, "cli-sessions": {}, "transcript": {}, "unset": {},
 	"update": {}, "upgrade": {}, "usage": {}, "use": {}, "wait": {}, "whoami": {},
 	"add":              {},
 	"agent":            {},
