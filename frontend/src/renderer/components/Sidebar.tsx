@@ -226,7 +226,7 @@ const FOOTER_BOTTOM_ROW_CLASS = "flex w-full items-center gap-0.5 pt-2";
 // The footer's icon buttons (account, Usage, Mobile, Settings): the quiet
 // Button at 30px, a step larger than the topbar's 28px icon-sm so the bottom
 // bar reads. Paired with size="none", since the size scale has no 30px step.
-const FOOTER_ICON_BUTTON_SIZE = "size-7.5";
+const FOOTER_ICON_BUTTON_SIZE = "size-7.5 text-sidebar-foreground/85";
 
 // Top-of-sidebar rows (Search, Automations, Artifacts) and project rows:
 // 34px row with 10px inset, 10px icon gap, and 16px icons for crisp legibility.
