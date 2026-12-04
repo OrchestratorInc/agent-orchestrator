@@ -16,6 +16,7 @@ const { request, storage, stored, ApiError } = vi.hoisted(() => {
 	} };
 });
 vi.mock("../api", () => ({ apiRequest: request, ApiError, ATTACHMENT_REQUEST_TIMEOUT_MS: 1 }));
+vi.mock("expo-crypto", async () => { const { createHash } = await import("node:crypto"); return { CryptoDigestAlgorithm: { SHA256: "SHA-256" }, digestStringAsync: async (_algorithm: string, data: string) => createHash("sha256").update(data).digest("hex") }; });
 vi.mock("../config", () => ({ machineIdentity: () => "qa-host", authHeaders: () => ({}), httpBase: () => "http://qa-host" }));
 vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: storage }));
@@ -94,7 +95,7 @@ it("sends a new image message from the composer once the failed one is known to 
 
 it("does not send the same message twice when the machine already has it", async () => {
 	recovery = "sent";
-	await mountWithFailedSend({ id: "landed-1", draftText: "Look at this", text: stagedText, hasAttachments: true, attachmentsStaged: true, attachmentsKey: attachmentFingerprint(images), kind: "send" });
+	await mountWithFailedSend({ id: "landed-1", draftText: "Look at this", text: stagedText, hasAttachments: true, attachmentsStaged: true, attachmentsKey: await attachmentFingerprint(images), kind: "send" });
 	let id = "";
 	await act(async () => { id = await conversation.send("Look at this", images); });
 	expect(id).toBe("landed-1");
@@ -166,7 +167,7 @@ it("does not send again when the machine answered with an error", async () => {
 
 it("sends other images with the same text, even when the machine has the earlier message", async () => {
 	recovery = "sent";
-	await mountWithFailedSend({ id: "landed-2", draftText: "Look at this", text: stagedText, hasAttachments: true, attachmentsStaged: true, attachmentsKey: attachmentFingerprint(images), kind: "send" });
+	await mountWithFailedSend({ id: "landed-2", draftText: "Look at this", text: stagedText, hasAttachments: true, attachmentsStaged: true, attachmentsKey: await attachmentFingerprint(images), kind: "send" });
 	let id = "";
 	await act(async () => { id = await conversation.send("Look at this", [{ mimeType: "image/png", data: "b3RoZXI=" }]); });
 	expect(id).not.toBe("landed-2");

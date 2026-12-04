@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("expo-crypto", async () => { const { createHash } = await import("node:crypto"); return { CryptoDigestAlgorithm: { SHA256: "SHA-256" }, digestStringAsync: async (_algorithm: string, data: string) => createHash("sha256").update(data).digest("hex") }; });
 const saved = new Map<string, string>();
 vi.mock("@react-native-async-storage/async-storage", () => ({
 	default: {
@@ -153,12 +154,18 @@ describe("receivedAsSameMessage", () => {
 	it("matches the same text with no files", () => {
 		expect(receivedAsSameMessage(base, base)).toBe(true);
 	});
-	it("matches the same files by fingerprint, and only those", () => {
-		const withPhoto = { ...base, hasAttachments: true, attachmentsKey: attachmentFingerprint(photo) };
-		expect(receivedAsSameMessage(withPhoto, { ...withPhoto, attachmentsKey: attachmentFingerprint([{ mimeType: "image/png", data: "aGVsbG8=" }]) })).toBe(true);
-		expect(receivedAsSameMessage(withPhoto, { ...withPhoto, attachmentsKey: attachmentFingerprint([{ mimeType: "image/png", data: "b3RoZXI=" }]) })).toBe(false);
+	it("matches the same files by fingerprint, and only those", async () => {
+		const withPhoto = { ...base, hasAttachments: true, attachmentsKey: await attachmentFingerprint(photo) };
+		expect(receivedAsSameMessage(withPhoto, { ...withPhoto, attachmentsKey: await attachmentFingerprint([{ mimeType: "image/png", data: "aGVsbG8=" }]) })).toBe(true);
+		expect(receivedAsSameMessage(withPhoto, { ...withPhoto, attachmentsKey: await attachmentFingerprint([{ mimeType: "image/png", data: "b3RoZXI=" }]) })).toBe(false);
 		// An older record with files has no fingerprint: never taken for a send with files.
 		expect(receivedAsSameMessage({ ...withPhoto, attachmentsKey: undefined }, withPhoto)).toBe(false);
+	});
+	it("tells apart large images that differ in a single character", async () => {
+		const big = "A".repeat(200_000);
+		const edited = `${big.slice(0, 100_001)}B${big.slice(100_002)}`;
+		expect(edited.length).toBe(big.length);
+		expect(await attachmentFingerprint([{ mimeType: "image/png", data: big }])).not.toBe(await attachmentFingerprint([{ mimeType: "image/png", data: edited }]));
 	});
 	it("does not match the same text sent to another agent or model", () => {
 		expect(receivedAsSameMessage({ ...base, providerSwitch: { targetHarness: "codex" } }, { ...base, providerSwitch: { targetHarness: "claude-code" } })).toBe(false);
