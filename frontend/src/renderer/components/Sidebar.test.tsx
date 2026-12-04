@@ -3099,6 +3099,44 @@ describe("Sidebar", () => {
 		expect(screen.getByLabelText("Project actions for Project One")).not.toHaveClass("opacity-0");
 	});
 
+	it("reserves right padding only for the actions a shared project row actually shows", () => {
+		const sharedWithoutOrchestrator: WorkspaceSummary = {
+			...workspace,
+			id: "shared-no-orc",
+			name: "Shared Agent",
+			kind: "cloud",
+			cloudOrgId: "org-elsewhere",
+			standaloneAgent: true,
+			shared: { byName: "Alice" },
+			sessions: [{ ...session, id: "shared-sess", workspaceId: "shared-no-orc", cloud: { orgId: "org-elsewhere", shared: true } }],
+		};
+		const sharedWithOrchestrator: WorkspaceSummary = {
+			...workspace,
+			id: "shared-with-orc",
+			name: "Shared Project",
+			kind: "cloud",
+			cloudOrgId: "org-elsewhere",
+			shared: { byName: "Alice" },
+			sessions: [{ ...session, id: "shared-orc", workspaceId: "shared-with-orc", kind: "orchestrator", title: "Orchestrator" }],
+		};
+		renderSidebar({ workspaces: [sharedWithoutOrchestrator, sharedWithOrchestrator] });
+
+		const noActionItem = document.querySelector('li[data-project-id="shared-no-orc"]') as HTMLElement;
+		const noActionRow = within(noActionItem).getByText("Shared Agent").closest('button, [role="button"]');
+		expect(noActionRow).not.toHaveClass("pr-sidebar-project-actions");
+		expect(noActionRow).not.toHaveClass("pr-sidebar-project-actions-single");
+		expect(noActionRow).not.toHaveClass("pr-sidebar-project-actions-pinned");
+		expect(noActionItem.querySelector("[data-project-actions]")).toBeNull();
+
+		const oneActionItem = document.querySelector('li[data-project-id="shared-with-orc"]') as HTMLElement;
+		const oneActionRow = within(oneActionItem).getByText("Shared Project").closest('button, [role="button"]');
+		expect(oneActionRow).toHaveClass("pr-sidebar-project-actions-single");
+		expect(oneActionRow).not.toHaveClass("pr-sidebar-project-actions");
+		const actionCluster = oneActionItem.querySelector("[data-project-actions]") as HTMLElement;
+		expect(actionCluster).not.toBeNull();
+		expect(within(actionCluster).getAllByRole("button")).toHaveLength(1);
+	});
+
 	it("optically aligns the project folder and label with its action icons", () => {
 		renderSidebar();
 

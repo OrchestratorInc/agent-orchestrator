@@ -46,14 +46,7 @@ for (const mode of ["light", "dark"]) {
 		await page.getByRole("menu").hover();
 		expect(await run.evaluate((element) => getComputedStyle(element, "::before").opacity)).toBe("0");
 		await page.keyboard.press("Escape");
-		const editor = actions.getByRole("button", { name: "Open in Cursor", exact: true });
-		const editorGroup = editor.locator("../..");
-		await editor.click();
-		await page.mouse.move(0, 0);
-		await expect.poll(() => editorGroup.evaluate((element) => getComputedStyle(element, "::before").opacity)).toBe("0");
-		await page.keyboard.press("Tab");
-		await expect(actions.getByRole("button", { name: "Open workspace options" })).toBeFocused();
-		await expect.poll(() => editorGroup.evaluate((element) => getComputedStyle(element, "::before").opacity)).toBe("1");
+		await expect(actions.getByRole("button", { name: "Open in Cursor", exact: true })).toHaveCount(0);
 		await button.evaluate((element) => {
 			const clone = element.cloneNode(true) as HTMLButtonElement;
 			clone.disabled = true;
