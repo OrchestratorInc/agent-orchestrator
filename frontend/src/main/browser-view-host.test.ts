@@ -8585,6 +8585,28 @@ describe("browser view host REPL runner (action: run)", () => {
 		).toBe(true);
 	});
 
+	it("bounds deferred executeJavaScript calls by the desktop-fit deadline", async () => {
+		const { evaluateWithDeadline } = await import("./browser-host/repl-sessions");
+		// Fast resolution returns the evaluated width before the deadline.
+		const fast = await evaluateWithDeadline(async () => 1280, Date.now() + 200);
+		expect(fast).toEqual({ timedOut: false, value: 1280 });
+
+		// Rejected evaluation settles cleanly without timing out.
+		const failed = await evaluateWithDeadline(async () => {
+			throw new Error("context destroyed");
+		}, Date.now() + 200);
+		expect(failed).toEqual({ timedOut: false, value: undefined });
+
+		// Deferred/stalled evaluation times out at the deadline instead of blocking past 250ms.
+		const start = Date.now();
+		const stalled = await evaluateWithDeadline(
+			() => new Promise<number>(() => undefined),
+			start + 30,
+		);
+		expect(stalled).toEqual({ timedOut: true });
+		expect(Date.now() - start).toBeLessThan(200);
+	});
+
 	it("serializes concurrent browser_run admission per session without blocking other sessions or aborted waiters", async () => {
 		const { createSessionRunSerializer } = await import("./browser-host/repl-sessions");
 		const serialize = createSessionRunSerializer();

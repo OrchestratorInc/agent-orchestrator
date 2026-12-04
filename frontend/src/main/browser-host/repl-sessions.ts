@@ -616,6 +616,32 @@ export function shouldTrackReplPopup(input: {
 }
 
 /**
+ * Bound an async host evaluation (such as Electron's webContents.executeJavaScript,
+ * which may defer while a page is still loading) by an absolute deadline.
+ */
+export async function evaluateWithDeadline<T>(
+  fn: () => Promise<T>,
+  deadlineMs: number,
+): Promise<{ timedOut: true } | { timedOut: false; value: T | undefined }> {
+  const remaining = deadlineMs - Date.now();
+  if (remaining <= 0) return { timedOut: true };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      fn()
+        .then((value) => ({ timedOut: false as const, value }))
+        .catch(() => ({ timedOut: false as const, value: undefined })),
+      new Promise<{ timedOut: true }>((resolve) => {
+        timer = setTimeout(() => resolve({ timedOut: true }), remaining);
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+/**
  * Per-session FIFO serializer for `browser_run` admission so concurrent calls
  * on the same session (e.g. across a browser.sock disconnect/reconnect unwind
  * or direct callers) cannot overwrite `managed.activeRun`, `projectId`,
@@ -1530,15 +1556,23 @@ export function createReplSessionManager(
         if (wc.isDestroyed?.() || typeof wc.executeJavaScript !== "function") return;
         const deadline = Date.now() + 250;
         for (;;) {
-          const width = await wc
-            .executeJavaScript("window.innerWidth")
-            .catch(() => undefined);
+          if (wc.isDestroyed?.() || Date.now() >= deadline) return;
+          const evalResult = await evaluateWithDeadline(
+            () => wc.executeJavaScript("window.innerWidth"),
+            deadline,
+          );
+          if (evalResult.timedOut) return;
+          const width = evalResult.value;
           if (typeof width !== "number" || width >= MIN_STABLE_AI_TAB_VIEWPORT.width) {
             return;
           }
-          if (Date.now() >= deadline) return;
+          const remaining = deadline - Date.now();
+          if (remaining <= 0) return;
           if (syncAutoDesktopFit(currentSession(), entry) === null) return;
-          await new Promise<void>((resolve) => setTimeout(resolve, 15));
+          await new Promise<void>((resolve) => {
+            const t = setTimeout(resolve, Math.min(15, remaining));
+            t.unref?.();
+          });
         }
       },
       maxImages: DEFAULT_MAX_REPL_IMAGES,
