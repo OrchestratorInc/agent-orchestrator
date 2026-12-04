@@ -348,6 +348,27 @@ describe("telemetry sanitizers", () => {
 		});
 	});
 
+	it("never sends a clicked link's URL through autocapture", () => {
+		const link = document.createElement("a");
+		link.href = "https://github.com/acme/private-roadmap/pull/42";
+		link.setAttribute("data-ph-capture-attribute-ao_action", "open_pr");
+		link.textContent = "private-pr-title";
+		document.body.append(link);
+		const config = buildPostHogConfig("ins_test");
+		const { props } = autocapturePropertiesForElement(link, {
+			e: new MouseEvent("click"),
+			maskAllElementAttributes: config.mask_all_element_attributes!,
+			maskAllText: config.mask_all_text!,
+			elementsChainAsString: true, disableCaptureUrlHashes: true,
+		});
+		link.remove();
+		const send = config.before_send as (event: unknown) => { properties: Record<string, unknown> };
+		const captured = send({ event: "$autocapture", properties: props });
+		expect(captured.properties.ao_action).toBe("open_pr");
+		expect(JSON.stringify(captured)).not.toContain("private-");
+		expect(JSON.stringify(captured)).not.toContain("acme");
+	});
+
 	it("never sends the value of a changed input through autocapture", () => {
 		const input = document.createElement("input");
 		input.value = "private-typed-value";

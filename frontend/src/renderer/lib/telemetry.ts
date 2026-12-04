@@ -1559,6 +1559,13 @@ export function buildPostHogConfig(distinctId: string, identified = false): Post
 			// The kill switch also covers SDK-generated events ($autocapture,
 			// $rageclick, $snapshot), not just the ones AO captures by hand.
 			if (typeof event.event === "string" && isDeniedEvent(event.event)) return null;
+			if (event.event === "$autocapture" || event.event === "$rageclick") {
+				// The SDK keeps a link's href even with attribute masking on, and a
+				// PR or artifact link names private repos and paths. Drop it.
+				delete event.properties.$external_click_url;
+				const chain = event.properties.$elements_chain;
+				if (typeof chain === "string") event.properties.$elements_chain = chain.replace(/(?:attr__)?href="(?:[^"\\]|\\.)*"/g, "");
+			}
 			// A card contains independent PR/artifact controls. Its fallback label
 			// must never overwrite the specific action on a nested control.
 			if ((event.event === "$autocapture" || event.event === "$rageclick") && !event.properties.ao_action && event.properties.ao_card_action) {
