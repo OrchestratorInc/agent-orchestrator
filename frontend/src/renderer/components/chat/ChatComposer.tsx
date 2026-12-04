@@ -122,6 +122,7 @@ import {
 	parkChatComposerDelivery,
 	prepareChatComposerDelivery,
 	readChatSessionDraft,
+	chatDraftCanvasCommentIds,
 	restoreUnsentChatComposerDelivery,
 	reviveUnsentChatComposerDelivery,
 	subscribeChatDraftRuntime,
@@ -601,10 +602,13 @@ export const ChatComposer = memo(function ChatComposer({
 	const canvasSessionId = assetSessionId ?? draftSessionId;
 	const { query: canvasQuery, client: queryClient } = useComposerCanvas(canvasSessionId, !remoteHost && !queuedDraftScope && !editingQueuedTurnId);
 	const heldCanvasIds = useHeldCanvasComments(canvasSessionId);
-	const pendingCanvasComments = useMemo(
-		() => (canvasQuery.data?.comments ?? []).filter((comment) => !comment.sent && !heldCanvasIds.has(comment.id)),
-		[canvasQuery.data, heldCanvasIds],
-	);
+	const pendingCanvasComments = useMemo(() => {
+		const unsent = (canvasQuery.data?.comments ?? []).filter((comment) => !comment.sent && !heldCanvasIds.has(comment.id));
+		if (unsent.length === 0 || !draftScope) return unsent;
+		// A saved message (in the composer or parked unsent) still carries these.
+		const saved = new Set(chatDraftCanvasCommentIds(draftScope));
+		return saved.size > 0 ? unsent.filter((comment) => !saved.has(comment.id)) : unsent;
+	}, [canvasQuery.data, draftScope, heldCanvasIds]);
 	const canvasFrames = canvasQuery.data?.frames ?? [];
 	const setCanvas = useCallback((update: (canvas: SessionCanvas) => SessionCanvas) => {
 		if (!canvasSessionId) return;

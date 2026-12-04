@@ -1250,6 +1250,16 @@ export function clearUncertainChatComposerDelivery(
  * the text takes the composer's text, attachments and references with it.
  */
 /**
+ * Canvas comments a saved message carries, in the composer's delivery slot or
+ * parked in the unsent strip: the composer never offers them for another
+ * message, even after a reload forgets which ones it was holding.
+ */
+export function chatDraftCanvasCommentIds(scope: ChatDraftScopeInput, storage: DraftStorage | undefined = rendererStorage()): string[] {
+	const draft = readChatSessionDraft(scope, storage);
+	return [...(draft.composer.delivery?.canvasCommentIds ?? []), ...(draft.unsent?.canvasCommentIds ?? [])];
+}
+
+/**
  * Whether an unanswered delivery can wait in the unsent slot.
  * ponytail: excerpt and file-reference sends keep the locked retry, as they do for optimistic sends; park them once the strip can show those chips.
  */
