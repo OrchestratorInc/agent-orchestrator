@@ -60,7 +60,7 @@ export function SettingsSection({
 }) {
 	const pageTitle = useContext(SettingsPageTitleContext);
 	const showTitle = !titleHidden && !repeatsPageTitle(title, pageTitle);
-	const heading = <h2 className="min-w-0 text-sm font-medium leading-5 text-foreground">{title}</h2>;
+	const heading = <h2 className="min-w-0 text-sm font-medium leading-5 text-foreground/90">{title}</h2>;
 	const body = (
 		<div
 			className={cn(
@@ -83,7 +83,7 @@ export function SettingsSection({
 			{action || (showTitle && titleAction) ? (
 				// h-5, the heading's own line: a taller action (a ghost button)
 				// centres on it and overhangs, so heading→card stays 12px.
-				<div className="flex h-5 items-center justify-between gap-3 px-(--settings-row-inset)">
+				<div className="flex h-5 items-center justify-between gap-3 px-0.5">
 					{!showTitle ? <span /> : titleAction ? (
 						<div className="flex min-w-0 items-center gap-0.5">
 							{heading}
@@ -93,10 +93,10 @@ export function SettingsSection({
 					{action ? <div className="flex shrink-0 items-center">{action}</div> : null}
 				</div>
 			) : showTitle ? (
-				<h2 className="px-(--settings-row-inset) text-sm font-medium leading-5 text-foreground">{title}</h2>
+				<h2 className="px-0.5 text-sm font-medium leading-5 text-foreground/90">{title}</h2>
 			) : null}
 			{showTitle && description ? (
-				<p className="-mt-2 px-(--settings-row-inset) text-pretty text-control leading-4 text-settings-muted">{description}</p>
+				<p className="-mt-2 px-0.5 text-pretty text-control leading-4 text-settings-muted">{description}</p>
 			) : null}
 			{toolbar !== undefined ? (
 				// The wrapper stays whenever the prop is passed, even as null, so a toolbar

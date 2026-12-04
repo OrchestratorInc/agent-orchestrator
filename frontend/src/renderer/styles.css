@@ -747,6 +747,12 @@ html[data-ao-platform="darwin"] .settings-dialog-body :is(button, a, input, sele
 	pointer-events: none;
 }
 
+/* Settings omits PageTopbar, so inset its scroll area to start cleanly inside
+ * the floating panel's rounded top edge without bleeding above it. */
+.center-panel-shell--floating-topbar [data-testid="settings-page"] {
+	padding-top: var(--floating-panel-top);
+}
+
 .center-panel-shell--floating-topbar > .center-panel-surface::before {
 	z-index: -1;
 	background-color: var(--color-bg-primary);
@@ -1191,17 +1197,18 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 	--settings-row-inset: var(--space-4);
 }
 
-/* One card per settings section: no outline, the raised card surface one
- * step off the page groups it. Hairline dividers separate the items. */
+/* One card per settings section: subtle hairline border and raised card
+ * surface group the rows cleanly, with flush symmetric row padding. */
 .settings-grouped-rows {
 	overflow: hidden;
-	border-radius: var(--radius-md);
+	border-radius: var(--radius-xl);
+	border: 1px solid color-mix(in srgb, var(--color-border) 75%, transparent);
 	background-color: var(--color-bg-secondary);
-	padding-block: var(--space-1);
+	padding-block: 0;
 }
 
 .settings-grouped-rows > * + * {
-	border-top: 1px solid var(--color-border);
+	border-top: 1px solid color-mix(in srgb, var(--color-border) 75%, transparent);
 }
 
 /* Tailwind preflight clears button backgrounds; keep settings rows filled. */
@@ -1209,12 +1216,12 @@ button.settings-row-bar {
 	background-color: var(--color-bg-settings-row);
 }
 
-/* Grouped rows fit their content (10px vertical padding), the control
- * vertically centered. */
+/* Grouped rows fit their content with symmetric 14px vertical padding, the
+ * control vertically centered. */
 .settings-grouped-rows .settings-row-bar {
 	height: auto;
 	min-height: 0;
-	padding-block: var(--space-2_5);
+	padding-block: 0.875rem;
 	padding-inline: var(--settings-row-inset);
 	border-radius: 0;
 }
@@ -6870,12 +6877,31 @@ html[data-native-browser-composition="true"] .browser-popout-frame {
 	border-radius: 10px;
 }
 
-/* A setting a deep link opened (lib/settings-focus.ts), marked like the
- * Harness page's focused agent. */
+/* A setting a deep link or search result opened (lib/settings-focus.ts). */
 .settings-focus-target {
-	background-color: var(--color-accent-weak);
-	box-shadow: inset 0 0 0 2px var(--color-accent);
+	background-color: color-mix(in srgb, var(--color-accent) 10%, transparent);
+	box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-accent) 45%, transparent);
 	transition: background-color var(--duration-moderate) var(--ease-out), box-shadow var(--duration-moderate) var(--ease-out);
+}
+
+.settings-grouped-rows > .settings-focus-target:first-child {
+	border-top-left-radius: calc(var(--radius-xl) - 1px);
+	border-top-right-radius: calc(var(--radius-xl) - 1px);
+}
+
+.settings-grouped-rows > .settings-focus-target:last-child {
+	border-bottom-left-radius: calc(var(--radius-xl) - 1px);
+	border-bottom-right-radius: calc(var(--radius-xl) - 1px);
+}
+
+html[data-new-desktop-ui] .settings-grouped-rows > .settings-focus-target:first-child {
+	border-top-left-radius: calc(var(--radius-control) - 1px);
+	border-top-right-radius: calc(var(--radius-control) - 1px);
+}
+
+html[data-new-desktop-ui] .settings-grouped-rows > .settings-focus-target:last-child {
+	border-bottom-left-radius: calc(var(--radius-control) - 1px);
+	border-bottom-right-radius: calc(var(--radius-control) - 1px);
 }
 
 /* The top effort level ("Ultra", "Ultracode"): a slow colour sweep on its label. */
