@@ -285,8 +285,11 @@ var zcodeBinarySpec = binaryutil.BinarySpec{
 	Names:     []string{"zcode"},
 	WinNames:  []string{"zcode.exe", "zcode.cmd", "zcode"},
 	UnixPaths: []string{"/usr/local/bin/zcode", "/opt/homebrew/bin/zcode"},
-	// The official CLI ships as an npm package (@zcode/cli, bin "zcode"), so
-	// nvm/Volta/fnm version-managed global bins are valid install locations.
+	// The official CLI is built/installed from zai-org/ZCode (see its README
+	// for the build steps; official channels are listed at https://zcode.z.ai).
+	// There is no official npm package, so ResolveBinary resolves whatever
+	// `zcode` executable the user has on PATH or in a known install location;
+	// Node version-manager global bins remain a place users may put it.
 	NodeManaged: true,
 }
 

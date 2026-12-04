@@ -29,7 +29,7 @@ var plans = []Plan{
 	// `mcode login` subcommand defaults to the China region.
 	terminalInputPlan("minimax-code", ActionLogin, "Log in to MiniMax Code", []string{"mcode"}, "/login\r", "Select Open login after MiniMax Code finishes starting", "https://agent.minimax.io/docs/cli/quick-start"),
 	plan("memcode", ActionSetup, "Set up memcode", []string{"memcode", "auth"}, "Choose a provider subscription, API key, or native endpoint in Memcode's interactive setup", "https://github.com/memcode-ai/memcode"),
-	documentationPlan("zcode", "Set up ZCode", "Install the @zcode/cli package and configure ZCode's personal provider config (~/.zcode/v2/provider_config.json)", "https://github.com/zai-org/ZCode"),
+	documentationPlan("zcode", "Set up ZCode", "Install the official ZCode CLI from https://github.com/zai-org/ZCode (build steps in the repo README; official channels at https://zcode.z.ai) and configure ZCode's personal provider config (~/.zcode/v2/provider_config.json). The zcode-app-cli npm package is an unofficial community client and is not endorsed", "https://github.com/zai-org/ZCode"),
 	documentationPlan("aider", "Set up Aider", "Configure provider credentials using Aider's documented environment or configuration-file options", "https://aider.chat/docs/config/api-keys.html"),
 	copilotLoginPlan(),
 	plan("grok", ActionLogin, "Log in to Grok", []string{"grok", "login"}, "Native login; device-auth remains available inside the CLI", "https://docs.x.ai/build/overview"),
