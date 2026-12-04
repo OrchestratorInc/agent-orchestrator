@@ -333,6 +333,11 @@ export function emptyDevToolsState(viewId: string): BrowserDevToolsState {
   return { viewId, open: false, activeTabId: "", placement: "undocked" };
 }
 
+/** The active tab, or undefined once every tab has closed. */
+export function shownEntry(session: BrowserSessionEntry): BrowserEntry | undefined {
+  return session.tabs.get(session.activeTabId);
+}
+
 export function activeEntry(session: BrowserSessionEntry): BrowserEntry {
   const entry = session.tabs.get(session.activeTabId);
   if (!entry)
