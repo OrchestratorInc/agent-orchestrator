@@ -1,12 +1,13 @@
 import { Box, DropdownMenu, Host, Icon } from "@expo/ui/jetpack-compose";
 import { fillMaxSize } from "@expo/ui/jetpack-compose/modifiers";
-import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { AppSymbol } from "../AppSymbol";
 import { KEEP_KEYBOARD, MenuRow, useCloseMenuOnBack } from "../composeMenu.android";
 import { useTheme, useThemeState } from "../ThemeProvider";
 import { materialDrawable } from "../toolbarIcon.android";
 import { iconSize, radius, space, stateOpacity, touchTarget } from "../tokens";
+import { useStableFunctionProps } from "../useStableFunctionProps";
 import { chatMenuSymbols } from "./chatMenuIcons.types";
 import type { ChatAttachmentMenuProps } from "./ChatAttachmentMenu.types";
 import { COMPOSER_DISC } from "./composerStyles";
@@ -14,7 +15,7 @@ import { COMPOSER_DISC } from "./composerStyles";
 /** The space between the composer and a menu opened from it, in dp. */
 export const COMPOSER_MENU_GAP = space.sm;
 
-type MenuAnchor = { open(items: ReactNode): void; close(): void };
+type MenuAnchor = { open(items: ReactNode): void; close(): void; choose(pick: () => void): void };
 const AnchorContext = createContext<MenuAnchor | null>(null);
 
 /**
@@ -39,8 +40,24 @@ export function ComposerMenuAnchor({ children }: { children: ReactNode }) {
 	// rather than emptying while it fades.
 	const shown = useRef<ReactNode>(null);
 	if (items) shown.current = items;
-	const close = useCallback(() => setItems(null), []);
-	const anchor = useMemo<MenuAnchor>(() => ({ open: (next) => setItems(next), close }), [close]);
+	const isOpen = useRef(false);
+	const close = useCallback(() => {
+		isOpen.current = false;
+		setItems(null);
+	}, []);
+	const anchor = useMemo<MenuAnchor>(() => ({
+		open: (next) => {
+			isOpen.current = true;
+			setItems(next);
+		},
+		close,
+		// A row picked once the menu has closed, while it fades out, opens nothing.
+		choose: (pick) => {
+			if (!isOpen.current) return;
+			close();
+			pick();
+		},
+	}), [close]);
 	useCloseMenuOnBack(items !== null, close);
 	return (
 		<AnchorContext.Provider value={anchor}>
@@ -75,6 +92,15 @@ export function ChatAttachmentMenu(props: ChatAttachmentMenuProps) {
 function AttachButton({ disabled, canAttachFile, onChoosePhoto, onChooseFile }: ChatAttachmentMenuProps) {
 	const t = useTheme();
 	const anchor = useContext(AnchorContext);
+	// The rows outlive the render that opened them, and the composer's
+	// attachment key can change while they are up: they call the latest pickers.
+	const pickers = useStableFunctionProps({ onChoosePhoto, onChooseFile });
+	// Attachments turning off (a reviewer that stopped) or the plus going away
+	// closes the menu it opened.
+	useEffect(() => {
+		if (disabled || !anchor) return undefined;
+		return () => anchor.close();
+	}, [disabled, anchor]);
 	const button = { accessibilityRole: "button", accessibilityLabel: "Attach", accessibilityState: { disabled } } as const;
 	// A plus, not a paperclip: the composer is one row of three controls, and the
 	// clip read as an attachment badge on the field rather than a way in.
@@ -85,15 +111,11 @@ function AttachButton({ disabled, canAttachFile, onChoosePhoto, onChooseFile }: 
 	if (disabled || !anchor) return <View accessible {...button} style={[styles.trigger, styles.disabled]}>{glyph}</View>;
 
 	// No haptic: choosing opens the system picker, a move to another screen.
-	const choose = (pick: () => void) => {
-		anchor.close();
-		pick();
-	};
 	const mark = (name: "photo" | "file") => <Icon source={materialDrawable(chatMenuSymbols[name].android)} size={iconSize.xl} tint={t.textSecondary} />;
 	const rows = (
 		<>
-			<MenuRow label="Choose Photo" leading={mark("photo")} onClick={() => choose(onChoosePhoto)} />
-			{canAttachFile ? <MenuRow label="Choose File" leading={mark("file")} onClick={() => choose(onChooseFile)} /> : null}
+			<MenuRow label="Choose Photo" leading={mark("photo")} onClick={() => anchor.choose(pickers.onChoosePhoto)} />
+			{canAttachFile ? <MenuRow label="Choose File" leading={mark("file")} onClick={() => anchor.choose(pickers.onChooseFile)} /> : null}
 		</>
 	);
 

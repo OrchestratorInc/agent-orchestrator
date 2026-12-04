@@ -138,6 +138,30 @@ describe("ChatAttachmentMenu on Android", () => {
 		expect(dropdown().props.expanded).toBe(false);
 	});
 
+	// The rows are built when the menu opens; the composer's attachment key, and
+	// with it its pickers, can change while they are up.
+	it("calls the latest pickers when a row is chosen", () => {
+		const first = render(ChatAttachmentMenu);
+		open();
+		const latest = { onChoosePhoto: vi.fn(), onChooseFile: vi.fn() };
+		act(() => renderer!.update(<ChatAttachmentMenu disabled={false} canAttachFile {...latest} />));
+		act(() => rows()[0].props.onClick());
+		expect(latest.onChoosePhoto).toHaveBeenCalledOnce();
+		expect(first.onChoosePhoto).not.toHaveBeenCalled();
+	});
+
+	// A reviewer that stops turns attachments off with the menu possibly up.
+	it("closes when attachments turn off, and its fading rows open nothing", () => {
+		const { onChoosePhoto, onChooseFile } = render(ChatAttachmentMenu);
+		open();
+		act(() => renderer!.update(<ChatAttachmentMenu disabled canAttachFile onChoosePhoto={onChoosePhoto} onChooseFile={onChooseFile} />));
+		expect(dropdown().props.expanded).toBe(false);
+		act(() => rows()[0].props.onClick());
+		act(() => rows()[1].props.onClick());
+		expect(onChoosePhoto).not.toHaveBeenCalled();
+		expect(onChooseFile).not.toHaveBeenCalled();
+	});
+
 	// A popup without focus never hears back, so the screen closes it.
 	it("closes on back while open, and leaves back to the screen otherwise", () => {
 		render(ChatAttachmentMenu);
