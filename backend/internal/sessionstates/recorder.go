@@ -1,0 +1,431 @@
+// Package sessionstates turns the derived session display status into two
+// telemetry events: ao.sessions.state_rollup (how many times sessions entered
+// each status and how long they sat in it, one event per window) and
+// ao.sessions.state_snapshot (how many live sessions are in each status right
+// now). The display status is derived on read and never stored, so the
+// recorder watches every derivation (Observe) and samples the live sessions
+// once a minute so a change is seen even when nobody is looking.
+//
+// Payloads carry counts and durations keyed by the closed status vocabulary:
+// never a session ID, title, path, branch or prompt.
+package sessionstates
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+)
+
+// Event names.
+const (
+	RollupEvent   = "ao.sessions.state_rollup"
+	SnapshotEvent = "ao.sessions.state_snapshot"
+)
+
+// Rollup triggers.
+const (
+	TriggerHourly    = "hourly"
+	TriggerQuit      = "quit"
+	TriggerShutdown  = "shutdown"
+	TriggerRecovered = "recovered"
+	// TriggerAppQuit is the snapshot sent on the desktop's quit call.
+	TriggerAppQuit = "app_quit"
+)
+
+// Window is how long one rollup window stays open before an hourly send.
+const Window = time.Hour
+
+// SampleEvery is how often the live sessions are sampled.
+const SampleEvery = time.Minute
+
+// Statuses is the closed vocabulary the payload keys are built from. A status
+// outside it is never sent.
+var Statuses = []domain.SessionStatus{
+	domain.StatusWorking, domain.StatusNeedsInput, domain.StatusIdle, domain.StatusNoSignal,
+	domain.StatusExited, domain.StatusTerminated, domain.StatusPROpen, domain.StatusDraft,
+	domain.StatusCIFailed, domain.StatusReviewPending, domain.StatusChangesRequested,
+	domain.StatusCommented, domain.StatusApproved, domain.StatusMergeable, domain.StatusMerged,
+}
+
+// QuitMethods is the closed vocabulary of quit_method, matching the desktop's
+// ao.app.quit_requested method.
+var QuitMethods = map[string]struct{}{
+	"window_close": {}, "cmd_q": {}, "app_menu_quit": {}, "tray_quit": {},
+	"tray_quit_completely": {}, "update_restart": {}, "os_shutdown": {}, "other": {},
+}
+
+func knownStatus(status domain.SessionStatus) bool {
+	for _, s := range Statuses {
+		if s == status {
+			return true
+		}
+	}
+	return false
+}
+
+// Store persists the open window.
+type Store interface {
+	LoadSessionStateRollup(ctx context.Context) ([]byte, error)
+	SaveSessionStateRollup(ctx context.Context, state []byte) error
+}
+
+// Source lists the live (not terminated) sessions with their derived status.
+type Source func(ctx context.Context) ([]domain.Session, error)
+
+type tracked struct {
+	Status domain.SessionStatus `json:"status"`
+	Kind   string               `json:"kind"`
+	Since  time.Time            `json:"since"`
+}
+
+type window struct {
+	Start      time.Time          `json:"start"`
+	LastSeenAt time.Time          `json:"last_seen_at"`
+	Sessions   map[string]tracked `json:"sessions"`
+	Seen       map[string]string  `json:"seen"`
+	Entered    map[string]int64   `json:"entered"`
+	Ms         map[string]int64   `json:"ms"`
+	ByKind     map[string]int64   `json:"transitions_by_kind"`
+	Total      int64              `json:"transitions_total"`
+}
+
+func newWindow(start time.Time) window {
+	return window{
+		Start: start, LastSeenAt: start,
+		Sessions: map[string]tracked{}, Seen: map[string]string{},
+		Entered: map[string]int64{}, Ms: map[string]int64{}, ByKind: map[string]int64{},
+	}
+}
+
+// Recorder accumulates the open window and sends it.
+type Recorder struct {
+	store      Store
+	sink       ports.EventSink
+	source     Source
+	suppressed func() bool
+	now        func() time.Time
+	log        *slog.Logger
+
+	mu sync.Mutex
+	w  window
+}
+
+// New builds a recorder. suppressed reports a remote-telemetry opt-out; a
+// window collected while suppressed is discarded, never sent after an opt-in.
+func New(store Store, sink ports.EventSink, source Source, suppressed func() bool, log *slog.Logger) *Recorder {
+	if log == nil {
+		log = slog.Default()
+	}
+	if suppressed == nil {
+		suppressed = func() bool { return false }
+	}
+	r := &Recorder{store: store, sink: sink, source: source, suppressed: suppressed, now: time.Now, log: log}
+	r.w = newWindow(r.now().UTC())
+	return r
+}
+
+// SessionKind is the payload kind: orchestrator or worker (bots count as
+// workers, they do the work).
+func SessionKind(kind domain.SessionKind) string {
+	if kind == domain.KindOrchestrator {
+		return "orchestrator"
+	}
+	return "worker"
+}
+
+// Recover sends a window a previous run left unsent (trigger recovered),
+// closed at the last moment that run was seen alive, then starts fresh. The
+// statuses of sessions are not carried over: the first sighting after a
+// start is not a transition.
+func (r *Recorder) Recover(ctx context.Context) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	raw, err := r.store.LoadSessionStateRollup(ctx)
+	if err != nil {
+		r.log.Warn("session state rollup: load", "err", err)
+	}
+	now := r.now().UTC()
+	if len(raw) > 0 {
+		var prev window
+		if json.Unmarshal(raw, &prev) == nil && prev.Entered != nil {
+			if prev.LastSeenAt.IsZero() || prev.LastSeenAt.Before(prev.Start) {
+				prev.LastSeenAt = prev.Start
+			}
+			r.w = prev
+			r.sendLocked(ctx, TriggerRecovered, prev.LastSeenAt, nil)
+		}
+	}
+	r.w = newWindow(now)
+	r.saveLocked(ctx)
+}
+
+// Observe records the status the read model just derived for a session.
+func (r *Recorder) Observe(rec domain.SessionRecord, status domain.SessionStatus, at time.Time) {
+	if r == nil || rec.IsTaskPreparation || !knownStatus(status) {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.observeLocked(string(rec.ID), SessionKind(rec.Kind), status, at.UTC()) {
+		r.saveLocked(context.Background())
+	}
+}
+
+// observeLocked reports whether the window changed in a way worth saving now.
+func (r *Recorder) observeLocked(id, kind string, status domain.SessionStatus, at time.Time) bool {
+	cur, ok := r.w.Sessions[id]
+	if !ok {
+		// A first sighting starts the clock; a session first seen already
+		// terminated is an archive read, not a live one.
+		if status == domain.StatusTerminated {
+			return false
+		}
+		r.w.Sessions[id] = tracked{Status: status, Kind: kind, Since: at}
+		r.w.Seen[id] = kind
+		return false
+	}
+	r.w.Seen[id] = kind
+	if cur.Status == status {
+		return false
+	}
+	r.transitionLocked(id, cur, status, at)
+	return true
+}
+
+func (r *Recorder) transitionLocked(id string, cur tracked, status domain.SessionStatus, at time.Time) {
+	r.accrueLocked(cur, at)
+	r.w.Entered[string(status)]++
+	r.w.Total++
+	r.w.ByKind[cur.Kind]++
+	if status == domain.StatusTerminated {
+		delete(r.w.Sessions, id)
+		return
+	}
+	r.w.Sessions[id] = tracked{Status: status, Kind: cur.Kind, Since: at}
+}
+
+// accrueLocked adds the time a session spent in its status inside the window,
+// up to at.
+func (r *Recorder) accrueLocked(cur tracked, at time.Time) {
+	from := cur.Since
+	if from.Before(r.w.Start) {
+		from = r.w.Start
+	}
+	if at.After(from) {
+		r.w.Ms[string(cur.Status)] += at.Sub(from).Milliseconds()
+	}
+}
+
+// Sample derives the status of every live session, records changes, and
+// treats a session that left the live list as terminated.
+func (r *Recorder) Sample(ctx context.Context) {
+	if r == nil {
+		return
+	}
+	var live []domain.Session
+	if r.source != nil {
+		var err error
+		if live, err = r.source(ctx); err != nil {
+			r.log.Debug("session state rollup: sample", "err", err)
+			return
+		}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now := r.now().UTC()
+	if r.suppressed() {
+		// Opted out: keep nothing that could be sent after an opt-in.
+		sessions := r.w.Sessions
+		r.w = newWindow(now)
+		for id, t := range sessions {
+			t.Since = now
+			r.w.Sessions[id] = t
+		}
+	}
+	present := make(map[string]struct{}, len(live))
+	for _, sess := range live {
+		if sess.IsTaskPreparation || !knownStatus(sess.Status) {
+			continue
+		}
+		id := string(sess.ID)
+		present[id] = struct{}{}
+		r.observeLocked(id, SessionKind(sess.Kind), sess.Status, now)
+	}
+	if r.source != nil {
+		for id, cur := range r.w.Sessions {
+			if _, ok := present[id]; !ok {
+				r.transitionLocked(id, cur, domain.StatusTerminated, now)
+			}
+		}
+	}
+	r.w.LastSeenAt = now
+	if now.Sub(r.w.Start) >= Window {
+		r.sendLocked(ctx, TriggerHourly, now, nil)
+		r.resetLocked(now)
+	}
+	r.saveLocked(ctx)
+}
+
+// Flush sends the open window now (quit, shutdown) and starts a new one.
+// quitMethod is set only for TriggerQuit.
+func (r *Recorder) Flush(ctx context.Context, trigger, quitMethod string) {
+	if r == nil {
+		return
+	}
+	r.Sample(ctx)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now := r.now().UTC()
+	var extra map[string]any
+	if quitMethod != "" {
+		if _, ok := QuitMethods[quitMethod]; !ok {
+			quitMethod = "other"
+		}
+		extra = map[string]any{"quit_method": quitMethod}
+	}
+	r.sendLocked(ctx, trigger, now, extra)
+	r.resetLocked(now)
+	r.saveLocked(ctx)
+}
+
+// resetLocked opens a new window at now, keeping each live session's status
+// and the moment it entered it.
+func (r *Recorder) resetLocked(now time.Time) {
+	sessions := r.w.Sessions
+	r.w = newWindow(now)
+	r.w.Sessions = sessions
+	for id, t := range sessions {
+		r.w.Seen[id] = t.Kind
+	}
+}
+
+// sendLocked closes the window at end and emits it, unless it saw no
+// transition or export is suppressed.
+func (r *Recorder) sendLocked(ctx context.Context, trigger string, end time.Time, extra map[string]any) {
+	if r.w.Total == 0 || r.sink == nil || r.suppressed() {
+		return
+	}
+	for _, cur := range r.w.Sessions {
+		r.accrueLocked(cur, end)
+	}
+	payload := map[string]any{
+		"trigger":           trigger,
+		"window_start":      r.w.Start.Format(time.RFC3339),
+		"window_ms":         max(end.Sub(r.w.Start).Milliseconds(), 0),
+		"transitions_total": r.w.Total,
+		"sessions_seen":     len(r.w.Seen),
+	}
+	for _, kind := range []string{"worker", "orchestrator"} {
+		payload[kind+"_transitions"] = r.w.ByKind[kind]
+		seen := 0
+		for _, k := range r.w.Seen {
+			if k == kind {
+				seen++
+			}
+		}
+		payload[kind+"_sessions_seen"] = seen
+	}
+	for _, status := range Statuses {
+		payload[string(status)+"_entered"] = r.w.Entered[string(status)]
+		payload[string(status)+"_ms"] = r.w.Ms[string(status)]
+	}
+	for k, v := range extra {
+		payload[k] = v
+	}
+	r.sink.Emit(ctx, ports.TelemetryEvent{
+		Name: RollupEvent, Source: "daemon", OccurredAt: end, Level: ports.TelemetryLevelInfo, Payload: payload,
+	})
+}
+
+func (r *Recorder) saveLocked(ctx context.Context) {
+	raw, err := json.Marshal(r.w)
+	if err != nil {
+		return
+	}
+	if err := r.store.SaveSessionStateRollup(context.WithoutCancel(ctx), raw); err != nil {
+		r.log.Warn("session state rollup: save", "err", err)
+	}
+}
+
+// Counts is the live-session breakdown sent on the snapshot and the daily
+// heartbeats.
+func (r *Recorder) Counts(ctx context.Context) map[string]any {
+	if r == nil {
+		return nil
+	}
+	r.Sample(ctx)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now := r.now().UTC()
+	out := map[string]any{}
+	for _, status := range Statuses {
+		if status != domain.StatusTerminated {
+			out["sessions_"+string(status)] = 0
+		}
+	}
+	workers, orchestrators := 0, 0
+	var oldest int64 = -1
+	for _, t := range r.w.Sessions {
+		out["sessions_"+string(t.Status)] = out["sessions_"+string(t.Status)].(int) + 1
+		if t.Kind == "orchestrator" {
+			orchestrators++
+		} else {
+			workers++
+		}
+		if t.Status == domain.StatusNeedsInput {
+			if age := now.Sub(t.Since).Milliseconds(); age > oldest {
+				oldest = age
+			}
+		}
+	}
+	out["workers_live"] = workers
+	out["orchestrators_live"] = orchestrators
+	if oldest >= 0 {
+		out["oldest_needs_input_age_ms"] = oldest
+	}
+	return out
+}
+
+// Snapshot emits ao.sessions.state_snapshot.
+func (r *Recorder) Snapshot(ctx context.Context, trigger string) {
+	if r == nil || r.sink == nil || r.suppressed() {
+		return
+	}
+	payload := r.Counts(ctx)
+	payload["trigger"] = trigger
+	r.sink.Emit(ctx, ports.TelemetryEvent{
+		Name: SnapshotEvent, Source: "daemon", OccurredAt: r.now().UTC(), Level: ports.TelemetryLevelInfo, Payload: payload,
+	})
+}
+
+// Quit handles the desktop's quit call: the rollup (trigger quit) and the
+// snapshot (trigger app_quit).
+func (r *Recorder) Quit(ctx context.Context, method string) {
+	if r == nil {
+		return
+	}
+	r.Snapshot(ctx, TriggerAppQuit)
+	r.Flush(ctx, TriggerQuit, method)
+}
+
+// Run samples every SampleEvery until ctx is done. Recover must run first.
+func (r *Recorder) Run(ctx context.Context) {
+	if r == nil {
+		return
+	}
+	t := time.NewTicker(SampleEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			r.Sample(ctx)
+		}
+	}
+}
