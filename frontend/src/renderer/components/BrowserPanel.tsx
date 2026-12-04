@@ -505,13 +505,16 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		setDevicePreset(preset);
 	};
 	// Counts DevTools opening however it was asked for (menu or shortcut).
-	// Switching to a tab that already has DevTools open is not an open.
-	const devtoolsSeenRef = useRef({ tab: `${devtoolsState.viewId}:${devtoolsState.activeTabId}`, open: devtoolsState.open });
+	// Switching to a tab that already has DevTools open is not an open. A view
+	// reports no tab until its first DevTools state, so an open arriving from
+	// that empty state is the same view's tab opening DevTools.
+	const devtoolsSeenRef = useRef({ viewId: devtoolsState.viewId, tabId: devtoolsState.activeTabId, open: devtoolsState.open });
 	useEffect(() => {
-		const tab = `${devtoolsState.viewId}:${devtoolsState.activeTabId}`;
 		const seen = devtoolsSeenRef.current;
-		if (devtoolsState.open && !seen.open && seen.tab === tab) uiUsage.browserUsed("devtools_open");
-		devtoolsSeenRef.current = { tab, open: devtoolsState.open };
+		const sameTab =
+			seen.viewId === devtoolsState.viewId && (seen.tabId === devtoolsState.activeTabId || seen.tabId === "");
+		if (devtoolsState.open && !seen.open && sameTab) uiUsage.browserUsed("devtools_open");
+		devtoolsSeenRef.current = { viewId: devtoolsState.viewId, tabId: devtoolsState.activeTabId, open: devtoolsState.open };
 	}, [devtoolsState.open, devtoolsState.viewId, devtoolsState.activeTabId]);
 	const [customDeviceWidth, setCustomDeviceWidth] = useState("390");
 	const customWidthInputRef = useRef<HTMLInputElement>(null);

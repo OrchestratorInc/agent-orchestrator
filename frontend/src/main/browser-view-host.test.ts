@@ -5201,6 +5201,18 @@ describe("agent browser runtime", () => {
 			});
 		};
 
+		it("counts the remote agent page moving, not the viewer loading", async () => {
+			const { agent, sent, views } = await openAgent();
+			const usage = () => sent.filter(({ channel }) => channel === "browser:usage").map(({ payload }) => payload);
+			agent.emitConsoleMessage(0, report());
+			(views[1].listeners.get("did-navigate") as ((...args: unknown[]) => void) | undefined)?.({}, "viewer");
+			agent.emitConsoleMessage(0, report({ shown: true }));
+			expect(usage()).toEqual([]);
+			agent.emitConsoleMessage(0, report({ url: "https://github.com/" }));
+			expect(usage()).toEqual(["agent_navigation"]);
+			expect(JSON.stringify(usage())).not.toContain("github.com");
+		});
+
 		it("shows and drives the agent browser page its viewer reports, like any tab", async () => {
 			const { emit, invoke, agent, viewId, tabs } = await openAgent();
 			emit("browser:setBounds", { viewId, revision: 1, rect: { x: 0, y: 0, width: 800, height: 600 }, visible: true });

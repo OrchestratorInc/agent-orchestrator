@@ -697,8 +697,10 @@ export function createBrowserViewHost(
       if (!isMainFrame || !isCurrentEntry() || isAgentsTab() || entry.pendingNavigation) return;
       shellWebContents.send("browser:usage", "link_navigation");
     });
+    // A tab showing the agent's own remote browser loads a viewer here; its
+    // page changes arrive as remote reports instead (onRemoteTabReport).
     view.webContents.on("did-navigate", () => {
-      if (!isCurrentEntry() || !isAgentsTab()) return;
+      if (!isCurrentEntry() || !isAgentsTab() || entry.agentTab !== undefined) return;
       shellWebContents.send("browser:usage", "agent_navigation");
     });
     view.webContents.on("devtools-closed", () => {
@@ -818,6 +820,10 @@ export function createBrowserViewHost(
       if (!report) return;
       // A follow is news once: each report repeats the viewer's last one.
       const followed = report.follow && report.follow !== entry.remote?.follow ? report.follow : "";
+      // Usage counts: the remote page moved. The first report is the viewer
+      // catching up, not a navigation. Only the kind is sent.
+      if (entry.remote && report.url && report.url !== entry.remote.url)
+        shellWebContents.send("browser:usage", "agent_navigation");
       entry.remote = report;
       entry.agentTab ||= report.tabId;
       entry.driver().show(session.activeTabId === entry.tabId);
