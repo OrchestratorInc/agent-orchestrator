@@ -9231,6 +9231,7 @@ export interface components {
             side: components["schemas"]["SideConversation"];
         };
         CreateReportRequest: {
+            card?: components["schemas"]["ReportCardRequest"];
             message?: string;
             note?: string;
             outputs?: components["schemas"]["ReportOutputRequest"][];
@@ -10579,6 +10580,13 @@ export interface components {
             needsGitInit: boolean;
             repoPath: string;
             requiredActions: string[];
+        };
+        ReportCardRequest: {
+            links?: string[];
+            options?: string[];
+            question?: string;
+            reason?: string;
+            recommended?: string;
         };
         ReportOutputRequest: {
             /** @enum {string} */

@@ -1,4 +1,4 @@
-import type { ArtifactRef, ConversationActivity, RenderRef } from "../types/conversation";
+import type { ArtifactRef, ConversationActivity, RenderRef, ReportCardRef } from "../types/conversation";
 
 export const RENDER_MIN_HEIGHT = 80;
 export const RENDER_MAX_HEIGHT = 2000;
@@ -223,4 +223,38 @@ export function readRenderSelection(data: unknown): RenderSelection | undefined 
 	const first = readRenderRect(params.first);
 	const extent = readRenderRect(params.extent);
 	return first && extent ? { ...(text === undefined ? {} : { text }), first, extent } : undefined;
+}
+
+const MAX_CARD_OPTIONS = 6;
+const MAX_CARD_LINKS = 5;
+
+function isHttpUrl(value: unknown): value is string {
+	if (typeof value !== "string") return false;
+	try {
+		const { protocol } = new URL(value);
+		return protocol === "http:" || protocol === "https:";
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * The question card a `report.card` activity carries, or undefined for anything
+ * malformed. Only http(s) links survive, and a recommendation survives only when
+ * it names one of the options.
+ */
+export function readReportCard(detail: ConversationActivity["detail"]): ReportCardRef | undefined {
+	const card = detail?.event === "report.card" ? detail.reportCard : undefined;
+	if (!card || typeof card.question !== "string" || card.question.trim() === "") return undefined;
+	const options = Array.isArray(card.options)
+		? card.options.filter((option): option is string => typeof option === "string" && option.trim() !== "").slice(0, MAX_CARD_OPTIONS)
+		: [];
+	const links = Array.isArray(card.links) ? card.links.filter(isHttpUrl).slice(0, MAX_CARD_LINKS) : [];
+	return {
+		question: card.question,
+		...(options.length > 0 ? { options } : {}),
+		...(typeof card.recommended === "string" && options.includes(card.recommended) ? { recommended: card.recommended } : {}),
+		...(typeof card.reason === "string" && card.reason.trim() !== "" ? { reason: card.reason } : {}),
+		...(links.length > 0 ? { links } : {}),
+	};
 }

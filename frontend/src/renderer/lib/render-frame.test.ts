@@ -10,6 +10,7 @@ import {
 	readRenderLinkRequest,
 	readRenderRef,
 	readRenderSelection,
+	readReportCard,
 	readRenderTheme,
 	renderFileName,
 	renderThemeFragment,
@@ -28,6 +29,17 @@ describe("render-frame helpers", () => {
 		expect(readRenderRef({ event: "render" as const, render: { ...ok.render, path: "https://evil.example/x" } })).toBeUndefined();
 		expect(readRenderRef({ event: "steer" as const })).toBeUndefined();
 		expect(clampRenderHeight(3)).toBe(80);
+	});
+
+	it("reads a report card, keeping only usable options, a matching recommendation and http(s) links", () => {
+		const read = (reportCard: Record<string, unknown>) => readReportCard({ event: "report.card" as const, reportCard: reportCard as never });
+		expect(read({ question: "Q?", options: ["A", "", 3, "B"], recommended: "B", reason: "why", links: ["https://x.dev/a", "javascript:alert(1)", "nope"] })).toEqual({
+			question: "Q?", options: ["A", "B"], recommended: "B", reason: "why", links: ["https://x.dev/a"],
+		});
+		expect(read({ question: "Q?", options: ["A"], recommended: "Z" })).toEqual({ question: "Q?", options: ["A"] });
+		expect(read({ question: "  " })).toBeUndefined();
+		expect(read({ options: ["A"] })).toBeUndefined();
+		expect(readReportCard({ event: "steer" as const })).toBeUndefined();
 	});
 
 	it("accepts only a relative artifact path and a name, and keeps only those", () => {

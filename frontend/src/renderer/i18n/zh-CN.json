@@ -6436,5 +6436,8 @@
 	"quickDetails.filesChanged_one": "{{count}} 个文件",
 	"quickDetails.filesChanged_other": "{{count}} 个文件",
 	"quickDetails.viewAll": "查看全部",
-	"quickDetails.actions": "会话操作"
+	"quickDetails.actions": "会话操作",
+	"chat.reportCard.answers": "Answers",
+	"chat.reportCard.recommended": "Recommended",
+	"chat.reportCard.links": "Links"
 }

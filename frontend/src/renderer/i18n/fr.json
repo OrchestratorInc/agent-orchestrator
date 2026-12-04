@@ -6653,5 +6653,8 @@
 	"quickDetails.filesChanged_many": "{{count}} fichiers",
 	"quickDetails.filesChanged_other": "{{count}} fichiers",
 	"quickDetails.viewAll": "Tout afficher",
-	"quickDetails.actions": "Actions de la session"
+	"quickDetails.actions": "Actions de la session",
+	"chat.reportCard.answers": "Answers",
+	"chat.reportCard.recommended": "Recommended",
+	"chat.reportCard.links": "Links"
 }

@@ -25,12 +25,22 @@ type CreateInput struct {
 	Note      string
 	Message   string
 	Outputs   []domain.ReportOutput
+	// Card is the optional question the report puts to the user. It is shown in
+	// the worker's chat and never persisted.
+	Card domain.ReportCard
 }
 
 // ArtifactRecorder shows a reported artifact in the worker's chat thread. It
 // is best effort: it skips what it cannot show and never fails the report.
 type ArtifactRecorder interface {
 	RecordReportedArtifact(ctx context.Context, id domain.SessionID, reference string)
+}
+
+// CardRecorder shows a report card in the worker's chat turn. It returns a
+// *domain.WeakCardError to reject a weak card; any other error means the card
+// could not be shown, which never fails the report.
+type CardRecorder interface {
+	RecordReportedCard(ctx context.Context, id domain.SessionID, card domain.ReportCard) error
 }
 
 // Service validates and creates durable worker reports.
@@ -40,6 +50,7 @@ type Service struct {
 	newID     func() string
 	onCreated func(domain.ReportRecord)
 	artifacts ArtifactRecorder
+	cards     CardRecorder
 }
 
 // Deps configures a Service. Artifacts is optional.
@@ -49,6 +60,7 @@ type Deps struct {
 	NewID     func() string
 	OnCreated func(domain.ReportRecord)
 	Artifacts ArtifactRecorder
+	Cards     CardRecorder
 }
 
 // New constructs a report Service.
@@ -59,7 +71,7 @@ func New(d Deps) *Service {
 	if d.NewID == nil {
 		d.NewID = func() string { return "rpt_" + uuid.NewString() }
 	}
-	return &Service{store: d.Store, now: d.Now, newID: d.NewID, onCreated: d.OnCreated, artifacts: d.Artifacts}
+	return &Service{store: d.Store, now: d.Now, newID: d.NewID, onCreated: d.OnCreated, artifacts: d.Artifacts, cards: d.Cards}
 }
 
 // ListProject returns persisted report facts ordered by created_at then id,
@@ -103,6 +115,11 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.ReportR
 	if err := domain.ValidateReportContent(input.State, input.Note, input.Message, input.Outputs); err != nil {
 		return domain.ReportRecord{}, apierr.Invalid("INVALID_REPORT", "Report state, note, message, or outputs are invalid", nil)
 	}
+	if !input.Card.IsZero() {
+		if input.Message != "" || input.State == "" || input.Card.Validate() != nil {
+			return domain.ReportRecord{}, apierr.Invalid("INVALID_REPORT", "A report card needs a state and note, and must fit the card limits", nil)
+		}
+	}
 	session, ok, err := s.store.GetSession(ctx, input.SessionID)
 	if err != nil {
 		return domain.ReportRecord{}, err
@@ -118,6 +135,15 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.ReportR
 	// one would receive.
 	if session.ProjectID == "" && session.BotID != "" {
 		return domain.ReportRecord{}, apierr.Invalid("REPORT_BOT_WORKER_UNSUPPORTED", "Bot workers can't send reports yet", nil)
+	}
+
+	// Before the report is stored, so a weak card is turned away without
+	// leaving a report behind; the worker fixes the card and sends it again.
+	if !input.Card.IsZero() && s.cards != nil {
+		var weak *domain.WeakCardError
+		if err := s.cards.RecordReportedCard(ctx, session.ID, input.Card); errors.As(err, &weak) {
+			return domain.ReportRecord{}, apierr.Invalid("REPORT_CARD_WEAK", weak.Reason+" Send the report again with the fix; a second attempt in this turn is accepted as it is.", nil)
+		}
 	}
 
 	now := s.now().UTC()

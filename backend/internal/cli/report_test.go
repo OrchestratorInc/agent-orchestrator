@@ -31,6 +31,10 @@ func TestReportValidation(t *testing.T) {
 		{"empty artifact", []string{"report", "--artifact="}},
 		{"invalid created PR", []string{"report", "--pr-created", "git://github.com/o/r/pull/1"}},
 		{"invalid reviewed PR host", []string{"report", "--pr-reviewed", "https://example.com/o/r/pull/1"}},
+		{"question without state", []string{"report", "--question", "Q?", "--option", "A", "--option", "B"}},
+		{"question with free form", []string{"report", "hello", "--question", "Q?"}},
+		{"card with non-http link", []string{"report", "--needs-input", "--note", "x", "--link", "ftp://x.dev"}},
+		{"too many options", []string{"report", "--needs-input", "--note", "x", "--question", "Q?", "--option", "1", "--option", "2", "--option", "3", "--option", "4", "--option", "5", "--option", "6", "--option", "7"}},
 		{"invalid PR path", []string{"report", "--pr-created", "https://github.com/o/r/issues/1"}},
 	}
 	for _, tc := range tests {
@@ -58,6 +62,7 @@ func TestReportModesAndBoundaries(t *testing.T) {
 		{name: "GitLab merge request", args: []string{"report", "--pr-created", "https://gitlab.com/team/app/-/merge_requests/4"}, want: reportAPIRequest{SessionID: "worker-1", Outputs: []reportAPIOutput{{Kind: "pr_created", Reference: "https://gitlab.com/team/app/-/merge_requests/4"}}}},
 		{name: "checkpoint with output", args: []string{"report", "--checkpoint", "--note", "x", "--artifact", "opaque://anything"}, want: reportAPIRequest{SessionID: "worker-1", State: "checkpoint", Note: "x", Outputs: []reportAPIOutput{{Kind: "artifact", Reference: "opaque://anything"}}}},
 		{name: "needs input", args: []string{"report", "--needs-input", "--note", "x"}, want: reportAPIRequest{SessionID: "worker-1", State: "needs_input", Note: "x"}},
+		{name: "question card", args: []string{"report", "--needs-input", "--note", "x", "--question", "Ship?", "--option", "Yes", "--option", "No", "--recommend", "Yes", "--reason", "green", "--link", "https://example.com/a"}, want: reportAPIRequest{SessionID: "worker-1", State: "needs_input", Note: "x", Card: &reportAPICard{Question: "Ship?", Options: []string{"Yes", "No"}, Recommended: "Yes", Reason: "green", Links: []string{"https://example.com/a"}}}},
 		{name: "stuck", args: []string{"report", "--stuck", "--note", "x"}, want: reportAPIRequest{SessionID: "worker-1", State: "stuck", Note: "x"}},
 		{name: "done without output", args: []string{"report", "--done", "--note", strings.Repeat("x", 1000)}, want: reportAPIRequest{SessionID: "worker-1", State: "done", Note: strings.Repeat("x", 1000)}},
 	}
@@ -96,6 +101,21 @@ func TestReportPreservesAPIEnvelopeAsRuntimeError(t *testing.T) {
 	writeRunFileFor(t, cfg, srv)
 	_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "report", "hello")
 	if err == nil || ExitCode(err) != 1 || !strings.Contains(err.Error(), "bad report (INVALID_REPORT) [request req-7]") {
+		t.Fatalf("err=%v", err)
+	}
+}
+
+func TestReportSurfacesAWeakCardReasonAsRuntimeError(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "worker-1")
+	cfg := setConfigEnv(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, `{"message":"Add at least two --option choices.","code":"REPORT_CARD_WEAK","requestId":"req-8"}`)
+	}))
+	defer srv.Close()
+	writeRunFileFor(t, cfg, srv)
+	_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "report", "--needs-input", "--note", "x", "--question", "Which?")
+	if err == nil || ExitCode(err) != 1 || !strings.Contains(err.Error(), "Add at least two --option choices. (REPORT_CARD_WEAK)") {
 		t.Fatalf("err=%v", err)
 	}
 }

@@ -2,10 +2,13 @@ package report
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
 
 type fakeStore struct {
@@ -133,5 +136,61 @@ func TestCreateShowsEachReportedArtifactAfterTheReportIsStored(t *testing.T) {
 		SessionID: "ao-7", Outputs: []domain.ReportOutput{{Kind: domain.ReportOutputArtifact, Reference: "report.html"}},
 	}); err == nil || len(calls) != 0 {
 		t.Fatalf("unknown session: err = %v, recorded %q", err, calls)
+	}
+}
+
+type cardRecorder struct {
+	err   error
+	cards []domain.ReportCard
+}
+
+func (c *cardRecorder) RecordReportedCard(_ context.Context, _ domain.SessionID, card domain.ReportCard) error {
+	c.cards = append(c.cards, card)
+	return c.err
+}
+
+func TestCreateRejectsAWeakCardWithoutStoringTheReport(t *testing.T) {
+	st := &fakeStore{ok: true, session: domain.SessionRecord{ID: "ao-7", ProjectID: "ao", Kind: domain.KindWorker}}
+	rec := &cardRecorder{err: &domain.WeakCardError{Reason: "add two options"}}
+	svc := New(Deps{Store: st, Cards: rec})
+	in := CreateInput{SessionID: "ao-7", State: domain.ReportNeedsInput, Note: "blocked", Card: domain.ReportCard{Question: "Which?"}}
+
+	_, err := svc.Create(context.Background(), in)
+	var apiErr *apierr.Error
+	if !errors.As(err, &apiErr) || apiErr.Code != "REPORT_CARD_WEAK" || !strings.Contains(apiErr.Message, "add two options") {
+		t.Fatalf("err = %v", err)
+	}
+	if st.created.ID != "" {
+		t.Fatalf("a rejected card stored a report: %+v", st.created)
+	}
+
+	// The chat accepts the next attempt, and so does the service.
+	rec.err = nil
+	if r, err := svc.Create(context.Background(), in); err != nil || st.created.ID != r.ID {
+		t.Fatalf("second attempt: %+v, %v", r, err)
+	}
+}
+
+func TestCreateStoresTheReportWhenTheCardCannotBeShown(t *testing.T) {
+	st := &fakeStore{ok: true, session: domain.SessionRecord{ID: "ao-7", ProjectID: "ao", Kind: domain.KindWorker}}
+	svc := New(Deps{Store: st, Cards: &cardRecorder{err: errors.New("no turn in flight")}})
+	if _, err := svc.Create(context.Background(), CreateInput{SessionID: "ao-7", State: domain.ReportNeedsInput, Note: "x", Card: domain.ReportCard{Question: "Q?", Reason: "why"}}); err != nil || st.created.ID == "" {
+		t.Fatalf("err = %v, created = %+v", err, st.created)
+	}
+}
+
+func TestCreateRefusesCardsOutsideStructuredReports(t *testing.T) {
+	st := &fakeStore{ok: true, session: domain.SessionRecord{ID: "ao-7", ProjectID: "ao", Kind: domain.KindWorker}}
+	svc := New(Deps{Store: st})
+	card := domain.ReportCard{Question: "Q?", Reason: "why"}
+	for name, in := range map[string]CreateInput{
+		"message":  {SessionID: "ao-7", Message: "hi", Card: card},
+		"no state": {SessionID: "ao-7", Outputs: []domain.ReportOutput{{Kind: domain.ReportOutputArtifact, Reference: "a"}}, Card: card},
+		"bad link": {SessionID: "ao-7", State: domain.ReportNeedsInput, Note: "x", Card: domain.ReportCard{Question: "Q?", Reason: "r", Links: []string{"javascript:alert(1)"}}},
+		"too many": {SessionID: "ao-7", State: domain.ReportNeedsInput, Note: "x", Card: domain.ReportCard{Question: "Q?", Options: []string{"1", "2", "3", "4", "5", "6", "7"}}},
+	} {
+		if _, err := svc.Create(context.Background(), in); err == nil {
+			t.Errorf("%s: want an error", name)
+		}
 	}
 }

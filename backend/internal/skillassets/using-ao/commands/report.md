@@ -23,6 +23,23 @@ Output flags are repeatable:
 --pr-reviewed <pr-or-mr-url>
 ```
 
+Ask the user a question with a structured state report. In a chat session it
+shows as answer buttons under the turn; clicking one sends that answer:
+
+```text
+--question <text>      what the user must decide (at most 300 characters)
+--option <label>       one answer button, repeatable, at most 6 of 80 characters
+--recommend <label>    the option you recommend, repeated exactly
+--reason <text>        why you ask, or why you recommend it
+--link <http(s)-url>   something to open before answering, repeatable, at most 5
+```
+
+A weak card is rejected once per turn with a reason saying how to fix it, for
+example a question with fewer than two options and no `--reason`, or a
+`--recommend` that matches no `--option`. Send the report again with the fix; a
+second attempt in the same turn is accepted as sent. Reports without these
+flags are unchanged.
+
 Use reports for meaningful transitions, decisions, blockers, required input,
 outputs, and terminal judgment. Do not file a report for routine commands. Outputs do not
 imply completion, and `--done` does not terminate the session.

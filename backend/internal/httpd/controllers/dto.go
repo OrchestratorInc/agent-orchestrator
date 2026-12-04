@@ -61,6 +61,18 @@ type CreateReportRequest struct {
 	Note      string                `json:"note,omitempty" maxLength:"1000"`
 	Message   string                `json:"message,omitempty" maxLength:"1000"`
 	Outputs   []ReportOutputRequest `json:"outputs,omitempty"`
+	// Card is an optional question shown in the worker's chat as answer buttons.
+	// It needs a state and note. A weak card is rejected once per turn.
+	Card *ReportCardRequest `json:"card,omitempty"`
+}
+
+// ReportCardRequest is the question a turn-end report puts to the user.
+type ReportCardRequest struct {
+	Question    string   `json:"question,omitempty" maxLength:"300"`
+	Options     []string `json:"options,omitempty" maxItems:"6"`
+	Recommended string   `json:"recommended,omitempty"`
+	Reason      string   `json:"reason,omitempty" maxLength:"1000"`
+	Links       []string `json:"links,omitempty" maxItems:"5"`
 }
 
 // ReportOutputRequest is one ordered structured output reference.

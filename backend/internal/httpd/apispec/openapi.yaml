@@ -26674,6 +26674,8 @@ components:
       type: object
     CreateReportRequest:
       properties:
+        card:
+          $ref: '#/components/schemas/ReportCardRequest'
         message:
           maxLength: 1000
           type: string
@@ -30202,6 +30204,27 @@ components:
       - needsGitInit
       - requiredActions
       - blockingErrors
+      type: object
+    ReportCardRequest:
+      properties:
+        links:
+          items:
+            type: string
+          maxItems: 5
+          type: array
+        options:
+          items:
+            type: string
+          maxItems: 6
+          type: array
+        question:
+          maxLength: 300
+          type: string
+        reason:
+          maxLength: 1000
+          type: string
+        recommended:
+          type: string
       type: object
     ReportOutputRequest:
       properties:

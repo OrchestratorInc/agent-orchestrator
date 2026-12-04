@@ -304,6 +304,9 @@ type Controller struct {
 	// kept as artifacts. A new turn replaces the set.
 	artifactsShownTurn string
 	artifactsShown     map[string]bool
+	// weakCardTurn is the provider turn whose weak report card was already
+	// turned away once; a weak card is accepted in that turn from then on.
+	weakCardTurn string
 	// artifactDir is the session's artifact directory, empty for a review or a
 	// session without one. Set once, before the controller is published.
 	artifactDir string

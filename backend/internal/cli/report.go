@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"unicode/utf8"
@@ -17,6 +18,8 @@ type reportOptions struct {
 	noteSet                             bool
 	artifacts, prsCreated, prsReviewed  []string
 	checkpoint, needsInput, stuck, done bool
+	question, recommend, reason         string
+	options, links                      []string
 }
 
 type reportAPIOutput struct {
@@ -30,6 +33,15 @@ type reportAPIRequest struct {
 	Note      string            `json:"note,omitempty"`
 	Message   string            `json:"message,omitempty"`
 	Outputs   []reportAPIOutput `json:"outputs,omitempty"`
+	Card      *reportAPICard    `json:"card,omitempty"`
+}
+
+type reportAPICard struct {
+	Question    string   `json:"question,omitempty"`
+	Options     []string `json:"options,omitempty"`
+	Recommended string   `json:"recommended,omitempty"`
+	Reason      string   `json:"reason,omitempty"`
+	Links       []string `json:"links,omitempty"`
 }
 
 type reportAPIResponse struct {
@@ -51,6 +63,11 @@ func newReportCommand(ctx *commandContext) *cobra.Command {
 	f.BoolVar(&o.needsInput, "needs-input", false, "Report that input is needed")
 	f.BoolVar(&o.stuck, "stuck", false, "Report that work is stuck")
 	f.BoolVar(&o.done, "done", false, "Report that work is done")
+	f.StringVar(&o.question, "question", "", "Ask the user a question, shown as answer buttons (needs a state flag and --note)")
+	f.StringArrayVar(&o.options, "option", nil, "An answer to offer for --question (repeatable; give at least two)")
+	f.StringVar(&o.recommend, "recommend", "", "The --option you recommend, repeated exactly")
+	f.StringVar(&o.reason, "reason", "", "Why you ask, or why you recommend that option")
+	f.StringArrayVar(&o.links, "link", nil, "An http(s) link worth opening before answering (repeatable)")
 	return cmd
 }
 
@@ -89,6 +106,15 @@ func (c *commandContext) report(ctx context.Context, args []string, o reportOpti
 	if len(args) > 0 && (selected != "" || o.noteSet || len(outputs) > 0) {
 		return usageError{errors.New("usage: free-form text cannot be combined with --note, a state flag, or output options")}
 	}
+	card := domain.ReportCard{Question: o.question, Options: o.options, Recommended: o.recommend, Reason: o.reason, Links: o.links}
+	if !card.IsZero() {
+		if selected == "" {
+			return usageError{errors.New("usage: --question, --option, --recommend, --reason and --link need a state flag and --note")}
+		}
+		if err := card.Validate(); err != nil {
+			return usageError{fmt.Errorf("usage: report card must have a question of at most %d characters, at most %d options of at most %d characters, and at most %d http(s) links", domain.MaxReportCardQuestionCharacters, domain.MaxReportCardOptions, domain.MaxReportCardOptionCharacters, domain.MaxReportCardLinks)}
+		}
+	}
 	if selected != "" && strings.TrimSpace(o.note) == "" {
 		return usageError{errors.New("usage: --note is required for structured state reports")}
 	}
@@ -120,8 +146,12 @@ func (c *commandContext) report(ctx context.Context, args []string, o reportOpti
 	for i, output := range outputs {
 		apiOutputs[i] = reportAPIOutput{Kind: string(output.Kind), Reference: output.Reference}
 	}
+	request := reportAPIRequest{SessionID: sessionID, State: string(selected), Note: o.note, Message: message, Outputs: apiOutputs}
+	if !card.IsZero() {
+		request.Card = &reportAPICard{Question: o.question, Options: o.options, Recommended: o.recommend, Reason: o.reason, Links: o.links}
+	}
 	var response reportAPIResponse
-	return c.postJSON(ctx, "reports", reportAPIRequest{SessionID: sessionID, State: string(selected), Note: o.note, Message: message, Outputs: apiOutputs}, &response)
+	return c.postJSON(ctx, "reports", request, &response)
 }
 
 func legacyReportStatus(value string) bool {

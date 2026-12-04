@@ -6454,5 +6454,8 @@
 	"quickDetails.filesChanged_one": "파일 {{count}}개",
 	"quickDetails.filesChanged_other": "파일 {{count}}개",
 	"quickDetails.viewAll": "모두 보기",
-	"quickDetails.actions": "세션 작업"
+	"quickDetails.actions": "세션 작업",
+	"chat.reportCard.answers": "Answers",
+	"chat.reportCard.recommended": "Recommended",
+	"chat.reportCard.links": "Links"
 }

@@ -583,6 +583,18 @@ export interface ArtifactRef {
 	url: string;
 }
 
+/** The question a worker put on its turn-end `ao report`: answer buttons, a recommended pick and links. */
+export interface ReportCardRef {
+	question: string;
+	/** Answer buttons, in the order the worker gave them. */
+	options?: string[];
+	/** One of `options`. */
+	recommended?: string;
+	reason?: string;
+	/** http(s) URLs. */
+	links?: string[];
+}
+
 /**
  * A daemon-confirmed AO mutation. `action` is the only classifier. Command
  * text and tool prose never promote an attempt into one of these.
@@ -622,6 +634,7 @@ export interface SystemEventDetail {
 		| "provider_switch"
 		| "render"
 		| "artifact"
+		| "report.card"
 		| "workspace.setup"
 		| "workspace.script.run"
 		| "account.switched"
@@ -663,6 +676,8 @@ export interface SystemEventDetail {
 	render?: RenderRef;
 	/** artifact */
 	artifact?: ArtifactRef;
+	/** report.card */
+	reportCard?: ReportCardRef;
 	/** model.rerouted */
 	fromModel?: string;
 	toModel?: string;

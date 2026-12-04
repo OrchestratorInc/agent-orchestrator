@@ -6434,5 +6434,8 @@
 	"quickDetails.filesChanged_one": "{{count}} dosya",
 	"quickDetails.filesChanged_other": "{{count}} dosya",
 	"quickDetails.viewAll": "Tümünü gör",
-	"quickDetails.actions": "Oturum eylemleri"
+	"quickDetails.actions": "Oturum eylemleri",
+	"chat.reportCard.answers": "Answers",
+	"chat.reportCard.recommended": "Recommended",
+	"chat.reportCard.links": "Links"
 }

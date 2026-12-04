@@ -82,10 +82,14 @@ func (c *ReportsController) create(w http.ResponseWriter, r *http.Request) {
 	for i, output := range req.Outputs {
 		outputs[i] = domain.ReportOutput{Kind: domain.ReportOutputKind(output.Kind), Reference: output.Reference, Label: output.Label}
 	}
-	rec, err := c.Svc.Create(r.Context(), reportsvc.CreateInput{
+	input := reportsvc.CreateInput{
 		SessionID: domain.SessionID(req.SessionID), State: domain.ReportState(req.State),
 		Note: req.Note, Message: req.Message, Outputs: outputs,
-	})
+	}
+	if card := req.Card; card != nil {
+		input.Card = domain.ReportCard{Question: card.Question, Options: card.Options, Recommended: card.Recommended, Reason: card.Reason, Links: card.Links}
+	}
+	rec, err := c.Svc.Create(r.Context(), input)
 	if err != nil {
 		envelope.WriteErrorWithCode(w, r, err, "REPORT_CREATE_FAILED", "Unable to create report")
 		return

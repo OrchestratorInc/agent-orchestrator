@@ -6841,5 +6841,8 @@
 	"quickDetails.filesChanged_many": "{{count}} файлов",
 	"quickDetails.filesChanged_other": "{{count}} файлов",
 	"quickDetails.viewAll": "Показать всё",
-	"quickDetails.actions": "Действия сессии"
+	"quickDetails.actions": "Действия сессии",
+	"chat.reportCard.answers": "Answers",
+	"chat.reportCard.recommended": "Recommended",
+	"chat.reportCard.links": "Links"
 }
