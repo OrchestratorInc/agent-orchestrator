@@ -303,11 +303,11 @@ func (c *MobileController) BrowserRemoteAccess(w http.ResponseWriter, r *http.Re
 // the reason and detail the renderer shows.
 func (c *MobileController) Tailscale(w http.ResponseWriter, r *http.Request) {
 	var body SetUseTailscaleRequest
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "invalid_request", "MOBILE_TAILSCALE", "invalid body", nil)
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Enabled == nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "invalid_request", "MOBILE_TAILSCALE", "enabled must be true or false", nil)
 		return
 	}
-	res, err := c.Bridge.SetUseTailscale(body.Enabled)
+	res, err := c.Bridge.SetUseTailscale(*body.Enabled)
 	var failure *TailscaleFailure
 	if errors.As(err, &failure) {
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "MOBILE_TAILSCALE", failure.Error(), map[string]any{"reason": failure.Reason, "detail": failure.Detail})
@@ -444,6 +444,7 @@ type BridgeService struct {
 	stateMu sync.RWMutex
 	// serveErr records the last Apply/Clear failure for Status.
 	serveErr error
+	serveRun uint64
 }
 
 func (b *BridgeService) lanHosts() []string {
@@ -702,18 +703,31 @@ func (b *BridgeService) queryTS() mobilebridge.TailscaleInfo {
 	return mobilebridge.QueryTailscale(context.Background())
 }
 
-func (b *BridgeService) applyServe(port int) error {
+func (b *BridgeService) applyServe(st *mobilebridge.State, port int) error {
+	var err error
 	if b.ApplyServe != nil {
-		return b.ApplyServe(port)
+		err = b.ApplyServe(port)
+	} else {
+		err = mobilebridge.NewServe().Apply(context.Background(), port, st.ServePort)
 	}
-	return mobilebridge.NewServe().Apply(context.Background(), port)
+	if err != nil || st.ServePort == port {
+		return err
+	}
+	st.ServePort = port
+	return mobilebridge.Save(b.ConfigPath, *st)
 }
 
-func (b *BridgeService) clearServe() error {
+func (b *BridgeService) clearServe(st *mobilebridge.State) error {
+	var err error
 	if b.ClearServe != nil {
-		return b.ClearServe()
+		err = b.ClearServe()
+	} else {
+		err = mobilebridge.NewServe().Clear(context.Background(), st.ServePort)
 	}
-	return mobilebridge.NewServe().Clear(context.Background(), b.LAN.BoundPort())
+	if err == nil {
+		st.ServePort = 0
+	}
+	return err
 }
 
 func (b *BridgeService) serveTarget() int {
@@ -729,10 +743,35 @@ func (b *BridgeService) serveError() error {
 	return b.serveErr
 }
 
-func (b *BridgeService) setServeError(err error) {
+func (b *BridgeService) setServeError(err error) uint64 {
 	b.stateMu.Lock()
 	defer b.stateMu.Unlock()
 	b.serveErr = err
+	b.serveRun++
+	return b.serveRun
+}
+
+func (b *BridgeService) settleServeCheck(run uint64, err error) bool {
+	b.stateMu.Lock()
+	defer b.stateMu.Unlock()
+	if b.serveRun != run {
+		return false
+	}
+	b.serveErr = err
+	return true
+}
+
+var errTailnetChecking = errors.New("checking the Tailscale link")
+
+func (b *BridgeService) verifyTailnet(run uint64) {
+	link := "https://" + b.queryTS().Name
+	var err error
+	if b.probeTailscale(link) != nil {
+		err = &TailscaleFailure{Reason: "unreachable", Detail: link}
+	}
+	if b.settleServeCheck(run, err) && err == nil {
+		b.nudgeListing()
+	}
 }
 
 // securePairingStatus assembles the SecurePairing block of Status from the
@@ -758,7 +797,15 @@ func (b *BridgeService) securePairingStatus(on, bridgeUp bool) SecurePairingStat
 	if !bridgeUp {
 		return sp
 	}
-	if serveErr != nil {
+	var failure *TailscaleFailure
+	switch {
+	case errors.Is(serveErr, errTailnetChecking):
+		sp.Reason = "checking"
+		return sp
+	case errors.As(serveErr, &failure):
+		sp.Reason = failure.Reason
+		return sp
+	case serveErr != nil:
 		sp.Reason = "serve_failed"
 		return sp
 	}
@@ -892,12 +939,12 @@ func (b *BridgeService) SetSecurePairing(on bool) (MobileStatusResponse, error) 
 	b.setServeError(nil)
 	if on {
 		if b.LAN.Running() {
-			b.setServeError(b.applyServe(b.LAN.BoundPort()))
+			b.setServeError(b.applyServe(&st, b.LAN.BoundPort()))
 		}
 	} else if ownedServe {
 		// Persist pending cleanup before touching the node-global Serve route:
 		// a crash or failed clear must not make tunnel-only setup trust this port.
-		err := b.clearServe()
+		err := b.clearServe(&st)
 		b.setServeError(err)
 		if err == nil && st.ServeCleanupPending {
 			st.ServeCleanupPending = false
@@ -956,7 +1003,7 @@ func (b *BridgeService) enableWithPasswordLocked(pw string, noPublicTunnel, loop
 		accountToken = ""
 		accountTokenOwner = ""
 	}
-	nextSt := mobilebridge.State{Enabled: true, Password: pw, LastPort: port, RetiredPasswordHash: retired, AccountTokenHash: accountTokenHash, AccountToken: accountToken, AccountTokenOwner: accountTokenOwner, RequireDeviceCredentials: prevSt.RequireDeviceCredentials, SecurePairing: prevSt.SecurePairing, ServeCleanupPending: prevSt.ServeCleanupPending, KeepAwake: prevSt.KeepAwake, KeepAwakeLid: prevSt.KeepAwakeLid, BrowserRemoteAccess: prevSt.BrowserRemoteAccess, NoPublicTunnel: noPublicTunnel || prevSt.UseTailscale, UseTailscale: prevSt.UseTailscale, LoopbackOnly: loopbackOnly}
+	nextSt := mobilebridge.State{Enabled: true, Password: pw, LastPort: port, RetiredPasswordHash: retired, AccountTokenHash: accountTokenHash, AccountToken: accountToken, AccountTokenOwner: accountTokenOwner, RequireDeviceCredentials: prevSt.RequireDeviceCredentials, SecurePairing: prevSt.SecurePairing, ServeCleanupPending: prevSt.ServeCleanupPending, ServePort: prevSt.ServePort, KeepAwake: prevSt.KeepAwake, KeepAwakeLid: prevSt.KeepAwakeLid, BrowserRemoteAccess: prevSt.BrowserRemoteAccess, NoPublicTunnel: noPublicTunnel || prevSt.UseTailscale, UseTailscale: prevSt.UseTailscale, LoopbackOnly: loopbackOnly}
 	if err := mobilebridge.Save(b.ConfigPath, nextSt); err != nil {
 		// Persist failed after the listener came up. A running listener still
 		// serves the old hash; a fresh enable must tear the listener back down.
@@ -1001,7 +1048,11 @@ func (b *BridgeService) enableWithPasswordLocked(pw string, noPublicTunnel, loop
 func (b *BridgeService) startConnectorsLocked(port int, st mobilebridge.State) {
 	b.setServeError(nil)
 	if st.UseTailscale || (st.SecurePairing && !st.LoopbackOnly) {
-		b.setServeError(b.applyServe(port))
+		if err := b.applyServe(&st, port); err != nil || !st.UseTailscale {
+			b.setServeError(err)
+		} else {
+			go b.verifyTailnet(b.setServeError(errTailnetChecking))
+		}
 	}
 	// Point the connector at the port Start actually bound, not DefaultPort:
 	// Start falls back to an ephemeral port when the default is taken, and a
@@ -1435,7 +1486,8 @@ func (b *BridgeService) startRemoteAccessLocked() (MobileStatusResponse, error) 
 		return b.Status(), nil
 	}
 	if st.UseTailscale {
-		return b.useTunnelLocked(st)
+		b.nudgeListing()
+		return b.Status(), nil
 	}
 	if st.NoPublicTunnel {
 		st.NoPublicTunnel = false
@@ -1511,28 +1563,54 @@ func (b *BridgeService) useTailscaleLocked(st mobilebridge.State) error {
 	if reason := info.Blocker(); reason != "" {
 		return &TailscaleFailure{Reason: reason}
 	}
-	if st.Enabled && b.LAN.Running() {
-		if err := b.applyServe(b.LAN.BoundPort()); err != nil {
-			b.setServeError(err)
-			return serveFailure(err)
-		}
-		b.setServeError(nil)
-		link := "https://" + info.Name
-		if err := b.probeTailscale(link); err != nil {
-			if !st.SecurePairing || st.LoopbackOnly {
-				b.setServeError(b.clearServe())
-			}
-			return &TailscaleFailure{Reason: "unreachable", Detail: link}
+	running := st.Enabled && b.LAN.Running()
+	newRoute := running && !st.UseTailscale && (!st.SecurePairing || st.LoopbackOnly)
+	if newRoute && !st.ServeCleanupPending {
+		st.ServeCleanupPending = true
+		if err := mobilebridge.Save(b.ConfigPath, st); err != nil {
+			return err
 		}
 	}
-	st.UseTailscale, st.NoPublicTunnel, st.SecurePairing, st.ServeCleanupPending = true, true, true, false
-	if err := mobilebridge.Save(b.ConfigPath, st); err != nil {
+	if running {
+		if err := b.applyServe(&st, b.LAN.BoundPort()); err != nil {
+			b.setServeError(err)
+			if newRoute {
+				b.dropNewServeLocked(st)
+			}
+			return serveFailure(err)
+		}
+		link := "https://" + info.Name
+		if err := b.probeTailscale(link); err != nil {
+			failure := &TailscaleFailure{Reason: "unreachable", Detail: link}
+			b.setServeError(failure)
+			if newRoute {
+				b.dropNewServeLocked(st)
+			}
+			return failure
+		}
+		b.setServeError(nil)
+	}
+	next := st
+	next.UseTailscale, next.NoPublicTunnel, next.SecurePairing, next.ServeCleanupPending = true, true, true, false
+	if err := mobilebridge.Save(b.ConfigPath, next); err != nil {
+		if newRoute {
+			b.dropNewServeLocked(st)
+		}
 		return err
 	}
 	if t := b.tunnel(); t != nil {
 		t.Stop()
 	}
 	return nil
+}
+
+func (b *BridgeService) dropNewServeLocked(st mobilebridge.State) {
+	if err := b.clearServe(&st); err != nil {
+		b.setServeError(err)
+		return
+	}
+	st.ServeCleanupPending = false
+	_ = mobilebridge.Save(b.ConfigPath, st)
 }
 
 func (b *BridgeService) useTunnelLocked(st mobilebridge.State) (MobileStatusResponse, error) {
@@ -1545,7 +1623,7 @@ func (b *BridgeService) useTunnelLocked(st mobilebridge.State) (MobileStatusResp
 		return MobileStatusResponse{}, err
 	}
 	if clearRoute {
-		err := b.clearServe()
+		err := b.clearServe(&st)
 		b.setServeError(err)
 		if err == nil {
 			st.ServeCleanupPending = false
@@ -1653,7 +1731,7 @@ func (b *BridgeService) Disable() error {
 	// themselves, or one owned by another AO instance, for someone who never
 	// enabled secure pairing at all.
 	if st.SecurePairing || st.ServeCleanupPending {
-		st.ServeCleanupPending = b.clearServe() != nil
+		st.ServeCleanupPending = b.clearServe(&st) != nil
 	}
 	st.Enabled = false
 	return errors.Join(stopErr, mobilebridge.Save(b.ConfigPath, st))
@@ -1709,5 +1787,7 @@ func (b *BridgeService) ShutdownServe() {
 	if !st.Enabled || (!st.SecurePairing && !st.ServeCleanupPending) {
 		return
 	}
-	_ = b.clearServe()
+	if b.clearServe(&st) == nil {
+		_ = mobilebridge.Save(b.ConfigPath, st)
+	}
 }

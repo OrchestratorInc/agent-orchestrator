@@ -36,7 +36,7 @@ func selfStatus(name string) []byte {
 func TestServeApplyIssuesExpectedArgv(t *testing.T) {
 	r := &recordingRunner{}
 	s := &Serve{Run: r.run}
-	if err := s.Apply(context.Background(), 54014); err != nil {
+	if err := s.Apply(context.Background(), 54014, 0); err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
 	if len(r.calls) != 2 {
@@ -113,7 +113,7 @@ func TestServeTargetZeroWhenUnset(t *testing.T) {
 func TestServeApplyPropagatesError(t *testing.T) {
 	r := &recordingRunner{err: errors.New("exit status 1")}
 	s := &Serve{Run: r.run}
-	if err := s.Apply(context.Background(), 3011); err == nil {
+	if err := s.Apply(context.Background(), 3011, 0); err == nil {
 		t.Error("Apply returned nil, want the CLI error")
 	}
 }
@@ -150,7 +150,7 @@ func TestServeApplyNeverReplacesAnotherLiveRoute(t *testing.T) {
 		return run(ctx, args...)
 	}}
 	var taken *ServePortTakenError
-	if err := s.Apply(context.Background(), 3011); !errors.As(err, &taken) || taken.Holder != other {
+	if err := s.Apply(context.Background(), 3011, 0); !errors.As(err, &taken) || taken.Holder != other {
 		t.Fatalf("Apply = %v, want the route held by %s", err, other)
 	}
 	if served {
@@ -161,36 +161,63 @@ func TestServeApplyNeverReplacesAnotherLiveRoute(t *testing.T) {
 	}
 }
 
-func TestServeApplyTakesOverItsOwnOrADeadRoute(t *testing.T) {
+func deadLoopbackPort(t *testing.T) int {
+	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	dead := ln.Addr().(*net.TCPAddr).Port
+	port := ln.Addr().(*net.TCPAddr).Port
 	ln.Close()
-	for name, holder := range map[string]string{
-		"own":  "http://127.0.0.1:3011",
-		"dead": fmt.Sprintf("http://127.0.0.1:%d", dead),
+	return port
+}
+
+func TestServeApplyTakesOverOnlyARouteItOwns(t *testing.T) {
+	live := liveLoopbackPort(t)
+	dead := deadLoopbackPort(t)
+	for _, tc := range []struct {
+		name   string
+		holder int
+		owned  int
+		taken  bool
+	}{
+		{"its current target", 3011, 0, false},
+		{"its recorded route, now someone else's port", live, live, false},
+		{"another app's stopped target", dead, 0, true},
+		{"another app's live target", live, 0, true},
 	} {
-		t.Run(name, func(t *testing.T) {
-			s := &Serve{Run: rootHeldBy(holder)}
-			if err := s.Apply(context.Background(), 3011); err != nil {
-				t.Fatalf("Apply: %v", err)
+		t.Run(tc.name, func(t *testing.T) {
+			s := &Serve{Run: rootHeldBy(fmt.Sprintf("http://127.0.0.1:%d", tc.holder))}
+			var taken *ServePortTakenError
+			if err := s.Apply(context.Background(), 3011, tc.owned); errors.As(err, &taken) != tc.taken {
+				t.Fatalf("Apply = %v, want taken = %v", err, tc.taken)
 			}
 		})
 	}
 }
 
-func TestServeClearLeavesAnotherLiveRoute(t *testing.T) {
-	other := fmt.Sprintf("http://127.0.0.1:%d", liveLoopbackPort(t))
-	var cleared bool
-	run := rootHeldBy(other)
-	s := &Serve{Run: func(ctx context.Context, args ...string) ([]byte, error) {
-		cleared = cleared || strings.Join(args, " ") == "serve --https=443 off"
-		return run(ctx, args...)
-	}}
-	if err := s.Clear(context.Background(), 3011); err != nil || cleared {
-		t.Fatalf("Clear = %v, cleared = %v; want another app's live route left alone", err, cleared)
+func TestServeClearRemovesOnlyARouteItOwns(t *testing.T) {
+	dead := deadLoopbackPort(t)
+	for _, tc := range []struct {
+		name    string
+		owned   int
+		cleared bool
+	}{
+		{"recorded as Orchestrator's", dead, true},
+		{"another app's stopped target", 3011, false},
+		{"ownership unknown", 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := rootHeldBy(fmt.Sprintf("http://127.0.0.1:%d", dead))
+			cleared := false
+			s := &Serve{Run: func(ctx context.Context, args ...string) ([]byte, error) {
+				cleared = cleared || strings.Join(args, " ") == "serve --https=443 off"
+				return run(ctx, args...)
+			}}
+			if err := s.Clear(context.Background(), tc.owned); err != nil || cleared != tc.cleared {
+				t.Fatalf("Clear = %v, cleared = %v; want cleared = %v", err, cleared, tc.cleared)
+			}
+		})
 	}
 }
 
@@ -206,7 +233,7 @@ func TestServeIgnoresARouteLeftUnderAnEarlierName(t *testing.T) {
 		}
 		return nil, nil
 	}}
-	if err := s.Apply(context.Background(), 3011); err != nil {
+	if err := s.Apply(context.Background(), 3011, 0); err != nil {
 		t.Fatalf("Apply = %v, want the route under host-2 ignored", err)
 	}
 	if got := s.Target(context.Background()); got != 0 {

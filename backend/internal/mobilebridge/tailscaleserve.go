@@ -4,11 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net"
 	"net/url"
 	"strconv"
 	"strings"
-	"time"
 )
 
 // Serve drives the tailnet-only HTTPS proxy that fronts the Connect Mobile
@@ -45,26 +43,28 @@ func bridgeTarget(bridgePort int) string {
 }
 
 // Apply points the tailnet's HTTPS :443 proxy at the given local bridge port.
-// It replaces only its own or a dead loopback target, so it is safe on every
-// listener start — which is how the caller avoids a proxy left on a dead port.
-// A failure carries what the tailscale CLI printed.
-func (s *Serve) Apply(ctx context.Context, bridgePort int) error {
+// It replaces only an unset route, its own target, or the route Orchestrator
+// recorded installing at ownedPort (0 when it owns none), so it is safe on
+// every listener start — which is how the caller moves its route off a port
+// it no longer listens on. A failure carries what the tailscale CLI printed.
+func (s *Serve) Apply(ctx context.Context, bridgePort, ownedPort int) error {
 	target := bridgeTarget(bridgePort)
 	holder, err := s.Holder(ctx)
 	if err != nil {
 		return err
 	}
-	if holder != "" && holder != target {
+	if holder != "" && holder != target && !owns(holder, ownedPort) {
 		return &ServePortTakenError{Holder: holder}
 	}
 	_, err = s.run(ctx, "serve", "--bg", "--https=443", target)
 	return err
 }
 
-// Clear removes the :443 proxy unless another app's live target holds it.
+// Clear removes the :443 proxy only when it is the route Orchestrator recorded
+// installing at ownedPort; another app's route stays, live or not.
 // Idempotent: tailscale treats turning off an unset proxy as success.
-func (s *Serve) Clear(ctx context.Context, bridgePort int) error {
-	if holder, err := s.Holder(ctx); err == nil && holder != "" && holder != bridgeTarget(bridgePort) {
+func (s *Serve) Clear(ctx context.Context, ownedPort int) error {
+	if holder, err := s.Holder(ctx); err == nil && holder != "" && !owns(holder, ownedPort) {
 		return nil
 	}
 	if _, err := s.run(ctx, "serve", "--https=443", "off"); err != nil {
@@ -89,9 +89,12 @@ func (s *Serve) Target(ctx context.Context) int {
 	return port
 }
 
+func owns(holder string, ownedPort int) bool {
+	return ownedPort != 0 && holder == bridgeTarget(ownedPort)
+}
+
 // Holder reports what already serves the root of the tailnet's HTTPS :443 —
-// a proxy target, a path, or a TCP forward — or "" when nothing does, or only a
-// loopback proxy whose port has no listener left (an unclean exit leaves one).
+// a proxy target, a path, or a TCP forward — or "" when nothing does.
 func (s *Serve) Holder(ctx context.Context) (string, error) {
 	key, forward, root, err := s.root(ctx)
 	switch {
@@ -99,7 +102,7 @@ func (s *Serve) Holder(ctx context.Context) (string, error) {
 		return "", err
 	case forward != "":
 		return forward, nil
-	case root == nil, root.Proxy != "" && deadLoopbackProxy(root.Proxy):
+	case root == nil:
 		return "", nil
 	case root.Proxy != "":
 		return root.Proxy, nil
@@ -131,20 +134,4 @@ func (s *Serve) root(ctx context.Context) (key, forward string, root *serveHandl
 		root = &handler
 	}
 	return key, parsed.TCP["443"].TCPForward, root, nil
-}
-
-func deadLoopbackProxy(proxy string) bool {
-	u, err := url.Parse(proxy)
-	if err != nil || u.Port() == "" {
-		return false
-	}
-	if host := u.Hostname(); host != "localhost" && !net.ParseIP(host).IsLoopback() {
-		return false
-	}
-	conn, err := net.DialTimeout("tcp", u.Host, 300*time.Millisecond)
-	if err != nil {
-		return true
-	}
-	_ = conn.Close()
-	return false
 }

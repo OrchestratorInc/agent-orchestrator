@@ -32433,7 +32433,9 @@ components:
     SetUseTailscaleRequest:
       properties:
         enabled:
-          type: boolean
+          type:
+          - "null"
+          - boolean
       required:
       - enabled
       type: object

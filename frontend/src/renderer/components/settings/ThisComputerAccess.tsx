@@ -92,7 +92,7 @@ export function ThisComputerAccess() {
 				password = started.data.password ?? "";
 			}
 			if (before.useTailscale) {
-				const tailnet = (await fetchMobileStatus()).securePairing;
+				const tailnet = (await apiClient.POST("/api/v1/mobile/tailscale", { body: { enabled: true } })).data?.securePairing;
 				if (!tailnet?.active) throw new AoError("TAILSCALE_NOT_RUNNING", t("mobile.useTailscale.stopped"));
 				({ hostId, added } = await linkThisComputer(cloudBaseUrl, accountId, before.hostId ?? "", password, { url: `https://${tailnet.host}` }));
 				shared = true;

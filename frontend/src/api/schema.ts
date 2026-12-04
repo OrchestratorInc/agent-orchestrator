@@ -11458,7 +11458,7 @@ export interface components {
             enabled: null | boolean;
         };
         SetUseTailscaleRequest: {
-            enabled: boolean;
+            enabled: null | boolean;
         };
         SettingsResponse: {
             /** @description A Chat turn refused for a usage limit moves its session to another signed-in account of the same agent with room, and the prompt is retried there once (Settings, Agent accounts). */

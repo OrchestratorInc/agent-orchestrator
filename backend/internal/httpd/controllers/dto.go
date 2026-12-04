@@ -3867,7 +3867,7 @@ type SecurePairingStatus struct {
 	Port      int    `json:"port"`      // 443 when active, else 0
 	// Reason is a fixed enum the renderer maps to localized setup steps:
 	// not_installed, not_running, no_magicdns, no_certs, serve_failed,
-	// port_mismatch, clear_failed.
+	// port_mismatch, clear_failed, checking, unreachable.
 	// Empty when Available. Never a raw error string — those are untranslated
 	// and can leak paths.
 	Reason string `json:"reason"`
@@ -3875,7 +3875,7 @@ type SecurePairingStatus struct {
 
 // SetUseTailscaleRequest is the body of POST /api/v1/mobile/tailscale.
 type SetUseTailscaleRequest struct {
-	Enabled bool `json:"enabled"`
+	Enabled *bool `json:"enabled"`
 }
 
 // SetSecurePairingRequest is the body of POST /api/v1/mobile/secure-pairing.

@@ -5,15 +5,19 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 )
 
 type tailscaleLab struct {
+	mu      sync.Mutex
 	bridge  *BridgeService
 	tunnel  *fakeTunnel
 	applied []int
@@ -36,9 +40,40 @@ func newTailscaleLab(t *testing.T) *tailscaleLab {
 		ServeTarget:        func() int { return 3011 },
 		ApplyServe:         func(port int) error { lab.applied = append(lab.applied, port); return nil },
 		ClearServe:         func() error { lab.cleared++; return nil },
-		ProbeTailscale:     func(link string) error { lab.probes = append(lab.probes, link); return lab.probe },
+		ProbeTailscale: func(link string) error {
+			lab.mu.Lock()
+			defer lab.mu.Unlock()
+			lab.probes = append(lab.probes, link)
+			return lab.probe
+		},
 	}
 	return lab
+}
+
+func (lab *tailscaleLab) setProbe(err error) {
+	lab.mu.Lock()
+	defer lab.mu.Unlock()
+	lab.probe = err
+}
+
+func (lab *tailscaleLab) advertisesTailnet() bool {
+	for _, e := range lab.bridge.AdvertisedEndpoints() {
+		if e.Kind == mobilebridge.KindTailscale && e.Secure {
+			return true
+		}
+	}
+	return false
+}
+
+func waitForReason(t *testing.T, b *BridgeService, want string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for b.Status().SecurePairing.Reason != want {
+		if time.Now().After(deadline) {
+			t.Fatalf("securePairing.reason = %q, want %q", b.Status().SecurePairing.Reason, want)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 func (lab *tailscaleLab) state(t *testing.T) mobilebridge.State {
@@ -181,13 +216,16 @@ func TestUseTailscaleSavedChoiceThatFailsKeepsTheTunnelOff(t *testing.T) {
 	if _, err := lab.bridge.Enable(); err != nil {
 		t.Fatal(err)
 	}
-	lab.probe = errors.New("timeout")
+	lab.setProbe(errors.New("timeout"))
 	if _, err := lab.bridge.SetUseTailscale(true); failureReason(t, err) != "unreachable" {
 		t.Fatalf("err = %v", err)
 	}
 	st := lab.state(t)
 	if !st.UseTailscale || !st.NoPublicTunnel || lab.tunnel.startedOn != 0 {
 		t.Fatalf("state=%+v tunnel=%d; want the choice kept and no tunnel", st, lab.tunnel.startedOn)
+	}
+	if lab.advertisesTailnet() || lab.bridge.Status().SecurePairing.Reason != "unreachable" {
+		t.Fatal("a link that failed its check is still advertised")
 	}
 }
 
@@ -249,7 +287,7 @@ func TestUseTailscaleWorksOnATunnelOnlyHost(t *testing.T) {
 	}
 }
 
-func TestStartRemoteAccessTurnsUseTailscaleOff(t *testing.T) {
+func TestStartRemoteAccessKeepsUseTailscale(t *testing.T) {
 	lab := newTailscaleLab(t)
 	if _, err := lab.bridge.Enable(); err != nil {
 		t.Fatal(err)
@@ -261,8 +299,111 @@ func TestStartRemoteAccessTurnsUseTailscaleOff(t *testing.T) {
 	if _, err := lab.bridge.StartRemoteAccess(); err != nil {
 		t.Fatal(err)
 	}
-	if st := lab.state(t); st.UseTailscale || st.NoPublicTunnel || lab.tunnel.startedOn != 3011 {
-		t.Fatalf("state=%+v tunnel=%d", st, lab.tunnel.startedOn)
+	if st := lab.state(t); !st.UseTailscale || !st.NoPublicTunnel || lab.tunnel.startedOn != 0 {
+		t.Fatalf("state=%+v tunnel=%d; want Tailscale kept and no tunnel", st, lab.tunnel.startedOn)
+	}
+}
+
+func TestUseTailscaleRecordsTheRouteItInstalls(t *testing.T) {
+	lab := newTailscaleLab(t)
+	if _, err := lab.bridge.Enable(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lab.bridge.SetUseTailscale(true); err != nil {
+		t.Fatal(err)
+	}
+	if got := lab.state(t).ServePort; got != 3011 {
+		t.Fatalf("ServePort = %d, want 3011", got)
+	}
+	if err := lab.bridge.Disable(); err != nil {
+		t.Fatal(err)
+	}
+	if st := lab.state(t); st.ServePort != 0 || st.ServeCleanupPending || lab.cleared != 1 {
+		t.Fatalf("after disable: state=%+v cleared=%d", st, lab.cleared)
+	}
+}
+
+func TestARestartChecksTheTailnetLinkBeforeAdvertisingIt(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		probe  error
+		reason string
+	}{
+		{"answers", nil, ""},
+		{"unreachable", errors.New("timeout"), "unreachable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lab := newTailscaleLab(t)
+			if _, err := lab.bridge.SetUseTailscale(true); err != nil {
+				t.Fatal(err)
+			}
+			st := lab.state(t)
+			st.Enabled, st.Password, st.LastPort = true, "pw", 3011
+			if err := mobilebridge.Save(lab.bridge.ConfigPath, st); err != nil {
+				t.Fatal(err)
+			}
+			release := make(chan error)
+			lab.bridge.ProbeTailscale = func(string) error { return <-release }
+			if err := lab.bridge.RestoreOnBoot(st); err != nil {
+				t.Fatal(err)
+			}
+			if lab.bridge.Status().SecurePairing.Reason != "checking" || lab.advertisesTailnet() {
+				t.Fatal("the link was advertised before it answered")
+			}
+			release <- tc.probe
+			waitForReason(t, lab.bridge, tc.reason)
+			if lab.advertisesTailnet() != (tc.probe == nil) || lab.tunnel.startedOn != 0 {
+				t.Fatalf("advertised = %v, tunnel = %d", lab.advertisesTailnet(), lab.tunnel.startedOn)
+			}
+		})
+	}
+}
+
+func TestUseTailscaleRemovesANewRouteWhenSavingTheChoiceFails(t *testing.T) {
+	lab := newTailscaleLab(t)
+	if _, err := lab.bridge.Enable(); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Dir(lab.bridge.ConfigPath)
+	lab.bridge.ProbeTailscale = func(string) error {
+		if err := os.Rename(dir, dir+".kept"); err != nil {
+			return err
+		}
+		return os.WriteFile(dir, nil, 0o600)
+	}
+	_, err := lab.bridge.SetUseTailscale(true)
+	var failure *TailscaleFailure
+	if err == nil || errors.As(err, &failure) {
+		t.Fatalf("err = %v, want the save error", err)
+	}
+	if lab.cleared != 1 {
+		t.Fatalf("cleared = %d, want the new route removed", lab.cleared)
+	}
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(dir+".kept", dir); err != nil {
+		t.Fatal(err)
+	}
+	if st := lab.state(t); st.UseTailscale || !st.ServeCleanupPending || st.ServePort != 3011 {
+		t.Fatalf("state=%+v; want the route still tracked for cleanup", st)
+	}
+}
+
+func TestMobileTailscaleRouteRequiresEnabled(t *testing.T) {
+	for _, body := range []string{`{}`, `{"enabled":null}`} {
+		c := &MobileController{Bridge: &fakeBridge{tailscaleErr: errors.New("called")}}
+		rr := httptest.NewRecorder()
+		c.Tailscale(rr, httptest.NewRequest(http.MethodPost, "/api/v1/mobile/tailscale", strings.NewReader(body)))
+		if rr.Code != http.StatusBadRequest {
+			t.Fatalf("%s: status = %d, want 400", body, rr.Code)
+		}
+	}
+	c := &MobileController{Bridge: &fakeBridge{}}
+	rr := httptest.NewRecorder()
+	c.Tailscale(rr, httptest.NewRequest(http.MethodPost, "/api/v1/mobile/tailscale", strings.NewReader(`{"enabled":false}`)))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("explicit false: status = %d", rr.Code)
 	}
 }
 
