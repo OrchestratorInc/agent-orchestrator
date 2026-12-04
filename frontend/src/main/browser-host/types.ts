@@ -242,6 +242,7 @@ export type BrowserWebContents = Pick<
   | "insertCSS"
   | "loadURL"
   | "on"
+  | "removeListener"
   | "reload"
   | "removeInsertedCSS"
   | "send"

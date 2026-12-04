@@ -2,6 +2,8 @@ package browser
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"time"
@@ -60,7 +62,11 @@ func (s *Service) record(
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return browserruntime.Result{}, errors.Errorf("create artifact dir: %w", err)
 	}
-	path := filepath.Join(dir, "browser-recording-"+time.Now().Format("20060102-150405")+".gif")
+	// Unique per stop: two recordings saved in the same second must not share
+	// a path (the host refuses to overwrite).
+	suffix := make([]byte, 3)
+	_, _ = rand.Read(suffix)
+	path := filepath.Join(dir, "browser-recording-"+time.Now().Format("20060102-150405.000")+"-"+hex.EncodeToString(suffix)+".gif")
 	stopArgs := map[string]interface{}{"outputPath": path}
 	result, err := rt.Execute(ctx, sessionID, action, stopArgs)
 	if err != nil {

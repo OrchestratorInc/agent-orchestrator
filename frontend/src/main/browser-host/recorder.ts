@@ -73,7 +73,9 @@ class Recording {
   private secretFills = 0;
   private secretUntil = 0;
   private generation = 0;
-  private readonly watched = new WeakSet<BrowserEntry>();
+  // Each tab's `destroyed` listener, removed when the recording ends so a
+  // long-lived tab does not keep finished recordings alive.
+  private readonly watched = new Map<BrowserEntry, () => void>();
 
   constructor(
     readonly session: BrowserSessionEntry,
@@ -130,6 +132,8 @@ class Recording {
     this.tick = undefined;
     this.deadline = undefined;
     this.detach();
+    for (const [entry, onDestroyed] of this.watched) entry.view.webContents.removeListener?.("destroyed", onDestroyed);
+    this.watched.clear();
     this.deps.onChange(this.session, undefined);
     // Encode now, so an auto-stopped recording keeps one GIF, not its frames.
     const frames = this.frames;
@@ -174,10 +178,11 @@ class Recording {
       },
     );
     if (!this.watched.has(entry)) {
-      this.watched.add(entry);
-      entry.view.webContents.on("destroyed", () => {
+      const onDestroyed = () => {
         if (this.entry === entry) this.finish("tab-closed");
-      });
+      };
+      this.watched.set(entry, onDestroyed);
+      entry.view.webContents.on("destroyed", onDestroyed);
     }
     await this.lease.ready;
   }
@@ -289,11 +294,14 @@ export function createRecorder(deps: RecorderDeps) {
     let encoded: EncodedRecording;
     try {
       encoded = await recording.encoded!;
-    } finally {
+    } catch (error) {
       // A recording that cannot be encoded is dropped, not retried forever.
       if (recordings.get(session) === recording) recordings.delete(session);
+      throw error;
     }
+    // Kept until the file is written, so a failed save can be retried.
     await deps.writeFile(outputPath, encoded.data);
+    if (recordings.get(session) === recording) recordings.delete(session);
     return {
       recording: false,
       path: outputPath,

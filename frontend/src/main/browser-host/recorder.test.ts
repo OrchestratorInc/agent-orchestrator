@@ -215,6 +215,33 @@ describe("createRecorder", () => {
     expect(recorder.isActive(s)).toBe(true);
   });
 
+  it("keeps an encoded recording when saving fails, so the next stop can save it", async () => {
+    const writeFile = vi.fn(async () => undefined).mockRejectedValueOnce(Object.assign(new Error("exists"), { code: "EEXIST" }));
+    const { recorder } = setup({ writeFile });
+    const tab = fakeTab("t1");
+    const s = session();
+    await recorder.start(s, tab.entry, {});
+    tab.paint(data(1));
+    await vi.advanceTimersByTimeAsync(200);
+    await expect(recorder.stop(s, "/tmp/taken.gif")).rejects.toThrow("exists");
+    expect(await recorder.stop(s, "/tmp/free.gif")).toMatchObject({ path: "/tmp/free.gif", frames: 1 });
+    expect(recorder.status(s)).toEqual({ recording: false });
+  });
+
+  it("removes its tab-close listeners when the recording ends", async () => {
+    const { recorder } = setup();
+    const first = fakeTab("t1");
+    const second = fakeTab("t2");
+    const s = session();
+    await recorder.start(s, first.entry, {});
+    await recorder.follow(s, second.entry);
+    expect(first.contents.listenerCount("destroyed")).toBe(1);
+    expect(second.contents.listenerCount("destroyed")).toBe(1);
+    recorder.end(s, "stop");
+    expect(first.contents.listenerCount("destroyed")).toBe(0);
+    expect(second.contents.listenerCount("destroyed")).toBe(0);
+  });
+
   it("reports nothing to save without a recording", async () => {
     const { recorder, deps } = setup();
     expect(await recorder.stop(session(), "/tmp/e.gif")).toEqual({ recording: false });

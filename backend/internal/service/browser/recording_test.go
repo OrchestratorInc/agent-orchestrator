@@ -88,6 +88,12 @@ func TestRecordStopSavesAndRegistersTheArtifact(t *testing.T) {
 	if len(artifacts.registered) != 1 || artifacts.registered[0] != outputPath {
 		t.Fatalf("registered = %v", artifacts.registered)
 	}
+	if _, _, err := svc.Execute(context.Background(), "s1", token, "record-stop", nil); err != nil {
+		t.Fatal(err)
+	}
+	if second, _ := rt.args[2]["outputPath"].(string); second == outputPath {
+		t.Fatalf("two stops in the same second share %q", second)
+	}
 	if value, _ := result.Value.(map[string]interface{}); value["artifact"] != true {
 		t.Fatalf("result = %v", result.Value)
 	}
