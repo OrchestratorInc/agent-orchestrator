@@ -37,8 +37,16 @@ describe("encodeRecording", () => {
     expect(header).toBe("GIF89a");
     expect(Buffer.from(result.data).includes(Buffer.from("NETSCAPE2.0"))).toBe(true);
     expect(result).toMatchObject({ width: 200, height: 100, frames: 3, redactedFrames: 0 });
+    // The last frame was held 2 s, the cap.
     expect(frameDelays(result.data)).toEqual([50, 10, 200]);
     expect(result.data.at(-1)).toBe(0x3b);
+  });
+
+  it("holds a frame of an idle page at most two seconds", async () => {
+    const result = await encodeRecording([frame(10, 0), frame(200, 9_000), frame(90, 9_100)], {
+      maxWidth: 960, maxBytes: 8 << 20, endAt: 60_000, decode, size, yieldToLoop: noYield,
+    });
+    expect(frameDelays(result.data)).toEqual([200, 10, 200]);
   });
 
   it("scales to the width cap", async () => {

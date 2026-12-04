@@ -36,6 +36,9 @@ export type EncodeOptions = {
 };
 
 const MIN_DELAY_MS = 20;
+// A page that sat still (an agent thinking) holds its frame at most this
+// long, so a GIF shows the flow rather than the waiting.
+export const MAX_FRAME_HOLD_MS = 2_000;
 const PALETTE_SAMPLE_FRAMES = 12;
 const PALETTE_PIXEL_STRIDE = 7;
 const HIDDEN_GRAY = 0x6b;
@@ -79,7 +82,7 @@ async function encodeFrames(
   for (let index = 0; index < frames.length; index++) {
     const frame = frames[index];
     const next = index + 1 < frames.length ? frames[index + 1].at : options.endAt;
-    const delay = Math.max(MIN_DELAY_MS, Math.round(next - frame.at));
+    const delay = Math.min(MAX_FRAME_HOLD_MS, Math.max(MIN_DELAY_MS, Math.round(next - frame.at)));
     let rgba: Uint8Array;
     if (frame.hidden) {
       redactedFrames++;
