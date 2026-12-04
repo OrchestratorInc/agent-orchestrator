@@ -45,6 +45,16 @@ test('a doc a frontend test reads runs that test, not the whole suite', () => {
   assert.equal(pick.vitest, 'src/renderer/lib/ui-usage-registry.test.ts');
 });
 
+test('a mapped doc does not narrow other frontend-lane changes', () => {
+  const target = 'src/renderer/lib/ui-usage-registry.test.ts';
+  assert.equal(pickLanes(pr(['docs/telemetry.md', 'packages/cloud-client/a.ts'])).vitest, 'all');
+  assert.equal(pickLanes(pr(['docs/telemetry.md', { status: 'removed', filename: 'frontend/src/a.ts' }])).vitest, 'all');
+  assert.equal(pickLanes(pr(['docs/telemetry.md', 'backend/a.go'])).vitest, target);
+  assert.equal(pickLanes(pr(['docs/telemetry.md', 'frontend/src/a.ts'])).vitest, `${target} src/a.ts`);
+  assert.equal(pickLanes(pr([{ status: 'removed', filename: 'docs/telemetry.md' }])).vitest, target);
+  assert.equal(pickLanes(pr([{ status: 'renamed', filename: 'docs/x.md', previous_filename: 'docs/telemetry.md' }, 'frontend/src/a.ts'])).vitest, `${target} src/a.ts`);
+});
+
 test('drafts and stacked PRs from forks', () => {
   assert.deepEqual(pickLanes(pr(['backend/a.go'], { draft: true, base: 'feat/parent', fork: true })).lanes, []);
   assert.throws(() => pickLanes(pr(['backend/a.go'], { base: 'feat/parent', fork: true })), /target main and push again/);

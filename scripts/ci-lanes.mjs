@@ -55,13 +55,17 @@ export function pickLanes({ event, draft = false, base = 'main', fork = false, l
 
 function vitestTarget(lanes, all, files) {
   if (!lanes.includes('frontend')) return '';
-  const changed = files.filter(file => file.status !== 'removed');
-  const required = changed.map(file => OUTSIDE_FRONTEND_TEST_FILES[file.filename]).filter(Boolean);
-  const related = changed
-    .filter(file => file.filename.startsWith('frontend/'))
+  const paths = files.flatMap(file => [file.filename, file.previous_filename].filter(Boolean));
+  // A renamed or removed mapped file still runs its test: the test fails without it.
+  const required = paths.filter(path => Object.hasOwn(OUTSIDE_FRONTEND_TEST_FILES, path)).map(path => OUTSIDE_FRONTEND_TEST_FILES[path]);
+  const related = files
+    .filter(file => file.status !== 'removed' && file.filename.startsWith('frontend/'))
     .map(file => file.filename.slice('frontend/'.length));
+  // Only a mapped file narrows the run to its test. Any other frontend-lane change
+  // with no frontend/ file left to relate runs the whole suite, as without the map.
+  const unrelated = related.length === 0 && paths.some(path => FRONTEND.test(path));
   const targets = [...new Set([...required, ...related])];
-  if (all || targets.length === 0 || targets.some(path => /\s/.test(path))) return 'all';
+  if (all || unrelated || targets.length === 0 || targets.some(path => /\s/.test(path))) return 'all';
   return targets.join(' ');
 }
 
