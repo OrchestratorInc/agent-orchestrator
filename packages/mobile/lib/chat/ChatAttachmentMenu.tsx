@@ -1,6 +1,6 @@
 import { Box, DropdownMenu, Host, Icon } from "@expo/ui/jetpack-compose";
 import { fillMaxSize } from "@expo/ui/jetpack-compose/modifiers";
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { AppSymbol } from "../AppSymbol";
 import { KEEP_KEYBOARD, MenuRow, useCloseMenuOnBack } from "../composeMenu.android";
@@ -97,8 +97,9 @@ function AttachButton({ disabled, canAttachFile, onChoosePhoto, onChooseFile }: 
 	const pickers = useStableFunctionProps({ onChoosePhoto, onChooseFile });
 	// Attachments turning off (a reviewer that stopped), files coming or going
 	// with the agent's capabilities, or the plus going away closes the menu it
-	// opened: its rows no longer match what may be attached.
-	useEffect(() => {
+	// opened: its rows no longer match what may be attached. A layout effect, so
+	// the menu is shut in the same commit, before a row tapped just then is heard.
+	useLayoutEffect(() => {
 		if (disabled || !anchor) return undefined;
 		return () => anchor.close();
 	}, [disabled, canAttachFile, anchor]);
