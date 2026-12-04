@@ -710,6 +710,12 @@ describe("withOpenedLease", () => {
 		expect(next.lease).toEqual(replaced);
 	});
 
+	it("keeps a newer device of the platform over a late, older open", () => {
+		const newer = { ...iosLease, device: { ...iosLease.device, id: "UDID-2", name: "iPhone Air" }, openedAt: "2026-10-26T00:10:00Z" };
+		const held = { lease: newer, leases: [androidLease, newer] };
+		expect(withOpenedLease(held as never, iosLease as never)).toEqual(held);
+	});
+
 	it("starts from nothing when nothing was read yet", () => {
 		expect(withOpenedLease(undefined, iosLease as never)).toEqual({ lease: iosLease, leases: [iosLease] });
 	});
