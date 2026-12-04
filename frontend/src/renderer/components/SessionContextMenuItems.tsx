@@ -203,9 +203,9 @@ export function SessionContextMenuItems({ session, ...options }: SessionMenuOpti
 }
 
 /** Open in the default editor, or any other detected target from its submenu,
- *  and copy the worktree path: the same Electron handoff as the session topbar's
- *  editor button. The editor row holds its place while the lookup runs so the
- *  menu does not jump when it resolves. No session, no lookup and no entries. */
+ *  and copy the worktree path via Electron's editor handoff. The editor row
+ *  holds its place while the lookup runs so the menu does not jump when it
+ *  resolves. No session, no lookup and no entries. */
 function useSessionWorkspaceEntries(session: WorkspaceSession | undefined): MenuEntry[] {
 	const { t } = useTranslation();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
