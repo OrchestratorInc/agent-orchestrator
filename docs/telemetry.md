@@ -1519,7 +1519,9 @@ The chat's typed text is never sent: only closed values, counts and buckets.
   onboarding opened, or the one Skip opened), or `other`.
 - The chat's own agent session is `ao.sessions.spawned` with
   `requested_output` `onboarding`; exclude it when counting sessions the
-  person started.
+  person started. It never takes the install's first-session milestone: it
+  carries no `first_for_install`, sends no `ao.sessions.first_spawned`, and the
+  person's first session of their own still reports `first_for_install: true`.
 
 `ao app highlight` (any session, including the chat's agent) sends
 `ao.app.highlight_shown` once per highlight: `target` (`add-project`,
