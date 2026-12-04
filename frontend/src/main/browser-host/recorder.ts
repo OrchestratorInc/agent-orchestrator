@@ -187,7 +187,11 @@ class Recording {
         if (this.active && generation === this.generation && frame.data) this.latest = frame.data;
       },
     );
+    // Two attaches of one tab can overlap (start, then a follow): the later
+    // lease replaces the earlier, which must not keep the screencast running.
+    const superseded = this.lease;
     this.lease = lease;
+    if (superseded) void superseded.release();
     if (!this.watched.has(entry)) {
       const onDestroyed = () => {
         if (this.entry === entry) this.finish("tab-closed");
