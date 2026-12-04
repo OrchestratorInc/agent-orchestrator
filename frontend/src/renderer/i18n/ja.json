@@ -1881,6 +1881,8 @@
 	"pr.noun.check_other": "チェック",
 	"pr.noun.comment_one": "コメント",
 	"pr.noun.comment_other": "コメント",
+	"pr.noun.commit_one": "件のコミット",
+	"pr.noun.commit_other": "件のコミット",
 	"pr.noun.file_one": "ファイル",
 	"pr.noun.file_other": "ファイル",
 	"pr.noun.line_one": "行",
