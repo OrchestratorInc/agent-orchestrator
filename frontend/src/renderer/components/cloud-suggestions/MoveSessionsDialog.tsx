@@ -35,6 +35,8 @@ interface RowState {
 	access?: MoveAccess;
 	/** The repository (owner/name) the access is for. */
 	repo?: string;
+	/** Moved, but finishing the session here failed (MoveResult.completeError). */
+	completeFailed?: boolean;
 }
 
 function rowStatus(move: SessionMove): RowStatus {
@@ -77,7 +79,7 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 		setRows((current) => {
 			const previous = current[id];
 			if (previous && previous.status === state.status && previous.changes === state.changes && previous.untracked === state.untracked && previous.withheld === state.withheld &&
-				previous.access === state.access && previous.repo === state.repo) return current;
+				previous.access === state.access && previous.repo === state.repo && previous.completeFailed === state.completeFailed) return current;
 			return { ...current, [id]: state };
 		});
 	}, []);
@@ -99,6 +101,10 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 	const start = async () => {
 		setRunning(true);
 		let moved = movedCount;
+		// A session that runs in Cloud but whose copy here could not be finished:
+		// the dialog stays open to say so (as the single move does), and the
+		// recovery the move queued finishes it later.
+		let incomplete = states.some((state) => state?.completeFailed);
 		// Sessions of one repository share its Cloud project: the first move
 		// creates it when Cloud has none, and the rest move into it.
 		const createdProjects = new Map<string, string>();
@@ -109,6 +115,7 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 			const created = result?.projectId ?? move.createdProjectId();
 			if (move.repo && created && !move.project) createdProjects.set(move.repo, created);
 			if (result) moved += 1;
+			if (result?.completeError) incomplete = true;
 		}
 		setRunning(false);
 		setFinished(true);
@@ -120,7 +127,7 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 			emitSuggestionEvent("accepted", suggestion, request.surface, store.signals, { result: moved === total ? "moved" : "partial" });
 			store.answer(suggestion, "accepted", Date.now(), 0);
 		}
-		if (moved === total) {
+		if (moved === total && !incomplete) {
 			close();
 			showGlobalToast(t("cloudSuggest.batch.done", { count: moved }), undefined, { tone: "success" });
 		}
@@ -140,7 +147,8 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 					<DialogTitle>{t("cloudSuggest.batch.title", { count: sessions.length })}</DialogTitle>
 				</div>
 				<div className={cn(settingsDialogBodyClass, "gap-3 pt-4")}>
-					{access && !running && !finished ? <MoveCloudAccess access={access} repos={accessRepos} /> : null}
+					{/* Kept after a partial batch: the sessions still waiting on it can move once it is done. */}
+					{access && !running ? <MoveCloudAccess access={access} repos={accessRepos} /> : null}
 					<ul className="flex flex-col divide-y divide-border" aria-label={t("cloudSuggest.batch.sessions")}>
 						{sessions.map((session) => (
 							<BatchMoveRow key={session.id} session={session} onState={register} />
@@ -198,8 +206,9 @@ function BatchMoveRow({ session, onState }: { session: WorkspaceSession; onState
 	const withheld = move.withheld.length;
 	const access = status === "unavailable" ? move.access : undefined;
 	const repo = move.repo ? move.repo.split("/").slice(1).join("/") : undefined;
+	const completeFailed = Boolean(move.result?.completeError);
 	useEffect(() => {
-		onState(session.id, move, { status, changes, untracked, withheld, access, repo });
+		onState(session.id, move, { status, changes, untracked, withheld, access, repo, completeFailed });
 	});
 	const working = session.activity?.state === "active" || session.activity?.state === "blocked";
 	const detail =
@@ -217,7 +226,7 @@ function BatchMoveRow({ session, onState }: { session: WorkspaceSession; onState
 								: t(`move.step.${move.step}`, { branch: move.branch })
 						: t("move.moving")
 					: status === "moved"
-						? t("move.done")
+						? completeFailed ? t("move.completeFailed") : t("move.done")
 						: status === "failed" && move.error
 							? (move.error instanceof MoveError && moveErrorText(move.error.code)) || move.error.message
 							: [changes > 0 ? t("cloudSuggest.batch.uncommitted", { count: changes }) : t("cloudSuggest.batch.clean"), working ? t("move.agentWorking") : ""]
@@ -241,7 +250,10 @@ function BatchMoveRow({ session, onState }: { session: WorkspaceSession; onState
 			</span>
 			<span className="min-w-0 flex-1">
 				<span className="block truncate text-settings-label">{session.title}</span>
-				<span className={cn("block text-xs", status === "failed" ? "text-destructive" : "text-settings-muted")} role={status === "failed" ? "alert" : undefined}>
+				<span
+					className={cn("block text-xs", status === "failed" ? "text-destructive" : completeFailed ? "text-warning" : "text-settings-muted")}
+					role={status === "failed" || completeFailed ? "alert" : undefined}
+				>
 					{detail}
 				</span>
 			</span>

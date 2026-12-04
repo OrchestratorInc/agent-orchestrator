@@ -9,6 +9,7 @@
 import { useEffect, useMemo } from "react";
 import { useCloudBilling } from "../../hooks/useCloudBilling";
 import { useCloudGate } from "../../hooks/useCloudGate";
+import { useCloudOrg } from "../../hooks/useCloudOrg";
 import { useCloudProjectsQuery, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { CLOUD_PROJECT_KIND } from "../../types/workspace";
 import { usePublicFreeCloud } from "../cloud-free";
@@ -33,9 +34,19 @@ export interface ShownNudge<N extends Nudge = Nudge> {
 	dismiss?: () => void;
 }
 
-/** The org's nudge settings from its offering; null signed out, while loading, or when the control plane has nudges off. */
-export function useNudgesConfig(): { config: NudgesConfig | null; billing: ReturnType<typeof useCloudBilling> } {
-	const billing = useCloudBilling();
+/** How often an open Cloud chat reads the plan's usage again, so its warnings keep up while the agent works. */
+export const NEAR_LIMIT_REFRESH_MS = 60_000;
+
+/**
+ * The org's nudge settings from its offering; null signed out, while loading,
+ * or when the control plane has nudges off. refreshMs reads the billing
+ * summary again on that interval while nudges are on and the caller is
+ * mounted (a Cloud chat's usage warning); nothing polls while they are off.
+ */
+export function useNudgesConfig(options: { refreshMs?: number } = {}): { config: NudgesConfig | null; billing: ReturnType<typeof useCloudBilling> } {
+	const { org } = useCloudOrg();
+	const on = org?.offering?.nudges?.enabled === true;
+	const billing = useCloudBilling(on && options.refreshMs ? { refreshMs: options.refreshMs } : {});
 	const { status } = useCloudSession();
 	const raw = billing.offering.org?.offering?.nudges;
 	const config = useMemo(() => (status === "authenticated" ? nudgesConfig(raw) : null), [raw, status]);
@@ -76,7 +87,9 @@ function shownNudge<N extends Nudge>(nudge: N, id: string, surface: NudgeSurface
  * be dismissed while its sessions are paused.
  */
 export function useNearLimitNudge(surface: NudgeSurface, options: { shared?: boolean; minLevel?: "warn" | "urgent" } = {}): ShownNudge<NonNullable<ReturnType<typeof nearLimitNudge>>> | null {
-	const { config, billing } = useNudgesConfig();
+	// An open chat keeps reading usage, so a warning shows as the window fills
+	// rather than at the next focus; a guest's chat (the owner's plan) does not.
+	const { config, billing } = useNudgesConfig({ refreshMs: surface === "chat" && !options.shared ? NEAR_LIMIT_REFRESH_MS : undefined });
 	const nudge = options.shared ? null : nearLimitNudge(billing.data, config);
 	const id = nudge ? `near_limit:${billing.orgId}:${nudge.key}` : "";
 	const entry = useNudgeLedger((state) => (id ? state.entries[id] : undefined));

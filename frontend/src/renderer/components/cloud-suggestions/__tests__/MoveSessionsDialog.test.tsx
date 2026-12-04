@@ -10,7 +10,7 @@ vi.mock("../../../lib/telemetry", async (importOriginal) => ({ ...(await importO
 vi.mock("../../../lib/cloud-suggestions/daemon", async (importOriginal) => ({ ...(await importOriginal<object>()), reportRequestOutcome: vi.fn(async () => undefined) }));
 
 // Each session's move is scripted: what its checks find and how its move ends.
-type Script = { unavailable?: string; access?: "sign_in" | "github"; changes?: number; untracked?: boolean; withheld?: number; outcome: "moved" | "failed"; newProject?: boolean };
+type Script = { unavailable?: string; access?: "sign_in" | "github"; completeError?: boolean; changes?: number; untracked?: boolean; withheld?: number; outcome: "moved" | "failed"; newProject?: boolean };
 const scripts = vi.hoisted(() => new Map<string, Script>());
 const started = vi.hoisted(() => [] as string[]);
 // The Cloud project each start was told to move into ("" for none: it creates one when Cloud has none).
@@ -50,7 +50,7 @@ vi.mock("../../../hooks/useSessionMove", () => ({
 					setError(new MoveError("push refused", "export", "MOVE_REMOTE_AHEAD", true));
 					return undefined;
 				}
-				const moved = { projectId, sessionId: `cloud-${session.id}`, conversation: "transcript" } as MoveResult;
+				const moved = { projectId, sessionId: `cloud-${session.id}`, conversation: "transcript", ...(script.completeError ? { completeError: new Error("complete failed") } : {}) } as MoveResult;
 				setError(undefined);
 				setResult(moved);
 				return moved;
@@ -218,6 +218,31 @@ describe("what the moves need first", () => {
 		scripts.set("w3", { outcome: "moved" });
 		renderWithApp(<MoveSessionsDialog />, sessions);
 		open(["w1", "w3"]);
+		expect(await screen.findByTestId("move-access")).toHaveTextContent("github:acme/api");
+	});
+});
+
+describe("after the moves", () => {
+	it("stays open and says so when a session moved but this computer could not finish it", async () => {
+		scripts.set("w1", { outcome: "moved" });
+		scripts.set("w3", { outcome: "moved", completeError: true });
+		renderWithApp(<MoveSessionsDialog />, sessions);
+		open(["w1", "w3"]);
+		const user = userEvent.setup();
+		await user.click(await screen.findByTestId("move-sessions-submit"));
+		expect(await screen.findByText(/This computer has not marked it as moved yet/)).toBeTruthy();
+		expect(screen.getByTestId("move-sessions-dialog")).toBeTruthy();
+		expect(useUiStore.getState().globalToast).toBeFalsy();
+	});
+
+	it("keeps asking for access after moving the sessions that were ready", async () => {
+		scripts.set("w1", { outcome: "moved" });
+		scripts.set("w3", { outcome: "moved", unavailable: "GitHub", access: "github" });
+		renderWithApp(<MoveSessionsDialog />, sessions);
+		open(["w1", "w3"]);
+		const user = userEvent.setup();
+		await user.click(await screen.findByTestId("move-sessions-submit"));
+		await waitFor(() => expect(started).toEqual(["w1"]));
 		expect(await screen.findByTestId("move-access")).toHaveTextContent("github:acme/api");
 	});
 });

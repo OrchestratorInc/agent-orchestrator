@@ -62,7 +62,7 @@ import { MAX_CLOUD_CP_BINARY_BYTES } from "../../../shared/cloud-binary";
 import { CloudAttachmentSourceProvider } from "./CloudMessageAttachments";
 import { cloudAttachmentReference, cloudMessageAttachments, splitCloudAttachmentReferences, uploadCloudAttachment, type CloudAttachment } from "../../lib/cloud-attachments";
 import type { ApprovalModeLimits } from "./TurnSettingsBar";
-import { SharedComposerNotice } from "./SharedComposerNotice";
+import { SharedComposerNotice, sharedComposerNoticeShows } from "./SharedComposerNotice";
 import { MentionTintContext, type MentionTint } from "./MentionChip";
 import type { ComposerMentionSource } from "./ChatComposer";
 import { mentionRateLimit, mentionRefusal, mentionRefusalKey, mentionToken, mentionWorkspaceName, parseEventMentions, type ComposerMention } from "../../lib/cloud-mentions";
@@ -3071,11 +3071,13 @@ export function CloudSessionChatSurface({
 							message={apiErrorMessage(switchError)}
 							onDismiss={() => setSwitchError(undefined)}
 						/>
-					) : planRefusal?.key === refusalKey || live ? (
+					) : planRefusal?.key === refusalKey || (live && sharedComposerNoticeShows(live, lease, me)) ? (
 						<>
 							{planRefusal?.key === refusalKey && <PlanLimitNotice code={planRefusal.code} shared={cloud?.shared === true} onDismiss={() => setPlanRefusal(undefined)} />}
 							{live && <SharedComposerNotice live={live} lease={lease} userId={me} />}
 						</>
+					// Nothing else is in the composer's notice slot (an owner alone in a live
+					// session included): the plan's usage warning may take it.
 					) : <CloudChatNudge shared={cloud?.shared === true} />}
 				</>
 			}

@@ -10,7 +10,7 @@ import type { ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, CircleArrowUp, Clock, Cloud, Gauge } from "@/components/app-icons";
-import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
+import { useCloudProjectsQuery } from "../../hooks/useWorkspaceQuery";
 import { useCloudSession } from "../../lib/cloud-session";
 import { noteSignInSource } from "../../lib/cloud-telemetry";
 import { openCloudUpgrade } from "../../lib/cloud-upgrade";
@@ -28,7 +28,6 @@ import { nextPlan, planGain, type NearLimitNudge, type ReengageNudge, type Upgra
 import type { NudgeSurface } from "../../lib/nudges/telemetry";
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
-import { CLOUD_PROJECT_KIND } from "../../types/workspace";
 import { SettingsRow } from "../settings/SettingsRow";
 import { Button } from "../ui/button";
 import { CloseButton } from "../ui/close-button";
@@ -347,14 +346,17 @@ function reengageCopy(nudge: ReengageNudge, t: TFunction, locale: string): { tit
 export function ReengageNudge() {
 	const { t, i18n } = useTranslation();
 	const shown = useReengageNudge();
-	const workspaces = useWorkspaceQuery({ enabled: shown !== null });
+	// The org's own Cloud projects (never one shared from another org), read before
+	// choosing between a new task in one and creating the first.
+	const cloudProjects = useCloudProjectsQuery({ enabled: shown !== null });
 	useReportNudgeShown(shown);
 	if (!shown) return null;
 	const copy = reengageCopy(shown.nudge, t, i18n.language);
 	const start = () => {
+		if (!cloudProjects.isSuccess) return;
 		shown.act("start_task");
-		const cloudProject = (workspaces.data ?? []).find((workspace) => workspace.kind === CLOUD_PROJECT_KIND && !workspace.hostId);
-		if (cloudProject) useUiStore.getState().requestNewTask(cloudProject.id);
+		const project = cloudProjects.data.find((candidate) => !candidate.standaloneAgent);
+		if (project) useUiStore.getState().requestNewTask(project.id);
 		else useUiStore.getState().requestCreateCloudProject();
 	};
 	return (
@@ -363,7 +365,7 @@ export function ReengageNudge() {
 			icon={<Cloud />}
 			title={copy.title}
 			detail={copy.detail}
-			actions={<Button type="button" size="sm" variant="secondary" onClick={start}>{t("nudges.reengage.action")}</Button>}
+			actions={<Button type="button" size="sm" variant="secondary" disabled={!cloudProjects.isSuccess} onClick={start}>{t("nudges.reengage.action")}</Button>}
 			onDismiss={shown.dismiss}
 			dismissLabel={t("nudges.dismiss")}
 		/>

@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
 	cloudEnabled: true,
 	localSessions: 6,
 	cloudProjects: [] as unknown[],
+	cloudProjectsReady: true,
 	workspaces: [] as unknown[],
 }));
 
@@ -41,7 +42,7 @@ vi.mock("../../hooks/useWorkspaceQuery", async (original) => ({
 			? [{ id: "local", name: "local", kind: "project", sessions: Array.from({ length: mocks.localSessions }, (_, i) => ({ id: `s${i}`, kind: "worker" })) }]
 			: mocks.workspaces,
 	}),
-	useCloudProjectsQuery: () => ({ data: mocks.cloudProjects, isPending: false }),
+	useCloudProjectsQuery: () => ({ data: mocks.cloudProjects, isPending: !mocks.cloudProjectsReady, isSuccess: mocks.cloudProjectsReady }),
 }));
 
 const starter = { plan: "starter", maxActiveSandboxes: 8, maxRunningSandboxes: 2, orchestratorSlots: 1, windowHours: 6, windowSessionHours: 6, weeklySessionHours: 20, manualResetsPerMonth: 1 };
@@ -82,6 +83,7 @@ describe("in-app nudges", () => {
 		mocks.cloudEnabled = true;
 		mocks.localSessions = 6;
 		mocks.cloudProjects = [];
+		mocks.cloudProjectsReady = true;
 		mocks.workspaces = [];
 		mocks.client.getPublicFreeCloud.mockResolvedValue({ enabled: true, minutesTotal: 60, tryCloud: true });
 		mocks.client.me.mockResolvedValue({ user: { id: "user-1" }, organizations: [] });
@@ -158,6 +160,20 @@ describe("in-app nudges", () => {
 			expect(screen.queryByTestId("nudge-composer-band")).toBeNull();
 		});
 
+		it("reads the plan's usage again while the chat stays open", async () => {
+			vi.useFakeTimers({ shouldAdvanceTime: true });
+			try {
+				mocks.client.getBilling.mockResolvedValue(billing({}, { window: 200 }));
+				renderWith(<CloudChatNudge shared={false} />);
+				await waitFor(() => expect(mocks.client.getBilling).toHaveBeenCalledTimes(1));
+				mocks.client.getBilling.mockResolvedValue(billing({}, { window: 330 }));
+				await vi.advanceTimersByTimeAsync(61_000);
+				expect(await screen.findByTestId("nudge-composer-band")).toHaveAttribute("data-nudge", "warn");
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
 		it("tells an admin what the next plan adds when the week is nearly used", async () => {
 			mocks.client.getBilling.mockResolvedValue(billing({}, { week: 1100 }));
 			renderWith(<CloudChatNudge shared={false} />);
@@ -201,7 +217,8 @@ describe("in-app nudges", () => {
 
 	describe("Home", () => {
 		it("reminds a paying org whose cloud went quiet, and Start a cloud task opens New task on its project", async () => {
-			mocks.workspaces = [{ id: "cloud-1", name: "api", kind: "cloud", sessions: [] }];
+			mocks.cloudProjects = [{ id: "agent-1", standaloneAgent: true }, { id: "cloud-1", displayName: "api" }];
+			mocks.cloudProjectsReady = true;
 			mocks.client.getBilling.mockResolvedValue(billing({ nudgeSignals: { limitDays: 0, windowDays: 7, lastSessionAt: new Date(NOW - 12 * DAY).toISOString() } }));
 			const requestNewTask = vi.fn();
 			useUiStore.setState({ requestNewTask });
@@ -211,6 +228,14 @@ describe("in-app nudges", () => {
 			expect(row).toHaveTextContent("Starter includes 20 cloud hours a week, renewing");
 			fireEvent.click(screen.getByRole("button", { name: "Start a cloud task" }));
 			expect(requestNewTask).toHaveBeenCalledWith("cloud-1");
+		});
+
+		it("waits for the org's Cloud projects before choosing what Start a cloud task opens", async () => {
+			mocks.cloudProjectsReady = false;
+			mocks.client.getBilling.mockResolvedValue(billing({ nudgeSignals: { limitDays: 0, windowDays: 7 } }));
+			renderWith(<ReengageNudge />);
+			expect(await screen.findByTestId("nudge-reengage-row")).toHaveTextContent("You haven't run a cloud agent yet");
+			expect(screen.getByRole("button", { name: "Start a cloud task" })).toBeDisabled();
 		});
 	});
 
