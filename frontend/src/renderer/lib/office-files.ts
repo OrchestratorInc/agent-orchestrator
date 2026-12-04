@@ -10,4 +10,4 @@ export function officeKind(path: string): OfficeKind | undefined {
 }
 
 /** The largest Office file read into memory for preview. */
-export const MAX_OFFICE_BYTES = 25 * 1024 * 1024;
+export const MAX_OFFICE_BYTES = 100 * 1024 * 1024;

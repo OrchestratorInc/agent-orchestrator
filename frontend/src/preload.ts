@@ -684,6 +684,8 @@ const api = {
 			ipcRenderer.invoke("editorHandoff:openArtifacts", input) as Promise<OpenSessionTargetResult>,
 		openArtifactInBrowser: (input: OpenArtifactInBrowserInput) =>
 			ipcRenderer.invoke("editorHandoff:openArtifactInBrowser", input) as Promise<void>,
+		openArtifactInDefaultApp: (input: OpenArtifactInBrowserInput) =>
+			ipcRenderer.invoke("editorHandoff:openArtifactInDefaultApp", input) as Promise<void>,
 		copyWorkspacePath: (sessionId: string) =>
 			ipcRenderer.invoke("editorHandoff:copyWorkspacePath", sessionId) as Promise<void>,
 	},

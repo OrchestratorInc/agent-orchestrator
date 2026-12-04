@@ -3,8 +3,17 @@ import type { PptxViewer } from "@aiden0z/pptx-renderer";
 import { isSystemBrowserLink, openLinkInSystemBrowser } from "../../lib/external-link-policy";
 import { loadChunk } from "../../lib/office-chunk";
 import { withoutExternalTargets } from "../../lib/pptx-external-targets";
-import { checkSlides } from "../../lib/pptx-limits";
+import { checkSlides, withChartsCapped } from "../../lib/pptx-limits";
+import { OFFICE_ZIP_LIMITS, OfficeTooLargeError } from "../../lib/office-zip";
 
+/** The renderer's own archive limits, set to what checkOfficeZip allows. */
+const RENDERER_ZIP_LIMITS = {
+	maxEntries: OFFICE_ZIP_LIMITS.pptx.entries,
+	maxEntryUncompressedBytes: OFFICE_ZIP_LIMITS.pptx.total,
+	maxTotalUncompressedBytes: OFFICE_ZIP_LIMITS.pptx.total,
+	maxMediaBytes: OFFICE_ZIP_LIMITS.pptx.total,
+	maxConcurrency: 8,
+};
 const PANE_PADDING = 24;
 const MIN_SLIDE_WIDTH = 480;
 
@@ -46,13 +55,17 @@ export function PptxView({ bytes, onError, onShown, path, scrollRef }: {
 		host.addEventListener("click", onClick, { capture: true, signal: abort.signal });
 		host.addEventListener("auxclick", onClick, { capture: true, signal: abort.signal });
 		void (async () => {
-			const { buildPresentation, parseZipLazyMedia, PptxViewer: Viewer, RECOMMENDED_ZIP_LIMITS } = await loadChunk(() => import("@aiden0z/pptx-renderer"));
+			const { buildPresentation, parseZipLazyMedia, PptxViewer: Viewer } = await loadChunk(() => import("@aiden0z/pptx-renderer"));
 			await windowVisible(abort.signal);
 			if (abort.signal.aborted) return;
-			const files = await parseZipLazyMedia(bytes.slice().buffer, RECOMMENDED_ZIP_LIMITS);
+			// The archive has passed checkOfficeZip, so the renderer's own, tighter
+			// limits (4,000 parts, 32 MiB a part) would only refuse decks this allows.
+			const files = await parseZipLazyMedia(bytes.slice().buffer, RENDERER_ZIP_LIMITS).catch((error: unknown) => {
+				throw error instanceof Error && error.message.startsWith("PPTX zip limit exceeded") ? new OfficeTooLargeError() : error;
+			});
 			if (abort.signal.aborted) return;
 			checkSlides(files);
-			const presentation = buildPresentation(withoutExternalTargets(files), { lazySlides: true });
+			const presentation = buildPresentation(withChartsCapped(withoutExternalTargets(files)), { lazySlides: true });
 			// A whole slide fits the pane: in a wide pane its height is the limit.
 			const pane = scrollRef.current;
 			const ratio = presentation.height > 0 ? presentation.width / presentation.height : 0;

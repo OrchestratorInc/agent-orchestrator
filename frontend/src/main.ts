@@ -1,4 +1,5 @@
 import { parseSharedArtifactLink } from "../../packages/shared/artifacts/shared-artifact-link";
+import { AoError } from "../../packages/shared/telemetry/ao-error";
 import { openSharedArtifact, SHARED_ARTIFACT_VIEWER_ORIGINS } from "./main/shared-artifact-window";
 import { installDevRendererFraming } from "./main/dev-frame-ancestors";
 import type { SideCloseRequest, SideCloseState } from "./shared/side-close";
@@ -1816,6 +1817,10 @@ const editorHandoff = createEditorHandoff({
 		shell.showItemInFolder(filePath);
 	},
 	openInBrowser: (filePath) => openFileInDefaultBrowser(filePath),
+	openInDefaultApp: async (filePath) => {
+		const error = await shell.openPath(filePath);
+		if (error) throw new AoError("ARTIFACT_OPEN_FAILED", error);
+	},
 	realPath: (candidatePath) => realpath(candidatePath),
 	copyText: (text) => clipboard.writeText(text),
 	discoverTerminalApps: discoverMacTerminalApps,
@@ -3515,6 +3520,10 @@ ipcMain.handle("editorHandoff:openArtifacts", (event, input) => {
 ipcMain.handle("editorHandoff:openArtifactInBrowser", (event, input) => {
 	if (event.sender !== getShellWebContents()) throw new Error("Untrusted editor handoff request.");
 	return editorHandoff.openArtifactInBrowser(input && typeof input === "object" ? input : { sessionId: "", path: "" });
+});
+ipcMain.handle("editorHandoff:openArtifactInDefaultApp", (event, input) => {
+	if (event.sender !== getShellWebContents()) throw new Error("Untrusted editor handoff request.");
+	return editorHandoff.openArtifactInDefaultApp(input && typeof input === "object" ? input : { sessionId: "", path: "" });
 });
 ipcMain.handle("editorHandoff:copyWorkspacePath", (event, sessionId: string) => {
 	if (event.sender !== getShellWebContents()) throw new Error("Untrusted editor handoff request.");

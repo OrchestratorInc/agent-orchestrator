@@ -6,9 +6,10 @@ import { artifactContentUrl } from "../../lib/artifact-content-url";
 import { aoBridge } from "../../lib/bridge";
 import { OfficeChunkError, loadChunk } from "../../lib/office-chunk";
 import { MAX_OFFICE_BYTES, type OfficeKind } from "../../lib/office-files";
-import { checkOfficeZip, OFFICE_ZIP_LIMITS, OfficeTooLargeError, withoutPictures } from "../../lib/office-zip";
+import { checkOfficeZip, OFFICE_ZIP_LIMITS, OfficeTooLargeError, prepareOffice } from "../../lib/office-zip";
 import { captureRendererException } from "../../lib/telemetry";
 import { LazyChunkErrorPanel } from "../LazyChunkBoundary";
+import { OpenInDefaultAppButton } from "../ReadOnlyFileView";
 import { PanelMessage, RetryButton } from "../WorkspaceDiffView";
 
 const DocxView = lazy(() => loadChunk(() => import("./DocxView")).then((module) => ({ default: module.DocxView })));
@@ -17,7 +18,8 @@ const XlsxView = lazy(() => loadChunk(() => import("./XlsxView")).then((module) 
 
 type State =
 	| { status: "loading" }
-	| { status: "ready"; bytes: Uint8Array }
+	/** `cut`: a long Word document shows its start. */
+	| { status: "ready"; bytes: Uint8Array; cut: boolean }
 	/** The bytes could not be read: worth another try. */
 	| { status: "unreachable" }
 	| { status: "tooLarge" }
@@ -68,9 +70,11 @@ async function fetchCloudBytes(src: string): Promise<Uint8Array> {
  * is refused before it is unpacked. `fallback` shows for a file that cannot be
  * drawn: damaged, password protected, or not what its name says.
  */
-export function OfficePreview({ fallback, kind, path, sessionId, size, source, version }: {
+export function OfficePreview({ fallback, kind, local, path, sessionId, size, source, version }: {
 	fallback: ReactNode;
 	kind: OfficeKind;
+	/** The file is on this computer, so it can open in the system's own app. */
+	local: boolean;
 	path: string;
 	sessionId: string;
 	/** The file's size, when its listing said. */
@@ -92,47 +96,6 @@ export function OfficePreview({ fallback, kind, path, sessionId, size, source, v
 	refreshLink.current = source.onAccessRefused;
 	const refreshedFor = useRef<string | null>(null);
 
-	useEffect(() => {
-		const abort = new AbortController();
-		setState({ status: "loading" });
-		setShown(false);
-		void (async () => {
-			if (size > MAX_OFFICE_BYTES) throw new OfficeTooLargeError();
-			if (!src) throw new AoError("OFFICE_READ_ERROR", "No file URL");
-			let bytes = cloud ? await fetchCloudBytes(src) : await readBytes(src, abort.signal);
-			if (abort.signal.aborted) return;
-			if (bytes.byteLength > MAX_OFFICE_BYTES) throw new OfficeTooLargeError();
-			let oversized: string[];
-			try {
-				oversized = await checkOfficeZip(bytes, OFFICE_ZIP_LIMITS[kind]);
-			} catch (error) {
-				if (error instanceof OfficeTooLargeError) throw error;
-				if (!abort.signal.aborted) setState({ status: "unsupported" });
-				return;
-			}
-			// Excel's pictures are not drawn.
-			if (oversized.length > 0 && kind !== "xlsx") bytes = await withoutPictures(bytes, oversized);
-			if (abort.signal.aborted) return;
-			if (!abort.signal.aborted) setState({ status: "ready", bytes });
-		})().catch((error: unknown) => {
-			if (abort.signal.aborted) return;
-			if (error instanceof OfficeTooLargeError) {
-				setState({ status: "tooLarge" });
-				return;
-			}
-			setState({ status: "unreachable" });
-			if (cloud && refreshLink.current && refreshedFor.current !== path) {
-				refreshedFor.current = path;
-				refreshLink.current();
-			}
-		});
-		return () => abort.abort();
-	}, [attempt, cloud, kind, path, size, src]);
-
-	const retry = () => {
-		refreshedFor.current = null;
-		setAttempt((value) => value + 1);
-	};
 	const onShown = useCallback(() => setShown(true), []);
 	const onError = useCallback((error: unknown) => {
 		if (error instanceof OfficeTooLargeError) {
@@ -146,25 +109,75 @@ export function OfficePreview({ fallback, kind, path, sessionId, size, source, v
 		}
 	}, []);
 
+	useEffect(() => {
+		const abort = new AbortController();
+		setState({ status: "loading" });
+		setShown(false);
+		void (async () => {
+			if (size > MAX_OFFICE_BYTES) throw new OfficeTooLargeError();
+			if (!src) throw new AoError("OFFICE_READ_ERROR", "No file URL");
+			const bytes = cloud ? await fetchCloudBytes(src) : await readBytes(src, abort.signal);
+			if (abort.signal.aborted) return;
+			if (bytes.byteLength > MAX_OFFICE_BYTES) throw new OfficeTooLargeError();
+			// The bytes are read: a fault from here on is the file's, not the connection's.
+			let prepared;
+			try {
+				prepared = await prepareOffice(bytes, kind, await checkOfficeZip(bytes, OFFICE_ZIP_LIMITS[kind]));
+			} catch (error) {
+				if (error instanceof OfficeTooLargeError) throw error;
+				if (!abort.signal.aborted) onError(error);
+				return;
+			}
+			if (abort.signal.aborted) return;
+			setState({ status: "ready", ...prepared });
+		})().catch((error: unknown) => {
+			if (abort.signal.aborted) return;
+			if (error instanceof OfficeTooLargeError) {
+				setState({ status: "tooLarge" });
+				return;
+			}
+			setState({ status: "unreachable" });
+			if (cloud && refreshLink.current && refreshedFor.current !== path) {
+				refreshedFor.current = path;
+				refreshLink.current();
+			}
+		});
+		return () => abort.abort();
+	}, [attempt, cloud, kind, onError, path, size, src]);
+
+	const retry = () => {
+		refreshedFor.current = null;
+		setAttempt((value) => value + 1);
+	};
+
 	if (state.status === "unsupported") return fallback;
 	if (state.status === "chunkFailed") return <LazyChunkErrorPanel />;
-	if (state.status === "tooLarge") return <PanelMessage>{t("files.office.tooLarge")}</PanelMessage>;
+	const openInApp = local ? <OpenInDefaultAppButton path={path} sessionId={sessionId} /> : undefined;
+	if (state.status === "tooLarge") return <PanelMessage action={openInApp}>{t("files.office.tooLarge")}</PanelMessage>;
 	if (state.status === "unreachable") return <PanelMessage action={<RetryButton onClick={retry} />}>{t("files.error.loadFile")}</PanelMessage>;
 	const loading = <PanelMessage>{t("files.loading")}</PanelMessage>;
 	if (state.status === "loading") return loading;
 	const view = { bytes: state.bytes, onError, onShown, path };
 	return (
-		<div className="relative min-h-0 min-w-0 flex-1 bg-surface">
+		<div className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-surface">
 			{shown ? null : <div className="absolute inset-0 z-20 bg-surface">{loading}</div>}
-			<ViewBoundary onError={onError}>
-				<Suspense fallback={null}>
-					{kind === "xlsx" ? <XlsxView {...view} /> : (
-						<div className="board-scrollbar h-full overflow-auto overscroll-contain p-3" data-artifact-scroll="" ref={scrollRef}>
-							{kind === "docx" ? <DocxView {...view} /> : <PptxView {...view} scrollRef={scrollRef} />}
-						</div>
-					)}
-				</Suspense>
-			</ViewBoundary>
+			{state.cut ? (
+				<div className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-3 py-1.5">
+					<p className="text-caption text-muted-foreground" role="status">{t("files.office.cutDocument")}</p>
+					{openInApp}
+				</div>
+			) : null}
+			<div className="relative min-h-0 min-w-0 flex-1">
+				<ViewBoundary onError={onError}>
+					<Suspense fallback={null}>
+						{kind === "xlsx" ? <XlsxView {...view} /> : (
+							<div className="board-scrollbar h-full overflow-auto overscroll-contain p-3" data-artifact-scroll="" ref={scrollRef}>
+								{kind === "docx" ? <DocxView {...view} /> : <PptxView {...view} scrollRef={scrollRef} />}
+							</div>
+						)}
+					</Suspense>
+				</ViewBoundary>
+			</div>
 		</div>
 	);
 }

@@ -3,12 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { aoBridge } from "../../lib/bridge";
 import { OfficeChunkError } from "../../lib/office-chunk";
 import { MAX_OFFICE_BYTES } from "../../lib/office-files";
-import { checkOfficeZip, OfficeTooLargeError, withoutPictures } from "../../lib/office-zip";
+import { checkOfficeZip, OfficeTooLargeError, prepareOffice } from "../../lib/office-zip";
 import { captureRendererException } from "../../lib/telemetry";
 import { OfficePreview } from "./OfficePreview";
 
 vi.mock("../../lib/api-client", () => ({ getApiBaseUrl: () => "http://127.0.0.1:3001" }));
-vi.mock("../../lib/office-zip", async (original) => ({ ...await original<typeof import("../../lib/office-zip")>(), checkOfficeZip: vi.fn(async () => []), withoutPictures: vi.fn(async () => new TextEncoder().encode("blanked")) }));
+vi.mock("../../lib/office-zip", async (original) => ({ ...await original<typeof import("../../lib/office-zip")>(), checkOfficeZip: vi.fn(async () => ({ oversized: [], xml: 0 })), prepareOffice: vi.fn(async (bytes: Uint8Array) => ({ bytes, cut: false })) }));
 const view = vi.hoisted(() => ({ fail: false, crash: false, error: null as unknown }));
 vi.mock("../../lib/telemetry", async (original) => ({ ...await original<typeof import("../../lib/telemetry")>(), captureRendererException: vi.fn(async () => {}) }));
 vi.mock("./DocxView", async () => {
@@ -23,7 +23,7 @@ vi.mock("./DocxView", async () => {
 });
 
 const local = { kind: "artifact" as const, rawUrl: "http://ao-preview-artifact.s1.localhost:3001/report.docx" };
-const props = { fallback: <p>file card</p>, kind: "docx" as const, path: "report.docx", sessionId: "s1", size: 10, source: local, version: "v1" };
+const props = { fallback: <p>file card</p>, kind: "docx" as const, local: true, path: "report.docx", sessionId: "s1", size: 10, source: local, version: "v1" };
 const body = (text: string, headers: Record<string, string> = {}) => new Response(text, { headers });
 
 describe("OfficePreview", () => {
@@ -36,7 +36,9 @@ describe("OfficePreview", () => {
 		fetchMock.mockImplementation(async () => body("file"));
 		vi.stubGlobal("fetch", fetchMock);
 		vi.mocked(checkOfficeZip).mockReset();
-		vi.mocked(checkOfficeZip).mockResolvedValue([]);
+		vi.mocked(checkOfficeZip).mockResolvedValue({ oversized: [], xml: 0 });
+		vi.mocked(prepareOffice).mockReset();
+		vi.mocked(prepareOffice).mockImplementation(async (bytes) => ({ bytes, cut: false }));
 	});
 	afterEach(() => {
 		vi.unstubAllGlobals();
@@ -60,7 +62,7 @@ describe("OfficePreview", () => {
 		const rawUrl = "https://cp.test/api/cloud/v1/artifact-files/t/report.docx?v=1";
 		render(<OfficePreview {...props} source={{ kind: "artifact", cloud: true, rawUrl }} />);
 		expect(await screen.findByText("drawn cloud")).toBeInTheDocument();
-		expect(cloudFetch).toHaveBeenCalledWith(rawUrl, 25 * 1024 * 1024);
+		expect(cloudFetch).toHaveBeenCalledWith(rawUrl, MAX_OFFICE_BYTES);
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
@@ -90,21 +92,51 @@ describe("OfficePreview", () => {
 		expect(captureRendererException).toHaveBeenCalledWith(view.error, expect.objectContaining({ operation: "lazy_chunk" }));
 	});
 
-	it("draws a document with its oversized pictures blanked", async () => {
-		vi.mocked(checkOfficeZip).mockResolvedValue(["word/media/huge.png"]);
+	it("draws a document as prepared, with its oversized pictures blanked", async () => {
+		vi.mocked(checkOfficeZip).mockResolvedValue({ oversized: ["word/media/huge.png"], xml: 10 });
+		vi.mocked(prepareOffice).mockResolvedValue({ bytes: new TextEncoder().encode("blanked"), cut: false });
 		render(<OfficePreview {...props} />);
 		expect(await screen.findByText("drawn blanked")).toBeInTheDocument();
-		expect(withoutPictures).toHaveBeenCalledWith(expect.any(Uint8Array), ["word/media/huge.png"]);
+		expect(prepareOffice).toHaveBeenCalledWith(expect.any(Uint8Array), "docx", { oversized: ["word/media/huge.png"], xml: 10 });
+		expect(screen.queryByRole("status")).not.toBeInTheDocument();
 	});
 
-	it("says a file is too large when its view finds that out", async () => {
+	it("says when a long document shows its start, and offers the app for a local one", async () => {
+		const open = vi.spyOn(aoBridge.editorHandoff, "openArtifactInDefaultApp").mockResolvedValue(undefined);
+		vi.mocked(prepareOffice).mockResolvedValue({ bytes: new TextEncoder().encode("start"), cut: true });
+		const { unmount } = render(<OfficePreview {...props} />);
+		expect(await screen.findByText("drawn start")).toBeInTheDocument();
+		expect(screen.getByRole("status")).toHaveTextContent("Showing the start of this document.");
+		fireEvent.click(screen.getByRole("button", { name: "Open in default app" }));
+		await waitFor(() => expect(open).toHaveBeenCalledWith({ sessionId: "s1", path: "report.docx" }));
+		unmount();
+		render(<OfficePreview {...props} local={false} />);
+		expect(await screen.findByRole("status")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Open in default app" })).not.toBeInTheDocument();
+	});
+
+	it("shows the file card when a file that passed the check cannot be prepared", async () => {
+		vi.mocked(prepareOffice).mockRejectedValue(new Error("Corrupted zip entry"));
+		render(<OfficePreview {...props} />);
+		expect(await screen.findByText("file card")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+	});
+
+	it("offers a reload when the zip reader does not load", async () => {
+		vi.mocked(prepareOffice).mockRejectedValue(new OfficeChunkError(new Error("Failed to fetch dynamically imported module")));
+		render(<OfficePreview {...props} />);
+		expect(await screen.findByRole("button", { name: "Reload" })).toBeInTheDocument();
+	});
+
+	it("says a file is too large when its view finds that out, and offers the app for a local one", async () => {
 		view.error = new OfficeTooLargeError();
 		render(<OfficePreview {...props} />);
 		expect(await screen.findByText("This file is too large to preview.")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Open in default app" })).toBeInTheDocument();
 	});
 
 	it("stops reading a response of unknown size at the limit", async () => {
-		const chunk = new Uint8Array(5 * 1024 * 1024);
+		const chunk = new Uint8Array(20 * 1024 * 1024);
 		let sent = 0;
 		fetchMock.mockImplementation(async () => new Response(new ReadableStream({ pull: (controller) => {
 			sent += 1;

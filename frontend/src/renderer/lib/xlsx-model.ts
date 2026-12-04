@@ -23,6 +23,14 @@ const MAX_CELL_TEXT = 32_767;
  * string share it in the worker, but each gets its own copy on the way back.
  */
 export const MAX_WORKBOOK_TEXT = 16 * 1024 * 1024;
+/**
+ * The most row XML exceljs is given, across the sheets in order. exceljs
+ * builds every cell before any is drawn: 40 MiB of it took 825 MB and 80 MiB
+ * 1.4 GB. A workbook with more shows its first rows, as Excel would open them.
+ */
+export const MAX_SHEET_XML = 48 * 1024 * 1024;
+/** A sheet's parts after its rows, such as its merges, kept when its rows are cut. */
+const MAX_SHEET_TAIL = 4 * 1024 * 1024;
 
 const DEFAULT_COLUMN_PX = 64;
 const DEFAULT_ROW_PX = 20;
@@ -80,7 +88,7 @@ function columnNumber(letters: string): number {
 
 function parseMerges(xml: string): XlsxMerge[] {
 	const merges: XlsxMerge[] = [];
-	for (const match of xml.matchAll(/<(?:\w+:)?mergeCell\b[^>]*\bref="([A-Z]{1,3})(\d{1,7}):([A-Z]{1,3})(\d{1,7})"/g)) {
+	for (const match of xml.matchAll(/<(?:\w+:)?mergeCell\b[^>]*\sref\s*=\s*["']([A-Z]{1,3})(\d{1,7}):([A-Z]{1,3})(\d{1,7})["']/g)) {
 		if (merges.length === MAX_MERGES) break;
 		const merge = { left: columnNumber(match[1]), top: Number(match[2]) - 1, right: columnNumber(match[3]), bottom: Number(match[4]) - 1 };
 		if (merge.top >= 0 && merge.top <= merge.bottom && merge.left <= merge.right && merge.bottom < MAX_ROWS && merge.right < MAX_COLUMNS) merges.push(merge);
@@ -282,8 +290,27 @@ function readSheet(sheet: ExcelJS.Worksheet, { columns, merges }: { columns: Col
 	};
 }
 
+/**
+ * The sheet with its rows cut at the last whole row within `room` bytes, or
+ * undefined when it fits. What follows the rows, such as merges, is kept when
+ * it is small.
+ */
+function cutSheet(xml: string, room: number): string | undefined {
+	if (xml.length <= room) return undefined;
+	const open = /<([\w.-]+:)?sheetData\b[^>]*?(\/?)>/.exec(xml);
+	if (!open || open[2] === "/") return undefined;
+	const prefix = open[1] ?? "";
+	const rowsStart = open.index + open[0].length;
+	const close = xml.indexOf(`</${prefix}sheetData>`, rowsStart);
+	if (close < 0) return undefined;
+	const rowEnd = `</${prefix}row>`;
+	const tail = xml.length - close <= MAX_SHEET_TAIL ? xml.slice(close) : `</${prefix}sheetData></${prefix}worksheet>`;
+	const last = xml.lastIndexOf(rowEnd, Math.min(close, room - tail.length) - rowEnd.length);
+	return xml.slice(0, last < rowsStart ? rowsStart : last + rowEnd.length) + tail;
+}
+
 /** Reads a workbook's visible sheets. The archive has passed checkOfficeZip. */
-export async function readXlsx(bytes: Uint8Array, maxCells = MAX_SHEET_CELLS, maxText = MAX_WORKBOOK_TEXT): Promise<XlsxWorkbook> {
+export async function readXlsx(bytes: Uint8Array, maxCells = MAX_SHEET_CELLS, maxText = MAX_WORKBOOK_TEXT, maxSheetXml = MAX_SHEET_XML): Promise<XlsxWorkbook> {
 	const source = await JSZip.loadAsync(bytes);
 	// exceljs gets only the parts that are drawn, without the named ranges,
 	// which it expands cell by cell.
@@ -292,12 +319,18 @@ export async function readXlsx(bytes: Uint8Array, maxCells = MAX_SHEET_CELLS, ma
 	let theme: string[] = [];
 	// exceljs cuts a sheet's name at 31 characters, and throws for two alike or
 	// one called History, which Excel never writes but other tools may. It reads
-	// each sheet under a stand-in, and the sheet keeps its own name.
+	// each sheet under a stand-in, and the sheet keeps its own name. It also
+	// finds sheets only by r:id, so another prefix for that namespace becomes r.
 	const names = new Map<string, string>();
+	// Sheets whose rows were cut to fit the room left.
+	const cut = new Set<string>();
+	let sheetRoom = maxSheetXml;
 	for (const name of Object.keys(source.files)) {
 		if (!KEPT_PARTS.test(name)) continue;
 		let xml = await source.files[name].async("string");
 		if (name === "xl/workbook.xml") {
+			const prefix = RELATIONSHIPS_PREFIX.exec(xml)?.[1] ?? "r";
+			const renamePrefix = prefix !== "r" && !/\sxmlns:r\s*=/.test(xml);
 			xml = xml.replace(/<(\w+:)?definedNames\b[\s\S]*?<\/(\w+:)?definedNames>/g, "")
 				.replace(/<((?:\w+:)?sheet)\b([^>]*)>/g, (_, tag: string, attributes: string) => {
 					const standIn = `S${names.size + 1}`;
@@ -305,8 +338,9 @@ export async function readXlsx(bytes: Uint8Array, maxCells = MAX_SHEET_CELLS, ma
 						names.set(standIn, decodeXml(double ?? single ?? ""));
 						return `${before}"${standIn}"`;
 					});
-					return `<${tag}${renamed}>`;
+					return `<${tag}${renamePrefix ? renamed.replace(new RegExp(`(\\s)${prefix}:id(\\s*=)`), "$1r:id$2") : renamed}>`;
 				});
+			if (renamePrefix) xml = xml.replace(/<((?:\w+:)?workbook)\b/, `$& xmlns:r="${RELATIONSHIPS_NAMESPACE}"`);
 		}
 		if (name.startsWith("xl/theme/")) {
 			if (theme.length === 0) theme = parseTheme(xml);
@@ -315,6 +349,12 @@ export async function readXlsx(bytes: Uint8Array, maxCells = MAX_SHEET_CELLS, ma
 		if (name.startsWith("xl/worksheets/")) {
 			checkPlaces(xml);
 			parts.set(name, { columns: parseColumns(xml), merges: parseMerges(xml) });
+			const shorter = cutSheet(xml, Math.max(0, sheetRoom));
+			if (shorter !== undefined) {
+				xml = shorter;
+				cut.add(name);
+			}
+			sheetRoom -= xml.length;
 		}
 		kept.file(name, xml);
 	}
@@ -336,12 +376,17 @@ export async function readXlsx(bytes: Uint8Array, maxCells = MAX_SHEET_CELLS, ma
 	return {
 		styles,
 		sheets: workbook.worksheets.filter((sheet) => sheet.state === "visible" || sheet.state === undefined)
-			.map((sheet) => ({
-				...readSheet(sheet, parts.get(targets.get(sheet.name) ?? "") ?? { columns: [], merges: [] }, theme, styleIndex, maxCells, budget),
-				name: names.get(sheet.name) ?? sheet.name,
-			})),
+			.map((sheet) => {
+				const target = targets.get(sheet.name) ?? "";
+				const read = readSheet(sheet, parts.get(target) ?? { columns: [], merges: [] }, theme, styleIndex, maxCells, budget);
+				return { ...read, name: names.get(sheet.name) ?? sheet.name, truncated: read.truncated || cut.has(target) };
+			}),
 	};
 }
+
+const RELATIONSHIPS_NAMESPACE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+/** The prefix a workbook gives the relationships namespace, transitional or strict. */
+const RELATIONSHIPS_PREFIX = /\sxmlns:([\w-]+)\s*=\s*["'](?:http:\/\/schemas\.openxmlformats\.org\/officeDocument\/2006\/relationships|http:\/\/purl\.oclc\.org\/ooxml\/officeDocument\/relationships)["']/;
 
 function decodeXml(value: string): string {
 	return value.replace(/&(#x[0-9a-fA-F]{1,6}|#\d{1,7}|lt|gt|quot|apos|amp);/g, (_, name: string) => {
@@ -353,11 +398,11 @@ function decodeXml(value: string): string {
 	});
 }
 
-/** Each sheet's part, by the sheet's name. */
+/** Each sheet's part, by the sheet's name, in a workbook whose relationships prefix is r. */
 async function sheetTargets(zip: JSZip): Promise<Map<string, string>> {
 	const workbook = await zip.file("xl/workbook.xml")?.async("string") ?? "";
 	const rels = await zip.file("xl/_rels/workbook.xml.rels")?.async("string") ?? "";
-	const attribute = (tag: string, name: string) => new RegExp(`\\s${name}="([^"]*)"`).exec(tag)?.[1];
+	const attribute = (tag: string, name: string) => new RegExp(`\\s${name}\\s*=\\s*(["'])(.*?)\\1`).exec(tag)?.[2];
 	const parts = new Map<string, string>();
 	for (const [tag] of rels.matchAll(/<(?:\w+:)?Relationship\b[^>]*>/g)) {
 		const target = attribute(tag, "Target") ?? "";

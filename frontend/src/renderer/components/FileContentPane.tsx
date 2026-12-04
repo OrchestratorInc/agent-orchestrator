@@ -731,7 +731,8 @@ function CompleteFileView({ active = true, annotationReady = true, annotationRan
 	});
 	const office = source.kind === "artifact" && detail.binary && !editing ? officeKind(detail.path) : undefined;
 	if (office && source.kind === "artifact") {
-		return <OfficePreview fallback={<BinaryArtifactPreview local={!hostId && !source.cloud} path={detail.path} sessionId={sessionId} />} key={`${sessionId}:${detail.path}`} kind={office} path={detail.path} sessionId={sessionId} size={detail.size} source={source} version={version} />;
+		const local = !hostId && !source.cloud;
+		return <OfficePreview fallback={<BinaryArtifactPreview local={local} path={detail.path} sessionId={sessionId} />} key={`${sessionId}:${detail.path}`} kind={office} local={local} path={detail.path} sessionId={sessionId} size={detail.size} source={source} version={version} />;
 	}
 	if (mediaKind && !editing) return <FileMediaPreview active={active} hostId={hostId} kind={mediaKind} path={detail.path} sessionId={sessionId} source={source} side={detail.deleted ? "before" : "after"} version={version} />;
 	if (needsRevision && revision.isPending && revision.isFetching) return <PanelMessage>{t("files.loading")}</PanelMessage>;

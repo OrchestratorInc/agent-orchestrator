@@ -4,12 +4,12 @@ import JSZip from "jszip";
 import { describe, expect, it } from "vitest";
 import { readXlsx } from "./xlsx-model";
 
-async function read(build: (workbook: ExcelJS.Workbook) => void, options: { maxCells?: number; maxText?: number; patch?: (zip: JSZip) => Promise<void> } = {}) {
+async function read(build: (workbook: ExcelJS.Workbook) => void, options: { maxCells?: number; maxText?: number; maxSheetXml?: number; patch?: (zip: JSZip) => Promise<void> } = {}) {
 	const workbook = new ExcelJS.Workbook();
 	build(workbook);
 	const zip = await JSZip.loadAsync(await workbook.xlsx.writeBuffer() as unknown as ArrayBuffer);
 	await options.patch?.(zip);
-	return readXlsx(await zip.generateAsync({ type: "uint8array" }), options.maxCells, options.maxText);
+	return readXlsx(await zip.generateAsync({ type: "uint8array" }), options.maxCells, options.maxText, options.maxSheetXml);
 }
 
 describe("readXlsx", () => {
@@ -93,6 +93,60 @@ describe("readXlsx", () => {
 		});
 		expect(sheets.map((sheet) => [sheet.name, sheet.cells[0].text])).toEqual([[`${long} & more`, "first"], [`${long} & more, again`, "second"], ["History", "third"]]);
 		expect(sheets[0].columnWidths).toEqual({ 0: 145 });
+	});
+
+	it("finds a sheet's widths and merges with single quotes and another relationships prefix", async () => {
+		const { sheets: [sheet] } = await read((workbook) => {
+			const only = workbook.addWorksheet("S");
+			only.getCell("A1").value = "a";
+			only.getColumn(1).width = 20;
+			only.mergeCells("A1:B2");
+		}, {
+			patch: async (zip) => {
+				const book = await zip.file("xl/workbook.xml")!.async("string");
+				zip.file("xl/workbook.xml", book.replace("xmlns:r=", "xmlns:rel=").replace(/ r:id="([^"]*)"/g, " rel:id='$1'"));
+				const rels = await zip.file("xl/_rels/workbook.xml.rels")!.async("string");
+				zip.file("xl/_rels/workbook.xml.rels", rels.replace(/(Id|Target)="([^"]*)"/g, "$1='$2'"));
+			},
+		});
+		expect(sheet.columnWidths).toEqual({ 0: 145 });
+		expect(sheet.merges).toEqual([{ top: 0, left: 0, bottom: 1, right: 1 }]);
+	});
+
+	it("reads only the first rows of sheets past the room, keeping what follows them", async () => {
+		const { sheets } = await read((workbook) => {
+			const first = workbook.addWorksheet("First");
+			for (let row = 1; row <= 200; row += 1) first.getCell(row, 1).value = `first ${row}`;
+			first.getCell("C1").value = "merged";
+			first.mergeCells("C1:D2");
+			const second = workbook.addWorksheet("Second");
+			for (let row = 1; row <= 200; row += 1) second.getCell(row, 1).value = row;
+		}, {
+			maxSheetXml: 6_000,
+			patch: async (zip) => {
+				// Inline strings, so each row's text is in the sheet itself.
+				const sheet = await zip.file("xl/worksheets/sheet1.xml")!.async("string");
+				const strings = [...(await zip.file("xl/sharedStrings.xml")!.async("string")).matchAll(/<t[^>]*>([^<]*)<\/t>/g)].map(([, text]) => text);
+				zip.file("xl/worksheets/sheet1.xml", sheet.replace(/<c r="([A-Z]+\d+)"([^>]*?) t="s"([^>]*)><v>(\d+)<\/v><\/c>/g, (_, ref, before, after, index) => `<c r="${ref}"${before} t="inlineStr"${after}><is><t>${strings[Number(index)]}</t></is></c>`));
+			},
+		});
+		const [first, second] = sheets;
+		expect(first.truncated).toBe(true);
+		expect(first.cells.length).toBeGreaterThan(10);
+		expect(first.cells.length).toBeLessThan(200);
+		expect(first.cells.filter((cell) => cell.column === 0).map((cell) => cell.text)).toEqual(Array.from({ length: first.cells.length - 1 }, (_, index) => `first ${index + 1}`));
+		expect(first.merges).toEqual([{ top: 0, left: 2, bottom: 1, right: 3 }]);
+		expect(second.truncated).toBe(true);
+		expect(second.cells).toEqual([]);
+	});
+
+	it("reads a workbook within the room whole", async () => {
+		const { sheets: [sheet] } = await read((workbook) => {
+			const only = workbook.addWorksheet("S");
+			for (let row = 1; row <= 200; row += 1) only.getCell(row, 1).value = row;
+		}, { maxSheetXml: 1_000_000 });
+		expect(sheet.truncated).toBe(false);
+		expect(sheet.cells).toHaveLength(200);
 	});
 
 	it("resolves theme colors with their tint", async () => {

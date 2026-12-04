@@ -99,6 +99,8 @@ function SheetGrid({ label, sheet, styles }: { label: string; sheet: XlsxSheet; 
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const cells = useMemo(() => new Map<string, XlsxCell>(sheet.cells.map((cell) => [cellKey(cell.row, cell.column), cell])), [sheet]);
 	const mergeOrigins = useMemo(() => new Set(sheet.merges.map((merge) => cellKey(merge.top, merge.left))), [sheet]);
+	// Each row's merges, found the first time the row is asked about.
+	const rowMerges = useMemo(() => new Map<number, XlsxMerge[]>(), [sheet]);
 	const rows = useVirtualizer({
 		count: sheet.rowCount,
 		estimateSize: (row) => sheet.rowHeights[row] ?? sheet.defaultRowHeight,
@@ -139,9 +141,15 @@ function SheetGrid({ label, sheet, styles }: { label: string; sheet: XlsxSheet; 
 			}
 		}
 	}
+	// Off screen, every merge stops text, not only those in view.
+	const mergesOn = (row: number) => {
+		let found = rowMerges.get(row);
+		if (!found) rowMerges.set(row, found = sheet.merges.filter((merge) => row >= merge.top && row <= merge.bottom));
+		return found;
+	};
 	const covered = (row: number, column: number) => row >= firstRow && row <= lastRow && column >= firstColumn && column <= lastColumn
 		? coveredInView.has(cellKey(row, column))
-		: merges.some((merge) => row >= merge.top && row <= merge.bottom && column >= merge.left && column <= merge.right);
+		: mergesOn(row).some((merge) => column >= merge.left && column <= merge.right);
 	// Text that does not fit runs over the empty cells after it, as in Excel.
 	const textWidth = (cell: XlsxCell, width: number) => {
 		const style = cell.style === undefined ? undefined : styles[cell.style];

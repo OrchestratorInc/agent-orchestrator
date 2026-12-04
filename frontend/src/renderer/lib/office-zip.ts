@@ -5,6 +5,7 @@
 
 import type { OfficeKind } from "./office-files";
 import { IMAGE_HEAD_BYTES, imagePixels } from "./image-size";
+import { loadChunk } from "./office-chunk";
 
 export type OfficeZipLimits = {
 	entries: number;
@@ -19,17 +20,22 @@ const MiB = 1024 * 1024;
 export const MAX_IMAGE_PIXELS = 50_000_000;
 
 /**
- * Word's text limit is far lower: its pages are built whole, on the main
- * thread, at about 0.4 s and 150 MB per MiB of text. Excel is read in a
- * worker, where exceljs builds every cell first: 58 MiB took 1.2 GB, and a
- * million cells take 36 MiB. A presentation draws slides as they are reached
- * (lib/pptx-limits).
+ * The most text read. Word draws only its first WORD_XML of it (cutWordDocument),
+ * and Excel its first rows (lib/xlsx-model), so these only bound reading: a
+ * workbook of 120 MiB took 1.2 GB. A presentation draws slides as they are
+ * reached (lib/pptx-limits).
  */
 export const OFFICE_ZIP_LIMITS: Record<OfficeKind, OfficeZipLimits> = {
-	docx: { entries: 10_000, total: 200 * MiB, xml: 8 * MiB },
+	docx: { entries: 10_000, total: 200 * MiB, xml: 64 * MiB },
 	pptx: { entries: 10_000, total: 200 * MiB, xml: 64 * MiB },
-	xlsx: { entries: 10_000, total: 200 * MiB, xml: 40 * MiB },
+	xlsx: { entries: 10_000, total: 200 * MiB, xml: 128 * MiB },
 };
+
+/**
+ * The text Word draws. Its pages are built whole, on the main thread, at about
+ * 0.4 s and 150 MB per MiB of text; a longer document shows its start.
+ */
+export const WORD_XML = 8 * MiB;
 
 /** The file is a readable archive, over a limit once unpacked. */
 export class OfficeTooLargeError extends Error {
@@ -51,6 +57,17 @@ const MAX_COMMENT = 0xffff;
 
 type Entry = { compressed: number; method: number; name: string; offset: number; size: number };
 
+/** Info-ZIP's Unicode Path field, a second name that JSZip reads in place of the entry's own. */
+const UNICODE_PATH_FIELD = 0x7075;
+
+/** Whether the extra fields at `at` give the entry a second name. Office never writes one. */
+function namesItTwice(view: DataView, at: number, length: number): boolean {
+	for (let field = at; field + 4 <= at + length; field += 4 + view.getUint16(field + 2, true)) {
+		if (view.getUint16(field, true) === UNICODE_PATH_FIELD) return true;
+	}
+	return false;
+}
+
 function readDirectory(bytes: Uint8Array): Entry[] {
 	const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 	let end = -1;
@@ -71,6 +88,10 @@ function readDirectory(bytes: Uint8Array): Entry[] {
 	for (let index = 0; index < count; index += 1) {
 		if (at + 46 > end || view.getUint32(at, true) !== DIRECTORY_ENTRY) throw new OfficeZipError("Corrupted zip directory");
 		const nameLength = view.getUint16(at + 28, true);
+		const extraLength = view.getUint16(at + 30, true);
+		if (at + 46 + nameLength + extraLength > end) throw new OfficeZipError("Corrupted zip directory");
+		// JSZip would read such an entry under its second name, which none of these checks see.
+		if (namesItTwice(view, at + 46 + nameLength, extraLength)) throw new OfficeZipError("Unsupported zip entry");
 		const encrypted = (view.getUint16(at + 8, true) & 1) !== 0;
 		const method = view.getUint16(at + 10, true);
 		if (encrypted || (method !== 0 && method !== 8)) throw new OfficeZipError("Unsupported zip entry");
@@ -81,7 +102,7 @@ function readDirectory(bytes: Uint8Array): Entry[] {
 			offset: view.getUint32(at + 42, true),
 			size: view.getUint32(at + 24, true),
 		});
-		at += 46 + nameLength + view.getUint16(at + 30, true) + view.getUint16(at + 32, true);
+		at += 46 + nameLength + extraLength + view.getUint16(at + 32, true);
 	}
 	// Entries past the count would be read by a parser that walks the whole directory.
 	if (at !== end) throw new OfficeZipError("Corrupted zip directory");
@@ -114,8 +135,10 @@ async function verifyEntry(bytes: Uint8Array, entry: Entry, xmlRoom: number): Pr
 	const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 	if (entry.offset + 30 > bytes.byteLength || view.getUint32(entry.offset, true) !== LOCAL_ENTRY) throw new OfficeZipError("Corrupted zip entry");
 	const localNameLength = view.getUint16(entry.offset + 26, true);
-	const start = entry.offset + 30 + localNameLength + view.getUint16(entry.offset + 28, true);
+	const localExtraLength = view.getUint16(entry.offset + 28, true);
+	const start = entry.offset + 30 + localNameLength + localExtraLength;
 	if (start + entry.compressed > bytes.byteLength) throw new OfficeZipError("Corrupted zip entry");
+	if (namesItTwice(view, entry.offset + 30 + localNameLength, localExtraLength)) throw new OfficeZipError("Unsupported zip entry");
 	// An archive that names an entry two ways is read differently by different readers.
 	const localName = new TextDecoder().decode(bytes.subarray(entry.offset + 30, entry.offset + 30 + localNameLength));
 	if (localName !== entry.name) throw new OfficeZipError("Corrupted zip entry");
@@ -161,13 +184,16 @@ async function verifyEntry(bytes: Uint8Array, entry: Entry, xmlRoom: number): Pr
 	}
 }
 
+/** What checkOfficeZip found: the pictures too large to show, and the bytes of text. */
+export type OfficeZipCheck = { oversized: string[]; xml: number };
+
 /**
  * Throws OfficeTooLargeError for an archive over the limits, and another
  * error for one that cannot be read. The declared sizes are checked first,
  * then each entry is unpacked once to see that it keeps to its size and how
- * much of it is XML. Returns the names of pictures too large to show.
+ * much of it is XML.
  */
-export async function checkOfficeZip(bytes: Uint8Array, limits: OfficeZipLimits): Promise<string[]> {
+export async function checkOfficeZip(bytes: Uint8Array, limits: OfficeZipLimits): Promise<OfficeZipCheck> {
 	const entries = readDirectory(bytes);
 	if (entries.length > limits.entries) throw new OfficeTooLargeError();
 	if (entries.reduce((total, entry) => total + entry.size, 0) > limits.total) throw new OfficeTooLargeError();
@@ -178,16 +204,82 @@ export async function checkOfficeZip(bytes: Uint8Array, limits: OfficeZipLimits)
 		xml += check.xml;
 		if (check.oversized) oversized.push(entry.name);
 	}
-	return oversized;
+	return { oversized, xml };
 }
 
 /** A transparent pixel, in place of a picture too large to show. */
 const BLANK_PNG = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="), (character) => character.charCodeAt(0));
 
-/** The archive with each named picture replaced by a transparent pixel. The archive has passed checkOfficeZip. */
-export async function withoutPictures(bytes: Uint8Array, names: string[]): Promise<Uint8Array> {
-	const { default: JSZip } = await import("jszip");
+/**
+ * A Word document's XML with its body cut after the last whole block (a
+ * paragraph, table or the like) that fits in `room` characters, keeping its
+ * page settings. Undefined when it fits, or when its body cannot be found.
+ */
+export function cutWordDocument(xml: string, room: number): string | undefined {
+	if (xml.length <= room) return undefined;
+	const open = /<([\w.-]+:)?body\b[^>]*>/.exec(xml);
+	if (!open) return undefined;
+	const prefix = open[1] ?? "";
+	const start = open.index + open[0].length;
+	const close = xml.lastIndexOf(`</${prefix}body>`);
+	if (close < start) return undefined;
+	// The section settings that close the body: page size and margins.
+	const settingsAt = xml.lastIndexOf(`<${prefix}sectPr`, close);
+	const settingsEnd = `</${prefix}sectPr>`;
+	const settings = settingsAt > start && xml.slice(settingsAt, close).trimEnd().endsWith(settingsEnd) ? xml.slice(settingsAt, close) : "";
+	const end = settings ? settingsAt : close;
+	const limit = Math.min(end, room - (xml.length - close) - settings.length);
+	// The last place, up to the limit, between two of the body's own blocks.
+	const tag = /<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!\[CDATA\[[\s\S]*?\]\]>|<(\/?)[^\s<>/!?]+(?:\s[^<>]*?)?(\/?)>/g;
+	tag.lastIndex = start;
+	let depth = 0;
+	let boundary = start;
+	for (let match = tag.exec(xml); match && match.index < limit; match = tag.exec(xml)) {
+		const after = match.index + match[0].length;
+		if (after > limit) break;
+		if (match[1] === undefined) continue;
+		if (match[1] === "/") depth -= 1;
+		else if (match[2] !== "/") depth += 1;
+		if (depth === 0) boundary = after;
+		if (depth < 0) break;
+	}
+	return xml.slice(0, boundary) + settings + xml.slice(close);
+}
+
+/** The archive prepared to draw, and whether its document was cut. */
+export type PreparedOffice = { bytes: Uint8Array; cut: boolean };
+
+/**
+ * The archive with each picture too large to show replaced by a transparent
+ * pixel, and a Word document over WORD_XML cut to its start. Unchanged when
+ * there is nothing to do. The archive has passed checkOfficeZip.
+ */
+export async function prepareOffice(bytes: Uint8Array, kind: OfficeKind, check: OfficeZipCheck): Promise<PreparedOffice> {
+	// Excel's pictures are not drawn, and its rows are cut by its reader.
+	const pictures = kind === "xlsx" ? [] : check.oversized;
+	const longWord = kind === "docx" && check.xml > WORD_XML;
+	if (pictures.length === 0 && !longWord) return { bytes, cut: false };
+	const { default: JSZip } = await loadChunk(() => import("jszip"));
 	const zip = await JSZip.loadAsync(bytes);
-	for (const name of names) zip.file(name, BLANK_PNG);
-	return zip.generateAsync({ type: "uint8array", compression: "DEFLATE" });
+	for (const name of pictures) {
+		// Replacing a name JSZip does not know would add a file and leave the picture.
+		if (!zip.file(name)) throw new OfficeZipError("Corrupted zip entry");
+		zip.file(name, BLANK_PNG);
+	}
+	let cut = false;
+	if (longWord) {
+		const document = zip.file("word/document.xml");
+		if (document) {
+			const xml = await document.async("string");
+			// The rest of the text is drawn too: headers, notes and comments.
+			const room = WORD_XML - (check.xml - xml.length);
+			if (room <= 0) throw new OfficeTooLargeError();
+			const shorter = cutWordDocument(xml, room);
+			if (shorter !== undefined) {
+				zip.file("word/document.xml", shorter);
+				cut = true;
+			}
+		}
+	}
+	return { bytes: await zip.generateAsync({ type: "uint8array", compression: "DEFLATE" }), cut };
 }

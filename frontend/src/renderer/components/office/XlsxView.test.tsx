@@ -89,6 +89,20 @@ describe("XlsxView", () => {
 		await act(() => new Promise((resolve) => setTimeout(resolve, 200)));
 	});
 
+	it.each([
+		["runs on", [], true],
+		["stops at a merge scrolled out of view", [{ top: 0, left: 10, bottom: 2, right: 12 }], false],
+	] as const)("text from a column out of view %s", async (_, merges, shown) => {
+		const text = "y".repeat(150);
+		vi.mocked(readXlsxInWorker).mockResolvedValue({ sheets: [sheet("S", [{ row: 1, column: 5, text }], { columnCount: 60, merges: [...merges] })], styles: [] });
+		render(<XlsxView bytes={bytes} onError={vi.fn()} onShown={vi.fn()} path="book.xlsx" />);
+		const grid = await screen.findByRole("document");
+		grid.scrollLeft = 1_400;
+		fireEvent.scroll(grid);
+		await act(() => new Promise((resolve) => setTimeout(resolve, 200)));
+		expect(screen.queryByText(text) !== null).toBe(shown);
+	});
+
 	it("says when a sheet is cut, and when it is empty", async () => {
 		vi.mocked(readXlsxInWorker).mockResolvedValue({ sheets: [sheet("Big", [{ row: 0, column: 0, text: "a" }], { truncated: true }), sheet("Empty", [], { rowCount: 0, columnCount: 0 })], styles: [] });
 		render(<XlsxView bytes={bytes} onError={vi.fn()} onShown={vi.fn()} path="book.xlsx" />);
