@@ -861,7 +861,8 @@ func newHooksCommand(ctx *commandContext) *cobra.Command {
 // a hook at claudecode.HookTimeoutSeconds and, for PreToolUse, warns that the
 // hook didn't check the tool call. The generic CLI commandTimeout is longer,
 // so without this a slow daemon holds every tool call until that kill (#9637).
-// The margin leaves room for process start and reading stdin.
+// Reading stdin runs inside the deadline; the margin is for process start and
+// exit only.
 var claudeHookDeadline = time.Duration(claudecode.HookTimeoutSeconds)*time.Second - 5*time.Second
 
 // claudeToolHookDeadline bounds the hooks Claude Code runs synchronously
@@ -1112,8 +1113,15 @@ func hookSemanticAcceptanceFacts(event string, payload []byte) hookConversationS
 }
 
 func (c *commandContext) postActivityHook(ctx context.Context, path string, req setActivityAPIRequest) error {
+	// busy keeps the last ACTIVITY_PROJECTION_BUSY answer. The daemon can take
+	// seconds to give it, so a resend may still end on the hook deadline; the
+	// busy answer and its request id are then the failure worth logging.
+	var busy error
 	for attempt := 0; ; attempt++ {
 		err := c.postJSON(ctx, path, req, nil)
+		if err != nil && busy != nil && ctx.Err() != nil {
+			return fmt.Errorf("%w (resend cut off by the hook deadline)", busy)
+		}
 		var response apiResponseError
 		// Only this response guarantees the signal did not commit. Retrying
 		// transport errors or generic 503s could duplicate an applied Stop.
@@ -1126,11 +1134,12 @@ func (c *commandContext) postActivityHook(ctx context.Context, path string, req 
 		if deadline, ok := ctx.Deadline(); ok && deadline.Sub(c.deps.Now()) < activityBusyRetryDelay+minActivityAttemptBudget {
 			return err
 		}
+		busy = err
 		timer := time.NewTimer(activityBusyRetryDelay)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return ctx.Err()
+			return fmt.Errorf("%w (resend cut off by the hook deadline)", busy)
 		case <-timer.C:
 		}
 	}

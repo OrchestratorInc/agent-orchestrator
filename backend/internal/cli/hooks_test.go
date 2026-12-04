@@ -2724,6 +2724,48 @@ func TestHooks_ClaudeBusyRetriesStayInsideDeadline(t *testing.T) {
 	}
 }
 
+// TestHooks_ClaudeBusyResendCutOffKeepsBusyError: a resend that passed the
+// time check can still be cut off when the daemon is slow to answer. The log
+// keeps the earlier busy answer and its request id, not a bare deadline error.
+func TestHooks_ClaudeBusyResendCutOffKeepsBusyError(t *testing.T) {
+	setClaudeHookDeadlines(t, 2*time.Second, 2*time.Second)
+	t.Setenv("AO_SESSION_ID", "ao-7")
+	cfg := setConfigEnv(t)
+	var calls atomic.Int32
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) > 1 {
+			select {
+			case <-r.Context().Done():
+			case <-release:
+			}
+			return
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_ = json.NewEncoder(w).Encode(map[string]string{"code": "ACTIVITY_PROJECTION_BUSY", "message": "try again", "requestId": "busy-request"})
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(release) })
+	writeRunFileFor(t, cfg, srv)
+	stdout, _, err := executeCLI(t, Deps{
+		In:           strings.NewReader(`{"session_id":"native-1","tool_name":"Bash","tool_use_id":"tool-1"}`),
+		ProcessAlive: func(int) bool { return true },
+		// The clock reports plenty of time left, so the resend starts and the
+		// real 2s deadline cuts it off.
+		Now: func() time.Time { return time.Now().Add(-time.Minute) },
+	}, "hooks", "claude-code", "pre-tool-use")
+	if err != nil || stdout != "" {
+		t.Fatalf("hook must fail open with no verdict, got stdout %q, err %v", stdout, err)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("daemon calls = %d, want 2 (busy, then a resend cut off by the deadline)", calls.Load())
+	}
+	failure, logErr := os.ReadFile(filepath.Join(cfg.dataDir, "hooks.log"))
+	if logErr != nil || !strings.Contains(string(failure), "busy-request") || !strings.Contains(string(failure), "cut off by the hook deadline") {
+		t.Fatalf("cut-off resend lost the busy answer: %s %v", failure, logErr)
+	}
+}
+
 // TestHooks_DeliveryFailureGoesToHooksLog covers the durable failure sink:
 // agents swallow hook stderr, so a delivery failure must also land in
 // $AO_DATA_DIR/hooks.log — and a delivered hook must not write the file at all.
