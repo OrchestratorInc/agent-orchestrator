@@ -17,6 +17,9 @@ import (
 // stops at the first failure and returns what it applied.
 func (c *commandContext) applyPlan(ctx context.Context, planned *oacPlanned) ([]appliedChange, error) {
 	conn, plan, managedBy := planned.conn, planned.plan, planned.plan.ManagedBy
+	if !planned.markers {
+		managedBy = "" // AO Cloud refuses the field here
+	}
 	applied := []appliedChange{}
 	projectIDs := map[string]string{}
 	projects := map[string]*oac.Project{}
@@ -123,7 +126,7 @@ func (c *commandContext) createProject(ctx context.Context, conn *cloudConn, p *
 	key := uuid.NewString()
 	config := newProjectConfig(p)
 	if p.Standalone {
-		body := map[string]any{"displayName": p.DisplayName(), "managedBy": managedBy}
+		body := withMarker(map[string]any{"displayName": p.DisplayName()}, managedBy)
 		if len(config) > 0 {
 			body["config"] = config
 		}
@@ -137,7 +140,7 @@ func (c *commandContext) createProject(ctx context.Context, conn *cloudConn, p *
 	if err != nil {
 		return "", err
 	}
-	body := map[string]any{"githubRepositoryId": repo.GitHubRepositoryID, "displayName": p.DisplayName(), "managedBy": managedBy}
+	body := withMarker(map[string]any{"githubRepositoryId": repo.GitHubRepositoryID, "displayName": p.DisplayName()}, managedBy)
 	if len(config) > 0 {
 		body["config"] = config
 	}
@@ -199,7 +202,7 @@ func findGitHubRepository(ctx context.Context, conn *cloudConn, repo string) (cl
 // whose Setup already matches.
 func projectSettingsBody(ch oac.Change, current cloudapi.ProjectDetail, managedBy string) map[string]any {
 	p := ch.Project
-	body := map[string]any{"managedBy": managedBy}
+	body := withMarker(map[string]any{}, managedBy)
 	config := map[string]any{}
 	worker := map[string]any{}
 	agentConfig := map[string]any{}
@@ -258,8 +261,8 @@ func automationCreateBody(a *oac.Automation, p *oac.Project, projectID, managedB
 		"prompt":      a.Prompt,
 		"harness":     eff.Harness,
 		"timezone":    eff.Timezone,
-		"managedBy":   managedBy,
 	}
+	withMarker(body, managedBy)
 	field, value := oac.ScheduleBody(a.Schedule)
 	body[field] = value
 	if eff.Model != "" {
@@ -279,7 +282,7 @@ func automationCreateBody(a *oac.Automation, p *oac.Project, projectID, managedB
 
 func automationUpdateBody(ch oac.Change, managedBy string) map[string]any {
 	a := ch.Automation
-	body := map[string]any{"managedBy": managedBy}
+	body := withMarker(map[string]any{}, managedBy)
 	for _, d := range ch.Diffs {
 		switch d.Field {
 		case "prompt":
@@ -305,3 +308,11 @@ func automationUpdateBody(ch oac.Change, managedBy string) map[string]any {
 }
 
 var errRunsDisabled = errors.New("runs are not on for this organization (AO Cloud answered RUNS_DISABLED)")
+
+// withMarker adds the managedBy marker to a body when AO Cloud records it.
+func withMarker(body map[string]any, managedBy string) map[string]any {
+	if managedBy != "" {
+		body["managedBy"] = managedBy
+	}
+	return body
+}

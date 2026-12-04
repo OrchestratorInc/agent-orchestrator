@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -644,6 +645,9 @@ type oacPlanned struct {
 	conn  *cloudConn
 	state *oacCloudState
 	plan  *oac.Plan
+	// markers says AO Cloud records managedBy here (the runs feature): without
+	// it ao up matches by repository and name, adopts nothing and cannot prune.
+	markers bool
 }
 
 func (c *commandContext) planOAC(cmd *cobra.Command, flags *oacFlags, prune bool, ev *oacEvent) (*oacPlanned, error) {
@@ -669,6 +673,11 @@ func (c *commandContext) planOAC(cmd *cobra.Command, flags *oacFlags, prune bool
 	if err != nil {
 		return nil, err
 	}
+	markers := c.cloudRecordsMarkers(ctx, conn)
+	if prune && !markers {
+		ev.errorCode = "MARKERS_UNSUPPORTED"
+		return nil, exitError{code: 2, err: errors.New("--prune needs AO Cloud to record which file manages what (the runs feature), and this organization does not; nothing was planned")}
+	}
 	plan, err := oac.BuildPlan(doc.file, doc.managedBy, st.state, prune)
 	if err != nil {
 		var ce *oac.ConflictError
@@ -678,13 +687,22 @@ func (c *commandContext) planOAC(cmd *cobra.Command, flags *oacFlags, prune bool
 		}
 		return nil, err
 	}
-	return &oacPlanned{doc: doc, conn: conn, state: st, plan: plan}, nil
+	if !markers {
+		// Nothing can be marked, so adopting changes nothing.
+		for i := range plan.Changes {
+			if plan.Changes[i].Action == oac.ActionAdopt {
+				plan.Changes[i].Action = oac.ActionNoop
+			}
+		}
+	}
+	return &oacPlanned{doc: doc, conn: conn, state: st, plan: plan, markers: markers}, nil
 }
 
 type planOutput struct {
 	File      string     `json:"file"`
 	OrgID     string     `json:"orgId"`
 	ManagedBy string     `json:"managedBy"`
+	Markers   bool       `json:"markers"`
 	Changes   bool       `json:"changes"`
 	Plan      *oac.Plan  `json:"plan"`
 	Counts    planCounts `json:"counts"`
@@ -720,7 +738,7 @@ func newPlanCommand(c *commandContext) *cobra.Command {
 				return err
 			}
 			if flags.cloud.json {
-				return writeJSON(cmd.OutOrStdout(), planOutput{File: planned.doc.display, OrgID: planned.conn.orgID, ManagedBy: planned.plan.ManagedBy, Changes: planned.plan.HasChanges(), Plan: planned.plan, Counts: countsOf(planned.plan)})
+				return writeJSON(cmd.OutOrStdout(), planOutput{File: planned.doc.display, OrgID: planned.conn.orgID, ManagedBy: planned.plan.ManagedBy, Markers: planned.markers, Changes: planned.plan.HasChanges(), Plan: planned.plan, Counts: countsOf(planned.plan)})
 			}
 			return writePlan(cmd.OutOrStdout(), planned)
 		}),
@@ -741,7 +759,11 @@ var planSymbols = map[oac.Action]string{
 func writePlan(w io.Writer, planned *oacPlanned) error {
 	var b strings.Builder
 	plan := planned.plan
-	fmt.Fprintf(&b, "%s (managed as %s), organization %s\n\n", planned.doc.display, plan.ManagedBy, planned.conn.orgID)
+	if planned.markers {
+		fmt.Fprintf(&b, "%s (managed as %s), organization %s\n\n", planned.doc.display, plan.ManagedBy, planned.conn.orgID)
+	} else {
+		fmt.Fprintf(&b, "%s, organization %s (AO Cloud keeps no file markers here: resources match by repository and name, and --prune is off)\n\n", planned.doc.display, planned.conn.orgID)
+	}
 	shown := 0
 	for _, ch := range plan.Changes {
 		symbol, ok := planSymbols[ch.Action]
@@ -896,4 +918,12 @@ type appliedChange struct {
 	Type   string     `json:"type"`
 	Key    string     `json:"key,omitempty"`
 	ID     string     `json:"id"`
+}
+
+// cloudRecordsMarkers reports whether AO Cloud records managedBy for the
+// organization: it does where the offering lists runs (AO_CLOUD_RUNS), and
+// refuses the field elsewhere.
+func (c *commandContext) cloudRecordsMarkers(ctx context.Context, conn *cloudConn) bool {
+	features, err := conn.client.OrgFeatures(ctx, conn.orgID)
+	return err == nil && slices.Contains(features, "runs")
 }

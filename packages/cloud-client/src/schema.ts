@@ -1163,7 +1163,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description How long a run of this many items would take, in session minutes, before it is created (`ao run` shows it and asks to confirm). The estimate is the median metered minutes of the organization's comparable finished sessions (same project, kind and harness, and model when given) in the last 30 days (basis history), else a documented default per item (basis default). credits is present only when the organization is billed in credits. Offered when offering.features lists runs; every /runs route and /usage/runs answer 404 RUNS_DISABLED otherwise. No writes. */
+        /** @description How long a run of this many items would take, in session minutes, before it is created (`ao run` shows it and asks to confirm). The estimate is the median metered minutes of the organization's comparable finished sessions (same project, else the organization's other projects, kind and harness, and model when given) in the last 30 days when there are at least 3 (basis history), else 20 minutes per item (basis default). credits is present only when the organization is billed in credits. Offered when offering.features lists runs; every /runs route and /usage/runs answer 404 RUNS_DISABLED otherwise. No writes. */
         post: operations["estimateRun"];
         delete?: never;
         options?: never;
@@ -1183,7 +1183,7 @@ export interface paths {
         /** @description The organization's runs, newest first. */
         get: operations["listRuns"];
         put?: never;
-        /** @description Start a run: one recipe's items, each a worker (or orchestrator) session of the project with its own prompt, queued in the control plane. At most maxParallel items run at once; when one finishes the next starts. An item succeeds when its session reports its work done (its opening turn finished, with a pull request when openPr is on), and fails when its session cannot start or its turn fails. A session start refused by an organization, key or plan limit (429 or 409) makes the item wait, not fail. Once the minutes of the run's sessions reach budgetMinutes nothing new starts and the run ends budget_exhausted; running sessions finish their turn and pause as usual. Sessions it starts carry run (id and itemKey). A reused Idempotency-Key returns the run it created. Refused with 422 validation_error for an invalid field (items 1 to 500 with unique keys, maxParallel 1 to 100). */
+        /** @description Start a run: one recipe's items, each a worker (or orchestrator) session of the project with its own prompt, queued in the control plane. At most maxParallel items run at once; when one finishes the next starts. An item succeeds when its session reports its work done (its opening turn finished, with a pull request when openPr is on), and fails when its session cannot start or its turn fails. A session start refused by an organization, key or plan limit (429 or 409) makes the item wait, not fail. Once the minutes of the run's sessions reach budgetMinutes nothing new starts and the run ends budget_exhausted; running sessions finish their turn and pause as usual. Sessions it starts carry run (id and itemKey). The Idempotency-Key is required: the same body again from the same person answers 201 with the run it created, another body or person 409 IDEMPOTENCY_CONFLICT. The body is at most 4 MiB. harness must be one with Chat (claude-code, codex, cursor), since an item's done signal is its session's opening Chat turn. Refused with 422 validation_error for an invalid field (items 1 to 500 with unique keys, maxParallel 1 to 100), 422 RUN_PROJECT_UNSUPPORTED for a standalone agent's project, 422 agent_provider_required without a valid credential for the harness, and 404 not_found for a project the caller cannot see. */
         post: operations["createRun"];
         delete?: never;
         options?: never;
@@ -1223,7 +1223,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Queue the run's failed and not-started (pending, canceled, skipped) items again; succeeded items and running ones are left alone. A budget_exhausted run resumes only when budgetMinutes is raised with it. Answers with the run, queued or running again. */
+        /** @description Queue the run's failed and not-started (pending, canceled, skipped) items again; succeeded items and running ones are left alone. A budget_exhausted run resumes only when budgetMinutes is raised with it (else 409 RUN_BUDGET_EXHAUSTED). Only the run's creator or an organization owner or admin may resume or cancel it (403 RUN_EDIT_FORBIDDEN). Answers with the run, queued or running again, or unchanged when nothing is to requeue. */
         post: operations["resumeRun"];
         delete?: never;
         options?: never;
@@ -5261,7 +5261,7 @@ export interface components {
         AutomationSubscription: {
             subscribed: boolean;
         };
-        /** @description The orchestrator file that manages this resource (`ao up` sets it to an id derived from the file's repository and path, such as github.com/acme/api/orchestrator.yaml), or null for one made by hand. Accepted on create and update and returned on read; null or an empty string clears it. `ao up` changes or deletes only resources that carry its own file's id, or that its file names (adopted on first apply). */
+        /** @description The orchestrator file that manages this resource (`ao up` sets it to an id derived from the file's repository and path, such as github.com/acme/api/orchestrator.yaml), or null for one made by hand. Accepted on create and update and returned on read; null or an empty string clears it; no whitespace or control characters. Recorded only where offering.features lists runs; elsewhere it is refused like any unknown field and never returned. `ao up` changes or deletes only resources that carry its own file's id, or that its file names (adopted on first apply). */
         ManagedBy: string | null;
         /**
          * @description queued until its first item starts, running while any item runs or waits for a slot. completed when every item succeeded, completed_with_failures when some failed and some succeeded, failed when none succeeded. canceled after cancelRun. budget_exhausted when its sessions' minutes reached budgetMinutes before every item started.
@@ -5294,7 +5294,7 @@ export interface components {
             minutesUsed: number;
             /** Format: uri */
             prUrl?: string;
-            /** @description Why a failed, canceled or skipped item did not finish: START_FAILED, AGENT_FAILED, SESSION_ENDED, CANCELED, BUDGET_EXHAUSTED, or the session-create refusal's own code. */
+            /** @description Why a failed, canceled or skipped item did not finish: START_FAILED, AGENT_FAILED, PR_NOT_OPENED (openPr and no pull request 3 minutes after the turn), STOPPED, SESSION_ENDED, SESSION_MOVED, SERVICE_KEY_REVOKED, CANCELED, BUDGET_EXHAUSTED, the sandbox's startup error code, or the session-create refusal's own code. On a pending item it is why the item waits (an organization, key or plan limit such as ACTIVE_SESSION_LIMIT_REACHED), or START_FAILED while a passing error is retried. */
             errorCode?: string;
             /** Format: date-time */
             startedAt?: string;
@@ -5364,7 +5364,10 @@ export interface components {
             effort?: "low" | "medium" | "high" | "xhigh" | "max";
             maxParallel: number;
             budgetMinutes?: number;
-            /** @description Ask each item's session for a pull request; off, the turn finishing is the done signal. */
+            /**
+             * @description Ask each item's session for a pull request; off, the turn finishing is the done signal.
+             * @default false
+             */
             openPr: boolean;
             /** @description Commands that must pass before a pull request is opened, added to each item's instructions. */
             checks?: string[];

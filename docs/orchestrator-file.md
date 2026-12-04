@@ -145,7 +145,7 @@ whose Setup already matches.
 | `max_parallel` | Items running at once, 1 to 100. Default: 4. |
 | `budget` | Total session time across the run, such as `90m`, `8h` or `1h30m`. Nothing new starts once it is used. |
 | `kind` | `worker` (default) or `orchestrator`. |
-| `harness`, `model`, `effort` | Default: the project's. A cloud run needs a harness. |
+| `harness`, `model`, `effort` | Default: the project's. A cloud run needs a harness with Chat: `claude-code`, `codex` or `cursor`. |
 | `checks` | Commands that must pass before a pull request is opened. |
 | `open_pr` | Ask each item for a pull request. Default: `true`. With `false`, an item is done when its first turn finishes. |
 
@@ -227,7 +227,9 @@ the missing ones as `ao cloud project env set <project> NAME -`.
 derived from the file's repository and its path in it, such as
 `github.com/acme/api/orchestrator.yaml` (a file outside a GitHub checkout gets
 `local/<hash>/orchestrator.yaml`). `--prune` deletes only resources carrying
-this file's id.
+this file's id. AO Cloud records the marker only where the organization's
+offering lists `runs`; elsewhere `ao up` matches resources by repository and
+name, adopts nothing and refuses `--prune`.
 
 ### ao run
 
@@ -247,6 +249,8 @@ The estimate is the median metered minutes of the organization's comparable
 finished sessions in the last 30 days, or a default when there are none; with
 credits on it also shows credits. Then it asks to confirm (without a terminal
 it needs `--yes` and otherwise exits 2), creates the run and prints its id.
+A run's prompts together must fit in AO Cloud's 4 MiB request limit, so keep a
+large recipe's task short.
 `--dry-run` stops before creating anything.
 
 AO Cloud keeps at most `max_parallel` items running and starts the next when

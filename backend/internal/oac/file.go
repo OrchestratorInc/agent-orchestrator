@@ -51,7 +51,8 @@ const (
 // Harnesses AO Cloud sessions can run (CloudAgentHarness).
 var Harnesses = []string{"claude-code", "codex", "cursor", "opencode"}
 
-// AutomationHarnesses are the harnesses a cloud automation can run.
+// AutomationHarnesses are the harnesses a cloud automation or a cloud run can
+// use: those with a Chat controller, whose opening turn is the done signal.
 var AutomationHarnesses = []string{"claude-code", "codex", "cursor"}
 
 // Efforts are the reasoning efforts a project or recipe may set.

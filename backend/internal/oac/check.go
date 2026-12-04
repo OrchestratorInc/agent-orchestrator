@@ -169,6 +169,12 @@ func (c *checker) recipe(r *Recipe) {
 	}
 	if harness == "" && p != nil && (r.On == "cloud" || r.Overflow == "cloud") {
 		c.add(r.Pos, base+".harness", SeverityError, "a cloud run needs a harness: set harness here or on project %s", p.Key)
+	} else if harness != "" && (r.On == "cloud" || r.Overflow == "cloud") && !slices.Contains(AutomationHarnesses, harness) {
+		pos := r.Fields.At("harness")
+		if !r.Fields.Has("harness") {
+			pos = r.Pos
+		}
+		c.add(pos, base+".harness", SeverityError, "a cloud run needs a harness with Chat (%s), not %s", strings.Join(AutomationHarnesses, ", "), harness)
 	}
 	if p != nil && p.Standalone && r.ItemsGlob != "" {
 		c.add(r.Fields.At("for_each"), base+".for_each.glob", SeverityError, "project %s is standalone, so there is no repository to glob; list the items", p.Key)

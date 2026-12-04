@@ -5,12 +5,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
 )
 
 var templateRE = regexp.MustCompile(`\{\{\s*([^{}]*?)\s*\}\}`)
@@ -181,13 +183,27 @@ func NormalizeRepo(s string) (string, bool) {
 func ManagedByID(repo, relPath, absPath string) string {
 	rel := strings.TrimPrefix(filepath.ToSlash(relPath), "./")
 	if repo != "" && rel != "" && !strings.HasPrefix(rel, "../") {
-		id := repo + "/" + rel
+		id := repo + "/" + escapeMarker(rel)
 		if len(id) <= 300 {
 			return id
 		}
 	}
 	sum := sha256.Sum256([]byte(filepath.ToSlash(absPath)))
 	return "local/" + hex.EncodeToString(sum[:])[:16] + "/" + path.Base(filepath.ToSlash(absPath))
+}
+
+// escapeMarker percent-escapes whitespace and control characters, which AO
+// Cloud refuses in managedBy, keeping every other character as it is.
+func escapeMarker(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			b.WriteString(url.PathEscape(string(r)))
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // Discover finds the orchestrator file: the first of FileNames in dir or a

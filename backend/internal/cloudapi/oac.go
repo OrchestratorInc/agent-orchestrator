@@ -350,3 +350,25 @@ func (c *Client) CancelRun(ctx context.Context, orgID, runID, idempotencyKey str
 	err := c.Call(ctx, "cancelRun", []string{orgID, runID}, nil, idempotencyKey, nil, &out)
 	return out.Run, err
 }
+
+// OrgFeatures reads an organization's offering features (getCurrentAccount's
+// organizations[].offering.features); nil when the control plane sends none.
+func (c *Client) OrgFeatures(ctx context.Context, orgID string) ([]string, error) {
+	var out struct {
+		Organizations []struct {
+			ID       string `json:"id"`
+			Offering *struct {
+				Features []string `json:"features"`
+			} `json:"offering"`
+		} `json:"organizations"`
+	}
+	if err := c.Call(ctx, "getCurrentAccount", nil, nil, "", nil, &out); err != nil {
+		return nil, err
+	}
+	for _, org := range out.Organizations {
+		if org.ID == orgID && org.Offering != nil {
+			return org.Offering.Features, nil
+		}
+	}
+	return nil, nil
+}

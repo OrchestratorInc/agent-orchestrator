@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -170,9 +171,21 @@ func runsDisabled(err error) bool {
 	return errors.As(err, &apiErr) && apiErr.Status == 404 && apiErr.Code == "RUNS_DISABLED"
 }
 
+// maxRunBodyBytes is the largest createRun body AO Cloud accepts.
+const maxRunBodyBytes = 4 << 20
+
 func runCallError(err error) error {
 	if runsDisabled(err) {
 		return errRunsDisabled
+	}
+	var apiErr *cloudapi.Error
+	if errors.As(err, &apiErr) {
+		switch apiErr.Code {
+		case "RUN_BUDGET_EXHAUSTED":
+			return fmt.Errorf("%w; resume it with a larger --budget", err)
+		case "RUN_EDIT_FORBIDDEN":
+			return fmt.Errorf("%w; only the run's creator or an organization owner or admin can resume or cancel it", err)
+		}
 	}
 	return cloudCallError(err)
 }
@@ -355,6 +368,9 @@ func (c *commandContext) createCloudRun(ctx context.Context, conn *cloudConn, ru
 	}
 	for _, item := range items {
 		input.Items = append(input.Items, cloudapi.RunItemInput{Key: item.Key, Prompt: item.Prompt})
+	}
+	if data, err := json.Marshal(input); err == nil && len(data) > maxRunBodyBytes {
+		return cloudapi.Run{}, exitError{code: 2, err: fmt.Errorf("the run's %d items come to %.1f MiB of prompts; AO Cloud takes at most 4 MiB per run, so shorten the task or run fewer items at once", len(items), float64(len(data))/(1<<20))}
 	}
 	created, err := conn.client.CreateRun(ctx, conn.orgID, idempotencyKeyOrNew(idempotencyKey), input)
 	if err != nil {

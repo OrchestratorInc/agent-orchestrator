@@ -44,6 +44,7 @@ func newOACCloud(t *testing.T) *oacCloud {
 	f, cfg := cloudEnv(t)
 	f.signInCLI(t, fakeOrgID)
 	o := &oacCloud{fakeCloud: f, cfg: cfg, envNames: map[string][]string{}}
+	o.setRunsFeature(true)
 	prefix := "/api/cloud/v1/orgs/" + fakeOrgID
 	o.route("GET "+prefix+"/projects", func(w http.ResponseWriter, _ *http.Request) {
 		o.mu.Lock()
@@ -772,4 +773,79 @@ func TestRunLocalOverflowSendsTheRestToTheCloud(t *testing.T) {
 		t.Fatalf("estimate = %v", est)
 	}
 	wantOutput(t, out, "Overflow to AO Cloud: 1 item: docs/c.md", "Started cloud run "+oacRunID+" for 1 item")
+}
+
+// setRunsFeature answers /me with or without runs in the active org's
+// offering; without it AO Cloud records no managedBy.
+func (o *oacCloud) setRunsFeature(on bool) {
+	features := []string{"automations"}
+	if on {
+		features = append(features, "runs")
+	}
+	o.json("GET /api/cloud/v1/me", http.StatusOK, map[string]any{
+		"user": map[string]any{"id": "u-1", "email": "me@example.com", "displayName": "Me", "authProvider": "workos"},
+		"organizations": []map[string]any{
+			{"id": fakeOrgID, "slug": "acme", "displayName": "Acme", "role": "owner", "kind": "team", "offering": map[string]any{"features": features}},
+		},
+	})
+}
+
+// Without the runs feature AO Cloud refuses managedBy: ao up sends none,
+// adopts nothing (matching by repository and name is all it can do), and
+// --prune is refused.
+func TestUpWithoutMarkersSendsNoManagedBy(t *testing.T) {
+	o := newOACCloud(t)
+	o.setRunsFeature(false)
+	o.addProject(oacProjectAPI, "api", "acme/api", map[string]any{"worker": map[string]any{"agent": "claude-code"}})
+	oacRepo(t, "version: 1\nprojects:\n  api:\n    repo: github.com/acme/api\n    branch: develop\n  web:\n    repo: github.com/acme/web\n    harness: codex\n")
+	out, _, err := runCloud(t, "plan")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantOutput(t, out, "AO Cloud keeps no file markers here", "~ project api: update", "+ project web: create", "0 to adopt")
+	_, _, err = runCloud(t, "plan", "--prune")
+	wantExit(t, err, 2)
+	if out, _, err = runCloud(t, "up", "--yes"); err != nil {
+		t.Fatalf("up: %v\n%s", err, out)
+	}
+	settings := o.last("PATCH", "/api/cloud/v1/orgs/"+fakeOrgID+"/projects/"+oacProjectAPI+"/settings").json(t)
+	created := o.last("POST", "/api/cloud/v1/orgs/"+fakeOrgID+"/github/projects").json(t)
+	if _, ok := settings["managedBy"]; ok {
+		t.Fatalf("settings sent managedBy: %v", settings)
+	}
+	if _, ok := created["managedBy"]; ok {
+		t.Fatalf("create sent managedBy: %v", created)
+	}
+	// Matching again by repository: nothing left to do.
+	if out, _, err = runCloud(t, "up", "--yes"); err != nil || !strings.Contains(out, "Nothing to change") {
+		t.Fatalf("second up: %v\n%s", err, out)
+	}
+}
+
+func TestRunRefusesABodyOverTheCloudLimit(t *testing.T) {
+	o := newOACCloud(t)
+	o.addProject(oacProjectAPI, "api", "acme/api", map[string]any{})
+	task := strings.Repeat("x", 30000) + " {{item}}"
+	items := make([]string, 0, 200)
+	for i := range 200 {
+		items = append(items, fmt.Sprintf("%q", fmt.Sprintf("item-%d", i)))
+	}
+	oacRepo(t, "version: 1\nprojects:\n  api:\n    repo: github.com/acme/api\n    harness: codex\nrecipes:\n  big:\n    project: api\n    task: \""+task+"\"\n    for_each: ["+strings.Join(items, ", ")+"]\n")
+	_, _, err := runCloud(t, "run", "big", "--yes")
+	wantExit(t, err, 2)
+	if !strings.Contains(err.Error(), "at most 4 MiB") || o.count("POST", "/api/cloud/v1/orgs/"+fakeOrgID+"/runs") != 0 {
+		t.Fatalf("err = %v, runs posted %d", err, o.count("POST", "/api/cloud/v1/orgs/"+fakeOrgID+"/runs"))
+	}
+}
+
+func TestRunResumeExplainsTheBudgetRefusal(t *testing.T) {
+	o := newOACCloud(t)
+	oacRepo(t, oacFile)
+	o.route("POST /api/cloud/v1/orgs/"+fakeOrgID+"/runs/"+oacRunID+"/resume", func(w http.ResponseWriter, _ *http.Request) {
+		fakeError(w, http.StatusConflict, "RUN_BUDGET_EXHAUSTED", nil)
+	})
+	_, _, err := runCloud(t, "run", "resume", oacRunID)
+	if err == nil || !strings.Contains(err.Error(), "larger --budget") {
+		t.Fatalf("err = %v", err)
+	}
 }

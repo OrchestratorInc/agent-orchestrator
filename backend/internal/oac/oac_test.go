@@ -580,3 +580,22 @@ func TestSchemaAgreesWithChecker(t *testing.T) {
 		})
 	}
 }
+
+func TestCloudRunsNeedAChatHarness(t *testing.T) {
+	text := "version: 1\nprojects:\n  p:\n    standalone: true\n    harness: opencode\nrecipes:\n  r:\n    project: p\n    task: t {{item}}\n    for_each: [a]\n"
+	_, problems := Validate("orchestrator.yaml", []byte(text), CheckOptions{})
+	if problems.Errors() != 1 || !strings.Contains(problems[0].Message, "a cloud run needs a harness with Chat (claude-code, codex, cursor), not opencode") {
+		t.Fatalf("problems = %+v", problems)
+	}
+	// On this machine any harness runs.
+	local := strings.Replace(text, "    for_each: [a]\n", "    for_each: [a]\n    on: local\n", 1)
+	if _, problems := Validate("orchestrator.yaml", []byte(local), CheckOptions{}); problems.Errors() != 0 {
+		t.Fatalf("local problems = %+v", problems)
+	}
+}
+
+func TestManagedByIDEscapesWhitespace(t *testing.T) {
+	if got := ManagedByID("github.com/acme/api", "ops team/orchestrator.yaml", "/x"); got != "github.com/acme/api/ops%20team/orchestrator.yaml" {
+		t.Fatalf("ManagedByID = %q", got)
+	}
+}
