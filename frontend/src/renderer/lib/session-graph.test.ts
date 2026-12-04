@@ -27,6 +27,17 @@ describe("sessionForest", () => {
 		]);
 		expect(links).toBe(3);
 	});
+
+	it("keeps a narrowed session in its tree by finding its ancestors in the context", () => {
+		const all = [
+			session("orch", "2026-01-01T00:01:00Z", { kind: "orchestrator" }),
+			session("w1", "2026-01-01T00:02:00Z", { parentSessionId: "orch" }),
+			session("w2", "2026-01-01T00:03:00Z", { parentSessionId: "orch" }),
+			session("w1a", "2026-01-01T00:04:00Z", { parentSessionId: "w1" }),
+		];
+		const { roots } = sessionForest(all.filter((candidate) => candidate.id === "w1a"), all);
+		expect(roots.map(shape)).toEqual([["orch", [["w1", [["w1a", []]]]]]]);
+	});
 });
 
 describe("sessionForest sibling order", () => {
