@@ -20,7 +20,7 @@ func TestDryRunAsksOnlyForAVerdict(t *testing.T) {
 	var requests []string
 	var checked accessCheckRequest
 	verdict := `{"action":"session.send","level":"operate","grant":"operate","target":{"session":"web-12","project":"notes-app"},"allowed":true}`
-	status := http.StatusOK
+	status, probeStatus := http.StatusOK, http.StatusOK
 	probeAllowed := `{"allowed":true}`
 	probeVerdict := probeAllowed
 	sessions := `{"sessions":[{"id":"web-9","projectId":"notes-app","isTerminated":true}]}`
@@ -32,11 +32,12 @@ func TestDryRunAsksOnlyForAVerdict(t *testing.T) {
 		switch {
 		case r.URL.Path == accessCheckPath:
 			_ = json.NewDecoder(r.Body).Decode(&checked)
-			w.WriteHeader(status)
 			if strings.HasSuffix(checked.Path, "/probe") {
+				w.WriteHeader(max(status, probeStatus))
 				_, _ = io.WriteString(w, probeVerdict)
 				return
 			}
+			w.WriteHeader(status)
 			_, _ = io.WriteString(w, verdict)
 		case strings.HasPrefix(r.URL.Path, "/api/v1/projects/"):
 			_, _ = io.WriteString(w, `{"project":{"id":"notes-app","config":{"worker":{"agent":"codex"}}}}`)
@@ -103,6 +104,13 @@ func TestDryRunAsksOnlyForAVerdict(t *testing.T) {
 		t.Errorf("task start with a refused probe: exit %d, %v, check %q\n%s", ExitCode(err), err, checked.Path, out)
 	}
 	probeVerdict = probeAllowed
+
+	probeStatus, verdict = http.StatusServiceUnavailable, `{"action":"orchestrator.spawn","level":"operate","target":{"project":"notes-app"},"allowed":true}`
+	out, err = run("task", "start", "tidy the readme", "--project", "notes-app", "--worker", "--dry-run")
+	if err == nil || strings.Contains(out, "Allowed") || !strings.Contains(out, "check agent codex") {
+		t.Errorf("task start --worker with an unreadable probe check: %v\n%s", err, out)
+	}
+	probeStatus = http.StatusOK
 
 	sessions = `{"sessions":[{"id":"web-3","projectId":"notes-app","harness":"codex"},{"id":"web-4","projectId":"notes-app","harness":"codex"}]}`
 	for _, allowed := range []bool{true, false} {

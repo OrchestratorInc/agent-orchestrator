@@ -525,7 +525,12 @@ func (c *commandContext) createTask(ctx context.Context, project projectDetails,
 			return c.preflightTaskAgent(ctx, agent, unsupportedFix)
 		}
 		path := "/api/v1/agents/" + url.PathEscape(agent) + "/probe"
-		if verdict, err := c.accessVerdict(ctx, http.MethodPost, path, nil, nil); err == nil && !verdict.Allowed {
+		verdict, err := c.accessVerdict(ctx, http.MethodPost, path, nil, nil)
+		if err != nil {
+			res := failedTask("", nil, fmt.Sprintf("check agent %s: %s", agent, err.Error()), "")
+			return &res
+		}
+		if !verdict.Allowed {
 			_ = c.reportVerdict(http.MethodPost, path, verdict)
 			return &taskResult{}
 		}
