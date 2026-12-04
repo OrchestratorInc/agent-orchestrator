@@ -267,16 +267,27 @@ export function SettingsButtonRow({ icon, label, value, tone, destructive = fals
 	);
 }
 
-/** The signed-in account: photo or initials, the name, and the email under it. */
-export function SettingsAccountRow({ name, email, avatar, loading = false, testID }: SettingsAccountRowProps) {
+/**
+ * The signed-in account: photo or initials, the name, and the email under it.
+ * A session that needs attention says so in place of the email, and with an
+ * action the whole row is its button (Sign in, named at the end in the tint).
+ */
+export function SettingsAccountRow({ name, email, avatar, status, action, onPress, loading = false, testID }: SettingsAccountRowProps) {
 	const t = useTheme();
+	const supporting = status
+		? <Text modifiers={[appFont("subheadline"), foregroundStyle(settingsToneColor(t, status.tone)), lineLimit(1)]}>{status.label}</Text>
+		: email ? <Text modifiers={[appFont("subheadline"), foregroundStyle(t.textSecondary), lineLimit(1)]}>{email}</Text> : undefined;
+	const trailing = loading
+		? <ProgressView />
+		: action ? <Text modifiers={[font({ textStyle: "body", weight: "semibold" }), foregroundStyle(t.accent), lineLimit(1)]}>{action}</Text> : undefined;
 	return (
 		<ListItem
 			testID={testID}
 			modifiers={rowModifiers(t)}
 			leading={<RNHostView matchContents>{avatar}</RNHostView>}
-			supportingText={email ? <Text modifiers={[appFont("subheadline"), foregroundStyle(t.textSecondary), lineLimit(1)]}>{email}</Text> : undefined}
-			trailing={loading ? <ProgressView /> : undefined}
+			supportingText={supporting}
+			trailing={trailing}
+			onPress={onPress && !loading ? onPress : undefined}
 		>
 			<Text modifiers={[foregroundStyle(t.textPrimary), lineLimit(1)]}>{name}</Text>
 		</ListItem>

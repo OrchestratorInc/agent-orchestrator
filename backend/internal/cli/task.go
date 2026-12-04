@@ -134,6 +134,9 @@ type taskResult struct {
 	// goneWorkers: the orchestrator finished and the only workers not done
 	// can no longer be read (for example deleted sessions); not printed.
 	goneWorkers []string
+	// picks are the agent, model and effort lines `task start` prints.
+	picks []string
+	sess  *taskSession
 }
 
 // taskWorkerReport is one worker of an orchestrator task in `--until done`
@@ -287,7 +290,7 @@ func newTaskStartCommand(ctx *commandContext) *cobra.Command {
 			// work cleanly, so the task id is still printed once a brief was sent.
 			runCtx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
-			res, err := ctx.startTask(runCtx, brief, opts)
+			res, cfg, err := ctx.startTask(runCtx, brief, opts)
 			if err != nil {
 				return err
 			}
@@ -303,10 +306,13 @@ func newTaskStartCommand(ctx *commandContext) *cobra.Command {
 			case inProgress:
 				res = ctx.waitTask(runCtx, res, opts.timeout)
 			}
-			if untilDone {
-				return writeTaskDoneResult(cmd, res, opts.json)
+			if !opts.json && res.sess != nil {
+				res.picks = taskPicks(*res.sess, cfg, opts)
 			}
-			return writeTaskResult(cmd, res, opts.json)
+			if untilDone {
+				return ctx.writeTaskDoneResult(cmd, res, opts.json)
+			}
+			return ctx.writeTaskResult(cmd, res, opts.json)
 		},
 	}
 	f := cmd.Flags()
@@ -333,7 +339,7 @@ func newTaskStatusCommand(ctx *commandContext) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return writeTaskResult(cmd, ctx.taskStatus(cmd.Context(), id), asJSON)
+			return ctx.writeTaskResult(cmd, ctx.taskStatus(cmd.Context(), id), asJSON)
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Print the result as JSON")
@@ -361,10 +367,10 @@ func newTaskWaitCommand(ctx *commandContext) *cobra.Command {
 			runCtx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			if untilDone {
-				return writeTaskDoneResult(cmd, ctx.waitTaskDone(runCtx, taskResult{TaskID: id.String()}, opts.timeout), opts.json)
+				return ctx.writeTaskDoneResult(cmd, ctx.waitTaskDone(runCtx, taskResult{TaskID: id.String()}, opts.timeout), opts.json)
 			}
 			res := ctx.waitTask(runCtx, taskResult{TaskID: id.String()}, opts.timeout)
-			return writeTaskResult(cmd, res, opts.json)
+			return ctx.writeTaskResult(cmd, res, opts.json)
 		},
 	}
 	cmd.Flags().StringVar(&opts.until, "until", taskUntilStarted, "\"started\" returns once the task has started; \"done\" waits until it finished and prints the agent's reply")
@@ -519,7 +525,8 @@ func parseTaskID(raw string) (taskID, error) {
 	return taskID{session: session, turn: turn}, nil
 }
 
-func writeTaskResult(cmd *cobra.Command, res taskResult, asJSON bool) error {
+func (c *commandContext) writeTaskResult(cmd *cobra.Command, res taskResult, asJSON bool) error {
+	res.Fix = c.onHost(res.Fix)
 	if res.SessionIDs == nil {
 		res.SessionIDs = []string{}
 	}
@@ -548,6 +555,11 @@ func writeTaskLines(out io.Writer, res taskResult) error {
 	}
 	if len(res.SessionIDs) > 0 {
 		if _, err := fmt.Fprintf(out, "  sessions: %s\n", strings.Join(res.SessionIDs, ", ")); err != nil {
+			return err
+		}
+	}
+	for _, pick := range res.picks {
+		if _, err := fmt.Fprintf(out, "  %s\n", pick); err != nil {
 			return err
 		}
 	}
@@ -594,17 +606,49 @@ func failedTask(id string, sessions []string, reason, fix string) taskResult {
 // startTask creates the task and returns its first status. Usage errors
 // (such as an ambiguous project) come back as the error; every other failure
 // is a failed result so --json callers always get the same shape.
-func (c *commandContext) startTask(ctx context.Context, brief string, opts taskStartOptions) (taskResult, error) {
+func (c *commandContext) startTask(ctx context.Context, brief string, opts taskStartOptions) (taskResult, *projectConfig, error) {
 	project, err := c.resolveTaskProject(ctx, opts.project)
 	var ue usageError
 	if errors.As(err, &ue) {
-		return taskResult{}, err
+		return taskResult{}, nil, err
 	}
 	if err != nil {
-		return failedTask("", nil, err.Error(), ""), nil
+		return failedTask("", nil, err.Error(), ""), nil, nil
 	}
-	res := c.createTask(ctx, project, brief, opts)
-	return res, nil
+	return c.createTask(ctx, project, brief, opts), project.Config, nil
+}
+
+func taskPicks(sess taskSession, cfg *projectConfig, opts taskStartOptions) []string {
+	if cfg == nil {
+		cfg = &projectConfig{}
+	}
+	role := cfg.Worker
+	agent := sess.Harness
+	switch {
+	case !opts.worker:
+	case strings.TrimSpace(opts.agent) != "":
+		agent += " (--agent)"
+	case role.Agent == sess.Harness:
+		agent += " (project worker agent)"
+	}
+	roleApplies := role.Agent == "" || role.Agent == sess.Harness
+	pick := func(what, value, roleValue, projectValue string) string {
+		switch {
+		case value == "":
+			value = "agent default"
+		case !opts.worker:
+		case roleApplies && value == roleValue:
+			value += " (project worker " + what + ")"
+		case value == projectValue:
+			value += " (project " + what + ")"
+		}
+		return what + ": " + value
+	}
+	model := pick("model", sess.Model, role.AgentConfig.Model, cfg.AgentConfig.Model)
+	if sess.ModelPending {
+		model = "model: pending"
+	}
+	return []string{"agent: " + agent, model, pick("effort", sess.Effort, role.AgentConfig.Effort, cfg.AgentConfig.Effort)}
 }
 
 func (c *commandContext) createTask(ctx context.Context, project projectDetails, brief string, opts taskStartOptions) taskResult {
@@ -903,13 +947,14 @@ type taskSession struct {
 	ProjectID      string    `json:"projectId"`
 	CreatedAt      time.Time `json:"createdAt"`
 	Harness        string    `json:"harness"`
+	Model          string    `json:"model"`
+	ModelPending   bool      `json:"modelPending"`
+	Effort         string    `json:"effort"`
 	Mode           string    `json:"mode"`
 	IsTerminated   bool      `json:"isTerminated"`
 	ProvisionState string    `json:"provisionState"`
 	ProvisionError string    `json:"provisionError"`
-	// ProvisionErrorID is the error ID of a start that failed in the background.
-	ProvisionErrorID string `json:"provisionErrorId"`
-	Activity         struct {
+	Activity       struct {
 		State          string    `json:"state"`
 		LastActivityAt time.Time `json:"lastActivityAt"`
 	} `json:"activity"`
@@ -1491,13 +1536,13 @@ func isTransientReadErr(err error) bool {
 func (c *commandContext) createdTaskStatus(ctx context.Context, id taskID) taskResult {
 	obs := c.observeTask(ctx, id)
 	if obs.readFailed && obs.transient {
-		return taskResult{Status: taskStatusStarting, TaskID: id.String(), SessionIDs: []string{id.session}, unread: true,
+		return taskResult{Status: taskStatusStarting, TaskID: id.String(), SessionIDs: []string{id.session}, unread: true, sess: obs.result.sess,
 			Reason: "the task was created, but its first status read failed: " + obs.result.Reason}
 	}
 	if obs.phase == taskPhaseTurnMissing {
 		// The daemon just returned this turn id, so it exists even if the
 		// first read raced ahead of it.
-		return taskResult{Status: taskStatusStarting, TaskID: id.String(), SessionIDs: []string{id.session},
+		return taskResult{Status: taskStatusStarting, TaskID: id.String(), SessionIDs: []string{id.session}, sess: obs.result.sess,
 			Reason: "waiting for the agent to pick up the task", phase: taskPhaseAwaitingTurn}
 	}
 	return obs.result
@@ -1508,7 +1553,7 @@ func (c *commandContext) taskStatus(ctx context.Context, id taskID) taskResult {
 	return c.observeTask(ctx, id).result
 }
 
-func (c *commandContext) observeTask(ctx context.Context, id taskID) taskObservation {
+func (c *commandContext) observeTask(ctx context.Context, id taskID) (obs taskObservation) {
 	sessions := []string{id.session}
 	sess, err := c.fetchTaskSession(ctx, id.session)
 	if err != nil {
@@ -1516,6 +1561,7 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) taskObserva
 		missing := errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound
 		return taskObservation{result: failedTask(id.String(), sessions, err.Error(), ""), readFailed: true, transient: isTransientReadErr(err), missing: missing}
 	}
+	defer func() { obs.result.sess = &sess }()
 	var conv *taskConversation
 	// An archived session's history is still read: a turn that finished
 	// before the session was archived (normal cleanup after merge) stays done.
@@ -1900,7 +1946,6 @@ func evaluateLiveTask(sess taskSession, conv *taskConversation, turnID string, l
 		if reason == "" {
 			reason = "unknown error"
 		}
-		reason = withProvisionErrorID(reason, sess.ProvisionErrorID)
 		return taskEvaluation{status: taskStatusFailed, reason: "session failed to start: " + reason}
 	case "provisioning":
 		return taskEvaluation{status: taskStatusStarting, reason: "preparing the workspace", phase: taskPhaseProvisioning}

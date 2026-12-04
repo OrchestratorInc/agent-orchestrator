@@ -60,12 +60,18 @@ import type { ShellTerminal } from "../../hooks/useShellTerminals";
 import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation";
 import type { Theme } from "../../stores/ui-store";
 import { activeTurn, can } from "../../types/conversation";
-import type { ConversationSnapshot, TurnSettings } from "../../types/conversation";
+import type { ConversationSnapshot, McpServer, TurnSettings } from "../../types/conversation";
+
+const NO_MCP_SERVERS: readonly McpServer[] = [];
 import type { TerminalTarget } from "../../types/terminal";
 import { STANDALONE_WORKSPACE_ID, sessionIsActive, workerSessions, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
 import { ComposerErrorNotice, switchEffort, type PendingAgentSwitch } from "./AgentSwitchPicker";
 import { AGENT_SWITCH_FAILED } from "../../lib/composer-send-failure";
 import { SessionBackgroundTasks } from "../BackgroundTasks";
+import { useConnectorRestartStore, type ReadyConnector } from "../../stores/connector-restart-store";
+import { ChatConnectorsMenu } from "./ChatConnectorsMenu";
+import { ConnectorProposalDock, connectorAskIn } from "./ConnectorProposalDock";
+import { SessionRestoreComposerRow } from "../SessionRestoreComposerRow";
 import type { BackgroundTask } from "../../hooks/useBackgroundTasks";
 import { useUiStore } from "../../stores/ui-store";
 import { useTranscriptTiming } from "../../lib/performance-telemetry";
@@ -78,6 +84,13 @@ export interface ConversationWorkState {
 	hasRunningTurn: boolean;
 	queuedTurnCount: number;
 }
+
+/**
+ * What Resume sends with the agent picked after a usage limit. The request that hit the limit
+ * is not in this text: the daemon puts it in the switch's handoff note, under "Unfinished
+ * request", for the turn the switch names (`resumeTurnId`).
+ */
+const RESUME_ON_PICKED_AGENT_PROMPT = "The previous agent hit its usage limit before it could answer. Carry on with the unfinished request from your handoff note.";
 
 export const SessionChatSurface = memo(function SessionChatSurface({
 	sideChatContainer,
@@ -299,7 +312,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// A switch refused inside a send; the separate switch request keeps its own.
 	const [sendSwitchError, setSendSwitchError] = useState<unknown>();
 	const switchError = providerSwitch.error ?? sendSwitchError;
-	const clearSwitchError = () => { setSendSwitchError(undefined); providerSwitch.reset(); };
+	const clearSwitchError = useCallback(() => { setSendSwitchError(undefined); providerSwitch.reset(); }, [providerSwitch.reset]);
 	const currentHarness = snapshot?.harness;
 	const pendingSwitch = currentHarness && chosenSwitch?.harness !== currentHarness ? chosenSwitch : undefined;
 	// Catalogs are cached by session; a switch made elsewhere (another window or device)
@@ -346,7 +359,38 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		() => ({ value: autoCompactWindow, disabled: applyingAutoCompact || agentBusy, onChange: saveAutoCompact }),
 		[agentBusy, applyingAutoCompact, autoCompactWindow, saveAutoCompact],
 	);
-	const switchBlocked = agentBusy || providerSwitch.isPending;
+	const readyConnector = useConnectorRestartStore((state) => state.ready[uiSessionId]);
+	const readyConnectorLoaded = Boolean(readyConnector && snapshot?.mcpServers?.some((server) => server.name === readyConnector.key && server.status === "ready"));
+	const offerConnectorRestart = useCallback((connector?: ReadyConnector) => useConnectorRestartStore.getState().offer(uiSessionId, connector), [uiSessionId]);
+	const restartForConnector = useLatestCallback(async () => {
+		const connector = readyConnector;
+		await commands.restartAgent();
+		offerConnectorRestart();
+		if (!connector) return;
+		await Promise.resolve(commands.send(`The ${connector.key} connector is ready. Continue.`))
+			.catch((error) => useUiStore.getState().showGlobalToast(t("chat.connectorRestart.notSent"), apiErrorMessage(error), "error"));
+	});
+	const connectorRestart = useMemo(
+		() => ({ ready: readyConnectorLoaded ? undefined : readyConnector?.name, busy: agentBusy, offer: offerConnectorRestart, restart: restartForConnector }),
+		[agentBusy, offerConnectorRestart, readyConnector, readyConnectorLoaded, restartForConnector],
+	);
+	const connectorServersKey = JSON.stringify(snapshot?.mcpServers ?? NO_MCP_SERVERS);
+	const connectorServers = useMemo(() => JSON.parse(connectorServersKey) as McpServer[], [connectorServersKey]);
+	const connectorAsk = useMemo(() => connectorAskIn(snapshot?.items ?? []), [snapshot?.items]);
+	const connectorAgent = agentLabel(snapshot?.harness ?? session.provider);
+	const ownSignIn = snapshot ? can(snapshot, "mcp_sign_in") : false;
+	const connectorsOn = useUiStore((state) => state.developerMode);
+	const connectorsMenu = useMemo(
+		() => connectorsOn ? <ChatConnectorsMenu sessionId={session.id} hostId={hostId} agentName={connectorAgent} servers={connectorServers} ownSignIn={ownSignIn} onSignedIn={offerConnectorRestart} /> : undefined,
+		[connectorAgent, connectorServers, connectorsOn, hostId, offerConnectorRestart, ownSignIn, session.id],
+	);
+	const connectorDock = connectorsOn ? <ConnectorProposalDock sessionId={session.id} hostId={hostId} asked={connectorAsk.asked} waiting={connectorAsk.waiting} restart={connectorRestart} /> : null;
+	// A failed turn (a usage limit, an outage) holds the queue: messages wait with nothing running.
+	// That is not the agent working, and the user needs to move off the agent that failed, so
+	// only running or unsettled work blocks the picker. The daemon keeps the queued messages.
+	const queueHeldByFailure = queuedTurnCount > 0 && !hasRunningTurn && !controllerBusy &&
+		snapshot?.turns.findLast((turn) => !turn.rolledBack && turn.state !== "queued" && turn.state !== "cancelled")?.state === "failed";
+	const switchBlocked = (agentBusy && !queueHeldByFailure) || providerSwitch.isPending;
 	// A new pick for the same agent keeps the permission mode picked for it.
 	const choosePendingSwitch = useCallback((next: PendingAgentSwitch | undefined) => {
 		setChosenSwitch((current) => next && current?.approvalMode && current.harness === next.harness && !next.approvalMode
@@ -635,6 +679,82 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const sendWhenReady = (input: Parameters<typeof commands.send>[0]) => startupHold
 		? commands.send(input, whenSessionRecovered(queryClient, session, hostId))
 		: commands.send(input);
+	// Sends a message on the agent picked in the composer: the daemon switches the chat and
+	// sends in one request. Without a pick it is an ordinary send. `resumeTurnId` names the
+	// usage-limited turn being resumed, so the daemon hands its request to the new agent.
+	const sendThroughPick = async (message: Exclude<Parameters<typeof commands.send>[0], string>, resumeTurnId?: string) => {
+		if (!pendingSwitch) return sendWhenReady(message);
+		// The bar shows the mode the agent will start in only once its modes are known
+		// (Pi runs only with permissions bypassed); nothing goes before then.
+		if (!pendingPermissionModes) {
+			const reason = { message: t("agentSwitch.checkingPermissionModes", { agent: agentLabel(pendingSwitch.harness) }) };
+			setSendSwitchError(reason);
+			throw Object.assign(new Error(reason.message), { code: AGENT_SWITCH_FAILED });
+		}
+		const { harness: targetHarness, model, fastMode, autoCompactWindow } = pendingSwitch;
+		const effort = switchEffort(pendingSwitch);
+		const switchRequest = { targetHarness, model, effort, fastMode, autoCompactWindow, permissionMode: pendingSwitch.approvalMode, resumeTurnId };
+		// The transcript draws the "Switched" line from this while the daemon works,
+		// except on an untouched chat where no prior conversation is being handed over.
+		const hasPriorConversation = Boolean(
+			snapshot && (snapshot.hasMoreBefore || snapshot.turns.length > 0 || snapshot.items.some((item) => item.kind === "message")),
+		);
+		const switchDisplay = currentHarness && hasPriorConversation
+			? { sourceHarness: currentHarness, sourceModel: snapshot?.settings?.model, targetModel: model, targetEffort: effort }
+			: undefined;
+		// Nothing was sent if the switch fails, so the draft stays editable. A refused
+		// switch drops the pick; with no clear answer it stays until the chat shows its agent.
+		const switchFailed = (error: unknown) => {
+			if (error instanceof ProviderSwitchFailed) setChosenSwitch(undefined);
+			void queryClient.invalidateQueries({ queryKey: conversationQueryKey(session.id, hostId) });
+			return Object.assign(apiErrorException(error), { code: AGENT_SWITCH_FAILED });
+		};
+		const switched = () => {
+			setChosenSwitch(undefined);
+			// Ultracode picked with the switch stays on for the messages after it.
+			ultracode.onChange(Boolean(pendingSwitch.ultracode));
+		};
+		// The daemon switches and sends in one request, attachments included, so no other
+		// switch can take the message; it shows at once.
+		try {
+			const sent = await sendWhenReady({ ...message, providerSwitch: switchRequest, switchDisplay });
+			switched();
+			return sent;
+		} catch (error) {
+			if (error instanceof ProviderSwitchFailed) {
+				setSendSwitchError(error.reason);
+				throw switchFailed(error);
+			}
+			// The switch went through and only the send failed, or no answer came. The chat is
+			// read back; once it runs the picked agent the pick drops, so a retry is an ordinary send.
+			void queryClient.invalidateQueries({ queryKey: conversationQueryKey(session.id, hostId) });
+			throw error;
+		}
+	};
+	// Resume after a usage limit goes to the agent picked in the composer, as a message would.
+	// The old agent is out of quota, so replaying the failed prompt on it would only fail again.
+	// It is a plain message, not a stopped-task continuation: a limited turn failed rather than
+	// stopped, and the daemon refuses to continue a task that was not stopped. The limited turn's
+	// id goes with the switch, so the daemon hands that request over: a failed turn is left out
+	// of the handoff otherwise, and a queued message or an earlier task would read as the latest.
+	// One id serves the same unresolved Resume, so a click after an unanswered request cannot
+	// send it twice.
+	const resumeIntent = useRef<{ key: string; clientMessageId: string }>(undefined);
+	const resumeOnPickedAgent = pendingSwitch
+		? async (limitedTurnId: string) => {
+			const key = `${renderSnapshot?.conversationId}:${renderSnapshot?.activeBranchId ?? ""}:${limitedTurnId}:${pendingSwitch.harness}`;
+			if (resumeIntent.current?.key !== key) resumeIntent.current = { key, clientMessageId: crypto.randomUUID() };
+			// Ultracode is asked for in each message, as an ordinary send does it.
+			const text = pendingSwitch.harness === "claude-code" && pendingSwitch.ultracode
+				? withUltracode(RESUME_ON_PICKED_AGENT_PROMPT)
+				: RESUME_ON_PICKED_AGENT_PROMPT;
+			// A new Resume replaces an earlier switch's failure, as a new message does.
+			clearSwitchError();
+			const sent = await sendThroughPick({ text, clientMessageId: resumeIntent.current.clientMessageId }, limitedTurnId);
+			resumeIntent.current = undefined;
+			return sent;
+		}
+		: undefined;
 	// A held search match is applied to the conversation the daemon holds. An
 	// orchestrator with nothing cached, and a switch from the terminal, first
 	// render a placeholder under another conversation id. Find opened on that
@@ -703,6 +823,40 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// fade): they played when it was on screen.
 	const surfaceRef = useRef<HTMLDivElement>(null);
 	useQuietReveal(surfaceRef);
+	const composerNotice = useMemo(
+		() => (
+			<>
+				<SessionBackgroundTasks session={session} hostId={hostId} onOpenTask={openBackgroundTask} />
+				<SessionRestoreComposerRow key={`restore-row-${session.id}`} session={session} hostId={hostId} readOnly={newWorkDisabled || savedCopy} />
+				{interfaceSwitch?.errorNotice ?? (switchError ? (
+					<ComposerErrorNotice
+						title={t("agentSwitch.couldNotSwitch")}
+						message={apiErrorMessage(switchError)}
+						onDismiss={clearSwitchError}
+					/>
+				) : accountSwitch.error ? (
+					<ComposerErrorNotice
+						title={t("settings.agentAccounts.switchFailed")}
+						message={accountSwitch.error}
+						onDismiss={accountSwitch.clearError}
+					/>
+				) : undefined)}
+			</>
+		),
+		[
+			session,
+			hostId,
+			openBackgroundTask,
+			newWorkDisabled,
+			savedCopy,
+			interfaceSwitch?.errorNotice,
+			switchError,
+			clearSwitchError,
+			accountSwitch.error,
+			accountSwitch.clearError,
+			t,
+		],
+	);
 
 	if (isLoading && !renderShellFallback && !optimisticChat && !savedSnapshot) {
 		return (
@@ -860,64 +1014,11 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 					// A new message replaces an earlier switch's failure.
 					clearSwitchError();
 					if (!pendingSwitch) return sendWhenReady(message);
-					// The bar shows the mode the agent will start in only once its modes are known
-					// (Pi runs only with permissions bypassed); nothing goes before then.
-					if (!pendingPermissionModes) {
-						const reason = { message: t("agentSwitch.checkingPermissionModes", { agent: agentLabel(pendingSwitch.harness) }) };
-						setSendSwitchError(reason);
-						throw Object.assign(new Error(reason.message), { code: AGENT_SWITCH_FAILED });
-					}
-					const { harness: targetHarness, model, fastMode, autoCompactWindow } = pendingSwitch;
-					const effort = switchEffort(pendingSwitch);
-					const switchRequest = { targetHarness, model, effort, fastMode, autoCompactWindow, permissionMode: pendingSwitch.approvalMode };
-					// The transcript draws the "Switched" line from this while the daemon works.
-					const switchDisplay = currentHarness
-						? { sourceHarness: currentHarness, sourceModel: snapshot?.settings?.model, targetModel: model, targetEffort: effort }
-						: undefined;
-					// Nothing was sent if the switch fails, so the draft stays editable. A refused
-					// switch drops the pick; with no clear answer it stays until the chat shows its agent.
-					const switchFailed = (error: unknown) => {
-						if (error instanceof ProviderSwitchFailed) setChosenSwitch(undefined);
-						void queryClient.invalidateQueries({ queryKey: conversationQueryKey(session.id, hostId) });
-						return Object.assign(apiErrorException(error), { code: AGENT_SWITCH_FAILED });
-					};
-					const switched = () => {
-						setChosenSwitch(undefined);
-						// Ultracode picked with the switch stays on for the messages after it.
-						ultracode.onChange(Boolean(pendingSwitch.ultracode));
-					};
-					// The daemon switches and sends in one request, attachments included, so no other
-					// switch can take the message; it shows at once.
-					try {
-						const sent = await sendWhenReady({ ...message, providerSwitch: switchRequest, switchDisplay });
-						switched();
-						return sent;
-					} catch (error) {
-						if (error instanceof ProviderSwitchFailed) {
-							setSendSwitchError(error.reason);
-							throw switchFailed(error);
-						}
-						// The switch went through and only the send failed, or no answer came. The chat is
-						// read back; once it runs the picked agent the pick drops, so a retry is an ordinary send.
-						void queryClient.invalidateQueries({ queryKey: conversationQueryKey(session.id, hostId) });
-						throw error;
-					}
+					return sendThroughPick(message);
 				}}
 				commandError={commands.error}
 				agentSwitch={agentSwitch}
-				composerNotice={<><SessionBackgroundTasks session={session} hostId={hostId} onOpenTask={openBackgroundTask} />{interfaceSwitch?.errorNotice ?? (switchError ? (
-					<ComposerErrorNotice
-						title={t("agentSwitch.couldNotSwitch")}
-						message={apiErrorMessage(switchError)}
-						onDismiss={clearSwitchError}
-					/>
-				) : accountSwitch.error ? (
-					<ComposerErrorNotice
-						title={t("settings.agentAccounts.switchFailed")}
-						message={accountSwitch.error}
-						onDismiss={accountSwitch.clearError}
-					/>
-				) : undefined)}</>}
+				composerNotice={composerNotice}
 				onDecide={commands.resolve}
 				onResolveInput={commands.resolveInput}
 				onInterrupt={commands.interrupt}
@@ -936,6 +1037,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				onResumeAgent={() => {
 					void commands.resumeAgent().catch(() => {});
 				}}
+				connectorsMenu={connectorsMenu}
+				connectorDock={connectorDock}
 				resumingAgent={commands.resumingAgent || (renderSnapshot.controller.state === "hibernated" && controllerBusy)}
 				resumeError={commands.resumeError ?? controllerResumeError}
 				resumeOpenElsewhere={commands.resumeError ? commands.resumeOpenElsewhere : controllerResumeOpenElsewhere}
@@ -971,7 +1074,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				onOpenFile={onOpenFile}
 				onOpenArtifact={onOpenArtifact}
 				onOpenFileAnnotation={onOpenFileAnnotation}
-				retryControl={commands.retryControl}
+				retryControl={resumeOnPickedAgent ? { ...commands.retryControl, resumeOnPick: resumeOnPickedAgent } : commands.retryControl}
 				onEditMessage={commands.editMessage}
 				editMessagePending={commands.editMessagePending}
 				editMessageError={commands.editMessageError}

@@ -756,12 +756,14 @@ WHERE conversation_activities.conversation_id = sqlc.arg(conversation_id)
 
 -- Successful completion is the terminal fact for a plan even when the provider
 -- omits its customary final plan notification. Keep the timeline copy identical
--- to the turn copy that SettleTurn finalizes from the same event.
+-- to the turn copy that SettleTurn finalizes from the same event. The plan fields
+-- are patched in, so anything else on the row, such as the launch a subagent's
+-- plan belongs to, stays.
 -- name: FinalizeConversationPlanActivity :exec
 UPDATE conversation_activities
 SET status = 'completed',
     summary = sqlc.arg(summary),
-    detail_json = sqlc.arg(detail_json),
+    detail_json = json_patch(CASE WHEN json_valid(detail_json) THEN detail_json ELSE '{}' END, CAST(sqlc.arg(detail_json) AS TEXT)),
     revision = revision + 1,
     updated_at = sqlc.arg(updated_at)
 WHERE conversation_activities.conversation_id = sqlc.arg(conversation_id)
@@ -794,6 +796,33 @@ WHERE conversation_activities.conversation_id = sqlc.arg(conversation_id)
       SELECT owner.id FROM conversation_turns AS owner
       WHERE owner.conversation_id = sqlc.arg(conversation_id)
         AND owner.state IN ('completed', 'recovered', 'interrupted', 'failed', 'cancelled')
+  );
+
+-- A background child's run (a SubagentRun row under its launch) carries no
+-- turn, and so can its steps, since the child runs on its own clock: none of
+-- the turn-based settles above reach them. Only the controller that saw the
+-- child start can end them, from what it holds in memory. Once that controller
+-- is gone, or a new one starts without the child's state, nothing will: settle
+-- them as failed, as orphaned work is, rather than leave the launch reading as
+-- working forever. Only a launch with a run is touched. Another driver's child
+-- rows with no turn (Claude Code's, in a provider cycle) end through whichever
+-- controller sees the child's next update, also one that reconnected live.
+-- name: FailDetachedSubagentActivities :exec
+UPDATE conversation_activities
+SET status = 'failed', revision = revision + 1, updated_at = sqlc.arg(updated_at)
+WHERE conversation_activities.conversation_id = sqlc.arg(conversation_id)
+  AND status = 'running'
+  AND turn_id IS NULL
+  AND kind <> 'ao_action'
+  AND json_valid(detail_json)
+  AND COALESCE(json_extract(detail_json, '$.parentProviderItemId'), '') <> ''
+  AND EXISTS (
+      SELECT 1 FROM conversation_activities AS run
+      WHERE run.conversation_id = conversation_activities.conversation_id
+        AND json_valid(run.detail_json)
+        AND json_extract(run.detail_json, '$.providerToolName') = 'SubagentRun'
+        AND json_extract(run.detail_json, '$.parentProviderItemId') =
+            json_extract(conversation_activities.detail_json, '$.parentProviderItemId')
   );
 
 -- The same invariant applies when startup discovers work abandoned by a dead
@@ -836,6 +865,25 @@ WHERE handled_by_session_id = ? AND state IN ('queued', 'running');
 UPDATE conversation_turns
 SET state = 'failed',
     error_message = 'controller ended before the turn completed',
+    completed_at = sqlc.arg(completed_at)
+WHERE handled_by_session_id = sqlc.arg(handled_by_session_id)
+  AND (state = 'running' OR (state = 'queued' AND NOT EXISTS (
+      SELECT 1 FROM conversations
+      JOIN session_interface_transitions AS move
+        ON move.session_id = conversation_turns.handled_by_session_id
+      WHERE conversations.id = conversation_turns.conversation_id
+        AND conversations.queue_held_turn_id IS NOT NULL
+        AND move.target_account_id <> ''
+        AND move.policy = 'drain'
+        AND move.phase NOT IN ('completed', 'failed', 'cancelled', 'recovery_required'))));
+
+-- Explicit desktop quit interrupts in-flight turns (including reserved queued
+-- turns whose provider delivery may already be in flight, so their prompt stays
+-- visible) and cancels unpromoted non-drain-held queued turns cleanly.
+-- name: InterruptStoppedControllerTurns :exec
+UPDATE conversation_turns
+SET state = CASE WHEN state = 'queued' AND promotion_started_at IS NULL THEN 'cancelled' ELSE 'interrupted' END,
+    error_message = '',
     completed_at = sqlc.arg(completed_at)
 WHERE handled_by_session_id = sqlc.arg(handled_by_session_id)
   AND (state = 'running' OR (state = 'queued' AND NOT EXISTS (

@@ -19,6 +19,10 @@ describe("daemonExitReason", () => {
 		expect(daemonExitReason("data dir is in use by another Orchestrator process; waited 6m22s for it to exit, refusing to start", 1)).toBe("data_dir_locked");
 	});
 
+	it("knows a newer-schema refusal by its exit code", () => {
+		expect(daemonExitReason("open store: database schema is newer than this AO build", 65)).toBe("schema_newer");
+	});
+
 	it("knows a panic by its header, even with a stack after it", () => {
 		expect(daemonExitReason("panic: runtime error: index out of range\n\ngoroutine 1 [running]:\nmain.main()\n\t/src/main.go:12", 2)).toBe("panic");
 		expect(daemonExitReason("fatal error: concurrent map writes\n\ngoroutine 9 [running]:", 2)).toBe("panic");

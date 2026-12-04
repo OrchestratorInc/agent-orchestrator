@@ -399,8 +399,8 @@ func capTaskReply(reply string, maxChars int, fullCmd string) (string, bool) {
 
 // writeTaskDoneResult prints the result of a `--until done` wait: the usual
 // status lines, the workers of an orchestrator task, and the final reply.
-func writeTaskDoneResult(cmd *cobra.Command, res taskResult, asJSON bool) error {
-	res.Fix = untilDoneFollowUp(res.Fix, res.TaskID)
+func (c *commandContext) writeTaskDoneResult(cmd *cobra.Command, res taskResult, asJSON bool) error {
+	res.Fix = c.onHost(untilDoneFollowUp(res.Fix, res.TaskID))
 	// Reasons can carry agent or provider text: clean it for every output,
 	// including the exit message on stderr.
 	res.Reason = strings.TrimSpace(stripC1(sanitizeText(res.Reason)))

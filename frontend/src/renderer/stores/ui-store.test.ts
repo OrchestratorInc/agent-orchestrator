@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { FINISHED_TASK_TABS_KEPT, failedTaskKey, rememberedFileDisplayMode, sidebarIsVisible, sidebarOccupiesLayout, useUiStore } from "./ui-store";
+import { FINISHED_TASK_TABS_KEPT, failedTaskKey, normalizeInspectorOpenTabs, rememberedFileDisplayMode, sidebarIsVisible, sidebarOccupiesLayout, useUiStore } from "./ui-store";
 import { sessionUiKey } from "../lib/hosts";
 import { previewDocumentThemeStyle } from "../lib/theme";
 import { aoBridge } from "../lib/bridge";
@@ -307,6 +307,55 @@ describe("cloud review cleanup", () => {
 		useUiStore.getState().resetFilesSelection("absent");
 		expect(useUiStore.getState()).toBe(state);
 	});
+
+	it("clears Computer use's new-step dot when its tab opens, either way", () => {
+		useUiStore.setState({ inspectorSessions: {} });
+		const store = useUiStore.getState();
+		store.initializeInspectorSession("sess-cu", false, true);
+
+		store.setComputerUseUnseen("sess-cu", true);
+		store.openInspectorTab("sess-cu", "computerUse");
+		expect(useUiStore.getState().inspectorSessions["sess-cu"]?.computerUseUnseen).toBe(false);
+		expect(useUiStore.getState().inspectorSessions["sess-cu"]?.openTabs).toEqual(["summary", "computerUse"]);
+
+		store.setInspectorView("sess-cu", "summary");
+		store.setComputerUseUnseen("sess-cu", true);
+		store.setInspectorView("sess-cu", "computerUse");
+		expect(useUiStore.getState().inspectorSessions["sess-cu"]?.computerUseUnseen).toBe(false);
+	});
+
+	it("manages modular inspector tabs, Summary first and closable", () => {
+		useUiStore.setState({ inspectorSessions: {} });
+		const store = useUiStore.getState();
+
+		store.initializeInspectorSession("sess-mod", false, true);
+		expect(useUiStore.getState().inspectorSessions["sess-mod"]?.openTabs).toEqual(["summary"]);
+
+		store.openInspectorTab("sess-mod", "files");
+		store.openInspectorTab("sess-mod", "browser");
+		expect(useUiStore.getState().inspectorSessions["sess-mod"]?.openTabs).toEqual(["summary", "files", "browser"]);
+		expect(useUiStore.getState().inspectorSessions["sess-mod"]?.view).toBe("browser");
+
+		// Re-opening an already open tab focuses it without duplicating.
+		store.openInspectorTab("sess-mod", "files");
+		expect(useUiStore.getState().inspectorSessions["sess-mod"]?.openTabs).toEqual(["summary", "files", "browser"]);
+		expect(useUiStore.getState().inspectorSessions["sess-mod"]?.view).toBe("files");
+
+		// Closing the active tab switches to the previous open tab.
+		store.closeInspectorTab("sess-mod", "files");
+		expect(useUiStore.getState().inspectorSessions["sess-mod"]?.openTabs).toEqual(["summary", "browser"]);
+		expect(useUiStore.getState().inspectorSessions["sess-mod"]?.view).toBe("summary");
+
+		// Summary closes like any other tab.
+		store.closeInspectorTab("sess-mod", "summary");
+		expect(useUiStore.getState().inspectorSessions["sess-mod"]?.openTabs).toEqual(["browser"]);
+		expect(useUiStore.getState().inspectorSessions["sess-mod"]?.view).toBe("browser");
+
+		// setInspectorView also opens the target tab automatically.
+		store.setInspectorView("sess-mod", "artifacts");
+		expect(useUiStore.getState().inspectorSessions["sess-mod"]?.openTabs).toEqual(["browser", "artifacts"]);
+		expect(useUiStore.getState().inspectorSessions["sess-mod"]?.view).toBe("artifacts");
+	});
 });
 
 // A fresh module sees exactly what a booting renderer sees: only storage.
@@ -603,6 +652,34 @@ describe("palette search requests", () => {
 	});
 });
 
+describe("Interface v2 default", () => {
+	beforeEach(() => {
+		window.localStorage.clear();
+		vi.resetModules();
+	});
+
+	it("is on in Developer mode for someone who never touched the switch", async () => {
+		window.localStorage.setItem("ao.developerMode", "true");
+		const { newDesktopUiEnabled, readStoredNewDesktopUi } = await import("../lib/new-desktop-ui");
+
+		expect(newDesktopUiEnabled((await bootStore()).getState())).toBe(true);
+		expect(readStoredNewDesktopUi()).toBe(true);
+	});
+
+	it("stays off for someone who switched it off, and outside Developer mode", async () => {
+		window.localStorage.setItem("ao.developerMode", "true");
+		window.localStorage.setItem("ao.newDesktopUi", "false");
+		const { newDesktopUiEnabled, readStoredNewDesktopUi } = await import("../lib/new-desktop-ui");
+
+		expect(newDesktopUiEnabled((await bootStore()).getState())).toBe(false);
+		expect(readStoredNewDesktopUi()).toBe(false);
+
+		window.localStorage.removeItem("ao.newDesktopUi");
+		window.localStorage.setItem("ao.developerMode", "false");
+		expect(readStoredNewDesktopUi()).toBe(false);
+	});
+});
+
 describe("retired new sidebar design switch", () => {
 	beforeEach(() => {
 		window.localStorage.clear();
@@ -747,5 +824,46 @@ describe("artifactsView memory", () => {
 		expect(useUiStore.getState().inspectorSessions).toBe(sessions);
 		store.setArtifactsView("sess-1", { path: "notes.md", zoom: 1.5, scroll: { x: 0, y: 300 }, requestKey: 2 });
 		expect(useUiStore.getState().inspectorSessions["sess-1"]?.artifactsView?.scroll).toEqual({ x: 0, y: 300 });
+	});
+});
+
+describe("modular inspector tab reordering", () => {
+	beforeEach(() => useUiStore.setState({ inspectorSessions: {} }));
+
+	it("reorders open inspector tabs including Summary while preserving hidden tabs", () => {
+		const store = useUiStore.getState();
+		store.openInspectorTab("sess-1", "files");
+		store.openInspectorTab("sess-1", "reviews");
+		store.openInspectorTab("sess-1", "browser");
+		expect(useUiStore.getState().inspectorSessions["sess-1"]?.openTabs).toEqual(["summary", "files", "reviews", "browser"]);
+
+		store.reorderInspectorTabs("sess-1", ["reviews", "summary", "files"]);
+		expect(useUiStore.getState().inspectorSessions["sess-1"]?.openTabs).toEqual(["reviews", "summary", "files", "browser"]);
+
+		// Closing the first tab selects the next remaining tab cleanly without going negative.
+		store.setInspectorView("sess-1", "reviews");
+		store.closeInspectorTab("sess-1", "reviews");
+		expect(useUiStore.getState().inspectorSessions["sess-1"]?.openTabs).toEqual(["summary", "files", "browser"]);
+		expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).toBe("summary");
+	});
+
+	it("falls back to Summary once the last tab closes", () => {
+		const store = useUiStore.getState();
+		store.openInspectorTab("sess-1", "files");
+		store.closeInspectorTab("sess-1", "summary");
+		store.closeInspectorTab("sess-1", "files");
+		expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).toBe("summary");
+		expect(normalizeInspectorOpenTabs(useUiStore.getState().inspectorSessions["sess-1"]?.openTabs)).toEqual(["summary"]);
+	});
+
+	it("keeps a hidden tab in its slot when the visible tabs are reordered", () => {
+		const store = useUiStore.getState();
+		store.openInspectorTab("sess-1", "files");
+		store.openInspectorTab("sess-1", "reviews");
+		store.openInspectorTab("sess-1", "browser");
+
+		// Reviews is hidden from the strip; Browser is dragged before Files.
+		store.reorderInspectorTabs("sess-1", ["summary", "browser", "files"]);
+		expect(useUiStore.getState().inspectorSessions["sess-1"]?.openTabs).toEqual(["summary", "browser", "reviews", "files"]);
 	});
 });

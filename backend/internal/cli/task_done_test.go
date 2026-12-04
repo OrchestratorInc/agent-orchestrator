@@ -185,7 +185,7 @@ func TestTaskWaitUntilDoneInterruptedExitsFour(t *testing.T) {
 	}
 	cmd := NewRootCommand(Deps{})
 	cmd.SetOut(io.Discard)
-	if got := ExitCode(writeTaskDoneResult(cmd, res, true)); got != 4 {
+	if got := ExitCode((&commandContext{}).writeTaskDoneResult(cmd, res, true)); got != 4 {
 		t.Fatalf("exit = %d, want 4", got)
 	}
 }

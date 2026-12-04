@@ -36,7 +36,11 @@ import {
 import { workspaceQueryKey } from "./useWorkspaceQuery";
 import { savedConversationQueryKey } from "../lib/local-chat-cache";
 import { ChatWorkspace } from "../components/chat/ChatWorkspace";
+import { KeepRecentAlive } from "../components/KeepRecentAlive";
 import { TooltipProvider } from "../components/ui/tooltip";
+import { queryShown } from "../lib/dom-selectors";
+import { typeInLexicalEditor } from "../test/lexical";
+import userEvent from "@testing-library/user-event";
 
 function wrapper({ children }: { children: ReactNode }) {
 	const queryClient = new QueryClient({
@@ -214,6 +218,28 @@ describe("accepted conversation sends", () => {
 
 		act(() => result.current.acknowledgeLocalEcho("turn-local-echo"));
 		await waitFor(() => expect(result.current.localEchos).toEqual([]));
+	});
+
+	it("does not queue a send to an idle agent because an older page saw its turn running", async () => {
+		postMock.mockReturnValue(new Promise(() => {}));
+		const queryClient = new QueryClient({
+			defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+		});
+		// The older page was read while turn-1 ran and is never read again; the
+		// live page says it finished.
+		const older = toSnapshot({ ...WIRE, sessionId: "ao-idle" } as never);
+		const live = toSnapshot({ ...WIRE, sessionId: "ao-idle", turns: [{ ...WIRE.turns[0], state: "completed" }] } as never);
+		queryClient.setQueryData(conversationQueryKey("ao-idle"), { pages: [live, older], pageParams: [undefined, 1] });
+		const HookWrapper = ({ children }: { children: ReactNode }) => (
+			<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+		);
+		const { result } = renderHook(() => useConversationCommands("ao-idle"), { wrapper: HookWrapper });
+
+		act(() => {
+			void result.current.send("hello again");
+		});
+		await waitFor(() => expect(result.current.localEchos).toHaveLength(1));
+		expect(result.current.localEchos[0]?.queued).toBe(false);
 	});
 
 	it("keeps each accepted turn attached to the session that initiated it", async () => {
@@ -1608,6 +1634,23 @@ describe("controller recovery", () => {
 		invalidateSpy.mockRestore();
 	});
 
+	it("restarts an agent that has already stopped by resuming it", async () => {
+		const exited = { code: "AGENT_EXITED" };
+		postMock.mockImplementation(async (path: string) => path.endsWith("/exit-agent")
+			? { data: undefined, error: exited, response: { status: 409 } }
+			: { data: {}, error: undefined, response: { status: 200 } });
+		apiErrorCodeMock.mockImplementation((error: unknown) => error === exited ? "AGENT_EXITED" : undefined);
+
+		const { result } = renderHook(() => useConversationCommands("ao-1"), { wrapper });
+		await act(async () => {
+			await result.current.restartAgent();
+		});
+
+		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/resume-agent", {
+			params: { path: { sessionId: "ao-1" } },
+		});
+	});
+
 	it("restores a terminated session, which the daemon refuses to resume", async () => {
 		postMock.mockResolvedValue({ data: {}, error: undefined, response: { status: 200 } });
 
@@ -2305,6 +2348,146 @@ describe("opening a local chat it has cached", () => {
 		expect(second.result.current.hasOlder).toBe(false);
 	});
 
+	it("uses an afterSequence delta to merge a settled turn on reopen instead of reading the whole page", async () => {
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const initial = {
+			data: {
+				conversationId: "conv-1", sessionId: "ao-1", harness: "codex", mode: "chat", controller: "busy", settings: {},
+				latestSequence: 4, oldestSequence: 1, hasMoreBefore: false,
+				turns: [
+					{ id: "t1", state: "completed", requestedAt: "2026-11-16T00:00:01Z" },
+					{ id: "t2", state: "running", requestedAt: "2026-11-16T00:00:02Z" },
+				],
+				messages: [
+					{ id: "m1", turnId: "t1", sequence: 1, revision: 1, role: "user", origin: "human", text: "hi", createdAt: "" },
+					{ id: "r1", turnId: "t1", sequence: 2, revision: 1, role: "assistant", origin: "provider", text: "hello", createdAt: "" },
+					{ id: "m2", turnId: "t2", sequence: 3, revision: 1, role: "user", origin: "human", text: "work", createdAt: "" },
+					{ id: "r2", turnId: "t2", sequence: 4, revision: 1, role: "assistant", origin: "provider", text: "working", createdAt: "" },
+				],
+				activities: [],
+			},
+			error: undefined,
+		};
+		const delta = {
+			data: {
+				conversationId: "conv-1", sessionId: "ao-1", harness: "codex", mode: "chat", controller: "ready", settings: {},
+				afterSequence: 2, latestSequence: 5, oldestSequence: 3, hasMoreBefore: false,
+				turns: [{ id: "t2", state: "completed", requestedAt: "2026-11-16T00:00:02Z" }],
+				messages: [
+					{ id: "m2", turnId: "t2", sequence: 3, revision: 1, role: "user", origin: "human", text: "work", createdAt: "" },
+					{ id: "r2", turnId: "t2", sequence: 5, revision: 2, role: "assistant", origin: "provider", text: "all done", createdAt: "" },
+				],
+				activities: [],
+			},
+			error: undefined,
+		};
+		getMock.mockReset()
+			.mockResolvedValueOnce(initial)
+			.mockResolvedValueOnce(delta)
+			.mockRejectedValue(new Error("fell back to a full page read"));
+		const first = mount(queryClient);
+		await waitFor(() => expect(first.result.current.snapshot?.latestSequence).toBe(4));
+		first.unmount();
+
+		await queryClient.invalidateQueries({ queryKey: conversationQueryKey("ao-1") });
+		const second = mount(queryClient);
+		await waitFor(() => expect(second.result.current.snapshot?.controller.state).toBe("ready"));
+		expect(getMock).toHaveBeenCalledTimes(2);
+		expect(getMock.mock.calls[1][1]).toMatchObject({ params: { query: { afterSequence: 2, limit: 30 } } });
+		expect(second.result.current.snapshot?.turns.map((turn) => `${turn.id}:${turn.state}`)).toEqual(["t1:completed", "t2:completed"]);
+		expect(second.result.current.snapshot?.items.map((item) => item.id)).toEqual(["m1", "r1", "m2", "r2"]);
+		second.unmount();
+	});
+
+	it("reads only the tail after a send instead of re-paging the chat", async () => {
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		const turn = (id: string, state: string, second: number) => ({ id, state, requestedAt: `2026-11-16T00:00:0${second}Z` });
+		const message = (id: string, turnId: string, sequence: number, role: "user" | "assistant", text: string) =>
+			({ id, turnId, sequence, revision: 1, role, origin: role === "user" ? "human" : "provider", text, createdAt: "" });
+		const live = {
+			conversationId: "conv-1", sessionId: "ao-1", harness: "codex", mode: "chat", controller: "ready", settings: {},
+			latestSequence: 4, oldestSequence: 1, hasMoreBefore: true,
+			turns: [turn("t1", "completed", 1), turn("t2", "completed", 2)],
+			messages: [message("m1", "t1", 1, "user", "hi"), message("r1", "t1", 2, "assistant", "hello"), message("m2", "t2", 3, "user", "work"), message("r2", "t2", 4, "assistant", "done")],
+			activities: [],
+		};
+		const tail = {
+			...live, controller: "busy", afterSequence: 2, latestSequence: 5, oldestSequence: 3, hasMoreBefore: false,
+			turns: [turn("t2", "completed", 2), turn("t3", "running", 3)],
+			messages: [message("m2", "t2", 3, "user", "work"), message("r2", "t2", 4, "assistant", "done"), message("m3", "t3", 5, "user", "more")],
+		};
+		getMock.mockReset()
+			.mockResolvedValueOnce({ data: live, error: undefined })
+			.mockResolvedValueOnce({ data: tail, error: undefined })
+			.mockRejectedValue(new Error("re-paged the whole chat"));
+		postMock.mockResolvedValue({ data: { duplicate: false, state: "running", turnId: "t3" }, error: undefined });
+		const view = mount(queryClient);
+		await waitFor(() => expect(view.result.current.snapshot?.latestSequence).toBe(4));
+		const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+		const commands = renderHook(() => useConversationCommands("ao-1"), {
+			wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
+		});
+
+		await act(async () => { await commands.result.current.send("more"); });
+
+		await waitFor(() => expect(view.result.current.snapshot?.items.map((item) => item.id)).toEqual(["m1", "r1", "m2", "r2", "m3"]));
+		expect(getMock).toHaveBeenCalledTimes(2);
+		expect(getMock.mock.calls[1][1]).toMatchObject({ params: { query: { afterSequence: 2, limit: 30 } } });
+		// The live page keeps its oldest rows: nothing above the view is dropped and remounted.
+		expect(view.result.current.snapshot).toMatchObject({ oldestSequence: 1, hasMoreBefore: true });
+		expect(invalidate).not.toHaveBeenCalledWith({ queryKey: conversationQueryKey("ao-1") });
+		commands.unmount();
+		view.unmount();
+	});
+
+	it("reloads the chat after a send when an older-page read overlapped its tail", async () => {
+		// The older read copied the live page before the tail merged and writes it back
+		// when it lands, so the send takes the full reload instead of trusting the tail.
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		const turn = (id: string, state: string, second: number) => ({ id, state, requestedAt: `2026-11-16T00:00:0${second}Z` });
+		const message = (id: string, turnId: string, sequence: number, role: "user" | "assistant", text: string) =>
+			({ id, turnId, sequence, revision: 1, role, origin: role === "user" ? "human" : "provider", text, createdAt: "" });
+		const live = {
+			conversationId: "conv-1", sessionId: "ao-1", harness: "codex", mode: "chat", controller: "ready", settings: {},
+			latestSequence: 6, oldestSequence: 3, hasMoreBefore: true,
+			turns: [turn("t1", "completed", 1), turn("t2", "completed", 2)],
+			messages: [message("m1", "t1", 3, "user", "hi"), message("r1", "t1", 4, "assistant", "hello"), message("m2", "t2", 5, "user", "work"), message("r2", "t2", 6, "assistant", "done")],
+			activities: [],
+		};
+		const olderPage = { ...live, latestSequence: 2, oldestSequence: 1, hasMoreBefore: false, turns: [turn("t0", "completed", 0)], messages: [message("m0", "t0", 1, "user", "old"), message("r0", "t0", 2, "assistant", "older")] };
+		const tail = { ...live, controller: "busy", afterSequence: 4, latestSequence: 7, oldestSequence: 5, hasMoreBefore: false, turns: [turn("t2", "completed", 2), turn("t3", "running", 3)], messages: [message("m2", "t2", 5, "user", "work"), message("r2", "t2", 6, "assistant", "done"), message("m3", "t3", 7, "user", "more")] };
+		const tailRead = deferred<{ data: typeof tail; error: undefined }>();
+		const olderRead = deferred<{ data: typeof olderPage; error: undefined }>();
+		getMock.mockReset().mockImplementation((_path: string, init: { params: { query: { afterSequence?: number; beforeSequence?: number } } }) => {
+			const { afterSequence, beforeSequence } = init.params.query;
+			if (afterSequence) return tailRead.promise;
+			if (beforeSequence) return olderRead.promise;
+			return Promise.resolve({ data: live, error: undefined });
+		});
+		postMock.mockResolvedValue({ data: { duplicate: false, state: "running", turnId: "t3" }, error: undefined });
+		const view = mount(queryClient);
+		await waitFor(() => expect(view.result.current.snapshot?.latestSequence).toBe(6));
+		const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+		const commands = renderHook(() => useConversationCommands("ao-1"), {
+			wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
+		});
+
+		let sent: Promise<unknown> | undefined;
+		act(() => { sent = commands.result.current.send("more"); });
+		await waitFor(() => expect(getMock.mock.calls.some((call) => call[1].params.query.afterSequence)).toBe(true));
+		act(() => view.result.current.loadOlder());
+		await waitFor(() => expect(getMock.mock.calls.some((call) => call[1].params.query.beforeSequence)).toBe(true));
+		await act(async () => {
+			tailRead.resolve({ data: tail, error: undefined });
+			await sent;
+		});
+
+		await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: conversationQueryKey("ao-1") }));
+		olderRead.resolve({ data: olderPage, error: undefined });
+		commands.unmount();
+		view.unmount();
+	});
+
 	it("keeps the chat stale when it changes again before its open read lands", async () => {
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		const key = conversationQueryKey("ao-1");
@@ -2673,5 +2856,135 @@ describe("Stop", () => {
 			await steered;
 		});
 		await waitFor(() => expect(result.current.steerRefusal).toMatch(/Send it as a message instead/));
+	});
+});
+
+describe("kept-alive chat mutations across Activity hide/show", () => {
+	function readySnapshot(sessionId: string) {
+		return toSnapshot({
+			conversationId: `conv-${sessionId}`,
+			sessionId,
+			harness: "codex",
+			mode: "chat",
+			controller: "ready",
+			latestSequence: 0,
+			continueTurnId: "",
+			branchedFromEarlierMessage: false,
+			hasMoreBefore: false,
+			nativeForkAvailableAfterSequence: 0,
+			settings: { model: "gpt-5.6-terra" },
+			turns: [],
+			messages: [],
+			activities: [],
+		});
+	}
+
+	function keptChats(renderChat: (sessionId: string, commands: ReturnType<typeof useConversationCommands>) => ReactNode) {
+		const queryClient = new QueryClient({
+			defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+		});
+		const latest: { commands?: ReturnType<typeof useConversationCommands> } = {};
+		function KeptChat({ sessionId }: { sessionId: string }) {
+			const commands = useConversationCommands(sessionId);
+			if (sessionId === "ao-1") latest.commands = commands;
+			return renderChat(sessionId, commands);
+		}
+		const host = (activeId: string) => (
+			<QueryClientProvider client={queryClient}>
+				<TooltipProvider>
+					<KeepRecentAlive activeKey={activeId}>
+						<KeptChat key={activeId} sessionId={activeId} />
+					</KeepRecentAlive>
+				</TooltipProvider>
+			</QueryClientProvider>
+		);
+		const { rerender } = render(host("ao-1"));
+		return { latest, show: (activeId: string) => act(() => rerender(host(activeId))) };
+	}
+
+	it("clears sendPending and busy when a send settles while hidden in KeepRecentAlive", async () => {
+		const firstResponse = deferred<{ data: { turnId: string }; error: undefined }>();
+		const secondResponse = deferred<{ data: { turnId: string }; error: undefined }>();
+		postMock
+			.mockReturnValueOnce(firstResponse.promise)
+			.mockReturnValueOnce(secondResponse.promise);
+		const { latest, show } = keptChats((sessionId, commands) => (
+			<ChatWorkspace
+				snapshot={readySnapshot(sessionId)}
+				busy={commands.busy}
+				sendPending={commands.sendPending}
+				onSend={(text, attachments, clientMessageId) =>
+					commands.send({ text, attachments, clientMessageId })
+				}
+			/>
+		));
+		const user = userEvent.setup();
+
+		const firstEditor = queryShown<HTMLElement>('[aria-label="Message the agent"]')!;
+		expect(firstEditor).not.toBeNull();
+		await typeInLexicalEditor(firstEditor, "first prompt");
+		await user.click(queryShown<HTMLButtonElement>('button[aria-label="Send message"]')!);
+		await waitFor(() => {
+			expect(postMock).toHaveBeenCalledTimes(1);
+			expect(latest.commands?.sendPending).toBe(true);
+			expect(latest.commands?.busy).toBe(true);
+		});
+
+		show("ao-2");
+		await act(async () => {
+			firstResponse.resolve({ data: { turnId: "turn-1" }, error: undefined });
+			await Promise.resolve();
+		});
+		show("ao-1");
+		await waitFor(() => {
+			expect(latest.commands?.sendPending).toBe(false);
+			expect(latest.commands?.busy).toBe(false);
+		});
+
+		const editor = queryShown<HTMLElement>('[aria-label="Message the agent"]')!;
+		expect(editor).not.toBeNull();
+		await typeInLexicalEditor(editor, "ok try now");
+
+		const sendButton = queryShown<HTMLButtonElement>('button[aria-label="Send message"]')!;
+		expect(sendButton).not.toBeNull();
+		await waitFor(() => expect(sendButton).not.toBeDisabled());
+		expect(sendButton.querySelector(".animate-spin")).toBeNull();
+
+		await user.click(sendButton);
+		await waitFor(() => {
+			expect(postMock).toHaveBeenCalledTimes(2);
+		});
+		await act(async () => {
+			secondResponse.resolve({ data: { turnId: "turn-2" }, error: undefined });
+			await Promise.resolve();
+		});
+		await waitFor(() => {
+			expect(latest.commands?.sendPending).toBe(false);
+		});
+	});
+
+	it("clears sendPending and busy when a failed send settles while hidden in KeepRecentAlive", async () => {
+		const failedResponse = deferred<{ data: undefined; error: { code: string } }>();
+		postMock.mockReturnValueOnce(failedResponse.promise);
+		const { latest, show } = keptChats((sessionId, commands) => (
+			<div data-testid={`chat-${sessionId}`}>{commands.sendPending ? "sending" : "idle"}</div>
+		));
+
+		let sendPromise!: Promise<unknown>;
+		act(() => {
+			sendPromise = latest.commands!.send("will fail").catch(() => {});
+		});
+		await waitFor(() => expect(latest.commands?.sendPending).toBe(true));
+
+		show("ao-2");
+		await act(async () => {
+			failedResponse.resolve({ data: undefined, error: { code: "CHAT_SEND_FAILED" } });
+			await sendPromise;
+		});
+		show("ao-1");
+		await waitFor(() => {
+			expect(latest.commands?.sendPending).toBe(false);
+			expect(latest.commands?.busy).toBe(false);
+		});
 	});
 });

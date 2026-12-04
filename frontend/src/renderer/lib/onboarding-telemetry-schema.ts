@@ -1,5 +1,5 @@
 import { ONBOARDING_STEPS, onboardingStepIndex, type OnboardingStep } from "./onboarding-steps";
-import { ONBOARDING_ACTIONS, ONBOARDING_FAILURE_CAUSES, ONBOARDING_FAILURE_REASONS } from "../../shared/onboarding-failures";
+import { ONBOARDING_ACTIONS, ONBOARDING_FAILURE_CAUSES, ONBOARDING_FAILURE_REASONS, ONBOARDING_INSTALL_METHODS } from "../../shared/onboarding-failures";
 
 // The onboarding funnel's closed vocabulary and its per-event property
 // allowlist. telemetry.ts hands every ao.onboarding.* event here, so a value
@@ -11,7 +11,7 @@ import { ONBOARDING_ACTIONS, ONBOARDING_FAILURE_CAUSES, ONBOARDING_FAILURE_REASO
 // actions and failure reasons live in shared/ so Electron main's Sentry
 // allowlist reads the same lists.
 
-export { ONBOARDING_ACTIONS, ONBOARDING_FAILURE_CAUSES, ONBOARDING_FAILURE_REASONS };
+export { ONBOARDING_ACTIONS, ONBOARDING_FAILURE_CAUSES, ONBOARDING_FAILURE_REASONS, ONBOARDING_INSTALL_METHODS };
 export type { OnboardingAction, OnboardingFailureCause, OnboardingFailureReason } from "../../shared/onboarding-failures";
 
 export const ONBOARDING_RUN_KINDS = ["first_run", "replay"] as const;
@@ -219,6 +219,10 @@ export function sanitizeOnboardingProperties(event: string, properties?: Propert
 			set(safe, "reason", oneOf(p?.reason, ONBOARDING_FAILURE_REASONS));
 			// Only with install_failed: why the install job failed, from the daemon's closed list.
 			if (safe.reason === "install_failed") set(safe, "failure_cause", oneOf(p?.failure_cause, ONBOARDING_FAILURE_CAUSES));
+			// Only with an install: the method the daemon ran, from the closed list.
+			if (safe.action === "dependency_install" || safe.action === "gh_install" || safe.action === "agent_install") {
+				set(safe, "install_method", oneOf(p?.install_method, ONBOARDING_INSTALL_METHODS));
+			}
 			if (typeof p?.error_code === "string" && ERROR_CODE_PATTERN.test(p.error_code)) safe.error_code = p.error_code;
 			set(safe, "duration_ms", duration(p?.duration_ms));
 			break;

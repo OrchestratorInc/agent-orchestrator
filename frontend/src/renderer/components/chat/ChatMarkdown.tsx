@@ -54,6 +54,7 @@ import { canonicalLanguage, streamingCodeHighlighter } from "../../lib/code-high
 import { fenceOf, textOf } from "../../lib/markdown-fence";
 import { CODE_ISLAND, COPY_ISLAND, EMOJI_GRAPHEME, GRAPHEME_SEGMENTER, IMAGE_ISLAND, LINK_ISLAND, codeBlockIsland, codeIsland, headingIslands, imageIsland, islandHref, linkIsland, proseIslands, unescapeHtml } from "../../lib/stream-islands";
 import { pageHidden } from "../../lib/page-hidden";
+import { ChatEntrance, isChatQuiet } from "./chat-entrance";
 import { createDollarDelimiters, isInlineMath, remarkMath } from "../../lib/remark-math";
 import { useUiStore } from "../../stores/ui-store";
 import { artifactLinkForPath, artifactLinkForTarget, findSessionLinks, hasArtifactDirectorySegment, isAoLink, isSessionLink, remarkSessionLinks, sessionArtifactPath } from "../../lib/session-links";
@@ -84,9 +85,11 @@ import { HighlightedCode } from "./HighlightedCode";
 import { MermaidBlock } from "./MermaidBlock";
 import { formulaHtml, MathFormula, useKatex } from "./MathFormula";
 import { CopyButton } from "./CopyButton";
+import { CHAT_BOX_CLASS, ChatBoxHeader } from "./ChatBox";
 import { FileChip } from "./ChatFileIcon";
 import { ChatImage, ChatImageGallery, ChatImageLinkScope, isImageOnlyParagraph } from "./ChatImage";
 import "./code-theme.css";
+import { MOTION_MS } from "@/lib/motion";
 
 // Activity titles live inside disclosure buttons: keep inline formatting, but
 // unwrap block elements and links so provider text cannot nest interactive UI.
@@ -106,7 +109,7 @@ export const ActivityTitle = memo(function ActivityTitle({ text }: { text: strin
 /** GitHub-flavoured markdown: tables, strikethrough, task lists, autolinks. */
 const PLUGINS = [remarkGfm, remarkSessionLinks];
 const MATH_PLUGINS = [...PLUGINS, remarkMath];
-const STREAM_FADE = { animation: "fadeIn", duration: 300 } as const;
+const STREAM_FADE = { animation: "fadeIn", duration: MOTION_MS.slow } as const;
 const MATH_FENCE = /(`{3,}|~{3,})[ \t]*math\b/i;
 const MATH_SYNTAX = /\$|\\[([]/;
 const MATH_SVG = /^<svg[^>]*data-markdown="math(-display)?"[^>]*aria-label="([^"]*)"/;
@@ -306,35 +309,36 @@ function CodeBlock({ code, language, sourceNode }: { code: string; language?: st
 	return (
 		<div
 			{...positions}
-			className="chat-code group/code my-2.5 overflow-hidden rounded-lg border border-border bg-surface"
+			className={cn(CHAT_BOX_CLASS, "group/code my-2.5")}
 			data-wrap={wrap ? "true" : "false"}
 		>
-			<div data-excerpt-exclude="" data-chat-find-exclude="" className="flex items-center gap-2 border-b border-border bg-raised/40 px-2.5 py-1">
-				<span className="text-caption text-muted-foreground">
-					{language || "text"}
-				</span>
-				{/* Hover-revealed, and focus-revealed so the keyboard can reach it. The
-				    timeline's whole point is that prose dominates; a permanent row of
-				    controls on every fence is the opposite. */}
-				<div className="ml-auto flex items-center gap-0.5 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/code:opacity-100">
-					<Button
-						type="button"
-						variant="quiet"
-						size="icon-sm"
-						onClick={() => {
-							preferredWrap = !wrap;
-							setWrap(!wrap);
-						}}
-						aria-pressed={wrap}
-						aria-label="Wrap long lines"
-						title="Wrap long lines"
-					>
-						<WrapText aria-hidden="true" className="size-3" />
-					</Button>
-					<CopyButton text={code} label="Copy code" />
-				</div>
-			</div>
-			<pre data-no-swipe-nav="" className="scrollbar-none overflow-x-auto px-3 py-2.5">
+			<ChatBoxHeader
+				data-excerpt-exclude=""
+				data-chat-find-exclude=""
+				label={language || "text"}
+				extra={
+					// Always shown, like every box's copy.
+					<div className="flex items-center gap-0.5">
+						<Button
+							type="button"
+							variant="quiet"
+							size="icon-xs"
+							onClick={() => {
+								preferredWrap = !wrap;
+								setWrap(!wrap);
+							}}
+							aria-pressed={wrap}
+							aria-label="Wrap long lines"
+							title="Wrap long lines"
+							className="[&_svg]:size-3.5"
+						>
+							<WrapText aria-hidden="true" />
+						</Button>
+						<CopyButton compact size="icon-xs" text={code} label="Copy code" className="[&_svg]:size-3.5" />
+					</div>
+				}
+			/>
+			<pre data-no-swipe-nav="" className="scrollbar-none overflow-x-auto px-3 pt-1 pb-3">
 				<code {...positions} data-excerpt-kind="block-code" className="font-mono text-xs leading-[1.6] text-foreground">
 					<HighlightedCode code={code} language={grammar} />
 				</code>
@@ -369,7 +373,7 @@ const StreamCode = memo(function StreamCode({ text }: { text: string }) {
 const StreamCopy = memo(function StreamCopy() {
 	const ref = useRef<HTMLSpanElement>(null);
 	const code = () => ref.current?.closest('[data-markdown="code-block"]')?.querySelector("pre code")?.textContent?.replace(/\n$/, "") ?? "";
-	return <span ref={ref}><CopyButton text={code} label="Copy code" /></span>;
+	return <span ref={ref}><CopyButton compact size="icon-xs" text={code} label="Copy code" className="[&_svg]:size-3.5" /></span>;
 });
 
 const STREAM_ISLANDS: ReactiveIslands = {
@@ -384,8 +388,13 @@ const STREAM_ISLANDS: ReactiveIslands = {
 };
 
 function StreamingMarkdown({ text, math }: { text: string; math: boolean }) {
+	const gate = useContext(ChatEntrance);
 	const [mounted, setMounted] = useState(false);
-	useEffect(() => setMounted(true), []);
+	useEffect(() => {
+		setMounted(true);
+		return () => setMounted(false);
+	}, []);
+	const quiet = isChatQuiet(gate);
 	const katex = useKatex(MATH_FENCE.test(text) || (math && MATH_SYNTAX.test(text)));
 	const [dollarDelimiters] = useState(createDollarDelimiters);
 	const { components, plugins } = useMemo(() => {
@@ -430,7 +439,7 @@ function StreamingMarkdown({ text, math }: { text: string; math: boolean }) {
 	return (
 		<WordsMarkdown
 			isAnimating
-			animated={mounted && !pageHidden() && STREAM_FADE}
+			animated={mounted && !quiet && !pageHidden() && STREAM_FADE}
 			math={math}
 			components={components}
 			plugins={plugins}
@@ -669,7 +678,7 @@ const ORIGIN_PREVIEW_COMPONENTS: Components = {
 		? <MarkdownLink href={href}>{children}</MarkdownLink>
 		: <>{children}</>,
 	img: ({ alt }) => <span className="text-muted-foreground">{alt}</span>,
-	code: ({ children }) => <code className="font-mono text-[0.95em] text-markdown-code">{children}</code>,
+	code: ({ children }) => <code className="font-mono text-[0.95em] text-markdown-code [overflow-wrap:anywhere]">{children}</code>,
 };
 
 /**
@@ -822,7 +831,7 @@ function InlineCode({ children, className, node }: { children?: ReactNode; class
 	const name = <span {...positions} data-excerpt-kind="inline-code">{children}</span>;
 	if (insideArtifactLink) return name;
 	const code = (
-		<code {...positions} data-excerpt-kind="inline-code" className="rounded bg-surface px-[5px] py-[2px] font-mono text-xs text-markdown-code">
+		<code {...positions} data-excerpt-kind="inline-code" className="rounded bg-surface px-[5px] py-[2px] font-mono text-xs text-markdown-code [overflow-wrap:anywhere]">
 			{children}
 		</code>
 	);
@@ -843,13 +852,13 @@ function InlineCode({ children, className, node }: { children?: ReactNode; class
 				data-excerpt-include=""
 				onClick={openFile}
 				aria-label={`Open ${file.filePath} in Files`}
-				className="group mx-0.5 inline rounded"
+				className="group mx-0.5 inline max-w-full rounded"
 			>
 				{/* The tint sits on the chip's inline span, sized like a plain code chip (a
 				    button's box follows the line height and would grow it). Its icon stays
 				    outside the code element, whose text alone carries the excerpt offsets. */}
 				<FileChip path={file.filePath}>
-					<code {...positions} data-excerpt-kind="inline-code" className="text-chat-file-foreground">
+					<code {...positions} data-excerpt-kind="inline-code" className="text-chat-file-foreground [overflow-wrap:anywhere]">
 						{children}
 					</code>
 				</FileChip>
