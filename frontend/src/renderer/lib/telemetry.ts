@@ -1563,6 +1563,9 @@ export function buildPostHogConfig(distinctId: string, identified = false): Post
 				// The SDK keeps a link's href even with attribute masking on, and a
 				// PR or artifact link names private repos and paths. Drop it.
 				delete event.properties.$external_click_url;
+				// The structured form (the SDK default) carries it as attr__href.
+				const elements: unknown = event.properties.$elements;
+				if (Array.isArray(elements)) for (const element of elements) if (element && typeof element === "object") delete (element as Record<string, unknown>).attr__href;
 				const chain = event.properties.$elements_chain;
 				if (typeof chain === "string") event.properties.$elements_chain = chain.replace(/(?:attr__)?href="(?:[^"\\]|\\.)*"/g, "");
 			}
