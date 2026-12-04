@@ -205,13 +205,28 @@ type CodexAuthorization = { authorizationCode: string; codeVerifier: string };
 /** Poll until the person approves the code, the code expires, or the caller gives up. */
 export async function waitForCodexApproval(device: CodexDeviceCode, deps: Pick<LoginDeps, "fetch" | "sleep">, signal?: AbortSignal): Promise<CodexAuthorization> {
 	const deadline = Date.now() + CODEX_DEVICE_TIMEOUT_MS;
+	// The last try's request failure, if it got no answer: reported at the
+	// deadline instead of an expired code, so a lasting outage shows its cause.
+	let lastFailure: unknown;
 	while (Date.now() < deadline) {
 		if (signal?.aborted) throw Object.assign(new Error("Sign-in cancelled."), { name: "AbortError" });
-		const response = await deps.fetch(`${CODEX_ISSUER}/api/accounts/deviceauth/token`, {
-			method: "POST",
-			headers: { "Content-Type": "application/json", Accept: "application/json" },
-			body: JSON.stringify({ device_auth_id: device.deviceAuthId, user_code: device.userCode }),
-		});
+		let response: Response;
+		try {
+			response = await deps.fetch(`${CODEX_ISSUER}/api/accounts/deviceauth/token`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json", Accept: "application/json" },
+				body: JSON.stringify({ device_auth_id: device.deviceAuthId, user_code: device.userCode }),
+			});
+		} catch (cause) {
+			if ((cause as { name?: string })?.name === "AbortError") throw cause;
+			lastFailure = cause;
+			// No network for this try: Android cuts a backgrounded app's network
+			// while the person approves the code in the browser. Try again; a
+			// cancel meanwhile ends the loop at its top.
+			if (!signal?.aborted) await deps.sleep(device.intervalMs);
+			continue;
+		}
+		lastFailure = undefined;
 		if (response.ok) {
 			const body = await response.json() as Record<string, unknown>;
 			if (typeof body.authorization_code !== "string" || typeof body.code_verifier !== "string") throw new Error("ChatGPT returned an unexpected approval.");
@@ -221,6 +236,7 @@ export async function waitForCodexApproval(device: CodexDeviceCode, deps: Pick<L
 		if (response.status !== 403 && response.status !== 404) throw new Error(`ChatGPT sign-in failed (${response.status}).`);
 		await deps.sleep(device.intervalMs);
 	}
+	if (lastFailure !== undefined) throw lastFailure;
 	throw new Error("The ChatGPT code expired. Start again.");
 }
 

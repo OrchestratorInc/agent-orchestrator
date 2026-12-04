@@ -16,7 +16,7 @@ export function CloudMark({ className }: { className?: string }) {
 			data-cloud-mark=""
 			role="img"
 		>
-			<CloudFilled aria-hidden="true" className="size-icon-md" />
+			<CloudFilled aria-hidden="true" className="size-icon-md!" />
 		</span>
 	);
 }

@@ -158,6 +158,23 @@ func TestEmbeddedSpawnGuidanceListsOpenCodeV2(t *testing.T) {
 	}
 }
 
+// Workers claim each PR they open instead of waiting for branch attribution,
+// which runs on a poll and can miss a PR for a minute or more.
+func TestEmbeddedGuidanceClaimsPRsRightAfterCreation(t *testing.T) {
+	for _, path := range []string{"using-ao/commands/session.md", "using-ao/references.md"} {
+		body, err := files.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := strings.Join(strings.Fields(string(body)), " ")
+		for _, want := range []string{"gh pr create", `ao session claim-pr "$AO_SESSION_ID" <pr-url> --no-takeover`, "already shows on"} {
+			if !strings.Contains(text, want) {
+				t.Fatalf("%s missing %q", path, want)
+			}
+		}
+	}
+}
+
 func TestEmbeddedReviewGuidanceUsesReviewClaims(t *testing.T) {
 	for _, tc := range []struct {
 		path string
@@ -203,9 +220,6 @@ func TestInstall_WritesSkillAndIsIdempotent(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(Dir(dataDir), "commands", "spawn.md")); err != nil {
 		t.Fatalf("commands/spawn.md missing: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(Dir(dataDir), "commands", "cue.md")); err != nil {
-		t.Fatalf("commands/cue.md missing: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(Dir(dataDir), "commands", "browser.md")); err != nil {
 		t.Fatalf("commands/browser.md missing: %v", err)
@@ -276,7 +290,7 @@ func TestEmbeddedReportGuidanceDistinguishesDeliverablesFromDiagnostics(t *testi
 		"Do not attach them unless requested or needed to explain an actionable failure",
 		"Summarize validation in the report note",
 		"not external publishing authorization",
-		"In a chat session, an HTML file from the artifact directory that you attach with `--artifact` also shows in the thread.",
+		"In a chat session, an HTML file from the artifact directory that you attach with `--artifact` shows in the thread as a row naming it, not as the page itself",
 	} {
 		if !strings.Contains(guidance, want) {
 			t.Fatalf("report guidance missing %q", want)
@@ -294,11 +308,36 @@ func TestEmbeddedRenderGuidanceSeparatesRendersFromArtifacts(t *testing.T) {
 		"## ao render or a session artifact",
 		"when the page answers a question in the thread",
 		"attach it with `ao report --artifact <path>`",
-		"In a chat session, an HTML file from the artifact directory that you attach with `--artifact` also shows in the thread.",
+		"In a chat session, an HTML file from the artifact directory that you attach with `--artifact` shows in the thread as a row naming it, not as the page itself",
 		"add `--artifact` to `ao render` (or set `artifact: true` in `html_render`). Do this only when the user asks to keep the page.",
+		"A before/after for one round of feedback is a review visual, not a deliverable: render it in the thread.",
 	} {
 		if !strings.Contains(guidance, want) {
 			t.Fatalf("render guidance missing %q", want)
+		}
+	}
+}
+
+// Agents registered a new image for every feedback round, burying the real
+// deliverables, so the guide says a later round revises the existing artifact.
+func TestArtifactGuidanceTreatsIterationAsRevision(t *testing.T) {
+	body, err := files.ReadFile("using-ao/commands/artifact.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	guidance := strings.Join(strings.Fields(string(body)), " ")
+	for _, want := range []string{
+		"## Iterating on a deliverable",
+		"A later round on the same thread or topic is a revision, not a new deliverable",
+		"rename it with `mv` to an unused name",
+		"When the user asks to keep before/after comparisons, keep one HTML page per thread",
+		"register it once, and add each round to it",
+		"A before/after the user asked to see but not keep goes in the chat thread",
+		"A terminal session has no thread, so it uses the one comparison page above.",
+		"Review visuals nobody asked to see go in the system temp directory",
+	} {
+		if !strings.Contains(guidance, want) {
+			t.Fatalf("artifact guidance missing %q", want)
 		}
 	}
 }

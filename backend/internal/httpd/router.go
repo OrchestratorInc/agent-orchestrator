@@ -22,6 +22,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/daemonmeta"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 	"github.com/aoagents/agent-orchestrator/backend/internal/terminal"
@@ -47,6 +48,7 @@ type ControlDeps struct {
 //	RequestID     → attach a request id for correlation
 //	requestLogger → slog-backed access log + 5xx telemetry, carries the request id
 //	recoverer     → turn a handler panic into 500 instead of crashing the daemon
+//	accessGate    → resolve the caller; hold a caller with a grant to the action catalog
 //	rendererOrigin → exact renderer-origin boundary for Codex account management
 //	                 and computer use
 //	cors          → CORS allowlist for the Electron renderer / dev origins
@@ -64,6 +66,7 @@ func NewRouterWithControl(cfg config.Config, log *slog.Logger, termMgr *terminal
 	r.Use(caller.Middleware)
 	r.Use(requestLogger(log, deps.Telemetry))
 	r.Use(recoverTelemetry(log, deps.Telemetry))
+	r.Use(newAccessGate(deps.Access, r, deps.Sessions).middleware)
 	// Account-management and computer-use routes retain their exact
 	// renderer-only boundary, even for authenticated LAN callers, and so do
 	// mobile controls. Check before CORS can answer a preflight.
@@ -364,7 +367,12 @@ func mountTelemetry(r chi.Router, cfg config.Config, sink ports.EventSink) {
 }
 
 type telemetryIdentityRequest struct {
-	CloudUserID string `json:"cloudUserId"`
+	// Absent leaves the identity alone only when Plan is set; a body with
+	// neither keeps the old meaning, a sign-out.
+	CloudUserID *string `json:"cloudUserId"`
+	// Plan is the install's AO Cloud plan from a fixed vocabulary
+	// (sentryobs.SetPlan), kept in memory for Sentry tags and sampling.
+	Plan *string `json:"plan,omitempty"`
 	// Sequence orders hand-offs from one desktop. A request cannot be recalled
 	// once sent (a client timeout leaves it in flight), so the daemon, not the
 	// client, rejects one older than what it already applied. Zero means unordered.
@@ -382,6 +390,9 @@ func mountTelemetryIdentity(r chi.Router, ident ports.TelemetryIdentityStore) {
 	var (
 		seqMu   sync.Mutex
 		lastSeq int64
+		// Plan-only bodies are ordered on their own counter, so they never
+		// advance or reject the identity sequence.
+		lastPlanSeq int64
 	)
 	r.Post("/internal/telemetry/identity", func(w http.ResponseWriter, req *http.Request) {
 		if !localControlRequest(req) {
@@ -395,6 +406,29 @@ func mountTelemetryIdentity(r chi.Router, ident ports.TelemetryIdentityStore) {
 			envelope.WriteAPIError(w, req, http.StatusBadRequest, "bad_request", "INVALID_JSON", "request body must be valid JSON", nil)
 			return
 		}
+		if body.Plan != nil && body.CloudUserID == nil {
+			// Check-and-apply in one critical section, like the identity below: a
+			// plan POST delayed in transit cannot replace a newer one.
+			seqMu.Lock()
+			defer seqMu.Unlock()
+			if body.Sequence > 0 {
+				if body.Sequence < lastPlanSeq {
+					envelope.WriteAPIError(w, req, http.StatusConflict, "conflict", "STALE_TELEMETRY_PLAN", "a newer telemetry plan was already applied", map[string]any{"lastSequence": lastPlanSeq})
+					return
+				}
+				lastPlanSeq = body.Sequence
+			}
+			sentryobs.SetPlan(*body.Plan)
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if body.Plan != nil {
+			sentryobs.SetPlan(*body.Plan)
+		}
+		cloudUserID := ""
+		if body.CloudUserID != nil {
+			cloudUserID = *body.CloudUserID
+		}
 		// Check-and-apply is one critical section so a late older request cannot
 		// slip in after a newer one has committed. The newest sequence is recorded
 		// before applying: it is the user's latest intent even if saving fails.
@@ -407,7 +441,7 @@ func mountTelemetryIdentity(r chi.Router, ident ports.TelemetryIdentityStore) {
 			}
 			lastSeq = body.Sequence
 		}
-		if err := ident.SetCloudUserID(req.Context(), body.CloudUserID); err != nil {
+		if err := ident.SetCloudUserID(req.Context(), cloudUserID); err != nil {
 			if errors.Is(err, ports.ErrInvalidCloudUserID) {
 				envelope.WriteAPIError(w, req, http.StatusBadRequest, "bad_request", "INVALID_CLOUD_USER_ID", "cloudUserId is not a valid user id", nil)
 				return

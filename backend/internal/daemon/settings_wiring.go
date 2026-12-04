@@ -34,6 +34,8 @@ func (s settingsStore) GetAppSettings(ctx context.Context) (settingssvc.Snapshot
 		VersionRefresh:       row.VersionRefresh,
 		ComputerUse:          row.ComputerUse,
 		CommitAttribution:    row.CommitAttribution,
+		SkillSharing:         row.SkillSharing,
+		BotsExperience:       row.BotsExperience,
 		SessionRetentionDays: row.SessionRetentionDays,
 		AccountHandoff:       row.AccountHandoff,
 		UpdatedAt:            row.UpdatedAt,
@@ -58,6 +60,14 @@ func (s settingsStore) SetComputerUse(ctx context.Context, enabled bool, now tim
 
 func (s settingsStore) SetCommitAttribution(ctx context.Context, enabled bool, now time.Time) error {
 	return s.store.SetCommitAttribution(ctx, enabled, now)
+}
+
+func (s settingsStore) SetSkillSharing(ctx context.Context, enabled bool, now time.Time) error {
+	return s.store.SetSkillSharing(ctx, enabled, now)
+}
+
+func (s settingsStore) SetBotsExperience(ctx context.Context, enabled bool, now time.Time) error {
+	return s.store.SetBotsExperience(ctx, enabled, now)
 }
 
 func (s settingsStore) SetSessionRetentionDays(ctx context.Context, days int, now time.Time) error {
