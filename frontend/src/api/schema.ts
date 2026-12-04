@@ -11871,6 +11871,7 @@ export interface components {
         TrackerIntakeConfig: {
             assignee?: string;
             enabled?: boolean;
+            label?: string;
             /** @enum {string} */
             provider?: "github" | "gitlab";
             repo?: string;

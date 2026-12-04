@@ -33268,6 +33268,8 @@ components:
           type: string
         enabled:
           type: boolean
+        label:
+          type: string
         provider:
           enum:
           - github
