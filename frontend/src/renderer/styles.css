@@ -291,6 +291,7 @@ html[data-window-translucent="true"]::view-transition-old(root) {
 	--spacing-pr-col-state: var(--size-pr-col-state);
 	--spacing-inspector-min: var(--size-inspector-min);
 	--spacing-textarea-min: var(--size-textarea-min);
+	--spacing-sidebar-project-actions-single: var(--size-sidebar-project-actions-single);
 	--spacing-sidebar-project-actions: var(--size-sidebar-project-actions);
 	--spacing-sidebar-project-actions-pinned: var(--size-sidebar-project-actions-pinned);
 	--spacing-row-md: var(--size-row-md);
