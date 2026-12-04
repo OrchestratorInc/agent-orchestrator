@@ -757,13 +757,14 @@ func TestSettleReviewChatWorkClearsOrphanedEpoch(t *testing.T) {
 
 func TestReviewerChatCompletionSettlesOnlyItsUnsubmittedBatch(t *testing.T) {
 	for _, tc := range []struct {
-		name       string
-		state      domain.TurnState
-		errMessage string
-		assistant  string
-		wantBody   string
-		stale      bool
-		human      bool
+		name           string
+		state          domain.TurnState
+		errMessage     string
+		assistant      string
+		newerAssistant string
+		wantBody       string
+		stale          bool
+		human          bool
 	}{
 		{name: "completed", state: domain.TurnStateCompleted},
 		{name: "failed", state: domain.TurnStateFailed},
@@ -779,6 +780,10 @@ func TestReviewerChatCompletionSettlesOnlyItsUnsubmittedBatch(t *testing.T) {
 		{name: "completed with multi-line assistant message", state: domain.TurnStateCompleted,
 			assistant: "I could not complete the review of PR #1, so I have not posted a review.\r\nTwo read-only commands were declined by the permission prompt.",
 			wantBody:  `reviewer's last message: "I could not complete the review of PR #1, so I have not posted a review. Two read-only commands were declined by the permission prompt."`},
+		{name: "completed with blank newest assistant message", state: domain.TurnStateCompleted,
+			assistant:      "The task needs shell access that you declined",
+			newerAssistant: "  \r\n\t",
+			wantBody:       `reviewer's last message: "The task needs shell access that you declined"`},
 		{name: "interrupted", state: domain.TurnStateInterrupted},
 		{name: "interrupted with message", state: domain.TurnStateInterrupted, errMessage: "interrupted by provider error: server overload"},
 		{name: "obsolete controller", state: domain.TurnStateCompleted, stale: true},
@@ -830,6 +835,17 @@ func TestReviewerChatCompletionSettlesOnlyItsUnsubmittedBatch(t *testing.T) {
 				}
 				if err := s.SettleAssistantMessage(ctx, conversation.ID, "provider-item", "provider-turn", tc.assistant, "batch-assistant", now); err != nil {
 					t.Fatalf("settle assistant: %v", err)
+				}
+			}
+			if tc.newerAssistant != "" {
+				// A newer assistant message that is whitespace-only: it passes
+				// the non-empty SQL filter but folds to nothing, so the
+				// fallback must fall through to the earlier usable message.
+				if err := s.AppendAssistantDelta(ctx, conversation.ID, "provider-item-newer", "provider-turn", tc.newerAssistant, "batch-assistant-newer", now); err != nil {
+					t.Fatalf("newer assistant delta: %v", err)
+				}
+				if err := s.SettleAssistantMessage(ctx, conversation.ID, "provider-item-newer", "provider-turn", tc.newerAssistant, "batch-assistant-newer", now); err != nil {
+					t.Fatalf("settle newer assistant: %v", err)
 				}
 			}
 			if tc.stale {

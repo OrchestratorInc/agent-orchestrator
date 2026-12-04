@@ -1795,10 +1795,15 @@ func (s *Store) SettleTurnWithFailureCode(
 			// The turn settled as completed with no error (e.g. the reviewer
 			// ran out of allowed commands but AO did not classify it as
 			// failed). Use the reviewer's last assistant message as a human-
-			// readable hint so "ao review ls" shows something useful.
-			if lastMsg, msgErr := q.SelectLastAssistantMessageTextForTurn(ctx, sql.NullString{String: turn.ID, Valid: true}); msgErr == nil {
-				lastMsg = domain.CapSingleLine(domain.SanitizeControlChars(lastMsg), ReviewBodyDetailLimit)
-				if lastMsg != "" {
+			// readable hint so "ao review ls" shows something useful. The
+			// newest message can be blank or whitespace-only, so take the
+			// first one that is still usable after sanitizing and folding.
+			if texts, msgErr := q.SelectAssistantMessageTextsForTurn(ctx, sql.NullString{String: turn.ID, Valid: true}); msgErr == nil {
+				for _, text := range texts {
+					lastMsg := domain.CapSingleLine(domain.SanitizeControlChars(text), ReviewBodyDetailLimit)
+					if lastMsg == "" {
+						continue
+					}
 					// The assistant message is the reviewer talking to its user
 					// ("I could not complete the review…"), not an AO failure
 					// reason. Mark it as quoted so the CLI and the worker can
@@ -1810,6 +1815,7 @@ func (s *Store) SettleTurnWithFailureCode(
 					if capped := domain.CapSingleLine(lastMsg, budget); capped != "" {
 						detail = reviewerLastMessagePrefix + capped + `"`
 					}
+					break
 				}
 			}
 		}

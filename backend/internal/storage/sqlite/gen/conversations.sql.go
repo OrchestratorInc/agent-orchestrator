@@ -2306,6 +2306,43 @@ func (q *Queries) ResolveConversationApproval(ctx context.Context, arg ResolveCo
 	return err
 }
 
+const selectAssistantMessageTextsForTurn = `-- name: SelectAssistantMessageTextsForTurn :many
+SELECT text FROM conversation_messages
+WHERE turn_id = ?1
+  AND role = 'assistant'
+  AND text != ''
+ORDER BY sequence DESC
+LIMIT 10
+`
+
+// The texts of a turn's assistant messages, newest first, used as a fallback
+// failure detail when the turn's error_message is empty (e.g. the reviewer
+// settled as completed without submitting a review). Newer messages can be
+// blank or whitespace-only, so the caller picks the first one that is still
+// usable after sanitizing and folding.
+func (q *Queries) SelectAssistantMessageTextsForTurn(ctx context.Context, turnID sql.NullString) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, selectAssistantMessageTextsForTurn, turnID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var text string
+		if err := rows.Scan(&text); err != nil {
+			return nil, err
+		}
+		items = append(items, text)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const selectAutoResumeConversationTurns = `-- name: SelectAutoResumeConversationTurns :many
 SELECT id, conversation_id, handled_by_session_id, provider_turn_id, controller_generation, state, error_message, requested_at, started_at, completed_at, diff_json, rolled_back_at, plan_json, branch_id, promotion_started_at, promoted_to_turn_id, retry_of_turn_id, handled_by_review_id, usage_limit_resets_at, usage_limit_auto_resume, usage_limit_resume_error, batched_input, provider_input_text, failure_code, batch_delivery_kind, batch_delivery_steer_id, artifacts_json FROM conversation_turns
 WHERE usage_limit_auto_resume = 1
@@ -4335,25 +4372,6 @@ func (q *Queries) SelectFirstHumanTurnOnBranch(ctx context.Context, arg SelectFi
 	var id string
 	err := row.Scan(&id)
 	return id, err
-}
-
-const selectLastAssistantMessageTextForTurn = `-- name: SelectLastAssistantMessageTextForTurn :one
-SELECT text FROM conversation_messages
-WHERE turn_id = ?1
-  AND role = 'assistant'
-  AND text != ''
-ORDER BY sequence DESC
-LIMIT 1
-`
-
-// The text of the last non-empty assistant message in a turn, used as a
-// fallback failure detail when the turn's error_message is empty (e.g. the
-// reviewer settled as completed without submitting a review).
-func (q *Queries) SelectLastAssistantMessageTextForTurn(ctx context.Context, turnID sql.NullString) (string, error) {
-	row := q.db.QueryRowContext(ctx, selectLastAssistantMessageTextForTurn, turnID)
-	var text string
-	err := row.Scan(&text)
-	return text, err
 }
 
 const selectLatestAutoResumeConversationTurn = `-- name: SelectLatestAutoResumeConversationTurn :one
