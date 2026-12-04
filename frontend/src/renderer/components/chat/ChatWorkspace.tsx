@@ -236,7 +236,7 @@ import { ActivityRun } from "./ActivityRun";
 import { SubagentPanel, type SubagentPanelHost } from "./SubagentPanel";
 import { OpenSubagentContext, SubagentTeam } from "./SubagentTeam";
 import { isSubagentLaunch, partitionSubagentSteps, readSubagent, type SubagentRef } from "./subagent-team";
-import { aoActionName, isFailedSpawn, isOrdinaryActivity, mergeFailedSpawns } from "./activity-action";
+import { aoActionName, isFailedSpawn, isOrdinaryActivity, isStandaloneSessionRename, mergeFailedSpawns } from "./activity-action";
 import { isFailedCall } from "./activity-command";
 import { TurnPlan } from "./TurnPlan";
 import { ComposerModeItems, TurnSettingsBar, type ApprovalModeLimits } from "./TurnSettingsBar";
@@ -2064,7 +2064,7 @@ function ChatWorkspaceContent({
 	const stableModelReroute = useStableValue(currentModelReroute);
 	const stablePendingApproval = useStableValue(pendingApproval);
 	const stablePendingUserInput = useStableValue(pendingUserInput);
-	const hasVisibleItems = snapshot.items.some((item) => !isSilentProviderSwitch(item));
+	const hasVisibleItems = snapshot.items.some((item) => !isSilentProviderSwitch(item) && !isStandaloneSessionRename(item));
 	const composerSettings = useMemo(
 		() =>
 			settingsReady && (onChooseSettings || onChooseConfigOption) ? (
@@ -3874,7 +3874,7 @@ export function Timeline({
 		onFindRequestHandled?.(findRequest.id);
 	}, [findRequest, onFindRequestHandled]);
 	const snapshot = find.snapshot;
-	const hasTranscript = snapshot.items.some((item) => !isSilentProviderSwitch(item));
+	const hasTranscript = snapshot.items.some((item) => !isSilentProviderSwitch(item) && !isStandaloneSessionRename(item));
 	const arrivedEmpty = useRef(false);
 	if (arriving && !hasTranscript) arrivedEmpty.current = true;
 	const revealTranscript = arrivedEmpty.current && hasTranscript;
@@ -4904,7 +4904,7 @@ export function Timeline({
 	const timelineItems = useStableList(
 		[
 			...withSwitchMarkerKeys(items.filter(
-				(item) => !isSilentProviderSwitch(item) && !(item.kind === "message" && item.role === "user" && (
+				(item) => !isSilentProviderSwitch(item) && !isStandaloneSessionRename(item) && !(item.kind === "message" && item.role === "user" && (
 					(item.turnId && backgroundQueuedTurnIds.has(item.turnId)) ||
 					// A terminal switch hands the note over as the first prompt; it is not the user's.
 					item.text.trimStart().startsWith("<ao-handoff-request")
