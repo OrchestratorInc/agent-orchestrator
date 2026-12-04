@@ -354,6 +354,9 @@ Installed <folder>/using-ao
 ### Worked example: from token to finished task
 
 The project's worker agent here is Claude Code. Long replies are cut at `...`.
+Every step below exited `0`. A script should stop at any other exit code and
+act on it as the [exit code table](#exit-codes-and---json) says, for example
+hand exit `3` to the person.
 
 1. The person makes the token:
 
