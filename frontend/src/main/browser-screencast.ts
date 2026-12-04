@@ -1,9 +1,11 @@
 import type { BrowserLiveFrame } from "./browser-live-types";
+import { screencastHub, type ScreencastFrame, type ScreencastLease } from "./browser-screencast-hub";
 
 type DebuggerLike = {
 	on(event: "message", listener: (event: unknown, method: string, params: Record<string, unknown>) => void): unknown;
 	off?(event: "message", listener: (event: unknown, method: string, params: Record<string, unknown>) => void): unknown;
 	removeListener?(event: "message", listener: (event: unknown, method: string, params: Record<string, unknown>) => void): unknown;
+	isAttached?(): boolean;
 	sendCommand(method: string, params?: Record<string, unknown>): Promise<unknown>;
 };
 
@@ -16,7 +18,7 @@ export class BrowserScreencast {
 	private fallbackDelay = 500;
 	private lastJPEG?: Buffer;
 	private inputGeneration = 0;
-	private readonly listener: (event: unknown, method: string, params: Record<string, unknown>) => void;
+	private lease?: ScreencastLease;
 
 	constructor(
 		private readonly debug: DebuggerLike,
@@ -24,31 +26,28 @@ export class BrowserScreencast {
 		private readonly fail: (code: string, message: string) => void,
 		private readonly viewport: () => { width: number; height: number } = () => ({ width: 1280, height: 720 }),
 		private readonly needsHiddenPaint: () => boolean = () => true,
-	) {
-		this.listener = (_event, method, params) => {
-			if (method !== "Page.screencastFrame" || this.stopped) return;
-			void this.consume(params);
-		};
-	}
+	) {}
 
+	// The tab's screencast is shared (keepalive, GIF recorder): this stream
+	// holds a lease on it and never stops it for the others.
 	async start(): Promise<void> {
-		this.debug.on("message", this.listener);
 		try {
 			await this.debug.sendCommand("Page.enable");
-			await this.debug.sendCommand("Page.startScreencast", {
-				format: "jpeg",
-				quality: 70,
-				maxWidth: 1280,
-				maxHeight: 720,
-				everyNthFrame: 1,
-			});
+			this.lease = screencastHub(this.debug).acquire(
+				{ format: "jpeg", quality: 70, maxWidth: 1280, maxHeight: 720, everyNthFrame: 1 },
+				(frame) => {
+					if (!this.stopped) this.consume(frame);
+				},
+			);
+			await this.lease.ready;
 			if (!this.stopped) {
 				this.lastFrameAt = Date.now();
 				this.fallbackTimer = setInterval(() => void this.captureHiddenFrame(), 500);
 				this.fallbackTimer.unref?.();
 			}
 		} catch (error) {
-			this.removeListener();
+			await this.lease?.release();
+			this.lease = undefined;
 			throw error;
 		}
 	}
@@ -58,12 +57,10 @@ export class BrowserScreencast {
 		this.stopped = true;
 		if (this.fallbackTimer) clearInterval(this.fallbackTimer);
 		this.fallbackTimer = undefined;
-		this.removeListener();
-		try {
-			await this.debug.sendCommand("Page.stopScreencast");
-		} catch {
-			// The tab/debugger may already be gone; local teardown still wins.
-		}
+		const lease = this.lease;
+		this.lease = undefined;
+		// The tab/debugger may already be gone; local teardown still wins.
+		await lease?.release();
 	}
 
 	// Input wakes a backed-off hidden page on the next capture tick.
@@ -71,11 +68,6 @@ export class BrowserScreencast {
 		this.inputGeneration += 1;
 		this.fallbackDelay = 500;
 		this.lastFrameAt = Date.now() - 500;
-	}
-
-	private removeListener() {
-		if (this.debug.off) this.debug.off("message", this.listener);
-		else this.debug.removeListener?.("message", this.listener);
 	}
 
 	// Chromium stops screencast events when a native surface is hidden or its
@@ -136,21 +128,14 @@ export class BrowserScreencast {
 		return true;
 	}
 
-	private async consume(params: Record<string, unknown>): Promise<void> {
-		const sessionId = typeof params.sessionId === "number" ? params.sessionId : undefined;
-		if (sessionId === undefined) return;
+	// The hub acks each frame once for every holder.
+	private consume(frame: ScreencastFrame): void {
 		try {
 			// Only a changed frame resets backoff. Screenshot-triggered repaints
 			// can arrive after the screenshot promise settles with identical data.
-			this.emitJPEG(typeof params.data === "string" ? params.data : "");
+			this.emitJPEG(frame.data);
 		} catch (error) {
 			this.fail("BROWSER_CAPTURE_INVALID_FRAME", error instanceof Error ? error.message : "Browser frame was invalid");
-		} finally {
-			try {
-				await this.debug.sendCommand("Page.screencastFrameAck", { sessionId });
-			} catch {
-				// A detached target will be handled by the owning browser lifecycle.
-			}
 		}
 	}
 }

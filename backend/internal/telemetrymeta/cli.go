@@ -270,4 +270,10 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao project orchestration set": {},
 	"ao smoke list":                {},
 	"ao smoke set":                 {},
+
+	// Recording the Browser panel tab as a GIF (ao browser record).
+	"ao browser record":        {},
+	"ao browser record start":  {},
+	"ao browser record status": {},
+	"ao browser record stop":   {},
 }

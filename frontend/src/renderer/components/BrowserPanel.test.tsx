@@ -73,6 +73,8 @@ const hookState = vi.hoisted(() => ({
 	tabNotice: "",
 	agentBrowserActive: false,
 	agentBrowserActivity: null as { active: boolean; action?: string; phase?: "started" | "finished" } | null,
+	recording: null as { viewId: string; active: boolean; startedAt?: number; maxSeconds?: number } | null,
+	stopRecording: vi.fn(async () => undefined),
 	profileState: { viewId: "42:sess-1", profileId: null as string | null, temporary: true },
 	previewUrl: undefined as string | undefined,
 	navState: {
@@ -117,6 +119,8 @@ vi.mock("../hooks/useBrowserView", () => ({
 			reopenClosedTab: hookState.reopenClosedTab,
 			agentBrowserActive: hookState.agentBrowserActive,
 			agentBrowserActivity: hookState.agentBrowserActivity,
+			recording: hookState.recording,
+			stopRecording: hookState.stopRecording,
 			profileState: hookState.profileState,
 			devtoolsState: hookState.devtoolsState,
 			openDevTools: hookState.openDevTools,
@@ -273,6 +277,8 @@ describe("BrowserPanel", () => {
 
 	beforeEach(() => {
 		useUiStore.setState({ globalToast: null, settingsModal: null });
+		hookState.recording = null;
+		hookState.stopRecording.mockClear();
 		hookState.navigate.mockReset();
 		hookState.goBack.mockReset();
 		hookState.goForward.mockReset();
@@ -370,6 +376,22 @@ describe("BrowserPanel", () => {
 			canGoForward: false,
 			isLoading: false,
 		};
+	});
+
+
+	it("shows a Recording indicator with the elapsed time and stops from the panel", async () => {
+		hookState.recording = { viewId: "42:sess-1", active: true, startedAt: Date.now() - 75_000, maxSeconds: 30 };
+		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);
+		const indicator = screen.getByTestId("browser-recording");
+		expect(within(indicator).getByText("Recording 1:15")).toBeTruthy();
+		expect(within(indicator).getByRole("status").textContent).toBe("Recording the agent's tab");
+		await userEvent.click(within(indicator).getByRole("button", { name: "Stop recording" }));
+		expect(hookState.stopRecording).toHaveBeenCalledTimes(1);
+	});
+
+	it("shows no Recording indicator when nothing is recorded", () => {
+		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);
+		expect(screen.queryByTestId("browser-recording")).toBeNull();
 	});
 
 	it("navigates to the entered URL on submit", async () => {

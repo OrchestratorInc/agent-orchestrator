@@ -16,6 +16,7 @@ type Listener = (state: BrowserNavState) => void;
 type TabsListener = (state: import("../../main/browser-view-host").BrowserTabsState) => void;
 type DevToolsListener = (state: import("../../main/browser-view-host").BrowserDevToolsState) => void;
 type ActivityListener = (state: import("../../main/browser-view-host").BrowserAgentActivityState) => void;
+type RecordingListener = (state: import("../../main/browser-view-host").BrowserRecordingState) => void;
 type ProfileListener = (state: import("../../shared/browser-profiles").BrowserProfileViewState) => void;
 type AnnotationStateListener = (state: import("../../shared/browser-annotations").BrowserAnnotationStatePayload) => void;
 
@@ -42,6 +43,8 @@ function setupBridge() {
 	const tabsListeners = new Set<TabsListener>();
 	const devtoolsListeners = new Set<DevToolsListener>();
 	const activityListeners = new Set<ActivityListener>();
+	const recordingListeners = new Set<RecordingListener>();
+	const recordings = new Map<string, boolean>();
 	const profileListeners = new Set<ProfileListener>();
 	const annotationStateListeners = new Set<AnnotationStateListener>();
 	const bridge = {
@@ -198,6 +201,12 @@ function setupBridge() {
 			activityListeners.add(listener);
 			return () => activityListeners.delete(listener);
 		}),
+		onRecording: vi.fn((listener: RecordingListener) => {
+			recordingListeners.add(listener);
+			return () => recordingListeners.delete(listener);
+		}),
+		getRecording: vi.fn(async (viewId: string) => ({ viewId, active: recordings.get(viewId) === true })),
+		stopRecording: vi.fn(async () => undefined),
 		onRuntimeState: vi.fn(() => () => undefined),
 		onProfileState: vi.fn((listener: ProfileListener) => {
 			profileListeners.add(listener);
@@ -220,6 +229,12 @@ function setupBridge() {
 		},
 		emitDevTools(state: Parameters<DevToolsListener>[0]) {
 			devtoolsListeners.forEach((listener) => listener(state));
+		},
+		emitRecording(state: Parameters<RecordingListener>[0]) {
+			recordingListeners.forEach((listener) => listener(state));
+		},
+		setRecording(viewId: string, active: boolean) {
+			recordings.set(viewId, active);
 		},
 		emitActivity(state: Parameters<ActivityListener>[0]) {
 			activityListeners.forEach((listener) => listener(state));
@@ -315,6 +330,35 @@ describe("useBrowserView", () => {
 		await waitFor(() => expect(result.current.viewId).toBe("42:sess-1"));
 		act(() => bridge.emitActivity({ viewId: "42:sess-1", active: false, action: "open", phase: "finished", commandId: "left" }));
 		expect(result.current.agentBrowserActivity).toMatchObject({ commandId: "left", startObserved: false });
+	});
+
+	it("shows this view's recording, restores it on switch-back, and stops it", async () => {
+		const bridge = setupBridge();
+		const { result, rerender } = renderHook(
+			({ sessionId }) => useBrowserView({ sessionId, active: true, poppedOut: false }),
+			{ initialProps: { sessionId: "sess-1" } },
+		);
+		await waitFor(() => expect(result.current.viewId).toBe("42:sess-1"));
+		expect(result.current.recording).toBeNull();
+
+		act(() => bridge.emitRecording({ viewId: "42:sess-2", active: true, startedAt: 1, maxSeconds: 30 }));
+		expect(result.current.recording).toBeNull();
+		act(() => bridge.emitRecording({ viewId: "42:sess-1", active: true, startedAt: 1, maxSeconds: 30 }));
+		expect(result.current.recording).toMatchObject({ active: true, maxSeconds: 30 });
+
+		await act(() => result.current.stopRecording());
+		expect(window.ao!.browser.stopRecording).toHaveBeenCalledWith("42:sess-1");
+
+		// Away and back: the host's answer brings the indicator back.
+		bridge.setRecording("42:sess-1", true);
+		rerender({ sessionId: "sess-2" });
+		await waitFor(() => expect(result.current.viewId).toBe("42:sess-2"));
+		expect(result.current.recording).toBeNull();
+		rerender({ sessionId: "sess-1" });
+		await waitFor(() => expect(result.current.recording).toMatchObject({ viewId: "42:sess-1", active: true }));
+
+		act(() => bridge.emitRecording({ viewId: "42:sess-1", active: false }));
+		expect(result.current.recording).toBeNull();
 	});
 
 	it("keeps the same model across renders until its state changes", async () => {

@@ -1,3 +1,5 @@
+import { writeFile } from "node:fs/promises";
+
 import {
   sanitizeBrowserTitle,
   sanitizeBrowserURL,
@@ -38,7 +40,15 @@ import type {
 } from "./agent-browser-cdp-bridge";
 import { trustPreviewCertificate } from "./preview-certificate";
 import { REMOTE_TAB_REPORT, parseRemoteTabReport } from "../shared/remote-tab";
-import { BrowserScreencast } from "./browser-screencast";
+import { BrowserScreencast, jpegDimensions } from "./browser-screencast";
+import {
+  createRecorder,
+  RECORDING_FOCUS_WORLD_ID,
+  SENSITIVE_FOCUS_SCRIPT,
+} from "./browser-host/recorder";
+import { decodeRecordingFrame } from "./browser-host/recording-frames";
+import { encodeRecording } from "./browser-host/recording-gif";
+import { screencastHub } from "./browser-screencast-hub";
 import { type BrowserSiteBlock, classifySiteResponse } from "../shared/browser-site-block";
 import type {
   BrowserLiveSink,
@@ -68,6 +78,7 @@ import {
   SITE_CHALLENGE_LOOP_MS,
   browserScrollbarCSS,
   type BrowserAgentActivityState,
+  type BrowserRecordingState,
   type BrowserBoundsInput,
   type BrowserDevToolsInput,
   type BrowserDevToolsPlacement,
@@ -155,6 +166,7 @@ import {
 
 export type {
   BrowserAgentActivityState,
+  BrowserRecordingState,
   BrowserDevToolsInput,
   BrowserDevToolsPlacement,
   BrowserDevToolsState,
@@ -345,6 +357,7 @@ export function createBrowserViewHost(
       !session.live &&
       !session.devtools &&
       isBrowserIdle(session) &&
+      !session.recording?.active &&
       ![...session.tabs.values()].some((entry) => entry.networkCapture?.active);
     for (const entry of session.tabs.values()) {
       const contents = entry.view.webContents;
@@ -1197,19 +1210,16 @@ export function createBrowserViewHost(
     if (entry.stopKeepalive) return;
     const debug = entry.view.webContents.debugger;
     if (!debug?.isAttached()) return;
-    const listener = (_event: unknown, method: string, params: Record<string, unknown>) => {
-      if (method !== "Page.screencastFrame") return;
-      void debug.sendCommand("Page.screencastFrameAck", { sessionId: params.sessionId }).catch(() => undefined);
-    };
-    debug.on("message", listener);
+    // A lease on the tab's one screencast: the live stream or a recording
+    // may share it, and releasing this never ends theirs.
+    const lease = screencastHub(debug).acquire(AGENT_KEEPALIVE_SCREENCAST);
     const stop = () => {
       if (entry.stopKeepalive !== stop) return;
       entry.stopKeepalive = undefined;
-      debug.removeListener("message", listener);
-      if (debug.isAttached()) void debug.sendCommand("Page.stopScreencast").catch(() => undefined);
+      void lease.release();
     };
     entry.stopKeepalive = stop;
-    void debug.sendCommand("Page.startScreencast", AGENT_KEEPALIVE_SCREENCAST).catch(stop);
+    void lease.ready.catch(stop);
   };
 
   // Stops what keeps the agent's tab working out of sight: the keepalive
@@ -1250,6 +1260,8 @@ export function createBrowserViewHost(
   const releaseIdleAgentTabs = (session: BrowserSessionEntry): void => {
     session.agentIdleTimer = undefined;
     if (entries.get(session.viewId) !== session || session.agentBrowserCommands > 0) return;
+    // A recording keeps the agent's tab drawing; its end re-arms this.
+    if (session.recording?.active) return;
     for (const entry of session.tabs.values()) {
       const drawing = Boolean(entry.stopKeepalive) || entry.tabId === session.agentTargetTabId;
       releaseAgentTab(entry);
@@ -1349,6 +1361,41 @@ export function createBrowserViewHost(
     }
     entry.view.setBounds(parked);
     startKeepalive(entry);
+  };
+
+  // Records the agent's tab as a GIF (ao browser record). While it runs the
+  // tab keeps drawing and unthrottled, and the panel shows Recording.
+  const recorder = createRecorder({
+    prepare: async (session, entry) => {
+      await ensureDebugger(entry);
+      await keepAgentTabPainted(session, entry);
+    },
+    sensitiveFocus: async (entry) =>
+      (await entry.view.webContents.executeJavaScriptInIsolatedWorld(RECORDING_FOCUS_WORLD_ID, [
+        { code: SENSITIVE_FOCUS_SCRIPT },
+      ])) === true,
+    encode: (frames, encodeOptions) =>
+      encodeRecording(frames, { ...encodeOptions, decode: decodeRecordingFrame, size: jpegDimensions }),
+    writeFile: (filePath, data) => writeFile(filePath, data, { flag: "wx", mode: 0o644 }),
+    onChange: (session, state) => {
+      session.recording = state;
+      syncBackgroundThrottling(session);
+      if (!state && session.agentBrowserCommands === 0 && !session.agentIdleTimer) {
+        session.agentIdleTimer = setTimeout(() => releaseIdleAgentTabs(session), agentIdleReleaseMs);
+        session.agentIdleTimer.unref?.();
+      }
+      pushRecordingState(session);
+    },
+  });
+  // Also sent when the panel binds a session, so switching back to one still
+  // shows its Recording indicator.
+  const pushRecordingState = (session: BrowserSessionEntry): void => {
+    const state = session.recording;
+    shellWebContents.send("browser:recording", {
+      viewId: session.viewId,
+      active: Boolean(state?.active),
+      ...(state ? { startedAt: state.startedAt, maxSeconds: state.maxSeconds } : {}),
+    } satisfies BrowserRecordingState);
   };
 
   const ensureNativeActiveTab = async (
@@ -2758,6 +2805,7 @@ export function createBrowserViewHost(
     if (options.mainWindow.isDestroyed?.()) session.devtools = undefined;
     else destroyDevTools(session);
     void options.agentBrowserRuntime?.closeSession(session.sessionId);
+    recorder.end(session, "session-ended");
     entries.delete(viewId);
     viewIdsBySessionId.delete(session.sessionId);
     rendererOwnersByViewId.delete(viewId);
@@ -3386,6 +3434,7 @@ export function createBrowserViewHost(
     ensureSessionReady,
     pushDevToolsState,
     pushProfileState,
+    pushRecordingState,
     isRendererOwned,
     setBounds,
     navigate,
@@ -3417,6 +3466,10 @@ export function createBrowserViewHost(
     forwardAnnotationCancel,
     updateAnnotationState,
     discardAnnotationFromPage,
+    stopRecording: (viewId) => {
+      const session = entries.get(viewId);
+      if (session) recorder.end(session, "stop");
+    },
   });
 
 	// CSS-pixel size the streamed page is laid out at. Remote pointer and wheel
@@ -3734,6 +3787,7 @@ export function createBrowserViewHost(
       devtoolsAction,
       captureScreenshotFallback,
       syncBackgroundThrottling,
+      recorder,
     }),
     dispose: () => {
       if (disposePromise) return disposePromise;
