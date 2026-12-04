@@ -111,6 +111,8 @@ const DICTATION_INSET = space.md;
 const sendsInFlight = new Map<string, string>();
 const failedSendListeners = new Map<string, Set<(text: string) => void>>();
 /** Whether a failed send left a record the daemon may already hold (useConversation's `deliver`). */
+const SEND_AGAIN_COPY = "Send again to retry.";
+
 function deliveryUncertain(cause: unknown): boolean {
 	return typeof cause === "object" && cause !== null && (cause as { deliveryUncertain?: unknown }).deliveryUncertain === true;
 }
@@ -606,9 +608,11 @@ function Composer({
 				latestText.current = text;
 				setText(text);
 			}
-			// The failed send's banner says it, with Retry and Discard: saying it
-			// here too showed the same error twice.
+			// A send that left the field is held by its banner, with Retry and
+			// Discard: saying it here too showed the same error twice. One with
+			// files is still here, and Send goes again (failedSendBanner).
 			if (!deliveryUncertain(cause)) setLocalError(userFacingError(cause));
+			else if (!clearedAtSend) setLocalError(`${userFacingError(cause)} ${SEND_AGAIN_COPY}`);
 			haptics.error();
 		} finally {
 			if (clearedAtSend && draftKey && sendsInFlight.get(draftKey) === text) sendsInFlight.delete(draftKey);

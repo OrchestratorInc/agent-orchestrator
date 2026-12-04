@@ -9,7 +9,7 @@ vi.mock("@react-native-async-storage/async-storage", () => ({
 	},
 }));
 
-import { afterDraftWrites, clearPendingSend, needsAttachmentRecovery, pendingSendKey, readPendingSend, reservePendingSend } from "./pendingSend";
+import { afterDraftWrites, clearPendingSend, failedSendBanner, needsAttachmentRecovery, pendingSendKey, readPendingSend, reservePendingSend } from "./pendingSend";
 
 beforeEach(() => saved.clear());
 
@@ -133,5 +133,16 @@ describe("pending Chat send", () => {
 		completeOld();
 		await clearAfterAcceptance;
 		expect(draft).toBeNull();
+	});
+});
+
+describe("failedSendBanner", () => {
+	it("leaves a failed image send in the composer that still holds it", () => {
+		expect(failedSendBanner({ state: "failed", hasAttachments: true })).toBe(false);
+	});
+	it("banners a restored image send and any failed text send", () => {
+		expect(failedSendBanner({ state: "failed", hasAttachments: true, restored: true })).toBe(true);
+		expect(failedSendBanner({ state: "failed", hasAttachments: false })).toBe(true);
+		expect(failedSendBanner({ state: "sending", hasAttachments: false })).toBe(false);
 	});
 });
