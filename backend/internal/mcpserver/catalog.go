@@ -66,6 +66,10 @@ func (s *server) addCatalogTools() {
 	}
 }
 
+func isCatalogTool(name string) bool {
+	return slices.ContainsFunc(catalog, func(t catalogTool) bool { return t.name == name })
+}
+
 func (s *server) callCatalog(ctx context.Context, t catalogTool, raw json.RawMessage) *mcp.CallToolResult {
 	args := map[string]any{}
 	if len(raw) > 0 {

@@ -161,9 +161,9 @@ func TestCuaInputSchemaAlwaysHasAnObjectRoot(t *testing.T) {
 	}
 }
 
-// An HTML tool call never waits on computer-use discovery, which can stall
-// while the render routes are healthy.
-func TestMCPHTMLCallsSkipComputerUseDiscovery(t *testing.T) {
+// An HTML or catalog tool call never waits on computer-use discovery, which
+// can stall while the daemon routes those tools use are healthy.
+func TestMCPHTMLAndCatalogCallsSkipComputerUseDiscovery(t *testing.T) {
 	t.Setenv(config.EnvComputerUse, "1")
 	t.Setenv("AO_SESSION_ID", "aa-47")
 	cfg := setConfigEnv(t)
@@ -187,6 +187,10 @@ func TestMCPHTMLCallsSkipComputerUseDiscovery(t *testing.T) {
 	reply := runMCP(t, mcpCall("html_render", map[string]any{"html": "<p>x</p>", "title": "Turns"}))[0]
 	if reply.Result.IsError || discoveries.Load() != 0 {
 		t.Fatalf("result = %+v, discoveries = %d; want a render without discovery", reply.Result, discoveries.Load())
+	}
+	runMCP(t, mcpCall("session_list", map[string]any{}))
+	if discoveries.Load() != 0 {
+		t.Fatalf("discoveries after session_list = %d, want 0", discoveries.Load())
 	}
 	runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
 	if discoveries.Load() != 1 {

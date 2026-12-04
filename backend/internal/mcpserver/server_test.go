@@ -98,10 +98,6 @@ func withoutCatalog(tools []mcpListedTool) []mcpListedTool {
 	return slices.DeleteFunc(slices.Clone(tools), func(tool mcpListedTool) bool { return isCatalogTool(tool.Name) })
 }
 
-func isCatalogTool(name string) bool {
-	return slices.ContainsFunc(catalog, func(t catalogTool) bool { return t.name == name })
-}
-
 func mcpCall(tool string, args map[string]any) string {
 	params, _ := json.Marshal(map[string]any{"name": tool, "arguments": args})
 	return `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":` + string(params) + `}`

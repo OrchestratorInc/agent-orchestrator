@@ -81,7 +81,8 @@ func newServer(daemon Daemon, version string) *server {
 }
 
 // needsCuaTools reports whether a request may need the computer-use tools:
-// a tools/list, or a tools/call of any tool but the HTML ones.
+// a tools/list, or a tools/call of a tool that is neither an HTML nor a
+// catalog tool.
 func needsCuaTools(method string, req mcp.Request) bool {
 	switch method {
 	case "tools/list":
@@ -91,7 +92,8 @@ func needsCuaTools(method string, req mcp.Request) bool {
 		if !ok || call.Params == nil {
 			return true
 		}
-		return call.Params.Name != htmlPreviewTool.Name && call.Params.Name != htmlRenderTool.Name
+		name := call.Params.Name
+		return name != htmlPreviewTool.Name && name != htmlRenderTool.Name && !isCatalogTool(name)
 	}
 	return false
 }
