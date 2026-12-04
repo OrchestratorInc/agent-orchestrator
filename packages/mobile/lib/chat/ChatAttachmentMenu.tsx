@@ -95,12 +95,13 @@ function AttachButton({ disabled, canAttachFile, onChoosePhoto, onChooseFile }: 
 	// The rows outlive the render that opened them, and the composer's
 	// attachment key can change while they are up: they call the latest pickers.
 	const pickers = useStableFunctionProps({ onChoosePhoto, onChooseFile });
-	// Attachments turning off (a reviewer that stopped) or the plus going away
-	// closes the menu it opened.
+	// Attachments turning off (a reviewer that stopped), files coming or going
+	// with the agent's capabilities, or the plus going away closes the menu it
+	// opened: its rows no longer match what may be attached.
 	useEffect(() => {
 		if (disabled || !anchor) return undefined;
 		return () => anchor.close();
-	}, [disabled, anchor]);
+	}, [disabled, canAttachFile, anchor]);
 	const button = { accessibilityRole: "button", accessibilityLabel: "Attach", accessibilityState: { disabled } } as const;
 	// A plus, not a paperclip: the composer is one row of three controls, and the
 	// clip read as an attachment badge on the field rather than a way in.
