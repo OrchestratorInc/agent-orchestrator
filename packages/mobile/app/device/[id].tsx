@@ -23,6 +23,7 @@ import { useTheme, useThemeState, useThemedStyles } from "../../lib/ThemeProvide
 import { iconSize, space, type } from "../../lib/tokens";
 import { Button, EmptyState, MASCOT_ASPECT } from "../../lib/ui";
 import { useForeground } from "../../lib/useForeground";
+import { useReleaseGuard, type ReleaseGuard } from "../../lib/useReleaseGuard";
 import { useWakeOnShow } from "../../lib/useWakeOnShow";
 import { UpdateMascot } from "../../lib/UpdateMascot";
 import MASCOT from "../../assets/mascot.png";
@@ -67,6 +68,9 @@ function SessionDeviceContent() {
 	// cannot bring the released (sleeping) lease back, which the screen would
 	// then wake.
 	const [pollEpoch, setPollEpoch] = useState(0);
+	// Here rather than in the device view, which a platform switch remounts: a
+	// start answered after its device was released must not bring it back.
+	const releases = useReleaseGuard();
 
 	// One read at a time (a slow relay never stacks them), and none in the background.
 	useEffect(() => {
@@ -105,6 +109,7 @@ function SessionDeviceContent() {
 		leaseError={error}
 		leases={held?.leases ?? [lease]}
 		onReleased={(platform) => {
+			releases.released(platform);
 			setHeld((current) => {
 				const left = (current?.leases ?? []).filter((l) => l.device.platform !== platform);
 				return { lease: left.at(-1) ?? null, leases: left };
@@ -119,6 +124,7 @@ function SessionDeviceContent() {
 			setPollEpoch((epoch) => epoch + 1);
 		}}
 		onShow={(platform) => setPicked({ platform, newestKey })}
+		releases={releases}
 		sessionID={sessionID}
 	/>;
 }
@@ -198,7 +204,7 @@ function DevicePicker({ config, sessionID, onOpened }: {
 	);
 }
 
-function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, onReleased, onShow, sessionID }: {
+function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, onReleased, onShow, releases, sessionID }: {
 	config: NonNullable<ReturnType<typeof useApp>["config"]>;
 	/** In the background the stream and touch socket close, and reopen on return. */
 	foreground: boolean;
@@ -211,6 +217,8 @@ function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, o
 	onOpened: (lease: SessionDeviceLease) => void;
 	onReleased: (platform: "ios" | "android") => void;
 	onShow: (platform: "ios" | "android") => void;
+	/** The session's releases, kept above this view so a platform switch does not forget them. */
+	releases: ReleaseGuard;
 	sessionID: string;
 }) {
 	const t = useTheme();
@@ -345,17 +353,11 @@ function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, o
 
 	const leave = () => { haptics.tap(); if (router.canGoBack()) router.back(); else router.navigate("/"); };
 	const [releasing, setReleasing] = useState(false);
-	// Counts this device's releases: a start answered after one would bring the
-	// released device back (see start).
-	const released = useRef(0);
 	const release = (shutdown: boolean) => {
 		setActionError(undefined);
 		setReleasing(true);
 		void closeSessionDevice(config, sessionID, { shutdown, platform: target })
-			.then(() => {
-				released.current += 1;
-				onReleased(device.platform);
-			})
+			.then(() => onReleased(device.platform))
 			.catch((cause) => setActionError(userFacingError(cause)))
 			.finally(() => setReleasing(false));
 	};
@@ -385,12 +387,12 @@ function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, o
 	const [startProblem, setStartProblem] = useState<{ reason: string; waitForRoom: boolean }>();
 	const start = () => {
 		setStarting(true);
-		const releasedBefore = released.current;
+		const stillHeld = releases.heldSince(device.platform);
 		void openSessionDevice(config, sessionID, { deviceId: device.id, platform: device.platform })
 			.then((opened) => {
 				setStartProblem(undefined);
 				// Released while this start was on its way: the device stays given back.
-				if (opened && released.current === releasedBefore) onOpened(opened);
+				if (opened && stillHeld()) onOpened(opened);
 			})
 			.catch((cause) => setStartProblem({ reason: userFacingError(cause), waitForRoom: cause instanceof ApiError && cause.code === "NO_DEVICE_ROOM" }))
 			.finally(() => setStarting(false));
