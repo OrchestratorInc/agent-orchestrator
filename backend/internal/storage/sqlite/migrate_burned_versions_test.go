@@ -310,6 +310,7 @@ var shippedMigrations = map[int64]string{
 	20261128072745042: "20261128072745042_conversation_turn_lineage_indexes.sql",
 	20261128100000000: "20261128100000000_chat_attachment_leases.sql",
 	20261128110000000: "20261128110000000_agent_limit_reading_org.sql",
+	20261125054218673: "20261125054218673_task_preparation_skipped_children.sql",
 	20261128170539000: "20261128170539000_pr_review_thread_side.sql",
 	20261129095254135: "20261129095254135_session_provision_error_id.sql",
 	20261130123509238: "20261130123509238_allow_agy_limit_readings.sql",
@@ -355,7 +356,10 @@ func burnedVersion(v int64) bool {
 		// 20261101115405806 was the turn lineage indexes' draft number, and
 		// 20261126084920915 its number before main's 20261126154409684 landed
 		// below it.
-		v == 20261101115405806 || v == 20261126084920915
+		v == 20261101115405806 || v == 20261126084920915 ||
+		// 20261124032142084 was the task-preparation skipped-children draft
+		// number before its migration moved above main's latest version.
+		v == 20261124032142084
 }
 
 // TestMigrationVersionLedger enforces the append-only migration ledger: every

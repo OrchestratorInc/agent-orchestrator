@@ -131,7 +131,11 @@ func TestTimestampRepairTriggerInventory(t *testing.T) {
 	// fire on any bot_repos write, but bot rows only ever hold canonical
 	// timestamps (they postdate the legacy encodings), so repair has nothing
 	// to rewrite there; a stray event would only be a harmless invalidation.
-	const reviewed = "cd8bbb52047b1fcd50a2825954bcf28f2982851348858ed7ceb6a0095e238333"
+	// clear_promoted_preparation_skips is AFTER UPDATE OF is_task_preparation with a
+	// WHEN that needs it to go from 1 to 0. Timestamp repair rewrites no such
+	// column and changes no flag, so the trigger cannot fire and the record of
+	// deliberately skipped children survives a repair.
+	const reviewed = "72cb575774f432c3e3f1b011fc95b0a345c3c56bf141b6c5df1c4de37a660927"
 	if got := fmt.Sprintf("%x", hash.Sum(nil)); got != reviewed {
 		t.Fatalf("timestamp trigger inventory changed; review preservation logic before updating fingerprint: %s", got)
 	}
