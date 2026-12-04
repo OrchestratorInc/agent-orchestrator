@@ -928,9 +928,11 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 			c.reportHookFailure(agent, event, sessionID, fmt.Errorf("read stdin: %w", err))
 		}
 	}
-	if ctx.Err() != nil {
+	select {
+	case <-ctx.Done():
 		// The hook deadline passed while reading stdin: nothing can be delivered in time.
 		return nil
+	default:
 	}
 	if agent == string(domain.HarnessOpenInterpreter) && !openinterpreter.IsRootHook(payload) {
 		return nil
@@ -1182,9 +1184,11 @@ func (c *commandContext) runReviewHook(ctx context.Context, agent, event, review
 			c.reportHookFailure(agent, event, reviewSessionID, fmt.Errorf("read stdin: %w", err))
 		}
 	}
-	if ctx.Err() != nil {
+	select {
+	case <-ctx.Done():
 		// The hook deadline passed while reading stdin: nothing can be delivered in time.
 		return nil
+	default:
 	}
 	if domain.AgentHarness(agent) == domain.HarnessClaudeCode && event == "permission-request" {
 		// Answered here, so the reviewer never parks in blocked (#4810).
