@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -121,6 +122,14 @@ func TestStrictCallsNeedAPlatformAndViewersGetTheNewest(t *testing.T) {
 	}
 	stop := svc.Watch("s-1", "")
 	stop()
+
+	// A viewer from before two devices releases the one it shows, the newest.
+	if err := svc.Close(AsViewer(ctx), "s-1", "", false); err != nil {
+		t.Fatalf("viewer close without a platform: %v", err)
+	}
+	if got := leaseIDs(svc.Leases("s-1")); len(got) != 1 || !strings.HasPrefix(got[0], "ios=") {
+		t.Fatalf("leases after a viewer's close = %v, want only the ios one", got)
+	}
 }
 
 // The session-wide agent command runs the only device's command, and is
