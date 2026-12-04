@@ -1022,7 +1022,10 @@ type taskSession struct {
 	IsTerminated   bool      `json:"isTerminated"`
 	ProvisionState string    `json:"provisionState"`
 	ProvisionError string    `json:"provisionError"`
-	Activity       struct {
+	// Status is the daemon's derived status; "no_signal" marks a terminal
+	// session whose agent has reported no activity since it started.
+	Status   string `json:"status"`
+	Activity struct {
 		State          string    `json:"state"`
 		LastActivityAt time.Time `json:"lastActivityAt"`
 	} `json:"activity"`
@@ -1911,6 +1914,9 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) (obs taskOb
 	} else {
 		eval = evaluateTaskTurn(sess, conv, id.turn, id.latest)
 	}
+	if conv == nil && sess.Status == "no_signal" && (eval.status == taskStatusStarting || eval.status == taskStatusRunning) {
+		eval = noSignalTask(sess, eval)
+	}
 	res := taskResult{
 		Status:     eval.status,
 		TaskID:     id.String(),
@@ -2488,6 +2494,19 @@ func transientOnly(err error) error {
 		return err
 	}
 	return nil
+}
+
+// noSignalTask fails a terminal task whose agent has reported no activity
+// since it started (the session's no_signal status, as `ao session wait`
+// reads it): its activity will never say when the task finishes, so waiting
+// on it would only run into the timeout. The agent may still have read the
+// brief, so the fix is to look, not to resend.
+func noSignalTask(sess taskSession, eval taskEvaluation) taskEvaluation {
+	eval.status = taskStatusFailed
+	eval.reason = fmt.Sprintf("the agent in %s has reported no activity since it started, so the daemon cannot tell when it finishes", sess.ID)
+	eval.fix = fmt.Sprintf("check the session with `ao session get %s` or open it in the Orchestrator app; it may have received the task, so do not start it again before checking", sess.ID)
+	eval.phase = ""
+	return eval
 }
 
 // terminalTaskUnconfirmed is a terminal task whose brief has no recorded turn

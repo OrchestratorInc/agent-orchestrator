@@ -83,6 +83,10 @@ that it finished: they return once its turn has run for 5 seconds. An approval
 the agent asks for after that is not seen by that call. To wait until the agent
 is done, add `--until done` (see below) instead of polling `ao task status`.
 
+`ao task wait` follows a task: a brief and the workers it starts. To wait on
+sessions you spawned yourself, or for the reply to an `ao send`, use
+[`ao session wait`](session.md#ao-session-wait) or `ao send --wait`.
+
 ## Waiting until the agent is done (`--until done`)
 
 `ao task wait <task-id> --until done` and `ao task start ... --wait --until done`
@@ -94,7 +98,7 @@ naming that task, until the task ends. Exit codes in this mode:
 | Code | Meaning |
 |---|---|
 | `0` | `done`. The agent's final reply is printed after the status lines (`reply:`, or `reply: (the agent wrote no reply text)`), and `--json` sets `reply`. |
-| `1` | `failed`, including an orchestrator task whose only unfinished workers no longer exist (deleted sessions). |
+| `1` | `failed`, including an orchestrator task whose only unfinished workers no longer exist (deleted sessions), and a terminal session (the task's own or a worker's) whose agent has reported no activity since it started (`no_signal`, as in `ao session wait`): its activity will never show the task finishing, so check the session `fix` names instead of waiting again. |
 | `2` | Usage error (an unknown `--until` value, or `--until` on `start` without `--wait`). |
 | `3` | `needs_input`. When the agent (or one of its workers, or the orchestrator answering their reports) waits for an answer or approval, answer in the session `fix` names, then run the same `ao task wait <task-id> --until done` again. When the task's own terminal turn stopped without replying or recorded no turn, waiting again cannot confirm it: check the session `fix` names and judge its work there. When a tracked worker stopped without replying, follow that worker's recovery in `fix`, then keep waiting on the task. Never start the task again. |
 | `4` | The wait ended while the task was still `queued`, `starting` or `running` (timeout), or it was interrupted. The task is still in progress: do not start it again; run `ao task wait <task-id> --until done` again. |

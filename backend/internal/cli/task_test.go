@@ -2662,3 +2662,30 @@ func TestTaskStartRejectsBothRoutes(t *testing.T) {
 		t.Fatalf("exit = %d (%v), want 2", got, err)
 	}
 }
+
+// A terminal agent that has reported no activity since it started (the
+// session's no_signal status) fails the task at once, as `ao session wait`
+// does, instead of reading as starting until the wait times out.
+func TestTaskNoSignalTerminalSessionFailsAtOnce(t *testing.T) {
+	d := newTaskDaemon(t)
+	d.set("GET /api/v1/sessions/repo-1", 200, `{"session":{"id":"repo-1","harness":"codex","mode":"tui","provisionState":"ready","status":"no_signal","activity":{"state":"idle"}}}`)
+
+	for _, args := range [][]string{{"task", "status", "repo-1", "--json"}, {"task", "wait", "repo-1", "--json"}} {
+		out, _, err := executeCLI(t, fakeClockDeps(), args...)
+		if got := ExitCode(err); got != 1 {
+			t.Fatalf("%v: exit = %d (%v), want 1", args, got, err)
+		}
+		res := decodeTaskResult(t, out)
+		if res["status"] != "failed" || !strings.Contains(res["reason"].(string), "has reported no activity since it started") ||
+			!strings.Contains(res["fix"].(string), "ao session get repo-1") || !strings.Contains(res["fix"].(string), "do not start it again") {
+			t.Fatalf("%v: result = %v", args, res)
+		}
+	}
+
+	// Without no_signal the same idle terminal still reads as not started.
+	d.set("GET /api/v1/sessions/repo-1", 200, `{"session":{"id":"repo-1","harness":"codex","mode":"tui","provisionState":"ready","status":"idle","activity":{"state":"idle"}}}`)
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "status", "repo-1", "--json")
+	if err != nil || decodeTaskResult(t, out)["status"] == "failed" {
+		t.Fatalf("idle: err = %v, out = %s", err, out)
+	}
+}
