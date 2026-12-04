@@ -173,13 +173,13 @@ func automationServer(t *testing.T, status int, response string) (*httptest.Serv
 // The CLI must remain a thin HTTP client and preserve camel-case wire fields.
 func TestAutomationCreatePostsDaemonContract(t *testing.T) {
 	cfg := setConfigEnv(t)
-	server, capture := automationServer(t, http.StatusCreated, `{"automation":{"id":"automation-1","displayName":"Morning","nextRunAt":"2026-08-26T03:30:00Z"}}`)
+	server, capture := automationServer(t, http.StatusCreated, `{"automation":{"id":"automation-1","displayName":"Morning","enabled":true,"nextRunAt":"2026-08-26T03:30:00Z"}}`)
 	writeRunFileFor(t, cfg, server)
 	out, stderr, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }, Now: func() time.Time { return time.Now() }}, "automation", "create", "--project", "demo", "--name", "Morning", "--prompt", "Review", "--cron", "0 9 * * *", "--timezone", "Asia/Calcutta")
 	if err != nil {
 		t.Fatalf("create: %v stderr=%s", err, stderr)
 	}
-	if capture.method != http.MethodPost || capture.path != "/api/v1/automations" || !strings.Contains(out, "automation-1") {
+	if capture.method != http.MethodPost || capture.path != "/api/v1/automations" || out != "created automation automation-1 (Morning), next run "+time.Date(2026, 8, 26, 3, 30, 0, 0, time.UTC).Local().Format(time.RFC3339)+"\n" {
 		t.Fatalf("request=%s %s output=%s", capture.method, capture.path, out)
 	}
 	var body map[string]any
@@ -188,6 +188,27 @@ func TestAutomationCreatePostsDaemonContract(t *testing.T) {
 	}
 	if body["projectId"] != "demo" || body["displayName"] != "Morning" || body["cron"] != "0 9 * * *" {
 		t.Fatalf("body=%s", capture.body)
+	}
+}
+
+func TestAutomationCreateDisabledShowsPaused(t *testing.T) {
+	cfg := setConfigEnv(t)
+	next := time.Date(2026, time.August, 26, 3, 30, 0, 0, time.UTC)
+	server, _ := automationServer(t, http.StatusCreated, `{"automation":{"id":"automation-1","displayName":"Morning","enabled":false,"nextRunAt":"2026-08-26T03:30:00Z"}}`)
+	writeRunFileFor(t, cfg, server)
+	deps := Deps{ProcessAlive: func(int) bool { return true }}
+	args := []string{"automation", "create", "--project", "demo", "--name", "Morning", "--prompt", "Review", "--cron", "0 9 * * *", "--timezone", "UTC", "--disabled"}
+	out, stderr, err := executeCLI(t, deps, args...)
+	if err != nil || out != "created automation automation-1 (Morning), Paused\n" {
+		t.Fatalf("create output=%q, stderr=%q, err=%v", out, stderr, err)
+	}
+	out, stderr, err = executeCLI(t, deps, append(args, "--json")...)
+	if err != nil {
+		t.Fatalf("create --json: %v stderr=%s", err, stderr)
+	}
+	var response automationEnvelopeDTO
+	if err := json.Unmarshal([]byte(out), &response); err != nil || response.Automation.Enabled || !response.Automation.NextRunAt.Equal(next) {
+		t.Fatalf("create --json output=%q, decode err=%v", out, err)
 	}
 }
 
