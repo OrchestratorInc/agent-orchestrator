@@ -3985,13 +3985,13 @@ export function SettingsSidebarNav({ layer }: { layer: NonNullable<ReturnType<ty
 
 	const trimmed = query.trim();
 	const searchResults = useMemo(() => {
-		if (!trimmed) return [];
-		const visibleIds = new Set(layer.navItems.map((item) => item.id));
+		if (!trimmed || layer.cueBusy) return [];
+		const visibleIds = new Set(layer.navItems.filter((item) => !item.disabled).map((item) => item.id));
 		const commands = buildSettingsCommands(t, { developerMode, diagnostics, mac: isMac, windows: isWindows }).filter(
 			(item) => item.action?.kind === "open-settings-section" && visibleIds.has(item.action.section),
 		);
 		return filterCommands(commands, trimmed).slice(0, 12);
-	}, [developerMode, diagnostics, layer.navItems, t, trimmed]);
+	}, [developerMode, diagnostics, layer.cueBusy, layer.navItems, t, trimmed]);
 
 	const groups: Array<{ label?: string; items: typeof layer.navItems }> = [];
 	for (const item of layer.navItems) {
@@ -4013,6 +4013,7 @@ export function SettingsSidebarNav({ layer }: { layer: NonNullable<ReturnType<ty
 						value={query}
 						onChange={(event) => setQuery(event.target.value)}
 						onKeyDown={(event) => {
+							if (event.nativeEvent.isComposing) return;
 							if (event.key === "Escape" && query) {
 								event.preventDefault();
 								event.stopPropagation();
@@ -4036,31 +4037,36 @@ export function SettingsSidebarNav({ layer }: { layer: NonNullable<ReturnType<ty
 			<SidebarGroup className="p-0">
 				<SidebarGroupContent>
 					{trimmed ? (
-						<div className="flex flex-col gap-0.5" role="listbox" aria-label={t("settings.searchPlaceholder")}>
-							{searchResults.length > 0 ? searchResults.map((item) => {
-								const action = item.action;
-								if (action?.kind !== "open-settings-section") return null;
-								const { section, focus } = action;
-								return (
-									<button
-										key={item.id}
-										type="button"
-										onClick={() => {
-											openGlobalSettings(section, focus ? { focusSetting: focus } : undefined);
-											setQuery("");
-										}}
-										className="flex w-full flex-col items-start rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-interactive-hover focus-visible:bg-interactive-hover focus-visible:outline-none"
-									>
-										<span className="w-full truncate text-sm font-medium text-foreground">{item.title}</span>
-										{item.subtitle ? (
-											<span className="w-full truncate text-xs text-muted-foreground">{item.subtitle}</span>
-										) : null}
-									</button>
-								);
-							}) : (
+						<nav aria-label={t("settings.searchPlaceholder")}>
+							{searchResults.length > 0 ? (
+								<ul className="flex flex-col gap-0.5">
+									{searchResults.map((item) => {
+										const action = item.action;
+										if (action?.kind !== "open-settings-section") return null;
+										const { section, focus } = action;
+										return (
+											<li key={item.id}>
+												<button
+													type="button"
+													onClick={() => {
+														openGlobalSettings(section, focus ? { focusSetting: focus } : undefined);
+														setQuery("");
+													}}
+													className="flex w-full flex-col items-start rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-interactive-hover focus-visible:bg-interactive-hover focus-visible:outline-none"
+												>
+													<span className="w-full truncate text-sm font-medium text-foreground">{item.title}</span>
+													{item.subtitle ? (
+														<span className="w-full truncate text-xs text-muted-foreground">{item.subtitle}</span>
+													) : null}
+												</button>
+											</li>
+										);
+									})}
+								</ul>
+							) : (
 								<p className="px-2.5 py-3 text-xs text-muted-foreground">{t("settings.searchEmpty")}</p>
 							)}
-						</div>
+						</nav>
 					) : (
 						<nav aria-label={t("settings.navSectionsAria")} className="flex flex-col gap-4 group-data-[collapsible=icon]:gap-2">
 							{groups.map((group, index) => (

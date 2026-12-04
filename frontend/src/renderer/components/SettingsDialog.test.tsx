@@ -471,6 +471,11 @@ describe("SettingsDialog", () => {
 
 		const search = screen.getByRole("searchbox", { name: "Search settings" });
 		await userEvent.type(search, "dark mode");
+		// IME composition Enter must not navigate or clear the search.
+		fireEvent.keyDown(search, { key: "Enter", isComposing: true });
+		expect(screen.getByTestId("global-settings-section")).toHaveTextContent("experimental");
+		expect(search).toHaveValue("dark mode");
+
 		await userEvent.click(await screen.findByRole("button", { name: /Theme/ }));
 		expect(await screen.findByTestId("global-settings-section")).toHaveTextContent("appearance");
 		expect(search).toHaveValue("");
