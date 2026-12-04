@@ -1991,12 +1991,14 @@ func (s *Service) awake(ctx context.Context, id domain.SessionID, platform ports
 }
 
 // Close releases the session's device of platform (its only one when none is
-// named), optionally shutting it down. One this service booted that is left
+// named), optionally shutting it down. With two held and none named, an agent
+// must say which; a viewer (AsViewer) releases the most recently opened one,
+// the device a viewer from before two devices shows. One this service booted that is left
 // running is powered off when the session ends, unless another session took
 // it meanwhile.
 func (s *Service) Close(ctx context.Context, id domain.SessionID, platform ports.DevicePlatform, shutdown bool) error {
 	s.mu.Lock()
-	sl, err := s.slotLocked(id, platform, true)
+	sl, err := s.slotLocked(id, platform, !IsViewer(ctx))
 	if err != nil {
 		s.mu.Unlock()
 		return err

@@ -271,7 +271,7 @@ func (c *DevicesController) closeDevice(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	if err := c.Svc.Close(r.Context(), id, platform, in.Shutdown); err != nil {
+	if err := c.Svc.Close(deviceUse(r), id, platform, in.Shutdown); err != nil {
 		envelope.WriteError(w, r, err)
 		return
 	}
