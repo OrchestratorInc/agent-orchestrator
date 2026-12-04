@@ -85,7 +85,9 @@ func TestForgetAttention(t *testing.T) {
 	}
 }
 
-// A phone or an agent must not be able to keep the person's phone quiet.
+// Callers that never report attention are turned away, so none does by
+// mistake. The shared password and account token are accepted whoever holds
+// them (see fromDesktop), and are covered by TestReportAttentionFromDesktops.
 func TestAttentionRefusesPhonesAndAgents(t *testing.T) {
 	cases := map[string]struct {
 		credential requestscope.Credential

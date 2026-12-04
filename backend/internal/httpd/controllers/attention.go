@@ -34,10 +34,18 @@ func (c *AttentionController) Register(r chi.Router) {
 	r.Delete("/attention/{clientId}", c.forget)
 }
 
-// fromDesktop reports whether a request may speak for the person at a desktop:
-// the desktop on this machine (loopback) or one signed in to a remote host
-// (password or account). A phone, an agent or a pairing code may not, or it
-// could keep the person's phone quiet.
+// fromDesktop reports whether a request comes with a credential a desktop uses:
+// loopback (the desktop on this machine) or the connection password or account
+// token (a desktop signed in to a remote host). It turns away the callers that
+// never report attention, so none does by mistake: a phone's device token, an
+// agent's token or CLI, and a pairing code.
+//
+// It is not a boundary between a desktop and a phone. The password and the
+// account token are one shared secret per host, and a paired phone can hold
+// either (it can exchange its device token for the account token), so a request
+// cannot tell which kind of client sent it. Holding either already gives full
+// control of the host, including stopping pushes outright through
+// /push/devices and /push/pairings, so accepting them here adds nothing.
 func fromDesktop(r *http.Request) bool {
 	if fromAgent(r) {
 		return false
