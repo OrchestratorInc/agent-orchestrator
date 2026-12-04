@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
@@ -727,9 +728,19 @@ func (d *Driver) logStartStage(cfg LaunchConfig, stage string, started time.Time
 
 // startStageError renders a start failure for the daemon log. Launch errors
 // can echo provider output, so configured env values and credential-shaped
-// text are removed first.
+// text are removed first. A long error is cut at a rune boundary so the
+// result, ellipsis included, stays within maxStartStageErrorBytes.
 func startStageError(err error, env map[string]string) string {
-	return lifecyclelog.Scrub(agentlaunch.RedactValues(err.Error(), env), "", maxStartStageErrorBytes)
+	text := lifecyclelog.Scrub(agentlaunch.RedactValues(err.Error(), env), "", 0)
+	if len(text) <= maxStartStageErrorBytes {
+		return text
+	}
+	const ellipsis = "…"
+	cut := maxStartStageErrorBytes - len(ellipsis)
+	for cut > 0 && !utf8.RuneStart(text[cut]) {
+		cut--
+	}
+	return text[:cut] + ellipsis
 }
 
 // Reconnect attaches to a surviving provider without launching a replacement.

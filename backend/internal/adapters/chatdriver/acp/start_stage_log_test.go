@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -94,6 +95,25 @@ func TestLogStartStageClassifiesAndRedactsErrors(t *testing.T) {
 			assertLineHas(t, line, tt.want...)
 			assertLineLacks(t, line, tt.unwant...)
 		})
+	}
+}
+
+func TestStartStageErrorStaysWithinBoundAtRuneBoundary(t *testing.T) {
+	if got := startStageError(errors.New("short failure"), nil); got != "short failure" {
+		t.Fatalf("short error changed: %q", got)
+	}
+	// Each prefix shifts the cut to a different byte of a three-byte rune.
+	for _, prefix := range []string{"", "a", "ab"} {
+		got := startStageError(errors.New(prefix+strings.Repeat("€", 400)), nil)
+		if len(got) > maxStartStageErrorBytes {
+			t.Errorf("prefix %q: %d bytes, want at most %d", prefix, len(got), maxStartStageErrorBytes)
+		}
+		if !utf8.ValidString(got) {
+			t.Errorf("prefix %q: truncated error is not valid UTF-8", prefix)
+		}
+		if !strings.HasSuffix(got, "…") {
+			t.Errorf("prefix %q: truncated error lacks the ellipsis", prefix)
+		}
 	}
 }
 
