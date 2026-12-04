@@ -394,4 +394,14 @@ func TestInstallManaged_RefreshesItsOwnCopyAndKeepsAForeignOne(t *testing.T) {
 	if body, _ := os.ReadFile(mine); string(body) != "mine" {
 		t.Fatalf("foreign SKILL.md = %q, want it untouched", body)
 	}
+
+	if err := os.RemoveAll(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(path, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InstallManaged(skills); err == nil {
+		t.Fatal("install replaced a using-ao folder the user made after removing ours")
+	}
 }

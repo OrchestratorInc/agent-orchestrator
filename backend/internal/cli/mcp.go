@@ -26,6 +26,9 @@ make a token with "ao token create" and pass it as AO_TOKEN:
   claude mcp add orchestrator -e AO_TOKEN=aoa_... -- ao mcp
   codex mcp add orchestrator --env AO_TOKEN=aoa_... -- ao mcp
 
+An agent started inside an Orchestrator session acts as that session, and
+AO_TOKEN is not used.
+
 The tools reach the Orchestrator on this machine, which must be running.
 "ao skills install" gives the same agent the guide to the ao commands.`,
 		Args: noArgs,

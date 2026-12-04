@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -29,7 +30,7 @@ that this command did not write is never replaced.`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			dirs := []string{dir}
-			if dir == "" {
+			if !cmd.Flags().Changed("dir") {
 				home, err := os.UserHomeDir()
 				if err != nil {
 					return err
@@ -37,7 +38,11 @@ that this command did not write is never replaced.`,
 				dirs = []string{filepath.Join(home, ".agents", "skills")}
 				if _, err := os.Stat(filepath.Join(home, ".claude")); err == nil {
 					dirs = append(dirs, filepath.Join(home, ".claude", "skills"))
+				} else if !errors.Is(err, os.ErrNotExist) {
+					return err
 				}
+			} else if dir == "" {
+				return usageError{errors.New("usage: --dir needs a folder")}
 			}
 			for _, d := range dirs {
 				path, err := skillassets.InstallManaged(d)

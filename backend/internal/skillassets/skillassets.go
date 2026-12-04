@@ -60,7 +60,7 @@ func Materialize(destDir string) error {
 }
 
 const (
-	managedMarkerFile = ".using-ao.ao-managed"
+	managedMarkerFile = ".ao-managed"
 	managedSentinel   = "agent-orchestrator: managed using-ao skill"
 )
 
@@ -69,7 +69,7 @@ const (
 // InstallManaged wrote there.
 func InstallManaged(skillsDir string) (string, error) {
 	skillDir := filepath.Join(skillsDir, SkillName)
-	marker := filepath.Join(skillsDir, managedMarkerFile)
+	marker := filepath.Join(skillDir, managedMarkerFile)
 	if info, err := os.Lstat(skillDir); err == nil {
 		owned, _ := os.ReadFile(marker)
 		if !info.IsDir() || !strings.Contains(string(owned), managedSentinel) {
@@ -78,13 +78,13 @@ func InstallManaged(skillsDir string) (string, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", fmt.Errorf("stat skill dir: %w", err)
 	}
-	if err := os.MkdirAll(skillsDir, 0o750); err != nil {
-		return "", fmt.Errorf("create skills dir: %w", err)
+	if err := Materialize(skillDir); err != nil {
+		return "", err
 	}
 	if err := os.WriteFile(marker, []byte(managedSentinel+"\n"), 0o600); err != nil {
 		return "", fmt.Errorf("write skill marker: %w", err)
 	}
-	return skillDir, Materialize(skillDir)
+	return skillDir, nil
 }
 
 func materialize(name, destDir string) error {

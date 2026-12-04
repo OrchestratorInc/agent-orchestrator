@@ -51,6 +51,9 @@ func TestSkillsInstallDirWritesOnlyThere(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(want, "SKILL.md")); err != nil {
 		t.Fatalf("skill missing: %v", err)
 	}
+	if _, _, err := executeCLI(t, Deps{}, "skills", "install", "--dir", ""); err == nil {
+		t.Fatal("an empty --dir was accepted")
+	}
 	if _, err := os.Stat(filepath.Join(home, ".agents")); err == nil {
 		t.Fatal("--dir also wrote the default folder")
 	}
