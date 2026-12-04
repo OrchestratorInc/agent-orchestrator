@@ -23,10 +23,12 @@ import type { Theme } from "../../../lib/theme";
 import { useTheme, useThemedStyles } from "../../../lib/ThemeProvider";
 import { useOrchestratorLauncher } from "../../../lib/useOrchestratorLauncher";
 import { useRefreshActions } from "../../../lib/useRefreshActions";
-import { useBoardFailure } from "../../../lib/useBoardFailure";
+import { useBoardFailure, useBoardFailureKind } from "../../../lib/useBoardFailure";
+import { useErrorShown } from "../../../lib/telemetry/useErrorShown";
 import { TabPageScroll } from "../../../lib/TabPageScroll";
 import { space } from "../../../lib/tokens";
 import { Button, EmptyState } from "../../../lib/ui";
+import { reachIsLoading } from "../../../lib/machineConnection";
 
 export { RouteErrorBoundary as ErrorBoundary } from "../../../lib/RouteErrorBoundary";
 
@@ -84,9 +86,9 @@ export default function ProjectsScreen() {
 	const tabBar = useTabBarFrost();
 	const listRef = useRef<FlatList<HostedProjectRow>>(null);
 	useScrollToTopOnReselect("(projects)", listRef);
-	const fleetLoading = hostStates.length ? hostStates.some((host) => host.loading) : loading;
+	const fleetLoading = hostStates.length ? hostStates.some((host) => reachIsLoading(host.reach)) : loading;
 	const fleetError = hostStates.length > 1
-		? hostStates.every((host) => host.connection === "closed" && !host.loading)
+		? hostStates.every((host) => host.reach.phase === "offline")
 		: Boolean(error);
 	const unreadCount = (hostStates.length > 1
 		? hostStates.reduce((count, host) => count + host.notificationsUnread, 0)
@@ -101,6 +103,14 @@ export default function ProjectsScreen() {
 		[cloud, hostStates],
 	);
 	const failure = useBoardFailure();
+	const failureKind = useBoardFailureKind();
+	// The same guards as the render below: nothing while unpaired or while the
+	// spinner stands in for the list.
+	const spinnerShown = (fleetLoading || cloudPending || cloudLoading) && allProjects.length === 0 && !cloudReady;
+	useErrorShown(unpaired || spinnerShown || rows.length > 0 ? null
+		: cloudFailed ? "cloud_unavailable"
+			: fleetError && !cloud ? (hostStates.length > 1 ? "unreachable" : failureKind)
+				: null);
 
 	const openProject = (row: OrchestratorProjectRow) => {
 		const hostId = "hostId" in row.project && typeof row.project.hostId === "string" ? row.project.hostId : undefined;

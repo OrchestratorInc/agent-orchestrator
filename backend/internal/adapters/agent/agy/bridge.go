@@ -15,12 +15,21 @@ const (
 	CLIStorageDir = "antigravity-cli"
 )
 
+// GeminiHomeEnv names agy's folder in a launch's environment. agy itself
+// reads its folder only from its flag, so AO passes this variable as that flag
+// (GeminiDirFlag, or `agy acp --gemini-dir`).
+const GeminiHomeEnv = "GEMINI_HOME"
+
+// FileTokenEnv makes agy keep its sign-in in a file of its folder instead of
+// the OS keyring, so each folder can hold a sign-in of its own.
+const FileTokenEnv = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE" //nolint:gosec // a variable name, not a credential
+
 // GeminiHome resolves Antigravity's storage directory (~/.gemini or $GEMINI_HOME).
 func GeminiHome(env map[string]string) (string, error) {
-	if dir := strings.TrimSpace(env["GEMINI_HOME"]); dir != "" {
+	if dir := strings.TrimSpace(env[GeminiHomeEnv]); dir != "" {
 		return dir, nil
 	}
-	if dir := strings.TrimSpace(os.Getenv("GEMINI_HOME")); dir != "" {
+	if dir := strings.TrimSpace(os.Getenv(GeminiHomeEnv)); dir != "" {
 		return dir, nil
 	}
 	home, err := os.UserHomeDir()

@@ -15,16 +15,17 @@
  * A long plan scrolls inside a fixed window that follows the step being worked on,
  * fading at whichever edge has more to show. Once every step is done the list folds
  * to its header — the count already says how it went — and opens again if the agent
- * re-plans.
+ * re-plans, unless the reader folded or opened it themselves: their choice sticks.
  */
 
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { ChevronDown, ListChecks } from "@/components/app-icons";
+import { ChevronDown } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
 import { Pressable } from "../ui/pressable";
 import type { ConversationPlan, PlanStepStatus } from "../../types/conversation";
 import { syncEdgeFade as syncViewportEdgeFade } from "../../hooks/useEdgeFade";
+import { EASE_OUT, MOTION_S, SHELL_SPRING } from "@/lib/motion";
 
 const STEP_LABEL: Record<PlanStepStatus, string> = {
 	pending: "not started",
@@ -32,30 +33,58 @@ const STEP_LABEL: Record<PlanStepStatus, string> = {
 	completed: "done",
 };
 
+/**
+ * What the reader chose for each plan, by the turn it belongs to. A plan unmounts
+ * when its turn scrolls out of the rendered window or the transcript regroups, and
+ * a reader who folded it must not find it open again when it comes back.
+ */
+const chosenOpen = new Map<string, boolean>();
+const CHOSEN_LIMIT = 500;
+
+function rememberChoice(key: string | undefined, open: boolean) {
+	if (!key) return;
+	chosenOpen.delete(key);
+	chosenOpen.set(key, open);
+	if (chosenOpen.size > CHOSEN_LIMIT) chosenOpen.delete(chosenOpen.keys().next().value!);
+}
+
+/** Opens and folds the body. A spring, so a click mid-fold turns it round instead of restarting it. */
+const BODY_SPRING = { type: "spring", ...SHELL_SPRING } as const;
+
 export const TurnPlan = memo(function TurnPlan({
 	plan,
 	live,
+	stateKey,
 }: {
 	plan: ConversationPlan;
 	/** The turn is still running, so the plan can still change. */
 	live?: boolean;
+	/** Keeps the reader's open or folded choice across remounts, such as the turn's id. */
+	stateKey?: string;
 }) {
 	const reducedMotion = useReducedMotion();
 	const done = plan.steps.filter((step) => step.status === "completed").length;
 	const allDone = plan.steps.length > 0 && done === plan.steps.length;
-	const [expanded, setExpanded] = useState(() => !allDone);
+	const [expanded, setExpanded] = useState(() => (stateKey ? chosenOpen.get(stateKey) : undefined) ?? !allDone);
 	const wasAllDone = useRef(allDone);
 	const viewportRef = useRef<HTMLDivElement>(null);
 	const followed = useRef(false);
 	const activeStep = activeStepIndex(plan);
 
 	// Fold when the last step is ticked, open again if the agent re-plans. Only on
-	// the change, so a reader who reopens a finished plan keeps it open.
+	// the change, and never over the reader's own choice: a plan they folded stays
+	// folded however the agent revises it, and one they opened stays open.
 	useEffect(() => {
 		if (wasAllDone.current === allDone) return;
 		wasAllDone.current = allDone;
+		if (stateKey && chosenOpen.has(stateKey)) return;
 		setExpanded(!allDone);
-	}, [allDone]);
+	}, [allDone, stateKey]);
+
+	const toggle = useCallback(() => {
+		rememberChoice(stateKey, !expanded);
+		setExpanded(!expanded);
+	}, [expanded, stateKey]);
 
 	const syncEdgeFade = useCallback(() => {
 		if (viewportRef.current) syncViewportEdgeFade(viewportRef.current);
@@ -109,25 +138,25 @@ export const TurnPlan = memo(function TurnPlan({
 		>
 			{/* The whole header is the toggle, so the target is the row rather than an icon. */}
 			<Pressable
-				onClick={() => setExpanded((open) => !open)}
+				onClick={toggle}
 				aria-expanded={expanded}
 				aria-label={expanded ? "Collapse plan" : "Expand plan"}
-				className="group/plan flex h-11 w-full items-center gap-2.5 px-3.5"
+				className="group/plan flex h-10 w-full items-center gap-2.5 px-3"
 			>
-				<PlanMark done={allDone} />
+				<PlanProgress done={done} total={total} />
 				<span className="shrink-0 text-sm font-medium text-foreground">Plan</span>
-				<span className="min-w-0 flex-1 truncate text-sm text-muted-foreground" title={currentStep}>
+				<span className="min-w-0 flex-1 truncate text-left text-sm text-muted-foreground" title={currentStep}>
 					{currentStep}
 				</span>
-				{/* Tabular so the count does not jitter the header as it climbs. The tick
-				    already says the plan is done, so the count stays neutral. */}
-				<span className="shrink-0 text-xs font-medium tabular-nums text-muted-foreground">
+				{/* Tabular so the count does not jitter the header as it climbs. The ring
+				    already says how far along it is, so the count stays quiet. */}
+				<span className="shrink-0 text-xs tabular-nums text-muted-foreground">
 					{done}/{total}
 				</span>
 				<ChevronDown
 					aria-hidden="true"
 					className={cn(
-						"size-4 shrink-0 text-muted-foreground/50 transition-[transform,color] duration-200 group-hover/plan:text-foreground motion-reduce:transition-none",
+						"size-3.5 shrink-0 text-muted-foreground/60 transition-[transform,color] duration-moderate ease-out group-hover/plan:text-foreground motion-reduce:transition-none",
 						expanded && "rotate-180",
 					)}
 				/>
@@ -140,39 +169,44 @@ export const TurnPlan = memo(function TurnPlan({
 						initial={{ height: 0, opacity: 0 }}
 						animate={{ height: "auto", opacity: 1 }}
 						exit={{ height: 0, opacity: 0 }}
-						transition={{ duration: reducedMotion ? 0 : 0.2, ease: [0.22, 1, 0.36, 1] }}
+						transition={
+							reducedMotion
+								? { duration: 0 }
+								: { height: BODY_SPRING, opacity: { duration: MOTION_S.fast, ease: EASE_OUT } }
+						}
 						className="overflow-hidden"
 					>
 						{plan.explanation ? (
-							<p className="px-3.5 pb-1.5 text-xs leading-relaxed text-muted-foreground">
-								{plan.explanation}
-							</p>
+							// The same row as a step, with an empty mark slot, so the note lines up
+							// with the step text and the header label by construction.
+							<div className="flex gap-2.5 px-3 pb-1.5">
+								<span aria-hidden="true" className="w-4 shrink-0" />
+								<p className="min-w-0 flex-1 text-xs leading-relaxed text-muted-foreground">{plan.explanation}</p>
+							</div>
 						) : null}
 
 						<div
 							ref={viewportRef}
 							onScroll={syncEdgeFade}
-							className="edge-fade scrollbar-none relative max-h-60 overflow-y-auto"
+							className="edge-fade scrollbar-none relative max-h-72 overflow-y-auto"
 						>
 							{/* A real list, so a screen reader hears "list, 5 items" and the status of each
 							    step is spoken rather than left to a colour. */}
-							<ol className="flex flex-col px-3.5 pb-2.5">
+							<ol className="flex flex-col px-3 pb-2.5">
 								{plan.steps.map((step, index) => (
 									<li
 										key={`${index}-${step.text}`}
 										data-plan-step={index}
-										className="flex items-start gap-2.5 py-1"
+										className="flex items-start gap-2.5 py-0.5"
 										aria-label={`${step.text} — ${STEP_LABEL[step.status]}`}
 									>
 										<StepMark status={step.status} live={Boolean(live)} />
-										{/* The strike is always there and only its colour changes, so a step
-										    being ticked off fades its line in, even across a wrapped line. */}
+										{/* Only the tone changes as a step moves on, so a row being ticked
+										    off never re-wraps or moves the rows under it. */}
 										<span
 											className={cn(
-												"min-w-0 flex-1 text-sm leading-6 line-through transition-[color,text-decoration-color] duration-300 motion-reduce:transition-none",
-												step.status === "completed"
-													? "text-muted-foreground/60 decoration-muted-foreground/50"
-													: "decoration-transparent",
+												"min-w-0 flex-1 text-sm leading-5 transition-colors duration-slow ease-out motion-reduce:transition-none",
+												step.status === "completed" && "text-muted-foreground/55",
 												step.status === "in_progress" && "text-foreground",
 												step.status === "pending" && "text-muted-foreground",
 											)}
@@ -190,31 +224,56 @@ export const TurnPlan = memo(function TurnPlan({
 	);
 });
 
-/** The header's mark: the list icon while there is work left, a filled tick once it is all done. */
-function PlanMark({ done }: { done: boolean }) {
+/** Arc length of the header ring (r = 6). */
+const RING = 2 * Math.PI * 6;
+
+/**
+ * The header's mark: a ring that fills as steps are done, so how far along the
+ * plan is reads at a glance, and a filled tick once it is all done.
+ */
+function PlanProgress({ done, total }: { done: number; total: number }) {
+	const allDone = total > 0 && done === total;
 	return (
-		<span aria-hidden="true" className="relative grid size-[18px] shrink-0 place-items-center">
-			<ListChecks
-				className={cn(
-					"absolute size-4 text-muted-foreground transition-[opacity,scale] duration-200 motion-reduce:transition-none",
-					done ? "scale-75 opacity-0" : "scale-100 opacity-100",
-				)}
-			/>
+		<span aria-hidden="true" className="relative grid size-4 shrink-0 place-items-center">
 			<svg
-				viewBox="0 0 18 18"
+				viewBox="0 0 16 16"
+				className={cn(
+					"absolute size-4 -rotate-90 transition-[opacity,scale] duration-moderate ease-out motion-reduce:transition-none",
+					allDone ? "scale-75 opacity-0" : "scale-100 opacity-100",
+				)}
+			>
+				<circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="1.5" className="text-muted-foreground/25" />
+				<circle
+					cx="8"
+					cy="8"
+					r="6"
+					fill="none"
+					stroke="currentColor"
+					strokeWidth="1.5"
+					strokeLinecap="round"
+					strokeDasharray={RING}
+					strokeDashoffset={RING * (1 - (total ? done / total : 0))}
+					className={cn(
+						"text-muted-foreground transition-[stroke-dashoffset,opacity] duration-slow ease-out motion-reduce:transition-none",
+						done === 0 && "opacity-0",
+					)}
+				/>
+			</svg>
+			<svg
+				viewBox="0 0 16 16"
 				className={cn(
 					// A finished plan is completed work, not an actionable success, so the
 					// tick takes the success hue at reduced strength rather than full ready green.
-					"absolute size-[18px] text-success/70 transition-[opacity,scale] duration-200 motion-reduce:transition-none",
-					done ? "scale-100 opacity-100" : "scale-75 opacity-0",
+					"absolute size-4 text-success/70 transition-[opacity,scale] duration-moderate ease-out motion-reduce:transition-none",
+					allDone ? "scale-100 opacity-100" : "scale-75 opacity-0",
 				)}
 			>
-				<circle cx="9" cy="9" r="9" fill="currentColor" />
+				<circle cx="8" cy="8" r="7" fill="currentColor" />
 				<path
-					d="M5.6 9.3 7.9 11.6 12.5 6.8"
+					d="M5 8.3 7 10.3 11.1 6"
 					fill="none"
 					stroke="currentColor"
-					strokeWidth="2"
+					strokeWidth="1.75"
 					strokeLinecap="round"
 					strokeLinejoin="round"
 					className="text-background"
@@ -232,7 +291,7 @@ function activeStepIndex(plan: ConversationPlan): number {
 	return next >= 0 ? next : plan.steps.length - 1;
 }
 
-/** The arc's fade (duration-200 on the step marks). */
+/** The arc's fade (duration-moderate on the step marks). */
 const ARC_FADE_MS = 200;
 
 /** True while `on` is, and for `ms` after it turns false. */
@@ -267,12 +326,12 @@ function useTrailing(on: boolean, ms: number): boolean {
  */
 function StepMark({ status, live }: { status: PlanStepStatus; live: boolean }) {
 	const shown = (mark: PlanStepStatus) =>
-		cn("transition-opacity duration-200 motion-reduce:transition-none", status === mark ? "opacity-100" : "opacity-0");
+		cn("transition-opacity duration-moderate ease-out motion-reduce:transition-none", status === mark ? "opacity-100" : "opacity-0");
 	const turning = useTrailing(status === "in_progress" && live, ARC_FADE_MS);
 	return (
-		<span aria-hidden="true" className="flex h-6 w-4 shrink-0 items-center justify-center">
-			<svg viewBox="0 0 16 16" className="size-4 overflow-visible">
-				{/* Not started: a dashed ring, present but quiet. */}
+		<span aria-hidden="true" className="flex h-5 w-4 shrink-0 items-center justify-center">
+			<svg viewBox="0 0 16 16" className="size-3.5 overflow-visible">
+				{/* Not started: a thin ring, present but quiet. */}
 				<circle
 					cx="8"
 					cy="8"
@@ -280,8 +339,7 @@ function StepMark({ status, live }: { status: PlanStepStatus; live: boolean }) {
 					fill="none"
 					stroke="currentColor"
 					strokeWidth="1.25"
-					strokeDasharray="2.6 2.7"
-					className={cn("text-muted-foreground/45", shown("pending"))}
+					className={cn("text-muted-foreground/40", shown("pending"))}
 				/>
 				{/* In progress: a faint ring with an arc turning round it, neutral like the
 				    chat's own Working spinner. Unfinished once the turn settles: the ring alone. */}
@@ -297,27 +355,27 @@ function StepMark({ status, live }: { status: PlanStepStatus; live: boolean }) {
 						strokeLinecap="round"
 						strokeDasharray="12 43"
 						className={cn(
-							"origin-center animate-spin transition-opacity duration-200 [transform-box:fill-box] motion-reduce:animate-none motion-reduce:transition-none",
+							"origin-center animate-spin transition-opacity duration-moderate [transform-box:fill-box] motion-reduce:animate-none motion-reduce:transition-none",
 							!live && "opacity-0",
 							!turning && "[animation-play-state:paused]",
 						)}
 						data-turning={turning ? "" : undefined}
 					/>
 				</g>
-				{/* Done: an outlined circle whose tick draws itself in as the step finishes. */}
-				<g className={cn("text-muted-foreground/70", shown("completed"))}>
-					<circle cx="8" cy="8" r="6.75" fill="none" stroke="currentColor" strokeWidth="1.25" />
+				{/* Done: a soft filled disc whose tick draws itself in as the step finishes. */}
+				<g className={shown("completed")}>
+					<circle cx="8" cy="8" r="7.5" fill="currentColor" className="text-muted-foreground/30" />
 					<path
-						d="M5.3 8.2 7.2 10.1 10.8 6.3"
+						d="M5 8.2 7.1 10.3 11 6.1"
 						pathLength={1}
 						fill="none"
 						stroke="currentColor"
-						strokeWidth="1.5"
+						strokeWidth="1.75"
 						strokeLinecap="round"
 						strokeLinejoin="round"
 						strokeDasharray={1}
 						strokeDashoffset={status === "completed" ? 0 : 1}
-						className="transition-[stroke-dashoffset] delay-75 duration-300 ease-out motion-reduce:transition-none"
+						className="text-foreground/80 transition-[stroke-dashoffset] delay-75 duration-slow ease-out motion-reduce:transition-none"
 					/>
 				</g>
 			</svg>

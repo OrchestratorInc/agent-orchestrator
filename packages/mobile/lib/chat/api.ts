@@ -1,5 +1,5 @@
 import { fetch as expoFetch } from "expo/fetch";
-import { ApiError, ATTACHMENT_REQUEST_TIMEOUT_MS, apiRequest } from "../api";
+import { ApiError, ATTACHMENT_REQUEST_TIMEOUT_MS, apiRequest, type RequestLaneOptions } from "../api";
 import { authHeaders, httpBase, type ServerConfig } from "../config";
 import { resolveDefaultChoices } from "./turnSettingsModel";
 import type {
@@ -181,7 +181,7 @@ export async function sendConversationMessage(
 		method: "POST",
 		headers: input.attachments?.length ? { "X-AO-Attachment-Upload": "1" } : undefined,
 		body: JSON.stringify(input),
-	}, input.attachments?.length ? ATTACHMENT_REQUEST_TIMEOUT_MS : undefined);
+	}, ...uploadOptions(input.attachments));
 	return (await res.json()) as SendMessageResult;
 }
 
@@ -209,14 +209,14 @@ export async function switchProviderAndSend(
 			idempotencyKey: message.clientMessageId,
 			message,
 		}),
-	}, message.attachments?.length ? ATTACHMENT_REQUEST_TIMEOUT_MS : undefined);
+	}, ...uploadOptions(message.attachments));
 	const data = (await res.json()) as { message?: SendMessageResult };
 	return data.message ?? { duplicate: true };
 }
 
 /** Starts the agent's first-run chat check early, so a switch's send does not wait on it. */
 export async function prewarmChatAgent(cfg: ServerConfig, agent: string): Promise<void> {
-	await apiRequest(cfg, `${API}/agents/${encodeURIComponent(agent)}/chat/prewarm`, { method: "POST" });
+	await apiRequest(cfg, `${API}/agents/${encodeURIComponent(agent)}/chat/prewarm`, { method: "POST" }, undefined, { priority: "background" });
 }
 
 export async function sendReviewerConversationMessage(
@@ -406,7 +406,7 @@ export async function stageConversationAttachments(
 	const res = await apiRequest(cfg, `${API}/sessions/${encodeURIComponent(sessionId)}/attachments`, {
 		method: "POST",
 		body: JSON.stringify({ attachments }),
-	}, ATTACHMENT_REQUEST_TIMEOUT_MS);
+	}, ...uploadOptions(attachments));
 	const body = (await res.json()) as { paths?: string[] };
 	return body.paths ?? [];
 }
@@ -561,6 +561,17 @@ export async function streamGlobalConversationEvents(
 	return cursor;
 }
 
+/**
+ * A message with images uploads them inside its request, for minutes on a slow
+ * link. It is counted with the long requests rather than holding a slot reads
+ * need, but goes out at once, never waiting for a Setup to end ("upload"). It
+ * gets no liveness check: on a slow uplink the images fill the link and the
+ * small identity checks answer late, which would fail a message still going up.
+ */
+function uploadOptions(attachments: readonly unknown[] | undefined): [number | undefined, RequestLaneOptions | undefined] {
+	return attachments?.length ? [ATTACHMENT_REQUEST_TIMEOUT_MS, { priority: "upload" }] : [undefined, undefined];
+}
+
 function conversationPath(sessionId: string, suffix = ""): string {
 	return `${API}/sessions/${encodeURIComponent(sessionId)}/conversation${suffix}`;
 }
@@ -570,8 +581,11 @@ function reviewConversationPath(reviewId: string, suffix = ""): string {
 }
 
 function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
-	const messages = (wire.messages ?? []).map((message) => ({ ...message, kind: "message" as const }));
-	const activities = (wire.activities ?? []).map((activity): ConversationActivity => {
+	// The wire's rows become `items`; carried along as well, every page held each
+	// row twice, and every read compared and saved both copies.
+	const { messages: wireMessages, activities: wireActivities, ...page } = wire;
+	const messages = (wireMessages ?? []).map((message) => ({ ...message, kind: "message" as const }));
+	const activities = (wireActivities ?? []).map((activity): ConversationActivity => {
 		const detail = (activity.detail ?? {}) as ActivityDetail;
 		return {
 			...activity,
@@ -583,7 +597,7 @@ function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 		};
 	});
 	return {
-		...wire,
+		...page,
 		controller: { state: wire.controller },
 		oldestSequence: wire.oldestSequence ?? wire.latestSequence + 1,
 		hasMoreBefore: Boolean(wire.hasMoreBefore),

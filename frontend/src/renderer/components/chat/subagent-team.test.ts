@@ -120,6 +120,80 @@ describe("isSubagentLaunch", () => {
 	});
 });
 
+// The shape the ACP driver records for OpenCode 2: ACP carries no tool name, so the
+// driver names the launch `subagent`, and OpenCode calls the agent type `agent`.
+describe("OpenCode 2 subagents", () => {
+	const openCodeLaunch: ConversationActivity = {
+		...launch("oc"),
+		summary: "subagent",
+		detail: {
+			providerToolName: "subagent",
+			background: true,
+			subagentType: "explore",
+			input: { agent: "explore", description: "Find tests", prompt: "Find the Go tests" },
+			output: "The subagent is working in the background (sessionID: ses_child).",
+		} as ConversationActivity["detail"],
+	};
+
+	it("groups the child's steps and hand-back under the launch", () => {
+		const read = step("read", "tool-oc", { activityKind: "mcp_tool", summary: "read" });
+		const report = handback("hb", "tool-oc", "Found 3 tests.");
+		const { items, steps } = partitionSubagentSteps([openCodeLaunch, read, report]);
+
+		expect(isSubagentLaunch(openCodeLaunch)).toBe(true);
+		expect(items).toEqual([openCodeLaunch]);
+		expect(readSubagent(openCodeLaunch, steps.get("oc") ?? [], false)).toMatchObject({
+			title: "Find tests",
+			agentType: "explore",
+			prompt: "Find the Go tests",
+			state: "done",
+			report: "Found 3 tests.",
+			steps: [read],
+		});
+	});
+
+	const handbackWith = (id: string, status: ConversationActivity["status"], message: string, sequence: number) => ({
+		...handback(id, "tool-oc", message),
+		status,
+		sequence,
+	});
+	const run = (id: string, status: ConversationActivity["status"], sequence: number) =>
+		step(id, "tool-oc", { activityKind: "mcp_tool", summary: "SubagentRun", status, sequence, detail: { providerToolName: "SubagentRun" } });
+
+	it("reads a failed or interrupted child as Failed or Stopped, not Done with the launch note", () => {
+		const failed = readSubagent(openCodeLaunch, [handbackWith("hb", "failed", "rate limited", 3)], false);
+		expect(failed).toMatchObject({ state: "failed", error: "rate limited", steps: [] });
+		expect(failed.report).toBeUndefined();
+
+		const stopped = readSubagent(openCodeLaunch, [handbackWith("hb", "cancelled", "", 3)], false);
+		expect(stopped).toMatchObject({ state: "stopped", steps: [] });
+		expect(stopped.report).toBeUndefined();
+	});
+
+	it("reads a child as working while its run is open, with no step running", () => {
+		const thinking = readSubagent(openCodeLaunch, [run("run-1", "running", 2)], false);
+		expect(thinking).toMatchObject({ state: "working", steps: [] });
+		expect(readSubagent(openCodeLaunch, [run("run-1", "running", 2)], false, true).state).not.toBe("working");
+	});
+
+	it("takes the latest run's report, and reads a run after it as working", () => {
+		const first = [run("run-1", "completed", 2), handbackWith("hb-1", "cancelled", "", 3)];
+		const second = [...first, run("run-2", "running", 4), step("ls", "tool-oc", { sequence: 5 })];
+		expect(readSubagent(openCodeLaunch, second, false)).toMatchObject({ state: "working" });
+
+		const reported = [...first, run("run-2", "completed", 4), handbackWith("hb-2", "completed", "Found 3 tests.", 6)];
+		const done = readSubagent(openCodeLaunch, reported, false);
+		expect(done).toMatchObject({ state: "done", report: "Found 3 tests." });
+		// An earlier run's report stays readable as a step, as a Codex follow-up's does.
+		expect(done.steps.map((item) => item.id)).toEqual(["hb-1"]);
+	});
+
+	it("does not keep an earlier report once a later run ended without one", () => {
+		const lost = [run("run-1", "completed", 2), handbackWith("hb-1", "completed", "Found 3 tests.", 3), run("run-2", "failed", 4)];
+		expect(readSubagent(openCodeLaunch, lost, false).state).toBe("unknown");
+	});
+});
+
 describe("partitionSubagentSteps", () => {
 	it("moves each child's steps under its launch and keeps everything else in order", () => {
 		const a = launch("a", { sequence: 2 });
@@ -272,6 +346,116 @@ describe("readSubagent", () => {
 		expect(finished).toMatchObject({ state: "done", report: "Outer report." });
 		// The inner hand-back stays readable among the outer child's steps.
 		expect(finished.steps.map((item) => item.id)).toEqual(["inner", "hi"]);
+	});
+});
+
+// The shape the Codex driver records: a spawnAgent call that settles as soon as the
+// child starts, so only the hand-back the driver writes at the child's turn end says
+// it finished.
+function codexLaunch(id: string, status: ConversationActivity["status"] = "completed"): ConversationActivity {
+	return {
+		kind: "activity",
+		id,
+		providerItemId: `call-${id}`,
+		sequence: 1,
+		revision: 0,
+		activityKind: "mcp_tool",
+		status,
+		summary: "Check the build",
+		detail: {
+			providerToolName: "spawnAgent",
+			background: true,
+			input: { prompt: "Check the build\nThen report back." },
+		} as ConversationActivity["detail"],
+		createdAt: at(0),
+	};
+}
+
+describe("Codex subagents", () => {
+	it("recognizes a spawnAgent call as a launch", () => {
+		expect(isSubagentLaunch(codexLaunch("c"))).toBe(true);
+	});
+
+	it("reads the task line as the title and the whole task as the prompt", () => {
+		expect(readSubagent(codexLaunch("c"), [], true)).toMatchObject({
+			title: "Check the build",
+			prompt: "Check the build\nThen report back.",
+		});
+	});
+
+	it("keeps a child working after its launch settled, and never calls it done without a report", () => {
+		expect(readSubagent(codexLaunch("c"), [], true).state).toBe("working");
+		const settled = readSubagent(codexLaunch("c"), [], false);
+		expect(settled.state).toBe("unknown");
+		expect(settled.report).toBeUndefined();
+	});
+
+	it("is done with the child's last message once it hands back", () => {
+		const agent = readSubagent(codexLaunch("c"), [step("c1", "call-c"), handback("h", "call-c", "Build passes.")], false);
+		expect(agent).toMatchObject({ state: "done", report: "Build passes." });
+		expect(agent.steps.map((item) => item.id)).toEqual(["c1"]);
+	});
+
+	it("reads the latest hand-back when the child took another turn", () => {
+		const first = handback("h1", "call-c", "Build passes.", at(5));
+		const failed = { ...handback("h2", "call-c", "tests timed out", at(9)), status: "failed" as const };
+		const agent = readSubagent(codexLaunch("c"), [first, step("c2", "call-c", { createdAt: at(7) }), failed], false);
+		expect(agent).toMatchObject({ state: "failed", error: "tests timed out" });
+		expect(agent.steps.map((item) => item.id)).toEqual(["h1", "c2"]);
+	});
+
+	it("is working again once the child starts another turn after reporting", () => {
+		const agent = readSubagent(
+			codexLaunch("c"),
+			[handback("h1", "call-c", "Build passes.", at(5)), step("c2", "call-c", { status: "running", createdAt: at(7) })],
+			false,
+		);
+		expect(agent.state).toBe("working");
+		expect(agent.report).toBeUndefined();
+	});
+
+	it("is working again while the turn after its latest report runs", () => {
+		const agent = readSubagent(
+			codexLaunch("c"),
+			[handback("h1", "call-c", "Build passes.", at(5)), step("c2", "call-c", { createdAt: at(7) })],
+			true,
+		);
+		expect(agent.state).toBe("working");
+	});
+
+	it("is working again while its own step after the report still runs", () => {
+		const agent = readSubagent(
+			codexLaunch("c"),
+			[handback("h1", "call-c", "Build passes.", at(5)), step("c2", "call-c", { status: "running", createdAt: at(7) })],
+			false,
+		);
+		expect(agent.state).toBe("working");
+	});
+
+	it("is unknown, not done, when the turn after its report ended with no report", () => {
+		const agent = readSubagent(
+			codexLaunch("c"),
+			[handback("h1", "call-c", "Build passes.", at(5)), step("c2", "call-c", { createdAt: at(7) })],
+			false,
+		);
+		expect(agent.state).toBe("unknown");
+		expect(agent.report).toBeUndefined();
+	});
+
+	it("stays done while only a nested child keeps working after the report", () => {
+		const agent = readSubagent(
+			codexLaunch("c"),
+			[handback("h1", "call-c", "Build passes.", at(5)), step("n1", "call-inner", { status: "running", createdAt: at(7) })],
+			false,
+		);
+		expect(agent).toMatchObject({ state: "done", report: "Build passes." });
+	});
+
+	it("reports a child whose turn failed or was stopped", () => {
+		const failed = { ...handback("h", "call-c", "context window exceeded"), status: "failed" as const };
+		expect(readSubagent(codexLaunch("c"), [failed], true)).toMatchObject({ state: "failed", error: "context window exceeded" });
+		const stopped = { ...handback("h", "call-c", ""), status: "cancelled" as const };
+		expect(readSubagent(codexLaunch("c"), [stopped], true).state).toBe("stopped");
 	});
 });
 
