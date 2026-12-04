@@ -559,11 +559,6 @@ function QuickOverflowToggle({
 	);
 }
 
-/**
- * A PR's checks in little width: a glyph and "2/32", the full wording ("2/32
- * checks failing") read out and shown on hover. A running run's ring fills as
- * its checks pass.
- */
 /** Reviewers' avatars, overlapping, at most three then "+N". */
 function QuickReviewers({ reviewers }: { reviewers: readonly { login: string; bot?: boolean }[] }) {
 	const { t } = useTranslation();
@@ -574,7 +569,7 @@ function QuickReviewers({ reviewers }: { reviewers: readonly { login: string; bo
 		<span aria-label={label} className="inline-flex items-center" data-testid="quick-details-pr-reviewers" role="img" title={label}>
 			{shown.map((reviewer, index) => (
 				<span
-					className={cn("inline-flex shrink-0 rounded-full ring-1 ring-[color:var(--quick-details-fill,var(--background))]", index > 0 && "-ml-1")}
+					className={cn("inline-flex shrink-0 rounded-full ring-1 ring-(--quick-details-fill)", index > 0 && "-ml-1")}
 					key={reviewer.login}
 				>
 					<PRAvatar bot={reviewer.bot} name={reviewer.login} size="sm" />
@@ -587,6 +582,11 @@ function QuickReviewers({ reviewers }: { reviewers: readonly { login: string; bo
 
 const QUICK_REVIEWERS_SHOWN = 3;
 
+/**
+ * A PR's checks in little width: a glyph and "2/32", the full wording ("2/32
+ * checks failing") read out and shown on hover. A running run's ring fills as
+ * its checks pass.
+ */
 function QuickChecksMeta({ checks, label }: { checks: NonNullable<PRQuickStatus["checks"]>; label: string }) {
 	const { state, count, total } = checks;
 	const glyph =
@@ -863,7 +863,7 @@ export function SessionQuickDetailsFloatingPanel({
 				aria-hidden={hidden}
 				aria-label={t("quickDetails.aria")}
 				className={cn(
-					"board-scrollbar absolute z-[calc(var(--z-chrome)-1)] overflow-x-hidden overflow-y-auto border border-border bg-[color-mix(in_oklch,var(--background)_45%,var(--card))] text-card-foreground shadow-md",
+					"board-scrollbar absolute z-[calc(var(--z-chrome)-1)] overflow-x-hidden overflow-y-auto border border-border bg-(--quick-details-fill) text-card-foreground shadow-md [--quick-details-fill:color-mix(in_oklch,var(--background)_45%,var(--card))]",
 					hidden && "invisible",
 				)}
 				data-embedded={embedded ? "true" : undefined}
