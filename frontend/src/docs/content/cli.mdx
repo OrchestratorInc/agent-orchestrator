@@ -5,6 +5,8 @@ description: Commands provided by the current Go CLI.
 
 The `ao` CLI is a thin client for the local desktop app's daemon. Commands that operate on projects and sessions require the app and its daemon to be running. `ao start` opens or downloads the app, `ao status` inspects daemon state even when it is stopped, and `ao doctor` checks the local environment without requiring a running daemon. Run `ao <command> --help` to see flags supported by your installed version.
 
+**Start here:** `ao setup` gets a repository ready in one command, `ao task start "<brief>" --wait` hands it a task and confirms the task started, and `ao task status <task-id>` or `ao task wait <task-id>` follows it. Coding agents should use this path; see [Use Orchestrator from your coding agent](/agent-setup).
+
 ## Run the CLI
 
 The desktop app bundles the CLI and does not add it to your PATH. Until you link it, run it by its full path. On macOS:
@@ -58,11 +60,14 @@ This reference omits internal commands such as `daemon`, `hooks`, `launch`, `age
 
 ### `ao start`
 
-Opens the installed desktop app. If the app is missing, the legacy launcher can download the latest release first. The desktop app starts and supervises the daemon.
+Opens the installed desktop app. If the app is missing, the legacy launcher can download the latest release first. The desktop app starts and supervises the daemon. After opening the app, `ao start` waits up to 30 seconds for the daemon to be ready, then says whether it is. If it isn't ready, it prints the daemon's state and what to run next.
 
 | Flag | Purpose |
 | --- | --- |
-| `--json` | Print the launch result as JSON. |
+| `--json` | Print the launch result as JSON, including the daemon's state as `daemon`. |
+| `--no-wait` | Exit right after opening the app, without waiting for the daemon. |
+
+`ao start --json` waits for the daemon too, so it can take up to 30 seconds to return. Before this release it returned as soon as the app opened. Scripts and agents that need that instant return should add `--no-wait`; the JSON then has no `daemon` field.
 
 For a new installation, download the desktop app from the [installation guide](/installation). The frozen npm package is a legacy launcher, not the current distribution channel.
 
@@ -200,7 +205,8 @@ Checks Orchestrator configuration, the data directory and database, daemon state
 
 | Flag | Purpose |
 | --- | --- |
-| `--json` | Print checks as JSON. |
+| `--json` | Print checks as JSON, one entry per agent harness. |
+| `--verbose` | List every agent harness. Without it, agents that aren't installed are summarized on one line. |
 
 ## Projects and agents
 
