@@ -4982,12 +4982,13 @@ func (q *Queries) SelectProjectConversation(ctx context.Context, projectID *doma
 }
 
 const selectProviderEventWindowEnd = `-- name: SelectProviderEventWindowEnd :one
-SELECT id, received_at FROM (
+SELECT id FROM (
     SELECT id, received_at FROM conversation_provider_events
     WHERE id > ?1
     ORDER BY id
     LIMIT ?2
 )
+WHERE received_at < ?3
 ORDER BY id DESC
 LIMIT 1
 `
@@ -4995,18 +4996,14 @@ LIMIT 1
 type SelectProviderEventWindowEndParams struct {
 	AfterID    int64
 	WindowRows int64
+	Before     time.Time
 }
 
-type SelectProviderEventWindowEndRow struct {
-	ID         int64
-	ReceivedAt time.Time
-}
-
-func (q *Queries) SelectProviderEventWindowEnd(ctx context.Context, arg SelectProviderEventWindowEndParams) (SelectProviderEventWindowEndRow, error) {
-	row := q.db.QueryRowContext(ctx, selectProviderEventWindowEnd, arg.AfterID, arg.WindowRows)
-	var i SelectProviderEventWindowEndRow
-	err := row.Scan(&i.ID, &i.ReceivedAt)
-	return i, err
+func (q *Queries) SelectProviderEventWindowEnd(ctx context.Context, arg SelectProviderEventWindowEndParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, selectProviderEventWindowEnd, arg.AfterID, arg.WindowRows, arg.Before)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
 }
 
 const selectProvisioningConversationsForSession = `-- name: SelectProvisioningConversationsForSession :many

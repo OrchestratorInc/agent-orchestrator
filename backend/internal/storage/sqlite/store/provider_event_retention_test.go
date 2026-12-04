@@ -200,6 +200,20 @@ func TestPruneProviderEventsChecksTheAgeOfEveryRow(t *testing.T) {
 	assertPayloads(t, f.payloads("chat"), map[string]string{"message ": retainedPayload})
 }
 
+func TestPruneProviderEventsSettlesTheOldRowsOfAMixedWindow(t *testing.T) {
+	f := newRetentionFixture(t)
+	f.conversation("chat")
+
+	f.startTurn("chat", "turn-1", 0)
+	f.archive("chat", "", "reasoning", 1)
+	f.finishTurn("chat", "turn-1", 2)
+	f.archive("chat", "", "message", 120)
+
+	f.prune(minute(60))
+
+	assertPayloads(t, f.payloads("chat"), map[string]string{"message ": retainedPayload})
+}
+
 func TestPruneProviderEventsSettlesABusyConversationOnALaterPass(t *testing.T) {
 	f := newRetentionFixture(t)
 	f.conversation("chat")
