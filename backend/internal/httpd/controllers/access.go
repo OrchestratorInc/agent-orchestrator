@@ -21,6 +21,7 @@ import (
 // tokens of this machine. Token routes answer only on the loopback listener.
 type AccessController struct {
 	Registry *access.Registry
+	Check    http.HandlerFunc
 }
 
 // Register mounts the access routes.
@@ -28,6 +29,9 @@ func (c *AccessController) Register(r chi.Router) {
 	r.Get("/access/whoami", c.whoami)
 	r.Get("/access/actions", c.listActions)
 	r.Get("/access/actions/{actionId}", c.getAction)
+	if c.Check != nil {
+		r.Post("/access/check", c.Check)
+	}
 	r.Get("/access/tokens", c.listTokens)
 	r.Post("/access/tokens", c.createToken)
 	r.Delete("/access/tokens/{tokenId}", c.revokeToken)

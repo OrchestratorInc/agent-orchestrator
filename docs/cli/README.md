@@ -121,6 +121,7 @@ the report. Re-running skips rows that already exist.
 | `ao token create/ls/revoke`         | `POST/GET/DELETE /api/v1/access/tokens` (loopback only) |
 | `ao actions ls` / `ao actions show <action>` | `GET /api/v1/access/actions[/{id}]`   |
 | `ao call <action> [--input <json>]` | The catalog action's own route, after `GET /api/v1/access/actions/{id}` |
+| `--dry-run` on a `--host` command   | `POST /api/v1/access/check` in place of the command's first changing call |
 | `ao session wait <id>...`           | Polls `GET /api/v1/sessions/{id}` until a session stops working |
 | `ao spawn`                          | Targeted launch ensure, then `POST /api/v1/sessions` |
 | `ao spawn --repo <name>...`         | Inside a bot's session: `POST /api/v1/sessions` with `repos` and the calling session as parent; no project |
@@ -345,6 +346,7 @@ AO_TOKEN=aoa_... ao spawn --project api --agent claude-code --name "Fix login te
 AO_TOKEN=aoa_... ao session wait api-12 --timeout 20m     # exit 0 done, 3 needs an answer, 4 still working
 AO_TOKEN=aoa_... ao send --session api-12 --message "Also update the changelog." --wait
 AO_TOKEN=aoa_... ao call chat.input.resolve --input '{"sessionId":"api-12","requestId":"...","action":"accept","content":{}}'
+AO_TOKEN=aoa_... ao session kill api-12 --dry-run        # exit 0 allowed, 5 refused; nothing is changed
 ```
 
 - `read` looks. `operate` also runs work: it starts, messages and stops sessions, answers their questions and approvals, merges PRs and runs reviews. `manage` also changes setup and deletes: projects, automations, settings, accounts, deleting sessions.
@@ -355,6 +357,7 @@ AO_TOKEN=aoa_... ao call chat.input.resolve --input '{"sessionId":"api-12","requ
 - The loopback listener stays open: a caller that presents no token has no limit, as before.
 - Inside a session the caller is always the session: the CLI does not send `AO_TOKEN` there, so a token exported in a shell profile cannot limit or break the sessions the app starts. Outside a session, an `AO_TOKEN` that does not start with `aoa_` is refused with exit 5, never treated as no token.
 - A token limited to projects cannot run an action that reaches every project, such as machine-wide settings, the default account or automations.
+- `--dry-run` asks whether this caller may run a command, and changes nothing. Reads still run, so a command that only reads prints its usual output. It works on the commands that take `--host` (and with `--host`, the machine named there answers). In place of the command's first changing call, the daemon says which action that call is, the level it needs, the level the caller has, and the session and project it targets; the command prints that and stops, with exit `0` when allowed and `5` when refused. It checks permission only: not the message text and not the agent's state. A session that does not exist is not reported as missing: a caller with no project limit is allowed, and a caller limited to projects gets the project refusal. A command that asks for confirmation still asks first. `ao task start` does not run its agent sign-in check: it reports the call that starts the work, or the refusal of that check when the caller may not run it. A machine too old to answer says so and nothing is changed. `ao call` and the commands with their own `--dry-run` (`ao session cleanup`, `ao import`, `ao setup`) are not part of this.
 - Exit codes mean the same in every command: `0` done, `1` failed, `2` wrong usage (also an unknown catalog action), `3` a person must act (a session waits for an answer), `4` still going when the wait ended (do not start it again), `5` refused by the grant or the token. `ao session wait` and `ao send --wait` exit `1` for a session that was terminated. A new command uses this table, and a new number needs a new meaning.
 
 An agent outside the app can use the same token over MCP. Its MCP client starts `ao mcp` with the token in the environment:

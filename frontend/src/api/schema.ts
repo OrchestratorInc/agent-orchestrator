@@ -38,6 +38,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/access/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Say whether the caller may run a call, without running it */
+        post: operations["checkAccess"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/access/tokens": {
         parameters: {
             query?: never;
@@ -6644,6 +6661,43 @@ export interface components {
             path: string;
             summary?: string;
         };
+        AccessCheckRequest: {
+            /** @description JSON body of the call. Only the field that names its project or session is read. */
+            body?: {
+                [key: string]: unknown;
+            };
+            /** @description HTTP method of the call. */
+            method: string;
+            /** @description Path of the call, with its query string when it has one. */
+            path: string;
+        };
+        AccessCheckResponse: {
+            /** @description Catalog action id. Empty for a route outside the catalog. */
+            action?: string;
+            allowed: boolean;
+            /**
+             * @description Level of the caller's grant. Empty when the caller has no limit.
+             * @enum {string}
+             */
+            grant?: "read" | "operate" | "manage";
+            /**
+             * @description Level the action needs.
+             * @enum {string}
+             */
+            level?: "read" | "operate" | "manage";
+            message?: string;
+            /**
+             * @description Why the call is refused.
+             * @enum {string}
+             */
+            reason?: "not_in_catalog" | "level" | "project";
+            target?: components["schemas"]["AccessCheckTarget"];
+        };
+        AccessCheckTarget: {
+            /** @description Left out when the caller's grant does not reach this project. */
+            project?: string;
+            session?: string;
+        };
         AccessGrantResponse: {
             /** @description True when the grant has expired. */
             ended?: boolean;
@@ -12476,6 +12530,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AccessActionEnvelope"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    checkAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessCheckRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessCheckResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
                 };
             };
             /** @description Unauthorized */
