@@ -181,12 +181,13 @@ class Recording {
     if (!debug) throw browserError("BROWSER_TARGET_UNAVAILABLE", "Browser debugger is unavailable");
     const generation = ++this.generation;
     const height = Math.round(this.options.width * 0.75);
-    this.lease = screencastHub(debug).acquire(
+    const lease = screencastHub(debug).acquire(
       { format: "jpeg", quality: 70, maxWidth: this.options.width, maxHeight: height },
       (frame) => {
         if (this.active && generation === this.generation && frame.data) this.latest = frame.data;
       },
     );
+    this.lease = lease;
     if (!this.watched.has(entry)) {
       const onDestroyed = () => {
         if (this.entry === entry) this.finish("tab-closed");
@@ -195,9 +196,11 @@ class Recording {
       entry.view.webContents.on("destroyed", onDestroyed);
     }
     try {
-      await this.lease.ready;
+      await lease.ready;
     } catch (error) {
-      this.detach();
+      // A later follow() may already hold its own lease: release only ours.
+      if (this.lease === lease) this.detach();
+      else void lease.release();
       throw error;
     }
   }
