@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
 	localRefresh: vi.fn(),
 	cloudRefreshLimits: vi.fn(),
 	cloudLimits: [] as unknown[] | null,
+	planAvailable: false,
 }));
 
 vi.mock("../../hooks/useWorkspaceQuery", () => ({ useWorkspaceQuery: () => ({ data: mocks.workspaces }) }));
@@ -54,6 +55,12 @@ vi.mock("../../hooks/useCloudTokenUsage", () => ({
 		};
 	},
 }));
+vi.mock("../../hooks/useCloudDailyUsage", () => ({
+	cloudDailyUsageQueryKey: ["cloud-daily-usage"],
+	useCloudPlanUsageAvailable: () => mocks.planAvailable,
+}));
+vi.mock("../../hooks/useCloudBilling", () => ({ cloudBillingQueryKey: ["cloud-billing"] }));
+vi.mock("./CloudPlanUsage", () => ({ CloudPlanUsage: () => <p>Plan usage content</p> }));
 vi.mock("./CloudTokenUsage", () => ({ CloudTokenUsage: () => <p>Cloud usage content</p> }));
 vi.mock("./CloudUsageLimits", () => ({ CloudUsageLimits: () => <p>Cloud limits content</p> }));
 
@@ -72,6 +79,7 @@ describe("UsageView", () => {
 		mocks.cloudRefetch.mockReset().mockResolvedValue(undefined);
 		mocks.cloudEnabled = [];
 		mocks.cloudLimits = [];
+		mocks.planAvailable = false;
 		mocks.localRefresh.mockReset().mockResolvedValue(undefined);
 		mocks.cloudRefreshLimits.mockReset().mockResolvedValue(undefined);
 		useUiStore.setState({ developerMode: false });
@@ -192,5 +200,32 @@ describe("UsageView", () => {
 		expect(screen.getByText("Cloud usage content")).toBeInTheDocument();
 		expect(screen.queryByText("Cloud limits content")).not.toBeInTheDocument();
 		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+	});
+
+	it("shows only the org's plan usage in Cloud when the control plane keeps no agent accounts", async () => {
+		mocks.planAvailable = true;
+		const user = userEvent.setup();
+		renderView();
+		await user.click(screen.getByRole("button", { name: "Cloud" }));
+		expect(screen.getByText("Plan usage content")).toBeInTheDocument();
+		expect(screen.queryByText("Cloud usage content")).not.toBeInTheDocument();
+		expect(screen.queryByText("Cloud limits content")).not.toBeInTheDocument();
+		expect(mocks.cloudUsage).toHaveBeenLastCalledWith(7, 0, false);
+		// The period picks token usage, which this control plane doesn't report.
+		expect(screen.queryByRole("button", { name: "Previous period" })).not.toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Refresh" }));
+		expect(mocks.cloudRefetch).not.toHaveBeenCalled();
+	});
+
+	it("puts the org's plan usage above the account limits and token usage", async () => {
+		mocks.planAvailable = true;
+		mocks.cloudAvailable = true;
+		const user = userEvent.setup();
+		renderView();
+		await user.click(screen.getByRole("button", { name: "Cloud" }));
+		const plan = screen.getByText("Plan usage content");
+		const limits = screen.getByText("Cloud limits content");
+		expect(plan.compareDocumentPosition(limits) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(screen.getByText("Cloud usage content")).toBeInTheDocument();
 	});
 });

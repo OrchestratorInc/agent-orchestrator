@@ -65,6 +65,7 @@ import type {
 	CloudCpBillingInterval,
 	CloudCpBillingLinkResponse,
 	CloudCpBillingSummary,
+	CloudCpDailyBillingUsage,
 	CloudCpPutOrgCoderConfigRequest,
 	CloudCpProjectDeletedResponse,
 	CloudCpProjectListResponse,
@@ -467,6 +468,11 @@ export interface CloudCpClient {
 	 * `flow: "cancel"` opens the portal straight on cancelling the plan (downgrading to Free).
 	 */
 	createBillingPortal(orgId: string, flow?: "cancel", options?: CloudCpRequestOptions): Promise<CloudCpBillingLinkResponse>;
+	/**
+	 * The org's session hours on each of the last `days` local days in `timeZone`, today
+	 * included, oldest first. Any member. 404 from a control plane without it or without billing.
+	 */
+	getDailyBillingUsage(orgId: string, query: { days: number; timeZone: string }, options?: CloudCpRequestOptions): Promise<CloudCpDailyBillingUsage>;
 	/** Spend one of the plan's manual resets of the weekly usage limit. Admins only. */
 	resetBillingUsage(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpBillingSummary>;
 	/** Heartbeat while a session is on screen, so reading it keeps it awake. */
@@ -1350,6 +1356,8 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			}),
 		createBillingPortal: (orgId, flow, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/billing/portal`, { body: flow ? { flow } : {}, signal: o?.signal }),
+		getDailyBillingUsage: (orgId, query, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/billing/usage/daily?${new URLSearchParams({ days: String(query.days), timeZone: query.timeZone })}`, { signal: o?.signal }),
 		resetBillingUsage: (orgId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/billing/usage/reset`, { body: {}, signal: o?.signal }),
 		touchSessionPresence: (orgId, sessionId, o) =>

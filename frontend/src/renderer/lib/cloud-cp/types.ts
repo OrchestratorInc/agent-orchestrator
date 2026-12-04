@@ -2494,6 +2494,20 @@ export interface CloudCpBillingUsage {
 	runningWorkers: number;
 }
 
+/** One local day of an org's session hours. */
+export interface CloudCpDailySessionHours {
+	/** The local day, YYYY-MM-DD. */
+	date: string;
+	sessionHours: number;
+}
+
+/** GET /orgs/{orgId}/billing/usage/daily */
+export interface CloudCpDailyBillingUsage {
+	timeZone: string;
+	/** One entry per local day, oldest first, today last, zero for a day nothing ran. */
+	days: CloudCpDailySessionHours[];
+}
+
 /** GET /orgs/{orgId}/billing */
 export interface CloudCpBillingSummary {
 	/** Stripe is configured on this deployment. */

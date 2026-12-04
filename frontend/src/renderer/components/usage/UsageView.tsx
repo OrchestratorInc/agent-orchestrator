@@ -1,10 +1,13 @@
 import { ChevronLeft, ChevronRight, Gauge, RefreshCw } from "lucide-react";
 import { Filter } from "@/components/app-icons";
 import { ScrollArea } from "radix-ui";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAgentAccountActions, useAgentAccounts } from "../../hooks/useAgentAccounts";
 import { useCloudAgentAccountActions, useCloudAgentAccountLimits, useCloudAgentAccounts } from "../../hooks/useCloudAgentAccounts";
+import { cloudBillingQueryKey } from "../../hooks/useCloudBilling";
+import { cloudDailyUsageQueryKey, useCloudPlanUsageAvailable } from "../../hooks/useCloudDailyUsage";
 import { useCloudTokenUsage, useCloudTokenUsageAvailable } from "../../hooks/useCloudTokenUsage";
 import { useUsageReport } from "../../hooks/useUsageReport";
 import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
@@ -26,6 +29,7 @@ import {
 	DropdownMenuTrigger,
 } from "../ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
+import { CloudPlanUsage } from "./CloudPlanUsage";
 import { CloudTokenUsage } from "./CloudTokenUsage";
 import { CloudUsageLimits } from "./CloudUsageLimits";
 import { UsageLimits } from "./UsageLimits";
@@ -65,10 +69,16 @@ export function UsageView() {
 	const [projectFilter, setProjectFilter] = useState(ALL_PROJECTS);
 	const [refreshingLimits, setRefreshingLimits] = useState(false);
 	const now = useNow(30_000);
-	const cloudAvailable = useCloudTokenUsageAvailable();
+	const queryClient = useQueryClient();
+	// The Cloud view shows the org's plan usage (self-serve billing) and the
+	// person's token usage (agent accounts), each where the control plane has it.
+	const tokenUsageAvailable = useCloudTokenUsageAvailable();
+	const planUsageAvailable = useCloudPlanUsageAvailable();
+	const cloudAvailable = tokenUsageAvailable || planUsageAvailable;
 	const scope: UsageScope = cloudAvailable ? selectedScope : "local";
 	const isCloud = scope === "cloud";
-	const cloudUsage = useCloudTokenUsage(days, offset, isCloud, now);
+	const cloudTokens = isCloud && tokenUsageAvailable;
+	const cloudUsage = useCloudTokenUsage(days, offset, cloudTokens, now);
 
 	const workspaces = useWorkspaceQuery({ includeCloud: false }).data;
 	const projects = useMemo(
@@ -84,16 +94,20 @@ export function UsageView() {
 	const accounts = useAgentAccounts(!isCloud && tab === "limits");
 	const accountActions = useAgentAccountActions();
 	const isLimits = !isCloud && tab === "limits";
-	const showPeriod = isCloud || tab === "spend";
+	const showPeriod = isCloud ? cloudTokens : tab === "spend";
 	// AO Cloud's subscription accounts and their plan limits show in the Cloud view, beside its token usage.
-	const cloudAccounts = useCloudAgentAccounts(isCloud);
-	const cloudLimits = useCloudAgentAccountLimits(isCloud);
+	const cloudAccounts = useCloudAgentAccounts(cloudTokens);
+	const cloudLimits = useCloudAgentAccountLimits(cloudTokens);
 	const cloudActions = useCloudAgentAccountActions();
 
 	const refresh = async () => {
 		if (isCloud) {
 			try {
-				await Promise.all([cloudUsage.refetch(), cloudActions.refreshLimits()]);
+				await Promise.all([
+					planUsageAvailable ? queryClient.invalidateQueries({ queryKey: cloudBillingQueryKey }) : null,
+					planUsageAvailable ? queryClient.invalidateQueries({ queryKey: cloudDailyUsageQueryKey }) : null,
+					...(cloudTokens ? [cloudUsage.refetch(), cloudActions.refreshLimits()] : []),
+				]);
 			} catch (error) {
 				showGlobalToast(t("usage.limits.refreshFailed"), error instanceof Error ? error.message : undefined, "error");
 			}
@@ -112,15 +126,15 @@ export function UsageView() {
 			setRefreshingLimits(false);
 		}
 	};
-	const refreshing = isCloud ? cloudUsage.isFetching || cloudLimits.isFetching : isLimits ? refreshingLimits || accounts.isFetching : report.isFetching;
+	const refreshing = isCloud ? cloudTokens && (cloudUsage.isFetching || cloudLimits.isFetching) : isLimits ? refreshingLimits || accounts.isFetching : report.isFetching;
 	const loading = <UsageSkeleton view={isLimits ? "limits" : "spend"} />;
 	const failed = (error: Error) => <p role="alert" className="py-16 text-center text-sm text-destructive">{error.message}</p>;
 	const staleError = (error: Error | null) => (error ? <p role="alert" className="mb-4 text-xs text-destructive">{error.message}</p> : null);
 	const rangeSource = isCloud ? cloudUsage.data?.report : report.data;
 	const range = rangeSource ? formatRange(rangeSource.since, rangeSource.until, i18n.language) : null;
-	const cloudLimitsError = isCloud ? cloudAccounts.error ?? cloudLimits.error : null;
+	const cloudLimitsError = cloudTokens ? cloudAccounts.error ?? cloudLimits.error : null;
 	// null: the control plane keeps accounts but does not report their limits.
-	const cloudLimitsSection = isCloud && cloudLimits.data !== null ? (
+	const cloudLimitsSection = cloudTokens && cloudLimits.data !== null ? (
 		<>
 			{cloudLimitsError ? <p role="alert" className="mb-4 text-xs text-destructive">{cloudLimitsError.message}</p> : null}
 			<CloudUsageLimits className="mb-10" accounts={cloudAccounts.data ?? []} limits={cloudLimits.data ?? []} now={now} />
@@ -229,8 +243,9 @@ export function UsageView() {
 						<div className="mx-auto w-full max-w-6xl px-6 pt-5 pb-6">
 							{isCloud ? (
 								<>
+									{planUsageAvailable ? <CloudPlanUsage className="mb-10" now={now} /> : null}
 									{cloudLimitsSection}
-									{cloudUsage.data ? (
+									{!cloudTokens ? null : cloudUsage.data ? (
 										<>
 											{staleError(cloudUsage.error)}
 											<div className={cn("transition-opacity", cloudUsage.isPlaceholderData && "opacity-60")}>
