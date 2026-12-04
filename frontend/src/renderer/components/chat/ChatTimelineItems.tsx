@@ -2395,7 +2395,7 @@ function ActivityStepBody({ children, list = false, text = false, className }: {
 	if (insideRail) return <div className={cn(text && "activity-step-text", className)}>{children}</div>;
 	return (
 		<InsideActivityRail.Provider value={true}>
-			<div data-activity-rail="" className="activity-step-line">
+			<div data-activity-rail="" className={cn("activity-step-line", className)}>
 				{children}
 			</div>
 		</InsideActivityRail.Provider>
