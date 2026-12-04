@@ -94,6 +94,36 @@ describe("FileContentPane", () => {
 		await waitFor(() => expect(putMock).toHaveBeenCalledOnce());
 	});
 
+	it("renders the feedback Send bar in the host's footer instead of sticking it to scaled content", async () => {
+		getMock.mockResolvedValue({
+			data: {
+				sessionId: "sess-1",
+				path: "src/App.tsx",
+				status: "unmodified",
+				content: "complete source",
+				size: 15,
+				binary: false,
+				deleted: false,
+				contentTruncated: false,
+				diff: "",
+				diffTruncated: false,
+			},
+		});
+		// Two written comments bring the bar up.
+		const targets = [
+			{ path: "src/App.tsx", side: "file", surface: "focused", line: 1 },
+			{ path: "src/App.tsx", side: "file", surface: "focused", line: 2 },
+		];
+		const annotation = { ...noopAnnotation(), targets, draftFor: () => "tighten this" } as unknown as FileAnnotationModel;
+		const footer = document.createElement("div");
+		document.body.append(footer);
+		renderWithQuery(<FileContentPane annotation={annotation} footerHost={footer} initialMode="file" path="src/App.tsx" sessionId="sess-1" split={false} toolbarHost={null} />);
+		const bar = await screen.findByTestId("file-feedback-bar");
+		expect(footer).toContainElement(bar);
+		expect(bar).not.toHaveClass("sticky");
+		footer.remove();
+	});
+
 	it("offers center navigation from a full-file preview", async () => {
 		const onOpenInCenter = vi.fn();
 		getMock.mockResolvedValue({
@@ -219,7 +249,9 @@ describe("FileContentPane", () => {
 		renderWithQuery(<FileContentPane annotation={noopAnnotation()} initialMode="file" path={path} sessionId="sess-1" split={false} />);
 		const media = await screen.findByLabelText(path);
 		expect(media).toHaveAttribute("src", expect.stringContaining(`/api/v1/sessions/sess-1/preview/files/${path}?raw=true`));
-		expect(media).toHaveAttribute("controls");
+		// Videos play under the app's own controls; audio keeps the native ones.
+		if (media.tagName === "VIDEO") expect(screen.getByRole("button", { name: "Play" })).toBeInTheDocument();
+		else expect(media).toHaveAttribute("controls");
 		expect(getMock.mock.calls.some(([route]) => route.endsWith("/revision"))).toBe(false);
 	});
 
@@ -342,6 +374,42 @@ describe("FileContentPane", () => {
 		expect(getMock).not.toHaveBeenCalled();
 	});
 
+	it("loads a memory file from the memory endpoint without showing the outside-workspace message", async () => {
+		getMock.mockResolvedValue({
+			data: {
+				sessionId: "sess-1",
+				path: "no-artifacts-use-repo.md",
+				status: "unmodified",
+				additions: 0,
+				deletions: 0,
+				size: 16,
+				binary: false,
+				deleted: false,
+				content: "# Memory Rule\n",
+				contentTruncated: false,
+				diff: "",
+				diffTruncated: false,
+				editable: true,
+				fileFingerprint: "fp-mem-1",
+			},
+		});
+
+		const cancel = vi.fn();
+		const annotation = {
+			...noopAnnotation(),
+			cancel,
+			targets: [{ path: "no-artifacts-use-repo.md", side: "file" as const, scope: "combined" as const, surface: "focused" as const }],
+		};
+		renderWithQuery(<FileContentPane annotation={annotation} initialMode="file" path="no-artifacts-use-repo.md" sessionId="sess-1" source={{ kind: "memory", rootId: "root-1" }} split={false} />);
+		expect(await screen.findByText(/# Memory Rule/)).toBeInTheDocument();
+		expect(getMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/memory/file", {
+			params: { path: { sessionId: "sess-1" }, query: { path: "no-artifacts-use-repo.md", rootId: "root-1" } },
+		});
+		expect(screen.queryByText("This file is outside the session's workspace, so it can't be opened here.")).toBeNull();
+		expect(screen.queryByRole("button", { name: /add feedback/i })).toBeNull();
+		expect(cancel).not.toHaveBeenCalled();
+	});
+
 	it("renders the diff view for a changed file", async () => {
 		getMock.mockResolvedValue({
 			data: {
@@ -417,7 +485,7 @@ describe("FileContentPane", () => {
 			</AppBrowserLinkContext.Provider>,
 		);
 
-		await userEvent.click(await screen.findByRole("button", { name: "Open in AO Browser" }));
+		await userEvent.click(await screen.findByRole("button", { name: "Open in Orchestrator Browser" }));
 		expect(openInBrowser).toHaveBeenCalledExactlyOnceWith("reports/index.html");
 	});
 

@@ -76,7 +76,10 @@ final class ProgressController: NSObject, NSApplicationDelegate, NSWindowDelegat
     func legacyEvidence(now: Double) -> LegacyLaunchEvidence? {
         guard !processAlive(request.parentPID) else { return nil }
         let markerURL = attempt.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("app-state.json")
-        guard let marker = readJSON(LegacyAppMarker.self, at: markerURL), marker.matchesLegacyLaunch(request, now: now) else { return nil }
+        let marker = readJSON(LegacyAppMarker.self, at: markerURL).flatMap { $0.matchesLegacyLaunch(request, now: now) ? $0 : nil }
+        // New clients acknowledge on their own. Look for their window only once
+        // that has stalled (see UpdateProgressState.stage).
+        guard marker != nil || now - state.waitingSince >= stallBudgetMs else { return nil }
         guard let app = NSWorkspace.shared.runningApplications.first(where: {
             $0.processIdentifier != request.parentPID && !$0.isTerminated && $0.isFinishedLaunching &&
             $0.bundleURL?.standardizedFileURL.path == request.appPath
@@ -95,7 +98,15 @@ final class ProgressController: NSObject, NSApplicationDelegate, NSWindowDelegat
         }) ?? false
         return LegacyLaunchEvidence(marker: marker, pid: app.processIdentifier,
                                     appPath: app.bundleURL?.standardizedFileURL.path,
-                                    finishedLaunching: app.isFinishedLaunching, visibleWindow: visible)
+                                    finishedLaunching: app.isFinishedLaunching, visibleWindow: visible,
+                                    bundleVersion: bundleVersion(app.bundleURL))
+    }
+
+    // Read Info.plist fresh each time: Bundle caches per process, and a read
+    // taken mid-install would pin the old version.
+    func bundleVersion(_ url: URL?) -> String? {
+        guard let url, let info = NSDictionary(contentsOf: url.appendingPathComponent("Contents/Info.plist")) else { return nil }
+        return info["CFBundleShortVersionString"] as? String
     }
 
     // Bring the window on screen. Called only on the stall/failure paths
@@ -141,25 +152,25 @@ final class ProgressController: NSObject, NSApplicationDelegate, NSWindowDelegat
             // Healthy path: stay an accessory with no window. The close and
             // reopen happen silently. The title/detail are still primed in case
             // the stage later escalates to .recovery and the window comes up.
-            title.stringValue = "Closing AO"
-            detail.stringValue = "Preparing to install your update. This window will stay open while AO restarts."
+            title.stringValue = "Closing Orchestrator"
+            detail.stringValue = "Preparing to install your update. This window will stay open while Orchestrator restarts."
             recovery.isHidden = true
             spinner.startAnimation(nil)
         case .installing:
             // Healthy path: also silent, no window. See .closing above.
-            title.stringValue = "Installing and reopening AO"
-            detail.stringValue = "macOS is installing the update. AO will reopen automatically when it is ready."
+            title.stringValue = "Installing and reopening Orchestrator"
+            detail.stringValue = "macOS is installing the update. Orchestrator will reopen automatically when it is ready."
             recovery.isHidden = true
             spinner.startAnimation(nil)
         case .recovery(let message):
             window.setContentSize(NSSize(width: 500, height: 340))
-            title.stringValue = "Still waiting for AO"
+            title.stringValue = "Still waiting for Orchestrator"
             detail.stringValue = String(message.prefix(260))
             recovery.isHidden = false
             spinner.stopAnimation(nil)
         case .reopened:
-            title.stringValue = "AO has reopened"
-            detail.stringValue = "This version of AO cannot confirm when its window is ready. You can close this progress window."
+            title.stringValue = "Orchestrator has reopened"
+            detail.stringValue = "This version of Orchestrator cannot confirm when its window is ready. You can close this progress window."
             recovery.isHidden = false
             recovery.arrangedSubviews.prefix(2).forEach { $0.isHidden = true }
             spinner.stopAnimation(nil)

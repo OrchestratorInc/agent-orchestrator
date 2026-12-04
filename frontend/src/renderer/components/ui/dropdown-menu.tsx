@@ -1,10 +1,11 @@
-import { useContext } from "react";
-import { Check, ChevronRight } from "lucide-react";
+import { useCallback, useContext, useState } from "react";
+import { Check, ChevronRight } from "@/components/app-icons";
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui";
 import { cn } from "../../lib/utils";
-import { composeMenuCloseAutoFocus, ShieldOutsideClick, skipFocusHopToSibling, swallowClickAfter, useMenuReturnTarget } from "./menu-focus";
+import { composeMenuCloseAutoFocus, ShieldOutsideClick, skipFocusHopToSibling, swallowClickAfter, useCloseWhenFrameFocused, useMenuReturnTarget } from "./menu-focus";
 import {
 	actionMenuContentClass,
+	actionMenuDestructiveItemClass,
 	actionMenuItemClass,
 	actionMenuLabelClass,
 	actionMenuSeparatorClass,
@@ -15,11 +16,22 @@ import {
  * and turns off pointer events on <body>; either restyles every element on the page
  * when the menu opens and again when it closes. Unless `modal` is passed, an outside
  * click still only closes the menu, as a modal one's would.
+ *
+ * A click in a framed page (an artifact preview, a browser view) never reaches
+ * this document, so it also closes the menu when such a frame takes focus.
  */
-export function DropdownMenu({ modal, ...props }: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
+export function DropdownMenu({ modal, open: openProp, defaultOpen = false, onOpenChange, ...props }: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
+	const [uncontrolledOpen, setUncontrolledOpen] = useState(defaultOpen);
+	const controlled = openProp !== undefined;
+	const open = controlled ? openProp : uncontrolledOpen;
+	const setOpen = useCallback((next: boolean) => {
+		if (!controlled) setUncontrolledOpen(next);
+		onOpenChange?.(next);
+	}, [controlled, onOpenChange]);
+	useCloseWhenFrameFocused(open, () => setOpen(false));
 	return (
 		<ShieldOutsideClick.Provider value={modal === undefined}>
-			<DropdownMenuPrimitive.Root modal={modal ?? false} {...props} />
+			<DropdownMenuPrimitive.Root modal={modal ?? false} open={open} onOpenChange={setOpen} {...props} />
 		</ShieldOutsideClick.Provider>
 	);
 }
@@ -72,12 +84,14 @@ export function DropdownMenuItem({
 	className,
 	inset,
 	onPointerLeave,
+	variant = "default",
 	...props
-}: React.ComponentProps<typeof DropdownMenuPrimitive.Item> & { inset?: boolean }) {
+}: React.ComponentProps<typeof DropdownMenuPrimitive.Item> & { inset?: boolean; variant?: "default" | "destructive" }) {
 	return (
 		<DropdownMenuPrimitive.Item
 			className={cn(
 				actionMenuItemClass,
+				variant === "destructive" && actionMenuDestructiveItemClass,
 				inset && "pl-8",
 				className,
 			)}
@@ -141,6 +155,48 @@ export function DropdownMenuCheckboxItem({
 	);
 }
 
+/**
+ * An on/off setting as a menu row with a trailing switch, drawn with the same
+ * `switch-inset` styling as {@link Switch} but not a nested control, so the row
+ * keeps `menuitemcheckbox` semantics. The menu stays open on toggle so the new
+ * state is visible.
+ */
+export function DropdownMenuSwitchItem({
+	checked,
+	className,
+	children,
+	onSelect,
+	...props
+}: Omit<React.ComponentProps<typeof DropdownMenuPrimitive.CheckboxItem>, "checked"> & { checked: boolean }) {
+	return (
+		<DropdownMenuPrimitive.CheckboxItem
+			checked={checked}
+			className={cn(actionMenuItemClass, className)}
+			onSelect={(event) => {
+				event.preventDefault();
+				onSelect?.(event);
+			}}
+			{...props}
+		>
+			{children}
+			<span
+				aria-hidden="true"
+				data-slot="switch"
+				data-state={checked ? "checked" : "unchecked"}
+				className="switch-inset relative ml-auto inline-flex h-4 w-8 shrink-0 items-center rounded-full border border-transparent transition-[background-color,border-color] duration-fast ease-out motion-reduce:transition-none"
+			>
+				<span
+					data-slot="switch-thumb"
+					className={cn(
+						"block size-3.5 rounded-full transition-transform duration-fast ease-out motion-reduce:transition-none",
+						checked ? "translate-x-4" : "translate-x-0",
+					)}
+				/>
+			</span>
+		</DropdownMenuPrimitive.CheckboxItem>
+	);
+}
+
 export function DropdownMenuLabel({
 	className,
 	inset,
@@ -166,7 +222,7 @@ export function DropdownMenuSeparator({
 }
 
 export function DropdownMenuShortcut({ className, ...props }: React.ComponentProps<"span">) {
-	return <span className={cn("ml-auto text-micro tracking-wide-md text-passive", className)} {...props} />;
+	return <span data-slot="menu-shortcut" className={cn("ml-auto text-micro tracking-wide-md text-passive", className)} {...props} />;
 }
 
 export const DropdownMenuSub = DropdownMenuPrimitive.Sub;

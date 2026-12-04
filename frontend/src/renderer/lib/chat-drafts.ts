@@ -1,5 +1,7 @@
+import { isExcerptSnapshot, isFlowchartOnlySnapshot, type ChatExcerptSnapshot } from "../../shared/chat-excerpt";
 import type { ChatFileReference } from "../../shared/chat-file-reference";
 import type { ConversationContentSummary } from "../types/conversation";
+import type { ComposerMention } from "./cloud-mentions";
 import { isCloudAttachmentReference } from "./cloud-attachment-reference";
 
 /**
@@ -27,6 +29,12 @@ export interface ChatDraftScope {
 
 type ChatDraftScopeInput = string | ChatDraftScope;
 
+/** The new chat page's composer draft; one per host, shared by every project on it. */
+export function newChatDraftScope(hostId?: string): ChatDraftScope {
+	const id = `new-chat:${hostId ?? "local"}`;
+	return { sessionId: id, incarnation: id };
+}
+
 type ChatDraftScopeLease = {
 	schemaVersion: typeof CHAT_DRAFT_SCOPE_SCHEMA_VERSION;
 	sessionId: string;
@@ -53,8 +61,6 @@ export interface ChatDraftInlineEdit {
 	turnId: string;
 	text: string;
 	content: ConversationContentSummary[];
-	/** True when the edit replays portable history instead of using a native fork. */
-	reconstructedContext?: boolean;
 }
 
 export interface ChatDraftQueuedEdit {
@@ -104,15 +110,23 @@ export interface ChatComposerDelivery {
 	/** Exact verified transcript excerpts attached to this delivery. */
 	excerpts?: ChatDraftExcerptReference[];
 	fileReferences?: ChatFileReference[];
+	/**
+	 * The message's mention chips in order (a person named twice is there twice),
+	 * so a refused send puts each chip back; sent beside its text, each person or
+	 * team once, on every attempt.
+	 */
+	mentions?: ComposerMention[];
 }
 
 export interface ChatDraftExcerptReference {
+ snapshot?: ChatExcerptSnapshot;
 	order?: number;
 	id: string;
 	conversationId: string;
 	messageId: string;
 	revision: number;
 	text: string;
+	comment?: string;
 	role: "user" | "assistant";
 }
 
@@ -154,6 +168,13 @@ export interface ChatSessionDraft {
 		/** Durable delivery journal. Present until acceptance is durably cleared. */
 		delivery?: ChatComposerDelivery;
 	};
+	/**
+	 * A send whose outcome is unknown and that nothing is sending now (an app
+	 * restart or a lost answer). It sits beside the composer, always with its own
+	 * `draft`, so the person can type while they retry it with the same id or
+	 * discard it.
+	 */
+	unsent?: ChatComposerDelivery;
 	queuedEdit?: ChatDraftQueuedEdit;
 	inlineEdit?: ChatDraftInlineEdit;
 	/** Durable delivery journal for an inline branch edit. */
@@ -180,6 +201,7 @@ export interface PrepareChatComposerDeliveryInput {
 	attachments: ChatDraftAttachment[];
 	excerpts?: ChatDraftExcerptReference[];
 	fileReferences?: ChatFileReference[];
+	mentions?: ComposerMention[];
 	requestText: string;
 	clientMessageId: string;
 }
@@ -743,7 +765,9 @@ function isExcerptReference(value: unknown): value is ChatDraftExcerptReference 
 		typeof excerpt.conversationId === "string" && excerpt.conversationId.length > 0 &&
 		typeof excerpt.messageId === "string" && excerpt.messageId.length > 0 &&
 		typeof excerpt.revision === "number" && Number.isSafeInteger(excerpt.revision) && excerpt.revision >= 0 &&
-		typeof excerpt.text === "string" && excerpt.text.trim().length > 0 &&
+		typeof excerpt.text === "string" && (excerpt.text.trim().length > 0 || isFlowchartOnlySnapshot(excerpt.snapshot)) &&
+		(excerpt.snapshot === undefined || isExcerptSnapshot(excerpt.snapshot)) &&
+		(excerpt.comment === undefined || typeof excerpt.comment === "string") &&
 		(excerpt.role === "user" || excerpt.role === "assistant")
 	);
 }
@@ -757,8 +781,6 @@ function isInlineEdit(value: unknown): value is ChatDraftInlineEdit {
 			typeof edit.turnId === "string" &&
 			edit.turnId.length > 0 &&
 			typeof edit.text === "string" &&
-			(edit.reconstructedContext === undefined ||
-				typeof edit.reconstructedContext === "boolean") &&
 			Array.isArray(edit.content) &&
 			edit.content.every(isContentSummary)
 	);
@@ -784,6 +806,7 @@ function isComposerDelivery(value: unknown): value is ChatComposerDelivery {
 		(delivery.fileReferences === undefined || (Array.isArray(delivery.fileReferences) && delivery.fileReferences.every(isFileReference))) &&
 		(delivery.excerpts === undefined ||
 			(Array.isArray(delivery.excerpts) && delivery.excerpts.every(isExcerptReference))) &&
+		(delivery.mentions === undefined || (Array.isArray(delivery.mentions) && delivery.mentions.every(isMention))) &&
 		(!("nativeImages" in delivery) || typeof delivery.nativeImages === "boolean") &&
 		(delivery.draft === undefined || (delivery.draft !== null &&
 			typeof delivery.draft === "object" &&
@@ -812,6 +835,12 @@ function isInlineEditDelivery(value: unknown): value is ChatInlineEditDelivery {
 function draftEditRevision(): string {
 	if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
 	return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
+function isMention(value: unknown): value is ComposerMention {
+	if (!value || typeof value !== "object") return false;
+	const mention = value as Partial<ComposerMention>;
+	return (mention.kind === "person" || mention.kind === "team") && typeof mention.id === "string" && typeof mention.name === "string";
 }
 
 function isFileReference(value: unknown): value is ChatFileReference {
@@ -843,6 +872,8 @@ function isChatSessionDraft(value: unknown, scope: ChatDraftScope): value is Cha
 			(Array.isArray(composer.excerpts) && composer.excerpts.every(isExcerptReference))) &&
 		(composer.fileReferences === undefined || (Array.isArray(composer.fileReferences) && composer.fileReferences.every(isFileReference))) &&
 		(composer.delivery === undefined || isComposerDelivery(composer.delivery)) &&
+		(draft.unsent === undefined || (isComposerDelivery(draft.unsent) &&
+			draft.unsent.kind === "send" && draft.unsent.state === "dispatching" && draft.unsent.draft !== undefined)) &&
 		(draft.queuedEdit === undefined || (draft.queuedEdit !== null &&
 			typeof draft.queuedEdit.revision === "string" && draft.queuedEdit.revision.length > 0 &&
 			typeof draft.queuedEdit.turnId === "string" && draft.queuedEdit.turnId.length > 0 &&
@@ -910,6 +941,24 @@ export function loadChatSessionDraft(
 	};
 }
 
+/**
+ * Every staged attachment path a saved draft still names: a send in flight, an
+ * unsent message, a queued edit, and, when asked, the composer's own chips.
+ * A file named here must not be released while the draft holds it.
+ */
+export function draftStagedPaths(draft: ChatSessionDraft, { composer }: { composer: boolean }): Set<string> {
+	const paths = new Set<string>();
+	const add = (attachments: readonly { path?: string }[] | undefined) => {
+		for (const attachment of attachments ?? []) if (attachment.path) paths.add(attachment.path);
+	};
+	if (composer) add(draft.composer.attachments);
+	add(draft.composer.delivery?.draft?.attachments);
+	add(draft.unsent?.draft?.attachments);
+	add(draft.queuedEdit?.stagedAttachments);
+	add(draft.queuedEdit?.attachments);
+	return paths;
+}
+
 export function readChatSessionDraft(
 	scope: ChatDraftScopeInput,
 	storage: DraftStorage | undefined = rendererStorage(),
@@ -924,6 +973,7 @@ function hasContent(draft: ChatSessionDraft): boolean {
 		(draft.composer.excerpts?.length ?? 0) > 0 ||
 		(draft.composer.fileReferences?.length ?? 0) > 0 ||
 		Boolean(draft.composer.delivery) ||
+		Boolean(draft.unsent) ||
 		Boolean(draft.queuedEdit) ||
 		Boolean(draft.inlineEdit) ||
 		Boolean(draft.inlineEditDelivery)
@@ -1060,6 +1110,7 @@ export function prepareChatComposerDelivery(
 		...(optimistic ? { draft: { text: input.composerText, attachments: input.attachments } } : {}),
 		excerpts,
 		fileReferences,
+		...(input.mentions?.length ? { mentions: input.mentions } : {}),
 	};
 	const next: ChatSessionDraft = {
 		...loaded.draft,
@@ -1186,6 +1237,114 @@ export function clearUncertainChatComposerDelivery(
 }
 
 /**
+ * Move a send that nothing is sending (no live mutation) out of the composer into
+ * `unsent`, so the composer is free again. A send prepared without its own copy of
+ * the text takes the composer's text, attachments and references with it.
+ */
+/**
+ * Whether an unanswered delivery can wait in the unsent slot.
+ * ponytail: excerpt and file-reference sends keep the locked retry, as they do for optimistic sends; park them once the strip can show those chips.
+ */
+export function isParkableChatComposerDelivery(delivery: ChatComposerDelivery | undefined): delivery is ChatComposerDelivery {
+	return delivery?.kind === "send" && delivery.state === "dispatching" &&
+		!delivery.excerpts?.length && !delivery.fileReferences?.length;
+}
+
+export function parkChatComposerDelivery(
+	scope: ChatDraftScopeInput,
+	clientMessageId: string,
+	storage: DraftStorage | undefined = rendererStorage(),
+): DraftWriteResult {
+	const loaded = loadChatSessionDraft(scope, storage);
+	const delivery = loaded.draft.composer.delivery;
+	if (
+		!loaded.ok ||
+		getChatComposerMutation(scope).pending ||
+		!isParkableChatComposerDelivery(delivery) ||
+		delivery.clientMessageId !== clientMessageId ||
+		// ponytail: one unsent slot; a second unanswered send stays in the composer until the first is resolved.
+		loaded.draft.unsent
+	) {
+		return { ok: false, draft: loaded.draft };
+	}
+	const composer = loaded.draft.composer;
+	const next: ChatSessionDraft = {
+		...loaded.draft,
+		unsent: { ...delivery, draft: delivery.draft ?? { text: composer.text, attachments: composer.attachments } },
+		composer: delivery.draft
+			? {
+				revision: composer.revision,
+				text: composer.text,
+				attachments: composer.attachments,
+				excerpts: composer.excerpts,
+				fileReferences: composer.fileReferences,
+			}
+			: { revision: composer.revision + 1, text: "", attachments: [], excerpts: [], fileReferences: [] },
+	};
+	const result = persistDraftProven(next, storage);
+	return result.ok ? result : { ok: false, draft: loaded.draft };
+}
+
+/** Put the unsent message back in the composer's delivery slot for a retry with the same id. */
+export function reviveUnsentChatComposerDelivery(
+	scope: ChatDraftScopeInput,
+	clientMessageId: string,
+	storage: DraftStorage | undefined = rendererStorage(),
+): DraftWriteResult {
+	const loaded = loadChatSessionDraft(scope, storage);
+	const unsent = loaded.draft.unsent;
+	if (
+		!loaded.ok ||
+		getChatComposerMutation(scope).pending ||
+		!unsent ||
+		unsent.clientMessageId !== clientMessageId ||
+		loaded.draft.composer.delivery
+	) {
+		return { ok: false, draft: loaded.draft };
+	}
+	const next: ChatSessionDraft = { ...loaded.draft, composer: { ...loaded.draft.composer, delivery: unsent } };
+	delete next.unsent;
+	const result = persistDraftProven(next, storage);
+	return result.ok ? result : { ok: false, draft: loaded.draft };
+}
+
+/** Drop the unsent message. If it did arrive, the chat already shows it. */
+export function discardUnsentChatComposerDelivery(
+	scope: ChatDraftScopeInput,
+	clientMessageId: string,
+	storage: DraftStorage | undefined = rendererStorage(),
+): DraftWriteResult {
+	const loaded = loadChatSessionDraft(scope, storage);
+	if (!loaded.ok || loaded.draft.unsent?.clientMessageId !== clientMessageId) {
+		return { ok: false, draft: loaded.draft };
+	}
+	const next: ChatSessionDraft = { ...loaded.draft };
+	delete next.unsent;
+	const result = persistDraftProven(next, storage);
+	return result.ok ? result : { ok: false, draft: loaded.draft };
+}
+
+/** Undo a discard, unless another unsent message has taken the slot since. */
+export function restoreUnsentChatComposerDelivery(
+	scope: ChatDraftScopeInput,
+	delivery: ChatComposerDelivery,
+	storage: DraftStorage | undefined = rendererStorage(),
+): DraftWriteResult {
+	const loaded = loadChatSessionDraft(scope, storage);
+	if (
+		!loaded.ok ||
+		loaded.draft.unsent ||
+		loaded.draft.composer.delivery?.clientMessageId === delivery.clientMessageId ||
+		delivery.kind !== "send" ||
+		!delivery.draft
+	) {
+		return { ok: false, draft: loaded.draft };
+	}
+	const result = persistDraftProven({ ...loaded.draft, unsent: { ...delivery, state: "dispatching" } }, storage);
+	return result.ok ? result : { ok: false, draft: loaded.draft };
+}
+
+/**
  * Atomically proves an inline edit and its stable branch-mutation id before
  * dispatch. A restored journal is returned unchanged for explicit safe retry.
  */
@@ -1211,7 +1370,6 @@ export function prepareChatInlineEditDelivery(
 	const exact =
 			current?.turnId === input.turnId &&
 			current.text === input.text &&
-			current.reconstructedContext === input.reconstructedContext &&
 			JSON.stringify(current.content) === JSON.stringify(input.content);
 	const inlineEdit: ChatDraftInlineEdit = exact
 		? current
@@ -1219,7 +1377,6 @@ export function prepareChatInlineEditDelivery(
 					turnId: input.turnId,
 					text: input.text,
 					content: input.content,
-					reconstructedContext: input.reconstructedContext,
 					revision: draftEditRevision(),
 			};
 	const mutation: ChatInlineEditDelivery = {
@@ -1391,7 +1548,7 @@ export function writeChatExcerptReferences(
 			...draft,
 			composer: {
 				...draft.composer,
-				revision: draft.composer.revision + 1,
+				revision: draft.composer.delivery && !draft.composer.delivery.draft ? draft.composer.revision : draft.composer.revision + 1,
 				excerpts,
 			},
 		}),
@@ -1542,7 +1699,7 @@ export function clearAcceptedChatComposer(
 				attachments: current.composer.delivery.draft
 					? current.composer.attachments
 					: current.composer.attachments.filter((attachment) => !acceptedAttachmentIds.includes(attachment.id)),
-				excerpts: current.composer.excerpts?.filter(ref => !current.composer.delivery?.excerpts?.some(sent => sent.id === ref.id)),
+				excerpts: current.composer.excerpts?.filter(ref => !current.composer.delivery?.excerpts?.some(sent => sent.id === ref.id && sent.comment === ref.comment)),
 				fileReferences: current.composer.fileReferences?.filter(ref => !current.composer.delivery?.fileReferences?.some(sent => sent.id === ref.id)),
 			},
 		};
@@ -1555,13 +1712,14 @@ export function clearAcceptedChatComposer(
 			}
 			: { ok: false, cleared: false, draft: current };
 	}
+	const sent = current.composer.delivery;
 	const next: ChatSessionDraft = {
 		...current,
 		composer: {
 			revision: current.composer.revision + 1,
 			text: "",
 			attachments: [],
-			excerpts: [],
+			excerpts: sent ? current.composer.excerpts?.filter(ref => !sent.excerpts?.some(item => item.id === ref.id && item.comment === ref.comment)) ?? [] : [],
 			fileReferences: [],
 		},
 	};

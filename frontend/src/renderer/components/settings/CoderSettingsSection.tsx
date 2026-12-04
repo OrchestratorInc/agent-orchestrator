@@ -1,4 +1,4 @@
-import { ExternalLink, Loader2, Plus, RefreshCw } from "lucide-react";
+import { ExternalLink, Loader2, Plus, RefreshCw } from "@/components/app-icons";
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -181,7 +181,7 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 							type="text"
 							autoComplete="off"
 							spellCheck={false}
-							className="font-mono text-[13px]"
+							className="font-mono text-control"
 							placeholder={t("settings.coder.urlPlaceholder")}
 							disabled={busy || !saveAllowed}
 							value={baseUrl}
@@ -197,7 +197,7 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 							type="password"
 							autoComplete="off"
 							spellCheck={false}
-							className="font-mono text-[13px]"
+							className="font-mono text-control"
 							placeholder={tokenStored ? t("settings.coder.tokenStored") : t("settings.coder.tokenPlaceholder")}
 							disabled={busy || !saveAllowed}
 							value={token}
@@ -212,7 +212,7 @@ function CoderSettingsSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 						<>
 							<ol className="list-decimal space-y-1 pl-4">
 								<li>{t("settings.coder.tokenStep1", { defaultValue: "Use the button to open your Coder token page. If you are not signed in to Coder, you will be asked to log in first, then land on the token page." })}</li>
-								<li>{t("settings.coder.tokenStep2", { defaultValue: "Give the token a name (for example \"AO\"), set a lifetime, and create it." })}</li>
+								<li>{t("settings.coder.tokenStep2", { defaultValue: "Give the token a name (for example \"Orchestrator\"), set a lifetime, and create it." })}</li>
 								<li>{t("settings.coder.tokenStep3", { defaultValue: "Copy the token, paste it in the field above, then Save and fetch templates." })}</li>
 							</ol>
 							{baseUrl.trim() === "" ? (
@@ -387,7 +387,7 @@ function WorkspaceSetupFields({ draft, errors, disabled, readOnly, currentContro
 				type="text"
 				inputMode="numeric"
 				autoComplete="off"
-				className="w-32 font-mono text-[13px]"
+				className="w-32 font-mono text-control"
 				disabled={disabled}
 				aria-invalid={errors[field] ? true : undefined}
 				aria-describedby={describedBy(field, `coder-${field}-hint`)}
@@ -457,7 +457,7 @@ function WorkspaceSetupFields({ draft, errors, disabled, readOnly, currentContro
 					type="text"
 					autoComplete="off"
 					spellCheck={false}
-					className="font-mono text-[13px]"
+					className="font-mono text-control"
 					placeholder={WORKING_DIRECTORY_EXAMPLE}
 					disabled={disabled}
 					aria-invalid={errors.workingDirectory ? true : undefined}
@@ -476,7 +476,7 @@ function WorkspaceSetupFields({ draft, errors, disabled, readOnly, currentContro
 					type="text"
 					autoComplete="off"
 					spellCheck={false}
-					className="font-mono text-[13px]"
+					className="font-mono text-control"
 					placeholder="grep -q '^Ready' ~/.bootstrap-status"
 					disabled={disabled}
 					aria-invalid={errors.readyProbe ? true : undefined}

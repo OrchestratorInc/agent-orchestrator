@@ -35,7 +35,7 @@ func newSessionHistoryCommand(ctx *commandContext) *cobra.Command {
 				id = strings.TrimSpace(args[0])
 			}
 			if id == "" {
-				return usageError{errors.New("session id is required outside an AO session (AO_SESSION_ID is not set)")}
+				return usageError{errors.New("session id is required outside an Orchestrator-managed session (AO_SESSION_ID is not set)")}
 			}
 			if offset < 0 || limit < 1 {
 				return usageError{errors.New("--offset must be 0 or more and --limit must be 1 or more")}
@@ -55,6 +55,11 @@ func (c *commandContext) printSessionHistory(ctx context.Context, cmd *cobra.Com
 		return err
 	}
 	out := cmd.OutOrStdout()
+	if response.Total == 0 {
+		// Only turns that have ended are listed, so a session in its first turn has none.
+		_, err := fmt.Fprintf(out, "no completed turns yet; `ao session get %s` shows whether the session is still working\n", id)
+		return err
+	}
 	if len(response.Turns) == 0 {
 		_, err := fmt.Fprintf(out, "no turns at offset %d (session has %d)\n", response.Offset, response.Total)
 		return err
@@ -69,6 +74,9 @@ func (c *commandContext) printSessionHistory(ctx context.Context, cmd *cobra.Com
 		if turn.Harness != "" {
 			header += "  " + string(turn.Harness)
 		}
+		if turn.Unfinished {
+			header += "  (stopped before finishing)"
+		}
 		if strings.TrimSpace(turn.AgentResponse) == "" {
 			turn.AgentResponse = "(no final response recorded)"
 		}
@@ -77,8 +85,8 @@ func (c *commandContext) printSessionHistory(ctx context.Context, cmd *cobra.Com
 		}
 	}
 	if next := response.Offset + len(response.Turns); next < response.Total {
-		_, err := fmt.Fprintf(out, "%d older turns remain. Run `ao session history %s --offset %d --limit %d` to read them.\n",
-			response.Total-next, id, next, limit)
+		_, err := fmt.Fprintf(out, "%d older turns remain. Run %s to read them.\n", response.Total-next,
+			c.onHost(fmt.Sprintf("`ao session history %s --offset %d --limit %d`", id, next, limit)))
 		return err
 	}
 	return nil

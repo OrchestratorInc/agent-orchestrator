@@ -1,4 +1,5 @@
 import type { ChatFileReference } from "../src/shared/chat-file-reference";
+import type { components } from "../src/api/schema";
 import path from "node:path";
 import { _electron as electron, expect, test as base, type ElectronApplication, type Locator, type Page } from "@playwright/test";
 import { agentReadiness } from "../src/renderer/test/agent-readiness-fixtures";
@@ -66,6 +67,8 @@ async function stubWorkspace(page: Page, id: string, fullText = after, selectedP
 		if (route.request().headers().accept?.includes("text/event-stream")) return quietEventStream(route);
 		const url = new URL(route.request().url());
 		const endpoint = url.pathname.replace(`/api/v1/sessions/${id}`, "");
+		if (endpoint === "/workspace/paths") return route.fulfill({ json: { paths: [selectedPath] } });
+		if (endpoint === "/workspace/files") return route.fulfill({ json: { files: [file] } });
 		if (endpoint === "/workspace/manifest") {
 			return route.fulfill({ json: { sessionId: id, workspaceVersion: "workspace-1", files: [file], sections: { committed: [], staged: [], unstaged: [file], untracked: [] }, commits: [], summary: { additions: 2, deletions: 1, files: 1 }, truncated: false } });
 		}
@@ -89,8 +92,8 @@ async function stubWorkspace(page: Page, id: string, fullText = after, selectedP
 }
 
 /** A Chat-mode worker with one changed file, opened on its Files tab. */
-async function openChatSession(page: Page, fullText = after, selectedPath = filePath, text = "", files = true, checkingSide = false) {
-	await installFakeAgent(page, { projectId, projectName: projectId, workers: [{ id: chatSession, provider: "codex", title: "Add to chat", mode: "chat" }] });
+async function openChatSession(page: Page, fullText = after, selectedPath = filePath, text = "", files = true, artifact?: components["schemas"]["SessionArtifact"]) {
+	await installFakeAgent(page, { projectId, projectName: projectId, workers: [{ id: chatSession, provider: "codex", title: "Add to chat", mode: "chat", artifactFiles: artifact ? [artifact] : undefined }] });
 	await page.route("http://127.0.0.1:8080/api/v1/**", async (route) => {
 		if (route.request().headers().accept?.includes("text/event-stream")) return quietEventStream(route);
 		const pathname = new URL(route.request().url()).pathname;
@@ -100,7 +103,8 @@ async function openChatSession(page: Page, fullText = after, selectedPath = file
   if (pathname === "/api/v1/agents/readiness" || pathname === "/api/v1/agents/readiness/ensure") return route.fulfill({ json: { agents: [agentReadiness("codex", "Codex")] } });
 		if (pathname === `/api/v1/projects/${projectId}`) return route.fulfill({ json: { status: "ok", project: { id: projectId, agent: "codex", config: { worker: { agent: "codex" } } } } });
 		if (pathname === `/api/v1/sessions/${chatSession}/conversation`) {
-			return route.fulfill({ json: { conversationId: "conversation-ask-in-chat", sessionId: chatSession, harness: "codex", mode: "chat", controller: "ready", supportsFileReferences: true, latestSequence: 0, oldestSequence: 0, hasMoreBefore: false, turns: text ? [{ id: "parent-turn", state: "completed", requestedAt: "2026-10-27T00:00:00Z", completedAt: "2026-10-27T00:00:01Z" }] : [], messages: text ? [{ id: "parent-message", turnId: "parent-turn", sequence: 1, revision: 0, role: "assistant", text, streaming: false, createdAt: "2026-10-27T00:00:01Z" }] : [], activities: [], settings: {} } });
+			const artifacts = artifact ? { files: [{ path: artifact.path, status: "added" }] } : undefined;
+			return route.fulfill({ json: { conversationId: "conversation-ask-in-chat", sessionId: chatSession, harness: "codex", mode: "chat", controller: "ready", supportsFileReferences: true, latestSequence: 0, oldestSequence: 0, hasMoreBefore: false, turns: text ? [{ id: "parent-turn", state: "completed", requestedAt: "2026-10-27T00:00:00Z", completedAt: "2026-10-27T00:00:01Z", artifacts }] : [], messages: text ? [{ id: "parent-message", turnId: "parent-turn", sequence: 1, revision: 0, role: "assistant", text, streaming: false, createdAt: "2026-10-27T00:00:01Z" }] : [], activities: [], settings: {} } });
 		}
 		if (pathname === `/api/v1/sessions/${chatSession}/conversation/models`) return route.fulfill({ json: { models: [], selected: {} } });
 		if (pathname === `/api/v1/sessions/${chatSession}/conversation/skills`) return route.fulfill({ json: { skills: [] } });
@@ -110,15 +114,29 @@ async function openChatSession(page: Page, fullText = after, selectedPath = file
 	const sentToChat = await stubWorkspace(page, chatSession, fullText, selectedPath);
 	const inspector = files ? await openFilesTab(page, chatSession, projectId, selectedPath) : page.locator("#inspector");
 	if (!files) await page.goto(`${origin}/#/projects/${projectId}/sessions/${chatSession}`, { waitUntil: "domcontentloaded" });
-	if (checkingSide) await page.evaluate(async () => {
-		const modulePath = "/src/renderer/stores/ui-store.ts";
-		const { useUiStore } = await import(/* @vite-ignore */ modulePath);
-		useUiStore.setState({ developerMode: true, sideChats: true });
-	});
 	const composer = page.getByRole("combobox", { name: "Message the agent" });
 	await expect(composer).toBeVisible();
 	return { inspector, composer, sentToChat };
 }
+
+test("a Markdown artifact thumbnail hides behind a file tab @T0", async ({ page }) => {
+	const name = "report.md";
+	const rawUrl = `http://127.0.0.1:8080/artifact-fixture/${name}`;
+	const markdown = "# Draft artifact preview\n\nA Markdown report from this turn.";
+	await page.route(rawUrl, (route) => route.fulfill({ contentType: "text/plain", body: markdown }));
+	await openChatSession(page, after, filePath, `See \`${filePath}\`.`, false, {
+		kind: "markdown", name, path: name, rawUrl, size: markdown.length, updatedAt: "2026-10-27T00:00:01Z",
+	});
+	const preview = page.getByText("Draft artifact preview", { exact: true });
+	await expect(preview).toBeVisible();
+	await page.getByRole("button", { name: `Open ${filePath} in Files` }).click();
+	const file = page.getByTestId("session-file-workspace");
+	await expect(file.getByText("value1", { exact: true })).toBeVisible();
+	await expect(preview).toBeAttached();
+	await expect(preview).toBeHidden();
+	await page.getByRole("tab", { name: /^Add to chat/ }).click();
+	await expect(preview).toBeVisible();
+});
 
 async function openFilesTab(page: Page, id: string, project: string, selectedPath = filePath) {
 	await page.goto(`${origin}/#/projects/${project}/sessions/${id}`, { waitUntil: "domcontentloaded" });
@@ -183,6 +201,45 @@ test.beforeEach(async ({ page }) => {
 });
 
 test.describe("Add to chat from highlighted code", () => {
+	for (const mode of ["file", "diff", "chat"] as const) test(mode + ": remapped selection shortcut replaces Ctrl+L @P0", async ({ page }) => {
+		const { inspector } = await openChatSession(page, after, filePath, "Highlight this chat sentence to add its text to the draft.");
+		if (mode === "chat") {
+			const body = page.getByRole("log", { name: "Conversation" }).locator("[data-chat-message-body]");
+			const box = (await body.boundingBox())!;
+			await page.mouse.move(box.x + 4, box.y + 10);
+			await page.mouse.down();
+			await page.mouse.move(box.x + 180, box.y + 10, { steps: 12 });
+			await page.mouse.up();
+		} else {
+			await inspector.getByRole("button", { name: mode === "file" ? "Open full file" : "Open diff in center" }).click();
+			await selectText(page, row(page, CENTER, 3), row(page, CENTER, 6));
+			await page.getByTestId("session-file-scroll").focus();
+		}
+		const toolbar = page.locator(mode === "chat" ? "[data-chat-selection-actions]" : "[data-selection-ask]");
+		await expect(toolbar).toBeVisible();
+		await page.evaluate(async () => {
+			const modulePath = "/src/renderer/stores/keybindings-store.ts";
+			const { useKeybindingsStore } = await import(/* @vite-ignore */ modulePath);
+			await useKeybindingsStore.getState().setBindings("add-selection-to-chat", [{ key: "j", ctrl: true, meta: false, shift: true, alt: true }]);
+		});
+		const mac = await page.evaluate(() => /Mac/i.test(navigator.platform));
+		const hint = mac ? "Add to chat (⌃⌥⇧J)" : "Add to chat (Ctrl+Alt+Shift+J)";
+		const add = toolbar.getByRole("button", { name: "Add to chat", exact: true });
+		if (mode === "chat") {
+			await add.hover();
+			// The chat tooltip draws the keys beside the label and spells them out
+			// in hidden text for screen readers; both are in its accessible copy.
+			const tooltip = mac ? "Add to chat (Control + Option + Shift + J)⌃⌥⇧J" : "Add to chat (Ctrl + Alt + Shift + J)CtrlAltShiftJ";
+			await expect(page.getByRole("tooltip")).toHaveText(tooltip);
+		} else await expect(add).toHaveAttribute("title", hint);
+		await page.keyboard.press("ControlOrMeta+L");
+		await expect(page.getByRole("button", { name: "1 annotation" })).toHaveCount(0);
+		await expect(toolbar).toBeVisible();
+		await page.keyboard.press("Control+Alt+Shift+J");
+		await expect(page.getByRole("button", { name: "1 annotation" })).toBeVisible();
+		await expect(toolbar).toBeHidden();
+	});
+
 	test("unsupported filename is refused before changing the draft or selection", async ({ page }) => {
 		const {composer,sentToChat}=await openChatSession(page,after,"src/notes:v2.ts");
 		await composer.fill("keep my question");
@@ -224,7 +281,7 @@ test.describe("Add to chat from highlighted code", () => {
 	});
 
 	test("Escape dismisses a native mouse transcript selection without focusing the log", async ({ page }) => {
-		await openChatSession(page, after, filePath, "Select this sentence with the mouse to dismiss its toolbar.", false, true);
+		await openChatSession(page, after, filePath, "Select this sentence with the mouse to dismiss its toolbar.", false);
 		const body = page.getByRole("log", { name: "Conversation" }).locator("[data-chat-message-body]");
 		await expect(body).toBeVisible();
 		const box = (await body.boundingBox())!;
@@ -243,7 +300,7 @@ test.describe("Add to chat from highlighted code", () => {
 
 	test("a tall chat selection flips below its first line, pins after scrolling, and keeps the disabled side-chat label", async ({ page }) => {
 		const text = Array.from({ length: 80 }, (_, i) => `Selected parent context line ${i + 1}.`).join("\n\n");
-		await openChatSession(page, after, filePath, text, false, true);
+		await openChatSession(page, after, filePath, text, false);
 		const log = page.getByRole("log", { name: "Conversation" });
 		await expect(log.locator("[data-chat-message-body]")).toBeVisible();
 		await log.hover();
@@ -408,6 +465,52 @@ test.describe("Add to chat from highlighted code", () => {
 		await expect(page.getByRole("button", { name: "1 annotation" })).toBeVisible();
 	});
 
+	for (const mode of ["file", "diff"] as const) test(mode + ": Ctrl+L adds the highlighted code from the focused center viewport", async ({ page }) => {
+		const { inspector, composer, sentToChat } = await openChatSession(page);
+		await inspector.getByRole("button", { name: mode === "file" ? "Open full file" : "Open diff in center" }).click();
+		const viewport = page.getByTestId("session-file-scroll");
+		await expect(viewport).toBeFocused();
+		await selectText(page, row(page, CENTER, 3), row(page, CENTER, 6));
+		await expect(askButton(page)).toBeVisible();
+		await viewport.focus();
+		await page.keyboard.press("ControlOrMeta+L");
+		await expect(page.getByRole("button", { name: "1 annotation" })).toBeVisible();
+		await expect(composer).toBeFocused();
+		await expect(askButton(page)).toBeHidden();
+		await composer.fill("Explain the selected code");
+		await composer.press("Enter");
+		await expect.poll(() => sentToChat.length).toBe(1);
+		expect(sentToChat[0].fileReferences).toHaveLength(1);
+		expect(sentToChat[0].fileReferences[0]).toMatchObject({ path: filePath, line: 3, endLine: 6, side: mode === "file" ? "file" : "new" });
+		expect(sentToChat[0].fileReferences[0].lines.map(row => row.text)).toEqual([
+			"  step(3);", "const value4 = 4;", ...(mode === "diff" ? ["  step(5);"] : []), "  step(5, { retry: true });", "  step(6);",
+		]);
+	});
+
+	test("Ctrl+L adds a live file preview while workspace metadata is pending", async ({ page }) => {
+		const { inspector, composer } = await openChatSession(page);
+		let releaseMetadata!: () => void;
+		const metadata = new Promise<void>(resolve => { releaseMetadata = resolve; });
+		await page.route(/\/workspace\/file(?:\?|$)/, async route => {
+			await metadata;
+			await route.fallback();
+		});
+		try {
+			await inspector.getByRole("button", { name: "Open full file" }).click();
+			const viewport = page.getByTestId("session-file-scroll");
+			await expect(viewport.locator("[data-selection-toolbar-scope]")).toHaveCSS("overflow-y", "auto");
+			await selectText(page, row(page, CENTER, 3), row(page, CENTER, 6));
+			await expect(askButton(page)).toBeVisible();
+			await viewport.focus();
+			await page.keyboard.press("ControlOrMeta+L");
+			await expect(page.getByRole("button", { name: "1 annotation" })).toBeVisible();
+			await expect(composer).toBeFocused();
+			await expect(askButton(page)).toBeHidden();
+		} finally {
+			releaseMetadata();
+		}
+	});
+
 	for (const mode of ["file", "diff"] as const) test(mode + ": selection survives idle, focus and background cache completion", async ({ page }) => {
 		const { inspector } = await openChatSession(page);
 		await inspector.getByRole("button", { name: mode === "file" ? "Open full file" : "Open diff in center" }).click();
@@ -432,8 +535,8 @@ test.describe("Add to chat from highlighted code", () => {
 		await expect(page.getByRole("button", { name: "1 annotation" })).toBeVisible();
 	});
 
-	test("the button hides on Escape, when scrolled away (returning when back), and when the rows redraw", async ({ page }) => {
-		const { inspector } = await openChatSession(page);
+	test("the button hides on Escape and when scrolled away (returning when back), and survives the rows redrawing", async ({ page }) => {
+		const { inspector, sentToChat } = await openChatSession(page);
 		await selectText(page, row(page, REVIEW, 2), row(page, REVIEW, 4));
 		await expect(askButton(page)).toBeVisible();
 		await page.keyboard.press("Escape");
@@ -457,13 +560,53 @@ test.describe("Add to chat from highlighted code", () => {
 		await scroll("top");
 		await expect(askButton(page)).toBeVisible();
 
-		// Replace every row with a fresh copy, as Pierre does when it redraws.
+		// Replace every row with a fresh copy, as the viewer does when it redraws.
+		// The selection survives the rebuild (so a drag or shift+click anchor
+		// outlives it), and the button with it.
 		await page.locator(`${CENTER} diffs-container`).first().evaluate((host) => {
 			for (const column of host.shadowRoot!.querySelectorAll("[data-content]")) {
 				column.replaceChildren(...[...column.children].map((child) => child.cloneNode(true)));
 			}
 		});
-		await expect(askButton(page)).toBeHidden();
+		await expect(askButton(page)).toBeVisible();
+		await page.keyboard.press("ControlOrMeta+L");
+		await expect(page.getByRole("button", { name: "1 annotation" })).toBeVisible();
+		await page.keyboard.type("why these lines?");
+		await page.keyboard.press("Enter");
+		await expect.poll(() => sentToChat.length).toBe(1);
+		expect(sentToChat[0].text).toBe("why these lines?");
+		expect(sentToChat[0].fileReferences[0]).toMatchObject({ path: filePath, line: 3, endLine: 6 });
+	});
+
+	test("whole-line boundaries survive repeated redraws without attaching the following line", { tag: "@P0" }, async ({ page }) => {
+		const { sentToChat } = await openChatSession(page);
+		await row(page, REVIEW, 2).evaluate(element => {
+			if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+			const root = element.getRootNode() as ShadowRoot & { getSelection: () => Selection };
+			const end = root.querySelector('[data-line="4"][data-line-type]')!;
+			root.getSelection().setBaseAndExtent(element, 0, end, 0);
+			document.dispatchEvent(new Event("selectionchange"));
+		});
+		await expect(askButton(page)).toBeVisible();
+		for (let redraw = 0; redraw < 2; redraw++) {
+			await page.locator(`${REVIEW} diffs-container`).first().evaluate(async host => {
+				for (const column of host.shadowRoot!.querySelectorAll("[data-content]")) {
+					column.replaceChildren(...[...column.children].map(child => child.cloneNode(true)));
+				}
+				await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+			});
+			await expect.poll(() => row(page, REVIEW, 2).evaluate(element =>
+				(element.getRootNode() as ShadowRoot & { getSelection: () => Selection }).getSelection().toString(),
+			)).toBe("  step(2);\n  step(3);\n");
+			await expect(askButton(page)).toBeVisible();
+		}
+		await page.keyboard.press("ControlOrMeta+L");
+		await expect(page.getByRole("button", { name: "1 annotation" })).toBeVisible();
+		await page.keyboard.type("explain these two lines");
+		await page.keyboard.press("Enter");
+		await expect.poll(() => sentToChat.length).toBe(1);
+		expect(sentToChat[0].fileReferences[0]).toMatchObject({ path: filePath, line: 2, endLine: 3 });
+		expect(sentToChat[0].fileReferences[0].lines.map(line => line.text)).toEqual(["  step(2);", "  step(3);"]);
 	});
 
 	test("a plain click in the code shows no button", async ({ page }) => {
@@ -471,6 +614,99 @@ test.describe("Add to chat from highlighted code", () => {
 		await row(page, REVIEW, 3).click({ position: { x: 40, y: 8 } });
 		await page.waitForTimeout(400);
 		await expect(askButton(page)).toBeHidden();
+	});
+
+	for (const action of ["Escape", "click-away"] as const) test(`${action} stays dismissed when rows redraw in the same frame`, { tag: "@P0" }, async ({ page }) => {
+		await openChatSession(page);
+		await row(page, REVIEW, 2).evaluate(element => {
+			if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+			const root = element.getRootNode() as ShadowRoot & { getSelection: () => Selection };
+			const end = root.querySelector('[data-line="4"][data-line-type]')!;
+			root.getSelection().setBaseAndExtent(element, 0, end, end.childNodes.length);
+			document.dispatchEvent(new Event("selectionchange"));
+		});
+		await expect(askButton(page)).toBeVisible();
+		const dismissed = await page.locator(`${REVIEW} diffs-container`).first().evaluate(async (host, action) => {
+			const root = host.shadowRoot as ShadowRoot & { getSelection: () => Selection };
+			const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+			if (action === "Escape") document.dispatchEvent(escape);
+			else {
+				document.body.dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true }));
+				root.getSelection().removeAllRanges();
+				document.dispatchEvent(new Event("selectionchange"));
+			}
+			const cleared = root.getSelection().anchorNode === null;
+			for (const column of root.querySelectorAll("[data-content]")) {
+				column.replaceChildren(...[...column.children].map(child => child.cloneNode(true)));
+			}
+			await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+			return { handled: escape.defaultPrevented, cleared, restored: root.getSelection().toString() };
+		}, action);
+		expect(dismissed).toEqual({ handled: action === "Escape", cleared: true, restored: "" });
+		await expect(askButton(page)).toBeHidden();
+		await page.keyboard.press("ControlOrMeta+L");
+		await expect(page.getByRole("button", { name: "1 annotation" })).toHaveCount(0);
+	});
+
+	test("shift+click extends the highlight across lines", { tag: "@P0" }, async ({ page }) => {
+		const { sentToChat } = await openChatSession(page);
+		await selectText(page, row(page, REVIEW, 2), row(page, REVIEW, 4));
+		await expect(askButton(page)).toBeVisible();
+		const box = (await row(page, REVIEW, 6).boundingBox())!;
+		await page.keyboard.down("Shift");
+		await page.mouse.click(box.x + 60, box.y + box.height / 2);
+		await page.keyboard.up("Shift");
+		// Extending the selection keeps the toolbar by its first selected line.
+		await expect.poll(async () => {
+			const button = await askButton(page).boundingBox();
+			const line = await row(page, REVIEW, 2).boundingBox();
+			return button && line && button.y > line.y - button.height - 24 && button.y < line.y + line.height + 24;
+		}, { timeout: 5_000 }).toBe(true);
+		await expectButtonInView(page);
+		await expect(askButton(page).getByRole("button", { name: "Add to chat" })).toBeEnabled();
+		await expect(askButton(page)).not.toHaveCSS("pointer-events", "none");
+		await page.keyboard.press("ControlOrMeta+L");
+		await expect(page.getByRole("button", { name: "1 annotation" })).toBeVisible();
+		await page.keyboard.type("why these lines?");
+		await page.keyboard.press("Enter");
+		await expect.poll(() => sentToChat.length).toBe(1);
+		expect(sentToChat[0].text).toBe("why these lines?");
+		expect(sentToChat[0].fileReferences).toHaveLength(1);
+		expect(sentToChat[0].fileReferences[0]).toMatchObject({ path: filePath, line: 2, endLine: 6 });
+		expect(sentToChat[0].fileReferences[0].lines.map(line => line.text)).toEqual([
+			"  step(2);", "  step(3);", "const value4 = 4;", "  step(5);", "  step(5, { retry: true });", "  step(6);",
+		]);
+	});
+
+	test("a redraw mid-drag keeps the selection when dragging continues", { tag: "@P0" }, async ({ page }) => {
+		const { sentToChat } = await openChatSession(page);
+		await selectText(page, row(page, REVIEW, 2), row(page, REVIEW, 4), { release: false });
+		// Replace every row with a fresh copy WHILE the button is still held, as
+		// the viewer does when a loaded highlighter re-tokenizes or a snapshot lands.
+		await page.locator(`${REVIEW} diffs-container`).first().evaluate(async (host) => {
+			for (const column of host.shadowRoot!.querySelectorAll("[data-content]")) {
+				column.replaceChildren(...[...column.children].map((child) => child.cloneNode(true)));
+			}
+			await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+		});
+		const extended = (await row(page, REVIEW, 6).boundingBox())!;
+		await page.mouse.move(extended.x + 60, extended.y + extended.height / 2, { steps: 8 });
+		await page.mouse.up();
+		await expect(askButton(page)).toBeVisible();
+		// Visibility also holds during dragging; wait for the release capture.
+		await expect(askButton(page).getByRole("button", { name: "Add to chat" })).toBeEnabled();
+		await expect(askButton(page)).not.toHaveCSS("pointer-events", "none");
+		await page.keyboard.press("ControlOrMeta+L");
+		await expect(page.getByRole("button", { name: "1 annotation" })).toBeVisible();
+		await page.keyboard.type("why these lines?");
+		await page.keyboard.press("Enter");
+		await expect.poll(() => sentToChat.length).toBe(1);
+		expect(sentToChat[0].text).toBe("why these lines?");
+		expect(sentToChat[0].fileReferences).toHaveLength(1);
+		expect(sentToChat[0].fileReferences[0]).toMatchObject({ path: filePath, line: 2, endLine: 6 });
+		expect(sentToChat[0].fileReferences[0].lines.map(line => line.text)).toEqual([
+			"  step(2);", "  step(3);", "const value4 = 4;", "  step(5);", "  step(5, { retry: true });", "  step(6);",
+		]);
 	});
 
 	test("the gutter + still opens the single-line feedback composer, and sits clear of the code and the line number", async ({ page }) => {

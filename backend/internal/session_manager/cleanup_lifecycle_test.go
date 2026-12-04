@@ -97,6 +97,10 @@ func TestCleanup_RecordsReleaseAndSkipsItOnTheNextRun(t *testing.T) {
 			if ws.destroyed != 1 {
 				t.Fatalf("destroyed = %d, want 1", ws.destroyed)
 			}
+			// The session can still be restored, so its agent's conversation stays.
+			if ws.lastDestroyInfo.ReleaseAgentState {
+				t.Fatal("cleanup released the agent's restorable state of a session that can still be restored")
+			}
 		})
 	}
 }
@@ -235,7 +239,7 @@ func TestCleanupRefusalForClassifiesTeardownErrors(t *testing.T) {
 		{wrap(ports.ErrWorkspaceRepoUnavailable), domain.CleanupSkipMissingRepo, "project repository is missing; remove worktree manually"},
 		{wrap(ErrProjectNotResolvable), domain.CleanupSkipProjectUnresolvable, "project is archived or unregistered — remove worktree manually"},
 		{wrap(ports.ErrWorkspaceDeferred), domain.CleanupSkipWorktreeBusy, "worktree is in use; will retry on a later run"},
-		{wrap(ports.ErrWorkspaceUnsafePath), domain.CleanupSkipOutsideManagedRoot, "worktree is outside AO's managed folder; remove it manually"},
+		{wrap(ports.ErrWorkspaceUnsafePath), domain.CleanupSkipOutsideManagedRoot, "worktree is outside Orchestrator's managed folder; remove it manually"},
 		{wrap(&os.PathError{Op: "unlinkat", Path: "/ws/mer-1/f", Err: fs.ErrPermission}), domain.CleanupSkipPermissionDenied,
 			"permission denied removing the worktree; fix its file permissions, then retry cleanup"},
 		{&cleanupStepError{step: 2, cause: errors.New("boom")}, domain.CleanupSkipScriptFailed, "cleanup step 2 failed: command could not run"},
@@ -397,6 +401,23 @@ func TestDeleteSession(t *testing.T) {
 	}
 }
 
+func TestDeleteImportedKimiSessionCleansPrivateCredentialLinks(t *testing.T) {
+	m, st, _, _ := newManager()
+	agent := &cleaningAgent{}
+	m.agents = singleAgent{agent: agent}
+	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Harness: domain.HarnessKimi, IsTerminated: true,
+		Metadata: domain.SessionMetadata{WorkspacePath: "/ws/mer-1", ImportSource: &domain.SessionImportSource{
+			NativeID: "source", ConfigDir: "/user/profile", ResumeNativeID: "copied", ResumeConfigDir: "/private/import",
+		}}}
+	st.cleanupFacts = map[domain.SessionID]domain.SessionCleanupRecord{"mer-1": {SessionID: "mer-1", WorkspaceDisposition: domain.DispositionRemoved}}
+	if err := m.DeleteSession(ctx, "mer-1", false); err != nil {
+		t.Fatal(err)
+	}
+	if agent.cleanupCalls != 1 || agent.cleanupConfigs[0].ImportConfigDir != "/private/import" || agent.cleanupConfigs[0].NativeSessionID != "copied" {
+		t.Fatal("session deletion did not clean the exact imported native home")
+	}
+}
+
 // With cleanup, a worktree still on disk is released first, the way cleanup
 // does it; a refusal keeps both the worktree and the session.
 func TestDeleteSession_CleansUpFirst(t *testing.T) {
@@ -422,6 +443,9 @@ func TestDeleteSession_CleansUpFirst(t *testing.T) {
 				if err != nil || ws.destroyed != 1 {
 					t.Fatalf("delete with cleanup = %v, destroyed = %d; want deleted after one teardown", err, ws.destroyed)
 				}
+				if !ws.lastDestroyInfo.ReleaseAgentState {
+					t.Fatal("delete teardown kept the agent's restorable state; nothing can restore it after the delete")
+				}
 				if _, ok := st.sessions["mer-1"]; ok {
 					t.Fatal("session survived its delete")
 				}
@@ -436,6 +460,28 @@ func TestDeleteSession_CleansUpFirst(t *testing.T) {
 		})
 	}
 }
+
+func TestDeleteSession_FlushesUsageBeforeTheRecordGoes(t *testing.T) {
+	m, st, _, _ := newManager()
+	seedTerminal(st, "mer-1", domain.SessionMetadata{})
+	recordAtFlush := false
+	m.SetUsageFlusher(usageFlusherFunc(func(context.Context) {
+		_, recordAtFlush = st.sessions["mer-1"]
+	}))
+	if err := m.DeleteSession(ctx, "mer-1", false); err != nil {
+		t.Fatalf("DeleteSession = %v", err)
+	}
+	if !recordAtFlush {
+		t.Fatal("usage was not flushed while the session record still existed")
+	}
+	if _, ok := st.sessions["mer-1"]; ok {
+		t.Fatal("session survived its delete")
+	}
+}
+
+type usageFlusherFunc func(context.Context)
+
+func (f usageFlusherFunc) Flush(ctx context.Context) { f(ctx) }
 
 func TestDeleteSession_RefusesWhileAnotherOperationRuns(t *testing.T) {
 	m, st, _, _ := newManager()

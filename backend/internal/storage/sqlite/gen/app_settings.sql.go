@@ -14,7 +14,7 @@ import (
 
 const getAppSettings = `-- name: GetAppSettings :one
 
-SELECT id, default_session_mode, updated_at, cloud_offering, harness_defaults, version_refresh, computer_use, session_retention_days FROM app_settings WHERE id = 1
+SELECT id, default_session_mode, updated_at, cloud_offering, harness_defaults, version_refresh, computer_use, session_retention_days, account_handoff, limit_history, commit_attribution, skill_sharing FROM app_settings WHERE id = 1
 `
 
 // Daemon-owned user preferences. One row, seeded by migration 0042, so a read
@@ -31,8 +31,23 @@ func (q *Queries) GetAppSettings(ctx context.Context) (AppSetting, error) {
 		&i.VersionRefresh,
 		&i.ComputerUse,
 		&i.SessionRetentionDays,
+		&i.AccountHandoff,
+		&i.LimitHistory,
+		&i.CommitAttribution,
+		&i.SkillSharing,
 	)
 	return i, err
+}
+
+const getLimitHistory = `-- name: GetLimitHistory :one
+SELECT limit_history FROM app_settings WHERE id = 1
+`
+
+func (q *Queries) GetLimitHistory(ctx context.Context) (bool, error) {
+	row := q.db.QueryRowContext(ctx, getLimitHistory)
+	var limit_history bool
+	err := row.Scan(&limit_history)
+	return limit_history, err
 }
 
 const resetHarnessDefault = `-- name: ResetHarnessDefault :exec
@@ -49,6 +64,34 @@ type ResetHarnessDefaultParams struct {
 
 func (q *Queries) ResetHarnessDefault(ctx context.Context, arg ResetHarnessDefaultParams) error {
 	_, err := q.db.ExecContext(ctx, resetHarnessDefault, arg.HarnessPath, arg.UpdatedAt)
+	return err
+}
+
+const setAccountHandoff = `-- name: SetAccountHandoff :exec
+UPDATE app_settings SET account_handoff = ?, updated_at = ? WHERE id = 1
+`
+
+type SetAccountHandoffParams struct {
+	AccountHandoff bool
+	UpdatedAt      time.Time
+}
+
+func (q *Queries) SetAccountHandoff(ctx context.Context, arg SetAccountHandoffParams) error {
+	_, err := q.db.ExecContext(ctx, setAccountHandoff, arg.AccountHandoff, arg.UpdatedAt)
+	return err
+}
+
+const setCommitAttribution = `-- name: SetCommitAttribution :exec
+UPDATE app_settings SET commit_attribution = ?, updated_at = ? WHERE id = 1
+`
+
+type SetCommitAttributionParams struct {
+	CommitAttribution bool
+	UpdatedAt         time.Time
+}
+
+func (q *Queries) SetCommitAttribution(ctx context.Context, arg SetCommitAttributionParams) error {
+	_, err := q.db.ExecContext(ctx, setCommitAttribution, arg.CommitAttribution, arg.UpdatedAt)
 	return err
 }
 
@@ -98,6 +141,20 @@ func (q *Queries) SetHarnessDefault(ctx context.Context, arg SetHarnessDefaultPa
 	return err
 }
 
+const setLimitHistory = `-- name: SetLimitHistory :exec
+UPDATE app_settings SET limit_history = ?, updated_at = ? WHERE id = 1
+`
+
+type SetLimitHistoryParams struct {
+	LimitHistory bool
+	UpdatedAt    time.Time
+}
+
+func (q *Queries) SetLimitHistory(ctx context.Context, arg SetLimitHistoryParams) error {
+	_, err := q.db.ExecContext(ctx, setLimitHistory, arg.LimitHistory, arg.UpdatedAt)
+	return err
+}
+
 const setSessionRetentionDays = `-- name: SetSessionRetentionDays :exec
 UPDATE app_settings SET session_retention_days = ?, updated_at = ? WHERE id = 1
 `
@@ -109,6 +166,20 @@ type SetSessionRetentionDaysParams struct {
 
 func (q *Queries) SetSessionRetentionDays(ctx context.Context, arg SetSessionRetentionDaysParams) error {
 	_, err := q.db.ExecContext(ctx, setSessionRetentionDays, arg.SessionRetentionDays, arg.UpdatedAt)
+	return err
+}
+
+const setSkillSharing = `-- name: SetSkillSharing :exec
+UPDATE app_settings SET skill_sharing = ?, updated_at = ? WHERE id = 1
+`
+
+type SetSkillSharingParams struct {
+	SkillSharing bool
+	UpdatedAt    time.Time
+}
+
+func (q *Queries) SetSkillSharing(ctx context.Context, arg SetSkillSharingParams) error {
+	_, err := q.db.ExecContext(ctx, setSkillSharing, arg.SkillSharing, arg.UpdatedAt)
 	return err
 }
 

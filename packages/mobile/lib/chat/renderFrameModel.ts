@@ -2,7 +2,7 @@
 // each as a `system` activity whose detail is `{ event: "render", render }`, and
 // serves the page, images inlined, from the session's render route.
 // Mirrors frontend/src/renderer/lib/render-frame.ts.
-import { artifactFilePath, isSafeArtifactPath } from "../artifacts";
+import { isSafeArtifactPath } from "../artifacts";
 import type { Theme } from "../theme";
 import type { ActivityDetail } from "./types";
 
@@ -12,6 +12,11 @@ export const RENDER_MIN_HEIGHT = 80;
 export const RENDER_MAX_HEIGHT = 2000;
 const RENDER_PATH = /^\/api\/v1\/sessions\/[^/]+\/renders\/[^/]+$/;
 const MAX_MEASURED_WIDTHS = 16;
+
+/** A path to one of a session's rendered pages, the only thing the frame and viewer load. */
+export function isRenderPath(path: string): boolean {
+	return RENDER_PATH.test(path);
+}
 
 export function clampRenderHeight(height: number): number {
 	return Math.min(RENDER_MAX_HEIGHT, Math.max(RENDER_MIN_HEIGHT, Math.round(height)));
@@ -40,29 +45,17 @@ export function readRenderRef(detail: ActivityDetail | undefined): RenderRef | u
 /** An HTML page a chat agent reported with `ao report --artifact`, as its turn shows it. */
 export type ArtifactRef = { path: string; name: string };
 
-// An artifact is an ordinary document, not written to the render rules. Most
-// have no mobile viewport, so the WebView lays them out at desktop width and
-// scales them down; their reported height then overshoots what is drawn. The
-// frame keeps the desktop's opening height instead, and a tap opens the file.
-export const ARTIFACT_FRAME_HEIGHT = 400;
-
 /**
  * The page an `artifact` activity points at, or undefined for anything
  * malformed. The daemon records it as `{ event: "artifact", artifact: { path,
- * name, url } }`; the phone builds its own URL from the path, so `url` (on the
- * daemon's own host) is not read.
+ * name, url } }`; the thread names it and opens the artifact viewer by its
+ * path, so `url` (on the daemon's own host) is not read.
  */
 export function readArtifactRef(detail: ActivityDetail | undefined): ArtifactRef | undefined {
 	const artifact = detail?.event === "artifact" ? detail.artifact as Record<string, unknown> | undefined : undefined;
 	if (!artifact || typeof artifact.path !== "string" || !isSafeArtifactPath(artifact.path)) return undefined;
 	const name = typeof artifact.name === "string" && artifact.name ? artifact.name : artifact.path.split("/").pop() ?? artifact.path;
 	return { path: artifact.path, name };
-}
-
-/** An artifact as the render frame shows it: its page on the artifact route, at the desktop's opening height. */
-export function artifactRenderRef(sessionId: string, artifact: ArtifactRef): RenderRef | undefined {
-	const path = artifactFilePath(sessionId, artifact.path);
-	return path ? { id: `artifact:${artifact.path}`, title: artifact.name, height: ARTIFACT_FRAME_HEIGHT, path } : undefined;
 }
 
 const isPositiveInteger = (value: unknown) => typeof value === "number" && Number.isInteger(value) && value > 0;
@@ -85,15 +78,21 @@ function isMeasuredHeights(heights: unknown): heights is Array<[number, number]>
 }
 
 /**
- * The page's height at a frame width: the taller of the heights at the nearest
- * measured widths on each side, since a breakpoint between them can make the
- * page as tall as either.
+ * The page's height at a frame width, from the heights measured at other
+ * widths. Between two measured widths a breakpoint could make the page as tall
+ * as either, so it takes the taller; outside them, the nearest one.
  */
 export function measuredRenderHeight(heights: Array<[number, number]>, width: number): number {
-	const above = heights.findIndex(([measuredWidth]) => measuredWidth >= width);
-	const high = above === -1 ? heights.length - 1 : above;
-	const low = heights[high][0] === width ? high : Math.max(0, high - 1);
-	return Math.max(heights[low][1], heights[high][1]);
+	let narrower = heights[0];
+	let wider = heights[heights.length - 1];
+	for (const pair of heights) {
+		if (pair[0] <= width) narrower = pair;
+		if (pair[0] >= width) {
+			wider = pair;
+			break;
+		}
+	}
+	return Math.max(narrower[1], wider[1]);
 }
 
 /** The height a frame opens at before the page reports its own. */
@@ -245,7 +244,7 @@ export function renderTheme(t: Theme, appearance: "light" | "dark"): RenderTheme
 		"--link": t.highlight,
 		"--chart-1": t.blue,
 		// The theme replaces the page's defaults wholesale, so these must be
-		// present too. The app's Geist is not loaded inside the page.
+		// present too. The app's own family is not loaded inside the page.
 		"--font-sans": "-apple-system, system-ui, sans-serif",
 		"--font-mono": "ui-monospace, Menlo, monospace",
 		"--radius": "0.5rem",

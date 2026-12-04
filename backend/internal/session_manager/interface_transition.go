@@ -27,8 +27,8 @@ const (
 )
 
 var (
-	errDrainQuiescenceUnverified = errors.New("AO could not verify that the terminal was idle after the latest input. The source interface was left untouched; retry after the terminal settles")
-	errDrainDecisionPending      = errors.New("AO found a provider decision waiting in Terminal. The source interface was left untouched; answer it in Terminal and retry, or choose Cancel request and switch")
+	errDrainQuiescenceUnverified = errors.New("the Orchestrator daemon could not verify that the terminal was idle after the latest input. The source interface was left untouched; retry after the terminal settles")
+	errDrainDecisionPending      = errors.New("the Orchestrator daemon found a provider decision waiting in Terminal. The source interface was left untouched; answer it in Terminal and retry, or choose Cancel request and switch")
 )
 
 // interfaceTransitionStore is optional so the existing narrow Manager Store
@@ -107,6 +107,9 @@ func (m *Manager) InterfaceTransitionStatus(
 	} else if interfaceWorkspaceUnavailable(rec) {
 		status.ReasonCode = "WORKSPACE_UNAVAILABLE"
 		status.Reason = "This session's workspace was never set up. Retry start before switching interfaces."
+	} else if rec.NeedsImportResume() {
+		status.ReasonCode = "WORKSPACE_UNAVAILABLE"
+		status.Reason = "Open this imported chat once before switching interfaces."
 	} else if target == domain.SessionModeChat && (m.chat == nil || !m.chat.SupportsChat(rec.Harness)) {
 		status.ReasonCode = "CHAT_UNSUPPORTED"
 		status.Reason = fmt.Sprintf("%s does not support Chat UI.", rec.Harness)
@@ -205,6 +208,11 @@ func (m *Manager) StartInterfaceTransition(
 	if interfaceWorkspaceUnavailable(rec) {
 		return domain.SessionInterfaceTransition{}, fmt.Errorf("%w: session %s", ErrInterfaceWorkspaceUnavailable, id)
 	}
+	// An import is copied into AO and checked for an outside owner on its first
+	// open. A switch would launch without either step.
+	if rec.NeedsImportResume() {
+		return domain.SessionInterfaceTransition{}, fmt.Errorf("%w: imported session %s has not been opened yet", ErrInterfaceWorkspaceUnavailable, id)
+	}
 	nativeID, err := m.handoffNativeConversationID(ctx, rec)
 	// A hermes Chat session whose adapter never declared the compatible
 	// identity pair is admitted degraded instead of refused: Chat→TUI only
@@ -299,7 +307,7 @@ func (m *Manager) launchInterfaceTransition(ctx context.Context, transition doma
 		}
 	}
 
-	runCtx, cancel := context.WithCancel(context.Background())
+	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	run := &interfaceTransitionRun{cancel: cancel, done: make(chan struct{})}
 	m.transitionMu.Lock()
 	m.transitions[transition.SessionID] = run
@@ -456,6 +464,7 @@ func (m *Manager) runInterfaceTransition(
 				"TRANSITION_CANCELLED", transitionDetail(transition, "TRANSITION_CANCELLED", "The interface switch was cancelled."))
 			return
 		}
+		captureBackgroundFault(context.WithoutCancel(ctx), cause, "interface_transition", "")
 		if sourceStopped {
 			m.rollbackInterfaceTransition(transition, sourceRuntimeHandle, modeChanged, accountStarting, code, cause)
 			return
@@ -577,7 +586,7 @@ func (m *Manager) runInterfaceTransition(
 	// be proven stopped, do not launch either controller: recovery is safer than
 	// two writers racing on one native conversation.
 	if err := m.stopSourceControllerConclusive(rec); err != nil {
-		detail := "AO could not prove that the old controller stopped. Restart AO to reconcile this session before sending more work: " + err.Error()
+		detail := "Orchestrator could not prove that the old controller stopped. Restart Orchestrator to reconcile this session before sending more work: " + err.Error()
 		_ = m.finishInterfaceTransition(transition.ID, domain.SessionInterfaceTransitionRecovery,
 			"SOURCE_STOP_UNCERTAIN", detail)
 		return
@@ -594,8 +603,13 @@ func (m *Manager) runInterfaceTransition(
 				fail("HANDOFF_STORAGE_BRIDGE_FAILED", projectErr)
 				return
 			}
-			env := m.runtimeEnv(rec.ID, rec.ProjectID, rec.IssueID, project.Config.Env)
+			env, envErr := m.runtimeEnvForHarness(rec.ID, rec.ProjectID, rec.IssueID, project.Config.Env, rec.Harness)
+			if envErr != nil {
+				fail("HANDOFF_STORAGE_BRIDGE_FAILED", envErr)
+				return
+			}
 			m.augmentAgentRuntimeEnv(bridge, env)
+			m.applyImportedConfigEnv(ctx, rec, env)
 			if bridgeErr := storageBridge.PrepareInterfaceHandoffStorage(ctx, ports.SessionRef{
 				ID: string(rec.ID), WorkspacePath: rec.Metadata.WorkspacePath,
 				Metadata: map[string]string{ports.MetadataKeyAgentSessionID: transition.NativeConversationID},
@@ -617,7 +631,13 @@ func (m *Manager) runInterfaceTransition(
 			fail("LIFECYCLE_UNAVAILABLE", fmt.Errorf("lifecycle manager is unavailable"))
 			return
 		}
-		changed, err := m.lcm.CommitControllerEpoch(ctx, rec.ID, transition.SourceMode,
+		// A degraded identity-reset handoff may leave the source Chat archived
+		// with its messages; the strict path must still prove the root untouched.
+		commitEpoch := m.lcm.CommitControllerEpoch
+		if transition.DegradedKind != "" {
+			commitEpoch = m.lcm.CommitControllerEpochArchivedChat
+		}
+		changed, err := commitEpoch(ctx, rec.ID, transition.SourceMode,
 			transition.TargetMode, transition.NativeConversationID, transition.NativeConversationID == "")
 		if err != nil || !changed {
 			if err == nil {
@@ -701,6 +721,7 @@ func (m *Manager) runInterfaceTransition(
 	if err := m.moveInterfaceTransition(transition.ID, domain.SessionInterfaceTransitionActivating, "", ""); err != nil {
 		// The target is live. Do not tear it down merely because diagnostics failed
 		// to advance; mark recovery so a user is never left with no controller.
+		captureBackgroundFault(context.WithoutCancel(ctx), err, "interface_transition", "state_record")
 		_ = m.finishInterfaceTransition(transition.ID, domain.SessionInterfaceTransitionRecovery,
 			"TRANSITION_STATE_FAILED", err.Error())
 		return
@@ -708,8 +729,10 @@ func (m *Manager) runInterfaceTransition(
 	if err := m.finishInterfaceTransition(transition.ID, domain.SessionInterfaceTransitionCompleted, "", ""); err != nil {
 		m.logger.Error("interface transition completed but durable completion failed",
 			"sessionID", rec.ID, "transitionID", transition.ID, "error", err)
+		captureBackgroundFault(context.WithoutCancel(ctx), err, "interface_transition", "durable_completion")
 		return
 	}
+	m.deliverQueuedAfterAccountMove(transition)
 }
 
 // hermesNativeConversationID reads the native state.db session id the
@@ -758,22 +781,23 @@ func (m *Manager) hermesIdentityDegraded(rec domain.SessionRecord, mode domain.S
 	return !declared
 }
 
-// degradedHandoffMarkerText is the boundary turn delivered into the fresh Chat
-// conversation after a degraded identity-reset handoff completes, so the
-// timeline states honestly that native history did not transfer.
+// degradedHandoffMarkerText is the boundary notice shown in the Chat timeline
+// after a degraded identity-reset handoff completes, so the timeline states
+// honestly that native history did not transfer. It is a system row, never a
+// prompt (see deliverTransitionMessages).
 const degradedHandoffMarkerText = "Chat started fresh — the terminal's native history stays in Terminal."
 
 const (
-	// degradedTerminalResumeMarkerText is delivered into the terminal a
-	// degraded hermes Chat→TUI switch resumed through its recorded native
-	// conversation.
+	// degradedTerminalResumeMarkerText marks, in the Chat timeline left behind,
+	// a degraded hermes Chat→TUI switch that resumed the terminal through its
+	// recorded native conversation.
 	degradedTerminalResumeMarkerText = "Resumed your Terminal session."
-	// degradedTerminalFreshMarkerText is delivered when no native terminal
-	// could be resolved and the switch started a fresh TUI instead.
+	// degradedTerminalFreshMarkerText marks one that could resolve no native
+	// terminal and started a fresh TUI instead.
 	degradedTerminalFreshMarkerText = "Terminal started fresh — the Chat conversation stays archived in Chat."
 )
 
-// degradedHandoffMarkerTextFor words the boundary turn for the direction the
+// degradedHandoffMarkerTextFor words the boundary notice for the direction the
 // degraded handoff actually took, so each timeline states honestly what
 // transferred and what stayed behind.
 func degradedHandoffMarkerTextFor(transition domain.SessionInterfaceTransition) string {
@@ -1020,7 +1044,11 @@ func (m *Manager) persistedNativeConversationID(
 	if err != nil {
 		return "", err
 	}
-	env := m.runtimeEnv(rec.ID, rec.ProjectID, rec.IssueID, project.Config.Env)
+	env, err := m.runtimeEnvForHarness(rec.ID, rec.ProjectID, rec.IssueID, project.Config.Env, rec.Harness)
+	if err != nil {
+		return "", err
+	}
+	m.applyImportedConfigEnv(ctx, rec, env)
 	exists, err := probe.NativeConversationExists(ctx, ports.SessionRef{
 		ID:            string(rec.ID),
 		WorkspacePath: rec.Metadata.WorkspacePath,
@@ -1056,6 +1084,9 @@ func (m *Manager) preflightInterfaceTarget(
 			return err
 		}
 		permissions := effectiveAgentConfig(rec.Harness, rec.Kind, project.Config).Permissions
+		if _, err := m.loadHarnessEndpointEnv(rec.Harness, project.Config.Env, envKeysCaseInsensitive); err != nil {
+			return err
+		}
 		return m.chat.PreflightChat(ctx, rec.Harness, permissions)
 	}
 	agent, ok := m.agents.Agent(rec.Harness)
@@ -1067,13 +1098,17 @@ func (m *Manager) preflightInterfaceTarget(
 		return err
 	}
 	config := restoredAgentConfig(rec, project.Config)
-	env := m.runtimeEnv(rec.ID, rec.ProjectID, rec.IssueID, project.Config.Env)
+	env, err := m.runtimeEnvForHarness(rec.ID, rec.ProjectID, rec.IssueID, project.Config.Env, rec.Harness)
+	if err != nil {
+		return err
+	}
 	pinRuntimePermissionEnv(env, config.Permissions)
 	m.augmentAgentRuntimeEnv(agent, env)
+	m.applyImportedConfigEnv(ctx, rec, env)
 	if err := m.preflightLaunchAuth(ctx, agent, rec, env); err != nil {
 		return err
 	}
-	return m.preflightTerminalLaunch(ctx, agent, rec, project, transition.NativeConversationID)
+	return m.preflightTerminalLaunch(ctx, agent, rec, project, transition.NativeConversationID, env)
 }
 
 // preflightLaunchAuth refuses a target whose login the provider reports as
@@ -1103,6 +1138,7 @@ func (m *Manager) preflightTerminalLaunch(
 	rec domain.SessionRecord,
 	project domain.ProjectRecord,
 	nativeConversationID string,
+	env map[string]string,
 ) error {
 	systemPrompt, err := m.buildSystemPrompt(ctx, rec.Kind, rec.ProjectID, rec.ID, rec.RequestedOutput, false)
 	if err != nil {
@@ -1110,16 +1146,27 @@ func (m *Manager) preflightTerminalLaunch(
 	}
 	config := restoredAgentConfig(rec, project.Config)
 	config.Launch = m.sessionLaunchOptions(ctx, rec.ID)
+	_, launchPath, err := m.importLaunch(ctx, "preflight terminal", rec, rec.Metadata.WorkspacePath, env, false)
+	if err != nil {
+		return err
+	}
 	var cmd []string
 	if nativeConversationID == "" {
-		cmd, _, _, err = freshLaunchArgv(ctx, agent, rec.ID, rec.Metadata.WorkspacePath,
-			rec.Metadata, systemPrompt, "", config, rec.Kind, m.dataDir, true, "")
+		cmd, _, _, err = freshLaunchArgv(ctx, agent, rec.ID, launchPath,
+			rec.Metadata, systemPrompt, "", config, rec.Kind, m.dataDir, true, "", env)
 	} else {
 		var resumable bool
+		restoreRec := rec
+		restoreRec.Metadata.AgentSessionID = nativeConversationID
+		metadata := nativeRestoreMetadata(restoreRec)
+		// Preflight runs before storage bridging. Let adapters validate the
+		// current interface's binding; actual launches get fresh restore metadata.
+		metadata[ports.MetadataKeySessionMode] = string(rec.Mode)
 		cmd, resumable, err = agent.GetRestoreCommand(ctx, ports.RestoreConfig{
+			Env: env,
 			Session: ports.SessionRef{
-				ID: string(rec.ID), WorkspacePath: rec.Metadata.WorkspacePath,
-				Metadata: map[string]string{ports.MetadataKeyAgentSessionID: nativeConversationID},
+				ID: string(rec.ID), WorkspacePath: launchPath,
+				Metadata: metadata,
 			},
 			Kind: rec.Kind, DataDir: m.dataDir, SystemPrompt: systemPrompt,
 			Config: config, Permissions: config.Permissions,
@@ -1158,17 +1205,13 @@ func (m *Manager) prepareSourceHandoff(
 		if rec.Activity.State == domain.ActivityExited {
 			return nil
 		}
-		interrupter, ok := m.runtime.(runtimeInterrupter)
-		if !ok {
-			return fmt.Errorf("runtime cannot interrupt a live terminal controller")
-		}
 		// Explicit Stop now is authoritative even when the durable activity row
 		// says idle: approval screens can be user-blocked while that row is idle.
 		// Sending the interrupt is what makes “Cancel request and switch” true.
-		if err := interrupter.Interrupt(ctx, handle); err != nil {
+		if err := m.interruptTerminal(ctx, rec); err != nil {
 			return err
 		}
-		// Let the provider observe Ctrl-C and begin flushing its native history
+		// Let the provider observe cancellation and begin flushing its native history
 		// before an already-idle activity row can end the loop immediately.
 		initialSettle := time.NewTimer(m.interfaceTransition.pollInterval)
 		select {
@@ -1178,7 +1221,7 @@ func (m *Manager) prepareSourceHandoff(
 		case <-initialSettle.C:
 		}
 		// Give the provider a short, bounded window to flush its native transcript
-		// after Ctrl-C. The subsequent Destroy is still authoritative, so a stale
+		// after cancellation. The subsequent Destroy is still authoritative, so a stale
 		// activity hook cannot turn "stop now" into an unbounded drain.
 		deadline := time.NewTimer(interfaceInterruptSettle)
 		defer deadline.Stop()
@@ -1294,7 +1337,7 @@ func (m *Manager) prepareSourceHandoff(
 		if !surfaceProofAvailable && unverifiedIdle && detector != nil && inputQuiet {
 			// Compatibility path for terminal activity adapters that have not yet
 			// adopted the richer surface observation capability.
-			if output, outputErr := m.runtime.GetOutput(probeCtx, handle, interfaceTransitionOutputLines); outputErr == nil {
+			if output, outputErr := m.terminalActivityOutput(probeCtx, detector, handle, interfaceTransitionOutputLines); outputErr == nil {
 				now = time.Now()
 				state, authoritative := detector.DetectTerminalActivity(output)
 				idleProven = authoritative && state == domain.ActivityIdle
@@ -1347,6 +1390,22 @@ func (m *Manager) prepareSourceHandoff(
 		case <-ticker.C:
 		}
 	}
+}
+
+// terminalActivityOutput reads the screen a terminal activity detector expects.
+// A detector that requires rendered activity tells a dim native placeholder
+// from a typed draft by its styling, which plain output drops, so it reads the
+// rendered screen whenever the runtime can provide it.
+func (m *Manager) terminalActivityOutput(ctx context.Context, detector ports.TerminalActivityDetector, handle ports.RuntimeHandle, lines int) (string, error) {
+	if rendered, ok := detector.(interface{ RequiresRenderedActivity() bool }); ok && rendered.RequiresRenderedActivity() {
+		if styled, ok := m.runtime.(ports.StyledTerminalOutputReader); ok {
+			output, err := styled.GetStyledOutput(ctx, handle, lines)
+			if !errors.Is(err, ports.ErrStyledTerminalOutputUnavailable) {
+				return output, err
+			}
+		}
+	}
+	return m.runtime.GetOutput(ctx, handle, lines)
 }
 
 // tuiIdleAfterInput proves that the idle fact was written after every terminal
@@ -1418,7 +1477,7 @@ func (m *Manager) startTransitionTarget(
 	fresh, requireNativeHistory bool,
 	historyPolicy domain.SessionInterfaceTransitionHistoryPolicy,
 ) error {
-	ctx, cancel := context.WithTimeout(ctx, interfaceTransitionStepLimit)
+	ctx, cancel := context.WithTimeout(ctx, ports.ChatStartLimit)
 	defer cancel()
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil {
@@ -1426,6 +1485,11 @@ func (m *Manager) startTransitionTarget(
 	}
 	if !ok {
 		return ErrNotFound
+	}
+	if domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat {
+		var cancelStep context.CancelFunc
+		ctx, cancelStep = context.WithTimeout(ctx, interfaceTransitionStepLimit)
+		defer cancelStep()
 	}
 	project, err := m.loadProject(ctx, rec.ProjectID)
 	if err != nil {
@@ -1435,11 +1499,37 @@ func (m *Manager) startTransitionTarget(
 	// A genuinely fresh target has nothing to replay. Every resumed TUI -> Chat
 	// handoff must import native history before activation; rollback and ordinary
 	// daemon restore deliberately use the normal context-resume policy.
-	_, err = m.relaunchSessionWithPolicy(
+	var promptOverride *string
+	if fresh && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeTUI && m.chatAcceptedWork(ctx, id) {
+		// The Chat already ran the session's prompt, so replaying it into a fresh
+		// terminal would start the task again. The prompt stays on the session.
+		noPrompt := ""
+		promptOverride = &noPrompt
+	}
+	_, err = m.relaunchSessionWithPolicyAndGeneration(
 		ctx, "switch interface", rec, project, ws, nil,
-		fresh, requireNativeHistory && !fresh, historyPolicy,
+		fresh, requireNativeHistory && !fresh, "", historyPolicy, promptOverride,
 	)
 	return err
+}
+
+// chatAcceptedWork reports whether the session's Chat conversation ever accepted
+// a message or activity. The sequence is monotonic, so rolled-back or hidden
+// turns still count. A failed read also counts: a terminal that opens without
+// the prompt is recoverable, and repeating a finished task is not.
+// (Guard reused from OrchestratorInc/agent-orchestrator#7725 by Meraj-08.)
+func (m *Manager) chatAcceptedWork(ctx context.Context, id domain.SessionID) bool {
+	store, ok := m.store.(interface {
+		ConversationForSession(context.Context, domain.SessionID) (domain.ConversationRecord, error)
+	})
+	if !ok {
+		return false
+	}
+	conversation, err := store.ConversationForSession(ctx, id)
+	if errors.Is(err, domain.ErrNoConversation) {
+		return false
+	}
+	return err != nil || conversation.LatestSequence != 0
 }
 
 func (m *Manager) rollbackInterfaceTransition(
@@ -1505,17 +1595,19 @@ func (m *Manager) rollbackInterfaceTransition(
 		(modeChanged || transition.SourceMode != domain.SessionModeChat ||
 			!m.chatHoldsProviderConversation(ctx, transition.SessionID))
 	if err := m.startTransitionTarget(
-		ctx,
+		context.WithoutCancel(ctx),
 		transition.SessionID,
 		fresh,
 		false,
 		domain.SessionInterfaceTransitionHistoryStrict,
 	); err != nil {
+		captureBackgroundFault(context.Background(), err, "interface_transition", "relaunch")
 		_ = m.finishInterfaceTransition(transition.ID, domain.SessionInterfaceTransitionRecovery,
 			"RECOVERY_REQUIRED", cause.Error()+"; source restore: "+err.Error())
 		return
 	}
 	_ = m.finishInterfaceTransition(transition.ID, domain.SessionInterfaceTransitionFailed, code, cause.Error())
+	m.deliverQueuedAfterAccountMove(transition)
 }
 
 // chatHoldsProviderConversation reports whether the session durably holds a
@@ -1549,8 +1641,9 @@ func (m *Manager) retainUnconfirmedTransitionTarget(transition domain.SessionInt
 	// Keep the durable input fence and startup-recovery record. Terminalizing the
 	// saga would let ordinary restore adopt a target that never passed admission.
 	if err := m.moveInterfaceTransition(transition.ID, domain.SessionInterfaceTransitionTargetStarting,
-		"TARGET_STOP_UNCONFIRMED", "AO could not confirm the target controller stopped. Restart AO to retry shutdown before restoring the original interface. "+cause.Error()); err != nil {
+		"TARGET_STOP_UNCONFIRMED", "Orchestrator could not confirm the target controller stopped. Restart Orchestrator to retry shutdown before restoring the original interface. "+cause.Error()); err != nil {
 		m.logger.Error("interface transition: retain unconfirmed target shutdown", "transition", transition.ID, "error", err)
+		captureBackgroundFault(context.Background(), err, "interface_transition", "state_record")
 		return fmt.Errorf("persist unconfirmed target for transition %s: %w", transition.ID, err)
 	}
 	return nil
@@ -1621,7 +1714,7 @@ func (m *Manager) finishInterfaceTransition(
 func (m *Manager) deliverTransitionMessages(
 	ctx context.Context,
 	transition domain.SessionInterfaceTransition,
-) error {
+) (err error) {
 	m.transitionDeliveryAttemptMu.Lock()
 	defer m.transitionDeliveryAttemptMu.Unlock()
 	store, ok := m.store.(interfaceTransitionStore)
@@ -1630,9 +1723,31 @@ func (m *Manager) deliverTransitionMessages(
 	}
 	ctx, cancel := context.WithTimeout(ctx, interfaceTransitionStepLimit)
 	defer cancel()
-	messages, err := store.ListPendingSessionInterfaceTransitionMessages(ctx, transition.ID)
+	pending, err := store.ListPendingSessionInterfaceTransitionMessages(ctx, transition.ID)
 	if err != nil {
 		return fmt.Errorf("read transition %s messages: %w", transition.ID, err)
+	}
+	// A degraded handoff's boundary notice is for the user's timeline, not the
+	// agent: sending it would spend a model turn on AO's bookkeeping (and type it
+	// into a terminal target). Record it and acknowledge it here; every other
+	// message is input the user queued and is delivered below.
+	//
+	// The notice never holds up that input: a failure leaves it pending for the
+	// next attempt, and is reported once the input has had its turn.
+	boundaryID := domain.SessionInterfaceTransitionBoundaryMessageID(transition.ID)
+	var boundaryErr error
+	defer func() {
+		if boundaryErr != nil {
+			err = errors.Join(err, boundaryErr)
+		}
+	}()
+	var messages []domain.SessionInterfaceTransitionMessage
+	for _, message := range pending {
+		if message.ClientMessageID != boundaryID {
+			messages = append(messages, message)
+			continue
+		}
+		boundaryErr = m.deliverTransitionBoundary(ctx, store, transition, message)
 	}
 	if len(messages) == 0 {
 		return nil
@@ -1663,6 +1778,42 @@ func (m *Manager) deliverTransitionMessages(
 		}
 	}
 	return nil
+}
+
+// transitionBoundaryLimit bounds recording a boundary notice, so one that hangs
+// can't use up the time the user's queued input has.
+const transitionBoundaryLimit = 5 * time.Second
+
+// deliverTransitionBoundary records a degraded handoff's boundary notice and
+// acknowledges it in the outbox.
+func (m *Manager) deliverTransitionBoundary(
+	ctx context.Context,
+	store interfaceTransitionStore,
+	transition domain.SessionInterfaceTransition,
+	message domain.SessionInterfaceTransitionMessage,
+) error {
+	ctx, cancel := context.WithTimeout(ctx, transitionBoundaryLimit)
+	defer cancel()
+	if err := m.recordTransitionBoundary(ctx, transition, message.Message); err != nil {
+		return fmt.Errorf("record transition %s boundary: %w", transition.ID, err)
+	}
+	if err := store.MarkSessionInterfaceTransitionMessageDelivered(ctx, message.ID, m.clock()); err != nil {
+		return fmt.Errorf("acknowledge transition %s message %d: %w", transition.ID, message.ID, err)
+	}
+	return nil
+}
+
+// recordTransitionBoundary puts a degraded handoff's boundary notice in the
+// session's Chat timeline. A Chat service that cannot record it leaves the
+// notice undisplayed; it still must not reach the agent.
+func (m *Manager) recordTransitionBoundary(ctx context.Context, transition domain.SessionInterfaceTransition, summary string) error {
+	recorder, ok := m.chat.(interface {
+		RecordInterfaceTransitionBoundary(context.Context, domain.SessionID, string, string) error
+	})
+	if !ok {
+		return nil
+	}
+	return recorder.RecordInterfaceTransitionBoundary(ctx, transition.SessionID, transition.ID, summary)
 }
 
 func (m *Manager) waitForTransitionDeliveryReady(
@@ -1762,6 +1913,7 @@ func (m *Manager) settleTransitionMessages(transition domain.SessionInterfaceTra
 	if err := m.deliverTransitionMessages(context.Background(), current); err != nil {
 		m.logger.Error("interface transition: queued-message delivery deferred",
 			"transitionID", transition.ID, "error", err)
+		captureBackgroundFault(context.Background(), err, "interface_transition", "queued_delivery")
 	}
 	m.wakeTransitionMessageDispatcher()
 }
@@ -1836,6 +1988,7 @@ func (m *Manager) startTransitionMessageDispatcher(ctx context.Context) {
 			}
 			if err := m.deliverAllTransitionMessages(ctx); err != nil {
 				m.logger.Error("interface transition: retry queued-message delivery", "error", err)
+				captureBackgroundFault(ctx, err, "interface_transition", "queued_delivery")
 				delay = interfaceDeliveryRetry
 			} else {
 				delay = interfaceDeliveryIdlePoll
@@ -1915,7 +2068,7 @@ func (m *Manager) recoverInterfaceTransitions(ctx context.Context, transitionID 
 				return nil, ctx.Err()
 			}
 		}
-		detail := "The daemon restarted during the interface switch; AO recovered the session from its last committed mode."
+		detail := "The daemon restarted during the interface switch; Orchestrator recovered the session from its last committed mode."
 		if transition.AccountMove() {
 			detail = "The daemon restarted during the account switch; the session stays on its committed account."
 			switch transition.Phase {
@@ -1947,9 +2100,10 @@ func (m *Manager) recoverInterfaceTransitions(ctx context.Context, transitionID 
 							return nil, err
 						}
 						m.logger.Error("account transition: session quarantined after unconfirmed target shutdown", "sessionID", transition.SessionID, "transition", transition.ID, "error", stopErr)
+						captureBackgroundFault(ctx, stopErr, "session_quarantine", "")
 						continue
 					}
-					detail = "The daemon restarted during the account switch; AO stopped the agent and kept the session on its committed account. Resume it to continue."
+					detail = "The daemon restarted during the account switch; Orchestrator stopped the agent and kept the session on its committed account. Resume it to continue."
 				}
 			}
 		} else if (transition.SourceMode == domain.SessionModeTUI && transition.TargetMode == domain.SessionModeChat) ||
@@ -1964,6 +2118,7 @@ func (m *Manager) recoverInterfaceTransitions(ctx context.Context, transitionID 
 						return nil, err
 					}
 					m.logger.Error("interface transition: session quarantined after unconfirmed target shutdown", "sessionID", transition.SessionID, "transition", transition.ID, "error", stopErr)
+					captureBackgroundFault(ctx, stopErr, "session_quarantine", "")
 					continue
 				}
 				if m.lcm == nil {
@@ -1984,9 +2139,9 @@ func (m *Manager) recoverInterfaceTransitions(ctx context.Context, transitionID 
 					return nil, fmt.Errorf("recover transition %s source mode: session changed", transition.ID)
 				}
 				if transition.SourceMode == domain.SessionModeTUI {
-					detail = "The daemon restarted during the interface switch; AO restored Terminal so native history can be replayed safely on retry."
+					detail = "The daemon restarted during the interface switch; Orchestrator restored Terminal so native history can be replayed safely on retry."
 				} else {
-					detail = "The daemon restarted during the interface switch; AO confirmed the failed Terminal controller stopped and restored Chat ownership."
+					detail = "The daemon restarted during the interface switch; Orchestrator confirmed the failed Terminal controller stopped and restored Chat ownership."
 				}
 			}
 		}
@@ -2068,7 +2223,7 @@ func transitionDetail(transition domain.SessionInterfaceTransition, code, detail
 	}
 	switch code {
 	case "DRAIN_QUIESCENCE_UNVERIFIED":
-		return "AO could not confirm that the terminal was idle, so the agent stays on its current account. Try again when it is idle."
+		return "Orchestrator could not confirm that the terminal was idle, so the agent stays on its current account. Try again when it is idle."
 	case "DRAIN_DECISION_PENDING":
 		return "The agent is waiting for an answer in the terminal, so it stays on its current account. Answer it, then try again."
 	case "TRANSITION_CANCELLED":

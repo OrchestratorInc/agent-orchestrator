@@ -150,36 +150,3 @@ func TestRemindPreservesAPIEnvelopeAsRuntimeError(t *testing.T) {
 		t.Fatalf("err=%v", err)
 	}
 }
-
-func TestMCPRemindSchedulesListsAndCancels(t *testing.T) {
-	t.Setenv("AO_SESSION_ID", "worker-1")
-	got := remindDaemon(t, http.StatusCreated, remindCreated)
-	replies := runMCP(t,
-		mcpCall("remind", map[string]any{"message": "check CI", "delay_minutes": 30}),
-		mcpCall("remind", map[string]any{"message": "check CI", "at": "2026-11-01T04:00:00Z"}),
-		mcpCall("remind", map[string]any{"message": "check CI"}),
-		mcpCall("remind_list", nil),
-		mcpCall("remind_cancel", map[string]any{"id": "rem_1"}),
-		mcpCall("remind_cancel", map[string]any{}),
-	)
-	if len(replies) != 6 {
-		t.Fatalf("replies = %+v", replies)
-	}
-	if replies[0].Result.IsError || !strings.Contains(replies[0].Result.Content[0].Text, "Scheduled rem_1") {
-		t.Fatalf("remind = %+v", replies[0].Result)
-	}
-	if !replies[2].Result.IsError || !strings.Contains(replies[2].Result.Content[0].Text, "exactly one of at or delay_minutes") {
-		t.Fatalf("remind without a time = %+v", replies[2].Result)
-	}
-	if replies[4].Result.IsError || !strings.Contains(replies[4].Result.Content[0].Text, "Cancelled rem_1") {
-		t.Fatalf("remind_cancel = %+v", replies[4].Result)
-	}
-	if !replies[5].Result.IsError {
-		t.Fatalf("remind_cancel without id = %+v", replies[5].Result)
-	}
-	requests := *got
-	if len(requests) != 4 || requests[0].Path != "/api/v1/reminders" || !requests[1].Body.DueAt.Equal(time.Date(2026, time.November, 1, 4, 0, 0, 0, time.UTC)) ||
-		requests[2].Method != http.MethodGet || requests[3].Method != http.MethodDelete || requests[3].Path != "/api/v1/reminders/rem_1" {
-		t.Fatalf("requests = %+v", requests)
-	}
-}

@@ -25,6 +25,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -748,6 +749,9 @@ func (s *Service) sessionWorkspaceRecord(ctx context.Context, id domain.SessionI
 	if !ok {
 		return domain.SessionRecord{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
 	}
+	// Renewed before the path check: the page polls while the worktree is
+	// still being created, and that wait must not use up its lifetime.
+	s.renewTaskPreparation(rec)
 	if strings.TrimSpace(rec.Metadata.WorkspacePath) == "" {
 		return domain.SessionRecord{}, apierr.NotFound("SESSION_WORKSPACE_NOT_FOUND", "Session workspace not found")
 	}
@@ -1525,7 +1529,7 @@ func scratchWorkspaceFiles(root string) ([]WorkspaceFileSummary, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
-	managedByDir := make(map[string]map[string]struct{})
+	managedByDir := make(map[string]hookutil.ManagedNames)
 	var files []WorkspaceFileSummary
 	truncated := false
 	err = filepath.WalkDir(rootResolved, func(fullPath string, entry fs.DirEntry, walkErr error) error {
@@ -1549,10 +1553,10 @@ func scratchWorkspaceFiles(root string) ([]WorkspaceFileSummary, bool, error) {
 		dirPath := filepath.Dir(fullPath)
 		managed, ok := managedByDir[dirPath]
 		if !ok {
-			managed = scratchAOManagedNamesIn(dirPath)
+			managed = hookutil.ManagedNamesIn(dirPath)
 			managedByDir[dirPath] = managed
 		}
-		if _, hidden := managed[entry.Name()]; hidden {
+		if managed.Match(entry.Name()) {
 			if entry.IsDir() {
 				return filepath.SkipDir
 			}
@@ -1575,14 +1579,25 @@ func scratchWorkspaceFiles(root string) ([]WorkspaceFileSummary, bool, error) {
 			truncated = true
 			return filepath.SkipAll
 		}
-		_, binary, _, err := readWorkspaceTextFile(fullPath, 8192)
+		content, binary, sniffTruncated, err := readWorkspaceTextFile(fullPath, 8192)
 		if err != nil {
 			return err
+		}
+		// Every scratch file is new, so its additions are its line count, the
+		// same figure GetWorkspaceFile reports when the file is opened. The
+		// sniff already holds a small file whole; only larger text is reread.
+		additions := 0
+		if !binary {
+			if sniffTruncated {
+				additions, _ = countUntrackedTextLines(rootResolved, rel)
+			} else {
+				additions = textLineCount(content)
+			}
 		}
 		files = append(files, WorkspaceFileSummary{
 			Path:      rel,
 			Status:    WorkspaceFileAdded,
-			Additions: 0,
+			Additions: additions,
 			Deletions: 0,
 			Size:      info.Size(),
 			Binary:    binary,
@@ -1594,35 +1609,6 @@ func scratchWorkspaceFiles(root string) ([]WorkspaceFileSummary, bool, error) {
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
 	return files, truncated, nil
-}
-
-// scratchAOManagedNamesIn returns the basenames claimed by an AO-managed
-// .gitignore in dir. Adapter-owned patterns are anchored to that directory and
-// name files only. Missing, malformed, or unreadable markers safely reveal the
-// files instead of failing an otherwise readable workspace-tree request.
-func scratchAOManagedNamesIn(dir string) map[string]struct{} {
-	managed := make(map[string]struct{})
-	marker := filepath.Join(dir, ".gitignore")
-	info, err := os.Lstat(marker)
-	if err != nil || !info.Mode().IsRegular() {
-		return managed
-	}
-	content, binary, _, err := readWorkspaceTextFile(marker, 64*1024)
-	if err != nil || binary || !strings.Contains(content, aoManagedGitignoreSentinel) {
-		return managed
-	}
-	for _, rawLine := range strings.Split(content, "\n") {
-		line := strings.TrimSpace(rawLine)
-		if !strings.HasPrefix(line, "/") || strings.HasPrefix(line, "//") {
-			continue
-		}
-		name := path.Clean(strings.TrimPrefix(line, "/"))
-		if name == "." || name == ".." || strings.Contains(name, "/") {
-			continue
-		}
-		managed[name] = struct{}{}
-	}
-	return managed
 }
 
 func scratchAOManagedCopilotProfile(dir, name, fullPath string) bool {
@@ -1651,7 +1637,7 @@ func scratchDirectoryOnlyAOManaged(rootResolved, rel string) bool {
 	hasManaged := false
 	hasVisible := false
 	visited := 0
-	managedByDir := make(map[string]map[string]struct{})
+	managedByDir := make(map[string]hookutil.ManagedNames)
 	target := filepath.Join(rootResolved, filepath.FromSlash(rel))
 	err := filepath.WalkDir(target, func(fullPath string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -1678,10 +1664,10 @@ func scratchDirectoryOnlyAOManaged(rootResolved, rel string) bool {
 		dirPath := filepath.Dir(fullPath)
 		managed, ok := managedByDir[dirPath]
 		if !ok {
-			managed = scratchAOManagedNamesIn(dirPath)
+			managed = hookutil.ManagedNamesIn(dirPath)
 			managedByDir[dirPath] = managed
 		}
-		if _, hidden := managed[entry.Name()]; hidden {
+		if managed.Match(entry.Name()) {
 			hasManaged = true
 			return nil
 		}
@@ -2811,8 +2797,9 @@ func gitWorkspaceOutputEnv(ctx context.Context, root string, env []string, args 
 		if workspaceRepoUnavailable(root) {
 			return "", fmt.Errorf("git -C %s %s: %w", root, strings.Join(args, " "), ports.ErrWorkspaceRepoUnavailable)
 		}
-		return "", classifyWorkspaceGitError(ctx, err, detail)
+		return "", classifyWorkspaceGitError(ctx, root, strings.Join(args, "\x00"), err, detail)
 	}
+	noteWorkspaceGitReadOK(root, strings.Join(args, "\x00"))
 	return string(out), nil
 }
 
@@ -2849,8 +2836,9 @@ func gitWorkspaceOutputCapped(ctx context.Context, root string, limit int, args 
 		if workspaceRepoUnavailable(root) {
 			return "", false, fmt.Errorf("workspace git command: %w", ports.ErrWorkspaceRepoUnavailable)
 		}
-		return "", false, classifyWorkspaceGitError(ctx, err, strings.TrimSpace(stderr.buffer.String()))
+		return "", false, classifyWorkspaceGitError(ctx, root, strings.Join(args, "\x00"), err, strings.TrimSpace(stderr.buffer.String()))
 	}
+	noteWorkspaceGitReadOK(root, strings.Join(args, "\x00"))
 	return stdout.buffer.String(), stdout.truncated, nil
 }
 
@@ -2859,7 +2847,7 @@ func gitWorkspaceOutputCapped(ctx context.Context, root string, limit int, args 
 // envelope rendered as an indistinguishable INTERNAL_ERROR. Context deadlines
 // remain discoverable by the envelope's transient mapper, while lock/contention
 // failures are explicitly retryable.
-func classifyWorkspaceGitError(ctx context.Context, err error, detail string) error {
+func classifyWorkspaceGitError(ctx context.Context, root, operation string, err error, detail string) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -2878,7 +2866,40 @@ func classifyWorkspaceGitError(ctx context.Context, err error, detail string) er
 	if errors.Is(err, context.DeadlineExceeded) {
 		return context.DeadlineExceeded
 	}
-	return apierr.Internal("WORKSPACE_GIT_READ_FAILED", "Unable to read workspace Git state")
+	failed := apierr.Internal("WORKSPACE_GIT_READ_FAILED", "Unable to read workspace Git state")
+	if repeatedWorkspaceGitFailure(root, operation, err, detail) {
+		return sentryobs.Repeat(failed)
+	}
+	return failed
+}
+
+// workspaceGitFailures holds each workspace root and operation's last reported
+// failure state. The desktop polls these reads, so a repository stuck in one
+// broken state answered every poll with a 500 and one Sentry event
+// (AO-DAEMON-9: 13k events from 14 installs). A root reports once per state
+// change; only a successful read of the same operation re-arms it. Separate
+// operations and workspaces cannot re-arm each other.
+type workspaceGitFailureKey struct{ root, operation string }
+
+var workspaceGitFailures sync.Map
+
+// repeatedWorkspaceGitFailure records root's failure state and reports
+// whether it is the one already reported. The state stays in memory.
+func repeatedWorkspaceGitFailure(root, operation string, err error, detail string) bool {
+	code := -1
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		code = exitErr.ExitCode()
+	}
+	firstLine, _, _ := strings.Cut(detail, "\n")
+	state := strconv.Itoa(code) + "|" + firstLine
+	previous, loaded := workspaceGitFailures.Swap(workspaceGitFailureKey{root, operation}, state)
+	return loaded && previous == state
+}
+
+// noteWorkspaceGitReadOK re-arms reporting for root after a read succeeds.
+func noteWorkspaceGitReadOK(root, operation string) {
+	workspaceGitFailures.Delete(workspaceGitFailureKey{root, operation})
 }
 
 // workspaceRepoUnavailable reports whether a worktree root can no longer reach

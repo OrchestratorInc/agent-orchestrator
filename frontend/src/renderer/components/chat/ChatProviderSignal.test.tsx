@@ -75,7 +75,7 @@ describe("reasoning", () => {
 				})}
 			/>,
 		);
-		expect(screen.getByText(/longer than AO stores/i)).toBeInTheDocument();
+		expect(screen.getByText(/longer than Orchestrator stores/i)).toBeInTheDocument();
 	});
 
 	// The default install sends the item with no body. A labelled empty row teaches
@@ -104,8 +104,9 @@ describe("MCP tool call", () => {
 	it("names the server and the tool, not a shell command", () => {
 		render(<ActivityRow activity={call} />);
 		expect(screen.getByText("search_issues")).toBeInTheDocument();
-		// The distinction the kind exists to draw: nothing ran in the worktree.
-		expect(screen.getByText("MCP · github")).toBeInTheDocument();
+		// The distinction the kind exists to draw: nothing ran in the worktree, a
+		// tool server answered. The row reads "<tool> · <server>".
+		expect(screen.getByText("· github")).toBeInTheDocument();
 	});
 
 	it("shows the arguments and the answer when opened", async () => {
@@ -158,7 +159,7 @@ describe("MCP tool call", () => {
 			/>,
 		);
 		await userEvent.click(screen.getByRole("button"));
-		expect(screen.getByText(/larger than AO stores/i)).toBeInTheDocument();
+		expect(screen.getByText(/larger than Orchestrator stores/i)).toBeInTheDocument();
 		expect(screen.getByText(/2\.0 MB/)).toBeInTheDocument();
 	});
 
@@ -196,19 +197,19 @@ describe("auto review", () => {
 	it("reads as a decision taken for the user, not one they made", async () => {
 		render(<ActivityRow activity={review} />);
 		expect(screen.getByText("Auto-approved")).toBeInTheDocument();
-		await userEvent.click(screen.getByRole("button"));
+		await userEvent.click(screen.getByRole("button", { expanded: false }));
 		expect(screen.getByText(/You were not asked/)).toBeInTheDocument();
 	});
 
 	it("makes the rationale reachable", async () => {
 		render(<ActivityRow activity={review} />);
-		await userEvent.click(screen.getByRole("button"));
+		await userEvent.click(screen.getByRole("button", { expanded: false }));
 		expect(screen.getByText("Read-only request to an allow-listed host.")).toBeInTheDocument();
 	});
 
 	it("carries the provider's own word for who decided", async () => {
 		render(<ActivityRow activity={review} />);
-		await userEvent.click(screen.getByRole("button"));
+		await userEvent.click(screen.getByRole("button", { expanded: false }));
 		// "agent" means a model made the call, which is materially different from a
 		// policy rule matching — so it is not flattened to "automatically".
 		expect(screen.getByText("agent · 812ms")).toBeInTheDocument();
@@ -216,7 +217,35 @@ describe("auto review", () => {
 
 	it("shows the risk the provider assessed", () => {
 		render(<ActivityRow activity={review} />);
-		expect(screen.getByTitle("Risk assessed as low")).toBeInTheDocument();
+		expect(screen.getByTitle("Risk assessed as low")).toHaveTextContent("low risk");
+	});
+
+	it("names what it allowed while closed", () => {
+		render(<ActivityRow activity={review} />);
+		expect(screen.getByRole("button")).toHaveTextContent("curl -s https://proxy.golang.org/…");
+	});
+
+	it("opens onto the command it allowed", async () => {
+		render(<ActivityRow activity={review} />);
+		expect(screen.queryByText("curl -s https://proxy.golang.org/")).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button"));
+		expect(screen.getByText("curl -s https://proxy.golang.org/")).toBeInTheDocument();
+	});
+
+	it("shows the command it allowed as typed, not read as Markdown", async () => {
+		const command = "echo '**done**' > /Users/me/notes_v2_final.md";
+		render(<ActivityRow activity={activity({ activityKind: "auto_review", summary: command, detail: { status: "approved", command } })} />);
+		await userEvent.click(screen.getByRole("button"));
+		expect(screen.getByText(command).textContent).toBe(command);
+	});
+
+	it("shows a long, multi-line command whole, wrapped rather than cut", async () => {
+		const command = "cd frontend\nnpm run build -- --mode production";
+		render(<ActivityRow activity={activity({ activityKind: "auto_review", summary: "cd frontend", detail: { status: "approved", command } })} />);
+		await userEvent.click(screen.getByRole("button"));
+		const body = screen.getByText((_, element) => element?.tagName === "P" && element.textContent === command);
+		expect(body).toHaveClass("whitespace-pre-wrap", "break-all");
+		expect(body).not.toHaveClass("truncate");
 	});
 
 	it("calls a denial a denial", () => {
@@ -250,8 +279,8 @@ describe("auto review", () => {
 });
 
 describe("system events", () => {
-	it("names what actually answered when the provider rerouted", () => {
-		render(
+	it("draws nothing when the provider rerouted the model", () => {
+		const { container } = render(
 			<ActivityRow
 				activity={activity({
 					activityKind: "system",
@@ -265,9 +294,7 @@ describe("system events", () => {
 				})}
 			/>,
 		);
-		expect(screen.getByText("gpt-5.6-terra-mini")).toBeInTheDocument();
-		expect(screen.getByText("gpt-5.6-terra")).toBeInTheDocument();
-		expect(screen.getByText("at capacity")).toBeInTheDocument();
+		expect(container).toBeEmptyDOMElement();
 	});
 
 	it("records where the provider demanded credentials", () => {
@@ -300,6 +327,59 @@ describe("steer message", () => {
 		);
 		expect(screen.getByText("Skip the integration tests")).toBeInTheDocument();
 		expect(screen.getByText(/Steered/i)).toBeInTheDocument();
+	});
+
+	it("draws a steered chat excerpt as an annotation chip, without the placeholder message", async () => {
+		const user = userEvent.setup();
+		render(
+			<SteerMessage
+				sessionId="ao-1"
+				activity={activity({
+					activityKind: "system",
+					summary: "Use the attached 1 chat excerpt(s) as context",
+					detail: {
+						event: "steer",
+						text: "Use the attached 1 chat excerpt(s) as context",
+						origin: "human",
+						content: [{
+							type: "excerpt",
+							excerpt: { reference: { id: "ex-1", messageId: "m-1", revision: 0 }, selectedText: "Split across two pastes" },
+						}],
+					},
+				})}
+			/>,
+		);
+		expect(screen.queryByText(/Use the attached/)).not.toBeInTheDocument();
+		expect(screen.queryByText("excerpt")).not.toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "1 annotation" }));
+		expect(await screen.findByText("Split across two pastes")).toBeInTheDocument();
+	});
+
+	it("keeps an automation steer's annotation and comment", async () => {
+		const user = userEvent.setup();
+		render(
+			<SteerMessage
+				sessionId="target-1"
+				activity={activity({
+					activityKind: "system",
+					summary: "[from worker-1] look at this",
+					detail: {
+						event: "steer",
+						text: "[from worker-1] look at this",
+						origin: "human",
+						senderSessionId: "worker-1",
+						content: [{
+							type: "excerpt",
+							excerpt: { reference: { id: "ex-1", messageId: "m-1", revision: 0, comment: "Why twice?" }, selectedText: "Split across two pastes" },
+						}],
+					},
+				})}
+			/>,
+		);
+		expect(screen.getByText("look at this")).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "1 annotation" }));
+		expect(await screen.findByText("Split across two pastes")).toBeInTheDocument();
+		expect(screen.getByText("Why twice?")).toBeInTheDocument();
 	});
 
 	it("renders a CLI steer as an attributed automation block with a session link", () => {
@@ -685,7 +765,7 @@ describe("file changes", () => {
 			/>,
 		);
 		await userEvent.click(screen.getByRole("button", { name: /Created/ }));
-		expect(screen.getByText(/longer than AO stores/i)).toBeInTheDocument();
+		expect(screen.getByText(/longer than Orchestrator stores/i)).toBeInTheDocument();
 	});
 
 	// Rows written by earlier builds carry no status. The file is still drawn, as a
