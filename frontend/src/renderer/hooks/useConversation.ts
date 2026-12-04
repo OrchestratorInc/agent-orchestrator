@@ -191,8 +191,6 @@ export type ConversationLocalEcho = {
 	excerpts?: (Pick<ChatDraftExcerptReference, "text" | "comment" | "messageId" | "revision" | "order" | "snapshot"> & { id?: string; conversationId?: string })[];
 	/** Filled after the daemon accepts the send, then used for exact reconciliation. */
 	turnId?: string;
-	/** The newest sequence seen when it was sent; its durable row comes after it. */
-	sentAfterSequence?: number;
 	/** Sent with an agent switch: the transcript shows the "Switched" line above it at once. */
 	providerSwitch?: ConversationSwitchDisplay & {
 		targetHarness: string;
@@ -241,6 +239,7 @@ function addConversationLocalEcho(
 	targetSessionId: string,
 	echo: ConversationLocalEcho,
 ): void {
+	settleAcceptedSendsWithDroppedConversation(queryClient);
 	// An echo shown while an agent switch ran is replaced by its send's own.
 	queryClient.setQueryData<ConversationLocalEchosBySession>(conversationLocalEchosQueryKey, (current = {}) => ({
 		...current,
@@ -249,6 +248,38 @@ function addConversationLocalEcho(
 			echo,
 		],
 	}));
+}
+
+const settlingClients = new WeakSet<QueryClient>();
+
+function settleAcceptedSendsWithDroppedConversation(queryClient: QueryClient): void {
+	if (settlingClients.has(queryClient)) return;
+	settlingClients.add(queryClient);
+	queryClient.getQueryCache().subscribe((event) => {
+		if (event.type !== "removed") return;
+		const [root, first, second] = event.query.queryKey as readonly unknown[];
+		const key = root === conversationQueryRoot[0] && typeof first === "string"
+			? first
+			: root === "remote-conversation" && typeof first === "string" && typeof second === "string"
+				? sessionUiKey(second, first)
+				: undefined;
+		if (!key) return;
+		queryClient.setQueryData<ConversationLocalEchosBySession>(conversationLocalEchosQueryKey, (current = {}) => {
+			const echoes = current[key];
+			const pending = echoes?.filter((echo) => !echo.turnId);
+			if (!echoes || pending?.length === echoes.length) return current;
+			const next = { ...current };
+			if (pending?.length) next[key] = pending;
+			else delete next[key];
+			return next;
+		});
+		queryClient.setQueryData<ConversationDispatchTrackingBySession>(conversationDispatchTrackingQueryKey, (current = {}) => {
+			if (current[key]?.state !== "accepted") return current;
+			const next = { ...current };
+			delete next[key];
+			return next;
+		});
+	});
 }
 
 /** Shows a new session's brief before its first conversation read lands. */
@@ -1286,13 +1317,11 @@ export function useConversationCommands(
 			const live = current?.pages[0];
 			const backgroundWake = live?.controller.state === "hibernated";
 			const turnActive = live?.turns.some((turn) => turn.state === "running" || turn.state === "queued") ?? false;
-			const sentAfterSequence = newestCachedSequence(queryClient, variables.targetSessionId, hostId);
 			addConversationLocalEcho(queryClient, stateKey(variables.targetSessionId), {
 				...sendLocalEcho(variables.clientMessageId, variables.input),
 				backgroundWake,
 				queued: turnActive && !backgroundWake,
-				sentAfterSequence,
-				providerSwitch: switchEcho(variables.input.switchDisplay, variables.input.providerSwitch?.targetHarness, sentAfterSequence),
+				providerSwitch: switchEcho(variables.input.switchDisplay, variables.input.providerSwitch?.targetHarness, newestCachedSequence(queryClient, variables.targetSessionId, hostId)),
 			});
 			queryClient.setQueryData<ConversationDispatchTrackingBySession>(
 				conversationDispatchTrackingQueryKey,

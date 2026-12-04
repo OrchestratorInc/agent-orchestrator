@@ -36,7 +36,6 @@ import { readChatSkills, rememberChatSettingsTemplate, rememberChatSkills } from
 import {
 	clearConversationProviderCatalogs,
 	conversationQueryKey,
-	type ConversationLocalEcho,
 	invalidateConversationProviderCatalogs,
 	ProviderSwitchFailed,
 	useConversation,
@@ -269,10 +268,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const conversationWorkKnown = Boolean(snapshot);
 	const [sideWork, setSideWork] = useState(false);
 	const acceptedLocalTurnObserved = Boolean(
-		pendingAcceptedTurnId && snapshot && (
-			snapshot.turns.some((turn) => turn.id === pendingAcceptedTurnId) ||
-			localEchos.some((echo) => echo.turnId === pendingAcceptedTurnId && sentBeforeLoadedHistory(echo, snapshot))
-		),
+		pendingAcceptedTurnId && snapshot?.turns.some((turn) => turn.id === pendingAcceptedTurnId),
 	);
 	const acceptedLocalWorkPending = Boolean(pendingAcceptedTurnId && !acceptedLocalTurnObserved);
 	const controllerBusy =
@@ -395,7 +391,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		for (const echo of localEchos) {
 			if (echo.opening && durableHumanTurnIds.size > 0) acknowledgeLocalEcho?.(undefined, echo.clientMessageId);
 			else if (
-				echo.turnId && (durableHumanTurnIds.has(echo.turnId) || sentBeforeLoadedHistory(echo, snapshot)) &&
+				echo.turnId && durableHumanTurnIds.has(echo.turnId) &&
 				!(echo.backgroundWake && queuedTurnIds.has(echo.turnId))
 			) acknowledgeLocalEcho?.(echo.turnId);
 		}
@@ -1111,10 +1107,6 @@ function whenSessionRecovered(queryClient: QueryClient, held: WorkspaceSession, 
 			settle();
 		});
 	});
-}
-
-function sentBeforeLoadedHistory(echo: ConversationLocalEcho, snapshot: ConversationSnapshot): boolean {
-	return snapshot.hasMoreBefore && snapshot.oldestSequence > (echo.sentAfterSequence ?? 0);
 }
 
 function unavailableConversationSnapshot(session: WorkspaceSession): ConversationSnapshot {
