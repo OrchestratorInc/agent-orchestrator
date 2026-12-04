@@ -286,9 +286,17 @@ func (s requestPlanner) agentMethodPlans(target Target, operation AgentOperation
 	case TargetCommandCode:
 		plans = []Plan{s.planNPM(target, "command-code")}
 	case TargetZCode:
-		// The official CLI ships as the @zcode/cli npm package; the binary the
-		// adapter resolves is `zcode` from that install (docs/harnesses/zcode.md).
-		plans = []Plan{s.planNPM(target, "@zcode/cli")}
+		// The official CLI is built/installed from zai-org/ZCode (see its
+		// README; official distribution channels are listed at
+		// https://zcode.z.ai). There is no official npm package, so the plan
+		// is manual: AO resolves whatever `zcode` binary the user has on PATH
+		// or in a known install location. An unofficial community client
+		// (zcode-app-cli on npm, by kingsword09) exists and functions, but it
+		// is unofficial and unendorsed, so it is never presented as official.
+		plans = []Plan{{
+			Target: target, Method: "manual", Unsupported: true,
+			Reason: "Install the official ZCode CLI from https://github.com/zai-org/ZCode (see the repo README for the build steps) or an official channel from https://zcode.z.ai; AO uses whatever `zcode` binary is on your PATH",
+		}}
 	default:
 		plans = []Plan{{Target: target, Unsupported: true, Method: "manual", Reason: "unknown install target"}}
 	}

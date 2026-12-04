@@ -7,11 +7,17 @@ session worktree and delivers prompts into the interactive TUI.
 
 ## Install
 
-Install the official CLI and make sure `zcode` is on `PATH`:
+Build and install the official CLI from
+[zai-org/ZCode](https://github.com/zai-org/ZCode) (see the repo README for the
+build steps, roughly `pnpm --filter @zcode/cli... build` producing
+`apps/zcode-cli/packages/cli/dist/zcode.cjs`), or use an official distribution
+channel listed at [zcode.z.ai](https://zcode.z.ai), then make sure `zcode` is
+on `PATH`.
 
-```bash
-npm install -g @zcode/cli
-```
+Note: an unofficial community client, `zcode-app-cli` on npm (by kingsword09),
+also exists and functions — it wraps a pinned ZCode Desktop runtime with a
+custom TUI — but it is **not** the official CLI and is not endorsed; AO's
+documentation and install plans never point at it.
 
 AO resolves `zcode` from:
 
