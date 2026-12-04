@@ -1,8 +1,10 @@
 package mobilebridge
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -125,6 +127,49 @@ func TestEdgeRefusedToken(t *testing.T) {
 	} {
 		if got := edgeRefusedToken(line); got != want {
 			t.Errorf("edgeRefusedToken(%q) = %v, want %v", line, got, want)
+		}
+	}
+}
+
+// The daemon logs at INFO, so a refusal's reason must not be a DEBUG record
+// (#9621, #9622), while the rest of cloudflared's chatter stays out.
+func TestLogCloudflaredLineKeepsRefusalReasonAtInfo(t *testing.T) {
+	var buf bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	logCloudflaredLine(log, refusedLine)
+	for _, line := range strings.Split(droppedLines, "\n") {
+		logCloudflaredLine(log, line)
+	}
+	got := buf.String()
+	if !strings.Contains(got, "level=WARN") || !strings.Contains(got, "Invalid tunnel secret") {
+		t.Fatalf("log = %q, want the refusal and its reason at WARN", got)
+	}
+	if strings.Contains(got, "Serve tunnel error") || strings.Contains(got, "Retrying connection") {
+		t.Fatalf("log = %q, want other cloudflared lines kept at DEBUG", got)
+	}
+}
+
+// cloudflared's ERR lines are DEBUG records, so a connector that exits by
+// itself carries the last one in its error, which the WARN on restart and the
+// status's LastError show (#9621).
+func TestTunnelRunnerExitCarriesCloudflaredsLastError(t *testing.T) {
+	_, src := newFixedSource(t)
+	stderr := droppedLines + "\n2026-10-28T12:00:00Z ERR Provided Tunnel token is not valid."
+	r := namedRunner(t, exitingCloudflared(t, stderr), src)
+	err := r.runOnce(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "exit status 1: Provided Tunnel token is not valid.") {
+		t.Fatalf("runOnce = %v, want the exit status and cloudflared's last ERR message", err)
+	}
+}
+
+func TestCloudflaredError(t *testing.T) {
+	for line, want := range map[string]string{
+		`2026-12-04T10:00:00Z ERR failed to request quick Tunnel: dial tcp: lookup api.trycloudflare.com: no such host`: "failed to request quick Tunnel: dial tcp: lookup api.trycloudflare.com: no such host",
+		`2026-12-04T10:00:00Z INF Registered tunnel connection connIndex=0`:                                             "",
+		`2026-12-04T10:00:00Z ERR `: "",
+	} {
+		if got, ok := cloudflaredError(line); got != want || ok != (want != "") {
+			t.Errorf("cloudflaredError(%q) = %q, %v; want %q", line, got, ok, want)
 		}
 	}
 }
