@@ -44,6 +44,9 @@ const cloudMocks = vi.hoisted(() => ({
 	startInterfaceTransition: vi.fn(),
 	resolveFileReference: vi.fn(),
 	chatProps: vi.fn(),
+	listAgentAccounts: vi.fn(),
+	getSessionAgentAccount: vi.fn(),
+	switchSessionAgentAccount: vi.fn(),
 }));
 const billing = vi.hoisted(() => ({ offering: { selfServeBilling: true, canManageBilling: true }, plan: "starter", limit: 15 as number | undefined }));
 vi.mock("../../lib/cloud-telemetry", async (original) => ({
@@ -55,7 +58,7 @@ vi.mock("../../hooks/useCloudBilling", () => ({
 	useCloudBilling: () => ({ data: { plan: billing.plan, limits: { maxRunningSandboxes: billing.limit } }, offering: billing.offering }),
 }));
 // The control plane's base URL and attachment limit, for the tests that attach files.
-const cloudSetup = vi.hoisted(() => ({ baseUrl: "", maxAttachmentBytes: undefined as number | undefined, features: [] as string[], agentSwitchHarnesses: [] as string[], meUserId: "user-1", fillTimeline: false }));
+const cloudSetup = vi.hoisted(() => ({ baseUrl: "", maxAttachmentBytes: undefined as number | undefined, features: [] as string[], agentSwitchHarnesses: [] as string[], meUserId: "user-1", agentAccounts: false, fillTimeline: false }));
 vi.mock("../../hooks/useCloudCp", () => ({
 	useCloudCp: () => ({ ready: true, client: cloudMocks, baseUrl: cloudSetup.baseUrl, userId: "user-1" }),
 }));
@@ -67,6 +70,7 @@ vi.mock("../../hooks/useCloudOffering", () => ({
 		features: [...(cloudSetup.maxAttachmentBytes === undefined ? [] : ["attachments"]), ...cloudSetup.features],
 		maxAttachmentBytes: cloudSetup.maxAttachmentBytes,
 		agentSwitchHarnesses: cloudSetup.agentSwitchHarnesses,
+		agentAccounts: cloudSetup.agentAccounts,
 		chatHarnesses: ["claude-code", "codex", "cursor"],
 	}),
 }));
@@ -149,6 +153,7 @@ describe("CloudSessionChatSurface", () => {
 		cloudSetup.features = [];
 		cloudSetup.agentSwitchHarnesses = [];
 		cloudSetup.meUserId = "user-1";
+		cloudSetup.agentAccounts = false;
 		cloudSetup.fillTimeline = false;
 	});
 
@@ -178,6 +183,51 @@ describe("CloudSessionChatSurface", () => {
 			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 			return render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={cloudSession} /></QueryClientProvider>);
 		}
+
+		describe("the composer's account switch", () => {
+			beforeEach(() => {
+				cloudSetup.agentAccounts = true;
+				cloudMocks.listAgentAccounts.mockReset().mockResolvedValue({ agentAccounts: [
+					{ id: "a-1", agent: "codex", name: "Work", validationState: "valid" },
+					{ id: "a-2", agent: "codex", name: "Personal", validationState: "valid" },
+				] });
+				cloudMocks.getSessionAgentAccount.mockReset().mockResolvedValue({ accountId: "a-1", agent: "codex" });
+				cloudMocks.switchSessionAgentAccount.mockReset().mockResolvedValue({ transition: { id: "account-move", phase: "requested" } });
+			});
+
+			it("gives the composer's picker the creator's account choices", async () => {
+				renderSurface();
+				await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch.account?.options).toHaveLength(2));
+				expect(cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch.account).toMatchObject({
+					value: "a-1", disabled: false, options: [{ id: "a-1", label: "Work" }, { id: "a-2", label: "Personal" }],
+				});
+			});
+
+			it("asks to stop a working agent before moving from the composer", async () => {
+				const user = userEvent.setup();
+				const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+				render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...cloudSession, activity: { state: "active" } }} /></QueryClientProvider>);
+				await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch.account?.value).toBe("a-1"));
+				act(() => cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch.account.onPick("a-2"));
+				expect(cloudMocks.switchSessionAgentAccount).not.toHaveBeenCalled();
+				await user.click(await screen.findByRole("button", { name: "Stop and move" }));
+				await waitFor(() => expect(cloudMocks.switchSessionAgentAccount).toHaveBeenCalledWith("org-1", session.id, { accountId: "a-2", policy: "interrupt" }));
+			});
+
+			it("shows an account-switch failure in the composer's notice", async () => {
+				cloudMocks.switchSessionAgentAccount.mockRejectedValue(new Error("Account move refused"));
+				renderSurface();
+				await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch.account?.value).toBe("a-1"));
+				act(() => cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch.account.onPick("a-2"));
+				expect(await screen.findByText("Account move refused")).toBeInTheDocument();
+			});
+
+			it("passes account-move queue state to the chat workspace", async () => {
+				const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+				render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={cloudSession} accountMoving accountMoveQueues /></QueryClientProvider>);
+				await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0]).toMatchObject({ accountMoving: true, accountMoveQueues: true }));
+			});
+		});
 
 		it("offers the agents the control plane can switch to that the person is signed in to", async () => {
 			renderSurface();

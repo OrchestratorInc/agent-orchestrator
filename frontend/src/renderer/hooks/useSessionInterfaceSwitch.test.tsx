@@ -196,6 +196,22 @@ describe("useSessionInterfaceSwitch Cloud handoff", () => {
 		expect(result.current.controllerTransitioning).toBe(mode === "chat");
 	});
 
+	// A Cloud account move is shown as a local one is: the conversation or
+	// terminal stays, with the move's status (and cancel) in the header.
+	it.each([
+		["chat", "draining"],
+		["chat", "target_starting"],
+		["tui", "draining"],
+		["tui", "target_starting"],
+	] as const)("keeps a Cloud %s session on screen during an account move in %s", (mode, phase) => {
+		mocks.status = accountMove(mode, phase);
+		const { result } = renderHook(() => useSessionInterfaceSwitch("session-1", { ...cloudSession, mode }, { orgId: "org-1" }));
+		expect(result.current.cloudLoader).toBe(false);
+		expect(result.current.renderedMode).toBe(mode);
+		expect(result.current.accountMoveTarget).toBe("acct-b");
+		expect((result.current.switchControl as SwitchControl)?.props.children.props.transition).toBeDefined();
+	});
+
 	it("falls back to the source interface when a switch fails after it was shown", () => {
 		mocks.status = {
 			supported: true,
