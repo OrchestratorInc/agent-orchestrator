@@ -816,12 +816,11 @@ html[data-ao-platform="darwin"] .settings-dialog-body :is(button, a, input, sele
 	padding-inline-start: var(--space-1);
 }
 
-/* Top bar controls hover in the selected tab's hue: a lighter step of
+/* Dark: top bar controls hover in the selected tab's hue, a lighter step of
  * --secondary, so a hovered button previews the selected tab instead of a
- * neutral tint that drifts from it on coloured themes. */
-.workspace-topbar-container,
-.session-inspector__topbar--modular,
-.browser-popout-overlay--tab-pills {
+ * neutral tint that drifts from it on coloured themes. Light keeps the
+ * neutral tint: its near-white --secondary would barely show on the bar. */
+html:not([data-theme="light"]) :is(.workspace-topbar-container, .session-inspector__topbar--modular, .browser-popout-overlay--tab-pills) {
 	--color-interactive-hover: color-mix(in oklab, var(--secondary) 60%, transparent);
 	--color-interactive-active: color-mix(in oklab, var(--secondary) 85%, transparent);
 	/* Utilities read the bridge (inlined theme), so it follows too. */
