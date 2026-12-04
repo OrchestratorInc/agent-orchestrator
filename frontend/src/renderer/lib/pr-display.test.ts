@@ -573,6 +573,20 @@ describe("merge readiness rows", () => {
 		expect(prCardPresentation(pr).readinessRows?.[1]?.href).toBeUndefined();
 	});
 
+	it("keeps listed checks on the checks row when CI is unknown (#9597)", () => {
+		const ciRow = (pr: SessionPRSummary) => prCardPresentation(pr).readinessRows?.find((row) => row.key === "ci");
+		// An older daemon reports an all-skipped head as unknown while listing its check.
+		const unknownSkipped = summary({ ci: { autoInjectCI: true, state: "unknown", failingChecks: [], checks: [{ name: "rerun", status: "skipped" }] } });
+		expect(ciRow(unknownSkipped)).toMatchObject({ label: "Checks unknown", tone: "passive" });
+		expect(ciRow(unknownSkipped)?.checks).toEqual({ title: "Checks", counts: [{ state: "skipped", count: 1, label: "1 skipped" }] });
+		// Nothing listed: no tally to open.
+		expect(ciRow(summary({ ci: { autoInjectCI: true, state: "unknown", failingChecks: [], checks: [] } }))?.checks).toBeUndefined();
+		// What the daemon now reports for the same head: passing, with the check still listed.
+		const passingSkipped = summary({ ci: { autoInjectCI: true, state: "passing", failingChecks: [], checks: [{ name: "rerun", status: "skipped" }] } });
+		expect(ciRow(passingSkipped)).toMatchObject({ label: "Checks passing", tone: "success" });
+		expect(ciRow(passingSkipped)?.checks?.counts.map((count) => count.label)).toEqual(["1 skipped"]);
+	});
+
 	it("says the checks row as one figure: the failures, else how many of the checks have passed", () => {
 		const check = (name: string, status: "passed" | "failed" | "skipped" | "cancelled" | "queued" | "in_progress" | "unknown") => ({ name, status });
 		// While they run: passed out of all but skipped, with the running glyph.
