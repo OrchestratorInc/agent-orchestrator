@@ -91,6 +91,7 @@ func TestNewGrantRejectsBadInput(t *testing.T) {
 
 func TestGrantCheck(t *testing.T) {
 	read := mustGrant(t, LevelRead, nil, time.Time{})
+	operate := mustGrant(t, LevelOperate, nil, time.Time{})
 	operateAPI := mustGrant(t, LevelOperate, []string{"api"}, time.Time{})
 	manageAPI := mustGrant(t, LevelManage, []string{"api"}, time.Time{})
 	manage := mustGrant(t, LevelManage, nil, time.Time{})
@@ -102,21 +103,24 @@ func TestGrantCheck(t *testing.T) {
 		known   bool
 		want    string
 	}{
-		"read may list":                      {grant: read, action: "session.list"},
-		"read may not spawn":                 {grant: read, action: "session.spawn", project: "api", known: true, want: ReasonLevel},
-		"operate in its project":             {grant: operateAPI, action: "session.spawn", project: "api", known: true},
-		"operate in another project":         {grant: operateAPI, action: "session.spawn", project: "web", known: true, want: ReasonProject},
-		"limited grant must name a project":  {grant: operateAPI, action: "session.list", want: ReasonProject},
-		"limited grant on every project":     {grant: operateAPI, action: "project.list", want: ReasonProject},
-		"limited grant on machine data":      {grant: operateAPI, action: "settings.get"},
-		"limited grant may refresh agents":   {grant: operateAPI, action: "agent.refresh"},
-		"limited grant on machine settings":  {grant: manageAPI, action: "settings.session-retention", want: ReasonProject},
-		"limited grant on default account":   {grant: manageAPI, action: "account.set-default", want: ReasonProject},
-		"unlimited manage on settings":       {grant: manage, action: "settings.session-retention"},
-		"operate may not remove a project":   {grant: operateAPI, action: "project.remove", project: "api", known: true, want: ReasonLevel},
-		"operate may start an orchestrator":  {grant: operateAPI, action: "orchestrator.spawn", project: "api", known: true},
-		"operate may not make an automation": {grant: operateAPI, action: "automation.create", want: ReasonLevel},
-		"manage may make an automation":      {grant: manage, action: "automation.create"},
+		"read may list":                        {grant: read, action: "session.list"},
+		"read may not spawn":                   {grant: read, action: "session.spawn", project: "api", known: true, want: ReasonLevel},
+		"operate in its project":               {grant: operateAPI, action: "session.spawn", project: "api", known: true},
+		"operate in another project":           {grant: operateAPI, action: "session.spawn", project: "web", known: true, want: ReasonProject},
+		"limited grant must name a project":    {grant: operateAPI, action: "session.list", want: ReasonProject},
+		"limited grant on every project":       {grant: operateAPI, action: "project.list", want: ReasonProject},
+		"limited grant on machine data":        {grant: operateAPI, action: "settings.get"},
+		"limited grant may refresh agents":     {grant: operateAPI, action: "agent.refresh"},
+		"limited grant on machine settings":    {grant: manageAPI, action: "settings.session-retention", want: ReasonProject},
+		"limited grant on default account":     {grant: manageAPI, action: "account.set-default", want: ReasonProject},
+		"unlimited manage on settings":         {grant: manage, action: "settings.session-retention"},
+		"operate may not remove a project":     {grant: operateAPI, action: "project.remove", project: "api", known: true, want: ReasonLevel},
+		"operate may start an orchestrator":    {grant: operateAPI, action: "orchestrator.spawn", project: "api", known: true},
+		"operate may make an automation":       {grant: operate, action: "automation.create"},
+		"operate may edit an automation":       {grant: operate, action: "automation.update"},
+		"operate may add a project":            {grant: operate, action: "project.add"},
+		"operate may not delete an automation": {grant: operate, action: "automation.delete", want: ReasonLevel},
+		"read may not make an automation":      {grant: read, action: "automation.create", want: ReasonLevel},
 	} {
 		refusal := tc.grant.Check(mustAction(t, tc.action), tc.project, tc.known)
 		got := ""

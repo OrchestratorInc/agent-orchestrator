@@ -396,7 +396,7 @@ ao whoami
 | `ao session wait <id>...` | Block until a session stops working or asks for an answer. `--timeout` defaults to 10 minutes. |
 | `ao send --session <id> --message "..." --wait` | Send a message and block until the session answers it. |
 
-`read` can look at sessions, projects and settings. `operate` can also start, message and stop sessions, answer their questions and merge pull requests. `manage` can also change projects, automations and settings, and delete sessions. A call above the limit is refused and never asks for approval.
+`read` can look at sessions, projects and settings. `operate` can also start, message and stop sessions, answer their questions, merge pull requests, add a project, and create and edit automations. `manage` can also change project settings and machine settings, and remove projects, automations and sessions. A call above the limit is refused and never asks for approval.
 
 Only `read` is a hard limit. A token that can start or message a session can have that session run any command as you, so give `operate` or `manage` only to an agent you trust with this machine. A session has no limit of its own, and it keeps running when the token that started it is ended.
 

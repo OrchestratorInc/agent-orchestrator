@@ -98,7 +98,7 @@ var catalog = []Action{
 	onProject("project.get", LevelRead, http.MethodGet, ""),
 	{ID: "cue.list", Level: LevelRead, Method: http.MethodGet, Path: "/api/v1/projects/{projectId}/cues", Project: ProjectParam, Key: "projectId"},
 
-	everyProject("project.add", LevelManage, http.MethodPost, "/api/v1/projects"),
+	everyProject("project.add", LevelOperate, http.MethodPost, "/api/v1/projects"),
 	onProject("project.update", LevelManage, http.MethodPut, ""),
 	onProject("project.configure", LevelManage, http.MethodPut, "/config"),
 	onProject("project.remove", LevelManage, http.MethodDelete, ""),
@@ -114,8 +114,8 @@ var catalog = []Action{
 	everyProject("automation.list", LevelRead, http.MethodGet, "/api/v1/automations"),
 	everyProject("automation.get", LevelRead, http.MethodGet, "/api/v1/automations/{automationId}"),
 	everyProject("automation.runs", LevelRead, http.MethodGet, "/api/v1/automations/{automationId}/runs"),
-	everyProject("automation.create", LevelManage, http.MethodPost, "/api/v1/automations"),
-	everyProject("automation.update", LevelManage, http.MethodPatch, "/api/v1/automations/{automationId}"),
+	everyProject("automation.create", LevelOperate, http.MethodPost, "/api/v1/automations"),
+	everyProject("automation.update", LevelOperate, http.MethodPatch, "/api/v1/automations/{automationId}"),
 	everyProject("automation.delete", LevelManage, http.MethodDelete, "/api/v1/automations/{automationId}"),
 
 	machine("agent.list", LevelRead, http.MethodGet, "/api/v1/agents"),
