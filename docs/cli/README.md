@@ -112,6 +112,9 @@ the report. Re-running skips rows that already exist.
 | `ao account switch <session-id> <account-id>` | `PUT /api/v1/agents/accounts/sessions/{id}`; `--wait` polls `GET /api/v1/sessions/{id}/interface-transition` |
 | `ao automation create/list/get/update/delete/runs` | `POST/GET/PATCH/DELETE /api/v1/automations` |
 | `ao cue create/list`                | `POST/GET /api/v1/projects/{id}/cues`         |
+| `ao bot ls` / `ao bot show <bot>`   | `GET /api/v1/bots`; `show` takes an id or a name |
+| `ao bot create <name> --agent <a> [--color <c>] [--worker-agent <a>] [--repo <path>]... [--objective <text>]` | `POST /api/v1/bots`; starts the bot's home session. Every bot works as an orchestrator |
+| `ao bot delete <bot> [--yes]`       | `DELETE /api/v1/bots/{id}`; the bot disappears at once, then its sessions are stopped and its folder removed in the background, keeping session folders with uncommitted changes (bots are never archived) |
 | `ao connector add/list/remove/enable/disable` | `POST/GET/PATCH/DELETE /api/v1/connectors` |
 | `ao connector connect/test/disconnect` | `POST /api/v1/connectors/{id}/connect`, `/connect/finish`, `/test`, `/disconnect` |
 | `ao connector import`               | `GET/POST /api/v1/connectors/import`          |
@@ -122,7 +125,9 @@ the report. Re-running skips rows that already exist.
 | `--dry-run` on a `--host` command   | `POST /api/v1/access/check` in place of the command's first changing call |
 | `ao session wait <id>...`           | Polls `GET /api/v1/sessions/{id}` until a session stops working |
 | `ao spawn`                          | Targeted launch ensure, then `POST /api/v1/sessions` |
-| `ao session ls`                     | `GET /api/v1/sessions` plus per-session PR summaries; shows branch, PR, CI, review, unresolved threads, activity, and age. |
+| `ao spawn --repo <name>...`         | Inside a bot's session: `POST /api/v1/sessions` with `repos` and the calling session as parent; no project |
+| `ao spawn` (no `--repo`)            | Inside a bot's session (`AO_BOT_ID` set, no `--project`/`--standalone`): the bot's only repo, a refusal naming its repos when it has several, or a scratch worker when it has none; `POST /api/v1/sessions` with the calling session as parent and no repos or project |
+| `ao session ls`                     | `GET /api/v1/sessions` plus per-session PR summaries; shows branch, PR, CI, review, unresolved threads, activity, and age. `--mine` (inside a bot's session) adds `parentSessionId=$AO_SESSION_ID`. |
 | `ao session get <id>`               | `GET /api/v1/sessions/{id}`. `--transcript N` also reads `GET /api/v1/sessions/{id}/conversation` for chat sessions on the local daemon. |
 | `ao session interrupt <id>`         | `POST /api/v1/sessions/{id}/conversation/interrupt` |
 | `ao session kill <id>`              | `POST /api/v1/sessions/{id}/kill`              |

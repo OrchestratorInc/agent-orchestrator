@@ -65,11 +65,24 @@ func findMessageBlocks(message domain.ConversationMessage) []string {
 	return blocks
 }
 
+// withoutTurnContext drops the hidden turn context the daemon appended to a
+// user's message, like the desktop humanVisibleText rule.
+func withoutTurnContext(text string) string {
+	if !strings.HasSuffix(text, turnContextClose) {
+		return text
+	}
+	if index := strings.LastIndex(text, "\n\n"+turnContextOpen+"\n"); index >= 0 {
+		return text[:index]
+	}
+	return text
+}
+
 func findMessageText(message domain.ConversationMessage) string {
 	source := message.Text
 	if message.Role != domain.MessageRoleUser {
 		return source
 	}
+	source = withoutTurnContext(source)
 	if strings.HasSuffix(source, "</ao-worker-reports>") {
 		if index := strings.LastIndex(source, "\n\n<ao-worker-reports>\n"); index >= 0 {
 			source = source[:index]
