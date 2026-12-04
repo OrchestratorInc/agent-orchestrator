@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -723,4 +724,66 @@ func TestListPRFactsReportsWhetherChecksExist(t *testing.T) {
 			t.Fatalf("%s: has checks = %v, want only the cancelled run on the current head", name, got)
 		}
 	}
+}
+
+// The board reads when the agent was told about the merge conflict on a PR's
+// current head from Lifecycle's nudge record; a record about an older head
+// says nothing about this one. Both PR-facts reads agree.
+func TestListPRFactsReportsWhenTheCurrentConflictWasRaised(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "mer")
+	r, _ := s.CreateSession(ctx, sampleRecord("mer"))
+	now := time.Now().UTC().Truncate(time.Second)
+	raised := now.Add(-20 * time.Minute)
+
+	for number, url := range map[int]string{1: "pr/current", 2: "pr/older"} {
+		if err := s.WriteSCMObservation(ctx, domain.PullRequest{
+			URL: url, SessionID: r.ID, Number: number, HeadSHA: "head-now", Mergeability: domain.MergeConflicting,
+			UpdatedAt: now, ObservedAt: now,
+		}, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record := func(url, head string) string {
+		key := domain.MergeConflictNudgeKey(url)
+		raw, err := json.Marshal(domain.NudgeLog{
+			Seen:   map[string]string{key: domain.MergeConflictNudgeSignature(domain.MergeConflicting, head)},
+			SentAt: map[string]time.Time{key: raised},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	if err := s.UpdatePRLastNudgeSignature(ctx, "pr/current", record("pr/current", "head-now")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdatePRLastNudgeSignature(ctx, "pr/older", record("pr/older", "head-before")); err != nil {
+		t.Fatal(err)
+	}
+
+	check := func(read string, facts []domain.PRFacts) {
+		t.Helper()
+		byURL := map[string]domain.PRFacts{}
+		for _, f := range facts {
+			byURL[f.URL] = f
+		}
+		if got := byURL["pr/current"].ConflictNudgedAt; !got.Equal(raised) {
+			t.Fatalf("%s: current-head conflict raised at %v, want %v", read, got, raised)
+		}
+		if got := byURL["pr/older"].ConflictNudgedAt; !got.IsZero() {
+			t.Fatalf("%s: a record about an older head read as raised at %v", read, got)
+		}
+	}
+	single, err := s.ListPRFactsForSession(ctx, r.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("single", single)
+	batch, err := s.ListPRFactsForSessions(ctx, []domain.SessionID{r.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("batch", batch[r.ID])
 }

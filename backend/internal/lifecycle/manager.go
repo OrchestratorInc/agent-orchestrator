@@ -278,12 +278,14 @@ type Manager struct {
 	// sessions rows created before session_output_type/artifact_dir existed.
 	dataDir string
 
-	mu        sync.Mutex
-	window    time.Duration
-	clock     func() time.Time
-	react     reactionState
-	telemetry ports.EventSink
-	delivery  *deliverytelemetry.Recorder
+	mu     sync.Mutex
+	window time.Duration
+	clock  func() time.Time
+	react  reactionState
+	// conflictResumes bounds SweepMergeConflicts' restarts of stopped agents.
+	conflictResumes conflictResumes
+	telemetry       ports.EventSink
+	delivery        *deliverytelemetry.Recorder
 	// fb holds the SCM feedback latency facts (see feedback_telemetry.go).
 	fb feedbackTelemetry
 	// flights tracks, per session, the in-flight tool executions and the

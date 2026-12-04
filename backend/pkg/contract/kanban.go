@@ -25,8 +25,10 @@ const (
 	KanbanValidating KanbanColumn = "validating"
 	// KanbanNeedsAttention is an open PR with failing CI or merge conflicts
 	// that no AO loop is fixing ("Automatically fix CI failures", which covers
-	// both, is off), or a session with no live PR whose agent stopped: idle,
-	// waiting on a person, blocked, exited, or silent. A person has to look.
+	// both, is off, or its agent was told about the conflict a while ago and
+	// stopped without resolving it), or a session with no live PR whose agent
+	// stopped: idle, waiting on a person, blocked, exited, or silent. A person
+	// has to look.
 	KanbanNeedsAttention KanbanColumn = "needs_attention"
 	// KanbanNeedsReview is no longer emitted: KanbanReady absorbed it. Older
 	// daemons placed PRs whose next turn was a person's here, so clients keep
@@ -132,7 +134,10 @@ type KanbanPRFacts struct {
 	// rollup is empty, which is how a repository with no checks reads; a
 	// cancelled run still lists its checks.
 	HasChecks bool
-	UpdatedAt time.Time
+	// ConflictNudgedAt is when AO told the agent about the merge conflict on
+	// the PR's current head; zero when it has not.
+	ConflictNudgedAt time.Time
+	UpdatedAt        time.Time
 	// SettledAt is when the PR merged or closed: the time its current
 	// lifecycle state began. Zero while it is open, or when that time is
 	// unknown.
@@ -161,7 +166,7 @@ func derivePRKanbanColumn(session KanbanSessionFacts, pr KanbanPRFacts, now time
 		return KanbanFinished
 	case pr.Draft:
 		return KanbanValidating
-	case aoOwnsNextStep(session, pr):
+	case aoOwnsNextStep(session, pr, now):
 		return KanbanValidating
 	// Failing CI or conflicts that no AO loop is fixing: a person's turn.
 	case mergeBlockedByPR(pr):
@@ -236,15 +241,34 @@ func mergeBlockedByPR(pr KanbanPRFacts) bool {
 // on the current head is still running, it is addressing its own review's
 // feedback, or it is fixing failing CI or merge conflicts. The lifecycle's
 // "Automatically fix CI failures" switch drives both of those last nudges; it
-// holds a conflicting PR stacked on an open parent until that parent lands.
-func aoOwnsNextStep(session KanbanSessionFacts, pr KanbanPRFacts) bool {
+// holds a conflicting PR stacked on an open parent until that parent lands. A
+// conflict the agent was told about and left stops being AO's to fix.
+func aoOwnsNextStep(session KanbanSessionFacts, pr KanbanPRFacts, now time.Time) bool {
 	if pr.ReviewRun.Running {
 		return true
 	}
 	if session.AutoInjectReview && pr.ReviewRun.ChangesRequested {
 		return true
 	}
-	return session.AutoInjectCI && mergeBlockedByPR(pr)
+	if !session.AutoInjectCI {
+		return false
+	}
+	if pr.CI == CIFailing {
+		return true
+	}
+	return pr.Mergeability == MergeConflicting && !conflictLeftByAgent(pr, now)
+}
+
+// conflictLeftAfter is how long after AO told the agent about a conflict the
+// PR may still conflict before a person is asked to look. It is only checked
+// while the agent is not working (a working agent is in the working lane), and
+// it leaves time for the observer to see a rebase the agent pushed.
+const conflictLeftAfter = 15 * time.Minute
+
+// conflictLeftByAgent reports a conflict on the PR's current head that AO
+// told the agent about at least conflictLeftAfter ago and that is still there.
+func conflictLeftByAgent(pr KanbanPRFacts, now time.Time) bool {
+	return !pr.ConflictNudgedAt.IsZero() && now.Sub(pr.ConflictNudgedAt) >= conflictLeftAfter
 }
 
 func liveKanbanPRs(prs []KanbanPRFacts) []KanbanPRFacts {

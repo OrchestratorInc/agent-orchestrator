@@ -399,6 +399,9 @@ SELECT
         WHERE pr_checks.pr_url = pr.url
           AND (pr.head_sha = '' OR pr_checks.commit_hash = pr.head_sha)
     ) AS has_checks,
+    -- Lifecycle's nudge record (domain.NudgeLog): when the agent was told
+    -- about the conflict on the current head.
+    pr.last_nudge_signature,
     EXISTS (
         SELECT 1
         FROM external_review
@@ -607,6 +610,9 @@ SELECT
         WHERE pr_checks.pr_url = pr.url
           AND (pr.head_sha = '' OR pr_checks.commit_hash = pr.head_sha)
     ) AS has_checks,
+    -- Lifecycle's nudge record (domain.NudgeLog): when the agent was told
+    -- about the conflict on the current head.
+    pr.last_nudge_signature,
     EXISTS (
         SELECT 1
         FROM external_review

@@ -627,6 +627,9 @@ SELECT
         WHERE pr_checks.pr_url = pr.url
           AND (pr.head_sha = '' OR pr_checks.commit_hash = pr.head_sha)
     ) AS has_checks,
+    -- Lifecycle's nudge record (domain.NudgeLog): when the agent was told
+    -- about the conflict on the current head.
+    pr.last_nudge_signature,
     EXISTS (
         SELECT 1
         FROM external_review
@@ -735,6 +738,7 @@ type ListPRFactsBySessionRow struct {
 	ReviewComments           bool
 	UnresolvedThreads        bool
 	HasChecks                bool
+	LastNudgeSignature       string
 	ExternalApproved         bool
 	ExternalChangesRequested bool
 	StaleChangesRequested    int64
@@ -776,6 +780,7 @@ func (q *Queries) ListPRFactsBySession(ctx context.Context, sessionID domain.Ses
 			&i.ReviewComments,
 			&i.UnresolvedThreads,
 			&i.HasChecks,
+			&i.LastNudgeSignature,
 			&i.ExternalApproved,
 			&i.ExternalChangesRequested,
 			&i.StaleChangesRequested,
@@ -913,6 +918,9 @@ SELECT
         WHERE pr_checks.pr_url = pr.url
           AND (pr.head_sha = '' OR pr_checks.commit_hash = pr.head_sha)
     ) AS has_checks,
+    -- Lifecycle's nudge record (domain.NudgeLog): when the agent was told
+    -- about the conflict on the current head.
+    pr.last_nudge_signature,
     EXISTS (
         SELECT 1
         FROM external_review
@@ -1022,6 +1030,7 @@ type ListPRFactsBySessionsRow struct {
 	ReviewComments           bool
 	UnresolvedThreads        bool
 	HasChecks                bool
+	LastNudgeSignature       string
 	ExternalApproved         bool
 	ExternalChangesRequested bool
 	StaleChangesRequested    int64
@@ -1061,6 +1070,7 @@ func (q *Queries) ListPRFactsBySessions(ctx context.Context, jsonEach interface{
 			&i.ReviewComments,
 			&i.UnresolvedThreads,
 			&i.HasChecks,
+			&i.LastNudgeSignature,
 			&i.ExternalApproved,
 			&i.ExternalChangesRequested,
 			&i.StaleChangesRequested,
