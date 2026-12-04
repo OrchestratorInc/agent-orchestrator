@@ -10,8 +10,26 @@ an agent mid-turn, use `--steer`.
 ## Syntax
 
 ```
-ao send [flags]
+ao send --session <id> --message "<text>" [flags]
+ao send <id> "<text>" [flags]
 ```
+
+The two forms are the same. Give the session and the message either as
+arguments or with their flags, not both. Unquoted words after the session are
+joined with single spaces; quote the message to keep its exact spacing.
+
+## What it prints
+
+A plain send prints one line when the daemon accepts the message:
+
+```
+Orchestrator accepted the message for mer-3; delivery to the agent is not confirmed.
+```
+
+Accepted is not delivered. A busy Chat session queues the message, and a
+terminal agent may not have submitted it yet. To see the agent take it up, use
+`--wait`, or check `ao session get <id> --transcript 5`. `--steer` prints its
+own receipt instead.
 
 ## Flags
 
