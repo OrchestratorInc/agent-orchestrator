@@ -17,7 +17,7 @@ import { sessionUiKey } from "../../lib/hosts";
 import type { ChatConfigOption, ChatModel, ConversationActivity, TurnSettings } from "../../types/conversation";
 import type { AgentSwitchProps, PickerSource } from "./AgentSwitchPicker";
 import { cloudSessionsQueryKey, sharedCloudWorkspacesQueryKey } from "../../hooks/useWorkspaceQuery";
-import { QUEUED_STEER_STALE_MS, cloudSteeringQueuedTurns, nextQueuedSteerDeadline, appendCloudEvents, CHAT_EVENTS_CACHE_MS, cloudExcerptText, cloudAnnotationContent, cloudMessageBody, cloudQueuedSteerErrors, CloudSessionChatSurface, cloudStartupChecklist, cloudWorkspaceFilePath, ownMessageTurns, planRefusalCode, showsConversation, toSnapshot } from "./CloudSessionChatSurface";
+import { QUEUED_STEER_STALE_MS, cloudSteeringQueuedTurns, nextQueuedSteerDeadline, appendCloudEvents, CHAT_EVENTS_CACHE_MS, cloudExcerptText, cloudAnnotationContent, cloudMessageBody, cloudQueuedSteerErrors, CloudSessionChatSurface, cloudStartupChecklist, cloudWorkspaceFilePath, ownMessageTurns, planRefusalCode, showsConversation, toSnapshot, withCloudLoginRefusal } from "./CloudSessionChatSurface";
 import { CLOUD_CHAT_NEWEST, CLOUD_CHAT_READ_BACK_PAGES, cloudChatHistoryKey, mergeCloudEvents } from "../../lib/cloud-chat-history";
 import { clearPreviousAccountState } from "../../hooks/useCloudAccountSwitchReset";
 import { TurnSettingsBar } from "./TurnSettingsBar";
@@ -692,6 +692,31 @@ describe("CloudSessionChatSurface", () => {
 		expect(cloudMessageBody("captured", { text: "", content })).toEqual({ text: "captured", content });
 		expect(cloudMessageBody("Explain\u00a0this", { text: "Explain this", content })).toEqual({ text: "Explain\u00a0this" });
 		expect(cloudMessageBody("plain")).toEqual({ text: "plain" });
+	});
+
+	describe("a turn refused for the agent's Cloud login", () => {
+		const failedTurn = (sequence: number, turnId: string): CloudCpClientEvent[] => [
+			{ sessionId: session.id, sequence, type: "chat.user_message", payload: { text: "Fix it", turnId }, createdAt: session.updatedAt },
+			{ sessionId: session.id, sequence: sequence + 1, type: "chat.turn_started", payload: { turnId, attempt: 1 }, createdAt: session.updatedAt },
+			{ sessionId: session.id, sequence: sequence + 2, type: "chat.turn_aborted", payload: { turnId, attempt: 1, error: "401 Unauthorized" }, createdAt: session.updatedAt },
+		] as CloudCpClientEvent[];
+
+		it("marks the latest failed turn refused while the agent has no working connection", () => {
+			const snapshot = toSnapshot(session, [...failedTurn(1, "t-1"), ...failedTurn(4, "t-2")]);
+			const marked = withCloudLoginRefusal(snapshot, true);
+			expect(marked.turns.map((turn) => turn.failureCode)).toEqual([undefined, "auth_required"]);
+		});
+
+		it("leaves the turns alone once the connection works, or when the latest turn did not fail", () => {
+			const snapshot = toSnapshot(session, failedTurn(1, "t-1"));
+			expect(withCloudLoginRefusal(snapshot, false)).toBe(snapshot);
+			const completed = toSnapshot(session, [...failedTurn(1, "t-1"),
+				{ sessionId: session.id, sequence: 4, type: "chat.user_message", payload: { text: "Again", turnId: "t-2" }, createdAt: session.updatedAt },
+				{ sessionId: session.id, sequence: 5, type: "chat.turn_started", payload: { turnId: "t-2", attempt: 1 }, createdAt: session.updatedAt },
+				{ sessionId: session.id, sequence: 6, type: "chat.turn_completed", payload: { turnId: "t-2", attempt: 1 }, createdAt: session.updatedAt },
+			] as CloudCpClientEvent[]);
+			expect(withCloudLoginRefusal(completed, true)).toBe(completed);
+		});
 	});
 
 	it("shows a message with recorded quotes as typed, with its quotes beside it", () => {

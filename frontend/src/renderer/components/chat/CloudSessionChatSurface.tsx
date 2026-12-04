@@ -26,7 +26,8 @@ import { cloudSessionsQueryKey, refreshCloudSessionLifecycle, sharedCloudWorkspa
 import { useUiStore } from "../../stores/ui-store";
 import { sessionArtifactPath } from "../../lib/session-links";
 import { appI18n } from "../../i18n";
-import { CLOUD_AGENT_PROVIDERS } from "../../lib/cloud-agents";
+import { CLOUD_AGENT_PROVIDERS, isCloudHarnessConnected } from "../../lib/cloud-agents";
+import { providerConnectionsQueryKey, useProviderConnections } from "../../hooks/useProviderConnections";
 import type { CloudCpAgentProvider, CloudCpClientEvent, CloudCpSessionChatSettings } from "../../lib/cloud-cp";
 import { cloudChatStartingInPlace, cloudSessionFacts, cloudStartupProblem, isWorkspaceFailure, resumeCloudSession, type CloudStartupProblem } from "../../lib/cloud-lifecycle";
 import { PLAN_REFUSAL_CODES } from "../../lib/cloud-cp/client";
@@ -1142,6 +1143,20 @@ export function showsConversation(items: readonly ConversationItem[]): boolean {
  * newest part of the history (older pages load on demand), so the first of
  * them is not the session's first.
  */
+/**
+ * Marks the chat's latest turn refused for its login when it failed while the
+ * agent has no working Cloud connection, so the chat offers the login once and
+ * holds new messages until it takes, as a local chat does. The control plane
+ * reports a refused login only as the agent's error text, and the connection
+ * it invalidates on that refusal is what says the login is the cause.
+ */
+export function withCloudLoginRefusal(snapshot: ConversationSnapshot, agentSignedOut: boolean): ConversationSnapshot {
+	if (!agentSignedOut) return snapshot;
+	const latest = snapshot.turns.findLast((turn) => !turn.rolledBack && turn.state !== "queued" && turn.state !== "cancelled");
+	if (latest?.state !== "failed" || latest.failureCode || latest.usageLimit) return snapshot;
+	return { ...snapshot, turns: snapshot.turns.map((turn) => turn === latest ? { ...turn, failureCode: "auth_required" } : turn) };
+}
+
 export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent[], viewerUserId?: string, { partial = false }: { partial?: boolean } = {}): ConversationSnapshot {
 	const turns = new Map<string, ConversationTurn>();
 	const assistant = new Map<string, ConversationMessage>();
@@ -2404,6 +2419,13 @@ export function CloudSessionChatSurface({
 	}, [chatInFront, chosenSwitch, session.provider]);
 	const [switchError, setSwitchError] = useState<unknown>();
 	const runningSwitch = cloudSwitch.running;
+	// The agent runs on its creator's login, so only the creator can fix a refused
+	// one from here; a teammate in a shared session sees the failure as it is.
+	const ownSession = session.cloud?.shared !== true && (!session.cloud?.createdByUserId || session.cloud.createdByUserId === me);
+	const providerConnections = useProviderConnections(ownSession && (CLOUD_AGENT_PROVIDERS as readonly string[]).includes(session.provider));
+	const agentSignedOut = ownSession && providerConnections.isSuccess &&
+		(CLOUD_AGENT_PROVIDERS as readonly string[]).includes(session.provider) &&
+		!isCloudHarnessConnected(providerConnections.data, session.provider);
 	const snapshot = useMemo(() => {
 		const projected = toSnapshot(session, eventsQuery.data ?? fallbackEvents ?? [], me, { partial: history?.hasOlder || Boolean(fallbackEvents) });
 		// A failed Setup is reported by the checklist while the start is failed, as a
@@ -2412,8 +2434,17 @@ export function CloudSessionChatSurface({
 		const items = withRunningAgentSwitch(failedSetupDropped, runningSwitch);
 		// No agent runs until a retry prepares the workspace, as a failed local start reports.
 		const controller = startStopped ? { ...projected.controller, state: "stopped" as const } : projected.controller;
-		return { ...projected, items, controller, settings: { ...shownSettings, approvalMode: shownApprovalMode } };
-	}, [eventsQuery.data, fallbackEvents, history?.hasOlder, me, runningSwitch, session, shownSettings, shownApprovalMode, startFailed, startStopped]);
+		return withCloudLoginRefusal({ ...projected, items, controller, settings: { ...shownSettings, approvalMode: shownApprovalMode } }, agentSignedOut);
+	}, [agentSignedOut, eventsQuery.data, fallbackEvents, history?.hasOlder, me, runningSwitch, session, shownSettings, shownApprovalMode, startFailed, startStopped]);
+	// A turn that just failed may be the control plane refusing the agent's login,
+	// which it records on the connection: read the connections again to know.
+	const latestFailedTurn = snapshot.turns.findLast((turn) => turn.state === "failed")?.id;
+	const seenFailedTurn = useRef(latestFailedTurn);
+	useEffect(() => {
+		if (!ownSession || seenFailedTurn.current === latestFailedTurn) return;
+		seenFailedTurn.current = latestFailedTurn;
+		if (latestFailedTurn) void queryClient.invalidateQueries({ queryKey: providerConnectionsQueryKey });
+	}, [latestFailedTurn, ownSession, queryClient]);
 	// Newest events that show none of the conversation (a paused session's pull
 	// request updates can fill a page and its half hour; comments between people,
 	// or an edit whose message is older, show none either) read further back, a
