@@ -577,7 +577,7 @@ function QuickReviewers({ reviewers }: { reviewers: readonly { login: string; bo
 					<PRAvatar bot={reviewer.bot} name={reviewer.login} size="sm" />
 				</span>
 			))}
-			{more > 0 ? <span aria-hidden="true" className="ml-1 tabular-nums">{t("share.people.more", { count: more })}</span> : null}
+			{more > 0 ? <span aria-hidden="true" className="ml-1 tabular-nums text-muted-foreground">{t("share.people.more", { count: more })}</span> : null}
 		</span>
 	);
 }
