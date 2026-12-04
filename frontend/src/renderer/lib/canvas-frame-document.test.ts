@@ -63,6 +63,16 @@ describe("buildFrameDocument", () => {
 		expect(css).toContain(`h2{font:italic 700 20px/1.2 "${name}",serif !important}`);
 		expect(root.getAttribute("style")).toBe(`font-family:"${name}"`);
 	});
+
+	it("renames a family named with a $ literally, and after a keyword size", () => {
+		const { root, fontFaces } = buildFrameDocument(
+			`<html><head><style>@font-face{font-family:"Cash $&";src:url(https://example.com/c.woff2)} h1{font:bold large "Cash $&", serif}</style></head><body></body></html>`,
+			BASE,
+		);
+		const name = /font-family:"([^"]+)"/.exec(fontFaces[0]!)![1]!;
+		expect(pageFontFamily(name)).toBe("Cash $&");
+		expect(root.querySelector("style")!.textContent).toContain(`h1{font:bold large "${name}", serif}`);
+	});
 });
 
 describe("frameCss", () => {

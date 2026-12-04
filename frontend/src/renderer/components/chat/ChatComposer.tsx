@@ -3003,7 +3003,8 @@ export const ChatComposer = memo(function ChatComposer({
 											target={tile.target}
 											removeLabel={`Remove comment “${tile.text}”`}
 											onRemove={() => {
-												if (!canvasSessionId) return;
+												// A send in progress has already taken this comment's text with it.
+												if (!canvasSessionId || submitInFlight.current) return;
 												// Removing it here deletes the comment from the canvas too.
 												setCanvas((canvas) => ({ ...canvas, comments: canvas.comments.filter((item) => item.id !== comment.id) }));
 												void resolveCanvasComments(canvasSessionId, [comment.id]).then(

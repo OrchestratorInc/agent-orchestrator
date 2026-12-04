@@ -115,14 +115,15 @@ export function namespaceFonts(faces: string[]): { faces: string[]; rename: (css
 			const family = item.trim();
 			const quoted = /^(["'])(.*)\1$/.exec(family);
 			const renamed = names.get((quoted ? quoted[2]! : family.replace(/\s+/g, " ")).toLowerCase());
-			return renamed ? item.replace(family, `"${renamed}"`) : item;
+			// A callback, so a `$` in the name is never read as a replacement pattern.
+			return renamed ? item.replace(family, () => `"${renamed}"`) : item;
 		}).join(",");
 	const renameValue = (prop: string, value: string) => {
 		const important = /\s*!important\s*$/i.exec(value)?.[0] ?? "";
 		const body = value.slice(0, value.length - important.length);
 		if (/^font-family$/i.test(prop)) return renameList(body) + important;
 		// The shorthand lists its families last, after the size (and line height).
-		const shorthand = /^((?:[^,]*\s)?[\d.]+(?:px|r?em|%|pt|pc|cm|mm|in|q|ex|ch|v[wh]|vmin|vmax|cq[a-z]+)(?:\s*\/\s*[^\s,]+)?\s+)(\S.*)$/is.exec(body);
+		const shorthand = /^((?:[^,]*\s)?(?:[\d.]+(?:px|r?em|%|pt|pc|cm|mm|in|q|ex|ch|v[wh]|vmin|vmax|cq[a-z]+)|(?:xx?x?-)?(?:small|large)|medium|larger|smaller)(?:\s*\/\s*[^\s,]+)?\s+)(\S.*)$/is.exec(body);
 		return shorthand ? shorthand[1]! + renameList(shorthand[2]!) + important : value;
 	};
 	const rename = (css: string) => css.replace(/\b(font(?:-family)?)(\s*:\s*)([^;{}]+)/gi, (_match, prop: string, colon: string, value: string) => prop + colon + renameValue(prop, value));
