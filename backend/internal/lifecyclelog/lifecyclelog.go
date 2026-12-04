@@ -46,8 +46,8 @@ var (
 	eventName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 	fieldName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,63}$`)
 
-	urlPattern        = regexp.MustCompile(`(?i)[a-z][a-z0-9+.-]*://[^\s<>"'` + "`" + `)]+`)
-	authSchemePattern = regexp.MustCompile(`(?i)\b(?:bearer|basic)\s+[^\s"']+`)
+	urlPattern        = regexp.MustCompile(`(?i)[a-z][a-z0-9+.-]*://(?:[^\s<>"'\\` + "`" + `)]|\\[^\s"'])+`)
+	authSchemePattern = regexp.MustCompile(`(?i)\b(?:bearer|basic)\s+(?:[^\s"'\\]|\\[^\s"'])+`)
 	secretPattern     = regexp.MustCompile(`(?i)\b([A-Za-z_]*(?:token|secret|password|passwd|apikey|api_key|api-key|authorization|cookie|credential)[A-Za-z_]*)(["']?\s*[:=]\s*)(?:"(?:\\[^\n]|[^"\\\n])*"?|'(?:\\[^\n]|[^'\\\n])*'?|[^\s"',;]+)`)
 	doubleQuoted      = regexp.MustCompile(`"[^"\n]{40,}"`)
 	singleQuoted      = regexp.MustCompile(`'[^'\n]{40,}'`)
@@ -80,7 +80,9 @@ func ScrubCredentials(value string) string {
 
 // scrubSecrets applies the credential rules. A quoted secret value reads
 // backslash escapes, so an escaped quote does not end it early, and runs to
-// the end of the line when unterminated.
+// the end of the line when unterminated. URL and auth-scheme matches stop
+// before a backslash that escapes a quote, so the secret rule still sees the
+// escape and redacts the whole quoted value.
 func scrubSecrets(out string) string {
 	out = urlPattern.ReplaceAllString(out, "[url]")
 	out = authSchemePattern.ReplaceAllString(out, "[credential]")
