@@ -36,9 +36,17 @@ func TestBrowserToolFamily(t *testing.T) {
 		// Shell commands.
 		{"npx playwright", cmd, "", `{"command":"npx playwright test --project=chromium"}`, BrowserToolPlaywrightScript},
 		{"python playwright", cmd, "python3 -m playwright install", `{}`, BrowserToolPlaywrightScript},
-		{"headless chrome", cmd, "", `{"command":"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --headless --screenshot https://x"}`, BrowserToolHeadlessChrome},
+		{"headless chrome", cmd, "", `{"command":"'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' --headless --screenshot https://x"}`, BrowserToolHeadlessChrome},
 		{"ao browser", cmd, "", `{"command":"ao browser open https://example.com"}`, BrowserToolAO},
 		{"grep mentioning playwright", cmd, "", `{"command":"grep -rn playwright src"}`, ""},
+		{"quoted ao browser", cmd, "", `{"command":"echo 'ao browser open https://example.com'"}`, ""},
+		{"quoted npx playwright", cmd, "", `{"command":"echo \\"npx playwright test\\""}`, ""},
+		{"quoted headless in commit message", cmd, "", `{"command":"git commit -m 'run chrome --headless'"}`, ""},
+		{"ao browser after cd", cmd, "", `{"command":"cd app && ao browser snapshot"}`, BrowserToolAO},
+		{"npx -y playwright with env", cmd, "", `{"command":"CI=1 npx -y playwright test"}`, BrowserToolPlaywrightScript},
+		{"playwright cli by path", cmd, "", `{"command":"./node_modules/.bin/playwright test"}`, BrowserToolPlaywrightScript},
+		{"escaped chrome path", cmd, "", `{"command":"/Applications/Google\\ Chrome.app/Contents/MacOS/Google\\ Chrome --headless https://x"}`, BrowserToolHeadlessChrome},
+		{"chromium headless", cmd, "", `{"command":"chromium --headless=new --dump-dom https://x"}`, BrowserToolHeadlessChrome},
 		{"not a tool", domain.ActivityKindReasoning, "mcp__playwright__browser_click", `{}`, ""},
 	}
 	for _, test := range tests {

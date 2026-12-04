@@ -41,11 +41,122 @@ var aoComputerUseTools = map[string]bool{
 // mcp__<server>__<tool>.
 var claudeMCPName = regexp.MustCompile(`^mcp__(.+?)__([A-Za-z0-9_.-]+)$`)
 
-var (
-	playwrightScript = regexp.MustCompile(`(?i)(^|[\s;&|(])(npx\s+(-y\s+)?playwright|python3?\s+-m\s+playwright|playwright\s+(test|codegen|open|screenshot|pdf))\b`)
-	headlessChrome   = regexp.MustCompile(`(?i)(chrome|chromium|chromium-browser|google-chrome|google chrome)[^\n]*--headless`)
-	aoBrowserCommand = regexp.MustCompile(`(^|[\s;&|(])ao\s+browser\b`)
-)
+// envAssignment is a leading VAR=value before a command's executable.
+var envAssignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+
+// shellSegments splits a shell command into its simple commands (at ;, &, |,
+// newlines and parentheses outside quotes) and each into words, with quotes
+// removed. A quoted string stays one word, so text inside an argument is never
+// read as a command of its own.
+func shellSegments(command string) [][]string {
+	var segments [][]string
+	var words []string
+	var word strings.Builder
+	inWord := false
+	endWord := func() {
+		if inWord {
+			words = append(words, word.String())
+			word.Reset()
+			inWord = false
+		}
+	}
+	endSegment := func() {
+		endWord()
+		if len(words) > 0 {
+			segments = append(segments, words)
+			words = nil
+		}
+	}
+	var quote rune
+	escaped := false
+	for _, r := range command {
+		switch {
+		case escaped:
+			word.WriteRune(r)
+			inWord = true
+			escaped = false
+		case r == '\\' && quote != '\'':
+			escaped = true
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			} else {
+				word.WriteRune(r)
+			}
+		case r == '\'' || r == '"':
+			quote = r
+			inWord = true
+		case r == ';' || r == '&' || r == '|' || r == '\n' || r == '(' || r == ')':
+			endSegment()
+		case r == ' ' || r == '\t':
+			endWord()
+		default:
+			word.WriteRune(r)
+			inWord = true
+		}
+	}
+	endSegment()
+	return segments
+}
+
+// commandWords drops leading environment assignments and sudo, env or exec,
+// so the first word is the executable.
+func commandWords(words []string) []string {
+	for len(words) > 0 && (envAssignment.MatchString(words[0]) || words[0] == "sudo" || words[0] == "env" || words[0] == "exec") {
+		words = words[1:]
+	}
+	return words
+}
+
+func executableName(word string) string {
+	if i := strings.LastIndex(word, "/"); i >= 0 {
+		word = word[i+1:]
+	}
+	return strings.ToLower(word)
+}
+
+// shellBrowserFamily classifies a shell command by what it runs, never by
+// text inside its arguments.
+func shellBrowserFamily(command string) string {
+	family := ""
+	for _, segment := range shellSegments(command) {
+		words := commandWords(segment)
+		if len(words) == 0 {
+			continue
+		}
+		exe := executableName(words[0])
+		arg := func(i int) string {
+			if i < len(words) {
+				return strings.ToLower(words[i])
+			}
+			return ""
+		}
+		found := ""
+		switch {
+		case exe == "ao" && arg(1) == "browser":
+			// Orchestrator's own browser is checked first: it decides
+			// after_ao_browser for anything else in the same command.
+			return BrowserToolAO
+		case exe == "npx" && (arg(1) == "playwright" || (arg(1) == "-y" && arg(2) == "playwright")):
+			found = BrowserToolPlaywrightScript
+		case (exe == "python" || exe == "python3") && arg(1) == "-m" && arg(2) == "playwright":
+			found = BrowserToolPlaywrightScript
+		case exe == "playwright":
+			found = BrowserToolPlaywrightScript
+		case strings.Contains(exe, "chrome") || strings.Contains(exe, "chromium"):
+			for _, w := range words[1:] {
+				if strings.HasPrefix(strings.ToLower(w), "--headless") {
+					found = BrowserToolHeadlessChrome
+					break
+				}
+			}
+		}
+		if family == "" {
+			family = found
+		}
+	}
+	return family
+}
 
 // BrowserToolFamily classifies one chat activity into a browser tool family,
 // or "" when it is not browser use. It reads the tool's server and name (from
@@ -66,15 +177,7 @@ func BrowserToolFamily(kind domain.ActivityKind, summary string, detail []byte) 
 		if command == "" {
 			command = summary
 		}
-		switch {
-		case aoBrowserCommand.MatchString(command):
-			return BrowserToolAO
-		case playwrightScript.MatchString(command):
-			return BrowserToolPlaywrightScript
-		case headlessChrome.MatchString(command):
-			return BrowserToolHeadlessChrome
-		}
-		return ""
+		return shellBrowserFamily(command)
 	case domain.ActivityKindMCPTool:
 		server, tool := strings.TrimSpace(d.Server), strings.TrimSpace(d.ToolName)
 		if server == "" {
