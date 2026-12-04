@@ -29588,6 +29588,9 @@ components:
           maxLength: 4096
           minLength: 1
           type: string
+        senderName:
+          maxLength: 60
+          type: string
         senderSessionId:
           type: string
         userAuthored:
@@ -32156,6 +32159,9 @@ components:
           type: string
         recoverOnly:
           type: boolean
+        senderName:
+          maxLength: 60
+          type: string
         senderSessionId:
           type: string
         text:

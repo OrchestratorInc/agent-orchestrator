@@ -880,9 +880,9 @@ func makeSteerActivity(
 		if msg.SenderProjectID != "" {
 			detail["senderProjectId"] = msg.SenderProjectID
 		}
-		if msg.SenderDisplayName != "" {
-			detail["senderDisplayName"] = msg.SenderDisplayName
-		}
+	}
+	if msg.SenderDisplayName != "" {
+		detail["senderDisplayName"] = msg.SenderDisplayName
 	}
 	if msg.ClientMessageID != "" {
 		detail["clientMessageId"] = msg.ClientMessageID

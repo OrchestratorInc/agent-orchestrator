@@ -1385,6 +1385,26 @@ describe("messages an outside tool relayed", () => {
 		expect(message.querySelector("img")).not.toBeNull();
 	});
 
+	it("reads the sender name AO stored, with or without the prefix", () => {
+		renderOrchestrator([
+			{ ...automation("t1", 1, "[via ao send on mac-pro] Ship it."), senderDisplayName: "claude-code on mac-pro" },
+			reply("t1", 2, "Shipped."),
+			{ ...automation("t2", 3, "/compact"), origin: "human", senderDisplayName: "ao send on mac-pro" },
+			reply("t2", 4, "Compacted."),
+		]);
+
+		const [named, slash] = screen.getAllByTestId("agent-message");
+		expect(named).toHaveTextContent("Claude Code on mac-proShip it.");
+		expect(slash).toHaveTextContent("Terminal on mac-pro/compact");
+		expect(slash!.querySelector("img")).toBeNull();
+	});
+
+	it("leaves a named AO Cloud automation to its own row", () => {
+		renderOrchestrator([{ ...automation("t1", 1, ask), senderLabel: "Orchestrator", senderDisplayName: "Orchestrator" }, reply("t1", 2, "Ok.")], vi.fn(), [], "worker");
+
+		expect(screen.queryByTestId("agent-message")).not.toBeInTheDocument();
+	});
+
 	it("keeps a message an AO session sent as that session's, whatever its text says", () => {
 		renderOrchestrator([{ ...automation("t1", 1, `[via Grok Bot] ${ask}`), senderSessionId: "proj-404" }, reply("t1", 2, "Ok.")], vi.fn(), [], "worker");
 

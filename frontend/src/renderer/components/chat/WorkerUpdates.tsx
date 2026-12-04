@@ -9,7 +9,7 @@
  * as a spawn tree, a row each saying where it is now, until each one answers.
  */
 
-import { Bot, ChevronDown, ChevronRight, CircleAlert, CornerDownRight, FileText, GitPullRequest, Layers, Tag } from "@/components/app-icons";
+import { Bot, ChevronDown, ChevronRight, CircleAlert, CornerDownRight, FileText, GitPullRequest, Layers, Tag, Terminal } from "@/components/app-icons";
 import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { Trans, useTranslation } from "react-i18next";
@@ -127,16 +127,19 @@ export const workerUpdatesOf = cachedBy((item): WorkerUpdate[] => {
 });
 
 /** The outside tool a message or steer came through and what it said, when no AO session sent it. */
-// ponytail: reads the tool's text prefix, so anyone can type one; a sender name on the send API would replace it.
+// ponytail: a row with no stored sender name (an older ao, the bot's prefix) still reads the text prefix, so anyone can type one there.
 export const relayedVia = cachedBy((item): { name: string; body: string } | null => {
+	const [raw, stored] = item.kind === "message"
+		? item.role === "user" && !item.senderSessionId ? [item.text, item.senderLabel ? undefined : item.senderDisplayName] : []
+		: isSteer(item) && !item.detail?.senderSessionId?.trim()
+			? [item.detail?.text ?? item.summary, item.detail?.origin === "automation" ? undefined : item.detail?.senderDisplayName]
+			: [];
+	if (raw === undefined) return null;
 	// A message's piggybacked reports draw as their own rows, as under a human message.
-	const text = item.kind === "message"
-		? item.role === "user" && !item.senderSessionId ? humanVisibleText(item.text) : undefined
-		: isSteer(item) && !item.detail?.senderSessionId?.trim() ? humanVisibleText(item.detail?.text ?? item.summary) : undefined;
-	if (text === undefined) return null;
+	const text = humanVisibleText(raw);
 	const via = VIA_PREFIX.exec(text);
-	const name = via?.[1]?.trim();
-	return via && name ? { name, body: text.slice(via[0].length) } : null;
+	const name = stored?.trim() || via?.[1]?.trim();
+	return name ? { name, body: via ? text.slice(via[0].length) : text } : null;
 });
 
 export function isTaskTitleUpdate(item: ConversationItem): boolean {
@@ -660,11 +663,13 @@ export function FromAgent({ item, queued, children }: { item: ConversationItem; 
 	const session = useWorkerSession(update?.sessionId, update?.projectId);
 	const via = relayedVia(item);
 	if (via) {
+		const terminal = /^ao send(?= |$)/.test(via.name);
 		const [agent = "", ...rest] = via.name.split(" ");
 		const harness = Object.hasOwn(AGENT_LABELS, agent) ? (agent as AgentId) : undefined;
+		const name = terminal ? t("settings.sessionInterface.terminal") + via.name.slice("ao send".length) : harness ? [AGENT_LABELS[harness], ...rest].join(" ") : via.name;
 		return (
-			<SenderRow avatar={<SenderAvatar provider={harness} />} createdAt={item.createdAt} body={via.body} queued={queued}>
-				<span className={SENDER_NAME}>{harness ? [AGENT_LABELS[harness], ...rest].join(" ") : via.name}</span>
+			<SenderRow avatar={<SenderAvatar provider={harness} terminal={terminal} />} createdAt={item.createdAt} body={via.body} queued={queued}>
+				<span className={SENDER_NAME}>{name}</span>
 			</SenderRow>
 		);
 	}
@@ -682,10 +687,11 @@ export function FromAgent({ item, queued, children }: { item: ConversationItem; 
 	);
 }
 
-function SenderAvatar({ provider }: { provider?: string }) {
+function SenderAvatar({ provider, terminal }: { provider?: string; terminal?: boolean }) {
+	const Icon = terminal ? Terminal : Bot;
 	return provider
 		? <AgentAvatar provider={provider} decorative className="absolute left-0 top-[3px] size-4" />
-		: <Bot aria-hidden="true" className="absolute left-0 top-[3px] size-4 text-muted-foreground" />;
+		: <Icon aria-hidden="true" className="absolute left-0 top-[3px] size-4 text-muted-foreground" />;
 }
 
 const SENDER_NAME = "float-left mr-2 text-[length:var(--chat-readable-font-size)] font-medium leading-[1.58] text-foreground";

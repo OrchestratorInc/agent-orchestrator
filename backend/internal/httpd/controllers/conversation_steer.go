@@ -58,6 +58,7 @@ func (c *ConversationsController) steerOrSend(w http.ResponseWriter, r *http.Req
 		ports.ChatUserMessage{
 			Text: req.Text, Content: content, ClientMessageID: req.ClientMessageID,
 			SenderSessionID: req.SenderSessionID, Origin: domain.MessageOriginHuman,
+			SenderDisplayName: senderName(r, req.SenderName, req.SenderSessionID),
 		},
 		req.RecoverOnly,
 	)
