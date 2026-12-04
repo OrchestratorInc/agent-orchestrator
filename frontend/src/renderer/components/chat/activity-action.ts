@@ -78,7 +78,11 @@ export function describeConversationActivity(activity: ConversationActivity): Ac
 	const known = isAOActionName(action);
 	const labelKey = known ? ACTION_LABELS[action] : "chat.action.unknown";
 	const label = appI18n.t(labelKey);
-	const href = safeActionHref(activity.detail?.href);
+	const rawHref = safeActionHref(activity.detail?.href);
+	const sourceSessionId = text(activity.detail?.sourceSessionId);
+	const targetSessionId = text(activity.detail?.targetSessionId);
+	const pointsToSelf = Boolean(sourceSessionId) && sourceSessionId === targetSessionId;
+	const href = rawHref && !(pointsToSelf && isSessionLink(rawHref)) ? rawHref : undefined;
 	const state = displayState(activity.status);
 	const operationId = text(activity.detail?.operationId);
 	const ariaLabel = [label, statusLabel(state), text(activity.detail?.displayName)].filter(Boolean).join(", ");
@@ -92,6 +96,17 @@ export function describeConversationActivity(activity: ConversationActivity): Ac
 		operationId,
 		ariaLabel,
 	};
+}
+
+/**
+ * Legacy turn-less session renames written before human UI renames stopped being
+ * recorded as chat actions. Agent-initiated renames join the agent's turn.
+ */
+export function isStandaloneSessionRename(item: ConversationItem): boolean {
+	return item.kind === "activity"
+		&& item.activityKind === "ao_action"
+		&& !item.turnId
+		&& aoActionName(item) === "session.renamed";
 }
 
 export function isOrdinaryActivity(item: ConversationItem): boolean {
