@@ -1,6 +1,7 @@
-import { useFocusEffect, useRouter } from "expo-router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, FlatList, Keyboard, StyleSheet, View } from "react-native";
+import { useFocusEffect, useNavigation, useRouter } from "expo-router";
+import { useHeaderHeight } from "expo-router/react-navigation";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ActivityIndicator, FlatList, Keyboard, Platform, StyleSheet, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { useLargeTitle } from "../../../lib/largeTitle";
 import { useTabBarFrost } from "../../../lib/frost";
 import { boardTitle } from "../../../lib/board-tabs";
@@ -17,6 +18,7 @@ import { AccountExpiredBanner } from "../../../lib/AccountExpiredBanner";
 import type { Theme } from "../../../lib/theme";
 import { useTheme, useThemedStyles } from "../../../lib/ThemeProvider";
 import { useHeaderOverlap } from "../../../lib/useHeaderOverlap";
+import { SYSTEM_GLASS_HEADER } from "../../../lib/stackScreenOptions";
 import { setNewTaskHandler } from "../../../lib/newTaskAction";
 import { useScrollToTopOnReselect } from "../../../lib/boardTabReselect";
 import { Button, EmptyState } from "../../../lib/ui";
@@ -46,6 +48,9 @@ import {
 	workerProjectOptions,
 } from "../../../lib/worker-controls";
 import { space } from "../../../lib/tokens";
+import { hostedProjectSections } from "../../../lib/hostedRows";
+import { OrchestratorStrip } from "../../../lib/orchestrator-strip";
+import { useOrchestratorLauncher } from "../../../lib/useOrchestratorLauncher";
 import { reachIsLoading } from "../../../lib/machineConnection";
 
 export { RouteErrorBoundary as ErrorBoundary } from "../../../lib/RouteErrorBoundary";
@@ -91,6 +96,15 @@ export default function FleetScreen() {
 		() => sortWorkerEnvironments([...hostStates, ...(cloud ? [cloud] : [])].map((host) => ({ id: host.hostId, name: host.name, appearance: host.appearance, freshness: freshness.get(host.hostId) }))),
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- environmentsKey and freshness cover every field read here
 		[environmentsKey, freshness],
+	);
+	// Experiment: every project's orchestrator as a row of squares, scoped to the
+	// machine chip. Rows follow the Projects page's order (needs attention first).
+	const { busyProjects, openOrchestrator } = useOrchestratorLauncher();
+	const orchestratorRows = useMemo(
+		() => hostedProjectSections(cloud ? [...hostStates, cloud] : hostStates)
+			.flatMap((section) => section.data)
+			.filter((row) => workerEnvironmentId === ALL_WORKER_ENVIRONMENTS || row.project.hostId === workerEnvironmentId),
+		[cloud, hostStates, workerEnvironmentId],
 	);
 	const projectOptions = useMemo(
 		() => workerProjectOptions(allProjects, workerEnvironmentId),
@@ -261,9 +275,56 @@ export default function FleetScreen() {
 	const freshnessLine = boardEmpty && emptyView === "machine"
 		? null
 		: <FreshnessLine hostId={boardEmpty ? undefined : lineHostId} onRetry={retry} />;
+	// Experiment: with the orchestrator strip up, the strip is the page's
+	// header and the board has no title at rest ("Workers" over the squares read
+	// as if orchestrators were workers; the tab bar already names the page). The
+	// title comes into the bar once the strip has scrolled under it, when only
+	// workers are on screen.
+	const navigation = useNavigation();
+	const barHeight = useHeaderHeight();
+	const stripShown = !unpaired && orchestratorRows.length >= 2;
+	// Where the strip ends in the list's content, measured.
+	const [stripEnd, setStripEnd] = useState(0);
+	const [pastStrip, setPastStrip] = useState(false);
+	const stripRef = useRef<View>(null);
+	const measureStrip = useCallback((event: LayoutChangeEvent) => {
+		const end = Math.round(event.nativeEvent.layout.y + event.nativeEvent.layout.height);
+		setStripEnd((previous) => (previous === end ? previous : end));
+		// iOS, at rest: where the strip is on screen settles it, as the list's first
+		// scroll events (offset 0, before iOS insets it by the bar) can't.
+		if (Platform.OS !== "ios") return;
+		stripRef.current?.measureInWindow((_x, y, _width, height) => {
+			if (height > 0) setPastStrip(y + height <= headerOverlap);
+		});
+	}, [headerOverlap]);
+	const onBoardScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+		if (Platform.OS !== "ios" || !stripShown || stripEnd === 0) return;
+		// iOS insets the list by the bar it runs under, so its top is at -headerOverlap.
+		const past = event.nativeEvent.contentOffset.y + headerOverlap > stripEnd;
+		setPastStrip((previous) => (previous === past ? previous : past));
+	}, [headerOverlap, stripEnd, stripShown]);
+	useLayoutEffect(() => {
+		if (Platform.OS !== "ios") return;
+		// An empty title view: the native bar ignores an empty `title` and keeps
+		// the one it had.
+		// Without the large title the bar is the clear glass one other pages use
+		// on iOS 26, not an opaque band over the strip.
+		navigation.setOptions({
+			headerLargeTitleEnabled: !stripShown,
+			headerTransparent: stripShown && SYSTEM_GLASS_HEADER,
+			headerTitle: stripShown && !pastStrip ? emptyTitle : undefined,
+		});
+	}, [navigation, pastStrip, stripShown]);
 	// The title's accessory: under the large title on iOS, pinned under the bar
 	// on Android.
-	const largeTitle = useLargeTitle(boardTitle("(workers)"), undefined, { accessory: unpaired ? null : freshnessLine, resetKey: boardIdentityKey });
+	const largeTitle = useLargeTitle(boardTitle("(workers)"), onBoardScroll, {
+		accessory: unpaired ? null : freshnessLine,
+		resetKey: boardIdentityKey,
+		titleAtRest: !stripShown,
+		// Android's list runs under the bar from offset 0, so the strip is under
+		// the bar once it has scrolled the bar's height short of its end.
+		...(stripShown && stripEnd > 0 ? { collapseAt: Math.max(0, stripEnd - barHeight) } : null),
+	});
 	// The expired-session banner shows on the unpaired board too: an account
 	// that only used Cloud has no machine left to keep the board paired.
 	const listHeader = unpaired ? <>{largeTitle.header}<AccountExpiredBanner /></> : (
@@ -278,6 +339,15 @@ export default function FleetScreen() {
 					onSelectEnvironment={selectEnvironment}
 				/>
 			) : null}
+			<View ref={stripRef} collapsable={false} onLayout={measureStrip}>
+				<OrchestratorStrip
+					rows={orchestratorRows}
+					busyProjects={busyProjects}
+					selectedProjectKey={workerProjectId === ALL_WORKER_PROJECTS ? undefined : workerProjectId}
+					scope={workerEnvironmentId}
+					onOpen={openOrchestrator}
+				/>
+			</View>
 		</>
 	);
 
@@ -289,6 +359,7 @@ export default function FleetScreen() {
 			    tracking a view that was gone, so it stayed expanded over the rows. */}
 			<WorkerBoardList
 				onScroll={largeTitle.onScroll}
+				onScrollEnd={onBoardScroll}
 				// Not keyed by the filters: rows on both boards stay as they are,
 				// and the board starts over for a new identity (see identityKey).
 				// Held here so the rows a new filter adds start at the width the
@@ -387,6 +458,8 @@ export default function FleetScreen() {
 		</View>
 	);
 }
+
+const emptyTitle = () => <View />;
 
 const makeStyles = (t: Theme) =>
 	StyleSheet.create({
