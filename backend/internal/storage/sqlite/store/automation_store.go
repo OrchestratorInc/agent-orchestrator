@@ -417,6 +417,17 @@ func (s *Store) InsertManualAutomationRun(ctx context.Context, run domain.Automa
 	return open, inserted, nil
 }
 
+// MarkAutomationRunManual turns a waiting scheduled run into a Run now.
+func (s *Store) MarkAutomationRunManual(ctx context.Context, id domain.AutomationRunID, now time.Time) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	rows, err := s.qw.MarkAutomationRunManual(ctx, gen.MarkAutomationRunManualParams{UpdatedAt: now, ID: id})
+	if err != nil {
+		return false, fmt.Errorf("mark automation run %s manual: %w", id, err)
+	}
+	return rows > 0, nil
+}
+
 // CreateAutomationRun inserts one logical occurrence. When the occurrence was
 // already materialized it returns the existing row with created=false.
 func (s *Store) CreateAutomationRun(ctx context.Context, rec domain.AutomationRun) (domain.AutomationRun, bool, error) {

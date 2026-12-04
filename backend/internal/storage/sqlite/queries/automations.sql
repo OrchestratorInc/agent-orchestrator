@@ -102,6 +102,11 @@ WHERE automation_id = ? AND status IN ('pending', 'spawning', 'running')
 ORDER BY scheduled_for, id
 LIMIT 1;
 
+-- name: MarkAutomationRunManual :execrows
+UPDATE automation_runs
+SET manual = 1, updated_at = ?
+WHERE id = ? AND status = 'pending' AND manual = 0;
+
 -- name: GetAutomationRunByOccurrence :one
 SELECT id, automation_id, scheduled_for, session_id, status, attempt_count,
     claimed_at, lease_expires_at, started_at, finished_at, error_message,

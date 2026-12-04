@@ -940,6 +940,25 @@ func (q *Queries) ListLatestAutomationRuns(ctx context.Context, automationIds []
 	return items, nil
 }
 
+const markAutomationRunManual = `-- name: MarkAutomationRunManual :execrows
+UPDATE automation_runs
+SET manual = 1, updated_at = ?
+WHERE id = ? AND status = 'pending' AND manual = 0
+`
+
+type MarkAutomationRunManualParams struct {
+	UpdatedAt time.Time
+	ID        domain.AutomationRunID
+}
+
+func (q *Queries) MarkAutomationRunManual(ctx context.Context, arg MarkAutomationRunManualParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, markAutomationRunManual, arg.UpdatedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const markAutomationRunRunning = `-- name: MarkAutomationRunRunning :execrows
 UPDATE automation_runs
 SET status = 'running', session_id = ?, started_at = ?,

@@ -750,7 +750,7 @@ function AutomationDetails({ item, projectName, busy, runNowPending, onClose, on
 	// The two are read apart, so a run that started between the reads can be both: it waits for nothing.
 	const blockingRun = item.enabled && item.latestRun?.status === "pending" && item.activeRun?.id !== item.latestRun.id ? item.activeRun : undefined;
 	const blockingSessionId = blockingRun?.sessionId;
-	const runOpen = Boolean(item.activeRun) || item.latestRun?.status === "pending";
+	const runOpen = Boolean(item.activeRun) || (item.latestRun?.status === "pending" && (item.enabled || Boolean(item.latestRun.manual)));
 	const closeRef = useRef<HTMLButtonElement>(null);
 	const [visibleRuns, setVisibleRuns] = useState(RUNS_PAGE_SIZE);
 	return (

@@ -1191,13 +1191,17 @@ describe("AutomationsView", () => {
 	it("holds Run now while a run is open and offers none for a when-called automation", async () => {
 		const user = userEvent.setup();
 		const base = { projectId: "demo", prompt: "Review", kind: "worker", harness: "codex", rrule: "FREQ=DAILY;BYHOUR=9;BYMINUTE=30;BYSECOND=0", timezone: "UTC", enabled: true };
+		const waiting = { id: "r1", status: "pending", scheduledFor: "2026-11-14T09:30:00Z" };
 		mocks.automations = [
-			{ ...base, id: "a1", displayName: "Morning triage", trigger: "schedule", latestRun: { id: "r1", status: "pending", scheduledFor: "2026-11-14T09:30:00Z" } },
+			{ ...base, id: "a1", displayName: "Morning triage", trigger: "schedule", latestRun: waiting },
 			{ ...base, id: "a2", displayName: "Issue triage", trigger: "call", hookKey: "hook-1" },
+			{ ...base, id: "a3", displayName: "Night triage", trigger: "schedule", enabled: false, latestRun: waiting },
 		];
 		renderView();
 		await openDetails(user, "Morning triage");
 		expect(within(screen.getByRole("complementary", { name: "Morning triage" })).getByRole("button", { name: "Run Morning triage now" })).toBeDisabled();
+		await openDetails(user, "Night triage");
+		expect(within(screen.getByRole("complementary", { name: "Night triage" })).getByRole("button", { name: "Run Night triage now" })).toBeEnabled();
 		await openDetails(user, "Issue triage");
 		expect(within(screen.getByRole("complementary", { name: "Issue triage" })).queryByRole("button", { name: "Run Issue triage now" })).not.toBeInTheDocument();
 	});

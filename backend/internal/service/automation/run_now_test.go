@@ -157,6 +157,40 @@ func TestRunNowRefusesWhileRunInProgress(t *testing.T) {
 	}
 }
 
+func TestRunNowStartsTheRunAPausedAutomationLeftWaiting(t *testing.T) {
+	f := newRunNowFixture(t)
+	auto := f.createHourly(t, true)
+	*f.now = auto.NextRunAt.Add(time.Second)
+	_ = f.svc.Tick(f.ctx, *f.now)
+	page, err := f.store.ListAutomationRuns(f.ctx, domain.AutomationRunFilter{AutomationID: auto.ID, Limit: 10})
+	if err != nil || page.Total != 1 || page.Items[0].Status != domain.AutomationRunPending {
+		t.Fatalf("runs = %+v err=%v, want the 09:30 occurrence waiting", page, err)
+	}
+	waiting := page.Items[0]
+	if _, err := f.svc.RunNow(f.ctx, auto.ID); apiErrorCode(err) != "AUTOMATION_RUN_IN_PROGRESS" {
+		t.Fatalf("RunNow while enabled = %v, want AUTOMATION_RUN_IN_PROGRESS", err)
+	}
+	disabled := false
+	if _, err := f.svc.Update(f.ctx, auto.ID, UpdateInput{Enabled: &disabled}); err != nil {
+		t.Fatalf("pause: %v", err)
+	}
+
+	run, err := f.svc.RunNow(f.ctx, auto.ID)
+	if err != nil {
+		t.Fatalf("RunNow after pausing: %v", err)
+	}
+	if run.ID != waiting.ID || !run.Manual || run.Status != domain.AutomationRunPending {
+		t.Fatalf("run = %+v, want the waiting occurrence %s as a manual run", run, waiting.ID)
+	}
+	if page, err := f.store.ListAutomationRuns(f.ctx, domain.AutomationRunFilter{AutomationID: auto.ID, Limit: 10}); err != nil || page.Total != 1 || !page.Items[0].Manual {
+		t.Fatalf("runs = %+v err=%v, want only the occurrence, now manual", page, err)
+	}
+	_ = f.svc.Tick(f.ctx, f.now.Add(15*time.Second))
+	if len(f.spawner.calls) != 2 || !f.spawner.calls[1].ManualStart || f.spawner.calls[1].AutomationRunID == nil || *f.spawner.calls[1].AutomationRunID != waiting.ID {
+		t.Fatalf("launches = %+v, want the occurrence launched again as a manual start", f.spawner.calls)
+	}
+}
+
 func TestRunNowRefusesCalledUnknownAndArchived(t *testing.T) {
 	f := newRunNowFixture(t)
 	called, err := f.svc.Create(f.ctx, CreateInput{ProjectID: "p1", DisplayName: "Hook", Prompt: "Triage {{body.title}}", Kind: domain.KindWorker, Trigger: domain.AutomationTriggerCall})

@@ -478,12 +478,14 @@ func (s *Service) Delete(ctx context.Context, id domain.AutomationID) error {
 
 type manualRunStore interface {
 	InsertManualAutomationRun(context.Context, domain.AutomationRun) (domain.AutomationRun, bool, error)
+	MarkAutomationRunManual(context.Context, domain.AutomationRunID, time.Time) (bool, error)
 }
 
 // RunNow queues one manual run for now, which the scheduler dispatches on its
 // next pass. It keeps one run at a time: an automation with a run waiting,
 // starting or running is refused. A paused automation can still be run now;
-// its enabled state, schedule and next run stay as they are.
+// its enabled state, schedule and next run stay as they are, and a scheduled
+// run it left waiting becomes the Run now.
 func (s *Service) RunNow(ctx context.Context, id domain.AutomationID) (domain.AutomationRun, error) {
 	store, ok := s.store.(manualRunStore)
 	if !ok {
@@ -514,7 +516,11 @@ func (s *Service) RunNow(ctx context.Context, id domain.AutomationID) (domain.Au
 		})
 	}
 	run, inserted, err := queue()
-	if err == nil && !inserted {
+	if err == nil && !inserted && !rec.Enabled && !run.Manual && run.Status == domain.AutomationRunPending {
+		if inserted, err = store.MarkAutomationRunManual(ctx, run.ID, now); inserted {
+			run.Manual, run.UpdatedAt = true, now
+		}
+	} else if err == nil && !inserted {
 		// The open run may have ended without reporting done; close it, then
 		// queue again. Queueing again even when this call closed nothing covers
 		// a scheduler pass that settled the run in between.
