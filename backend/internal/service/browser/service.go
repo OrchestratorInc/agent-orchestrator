@@ -64,6 +64,8 @@ type Service struct {
 	// approvalsErr is why the gate could not load. While set, actions that
 	// may need approval are refused rather than run unasked.
 	approvalsErr error
+	// usage keeps local counts for ao.usage.browser_runs. Nil records nothing.
+	usage UsageRecorder
 }
 
 // New creates a browser service.
@@ -127,26 +129,43 @@ func (s *Service) Execute(
 			nil,
 		)
 	}
+	// Usage counts only authorized, supported commands, so a caller cannot
+	// grow another session's counts or invent an action name.
+	started := time.Now()
+	result, err := s.execute(ctx, session, sessionID, action, args)
+	if action != "target" {
+		s.recordUsage(ctx, sessionID, action, started, result, err)
+	}
+	return result, action, err
+}
+
+func (s *Service) execute(
+	ctx context.Context,
+	session domain.Session,
+	sessionID domain.SessionID,
+	action string,
+	args map[string]interface{},
+) (browserruntime.Result, error) {
 	if action == "target" {
 		result, err := s.target(sessionID, args)
-		return result, action, err
+		return result, err
 	}
 	target := s.targetFor(sessionID)
 	if action == "profile" && target == TargetChrome {
 		// Chrome mode drives the user's own Chrome, signed in as they are.
 		return browserruntime.Result{Value: map[string]interface{}{
 			"profileId": nil, "profileName": "your Chrome", "persistent": true,
-		}}, action, nil
+		}}, nil
 	}
 	if _, ok := credentialActions[action]; ok && target == TargetChrome {
-		return browserruntime.Result{}, action, apierr.Invalid(
+		return browserruntime.Result{}, apierr.Invalid(
 			"BROWSER_VAULT_CHROME_UNSUPPORTED",
 			"Saved credentials fill only in the Orchestrator Browser panel for now",
 			nil,
 		)
 	}
 	if action == "run" && target == TargetChrome {
-		return browserruntime.Result{}, action, apierr.Invalid(
+		return browserruntime.Result{}, apierr.Invalid(
 			"BROWSER_REPL_CHROME_UNSUPPORTED",
 			"ao browser run currently supports the Orchestrator Browser panel; use ao browser batch or single commands in Chrome mode",
 			nil,
@@ -160,24 +179,23 @@ func (s *Service) Execute(
 	rt := s.runtimeFor(target)
 	if action == "run" {
 		if status := rt.Status(); status.Connected && status.ProtocolVersion > 0 && status.ProtocolVersion < browserruntime.ProtocolVersion {
-			return browserruntime.Result{}, action, apierr.Unavailable(
+			return browserruntime.Result{}, apierr.Unavailable(
 				"BROWSER_RUNTIME_UPGRADE_REQUIRED",
 				"Update or restart Orchestrator desktop to use ao browser run",
 			)
 		}
 		validated, err := validateAndStampRunArgs(session, args)
 		if err != nil {
-			return browserruntime.Result{}, action, err
+			return browserruntime.Result{}, err
 		}
 		// "run" skips top-level preflight because every consequential step inside
 		// the script is gated dynamically via browser.sock v4 approval-check.
-		result, err := rt.Execute(ctx, sessionID, action, validated)
-		return result, action, err
+		return rt.Execute(ctx, sessionID, action, validated)
 	}
 	// Consequential actions (pay, send, post, delete...) wait for the user.
-	args, err = s.preflight(ctx, sessionID, rt, action, args)
+	args, err := s.preflight(ctx, sessionID, rt, action, args)
 	if err != nil {
-		return browserruntime.Result{}, action, err
+		return browserruntime.Result{}, err
 	}
 	if _, ok := credentialActions[action]; ok {
 		stamped, final, err := s.credentialPreflight(ctx, session, rt, action, args)
@@ -185,12 +203,11 @@ func (s *Service) Execute(
 			if final == nil {
 				final = &browserruntime.Result{}
 			}
-			return *final, action, err
+			return *final, err
 		}
 		args = stamped
 	}
-	result, err := rt.Execute(ctx, sessionID, action, args)
-	return result, action, err
+	return rt.Execute(ctx, sessionID, action, args)
 }
 
 // ApprovalsUnavailable records that the approval gate could not load. Until a

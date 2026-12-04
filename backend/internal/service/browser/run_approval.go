@@ -25,6 +25,19 @@ func (s *Service) HandleRuntimeApprovalCheck(
 	ctx context.Context,
 	req browserruntime.ApprovalCheckRequest,
 ) (browserruntime.ApprovalCheckReply, error) {
+	reply, err := s.handleRuntimeApprovalCheck(ctx, req)
+	// A request for the element image comes back as a second check for the
+	// same step, which is the one counted.
+	if err == nil && !reply.NeedImage {
+		s.recordApprovalCheck(req.SessionID, req.Category)
+	}
+	return reply, err
+}
+
+func (s *Service) handleRuntimeApprovalCheck(
+	ctx context.Context,
+	req browserruntime.ApprovalCheckRequest,
+) (browserruntime.ApprovalCheckReply, error) {
 	switch strings.ToLower(strings.TrimSpace(req.Category)) {
 	case "dom":
 		if s.approvalsDisabled {
@@ -134,7 +147,7 @@ func (s *Service) handleRuntimeDOMApproval(
 	}
 
 	element := strings.TrimSpace(strings.TrimSpace(target.Role) + " " + quoted(target.Name))
-	outcome, err := s.approvals.Request(ctx, approval.Request{
+	outcome, err := s.requestRunApproval(ctx, approval.Request{
 		Kind:      approval.KindBrowserAction,
 		SessionID: string(req.SessionID),
 		Site:      site,
@@ -182,7 +195,7 @@ func (s *Service) handleRuntimeDialogApproval(
 	if !verdict.NeedsApproval {
 		return browserruntime.ApprovalCheckReply{Approved: true}
 	}
-	outcome, err := s.approvals.Request(ctx, approval.Request{
+	outcome, err := s.requestRunApproval(ctx, approval.Request{
 		Kind:      approval.KindBrowserAction,
 		SessionID: string(req.SessionID),
 		Site:      approval.Site(pageURL),
@@ -233,7 +246,7 @@ func (s *Service) handleRuntimeScriptApproval(
 	}
 	reason := fmt.Sprintf("This script wants to send a %s request with the browser session's cookies.", method)
 
-	outcome, err := s.approvals.Request(ctx, approval.Request{
+	outcome, err := s.requestRunApproval(ctx, approval.Request{
 		Kind:      approval.KindBrowserAction,
 		SessionID: string(req.SessionID),
 		Site:      approval.Site(pageURL),
@@ -337,7 +350,7 @@ func (s *Service) handleRuntimeVaultApproval(
 		reason = "This site is on this computer, where any local program (including one an agent starts) can answer, so Orchestrator asks every time. The agent never sees the password."
 	}
 
-	outcome, err := s.approvals.Request(ctx, approval.Request{
+	outcome, err := s.requestRunApproval(ctx, approval.Request{
 		Kind:      approval.KindSavedLogin,
 		SessionID: string(session.ID),
 		Site:      site,

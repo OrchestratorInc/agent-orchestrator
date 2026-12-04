@@ -18,6 +18,10 @@ import (
 
 const browserCapabilityHeader = "X-AO-Browser-Capability"
 
+// browserEntryHeader is set by the MCP server; anything else is the CLI. It
+// only splits usage counts, so it is not trusted for anything else.
+const browserEntryHeader = "X-AO-Browser-Entry"
+
 var browserTelemetryActions = map[string]struct{}{
 	"open": {}, "snapshot": {}, "act": {}, "click": {}, "dblclick": {}, "focus": {}, "fill": {}, "type": {}, "press": {},
 	"hover": {}, "highlight": {}, "unhighlight": {}, "scrollintoview": {}, "drag": {}, "tabs": {}, "tab-new": {},
@@ -146,8 +150,12 @@ func (c *BrowserController) execute(w http.ResponseWriter, r *http.Request) {
 	} else {
 		envelope.SetTelemetryField(r, "runtime_link_state", "unknown")
 	}
+	ctx := r.Context()
+	if r.Header.Get(browserEntryHeader) == browsersvc.EntryMCP {
+		ctx = browsersvc.WithEntry(ctx, browsersvc.EntryMCP)
+	}
 	result, action, err := c.Svc.Execute(
-		r.Context(),
+		ctx,
 		in.SessionID,
 		r.Header.Get(browserCapabilityHeader),
 		in.Action,

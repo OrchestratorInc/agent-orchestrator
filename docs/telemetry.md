@@ -458,7 +458,7 @@ the desktop app's log instead of PostHog.
 
 ## Usage counts by project
 
-The daemon sends four usage summaries when remote product telemetry is enabled:
+The daemon sends five usage summaries when remote product telemetry is enabled:
 
 | Event | What is counted |
 | --- | --- |
@@ -466,6 +466,7 @@ The daemon sends four usage summaries when remote product telemetry is enabled:
 | `ao.usage.worker_pr_associated` | A provider PR first associated with an AO worker session. This is not proof the worker created the PR. |
 | `ao.usage.worker_pr_merged` | An associated worker PR first observed as merged. |
 | `ao.prs.closed` | An associated worker PR first observed as closed without merging. |
+| `ao.usage.browser_runs` | Agent browser commands and `browser_run` scripts in a project session, split by `mode`. |
 
 The project grouping value, `project_telemetry_id`, is a random UUID persisted
 locally for each project and installation. It is not a hash of a repository,
@@ -534,6 +535,50 @@ product telemetry opt-out discards pending associations before export.
   request arrived; `cli` covers any local client without a browser origin.
 - `kind` (`orchestrator` or `worker`) and `harness` of the included project
   session. Standalone message counts are excluded as noted above.
+
+`ao.usage.browser_runs` is one summary per project session and `mode`:
+`run` for `browser_run` scripts (`ao browser run` or the MCP tool) and
+`command` for every other agent browser command, so the two can be compared.
+Each summary has `project_telemetry_id`, `session_telemetry_id`, `kind`,
+`harness`, and these counts since the last summary:
+
+- `runs`, split into `ok`, `failed` and `cancelled` (the command was stopped
+  or its caller went away).
+- `entry_mcp` and `entry_cli`: whether the MCP tool or the CLI asked.
+- Wall-clock duration bands, including any wait for your approval:
+  `duration_lt_1s`, `duration_lt_5s`, `duration_lt_30s`, `duration_lt_2m`,
+  `duration_ge_2m`.
+- Failures by a fixed group of error codes: `error_engine_unavailable`,
+  `error_timeout`, `error_script`, `error_sandbox`, `error_approval_denied`,
+  `error_approval_timeout`, `error_element`, `error_navigation`,
+  `error_target`, `error_secret`, `error_cancelled`, `error_invalid_argument`.
+  Any other code counts as `error_other`. The codes in each group:
+
+  | Group | Codes |
+  | --- | --- |
+  | `error_engine_unavailable` | `BROWSER_ENGINE_UNAVAILABLE` |
+  | `error_timeout` | `REPL_TIMEOUT`, `ReplTimeoutError`, `AGENT_BROWSER_WAIT_TIMEOUT`, `AGENT_BROWSER_TIMEOUT`, `SCREENSHOT_TIMEOUT`, `BROWSER_COMMAND_TIMEOUT` |
+  | `error_script` | `REPL_EXECUTION_ERROR`, `ReplSandboxError`, `REPL_MODULE_FORBIDDEN`, `REPL_STACK_OVERFLOW`, `REPL_MEMORY_LIMIT` |
+  | `error_sandbox` | `REPL_WORKER_CRASHED`, `REPL_WORKER_TERMINATED`, `REPL_DISPOSED`, `REPL_RESET` |
+  | `error_approval_denied` | `APPROVAL_DENIED`, `BROWSER_ACTION_DENIED` |
+  | `error_approval_timeout` | `APPROVAL_TIMEOUT` |
+  | `error_element` | `ELEMENT_NOT_FOUND`, `ELEMENT_NOT_VISIBLE`, `ELEMENT_DISABLED`, `ELEMENT_NOT_EDITABLE`, `ELEMENT_OBSCURED`, `STALE_REFERENCE`, `REFERENCE_REQUIRED` |
+  | `error_navigation` | `BROWSER_NAVIGATION_FAILED`, `BROWSER_URL_FORBIDDEN`, `INVALID_URL` |
+  | `error_target` | `BROWSER_TARGET_UNAVAILABLE`, `BROWSER_TARGET_MISMATCH`, `BROWSER_RUNTIME_UNAVAILABLE`, `BROWSER_RUNTIME_RECONNECTING`, `BROWSER_RUNTIME_UPGRADE_REQUIRED`, `BROWSER_REPL_CHROME_UNSUPPORTED`, `BROWSER_REPL_UNAVAILABLE` |
+  | `error_secret` | `BROWSER_SECRET_FIELD_LOCKED`, `BROWSER_SECRET_ON_SCREEN` |
+  | `error_cancelled` | `BROWSER_COMMAND_CANCELED` |
+  | `error_invalid_argument` | `INVALID_ARGUMENT` |
+- Runs only: `truncated` (output was cut), `images` (images returned), and
+  `engine_available` (`false` when a run found the browser engine missing,
+  as in builds without it).
+- Runs only, approvals asked for by steps inside a script: `checks_dom`,
+  `checks_dialog`, `checks_script`, `checks_vault`; `prompts` (checks that
+  asked you); and your answers `approvals_allow_once`, `approvals_allow_site`,
+  `approvals_site_allowed` (a saved site rule answered), `approvals_denied`,
+  `approvals_timeout`, `approvals_cancelled`.
+
+No URL, page content, script, selector, typed text or error message is sent.
+Counts are kept locally until sent and are discarded on opt-out.
 
 New (`historical: false`) PR outcomes add:
 

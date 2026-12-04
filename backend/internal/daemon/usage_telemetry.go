@@ -9,6 +9,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/deliverytelemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	browsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/browser"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	sqlitestore "github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
@@ -70,6 +71,9 @@ func (f *usageTelemetryFlusher) flush(ctx context.Context, terminatedOnly bool) 
 		if err := f.store.DiscardPendingWorkerPRUsage(ctx); err != nil {
 			f.log.Warn("discard usage prs", "error", err)
 		}
+		if err := f.store.DiscardUsageBrowserRuns(ctx); err != nil {
+			f.log.Warn("discard usage browser runs", "error", err)
+		}
 		return
 	}
 	if f.identity.ExportSuppressed() {
@@ -113,8 +117,46 @@ func (f *usageTelemetryFlusher) flush(ctx context.Context, terminatedOnly bool) 
 			break
 		}
 	}
+	f.flushBrowserRuns(ctx, terminatedOnly, installID)
 	if !terminatedOnly {
 		f.flushPRs(ctx, installID)
+	}
+}
+
+// flushBrowserRuns sends one ao.usage.browser_runs summary per session and
+// mode. Counter names come from the browser service's fixed list.
+func (f *usageTelemetryFlusher) flushBrowserRuns(ctx context.Context, terminatedOnly bool, installID string) {
+	for {
+		batches, err := f.store.DrainUsageBrowserRuns(ctx, 1000, terminatedOnly, installID)
+		if err != nil {
+			f.log.Warn("drain usage browser runs", "error", err)
+			return
+		}
+		for _, b := range batches {
+			if f.identity.ExportSuppressed() {
+				return
+			}
+			payload := map[string]any{
+				"project_telemetry_id": b.ProjectTelemetryID,
+				"session_telemetry_id": deliverytelemetry.SessionTelemetryID(b.ProjectTelemetryID, b.SessionID),
+				"kind":                 telemetrymeta.SessionKind(domain.SessionKind(b.Kind), domain.ProjectID(b.ProjectID)),
+				"harness":              b.Harness,
+				"mode":                 b.Mode,
+			}
+			for _, name := range browsersvc.UsageCounterNames() {
+				payload[name] = b.Counters[name]
+			}
+			if b.Mode == "run" {
+				payload["engine_available"] = b.Counters["error_engine_unavailable"] == 0
+			}
+			f.sink.Emit(ctx, ports.TelemetryEvent{
+				Name: "ao.usage.browser_runs", Source: "daemon", OccurredAt: time.Now().UTC(),
+				Level: ports.TelemetryLevelInfo, Payload: payload,
+			})
+		}
+		if len(batches) < 1000 {
+			break
+		}
 	}
 }
 
