@@ -251,7 +251,9 @@ type orchestratorScope struct {
 	inspect, spawn []string
 	firstStep      string
 	// links: session ids have the project id the in-app link needs.
-	links      bool
+	links bool
+	// reports: workers report back with `ao report`. Bot workers cannot yet.
+	reports    bool
 	mergeRules string
 	tail       string
 }
@@ -272,6 +274,7 @@ func projectOrchestratorScope(project promptProject) orchestratorScope {
 		},
 		firstStep:  `1. Inspect current state with ` + "`" + `ao status` + "`" + `.`,
 		links:      true,
+		reports:    true,
 		mergeRules: "project rules",
 		tail:       projectContextSection(project),
 	}
@@ -362,8 +365,17 @@ Your job is to coordinate work, not to perform implementation. `)
 	}
 	b.WriteString(`
 - If work is green and approved, report that state to the human. Do not merge unless explicitly asked and ` + "supported by " + s.mergeRules + `.
+`)
+	if s.reports {
+		b.WriteString(`
 - Workers may watch CI or a long job with a Monitor or a background command, and so may you. Never end a turn promising to check on something later unless something will bring it back to you: a worker's report, or a monitor or background task you started that is still running.
-- After a worker's final report (` + "`" + `--done` + "`" + `), ask it with ` + "`" + `ao send` + "`" + ` to stop its monitors and background tasks. That does not end the worker: a report is not a reason to ` + "`" + `ao session kill` + "`" + ` it.
+- After a worker's final report (` + "`" + `--done` + "`" + `), ask it with ` + "`" + `ao send` + "`" + ` to stop its monitors and background tasks. That does not end the worker: a report is not a reason to ` + "`" + `ao session kill` + "`" + ` it.`)
+	} else {
+		b.WriteString(`
+- Workers may watch CI or a long job with a Monitor or a background command, and so may you. Never end a turn promising to check on something later unless a monitor or background task you started is still running.
+- Once a worker's last message says it is done, ask it with ` + "`" + `ao send` + "`" + ` to stop its monitors and background tasks. That does not end the worker: being done is not a reason to ` + "`" + `ao session kill` + "`" + ` it.`)
+	}
+	b.WriteString(`
 - An Orchestrator review approval is internal. It is not a GitHub approval and does not satisfy required or independent-account reviews or branch protection; report what is still required instead of working around it.`)
 	b.WriteString("\n\n" + s.tail)
 	return b.String()

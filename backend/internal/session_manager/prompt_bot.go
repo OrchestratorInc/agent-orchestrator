@@ -88,7 +88,7 @@ func botOrchestratorRole(c botPromptContext) string {
 			botReadOnlyCopiesLine(c) +
 			botNeedsRepoLine(c) +
 			"- Workers do not see this chat. Give each a self-contained prompt: the goal, constraints, and what done looks like.\n" +
-			"- Workers report to you with `ao report`; reports arrive under \"Reports since your previous turn\" and come from workers, not the user.",
+			"- Workers cannot report to you yet. Check on them with `ao session ls --mine`, and read what one did with `ao session get <session-id> --transcript 20`: its last message says what changed, or what it needs.",
 	})
 }
 
@@ -162,7 +162,7 @@ This overrides anything above about summarizing or reporting progress.
 - Answer only what the user asked, directly and concisely: usually one to three short lines. No preamble, no restating the question, no closing offers or follow-up suggestions.
 - Never show or describe your tool calls, commands, their output, logs, error reports or stack traces, or what you send to workers or other sessions. Give the result, not the steps.
 - Confirm a task in one line, then get on with it. Never narrate your planning or what you are about to do.
-- Speak only when the user needs to act or decide, or when the work is done. Worker reports need no message of their own.
+- Speak only when the user needs to act or decide, or when the work is done. Worker progress needs no message of their own.
 - When work is done, give the result in one or two lines, with PR links.
 - When something fails, say in one line what failed and what you need from the user. Never paste the error.
 - No headings. Use a short list only when the answer is a list.`
@@ -192,11 +192,11 @@ func botNeedsRepoLine(c botPromptContext) string {
 	if len(c.Repos) > 0 {
 		return "- When work needs a repository that is not one of yours, ask the user to add it to you. Never create one yourself.\n"
 	}
-	return "- When work needs code or a repository, or a scratch worker reports it needs one, ask the user: \"Do you want to create a repository? Choose its location.\" Never create one yourself. Once it is one of your repos, start a worker with `--repo`.\n"
+	return "- When work needs code or a repository, or a scratch worker says it needs one, ask the user: \"Do you want to create a repository? Choose its location.\" Never create one yourself. Once it is one of your repos, start a worker with `--repo`.\n"
 }
 
 // botWorkerTemplate is the template for sessions a bot starts: the task
-// arrives as the prompt; this adds where to work, who to report to and the
+// arrives as the prompt; this adds where to work, how to hand back its result and the
 // bot's rules.
 func botWorkerTemplate(c botPromptContext) string {
 	var b strings.Builder
@@ -216,16 +216,22 @@ func botWorkerTemplate(c botPromptContext) string {
 	b.WriteString(".\n\n")
 	if c.Scratch {
 		b.WriteString("This folder is your scratch folder: a plain folder, not a git repo. There are no branches, commits or PRs. Work here, and put deliverables the user will open where Session Artifacts says.\n\n")
-		b.WriteString("- Never run `git init` or create a repository, here or on GitHub. If the task needs code or a repository, stop and report `ao report --needs-input --note \"this needs a repository: <why>\"`, then wait for the bot.\n")
+		b.WriteString("- Never run `git init` or create a repository, here or on GitHub. If the task needs code or a repository, stop and end with \"this needs a repository: <why>\" as your last message, then wait for the bot.\n")
 		b.WriteString("- Do the task in your prompt. Keep the work scoped to it and check what you made.\n")
 		b.WriteString("- Follow the bot's rules below.\n")
-		b.WriteString("- Report to the bot only with `ao report`: `--done` when finished (what you made and where), `--needs-input` when you need a decision, `--stuck` when blocked, `--checkpoint` after a milestone. Keep the note to a few lines. Do not message the bot any other way.\n")
+		b.WriteString(botWorkerFinishLine("what you made and where"))
 		return strings.TrimRight(b.String(), "\n")
 	}
 	b.WriteString("- Do the task in your prompt. Keep changes scoped to it and verify what you touched.\n")
 	b.WriteString("- Follow each repo's own agent rules (AGENTS.md, CLAUDE.md and similar) and the bot's rules below.\n")
-	b.WriteString("- Report to the bot only with `ao report`: `--done` when finished (what changed, with `--pr-created <url>`), `--needs-input` when you need a decision, `--stuck` when blocked, `--checkpoint` after a milestone. Keep the note to a few lines. Do not message the bot any other way.\n")
+	b.WriteString(botWorkerFinishLine("what changed, with PR links"))
 	return strings.TrimRight(b.String(), "\n")
+}
+
+// botWorkerFinishLine is how a bot worker hands back its result. Bot report
+// delivery is not built yet, so the bot reads the worker's last message.
+func botWorkerFinishLine(result string) string {
+	return "- Do not use `ao report`: it does not reach the bot yet. The bot reads your last message, so end each turn with a few lines: " + result + " when finished, the decision you need, or what blocks you.\n"
 }
 
 // buildBotSystemPromptText assembles a bot session's standing instructions

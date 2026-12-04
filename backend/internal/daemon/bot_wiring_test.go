@@ -54,18 +54,8 @@ func TestBotSessionsRestoreReportsOnlyTheError(t *testing.T) {
 	}
 }
 
-func TestBotReportSenderSendsPlainMessage(t *testing.T) {
-	sessions := &recordingBotSessions{}
-	if err := (botReportSender{svc: sessions}).Send(t.Context(), "home", "Reports since your previous turn"); err != nil {
-		t.Fatalf("Send: %v", err)
-	}
-	if len(sessions.sent) != 1 || sessions.sent[0] != "home:Reports since your previous turn" {
-		t.Fatalf("sent = %v", sessions.sent)
-	}
-}
-
 func TestWireBotsNeedsBotFolders(t *testing.T) {
-	if _, _, _, err := wireBots(t.Context(), nil, &recordingBotSessions{}, struct{}{}, nil); err == nil {
+	if _, err := wireBots(nil, &recordingBotSessions{}, struct{}{}, nil); err == nil {
 		t.Fatal("wireBots accepted a session manager without bot folder support")
 	}
 }
@@ -74,7 +64,7 @@ func TestWireBotsNeedsBotFolders(t *testing.T) {
 // so wiring refuses a session manager that has folders but no marks.
 func TestWireBotsNeedsBotContextMarks(t *testing.T) {
 	foldersOnly := struct{ botsvc.Folders }{}
-	_, _, _, err := wireBots(t.Context(), nil, &recordingBotSessions{}, foldersOnly, nil)
+	_, err := wireBots(nil, &recordingBotSessions{}, foldersOnly, nil)
 	if err == nil || !strings.Contains(err.Error(), "bot context marks") {
 		t.Fatalf("err = %v, want a refusal naming bot context marks", err)
 	}

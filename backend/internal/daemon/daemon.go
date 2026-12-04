@@ -77,7 +77,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentaccounts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentauth"
 	awakesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/awake"
-	"github.com/aoagents/agent-orchestrator/backend/internal/service/botreport"
 	browsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/browser"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/computeruse"
@@ -921,7 +920,7 @@ func Run(buildVersion string) (retErr error) {
 	if !ok {
 		return errors.New("wire report delivery: session manager lacks semantic send support")
 	}
-	botSvc, botReportSvc, botReportsDone, err := wireBots(ctx, store, sessionSvc, sessMgr, log)
+	botSvc, err := wireBots(store, sessionSvc, sessMgr, log)
 	if err != nil {
 		return err
 	}
@@ -929,12 +928,8 @@ func Run(buildVersion string) (retErr error) {
 	if err != nil {
 		return err
 	}
-	defer func() {
-		stop()
-		<-botReportsDone
-	}()
 	var reportCoordinator *reportsvc.Coordinator
-	reportSvc := reportsvc.New(reportsvc.Deps{Store: store, Artifacts: chatSvc, Bots: botreport.ReportAPI{Service: botReportSvc}, OnCreated: func(domain.ReportRecord) {
+	reportSvc := reportsvc.New(reportsvc.Deps{Store: store, Artifacts: chatSvc, OnCreated: func(domain.ReportRecord) {
 		if reportCoordinator != nil {
 			reportCoordinator.Wake()
 		}

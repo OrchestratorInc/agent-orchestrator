@@ -10,7 +10,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	botsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/bot"
-	"github.com/aoagents/agent-orchestrator/backend/internal/service/botreport"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
@@ -46,16 +45,6 @@ func (b botSessions) Restore(ctx context.Context, id domain.SessionID) error {
 	return err
 }
 
-// botReportSender delivers a bot's reports to its home session through the
-// session service, so they queue behind a running turn like any message.
-type botReportSender struct{ svc botSessionService }
-
-func (b botReportSender) Send(ctx context.Context, id domain.SessionID, message string) error {
-	return b.svc.Send(ctx, id, message, nil)
-}
-
-// wireBots builds the bot service and the bot report service. The report
-// delivery loop runs until ctx ends; done closes when it has stopped.
 // botContextMarks is the session manager's record of settings changes a
 // bot's home session has not heard yet. The bot service finds it on Folders
 // at run time, so wireBots checks for it: without it a change would never
@@ -90,13 +79,14 @@ func wireBotDeletes(ctx context.Context, bots *botsvc.Service, dataDir string, l
 	return deletes, nil
 }
 
-func wireBots(ctx context.Context, store *sqlite.Store, sessions botSessionService, folders any, log *slog.Logger) (*botsvc.Service, *botreport.Service, <-chan struct{}, error) {
+// wireBots builds the bot service.
+func wireBots(store *sqlite.Store, sessions botSessionService, folders any, log *slog.Logger) (*botsvc.Service, error) {
 	botFolders, ok := folders.(botsvc.Folders)
 	if !ok {
-		return nil, nil, nil, errors.New("wire bots: session manager lacks bot folder support")
+		return nil, errors.New("wire bots: session manager lacks bot folder support")
 	}
 	if _, ok := folders.(botContextMarks); !ok {
-		return nil, nil, nil, errors.New("wire bots: session manager lacks bot context marks")
+		return nil, errors.New("wire bots: session manager lacks bot context marks")
 	}
 	bots := botsvc.New(botsvc.Deps{
 		Store:    store,
@@ -105,11 +95,5 @@ func wireBots(ctx context.Context, store *sqlite.Store, sessions botSessionServi
 		Folders:  botFolders,
 		Logger:   log,
 	})
-	reports := botreport.New(botreport.Deps{Store: store, Sender: botReportSender{svc: sessions}, Logger: log})
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		reports.Run(ctx)
-	}()
-	return bots, reports, done, nil
+	return bots, nil
 }
