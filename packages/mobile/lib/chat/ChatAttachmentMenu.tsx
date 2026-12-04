@@ -3,7 +3,6 @@ import { useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { AppSymbol } from "../AppSymbol";
 import { KEEP_KEYBOARD, MenuRow, useCloseMenuOnBack } from "../composeMenu.android";
-import { usePressFeedback } from "../pressFeedback";
 import { useTheme, useThemeState } from "../ThemeProvider";
 import { materialDrawable } from "../toolbarIcon.android";
 import { iconSize, radius, stateOpacity, touchTarget } from "../tokens";
@@ -21,7 +20,6 @@ import { COMPOSER_DISC } from "./composerStyles";
 export function ChatAttachmentMenu({ disabled, canAttachFile, onChoosePhoto, onChooseFile }: ChatAttachmentMenuProps) {
 	const t = useTheme();
 	const { scheme } = useThemeState();
-	const feedback = usePressFeedback("icon");
 	const [open, setOpen] = useState(false);
 	const close = () => setOpen(false);
 	useCloseMenuOnBack(open, close);
@@ -47,9 +45,11 @@ export function ChatAttachmentMenu({ disabled, canAttachFile, onChoosePhoto, onC
 				<DropdownMenu expanded={open} properties={KEEP_KEYBOARD} onDismissRequest={close} color={t.bgElevated}>
 					<DropdownMenu.Trigger>
 						<RNHostView matchContents>
-							{/* Compose's trigger is no accessibility node and draws no ripple, so
-							    the plus is a button of its own that opens the menu. */}
-							<Pressable {...button} android_ripple={feedback.android_ripple} onPress={() => setOpen(true)} style={styles.trigger}>
+							{/* Compose's trigger is no accessibility node, so the plus is a
+							    button of its own that opens the menu. No ripple: the menu
+							    opening is the answer to the tap, and a ripple spreading out
+							    of the disc under it read as a stray click effect. */}
+							<Pressable {...button} onPress={() => setOpen(true)} style={styles.trigger}>
 								{glyph}
 							</Pressable>
 						</RNHostView>

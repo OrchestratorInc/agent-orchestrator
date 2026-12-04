@@ -43,7 +43,6 @@ vi.mock("@expo/ui/jetpack-compose", async () => {
 vi.mock("@expo/ui/jetpack-compose/modifiers", () => ({}));
 vi.mock("../AppSymbol", () => ({ AppSymbol: "AppSymbol" }));
 vi.mock("../harnessLogoAssets", () => ({ logoFor: () => undefined }));
-vi.mock("../pressFeedback", () => ({ usePressFeedback: () => ({ android_ripple: { color: "ripple", borderless: true }, pressed: undefined }) }));
 vi.mock("../toolbarIcon.android", () => ({ materialDrawable: (name: string) => `drawable:${name}` }));
 vi.mock("../ThemeProvider", () => ({
 	useTheme: () => ({ bgElevated: "card", textPrimary: "ink", textSecondary: "label", accent: "accent" }),
@@ -94,6 +93,13 @@ describe("ChatAttachmentMenu on Android", () => {
 		open();
 		expect(dropdown().props.expanded).toBe(true);
 		expect(fixtures.dismissKeyboard).not.toHaveBeenCalled();
+	});
+
+	// The menu opening answers the tap; a ripple spreading out of the disc under
+	// it read as a stray click effect.
+	it("draws no ripple on the plus", () => {
+		render(ChatAttachmentMenu);
+		expect(renderer!.root.findByProps({ accessibilityLabel: "Attach" }).props.android_ripple).toBeUndefined();
 	});
 
 	it("offers a photo and, when supported, a file", () => {
