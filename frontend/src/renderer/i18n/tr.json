@@ -5301,7 +5301,6 @@
 	"automations.template.daily_pr_review_v1": "PR inceleme kutusu",
 	"automations.template.daily_issue_triage_v1": "Günlük sorun değerlendirmesi",
 	"automations.template.weekly_release_notes_v1": "Haftalık sürüm notları",
-	"automations.validation.promptBytes": "İstemi 4.096 UTF-8 baytıyla sınırlı tutun.",
 	"automations.customFrequency.weekdays": "Hafta içi (Pzt–Cum)",
 	"automations.search": "Otomasyon arayın",
 	"automations.template.daily_pr_review_v1.description": "İlginizi bekleyen PR'ları inceleme öncelikleri ve önerilen sonraki adımlarla bulun.",

@@ -5396,7 +5396,6 @@
 	"automations.template.daily_pr_review_v1": "File de revue des PR",
 	"automations.template.daily_issue_triage_v1": "Triage quotidien des tickets",
 	"automations.template.weekly_release_notes_v1": "Notes de version hebdomadaires",
-	"automations.validation.promptBytes": "Le prompt doit rester dans la limite de 4 096 octets UTF-8.",
 	"automations.customFrequency.weekdays": "Jours ouvrés (lun–ven)",
 	"automations.search": "Rechercher des automatisations",
 	"automations.template.daily_pr_review_v1.description": "Repérez les pull requests qui nécessitent votre attention, avec des priorités et des étapes suggérées.",

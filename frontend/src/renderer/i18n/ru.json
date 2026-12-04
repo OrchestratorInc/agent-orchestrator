@@ -5490,7 +5490,6 @@
 	"automations.template.daily_pr_review_v1": "Входящие запросы на ревью",
 	"automations.template.daily_issue_triage_v1": "Ежедневный разбор задач",
 	"automations.template.weekly_release_notes_v1": "Еженедельные заметки о выпуске",
-	"automations.validation.promptBytes": "Текст запроса должен занимать не более 4096 байт в UTF-8.",
 	"automations.customFrequency.weekdays": "По будням (пн–пт)",
 	"automations.search": "Поиск автоматизаций",
 	"automations.template.daily_pr_review_v1.description": "Найдите запросы на слияние, которым нужно ваше внимание, с приоритетами ревью и рекомендуемыми действиями.",
