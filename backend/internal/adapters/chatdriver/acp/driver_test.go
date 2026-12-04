@@ -7239,11 +7239,11 @@ func TestACPDriverResumeDuringActiveTurnDefersModeSet(t *testing.T) {
 		t.Fatalf("Start: %v", err)
 	}
 	defer first.Close()
+	_ = nextEvent(t, first.Events()) // controller ready from session setup
 	go func() {
 		for range first.Events() { //nolint:revive // drain so lifecycle emits never block
 		}
 	}()
-	_ = nextEvent(t, first.Events()) // controller ready from session setup
 
 	ref, err := first.SendTurn(context.Background(), ports.ChatUserMessage{
 		Text:     "long-running turn",
@@ -7371,11 +7371,11 @@ func TestACPDriverResumeDeferredModeYieldsToNewerSelection(t *testing.T) {
 		t.Fatalf("Start: %v", err)
 	}
 	defer first.Close()
+	_ = nextEvent(t, first.Events()) // controller ready from session setup
 	go func() {
 		for range first.Events() { //nolint:revive // drain so lifecycle emits never block
 		}
 	}()
-	_ = nextEvent(t, first.Events())
 
 	ref, err := first.SendTurn(context.Background(), ports.ChatUserMessage{
 		Text:     "long-running turn",
@@ -7531,11 +7531,11 @@ func TestACPDriverSendTurnWhileProviderBusyFailsClosed(t *testing.T) {
 		t.Fatalf("Start: %v", err)
 	}
 	defer first.Close()
+	_ = nextEvent(t, first.Events()) // controller ready from session setup
 	go func() {
 		for range first.Events() { //nolint:revive // drain so lifecycle emits never block
 		}
 	}()
-	_ = nextEvent(t, first.Events())
 
 	ref, err := first.SendTurn(context.Background(), ports.ChatUserMessage{
 		Text:     "long-running turn",
