@@ -841,6 +841,7 @@
 	"command.navigate": "이동",
 	"command.back": "뒤로",
 	"command.copyBranch": "브랜치 이름 복사",
+	"command.copySessionLink": "세션 링크 복사",
 	"command.copyPrUrl": "PR #{{number}} URL 복사",
 	"command.failed": "명령 실패",
 	"command.group.attention": "조치 필요",
