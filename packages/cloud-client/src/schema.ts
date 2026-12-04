@@ -3431,6 +3431,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/billing/usage/daily": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The organization's session hours on each of the last `days` local
+         *     days in `timeZone`, today included, oldest first, with zero for a day
+         *     nothing ran, for any member. Session hours count every minute a
+         *     billed session ran, as plan usage does, so two sessions running for
+         *     an hour are two session hours; unlike the billing summary's usage,
+         *     time run before a subscription or a manual reset is counted too.
+         *     404 BILLING_DISABLED where the deployment has no billing.
+         *      */
+        get: operations["getOrgDailyBillingUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/notifications": {
         parameters: {
             query?: never;
@@ -3882,6 +3906,24 @@ export interface components {
             activeWorkers: number;
             runningOrchestrators: number;
             runningWorkers: number;
+        };
+        DailyBillingUsage: {
+            /** @description The time zone the days are in. */
+            timeZone: string;
+            /** @description One entry per local day, oldest first, today last. */
+            days: components["schemas"]["DailySessionHours"][];
+        };
+        DailySessionHours: {
+            /**
+             * Format: date
+             * @description The local day, YYYY-MM-DD.
+             */
+            date: string;
+            /**
+             * Format: double
+             * @description The session hours run that day.
+             */
+            sessionHours: number;
         };
         /** @description A plan the organization can choose. The price fields are zero or empty when Stripe could not be read. */
         PlanOffer: {
@@ -14705,6 +14747,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BillingSummary"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getOrgDailyBillingUsage: {
+        parameters: {
+            query?: {
+                /** @description How many local days to list, today included. Defaults to 7. */
+                days?: number;
+                /** @description The IANA time zone whose days to list, such as Europe/Berlin. Defaults to UTC. */
+                timeZone?: string;
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The organization's daily session hours. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DailyBillingUsage"];
                 };
             };
             400: components["responses"]["BadRequest"];

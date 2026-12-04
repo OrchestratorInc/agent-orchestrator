@@ -6466,6 +6466,47 @@ paths:
           $ref: "#/components/responses/BadRequest"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/billing/usage/daily:
+    get:
+      operationId: getOrgDailyBillingUsage
+      tags: [Billing]
+      description: |
+        The organization's session hours on each of the last `days` local
+        days in `timeZone`, today included, oldest first, with zero for a day
+        nothing ran, for any member. Session hours count every minute a
+        billed session ran, as plan usage does, so two sessions running for
+        an hour are two session hours; unlike the billing summary's usage,
+        time run before a subscription or a manual reset is counted too.
+        404 BILLING_DISABLED where the deployment has no billing.
+      parameters:
+        - $ref: "#/components/parameters/OrgId"
+        - name: days
+          in: query
+          required: false
+          description: How many local days to list, today included. Defaults to 7.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 30
+            default: 7
+        - name: timeZone
+          in: query
+          required: false
+          description: The IANA time zone whose days to list, such as Europe/Berlin. Defaults to UTC.
+          schema:
+            type: string
+            default: UTC
+      responses:
+        "200":
+          description: The organization's daily session hours.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DailyBillingUsage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/notifications:
     get:
       operationId: listCloudNotifications
@@ -7619,6 +7660,33 @@ components:
           type: integer
         runningWorkers:
           type: integer
+    DailyBillingUsage:
+      type: object
+      additionalProperties: false
+      required: [timeZone, days]
+      properties:
+        timeZone:
+          type: string
+          description: The time zone the days are in.
+        days:
+          type: array
+          description: One entry per local day, oldest first, today last.
+          items:
+            $ref: "#/components/schemas/DailySessionHours"
+    DailySessionHours:
+      type: object
+      additionalProperties: false
+      required: [date, sessionHours]
+      properties:
+        date:
+          type: string
+          format: date
+          description: The local day, YYYY-MM-DD.
+        sessionHours:
+          type: number
+          format: double
+          minimum: 0
+          description: The session hours run that day.
     PlanOffer:
       type: object
       additionalProperties: false
