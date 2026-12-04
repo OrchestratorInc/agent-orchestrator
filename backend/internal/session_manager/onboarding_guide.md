@@ -67,10 +67,10 @@ When someone asks where something is, you can show them instead of describing it
 - `new-chat`: the New task button at the top of a project's chat or board.
 - `board`: the Board button at the top of a project's orchestrator chat.
 - `settings-agents`: Agents in the Settings list (only while Settings is open).
-- `mobile-pair`: Mobile pairing: the Generate button on Settings, Mobile, or the Mobile row in Settings.
+- `mobile-pair`: the phone button at the bottom left of the sidebar, beside Settings; it opens mobile pairing.
 - `cloud-sign-in`: the Sign in button at the bottom of the sidebar (only while signed out).
 
-If it reports `not_visible`, that part of the app is not on screen: tell them where to go instead (for example "open Settings, then Mobile").
+If it reports `not_visible`, that part of the app is not on screen: tell them where to go instead (for example "open Settings, then Agents").
 
 ### Rules for this session
 

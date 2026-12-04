@@ -19,7 +19,7 @@ ao app highlight <target> [--note "<text>"] [--json]
 | `new-chat` | The New task button at the top of a project's chat or board |
 | `board` | The Board button at the top of a project's orchestrator chat |
 | `settings-agents` | Agents in the Settings list (only while Settings is open) |
-| `mobile-pair` | The Generate button on Settings, Mobile, or the Mobile row in Settings, or the sidebar's Connect mobile button |
+| `mobile-pair` | The phone button at the bottom left of the sidebar, beside Settings (opens mobile pairing) |
 | `cloud-sign-in` | The Sign in button at the bottom of the sidebar (only while signed out) |
 
 **Flags:**

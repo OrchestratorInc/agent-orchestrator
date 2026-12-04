@@ -29,7 +29,8 @@ test("renderer: the onboarding chat answers a tap and offers the two project act
 	await expect(page.getByRole("button", { name: "Open a folder" })).toBeVisible();
 	await expect(page.getByRole("button", { name: "Clone a repo" })).toBeVisible();
 	await expect(page.getByRole("button", { name: "Run more than one coding agent at a time" })).toHaveCount(0);
-	await expect(page.getByRole("textbox", { name: "Or type your own" })).toBeVisible();
+	// The app's own chat box, not a copy of it.
+	await expect(page.locator("[data-chat-composer-box]")).toBeVisible();
 	await page.screenshot({ path: process.env.AO_SMOKE_SHOTS ? `${process.env.AO_SMOKE_SHOTS}/intro-chat-replied.png` : undefined });
 });
 

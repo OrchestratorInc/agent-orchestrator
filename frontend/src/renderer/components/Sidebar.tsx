@@ -3986,7 +3986,7 @@ export function SettingsSidebarNav({ layer }: { layer: NonNullable<ReturnType<ty
 				<SidebarGroupContent>
 					<SidebarMenu aria-label={t("settings.navSectionsAria")} className="gap-0.5" role="navigation">
 						{layer.navItems.map(({ id, label, icon: Icon, active, disabled, onSelect }) => (
-							<SidebarMenuItem key={id} data-ao-target={id === "harness" ? "settings-agents" : id === "mobile" ? "mobile-pair" : undefined}>
+							<SidebarMenuItem key={id} data-ao-target={id === "harness" ? "settings-agents" : undefined}>
 								<SidebarTopNavRow active={active} disabled={disabled} icon={<Icon aria-hidden="true" />} label={label} onClick={onSelect} tooltip={label} />
 							</SidebarMenuItem>
 						))}

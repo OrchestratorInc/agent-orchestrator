@@ -11,33 +11,30 @@ export type IntroChatMessage = {
 	id: string;
 	from: "ao" | "user";
 	text: string;
-	/** Written by the agent: rendered as Markdown. Fixed replies are plain text. */
-	agent?: boolean;
 	offer?: IntroChatOffer;
 };
 
 export type IntroChatState = {
 	open: boolean;
 	openedAt: number;
+	/** Before the agent: the tapped answer, its fixed reply, and a typed message whose agent failed to start. */
 	messages: IntroChatMessage[];
 	/** Messages the person sent: the first answer, tapped or typed, and every later one. */
 	messagesSent: number;
-	/** The standalone chat the first typed message started. */
+	/** The standalone chat the first typed message started; the page shows its real chat from then. */
 	sessionId?: string;
 	harness?: string;
-	/** A typed message is waiting for the agent's reply. */
-	waiting: boolean;
-	/** The agent waits on the person (an approval), which only its own chat can show. */
-	waitingOnUser: boolean;
-	/** The newest agent message already shown, by conversation sequence. */
-	repliedSequence: number;
+	/** The first typed message, while its agent starts. */
+	starting?: string;
+	/** The agent sent nothing within 15 seconds: the fixed reply shows above the actions. */
+	fallback: boolean;
 };
 
 const STORAGE_KEY = "ao.introChat";
 // Tells this launch's record apart from an earlier launch's.
 const LAUNCH_ID = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : String(Math.random());
 
-const closed: IntroChatState = { open: false, openedAt: 0, messages: [], messagesSent: 0, waiting: false, waitingOnUser: false, repliedSequence: 0 };
+const closed: IntroChatState = { open: false, openedAt: 0, messages: [], messagesSent: 0, fallback: false };
 let state: IntroChatState = closed;
 const listeners = new Set<() => void>();
 
