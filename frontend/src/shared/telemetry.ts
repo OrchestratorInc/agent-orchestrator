@@ -1,4 +1,4 @@
-import { access, link, lstat, mkdir, readFile, rmdir, stat, unlink, writeFile } from "node:fs/promises";
+import { access, link, lstat, mkdir, open, readFile, rmdir, stat, unlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { randomInt, randomUUID } from "node:crypto";
@@ -172,10 +172,44 @@ function validFirstVersion(value: string): boolean {
 }
 
 /**
+ * Files an earlier build leaves on its first run. Any of them means this install
+ * already ran before reaching this code, so the running version may be an update
+ * rather than the first. Same list as the daemon
+ * (backend/internal/adapters/telemetry/firstversion.go).
+ */
+const OLDER_BUILD_MARKERS = ["telemetry_tenure.json", "telemetry_installed_emitted", "telemetry_first_open_emitted"];
+
+/**
+ * Whether this run can be the install's first: the install ID was created within
+ * the last day (its mtime is the anchor, as for days_since_install) and no
+ * earlier run left a marker.
+ */
+async function mayRecordFirstAppVersion(dataDir: string, now: number): Promise<boolean> {
+	try {
+		const created = (await stat(path.join(dataDir, "telemetry_install_id"))).mtimeMs;
+		// A timestamp well in the future proves nothing about when the install
+		// began. A just-created file can read slightly ahead of the clock.
+		const age = now - created;
+		if (age < -FIRST_VERSION_CLOCK_SKEW_MS || age >= FIRST_VERSION_WINDOW_MS) return false;
+	} catch {
+		return false;
+	}
+	for (const name of OLDER_BUILD_MARKERS) {
+		try {
+			await lstat(path.join(dataDir, name));
+			return false;
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") return false;
+		}
+	}
+	return true;
+}
+
+/**
  * The version this install first ran, recorded once (by the desktop app or the
  * daemon, whichever gets there first) and never changed, so events can be
- * grouped by the release an install started on after it updates. Only an
- * install ID created within the last day records one: an older install has
+ * grouped by the release an install started on after it updates. Only a run
+ * that mayRecordFirstAppVersion allows records one: an older install has
  * already updated, and its current version would be a wrong guess. The daemon
  * reads and creates the same file
  * (backend/internal/adapters/telemetry/firstversion.go). Never throws: unknown
@@ -183,29 +217,34 @@ function validFirstVersion(value: string): boolean {
  */
 export async function loadOrRecordFirstAppVersion(dataDir: string, appVersion: string, now = Date.now()): Promise<string | undefined> {
 	const file = path.join(dataDir, "telemetry_first_version");
+	const version = appVersion.trim();
 	for (let attempt = 0; attempt < 3; attempt++) {
 		try {
-			const value = (await readFile(file, "utf8")).trim();
-			return validFirstVersion(value) ? value : undefined;
+			const stored = (await readFile(file, "utf8")).trim();
+			if (stored) return validFirstVersion(stored) ? stored : undefined;
+			// An empty file is debris from a crash before the write reached disk;
+			// a linked file is never empty. Replace it while the install is new.
+			if (!validFirstVersion(version) || !(await mayRecordFirstAppVersion(dataDir, now))) return undefined;
+			await unlink(file).catch((error: NodeJS.ErrnoException) => {
+				if (error.code !== "ENOENT") throw error;
+			});
+			continue;
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== "ENOENT") return undefined;
 		}
-		const version = appVersion.trim();
-		if (!validFirstVersion(version)) return undefined;
-		try {
-			const created = (await stat(path.join(dataDir, "telemetry_install_id"))).mtimeMs;
-			// A timestamp well in the future proves nothing about when the install
-			// began. A just-created file can read slightly ahead of the clock.
-			const age = now - created;
-			if (age < -FIRST_VERSION_CLOCK_SKEW_MS || age >= FIRST_VERSION_WINDOW_MS) return undefined;
-		} catch {
-			return undefined;
-		}
-		// A complete temp file linked into place: the link fails if the daemon
-		// won the race, and a reader never sees a half-written file.
+		if (!validFirstVersion(version) || !(await mayRecordFirstAppVersion(dataDir, now))) return undefined;
+		// A complete, synced temp file linked into place: the link fails if the
+		// daemon won the race, a reader never sees a half-written file, and a
+		// crash cannot leave the linked file empty.
 		const temporary = path.join(dataDir, `.telemetry_first_version_${randomUUID()}`);
 		try {
-			await writeFile(temporary, `${version}\n`, { mode: 0o600, flag: "wx" });
+			const handle = await open(temporary, "wx", 0o600);
+			try {
+				await handle.writeFile(`${version}\n`);
+				await handle.sync();
+			} finally {
+				await handle.close();
+			}
 			await link(temporary, file);
 			return version;
 		} catch (error) {

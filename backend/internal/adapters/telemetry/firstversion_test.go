@@ -82,6 +82,44 @@ func TestPostHogGitHubOnlyInstallGetsNoFirstVersionPersonProperty(t *testing.T) 
 	}
 }
 
+func TestFirstVersionNotRecordedAfterAnOlderBuildRan(t *testing.T) {
+	// An install made by an earlier build that updates on its first day must not
+	// record the new version as its first.
+	for _, marker := range olderBuildMarkers {
+		dir := t.TempDir()
+		now := time.Now()
+		writeInstallID(t, dir, now.Add(-time.Hour))
+		if err := os.WriteFile(filepath.Join(dir, marker), []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := loadOrRecordFirstVersion(dir, "0.16.0", now); got != "" {
+			t.Fatalf("with %s present = %q, want unknown", marker, got)
+		}
+	}
+}
+
+func TestFirstVersionReplacesEmptyFileOnlyWhileNew(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	writeInstallID(t, dir, now.Add(-time.Hour))
+	file := filepath.Join(dir, firstVersionFile)
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadOrRecordFirstVersion(dir, "0.16.0", now); got != "0.16.0" {
+		t.Fatalf("empty file on a new install = %q, want 0.16.0", got)
+	}
+
+	old := t.TempDir()
+	writeInstallID(t, old, now.Add(-48*time.Hour))
+	if err := os.WriteFile(filepath.Join(old, firstVersionFile), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadOrRecordFirstVersion(old, "0.16.0", now); got != "" {
+		t.Fatalf("empty file on an old install = %q, want unknown", got)
+	}
+}
+
 func TestFirstVersionRejectsInvalidValues(t *testing.T) {
 	now := time.Now()
 	for _, version := range []string{"", "unknown", "dev", "1.2", "1.2.3 rm -rf"} {

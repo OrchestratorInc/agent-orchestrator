@@ -296,6 +296,33 @@ test("loadOrRecordFirstAppVersion does not guess for an existing install or an i
 	expect(await readFile(path.join(fresh, "telemetry_first_version"), "utf8")).toBe("not a version\n");
 });
 
+test("loadOrRecordFirstAppVersion skips an install an older build already ran", async () => {
+	for (const marker of ["telemetry_tenure.json", "telemetry_installed_emitted", "telemetry_first_open_emitted"]) {
+		const dir = await mkdtemp(path.join(os.tmpdir(), "ao-first-version-"));
+		tempDirs.push(dir);
+		await loadOrCreateTelemetryInstallId(dir);
+		await writeFile(path.join(dir, marker), "");
+		expect(await loadOrRecordFirstAppVersion(dir, "0.16.0"), marker).toBeUndefined();
+	}
+});
+
+test("loadOrRecordFirstAppVersion replaces an empty file only while the install is new", async () => {
+	const dir = await mkdtemp(path.join(os.tmpdir(), "ao-first-version-"));
+	tempDirs.push(dir);
+	await loadOrCreateTelemetryInstallId(dir);
+	await writeFile(path.join(dir, "telemetry_first_version"), "");
+	expect(await loadOrRecordFirstAppVersion(dir, "0.16.0")).toBe("0.16.0");
+	expect(await readFile(path.join(dir, "telemetry_first_version"), "utf8")).toBe("0.16.0\n");
+
+	const old = await mkdtemp(path.join(os.tmpdir(), "ao-first-version-"));
+	tempDirs.push(old);
+	await loadOrCreateTelemetryInstallId(old);
+	const twoDaysAgo = new Date(Date.now() - 2 * 86_400_000);
+	await utimes(path.join(old, "telemetry_install_id"), twoDaysAgo, twoDaysAgo);
+	await writeFile(path.join(old, "telemetry_first_version"), "");
+	expect(await loadOrRecordFirstAppVersion(old, "0.16.0")).toBeUndefined();
+});
+
 test("buildTelemetryBootstrap carries the first app version", async () => {
 	const dir = await mkdtemp(path.join(os.tmpdir(), "ao-telemetry-"));
 	tempDirs.push(dir);
