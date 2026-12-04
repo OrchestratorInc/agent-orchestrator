@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Check, Circle, CircleAlert, Loader2 } from "@/components/app-icons";
-import { useSessionMove, type SessionMove } from "../../hooks/useSessionMove";
+import { useSessionMove, type MoveAccess, type SessionMove } from "../../hooks/useSessionMove";
 import { workspaceQueryOptions } from "../../hooks/useWorkspaceQuery";
 import { emitSuggestionEvent } from "../../lib/cloud-suggestions/emit";
 import { canMoveToCloud } from "../../lib/cloud-suggestions/hooks";
@@ -12,6 +12,7 @@ import { MoveError } from "../../lib/move-session";
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
 import type { WorkspaceSession, WorkspaceSummary } from "../../types/workspace";
+import { MoveCloudAccess } from "../MoveCloudAccess";
 import { Button } from "../ui/button";
 import {
 	Dialog,
@@ -30,6 +31,10 @@ interface RowState {
 	changes: number;
 	untracked: number;
 	withheld: number;
+	/** What this session's move needs first (sign in, GitHub access), asked for once above the rows. */
+	access?: MoveAccess;
+	/** The repository (owner/name) the access is for. */
+	repo?: string;
 }
 
 function rowStatus(move: SessionMove): RowStatus {
@@ -71,7 +76,8 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 		moves.current.set(id, move);
 		setRows((current) => {
 			const previous = current[id];
-			if (previous && previous.status === state.status && previous.changes === state.changes && previous.untracked === state.untracked && previous.withheld === state.withheld) return current;
+			if (previous && previous.status === state.status && previous.changes === state.changes && previous.untracked === state.untracked && previous.withheld === state.withheld &&
+				previous.access === state.access && previous.repo === state.repo) return current;
 			return { ...current, [id]: state };
 		});
 	}, []);
@@ -84,6 +90,11 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 	const anyChanges = states.some((state) => (state?.changes ?? 0) > 0);
 	const anyWithheld = states.some((state) => (state?.withheld ?? 0) > 0);
 	const anyUntracked = states.some((state) => (state?.untracked ?? 0) > 0);
+	// Signing in comes first and covers every row; then GitHub access, for each repository that needs it.
+	const access: MoveAccess | undefined = states.some((state) => state?.access === "sign_in")
+		? "sign_in"
+		: states.some((state) => state?.access === "github") ? "github" : undefined;
+	const accessRepos = [...new Set(states.flatMap((state) => (state?.access === "github" && state.repo ? [state.repo] : [])))];
 
 	const start = async () => {
 		setRunning(true);
@@ -129,6 +140,7 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 					<DialogTitle>{t("cloudSuggest.batch.title", { count: sessions.length })}</DialogTitle>
 				</div>
 				<div className={cn(settingsDialogBodyClass, "gap-3 pt-4")}>
+					{access && !running && !finished ? <MoveCloudAccess access={access} repos={accessRepos} /> : null}
 					<ul className="flex flex-col divide-y divide-border" aria-label={t("cloudSuggest.batch.sessions")}>
 						{sessions.map((session) => (
 							<BatchMoveRow key={session.id} session={session} onState={register} />
@@ -184,15 +196,18 @@ function BatchMoveRow({ session, onState }: { session: WorkspaceSession; onState
 	const changes = move.changes.length;
 	const untracked = move.changes.filter((change) => change.untracked).length;
 	const withheld = move.withheld.length;
+	const access = status === "unavailable" ? move.access : undefined;
+	const repo = move.repo ? move.repo.split("/").slice(1).join("/") : undefined;
 	useEffect(() => {
-		onState(session.id, move, { status, changes, untracked, withheld });
+		onState(session.id, move, { status, changes, untracked, withheld, access, repo });
 	});
 	const working = session.activity?.state === "active" || session.activity?.state === "blocked";
 	const detail =
 		status === "checking"
 			? t("move.loading")
 			: status === "unavailable"
-				? move.unavailable ?? ""
+				// Signing in or connecting GitHub is asked for once, above the rows.
+				? access ? t("move.waitingForAccess") : move.unavailable ?? ""
 				: status === "moving"
 					? move.step
 						? move.step === "project"

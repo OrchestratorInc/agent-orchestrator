@@ -47,6 +47,7 @@ import { accountLetters } from "../lib/account-identity";
 import { Button } from "./ui/button";
 import { cn } from "../lib/utils";
 import { MAX_CLOUD_CP_BINARY_BYTES } from "../../shared/cloud-binary";
+import { TryCloudNudge } from "./nudges/Nudges";
 
 /**
  * New task as a chat that has no session yet. The first send creates the
@@ -502,7 +503,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 	) : task.modelWarning;
 
 	return (
-		<div className="flex h-full min-h-0 flex-col" data-telemetry-surface="new_chat">
+		<div className="relative flex h-full min-h-0 flex-col" data-telemetry-surface="new_chat">
 			{/* No session yet: the shared session frame with no tabs holds the header's
 			    place and surface, so nothing moves or changes colour at handoff. The
 			    divider is dropped (styles.css) so the bar reads as bare chrome. */}
@@ -591,6 +592,11 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 				)}
 				draftNotice={notice}
 			/>
+			{/* Try Cloud for someone who only works locally: one quiet line at the bottom
+			    that never moves the composer, gone once a task is on its way. */}
+			<div className="pointer-events-none absolute inset-x-0 bottom-8">
+				<TryCloudNudge hidden={task.isCloudProject || Boolean(hostId) || frozen || Boolean(echo) || Boolean(report)} />
+			</div>
 		</div>
 	);
 }

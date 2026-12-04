@@ -54,7 +54,7 @@ function errorStatus(error: unknown): number | undefined {
 }
 
 /** Where a sign-in can start, for cloud_signed_in's source. Anything without a note is "other". */
-export type CloudSignInSource = "artifact_publish" | "onboarding" | "cloud_suggestion";
+export type CloudSignInSource = "artifact_publish" | "onboarding" | "cloud_suggestion" | "nudge" | "move";
 /** A sign-in started from a source counts as one for this long. */
 const SIGN_IN_SOURCE_TTL_MS = 30 * 60_000;
 /** The source of the sign-in in progress, kept in memory only. */
@@ -189,7 +189,8 @@ export type CloudUpgradeSource =
 	| "limit_notice"
 	| "artifact_limit"
 	| "free_cloud_used"
-	| "checkout_return";
+	| "checkout_return"
+	| "nudge";
 /** A noted source counts for a Plans page that opens within this long. */
 const UPGRADE_SOURCE_TTL_MS = 10_000;
 let upgradeSource: { source: CloudUpgradeSource; expires: number } | undefined;

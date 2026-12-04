@@ -34,6 +34,7 @@ import {
 	settingsDialogHeaderClass,
 } from "./ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
+import { MoveCloudAccess } from "./MoveCloudAccess";
 
 /** The session the Move to AO Cloud dialog is open for, mounted once in the shell. */
 export function MoveSessionDialog() {
@@ -58,7 +59,7 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 	const navigateToSession = useNavigateToSession();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const move = useSessionMove(session);
-	const { step, steps, result, error, moving, saved, loading, unavailable, repo, project, newProject, branch, target, changes, withheld, transcript, carriesTranscript } = move;
+	const { step, steps, result, error, moving, saved, loading, unavailable, access, repo, project, newProject, branch, target, changes, withheld, transcript, carriesTranscript } = move;
 
 	const start = async () => {
 		const moved = await move.start();
@@ -95,6 +96,8 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 								<Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />
 								{t("move.loading")}
 							</p>
+						) : access ? (
+							<MoveCloudAccess access={access} repos={repo ? [repo.split("/").slice(1).join("/")] : []} />
 						) : unavailable ? (
 							<p className="text-sm text-settings-muted">{unavailable}</p>
 						) : saved ? (

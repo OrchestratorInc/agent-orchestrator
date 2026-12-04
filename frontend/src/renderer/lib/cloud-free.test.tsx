@@ -211,6 +211,9 @@ describe("the public free hour read", () => {
 
 	it("checks the body", () => {
 		expect(publicFreeCloudFromBody({ enabled: true, minutesTotal: 60 })).toEqual({ enabled: true, minutesTotal: 60 });
+		// Whether a signed-out app may show Try Cloud (in-app nudges); left out unless true.
+		expect(publicFreeCloudFromBody({ enabled: true, minutesTotal: 60, tryCloud: true })).toEqual({ enabled: true, minutesTotal: 60, tryCloud: true });
+		expect(publicFreeCloudFromBody({ enabled: false, minutesTotal: 0, tryCloud: "yes" })).toEqual({ enabled: false, minutesTotal: 0 });
 		expect(publicFreeCloudFromBody({ enabled: true })).toBeNull();
 		expect(publicFreeCloudFromBody(null)).toBeNull();
 	});

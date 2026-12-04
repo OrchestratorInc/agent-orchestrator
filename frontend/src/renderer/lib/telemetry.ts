@@ -20,6 +20,7 @@ import { IMPORTABLE_AGENTS } from "./session-import-agents";
 import { TOPBAR_ACTIONS, TOPBAR_VIEWS } from "./topbar-actions";
 import { isUiUsageEvent, sanitizeUiUsageProperties } from "./ui-usage-registry";
 import { isCloudSuggestionEvent, sanitizeCloudSuggestionProperties } from "./cloud-suggestions/telemetry";
+import { isNudgeEvent, sanitizeNudgeProperties } from "./nudges/telemetry-schema";
 import { isWebDistinctId } from "../../shared/cloud-account";
 import { DEFAULT_POSTHOG_HOST, DEFAULT_POSTHOG_PROJECT_KEY } from "../../shared/posthog-config";
 import { EDITOR_IDS } from "../../shared/editor-handoff";
@@ -943,11 +944,11 @@ async function sanitizeRendererContextProperties(properties?: TelemetryPropertie
 // reported as "other" so a free-form string can never leak through.
 const CLOUD_PROVIDERS = new Set(["coder", "freestyle", "docker", "nodeops", "ecs", "daytona", "default"]);
 const CLOUD_SIGN_IN_METHODS = new Set(["workos", "local"]);
-const CLOUD_SIGN_IN_SOURCES = new Set(["artifact_publish", "onboarding", "cloud_suggestion", "other"]);
+const CLOUD_SIGN_IN_SOURCES = new Set(["artifact_publish", "onboarding", "cloud_suggestion", "nudge", "move", "other"]);
 const CLOUD_SESSION_KINDS = new Set(["worker", "orchestrator"]);
 const CLOUD_FAILURE_STAGES = new Set(["create", "startup"]);
 const CLOUD_UPGRADE_SOURCES = new Set([
-	"settings", "plan_refusal", "limit_refusal", "limit_notice", "artifact_limit", "free_cloud_used", "checkout_return", "banner", "other",
+	"settings", "plan_refusal", "limit_refusal", "limit_notice", "artifact_limit", "free_cloud_used", "checkout_return", "banner", "nudge", "other",
 ]);
 const CLOUD_CHECKOUT_SOURCES = new Set(["settings", "free_cloud_used"]);
 const CLOUD_FREE_CARD_REASONS = new Set(["paused", "refused", "create_refused"]);
@@ -1182,6 +1183,7 @@ export async function sanitizeRendererProperties(
 ): Promise<TelemetryProperties> {
 	if (CLOUD_FUNNEL_EVENTS.has(event)) return sanitizeCloudFunnelProperties(event, properties);
 	if (isCloudSuggestionEvent(event)) return sanitizeCloudSuggestionProperties(event, properties);
+	if (isNudgeEvent(event)) return sanitizeNudgeProperties(event, properties);
 	if (ONBOARDING_EVENTS.has(event)) return sanitizeOnboardingProperties(event, properties);
 	if (PERFORMANCE_EVENTS.has(event)) return sanitizePerformanceProperties(event, properties);
 	if (isUiUsageEvent(event)) return sanitizeUiUsageProperties(event, properties);

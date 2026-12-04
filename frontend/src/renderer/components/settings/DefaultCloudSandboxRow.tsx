@@ -10,6 +10,7 @@ import { SettingsOptionMenu, type SettingsOption } from "./SettingsOptionMenu";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
 import { CloudSuggestionsSettingRow } from "../cloud-suggestions/CloudSuggestionsSettingRow";
+import { NudgeTipsSettingRow } from "../nudges/Nudges";
 
 /**
  * Where the org's cloud sessions run when a project does not pick a provider,
@@ -46,6 +47,7 @@ function DefaultCloudSandboxSectionInner() {
 		<SettingsSection title={t("settings.cloud")} sectionId="cloudSandbox" grouped>
 			{offering.offersProviderChoice && offering.org?.id ? <DefaultCloudSandboxRowInner /> : null}
 			<CloudSuggestionsSettingRow />
+			<NudgeTipsSettingRow />
 		</SettingsSection>
 	);
 }

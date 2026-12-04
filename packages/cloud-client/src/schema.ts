@@ -3834,6 +3834,18 @@ export interface components {
                 /** @description Free sandboxes pause after this many idle minutes and stop counting. */
                 idlePauseMinutes: number;
             };
+            /** @description What the desktop's upgrade suggestion and quiet-cloud reminder are decided from. Sent only while offering.nudges is on, for a self-serve organization; absent otherwise and from older control planes. */
+            nudgeSignals?: {
+                /** @description Days within windowDays on which the organization reached a usage window, its week or its running slots, counted once per UTC day. */
+                limitDays: number;
+                /** @description How far back limitDays looks, in days. */
+                windowDays: number;
+                /**
+                 * Format: date-time
+                 * @description When one of the organization's cloud sessions last started, was written to or had an agent working. Absent when it never ran one.
+                 */
+                lastSessionAt?: string;
+            };
         };
         /** @description A plan's limits, from its Stripe product metadata. */
         PlanLimits: {
@@ -3914,6 +3926,8 @@ export interface components {
             enabled: boolean;
             /** @description Working minutes the free first hour gives each person; 0 when it is not offered. */
             minutesTotal: number;
+            /** @description A client that is not signed in may suggest Orchestrator Cloud (offering.nudges on, with tryCloud). Absent when it may not, and from older control planes. */
+            tryCloud?: boolean;
         };
         PutPushDeviceInput: {
             /** @description The Expo push token the app minted. */
@@ -4319,6 +4333,39 @@ export interface components {
                 tileCopySplitPct?: number;
                 /** @description Suggestions are on for this organization. Default true. */
                 enabled?: boolean;
+            };
+            /** @description The desktop's in-app nudges: warnings as a plan's usage window or week fills up, the next plan for an organization that keeps reaching its limits, Try Cloud for people who only work locally, and a reminder for a paid organization whose cloud went quiet. Sent only while the deployment has them on; a client shows no nudge when the object is absent (older control planes too). Every other field is optional; a client uses the default named in each field when it is absent. */
+            nudges?: {
+                /** @description The deployment shows nudges. Default false. */
+                enabled?: boolean;
+                /** @description Warn as a usage window or week fills up, and say when it resets once full. Default true. */
+                nearLimit?: boolean;
+                /** @description Suggest the next plan to an organization that keeps reaching its limits. Default true. */
+                upgrade?: boolean;
+                /** @description Suggest Orchestrator Cloud to people who only work locally. Default true. */
+                tryCloud?: boolean;
+                /** @description Remind a paid organization whose cloud sessions went quiet. Default true. */
+                reengage?: boolean;
+                /** @description The first warning, as a percentage of the window or week used. Default 75. */
+                warnPct?: number;
+                /** @description The second warning, which offers the upgrade. Default 90. */
+                urgentPct?: number;
+                /** @description Days with a limit reached (BillingSummary nudgeSignals.limitDays) that suggest the next plan. Default 2. */
+                upgradeLimitDays?: number;
+                /** @description How far back nudgeSignals look, in days. Default 7. */
+                signalDays?: number;
+                /** @description How long a dismissed upgrade suggestion stays quiet, in days. Default 14. */
+                upgradeSnoozeDays?: number;
+                /** @description Days without a cloud session before the reminder. Default 10. */
+                reengageDays?: number;
+                /** @description How long a dismissed reminder stays quiet, in days. Default 30. */
+                reengageSnoozeDays?: number;
+                /** @description Local tasks a person starts before Try Cloud shows. Default 5. */
+                tryCloudMinTasks?: number;
+                /** @description Most times Try Cloud shows on one install. Default 3. */
+                tryCloudMaxShows?: number;
+                /** @description Days between two showings of Try Cloud. Default 7. */
+                tryCloudGapDays?: number;
             };
         };
         /** @description Legacy provider selector data; the same values as offering.providers and offering.defaultProvider. */

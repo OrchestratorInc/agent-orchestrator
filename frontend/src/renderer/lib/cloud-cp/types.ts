@@ -96,7 +96,21 @@ export interface CloudCpOffering {
 	 * object, from older control planes) take the client defaults.
 	 */
 	cloudSuggestions?: CloudCpCloudSuggestions;
+	/**
+	 * The desktop's in-app nudges (lib/nudges): sent only while the
+	 * deployment has them on. Absent, no nudge shows.
+	 */
+	nudges?: CloudCpNudges;
 }
+
+/**
+ * `offering.nudges`, typed from the cloud contract: every field is optional
+ * and a client applies the default named on each one (lib/nudges/config.ts).
+ */
+export type CloudCpNudges = OfferingNudges;
+
+/** The billing summary's `nudgeSignals`: days with a limit reached and the last cloud session. */
+export type CloudCpNudgeSignals = BillingNudgeSignals;
 
 /**
  * `offering.cloudSuggestions`, typed from the cloud contract: every field is
@@ -575,7 +589,7 @@ export interface CloudCpProjectListQuery extends CloudCpListQuery {
 // ---------------------------------------------------------------------------
 
 import type { ChatFileReference, FileAnnotationResolution } from "../../../shared/chat-file-reference";
-import type { AddAgentAccountInput, CloudAgentAccount, OfferingCloudSuggestions, SessionAgentAccount } from "../../../../../packages/cloud-client/src/types";
+import type { AddAgentAccountInput, BillingNudgeSignals, CloudAgentAccount, OfferingCloudSuggestions, OfferingNudges, SessionAgentAccount } from "../../../../../packages/cloud-client/src/types";
 import type { Project as CloudProjectSchema, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectRoleConfig, ProjectReviewer, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, Cue, CueDefinitionInput, InvokeCueResult, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput } from "../../../../../packages/cloud-client/src/types";
 
 export type CloudCpProjectAgentConfig = ProjectAgentConfig;
@@ -2510,6 +2524,11 @@ export interface CloudCpBillingSummary {
 	 * the server has no allowance configured, and from older control planes.
 	 */
 	freeCloud?: CloudCpFreeCloud;
+	/**
+	 * What the upgrade suggestion and the quiet-cloud reminder are decided
+	 * from; sent only while offering.nudges is on, for a self-serve org.
+	 */
+	nudgeSignals?: CloudCpNudgeSignals;
 }
 
 /** GET /public/free-cloud: the deployment's free first hour, read without signing in. */
@@ -2518,6 +2537,8 @@ export interface CloudCpPublicFreeCloud {
 	enabled: boolean;
 	/** Working minutes it gives each person; 0 when it is not offered. */
 	minutesTotal: number;
+	/** A signed-out client may show Try Cloud (offering.nudges on, with tryCloud); absent when it may not. */
+	tryCloud?: boolean;
 }
 
 /** `freeCloud` on the billing summary: the one-time free working minutes. */

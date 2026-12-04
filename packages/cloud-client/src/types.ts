@@ -12,6 +12,10 @@ export type CurrentAccount = Schemas["CurrentAccount"];
 export type Offering = Schemas["Offering"];
 /** offering.cloudSuggestions: when the desktop suggests Orchestrator Cloud; every field optional. */
 export type OfferingCloudSuggestions = NonNullable<Offering["cloudSuggestions"]>;
+/** offering.nudges: the desktop's in-app nudges; absent while the deployment has them off. */
+export type OfferingNudges = NonNullable<Offering["nudges"]>;
+/** The billing summary's nudgeSignals: limit days and the last cloud session. */
+export type BillingNudgeSignals = NonNullable<Schemas["BillingSummary"]["nudgeSignals"]>;
 
 export type AgentCapability = Schemas["AgentCapability"];
 export type AgentInstallationState = Schemas["AgentInstallationState"];

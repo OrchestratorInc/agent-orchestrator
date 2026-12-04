@@ -27,6 +27,7 @@ import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
 import { useEdgeFadeRef } from "../hooks/useEdgeFade";
+import { ReengageNudge } from "./nudges/Nudges";
 
 /**
  * Home landing layout contracts (do not regress without explicit design sign-off):
@@ -250,6 +251,8 @@ function HomePageContent() {
 								/>
 							)}
 						</div>
+
+						<ReengageNudge />
 
 						{/* Same section as the grid so the gap matches the grid's gap-3. */}
 						{recentProjects.length > 0 && (

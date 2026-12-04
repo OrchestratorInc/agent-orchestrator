@@ -4,7 +4,6 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -156,25 +155,8 @@ func (c *CloudSuggestionsController) Register(r chi.Router) {
 }
 
 func (c *CloudSuggestionsController) authorize(w http.ResponseWriter, r *http.Request, sessionID domain.SessionID) bool {
-	if c.Sessions == nil || c.Capabilities == nil {
-		apispec.NotImplemented(w, r, r.Method, r.URL.Path)
-		return false
-	}
-	sess, err := c.Sessions.Get(r.Context(), sessionID)
-	if err != nil {
-		envelope.WriteError(w, r, err)
-		return false
-	}
-	if sess.IsTerminated {
-		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "SESSION_TERMINATED", "Session is terminated", nil)
-		return false
-	}
-	if !c.Capabilities.Valid(sessionID, strings.TrimSpace(r.Header.Get(browserCapabilityHeader)), sess.Metadata.BrowserCapabilityVerifier) {
-		envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "CLOUD_SUGGESTION_CAPABILITY_INVALID",
-			"Cloud suggestions need the owning session's capability; run ao cloud from inside that session", nil)
-		return false
-	}
-	return true
+	return authorizeSessionCapability(w, r, c.Sessions, c.Capabilities, sessionID, "CLOUD_SUGGESTION_CAPABILITY_INVALID",
+		"Cloud suggestions need the owning session's capability; run ao cloud from inside that session")
 }
 
 func (c *CloudSuggestionsController) advice(w http.ResponseWriter, r *http.Request) {

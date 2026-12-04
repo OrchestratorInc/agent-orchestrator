@@ -94,6 +94,7 @@ import { artifactAtPath } from "../../../../../packages/shared/artifacts/deliver
 import { sameSentence, usageLimitSentence } from "../../../../../packages/shared/chat/usage-limit";
 import { cloudPullRequestAutomation, type PullRequestAutomation } from "../../../../../packages/shared/chat/pull-request-automation";
 import { cloudTurnFailureMessage } from "../../../../../packages/shared/chat/cloud-turn-failure";
+import { CloudChatNudge } from "../nudges/Nudges";
 
 type EventPayload = {
 	attempt?: unknown;
@@ -3075,7 +3076,7 @@ export function CloudSessionChatSurface({
 							{planRefusal?.key === refusalKey && <PlanLimitNotice code={planRefusal.code} shared={cloud?.shared === true} onDismiss={() => setPlanRefusal(undefined)} />}
 							{live && <SharedComposerNotice live={live} lease={lease} userId={me} />}
 						</>
-					) : null}
+					) : <CloudChatNudge shared={cloud?.shared === true} />}
 				</>
 			}
 			// Only the sharer's organization can restore it, and a message to an archived

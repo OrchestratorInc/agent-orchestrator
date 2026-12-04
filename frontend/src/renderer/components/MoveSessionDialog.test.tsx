@@ -24,6 +24,7 @@ const { daemon, navigate, cloud, uploadCloudTranscript } = vi.hoisted(() => ({
 		// The signed-in organization (null while it loads) and account.
 		orgId: "org-1" as string | null, userId: "user-1",
 		previewSessionMove: vi.fn(), exportSessionMove: vi.fn(), getSessionMoveExport: vi.fn(), restartSessionAgent: vi.fn(), deleteSession: vi.fn(), createProject: vi.fn(),
+		listGitHubRepositories: undefined as undefined | ReturnType<typeof vi.fn>, listGitHubInstallations: vi.fn(), startGitHubInstallation: vi.fn(),
 	},
 }));
 
@@ -111,6 +112,9 @@ beforeEach(() => {
 	daemon.posts = {};
 	daemon.preview = { data: { branch: "feat/x", changes: [{ path: "README.md", status: "modified" }, { path: "login.go", status: "added" }] } };
 	useUiStore.setState({ moveSessionTarget: null });
+	cloud.listGitHubRepositories = undefined;
+	cloud.listGitHubInstallations.mockReset();
+	cloud.startGitHubInstallation.mockReset();
 });
 
 it("shows what moves, then opens the Cloud session and closes on success", async () => {
@@ -887,4 +891,44 @@ describe("moving a Cloud session to this computer", () => {
 		expect(cloud.deleteSession).toHaveBeenCalledWith("org-1", "cloud-1");
 		expect(useUnsettledMoveHereStore.getState().moves).toEqual({});
 	});
+});
+
+it("offers to sign in when signed out of Orchestrator Cloud", async () => {
+	cloud.signedIn = false;
+	renderDialog();
+	expect(await screen.findByText("Sign in to Orchestrator Cloud to move this session.")).toBeTruthy();
+	expect(screen.getByRole("button", { name: "Sign in to Orchestrator Cloud" })).toBeTruthy();
+	expect(screen.getByRole("button", { name: "Move to Orchestrator Cloud" }).hasAttribute("disabled")).toBe(true);
+});
+
+it("asks to connect GitHub before creating a Cloud project for a repository the GitHub app cannot reach", async () => {
+	daemon.repo = "git@github.com:acme/other.git";
+	cloud.listGitHubRepositories = vi.fn().mockResolvedValue({ items: [], page: { hasMore: false } });
+	cloud.listGitHubInstallations.mockResolvedValue({ installations: [] });
+	renderDialog();
+	expect(await screen.findByText("Connect GitHub so Orchestrator Cloud can work on acme/other.")).toBeTruthy();
+	expect(screen.getByRole("button", { name: "Connect GitHub" })).toBeTruthy();
+	expect(screen.getByRole("button", { name: "Move to Orchestrator Cloud" }).hasAttribute("disabled")).toBe(true);
+	expect(daemon.postCalls).toEqual([]);
+});
+
+it("names the repository to add when GitHub is connected without it", async () => {
+	daemon.repo = "git@github.com:acme/other.git";
+	cloud.listGitHubRepositories = vi.fn().mockResolvedValue({ items: [{ fullName: "acme/app", htmlUrl: "https://github.com/acme/app" }], page: { hasMore: false } });
+	cloud.listGitHubInstallations.mockResolvedValue({ installations: [{ id: "i1", status: "active", syncStatus: "ready", updatedAt: "t" }] });
+	renderDialog();
+	expect(await screen.findByText(/can't reach acme\/other yet/)).toBeTruthy();
+	expect(screen.getByRole("button", { name: "Add repository" })).toBeTruthy();
+});
+
+it("moves into a new Cloud project once the GitHub app reaches the repository", async () => {
+	daemon.posts = moveReplies;
+	daemon.repo = "git@github.com:acme/other.git";
+	cloud.listGitHubRepositories = vi.fn().mockResolvedValue({ items: [{ fullName: "acme/other", htmlUrl: "https://github.com/Acme/Other" }], page: { hasMore: false } });
+	cloud.createProject.mockResolvedValue({ project: { id: "cloud-new" } });
+	cloud.createSession.mockResolvedValue({ session: { id: "cloud-9" } });
+	renderDialog();
+	const user = userEvent.setup();
+	await user.click(await screen.findByRole("button", { name: "Move to Orchestrator Cloud" }));
+	await waitFor(() => expect(navigate).toHaveBeenCalledWith("cloud-new", "cloud-9"));
 });

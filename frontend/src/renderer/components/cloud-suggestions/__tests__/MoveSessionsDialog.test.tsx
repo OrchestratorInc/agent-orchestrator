@@ -10,7 +10,7 @@ vi.mock("../../../lib/telemetry", async (importOriginal) => ({ ...(await importO
 vi.mock("../../../lib/cloud-suggestions/daemon", async (importOriginal) => ({ ...(await importOriginal<object>()), reportRequestOutcome: vi.fn(async () => undefined) }));
 
 // Each session's move is scripted: what its checks find and how its move ends.
-type Script = { unavailable?: string; changes?: number; untracked?: boolean; withheld?: number; outcome: "moved" | "failed"; newProject?: boolean };
+type Script = { unavailable?: string; access?: "sign_in" | "github"; changes?: number; untracked?: boolean; withheld?: number; outcome: "moved" | "failed"; newProject?: boolean };
 const scripts = vi.hoisted(() => new Map<string, Script>());
 const started = vi.hoisted(() => [] as string[]);
 // The Cloud project each start was told to move into ("" for none: it creates one when Cloud has none).
@@ -25,6 +25,7 @@ vi.mock("../../../hooks/useSessionMove", () => ({
 		return {
 			loading: false,
 			unavailable: script.unavailable,
+			access: script.access,
 			target: script.unavailable ? undefined : { orgId: "org", projectId: "cp", harness: "claude-code" },
 			changes: Array.from({ length: script.changes ?? 0 }, (_, i) => ({ path: `f${i}`, status: "modified", untracked: script.untracked })),
 			withheld: Array.from({ length: script.withheld ?? 0 }, (_, i) => `.env${i}`),
@@ -193,5 +194,30 @@ describe("moving several sessions", () => {
 		renderWithApp(<MoveSessionsDialog />, [workerSession("w1"), workerSession("w2", { movedTo: { orgId: "o", sessionId: "c" } }), workerSession("w3", { isTerminated: true })]);
 		open();
 		expect(screen.getByRole("heading", { name: "Move 1 session to Orchestrator Cloud" })).toBeInTheDocument();
+	});
+});
+
+// MoveCloudAccess's own sign-in and GitHub steps are covered by MoveSessionDialog.test.tsx.
+vi.mock("../../MoveCloudAccess", () => ({
+	MoveCloudAccess: ({ access, repos }: { access: string; repos?: string[] }) => <p data-testid="move-access">{access}:{(repos ?? []).join(",")}</p>,
+}));
+
+describe("what the moves need first", () => {
+	it("asks once above the rows: signing in first, then GitHub for each repository", async () => {
+		scripts.set("w1", { outcome: "moved", unavailable: "Sign in", access: "sign_in" });
+		scripts.set("w2", { outcome: "moved", unavailable: "GitHub", access: "github" });
+		renderWithApp(<MoveSessionsDialog />, sessions);
+		open(["w1", "w2"]);
+		expect(await screen.findByTestId("move-access")).toHaveTextContent("sign_in:");
+		expect(screen.getAllByText("Waiting on the step above")).toHaveLength(2);
+		expect(screen.getByTestId("move-sessions-submit")).toBeDisabled();
+	});
+
+	it("names the repositories GitHub must reach once signed in", async () => {
+		scripts.set("w1", { outcome: "moved", unavailable: "GitHub", access: "github" });
+		scripts.set("w3", { outcome: "moved" });
+		renderWithApp(<MoveSessionsDialog />, sessions);
+		open(["w1", "w3"]);
+		expect(await screen.findByTestId("move-access")).toHaveTextContent("github:acme/api");
 	});
 });

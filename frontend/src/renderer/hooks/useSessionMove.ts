@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { useCloudCp } from "./useCloudCp";
+import { useCloudGitHubAppRepositories } from "./useCloudGitHubAppRepositories";
 import { useCloudOffering } from "./useCloudOffering";
 import { useCloudOrg } from "./useCloudOrg";
 import { useProviderConnections } from "./useProviderConnections";
@@ -131,6 +132,17 @@ export function useSessionMove(session: WorkspaceSession) {
 	const newProject = !loading && !project && repo.startsWith("github.com/")
 		? { displayName: sourceRepo.data?.name || repo.split("/").at(-1) || repo, repositoryUrl: `https://${repo}`, defaultBranch }
 		: undefined;
+	// Creating that project needs the org's GitHub App to reach the repository.
+	// Checked before anything is pushed, so the dialog can offer to connect
+	// GitHub instead of failing after the push. A failed read does not block:
+	// Cloud still refuses an ungranted repository when the project is made.
+	const githubRepos = useCloudGitHubAppRepositories(org?.id, signedIn && Boolean(newProject) && !finishing);
+	const githubGranted = githubRepos.isSuccess
+		? githubRepos.data.some((candidate) => repoKey(candidate.htmlUrl || `https://github.com/${candidate.fullName}`) === repo)
+		: undefined;
+	const githubPending = Boolean(newProject) && !finishing && githubRepos.isPending && githubRepos.fetchStatus !== "idle";
+	/** What the person must do before this move can run: sign in, or let Cloud's GitHub App reach the repository. */
+	const access: MoveAccess | undefined = !signedIn ? "sign_in" : newProject && !finishing && githubGranted === false ? "github" : undefined;
 	const harness = cloudHarness(session.provider);
 	const branch = preview.data?.branch ?? "";
 	// Cloud refuses a second live session on a branch, but only after the push.
@@ -144,8 +156,10 @@ export function useSessionMove(session: WorkspaceSession) {
 	const onCloudDefault = Boolean(project && branch && project.defaultBranch === branch);
 	const unavailable = !signedIn
 		? t("move.signedOut")
-		: loading
+		: loading || githubPending
 			? undefined
+			: access === "github"
+				? t("move.githubNeeded", { repo: repo.split("/").slice(1).join("/") })
 			: !project && !newProject
 				? // Without an origin there is no repository to look up; the daemon says why.
 					(!repo && preview.error?.message) || t("move.noCloudProject")
@@ -168,7 +182,7 @@ export function useSessionMove(session: WorkspaceSession) {
 												: undefined;
 	// An empty projectId has the move create newProject.
 	const target: MoveTarget | undefined =
-		org && seeded && (project || newProject || finishing) && !loading && !unavailable
+		org && seeded && (project || newProject || finishing) && !loading && !githubPending && !unavailable
 			? { orgId: org.id, projectId: createdProject.current ?? project?.id ?? "", harness, chat: offering.chatHarnesses.includes(harness) }
 			: undefined;
 	const changes = preview.data?.changes ?? [];
@@ -250,7 +264,7 @@ export function useSessionMove(session: WorkspaceSession) {
 
 
 	return {
-		sourceHost, step, steps, result, error, moving, saved, loading, unavailable, repo, project, newProject, branch,
+		sourceHost, step, steps, result, error, moving, saved, loading: loading || githubPending, unavailable, access, repo, project, newProject, branch,
 		target, changes, withheld, transcript, carriesTranscript, start,
 		/** The Cloud project this move created, once it has. */
 		createdProjectId: () => createdProject.current,
@@ -268,3 +282,6 @@ export function projectField(project: object | undefined, field: "repo" | "name"
 }
 
 export type SessionMove = ReturnType<typeof useSessionMove>;
+
+/** A move's missing prerequisite: a Cloud sign-in, or GitHub access to the repository. */
+export type MoveAccess = "sign_in" | "github";

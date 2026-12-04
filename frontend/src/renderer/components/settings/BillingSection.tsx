@@ -21,6 +21,7 @@ import { useResolvedTheme, useUiStore } from "../../stores/ui-store";
 import { BayerVortex } from "./BayerVortex";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
+import { SettingsUpgradeNudge, useUpgradeNudge } from "../nudges/Nudges";
 
 export { cloudBillingQueryKey };
 
@@ -65,6 +66,8 @@ function BillingSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 	// Until they pick one, and in another org, the cards follow that org's own subscription
 	// (or monthly) while it loads and changes.
 	const [chosen, setChosen] = useState<{ orgId: string; interval: CloudCpBillingInterval } | null>(null);
+	// An org that keeps reaching its limits: the row says why and the next plan's card is Recommended.
+	const upgradeNudge = useUpgradeNudge("settings");
 	// The Upgrade page is the paywall's landing: count each visit once mounted.
 	useEffect(() => {
 		// Where it was opened from: a refusal, a limit notice, the free hour, or the Settings rail.
@@ -182,6 +185,7 @@ function BillingSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 	return (
 		<>
 			<SettingsSection title={title} sectionId="billing" titleHidden={titleHidden}>
+				<SettingsUpgradeNudge shown={upgradeNudge} />
 				{summary.exempt ? <p className="settings-row-bar text-sm text-settings-muted">{t("settings.billing.exempt")}</p> : null}
 				{endsAt ? (
 					<div className="settings-row-bar">
@@ -278,7 +282,7 @@ function BillingSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 						// The org's plan at the period it pays. A plan no longer sold yearly has only its
 						// monthly price to show, so a yearly subscription to it is still current there.
 						const isCurrent = onPlan && (shownInterval === subscribedInterval || !offer.yearly);
-						const recommended = !subscribed && offer.name === RECOMMENDED_PLAN;
+						const recommended = upgradeNudge ? offer.name === upgradeNudge.nudge.next.name : !subscribed && offer.name === RECOMMENDED_PLAN;
 						const busy = pending === `checkout:${offer.name}` || (pending === "portal" && portalFor === offer.name);
 						const openPlanPortal = () => {
 							setPortalFor(offer.name);

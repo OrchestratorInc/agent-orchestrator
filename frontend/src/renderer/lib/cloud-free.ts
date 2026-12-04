@@ -106,7 +106,12 @@ const DEFAULT_FREE_MINUTES = 60;
 // ---------------------------------------------------------------------------
 
 /** GET /public/free-cloud: the deployment offers the free hour, and its length. */
-export type PublicFreeCloudOffer = { enabled: boolean; minutesTotal: number };
+export type PublicFreeCloudOffer = {
+	enabled: boolean;
+	minutesTotal: number;
+	/** The deployment lets a signed-out app show Try Cloud (offering.nudges); absent when it does not. */
+	tryCloud?: boolean;
+};
 
 /** The read gives up after this long: the badge never waits on it, and names Starter meanwhile. */
 export const PUBLIC_FREE_CLOUD_TIMEOUT_MS = 3_000;
@@ -126,11 +131,11 @@ function storage(): Pick<Storage, "getItem" | "setItem"> | undefined {
 
 /** The public read's body, checked; null when malformed. */
 export function publicFreeCloudFromBody(body: unknown): PublicFreeCloudOffer | null {
-	const raw = body as { enabled?: unknown; minutesTotal?: unknown } | null;
+	const raw = body as { enabled?: unknown; minutesTotal?: unknown; tryCloud?: unknown } | null;
 	if (!raw || typeof raw !== "object" || typeof raw.enabled !== "boolean") return null;
 	const minutesTotal = minutes(raw.minutesTotal);
 	if (minutesTotal === undefined) return null;
-	return { enabled: raw.enabled, minutesTotal };
+	return raw.tryCloud === true ? { enabled: raw.enabled, minutesTotal, tryCloud: true } : { enabled: raw.enabled, minutesTotal };
 }
 
 /** Keeps this install's last answer for the control plane at baseUrl. */

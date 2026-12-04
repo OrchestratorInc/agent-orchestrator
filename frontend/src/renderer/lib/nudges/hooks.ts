@@ -1,0 +1,170 @@
+/**
+ * The in-app nudges as each surface reads them: what applies (rules.ts),
+ * whether it may show now (ledger.ts), and the actions that dismiss it or
+ * act on it, each reported (telemetry.ts). One surface owns each nudge, and
+ * the promotional ones step aside while a cloud suggestion is on screen, so
+ * at most one nudge shows at a time.
+ */
+
+import { useEffect, useMemo } from "react";
+import { useCloudBilling } from "../../hooks/useCloudBilling";
+import { useCloudGate } from "../../hooks/useCloudGate";
+import { useCloudProjectsQuery, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
+import { CLOUD_PROJECT_KIND } from "../../types/workspace";
+import { usePublicFreeCloud } from "../cloud-free";
+import { useCloudSession } from "../cloud-session";
+import { useCloudSuggestionsStore } from "../cloud-suggestions/store";
+import { nudgesConfig, type NudgesConfig } from "./config";
+import { mayShow, useNudgeLedger } from "./ledger";
+import { nearLimitNudge, reengageNudge, tryCloudNudge, upgradeNudge, type Nudge } from "./rules";
+import { reportNudgeClicked, reportNudgeDismissed, reportNudgeShown, type NudgeAction, type NudgeSurface } from "./telemetry";
+
+/** An upgrade suggestion dismissed this many times stays quiet until the plan changes. */
+const UPGRADE_NEVER_AFTER = 3;
+
+export interface ShownNudge<N extends Nudge = Nudge> {
+	nudge: N;
+	/** The ledger's key: one per org and nudge instance. */
+	id: string;
+	surface: NudgeSurface;
+	/** Records the action (telemetry) before the caller runs it. */
+	act(action: NudgeAction): void;
+	/** Hides it: for its snooze, or for good. Undefined when it cannot be dismissed (a limit reached). */
+	dismiss?: () => void;
+}
+
+/** The org's nudge settings from its offering; null signed out, while loading, or when the control plane has nudges off. */
+export function useNudgesConfig(): { config: NudgesConfig | null; billing: ReturnType<typeof useCloudBilling> } {
+	const billing = useCloudBilling();
+	const { status } = useCloudSession();
+	const raw = billing.offering.org?.offering?.nudges;
+	const config = useMemo(() => (status === "authenticated" ? nudgesConfig(raw) : null), [raw, status]);
+	return { config, billing };
+}
+
+/** A cloud suggestion (the sidebar, chat or session banner) is on screen: promotional nudges wait. */
+function useSuggestionOnScreen(): boolean {
+	return useCloudSuggestionsStore((state) => state.visible.length > 0);
+}
+
+/** Reports a nudge shown once per showing, when it is actually drawn. */
+export function useReportNudgeShown(shown: ShownNudge | null): void {
+	const id = shown?.id;
+	useEffect(() => {
+		if (!shown || !id) return;
+		if (useNudgeLedger.getState().markShown(id)) reportNudgeShown(shown.nudge, shown.surface);
+		// Only a new instance (id) or surface is a new showing.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [id, shown?.surface]);
+}
+
+function shownNudge<N extends Nudge>(nudge: N, id: string, surface: NudgeSurface, dismiss: ((nudge: N) => void) | undefined): ShownNudge<N> {
+	return {
+		nudge,
+		id,
+		surface,
+		act: (action) => reportNudgeClicked(nudge, surface, action),
+		...(dismiss ? { dismiss: () => dismiss(nudge) } : {}),
+	};
+}
+
+/**
+ * The near-limit warning for a Cloud chat's composer: the org's plan usage
+ * window or week at warnPct, urgentPct, or full. A guest in a shared session
+ * runs on the owner's plan and sees none. Dismissing a warning hides it until
+ * that window resets (a new window is a new instance); a full window cannot
+ * be dismissed while its sessions are paused.
+ */
+export function useNearLimitNudge(surface: NudgeSurface, options: { shared?: boolean; minLevel?: "warn" | "urgent" } = {}): ShownNudge<NonNullable<ReturnType<typeof nearLimitNudge>>> | null {
+	const { config, billing } = useNudgesConfig();
+	const nudge = options.shared ? null : nearLimitNudge(billing.data, config);
+	const id = nudge ? `near_limit:${billing.orgId}:${nudge.key}` : "";
+	const entry = useNudgeLedger((state) => (id ? state.entries[id] : undefined));
+	if (!nudge) return null;
+	if (options.minLevel === "urgent" && nudge.level === "warn") return null;
+	if (nudge.level !== "full" && !mayShow(entry)) return null;
+	return shownNudge(nudge, id, surface, nudge.level === "full" ? undefined : (shown) => {
+		reportNudgeDismissed(shown, surface, "never");
+		useNudgeLedger.getState().dismiss(id);
+	});
+}
+
+/** The next plan for an admin whose org keeps reaching its limits (Usage page, Settings > Plans). */
+export function useUpgradeNudge(surface: NudgeSurface): ShownNudge<NonNullable<ReturnType<typeof upgradeNudge>>> | null {
+	const { config, billing } = useNudgesConfig();
+	const tips = useNudgeLedger((state) => state.tipsEnabled);
+	const suggestionOnScreen = useSuggestionOnScreen();
+	const nudge = upgradeNudge(billing.data, config, billing.offering.canManageBilling);
+	const id = nudge ? `upgrade:${billing.orgId}:${nudge.key}` : "";
+	const entry = useNudgeLedger((state) => (id ? state.entries[id] : undefined));
+	if (!nudge || !config || !tips || suggestionOnScreen || !mayShow(entry)) return null;
+	return shownNudge(nudge, id, surface, (shown) => {
+		const never = (entry?.dismissals ?? 0) + 1 >= UPGRADE_NEVER_AFTER;
+		reportNudgeDismissed(shown, surface, never ? "never" : "snooze");
+		useNudgeLedger.getState().dismiss(id, { snoozeDays: config.upgradeSnoozeDays, neverAfter: UPGRADE_NEVER_AFTER });
+	});
+}
+
+/** The reminder on Home for a paying org whose cloud went quiet. */
+export function useReengageNudge(): ShownNudge<NonNullable<ReturnType<typeof reengageNudge>>> | null {
+	const { config, billing } = useNudgesConfig();
+	const tips = useNudgeLedger((state) => state.tipsEnabled);
+	const suggestionOnScreen = useSuggestionOnScreen();
+	const nudge = reengageNudge(billing.data, config);
+	const id = nudge ? `reengage:${billing.orgId}` : "";
+	const entry = useNudgeLedger((state) => (id ? state.entries[id] : undefined));
+	if (!nudge || !config || !tips || suggestionOnScreen || !mayShow(entry)) return null;
+	return shownNudge(nudge, id, "home", (shown) => {
+		reportNudgeDismissed(shown, "home", "snooze");
+		useNudgeLedger.getState().dismiss(id, { snoozeDays: config.reengageSnoozeDays });
+	});
+}
+
+/** Defaults a signed-out app uses for Try Cloud's caps (it has no offering to read them from). */
+const SIGNED_OUT_TRY_CLOUD = { maxShows: 3, gapDays: 7 };
+
+/**
+ * Try Cloud on New chat for someone who only works locally. Dismissing it is
+ * for good; otherwise it shows at most tryCloudMaxShows times,
+ * tryCloudGapDays apart.
+ */
+export function useTryCloudNudge(): ShownNudge<NonNullable<ReturnType<typeof tryCloudNudge>>> | null {
+	const { config } = useNudgesConfig();
+	const { cloudEnabled } = useCloudGate();
+	const { status } = useCloudSession();
+	const signedIn = status === "authenticated";
+	const publicFree = usePublicFreeCloud();
+	const tips = useNudgeLedger((state) => state.tipsEnabled);
+	const suggestionOnScreen = useSuggestionOnScreen();
+	const entry = useNudgeLedger((state) => state.entries.try_cloud);
+	// Local tasks this install has, archived ones included: Try Cloud waits for a few.
+	const local = useWorkspaceQuery({ includeCloud: false, enabled: cloudEnabled });
+	const cloudProjects = useCloudProjectsQuery({ enabled: cloudEnabled && signedIn });
+	const localTasks = useMemo(
+		() => (local.data ?? []).filter((workspace) => !workspace.hostId && workspace.kind !== CLOUD_PROJECT_KIND)
+			.reduce((sum, workspace) => sum + workspace.sessions.filter((session) => session.kind !== "orchestrator").length, 0),
+		[local.data],
+	);
+	if (status === "loading" || (signedIn && cloudProjects.isPending)) return null;
+	const nudge = tryCloudNudge({
+		cloudEnabled,
+		signedIn,
+		config,
+		publicTryCloud: publicFree.offer?.tryCloud === true,
+		hasCloudProject: (cloudProjects.data?.length ?? 0) > 0,
+		localTasks,
+	});
+	const caps = signedIn && config ? { maxShows: config.tryCloudMaxShows, gapDays: config.tryCloudGapDays } : SIGNED_OUT_TRY_CLOUD;
+	if (!nudge || !tips || suggestionOnScreen || !mayShow(entry, caps)) return null;
+	return shownNudge(nudge, "try_cloud", "new_chat", (shown) => {
+		reportNudgeDismissed(shown, "new_chat", "never");
+		useNudgeLedger.getState().dismiss("try_cloud");
+	});
+}
+
+/** The person's switch for the promotional nudges. */
+export function useNudgeTipsEnabled(): [boolean, (enabled: boolean) => void] {
+	const enabled = useNudgeLedger((state) => state.tipsEnabled);
+	const setEnabled = useNudgeLedger((state) => state.setTipsEnabled);
+	return [enabled, setEnabled];
+}
