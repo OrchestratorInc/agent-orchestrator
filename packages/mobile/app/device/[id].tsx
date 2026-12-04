@@ -96,7 +96,7 @@ function SessionDeviceContent() {
 			{error ? <EmptyState icon="alert-triangle" title="Couldn't load the device" message={error} /> : <ActivityIndicator color={t.accent} />}
 		</View>;
 	}
-	if (!lease) return <DevicePicker config={config} sessionID={sessionID} onOpened={(opened) => setHeld({ lease: opened, leases: [opened] })} />;
+	if (!lease) return <DevicePicker config={config} sessionID={sessionID} onOpened={(opened) => setHeld((current) => withOpenedLease(current, opened))} />;
 	return <DeviceLive
 		key={lease.device.platform}
 		config={config}
