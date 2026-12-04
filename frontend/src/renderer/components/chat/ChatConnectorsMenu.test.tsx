@@ -194,6 +194,22 @@ describe("ChatConnectorsMenu", () => {
 		expect(signedIn).not.toHaveBeenCalled();
 	});
 
+	it("leaves a server that signs in elsewhere without a sign-in button", async () => {
+		vi.spyOn(apiClient, "GET").mockResolvedValue({ data: { connectors: [] } } as never);
+		const user = userEvent.setup();
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(
+			<QueryClientProvider client={client}>
+				<ChatConnectorsMenu sessionId="mer-1" agentName="Claude Code" servers={[{ name: "claude.ai Slack", status: "needs-auth", failureReason: "signInElsewhere" }]} ownSignIn />
+			</QueryClientProvider>,
+		);
+		const trigger = await screen.findByRole("button", { name: "1 connector in this chat" });
+		expect(trigger.querySelector("svg")).not.toHaveClass("text-warning");
+		await user.click(trigger);
+		expect(screen.getByText("Needs sign-in")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Sign in to claude.ai Slack" })).not.toBeInTheDocument();
+	});
+
 	it("finishes a sign-in to one of Codex's own servers from a pasted address", async () => {
 		const post = vi.fn(async (path: string) => (path.endsWith("/finish") ? { data: undefined } : { data: { authorizationUrl: "https://tracker.example/authorize" } }));
 		const remote = { GET: vi.fn(async () => ({ data: { connectors: [] } })), POST: post };

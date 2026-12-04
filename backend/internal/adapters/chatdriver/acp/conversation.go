@@ -257,6 +257,7 @@ type conversation struct {
 	backgroundTasks              func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId) ([]ports.ChatBackgroundTask, error)
 	stopBackgroundTask           func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId, string) error
 	backgroundTaskOutput         func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId, string) (ports.ChatBackgroundTaskOutput, error)
+	mcpSignIn                    func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId, string) (string, error)
 	historyNotice                func(string) bool
 	hideCommand                  func(acpsdk.AvailableCommand) bool
 	// compactionMessage: see Config.CompactionMessage.

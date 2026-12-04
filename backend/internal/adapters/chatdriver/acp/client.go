@@ -645,6 +645,8 @@ func (c *conversation) handleNotification(method string, params json.RawMessage)
 		_, err = c.HandleExtensionMethod(context.Background(), method, params)
 	case claudeSDKMessageMethod:
 		err = c.handleClaudeSDKMessage(params)
+	case claudeMCPServersMethod:
+		err = c.handleClaudeMCPServers(params)
 	case openCodeChildUpdateMethod:
 		err = c.handleOpenCodeChildUpdate(params)
 	default:
@@ -689,7 +691,7 @@ func (c *conversation) reportClaudeToolServers(reported []claudeToolServer) {
 	var changed []ports.ChatMCPServer
 	for _, name := range order {
 		if before[name] != now[name] {
-			changed = append(changed, ports.ChatMCPServer{Name: name, Status: now[name]})
+			changed = append(changed, claudeToolServerReport(name, now[name]))
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(before)) {
@@ -700,6 +702,37 @@ func (c *conversation) reportClaudeToolServers(reported []claudeToolServer) {
 	if len(changed) > 0 {
 		c.emit(ports.ChatEvent{Kind: ports.ChatEventMCPServers, MCPServers: changed})
 	}
+}
+
+const (
+	claudeMCPServersMethod = "_ao/session/mcp_servers"
+	claudeAIServerPrefix   = "claude.ai "
+	mcpSignInElsewhere     = "signInElsewhere"
+)
+
+func claudeToolServerReport(name, status string) ports.ChatMCPServer {
+	report := ports.ChatMCPServer{Name: name, Status: status}
+	if status == "needs-auth" && strings.HasPrefix(name, claudeAIServerPrefix) {
+		report.FailureReason = mcpSignInElsewhere
+	}
+	return report
+}
+
+func (c *conversation) handleClaudeMCPServers(params json.RawMessage) error {
+	var payload struct {
+		SessionID  string             `json:"sessionId"`
+		MCPServers []claudeToolServer `json:"mcp_servers"`
+	}
+	if err := json.Unmarshal(params, &payload); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	sessionID := c.sessionID
+	c.mu.Unlock()
+	if sessionID != "" && payload.SessionID == sessionID {
+		c.reportClaudeToolServers(payload.MCPServers)
+	}
+	return nil
 }
 
 // claudeSDKMessageMethod carries the raw Claude Agent SDK messages a session

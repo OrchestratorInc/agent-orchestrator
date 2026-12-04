@@ -31,6 +31,8 @@ const stateKeys = {
 	added: "chat.connectors.added",
 } as const;
 
+const canSignInOwn = (server: McpServer) => server.status === "needs-auth" && server.failureReason !== "signInElsewhere";
+
 const ORCHESTRATOR_SERVERS: ReadonlySet<string> = new Set(["ao"]);
 
 function GroupLabel({ text, count }: { text: string; count: number }) {
@@ -84,7 +86,7 @@ export function ChatConnectorsMenu({ sessionId, hostId, agentName, servers, ownS
 	if (total === 0) return null;
 	const reported = new Map(servers.map((server) => [server.name, server]));
 	const rows = connectors.map((connector) => ({ connector, report: reported.get(connector.key), state: connectorRowState(connector, reported.get(connector.key)) }));
-	const attention = rows.some((row) => row.state === "needsSignIn" || row.state === "failed") || (Boolean(ownSignIn) && own.some((server) => server.status === "needs-auth"));
+	const attention = rows.some((row) => row.state === "needsSignIn" || row.state === "failed") || (Boolean(ownSignIn) && own.some(canSignInOwn));
 	const ownRefusal = (name: string) => {
 		const row = reported.get(name);
 		return row?.failureReason === "signInFailed" ? row.error : undefined;
@@ -150,7 +152,7 @@ export function ChatConnectorsMenu({ sessionId, hostId, agentName, servers, ownS
 								{own.map((server) => (
 									<div key={server.name} role="listitem" className="flex items-start justify-between gap-3 px-2 py-1.5">
 										<span className="min-w-0 truncate text-foreground">{server.name}</span>
-										{ownSignIn && server.status === "needs-auth" ? (
+										{ownSignIn && canSignInOwn(server) ? (
 											<Button
 												type="button"
 												variant="secondary"

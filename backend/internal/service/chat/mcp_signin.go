@@ -15,7 +15,7 @@ import (
 )
 
 // ErrMCPSignInUnsupported reports a driver whose provider cannot sign in to its own tool servers.
-var ErrMCPSignInUnsupported = errors.New("chat driver cannot sign in to MCP servers")
+var ErrMCPSignInUnsupported = ports.ErrMCPSignInUnsupported
 
 // ErrMCPSignInAddress reports an address that is not the return page of the session's open sign-in.
 var ErrMCPSignInAddress = errors.New("address is not the return page of this sign-in")

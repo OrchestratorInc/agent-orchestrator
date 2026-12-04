@@ -71,7 +71,7 @@ func TestClaudeStartMessageReportsItsToolServers(t *testing.T) {
 		}
 	}
 	event := <-conv.events
-	want := []ports.ChatMCPServer{{Name: "ao", Status: "ready"}, {Name: "linear", Status: "starting"}, {Name: "claude.ai Notion", Status: "needs-auth"}, {Name: "plugin:docs:docs", Status: "failed"}}
+	want := []ports.ChatMCPServer{{Name: "ao", Status: "ready"}, {Name: "linear", Status: "starting"}, {Name: "claude.ai Notion", Status: "needs-auth", FailureReason: "signInElsewhere"}, {Name: "plugin:docs:docs", Status: "failed"}}
 	if event.Kind != ports.ChatEventMCPServers || len(event.MCPServers) != len(want) {
 		t.Fatalf("event = %+v", event)
 	}
@@ -100,5 +100,33 @@ func TestClaudeStartMessageReportsItsToolServers(t *testing.T) {
 	conv.handleNotification(claudeSDKMessageMethod, []byte(`{"sessionId":"claude-session","message":{"type":"system","subtype":"init","mcp_servers":[{"name":"claude_agent_acp","status":"connected"}]}}`))
 	if event := <-conv.events; len(event.MCPServers) != 2 || event.MCPServers[0].Status != "disabled" || event.MCPServers[1].Status != "disabled" {
 		t.Fatalf("an empty list = %+v", event)
+	}
+}
+
+func TestClaudeSignedInServerIsReported(t *testing.T) {
+	conv := &conversation{
+		log:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+		sessionID: "claude-session",
+		events:    make(chan ports.ChatEvent, 8),
+	}
+	conv.handleNotification(claudeSDKMessageMethod, []byte(`{"sessionId":"claude-session","message":{"type":"system","subtype":"init","mcp_servers":[{"name":"tracker","status":"needs-auth"}]}}`))
+	if event := <-conv.events; event.MCPServers[0] != (ports.ChatMCPServer{Name: "tracker", Status: "needs-auth"}) {
+		t.Fatalf("before sign-in = %+v", event)
+	}
+	for _, params := range []string{
+		`{"sessionId":"other-session","mcp_servers":[{"name":"tracker","status":"connected"}]}`,
+		`{"sessionId":"claude-session","mcp_servers":[{"name":"tracker","status":"connected"}]}`,
+	} {
+		if !conv.handleNotification(claudeMCPServersMethod, []byte(params)) {
+			t.Fatalf("%s was not handled", claudeMCPServersMethod)
+		}
+	}
+	if event := <-conv.events; len(event.MCPServers) != 1 || event.MCPServers[0] != (ports.ChatMCPServer{Name: "tracker", Status: "ready"}) {
+		t.Fatalf("after sign-in = %+v", event)
+	}
+	select {
+	case extra := <-conv.events:
+		t.Fatalf("another session's list was reported: %+v", extra)
+	default:
 	}
 }
