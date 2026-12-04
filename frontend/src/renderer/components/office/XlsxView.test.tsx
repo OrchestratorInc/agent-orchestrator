@@ -109,6 +109,15 @@ describe("XlsxView", () => {
 		expect(await screen.findByText("Showing the first 1 cells of this sheet.")).toBeInTheDocument();
 		fireEvent.click(screen.getByRole("tab", { name: "Empty" }));
 		expect(screen.queryByText("Showing the first 1 cells of this sheet.")).not.toBeInTheDocument();
+		expect(screen.getByText("This file has no rows.")).toBeInTheDocument();
+	});
+
+	it("says a sheet left no room was not read, not that it is empty", async () => {
+		vi.mocked(readXlsxInWorker).mockResolvedValue({ sheets: [sheet("Late", [], { truncated: true })], styles: [] });
+		render(<XlsxView bytes={bytes} onError={vi.fn()} onShown={vi.fn()} path="book.xlsx" />);
+		expect(await screen.findByText("This workbook is too large to show this sheet too. Open it in Excel to see it.")).toBeInTheDocument();
+		expect(screen.queryByText(/Showing the first/)).not.toBeInTheDocument();
+		expect(screen.queryByText("This file has no rows.")).not.toBeInTheDocument();
 	});
 
 	it("reports a workbook that cannot be read", async () => {

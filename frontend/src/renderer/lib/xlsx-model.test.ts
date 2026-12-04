@@ -140,6 +140,25 @@ describe("readXlsx", () => {
 		expect(second.cells).toEqual([]);
 	});
 
+	it("gives the room to the sheets in tab order, however the archive stores them", async () => {
+		const { sheets: [first, second] } = await read((workbook) => {
+			for (const name of ["First", "Second"]) {
+				const sheet = workbook.addWorksheet(name);
+				for (let row = 1; row <= 200; row += 1) sheet.getCell(row, 1).value = row;
+			}
+		}, {
+			maxSheetXml: 12_000,
+			patch: async (zip) => {
+				// Store the first tab's sheet last.
+				const sheet = await zip.file("xl/worksheets/sheet1.xml")!.async("string");
+				zip.remove("xl/worksheets/sheet1.xml");
+				zip.file("xl/worksheets/sheet1.xml", sheet);
+			},
+		});
+		expect(first.cells.length).toBeGreaterThan(second.cells.length);
+		expect(first.cells[0].text).toBe("1");
+	});
+
 	it("reads a workbook within the room whole", async () => {
 		const { sheets: [sheet] } = await read((workbook) => {
 			const only = workbook.addWorksheet("S");

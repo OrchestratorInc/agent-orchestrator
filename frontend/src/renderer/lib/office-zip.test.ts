@@ -190,6 +190,16 @@ describe("cutWordDocument", () => {
 		const xml = document(paragraph("x".repeat(1_000))).replaceAll("w:", "x:");
 		expect(cutWordDocument(xml, 300)).toBe(document("").replaceAll("w:", "x:"));
 	});
+
+	it("keeps page settings with a tracked change whole, and only the body's own", () => {
+		const tracked = '<w:sectPr><w:pgSz w:w="12240"/><w:sectPrChange w:id="1"><w:sectPr><w:pgSz w:w="11906"/></w:sectPr></w:sectPrChange></w:sectPr>';
+		const body = (blocks: string) => `<w:document xmlns:w="w"><w:body>${blocks}${tracked}</w:body></w:document>`;
+		const xml = body(paragraph("first") + paragraph("x".repeat(1_000)));
+		expect(cutWordDocument(xml, xml.length - 500)).toBe(body(paragraph("first")));
+		// Settings inside the last paragraph belong to it, so none are kept apart from it.
+		const inner = `<w:document xmlns:w="w"><w:body>${paragraph("first")}<w:p><w:pPr>${settings}</w:pPr>${"x".repeat(1_000)}</w:p></w:body></w:document>`;
+		expect(cutWordDocument(inner, inner.length - 500)).toBe(`<w:document xmlns:w="w"><w:body>${paragraph("first")}</w:body></w:document>`);
+	});
 });
 
 describe("prepareOffice", () => {

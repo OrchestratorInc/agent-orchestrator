@@ -3037,6 +3037,7 @@
 	"files.office.sheets": "Feuilles Excel",
 	"files.office.tooLarge": "Ce fichier est trop volumineux pour l'aperçu.",
 	"files.office.cutDocument": "Affichage du début de ce document. Ouvrez-le dans Word pour le voir en entier.",
+	"files.office.sheetNotRead": "Ce classeur est trop volumineux pour afficher aussi cette feuille. Ouvrez-le dans Excel pour la voir.",
 	"files.office.truncated": "Affichage des {{cells}} premières cellules de cette feuille.",
 	"files.explorer.backToTree": "Back to file tree",
 	"files.section.committed": "Validés",

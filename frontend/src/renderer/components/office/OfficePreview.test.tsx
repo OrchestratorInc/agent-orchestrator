@@ -1,4 +1,6 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render as renderView, screen, waitFor } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { aoBridge } from "../../lib/bridge";
 import { OfficeChunkError } from "../../lib/office-chunk";
@@ -6,6 +8,9 @@ import { MAX_OFFICE_BYTES } from "../../lib/office-files";
 import { checkOfficeZip, OfficeTooLargeError, prepareOffice } from "../../lib/office-zip";
 import { captureRendererException } from "../../lib/telemetry";
 import { OfficePreview } from "./OfficePreview";
+
+// The Open in default app button reports through a query mutation.
+const render = (view: ReactElement) => renderView(view, { wrapper: ({ children }) => <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider> });
 
 vi.mock("../../lib/api-client", () => ({ getApiBaseUrl: () => "http://127.0.0.1:3001" }));
 vi.mock("../../lib/office-zip", async (original) => ({ ...await original<typeof import("../../lib/office-zip")>(), checkOfficeZip: vi.fn(async () => ({ oversized: [], xml: 0 })), prepareOffice: vi.fn(async (bytes: Uint8Array) => ({ bytes, cut: false })) }));

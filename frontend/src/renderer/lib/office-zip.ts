@@ -223,26 +223,39 @@ export function cutWordDocument(xml: string, room: number): string | undefined {
 	const start = open.index + open[0].length;
 	const close = xml.lastIndexOf(`</${prefix}body>`);
 	if (close < start) return undefined;
-	// The section settings that close the body: page size and margins.
-	const settingsAt = xml.lastIndexOf(`<${prefix}sectPr`, close);
-	const settingsEnd = `</${prefix}sectPr>`;
-	const settings = settingsAt > start && xml.slice(settingsAt, close).trimEnd().endsWith(settingsEnd) ? xml.slice(settingsAt, close) : "";
-	const end = settings ? settingsAt : close;
+	const tag = /<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!\[CDATA\[[\s\S]*?\]\]>|<(\/?)([^\s<>/!?]+)(?:\s[^<>]*?)?(\/?)>/g;
+	// The body's own blocks, each ended at depth 0, in order until `until`,
+	// stopping at the first that would end past it or at a stray closing tag.
+	const blocks = function* (until: number): Generator<{ at: number; end: number; name: string }> {
+		tag.lastIndex = start;
+		let depth = 0;
+		let at = start;
+		let name = "";
+		for (let match = tag.exec(xml); match && match.index < until; match = tag.exec(xml)) {
+			const end = match.index + match[0].length;
+			if (end > until) return;
+			if (match[1] === undefined) continue;
+			if (depth === 0) {
+				at = match.index;
+				name = match[2];
+			}
+			if (match[1] === "/") depth -= 1;
+			else if (match[3] !== "/") depth += 1;
+			if (depth < 0) return;
+			if (depth === 0) yield { at, end, name };
+		}
+	};
+	// The section settings that close the body: page size and margins. Only the
+	// body's own last block counts, not one nested in it, such as the earlier
+	// settings a tracked change keeps inside them.
+	let last: { at: number; end: number; name: string } | undefined;
+	for (const block of blocks(close)) last = block;
+	const settings = last && last.name === `${prefix}sectPr` && xml.slice(last.end, close).trim() === "" ? xml.slice(last.at, close) : "";
+	const end = settings && last ? last.at : close;
 	const limit = Math.min(end, room - (xml.length - close) - settings.length);
 	// The last place, up to the limit, between two of the body's own blocks.
-	const tag = /<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!\[CDATA\[[\s\S]*?\]\]>|<(\/?)[^\s<>/!?]+(?:\s[^<>]*?)?(\/?)>/g;
-	tag.lastIndex = start;
-	let depth = 0;
 	let boundary = start;
-	for (let match = tag.exec(xml); match && match.index < limit; match = tag.exec(xml)) {
-		const after = match.index + match[0].length;
-		if (after > limit) break;
-		if (match[1] === undefined) continue;
-		if (match[1] === "/") depth -= 1;
-		else if (match[2] !== "/") depth += 1;
-		if (depth === 0) boundary = after;
-		if (depth < 0) break;
-	}
+	for (const block of blocks(limit)) boundary = block.end;
 	return xml.slice(0, boundary) + settings + xml.slice(close);
 }
 

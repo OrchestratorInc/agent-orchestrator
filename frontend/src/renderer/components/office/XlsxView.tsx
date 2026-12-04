@@ -72,9 +72,9 @@ export function XlsxView({ bytes, onError, onShown, path }: {
 	const sheet = workbook.sheets[index];
 	return (
 		<div className="flex h-full min-h-0 flex-col" data-testid="xlsx-view">
-			{!sheet || sheet.cells.length === 0 ? <div className="min-h-0 flex-1"><PanelMessage>{t("files.emptyTable")}</PanelMessage></div>
+			{!sheet || sheet.cells.length === 0 ? <div className="min-h-0 flex-1"><PanelMessage>{t(sheet?.truncated ? "files.office.sheetNotRead" : "files.emptyTable")}</PanelMessage></div>
 				: <SheetGrid key={index} label={`${path} ${sheet.name}`} sheet={sheet} styles={workbook.styles} />}
-			{sheet?.truncated ? <p className="shrink-0 border-t border-border px-3 py-1.5 text-caption text-muted-foreground" role="status">{t("files.office.truncated", { cells: sheet.cells.length.toLocaleString() })}</p> : null}
+			{sheet?.truncated && sheet.cells.length > 0 ? <p className="shrink-0 border-t border-border px-3 py-1.5 text-caption text-muted-foreground" role="status">{t("files.office.truncated", { cells: sheet.cells.length.toLocaleString() })}</p> : null}
 			{workbook.sheets.length > 1 ? (
 				<div aria-label={t("files.office.sheets")} className="flex shrink-0 gap-1 overflow-x-auto border-t border-border bg-background px-2 py-1" role="tablist">
 					{workbook.sheets.map((entry, at) => (

@@ -3503,6 +3503,7 @@
 	"files.office.sheets": "Excel sayfaları",
 	"files.office.tooLarge": "Bu dosya önizleme için çok büyük.",
 	"files.office.cutDocument": "Bu belgenin başı gösteriliyor. Tamamını görmek için Word'de açın.",
+	"files.office.sheetNotRead": "Bu çalışma kitabı, bu sayfayı da göstermek için çok büyük. Görmek için Excel'de açın.",
 	"files.office.truncated": "Bu sayfanın ilk {{cells}} hücresi gösteriliyor.",
 	"files.explorer.backToTree": "Dosya ağacına dön",
 	"files.section.committed": "Commit'lenenler",

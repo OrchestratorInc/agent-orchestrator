@@ -19,10 +19,9 @@ import { AO_PIERRE_SURFACE_CSS, PIERRE_HIGHLIGHTER } from "./diffs/pierreTheme";
 import { SelectionAskButton } from "./diffs/SelectionAskButton";
 import { codeReference, useCodeSelection } from "./diffs/useCodeSelection";
 import { usePersistentGutterUtility } from "./diffs/usePersistentGutterUtility";
-import { useOpenSessionArtifacts } from "../hooks/useEditorHandoff";
+import { useOpenArtifactInDefaultApp, useOpenSessionArtifacts } from "../hooks/useEditorHandoff";
 import { fileManagerName } from "./ArtifactActionsMenu";
 import { Button } from "./ui/button";
-import { aoBridge } from "../lib/bridge";
 import { isOfficeArtifactPath } from "../../shared/editor-handoff";
 
 /** How long a revealed line stays marked, matching the chat and settings focus highlights. */
@@ -235,29 +234,21 @@ export function ReadOnlyFileView({
 	);
 }
 
-/** An unsupported artifact still has a useful destination on its owning machine. */
 /** Opens a local Word, Excel or PowerPoint artifact in the system's app for it. */
 export function OpenInDefaultAppButton({ path, sessionId }: { path: string; sessionId: string }) {
 	const { t } = useTranslation();
-	const [pending, setPending] = useState(false);
-	const [error, setError] = useState<string>();
-	const open = () => {
-		setPending(true);
-		setError(undefined);
-		aoBridge.editorHandoff.openArtifactInDefaultApp({ sessionId, path })
-			.catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)))
-			.finally(() => setPending(false));
-	};
+	const open = useOpenArtifactInDefaultApp();
 	return (
 		<div className="flex flex-col items-center gap-2">
-			<Button size="sm" variant="secondary" disabled={pending} onClick={open}>
+			<Button size="sm" variant="secondary" disabled={open.isPending} onClick={() => open.mutate({ sessionId, path })}>
 				{t("artifacts.openInDefaultApp")}
 			</Button>
-			{error ? <p role="alert" className="text-destructive">{error}</p> : null}
+			{open.error ? <p role="alert" className="text-destructive">{open.error.message}</p> : null}
 		</div>
 	);
 }
 
+/** An unsupported artifact still has a useful destination on its owning machine. */
 export function BinaryArtifactPreview({ path, sessionId, local }: { path: string; sessionId: string; local: boolean }) {
 	const { t } = useTranslation();
 	const open = useOpenSessionArtifacts();

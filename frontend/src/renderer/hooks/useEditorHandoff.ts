@@ -242,3 +242,16 @@ export function useOpenArtifactInBrowser() {
 		},
 	});
 }
+
+/** Opens a local Word, Excel or PowerPoint artifact in the system's app for it. */
+export function useOpenArtifactInDefaultApp() {
+	return useMutation({
+		mutationFn: async (input: OpenArtifactInBrowserInput) => {
+			try {
+				await aoBridge.editorHandoff.openArtifactInDefaultApp(input);
+			} catch (error) {
+				throw new Error(editorHandoffErrorMessage(error) ?? String(error));
+			}
+		},
+	});
+}

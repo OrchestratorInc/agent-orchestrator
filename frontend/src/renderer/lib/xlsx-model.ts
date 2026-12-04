@@ -24,7 +24,7 @@ const MAX_CELL_TEXT = 32_767;
  */
 export const MAX_WORKBOOK_TEXT = 16 * 1024 * 1024;
 /**
- * The most row XML exceljs is given, across the sheets in order. exceljs
+ * The most row XML exceljs is given, across the sheets in tab order. exceljs
  * builds every cell before any is drawn: 40 MiB of it took 825 MB and 80 MiB
  * 1.4 GB. A workbook with more shows its first rows, as Excel would open them.
  */
@@ -325,8 +325,13 @@ export async function readXlsx(bytes: Uint8Array, maxCells = MAX_SHEET_CELLS, ma
 	// Sheets whose rows were cut to fit the room left.
 	const cut = new Set<string>();
 	let sheetRoom = maxSheetXml;
+	const sheetParts: string[] = [];
 	for (const name of Object.keys(source.files)) {
 		if (!KEPT_PARTS.test(name)) continue;
+		if (name.startsWith("xl/worksheets/")) {
+			sheetParts.push(name);
+			continue;
+		}
 		let xml = await source.files[name].async("string");
 		if (name === "xl/workbook.xml") {
 			const prefix = RELATIONSHIPS_PREFIX.exec(xml)?.[1] ?? "r";
@@ -346,16 +351,25 @@ export async function readXlsx(bytes: Uint8Array, maxCells = MAX_SHEET_CELLS, ma
 			if (theme.length === 0) theme = parseTheme(xml);
 			continue;
 		}
-		if (name.startsWith("xl/worksheets/")) {
-			checkPlaces(xml);
-			parts.set(name, { columns: parseColumns(xml), merges: parseMerges(xml) });
-			const shorter = cutSheet(xml, Math.max(0, sheetRoom));
-			if (shorter !== undefined) {
-				xml = shorter;
-				cut.add(name);
-			}
-			sheetRoom -= xml.length;
+		kept.file(name, xml);
+	}
+	// The room goes to the sheets in tab order, whatever order the archive
+	// stores them in; a part no tab names comes last.
+	const tabs = [...(await sheetTargets(kept)).values()];
+	const order = (name: string) => {
+		const at = tabs.indexOf(name);
+		return at < 0 ? tabs.length : at;
+	};
+	for (const name of sheetParts.sort((a, b) => order(a) - order(b))) {
+		let xml = await source.files[name].async("string");
+		checkPlaces(xml);
+		parts.set(name, { columns: parseColumns(xml), merges: parseMerges(xml) });
+		const shorter = cutSheet(xml, Math.max(0, sheetRoom));
+		if (shorter !== undefined) {
+			xml = shorter;
+			cut.add(name);
 		}
+		sheetRoom -= xml.length;
 		kept.file(name, xml);
 	}
 	const workbook = new ExcelJS.Workbook();

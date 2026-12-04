@@ -3567,6 +3567,7 @@
 	"files.office.sheets": "Листы Excel",
 	"files.office.tooLarge": "Этот файл слишком большой для предварительного просмотра.",
 	"files.office.cutDocument": "Показано начало документа. Откройте его в Word, чтобы увидеть целиком.",
+	"files.office.sheetNotRead": "Книга слишком велика, чтобы показать и этот лист. Откройте её в Excel, чтобы увидеть его.",
 	"files.office.truncated": "Показаны первые ячейки этого листа ({{cells}}).",
 	"files.explorer.backToTree": "Назад к дереву файлов",
 	"files.section.committed": "Закоммичено",
