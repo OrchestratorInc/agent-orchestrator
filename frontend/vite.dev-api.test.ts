@@ -36,11 +36,11 @@ function scratchRoot(): string {
 	return root;
 }
 
-async function devServer(env: NodeJS.ProcessEnv): Promise<string> {
+async function devServer(env: NodeJS.ProcessEnv, mode = "development"): Promise<string> {
 	const devApi = devApiProxy(env);
 	const server = await createServer({
 		configFile: false,
-		mode: "development",
+		mode,
 		root: scratchRoot(),
 		logLevel: "silent",
 		optimizeDeps: { noDiscovery: true, include: [] },
@@ -107,6 +107,15 @@ describe("renderer dev server /api and /mux", () => {
 			expect(await res.text()).toBe("");
 		}
 		expect((await fetch(`${base}/`)).status).toBe(200);
+	});
+
+	// `dev:web -- --mode test` must not fall through to the SPA's index.html.
+	it("still answers 502 when Vite runs in test mode", async () => {
+		const base = await devServer({}, "test");
+
+		const res = await fetch(`${base}/api/v1/settings`, { headers: { Accept: "*/*" } });
+		expect(res.status).toBe(502);
+		expect(await res.text()).toBe("");
 	});
 
 	it("drops terminal websocket upgrades instead of leaving them open", async () => {

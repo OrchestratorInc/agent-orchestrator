@@ -37,10 +37,14 @@ type RendererServer = {
 };
 
 function refuse(server: RendererServer) {
-	server.config.logger.warn(
-		"AO_DEV_API_TARGET is not set: /api and /mux answer 502 instead of reaching a daemon. " +
-			"Set AO_DEV_API_TARGET=http://127.0.0.1:<port> to use one.",
-	);
+	// Vitest loads this config too and serves no renderer, so the warning would
+	// only be noise in every test run.
+	if (!process.env.VITEST) {
+		server.config.logger.warn(
+			"AO_DEV_API_TARGET is not set: /api and /mux answer 502 instead of reaching a daemon. " +
+				"Set AO_DEV_API_TARGET=http://127.0.0.1:<port> to use one.",
+		);
+	}
 	server.middlewares.use((req, res, next) => {
 		if (!isDevApiPath(req.url)) return next();
 		res.writeHead(502, { "Content-Type": "text/plain" }).end();
@@ -52,8 +56,6 @@ function refuse(server: RendererServer) {
 
 const refuseDevApiWithoutTarget: Plugin = {
 	name: "ao-dev-api-without-target",
-	// Vitest loads this config too and serves no renderer.
-	apply: (_config, { mode }) => mode !== "test",
 	configureServer: refuse,
 	configurePreviewServer: refuse,
 };
