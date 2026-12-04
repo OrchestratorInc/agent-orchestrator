@@ -183,7 +183,8 @@ describe("describeCommandStep", () => {
 		expect(done("npm test &> out.log")).toBe("Ran tests");
 		expect(done("cd $(git rev-parse --show-toplevel) && npm test")).toBe("Ran tests");
 		expect(done("FOO=$(date) npm test")).toBe("Ran tests");
-		expect(done("rm -rf $(find . -name x)")).toBe("Deleted $(find . -name x)");
+		// One word, so one item; unexpanded, so it is not named.
+		expect(done("rm -rf $(find . -name x)")).toBe("Deleted");
 	});
 
 	it("names scripts, tests, installs and builds", () => {
