@@ -529,13 +529,12 @@ func TestList_QueryEncoding(t *testing.T) {
 func TestList_LabelNamedLikeASelectorIsMatchedLiterally(t *testing.T) {
 	f := newFakeGL(t)
 	f.on("GET", "/projects/o/r/issues", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Has("labels") {
-			t.Errorf("labels query = %q, want none: GitLab reads None as \"no labels\"", r.URL.Query().Get("labels"))
+		if got := r.URL.Query().Get("labels"); got != "Any" {
+			t.Errorf("labels query = %q, want Any: GitLab reads None as \"no labels\"", got)
 		}
 		_, _ = w.Write([]byte(`[
 			{"iid":1,"title":"tagged","state":"opened","labels":["bug","None"]},
-			{"iid":2,"title":"other label","state":"opened","labels":["bug"]},
-			{"iid":3,"title":"unlabelled","state":"opened"}
+			{"iid":2,"title":"other label","state":"opened","labels":["bug"]}
 		]`))
 	})
 	tr := newTrackerForTest(t, f)

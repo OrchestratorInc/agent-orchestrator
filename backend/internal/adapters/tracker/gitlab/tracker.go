@@ -299,7 +299,10 @@ func (t *Tracker) List(ctx context.Context, repo domain.TrackerRepo, filter doma
 		q.Set("state", "all")
 	}
 	matchLabelsHere := slices.ContainsFunc(filter.Labels, isGitLabLabelSelector)
-	if len(filter.Labels) > 0 && !matchLabelsHere {
+	switch {
+	case matchLabelsHere:
+		q.Set("labels", "Any")
+	case len(filter.Labels) > 0:
 		q.Set("labels", strings.Join(filter.Labels, ","))
 	}
 	if filter.Assignee != "" {
