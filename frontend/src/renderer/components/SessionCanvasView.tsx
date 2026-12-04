@@ -373,13 +373,13 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 				for (let saved = ownSaves.current.get(`${next.frameId}:${base}`); saved !== undefined; saved = ownSaves.current.get(`${next.frameId}:${base}`)) base = saved;
 				if (page.revision !== base) {
 					setDesignError(t("canvas.design.errorChanged"));
-					void restoreFrame(next.frameId, page.html);
+					await restoreFrame(next.frameId, page.html);
 					return;
 				}
 				const result = applyDesignEdit(page.html, next.edit);
 				if ("error" in result) {
 					setDesignError(t(result.error === "markup" ? "canvas.design.errorMarkup" : "canvas.design.errorMissing"));
-					void restoreFrame(next.frameId, page.html);
+					await restoreFrame(next.frameId, page.html);
 					return;
 				}
 				keepMarks.current.add(next.frameId);
@@ -393,8 +393,12 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 				setDesignError(null);
 			} catch (cause) {
 				keepMarks.current.delete(next.frameId);
-				setDesignError(t(apiErrorCode(cause instanceof Error ? cause.cause : cause) === "CANVAS_FRAME_CHANGED" ? "canvas.design.errorChanged" : "canvas.design.errorSave"));
-				void restoreFrame(next.frameId, page?.html);
+				const changed = apiErrorCode(cause instanceof Error ? cause.cause : cause) === "CANVAS_FRAME_CHANGED";
+				setDesignError(t(changed ? "canvas.design.errorChanged" : "canvas.design.errorSave"));
+				// A refused save means the page was rewritten after it was read:
+				// the frame goes back to what is saved now, read again. Recovery
+				// runs in the save queue, so the next save waits for it.
+				await restoreFrame(next.frameId, changed ? undefined : page?.html);
 			}
 		});
 	}, [queryClient, restoreFrame, sessionId, t]);

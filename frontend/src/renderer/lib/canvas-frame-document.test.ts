@@ -50,6 +50,19 @@ describe("buildFrameDocument", () => {
 		expect(a.root.querySelector("style")!.textContent).toContain(`h1{font:700 20px "${family(a.fontFaces)}", serif}`);
 		expect(a.root.querySelector("p")!.getAttribute("style")).toBe(`font-family: "${family(a.fontFaces)}"`);
 	});
+
+	it("renames only whole families, on the root too", () => {
+		const { root, fontFaces } = buildFrameDocument(
+			`<html style="font-family:Inter"><head><style>@font-face{font-family:Inter;src:url(https://example.com/i.woff2)}` +
+				` h1{font-family:Inter Display, 'Inter', sans-serif} h2{font:italic 700 20px/1.2 Inter,serif !important}</style></head><body></body></html>`,
+			BASE,
+		);
+		const name = /font-family:"([^"]+)"/.exec(fontFaces[0]!)![1]!;
+		const css = root.querySelector("style")!.textContent!;
+		expect(css).toContain(`h1{font-family:Inter Display, "${name}", sans-serif}`);
+		expect(css).toContain(`h2{font:italic 700 20px/1.2 "${name}",serif !important}`);
+		expect(root.getAttribute("style")).toBe(`font-family:"${name}"`);
+	});
 });
 
 describe("frameCss", () => {

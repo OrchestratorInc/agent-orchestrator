@@ -139,7 +139,7 @@ import {
 import { attachmentPreviewKind, attachmentURL, IMAGE_ATTACHMENT_PATH, isInlineImagePath, proseBesideImages, removeInlineImagePath, withAttachmentReferences } from "./messageAttachments";
 import { CanvasCommentTile, ComposerAttachmentTile, ComposerPendingTile } from "./ComposerAttachmentTile";
 import { canvasCommentTile, formatCanvasCommentsWithMessage } from "../../lib/canvas-comments";
-import { markCanvasCommentsSent, resolveCanvasComments, sessionCanvasQueryKey, storeCanvas, useComposerCanvas, type SessionCanvas } from "../../hooks/useSessionCanvas";
+import { confirmCanvasCommentsSent, holdCanvasComments as holdComments, resolveCanvasComments, sessionCanvasQueryKey, storeCanvas, useComposerCanvas, useHeldCanvasComments, type SessionCanvas } from "../../hooks/useSessionCanvas";
 import { AttachmentStrip } from "./StagedAttachmentItems";
 import { rememberAttachmentName } from "../../lib/chat-attachment-names";
 import { noteComposerDropTargetFocus, registerComposerDropTarget, type ComposerDropTarget } from "../../lib/composer-drop-targets";
@@ -600,28 +600,24 @@ export const ChatComposer = memo(function ChatComposer({
 	// takes them to the agent. Only a local session's own composer offers them.
 	const canvasSessionId = assetSessionId ?? draftSessionId;
 	const { query: canvasQuery, client: queryClient } = useComposerCanvas(canvasSessionId, !remoteHost && !queuedDraftScope && !editingQueuedTurnId);
+	const heldCanvasIds = useHeldCanvasComments(canvasSessionId);
 	const pendingCanvasComments = useMemo(
-		() => (canvasQuery.data?.comments ?? []).filter((comment) => !comment.sent),
-		[canvasQuery.data],
+		() => (canvasQuery.data?.comments ?? []).filter((comment) => !comment.sent && !heldCanvasIds.has(comment.id)),
+		[canvasQuery.data, heldCanvasIds],
 	);
 	const canvasFrames = canvasQuery.data?.frames ?? [];
 	const setCanvas = useCallback((update: (canvas: SessionCanvas) => SessionCanvas) => {
 		if (!canvasSessionId) return;
 		queryClient.setQueryData<SessionCanvas>(sessionCanvasQueryKey(canvasSessionId), (current) => (current ? update(current) : current));
 	}, [canvasSessionId, queryClient]);
-	// Canvas comments a message carries, by its client message id, until the
-	// daemon accepts it: their tiles are hidden meanwhile, recorded as sent only
-	// on acceptance, and shown again when the message is refused or never goes.
+	// Canvas comments a message carries are held (useHeldCanvasComments) until
+	// the daemon accepts it: their tiles are hidden meanwhile, recorded as sent
+	// only on acceptance, and shown again when the message is refused or never goes.
 	const holdCanvasComments = useCallback((ids: readonly string[], held: boolean) => {
-		if (ids.length === 0) return;
-		setCanvas((canvas) => ({ ...canvas, comments: canvas.comments.map((comment) => (ids.includes(comment.id) ? { ...comment, sent: held } : comment)) }));
-	}, [setCanvas]);
+		if (canvasSessionId) holdComments(canvasSessionId, ids, held);
+	}, [canvasSessionId]);
 	const confirmCanvasComments = useCallback((ids: readonly string[]) => {
-		if (ids.length === 0 || !canvasSessionId) return;
-		void markCanvasCommentsSent(canvasSessionId, [...ids]).then(
-			(canvas) => storeCanvas(queryClient, canvasSessionId, canvas),
-			() => undefined,
-		);
+		if (canvasSessionId) confirmCanvasCommentsSent(queryClient, canvasSessionId, ids);
 	}, [canvasSessionId, queryClient]);
 	const attachmentScopeKey = queuedDraftScope
 		? chatQueuedAttachmentScopeKey(queuedDraftScope, draftSeed?.id ?? "undefined")

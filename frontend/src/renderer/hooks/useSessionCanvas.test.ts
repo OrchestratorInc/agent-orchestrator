@@ -30,3 +30,17 @@ describe("useComposerCanvas", () => {
 		expect(client.getQueryData(["settings"])).toEqual({ canvas: true });
 	});
 });
+
+describe("held canvas comments", () => {
+	it("stay held apart from the canvas a reply brings", async () => {
+		const { renderHook, act } = await import("@testing-library/react");
+		const { holdCanvasComments, useHeldCanvasComments } = await import("./useSessionCanvas");
+		const { result } = renderHook(() => useHeldCanvasComments("held-1"));
+		act(() => holdCanvasComments("held-1", ["a", "b"], true));
+		expect([...result.current]).toEqual(["a", "b"]);
+		storeCanvas(new QueryClient(), "held-1", { revision: 3, frames: [], comments: [] });
+		expect(result.current.has("a")).toBe(true);
+		act(() => holdCanvasComments("held-1", ["a"], false));
+		expect([...result.current]).toEqual(["b"]);
+	});
+});

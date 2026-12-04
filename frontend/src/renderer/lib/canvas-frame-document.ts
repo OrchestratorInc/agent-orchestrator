@@ -89,10 +89,6 @@ function hashOf(text: string): string {
 	return (hash >>> 0).toString(36);
 }
 
-function escapeRegExp(text: string): string {
-	return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 /**
  * A frame's @font-face rules are declared in the app's document, which every
  * frame shares. Each family a frame declares is renamed after what its rules
@@ -112,9 +108,24 @@ export function namespaceFonts(faces: string[]): { faces: string[]; rename: (css
 	}
 	if (byFamily.size === 0) return { faces, rename: (css) => css };
 	const names = new Map([...byFamily].map(([family, { name, rules }]) => [family, `${name} _aof${hashOf(rules.join("\n"))}`]));
-	const families = new RegExp(`(["'])(${[...byFamily.keys()].map(escapeRegExp).join("|")})\\1|(?<![\\w-])(${[...byFamily.keys()].map(escapeRegExp).join("|")})(?![\\w-])`, "gi");
-	const renameValue = (value: string) => value.replace(families, (_match, _quote, quoted: string | undefined, bare: string | undefined) => `"${names.get((quoted ?? bare ?? "").toLowerCase())}"`);
-	const rename = (css: string) => css.replace(/(\bfont(?:-family)?\s*:\s*)([^;{}]+)/gi, (_match, prop: string, value: string) => prop + renameValue(value));
+	// Only a whole family in the list is renamed: `Inter` never matches the
+	// start of `Inter Display`, quoted or not.
+	const renameList = (list: string) =>
+		(list.match(/(?:"[^"]*"|'[^']*'|[^,"'])+/g) ?? []).map((item) => {
+			const family = item.trim();
+			const quoted = /^(["'])(.*)\1$/.exec(family);
+			const renamed = names.get((quoted ? quoted[2]! : family.replace(/\s+/g, " ")).toLowerCase());
+			return renamed ? item.replace(family, `"${renamed}"`) : item;
+		}).join(",");
+	const renameValue = (prop: string, value: string) => {
+		const important = /\s*!important\s*$/i.exec(value)?.[0] ?? "";
+		const body = value.slice(0, value.length - important.length);
+		if (/^font-family$/i.test(prop)) return renameList(body) + important;
+		// The shorthand lists its families last, after the size (and line height).
+		const shorthand = /^((?:[^,]*\s)?[\d.]+(?:px|r?em|%|pt|pc|cm|mm|in|q|ex|ch|v[wh]|vmin|vmax|cq[a-z]+)(?:\s*\/\s*[^\s,]+)?\s+)(\S.*)$/is.exec(body);
+		return shorthand ? shorthand[1]! + renameList(shorthand[2]!) + important : value;
+	};
+	const rename = (css: string) => css.replace(/\b(font(?:-family)?)(\s*:\s*)([^;{}]+)/gi, (_match, prop: string, colon: string, value: string) => prop + colon + renameValue(prop, value));
 	return { faces: faces.map(rename), rename };
 }
 
@@ -189,7 +200,10 @@ export function buildFrameDocument(html: string, baseUrl: string, doc: Document 
 	const fonts = namespaceFonts(fontFaces);
 	if (fonts.faces !== fontFaces) {
 		for (const element of parsed.documentElement.querySelectorAll("style")) element.textContent = fonts.rename(element.textContent ?? "");
-		for (const element of parsed.documentElement.querySelectorAll("[style]")) element.setAttribute("style", fonts.rename(element.getAttribute("style") ?? ""));
+		for (const element of [parsed.documentElement, ...parsed.documentElement.querySelectorAll("[style]")]) {
+			const style = element.getAttribute("style");
+			if (style) element.setAttribute("style", fonts.rename(style));
+		}
 	}
 	// Out of the keyboard's reach; the pointer never reaches a frame (the board owns it).
 	for (const element of parsed.documentElement.querySelectorAll(FOCUSABLE)) element.setAttribute("tabindex", "-1");

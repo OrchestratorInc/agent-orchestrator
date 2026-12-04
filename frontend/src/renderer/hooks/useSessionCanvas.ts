@@ -39,7 +39,58 @@ export function storeCanvas(queryClient: QueryClient, sessionId: string, next: S
 		void queryClient.invalidateQueries({ queryKey: key });
 		return;
 	}
+	// A read already in flight may have started before this change: it is
+	// dropped (its result never lands), and the write below is what stays.
+	if (queryClient.isFetching({ queryKey: key, exact: true }) > 0) void queryClient.cancelQueries({ queryKey: key, exact: true });
 	queryClient.setQueryData(key, next);
+}
+
+// Canvas comments a chat message is carrying to the agent, by session. They
+// are kept apart from the canvas the daemon answers with, so no reply can show
+// them again while their message is on its way.
+const heldComments = new Map<string, ReadonlySet<string>>();
+const heldListeners = new Set<() => void>();
+const NONE_HELD: ReadonlySet<string> = new Set();
+
+/** Hides (or shows again) comments a message is carrying, until it is accepted or refused. */
+export function holdCanvasComments(sessionId: string, ids: readonly string[], held: boolean): void {
+	if (ids.length === 0) return;
+	const next = new Set(heldComments.get(sessionId));
+	for (const id of ids) {
+		if (held) next.add(id);
+		else next.delete(id);
+	}
+	if (next.size > 0) heldComments.set(sessionId, next);
+	else heldComments.delete(sessionId);
+	for (const listener of heldListeners) listener();
+}
+
+/** The comments a message is carrying for a session, which the composer does not offer. */
+export function useHeldCanvasComments(sessionId: string | undefined): ReadonlySet<string> {
+	return useSyncExternalStore(
+		useCallback((onChange) => {
+			heldListeners.add(onChange);
+			return () => void heldListeners.delete(onChange);
+		}, []),
+		() => (sessionId ? heldComments.get(sessionId) : undefined) ?? NONE_HELD,
+	);
+}
+
+const CONFIRM_RETRIES = 6;
+
+/**
+ * Records comments an accepted message carried as sent. They stay held, so
+ * they are never offered again, and a failed write is retried with backoff.
+ */
+export function confirmCanvasCommentsSent(queryClient: QueryClient, sessionId: string, ids: readonly string[], attempt = 0): void {
+	if (ids.length === 0) return;
+	holdCanvasComments(sessionId, ids, true);
+	void markCanvasCommentsSent(sessionId, [...ids]).then(
+		(canvas) => storeCanvas(queryClient, sessionId, canvas),
+		() => {
+			if (attempt + 1 < CONFIRM_RETRIES) setTimeout(() => confirmCanvasCommentsSent(queryClient, sessionId, ids, attempt + 1), 1000 * 2 ** attempt);
+		},
+	);
 }
 
 async function fetchCanvas(sessionId: string, signal?: AbortSignal): Promise<SessionCanvas> {
