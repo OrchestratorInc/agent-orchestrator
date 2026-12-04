@@ -42,13 +42,13 @@ type branchTarget struct {
 	remotesUnread bool
 }
 
-// branchRemoteURLs is one repository's remote URLs by remote name, kept with
-// every config file git read to answer, included files among them, and those
-// files' stats when they were read.
+// branchRemoteURLs is one worktree's effective remote configuration.
+// The branch can activate conditional includes without a config file changing.
 type branchRemoteURLs struct {
-	files []string
-	stamp string
-	urls  map[string]string
+	branch string
+	files  []string
+	stamp  string
+	urls   map[string]string
 }
 
 // ReconcileBranchStates refreshes every live session's persisted branch facts.
@@ -117,7 +117,7 @@ func (s *Service) reconcileBranchStates(ctx context.Context, writer branchStateW
 		if project.ok && project.rec.Kind.WithDefault() == domain.ProjectKindWorkspace {
 			continue
 		}
-		commonDir, branch, head, ok := readGitHead(rec.Metadata.WorkspacePath)
+		commonDir, _, branch, head, ok := readGitHead(rec.Metadata.WorkspacePath)
 		if !ok {
 			continue
 		}
@@ -357,16 +357,11 @@ func branchBaseNames(ref string) (name, display string) {
 // own repository. A fork checkout keeps that repository on a remote other than
 // origin, whose same-named branch can lag it by thousands of commits.
 func (s *Service) attachPRRefs(ctx context.Context, commonDir string, targets []branchTarget) {
-	var remotes map[string]string
-	read, readOK := false, false
 	for i := range targets {
 		if !targets[i].hasPR {
 			continue
 		}
-		if !read {
-			remotes, readOK = s.repoRemoteURLs(ctx, commonDir, targets[i].rec.Metadata.WorkspacePath)
-			read = true
-		}
+		remotes, readOK := s.repoRemoteURLs(ctx, commonDir, targets[i].rec.Metadata.WorkspacePath)
 		if !readOK {
 			targets[i].remotesUnread = true
 			continue
@@ -396,12 +391,16 @@ func prRemote(remotes map[string]string, pr domain.PullRequest) string {
 	return ""
 }
 
-// repoRemoteURLs reads a repository's remote URLs, reusing the last read while
-// every config file behind it is unchanged, so an idle pass starts no git
+// repoRemoteURLs reads a worktree's remote URLs, reusing the last read while
+// its branch and config files are unchanged, so an idle pass starts no git
 // process for it. ok is false when git failed; an empty map with ok true means
 // no remotes.
 func (s *Service) repoRemoteURLs(ctx context.Context, commonDir, root string) (urls map[string]string, ok bool) {
-	if cached, hit := s.branchRemotes[commonDir]; hit && cached.stamp == configFilesStamp(cached.files) {
+	_, gitDir, branch, _, headOK := readGitHead(root)
+	if !headOK {
+		return nil, false
+	}
+	if cached, hit := s.branchRemotes[gitDir]; hit && cached.branch == branch && cached.stamp == configFilesStamp(cached.files) {
 		return cached.urls, true
 	}
 	urls, files, ok := readRemoteURLs(ctx, root)
@@ -410,13 +409,14 @@ func (s *Service) repoRemoteURLs(ctx context.Context, commonDir, root string) (u
 		// pass asks again.
 		return nil, false
 	}
-	// The repository's own config is watched even when it sets nothing, so a
-	// remote or include added to it later is noticed.
-	if repoConfig := filepath.Clean(filepath.Join(commonDir, "config")); !slices.Contains(files, repoConfig) {
-		files = append(files, repoConfig)
+	// Watch both files even when they do not exist or supply no entries yet.
+	for _, path := range []string{filepath.Join(commonDir, "config"), filepath.Join(gitDir, "config.worktree")} {
+		if !slices.Contains(files, path) {
+			files = append(files, path)
+		}
 	}
 	sort.Strings(files)
-	s.branchRemotes[commonDir] = branchRemoteURLs{files: files, stamp: configFilesStamp(files), urls: urls}
+	s.branchRemotes[gitDir] = branchRemoteURLs{branch: branch, files: files, stamp: configFilesStamp(files), urls: urls}
 	return urls, true
 }
 
@@ -519,20 +519,20 @@ func gitAncestry(ctx context.Context, root, ancestor, descendant string) (isAnce
 
 // readGitHead reads a worktree's common git dir and HEAD from the files git
 // itself reads, so finding them costs no git process.
-func readGitHead(root string) (commonDir, branch, head string, ok bool) {
-	gitDir := filepath.Join(root, ".git")
+func readGitHead(root string) (commonDir, gitDir, branch, head string, ok bool) {
+	gitDir = filepath.Join(root, ".git")
 	info, err := os.Stat(gitDir)
 	if err != nil {
-		return "", "", "", false
+		return "", "", "", "", false
 	}
 	if !info.IsDir() {
 		raw, err := os.ReadFile(gitDir)
 		if err != nil {
-			return "", "", "", false
+			return "", "", "", "", false
 		}
 		path, found := strings.CutPrefix(strings.TrimSpace(string(raw)), "gitdir:")
 		if !found {
-			return "", "", "", false
+			return "", "", "", "", false
 		}
 		gitDir = filepath.FromSlash(strings.TrimSpace(path))
 		if !filepath.IsAbs(gitDir) {
@@ -548,14 +548,14 @@ func readGitHead(root string) (commonDir, branch, head string, ok bool) {
 	}
 	raw, err := os.ReadFile(filepath.Join(gitDir, "HEAD"))
 	if err != nil {
-		return "", "", "", false
+		return "", "", "", "", false
 	}
 	text := strings.TrimSpace(string(raw))
 	if ref, symbolic := strings.CutPrefix(text, "ref: "); symbolic {
 		branch, ok = strings.CutPrefix(ref, "refs/heads/")
-		return filepath.Clean(commonDir), branch, "", ok
+		return filepath.Clean(commonDir), filepath.Clean(gitDir), branch, "", ok
 	}
-	return filepath.Clean(commonDir), "", text, text != ""
+	return filepath.Clean(commonDir), filepath.Clean(gitDir), "", text, text != ""
 }
 
 func gitRevListCount(ctx context.Context, root, rangeSpec string) (int, bool) {
