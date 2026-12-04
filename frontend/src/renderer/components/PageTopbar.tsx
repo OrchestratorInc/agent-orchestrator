@@ -87,7 +87,7 @@ function PageTopbarFrame({ className, ...props }: ComponentProps<"header">) {
 	return <header className={cn("flex h-toolbar w-full shrink-0 items-center", className)} data-telemetry-surface="topbar" style={dragStyle} {...props} />;
 }
 
-export const topbarTitleClass = "text-brand font-semibold tracking-tight leading-none text-foreground whitespace-nowrap";
+export const topbarTitleClass = "text-brand font-semibold tracking-tight leading-5 text-foreground whitespace-nowrap";
 
 export function PageTopbar({
 	lead,

@@ -22,6 +22,7 @@ import type { WorkspaceSession } from "../../types/workspace";
 import { ArtifactPathCode, ChatMarkdown, SessionLabelLink, useChatLinkWorkspaces } from "./ChatMarkdown";
 import { formatMessageTimestamp, formatTime, humanVisibleText, QueuedNote, ResponseSpinner, stripSteerSenderPrefix } from "./ChatTimelineItems";
 import { AgentAvatar } from "../AgentAvatar";
+import { AGENT_LABELS, type AgentId } from "../../lib/agent-options";
 import { Pressable } from "../ui/pressable";
 
 export interface WorkerUpdate {
@@ -659,14 +660,11 @@ export function FromAgent({ item, queued, children }: { item: ConversationItem; 
 	const session = useWorkerSession(update?.sessionId, update?.projectId);
 	const via = relayedVia(item);
 	if (via) {
+		const [agent = "", ...rest] = via.name.split(" ");
+		const harness = Object.hasOwn(AGENT_LABELS, agent) ? (agent as AgentId) : undefined;
 		return (
-			<SenderRow
-				avatar={<Bot aria-hidden="true" className="absolute left-0 top-[3px] size-4 text-muted-foreground" />}
-				createdAt={item.createdAt}
-				body={via.body}
-				queued={queued}
-			>
-				<span className={SENDER_NAME}>{via.name}</span>
+			<SenderRow avatar={<SenderAvatar provider={harness} />} createdAt={item.createdAt} body={via.body} queued={queued}>
+				<span className={SENDER_NAME}>{harness ? [AGENT_LABELS[harness], ...rest].join(" ") : via.name}</span>
 			</SenderRow>
 		);
 	}
@@ -674,7 +672,7 @@ export function FromAgent({ item, queued, children }: { item: ConversationItem; 
 	const name = session.kind === "orchestrator" ? t("shell.orchestrator") : session.title || update.name;
 	const href = sessionHref({ sessionId: update.sessionId, projectId: update.projectId ?? session.workspaceId });
 	return (
-		<SenderRow avatar={<Bot aria-hidden="true" className="absolute left-0 top-[3px] size-4 text-muted-foreground" />} createdAt={update.createdAt} body={update.body}>
+		<SenderRow avatar={<SenderAvatar provider={session.provider} />} createdAt={update.createdAt} body={update.body}>
 			{href ? (
 				<SessionLabelLink href={href} className={cn(SENDER_NAME, "decoration-foreground/40 underline-offset-2 hover:underline")}>
 					{name}
@@ -682,6 +680,12 @@ export function FromAgent({ item, queued, children }: { item: ConversationItem; 
 			) : null}
 		</SenderRow>
 	);
+}
+
+function SenderAvatar({ provider }: { provider?: string }) {
+	return provider
+		? <AgentAvatar provider={provider} decorative className="absolute left-0 top-[3px] size-4" />
+		: <Bot aria-hidden="true" className="absolute left-0 top-[3px] size-4 text-muted-foreground" />;
 }
 
 const SENDER_NAME = "float-left mr-2 text-[length:var(--chat-readable-font-size)] font-medium leading-[1.58] text-foreground";
@@ -984,12 +988,7 @@ function SpawnedAgentRow({ spawn }: { spawn: SpawnedWorker }) {
 					href={href}
 					// Above the row, so the card never covers the worker under it. A start that
 					// failed says why on the card, since the row shows only its state.
-					preview={{
-						side: "top",
-						align: "start",
-						detail: session?.provisionState === "failed" ? session.provisionError : undefined,
-						errorId: session?.provisionState === "failed" ? session.provisionErrorId : undefined,
-					}}
+					preview={{ side: "top", align: "start", detail: session?.provisionState === "failed" ? session.provisionError : undefined }}
 					className={SPAWN_LINK_CLASS}
 				>
 					{content}
