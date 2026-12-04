@@ -414,7 +414,8 @@ describe("SessionsBoard", () => {
 			isSuccess: true, isError: false,
 		});
 		renderBoard("p1");
-		expect(screen.queryByText("Working")).not.toBeInTheDocument();
+		const card = screen.getByText("Unverified task").closest<HTMLElement>('[data-testid="board-session-card"]')!;
+		expect(within(card).queryByText("Working")).not.toBeInTheDocument();
 		expect(screen.getByText("Unable to verify")).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Retry status check" })).not.toBeInTheDocument();
 		expect(postMock).not.toHaveBeenCalled();
@@ -1002,9 +1003,10 @@ describe("SessionsBoard", () => {
 			"data-kanban-column",
 			"building",
 		);
+		// A silent agent is not working: it waits with the stopped ones.
 		expect(within(noSignalCard).getByText("No signal").parentElement).toHaveAttribute(
 			"data-kanban-column",
-			"building",
+			"needs_attention",
 		);
 		expect(within(draftCard).getByText("Draft PR").parentElement).toHaveAttribute(
 			"data-kanban-column",
@@ -1012,7 +1014,7 @@ describe("SessionsBoard", () => {
 		);
 	});
 
-	it("places a no-signal display status alongside idle even with a ready-to-merge column", () => {
+	it("places a no-signal card in Needs attention whatever column it was sent", () => {
 		workspaceQueryMock.mockReturnValue({
 			data: [workspaceWithSessions([
 				boardSession({
@@ -1028,13 +1030,13 @@ describe("SessionsBoard", () => {
 
 		renderBoard("p1");
 		const card = screen.getByText("silent reviewer").closest('[data-testid="board-session-card"]') as HTMLElement;
-		expect(within(card).getByText("No signal").parentElement).toHaveAttribute("data-kanban-column", "building");
-		const building = screen.getAllByTestId("board-column").find((column) => column.dataset.column === "building");
-		expect(building).toBeDefined();
-		expect(within(building!).getByText("silent reviewer")).toBeInTheDocument();
+		expect(within(card).getByText("No signal").parentElement).toHaveAttribute("data-kanban-column", "needs_attention");
+		const attention = screen.getAllByTestId("board-column").find((column) => column.dataset.column === "needs_attention");
+		expect(attention).toBeDefined();
+		expect(within(attention!).getByText("silent reviewer")).toBeInTheDocument();
 	});
 
-	it("keeps a PR-less exited session in the building lane with an Exited badge", () => {
+	it("keeps a PR-less exited session in Needs attention with an Exited badge", () => {
 		workspaceQueryMock.mockReturnValue({
 			data: [
 				workspaceWithSessions([
@@ -1046,10 +1048,10 @@ describe("SessionsBoard", () => {
 						provider: "codex",
 						branch: "ao/exited",
 						status: "exited",
-						// What the daemon derives for a worker with no PR, whatever its
-						// runtime status. Set explicitly so this covers the daemon path,
-						// not the older-daemon fallback.
-						kanbanColumn: "building",
+						// What the daemon derives for a stopped worker with no PR. Set
+						// explicitly so this covers the daemon path, not the older-daemon
+						// fallback.
+						kanbanColumn: "needs_attention",
 						activity: { state: "exited", lastActivityAt: "2026-01-01T00:00:00Z" },
 						updatedAt: "2026-01-01T00:00:00Z",
 						prs: [],
@@ -1062,13 +1064,12 @@ describe("SessionsBoard", () => {
 
 		renderBoard("p1");
 
-		// Lanes follow the daemon's column: a worker with no PR is still building,
-		// whatever its runtime status. The card keeps its Exited badge.
-		const buildingColumn = screen.getByLabelText("Building sessions");
-		expect(within(buildingColumn).getByText("agent-exited-task")).toBeInTheDocument();
-		expect(within(buildingColumn).getByText("Exited").parentElement).toHaveAttribute(
+		// Lanes follow the daemon's column; the card keeps its Exited badge.
+		const attentionColumn = screen.getByLabelText("Needs attention sessions");
+		expect(within(attentionColumn).getByText("agent-exited-task")).toBeInTheDocument();
+		expect(within(attentionColumn).getByText("Exited").parentElement).toHaveAttribute(
 			"data-kanban-column",
-			"building",
+			"needs_attention",
 		);
 	});
 
@@ -1143,7 +1144,7 @@ describe("SessionsBoard", () => {
 		});
 		const view = renderBoardWithClient(queryClient, "p1");
 
-		const p1Lane = screen.getByRole("region", { name: "Building sessions" });
+		const p1Lane = screen.getByRole("region", { name: "Working sessions" });
 		expect(p1Lane).toHaveTextContent("p1 idle");
 		expect(p1Lane).toHaveTextContent("p1 active");
 
@@ -1155,7 +1156,7 @@ describe("SessionsBoard", () => {
 			</QueryClientProvider>,
 		);
 
-		const p2Lane = screen.getByRole("region", { name: "Building sessions" });
+		const p2Lane = screen.getByRole("region", { name: "Working sessions" });
 		expect(screen.queryByText("p1 idle")).not.toBeInTheDocument();
 		expect(p2Lane).toHaveTextContent("p2 idle");
 		expect(p2Lane).toHaveTextContent("p2 active");
@@ -1828,7 +1829,7 @@ describe("SessionsBoard", () => {
 		renderBoard("p1");
 
 		const lane = (label: string) => screen.getByLabelText(label);
-		expect(within(lane("Building sessions")).getByText("building worker")).toBeInTheDocument();
+		expect(within(lane("Working sessions")).getByText("building worker")).toBeInTheDocument();
 		expect(within(lane("Validating sessions")).getByText("validating worker")).toBeInTheDocument();
 		expect(within(lane("Needs attention sessions")).getByText("attention worker")).toBeInTheDocument();
 		expect(within(lane("Ready to merge sessions")).queryByText("attention worker")).toBeNull();
@@ -1924,7 +1925,7 @@ describe("SessionsBoard", () => {
 		renderBoard("p1");
 
 		const lane = (label: string) => screen.getByLabelText(label);
-		expect(within(lane("Building sessions")).getByText("legacy working worker")).toBeInTheDocument();
+		expect(within(lane("Working sessions")).getByText("legacy working worker")).toBeInTheDocument();
 		expect(within(lane("Validating sessions")).getByText("legacy review worker")).toBeInTheDocument();
 		expect(within(lane("Needs attention sessions")).getByText("legacy action worker")).toBeInTheDocument();
 		expect(within(lane("Ready to merge sessions")).getByText("legacy ready worker")).toBeInTheDocument();

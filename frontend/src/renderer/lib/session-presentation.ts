@@ -80,6 +80,7 @@ export function getSessionStatusDotView(
 		activity?: SessionActivity | null;
 		displayStatus?: string;
 		kanbanColumn?: KanbanColumn;
+		prs?: readonly unknown[];
 		scmStatus?: SessionStatus;
 		status: SessionStatus;
 	},
@@ -103,6 +104,8 @@ export function getSessionStatusDotView(
 	if (merged && (column === "ready" || column === "finished")) {
 		return { className: getSessionStatusView("merged", t).dotClassName, breathe: false };
 	}
+	// A stopped agent with no PR waits in Needs attention; its row stays quiet.
+	if (!breathe && column === "needs_attention" && (session.prs?.length ?? 0) === 0) return dot("bg-passive");
 	return dot(getKanbanColumnView(column, t).dotClassName);
 }
 
@@ -132,6 +135,7 @@ export function getSessionRowMarker(session: {
 	activity?: SessionActivity | null;
 	displayStatus?: string;
 	kanbanColumn?: KanbanColumn;
+	prs?: readonly unknown[];
 	scmStatus?: SessionStatus;
 	status: SessionStatus;
 }): SessionRowMarker | null {
@@ -148,7 +152,9 @@ export function getSessionRowMarker(session: {
 	switch (toKanbanColumn(session.kanbanColumn, sectionStatus)) {
 		case "needs_attention":
 			// Failing CI or conflicts nobody is fixing, whatever the card says now.
-			return "attention";
+			// A session with no PR here only stopped; the lane shows it, and the
+			// row stays quiet unless it asked something (flagged above).
+			return (session.prs?.length ?? 0) > 0 ? "attention" : null;
 		case "validating":
 			// AO's own review loop needs nothing from the user unless it failed.
 			return display === "Review failed" ? "review" : null;

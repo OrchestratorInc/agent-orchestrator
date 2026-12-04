@@ -26,8 +26,13 @@ func TestSessionListDerivesKanbanColumn(t *testing.T) {
 		wantPRs bool
 	}{
 		{
-			name:   "no pr is building",
+			name:   "no pr with its agent stopped needs attention",
 			record: domain.SessionRecord{ID: "mer-1", ProjectID: "mer"},
+			want:   domain.KanbanNeedsAttention,
+		},
+		{
+			name:   "no pr with its agent working is working",
+			record: domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Activity: domain.Activity{State: domain.ActivityActive}},
 			want:   domain.KanbanBuilding,
 		},
 		{
@@ -234,8 +239,9 @@ func TestSessionKanbanExternalChangesAreValidating(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.KanbanColumn != domain.KanbanValidating {
-		t.Fatalf("kanban column = %q, want %q", got.KanbanColumn, domain.KanbanValidating)
+	// The worker is on it right now, so the card is in the working lane.
+	if got.KanbanColumn != domain.KanbanBuilding {
+		t.Fatalf("kanban column = %q, want %q", got.KanbanColumn, domain.KanbanBuilding)
 	}
 	if got.DisplayStatus != contract.DisplayAddressingComments {
 		t.Fatalf("display status = %q, want %q", got.DisplayStatus, contract.DisplayAddressingComments)
@@ -284,7 +290,7 @@ func TestSessionKanbanUnresolvedThreadsHoldPROutOfReview(t *testing.T) {
 	}
 }
 
-func TestSessionGetInfersArtifactOutputAndValidatingKanban(t *testing.T) {
+func TestSessionGetInfersArtifactOutputAndPlacesItsWorkingAgent(t *testing.T) {
 	artifactDir := t.TempDir()
 	writeArtifact := func(rel, content string) {
 		t.Helper()
@@ -320,8 +326,9 @@ func TestSessionGetInfersArtifactOutputAndValidatingKanban(t *testing.T) {
 	if got.OutputType != domain.SessionOutputArtifact {
 		t.Fatalf("outputType = %q, want %q", got.OutputType, domain.SessionOutputArtifact)
 	}
-	if got.KanbanColumn != domain.KanbanValidating {
-		t.Fatalf("kanban column = %q, want %q", got.KanbanColumn, domain.KanbanValidating)
+	// Its agent is working, so it is in the working lane.
+	if got.KanbanColumn != domain.KanbanBuilding {
+		t.Fatalf("kanban column = %q, want %q", got.KanbanColumn, domain.KanbanBuilding)
 	}
 	if got.DisplayStatus != contract.DisplayWorking {
 		t.Fatalf("display status = %q, want %q", got.DisplayStatus, contract.DisplayWorking)
