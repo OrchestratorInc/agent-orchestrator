@@ -764,20 +764,63 @@ type ActiveReplRun = {
   pendingPopups: Set<Promise<void>>;
 };
 
-type StagedDownloadOutcome =
+export type StagedDownloadOutcome =
   | { ok: true; path: string }
   | { ok: false; error: string };
 
-type StagedDownloadRecord = {
-  guid: string;
+export type StagedDownloadCleanupRecord = {
   stageDir: string;
-  stagePath: string;
   cancelItem: () => void;
   done: boolean;
   deleted: boolean;
-  donePromise: Promise<StagedDownloadOutcome>;
+  itemReleased: boolean;
+  itemReleasedPromise: Promise<void>;
   resolveDone: (outcome: StagedDownloadOutcome) => void;
 };
+
+type StagedDownloadRecord = StagedDownloadCleanupRecord & {
+  guid: string;
+  stagePath: string;
+  donePromise: Promise<StagedDownloadOutcome>;
+  resolveItemReleased: () => void;
+};
+
+/**
+ * Mark a staged download deleted, cancel it if still in flight, wait up to
+ * `releaseTimeoutMs` for Electron's DownloadItem `done` event to release the
+ * file handle, and remove its `.downloads/<guid>` staging directory while
+ * preserving any files already copied out via `download.saveAs`.
+ */
+export async function cleanupStagedDownloadRecord(
+  rec: StagedDownloadCleanupRecord,
+  releaseTimeoutMs = 250,
+): Promise<void> {
+  rec.deleted = true;
+  if (!rec.done) {
+    rec.done = true;
+    try {
+      rec.cancelItem();
+    } catch {
+      // Item may already be finished.
+    }
+    rec.resolveDone({ ok: false, error: "Download canceled" });
+  }
+  if (!rec.itemReleased) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        rec.itemReleasedPromise,
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, releaseTimeoutMs);
+          timer.unref?.();
+        }),
+      ]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  }
+  await rm(rec.stageDir, { recursive: true, force: true }).catch(() => undefined);
+}
 
 type ManagedReplSession = {
   sessionId: string;
@@ -988,6 +1031,10 @@ export function createReplSessionManager(
           const donePromise = new Promise<StagedDownloadOutcome>((resolve) => {
             resolveDone = resolve;
           });
+          let resolveItemReleased!: () => void;
+          const itemReleasedPromise = new Promise<void>((resolve) => {
+            resolveItemReleased = resolve;
+          });
           const record: StagedDownloadRecord = {
             guid,
             stageDir,
@@ -995,12 +1042,20 @@ export function createReplSessionManager(
             cancelItem: () => item.cancel(),
             done: false,
             deleted: false,
+            itemReleased: false,
             donePromise,
             resolveDone,
+            itemReleasedPromise,
+            resolveItemReleased,
           };
           managed.stagedDownloads.set(guid, record);
 
           item.once("done", (_doneEv, state) => {
+            record.itemReleased = true;
+            resolveItemReleased();
+            if (record.deleted) {
+              void rm(stageDir, { recursive: true, force: true }).catch(() => undefined);
+            }
             if (record.done) return;
             record.done = true;
             if (state === "completed") {
@@ -1117,17 +1172,7 @@ export function createReplSessionManager(
             if (rec.deleted) {
               throw browserError("BROWSER_COMMAND_FAILED", "Download has been deleted.");
             }
-            rec.deleted = true;
-            if (!rec.done) {
-              rec.done = true;
-              try {
-                rec.cancelItem();
-              } catch {
-                // Ignore if already completed.
-              }
-              rec.resolveDone({ ok: false, error: "Download canceled" });
-            }
-            await rm(rec.stageDir, { recursive: true, force: true }).catch(() => undefined);
+            await cleanupStagedDownloadRecord(rec);
           },
         }
       : undefined;
@@ -1785,24 +1830,15 @@ export function createReplSessionManager(
     managed.repl.emitPageEvent(tabId, "close");
   };
 
-  const clearManagedDownloads = (managed: ManagedReplSession): void => {
+  const clearManagedDownloads = async (managed: ManagedReplSession): Promise<void> => {
     for (const disposer of managed.tabInterceptorDisposers.values()) {
       disposer();
     }
     managed.tabInterceptorDisposers.clear();
     managed.downloadListeners.clear();
-    for (const rec of managed.stagedDownloads.values()) {
-      if (!rec.done) {
-        rec.done = true;
-        try {
-          rec.cancelItem();
-        } catch {
-          // Item may already be finished.
-        }
-        rec.resolveDone({ ok: false, error: "Download canceled" });
-      }
-    }
+    const records = [...managed.stagedDownloads.values()];
     managed.stagedDownloads.clear();
+    await Promise.all(records.map((rec) => cleanupStagedDownloadRecord(rec)));
   };
 
   const run = async (
@@ -1832,7 +1868,7 @@ export function createReplSessionManager(
     return withSessionRunLock(session.sessionId, signal, async () => {
       const managed = getOrCreateSession(session, runtime);
       if (reset) {
-        clearManagedDownloads(managed);
+        await clearManagedDownloads(managed);
         await managed.repl.reset();
         clearExplicitViewports(managed, session);
         managed.queuedNotices.length = 0;
@@ -1998,7 +2034,7 @@ export function createReplSessionManager(
     sessions.delete(sessionId);
     managed.disposed = true;
     managed.activeRun = null;
-    clearManagedDownloads(managed);
+    await clearManagedDownloads(managed);
     await managed.repl.dispose().catch(() => undefined);
     clearExplicitViewports(managed, managed.session);
   };

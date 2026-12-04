@@ -8718,6 +8718,94 @@ describe("browser view host REPL runner (action: run)", () => {
 		expect(events).toEqual(["run1-start", "run1-end", "run3-start"]);
 	});
 
+	it("cleans up staged download directories after item release while preserving saved destinations", async () => {
+		const { existsSync } = await import("node:fs");
+		const { mkdir, mkdtemp, readFile, rm, writeFile } = await import("node:fs/promises");
+		const os = await import("node:os");
+		const path = await import("node:path");
+		const { cleanupStagedDownloadRecord } = await import("./browser-host/repl-sessions");
+		const root = await mkdtemp(path.join(os.tmpdir(), "ao-repl-dl-clean-"));
+		try {
+			// 1. Completed download whose file was copied to a final destination:
+			//    cleanup removes .downloads/<guid>/ while preserving the saved file.
+			const completedStageDir = path.join(root, ".downloads", "guid-completed");
+			const savedFile = path.join(root, "saved", "invoice.txt");
+			await mkdir(completedStageDir, { recursive: true });
+			await mkdir(path.dirname(savedFile), { recursive: true });
+			await writeFile(path.join(completedStageDir, "invoice.txt"), "invoice-data");
+			await writeFile(savedFile, "invoice-data");
+
+			await cleanupStagedDownloadRecord({
+				stageDir: completedStageDir,
+				cancelItem: vi.fn(),
+				done: true,
+				deleted: false,
+				itemReleased: true,
+				itemReleasedPromise: Promise.resolve(),
+				resolveDone: vi.fn(),
+			});
+			expect(existsSync(completedStageDir)).toBe(false);
+			expect(existsSync(savedFile)).toBe(true);
+			expect(await readFile(savedFile, "utf8")).toBe("invoice-data");
+
+			// 2. In-flight download: cleanup cancels the item and waits for its
+			//    `done` release before removing the staging directory.
+			const inFlightStageDir = path.join(root, ".downloads", "guid-inflight");
+			await mkdir(inFlightStageDir, { recursive: true });
+			await writeFile(path.join(inFlightStageDir, "partial.bin"), "partial");
+
+			let releaseItem!: () => void;
+			const itemReleasedPromise = new Promise<void>((resolve) => {
+				releaseItem = resolve;
+			});
+			const resolveDone = vi.fn();
+			const cancelItem = vi.fn();
+			const rec = {
+				stageDir: inFlightStageDir,
+				cancelItem,
+				done: false,
+				deleted: false,
+				itemReleased: false,
+				itemReleasedPromise,
+				resolveDone,
+			};
+
+			const cleanupP = cleanupStagedDownloadRecord(rec, 500);
+			await new Promise((r) => setTimeout(r, 20));
+			// Item has been canceled, but stageDir must wait until Electron releases it.
+			expect(cancelItem).toHaveBeenCalledOnce();
+			expect(resolveDone).toHaveBeenCalledWith({ ok: false, error: "Download canceled" });
+			expect(existsSync(inFlightStageDir)).toBe(true);
+
+			rec.itemReleased = true;
+			releaseItem();
+			await cleanupP;
+			expect(existsSync(inFlightStageDir)).toBe(false);
+
+			// 3. Stalled item that never emits `done`: cleanup bounds the wait and still removes stageDir.
+			const stalledStageDir = path.join(root, ".downloads", "guid-stalled");
+			await mkdir(stalledStageDir, { recursive: true });
+			await writeFile(path.join(stalledStageDir, "hung.bin"), "hung");
+			const start = Date.now();
+			await cleanupStagedDownloadRecord(
+				{
+					stageDir: stalledStageDir,
+					cancelItem: vi.fn(),
+					done: false,
+					deleted: false,
+					itemReleased: false,
+					itemReleasedPromise: new Promise<void>(() => undefined),
+					resolveDone: vi.fn(),
+				},
+				30,
+			);
+			expect(Date.now() - start).toBeLessThan(250);
+			expect(existsSync(stalledStageDir)).toBe(false);
+		} finally {
+			await rm(root, { recursive: true, force: true });
+		}
+	});
+
 	it("prevents activeRun overlap across a browser.sock disconnect and fast reconnect while Run 1 unwinds", async () => {
 		const net = await import("node:net");
 		const { connectBrowserRuntime } = await import("./browser-runtime-link");
