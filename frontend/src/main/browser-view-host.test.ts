@@ -4505,6 +4505,24 @@ describe("agent browser runtime", () => {
 		});
 	});
 
+	it("reports link navigations in a person's tab and navigations in the agent's tab, never the address", async () => {
+		const { host, invoke, sent, views } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
+		await invoke("browser:openTab", { viewId, url: "https://person.example.test/" });
+		const usage = () => sent.filter(({ channel }) => channel === "browser:usage").map(({ payload }) => payload);
+		const fire = (event: string) => {
+			for (const view of views) (view.listeners.get(event) as ((...args: unknown[]) => void) | undefined)?.({}, "https://private.example/");
+		};
+		const before = usage().length;
+		fire("will-navigate");
+		expect(usage().slice(before)).toEqual(["link_navigation"]);
+		const afterLinks = usage().length;
+		fire("did-navigate");
+		expect(usage().slice(afterLinks)).toEqual(["agent_navigation"]);
+		expect(JSON.stringify(usage())).not.toContain("private.example");
+	});
+
 	it("keeps the panel's address bar on the person's tab while the agent's new tab loads behind it", async () => {
 		const { host, sent } = setupTabHost();
 		await host.execute("sess-1", "open", { url: "http://localhost:3000" });
