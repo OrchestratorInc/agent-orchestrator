@@ -218,6 +218,11 @@ func (r *Recorder) Observe(rec domain.SessionRecord, status domain.SessionStatus
 	if r == nil || rec.IsTaskPreparation || !knownStatus(status) {
 		return
 	}
+	if rec.IsTerminated {
+		// An archived session can still derive a PR status (merged); it is not
+		// live, so it reads as terminated (an untracked one is then ignored).
+		status = domain.StatusTerminated
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	at = at.UTC()

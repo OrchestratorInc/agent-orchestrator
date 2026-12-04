@@ -298,3 +298,20 @@ func TestOptedOutTimeNeverReachesARollup(t *testing.T) {
 		t.Fatalf("working_ms = %+v, want only the 10 s opted in", got)
 	}
 }
+
+func TestArchivedMergedReadsDoNotInflateTerminations(t *testing.T) {
+	f := newFixture(&memStore{})
+	ctx := context.Background()
+	f.live = []domain.Session{sess("a", domain.KindWorker, domain.StatusWorking)}
+	f.rec.Sample(ctx)
+	for range 3 {
+		f.rec.Observe(domain.SessionRecord{ID: "old", IsTerminated: true}, domain.StatusMerged, f.clock)
+		f.rec.Sample(ctx)
+	}
+	f.live[0].Status = domain.StatusIdle
+	f.rec.Flush(ctx, TriggerShutdown, "")
+	p := f.sink.named(RollupEvent)[0].Payload
+	if p["terminated_entered"] != int64(0) || p["merged_entered"] != int64(0) || p["sessions_seen"] != 1 {
+		t.Fatalf("payload = %+v", p)
+	}
+}
