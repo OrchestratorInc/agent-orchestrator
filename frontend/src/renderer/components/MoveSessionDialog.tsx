@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Check, CircleAlert, Loader2 } from "@/components/app-icons";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { useAgentReadinessQuery } from "../hooks/useAgentReadinessQuery";
+import { useCloudBilling } from "../hooks/useCloudBilling";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useCloudOrg } from "../hooks/useCloudOrg";
@@ -16,7 +17,8 @@ import { agentLabel } from "../lib/agent-options";
 import { CLOUD_AGENT_PROVIDERS, isCloudHarnessConnected } from "../lib/cloud-agents";
 import { clientForSessionHost, labelForHost } from "../lib/host-clients";
 import { LOCAL_HOST, type HostId } from "../lib/hosts";
-import { CloudCpError } from "../lib/cloud-cp";
+import { CloudCpError, type CloudCpBillingSummary } from "../lib/cloud-cp";
+import { PLAN_REFUSAL_CODES } from "../lib/cloud-cp/client";
 import { CLOUD_BRANCH_FEATURE, cloudHarness, localHarness, MoveError, moveLeftSessionAsItWas, moveSession, moveSessionHere, TRANSCRIPT_NOT_CAPTURED, type MoveDeps, type MoveHereResult, type MoveNewProject, type MoveResult, type MoveStep, type MoveTarget, type MoveWarning } from "../lib/move-session";
 import { useNavigateToSession } from "../lib/navigate-to-session";
 import { repoKey } from "../lib/repo-key";
@@ -70,6 +72,24 @@ function hasSavedGitHubToken(connections: { provider: string; validationState?: 
 	return (connections ?? []).some((connection) => connection.provider === "github" && connection.validationState === "valid");
 }
 
+/**
+ * Whether the organization has no plan that lets it start Orchestrator Cloud
+ * sessions: self-serve billing applies, the org is not exempt, and the control
+ * plane says its subscription is not entitled (no active or trialing plan). An
+ * org on a contract, the internal plan or without billing is never refused
+ * here; Cloud still decides when the session starts.
+ */
+export function moveNeedsPlan(selfServeBilling: boolean, summary: CloudCpBillingSummary | undefined): boolean {
+	if (!selfServeBilling || !summary?.enabled || summary.exempt) return false;
+	if (summary.billingMode !== undefined && summary.billingMode !== "self_serve") return false;
+	return !summary.entitled;
+}
+
+/** Whether a failed move was refused by the organization's plan, which a plan change fixes. */
+function planRefused(error: unknown): boolean {
+	return error instanceof MoveError && error.code !== undefined && PLAN_REFUSAL_CODES.has(error.code);
+}
+
 function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession; onClose: () => void }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
@@ -78,6 +98,8 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 	const { client: cloudClient, baseUrl: cloudBaseUrl, userId } = useCloudCp();
 	const { org } = useCloudOrg();
 	const offering = useCloudOffering();
+	const billing = useCloudBilling();
+	const openSettings = useUiStore((state) => state.openGlobalSettings);
 	const cloudProjects = useCloudProjectsQuery();
 	const cloudSessions = useCloudSessionsQuery();
 	const sourceHost: HostId = session.hostId ?? LOCAL_HOST;
@@ -174,7 +196,11 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 		(github.installationsPending ||
 			(github.appConnected && !github.allActiveInstallationsReady && !github.appRepositorySyncFailed) ||
 			(github.appRepositoriesReady && github.repositories.isPending));
-	const loading = signedIn && (sourceRepo.isPending || cloudProjects.isPending || cloudSessions.isPending || preview.isPending || connections.isPending || githubPending);
+	// The plan is read before anything moves: without one Cloud refuses the
+	// session only after the agent stopped and the branch was pushed. A summary
+	// that cannot be read refuses nothing here; Cloud still decides.
+	const billingPending = offering.selfServeBilling && billing.isPending && !billing.isError;
+	const loading = signedIn && (sourceRepo.isPending || cloudProjects.isPending || cloudSessions.isPending || preview.isPending || connections.isPending || githubPending || billingPending);
 	// The repository's default branch: the daemon resolves it from origin when
 	// the project only knows it as "auto", which Cloud would take literally.
 	const localDefault = sourceRepo.data?.defaultBranch === "auto" ? "" : sourceRepo.data?.defaultBranch;
@@ -204,10 +230,18 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 	// project's default branch, and the push would land the work on it.
 	const cloudDefault = project?.defaultBranch ?? (newProject?.kind === "github" ? grant?.defaultBranch : undefined);
 	const onCloudDefault = Boolean(cloudDefault && branch && cloudDefault === branch);
+	// An earlier move being finished is not refused: Cloud may already hold its session.
+	const needsPlan = !loading && !finishing && moveNeedsPlan(offering.selfServeBilling, billing.data);
+	const choosePlan = () => {
+		onClose();
+		openSettings("billing");
+	};
 	const unavailable = !signedIn
 		? t("move.signedOut")
 		: loading
 			? undefined
+			: needsPlan
+				? t("move.planNeeded")
 			: !project && !newProject && !(finishing && createdProject.current)
 				? githubAction === "install"
 					? t("move.githubAppNeeded", { repo: repoName })
@@ -363,6 +397,11 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 									</div>
 								) : null}
 								{github.error ? <p role="alert" className="text-sm text-destructive">{github.error}</p> : null}
+								{needsPlan ? (
+									<Button type="button" variant="secondary" size="sm" onClick={choosePlan}>
+										{t("move.choosePlan")}
+									</Button>
+								) : null}
 							</div>
 						) : saved ? (
 							<p className="text-sm text-settings-muted">{t("move.finishEarlier")}</p>
@@ -444,6 +483,11 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 								resumed: t("move.failedResumed"),
 								rolledBack: t("move.failedRolledBack"),
 							})}
+							{planRefused(error) && offering.selfServeBilling && !moving ? (
+								<Button type="button" variant="secondary" size="sm" onClick={choosePlan}>
+									{t("move.choosePlan")}
+								</Button>
+							) : null}
 						</div>
 					) : null}
 					{result?.completeError ? (

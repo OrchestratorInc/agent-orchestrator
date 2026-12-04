@@ -28,6 +28,8 @@ const { daemon, navigate, cloud, uploadCloudTranscript } = vi.hoisted(() => ({
 		installations: [] as unknown[], appRepos: [] as unknown[],
 		listGitHubInstallations: vi.fn(), listGitHubRepositories: vi.fn(), createGitHubProject: vi.fn(), listProjects: vi.fn(),
 		startGitHubInstallation: vi.fn(), syncGitHubInstallation: vi.fn(),
+		// The organization's billing: whether self-serve billing applies, and its summary.
+		selfServeBilling: false, billing: undefined as unknown,
 	},
 }));
 
@@ -55,7 +57,8 @@ vi.mock("../hooks/useCloudCp", () => ({
 }));
 vi.mock("../lib/cloud-attachments", () => ({ uploadCloudTranscript }));
 vi.mock("../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: cloud.signedIn && cloud.orgId ? { id: cloud.orgId } : undefined }) }));
-vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ features: cloud.features, chatHarnesses: ["claude-code"] }) }));
+vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ features: cloud.features, chatHarnesses: ["claude-code"], selfServeBilling: cloud.selfServeBilling }) }));
+vi.mock("../hooks/useCloudBilling", () => ({ useCloudBilling: () => ({ data: cloud.billing, isPending: cloud.billing === undefined, isError: false }) }));
 vi.mock("../hooks/useProviderConnections", () => ({ useProviderConnections: () => ({ data: cloud.connections, isPending: false }) }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useCloudProjectsQuery: () => ({ data: cloud.projects, isPending: false }),
@@ -98,6 +101,9 @@ beforeEach(() => {
 	cloud.createProject.mockReset();
 	for (const fn of [cloud.createGitHubProject, cloud.listProjects, cloud.startGitHubInstallation, cloud.syncGitHubInstallation, cloud.listGitHubInstallations, cloud.listGitHubRepositories]) fn.mockReset();
 	cloud.installations = [];
+	cloud.selfServeBilling = false;
+	cloud.billing = undefined;
+	useUiStore.setState({ settingsModal: null });
 	cloud.appRepos = [];
 	cloud.listGitHubInstallations.mockImplementation(async () => ({ installations: cloud.installations }));
 	cloud.listGitHubRepositories.mockImplementation(async () => ({ items: cloud.appRepos, page: { hasMore: false } }));
@@ -261,6 +267,73 @@ it("finishes a move whose Cloud create went unanswered after the dialog was clos
 const savedGitHubToken = { provider: "github", label: "default", validationState: "valid" };
 const appInstallation = { id: "inst-1", status: "active", syncStatus: "ready", updatedAt: "2026-12-01T00:00:00Z" };
 const grantedOther = { githubRepositoryId: "77", name: "other", fullName: "acme/other", htmlUrl: "https://github.com/acme/other", defaultBranch: "main", isArchived: false };
+
+const billingSummary = (over: Record<string, unknown>) => ({ enabled: true, exempt: false, billingMode: "self_serve", plan: "free", entitled: false, ...over });
+
+it("refuses to move without a plan before any step runs, and offers to choose one", async () => {
+	daemon.posts = moveReplies;
+	cloud.selfServeBilling = true;
+	cloud.billing = billingSummary({ subscriptionStatus: "canceled" });
+	renderDialog();
+	const user = userEvent.setup();
+	expect(await screen.findByText("Moving to Orchestrator Cloud needs a plan. Choose one, then move the session. It stays here, unchanged.")).toBeTruthy();
+	expect(screen.getByRole("button", { name: "Move to Orchestrator Cloud" }).hasAttribute("disabled")).toBe(true);
+	await user.click(screen.getByRole("button", { name: "Choose a plan" }));
+	expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "billing" });
+	expect(useUiStore.getState().moveSessionTarget).toBeNull();
+	expect(daemon.postCalls).toEqual([]);
+	expect(cloud.createSession).not.toHaveBeenCalled();
+	expect(cloud.createProject).not.toHaveBeenCalled();
+	expect(cloud.createGitHubProject).not.toHaveBeenCalled();
+});
+
+it.each([
+	["an active plan", () => billingSummary({ plan: "pro", entitled: true, subscriptionStatus: "active" }), true],
+	["a trial", () => billingSummary({ plan: "pro", entitled: true, subscriptionStatus: "trialing" }), true],
+	["a contract", () => billingSummary({ billingMode: "contract" }), false],
+	["the internal plan (exempt)", () => billingSummary({ exempt: true, plan: "internal" }), true],
+	["billing off", () => billingSummary({ enabled: false }), true],
+])("moves the session for an organization on %s", async (_, summary, selfServe) => {
+	daemon.posts = moveReplies;
+	cloud.selfServeBilling = selfServe;
+	cloud.billing = summary();
+	cloud.createSession.mockResolvedValue({ session: { id: "cloud-9" } });
+	renderDialog();
+	const user = userEvent.setup();
+	expect(await screen.findByText("feat/x")).toBeTruthy();
+	expect(screen.queryByText(/needs a plan/)).toBeNull();
+	await user.click(screen.getByRole("button", { name: "Move to Orchestrator Cloud" }));
+	await waitFor(() => expect(navigate).toHaveBeenCalledWith("cloud-proj", "cloud-9"));
+});
+
+it("says a plan is needed and resumes the agent when Cloud refuses the session mid-move", async () => {
+	daemon.posts = { ...moveReplies, "/api/v1/sessions/{sessionId}/resume-agent": { data: {} } };
+	// The summary said entitled, but the plan ended before the session started.
+	cloud.selfServeBilling = true;
+	cloud.billing = billingSummary({ plan: "pro", entitled: true, subscriptionStatus: "active" });
+	cloud.createSession.mockRejectedValue(new CloudCpError("Choose a plan to use AO Cloud.", { status: 402, code: "PLAN_REQUIRED" }));
+	renderDialog();
+	const user = userEvent.setup();
+	expect(await screen.findByText("feat/x")).toBeTruthy();
+	await user.click(screen.getByRole("button", { name: "Move to Orchestrator Cloud" }));
+	expect(await screen.findByText("Moving to Orchestrator Cloud needs a plan.")).toBeTruthy();
+	expect(screen.getByText("The agent here is running again.")).toBeTruthy();
+	expect(daemon.postCalls.map((call) => call.path)).toContain("/api/v1/sessions/{sessionId}/resume-agent");
+	expect(daemon.postCalls.map((call) => call.path)).not.toContain("/api/v1/sessions/{sessionId}/move/complete");
+	await user.click(screen.getByRole("button", { name: "Choose a plan" }));
+	expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "billing" });
+});
+
+it("says the plan's sessions are full when Cloud refuses the session for its slots", async () => {
+	daemon.posts = { ...moveReplies, "/api/v1/sessions/{sessionId}/resume-agent": { data: {} } };
+	cloud.createSession.mockRejectedValue(new CloudCpError("All worker slots are in use.", { status: 409, code: "WORKER_SLOTS_FULL" }));
+	renderDialog();
+	const user = userEvent.setup();
+	expect(await screen.findByText("feat/x")).toBeTruthy();
+	await user.click(screen.getByRole("button", { name: "Move to Orchestrator Cloud" }));
+	expect(await screen.findByText("Your plan's Orchestrator Cloud sessions are all in use. End one, or choose a bigger plan, then try again.")).toBeTruthy();
+	expect(daemon.postCalls.map((call) => call.path)).toContain("/api/v1/sessions/{sessionId}/resume-agent");
+});
 
 it("says the move uses the organization's Cloud project for the repository", async () => {
 	renderDialog();
