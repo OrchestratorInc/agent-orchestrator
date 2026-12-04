@@ -1,0 +1,237 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/main/schemas/orchestrator.v1.schema.json",
+  "title": "Orchestrator file (orchestrator.yaml), version 1",
+  "description": "AO Cloud projects, automations and recipes as code. Checked by `ao validate`, applied by `ao up`, recipes started by `ao run`. Reference: https://github.com/OrchestratorInc/agent-orchestrator/blob/main/docs/orchestrator-file.md",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version"],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "The schema a JSON file names for editors."
+    },
+    "version": {
+      "const": 1,
+      "description": "File format version."
+    },
+    "org": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "Organization id or slug. Default: the CLI's active organization (ao cloud org use), or the service key's."
+    },
+    "projects": {
+      "type": "object",
+      "description": "Cloud projects by the name this file uses for them.",
+      "propertyNames": { "$ref": "#/$defs/name" },
+      "additionalProperties": { "$ref": "#/$defs/project" }
+    },
+    "automations": {
+      "type": "object",
+      "description": "Prompts a project's worker runs on a schedule.",
+      "propertyNames": { "$ref": "#/$defs/name" },
+      "additionalProperties": { "$ref": "#/$defs/automation" }
+    },
+    "recipes": {
+      "type": "object",
+      "description": "Tasks `ao run <recipe>` runs once per item.",
+      "propertyNames": { "$ref": "#/$defs/name" },
+      "additionalProperties": { "$ref": "#/$defs/recipe" }
+    }
+  },
+  "$defs": {
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$",
+      "description": "Lowercase letters, digits, - and _."
+    },
+    "harness": {
+      "enum": ["claude-code", "codex", "cursor", "opencode"],
+      "description": "The coding agent sessions run. AO Cloud automations run claude-code, codex or cursor."
+    },
+    "effort": {
+      "enum": ["low", "medium", "high", "xhigh", "max"]
+    },
+    "kind": {
+      "enum": ["worker", "orchestrator"]
+    },
+    "model": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "A model the harness offers in AO Cloud; `ao validate` checks it when signed in."
+    },
+    "duration": {
+      "type": "string",
+      "pattern": "^(?:[0-9]+h)?(?:[0-9]+m)?$",
+      "minLength": 2,
+      "description": "Minutes or hours, such as 90m, 8h or 1h30m."
+    },
+    "commands": {
+      "type": "array",
+      "maxItems": 20,
+      "items": { "type": "string", "minLength": 1, "maxLength": 4096 }
+    },
+    "project": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "The cloud project's display name. Default: the key."
+        },
+        "repo": {
+          "type": "string",
+          "maxLength": 300,
+          "pattern": "^(https://)?github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
+          "description": "The GitHub repository, such as github.com/acme/api."
+        },
+        "standalone": {
+          "type": "boolean",
+          "description": "true for a project with no repository."
+        },
+        "branch": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255,
+          "description": "The default branch sessions start from."
+        },
+        "harness": { "$ref": "#/$defs/harness" },
+        "model": { "$ref": "#/$defs/model" },
+        "effort": { "$ref": "#/$defs/effort" },
+        "setup": {
+          "$ref": "#/$defs/commands",
+          "description": "Setup (postCreate) commands, run in order before the agent starts."
+        },
+        "cleanup": {
+          "$ref": "#/$defs/commands",
+          "description": "Cleanup (preRemove) commands, run before a session's workspace is deleted."
+        },
+        "env": {
+          "type": "array",
+          "maxItems": 100,
+          "uniqueItems": true,
+          "description": "Names of the environment variables sessions need. Never values: set those with `ao cloud project env set`.",
+          "items": { "type": "string", "maxLength": 256, "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" }
+        }
+      },
+      "if": {
+        "required": ["standalone"],
+        "properties": { "standalone": { "const": true } }
+      },
+      "then": { "not": { "required": ["repo"] } },
+      "else": { "required": ["repo"] }
+    },
+    "automation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["project", "schedule", "prompt"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "The cloud automation's display name. Default: the key."
+        },
+        "project": { "$ref": "#/$defs/name" },
+        "schedule": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "description": "Cron in AO Cloud's subset (\"minute hour * * weekdays\", such as \"0 2 * * 1-5\") or an RRULE (FREQ=HOURLY or slower, no COUNT or UNTIL)."
+        },
+        "timezone": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "IANA timezone. Default: UTC."
+        },
+        "kind": {
+          "$ref": "#/$defs/kind",
+          "description": "AO Cloud automations run workers today."
+        },
+        "prompt": { "type": "string", "minLength": 1, "maxLength": 32768 },
+        "harness": { "$ref": "#/$defs/harness" },
+        "model": { "$ref": "#/$defs/model" },
+        "effort": { "$ref": "#/$defs/effort" },
+        "enabled": { "type": "boolean" },
+        "max_runtime": {
+          "$ref": "#/$defs/duration",
+          "description": "Longest a run may take, 5m to 8h. Default: 1h."
+        }
+      }
+    },
+    "recipe": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["project", "task", "for_each"],
+      "properties": {
+        "project": { "$ref": "#/$defs/name" },
+        "task": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32768,
+          "description": "The prompt for each item. {{item}} is the item and {{item.name}} its last path segment; nothing else is replaced."
+        },
+        "for_each": {
+          "description": "The items: a list, or a glob matched in the repository's checkout.",
+          "oneOf": [
+            {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 500,
+              "uniqueItems": true,
+              "items": { "type": "string", "minLength": 1, "maxLength": 200 }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["glob"],
+              "properties": { "glob": { "type": "string", "minLength": 1, "maxLength": 500 } }
+            }
+          ]
+        },
+        "on": {
+          "enum": ["cloud", "local"],
+          "description": "cloud (default) queues the run in AO Cloud; local runs it on this machine's AO while `ao run` keeps running."
+        },
+        "overflow": {
+          "enum": ["cloud"],
+          "description": "Only with on: local. Items beyond this machine's max_parallel slots go to a cloud run."
+        },
+        "max_parallel": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "description": "Items running at once. Default: 4."
+        },
+        "budget": {
+          "$ref": "#/$defs/duration",
+          "description": "Total session time across the run; nothing new starts once it is used."
+        },
+        "kind": { "$ref": "#/$defs/kind" },
+        "harness": { "$ref": "#/$defs/harness" },
+        "model": { "$ref": "#/$defs/model" },
+        "effort": { "$ref": "#/$defs/effort" },
+        "checks": {
+          "$ref": "#/$defs/commands",
+          "description": "Commands that must pass before a pull request is opened."
+        },
+        "open_pr": {
+          "type": "boolean",
+          "description": "Ask each item for a pull request. Default: true."
+        }
+      },
+      "if": {
+        "required": ["overflow"]
+      },
+      "then": {
+        "required": ["on"],
+        "properties": { "on": { "const": "local" } }
+      }
+    }
+  }
+}
