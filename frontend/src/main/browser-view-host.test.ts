@@ -8585,8 +8585,8 @@ describe("browser view host REPL runner (action: run)", () => {
 		).toBe(true);
 	});
 
-	it("bounds deferred executeJavaScript calls by the desktop-fit deadline", async () => {
-		const { evaluateWithDeadline } = await import("./browser-host/repl-sessions");
+	it("bounds deferred executeJavaScript calls and retry sleeps by deadline and cancellation", async () => {
+		const { evaluateWithDeadline, sleepWithSignal } = await import("./browser-host/repl-sessions");
 		// Fast resolution returns the evaluated width before the deadline.
 		const fast = await evaluateWithDeadline(async () => 1280, Date.now() + 200);
 		expect(fast).toEqual({ timedOut: false, value: 1280 });
@@ -8605,6 +8605,32 @@ describe("browser view host REPL runner (action: run)", () => {
 		);
 		expect(stalled).toEqual({ timedOut: true });
 		expect(Date.now() - start).toBeLessThan(200);
+
+		// Cancellation aborts a pending evaluation immediately without waiting for the deadline.
+		const evalAbort = new AbortController();
+		const evalAbortStart = Date.now();
+		setTimeout(() => evalAbort.abort(), 10);
+		const abortedEval = await evaluateWithDeadline(
+			() => new Promise<number>(() => undefined),
+			evalAbortStart + 5000,
+			evalAbort.signal,
+		);
+		expect(abortedEval).toEqual({ timedOut: true });
+		expect(Date.now() - evalAbortStart).toBeLessThan(250);
+
+		// Already-aborted signal returns immediately without invoking fn.
+		const invoked = vi.fn(async () => 1280);
+		const preAborted = await evaluateWithDeadline(invoked, Date.now() + 5000, evalAbort.signal);
+		expect(preAborted).toEqual({ timedOut: true });
+		expect(invoked).not.toHaveBeenCalled();
+
+		// Retry sleep wakes immediately when cancelled and returns true when completed normally.
+		expect(await sleepWithSignal(5)).toBe(true);
+		const sleepAbort = new AbortController();
+		const sleepAbortStart = Date.now();
+		setTimeout(() => sleepAbort.abort(), 10);
+		expect(await sleepWithSignal(5000, sleepAbort.signal)).toBe(false);
+		expect(Date.now() - sleepAbortStart).toBeLessThan(250);
 	});
 
 	it("serializes concurrent browser_run admission per session without blocking other sessions or aborted waiters", async () => {

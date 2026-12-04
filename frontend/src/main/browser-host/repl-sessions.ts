@@ -617,17 +617,23 @@ export function shouldTrackReplPopup(input: {
 
 /**
  * Bound an async host evaluation (such as Electron's webContents.executeJavaScript,
- * which may defer while a page is still loading) by an absolute deadline.
+ * which may defer while a page is still loading) by an absolute deadline and
+ * optional cancellation signal.
  */
 export async function evaluateWithDeadline<T>(
   fn: () => Promise<T>,
   deadlineMs: number,
+  signal?: AbortSignal,
 ): Promise<{ timedOut: true } | { timedOut: false; value: T | undefined }> {
+  if (signal?.aborted) return { timedOut: true };
   const remaining = deadlineMs - Date.now();
   if (remaining <= 0) return { timedOut: true };
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
   try {
-    return await Promise.race([
+    const racers: Array<
+      Promise<{ timedOut: true } | { timedOut: false; value: T | undefined }>
+    > = [
       fn()
         .then((value) => ({ timedOut: false as const, value }))
         .catch(() => ({ timedOut: false as const, value: undefined })),
@@ -635,10 +641,44 @@ export async function evaluateWithDeadline<T>(
         timer = setTimeout(() => resolve({ timedOut: true }), remaining);
         timer.unref?.();
       }),
-    ]);
+    ];
+    if (signal) {
+      racers.push(
+        new Promise<{ timedOut: true }>((resolve) => {
+          onAbort = () => resolve({ timedOut: true });
+          signal.addEventListener("abort", onAbort, { once: true });
+        }),
+      );
+    }
+    return await Promise.race(racers);
   } finally {
     if (timer !== undefined) clearTimeout(timer);
+    if (signal && onAbort) signal.removeEventListener("abort", onAbort);
   }
+}
+
+/**
+ * Sleep up to `ms` milliseconds, waking early and returning `false` if
+ * `signal` is already aborted or aborts before the timer elapses.
+ */
+export async function sleepWithSignal(
+  ms: number,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  if (signal?.aborted) return false;
+  if (ms <= 0) return true;
+  return await new Promise<boolean>((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve(true);
+    }, ms);
+    timer.unref?.();
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 /**
@@ -719,6 +759,7 @@ type ActiveReplRun = {
   projectId: string | undefined;
   artifactDir: string | undefined;
   requestApproval: BrowserRuntimeExecuteContext["requestApproval"] | undefined;
+  signal: AbortSignal | undefined;
   openedTab: boolean;
   popupAdopted: boolean;
   popupNotices: ReplOutputEntry[];
@@ -1547,6 +1588,13 @@ export function createReplSessionManager(
         }
       },
       onAfterNavigate: async (targetId) => {
+        const run = managed.activeRun;
+        const signal = run?.signal;
+        const isStopped = () =>
+          managed.disposed ||
+          signal?.aborted === true ||
+          (run !== null && managed.activeRun !== run);
+        if (isStopped()) return;
         const liveSession = currentSession();
         const entry = liveSession.tabs.get(targetId);
         if (!entry) return;
@@ -1556,23 +1604,22 @@ export function createReplSessionManager(
         if (wc.isDestroyed?.() || typeof wc.executeJavaScript !== "function") return;
         const deadline = Date.now() + 250;
         for (;;) {
-          if (wc.isDestroyed?.() || Date.now() >= deadline) return;
+          if (isStopped() || wc.isDestroyed?.() || Date.now() >= deadline) return;
           const evalResult = await evaluateWithDeadline(
             () => wc.executeJavaScript("window.innerWidth"),
             deadline,
+            signal,
           );
-          if (evalResult.timedOut) return;
+          if (evalResult.timedOut || isStopped()) return;
           const width = evalResult.value;
           if (typeof width !== "number" || width >= MIN_STABLE_AI_TAB_VIEWPORT.width) {
             return;
           }
           const remaining = deadline - Date.now();
-          if (remaining <= 0) return;
+          if (remaining <= 0 || isStopped()) return;
           if (syncAutoDesktopFit(currentSession(), entry) === null) return;
-          await new Promise<void>((resolve) => {
-            const t = setTimeout(resolve, Math.min(15, remaining));
-            t.unref?.();
-          });
+          const slept = await sleepWithSignal(Math.min(15, remaining), signal);
+          if (!slept || isStopped()) return;
         }
       },
       maxImages: DEFAULT_MAX_REPL_IMAGES,
@@ -1834,6 +1881,7 @@ export function createReplSessionManager(
         projectId: typeof args._projectId === "string" ? args._projectId : undefined,
         artifactDir: runArtifactDir ?? managed.lastArtifactDir,
         requestApproval: context?.requestApproval,
+        signal,
         openedTab: false,
         popupAdopted: false,
         popupNotices: [],
