@@ -262,7 +262,7 @@ func TestSwitchAndSendAMessageBehindAHeldQueueRunsOnTheNewAgent(t *testing.T) {
 	ctx := context.Background()
 	holdQueueBehindUsageLimit(t, h)
 
-	_, switched, err := h.svc.SwitchProviderAndSend(ctx, testSession,
+	_, switched, err := switchAndSend(ctx, h, testSession,
 		domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "resume-on-pick"},
 		ports.ChatUserMessage{Text: "Carry on with the request above.", Origin: domain.MessageOriginHuman, ClientMessageID: "resume-1"})
 	if err != nil || !switched {
@@ -302,7 +302,7 @@ func TestSwitchAndSendAContinuationRefusesAfterAUsageLimit(t *testing.T) {
 	ctx := context.Background()
 	holdQueueBehindUsageLimit(t, h)
 
-	_, _, err := h.svc.SwitchProviderAndSend(ctx, testSession,
+	_, _, err := switchAndSend(ctx, h, testSession,
 		domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "continue-on-pick"},
 		ports.ChatUserMessage{Text: "Continue from where you stopped.", Origin: domain.MessageOriginHuman, Continuation: true, ClientMessageID: "continue-1"})
 	if !errors.Is(err, chatsvc.ErrContinuationUnavailable) {
@@ -321,7 +321,7 @@ func TestResumeOnAnotherAgentHandsOverTheRequestThatHitTheLimit(t *testing.T) {
 	finishEarlierTurn(t, h, "write the README", "provider-turn-1")
 	limited := holdQueueBehindUsageLimitOn(t, h, h.conv, "provider-turn-2", "migrate the billing tables")
 
-	_, switched, err := h.svc.SwitchProviderAndSend(ctx, testSession,
+	_, switched, err := switchAndSend(ctx, h, testSession,
 		domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "resume-handoff", ResumeTurnID: limited},
 		ports.ChatUserMessage{Text: "Carry on with the unfinished request.", Origin: domain.MessageOriginHuman, ClientMessageID: "resume-handoff-1"})
 	if err != nil || !switched {
@@ -385,7 +385,7 @@ func TestResumeOnAnotherAgentHandsOverAFirstRequestThatHitTheLimit(t *testing.T)
 	ctx := context.Background()
 	limited := holdQueueBehindUsageLimitOn(t, h, h.conv, "provider-turn-1", "migrate the billing tables")
 
-	_, switched, err := h.svc.SwitchProviderAndSend(ctx, testSession,
+	_, switched, err := switchAndSend(ctx, h, testSession,
 		domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "resume-first-request", ResumeTurnID: limited},
 		ports.ChatUserMessage{Text: "Carry on with the unfinished request.", Origin: domain.MessageOriginHuman, ClientMessageID: "resume-first-1"})
 	if err != nil || !switched {
@@ -442,7 +442,7 @@ func TestResumeOnAnotherAgentReplaysSavedRequest(t *testing.T) {
 
 			request := domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, ResumeTurnID: limited.ID, IdempotencyKey: "replay-switch"}
 			message := ports.ChatUserMessage{Text: "Carry on with the unfinished request.", Origin: domain.MessageOriginHuman, ClientMessageID: "replay-resume"}
-			if _, switched, err := h.svc.SwitchProviderAndSend(ctx, testSession, request, message); err != nil || !switched {
+			if _, switched, err := switchAndSend(ctx, h, testSession, request, message); err != nil || !switched {
 				t.Fatalf("resume = switched %v, %v", switched, err)
 			}
 			driver.mu.Lock()
@@ -460,7 +460,7 @@ func TestResumeOnAnotherAgentReplaysSavedRequest(t *testing.T) {
 			}) {
 				t.Fatalf("target did not receive the saved image: %+v", sent[0].Content)
 			}
-			if _, switched, err := h.svc.SwitchProviderAndSend(ctx, testSession, request, message); err != nil || !switched {
+			if _, switched, err := switchAndSend(ctx, h, testSession, request, message); err != nil || !switched {
 				t.Fatalf("duplicate resume = switched %v, %v", switched, err)
 			}
 			if got := len(target.sentMessages()); got != 1 {
@@ -487,7 +487,7 @@ func TestResumeOnAnotherAgentRefusesUnsupportedImageBeforeSwitch(t *testing.T) {
 		ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: limited.ProviderTurnID,
 			TurnState: domain.TurnStateFailed, Err: errors.New(timedUsageLimit)})
 	failedTurnSnapshot(t, h, limited.ID)
-	_, switched, err := h.svc.SwitchProviderAndSend(ctx, testSession,
+	_, switched, err := switchAndSend(ctx, h, testSession,
 		domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, ResumeTurnID: limited.ID},
 		ports.ChatUserMessage{Text: "Carry on.", ClientMessageID: "unsupported-image"})
 	var refusal *domain.ProviderSwitchError
@@ -540,7 +540,7 @@ func TestResumeOnAnotherAgentRefusesATurnThatIsNotTheLimitedOne(t *testing.T) {
 	before := startsBefore()
 
 	for name, turnID := range map[string]string{"an unknown turn": "no-such-turn", "a finished turn": finished} {
-		_, _, err := h.svc.SwitchProviderAndSend(ctx, testSession,
+		_, _, err := switchAndSend(ctx, h, testSession,
 			domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "stale-" + turnID, ResumeTurnID: turnID},
 			ports.ChatUserMessage{Text: "Carry on.", Origin: domain.MessageOriginHuman, ClientMessageID: "stale-" + turnID})
 		var refusal *domain.ProviderSwitchError
@@ -1479,7 +1479,7 @@ func TestSwitchWithAMessageKeepsOtherSwitchesOutUntilItIsSent(t *testing.T) {
 
 	first := make(chan error, 1)
 	go func() {
-		_, _, err := h.svc.SwitchProviderAndSend(ctx, testSession,
+		_, err := h.svc.SwitchProviderAndSend(ctx, testSession,
 			domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "first"},
 			ports.ChatUserMessage{Text: "Only Claude should receive this", ClientMessageID: "first-message"})
 		first <- err
@@ -1519,11 +1519,11 @@ func TestNewMessageToAnAlreadyActiveTargetRunsWithItsPicks(t *testing.T) {
 		t.Fatal(err)
 	}
 	// This window still shows the source; it picks Claude with Accept edits and sends a new message.
-	if _, switched, err := h.svc.SwitchProviderAndSend(ctx, testSession, domain.ProviderSwitchRequest{
+	if result, err := h.svc.SwitchProviderAndSend(ctx, testSession, domain.ProviderSwitchRequest{
 		TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "new-pick",
 		Model: "model-picked", PermissionMode: domain.PermissionModeAcceptEdits,
-	}, ports.ChatUserMessage{Text: "Use the selected permissions", ClientMessageID: "new-message"}); err != nil || !switched {
-		t.Fatalf("switch and send: switched %v, %v", switched, err)
+	}, ports.ChatUserMessage{Text: "Use the selected permissions", ClientMessageID: "new-message"}); err != nil || !result.Switched {
+		t.Fatalf("switch and send: switched %v, %v", result.Switched, err)
 	}
 	driver.mu.Lock()
 	claude := driver.fresh
@@ -1538,8 +1538,12 @@ func TestRetryOfADeliveredMessageDoesNotSwitchBack(t *testing.T) {
 	h, _, driver := newEditHarness(t, false)
 	ctx := context.Background()
 	message := ports.ChatUserMessage{Text: "First message already delivered", ClientMessageID: "replayed-message"}
-	if _, _, err := h.svc.SwitchProviderAndSend(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "first"}, message); err != nil {
+	first, err := h.svc.SwitchProviderAndSend(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "first"}, message)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if first.State == nil || first.State.Harness != domain.HarnessClaudeCode || first.State.ActiveBranchID == "" || first.State.LatestSequence <= 0 {
+		t.Fatalf("first send state = %+v, want Claude and its committed transcript position", first.State)
 	}
 	driver.mu.Lock()
 	claude := driver.fresh
@@ -1558,9 +1562,13 @@ func TestRetryOfADeliveredMessageDoesNotSwitchBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The renderer sends a fresh switch key with each attempt, and the same delivery id.
-	turn, switched, err := h.svc.SwitchProviderAndSend(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "retry"}, message)
-	if err != nil || !switched || turn.ID != "" {
-		t.Fatalf("retry = %+v, switched %v, %v; want a duplicate", turn, switched, err)
+	retry, err := h.svc.SwitchProviderAndSend(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "retry"}, message)
+	if err != nil || !retry.Switched || retry.Turn.ID != "" {
+		t.Fatalf("retry = %+v, %v; want a duplicate", retry, err)
+	}
+	if retry.State == nil || retry.State.Harness != domain.HarnessOpenCode || retry.State.ConversationID != first.State.ConversationID ||
+		retry.State.ActiveBranchID == first.State.ActiveBranchID || retry.State.LatestSequence <= first.State.LatestSequence {
+		t.Fatalf("retry state = %+v, want the later OpenCode state after %+v", retry.State, first.State)
 	}
 	if rec, _, _ := h.st.GetSession(ctx, testSession); rec.Harness != domain.HarnessOpenCode {
 		t.Fatalf("harness after the retry = %q, want the later switch's opencode", rec.Harness)
@@ -2012,12 +2020,12 @@ func TestSwitchProviderAndSendBeforeFirstMessageHasNoSwitchMarker(t *testing.T) 
 	h, _, driver := newEditHarness(t, false)
 	ctx := context.Background()
 
-	_, switched, err := h.svc.SwitchProviderAndSend(ctx, testSession, domain.ProviderSwitchRequest{
+	result, err := h.svc.SwitchProviderAndSend(ctx, testSession, domain.ProviderSwitchRequest{
 		TargetHarness:  domain.HarnessClaudeCode,
 		IdempotencyKey: "initial-send-switch",
 	}, ports.ChatUserMessage{Text: "hello", ClientMessageID: "first-msg"})
-	if err != nil || !switched {
-		t.Fatalf("SwitchProviderAndSend: switched=%v err=%v", switched, err)
+	if err != nil || !result.Switched {
+		t.Fatalf("SwitchProviderAndSend: switched=%v err=%v", result.Switched, err)
 	}
 	if prompt := lastStart(driver).SystemPrompt; strings.Contains(prompt, domain.HandoffNotePrefix) {
 		t.Fatalf("initial SwitchProviderAndSend injected a handoff note: %q", prompt)
@@ -2184,4 +2192,11 @@ func awaitIdleWithMessages(t *testing.T, h *harness, wantMessages int) {
 				wantMessages, len(snapshot.Messages), snapshot.Controller)
 		}
 	}
+}
+
+// switchAndSend reads SwitchProviderAndSend's result as the turn, whether the
+// chat switched, and the error.
+func switchAndSend(ctx context.Context, h *harness, id domain.SessionID, request domain.ProviderSwitchRequest, msg ports.ChatUserMessage) (domain.ConversationTurn, bool, error) {
+	result, err := h.svc.SwitchProviderAndSend(ctx, id, request, msg)
+	return result.Turn, result.Switched, err
 }

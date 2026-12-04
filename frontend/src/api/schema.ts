@@ -1996,24 +1996,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/connectors/availability": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Report whether connectors and the agent session tools are on (the desktop app's Developer mode) */
-        get: operations["getConnectorAvailability"];
-        /** Turn connectors and the agent session tools on or off; the desktop app sends its Developer mode, and they start off on every daemon boot */
-        put: operations["setConnectorAvailability"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/connectors/import": {
         parameters: {
             query?: never;
@@ -8237,12 +8219,6 @@ export interface components {
         ComputerUseTimelineResponse: {
             entries: components["schemas"]["ComputerUseTimelineEntry"][];
         };
-        ConnectorAvailabilityRequest: {
-            enabled: null | boolean;
-        };
-        ConnectorAvailabilityResponse: {
-            enabled: boolean;
-        };
         ConnectorEnvelope: {
             connector: components["schemas"]["ConnectorResponse"];
         };
@@ -9066,6 +9042,7 @@ export interface components {
             /** @enum {string} */
             status: "pending" | "in_progress" | "completed";
             text: string;
+            worked?: boolean;
         };
         ConversationPromptSuggestionRequest: {
             turnId: string;
@@ -10423,9 +10400,17 @@ export interface components {
             failedPendingApprovals?: boolean;
             message?: components["schemas"]["SendConversationMessageResponse"];
             settingsUpdated?: boolean;
+            state?: components["schemas"]["ProviderSwitchState"];
             status: string;
             stoppedTurn?: boolean;
             warnings?: string[];
+        };
+        ProviderSwitchState: {
+            activeBranchId?: string;
+            conversationId: string;
+            harness: string;
+            /** Format: int64 */
+            latestSequence: number;
         };
         PublishRenderRequest: {
             /** @description Also keep the page as a session artifact, a deliverable the user keeps. */
@@ -19864,77 +19849,6 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    getConnectorAvailability: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConnectorAvailabilityResponse"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    setConnectorAvailability: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ConnectorAvailabilityRequest"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConnectorAvailabilityResponse"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
                 headers: {
                     [name: string]: unknown;
                 };

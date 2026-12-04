@@ -226,7 +226,7 @@ const FOOTER_BOTTOM_ROW_CLASS = "flex w-full items-center gap-0.5 pt-2";
 // The footer's icon buttons (account, Usage, Mobile, Settings): the quiet
 // Button at 30px, a step larger than the topbar's 28px icon-sm so the bottom
 // bar reads. Paired with size="none", since the size scale has no 30px step.
-const FOOTER_ICON_BUTTON_SIZE = "size-7.5";
+const FOOTER_ICON_BUTTON_SIZE = "size-7.5 text-sidebar-foreground/85";
 
 // Top-of-sidebar rows (Search, Automations, Artifacts) and project rows:
 // 34px row with 10px inset, 10px icon gap, and 16px icons for crisp legibility.
@@ -2072,6 +2072,26 @@ const ProjectItem = memo(function ProjectItem({
 		onRemoveProject(workspace.id, workspace.kind === CLOUD_PROJECT_KIND);
 	};
 
+	const showPinAction = isPinned;
+	const showNewAgentAction = isStandalone;
+	// A guest may open a shared orchestrator but never start one, and the
+	// project's own actions belong to its organization.
+	const showOrchestratorAction = !isStandalone && (!workspace.shared || Boolean(orchestrator));
+	const showMenuAction = !workspace.shared && !isStandalone;
+	const actionCount =
+		Number(showPinAction) +
+		Number(showNewAgentAction) +
+		Number(showOrchestratorAction) +
+		Number(showMenuAction);
+	const projectActionsPaddingClass =
+		actionCount >= 3
+			? "pr-sidebar-project-actions-pinned"
+			: actionCount === 2
+				? "pr-sidebar-project-actions"
+				: actionCount === 1
+					? "pr-sidebar-project-actions-single"
+					: undefined;
+
 	return (
 		<ContextMenu>
 			<ContextMenuTrigger asChild>
@@ -2120,7 +2140,7 @@ const ProjectItem = memo(function ProjectItem({
 										// Projects header so icons and labels share one left edge.
 										SIDEBAR_ROW_CLASS,
 										!workspace.hostId && "cursor-grab active:cursor-grabbing",
-										isPinned ? "pr-sidebar-project-actions-pinned" : "pr-sidebar-project-actions",
+										projectActionsPaddingClass,
 										"transition-none",
 										projectIsDragging && "!cursor-grabbing",
 										projectDragInProgress && "hover:text-sidebar-foreground/85 active:text-sidebar-foreground/85",
@@ -2216,132 +2236,132 @@ const ProjectItem = memo(function ProjectItem({
 							</div>
 							{/* Per-project actions: orchestrator and kebab menu. Outside the row's
 		navigation surface so their own presses stay independent. */}
-						<div
-								className={cn(
-									"sidebar-expanded-chrome z-chrome",
-									ROW_ACTIONS_CLASS,
-									"group-data-[collapsible=icon]:hidden",
-									projectDragInProgress && "pointer-events-none",
-								)}
-								data-project-actions=""
-								draggable={false}
-								onClick={(event) => event.stopPropagation()}
-								onPointerDown={(event) => event.stopPropagation()}
-							>
-								{isPinned ? (
-									<Tooltip>
-										<TooltipTrigger asChild>
-											<Button
-												size="icon-xs"
-												variant="quiet"
-												data-telemetry-id="sidebar.project_unpin"
-												aria-label={t("shell.unpinProject")}
-												className={HOVER_ACTION_CLASS}
-												data-project-pinned=""
-												onClick={() => setProjectPinned(workspace.id, false)}
-												type="button"
-											>
-												<Pin aria-hidden="true" />
-											</Button>
-										</TooltipTrigger>
-										<TooltipContent>{t("shell.unpinProject")}</TooltipContent>
-									</Tooltip>
-								) : null}
-								{isStandalone ? (
-									<Tooltip>
-										<TooltipTrigger asChild>
-											<span className="inline-flex">
+							{actionCount > 0 ? (
+								<div
+									className={cn(
+										"sidebar-expanded-chrome z-chrome",
+										ROW_ACTIONS_CLASS,
+										"group-data-[collapsible=icon]:hidden",
+										projectDragInProgress && "pointer-events-none",
+									)}
+									data-project-actions=""
+									draggable={false}
+									onClick={(event) => event.stopPropagation()}
+									onPointerDown={(event) => event.stopPropagation()}
+								>
+									{showPinAction ? (
+										<Tooltip>
+											<TooltipTrigger asChild>
 												<Button
 													size="icon-xs"
 													variant="quiet"
-													data-telemetry-id="sidebar.project_new_session"
-													aria-label={t("shell.openNewAgent")}
-													className={ROW_ACTION_BUTTON_CLASS}
-													disabled={isProjectRestarting}
-													onClick={() => requestNewTask(workspace.id, workspace.hostId)}
+													data-telemetry-id="sidebar.project_unpin"
+													aria-label={t("shell.unpinProject")}
+													className={HOVER_ACTION_CLASS}
+													data-project-pinned=""
+													onClick={() => setProjectPinned(workspace.id, false)}
 													type="button"
 												>
-													<Plus aria-hidden="true" />
+													<Pin aria-hidden="true" />
 												</Button>
-											</span>
-										</TooltipTrigger>
-										<TooltipContent>{t("shell.openNewAgent")}</TooltipContent>
-									</Tooltip>
-								) : null}
-								{/* A guest may open a shared orchestrator but never start one, and the
-								    project's own actions belong to its organization. */}
-								{!isStandalone && (!workspace.shared || orchestrator) ? (
-									<>
+											</TooltipTrigger>
+											<TooltipContent>{t("shell.unpinProject")}</TooltipContent>
+										</Tooltip>
+									) : null}
+									{showNewAgentAction ? (
 										<Tooltip>
 											<TooltipTrigger asChild>
 												<span className="inline-flex">
 													<Button
 														size="icon-xs"
 														variant="quiet"
-														data-telemetry-id="sidebar.project_orchestrator"
-														aria-current={orchestratorActive ? "page" : undefined}
-														aria-label={orchestratorReplyLabel(
-															orchestrator
-																? t("shell.openProjectOrchestrator", {
-																name: nameWithHost,
-																	})
-																: t("shell.spawnProjectOrchestrator", {
-																name: nameWithHost,
-																	}),
-															orchestratorReply,
-															t,
-														)}
-															className={cn(HOVER_ACTION_CLASS, orchestratorActive && "text-foreground")}
-															disabled={isSpawning || isProjectProvisioning || isProjectRestarting}
-														onClick={() => void openOrchestrator()}
+														data-telemetry-id="sidebar.project_new_session"
+														aria-label={t("shell.openNewAgent")}
+														className={ROW_ACTION_BUTTON_CLASS}
+														disabled={isProjectRestarting}
+														onClick={() => requestNewTask(workspace.id, workspace.hostId)}
 														type="button"
 													>
-														<OrchestratorReplyIcon
-															reply={orchestratorReply}
-															strokeWidth={orchestratorActive ? 2.5 : 2}
-															surface="sidebar"
-														/>
+														<Plus aria-hidden="true" />
 													</Button>
 												</span>
 											</TooltipTrigger>
-												<TooltipContent>
-													{isProjectProvisioning || isProjectRestarting
-														? t("shell.restarting")
-														: isSpawning
-														? t("shell.spawning")
-														: orchestrator
-															? orchestratorReplyLabel(t("shell.orchestrator"), orchestratorReply, t)
-															: t("shell.spawnOrchestratorLower")}
-											</TooltipContent>
+											<TooltipContent>{t("shell.openNewAgent")}</TooltipContent>
 										</Tooltip>
-									</>
-								) : null}
-								{workspace.shared || isStandalone ? null : (
-									<>
-										<DropdownMenu>
-											<DropdownMenuTrigger asChild>
-												<Button
-													size="icon-xs"
-													variant="quiet"
-													data-telemetry-id="sidebar.project_menu"
-													aria-label={t("shell.projectActions", {
-																name: nameWithHost,
-													})}
-													className={HOVER_ACTION_CLASS}
-													type="button"
-												>
-													<MoreVertical aria-hidden="true" />
-												</Button>
-											</DropdownMenuTrigger>
-											<DropdownMenuContent side="right" align="start" className="min-w-44">
-												<MenuKitContext.Provider value={dropdownMenuKit}>
-													<LazyMenuEntries build={buildMenuEntries} />
-												</MenuKitContext.Provider>
-											</DropdownMenuContent>
-										</DropdownMenu>
-									</>
-								)}
-							</div>
+									) : null}
+									{showOrchestratorAction ? (
+										<>
+											<Tooltip>
+												<TooltipTrigger asChild>
+													<span className="inline-flex">
+														<Button
+															size="icon-xs"
+															variant="quiet"
+															data-telemetry-id="sidebar.project_orchestrator"
+															aria-current={orchestratorActive ? "page" : undefined}
+															aria-label={orchestratorReplyLabel(
+																orchestrator
+																	? t("shell.openProjectOrchestrator", {
+																	name: nameWithHost,
+																		})
+																	: t("shell.spawnProjectOrchestrator", {
+																	name: nameWithHost,
+																		}),
+																orchestratorReply,
+																t,
+															)}
+																className={cn(HOVER_ACTION_CLASS, orchestratorActive && "text-foreground")}
+																disabled={isSpawning || isProjectProvisioning || isProjectRestarting}
+															onClick={() => void openOrchestrator()}
+															type="button"
+														>
+															<OrchestratorReplyIcon
+																reply={orchestratorReply}
+																strokeWidth={orchestratorActive ? 2.5 : 2}
+																surface="sidebar"
+															/>
+														</Button>
+													</span>
+												</TooltipTrigger>
+													<TooltipContent>
+														{isProjectProvisioning || isProjectRestarting
+															? t("shell.restarting")
+															: isSpawning
+															? t("shell.spawning")
+															: orchestrator
+																? orchestratorReplyLabel(t("shell.orchestrator"), orchestratorReply, t)
+																: t("shell.spawnOrchestratorLower")}
+												</TooltipContent>
+											</Tooltip>
+										</>
+									) : null}
+									{showMenuAction ? (
+										<>
+											<DropdownMenu>
+												<DropdownMenuTrigger asChild>
+													<Button
+														size="icon-xs"
+														variant="quiet"
+														data-telemetry-id="sidebar.project_menu"
+														aria-label={t("shell.projectActions", {
+																	name: nameWithHost,
+														})}
+														className={HOVER_ACTION_CLASS}
+														type="button"
+													>
+														<MoreVertical aria-hidden="true" />
+													</Button>
+												</DropdownMenuTrigger>
+												<DropdownMenuContent side="right" align="start" className="min-w-44">
+													<MenuKitContext.Provider value={dropdownMenuKit}>
+														<LazyMenuEntries build={buildMenuEntries} />
+													</MenuKitContext.Provider>
+												</DropdownMenuContent>
+											</DropdownMenu>
+										</>
+									) : null}
+								</div>
+							) : null}
 						</div>
 						{/* end outer relative */}
 					</div>

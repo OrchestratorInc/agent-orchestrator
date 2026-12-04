@@ -13,6 +13,7 @@ import { useAgentAccountLabel } from "../../hooks/useAgentAccounts";
 
 import { stagedAttachmentParts, attachmentURL, IMAGE_ATTACHMENT_PATH, splitInlineImagePaths } from "./messageAttachments";
 import { ChatImage } from "./ChatImage";
+import { ToolImageThumbsRow } from "./ToolImageThumbs";
 import { useSentAttachmentPreview } from "../../lib/sent-attachment-previews";
 import { CloudMessageAttachments } from "./CloudMessageAttachments";
 import { splitCloudAttachmentReferences } from "../../lib/cloud-attachments";
@@ -84,6 +85,7 @@ import {
 	ShieldQuestion,
 	ShieldX,
 	SquareTerminal,
+	ToolQuestion,
 	Trash2,
 	Undo2,
 	User,
@@ -164,7 +166,7 @@ import {
 	commandBinaryLabel,
 	isNonzeroCommandExit,
 } from "./activity-command";
-import { activityCommandStep, activityToolStep, fileBasename, pastTenseHoldsOnFailure, type CommandStep, type StepIcon } from "./activity-step";
+import { activityCommandStep, activityToolStep, fileBasename, pastTenseHoldsOnFailure, ranCommand, type CommandStep, type StepIcon } from "./activity-step";
 import { actionDetailLines, describeConversationActivity, isSpawnFailure } from "./activity-action";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { Button } from "../ui/button";
@@ -1255,7 +1257,7 @@ function ProseWithInlineImages({
 /** An inline image chip, drawn from the composer's copy while the file was just sent. */
 function InlineStagedImage({ path, sessionId, apiBaseUrl, alt }: { path: string; sessionId: string; apiBaseUrl: string; alt: string }) {
 	// A local copy that fails to draw hands the chip to the daemon's copy.
-	const local = useSentAttachmentPreview(path);
+	const local = useSentAttachmentPreview(path, sessionId);
 	return <ChatImage inline src={local.url ?? attachmentURL(apiBaseUrl, sessionId, path)} alt={alt} onError={local.onError} />;
 }
 
@@ -2028,7 +2030,7 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 								<span className="truncate">{label}</span>
 							</span>
 						) : (
-							<span className={failed ? "text-destructive" : stepSettled ? "text-muted-foreground" : "chat-working-shimmer"}>
+							<span className={cn(failed ? "text-destructive" : stepSettled ? "text-muted-foreground" : "chat-working-shimmer", !failed && stepSettled && expandable && "group-hover/live:text-foreground")}>
 								{label}
 							</span>
 						)}
@@ -2042,7 +2044,7 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 					</span>
 				) : null}
 				{startupLabel ? null : (
-					<span className="shrink-0 tabular-nums text-muted-foreground/75" data-testid="live-working-timer">
+					<span className={cn("shrink-0 tabular-nums text-muted-foreground/75", expandable && "group-hover/live:text-foreground")} data-testid="live-working-timer">
 						{formatDuration(elapsedMs)}
 					</span>
 				)}
@@ -2295,7 +2297,7 @@ function AOActionRow({ activity }: { activity: ConversationActivity }) {
 				aria-label={descriptor?.ariaLabel ?? label}
 				className={cn(ACTIVITY_SUMMARY_BUTTON_CLASS, "activity-row-toggle", !hasBody && "cursor-default")}
 			>
-				<Bot aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground/70" />
+				<Bot aria-hidden="true" className="activity-row-icon size-3.5 shrink-0 text-muted-foreground/70" />
 				<span className="activity-row-label min-w-0 truncate text-control font-normal text-muted-foreground">{label}</span>
 				{descriptor?.state === "failed" ? (
 					<span className="text-xs text-destructive">{t("chat.action.status.failed")}</span>
@@ -2373,9 +2375,14 @@ function GenericActivityRow({
 	const reducedMotion = useReducedMotion();
 	const Icon = activityIcon[activity.activityKind] ?? SquareTerminal;
 	const files = fileChangeFiles(activity);
-	const hasBody = genericActivityHasBody(activity);
-	const { label, path, pathTitle, icon: stepIconName } = splitSummary(activity);
-	const StepMark = stepIcon[stepIconName ?? "run"];
+	const { label, path, pathTitle, icon: stepIconName, command: commandTitle } = splitSummary(activity);
+	// A command too long for its row, or on several lines, is cut there: the row then
+	// opens onto its `$` line, which shows the whole of it.
+	const commandTitled = Boolean(commandTitle) && !commandIsCut(commandTitle);
+	// Folded calls can differ: the row opens when any of them has something to show.
+	const hasBody = [activity, ...repeats].some((each) => genericActivityHasBody(each, commandTitled));
+	// A command that is not a file step reads as itself, with the terminal mark.
+	const StepMark = stepIcon[commandTitle ? "run" : stepIconName ?? "run"];
 	// Commands and file edits share the explore-style summary line: a small mark for
 	// what the step did, muted label, always-visible chevron. Everything else keeps
 	// the denser bordered activity row.
@@ -2403,6 +2410,9 @@ function GenericActivityRow({
 						: "group/activity border-t border-border first:border-t-0",
 			)}
 		>
+			{/* A row titled with its command is its button, then the chevron and the rest
+			    of the line, which toggle it too. */}
+			<div className={commandTitle ? "group/cmdrow flex min-w-0 items-center" : "contents"}>
 			<Pressable
 				onClick={() => toggle(!open)}
 				disabled={!hasBody}
@@ -2414,18 +2424,19 @@ function GenericActivityRow({
 							? "flex min-h-7 w-full min-w-0 select-none items-center gap-2 py-1 text-left text-xs"
 							: "flex min-h-[35px] w-full min-w-0 select-none items-center gap-[9px] px-[11px] py-2 text-left text-xs",
 					"activity-row-toggle",
+					commandTitle && "w-auto min-w-0 flex-initial",
 					hasBody && !compactSummary && "hover:text-foreground",
 					!hasBody && "cursor-default",
 				)}
 			>
 				{compactSummary ? (
-					<StepMark aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground/70" />
+					<StepMark aria-hidden="true" className="activity-row-icon size-3.5 shrink-0 text-muted-foreground/70" />
 				) : (
 					<Icon
 						aria-hidden="true"
 						className={cn(
 							"w-[15px] shrink-0 text-center",
-							activity.status === "failed" ? "text-destructive" : "text-muted-foreground/70",
+							activity.status === "failed" ? "text-destructive" : "activity-row-icon text-muted-foreground/70",
 						)}
 						size={14}
 					/>
@@ -2440,7 +2451,7 @@ function GenericActivityRow({
 								? liveFileChangeVerb(singleEdit.status ?? "modified")
 								: fileChangeVerb(singleEdit.status ?? "modified")}
 						</span>
-						<FileLocationLabel path={singleEdit.path} oldPath={singleEdit.oldPath} />
+						<FileLocationLabel path={singleEdit.path} oldPath={singleEdit.oldPath} className="activity-row-target" />
 						{singleEdit.additions > 0 ? (
 							<span className="shrink-0 font-mono text-xs tabular-nums text-success">
 								+{singleEdit.additions}
@@ -2451,6 +2462,14 @@ function GenericActivityRow({
 								&minus;{singleEdit.deletions}
 							</span>
 						) : null}
+					</span>
+				) : compactSummary && commandTitle ? (
+					<span
+						data-command-title=""
+						title={commandTitle}
+						className="activity-row-label min-w-0 truncate font-mono text-xs text-muted-foreground"
+					>
+						{commandTitle}
 					</span>
 				) : compactSummary && path ? (
 					// Verb and target sit as close together as a file edit's verb and name.
@@ -2490,13 +2509,12 @@ function GenericActivityRow({
 					</strong>
 				)}
 				{noticeDetail ? (
-					<span className="min-w-0 flex-1 truncate text-xs text-muted-foreground/70" title={noticeDetail}>
+					<span className="min-w-0 flex-1 truncate text-xs text-muted-foreground/70">
 						{noticeDetail}
 					</span>
 				) : path && !singleEdit && !compactSummary ? (
 					<span
 						className="min-w-0 flex-1 truncate font-mono text-caption text-muted-foreground group-hover/activity:text-foreground"
-						title={path}
 					>
 						{path}
 					</span>
@@ -2511,7 +2529,7 @@ function GenericActivityRow({
 					showDisclosure={!compactSummary}
 				/>
 				</span>
-				{compactSummary && hasBody ? (
+				{compactSummary && hasBody && !commandTitle ? (
 					<ChevronRight
 						aria-hidden="true"
 						className={cn(
@@ -2521,6 +2539,28 @@ function GenericActivityRow({
 					/>
 				) : null}
 			</Pressable>
+			{commandTitle ? (
+				<>
+					<Pressable
+						tabIndex={-1}
+						aria-hidden="true"
+						onClick={() => toggle(!open)}
+						disabled={!hasBody}
+						className={cn("flex min-h-7 flex-1 items-center self-stretch pl-2", !hasBody && "cursor-default")}
+					>
+						{hasBody ? (
+							<ChevronRight
+								aria-hidden="true"
+								className={cn(
+									"size-3 shrink-0 text-muted-foreground/40 transition-transform group-hover/cmdrow:text-muted-foreground",
+									open && "rotate-90",
+								)}
+							/>
+						) : null}
+					</Pressable>
+				</>
+			) : null}
+			</div>
 
 			<AnimatePresence initial={false}>
 				{open && hasBody ? (
@@ -2537,14 +2577,14 @@ function GenericActivityRow({
 								    output is its own, so a reveal finds and marks that call. */}
 								{repeats.map((each) => (
 									<div key={each.id} className="min-w-0" data-chat-activity-id={each.id}>
-										<GenericActivityBody activity={each} />
+										<GenericActivityBody activity={each} commandTitled={commandTitled} />
 									</div>
 								))}
-								<GenericActivityBody activity={activity} />
+								<GenericActivityBody activity={activity} commandTitled={commandTitled} />
 
 							</div>
 						) : (
-							<GenericActivityBody activity={activity} />
+							<GenericActivityBody activity={activity} commandTitled={commandTitled} />
 						)}
 					</motion.div>
 				) : null}
@@ -2558,21 +2598,46 @@ function GenericActivityRow({
  * with no patch has nothing: the header already named the file. Multi-file edits
  * open onto a list, and a lone patch onto the diff itself.
  */
-function genericActivityHasBody(activity: ConversationActivity): boolean {
+/** A command its one-line row can't show whole: on several lines, or long. */
+function commandIsCut(command: string | undefined): boolean {
+	return Boolean(command && (command.includes("\n") || command.length > 72));
+}
+
+function genericActivityHasBody(activity: ConversationActivity, commandTitled = false): boolean {
 	const detail = activity.detail;
 	const files = fileChangeFiles(activity);
 	const isFileChange = activity.activityKind === "file_change";
 	const hasFileBody =
 		files.length > 1 || (files.length === 1 && Boolean(fileChangePatch(files[0])));
+	// A row titled with its command has said it already; it opens only onto more.
+	if (commandTitled) {
+		const command = detail?.command?.trim();
+		const reason = (detail?.reason ?? detail?.text)?.trim();
+		return Boolean(detail?.output || detail?.terminalInput || (reason && reason !== command));
+	}
 	return Boolean(
 		isSpawnFailure(activity) ||
 		detail?.command ||
+		summaryCommand(activity) ||
 		(!isFileChange && (detail?.output || detail?.reason || detail?.text || detail?.terminalInput)) || hasFileBody,
 	);
 }
 
+/**
+ * A command a provider gave only as its backticked title (Claude Code), with no
+ * command line in the detail. Prose titles never yield one.
+ */
+function summaryCommand(activity: ConversationActivity): string | undefined {
+	if (activity.activityKind !== "command" || ranCommand(activity.detail)) return undefined;
+	return activityCommandStep(activity).command;
+}
+
 /** What a step's row opens onto: the command and its output, a patch, or a file list. */
-function GenericActivityBody({ activity }: { activity: ConversationActivity }) {
+function GenericActivityBody({ activity, commandTitled = false }: {
+	activity: ConversationActivity;
+	/** The row above already shows the command, so the body leaves its `$` line out. */
+	commandTitled?: boolean;
+}) {
 	const detail = activity.detail;
 	const files = fileChangeFiles(activity);
 	const isFileChange = activity.activityKind === "file_change";
@@ -2582,9 +2647,9 @@ function GenericActivityBody({ activity }: { activity: ConversationActivity }) {
 	}
 	if (
 		activity.activityKind === "command" &&
-		(detail?.command || detail?.output || detail?.terminalInput)
+		(detail?.command || detail?.output || detail?.terminalInput || summaryCommand(activity))
 	) {
-		return <CommandExploreBody activity={activity} />;
+		return <CommandExploreBody activity={activity} showCommand={!commandTitled} />;
 	}
 	return (
 		<div className="flex flex-col gap-1.5 px-1 pb-1 pt-0.5">
@@ -2599,9 +2664,9 @@ function GenericActivityBody({ activity }: { activity: ConversationActivity }) {
 				// alone never tells the reader what ran, and the collapsed row
 				// deliberately keeps only the category.
 				<div className={cn(CHAT_BOX_CLASS, "my-0")}>
-					<ChatBoxHeader label="Command" copyText={detail.command} copyLabel="Copy command" />
+					<ChatBoxHeader label="Command" copyText={ranCommand(detail) ?? detail.command} copyLabel="Copy command" />
 					<pre data-no-swipe-nav="" className="scrollbar-none m-0 overflow-x-auto px-3 pt-1 pb-3 font-mono text-xs leading-normal text-foreground">
-						{detail.command}
+						{ranCommand(detail) ?? detail.command}
 					</pre>
 				</div>
 			) : null}
@@ -2655,9 +2720,9 @@ const LiveStepDetail = memo(function LiveStepDetail({ activity }: { activity: Co
  * multi-line command stays one line and ends in an ellipsis; its title holds the
  * whole of it.
  */
-function CommandExploreBody({ activity }: { activity: ConversationActivity }) {
+function CommandExploreBody({ activity, showCommand = true }: { activity: ConversationActivity; showCommand?: boolean }) {
 	const detail = activity.detail;
-	const command = detail?.command?.trim();
+	const command = ranCommand(detail) ?? summaryCommand(activity);
 	const reason = (detail?.reason ?? detail?.text)?.trim();
 	const binary = command ? commandBinaryLabel(command) : undefined;
 	const showPrompt = Boolean(reason && reason !== command);
@@ -2673,7 +2738,7 @@ function CommandExploreBody({ activity }: { activity: ConversationActivity }) {
 				</p>
 			) : null}
 
-			{command ? (
+			{command && showCommand ? (
 				<div data-command-line="" className="flex min-w-0 items-center">
 					{/* The whole command, wrapped: seeing what ran is why the row was opened. */}
 					<pre data-no-swipe-nav="" title={command} className="scrollbar-none m-0 max-h-40 min-w-0 overflow-auto whitespace-pre-wrap break-words font-mono text-xs leading-normal text-muted-foreground">
@@ -2889,10 +2954,10 @@ function commandOutputText(raw: unknown): string {
  * A step still in progress says it in the present tense ("Reading"). Anything
  * without a natural split keeps its whole label.
  */
-function splitSummary(activity: ConversationActivity): { label: string; path?: string; pathTitle?: string; icon?: StepIcon } {
+function splitSummary(activity: ConversationActivity): { label: string; path?: string; pathTitle?: string; icon?: StepIcon; command?: string } {
 	if (activity.activityKind === "command") {
 		const step = activityCommandStep(activity);
-		return { label: step[stepTense(activity, step)], path: step.target, pathTitle: step.targetTitle ?? step.target, icon: step.icon };
+		return { label: step[stepTense(activity, step)], path: step.target, pathTitle: step.targetTitle ?? step.target, icon: step.icon, command: step.command };
 	}
 	const tense = stepTense(activity);
 	const files = fileChangeFiles(activity);
@@ -2950,7 +3015,7 @@ function ActivityState({
 		);
 	}
 	// A spawn that failed reads in words, as its run line counts it, not as a process exit.
-	if (isSpawnFailure(activity)) return <span className="shrink-0 text-xs text-muted-foreground">failed</span>;
+	if (isSpawnFailure(activity)) return <span className="activity-row-target shrink-0 text-xs text-muted-foreground">failed</span>;
 	if (status === "failed") {
 		return (
 			<span
@@ -2985,7 +3050,7 @@ function ActivityState({
 			<ChevronRight
 				aria-hidden="true"
 				className={cn(
-					"size-3 shrink-0 self-center text-muted-foreground/50 transition-all",
+					"size-3 shrink-0 self-center text-muted-foreground/50 transition-[transform,opacity]",
 					open ? "rotate-90 opacity-100" : "opacity-0 group-hover/activity:opacity-100",
 				)}
 			/>
@@ -3021,10 +3086,10 @@ function FileChangeRow({ file }: { file: FileChangeFile }) {
 	const line = (
 		<>
 			<span className="sr-only">{status.label}</span>
-			<span className="shrink-0 text-control text-muted-foreground">
+			<span className="activity-row-label shrink-0 text-control text-muted-foreground">
 				{fileChangeVerb(file.status ?? "modified")}
 			</span>
-			<FileLocationLabel path={file.path} oldPath={file.oldPath} />
+			<FileLocationLabel path={file.path} oldPath={file.oldPath} className="activity-row-target" />
 			<span className="shrink-0 font-mono text-xs tabular-nums text-success">
 				+{file.additions}
 			</span>
@@ -3050,13 +3115,13 @@ function FileChangeRow({ file }: { file: FileChangeFile }) {
 				onClick={() => setOpen((prev) => !prev)}
 				aria-expanded={open}
 				aria-label={accessibleName}
-				className="flex min-h-7 items-center gap-1.5 rounded-sm py-0.5 pr-1 text-left"
+				className="activity-row-toggle group/run flex min-h-7 items-center gap-1.5 rounded-sm py-0.5 pr-1 text-left"
 			>
 				{line}
 				<ChevronRight
 					aria-hidden="true"
 					className={cn(
-						"size-3 shrink-0 text-muted-foreground/40 transition-transform",
+						"size-3 shrink-0 text-muted-foreground/40 transition-transform group-hover/run:text-muted-foreground",
 						open && "rotate-90",
 					)}
 				/>
@@ -3185,10 +3250,42 @@ function McpToolRow({ activity }: { activity: ConversationActivity }) {
 	return <GenericMcpToolRow activity={activity} />;
 }
 
+/** A tool call that asks the user a question: Claude's AskUserQuestion, or any call carrying questions. */
+function isQuestionTool(activity: ConversationActivity): boolean {
+	const detail = activity.detail;
+	if (detail?.providerToolName === "AskUserQuestion") return true;
+	const input = detail?.input;
+	return Boolean(input && typeof input === "object" && Array.isArray((input as { questions?: unknown }).questions));
+}
+
+/** A tool's mark by the kind its harness gives it (ACP's read, edit, execute…); a call with none a wrench. */
+function toolKindMark(kind: string | undefined): typeof SquareTerminal {
+	switch (kind) {
+		case "read":
+			return FileText;
+		case "edit":
+			return FilePen;
+		case "delete":
+			return Trash2;
+		case "move":
+			return ArrowRightLeft;
+		case "search":
+			return Search;
+		case "execute":
+			return SquareTerminal;
+		case "fetch":
+			return Globe;
+		default:
+			return Wrench;
+	}
+}
+
 function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 	// A choice made on the live row carries over when the call moves up from there.
 	const stepChoices = useContext(LiveStepChoices);
 	const revealed = useContext(RevealedChatActivity) === activity.id;
+	// One array per activity, so the thumbnail row's memo holds across renders.
+	const single = useMemo(() => [activity], [activity]);
 	const [open, setOpen] = useState(() => stepChoices?.get(activity.id) ?? revealed);
 	useEffect(() => {
 		if (revealed) setOpen(true);
@@ -3202,7 +3299,9 @@ function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 	// An agent's built-in tool (a read, a web search) is named like a command step;
 	// a call to an MCP server keeps its tool and server name.
 	const step = activityToolStep(activity);
-	const StepMark = step ? stepIcon[step.icon] : undefined;
+	// Every tool row has a mark, so none reads as plain text: a built-in step its own,
+	// a question the question mark, and any other call what its kind says it does.
+	const StepMark = step ? stepIcon[step.icon] : isQuestionTool(activity) ? ToolQuestion : toolKindMark(detail?.toolKind);
 	const name = mcpToolName(activity);
 	const tool = step ? step[stepTense(activity, step)] : name.tool;
 	const sourceLabel = step
@@ -3217,6 +3316,8 @@ function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 
 	return (
 		<div className="min-w-0 max-w-full" data-chat-activity-id={activity.id}>
+			<ToolImageThumbsRow activities={single} onToggle={hasBody ? toggle : undefined}>
+			{(withThumbs) => (
 			<Pressable
 				onClick={toggle}
 				disabled={!hasBody}
@@ -3225,9 +3326,10 @@ function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 					ACTIVITY_SUMMARY_BUTTON_CLASS,
 					"activity-row-toggle",
 					!hasBody && "cursor-default",
+					withThumbs && "w-auto min-w-0",
 				)}
 			>
-				{StepMark ? <StepMark aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground/70" /> : null}
+				{StepMark ? <StepMark aria-hidden="true" className="activity-row-icon size-3.5 shrink-0 text-muted-foreground/70" /> : null}
 				{/* Label and status share a baseline, as in a step row. */}
 				<span className="flex min-w-0 flex-1 items-baseline gap-2">
 				{step?.target ? (
@@ -3271,14 +3373,18 @@ function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 					<span className="activity-row-target shrink-0 text-xs text-muted-foreground/70">outcome unknown</span>
 				) : activity.status === "cancelled" ? (
 					<span className="activity-row-target shrink-0 text-xs text-muted-foreground/70">stopped</span>
-				) : hasBody ? (
+				) : null}
+				{/* Anything that opens shows it, whatever its state says. */}
+				{hasBody ? (
 					<ChevronRight
 						aria-hidden="true"
-						className={cn("size-3 shrink-0 self-center text-muted-foreground/40 transition-transform group-hover/run:text-muted-foreground", open && "rotate-90")}
+						className={cn("size-3 shrink-0 self-center text-muted-foreground/40 transition-transform group-hover/run:text-muted-foreground group-hover/cmdrow:text-muted-foreground", open && "rotate-90")}
 					/>
 				) : null}
 				</span>
 			</Pressable>
+			)}
+			</ToolImageThumbsRow>
 
 			<AnimatePresence initial={false}>
 				{open && hasBody ? (
@@ -3358,6 +3464,7 @@ function AOToolRow({ view }: { view: AOToolView }) {
 				aria-expanded={hasBody ? open : undefined}
 				className={cn(ACTIVITY_SUMMARY_BUTTON_CLASS, "activity-row-toggle", !hasBody && "cursor-default")}
 			>
+				<Bot aria-hidden="true" className="activity-row-icon size-3.5 shrink-0 text-muted-foreground/70" />
 				<strong
 					className={cn(
 						"activity-row-label min-w-0 truncate text-control font-normal",
@@ -3375,7 +3482,7 @@ function AOToolRow({ view }: { view: AOToolView }) {
 				) : hasBody ? (
 					<ChevronRight
 						aria-hidden="true"
-						className={cn("size-3 shrink-0 text-muted-foreground/40 transition-transform", open && "rotate-90")}
+						className={cn("size-3 shrink-0 text-muted-foreground/40 transition-transform group-hover/run:text-muted-foreground", open && "rotate-90")}
 					/>
 				) : null}
 			</Pressable>
@@ -3625,13 +3732,13 @@ function AutoReviewRow({ activity }: { activity: ConversationActivity }) {
 			>
 				<Icon
 					aria-hidden="true"
-					className={cn("size-3 shrink-0", denied ? "text-destructive" : "text-muted-foreground/70")}
+					className={cn("size-3 shrink-0", denied ? "text-destructive" : "activity-row-icon text-muted-foreground/70")}
 				/>
 				<strong className="shrink-0 text-xs font-medium text-foreground" title={onYourBehalf}>
 					{denied ? "Auto-declined" : "Auto-approved"}
 				</strong>
 				{activity.summary ? (
-					<span className="min-w-0 truncate font-mono text-caption text-muted-foreground" title={activity.summary}>
+					<span className="activity-row-target min-w-0 truncate font-mono text-caption text-muted-foreground" title={activity.summary}>
 						{shortenPaths(activity.summary)}
 					</span>
 				) : null}
@@ -3639,7 +3746,7 @@ function AutoReviewRow({ activity }: { activity: ConversationActivity }) {
 					<span
 						className={cn(
 							"shrink-0 text-xs",
-							ALARMING_RISK.has(risk.toLowerCase()) ? "text-destructive" : "text-muted-foreground",
+							ALARMING_RISK.has(risk.toLowerCase()) ? "text-destructive" : "activity-row-target text-muted-foreground",
 						)}
 						title={`Risk assessed as ${risk}`}
 					>
@@ -4443,14 +4550,20 @@ function ResolvedApprovalRow({
 	const decision = typeof detail?.decision === "string" ? detail.decision : undefined;
 	const decisionKind = activity.decisions?.find((option) => option.id === decision)?.kind;
 	const outcome = resolvedApprovalOutcome(activity.status, decision, detail?.resolvedBy, decisionKind);
-	const title = detail?.cwd ? `${command}\n${detail.cwd}` : command;
 
+	const Mark = outcome.success ? ShieldCheck : ShieldX;
+	// The row cuts a long command; its title has the whole of it, and where it ran.
+	const title = detail?.cwd ? `${command}\n${detail.cwd}` : command;
+	// A step row like a command's: its mark, what was decided, and the command.
 	return (
-		<div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-3 rounded-md border border-border/80 bg-surface/45 px-2.5 py-1.5 text-xs text-muted-foreground">
-			<strong className="shrink-0 font-medium text-foreground">{outcome.label}</strong>
-			<span className="min-w-0 truncate text-right font-mono" title={title}>
-				{command}
-			</span>
+		<div className="group/cmdrow flex min-w-0 items-center">
+			<div className={cn(ACTIVITY_SUMMARY_BUTTON_CLASS, "w-auto min-w-0 flex-initial cursor-default")}>
+				<Mark aria-hidden="true" className="activity-row-icon size-3.5 shrink-0 text-muted-foreground/70" />
+				<span className="flex min-w-0 items-baseline gap-2">
+					<span className="activity-row-label shrink-0 text-control text-muted-foreground">{outcome.label}</span>
+					<span className="activity-row-target min-w-0 truncate font-mono text-xs text-muted-foreground" title={title}>{command}</span>
+				</span>
+			</div>
 		</div>
 	);
 }
@@ -4873,8 +4986,9 @@ function FileLocationLabel({
  * Styled like a file edit's name. A shortened target keeps the whole one in a tooltip.
  */
 function StepTarget({ text, title }: { text: string; title?: string }) {
-	const label = <span className="min-w-0 truncate text-control text-foreground/65 outline-none" title="">{text}</span>;
-	// A short target that is shown whole needs no tooltip repeating it.
+	const label = <span className="activity-row-target min-w-0 truncate text-control text-foreground/65 outline-none" title="">{text}</span>;
+	// Only a shortened or cut target gets a tooltip: the row's text is there to scan, and
+	// one that is shown whole needs nothing repeating it.
 	if ((!title || title === text) && text.length <= 48) return label;
 	return (
 		<Tooltip>

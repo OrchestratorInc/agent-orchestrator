@@ -2460,3 +2460,16 @@ WHERE member.conversation_id = sqlc.arg(conversation_id)
         AND loaded.promoted_to_turn_id IS NOT NULL
         AND loaded.batch_delivery_kind != ''
   );
+
+-- name: SelectAssistantMessageTextsForTurn :many
+-- The texts of a turn's assistant messages, newest first, used as a fallback
+-- failure detail when the turn's error_message is empty (e.g. the reviewer
+-- settled as completed without submitting a review). Newer messages can be
+-- blank or whitespace-only, so the caller picks the first one that is still
+-- usable after sanitizing and folding.
+SELECT text FROM conversation_messages
+WHERE turn_id = sqlc.arg(turn_id)
+  AND role = 'assistant'
+  AND text != ''
+ORDER BY sequence DESC
+LIMIT 10;
