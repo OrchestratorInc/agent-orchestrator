@@ -1116,6 +1116,15 @@ export interface CloudCpSession {
 	deniedCommands: string[];
 	activityState: string;
 	status: string;
+	/**
+	 * The board lane the control plane derived with the shared Kanban reducer,
+	 * the one the local daemon runs. Absent from older control planes and from
+	 * responses that do not read the session's pull requests; the board then
+	 * places the session from `status`.
+	 */
+	kanbanColumn?: string;
+	/** The phrase on the session's card inside `kanbanColumn`, ready to render. */
+	displayStatus?: string;
 	runtimeConnected: boolean;
 	sandboxProvider?: string;
 	desiredState?: string;
