@@ -125,6 +125,8 @@ describe("render-frame helpers", () => {
 			"//evil.example/",
 			"",
 			`https://example.com/${"a".repeat(9000)}`,
+			// Short as sent, over the limit once percent-encoded.
+			`https://example.com/${"é".repeat(3000)}`,
 			{ href: "https://example.com/" },
 		]) expect(link(url), String(url)).toBeUndefined();
 		const selection = (params: unknown) => readRenderSelection({ jsonrpc: "2.0", method: "ao/selection", params });
