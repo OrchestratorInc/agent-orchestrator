@@ -1,5 +1,5 @@
 import { aoBridge } from "./bridge";
-import type { LaunchTimingStart } from "../../shared/performance-telemetry";
+import type { LaunchSteps, LaunchTimingStart } from "../../shared/performance-telemetry";
 
 /**
  * Launch timings for ao.launches.timed. Main hands each shell page its launch
@@ -8,7 +8,9 @@ import type { LaunchTimingStart } from "../../shared/performance-telemetry";
  *
  * to_visible_ms ends at the first contentful paint. to_usable_ms ends at the
  * frame that shows the sidebar with live sessions, the same frame main's
- * "launch timing" log line ends at (the shell's reportSessionsShown).
+ * "launch timing" log line ends at (the shell's reportSessionsShown). A cold
+ * launch also carries main's steps on the way there, so a slow launch shows
+ * whether the window, the daemon or the first workspace load took the time.
  */
 
 const LAUNCH_VERSION_KEY = "ao.telemetry.launchVersion";
@@ -16,12 +18,16 @@ const LAUNCH_VERSION_KEY = "ao.telemetry.launchVersion";
 const USABLE_WAIT_MS = 60_000;
 
 let resolveUsable: ((epochMs: number) => void) | undefined;
+let usableAtMs: number | undefined;
 const usable = new Promise<number>((resolve) => {
 	resolveUsable = resolve;
 });
-// A launch spent partly hidden (opened in the background, or the user switched
-// away) measures the wait for the window, not the app, so it reports no timings.
-let hiddenDuringLaunch = typeof document !== "undefined" && document.visibilityState === "hidden";
+// A launch the user hid partway (minimized the window or switched away)
+// measures the wait for the window, not the app, so it reports no timings.
+// Main creates the window hidden and shows it once this page has loaded, so a
+// page that starts hidden is every launch and does not count; only becoming
+// hidden later does.
+let hiddenDuringLaunch = false;
 let usableMarked = false;
 if (typeof document !== "undefined") {
 	const onVisibility = () => {
@@ -35,10 +41,11 @@ if (typeof document !== "undefined") {
 export function markLaunchUsable(): void {
 	if (usableMarked) return;
 	usableMarked = true;
-	resolveUsable?.(performance.timeOrigin + performance.now());
+	usableAtMs = performance.timeOrigin + performance.now();
+	resolveUsable?.(usableAtMs);
 }
 
-function readLaunchKind(kind: "cold" | "warm", appVersion: string): "cold" | "warm" | "update" {
+function readLaunchKind(start: LaunchTimingStart, appVersion: string): "first" | "cold" | "warm" | "update" {
 	let previous: string | null = null;
 	try {
 		previous = window.localStorage.getItem(LAUNCH_VERSION_KEY);
@@ -46,7 +53,26 @@ function readLaunchKind(kind: "cold" | "warm", appVersion: string): "cold" | "wa
 	} catch {
 		// Without storage an update launch reads as cold.
 	}
-	return kind === "cold" && previous !== null && previous !== appVersion ? "update" : kind;
+	if (start.kind === "cold" && start.firstRun) return "first";
+	return start.kind === "cold" && previous !== null && previous !== appVersion ? "update" : start.kind;
+}
+
+/** Main's steps of a cold launch, as ao.launches.timed properties. */
+async function readLaunchSteps(): Promise<Record<string, unknown>> {
+	let steps: LaunchSteps | null = null;
+	try {
+		steps = (await aoBridge.telemetry.launchSteps?.()) ?? null;
+	} catch {
+		return {};
+	}
+	if (!steps) return {};
+	return {
+		to_app_ready_ms: steps.appReadyMs,
+		to_window_shown_ms: steps.windowShownMs,
+		to_server_spawn_ms: steps.serverSpawnMs,
+		to_server_ready_ms: steps.serverReadyMs,
+		server_reused: steps.serverReused,
+	};
 }
 
 function firstContentfulPaintAt(): number | undefined {
@@ -63,28 +89,51 @@ export async function takeLaunchStart(): Promise<LaunchTimingStart | null> {
 	}
 }
 
-/** The properties of ao.launches.timed. Resolves within USABLE_WAIT_MS. */
-export async function launchProperties(start: LaunchTimingStart, appVersion: string): Promise<Record<string, unknown>> {
-	const launchKind = readLaunchKind(start.kind, appVersion);
+/**
+ * The properties of ao.launches.timed. Resolves within USABLE_WAIT_MS. A window
+ * closed first (a launch the daemon failed, then quit) hands the event to
+ * sendOnClose inside its pagehide, since an event queued after that is lost
+ * with the page, and the promise resolves undefined.
+ */
+export async function launchProperties(
+	start: LaunchTimingStart,
+	appVersion: string,
+	sendOnClose?: (properties: Record<string, unknown>) => void,
+): Promise<Record<string, unknown> | undefined> {
+	const launchKind = readLaunchKind(start, appVersion);
+	const properties = (usableAt: number | undefined, steps: Record<string, unknown> = {}): Record<string, unknown> => {
+		if (hiddenDuringLaunch) return { launch_kind: launchKind };
+		const visibleAt = firstContentfulPaintAt();
+		return {
+			launch_kind: launchKind,
+			...(visibleAt === undefined ? {} : { to_visible_ms: visibleAt - start.startedAtMs }),
+			...(usableAt === undefined ? {} : { to_usable_ms: usableAt - start.startedAtMs }),
+			...steps,
+		};
+	};
 	let timer = 0;
+	let sentOnClose = false;
 	let onPageHide = () => {};
-	// Closing the window first (a launch the daemon failed, then quit) still
-	// sends the event, without the usable time.
 	const usableAt = await Promise.race([
 		usable,
 		new Promise<undefined>((resolve) => {
 			timer = window.setTimeout(() => resolve(undefined), USABLE_WAIT_MS);
-			onPageHide = () => resolve(undefined);
+			onPageHide = () => {
+				if (sendOnClose) {
+					sentOnClose = true;
+					sendOnClose(properties(usableAtMs));
+				}
+				resolve(undefined);
+			};
 			window.addEventListener("pagehide", onPageHide, { once: true });
 		}),
 	]);
 	window.clearTimeout(timer);
+	// Main's steps are measured from process start, so only a cold launch has
+	// them. The close handler stays on while they are read, so a window closed
+	// meanwhile still reports the launch, once.
+	const steps = !sentOnClose && start.kind === "cold" ? await readLaunchSteps() : {};
 	window.removeEventListener("pagehide", onPageHide);
-	if (hiddenDuringLaunch) return { launch_kind: launchKind };
-	const visibleAt = firstContentfulPaintAt();
-	return {
-		launch_kind: launchKind,
-		...(visibleAt === undefined ? {} : { to_visible_ms: visibleAt - start.startedAtMs }),
-		...(usableAt === undefined ? {} : { to_usable_ms: usableAt - start.startedAtMs }),
-	};
+	if (sentOnClose) return undefined;
+	return properties(usableAt, steps);
 }

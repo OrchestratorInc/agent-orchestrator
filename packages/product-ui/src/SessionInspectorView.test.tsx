@@ -7,7 +7,6 @@ import {
 } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import {
-  commentTextLines,
   InspectorActivityTimelineView,
   InspectorPullRequestCardView,
   InspectorReviewsView,
@@ -16,6 +15,7 @@ import {
   SessionInspectorSummaryView,
   type InspectorReviewLabels,
 } from "./SessionInspectorView";
+import { commentTextLines } from "./comment-text";
 import type { ExternalLinkProps } from "./external-link";
 
 function ExternalLink({
@@ -102,6 +102,16 @@ describe("SessionInspectorShellView", () => {
     expect(screen.getByTestId("slot").parentElement).toHaveClass("select-text");
     rerender(<SessionInspectorShellView activeView="browser" ariaLabel="Session inspector" browserPoppedOut={false} tabs={tabs} onViewChange={vi.fn()} {...slots} />);
     expect(screen.getByTestId("slot").parentElement).not.toHaveClass("select-text");
+  });
+  it("renders the Background tasks view edge to edge under its own tab", () => {
+    const withTasks = [...tabs, { id: "task" as const, icon: <svg />, label: "Background tasks" }];
+    render(<SessionInspectorShellView
+      activeView="task" ariaLabel="Session inspector" browserPoppedOut={false}
+      taskView={<div data-testid="task-slot" />}
+      tabs={withTasks} onViewChange={vi.fn()}
+    />);
+    expect(screen.getByTestId("task-slot").parentElement).toHaveClass("p-0", "overflow-hidden");
+    expect(screen.getByRole("tab", { name: "Background tasks" })).toHaveAttribute("aria-selected", "true");
   });
   it("renders the artifacts view under its own tab", () => {
     const withArtifacts = [...tabs, { id: "artifacts" as const, icon: <svg />, label: "Artifacts" }];
@@ -209,6 +219,197 @@ describe("SessionInspectorShellView", () => {
     );
     expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
   });
+
+  it("supports modular tabs with a pinned Summary tab, centered + launcher, and closable added tabs", () => {
+    const onViewChange = vi.fn();
+    const onOpenLauncherTab = vi.fn();
+    const onCloseTab = vi.fn();
+    const modularTabs = [
+      { id: "summary" as const, icon: <svg />, label: "Summary", closable: false },
+      { id: "files" as const, icon: <svg />, label: "Files", closable: true, count: 3, displayLabel: "3 Files" },
+    ];
+    const launcherTabs = [
+      { id: "browser" as const, icon: <svg />, label: "Browser", isOpen: false },
+      { id: "files" as const, icon: <svg />, label: "Files", isOpen: true, shortcut: "⌥⇧D", count: 3 },
+    ];
+
+    render(
+      <SessionInspectorShellView
+        activeView="summary"
+        ariaLabel="Session inspector"
+        browserPoppedOut={false}
+        closeTabLabel={(label) => `Close ${label}`}
+        launcherAriaLabel="Open a panel"
+        launcherTabs={launcherTabs}
+        newTabLabel="New tab"
+        onCloseTab={onCloseTab}
+        onOpenLauncherTab={onOpenLauncherTab}
+        onViewChange={onViewChange}
+        summaryView={<div role="tabpanel">summary slot</div>}
+        tabs={modularTabs}
+      />,
+    );
+
+    expect(screen.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByTestId("inspector-close-tab-summary")).not.toBeInTheDocument();
+    expect(screen.getByTestId("inspector-close-tab-files")).toBeInTheDocument();
+    expect(screen.getByText("summary slot")).toBeInTheDocument();
+
+    // Clicking + opens a "New tab" tab in the tab strip showing the centered launcher.
+    fireEvent.click(screen.getByTestId("inspector-add-tab"));
+    expect(screen.getByTestId("inspector-tab-new")).toHaveAttribute("data-terminal-tab-frame");
+    expect(screen.getByRole("tab", { name: "New tab" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "false");
+    expect(screen.getByTestId("inspector-tab-launcher")).toBeInTheDocument();
+    expect(screen.queryByText("summary slot")).not.toBeInTheDocument();
+    expect(screen.getByTestId("inspector-launcher-item-browser")).toHaveTextContent("Browser");
+    expect(screen.getByTestId("inspector-launcher-item-files")).toHaveTextContent("⌥⇧D");
+
+    // Switching back to Summary (the already-active tab) closes the launcher without calling onViewChange.
+    fireEvent.click(screen.getByRole("tab", { name: "Summary" }));
+    expect(onViewChange).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("inspector-tab-launcher")).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "New tab" })).toHaveAttribute("aria-selected", "false");
+    fireEvent.click(screen.getByRole("tab", { name: "New tab" }));
+    expect(screen.getByTestId("inspector-tab-launcher")).toBeInTheDocument();
+
+    // Switching to another tab (Files) closes the launcher and calls onViewChange.
+    fireEvent.click(screen.getByRole("tab", { name: "Files" }));
+    expect(onViewChange).toHaveBeenCalledWith("files");
+    expect(screen.queryByTestId("inspector-tab-launcher")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "New tab" }));
+    expect(screen.getByTestId("inspector-tab-launcher")).toBeInTheDocument();
+
+    // Picking a panel from the launcher replaces "New tab" with that panel.
+    fireEvent.click(screen.getByTestId("inspector-launcher-item-browser"));
+    expect(onOpenLauncherTab).toHaveBeenCalledWith("browser");
+    expect(screen.queryByTestId("inspector-tab-new")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("inspector-tab-launcher")).not.toBeInTheDocument();
+
+    // Closing "New tab" via its close button or Escape removes it and restores Summary.
+    fireEvent.click(screen.getByTestId("inspector-add-tab"));
+    expect(screen.getByTestId("inspector-tab-new")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("inspector-close-tab-new"));
+    expect(screen.queryByTestId("inspector-tab-new")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("inspector-add-tab"));
+    expect(screen.getByTestId("inspector-tab-launcher")).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("inspector-tab-new")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("inspector-tab-launcher")).not.toBeInTheDocument();
+
+    // Closing a modular tab calls onCloseTab without selecting it.
+    fireEvent.click(screen.getByTestId("inspector-close-tab-files"));
+    expect(onCloseTab).toHaveBeenCalledWith("files");
+  });
+
+  it("moves focus to the selected tab when the focused New tab control closes", async () => {
+    const modularTabs = [
+      { id: "summary" as const, icon: <svg />, label: "Summary", closable: false },
+      { id: "files" as const, icon: <svg />, label: "Files", closable: true },
+    ];
+    const launcherTabs = [{ id: "browser" as const, icon: <svg />, label: "Browser", isOpen: false }];
+    render(
+      <SessionInspectorShellView
+        activeView="summary"
+        ariaLabel="Session inspector"
+        browserPoppedOut={false}
+        closeTabLabel={(label) => `Close ${label}`}
+        launcherAriaLabel="Open a panel"
+        launcherTabs={launcherTabs}
+        newTabLabel="New tab"
+        onViewChange={vi.fn()}
+        summaryView={<div role="tabpanel">summary slot</div>}
+        tabs={modularTabs}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId("inspector-add-tab"));
+    const closeButton = screen.getByTestId("inspector-close-tab-new");
+    closeButton.focus();
+    fireEvent.click(closeButton);
+    await vi.waitFor(() => expect(screen.getByRole("tab", { name: "Summary" })).toHaveFocus());
+  });
+
+  it("marks reorderable modular tabs no-drag and scopes Escape closing to visible non-modal states", () => {
+    const onLauncherOpenChange = vi.fn();
+    const onReorderTabs = vi.fn();
+    const modularTabs = [
+      { id: "summary" as const, icon: <svg />, label: "Summary", closable: false },
+      { id: "files" as const, icon: <svg />, label: "Files", closable: true },
+    ];
+    const launcherTabs = [
+      { id: "browser" as const, icon: <svg />, label: "Browser", isOpen: false },
+    ];
+
+    const { container, rerender } = render(
+      <SessionInspectorShellView
+        activeView="summary"
+        ariaLabel="Session inspector"
+        browserPoppedOut={false}
+        isVisible
+        launcherTabs={launcherTabs}
+        onLauncherOpenChange={onLauncherOpenChange}
+        onOpenLauncherTab={vi.fn()}
+        onReorderTabs={onReorderTabs}
+        onViewChange={vi.fn()}
+        summaryView={<div role="tabpanel">summary slot</div>}
+        tabs={modularTabs}
+      />,
+    );
+
+    const summaryItem = container.querySelector('[data-terminal-tab-key="summary"]');
+    expect(summaryItem).toBeInTheDocument();
+    expect(summaryItem?.parentElement).toHaveClass("[-webkit-app-region:no-drag]");
+
+    fireEvent.click(screen.getByTestId("inspector-add-tab"));
+    expect(screen.getByTestId("inspector-tab-launcher")).toBeInTheDocument();
+    expect(container.querySelector('[data-terminal-tab-key="__new-tab__"]')).toHaveClass("[-webkit-app-region:no-drag]");
+
+    // Escape does not close the launcher while a dialog is open.
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    document.body.appendChild(dialog);
+    try {
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(screen.getByTestId("inspector-tab-launcher")).toBeInTheDocument();
+    } finally {
+      dialog.remove();
+    }
+
+    // Escape does not close the launcher while an external input has focus.
+    const externalInput = document.createElement("input");
+    document.body.appendChild(externalInput);
+    try {
+      externalInput.focus();
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(screen.getByTestId("inspector-tab-launcher")).toBeInTheDocument();
+    } finally {
+      externalInput.remove();
+    }
+
+    // Escape is ignored when the inspector is hidden.
+    onLauncherOpenChange.mockClear();
+    rerender(
+      <SessionInspectorShellView
+        activeView="summary"
+        ariaLabel="Session inspector"
+        browserPoppedOut={false}
+        isVisible={false}
+        launcherOpen
+        launcherTabs={launcherTabs}
+        newTabOpen
+        onLauncherOpenChange={onLauncherOpenChange}
+        onOpenLauncherTab={vi.fn()}
+        onReorderTabs={onReorderTabs}
+        onViewChange={vi.fn()}
+        summaryView={<div role="tabpanel">summary slot</div>}
+        tabs={modularTabs}
+      />,
+    );
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onLauncherOpenChange).not.toHaveBeenCalled();
+  });
 });
 
 describe("portable inspector presentations", () => {
@@ -228,11 +429,12 @@ describe("portable inspector presentations", () => {
     expect(Boolean(context.compareDocumentPosition(pullRequest) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
   });
 
-  it("places the Setup and Cleanup sections before the activity and lets a section start collapsed", () => {
+  it("places the Setup and Cleanup sections before the footer and lets a section start collapsed", () => {
     render(
       <SessionInspectorSummaryView
         activity={<div>activity</div>}
         activityTitle="Activity"
+        footer={<div>account</div>}
         scripts={<InspectorSection defaultOpen={false} surface={false} title="Setup"><div>setup log</div></InspectorSection>}
       />,
     );
@@ -240,13 +442,42 @@ describe("portable inspector presentations", () => {
     const setup = screen.getByRole("button", { name: "Setup" });
     expect(setup).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByText("setup log")).toBeNull();
-    expect(Boolean(setup.compareDocumentPosition(screen.getByText("activity")) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    expect(screen.queryByText("Activity")).not.toBeInTheDocument();
+    expect(screen.queryByText("activity")).not.toBeInTheDocument();
+    expect(Boolean(setup.compareDocumentPosition(screen.getByText("account")) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
     fireEvent.click(setup);
     expect(setup).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText("setup log")).toBeInTheDocument();
   });
 
-  it("omits the PR/artifacts section entirely when no title is given", () => {
+  it("renders the footer rows after the sections, leaving an empty footer for the CSS to hide", () => {
+    const Nothing = () => null;
+    const { container, rerender } = render(
+      <SessionInspectorSummaryView
+        footer={<div>account</div>}
+        pullRequestCards={<div>pull request</div>}
+        pullRequestTitle="Pull request"
+      />,
+    );
+
+    const footer = container.querySelector("[data-inspector-footer]");
+    expect(footer).toContainElement(screen.getByText("account"));
+    expect(footer?.previousElementSibling).toBe(screen.getByTestId("inspector-section"));
+
+    rerender(
+      <SessionInspectorSummaryView
+        footer={<><Nothing /><Nothing /></>}
+        pullRequestCards={<div>pull request</div>}
+        pullRequestTitle="Pull request"
+      />,
+    );
+    expect(container.querySelector("[data-inspector-footer]")).toBeEmptyDOMElement();
+
+    rerender(<SessionInspectorSummaryView pullRequestCards={<div>pull request</div>} pullRequestTitle="Pull request" />);
+    expect(container.querySelector("[data-inspector-footer]")).toBeNull();
+  });
+
+  it("omits the PR, artifacts, and commented-out Activity sections when no titles are given", () => {
     render(
       <SessionInspectorSummaryView
         activity={<div>activity</div>}
@@ -254,7 +485,8 @@ describe("portable inspector presentations", () => {
       />,
     );
 
-    expect(screen.queryAllByTestId("inspector-section")).toHaveLength(1);
+    expect(screen.queryAllByTestId("inspector-section")).toHaveLength(0);
+    expect(screen.queryByText("Activity")).not.toBeInTheDocument();
   });
 
   it("drops the frame, title and number when the host draws its own header", () => {
@@ -1152,5 +1384,11 @@ describe("commentTextLines", () => {
     expect(commentTextLines("```suggestion\nconst x = 1;\n```")).toEqual(["const x = 1;"]);
     expect(commentTextLines("_⚠️ Potential issue_\n\n**Rename `snake_case_name`.**\n\n___")).toEqual(["⚠️ Potential issue", "Rename snake_case_name."]);
     expect(commentTextLines("Keep my_var and `_private_` as written.")).toEqual(["Keep my_var and _private_ as written."]);
+  });
+
+  it("previews a GitHub alert by its text, not its [!NOTE] marker", () => {
+    expect(commentTextLines("> [!NOTE]\n> Free review of this PR on us.")).toEqual(["Free review of this PR on us."]);
+    expect(commentTextLines("[!warning]\nCheck the migration.")).toEqual(["Check the migration."]);
+    expect(commentTextLines("> [!NOTE]\n> ## Reviews paused\n> - Resume with a comment")).toEqual(["Reviews paused", "Resume with a comment"]);
   });
 });

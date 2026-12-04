@@ -35,7 +35,7 @@ describe("remote daemon reporting fetch", () => {
 		vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify(body), { status: 500 }));
 		const response = await reportingFetch(new Request("http://127.0.0.1:4123/api/v1/projects"));
 		expect(await response.json()).toEqual(body);
-		expect(sentryCaptureMock).toHaveBeenCalledExactlyOnceWith("GET /api/v1/projects", "http_5xx", 500, "INTERNAL_ERROR", undefined);
+		expect(sentryCaptureMock).toHaveBeenCalledExactlyOnceWith("GET /api/v1/projects", "http_5xx", 500, "INTERNAL_ERROR", undefined, "private details");
 	});
 
 	it.each(["UPSTREAM_UNAVAILABLE", "HOST_IDENTITY_UNVERIFIED"])("keeps remote proxy state %s out of Sentry without consuming the response", async (code) => {
@@ -45,6 +45,18 @@ describe("remote daemon reporting fetch", () => {
 		expect(await response.json()).toEqual(body);
 		expect(sentryCaptureMock).not.toHaveBeenCalled();
 		expect(captureMock).not.toHaveBeenCalled();
+	});
+
+	// The hover card's expected outcome for a page or PR its host would not
+	// return. The daemon already keeps these out of its own Sentry (AO-ELECTRON-42).
+	it.each([
+		["/api/v1/link-preview?url=https%3A%2F%2Fexample.test", "LINK_PREVIEW_FETCH_FAILED"],
+		["/api/v1/pr-preview?url=https%3A%2F%2Fgithub.com%2Fo%2Fr%2Fpull%2F1", "PR_PREVIEW_FETCH_FAILED"],
+	])("keeps an unreadable preview (%s, %s) out of Sentry", async (path, code) => {
+		vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ code, message: "could not be read" }), { status: 502 }));
+		const response = await reportingFetch(new Request(`http://127.0.0.1:4123${path}`));
+		expect(response.status).toBe(502);
+		expect(sentryCaptureMock).not.toHaveBeenCalled();
 	});
 
 	it("preserves cancellation without reporting an error", async () => {

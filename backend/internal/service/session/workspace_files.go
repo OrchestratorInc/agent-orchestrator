@@ -1529,7 +1529,7 @@ func scratchWorkspaceFiles(root string) ([]WorkspaceFileSummary, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
-	managedByDir := make(map[string]map[string]struct{})
+	managedByDir := make(map[string]hookutil.ManagedNames)
 	var files []WorkspaceFileSummary
 	truncated := false
 	err = filepath.WalkDir(rootResolved, func(fullPath string, entry fs.DirEntry, walkErr error) error {
@@ -1553,10 +1553,10 @@ func scratchWorkspaceFiles(root string) ([]WorkspaceFileSummary, bool, error) {
 		dirPath := filepath.Dir(fullPath)
 		managed, ok := managedByDir[dirPath]
 		if !ok {
-			managed = scratchAOManagedNamesIn(dirPath)
+			managed = hookutil.ManagedNamesIn(dirPath)
 			managedByDir[dirPath] = managed
 		}
-		if _, hidden := managed[entry.Name()]; hidden {
+		if managed.Match(entry.Name()) {
 			if entry.IsDir() {
 				return filepath.SkipDir
 			}
@@ -1579,14 +1579,25 @@ func scratchWorkspaceFiles(root string) ([]WorkspaceFileSummary, bool, error) {
 			truncated = true
 			return filepath.SkipAll
 		}
-		_, binary, _, err := readWorkspaceTextFile(fullPath, 8192)
+		content, binary, sniffTruncated, err := readWorkspaceTextFile(fullPath, 8192)
 		if err != nil {
 			return err
+		}
+		// Every scratch file is new, so its additions are its line count, the
+		// same figure GetWorkspaceFile reports when the file is opened. The
+		// sniff already holds a small file whole; only larger text is reread.
+		additions := 0
+		if !binary {
+			if sniffTruncated {
+				additions, _ = countUntrackedTextLines(rootResolved, rel)
+			} else {
+				additions = textLineCount(content)
+			}
 		}
 		files = append(files, WorkspaceFileSummary{
 			Path:      rel,
 			Status:    WorkspaceFileAdded,
-			Additions: 0,
+			Additions: additions,
 			Deletions: 0,
 			Size:      info.Size(),
 			Binary:    binary,
@@ -1598,35 +1609,6 @@ func scratchWorkspaceFiles(root string) ([]WorkspaceFileSummary, bool, error) {
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
 	return files, truncated, nil
-}
-
-// scratchAOManagedNamesIn returns the basenames claimed by an AO-managed
-// .gitignore in dir. Adapter-owned patterns are anchored to that directory and
-// name files only. Missing, malformed, or unreadable markers safely reveal the
-// files instead of failing an otherwise readable workspace-tree request.
-func scratchAOManagedNamesIn(dir string) map[string]struct{} {
-	managed := make(map[string]struct{})
-	marker := filepath.Join(dir, ".gitignore")
-	info, err := os.Lstat(marker)
-	if err != nil || !info.Mode().IsRegular() {
-		return managed
-	}
-	content, binary, _, err := readWorkspaceTextFile(marker, 64*1024)
-	if err != nil || binary || !strings.Contains(content, aoManagedGitignoreSentinel) {
-		return managed
-	}
-	for _, rawLine := range strings.Split(content, "\n") {
-		line := strings.TrimSpace(rawLine)
-		if !strings.HasPrefix(line, "/") || strings.HasPrefix(line, "//") {
-			continue
-		}
-		name := path.Clean(strings.TrimPrefix(line, "/"))
-		if name == "." || name == ".." || strings.Contains(name, "/") {
-			continue
-		}
-		managed[name] = struct{}{}
-	}
-	return managed
 }
 
 func scratchAOManagedCopilotProfile(dir, name, fullPath string) bool {
@@ -1655,7 +1637,7 @@ func scratchDirectoryOnlyAOManaged(rootResolved, rel string) bool {
 	hasManaged := false
 	hasVisible := false
 	visited := 0
-	managedByDir := make(map[string]map[string]struct{})
+	managedByDir := make(map[string]hookutil.ManagedNames)
 	target := filepath.Join(rootResolved, filepath.FromSlash(rel))
 	err := filepath.WalkDir(target, func(fullPath string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -1682,10 +1664,10 @@ func scratchDirectoryOnlyAOManaged(rootResolved, rel string) bool {
 		dirPath := filepath.Dir(fullPath)
 		managed, ok := managedByDir[dirPath]
 		if !ok {
-			managed = scratchAOManagedNamesIn(dirPath)
+			managed = hookutil.ManagedNamesIn(dirPath)
 			managedByDir[dirPath] = managed
 		}
-		if _, hidden := managed[entry.Name()]; hidden {
+		if managed.Match(entry.Name()) {
 			hasManaged = true
 			return nil
 		}

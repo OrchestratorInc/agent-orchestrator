@@ -7,6 +7,7 @@ import type { MessageKey } from "../i18n";
 import { apiClient } from "../lib/api-client";
 import { apiErrorException } from "../lib/api-error-exception";
 import { aoBridge } from "../lib/bridge";
+import { installerProgress } from "../lib/installer-progress";
 import type { OnboardingStep } from "../lib/onboarding-steps";
 import type { OnboardingAction } from "../lib/onboarding-telemetry-schema";
 import { apiErrorCode, finishOnboardingAction, installJobOutcome, startOnboardingAction } from "../lib/onboarding-telemetry";
@@ -93,15 +94,15 @@ export function useInstallRunner(onSucceeded: () => void, telemetry?: () => Inst
 	telemetryRef.current = telemetry;
 	// The action the install in flight reports as; undefined when it reports nothing.
 	const reportingRef = useRef<InstallTelemetry | undefined>(undefined);
-	const settleTelemetry = (doneTarget: InstallTarget, status: string | undefined, startFailed?: { errorCode?: string }) => {
+	const settleTelemetry = (doneTarget: InstallTarget, job: Pick<InstallJob, "status" | "failureCause" | "method"> | undefined, startFailed?: { errorCode?: string }) => {
 		const reporting = reportingRef.current;
 		if (!reporting) return;
 		if (startFailed) {
 			finishOnboardingAction(reporting.action, "failed", { target: doneTarget, reason: "start_failed", errorCode: startFailed.errorCode });
 			return;
 		}
-		const end = installJobOutcome(status);
-		if (end) finishOnboardingAction(reporting.action, end.outcome, { target: doneTarget, reason: end.reason });
+		const end = installJobOutcome(job?.status, job?.failureCause, job?.method);
+		if (end) finishOnboardingAction(reporting.action, end.outcome, { target: doneTarget, reason: end.reason, failureCause: end.failureCause, installMethod: end.installMethod });
 	};
 	const markSucceeded = (doneTarget: InstallTarget) => {
 		setSucceededTargets((current) => new Set(current).add(doneTarget));
@@ -129,7 +130,7 @@ export function useInstallRunner(onSucceeded: () => void, telemetry?: () => Inst
 				setJob(data as InstallJobWithNotice);
 				if (isActiveInstallJob(data)) return;
 				stopPolling();
-				settleTelemetry(polledTarget, data.status);
+				settleTelemetry(polledTarget, data);
 				if (data.status === "succeeded") markSucceeded(polledTarget);
 			})();
 		}, POLL_INTERVAL_MS);
@@ -180,7 +181,7 @@ export function useInstallRunner(onSucceeded: () => void, telemetry?: () => Inst
 			setJob(data as InstallJobWithNotice);
 			if (isActiveInstallJob(data)) poll(nextTarget);
 			else {
-				settleTelemetry(nextTarget, data.status);
+				settleTelemetry(nextTarget, data);
 				if (data.status === "succeeded") markSucceeded(nextTarget);
 			}
 		} catch (err) {
@@ -408,6 +409,10 @@ function InstallRow({
 	const running = starting || isActiveInstallJob(job);
 	const failed = job?.status === "failed";
 	const unsupported = job?.status === "unsupported";
+	// Download attempts and retry backoff first; otherwise what is running on this machine (brew, sudo, npm…), in full.
+	const runningDetail =
+		installerProgress(job?.progress, t) ??
+		(job?.command ? t("startup.installingCommand", { command: job.command }) : undefined);
 
 	let action: React.ReactNode;
 	if (succeeded) action = <span className="text-caption text-settings-muted">{t("settings.harness.installed")}</span>;
@@ -429,9 +434,8 @@ function InstallRow({
 	const detail = succeeded ? null : (
 		<>
 			{notice && !running ? <p className="text-caption text-warning" role="status">{notice}</p> : null}
-			{/* What is running on this machine (brew, sudo, npm…), in full. */}
-			{running && job?.command ? (
-				<p className="break-all text-caption text-settings-muted">{t("startup.installingCommand", { command: job.command })}</p>
+			{running && runningDetail ? (
+				<p className="break-all text-caption text-settings-muted" role="status">{runningDetail}</p>
 			) : null}
 			{running ? (
 				<div className="ao-install-progress" aria-hidden="true">
@@ -491,8 +495,8 @@ export function InstallAction({
 	if (running) {
 		return (
 			<div className="flex flex-col gap-1.5">
-				<p className="text-caption text-settings-muted">
-					{job?.command ? t("startup.installingCommand", { command: job.command }) : t("startup.installingEllipsis")}
+				<p className="text-caption text-settings-muted" role="status">
+					{installerProgress(job?.progress, t) ?? (job?.command ? t("startup.installingCommand", { command: job.command }) : t("startup.installingEllipsis"))}
 				</p>
 				<div className="ao-install-progress" aria-hidden="true">
 					<div className="ao-install-progress__bar" />

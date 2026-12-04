@@ -34,7 +34,17 @@ import type {
   Cue,
   CueDefinitionInput,
   InvokeCueResult,
+  Automation,
+  AutomationList,
+  AutomationRun,
+  AutomationRunList,
+  AutomationSubscription,
+  CreateAutomationInput,
+  UpdateAutomationInput,
+  DataRetention,
+  DataRetentionChange,
   PutAgentProviderConnectionInput,
+  PutDataRetentionInput,
   RedactedProviderConnection,
   RequestOptions,
   Session,
@@ -47,6 +57,7 @@ import type {
   SessionPullRequests,
   SessionReviewState,
   SendMessageInput,
+  SteerTurnInput,
   EditQueuedMessageInput,
   TerminalKind,
   TerminalTicket,
@@ -109,6 +120,7 @@ interface JSONRequestOptions extends RequestOptions {
 }
 
 export class CloudApiError extends Error {
+  readonly telemetryCode: string = "CLOUD_API_ERROR";
   readonly status: number;
   readonly code: string;
   readonly requestId: string;
@@ -145,6 +157,21 @@ export class CloudClient {
 
   getCurrentAccount(options: RequestOptions = {}): Promise<CurrentAccount> {
     return this.request("/api/cloud/v1/me", options);
+  }
+
+  /** How long the signed-in user's Cloud sessions and their conversation content are kept. */
+  getDataRetention(options: RequestOptions = {}): Promise<DataRetention> {
+    return this.request("/api/cloud/v1/me/data-retention", options);
+  }
+
+  /**
+   * Choose how long the signed-in user's Cloud sessions are kept. With
+   * `dryRun` nothing changes; both modes count the sessions the period deletes.
+   */
+  putDataRetention(input: PutDataRetentionInput, options: RequestOptions = {}): Promise<DataRetentionChange> {
+    return this.request("/api/cloud/v1/me/data-retention", {
+      method: "PUT", body: input, signal: options.signal,
+    });
   }
 
   async listAgents(
@@ -233,6 +260,61 @@ export class CloudClient {
   invokeProjectCue(orgId: string, cueId: string, sessionId: string, options: RequestOptions & { idempotencyKey?: string } = {}): Promise<InvokeCueResult> {
     return this.request(this.orgPath(orgId, `/cues/${encodeURIComponent(cueId)}/invoke`), {
       method: "POST", body: { sessionId }, idempotencyKey: options.idempotencyKey, signal: options.signal,
+    });
+  }
+
+  listAutomations(orgId: string, options: PaginationOptions & { projectId?: string } = {}): Promise<AutomationList> {
+    return this.request(
+      this.withQuery(this.orgPath(orgId, "/automations"), {
+        cursor: options.cursor,
+        limit: options.limit,
+        projectId: options.projectId,
+      }),
+      { signal: options.signal },
+    );
+  }
+
+  getAutomation(orgId: string, automationId: string, options: RequestOptions = {}): Promise<{ automation: Automation }> {
+    return this.request(this.orgPath(orgId, `/automations/${encodeURIComponent(automationId)}`), options);
+  }
+
+  createAutomation(orgId: string, input: CreateAutomationInput, options: RequestOptions = {}): Promise<{ automation: Automation }> {
+    return this.request(this.orgPath(orgId, "/automations"), {
+      method: "POST", body: input, signal: options.signal,
+    });
+  }
+
+  updateAutomation(orgId: string, automationId: string, input: UpdateAutomationInput, options: RequestOptions = {}): Promise<{ automation: Automation }> {
+    return this.request(this.orgPath(orgId, `/automations/${encodeURIComponent(automationId)}`), {
+      method: "PATCH", body: input, signal: options.signal,
+    });
+  }
+
+  async deleteAutomation(orgId: string, automationId: string, options: RequestOptions = {}): Promise<void> {
+    await this.request<unknown>(this.orgPath(orgId, `/automations/${encodeURIComponent(automationId)}`), {
+      method: "DELETE", signal: options.signal,
+    });
+  }
+
+  listAutomationRuns(orgId: string, automationId: string, options: PaginationOptions = {}): Promise<AutomationRunList> {
+    return this.request(
+      this.withQuery(this.orgPath(orgId, `/automations/${encodeURIComponent(automationId)}/runs`), {
+        cursor: options.cursor,
+        limit: options.limit,
+      }),
+      { signal: options.signal },
+    );
+  }
+
+  runAutomationNow(orgId: string, automationId: string, options: IdempotentRequestOptions): Promise<{ run: AutomationRun }> {
+    return this.request(this.orgPath(orgId, `/automations/${encodeURIComponent(automationId)}/runs`), {
+      method: "POST", idempotencyKey: options.idempotencyKey, signal: options.signal,
+    });
+  }
+
+  setAutomationSubscription(orgId: string, automationId: string, subscribed: boolean, options: RequestOptions = {}): Promise<AutomationSubscription> {
+    return this.request(this.orgPath(orgId, `/automations/${encodeURIComponent(automationId)}/subscription`), {
+      method: subscribed ? "PUT" : "DELETE", signal: options.signal,
     });
   }
 
@@ -732,7 +814,7 @@ export class CloudClient {
     orgId: string,
     sessionId: string,
     turnId: string,
-    message: string | SendMessageInput,
+    message: string | SteerTurnInput,
     options: IdempotentRequestOptions,
   ): Promise<{ event: TurnSteeredEvent }> {
     return this.request(

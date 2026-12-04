@@ -6,7 +6,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import * as Updates from "expo-updates";
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import { Alert, Linking, Platform, StyleSheet, View } from "react-native";
-import { loadAccount, signInToAccount, type Account } from "../../lib/account";
+import { cancelSignIn, getAccountState, signInToAccount, useAccountState, type Account } from "../../lib/account";
 import { AccountAvatar, accountName } from "../../lib/AccountAvatar";
 import { syncAccountHosts } from "../../lib/accountHosts";
 import { CloudPushRemovalError, useCloud } from "../../lib/cloud/CloudProvider";
@@ -26,6 +26,7 @@ import { activeHost, loadHosts, type Host as PairedHost } from "../../lib/hosts"
 import { checkStore, openOrStartUpdate } from "../../lib/inAppUpdates";
 import { MachineRow, machineStatusTone } from "../../lib/MachineRow";
 import { canRepairWithQr } from "../../lib/machineRecovery";
+import { machineRouteId } from "../../lib/machineRoute";
 import { openGitHub } from "../../lib/openGitHub";
 import { getPushStatus, openNotificationSettings, registerForPush, unregisterFromPush } from "../../lib/push";
 import { describePushToggle, describeRegisterFailure, type PushStatus } from "../../lib/pushStatus";
@@ -60,6 +61,8 @@ import { useTheme, useThemeState } from "../../lib/ThemeProvider";
 import { preferenceLabel, type ThemePreference } from "../../lib/themePreference";
 import { ToastHost, type ToastController } from "../../lib/Toast";
 import { checkAndDownload, describeUpdateRow, type UpdateOutcome } from "../../lib/updates";
+import { applyUpdate } from "../../lib/updateScreenState";
+import { reloadIntoUpdate } from "../../lib/updateResumeStore";
 import { useToast } from "../../lib/useToast";
 import { VERSION_FLOOR } from "../../lib/versionFloor";
 import { getThemeDefinition } from "../../../shared/theme/palettes";
@@ -77,24 +80,36 @@ export default function SettingsScreen() {
 	const emulatingMachines = useEmulatedMachines();
 	const t = useTheme();
 	const router = useRouter();
-	const { config, configured, selectedHostName, connection, error, errorStatus, activeEndpoints, linkHealth, loading: appLoading, hostStates, reloadConfig } = useApp();
+	const { config, configured, selectedHostName, reach, connection, error, errorStatus, activeEndpoints, linkHealth, hostStates, reloadConfig } = useApp();
 	const [pairedHosts, setPairedHosts] = useState<PairedHost[]>([]);
 	const [selectedHostId, setSelectedHostId] = useState<string | null>(null);
 	const toast = useToast();
 	const { show: showToast } = toast;
 	const [loaded, setLoaded] = useState(false);
-	const [account, setAccount] = useState<Account | null>(null);
-	const [accountBusy, setAccountBusy] = useState(false);
-	const [accountLoading, setAccountLoading] = useState(true);
+	const accountState = useAccountState();
+	// Each sign-in's machine sync belongs to that sign-in: a sign-out, or a
+	// later sign-in, leaves an earlier one's result behind.
+	const signInRun = useRef(0);
+	const signedOut = accountState.kind === "signed-out";
+	useEffect(() => { if (signedOut) signInRun.current++; }, [signedOut]);
+	const [signingOut, setSigningOut] = useState(false);
 	const cloud = useCloud();
-
-	useFocusEffect(useCallback(() => {
-		let current = true;
-		void loadAccount().then((value) => { if (current) setAccount(value); }).catch(() => {
-			if (current) setAccount(null);
-		}).finally(() => { if (current) setAccountLoading(false); });
-		return () => { current = false; };
-	}, []));
+	// Signed in (a token refresh under way changes nothing here), and the person
+	// shown: also the one whose session expired, or who is signing in again.
+	const account = accountState.kind === "signed-in" || accountState.kind === "refreshing" ? accountState.account : null;
+	const person: Account | undefined = account ?? ("account" in accountState ? accountState.account : undefined);
+	// Signing in, and on Android maybe back in the app while the browser still has it.
+	const signingIn = accountState.kind === "signing-in" && !accountState.waitingForBrowser;
+	const waitingForBrowser = accountState.kind === "signing-in" && !!accountState.waitingForBrowser;
+	const failed = accountState.kind === "sign-in-failed";
+	const expired = accountState.kind === "expired" || (signingIn && !!person);
+	// What the person's own row says and does while the account needs them:
+	// one row, never a second one repeating it.
+	const attention = !person ? null
+		: waitingForBrowser ? { status: { label: "Waiting for the browser", tone: "default" as const }, action: "Continue", onPress: () => signIn({ resume: true }) }
+		: failed ? { status: { label: "Sign-in didn't finish", tone: "bad" as const }, action: "Try again", onPress: () => signIn() }
+		: expired ? { status: { label: "Session expired", tone: "bad" as const }, action: "Sign in", onPress: () => signIn() }
+		: null;
 
 	useFocusEffect(useCallback(() => {
 		let current = true;
@@ -114,30 +129,49 @@ export default function SettingsScreen() {
 		if (notice) showToast(notice);
 	}, [showToast]));
 
-	function signIn() {
-		setAccountBusy(true);
-		void signInToAccount().then(async (value) => {
+	// The person's action is the sign-in alone. Bringing the account's machines
+	// over and reconnecting run behind it: an unreachable machine takes many
+	// seconds to give up on, and the store's periodic account sync tries again.
+	function signIn(options?: { resume?: boolean }) {
+		const run = ++signInRun.current;
+		void signInToAccount(options).then((value) => {
 			if (!value) return;
-			setAccount(value);
-			await syncAccountHosts(value);
-			setPairedHosts(await loadHosts());
-			await reloadConfig();
+			// Sign-out stays open meanwhile: a sync ending after it, or after
+			// another sign-in began, is dropped.
+			const stillSignedIn = () => {
+				const now = getAccountState();
+				return run === signInRun.current && (now.kind === "signed-in" || now.kind === "refreshing") && now.account.id === value.id;
+			};
+			void syncAccountHosts(value).then(async () => {
+				if (!stillSignedIn()) return;
+				const hosts = await loadHosts();
+				if (!stillSignedIn()) return;
+				setPairedHosts(hosts);
+				await reloadConfig();
+			}).catch(() => {});
 		}).catch((error: unknown) => {
 			Alert.alert("Could not sign in", error instanceof Error ? error.message : "Try again.");
-		}).finally(() => setAccountBusy(false));
+		});
 	}
 
 	function signOut(options?: { keepPush?: boolean }) {
-		setAccountBusy(true);
+		setSigningOut(true);
 		// Through Orchestrator Cloud: it stops pushing to this phone before the
 		// account's token goes, then forgets the account's machines.
 		void cloud.signOut(options).then(async () => {
-			setAccount(null);
 			setPairedHosts(await loadHosts());
-			await reloadConfig();
+			void reloadConfig().catch(() => {});
 		}).catch((error: unknown) => {
 			// Signing out anyway leaves the account's notifications coming until
 			// the phone signs in again, so it is the person's call.
+			if (error instanceof CloudPushRemovalError && error.expired) {
+				Alert.alert("Sign in to turn off notifications", "Your session expired, so Orchestrator Cloud can't be told to stop this account's notifications on this phone.", [
+					{ text: "Cancel", style: "cancel" },
+					{ text: "Sign in again", onPress: () => signIn() },
+					{ text: "Sign out anyway", style: "destructive", onPress: () => signOut({ keepPush: true }) },
+				]);
+				return;
+			}
 			if (error instanceof CloudPushRemovalError) {
 				Alert.alert("Couldn't turn off Cloud notifications", "This phone may keep getting this account's notifications until you sign in again.", [
 					{ text: "Cancel", style: "cancel" },
@@ -147,7 +181,7 @@ export default function SettingsScreen() {
 				return;
 			}
 			Alert.alert("Could not sign out", "Try again.");
-		}).finally(() => setAccountBusy(false));
+		}).finally(() => setSigningOut(false));
 	}
 
 	if (!loaded) {
@@ -164,14 +198,15 @@ export default function SettingsScreen() {
 	// A dev build's fake machines, listed after the real ones; see lib/emulatedMachines.
 	const emulatedHosts = hostStates.filter((host) => isEmulatedHost(host.hostId));
 	const machineCount = pairedHosts.length + emulatedHosts.length;
-	// Only a poll that actually failed is a failure. Before the first tick lands
-	// errorStatus is null too, which on its own would read as unreachable.
+	// Only a poll that actually failed has a classified failure. A machine
+	// known to be offline without one (its race found nothing) is unreachable;
+	// one not reached yet has no failure at all.
 	const classified = error ? classifyConnectionFailure(errorStatus ?? undefined) : null;
 	const failure =
 		classified === "unreachable" && tunnelMayHaveRotated(activeEndpoints, { kind: config?.endpointKind, host: config?.host }, connection === "open")
 			? "tunnel-rotated"
-			: classified ?? (paired && !config && !appLoading ? "unreachable" : null);
-	const machineStatus = describeDesktopStatus({ configured: paired, connection, failure, link: linkHealth });
+			: classified ?? (reach.phase === "offline" ? "unreachable" : null);
+	const machineStatus = describeDesktopStatus({ configured: paired, phase: reach.phase, failure, link: linkHealth });
 	function connectionStatus(hostId: string): { label: string; tone: SettingsTone } {
 		// The default machine's status is the board poll's, which can say why it
 		// fails; the others' is their own poll's.
@@ -186,19 +221,37 @@ export default function SettingsScreen() {
 				{/* First: signed out, it is how this phone gets its machines; signed
 				    in, who it is, as the desktop's account row shows them. */}
 				<SettingsSection title="Account">
-					{account ? (
+					{person ? (
+						// WorkOS ended the session: the person and their machines stay, and
+						// their row says so and is the way back (one row, not two).
 						<SettingsAccountRow
-							name={accountName(account)}
-							email={account.name ? account.email : undefined}
-							avatar={<AccountAvatar account={account} size={ACCOUNT_AVATAR_SIZE} />}
-							loading={accountBusy}
+							name={accountName(person)}
+							email={person.name ? person.email : undefined}
+							avatar={<AccountAvatar account={person} size={ACCOUNT_AVATAR_SIZE} />}
+							status={attention?.status}
+							action={attention?.action}
+							onPress={attention?.onPress}
+							loading={signingOut || (expired && signingIn)}
 							testID="settings-account"
 						/>
-					) : (
-						<SettingsButtonRow icon="account" label="Sign in to Orchestrator" loading={accountLoading || accountBusy} onPress={signIn} testID="settings-sign-in" />
-					)}
-					{account ? (
-						<SettingsButtonRow icon="signOut" label="Sign out" destructive disabled={accountBusy} onPress={() => confirmSignOut(() => signOut())} testID="settings-sign-out" />
+					) : !waitingForBrowser && !failed ? (
+						<SettingsButtonRow icon="account" label="Sign in to Orchestrator" loading={accountState.kind === "loading" || signingIn} onPress={() => signIn()} testID="settings-sign-in" />
+					) : null}
+					{/* A first sign-in (no person to show yet) still open in the browser, or
+					    one that didn't finish: the rows that continue or retry it. */}
+					{!person && waitingForBrowser ? (
+						<SettingsButtonRow icon="openExternal" label="Continue signing in" onPress={() => signIn({ resume: true })} testID="settings-continue-sign-in" />
+					) : null}
+					{!person && failed ? (
+						<SettingsButtonRow icon="account" label="Sign-in didn't finish" value="Try again" tone="bad" onPress={() => signIn()} testID="settings-sign-in-retry" />
+					) : null}
+					{/* Back in the app with the sign-in still open in the browser (an email
+					    code to read): it finishes when the browser returns, or is cancelled. */}
+					{waitingForBrowser ? (
+						<SettingsButtonRow icon="cancel" label="Cancel sign-in" onPress={() => { void cancelSignIn(); }} testID="settings-cancel-sign-in" />
+					) : null}
+					{person ? (
+						<SettingsButtonRow icon="signOut" label="Sign out" destructive disabled={signingIn || waitingForBrowser || signingOut} onPress={() => confirmSignOut(() => signOut())} testID="settings-sign-out" />
 					) : null}
 				</SettingsSection>
 
@@ -212,7 +265,7 @@ export default function SettingsScreen() {
 							host={host}
 							status={connectionStatus(host.id)}
 							isDefault={machineCount > 1 && host.id === selectedHostId}
-							onPress={() => router.push({ pathname: "/settings/machine/[id]", params: { id: host.id } })}
+							onPress={() => router.push({ pathname: "/settings/machine/[id]", params: { id: machineRouteId(host.id) } })}
 						/>
 					))}
 					{/* Nothing behind them to open: a fake has no page. */}
@@ -459,7 +512,7 @@ function SoftwareUpdateRow() {
 			return;
 		}
 		if (row.action === "restart") {
-			try { await Updates.reloadAsync(); } catch (error) { console.warn("[updates] reload failed", error); }
+			try { await applyUpdate({ reloadAsync: reloadIntoUpdate }); } catch (error) { console.warn("[updates] reload failed", error); }
 			return;
 		}
 		if (row.action !== "check") return;

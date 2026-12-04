@@ -62,6 +62,9 @@ type fakeConversationService struct {
 	setConfigValue    ports.ChatConfigOptionValue
 	mcpServers        []domain.ConversationMCPServer
 	reloadErr         error
+	signIn            chatsvc.MCPSignIn
+	signInErr         error
+	signInCalls       []string
 	sent              ports.ChatUserMessage
 	approvalRequestID string
 	approvalDecision  ports.ChatDecision
@@ -259,6 +262,16 @@ func (f *fakeConversationService) ReloadMCPServers(
 	return f.mcpServers, f.reloadErr
 }
 
+func (f *fakeConversationService) SignInMCPServer(_ context.Context, _ domain.SessionID, name string) (chatsvc.MCPSignIn, error) {
+	f.signInCalls = append(f.signInCalls, "start "+name)
+	return f.signIn, f.signInErr
+}
+
+func (f *fakeConversationService) FinishMCPSignIn(_ context.Context, _ domain.SessionID, name, address string) error {
+	f.signInCalls = append(f.signInCalls, "finish "+name+" "+address)
+	return f.signInErr
+}
+
 func (f *fakeConversationService) SwitchProviderReport(ctx context.Context, _ domain.SessionID, request domain.ProviderSwitchRequest) (domain.ProviderSwitchResult, error) {
 	f.switchRequest = request
 	f.switchCtxErr = ctx.Err()
@@ -343,10 +356,16 @@ func TestConversationSnapshotCarriesHumanPromptFactWithoutPagedMessage(t *testin
 		SessionID:    domain.SessionID("p1-1"),
 		Turns: []domain.ConversationTurn{
 			{ID: "human", State: domain.TurnStateFailed, HasHumanPrompt: true, RequestedAt: now},
-			{ID: "automation", State: domain.TurnStateFailed, RequestedAt: now},
+			{ID: "automation", State: domain.TurnStateFailed, HasEventPrompt: true, RequestedAt: now},
 		},
 	})
 	turns := body["turns"].([]any)
+	if got := turns[1].(map[string]any)["hasEventPrompt"]; got != true {
+		t.Errorf("event prompt fact = %#v, want true despite absent paged messages", got)
+	}
+	if got := turns[0].(map[string]any)["hasEventPrompt"]; got != nil && got != false {
+		t.Errorf("human turn's event prompt fact = %#v, want absent or false", got)
+	}
 	if got := turns[0].(map[string]any)["hasHumanPrompt"]; got != true {
 		t.Errorf("human prompt fact = %#v, want true despite absent paged messages", got)
 	}

@@ -15,7 +15,7 @@ import { invalidateAgentModelCatalogs } from "../../hooks/useAgentModelsQuery";
 import type { AgentReadinessSnapshot } from "../../hooks/useAgentReadinessQuery";
 import { apiClient, apiErrorMessage } from "../../lib/api-client";
 import { aoBridge } from "../../lib/bridge";
-import { apiErrorCode, finishOnboardingAction, installJobOutcome, onboardingActionPending, startOnboardingAction } from "../../lib/onboarding-telemetry";
+import { apiErrorCode, finishOnboardingAction, installJobOutcome, onboardingActionWatched, startOnboardingAction } from "../../lib/onboarding-telemetry";
 import { ManualCommand } from "../InstallDependencyDialog";
 import { installPercent } from "../settings/harness/describe-harness";
 import { closeAuthTerminal, type AuthTerminalWorkflow } from "../settings/harness/HarnessAuthTerminalPanel";
@@ -97,10 +97,10 @@ export function useAgentInstalls(onInstalled: (agentId: string) => void) {
 	useEffect(() => {
 		for (const [agentId, startedAt] of startedAgentJobs) {
 			const job = jobs.data?.find((candidate) => candidate.target === agentId);
-			const end = job && (job.startedAt ?? "") === startedAt ? installJobOutcome(job.status) : null;
+			const end = job && (job.startedAt ?? "") === startedAt ? installJobOutcome(job.status, job.failureCause, job.method) : null;
 			if (!end) continue;
 			startedAgentJobs.delete(agentId);
-			finishOnboardingAction("agent_install", end.outcome, { target: agentId, reason: end.reason });
+			finishOnboardingAction("agent_install", end.outcome, { target: agentId, reason: end.reason, failureCause: end.failureCause, installMethod: end.installMethod });
 		}
 		for (const agentId of attempted) {
 			const job = jobs.data?.find((candidate) => candidate.target === agentId);
@@ -326,8 +326,8 @@ export function useGhInstall(onInstalled: () => void) {
 		setJob(next);
 		if (isActiveInstallJob(next)) return false;
 		window.clearInterval(timer.current);
-		const end = installJobOutcome(next.status);
-		if (end) finishOnboardingAction("gh_install", end.outcome, { target: "gh", reason: end.reason });
+		const end = installJobOutcome(next.status, next.failureCause, next.method);
+		if (end) finishOnboardingAction("gh_install", end.outcome, { target: "gh", reason: end.reason, failureCause: end.failureCause, installMethod: end.installMethod });
 		if (next.status === "succeeded") onInstalledRef.current();
 		return true;
 	}, []);
@@ -369,8 +369,8 @@ export function useGhInstall(onInstalled: () => void) {
 			.then(({ data }) => {
 				if (!current || !data || lookedUpAt !== generation.current) return;
 				// An install started here before the page was left (Back) is still
-				// followed to its end.
-				if (onboardingActionPending("gh_install", "gh")) {
+				// followed to its end, whether or not analytics is on.
+				if (onboardingActionWatched("gh_install", "gh")) {
 					if (!settle(data)) watch();
 					return;
 				}

@@ -1,3 +1,4 @@
+import { uiUsage, useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { apiErrorException } from "../lib/api-error-exception";
 import { keepPreviousData, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "@tanstack/react-router";
@@ -9,7 +10,7 @@ import { useCommandPaletteEnabled } from "../hooks/useCommandPaletteEnabled";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useRestoreSession } from "../hooks/useRestoreSession";
 import { cloudSessionsQueryKey, useWorkspaceQuery, workspaceQueryKey } from "../hooks/useWorkspaceQuery";
-import { apiClient } from "../lib/api-client";
+import { apiClient, apiErrorCode } from "../lib/api-client";
 import { aoBridge } from "../lib/bridge";
 import { spawnCloudOrchestrator } from "../lib/cloud-orchestrator";
 import {
@@ -50,10 +51,10 @@ import { iconForCommand } from "../lib/command-palette-icons";
 import { startProblemReport } from "../lib/report-problem";
 import { buildChoiceCommands, buildSettingsCommands, buildShortcutCommands, choiceValue, type PalettePreferences } from "../lib/palette-registry";
 import { previewDocumentThemeStyle } from "../lib/theme";
-import { renameCloudSession, renameSession } from "../lib/rename-session";
+import { commitSessionRename } from "../lib/commit-session-rename";
 import { runAppMenuAction } from "../hooks/useAppMenuCommand";
 import { useTerminateSession } from "../hooks/useTerminateSession";
-import { useProjectAvatars } from "../hooks/useProjectAvatars";
+import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
 import { ProjectIcon } from "./ProjectIcon";
 import { useStayAwake } from "../hooks/useStayAwake";
 import { useSessionSwitchStore } from "../stores/session-switch-store";
@@ -68,7 +69,7 @@ import type { MenuEntry } from "./menu-model";
 import { useSplitPanesEnabled } from "../lib/split-panes";
 import { isDialogOrMenuOpen } from "../lib/dom-selectors";
 import { LOCAL_HOST } from "../lib/hosts";
-import { isMacPlatform } from "../lib/platform";
+import { isMacPlatform, isWindowsPlatform } from "../lib/platform";
 import { revealSessionSearchMatch } from "../lib/session-search-reveal";
 import { PALETTE_SESSION_SEARCH_LIMIT, usePaletteSessionSearch, useSessionSearchIndexStatus } from "../hooks/usePaletteSessionSearch";
 import { useConnectedHosts } from "../hooks/useHostConnection";
@@ -87,7 +88,6 @@ import { useKeybindingsStore } from "../stores/keybindings-store";
 import {
 	CLOUD_PROJECT_KIND,
 	findProjectOrchestrator,
-	hasConfiguredOrchestratorAgent,
 	isOrchestratorSession,
 	openPRs,
 	STANDALONE_WORKSPACE_ID,
@@ -172,6 +172,7 @@ export const CommandPalette = memo(function CommandPalette() {
 	const { cloneProject, createProject, daemonStatus, initializeProjectRepository, removeProject } = useShell();
 	const toggleThemePreference = useUiStore((s) => s.toggleThemePreference);
 	const isOpen = useUiStore((s) => s.isCommandPaletteOpen);
+	const markCommandPick = useTelemetrySurface("cmdk", isOpen, { choice: true });
 	const setOpen = useUiStore((s) => s.setCommandPaletteOpen);
 	const restartingProjectIds = useUiStore((s) => s.restartingProjectIds);
 	const developerMode = useUiStore((s) => s.developerMode);
@@ -243,7 +244,7 @@ export const CommandPalette = memo(function CommandPalette() {
 	const actionsHeading = currentProject ? (
 		<span className="inline-flex min-w-0 items-center gap-2.5">
 			<span className="flex size-icon-base shrink-0 items-center justify-center" aria-hidden="true">
-				<ProjectIcon avatarUrl={headingAvatars.get(currentProject.id)} className="size-icon-sm" expanded={false} name={currentProject.name} seed={currentProject.path || currentProject.id} />
+				<ProjectIcon avatarUrl={headingAvatars.get(projectAvatarKey(currentProject))} className="size-icon-sm" expanded={false} name={currentProject.name} seed={currentProject.path || currentProject.id} />
 			</span>
 			<span className="truncate">{currentProject.name}</span>
 		</span>
@@ -455,7 +456,6 @@ export const CommandPalette = memo(function CommandPalette() {
 	const renderMath = useUiStore((s) => s.renderMath);
 	const navigationGestures = useUiStore((s) => s.navigationGestures);
 	const terminalCopyOnSelect = useUiStore((s) => s.terminalCopyOnSelect);
-	const sideChats = useUiStore((s) => s.sideChats);
 	const soundNotifications = useSoundNotificationsStore((s) => s.enabled);
 	// Stay Awake, as the sidebar's switch: polled only while the palette is open.
 	const stayAwake = useStayAwake(isOpen && isMac);
@@ -493,10 +493,9 @@ export const CommandPalette = memo(function CommandPalette() {
 			"copy-on-select": terminalCopyOnSelect,
 			sound: soundNotifications,
 			"developer-mode": developerMode,
-			"side-chats": sideChats,
 			"split-panes": splitPanes,
 		},
-	}), [themePreference, themeStyle, locale, terminalClickMode, chatSendKeyMode, windowTranslucency, projectAvatars, renderMath, navigationGestures, terminalCopyOnSelect, soundNotifications, developerMode, sideChats, splitPanes]);
+	}), [themePreference, themeStyle, locale, terminalClickMode, chatSendKeyMode, windowTranslucency, projectAvatars, renderMath, navigationGestures, terminalCopyOnSelect, soundNotifications, developerMode, splitPanes]);
 
 	const rootItems = useMemo(
 		() => [
@@ -508,7 +507,6 @@ export const CommandPalette = memo(function CommandPalette() {
 				restartingProjectIds,
 				reviewStatesBySessionId: reviewStatesForCommands,
 				cloudReady,
-				developerMode,
 			}, t),
 			...buildShortcutCommands(t, {
 				splitPanes,
@@ -518,7 +516,7 @@ export const CommandPalette = memo(function CommandPalette() {
 					? { session: currentSession && !currentSession.cloud && !currentSession.hostId && !params.hostId ? "local" as const : "elsewhere" as const }
 					: {}),
 			}),
-			...buildSettingsCommands(t, { developerMode, diagnostics, mac: isMac, prefs }),
+			...buildSettingsCommands(t, { developerMode, diagnostics, mac: isMac, windows: isWindowsPlatform(), prefs }),
 			// The bell's panel and the footer's Connect mobile, which have no route.
 			{ id: "global-notifications", group: "global" as const, title: t("notify.title"), icon: <Bell aria-hidden="true" />, keywords: ["alerts", "inbox", "bell"], action: { kind: "run" as const, run: () => runAppMenuAction("toggle-notifications") } },
 			...(isMac && stayAwake.supported
@@ -594,11 +592,8 @@ export const CommandPalette = memo(function CommandPalette() {
 					subtitle: t("shell.rename"),
 					disabled: !menuSession || !name || name === menuSession.title,
 					action: { kind: "run", run: () => {
-						if (!menuSession) return;
-						const done = menuSession.cloud
-							? renameCloudSession(queryClient, { id: menuSession.id, cloud: menuSession.cloud }, name)
-							: renameSession(menuSession.id, name, menuSession.hostId).then(() => queryClient.invalidateQueries({ queryKey: workspaceQueryKey }));
-						done.catch((error: unknown) => useUiStore.getState().showGlobalToast(t("shell.rename"), error instanceof Error ? error.message : undefined, "error"));
+						// Shows at once everywhere; a failure rolls back and says so.
+						if (menuSession) void commitSessionRename(queryClient, menuSession, name);
 					} },
 				}];
 			}
@@ -971,14 +966,20 @@ export const CommandPalette = memo(function CommandPalette() {
 				if (isCurrentRun()) closePalette();
 				return;
 			}
-			if (!hasConfiguredOrchestratorAgent(workspace)) {
-				if (workspace) {
-					navigateToTarget({ to: "/projects/$projectId/settings", params: { projectId } });
-					closePalette();
+			if (!workspace) return;
+			// A project that lost its orchestrator agent starts on the ranked
+			// default: the daemon fills the empty role as it starts.
+			let sessionId: string;
+			try {
+				sessionId = await spawnOrchestrator(projectId, "command_palette");
+			} catch (err) {
+				if (apiErrorCode(err) === "AGENT_REQUIRED") {
+					useUiStore.getState().openProjectSettings(projectId, { section: "agents" });
+					if (isCurrentRun()) closePalette();
+					return;
 				}
-				return;
+				throw err;
 			}
-			const sessionId = await spawnOrchestrator(projectId, "command_palette");
 			await queryClient.invalidateQueries({ queryKey: workspaceQueryKey });
 			navigateToTarget(sessionRoute(projectId, sessionId));
 			// A palette reopened while the spawn ran stays open.
@@ -1198,9 +1199,15 @@ export const CommandPalette = memo(function CommandPalette() {
 			const chosen = secondary ? { ...item, action: item.secondaryAction } : item;
 			if (chosen.disabled || !chosen.action) return;
 			if (pendingRef.current) return;
+			markCommandPick();
+			// A row that does what a shortcut does counts as that shortcut run from Cmd+K,
+			// whichever action runs it. Its secondary action is something else.
+			if (!secondary && item.shortcut) uiUsage.shortcutUsed(item.shortcut, "cmdk");
+			// What this pick opens or switches to is attributed to Cmd+K.
+			uiUsage.noteIntent("cmdk");
 			void runAction(chosen);
 		},
-		[runAction],
+		[markCommandPick, runAction],
 	);
 
 	// ⌘K / ⌘⇧P and ⌘P arrive from the main process (it also yields plain Ctrl+K and
@@ -1214,6 +1221,7 @@ export const CommandPalette = memo(function CommandPalette() {
 				return;
 			}
 			if (isDialogOrMenuOpen()) return;
+			uiUsage.noteIntent("shortcut");
 			setOpen(true);
 		},
 		enabled,
@@ -1230,6 +1238,7 @@ export const CommandPalette = memo(function CommandPalette() {
 			if (isDialogOrMenuOpen()) return;
 			resetTransient();
 			setView(currentFileTarget ? { mode: "file-search", target: currentFileTarget, parent: "root" } : { mode: "root" });
+			uiUsage.noteIntent("shortcut");
 			setOpen(true);
 		},
 		enabled,
@@ -1332,6 +1341,7 @@ export const CommandPalette = memo(function CommandPalette() {
 					// every retained shell node.
 					modal={false}
 					open={isOpen}
+					telemetrySurface="cmdk"
 					title={t("command.palette")}
 					description={t("command.searchEverywherePlaceholder")}
 				onOpenChange={(open) => (open ? setOpen(true) : requestDismiss("close"))}
@@ -1437,9 +1447,9 @@ export const CommandPalette = memo(function CommandPalette() {
 						{notices.length > 0 && (
 							<div
 								role="alert"
-								className="mx-[var(--size-command-item-inset)] mt-2 flex items-start gap-2 rounded-md bg-destructive/10 px-3 py-2 text-control wrap-break-word text-destructive"
+								className="mx-[var(--size-command-item-inset)] mt-2 flex items-start gap-2 rounded-md bg-destructive/10 px-3 py-2 text-control leading-5 wrap-break-word text-destructive"
 							>
-								<CircleAlert className="mt-0.5 size-icon-md shrink-0" aria-hidden="true" />
+								<CircleAlert className="mt-0.75 size-icon-md shrink-0" aria-hidden="true" />
 								<span className="min-w-0">{notices.join(" ")}</span>
 							</div>
 						)}

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { rememberedFileDisplayMode, sidebarIsVisible, sidebarOccupiesLayout, useUiStore } from "./ui-store";
+import { FINISHED_TASK_TABS_KEPT, failedTaskKey, normalizeInspectorOpenTabs, rememberedFileDisplayMode, sidebarIsVisible, sidebarOccupiesLayout, useUiStore } from "./ui-store";
 import { sessionUiKey } from "../lib/hosts";
 import { previewDocumentThemeStyle } from "../lib/theme";
 import { aoBridge } from "../lib/bridge";
@@ -307,6 +307,55 @@ describe("cloud review cleanup", () => {
 		useUiStore.getState().resetFilesSelection("absent");
 		expect(useUiStore.getState()).toBe(state);
 	});
+
+	it("clears Computer use's new-step dot when its tab opens, either way", () => {
+		useUiStore.setState({ inspectorSessions: {} });
+		const store = useUiStore.getState();
+		store.initializeInspectorSession("sess-cu", false, true);
+
+		store.setComputerUseUnseen("sess-cu", true);
+		store.openInspectorTab("sess-cu", "computerUse");
+		expect(useUiStore.getState().inspectorSessions["sess-cu"]?.computerUseUnseen).toBe(false);
+		expect(useUiStore.getState().inspectorSessions["sess-cu"]?.openTabs).toEqual(["summary", "computerUse"]);
+
+		store.setInspectorView("sess-cu", "summary");
+		store.setComputerUseUnseen("sess-cu", true);
+		store.setInspectorView("sess-cu", "computerUse");
+		expect(useUiStore.getState().inspectorSessions["sess-cu"]?.computerUseUnseen).toBe(false);
+	});
+
+	it("manages modular inspector tabs, Summary first and closable", () => {
+		useUiStore.setState({ inspectorSessions: {} });
+		const store = useUiStore.getState();
+
+		store.initializeInspectorSession("sess-mod", false, true);
+		expect(useUiStore.getState().inspectorSessions["sess-mod"]?.openTabs).toEqual(["summary"]);
+
+		store.openInspectorTab("sess-mod", "files");
+		store.openInspectorTab("sess-mod", "browser");
+		expect(useUiStore.getState().inspectorSessions["sess-mod"]?.openTabs).toEqual(["summary", "files", "browser"]);
+		expect(useUiStore.getState().inspectorSessions["sess-mod"]?.view).toBe("browser");
+
+		// Re-opening an already open tab focuses it without duplicating.
+		store.openInspectorTab("sess-mod", "files");
+		expect(useUiStore.getState().inspectorSessions["sess-mod"]?.openTabs).toEqual(["summary", "files", "browser"]);
+		expect(useUiStore.getState().inspectorSessions["sess-mod"]?.view).toBe("files");
+
+		// Closing the active tab switches to the previous open tab.
+		store.closeInspectorTab("sess-mod", "files");
+		expect(useUiStore.getState().inspectorSessions["sess-mod"]?.openTabs).toEqual(["summary", "browser"]);
+		expect(useUiStore.getState().inspectorSessions["sess-mod"]?.view).toBe("summary");
+
+		// Summary closes like any other tab.
+		store.closeInspectorTab("sess-mod", "summary");
+		expect(useUiStore.getState().inspectorSessions["sess-mod"]?.openTabs).toEqual(["browser"]);
+		expect(useUiStore.getState().inspectorSessions["sess-mod"]?.view).toBe("browser");
+
+		// setInspectorView also opens the target tab automatically.
+		store.setInspectorView("sess-mod", "artifacts");
+		expect(useUiStore.getState().inspectorSessions["sess-mod"]?.openTabs).toEqual(["browser", "artifacts"]);
+		expect(useUiStore.getState().inspectorSessions["sess-mod"]?.view).toBe("artifacts");
+	});
 });
 
 // A fresh module sees exactly what a booting renderer sees: only storage.
@@ -394,6 +443,23 @@ describe("remoteHosts flag", () => {
 	it("honors an explicit opt-out", async () => {
 		window.localStorage.setItem("ao.remoteHosts", "false");
 		expect((await bootStore()).getState().remoteHosts).toBe(false);
+	});
+});
+
+describe("retired side chats switch", () => {
+	beforeEach(() => {
+		window.localStorage.clear();
+		vi.resetModules();
+	});
+
+	it("leaves no switch behind and clears a stored opt-out at startup", async () => {
+		window.localStorage.setItem("ao.sideChats", "false");
+
+		const state = (await bootStore()).getState();
+
+		expect(state).not.toHaveProperty("sideChats");
+		expect(state).not.toHaveProperty("setSideChats");
+		expect(window.localStorage.getItem("ao.sideChats")).toBeNull();
 	});
 });
 
@@ -586,6 +652,34 @@ describe("palette search requests", () => {
 	});
 });
 
+describe("Interface v2 default", () => {
+	beforeEach(() => {
+		window.localStorage.clear();
+		vi.resetModules();
+	});
+
+	it("is on in Developer mode for someone who never touched the switch", async () => {
+		window.localStorage.setItem("ao.developerMode", "true");
+		const { newDesktopUiEnabled, readStoredNewDesktopUi } = await import("../lib/new-desktop-ui");
+
+		expect(newDesktopUiEnabled((await bootStore()).getState())).toBe(true);
+		expect(readStoredNewDesktopUi()).toBe(true);
+	});
+
+	it("stays off for someone who switched it off, and outside Developer mode", async () => {
+		window.localStorage.setItem("ao.developerMode", "true");
+		window.localStorage.setItem("ao.newDesktopUi", "false");
+		const { newDesktopUiEnabled, readStoredNewDesktopUi } = await import("../lib/new-desktop-ui");
+
+		expect(newDesktopUiEnabled((await bootStore()).getState())).toBe(false);
+		expect(readStoredNewDesktopUi()).toBe(false);
+
+		window.localStorage.removeItem("ao.newDesktopUi");
+		window.localStorage.setItem("ao.developerMode", "false");
+		expect(readStoredNewDesktopUi()).toBe(false);
+	});
+});
+
 describe("retired new sidebar design switch", () => {
 	beforeEach(() => {
 		window.localStorage.clear();
@@ -602,5 +696,174 @@ describe("retired new sidebar design switch", () => {
 		expect(state).not.toHaveProperty("setNewSidebarDesign");
 		expect(window.localStorage.getItem("ao.newSidebarDesign")).toBeNull();
 		expect(document.documentElement.hasAttribute("data-legacy-status-colors")).toBe(false);
+	});
+});
+
+describe("background tasks side panel", () => {
+	const id = "task-tabs-session";
+	const task = (taskId: string, extra: Record<string, unknown> = {}) => ({ id: taskId, kind: "shell" as const, state: "running" as const, description: `Task ${taskId}`, ...extra });
+	const panel = () => useUiStore.getState().inspectorSessions[id];
+	beforeEach(() => {
+		useUiStore.setState({ inspectorSessions: { [id]: { isOpen: false, view: "browser" } } });
+	});
+
+	it("opens a task in the Background tasks tab, back to the list, and into another listed task", () => {
+		const store = useUiStore.getState();
+		store.openTaskTab(id, task("a"));
+		expect(panel()).toMatchObject({ isOpen: true, view: "task", activeTaskTab: "a" });
+		store.openTaskTab(id, task("b"));
+		store.openTaskTab(id, task("a", { description: "renamed" }));
+		expect(panel().taskTabs?.map((tab) => tab.task.id)).toEqual(["a", "b"]);
+		expect(panel().taskTabs?.[0].task.description).toBe("renamed");
+		store.showTaskList(id);
+		expect(panel()).toMatchObject({ view: "task", activeTaskTab: undefined });
+		store.selectTaskTab(id, "b");
+		expect(panel().activeTaskTab).toBe("b");
+		store.selectTaskTab(id, "missing");
+		expect(panel().activeTaskTab).toBe("b");
+	});
+
+	it("lists every task a reading names but agents, and marks a live task that left it as ended", () => {
+		const store = useUiStore.getState();
+		store.syncTaskTabs(id, [task("dev"), task("helper", { kind: "agent" })]);
+		expect(panel().taskTabs?.map((tab) => tab.task.id)).toEqual(["dev"]);
+		store.syncTaskTabs(id, [task("dev"), task("build", { state: "failed", endedAt: "2026-11-14T10:00:00Z" })]);
+		expect(panel().taskTabs?.map((tab) => [tab.task.id, tab.task.state, Boolean(tab.ended)])).toEqual([["dev", "running", false], ["build", "failed", false]]);
+		const before = panel();
+		store.syncTaskTabs(id, [task("dev"), task("build", { state: "failed", endedAt: "2026-11-14T10:00:00Z" })]);
+		expect(panel()).toBe(before);
+		store.syncTaskTabs(id, []);
+		expect(panel().taskTabs?.map((tab) => [tab.task.id, Boolean(tab.ended)])).toEqual([["dev", true], ["build", false]]);
+		// Listed again, it is live again.
+		store.syncTaskTabs(id, [task("dev")]);
+		expect(panel().taskTabs?.[0].ended).toBeUndefined();
+	});
+
+	it("keeps running tasks, the open one and the newest finished ones, and forgets failures seen on the rest", () => {
+		const store = useUiStore.getState();
+		const done = (n: number) => task(`done-${n}`, { state: "failed", runId: "r", endedAt: "2026-11-14T10:00:00Z" });
+		store.syncTaskTabs(id, [task("dev"), done(0), done(1)]);
+		store.acknowledgeFailedTask(id, done(0));
+		store.acknowledgeFailedTask(id, done(1));
+		store.selectTaskTab(id, "done-1");
+		store.syncTaskTabs(id, [task("dev"), ...Array.from({ length: FINISHED_TASK_TABS_KEPT + 1 }, (_, n) => done(n + 2))]);
+		const ids = panel().taskTabs?.map((tab) => tab.task.id) ?? [];
+		expect(ids).toContain("dev");
+		// The oldest finished row goes; the open one, and the rows the reading still lists, stay past the cap.
+		expect(ids).not.toContain("done-0");
+		expect(ids).toContain("done-1");
+		expect(ids.filter((taskId) => taskId !== "dev")).toHaveLength(FINISHED_TASK_TABS_KEPT + 2);
+		expect(panel().seenFailedTasks).toEqual([failedTaskKey(done(1))]);
+	});
+
+	it("prunes finished rows once a reading stops listing them, even when none of them changed", () => {
+		const store = useUiStore.getState();
+		const finished = Array.from({ length: FINISHED_TASK_TABS_KEPT + 1 }, (_, n) => task(`done-${n}`, { state: "succeeded", endedAt: `2026-11-14T10:${String(n).padStart(2, "0")}:00Z` }));
+		store.syncTaskTabs(id, finished);
+		expect(panel().taskTabs).toHaveLength(FINISHED_TASK_TABS_KEPT + 1);
+		store.syncTaskTabs(id, []);
+		const ids = panel().taskTabs?.map((tab) => tab.task.id) ?? [];
+		expect(ids).toHaveLength(FINISHED_TASK_TABS_KEPT);
+		expect(ids).not.toContain("done-0");
+		const before = panel();
+		store.syncTaskTabs(id, []);
+		expect(panel()).toBe(before);
+	});
+
+	it("drops the finished rows that ended longest ago, not the first seen", () => {
+		const store = useUiStore.getState();
+		const at = (minute: number) => `2026-11-14T10:${String(minute).padStart(2, "0")}:00Z`;
+		// A dev server seen first, which only just failed.
+		store.syncTaskTabs(id, [task("dev")]);
+		const finished = Array.from({ length: FINISHED_TASK_TABS_KEPT }, (_, n) => task(`done-${n}`, { state: "succeeded", endedAt: at(n) }));
+		store.syncTaskTabs(id, [task("dev"), ...finished]);
+		const failed = task("dev", { state: "failed", runId: "r", endedAt: at(59) });
+		store.syncTaskTabs(id, [failed]);
+		store.acknowledgeFailedTask(id, failed);
+		// The reading no longer lists the others, and one more task finishes.
+		store.syncTaskTabs(id, [failed, task("late", { state: "succeeded", endedAt: at(58) })]);
+		const ids = panel().taskTabs?.map((tab) => tab.task.id) ?? [];
+		expect(ids).toContain("dev");
+		expect(ids).not.toContain("done-0");
+		expect(ids).toHaveLength(FINISHED_TASK_TABS_KEPT);
+		expect(panel().seenFailedTasks).toEqual([failedTaskKey(failed)]);
+	});
+
+	it("leaves a session with no tasks untouched", () => {
+		const before = useUiStore.getState().inspectorSessions;
+		useUiStore.getState().syncTaskTabs("never-ran-a-task", []);
+		expect(useUiStore.getState().inspectorSessions).toBe(before);
+	});
+
+	it("remembers each failed run that its tab has shown, once", () => {
+		const store = useUiStore.getState();
+		const failed = task("build", { state: "failed", runId: "r1" });
+		store.acknowledgeFailedTask(id, failed);
+		const before = panel();
+		store.acknowledgeFailedTask(id, failed);
+		expect(panel()).toBe(before);
+		store.acknowledgeFailedTask(id, task("build", { state: "failed", runId: "r2" }));
+		expect(panel().seenFailedTasks).toEqual([failedTaskKey(failed), failedTaskKey(task("build", { runId: "r2" }))]);
+	});
+});
+
+describe("artifactsView memory", () => {
+	beforeEach(() => useUiStore.setState({ inspectorSessions: {} }));
+
+	it("keeps each session's Artifacts view apart, and leaves the store alone for an unchanged one", () => {
+		const store = useUiStore.getState();
+		store.setArtifactsView("sess-1", { path: "notes.md", zoom: 1.5, scroll: { x: 0, y: 240 }, requestKey: 2 });
+		store.setArtifactsView(sessionUiKey("sess-1", "remote-1"), { path: null });
+		const sessions = useUiStore.getState().inspectorSessions;
+		expect(sessions["sess-1"]?.artifactsView).toEqual({ path: "notes.md", zoom: 1.5, scroll: { x: 0, y: 240 }, requestKey: 2 });
+		expect(sessions[sessionUiKey("sess-1", "remote-1")]?.artifactsView).toEqual({ path: null });
+		// The rest of the session's panel state is untouched.
+		expect(sessions["sess-1"]).toMatchObject({ isOpen: false, view: "summary" });
+
+		store.setArtifactsView("sess-1", { path: "notes.md", zoom: 1.5, scroll: { x: 0, y: 240 }, requestKey: 2 });
+		expect(useUiStore.getState().inspectorSessions).toBe(sessions);
+		store.setArtifactsView("sess-1", { path: "notes.md", zoom: 1.5, scroll: { x: 0, y: 300 }, requestKey: 2 });
+		expect(useUiStore.getState().inspectorSessions["sess-1"]?.artifactsView?.scroll).toEqual({ x: 0, y: 300 });
+	});
+});
+
+describe("modular inspector tab reordering", () => {
+	beforeEach(() => useUiStore.setState({ inspectorSessions: {} }));
+
+	it("reorders open inspector tabs including Summary while preserving hidden tabs", () => {
+		const store = useUiStore.getState();
+		store.openInspectorTab("sess-1", "files");
+		store.openInspectorTab("sess-1", "reviews");
+		store.openInspectorTab("sess-1", "browser");
+		expect(useUiStore.getState().inspectorSessions["sess-1"]?.openTabs).toEqual(["summary", "files", "reviews", "browser"]);
+
+		store.reorderInspectorTabs("sess-1", ["reviews", "summary", "files"]);
+		expect(useUiStore.getState().inspectorSessions["sess-1"]?.openTabs).toEqual(["reviews", "summary", "files", "browser"]);
+
+		// Closing the first tab selects the next remaining tab cleanly without going negative.
+		store.setInspectorView("sess-1", "reviews");
+		store.closeInspectorTab("sess-1", "reviews");
+		expect(useUiStore.getState().inspectorSessions["sess-1"]?.openTabs).toEqual(["summary", "files", "browser"]);
+		expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).toBe("summary");
+	});
+
+	it("falls back to Summary once the last tab closes", () => {
+		const store = useUiStore.getState();
+		store.openInspectorTab("sess-1", "files");
+		store.closeInspectorTab("sess-1", "summary");
+		store.closeInspectorTab("sess-1", "files");
+		expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).toBe("summary");
+		expect(normalizeInspectorOpenTabs(useUiStore.getState().inspectorSessions["sess-1"]?.openTabs)).toEqual(["summary"]);
+	});
+
+	it("keeps a hidden tab in its slot when the visible tabs are reordered", () => {
+		const store = useUiStore.getState();
+		store.openInspectorTab("sess-1", "files");
+		store.openInspectorTab("sess-1", "reviews");
+		store.openInspectorTab("sess-1", "browser");
+
+		// Reviews is hidden from the strip; Browser is dragged before Files.
+		store.reorderInspectorTabs("sess-1", ["summary", "browser", "files"]);
+		expect(useUiStore.getState().inspectorSessions["sess-1"]?.openTabs).toEqual(["summary", "browser", "reviews", "files"]);
 	});
 });

@@ -1,3 +1,4 @@
+import { uiUsage } from "../lib/ui-usage-telemetry";
 import { ArrowLeft, ArrowRight } from "@/components/app-icons";
 import { type RefObject, useEffect, useRef } from "react";
 import { aoBridge } from "../lib/bridge";
@@ -149,7 +150,7 @@ export function SwipeNavigation({
 						(PUCK_REST_PX - PUCK_HIDDEN_PX) * eased +
 						PUCK_OVERPULL_PX * (1 - Math.exp(-overpull / 60));
 					const sign = direction === "back" ? 1 : -1;
-					el.style.transition = fresh ? "none" : "background-color 120ms, color 120ms, border-color 120ms";
+					el.style.transition = fresh ? "none" : "background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out)";
 					el.style.opacity = String(Math.min(1, progress * 2.5));
 					el.style.transform = prefersReducedMotion()
 						? `translate3d(${sign * PUCK_REST_PX}px, -50%, 0)`
@@ -165,7 +166,7 @@ export function SwipeNavigation({
 			for (const direction of ["back", "forward"] as const) {
 				const el = puck(direction);
 				if (!el) continue;
-				el.style.transition = "opacity 150ms ease-in";
+				el.style.transition = "opacity var(--duration-normal) var(--ease-out)";
 				el.style.opacity = "0";
 			}
 		};
@@ -178,6 +179,9 @@ export function SwipeNavigation({
 		const navigate = (offset: number) => {
 			const direction: Direction = offset > 0 ? "back" : "forward";
 			if (Math.abs(offset) < SWIPE_ARM_PX || !canNavigate(direction)) return;
+			// The session this lands on was switched to by a swipe.
+			uiUsage.noteIntent("swipe");
+			uiUsage.featureUsed("swipe_navigation");
 			if (direction === "back") historyState.current.back();
 			else historyState.current.forward();
 		};

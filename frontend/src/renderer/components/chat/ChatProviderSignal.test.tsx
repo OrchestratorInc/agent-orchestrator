@@ -197,19 +197,19 @@ describe("auto review", () => {
 	it("reads as a decision taken for the user, not one they made", async () => {
 		render(<ActivityRow activity={review} />);
 		expect(screen.getByText("Auto-approved")).toBeInTheDocument();
-		await userEvent.click(screen.getByRole("button"));
+		await userEvent.click(screen.getByRole("button", { expanded: false }));
 		expect(screen.getByText(/You were not asked/)).toBeInTheDocument();
 	});
 
 	it("makes the rationale reachable", async () => {
 		render(<ActivityRow activity={review} />);
-		await userEvent.click(screen.getByRole("button"));
+		await userEvent.click(screen.getByRole("button", { expanded: false }));
 		expect(screen.getByText("Read-only request to an allow-listed host.")).toBeInTheDocument();
 	});
 
 	it("carries the provider's own word for who decided", async () => {
 		render(<ActivityRow activity={review} />);
-		await userEvent.click(screen.getByRole("button"));
+		await userEvent.click(screen.getByRole("button", { expanded: false }));
 		// "agent" means a model made the call, which is materially different from a
 		// policy rule matching — so it is not flattened to "automatically".
 		expect(screen.getByText("agent · 812ms")).toBeInTheDocument();
@@ -217,7 +217,35 @@ describe("auto review", () => {
 
 	it("shows the risk the provider assessed", () => {
 		render(<ActivityRow activity={review} />);
-		expect(screen.getByTitle("Risk assessed as low")).toBeInTheDocument();
+		expect(screen.getByTitle("Risk assessed as low")).toHaveTextContent("low risk");
+	});
+
+	it("names what it allowed while closed", () => {
+		render(<ActivityRow activity={review} />);
+		expect(screen.getByRole("button")).toHaveTextContent("curl -s https://proxy.golang.org/…");
+	});
+
+	it("opens onto the command it allowed", async () => {
+		render(<ActivityRow activity={review} />);
+		expect(screen.queryByText("curl -s https://proxy.golang.org/")).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button"));
+		expect(screen.getByText("curl -s https://proxy.golang.org/")).toBeInTheDocument();
+	});
+
+	it("shows the command it allowed as typed, not read as Markdown", async () => {
+		const command = "echo '**done**' > /Users/me/notes_v2_final.md";
+		render(<ActivityRow activity={activity({ activityKind: "auto_review", summary: command, detail: { status: "approved", command } })} />);
+		await userEvent.click(screen.getByRole("button"));
+		expect(screen.getByText(command).textContent).toBe(command);
+	});
+
+	it("shows a long, multi-line command whole, wrapped rather than cut", async () => {
+		const command = "cd frontend\nnpm run build -- --mode production";
+		render(<ActivityRow activity={activity({ activityKind: "auto_review", summary: "cd frontend", detail: { status: "approved", command } })} />);
+		await userEvent.click(screen.getByRole("button"));
+		const body = screen.getByText((_, element) => element?.tagName === "P" && element.textContent === command);
+		expect(body).toHaveClass("whitespace-pre-wrap", "break-all");
+		expect(body).not.toHaveClass("truncate");
 	});
 
 	it("calls a denial a denial", () => {

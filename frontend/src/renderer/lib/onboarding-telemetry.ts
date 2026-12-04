@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef } from "react";
+import type { components } from "../../api/schema";
+import { onboardingFailureCause, onboardingInstallMethod, type OnboardingFailureCause, type OnboardingInstallMethod } from "../../shared/onboarding-failures";
 import { onComposerSent } from "./guided-tour-signals";
 import type { OnboardingStep } from "./onboarding-steps";
 import type {
@@ -8,9 +10,14 @@ import type {
 	OnboardingOutcome,
 	OnboardingProjectSource,
 	OnboardingRunKind,
+	OnboardingSkipReason,
 } from "./onboarding-telemetry-schema";
 import { isAnalyticsOptedOut, onAnalyticsOptedOut } from "./analytics-opt-out";
 import { captureRendererEvent, captureRendererEventOnUnload } from "./telemetry";
+import { captureOnboardingFailureToSentry } from "./sentry";
+import { noteOnboardingPagesFinished, onboardingInProgress, onboardingWindowOpen, resetOnboardingFlowForTests, setOnboardingWindowOpen } from "./onboarding-flow";
+
+export { onboardingInProgress, setOnboardingTourStep } from "./onboarding-flow";
 
 // The desktop onboarding funnel (docs/telemetry.md, "Desktop onboarding
 // funnel"). Two layers:
@@ -30,6 +37,14 @@ import { captureRendererEvent, captureRendererEventOnUnload } from "./telemetry"
 // While analytics is opted out nothing here is counted or stored, and an
 // opt-out drops the run, attempts and timings already held, so nothing from
 // the opted-out period reaches an event sent after a later opt-in.
+//
+// Sentry follows the separate Share error events choice, enforced in Electron
+// main: an install or sign-in started during onboarding that then breaks is
+// one Sentry issue per attempt, and every renderer Sentry event while the
+// first-run window shows, or the tour in the launch its pages finished, is
+// tagged flow:onboarding (onboarding-flow.ts). Only the started actions and
+// an id per attempt are held for that, in memory, whatever the analytics
+// choice.
 
 type StepPhase = "viewed" | "completed" | "abandoned";
 export type OnboardingPhase = StepPhase;
@@ -38,6 +53,8 @@ const STEPS_KEY = "ao.telemetry.onboardingSteps";
 const RUN_KEY = "ao.telemetry.onboardingRun";
 /** Activation is only looked for this long after onboarding finished. */
 const ACTIVATION_WINDOW_MS = 7 * 24 * 60 * 60_000;
+/** How long after onboarding the first message still counts as activation. */
+export const ONBOARDING_ACTIVATION_WINDOW_MS = ACTIVATION_WINDOW_MS;
 /** A project noted by the add or clone handler counts for the tour this long. */
 const PROJECT_NOTE_TTL_MS = 60_000;
 
@@ -63,8 +80,6 @@ type RunRecord = {
 
 /** A Developer Mode replay: kept in memory, it never outlives its launch. */
 let replay: (RunRecord & { id: string; reported: Set<string> }) | null = null;
-/** Whether the onboarding window is showing a run right now. */
-let flowOpen = false;
 let abandonedThisLaunch = false;
 /** This launch's latest first-run record, for when storage can't be written. */
 let memoryRun: RunRecord | null = null;
@@ -173,7 +188,7 @@ function noteStepShown(step: OnboardingStep) {
 	const run = currentRun();
 	if (!run || run.completedAt) return;
 	run.lastSeenAt = Date.now();
-	if (flowOpen && RUN_PAGES.has(step)) run.step = step;
+	if (onboardingWindowOpen() && RUN_PAGES.has(step)) run.step = step;
 	saveRun(run);
 }
 
@@ -225,7 +240,7 @@ export function completeOnboardingStepIfViewed(step: OnboardingStep): void {
  * past it) is counted once per install; a person skipping or dismissing is
  * counted on every click.
  */
-export function skipOnboardingStep(step: OnboardingStep, reason: "already_done" | "user" | "dismissed"): void {
+export function skipOnboardingStep(step: OnboardingStep, reason: OnboardingSkipReason, extra: Record<string, unknown> = {}): void {
 	if (!tracking()) return;
 	if (reason === "already_done") {
 		if (!reserve(`${step}:skipped`)) return;
@@ -234,10 +249,10 @@ export function skipOnboardingStep(step: OnboardingStep, reason: "already_done" 
 			run.autoSkipped += 1;
 			saveRun(run);
 		}
-		capture("ao.onboarding.step_skipped", { step, reason });
+		capture("ao.onboarding.step_skipped", { step, reason, ...extra });
 		return;
 	}
-	capture("ao.onboarding.step_skipped", { step, reason, time_on_step_ms: timeOnStep(step) });
+	capture("ao.onboarding.step_skipped", { step, reason, ...extra, time_on_step_ms: timeOnStep(step) });
 }
 
 /** Back, from one page to an earlier one. Sent per click. */
@@ -296,7 +311,7 @@ export function useOnboardingStep(
 // ── The run ─────────────────────────────────────────────────────────────────
 
 function abandonRun() {
-	if (!flowOpen || abandonedThisLaunch || !tracking()) return;
+	if (!onboardingWindowOpen() || abandonedThisLaunch || !tracking()) return;
 	const run = currentRun();
 	if (!run || run.completedAt) return;
 	abandonedThisLaunch = true;
@@ -312,11 +327,11 @@ function abandonRun() {
  */
 export function beginOnboardingRun(kind: OnboardingRunKind, step: OnboardingStep): () => void {
 	const now = Date.now();
-	flowOpen = true;
+	setOnboardingWindowOpen(true);
 	if (!tracking()) {
 		// Not counted while opted out; a later launch that reopens it starts the run then.
 		return () => {
-			flowOpen = false;
+			setOnboardingWindowOpen(false);
 		};
 	}
 	if (kind === "replay") {
@@ -349,14 +364,17 @@ export function beginOnboardingRun(kind: OnboardingRunKind, step: OnboardingStep
 	window.addEventListener("pagehide", abandonRun);
 	return () => {
 		window.removeEventListener("pagehide", abandonRun);
-		flowOpen = false;
+		setOnboardingWindowOpen(false);
 	};
 }
 
 /** The run ended: the last page's Continue (`finished`), Skip setup, or closed for the person (`superseded`). */
 export function completeOnboardingRun(outcome: OnboardingOutcome): void {
+	// Only a finished run goes on into the first-task funnel, which ends what is still running (FirstTaskFunnel).
+	if (outcome !== "finished") leaveOnboardingActions();
+	else noteOnboardingPagesFinished();
 	if (!tracking()) {
-		flowOpen = false;
+		setOnboardingWindowOpen(false);
 		return;
 	}
 	const run = currentRun();
@@ -364,7 +382,7 @@ export function completeOnboardingRun(outcome: OnboardingOutcome): void {
 	const now = Date.now();
 	run.completedAt = now;
 	saveRun(run);
-	flowOpen = false;
+	setOnboardingWindowOpen(false);
 	capture("ao.onboarding.completed", {
 		step: run.step,
 		outcome,
@@ -400,6 +418,13 @@ export function supersedeOnboardingRun(): void {
 
 const attempts = new Map<string, number>();
 const pending = new Map<string, { attempt: number; startedAt: number; step?: OnboardingStep }>();
+/**
+ * Attempts started during onboarding and not yet ended, each with an id from
+ * this launch, kept in memory under either analytics choice: they decide what
+ * reaches Sentry, and which check still belongs to the attempt in progress.
+ */
+const errorWatch = new Map<string, number>();
+let watchIds = 0;
 
 function actionKey(action: OnboardingAction, target?: string) {
 	return `${action}:${target ?? ""}`;
@@ -410,8 +435,9 @@ export function startOnboardingAction(
 	action: OnboardingAction,
 	options: { target?: string; step?: OnboardingStep; auto?: boolean } = {},
 ): void {
-	if (!tracking()) return;
 	const key = actionKey(action, options.target);
+	errorWatch.set(key, ++watchIds);
+	if (!tracking()) return;
 	const attempt = (attempts.get(key) ?? 0) + 1;
 	attempts.set(key, attempt);
 	pending.set(key, { attempt, startedAt: Date.now(), step: options.step });
@@ -422,48 +448,97 @@ export function startOnboardingAction(
 export function finishOnboardingAction(
 	action: OnboardingAction,
 	outcome: OnboardingActionOutcome,
-	options: { target?: string; reason?: OnboardingFailureReason; errorCode?: string; attempt?: number } = {},
+	options: { target?: string; reason?: OnboardingFailureReason; failureCause?: OnboardingFailureCause; installMethod?: OnboardingInstallMethod; errorCode?: string; attempt?: number; onUnload?: boolean } = {},
 ): boolean {
-	if (!tracking()) return false;
 	const key = actionKey(action, options.target);
-	const attempt = pending.get(key);
-	if (!attempt) return false;
+	const watched = errorWatch.get(key);
 	// A check that outlived its attempt (a retry started meanwhile) leaves the new one alone.
-	if (options.attempt !== undefined && options.attempt !== attempt.attempt) return false;
+	if (watched !== undefined && options.attempt !== undefined && options.attempt !== watched) return false;
+	const attempt = pending.get(key);
+	// Once per attempt, and only for one started during onboarding: the same
+	// panels outside onboarding (the clone dialog's GitHub sign-in) send nothing.
+	if (errorWatch.delete(key) && outcome === "failed" && options.reason) {
+		captureOnboardingFailureToSentry(action, options.reason, options.target, options.failureCause, options.installMethod);
+	}
+	if (!tracking() || !attempt) return false;
 	pending.delete(key);
-	capture("ao.onboarding.action_finished", {
+	(options.onUnload ? captureOnUnload : capture)("ao.onboarding.action_finished", {
 		action,
 		target: options.target,
 		step: attempt.step,
 		attempt: attempt.attempt,
 		outcome,
 		reason: options.reason,
+		failure_cause: options.failureCause,
+		install_method: options.installMethod,
 		error_code: options.errorCode,
 		duration_ms: Date.now() - attempt.startedAt,
 	});
 	return true;
 }
 
-export function onboardingActionPending(action: OnboardingAction, target?: string): boolean {
-	return pending.has(actionKey(action, target));
+/**
+ * Onboarding ended (Skip setup, closed for the person, the tour ended) or the
+ * window is closing: every attempt still running ends as `left`, since no page
+ * is left to see how it ends.
+ */
+export function leaveOnboardingActions(options: { onUnload?: boolean } = {}): void {
+	for (const key of [...errorWatch.keys()]) {
+		const split = key.indexOf(":");
+		const target = key.slice(split + 1);
+		finishOnboardingAction(key.slice(0, split) as OnboardingAction, "left", { target: target || undefined, onUnload: options.onUnload });
+	}
 }
 
-/** The attempt in progress for (action, target), to pass back to finishOnboardingAction from an async check. */
+// The window closing mid-onboarding (the first-run window or a tour step).
+window.addEventListener("pagehide", () => {
+	if (onboardingInProgress()) leaveOnboardingActions({ onUnload: true });
+});
+
+/** Whether an action started during onboarding has not ended yet, under either analytics choice. */
+export function onboardingActionWatched(action: OnboardingAction, target?: string): boolean {
+	return errorWatch.has(actionKey(action, target));
+}
+
+/**
+ * The attempt in progress for (action, target), to pass back to
+ * finishOnboardingAction from an async check; under either analytics choice.
+ * An id for this launch, not the `attempt` count sent with the events.
+ */
 export function onboardingActionAttempt(action: OnboardingAction, target?: string): number | undefined {
-	return pending.get(actionKey(action, target))?.attempt;
+	return errorWatch.get(actionKey(action, target));
 }
 
-/** An install job's end state, as an action outcome. */
-export function installJobOutcome(status: string | undefined): { outcome: OnboardingActionOutcome; reason?: OnboardingFailureReason } | null {
+type InstallFailureCause = NonNullable<components["schemas"]["InstallJob"]["failureCause"]>;
+// The daemon's enum and the closed list sent as failure_cause must match both ways.
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+const _failureCausesMatch: Same<InstallFailureCause, OnboardingFailureCause> = true;
+void _failureCausesMatch;
+
+/**
+ * An install job's end state, as an action outcome. A failed job carries the
+ * daemon's closed-list cause (none from a daemon too old to send one). Every
+ * end state carries the method the daemon ran, so successes and failures can
+ * be compared per method (none for a system target such as gh on Windows).
+ */
+export function installJobOutcome(
+	status: string | undefined,
+	failureCause?: string,
+	method?: string,
+): { outcome: OnboardingActionOutcome; reason?: OnboardingFailureReason; failureCause?: OnboardingFailureCause; installMethod?: OnboardingInstallMethod } | null {
+	const installMethod = onboardingInstallMethod(method);
+	const withMethod = installMethod ? { installMethod } : {};
 	switch (status) {
 		case "succeeded":
-			return { outcome: "succeeded" };
-		case "failed":
-			return { outcome: "failed", reason: "install_failed" };
+			return { outcome: "succeeded", ...withMethod };
+		case "failed": {
+			const cause = onboardingFailureCause(failureCause);
+			return { outcome: "failed", reason: "install_failed", ...(cause ? { failureCause: cause } : {}), ...withMethod };
+		}
 		case "interrupted":
-			return { outcome: "failed", reason: "interrupted" };
+			return { outcome: "failed", reason: "interrupted", ...withMethod };
 		case "unsupported":
-			return { outcome: "failed", reason: "unsupported" };
+			return { outcome: "failed", reason: "unsupported", ...withMethod };
 		default:
 			return null;
 	}
@@ -475,24 +550,9 @@ export function apiErrorCode(error: unknown): string | undefined {
 	return typeof code === "string" ? code : undefined;
 }
 
-// ── The guided tour's project step ──────────────────────────────────────────
+// ── The first-task funnel's project step ────────────────────────────────────
 
-let tourStep: OnboardingStep | undefined;
 let projectNote: { source: "clone" | "local_folder"; projectId: string; at: number } | undefined;
-
-/** The tour step showing now, or undefined; set by GuidedTour. */
-export function setOnboardingTourStep(step: OnboardingStep | undefined): void {
-	tourStep = step;
-}
-
-/**
- * Whether onboarding is showing now: the first-run window or a tour step.
- * Setup that can also be reached later (the clone dialog's GitHub panel)
- * reports to the funnel only then.
- */
-export function onboardingInProgress(): boolean {
-	return flowOpen || tourStep !== undefined;
-}
 
 /**
  * A project was cloned or added; the tour's project step reads where it came
@@ -528,10 +588,12 @@ export function recordOnboardingActivation(duringTour: boolean, now = Date.now()
 		milestone: "first_message",
 		time_since_completed_ms: now - run.completedAt,
 		during_tour: duringTour,
+		// Only the unguided funnel sends activation now (FirstTaskFunnel).
+		funnel_variant: "unguided",
 	});
 }
 
-/** Listens for the first delivered chat message for activation. Mounted once, by GuidedTour. */
+/** Listens for the first delivered chat message for activation. Mounted once, by FirstTaskFunnel. */
 export function useOnboardingActivation(duringTour: () => boolean): void {
 	const duringTourRef = useRef(duringTour);
 	duringTourRef.current = duringTour;
@@ -568,11 +630,11 @@ export function resetOnboardingTelemetryForTests(): void {
 	memoryRun = null;
 	storedRunDiscarded = false;
 	replay = null;
-	flowOpen = false;
 	abandonedThisLaunch = false;
 	stepStartedAt.clear();
 	attempts.clear();
 	pending.clear();
-	tourStep = undefined;
+	errorWatch.clear();
 	projectNote = undefined;
+	resetOnboardingFlowForTests();
 }
