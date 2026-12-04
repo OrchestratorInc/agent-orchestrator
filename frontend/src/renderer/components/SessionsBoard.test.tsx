@@ -2598,7 +2598,8 @@ describe("SessionsBoard graph view", () => {
 		// The lanes' card, with its PR.
 		expect(within(cardOf("child worker")).getByText("#42")).toBeInTheDocument();
 		expect(within(graph).queryByRole("status")).not.toBeInTheDocument();
-		expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
+		// The board's search stays, as on the lanes.
+		expect(screen.getByRole("searchbox", { name: "Search through board" })).toBeInTheDocument();
 
 		// Zoom: the controls step and reset it, and Cmd + scroll zooms by the wheel's factor.
 		const chart = within(graph).getByRole("list", { name: "Graph" });
@@ -2652,6 +2653,52 @@ describe("SessionsBoard graph view", () => {
 		expect(cardWidth("s-child")).toBeGreaterThan(cardWidth("s-parent"));
 		// Sizes come from the cached PR facts: nothing is diffed per card.
 		expect(getMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/workspace/manifest", expect.anything());
+		act(() => useViewPreferencesStore.getState().setBoardView("lanes"));
+	});
+
+	it("searches the graph and Gantt like the lanes, keeping each match's ancestors dimmed in its tree", async () => {
+		workspaceQueryMock.mockReturnValue({
+			data: [workspaceWithSessions([
+				boardSession({ id: "p1-orc", title: "the orchestrator", status: "working", kind: "orchestrator", createdAt: "2026-01-01T00:00:00Z" }),
+				boardSession({ id: "s-login", title: "fix login redirect", status: "working", kind: "worker", parentSessionId: "p1-orc", createdAt: "2026-01-01T00:01:00Z" }),
+				boardSession({ id: "s-theme", title: "theme picker", status: "working", kind: "worker", parentSessionId: "p1-orc", createdAt: "2026-01-01T00:02:00Z" }),
+				boardSession({ id: "s-solo", title: "unrelated task", status: "working", kind: "worker", createdAt: "2026-01-01T00:03:00Z" }),
+			])],
+			isError: false,
+			isSuccess: true,
+		});
+		renderBoard("p1");
+		const field = () => screen.getByRole("searchbox", { name: "Search through board" });
+		const cards = (root: HTMLElement) => within(root).getAllByTestId("board-session-card").map((card) => card.textContent ?? "");
+		const contextOf = (root: HTMLElement, title: string) =>
+			within(root).getByText(title).closest<HTMLElement>("[data-search-context]");
+
+		await userEvent.click(screen.getByRole("button", { name: "Graph" }));
+		await userEvent.type(field(), "login");
+		const graph = await screen.findByTestId("session-graph");
+		await waitFor(() => expect(cards(graph)).toHaveLength(2));
+		expect(cards(graph).some((text) => text.includes("theme picker") || text.includes("unrelated task"))).toBe(false);
+		// The orchestrator stays as the match's parent, dimmed; the match is not.
+		expect(contextOf(graph, "the orchestrator")).toHaveClass("opacity-60");
+		expect(contextOf(graph, "fix login redirect")).toBeNull();
+		// Matches that happen not to be linked are not "no links yet".
+		expect(within(graph).queryByRole("status")).not.toBeInTheDocument();
+
+		// The query carries over to the Gantt.
+		await userEvent.click(screen.getByRole("button", { name: "Gantt" }));
+		const gantt = await screen.findByTestId("session-gantt");
+		expect(gantt.querySelector('[data-session-id="s-login"]')).not.toBeNull();
+		expect(gantt.querySelector('[data-session-id="p1-orc"] [data-search-context]')).not.toBeNull();
+		expect(gantt.querySelector('[data-session-id="s-theme"]')).toBeNull();
+
+		// A query nothing matches shows the board's empty state, in any view.
+		await userEvent.clear(field());
+		await userEvent.type(field(), "nothing-like-this");
+		expect(await screen.findByTestId("board-search-empty")).toHaveTextContent("No sessions match “nothing-like-this”");
+		expect(screen.queryByTestId("session-gantt")).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Clear search" }));
+		expect(await screen.findByTestId("session-gantt")).toBeInTheDocument();
+		expect(within(screen.getByTestId("session-gantt")).getAllByTestId("board-session-card")).toHaveLength(4);
 		act(() => useViewPreferencesStore.getState().setBoardView("lanes"));
 	});
 });

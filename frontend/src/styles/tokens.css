@@ -476,6 +476,9 @@
 	--size-sidebar-project-actions: 58px;
 	/* A pinned row adds a third 24px action and its 2px gap. */
 	--size-sidebar-project-actions-pinned: 84px;
+	/* The lanes and Gantt buttons beside the graph add a fourth and a fifth. */
+	--size-sidebar-project-actions-four: 110px;
+	--size-sidebar-project-actions-five: 136px;
 
 	/* Shared inset-panel geometry (welcome board + settings page) */
 	--size-center-panel-inset: 24px;
