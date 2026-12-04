@@ -35,9 +35,14 @@ describe("observeStripKeys", () => {
 });
 
 describe("mergeStripOrder", () => {
-	it("saves the shown order and keeps hidden projects' places after it", () => {
-		expect(mergeStripOrder(["b", "a"], ["a", "offline", "b"])).toEqual(["b", "a", "offline"]);
+	it("puts the shown order in the shown projects' saved slots, so hidden ones keep their places", () => {
+		expect(mergeStripOrder(["b", "a"], ["a", "offline", "b"])).toEqual(["b", "offline", "a"]);
+		expect(orderStripKeys(mergeStripOrder(["b", "a"], ["a", "offline", "b"]), [item("a", "Mac"), item("offline", "Air"), item("b", "Mac")])).toEqual(["b", "offline", "a"]);
 		expect(mergeStripOrder(["a"], null)).toEqual(["a"]);
+	});
+
+	it("adds shown projects the saved order never had at the end", () => {
+		expect(mergeStripOrder(["new", "b", "a"], ["a", "x", "b"])).toEqual(["new", "x", "b", "a"]);
 	});
 });
 

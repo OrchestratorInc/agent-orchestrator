@@ -26,13 +26,16 @@ export function orderStripKeys(saved: readonly string[] | null, items: readonly 
 }
 
 /**
- * The order to save after a drag: the new order of the squares shown, then
- * the saved ones not shown now (an offline machine's), so they keep their
- * place for when they come back.
+ * The order to save after a drag: the squares shown take the saved slots they
+ * held, in their new order, and the saved ones not shown now (another
+ * machine's chip, an offline machine's) keep theirs, so they come back where
+ * they were. Shown ones the saved order never had go at the end.
  */
 export function mergeStripOrder(shown: readonly string[], saved: readonly string[] | null): string[] {
 	const visible = new Set(shown);
-	return [...shown, ...(saved ?? []).filter((key) => !visible.has(key))];
+	const next = [...shown];
+	const merged = (saved ?? []).map((key) => (visible.has(key) ? next.shift()! : key));
+	return [...merged, ...next];
 }
 
 /**
