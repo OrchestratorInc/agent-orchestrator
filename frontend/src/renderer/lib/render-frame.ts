@@ -207,6 +207,8 @@ export function readRenderLinkRequest(data: unknown): string | undefined {
 	}
 	if (url.protocol !== "https:" && url.protocol !== "http:") return undefined;
 	if (url.username || url.password || !url.hostname) return undefined;
+	// Parsing can lengthen it (percent-encoding, punycode): bound what opens.
+	if (url.href.length > MAX_LINK_LENGTH) return undefined;
 	return url.href;
 }
 
