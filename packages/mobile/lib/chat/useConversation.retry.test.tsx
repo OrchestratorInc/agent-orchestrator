@@ -210,3 +210,23 @@ it("does not send again when the chat was left while the resend waited for a rou
 	await act(async () => { release(config); await vi.advanceTimersByTimeAsync(30_000); });
 	expect(posts("/messages")).toHaveLength(1);
 });
+
+it("does not send again when the chat was left and opened again while the resend waited for a route", async () => {
+	let release!: (found: ServerConfig) => void;
+	const wait = vi.fn(() => new Promise<ServerConfig>((resolve) => { release = resolve; }));
+	await act(async () => { renderer = create(<RouteHarness cfg={config} wait={wait} />); });
+	request.mockImplementation(async (_cfg, path: string, init?: RequestInit) => {
+		if (init?.method === "POST" && path.endsWith("/messages")) throw new UnreachableError("offline");
+		return { json: async () => ({ controller: "ready", capabilities: ["images"], messages: [] }) };
+	});
+	vi.useFakeTimers();
+	await act(async () => { void conversation.send("Are you there?").catch(() => {}); });
+	await act(async () => renderer!.update(<RouteHarness cfg={null} wait={wait} />));
+	await act(async () => { await vi.advanceTimersByTimeAsync(LOST_SEND_RESEND_DELAYS_MS[0]); });
+	expect(wait).toHaveBeenCalled();
+	// Away and back to the same chat, then the route comes back.
+	await act(async () => renderer!.update(<RouteHarness cfg={null} id="other-session" wait={wait} />));
+	await act(async () => renderer!.update(<RouteHarness cfg={null} wait={wait} />));
+	await act(async () => { release(config); await vi.advanceTimersByTimeAsync(30_000); });
+	expect(posts("/messages")).toHaveLength(1);
+});

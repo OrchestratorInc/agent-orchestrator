@@ -167,6 +167,11 @@ describe("receivedAsSameMessage", () => {
 		expect(edited.length).toBe(big.length);
 		expect(await attachmentFingerprint([{ mimeType: "image/png", data: big }])).not.toBe(await attachmentFingerprint([{ mimeType: "image/png", data: edited }]));
 	});
+	it("tells apart embedded files of the same name by their contents", async () => {
+		const file = (text: string) => [{ uri: "mobile-attachment://config.json", name: "config.json", mimeType: "application/json", text }];
+		expect(await attachmentFingerprint(undefined, file("{\"a\":1}"))).toBe(await attachmentFingerprint(undefined, file("{\"a\":1}")));
+		expect(await attachmentFingerprint(undefined, file("{\"a\":1}"))).not.toBe(await attachmentFingerprint(undefined, file("{\"a\":2}")));
+	});
 	it("does not match the same text sent to another agent or model", () => {
 		expect(receivedAsSameMessage({ ...base, providerSwitch: { targetHarness: "codex" } }, { ...base, providerSwitch: { targetHarness: "claude-code" } })).toBe(false);
 		expect(receivedAsSameMessage({ ...base, providerSwitch: { targetHarness: "codex", model: "a" } }, { ...base, providerSwitch: { targetHarness: "codex", model: "b" } })).toBe(false);
