@@ -303,9 +303,16 @@ func (c *commandContext) submitReview(cmd *cobra.Command, args []string, opts re
 		// A JSON string lets a reviewer whose shell rejects characters such as
 		// $ or | spell them as \u escapes inside a single-quoted printf.
 		if bodyJSONPath != "" {
-			if err := json.Unmarshal(raw, &body); err != nil {
+			// Unmarshal leaves a string unchanged for a bare null, so decode
+			// through a pointer to tell null apart from the string "null".
+			var decoded *string
+			if err := json.Unmarshal(raw, &decoded); err != nil {
 				return usageError{fmt.Errorf("read review body: --body-json expects one JSON string: %w", err)}
 			}
+			if decoded == nil {
+				return usageError{errors.New("read review body: --body-json expects one JSON string, got null")}
+			}
+			body = *decoded
 		}
 	}
 	reviewID := strings.TrimSpace(opts.reviewID)

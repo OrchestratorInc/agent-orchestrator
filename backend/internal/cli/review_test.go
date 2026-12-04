@@ -153,6 +153,28 @@ func shellSafeJSONString(s string) string {
 	return b.String()
 }
 
+// The JSON string "null" is a valid four-letter body, unlike a bare null.
+func TestReviewSubmitAcceptsBodyJSONStringNull(t *testing.T) {
+	cfg := setReviewEnv(t)
+	srv, capture := reviewServer(t, http.StatusOK, `{"review":{"id":"run-1","verdict":"approved"}}`)
+	writeRunFileFor(t, cfg, srv)
+
+	deps := aliveDeps()
+	deps.In = strings.NewReader(`"null"`)
+	_, errOut, err := executeCLI(t, deps,
+		"review", "submit", "mer-1", "--run", "run-1", "--verdict", "approved", "--body-json", "-")
+	if err != nil {
+		t.Fatalf("unexpected error: %v\nstderr=%s", err, errOut)
+	}
+	var req submitReviewRequest
+	if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
+		t.Fatalf("decode body: %v", err)
+	}
+	if req.Body != "null" {
+		t.Fatalf("body = %q, want the string null", req.Body)
+	}
+}
+
 func TestReviewSubmitRejectsInvalidBodyJSON(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -161,6 +183,8 @@ func TestReviewSubmitRejectsInvalidBodyJSON(t *testing.T) {
 	}{
 		{name: "object instead of string", stdin: `{"body":"x"}`, args: []string{"--body-json", "-"}},
 		{name: "raw Markdown", stdin: "## Review", args: []string{"--body-json", "-"}},
+		{name: "bare null", stdin: "null", args: []string{"--body-json", "-"}},
+		{name: "bare null with whitespace", stdin: " null\n", args: []string{"--body-json", "-"}},
 		// JSON allows no raw control character in a string, which is why the
 		// prompt tells the reviewer to write a tab as its escape.
 		{name: "raw tab in string", stdin: "\"a\tb\"", args: []string{"--body-json", "-"}},
