@@ -180,6 +180,9 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 		if err := validateHook(input.HookSecret, input.HookSignatureHeader, input.HookFilters, input.HookDedupeKey); err != nil {
 			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_HOOK", err.Error(), nil)
 		}
+		if len(prompt) > maxHookPromptBytes {
+			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_PROMPT", "A prompt for an automation that runs when called must be 64 KiB or fewer", nil)
+		}
 		hookKey = newHookKey()
 	default:
 		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_TRIGGER", "Trigger must be schedule or call", nil)
@@ -372,6 +375,9 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 	scheduleChanged := input.RRule != nil || input.Cron != nil || input.Timezone != nil
 	hookChanged := input.HookSecret != nil || input.HookSignatureHeader != nil || input.HookFilters != nil || input.HookDedupeKey != nil
 	called := rec.Trigger == domain.AutomationTriggerCall
+	if called && len(rec.Prompt) > maxHookPromptBytes {
+		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_PROMPT", "A prompt for an automation that runs when called must be 64 KiB or fewer", nil)
+	}
 	if called && scheduleChanged {
 		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_SCHEDULE", "An automation that runs when called has no schedule", nil)
 	}

@@ -30,7 +30,7 @@ CREATE TEMP TABLE IF NOT EXISTS automation_prompt_schema_guard (valid INTEGER NO
 -- +goose StatementEnd
 -- +goose StatementBegin
 INSERT INTO automation_prompt_schema_guard (valid)
-SELECT CASE WHEN EXISTS (SELECT 1 FROM automations WHERE length(prompt) > 4096)
+SELECT CASE WHEN EXISTS (SELECT 1 FROM automations WHERE length(CAST(prompt AS BLOB)) > 4096)
     OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'automations'
         AND (instr(sql, 'CHECK (length(prompt) >= 1)') > 0
             OR instr(sql, 'CHECK (length(prompt) BETWEEN 1 AND 4096)') > 0))

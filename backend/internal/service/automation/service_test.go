@@ -57,6 +57,27 @@ func TestCreateTakesPromptsUpToTheSessionLimit(t *testing.T) {
 	}
 }
 
+func TestCalledAutomationPromptStaysWithinTheCallLimit(t *testing.T) {
+	ctx := context.Background()
+	svc := New(Deps{Store: newFakeStore(), Clock: func() time.Time {
+		return time.Date(2026, time.March, 6, 15, 0, 0, 0, time.UTC)
+	}})
+	long := strings.Repeat("x", maxHookPromptBytes+1)
+	input := CreateInput{ProjectID: "scheduled", DisplayName: "On call", Prompt: long, Kind: domain.KindWorker, Trigger: domain.AutomationTriggerCall}
+	var apiErr *apierr.Error
+	if _, err := svc.Create(ctx, input); !errors.As(err, &apiErr) || apiErr.Code != "INVALID_AUTOMATION_PROMPT" {
+		t.Fatalf("Create over 64 KiB error = %v, want INVALID_AUTOMATION_PROMPT", err)
+	}
+	input.Prompt = "Triage"
+	created, err := svc.Create(ctx, input)
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if _, err := svc.Update(ctx, created.ID, UpdateInput{Prompt: &long}); !errors.As(err, &apiErr) || apiErr.Code != "INVALID_AUTOMATION_PROMPT" {
+		t.Fatalf("Update over 64 KiB error = %v, want INVALID_AUTOMATION_PROMPT", err)
+	}
+}
+
 type fakeStore struct {
 	projects    map[string]domain.ProjectRecord
 	automations map[domain.AutomationID]domain.Automation

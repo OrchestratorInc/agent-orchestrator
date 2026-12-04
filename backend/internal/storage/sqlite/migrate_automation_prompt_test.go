@@ -32,15 +32,18 @@ func TestAutomationPromptAnyLengthMigrationRoundTrip(t *testing.T) {
 		t.Fatalf("integrity %s: %v", integrity, err)
 	}
 
+	mustExec(t, db, `DELETE FROM automations WHERE id='long'`)
+	mustExec(t, db, insert, "wide", strings.Repeat("界", 1500))
+
 	gooseMu.Lock()
 	goose.SetBaseFS(migrationsFS)
 	goose.SetLogger(goose.NopLogger())
 	refused := goose.DownTo(db, "migrations", baseline)
 	gooseMu.Unlock()
 	if refused == nil {
-		t.Fatal("rollback restored the 4096 cap over a longer prompt")
+		t.Fatal("rollback kept a 4,500-byte prompt the 4,096-byte daemon cannot save")
 	}
-	mustExec(t, db, `DELETE FROM automations WHERE id='long'`)
+	mustExec(t, db, `DELETE FROM automations WHERE id='wide'`)
 	downTo(t, db, baseline)
 	var after string
 	if err := db.QueryRow(`SELECT sql FROM sqlite_master WHERE type='table' AND name='automations'`).Scan(&after); err != nil || after != before {
