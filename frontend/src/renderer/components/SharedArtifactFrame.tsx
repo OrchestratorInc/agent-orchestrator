@@ -185,6 +185,10 @@ export function SharedArtifactFrame({ frameRef, linkId, onFailed, onShown, onVie
 					</>
 				) : null}
 				initialFocus="cancel"
+				// Never back to the frame: the click that closed this is a user
+				// gesture, so a frame holding focus again could ask straight away,
+				// over and over. Only the reader clicking into the page asks again.
+				onCloseAutoFocus={(event) => event.preventDefault()}
 				onConfirm={() => {
 					if (pendingLink) openLink(pendingLink.href);
 					setPendingLink(undefined);

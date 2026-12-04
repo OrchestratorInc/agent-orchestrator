@@ -195,6 +195,29 @@ describe("SharedArtifactFrame links", () => {
 		expect(open).not.toHaveBeenCalled();
 	});
 
+	it("can't be asked again right after Cancel, Escape or Open site until the reader clicks in the page", async () => {
+		vi.stubGlobal("navigator", { ...navigator, userActivation: { isActive: true, hasBeenActive: true } });
+		const frame = await showLink();
+		const closeWith = async (close: (dialog: HTMLElement) => void) => {
+			clickIn(frame);
+			post(ask(EXTERNAL), frame.contentWindow);
+			close(await screen.findByRole("dialog"));
+			await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+			// The page asks again at once, the closing click still counting as a gesture.
+			expect(frame).not.toHaveFocus();
+			post(ask(EXTERNAL), frame.contentWindow);
+			expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+		};
+		await closeWith((dialog) => fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" })));
+		await closeWith((dialog) => fireEvent.keyDown(dialog, { key: "Escape" }));
+		await closeWith((dialog) => fireEvent.click(within(dialog).getByRole("button", { name: "Open site" })));
+		expect(open).toHaveBeenCalledTimes(1);
+		// A real click back in the page may ask again.
+		clickIn(frame);
+		post(ask(EXTERNAL), frame.contentWindow);
+		expect(await screen.findByRole("dialog")).toBeInTheDocument();
+	});
+
 	it("names a lookalike site by its real, xn-- host", async () => {
 		const frame = await showLink();
 		clickIn(frame);
