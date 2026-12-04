@@ -838,6 +838,7 @@
 	"command.navigate": "Gezinin",
 	"command.back": "Geri",
 	"command.copyBranch": "Dal adını kopyala",
+	"command.copySessionLink": "Oturum bağlantısını kopyala",
 	"command.copyPrUrl": "PR URL'sini kopyala #{{number}}",
 	"command.failed": "Komut başarısız oldu",
 	"command.group.attention": "Dikkat gerektiriyor",
@@ -6306,5 +6307,9 @@
 	"quickDetails.filesChanged_one": "{{count}} dosya",
 	"quickDetails.filesChanged_other": "{{count}} dosya",
 	"quickDetails.viewAll": "Tümünü gör",
-	"quickDetails.actions": "Oturum eylemleri"
+	"quickDetails.actions": "Oturum eylemleri",
+	"chat.reminders.label": "Zamanlanmış takipler",
+	"chat.reminders.cancel": "Takibi iptal et",
+	"chat.reminders.cancelFailed": "Takip iptal edilemedi.",
+	"chat.reminders.item": "{{time}}: {{label}}"
 }

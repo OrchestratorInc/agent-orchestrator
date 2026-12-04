@@ -838,6 +838,7 @@
 	"command.navigate": "Navigate",
 	"command.back": "Back",
 	"command.copyBranch": "Copy branch name",
+	"command.copySessionLink": "Copy session link",
 	"command.copyPrUrl": "Copy PR URL #{{number}}",
 	"command.failed": "Command failed",
 	"command.group.attention": "Needs attention",
