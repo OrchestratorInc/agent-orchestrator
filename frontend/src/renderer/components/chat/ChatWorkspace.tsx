@@ -7064,8 +7064,11 @@ const TurnGroup = memo(function TurnGroup({
 	const teamWorking = (run: TimelineRun) =>
 		run.kind === "subagents" &&
 		run.items.some((launch) => readSubagent(launch, subagentSteps.get(launch.id) ?? [], subagentsLive.has(launch.id), subagentsStopped).state === "working");
+	// So does the text that led into a question the user answered: it is what the
+	// question asks about, and folding it would leave the answered card without it.
+	const questionProse = group.outcome ? proseBeforeAnsweredQuestions(runs) : undefined;
 	const noticeRuns = group.outcome
-		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run) || teamWorking(run))
+		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run) || teamWorking(run) || questionProse?.has(run))
 		: [];
 	const foldedRuns = workedRuns.filter((run) => !noticeRuns.includes(run) && !rendersNothing(run));
 	// A worker turn the orchestrator only read has nothing to unfold; its duration alone is noise.
@@ -9050,6 +9053,27 @@ function isNoticeRun(run: TimelineRun): boolean {
 	// Read as the run draws them: a failed spawn's call carries the daemon's reason once merged.
 	const items: readonly ConversationItem[] = run.items;
 	return mergeFailedSpawns(items.filter((item) => item.kind === "activity")).some(isNoticeItem);
+}
+
+/**
+ * The assistant message each answered question follows. Only steps (the question
+ * tool's own call) are passed over on the way back; a human message, a notice, or
+ * a subagent team in between means the text was not that question's.
+ */
+function proseBeforeAnsweredQuestions(runs: readonly TimelineRun[]): ReadonlySet<TimelineRun> {
+	const prose = new Set<TimelineRun>();
+	runs.forEach((run, index) => {
+		const question = run.items[0];
+		if (run.kind !== "single" || question?.kind !== "activity" || question.activityKind !== "user_input" || question.status === "pending") return;
+		for (let before = index - 1; before >= 0; before -= 1) {
+			const candidate = runs[before]!;
+			if (candidate.kind === "activities" || rendersNothing(candidate)) continue;
+			const item = candidate.items[0];
+			if (candidate.kind === "single" && item?.kind === "message" && item.role === "assistant") prose.add(candidate);
+			return;
+		}
+	});
+	return prose;
 }
 
 function isNoticeItem(item: ConversationItem | undefined): boolean {
