@@ -10673,6 +10673,7 @@ export interface components {
         SendSessionMessageRequest: {
             attachment?: components["schemas"]["AttachmentInput"];
             message: string;
+            senderName?: string;
             senderSessionId?: string;
             userAuthored?: boolean;
         };
@@ -11690,6 +11691,7 @@ export interface components {
             attachments?: components["schemas"]["ConversationImageContentRequest"][];
             clientMessageId?: string;
             recoverOnly?: boolean;
+            senderName?: string;
             senderSessionId?: string;
             text: string;
         };

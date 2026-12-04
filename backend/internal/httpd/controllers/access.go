@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/access"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
@@ -65,6 +66,17 @@ func relayed(r *http.Request, text string) (string, bool) {
 		tag, text = match[1], text[len(match[0]):]
 	}
 	return "[via " + string(name[:min(len(name), 60)]) + tag + "] " + text, true
+}
+
+func senderName(r *http.Request, claimed, sessionID string) string {
+	if sessionID != "" {
+		return ""
+	}
+	if who := access.CallerFrom(r.Context()); who.Kind == access.CallerToken {
+		claimed = who.Name
+	}
+	name := []rune(strings.Join(strings.Fields(domain.SanitizeControlChars(claimed)), " "))
+	return string(name[:min(len(name), 60)])
 }
 
 func pathValue(r *http.Request, name string) string {
