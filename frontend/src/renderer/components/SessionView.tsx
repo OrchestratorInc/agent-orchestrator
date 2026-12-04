@@ -82,6 +82,7 @@ import { ReviewerChatSurface } from "./chat/ReviewerChatSurface";
 import { CloudReviewerChatSurface } from "./chat/CloudReviewerChatSurface";
 import { SessionInspectorRail, initialInspectorSize, inspectorSizing, sizingGeometryEqual, INSPECTOR_SPRING_MS, INSPECTOR_SPRING_EASING, type InspectorSizing } from "./SessionInspectorRail";
 import { SessionFileExplorer } from "./SessionFileExplorer";
+import { CloudSuggestionSessionBanner } from "./cloud-suggestions/CloudSuggestionSessionBanner";
 import { FilesTopbarHostContext } from "./files-topbar-host";
 import { CloudFileContentPane, CloudWorkspaceDiff } from "./CloudWorkspaceDiff";
 import { CloudSessionStartupError } from "./CloudSessionStartupError";
@@ -3376,6 +3377,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							className="relative z-chrome flex h-toolbar w-full shrink-0 overflow-hidden"
 							data-testid="session-topbar-host"
 						/>
+						{/* Offers Orchestrator Cloud to a long local task on a low battery. */}
+						{session && !session.cloud && !hostId ? <CloudSuggestionSessionBanner sessionId={session.id} /> : null}
 						{!session?.cloud && !chatShowsApprovals ? <SessionApprovalDock sessionId={sessionId} hostId={hostId} /> : null}
 						<div
 							className="relative flex min-h-0 flex-1 overflow-hidden"

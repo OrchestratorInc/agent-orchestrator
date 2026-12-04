@@ -1,0 +1,287 @@
+import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useParams } from "@tanstack/react-router";
+import { useCloudBilling } from "../../hooks/useCloudBilling";
+import { useCloudCp } from "../../hooks/useCloudCp";
+import { useCloudGate } from "../../hooks/useCloudGate";
+import { useCloudOffering } from "../../hooks/useCloudOffering";
+import { useStayAwake } from "../../hooks/useStayAwake";
+import { workspaceQueryOptions } from "../../hooks/useWorkspaceQuery";
+import { apiClient } from "../../lib/api-client";
+import { apiErrorException } from "../../lib/api-error-exception";
+import { aoBridge } from "../../lib/bridge";
+import { useFreeCloud } from "../../lib/cloud-free";
+import { useCloudSession } from "../../lib/cloud-session";
+import { agentRequestsQueryKey, fetchAgentRequests, reportRequestOutcome, reportState } from "../../lib/cloud-suggestions/daemon";
+import { emitSuggestionEvent } from "../../lib/cloud-suggestions/emit";
+import { evaluateSuggestions } from "../../lib/cloud-suggestions/engine";
+import { instanceKey, type GateId } from "../../lib/cloud-suggestions/gates";
+import { historyScope, USER_ENABLED_KEY, historyStorageKey, loadUserEnabled } from "../../lib/cloud-suggestions/history";
+import { openMoveFlow } from "../../lib/cloud-suggestions/hooks";
+import { buildStateReport } from "../../lib/cloud-suggestions/report";
+import { AGENT_REQUESTED } from "../../lib/cloud-suggestions/rules/agent-requested";
+import type { BatteryReading, SignalEnvironment } from "../../lib/cloud-suggestions/signals/environment";
+import { readSignals, type SignalCache } from "../../lib/cloud-suggestions/signals/registry";
+import { useCloudSuggestionsStore } from "../../lib/cloud-suggestions/store";
+import { isMacPlatform } from "../../lib/platform";
+import { useUiStore } from "../../stores/ui-store";
+import { CLOUD_PROJECT_KIND, sessionIsActive, type WorkspaceSummary } from "../../types/workspace";
+import { MoveSessionsDialog } from "./MoveSessionsDialog";
+
+/** How often the engine re-reads this Mac and re-evaluates. */
+const CYCLE_MS = 10_000;
+/** How often an unchanged state is reported again, inside the daemon's freshness window. */
+const REPORT_EVERY_MS = 30_000;
+/** Agent requests are polled this often while local sessions run, else rarely. */
+const REQUEST_POLL_MS = 5_000;
+const REQUEST_IDLE_POLL_MS = 30_000;
+/** A move started from a suggestion counts as accepted once its sessions show as moved within this window. */
+const PENDING_MOVE_TTL_MS = 10 * 60_000;
+/** Sign-in started from a suggestion continues into the move within this window. */
+const SIGN_IN_TTL_MS = 10 * 60_000;
+
+/**
+ * Gates that refuse an agent's request for good (until something the user
+ * changes): the agent hears "blocked". Waiting ones (mid-turn, no workers yet,
+ * outranked) keep the request until it shows or expires.
+ */
+const FINAL_GATES = new Set<GateId | string>(["user_switch_off", "cloud_unavailable", "snoozed", "session_cap", "remote_host", "in_cloud", "no_github_remote"]);
+
+type BatteryManagerLike = { level: number; charging: boolean };
+
+async function readBattery(): Promise<BatteryReading | undefined> {
+	const getBattery = (navigator as Navigator & { getBattery?: () => Promise<BatteryManagerLike> }).getBattery;
+	if (typeof getBattery !== "function") return undefined;
+	const battery = await getBattery.call(navigator);
+	return { level: battery.level, charging: battery.charging };
+}
+
+async function readSystemLoad() {
+	return aoBridge.systemLoad?.read();
+}
+
+/**
+ * Local projects with a running session: the only ones whose remote a
+ * suggestion needs. An orchestrator alone counts, since `ao cloud advise`
+ * answers before its workers start.
+ */
+function activeLocalProjects(workspaces: readonly WorkspaceSummary[] | undefined): WorkspaceSummary[] {
+	return (workspaces ?? []).filter(
+		(workspace) => workspace.kind !== CLOUD_PROJECT_KIND && !workspace.hostId && workspace.sessions.some((session) => sessionIsActive(session) && !session.cloud),
+	);
+}
+
+/**
+ * Runs the cloud suggestion engine for the whole app: reads the signals,
+ * evaluates rules and gates, keeps the store current, reports state for
+ * `ao cloud advise`, answers agent requests, and continues accepted
+ * suggestions through sign-in and the move. Mounted once by the shell.
+ */
+export function CloudSuggestionsHost() {
+	const queryClient = useQueryClient();
+	const { cloudEnabled } = useCloudGate();
+	const { status } = useCloudSession();
+	const signedIn = status === "authenticated";
+	const { baseUrl, userId } = useCloudCp(cloudEnabled);
+	const offering = useCloudOffering(cloudEnabled && signedIn);
+	const billing = useCloudBilling();
+	const freeCloud = useFreeCloud(offering.org?.id);
+	const local = useQuery({ ...workspaceQueryOptions, notifyOnChangeProps: ["data"] });
+	const stayAwake = useStayAwake(isMacPlatform());
+	const moveTarget = useUiStore((state) => state.moveSessionTarget);
+	const batchMove = useCloudSuggestionsStore((state) => state.batchMove);
+	const userEnabled = useCloudSuggestionsStore((state) => state.userEnabled);
+	const history = useCloudSuggestionsStore((state) => state.history);
+	const params = useParams({ strict: false }) as { hostId?: string };
+
+	// History is per signed-in account.
+	const scope = historyScope(baseUrl, signedIn ? userId : "");
+	useEffect(() => {
+		useCloudSuggestionsStore.getState().setScope(scope);
+	}, [scope]);
+
+	// Another window (a side chat) saved a snooze or an answer.
+	useEffect(() => {
+		const onStorage = (event: StorageEvent) => {
+			const store = useCloudSuggestionsStore.getState();
+			if (event.key === historyStorageKey(store.scope)) store.reloadHistory();
+			if (event.key === USER_ENABLED_KEY) useCloudSuggestionsStore.setState({ userEnabled: loadUserEnabled() });
+		};
+		window.addEventListener("storage", onStorage);
+		return () => window.removeEventListener("storage", onStorage);
+	}, []);
+
+	const activeProjects = activeLocalProjects(local.data);
+	const projectDetails = useQueries({
+		queries: activeProjects.map((project) => ({
+			// Shares the project details cache the rest of the app reads.
+			queryKey: ["project", project.id],
+			staleTime: 30_000,
+			queryFn: async () => {
+				const { data, error } = await apiClient.GET("/api/v1/projects/{id}", { params: { path: { id: project.id } } });
+				if (error) throw apiErrorException(error);
+				if (data?.status !== "ok") return undefined;
+				return data.project;
+			},
+		})),
+	});
+	const projectRepos: Record<string, string> = {};
+	activeProjects.forEach((project, index) => {
+		const query = projectDetails[index];
+		if (!query || query.isPending) return;
+		const repo = (query.data as { repo?: unknown } | undefined)?.repo;
+		projectRepos[project.id] = typeof repo === "string" ? repo : "";
+	});
+
+	const anyLocalRunning = activeProjects.length > 0;
+	const requests = useQuery({
+		queryKey: agentRequestsQueryKey,
+		queryFn: fetchAgentRequests,
+		refetchInterval: anyLocalRunning ? REQUEST_POLL_MS : REQUEST_IDLE_POLL_MS,
+		retry: false,
+		staleTime: 0,
+	});
+
+	const movingSessionIds = useMemo(() => {
+		const ids = new Set<string>();
+		if (moveTarget) ids.add(moveTarget.id);
+		for (const id of batchMove?.sessionIds ?? []) ids.add(id);
+		return ids;
+	}, [moveTarget, batchMove]);
+
+	const env: SignalEnvironment = {
+		readSystemLoad,
+		readBattery,
+		workspaces: local.data,
+		projectRepos,
+		movingSessionIds,
+		lidClosedKeepAwake: isMacPlatform() ? stayAwake.lidOn : false,
+		cloud: {
+			cloudEnabled,
+			signedIn,
+			orgId: offering.org?.id,
+			offering: offering.org?.offering,
+			billing: billing.data,
+			freeCloud,
+		},
+		userEnabled,
+		remoteHostInView: Boolean(params.hostId),
+		agentRequests: requests.data ?? [],
+		history,
+	};
+	const envRef = useRef(env);
+	envRef.current = env;
+
+	const cache = useRef<SignalCache>(new Map());
+	const lastReport = useRef<{ json: string; at: number }>({ json: "", at: 0 });
+	const running = useRef(false);
+	const again = useRef(false);
+
+	const evaluate = useCallback(async () => {
+		const now = Date.now();
+		const store = useCloudSuggestionsStore.getState();
+		const signals = await readSignals(envRef.current, { now, cache: cache.current });
+		const evaluation = evaluateSuggestions({ now, signals, appShown: store.appShown });
+		store.publish({ visible: evaluation.visible, signals, now });
+
+		// Tell agents whose requests can never show why, once.
+		const handled = new Set(store.history.handledRequests);
+		const refused = evaluation.decisions.filter(
+			(decision) => decision.ruleId === AGENT_REQUESTED && decision.requestId && decision.blockedBy && FINAL_GATES.has(decision.blockedBy) && !handled.has(decision.requestId),
+		);
+		if (refused.length > 0) {
+			store.markRequestsHandled(refused.map((decision) => decision.requestId as string));
+			for (const decision of refused) void reportRequestOutcome(decision.requestId as string, "blocked", decision.blockedBy);
+		}
+
+		const report = buildStateReport(signals, evaluation.config, now, evaluation.visible, store.appShown);
+		const json = JSON.stringify(report);
+		if (json !== lastReport.current.json || now - lastReport.current.at > REPORT_EVERY_MS) {
+			lastReport.current = { json, at: now };
+			void reportState(report);
+		}
+	}, []);
+
+	// One evaluation at a time; a change that lands during one runs another
+	// right after it, so nothing waits for the next tick.
+	const cycle = useCallback(async () => {
+		if (running.current) {
+			again.current = true;
+			return;
+		}
+		running.current = true;
+		try {
+			do {
+				again.current = false;
+				// A failed evaluation leaves the last suggestions up; the next tick retries.
+				await evaluate().catch(() => undefined);
+			} while (again.current);
+		} finally {
+			running.current = false;
+		}
+	}, [evaluate]);
+
+	useEffect(() => {
+		void cycle();
+		const timer = window.setInterval(() => void cycle(), CYCLE_MS);
+		return () => window.clearInterval(timer);
+	}, [cycle]);
+
+	// Re-evaluate soon after anything the rules read changes.
+	const envKey = [
+		local.dataUpdatedAt,
+		Object.entries(projectRepos).join(";"),
+		[...movingSessionIds].join(","),
+		env.lidClosedKeepAwake,
+		cloudEnabled,
+		signedIn,
+		offering.org?.id,
+		billing.dataUpdatedAt,
+		JSON.stringify(freeCloud),
+		userEnabled,
+		params.hostId,
+		requests.dataUpdatedAt,
+		history,
+	];
+	useEffect(() => {
+		const timer = window.setTimeout(() => void cycle(), 250);
+		return () => window.clearTimeout(timer);
+	}, envKey);
+
+	// A suggestion accepted while signed out continues into the move once sign-in lands.
+	const signingIn = useCloudSuggestionsStore((state) => state.signingIn);
+	useEffect(() => {
+		if (!signingIn) return;
+		if (Date.now() - signingIn.startedAt > SIGN_IN_TTL_MS) {
+			useCloudSuggestionsStore.getState().setSigningIn(undefined);
+			return;
+		}
+		if (!signedIn) return;
+		const store = useCloudSuggestionsStore.getState();
+		const suggestion = store.visible.find((candidate) => instanceKey(candidate) === signingIn.key) ?? store.history.open[signingIn.key]?.suggestion;
+		store.setSigningIn(undefined);
+		const ids = suggestion?.targetSessionIds ?? signingIn.sessionIds;
+		if (ids) openMoveFlow(queryClient, ids, signingIn.surface, suggestion);
+	}, [signedIn, signingIn, queryClient]);
+
+	// A single-session move opened from a suggestion counts as accepted once the
+	// session shows as moved; a cancelled or failed move leaves the suggestion up.
+	const pendingMove = useCloudSuggestionsStore((state) => state.pendingMove);
+	useEffect(() => {
+		if (!pendingMove) return;
+		const store = useCloudSuggestionsStore.getState();
+		const moved = new Set(
+			(local.data ?? []).flatMap((workspace) => workspace.sessions).filter((session) => session.movedTo || session.cloud).map((session) => session.id),
+		);
+		const done = pendingMove.sessionIds.filter((id) => moved.has(id));
+		if (done.length > 0) {
+			emitSuggestionEvent("accepted", pendingMove.suggestion, pendingMove.surface, store.signals, { result: done.length === pendingMove.sessionIds.length ? "moved" : "partial" });
+			store.answer(pendingMove.suggestion, "accepted", Date.now(), 0);
+			store.setPendingMove(undefined);
+			return;
+		}
+		if (Date.now() - pendingMove.startedAt > PENDING_MOVE_TTL_MS) store.setPendingMove(undefined);
+	}, [pendingMove, local.dataUpdatedAt, local.data]);
+
+	return <MoveSessionsDialog />;
+}

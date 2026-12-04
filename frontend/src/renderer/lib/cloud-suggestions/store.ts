@@ -1,0 +1,155 @@
+// The engine's state: the suggestions on screen, the signals they came from,
+// and the per-user history. Surfaces read it through the hooks in hooks.ts;
+// the host (CloudSuggestionsHost) writes evaluations into it.
+
+import { create } from "zustand";
+import { capKey, instanceKey } from "./gates";
+import { emptyHistory, loadHistory, loadUserEnabled, LOCAL_SCOPE, saveHistory, saveUserEnabled } from "./history";
+import type { CloudSuggestion, CloudSuggestionSurface, SignalSnapshot, SuggestionHistory } from "./types";
+
+const DAY_MS = 24 * 60 * 60_000;
+
+export type SuggestionAnswer = "accepted" | "dismissed" | "snoozed";
+
+/** A move started from a suggestion and not settled yet. */
+export interface PendingMove {
+	key: string;
+	suggestion: CloudSuggestion;
+	surface: CloudSuggestionSurface | "session_header";
+	sessionIds: string[];
+	startedAt: number;
+}
+
+/** Several sessions moving together (Run N in cloud, Move N). */
+export interface BatchMoveRequest {
+	sessionIds: string[];
+	suggestion?: CloudSuggestion;
+	surface: CloudSuggestionSurface | "session_header";
+}
+
+export interface CloudSuggestionsState {
+	scope: string;
+	userEnabled: boolean;
+	history: SuggestionHistory;
+	/** Shown counts for suggestions about this Mac as a whole; they reset when the app starts. */
+	appShown: Record<string, number>;
+	visible: CloudSuggestion[];
+	signals: SignalSnapshot;
+	evaluatedAt: number;
+	/** A suggestion waiting for the user to finish signing in, by instance key. */
+	signingIn?: { key: string; surface: CloudSuggestionSurface | "session_header"; startedAt: number; sessionIds?: string[] };
+	pendingMove?: PendingMove;
+	batchMove?: BatchMoveRequest;
+
+	setScope(scope: string): void;
+	setUserEnabled(enabled: boolean): void;
+	publish(evaluation: { visible: CloudSuggestion[]; signals: SignalSnapshot; now: number }): void;
+	/** Records a suggestion as on screen; true the first time, when it counts against its cap. */
+	markShown(suggestion: CloudSuggestion, now: number): boolean;
+	/** Records the user's answer and takes the suggestion off screen. */
+	answer(suggestion: CloudSuggestion, answer: SuggestionAnswer, now: number, snoozeDays: number): void;
+	markRequestsHandled(ids: readonly string[]): void;
+	setSigningIn(value: CloudSuggestionsState["signingIn"]): void;
+	setPendingMove(value: PendingMove | undefined): void;
+	openBatchMove(request: BatchMoveRequest): void;
+	closeBatchMove(): void;
+	/** Reloads the history another window saved. */
+	reloadHistory(): void;
+}
+
+function persist(scope: string, history: SuggestionHistory): SuggestionHistory {
+	saveHistory(scope, history);
+	return history;
+}
+
+export const useCloudSuggestionsStore = create<CloudSuggestionsState>((set, get) => ({
+	scope: LOCAL_SCOPE,
+	userEnabled: loadUserEnabled(),
+	history: loadHistory(LOCAL_SCOPE),
+	appShown: {},
+	visible: [],
+	signals: {},
+	evaluatedAt: 0,
+
+	setScope(scope) {
+		if (scope === get().scope) return;
+		set({ scope, history: loadHistory(scope), visible: [], signingIn: undefined, pendingMove: undefined, batchMove: undefined });
+	},
+	setUserEnabled(enabled) {
+		saveUserEnabled(enabled);
+		set({ userEnabled: enabled });
+	},
+	publish({ visible, signals, now }) {
+		set({ visible, signals, evaluatedAt: now });
+	},
+	markShown(suggestion, now) {
+		const { history, scope, appShown } = get();
+		const key = instanceKey(suggestion);
+		if (history.open[key]) return false;
+		const cap = capKey(suggestion);
+		const next: SuggestionHistory = {
+			...history,
+			open: { ...history.open, [key]: { suggestion, openedAt: now } },
+			shown: suggestion.subjectSessionId ? { ...history.shown, [cap]: (history.shown[cap] ?? 0) + 1 } : history.shown,
+		};
+		set({
+			history: persist(scope, next),
+			appShown: suggestion.subjectSessionId ? appShown : { ...appShown, [cap]: (appShown[cap] ?? 0) + 1 },
+		});
+		return true;
+	},
+	answer(suggestion, answer, now, snoozeDays) {
+		const { history, scope, visible, signingIn } = get();
+		const key = instanceKey(suggestion);
+		const open = { ...history.open };
+		delete open[key];
+		const next: SuggestionHistory = {
+			...history,
+			open,
+			handledRequests: suggestion.requestId && !history.handledRequests.includes(suggestion.requestId) ? [...history.handledRequests, suggestion.requestId] : history.handledRequests,
+		};
+		if (answer === "snoozed" && snoozeDays > 0) next.snoozedUntil = now + snoozeDays * DAY_MS;
+		set({
+			history: persist(scope, next),
+			visible: visible.filter((candidate) => instanceKey(candidate) !== key),
+			signingIn: signingIn?.key === key ? undefined : signingIn,
+		});
+	},
+	markRequestsHandled(ids) {
+		const { history, scope } = get();
+		const fresh = ids.filter((id) => !history.handledRequests.includes(id));
+		if (fresh.length === 0) return;
+		set({ history: persist(scope, { ...history, handledRequests: [...history.handledRequests, ...fresh] }) });
+	},
+	setSigningIn(value) {
+		set({ signingIn: value });
+	},
+	setPendingMove(value) {
+		set({ pendingMove: value });
+	},
+	openBatchMove(request) {
+		set({ batchMove: request });
+	},
+	closeBatchMove() {
+		set({ batchMove: undefined });
+	},
+	reloadHistory() {
+		set({ history: loadHistory(get().scope) });
+	},
+}));
+
+/** Resets the store between tests. */
+export function resetCloudSuggestionsStore(): void {
+	useCloudSuggestionsStore.setState({
+		scope: LOCAL_SCOPE,
+		userEnabled: true,
+		history: emptyHistory(),
+		appShown: {},
+		visible: [],
+		signals: {},
+		evaluatedAt: 0,
+		signingIn: undefined,
+		pendingMove: undefined,
+		batchMove: undefined,
+	});
+}

@@ -1,0 +1,204 @@
+import { act, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const capture = vi.hoisted(() => vi.fn(async () => true));
+vi.mock("../../../lib/telemetry", async (importOriginal) => ({ ...(await importOriginal<object>()), captureRendererEvent: capture }));
+const outcome = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock("../../../lib/cloud-suggestions/daemon", async (importOriginal) => ({ ...(await importOriginal<object>()), reportRequestOutcome: outcome }));
+const signIn = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock("../../../lib/bridge", async (importOriginal) => {
+	const actual = await importOriginal<{ aoBridge: Record<string, unknown> }>();
+	return { aoBridge: { ...actual.aoBridge, cloud: { ...(actual.aoBridge.cloud as object), signIn } } };
+});
+
+import { CloudSuggestionChatCard } from "../CloudSuggestionCard";
+import { CloudSuggestionLidRow } from "../CloudSuggestionLidRow";
+import { CloudSuggestionSessionBanner } from "../CloudSuggestionSessionBanner";
+import { CloudSuggestionSidebarBanner } from "../CloudSuggestionSidebarBanner";
+import { CloudSuggestionsSettingRow } from "../CloudSuggestionsSettingRow";
+import { resetCloudSuggestionsStore, useCloudSuggestionsStore } from "../../../lib/cloud-suggestions/store";
+import { config } from "../../../lib/cloud-suggestions/__tests__/fixtures";
+import type { CloudSuggestion, SignalSnapshot } from "../../../lib/cloud-suggestions/types";
+import { useUiStore } from "../../../stores/ui-store";
+import { renderWithApp, workerSession } from "./helpers";
+
+const workers = ["w1", "w2", "w3", "w4", "w5", "w6"];
+const planCard: CloudSuggestion = {
+	ruleId: "plan_workers_strain",
+	surface: "orchestrator_chat",
+	priority: 50,
+	subjectSessionId: "o1",
+	projectId: "p1",
+	targetSessionIds: workers,
+	workers: 6,
+	reason: { memoryUsedPct: 86, onBattery: true },
+};
+const signedIn: SignalSnapshot = {
+	config: config(),
+	cloudAccount: { cloudEnabled: true, signedIn: true },
+	entitlement: { entitled: false, freeCloud: { enabled: true, eligible: true, minutesTotal: 60, minutesUsed: 0, minutesLeft: 60, exhausted: false, idlePauseMinutes: 5 }, planOffer: { name: "starter", unitAmount: 2000, currency: "usd", interval: "month" } },
+	memory: { usedPct: 86 },
+	power: { onBattery: true },
+};
+
+function show(suggestion: CloudSuggestion, signals: SignalSnapshot = signedIn) {
+	act(() => useCloudSuggestionsStore.getState().publish({ visible: [suggestion], signals, now: Date.now() }));
+}
+
+beforeEach(() => {
+	window.localStorage.clear();
+	resetCloudSuggestionsStore();
+	capture.mockClear();
+	outcome.mockClear();
+	signIn.mockClear();
+	useUiStore.setState({ moveSessionTarget: null });
+});
+
+describe("orchestrator chat card", () => {
+	it("renders nothing without a suggestion for this session", () => {
+		renderWithApp(<CloudSuggestionChatCard sessionId="o1" />);
+		expect(screen.queryByTestId("cloud-suggestion-card")).not.toBeInTheDocument();
+		show({ ...planCard, subjectSessionId: "o2" });
+		expect(screen.queryByTestId("cloud-suggestion-card")).not.toBeInTheDocument();
+	});
+
+	it("shows the plan, the reason from the signals, the free hour and three choices", () => {
+		show(planCard);
+		renderWithApp(<CloudSuggestionChatCard sessionId="o1" />);
+		const card = screen.getByRole("region", { name: "Orchestrator Cloud suggestion" });
+		expect(card).toHaveAttribute("data-cloud-suggestion", "plan_workers_strain");
+		expect(within(card).getByText("Run these 6 workers in Orchestrator Cloud?")).toBeInTheDocument();
+		expect(within(card).getByText("This Mac is at 86% memory and on battery. In the cloud they keep working when you close the lid.")).toBeInTheDocument();
+		expect(within(card).getByTestId("cloud-suggestion-price")).toHaveTextContent("First hour free, then Starter $20/mo");
+		expect(within(card).getByRole("button", { name: "Run 6 in cloud" })).toBeEnabled();
+		expect(within(card).getByRole("button", { name: "Run on this Mac" })).toBeEnabled();
+		expect(within(card).getByRole("button", { name: "Don't suggest for 7 days" })).toBeEnabled();
+	});
+
+	it("counts itself shown once, with coarse telemetry", () => {
+		show(planCard);
+		const { rerender } = renderWithApp(<CloudSuggestionChatCard sessionId="o1" />);
+		rerender(<CloudSuggestionChatCard sessionId="o1" />);
+		expect(capture).toHaveBeenCalledTimes(1);
+		expect(capture).toHaveBeenCalledWith("ao.renderer.cloud_suggestion_shown", expect.objectContaining({ rule: "plan_workers_strain", surface: "orchestrator_chat", workers: "6_10", memory: "85_94", power: "battery" }));
+		expect(useCloudSuggestionsStore.getState().history.shown).toEqual({ "session:o1": 1 });
+	});
+
+	it("Run on this Mac dismisses it for this session", async () => {
+		show(planCard);
+		renderWithApp(<CloudSuggestionChatCard sessionId="o1" />);
+		await userEvent.click(screen.getByRole("button", { name: "Run on this Mac" }));
+		expect(screen.queryByTestId("cloud-suggestion-card")).not.toBeInTheDocument();
+		expect(capture).toHaveBeenLastCalledWith("ao.renderer.cloud_suggestion_dismissed", expect.objectContaining({ rule: "plan_workers_strain" }));
+		expect(useCloudSuggestionsStore.getState().history.snoozedUntil).toBeUndefined();
+	});
+
+	it("Don't suggest snoozes every suggestion for the configured days", async () => {
+		show({ ...planCard, ruleId: "agent_requested", requestId: "r1", reason: { agentText: "Six heavy builds." } });
+		renderWithApp(<CloudSuggestionChatCard sessionId="o1" />);
+		const before = Date.now();
+		await userEvent.click(screen.getByRole("button", { name: "Don't suggest for 7 days" }));
+		const until = useCloudSuggestionsStore.getState().history.snoozedUntil ?? 0;
+		expect(until - before).toBeGreaterThanOrEqual(7 * 24 * 60 * 60_000 - 1000);
+		expect(capture).toHaveBeenLastCalledWith("ao.renderer.cloud_suggestion_snoozed", expect.objectContaining({ rule: "agent_requested" }));
+		// The agent hears the answer too.
+		expect(outcome).toHaveBeenCalledWith("r1", "shown");
+		expect(outcome).toHaveBeenLastCalledWith("r1", "snoozed");
+		expect(useCloudSuggestionsStore.getState().history.handledRequests).toEqual(["r1"]);
+	});
+
+	it("Run N in cloud opens the batch move for the sessions that can move", async () => {
+		show(planCard);
+		renderWithApp(<CloudSuggestionChatCard sessionId="o1" />, [workerSession("o1", { kind: "orchestrator" }), ...workers.map((id) => workerSession(id)), workerSession("x", { cloud: { orgId: "o" } })]);
+		await userEvent.click(screen.getByRole("button", { name: "Run 6 in cloud" }));
+		expect(useCloudSuggestionsStore.getState().batchMove).toEqual({ sessionIds: workers, suggestion: planCard, surface: "orchestrator_chat" });
+		// Accepted only once a move succeeds.
+		expect(capture).not.toHaveBeenCalledWith("ao.renderer.cloud_suggestion_accepted", expect.anything());
+	});
+
+	it("signs in first when signed out, and says so", async () => {
+		show(planCard, { ...signedIn, cloudAccount: { cloudEnabled: true, signedIn: false } });
+		renderWithApp(<CloudSuggestionChatCard sessionId="o1" />);
+		await userEvent.click(screen.getByRole("button", { name: "Run 6 in cloud" }));
+		expect(signIn).toHaveBeenCalledTimes(1);
+		expect(useCloudSuggestionsStore.getState().batchMove).toBeUndefined();
+		expect(screen.getByRole("status")).toHaveTextContent("Finish signing in in your browser");
+		expect(screen.getByRole("button", { name: "Run 6 in cloud" })).toBeDisabled();
+	});
+});
+
+describe("session list banner", () => {
+	const banner: CloudSuggestion = { ruleId: "parallel_sessions", surface: "session_list", priority: 30, targetSessionIds: ["w1", "w2", "w3"], reason: { runningSessions: 6 } };
+
+	it("offers to move some of the running agents", () => {
+		show(banner);
+		renderWithApp(<CloudSuggestionSidebarBanner />);
+		const region = screen.getByRole("region", { name: "Orchestrator Cloud suggestion" });
+		expect(within(region).getByText("6 agents running on this Mac")).toBeInTheDocument();
+		expect(within(region).getByText("Move 3 to Orchestrator Cloud so they keep working when you close the lid.")).toBeInTheDocument();
+		expect(within(region).getByRole("button", { name: "Move 3" })).toBeInTheDocument();
+	});
+
+	it("Not now snoozes", async () => {
+		show(banner);
+		renderWithApp(<CloudSuggestionSidebarBanner />);
+		await userEvent.click(screen.getByRole("button", { name: "Not now" }));
+		expect(useCloudSuggestionsStore.getState().history.snoozedUntil).toBeGreaterThan(Date.now());
+		expect(screen.queryByTestId("cloud-suggestion-sidebar")).not.toBeInTheDocument();
+	});
+
+	it("Not now only dismisses when snoozing is off", async () => {
+		show(banner, { ...signedIn, config: config({ snoozeDays: 0 }) });
+		renderWithApp(<CloudSuggestionSidebarBanner />);
+		await userEvent.click(screen.getByRole("button", { name: "Not now" }));
+		expect(useCloudSuggestionsStore.getState().history.snoozedUntil).toBeUndefined();
+		expect(capture).toHaveBeenLastCalledWith("ao.renderer.cloud_suggestion_dismissed", expect.anything());
+	});
+
+	it("keeps its buttons out of tab order while the sidebar is collapsed", () => {
+		show(banner);
+		renderWithApp(<CloudSuggestionSidebarBanner tabIndex={-1} />);
+		expect(screen.getByRole("button", { name: "Move 3" })).toHaveAttribute("tabindex", "-1");
+	});
+});
+
+describe("session banner", () => {
+	const longTask: CloudSuggestion = { ruleId: "long_task_low_battery", surface: "session_banner", priority: 40, subjectSessionId: "w1", targetSessionIds: ["w1"], reason: { batteryPct: 18, runMinutes: 42 } };
+
+	it("offers to continue a long task before the battery cuts it off", async () => {
+		show(longTask);
+		renderWithApp(<CloudSuggestionSessionBanner sessionId="w1" />, [workerSession("w1")]);
+		expect(screen.getByText("Battery at 18% and this task has run 42 min. Continue it in Orchestrator Cloud so it isn't cut off.")).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Continue in cloud" }));
+		expect(useUiStore.getState().moveSessionTarget?.id).toBe("w1");
+		expect(useCloudSuggestionsStore.getState().pendingMove).toMatchObject({ sessionIds: ["w1"], surface: "session_banner" });
+	});
+
+	it("is not drawn in another session", () => {
+		show(longTask);
+		renderWithApp(<CloudSuggestionSessionBanner sessionId="w2" />);
+		expect(screen.queryByTestId("cloud-suggestion-session")).not.toBeInTheDocument();
+	});
+});
+
+describe("lid-closed row", () => {
+	it("offers the cloud as the alternative to keeping the Mac awake", () => {
+		show({ ruleId: "lid_closed", surface: "lid_setting", priority: 10, targetSessionIds: ["w1"], reason: { runningSessions: 1 } });
+		renderWithApp(<CloudSuggestionLidRow />, [workerSession("w1")]);
+		expect(screen.getByTestId("cloud-suggestion-lid")).toHaveTextContent("Or move running agents to Orchestrator Cloud");
+		expect(screen.getByTestId("cloud-suggestion-lid")).toHaveTextContent("They keep working while this Mac sleeps, without the battery cost.");
+		expect(screen.getByRole("button", { name: "Move to cloud" })).toBeInTheDocument();
+	});
+});
+
+describe("settings switch", () => {
+	it("turns suggestions off and remembers it", async () => {
+		renderWithApp(<CloudSuggestionsSettingRow />);
+		const toggle = screen.getByRole("switch", { name: "Suggest Orchestrator Cloud when this Mac is busy" });
+		expect(toggle).toBeChecked();
+		await userEvent.click(toggle);
+		expect(toggle).not.toBeChecked();
+		expect(window.localStorage.getItem("ao.cloudSuggestions.enabled.v1")).toBe("false");
+	});
+});

@@ -1029,6 +1029,10 @@ const api = {
 		setMacDifferentialUpdates: (enabled: boolean) =>
 			ipcRenderer.invoke("updateSettings:setMacDifferentialUpdates", enabled) as Promise<void>,
 	},
+	systemLoad: {
+		// Memory, power and heat for cloud suggestions; read on demand, never logged.
+		read: () => ipcRenderer.invoke("systemLoad:read") as Promise<import("./shared/system-load").SystemLoadReading>,
+	},
 	uiSettings: {
 		get: () => ipcRenderer.invoke("uiSettings:get") as Promise<UiSettings>,
 		set: (settings: Partial<UiSettings>) => ipcRenderer.invoke("uiSettings:set", settings) as Promise<UiSettings>,

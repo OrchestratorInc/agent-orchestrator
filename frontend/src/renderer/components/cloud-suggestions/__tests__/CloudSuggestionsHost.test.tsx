@@ -1,0 +1,136 @@
+import { act, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { WorkspaceSession, WorkspaceSummary } from "../../../types/workspace";
+
+const env = vi.hoisted(() => ({
+	cloudEnabled: true,
+	status: "authenticated" as "authenticated" | "unauthenticated",
+	lidOn: false,
+	hostId: undefined as string | undefined,
+	memory: 90,
+	requests: [] as { id: string; sessionId: string; reason: string; workers: number; requestedAt: string }[],
+}));
+vi.mock("../../../hooks/useCloudGate", () => ({ useCloudGate: () => ({ cloudEnabled: env.cloudEnabled, localEnabled: true, client: "", loading: false }) }));
+vi.mock("../../../lib/cloud-session", () => ({ useCloudSession: () => ({ status: env.status }) }));
+vi.mock("../../../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: {}, ready: true, baseUrl: "https://cp.test", userId: "u1" }) }));
+vi.mock("../../../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ org: { id: "org-1", offering: { providers: ["freestyle"], cloudSuggestions: { workersMin: 3 } } } }) }));
+vi.mock("../../../hooks/useCloudBilling", () => ({ useCloudBilling: () => ({ data: undefined, dataUpdatedAt: 0 }) }));
+vi.mock("../../../hooks/useStayAwake", () => ({ useStayAwake: () => ({ lidOn: env.lidOn }) }));
+vi.mock("../../../lib/platform", async (importOriginal) => ({ ...(await importOriginal<object>()), isMacPlatform: () => true }));
+vi.mock("@tanstack/react-router", async (importOriginal) => ({ ...(await importOriginal<object>()), useParams: () => ({ hostId: env.hostId }) }));
+const api = vi.hoisted(() => ({ GET: vi.fn(), POST: vi.fn(async () => ({})), PUT: vi.fn(async () => ({})) }));
+vi.mock("../../../lib/api-client", async (importOriginal) => ({ ...(await importOriginal<object>()), apiClient: api }));
+const capture = vi.hoisted(() => vi.fn(async () => true));
+vi.mock("../../../lib/telemetry", async (importOriginal) => ({ ...(await importOriginal<object>()), captureRendererEvent: capture }));
+vi.mock("../../../lib/bridge", async (importOriginal) => {
+	const actual = await importOriginal<{ aoBridge: Record<string, unknown> }>();
+	return { aoBridge: { ...actual.aoBridge, systemLoad: { read: async () => ({ memory: { usedPct: env.memory, source: "pressure" }, onBattery: false, readAt: 0 }) } } };
+});
+vi.mock("../MoveSessionsDialog", () => ({ MoveSessionsDialog: () => null }));
+
+import { CloudSuggestionsHost } from "../CloudSuggestionsHost";
+import { resetCloudSuggestionsStore, useCloudSuggestionsStore } from "../../../lib/cloud-suggestions/store";
+import { workspaceQueryKey } from "../../../hooks/useWorkspaceQuery";
+import { useUiStore } from "../../../stores/ui-store";
+import { renderWithApp, workerSession } from "./helpers";
+
+const now = Date.now();
+const recent = new Date(now - 60_000).toISOString();
+const orchestrator = workerSession("o1", { kind: "orchestrator", createdAt: new Date(now - 3_600_000).toISOString() });
+const workers = ["w1", "w2", "w3"].map((id) => workerSession(id, { createdAt: recent }));
+
+beforeEach(() => {
+	window.localStorage.clear();
+	resetCloudSuggestionsStore();
+	Object.assign(env, { cloudEnabled: true, status: "authenticated", lidOn: false, hostId: undefined, memory: 90, requests: [] });
+	api.GET.mockReset();
+	api.GET.mockImplementation(async (path: string) => {
+		if (path === "/api/v1/projects/{id}") return { data: { status: "ok", project: { repo: "https://github.com/acme/api" } } };
+		if (path === "/api/v1/desktop/cloud-suggestions/requests") return { data: { requests: env.requests }, response: { status: 200 } };
+		return { data: undefined, response: { status: 404 } };
+	});
+	api.POST.mockClear();
+	api.PUT.mockClear();
+	capture.mockClear();
+	useUiStore.setState({ moveSessionTarget: null });
+});
+
+function lastReport() {
+	const calls = api.PUT.mock.calls as unknown as [string, { body: { sessions: { sessionId: string; wouldShow: boolean; blockedBy?: string }[]; signals: Record<string, unknown>; config: Record<string, unknown> } }][];
+	return calls.at(-1)?.[1].body;
+}
+
+describe("CloudSuggestionsHost", () => {
+	it("suggests running a strained orchestrator's new workers in cloud, with the server's threshold", async () => {
+		renderWithApp(<CloudSuggestionsHost />, [orchestrator, ...workers]);
+		await waitFor(() => expect(useCloudSuggestionsStore.getState().visible.map((s) => s.ruleId)).toEqual(["plan_workers_strain"]));
+		expect(useCloudSuggestionsStore.getState().visible[0]).toMatchObject({ subjectSessionId: "o1", targetSessionIds: ["w1", "w2", "w3"], reason: { memoryUsedPct: 90 } });
+		expect(useCloudSuggestionsStore.getState().signals.config?.workersMin).toBe(3);
+	});
+
+	it("reports its state for ao cloud advise", async () => {
+		renderWithApp(<CloudSuggestionsHost />, [orchestrator, ...workers]);
+		await waitFor(() => expect(lastReport()?.sessions.find((s) => s.sessionId === "o1")).toEqual(expect.objectContaining({ wouldShow: true })));
+		expect(lastReport()?.signals).toMatchObject({ memoryUsedPct: 90, strained: true, strainMemory: true, runningLocalSessions: 3, signedIn: true });
+		expect(lastReport()?.config).toMatchObject({ workersMin: 3, userEnabled: true });
+	});
+
+	it("answers advise for an orchestrator before it starts any worker", async () => {
+		renderWithApp(<CloudSuggestionsHost />, [orchestrator]);
+		await waitFor(() => expect(lastReport()?.sessions).toEqual([{ sessionId: "o1", wouldShow: true }]));
+		expect(useCloudSuggestionsStore.getState().visible).toEqual([]);
+	});
+
+	it("reports a project without a GitHub remote", async () => {
+		api.GET.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/projects/{id}") return { data: { status: "ok", project: { repo: "https://gitlab.com/acme/api" } } };
+			return { data: { requests: [] }, response: { status: 200 } };
+		});
+		renderWithApp(<CloudSuggestionsHost />, [orchestrator, ...workers]);
+		await waitFor(() => expect(lastReport()?.sessions.find((s) => s.sessionId === "o1")).toEqual({ sessionId: "o1", wouldShow: false, blockedBy: "no_github_remote" }));
+		expect(useCloudSuggestionsStore.getState().visible).toEqual([]);
+	});
+
+	it("shows nothing and says why when the user turned suggestions off", async () => {
+		useCloudSuggestionsStore.getState().setUserEnabled(false);
+		env.requests = [{ id: "r1", sessionId: "o1", reason: "3 workers", workers: 3, requestedAt: new Date(now).toISOString() }];
+		renderWithApp(<CloudSuggestionsHost />, [orchestrator, ...workers]);
+		await waitFor(() => expect(api.POST).toHaveBeenCalledWith("/api/v1/desktop/cloud-suggestions/requests/{requestId}/outcome", { params: { path: { requestId: "r1" } }, body: { outcome: "blocked", blockedBy: "user_switch_off" } }));
+		expect(useCloudSuggestionsStore.getState().visible).toEqual([]);
+		expect(useCloudSuggestionsStore.getState().history.handledRequests).toEqual(["r1"]);
+		expect(lastReport()?.sessions.find((s) => s.sessionId === "o1")).toMatchObject({ wouldShow: false, blockedBy: "user_switch_off" });
+	});
+
+	it("shows nothing while a remote host is in view", async () => {
+		env.hostId = "host-2";
+		renderWithApp(<CloudSuggestionsHost />, [orchestrator, ...workers]);
+		await waitFor(() => expect(api.PUT).toHaveBeenCalled());
+		expect(useCloudSuggestionsStore.getState().visible).toEqual([]);
+	});
+
+	it("records the suggestion accepted once its session shows as moved", async () => {
+		const { client } = renderWithApp(<CloudSuggestionsHost />, [orchestrator, ...workers]);
+		await waitFor(() => expect(useCloudSuggestionsStore.getState().visible).toHaveLength(1));
+		const suggestion = useCloudSuggestionsStore.getState().visible[0];
+		act(() => {
+			useCloudSuggestionsStore.getState().markShown(suggestion, now);
+			useCloudSuggestionsStore.getState().setPendingMove({ key: "plan_workers_strain:o1:", suggestion, surface: "orchestrator_chat", sessionIds: ["w1"], startedAt: Date.now() });
+		});
+		const moved: WorkspaceSummary[] = [{ id: "p1", name: "api", path: "/w", sessions: [orchestrator, { ...workers[0], movedTo: { orgId: "org-1", sessionId: "c1" } } as WorkspaceSession, workers[1], workers[2]] }];
+		act(() => client.setQueryData(workspaceQueryKey, moved));
+		await waitFor(() => expect(capture).toHaveBeenCalledWith("ao.renderer.cloud_suggestion_accepted", expect.objectContaining({ rule: "plan_workers_strain", result: "moved" })));
+		expect(useCloudSuggestionsStore.getState().pendingMove).toBeUndefined();
+		expect(useCloudSuggestionsStore.getState().history.open).toEqual({});
+	});
+
+	it("continues into the move once a sign-in started from a suggestion lands", async () => {
+		env.status = "unauthenticated";
+		const { rerender } = renderWithApp(<CloudSuggestionsHost />, [orchestrator, ...workers]);
+		act(() => useCloudSuggestionsStore.getState().setSigningIn({ key: "header:w1", surface: "session_header", startedAt: Date.now(), sessionIds: ["w1"] }));
+		expect(useUiStore.getState().moveSessionTarget).toBeNull();
+		env.status = "authenticated";
+		rerender(<CloudSuggestionsHost />);
+		await waitFor(() => expect(useUiStore.getState().moveSessionTarget?.id).toBe("w1"));
+		expect(useCloudSuggestionsStore.getState().signingIn).toBeUndefined();
+	});
+});

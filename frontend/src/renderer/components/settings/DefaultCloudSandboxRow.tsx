@@ -9,6 +9,7 @@ import { cn } from "../../lib/utils";
 import { SettingsOptionMenu, type SettingsOption } from "./SettingsOptionMenu";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
+import { CloudSuggestionsSettingRow } from "../cloud-suggestions/CloudSuggestionsSettingRow";
 
 /**
  * Where the org's cloud sessions run when a project does not pick a provider,
@@ -26,10 +27,11 @@ export function DefaultCloudSandboxRow() {
 }
 
 /**
- * The row in its own Cloud section of General settings, for every signed-in
- * cloud user (not only Developer Mode), so admins can reach the choice. It
- * appears only when the org has a provider to choose: an org on a single
- * provider (a Coder customer, say) sees no new section, heading included.
+ * The Cloud section of General settings, whenever Cloud is on: the switch for
+ * cloud suggestions, and for every signed-in cloud user (not only Developer
+ * Mode) the org's default sandbox, so admins can reach the choice. The
+ * sandbox row appears only when the org has a provider to choose: an org on a
+ * single provider (a Coder customer, say) sees the switch alone.
  */
 export function DefaultCloudSandboxSection() {
 	const { cloudEnabled } = useCloudGate();
@@ -40,10 +42,10 @@ export function DefaultCloudSandboxSection() {
 function DefaultCloudSandboxSectionInner() {
 	const { t } = useTranslation();
 	const offering = useCloudOffering();
-	if (!offering.offersProviderChoice || !offering.org?.id) return null;
 	return (
 		<SettingsSection title={t("settings.cloud")} sectionId="cloudSandbox" grouped>
-			<DefaultCloudSandboxRowInner />
+			{offering.offersProviderChoice && offering.org?.id ? <DefaultCloudSandboxRowInner /> : null}
+			<CloudSuggestionsSettingRow />
 		</SettingsSection>
 	);
 }
