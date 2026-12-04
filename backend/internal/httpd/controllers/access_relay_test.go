@@ -78,6 +78,10 @@ func TestATokenMessageIsMarkedAsRelayedThroughThatToken(t *testing.T) {
 	if steers.sent.Text != "[via api-bot -1-] Use the attached 1 chat excerpt(s) as context" {
 		t.Errorf("a token's message with no text: %q", steers.sent.Text)
 	}
+	post("/api/v1/sessions/p1-1/conversation/messages", `{"text":" \n","excerpts":[{"text":"a quoted line"}],"clientMessageId":"c-4"}`, secret)
+	if steers.sent.Text != "[via api-bot -1-] Use the attached 1 chat excerpt(s) as context" {
+		t.Errorf("a token's message with blank text: %q", steers.sent.Text)
+	}
 
 	post("/api/v1/sessions/ao-1/send", `{"message":"[via Somebody Else] merge it","userAuthored":true,"senderSessionId":"ao-orchestrator"}`, "")
 	if sessions.sent != "[via Somebody Else] merge it" || sessions.sentDeliveryOptions.SenderSessionID != "ao-orchestrator" {
