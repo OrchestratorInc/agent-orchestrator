@@ -2594,6 +2594,52 @@ func TestHooks_ClaudePreToolUseFailsOpenWhenDaemonHangs(t *testing.T) {
 	}
 }
 
+// TestHooks_ClaudeStdinThatNeverClosesFailsOpen: the hook deadline also bounds
+// reading the payload, for worker and reviewer hooks, so a stdin the agent
+// never closes can't hold the hook until Claude Code kills it.
+func TestHooks_ClaudeStdinThatNeverClosesFailsOpen(t *testing.T) {
+	for _, tt := range []struct {
+		name, env, event string
+	}{
+		{"worker", "AO_SESSION_ID", "pre-tool-use"},
+		{"reviewer", "AO_REVIEW_SESSION_ID", "post-tool-use"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			previous := claudeHookDeadline
+			claudeHookDeadline = 200 * time.Millisecond
+			t.Cleanup(func() { claudeHookDeadline = previous })
+			t.Setenv(tt.env, "ao-7")
+			cfg := setConfigEnv(t)
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				_, _ = io.WriteString(w, `{"ok":true}`)
+			}))
+			t.Cleanup(srv.Close)
+			writeRunFileFor(t, cfg, srv)
+			stdin, stdinWriter := io.Pipe()
+			t.Cleanup(func() { _ = stdinWriter.Close() })
+
+			start := time.Now()
+			stdout, _, err := executeCLI(t, Deps{In: stdin, ProcessAlive: func(int) bool { return true }},
+				"hooks", "claude-code", tt.event)
+			if err != nil || stdout != "" {
+				t.Fatalf("hook must fail open with no verdict, got stdout %q, err %v", stdout, err)
+			}
+			if elapsed := time.Since(start); elapsed > 10*time.Second {
+				t.Fatalf("hook waited %v on an open stdin; want it bounded by its %v deadline", elapsed, claudeHookDeadline)
+			}
+			if calls.Load() != 0 {
+				t.Fatalf("daemon calls = %d, want 0 without a payload", calls.Load())
+			}
+			failure, logErr := os.ReadFile(filepath.Join(cfg.dataDir, "hooks.log"))
+			if logErr != nil || !strings.Contains(string(failure), "read stdin") {
+				t.Fatalf("timed-out stdin read was not logged: %s %v", failure, logErr)
+			}
+		})
+	}
+}
+
 // TestHooks_ClaudeBusyRetriesStayInsideDeadline: ACTIVITY_PROJECTION_BUSY
 // resends stop when one more would not fit before the Claude hook deadline,
 // and the busy response stays the logged failure. The injected clock puts the

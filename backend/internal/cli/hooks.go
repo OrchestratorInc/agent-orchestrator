@@ -920,12 +920,15 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 	var payload []byte
 	if hookReadsStdin(agent, event) {
 		var err error
-		payload, err = io.ReadAll(c.deps.In)
+		payload, err = c.readHookPayload(ctx)
 		if err != nil {
 			// Surface read errors for parity with the daemon-error path, but keep
 			// the empty payload and exit 0: a failed hook must not break the
 			// agent. The deriver tolerates an empty payload.
 			c.reportHookFailure(agent, event, sessionID, fmt.Errorf("read stdin: %w", err))
+			if ctx.Err() != nil {
+				return nil
+			}
 		}
 	}
 	if agent == string(domain.HarnessOpenInterpreter) && !openinterpreter.IsRootHook(payload) {
@@ -1173,9 +1176,12 @@ func (c *commandContext) runReviewHook(ctx context.Context, agent, event, review
 	var payload []byte
 	if hookReadsStdin(agent, event) {
 		var err error
-		payload, err = io.ReadAll(c.deps.In)
+		payload, err = c.readHookPayload(ctx)
 		if err != nil {
 			c.reportHookFailure(agent, event, reviewSessionID, fmt.Errorf("read stdin: %w", err))
+			if ctx.Err() != nil {
+				return nil
+			}
 		}
 	}
 	if domain.AgentHarness(agent) == domain.HarnessClaudeCode && event == "permission-request" {
@@ -1208,6 +1214,30 @@ func (c *commandContext) runReviewHook(ctx context.Context, agent, event, review
 		c.reportHookFailure(agent, event, reviewSessionID, err)
 	}
 	return nil
+}
+
+// readHookPayload reads the hook's stdin to EOF. Under a hook deadline it stops
+// waiting when the deadline expires, so a stdin the agent never closes cannot
+// outlast it. The abandoned read ends when the hook process exits.
+func (c *commandContext) readHookPayload(ctx context.Context) ([]byte, error) {
+	if _, ok := ctx.Deadline(); !ok {
+		return io.ReadAll(c.deps.In)
+	}
+	type result struct {
+		payload []byte
+		err     error
+	}
+	done := make(chan result, 1)
+	go func() {
+		payload, err := io.ReadAll(c.deps.In)
+		done <- result{payload, err}
+	}()
+	select {
+	case r := <-done:
+		return r.payload, r.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // Aider's notification callback is synchronous and inherits the interactive
