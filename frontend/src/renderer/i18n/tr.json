@@ -833,7 +833,7 @@
 	"command.searching": "Aranıyor…",
 	"command.scopeFiles": "{{session}} oturumundaki dosyalar",
 	"command.scopeChats": "Tüm sohbetler",
-	"command.searchEverywherePlaceholder": "Oturum, dosya, sohbet ve komut arayın",
+	"command.searchEverywherePlaceholder": "Oturum, sohbet ve komut arayın",
 	"command.goToFile": "Dosyaya gidin",
 	"command.navigate": "Gezinin",
 	"command.back": "Geri",
