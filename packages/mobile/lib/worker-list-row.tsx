@@ -485,7 +485,7 @@ function RowPeople({ sessionId, styles }: { sessionId: string; styles: ReturnTyp
 	const working = sharedWorkingLabel(participants, me);
 	return (
 		<View style={styles.people}>
-			{working ? <Text testID="worker-shared-working" style={[styles.meta, styles.working, styles.shrink]} numberOfLines={1}>{working}</Text> : null}
+			{working ? <Text testID="worker-shared-working" style={[styles.meta, styles.working]} numberOfLines={1}>{working}</Text> : null}
 			<SessionPeopleStack people={participants} me={me} size={16} />
 		</View>
 	);
@@ -567,9 +567,11 @@ const makeStyles = (t: Theme) =>
 		shrink: { flexShrink: 1 },
 		pill: { flexDirection: "row", alignItems: "center", gap: 3, flexShrink: 0, height: 20, paddingHorizontal: 7, borderRadius: 10 },
 		// Quiet, as the desktop's muted pill: it shrinks before the project does.
-		accessTag: { backgroundColor: t.bgElevated, flexShrink: 1, minWidth: 0 },
-		people: { flexDirection: "row", alignItems: "center", gap: space.xs, flexShrink: 1, minWidth: 0 },
-		working: { color: t.orange },
+		// Gives up its room before "{name} working" beside it does: who is writing matters more.
+		accessTag: { backgroundColor: t.bgElevated, flexShrink: 4, minWidth: 0 },
+		// Kept whole, up to a cap a long name truncates at: the project and access tag take the squeeze.
+		people: { flexDirection: "row", alignItems: "center", gap: space.xs, flexShrink: 0 },
+		working: { color: t.orange, flexShrink: 1, maxWidth: 160 },
 		accessTagText: { color: t.textTertiary, flexShrink: 1 },
 		pillText: { fontFamily: "DMSans_500Medium", fontSize: 12, lineHeight: 15, fontWeight: "500", fontVariant: ["tabular-nums"] },
 		// A row whose machine can't be reached shows the last thing heard, so it

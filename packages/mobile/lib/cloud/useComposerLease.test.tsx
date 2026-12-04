@@ -96,3 +96,17 @@ it("follows the live state when someone else takes the lease over", async () => 
 	expect(lease).toMatchObject({ holding: false, locked: true, remoteDraft: { text: "mine now", cursor: 8 } });
 	expect(lease.epoch).toBeUndefined();
 });
+
+it("keeps the lease through a send, whose field clears before the message is out", async () => {
+	const client = composerClient();
+	act(() => { renderer = create(<Probe client={client} state={live({ holder: { userId: ME, name: "Me" }, epoch: 9 })} />); });
+	act(() => lease.beginSend());
+	act(() => lease.noteDraft("", 0));
+	await flush();
+	expect(client.releaseComposer).not.toHaveBeenCalled();
+	// Typing again ends the send; clearing then is letting go.
+	act(() => lease.noteDraft("more", 4));
+	act(() => lease.noteDraft("", 0));
+	await flush();
+	expect(client.releaseComposer).toHaveBeenCalledWith("o", "s", 9);
+});

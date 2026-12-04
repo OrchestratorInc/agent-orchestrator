@@ -41,18 +41,21 @@ export function ConversationTitle({
 	subtitle,
 	harness,
 	state,
+	trailingWidth = 0,
 }: {
 	title: string;
 	subtitle: string;
 	harness?: string | null;
 	state?: string;
+	/** Room another item in the bar takes beside the actions menu (a shared session's people). */
+	trailingWidth?: number;
 }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	// Sized to the window, not fixed: a set width wider than the space between
 	// the bar's buttons ran the title under the actions menu.
 	const { width: windowWidth } = useWindowDimensions();
-	const maxWidth = Math.min(MAX_TITLE_WIDTH, windowWidth - BAR_CHROME);
+	const maxWidth = Math.min(MAX_TITLE_WIDTH, windowWidth - BAR_CHROME - trailingWidth);
 	const stateColor = state === "busy" ? t.orange : state === "ready" ? t.green : state === "stopped" ? t.red : t.amber;
 	const stateLabel = state ? conversationStateLabel(state) : undefined;
 
