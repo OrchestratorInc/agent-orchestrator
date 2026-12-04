@@ -69,8 +69,15 @@ func shellSegments(command string) [][]string {
 	}
 	var quote rune
 	escaped := false
+	comment := false
 	for _, r := range command {
 		switch {
+		case comment:
+			// A comment runs to the end of its line; nothing in it runs.
+			if r == '\n' {
+				comment = false
+				endSegment()
+			}
 		case escaped:
 			word.WriteRune(r)
 			inWord = true
@@ -83,6 +90,8 @@ func shellSegments(command string) [][]string {
 			} else {
 				word.WriteRune(r)
 			}
+		case r == '#' && !inWord:
+			comment = true
 		case r == '\'' || r == '"':
 			quote = r
 			inWord = true
