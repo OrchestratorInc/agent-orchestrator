@@ -1578,6 +1578,11 @@ export function buildPostHogConfig(distinctId: string, identified = false): Post
 			recordHeaders: false,
 			recordBody: false,
 			recordCrossOriginIframes: false,
+			// Canvas frames are pixels, so text masking cannot reach them, and the
+			// terminal, PDF previews, device mirror and pairing QR codes all draw
+			// into canvases. The SDK lets a PostHog project setting turn canvas
+			// recording on unless the client pins it, so pin it off here.
+			captureCanvas: { recordCanvas: false },
 			maskCapturedNetworkRequestFn: (request) => {
 				if (request.name) {
 					request.name = sanitizeReplayRequestName(request.name);

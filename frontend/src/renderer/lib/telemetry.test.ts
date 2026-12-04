@@ -344,7 +344,23 @@ describe("telemetry sanitizers", () => {
 			recordHeaders: false,
 			recordBody: false,
 			recordCrossOriginIframes: false,
+			captureCanvas: { recordCanvas: false },
 		});
+	});
+
+	it("never sends the value of a changed input through autocapture", () => {
+		const input = document.createElement("input");
+		input.value = "private-typed-value";
+		input.setAttribute("value", "private-attribute-value");
+		const config = buildPostHogConfig("ins_test");
+		const { props } = autocapturePropertiesForElement(input, {
+			e: new Event("change"),
+			maskAllElementAttributes: config.mask_all_element_attributes!,
+			maskAllText: config.mask_all_text!,
+			elementsChainAsString: true, disableCaptureUrlHashes: true,
+		});
+		const send = config.before_send as (event: unknown) => unknown;
+		expect(JSON.stringify(send({ event: "$autocapture", properties: props }))).not.toContain("private-");
 	});
 
 	it.each(["new_task", "start_task", "open_orchestrator", "open_worker_session", "open_pr", "open_artifact"])("keeps the fixed %s action readable while masking UI content", (action) => {
