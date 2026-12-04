@@ -1,7 +1,7 @@
-import { hashKey, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { branchTopic, limitBoardPullRequests } from "@aoagents/product-ui";
 import { useReducedMotion } from "motion/react";
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	CheckWaves,
@@ -19,26 +19,21 @@ import {
 	Settings2,
 } from "@/components/app-icons";
 import { useCloudCp } from "../hooks/useCloudCp";
-import { conversationModelsQueryKey, conversationQueryKey } from "../hooks/useConversation";
 import {
 	isChangedWorkspaceFile,
 	sessionWorkspaceFilesQueryOptions,
 	type WorkspaceFilesResponse,
 } from "../hooks/useSessionWorkspaceFiles";
-import { agentModelDisplayLabel } from "../lib/agent-model-choices";
-import { agentLabel } from "../lib/agent-options";
 import type { ArtifactRow } from "../lib/artifacts";
 import { aoBridge } from "../lib/bridge";
 import { prDisplayTitle, prQuickStatus, prReviewers, samePRUrl, type PRQuickStatus } from "../lib/pr-display";
 import { useSessionScmSummary } from "../hooks/useSessionScmSummary";
 import { openPR as openPRInSession } from "../lib/pr-tabs";
-import { claudeModelName } from "../lib/cloud-model-catalog";
 import { sessionUiKey } from "../lib/hosts";
 import { isMacPlatform } from "../lib/platform";
 import { sessionBranchPresentation } from "../lib/session-branch";
 import { cn } from "../lib/utils";
 import { useUiStore, type InspectorView } from "../stores/ui-store";
-import { answeringModel, type ChatModel, type ConversationSnapshot } from "../types/conversation";
 import {
 	sessionDeliverables,
 	sessionWorkspaceReady,
@@ -48,7 +43,6 @@ import {
 	type SessionArtifact,
 	type WorkspaceSession,
 } from "../types/workspace";
-import { AgentAvatar } from "./AgentAvatar";
 import { PRAvatar } from "./PRComments";
 import { ArtifactThumbnail } from "./ArtifactThumbnail";
 import { SubagentIcon } from "./icons";
@@ -56,7 +50,6 @@ import { MenuKitContext, dropdownMenuKit } from "./menu-model";
 import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMenuItems";
 import { INSPECTOR_SPRING_MS } from "./SessionInspectorRail";
 import { BOARD_ARTIFACT_EXPANDED_LIMIT, BOARD_ARTIFACT_LIMIT } from "./SessionsBoardAdapters";
-import { formatEffortLabel } from "./settings/EffortPicker";
 import { Button } from "./ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
@@ -140,28 +133,9 @@ function useSessionDiffStats(session: WorkspaceSession, orchestrator: boolean, h
 	};
 }
 
-const EMPTY_CHAT_MODELS: ChatModel[] = [];
-
-/**
- * Subscribe reactively to a TanStack Query cache entry without creating a
- * QueryObserver (safe for keys owned by `useInfiniteQuery`).
- */
-function useCachedQueryData<T>(queryKey: readonly unknown[]): T | undefined {
-	const queryClient = useQueryClient();
-	const keyHash = hashKey(queryKey);
-	const subscribe = useCallback(
-		(onStoreChange: () => void) =>
-			queryClient.getQueryCache().subscribe((event) => {
-				if (event.query.queryHash === keyHash) onStoreChange();
-			}),
-		[keyHash, queryClient],
-	);
-	return useSyncExternalStore(subscribe, () => queryClient.getQueryData<T>(queryKey));
-}
-
 /**
  * Compact floating quick-details card for a session: project & branch header +
- * `...` menu, `Changes +X -Y`, separate status and agent/model rows, PR row,
+ * `...` menu, `Changes +X -Y`, PR rows,
  * artifact thumbnail previews, and quick Inspector links.
  */
 export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
@@ -185,24 +159,6 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	const artifactsUnseen = useUiStore((state) => Boolean(state.inspectorSessions[uiSessionId]?.artifactsUnseen));
 
 	const diff = useSessionDiffStats(session, orchestrator, hostId);
-	const snapshot = useCachedQueryData<InfiniteData<ConversationSnapshot>>(conversationQueryKey(session.id, hostId))?.pages[0];
-	const cachedModels = useCachedQueryData<ChatModel[]>(conversationModelsQueryKey(session.id, hostId)) ?? EMPTY_CHAT_MODELS;
-	const rawModel = snapshot?.settings ? answeringModel(snapshot) : snapshot?.modelReroute?.toModel;
-	const strippedModel = rawModel ? rawModel.slice(rawModel.lastIndexOf("/") + 1).replace(/\[.*$/, "") : undefined;
-	const matchedModel = strippedModel
-		? cachedModels.find((entry) => entry.id === rawModel || entry.id === strippedModel)
-		: undefined;
-	const modelLabel = strippedModel
-		? agentModelDisplayLabel(
-			session.provider,
-			matchedModel?.displayName ?? claudeModelName(strippedModel) ?? strippedModel,
-		)
-		: undefined;
-	const rawEffort = snapshot?.settings?.reasoningEffort || matchedModel?.defaultEffort;
-	const effortLabel = rawEffort ? formatEffortLabel(rawEffort, t) : undefined;
-
-	const providerName = agentLabel(session.provider);
-
 	const { branch } = sessionBranchPresentation(session);
 	const showBranch = !orchestrator && Boolean(branch);
 	const prs = sortedPRs(session);
@@ -334,30 +290,6 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 					)}
 				</button>
 			) : null}
-
-			{/* Divider */}
-			<div className="mx-2 my-1.5 border-t border-border" data-quick-details-divider="" />
-
-			{/* Session details: agent/model row */}
-			<div
-				className="flex min-w-0 items-center justify-between gap-2 px-2 py-1.5 text-sm text-foreground"
-				data-quick-details-static-row=""
-				data-testid="quick-details-agent-row"
-				title={[providerName, modelLabel ?? rawModel, effortLabel].filter(Boolean).join(" · ")}
-			>
-				<span className="inline-flex min-w-0 items-center gap-2">
-					<span className="inline-flex size-icon-sm shrink-0 items-center justify-center">
-						<AgentAvatar className="size-3.5 shrink-0" decorative provider={session.provider} />
-					</span>
-					<span className="truncate">{providerName}</span>
-				</span>
-				{modelLabel || effortLabel ? (
-					<span className="inline-flex min-w-0 shrink items-baseline gap-1 text-xs" data-testid="quick-details-agent">
-						{modelLabel ? <span className="truncate text-muted-foreground">{modelLabel}</span> : null}
-						{effortLabel ? <span className="shrink-0 text-passive">{effortLabel}</span> : null}
-					</span>
-				) : null}
-			</div>
 
 			{/* Pull Requests */}
 			{prs.length > 0 ? (
