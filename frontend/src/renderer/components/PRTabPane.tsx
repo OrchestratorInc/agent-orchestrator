@@ -32,11 +32,22 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
  * that its tab would only have the session's bare PR facts.
  */
 export function useSessionPR(session: WorkspaceSession | undefined, url: string, hostId?: string): SessionPRSummary | undefined {
+	return useSessionPRRead(session, url, hostId).pr;
+}
+
+/**
+ * The session's PR with this URL, and whether its summary read has settled:
+ * answered, failed, or unable to start (a Cloud read with no control plane
+ * URL). A Cloud row that is still the session's own facts once it settled
+ * will not be filled in by this read, so it isn't shown as loading.
+ */
+function useSessionPRRead(session: WorkspaceSession | undefined, url: string, hostId?: string): { pr?: SessionPRSummary; readSettled: boolean } {
 	const query = useSessionScmSummary(session?.id, Boolean(session), session?.cloud?.orgId, session?.cloud ? session.autoInjectCI === true : false, hostId);
-	if (!session) return undefined;
+	const readSettled = query.fetchStatus === "idle";
+	if (!session) return { readSettled };
 	// The summary keeps its provider's spelling of the URL, which a tab opened
 	// from elsewhere may not share (issues/N, a query or fragment).
-	return sessionPRDisplaySummaries(session, query.data?.prs).find((pr) => samePRUrl(pr.url, url));
+	return { pr: sessionPRDisplaySummaries(session, query.data?.prs).find((pr) => samePRUrl(pr.url, url)), readSettled };
 }
 
 /** A PR's tab in the session's tab strip, beside its chat and files. */
@@ -148,22 +159,25 @@ function cloudCheckList(pr: SessionPRSummary): { checks: SessionPRSummary["ci"][
 }
 
 /**
- * A Cloud PR with no check listed: none ran, or (from an older control plane)
- * none failed, so it says the state the control plane read. "Unavailable" only
- * after a read that came back incomplete; never read yet is still loading.
+ * A Cloud PR with no check listed. Read with every check listed, it has none
+ * (GitHub calls an empty rollup unknown, so CI state doesn't matter); from an
+ * older control plane, which lists only failing ones, it says the CI state it
+ * read. "Checks unavailable" after a read that came back incomplete. Not read
+ * yet: loading while the read is on its way, unavailable once it settled
+ * without this PR (failed, or the control plane didn't list it).
  */
-function CloudChecksEmpty({ pr }: { pr: SessionPRSummary }) {
+function CloudChecksEmpty({ pr, readSettled }: { pr: SessionPRSummary; readSettled: boolean }) {
 	const { t } = useTranslation();
 	if ((pr.mergeability.reasons ?? []).includes("github_checks_unavailable")) {
 		return <span className={sideRowClass} title={t("pr.merge.checksUnavailableDetail")}><CircleAlert aria-hidden="true" className={cn(markClass, "text-warning")} />{t("pr.card.checksUnavailable")}</span>;
 	}
-	// Not read from the control plane yet: the session's facts don't list checks.
-	if (pr.ci.state === "unknown" || !cloudPRRead(pr)) return <SideLoading />;
+	if (!cloudPRRead(pr)) return readSettled ? <SideEmpty>{t(prDetailsStatusMessage.unavailable)}</SideEmpty> : <SideLoading />;
 	if (pr.checksListed === true) return <SideEmpty>{t("pr.tab.noChecks")}</SideEmpty>;
-	const state: Record<Exclude<SessionPRSummary["ci"]["state"], "unknown">, { glyph: PRCheckState; label: "pr.card.checksPassing" | "pr.card.checksPending" | "pr.card.checksFailing" }> = {
+	const state: Record<SessionPRSummary["ci"]["state"], { glyph: PRCheckState; label: "pr.card.checksPassing" | "pr.card.checksPending" | "pr.card.checksFailing" | "pr.card.checksUnknown" }> = {
 		passing: { glyph: "passed", label: "pr.card.checksPassing" },
 		pending: { glyph: "running", label: "pr.card.checksPending" },
 		failing: { glyph: "failed", label: "pr.card.checksFailing" },
+		unknown: { glyph: "skipped", label: "pr.card.checksUnknown" },
 	};
 	const shown = state[pr.ci.state];
 	return <span className={sideRowClass}><CheckStateGlyph size="sm" state={shown.glyph} />{t(shown.label)}</span>;
@@ -178,7 +192,15 @@ function CloudChecksEmpty({ pr }: { pr: SessionPRSummary }) {
  * column of a wide tab, and a stacked block under the title of a narrow one
  * (with the inspector open beside it).
  */
-function PRTabSide({ detailsFailed, hostId, pr, session, sidebar = false }: { detailsFailed: boolean; hostId?: string; pr: SessionPRSummary; session: WorkspaceSession; sidebar?: boolean }) {
+function PRTabSide({ detailsFailed, hostId, pr, readSettled = true, session, sidebar = false }: {
+	detailsFailed: boolean;
+	hostId?: string;
+	pr: SessionPRSummary;
+	/** The session's PR summary read is no longer on its way (see useSessionPRRead). */
+	readSettled?: boolean;
+	session: WorkspaceSession;
+	sidebar?: boolean;
+}) {
 	const { t } = useTranslation();
 	const stack = usePRStack(pr, hostId, !session.cloud).data;
 	const stackSection = usePRStackSection(pr, session, stack);
@@ -187,7 +209,7 @@ function PRTabSide({ detailsFailed, hostId, pr, session, sidebar = false }: { de
 	const loaded = session.cloud ? cloudPRRead(pr) : Boolean(pr.detailsObservedAt);
 	// Local details that are not coming say so; only a read still on its way is a
 	// shape. A Cloud PR is still being read from the control plane until it is loaded.
-	const detailsStatus = session.cloud ? "pending" : prDetailsStatus(pr, { cloud: false, failed: detailsFailed });
+	const detailsStatus = session.cloud ? (readSettled ? "unavailable" : "pending") : prDetailsStatus(pr, { cloud: false, failed: detailsFailed });
 	const notLoaded = (status: PRDetailsStatus | undefined) =>
 		status === "pending" || status === undefined ? <SideLoading /> : <SideEmpty>{t(prDetailsStatusMessage[status])}</SideEmpty>;
 	const reviewers = prReviewers(pr);
@@ -259,7 +281,7 @@ function PRTabSide({ detailsFailed, hostId, pr, session, sidebar = false }: { de
 							</li>
 						) : null}
 					</ul>
-				) : cloudChecks ? <CloudChecksEmpty pr={pr} /> : loaded ? <SideEmpty>{t("pr.tab.noChecks")}</SideEmpty> : notLoaded(detailsStatus)}
+				) : cloudChecks ? <CloudChecksEmpty pr={pr} readSettled={readSettled} /> : loaded ? <SideEmpty>{t("pr.tab.noChecks")}</SideEmpty> : notLoaded(detailsStatus)}
 			</SideGroup>
 			{merge ? (
 				<SideGroup>
@@ -319,7 +341,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 	const { t } = useTranslation();
 	const sidebar = variant === "sidebar";
 	useTelemetrySurface("pr_tab", active);
-	const pr = useSessionPR(session, url, hostId);
+	const { pr, readSettled } = useSessionPRRead(session, url, hostId);
 	const detailsFailed = usePRDetailsLoad(pr, session.id, hostId, !session.cloud);
 	usePRNoChecksClock([pr]);
 	const [section, setSection] = useState<PRTabSection>(request?.section ?? "summary");
@@ -430,7 +452,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 							) : null}
 						</div>
 					</header>
-					<PRTabSide detailsFailed={detailsFailed} hostId={hostId} pr={pr} session={session} sidebar={sidebar} />
+					<PRTabSide detailsFailed={detailsFailed} hostId={hostId} pr={pr} readSettled={readSettled} session={session} sidebar={sidebar} />
 					{/* AO Cloud doesn't send a PR's description or conversation yet: its view is the card above. */}
 					{session.cloud ? null : <>
 					<div className="sticky top-0 z-10 border-b border-border bg-background" ref={stripRef}>

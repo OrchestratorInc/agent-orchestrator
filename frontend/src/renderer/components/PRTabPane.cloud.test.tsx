@@ -106,6 +106,7 @@ function renderCloudPR(pr: CloudCpPullRequestSummary, session = cloudSession()) 
 }
 
 beforeEach(() => {
+	cloudMock.listSessionPullRequests.mockReset().mockImplementation(() => new Promise(() => {}));
 	cloudMock.mergePullRequest.mockClear();
 	cloudMock.requestPullRequestMerge.mockReset().mockResolvedValue({ mergeRequest: {} });
 	openExternalMock.mockClear();
@@ -234,6 +235,12 @@ describe("a Cloud PR's view", () => {
 			expect(pane.getByText("Checks passing")).toBeInTheDocument();
 			expect(pane.queryByText("No checks reported")).not.toBeInTheDocument();
 		});
+
+		it("says the checks are unknown, rather than loading, when it read no CI state", () => {
+			const pane = renderCloudPR(older({ ci: { state: "unknown", failingChecks: [] } }));
+			expect(pane.getByText("Checks unknown")).toBeInTheDocument();
+			expect(pane.queryByTestId("pr-tab-side-loading")).not.toBeInTheDocument();
+		});
 	});
 
 	it("says checks are unavailable only after a read that came back incomplete", () => {
@@ -244,11 +251,12 @@ describe("a Cloud PR's view", () => {
 		expect(pane.getByText("Checks unavailable")).toBeInTheDocument();
 	});
 
-	it("keeps checks loading while they were never read", () => {
+	// GitHub calls an empty rollup unknown: a PR in a repository with no CI.
+	it("says a PR the control plane read with no checks has none, though its CI state is unknown", () => {
 		const pane = renderCloudPR(cloudPR({ ci: { state: "unknown", failingChecks: [], checks: [] } }));
+		expect(pane.getByText("No checks reported")).toBeInTheDocument();
 		expect(pane.queryByText("Checks unavailable")).not.toBeInTheDocument();
-		expect(pane.queryByText("No checks reported")).not.toBeInTheDocument();
-		expect(pane.getAllByTestId("pr-tab-side-loading").length).toBeGreaterThan(0);
+		expect(pane.queryByTestId("pr-tab-side-loading")).not.toBeInTheDocument();
 	});
 
 	describe("before the control plane's summary arrives", () => {
@@ -266,6 +274,23 @@ describe("a Cloud PR's view", () => {
 			);
 			return within(screen.getByTestId("pr-tab-pane"));
 		};
+
+		it("says the details are unavailable once the read failed, instead of loading for good", async () => {
+			cloudMock.listSessionPullRequests.mockImplementationOnce(async () => { throw new Error("control plane down"); });
+			cloudMock.listSessionPullRequests.mockImplementationOnce(async () => { throw new Error("control plane down"); });
+			const pane = renderFromFacts({ ci: "passing" });
+			// The hook retries once before the read settles as failed.
+			expect(await pane.findAllByText("Couldn't load this PR's details.", undefined, { timeout: 5000 })).toHaveLength(2);
+			expect(pane.queryByTestId("pr-tab-side-loading")).not.toBeInTheDocument();
+			expect(pane.queryByText("No reviewers")).not.toBeInTheDocument();
+		});
+
+		it("says the details are unavailable when the control plane doesn't list the PR", async () => {
+			cloudMock.listSessionPullRequests.mockImplementationOnce(async () => ({ sessionId: "sess-1", pullRequests: [] }));
+			const pane = renderFromFacts({ ci: "passing" });
+			expect(await pane.findAllByText("Couldn't load this PR's details.")).toHaveLength(2);
+			expect(pane.queryByTestId("pr-tab-side-loading")).not.toBeInTheDocument();
+		});
 
 		it("keeps reviewers and checks loading instead of saying there are none", () => {
 			const pane = renderFromFacts({ ci: "passing" });
