@@ -355,8 +355,10 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(titled).toHaveTextContent("Fix sidebar shortcuts");
 		// A conventional-commit prefix comes off the row; the hover keeps the whole title.
 		expect(titled).toHaveAttribute("title", "fix(sidebar): fix sidebar shortcuts #141");
-		// A long title wraps once at most.
-		expect(titled.querySelector("[data-quick-row-label]")).toHaveClass("line-clamp-2");
+		// The title keeps to one line, fading (and sliding on hover) instead of wrapping, and the checks sit on the line under it.
+		expect(titled.querySelector("[data-quick-row-label] .session-title .session-title-track")).toHaveTextContent("Fix sidebar shortcuts");
+		expect(titled.querySelector("[data-quick-row-label]")).not.toHaveClass("line-clamp-2");
+		expect(titled.querySelector('[data-quick-row-meta] [data-checks-state="failed"]')).not.toBeNull();
 		expect(within(titled).getByText("1/3 checks failing")).toHaveClass("sr-only");
 		expect(titled.querySelector('[data-checks-state="failed"]')).toHaveTextContent("1/3");
 		const untitled = rows.find((row) => row.textContent?.includes("#142"))!;

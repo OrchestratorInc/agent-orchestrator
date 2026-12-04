@@ -28,6 +28,7 @@ import type { ArtifactRow } from "../lib/artifacts";
 import { aoBridge } from "../lib/bridge";
 import { prDisplayTitle, prQuickStatus, prReviewers, samePRUrl, type PRQuickStatus } from "../lib/pr-display";
 import { useSessionScmSummary } from "../hooks/useSessionScmSummary";
+import { useTitleMarquee } from "../hooks/useTitleMarquee";
 import { openPR as openPRInSession } from "../lib/pr-tabs";
 import { sessionUiKey } from "../lib/hosts";
 import { isMacPlatform } from "../lib/platform";
@@ -315,15 +316,11 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 									key={pr.url || pr.number}
 									label={title || number}
 									labelDetail={title ? number : undefined}
-									meta={reviewers.length > 0 ? (
-										<span className="inline-flex items-center gap-2">
-											<QuickReviewers reviewers={reviewers} />
-											{checksMeta}
-										</span>
-									) : checksMeta}
+									meta={checksMeta}
 									metaClassName={status.className}
+									metaEnd={reviewers.length > 0 ? <QuickReviewers reviewers={reviewers} /> : undefined}
+									stacked
 									title={fullTitle ? `${fullTitle} ${number}` : undefined}
-									wrap
 									onClick={(event) => openPR(pr.url, event, summary?.htmlUrl || pr.url)}
 									testId="quick-details-pr-row"
 								/>
@@ -565,14 +562,16 @@ function QuickRow({
 	onClick,
 	testId,
 	title,
-	wrap = false,
+	stacked = false,
+	metaEnd,
 }: {
 	icon: ReactNode;
 	label: string;
 	/** Quieter text after the label, such as a PR's number after its title. */
 	labelDetail?: string;
-	/** Let the label wrap onto a second line (never more) instead of truncating on one. */
-	wrap?: boolean;
+	/** The label alone on one line; the meta, and `metaEnd` at its far end, on a second line under it. */
+	stacked?: boolean;
+	metaEnd?: ReactNode;
 	count?: number;
 	meta?: ReactNode;
 	title?: string;
@@ -582,11 +581,12 @@ function QuickRow({
 	onClick: (event: MouseEvent<HTMLButtonElement>) => void;
 	testId: string;
 }) {
+	const marquee = useTitleMarquee();
 	return (
 		<button
 			className={cn(
 				"group flex w-full min-w-0 cursor-pointer justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
-				wrap ? "items-start" : "items-center",
+				"items-center",
 				muted ? "text-muted-foreground hover:text-foreground" : "text-foreground/85 hover:text-foreground",
 			)}
 			data-muted={muted ? "true" : undefined}
@@ -596,13 +596,19 @@ function QuickRow({
 			title={title}
 			type="button"
 		>
-			{wrap ? (
-				// The icon and the meta sit on the first line; the label and its detail wrap together.
-				<span className="flex min-w-0 items-start gap-2">
-					<span className="flex h-5 shrink-0 items-center">{icon}</span>
-					<span className="line-clamp-2 min-w-0 [overflow-wrap:anywhere]" data-quick-row-label="">
-						{label}
-						{labelDetail ? <span className="text-muted-foreground group-hover:text-foreground/85"> {labelDetail}</span> : null}
+			{stacked ? (
+				<span className="grid w-full min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-0.5">
+					{icon}
+					<span className="flex min-w-0 items-baseline gap-1" data-quick-row-label="">
+						{/* No ellipsis: a title that doesn't fit fades out and, while hovered, slides to its end, as the sidebar's session titles do. */}
+						<span className="session-title min-w-0" ref={marquee.boxRef}>
+							<span className="session-title-track" ref={marquee.textRef}>{label}</span>
+						</span>
+						{labelDetail ? <span className="shrink-0 text-muted-foreground group-hover:text-foreground/85">{labelDetail}</span> : null}
+					</span>
+					<span className="col-span-2 flex min-h-4 min-w-0 items-center justify-between gap-2 text-xs" data-quick-row-meta="">
+						{meta ? <span className={cn("min-w-0", metaClassName ?? "text-passive group-hover:text-muted-foreground")}>{meta}</span> : <span />}
+						{metaEnd}
 					</span>
 				</span>
 			) : (
@@ -612,13 +618,13 @@ function QuickRow({
 					{labelDetail ? <span className="shrink-0 text-passive group-hover:text-muted-foreground">{labelDetail}</span> : null}
 				</span>
 			)}
-			<span className={cn("flex shrink-0 items-center gap-1.5", wrap && "h-5")}>
+			{stacked ? null : <span className="flex shrink-0 items-center gap-1.5">
 				{badge ? <span aria-hidden="true" className="size-1.5 rounded-full bg-primary" /> : null}
 				{meta ? <span className={cn("text-xs", metaClassName ?? "text-passive group-hover:text-muted-foreground")}>{meta}</span> : null}
 				{count !== undefined && count > 0 ? (
 					<span className="font-mono text-xs tabular-nums text-passive group-hover:text-muted-foreground">{count}</span>
 				) : null}
-			</span>
+			</span>}
 		</button>
 	);
 }

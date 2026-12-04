@@ -2262,8 +2262,18 @@ textarea,
    fade and never slides. Scroll runs purely on the GPU compositor (`translate`). */
 @media (prefers-reduced-motion: no-preference) {
 	.group\/session-row[data-marquee-ready]:hover .session-title[data-overflow] .session-title-track,
-	.group\/session-row:has(:focus-visible) .session-title[data-overflow] .session-title-track {
+	.group\/session-row:has(:focus-visible) .session-title[data-overflow] .session-title-track,
+	[data-quick-details-row]:is(:hover, :focus-visible) .session-title[data-overflow] .session-title-track {
 		animation: session-title-scroll var(--marquee-duration) var(--session-title-ease) var(--marquee-delay) infinite alternate both;
+	}
+
+	/* The fade moves with the slide: the left edge fades in once the start has
+	   gone and the right one clears at the end, so the title's last word reads.
+	   Only the hovered or focused row animates, so the per-frame mask is cheap. */
+	.group\/session-row[data-marquee-ready]:hover .session-title[data-overflow],
+	.group\/session-row:has(:focus-visible) .session-title[data-overflow],
+	[data-quick-details-row]:is(:hover, :focus-visible) .session-title[data-overflow] {
+		animation: session-title-fade var(--marquee-duration) var(--session-title-ease) var(--marquee-delay) infinite alternate both;
 	}
 }
 
