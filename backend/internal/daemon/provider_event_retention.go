@@ -9,18 +9,22 @@ import (
 )
 
 const (
-	providerEventRetention     = 7 * 24 * time.Hour
-	providerEventRetentionTick = time.Hour
-	providerEventPruneWindow   = 250
-	storageMaintenancePause    = 50 * time.Millisecond
-	reclaimPagesPerStep        = 256
-	providerEventRewalkPasses  = 24
+	providerEventRetention      = 7 * 24 * time.Hour
+	providerEventRetentionTick  = time.Hour
+	providerEventRetentionDelay = time.Minute
+	providerEventPruneWindow    = 50
+	storageMaintenanceRestRatio = 9
+	reclaimPagesPerStep         = 32
+	providerEventRewalkPasses   = 24
 )
 
 func runProviderEventRetention(ctx context.Context, bootDone <-chan struct{}, store *sqlite.Store, log *slog.Logger) {
 	select {
 	case <-bootDone:
 	case <-ctx.Done():
+		return
+	}
+	if !waitStorageMaintenance(ctx, providerEventRetentionDelay) {
 		return
 	}
 	var cursor int64
@@ -42,7 +46,8 @@ func runProviderEventRetention(ctx context.Context, bootDone <-chan struct{}, st
 
 func pruneProviderEvents(ctx context.Context, store *sqlite.Store, cursor int64, before time.Time, log *slog.Logger) int64 {
 	var deleted int64
-	for pauseStorageMaintenance(ctx) {
+	for {
+		started := time.Now()
 		next, n, err := store.PruneProviderEvents(ctx, cursor, before, providerEventPruneWindow)
 		if err != nil {
 			if ctx.Err() == nil {
@@ -54,6 +59,9 @@ func pruneProviderEvents(ctx context.Context, store *sqlite.Store, cursor int64,
 			break
 		}
 		cursor, deleted = next, deleted+n
+		if !restAfterStorageMaintenance(ctx, started) {
+			break
+		}
 	}
 	if deleted > 0 {
 		log.Info("pruned provider events", "rows", deleted, "through_id", cursor)
@@ -63,7 +71,8 @@ func pruneProviderEvents(ctx context.Context, store *sqlite.Store, cursor int64,
 
 func reclaimFreePages(ctx context.Context, store *sqlite.Store, log *slog.Logger) {
 	free, err := store.FreelistCount(ctx)
-	for err == nil && free >= reclaimPagesPerStep && pauseStorageMaintenance(ctx) {
+	for err == nil && free >= reclaimPagesPerStep {
+		started := time.Now()
 		if err = store.IncrementalVacuum(ctx, reclaimPagesPerStep); err != nil {
 			break
 		}
@@ -72,17 +81,24 @@ func reclaimFreePages(ctx context.Context, store *sqlite.Store, log *slog.Logger
 			break
 		}
 		free = left
+		if !restAfterStorageMaintenance(ctx, started) {
+			break
+		}
 	}
 	if err != nil && ctx.Err() == nil {
 		log.Warn("reclaim free pages failed", "err", err)
 	}
 }
 
-func pauseStorageMaintenance(ctx context.Context) bool {
+func restAfterStorageMaintenance(ctx context.Context, started time.Time) bool {
+	return waitStorageMaintenance(ctx, storageMaintenanceRestRatio*time.Since(started))
+}
+
+func waitStorageMaintenance(ctx context.Context, d time.Duration) bool {
 	select {
 	case <-ctx.Done():
 		return false
-	case <-time.After(storageMaintenancePause):
+	case <-time.After(d):
 		return true
 	}
 }
