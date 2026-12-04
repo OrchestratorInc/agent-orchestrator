@@ -3591,6 +3591,14 @@ html.sidebar-reordering * {
 	bottom: min(calc(0.75rem + var(--composer-float-height, 0px)), calc(100% - 3.5rem));
 }
 
+/* When an in-flow notice sits directly above the composer (UsageLimitNotice,
+   RolledBackNotice, connectorDock, McpServerBanner), reserve room for the
+   floating stack so floating controls never cover that notice's actions. */
+[data-composer-placement="dock"] [data-chat-column="composer"] > :not([data-chat-composer-box]) ~ [data-chat-composer-box],
+[data-composer-placement="dock"] [data-chat-composer-box] > :not([data-chat-composer-stack], .chat-welcome-leaving) ~ [data-chat-composer-stack] {
+	margin-top: var(--composer-float-height, 0px);
+}
+
 /* Background work rides the composer's top edge with an opaque canvas-tinted
    fill so scrolled text never bleeds through, including in translucent mode. */
 .chat-composer-tasks {
