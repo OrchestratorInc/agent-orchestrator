@@ -72,6 +72,7 @@ func newGateFixture(t *testing.T) *gateFixture {
 	r.Get("/api/v1/access/whoami", ok)
 	r.Get("/api/v1/mobile/status", ok)
 	r.Post("/api/v1/sessions/{sessionId}/activity", ok)
+	r.Post("/api/v1/access/check", gate.check)
 	f.router = r
 	return f
 }
@@ -321,6 +322,18 @@ func TestRealRouterGatesTokensAndServesWhoami(t *testing.T) {
 	if w := call(http.MethodGet, "/api/v1/access/tokens", secret); w.Code != 403 {
 		t.Errorf("token list with a token: status %d, want 403", w.Code)
 	}
+	check := httptest.NewRequest(http.MethodPost, "/api/v1/access/check", strings.NewReader(`{"method":"POST","path":"/api/v1/sessions/x/send"}`))
+	check.Header.Set("Authorization", "Bearer "+secret)
+	checked := httptest.NewRecorder()
+	router.ServeHTTP(checked, check)
+	var verdict struct {
+		Action  string
+		Allowed bool
+		Reason  string
+	}
+	if checked.Code != 200 || json.Unmarshal(checked.Body.Bytes(), &verdict) != nil || verdict.Action != "session.send" || verdict.Allowed || verdict.Reason != access.ReasonLevel {
+		t.Errorf("a check with a read token: %d %s", checked.Code, checked.Body)
+	}
 
 	var actions struct {
 		Actions []struct {
@@ -427,5 +440,81 @@ func TestRemoteListenerAcceptsAnAgentTokenAndKeepsItGated(t *testing.T) {
 	}
 	if w := call(http.MethodGet, "/api/v1/access/whoami", "secret12"); w.Code != 200 {
 		t.Errorf("an ended token must not lock out its address: status %d", w.Code)
+	}
+}
+
+type checkVerdict struct {
+	Action, Level, Grant, Reason, Message, Code string
+	Allowed                                     bool
+	Target                                      struct{ Session, Project string }
+}
+
+func (f *gateFixture) check(token, body string) (int, checkVerdict) {
+	f.t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/access/check", strings.NewReader(body))
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	w := httptest.NewRecorder()
+	f.router.ServeHTTP(w, req)
+	var out checkVerdict
+	_ = json.Unmarshal(w.Body.Bytes(), &out)
+	return w.Code, out
+}
+
+func TestCheckSaysWhatTheGateWouldDoAndRunsNothing(t *testing.T) {
+	f := newGateFixture(t)
+	operate := f.token("operator", access.LevelOperate)
+	read := f.token("reader", access.LevelRead)
+	apiOnly := f.token("api-bot", access.LevelOperate, "api")
+	send := func(session string) string {
+		return `{"method":"post","path":"/api/v1/sessions/` + session + `/send","body":{"message":"hi"}}`
+	}
+
+	status, got := f.check(operate, send("api-1"))
+	if status != 200 || !got.Allowed || got.Action != "session.send" || got.Level != access.LevelOperate ||
+		got.Grant != access.LevelOperate || got.Target.Session != "api-1" || got.Target.Project != "api" {
+		t.Errorf("an allowed send: %d %+v", status, got)
+	}
+	status, got = f.check(read, send("api-1"))
+	if status != 200 || got.Allowed || got.Reason != access.ReasonLevel || got.Grant != access.LevelRead ||
+		got.Message != "this grant is read, and session.send needs operate" {
+		t.Errorf("a send above the grant's level: %d %+v", status, got)
+	}
+	status, got = f.check(apiOnly, send("web-1"))
+	if status != 200 || got.Allowed || got.Reason != access.ReasonProject || got.Target.Session != "web-1" || got.Target.Project != "" {
+		t.Errorf("a send outside the grant's projects: %d %+v", status, got)
+	}
+	if status, got = f.check(apiOnly, send("api-1")); status != 200 || !got.Allowed || got.Target.Project != "api" {
+		t.Errorf("a send inside the grant's projects: %d %+v", status, got)
+	}
+	if status, got = f.check(apiOnly, `{"method":"POST","path":"/api/v1/sessions","body":{"projectId":"web"}}`); status != 200 || got.Allowed || got.Reason != access.ReasonProject {
+		t.Errorf("a spawn outside the grant's projects: %d %+v", status, got)
+	}
+	if status, got = f.check("", send("api-1")); status != 200 || !got.Allowed || got.Grant != "" || got.Action != "session.send" || got.Target.Project != "api" {
+		t.Errorf("a send from a caller with no grant: %d %+v", status, got)
+	}
+
+	activity := `{"method":"POST","path":"/api/v1/sessions/api-1/activity"}`
+	if status, got = f.check(operate, activity); status != 200 || got.Allowed || got.Reason != access.ReasonCatalog || got.Action != "" {
+		t.Errorf("a route outside the catalog, with a grant: %d %+v", status, got)
+	}
+	if status, got = f.check("", activity); status != 200 || !got.Allowed || got.Action != "" {
+		t.Errorf("a route outside the catalog, with no grant: %d %+v", status, got)
+	}
+
+	for body, want := range map[string]string{
+		`{"method":"POST","path":"/api/v1/nowhere"}`:         "CHECK_ROUTE_NOT_FOUND",
+		`{"method":"","path":"/api/v1/sessions"}`:            "INVALID_CHECK",
+		`{"method":"POST","path":"api/v1/sessions"}`:         "INVALID_CHECK",
+		`{"method":"PO ST","path":"/api/v1/sessions"}`:       "INVALID_CHECK",
+		`{"method":"POST","path":"/api/v1/sessions","body":`: "INVALID_JSON",
+	} {
+		if status, got = f.check(read, body); status < 400 || got.Code != want {
+			t.Errorf("%s: %d %q, want %s", body, status, got.Code, want)
+		}
+	}
+	if len(f.bodies) != 0 {
+		t.Errorf("a check reached a handler: %q", f.bodies)
 	}
 }

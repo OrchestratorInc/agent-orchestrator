@@ -180,6 +180,9 @@ func newTaskStartCommand(ctx *commandContext) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if ctx.dry != nil {
+				return *ctx.dry
+			}
 			// A result already settled as "submitted, not confirmed" (exit 4)
 			// carries its own instructions; a wait would replace them.
 			if opts.wait && !res.waitTimedOut && (res.Status == taskStatusStarting || res.Status == taskStatusQueued || res.Status == taskStatusRunning) {
@@ -514,7 +517,7 @@ func (c *commandContext) createTask(ctx context.Context, project projectDetails,
 		workerFix = "pick a supported agent from `ao agent ls` and pass it with `--worker --agent <agent>`"
 	}
 	probe := func(agent, unsupportedFix string) *taskResult {
-		if agent == "" || probed[agent] {
+		if agent == "" || probed[agent] || c.dryRun {
 			return nil
 		}
 		probed[agent] = true

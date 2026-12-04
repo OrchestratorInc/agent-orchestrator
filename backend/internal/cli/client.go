@@ -159,6 +159,73 @@ func (c *commandContext) doJSONPath(ctx context.Context, method, path string, bo
 	return c.doJSONPathWithHeaders(ctx, method, path, body, out, nil)
 }
 
+const accessCheckPath = "/api/v1/access/check"
+
+// accessCheckRequest and accessCheckResponse mirror the daemon's access check
+// DTOs. The CLI keeps its own copy so it need not import httpd.
+type accessCheckRequest struct {
+	Method string `json:"method"`
+	Path   string `json:"path"`
+	Body   any    `json:"body,omitempty"`
+}
+
+type accessCheckResponse struct {
+	Action string `json:"action"`
+	Level  string `json:"level"`
+	Grant  string `json:"grant"`
+	Target struct {
+		Session string `json:"session"`
+		Project string `json:"project"`
+	} `json:"target"`
+	Allowed bool   `json:"allowed"`
+	Message string `json:"message"`
+}
+
+// dryRunResult ends a --dry-run command at its first changing call.
+type dryRunResult struct {
+	allowed bool
+	message string
+}
+
+func (d dryRunResult) Error() string { return cmp.Or(d.message, "dry run") }
+
+func (c *commandContext) checkAccess(ctx context.Context, method, path string, body any, headers map[string]string) error {
+	if c.dry != nil {
+		return *c.dry
+	}
+	var verdict accessCheckResponse
+	err := c.doJSONPathWithHeaders(ctx, http.MethodPost, accessCheckPath, accessCheckRequest{Method: method, Path: path, Body: body}, &verdict, headers)
+	var responseErr apiResponseError
+	if errors.As(err, &responseErr) && responseErr.StatusCode == http.StatusNotFound && responseErr.ErrorBody.Code != "CHECK_ROUTE_NOT_FOUND" {
+		return errors.New("--dry-run needs a newer Orchestrator on the machine it checks; update it and run this again. Nothing was changed")
+	}
+	if err != nil {
+		return err
+	}
+	what := cmp.Or(verdict.Action, method+" "+path)
+	if verdict.Target.Session != "" {
+		what += " on " + verdict.Target.Session
+	}
+	_, _ = fmt.Fprintf(c.deps.Out, "Would run %s\n", what)
+	if verdict.Target.Project != "" {
+		_, _ = fmt.Fprintf(c.deps.Out, "  project  %s\n", verdict.Target.Project)
+	}
+	if verdict.Level != "" {
+		_, _ = fmt.Fprintf(c.deps.Out, "  needs    %s\n", verdict.Level)
+	}
+	_, _ = fmt.Fprintf(c.deps.Out, "  you have %s\n", cmp.Or(verdict.Grant, "no limit"))
+	outcome, nothing := "Refused.", "Nothing was changed."
+	if verdict.Allowed {
+		outcome = "Allowed."
+	}
+	if verdict.Action == "session.send" || verdict.Action == "session.steer" {
+		nothing = "Nothing was sent."
+	}
+	_, _ = fmt.Fprintln(c.deps.Out, outcome, nothing)
+	c.dry = &dryRunResult{allowed: verdict.Allowed, message: verdict.Message}
+	return *c.dry
+}
+
 func (c *commandContext) doJSONPathWithHeaders(
 	ctx context.Context,
 	method, path string,
@@ -175,6 +242,9 @@ func (c *commandContext) doJSONPathWithHeadersAndTimeout(
 	headers map[string]string,
 	timeout time.Duration,
 ) error {
+	if c.dryRun && method != http.MethodGet && path != accessCheckPath {
+		return c.checkAccess(ctx, method, path, body, headers)
+	}
 	var payload []byte
 	if body != nil {
 		var err error

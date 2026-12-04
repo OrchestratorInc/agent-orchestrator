@@ -5458,6 +5458,30 @@ type AccessActionIDParam struct {
 	ActionID string `path:"actionId" description:"Catalog action id, for example session.spawn."`
 }
 
+// AccessCheckRequest names a call to judge without running it.
+type AccessCheckRequest struct {
+	Method string         `json:"method" description:"HTTP method of the call."`
+	Path   string         `json:"path" description:"Path of the call, with its query string when it has one."`
+	Body   map[string]any `json:"body,omitempty" description:"JSON body of the call. Only the field that names its project or session is read."`
+}
+
+// AccessCheckTarget is what a checked call would act on.
+type AccessCheckTarget struct {
+	Session string `json:"session,omitempty"`
+	Project string `json:"project,omitempty" description:"Left out when the caller's grant does not reach this project."`
+}
+
+// AccessCheckResponse says whether the caller may run a call. Nothing was run.
+type AccessCheckResponse struct {
+	Action  string             `json:"action,omitempty" description:"Catalog action id. Empty for a route outside the catalog."`
+	Level   string             `json:"level,omitempty" enum:"read,operate,manage" description:"Level the action needs."`
+	Grant   string             `json:"grant,omitempty" enum:"read,operate,manage" description:"Level of the caller's grant. Empty when the caller has no limit."`
+	Target  *AccessCheckTarget `json:"target,omitempty"`
+	Allowed bool               `json:"allowed"`
+	Reason  string             `json:"reason,omitempty" enum:"not_in_catalog,level,project" description:"Why the call is refused."`
+	Message string             `json:"message,omitempty"`
+}
+
 // AccessTokenResponse is one agent token. The secret is never returned after creation.
 type AccessTokenResponse struct {
 	ID         string              `json:"id"`

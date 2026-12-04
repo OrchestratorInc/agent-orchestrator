@@ -1,0 +1,129 @@
+package cli
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
+)
+
+func TestDryRunAsksOnlyForAVerdict(t *testing.T) {
+	cfg := setConfigEnv(t)
+	clearCallerEnv(t)
+	t.Setenv("AO_SESSION_ID", "")
+	t.Setenv(agentTokenEnv, "")
+	var requests []string
+	var checked accessCheckRequest
+	verdict := `{"action":"session.send","level":"operate","grant":"operate","target":{"session":"web-12","project":"notes-app"},"allowed":true}`
+	status := http.StatusOK
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/internal/telemetry/") {
+			return
+		}
+		requests = append(requests, r.Method+" "+r.URL.Path)
+		switch {
+		case r.URL.Path == accessCheckPath:
+			_ = json.NewDecoder(r.Body).Decode(&checked)
+			w.WriteHeader(status)
+			_, _ = io.WriteString(w, verdict)
+		case strings.HasPrefix(r.URL.Path, "/api/v1/projects/"):
+			_, _ = io.WriteString(w, `{"project":{"id":"notes-app","config":{"worker":{"agent":"codex"}}}}`)
+		case r.Method == http.MethodGet:
+			_, _ = io.WriteString(w, `{"sessions":[{"id":"web-9","projectId":"notes-app","isTerminated":true}]}`)
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	t.Cleanup(server.Close)
+	writeRunFileFor(t, cfg, server)
+	run := func(args ...string) (string, error) {
+		requests, checked = nil, accessCheckRequest{}
+		out, _, err := executeCLIRoot(t, Deps{ProcessAlive: func(int) bool { return true }}, args...)
+		return out, err
+	}
+	onlyTheCheck := func(name string) {
+		t.Helper()
+		if len(requests) != 1 || requests[0] != "POST "+accessCheckPath {
+			t.Errorf("%s: requests %q, want only the check", name, requests)
+		}
+	}
+
+	out, err := run("send", "--session", "web-12", "--message", "rebase please", "--dry-run")
+	want := "Would run session.send on web-12\n  project  notes-app\n  needs    operate\n  you have operate\nAllowed. Nothing was sent.\n"
+	if err != nil || out != want {
+		t.Errorf("an allowed send: %v\n%s", err, out)
+	}
+	onlyTheCheck("an allowed send")
+	body, _ := checked.Body.(map[string]any)
+	if message, _ := body["message"].(string); checked.Method != http.MethodPost || checked.Path != "/api/v1/sessions/web-12/send" || !strings.HasSuffix(message, "rebase please") {
+		t.Errorf("the check names the wrong call: %+v", checked)
+	}
+
+	verdict = `{"action":"session.steer","level":"operate","target":{"session":"web-12"},"allowed":true}`
+	out, err = run("send", "--session", "web-12", "--message", "hi", "--steer", "--dry-run")
+	if err != nil || out != "Would run session.steer on web-12\n  needs    operate\n  you have no limit\nAllowed. Nothing was sent.\n" {
+		t.Errorf("an allowed steer: %v\n%s", err, out)
+	}
+	onlyTheCheck("an allowed steer")
+
+	verdict = `{"action":"session.kill","level":"operate","grant":"read","target":{"session":"web-12"},"allowed":false,"reason":"level","message":"this grant is read, and session.kill needs operate"}`
+	out, err = run("session", "kill", "web-12", "--dry-run")
+	if ExitCode(err) != exitRefused || err.Error() != "this grant is read, and session.kill needs operate" ||
+		out != "Would run session.kill on web-12\n  needs    operate\n  you have read\nRefused. Nothing was changed.\n" {
+		t.Errorf("a refused kill: exit %d, %v\n%s", ExitCode(err), err, out)
+	}
+	onlyTheCheck("a refused kill")
+
+	for _, mode := range []struct{ flag, path string }{{"--dry-run", "/api/v1/orchestrators"}, {"--worker", "/api/v1/orchestrators/delegate"}} {
+		verdict = `{"action":"orchestrator.spawn","level":"operate","grant":"read","target":{"project":"notes-app"},"allowed":false,"reason":"level","message":"this grant is read, and orchestrator.spawn needs operate"}`
+		out, err = run("task", "start", "tidy the readme", "--project", "notes-app", "--dry-run", mode.flag)
+		changing := slices.DeleteFunc(slices.Clone(requests), func(request string) bool { return strings.HasPrefix(request, "GET ") })
+		if ExitCode(err) != exitRefused || len(changing) != 1 || checked.Path != mode.path ||
+			out != "Would run orchestrator.spawn\n  project  notes-app\n  needs    operate\n  you have read\nRefused. Nothing was changed.\n" {
+			t.Errorf("task start %s: exit %d, %v, check %q, changing %q\n%s", mode.flag, ExitCode(err), err, checked.Path, changing, out)
+		}
+	}
+
+	status, verdict = http.StatusNotFound, `{"code":"ROUTE_NOT_FOUND","message":"route not found"}`
+	out, err = run("session", "kill", "web-12", "--dry-run")
+	if ExitCode(err) != 1 || !strings.Contains(err.Error(), "--dry-run needs a newer Orchestrator") || out != "" {
+		t.Errorf("a machine without the check: exit %d, %v\n%s", ExitCode(err), err, out)
+	}
+	onlyTheCheck("a machine without the check")
+
+	out, err = run("session", "cleanup", "--dry-run")
+	if err != nil || !strings.Contains(out, "(dry-run: no sessions were removed)") || len(requests) != 1 || !strings.HasPrefix(requests[0], "GET ") {
+		t.Errorf("session cleanup keeps its own --dry-run: %v, requests %q\n%s", err, requests, out)
+	}
+}
+
+func TestDryRunThroughTheRealDaemon(t *testing.T) {
+	accessDaemon(t)
+	clearCallerEnv(t)
+	t.Setenv(caller.ShellTerminalEnv, "")
+	run := func(args ...string) (string, error) {
+		out, _, err := executeCLIRoot(t, Deps{ProcessAlive: func(int) bool { return true }}, args...)
+		return out, err
+	}
+	out, err := run("send", "--session", "api-1", "--message", "hi", "--dry-run")
+	if err != nil || out != "Would run session.send on api-1\n  needs    operate\n  you have no limit\nAllowed. Nothing was sent.\n" {
+		t.Errorf("the user: %v\n%s", err, out)
+	}
+
+	out, err = run("token", "create", "reader", "--level", "read", "--json")
+	var created struct{ Secret string }
+	if err != nil || json.Unmarshal([]byte(out), &created) != nil || created.Secret == "" {
+		t.Fatalf("token create: %v %s", err, out)
+	}
+	t.Setenv(agentTokenEnv, created.Secret)
+	out, err = run("send", "--session", "api-1", "--message", "hi", "--dry-run")
+	if ExitCode(err) != exitRefused || err.Error() != "this grant is read, and session.send needs operate" ||
+		out != "Would run session.send on api-1\n  needs    operate\n  you have read\nRefused. Nothing was sent.\n" {
+		t.Errorf("a read token: exit %d, %v\n%s", ExitCode(err), err, out)
+	}
+}

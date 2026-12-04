@@ -60,6 +60,43 @@ paths:
       summary: Show one catalog action with its input shape
       tags:
       - access
+  /api/v1/access/check:
+    post:
+      operationId: checkAccess
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AccessCheckRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccessCheckResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unauthorized
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+      summary: Say whether the caller may run a call, without running it
+      tags:
+      - access
   /api/v1/access/tokens:
     get:
       operationId: listAccessTokens
@@ -19627,6 +19664,66 @@ components:
       - method
       - path
       - allowed
+      type: object
+    AccessCheckRequest:
+      properties:
+        body:
+          additionalProperties: {}
+          description: JSON body of the call. Only the field that names its project
+            or session is read.
+          type: object
+        method:
+          description: HTTP method of the call.
+          type: string
+        path:
+          description: Path of the call, with its query string when it has one.
+          type: string
+      required:
+      - method
+      - path
+      type: object
+    AccessCheckResponse:
+      properties:
+        action:
+          description: Catalog action id. Empty for a route outside the catalog.
+          type: string
+        allowed:
+          type: boolean
+        grant:
+          description: Level of the caller's grant. Empty when the caller has no limit.
+          enum:
+          - read
+          - operate
+          - manage
+          type: string
+        level:
+          description: Level the action needs.
+          enum:
+          - read
+          - operate
+          - manage
+          type: string
+        message:
+          type: string
+        reason:
+          description: Why the call is refused.
+          enum:
+          - not_in_catalog
+          - level
+          - project
+          type: string
+        target:
+          $ref: '#/components/schemas/AccessCheckTarget'
+      required:
+      - allowed
+      type: object
+    AccessCheckTarget:
+      properties:
+        project:
+          description: Left out when the caller's grant does not reach this project.
+          type: string
+        session:
+          type: string
       type: object
     AccessGrantResponse:
       properties:
