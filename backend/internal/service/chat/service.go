@@ -181,8 +181,8 @@ type BotHomeSync interface {
 
 // SetBotHomeSync installs the bot home refresh after daemon wiring has
 // constructed both services.
-func (s *Service) SetBotHomeSync(sync BotHomeSync) {
-	s.botHomeSync = sync
+func (s *Service) SetBotHomeSync(hook BotHomeSync) {
+	s.botHomeSync = hook
 }
 
 // syncBotHome refreshes a running bot home session's repo copies before a

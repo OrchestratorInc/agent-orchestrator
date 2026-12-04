@@ -708,9 +708,10 @@ func (m *Manager) SyncBotHome(ctx context.Context, id domain.SessionID) error {
 	}
 	// Two quick messages, or a message and an invocation, must not refresh
 	// the same copies at once.
-	lock, _ := m.botHomeSyncs.LoadOrStore(id, &sync.Mutex{})
-	lock.(*sync.Mutex).Lock()
-	defer lock.(*sync.Mutex).Unlock()
+	held, _ := m.botHomeSyncs.LoadOrStore(id, &sync.Mutex{})
+	lock, _ := held.(*sync.Mutex)
+	lock.Lock()
+	defer lock.Unlock()
 	if _, err := m.placeBotSession(ctx, rec, true); err != nil {
 		return fmt.Errorf("sync bot home %s: %w", id, err)
 	}
