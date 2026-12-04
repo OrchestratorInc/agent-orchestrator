@@ -137,6 +137,29 @@ describe("createRecorder", () => {
     ]);
   });
 
+  it("hides the frames a focus check still in flight covers when the recording stops", async () => {
+    let answer: ((sensitive: boolean) => void) | undefined;
+    const { recorder, encoded } = setup({
+      sensitiveFocus: vi.fn(() => new Promise<boolean>((resolve) => { answer = resolve; })),
+    });
+    const tab = fakeTab("t1");
+    const s = session();
+    await recorder.start(s, tab.entry, { fps: 10 });
+    tab.paint(data(1));
+    await vi.advanceTimersByTimeAsync(1_000);
+    answer?.(false);
+    await vi.advanceTimersByTimeAsync(0);
+    tab.paint(data(2));
+    await vi.advanceTimersByTimeAsync(100);
+    // Stopped before the check for frame 2 answers.
+    await recorder.stop(s, "/tmp/f.gif");
+    answer?.(true);
+    expect(encoded[0].map((frame) => [frame.jpeg[0], frame.hidden])).toEqual([
+      [1, false],
+      [2, true],
+    ]);
+  });
+
   it("blanks frames during a saved-login fill and for a moment after", async () => {
     const { recorder, encoded } = setup();
     const tab = fakeTab("t1");

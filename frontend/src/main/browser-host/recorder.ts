@@ -67,6 +67,8 @@ class Recording {
   private tick?: ReturnType<typeof setInterval>;
   private deadline?: ReturnType<typeof setTimeout>;
   private probing = false;
+  // When the focus check in flight was started; undefined when none is.
+  private probingSince?: number;
   private sensitive = false;
   private secretFills = 0;
   private secretUntil = 0;
@@ -120,6 +122,9 @@ class Recording {
     if (!this.active) return;
     this.stoppedBy = reason;
     this.endedAt = this.now();
+    // A focus check still running would have its answer dropped: hide what
+    // it covers rather than risk encoding a sensitive field.
+    if (this.probingSince !== undefined) this.hideSince(this.probingSince - SENSITIVE_LOOKBACK_MS);
     if (this.tick) clearInterval(this.tick);
     if (this.deadline) clearTimeout(this.deadline);
     this.tick = undefined;
@@ -212,6 +217,7 @@ class Recording {
   private async probe(at: number): Promise<void> {
     if (this.probing) return;
     this.probing = true;
+    this.probingSince = at;
     try {
       const sensitive = await this.deps.sensitiveFocus(this.entry).catch(() => false);
       if (!this.active) return;
@@ -219,6 +225,7 @@ class Recording {
       if (sensitive) this.hideSince(at - SENSITIVE_LOOKBACK_MS);
     } finally {
       this.probing = false;
+      this.probingSince = undefined;
     }
   }
 
