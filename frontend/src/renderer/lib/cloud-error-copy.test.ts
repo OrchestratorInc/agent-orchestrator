@@ -14,7 +14,8 @@ describe("describeCloudError", () => {
 	it.each([
 		[new CloudCpAuthError("token rejected", { status: 401 }), "Your Cloud session expired. Sign in again, then retry.", false],
 		[new CloudCpError("fetch failed", { status: 0 }), "Couldn't reach AO Cloud. Check your connection, then retry.", true],
-		[new CloudCpError("forbidden", { status: 403 }), "You don't have access to this in AO Cloud. Ask a workspace admin for access.", false],
+		[new CloudCpError("Only the session's owner can stop it.", { status: 403 }), "Only the session's owner can stop it.", false],
+		[new CloudCpError(statusOnlyCloudCpMessage(403), { status: 403 }), "You don't have access to this in AO Cloud. Ask a workspace admin for access.", false],
 		[new CloudCpError("missing", { status: 404, code: "not_found" }), "AO Cloud no longer has this. Refresh, then retry.", true],
 		[new CloudCpError("stale", { status: 409, code: "WORKSPACE_FILE_STALE" }), "This changed in AO Cloud since you opened it. Reload it, then retry.", true],
 		[new CloudCpError("name is required", { status: 422, code: "validation_error" }), "name is required", false],

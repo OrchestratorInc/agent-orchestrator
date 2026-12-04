@@ -1667,7 +1667,8 @@ export const ComposerEditor = forwardRef<
 					contentEditable={
 						<ContentEditable
 							aria-label={label}
-							aria-description={placeholder}
+							// Like aria-placeholder, the hint describes only an empty field.
+							aria-description={empty ? placeholder : undefined}
 							aria-describedby={suggestion ? suggestionDescriptionId : undefined}
 							aria-disabled={disabled || undefined}
 							role="combobox"

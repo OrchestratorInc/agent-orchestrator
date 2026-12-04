@@ -34,7 +34,9 @@ export function describeCloudError(error: unknown, t: TFunction, fallback: strin
 	if (["WORKER_STARTING", "WORKER_UNAVAILABLE", "INTERFACE_TRANSITION_IN_PROGRESS"].includes(error.code ?? "") && ownMessage) return copy(error.message, true);
 	if (error instanceof CloudCpAuthError || error.status === 401) return copy(t("cloudError.signedOut"), false);
 	if (error.status === 0) return copy(t("cloudError.unreachable"), true);
-	if (error.status === 403) return copy(t("cloudError.forbidden"), false);
+	// A refusal's own reason (a shared session, a role) says better than a
+	// generic "ask an admin" what to do next.
+	if (error.status === 403) return copy(ownMessage ? error.message : t("cloudError.forbidden"), false);
 	if (error.code === "not_found") return copy(t("cloudError.notFound"), true);
 	if (error.status >= 500) return copy(t("cloudError.server"), true);
 	// The control plane's own words, when it sent any: they name the reason

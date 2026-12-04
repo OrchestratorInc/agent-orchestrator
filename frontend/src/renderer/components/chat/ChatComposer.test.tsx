@@ -1623,6 +1623,13 @@ describe("send keys", () => {
 		expect(screen.getByTestId("prompt-suggestion").closest('[aria-hidden="true"]')).not.toBeNull();
 	});
 
+	it("describes the field with its hint only while it is empty", async () => {
+		const { field } = renderComposer({ emptyPlaceholder: "Write a message" });
+		expect(field).toHaveAccessibleDescription("Write a message");
+		await typeInComposer(field, "hello");
+		await waitFor(() => expect(field).not.toHaveAttribute("aria-description"));
+	});
+
 	it("keeps the placeholder description when there is no suggestion", () => {
 		const { field } = renderComposer({ emptyPlaceholder: "Write a message" });
 		expect(field).toHaveAttribute("aria-description", "Write a message");
@@ -4328,7 +4335,9 @@ describe("queue hint while a send waits for its turn", () => {
 
 		await waitFor(() => expect(field).toHaveTextContent("Ship it"));
 		expect(stop()).toEqual([null, QUEUED, null]);
-		expect(field).toHaveAccessibleDescription("Message the agent");
+		// The draft is back, so no empty-field hint (queued or not) describes it.
+		expect(field).not.toHaveAccessibleDescription(QUEUED);
+		expect(field).not.toHaveAttribute("aria-description");
 		// Nothing was sent, so emptying the box offers the earlier suggestion again.
 		act(() => clearLexicalEditor(field));
 		await waitFor(() => expect(drawnPlaceholder(field)).toBe("suggestion: Run the tests"));
