@@ -3353,3 +3353,51 @@ func TestClaudeHookAnswersComputerUsePermissionRefusal(t *testing.T) {
 		t.Fatalf("CLI-started daemon produced output: %q", out)
 	}
 }
+
+func TestClaudeHookToolGuardDeniesOnlyClaudePreToolUse(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "qa-1")
+	t.Setenv("AO_DATA_DIR", t.TempDir())
+	cfg := setConfigEnv(t)
+	srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
+	writeRunFileFor(t, cfg, srv)
+	run := func(agent, event, command string) string {
+		t.Helper()
+		body, _ := json.Marshal(map[string]any{"session_id": "native", "tool_name": "Bash", "tool_use_id": "tu-1", "tool_input": map[string]any{"command": command}})
+		stdout, _, err := executeCLI(t, Deps{In: strings.NewReader(string(body)), ProcessAlive: func(int) bool { return true }}, "hooks", agent, event)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return stdout
+	}
+	const push = "git push origin main"
+	if out := run("claude-code", "pre-tool-use", "git push origin my-branch"); out != "" {
+		t.Fatalf("allowed command produced output: %q", out)
+	}
+	if out := run("codex", "pre-tool-use", push); out != "" {
+		t.Fatalf("non-Claude harness produced output: %q", out)
+	}
+	if out := run("claude-code", "post-tool-use", push); out != "" {
+		t.Fatalf("post-tool-use produced output: %q", out)
+	}
+	hits := capture.hits
+	var got claudePreToolUseDenyOutput
+	if err := json.Unmarshal([]byte(run("claude-code", "pre-tool-use", push)), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.HookSpecificOutput.HookEventName != "PreToolUse" || got.HookSpecificOutput.PermissionDecision != "deny" ||
+		!strings.Contains(got.HookSpecificOutput.PermissionDecisionReason, "default branch") {
+		t.Fatalf("unexpected decision: %+v", got)
+	}
+	if capture.hits != hits+1 {
+		t.Fatalf("activity not reported on a denied call: %d hits", capture.hits-hits)
+	}
+}
+
+func TestClaudeHookToolGuardFailsOpenOnBadPayload(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "qa-1")
+	setConfigEnv(t)
+	stdout, _, err := executeCLI(t, Deps{In: strings.NewReader(`{"tool_name":"Bash","tool_input":`), ProcessAlive: func(int) bool { return true }}, "hooks", "claude-code", "pre-tool-use")
+	if err != nil || stdout != "" {
+		t.Fatalf("stdout=%q err=%v", stdout, err)
+	}
+}

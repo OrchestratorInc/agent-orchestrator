@@ -703,6 +703,29 @@ func claimArtifactNudge(sessionID string) bool {
 	return true
 }
 
+// emitToolGuardDeny refuses a Claude Code tool call that claudecode.PreToolUseDenyReason
+// rejects, replying with a deny decision the model can act on. It reports whether
+// it denied. It fails open: an expired deadline, no reason or a write error allows
+// the call, which stays under the hook timeout because the guard does no I/O.
+func (c *commandContext) emitToolGuardDeny(ctx context.Context, agent, event, sessionID string, payload []byte) bool {
+	if domain.AgentHarness(agent) != domain.HarnessClaudeCode || event != "pre-tool-use" || ctx.Err() != nil {
+		return false
+	}
+	reason := claudecode.PreToolUseDenyReason(normalizeHookPayload(payload), claudecode.PreToolUseEnvFromOS())
+	if reason == "" {
+		return false
+	}
+	var out claudePreToolUseDenyOutput
+	out.HookSpecificOutput.HookEventName = "PreToolUse"
+	out.HookSpecificOutput.PermissionDecision = "deny"
+	out.HookSpecificOutput.PermissionDecisionReason = reason
+	if err := json.NewEncoder(c.deps.Out).Encode(out); err != nil {
+		c.reportHookFailure(agent, event, sessionID, fmt.Errorf("write tool guard decision: %w", err))
+		return false
+	}
+	return true
+}
+
 // emitArtifactNudge denies the first Claude Code Artifact tool use in a session.
 func (c *commandContext) emitArtifactNudge(agent, event, sessionID string, payload []byte) {
 	if domain.AgentHarness(agent) != domain.HarnessClaudeCode || event != "pre-tool-use" {
@@ -957,7 +980,10 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 	if shouldEmitSessionStartContext(agent, event) {
 		c.emitSessionStartContext(agent, event, sessionID)
 	}
-	c.emitArtifactNudge(agent, event, sessionID, payload)
+	// One decision per hook: a guard denial replaces the artifact nudge.
+	if !c.emitToolGuardDeny(ctx, agent, event, sessionID, payload) {
+		c.emitArtifactNudge(agent, event, sessionID, payload)
+	}
 	c.emitComputerUsePermissionNotice(agent, event, sessionID, payload)
 	if isCursorPermissionHook(agent, event) {
 		return c.runCursorPermissionHook(ctx, agent, event, sessionID, payload)
