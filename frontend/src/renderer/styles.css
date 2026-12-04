@@ -291,6 +291,7 @@ html[data-window-translucent="true"]::view-transition-old(root) {
 	--spacing-pr-col-state: var(--size-pr-col-state);
 	--spacing-inspector-min: var(--size-inspector-min);
 	--spacing-textarea-min: var(--size-textarea-min);
+	--spacing-sidebar-project-actions-single: var(--size-sidebar-project-actions-single);
 	--spacing-sidebar-project-actions: var(--size-sidebar-project-actions);
 	--spacing-sidebar-project-actions-pinned: var(--size-sidebar-project-actions-pinned);
 	--spacing-row-md: var(--size-row-md);
@@ -2262,8 +2263,18 @@ textarea,
    fade and never slides. Scroll runs purely on the GPU compositor (`translate`). */
 @media (prefers-reduced-motion: no-preference) {
 	.group\/session-row[data-marquee-ready]:hover .session-title[data-overflow] .session-title-track,
-	.group\/session-row:has(:focus-visible) .session-title[data-overflow] .session-title-track {
+	.group\/session-row:has(:focus-visible) .session-title[data-overflow] .session-title-track,
+	[data-quick-details-row]:is(:hover, :focus-visible) .session-title[data-overflow] .session-title-track {
 		animation: session-title-scroll var(--marquee-duration) var(--session-title-ease) var(--marquee-delay) infinite alternate both;
+	}
+
+	/* The fade moves with the slide: the left edge fades in once the start has
+	   gone and the right one clears at the end, so the title's last word reads.
+	   Only the hovered or focused row animates, so the per-frame mask is cheap. */
+	.group\/session-row[data-marquee-ready]:hover .session-title[data-overflow],
+	.group\/session-row:has(:focus-visible) .session-title[data-overflow],
+	[data-quick-details-row]:is(:hover, :focus-visible) .session-title[data-overflow] {
+		animation: session-title-fade var(--marquee-duration) var(--session-title-ease) var(--marquee-delay) infinite alternate both;
 	}
 }
 
@@ -3328,11 +3339,23 @@ html.sidebar-reordering * {
 	color: var(--color-text-primary);
 }
 
-.activity-summary-button:hover > .activity-summary-label {
+.activity-summary-button:hover .activity-summary-label {
 	color: var(--color-text-primary);
 }
 
-.activity-row-toggle:hover > .activity-row-label {
+/* A row lights its mark and all its text from anywhere on its line: its label, what it
+   acted on, and, for a row titled with its command or image thumbs, past the button over
+   the rest of the line. Color changes stay instant (no transition duration). */
+.activity-summary-label,
+.activity-row-label,
+.activity-row-target,
+.activity-row-icon {
+	transition: none;
+}
+
+.activity-row-toggle:hover :is(.activity-row-label, .activity-row-target, .activity-row-icon),
+.activity-summary-button:hover :is(.activity-row-target, .activity-row-icon),
+.group\/cmdrow:hover :is(.activity-summary-label, .activity-row-label, .activity-row-target, .activity-row-icon) {
 	color: var(--color-text-primary);
 }
 
@@ -7652,7 +7675,7 @@ body.is-pane-dragging webview {
 }
 
 /* ---------------------------------------------------------------------------
- * Interface v2 (Developer mode preview, off by default; Settings >
+ * Interface v2 (Appearance, on by default; Settings >
  * General). Every rule below is scoped under html[data-new-desktop-ui], which
  * `lib/new-desktop-ui.ts` sets before first paint, so with the flag off the
  * app is exactly the UI above. It sits last so it wins ties without
@@ -8933,7 +8956,7 @@ html[data-new-desktop-ui] [data-dialog-layout="confirm"] {
 
 /* A confirm that carries reading material (release notes) gets more room. */
 html[data-new-desktop-ui] [data-dialog-layout="confirm"][data-dialog-size="wide"] {
-	width: min(520px, calc(100vw - 24px));
+	width: min(700px, calc(100vw - 24px));
 }
 
 html[data-new-desktop-ui] [data-dialog-layout="confirm"] > [data-slot="dialog-header"] {
@@ -8985,7 +9008,8 @@ html[data-new-desktop-ui] [data-slot="quick-details-card"] {
 	border-color: color-mix(in oklab, var(--foreground) 5%, transparent);
 	/* Opaque, the frame is --sidebar (the dark swap sets it on body; the centre
 	 * panel only swaps --background). */
-	background-color: var(--sidebar);
+	--quick-details-fill: var(--sidebar);
+	background-color: var(--quick-details-fill);
 	color: var(--popover-foreground);
 	box-shadow: var(--shadow-popover);
 }
@@ -9000,15 +9024,15 @@ html[data-new-desktop-ui] [data-slot="quick-details-card"][data-mode="docked"] {
  * material (#444, measured from the frame), and the white-pushed sidebar in
  * default light. */
 html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light"]) [data-slot="quick-details-card"] {
-	background-color: color-mix(in srgb, var(--sidebar) 75%, #444);
+	--quick-details-fill: color-mix(in srgb, var(--sidebar) 75%, #444);
 }
 
 html[data-new-desktop-ui][data-window-translucent="true"][data-style-theme]:not([data-theme="light"]) [data-slot="quick-details-card"] {
-	background-color: color-mix(in srgb, var(--background) 75%, #444);
+	--quick-details-fill: color-mix(in srgb, var(--background) 75%, #444);
 }
 
 html[data-new-desktop-ui][data-window-translucent="true"][data-theme="light"]:not([data-style-theme]) [data-slot="quick-details-card"] {
-	background-color: color-mix(in srgb, var(--sidebar), white 75%);
+	--quick-details-fill: color-mix(in srgb, var(--sidebar), white 75%);
 }
 
 html[data-new-desktop-ui] [data-slot="quick-details-card"] [data-quick-details-row] {

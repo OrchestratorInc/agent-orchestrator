@@ -66,7 +66,6 @@ function safeRendererFrames(error: unknown, event?: ErrorEvent): RendererFrame[]
 		const colno = position ? Number(position[2]) : undefined;
 		const fn = name && name.length <= 128 && SAFE_FUNCTION.test(name) ? safeSentryFunctionName(name, "renderer_frame") : "renderer_frame";
 		frames.push({ function: fn, ...(filename ? { filename } : {}), ...(lineno && Number.isSafeInteger(lineno) && lineno <= 1_000_000 ? { lineno } : {}), ...(colno && Number.isSafeInteger(colno) && colno <= 10_000_000 ? { colno } : {}), ...(debugId ? { debug_id: debugId } : {}) });
-		if (frames.length === 8) break;
 	}
 	if (!frames.length && event?.filename?.startsWith("app://renderer/")) {
 		const filename = event.filename.slice("app://renderer/".length).split(/[?#]/, 1)[0];
@@ -89,12 +88,24 @@ export function captureExceptionToSentry(error: unknown, meta: CaptureMeta = {},
 	const isError = error instanceof Error || error instanceof DOMException;
 	const message = isError ? error.message : event?.message ?? error;
 	const type = isError ? error.name : typeof message === "string" ? /^(?:Uncaught(?: \(in promise\))? )?(\w+): /.exec(message)?.[1] : undefined;
+	const frames = safeRendererFrames(error, event);
+	const causes: Array<{ type: string; frames: RendererFrame[] }> = [];
+	const seen = new Set<unknown>([error]);
+	let current: unknown = error;
+	for (let i = 0; i < 5; i++) {
+		if (!(current instanceof Error || current instanceof DOMException)) break;
+		try { current = (current as Error & { cause?: unknown }).cause; } catch { break; }
+		if (!(current instanceof Error || current instanceof DOMException) || seen.has(current)) break;
+		seen.add(current);
+		causes.push({ type: safeSentryExceptionType(current.name), frames: safeRendererFrames(current) });
+	}
+	const frameLoss = frames.length ? undefined : !isError ? "no_error_object" : !error.stack ? "no_stack" : "no_app_frames";
 	forwardCapture({
 		kind: triage.report ? "exception" : "breadcrumb",
 		message: triage.report && typeof message === "string" && message.length <= 4096 ? message : "",
 		level: triage.level,
-		tags: { ...tagsFor(meta, triage), ...(errorCode ? { error_code: errorCode } : {}), ...(meta.code === "WINDOW_ERROR" || meta.code === "UNHANDLED_REJECTION" ? { error_class: rendererErrorClass(message, isError) } : {}) },
-		...(triage.report ? { exception: { type: safeSentryExceptionType(type), frames: safeRendererFrames(error, event) } } : {}),
+		tags: { ...tagsFor(meta, triage), ...(frameLoss ? { frame_loss: frameLoss } : {}), ...(errorCode ? { error_code: errorCode } : {}), ...(meta.code === "WINDOW_ERROR" || meta.code === "UNHANDLED_REJECTION" ? { error_class: rendererErrorClass(message, isError) } : {}) },
+		...(triage.report ? { exception: { type: safeSentryExceptionType(type), frames, ...(causes.length ? { causes } : {}) } } : {}),
 	});
 }
 export function captureApiErrorToSentry(operation: string, category: string, status?: number, code?: string, requestId?: string, message?: string): void {
