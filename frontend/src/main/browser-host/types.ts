@@ -19,7 +19,7 @@ import type {
 } from "../../shared/browser-profiles";
 import type { KeybindingOverrides } from "../../shared/shortcuts";
 import type { RemoteTabReport } from "../../shared/remote-tab";
-import type { AgentBrowserRuntime } from "../agent-browser-runtime";
+import type { BrowserAutomationRuntime } from "./engine-contract";
 import type { CredentialFiller } from "../browser-vault-fill";
 import type { BrowserProfileStore } from "../browser-profile-store";
 import type { BrowserHistoryStore } from "../browser-history-store";
@@ -34,6 +34,7 @@ import type {
   BrowserRemoteTabAction,
 } from "../browser-live-types";
 import type { BrowserScreencast } from "../browser-screencast";
+import type { BrowserRuntimeExecuteContext } from "../browser-runtime-link";
 
 export type BrowserRect = Pick<Rectangle, "x" | "y" | "width" | "height">;
 
@@ -262,7 +263,7 @@ export type BrowserWebContents = Pick<
     | "setCertificateVerifyProc"
     | "webRequest"
   >;
-};
+} & Partial<Pick<WebContents, "off" | "removeListener" | "setZoomFactor">>;
 
 export type BrowserElectronSession = NonNullable<BrowserWebContents["session"]>;
 
@@ -358,7 +359,7 @@ export type BrowserViewHostOptions = {
   isMac?: boolean;
   getKeybindingOverrides?: () => KeybindingOverrides;
   isKeybindingRecording?: () => boolean;
-  agentBrowserRuntime?: AgentBrowserRuntime;
+  agentBrowserRuntime?: BrowserAutomationRuntime;
   // Fills vault credentials at the edge and scrubs filled secrets from every
   // result returned to the agent.
   credentialFiller?: CredentialFiller;
@@ -393,6 +394,12 @@ export type BrowserViewHostOptions = {
   // Test hook: how long the agent's queue stays idle before its tab stops
   // drawing out of sight. See releaseIdleAgentTabs.
   agentIdleReleaseMs?: number;
+  // Test hook: how long REPL popup steering waits for a popup's initial
+  // navigation before closing a placeholder about:blank tab.
+  replPopupGraceMs?: number;
+  // Enable browser REPL approval-check round-trips for consequential DOM/dialog/fetch actions.
+  // Enabled by default (true); pass false to disable approval round-trips.
+  enableApprovals?: boolean;
 };
 
 export type BrowserViewHost = {
@@ -404,6 +411,7 @@ export type BrowserViewHost = {
     action: string,
     args?: Record<string, unknown>,
     signal?: AbortSignal,
+    context?: BrowserRuntimeExecuteContext,
   ) => Promise<unknown>;
   // webContents of the most recently focused browser panel (or null); the titlebar menu targets it for Edit/Reload/Zoom/DevTools.
   getLastFocusedPanelContents: () => WebContents | null;
@@ -484,6 +492,13 @@ export type BrowserEntry = {
   stopKeepalive?: () => void;
   // Focus emulation is on (emulateAgentFocus); releaseAgentTab turns it off.
   focusEmulated?: boolean;
+  // Opened via window.open / target=_blank popup flow (may legitimately
+  // redirect through about:blank or blob: URLs).
+  isPopup?: boolean;
+  // True when opened by the agent (openTab with forAgent=true or a popup from
+  // an agent-owned opener). User-opened tabs leave this falsy and are treated
+  // as "borrowed" by the REPL so closeTab detaches instead of closing them.
+  openedByAgent?: boolean;
   state: BrowserNavState;
   // Set on a tab that shows the agent's own browser: the agent browser tab it
   // shows, for life ("" until its viewer first reports).
@@ -621,6 +636,8 @@ export type BrowserSessionEntry = {
   snapshotDeltaBaseline?: {
     tabId: string;
     interactive: boolean;
+    selector?: string;
+    ref?: string;
     revision: number;
   };
   nativeOperationQueue: Promise<void>;
@@ -711,6 +728,12 @@ export const OFFSCREEN_BOUNDS: BrowserRect = {
   width: 1280,
   height: 720,
 };
+// Parked offscreen agent tabs use a fixed desktop viewport so background
+// automation never reflows with the inspector panel width.
+export const AI_TAB_STABLE_VIEWPORT = {
+  width: 1440,
+  height: 900,
+} as const;
 // Must match `--radius-lg` (tokens.css, 0.625rem = 10px) — `.browser-panel`'s own
 // `rounded-lg` corner. The native view isn't a DOM node, so CSS never clips it;
 // this is the only thing rounding its corners. A mismatch here leaves a sliver of
@@ -819,7 +842,8 @@ export type SnapshotDelta =
       revision: number;
       baseRevision: number;
       changes: unknown[];
-      treeChange: unknown;
+      unifiedDiff?: string;
+      treeChange?: unknown;
     };
 
 // Curved pointer movement needs painted frames: an offscreen panel would take

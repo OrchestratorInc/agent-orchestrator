@@ -910,4 +910,51 @@ describe("browser download manager", () => {
 		item.emit("done", {}, "interrupted");
 		expect(test.manager.list().downloads[0]).toMatchObject({ status: "interrupted", active: false, resumable: false });
 	});
+
+	it("lets opt-in tab download interceptors claim items without blocking while preserving blocking for unclaimed tabs and after dispose", () => {
+		const test = setup();
+		const claimedTab = { isDestroyed: () => false, downloadURL: vi.fn() };
+		const otherTab = { isDestroyed: () => false, downloadURL: vi.fn() };
+		let shouldClaim = true;
+		const seenItems: unknown[] = [];
+
+		const unregister = test.manager.registerTabDownloadInterceptor(claimedTab, (_ev, item) => {
+			seenItems.push(item);
+			return shouldClaim;
+		});
+
+		// 1. Claimed tab skips preventDefault() and block(); downloads list stays empty.
+		const claimedEv = { preventDefault: vi.fn() };
+		const claimedItem = new FakeDownloadItem();
+		test.session.emit("will-download", claimedEv, claimedItem, claimedTab);
+		expect(seenItems).toEqual([claimedItem]);
+		expect(claimedEv.preventDefault).not.toHaveBeenCalled();
+		expect(test.manager.list().downloads).toEqual([]);
+
+		// 2. Unregistered tab still gets blocked as usual.
+		const otherEv = { preventDefault: vi.fn() };
+		const otherItem = new FakeDownloadItem();
+		test.session.emit("will-download", otherEv, otherItem, otherTab);
+		expect(otherEv.preventDefault).toHaveBeenCalledOnce();
+		expect(test.manager.list().downloads).toHaveLength(1);
+		expect(test.manager.list().downloads[0]?.status).toBe("blocked");
+
+		// 3. Returning false from interceptor falls through to normal blocking.
+		shouldClaim = false;
+		const declinedEv = { preventDefault: vi.fn() };
+		const declinedItem = new FakeDownloadItem();
+		test.session.emit("will-download", declinedEv, declinedItem, claimedTab);
+		expect(declinedEv.preventDefault).toHaveBeenCalledOnce();
+		expect(test.manager.list().downloads).toHaveLength(2);
+
+		// 4. Disposing the interceptor stops invoking it and blocks again even if shouldClaim flips back.
+		shouldClaim = true;
+		unregister();
+		const afterUnregEv = { preventDefault: vi.fn() };
+		const afterUnregItem = new FakeDownloadItem();
+		afterUnregItem.url = "https://downloads.example.test/files/second.txt";
+		test.session.emit("will-download", afterUnregEv, afterUnregItem, claimedTab);
+		expect(seenItems).toHaveLength(2);
+		expect(afterUnregEv.preventDefault).toHaveBeenCalledOnce();
+	});
 });

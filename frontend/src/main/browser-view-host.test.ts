@@ -31,6 +31,11 @@ import type {
 	BrowserAnnotationSubmitPayload,
 } from "../shared/browser-annotations";
 import { parseAgentBrowserJSON } from "./agent-browser-runtime";
+import { PanelBrowserRuntime } from "@ao/browser-engine-optional/cdp";
+import { isBrowserEngineAvailable } from "./browser-host/repl-sessions";
+import type { CredentialFiller } from "./browser-vault-fill";
+
+const hasBrowserEngine = isBrowserEngineAvailable();
 
 vi.mock("electron", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("electron")>();
@@ -4177,12 +4182,12 @@ describe("agent browser runtime", () => {
 		expect(views).toHaveLength(2);
 		// With no panel on screen to hide behind, the agent's never-shown tab was
 		// shown once under the app's own window layer (the bottom of the stack),
-		// then parked visible outside the window so it keeps drawing.
-		expect(views[1].setBounds).toHaveBeenCalledWith({ x: 0, y: 0, width: 1280, height: 720 });
+		// then parked visible outside the window at the fixed 1440x900 viewport.
+		expect(views[1].setBounds).toHaveBeenCalledWith({ x: 0, y: 0, width: 1440, height: 900 });
 		expect(addChildView).toHaveBeenCalledWith(views[1], 0);
 		expect(childViews.at(-1)).toBe(views[1]);
 		expect(views[1].setVisible).toHaveBeenLastCalledWith(true);
-		expect(views[1].setBounds).toHaveBeenLastCalledWith({ x: -10_000, y: -10_000, width: 1280, height: 720 });
+		expect(views[1].setBounds).toHaveBeenLastCalledWith({ x: -10_000, y: -10_000, width: 1440, height: 900 });
 		const ensured = (await invoke("browser:ensure", "sess-1")) as BrowserNavState;
 		emit("browser:setBounds", {
 			viewId: ensured.viewId,
@@ -4204,7 +4209,7 @@ describe("agent browser runtime", () => {
 		expect(views[0].setVisible).toHaveBeenLastCalledWith(true);
 		expect(views[0].setBounds).toHaveBeenLastCalledWith({ x: 10, y: 20, width: 320, height: 240 });
 		expect(views[1].setVisible).toHaveBeenLastCalledWith(true);
-		expect(views[1].setBounds).toHaveBeenLastCalledWith({ x: -10_000, y: -10_000, width: 320, height: 240 });
+		expect(views[1].setBounds).toHaveBeenLastCalledWith({ x: -10_000, y: -10_000, width: 1440, height: 900 });
 		await expect(host.execute("sess-1", "click", { ref: "e1" })).rejects.toMatchObject({
 			code: "STALE_REFERENCE",
 		});
@@ -4447,20 +4452,24 @@ describe("agent browser runtime", () => {
 
 		await host.execute("sess-1", "get", { property: "url" });
 
-		// Visible, at the panel's size, outside the window, with a keepalive
-		// screencast so Chromium keeps drawing it.
+		// Visible, at the fixed 1440x900 desktop viewport, outside the window,
+		// with a keepalive screencast so Chromium keeps drawing it.
 		expect(views[0].setVisible).toHaveBeenLastCalledWith(true);
-		expect(views[0].setBounds).toHaveBeenLastCalledWith({ x: -10_000, y: -10_000, width: 320, height: 240 });
+		expect(views[0].setBounds).toHaveBeenLastCalledWith({ x: -10_000, y: -10_000, width: 1440, height: 900 });
 		expect(debuggerCommands).toContainEqual({
 			method: "Page.startScreencast",
 			params: expect.objectContaining({ maxWidth: 32, maxHeight: 32 }),
 		});
 		expect(debuggerCommands.some(({ method }) => method === "Page.stopScreencast")).toBe(false);
 
-		// Brought to the front, it draws in the panel: the keepalive stops.
+		// Brought to the front, it draws in the panel at session.bounds: the keepalive stops.
 		await invoke("browser:selectTab", { viewId, tabId: "t1" });
 		expect(debuggerCommands.some(({ method }) => method === "Page.stopScreencast")).toBe(true);
 		expect(views[0].setBounds).toHaveBeenLastCalledWith({ x: 10, y: 20, width: 320, height: 240 });
+
+		// Switching away restores the fixed 1440x900 offscreen agent viewport.
+		await invoke("browser:selectTab", { viewId, tabId: "t2" });
+		expect(views[0].setBounds).toHaveBeenLastCalledWith({ x: -10_000, y: -10_000, width: 1440, height: 900 });
 	});
 
 	it("parks the tab the agent left and keeps only its new tab drawing", async () => {
@@ -4478,12 +4487,12 @@ describe("agent browser runtime", () => {
 		expect(views[0].setVisible).toHaveBeenLastCalledWith(false);
 		// The new tab was never on screen: shown for a moment right behind the
 		// person's tab, where they cannot see it, then parked visible outside
-		// the window. Never as a sliver at the window's edge.
+		// the window at 1440x900. Never as a sliver at the window's edge.
 		expect(childViews.indexOf(views[2])).toBe(childViews.indexOf(views[1]) - 1);
 		expect(views[2].setBounds).toHaveBeenCalledWith({ x: 10, y: 20, width: 320, height: 240 });
 		expect(views[2].setBounds).not.toHaveBeenCalledWith(expect.objectContaining({ x: 799 }));
 		expect(views[2].setVisible).toHaveBeenLastCalledWith(true);
-		expect(views[2].setBounds).toHaveBeenLastCalledWith({ x: -10_000, y: -10_000, width: 320, height: 240 });
+		expect(views[2].setBounds).toHaveBeenLastCalledWith({ x: -10_000, y: -10_000, width: 1440, height: 900 });
 	});
 
 	it("describes the agent's tab for an approval, not the tab the person has in front", async () => {
@@ -7455,6 +7464,40 @@ describe("browser snapshot deltas", () => {
 		});
 	});
 
+	it("forwards selector/ref, keys delta baselines on them, and preserves unifiedDiff", async () => {
+		const responses: NativeSnapshot[] = [
+			full(1),
+			{
+				kind: "delta",
+				baseRevision: 1,
+				revision: 2,
+				changes: [{ op: "changed", ref: "e1", node: { role: "button", name: "Submit" } }],
+				unifiedDiff: '@@ -1 +1 @@\n-- button "Save" [ref=e1]\n+- button "Submit" [ref=e1]',
+			},
+			full(3),
+			full(4),
+		];
+		const { host, snapshotCalls } = setupDeltaHost(() => responses.shift()!);
+
+		await host.execute("sess-1", "snapshot", { delta: true, selector: "#form" });
+		const diffed = await host.execute("sess-1", "snapshot", { delta: true, selector: "#form" });
+		await host.execute("sess-1", "snapshot", { delta: true, selector: "#footer" });
+		await host.execute("sess-1", "snapshot", { delta: true, ref: "e1" });
+
+		expect(diffed).toMatchObject({
+			kind: "delta",
+			baseRevision: 1,
+			revision: 2,
+			unifiedDiff: '@@ -1 +1 @@\n-- button "Save" [ref=e1]\n+- button "Submit" [ref=e1]',
+		});
+		expect(snapshotCalls()).toEqual([
+			{ interactive: false, selector: "#form", delta: true, full: true },
+			{ interactive: false, selector: "#form", delta: true },
+			{ interactive: false, selector: "#footer", delta: true, full: true },
+			{ interactive: false, ref: "e1", delta: true, full: true },
+		]);
+	});
+
 	it("keeps plain snapshots on the existing full-text contract", async () => {
 		const runtime = {
 			runAction: vi.fn(async () => ({ snapshot: '- button "Save" [ref=e1]', refs: {} })),
@@ -8176,5 +8219,1777 @@ describe("remote session partitions", () => {
 		expect(sessionBrowserPartition(profile, "h_box/1")).not.toBe(sessionBrowserPartition(profile, "h_box_1"));
 		expect(sessionBrowserPartition(profile)).toBe(browserProfilePartition(profile));
 		expect(sessionBrowserPartition(null, "h_box")).not.toContain("-host-");
+	});
+});
+
+describe("browser view host REPL runner (action: run)", () => {
+	function setupReplHost(opts?: {
+		credentialFiller?: CredentialFiller;
+		browserDownloadManager?: import("./browser-download-manager").BrowserDownloadManager;
+		replPopupGraceMs?: number;
+		enableApprovals?: boolean;
+		debuggerCommand?: (
+			method: string,
+			params: Record<string, unknown> | undefined,
+			viewState: { url: string; title: string },
+		) => unknown | Promise<unknown>;
+	}) {
+		const runtime = new PanelBrowserRuntime();
+		const handlers = new Map<string, InvokeHandler>();
+		const eventHandlers = new Map<string, EventHandler>();
+		const sessionEvents = new Map<string, Array<(...args: unknown[]) => void>>();
+		const mockElectronSession = {
+			on: (event: string, fn: (...args: unknown[]) => void) => {
+				const list = sessionEvents.get(event) ?? [];
+				list.push(fn);
+				sessionEvents.set(event, list);
+			},
+			removeListener: (event: string, fn: (...args: unknown[]) => void) => {
+				const list = sessionEvents.get(event);
+				if (!list) return;
+				const idx = list.indexOf(fn);
+				if (idx >= 0) list.splice(idx, 1);
+			},
+			downloadURL: vi.fn(),
+			emit: (event: string, ...args: unknown[]) => {
+				for (const fn of [...(sessionEvents.get(event) ?? [])]) fn(...args);
+			},
+		};
+		let nextViewId = 100;
+
+		type MockReplView = {
+			state: { url: string; title: string; loading: boolean; destroyed: boolean };
+			emit: (event: string, ...args: unknown[]) => void;
+			emitRaw: (event: string, ...args: unknown[]) => void;
+			openWindow: (url: string, frameName?: string) => unknown;
+			debuggerSent: Array<{ method: string; params?: Record<string, unknown> }>;
+			webContents: Record<string, unknown>;
+			setBounds: ReturnType<typeof vi.fn>;
+			getBounds: () => { x: number; y: number; width: number; height: number };
+			setVisible: ReturnType<typeof vi.fn>;
+			setBorderRadius: ReturnType<typeof vi.fn>;
+		};
+
+		const views: MockReplView[] = [];
+		const makeView = (initialUrl = "about:blank", initialTitle = ""): MockReplView => {
+			const id = nextViewId++;
+			const listeners = new Map<string, Array<(...args: unknown[]) => void>>();
+			const dbgListeners = new Map<string, Array<(...args: unknown[]) => void>>();
+			const debuggerSent: Array<{ method: string; params?: Record<string, unknown> }> = [];
+			let bounds = { x: 0, y: 0, width: 1440, height: 900 };
+			let zoomFactor = 1;
+			let attached = false;
+			let windowOpenHandler:
+				| ((details: { url: string; frameName?: string; referrer?: unknown; postBody?: unknown }) => {
+						action: string;
+						createWindow?: (opts: Record<string, unknown>) => unknown;
+				  })
+				| undefined;
+			let focusedVaultIndex = 1;
+			const state = { url: initialUrl, title: initialTitle, loading: false, destroyed: false };
+			const emit = (event: string, ...args: unknown[]) => {
+				for (const fn of [...(listeners.get(event) ?? [])]) fn({}, ...args);
+			};
+			const emitRaw = (event: string, ...args: unknown[]) => {
+				for (const fn of [...(listeners.get(event) ?? [])]) fn(...args);
+			};
+			const view: MockReplView = {
+				state,
+				emit,
+				emitRaw,
+				debuggerSent,
+				openWindow: (url: string, frameName?: string) => {
+					const res = windowOpenHandler?.({ url, ...(frameName !== undefined ? { frameName } : {}) });
+					if (res?.action === "allow" && res.createWindow) {
+						return res.createWindow({});
+					}
+					return null;
+				},
+				setBounds: vi.fn((rect: { x: number; y: number; width: number; height: number }) => {
+					bounds = { ...rect };
+				}),
+				getBounds: () => ({ ...bounds }),
+				setVisible: vi.fn(),
+				setBorderRadius: vi.fn(),
+				webContents: {
+					id,
+					canGoBack: () => false,
+					canGoForward: () => false,
+					capturePage: vi.fn(async () => ({
+						isEmpty: () => true,
+						toPNG: () => Buffer.alloc(0),
+						getSize: () => ({ width: 0, height: 0 }),
+					})),
+					clearHistory: vi.fn(),
+					debugger: {
+						isAttached: () => attached,
+						attach: () => {
+							attached = true;
+						},
+						detach: () => {
+							attached = false;
+						},
+						on: (event: string, fn: (...args: unknown[]) => void) => {
+							const list = dbgListeners.get(event) ?? [];
+							list.push(fn);
+							dbgListeners.set(event, list);
+						},
+						removeListener: (event: string, fn: (...args: unknown[]) => void) => {
+							const list = dbgListeners.get(event);
+							if (!list) return;
+							const idx = list.indexOf(fn);
+							if (idx >= 0) list.splice(idx, 1);
+						},
+						sendCommand: vi.fn(async (method: string, params?: Record<string, unknown>) => {
+							debuggerSent.push({ method, params });
+							if (opts?.debuggerCommand) {
+								const custom = await opts.debuggerCommand(method, params, state);
+								if (custom !== undefined) return custom;
+							}
+							if (method === "Page.getFrameTree") {
+								return { frameTree: { frame: { id: `frame-${id}`, url: state.url } } };
+							}
+							if (method === "Page.createIsolatedWorld") {
+								return { executionContextId: 1 };
+							}
+							if (method === "Runtime.evaluate") {
+								const expr = String(params?.expression ?? "");
+								if (expr.includes("ao-vault:find")) {
+									return { result: { value: { username: 0, password: 1 } } };
+								}
+								if (expr.includes("ao-vault:focus:0")) {
+									focusedVaultIndex = 0;
+									return { result: { value: true } };
+								}
+								if (expr.includes("ao-vault:focus:1")) {
+									focusedVaultIndex = 1;
+									return { result: { value: true } };
+								}
+								if (expr.includes("ao-vault:probe")) {
+									return {
+										result: {
+											value: {
+												tag: "INPUT",
+												type: focusedVaultIndex === 0 ? "text" : "password",
+											},
+										},
+									};
+								}
+								if (expr.includes("ao-vault:filled-values")) {
+									return { result: { value: ["Repl-Secret-99!"] } };
+								}
+								if (expr.includes("ao-vault:")) {
+									return { result: { value: true } };
+								}
+								if (expr.includes("bodyExists")) {
+									return {
+										result: {
+											value: {
+												bodyExists: true,
+												interactiveCount: 2,
+												landmarkCount: 1,
+												textChars: 120,
+											},
+										},
+									};
+								}
+								if (expr.includes("readyState")) {
+									return { result: { value: "complete" } };
+								}
+								return { result: { value: "evaluated-ok" } };
+							}
+							return {};
+						}),
+					},
+					executeJavaScript: vi.fn(async () => undefined),
+					executeJavaScriptInIsolatedWorld: vi.fn(async () => true),
+					focus: vi.fn(),
+					findInPage: vi.fn(() => 1),
+					mainFrame: { frames: [] },
+					getTitle: () => state.title,
+					getURL: () => state.url,
+					getZoomFactor: () => zoomFactor,
+					setZoomFactor: vi.fn((factor: number) => {
+						zoomFactor = factor;
+					}),
+					goBack: vi.fn(),
+					goForward: vi.fn(),
+					isAudioMuted: () => false,
+					isLoading: () => state.loading,
+					insertCSS: vi.fn(async () => "css-1"),
+					loadURL: vi.fn(async (url: string) => {
+						state.url = url;
+						if (url !== "about:blank" && !state.title) {
+							state.title = `Title for ${url}`;
+						}
+						emit("did-navigate", url);
+						emit("dom-ready");
+						emit("did-finish-load");
+					}),
+					on: (event: string, fn: (...args: unknown[]) => void) => {
+						const list = listeners.get(event) ?? [];
+						list.push(fn);
+						listeners.set(event, list);
+					},
+					off: (event: string, fn: (...args: unknown[]) => void) => {
+						const list = listeners.get(event);
+						if (!list) return;
+						const idx = list.indexOf(fn);
+						if (idx >= 0) list.splice(idx, 1);
+					},
+					once: (event: string, fn: (...args: unknown[]) => void) => {
+						const wrapped = (...args: unknown[]) => {
+							const list = listeners.get(event);
+							if (list) {
+								const idx = list.indexOf(wrapped);
+								if (idx >= 0) list.splice(idx, 1);
+							}
+							fn(...args);
+						};
+						const list = listeners.get(event) ?? [];
+						list.push(wrapped);
+						listeners.set(event, list);
+					},
+					reload: vi.fn(),
+					removeInsertedCSS: vi.fn(async () => undefined),
+					send: vi.fn(),
+					sendInputEvent: vi.fn(),
+					setAudioMuted: vi.fn(),
+					setWindowOpenHandler: (fn: typeof windowOpenHandler) => {
+						windowOpenHandler = fn;
+					},
+					stop: vi.fn(),
+					stopFindInPage: vi.fn(),
+					close: vi.fn(() => {
+						state.destroyed = true;
+						emit("destroyed");
+					}),
+					isDestroyed: () => state.destroyed,
+					downloadURL: vi.fn(),
+					session: mockElectronSession,
+					setBackgroundThrottling: vi.fn(),
+				},
+			};
+			views.push(view);
+			return view;
+		};
+
+		const shellSend = vi.fn();
+		const host = createBrowserViewHost({
+			agentTabPrimeMs: 0,
+			replPopupGraceMs: opts?.replPopupGraceMs ?? 40,
+			enableApprovals: opts?.enableApprovals,
+			agentBrowserRuntime: runtime,
+			credentialFiller: opts?.credentialFiller,
+			browserDownloadManager: opts?.browserDownloadManager,
+			mainWindow: {
+				contentView: { addChildView: vi.fn(), removeChildView: vi.fn() },
+				getContentBounds: () => ({ x: 0, y: 0, width: 1280, height: 800 }),
+				webContents: { id: 1, send: shellSend },
+			} as never,
+			ipcMain: {
+				handle: (channel: string, fn: InvokeHandler) => handlers.set(channel, fn),
+				on: (channel: string, fn: EventHandler) => eventHandlers.set(channel, fn),
+				removeHandler: () => undefined,
+				off: () => undefined,
+			} as never,
+			shell: { openExternal: vi.fn(async () => undefined) },
+			WebContentsView: function () {
+				return makeView();
+			} as never,
+			annotatePreloadPath: "/preload.js",
+			rendererOrigin: "http://localhost:5173",
+		});
+
+		return { host, runtime, views, handlers, eventHandlers, shellSend, mockElectronSession };
+	}
+
+	it.runIf(!hasBrowserEngine)(
+		"rejects action: run with typed BROWSER_ENGINE_UNAVAILABLE in OSS builds while keeping normal panel actions working",
+		async () => {
+			const { host, views, handlers, eventHandlers } = setupReplHost();
+			const fakeEvent = { sender: { id: 1, getZoomFactor: () => 1, send: vi.fn() } };
+			try {
+				await expect(
+					host.execute("oss-s1", "run", { code: "console.log(1)" }),
+				).rejects.toMatchObject({ code: "BROWSER_ENGINE_UNAVAILABLE" });
+				await expect(
+					host.execute("oss-s1", "run", { reset: true }),
+				).rejects.toMatchObject({ code: "BROWSER_ENGINE_UNAVAILABLE" });
+
+				// Normal panel ensure + desktop-fit bounds still work without the optional engine.
+				const ensured = (await handlers.get("browser:ensure")!(fakeEvent, "oss-s1")) as {
+					viewId: string;
+				};
+				const narrowView = views[views.length - 1]!;
+				const getZoom = narrowView.webContents.getZoomFactor as () => number;
+				eventHandlers.get("browser:setBounds")!(fakeEvent, {
+					viewId: ensured.viewId,
+					revision: 1,
+					rect: { x: 0, y: 0, width: 500, height: 600 },
+					visible: true,
+				});
+				expect(getZoom()).toBeCloseTo(500 / 1280, 5);
+			} finally {
+				await host.dispose();
+			}
+		},
+	);
+
+	it.runIf(hasBrowserEngine)("runs stateful JS across calls, supports --reset, and disposes workers on __destroy-session", async () => {
+		const { host } = setupReplHost();
+		try {
+			const first = (await host.execute("repl-s1", "run", {
+				code: "const counter = 10; console.log('v1=' + counter);",
+			})) as { ok: boolean; output: string; untrustedExternalContent: boolean };
+			expect(first.ok).toBe(true);
+			expect(first.output).toBe("v1=10");
+			expect(first.untrustedExternalContent).toBe(true);
+
+			const second = (await host.execute("repl-s1", "run", {
+				code: "console.log('v2=' + (counter + 5));",
+			})) as { ok: boolean; output: string };
+			expect(second.ok).toBe(true);
+			expect(second.output).toBe("v2=15");
+
+			const resetOnly = (await host.execute("repl-s1", "run", {
+				reset: true,
+			})) as { ok: boolean; reset: boolean; output: string };
+			expect(resetOnly.ok).toBe(true);
+			expect(resetOnly.reset).toBe(true);
+			expect(resetOnly.output).toBe("");
+
+			const afterReset = (await host.execute("repl-s1", "run", {
+				code: "console.log(typeof counter);",
+			})) as { ok: boolean; output: string };
+			expect(afterReset.ok).toBe(true);
+			expect(afterReset.output).toBe("undefined");
+
+			await host.execute("repl-s1", "run", { code: "const survive = 99;" });
+			await host.execute("repl-s1", "__destroy-session");
+
+			const freshAfterDestroy = (await host.execute("repl-s1", "run", {
+				code: "console.log(typeof survive);",
+			})) as { ok: boolean; output: string };
+			expect(freshAfterDestroy.ok).toBe(true);
+			expect(freshAfterDestroy.output).toBe("undefined");
+		} finally {
+			await host.dispose();
+		}
+	});
+
+	it.runIf(hasBrowserEngine)("rejects action: run with BROWSER_REPL_UNAVAILABLE on legacy non-Panel runtimes", async () => {
+		const legacyRuntime = {
+			runAction: vi.fn(async () => ({})),
+			screenshot: vi.fn(async () => ({
+				data: "",
+				width: 1,
+				height: 1,
+				untrustedExternalContent: true as const,
+			})),
+			reconcileTargets: vi.fn(),
+			closeSession: vi.fn(async () => undefined),
+			dispose: vi.fn(async () => undefined),
+		} as unknown as import("./agent-browser-runtime").AgentBrowserRuntime;
+		const { host } = setupHost(legacyRuntime);
+		try {
+			await expect(
+				host.execute("legacy-s1", "run", { code: "console.log(1)" }),
+			).rejects.toMatchObject({ code: "BROWSER_REPL_UNAVAILABLE" });
+		} finally {
+			await host.dispose();
+		}
+	});
+
+	it.runIf(hasBrowserEngine)("emits popup [system] steering, auto-closes placeholder popups, and warns at >= 5 open tabs", async () => {
+		const { host, views } = setupReplHost({ replPopupGraceMs: 40 });
+		try {
+			await host.execute("repl-popup", "run", { code: "const init = 1;" });
+
+			// Trigger a real navigated popup while a run is active.
+			const popupRun = (await host.execute("repl-popup", "run", {
+				code: "await sleep(25); console.log('clicked');",
+			})) as { ok: boolean; output: string };
+			expect(popupRun.ok).toBe(true);
+
+			// Open a real popup within the grace window right after run end, then run again.
+			views[0]!.openWindow("https://auth.example.com/oauth");
+			await new Promise((resolve) => setTimeout(resolve, 60));
+			const withPopupNotice = (await host.execute("repl-popup", "run", {
+				code: "console.log('after-popup');",
+			})) as { ok: boolean; output: string };
+			expect(withPopupNotice.ok).toBe(true);
+			expect(withPopupNotice.output).toContain("[system] popup opened:");
+			expect(withPopupNotice.output).toContain("https://auth.example.com/oauth");
+			expect(withPopupNotice.output).toContain("tabs[1]");
+
+			// A placeholder about:blank popup opened from the agent's active tab that never navigates is auto-closed after grace.
+			const tabsBeforeBlank = ((await host.execute("repl-popup", "tabs")) as BrowserTabsState).tabs.length;
+			views[1]!.openWindow("about:blank");
+			await new Promise((resolve) => setTimeout(resolve, 90));
+			const tabsAfterBlank = ((await host.execute("repl-popup", "tabs")) as BrowserTabsState).tabs.length;
+			expect(tabsAfterBlank).toBe(tabsBeforeBlank);
+
+			// Opening enough tabs to reach >= 5 emits the tab hygiene warning.
+			const manyTabs = (await host.execute("repl-popup", "run", {
+				code: `
+					await openTab("https://example.com/a");
+					await openTab("https://example.com/b");
+					await openTab("https://example.com/c");
+					console.log("opened");
+				`,
+			})) as { ok: boolean; output: string; logs: Array<{ level: string; text: string }> };
+			expect(manyTabs.ok).toBe(true);
+			expect(manyTabs.output).toContain("[warning] 5 tabs are open. Close tabs you do not need as you work.");
+			expect(manyTabs.logs.some((entry) => entry.level === "warn" && entry.text.includes("5 tabs are open"))).toBe(true);
+		} finally {
+			await host.dispose();
+		}
+	});
+
+	it.runIf(hasBrowserEngine)("enforces credentialFiller secret-field lock, scrubs REPL output, and forwards v4 approvals", async () => {
+		const { mkdtemp } = await import("node:fs/promises");
+		const os = await import("node:os");
+		const path = await import("node:path");
+		const { VaultStore } = await import("./browser-vault-store");
+		const { createCredentialFiller } = await import("./browser-vault-fill");
+		const SECRET = "Repl-Secret-99!";
+		const ORIGIN = "http://localhost:4173";
+		const store = new VaultStore({
+			dir: await mkdtemp(path.join(os.tmpdir(), "ao-repl-vault-")),
+			protector: { available: () => true, encrypt: (d) => Buffer.from(d), decrypt: (d) => Buffer.from(d) },
+		});
+		const item = await store.save({
+			origins: [ORIGIN],
+			username: "alice",
+			password: SECRET,
+			allowedProjects: ["proj-1"],
+		});
+		const filler = createCredentialFiller({ store });
+		const { host, views } = setupReplHost({ credentialFiller: filler });
+		try {
+			await host.execute("repl-vault", "tabs");
+			views[0]!.state.url = `${ORIGIN}/login`;
+			views[0]!.state.title = "Login";
+
+			const approvalCalls: Array<{ category: string; action: string }> = [];
+			const requestApproval = vi.fn(async (req) => {
+				approvalCalls.push({ category: req.category, action: req.action });
+				if (req.category === "vault") {
+					return {
+						approved: true,
+						vault: {
+							approvedOrigin: ORIGIN,
+							origin: ORIGIN,
+							itemId: item.id,
+							projectId: "proj-1",
+						},
+					};
+				}
+				return { approved: true };
+			});
+
+			// 0. Approvals are enabled by default: page.evaluate runs without approval round-trips,
+			//    while activation keyboard.press forwards a v4 approval-check request.
+			const evalRun = (await host.execute(
+				"repl-vault",
+				"run",
+				{
+					_projectId: "proj-1",
+					code: `
+						await page.evaluate(() => document.title);
+						await page.keyboard.press("Enter");
+					`,
+				},
+				undefined,
+				{ requestApproval },
+			)) as { ok: boolean };
+			expect(evalRun.ok).toBe(true);
+			expect(approvalCalls).not.toContainEqual({ category: "script", action: "page.evaluate" });
+			expect(approvalCalls).toContainEqual({ category: "dom", action: "keyboard.press" });
+
+			// 1. Run vault.login() inside the REPL: fills via filler, gets v4 vault approval, never returns secret.
+			const loginRun = (await host.execute(
+				"repl-vault",
+				"run",
+				{
+					_projectId: "proj-1",
+					code: `
+						const res = await vault.login();
+						console.log("filled=" + res.filled.join(",") + " leaked=" + ${JSON.stringify(SECRET)});
+					`,
+				},
+				undefined,
+				{ requestApproval },
+			)) as { ok: boolean; output: string };
+			expect(loginRun.ok).toBe(true);
+			expect(loginRun.output).toContain("filled=username,password");
+			expect(loginRun.output).not.toContain(SECRET);
+			expect(loginRun.output).toContain("••••");
+			expect(approvalCalls).toContainEqual({ category: "vault", action: "vault.login" });
+
+			// 2. While the document holds a filled secret, page.evaluate is refused by documentGuard.
+			const lockedRun = (await host.execute(
+				"repl-vault",
+				"run",
+				{
+					_projectId: "proj-1",
+					code: `await page.evaluate(() => document.title);`,
+				},
+				undefined,
+				{ requestApproval },
+			)) as { ok: boolean; error?: { code: string; message: string } };
+			expect(lockedRun.ok).toBe(false);
+			expect(lockedRun.error?.message).toMatch(/refused|secret|password/i);
+
+			// 3. While screenshotBlocked is active, display() images are refused with BROWSER_SECRET_FIELD_LOCKED.
+			const tinyPng = [
+				0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+				0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+				0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+			];
+			const spyBlocked = vi
+				.spyOn(filler, "screenshotBlocked")
+				.mockResolvedValueOnce("A saved password is revealed on screen.");
+			try {
+				await expect(
+					host.execute("repl-vault", "run", {
+						_projectId: "proj-1",
+						code: `display(new Uint8Array(${JSON.stringify(tinyPng)}));`,
+					}),
+				).rejects.toMatchObject({ code: "BROWSER_SECRET_FIELD_LOCKED" });
+			} finally {
+				spyBlocked.mockRestore();
+			}
+		} finally {
+			await host.dispose();
+		}
+	});
+
+	it.runIf(hasBrowserEngine)("returns display() images over browser.sock and downscales oversized images via nativeImage", async () => {
+		const { processReplOutputImages } = await import("./browser-host/repl-sessions");
+		const { host } = setupReplHost();
+		try {
+			const tinyPng = [
+				0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+				0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+				0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x02,
+			];
+			const res = (await host.execute("repl-display", "run", {
+				code: `
+					display(new Uint8Array(${JSON.stringify(tinyPng)}));
+					console.log("shown");
+				`,
+			})) as {
+				ok: boolean;
+				output: string;
+				images?: Array<{ mimeType: string; data: string; width?: number; height?: number; note?: string }>;
+			};
+			expect(res.ok).toBe(true);
+			expect(res.output).toBe("shown");
+			expect(res.images).toHaveLength(1);
+			expect(res.images![0]).toMatchObject({
+				mimeType: "image/png",
+				data: Buffer.from(tinyPng).toString("base64"),
+				width: 4,
+				height: 2,
+			});
+
+			// Oversized image (> 1600px long edge) is proportionally downscaled with a coordinate-mapping note.
+			const resizedBytes = Buffer.from(tinyPng);
+			const resizeSpy = vi.fn(({ width, height }: { width?: number; height?: number }) => ({
+				isEmpty: () => false,
+				getSize: () => ({ width: width ?? 1600, height: height ?? 800 }),
+				resize: resizeSpy,
+				toPNG: () => resizedBytes,
+				toJPEG: () => resizedBytes,
+			}));
+			const mockNativeImage = {
+				createFromBuffer: () => ({
+					isEmpty: () => false,
+					getSize: () => ({ width: 2400, height: 1200 }),
+					resize: resizeSpy,
+					toPNG: () => resizedBytes,
+					toJPEG: () => resizedBytes,
+				}),
+			};
+			const processed = processReplOutputImages(
+				[{ mimeType: "image/png", data: Buffer.from(tinyPng).toString("base64") }],
+				mockNativeImage,
+			);
+			expect(resizeSpy).toHaveBeenCalledWith({ width: 1600, height: 800, quality: "good" });
+			expect(processed.warnings).toEqual([]);
+			expect(processed.images).toHaveLength(1);
+			expect(processed.images[0]).toMatchObject({
+				mimeType: "image/png",
+				width: 1600,
+				height: 800,
+				note: "[Image: original 2400x1200, displayed at 1600x800. Multiply coordinates by 1.50 to map to original image.]",
+			});
+		} finally {
+			await host.dispose();
+		}
+	});
+
+	it.runIf(hasBrowserEngine)("always desktop-fits narrow visible local tabs (<960px) including manual and revealed tabs, yields to explicit page.setViewportSize, and restores zoom on park/widen/dispose", async () => {
+		const { host, views, handlers, eventHandlers } = setupReplHost();
+		const fakeEvent = { sender: { id: 1, getZoomFactor: () => 1, send: vi.fn() } };
+		try {
+			// 1. Parked/hidden tab (not visible on screen): untouched (zoom stays 1).
+			await host.execute("repl-parked", "run", { code: "console.log('parked');" });
+			expect((views[0]!.webContents.getZoomFactor as () => number)()).toBe(1);
+
+			// 2. Tab opened while hidden stays at zoom 1, then immediately desktop-fits when revealed at 500x600 (even before any browser_run).
+			const ensured = (await handlers.get("browser:ensure")!(fakeEvent, "repl-narrow")) as {
+				viewId: string;
+			};
+			const narrowView = views[views.length - 1]!;
+			const getZoom = narrowView.webContents.getZoomFactor as () => number;
+			const setZoom = narrowView.webContents.setZoomFactor as (z: number) => void;
+			expect(getZoom()).toBe(1);
+
+			eventHandlers.get("browser:setBounds")!(fakeEvent, {
+				viewId: ensured.viewId,
+				revision: 1,
+				rect: { x: 0, y: 0, width: 500, height: 600 },
+				visible: true,
+			});
+			expect(getZoom()).toBeCloseTo(500 / 1280, 5);
+
+			// Very narrow panel clamps zoom floor to 0.25.
+			eventHandlers.get("browser:setBounds")!(fakeEvent, {
+				viewId: ensured.viewId,
+				revision: 2,
+				rect: { x: 0, y: 0, width: 240, height: 600 },
+				visible: true,
+			});
+			expect(getZoom()).toBeCloseTo(0.25, 5);
+
+			eventHandlers.get("browser:setBounds")!(fakeEvent, {
+				viewId: ensured.viewId,
+				revision: 3,
+				rect: { x: 0, y: 0, width: 500, height: 600 },
+				visible: true,
+			});
+			expect(getZoom()).toBeCloseTo(500 / 1280, 5);
+
+			// Re-applies desktop-fit zoom across did-navigate and dom-ready resets.
+			setZoom(1);
+			narrowView.emit("did-navigate", "https://tickets.example.com/shows");
+			expect(getZoom()).toBeCloseTo(500 / 1280, 5);
+			setZoom(1);
+			narrowView.emit("dom-ready");
+			expect(getZoom()).toBeCloseTo(500 / 1280, 5);
+
+			// Manual user '+' tab opened on a narrow visible panel gets desktop-fit immediately,
+			// while the previously active tab (now parked off-screen) restores to 1.0.
+			const initialTabs = (await handlers.get("browser:getTabs")!(fakeEvent, ensured.viewId)) as {
+				activeTabId: string;
+			};
+			const afterManualOpen = (await handlers.get("browser:openTab")!(fakeEvent, {
+				viewId: ensured.viewId,
+			})) as { activeTabId: string };
+			const manualTabView = views[views.length - 1]!;
+			expect((manualTabView.webContents.getZoomFactor as () => number)()).toBeCloseTo(500 / 1280, 5);
+			expect(getZoom()).toBe(1);
+
+			// Switch back to the first tab: manual tab restores to 1.0, first tab gets desktop-fit again.
+			await handlers.get("browser:selectTab")!(fakeEvent, {
+				viewId: ensured.viewId,
+				tabId: initialTabs.activeTabId,
+			});
+			expect(getZoom()).toBeCloseTo(500 / 1280, 5);
+			expect((manualTabView.webContents.getZoomFactor as () => number)()).toBe(1);
+			await handlers.get("browser:closeTab")!(fakeEvent, {
+				viewId: ensured.viewId,
+				tabId: afterManualOpen.activeTabId,
+			});
+
+			// REPL sees the desktop-fit ~1280px CSS viewportSize.
+			const run1 = (await host.execute("repl-narrow", "run", {
+				code: "console.log(JSON.stringify(page.viewportSize()));",
+			})) as { ok: boolean; output: string };
+			expect(run1.ok).toBe(true);
+			expect(getZoom()).toBeCloseTo(500 / 1280, 5);
+			expect(JSON.parse(run1.output)).toEqual({ width: 1280, height: 1536 });
+
+			// Hiding the panel restores zoom to 1.0; showing it narrow again re-applies desktop-fit.
+			eventHandlers.get("browser:setBounds")!(fakeEvent, {
+				viewId: ensured.viewId,
+				revision: 4,
+				rect: { x: 0, y: 0, width: 0, height: 0 },
+				visible: false,
+			});
+			expect(getZoom()).toBe(1);
+
+			// 3. Widening the panel to >= 960px keeps zoom at 1.0.
+			eventHandlers.get("browser:setBounds")!(fakeEvent, {
+				viewId: ensured.viewId,
+				revision: 5,
+				rect: { x: 0, y: 0, width: 1024, height: 700 },
+				visible: true,
+			});
+			expect(getZoom()).toBe(1);
+
+			const runWide = (await host.execute("repl-narrow", "run", {
+				code: "console.log(JSON.stringify(page.viewportSize()));",
+			})) as { ok: boolean; output: string };
+			expect(runWide.ok).toBe(true);
+			expect(getZoom()).toBe(1);
+			expect(JSON.parse(runWide.output)).toEqual({ width: 1024, height: 700 });
+
+			// 4. Narrow again -> explicit page.setViewportSize overrides desktop-fit (restores zoom to 1 first).
+			eventHandlers.get("browser:setBounds")!(fakeEvent, {
+				viewId: ensured.viewId,
+				revision: 6,
+				rect: { x: 0, y: 0, width: 500, height: 600 },
+				visible: true,
+			});
+			expect(getZoom()).toBeCloseTo(500 / 1280, 5);
+
+			const runExplicit = (await host.execute("repl-narrow", "run", {
+				code: `
+					await page.setViewportSize({ width: 1100, height: 800 });
+					console.log(JSON.stringify(page.viewportSize()));
+				`,
+			})) as { ok: boolean; output: string };
+			expect(runExplicit.ok).toBe(true);
+			expect(getZoom()).toBe(1);
+			expect(JSON.parse(runExplicit.output)).toEqual({ width: 1100, height: 800 });
+			expect(
+				narrowView.debuggerSent.some(
+					(c) => c.method === "Emulation.setDeviceMetricsOverride" && c.params?.width === 1100,
+				),
+			).toBe(true);
+
+			// Next run in the same session respects the explicit override (does NOT re-apply desktop-fit).
+			const runFollowup = (await host.execute("repl-narrow", "run", {
+				code: "console.log(JSON.stringify(page.viewportSize()));",
+			})) as { ok: boolean; output: string };
+			expect(runFollowup.ok).toBe(true);
+			expect(getZoom()).toBe(1);
+			expect(JSON.parse(runFollowup.output)).toEqual({ width: 1100, height: 800 });
+
+			// Clearing via page.setViewportSize(null) immediately re-applies desktop-fit on narrow visible panel.
+			const runClearNull = (await host.execute("repl-narrow", "run", {
+				code: "await page.setViewportSize(null);",
+			})) as { ok: boolean };
+			expect(runClearNull.ok).toBe(true);
+			expect(getZoom()).toBeCloseTo(500 / 1280, 5);
+
+			// 5. Re-set explicit override, then reset: clears override and re-applies desktop-fit while still narrow;
+			//    widening >= 960 restores 1.0, narrowing re-applies, and dispose restores 1.0.
+			await host.execute("repl-narrow", "run", {
+				code: "await page.setViewportSize({ width: 1100, height: 800 });",
+			});
+			expect(getZoom()).toBe(1);
+
+			const resetRes = (await host.execute("repl-narrow", "run", { reset: true })) as {
+				ok: boolean;
+				reset: boolean;
+			};
+			expect(resetRes.ok).toBe(true);
+			expect(
+				narrowView.debuggerSent.some((c) => c.method === "Emulation.clearDeviceMetricsOverride"),
+			).toBe(true);
+			expect(getZoom()).toBeCloseTo(500 / 1280, 5);
+
+			eventHandlers.get("browser:setBounds")!(fakeEvent, {
+				viewId: ensured.viewId,
+				revision: 7,
+				rect: { x: 0, y: 0, width: 960, height: 600 },
+				visible: true,
+			});
+			expect(getZoom()).toBe(1);
+
+			eventHandlers.get("browser:setBounds")!(fakeEvent, {
+				viewId: ensured.viewId,
+				revision: 8,
+				rect: { x: 0, y: 0, width: 500, height: 600 },
+				visible: true,
+			});
+			expect(getZoom()).toBeCloseTo(500 / 1280, 5);
+
+			await host.dispose();
+			expect(getZoom()).toBe(1);
+		} finally {
+			await host.dispose();
+		}
+	});
+
+	it("scales full-viewport display() images to 1:1 CSS viewport px and computes downscale multipliers against viewportWidth for page.mouse.click", async () => {
+		const { processReplOutputImages } = await import("./browser-host/repl-sessions");
+		const tinyPng = Buffer.from([
+			0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+			0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+			0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x02,
+		]);
+		const makeMockImageApi = (origW: number, origH: number) => {
+			const resizeSpy = vi.fn(({ width, height }: { width?: number; height?: number }) => ({
+				isEmpty: () => false,
+				getSize: () => ({ width: width ?? origW, height: height ?? origH }),
+				resize: resizeSpy,
+				toPNG: () => tinyPng,
+				toJPEG: () => tinyPng,
+			}));
+			return {
+				resizeSpy,
+				api: {
+					createFromBuffer: () => ({
+						isEmpty: () => false,
+						getSize: () => ({ width: origW, height: origH }),
+						resize: resizeSpy,
+						toPNG: () => tinyPng,
+						toJPEG: () => tinyPng,
+					}),
+				},
+			};
+		};
+
+		// 1. Narrow auto-fit Retina capture (raw 1000x1200 PNG for 1280x1536 CSS viewport)
+		//    -> scaled 1:1 to 1280x1536 CSS px with NO multiplier note.
+		const zoomed = makeMockImageApi(1000, 1200);
+		const zoomedOut = processReplOutputImages(
+			[
+				{
+					mimeType: "image/png",
+					data: tinyPng.toString("base64"),
+					viewportWidth: 1280,
+					viewportHeight: 1536,
+				},
+			],
+			zoomed.api,
+		);
+		expect(zoomed.resizeSpy).toHaveBeenCalledWith({ width: 1280, height: 1536, quality: "good" });
+		expect(zoomedOut.images[0]).toMatchObject({ width: 1280, height: 1536 });
+		expect(zoomedOut.images[0]?.note).toBeUndefined();
+
+		// 2. 2x Retina desktop capture (raw 2560x1600 PNG for 1280x800 CSS viewport)
+		//    -> scaled 1:1 to 1280x800 CSS px with NO multiplier note.
+		const retina = makeMockImageApi(2560, 1600);
+		const retinaOut = processReplOutputImages(
+			[
+				{
+					mimeType: "image/png",
+					data: tinyPng.toString("base64"),
+					viewportWidth: 1280,
+					viewportHeight: 800,
+				},
+			],
+			retina.api,
+		);
+		expect(retina.resizeSpy).toHaveBeenCalledWith({ width: 1280, height: 800, quality: "good" });
+		expect(retinaOut.images[0]).toMatchObject({ width: 1280, height: 800 });
+		expect(retinaOut.images[0]?.note).toBeUndefined();
+
+		// 3. Large 2x Retina viewport (raw 3840x2160 PNG for 1920x1080 CSS viewport)
+		//    -> capped at 1600x900; multiplier computed from CSS viewportWidth/finalW (1920/1600 = 1.20),
+		//       NOT raw PNG width (3840/1600 = 2.40).
+		const wide = makeMockImageApi(3840, 2160);
+		const wideOut = processReplOutputImages(
+			[
+				{
+					mimeType: "image/png",
+					data: tinyPng.toString("base64"),
+					viewportWidth: 1920,
+					viewportHeight: 1080,
+				},
+			],
+			wide.api,
+		);
+		expect(wide.resizeSpy).toHaveBeenCalledWith({ width: 1600, height: 900, quality: "good" });
+		expect(wideOut.images[0]).toMatchObject({
+			width: 1600,
+			height: 900,
+			note: "[Image: viewport 1920x1080, displayed at 1600x900. Multiply coordinates by 1.20 to map to page.mouse.click(x, y).]",
+		});
+
+		// 4. Tall narrow desktop-fit viewport (1280x1800 -> capped at 1138x1600; 1280/1138 = 1.12).
+		const tall = makeMockImageApi(1000, 1406);
+		const tallOut = processReplOutputImages(
+			[
+				{
+					mimeType: "image/png",
+					data: tinyPng.toString("base64"),
+					viewportWidth: 1280,
+					viewportHeight: 1800,
+				},
+			],
+			tall.api,
+		);
+		expect(tall.resizeSpy).toHaveBeenCalledWith({ width: 1138, height: 1600, quality: "good" });
+		expect(tallOut.images[0]).toMatchObject({
+			width: 1138,
+			height: 1600,
+			note: "[Image: viewport 1280x1800, displayed at 1138x1600. Multiply coordinates by 1.12 to map to page.mouse.click(x, y).]",
+		});
+	});
+
+	it("keeps desktop-fit zoom when the user focuses, clicks, or selects the tab on a narrow panel", async () => {
+		const { host, views, handlers, eventHandlers } = setupReplHost();
+		const fakeEvent = { sender: { id: 1, getZoomFactor: () => 1, send: vi.fn() } };
+		try {
+			const ensured = (await handlers.get("browser:ensure")!(fakeEvent, "repl-keep-fit")) as {
+				viewId: string;
+			};
+			const narrowView = views[views.length - 1]!;
+			const getZoom = narrowView.webContents.getZoomFactor as () => number;
+			eventHandlers.get("browser:setBounds")!(fakeEvent, {
+				viewId: ensured.viewId,
+				revision: 1,
+				rect: { x: 0, y: 0, width: 500, height: 600 },
+				visible: true,
+			});
+			expect(getZoom()).toBeCloseTo(500 / 1280, 5);
+
+			if (hasBrowserEngine) {
+				await host.execute("repl-keep-fit", "run", { code: "console.log('done');" });
+			}
+			expect(getZoom()).toBeCloseTo(500 / 1280, 5);
+
+			// Focusing, clicking, or selecting the tab while idle must keep desktop-fit zoom (never snap to 1.0).
+			narrowView.emit("focus");
+			expect(getZoom()).toBeCloseTo(500 / 1280, 5);
+
+			narrowView.emit("before-mouse-event", { type: "mouseDown" });
+			expect(getZoom()).toBeCloseTo(500 / 1280, 5);
+
+			const tabsState = (await handlers.get("browser:getTabs")!(fakeEvent, ensured.viewId)) as {
+				activeTabId: string;
+			};
+			await handlers.get("browser:selectTab")!(fakeEvent, {
+				viewId: ensured.viewId,
+				tabId: tabsState.activeTabId,
+			});
+			expect(getZoom()).toBeCloseTo(500 / 1280, 5);
+		} finally {
+			await host.dispose();
+		}
+	});
+
+	it("allows about:blank and blob: will-redirect in subframes and popups, and only sets Unsupported browser URL on main-frame redirects", async () => {
+		const { host, views, handlers, shellSend } = setupReplHost();
+		const fakeEvent = { sender: { id: 1, getZoomFactor: () => 1, send: vi.fn() } };
+		try {
+			const ensured = (await handlers.get("browser:ensure")!(fakeEvent, "repl-redirects")) as {
+				viewId: string;
+			};
+			const mainView = views[views.length - 1]!;
+			shellSend.mockClear();
+
+			// 1. Subframe redirects to about:blank and blob: are allowed without error.
+			const subframeBlankPrevent = vi.fn();
+			mainView.emitRaw(
+				"will-redirect",
+				{ preventDefault: subframeBlankPrevent, url: "about:blank", isMainFrame: false },
+				"about:blank",
+				false,
+				false,
+			);
+			expect(subframeBlankPrevent).not.toHaveBeenCalled();
+
+			const subframeBlobPrevent = vi.fn();
+			mainView.emitRaw(
+				"will-redirect",
+				{
+					preventDefault: subframeBlobPrevent,
+					url: "blob:https://tickets.example.com/1234",
+					isMainFrame: false,
+				},
+				"blob:https://tickets.example.com/1234",
+				false,
+				false,
+			);
+			expect(subframeBlobPrevent).not.toHaveBeenCalled();
+
+			// 2. Disallowed subframe redirect (file://) is still blocked, but does NOT set tab error.
+			const subframeFilePrevent = vi.fn();
+			mainView.emitRaw(
+				"will-redirect",
+				{ preventDefault: subframeFilePrevent, url: "file:///etc/passwd", isMainFrame: false },
+				"file:///etc/passwd",
+				false,
+				false,
+			);
+			expect(subframeFilePrevent).toHaveBeenCalledTimes(1);
+			const subframeErrors = shellSend.mock.calls.filter(
+				([channel, payload]) =>
+					channel === "browser:navState" &&
+					(payload as { error?: string } | undefined)?.error === "Unsupported browser URL",
+			);
+			expect(subframeErrors).toHaveLength(0);
+
+			// 3. Popup main-frame redirects to about:blank and blob: are allowed without error.
+			mainView.openWindow("https://tickets.example.com/checkout");
+			const popupView = views[views.length - 1]!;
+			expect(popupView).not.toBe(mainView);
+			const popupBlankPrevent = vi.fn();
+			popupView.emitRaw(
+				"will-redirect",
+				{ preventDefault: popupBlankPrevent, url: "about:blank", isMainFrame: true },
+				"about:blank",
+				false,
+				true,
+			);
+			expect(popupBlankPrevent).not.toHaveBeenCalled();
+
+			const popupBlobPrevent = vi.fn();
+			popupView.emitRaw(
+				"will-redirect",
+				{
+					preventDefault: popupBlobPrevent,
+					url: "blob:https://tickets.example.com/receipt",
+					isMainFrame: true,
+				},
+				"blob:https://tickets.example.com/receipt",
+				false,
+				true,
+			);
+			expect(popupBlobPrevent).not.toHaveBeenCalled();
+
+			// 4. Main-frame redirect to disallowed file:// scheme is blocked AND sets tab error.
+			const mainFilePrevent = vi.fn();
+			mainView.emitRaw(
+				"will-redirect",
+				{ preventDefault: mainFilePrevent, url: "file:///etc/passwd", isMainFrame: true },
+				"file:///etc/passwd",
+				false,
+				true,
+			);
+			expect(mainFilePrevent).toHaveBeenCalledTimes(1);
+			const mainErrors = shellSend.mock.calls.filter(
+				([channel, payload]) =>
+					channel === "browser:navState" &&
+					(payload as { viewId?: string; error?: string } | undefined)?.viewId === ensured.viewId &&
+					(payload as { error?: string } | undefined)?.error === "Unsupported browser URL",
+			);
+			expect(mainErrors.length).toBeGreaterThanOrEqual(1);
+		} finally {
+			await host.dispose();
+		}
+	});
+
+	it.runIf(hasBrowserEngine)("enables selective REPL requestApproval round-trips by default (skipping JS eval, benign keys, and canvas clicks) and allows disabling via enableApprovals: false", async () => {
+		const { host } = setupReplHost({
+			debuggerCommand: (method, params) => {
+				if (
+					method === "Runtime.evaluate" &&
+					typeof params?.expression === "string" &&
+					params.expression.includes("formHasPayment")
+				) {
+					if (params.expression.includes('"x":25,"y":30')) {
+						return {
+							result: {
+								value: {
+									facts: {
+										role: "",
+										name: "",
+										tag: "canvas",
+										isSubmit: false,
+										formHasPayment: false,
+										formHasPassword: false,
+										formHasNewPassword: false,
+									},
+									viewport: { width: 1440, height: 900 },
+								},
+							},
+						};
+					}
+					if (params.expression.includes('"x":120,"y":80')) {
+						return {
+							result: {
+								value: {
+									facts: {
+										role: "button",
+										name: "Place order",
+										tag: "button",
+										isSubmit: true,
+										formHasPayment: false,
+										formHasPassword: false,
+										formHasNewPassword: false,
+									},
+									viewport: { width: 1440, height: 900 },
+								},
+							},
+						};
+					}
+				}
+				return undefined;
+			},
+		});
+		try {
+			const requestApproval = vi.fn(async () => ({ approved: true }));
+			// Ungated actions: page.evaluate, non-activation press, and <canvas> mouse.click trigger 0 IPC round-trips.
+			const benign = (await host.execute(
+				"repl-default-approvals",
+				"run",
+				{
+					code: `
+						await page.evaluate(() => 1 + 1);
+						await page.keyboard.press("Escape");
+						await page.mouse.click(25, 30);
+						console.log("benign-zero-ipc");
+					`,
+				},
+				undefined,
+				{ requestApproval },
+			)) as { ok: boolean; output: string };
+			expect(benign.ok).toBe(true);
+			expect(benign.output).toBe("benign-zero-ipc");
+			expect(requestApproval).not.toHaveBeenCalled();
+
+			// Consequential mouse.click on a risky button forwards requestApproval by default.
+			const risky = (await host.execute(
+				"repl-default-approvals",
+				"run",
+				{
+					code: `
+						await page.mouse.click(120, 80);
+						console.log("risky-checked");
+					`,
+				},
+				undefined,
+				{ requestApproval },
+			)) as { ok: boolean; output: string };
+			expect(risky.ok).toBe(true);
+			expect(risky.output).toBe("risky-checked");
+			expect(requestApproval).toHaveBeenCalledWith(
+				expect.objectContaining({
+					category: "dom",
+					action: "mouse.click",
+					identified: true,
+					target: expect.objectContaining({ role: "button", name: "Place order", tag: "button" }),
+				}),
+				expect.any(AbortSignal),
+			);
+		} finally {
+			await host.dispose();
+		}
+
+		// Explicit enableApprovals: false skips both requestApproval and element-describe scripts.
+		const { host: disabledHost, views } = setupReplHost({ enableApprovals: false });
+		try {
+			const requestApproval = vi.fn(async () => ({ approved: true }));
+			const res = (await disabledHost.execute(
+				"repl-disabled-approvals",
+				"run",
+				{
+					code: `
+						await page.keyboard.press("Enter");
+						await page.mouse.click(120, 80);
+						console.log("ran-disabled");
+					`,
+				},
+				undefined,
+				{ requestApproval },
+			)) as { ok: boolean; output: string };
+			expect(res.ok).toBe(true);
+			expect(res.output).toBe("ran-disabled");
+			expect(requestApproval).not.toHaveBeenCalled();
+			const describeCalls = views[0]!.debuggerSent.filter(
+				(cmd) =>
+					cmd.method === "Runtime.evaluate" &&
+					typeof cmd.params?.expression === "string" &&
+					cmd.params.expression.includes("formHasPayment"),
+			);
+			expect(describeCalls).toHaveLength(0);
+		} finally {
+			await disabledHost.dispose();
+		}
+	});
+
+	it.runIf(hasBrowserEngine)("aborts in-flight REPL async sleep and tight sync loops on cancel signal and recovers on the next run without reset", async () => {
+		const { host } = setupReplHost();
+		try {
+			const seeded = (await host.execute("repl-cancel-recover", "run", {
+				code: `const token = "kept-across-cancel";`,
+			})) as { ok: boolean };
+			expect(seeded.ok).toBe(true);
+
+			// 1. Abort an async sleep(60000) mid-run and recover immediately on the next call.
+			const acSleep = new AbortController();
+			setTimeout(() => acSleep.abort(), 40);
+			const sleepCancelled = (await host.execute(
+				"repl-cancel-recover",
+				"run",
+				{ code: `await sleep(60000); console.log("should-not-print");` },
+				acSleep.signal,
+			)) as { ok: boolean; error?: { code?: string } };
+			expect(sleepCancelled.ok).toBe(false);
+			expect(sleepCancelled.error?.code).toBe("BROWSER_COMMAND_CANCELED");
+
+			const afterSleep = (await host.execute("repl-cancel-recover", "run", {
+				code: `console.log("post-sleep:" + token);`,
+			})) as { ok: boolean; output: string };
+			expect(afterSleep.ok).toBe(true);
+			expect(afterSleep.output).toBe("post-sleep:kept-across-cancel");
+
+			// 2. Abort a tight sync infinite loop and recover immediately on the next call without reset.
+			const acLoop = new AbortController();
+			setTimeout(() => acLoop.abort(), 40);
+			const loopCancelled = (await host.execute(
+				"repl-cancel-recover",
+				"run",
+				{ code: `while (true) {}` },
+				acLoop.signal,
+			)) as { ok: boolean; error?: { code?: string } };
+			expect(loopCancelled.ok).toBe(false);
+			expect(loopCancelled.error?.code).toBe("BROWSER_COMMAND_CANCELED");
+
+			const afterLoop = (await host.execute("repl-cancel-recover", "run", {
+				code: `console.log("post-loop:" + token);`,
+			})) as { ok: boolean; output: string };
+			expect(afterLoop.ok).toBe(true);
+			expect(afterLoop.output).toBe("post-loop:kept-across-cancel");
+		} finally {
+			await host.dispose();
+		}
+	});
+
+	it.runIf(hasBrowserEngine)("scopes REPL screenshot/pdf output paths to _artifactDir, redirects /tmp with [WARN], blocks traversal/symlink escapes, and locks page.cookies on secret pages", async () => {
+		const { mkdir, mkdtemp, readFile, rm, symlink } = await import("node:fs/promises");
+		const os = await import("node:os");
+		const path = await import("node:path");
+		const { writeReplOutputFile } = await import("./browser-host/repl-sessions");
+		const { VaultStore } = await import("./browser-vault-store");
+		const { createCredentialFiller } = await import("./browser-vault-fill");
+
+		const sandboxRoot = await mkdtemp(path.join(os.tmpdir(), "ao-repl-art-"));
+		const artifactDir = path.join(sandboxRoot, "artifacts");
+		const outsideDir = path.join(sandboxRoot, "outside");
+		await mkdir(artifactDir, { recursive: true });
+		await mkdir(outsideDir, { recursive: true });
+
+		const tinyPngBytes = Buffer.from([
+			0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+			0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+			0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+		]);
+		const fakePdfBytes = Buffer.from("%PDF-1.4\n%%EOF\n");
+
+		try {
+			// Direct symlink & traversal escape tests on writeReplOutputFile
+			await symlink(outsideDir, path.join(artifactDir, "escape-dir"));
+			await symlink(path.join(outsideDir, "existing.bin"), path.join(artifactDir, "broken-leaf.bin"));
+			const { writeFile } = await import("node:fs/promises");
+			await writeFile(path.join(outsideDir, "real-outside.bin"), "secret");
+			await symlink(path.join(outsideDir, "real-outside.bin"), path.join(artifactDir, "live-leaf.bin"));
+
+			for (const badPath of [
+				"../outside/escape.png",
+				path.join(outsideDir, "abs-escape.png"),
+				"/tmp",
+				"/tmp/",
+				"/tmp/../escape.png",
+				"nested/dir/",
+				"escape-dir/nested.png",
+				"broken-leaf.bin",
+				"live-leaf.bin",
+			]) {
+				await expect(
+					writeReplOutputFile(artifactDir, badPath, tinyPngBytes, "page.screenshot"),
+				).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+			}
+			// Verify live outside file was not overwritten
+			expect(await readFile(path.join(outsideDir, "real-outside.bin"), "utf8")).toBe("secret");
+
+			// Absolute path strictly inside artifactDir succeeds without warning (even if artifactDir lives under /tmp)
+			const inRootAbs = path.join(artifactDir, "abs-sub", "direct.png");
+			const absRes = await writeReplOutputFile(artifactDir, inRootAbs, tinyPngBytes, "page.screenshot");
+			expect(absRes.warning).toBeUndefined();
+			expect(await readFile(absRes.path)).toEqual(tinyPngBytes);
+
+			// End-to-end REPL test: page.screenshot({ path }) relative + /tmp redirect + page.pdf({ path }) + traversal error
+			const ORIGIN = "http://localhost:4173";
+			const SECRET = "Cookie-Lock-Secret-42!";
+			const store = new VaultStore({
+				dir: path.join(sandboxRoot, "vault"),
+				protector: { available: () => true, encrypt: (d) => Buffer.from(d), decrypt: (d) => Buffer.from(d) },
+			});
+			const item = await store.save({
+				origins: [ORIGIN],
+				username: "alice",
+				password: SECRET,
+				allowedProjects: ["proj-1"],
+			});
+			const filler = createCredentialFiller({ store });
+
+			const { host, views } = setupReplHost({
+				credentialFiller: filler,
+				enableApprovals: true,
+				debuggerCommand: async (method) => {
+					if (method === "Page.captureScreenshot") {
+						return { data: tinyPngBytes.toString("base64") };
+					}
+					if (method === "Page.printToPDF") {
+						return { data: fakePdfBytes.toString("base64") };
+					}
+					if (method === "Network.getCookies") {
+						return {
+							cookies: [
+								{
+									name: "session",
+									value: "tok-1",
+									domain: "localhost",
+									path: "/",
+									expires: -1,
+									httpOnly: true,
+									secure: false,
+								},
+							],
+						};
+					}
+					return undefined;
+				},
+			});
+
+			try {
+				await host.execute("repl-art", "tabs");
+				views[0]!.state.url = `${ORIGIN}/dashboard`;
+				views[0]!.state.title = "Dashboard";
+
+				const saveRes = (await host.execute("repl-art", "run", {
+					_artifactDir: artifactDir,
+					code: `
+						const s1 = await page.screenshot({ path: "screens/home.png" });
+						const s2 = await page.screenshot({ path: "/tmp/quick.png" });
+						const p1 = await page.pdf({ format: "A4", path: "pdfs/report.pdf" });
+						const cookies = await page.cookies();
+						let escapeCode = "";
+						try {
+							await page.screenshot({ path: "../outside/nope.png" });
+						} catch (e) {
+							escapeCode = e.code || e.message;
+						}
+						console.log(JSON.stringify({
+							s1Len: s1.byteLength,
+							s2Len: s2.byteLength,
+							p1Len: p1.byteLength,
+							cookieNames: cookies.map((c) => c.name),
+							escapeCode,
+						}));
+					`,
+				})) as { ok: boolean; output: string; logs: Array<{ level: string; text: string }> };
+
+				expect(saveRes.ok).toBe(true);
+				expect(saveRes.output).toContain("[WARN] Use ");
+				expect(saveRes.output).toContain("instead of /tmp. Saved it to");
+				const payload = JSON.parse(
+					saveRes.logs.find((l) => l.level === "log" && l.text.startsWith("{"))!.text,
+				) as {
+					s1Len: number;
+					s2Len: number;
+					p1Len: number;
+					cookieNames: string[];
+					escapeCode: string;
+				};
+				expect(payload).toEqual({
+					s1Len: tinyPngBytes.byteLength,
+					s2Len: tinyPngBytes.byteLength,
+					p1Len: fakePdfBytes.byteLength,
+					cookieNames: ["session"],
+					escapeCode: "INVALID_ARGUMENT",
+				});
+				expect(await readFile(path.join(artifactDir, "screens", "home.png"))).toEqual(tinyPngBytes);
+				expect(await readFile(path.join(artifactDir, "tmp", "quick.png"))).toEqual(tinyPngBytes);
+				expect(await readFile(path.join(artifactDir, "pdfs", "report.pdf"))).toEqual(fakePdfBytes);
+
+				// After vault.login() fills a secret on the page, page.cookies() is refused by documentGuard.
+				const requestApproval = vi.fn(async (req) => {
+					if (req.category === "vault") {
+						return {
+							approved: true,
+							vault: {
+								approvedOrigin: ORIGIN,
+								origin: ORIGIN,
+								itemId: item.id,
+								projectId: "proj-1",
+							},
+						};
+					}
+					return { approved: true };
+				});
+				const fillRes = (await host.execute(
+					"repl-art",
+					"run",
+					{
+						_projectId: "proj-1",
+						code: `await vault.login();`,
+					},
+					undefined,
+					{ requestApproval },
+				)) as { ok: boolean };
+				expect(fillRes.ok).toBe(true);
+
+				const lockedCookies = (await host.execute(
+					"repl-art",
+					"run",
+					{
+						_projectId: "proj-1",
+						code: `await page.cookies();`,
+					},
+					undefined,
+					{ requestApproval },
+				)) as { ok: boolean; error?: { code: string; message: string } };
+				expect(lockedCookies.ok).toBe(false);
+				expect(lockedCookies.error?.code).toBe("BROWSER_SECRET_FIELD_LOCKED");
+			} finally {
+				await host.dispose();
+			}
+		} finally {
+			await rm(sandboxRoot, { recursive: true, force: true });
+		}
+	});
+
+	it.runIf(hasBrowserEngine)("claims Electron downloads only while a tab has a REPL download listener, stages in artifactDir/.downloads, enforces saveAs confinement, and emits Electron popup/crash/close events", async () => {
+		const { EventEmitter } = await import("node:events");
+		const { mkdir, mkdtemp, readFile, rm, symlink } = await import("node:fs/promises");
+		const { existsSync, writeFileSync } = await import("node:fs");
+		const os = await import("node:os");
+		const path = await import("node:path");
+		const { createBrowserDownloadManager } = await import("./browser-download-manager");
+
+		const sandboxRoot = await mkdtemp(path.join(os.tmpdir(), "ao-repl-dl-"));
+		const artifactDir = path.join(sandboxRoot, "artifacts");
+		const outsideDir = path.join(sandboxRoot, "outside");
+		const downloadsDirectory = path.join(sandboxRoot, "Downloads");
+		const historyPath = path.join(sandboxRoot, "downloads.json");
+		await mkdir(artifactDir, { recursive: true });
+		await mkdir(outsideDir, { recursive: true });
+		await symlink(outsideDir, path.join(artifactDir, "sym-escape"));
+
+		const downloadManager = createBrowserDownloadManager({
+			downloadsDirectory,
+			historyPath,
+			shell: {
+				openPath: vi.fn(async () => ""),
+				showItemInFolder: vi.fn(),
+				trashItem: vi.fn(async () => undefined),
+			},
+			notify: vi.fn(),
+		});
+
+		const makeFakeDownloadItem = (filename: string, url: string, body: string) => {
+			const emitter = new EventEmitter();
+			let savedPath = "";
+			const item = Object.assign(emitter, {
+				getFilename: () => filename,
+				getURL: () => url,
+				getURLChain: () => [url],
+				getReceivedBytes: () => Buffer.byteLength(body),
+				getTotalBytes: () => Buffer.byteLength(body),
+				isPaused: () => false,
+				canResume: () => false,
+				pause: vi.fn(),
+				resume: vi.fn(),
+				cancel: vi.fn(),
+				setSavePath: vi.fn((dest: string) => {
+					savedPath = dest;
+					writeFileSync(dest, body);
+				}),
+				complete: () => emitter.emit("done", {}, "completed"),
+				getSavedPath: () => savedPath,
+			});
+			return item;
+		};
+
+		const claimedEv = { preventDefault: vi.fn() };
+		const claimedItem = makeFakeDownloadItem("invoice.txt", "https://files.example.test/invoice.txt", "invoice-contents");
+		let triggerHook: (() => void) | undefined;
+
+		const { host, views, mockElectronSession } = setupReplHost({
+			browserDownloadManager: downloadManager,
+			debuggerCommand: async (method, params) => {
+				if (method === "Runtime.evaluate" && String(params?.expression ?? "").includes("trigger-hook")) {
+					triggerHook?.();
+					return { result: { value: "triggered" } };
+				}
+				return undefined;
+			},
+		});
+		try {
+			await host.execute("repl-dl", "tabs");
+			views[0]!.state.url = "https://files.example.test/";
+			views[0]!.state.title = "Files";
+
+			// 1. Without a REPL download listener, will-download is blocked by BrowserDownloadManager as usual.
+			const blockedEv = { preventDefault: vi.fn() };
+			const blockedItem = makeFakeDownloadItem("unclaimed.txt", "https://files.example.test/unclaimed.txt", "nope");
+			mockElectronSession.emit("will-download", blockedEv, blockedItem, views[0]!.webContents);
+			expect(blockedEv.preventDefault).toHaveBeenCalledOnce();
+			expect(downloadManager.list().downloads).toHaveLength(1);
+			expect(downloadManager.list().downloads[0]?.status).toBe("blocked");
+
+			// 2. While tab has an active REPL download listener, will-download is claimed (serialized BEFORE next RPC),
+			//    staged under .downloads/<guid>/<name>, and saveAs enforces artifactDir confinement.
+			triggerHook = () => {
+				mockElectronSession.emit("will-download", claimedEv, claimedItem, views[0]!.webContents);
+				claimedItem.complete();
+			};
+			const dlRes = (await host.execute("repl-dl", "run", {
+				_artifactDir: artifactDir,
+				code: `
+					const dlP = page.waitForEvent("download", { timeout: 5000 });
+					await page.evaluate("trigger-hook");
+					const dl = await dlP;
+					const stagedPath = await dl.path();
+					const fail = await dl.failure();
+					await dl.saveAs("saved/invoice.txt");
+					await dl.saveAs("/tmp/invoice-copy.txt");
+					let traversalCode = "";
+					try { await dl.saveAs("../outside/nope.txt"); } catch (e) { traversalCode = e.code || e.message; }
+					let symlinkCode = "";
+					try { await dl.saveAs("sym-escape/nope.txt"); } catch (e) { symlinkCode = e.code || e.message; }
+					await dl.delete();
+					let deletedMsg = "";
+					try { await dl.path(); } catch (e) { deletedMsg = e.message; }
+					console.log(JSON.stringify({
+						filename: dl.suggestedFilename(),
+						url: dl.url(),
+						stagedPath,
+						fail,
+						traversalCode,
+						symlinkCode,
+						deletedMsg,
+					}));
+				`,
+			})) as { ok: boolean; output: string; logs: Array<{ level: string; text: string }> };
+
+			expect(dlRes.ok).toBe(true);
+			expect(claimedEv.preventDefault).not.toHaveBeenCalled();
+			// Blocked downloads list remained unchanged (still only the initial unclaimed download)
+			expect(downloadManager.list().downloads).toHaveLength(1);
+			expect(dlRes.output).toContain("[WARN] Use ");
+			const dlOut = JSON.parse(
+				dlRes.logs.find((l) => l.level === "log" && l.text.startsWith("{"))!.text,
+			) as Record<string, unknown>;
+			expect(dlOut).toMatchObject({
+				filename: "invoice.txt",
+				url: "https://files.example.test/invoice.txt",
+				fail: null,
+				traversalCode: "INVALID_ARGUMENT",
+				symlinkCode: "INVALID_ARGUMENT",
+				deletedMsg: "Download has been deleted.",
+			});
+			expect(String(dlOut.stagedPath)).toContain(`${path.sep}.downloads${path.sep}`);
+			expect(await readFile(path.join(artifactDir, "saved", "invoice.txt"), "utf8")).toBe("invoice-contents");
+			expect(await readFile(path.join(artifactDir, "tmp", "invoice-copy.txt"), "utf8")).toBe("invoice-contents");
+			// Staged file was removed by download.delete()
+			expect(existsSync(String(dlOut.stagedPath))).toBe(false);
+
+			// 3. After waitForEvent unsubscribed, subsequent downloads block again.
+			const afterEv = { preventDefault: vi.fn() };
+			const afterItem = makeFakeDownloadItem("again.txt", "https://files.example.test/again.txt", "blocked-again");
+			mockElectronSession.emit("will-download", afterEv, afterItem, views[0]!.webContents);
+			expect(afterEv.preventDefault).toHaveBeenCalledOnce();
+			expect(downloadManager.list().downloads).toHaveLength(2);
+
+			// 4. Electron-native popup (openWindow), crash (render-process-gone), and close (closeTab) events reach REPL listeners.
+			triggerHook = () => {
+				views[0]!.openWindow("https://files.example.test/oauth", "oauthPopup");
+				views[0]!.emit("render-process-gone", { reason: "crashed" });
+			};
+			const lifecycleRes = (await host.execute("repl-dl", "run", {
+				code: `
+					const events = [];
+					const popupP = page.waitForEvent("popup", { timeout: 5000 });
+					const crashP = page.waitForEvent("crash", { timeout: 5000 });
+					await page.evaluate("trigger-hook");
+					const pop = await popupP;
+					await crashP;
+					events.push("popup:" + pop.url + ":" + pop.windowName);
+					events.push("crash");
+					const extra = await openTab("https://files.example.test/closable");
+					const closeP = extra.waitForEvent("close", { timeout: 5000 });
+					await closeTab(extra);
+					await closeP;
+					events.push("close");
+					console.log(JSON.stringify(events));
+				`,
+			})) as {
+				ok: boolean;
+				output: string;
+				logs: Array<{ level: string; text: string }>;
+			};
+			expect(lifecycleRes.ok).toBe(true);
+			expect(
+				JSON.parse(lifecycleRes.logs.find((l) => l.level === "log" && l.text.startsWith("["))!.text),
+			).toEqual(["popup:https://files.example.test/oauth:oauthPopup", "crash", "close"]);
+		} finally {
+			await host.dispose();
+			await rm(sandboxRoot, { recursive: true, force: true });
+		}
+	});
+
+	it.runIf(hasBrowserEngine)("wires non-destructive tab borrowing, ownership tagging, and viewport cleanup in the Browser panel", async () => {
+		const { host, handlers, views } = setupReplHost();
+		const fakeEvent = { sender: { id: 1, getZoomFactor: () => 1, send: vi.fn() } };
+		try {
+			// User opens initial tab t1 and a second user tab t2 (activeTabId = t2).
+			const ensured = (await handlers.get("browser:ensure")!(fakeEvent, "repl-borrow")) as {
+				viewId: string;
+			};
+			const initialTabs = (await handlers.get("browser:getTabs")!(fakeEvent, ensured.viewId)) as {
+				activeTabId: string;
+			};
+			expect(initialTabs.activeTabId).toBe("t1");
+			await handlers.get("browser:navigate")!(fakeEvent, {
+				viewId: ensured.viewId,
+				url: "https://user-one.example.test/home",
+			});
+			const openedSecond = (await handlers.get("browser:openTab")!(fakeEvent, {
+				viewId: ensured.viewId,
+				url: "https://user-two.example.test/docs",
+			})) as { activeTabId: string; tabs: Array<{ id: string }> };
+			expect(openedSecond.activeTabId).toBe("t2");
+
+			const t1View = views[0]!;
+			const t2View = views[1]!;
+			const t1Focus = t1View.webContents.focus as ReturnType<typeof vi.fn>;
+			const t2Focus = t2View.webContents.focus as ReturnType<typeof vi.fn>;
+			t1Focus.mockClear();
+			t2Focus.mockClear();
+
+			// 1. listBrowserTabs shows both user tabs as borrowed; attachBrowserTab("t1") attaches
+			//    without switching visible panel activeTabId or focusing; closing borrowed tabs detaches
+			//    without closing/destroying them and clears viewport override.
+			const res1 = (await host.execute("repl-borrow", "run", {
+				code: `
+					const openBefore = await listBrowserTabs();
+					const p1 = await attachBrowserTab("t1");
+					const lookup1 = getTabByTargetId("t1") === p1;
+					await p1.setViewportSize({ width: 1100, height: 700 });
+					await p1.close();
+					const afterFirstDetach = {
+						activeId: page ? page.targetId : null,
+						tabsLen: tabs.length,
+						open: await listBrowserTabs(),
+					};
+					await closeTab(page);
+					const afterSecondDetach = {
+						isNull: page === null,
+						tabsLen: tabs.length,
+						open: await listBrowserTabs(),
+					};
+					const reattached = await attachActiveBrowserTab();
+					console.log(JSON.stringify({
+						openBefore: openBefore.map((t) => [t.targetId, t.active, t.attached, t.ownership]),
+						lookup1,
+						afterFirstDetach: {
+							activeId: afterFirstDetach.activeId,
+							tabsLen: afterFirstDetach.tabsLen,
+							open: afterFirstDetach.open.map((t) => [t.targetId, t.attached, t.ownership]),
+						},
+						afterSecondDetach: {
+							isNull: afterSecondDetach.isNull,
+							tabsLen: afterSecondDetach.tabsLen,
+							open: afterSecondDetach.open.map((t) => [t.targetId, t.attached, t.ownership]),
+						},
+						reattachedId: reattached.targetId,
+					}));
+				`,
+			})) as { ok: boolean; output: string; logs: Array<{ level: string; text: string }> };
+
+			expect(res1.ok, res1.output).toBe(true);
+			expect(res1.output).toContain(
+				"detached from this session; the original browser tab remains open and is still listed in `listBrowserTabs()`, so attaching and closing it again only detaches it again.",
+			);
+			expect(t1View.webContents.close).not.toHaveBeenCalled();
+			expect(t2View.webContents.close).not.toHaveBeenCalled();
+			expect(t1Focus).not.toHaveBeenCalled();
+			expect(t2Focus).not.toHaveBeenCalled();
+			const tabsAfterAttachAndDetach = (await handlers.get("browser:getTabs")!(
+				fakeEvent,
+				ensured.viewId,
+			)) as { activeTabId: string; tabs: Array<{ id: string }> };
+			expect(tabsAfterAttachAndDetach.activeTabId).toBe("t2");
+			expect(tabsAfterAttachAndDetach.tabs.map((t) => t.id)).toEqual(["t1", "t2"]);
+			expect(
+				t1View.debuggerSent.some((c) => c.method === "Emulation.clearDeviceMetricsOverride"),
+			).toBe(true);
+
+			const out1 = JSON.parse(
+				res1.logs.find((l) => l.level === "log" && l.text.startsWith("{"))!.text,
+			) as Record<string, unknown>;
+			expect(out1).toEqual({
+				openBefore: [
+					["t1", false, true, "borrowed"],
+					["t2", true, true, "borrowed"],
+				],
+				lookup1: true,
+				afterFirstDetach: {
+					activeId: "t2",
+					tabsLen: 1,
+					open: [
+						["t1", false, "borrowed"],
+						["t2", true, "borrowed"],
+					],
+				},
+				afterSecondDetach: {
+					isNull: true,
+					tabsLen: 0,
+					open: [
+						["t1", false, "borrowed"],
+						["t2", false, "borrowed"],
+					],
+				},
+				reattachedId: "t2",
+			});
+
+			// 2. openTab creates an "owned" tab; popups inherit ownership from their opener;
+			//    closing an owned tab closes it in the panel while closing a user-tab popup detaches it.
+			const res2 = (await host.execute("repl-borrow", "run", {
+				code: `
+					const agentTab = await openTab("https://agent-owned.example.test/start");
+					const openWithAgent = await listBrowserTabs();
+					console.log(JSON.stringify({
+						agentTabId: agentTab.targetId,
+						openWithAgent: openWithAgent.map((t) => [t.targetId, t.ownership]),
+					}));
+				`,
+			})) as { ok: boolean; output: string; logs: Array<{ level: string; text: string }> };
+			expect(res2.ok, res2.output).toBe(true);
+			const out2 = JSON.parse(
+				res2.logs.find((l) => l.level === "log" && l.text.startsWith("{"))!.text,
+			) as { agentTabId: string; openWithAgent: Array<[string, string]> };
+			expect(out2.openWithAgent).toContainEqual([out2.agentTabId, "owned"]);
+
+			// Spawn a popup from the owned agent tab (views[2]) and a popup from user tab t2 (views[1]).
+			const agentView = views[2]!;
+			agentView.openWindow("https://agent-owned.example.test/popup", "ownedPop");
+			t2View.openWindow("https://user-two.example.test/popup", "borrowedPop");
+
+			const res3 = (await host.execute("repl-borrow", "run", {
+				code: `
+					const openWithPopups = await listBrowserTabs();
+					const ownedTab = getTabByTargetId(${JSON.stringify(out2.agentTabId)});
+					await ownedTab.close();
+					const openAfterOwnedClose = await listBrowserTabs();
+					console.log(JSON.stringify({
+						openWithPopups: openWithPopups.map((t) => [t.targetId, t.ownership]),
+						openAfterOwnedClose: openAfterOwnedClose.map((t) => [t.targetId, t.ownership]),
+					}));
+				`,
+			})) as { ok: boolean; output: string; logs: Array<{ level: string; text: string }> };
+			expect(res3.ok, res3.output).toBe(true);
+			const out3 = JSON.parse(
+				res3.logs.find((l) => l.level === "log" && l.text.startsWith("{"))!.text,
+			) as {
+				openWithPopups: Array<[string, string]>;
+				openAfterOwnedClose: Array<[string, string]>;
+			};
+			expect(out3.openWithPopups).toEqual([
+				["t1", "borrowed"],
+				["t2", "borrowed"],
+				["t3", "owned"],
+				["t4", "owned"],
+				["t5", "borrowed"],
+			]);
+			// Owned agent tab t3 was actually closed and removed from open tabs.
+			expect(out3.openAfterOwnedClose.map(([id]) => id)).not.toContain("t3");
+			expect(agentView.webContents.close).toHaveBeenCalledOnce();
+		} finally {
+			await host.dispose();
+		}
 	});
 });

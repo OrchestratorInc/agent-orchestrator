@@ -24,7 +24,7 @@ var browserTelemetryActions = map[string]struct{}{
 	"tab-select": {}, "tab-close": {}, "scroll": {}, "select": {}, "check": {}, "uncheck": {}, "get": {}, "wait": {},
 	"screenshot": {}, "network-start": {}, "network-status": {}, "network-list": {}, "network-stop": {}, "network-clear": {},
 	"console": {}, "errors": {}, "frame": {}, "dialog": {}, "devtools-open": {}, "devtools-close": {},
-	"target": {}, "profile": {}, "fill-secret": {}, "login": {},
+	"target": {}, "profile": {}, "fill-secret": {}, "login": {}, "run": {},
 }
 
 // BrowserService authorizes and executes session-scoped browser operations.
@@ -231,7 +231,8 @@ func writeBrowserError(w http.ResponseWriter, r *http.Request, err error) {
 			status = http.StatusGatewayTimeout
 			typeName = "timeout"
 		case "BROWSER_TARGET_UNAVAILABLE", "BROWSER_AUTOMATION_UNAVAILABLE", "AGENT_BROWSER_NOT_INSTALLED",
-			"AGENT_BROWSER_START_FAILED", "BROWSER_DEVTOOLS_UNAVAILABLE", "BROWSER_RUNTIME_PROTOCOL_ERROR":
+			"AGENT_BROWSER_START_FAILED", "BROWSER_DEVTOOLS_UNAVAILABLE", "BROWSER_RUNTIME_PROTOCOL_ERROR",
+			"BROWSER_REPL_UNAVAILABLE":
 			status = http.StatusServiceUnavailable
 			typeName = "unavailable"
 		}

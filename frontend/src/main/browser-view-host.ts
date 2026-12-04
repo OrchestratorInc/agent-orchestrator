@@ -50,6 +50,7 @@ import type {
 
 import {
   AGENT_KEEPALIVE_SCREENCAST,
+  AI_TAB_STABLE_VIEWPORT,
   ANNOTATION_SNAPSHOT_MAX_DIMENSION,
   ANNOTATION_SNAPSHOT_TIMEOUT_MS,
   BROWSER_NO_DRAG_CSS,
@@ -143,6 +144,11 @@ import {
   ensureDebugger,
 } from "./browser-host/network-capture";
 import { createAgentCommandExecutor } from "./browser-host/agent-commands";
+import {
+  computeAutoDesktopFitZoom,
+  createReplSessionManager,
+  type ReplSessionManager,
+} from "./browser-host/repl-sessions";
 import { registerBrowserIpcHandlers } from "./browser-host/ipc-handlers";
 import {
   hardenWebContents,
@@ -207,7 +213,78 @@ export function createBrowserViewHost(
   const viewIdsBySessionId = new Map<string, string>();
   const rendererOwnersByViewId = new Map<string, Set<number>>();
   const tabsByWebContentsId = new Map<number, BrowserEntry>();
+  const autoFitEntries = new Map<
+    BrowserEntry,
+    { priorZoom: number; appliedZoom: number }
+  >();
+  const explicitViewportEntries = new WeakSet<BrowserEntry>();
   const pendingTemporaryPartitionClears = new Set<Promise<void>>();
+
+  function restoreAutoDesktopFitForEntry(entry: BrowserEntry): void {
+    const rec = autoFitEntries.get(entry);
+    if (!rec) return;
+    autoFitEntries.delete(entry);
+    const wc = entry.view.webContents;
+    if (wc && !wc.isDestroyed?.() && typeof wc.setZoomFactor === "function") {
+      wc.setZoomFactor(rec.priorZoom);
+    }
+  }
+
+  function syncAutoDesktopFitForEntry(
+    session: BrowserSessionEntry,
+    entry: BrowserEntry,
+  ): number | null {
+    if (entry.agentTab !== undefined) return null;
+    if (explicitViewportEntries.has(entry)) {
+      restoreAutoDesktopFitForEntry(entry);
+      return null;
+    }
+    if (!isTabOnScreen(session, entry)) {
+      restoreAutoDesktopFitForEntry(entry);
+      return null;
+    }
+    const bounds =
+      typeof entry.view.getBounds === "function"
+        ? entry.view.getBounds()
+        : session.bounds;
+    const panelWidth = bounds.width > 0 ? bounds.width : session.bounds.width;
+    const targetZoom = computeAutoDesktopFitZoom(panelWidth);
+    if (targetZoom === null) {
+      restoreAutoDesktopFitForEntry(entry);
+      return null;
+    }
+    const wc = entry.view.webContents;
+    if (!wc || wc.isDestroyed?.() || typeof wc.setZoomFactor !== "function") {
+      return null;
+    }
+    const existing = autoFitEntries.get(entry);
+    if (!existing) {
+      const rawPrior =
+        typeof wc.getZoomFactor === "function" ? wc.getZoomFactor() : 1;
+      const priorZoom =
+        Number.isFinite(rawPrior) && rawPrior > 0 ? rawPrior : 1;
+      autoFitEntries.set(entry, { priorZoom, appliedZoom: targetZoom });
+      wc.setZoomFactor(targetZoom);
+    } else {
+      existing.appliedZoom = targetZoom;
+      wc.setZoomFactor(targetZoom);
+    }
+    return targetZoom;
+  }
+
+  function setExplicitViewportForEntry(
+    session: BrowserSessionEntry,
+    entry: BrowserEntry,
+    active: boolean,
+  ): void {
+    if (active) {
+      explicitViewportEntries.add(entry);
+      restoreAutoDesktopFitForEntry(entry);
+      return;
+    }
+    explicitViewportEntries.delete(entry);
+    syncAutoDesktopFitForEntry(session, entry);
+  }
   // Workers whose human explicitly picked the temporary profile this run.
   const explicitTemporarySessionIds = new Set<string>();
   // Workers whose project is always Temporary and that made no choice of their own.
@@ -624,6 +701,7 @@ export function createBrowserViewHost(
       view,
       driver: () => tabDriver(session, entry),
       ready: Promise.resolve(),
+      ...(popupOptions ? { isPopup: true } : {}),
       state,
       findState: {
         viewId: session.viewId,
@@ -662,6 +740,10 @@ export function createBrowserViewHost(
         return;
       }
       closeTab(session, tabId, undefined, true, closedContents);
+    });
+    view.webContents.on("render-process-gone", () => {
+      if (!isCurrentEntry()) return;
+      replSessions.onTabCrashed(session, entry);
     });
     view.webContents.on("found-in-page", (_event, result) => {
       if (
@@ -726,6 +808,8 @@ export function createBrowserViewHost(
           session, false, false, undefined,
           windowOptions.webContents ? windowOptions : undefined,
         );
+        popup.isPopup = true;
+        if (entry.openedByAgent) popup.openedByAgent = true;
         // OpenURLFromTab (e.g. a target=_blank link) may have no native guest.
         // In that case the main process must perform the original navigation.
         if (!windowOptions.webContents && details.url !== "about:blank") {
@@ -740,6 +824,15 @@ export function createBrowserViewHost(
               : {}),
           }).catch(() => undefined);
         }
+        const fromAgentAtOpen = session.agentTargetTabId === entry.tabId;
+        replSessions.onPopupCreated(
+          session,
+          entry,
+          popup,
+          fromAgentAtOpen,
+          details.url,
+          details.frameName,
+        );
         // The native guest is still being initialized inside createWindow.
         // Defer queries/layout until Electron has returned from that callback.
         setImmediate(() => {
@@ -857,6 +950,12 @@ export function createBrowserViewHost(
       undefined,
       (id) => shellWebContents.send(APP_SHORTCUT_PRESSED_CHANNEL, id),
     );
+    const syncDesktopFitIfCurrent = (): void => {
+      if (!isCurrentEntry()) return;
+      syncAutoDesktopFitForEntry(session, entry);
+    };
+    view.webContents.on("did-navigate", syncDesktopFitIfCurrent);
+    view.webContents.on("dom-ready", syncDesktopFitIfCurrent);
     view.webContents.on("focus", () => {
       if (!isCurrentEntry()) return;
       lastFocusedViewId = session.viewId;
@@ -1232,11 +1331,20 @@ export function createBrowserViewHost(
     entry.agentTab === undefined &&
     entry.painted === true;
 
-  // Visible, at its size, outside the window, with the keepalive running.
+  const AGENT_PARKED_BOUNDS: BrowserRect = {
+    x: OFFSCREEN_BOUNDS.x,
+    y: OFFSCREEN_BOUNDS.y,
+    width: AI_TAB_STABLE_VIEWPORT.width,
+    height: AI_TAB_STABLE_VIEWPORT.height,
+  };
+
+  // Visible, at the fixed 1440x900 desktop viewport, outside the window, with
+  // the keepalive running (unless a mobile live stream owns this tab).
   const parkAgentTabDrawing = (session: BrowserSessionEntry, entry: BrowserEntry): void => {
     // Show before moving, so Chromium takes the new bounds.
     entry.view.setVisible?.(true);
-    applyBrowserViewBounds(entry.view, OFFSCREEN_BOUNDS);
+    const bounds = session.live?.tabId === entry.tabId ? OFFSCREEN_BOUNDS : AGENT_PARKED_BOUNDS;
+    applyBrowserViewBounds(entry.view, bounds);
     // The live stream's screencast still runs on it until it moves to the new
     // tab, and stopping that would end a keepalive started now: the agent's
     // next command starts it instead.
@@ -1316,15 +1424,7 @@ export function createBrowserViewHost(
     if (entry.agentTab !== undefined || isTabOnScreen(session, entry)) return;
     // The live stream already keeps the tab in front drawing offscreen.
     if (session.live && entry.tabId === session.activeTabId) return;
-    const size = session.visible && session.bounds.width > 0 && session.bounds.height > 0
-      ? session.bounds
-      : session.lastVisibleSize ?? OFFSCREEN_BOUNDS;
-    const parked = {
-      x: OFFSCREEN_BOUNDS.x,
-      y: OFFSCREEN_BOUNDS.y,
-      width: Math.round(size.width),
-      height: Math.round(size.height),
-    };
+    const parked = AGENT_PARKED_BOUNDS;
     // Show before moving, so Chromium takes the new bounds.
     entry.view.setVisible?.(true);
     if (!entry.painted) {
@@ -1475,12 +1575,14 @@ export function createBrowserViewHost(
         normalizedURL = normalized.href;
       }
       const entry = createTab(session, activate, syncNativeOnActivate);
+      if (forAgent) entry.openedByAgent = true;
       // A tab the session's terminal opens (`ao preview`, a link clicked in
       // it) is the agent's from the start, before its page can open popups.
       if (preview) session.previewTabId = entry.tabId;
       if (preview || forAgent) session.agentTargetTabId = entry.tabId;
       registerBrowserSignalWatcher(session);
       await entry.ready;
+      syncAutoDesktopFitForEntry(session, entry);
       if (normalizedURL) {
         const navigation = navigateEntry(entry, normalizedURL);
         pushTabsState(options, session, { kind: reason, tabId: entry.tabId });
@@ -1753,10 +1855,18 @@ export function createBrowserViewHost(
     const previous = session.tabs.get(session.activeTabId);
     if (previous && previous !== next) {
       // The agent's tab keeps drawing out of sight, so a command already
-      // running on it (a screenshot) still gets a painted page.
+      // running on it (a screenshot) still gets a painted page. Switching away
+      // from an agent tab restores the stable 1440x900 offscreen viewport.
       if (isAgentsDrawnTab(session, previous) && session.agentBrowserCommands > 0)
         parkAgentTabDrawing(session, previous);
+      else if (
+        previous.tabId === session.agentTargetTabId &&
+        previous.agentTab === undefined &&
+        session.live?.tabId !== previous.tabId
+      )
+        applyBrowserViewBounds(previous.view, AGENT_PARKED_BOUNDS, false);
       else applyBrowserViewBounds(previous.view, OFFSCREEN_BOUNDS, false);
+      restoreAutoDesktopFitForEntry(previous);
     }
     const priming = session.primingTabId ? session.tabs.get(session.primingTabId) : undefined;
     if (priming && priming !== next && priming !== previous)
@@ -1856,6 +1966,7 @@ export function createBrowserViewHost(
       unregisterBrowserSignalWatcher(session, closedContents?.session);
     session.tabs.delete(tabId);
     tabsByWebContentsId.delete(closedContents?.id ?? tab.view.webContents.id);
+    replSessions.onTabClosed(session, tabId);
     if (closedContents) {
       options.mainWindow.contentView.removeChildView?.(tab.view);
       if (session.nativeActiveTabId === tabId)
@@ -2147,12 +2258,29 @@ export function createBrowserViewHost(
   function agentBrowserTargets(
     session: BrowserSessionEntry,
   ): AgentBrowserTargetProvider {
-    const target = (entry: BrowserEntry): AgentBrowserTarget => ({
-      id: entry.tabId,
-      url: entry.view.webContents.getURL() || "about:blank",
-      title: entry.view.webContents.getTitle(),
-      debugger: entry.view.webContents.debugger,
-    });
+    const target = (entry: BrowserEntry): AgentBrowserTarget => {
+      const bounds =
+        typeof entry.view.getBounds === "function" ? entry.view.getBounds() : undefined;
+      const rawZoom =
+        typeof entry.view.webContents.getZoomFactor === "function"
+          ? entry.view.webContents.getZoomFactor()
+          : 1;
+      const effectiveZoom = Number.isFinite(rawZoom) && rawZoom > 0 ? rawZoom : 1;
+      const viewportSize =
+        bounds && bounds.width > 0 && bounds.height > 0
+          ? {
+              width: Math.round(bounds.width / effectiveZoom),
+              height: Math.round(bounds.height / effectiveZoom),
+            }
+          : undefined;
+      return {
+        id: entry.tabId,
+        url: entry.view.webContents.getURL() || "about:blank",
+        title: entry.view.webContents.getTitle(),
+        ...(viewportSize ? { viewportSize } : {}),
+        debugger: entry.view.webContents.debugger,
+      };
+    };
     return {
       // The agent's own browser is not local automation's to drive.
       listTargets: () =>
@@ -2395,6 +2523,7 @@ export function createBrowserViewHost(
       } else {
         applyBrowserViewBounds(entry.view, OFFSCREEN_BOUNDS, false);
       }
+      restoreAutoDesktopFitForEntry(entry);
       return;
     }
     // Keep the initialized blank target available to automation, but let the
@@ -2404,10 +2533,12 @@ export function createBrowserViewHost(
     const currentURL = entry.view.webContents?.getURL();
     if (!currentURL || currentURL === "about:blank") {
       applyBrowserViewBounds(entry.view, session.bounds, false);
+      syncAutoDesktopFitForEntry(session, entry);
       return;
     }
     const drawn = session.bounds.width > 0 && session.bounds.height > 0;
     applyBrowserViewBounds(entry.view, session.bounds, drawn);
+    syncAutoDesktopFitForEntry(session, entry);
     if (drawn) {
       entry.painted = true;
       // In the panel it draws anyway, and reports its real focus; the live
@@ -2481,6 +2612,9 @@ export function createBrowserViewHost(
       session.visible = false;
       if (!session.profileSwitching && session.tabs.size > 0)
         applySessionBounds(session, activeEntry(session));
+      for (const tab of session.tabs.values()) {
+        restoreAutoDesktopFitForEntry(tab);
+      }
       syncBackgroundThrottling(session);
       // Hiding the native surface (blank tab, transient measure) must not drop
       // the browser shortcut target — the panel chrome is still the context.
@@ -2786,6 +2920,8 @@ export function createBrowserViewHost(
   };
 
   const destroyTabView = (entry: BrowserEntry): void => {
+    restoreAutoDesktopFitForEntry(entry);
+    explicitViewportEntries.delete(entry);
     clearTabFreezeTimer(entry);
     entry.lifecycleFrozen = false;
     clearSiteChallenge(entry);
@@ -3013,6 +3149,7 @@ export function createBrowserViewHost(
       destroyDevTools(session);
       for (const entry of session.tabs.values())
         cancelAnnotation(options, entry, "navigation");
+      await replSessions.dispose(session.sessionId);
       await options.agentBrowserRuntime?.closeSession(session.sessionId);
       assertCurrentSession();
       await store.bindSession(session.sessionId, normalizedRequestedProfileId);
@@ -3715,9 +3852,20 @@ export function createBrowserViewHost(
 		emitLiveState(session);
 	}
 
+  const replSessions: ReplSessionManager = createReplSessionManager({
+    options,
+    agentBrowserTargets,
+    queueNativeOperation,
+    keepAgentTabPainted,
+    closeTab,
+    syncAutoDesktopFit: syncAutoDesktopFitForEntry,
+    setExplicitViewport: setExplicitViewportForEntry,
+  });
+
   return {
     execute: createAgentCommandExecutor({
       options,
+      replSessions,
       sessionTeardowns,
       viewIdsBySessionId,
       destroy,
@@ -3740,6 +3888,10 @@ export function createBrowserViewHost(
       disposePromise = (async () => {
         ipcDisposers.splice(0).forEach((dispose) => dispose());
         options.browserDownloadManager?.dispose();
+        if (replSessions.hasSessions()) await replSessions.disposeAll();
+        for (const entry of [...autoFitEntries.keys()]) {
+          restoreAutoDesktopFitForEntry(entry);
+        }
         for (const viewId of [...entries.keys()]) {
           destroy(viewId);
         }

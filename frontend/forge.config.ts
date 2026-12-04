@@ -59,16 +59,34 @@ const PACKAGED_EXTERNAL_DEPENDENCIES = [
 	"/node_modules/better-sqlite3",
 	"/node_modules/bindings",
 	"/node_modules/file-uri-to-path",
+	"/node_modules/quickjs-emscripten-core",
+	"/node_modules/@jitl",
 ];
+
+const QUICKJS_PACKAGE_PREFIXES = [
+	"/node_modules/quickjs-emscripten-core/",
+	"/node_modules/@jitl/",
+];
+
+const QUICKJS_NON_RUNTIME_FILE_PATTERN =
+	/(?:\.map|\.d\.m?ts|\.md|\.browser\.[^/]+|\.cloudflare\.[^/]+)$/;
 
 function ignoreFromVitePackage(file: string): boolean {
 	if (!file) return false;
 	// Release source maps are uploaded to Sentry, never shipped (vite.sentry.ts).
 	if (file.startsWith("/.vite")) return file.endsWith(".map");
 	if (file === "/node_modules") return false;
-	return !PACKAGED_EXTERNAL_DEPENDENCIES.some(
-		(dependency) => file === dependency || file.startsWith(`${dependency}/`),
-	);
+	if (
+		!PACKAGED_EXTERNAL_DEPENDENCIES.some(
+			(dependency) => file === dependency || file.startsWith(`${dependency}/`),
+		)
+	) {
+		return true;
+	}
+	if (QUICKJS_PACKAGE_PREFIXES.some((prefix) => file.startsWith(prefix))) {
+		return QUICKJS_NON_RUNTIME_FILE_PATTERN.test(file);
+	}
+	return false;
 }
 
 async function prepareNativeDependencies(platform: NodeJS.Platform, arch: string): Promise<void> {
@@ -192,11 +210,17 @@ function parseReleaseRepo(value: string | undefined): { owner: string; name: str
 
 const config: ForgeConfig = {
 	packagerConfig: {
-		asar: true,
-		// The Vite plugin normally packages only .vite. better-sqlite3 must stay
-		// external so Electron can load its native binary, so include its minimal
-		// runtime dependency tree explicitly; AutoUnpackNativesPlugin then places
-		// the .node binary outside app.asar.
+		// Unpack the QuickJS REPL worker entry and its WASM runtime packages so
+		// Node's worker_threads (which bypasses Electron's main-process asar fs
+		// patch) can load browser-repl-worker.js and emscripten-module.wasm.
+		// AutoUnpackNativesPlugin composes its *.node unpack glob onto this.
+		asar: {
+			unpack: "browser-repl-worker.js",
+			unpackDir: "{node_modules/quickjs-emscripten-core,node_modules/@jitl}",
+		},
+		// The Vite plugin normally packages only .vite. better-sqlite3 and
+		// quickjs-emscripten-core + @jitl stay external so Electron can load
+		// native/WASM binaries directly from node_modules.
 		ignore: ignoreFromVitePackage,
 		appBundleId: "dev.agent-orchestrator.desktop",
 		name: PACKAGER_NAME,
@@ -510,6 +534,7 @@ const config: ForgeConfig = {
 		new VitePlugin({
 			build: [
 				{ entry: "src/main.ts", config: "vite.main.config.ts", target: "main" },
+				{ entry: "src/main/browser-host/browser-repl-worker.ts", config: "vite.main.config.ts", target: "main" },
 				{ entry: "src/preload.ts", config: "vite.preload.config.ts", target: "preload" },
 				{ entry: "src/annotate-preload.ts", config: "vite.preload.config.ts", target: "preload" },
 				{ entry: "src/privacy-guide-preload.ts", config: "vite.preload.config.ts", target: "preload" },

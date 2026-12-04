@@ -64,6 +64,8 @@ import {
   actionPostconditionSatisfiedBeforeDispatch,
   observeActionPostcondition,
 } from "./postconditions";
+import type { BrowserRuntimeExecuteContext } from "../browser-runtime-link";
+import type { ReplSessionManager } from "./repl-sessions";
 import {
   assertPanelPainted,
   emulateAgentFocus,
@@ -74,6 +76,7 @@ import {
 
 export type AgentCommandContext = {
   options: BrowserViewHostOptions;
+  replSessions: ReplSessionManager;
   sessionTeardowns: Map<string, number>;
   viewIdsBySessionId: Map<string, string>;
   destroy: (viewId: string) => void;
@@ -129,6 +132,7 @@ export type AgentCommandContext = {
 export function createAgentCommandExecutor(ctx: AgentCommandContext) {
   const {
     options,
+    replSessions,
     sessionTeardowns,
     viewIdsBySessionId,
     destroy,
@@ -152,6 +156,7 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
     action: string,
     args: Record<string, unknown> = {},
     signal?: AbortSignal,
+    commandContext?: BrowserRuntimeExecuteContext,
   ): Promise<unknown> => {
   throwIfAborted(signal);
   if (!sessionId.trim())
@@ -159,6 +164,7 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
   if (action === "__destroy-session") {
     sessionTeardowns.set(sessionId, (sessionTeardowns.get(sessionId) ?? 0) + 1);
     const viewId = viewIdsBySessionId.get(sessionId);
+    await replSessions.dispose(sessionId);
     await options.agentBrowserRuntime?.closeSession(sessionId);
     options.credentialFiller?.forget(sessionId);
     if (viewId) destroy(viewId);
@@ -385,6 +391,16 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
       );
     };
     switch (action) {
+      case "run":
+        return replSessions.run(
+          session,
+          args,
+          signal,
+          commandContext,
+          () => {
+            reportedRetarget = true;
+          },
+        );
       case "open": {
         const url = stringArg(
           args,
@@ -410,18 +426,33 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
       }
       case "snapshot": {
         const interactive = Boolean(args.interactive);
+        const selector =
+          typeof args.selector === "string" && args.selector.trim()
+            ? args.selector.trim()
+            : undefined;
+        const ref =
+          typeof args.ref === "string" && args.ref.trim()
+            ? args.ref.trim()
+            : undefined;
+        const scopeArgs = {
+          ...(selector ? { selector } : {}),
+          ...(ref ? { ref } : {}),
+        };
         if (args.delta === true) {
           const tabId = agentTargetId(session);
           const baseline = session.snapshotDeltaBaseline;
           const current =
             baseline &&
             baseline.tabId === tabId &&
-            baseline.interactive === interactive
+            baseline.interactive === interactive &&
+            (baseline.selector ?? "") === (selector ?? "") &&
+            (baseline.ref ?? "") === (ref ?? "")
               ? baseline
               : undefined;
           const request = async (full: boolean) => {
             const result = await runNative(action, {
               interactive,
+              ...scopeArgs,
               delta: true,
               ...(full ? { full: true } : {}),
             });
@@ -452,7 +483,12 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
           session.snapshotDeltaBaseline =
             agentTargetId(session) === tabId &&
             session.snapshotDeltaBaseline === baseline
-              ? { tabId, interactive, revision: response.delta.revision }
+              ? {
+                  tabId,
+                  interactive,
+                  ...scopeArgs,
+                  revision: response.delta.revision,
+                }
               : undefined;
           return {
             ...response.delta,
@@ -461,7 +497,7 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
           };
         }
         session.snapshotDeltaBaseline = undefined;
-        const result = await runNative(action, { interactive });
+        const result = await runNative(action, { interactive, ...scopeArgs });
         if (typeof result.snapshot !== "string") {
           throw browserError(
             "BROWSER_AUTOMATION_INVALID_OUTPUT",

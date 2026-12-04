@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 func TestReadRuntimeToken(t *testing.T) {
@@ -233,7 +235,7 @@ func TestBrokerRejectsInvalidRuntimeToken(t *testing.T) {
 	}{
 		{"wrong token", `{"type":"hello","version":2,"token":"wrong-token"}`, "BROWSER_RUNTIME_TOKEN_REJECTED"},
 		{"missing token", `{"type":"hello","version":2}`, "BROWSER_RUNTIME_TOKEN_REJECTED"},
-		{"other protocol", `{"type":"hello","version":4,"token":"expected-token"}`, "BROWSER_RUNTIME_PROTOCOL_MISMATCH"},
+		{"other protocol", `{"type":"hello","version":5,"token":"expected-token"}`, "BROWSER_RUNTIME_PROTOCOL_MISMATCH"},
 		{"not a hello", `{"type":"result","requestId":"r1"}`, "BROWSER_RUNTIME_BAD_HELLO"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -535,5 +537,550 @@ func TestBrokerExclusiveKeepsFirstRuntime(t *testing.T) {
 	}
 	if got := broker.Status().ClientVersion; got != "first" {
 		t.Fatalf("connected runtime = %q, want first", got)
+	}
+}
+
+func TestBrokerV4ApprovalCheckRoundTripAndLazyImage(t *testing.T) {
+	broker := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	var calls int
+	broker.SetApprovalHandler(func(_ context.Context, req ApprovalCheckRequest) (ApprovalCheckReply, error) {
+		calls++
+		if req.Category != "dom" || req.Action != "locator.click" {
+			t.Errorf("unexpected req: %#v", req)
+		}
+		if req.HasRect && req.Image == "" {
+			return ApprovalCheckReply{Approved: false, NeedImage: true}, nil
+		}
+		if req.Image != "base64-crop" {
+			t.Errorf("expected image on second pass, got %q", req.Image)
+		}
+		return ApprovalCheckReply{Approved: true}, nil
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = broker.Serve(ctx, ln) }()
+	conn, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	enc := json.NewEncoder(conn)
+	dec := json.NewDecoder(conn)
+	handshake(t, enc, dec, "")
+	waitConnected(t, broker)
+	if got := broker.Status().ProtocolVersion; got != ProtocolVersion {
+		t.Fatalf("ProtocolVersion = %d, want %d", got, ProtocolVersion)
+	}
+
+	resultCh := make(chan Result, 1)
+	errCh := make(chan error, 1)
+	go func() {
+		res, execErr := broker.Execute(context.Background(), "session-1", "run", map[string]interface{}{"code": "await page.click('#pay')"})
+		if execErr != nil {
+			errCh <- execErr
+			return
+		}
+		resultCh <- res
+	}()
+
+	var cmd wireMessage
+	if err := dec.Decode(&cmd); err != nil {
+		t.Fatal(err)
+	}
+	// First pass: no image -> Go replies needImage: true.
+	if err := enc.Encode(map[string]any{
+		"type":       "approval-check",
+		"checkId":    "chk-1",
+		"requestId":  cmd.RequestID,
+		"sessionId":  "session-1",
+		"category":   "dom",
+		"action":     "locator.click",
+		"url":        "https://shop.example/checkout",
+		"hasRect":    true,
+		"identified": true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var reply1 approvalReplyWireMessage
+	if err := dec.Decode(&reply1); err != nil {
+		t.Fatal(err)
+	}
+	if reply1.Type != "approval-reply" || reply1.CheckID != "chk-1" || reply1.Approved || !reply1.NeedImage {
+		t.Fatalf("reply1 = %#v", reply1)
+	}
+
+	// Second pass: with image -> Go approves.
+	if err := enc.Encode(map[string]any{
+		"type":       "approval-check",
+		"checkId":    "chk-2",
+		"requestId":  cmd.RequestID,
+		"sessionId":  "session-1",
+		"category":   "dom",
+		"action":     "locator.click",
+		"url":        "https://shop.example/checkout",
+		"hasRect":    true,
+		"image":      "base64-crop",
+		"identified": true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var reply2 approvalReplyWireMessage
+	if err := dec.Decode(&reply2); err != nil {
+		t.Fatal(err)
+	}
+	if reply2.Type != "approval-reply" || reply2.CheckID != "chk-2" || !reply2.Approved || reply2.NeedImage {
+		t.Fatalf("reply2 = %#v", reply2)
+	}
+
+	if err := enc.Encode(wireMessage{
+		Type:      "result",
+		RequestID: cmd.RequestID,
+		OK:        true,
+		Result:    json.RawMessage(`{"ok":true}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-errCh:
+		t.Fatal(err)
+	case <-resultCh:
+	case <-time.After(browserRuntimeTestTimeout()):
+		t.Fatal("timed out waiting for command result")
+	}
+	if calls != 2 {
+		t.Fatalf("approval handler calls = %d, want 2", calls)
+	}
+}
+
+func TestBrokerV4ApprovalCheckDoesNotBlockLivenessPingPong(t *testing.T) {
+	broker := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	broker.liveness = livenessConfig{interval: 25 * time.Millisecond, stallLimit: 120 * time.Millisecond}
+
+	handlerEntered := make(chan struct{})
+	releaseHandler := make(chan struct{})
+	broker.SetApprovalHandler(func(ctx context.Context, _ ApprovalCheckRequest) (ApprovalCheckReply, error) {
+		close(handlerEntered)
+		select {
+		case <-releaseHandler:
+			return ApprovalCheckReply{Approved: true}, nil
+		case <-ctx.Done():
+			return ApprovalCheckReply{Approved: false}, ctx.Err()
+		}
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = broker.Serve(ctx, ln) }()
+	conn, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	enc := json.NewEncoder(conn)
+	dec := json.NewDecoder(conn)
+	handshake(t, enc, dec, "")
+	waitConnected(t, broker)
+
+	done := make(chan error, 1)
+	go func() {
+		_, execErr := broker.Execute(context.Background(), "session-1", "run", map[string]interface{}{"code": "1"})
+		done <- execErr
+	}()
+
+	var cmd wireMessage
+	for {
+		if err := dec.Decode(&cmd); err != nil {
+			t.Fatal(err)
+		}
+		if cmd.Type == "ping" {
+			_ = enc.Encode(wireMessage{Type: "pong"})
+			continue
+		}
+		break
+	}
+	if err := enc.Encode(map[string]any{
+		"type":      "approval-check",
+		"checkId":   "chk-slow",
+		"requestId": cmd.RequestID,
+		"sessionId": "session-1",
+		"category":  "script",
+		"action":    "page.evaluate",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	<-handlerEntered
+
+	// While approval handler is blocked past stallLimit (120ms), answer pings so
+	// connection stays alive and healthy.
+	pongs := 0
+	deadline := time.Now().Add(200 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		_ = conn.SetReadDeadline(time.Now().Add(80 * time.Millisecond))
+		var frame wireMessage
+		if err := dec.Decode(&frame); err != nil {
+			t.Fatalf("failed reading ping while approval blocked: %v", err)
+		}
+		if frame.Type == "ping" {
+			pongs++
+			if err := enc.Encode(wireMessage{Type: "pong"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if pongs < 3 {
+		t.Fatalf("expected >= 3 pings answered while approval blocked, got %d", pongs)
+	}
+	if !broker.Status().Connected {
+		t.Fatal("broker disconnected healthy peer during slow approval")
+	}
+
+	_ = conn.SetReadDeadline(time.Time{})
+	close(releaseHandler)
+	for {
+		var frame approvalReplyWireMessage
+		if err := dec.Decode(&frame); err != nil {
+			t.Fatal(err)
+		}
+		if frame.Type == "ping" {
+			_ = enc.Encode(wireMessage{Type: "pong"})
+			continue
+		}
+		if frame.Type == "approval-reply" && frame.CheckID == "chk-slow" && frame.Approved {
+			break
+		}
+	}
+	if err := enc.Encode(wireMessage{Type: "result", RequestID: cmd.RequestID, OK: true, Result: json.RawMessage(`{}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("Execute failed: %v", err)
+	}
+}
+
+func TestBrokerV4CancelingParentCommandCancelsInFlightApproval(t *testing.T) {
+	broker := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	handlerEntered := make(chan struct{})
+	handlerCanceled := make(chan struct{})
+	broker.SetApprovalHandler(func(ctx context.Context, _ ApprovalCheckRequest) (ApprovalCheckReply, error) {
+		close(handlerEntered)
+		<-ctx.Done()
+		close(handlerCanceled)
+		return ApprovalCheckReply{}, ctx.Err()
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = broker.Serve(ctx, ln) }()
+	conn, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	enc := json.NewEncoder(conn)
+	dec := json.NewDecoder(conn)
+	handshake(t, enc, dec, "")
+	waitConnected(t, broker)
+
+	cmdCtx, cmdCancel := context.WithCancel(context.Background())
+	errCh := make(chan error, 1)
+	go func() {
+		_, execErr := broker.Execute(cmdCtx, "session-1", "run", map[string]interface{}{"code": "1"})
+		errCh <- execErr
+	}()
+
+	var cmd wireMessage
+	if err := dec.Decode(&cmd); err != nil {
+		t.Fatal(err)
+	}
+	if err := enc.Encode(map[string]any{
+		"type":      "approval-check",
+		"checkId":   "chk-cancel",
+		"requestId": cmd.RequestID,
+		"sessionId": "session-1",
+		"category":  "script",
+		"action":    "page.evaluate",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	<-handlerEntered
+
+	cmdCancel()
+	select {
+	case <-handlerCanceled:
+	case <-time.After(browserRuntimeTestTimeout()):
+		t.Fatal("in-flight approval handler context was not canceled when parent command canceled")
+	}
+	if err := <-errCh; !errors.Is(err, context.Canceled) {
+		t.Fatalf("Execute err = %v, want context.Canceled", err)
+	}
+}
+
+func TestBrokerV4RejectsUnsolicitedApprovalCheck(t *testing.T) {
+	broker := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	handlerCalled := false
+	broker.SetApprovalHandler(func(_ context.Context, _ ApprovalCheckRequest) (ApprovalCheckReply, error) {
+		handlerCalled = true
+		return ApprovalCheckReply{Approved: true}, nil
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = broker.Serve(ctx, ln) }()
+	conn, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	enc := json.NewEncoder(conn)
+	dec := json.NewDecoder(conn)
+	handshake(t, enc, dec, "")
+	waitConnected(t, broker)
+
+	// No active command at all.
+	if err := enc.Encode(map[string]any{
+		"type":      "approval-check",
+		"checkId":   "chk-bogus",
+		"requestId": "missing-req",
+		"sessionId": "session-1",
+		"category":  "dom",
+		"action":    "locator.click",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var reply approvalReplyWireMessage
+	if err := dec.Decode(&reply); err != nil {
+		t.Fatal(err)
+	}
+	if reply.Type != "approval-reply" || reply.CheckID != "chk-bogus" || reply.Approved || reply.Code != "BROWSER_APPROVAL_INVALID" {
+		t.Fatalf("unsolicited reply = %#v", reply)
+	}
+
+	// Active command belongs to session-1, check claims session-2.
+	done := make(chan error, 1)
+	go func() {
+		_, execErr := broker.Execute(context.Background(), "session-1", "run", nil)
+		done <- execErr
+	}()
+	var cmd wireMessage
+	if err := dec.Decode(&cmd); err != nil {
+		t.Fatal(err)
+	}
+	if err := enc.Encode(map[string]any{
+		"type":      "approval-check",
+		"checkId":   "chk-wrong-session",
+		"requestId": cmd.RequestID,
+		"sessionId": "session-2",
+		"category":  "dom",
+		"action":    "locator.click",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var reply2 approvalReplyWireMessage
+	if err := dec.Decode(&reply2); err != nil {
+		t.Fatal(err)
+	}
+	if reply2.Approved || reply2.Code != "BROWSER_APPROVAL_INVALID" {
+		t.Fatalf("wrong-session reply = %#v", reply2)
+	}
+	if handlerCalled {
+		t.Fatal("approval handler must not be called for invalid checks")
+	}
+	_ = enc.Encode(wireMessage{Type: "result", RequestID: cmd.RequestID, OK: true, Result: json.RawMessage(`{}`)})
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBrokerAcceptsV2AndV3PeersAndTracksProtocolVersion(t *testing.T) {
+	for _, version := range []int{2, 3, 4} {
+		broker := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
+		ctx, cancel := context.WithCancel(context.Background())
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		go func() { _ = broker.Serve(ctx, ln) }()
+		conn, err := net.Dial("tcp", ln.Addr().String())
+		if err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		if err := json.NewEncoder(conn).Encode(wireMessage{Type: "hello", Version: version}); err != nil {
+			_ = conn.Close()
+			cancel()
+			t.Fatal(err)
+		}
+		var reply wireMessage
+		if err := json.NewDecoder(conn).Decode(&reply); err != nil || reply.Type != "hello-ok" {
+			_ = conn.Close()
+			cancel()
+			t.Fatalf("v%d hello reply = %#v, err=%v", version, reply, err)
+		}
+		waitConnected(t, broker)
+		if got := broker.Status().ProtocolVersion; got != version {
+			_ = conn.Close()
+			cancel()
+			t.Fatalf("v%d Status().ProtocolVersion = %d", version, got)
+		}
+		_ = conn.Close()
+		cancel()
+	}
+}
+
+func TestBrokerCancelSessionCancelsActiveCommandsSkipsDestroyAndCancelsApproval(t *testing.T) {
+	broker := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	handlerEntered := make(chan struct{})
+	handlerCanceled := make(chan struct{})
+	broker.SetApprovalHandler(func(ctx context.Context, _ ApprovalCheckRequest) (ApprovalCheckReply, error) {
+		close(handlerEntered)
+		<-ctx.Done()
+		close(handlerCanceled)
+		return ApprovalCheckReply{}, ctx.Err()
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = broker.Serve(ctx, ln) }()
+	conn, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	enc := json.NewEncoder(conn)
+	dec := json.NewDecoder(conn)
+	handshake(t, enc, dec, "")
+	waitConnected(t, broker)
+
+	runErrCh := make(chan error, 1)
+	go func() {
+		_, execErr := broker.Execute(context.Background(), "session-1", "run", map[string]interface{}{"code": "await sleep(60000)"})
+		runErrCh <- execErr
+	}()
+	destroyErrCh := make(chan error, 1)
+	go func() {
+		destroyErrCh <- broker.DestroySession(context.Background(), "session-1")
+	}()
+	otherErrCh := make(chan error, 1)
+	go func() {
+		_, execErr := broker.Execute(context.Background(), "session-2", "wait", nil)
+		otherErrCh <- execErr
+	}()
+
+	byKey := make(map[string]wireMessage, 3)
+	_ = conn.SetReadDeadline(time.Now().Add(browserRuntimeTestTimeout()))
+	for len(byKey) < 3 {
+		var cmd wireMessage
+		if err := dec.Decode(&cmd); err != nil {
+			t.Fatal(err)
+		}
+		if cmd.Type != "command" {
+			continue
+		}
+		byKey[string(cmd.SessionID)+":"+cmd.Action] = cmd
+	}
+	runCmd := byKey["session-1:run"]
+	destroyCmd := byKey["session-1:__destroy-session"]
+	otherCmd := byKey["session-2:wait"]
+	if runCmd.RequestID == "" || destroyCmd.RequestID == "" || otherCmd.RequestID == "" {
+		t.Fatalf("missing expected commands: %#v", byKey)
+	}
+
+	// Start a mid-script approval check bound to session-1's "run" cmdCtx.
+	if err := enc.Encode(map[string]any{
+		"type":      "approval-check",
+		"checkId":   "chk-session-cancel",
+		"requestId": runCmd.RequestID,
+		"sessionId": "session-1",
+		"category":  "script",
+		"action":    "page.evaluate",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	<-handlerEntered
+
+	// CancelSession must cancel only session-1's active "run", skipping
+	// __destroy-session and leaving session-2 untouched.
+	if got := broker.CancelSession("session-1"); got != 1 {
+		t.Fatalf("CancelSession(session-1) = %d, want 1", got)
+	}
+	if got := broker.CancelSession("session-1"); got != 0 {
+		t.Fatalf("second CancelSession(session-1) = %d, want 0", got)
+	}
+	if got := broker.CancelSession(domain.SessionID("")); got != 0 {
+		t.Fatalf("CancelSession('') = %d, want 0", got)
+	}
+
+	// Mid-script approval handler must unblock promptly.
+	select {
+	case <-handlerCanceled:
+	case <-time.After(browserRuntimeTestTimeout()):
+		t.Fatal("approval handler was not canceled by CancelSession")
+	}
+
+	// Runtime socket must receive a cancel frame for runCmd.RequestID.
+	var cancelMsg wireMessage
+	_ = conn.SetReadDeadline(time.Now().Add(browserRuntimeTestTimeout()))
+	if err := dec.Decode(&cancelMsg); err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.SetReadDeadline(time.Time{})
+	if cancelMsg.Type != "cancel" || cancelMsg.RequestID != runCmd.RequestID {
+		t.Fatalf("cancel frame = %#v, want cancel for %q", cancelMsg, runCmd.RequestID)
+	}
+
+	// Execute for session-1 "run" must unblock with context.Canceled.
+	select {
+	case err := <-runErrCh:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("run Execute error = %v, want context.Canceled", err)
+		}
+	case <-time.After(browserRuntimeTestTimeout()):
+		t.Fatal("run Execute did not unblock after CancelSession")
+	}
+
+	// Complete __destroy-session and session-2 normally; both must succeed.
+	if err := enc.Encode(wireMessage{Type: "result", RequestID: destroyCmd.RequestID, OK: true, Result: json.RawMessage(`{}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := enc.Encode(wireMessage{Type: "result", RequestID: otherCmd.RequestID, OK: true, Result: json.RawMessage(`{"ok":true}`)}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-destroyErrCh:
+		if err != nil {
+			t.Fatalf("DestroySession failed: %v", err)
+		}
+	case <-time.After(browserRuntimeTestTimeout()):
+		t.Fatal("DestroySession did not complete")
+	}
+	select {
+	case err := <-otherErrCh:
+		if err != nil {
+			t.Fatalf("session-2 Execute failed: %v", err)
+		}
+	case <-time.After(browserRuntimeTestTimeout()):
+		t.Fatal("session-2 Execute did not complete")
 	}
 }

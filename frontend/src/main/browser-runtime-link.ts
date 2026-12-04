@@ -1,13 +1,13 @@
+import { randomUUID } from "node:crypto";
 import net from "node:net";
 import { StringDecoder } from "node:string_decoder";
+import { AoError } from "../../../packages/shared/telemetry/ao-error";
 import { HANDSHAKE_CLOSED_BEFORE_ACCEPT } from "../shared/daemon-takeover";
 import type { BrowserRuntimeState } from "./browser-view-host";
 
-// v3 answers broker liveness pings. Unlike the supervisor link — where the
-// open socket IS the liveness signal — the browser runtime embeds a
-// third-party automation stack whose host process wedges often enough that an
-// open socket says nothing about responsiveness, so the daemon probes us.
-const PROTOCOL_VERSION = 3;
+// v3 answers broker liveness pings. v4 adds bidirectional approval-check /
+// approval-reply frames while a command (such as `run`) is in flight.
+const PROTOCOL_VERSION = 4;
 const BACKOFF_INIT_MS = 200;
 const BACKOFF_MAX_MS = 2_000;
 const MAX_COMMAND_BYTES = 1 << 20;
@@ -28,6 +28,76 @@ type BrowserRuntimeCancel = {
 
 type BrowserRuntimePing = {
 	type: "ping";
+};
+
+export type BrowserRuntimeApprovalTarget = {
+	role?: string;
+	name?: string;
+	tag?: string;
+	inputType?: string;
+	href?: string;
+	isSubmit?: boolean;
+	formAction?: string;
+	formMethod?: string;
+	formHasPayment?: boolean;
+	formHasPassword?: boolean;
+	formHasNewPassword?: boolean;
+	submitName?: string;
+	pageUrl?: string;
+	pageTitle?: string;
+};
+
+export type BrowserRuntimeApprovalCheckRequest = {
+	category: "dom" | "dialog" | "script" | "vault";
+	action: string;
+	url?: string;
+	pageTitle?: string;
+	method?: string;
+	detail?: string;
+	target?: BrowserRuntimeApprovalTarget;
+	identified?: boolean;
+	partial?: boolean;
+	hasRect?: boolean;
+	image?: string;
+	dialog?: { kind: string; message: string };
+	vault?: {
+		action: "login" | "fill-secret";
+		field?: string;
+		itemId?: string;
+		origin?: string;
+		description?: Record<string, unknown>;
+	};
+};
+
+export type BrowserRuntimeApprovalVaultReply = {
+	approvedOrigin?: string;
+	origin?: string;
+	itemId?: string;
+	projectId?: string;
+	candidates?: unknown[];
+};
+
+export type BrowserRuntimeApprovalReply = {
+	approved: boolean;
+	needImage?: boolean;
+	timedOut?: boolean;
+	code?: string;
+	reason?: string;
+	vault?: BrowserRuntimeApprovalVaultReply;
+};
+
+export type BrowserRuntimeApprovalRequester = (
+	request: BrowserRuntimeApprovalCheckRequest,
+	signal?: AbortSignal,
+) => Promise<BrowserRuntimeApprovalReply>;
+
+export type BrowserRuntimeExecuteContext = {
+	requestApproval: BrowserRuntimeApprovalRequester;
+};
+
+type BrowserRuntimeApprovalReplyFrame = BrowserRuntimeApprovalReply & {
+	type: "approval-reply";
+	checkId: string;
 };
 
 // The daemon's answer to the hello (backend/internal/browserruntime/broker.go).
@@ -57,7 +127,11 @@ export interface BrowserRuntimeLinkHandle {
 }
 
 type BrowserRuntimeLinkOptions = {
-	execute: (command: BrowserRuntimeCommand, signal: AbortSignal) => Promise<unknown>;
+	execute: (
+		command: BrowserRuntimeCommand,
+		signal: AbortSignal,
+		context?: BrowserRuntimeExecuteContext,
+	) => Promise<unknown>;
 	token?: string;
 	log?: (message: string) => void;
 	onStateChange?: (state: BrowserRuntimeState) => void;
@@ -101,10 +175,28 @@ export function connectBrowserRuntime(
 		string,
 		{ command: BrowserRuntimeCommand; target: net.Socket; epoch: number }
 	>();
+	const pendingApprovalChecks = new Map<
+		string,
+		{
+			requestId: string;
+			resolve: (reply: BrowserRuntimeApprovalReply) => void;
+			reject: (error: Error) => void;
+			cleanup: () => void;
+		}
+	>();
 	const setState = (next: BrowserRuntimeState) => {
 		if (disposed || state === next) return;
 		state = next;
 		options.onStateChange?.(state);
+	};
+
+	const rejectPendingApprovals = (predicate: (requestId: string) => boolean, code: string, message: string) => {
+		for (const [checkId, pending] of [...pendingApprovalChecks.entries()]) {
+			if (!predicate(pending.requestId)) continue;
+			pendingApprovalChecks.delete(checkId);
+			pending.cleanup();
+			pending.reject(new AoError(code, message));
+		}
 	};
 
 	const sendCancelledResultOnTarget = (command: BrowserRuntimeCommand, target: net.Socket) => {
@@ -123,6 +215,7 @@ export function connectBrowserRuntime(
 	};
 
 	const cancelConnectionCommands = () => {
+		rejectPendingApprovals(() => true, "BROWSER_COMMAND_CANCELED", "Browser runtime link closed");
 		for (const { command, target } of activeCommands.values()) {
 			sendCancelledResultOnTarget(command, target);
 		}
@@ -194,6 +287,65 @@ export function connectBrowserRuntime(
 		}
 	};
 
+	const createApprovalRequester = (
+		command: BrowserRuntimeCommand,
+		target: net.Socket,
+		epoch: number,
+		commandSignal: AbortSignal,
+	): BrowserRuntimeApprovalRequester => {
+		return async (request, signal) => {
+			if (commandSignal.aborted || signal?.aborted) {
+				throw new AoError("BROWSER_COMMAND_CANCELED", "Browser command canceled");
+			}
+			if (socket !== target || connectionEpoch !== epoch || target.destroyed) {
+				throw new AoError("BROWSER_COMMAND_CANCELED", "Browser runtime link closed");
+			}
+			const checkId = randomUUID();
+			return new Promise<BrowserRuntimeApprovalReply>((resolve, reject) => {
+				const onAbort = () => {
+					const pending = pendingApprovalChecks.get(checkId);
+					if (!pending) return;
+					pendingApprovalChecks.delete(checkId);
+					pending.cleanup();
+					reject(new AoError("BROWSER_COMMAND_CANCELED", "Browser command canceled"));
+				};
+				const cleanup = () => {
+					commandSignal.removeEventListener("abort", onAbort);
+					signal?.removeEventListener("abort", onAbort);
+				};
+				commandSignal.addEventListener("abort", onAbort, { once: true });
+				signal?.addEventListener("abort", onAbort, { once: true });
+				pendingApprovalChecks.set(checkId, {
+					requestId: command.requestId,
+					resolve,
+					reject,
+					cleanup,
+				});
+				void send(
+					{
+						type: "approval-check",
+						checkId,
+						requestId: command.requestId,
+						sessionId: command.sessionId,
+						...request,
+					},
+					target,
+					epoch,
+				).catch((error: unknown) => {
+					const pending = pendingApprovalChecks.get(checkId);
+					if (!pending) return;
+					pendingApprovalChecks.delete(checkId);
+					pending.cleanup();
+					reject(
+						error instanceof Error
+							? error
+							: new AoError("BROWSER_APPROVAL_UNAVAILABLE", String(error)),
+					);
+				});
+			});
+		};
+	};
+
 	const respond = async (
 		command: BrowserRuntimeCommand,
 		target: net.Socket,
@@ -202,7 +354,8 @@ export function connectBrowserRuntime(
 	) => {
 		try {
 			controller.signal.throwIfAborted();
-			const result = await options.execute(command, controller.signal);
+			const requestApproval = createApprovalRequester(command, target, epoch, controller.signal);
+			const result = await options.execute(command, controller.signal, { requestApproval });
 			controller.signal.throwIfAborted();
 			await send({ type: "result", requestId: command.requestId, ok: true, result }, target, epoch);
 		} catch (error) {
@@ -222,6 +375,11 @@ export function connectBrowserRuntime(
 				target.destroy();
 			}
 		} finally {
+			rejectPendingApprovals(
+				(requestId) => requestId === command.requestId,
+				"BROWSER_COMMAND_CANCELED",
+				"Browser command ended before approval completed",
+			);
 			activeCommands.delete(command.requestId);
 			if (commandControllers.get(command.requestId) === controller) {
 				commandControllers.delete(command.requestId);
@@ -235,13 +393,15 @@ export function connectBrowserRuntime(
 			| BrowserRuntimeCommand
 			| BrowserRuntimeCancel
 			| BrowserRuntimeHelloReply
-			| BrowserRuntimePing;
+			| BrowserRuntimePing
+			| BrowserRuntimeApprovalReplyFrame;
 		try {
 			message = JSON.parse(line) as
 				| BrowserRuntimeCommand
 				| BrowserRuntimeCancel
 				| BrowserRuntimeHelloReply
-				| BrowserRuntimePing;
+				| BrowserRuntimePing
+				| BrowserRuntimeApprovalReplyFrame;
 		} catch {
 			return;
 		}
@@ -261,7 +421,28 @@ export function connectBrowserRuntime(
 			});
 			return;
 		}
+		if (message.type === "approval-reply" && typeof message.checkId === "string") {
+			const pending = pendingApprovalChecks.get(message.checkId);
+			if (pending) {
+				pendingApprovalChecks.delete(message.checkId);
+				pending.cleanup();
+				pending.resolve({
+					approved: message.approved === true,
+					...(message.needImage ? { needImage: true } : {}),
+					...(message.timedOut ? { timedOut: true } : {}),
+					...(typeof message.code === "string" && message.code ? { code: message.code } : {}),
+					...(typeof message.reason === "string" && message.reason ? { reason: message.reason } : {}),
+					...(message.vault && typeof message.vault === "object" ? { vault: message.vault } : {}),
+				});
+			}
+			return;
+		}
 		if (message.type === "cancel" && typeof message.requestId === "string") {
+			rejectPendingApprovals(
+				(requestId) => requestId === message.requestId,
+				"BROWSER_COMMAND_CANCELED",
+				"Browser command canceled",
+			);
 			commandControllers.get(message.requestId)?.abort();
 			return;
 		}

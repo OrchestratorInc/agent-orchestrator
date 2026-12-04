@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -22,8 +23,9 @@ import (
 // (cua.go). The agent's
 // harness spawns it outside the shell sandbox, so it reaches the loopback
 // daemon even when the agent's own shell commands cannot. Hand-written, and
-// only what these tools need: newline-delimited JSON-RPC 2.0, one request at
-// a time, nothing on stdout but replies.
+// only what these tools need: newline-delimited JSON-RPC 2.0, concurrent
+// tools/call dispatch with notifications/cancelled support, nothing on stdout
+// but replies.
 
 const (
 	mcpDefaultProtocolVersion = "2025-06-18"
@@ -71,109 +73,194 @@ type mcpResponse struct {
 	Error   *mcpError       `json:"error,omitempty"`
 }
 
+type inFlightCall struct {
+	cancel    context.CancelFunc
+	cancelled bool
+}
+
+func canonicalMCPID(raw json.RawMessage) (string, bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return "", false
+	}
+	var normalized any
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.UseNumber()
+	if err := dec.Decode(&normalized); err == nil {
+		switch v := normalized.(type) {
+		case string:
+			if encoded, err := json.Marshal(v); err == nil {
+				return string(encoded), true
+			}
+		case json.Number:
+			if i, err := v.Int64(); err == nil {
+				return strconv.FormatInt(i, 10), true
+			}
+			if f, err := v.Float64(); err == nil {
+				return strconv.FormatFloat(f, 'g', -1, 64), true
+			}
+			return v.String(), true
+		}
+	}
+	var compacted bytes.Buffer
+	if err := json.Compact(&compacted, trimmed); err == nil {
+		return compacted.String(), true
+	}
+	return string(trimmed), true
+}
+
 func (s *server) serveMCP(ctx context.Context, in io.Reader, out io.Writer) error {
+	serveCtx, serveCancel := context.WithCancel(ctx)
+	defer serveCancel()
+
 	reader := bufio.NewReader(in)
 	encoder := json.NewEncoder(out)
 	state := &mcpState{}
-	var write, waitsMu sync.Mutex
-	var waits sync.WaitGroup
-	cancelWait := map[string]context.CancelFunc{}
-	defer waits.Wait()
-	ctx, stop := context.WithCancel(ctx)
-	defer stop()
-	reply := func(resp *mcpResponse) error {
-		if resp == nil {
-			return nil
+	var (
+		writeMu    sync.Mutex
+		writeErr   error
+		inFlightMu sync.Mutex
+		inFlight   = make(map[string]*inFlightCall)
+		wg         sync.WaitGroup
+	)
+
+	writeResponse := func(resp *mcpResponse) error {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		if writeErr != nil {
+			return writeErr
 		}
-		write.Lock()
-		defer write.Unlock()
-		return encoder.Encode(resp)
+		if err := encoder.Encode(resp); err != nil {
+			writeErr = err
+			serveCancel()
+			return err
+		}
+		return nil
 	}
+
+	cancelInFlight := func(idKey string) {
+		inFlightMu.Lock()
+		entry, ok := inFlight[idKey]
+		if ok {
+			entry.cancelled = true
+			delete(inFlight, idKey)
+		}
+		inFlightMu.Unlock()
+		if ok {
+			entry.cancel()
+		}
+	}
+
+	cancelAllInFlight := func() {
+		serveCancel()
+		inFlightMu.Lock()
+		cancels := make([]context.CancelFunc, 0, len(inFlight))
+		for idKey, entry := range inFlight {
+			entry.cancelled = true
+			cancels = append(cancels, entry.cancel)
+			delete(inFlight, idKey)
+		}
+		inFlightMu.Unlock()
+		for _, cancel := range cancels {
+			cancel()
+		}
+	}
+
+	var readErr error
 	for {
-		line, readErr := reader.ReadBytes('\n')
+		line, err := reader.ReadBytes('\n')
 		if line = bytes.TrimSpace(line); len(line) > 0 {
-			switch id, kind := classifyMCPLine(line); kind {
-			case mcpLineCancel:
-				waitsMu.Lock()
-				if cancel := cancelWait[id]; cancel != nil {
-					cancel()
+			resp, reqID, asyncCall := s.dispatchMCP(serveCtx, state, line, cancelInFlight)
+			if resp != nil {
+				if wErr := writeResponse(resp); wErr != nil {
+					cancelAllInFlight()
+					wg.Wait()
+					return wErr
 				}
-				waitsMu.Unlock()
-			case mcpLineWait:
-				waitCtx, cancel := context.WithCancel(ctx)
-				waitsMu.Lock()
-				cancelWait[id] = cancel
-				waitsMu.Unlock()
-				waits.Go(func() {
-					defer cancel()
-					resp := s.handleMCP(waitCtx, state, line)
-					waitsMu.Lock()
-					delete(cancelWait, id)
-					waitsMu.Unlock()
-					if waitCtx.Err() == nil {
-						_ = reply(resp)
+			} else if asyncCall != nil {
+				idKey, hasKey := canonicalMCPID(reqID)
+				callCtx, callCancel := context.WithCancel(serveCtx)
+				entry := &inFlightCall{cancel: callCancel}
+				if hasKey {
+					inFlightMu.Lock()
+					inFlight[idKey] = entry
+					inFlightMu.Unlock()
+				}
+				wg.Add(1)
+				go func(id json.RawMessage, key string, track bool, c *inFlightCall, run func(context.Context) map[string]any) {
+					defer wg.Done()
+					defer c.cancel()
+					result := run(callCtx)
+					inFlightMu.Lock()
+					suppressed := c.cancelled
+					if track && inFlight[key] == c {
+						delete(inFlight, key)
 					}
-				})
-			default:
-				if err := reply(s.handleMCP(ctx, state, line)); err != nil {
-					return err
-				}
+					inFlightMu.Unlock()
+					if suppressed || serveCtx.Err() != nil {
+						return
+					}
+					_ = writeResponse(&mcpResponse{JSONRPC: "2.0", ID: id, Result: result})
+				}(append(json.RawMessage(nil), reqID...), idKey, hasKey, entry, asyncCall)
 			}
 		}
-		if errors.Is(readErr, io.EOF) {
-			return nil
+		if errors.Is(err, io.EOF) {
+			break
 		}
-		if readErr != nil {
-			return readErr
+		if err != nil {
+			readErr = err
+			cancelAllInFlight()
+			break
 		}
 	}
+
+	wg.Wait()
+	cancelAllInFlight()
+
+	if readErr != nil {
+		return readErr
+	}
+	writeMu.Lock()
+	err := writeErr
+	writeMu.Unlock()
+	return err
 }
 
-type mcpLineKind int
-
-const (
-	mcpLineOther mcpLineKind = iota
-	mcpLineWait
-	mcpLineCancel
-)
-
-func classifyMCPLine(line []byte) (string, mcpLineKind) {
-	var peek struct {
-		ID     json.RawMessage `json:"id"`
-		Method string          `json:"method"`
-		Params struct {
-			Name      string          `json:"name"`
-			RequestID json.RawMessage `json:"requestId"`
-		} `json:"params"`
-	}
-	if json.Unmarshal(line, &peek) != nil {
-		return "", mcpLineOther
-	}
-	switch {
-	case peek.Method == "notifications/cancelled":
-		return string(peek.Params.RequestID), mcpLineCancel
-	case peek.Method == "tools/call" && (peek.Params.Name == "session_wait" || peek.Params.Name == "connector_propose") && peek.ID != nil:
-		return string(peek.ID), mcpLineWait
-	}
-	return "", mcpLineOther
-}
-
-// handleMCP answers one message; a notification gets no reply.
-func (s *server) handleMCP(ctx context.Context, state *mcpState, line []byte) *mcpResponse {
+// dispatchMCP parses one JSON-RPC line. Synchronous requests (initialize, ping,
+// tools/list, protocol errors, unknown tools) return a ready response. Valid
+// tools/call requests return a closure for concurrent execution so subsequent
+// messages (including notifications/cancelled) are never blocked. Notifications
+// return nil, nil, nil.
+func (s *server) dispatchMCP(
+	ctx context.Context,
+	state *mcpState,
+	line []byte,
+	cancelInFlight func(idKey string),
+) (*mcpResponse, json.RawMessage, func(context.Context) map[string]any) {
 	var req mcpRequest
 	if err := json.Unmarshal(line, &req); err != nil {
 		if !json.Valid(line) {
-			return &mcpResponse{JSONRPC: "2.0", ID: json.RawMessage("null"), Error: &mcpError{Code: -32700, Message: "parse error: " + err.Error()}}
+			return &mcpResponse{JSONRPC: "2.0", ID: json.RawMessage("null"), Error: &mcpError{Code: -32700, Message: "parse error: " + err.Error()}}, nil, nil
 		}
 		// Valid JSON of the wrong shape. Unmarshal still fills a readable id.
 		id := req.ID
 		if id == nil {
 			id = json.RawMessage("null")
 		}
-		return &mcpResponse{JSONRPC: "2.0", ID: id, Error: &mcpError{Code: -32600, Message: "invalid request: " + err.Error()}}
+		return &mcpResponse{JSONRPC: "2.0", ID: id, Error: &mcpError{Code: -32600, Message: "invalid request: " + err.Error()}}, nil, nil
 	}
 	if req.ID == nil {
-		return nil
+		if req.Method == "notifications/cancelled" && cancelInFlight != nil {
+			var p struct {
+				RequestID json.RawMessage `json:"requestId"`
+			}
+			if json.Unmarshal(req.Params, &p) == nil {
+				if idKey, ok := canonicalMCPID(p.RequestID); ok {
+					cancelInFlight(idKey)
+				}
+			}
+		}
+		return nil, nil, nil
 	}
 	resp := &mcpResponse{JSONRPC: "2.0", ID: req.ID}
 	switch req.Method {
@@ -196,6 +283,7 @@ func (s *server) handleMCP(ctx context.Context, state *mcpState, line []byte) *m
 	case "tools/list":
 		tools := append([]map[string]any{}, mcpTools...)
 		tools = append(tools, catalogDefinitions()...)
+		tools = append(tools, s.browserTools()...)
 		tools = append(tools, s.cuaTools(ctx, state)...)
 		resp.Result = map[string]any{"tools": tools}
 	case "tools/call":
@@ -204,26 +292,42 @@ func (s *server) handleMCP(ctx context.Context, state *mcpState, line []byte) *m
 			Arguments json.RawMessage `json:"arguments"`
 		}
 		_ = json.Unmarshal(req.Params, &p)
+		args := append(json.RawMessage(nil), p.Arguments...)
 		switch p.Name {
 		case "html_preview":
-			resp.Result = s.callHTMLPreview(ctx, p.Arguments)
+			return nil, req.ID, func(callCtx context.Context) map[string]any {
+				return s.callHTMLPreview(callCtx, args)
+			}
 		case "html_render":
-			resp.Result = s.callHTMLRender(ctx, p.Arguments)
-		default:
-			if tool, ok := findCatalogTool(p.Name); ok {
-				resp.Result = s.callCatalog(ctx, tool, p.Arguments)
+			return nil, req.ID, func(callCtx context.Context) map[string]any {
+				return s.callHTMLRender(callCtx, args)
+			}
+		case browserRunToolName:
+			if !browserRunAvailable() {
+				resp.Error = &mcpError{Code: -32602, Message: fmt.Sprintf("unknown tool %q", p.Name)}
 				break
 			}
+			return nil, req.ID, func(callCtx context.Context) map[string]any {
+				return s.callBrowserRun(callCtx, args)
+			}
+		default:
+			if tool, ok := findCatalogTool(p.Name); ok {
+				return nil, req.ID, func(callCtx context.Context) map[string]any {
+					return s.callCatalog(callCtx, tool, args)
+				}
+			}
 			if s.cuaTools(ctx, state) != nil && state.cuaNames[p.Name] {
-				resp.Result = s.callCua(ctx, p.Name, p.Arguments)
-				break
+				toolName := p.Name
+				return nil, req.ID, func(callCtx context.Context) map[string]any {
+					return s.callCua(callCtx, toolName, args)
+				}
 			}
 			resp.Error = &mcpError{Code: -32602, Message: fmt.Sprintf("unknown tool %q", p.Name)}
 		}
 	default:
 		resp.Error = &mcpError{Code: -32601, Message: fmt.Sprintf("method %q not found", req.Method)}
 	}
-	return resp
+	return resp, nil, nil
 }
 
 type mcpToolArgs struct {

@@ -584,6 +584,23 @@ export function createCredentialFiller(options: { store: VaultStore; now?: () =>
     },
 
     /**
+     * True while this document still holds a filled password or unexpired code.
+     * Used by the REPL documentGuard to lock script/value reads on secret-filled pages.
+     */
+    hasFilledSecret(sessionId: string, documentKey: string): boolean {
+      const documents = filledDocuments.get(sessionId);
+      const filled = documents?.get(documentKey);
+      if (!documents || !filled) return false;
+      const codeExpired = filled.codeUntil === undefined || now() >= filled.codeUntil;
+      if (codeExpired && !filled.hasPassword) {
+        documents.delete(documentKey);
+        if (!documents.size) filledDocuments.delete(sessionId);
+        return false;
+      }
+      return true;
+    },
+
+    /**
      * Why an agent selector must not run against this document, if it must
      * not: while a field holds a filled secret, a selector or raw ref that
      * tests a value (input[value^="a"], :has(...[value$="9"])) would turn

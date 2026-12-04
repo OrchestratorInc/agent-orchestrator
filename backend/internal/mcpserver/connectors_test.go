@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -82,10 +83,12 @@ func TestConnectorProposeGivesTheDaemonsRefusal(t *testing.T) {
 }
 
 func TestAWaitForTheUsersAnswerDoesNotHoldTheOtherCalls(t *testing.T) {
-	for name, want := range map[string]mcpLineKind{"session_wait": mcpLineWait, "connector_propose": mcpLineWait, "connector_list": mcpLineOther} {
-		id, kind := classifyMCPLine([]byte(`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"` + name + `"}}`))
-		if kind != want || (want == mcpLineWait && id != "4") {
-			t.Errorf("%s = %q, %v", name, id, kind)
+	srv := &server{}
+	state := &mcpState{}
+	for _, name := range []string{"session_wait", "connector_propose", "connector_list"} {
+		resp, id, asyncCall := srv.dispatchMCP(context.Background(), state, []byte(`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"`+name+`"}}`), nil)
+		if resp != nil || asyncCall == nil || string(id) != "4" {
+			t.Errorf("%s = resp:%v id:%q async:%v, want async dispatch with id 4", name, resp, id, asyncCall != nil)
 		}
 	}
 }

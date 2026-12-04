@@ -466,6 +466,7 @@ describe("packaged native dependencies", () => {
 		if (typeof ignore !== "function") return;
 
 		expect(ignore("/.vite/build/main.js")).toBe(false);
+		expect(ignore("/.vite/build/browser-repl-worker.js")).toBe(false);
 		// Release source maps go to Sentry, never into the app.
 		expect(ignore("/.vite/build/main.js.map")).toBe(true);
 		expect(ignore("/.vite/renderer/main_window/assets/index-RzpjvxTk.js.map")).toBe(true);
@@ -474,8 +475,28 @@ describe("packaged native dependencies", () => {
 		expect(ignore("/node_modules/better-sqlite3/build/Release/better_sqlite3.node")).toBe(false);
 		expect(ignore("/node_modules/bindings/bindings.js")).toBe(false);
 		expect(ignore("/node_modules/file-uri-to-path/index.js")).toBe(false);
+		expect(ignore("/node_modules/quickjs-emscripten/dist/index.js")).toBe(true);
+		expect(ignore("/node_modules/quickjs-emscripten-core/dist/index.js")).toBe(false);
+		expect(ignore("/node_modules/quickjs-emscripten-core/package.json")).toBe(false);
+		expect(ignore("/node_modules/quickjs-emscripten-core/LICENSE")).toBe(false);
+		expect(ignore("/node_modules/quickjs-emscripten-core/dist/index.js.map")).toBe(true);
+		expect(ignore("/node_modules/quickjs-emscripten-core/dist/index.d.ts")).toBe(true);
+		expect(ignore("/node_modules/quickjs-emscripten-core/dist/index.d.mts")).toBe(true);
+		expect(ignore("/node_modules/quickjs-emscripten-core/README.md")).toBe(true);
+		expect(ignore("/node_modules/@jitl/quickjs-wasmfile-release-sync/dist/emscripten-module.wasm")).toBe(false);
+		expect(ignore("/node_modules/@jitl/quickjs-wasmfile-release-sync/dist/emscripten-module.cjs")).toBe(false);
+		expect(ignore("/node_modules/@jitl/quickjs-wasmfile-release-sync/LICENSE")).toBe(false);
+		expect(ignore("/node_modules/@jitl/quickjs-wasmfile-release-sync/dist/emscripten-module.browser.mjs")).toBe(true);
+		expect(ignore("/node_modules/@jitl/quickjs-wasmfile-release-sync/dist/emscripten-module.cloudflare.cjs")).toBe(true);
+		expect(ignore("/node_modules/@jitl/quickjs-wasmfile-release-sync/dist/index.js.map")).toBe(true);
+		expect(ignore("/node_modules/@jitl/quickjs-wasmfile-release-sync/dist/index.d.ts")).toBe(true);
+		expect(ignore("/node_modules/@jitl/quickjs-wasmfile-release-sync/README.md")).toBe(true);
 		expect(ignore("/node_modules/react/index.js")).toBe(true);
 		expect(ignore("/src/main.ts")).toBe(true);
+		expect(config.packagerConfig?.asar).toEqual({
+			unpack: "browser-repl-worker.js",
+			unpackDir: "{node_modules/quickjs-emscripten-core,node_modules/@jitl}",
+		});
 		expect(config.hooks?.prePackage).toBeTypeOf("function");
 	});
 });
