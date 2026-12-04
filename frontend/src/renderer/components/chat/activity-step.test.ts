@@ -324,6 +324,19 @@ describe("Orchestrator CLI", () => {
 		expect(done("bash -lc \"ao session get 'agent-orchestrator-$s'\"")).toBe("Checked session");
 	});
 
+	it("falls back to the step's own label when its target is still a shell variable", () => {
+		expect(done('ao spawn --name "worker-$i" --task x')).toBe("Started a session");
+		expect(done("ao preview $URL")).toBe("Previewed the page");
+		expect(done("for f in a.ts b.ts; do cat src/$f; done")).toBe("Read file");
+		expect(done('grep "$PATTERN" src')).toBe("Searched files");
+		expect(done("ls $DIR")).toBe("Listed files");
+		expect(done("git diff $BASE..HEAD")).toBe("Viewed changes");
+		expect(describeCommandStep("git diff $BASE..HEAD").targetTitle).toBeUndefined();
+		// Literal operands still name the step.
+		expect(done('ao spawn --name "worker-1" --task x')).toBe("Started worker-1");
+		expect(done("ls src")).toBe("Listed src");
+	});
+
 	it("names a spawn for the agent it starts", () => {
 		const spawn = "ao spawn --project market-place --name 'background config snapshot' --prompt 'Read the config'";
 		expect(done(spawn)).toBe("Started background config snapshot");

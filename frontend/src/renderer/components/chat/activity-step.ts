@@ -64,7 +64,7 @@ export function activityCommandStep(activity: ConversationActivity): CommandStep
 		if (!isUnexpanded(step.target, command)) return step;
 		const input = activity.detail?.input;
 		const description = isRecord(input) && typeof input.description === "string" ? input.description.trim() : "";
-		return description ? { done: description, live: description, icon: step.icon } : withoutUnexpandedSession(step, command);
+		return description ? { done: description, live: description, icon: step.icon } : withoutUnexpandedTarget(step, command);
 	}
 
 	const title = activity.summary.trim();
@@ -165,17 +165,33 @@ export function pastTenseHoldsOnFailure(step: Pick<CommandStep, "done">): boolea
 
 /** Name one shell command line. Anything unrecognized becomes "Ran <program>". */
 export function describeCommandStep(command: string): CommandStep {
-	return withoutUnexpandedSession(namedCommandStep(command), command);
+	return withoutUnexpandedTarget(namedCommandStep(command), command);
 }
 
 /**
  * `ao session get app-$s` in a loop checks app-13, app-14 and so on, never a
- * session called "app-$s", so the row does not name one.
+ * session called "app-$s", so the row does not name one. The command is named
+ * again with every word the shell would expand left empty, which gives each
+ * step its own label for no target: "Checked session", "Read file", "Previewed
+ * the page".
  */
-function withoutUnexpandedSession(step: CommandStep, command: string): CommandStep {
-	if (!SESSION_STEPS.has(step.done) || !isUnexpanded(step.target, command)) return step;
+function withoutUnexpandedTarget(step: CommandStep, command: string): CommandStep {
+	if (!isUnexpanded(step.target, command)) return step;
+	const blank = namedCommandStep(command.replace(SHELL_TOKENS, (word) => (OPERATORS.has(word) || !expandsInShell(word) ? word : '""')));
+	// The same kind of step, now naming nothing the shell had yet to expand.
+	if (blank.icon === step.icon && !isUnexpanded(blank.target, command)) return blank.target ? blank : untargeted(blank);
+	return untargeted(step);
+}
+
+function untargeted(step: CommandStep): CommandStep {
 	const { target: _target, targetTitle: _title, ...rest } = step;
 	return rest;
+}
+
+/** Whether the shell expands something in this text: not inside single quotes, not escaped. */
+function expandsInShell(text: string): boolean {
+	const unquoted = text.replace(/"(?:\\.|[^"\\])*"|'[^']*'/g, (quoted) => (quoted.startsWith("'") ? "" : quoted));
+	return hasShellExpansion(unquoted.replace(/\\./g, ""));
 }
 
 /**
@@ -189,8 +205,7 @@ function isUnexpanded(target: string | undefined, command: string): boolean {
 	const inline = segment && SHELLS.has(segment.binary) ? flagValue(segment.args, ["-c", "-lc", "-ic"]) : undefined;
 	// The outer shell expands first: `bash -lc "ao session get 'app-$s'"` expands `$s`
 	// before the inner quotes are read, while `\$s` and single-quoted text stay literal.
-	const unquoted = command.replace(/"(?:\\.|[^"\\])*"|'[^']*'/g, (quoted) => (quoted.startsWith("'") ? "" : quoted));
-	if (hasShellExpansion(unquoted.replace(/\\./g, ""))) return true;
+	if (expandsInShell(command)) return true;
 	return inline !== undefined && inline !== command && isUnexpanded(target, inline);
 }
 
@@ -1182,13 +1197,14 @@ function scanLine(text: string, open: string | undefined): { text: string; quote
 type Word = { text: string; operator?: boolean; quoted?: boolean };
 
 const OPERATORS = new Set(["&&", "||", "|", ";", "&", "(", ")"]);
+// A word runs until whitespace or an operator; quoted text and `$(...)` stay in one
+// word, and `2>&1` and `&>` stay whole so their `&` is not read as "run in the
+// background".
+const SHELL_TOKENS = /&&|\|\||&>>?|[|;&()]|(?:"(?:\\.|[^"\\])*"|'[^']*'|\$\((?:[^()]|\([^()]*\))*\)|>&\d*|[^\s|;&()"'])+/g;
 
 function tokenize(line: string): Word[] {
 	const words: Word[] = [];
-	// A word runs until whitespace or an operator; quoted text and `$(...)` stay in one
-	// word, and `2>&1` and `&>` stay whole so their `&` is not read as "run in the
-	// background".
-	for (const raw of line.match(/&&|\|\||&>>?|[|;&()]|(?:"(?:\\.|[^"\\])*"|'[^']*'|\$\((?:[^()]|\([^()]*\))*\)|>&\d*|[^\s|;&()"'])+/g) ?? []) {
+	for (const raw of line.match(SHELL_TOKENS) ?? []) {
 		if (OPERATORS.has(raw)) words.push({ text: raw, operator: true });
 		// A word that opens with a quote is literal text: `">"` is a pattern, not a redirect.
 		else words.push({ text: unquote(raw), quoted: /^["']/.test(raw) });
@@ -1486,8 +1502,6 @@ const SEARCH_VALUE_FLAGS = new Set([
 	"--exclude-dir", "--type-add", "--sort", "--sortr",
 ]);
 const AO_VALUE_FLAGS = new Set(["--session", "--note", "--artifact", "--pr-created", "--pr-reviewed", "--name", "--prompt", "--harness", "--agent", "--model", "--mode", "--effort", "--message", "-m", "--project", "--branch", "--ms", "--timeout", "--tab", "--format", "--url"]);
-/** `ao` steps whose target is a session id. */
-const SESSION_STEPS = new Set(["Checked session", "Messaged session"]);
 const AO_BROWSER_OBSERVERS = new Set(["console", "errors", "snapshot", "screenshot", "get", "eval", "text", "find", "wait"]);
 const GH_VALUE_FLAGS = new Set(["-R", "--repo", "--json", "-q", "--jq", "-t", "--template", "-L", "--limit", "-s", "--state", "-A", "--author", "-B", "--base", "-H", "--head", "-b", "--body", "--title", "-l", "--label", "-X", "--method", "-f", "--raw-field", "-F", "--field", "--input"]);
 const PACKAGE_MANAGER_VALUE_FLAGS = new Set(["--filter", "-F", "-C", "--dir", "--prefix", "--workspace", "--cwd"]);
