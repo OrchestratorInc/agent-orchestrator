@@ -3,9 +3,11 @@ package modelcatalog
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -263,5 +265,74 @@ func TestProviderEffortsSurviveNormalization(t *testing.T) {
 	}
 	if got["claude-sonnet-4-5-20250929"] != 0 {
 		t.Fatalf("a model with no efforts must carry none, got %d", got["claude-sonnet-4-5-20250929"])
+	}
+}
+
+// A gateway that serves requests but lists no models (a custom endpoint whose
+// /v1/models answers 404) offers the model configured for it as the default
+// instead of an error and an empty picker. Other IDs can still be typed.
+func TestClaudeCatalogOffersTheConfiguredModelOfAnUnlistedGateway(t *testing.T) {
+	request := claudeRequest(t)
+	request.Env = map[string]string{"ANTHROPIC_BASE_URL": "https://gateway.example.com", "ANTHROPIC_MODEL": "gateway-model"}
+	list := func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.AgentModelInfo, error) {
+		return nil, fmt.Errorf("the configured gateway returned HTTP 404: %w", ports.ErrAgentModelDiscoveryNoListing)
+	}
+	catalog, err := discoverClaudeCatalog(context.Background(), request, list)
+	if err != nil {
+		t.Fatalf("discoverClaudeCatalog: %v, want the configured model offered", err)
+	}
+	if len(catalog.Models) != 1 || catalog.Models[0].ID != "gateway-model" || !catalog.Models[0].IsDefault {
+		t.Fatalf("models = %+v, want only the configured model, as the default", catalog.Models)
+	}
+	if catalog.Source != "configured" || !catalog.AllowCustom {
+		t.Fatalf("catalog = %+v, want a configured source that still takes typed IDs", catalog)
+	}
+}
+
+// Without a configured model there is nothing to offer, so the missing
+// listing is still reported.
+func TestClaudeCatalogReportsAnUnlistedGatewayWithoutAConfiguredModel(t *testing.T) {
+	request := claudeRequest(t)
+	request.Env = map[string]string{"ANTHROPIC_BASE_URL": "https://gateway.example.com"}
+	list := func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.AgentModelInfo, error) {
+		return nil, ports.ErrAgentModelDiscoveryNoListing
+	}
+	catalog, err := discoverClaudeCatalog(context.Background(), request, list)
+	if !errors.Is(err, ports.ErrAgentModelDiscoveryNoListing) || len(catalog.Models) != 0 {
+		t.Fatalf("catalog = %+v, err = %v; want the missing listing reported", catalog, err)
+	}
+}
+
+// Only a missing listing falls back: any other failure keeps its error, so the
+// catalog service keeps the last good list instead of shrinking it to one model.
+func TestClaudeCatalogKeepsOtherFailuresWithAConfiguredModel(t *testing.T) {
+	request := claudeRequest(t)
+	request.Env = map[string]string{"ANTHROPIC_BASE_URL": "https://gateway.example.com", "ANTHROPIC_MODEL": "gateway-model"}
+	list := func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.AgentModelInfo, error) {
+		return nil, errors.New("connection refused")
+	}
+	if catalog, err := discoverClaudeCatalog(context.Background(), request, list); err == nil {
+		t.Fatalf("catalog = %+v, want the discovery failure kept", catalog)
+	}
+}
+
+// The model IDs added to a custom endpoint that lists none are offered after
+// its default.
+func TestClaudeCatalogOffersTheAddedModelsOfAnUnlistedGateway(t *testing.T) {
+	request := claudeRequest(t)
+	request.Env = map[string]string{
+		"ANTHROPIC_BASE_URL": "https://gateway.example.com", "ANTHROPIC_MODEL": "added-2",
+		harnessendpoint.ClaudeModelListEnv: "added-1,added-2",
+	}
+	list := func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.AgentModelInfo, error) {
+		return nil, ports.ErrAgentModelDiscoveryNoListing
+	}
+	catalog, err := discoverClaudeCatalog(context.Background(), request, list)
+	if err != nil {
+		t.Fatalf("discoverClaudeCatalog: %v", err)
+	}
+	if len(catalog.Models) != 2 || catalog.Models[0].ID != "added-2" || !catalog.Models[0].IsDefault ||
+		catalog.Models[1].ID != "added-1" || catalog.Models[1].IsDefault {
+		t.Fatalf("models = %+v, want the default then the added model", catalog.Models)
 	}
 }

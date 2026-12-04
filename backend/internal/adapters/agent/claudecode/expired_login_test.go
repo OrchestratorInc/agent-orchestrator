@@ -192,3 +192,32 @@ func TestExpiredLoginWithLapsedRefreshTokenIsRejectedByProvider(t *testing.T) {
 		t.Fatal("a login whose refresh token lapsed must be sent to the provider")
 	}
 }
+
+// A gateway without a models endpoint answers 404: that is a missing listing,
+// which the catalog can fill from the configured model, not a failed login.
+// Any other failure stays unclassified.
+func TestModelDiscoveryClassifiesAMissingListing(t *testing.T) {
+	now := time.Date(2026, 10, 8, 12, 0, 0, 0, time.UTC)
+	pinClaudeNow(t, now)
+	for _, tc := range []struct {
+		status    int
+		noListing bool
+	}{
+		{http.StatusNotFound, true},
+		{http.StatusMethodNotAllowed, true},
+		{http.StatusInternalServerError, false},
+	} {
+		InvalidateAuthCache()
+		server := withStubValidator(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(tc.status)
+		})
+		_, err := providerModelsFor(context.Background(), storedLoginContext(now.Add(time.Hour), true, server.URL))
+		if err == nil || errors.Is(err, ports.ErrAgentModelDiscoveryNoListing) != tc.noListing {
+			t.Fatalf("HTTP %d: discovery err = %v, want missing listing = %v", tc.status, err, tc.noListing)
+		}
+		if errors.Is(err, ports.ErrAgentModelDiscoveryCredentialRejected) {
+			t.Fatalf("HTTP %d: err = %v, must not read as a rejected credential", tc.status, err)
+		}
+	}
+	InvalidateAuthCache()
+}

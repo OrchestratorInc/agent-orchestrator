@@ -88,3 +88,54 @@ func TestCodexEndpointFingerprintFollowsTheEndpoint(t *testing.T) {
 		t.Fatalf("fingerprint %q must not carry the key", a)
 	}
 }
+
+// An endpoint without a listing offers its default and the model IDs the user
+// added, the default first. Any other failure keeps its error, so a working
+// list is never shrunk to these.
+func TestCodexEndpointWithoutAListingOffersItsAddedModels(t *testing.T) {
+	status := http.StatusNotFound
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+		if status == http.StatusOK {
+			_, _ = w.Write([]byte(`{"data":[]}`))
+		}
+	}))
+	defer server.Close()
+	d := Discoverer{CodexModels: func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.ChatModel, error) {
+		t.Error("Codex's own catalog must not be asked for a custom endpoint")
+		return nil, nil
+	}}
+	request := codexEndpointRequest(server.URL+"/v1", "sk-test", "added-2")
+	request.Env[harnessendpoint.CodexModelListEnv] = "added-1,added-2"
+
+	// An empty listing is no listing: the endpoint's own models are offered.
+	status = http.StatusOK
+	if catalog, err := d.Discover(context.Background(), request); err != nil || len(catalog.Models) != 2 || catalog.Source != "configured" {
+		t.Fatalf("empty listing: catalog = %+v, err = %v; want the default then the added model", catalog, err)
+	}
+	status = http.StatusNotFound
+
+	catalog, err := d.Discover(context.Background(), request)
+	if err != nil {
+		t.Fatalf("Discover: %v", err)
+	}
+	if len(catalog.Models) != 2 || catalog.Models[0].ID != "added-2" || !catalog.Models[0].IsDefault ||
+		catalog.Models[1].ID != "added-1" || catalog.Models[1].IsDefault || catalog.Source != "configured" {
+		t.Fatalf("catalog = %+v, want the default then the added model", catalog)
+	}
+
+	status = http.StatusInternalServerError
+	if catalog, err := d.Discover(context.Background(), request); err == nil {
+		t.Fatalf("catalog = %+v, want a failed listing kept as an error", catalog)
+	}
+}
+
+// The added models name the catalog, so changing them refreshes it.
+func TestCodexEndpointFingerprintFollowsTheAddedModels(t *testing.T) {
+	request := codexEndpointRequest("https://gateway.example.com/v1", "sk-test", "m-1")
+	before := codexEndpointFingerprint(request.Env)
+	request.Env[harnessendpoint.CodexModelListEnv] = "m-2"
+	if codexEndpointFingerprint(request.Env) == before {
+		t.Fatal("adding a model must change the endpoint fingerprint")
+	}
+}

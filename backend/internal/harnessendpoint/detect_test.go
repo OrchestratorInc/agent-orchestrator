@@ -132,6 +132,11 @@ func TestListModels(t *testing.T) {
 	if !errors.Is(err, ErrNoModelListing) || strings.Contains(err.Error(), "sk-test") {
 		t.Fatalf("404: err = %v, want ErrNoModelListing without the key", err)
 	}
+	// Any other failure says nothing about whether the endpoint lists models.
+	status = http.StatusInternalServerError
+	if _, err := ListModels(context.Background(), server.Client(), "claude-code", server.URL, AuthAPIKey, "sk-test"); err == nil || errors.Is(err, ErrNoModelListing) {
+		t.Fatalf("500: err = %v, want a failure that is not a missing listing", err)
+	}
 	if _, err := ListModels(context.Background(), nil, "claude-code", "http://remote.example.com", AuthAPIKey, "sk-test"); err == nil {
 		t.Fatal("a cleartext remote URL must not receive the key")
 	}
