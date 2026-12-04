@@ -6,7 +6,7 @@ import {
 	type KanbanColumn,
 	type ProductUITranslator,
 } from "@aoagents/product-ui";
-import { Archive, ArrowUp, Bell, CalendarClock, ChevronDown, ChevronRight, Coffee, Copy, EllipsisVertical, File, FlaskConical, Folder, FolderOpen, LayoutDashboard, LogIn, PanelLeft, PanelRight, Play, Plus, Route, ScanSearch, Search, Settings, ShieldCheck, Smartphone, Undo2, WandSparkles } from "@/components/app-icons";
+import { Archive, ArrowUp, Bell, CalendarClock, ChevronDown, ChevronRight, Coffee, Copy, EllipsisVertical, File, FlaskConical, Folder, FolderOpen, LayoutDashboard, LogIn, PanelLeft, PanelRight, Plus, Route, ScanSearch, Search, Settings, ShieldCheck, Smartphone, Undo2, WandSparkles } from "@/components/app-icons";
 import { AnimatePresence, animate as animateElement, motion, useIsPresent, useReducedMotion } from "motion/react";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
@@ -937,8 +937,8 @@ function SessionTopbar({ title, provider, actions }: { title?: string; provider?
 	);
 }
 
-/** Mirrors SessionTopbarActions for an orchestrator: Task, Open Kanban, the
- * editor hand-off split button, and Run. */
+/** Mirrors SessionTopbarActions for an orchestrator: Task, Open Kanban, and the
+ * editor hand-off split button. */
 function OrchestratorTopbarActions() {
 	const { t } = useTranslation();
 	return (
@@ -966,11 +966,6 @@ function OrchestratorTopbarActions() {
 						</Button>
 					</span>
 				</div>
-				<span className="inline-flex">
-					<Button type="button" size="icon-sm" variant="quiet" data-priority="secondary" tabIndex={-1}>
-						<Play className="size-icon-md" aria-hidden="true" />
-					</Button>
-				</span>
 			</div>
 		</div>
 	);
