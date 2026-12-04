@@ -87,6 +87,7 @@ var catalog = []Action{
 	{ID: "report.create", Level: LevelOperate, Method: http.MethodPost, Path: "/api/v1/reports", Project: ProjectBodySession, Key: "sessionId"},
 	machine("agent.refresh", LevelOperate, http.MethodPost, "/api/v1/agents/refresh"),
 	machine("agent.ensure-ready", LevelOperate, http.MethodPost, "/api/v1/agents/readiness/ensure"),
+	machine("agent.probe", LevelOperate, http.MethodPost, "/api/v1/agents/{agent}/probe"),
 
 	onSession("session.delete", LevelManage, http.MethodDelete, ""),
 	{ID: "session.cleanup", Level: LevelManage, Method: http.MethodPost, Path: "/api/v1/sessions/cleanup", Project: ProjectQuery, Key: "project"},
@@ -120,6 +121,9 @@ var catalog = []Action{
 
 	machine("agent.list", LevelRead, http.MethodGet, "/api/v1/agents"),
 	machine("agent.models", LevelRead, http.MethodGet, "/api/v1/agents/{agent}/models"),
+	machine("agent.readiness", LevelRead, http.MethodGet, "/api/v1/agents/readiness"),
+	machine("agent.auth-plans", LevelRead, http.MethodGet, "/api/v1/agents/auth-plans"),
+	machine("system.github-auth", LevelRead, http.MethodGet, "/api/v1/system/github-auth"),
 	machine("account.list", LevelRead, http.MethodGet, "/api/v1/agents/accounts"),
 	machine("account.usage", LevelRead, http.MethodGet, "/api/v1/agents/accounts/usage"),
 	{ID: "account.session", Level: LevelRead, Method: http.MethodGet, Path: "/api/v1/agents/accounts/sessions/{sessionId}", Project: ProjectSession, Key: "sessionId"},
