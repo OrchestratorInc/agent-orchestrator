@@ -789,8 +789,8 @@ describe("telemetry sanitizers", () => {
 
 	it("keeps only known action and view values on topbar clicks", async () => {
 		expect(
-			await sanitizeRendererProperties("ao.renderer.topbar_action_clicked", { action: "run_cue", view: "worker" }),
-		).toEqual({ action: "run_cue", view: "worker" });
+			await sanitizeRendererProperties("ao.renderer.topbar_action_clicked", { action: "open_orchestrator", view: "worker" }),
+		).toEqual({ action: "open_orchestrator", view: "worker" });
 		expect(
 			await sanitizeRendererProperties("ao.renderer.topbar_action_clicked", { action: "/Users/me/repo", view: "settings", extra: 1 }),
 		).toEqual({});

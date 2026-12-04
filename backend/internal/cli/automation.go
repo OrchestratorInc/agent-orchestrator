@@ -160,7 +160,11 @@ func newAutomationCreateCommand(ctx *commandContext) *cobra.Command {
 			_, err := fmt.Fprintf(cmd.OutOrStdout(), "created automation %s (%s), runs on POST /hooks/%s at this machine's Remote access address\n", a.ID, a.DisplayName, a.HookKey)
 			return err
 		}
-		_, err := fmt.Fprintf(cmd.OutOrStdout(), "created automation %s (%s), next run %s\n", a.ID, a.DisplayName, formatAutomationTime(a.NextRunAt))
+		when := automationWhen(a)
+		if a.Enabled {
+			when = "next run " + when
+		}
+		_, err := fmt.Fprintf(cmd.OutOrStdout(), "created automation %s (%s), %s\n", a.ID, a.DisplayName, when)
 		return err
 	}}
 	cmd.Flags().StringVar(&templateID, "template-id", "custom", "Starter template origin")

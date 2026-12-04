@@ -96,13 +96,11 @@ var catalog = []Action{
 
 	everyProject("project.list", LevelRead, http.MethodGet, "/api/v1/projects"),
 	onProject("project.get", LevelRead, http.MethodGet, ""),
-	{ID: "cue.list", Level: LevelRead, Method: http.MethodGet, Path: "/api/v1/projects/{projectId}/cues", Project: ProjectParam, Key: "projectId"},
 
 	everyProject("project.add", LevelManage, http.MethodPost, "/api/v1/projects"),
 	onProject("project.update", LevelManage, http.MethodPut, ""),
 	onProject("project.configure", LevelManage, http.MethodPut, "/config"),
 	onProject("project.remove", LevelManage, http.MethodDelete, ""),
-	{ID: "cue.create", Level: LevelManage, Method: http.MethodPost, Path: "/api/v1/projects/{projectId}/cues", Project: ProjectParam, Key: "projectId"},
 
 	everyProject("pr.merge", LevelOperate, http.MethodPost, "/api/v1/prs/{id}/merge"),
 	everyProject("pr.resolve-comments", LevelOperate, http.MethodPost, "/api/v1/prs/{id}/resolve-comments"),

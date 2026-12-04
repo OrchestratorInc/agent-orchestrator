@@ -497,17 +497,6 @@ type ConversationTurn struct {
 	ArtifactsJson         string
 }
 
-type Cue struct {
-	ID        domain.CueID
-	ProjectID domain.ProjectID
-	Name      string
-	Type      domain.CueType
-	Command   string
-	Prompt    string
-	CreatedAt time.Time
-	UpdatedAt time.Time
-}
-
 type DeletedSessionAccountUsage struct {
 	AccountID          string
 	Day                string

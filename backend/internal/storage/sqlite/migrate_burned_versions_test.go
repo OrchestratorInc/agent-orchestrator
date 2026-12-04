@@ -320,7 +320,8 @@ var shippedMigrations = map[int64]string{
 	20261202150000000: "20261202150000000_agent_accounts_agy.sql",
 	20261203143023430: "20261203143023430_drop_session_provision_error_id.sql",
 	20261204100000000: "20261204100000000_session_bot_repos.sql",
-	20261204103338141: "20261204103338141_automation_run_manual.sql",
+	20261204164523378: "20261204164523378_remove_cues.sql",
+	20261204203649860: "20261204203649860_automation_run_manual.sql",
 }
 
 // burnedVersion reports version numbers that must never be (re)used: they
@@ -359,9 +360,10 @@ func burnedVersion(v int64) bool {
 		// 20261126084920915 its number before main's 20261126154409684 landed
 		// below it.
 		v == 20261101115405806 || v == 20261126084920915 ||
-		// 20261203003411701 was the automation Run now column's number before
-		// main's 20261203143023430 landed above it.
-		v == 20261203003411701
+		// 20261203003411701 and 20261204103338141 were the automation Run now
+		// column's numbers before main's 20261203143023430 and
+		// 20261204164523378 landed above them.
+		v == 20261203003411701 || v == 20261204103338141
 }
 
 // TestMigrationVersionLedger enforces the append-only migration ledger: every

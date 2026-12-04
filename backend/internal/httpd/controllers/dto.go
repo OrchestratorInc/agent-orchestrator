@@ -3145,61 +3145,6 @@ type TerminalShellCheckResponse struct {
 	Message    string `json:"message,omitempty" description:"Why the path cannot launch."`
 }
 
-// CueIDParam is the {cueId} path parameter of the /cues/{cueId} routes.
-type CueIDParam struct {
-	CueID string `path:"cueId" description:"Cue identifier."`
-}
-
-// CueProjectIDParam is the {projectId} path parameter of the project-scoped
-// /projects/{projectId}/cues routes.
-type CueProjectIDParam struct {
-	ProjectID string `path:"projectId" description:"Project whose cues are listed or extended."`
-}
-
-// CueDefinitionRequest is the complete editable definition accepted when
-// creating or replacing a cue.
-type CueDefinitionRequest struct {
-	Name    string `json:"name" maxLength:"64" description:"Short cue name, unique within the project. Trimmed; must be non-empty and at most 64 bytes."`
-	Type    string `json:"type" description:"Cue kind: command sends to a project- or session-scoped shell terminal; agent sends an authored prompt. Definition body limit: 128 KiB."`
-	Command string `json:"command,omitempty" maxLength:"4096" description:"Shell command for a command cue. At most 4096 bytes; cleared when saving agent cues."`
-	Prompt  string `json:"prompt,omitempty" maxLength:"16384" description:"Agent instruction for an agent cue. At most 16384 bytes; cleared when saving command cues."`
-}
-
-// CueResponse is one project-scoped reusable quick action.
-type CueResponse struct {
-	ID        string    `json:"id"`
-	ProjectID string    `json:"projectId"`
-	Name      string    `json:"name"`
-	Type      string    `json:"type"`
-	Command   string    `json:"command,omitempty"`
-	Prompt    string    `json:"prompt,omitempty"`
-	CreatedAt time.Time `json:"createdAt"`
-	UpdatedAt time.Time `json:"updatedAt"`
-}
-
-// ListCuesResponse is the body of GET /api/v1/projects/{projectId}/cues.
-type ListCuesResponse struct {
-	Cues []CueResponse `json:"cues"`
-}
-
-// InvokeCueRequest is the optional body of POST /api/v1/cues/{cueId}/invoke.
-type InvokeCueRequest struct {
-	SessionID string `json:"sessionId,omitempty" description:"Optional exact session target. Agent cues message it; command cues use its worktree. Omit it to spawn an agent worker or run a command in the project root. A supplied id must be non-blank and compatible, and never falls back to a replacement worker. Invocation body limit: 4 KiB."`
-	Shell     string `json:"shell,omitempty" description:"Desktop shell selection used only for command cues."`
-}
-
-// InvokeCueResponse is the body of POST /api/v1/cues/{cueId}/invoke.
-type InvokeCueResponse struct {
-	Kind          string                 `json:"kind" enum:"agent,command" description:"Invocation kind."`
-	SessionID     string                 `json:"sessionId,omitempty" description:"For agent cues, the session that received the prompt or newly spawned worker."`
-	ShellTerminal *ShellTerminalResponse `json:"shellTerminal,omitempty" description:"For command cues, the normal shell terminal that received the command."`
-}
-
-// CueEnvelope is the { cue } response body for cue reads and mutations.
-type CueEnvelope struct {
-	Cue CueResponse `json:"cue"`
-}
-
 // ConnectorIDParam is the {connectorId} path parameter of the /connectors/{connectorId} routes.
 type ConnectorIDParam struct {
 	ConnectorID string `path:"connectorId" description:"Connector ID or key."`
@@ -3254,17 +3199,6 @@ type ConnectorResponse struct {
 // ListConnectorsResponse is the body of GET /api/v1/connectors.
 type ListConnectorsResponse struct {
 	Connectors []ConnectorResponse `json:"connectors"`
-}
-
-// ConnectorAvailabilityRequest turns connectors and the agent session tools on or off; the desktop app
-// sends its Developer mode.
-type ConnectorAvailabilityRequest struct {
-	Enabled *bool `json:"enabled"`
-}
-
-// ConnectorAvailabilityResponse is whether connectors and the agent session tools are on.
-type ConnectorAvailabilityResponse struct {
-	Enabled bool `json:"enabled"`
 }
 
 // ConnectorEnvelope is the { connector } response body for connector reads and changes.
@@ -4034,6 +3968,7 @@ type ProviderSwitchRequest struct {
 type ProviderSwitchResponse struct {
 	Status                  string                           `json:"status"`
 	Message                 *SendConversationMessageResponse `json:"message,omitempty"`
+	State                   *domain.ProviderSwitchState      `json:"state,omitempty"`
 	StoppedTurn             bool                             `json:"stoppedTurn,omitempty"`
 	CancelledQueuedMessages int                              `json:"cancelledQueuedMessages,omitempty"`
 	FailedPendingApprovals  bool                             `json:"failedPendingApprovals,omitempty"`
@@ -4404,6 +4339,10 @@ type ConversationPlanResponse struct {
 type ConversationPlanStepResponse struct {
 	Text   string `json:"text"`
 	Status string `json:"status" enum:"pending,in_progress,completed"`
+	// Worked marks a step of a list that spans turns that this turn saw unfinished:
+	// added, carried in unfinished, or reopened. Absent on a step it only carried
+	// along already done, and on lists the daemon recorded before this field.
+	Worked bool `json:"worked,omitempty"`
 }
 
 // ConversationTurnArtifactsResponse lists the session artifacts a turn changed.

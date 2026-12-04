@@ -31,7 +31,7 @@ import { githubAuthRequirementQueryOptions, systemRequirementsQueryKey } from ".
 import { BotsExperienceRow } from "./BotsExperienceRow";
 import { useSettings, useUpdateCommitAttribution, useUpdateSessionInterface, useUpdateSessionRetention, useUpdateSkillSharing, useUpdateVersionRefresh } from "../../hooks/useSettings";
 import { useEditorPreference, useSetPreferredEditor } from "../../hooks/useEditorHandoff";
-import { TargetIcon } from "../TopbarOpenEditorButton";
+import { OpenTargetIcon } from "../OpenTargetIcon";
 import type { EditorId } from "../../../shared/editor-handoff";
 import type { SessionMode } from "../../types/workspace";
 import type { TerminalShellKind } from "../../../shared/ui-locale";
@@ -76,9 +76,8 @@ function SessionInterfaceRow() {
 }
 
 /**
- * The editor that "Open in editor" uses from the session top bar and session
- * menus. Electron main stores it; opening a session in another editor from the
- * top bar changes it too.
+ * The editor that "Open in editor" uses from session menus and ⌘O. Electron
+ * main stores it; opening a session in another editor updates it too.
  */
 function DefaultEditorRow() {
 	const { t } = useTranslation();
@@ -89,7 +88,7 @@ function DefaultEditorRow() {
 	const options: SettingsOption<string>[] = editors.map((editor) => ({
 		value: editor.id,
 		label: editor.name,
-		icon: <TargetIcon target={editor} className="size-icon-sm shrink-0" />,
+		icon: <OpenTargetIcon target={editor} className="size-icon-sm shrink-0" />,
 	}));
 	const failed = setPreferredEditor.isError || preference.isError;
 	const note = setPreferredEditor.isError
