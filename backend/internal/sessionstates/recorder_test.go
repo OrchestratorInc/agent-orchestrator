@@ -261,3 +261,20 @@ func TestObservedTransitionAdvancesRecoveryClose(t *testing.T) {
 		t.Fatalf("recovered = %+v", got)
 	}
 }
+
+func TestOptedOutSampleKeepsStatusAge(t *testing.T) {
+	f := newFixture(&memStore{})
+	ctx := context.Background()
+	f.live = []domain.Session{sess("a", domain.KindWorker, domain.StatusWorking)}
+	f.rec.Sample(ctx)
+	f.live[0].Status = domain.StatusNeedsInput
+	f.rec.Sample(ctx) // entered needs_input at 10:00
+	f.advance(5 * time.Minute)
+	f.optOut = true
+	f.rec.Sample(ctx) // opted-out sample at 10:05 resets the accrual baseline only
+	f.optOut = false
+	f.advance(time.Minute)
+	if got := f.rec.Counts(ctx)["oldest_needs_input_age_ms"]; got != int64(6*time.Minute/time.Millisecond) {
+		t.Fatalf("oldest_needs_input_age_ms = %v, want 360000", got)
+	}
+}

@@ -105,7 +105,12 @@ type Source func(ctx context.Context) ([]domain.Session, error)
 type tracked struct {
 	Status domain.SessionStatus `json:"status"`
 	Kind   string               `json:"kind"`
-	Since  time.Time            `json:"since"`
+	// Since is the rollup accrual baseline: an opted-out sample moves it so
+	// opted-out time is never counted.
+	Since time.Time `json:"since"`
+	// EnteredAt is when the session entered Status, kept across that reset
+	// so a status age (oldest_needs_input_age_ms) stays true.
+	EnteredAt time.Time `json:"entered_at"`
 }
 
 type window struct {
@@ -203,7 +208,7 @@ func (r *Recorder) Observe(rec domain.SessionRecord, status domain.SessionStatus
 		if status == domain.StatusTerminated {
 			delete(r.w.Sessions, string(rec.ID))
 		} else if cur, ok := r.w.Sessions[string(rec.ID)]; !ok || cur.Status != status {
-			r.w.Sessions[string(rec.ID)] = tracked{Status: status, Kind: SessionKind(rec.Kind), Since: at}
+			r.w.Sessions[string(rec.ID)] = tracked{Status: status, Kind: SessionKind(rec.Kind), Since: at, EnteredAt: at}
 		}
 		return
 	}
@@ -225,7 +230,7 @@ func (r *Recorder) observeLocked(id, kind string, status domain.SessionStatus, a
 		if status == domain.StatusTerminated {
 			return false
 		}
-		r.w.Sessions[id] = tracked{Status: status, Kind: kind, Since: at}
+		r.w.Sessions[id] = tracked{Status: status, Kind: kind, Since: at, EnteredAt: at}
 		r.w.Seen[id] = kind
 		return false
 	}
@@ -246,7 +251,7 @@ func (r *Recorder) transitionLocked(id string, cur tracked, status domain.Sessio
 		delete(r.w.Sessions, id)
 		return
 	}
-	r.w.Sessions[id] = tracked{Status: status, Kind: cur.Kind, Since: at}
+	r.w.Sessions[id] = tracked{Status: status, Kind: cur.Kind, Since: at, EnteredAt: at}
 }
 
 // accrueLocked adds the time a session spent in its status inside the window,
@@ -422,7 +427,11 @@ func (r *Recorder) Counts(ctx context.Context) map[string]any {
 			workers++
 		}
 		if t.Status == domain.StatusNeedsInput {
-			if age := now.Sub(t.Since).Milliseconds(); age > oldest {
+			entered := t.EnteredAt
+			if entered.IsZero() {
+				entered = t.Since // a window saved before entered_at existed
+			}
+			if age := now.Sub(entered).Milliseconds(); age > oldest {
 				oldest = age
 			}
 		}
