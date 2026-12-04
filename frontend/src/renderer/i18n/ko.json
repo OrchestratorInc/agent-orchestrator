@@ -986,7 +986,7 @@
 	"createProject.cloneDestinationRequired": "대상 폴더를 선택하세요.",
 	"createProject.cloneFailedTitle": "저장소를 복제할 수 없습니다",
 	"createProject.cloneProjectExists": "이 위치에 이미 저장소가 있습니다",
-	"createProject.cloneFromGit": "Git에서 복제",
+	"createProject.cloneFromGit": "저장소 가져오기",
 	"createProject.cloneFromGitDesc": "GitHub 또는 Git 저장소로 시작",
 	"createProject.cloneInvalidUrl": "유효한 HTTPS, SSH, Git 또는 파일 URL을 입력하세요.",
 	"createProject.cloneRepositoryUrl": "저장소 URL",
