@@ -181,21 +181,10 @@ started, failed, or needs the person. It does not wait for the task to finish.
 `ao task status` reads the state once; the task is `done` when the agent's turn
 and every worker it started have finished.
 
-```console
-$ ao task status notes-app-1 --json
-{
-  "status": "starting",
-  "taskId": "notes-app-1",
-  "sessionIds": [
-    "notes-app-1"
-  ],
-  "reason": "waiting for the agent to pick up the task (terminal session)",
-  "fix": ""
-}
-```
-
 `status` is one of `starting`, `queued`, `running`, `done`, `failed` or
-`needs_input`. `fix` says what to do next when there is something to do.
+`needs_input`. `fix` says what to do next when there is something to do. The
+[worked example](#worked-example-from-token-to-finished-task) shows each of
+these commands with its output.
 
 `ao session wait` returns when the first of the named sessions stops working,
 and prints which one and why. A new session reads as idle until its agent
@@ -282,11 +271,13 @@ These commands print JSON with `--json`: `ao task start|status|wait`,
 
 The daemon puts `[via <token name>]` in front of the text a token sends: a task
 brief, the prompt of a session it starts, a message and a steer. The person and
-the agent both see which token sent it. On the test machine, a task started by
-`notes-bot` reached its agent as:
+the agent both see which token sent it. In the
+[worked example](#worked-example-from-token-to-finished-task), the session's
+history shows the task as:
 
 ```text
-[via notes-bot] Add a subtract(a, b) function to calc.py next to add, then commit. ...
+User:
+[via notes-bot] Add a subtract(a, b) function to calc.py next to add, then commit. Only edit files in this repository.
 ```
 
 A token cannot send as a session or start a child of a session: the daemon
@@ -362,48 +353,102 @@ Installed <folder>/using-ao
 
 ### Worked example: from token to finished task
 
-The person makes the token:
+The project's worker agent here is Claude Code. Long replies are cut at `...`.
 
-```console
-$ ao token create notes-bot --level operate --project notes-app --expires 7d
-Made token notes-bot (tok_...): operate on notes-app, expires 2026-12-12 04:58.
+1. The person makes the token:
 
-  AO_TOKEN=aoa_...
-```
+   ```console
+   $ ao token create notes-bot --level operate --project notes-app --expires 7d
+   Made token notes-bot (tok_...): operate on notes-app, expires 2026-12-12 05:14.
 
-The script or agent checks, starts the task and follows it:
+     AO_TOKEN=aoa_...
 
-```sh
-export AO_TOKEN=aoa_...
-ao whoami                                  # token notes-bot, grant: operate, projects: notes-app
+   This is the only time the secret is shown. Revoke it with `ao token revoke notes-bot`.
+   ```
 
-brief="Add a subtract(a, b) function to calc.py next to add, then commit."
-ao task start "$brief" --project notes-app --worker --dry-run   # exit 0: allowed
-ao task start "$brief" --project notes-app --worker --wait --json > task.json
-# exit 0 started, 1 failed, 3 needs the person, 4 submitted but not yet seen (do not resend)
-task=$(jq -r .taskId task.json)
-session=$(jq -r '.sessionIds[0]' task.json)
+2. The script or agent checks the token and the call:
 
-ao session wait "$session" --timeout 20m   # exit 0 finished its turn, 3 needs an answer
-ao task status "$task" --json              # "status": "done" once the turn and its workers finished
-ao session history "$session" --limit 1    # the agent's last turn
+   ```console
+   $ export AO_TOKEN=aoa_...
+   $ ao whoami
+   token notes-bot tok_...
+     grant: operate
+     projects: notes-app
+     expires: 2026-12-12 05:14
+   $ brief="Add a subtract(a, b) function to calc.py next to add, then commit. Only edit files in this repository."
+   $ ao task start "$brief" --project notes-app --worker --dry-run
+   Would run orchestrator.delegate
+     project  notes-app
+     needs    operate
+     you have operate
+   Allowed. Nothing was changed.
+   ```
 
-ao send --session "$session" --message "Also add a test for subtract." --wait --json
-# {"sessionId": ..., "wait": {...}, "reply": "..."}
-```
+3. It starts the task and waits until the agent has picked it up (exit `0`):
 
-The person revokes the token when the work is done:
+   ```console
+   $ ao task start "$brief" --project notes-app --worker --wait --json
+   {
+     "status": "running",
+     "taskId": "notes-app-2",
+     "sessionIds": [
+       "notes-app-2"
+     ],
+     "reason": "the agent is working on it (terminal session)",
+     "fix": ""
+   }
+   ```
 
-```console
-$ ao token revoke notes-bot
-Revoked notes-bot.
-```
+4. It waits until the agent stops working (exit `0`), then reads the result:
 
-A call with the revoked token then fails with exit `5`:
+   ```console
+   $ ao session wait notes-app-2 --timeout 20m
+   notes-app-2: idle after 40s
+   $ ao task status notes-app-2 --json
+   {
+     "status": "done",
+     "taskId": "notes-app-2",
+     "sessionIds": [
+       "notes-app-2"
+     ],
+     "reason": "the agent finished its turn (terminal session history)",
+     "fix": ""
+   }
+   $ ao session history notes-app-2 --limit 1
+   ## Turn 1 of 1  2026-12-04T23:45:19Z  claude-code
+   User:
+   [via notes-bot] Add a subtract(a, b) function to calc.py next to add, then commit. Only edit files in this repository.
 
-```text
-this agent token is unknown, revoked or expired on this machine (AGENT_TOKEN_INVALID) [request ...]
-```
+   Assistant:
+   I added `subtract(a, b)` to `calc.py` right after `add` and committed it as `096eccb` on `orchestrator/add-a-subtract-2/root`.
+   ...
+   ```
+
+5. It sends a follow-up and gets the reply in one call (exit `0`):
+
+   ```console
+   $ ao send --session notes-app-2 --message "Also add a test for subtract. Keep it short." --wait --json
+   {
+     "sessionId": "notes-app-2",
+     "wait": {
+       "sessionId": "notes-app-2",
+       "state": "idle",
+       "status": "idle",
+       "waitedSeconds": 26
+     },
+     "reply": "I added `test_calc.py` and it passes. It's committed as `27783df` on `orchestrator/add-a-subtract-2/root`, but not pushed because the repo has no remote. ..."
+   }
+   ```
+
+6. The person revokes the token when the work is done. A call with the revoked
+   token then fails with exit `5`:
+
+   ```console
+   $ ao token revoke notes-bot
+   Revoked notes-bot.
+   $ AO_TOKEN=aoa_... ao whoami
+   this agent token is unknown, revoked or expired on this machine (AGENT_TOKEN_INVALID) [request ...]
+   ```
 
 ## Current commands
 
