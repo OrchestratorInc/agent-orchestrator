@@ -3430,7 +3430,7 @@
 	"zone.merge": "병합 준비 완료",
 	"zone.pending": "리뷰 중",
 	"zone.working": "작업 중",
-	"column.building": "개발 중",
+	"column.building": "작업 중",
 	"column.validating": "검증 중",
 	"column.needs_attention": "확인 필요",
 	"column.needs_review": "리뷰 중",

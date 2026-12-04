@@ -231,8 +231,8 @@ func TestInterruptedChatSessionShowsInterruptedOnTheBoard(t *testing.T) {
 	}
 	want := map[domain.SessionID]domain.DisplayStatus{"mer-1": "Interrupted", "mer-2": "Idle"}
 	for _, sess := range list {
-		if sess.KanbanColumn != "building" || sess.DisplayStatus != want[sess.ID] {
-			t.Fatalf("list %s = %q/%q, want building/%q", sess.ID, sess.KanbanColumn, sess.DisplayStatus, want[sess.ID])
+		if sess.KanbanColumn != "needs_attention" || sess.DisplayStatus != want[sess.ID] {
+			t.Fatalf("list %s = %q/%q, want needs_attention/%q", sess.ID, sess.KanbanColumn, sess.DisplayStatus, want[sess.ID])
 		}
 	}
 	sess, err := svc.Get(context.Background(), "mer-1")

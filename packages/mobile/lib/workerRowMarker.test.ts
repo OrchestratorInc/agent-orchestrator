@@ -29,7 +29,9 @@ describe("workerRowIndicator", () => {
 		[{ status: "pr_open", kanbanColumn: "validating", displayStatus: "Review failed" }, "review"],
 		[{ status: "mergeable", kanbanColumn: "ready", displayStatus: "Mergeable" }, "ready"],
 		[{ status: "merged", kanbanColumn: "ready", displayStatus: "Merged" }, "merged"],
-		[{ status: "ci_failed", kanbanColumn: "needs_attention", displayStatus: "Exited" }, "attention"],
+		[{ status: "ci_failed", kanbanColumn: "needs_attention", displayStatus: "Exited", prs: [{ number: 1, url: "", state: "open" }] }, "attention"],
+		// A stopped agent with no PR waits in Needs attention without a red flag.
+		[{ status: "idle", kanbanColumn: "needs_attention", displayStatus: "Idle" }, null],
 		[{ status: "review_pending", kanbanColumn: "ready", displayStatus: "Needs approval" }, "review"],
 		[{ status: "approved", kanbanColumn: "ready", displayStatus: "Approved" }, "ready"],
 		[{ status: "mergeable", kanbanColumn: "ready", displayStatus: "Waiting on base PR" }, null],

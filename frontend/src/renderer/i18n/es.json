@@ -3505,7 +3505,7 @@
 	"zone.merge": "Listo para fusionar",
 	"zone.pending": "En revisión",
 	"zone.working": "Trabajando",
-	"column.building": "En desarrollo",
+	"column.building": "Trabajando",
 	"column.validating": "Validando",
 	"column.needs_attention": "Requiere atención",
 	"column.needs_review": "En revisión",

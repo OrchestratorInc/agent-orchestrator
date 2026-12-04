@@ -3430,7 +3430,7 @@
 	"zone.merge": "マージ準備完了",
 	"zone.pending": "レビュー中",
 	"zone.working": "作業中",
-	"column.building": "実装中",
+	"column.building": "作業中",
 	"column.validating": "検証中",
 	"column.needs_attention": "要対応",
 	"column.needs_review": "レビュー中",
