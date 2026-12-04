@@ -92,6 +92,7 @@ import {
 } from "../hooks/useSessionScmSummary";
 import { sessionWorkspaceFilesQueryKey, sessionWorkspaceHistoryQueryOptions, useSessionWorkspaceFilesChangedCount } from "../hooks/useSessionWorkspaceFiles";
 import { useCloudCp } from "../hooks/useCloudCp";
+import { useCloudPRMerge } from "../hooks/useCloudPRMerge";
 import { cloudWorkspaceReviewSummaryQueryOptions } from "../hooks/useCloudWorkspaceReview";
 import { useCloudWorkspaceReady } from "../hooks/useCloudWorkspaceReady";
 import { sessionWorkerMessageMaxBytes, useSendToSessionWorker } from "../hooks/useSendToSessionWorker";
@@ -427,13 +428,20 @@ export const SessionInspector = memo(function SessionInspector({
 	// A persisted/controlled Reviews selection can outlive the last reviewable PR.
 	// Keep the shell on a real, visible tab instead of rendering an empty, unlabelled body.
 	const reviewsAvailable = reviewsTabVisible(session);
-	// The modular sidebar is where a local session's PRs open: its PR tab shows
+	// The modular sidebar is where a session's PRs open, local or Cloud: its PR tab shows
 	// the one last opened, or the session's first PR (open ones first) when the
 	// tab comes from the launcher or that PR is gone.
 	// Candidates come from the same list the Summary card shows, so a PR
 	// known only from the SCM summary stays selectable once clicked.
-	const sidebarPRsEnabled = modularSidebar && session !== undefined && !session.cloud;
-	const sidebarScmSummary = useSessionScmSummary(sidebarPRsEnabled ? session.id : undefined, sidebarPRsEnabled, undefined, false, hostId);
+	// A Cloud session's come from the control plane: the same query the Summary card reads.
+	const sidebarPRsEnabled = modularSidebar && session !== undefined;
+	const sidebarScmSummary = useSessionScmSummary(
+		sidebarPRsEnabled ? session.id : undefined,
+		sidebarPRsEnabled,
+		session?.cloud?.orgId,
+		session?.cloud ? session.autoInjectCI === true : false,
+		hostId,
+	);
 	const sidebarPRs = sidebarPRsEnabled ? sessionPRDisplaySummaries(session, sidebarScmSummary.data?.prs).filter((pr) => Boolean(pr.url)) : [];
 	// Each PR opens in a tab of its own (`pr:<url>`). Quick Details asks with the
 	// session fact's URL; the list may hold the SCM summary's spelling of the same
@@ -1570,9 +1578,7 @@ function PRViewSummaryCard({
 	work?: BranchWork;
 }) {
 	const { t } = useTranslation();
-	const queryClient = useQueryClient();
-	const workspaceKey = workspaceQueryKeyForHost(hostId);
-	const { client: cloudClient, baseUrl: cloudBaseUrl } = useCloudCp();
+	const modularSidebar = useModularSidebarEnabled();
 	usePRNoChecksClock([pr]);
 	const noChecks = prHasNoChecks(pr);
 	// Labels, reviewers and checks on the card come from the PR's details.
@@ -1580,27 +1586,10 @@ function PRViewSummaryCard({
 	const presentation = prCardPresentation(pr, { noChecks });
 	const canMerge = prCanMerge(pr, { noChecks }) && Boolean(pr.url && pr.headSha);
 	const mergeOutsideAO = cloudMergeOutsideAO(pr, canMerge, cloudOrgId);
-	const mergePr = useMutation({
-		// Cloud sessions merge from here; a local session merges from its action button.
-		mutationFn: async () => {
-			if (usePreviewData || !cloudOrgId) return;
-			await cloudClient.mergePullRequest(cloudOrgId, sessionId, pr.number, pr.url, pr.headSha);
-		},
-		onSuccess: () => Promise.all([
-			queryClient.invalidateQueries({ queryKey: ["cloud-session-scm-summary", cloudBaseUrl, cloudOrgId, sessionId] }),
-			queryClient.invalidateQueries({ queryKey: workspaceKey }),
-		]),
-		// A refused merge can change what the card offers: the control plane
-		// records who may merge when GitHub refuses, and the PR may have moved.
-		onError: () => queryClient.invalidateQueries({ queryKey: ["cloud-session-scm-summary", cloudBaseUrl, cloudOrgId, sessionId] }),
-	});
-	const asksToMerge = guest && Boolean(cloudOrgId);
-	const mergeRequests = useProjectMergeRequests(cloudOrgId, projectId, asksToMerge, liveSessionId ?? sessionId);
-	const mergeRequestActions = useMergeRequestActions(cloudOrgId, projectId);
-	const pendingRequest = pendingMergeRequestFor(mergeRequests.data, pr.url);
-	const requestMerge = mergeRequestActions.request;
-	const mergeFailure = asksToMerge ? requestMerge.error : mergePr.error;
-	const mergeError = mergeFailure instanceof Error ? mergeFailure.message : null;
+	// Cloud sessions merge from here; a local session merges from its action button.
+	const cloudMerge = useCloudPRMerge({ cloudOrgId, guest, hostId, liveSessionId, pr, projectId, sessionId });
+	const { asksToMerge, merge: mergePr, pendingRequest, error: mergeError } = cloudMerge;
+	const requestMerge = { isPending: cloudMerge.requesting, mutate: cloudMerge.requestMerge };
 	const viewModel: InspectorPullRequest = {
 		...pr,
 		card: presentation,
@@ -1623,7 +1612,7 @@ function PRViewSummaryCard({
 						aria-label={t("pr.merge.requestFor", { number: pr.number })}
 						className="gap-1 px-2"
 						disabled={requestMerge.isPending || Boolean(pendingRequest)}
-						onClick={() => requestMerge.mutate({ sessionId, number: pr.number, prUrl: pr.url })}
+						onClick={() => requestMerge.mutate()}
 						size="sm"
 						type="button"
 						variant="secondary"
@@ -1673,7 +1662,8 @@ function PRViewSummaryCard({
 	if (layout === "card") return cardView;
 	const state = prStateIcon[pr.state];
 	// A local PR opens in its own tab, in the centre: description, conversation and changes.
-	const opensTab = !cloudOrgId && !guest && Boolean(pr.url);
+	// A Cloud PR opens in the right sidebar's PR tab, which only the modular sidebar has.
+	const opensTab = Boolean(pr.url) && (cloudOrgId ? modularSidebar : !guest);
 	const titleLabel = (
 		<>
 			{/* The chips above name the repository in full on hover; here its short name leaves room for the title. */}

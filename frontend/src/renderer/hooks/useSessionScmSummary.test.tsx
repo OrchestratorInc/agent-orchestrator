@@ -203,3 +203,32 @@ describe("cloudPRSummaryToSessionPRSummary", () => {
 		expect(cloudPRSummaryToSessionPRSummary(cloudPR, false).mergeAccess).toBeUndefined();
 	});
 });
+
+describe("cloudPRSummaryToSessionPRSummary checks", () => {
+	it("lists every check the control plane sends, without its conclusion", () => {
+		const pr = cloudPRSummaryToSessionPRSummary({
+			...cloudPR,
+			ci: {
+				state: "failing",
+				failingChecks: [{ name: "unit", status: "failed", conclusion: "failure", url: "https://example.test/unit" }],
+				checks: [
+					{ name: "unit", status: "failed", conclusion: "failure", url: "https://example.test/unit" },
+					{ name: "lint", status: "passed", conclusion: "success" },
+				],
+			},
+		}, true);
+		expect(pr.ci).toEqual({
+			state: "failing",
+			failingChecks: [{ name: "unit", status: "failed", conclusion: "failure", url: "https://example.test/unit" }],
+			checks: [{ name: "unit", status: "failed", url: "https://example.test/unit" }, { name: "lint", status: "passed" }],
+			autoInjectCI: true,
+		});
+		expect(pr.checksListed).toBe(true);
+	});
+
+	it("says an older control plane listed only the failing checks", () => {
+		const pr = cloudPRSummaryToSessionPRSummary(cloudPR, false);
+		expect(pr.ci.checks).toEqual([]);
+		expect(pr.checksListed).toBe(false);
+	});
+});

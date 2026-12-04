@@ -7002,6 +7002,16 @@ export interface components {
         PullRequestCISummary: {
             state: components["schemas"]["CIState"];
             failingChecks: components["schemas"]["PullRequestFailingCheck"][];
+            /** @description Every check GitHub last reported on the pull request's head commit, failing or not, in the order GitHub listed them. An older control plane omits it; a client then knows only failingChecks. */
+            checks?: components["schemas"]["PullRequestCheck"][];
+        };
+        /** @description One check run or commit status on a pull request's head commit. */
+        PullRequestCheck: {
+            name: string;
+            status: components["schemas"]["PullRequestCheckStatus"];
+            /** @description GitHub's conclusion or commit status state, lowercase; empty while it runs. */
+            conclusion: string;
+            url?: string;
         };
         PullRequestReviewCommentLink: {
             url?: string;

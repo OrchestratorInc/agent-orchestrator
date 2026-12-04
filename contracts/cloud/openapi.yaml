@@ -14345,6 +14345,29 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/PullRequestFailingCheck"
+        checks:
+          type: array
+          description: >-
+            Every check GitHub last reported on the pull request's head
+            commit, failing or not, in the order GitHub listed them. An older
+            control plane omits it; a client then knows only failingChecks.
+          items:
+            $ref: "#/components/schemas/PullRequestCheck"
+    PullRequestCheck:
+      type: object
+      additionalProperties: false
+      required: [name, status, conclusion]
+      description: One check run or commit status on a pull request's head commit.
+      properties:
+        name:
+          type: string
+        status:
+          $ref: "#/components/schemas/PullRequestCheckStatus"
+        conclusion:
+          type: string
+          description: GitHub's conclusion or commit status state, lowercase; empty while it runs.
+        url:
+          type: string
     PullRequestReviewCommentLink:
       type: object
       additionalProperties: false

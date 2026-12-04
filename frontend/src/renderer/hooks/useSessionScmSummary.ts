@@ -13,7 +13,9 @@ import { useSettings } from "./useSettings";
 
 // openedBy only comes from AO Cloud, which names the person behind a PR its
 // GitHub App opened for them; so does mergeAccess, who may merge it and where.
-export type SessionPRSummary = components["schemas"]["SessionPRSummary"] & { openedBy?: PROpener; mergeAccess?: CloudCpPullRequestMergeAccess };
+// checksListed is Cloud's too: false when its control plane (an older one)
+// listed only the failing checks, so ci.checks is empty without meaning none.
+export type SessionPRSummary = components["schemas"]["SessionPRSummary"] & { openedBy?: PROpener; mergeAccess?: CloudCpPullRequestMergeAccess; checksListed?: boolean };
 export type SessionPRReference = components["schemas"]["SessionPRReference"];
 
 export const sessionScmSummaryQueryKey = (sessionId?: string, hostId?: string) =>
@@ -36,7 +38,13 @@ export function cloudPRSummaryToSessionPRSummary(
 		...pr,
 		provider: pr.provider === "gitlab" ? "gitlab" : "github",
 		repo: pr.repository,
-		ci: { ...pr.ci, checks: [], autoInjectCI },
+		ci: {
+			state: pr.ci.state,
+			failingChecks: pr.ci.failingChecks,
+			checks: (pr.ci.checks ?? []).map(({ name, status, url }) => (url ? { name, status, url } : { name, status })),
+			autoInjectCI,
+		},
+		checksListed: pr.ci.checks !== undefined,
 		review: pr.review,
 		mergeability: {
 			...pr.mergeability,

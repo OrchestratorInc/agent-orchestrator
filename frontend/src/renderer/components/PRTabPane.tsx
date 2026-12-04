@@ -14,7 +14,7 @@ import type { PRTabSection } from "../lib/pr-tabs";
 import { cn } from "../lib/utils";
 import type { WorkspaceSession } from "../types/workspace";
 import { GitHubIcon } from "./GitHubIcon";
-import { blockReasonLabel, PRActionButton, PRStateMenu, stackBlockReasonLabel } from "./PRActions";
+import { blockReasonLabel, CloudPRActionButton, PRActionButton, PRStateMenu, stackBlockReasonLabel } from "./PRActions";
 import { AppLink } from "./AppLink";
 import { checkTone, sortedChecks } from "./PRCardDetails";
 import { PRAvatar, PRComments, prCommentCount } from "./PRComments";
@@ -26,9 +26,9 @@ import { TabCloseButton, TerminalTabFrame } from "./TerminalTabFrame";
 import { Skeleton } from "./ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
 
-/** The session's PR with this URL, as the inspector's card shows it. */
+/** The session's PR with this URL, as the inspector's card shows it: a Cloud session's from its control plane. */
 export function useSessionPR(session: WorkspaceSession | undefined, url: string, hostId?: string): SessionPRSummary | undefined {
-	const query = useSessionScmSummary(session?.id, Boolean(session) && !session?.cloud, undefined, false, hostId);
+	const query = useSessionScmSummary(session?.id, Boolean(session), session?.cloud?.orgId, session?.cloud ? session.autoInjectCI === true : false, hostId);
 	if (!session) return undefined;
 	return sessionPRDisplaySummaries(session, query.data?.prs).find((pr) => pr.url === url);
 }
@@ -125,6 +125,37 @@ const SideEmpty = ({ children }: { children: string }) => <span className="min-h
 const SideLoading = () => <Skeleton aria-hidden="true" className="my-1 h-4 w-32 max-w-full" data-testid="pr-tab-side-loading" />;
 
 /**
+ * A Cloud PR's checks for the side column. A control plane that lists every
+ * check gives the whole list; an older one only the failing checks, so the
+ * list is partial and has no passed count.
+ */
+function cloudCheckList(pr: SessionPRSummary): { checks: SessionPRSummary["ci"]["checks"]; complete: boolean } {
+	if (pr.checksListed !== false) return { checks: pr.ci.checks ?? [], complete: true };
+	return { checks: pr.ci.failingChecks.map(({ name, status, url }) => (url ? { name, status, url } : { name, status })), complete: false };
+}
+
+/**
+ * A Cloud PR with no check listed: none ran, or (from an older control plane)
+ * none failed, so it says the state the control plane read. "Unavailable" only
+ * after a read that came back incomplete; never read yet is still loading.
+ */
+function CloudChecksEmpty({ pr }: { pr: SessionPRSummary }) {
+	const { t } = useTranslation();
+	if ((pr.mergeability.reasons ?? []).includes("github_checks_unavailable")) {
+		return <span className={sideRowClass} title={t("pr.merge.checksUnavailableDetail")}><CircleAlert aria-hidden="true" className={cn(markClass, "text-warning")} />{t("pr.card.checksUnavailable")}</span>;
+	}
+	if (pr.ci.state === "unknown") return <SideLoading />;
+	if (pr.checksListed !== false) return <SideEmpty>{t("pr.tab.noChecks")}</SideEmpty>;
+	const state: Record<Exclude<SessionPRSummary["ci"]["state"], "unknown">, { glyph: PRCheckState; label: "pr.card.checksPassing" | "pr.card.checksPending" | "pr.card.checksFailing" }> = {
+		passing: { glyph: "passed", label: "pr.card.checksPassing" },
+		pending: { glyph: "running", label: "pr.card.checksPending" },
+		failing: { glyph: "failed", label: "pr.card.checksFailing" },
+	};
+	const shown = state[pr.ci.state];
+	return <span className={sideRowClass}><CheckStateGlyph size="sm" state={shown.glyph} />{t(shown.label)}</span>;
+}
+
+/**
  * What the PR waits on at a glance: who reviews it, each check by name, and
  * whether it can merge. Marks are one size and column, an avatar sits level
  * with its mark, and only a real result is filled in, so the eye lands on what
@@ -137,15 +168,18 @@ function PRTabSide({ detailsFailed, hostId, pr, session, sidebar = false }: { de
 	const { t } = useTranslation();
 	const stack = usePRStack(pr, hostId, !session.cloud).data;
 	const stackSection = usePRStackSection(pr, session, stack);
-	const loaded = Boolean(pr.detailsObservedAt);
+	// A Cloud PR's reviews and checks come with its summary: read once it is listed.
+	const loaded = Boolean(pr.detailsObservedAt) || Boolean(session.cloud);
 	const reviewers = prReviewers(pr);
-	const checks = sortedChecks(pr.ci.checks ?? []);
+	const cloudChecks = session.cloud ? cloudCheckList(pr) : undefined;
+	const checks = sortedChecks(cloudChecks?.checks ?? pr.ci.checks ?? []);
 	const hiddenChecks = checks.length - PR_TAB_CHECKS_SHOWN;
 	const checksUrl = prChecksUrl(pr);
 	// Checks that were skipped have no say, so they don't count against the total.
 	const decidingChecks = checks.filter((check) => checkTone[check.status].key !== "skipped");
 	const passedChecks = decidingChecks.filter((check) => checkTone[check.status].key === "passed").length;
-	const checksNote = decidingChecks.length > 0 ? {
+	// A list of only the failing checks can't say how many passed.
+	const checksNote = decidingChecks.length > 0 && cloudChecks?.complete !== false ? {
 		label: t("pr.tab.checksPassed", { passed: passedChecks, total: decidingChecks.length }),
 		text: `${passedChecks}/${decidingChecks.length}`,
 	} : undefined;
@@ -205,7 +239,7 @@ function PRTabSide({ detailsFailed, hostId, pr, session, sidebar = false }: { de
 							</li>
 						) : null}
 					</ul>
-				) : loaded ? <SideEmpty>{t("pr.tab.noChecks")}</SideEmpty> : detailsFailed ? <SideEmpty>{t("pr.description.unavailable")}</SideEmpty> : <SideLoading />}
+				) : cloudChecks ? <CloudChecksEmpty pr={pr} /> : loaded ? <SideEmpty>{t("pr.tab.noChecks")}</SideEmpty> : detailsFailed ? <SideEmpty>{t("pr.description.unavailable")}</SideEmpty> : <SideLoading />}
 			</SideGroup>
 			{merge ? (
 				<SideGroup>
@@ -320,6 +354,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 		);
 	}
 	const comments = prCommentCount(pr);
+	const canMerge = prCanMerge(pr, { noChecks: prHasNoChecks(pr) }) && Boolean(pr.url && pr.headSha);
 
 	return (
 		<section aria-label={t("pr.tab.label", { number: pr.number })} className="@container h-full min-h-0 bg-background" data-telemetry-surface="pr_tab" data-testid="pr-tab-pane">
@@ -327,7 +362,8 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 				<Tabs className={cn("relative mx-auto w-full max-w-[1080px] min-w-0", sidebar ? "px-4 @3xl:pr-[calc(1rem+252px)]" : "px-6 @3xl:pr-[calc(1.5rem+252px)]")} onValueChange={show} value={section}>
 					<header className={cn("flex min-w-0 flex-col gap-2.5 pb-3", sidebar ? "pt-4" : "pt-6")}>
 						<div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
-							<PRStateMenu hostId={hostId} pr={pr} sessionId={session.id} />
+							{/* A Cloud PR's state changes on GitHub: the control plane only merges. */}
+							<PRStateMenu hostId={hostId} pr={pr} readOnly={Boolean(session.cloud)} sessionId={session.id} />
 							<span className="min-w-0 truncate text-control text-muted-foreground">{pr.repo.split("/").pop()} #{pr.number}</span>
 							<ProductExternalLink ariaLabel={t("pr.comments.openOnProvider")} className="ml-auto inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-muted px-2.5 text-control font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60" href={prBrowserUrl(pr)}>
 								{pr.provider === "github" ? <GitHubIcon className="size-icon-sm" /> : <ArrowUpRight aria-hidden="true" className="size-icon-sm" />}
@@ -338,7 +374,19 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 							<h2 className={cn("m-0 min-w-0 flex-1 font-medium leading-tight text-foreground [overflow-wrap:anywhere]", sidebar ? "text-heading-sm" : "text-heading")}>{pr.title}</h2>
 							{(pr.state === "open" || pr.state === "draft") && !session.cloud ? (
 								<div className="max-w-full shrink-0">
-									<PRActionButton canMerge={prCanMerge(pr, { noChecks: prHasNoChecks(pr) }) && Boolean(pr.url && pr.headSha)} hostId={hostId} pr={pr} sessionId={session.id} />
+									<PRActionButton canMerge={canMerge} hostId={hostId} pr={pr} sessionId={session.id} />
+								</div>
+							) : (pr.state === "open" || pr.state === "draft") && session.cloud ? (
+								<div className="max-w-full shrink-0">
+									<CloudPRActionButton
+										canMerge={canMerge}
+										cloudOrgId={session.cloud.orgId}
+										guest={session.cloud.shared === true}
+										hostId={hostId}
+										pr={pr}
+										projectId={session.workspaceId}
+										sessionId={session.id}
+									/>
 								</div>
 							) : null}
 						</div>
@@ -355,6 +403,8 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 						</div>
 					</header>
 					<PRTabSide detailsFailed={detailsFailed} hostId={hostId} pr={pr} session={session} sidebar={sidebar} />
+					{/* AO Cloud doesn't send a PR's description or conversation yet: its view is the card above. */}
+					{session.cloud ? null : <>
 					<div className="sticky top-0 z-10 border-b border-border bg-background" ref={stripRef}>
 						<TabsList aria-label={t("pr.tab.label", { number: pr.number })} className="flex h-auto w-full justify-start gap-5 rounded-none bg-transparent p-0">
 							<TabsTrigger className={tabClass} value="summary">
@@ -376,6 +426,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 							<PRComments detailsFailed={detailsFailed} hostId={hostId} onViewInDiff={onViewInDiff} pr={pr} session={session} />
 						</TabsContent>
 					</div>
+					</>}
 				</Tabs>
 			</div>
 		</section>

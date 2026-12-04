@@ -8,7 +8,9 @@ import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { sessionScmSummaryQueryKey } from "../hooks/useSessionScmSummary";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { clientForSessionHost } from "../lib/host-clients";
-import { prBrowserUrl, prMergeQueueDetail, prMergeQueueEntry, prSummaryBlockReason, type PRBlockReason, type PRMergeQueueEntry, type PRMergeRoute } from "../lib/pr-display";
+import { useCloudPRMerge } from "../hooks/useCloudPRMerge";
+import { openLinkInSystemBrowser } from "../lib/external-link-policy";
+import { prBrowserUrl, prMergeQueueDetail, prMergeQueueEntry, prMergeRoute, prSummaryBlockReason, type PRBlockReason, type PRMergeQueueEntry, type PRMergeRoute } from "../lib/pr-display";
 import { stackBlocker, stackLayersToLand, type StackBlockReason } from "../lib/pr-stack";
 import { usesPreviewWorkspaceData as usePreviewData } from "../lib/preview-mode";
 import { cn } from "../lib/utils";
@@ -115,6 +117,124 @@ export function PRMergeOutsideAO({ pr, route }: { pr: SessionPRSummary; route: E
 				<ArrowUpRight aria-hidden="true" className="size-icon-xs" />
 			</ProductExternalLink>
 		</Button>
+	);
+}
+
+// The split button's halves, shared by the local and Cloud action buttons' looks.
+const splitPrimaryClass = cn(
+	"gap-1 rounded-r-none px-2 text-xs",
+	"min-w-0 flex-1",
+	// The menu half stays live while this half is blocked, so the pair keeps one
+	// solid surface: only this half's words fade, never its face, edge or bevel.
+	"disabled:opacity-100 disabled:[box-shadow:var(--shadow-control-inset)]",
+);
+const goClass = "[--button-color:var(--color-success)] text-on-foreground";
+const splitMenuClass = "rounded-l-none border-l w-control-md px-0";
+
+/**
+ * A Cloud PR's action button in its PR view. The control plane merges as the
+ * session's owner, with no method to pick, state to change, queue or stack,
+ * so it does less than a local PR's PRActionButton and keeps the Cloud card's
+ * merge rules (useCloudPRMerge, prMergeRoute): Merge where AO can merge it
+ * as the person, with Merge on GitHub in its menu; Merge on GitHub alone where
+ * only GitHub can; Open on GitHub with a note where a maintainer has to; and
+ * Request merge for someone the session was shared with.
+ */
+export function CloudPRActionButton({ canMerge, cloudOrgId, guest, hostId, pr, projectId, sessionId }: {
+	/** Readiness allows merging, fenced to the head commit the view shows. */
+	canMerge: boolean;
+	cloudOrgId: string;
+	/** Reached through a share: this person asks the project's owner to merge. */
+	guest: boolean;
+	hostId?: string;
+	pr: SessionPRSummary;
+	projectId?: string;
+	sessionId: string;
+}) {
+	const { t } = useTranslation();
+	const cloud = useCloudPRMerge({ cloudOrgId, guest, hostId, pr, projectId, sessionId });
+	if ((pr.state !== "open" && pr.state !== "draft") || !pr.url) return null;
+	const route = prMergeRoute(pr);
+	const error = cloud.error ? <p className="m-0 text-xs leading-normal text-error" role="status">{cloud.error}</p> : null;
+	if (route === "maintainer") {
+		if (pr.state !== "open") return null;
+		return (
+			<div className="flex min-w-0 flex-col items-stretch gap-1" data-testid="pr-action-button">
+				<PRMergeOutsideAO pr={pr} route="maintainer" />
+				<p className="m-0 text-xs leading-normal text-muted-foreground" data-testid="pr-merge-maintainer" title={t("pr.merge.noWriteAccess", { repository: pr.repo || prBrowserUrl(pr) })}>
+					{t("pr.merge.waitingForMaintainer")}
+				</p>
+			</div>
+		);
+	}
+	if (route === "github") {
+		return canMerge ? <div className="flex min-w-0 flex-col items-stretch gap-1" data-testid="pr-action-button"><PRMergeOutsideAO pr={pr} route="github" /></div> : null;
+	}
+	if (cloud.asksToMerge) {
+		if (!canMerge) return null;
+		return (
+			<div className="flex min-w-0 flex-col items-stretch gap-1" data-testid="pr-action-button">
+				<Button
+					aria-label={t("pr.merge.requestFor", { number: pr.number })}
+					className="gap-1 px-2 text-xs"
+					data-request-merge
+					disabled={cloud.requesting || Boolean(cloud.pendingRequest)}
+					onClick={cloud.requestMerge}
+					size="sm"
+					type="button"
+					variant="secondary"
+				>
+					{cloud.requesting ? <Loader2 aria-hidden="true" className="size-icon-sm animate-spin" /> : <GitMerge aria-hidden="true" className="size-icon-sm" />}
+					{cloud.pendingRequest ? t("pr.merge.requested") : t("pr.merge.request")}
+				</Button>
+				{error}
+			</div>
+		);
+	}
+	const merging = cloud.merge.isPending;
+	const blocker = canMerge ? undefined : t(blockedSentence[prSummaryBlockReason(pr) ?? "provider"]);
+	return (
+		<div className="flex min-w-0 flex-col items-stretch gap-1" data-testid="pr-action-button">
+			<div className="flex w-full items-stretch">
+				<Button
+					aria-label={t("pr.merge.actionFor", { number: pr.number })}
+					className={cn(splitPrimaryClass, canMerge && goClass)}
+					disabled={!canMerge || merging}
+					onClick={() => cloud.merge.mutate()}
+					size="sm"
+					title={blocker}
+					type="button"
+					variant={canMerge ? "primary" : "secondary"}
+				>
+					<span className="inline-flex min-w-0 items-center gap-1 group-disabled/button:opacity-50">
+						{merging ? <Loader2 aria-hidden="true" className="size-icon-sm animate-spin" /> : <GitMerge aria-hidden="true" className="size-icon-sm" />}
+						<span className="truncate">{merging ? t("pr.merge.merging") : t("pr.merge.action")}</span>
+					</span>
+				</Button>
+				<DropdownMenu>
+					<DropdownMenuTrigger asChild>
+						<Button
+							aria-label={t("pr.actions.menu", { number: pr.number })}
+							className={cn(splitMenuClass, canMerge ? cn(goClass, "border-l-on-foreground/25") : "border-l-border")}
+							disabled={merging}
+							size="sm"
+							type="button"
+							variant={canMerge ? "primary" : "secondary"}
+						>
+							<ChevronDown aria-hidden="true" className="size-icon-sm" />
+						</Button>
+					</DropdownMenuTrigger>
+					<DropdownMenuContent align="end" className="w-56 max-w-[calc(100vw-2rem)]">
+						{/* GitHub's merge box picks the method, which a Cloud merge leaves to the repository. */}
+						<DropdownMenuItem onSelect={() => void openLinkInSystemBrowser(prBrowserUrl(pr))}>
+							<ArrowUpRight aria-hidden="true" />
+							{t("pr.merge.onGitHub")}
+						</DropdownMenuItem>
+					</DropdownMenuContent>
+				</DropdownMenu>
+			</div>
+			{error}
+		</div>
 	);
 }
 
@@ -483,14 +603,20 @@ const stateLabel = {
  * marked ready for review or close, and a closed one can reopen. Closing asks
  * first, as it does on the card. A merged PR is done, so its pill is only a label.
  */
-export function PRStateMenu({ hostId, pr, sessionId }: { hostId?: string; pr: SessionPRSummary; sessionId: string }) {
+export function PRStateMenu({ hostId, pr, readOnly = false, sessionId }: {
+	hostId?: string;
+	pr: SessionPRSummary;
+	/** Only a label: where the state can't change from here, as on a Cloud PR. */
+	readOnly?: boolean;
+	sessionId: string;
+}) {
 	const { t } = useTranslation();
 	const [confirmClose, setConfirmClose] = useState(false);
 	const { change } = usePRStateChange(pr, sessionId, hostId, () => setConfirmClose(false));
 	const { icon: Icon, className } = prStateIcon[pr.state];
 	const pill = cn("inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-control font-medium", stateTint[pr.state], className);
 	const label = t(stateLabel[pr.state]);
-	if (pr.state === "merged" || !pr.url) {
+	if (pr.state === "merged" || !pr.url || readOnly) {
 		return <span className={pill} data-testid="pr-state"><Icon aria-hidden="true" className="size-icon-sm" />{label}</span>;
 	}
 	const actions: { key: PRStateAction; label: string; icon: LucideIcon; destructive?: boolean }[] = pr.state === "closed"

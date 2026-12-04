@@ -1052,6 +1052,23 @@ describe("SessionInspector PR section", () => {
     expect(pane.queryByText("Details load on the next sync.")).not.toBeInTheDocument();
   });
 
+  // The Cloud PR view (PRTabPane.cloud.test.tsx) reuses this view: a local PR's stays as it was.
+  it("keeps a local PR's view as it was: the state menu, the action button and its menu, and the Summary and Comments tabs", async () => {
+    servePRTab(prSummary(7, "open", { url: "https://example.com/pr/7", headSha: "head-7", detailsObservedAt: "2026-06-15T12:00:00Z" }));
+    const pane = within(await screen.findByTestId("pr-tab-pane"));
+    expect(pane.getByRole("button", { name: "Change the state of PR #7, now Open" })).toBeInTheDocument();
+    expect(pane.getByRole("button", { name: "Squash and merge: PR #7" })).toBeEnabled();
+    expect(pane.getByRole("tab", { name: /Summary/ })).toBeInTheDocument();
+    expect(pane.getByRole("tab", { name: /Comments/ })).toBeInTheDocument();
+    expect(pane.getByText("No reviewers")).toBeInTheDocument();
+    expect(pane.getByText("No checks reported")).toBeInTheDocument();
+    await userEvent.click(pane.getByRole("button", { name: "More actions for PR #7" }));
+    expect(await screen.findByRole("menuitemradio", { name: /Squash and merge/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Close pull request" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Merge on GitHub" })).not.toBeInTheDocument();
+    expect(cloudCpMock.mergePullRequest).not.toHaveBeenCalled();
+  });
+
   it("merges with the method picked in the PR's action menu", async () => {
     servePR(prSummary(7, "open", { url: "https://example.com/pr/7", headSha: "head-7" }));
 
@@ -7846,6 +7863,36 @@ describe("SessionInspector modular sidebar", () => {
     expect(screen.getByTestId("inspector-launcher-item-pr")).toHaveTextContent("Pull request");
   });
 
+  it("shows a Cloud PR in its own sidebar tab, as a local one, and offers it in the launcher", async () => {
+    useUiStore.setState({ developerMode: true, modularSidebar: true });
+    renderWithQuery(<SessionInspector session={session([pr(12, "open")], { cloud: { orgId: "org-1" } as WorkspaceSession["cloud"] })} view="pr" />);
+    expect(screen.getByRole("tab", { name: /^Pull request #12,/ })).toHaveAttribute("aria-selected", "true");
+    const pane = within(screen.getByTestId("pr-tab-pane"));
+    expect(pane.getByTestId("pr-tab-side")).toBeInTheDocument();
+    // The control plane sends no description or conversation: the view is its card.
+    expect(pane.queryByRole("tab", { name: /Comments/ })).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByTestId("inspector-add-tab"));
+    expect(screen.getByTestId("inspector-launcher-item-pr")).toHaveTextContent("Pull request");
+  });
+
+  it.each([
+    ["opens a Cloud PR's sidebar tab from its card's title", true],
+    ["keeps a Cloud PR's title a link to GitHub without the modular sidebar", false],
+  ])("%s", async (_label, modularSidebar) => {
+    useUiStore.setState({ developerMode: true, prView: true, modularSidebar });
+    const only = pr(12, "open");
+    renderWithQuery(<SessionInspector session={session([only], { cloud: { orgId: "org-1" } as WorkspaceSession["cloud"] })} view="summary" />);
+    const card = within(await screen.findByTestId("pr-card"));
+    if (!modularSidebar) {
+      expect(card.queryByRole("button", { name: /^PR #12/ })).not.toBeInTheDocument();
+      expect(card.getByRole("link", { name: "Open PR #12" })).toBeInTheDocument();
+      return;
+    }
+    await userEvent.click(card.getByRole("button", { name: /^PR #12/ }));
+    expect(useUiStore.getState().inspectorSessions[sessionUiKey("sess-1")]?.openTabs).toContain(`pr:${only.url}`);
+  });
+
   it("shows the PR asked for when only the SCM summary knows it", () => {
     useUiStore.setState({ developerMode: true, modularSidebar: true });
     const summaryOnly = prSummary(15, "open");
@@ -7977,7 +8024,7 @@ describe("SessionInspector modular sidebar", () => {
   it.each([
     ["the modular sidebar is off", { developerMode: true, modularSidebar: false }, session([pr(12, "open")])],
     ["the session has no PR", { developerMode: true, modularSidebar: true }, session([])],
-    ["the session is a Cloud one", { developerMode: true, modularSidebar: true }, session([pr(12, "open")], { cloud: { orgId: "org-1" } as WorkspaceSession["cloud"] })],
+    ["a Cloud session's sidebar isn't the modular one", { developerMode: true, modularSidebar: false }, session([pr(12, "open")], { cloud: { orgId: "org-1" } as WorkspaceSession["cloud"] })],
   ])("has no PR tab when %s", async (_label, flags, target) => {
     useUiStore.setState(flags);
     const onViewChange = vi.fn();

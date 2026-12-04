@@ -2858,8 +2858,9 @@ const SessionRow = memo(function SessionRow({
 	// the shimmer.
 	const indicator = getSessionRowIndicator(session);
 	const working = indicator === "working";
-	// The hover card's PRs open in the app only where a PR view will show them.
-	const prsOpenInApp = useUiStore((state) => prViewEnabled(state) || modularSidebarEnabled(state));
+	// The hover card's PRs open in the app only where a PR view will show them:
+	// a Cloud session's only in the modular sidebar's PR tab.
+	const prsOpenInApp = useUiStore((state) => session.cloud ? modularSidebarEnabled(state) : prViewEnabled(state) || modularSidebarEnabled(state));
 	// Having the session open reads it, including anything that lands while it is open.
 	const markRead = useSessionReadStore((state) => state.markRead);
 	useEffect(() => {
@@ -3153,9 +3154,8 @@ const SessionRow = memo(function SessionRow({
 					{...preview.contentProps}
 				>
 					<SessionPreviewCardAdapter
-						// A cloud session's PRs open on the web, as in its quick details, and so
-						// does every PR while no PR view (tab or right-sidebar tab) is on.
-						onOpenPR={session.cloud || !prsOpenInApp ? undefined : (url, section) => {
+						// Every PR opens on the web while no PR view (tab or right-sidebar tab) is on.
+						onOpenPR={!prsOpenInApp ? undefined : (url, section) => {
 							openPR(sessionUiKey(session.id, session.hostId), url, section);
 							preview.hide();
 							onOpen();

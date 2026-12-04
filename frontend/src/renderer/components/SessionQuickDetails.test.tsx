@@ -387,7 +387,7 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(useUiStore.getState().inspectorSessions["sess-1"]?.isOpen).not.toBe(true);
 	});
 
-	it("opens a Cloud session's PR on its provider, which has no sidebar PR view", () => {
+	it("opens a Cloud session's PR in the right sidebar's PR tab, as a local one", () => {
 		useUiStore.setState({ developerMode: true, modularSidebar: true });
 		const session = makeSession({
 			cloud: { orgId: "org-1" } as WorkspaceSession["cloud"],
@@ -411,8 +411,9 @@ describe("SessionQuickDetailsPanel", () => {
 			/>,
 		);
 		fireEvent.click(screen.getByTestId("quick-details-pr-row"));
-		expect(openExternalMock).toHaveBeenLastCalledWith("https://github.com/org/repo/pull/141");
-		expect(useUiStore.getState().inspectorSessions["sess-1"]?.isOpen).not.toBe(true);
+		expect(openExternalMock).not.toHaveBeenCalledWith("https://github.com/org/repo/pull/141");
+		expect(useUiStore.getState().inspectorSessions["sess-1"]?.isOpen).toBe(true);
+		expect(useUiStore.getState().inspectorSessions["sess-1"]?.openTabs).toContain("pr:https://github.com/org/repo/pull/141");
 	});
 
 	it("updates model and effort reactively when conversation cache populates or changes after mount", () => {

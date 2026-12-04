@@ -1732,6 +1732,13 @@ export interface CloudCpPullRequestSummary {
 			conclusion: string;
 			url?: string;
 		}>;
+		/** Every check on the head commit, failing or not; absent from an older control plane. */
+		checks?: Array<{
+			name: string;
+			status: "unknown" | "queued" | "in_progress" | "passed" | "failed" | "skipped" | "cancelled";
+			conclusion: string;
+			url?: string;
+		}>;
 	};
 	review: {
 		decision: "none" | "approved" | "changes_requested" | "review_required";
