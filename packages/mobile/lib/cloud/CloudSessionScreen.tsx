@@ -74,6 +74,10 @@ import { ARCHIVE_CLOUD_SESSION_CONFIRM, cloudSessionMenuGroups } from "./session
 import { useCloudStartup } from "./startup";
 import { cloudTurnLifecycle } from "./turnLifecycle";
 import { useCloudConversation } from "./useCloudConversation";
+import { useComposerLease } from "./useComposerLease";
+import { SharedComposerNotice } from "./SharedComposerNotice";
+import { SessionPeopleStack } from "./SessionPeopleStack";
+import { sessionPeopleFromLive } from "./sessionPeople";
 import { useCloudPRSummaries } from "./useCloudPRSummaries";
 import { useSessionContentShown } from "../telemetry/useSessionSurface";
 
@@ -126,16 +130,28 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 	// owner's, and what they may do in it is their share's role there.
 	const isShared = where.shared;
 	const sharedProject = where.sharedProject;
-	const sharedRole = where.access?.role;
-	// Only an editor writes to the agent. Until the role is read, the composer
-	// stays locked, as the desktop's waits for the session's live role.
-	const readOnly = isShared && sharedRole !== "editor";
-	const accessLabel = isShared ? sharedAccessLabel(where.access ?? {}) : undefined;
 	const listed = useMemo(
 		() => sessions.find((item) => item.id === sessionId) ?? sharedProject?.sessions.find((item) => item.id === sessionId),
 		[sessionId, sessions, sharedProject],
 	);
-	const conversation = useCloudConversation({ client, orgId, sessionId, initial: listed, active: focused && status === "ready" });
+	const conversation = useCloudConversation({ client, orgId, sessionId, initial: listed, active: focused && status === "ready", viewerUserId: cloud.me?.user.id });
+	// The session's live state: who else has it open, who holds its composer,
+	// and the role the control plane gives this person in it right now.
+	const live = conversation.live;
+	const me = live?.you || cloud.me?.user.id || "";
+	const liveRole = live?.viewers.find((viewer) => viewer.userId === me)?.role;
+	const sharedRole = liveRole === "viewer" || liveRole === "editor" ? liveRole : where.access?.role;
+	// Only an editor writes to the agent. Until the role is read, the composer
+	// stays locked, as the desktop's waits for the session's live role.
+	const readOnly = isShared && sharedRole !== "editor";
+	const accessLabel = isShared ? sharedAccessLabel({ ...where.access, ...(sharedRole ? { role: sharedRole } : {}) }) : undefined;
+	// The lock on talking to the agent while someone else has the session open
+	// (the desktop's composer lease); nothing at all while this person is alone.
+	const lease = useComposerLease({ client, orgId, sessionId, userId: me, live, canWrite: !readOnly && conversation.session?.isTerminated !== true });
+	const leaseRef = useRef(lease);
+	leaseRef.current = lease;
+	const others = useMemo(() => live ? sessionPeopleFromLive(live).filter((person) => person.userId !== me) : [], [live, me]);
+	const present = useMemo(() => live ? sessionPeopleFromLive(live) : [], [live]);
 	const session = conversation.session ?? listed ?? null;
 	const snapshot = conversation.snapshot;
 	const startup = useCloudStartup(session, snapshot);
@@ -335,11 +351,13 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 			const uploaded = await uploadCloudSource(client, { orgId: orgId!, sessionId }, source, attachmentLimit!, cloudUploadDeps.sha256);
 			attachmentIds.push(uploaded.id);
 		}
-		await sendMessage(text, attachmentIds);
+		await sendMessage(text, attachmentIds, leaseGrant(leaseRef.current));
+		leaseRef.current.sent();
 		return `${Date.now()}`;
 	}, [attachmentLimit, client, orgId, sendMessage, sessionId]);
 	const steer = useCallback(async (text: string) => {
-		await steerTurn(text);
+		await steerTurn(text, leaseGrant(leaseRef.current));
+		leaseRef.current.sent();
 		return `${Date.now()}`;
 	}, [steerTurn]);
 
@@ -494,11 +512,17 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 		Keyboard.dismiss();
 		router.push(chatSheetRoute({ kind: "conversation-actions", title, groups, subscribeGroups: subscribeMenuGroups, onSelect: (action) => menuActionsRef.current[action]?.() }));
 	}, [router, subscribeMenuGroups, title]);
+	// Who else has the session open, as the desktop's header shows them.
 	const headerItems = useMemo(() => hasSession ? (
 		<Stack.Toolbar placement="right">
+			{others.length ? (
+				<Stack.Toolbar.View hidesSharedBackground>
+					<SessionPeopleStack people={others} list={present} me={me} />
+				</Stack.Toolbar.View>
+			) : null}
 			<Stack.Toolbar.Button icon={toolbarIcon("more")} accessibilityLabel="Session actions" onPress={openActions} />
 		</Stack.Toolbar>
-	) : null, [hasSession, openActions]);
+	) : null, [hasSession, me, openActions, others, present]);
 
 	// An `ao://sessions/…` link (an orchestrator naming the worker it spawned)
 	// opens that session's chat here, as the local chat does; any other link
@@ -644,7 +668,10 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 				<InlineBanner tone="muted" icon="archive" title="This session is archived" body="Restore it to continue where it left off." action={busyAction === "restore" ? "Restoring…" : "Restore"} onPress={busyAction ? undefined : restore} />
 			) : sessionNotice?.kind === "wake_refused" && wake.phase === "refused" ? (
 				// The plan refused the wake: say so and when it lifts, rather than spin.
-				<InlineBanner tone="warning" icon="timer" title="Paused: usage limit reached" body={[wake.message, wake.reset].filter(Boolean).join(" ")} action="Try again" onPress={conversation.retryWake} />
+				<InlineBanner tone="warning" icon="timer" title="Paused: usage limit reached"
+					// A shared session runs on its owner's plan, which only they can change, as the desktop says.
+					body={isShared ? "This session didn't start because the project owner's plan has no free running sessions." : [wake.message, wake.reset].filter(Boolean).join(" ")}
+					action="Try again" onPress={conversation.retryWake} />
 			) : sessionNotice?.kind === "wake_failed" && wake.phase === "failed" ? (
 				<InlineBanner tone="danger" icon="warning" title="Couldn't wake this session" body={wake.message} action="Retry" onPress={conversation.retryWake} />
 			) : sessionNotice?.kind === "waking" && !composerShown ? (
@@ -827,12 +854,17 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 					onLoadFiles={loadNoFiles}
 					// The owner sets what a shared session's turns run with: a guest never picks.
 					configOptions={isShared ? undefined : configOptions}
-					models={isShared ? NO_MODELS : conversation.models}
-					settingsLocked={isShared}
+					models={isShared && !live ? NO_MODELS : conversation.models}
+					settingsLocked={isShared || conversation.settingsLocked}
 					disabled={terminated || wake.phase === "refused" || tui}
 					lockedPlaceholder={terminated && isShared ? "Only the owner can restore this archived session"
 						: readOnly ? (sharedRole === "viewer" ? "You can view this session but not write to the agent" : "Checking what this session lets you do…")
+							// The strip above names the writer and the place in line:
+							// an empty placeholder keeps the field locked without repeating it.
+							: lease.locked ? ""
 							: undefined}
+					notice={live && me ? <SharedComposerNotice live={live} lease={lease} me={me} /> : undefined}
+					onDraftChange={lease.noteDraft}
 					// Held while the switch stops this interface: the next one takes the message.
 					pending={conversation.sending || mobileInterfaceTransitionIsBusy(transition)}
 					interrupting={conversation.stopping}
@@ -871,6 +903,11 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 
 const NO_SKILLS: never[] = [];
 const NO_MODELS: never[] = [];
+
+/** What a send or steer presents in a session someone else has open: the lease's grant while holding it. */
+function leaseGrant(lease: { shared: boolean; holding: boolean; epoch?: number }): { composerEpoch?: number } {
+	return lease.shared && lease.holding && lease.epoch !== undefined ? { composerEpoch: lease.epoch } : {};
+}
 const NO_IDS: string[] = [];
 const NO_PATHS: string[] = [];
 async function acknowledge() {}

@@ -28,6 +28,9 @@ import { useOpenPage } from "./pageNavigation";
 import { iconSize, space, type } from "./tokens";
 import { userFacingError } from "./connectionError";
 import { reviewRouteForPR } from "./reviewView";
+import { peopleViewer, useSessionPeople } from "./cloud/peopleStore";
+import { sharedWorkingLabel } from "./cloud/sessionPeople";
+import { SessionPeopleStack } from "./cloud/SessionPeopleStack";
 import { isCloudHost } from "./cloud/mapping";
 import { MachineAvatar } from "./MachineIdentity";
 import { AppSymbol } from "./AppSymbol";
@@ -288,6 +291,7 @@ export const WorkerListRow = memo(
 					machine={machine}
 					unreachable={unreachable}
 					access={access}
+					peopleSessionId={cloudRow ? session.id : undefined}
 					styles={styles}
 					t={t}
 				/>
@@ -323,6 +327,7 @@ function WorkerRowContents({
 	machine,
 	unreachable = false,
 	access,
+	peopleSessionId,
 	isRenaming = false,
 	renameTitle = "",
 	renameSaving = false,
@@ -340,6 +345,8 @@ function WorkerRowContents({
 	machine?: { name: string; appearance: MachineAppearance };
 	unreachable?: boolean;
 	access?: { role?: "viewer" | "editor"; via?: string };
+	/** A Cloud session's id: someone else in it shows as circles, as on the desktop's board. */
+	peopleSessionId?: string;
 	isRenaming?: boolean;
 	renameTitle?: string;
 	renameSaving?: boolean;
@@ -406,6 +413,7 @@ function WorkerRowContents({
 				{/* The pull request right after its project: number, glyph and colour. */}
 				{pr ? <PullRequestPill pr={pr} t={t} styles={styles} /> : null}
 				{access ? <SharedAccessTag access={access} t={t} styles={styles} /> : null}
+				{peopleSessionId ? <RowPeople sessionId={peopleSessionId} styles={styles} /> : null}
 				{/* The machine, its glyph leading, at the line's far end, as the age
 				    ends the title's line. */}
 				{machine ? (
@@ -466,6 +474,23 @@ export function pullRequestLabel(session: DashboardSession): string | null {
  * the desktop's access tag, its eye or pencil leading. Nothing until the role
  * is read, rather than a guess.
  */
+/**
+ * Who else is in a shared Cloud session: "{name} working" while someone else
+ * writes to its agent, and their circles, as the desktop's board card shows.
+ */
+function RowPeople({ sessionId, styles }: { sessionId: string; styles: ReturnType<typeof makeStyles> }) {
+	const participants = useSessionPeople(sessionId);
+	const me = peopleViewer();
+	if (!participants?.length) return null;
+	const working = sharedWorkingLabel(participants, me);
+	return (
+		<View style={styles.people}>
+			{working ? <Text testID="worker-shared-working" style={[styles.meta, styles.working, styles.shrink]} numberOfLines={1}>{working}</Text> : null}
+			<SessionPeopleStack people={participants} me={me} size={16} />
+		</View>
+	);
+}
+
 function SharedAccessTag({ access, t, styles }: { access: { role?: "viewer" | "editor"; via?: string }; t: Theme; styles: ReturnType<typeof makeStyles> }) {
 	const label = sharedAccessLabel(access);
 	if (!label) return null;
@@ -543,6 +568,8 @@ const makeStyles = (t: Theme) =>
 		pill: { flexDirection: "row", alignItems: "center", gap: 3, flexShrink: 0, height: 20, paddingHorizontal: 7, borderRadius: 10 },
 		// Quiet, as the desktop's muted pill: it shrinks before the project does.
 		accessTag: { backgroundColor: t.bgElevated, flexShrink: 1, minWidth: 0 },
+		people: { flexDirection: "row", alignItems: "center", gap: space.xs, flexShrink: 1, minWidth: 0 },
+		working: { color: t.orange },
 		accessTagText: { color: t.textTertiary, flexShrink: 1 },
 		pillText: { fontFamily: "DMSans_500Medium", fontSize: 12, lineHeight: 15, fontWeight: "500", fontVariant: ["tabular-nums"] },
 		// A row whose machine can't be reached shows the last thing heard, so it

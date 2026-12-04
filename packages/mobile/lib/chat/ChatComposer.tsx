@@ -151,6 +151,8 @@ function Composer({
 	disabled: disabledProp,
 	lockedPlaceholder,
 	settingsLocked,
+	notice,
+	onDraftChange,
 	onSend,
 	onAcknowledgeSend,
 	completedRetry,
@@ -219,6 +221,7 @@ function Composer({
 	/**
 	 * Locks the composer and says why in its place (a session shared with this
 	 * person only to watch), as the desktop's composerLockedPlaceholder does.
+	 * Empty locks it without words, where an attached notice already says why.
 	 */
 	lockedPlaceholder?: string;
 	/**
@@ -226,6 +229,10 @@ function Composer({
 	 * session): they show, read-only, as the desktop's settingsLocked does.
 	 */
 	settingsLocked?: boolean;
+	/** Drawn above the field, attached to the composer: a shared session's who-is-writing strip. */
+	notice?: ReactNode;
+	/** The draft and caret as they change, for a shared session's composer lease. */
+	onDraftChange?(text: string, caret: number | undefined): void;
 	onSend(text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[]): Promise<string>;
 	onAcknowledgeSend(id: string): Promise<void>;
 	completedRetry?: { id: string; draftText: string };
@@ -313,7 +320,7 @@ function Composer({
 	/** Nothing can be attached here (an organization whose plan takes no files): attach stays in place, dimmed. */
 	attachmentsUnavailable?: boolean;
 }) {
-	const locked = Boolean(lockedPlaceholder);
+	const locked = lockedPlaceholder !== undefined;
 	const disabled = disabledProp || locked;
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
@@ -342,6 +349,11 @@ function Composer({
 	// restored draft, a transcript) leaves the native caret at its end without
 	// a selection event, so an unknown caret reads as the end of the text.
 	const [cursor, setCursor] = useState<number>();
+	// Every change to the draft or its caret (typing, dictation, a mention, the
+	// clear after a send) reaches a shared session's composer lease.
+	const draftChange = useRef(onDraftChange);
+	draftChange.current = onDraftChange;
+	useEffect(() => { draftChange.current?.(text, cursor); }, [text, cursor]);
 	// Not component state: an Android pick can resolve after this composer has
 	// unmounted (see composerAttachments.ts).
 	const attachmentKey = machine ? `${machine}.${sessionId}` : sessionId;
@@ -806,7 +818,7 @@ function Composer({
 		closeEffort();
 		showPRList();
 	}, [pullRequestListRequest, closeEffort, showPRList]);
-	const placeholder = lockedPlaceholder ? lockedPlaceholder : stopped ? "Agent is stopped" : queuePlaceholder ?? (startingAgentName ? `${startingAgentName} is starting…` : deliveryPresentation.placeholder);
+	const placeholder = lockedPlaceholder !== undefined ? lockedPlaceholder : stopped ? "Agent is stopped" : queuePlaceholder ?? (startingAgentName ? `${startingAgentName} is starting…` : deliveryPresentation.placeholder);
 	const prChip = pullRequests && onOpenPullRequest ? pullRequests : undefined;
 	const sendBlocked = Boolean(disabled || stopped || pending || submitting || (draftKey && !draftLoaded));
 	const nothingToSend = !hasDraft && attachments.length === 0;
@@ -988,6 +1000,7 @@ function Composer({
 					<Text style={styles.errorActionText}>Discard</Text>
 				</Pressable>
 			</View> : localError || attachmentNotice || voice.error ? <Text accessibilityRole="alert" style={styles.error}>{localError || attachmentNotice || voice.error}</Text> : null}
+			{notice}
 			{visibleQueuedMessages.length ? <View accessibilityRole="list" style={styles.queueDock}>
 				{visibleQueuedMessages.map((entry, index) => {
 					const promoting = promotingQueuedTurnId === entry.turnId;
