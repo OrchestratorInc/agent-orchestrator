@@ -38,7 +38,7 @@ WHERE reminder.session_id = ?1
       JOIN conversations AS conversation ON conversation.id = message.conversation_id
       WHERE (conversation.session_id = ?1 OR conversation.current_session_id = ?1)
         AND message.role = 'user'
-        AND message.origin = 'human'
+        AND (message.origin = 'human' OR message.authored_by_user = 1)
       ORDER BY message.created_at DESC
       LIMIT 1
       -- No human message yet: every delivered reminder counts.
@@ -56,21 +56,25 @@ func (q *Queries) CountRemindersDeliveredSinceHumanMessage(ctx context.Context, 
 
 const deferSessionReminder = `-- name: DeferSessionReminder :execrows
 UPDATE session_reminders
-SET due_at = ?, status_reason = ?, attempts = attempts + 1, updated_at = ?
-WHERE id = ? AND status = 'pending'
+SET due_at = ?1, status_reason = ?2,
+    attempts = attempts + ?3, updated_at = ?4
+WHERE id = ?5 AND status = 'pending'
 `
 
 type DeferSessionReminderParams struct {
-	DueAt        time.Time
-	StatusReason string
-	UpdatedAt    time.Time
-	ID           domain.ReminderID
+	DueAt          time.Time
+	StatusReason   string
+	FailedAttempts int64
+	UpdatedAt      time.Time
+	ID             domain.ReminderID
 }
 
+// Waiting on a busy session adds 0 to attempts; only a failed delivery adds 1.
 func (q *Queries) DeferSessionReminder(ctx context.Context, arg DeferSessionReminderParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, deferSessionReminder,
 		arg.DueAt,
 		arg.StatusReason,
+		arg.FailedAttempts,
 		arg.UpdatedAt,
 		arg.ID,
 	)

@@ -36,10 +36,12 @@ UPDATE session_reminders
 SET status = ?, status_reason = ?, resolved_at = ?, updated_at = ?
 WHERE id = ? AND status = 'pending';
 
+-- Waiting on a busy session adds 0 to attempts; only a failed delivery adds 1.
 -- name: DeferSessionReminder :execrows
 UPDATE session_reminders
-SET due_at = ?, status_reason = ?, attempts = attempts + 1, updated_at = ?
-WHERE id = ? AND status = 'pending';
+SET due_at = sqlc.arg(due_at), status_reason = sqlc.arg(status_reason),
+    attempts = attempts + sqlc.arg(failed_attempts), updated_at = sqlc.arg(updated_at)
+WHERE id = sqlc.arg(id) AND status = 'pending';
 
 -- Delivered agent reminders since the session last received a human-authored
 -- message: the streak an agent builds by checking on its own.
@@ -55,7 +57,7 @@ WHERE reminder.session_id = sqlc.arg(session_id)
       JOIN conversations AS conversation ON conversation.id = message.conversation_id
       WHERE (conversation.session_id = sqlc.arg(session_id) OR conversation.current_session_id = sqlc.arg(session_id))
         AND message.role = 'user'
-        AND message.origin = 'human'
+        AND (message.origin = 'human' OR message.authored_by_user = 1)
       ORDER BY message.created_at DESC
       LIMIT 1
       -- No human message yet: every delivered reminder counts.

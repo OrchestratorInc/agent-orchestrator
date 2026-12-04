@@ -77,6 +77,18 @@ func TestMCPRemindSchedulesListsAndCancelsInTheCallingSession(t *testing.T) {
 	}
 }
 
+func TestMCPRemindRejectsADelayOutsideTheWindow(t *testing.T) {
+	setConfigEnv(t)
+	t.Setenv("AO_SESSION_ID", "worker-1")
+	// 307445736 minutes would overflow a time.Duration and wrap to about a minute.
+	for _, minutes := range []int{-5, 43201, 307445736} {
+		reply := runMCP(t, mcpCall("remind", map[string]any{"message": "x", "delay_minutes": minutes}))[0]
+		if !reply.Result.IsError || !strings.Contains(reply.Result.Content[0].Text, "delay_minutes must be 1 to 43200") {
+			t.Fatalf("delay_minutes=%d: %+v", minutes, reply.Result)
+		}
+	}
+}
+
 func TestMCPRemindRefusesOutsideASession(t *testing.T) {
 	setConfigEnv(t)
 	t.Setenv("AO_SESSION_ID", "")

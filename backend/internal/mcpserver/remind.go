@@ -38,7 +38,7 @@ var mcpRemindTools = []map[string]any{
 					"type": "string", "description": "When to deliver it, as an RFC 3339 time. At least 1 minute and at most 30 days ahead.",
 				},
 				"delay_minutes": map[string]any{
-					"type": "integer", "minimum": 1, "maximum": 43200, "description": "Minutes from now to deliver it, instead of at.",
+					"type": "integer", "minimum": 1, "maximum": maxRemindDelayMinutes, "description": "Minutes from now to deliver it, instead of at.",
 				},
 				"name": map[string]any{
 					"type": "string", "maxLength": 120, "description": "Short label shown on the session.",
@@ -85,6 +85,9 @@ func isMCPRemindTool(name string) bool {
 	return name == "remind" || name == "remind_list" || name == "remind_cancel"
 }
 
+// maxRemindDelayMinutes is the daemon's 30-day reminder window.
+const maxRemindDelayMinutes = 43200
+
 // remindNow is the clock the remind tool's delay_minutes counts from.
 var remindNow = time.Now
 
@@ -115,6 +118,11 @@ func (s *server) callRemind(ctx context.Context, name string, raw json.RawMessag
 		}
 		if (args.At == "") == (args.DelayMinutes == 0) {
 			return mcpToolError(errors.New("pass exactly one of at or delay_minutes"))
+		}
+		// Checked before multiplying, which would overflow and wrap into a
+		// near-term delay for a large value.
+		if args.At == "" && (args.DelayMinutes < 1 || args.DelayMinutes > maxRemindDelayMinutes) {
+			return mcpToolError(fmt.Errorf("delay_minutes must be 1 to %d", maxRemindDelayMinutes))
 		}
 		dueAt := remindNow().Add(time.Duration(args.DelayMinutes) * time.Minute)
 		if args.At != "" {

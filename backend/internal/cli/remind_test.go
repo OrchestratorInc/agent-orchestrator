@@ -68,10 +68,30 @@ func TestParseRemindAt(t *testing.T) {
 			t.Errorf("parseRemindAt(%q) = %v, %v; want %v", tc.in, got, err, tc.want)
 		}
 	}
-	for _, bad := range []string{"", "soon", "+", "+-5m", "+0m", "+xd", "25:00"} {
+	if got, err := parseRemindAt("+30d", now); err != nil || !got.Equal(now.Add(30*24*time.Hour)) {
+		t.Errorf("parseRemindAt(+30d) = %v, %v", got, err)
+	}
+	// +213504d would overflow a time.Duration and wrap to about 25 minutes.
+	for _, bad := range []string{"", "soon", "+", "+-5m", "+0m", "+xd", "25:00", "+31d", "+213504d"} {
 		if _, err := parseRemindAt(bad, now); err == nil {
 			t.Errorf("parseRemindAt(%q) accepted", bad)
 		}
+	}
+}
+
+func TestParseRemindAtPicksTheSecondOccurrenceOnAFallBackDay(t *testing.T) {
+	newYork, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Skipf("no time zone data: %v", err)
+	}
+	// 01:45 EDT on the day clocks go back; 01:30 comes round again, as EST.
+	now := time.Date(2026, time.November, 1, 1, 45, 0, 0, newYork)
+	if _, offset := now.Zone(); offset != -4*60*60 {
+		t.Fatalf("now = %v, want the EDT occurrence", now)
+	}
+	got, err := parseRemindAt("01:30", now)
+	if want := now.Add(45 * time.Minute); err != nil || !got.Equal(want) {
+		t.Fatalf("parseRemindAt(01:30) = %v, %v; want %v", got, err, want)
 	}
 }
 

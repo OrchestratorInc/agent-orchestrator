@@ -85,10 +85,14 @@ func TestRemindDeliversIntoTheSchedulingSessionOnly(t *testing.T) {
 		t.Fatalf("owner still has a pending follow-up: %s", out)
 	}
 
-	// The killed session's reminder was due at the same tick: it is resolved
-	// without being delivered.
-	if out := remindCLI(t, d, other, "ls"); !strings.Contains(out, "no pending follow-ups") {
-		t.Fatalf("killed session still has a pending follow-up: %s", out)
+	// The killed session's reminder may come due on a later tick than the
+	// owner's, so wait for it on its own: it resolves without being delivered.
+	deadline := time.Now().Add(time.Minute)
+	for out := remindCLI(t, d, other, "ls"); !strings.Contains(out, "no pending follow-ups"); out = remindCLI(t, d, other, "ls") {
+		if time.Now().After(deadline) {
+			t.Fatalf("killed session still has a pending follow-up: %s\n%s", out, d.tailLog())
+		}
+		time.Sleep(time.Second)
 	}
 	var otherConversation snapshot
 	if status, _ := d.call("GET", "/sessions/"+other+"/conversation", nil, &otherConversation); status == http.StatusOK {

@@ -211,6 +211,11 @@ func parseRemindAt(value string, now time.Time) (time.Time, error) {
 	if clock, err := time.ParseInLocation("15:04", value, now.Location()); err == nil {
 		t := time.Date(now.Year(), now.Month(), now.Day(), clock.Hour(), clock.Minute(), 0, 0, now.Location())
 		if !t.After(now) {
+			// On a fall-back day the clock time comes round twice and time.Date
+			// picks the first; the second may still be ahead.
+			if repeat := t.Add(time.Hour); repeat.After(now) && repeat.Hour() == t.Hour() && repeat.Minute() == t.Minute() {
+				return repeat, nil
+			}
 			t = t.AddDate(0, 0, 1)
 		}
 		return t, nil
@@ -224,6 +229,11 @@ func parseRemindDelay(value string) (time.Duration, error) {
 		n, err := strconv.Atoi(days)
 		if err != nil || n <= 0 {
 			return 0, errors.New("days must be a positive whole number")
+		}
+		// Checked before multiplying, which would overflow and wrap into a
+		// near-term delay for a large day count.
+		if maxDays := int(domain.MaxReminderDelay / (24 * time.Hour)); n > maxDays {
+			return 0, fmt.Errorf("at most %d days ahead", maxDays)
 		}
 		return time.Duration(n) * 24 * time.Hour, nil
 	}

@@ -94,11 +94,17 @@ func (s *Store) ResolveReminder(ctx context.Context, id domain.ReminderID, statu
 }
 
 // DeferReminder pushes a pending reminder's delivery to dueAt and records why.
-func (s *Store) DeferReminder(ctx context.Context, id domain.ReminderID, dueAt time.Time, reason string, at time.Time) (bool, error) {
+// failed counts the deferral against the reminder's delivery-failure limit;
+// waiting on a busy session does not.
+func (s *Store) DeferReminder(ctx context.Context, id domain.ReminderID, dueAt time.Time, reason string, failed bool, at time.Time) (bool, error) {
+	var failedAttempts int64
+	if failed {
+		failedAttempts = 1
+	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	affected, err := s.qw.DeferSessionReminder(ctx, gen.DeferSessionReminderParams{
-		DueAt: dueAt.UTC(), StatusReason: reason, UpdatedAt: at.UTC(), ID: id,
+		DueAt: dueAt.UTC(), StatusReason: reason, FailedAttempts: failedAttempts, UpdatedAt: at.UTC(), ID: id,
 	})
 	if err != nil {
 		return false, fmt.Errorf("defer reminder %s: %w", id, err)

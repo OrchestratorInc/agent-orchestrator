@@ -94,6 +94,16 @@ func TestScheduledFollowUpReachesOnlyItsOwnLiveSession(t *testing.T) {
 		t.Fatalf("second tick: err=%v delivered=%+v", err, delivery.got)
 	}
 
+	// A standalone session has no project and can still schedule one.
+	standalone := liveChatSession(t, s, now)
+	standalone.ProjectID = ""
+	if standalone, err = s.CreateSession(ctx, standalone); err != nil {
+		t.Fatalf("create standalone session: %v", err)
+	}
+	if _, err := svc.Create(ctx, reminder.CreateInput{SessionID: standalone.ID, Message: "x", DueAt: clock.Add(5 * time.Minute)}); err != nil {
+		t.Fatalf("schedule for a standalone session: %v", err)
+	}
+
 	// A terminated session cannot schedule a new follow-up either.
 	if _, err := svc.Create(ctx, reminder.CreateInput{SessionID: ended.ID, Message: "x", DueAt: clock.Add(5 * time.Minute)}); err == nil {
 		t.Fatal("scheduled a follow-up into a terminated session")

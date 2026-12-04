@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -41,7 +42,7 @@ type Store interface {
 	ListPendingReminders(context.Context, domain.SessionID) ([]domain.Reminder, error)
 	ListDueReminders(context.Context, time.Time, int64) ([]domain.Reminder, error)
 	ResolveReminder(context.Context, domain.ReminderID, domain.ReminderStatus, string, time.Time) (bool, error)
-	DeferReminder(context.Context, domain.ReminderID, time.Time, string, time.Time) (bool, error)
+	DeferReminder(ctx context.Context, id domain.ReminderID, dueAt time.Time, reason string, failed bool, at time.Time) (bool, error)
 	CountRemindersSinceHumanMessage(context.Context, domain.SessionID) (int, error)
 }
 
@@ -54,6 +55,11 @@ type Delivery interface {
 
 // Service schedules, lists, cancels, and delivers reminders.
 type Service struct {
+	// dispatch serializes a cancel with a delivery, so a reminder whose cancel
+	// succeeded is never sent and one already sent cannot be cancelled.
+	// ponytail: one lock for every reminder; per-reminder locks if cancels
+	// ever wait noticeably behind a slow delivery.
+	dispatch sync.Mutex
 	store    Store
 	delivery Delivery
 	now      func() time.Time
@@ -150,6 +156,8 @@ func (s *Service) Cancel(ctx context.Context, id domain.ReminderID, sessionID do
 	if s == nil || s.store == nil {
 		return domain.Reminder{}, errors.New("reminder: store is required")
 	}
+	s.dispatch.Lock()
+	defer s.dispatch.Unlock()
 	rec, ok, err := s.store.GetReminder(ctx, id)
 	if err != nil {
 		return domain.Reminder{}, err
@@ -195,6 +203,17 @@ func (s *Service) Tick(ctx context.Context, at time.Time) error {
 }
 
 func (s *Service) deliver(ctx context.Context, rec domain.Reminder) error {
+	s.dispatch.Lock()
+	defer s.dispatch.Unlock()
+	// The batch was read before this lock: a cancel may have won since.
+	current, found, err := s.store.GetReminder(ctx, rec.ID)
+	if err != nil {
+		return err
+	}
+	if !found || current.Status != domain.ReminderPending {
+		return nil
+	}
+	rec = current
 	now := s.now().UTC()
 	session, ok, err := s.store.GetSession(ctx, rec.SessionID)
 	if err != nil {
@@ -212,7 +231,7 @@ func (s *Service) deliver(ctx context.Context, rec domain.Reminder) error {
 	// session has no queue, so wait for the running turn rather than typing
 	// into it.
 	if domain.NormalizeSessionMode(session.Mode) != domain.SessionModeChat && session.Activity.State == domain.ActivityActive {
-		_, err := s.store.DeferReminder(ctx, rec.ID, now.Add(RetryDelay), "waiting for the running turn to finish", now)
+		_, err := s.store.DeferReminder(ctx, rec.ID, now.Add(RetryDelay), "waiting for the running turn to finish", false, now)
 		return err
 	}
 	streak, err := s.store.CountRemindersSinceHumanMessage(ctx, rec.SessionID)
@@ -222,14 +241,14 @@ func (s *Service) deliver(ctx context.Context, rec domain.Reminder) error {
 	text := Render(rec, streak)
 	if err := s.delivery.Submit(ctx, rec.SessionID, text, IdempotencyKey(rec.ID)); err != nil {
 		if errors.Is(err, ErrSessionBusy) {
-			_, deferErr := s.store.DeferReminder(ctx, rec.ID, now.Add(RetryDelay), truncate(err.Error()), now)
+			_, deferErr := s.store.DeferReminder(ctx, rec.ID, now.Add(RetryDelay), truncate(err.Error()), false, now)
 			return deferErr
 		}
 		if rec.Attempts+1 >= maxFailedAttempts {
 			_, dropErr := s.store.ResolveReminder(ctx, rec.ID, domain.ReminderDropped, truncate("delivery kept failing: "+err.Error()), now)
 			return errors.Join(err, dropErr)
 		}
-		_, deferErr := s.store.DeferReminder(ctx, rec.ID, now.Add(RetryDelay), truncate(err.Error()), now)
+		_, deferErr := s.store.DeferReminder(ctx, rec.ID, now.Add(RetryDelay), truncate(err.Error()), true, now)
 		return errors.Join(err, deferErr)
 	}
 	_, err = s.store.ResolveReminder(ctx, rec.ID, domain.ReminderDelivered, "", now)

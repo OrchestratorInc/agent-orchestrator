@@ -41,7 +41,7 @@ func TestReminderLifecycle(t *testing.T) {
 	if err != nil || len(due) != 1 || due[0].ID != "rem-soon" {
 		t.Fatalf("due = %+v, err %v", due, err)
 	}
-	if ok, err := s.DeferReminder(ctx, "rem-soon", soon.Add(time.Minute), "busy", soon); err != nil || !ok {
+	if ok, err := s.DeferReminder(ctx, "rem-soon", soon.Add(time.Minute), "busy", true, soon); err != nil || !ok {
 		t.Fatalf("defer: ok=%v err=%v", ok, err)
 	}
 	if due, _ := s.ListDueReminders(ctx, soon, 10); len(due) != 0 {
@@ -122,5 +122,14 @@ func TestCountRemindersSinceHumanMessage(t *testing.T) {
 	deliver("rem-3", testNow.Add(4*time.Minute))
 	if got := count(); got != 1 {
 		t.Fatalf("streak = %d, want 1", got)
+	}
+	// A user's message that AO relayed as automation still ends the streak.
+	if _, err := s.AppendUserMessage(ctx, conversation.ID, session.ID, "gen-1", domain.ConversationMessage{
+		ID: "relayed-msg", Text: "still waiting?", Origin: domain.MessageOriginAutomation, AuthoredByUser: true,
+	}, "turn-relayed", testNow.Add(5*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if got := count(); got != 0 {
+		t.Fatalf("streak after a relayed user message = %d, want 0", got)
 	}
 }

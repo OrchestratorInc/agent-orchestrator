@@ -72,6 +72,28 @@ describe("SessionRemindersSection", () => {
 	});
 });
 
+describe("SessionRemindersSection with overlapping cancels", () => {
+	it("keeps the first row's failure when a later cancel succeeds", async () => {
+		const second = { ...pending, id: "rem_2", name: "Deploy", message: "Check the deploy" };
+		api.GET.mockReset().mockResolvedValue({ data: { reminders: [pending, second] }, error: undefined });
+		let failFirst!: (value: unknown) => void;
+		api.DELETE.mockReset().mockImplementation((_path: string, { params }: { params: { path: { reminderId: string } } }) =>
+			params.path.reminderId === "rem_1"
+				? new Promise((resolve) => { failFirst = resolve; })
+				: Promise.resolve({ data: { reminder: { ...second, status: "cancelled" } }, error: undefined }));
+		renderReminders();
+		await screen.findByTitle(second.message);
+		const [firstCancel, secondCancel] = screen.getAllByRole("button", { name: "Cancel follow-up" });
+		fireEvent.click(firstCancel!);
+		fireEvent.click(secondCancel!);
+		await waitFor(() => expect(api.DELETE).toHaveBeenCalledTimes(2));
+		// The first row stays pending until its own request settles.
+		expect(firstCancel).toBeDisabled();
+		failFirst({ data: undefined, error: { code: "REMINDER_NOT_PENDING" } });
+		expect(await screen.findByRole("alert")).toHaveTextContent("Could not cancel the follow-up.");
+	});
+});
+
 describe("SessionRemindersSection for sessions on another daemon", () => {
 	it("asks for nothing and renders nothing for remote and Cloud sessions", () => {
 		api.GET.mockReset();

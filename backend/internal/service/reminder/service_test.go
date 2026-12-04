@@ -86,13 +86,15 @@ func (s *fakeStore) ResolveReminder(_ context.Context, id domain.ReminderID, sta
 	return true, nil
 }
 
-func (s *fakeStore) DeferReminder(_ context.Context, id domain.ReminderID, due time.Time, reason string, _ time.Time) (bool, error) {
+func (s *fakeStore) DeferReminder(_ context.Context, id domain.ReminderID, due time.Time, reason string, failed bool, _ time.Time) (bool, error) {
 	r, ok := s.reminders[id]
 	if !ok || r.Status != domain.ReminderPending {
 		return false, nil
 	}
 	r.DueAt, r.StatusReason = due, reason
-	r.Attempts++
+	if failed {
+		r.Attempts++
+	}
 	s.reminders[id] = r
 	return true, nil
 }
@@ -268,7 +270,7 @@ func TestTickNeverInterruptsAndRetriesLater(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := store.reminders[rec.ID]
-		if len(delivery.sent) != 0 || got.Status != domain.ReminderPending || !got.DueAt.Equal(clock.Add(RetryDelay)) {
+		if len(delivery.sent) != 0 || got.Status != domain.ReminderPending || !got.DueAt.Equal(clock.Add(RetryDelay)) || got.Attempts != 0 {
 			t.Fatalf("reminder = %+v, sent = %+v", got, delivery.sent)
 		}
 	})
@@ -281,8 +283,8 @@ func TestTickNeverInterruptsAndRetriesLater(t *testing.T) {
 		if err := svc.Tick(ctx, *clock); err != nil {
 			t.Fatalf("busy is not a failure: %v", err)
 		}
-		if got := store.reminders[rec.ID]; got.Status != domain.ReminderPending || !got.DueAt.After(*clock) {
-			t.Fatalf("reminder = %+v", got)
+		if got := store.reminders[rec.ID]; got.Status != domain.ReminderPending || !got.DueAt.After(*clock) || got.Attempts != 0 {
+			t.Fatalf("waiting on a draft must not count as a failure: %+v", got)
 		}
 	})
 	t.Run("repeated failures give up", func(t *testing.T) {
@@ -303,6 +305,25 @@ func TestTickNeverInterruptsAndRetriesLater(t *testing.T) {
 			t.Fatalf("reminder = %+v", got)
 		}
 	})
+}
+
+func TestCancelThatWinsAfterTheBatchIsReadStopsDelivery(t *testing.T) {
+	ctx := context.Background()
+	store := newFakeStore(chatSession("s1"))
+	delivery := &fakeDelivery{}
+	svc, clock := newService(store, delivery)
+	rec, _ := svc.Create(ctx, CreateInput{SessionID: "s1", Message: "x", DueAt: now.Add(time.Hour)})
+	*clock = now.Add(time.Hour)
+	batch, _ := store.ListDueReminders(ctx, *clock, dueScanLimit)
+	if _, err := svc.Cancel(ctx, rec.ID, "s1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.deliver(ctx, batch[0]); err != nil || len(delivery.sent) != 0 {
+		t.Fatalf("delivered a cancelled reminder: err=%v sent=%+v", err, delivery.sent)
+	}
+	if got := store.reminders[rec.ID]; got.Status != domain.ReminderCancelled {
+		t.Fatalf("reminder = %+v", got)
+	}
 }
 
 func TestRenderWarnsALoopingAgent(t *testing.T) {
