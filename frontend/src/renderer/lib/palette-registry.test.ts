@@ -96,9 +96,12 @@ describe("palette registry", () => {
 	});
 
 	it("lands a row on itself and a page on its top", () => {
-		const items = buildSettingsCommands(t, { developerMode: false, diagnostics: false });
-		expect(items.find((item) => item.id === "setting:theme")?.action).toEqual({ kind: "open-settings-section", section: "general", focus: t("settings.theme") });
+		const items = buildSettingsCommands(t, { developerMode: true, diagnostics: false });
+		expect(items.find((item) => item.id === "setting:theme")?.action).toEqual({ kind: "open-settings-section", section: "appearance", focus: t("settings.theme") });
+		expect(items.find((item) => item.id === "setting:appearance")?.action).toEqual({ kind: "open-settings-section", section: "appearance" });
 		expect(items.find((item) => item.id === "setting:updates")?.action).toEqual({ kind: "open-settings-section", section: "updates" });
+		expect(items.find((item) => item.id === "setting:experimental")?.action).toEqual({ kind: "open-settings-section", section: "experimental" });
+		expect(items.find((item) => item.id === "setting:cli-link")?.action).toEqual({ kind: "open-settings-section", section: "general", focus: t("settings.cliLink.label") });
 	});
 
 	const prefs: PalettePreferences = {

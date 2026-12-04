@@ -157,6 +157,8 @@ import { recordManualWorkerOpen } from "../lib/session-management-telemetry";
 import { captureRendererException } from "../lib/telemetry";
 import { AwakeMenuItem, awakeNeedsAttention, useFooterStayAwake } from "./AwakeControl";
 import { FOOTER_RAIL_BUTTON_CLASS, SidebarUpdateRail, SidebarUpdateRow } from "./SidebarUpdate";
+import { filterCommands } from "../lib/command-palette";
+import { buildSettingsCommands } from "../lib/palette-registry";
 import { SettingsSaveStatus, useSettingsPage } from "./SettingsDialog";
 import { useUiStore } from "../stores/ui-store";
 import { newDesktopUiEnabled } from "../lib/new-desktop-ui";
@@ -173,7 +175,7 @@ import { ResizeHandle } from "./ResizeHandle";
 import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight";
 import { BotsSidebarSection } from "./bots/BotsSidebarSection";
 import { isBotSession } from "../lib/bots";
-import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
+import { isLinuxPlatform, isMacPlatform, isWindowsPlatform } from "../lib/platform";
 import { useCloudSession } from "../lib/cloud-session";
 import type { RemoteHost } from "../hooks/useRemoteHosts";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
@@ -187,6 +189,7 @@ import { RemoteHostsSection } from "./RemoteHostsSection";
 // sidebar toggle + history arrows above this surface. Windows hangs the sidebar
 // under its custom titlebar.
 const isMac = isMacPlatform();
+const isWindows = isWindowsPlatform();
 const brandInTitlebar = isMac || isLinuxPlatform();
 const noDragStyle = isMac ? ({ WebkitAppRegion: "no-drag" } as React.CSSProperties) : undefined;
 
@@ -3975,17 +3978,109 @@ function SidebarTopNavRow({
 /** Settings sections in place of the project tree while the settings page is open. */
 export function SettingsSidebarNav({ layer }: { layer: NonNullable<ReturnType<typeof useSettingsPage>> }) {
 	const { t } = useTranslation();
+	const [query, setQuery] = useState("");
+	const developerMode = useUiStore((state) => state.developerMode);
+	const diagnostics = useUiStore((state) => state.diagnostics);
+	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
+
+	const trimmed = query.trim();
+	const searchResults = useMemo(() => {
+		if (!trimmed) return [];
+		const visibleIds = new Set(layer.navItems.map((item) => item.id));
+		const commands = buildSettingsCommands(t, { developerMode, diagnostics, mac: isMac, windows: isWindows }).filter(
+			(item) => item.action?.kind === "open-settings-section" && visibleIds.has(item.action.section),
+		);
+		return filterCommands(commands, trimmed).slice(0, 12);
+	}, [developerMode, diagnostics, layer.navItems, t, trimmed]);
+
+	const groups: Array<{ label?: string; items: typeof layer.navItems }> = [];
+	for (const item of layer.navItems) {
+		const previous = groups.at(-1);
+		if (previous && previous.label === item.group) {
+			previous.items.push(item);
+		} else {
+			groups.push({ label: item.group, items: [item] });
+		}
+	}
 	return (
 		<SidebarContent className="scrollbar-none gap-0 px-2" data-sidebar-settings-nav="">
+			<div className="mb-3 pt-1 group-data-[collapsible=icon]:hidden">
+				<div className="relative">
+					<Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+					<input
+						data-slot="input"
+						type="search"
+						value={query}
+						onChange={(event) => setQuery(event.target.value)}
+						onKeyDown={(event) => {
+							if (event.key === "Escape" && query) {
+								event.preventDefault();
+								event.stopPropagation();
+								setQuery("");
+							} else if (event.key === "Enter") {
+								const topAction = searchResults[0]?.action;
+								if (topAction?.kind === "open-settings-section") {
+									event.preventDefault();
+									openGlobalSettings(topAction.section, topAction.focus ? { focusSetting: topAction.focus } : undefined);
+									setQuery("");
+								}
+							}
+						}}
+						data-settings-inline-edit={query ? "" : undefined}
+						aria-label={t("settings.searchPlaceholder")}
+						placeholder={t("settings.searchPlaceholder")}
+						className="h-8 w-full appearance-none rounded-md border border-(--color-border-settings-input) bg-(--color-bg-settings-input) pl-8 pr-2.5 text-sm text-foreground placeholder:text-muted-foreground outline-none transition-colors focus:border-ring [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden"
+					/>
+				</div>
+			</div>
 			<SidebarGroup className="p-0">
 				<SidebarGroupContent>
-					<SidebarMenu aria-label={t("settings.navSectionsAria")} className="gap-0.5" role="navigation">
-						{layer.navItems.map(({ id, label, icon: Icon, active, disabled, onSelect }) => (
-							<SidebarMenuItem key={id}>
-								<SidebarTopNavRow active={active} disabled={disabled} icon={<Icon aria-hidden="true" />} label={label} onClick={onSelect} tooltip={label} />
-							</SidebarMenuItem>
-						))}
-					</SidebarMenu>
+					{trimmed ? (
+						<div className="flex flex-col gap-0.5" role="listbox" aria-label={t("settings.searchPlaceholder")}>
+							{searchResults.length > 0 ? searchResults.map((item) => {
+								const action = item.action;
+								if (action?.kind !== "open-settings-section") return null;
+								const { section, focus } = action;
+								return (
+									<button
+										key={item.id}
+										type="button"
+										onClick={() => {
+											openGlobalSettings(section, focus ? { focusSetting: focus } : undefined);
+											setQuery("");
+										}}
+										className="flex w-full flex-col items-start rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-interactive-hover focus-visible:bg-interactive-hover focus-visible:outline-none"
+									>
+										<span className="w-full truncate text-sm font-medium text-foreground">{item.title}</span>
+										{item.subtitle ? (
+											<span className="w-full truncate text-xs text-muted-foreground">{item.subtitle}</span>
+										) : null}
+									</button>
+								);
+							}) : (
+								<p className="px-2.5 py-3 text-xs text-muted-foreground">{t("settings.searchEmpty")}</p>
+							)}
+						</div>
+					) : (
+						<nav aria-label={t("settings.navSectionsAria")} className="flex flex-col gap-4 group-data-[collapsible=icon]:gap-2">
+							{groups.map((group, index) => (
+								<div key={group.label ?? index} className="flex flex-col">
+									{group.label ? (
+										<p className="px-2.5 pb-1 text-xs font-medium tracking-normal text-muted-foreground group-data-[collapsible=icon]:hidden">
+											{group.label}
+										</p>
+									) : null}
+									<SidebarMenu className="gap-0.5">
+										{group.items.map(({ id, label, icon: Icon, active, disabled, onSelect }) => (
+											<SidebarMenuItem key={id}>
+												<SidebarTopNavRow active={active} disabled={disabled} icon={<Icon aria-hidden="true" />} label={label} onClick={onSelect} tooltip={label} />
+											</SidebarMenuItem>
+										))}
+									</SidebarMenu>
+								</div>
+							))}
+						</nav>
+					)}
 				</SidebarGroupContent>
 				<SettingsSaveStatus />
 			</SidebarGroup>

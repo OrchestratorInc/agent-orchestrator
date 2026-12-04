@@ -1,9 +1,10 @@
 import { BrowserApprovalsSection } from "./BrowserApprovalsSection";
 import { BrowserIcon, type AppIcon } from "../icons";
-import { Activity, Bell, Bot, CircleHelp, CreditCard, Keyboard, MousePointerClick, Plug, RefreshCw, Server, Settings2, Smartphone, Users } from "@/components/app-icons";
+import { Activity, Bell, Bot, CircleHelp, CreditCard, FlaskConical, Keyboard, MousePointerClick, Paintbrush, Plug, RefreshCw, Server, Settings2, Smartphone, Users } from "@/components/app-icons";
 import { lazy, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import type { GlobalSettingsSection, HarnessDiagnosticsRequest } from "../../stores/ui-store";
+import { AppearanceSettingsSection } from "./AppearanceSettingsSection";
 import { BillingSection } from "./BillingSection";
 import { BrowserChromeSection } from "./BrowserChromeSection";
 import { BrowserDownloadsSection } from "./BrowserDownloadsSection";
@@ -13,6 +14,7 @@ import { CoderSettingsSection } from "./CoderSettingsSection";
 import { ComputerUseSection } from "./ComputerUseSection";
 import { ConnectMobileContent } from "./ConnectMobileContent";
 import { ConnectorsSection } from "./ConnectorsSection";
+import { ExperimentalSettingsSection } from "./ExperimentalSettingsSection";
 import { GeneralSettingsSection } from "./GeneralSettingsSection";
 import { HarnessSettingsSection } from "./HarnessSettingsSection";
 import { KeyboardShortcutsContent } from "./KeyboardShortcutsContent";
@@ -83,9 +85,24 @@ type CatalogContext = {
 	singlePage?: boolean;
 };
 
+export type SettingsNavGroup = "preferences" | "workspace" | "organization" | "system";
+
+const NAV_GROUP_KEYS: Record<SettingsNavGroup, "settings.navGroup.preferences" | "settings.navGroup.workspace" | "settings.navGroup.organization" | "settings.navGroup.system"> = {
+	preferences: "settings.navGroup.preferences",
+	workspace: "settings.navGroup.workspace",
+	organization: "settings.navGroup.organization",
+	system: "settings.navGroup.system",
+};
+
+export function settingsNavGroupLabel(group: SettingsNavGroup, t: TFunction): string | undefined {
+	if (group === "preferences") return undefined;
+	return t(NAV_GROUP_KEYS[group]);
+}
+
 export type SettingsCatalogItem = {
 	id: GlobalSettingsSection;
 	icon: AppIcon;
+	group: SettingsNavGroup;
 	label: (t: TFunction) => string;
 	visible?: (context: CatalogContext) => boolean;
 	/** Left out of the single-page "all" view; it has its own page in the nav.
@@ -99,35 +116,35 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 	{
 		id: "general",
 		icon: Settings2,
+		group: "preferences",
 		label: (t) => t("settings.general"),
 		render: (_t, titleHidden) => <GeneralSettingsSection titleHidden={titleHidden} />,
 	},
 	{
+		id: "appearance",
+		icon: Paintbrush,
+		group: "preferences",
+		label: (t) => t("settings.appearance"),
+		render: (_t, titleHidden) => <AppearanceSettingsSection titleHidden={titleHidden} />,
+	},
+	{
 		id: "harness",
 		icon: Bot,
+		group: "preferences",
 		label: (t) => t("settings.harness"),
 		render: (_t, titleHidden, { focusAgentId, hostId, harnessView, onHarnessViewChange, startLogin, showDiagnostics }) => <HarnessSettingsSection focusAgentId={focusAgentId} {...(hostId ? { hostId } : {})} {...(harnessView ? { initialView: harnessView } : {})} {...(onHarnessViewChange ? { onViewChange: onHarnessViewChange } : {})} {...(startLogin ? { startLogin } : {})} {...(showDiagnostics ? { showDiagnostics } : {})} titleHidden={titleHidden} />,
 	},
 	{
-		id: "connectors",
-		icon: Plug,
-		label: (t) => t("settings.connectors"),
-		visible: ({ developerMode }) => developerMode === true,
-		render: (_t, titleHidden) => <ConnectorsSection titleHidden={titleHidden} />,
-	},
-	{
-		id: "teams",
-		icon: Users,
-		label: (t) => t("settings.teams"),
-		// Teams share cloud sessions and projects, so they need AO Cloud and an
-		// org that can share, like the Share button.
-		visible: ({ cloudEnabled, teams }) => cloudEnabled && (teams === "manage" || teams === "member"),
-		pageOnly: true,
-		render: (_t, titleHidden, { teams }) => <TeamsSection titleHidden={titleHidden} manage={teams === "manage"} />,
+		id: "shortcuts",
+		icon: Keyboard,
+		group: "preferences",
+		label: (t) => t("settings.shortcuts"),
+		render: (_t, titleHidden, { singlePage }) => <KeyboardShortcutsContent active bounded={Boolean(singlePage)} titleHidden={titleHidden || Boolean(singlePage)} />,
 	},
 	{
 		id: "notifications",
 		icon: Bell,
+		group: "preferences",
 		label: (t) => t("settings.notifications"),
 		// Mention alerts: signed in, against a control plane that has mentions
 		// (one from before them has no preferences).
@@ -135,15 +152,17 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 		render: (_t, titleHidden) => <NotificationsSection titleHidden={titleHidden} />,
 	},
 	{
-		id: "billing",
-		icon: CreditCard,
-		label: (t) => t("settings.billing.navLabel"),
-		visible: ({ cloudEnabled, selfServeBilling }) => cloudEnabled && selfServeBilling,
-		render: (_t, titleHidden, { singlePage }) => <BillingSection titleHidden={titleHidden || Boolean(singlePage)} />,
+		id: "connectors",
+		icon: Plug,
+		group: "workspace",
+		label: (t) => t("settings.connectors"),
+		visible: ({ developerMode }) => developerMode === true,
+		render: (_t, titleHidden) => <ConnectorsSection titleHidden={titleHidden} />,
 	},
 	{
 		id: "browserProfiles",
 		icon: BrowserIcon,
+		group: "workspace",
 		label: (t) => t("settings.browserProfiles"),
 		render: (_t, titleHidden) => (
 			<>
@@ -158,25 +177,14 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 	{
 		id: "computerUse",
 		icon: MousePointerClick,
+		group: "workspace",
 		label: (t) => t("settings.computerUse"),
 		render: (_t, titleHidden) => <ComputerUseSection titleHidden={titleHidden} />,
 	},
 	{
-		id: "coder",
-		icon: Server,
-		label: (t) => t("settings.coder.navLabel"),
-		visible: ({ cloudEnabled, customCoder }) => cloudEnabled && customCoder,
-		render: (_t, titleHidden, { singlePage }) => <CoderSettingsSection titleHidden={titleHidden || Boolean(singlePage)} />,
-	},
-	{
-		id: "remoteHosts",
-		icon: Server,
-		label: (t) => t("settings.remoteHosts"),
-		render: (_t, titleHidden) => <RemoteHostsSettings titleHidden={titleHidden} />,
-	},
-	{
 		id: "mobile",
 		icon: Smartphone,
+		group: "workspace",
 		label: (t) => t("settings.mobile"),
 		render: (t, titleHidden) => (
 			<>
@@ -190,14 +198,50 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 		),
 	},
 	{
-		id: "shortcuts",
-		icon: Keyboard,
-		label: (t) => t("settings.shortcuts"),
-		render: (_t, titleHidden, { singlePage }) => <KeyboardShortcutsContent active bounded={Boolean(singlePage)} titleHidden={titleHidden || Boolean(singlePage)} />,
+		id: "remoteHosts",
+		icon: Server,
+		group: "workspace",
+		label: (t) => t("settings.remoteHosts"),
+		render: (_t, titleHidden) => <RemoteHostsSettings titleHidden={titleHidden} />,
+	},
+	{
+		id: "coder",
+		icon: Server,
+		group: "workspace",
+		label: (t) => t("settings.coder.navLabel"),
+		visible: ({ cloudEnabled, customCoder }) => cloudEnabled && customCoder,
+		render: (_t, titleHidden, { singlePage }) => <CoderSettingsSection titleHidden={titleHidden || Boolean(singlePage)} />,
+	},
+	{
+		id: "teams",
+		icon: Users,
+		group: "organization",
+		label: (t) => t("settings.teams"),
+		// Teams share cloud sessions and projects, so they need AO Cloud and an
+		// org that can share, like the Share button.
+		visible: ({ cloudEnabled, teams }) => cloudEnabled && (teams === "manage" || teams === "member"),
+		pageOnly: true,
+		render: (_t, titleHidden, { teams }) => <TeamsSection titleHidden={titleHidden} manage={teams === "manage"} />,
+	},
+	{
+		id: "billing",
+		icon: CreditCard,
+		group: "organization",
+		label: (t) => t("settings.billing.navLabel"),
+		visible: ({ cloudEnabled, selfServeBilling }) => cloudEnabled && selfServeBilling,
+		render: (_t, titleHidden, { singlePage }) => <BillingSection titleHidden={titleHidden || Boolean(singlePage)} />,
+	},
+	{
+		id: "experimental",
+		icon: FlaskConical,
+		group: "system",
+		label: (t) => t("settings.experimental"),
+		render: (_t, titleHidden) => <ExperimentalSettingsSection titleHidden={titleHidden} />,
 	},
 	{
 		id: "diagnostics",
 		icon: Activity,
+		group: "system",
 		label: (t) => t("settings.diagnostics"),
 		pageOnly: true,
 		visible: ({ diagnostics }) => diagnostics,
@@ -210,12 +254,14 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 	{
 		id: "updates",
 		icon: RefreshCw,
+		group: "system",
 		label: (t) => t("settings.updates"),
 		render: (_t, titleHidden) => <UpdatesSection titleHidden={titleHidden} />,
 	},
 	{
 		id: "help",
 		icon: CircleHelp,
+		group: "system",
 		label: (t) => t("settings.help"),
 		render: (t, titleHidden) => (
 			<SettingsSection titleHidden={titleHidden} title={t("settings.reportProblem")} grouped>

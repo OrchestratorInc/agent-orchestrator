@@ -5,12 +5,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Settings } from "../../hooks/useSettings";
 import { useUiStore } from "../../stores/ui-store";
 
-const { settingsMock, updateRetentionMock, updateCommitAttributionMock, updateSkillSharingMock, skillSharingError } = vi.hoisted(() => ({
+const { settingsMock, updateRetentionMock, updateSkillSharingMock, skillSharingError } = vi.hoisted(() => ({
 	updateSkillSharingMock: vi.fn(),
 	skillSharingError: { current: undefined as string | undefined },
 	settingsMock: vi.fn(),
 	updateRetentionMock: vi.fn(),
-	updateCommitAttributionMock: vi.fn(),
 }));
 
 const idle = { update: vi.fn(), saving: false, error: undefined };
@@ -20,7 +19,6 @@ vi.mock("../../hooks/useSettings", () => ({
 	useUpdateVersionRefresh: () => idle,
 	useUpdateSessionRetention: () => ({ update: updateRetentionMock, saving: false, error: undefined }),
 	useUpdateSkillSharing: () => ({ update: updateSkillSharingMock, saving: false, error: skillSharingError.current }),
-	useUpdateCommitAttribution: () => ({ update: updateCommitAttributionMock, saving: false, error: undefined }),
 }));
 
 vi.mock("../../hooks/useEditorHandoff", () => ({
@@ -28,7 +26,7 @@ vi.mock("../../hooks/useEditorHandoff", () => ({
 	useSetPreferredEditor: () => ({ mutate: vi.fn(), isPending: false, isError: false }),
 }));
 
-// The real rows read the cloud gate and the CLI link; this file covers retention.
+// The real rows read the cloud gate and the CLI link; this file covers retention and skill sharing.
 vi.mock("./DefaultCloudSandboxRow", () => ({ DefaultCloudSandboxSection: () => null }));
 vi.mock("./DataRetentionSection", () => ({ DataRetentionSection: () => null }));
 vi.mock("./CliLinkSettingsRow", () => ({ CliLinkSettings: () => null }));
@@ -90,26 +88,6 @@ describe("archived session retention", () => {
 		renderSection();
 
 		expect(screen.queryByRole("button", { name: "Delete archived sessions" })).not.toBeInTheDocument();
-	});
-});
-
-describe("Orchestrator attribution beta switch", () => {
-	it("only appears in Developer Mode", () => {
-		settingsMock.mockReturnValue(settings({}));
-		useUiStore.setState({ developerMode: false });
-		renderSection();
-		expect(screen.queryByRole("switch", { name: "Orchestrator attribution (beta)" })).not.toBeInTheDocument();
-	});
-
-	it("reflects the daemon setting and saves a change to it", async () => {
-		updateCommitAttributionMock.mockReset();
-		settingsMock.mockReturnValue(settings({ commitAttribution: false }));
-		useUiStore.setState({ developerMode: true });
-		renderSection();
-		const toggle = screen.getByRole("switch", { name: "Orchestrator attribution (beta)" });
-		expect(toggle).not.toBeChecked();
-		await userEvent.click(toggle);
-		expect(updateCommitAttributionMock).toHaveBeenCalledWith(true);
 	});
 });
 

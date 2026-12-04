@@ -35,6 +35,7 @@ export const UI_SURFACES = [
 	"onboarding",
 	"toast",
 	"settings_general",
+	"settings_appearance",
 	"settings_agents",
 	"settings_teams",
 	"settings_billing",
@@ -44,6 +45,7 @@ export const UI_SURFACES = [
 	"settings_remote_hosts",
 	"settings_mobile",
 	"settings_shortcuts",
+	"settings_experimental",
 	"settings_diagnostics",
 	"settings_updates",
 	"settings_help",
@@ -78,6 +80,8 @@ export function surfaceOf(target: EventTarget | null): UiSurface | undefined {
 /** The surface a global settings page reports as. Unknown pages are `settings_general`. */
 export function settingsSurface(section: string): UiSurface {
 	switch (section) {
+		case "appearance":
+			return "settings_appearance";
 		case "harness":
 			return "settings_agents";
 		case "teams":
@@ -96,6 +100,8 @@ export function settingsSurface(section: string): UiSurface {
 			return "settings_mobile";
 		case "shortcuts":
 			return "settings_shortcuts";
+		case "experimental":
+			return "settings_experimental";
 		case "diagnostics":
 			return "settings_diagnostics";
 		case "updates":

@@ -23,7 +23,7 @@ function SettingsRowLabel({
 			<div className="flex min-w-0 flex-1 items-center gap-(--size-settings-row-icon-gap)">
 				{lead}
 				{Icon ? <Icon className="size-icon-lg shrink-0 text-settings-muted" aria-hidden="true" /> : null}
-				<span className="min-w-0 truncate text-sm leading-5 text-settings-label">{label}</span>
+				<span className="min-w-0 truncate text-sm font-medium leading-5 text-settings-label">{label}</span>
 			</div>
 		);
 	}
@@ -35,7 +35,7 @@ function SettingsRowLabel({
 			    child (the Updates progress track) spans it instead of shrink-wrapping
 			    to the longest text line. */}
 			<div className="min-w-0 flex-1">
-				<div className="text-sm leading-5 text-settings-label">{label}</div>
+				<div className="text-sm font-medium leading-5 text-settings-label">{label}</div>
 				<div className="mt-0.5 text-pretty text-control leading-4 text-settings-muted">{description}</div>
 			</div>
 		</div>

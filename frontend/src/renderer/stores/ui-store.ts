@@ -34,6 +34,7 @@ export type ChatSendKeyMode = "enter" | "mod-enter";
 
 export type GlobalSettingsSection =
 	| "general"
+	| "appearance"
 	| "harness"
 	| "connectors"
 	| "teams"
@@ -45,6 +46,7 @@ export type GlobalSettingsSection =
 	| "shortcuts"
 	| "browserProfiles"
 	| "computerUse"
+	| "experimental"
 	| "diagnostics"
 	| "updates"
 	| "help";

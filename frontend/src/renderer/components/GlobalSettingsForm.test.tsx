@@ -280,7 +280,7 @@ describe("GlobalSettingsForm", () => {
 	it("keeps window transparency in Appearance when Developer Mode changes", async () => {
 		isMacPlatform.mockReturnValue(true);
 		const user = userEvent.setup();
-		renderForm("general");
+		renderForm();
 		const appearance = screen.getByRole("heading", { name: "Appearance" }).closest("section")!;
 		const transparency = within(appearance).getByRole("switch", { name: "Window transparency" });
 		await user.click(transparency);
@@ -293,15 +293,15 @@ describe("GlobalSettingsForm", () => {
 	});
 
 	it("hides window transparency on platforms without native vibrancy", async () => {
-		renderForm("general");
-		await screen.findByRole("switch", { name: "Developer mode" });
+		renderForm("appearance");
+		await screen.findByLabelText("Theme");
 		expect(screen.queryByRole("switch", { name: "Window transparency" })).not.toBeInTheDocument();
 	});
 
 	it("keeps Interface v2 in Appearance when Developer Mode changes", async () => {
 		useUiStore.setState({ newDesktopUi: true });
 		const user = userEvent.setup();
-		renderForm("general");
+		renderForm();
 		const appearance = screen.getByRole("heading", { name: "Appearance" }).closest("section")!;
 		const interfaceV2 = within(appearance).getByRole("switch", { name: "Interface v2" });
 		expect(interfaceV2).toHaveAttribute("aria-checked", "true");
@@ -346,7 +346,7 @@ describe("GlobalSettingsForm", () => {
 		// Its sections are "Version" and "Preferences" ("Updates" is the page title).
 		expect(await screen.findByRole("heading", { name: "Version" }, { timeout: 5_000 })).toBeInTheDocument();
 		expect(screen.getByRole("heading", { name: "Preferences" })).toBeInTheDocument();
-		expect(screen.getByText("Advanced")).toBeInTheDocument();
+		expect(screen.getByRole("heading", { name: "Experimental" })).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Report a problem" })).toBeInTheDocument();
 		expect(screen.getByRole("link", { name: "GitHub" })).toBeInTheDocument();
 	});
@@ -368,13 +368,13 @@ describe("GlobalSettingsForm", () => {
 	// the preview Cloud toggle, which builds that force cloud leave off.
 	it("shows the default cloud sandbox outside Developer mode", async () => {
 		renderForm("general");
-		expect(await screen.findByRole("switch", { name: "Developer mode" })).toHaveAttribute("aria-checked", "false");
+		expect(screen.queryByRole("switch", { name: "Developer mode" })).not.toBeInTheDocument();
 		expect(screen.getByTestId("default-cloud-sandbox-section")).toBeInTheDocument();
 	});
 
-	it("reveals the Orchestrator attribution beta switch only in Developer mode", async () => {
+	it("reveals the Orchestrator attribution beta switch only in Developer mode on Experimental", async () => {
 		const user = userEvent.setup();
-		renderForm("general");
+		renderForm("experimental");
 		await screen.findByRole("switch", { name: "Developer mode" });
 		expect(screen.queryByRole("switch", { name: "Orchestrator attribution (beta)" })).not.toBeInTheDocument();
 
@@ -386,7 +386,7 @@ describe("GlobalSettingsForm", () => {
 
 	it("has no Side chats switch, in or out of Developer mode", async () => {
 		const user = userEvent.setup();
-		renderForm("general");
+		renderForm("experimental");
 		await screen.findByRole("switch", { name: "Developer mode" });
 		expect(screen.queryByRole("switch", { name: "Side chats" })).not.toBeInTheDocument();
 
@@ -399,7 +399,7 @@ describe("GlobalSettingsForm", () => {
 		const user = userEvent.setup();
 		const openGlobalSettings = vi.fn();
 		useUiStore.setState({ openGlobalSettings });
-		renderForm("general");
+		renderForm("experimental");
 		await screen.findByRole("switch", { name: "Developer mode" });
 		expect(screen.queryByText("Use agents in my Chrome")).not.toBeInTheDocument();
 
@@ -412,7 +412,7 @@ describe("GlobalSettingsForm", () => {
 
 	it("reveals the Diagnostics toggle only in Developer mode and persists it", async () => {
 		const user = userEvent.setup();
-		renderForm("general");
+		renderForm("experimental");
 		await screen.findByRole("switch", { name: "Developer mode" });
 		expect(screen.queryByRole("switch", { name: "Diagnostics" })).not.toBeInTheDocument();
 

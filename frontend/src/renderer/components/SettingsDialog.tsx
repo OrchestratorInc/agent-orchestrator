@@ -28,7 +28,7 @@ import { isCloudWorkspaceProject } from "../lib/cloud-project-repos";
 import { CloudProjectEnvironmentSettings, ProjectEnvironmentSettings } from "./ProjectEnvironmentSettings";
 import { useCloudProjectsQuery, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { CuesSettings } from "./CuesDialog";
-import { PageTopbar, PageTopbarTitle } from "./PageTopbar";
+import { dragStyle } from "./PageTopbar";
 import { useAppShortcut } from "../hooks/useAppShortcut";
 import { type GlobalSettingsSection, type HarnessDiagnosticsRequest, type ProjectSettingsSection, type SettingsModal, useUiStore } from "../stores/ui-store";
 import { cn } from "../lib/utils";
@@ -39,12 +39,11 @@ import { CloseButton } from "./ui/close-button";
 import { Pressable } from "./ui/pressable";
 import { labelForHost } from "../lib/host-clients";
 import { LOCAL_HOST, refKey } from "../lib/hosts";
-import { globalSettingsItem, teamsPageFor, type TeamsPage, visibleGlobalSettings } from "./settings/settingsCatalog";
+import { globalSettingsItem, settingsNavGroupLabel, teamsPageFor, type TeamsPage, visibleGlobalSettings } from "./settings/settingsCatalog";
 import { fetchMobileStatus, mobileStatusQueryKey } from "./settings/ConnectMobileContent";
 import { fetchDevices, mobileDevicesQueryKey } from "./settings/MobileDevicesSection";
 import { fetchPairingCode, mobilePairingCodeQueryKey, PAIRING_CODE_REFRESH_MS } from "../lib/mobile-pairing-code";
 import { findSettingsTarget, highlightSettingsTarget, SETTINGS_FOCUS_HIGHLIGHT_MS } from "../lib/settings-focus";
-import { useEdgeFade } from "../hooks/useEdgeFade";
 import { SettingsBrowserLinkContext, SettingsBrowserOverlay } from "./settings/SettingsBrowserOverlay";
 
 function initialProjectSaveState(): ProjectSettingsSaveState {
@@ -317,7 +316,7 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 	};
 	const navItems: SettingsNavEntry[] = isProjectSettings
 		? projectSections.map(({ id, label, icon }) => ({ id, label, icon, active: activeProjectSection === id, disabled: cueBusy, onSelect: () => selectProjectSection(id) }))
-		: globalSections.map(({ id, label, icon }) => ({ id, label: label(t), icon, active: activeSection === id, onSelect: () => selectGlobalSection(id) }));
+		: globalSections.map(({ id, label, icon, group }) => ({ id, label: label(t), icon, group: settingsNavGroupLabel(group, t), active: activeSection === id, onSelect: () => selectGlobalSection(id) }));
 	const navigationBlocked = isProjectSettings && (cueBusy || projectSaveState.requestPending === true || (projectSaveState.phase === "pending" && !projectSaveState.unsaveable) || projectSaveState.phase === "saving");
 	const history = isProjectSettings ? projectHistory : globalHistory;
 	const navigation: SwipeNavigationActions = {
@@ -402,6 +401,7 @@ export type SettingsNavEntry = {
 	id: string;
 	label: string;
 	icon: AppIcon;
+	group?: string;
 	active: boolean;
 	disabled?: boolean;
 	onSelect: () => void;
@@ -518,21 +518,14 @@ export function SettingsPane() {
 		if (!page) setBrowserRequest(null);
 	}, [page]);
 	useSettingsRowFocus(scrollerRef, page?.active ?? null);
-	useEdgeFade(scrollerRef, "y", [page?.active]);
 	useTelemetrySurface(page?.active.telemetrySurface ?? "settings_general", Boolean(page));
 	if (!page) return null;
 	const layer = page.active;
 	return (
 		<SettingsBrowserLinkContext.Provider value={openSettingsBrowser}>
-		<div className="flex min-h-0 flex-1 flex-col" data-testid="settings-page">
-			<PageTopbar
-				lead={
-					<PageTopbarTitle as="h1">
-						{layer.title}
-						{layer.remoteHostId && <span className="ml-2 text-xs font-normal text-muted-foreground">· {labelForHost(layer.remoteHostId) ?? layer.remoteHostId}</span>}
-					</PageTopbarTitle>
-				}
-			/>
+		<div className="relative flex min-h-0 flex-1 flex-col" data-testid="settings-page">
+			{/* Invisible macOS window-drag strip at the top edge; no visible topbar chrome or border. */}
+			{dragStyle ? <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-8" style={dragStyle} /> : null}
 			{/* A covered project layer stays mounted so its draft survives recovery settings above it. */}
 			{page.layers.map((entry) => (
 				// `relative` makes the scroller the containing block for absolutely
@@ -541,11 +534,15 @@ export function SettingsPane() {
 				// the whole center panel away.
 				<div
 					aria-busy={!entry.isBodyReady}
-					className={cn("settings-thin-scrollbar edge-fade [--edge-fade-end-size:0px] relative min-h-0 flex-1 overflow-y-auto", entry !== layer && "hidden")}
+					className={cn("settings-thin-scrollbar relative min-h-0 flex-1 overflow-y-auto", entry !== layer && "hidden")}
 					key={entry.bodyKey}
 					ref={entry === layer ? scrollerRef : undefined}
 				>
-					<div className="settings-dialog-body mx-auto flex w-full max-w-6xl flex-col gap-4 px-6 pb-12 pt-6" data-telemetry-surface={entry.telemetrySurface}>
+					<div className="settings-dialog-body mx-auto flex w-full max-w-[66rem] flex-col gap-6 px-8 pb-16 pt-10" data-telemetry-surface={entry.telemetrySurface}>
+						<h1 className="px-0.5 text-[1.375rem] font-semibold leading-7 tracking-tight text-foreground">
+							{entry.title}
+							{entry.remoteHostId && <span className="ml-2 text-xs font-normal text-muted-foreground">· {labelForHost(entry.remoteHostId) ?? entry.remoteHostId}</span>}
+						</h1>
 						{entry.body()}
 					</div>
 				</div>

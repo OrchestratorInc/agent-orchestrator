@@ -458,6 +458,24 @@ describe("SettingsDialog", () => {
 		expect(screen.getByRole("button", { name: "Mobile" })).toHaveAttribute("data-active", "true");
 	});
 
+	it("exposes Appearance and Experimental as grouped settings tabs with inline search", async () => {
+		useUiStore.getState().openGlobalSettings("experimental");
+		renderSettingsDialog();
+
+		expect(await screen.findByTestId("global-settings-section")).toHaveTextContent("experimental");
+		const nav = screen.getByRole("navigation", { name: "Settings sections" });
+		expect(within(nav).getByRole("button", { name: "Appearance" })).toBeInTheDocument();
+		expect(within(nav).getByRole("button", { name: "Experimental" })).toHaveAttribute("data-active", "true");
+		expect(within(nav).getByText("Tools & devices")).toBeInTheDocument();
+		expect(within(nav).getByText("System")).toBeInTheDocument();
+
+		const search = screen.getByRole("searchbox", { name: "Search settings" });
+		await userEvent.type(search, "dark mode");
+		await userEvent.click(await screen.findByRole("button", { name: /Theme/ }));
+		expect(await screen.findByTestId("global-settings-section")).toHaveTextContent("appearance");
+		expect(search).toHaveValue("");
+	});
+
 	it("scrolls to and briefly highlights the setting a deep link names", async () => {
 		const original = Element.prototype.scrollIntoView;
 		const scrollIntoView = vi.fn();
