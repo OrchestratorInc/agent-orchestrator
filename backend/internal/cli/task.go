@@ -1187,14 +1187,20 @@ const reportSinceMargin = time.Minute
 
 // deliveredTurns maps each orchestrator turn to the reports the daemon
 // delivered into it. ok is false when the list does not say this for every
-// delivered report of workers (an older daemon, or reports delivered before
-// it recorded turns): then the turns' text is read instead.
+// delivered report of workers (an older daemon that does not record delivery
+// state or turns, or reports delivered before it recorded turns): then the
+// turns' text is read instead.
 func (l reportList) deliveredTurns(workers []string) (map[string][]workerReportLine, bool) {
 	if !l.read {
 		return nil, false
 	}
 	turns := map[string][]workerReportLine{}
 	for _, r := range l.rows {
+		if r.DeliveryState == "" && slices.Contains(workers, r.SessionID) {
+			// A worker's row without delivery state (an older daemon) does
+			// not say where its report went.
+			return nil, false
+		}
 		if r.DeliveryState != "acknowledged" {
 			continue
 		}
@@ -1362,14 +1368,14 @@ func classifyReportMessage(msg taskMessage, workers []string, confirmedDone map[
 }
 
 // deliveredReportTurn reads one orchestrator turn by the reports the daemon
-// delivered into it (or into turns batched into it): fromUs when it carries a
+// delivered into it (or into turns batched into it, or the turns it retries): fromUs when it carries a
 // report from one of workers, or a message one of them sent; foreign when it
 // also carries something else (another session's report, or a person's
 // message); done names workers whose done report it carries; reporting names
 // every session it carries a report from.
-func deliveredReportTurn(turnID string, batchedIn []string, msgs []taskMessage, workers []string, delivered map[string][]workerReportLine) (fromUs, foreign bool, done, reporting []string) {
+func deliveredReportTurn(turnID string, sources []string, msgs []taskMessage, workers []string, delivered map[string][]workerReportLine) (fromUs, foreign bool, done, reporting []string) {
 	lines := slices.Clone(delivered[turnID])
-	for _, id := range batchedIn {
+	for _, id := range sources {
 		lines = append(lines, delivered[id]...)
 	}
 	for _, line := range lines {
@@ -1446,6 +1452,11 @@ func (conv *taskConversation) workerFollowUps(turnID string, workers []string, c
 	// more work before that turn (an answer to its done report) is still on
 	// this task, so it is kept, and so is one whose turns cannot be read.
 	finished := map[string]bool{}
+	// sources: the turns whose delivered reports a turn carries: those
+	// batched into it and, for a retry, the turns it copies. The daemon
+	// records a report against the turn it went into, so a retry carries the
+	// same reports with none recorded against its own id.
+	sources := map[string][]string{}
 	var order []string
 	for _, turn := range conv.Turns[start+1:] {
 		if batched[turn.ID] {
@@ -1464,8 +1475,12 @@ func (conv *taskConversation) workerFollowUps(turnID string, workers []string, c
 			}
 		}
 		var reporting []string
+		sources[turn.ID] = slices.Clone(hostedTurns[turn.ID])
+		if turn.RetryOfTurnID != "" {
+			sources[turn.ID] = append(append(sources[turn.ID], turn.RetryOfTurnID), sources[turn.RetryOfTurnID]...)
+		}
 		if delivered != nil {
-			fromUs, other, d, r := deliveredReportTurn(turn.ID, hostedTurns[turn.ID], msgs, eligible, delivered)
+			fromUs, other, d, r := deliveredReportTurn(turn.ID, sources[turn.ID], msgs, eligible, delivered)
 			ours, foreign = ours || fromUs, foreign || other
 			done = append(done, d...)
 			reporting = r
@@ -1953,7 +1968,11 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) (obs taskOb
 	// A turn that ended while work it put in the background still runs is not
 	// done yet: that work's result is still to come.
 	if id.untilDone && conv != nil && res.Status == taskStatusDone {
-		if task, ok := c.liveBackgroundTask(ctx, id.session); ok {
+		switch task, ok, err := c.liveBackgroundTask(ctx, id.session); {
+		case err != nil:
+			res.Status = taskStatusRunning
+			res.Reason = fmt.Sprintf("the agent finished its turn, but its background tasks could not be read (%s), so it may still have work running", err)
+		case ok:
 			res.Status = taskStatusRunning
 			res.Reason = fmt.Sprintf("the agent finished its turn, but its background task %s is still running", task)
 		}
@@ -2112,18 +2131,18 @@ func (c *commandContext) readTaskWorkers(ctx context.Context, workers, current [
 	for _, worker := range workers {
 		obs := c.observeTask(ctx, taskID{session: worker, latest: true, untilDone: untilDone})
 		w := obs.result
-		report := taskWorkerReport{SessionID: worker, Status: w.Status, Reason: w.Reason, Reply: w.reply, replyCommand: w.replyCommand, turnSince: w.turnSince}
+		wr := taskWorkerReport{SessionID: worker, Status: w.Status, Reason: w.Reason, Reply: w.reply, replyCommand: w.replyCommand, turnSince: w.turnSince}
 		if obs.readFailed {
-			report.Status, report.Reason = taskStatusRunning, "could not be read: "+w.Reason
+			wr.Status, wr.Reason = taskStatusRunning, "could not be read: "+w.Reason
 		} else if w.Status == taskStatusFailed && !slices.Contains(current, worker) {
-			report.Reason += " (superseded by a retry)"
+			wr.Reason += " (superseded by a retry)"
 		}
-		pass.reports = append(pass.reports, report)
+		pass.reports = append(pass.reports, wr)
 		if obs.readFailed && obs.missing && !slices.Contains(current, worker) {
 			// Deleted, and its attempt was superseded by a retry: like a
 			// failed worker of that attempt, it no longer counts.
-			report.Status, report.Reason = taskStatusFailed, "deleted: "+w.Reason+" (superseded by a retry)"
-			pass.reports[len(pass.reports)-1] = report
+			wr.Status, wr.Reason = taskStatusFailed, "deleted: "+w.Reason+" (superseded by a retry)"
+			pass.reports[len(pass.reports)-1] = wr
 			continue
 		}
 		if obs.readFailed {
@@ -3012,10 +3031,12 @@ type taskBackgroundTasks struct {
 // liveBackgroundTask names a background task the session's agent started that
 // is still running or paused. A daemon that cannot say (an older one, or a
 // provider that reports none) reads as having none.
-func (c *commandContext) liveBackgroundTask(ctx context.Context, session string) (string, bool) {
+func (c *commandContext) liveBackgroundTask(ctx context.Context, session string) (string, bool, error) {
 	var got taskBackgroundTasks
 	if err := c.getJSON(ctx, "sessions/"+url.PathEscape(session)+"/background-tasks", &got); err != nil {
-		return "", false
+		// A route an older daemon lacks means no background tasks; a
+		// passing failure says nothing, so the caller keeps waiting.
+		return "", false, transientOnly(err)
 	}
 	for _, t := range got.Tasks {
 		if t.State != "running" && t.State != "paused" {
@@ -3028,7 +3049,7 @@ func (c *commandContext) liveBackgroundTask(ctx context.Context, session string)
 		if name == "" {
 			name = t.ID
 		}
-		return strconv.Quote(name), true
+		return strconv.Quote(name), true, nil
 	}
-	return "", false
+	return "", false, nil
 }

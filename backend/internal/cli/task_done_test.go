@@ -2229,3 +2229,93 @@ func TestConversationChainStartFollowsRetries(t *testing.T) {
 		t.Fatalf("chainStart(loop) = %v", got)
 	}
 }
+
+// A background-task read that fails for a passing reason says nothing about
+// the agent's background work, so the wait keeps going instead of taking the
+// finished turn as done; an older daemon without the route (404) reads as
+// having none.
+func TestTaskWaitUntilDoneKeepsWaitingWhenBackgroundTasksCannotBeRead(t *testing.T) {
+	done := `{"turns":[{"id":"t1","state":"completed"}],"messages":[
+		{"id":"m1","turnId":"t1","sequence":1,"role":"user","text":"run the suite"},
+		{"id":"m2","turnId":"t1","sequence":2,"role":"assistant","text":"Started the suite in the background."}]}`
+	d := newTaskDaemon(t)
+	deps := fakeClockDeps()
+	start := deps.Now()
+	d.set("GET /api/v1/sessions/repo-1", 200, chatSession("repo-1", "idle"))
+	d.set("GET /api/v1/sessions/repo-1/conversation", 200, done)
+	d.setFunc("GET /api/v1/sessions/repo-1/background-tasks", func() (int, string) {
+		if deps.Now().Sub(start) < 30*time.Second {
+			return 503, `{"error":"unavailable","code":"UNAVAILABLE","message":"try again"}`
+		}
+		return 200, `{"sessionId":"repo-1","availability":"ready","tasks":[]}`
+	})
+	out, _, err := executeCLI(t, deps, "task", "wait", "repo-1", "--until", "done", "--timeout", "3m", "--json")
+	if got := ExitCode(err); got != 0 || decodeTaskDoneResult(t, out)["status"] != "done" {
+		t.Fatalf("exit = %d (%v)\n%s", got, err, out)
+	}
+	if waited := deps.Now().Sub(start); waited < 30*time.Second {
+		t.Fatalf("returned after %s, while the background tasks could not be read", waited)
+	}
+
+	// Still unreadable at the deadline: the wait times out as running.
+	d.set("GET /api/v1/sessions/repo-1/background-tasks", 503, `{"error":"unavailable","code":"UNAVAILABLE","message":"try again"}`)
+	out, _, err = executeCLI(t, fakeClockDeps(), "task", "wait", "repo-1", "--until", "done", "--timeout", "1m", "--json")
+	if res := decodeTaskDoneResult(t, out); ExitCode(err) != 4 || res["status"] != "running" || !strings.Contains(res["reason"].(string), "background tasks could not be read") {
+		t.Fatalf("unreadable: exit = %d, result = %v", ExitCode(err), res)
+	}
+
+	// An older daemon without the route has no background tasks to wait for.
+	d.set("GET /api/v1/sessions/repo-1/background-tasks", 404, `{"error":"not found","code":"NOT_FOUND","message":"no route"}`)
+	deps = fakeClockDeps()
+	start = deps.Now()
+	out, _, err = executeCLI(t, deps, "task", "wait", "repo-1", "--until", "done", "--json")
+	if ExitCode(err) != 0 || decodeTaskDoneResult(t, out)["status"] != "done" || deps.Now().Sub(start) != 0 {
+		t.Fatalf("404: exit = %d after %s\n%s", ExitCode(err), deps.Now().Sub(start), out)
+	}
+}
+
+// A worker's report row without delivery state (an older daemon) does not say
+// which turn the report went into, so the turns' report headers decide: the
+// report turn's answer is the task's reply, not the delegation reply.
+func TestTaskWaitUntilDoneReadsHeadersWhenAReportHasNoDeliveryState(t *testing.T) {
+	d := newTaskDaemon(t)
+	d.set("GET /api/v1/sessions/repo-orchestrator", 200, orchestratorSession("waiting_input"))
+	d.set("GET /api/v1/sessions/w1", 200, chatSession("w1", "waiting_input"))
+	d.set("GET /api/v1/sessions/w1/conversation", 200, `{"turns":[{"id":"x1","state":"completed","requestedAt":"2026-11-29T23:59:00Z"}]}`)
+	d.set("GET /api/v1/reports", 200, `{"reports":[{"id":"r1","sessionId":"w1","projectId":"repo","state":"done","createdAt":"2026-11-30T00:00:00Z","repeatCount":1}]}`)
+	d.set("GET /api/v1/sessions/repo-orchestrator/conversation", 200, `{"turns":[{"id":"t2","state":"completed","requestedAt":"2026-11-29T23:58:00Z"},{"id":"t3","state":"completed"}],"messages":[
+		{"id":"m2","turnId":"t2","sequence":2,"role":"assistant","origin":"provider","text":"Started w1."},
+		{"id":"m3","turnId":"t3","sequence":3,"role":"user","origin":"automation","text":"Reports since your previous turn:\n\n[done] [w](ao://sessions/repo/w1)\ncalc fixed"},
+		{"id":"m4","turnId":"t3","sequence":4,"role":"assistant","origin":"provider","text":"FINAL: done."}],"activities":[`+spawnAct("a0", "t2", "w1")+`]}`)
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-orchestrator:t2", "--until", "done", "--json")
+	if res := decodeTaskDoneResult(t, out); err != nil || res["status"] != "done" || res["reply"] != "FINAL: done." {
+		t.Fatalf("exit %d, result = %v", ExitCode(err), res)
+	}
+}
+
+// A retry of a report turn carries the same reports, recorded by the daemon
+// against the turn it retries: it is the task's, and a worker it starts is
+// followed. The reports read as delivered into the failed turn t3; its retry
+// t4 starts w2, which is still working.
+func TestTaskWaitUntilDoneFollowsWorkersARetriedReportTurnStarts(t *testing.T) {
+	d := newTaskDaemon(t)
+	d.set("GET /api/v1/sessions/repo-orchestrator", 200, orchestratorSession("waiting_input"))
+	d.set("GET /api/v1/sessions/w1", 200, chatSession("w1", "waiting_input"))
+	d.set("GET /api/v1/sessions/w1/conversation", 200, `{"turns":[{"id":"x1","state":"completed","requestedAt":"2026-11-29T23:59:00Z"}]}`)
+	d.set("GET /api/v1/sessions/w2", 200, chatSession("w2", "active"))
+	d.set("GET /api/v1/sessions/w2/conversation", 200, `{"turns":[{"id":"y1","state":"running","requestedAt":"2026-11-30T00:02:00Z","startedAt":"2026-11-30T00:02:00Z"}]}`)
+	d.set("GET /api/v1/reports", 200, `{"reports":[{"id":"r1","sessionId":"w1","projectId":"repo","state":"done","deliveryState":"acknowledged","deliveredTurnId":"t3","createdAt":"2026-11-30T00:00:00Z","repeatCount":1}]}`)
+	d.set("GET /api/v1/sessions/repo-orchestrator/conversation", 200, `{"turns":[
+		{"id":"t2","state":"completed","requestedAt":"2026-11-29T23:58:00Z"},
+		{"id":"t3","state":"failed","requestedAt":"2026-11-30T00:01:00Z"},
+		{"id":"t4","state":"completed","requestedAt":"2026-11-30T00:01:30Z","startedAt":"2026-11-30T00:01:30Z","retryOfTurnId":"t3"}],"messages":[
+		{"id":"m2","turnId":"t2","sequence":2,"role":"assistant","origin":"provider","text":"Started w1."},
+		{"id":"m3","turnId":"t3","sequence":3,"role":"user","origin":"automation","text":"(reports)"},
+		{"id":"m4","turnId":"t4","sequence":4,"role":"user","origin":"automation","text":"(reports)"},
+		{"id":"m5","turnId":"t4","sequence":5,"role":"assistant","origin":"provider","text":"Started w2 for the docs."}],"activities":[`+spawnAct("a0", "t2", "w1")+`,`+spawnAct("a1", "t4", "w2")+`]}`)
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-orchestrator:t2", "--until", "done", "--timeout", "1m", "--json")
+	res := decodeTaskDoneResult(t, out)
+	if ExitCode(err) != 4 || res["status"] != "running" || !strings.Contains(res["reason"].(string), "w2") {
+		t.Fatalf("exit %d, result = %v", ExitCode(err), res)
+	}
+}
