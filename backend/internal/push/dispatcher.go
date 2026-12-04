@@ -13,6 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/approvalnotify"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
+	"github.com/aoagents/agent-orchestrator/backend/internal/notifytelemetry"
 )
 
 // Subscriber is the notification fan-out source the dispatcher listens on,
@@ -75,6 +76,9 @@ type Dispatcher struct {
 	hostID  string
 	log     *slog.Logger
 	clock   func() time.Time
+	// telemetry emits ao.notifications.sent (channel mobile_push) and holds
+	// out pushes for a held-out install. Nil sends and holds out nothing.
+	telemetry *notifytelemetry.Recorder
 
 	mu      sync.Mutex
 	pending []sentTicket // accepted tickets awaiting a delivery receipt
@@ -87,6 +91,9 @@ func NewDispatcher(sub Subscriber, devices DeviceStore, sender Sender, hostID st
 	}
 	return &Dispatcher{sub: sub, devices: devices, sender: sender, hostID: hostID, log: log, clock: time.Now}
 }
+
+// SetTelemetry sets the ao.notifications.sent recorder. Call before Run.
+func (d *Dispatcher) SetTelemetry(t *notifytelemetry.Recorder) { d.telemetry = t }
 
 // Run subscribes and dispatches until ctx is cancelled. It blocks, so callers run
 // it in a goroutine. A periodic receipt sweep runs on the same goroutine (no
@@ -142,7 +149,14 @@ func (d *Dispatcher) dispatch(ctx context.Context, rec domain.NotificationRecord
 	if len(messages) == 0 {
 		return
 	}
+	if d.telemetry.HeldOut(rec.Type) {
+		d.telemetry.Sent(ctx, rec, notifytelemetry.ChannelMobilePush, true)
+		return
+	}
 	tickets, err := d.sender.Send(ctx, messages)
+	if len(tickets) > 0 {
+		d.telemetry.Sent(ctx, rec, notifytelemetry.ChannelMobilePush, false)
+	}
 	if err != nil {
 		d.log.Warn("push send failed", "err", err, "notification", rec.ID, "devices", len(messages))
 	}

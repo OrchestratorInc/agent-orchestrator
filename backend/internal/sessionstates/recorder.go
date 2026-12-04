@@ -59,6 +59,30 @@ var QuitMethods = map[string]struct{}{
 	"tray_quit_completely": {}, "update_restart": {}, "os_shutdown": {}, "other": {},
 }
 
+// CountKeys are the live-session count properties on the snapshot and the
+// daily heartbeats.
+func CountKeys() []string {
+	keys := []string{"workers_live", "orchestrators_live", "oldest_needs_input_age_ms"}
+	for _, s := range Statuses {
+		if s != domain.StatusTerminated {
+			keys = append(keys, "sessions_"+string(s))
+		}
+	}
+	return keys
+}
+
+// RollupKeys are the ao.sessions.state_rollup properties.
+func RollupKeys() []string {
+	keys := []string{
+		"trigger", "quit_method", "window_start", "window_ms", "transitions_total", "sessions_seen",
+		"worker_transitions", "orchestrator_transitions", "worker_sessions_seen", "orchestrator_sessions_seen",
+	}
+	for _, s := range Statuses {
+		keys = append(keys, string(s)+"_entered", string(s)+"_ms")
+	}
+	return keys
+}
+
 func knownStatus(status domain.SessionStatus) bool {
 	for _, s := range Statuses {
 		if s == status {
