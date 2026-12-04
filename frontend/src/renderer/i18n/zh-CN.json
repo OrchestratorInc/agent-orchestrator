@@ -233,6 +233,8 @@
 	"chat.annotation.position": "{{current}} / {{total}}",
 	"chat.annotation.previous": "上一条批注",
 	"chat.annotation.next": "下一条批注",
+	"chat.annotation.showMore_one": "再显示 {{count}} 个",
+	"chat.annotation.showMore_other": "再显示 {{count}} 个",
 	"chat.removeAnnotation": "Remove annotation {{count}}",
 	"chat.startup.queuePlaceholder": "{{agent}} 准备期间可先排队发送消息",
 	"chat.accountSwitching": "正在切换账号…",

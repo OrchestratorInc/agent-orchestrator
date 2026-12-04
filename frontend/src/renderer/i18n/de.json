@@ -233,6 +233,8 @@
 	"chat.annotation.position": "{{current}} von {{total}}",
 	"chat.annotation.previous": "Vorherige Anmerkung",
 	"chat.annotation.next": "Nächste Anmerkung",
+	"chat.annotation.showMore_one": "{{count}} weiteren anzeigen",
+	"chat.annotation.showMore_other": "{{count}} weitere anzeigen",
 	"chat.removeAnnotation": "Remove annotation {{count}}",
 	"chat.startup.queuePlaceholder": "Folgenachricht einreihen, während {{agent}} startet",
 	"chat.accountSwitching": "Konto wird gewechselt…",

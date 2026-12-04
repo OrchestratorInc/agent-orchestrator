@@ -233,6 +233,8 @@
 	"chat.annotation.position": "{{current}} / {{total}}",
 	"chat.annotation.previous": "前の注釈",
 	"chat.annotation.next": "次の注釈",
+	"chat.annotation.showMore_one": "さらに {{count}} 件表示",
+	"chat.annotation.showMore_other": "さらに {{count}} 件表示",
 	"chat.removeAnnotation": "Remove annotation {{count}}",
 	"chat.startup.queuePlaceholder": "{{agent}} の準備中にメッセージを追加できます",
 	"chat.accountSwitching": "アカウントを切り替え中…",

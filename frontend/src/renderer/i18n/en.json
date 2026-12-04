@@ -233,6 +233,8 @@
 	"chat.annotation.position": "{{current}} of {{total}}",
 	"chat.annotation.previous": "Previous annotation",
 	"chat.annotation.next": "Next annotation",
+	"chat.annotation.showMore_one": "Show {{count}} more",
+	"chat.annotation.showMore_other": "Show {{count}} more",
 	"chat.removeAnnotation": "Remove annotation {{count}}",
 	"chat.startup.queuePlaceholder": "Queue a follow-up while {{agent}} gets ready",
 	"chat.accountSwitching": "Switching account…",
