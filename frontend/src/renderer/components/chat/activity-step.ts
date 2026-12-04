@@ -182,7 +182,11 @@ function withoutUnexpandedTarget(step: CommandStep, command: string): CommandSte
 	if (inline !== undefined && !expandsInShell(command)) return withoutUnexpandedTarget(step, inline);
 	const blank = namedCommandStep(command.replace(SHELL_TOKENS, (word) => (OPERATORS.has(word) || !expandsInShell(word) ? word : '""')));
 	// The same kind of step, now naming nothing the shell had yet to expand.
-	if (blank.icon === step.icon && !isUnexpanded(blank.target, command)) return blank.target ? blank : untargeted(blank);
+	if (blank.icon === step.icon && !isUnexpanded(blank.target, command)) {
+		// `cp "$a" "$b"` leaves " → " and `rm "$a" b.txt` ", b.txt": a target with an empty side names nothing whole.
+		const whole = (text: string | undefined) => !text || text.split(/ → |, /).every((part) => part.trim() !== "");
+		return blank.target && whole(blank.target) && whole(blank.targetTitle) ? blank : untargeted(blank);
+	}
 	return untargeted(step);
 }
 

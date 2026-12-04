@@ -332,6 +332,11 @@ describe("Orchestrator CLI", () => {
 		expect(done("ls $DIR")).toBe("Listed files");
 		expect(done("git diff $BASE..HEAD")).toBe("Viewed changes");
 		expect(describeCommandStep("git diff $BASE..HEAD").targetTitle).toBeUndefined();
+		// A blanked operand leaves no half-named target behind.
+		expect(done('cp "$SRC" "$DEST"')).toBe("Copied");
+		expect(describeCommandStep('cp "$SRC" "$DEST"').targetTitle).toBeUndefined();
+		expect(done('mv "$a" "$b"')).toBe("Moved");
+		expect(done('rm "$a" b.txt')).toBe("Deleted 2 items");
 		// Inside a `bash -c` script the script is what gets named again.
 		expect(done("bash -lc 'grep \"$PATTERN\" src'")).toBe("Searched files");
 		expect(done("bash -lc \"grep '\\$x' src\"")).toBe("Searched for $x");
