@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/prpreview"
@@ -45,6 +46,7 @@ func (c *PRPreviewController) preview(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if errors.Is(err, prpreview.ErrFetchFailed) {
+			envelope.CaptureError(r, apierr.Internal("PR_PREVIEW_FETCH_FAILED", "Pull request preview read failed"))
 			envelope.WriteAPIError(w, r, http.StatusBadGateway, "bad_gateway", "PR_PREVIEW_FETCH_FAILED", "The pull request could not be read", nil)
 			return
 		}

@@ -612,6 +612,26 @@ describe("telemetry sanitizers", () => {
 		);
 	});
 
+	it("keeps the event's Date timestamp while still redacting nested paths and local urls", () => {
+		const timestamp = new Date("2026-11-25T09:00:00.000Z");
+		const event = sanitizePostHogEvent({
+			event: "$identify",
+			timestamp,
+			properties: {
+				$current_url: "app://renderer/index.html#/projects/private",
+				nested: { path: "open /Users/alice/private/plan.md", urls: ["http://localhost:3037/api?token=secret"] },
+			},
+		});
+		expect(event.timestamp).toBe(timestamp);
+		expect(JSON.parse(JSON.stringify(event)).timestamp).toBe("2026-11-25T09:00:00.000Z");
+		const props = event.properties as Record<string, unknown>;
+		expect(props.$current_url).toBe("[redacted-local-url]");
+		expect(props.nested).toEqual({ path: "open [redacted-local-path]", urls: ["[redacted-local-url]"] });
+		// Other class instances are still rebuilt from their own values, so a URL
+		// object never reaches the wire through its toJSON href.
+		expect(JSON.stringify(sanitizePostHogEvent({ properties: { link: new URL("file:///Users/alice/x") } }))).not.toContain("alice");
+	});
+
 	it("redacts replay request names before they leave the renderer", () => {
 		expect(sanitizeReplayRequestName("file:///Users/alice/private/index.html?token=secret")).toBe(
 			"[redacted-local-url]",
@@ -674,6 +694,18 @@ describe("telemetry sanitizers", () => {
 			.toEqual({ reason: "unsupported", is_republish: false });
 		expect(await sanitizeRendererProperties("ao.artifacts.link_copied", { ...leaks, surface: "menu" })).toEqual({ surface: "menu" });
 		expect(await sanitizeRendererProperties("ao.artifacts.unpublished", leaks)).toEqual({});
+	});
+
+	it("keeps only enums, a flag and a count on Recently opened", async () => {
+		const leaks = { link_id: "roadmap", name: "roadmap.md", url: "https://orchestrator.inc/artifact/roadmap", content_url: "https://x.test/?vt=token", title: "Q3 plan" };
+		expect(await sanitizeRendererProperties("ao.artifacts.recent_recorded", { ...leaks, source: "link", access: "restricted", evicted: true }))
+			.toEqual({ source: "link", access: "restricted", evicted: true });
+		expect(await sanitizeRendererProperties("ao.artifacts.recent_recorded", { source: "browser", access: "public", evicted: "yes" })).toEqual({});
+		expect(await sanitizeRendererProperties("ao.artifacts.recent_opened", { ...leaks, owner: "shared" })).toEqual({ owner: "shared" });
+		expect(await sanitizeRendererProperties("ao.artifacts.recent_opened", { owner: "alice" })).toEqual({});
+		expect(await sanitizeRendererProperties("ao.artifacts.recent_open_failed", { ...leaks, reason: "not_found", message: "gone" })).toEqual({ reason: "not_found" });
+		expect(await sanitizeRendererProperties("ao.artifacts.recent_removed", { ...leaks, action: "clear", count: 7 })).toEqual({ action: "clear", count: 7 });
+		expect(await sanitizeRendererProperties("ao.artifacts.recent_removed", { action: "delete", count: 1.5 })).toEqual({});
 	});
 
 	it("drops artifact funnel values outside their vocabulary, and properties on events they do not belong to", async () => {
@@ -757,8 +789,8 @@ describe("telemetry sanitizers", () => {
 
 	it("keeps only known action and view values on topbar clicks", async () => {
 		expect(
-			await sanitizeRendererProperties("ao.renderer.topbar_action_clicked", { action: "run_cue", view: "worker" }),
-		).toEqual({ action: "run_cue", view: "worker" });
+			await sanitizeRendererProperties("ao.renderer.topbar_action_clicked", { action: "open_orchestrator", view: "worker" }),
+		).toEqual({ action: "open_orchestrator", view: "worker" });
 		expect(
 			await sanitizeRendererProperties("ao.renderer.topbar_action_clicked", { action: "/Users/me/repo", view: "settings", extra: 1 }),
 		).toEqual({});
@@ -832,6 +864,9 @@ describe("telemetry sanitizers", () => {
 			message: "spawn /Users/alice/ao failed",
 		});
 		expect(props).toEqual({ daemon_state: "error", code: "spawn_failed", exit_code: 1, signal: "SIGKILL" });
+		expect(await sanitizeRendererProperties("ao.daemon.failed", { code: "exited", exit_reason: "store_open_failed" })).toEqual({ code: "exited", exit_reason: "store_open_failed" });
+		expect(await sanitizeRendererProperties("ao.daemon.failed", { code: "exited", exit_code: 3221225477, exit_reason: "crashed" })).toEqual({ code: "exited", exit_code: 3221225477, exit_reason: "crashed" });
+		expect(await sanitizeRendererProperties("ao.daemon.failed", { code: "exited", exit_reason: "open store: /Users/alice/.ao/ao.db" })).toEqual({ code: "exited" });
 	});
 
 	it("whitelists normalized api_error fields", async () => {
@@ -909,6 +944,9 @@ describe("daily active heartbeat", () => {
 		expect(versionChannelFrom("0.12.0-NIGHTLY.1")).toBe("nightly");
 		// A pinned feature build is not nightly, and an absent version is unknown.
 		expect(versionChannelFrom("0.11.3-feature.42")).toBe("stable");
+		// A release candidate reports as stable; only its version differs.
+		expect(versionChannelFrom("0.15.8-rc.1")).toBe("stable");
+		expect(versionChannelFrom("0.15.8-rc.12")).toBe("stable");
 		expect(versionChannelFrom("")).toBe("unknown");
 		expect(versionChannelFrom("unknown")).toBe("unknown");
 	});

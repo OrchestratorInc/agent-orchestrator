@@ -1,26 +1,16 @@
+import { cloudLifecycleStage, cloudStartFailed, cloudStartupProblem, type CloudLifecycleStage } from "../../../shared/cloud/session-lifecycle";
 import type { CloudSession } from "./types";
 
-/**
- * Where a cloud session's sandbox is, translated from the control plane's
- * provider-neutral desired/observed states (the desktop's cloudLifecycleStage,
- * frontend/src/renderer/lib/cloud-lifecycle.ts). The backend stays
- * authoritative; this only names the facts for a person.
- */
-export type CloudLifecycleStage = "paused" | "resuming" | "provisioning" | "starting" | "restoring" | "connected" | "archived";
-
-export function cloudLifecycleStage(session: CloudSession): CloudLifecycleStage | undefined {
-	if (session.isTerminated) return "archived";
-	const desired = session.desiredState;
-	const observed = session.observedState;
-	if (desired === "paused" && observed === "stopped") return "paused";
-	if (desired === "running" && (observed === "stopped" || observed === "restoring")) return "resuming";
-	if (observed === "requested" || observed === "provisioning") return "provisioning";
-	if (observed === "bootstrapping") return session.runtimeConnected ? "restoring" : "starting";
-	// "failed" is transient: the reconciler retries the worker install.
-	if (desired === "running" && observed === "failed") return session.runtimeConnected ? "restoring" : "starting";
-	if (observed === "running") return session.runtimeConnected ? "connected" : "restoring";
-	return session.runtimeConnected ? "connected" : undefined;
-}
+// Where a cloud session's sandbox is and what went wrong while it started come
+// from the model the desktop shares (packages/shared/cloud/session-lifecycle,
+// read from contracts/cloud/openapi.yaml). This file only words them for the phone.
+export {
+	cloudLifecycleStage,
+	cloudStartFailed,
+	cloudStartupProblem,
+	type CloudLifecycleStage,
+	type CloudStartupProblem,
+} from "../../../shared/cloud/session-lifecycle";
 
 export function cloudStageLabel(stage: CloudLifecycleStage | undefined): string | undefined {
 	switch (stage) {
@@ -54,30 +44,6 @@ export function cloudChatStageTitle(
 	return cloudStageLabel(stage);
 }
 
-/** Startup errors the worker reports after checking in; the agent won't start until a retry. */
-const WORKSPACE_STARTUP_ERRORS = new Set([
-	"repository_checkout_failed",
-	"working_directory_unusable",
-	"working_directory_occupied",
-	"project_setup_failed",
-	"agent_start_failed",
-]);
-
-export type CloudStartupProblem =
-	| { phase: "failed"; message: string; detail?: string }
-	| { phase: "retrying"; message: string };
-
-/** A start that failed (retry is offered) or is being retried (the note shows). */
-export function cloudStartupProblem(session: CloudSession): CloudStartupProblem | undefined {
-	if (session.isTerminated) return undefined;
-	const error = session.startupError;
-	const message = error?.message?.trim();
-	if (error && message && WORKSPACE_STARTUP_ERRORS.has(error.code)) return { phase: "failed", message, detail: error.detail?.trim() || undefined };
-	if (session.runtimeConnected || !message) return undefined;
-	const runtime = session.runtimeState || session.observedState;
-	return runtime === "terminated" ? { phase: "failed", message, detail: error?.detail?.trim() || undefined } : { phase: "retrying", message };
-}
-
 /** A sandbox paused on purpose: opening it wakes it. */
 export function isCloudPaused(session: CloudSession): boolean {
 	return cloudLifecycleStage(session) === "paused";
@@ -92,8 +58,7 @@ export type CloudStatusTone = "working" | "attention" | "done" | "idle" | "faile
  */
 export function cloudSessionStatus(session: CloudSession): { label: string; tone: CloudStatusTone } {
 	if (session.isTerminated) return { label: session.status === "merged" ? "Merged" : "Archived", tone: "done" };
-	const problem = cloudStartupProblem(session);
-	if (problem?.phase === "failed") return { label: "Failed to start", tone: "failed" };
+	if (cloudStartFailed(cloudStartupProblem(session))) return { label: "Failed to start", tone: "failed" };
 	const stage = cloudLifecycleStage(session);
 	if (stage && stage !== "connected") {
 		const label = cloudStageLabel(stage) ?? "Starting";
