@@ -3,6 +3,7 @@ package daemon
 import (
 	"bytes"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -35,6 +36,63 @@ func TestNewLoggerPersistsToDataDir(t *testing.T) {
 	// Before the data-dir lock, a predecessor may still rotate daemon.log.
 	if strings.Contains(got, "waiting for another AO process") {
 		t.Fatalf("daemon.log = %q, want nothing logged before the file was opened", got)
+	}
+}
+
+// The daemon logged at DEBUG with no way to turn it down, filling daemon.log and
+// the desktop log it is forwarded to (#9621). INFO is the default; AO_LOG_LEVEL
+// opts back into DEBUG.
+func TestNewLoggerLevelFollowsEnv(t *testing.T) {
+	for _, tc := range []struct {
+		env       string
+		wantDebug bool
+		wantWarn  bool
+	}{
+		{env: "", wantDebug: false},
+		{env: "debug", wantDebug: true},
+		{env: "DEBUG", wantDebug: true},
+		{env: "info", wantDebug: false},
+		{env: "verbose", wantDebug: false, wantWarn: true},
+	} {
+		t.Run("AO_LOG_LEVEL="+tc.env, func(t *testing.T) {
+			t.Setenv(daemonLogLevelEnv, tc.env)
+			dataDir := t.TempDir()
+			log, openFile := newDaemonLogger()
+			openFile(dataDir)
+			log.Debug("worktree scan tick")
+			log.Info("daemon listening")
+
+			got := readLog(t, filepath.Join(dataDir, daemonLogName))
+			if !strings.Contains(got, "daemon listening") {
+				t.Fatalf("daemon.log = %q, want the INFO record", got)
+			}
+			if strings.Contains(got, "invalid AO_LOG_LEVEL") != tc.wantWarn {
+				t.Fatalf("daemon.log = %q, want invalid-level warning logged = %v", got, tc.wantWarn)
+			}
+			if strings.Contains(got, "worktree scan tick") != tc.wantDebug {
+				t.Fatalf("daemon.log = %q, want DEBUG record logged = %v", got, tc.wantDebug)
+			}
+		})
+	}
+}
+
+func TestDaemonLogLevel(t *testing.T) {
+	for _, tc := range []struct {
+		raw     string
+		want    slog.Level
+		wantErr bool
+	}{
+		{raw: "", want: slog.LevelInfo},
+		{raw: "  ", want: slog.LevelInfo},
+		{raw: "debug", want: slog.LevelDebug},
+		{raw: " Warn ", want: slog.LevelWarn},
+		{raw: "ERROR", want: slog.LevelError},
+		{raw: "verbose", want: slog.LevelInfo, wantErr: true},
+	} {
+		got, err := daemonLogLevel(tc.raw)
+		if got != tc.want || (err != nil) != tc.wantErr {
+			t.Errorf("daemonLogLevel(%q) = %v, %v; want %v, error %v", tc.raw, got, err, tc.want, tc.wantErr)
+		}
 	}
 }
 

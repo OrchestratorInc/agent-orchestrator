@@ -2110,11 +2110,20 @@ func usagePipelineWatchRoots(roots usagesvc.SourceRoots) []string {
 // supervisors can capture it separately from any structured stdout protocol
 // added later, and, from when openFile is called, to $AO_DATA_DIR/daemon.log so
 // the log outlives the process that read it. Run opens the file only after it
-// holds the data-dir lock (see deferredLogFile).
+// holds the data-dir lock (see deferredLogFile). It logs at INFO unless
+// AO_LOG_LEVEL says otherwise (#9621).
 func newDaemonLogger() (*slog.Logger, func(dataDir string)) {
 	file := &deferredLogFile{}
-	log := slog.New(slog.NewTextHandler(teeLogWriter{stderr: os.Stderr, file: file}, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	rawLevel := os.Getenv(daemonLogLevelEnv)
+	level, levelErr := daemonLogLevel(rawLevel)
+	log := slog.New(slog.NewTextHandler(teeLogWriter{stderr: os.Stderr, file: file}, &slog.HandlerOptions{Level: level}))
 	return log, func(dataDir string) {
+		// Warn once the file is open so the bad value shows up in daemon.log too.
+		defer func() {
+			if levelErr != nil {
+				log.Warn("invalid "+daemonLogLevelEnv+"; logging at INFO", "value", rawLevel, "error", levelErr)
+			}
+		}()
 		rotating, err := openRotatingLogFile(filepath.Join(dataDir, daemonLogName), maxDaemonLogBytes)
 		if err != nil {
 			log.Warn("daemon log file unavailable; logging to stderr only", "error", err)
@@ -2122,6 +2131,23 @@ func newDaemonLogger() (*slog.Logger, func(dataDir string)) {
 		}
 		file.attach(rotating)
 	}
+}
+
+// daemonLogLevelEnv names the variable that sets the daemon's log level.
+const daemonLogLevelEnv = "AO_LOG_LEVEL"
+
+// daemonLogLevel parses an AO_LOG_LEVEL value: debug, info, warn or error, in
+// any case. Empty means INFO; an invalid value also returns INFO, with the error.
+func daemonLogLevel(raw string) (slog.Level, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return slog.LevelInfo, nil
+	}
+	var level slog.Level
+	if err := level.UnmarshalText([]byte(raw)); err != nil {
+		return slog.LevelInfo, err
+	}
+	return level, nil
 }
 
 // dataDirTakeoverWait covers the capped shutdown stages plus one ordinary
