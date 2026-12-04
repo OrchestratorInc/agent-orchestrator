@@ -168,7 +168,7 @@ func TestOpenCodeV2SubmitsJSONWithShellSafeEscapes(t *testing.T) {
 			t.Errorf("rules missing %q:\n%s", want, rules)
 		}
 	}
-	for _, want := range []string{`"endpoint":"repos/{owner}/{repo}/pulls/{number}/reviews"`, "one JSON string in double quotes", "Do not use base64."} {
+	for _, want := range []string{`"endpoint":"repos/{owner}/{repo}/pulls/{number}/reviews"`, "one JSON string in double quotes", `each newline inside a string as \n and each tab as \t`, "Do not use base64."} {
 		if !strings.Contains(rules, want) {
 			t.Errorf("rules missing %q:\n%s", want, rules)
 		}

@@ -109,10 +109,10 @@ func TestReviewSubmitReadsBodyJSONFromStdin(t *testing.T) {
 	srv, capture := reviewServer(t, http.StatusOK, `{"review":{"id":"run-1","verdict":"changes_requested"}}`)
 	writeRunFileFor(t, cfg, srv)
 
-	want := "## Review\nUse $x | y; it's `a` < b & c > d \"q\" \\ e."
+	want := "## Review\nUse $x | y; it's `a` < b & c > d \"q\" \\ e.\n\tindented code"
 	stdin := shellSafeJSONString(want)
-	if strings.ContainsAny(stdin, "'$`|;&<>\n") {
-		t.Fatalf("escaped body %q still contains a shell-special character", stdin)
+	if strings.ContainsAny(stdin, "'$`|;&<>\n\t") {
+		t.Fatalf("escaped body %q still contains a shell-special or control character", stdin)
 	}
 	deps := aliveDeps()
 	deps.In = strings.NewReader(stdin)
@@ -132,7 +132,8 @@ func TestReviewSubmitReadsBodyJSONFromStdin(t *testing.T) {
 
 // shellSafeJSONString encodes s as the OpenCode 2 reviewer prompt asks: one
 // JSON string with each shell-special character, quote, and backslash written
-// as a 4-digit unicode escape and each newline as the two-character escape.
+// as a 4-digit unicode escape and each newline or tab as its two-character
+// escape.
 func shellSafeJSONString(s string) string {
 	var b strings.Builder
 	b.WriteByte('"')
@@ -140,6 +141,8 @@ func shellSafeJSONString(s string) string {
 		switch {
 		case r == '\n':
 			b.WriteString(`\n`)
+		case r == '\t':
+			b.WriteString(`\t`)
 		case strings.ContainsRune("'$`|;&<>\"\\", r):
 			fmt.Fprintf(&b, `\`+"u%04x", r)
 		default:
@@ -158,6 +161,9 @@ func TestReviewSubmitRejectsInvalidBodyJSON(t *testing.T) {
 	}{
 		{name: "object instead of string", stdin: `{"body":"x"}`, args: []string{"--body-json", "-"}},
 		{name: "raw Markdown", stdin: "## Review", args: []string{"--body-json", "-"}},
+		// JSON allows no raw control character in a string, which is why the
+		// prompt tells the reviewer to write a tab as its escape.
+		{name: "raw tab in string", stdin: "\"a\tb\"", args: []string{"--body-json", "-"}},
 		{name: "both body flags", stdin: `"x"`, args: []string{"--body", "-", "--body-json", "-"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
