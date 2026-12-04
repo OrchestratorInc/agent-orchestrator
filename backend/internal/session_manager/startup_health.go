@@ -19,6 +19,9 @@ func (m *Manager) checkSessionHealth(ctx context.Context, rec domain.SessionReco
 	if rec.ProvisionState.WithDefault() != domain.SessionProvisionReady || rec.NeedsImportResume() {
 		return nil
 	}
+	if m.isBotSession(rec) {
+		return m.checkBotSessionHealth(ctx, rec)
+	}
 	project, err := m.loadProject(ctx, rec.ProjectID)
 	if err != nil {
 		return err

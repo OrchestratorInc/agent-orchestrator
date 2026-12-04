@@ -3766,6 +3766,635 @@ paths:
       summary: Manage desktop Stay Awake
       tags:
       - settings
+  /api/v1/bots:
+    get:
+      operationId: listBots
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListBotsResponse'
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List bots with their repos
+      tags:
+      - bots
+    post:
+      operationId: createBot
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateBotRequest'
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BotEnvelope'
+          description: Created
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "413":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Request Entity Too Large
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Create a bot with its repos and start its home session
+      tags:
+      - bots
+  /api/v1/bots/{botId}:
+    delete:
+      operationId: deleteBot
+      parameters:
+      - description: Bot identifier.
+        in: path
+        name: botId
+        required: true
+        schema:
+          description: Bot identifier.
+          type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Delete a bot. Returns at once; the bot's sessions are stopped, its
+        folder removed (keeping session folders with uncommitted changes) and the
+        bot deleted in the background
+      tags:
+      - bots
+    get:
+      operationId: getBot
+      parameters:
+      - description: Bot identifier.
+        in: path
+        name: botId
+        required: true
+        schema:
+          description: Bot identifier.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BotEnvelope'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Get a bot with its settings and repos. A bot being deleted answers
+        409 BOT_DELETING until the delete ends
+      tags:
+      - bots
+    patch:
+      operationId: updateBot
+      parameters:
+      - description: Bot identifier.
+        in: path
+        name: botId
+        required: true
+        schema:
+          description: Bot identifier.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateBotRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BotEnvelope'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "413":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Request Entity Too Large
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Change a bot's name, color, objective or settings
+      tags:
+      - bots
+  /api/v1/bots/{botId}/repos:
+    put:
+      operationId: replaceBotRepos
+      parameters:
+      - description: Bot identifier.
+        in: path
+        name: botId
+        required: true
+        schema:
+          description: Bot identifier.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReplaceBotReposRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BotEnvelope'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "413":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Request Entity Too Large
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Replace a bot's repos
+      tags:
+      - bots
+  /api/v1/bots/folders/init:
+    post:
+      operationId: initBotFolder
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InitBotFolderRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BotFolderEnvelope'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "413":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Request Entity Too Large
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Make an empty or non-git folder a repo with main and an initial commit;
+        a folder with files needs confirm
+      tags:
+      - bots
+  /api/v1/bots/folders/inspect:
+    post:
+      operationId: inspectBotFolder
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BotFolderPathRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BotFolderEnvelope'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "413":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Request Entity Too Large
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Say what a picked folder is and what adding it to a bot takes; changes
+        nothing
+      tags:
+      - bots
+  /api/v1/bots/folders/remote:
+    post:
+      operationId: setBotFolderRemote
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetBotFolderRemoteRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BotFolderEnvelope'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "413":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Request Entity Too Large
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Give a repo an origin remote, by URL or a new GitHub repository; optional
+      tags:
+      - bots
+  /api/v1/bots/repos/apply:
+    post:
+      operationId: applyBotRepoSetup
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BotRepoSetupInput'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BotRepoSetupEnvelope'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "413":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Request Entity Too Large
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Run a setup option for a folder (Git, first commit, GitHub repository,
+        push), then check it again
+      tags:
+      - bots
+  /api/v1/bots/repos/apply/stream:
+    post:
+      operationId: applyBotRepoSetupStream
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BotRepoSetupInput'
+        required: true
+      responses:
+        "200":
+          content:
+            text/event-stream:
+              schema:
+                $ref: '#/components/schemas/BotRepoSetupStreamEvent'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: Run a setup option for a folder, streaming each step as a server-sent
+        event; the last event carries the result or the error
+      tags:
+      - bots
+  /api/v1/bots/repos/check:
+    post:
+      operationId: checkBotRepo
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BotFolderPathRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BotRepoCheckEnvelope'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "413":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Request Entity Too Large
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Say whether a picked folder can be added to a bot, and if not what
+        it lacks and how to fix it
+      tags:
+      - bots
+  /api/v1/bots/repos/plan:
+    post:
+      operationId: planBotRepoSetup
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BotRepoSetupInput'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BotRepoPlanEnvelope'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "413":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Request Entity Too Large
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: 'Preview a setup option for a folder: the repository and the first
+        commit; changes nothing'
+      tags:
+      - bots
   /api/v1/browser/chrome:
     delete:
       operationId: removeBrowserChrome
@@ -9686,6 +10315,18 @@ paths:
           - draft
           - merged
           - closed
+          type: string
+      - description: Keep the sessions of this bot, its home session included.
+        in: query
+        name: botId
+        schema:
+          description: Keep the sessions of this bot, its home session included.
+          type: string
+      - description: Keep the sessions this session started.
+        in: query
+        name: parentSessionId
+        schema:
+          description: Keep the sessions this session started.
           type: string
       responses:
         "200":
@@ -18405,6 +19046,43 @@ paths:
         and retries its prompt
       tags:
       - settings
+  /api/v1/settings/bots-experience:
+    patch:
+      operationId: updateBotsExperience
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateBotsExperienceRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettingsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Show or hide bots in the app
+      tags:
+      - settings
   /api/v1/settings/chat-hibernation:
     patch:
       operationId: updateChatHibernation
@@ -21773,6 +22451,427 @@ components:
       - availability
       - tasks
       type: object
+    BotEnvelope:
+      properties:
+        bot:
+          $ref: '#/components/schemas/BotResponse'
+      required:
+      - bot
+      type: object
+    BotFolderEnvelope:
+      properties:
+        folder:
+          $ref: '#/components/schemas/BotFolderResponse'
+      required:
+      - folder
+      type: object
+    BotFolderGitHubRemote:
+      properties:
+        name:
+          type: string
+        owner:
+          type: string
+        private:
+          type:
+          - "null"
+          - boolean
+      required:
+      - owner
+      - name
+      type: object
+    BotFolderPathRequest:
+      properties:
+        path:
+          type: string
+      required:
+      - path
+      type: object
+    BotFolderResponse:
+      properties:
+        hasGitignore:
+          type: boolean
+        kind:
+          enum:
+          - repo
+          - empty
+          - files
+          - unborn
+          - inside_repo
+          - unsupported
+          type: string
+        needsConfirm:
+          type: boolean
+        nestedRepos:
+          items:
+            type: string
+          type: array
+        originUrl:
+          type: string
+        path:
+          type: string
+        repoRoot:
+          type: string
+        suggestedGitignore:
+          type: string
+      required:
+      - path
+      - kind
+      - needsConfirm
+      - hasGitignore
+      type: object
+    BotRepoCheck:
+      properties:
+        gaps:
+          items:
+            $ref: '#/components/schemas/BotRepoGap'
+          type: array
+        name:
+          type: string
+        owners:
+          items:
+            type: string
+          type: array
+        path:
+          type: string
+        ready:
+          type: boolean
+      required:
+      - path
+      - name
+      - ready
+      type: object
+    BotRepoCheckEnvelope:
+      properties:
+        check:
+          $ref: '#/components/schemas/BotRepoCheck'
+      required:
+      - check
+      type: object
+    BotRepoFileGroup:
+      properties:
+        dir:
+          type: boolean
+        files:
+          type: integer
+        name:
+          type: string
+        secret:
+          type: boolean
+      required:
+      - name
+      - dir
+      - files
+      type: object
+    BotRepoGap:
+      properties:
+        id:
+          enum:
+          - not_git
+          - no_remote
+          type: string
+        options:
+          items:
+            $ref: '#/components/schemas/BotRepoOption'
+          type: array
+      required:
+      - id
+      - options
+      type: object
+    BotRepoInputField:
+      properties:
+        choices:
+          items:
+            type: string
+          type: array
+        default:
+          type: string
+        id:
+          type: string
+        kind:
+          enum:
+          - owner
+          - text
+          - choice
+          type: string
+      required:
+      - id
+      - kind
+      type: object
+    BotRepoOption:
+      properties:
+        id:
+          enum:
+          - create_github
+          - pick_other
+          type: string
+        inputs:
+          items:
+            $ref: '#/components/schemas/BotRepoInputField'
+          type: array
+        recommended:
+          type: boolean
+      required:
+      - id
+      type: object
+    BotRepoPlan:
+      properties:
+        gitignore:
+          type: string
+        included:
+          items:
+            $ref: '#/components/schemas/BotRepoFileGroup'
+          type: array
+        includedBytes:
+          format: int64
+          type: integer
+        includedFiles:
+          type: integer
+        leftOut:
+          items:
+            $ref: '#/components/schemas/BotRepoFileGroup'
+          type: array
+        newCommit:
+          type: boolean
+        private:
+          type: boolean
+        repository:
+          type: string
+        secrets:
+          items:
+            type: string
+          type: array
+        steps:
+          items:
+            type: string
+          type: array
+      required:
+      - repository
+      - private
+      - newCommit
+      - includedFiles
+      - includedBytes
+      - included
+      - leftOut
+      - secrets
+      - steps
+      type: object
+    BotRepoPlanEnvelope:
+      properties:
+        plan:
+          $ref: '#/components/schemas/BotRepoPlan'
+      required:
+      - plan
+      type: object
+    BotRepoRequest:
+      properties:
+        name:
+          description: Name workers use with ao spawn --repo. Empty derives it from
+            the folder name.
+          maxLength: 64
+          type: string
+        path:
+          description: Absolute path of a local git repository.
+          maxLength: 4096
+          type: string
+        setup:
+          $ref: '#/components/schemas/BotRepoSetup'
+      required:
+      - path
+      type: object
+    BotRepoResponse:
+      properties:
+        addedAt:
+          format: date-time
+          type: string
+        defaultBranch:
+          type: string
+        id:
+          type: string
+        name:
+          type: string
+        originUrl:
+          type: string
+        path:
+          type: string
+        setup:
+          $ref: '#/components/schemas/BotRepoSetup'
+      required:
+      - id
+      - name
+      - path
+      - setup
+      - addedAt
+      type: object
+    BotRepoSetup:
+      properties:
+        env:
+          additionalProperties:
+            type: string
+          type: object
+        postCreate:
+          items:
+            type: string
+          type: array
+        preRemove:
+          items:
+            type: string
+          type: array
+        symlinks:
+          items:
+            type: string
+          type: array
+      type: object
+    BotRepoSetupEnvelope:
+      properties:
+        result:
+          $ref: '#/components/schemas/BotRepoSetupResult'
+      required:
+      - result
+      type: object
+    BotRepoSetupInput:
+      properties:
+        gitignore:
+          type:
+          - "null"
+          - boolean
+        name:
+          type: string
+        option:
+          type: string
+        owner:
+          type: string
+        path:
+          type: string
+        private:
+          type:
+          - "null"
+          - boolean
+        pushSecrets:
+          type: boolean
+      required:
+      - path
+      - option
+      type: object
+    BotRepoSetupProgress:
+      properties:
+        state:
+          enum:
+          - running
+          - done
+          type: string
+        step:
+          enum:
+          - git_init
+          - gitignore
+          - first_commit
+          - github_created
+          - pushed
+          type: string
+      required:
+      - step
+      - state
+      type: object
+    BotRepoSetupResult:
+      properties:
+        check:
+          $ref: '#/components/schemas/BotRepoCheck'
+        repository:
+          type: string
+        steps:
+          items:
+            $ref: '#/components/schemas/BotRepoSetupStep'
+          type: array
+        url:
+          type: string
+      required:
+      - steps
+      - check
+      type: object
+    BotRepoSetupStep:
+      properties:
+        detail:
+          type: string
+        id:
+          enum:
+          - git_init
+          - gitignore
+          - first_commit
+          - github_created
+          - pushed
+          type: string
+      required:
+      - id
+      type: object
+    BotRepoSetupStreamEvent:
+      properties:
+        error:
+          $ref: '#/components/schemas/APIError'
+        progress:
+          $ref: '#/components/schemas/BotRepoSetupProgress'
+        result:
+          $ref: '#/components/schemas/BotRepoSetupResult'
+      type: object
+    BotResponse:
+      properties:
+        color:
+          type: string
+        createdAt:
+          format: date-time
+          type: string
+        homeSessionId:
+          type: string
+        id:
+          type: string
+        name:
+          type: string
+        objective:
+          type: string
+        repos:
+          items:
+            $ref: '#/components/schemas/BotRepoResponse'
+          type: array
+        runtime:
+          type: string
+        settings:
+          $ref: '#/components/schemas/BotSettings'
+        updatedAt:
+          format: date-time
+          type: string
+      required:
+      - id
+      - name
+      - color
+      - settings
+      - runtime
+      - repos
+      - createdAt
+      - updatedAt
+      type: object
+    BotSettings:
+      properties:
+        askBeforeSessions:
+          type: integer
+        autoReview:
+          type: boolean
+        orchestrator:
+          $ref: '#/components/schemas/RoleOverride'
+        reviewers:
+          items:
+            $ref: '#/components/schemas/DomainReviewerConfig'
+          type: array
+        role:
+          enum:
+          - orchestrator
+          type: string
+        rules:
+          type: string
+        version:
+          type: integer
+        worker:
+          $ref: '#/components/schemas/RoleOverride'
+      required:
+      - version
+      type: object
     BrowserCommandRequest:
       properties:
         action:
@@ -24283,6 +25382,8 @@ components:
           type: boolean
         autoReviewEnabled:
           type: boolean
+        botId:
+          type: string
         branch:
           type: string
         branchNaming:
@@ -24391,6 +25492,8 @@ components:
           - pr
           - artifact
           - pr_artifact
+          type: string
+        parentSessionId:
           type: string
         pinnedAt:
           format: date-time
@@ -25653,6 +26756,28 @@ components:
       - prompt
       - kind
       type: object
+    CreateBotRequest:
+      properties:
+        color:
+          description: Palette token, such as violet. Defaults to blue.
+          maxLength: 32
+          type: string
+        name:
+          maxLength: 64
+          type: string
+        objective:
+          maxLength: 4096
+          type: string
+        repos:
+          items:
+            $ref: '#/components/schemas/BotRepoRequest'
+          maxItems: 64
+          type: array
+        settings:
+          $ref: '#/components/schemas/BotSettings'
+      required:
+      - name
+      type: object
     CreateConversationSideChatRequest:
       properties:
         forceNew:
@@ -26722,6 +27847,19 @@ components:
       required:
       - owners
       type: object
+    InitBotFolderRequest:
+      properties:
+        confirm:
+          type: boolean
+        gitignore:
+          type:
+          - "null"
+          - string
+        path:
+          type: string
+      required:
+      - path
+      type: object
     InitializeRepositoryInput:
       properties:
         create:
@@ -27116,6 +28254,15 @@ components:
           type: array
       required:
       - sessions
+      type: object
+    ListBotsResponse:
+      properties:
+        bots:
+          items:
+            $ref: '#/components/schemas/BotResponse'
+          type: array
+      required:
+      - bots
       type: object
     ListCatalogModelsResponse:
       properties:
@@ -29123,6 +30270,16 @@ components:
       required:
       - turnIds
       type: object
+    ReplaceBotReposRequest:
+      properties:
+        repos:
+          items:
+            $ref: '#/components/schemas/BotRepoRequest'
+          maxItems: 64
+          type: array
+      required:
+      - repos
+      type: object
     RepoGitStatus:
       properties:
         blockingErrors:
@@ -31030,6 +32187,17 @@ components:
       required:
       - baseUrl
       type: object
+    SetBotFolderRemoteRequest:
+      properties:
+        github:
+          $ref: '#/components/schemas/BotFolderGitHubRemote'
+        path:
+          type: string
+        url:
+          type: string
+      required:
+      - path
+      type: object
     SetBrowserRemoteAccessRequest:
       properties:
         enabled:
@@ -31284,6 +32452,11 @@ components:
             another signed-in account of the same agent with room, and the prompt
             is retried there once (Settings, Agent accounts).
           type: boolean
+        botsExperience:
+          description: 'The app shows bots: creating them, their chats and their sessions.
+            Off by default. The bot API and CLI work either way, and bots are kept
+            while it is off.'
+          type: boolean
         chatHarnesses:
           items:
             type: string
@@ -31342,6 +32515,7 @@ components:
       - accountHandoff
       - commitAttribution
       - skillSharing
+      - botsExperience
       - sessionRetentionDays
       - cloudEnabled
       - cloudControlPlaneUrl
@@ -31965,6 +33139,13 @@ components:
         prompt:
           maxLength: 102400
           type: string
+        repos:
+          description: Bot repo names the worker works in. Requires parentSessionId,
+            the bot session that starts the worker.
+          items:
+            type: string
+          maxItems: 64
+          type: array
         requestedOutput:
           enum:
           - artifact
@@ -32770,6 +33951,35 @@ components:
           type:
           - "null"
           - string
+      type: object
+    UpdateBotRequest:
+      properties:
+        color:
+          maxLength: 32
+          type:
+          - "null"
+          - string
+        name:
+          maxLength: 64
+          type:
+          - "null"
+          - string
+        objective:
+          maxLength: 4096
+          type:
+          - "null"
+          - string
+        settings:
+          $ref: '#/components/schemas/BotSettings'
+      type: object
+    UpdateBotsExperienceRequest:
+      properties:
+        enabled:
+          type:
+          - "null"
+          - boolean
+      required:
+      - enabled
       type: object
     UpdateChatHibernationRequest:
       properties:
