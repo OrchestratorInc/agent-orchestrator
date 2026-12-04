@@ -172,6 +172,7 @@ function Composer({
 	onRestoreRequest,
 	openingTurnId,
 	startingAgentName,
+	idlePlaceholder,
 	fileUploads,
 	attachmentsUnavailable,
 }: {
@@ -264,6 +265,8 @@ function Composer({
 	openingTurnId?: string;
 	/** Set while the session starts, for the placeholder. */
 	startingAgentName?: string;
+	/** The idle placeholder, when not the default "Message this worker…" (an orchestrator's). */
+	idlePlaceholder?: string;
 	/**
 	 * Files of any type go with the message as uploads, up to this size each,
 	 * instead of being embedded as text: an Orchestrator Cloud session takes
@@ -392,7 +395,7 @@ function Composer({
 	useEffect(() => { heldOpen.value = held; }, [held, heldOpen]);
 	const primaryAction = composerPrimaryAction({ stoppable: active && Boolean(onInterrupt), hasDraft, hasAttachments: attachments.length > 0 });
 	const steerEligible = Boolean(canSteer && hasDraft && attachments.length === 0 && quotes.length === 0);
-	const deliveryPresentation = composerDeliveryPresentation({ active, canSteer: Boolean(canSteer && quotes.length === 0), hasDraft, hasAttachments: attachments.length > 0, hasQueued: visibleQueuedMessages.length > 0 });
+	const deliveryPresentation = composerDeliveryPresentation({ active, canSteer: Boolean(canSteer && quotes.length === 0), hasDraft, hasAttachments: attachments.length > 0, hasQueued: visibleQueuedMessages.length > 0, idlePlaceholder });
 	const stopped = snapshot.controller.state === "stopped";
 	const draftKey = machine ? `ao.chat.draft.${machine}.${sessionId}` : null;
 	const draftTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
