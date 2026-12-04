@@ -217,6 +217,7 @@ import { DEFAULT_POSTHOG_HOST, DEFAULT_POSTHOG_PROJECT_KEY } from "./shared/post
 import { EXIT_FEEDBACK_EVENT_CHANNEL, EXIT_FEEDBACK_REQUEST_CHANNEL, EXIT_FEEDBACK_SECOND_CLOSE_CHANNEL, EXIT_FEEDBACK_STATE_CHANNEL, type ExitFeedbackRequest } from "./shared/exit-feedback";
 import { EXIT_FEEDBACK_MARKER, createExitFeedbackFacts, createExitFeedbackGate, createExitFeedbackSender, decideExitFeedback, parseExitFeedbackOverride } from "./main/exit-feedback";
 import { daemonSentryDsn } from "./shared/sentry-config";
+import { AoError } from "../../packages/shared/telemetry/ao-error";
 import { boundCloudUserId, buildTelemetryBootstrap, claimFirstOpen, doNotTrack, loadOrAssignExperimentCohort, readTelemetryInstallContext, rendererTelemetryEnabled } from "./shared/telemetry";
 import { detectInstallSource } from "./shared/install-environment";
 import {
@@ -4019,7 +4020,7 @@ ipcMain.on("telemetry:recordExported", (event, entry: unknown) => {
 });
 ipcMain.handle("telemetry:setShareIdentity", (event, share: unknown) => {
 	const trustedSender = trustedShellWebContents.get(event.sender.id);
-	if (trustedSender !== event.sender || typeof share !== "boolean") throw new Error("invalid account identity sharing request");
+	if (trustedSender !== event.sender || typeof share !== "boolean") throw new AoError("TELEMETRY_SHARE_IDENTITY_INVALID", "invalid account identity sharing request");
 	return telemetryIdentity.setShareIdentity(share);
 });
 ipcMain.handle("telemetry:getLifetimeSessions", () => {
