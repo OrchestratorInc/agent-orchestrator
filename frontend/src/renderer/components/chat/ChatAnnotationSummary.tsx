@@ -10,6 +10,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { Button } from "../ui/button";
 import { Pressable } from "../ui/pressable";
 import { ComposerTileRemove } from "./ComposerAttachmentTile";
+import { CollapsibleHumanBody } from "./CollapsibleHumanBody";
 
 export interface ChatAnnotationSummaryItem {
 	snapshot?: ChatExcerptSnapshot;
@@ -219,9 +220,9 @@ export function SentAnnotations({ annotations, onSelect, className }: {
 		<div role="group" className={cn("flex w-full max-w-[min(78%,560px)] flex-col items-end gap-1.5", className)} aria-label={t("chat.annotationReferences")}>
 			{shown.map((annotation, index) => (
 				<div key={annotation.id ?? index} className="flex min-w-0 max-w-full gap-2 rounded-lg border border-border px-3 py-2" data-sent-annotation="">
-					{/* The number the agent was given for it. */}
+					{/* The number the agent was given for it; outlined, so it reads apart from a draft's markers. */}
 					{sorted.length > 1 ? (
-						<span aria-hidden="true" className="inline-flex size-5 shrink-0 items-center justify-center rounded-full rounded-bl-none bg-primary text-caption font-medium tabular-nums text-primary-foreground">{index + 1}</span>
+						<span aria-hidden="true" className="inline-flex size-5 shrink-0 items-center justify-center rounded-full border border-border text-caption font-medium tabular-nums text-muted-foreground">{index + 1}</span>
 					) : null}
 					<div className="flex min-w-0 flex-1 flex-col gap-1">
 						{annotation.fileReference ? <FileAnnotationPreview lazy reference={annotation.fileReference} /> : (
@@ -233,7 +234,7 @@ export function SentAnnotations({ annotations, onSelect, className }: {
 									if (event.detail > 0 && selection && !selection.isCollapsed && selection.rangeCount && selection.getRangeAt(0).intersectsNode(event.currentTarget)) return;
 									onSelect?.(annotation);
 								}}
-								aria-label={annotation.text || t("chat.excerpt.flowchartAttached")}
+								aria-label={`${sorted.length > 1 ? `${t("chat.annotation.badge", { number: index + 1 })}: ` : ""}${annotation.text || t("chat.excerpt.flowchartAttached")}`}
 								className="block min-w-0 select-text border-l-2 border-primary/60 pl-2 text-control leading-5 text-muted-foreground enabled:hover:text-foreground"
 							>
 								<span className="line-clamp-3 break-words">
@@ -241,13 +242,17 @@ export function SentAnnotations({ annotations, onSelect, className }: {
 								</span>
 							</Pressable>
 						)}
-						{annotation.comment ? <p className="whitespace-pre-wrap break-words text-sm leading-5 text-foreground select-text">{annotation.comment}</p> : null}
+						{annotation.comment ? (
+							<CollapsibleHumanBody stateKey={annotation.comment}>
+								<p className="whitespace-pre-wrap break-words text-sm leading-5 text-foreground select-text">{annotation.comment}</p>
+							</CollapsibleHumanBody>
+						) : null}
 					</div>
 				</div>
 			))}
 			{extra > 0 ? (
 				<Button type="button" variant="link" className="text-xs text-muted-foreground" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>
-					{expanded ? t("chat.fileAnnotationShowLess") : t("files.changes.showMore", { count: extra })}
+					{expanded ? t("chat.fileAnnotationShowLess") : t("chat.annotation.showMore", { count: extra })}
 				</Button>
 			) : null}
 		</div>

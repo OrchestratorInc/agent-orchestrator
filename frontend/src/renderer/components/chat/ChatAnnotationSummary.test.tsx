@@ -338,6 +338,6 @@ it("shows a sent message's quotes and comments, numbered only when there are sev
 	expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["“a”", "“b”", "“c”", "Show 1 more"]);
 	expect(screen.getByText("3")).toBeVisible();
 	await user.click(screen.getByRole("button", { name: "Show 1 more" }));
-	expect(screen.getByRole("button", { name: "d" })).toBeVisible();
+	expect(screen.getByRole("button", { name: "Annotation 4: d" })).toBeVisible();
 	expect(screen.getByRole("button", { name: "Show less" })).toHaveAttribute("aria-expanded", "true");
 });

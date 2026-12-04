@@ -115,6 +115,8 @@
 	"chat.annotation.position": "{{current}} / {{total}}",
 	"chat.annotation.previous": "이전 주석",
 	"chat.annotation.next": "다음 주석",
+	"chat.annotation.showMore_one": "{{count}}개 더 보기",
+	"chat.annotation.showMore_other": "{{count}}개 더 보기",
 	"chat.removeAnnotation": "Remove annotation {{count}}",
 	"chat.startup.queuePlaceholder": "{{agent}} 준비 중에 다음 메시지를 대기열에 추가하세요",
 	"chat.accountSwitching": "계정 전환 중…",

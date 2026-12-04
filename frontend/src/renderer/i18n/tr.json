@@ -115,6 +115,8 @@
 	"chat.annotation.position": "{{current}} / {{total}}",
 	"chat.annotation.previous": "Önceki not",
 	"chat.annotation.next": "Sonraki not",
+	"chat.annotation.showMore_one": "{{count}} tane daha gösterin",
+	"chat.annotation.showMore_other": "{{count}} tane daha gösterin",
 	"chat.removeAnnotation": "{{count}} numaralı açıklama notunu kaldır",
 	"chat.startup.queuePlaceholder": "{{agent}} hazırlanırken sonraki mesajınızı sıraya ekleyin",
 	"chat.accountSwitching": "Hesap değiştiriliyor…",
