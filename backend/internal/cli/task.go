@@ -349,6 +349,9 @@ func recordedBrief(request string, length int, hash string) (string, bool) {
 			return rest, true
 		}
 	}
+	if rest := domain.WithoutRelayHeader(request); rest != request && matchesBriefFingerprint(rest, length, hash) {
+		return rest, true
+	}
 	return "", false
 }
 

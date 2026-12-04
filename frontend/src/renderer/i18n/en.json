@@ -1869,6 +1869,8 @@
 	"pr.noun.check_other": "checks",
 	"pr.noun.comment_one": "comment",
 	"pr.noun.comment_other": "comments",
+	"pr.noun.commit_one": "commit",
+	"pr.noun.commit_other": "commits",
 	"pr.noun.file_one": "file",
 	"pr.noun.file_other": "files",
 	"pr.noun.line_one": "line",

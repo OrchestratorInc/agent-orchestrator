@@ -346,6 +346,7 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	root.AddCommand(newPaneCommand(ctx))
 	root.AddCommand(newRenderCommand(ctx))
 	root.AddCommand(newMCPCommand(ctx))
+	root.AddCommand(newSkillsCommand())
 	root.AddCommand(newBrowserCommand(ctx))
 	root.AddCommand(newBrowserHostCommand())
 	root.AddCommand(newDeviceCommand(ctx))

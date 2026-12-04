@@ -1881,6 +1881,8 @@
 	"pr.noun.check_other": "Checks",
 	"pr.noun.comment_one": "Kommentar",
 	"pr.noun.comment_other": "Kommentare",
+	"pr.noun.commit_one": "Commit",
+	"pr.noun.commit_other": "Commits",
 	"pr.noun.file_one": "Datei",
 	"pr.noun.file_other": "Dateien",
 	"pr.noun.line_one": "Zeile",

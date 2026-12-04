@@ -1863,6 +1863,8 @@
 	"pr.noun.check_other": "项检查",
 	"pr.noun.comment_one": "条评论",
 	"pr.noun.comment_other": "条评论",
+	"pr.noun.commit_one": "个提交",
+	"pr.noun.commit_other": "个提交",
 	"pr.noun.file_one": "个文件",
 	"pr.noun.file_other": "个文件",
 	"pr.noun.line_one": "行",
