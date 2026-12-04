@@ -1097,6 +1097,7 @@ func (c *ConversationsController) send(w http.ResponseWriter, r *http.Request) {
 	}
 	if token {
 		message.Text, _ = relayed(r, message.Text)
+		message.Origin = domain.MessageOriginAutomation
 	}
 	turn, err := c.Svc.Send(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")), message)
 	if err != nil {
