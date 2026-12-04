@@ -3248,17 +3248,6 @@ type ListConnectorsResponse struct {
 	Connectors []ConnectorResponse `json:"connectors"`
 }
 
-// ConnectorAvailabilityRequest turns connectors and the agent session tools on or off; the desktop app
-// sends its Developer mode.
-type ConnectorAvailabilityRequest struct {
-	Enabled *bool `json:"enabled"`
-}
-
-// ConnectorAvailabilityResponse is whether connectors and the agent session tools are on.
-type ConnectorAvailabilityResponse struct {
-	Enabled bool `json:"enabled"`
-}
-
 // ConnectorEnvelope is the { connector } response body for connector reads and changes.
 type ConnectorEnvelope struct {
 	Connector ConnectorResponse `json:"connector"`
@@ -4398,6 +4387,10 @@ type ConversationPlanResponse struct {
 type ConversationPlanStepResponse struct {
 	Text   string `json:"text"`
 	Status string `json:"status" enum:"pending,in_progress,completed"`
+	// Worked marks a step of a list that spans turns that this turn saw unfinished:
+	// added, carried in unfinished, or reopened. Absent on a step it only carried
+	// along already done, and on lists the daemon recorded before this field.
+	Worked bool `json:"worked,omitempty"`
 }
 
 // ConversationTurnArtifactsResponse lists the session artifacts a turn changed.
