@@ -26,7 +26,7 @@ import { agentLabel } from "../../lib/agent-options";
 import { recordedModelName } from "../../lib/agent-model-choices";
 import { formatEffortLabel } from "../settings/EffortPicker";
 import { useChatArtifactFiles, useChatSessionId } from "./chat-image-source";
-import { ArtifactThumbnail } from "../ArtifactThumbnail";
+import { ArtifactTileThumbnail } from "../ArtifactSnapshotThumbnail";
 import { splitTurnArtifacts, type TurnArtifact } from "../../lib/turn-artifacts";
 import type { ArtifactRow } from "../../lib/artifacts";
 import { useChatEntrance, useRequestedEntrance } from "./chat-entrance";
@@ -2423,7 +2423,8 @@ function GenericActivityRow({
 	// A command too long for its row, or on several lines, is cut there: the row then
 	// opens onto its `$` line, which shows the whole of it.
 	const commandTitled = Boolean(commandTitle) && !commandIsCut(commandTitle);
-	const hasBody = genericActivityHasBody(activity, commandTitled);
+	// Folded calls can differ: the row opens when any of them has something to show.
+	const hasBody = [activity, ...repeats].some((each) => genericActivityHasBody(each, commandTitled));
 	// A command that is not a file step reads as itself, with the terminal mark.
 	const StepMark = stepIcon[commandTitle ? "run" : stepIconName ?? "run"];
 	// Commands and file edits share the explore-style summary line: a small mark for
@@ -2668,8 +2669,18 @@ function genericActivityHasBody(activity: ConversationActivity, commandTitled = 
 	return Boolean(
 		isSpawnFailure(activity) ||
 		detail?.command ||
+		summaryCommand(activity) ||
 		(!isFileChange && (detail?.output || detail?.reason || detail?.text || detail?.terminalInput)) || hasFileBody,
 	);
+}
+
+/**
+ * A command a provider gave only as its backticked title (Claude Code), with no
+ * command line in the detail. Prose titles never yield one.
+ */
+function summaryCommand(activity: ConversationActivity): string | undefined {
+	if (activity.activityKind !== "command" || ranCommand(activity.detail)) return undefined;
+	return activityCommandStep(activity).command;
 }
 
 /** What a step's row opens onto: the command and its output, a patch, or a file list. */
@@ -2689,7 +2700,7 @@ function GenericActivityBody({ activity, commandTitled = false, filesThreaded = 
 	}
 	if (
 		activity.activityKind === "command" &&
-		(detail?.command || detail?.output || detail?.terminalInput)
+		(detail?.command || detail?.output || detail?.terminalInput || summaryCommand(activity))
 	) {
 		return <CommandExploreBody activity={activity} showCommand={!commandTitled} />;
 	}
@@ -2766,7 +2777,7 @@ const LiveStepDetail = memo(function LiveStepDetail({ activity }: { activity: Co
  */
 function CommandExploreBody({ activity, showCommand = true }: { activity: ConversationActivity; showCommand?: boolean }) {
 	const detail = activity.detail;
-	const command = ranCommand(detail);
+	const command = ranCommand(detail) ?? summaryCommand(activity);
 	const reason = (detail?.reason ?? detail?.text)?.trim();
 	const binary = command ? commandBinaryLabel(command) : undefined;
 	const showPrompt = Boolean(reason && reason !== command);
@@ -2807,7 +2818,7 @@ function CommandExploreBody({ activity, showCommand = true }: { activity: Conver
 							/>
 						</div>
 					) : null}
-					{detail?.output ? <CommandOutput activity={activity} embedded state={outputState} /> : null}
+					{detail?.output ? <CommandOutputView activity={activity} embedded state={outputState} /> : null}
 				</div>
 			) : null}
 		</div>
@@ -2895,7 +2906,13 @@ function useCommandOutput(activity: ConversationActivity) {
 
 type CommandOutputState = ReturnType<typeof useCommandOutput>;
 
-function CommandOutput({
+/** A command's output that reads its own text, for a row with no box header sharing it. */
+function CommandOutput({ activity, embedded = false }: { activity: ConversationActivity; embedded?: boolean }) {
+	const state = useCommandOutput(activity);
+	return <CommandOutputView activity={activity} embedded={embedded} state={state} />;
+}
+
+function CommandOutputView({
 	activity,
 	embedded = false,
 	state,
@@ -2903,15 +2920,14 @@ function CommandOutput({
 	activity: ConversationActivity;
 	/** Inside the explore card: no second bordered surface. */
 	embedded?: boolean;
-	/** The output as its box's header copies it, when the box owns it. */
-	state?: CommandOutputState;
+	/** The output as read once by the caller, which may also copy it. */
+	state: CommandOutputState;
 }) {
 	const pre = useRef<HTMLPreElement>(null);
 	const detail = activity.detail;
 	// A remote page carries only the head and tail of a long output; outputBytes is its full size.
 	const cutBytes = typeof detail?.outputBytes === "number" ? detail.outputBytes : undefined;
-	const own = useCommandOutput(activity);
-	const { text: output, wholeOutput, loading, showWhole, canFetch } = state ?? own;
+	const { text: output, wholeOutput, loading, showWhole, canFetch } = state;
 	// A scroll container still lays out all its text. Bound both a single long
 	// line and newline-heavy logs before Chromium measures the expanding row.
 	const preview = useMemo(() => {
@@ -3328,6 +3344,8 @@ function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 	// A choice made on the live row carries over when the call moves up from there.
 	const stepChoices = useContext(LiveStepChoices);
 	const revealed = useContext(RevealedChatActivity) === activity.id;
+	// One array per activity, so the thumbnail row's memo holds across renders.
+	const single = useMemo(() => [activity], [activity]);
 	const [open, setOpen] = useState(() => stepChoices?.get(activity.id) ?? revealed);
 	useEffect(() => {
 		if (revealed) setOpen(true);
@@ -3359,7 +3377,7 @@ function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 
 	return (
 		<div className="min-w-0 max-w-full" data-chat-activity-id={activity.id}>
-			<ToolImageThumbsRow activities={[activity]} onToggle={hasBody ? toggle : undefined}>
+			<ToolImageThumbsRow activities={single} onToggle={hasBody ? toggle : undefined}>
 			{(withThumbs) => (
 			<Pressable
 				onClick={toggle}
@@ -3629,7 +3647,7 @@ function ToolDiffCode({ text }: { text: string }) {
 				copyText={text}
 				copyLabel="Copy output"
 			/>
-			<div className="max-h-64 overflow-auto px-0 pt-1 pb-3 font-mono text-caption leading-[1.55]">
+			<div className="max-h-64 overflow-auto px-0 pt-1 pb-3 font-mono text-xs leading-[1.55]">
 				{ text.split("\n").map((line, index) => {
 					const kind = line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : "context";
 					const marker = kind === "add" ? "+" : kind === "del" ? "-" : " ";
@@ -4695,9 +4713,6 @@ function fileChangeIcon(status: DiffStatus): StepIcon {
 	}
 }
 
-/** Fills a 5:4 tile with a page laid out 1000 wide, as the Summary's previews do. */
-const TURN_ARTIFACT_PAGE_HEIGHT = 800;
-
 /**
  * The end-of-turn results: deliverables the turn created or edited as preview
  * cards, then every other changed file in the changed-files card. An artifact
@@ -4768,7 +4783,7 @@ export function TurnArtifacts({
 					const body = (
 						<>
 							<span className="relative block aspect-[5/4] overflow-hidden rounded-md bg-[var(--solid-muted,var(--muted))] ring-1 ring-border transition-shadow group-hover:ring-foreground/20 group-focus-visible:ring-foreground/20">
-								<ArtifactThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} pageHeight={TURN_ARTIFACT_PAGE_HEIGHT} row={row} />
+								<ArtifactTileThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} row={row} />
 							</span>
 							<span className="flex min-w-0 flex-col">
 								<span className="truncate text-caption font-medium leading-4 text-foreground">{artifact.name}</span>
@@ -4904,7 +4919,10 @@ export function TurnChangedFiles({
 
 					return (
 						<li key={`${file.status}-${file.oldPath ?? ""}-${file.path}`}>
-							{onOpenFile ? (
+							{/* A file outside the worktree is still listed, since the turn
+							    did write it, but the Files panel cannot open it, so it is
+							    not offered as a link. */}
+							{onOpenFile && !file.outsideWorkspace ? (
 								<Tooltip>
 									<TooltipTrigger asChild>
 										<Pressable
@@ -4930,7 +4948,11 @@ export function TurnChangedFiles({
 										locationPath={tooltipPath}
 										locationOldPath={tooltipOldPath}
 										className="flex min-w-0 flex-1 text-xs"
+										focusable={file.outsideWorkspace}
 									/>
+									{file.outsideWorkspace ? (
+										<span className="shrink-0 text-caption text-passive">Outside workspace</span>
+									) : null}
 									{file.additions > 0 ? (
 										<span className="shrink-0 font-mono text-caption tabular-nums text-success">
 											+{file.additions}
@@ -4985,6 +5007,7 @@ function FileLocationLabel({
 	locationOldPath,
 	showFullPath,
 	className,
+	focusable = false,
 }: {
 	path: string;
 	oldPath?: string;
@@ -4993,6 +5016,11 @@ function FileLocationLabel({
 	locationOldPath?: string;
 	showFullPath?: boolean;
 	className?: string;
+	/**
+	 * Gives the label its own tab stop, for a row with no button of its own,
+	 * so a keyboard user can still reach the path in its tooltip.
+	 */
+	focusable?: boolean;
 }) {
 	const location = fileLocationLabel(locationPath ?? path, locationOldPath ?? oldPath);
 
@@ -5004,8 +5032,10 @@ function FileLocationLabel({
 				<span
 					className={cn(
 						showFullPath ? "flex min-w-0 text-xs outline-none" : "min-w-0 truncate text-xs text-foreground/65 outline-none",
+						focusable && "rounded-sm focus-visible:ring-1 focus-visible:ring-ring",
 						className,
 					)}
+					tabIndex={focusable ? 0 : undefined}
 					title=""
 				>
 					{showFullPath ? <WorkspacePathSegments path={path} nameClassName="text-foreground/80" /> : fileBasename(path)}

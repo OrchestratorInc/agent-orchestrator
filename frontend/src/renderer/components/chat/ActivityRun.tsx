@@ -86,10 +86,16 @@ export const ActivityRun = memo(function ActivityRun({
 
 	// A single call is its own best summary — collapsing one row into a count of
 	// one would be worse than just showing it.
-	const hierarchy = buildHierarchy(activities);
-	const nodesByActivityID = new Map(hierarchy.map((node) => [node.activity.id, node]));
-	const rootActivities = hierarchy.map((node) => node.activity);
-	const subgroups = groupSimilarActivities(rootActivities);
+	// Built once per list of activities, so each subgroup keeps the same array across
+	// renders and the memos below it (its run mark, its image thumbnails) hold.
+	const { hierarchy, nodesByActivityID, subgroups } = useMemo(() => {
+		const hierarchy = buildHierarchy(activities);
+		return {
+			hierarchy,
+			nodesByActivityID: new Map(hierarchy.map((node) => [node.activity.id, node])),
+			subgroups: groupSimilarActivities(hierarchy.map((node) => node.activity)),
+		};
+	}, [activities]);
 	const summary = summarize(activities);
 	if (activities.length === 1 && hierarchy[0]?.children.length === 0) {
 		return <ActivityRow activity={activities[0]!} />;
@@ -603,20 +609,24 @@ function runKind(activity: ConversationActivity): RunKind | undefined {
 
 /** The mark for a run: the kind of step it holds most of. */
 function RunMark({ activities }: { activities: readonly ConversationActivity[] }) {
-	const counts = new Map<RunKind, number>();
-	for (const activity of activities) {
-		const kind = runKind(activity);
-		if (kind) counts.set(kind, (counts.get(kind) ?? 0) + 1);
-	}
-	let best: RunKind = "other";
-	let most = 0;
-	for (const kind of RUN_KIND_ORDER) {
-		const count = counts.get(kind) ?? 0;
-		if (count > most) {
-			best = kind;
-			most = count;
+	// Counted again only when the run's steps change, not on every live tick.
+	const best = useMemo(() => {
+		const counts = new Map<RunKind, number>();
+		for (const activity of activities) {
+			const kind = runKind(activity);
+			if (kind) counts.set(kind, (counts.get(kind) ?? 0) + 1);
 		}
-	}
+		let most: RunKind = "other";
+		let top = 0;
+		for (const kind of RUN_KIND_ORDER) {
+			const count = counts.get(kind) ?? 0;
+			if (count > top) {
+				most = kind;
+				top = count;
+			}
+		}
+		return most;
+	}, [activities]);
 	const Icon = RUN_KIND_ICON[best];
 	return <Icon aria-hidden="true" data-run-kind={best} className="size-3.5 shrink-0 text-muted-foreground/70" />;
 }

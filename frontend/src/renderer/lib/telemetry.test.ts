@@ -696,6 +696,18 @@ describe("telemetry sanitizers", () => {
 		expect(await sanitizeRendererProperties("ao.artifacts.unpublished", leaks)).toEqual({});
 	});
 
+	it("keeps only enums, a flag and a count on Recently opened", async () => {
+		const leaks = { link_id: "roadmap", name: "roadmap.md", url: "https://orchestrator.inc/artifact/roadmap", content_url: "https://x.test/?vt=token", title: "Q3 plan" };
+		expect(await sanitizeRendererProperties("ao.artifacts.recent_recorded", { ...leaks, source: "link", access: "restricted", evicted: true }))
+			.toEqual({ source: "link", access: "restricted", evicted: true });
+		expect(await sanitizeRendererProperties("ao.artifacts.recent_recorded", { source: "browser", access: "public", evicted: "yes" })).toEqual({});
+		expect(await sanitizeRendererProperties("ao.artifacts.recent_opened", { ...leaks, owner: "shared" })).toEqual({ owner: "shared" });
+		expect(await sanitizeRendererProperties("ao.artifacts.recent_opened", { owner: "alice" })).toEqual({});
+		expect(await sanitizeRendererProperties("ao.artifacts.recent_open_failed", { ...leaks, reason: "not_found", message: "gone" })).toEqual({ reason: "not_found" });
+		expect(await sanitizeRendererProperties("ao.artifacts.recent_removed", { ...leaks, action: "clear", count: 7 })).toEqual({ action: "clear", count: 7 });
+		expect(await sanitizeRendererProperties("ao.artifacts.recent_removed", { action: "delete", count: 1.5 })).toEqual({});
+	});
+
 	it("drops artifact funnel values outside their vocabulary, and properties on events they do not belong to", async () => {
 		expect(await sanitizeRendererProperties("ao.artifacts.publish_clicked", { already_published: "yes", signed_in: 1 })).toEqual({});
 		expect(await sanitizeRendererProperties("ao.artifacts.sign_in_prompt_shown", { reason: "Token expired for bob@example.com" })).toEqual({});

@@ -487,6 +487,7 @@ describe("isFileStepCommand", () => {
 			"echo hi > notes.md",
 			"sed -i 's/a/b/' a.ts",
 			"/bin/zsh -lc 'cat a.ts'",
+			"fd -e png assets",
 		]) {
 			expect(isFileStepCommand(command), command).toBe(true);
 		}
@@ -494,6 +495,8 @@ describe("isFileStepCommand", () => {
 
 	it("shows anything else as the command", () => {
 		for (const command of [
+			"fd . -x rm -f",
+			"fdfind -e log --exec-batch rm",
 			"npm run typecheck",
 			"node --version",
 			"git status --short",

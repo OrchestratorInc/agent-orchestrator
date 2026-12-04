@@ -1278,10 +1278,12 @@ export function useConversationCommands(
 			const current = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(
 				conversationQueryKey(variables.targetSessionId, hostId),
 			);
-			const backgroundWake = current?.pages.some((page) => page.controller.state === "hibernated") ?? false;
-			const turnActive = current?.pages.some((page) =>
-				page.turns.some((turn) => turn.state === "running" || turn.state === "queued"),
-			) ?? false;
+			// Only the live page is read again: older pages keep the controller and
+			// turn states from when the reader scrolled up, so a turn running then
+			// would mark every later send to an idle agent as queued.
+			const live = current?.pages[0];
+			const backgroundWake = live?.controller.state === "hibernated";
+			const turnActive = live?.turns.some((turn) => turn.state === "running" || turn.state === "queued") ?? false;
 			addConversationLocalEcho(queryClient, stateKey(variables.targetSessionId), {
 				...sendLocalEcho(variables.clientMessageId, variables.input),
 				backgroundWake,
@@ -2850,6 +2852,7 @@ export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 							deletions: file.deletions,
 							status: file.status as DiffStatus,
 							oldPath: file.oldPath || undefined,
+							outsideWorkspace: file.outsideWorkspace || undefined,
 						})),
 						truncated: turn.diff.truncated,
 					}

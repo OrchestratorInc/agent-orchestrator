@@ -427,6 +427,19 @@ it("shows the usage-limit handoff for two saved accounts with the CLI signed out
 	expect(await screen.findByRole("switch", { name: "Move to another account at a usage limit" })).toBeInTheDocument();
 });
 
+it("offers the usage-limit handoff for two agy accounts, whose limits AO reads", async () => {
+	const agy = { ...saved, provider: "agy", signedIn: true, loggedIn: true };
+	getMock.mockImplementation((path: string) => Promise.resolve({
+		data: path === "/api/v1/agents/accounts/usage" ? { days: 30, usage: [] }
+			: { accounts: [agy, { ...agy, id: "acct-c", email: "c@example.com" }] },
+	}));
+	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	render(<QueryClientProvider client={queryClient}><TooltipProvider><AgentAccountsPanel provider="agy" /></TooltipProvider></QueryClientProvider>);
+
+	expect(await screen.findByText("c@example.com")).toBeInTheDocument();
+	expect(await screen.findByRole("switch", { name: "Move to another account at a usage limit" })).toBeInTheDocument();
+});
+
 it("hides the usage-limit handoff after removing the second account", async () => {
 	const user = userEvent.setup();
 	deleteMock.mockReset().mockResolvedValue({ data: { accounts: [device] } });

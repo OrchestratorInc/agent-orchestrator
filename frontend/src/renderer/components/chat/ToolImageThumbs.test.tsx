@@ -36,9 +36,26 @@ describe("toolImagePath", () => {
 		expect(toolImagePath(read("/repo/app/logo.svg", { cwd: "/repo" }), "shop-1")).toBe("app/logo.svg");
 	});
 
+	it("reads the path Hermes reports in `arguments`, before `input`", () => {
+		expect(toolImagePath(read("ignored.png", { arguments: { path: "docs/chart.png" } }), "shop-1")).toBe("docs/chart.png");
+	});
+
+	it("names no image for a relative path read in another session's worktree", () => {
+		expect(toolImagePath(read("shot.png", { cwd: "/Users/me/.ao/data/worktrees/shop/shop-2/frontend" }), "shop-1")).toBeUndefined();
+	});
+
 	it("names a path from the workspace root when the step ran in a subfolder", () => {
 		expect(toolImagePath(read("shot.png", { cwd: `${WT}/frontend` }), "shop-1")).toBe("frontend/shot.png");
 		expect(toolImagePath(read(`${WT}/frontend/shot.png`, { cwd: `${WT}/frontend` }), "shop-1")).toBe("frontend/shot.png");
+	});
+
+	it("names an image in a project orchestrator's worktree, one level deeper", () => {
+		expect(toolImagePath(read("/Users/me/.ao/data/worktrees/shop/orchestrator/shop-orchestrator/shot.png"), "shop-orchestrator")).toBe("shot.png");
+	});
+
+	it("finds an image result without reading a text result's body", () => {
+		expect(toolImagePath(read(`${WT}/a.png`, { content: [{ type: "image", mimeType: "image/png" }] }), "shop-1")).toBe("a.png");
+		expect(toolImagePath(read(`${WT}/a.png`, { content: [{ type: "content", content: { type: "text", text: '"type":"image"' } }] }), "shop-1")).toBeUndefined();
 	});
 
 	it("names nothing for an image in another session's worktree", () => {
