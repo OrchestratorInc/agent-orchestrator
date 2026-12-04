@@ -346,7 +346,7 @@ function steerOrigin(payload: ReturnType<typeof eventPayload>): { origin: string
 		const pullRequestEvent = cloudPullRequestAutomation(payload.automation);
 		return {
 			origin: "automation",
-			...(typeof payload.senderLabel === "string" && payload.senderLabel ? { senderDisplayName: payload.senderLabel } : {}),
+			...(typeof payload.senderLabel === "string" && payload.senderLabel ? { senderDisplayName: payload.senderLabel, senderLabel: payload.senderLabel } : {}),
 			...(pullRequestEvent ? { pullRequestEvent } : {}),
 		};
 	}

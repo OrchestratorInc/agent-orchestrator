@@ -1391,6 +1391,19 @@ describe("messages an outside tool relayed", () => {
 		expect(screen.getByAltText("Steered attachment 1")).toBeInTheDocument();
 	});
 
+	it("names the sender of a steered command that has no text prefix", () => {
+		renderOrchestrator([
+			{ ...automation("t1", 0, "List the open PRs."), origin: "human" },
+			{
+				kind: "activity", id: "t1-steer", turnId: "t1", sequence: 12, revision: 0, activityKind: "system", status: "completed", summary: "/compact", createdAt: at(1),
+				detail: { event: "steer", text: "/compact", origin: "automation", senderDisplayName: "Grok Bot" },
+			},
+			reply("t1", 2, "Compacted."),
+		]);
+
+		expect(screen.getByTestId("agent-message")).toHaveTextContent("Grok Bot/compact");
+	});
+
 	it("names an agent ao send noted by its harness id, with that agent's logo", () => {
 		renderOrchestrator([automation("t1", 1, "[via codex on Air] Ship it."), reply("t1", 2, "Shipped.")]);
 

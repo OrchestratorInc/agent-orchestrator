@@ -133,7 +133,7 @@ export const relayedVia = cachedBy((item): { name: string; body: string } | null
 	const [raw, stored] = item.kind === "message"
 		? item.role === "user" && !item.senderSessionId ? [item.text, item.senderLabel ? undefined : item.senderDisplayName] : []
 		: isSteer(item) && !item.detail?.senderSessionId?.trim()
-			? [item.detail?.text ?? item.summary, item.detail?.origin === "automation" ? undefined : item.detail?.senderDisplayName]
+			? [item.detail?.text ?? item.summary, item.detail?.senderLabel ? undefined : item.detail?.senderDisplayName]
 			: [];
 	if (raw === undefined) return null;
 	// A message's piggybacked reports draw as their own rows, as under a human message.
