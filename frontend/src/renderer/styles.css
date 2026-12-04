@@ -3584,19 +3584,27 @@ html.sidebar-reordering * {
    jump-to-latest button so it never sits behind any floating box or clips past
    the top of a short viewport. */
 [data-composer-placement="dock"] [data-chat-column="messages"] {
-	padding-bottom: var(--composer-float-height, 0px);
+	padding-bottom: var(--composer-float-overlap, var(--composer-float-height, 0px));
 }
 
 [data-composer-placement="dock"] .chat-jump-to-latest {
-	bottom: min(calc(0.75rem + var(--composer-float-height, 0px)), calc(100% - 3.5rem));
+	bottom: min(calc(0.75rem + var(--composer-float-overlap, var(--composer-float-height, 0px))), calc(100% - 3.5rem));
 }
 
 /* When an in-flow notice sits directly above the composer (UsageLimitNotice,
-   RolledBackNotice, connectorDock, McpServerBanner), reserve room for the
-   floating stack so floating controls never cover that notice's actions. */
-[data-composer-placement="dock"] [data-chat-column="composer"] > :not([data-chat-composer-box]) ~ [data-chat-composer-box],
-[data-composer-placement="dock"] [data-chat-composer-box] > :not([data-chat-composer-stack], .chat-welcome-leaving) ~ [data-chat-composer-stack] {
-	margin-top: var(--composer-float-height, 0px);
+   RolledBackNotice, connectorDock, McpServerBanner), keep the stack in flow
+   below that notice so floating controls never cover its actions, and skip the
+   transcript padding and jump-to-latest lift since the stack no longer overlaps
+   the transcript. */
+[data-composer-placement="dock"] [data-chat-column="composer"] > :not([data-chat-composer-box]) ~ [data-chat-composer-box] .chat-composer-floating-stack,
+[data-composer-placement="dock"] [data-chat-composer-box] > :not([data-chat-composer-stack], .chat-welcome-leaving) ~ [data-chat-composer-stack] .chat-composer-floating-stack {
+	position: static;
+	pointer-events: auto;
+}
+
+[data-composer-placement="dock"]:has([data-chat-column="composer"] > :not([data-chat-composer-box]) ~ [data-chat-composer-box]),
+[data-composer-placement="dock"]:has([data-chat-composer-box] > :not([data-chat-composer-stack], .chat-welcome-leaving) ~ [data-chat-composer-stack]) {
+	--composer-float-overlap: 0px;
 }
 
 /* Background work rides the composer's top edge with an opaque canvas-tinted
@@ -3610,7 +3618,6 @@ html.sidebar-reordering * {
 	background: color-mix(in srgb, var(--color-text-primary) 3%, var(--solid-bg-primary, var(--color-bg-primary)));
 }
 
-.chat-composer-tasks + .cursor-chat-composer,
 .chat-composer-floating-stack:has(.chat-composer-tasks) + .cursor-chat-composer {
 	box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-text-primary) 7%, transparent);
 }
@@ -3654,7 +3661,6 @@ html.sidebar-reordering * {
 
 /* Join only a notice that actually rendered, after the floating queue. */
 [data-composer-notice] + [data-composer-notice],
-[data-composer-notice] + .cursor-chat-composer,
 .chat-composer-floating-stack:has([data-composer-notice]) + .cursor-chat-composer {
 	border-top-left-radius: 0;
 	border-top-right-radius: 0;
