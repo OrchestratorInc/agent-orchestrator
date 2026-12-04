@@ -593,7 +593,8 @@ export function prReviewers(pr: SessionPRSummary): PRReviewer[] {
 		const status = verdict ?? reviewers.get(review.reviewerId)?.status ?? "commented";
 		reviewers.set(review.reviewerId, { login: review.reviewerId, bot: review.isBot, status });
 	}
-	for (const { login } of pr.requestedReviewers ?? []) reviewers.set(login, { login, status: "pending" });
+	// A re-request marks them pending again but keeps who they are: a bot stays a bot.
+	for (const { login } of pr.requestedReviewers ?? []) reviewers.set(login, { login, bot: reviewers.get(login)?.bot, status: "pending" });
 	return [...reviewers.values()].sort((a, b) => Number(a.status === "pending") - Number(b.status === "pending"));
 }
 

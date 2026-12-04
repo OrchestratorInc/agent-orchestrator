@@ -91,6 +91,13 @@ export interface ConversationSendInput {
 	switchDisplay?: ConversationSwitchDisplay;
 }
 
+type ConversationSendResponse = components["schemas"]["SendConversationMessageResponse"] & {
+	providerSwitchState?: components["schemas"]["ProviderSwitchState"];
+	providerSwitchReadback?: Promise<components["schemas"]["ProviderSwitchState"] | undefined>;
+	/** Reads the chat again after `providerSwitchReadback` found nothing. */
+	retryProviderSwitchReadback?: () => Promise<components["schemas"]["ProviderSwitchState"] | undefined>;
+};
+
 /** The two sides of a switch as the transcript names them, known before the daemon answers. */
 export interface ConversationSwitchDisplay {
 	sourceHarness: string;
@@ -451,9 +458,10 @@ export interface ConversationQueryResult {
 
 type ConversationPageQuery = { beforeSequence?: number; afterSequence?: number; limit: number; outputLimit?: number };
 
-async function fetchConversationWire(sessionId: string, hostId: string | undefined, query: ConversationPageQuery): Promise<WireSnapshot> {
+async function fetchConversationWire(sessionId: string, hostId: string | undefined, query: ConversationPageQuery, signal?: AbortSignal): Promise<WireSnapshot> {
 	const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/conversation", {
 		params: { path: { sessionId }, query },
+		...(signal ? { signal } : {}),
 	});
 	if (error) throw error;
 	return data as WireSnapshot;
@@ -1189,6 +1197,27 @@ export function useConversation(sessionId: string | undefined, hostId?: string):
 	};
 }
 
+/**
+ * Reads the chat's live page now and answers what it runs. A branch that lands
+ * in the cache during the read is kept, and the answer describes it.
+ */
+async function readProviderSwitchState(queryClient: QueryClient, sessionId: string, hostId?: string, cancelEarlier = false) {
+	const key = conversationQueryKey(sessionId, hostId);
+	// An already-running query could have started before the daemon accepted the switch.
+	if (cancelEarlier) await queryClient.cancelQueries({ queryKey: key, exact: true });
+	const before = cachedLivePage(queryClient, key);
+	const page = toSnapshot(await fetchConversationWire(sessionId, hostId, conversationPageQuery(hostId), AbortSignal.timeout(SEND_ANSWER_TIMEOUT_MS)));
+	// A branch switch, edit or rollback during the read already put its newer
+	// branch in the cache; this page shows the one it left.
+	const during = cachedLivePage(queryClient, key);
+	if (during?.conversationId === before?.conversationId && during?.activeBranchId === before?.activeBranchId) {
+		applyLiveConversationPage(queryClient, key, page);
+	}
+	// The answer describes the page the chat keeps, which can be newer than this read.
+	const kept = cachedLivePage(queryClient, key) ?? page;
+	return { harness: kept.harness, conversationId: kept.conversationId, activeBranchId: kept.activeBranchId, latestSequence: kept.latestSequence };
+}
+
 // Model and agent choices can update the active orchestrator's project defaults.
 function refreshOrchestratorDefaults(queryClient: QueryClient, hostId?: string) {
 	void queryClient.invalidateQueries({ queryKey: hostId ? ["project", hostId] : ["project"] });
@@ -1196,13 +1225,22 @@ function refreshOrchestratorDefaults(queryClient: QueryClient, hostId?: string) 
 }
 
 /** Drops what was cached from a session's outgoing agent once it switched. */
-async function refreshAfterProviderSwitch(queryClient: QueryClient, sessionId: string, hostId?: string) {
+async function refreshAfterProviderSwitch(queryClient: QueryClient, sessionId: string, hostId?: string, readLivePage = false) {
 	// Catalogs are keyed by AO session id, so the outgoing agent's go before the new one can show them.
 	clearConversationProviderCatalogs(queryClient, sessionId, hostId);
 	refreshOrchestratorDefaults(queryClient, hostId);
-	await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
-	await queryClient.invalidateQueries({ queryKey: conversationQueryKey(sessionId, hostId) });
-	invalidateConversationProviderCatalogs(queryClient, sessionId, hostId);
+	const workspace = queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
+	try {
+		if (readLivePage) {
+			void workspace.catch(() => {});
+			return await readProviderSwitchState(queryClient, sessionId, hostId, true);
+		}
+		await workspace;
+		await queryClient.invalidateQueries({ queryKey: conversationQueryKey(sessionId, hostId) });
+	} finally {
+		invalidateConversationProviderCatalogs(queryClient, sessionId, hostId);
+	}
+	return undefined;
 }
 
 /** Switches the session's agent, then drops what was cached from the outgoing one. */
@@ -1343,7 +1381,7 @@ export function useConversationCommands(
 			targetSessionId,
 			clientMessageId,
 			input,
-		}: ConversationSendMutationInput) => {
+		}: ConversationSendMutationInput): Promise<ConversationSendResponse> => {
 			const { providerSwitch, switchDisplay: _switchDisplay, ...message } = input;
 			if (providerSwitch) {
 				// One request: the daemon switches, then sends, without waiting on a refetch here.
@@ -1359,10 +1397,20 @@ export function useConversationCommands(
 				});
 				const switched = !error || response.headers.get("X-AO-Provider-Switched") === "1";
 				const refused = Boolean(error) && !switched && !switchOutcomeUnknown(response.status, error);
-				if (!refused) refresh();
-				if (error) throw refused ? new ProviderSwitchFailed(error) : error;
-				const accepted: components["schemas"]["SendConversationMessageResponse"] = data.message ?? { duplicate: true };
-				return accepted;
+				if (error) {
+					if (!refused) refresh();
+					throw refused ? new ProviderSwitchFailed(error) : error;
+				}
+				const accepted = data.message ?? { duplicate: true };
+				if (data.state) {
+					refresh();
+					return { ...accepted, providerSwitchState: data.state };
+				}
+				const providerSwitchReadback = refreshAfterProviderSwitch(queryClient, targetSessionId, hostId, true)
+					.catch(() => { refresh(); return undefined; });
+				// A failed read says nothing about the switch; the caller reads again.
+				const retryProviderSwitchReadback = () => readProviderSwitchState(queryClient, targetSessionId, hostId).catch(() => undefined);
+				return { ...accepted, providerSwitchReadback, retryProviderSwitchReadback };
 			}
 			const { data, error } = await clientForSessionHost(hostId).POST(
 				"/api/v1/sessions/{sessionId}/conversation/messages",
@@ -1427,7 +1475,7 @@ export function useConversationCommands(
 			// background so a slow conversation refetch cannot keep send.isPending
 			// true and leave the composer disabled or spinning after the daemon
 			// accepted the message.
-			void refreshSessionInBackground(variables.targetSessionId, { tail: true });
+			if (!data?.providerSwitchReadback) void refreshSessionInBackground(variables.targetSessionId, { tail: true });
 		},
 		onError: (_error, variables) => {
 			releaseConversationDispatch(
@@ -2909,6 +2957,7 @@ export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 							(step): PlanStep => ({
 								text: step.text,
 								status: step.status as PlanStepStatus,
+								...(step.worked ? { worked: true } : {}),
 							}),
 						),
 						spansTurns: turn.plan.spansTurns || undefined,

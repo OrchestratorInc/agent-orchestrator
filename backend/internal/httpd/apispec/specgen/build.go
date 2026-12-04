@@ -232,6 +232,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersUpdateComputerUseRequest":                  "UpdateComputerUseRequest",
 	"ControllersUpdateCommitAttributionRequest":            "UpdateCommitAttributionRequest",
 	"ControllersUpdateSkillSharingRequest":                 "UpdateSkillSharingRequest",
+	"ControllersUpdateBotsExperienceRequest":               "UpdateBotsExperienceRequest",
 	"ControllersUpdateSessionRetentionRequest":             "UpdateSessionRetentionRequest",
 	"ControllersUpdateAccountHandoffRequest":               "UpdateAccountHandoffRequest",
 	"ControllersConversationSnapshotResponse":              "ConversationSnapshotResponse",
@@ -311,6 +312,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersChatAgentPermissionModes":                  "ChatAgentPermissionModes",
 	"ControllersProviderSwitchResponse":                    "ProviderSwitchResponse",
 	"ControllersProviderSwitchRequest":                     "ProviderSwitchRequest",
+	"DomainProviderSwitchState":                            "ProviderSwitchState",
 	"ControllersSessionHistoryQuery":                       "SessionHistoryQuery",
 	"DomainHandoffTurn":                                    "SessionHistoryTurn",
 	"ControllersSessionHistoryResponse":                    "SessionHistoryResponse",
@@ -731,8 +733,6 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersAccessTokenIDParam":         "AccessTokenIDParam",
 	// httpd/controllers — connector wire envelopes
 	"ControllersConnectorIDParam":                      "ConnectorIDParam",
-	"ControllersConnectorAvailabilityRequest":          "ConnectorAvailabilityRequest",
-	"ControllersConnectorAvailabilityResponse":         "ConnectorAvailabilityResponse",
 	"ControllersConnectorRequest":                      "ConnectorRequest",
 	"ControllersConnectorStatusDetail":                 "ConnectorStatusDetail",
 	"ControllersConnectorResponse":                     "ConnectorResponse",
@@ -751,6 +751,28 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersListConnectorProposalsResponse":        "ListConnectorProposalsResponse",
 	"ControllersApproveConnectorProposalRequest":       "ApproveConnectorProposalRequest",
 	"ControllersApproveConnectorProposalResponse":      "ApproveConnectorProposalResponse",
+	"ControllersBotIDParam":                            "BotIDParam",
+	"ControllersBotRepoRequest":                        "BotRepoRequest",
+	"ControllersCreateBotRequest":                      "CreateBotRequest",
+	"ControllersUpdateBotRequest":                      "UpdateBotRequest",
+	"ControllersReplaceBotReposRequest":                "ReplaceBotReposRequest",
+	"ControllersBotRepoResponse":                       "BotRepoResponse",
+	"ControllersBotResponse":                           "BotResponse",
+	"ControllersBotEnvelope":                           "BotEnvelope",
+	"ControllersListBotsResponse":                      "ListBotsResponse",
+	"DomainBotSettings":                                "BotSettings",
+	"DomainBotRepoSetup":                               "BotRepoSetup",
+	// httpd/controllers — bot folder wire envelopes
+	"ControllersBotFolderPathRequest":      "BotFolderPathRequest",
+	"ControllersInitBotFolderRequest":      "InitBotFolderRequest",
+	"ControllersBotFolderGitHubRemote":     "BotFolderGitHubRemote",
+	"ControllersSetBotFolderRemoteRequest": "SetBotFolderRemoteRequest",
+	"ControllersBotFolderResponse":         "BotFolderResponse",
+	"ControllersBotFolderEnvelope":         "BotFolderEnvelope",
+	"ControllersBotRepoCheckEnvelope":      "BotRepoCheckEnvelope",
+	"ControllersBotRepoPlanEnvelope":       "BotRepoPlanEnvelope",
+	"ControllersBotRepoSetupEnvelope":      "BotRepoSetupEnvelope",
+	"ControllersBotRepoSetupStreamEvent":   "BotRepoSetupStreamEvent",
 	// httpd/controllers — PR wire envelopes
 	"ControllersMergePRRequest":             "MergePRRequest",
 	"ControllersPRStackLayerResponse":       "PRStackLayerResponse",
@@ -992,6 +1014,8 @@ func operations() []operation {
 	ops = append(ops, paneOperations()...)
 	ops = append(ops, shellTerminalOperations()...)
 	ops = append(ops, cueOperations()...)
+	ops = append(ops, botOperations()...)
+	ops = append(ops, botFolderOperations()...)
 	ops = append(ops, connectorOperations()...)
 	ops = append(ops, systemOperations()...)
 	ops = append(ops, computerUseOperations()...)
@@ -1958,6 +1982,17 @@ func shellTerminalOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodPatch, path: "/api/v1/settings/bots-experience", id: "updateBotsExperience", tag: "settings",
+			summary: "Show or hide bots in the app",
+			reqBody: controllers.UpdateBotsExperienceRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SettingsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodPatch, path: "/api/v1/settings/version-refresh", id: "updateVersionRefresh", tag: "settings",
 			summary: "Choose whether idle open sessions move to newly installed harness releases",
 			reqBody: controllers.UpdateVersionRefreshRequest{},
@@ -2856,21 +2891,6 @@ func connectorOperations() []operation {
 	}
 	one := []any{controllers.ConnectorIDParam{}}
 	return []operation{
-		{
-			method: http.MethodGet, path: "/api/v1/connectors/availability", id: "getConnectorAvailability", tag: "connectors",
-			summary: "Report whether connectors and the agent session tools are on (the desktop app's Developer mode)",
-			resps:   []respUnit{{http.StatusOK, controllers.ConnectorAvailabilityResponse{}}, {http.StatusNotImplemented, envelope.APIError{}}},
-		},
-		{
-			method: http.MethodPut, path: "/api/v1/connectors/availability", id: "setConnectorAvailability", tag: "connectors",
-			summary: "Turn connectors and the agent session tools on or off; the desktop app sends its Developer mode, and they start off on every daemon boot",
-			reqBody: controllers.ConnectorAvailabilityRequest{},
-			resps: []respUnit{
-				{http.StatusOK, controllers.ConnectorAvailabilityResponse{}},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
 		{
 			method: http.MethodGet, path: "/api/v1/connectors", id: "listConnectors", tag: "connectors",
 			summary: "List the connectors in name order",
@@ -5440,5 +5460,62 @@ func awakeOperations() []operation {
 		common(http.MethodPost, "/api/v1/awake/recover", "recoverAwake", nil, nil),
 		common(http.MethodDelete, "/api/v1/awake/history", "clearAwakeHistory", nil, nil),
 		common(http.MethodPost, "/api/v1/awake/downloads", "awakeDownloads", controllers.AwakeDownloadsRequest{}, nil),
+	}
+}
+
+// botOperations declares the local bot surface: bots and their repos. Bots
+// have no project.
+func botOperations() []operation {
+	errs := func(statuses ...int) []respUnit {
+		out := make([]respUnit, 0, len(statuses))
+		for _, status := range statuses {
+			out = append(out, respUnit{status, envelope.APIError{}})
+		}
+		return out
+	}
+	return []operation{
+		{
+			method: http.MethodGet, path: "/api/v1/bots", id: "listBots", tag: "bots",
+			summary: "List bots with their repos",
+			resps: append([]respUnit{{http.StatusOK, controllers.ListBotsResponse{}}},
+				errs(http.StatusInternalServerError, http.StatusNotImplemented)...),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/bots", id: "createBot", tag: "bots",
+			summary: "Create a bot with its repos and start its home session",
+			reqBody: controllers.CreateBotRequest{},
+			resps: append([]respUnit{{http.StatusCreated, controllers.BotEnvelope{}}},
+				errs(http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusConflict, http.StatusInternalServerError, http.StatusNotImplemented, http.StatusServiceUnavailable)...),
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/bots/{botId}", id: "getBot", tag: "bots",
+			summary:    "Get a bot with its settings and repos. A bot being deleted answers 409 BOT_DELETING until the delete ends",
+			pathParams: []any{controllers.BotIDParam{}},
+			resps: append([]respUnit{{http.StatusOK, controllers.BotEnvelope{}}},
+				errs(http.StatusBadRequest, http.StatusNotFound, http.StatusConflict, http.StatusInternalServerError, http.StatusNotImplemented)...),
+		},
+		{
+			method: http.MethodPatch, path: "/api/v1/bots/{botId}", id: "updateBot", tag: "bots",
+			summary:    "Change a bot's name, color, objective or settings",
+			pathParams: []any{controllers.BotIDParam{}},
+			reqBody:    controllers.UpdateBotRequest{},
+			resps: append([]respUnit{{http.StatusOK, controllers.BotEnvelope{}}},
+				errs(http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusNotFound, http.StatusConflict, http.StatusInternalServerError, http.StatusNotImplemented)...),
+		},
+		{
+			method: http.MethodDelete, path: "/api/v1/bots/{botId}", id: "deleteBot", tag: "bots",
+			summary:    "Delete a bot. Returns at once; the bot's sessions are stopped, its folder removed (keeping session folders with uncommitted changes) and the bot deleted in the background",
+			pathParams: []any{controllers.BotIDParam{}},
+			resps: append([]respUnit{{http.StatusNoContent, nil}},
+				errs(http.StatusBadRequest, http.StatusNotFound, http.StatusConflict, http.StatusInternalServerError, http.StatusNotImplemented)...),
+		},
+		{
+			method: http.MethodPut, path: "/api/v1/bots/{botId}/repos", id: "replaceBotRepos", tag: "bots",
+			summary:    "Replace a bot's repos",
+			pathParams: []any{controllers.BotIDParam{}},
+			reqBody:    controllers.ReplaceBotReposRequest{},
+			resps: append([]respUnit{{http.StatusOK, controllers.BotEnvelope{}}},
+				errs(http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusNotFound, http.StatusConflict, http.StatusInternalServerError, http.StatusNotImplemented)...),
+		},
 	}
 }
