@@ -263,6 +263,8 @@ var safeErrorCodes = map[string]struct{}{
 	"APPROVAL_POLICY_UNWRITABLE":          {},
 	"ATTACHMENT_LEASE_FAILED":             {},
 	"AWAKE":                               {},
+	"BOT_CREATE_INCOMPLETE":               {},
+	"BOT_HOME_SESSION_FAILED":             {},
 	"BROWSER_CHROME_REMOVE_FAILED":        {},
 	"BROWSER_COMMAND_FAILED":              {},
 	"BROWSER_COMMAND_TIMEOUT":             {},

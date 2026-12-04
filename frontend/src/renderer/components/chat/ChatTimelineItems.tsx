@@ -1385,7 +1385,19 @@ export function steerAnnotations(content: SteerContent = []): ChatAnnotationSumm
 	});
 }
 
-export function humanVisibleText(text: string): string {
+const BOT_CONTEXT_OPEN = "<ao-bot-context>";
+const BOT_CONTEXT_CLOSE = "</ao-bot-context>";
+
+/** Drops the bot settings the daemon added to the end of a user's message; the bot reads them, the user never sees them. */
+export function withoutBotContext(text: string): string {
+	if (!text.trimEnd().endsWith(BOT_CONTEXT_CLOSE)) return text;
+	const start = text.lastIndexOf(`\n\n${BOT_CONTEXT_OPEN}\n`);
+	if (start < 0) return text;
+	return text.slice(0, start);
+}
+
+export function humanVisibleText(fullText: string): string {
+	const text = withoutBotContext(fullText);
 	if (!text.trimEnd().endsWith(WORKER_REPORT_CLOSE)) return text;
 	const reportStart = text.lastIndexOf(`\n\n${WORKER_REPORT_OPEN}\n`);
 	if (reportStart < 0) return text;

@@ -36,6 +36,8 @@ type sessionListOptions struct {
 	includeTerminated bool
 	agent             string
 	quiet             bool
+	// mine lists the sessions the calling bot session started.
+	mine bool
 }
 
 type sessionCleanupOptions struct {
@@ -96,6 +98,9 @@ type sessionDTO struct {
 	ProvisionState  string `json:"provisionState,omitempty"`
 	ProvisionError  string `json:"provisionError,omitempty"`
 	StatusReadiness string `json:"statusReadiness,omitempty"`
+	// BotID and ParentSessionID are set on a bot's sessions.
+	BotID           string `json:"botId,omitempty"`
+	ParentSessionID string `json:"parentSessionId,omitempty"`
 	// LastTurnError is the error of the latest Chat turn when it failed, for
 	// example a model the agent's account cannot use. The session then reads
 	// idle although its request was never answered.
@@ -307,6 +312,7 @@ func newSessionListCommand(ctx *commandContext) *cobra.Command {
 	f.BoolVar(&opts.json, "json", false, "Output as JSON")
 	f.StringVar(&opts.agent, "agent", "", "Only sessions running this agent, for example claude-code")
 	f.BoolVarP(&opts.quiet, "quiet", "q", false, "Print only session ids, one per line")
+	f.BoolVar(&opts.mine, "mine", false, "Inside a bot's session: only the sessions this session started")
 	return cmd
 }
 
@@ -764,10 +770,13 @@ func (c *commandContext) listSessions(ctx context.Context, cmd *cobra.Command, o
 	if err != nil {
 		return err
 	}
-	params := url.Values{}
-	if opts.project != "" {
-		params.Set("project", opts.project)
+	parent := ""
+	if opts.mine {
+		if parent, err = c.mineParent(ctx, opts.project); err != nil {
+			return err
+		}
 	}
+	params := sessionListParams(opts.project, parent)
 	if !opts.includeTerminated {
 		params.Set("active", "true")
 	}
@@ -802,7 +811,7 @@ func (c *commandContext) listSessions(ctx context.Context, cmd *cobra.Command, o
 	}
 	hiddenTerminatedCount := 0
 	if !opts.includeTerminated {
-		terminatedCount, terminatedOrchestratorCount, err := c.countHiddenTerminated(ctx, opts.project, opts.all)
+		terminatedCount, terminatedOrchestratorCount, err := c.countHiddenTerminated(ctx, opts.project, parent, opts.all)
 		if err != nil {
 			return err
 		}
@@ -828,6 +837,39 @@ func (c *commandContext) listSessions(ctx context.Context, cmd *cobra.Command, o
 // Individual summary failures are intentionally non-fatal: the list response
 // still contains the persisted PR/CI/review facts and remains useful while an
 // SCM observation is incomplete or unavailable.
+// sessionListParams scopes a session list to a project and, for --mine, to
+// the sessions one session started.
+func sessionListParams(project, parent string) url.Values {
+	params := url.Values{}
+	if project != "" {
+		params.Set("project", project)
+	}
+	if parent != "" {
+		params.Set("parentSessionId", parent)
+	}
+	return params
+}
+
+// mineParent is the calling session for --mine. Only a bot's sessions record
+// the sessions they start, so --mine works only inside one.
+func (c *commandContext) mineParent(ctx context.Context, project string) (string, error) {
+	if project != "" {
+		return "", usageError{fmt.Errorf("--mine cannot be used with --project")}
+	}
+	id := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
+	if id == "" {
+		return "", usageError{fmt.Errorf("--mine works only inside a bot's session (AO_SESSION_ID is not set)")}
+	}
+	self, err := c.fetchScopedSession(ctx, id, "")
+	if err != nil {
+		return "", err
+	}
+	if self.BotID == "" {
+		return "", usageError{fmt.Errorf("--mine works only inside a bot's session")}
+	}
+	return id, nil
+}
+
 func (c *commandContext) listSessionPRSummaries(ctx context.Context, sessions []sessionDTO) (map[string][]sessionPRSummaryDTO, error) {
 	out := make(map[string][]sessionPRSummaryDTO)
 	var mu sync.Mutex
@@ -865,11 +907,8 @@ func (c *commandContext) listSessionPRSummaries(ctx context.Context, sessions []
 	return out, nil
 }
 
-func (c *commandContext) countHiddenTerminated(ctx context.Context, project string, includeOrchestrators bool) (int, int, error) {
-	params := url.Values{}
-	if project != "" {
-		params.Set("project", project)
-	}
+func (c *commandContext) countHiddenTerminated(ctx context.Context, project, parent string, includeOrchestrators bool) (int, int, error) {
+	params := sessionListParams(project, parent)
 	params.Set("active", "false")
 	var res sessionListResponse
 	if err := c.getJSON(ctx, apiPath("sessions", params), &res); err != nil {
