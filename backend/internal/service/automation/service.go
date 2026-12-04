@@ -583,7 +583,7 @@ func (s *Service) closeEndedManualRun(ctx context.Context, run domain.Automation
 	case session.IsTerminated:
 		return store.FailAutomationRun(ctx, run.ID, run.ErrorMessage, now)
 	case session.Activity.State == domain.ActivityExited:
-		return store.FailAutomationRun(ctx, run.ID, exitedBeforeDoneMessage, now)
+		return s.failExitedManualRun(ctx, store, run, session, now)
 	default:
 		return false, nil
 	}

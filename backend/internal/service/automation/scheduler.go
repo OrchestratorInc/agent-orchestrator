@@ -402,7 +402,7 @@ func (s *Service) completeAndAdoptActive(ctx context.Context, store schedulerSto
 			continue
 		}
 		if run.Manual && session.Activity.State == domain.ActivityExited {
-			if _, err := store.FailAutomationRun(ctx, run.ID, exitedBeforeDoneMessage, now); err != nil {
+			if _, err := s.failExitedManualRun(ctx, store, run, session, now); err != nil {
 				problems = append(problems, err)
 			}
 			continue
@@ -463,6 +463,28 @@ func (s *Service) completeAndAdoptActive(ctx context.Context, store schedulerSto
 		}
 	}
 	return errors.Join(problems...)
+}
+
+func (s *Service) failExitedManualRun(ctx context.Context, store schedulerStore, run domain.AutomationRun, session domain.SessionRecord, now time.Time) (bool, error) {
+	if session.Kind == domain.KindOrchestrator && s.spawner != nil {
+		definition, _, err := s.store.GetAutomation(ctx, run.AutomationID)
+		if err != nil {
+			return false, err
+		}
+		keep, err := s.continuable(ctx, definition, session)
+		if err != nil {
+			return false, err
+		}
+		if !keep {
+			if recorded, err := store.RecordAutomationRunOutcome(ctx, run.ID, exitedBeforeDoneMessage, now); err != nil || !recorded {
+				return false, err
+			}
+			if _, err := s.spawner.RequestKill(ctx, session.ID); err != nil {
+				return false, fmt.Errorf("close automation orchestrator %s: %w", session.ID, err)
+			}
+		}
+	}
+	return store.FailAutomationRun(ctx, run.ID, exitedBeforeDoneMessage, now)
 }
 
 func (s *Service) rollbackIncompleteLaunch(ctx context.Context, store schedulerStore, run domain.AutomationRun, session domain.SessionRecord, now time.Time) error {

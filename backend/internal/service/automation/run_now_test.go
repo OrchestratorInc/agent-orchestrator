@@ -323,6 +323,7 @@ func TestAnEndedManualRunIsClosed(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		kind       domain.SessionKind
+		continued  bool
 		activity   domain.ActivityState
 		terminated bool
 		wantStatus domain.AutomationRunStatus
@@ -330,16 +331,17 @@ func TestAnEndedManualRunIsClosed(t *testing.T) {
 		wantQueued bool
 		wantKill   bool
 	}{
-		{"agent exited", domain.KindWorker, domain.ActivityExited, false, domain.AutomationRunFailed, exitedBeforeDoneMessage, true, false},
-		{"orchestrator exited", domain.KindOrchestrator, domain.ActivityExited, false, domain.AutomationRunFailed, exitedBeforeDoneMessage, true, true},
-		{"session ended", domain.KindWorker, domain.ActivityExited, true, domain.AutomationRunCompleted, "", true, false},
-		{"agent still idle", domain.KindWorker, domain.ActivityIdle, false, domain.AutomationRunRunning, "", false, false},
+		{"agent exited", domain.KindWorker, false, domain.ActivityExited, false, domain.AutomationRunFailed, exitedBeforeDoneMessage, true, false},
+		{"orchestrator exited", domain.KindOrchestrator, false, domain.ActivityExited, false, domain.AutomationRunFailed, exitedBeforeDoneMessage, true, true},
+		{"continued orchestrator exited", domain.KindOrchestrator, true, domain.ActivityExited, false, domain.AutomationRunFailed, exitedBeforeDoneMessage, true, false},
+		{"session ended", domain.KindWorker, false, domain.ActivityExited, true, domain.AutomationRunCompleted, "", true, false},
+		{"agent still idle", domain.KindWorker, false, domain.ActivityIdle, false, domain.AutomationRunRunning, "", false, false},
 	} {
 		for _, via := range []string{"run now", "scheduler"} {
 			t.Run(tc.name+" via "+via, func(t *testing.T) {
 				f := newRunNowFixture(t)
 				auto := f.createHourly(t, false)
-				if _, err := f.svc.Update(f.ctx, auto.ID, UpdateInput{Kind: &tc.kind}); err != nil {
+				if _, err := f.svc.Update(f.ctx, auto.ID, UpdateInput{Kind: &tc.kind, ContinueSession: &tc.continued}); err != nil {
 					t.Fatalf("Update kind: %v", err)
 				}
 				first, err := f.svc.RunNow(f.ctx, auto.ID)
@@ -349,7 +351,7 @@ func TestAnEndedManualRunIsClosed(t *testing.T) {
 				if _, ok, err := f.store.ClaimNextAutomationRun(f.ctx, *f.now, f.now.Add(time.Minute)); err != nil || !ok {
 					t.Fatalf("claim ok=%v err=%v", ok, err)
 				}
-				rec := domain.SessionRecord{ProjectID: "p1", Kind: tc.kind, IsTerminated: tc.terminated, CreatedAt: *f.now, UpdatedAt: *f.now}
+				rec := domain.SessionRecord{ProjectID: "p1", Kind: tc.kind, Mode: domain.SessionModeChat, IsTerminated: tc.terminated, CreatedAt: *f.now, UpdatedAt: *f.now}
 				rec.Activity.State = tc.activity
 				session, err := f.store.CreateSession(f.ctx, rec)
 				if err != nil {
@@ -377,17 +379,8 @@ func TestAnEndedManualRunIsClosed(t *testing.T) {
 				if got.Status != tc.wantStatus || got.ErrorMessage != tc.wantError {
 					t.Fatalf("first run = %s %q, want %s %q", got.Status, got.ErrorMessage, tc.wantStatus, tc.wantError)
 				}
-				if len(f.spawner.kills) != 0 {
-					t.Fatalf("kills = %v, want the ended run's session left open", f.spawner.kills)
-				}
-				if via == "scheduler" || !tc.wantQueued {
-					return
-				}
-				if err := f.svc.Tick(f.ctx, *f.now); err != nil && len(f.spawner.calls) != 1 {
-					t.Fatalf("Tick: %v, launches=%d", err, len(f.spawner.calls))
-				}
 				if killed := len(f.spawner.kills) == 1 && f.spawner.kills[0] == session.ID; killed != tc.wantKill || len(f.spawner.kills) > 1 {
-					t.Fatalf("kills before the next launch = %v, want kill of %s: %v", f.spawner.kills, session.ID, tc.wantKill)
+					t.Fatalf("kills = %v, want kill of %s: %v", f.spawner.kills, session.ID, tc.wantKill)
 				}
 			})
 		}
