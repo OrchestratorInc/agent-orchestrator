@@ -1122,7 +1122,6 @@ function AutomationFormDialog({
 	// Scratchpad is this computer's, so it is a local choice only).
 	const [runsOn, setRunsOn] = useState<RunsOn>("local");
 	const isCloud = runsOn === "cloud";
-	const maxPromptBytes = isCloud ? 32768 : 4096;
 	const [projectId, setProjectId] = useState("");
 	const projectDefaults = useProjectWorkerDefaults(open && !isCloud ? daemonProjectId(automation?.projectId || projectId) : "");
 	const projectDefaultWorker = projectDefaults.harness;
@@ -1343,7 +1342,6 @@ function AutomationFormDialog({
 		if (!editing && !projectId) nextErrors.projectId = t("automations.validation.project");
 		if (!name.trim()) nextErrors.name = t("automations.validation.name");
 		if (!prompt.trim()) nextErrors.prompt = t("automations.validation.prompt");
-		else if (new TextEncoder().encode(isCloud ? prompt : prompt.trim()).length > maxPromptBytes) nextErrors.prompt = t("automations.validation.promptBytes", { limit: maxPromptBytes.toLocaleString(i18n.resolvedLanguage) });
 		if (!calling && schedule.preset !== "custom") {
 			if (!parseTimeValue(schedule.time)) nextErrors.time = t("automations.validation.time");
 		} else if (!calling) {
@@ -1466,7 +1464,6 @@ function AutomationFormDialog({
 							<textarea
 								id={AUTOMATION_FIELD_IDS.prompt}
 								required
-								maxLength={maxPromptBytes}
 								value={prompt}
 								aria-invalid={Boolean(validationErrors.prompt) || undefined}
 								aria-describedby={validationErrors.prompt ? `${AUTOMATION_FIELD_IDS.prompt}-error` : undefined}
@@ -1485,7 +1482,7 @@ function AutomationFormDialog({
 									icon={isCloud ? Cloud : Laptop}
 									label={t("automations.field.runsOn")}
 									value={runsOn}
-									onValueChange={(value) => { setRunsOn(value as RunsOn); setCalling(false); setProjectId(""); setHarness(""); setModel(""); setMode(""); setEffort(""); setModelValid(true); clearValidationError("projectId"); clearValidationError("prompt"); }}
+									onValueChange={(value) => { setRunsOn(value as RunsOn); setCalling(false); setProjectId(""); setHarness(""); setModel(""); setMode(""); setEffort(""); setModelValid(true); clearValidationError("projectId"); }}
 									options={[
 										{ value: "local", label: t("automations.runsOn.local") },
 										{ value: "cloud", label: t("automations.runsOn.cloud") },

@@ -856,8 +856,8 @@ const AUTOMATION_PROMPT_LENGTH_BUCKET_SET = new Set(["xs", "s", "m", "l", "xl"])
 
 /**
  * Coarse size of an automation prompt, never the prompt itself. Measured in
- * bytes because that is what the daemon's 4096 cap counts; counting UTF-16
- * units instead would compress the bands for non-Latin prompts.
+ * bytes: counting UTF-16 units instead would compress the bands for
+ * non-Latin prompts.
  */
 export function automationPromptLengthBucket(prompt: string): string {
 	const length = new TextEncoder().encode(prompt).length;

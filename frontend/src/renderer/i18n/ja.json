@@ -5289,7 +5289,6 @@
 	"automations.template.daily_pr_review_v1": "PR レビュー受信箱",
 	"automations.template.daily_issue_triage_v1": "毎日の課題トリアージ",
 	"automations.template.weekly_release_notes_v1": "週次リリースノート",
-	"automations.validation.promptBytes": "プロンプトは UTF-8 で {{limit}} バイト以内にしてください。",
 	"automations.customFrequency.weekdays": "平日（月〜金）",
 	"automations.search": "オートメーションを検索",
 	"automations.template.daily_pr_review_v1.description": "対応が必要なプルリクエストを見つけ、レビューの優先度と次のステップを整理します。",

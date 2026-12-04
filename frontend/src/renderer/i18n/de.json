@@ -5289,7 +5289,6 @@
 	"automations.template.daily_pr_review_v1": "PR-Review-Eingang",
 	"automations.template.daily_issue_triage_v1": "Tägliche Issue-Triage",
 	"automations.template.weekly_release_notes_v1": "Wöchentliche Versionshinweise",
-	"automations.validation.promptBytes": "Der Prompt darf höchstens {{limit}} UTF-8-Bytes umfassen.",
 	"automations.customFrequency.weekdays": "Werktags (Mo–Fr)",
 	"automations.search": "Automationen suchen",
 	"automations.template.daily_pr_review_v1.description": "Finde Pull Requests, die deine Aufmerksamkeit brauchen, mit Prioritäten und nächsten Schritten.",

@@ -5445,7 +5445,6 @@
 	"automations.template.daily_pr_review_v1": "Caixa de revisão de PRs",
 	"automations.template.daily_issue_triage_v1": "Triagem diária de issues",
 	"automations.template.weekly_release_notes_v1": "Notas de versão semanais",
-	"automations.validation.promptBytes": "O prompt deve ter no máximo {{limit}} bytes UTF-8.",
 	"automations.customFrequency.weekdays": "Dias úteis (seg–sex)",
 	"automations.search": "Buscar automações",
 	"automations.template.daily_pr_review_v1.description": "Encontre os pull requests que precisam da sua atenção, com prioridades de revisão e próximos passos.",

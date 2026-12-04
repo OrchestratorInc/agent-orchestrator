@@ -1260,17 +1260,17 @@ describe("automation starters", () => {
 		expect(screen.getByText("Morning triage")).toBeInTheDocument();
 	});
 
-	it("validates prompt byte length before creating", async () => {
+	it("sends a long prompt as written", async () => {
 		const user = userEvent.setup();
 		renderView();
 		await user.click(screen.getByRole("button", { name: "PR review inbox" }));
 		const dialog = screen.getByRole("dialog");
 		await user.click(within(dialog).getByRole("button", { name: /^Project:/ }));
 		await user.click(screen.getByRole("menuitem", { name: "Demo" }));
-		fireEvent.change(within(dialog).getByRole("textbox", { name: "Prompt" }), { target: { value: "界".repeat(1366) } });
+		const prompt = "界".repeat(20000);
+		fireEvent.change(within(dialog).getByRole("textbox", { name: "Prompt" }), { target: { value: prompt } });
 		await user.click(within(dialog).getByRole("button", { name: "Create automation" }));
-		expect(mocks.create).not.toHaveBeenCalled();
-		expect(within(dialog).getByText("Keep the prompt within 4,096 UTF-8 bytes.")).toBeInTheDocument();
+		expect(mocks.create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ prompt }));
 	});
 });
 
@@ -1367,33 +1367,6 @@ describe("AO Cloud automations", () => {
 			// Off by default: the session stays, paused, for the next run.
 			deleteSessionOnComplete: false,
 		});
-	});
-
-	it("takes a cloud prompt up to AO Cloud's 32,768 UTF-8 bytes as sent, not the local 4,096", async () => {
-		const user = userEvent.setup();
-		mocks.cloudAvailable = true;
-		mocks.createCloud.mockResolvedValue({});
-		renderView();
-		await openBlankCreate(user);
-		const dialog = screen.getByRole("dialog", { name: "New automation" });
-		const prompt = within(dialog).getByRole("textbox", { name: "Prompt" });
-		const longPrompt = "界".repeat(1700);
-		fireEvent.change(prompt, { target: { value: longPrompt } });
-		await user.click(within(dialog).getByRole("button", { name: "Create automation" }));
-		expect(within(dialog).getByText("Keep the prompt within 4,096 UTF-8 bytes.")).toBeInTheDocument();
-		await runOnCloud(user, dialog);
-		expect(within(dialog).queryByText("Keep the prompt within 4,096 UTF-8 bytes.")).not.toBeInTheDocument();
-		await chooseProject(user, dialog, "Cloud app");
-		await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "Nightly debt");
-		await setTime(user, dialog, "0700");
-		fireEvent.change(prompt, { target: { value: `${"界".repeat(10922)}   ` } });
-		await user.click(within(dialog).getByRole("button", { name: "Create automation" }));
-		expect(within(dialog).getByText("Keep the prompt within 32,768 UTF-8 bytes.")).toBeInTheDocument();
-		expect(mocks.createCloud).not.toHaveBeenCalled();
-		fireEvent.change(prompt, { target: { value: longPrompt } });
-		await user.click(within(dialog).getByRole("button", { name: "Create automation" }));
-		await waitFor(() => expect(mocks.createCloud).toHaveBeenCalled());
-		expect(mocks.createCloud.mock.calls[0][0]).toMatchObject({ prompt: longPrompt });
 	});
 
 	it("offers Sessions and local projects on This computer only, and forgets the project when Runs on changes", async () => {

@@ -5445,7 +5445,6 @@
 	"automations.template.daily_pr_review_v1": "Bandeja de revisión de PR",
 	"automations.template.daily_issue_triage_v1": "Clasificación diaria de incidencias",
 	"automations.template.weekly_release_notes_v1": "Notas de versión semanales",
-	"automations.validation.promptBytes": "El prompt no debe superar los {{limit}} bytes UTF-8.",
 	"automations.customFrequency.weekdays": "Días laborables (lun–vie)",
 	"automations.search": "Buscar automatizaciones",
 	"automations.template.daily_pr_review_v1.description": "Encuentra las solicitudes de cambios que necesitan tu atención, con prioridades y próximos pasos.",

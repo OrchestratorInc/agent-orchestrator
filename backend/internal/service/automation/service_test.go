@@ -33,19 +33,19 @@ func TestCreatePersistsWeeklyNextRunOnChosenWeekday(t *testing.T) {
 	}
 }
 
-func TestCreateRejectsPromptOverSessionSpawnByteLimit(t *testing.T) {
+func TestCreateKeepsALongPrompt(t *testing.T) {
 	svc := New(Deps{Store: newFakeStore(), Clock: func() time.Time {
 		return time.Date(2026, time.March, 6, 15, 0, 0, 0, time.UTC)
 	}})
+	prompt := strings.Repeat("界", 20000)
 
-	_, err := svc.Create(context.Background(), CreateInput{
-		ProjectID: "scheduled", DisplayName: "Unicode overflow",
-		Prompt: strings.Repeat("界", 1366), Kind: domain.KindWorker,
+	created, err := svc.Create(context.Background(), CreateInput{
+		ProjectID: "scheduled", DisplayName: "Long prompt",
+		Prompt: prompt, Kind: domain.KindWorker,
 		RRule: "FREQ=DAILY;BYHOUR=9;BYMINUTE=0;BYSECOND=0", Timezone: "UTC",
 	})
-	var apiErr *apierr.Error
-	if !errors.As(err, &apiErr) || apiErr.Code != "INVALID_AUTOMATION_PROMPT" {
-		t.Fatalf("Create error = %v, want INVALID_AUTOMATION_PROMPT", err)
+	if err != nil || created.Prompt != prompt {
+		t.Fatalf("Create = %d-byte prompt, %v; want the %d-byte prompt kept", len(created.Prompt), err, len(prompt))
 	}
 }
 
