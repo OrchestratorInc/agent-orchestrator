@@ -2445,31 +2445,92 @@ func TestTaskDoneTerminalReplyMarkerSaysTheOffsetCanShift(t *testing.T) {
 	}
 }
 
+// For an orchestrator task every background task counts, even one started
+// after a later turn began: that turn may be the task's own answer to a
+// worker's report, so the wait stays running rather than calling it done.
+func TestTaskWaitUntilDoneWithWorkersCountsALaterBackgroundTask(t *testing.T) {
+	d := newTaskDaemon(t)
+	d.set("GET /api/v1/sessions/repo-orchestrator", 200, chatSession("repo-orchestrator", "active"))
+	d.set("GET /api/v1/sessions/repo-3", 200, chatSession("repo-3", "active"))
+	d.set("GET /api/v1/sessions/repo-orchestrator/conversation", 200, `{"turns":[
+		{"id":"t2","state":"completed","requestedAt":"2026-11-30T10:00:00Z","startedAt":"2026-11-30T10:00:01Z"},
+		{"id":"t3","state":"completed","requestedAt":"2026-11-30T10:05:00Z","startedAt":"2026-11-30T10:05:00Z"}],"messages":[
+		{"id":"m1","turnId":"t2","sequence":1,"role":"user","text":"fix calc"},
+		{"id":"m2","turnId":"t2","sequence":2,"role":"assistant","text":"Started repo-3 for calc."},
+		{"id":"m3","turnId":"t3","sequence":3,"role":"user","text":"start the dev server"}],"activities":[
+		{"id":"a1","turnId":"t2","activityKind":"ao_action","status":"completed","detail":{"action":"session.spawned","targetSessionId":"repo-3"}}]}`)
+	d.set("GET /api/v1/sessions/repo-3/conversation", 200, `{"turns":[{"id":"w1","state":"completed"}],"messages":[
+		{"id":"x1","turnId":"w1","sequence":3,"role":"assistant","text":"calc fixed"}]}`)
+	d.set("GET /api/v1/sessions/repo-orchestrator/background-tasks", 200,
+		`{"sessionId":"repo-orchestrator","availability":"ready","tasks":[{"id":"b1","kind":"shell","description":"dev server","state":"running","startedAt":"2026-11-30T10:06:00Z"}]}`)
+
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-orchestrator:t2", "--until", "done", "--timeout", "1m", "--json")
+	if res := decodeTaskDoneResult(t, out); ExitCode(err) != 4 || res["status"] != "running" {
+		t.Fatalf("exit = %d, result = %v", ExitCode(err), res)
+	}
+}
+
+// A terminal worker's shortened reply names the same offset caveat as a
+// terminal task's own reply.
+func TestTaskWaitUntilDoneTerminalWorkerReplyMarkerSaysTheOffsetCanShift(t *testing.T) {
+	d := newTaskDaemon(t)
+	d.set("GET /api/v1/sessions/repo-orchestrator", 200, chatSession("repo-orchestrator", "active"))
+	d.set("GET /api/v1/sessions/repo-orchestrator/conversation", 200, `{"turns":[{"id":"t2","state":"completed"}],"messages":[
+		{"id":"m1","turnId":"t2","sequence":1,"role":"user","text":"fix calc"},
+		{"id":"m2","turnId":"t2","sequence":2,"role":"assistant","text":"Started repo-3 for calc."}],"activities":[
+		{"id":"a1","turnId":"t2","activityKind":"ao_action","status":"completed","detail":{"action":"session.spawned","targetSessionId":"repo-3"}}]}`)
+	d.set("GET /api/v1/sessions/repo-3", 200, `{"session":{"id":"repo-3","harness":"claude-code","mode":"tui","provisionState":"ready","activity":{"state":"waiting_input"}}}`)
+	long := strings.Repeat("calc fixed. ", taskWorkerReplyCap)
+	d.set("GET /api/v1/sessions/repo-3/history", 200, `{"total":1,"offset":0,"turns":[{"userRequest":"fix calc","agentResponse":"`+long+`","at":"`+fakeNowRFC3339(0)+`"}]}`)
+
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-orchestrator:t2", "--until", "done", "--json")
+	if err != nil {
+		t.Fatalf("exit = %d: %v\n%s", ExitCode(err), err, out)
+	}
+	res := decodeTaskDoneResult(t, out)
+	workers := res["workers"].([]any)
+	if len(workers) != 1 {
+		t.Fatalf("result = %v", res)
+	}
+	w := workers[0].(map[string]any)
+	if w["status"] != "done" || w["replyTruncated"] != true ||
+		!strings.Contains(w["reply"].(string), "ao session history repo-3 --offset 0 --limit 1 (counted from the newest turn as of this wait; a later turn shifts it)") {
+		t.Fatalf("worker = %v", w)
+	}
+}
+
 // A background task that a later turn for other work started does not hold
-// the earlier task at running; one its own turn started still does.
+// the earlier task at running; one its own turn started still does, even after
+// the later turn was queued behind it.
 func TestTaskWaitUntilDoneIgnoresALaterTurnsBackgroundTask(t *testing.T) {
-	conv := `{"turns":[
-		{"id":"t1","state":"completed","requestedAt":"2026-11-30T10:00:00Z"},
-		{"id":"t2","state":"completed","requestedAt":"2026-11-30T10:05:00Z"}],"messages":[
+	conv := func(t2 string) string {
+		return `{"turns":[
+		{"id":"t1","state":"completed","requestedAt":"2026-11-30T10:00:00Z","startedAt":"2026-11-30T10:00:01Z"},
+		{"id":"t2",` + t2 + `}],"messages":[
 		{"id":"m1","turnId":"t1","sequence":1,"role":"user","text":"fix the bug"},
 		{"id":"m2","turnId":"t1","sequence":2,"role":"assistant","text":"Fixed."},
-		{"id":"m3","turnId":"t2","sequence":3,"role":"user","text":"start the dev server"},
-		{"id":"m4","turnId":"t2","sequence":4,"role":"assistant","text":"Running."}]}`
+		{"id":"m3","turnId":"t2","sequence":3,"role":"user","text":"start the dev server"}]}`
+	}
+	// t2 was requested at 10:02, while t1 still ran, and started at 10:05.
+	started := `"state":"completed","requestedAt":"2026-11-30T10:02:00Z","startedAt":"2026-11-30T10:05:00Z"`
+	queued := `"state":"queued","requestedAt":"2026-11-30T10:02:00Z"`
 	job := func(started string) string {
 		return `{"sessionId":"repo-1","availability":"ready","tasks":[{"id":"b1","kind":"shell","description":"dev server","state":"running","startedAt":"` + started + `"}]}`
 	}
 	for _, tc := range []struct {
-		name, started string
-		wantExit      int
-		wantStatus    string
+		name, t2, started string
+		wantExit          int
+		wantStatus        string
 	}{
-		{"later turn's job", "2026-11-30T10:06:00Z", 0, "done"},
-		{"own turn's job", "2026-11-30T10:01:00Z", 4, "running"},
+		{"later turn's job", started, "2026-11-30T10:06:00Z", 0, "done"},
+		{"own turn's job", started, "2026-11-30T10:01:00Z", 4, "running"},
+		{"own job started after the later turn was queued", started, "2026-11-30T10:03:00Z", 4, "running"},
+		{"later turn still queued", queued, "2026-11-30T10:03:00Z", 4, "running"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := newTaskDaemon(t)
 			d.set("GET /api/v1/sessions/repo-1", 200, chatSession("repo-1", "active"))
-			d.set("GET /api/v1/sessions/repo-1/conversation", 200, conv)
+			d.set("GET /api/v1/sessions/repo-1/conversation", 200, conv(tc.t2))
 			d.set("GET /api/v1/sessions/repo-1/background-tasks", 200, job(tc.started))
 			out, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-1:t1", "--until", "done", "--timeout", "1m", "--json")
 			if res := decodeTaskDoneResult(t, out); ExitCode(err) != tc.wantExit || res["status"] != tc.wantStatus {

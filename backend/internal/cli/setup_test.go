@@ -2321,11 +2321,21 @@ func TestSetupStartUnsubmittedTerminalBriefKeepsTheSubmitInstruction(t *testing.
 	}
 }
 
-// The apply command names the route the preview resolved, so a person who
-// runs it from a plain shell starts the same session kind as the agent would.
-func TestSetupApplyCommandKeepsTheAgentRoutedWorker(t *testing.T) {
-	cmd := setupApplyCommand(&setupResult{}, setupOptions{path: "/r", start: "fix it", worker: true, agentRouted: "codex"})
-	if want := "ao setup --path /r --start 'fix it' --worker"; cmd != want {
-		t.Fatalf("apply command = %q, want %q", cmd, want)
+// The apply command names the route the preview resolved, so whoever runs it,
+// a person from a plain shell or a coding agent, starts the same session kind.
+func TestSetupApplyCommandKeepsTheResolvedRoute(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		opts setupOptions
+		want string
+	}{
+		{"agent-routed worker", setupOptions{path: "/r", start: "fix it", worker: true, agentRouted: "codex"}, "ao setup --path /r --start 'fix it' --worker"},
+		{"default orchestrator", setupOptions{path: "/r", start: "fix it"}, "ao setup --path /r --start 'fix it' --orchestrator"},
+		{"explicit orchestrator", setupOptions{path: "/r", start: "fix it", orchestrator: true}, "ao setup --path /r --start 'fix it' --orchestrator"},
+		{"no task", setupOptions{path: "/r"}, "ao setup --path /r"},
+	} {
+		if cmd := setupApplyCommand(&setupResult{}, tc.opts); cmd != tc.want {
+			t.Errorf("%s: apply command = %q, want %q", tc.name, cmd, tc.want)
+		}
 	}
 }

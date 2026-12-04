@@ -168,6 +168,9 @@ type taskWorkerReport struct {
 	ReplyTruncated bool   `json:"replyTruncated"`
 	// replyCommand prints the worker's full reply (not printed).
 	replyCommand string
+	// replyByOffset: replyCommand selects the reply by its offset from the
+	// newest turn, as taskResult.replyByOffset (not printed).
+	replyByOffset bool
 	// turnSince is when the worker's latest turn was requested (not
 	// printed); zero when unknown. A report counts for that turn only if it
 	// was written at or after it.
@@ -1745,10 +1748,14 @@ func (c *commandContext) fetchTaskConversation(ctx context.Context, id taskID) (
 	return &conv, nil
 }
 
-// laterWorkAt is when the session's first turn after turnID was requested: a
-// background task started from then on belongs to that later work. An
-// orchestrator task's own report-answer turns come after its turn too, so for
-// one (withWorkers) every background task counts and this is zero.
+// laterWorkAt is when the session's first turn after turnID started running:
+// a background task started from then on belongs to that later work. Turns
+// run one at a time, so a later turn starts only once turnID's own turn has
+// ended, and a job that turn started (even after the later turn was queued)
+// started before it. While the later turn is still queued nothing after
+// turnID has run, so every background task counts and this is zero. An
+// orchestrator task's own report-answer turns come after its turn too, so
+// for one (withWorkers) every background task counts as well.
 func (conv *taskConversation) laterWorkAt(turnID string, withWorkers bool) time.Time {
 	if conv == nil || withWorkers {
 		return time.Time{}
@@ -1758,10 +1765,13 @@ func (conv *taskConversation) laterWorkAt(turnID string, withWorkers bool) time.
 		return time.Time{}
 	}
 	for _, turn := range conv.Turns[i+1:] {
-		if turn.RetryOfTurnID == conv.Turns[i].ID || turn.RequestedAt.IsZero() {
+		if turn.RetryOfTurnID == conv.Turns[i].ID {
 			continue
 		}
-		return turn.RequestedAt
+		if turn.StartedAt == nil {
+			return time.Time{}
+		}
+		return *turn.StartedAt
 	}
 	return time.Time{}
 }
@@ -2231,7 +2241,7 @@ func (c *commandContext) readTaskWorkers(ctx context.Context, workers, current [
 	for _, worker := range workers {
 		obs := c.observeTask(ctx, taskID{session: worker, latest: true, untilDone: untilDone})
 		w := obs.result
-		wr := taskWorkerReport{SessionID: worker, Status: w.Status, Reason: w.Reason, Reply: w.reply, replyCommand: w.replyCommand, turnSince: w.turnSince}
+		wr := taskWorkerReport{SessionID: worker, Status: w.Status, Reason: w.Reason, Reply: w.reply, replyCommand: w.replyCommand, replyByOffset: w.replyByOffset, turnSince: w.turnSince}
 		if obs.readFailed {
 			wr.Status, wr.Reason = taskStatusRunning, "could not be read: "+w.Reason
 		} else if w.Status == taskStatusFailed && !slices.Contains(current, worker) {

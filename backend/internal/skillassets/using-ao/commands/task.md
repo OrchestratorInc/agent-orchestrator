@@ -95,7 +95,10 @@ sessions you spawned yourself, or for the reply to an `ao send`, use
 keep polling until the task is `done`, `failed` or `needs_input`, or the timeout
 (default `30m`) ends. A Chat session whose turn ended while a background task it
 started (such as a long shell command) still runs reads `running`, with a reason
-naming that task, until the task ends. Exit codes in this mode:
+naming that task, until the task ends. A background task started once a later
+turn of the session began running belongs to that turn and doesn't hold the
+earlier task; for a task sent to an orchestrator every background task counts,
+since its later turns may answer its workers' reports. Exit codes in this mode:
 
 | Code | Meaning |
 |---|---|

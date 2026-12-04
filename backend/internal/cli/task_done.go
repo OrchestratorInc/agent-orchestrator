@@ -454,6 +454,16 @@ func capTaskReply(reply string, maxChars int, fullCmd string) (string, bool) {
 	return elideWithCommand(reply, maxChars, fullCmd), true
 }
 
+// replyMarkerCommand is the command a shortened reply's marker names. A
+// terminal reply is selected by its offset from the newest turn, so the
+// marker says a later turn shifts it.
+func replyMarkerCommand(cmd string, byOffset bool) string {
+	if byOffset && cmd != "" {
+		return cmd + " (counted from the newest turn as of this wait; a later turn shifts it)"
+	}
+	return cmd
+}
+
 // writeTaskDoneResult prints the result of a `--until done` wait: the usual
 // status lines, the workers of an orchestrator task, and the final reply.
 func (c *commandContext) writeTaskDoneResult(cmd *cobra.Command, res taskResult, asJSON bool) error {
@@ -476,16 +486,12 @@ func (c *commandContext) writeTaskDoneResult(cmd *cobra.Command, res taskResult,
 		Workers: []taskWorkerReport{},
 	}
 	if res.Status == taskStatusDone {
-		cmd := res.replyCommand
-		if res.replyByOffset && cmd != "" {
-			cmd += " (counted from the newest turn as of this wait; a later turn shifts it)"
-		}
-		doc.Reply, doc.ReplyTruncated = capTaskReply(res.reply, taskReplyCap, cmd)
+		doc.Reply, doc.ReplyTruncated = capTaskReply(res.reply, taskReplyCap, replyMarkerCommand(res.replyCommand, res.replyByOffset))
 	}
 	for _, w := range res.workers {
 		w.Reason = strings.TrimSpace(stripC1(sanitizeText(w.Reason)))
 		if w.Status == taskStatusDone {
-			w.Reply, w.ReplyTruncated = capTaskReply(w.Reply, taskWorkerReplyCap, w.replyCommand)
+			w.Reply, w.ReplyTruncated = capTaskReply(w.Reply, taskWorkerReplyCap, replyMarkerCommand(w.replyCommand, w.replyByOffset))
 		} else {
 			w.Reply, w.ReplyTruncated = "", false
 		}
