@@ -9,9 +9,9 @@ function cssVar(name: string): string {
 /** xterm palettes harmonized to tokens.css (--color-term-* / semantic colors). */
 export function buildTerminalThemes(translucent = false): { dark: ITheme; light: ITheme } {
 	const namedThemeActive = typeof document !== "undefined" && Boolean(document.documentElement.dataset.styleTheme);
-	const terminalBg = namedThemeActive
-		? cssVar("--background")
-		: cssVar("--color-bg-terminal-opaque") || cssVar("--color-bg-terminal");
+	// The terminal plate token, which a named palette sets to its background and
+	// opaque dark Interface v2 sets to the centre panel's colour.
+	const terminalBg = cssVar("--color-bg-terminal-opaque") || cssVar("--color-bg-terminal") || cssVar("--background");
 	const terminalForeground = namedThemeActive ? cssVar("--foreground") : cssVar("--color-text-terminal");
 	const terminalCursor = namedThemeActive ? cssVar("--primary") : cssVar("--color-working");
 	// Only the canvas becomes transparent; text colors and the block cursor's

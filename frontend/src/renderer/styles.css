@@ -8362,6 +8362,10 @@ html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light
 html[data-new-desktop-ui]:not([data-window-translucent="true"]):not([data-theme="light"]) {
 	--ao-opaque-frame: var(--background);
 	--ao-opaque-center: var(--sidebar);
+	/* Terminals mount outside the centre panel and read their plate from the
+	 * root, so they take the panel's colour here, not the frame's. */
+	--color-bg-terminal-opaque: var(--ao-opaque-center);
+	--color-bg-terminal: var(--ao-opaque-center);
 }
 
 html[data-new-desktop-ui]:not([data-window-translucent="true"]):not([data-theme="light"]) body {
