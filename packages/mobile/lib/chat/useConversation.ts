@@ -729,12 +729,13 @@ export function useMobileConversation(
 	}, [cfg, connection, pendingKey, setPendingSendsFor]);
 
 	// A send prepares (hashes its files, settles a failed one) before it uploads
-	// or delivers anything: left meanwhile, even to come back, it is not sent.
+	// or delivers anything: left meanwhile (closed, or another chat, even to
+	// come back), it is not sent.
 	const sameVisit = useCallback(() => {
 		const key = pendingKeyRef.current;
 		const visit = pendingVisit.current;
 		return () => {
-			if (pendingKeyRef.current !== key || pendingVisit.current !== visit) throw new Error(CONVERSATION_CHANGED_COPY);
+			if (!mounted.current || pendingKeyRef.current !== key || pendingVisit.current !== visit) throw new Error(CONVERSATION_CHANGED_COPY);
 		};
 	}, []);
 

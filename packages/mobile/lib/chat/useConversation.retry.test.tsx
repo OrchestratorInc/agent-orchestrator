@@ -247,3 +247,18 @@ it("does not upload or send when the chat was left while the send hashed its fil
 	expect(posts("/attachments")).toEqual([]);
 	expect(posts("/messages")).toEqual([]);
 });
+
+it("does not upload or send when the chat closed while the send hashed its files", async () => {
+	let finish!: () => void;
+	hashing.hold = new Promise<void>((resolve) => { finish = resolve; });
+	await act(async () => { renderer = create(<RouteHarness cfg={config} wait={vi.fn()} />); });
+	request.mockClear();
+	let failed: unknown;
+	await act(async () => { void conversation.send("Look at this", images).catch((cause) => { failed = cause; }); });
+	await act(async () => renderer!.unmount());
+	renderer = undefined;
+	await act(async () => { finish(); await Promise.resolve(); });
+	expect(failed).toMatchObject({ message: expect.stringContaining("conversation changed") });
+	expect(posts("/attachments")).toEqual([]);
+	expect(posts("/messages")).toEqual([]);
+});
