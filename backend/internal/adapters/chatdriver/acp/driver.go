@@ -706,6 +706,18 @@ func (d *Driver) sessionPreamble(cfg LaunchConfig) []acpsdk.ContentBlock {
 // maxStartStageErrorBytes bounds the error text one start-stage line carries.
 const maxStartStageErrorBytes = 512
 
+// startStageIdentityEnv names session env that identifies the session rather
+// than holding a secret. Redacting short values such as issue "1" or project
+// "ao" would corrupt status codes and paths, and the line prints the session
+// ID anyway. Other AO_* keys, such as browser tokens, are still redacted.
+var startStageIdentityEnv = map[string]bool{
+	"AO_SESSION_ID": true,
+	"AO_PROJECT_ID": true,
+	"AO_ISSUE_ID":   true,
+	"AO_DATA_DIR":   true,
+	"AO_RUN_FILE":   true,
+}
+
 // logStartStage records one start stage. A reconnect-only check that finds no
 // host is an expected outcome, so it stays at INFO; other failures log a
 // redacted cause at WARN.
@@ -731,7 +743,13 @@ func (d *Driver) logStartStage(cfg LaunchConfig, stage string, started time.Time
 // text are removed first. A long error is cut at a rune boundary so the
 // result, ellipsis included, stays within maxStartStageErrorBytes.
 func startStageError(err error, env map[string]string) string {
-	text := lifecyclelog.ScrubCredentials(agentlaunch.RedactValues(err.Error(), env))
+	secrets := make(map[string]string, len(env))
+	for key, value := range env {
+		if !startStageIdentityEnv[strings.ToUpper(key)] {
+			secrets[key] = value
+		}
+	}
+	text := lifecyclelog.ScrubCredentials(agentlaunch.RedactValues(err.Error(), secrets))
 	if len(text) <= maxStartStageErrorBytes {
 		return text
 	}

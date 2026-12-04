@@ -16,7 +16,10 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-const startStageEnvSecret = "sk-ant-envsecret-0123"
+const (
+	startStageEnvSecret    = "sk-ant-envsecret-0123"
+	startStageBrowserToken = "brt-9f8e7d"
+)
 
 // startStageLine returns the single start-stage log line for stage.
 func startStageLine(t *testing.T, logs string, stage string) string {
@@ -91,6 +94,13 @@ func TestLogStartStageClassifiesAndRedactsErrors(t *testing.T) {
 			unwant: []string{startStageEnvSecret, "[text]"},
 		},
 		{
+			name: "session identity values are not redacted",
+			err: errors.New("HTTP 401 from provider; invalid config /w/worktrees/ao/ao-1/opencode.json: line 12; " +
+				"browser token " + startStageBrowserToken),
+			want:   []string{"level=WARN", "HTTP 401 from provider", "/w/worktrees/ao/ao-1/opencode.json: line 12", "browser token [REDACTED]"},
+			unwant: []string{startStageBrowserToken},
+		},
+		{
 			name:   "long cause is truncated",
 			err:    errors.New(long),
 			want:   []string{"level=WARN", "outcome=error", "…"},
@@ -102,7 +112,10 @@ func TestLogStartStageClassifiesAndRedactsErrors(t *testing.T) {
 			var logs bytes.Buffer
 			driver := New(Config{Harness: domain.HarnessClaudeCode}, slog.New(slog.NewTextHandler(&logs, nil)))
 			driver.logStartStage(LaunchConfig{
-				SessionID: "s", Env: map[string]string{"ANTHROPIC_API_KEY": startStageEnvSecret},
+				SessionID: "ao-1", Env: map[string]string{
+					"ANTHROPIC_API_KEY": startStageEnvSecret, "AO_AGENT_BROWSER_TOKEN": startStageBrowserToken,
+					"AO_SESSION_ID": "ao-1", "AO_PROJECT_ID": "ao", "ao_issue_id": "1",
+				},
 			}, "process_open", time.Now(), tt.err)
 			line := startStageLine(t, logs.String(), "process_open")
 			assertLineHas(t, line, tt.want...)
