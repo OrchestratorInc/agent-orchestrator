@@ -53,7 +53,7 @@ try {
 	await build({
 		configFile: false,
 		logLevel: "error",
-		ssr: { noExternal: ["ws"] },
+		ssr: { noExternal: ["ws", "gifenc"] },
 		build: {
 			emptyOutDir: true,
 			outDir: outputDirectory,
