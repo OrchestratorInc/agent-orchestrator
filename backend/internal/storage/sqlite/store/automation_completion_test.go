@@ -15,6 +15,7 @@ func TestAutomationChatCompletionRequiresSuccessfulSettledWork(t *testing.T) {
 		state                        domain.TurnState
 		activity                     domain.ActivityState
 		queued, openPR, orchestrator bool
+		turnOnly                     bool
 		reportState                  domain.ReportState
 		want                         bool
 	}{
@@ -31,6 +32,10 @@ func TestAutomationChatCompletionRequiresSuccessfulSettledWork(t *testing.T) {
 		{name: "waiting input", state: domain.TurnStateCompleted, activity: domain.ActivityWaitingInput},
 		{name: "active", state: domain.TurnStateCompleted, activity: domain.ActivityActive},
 		{name: "orchestrator", state: domain.TurnStateCompleted, activity: domain.ActivityIdle, orchestrator: true, want: true},
+		{name: "kept session with open PR", state: domain.TurnStateCompleted, activity: domain.ActivityIdle, openPR: true, turnOnly: true, want: true},
+		{name: "kept session reported needs input", state: domain.TurnStateCompleted, activity: domain.ActivityIdle, reportState: domain.ReportNeedsInput, turnOnly: true, want: true},
+		{name: "kept session queued followup", state: domain.TurnStateCompleted, activity: domain.ActivityIdle, queued: true, turnOnly: true},
+		{name: "kept session failed turn", state: domain.TurnStateFailed, activity: domain.ActivityIdle, turnOnly: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -49,7 +54,7 @@ func TestAutomationChatCompletionRequiresSuccessfulSettledWork(t *testing.T) {
 			if err := s.UpdateSession(ctx, session); err != nil {
 				t.Fatal(err)
 			}
-			ready, err := s.AutomationSessionReadyToComplete(ctx, session.ID, testNow)
+			ready, err := s.AutomationSessionReadyToComplete(ctx, session.ID, tc.turnOnly, testNow)
 			if err != nil || ready {
 				t.Fatalf("empty conversation ready=%v err=%v", ready, err)
 			}
@@ -80,7 +85,7 @@ func TestAutomationChatCompletionRequiresSuccessfulSettledWork(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			ready, err = s.AutomationSessionReadyToComplete(ctx, session.ID, testNow.Add(time.Minute))
+			ready, err = s.AutomationSessionReadyToComplete(ctx, session.ID, tc.turnOnly, testNow.Add(time.Minute))
 			if err != nil || ready != tc.want {
 				t.Fatalf("ready=%v want=%v err=%v", ready, tc.want, err)
 			}
@@ -101,7 +106,7 @@ func TestAutomationTerminalCompletionRequiresCurrentSettledDoneReport(t *testing
 	now := session.CreatedAt.Add(time.Hour)
 	check := func(at time.Time, want bool) {
 		t.Helper()
-		ready, err := s.AutomationSessionReadyToComplete(ctx, session.ID, at)
+		ready, err := s.AutomationSessionReadyToComplete(ctx, session.ID, false, at)
 		if err != nil || ready != want {
 			t.Fatalf("ready=%v want=%v err=%v", ready, want, err)
 		}

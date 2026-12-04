@@ -575,3 +575,27 @@ func TestUpdateHarnessResetsOnlyOmittedTuning(t *testing.T) {
 		})
 	}
 }
+
+func TestEachRunStartsFreshUnlessAskedToContinue(t *testing.T) {
+	now := time.Date(2026, time.December, 4, 9, 0, 0, 0, time.UTC)
+	store := newFakeStore()
+	svc := New(Deps{Store: store, Clock: func() time.Time { return now }})
+	input := CreateInput{ProjectID: "scheduled", DisplayName: "Scan", Prompt: "Scan", Kind: domain.KindWorker, RRule: "FREQ=DAILY", Timezone: "UTC"}
+	fresh, err := svc.Create(context.Background(), input)
+	if err != nil || fresh.ContinueSession {
+		t.Fatalf("default create = %#v err=%v, want starts fresh", fresh, err)
+	}
+	on, off := true, false
+	input.ContinueSession = &on
+	continued, err := svc.Create(context.Background(), input)
+	if err != nil || !continued.ContinueSession {
+		t.Fatalf("create = %#v err=%v, want continues", continued, err)
+	}
+	name := "Renamed"
+	if got, err := svc.Update(context.Background(), continued.ID, UpdateInput{DisplayName: &name}); err != nil || !got.ContinueSession {
+		t.Fatalf("unrelated update = %#v err=%v, want continues kept", got, err)
+	}
+	if got, err := svc.Update(context.Background(), continued.ID, UpdateInput{ContinueSession: &off}); err != nil || got.ContinueSession {
+		t.Fatalf("update = %#v err=%v, want starts fresh", got, err)
+	}
+}

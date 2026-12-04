@@ -21370,6 +21370,15 @@ components:
       properties:
         activeRun:
           $ref: '#/components/schemas/AutomationRunSummaryResponse'
+        continueSession:
+          description: Off (the default), each run starts a new session with only
+            the prompt. On, a run sends its prompt as a new message to the previous
+            run's session when that session still exists, has not ended, runs in Chat
+            and is on the automation's agent, resuming a stopped agent first; otherwise
+            it starts a new session, which later runs continue. A run in a kept session
+            completes when its turn does, and the session stays open for the next
+            run.
+          type: boolean
         createdAt:
           format: date-time
           type: string
@@ -21465,6 +21474,7 @@ components:
       - createdAt
       - updatedAt
       - trigger
+      - continueSession
       type: object
     AutomationRunResponse:
       properties:
@@ -26242,6 +26252,10 @@ components:
       type: object
     CreateAutomationRequest:
       properties:
+        continueSession:
+          type:
+          - "null"
+          - boolean
         cron:
           type: string
         displayName:
@@ -33345,6 +33359,10 @@ components:
       type: object
     UpdateAutomationRequest:
       properties:
+        continueSession:
+          type:
+          - "null"
+          - boolean
         cron:
           type:
           - "null"

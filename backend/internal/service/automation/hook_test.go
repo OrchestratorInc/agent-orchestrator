@@ -15,6 +15,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
@@ -28,6 +29,14 @@ func (p *promptSpawner) Spawn(_ context.Context, cfg ports.SpawnConfig) (domain.
 
 func (p *promptSpawner) RequestKill(context.Context, domain.SessionID) (sessionmanager.KillResult, error) {
 	return sessionmanager.KillResult{}, nil
+}
+
+func (p *promptSpawner) ResumeAgent(context.Context, domain.SessionID) (sessionsvc.ResumeAgentOutcome, error) {
+	return sessionsvc.ResumeAgentOutcome{}, nil
+}
+
+func (p *promptSpawner) Send(context.Context, domain.SessionID, string, *ports.SpawnAttachment) error {
+	return nil
 }
 
 func TestCallChecksSignatureFiltersDedupesAndCaps(t *testing.T) {
