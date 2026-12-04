@@ -13,7 +13,6 @@ import { UnreachableError } from "./connectionError";
 import type { AttentionLevel } from "./theme";
 import type { ApprovalMode } from "./spawnApproval";
 import type { ChatSkill } from "./chat/types";
-import { parseErrorId, type ErrorId } from "../../shared/telemetry/error-id";
 import { isAbortError, isTimeoutError, request } from "./request";
 import type { RequestPriority } from "./requestLanes";
 
@@ -132,8 +131,6 @@ export type DashboardSession = {
 	needsResume?: boolean;
 	provisionState?: "provisioning" | "ready" | "failed";
 	provisionError?: string;
-	/** The error ID of a failed start, when the daemon knows it: ten digits. Absent from older daemons. */
-	provisionErrorId?: string;
 	/** The daemon's start-up stages while a Chat session provisions. Absent from older daemons. */
 	provisionSteps?: SessionProvisionStep[];
 	/** Set while the task's generated branch name is on the way; keep `branch` private meanwhile. */
@@ -288,8 +285,6 @@ type WireSession = {
 	needsResume?: boolean;
 	provisionState?: "provisioning" | "ready" | "failed";
 	provisionError?: string;
-	/** The error ID of a failed start, when the daemon knows it: ten digits. Absent from older daemons. */
-	provisionErrorId?: string;
 	provisionSteps?: SessionProvisionStep[];
 	branchNaming?: boolean;
 	status?: string | null;
@@ -399,7 +394,6 @@ function mapSession(s: WireSession): DashboardSession {
 		...(s.needsResume === true ? { needsResume: true } : {}),
 		provisionState: s.provisionState,
 		provisionError: s.provisionError,
-		provisionErrorId: s.provisionErrorId,
 		provisionSteps: s.provisionSteps?.length ? s.provisionSteps : undefined,
 		branchNaming: !!s.branchNaming,
 		isPinned: !!s.isPinned,
@@ -534,9 +528,6 @@ export class ApiError extends Error {
 		// The daemon's human-readable message alone, without the status prefix.
 		// Screens render this (via userFacingError), never `message`.
 		readonly detail?: string,
-		// The daemon's error ID: ten digits naming the place and cause of the
-		// failure. Absent when the daemon sent none, as an older daemon does.
-		readonly errorId?: ErrorId,
 	) {
 		super(message);
 		this.name = "ApiError";
@@ -628,13 +619,11 @@ async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutM
 		let detail = "";
 		let code: string | undefined;
 		let requestId: string | undefined;
-		let errorId: ErrorId | undefined;
 		try {
 			const body = JSON.parse(bodyText);
 			detail = body?.message ?? body?.error ?? "";
 			code = typeof body?.code === "string" ? body.code : undefined;
 			requestId = typeof body?.requestId === "string" ? body.requestId : undefined;
-			errorId = parseErrorId(body?.errorId);
 		} catch {
 			/* ignore */
 		}
@@ -648,7 +637,6 @@ async function req(cfg: ServerConfig, path: string, init?: RequestInit, timeoutM
 			code,
 			requestId,
 			detail || undefined,
-			errorId,
 		);
 	}
 	// Keep the existing Response interface for callers; the network body is
