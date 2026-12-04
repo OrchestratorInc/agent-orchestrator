@@ -625,7 +625,7 @@ async function aoWatchMcpSignIn(client, sessionId, session, query, server) {
 		if (status === "needs-auth" || status === "pending") continue;
 		await client.extNotification("_ao/session/mcp_servers", {
 			sessionId,
-			mcp_servers: statuses.map(({ name, status }) => ({ name, status })),
+			mcp_servers: statuses.map(({ name, status, error }) => ({ name, status, error })),
 		}).catch(() => {});
 		return;
 	}

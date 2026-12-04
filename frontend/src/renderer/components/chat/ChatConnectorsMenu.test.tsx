@@ -7,6 +7,7 @@ import * as hostClients from "../../lib/host-clients";
 import { aoBridge } from "../../lib/bridge";
 import { useUiStore } from "../../stores/ui-store";
 import { ChatConnectorsMenu, connectorRowState } from "./ChatConnectorsMenu";
+import type { McpServer } from "../../types/conversation";
 
 function renderMenu(servers: Parameters<typeof ChatConnectorsMenu>[0]["servers"] = []) {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -192,6 +193,26 @@ describe("ChatConnectorsMenu", () => {
 		expect(await screen.findByText("Signed in.")).toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Done" }));
 		expect(signedIn).not.toHaveBeenCalled();
+	});
+
+	it("shows a failed own server as a refused sign-in", async () => {
+		vi.spyOn(apiClient, "GET").mockResolvedValue({ data: { connectors: [] } } as never);
+		vi.spyOn(apiClient, "POST").mockResolvedValue({ data: { authorizationUrl: "https://tracker.example/authorize", callbackUrl: "http://localhost:57592/callback" } } as never);
+		vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined as never);
+		const user = userEvent.setup();
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const menu = (server: McpServer) => (
+			<QueryClientProvider client={client}>
+				<ChatConnectorsMenu sessionId="mer-1" agentName="Claude Code" servers={[server]} ownSignIn />
+			</QueryClientProvider>
+		);
+		const view = render(menu({ name: "tracker", status: "needs-auth" }));
+		await user.click(await screen.findByRole("button", { name: "1 connector in this chat" }));
+		await user.click(screen.getByRole("button", { name: "Sign in to tracker" }));
+		expect(await screen.findByLabelText("Page did not load after you approved? Paste its address.")).toBeInTheDocument();
+		view.rerender(menu({ name: "tracker", status: "failed", error: "token exchange failed" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("token exchange failed");
+		expect(screen.getByRole("button", { name: "Start again" })).toBeInTheDocument();
 	});
 
 	it("leaves a server that signs in elsewhere without a sign-in button", async () => {

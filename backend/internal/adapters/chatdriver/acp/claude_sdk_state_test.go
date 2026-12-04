@@ -124,6 +124,10 @@ func TestClaudeSignedInServerIsReported(t *testing.T) {
 	if event := <-conv.events; len(event.MCPServers) != 1 || event.MCPServers[0] != (ports.ChatMCPServer{Name: "tracker", Status: "ready"}) {
 		t.Fatalf("after sign-in = %+v", event)
 	}
+	conv.handleNotification(claudeMCPServersMethod, []byte(`{"sessionId":"claude-session","mcp_servers":[{"name":"tracker","status":"failed","error":"token exchange failed"}]}`))
+	if event := <-conv.events; event.MCPServers[0] != (ports.ChatMCPServer{Name: "tracker", Status: "failed", Error: "token exchange failed"}) {
+		t.Fatalf("a failed sign-in = %+v", event)
+	}
 	select {
 	case extra := <-conv.events:
 		t.Fatalf("another session's list was reported: %+v", extra)

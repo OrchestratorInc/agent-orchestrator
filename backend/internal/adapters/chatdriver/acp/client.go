@@ -663,10 +663,12 @@ const claudeAdapterToolServer = "claude_agent_acp"
 type claudeToolServer struct {
 	Name   string `json:"name"`
 	Status string `json:"status"`
+	Error  string `json:"error"`
 }
 
 func (c *conversation) reportClaudeToolServers(reported []claudeToolServer) {
 	now := make(map[string]string, len(reported))
+	errs := make(map[string]string, len(reported))
 	order := make([]string, 0, len(reported))
 	for _, server := range reported {
 		if server.Name == "" || server.Name == claudeAdapterToolServer {
@@ -683,6 +685,7 @@ func (c *conversation) reportClaudeToolServers(reported []claudeToolServer) {
 			order = append(order, server.Name)
 		}
 		now[server.Name] = status
+		errs[server.Name] = server.Error
 	}
 	c.mu.Lock()
 	before := c.reportedServers
@@ -691,7 +694,7 @@ func (c *conversation) reportClaudeToolServers(reported []claudeToolServer) {
 	var changed []ports.ChatMCPServer
 	for _, name := range order {
 		if before[name] != now[name] {
-			changed = append(changed, claudeToolServerReport(name, now[name]))
+			changed = append(changed, claudeToolServerReport(name, now[name], errs[name]))
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(before)) {
@@ -710,8 +713,8 @@ const (
 	mcpSignInElsewhere     = "signInElsewhere"
 )
 
-func claudeToolServerReport(name, status string) ports.ChatMCPServer {
-	report := ports.ChatMCPServer{Name: name, Status: status}
+func claudeToolServerReport(name, status, cause string) ports.ChatMCPServer {
+	report := ports.ChatMCPServer{Name: name, Status: status, Error: cause}
 	if status == "needs-auth" && strings.HasPrefix(name, claudeAIServerPrefix) {
 		report.FailureReason = mcpSignInElsewhere
 	}

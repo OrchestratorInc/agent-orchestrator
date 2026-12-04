@@ -89,6 +89,7 @@ export function ChatConnectorsMenu({ sessionId, hostId, agentName, servers, ownS
 	const attention = rows.some((row) => row.state === "needsSignIn" || row.state === "failed") || (Boolean(ownSignIn) && own.some(canSignInOwn));
 	const ownRefusal = (name: string) => {
 		const row = reported.get(name);
+		if (row?.status === "failed") return row.error || t("chat.connectors.failed");
 		return row?.failureReason === "signInFailed" ? row.error : undefined;
 	};
 	const label = t("chat.connectors.chip", { count: total });
