@@ -1625,7 +1625,7 @@ func TestTaskWaitUnknownTurnFailsWithoutSignInHint(t *testing.T) {
 // An interrupted wait prints the task id with exit 4 (submitted, do not start
 // it again), not exit 1.
 func TestTaskInterruptedWaitExitsFour(t *testing.T) {
-	err := writeTaskResult(NewRootCommand(Deps{}), interruptedTask(taskID{session: "repo-1"}, taskResult{Status: taskStatusRunning}), true)
+	err := (&commandContext{}).writeTaskResult(NewRootCommand(Deps{}), interruptedTask(taskID{session: "repo-1"}, taskResult{Status: taskStatusRunning}), true)
 	if got := ExitCode(err); got != 4 {
 		t.Fatalf("exit = %d (%v), want 4", got, err)
 	}
@@ -2475,5 +2475,72 @@ func TestShortenedRecordAgreesWithMarkerTextInTheBrief(t *testing.T) {
 	}
 	if shortenedRecordAgrees(record, brief+" and more") {
 		t.Fatal("a different brief agrees with the record")
+	}
+}
+
+func TestTaskStartPrintsWhatItPicked(t *testing.T) {
+	d := newTaskDaemon(t)
+	d.set("GET /api/v1/projects/repo", 200, `{"project":{"id":"repo","path":"/tmp/repo","config":{"agentConfig":{"effort":"high"},"worker":{"agent":"claude-code","agentConfig":{"model":"opus"}}}}}`)
+	d.set("POST /api/v1/orchestrators/delegate", 202, `{"ok":true,"workerId":"repo-1"}`)
+	d.set("GET /api/v1/sessions/repo-1", 200, `{"session":{"id":"repo-1","harness":"claude-code","model":"opus","effort":"high","mode":"chat","provisionState":"provisioning"}}`)
+
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "start", "fix calc", "--project", "repo", "--worker")
+	if err != nil {
+		t.Fatalf("exit = %d: %v", ExitCode(err), err)
+	}
+	want := "  sessions: repo-1\n  agent: claude-code (project worker agent)\n  model: opus (project worker model)\n  effort: high (project effort)\n"
+	if !strings.HasSuffix(out, want) {
+		t.Fatalf("stdout = %q, want suffix %q", out, want)
+	}
+	if n := strings.Count(strings.Join(d.requests, "\n"), "GET /api/v1/sessions/repo-1"); n != 1 {
+		t.Fatalf("session read %d times, want 1", n)
+	}
+
+	reads := 0
+	d.setFunc("GET /api/v1/sessions/repo-1", func() (int, string) {
+		if reads++; reads == 1 {
+			return 503, `{"error":"unavailable","code":"UNAVAILABLE","message":"down"}`
+		}
+		return 200, `{"session":{"id":"repo-1","harness":"claude-code","model":"opus","effort":"high","mode":"chat","provisionState":"provisioning"}}`
+	})
+	out, _, err = executeCLI(t, fakeClockDeps(), "task", "start", "fix calc", "--project", "repo", "--worker", "--wait", "--timeout", "5s")
+	if ExitCode(err) != 4 || !strings.Contains(out, want) {
+		t.Fatalf("exit = %d (%v), stdout = %q, want exit 4 and %q", ExitCode(err), err, out, want)
+	}
+	d.set("GET /api/v1/sessions/repo-1", 200, `{"session":{"id":"repo-1","harness":"claude-code","model":"opus","effort":"high","mode":"chat","provisionState":"provisioning"}}`)
+
+	out, _, err = executeCLI(t, fakeClockDeps(), "task", "start", "fix calc", "--project", "repo", "--worker", "--json")
+	if err != nil {
+		t.Fatalf("exit = %d: %v", ExitCode(err), err)
+	}
+	decodeTaskResult(t, out)
+
+	cfg := &projectConfig{
+		AgentConfig:  agentConfig{Model: "sonnet"},
+		Worker:       roleOverride{Agent: "claude-code", AgentConfig: agentConfig{Model: "opus", Effort: "high"}},
+		Orchestrator: roleOverride{AgentConfig: agentConfig{Effort: "low"}},
+	}
+	cases := []struct {
+		name string
+		sess taskSession
+		cfg  *projectConfig
+		opts taskStartOptions
+		want []string
+	}{
+		{"flag agent skips the worker role's model", taskSession{Harness: "codex", Model: "opus"}, cfg, taskStartOptions{worker: true, agent: "codex"},
+			[]string{"agent: codex (--agent)", "model: opus", "effort: agent default"}},
+		{"project model", taskSession{Harness: "codex", Model: "sonnet"}, cfg, taskStartOptions{worker: true, agent: "codex"},
+			[]string{"agent: codex (--agent)", "model: sonnet (project model)", "effort: agent default"}},
+		{"an orchestrator may predate the settings, so it names no source", taskSession{Harness: "codex", Effort: "low"}, cfg, taskStartOptions{},
+			[]string{"agent: codex", "model: agent default", "effort: low"}},
+		{"no project config", taskSession{Harness: "codex", Model: "gpt"}, nil, taskStartOptions{},
+			[]string{"agent: codex", "model: gpt", "effort: agent default"}},
+		{"model still being discovered", taskSession{Harness: "memcode", ModelPending: true}, nil, taskStartOptions{},
+			[]string{"agent: memcode", "model: pending", "effort: agent default"}},
+	}
+	for _, tc := range cases {
+		if got := taskPicks(tc.sess, tc.cfg, tc.opts); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: picks = %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }

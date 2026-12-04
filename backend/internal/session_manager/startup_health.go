@@ -2,13 +2,12 @@ package sessionmanager
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"slices"
 	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -18,6 +17,9 @@ func (m *Manager) checkSessionHealth(ctx context.Context, rec domain.SessionReco
 	// An imported history has no workspace until it is opened; it is not an interrupted spawn.
 	if rec.ProvisionState.WithDefault() != domain.SessionProvisionReady || rec.NeedsImportResume() {
 		return nil
+	}
+	if m.isBotSession(rec) {
+		return m.checkBotSessionHealth(ctx, rec)
 	}
 	project, err := m.loadProject(ctx, rec.ProjectID)
 	if err != nil {
@@ -45,7 +47,7 @@ func (m *Manager) checkSessionHealth(ctx context.Context, rec domain.SessionReco
 			return nil
 		}
 		if rec.Metadata.ProviderConversationID == "" {
-			return fmt.Errorf("check session %s: %w", rec.ID, ErrIncompleteHandle)
+			return errors.Errorf("check session %s: %w", rec.ID, ErrIncompleteHandle)
 		}
 		_, err = m.resumeChatController(ctx, "check session", rec, project,
 			workspaceInfo(rec), false, true, "", domain.SessionInterfaceTransitionHistoryStrict)
@@ -60,7 +62,7 @@ func (m *Manager) checkSessionHealth(ctx context.Context, rec domain.SessionReco
 	}
 	alive, err := m.runtime.IsAlive(ctx, handle)
 	if err != nil {
-		return fmt.Errorf("check session %s: %w", rec.ID, err)
+		return errors.Errorf("check session %s: %w", rec.ID, err)
 	}
 	if alive {
 		// The start hook may fail without stopping the TUI. Keep a live runtime
@@ -76,7 +78,7 @@ func (m *Manager) checkSessionHealth(ctx context.Context, rec domain.SessionReco
 // the reaper from reading that death as a crash and archiving the session.
 func (m *Manager) recordTerminalStoppedAtStartup(ctx context.Context, rec domain.SessionRecord) error {
 	if err := m.releaseTerminalRuntime(ctx, rec); err != nil {
-		return fmt.Errorf("check session %s: %w", rec.ID, err)
+		return errors.Errorf("check session %s: %w", rec.ID, err)
 	}
 	return m.recordAgentExited(ctx, rec)
 }

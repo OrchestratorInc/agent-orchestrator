@@ -593,7 +593,8 @@ export function prReviewers(pr: SessionPRSummary): PRReviewer[] {
 		const status = verdict ?? reviewers.get(review.reviewerId)?.status ?? "commented";
 		reviewers.set(review.reviewerId, { login: review.reviewerId, bot: review.isBot, status });
 	}
-	for (const { login } of pr.requestedReviewers ?? []) reviewers.set(login, { login, status: "pending" });
+	// A re-request marks them pending again but keeps who they are: a bot stays a bot.
+	for (const { login } of pr.requestedReviewers ?? []) reviewers.set(login, { login, bot: reviewers.get(login)?.bot, status: "pending" });
 	return [...reviewers.values()].sort((a, b) => Number(a.status === "pending") - Number(b.status === "pending"));
 }
 
@@ -1249,20 +1250,74 @@ export function prsSpanRepositories(prs: ReadonlyArray<{ url?: string; htmlUrl?:
 	return repositories.size > 1;
 }
 
+const CONVENTIONAL_TITLE = /^(?:feat|fix|chore|docs|refactor|perf|test|build|ci|style|revert)(?:\([^)]+\))?!?:\s+(\S.*)$/i;
+
+/**
+ * A PR title for a narrow row: a conventional-commit prefix ("feat(pr): …")
+ * comes off and the rest starts with a capital, so the row starts with what the
+ * PR does. Mobile's prRowTitle does the same.
+ */
+export function prDisplayTitle(title: string): string {
+	const trimmed = title.trim();
+	const rest = CONVENTIONAL_TITLE.exec(trimmed)?.[1];
+	return rest ? rest.charAt(0).toUpperCase() + rest.slice(1) : trimmed;
+}
+
+/**
+ * A PR's one-line status. `checks` is set when it is a count of checks, so a
+ * narrow row can show a glyph and "2/32" with `label` as its full wording.
+ */
+export type PRQuickStatus = {
+	label: string;
+	className: string;
+	dotClassName?: string;
+	checks?: { state: "failed" | "running" | "passed"; count: number; total: number };
+};
+
 /**
  * A PR's one-line status, as Quick Details and the sidebar's PR tabs show it:
  * its state once it is no longer open, else the first thing it needs (a
  * conflict, failing checks, requested changes), else where it stands. A status
  * that asks for attention or says it can land also gets a dot colour.
+ *
+ * Given its checks, it says how many: "2/40 checks failing", "12/40 checks
+ * passed". Skipped and cancelled checks never count, so a run whose only red
+ * marks are cancellations reads as passed, in green, and one where every check
+ * was cancelled reads as cancelled rather than failing.
  */
-export function prQuickStatus(pr: Pick<PullRequestFacts, "state"> & Partial<Pick<PullRequestFacts, "mergeability" | "ci" | "review">>): { label: string; className: string; dotClassName?: string } {
+export function prQuickStatus(
+	pr: Pick<PullRequestFacts, "state"> & Partial<Pick<PullRequestFacts, "mergeability" | "ci" | "review">>,
+	checks?: readonly Pick<SessionPRSummary["ci"]["checks"][number], "status">[],
+): PRQuickStatus {
+	const listed = checks ?? [];
+	const counted = listed.filter((check) => check.status !== "skipped" && check.status !== "cancelled");
+	const total = counted.length;
+	const failed = counted.filter((check) => check.status === "failed").length;
+	const passed = counted.filter((check) => check.status === "passed").length;
+	const waiting = total - failed - passed;
+	const cancelled = listed.some((check) => check.status === "cancelled");
+	// The provider calls a run with a cancelled check failing; the checks that
+	// actually ran say whether it is still going or passed.
+	const ci = pr.ci === "failing" && cancelled && failed === 0
+		? (total === 0 ? "cancelled" : waiting > 0 ? "pending" : "passing")
+		: pr.ci;
 	if (pr.state === "merged") return { label: appI18n.t("pr.tab.state.merged"), className: "text-status-merged" };
 	if (pr.state === "closed") return { label: appI18n.t("pr.tab.state.closed"), className: "text-error" };
 	if (pr.state === "draft") return { label: appI18n.t("pr.tab.state.draft"), className: "text-passive" };
 	if (pr.mergeability === "conflicting") return { label: appI18n.t("pr.card.mergeConflict"), className: "text-error", dotClassName: "bg-error" };
-	if (pr.ci === "failing") return { label: appI18n.t("pr.card.checksFailing"), className: "text-error", dotClassName: "bg-error" };
+	if (ci === "cancelled") return { label: appI18n.t("pr.card.checksCancelled"), className: "text-muted-foreground" };
+	if (ci === "failing") {
+		if (failed === 0) return { label: appI18n.t("pr.card.checksFailing"), className: "text-error", dotClassName: "bg-error" };
+		return { label: appI18n.t("pr.card.checksFailingCount", { failed, total }), className: "text-error", dotClassName: "bg-error", checks: { state: "failed", count: failed, total } };
+	}
 	if (pr.review === "changes_requested") return { label: appI18n.t("pr.review.changesRequested"), className: "text-warning", dotClassName: "bg-warning" };
-	if (pr.ci === "pending") return { label: appI18n.t("pr.card.checksPending"), className: "text-passive" };
+	if (ci === "pending") {
+		if (total === 0 || failed > 0) return { label: appI18n.t("pr.card.checksPending"), className: "text-muted-foreground" };
+		return { label: appI18n.t("pr.card.checksPassedCount", { passed, total }), className: "text-muted-foreground", checks: { state: "running", count: passed, total } };
+	}
 	if (pr.mergeability === "mergeable") return { label: appI18n.t("pr.card.readyToMerge"), className: "text-success", dotClassName: "bg-success" };
+	if (ci === "passing" && total > 0 && passed === total) {
+		return { label: appI18n.t("pr.card.checksPassedCount", { passed, total }), className: "text-success", checks: { state: "passed", count: passed, total } };
+	}
 	return { label: appI18n.t("pr.tab.state.open"), className: "text-passive" };
 }

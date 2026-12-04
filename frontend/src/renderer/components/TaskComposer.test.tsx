@@ -5064,6 +5064,42 @@ describe("Chat launch starting settings", () => {
 		expect(codex?.body).not.toHaveProperty("fastMode");
 		expect(codex?.body).not.toHaveProperty("autoCompactWindow");
 	});
+
+	it.each(["agy", "cursor"])("omits separate effort for variant-based harness %s even when passed or remembered", async (harness) => {
+		window.localStorage.setItem("ao.taskComposer.preferences.v1", JSON.stringify({
+			"proj-1": { lastAgent: harness, agents: { [harness]: { model: "gemini-4-neon-high", mode: "", effort: "high" } } },
+		}));
+		h.get.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: [harness, "codex"], agent: harness } };
+			if (path.includes("/models")) {
+				return {
+					data: {
+						agent: harness,
+						selectionMode: "catalog",
+						allowCustom: false,
+						models: [
+							{ id: "gemini-4-neon-medium", label: "Gemini 4 Neon (Medium)", isDefault: true },
+							{ id: "gemini-4-neon-high", label: "Gemini 4 Neon (High)" },
+						],
+					},
+				};
+			}
+			return { data: { status: "ok", project: { id: "proj-1", config: { worker: { agent: harness } } } } };
+		});
+		h.post.mockResolvedValue({ data: { session: { id: "s-1" }, workerId: "proj-1-1" } });
+		let task!: ReturnType<typeof useTaskLaunch>;
+		function Launcher() { task = useTaskLaunch({ projectId: "proj-1" }); return null; }
+		render(<Wrap><Launcher /></Wrap>);
+		await waitFor(() => expect(task.canSubmit).toBe(true));
+		act(() => task.switchAgent(harness, { model: "gemini-4-neon-high", effort: "high" }));
+		expect(task.turnSettings.model).toBe("gemini-4-neon-high");
+		expect(task.turnSettings.reasoningEffort).toBeUndefined();
+		expect(task.launchSnapshot().effort).toBeUndefined();
+		await act(async () => { await task.launch("run variant model"); });
+		const delegate = h.post.mock.calls.filter(([route]) => route === "/api/v1/orchestrators/delegate").at(-1)?.[1];
+		expect(delegate?.body).toMatchObject({ agent: harness, model: "gemini-4-neon-high" });
+		expect(delegate?.body).not.toHaveProperty("effort");
+	});
 });
 
 describe("Chat launch permission discovery recovery", () => {

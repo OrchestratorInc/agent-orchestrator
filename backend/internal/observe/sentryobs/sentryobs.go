@@ -1,8 +1,8 @@
 // Package sentryobs is the daemon-side Sentry integration. It captures genuine
 // server faults (5xx, registered fault codes answered with a 4xx or 503,
 // background failures, and panics) with a stable fingerprint. Recovered panics
-// keep their interrupted frame. Ordinary Go errors have no captured stack;
-// their wrapped causes expose bounded types instead of an opaque count.
+// keep their interrupted stack. Errors retain creation stacks when available,
+// otherwise HTTP faults use the stack recorded at their failure site.
 //
 // It is a no-op until a DSN is configured (AO_SENTRY_DSN), and deny-by-default
 // on privacy: no PII, no server name, no request data, no breadcrumbs, and
@@ -21,6 +21,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"runtime/debug"
@@ -255,16 +256,22 @@ var safeErrorCodes = map[string]struct{}{
 	"AGENT_ENDPOINT_STORE_FAILED":         {},
 	"AGENT_ENDPOINT_UNAVAILABLE":          {},
 	"AGENT_SHUTDOWN_UNAVAILABLE":          {},
+	"AGENT_TOKENS_UNREADABLE":             {},
+	"AGENT_TOKEN_NOT_REVOKED":             {},
+	"AGENT_TOKEN_NOT_SAVED":               {},
 	"APPROVAL_AUDIT_UNREADABLE":           {},
 	"APPROVAL_DECISION_FAILED":            {},
 	"APPROVAL_POLICY_UNWRITABLE":          {},
 	"ATTACHMENT_LEASE_FAILED":             {},
 	"AWAKE":                               {},
+	"BOT_CREATE_INCOMPLETE":               {},
+	"BOT_HOME_SESSION_FAILED":             {},
 	"BROWSER_CHROME_REMOVE_FAILED":        {},
 	"BROWSER_COMMAND_FAILED":              {},
 	"BROWSER_COMMAND_TIMEOUT":             {},
 	"CHAT_FIND_UNAVAILABLE":               {},
 	"CHAT_SIDE_STREAM_UNAVAILABLE":        {},
+	"CONNECTOR_SIGNIN_FAILED":             {},
 	"DEVICE_DELETE_FAILED":                {},
 	"DEVICE_PAIRING":                      {},
 	"DEVICE_UNPAIR_FAILED":                {},
@@ -490,7 +497,9 @@ func scrubEvent(event *sentry.Event) *sentry.Event {
 		}
 	}
 	for i := range event.Exception {
-		event.Exception[i].Type = label
+		if i == len(event.Exception)-1 || !safeTypeName(event.Exception[i].Type) {
+			event.Exception[i].Type = label
+		}
 		event.Exception[i].Value = ""
 		event.Exception[i].Module = ""
 		event.Exception[i].Mechanism = nil
@@ -499,10 +508,11 @@ func scrubEvent(event *sentry.Event) *sentry.Event {
 				frame := st.Frames[j]
 				st.Frames[j] = sentry.Frame{
 					Function: frame.Function,
+					Filename: safeFrameFilename(frame.Filename),
 					Module:   frame.Module,
 					Lineno:   frame.Lineno,
 					Colno:    frame.Colno,
-					InApp:    frame.InApp,
+					InApp:    strings.HasPrefix(frame.Module, ownModule),
 				}
 			}
 		}
@@ -626,7 +636,7 @@ func CaptureErrorAsync(ctx context.Context, err error, tags map[string]string, f
 	if err == nil || errors.Is(err, context.Canceled) || IsRepeat(err) {
 		return
 	}
-	captureAsync(ctx, withErrorTags(tags, err), fingerprint, route, site, tags["operation"])
+	captureAsync(ctx, err, withErrorTags(tags, err), fingerprint, route, site, tags["operation"])
 }
 
 func captureErrorFor(ctx context.Context, err error, tags map[string]string, fingerprint string, route telemetrymeta.SafeRoute, site telemetrymeta.FailureSite, operation string) {
@@ -642,7 +652,7 @@ func captureErrorFor(ctx context.Context, err error, tags map[string]string, fin
 	if !ok {
 		return
 	}
-	capture(sentry.LevelError, withDropped(tags, dropped), fingerprint, route, site, false)
+	capture(sentry.LevelError, err, withDropped(tags, dropped), fingerprint, route, site, false)
 }
 
 // withDropped returns tags carrying how many events of this fingerprint the
@@ -725,7 +735,7 @@ func CapturePanic(ctx context.Context, tags map[string]string, fingerprint strin
 		return
 	}
 	defer leaveCapture()
-	capture(sentry.LevelFatal, tags, fingerprint, route, site, true)
+	capture(sentry.LevelFatal, nil, tags, fingerprint, route, site, true)
 }
 
 // RecoverBackground reports a panic without sending its value to Sentry, then
@@ -746,7 +756,7 @@ func RecoverBackground() {
 	panic(rec)
 }
 
-func capture(level sentry.Level, tags map[string]string, fingerprint string, route telemetrymeta.SafeRoute, site telemetrymeta.FailureSite, isPanic bool) {
+func capture(level sentry.Level, err error, tags map[string]string, fingerprint string, route telemetrymeta.SafeRoute, site telemetrymeta.FailureSite, isPanic bool) {
 	hub := sentry.CurrentHub().Clone()
 	hub.WithScope(func(scope *sentry.Scope) {
 		scope.SetLevel(level)
@@ -757,15 +767,29 @@ func capture(level sentry.Level, tags map[string]string, fingerprint string, rou
 		event := sentry.NewEvent()
 		event.Level = level
 		if isPanic {
-			event.Exception = []sentry.Exception{{Stacktrace: stackAtSite(site, tags["operation"])}}
+			event.Exception = []sentry.Exception{{Stacktrace: siteStacktrace(site, tags["operation"])}}
 		} else {
-			event.Exception = []sentry.Exception{{}}
+			event.SetException(err, 10)
+			// SetException adds a reporting-goroutine stack when no error stack exists.
+			if len(event.Exception) > 0 && sentry.ExtractStacktrace(err) == nil {
+				event.Exception[len(event.Exception)-1].Stacktrace = nil
+				if site.String() != "" {
+					event.Exception[len(event.Exception)-1].Stacktrace = siteStacktrace(site, tags["operation"])
+				}
+			}
 		}
 		hub.CaptureEvent(event)
 	})
 }
 
-func stackAtSite(site telemetrymeta.FailureSite, operation string) *sentry.Stacktrace {
+func siteStacktrace(site telemetrymeta.FailureSite, operation string) *sentry.Stacktrace {
+	if frames := site.Frames(); len(frames) > 0 {
+		out := make([]sentry.Frame, 0, len(frames))
+		for i := len(frames) - 1; i >= 0; i-- {
+			out = append(out, sentry.NewFrame(frames[i]))
+		}
+		return &sentry.Stacktrace{Frames: out}
+	}
 	if site.String() != "" {
 		return &sentry.Stacktrace{Frames: []sentry.Frame{{Function: site.String(), Lineno: site.Line(), InApp: true}}}
 	}
@@ -837,4 +861,16 @@ func Flush(timeout time.Duration) {
 	if enabled.Load() {
 		sentry.Flush(timeout)
 	}
+}
+
+const ownModule = "github.com/aoagents/agent-orchestrator/"
+
+var goTypeName = regexp.MustCompile(`^\*?[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$`)
+
+func safeTypeName(name string) bool { return len(name) <= 128 && goTypeName.MatchString(name) }
+func safeFrameFilename(name string) string {
+	if filepath.IsAbs(name) || strings.HasPrefix(name, `\`) || (len(name) >= 2 && name[1] == ':') {
+		return ""
+	}
+	return name
 }
