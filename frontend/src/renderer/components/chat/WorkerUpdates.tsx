@@ -21,6 +21,7 @@ import { isSteer, type BatchedDelivery, type ConversationItem } from "../../type
 import type { WorkspaceSession } from "../../types/workspace";
 import { ArtifactPathCode, ChatMarkdown, SessionLabelLink, useChatLinkWorkspaces } from "./ChatMarkdown";
 import { formatMessageTimestamp, formatTime, humanVisibleText, QueuedNote, ResponseSpinner, stripSteerSenderPrefix } from "./ChatTimelineItems";
+import { ConversationContentItems } from "./ConversationContentItems";
 import { AgentAvatar } from "../AgentAvatar";
 import { AGENT_LABELS, type AgentId } from "../../lib/agent-options";
 import { Pressable } from "../ui/pressable";
@@ -667,10 +668,20 @@ export function FromAgent({ item, queued, children }: { item: ConversationItem; 
 		const [agent = "", ...rest] = via.name.split(" ");
 		const harness = Object.hasOwn(AGENT_LABELS, agent) ? (agent as AgentId) : undefined;
 		const name = terminal ? t("settings.sessionInterface.terminal") + via.name.slice("ao send".length) : harness ? [AGENT_LABELS[harness], ...rest].join(" ") : via.name;
+		const images = item.kind === "activity" ? (item.detail?.content ?? []).filter((content) => content.type === "image") : [];
 		return (
-			<SenderRow avatar={<SenderAvatar provider={harness} terminal={terminal} />} createdAt={item.createdAt} body={via.body} queued={queued}>
-				<span className={SENDER_NAME}>{name}</span>
-			</SenderRow>
+			<>
+				<SenderRow avatar={<SenderAvatar provider={harness} terminal={terminal} />} createdAt={item.createdAt} body={via.body} queued={queued}>
+					<span className={SENDER_NAME}>{name}</span>
+				</SenderRow>
+				<ConversationContentItems
+					content={images}
+					ariaLabel="Steered attachments"
+					imageLabel="Image"
+					imageAlt={(position) => `Steered attachment ${position}`}
+					className="mt-2 pl-6"
+				/>
+			</>
 		);
 	}
 	if (!update || !session) return <>{children}</>;

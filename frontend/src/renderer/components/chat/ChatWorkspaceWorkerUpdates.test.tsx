@@ -1377,6 +1377,20 @@ describe("messages an outside tool relayed", () => {
 		expect(screen.getByTestId("agent-message")).toHaveTextContent("Grok BotStop that.");
 	});
 
+	it("keeps the image on a steer it sent", () => {
+		renderOrchestrator([
+			{ ...automation("t1", 0, "List the open PRs."), origin: "human" },
+			{
+				kind: "activity", id: "t1-steer", turnId: "t1", sequence: 12, revision: 0, activityKind: "system", status: "completed", summary: "Look at this.", createdAt: at(1),
+				detail: { event: "steer", text: "Look at this.", origin: "human", senderDisplayName: "Grok Bot", content: [{ type: "image", mimeType: "image/png", data: "eA==" }] },
+			},
+			reply("t1", 2, "Looked."),
+		]);
+
+		expect(screen.getByTestId("agent-message")).toHaveTextContent("Grok BotLook at this.");
+		expect(screen.getByAltText("Steered attachment 1")).toBeInTheDocument();
+	});
+
 	it("names an agent ao send noted by its harness id, with that agent's logo", () => {
 		renderOrchestrator([automation("t1", 1, "[via codex on Air] Ship it."), reply("t1", 2, "Shipped.")]);
 

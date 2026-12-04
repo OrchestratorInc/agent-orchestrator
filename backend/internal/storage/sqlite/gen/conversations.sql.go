@@ -5034,7 +5034,8 @@ SELECT conversation_turns.id,
        conversation_messages.client_message_id,
        conversation_messages.origin,
        conversation_messages.authored_by_user,
-       conversation_messages.delivery_content_json
+       conversation_messages.delivery_content_json,
+       conversation_messages.sender_display_name
 FROM conversation_turns
 JOIN conversation_messages
     ON conversation_messages.turn_id = conversation_turns.id
@@ -5058,6 +5059,7 @@ type SelectReservedConversationTurnForPromotionRow struct {
 	Origin              domain.MessageOrigin
 	AuthoredByUser      int64
 	DeliveryContentJson string
+	SenderDisplayName   string
 }
 
 // The content is loaded after the compare-and-set, from AO's durable message
@@ -5072,6 +5074,7 @@ func (q *Queries) SelectReservedConversationTurnForPromotion(ctx context.Context
 		&i.Origin,
 		&i.AuthoredByUser,
 		&i.DeliveryContentJson,
+		&i.SenderDisplayName,
 	)
 	return i, err
 }
