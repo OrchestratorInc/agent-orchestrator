@@ -149,6 +149,7 @@ import { createTrayLifecycle, isTrayEnabled } from "./main/tray-lifecycle";
 import { createDesktopQuitController, hideWindowsForQuit } from "./main/desktop-quit";
 import { requestDesktopShutdown } from "./main/desktop-shutdown";
 import { createQuitConfirmController } from "./main/quit-confirm";
+import { buildQuitEvent, createQuitTelemetry, DAEMON_FLUSH_WAIT_MS, QUIT_EVENT_HOLD_MS, type QuitMethod, type QuitProperties } from "./main/quit-telemetry";
 import {
 	TRAY_RENDERER_READY_CHANNEL,
 	TRAY_SET_ATTENTION_STATE_CHANNEL,
@@ -222,7 +223,7 @@ import { DEFAULT_POSTHOG_HOST, DEFAULT_POSTHOG_PROJECT_KEY } from "./shared/post
 import { EXIT_FEEDBACK_EVENT_CHANNEL, EXIT_FEEDBACK_REQUEST_CHANNEL, EXIT_FEEDBACK_SECOND_CLOSE_CHANNEL, EXIT_FEEDBACK_STATE_CHANNEL, type ExitFeedbackRequest } from "./shared/exit-feedback";
 import { EXIT_FEEDBACK_MARKER, createExitFeedbackFacts, createExitFeedbackGate, createExitFeedbackSender, decideExitFeedback, parseExitFeedbackOverride } from "./main/exit-feedback";
 import { daemonSentryDsn } from "./shared/sentry-config";
-import { boundCloudUserId, buildTelemetryBootstrap, claimFirstOpen, loadOrAssignExperimentCohort, readTelemetryInstallContext, rendererTelemetryEnabled } from "./shared/telemetry";
+import { boundCloudUserId, buildTelemetryBootstrap, claimFirstOpen, loadOrAssignExperimentCohort, readTelemetryInstallContext, rendererTelemetryEnabled, type TelemetryBootstrap } from "./shared/telemetry";
 import { detectInstallSource } from "./shared/install-environment";
 import {
 	TELEMETRY_CLEAR_RENDERER_QUEUES_CHANNEL,
@@ -563,6 +564,8 @@ const desktopQuit = createDesktopQuitController({
 	},
 	hideDock: () => app.dock?.hide(),
 	quit: () => app.quit(),
+	hidden: () => void quitTelemetry.finish("hidden_to_tray"),
+	hideCanceled: () => void quitTelemetry.finish("cancelled"),
 });
 // macOS app menu Quit. ⌘Q asks the shell to confirm; with no visible window
 // there is nowhere to show the dialog, so the shortcut quits directly.
@@ -575,6 +578,7 @@ const quitConfirm = createQuitConfirmController({
 		return Boolean(mainWindow?.isVisible() && !mainWindow.isMinimized() && shell && !shell.isDestroyed());
 	},
 	requestConfirm: () => {
+		quitTelemetry.confirmShown();
 		const shell = getShellWebContents();
 		shell?.focus();
 		// Mirrors desktopQuit.handleBeforeQuit: with the tray up, quitting only
@@ -610,6 +614,21 @@ const exitFeedbackSender = createExitFeedbackSender({
 	fetch: (url, init) => fetch(url, init),
 	log: (message, error) => console.warn(`AO: ${message}`, error ?? ""),
 });
+// ao.app.quit_requested (docs/telemetry.md): main builds and posts it, since
+// the window may already be gone, and asks the daemon for its quit snapshot.
+const quitTelemetry = createQuitTelemetry({
+	launchedAtMs: exitFeedbackLaunchedAtMs,
+	now: () => Date.now(),
+	send: sendQuitEvent,
+	flushDaemon: flushDaemonSessionStates,
+});
+/** The app menu's Quit: ⌘Q (shortcut) or a mouse click. */
+function menuQuitWithTelemetry(fromShortcut: boolean): void {
+	// A second ⌘Q while "Quit AO?" is open quits.
+	if (fromShortcut) quitTelemetry.confirmAnswer("second_cmd_q");
+	quitTelemetry.begin(fromShortcut ? "cmd_q" : "app_menu_quit");
+	quitConfirm.menuQuit(fromShortcut);
+}
 /** Usage analytics on for the renderer: the same conditions that hand out its PostHog bootstrap. */
 function exitFeedbackAnalyticsOn(): boolean {
 	return telemetryPolicyController !== null && !telemetryIdentity.isOptedOut() && rendererTelemetryEnabled(process.env, app.isPackaged);
@@ -1123,7 +1142,7 @@ function installMacAppMenu(): void {
 		Menu.buildFromTemplate(
 			buildMacAppMenuTemplate(() => {
 				void toggleAppDevTools(browserViewHost, getShellWebContents, isDev);
-			}, { appName: app.name, onQuit: quitConfirm.menuQuit }, { ...appMenuOptions(), commands: appMenuCommands }),
+			}, { appName: app.name, onQuit: menuQuitWithTelemetry }, { ...appMenuOptions(), commands: appMenuCommands }),
 		),
 	);
 }
@@ -1443,9 +1462,13 @@ async function createWindowInternal(): Promise<void> {
 		// Doing nothing honors the renderer's request to stay, so a quit's close
 		// did not happen and AO keeps its Dock icon.
 		desktopQuit.windowCloseCanceled();
+		void quitTelemetry.finish("cancelled");
 	});
 
 	mainWindow.on("close", (event) => {
+		// A close leaves the app on Windows and Linux; on macOS it only hides
+		// to the menu bar when the tray is up (otherwise the app stays as it is).
+		if (process.platform !== "darwin" || trayController) quitTelemetry.begin("window_close");
 		const preventClose = shouldPreventUnsafeChatDraftClose(
 			chatDraftRisks,
 			chatDraftQuitConfirmed || chatDraftWindowCloseConfirmed,
@@ -1454,6 +1477,7 @@ async function createWindowInternal(): Promise<void> {
 		);
 		if (preventClose) {
 			desktopQuit.windowCloseCanceled();
+			void quitTelemetry.finish("cancelled");
 			event.preventDefault();
 			return;
 		}
@@ -1471,6 +1495,7 @@ async function createWindowInternal(): Promise<void> {
 	// Windows shutdown or log off: never hold it.
 	mainWindow.on("query-session-end", () => {
 		systemSessionEnding = true;
+		quitTelemetry.begin("os_shutdown");
 		exitFeedbackGate.bypass();
 	});
 
@@ -1675,6 +1700,8 @@ async function createWindowInternal(): Promise<void> {
 		cancelDockBounce();
 		trayLifecycle.clearPendingTarget();
 		desktopQuit.windowClosed();
+		// macOS with the tray: the red close button left the app in the menu bar.
+		if (process.platform === "darwin" && quitTelemetry.method() === "window_close") void quitTelemetry.finish("hidden_to_tray");
 	});
 }
 
@@ -3793,6 +3820,8 @@ ipcMain.on(SET_APP_MENU_AVAILABILITY_CHANNEL, (event, availability: unknown) => 
 
 ipcMain.on(QUIT_CONFIRM_RESULT_CHANNEL, (event, confirmed: unknown) => {
 	if (event.sender !== getShellWebContents() || typeof confirmed !== "boolean") return;
+	quitTelemetry.confirmAnswer(confirmed ? "quit" : "cancel");
+	if (!confirmed) void quitTelemetry.finish("cancelled");
 	quitConfirm.resolve(confirmed);
 });
 
@@ -3958,8 +3987,38 @@ ipcMain.handle("telemetry:getBootstrap", async () => {
 	// A sign-in hidden by a secure storage outage is not a sign-out.
 	if (stored && !stored.session && !isSavedSignInHidden(cloudDataDir())) await telemetryIdentity.retireSignedOutBinding();
 	if (cloudUserId && cloudUserId === await boundCloudUserId(desktopDataDir)) bootstrap.cloudUserId = cloudUserId;
+	lastTelemetryBootstrap = bootstrap;
 	return bootstrap;
 });
+// The bootstrap last handed to the renderer: main's quit event carries the
+// same identity and context. Null until the renderer started telemetry.
+let lastTelemetryBootstrap: TelemetryBootstrap | null = null;
+async function sendQuitEvent(properties: QuitProperties): Promise<void> {
+	if (!lastTelemetryBootstrap || !exitFeedbackAnalyticsOn()) return;
+	const projectKey = import.meta.env.VITE_AO_POSTHOG_KEY?.trim() || DEFAULT_POSTHOG_PROJECT_KEY;
+	const host = import.meta.env.VITE_AO_POSTHOG_HOST?.trim() || DEFAULT_POSTHOG_HOST;
+	const event = buildQuitEvent(lastTelemetryBootstrap, projectKey, properties, Date.now());
+	if (!event) return;
+	try {
+		const response = await fetch(`${host.replace(/\/+$/, "")}/e/`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify(event),
+			signal: AbortSignal.timeout(QUIT_EVENT_HOLD_MS),
+		});
+		if (!response.ok) console.warn("AO: quit telemetry send failed", response.status);
+	} catch (error) { console.warn("AO: quit telemetry send failed", error); }
+}
+/** Asks the daemon to send ao.sessions.state_snapshot and ao.sessions.state_rollup. */
+async function flushDaemonSessionStates(method: QuitMethod): Promise<void> {
+	if (daemonStatus.state !== "ready" || !daemonStatus.port) return;
+	try {
+		await fetch(`http://127.0.0.1:${daemonStatus.port}/internal/telemetry/session-states/quit`, {
+			method: "POST", headers: { "content-type": "application/json" },
+			body: JSON.stringify({ method }), signal: AbortSignal.timeout(DAEMON_FLUSH_WAIT_MS),
+		});
+	} catch { /* Best effort: never delay a quit for this. */ }
+}
 ipcMain.handle("telemetry:getAnalyticsOptOut", () => telemetryIdentity.isOptedOut());
 async function flushDaemonUsage(): Promise<void> {
 	if (daemonStatus.state !== "ready" || !daemonStatus.port) return;
@@ -5281,7 +5340,10 @@ app.whenReady().then(async () => {
 		trayController = createTrayController({
 			focusWindow: focusMainWindow,
 			openSession: trayLifecycle.openSession,
-			quitCompletely: desktopQuit.quitCompletely,
+			quitCompletely: () => {
+				quitTelemetry.begin("tray_quit_completely");
+				desktopQuit.quitCompletely();
+			},
 			locale: initialUiSettings.locale,
 		});
 	}
@@ -5301,6 +5363,7 @@ app.whenReady().then(async () => {
 	// macOS and Linux shutdown, reboot or log out: never hold that quit.
 	powerMonitor.on("shutdown", () => {
 		systemSessionEnding = true;
+		quitTelemetry.begin("os_shutdown");
 		exitFeedbackGate.bypass();
 	});
 	if (process.platform === "darwin") {
@@ -5418,6 +5481,7 @@ setUpdateRestartFailureHandler(() => {
 
 let updateQuitDeadlineArmed = false;
 app.on("before-quit", (event) => {
+	if (isUpdateRestartRequested()) quitTelemetry.begin("update_restart");
 	// First-day exit feedback holds a user quit until the dialog is done; an
 	// update restart, a shutdown or a forced quit was bypassed before this. An
 	// unsafe chat draft asks first, so a cancelled quit never spends the prompt;
@@ -5442,6 +5506,7 @@ app.on("before-quit", (event) => {
 			chatDraftQuitConfirmed = true;
 			app.quit();
 		} else {
+			void quitTelemetry.finish("cancelled");
 			preserveAgentsOnQuit = false;
 			clearUpdateRestartRequest();
 			desktopQuit.cancelQuit();
@@ -5465,7 +5530,13 @@ app.on("before-quit", (event) => {
 			// Fail open: a crashed, hung, or taken-over daemon must never block
 			// quit or an update restart. Dropping the supervisor link and the exit
 			// handler still clean up an app-owned daemon.
-			agentQuitCleanupPromise = shutdownDaemonForDesktopQuit()
+			quitTelemetry.begin("other");
+			const quitEventSent = quitTelemetry.finish("quit");
+			// The quit event and the daemon's quit snapshot go out before the
+			// daemon is told to stop (windows are already hidden), held at most
+			// 2 s. An update restart or an OS shutdown is never held.
+			const quitHeld = isUpdateRestartRequested() || systemSessionEnding ? Promise.resolve() : quitEventSent;
+			agentQuitCleanupPromise = quitHeld.then(() => shutdownDaemonForDesktopQuit())
 				.catch((error) => {
 					console.error("AO: daemon shutdown on desktop quit failed; quitting anyway", error);
 				})
