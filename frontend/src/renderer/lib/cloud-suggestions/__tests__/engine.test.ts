@@ -69,6 +69,14 @@ describe("evaluateSuggestions", () => {
 		expect(evaluateSuggestions({ now: NOW, signals: { ...strained, sessions: moved, memory: { usedPct: 30 }, history: open } }).visible).toEqual([]);
 	});
 
+	it("marks a refusal of an open card, or of sessions moving now, so it is not final", () => {
+		const shown = suggestion({ targetSessionIds: ["w1"], workers: 1 });
+		const open = { shown: { "session:o1": 1 }, handledRequests: [], open: { [instanceKey(shown)]: { suggestion: shown, openedAt: NOW } } };
+		const moving = [orchestrator, session({ id: "w1", moving: true })];
+		const { decisions } = evaluateSuggestions({ now: NOW, signals: { ...strained, sessions: moving, memory: { usedPct: 30 }, history: open } });
+		expect(decisions.find((d) => d.ruleId === "plan_workers_strain")).toMatchObject({ blockedBy: "in_cloud", open: true, moving: true });
+	});
+
 	it("never repeats a card beyond the per-session cap", () => {
 		const history = { shown: { "session:o1": 1 }, handledRequests: [], open: {} };
 		const { decisions } = evaluateSuggestions({ now: NOW, signals: { ...strained, history } });

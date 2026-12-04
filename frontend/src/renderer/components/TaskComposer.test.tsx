@@ -3552,10 +3552,31 @@ describe("TaskComposer Cloud model catalog", () => {
 		fireEvent.click(startTask());
 		expect(await screen.findByText(message)).toBeInTheDocument();
 		expect(useUiStore.getState().settingsModal).toBeNull();
+		// A double click opens one Checkout.
+		fireEvent.click(screen.getByRole("button", { name: "Start 7-day trial" }));
 		fireEvent.click(screen.getByRole("button", { name: "Start 7-day trial" }));
 		await waitFor(() => expect(openExternal).toHaveBeenCalledWith("https://checkout.stripe.test/cs_task"));
+		expect(h.cloudCreateBillingCheckout).toHaveBeenCalledTimes(1);
 		expect(h.cloudCreateBillingCheckout).toHaveBeenCalledWith("org-1", "starter");
 		openExternal.mockRestore();
+	});
+
+	it("follows the org's billing when it is read again: no trial left offers the plans", async () => {
+		const queryClient = cloudFixture("codex");
+		h.cloudCanManageBilling = true;
+		const billing = (trialDays?: number) => ({
+			enabled: true, exempt: false, plan: "free", entitled: false,
+			plans: [{ name: "starter", id: "price_1", unitAmount: 2000, currency: "usd", interval: "month", ...(trialDays ? { trialDays } : {}) }],
+		});
+		queryClient.setQueryData(["cloud-billing", "org-1"], billing(7));
+		h.cloudCreateSession.mockRejectedValue(new CloudCpError("Your free hour in Orchestrator Cloud is used. Start a 7-day trial to keep going.", { status: 402, code: "FREE_CLOUD_USED" }));
+		render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
+		await waitForTaskReady();
+		fireEvent.change(task(), { target: { value: "Refactor the billing module" } });
+		fireEvent.click(startTask());
+		expect(await screen.findByRole("button", { name: "Start 7-day trial" })).toBeInTheDocument();
+		act(() => queryClient.setQueryData(["cloud-billing", "org-1"], billing()));
+		expect(await screen.findByRole("button", { name: "Choose a plan" })).toBeInTheDocument();
 	});
 
 	it("tells a member who can start the trial when the free hour is used", async () => {

@@ -312,6 +312,14 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// project keeps the existing daemon flow untouched.
 	const { client: cloudClient, baseUrl: cloudBaseUrl, userId: cloudUserId } = useCloudCp();
 	const { org: cloudOrg } = useCloudOrg();
+	// The org's billing as the app reads it, watched (not fetched) so the free
+	// hour's trial button follows a refetch.
+	const cloudBillingCache = useQuery<CloudCpBillingSummary>({
+		queryKey: [...cloudBillingQueryKey, cloudOrg?.id ?? ""],
+		enabled: false,
+	});
+	// One Checkout at a time from the trial button.
+	const trialCheckoutPending = useRef(false);
 	const cloudOffering = useCloudOffering();
 	const cloudProjects = useCloudProjectsQuery();
 	const cloudProject = (cloudProjects.data ?? []).find((project) => project.id === projectId);
@@ -1566,7 +1574,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// The free hour is used: Start the trial in Checkout (the plan the free hour
 	// ran on), or choose a plan when the org can no longer start a trial.
 	const freeCloudTrialAction = (orgId: string): { label: string; onClick: () => void; input?: undefined } => {
-		const cached = queryClient.getQueryData<CloudCpBillingSummary>([...cloudBillingQueryKey, orgId]);
+		const cached = orgId === cloudOrg?.id ? cloudBillingCache.data : queryClient.getQueryData<CloudCpBillingSummary>([...cloudBillingQueryKey, orgId]);
 		const trialDays = freeCloudTrialOffer(cached)?.trialDays ?? 0;
 		return {
 			label: trialDays > 0 ? t("settings.billing.startTrial", { count: trialDays }) : t("cloudFree.choosePlan"),
@@ -1575,8 +1583,12 @@ export function useTaskLaunch({ projectId, hostId }: {
 					openCloudUpgrade("free_cloud_used");
 					return;
 				}
+				if (trialCheckoutPending.current) return;
+				trialCheckoutPending.current = true;
 				void startFreeCloudTrialCheckout(cloudClient, orgId).catch((cause: unknown) => {
 					setError(t("cloudFree.checkoutFailed", { message: cause instanceof Error ? cause.message : String(cause) }));
+				}).finally(() => {
+					trialCheckoutPending.current = false;
 				});
 			},
 		};

@@ -7,8 +7,8 @@ import { applyGates, GATES, instanceKey, type Gate, type GateContext, type GateI
 import { CLOUD_SUGGESTION_RULES } from "./rules/registry";
 import type { CloudSuggestion, CloudSuggestionRule, SignalSnapshot } from "./types";
 
-/** An open suggestion is dropped after this long without an answer. */
-export const OPEN_SUGGESTION_TTL_MS = 24 * 60 * 60_000;
+export { OPEN_SUGGESTION_TTL_MS } from "./history";
+import { OPEN_SUGGESTION_TTL_MS } from "./history";
 
 export interface EvaluationInput {
 	now: number;
@@ -25,6 +25,10 @@ export interface Decision {
 	requestId?: string;
 	/** Why it is not on screen; undefined for a visible suggestion. */
 	blockedBy?: GateId | "missing_signals" | "rule_failed" | "outranked";
+	/** It was already on screen (an open card), so the person may still answer it. */
+	open?: boolean;
+	/** A session it is about is moving now (its move dialog is open), which may still end without a move. */
+	moving?: boolean;
 }
 
 export interface Evaluation {
@@ -41,6 +45,12 @@ function decision(suggestion: Pick<CloudSuggestion, "ruleId" | "subjectSessionId
 	if (suggestion.requestId) out.requestId = suggestion.requestId;
 	if (blockedBy) out.blockedBy = blockedBy;
 	return out;
+}
+
+/** Whether a session the suggestion is about (its subject or a target) is moving now. */
+function touchesMovingSession(suggestion: CloudSuggestion, signals: SignalSnapshot): boolean {
+	const ids = new Set([...(suggestion.subjectSessionId ? [suggestion.subjectSessionId] : []), ...suggestion.targetSessionIds]);
+	return (signals.sessions ?? []).some((session) => ids.has(session.id) && session.moving);
 }
 
 /** Runs one rule, or explains why it could not. */
@@ -86,7 +96,12 @@ export function evaluateSuggestions(input: EvaluationInput): Evaluation {
 	for (const { suggestion, open } of candidates.values()) {
 		const result = applyGates(suggestion, ctx, gates);
 		if (result.pass) passed.push({ suggestion: result.suggestion, open });
-		else decisions.push(decision(suggestion, result.gate));
+		else {
+			const blocked = decision(suggestion, result.gate);
+			if (open) blocked.open = true;
+			if (touchesMovingSession(suggestion, signals)) blocked.moving = true;
+			decisions.push(blocked);
+		}
 	}
 
 	// Open suggestions first (a card on screen is never replaced), then by

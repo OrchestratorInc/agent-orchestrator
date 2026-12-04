@@ -53,9 +53,14 @@ export function useNudgesConfig(options: { refreshMs?: number } = {}): { config:
 	return { config, billing };
 }
 
-/** A cloud suggestion (the sidebar, chat or session banner) is on screen: promotional nudges wait. */
+/**
+ * A cloud suggestion is on screen with a nudge's pages: promotional nudges
+ * wait. Only the sidebar's banner shows beside Home, Usage, Settings and New
+ * chat; a chat card or session banner belongs to a session that is not in
+ * view there, and the lid-closed row only draws in Settings > General.
+ */
 function useSuggestionOnScreen(): boolean {
-	return useCloudSuggestionsStore((state) => state.visible.length > 0);
+	return useCloudSuggestionsStore((state) => state.visible.some((suggestion) => suggestion.surface === "session_list"));
 }
 
 /** Reports a nudge shown once per showing, when it is actually drawn. */

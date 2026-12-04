@@ -5,6 +5,9 @@
 
 import type { OpenSuggestion, SuggestionHistory } from "./types";
 
+/** An open suggestion is dropped after this long without an answer. */
+export const OPEN_SUGGESTION_TTL_MS = 24 * 60 * 60_000;
+
 const HISTORY_PREFIX = "ao.cloudSuggestions.history.v1:";
 /** The user's switch applies to this install whoever is signed in. */
 export const USER_ENABLED_KEY = "ao.cloudSuggestions.enabled.v1";

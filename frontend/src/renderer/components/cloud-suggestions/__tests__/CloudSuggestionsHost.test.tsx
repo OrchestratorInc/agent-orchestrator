@@ -102,6 +102,15 @@ describe("CloudSuggestionsHost", () => {
 		expect(lastReport()?.sessions.find((s) => s.sessionId === "o1")).toMatchObject({ wouldShow: false, blockedBy: "user_switch_off" });
 	});
 
+	it("does not refuse an agent's request for good while a remote host is in view: it waits", async () => {
+		env.hostId = "host-2";
+		env.requests = [{ id: "r2", sessionId: "o1", reason: "3 workers", workers: 3, requestedAt: new Date(now).toISOString() }];
+		renderWithApp(<CloudSuggestionsHost />, [orchestrator, ...workers]);
+		await waitFor(() => expect(api.PUT).toHaveBeenCalled());
+		expect(api.POST).not.toHaveBeenCalledWith("/api/v1/desktop/cloud-suggestions/requests/{requestId}/outcome", expect.anything());
+		expect(useCloudSuggestionsStore.getState().history.handledRequests).toEqual([]);
+	});
+
 	it("shows nothing while a remote host is in view", async () => {
 		env.hostId = "host-2";
 		renderWithApp(<CloudSuggestionsHost />, [orchestrator, ...workers]);

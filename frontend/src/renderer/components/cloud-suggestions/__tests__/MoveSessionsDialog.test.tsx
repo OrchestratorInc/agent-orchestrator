@@ -246,3 +246,18 @@ describe("after the moves", () => {
 		expect(await screen.findByTestId("move-access")).toHaveTextContent("github:acme/api");
 	});
 });
+
+describe("what counts as the whole batch", () => {
+	it("closes with the success toast when every session that could move moved", async () => {
+		scripts.set("w1", { outcome: "moved" });
+		scripts.set("w3", { outcome: "moved", unavailable: "The move includes Git LFS files, which cannot move yet." });
+		renderWithApp(<MoveSessionsDialog />, sessions);
+		open(["w1", "w3"]);
+		const user = userEvent.setup();
+		await user.click(await screen.findByTestId("move-sessions-submit"));
+		await waitFor(() => expect(useCloudSuggestionsStore.getState().batchMove).toBeUndefined());
+		expect(useUiStore.getState().globalToast?.title).toBeTruthy();
+		const accepted = capture.mock.calls.find(([event]) => event === "ao.renderer.cloud_suggestion_accepted");
+		expect(accepted?.[1]).toMatchObject({ result: "moved" });
+	});
+});

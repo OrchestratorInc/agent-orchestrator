@@ -4,7 +4,7 @@
 
 import { create } from "zustand";
 import { capKey, instanceKey } from "./gates";
-import { emptyHistory, loadHistory, loadUserEnabled, LOCAL_SCOPE, saveHistory, saveUserEnabled } from "./history";
+import { emptyHistory, loadHistory, loadUserEnabled, LOCAL_SCOPE, OPEN_SUGGESTION_TTL_MS, saveHistory, saveUserEnabled } from "./history";
 import type { CloudSuggestion, CloudSuggestionSurface, SignalSnapshot, SuggestionHistory } from "./types";
 
 const DAY_MS = 24 * 60 * 60_000;
@@ -93,11 +93,15 @@ export const useCloudSuggestionsStore = create<CloudSuggestionsState>((set, get)
 	markShown(suggestion, now) {
 		const { history, scope, appShown } = get();
 		const key = instanceKey(suggestion);
-		if (history.open[key]) return false;
+		const existing = history.open[key];
+		if (existing && now - existing.openedAt <= OPEN_SUGGESTION_TTL_MS) return false;
 		const cap = capKey(suggestion);
+		// An open card past its time no longer counts as open (the engine drops
+		// it), so it is pruned here and showing it again counts as a new showing.
+		const open = Object.fromEntries(Object.entries(history.open).filter(([, entry]) => now - entry.openedAt <= OPEN_SUGGESTION_TTL_MS));
 		const next: SuggestionHistory = {
 			...history,
-			open: { ...history.open, [key]: { suggestion, openedAt: now } },
+			open: { ...open, [key]: { suggestion, openedAt: now } },
 			shown: suggestion.subjectSessionId ? { ...history.shown, [cap]: (history.shown[cap] ?? 0) + 1 } : history.shown,
 		};
 		set({

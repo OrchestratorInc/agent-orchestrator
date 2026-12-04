@@ -128,6 +128,13 @@ func TestResolveRecordsOutcomes(t *testing.T) {
 	if len(b.Pending()) != 0 {
 		t.Fatal("a shown request is no longer pending")
 	}
+	// Only the person answers a shown request: the app's blocked, expired or
+	// shown again changes nothing.
+	for _, outcome := range []string{OutcomeBlocked, OutcomeExpired, OutcomeShown} {
+		if got, _ := b.Resolve(req.ID, outcome, "in_cloud"); got.Outcome != OutcomeShown || got.BlockedBy != "" {
+			t.Fatalf("shown then %s = %+v, want still shown", outcome, got)
+		}
+	}
 	accepted, _ := b.Resolve(req.ID, OutcomeAccepted, "")
 	if accepted.Outcome != OutcomeAccepted {
 		t.Fatalf("shown should move to accepted, got %+v", accepted)

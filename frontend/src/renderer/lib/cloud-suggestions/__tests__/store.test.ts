@@ -63,6 +63,16 @@ describe("store", () => {
 		expect(loadHistory(LOCAL_SCOPE).shown).toEqual({ "session:o1": 1 });
 	});
 
+	it("prunes an open card past its time, so showing it again counts as a new showing", () => {
+		const s = suggestion();
+		useCloudSuggestionsStore.getState().markShown(s, NOW);
+		const later = NOW + DAY + 1;
+		expect(useCloudSuggestionsStore.getState().markShown(s, later)).toBe(true);
+		const { history } = useCloudSuggestionsStore.getState();
+		expect(history.shown).toEqual({ "session:o1": 2 });
+		expect(history.open["plan_workers_strain:o1:"]?.openedAt).toBe(later);
+	});
+
 	it("counts suggestions about the Mac per app run, not in storage", () => {
 		const s = suggestion({ ruleId: "parallel_sessions", subjectSessionId: undefined, surface: "session_list" });
 		useCloudSuggestionsStore.getState().markShown(s, NOW);

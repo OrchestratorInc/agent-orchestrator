@@ -258,6 +258,8 @@ describe("useFreeCloudUsedSession", () => {
 	it("never for a shared, remote, archived or local session", () => {
 		expect(renderHook(() => useFreeCloudUsedSession(session({}, { pausedReason: "free_cloud_used", shared: true }))).result.current).toBeUndefined();
 		expect(renderHook(() => useFreeCloudUsedSession(session({}, { pausedReason: "free_cloud_used" }), "host-1")).result.current).toBeUndefined();
+		// Another of the person's orgs (a session opened from a link): this org's billing says nothing about it.
+		expect(renderHook(() => useFreeCloudUsedSession(session({}, { pausedReason: "free_cloud_used", orgId: "org-2" }))).result.current).toBeUndefined();
 		expect(renderHook(() => useFreeCloudUsedSession(session({ isTerminated: true }, { pausedReason: "free_cloud_used" }))).result.current).toBeUndefined();
 		expect(renderHook(() => useFreeCloudUsedSession(session({ cloud: undefined }))).result.current).toBeUndefined();
 	});

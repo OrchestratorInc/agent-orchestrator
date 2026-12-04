@@ -26,6 +26,7 @@ import type { WorkspaceSession } from "../types/workspace";
 import { noDragStyle } from "./PageTopbar";
 import { Button } from "./ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
+import { useCloudOrg } from "../hooks/useCloudOrg";
 
 /** While the free hour runs, the chip reads the minutes left this often. */
 const CHIP_REFRESH_MS = 60_000;
@@ -74,11 +75,14 @@ export function FreeCloudChip({ session }: { session: Pick<WorkspaceSession, "cl
 /**
  * Whether a cloud session shows the free-hour-used card: the control plane
  * paused it because the free hour ran out, or waking it was refused with
- * FREE_CLOUD_USED. A session shared from another org is the sharer's to pay for.
+ * FREE_CLOUD_USED. A session shared from another org is the sharer's to pay for,
+ * and one of another of the person's orgs (opened from a link) is left out:
+ * the card reads, and its trial buys for, the org billing is read for.
  */
 export function useFreeCloudUsedSession(session: Pick<WorkspaceSession, "cloud" | "id" | "isTerminated"> | undefined, hostId?: string): FreeCloudCardReason | undefined {
 	const cloud = session?.cloud;
-	const own = Boolean(cloud && !cloud.shared && !hostId && session && !session.isTerminated);
+	const { org } = useCloudOrg();
+	const own = Boolean(cloud && !cloud.shared && !hostId && session && !session.isTerminated && org?.id !== undefined && cloud.orgId === org.id);
 	const refused = useFreeCloudRefused(own ? cloud?.orgId : undefined, own ? session?.id : undefined);
 	if (!own) return undefined;
 	if (cloud?.pausedReason === FREE_CLOUD_PAUSED_REASON) return "paused";

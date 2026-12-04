@@ -282,7 +282,11 @@ func (b *Broker) Resolve(id, outcome, blockedBy string) (Request, error) {
 		if r.ID != id {
 			continue
 		}
-		if r.Outcome == "" || r.Outcome == OutcomeShown {
+		// A shown request can only be answered by the person (accepted,
+		// dismissed, snoozed): a later "blocked", "expired" or "shown" from the
+		// app would hide what they did from the agent.
+		answer := outcome == OutcomeAccepted || outcome == OutcomeDismissed || outcome == OutcomeSnoozed
+		if r.Outcome == "" || (r.Outcome == OutcomeShown && answer) {
 			r.Outcome = outcome
 			r.ResolvedAt = now
 			r.BlockedBy = ""

@@ -43,9 +43,12 @@ const SIGN_IN_TTL_MS = 10 * 60_000;
 /**
  * Gates that refuse an agent's request for good (until something the user
  * changes): the agent hears "blocked". Waiting ones (mid-turn, no workers yet,
- * outranked) keep the request until it shows or expires.
+ * outranked) keep the request until it shows or expires. Cloud being
+ * unavailable, a remote host in view and an unknown GitHub remote can each be
+ * passing (settings, the offering or a project's details still loading, a page
+ * left open), so they wait: a request that never clears them expires.
  */
-const FINAL_GATES = new Set<GateId | string>(["user_switch_off", "cloud_unavailable", "snoozed", "session_cap", "remote_host", "in_cloud", "no_github_remote"]);
+const FINAL_GATES = new Set<GateId | string>(["user_switch_off", "snoozed", "session_cap", "in_cloud"]);
 
 type BatteryManagerLike = { level: number; charging: boolean };
 
@@ -189,7 +192,11 @@ export function CloudSuggestionsHost() {
 		// Tell agents whose requests can never show why, once.
 		const handled = new Set(store.history.handledRequests);
 		const refused = evaluation.decisions.filter(
-			(decision) => decision.ruleId === AGENT_REQUESTED && decision.requestId && decision.blockedBy && FINAL_GATES.has(decision.blockedBy) && !handled.has(decision.requestId),
+			(decision) => decision.ruleId === AGENT_REQUESTED && decision.requestId && decision.blockedBy && FINAL_GATES.has(decision.blockedBy) && !handled.has(decision.requestId) &&
+				// A card already on screen is the person's to answer (accepting it opens
+				// a move, which takes its sessions out of the suggestion); a session
+				// moving now may still stay here if the move is cancelled.
+				!decision.open && !decision.moving,
 		);
 		if (refused.length > 0) {
 			store.markRequestsHandled(refused.map((decision) => decision.requestId as string));

@@ -96,6 +96,8 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 	const access: MoveAccess | undefined = states.some((state) => state?.access === "sign_in")
 		? "sign_in"
 		: states.some((state) => state?.access === "github") ? "github" : undefined;
+	// Rows that could move when the move started: those moved or ready, never the unavailable ones.
+	const movableCount = states.filter((state) => state !== undefined && state.status !== "unavailable" && state.status !== "checking").length;
 	const accessRepos = [...new Set(states.flatMap((state) => (state?.access === "github" && state.repo ? [state.repo] : [])))];
 
 	const start = async () => {
@@ -119,7 +121,10 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 		}
 		setRunning(false);
 		setFinished(true);
-		const total = sessions.length;
+		// Only the sessions that could move count: one that was never movable
+		// (said why on its row) does not make the batch partial. One waiting on a
+		// sign-in or GitHub keeps the dialog open so it can still move.
+		const total = movableCount;
 		const suggestion = request.suggestion;
 		if (moved > 0 && suggestion && !accepted.current) {
 			accepted.current = true;
@@ -127,7 +132,7 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 			emitSuggestionEvent("accepted", suggestion, request.surface, store.signals, { result: moved === total ? "moved" : "partial" });
 			store.answer(suggestion, "accepted", Date.now(), 0);
 		}
-		if (moved === total && !incomplete) {
+		if (moved === total && !incomplete && !access) {
 			close();
 			showGlobalToast(t("cloudSuggest.batch.done", { count: moved }), undefined, { tone: "success" });
 		}

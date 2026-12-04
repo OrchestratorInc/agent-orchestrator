@@ -194,7 +194,7 @@ describe("in-app nudges", () => {
 
 		it("steps aside while a cloud suggestion is on screen, and when tips are off", async () => {
 			mocks.client.getBilling.mockResolvedValue(billing({ nudgeSignals: { limitDays: 3, windowDays: 7 } }));
-			useCloudSuggestionsStore.setState({ visible: [{ ruleId: "parallel_sessions" } as never] });
+			useCloudSuggestionsStore.setState({ visible: [{ ruleId: "parallel_sessions", surface: "session_list" } as never] });
 			const onScreen = renderWith(<UsageNudge />);
 			await waitFor(() => expect(mocks.client.getBilling).toHaveBeenCalled());
 			await new Promise((resolve) => setTimeout(resolve, 20));
