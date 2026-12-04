@@ -13,6 +13,7 @@ import (
 func TestAuthStatusUnknownWithoutConfig(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("ZCODE_PERSONAL_PROVIDER_CONFIG_FILE", "")
 	t.Setenv("ZCODE_DATA_BASE_DIR", "")
 
@@ -28,6 +29,7 @@ func TestAuthStatusUnknownWithoutConfig(t *testing.T) {
 func TestAuthStatusConfiguredWithProviderAccess(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("ZCODE_PERSONAL_PROVIDER_CONFIG_FILE", "")
 	t.Setenv("ZCODE_DATA_BASE_DIR", "")
 	path := filepath.Join(home, ".zcode", "v2", "provider_config.json")
@@ -51,6 +53,7 @@ func TestAuthStatusConfiguredWithProviderAccess(t *testing.T) {
 func TestAuthStatusUnknownWithoutAccessEntry(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("ZCODE_PERSONAL_PROVIDER_CONFIG_FILE", "")
 	t.Setenv("ZCODE_DATA_BASE_DIR", "")
 	path := filepath.Join(home, ".zcode", "v2", "provider_config.json")
@@ -77,6 +80,7 @@ func TestAuthStatusUnknownWithoutAccessEntry(t *testing.T) {
 func TestAuthStatusUnknownOnUnparsableConfig(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("ZCODE_PERSONAL_PROVIDER_CONFIG_FILE", "")
 	t.Setenv("ZCODE_DATA_BASE_DIR", "")
 	path := filepath.Join(home, ".zcode", "v2", "provider_config.json")
