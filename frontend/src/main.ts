@@ -205,6 +205,11 @@ import {
 } from "./main/cloud-auth";
 import { createPendingCloudSignIn } from "./main/pending-cloud-sign-in";
 import { installCloudLocalAuthIPC } from "./main/cloud-auth-local";
+import {
+	classifySessionDeepLink,
+	findSessionDeepLinkArg,
+	registerSessionProtocol,
+} from "./main/session-deep-link";
 import { clearShareSnapshots } from "./main/cloud-share";
 import { registerCloudShareIpc } from "./main/cloud-share-ipc";
 import { ShareLinkRecords } from "./main/cloud-share-links";
@@ -804,6 +809,7 @@ if (!app.requestSingleInstanceLock()) {
 	app.exit(0);
 } else {
 	registerCloudProtocol();
+	registerSessionProtocol();
 	installLifecycleLog();
 }
 
@@ -4857,6 +4863,30 @@ function isShareDeepLink(raw: string): boolean {
 	}
 }
 
+// ao://sessions/… links, from anywhere on the OS. The gate validates them,
+// then they join the ao-app://sessions/… path in handleCloudDeepLinkAndFocus
+// (queued until the shell is ready, resolved by the shell). A rejected link
+// only says so.
+async function handleSessionSchemeLink(raw: string): Promise<void> {
+	const verdict = classifySessionDeepLink(raw);
+	if (verdict.ok) {
+		// macOS keeps running after its last window closes. Once startup has made a
+		// window at least once, open a new one to take the link (queued until the
+		// shell is ready); before that, startup's own window does.
+		if (app.isReady() && windowRequestedAt > 0 && BaseWindow.getAllWindows().length === 0) {
+			void createWindow().catch((error) => console.error("failed to recreate main window:", error));
+		}
+		await handleCloudDeepLinkAndFocus(verdict.url);
+		return;
+	}
+	focusCloudWindow();
+	await dialog.showMessageBox({
+		type: "error",
+		title: "Can't open AO link",
+		message: verdict.reason === "malformed" ? "This AO link is malformed." : "This AO link points to something AO can't open.",
+	});
+}
+
 async function handleCloudDeepLinkAndFocus(url: string): Promise<void> {
 	// A published artifact's "Open on orchestrator": the Artifacts page opens it,
 	// or hands it back to openSharedArtifact's isolated window when it cannot.
@@ -4971,10 +5001,19 @@ function isBillingDeepLink(raw: string): boolean {
 // on first launch (handled in app.whenReady below).
 app.on("open-url", (event, url) => {
 	event.preventDefault();
+	if (/^ao:\/\//i.test(url)) {
+		void handleSessionSchemeLink(url);
+		return;
+	}
 	void handleCloudDeepLinkAndFocus(url);
 });
 
 app.on("second-instance", (_event, argv) => {
+	const sessionLinkArg = findSessionDeepLinkArg(argv);
+	if (sessionLinkArg) {
+		void handleSessionSchemeLink(sessionLinkArg);
+		return;
+	}
 	const deepLink = argv.find((value) => value.startsWith("ao-app://"));
 	if (deepLink) {
 		void handleCloudDeepLinkAndFocus(deepLink);
@@ -5348,6 +5387,10 @@ app.whenReady().then(async () => {
 	if (deepLinkArg) {
 		void handleCloudDeepLinkAndFocus(deepLinkArg);
 	}
+
+	// Windows/Linux cold launch from an ao:// link; macOS delivers it as open-url.
+	const sessionLinkArg = findSessionDeepLinkArg(process.argv);
+	if (sessionLinkArg) void handleSessionSchemeLink(sessionLinkArg);
 
 	// Windows/Linux: a folder dropped on the taskbar icon/shortcut while the
 	// app was not running launches it with the folder's path in argv. The
