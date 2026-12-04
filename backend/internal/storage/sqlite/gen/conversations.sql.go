@@ -1754,6 +1754,96 @@ func (q *Queries) ListConversationBatchedTurnsInRange(ctx context.Context, arg L
 	return items, nil
 }
 
+const listFailedLatestTurns = `-- name: ListFailedLatestTurns :many
+WITH RECURSIVE wanted_session AS (
+    SELECT CAST(j.value AS TEXT) AS session_id
+    FROM json_each(?) AS j
+),
+session_conversation AS (
+    SELECT wanted_session.session_id, (
+        SELECT conversations.id FROM conversations
+        WHERE conversations.current_session_id = wanted_session.session_id
+        ORDER BY conversations.scope = 'project' DESC, conversations.created_at DESC, conversations.id DESC
+        LIMIT 1
+    ) AS conversation_id
+    FROM wanted_session
+),
+active_path(conversation_id, branch_id, max_sequence) AS (
+    SELECT conversations.id, conversations.active_branch_id, CAST(NULL AS INTEGER)
+    FROM conversations
+    JOIN session_conversation ON session_conversation.conversation_id = conversations.id
+    UNION ALL
+    SELECT path.conversation_id, branch.parent_branch_id,
+           CASE
+               WHEN path.max_sequence IS NULL THEN branch.fork_after_sequence
+               WHEN branch.fork_after_sequence < path.max_sequence THEN branch.fork_after_sequence
+               ELSE path.max_sequence
+           END
+    FROM active_path AS path
+    JOIN conversation_branches AS branch ON branch.id = path.branch_id
+    WHERE branch.parent_branch_id IS NOT NULL
+)
+SELECT CAST(session_conversation.session_id AS TEXT) AS session_id,
+       conversation_turns.error_message
+FROM session_conversation
+JOIN conversation_turns ON conversation_turns.id = (
+    SELECT latest.id FROM conversation_turns AS latest
+    JOIN active_path AS path
+      ON path.conversation_id = latest.conversation_id AND path.branch_id = latest.branch_id
+    WHERE latest.conversation_id = session_conversation.conversation_id
+      AND latest.promoted_to_turn_id IS NULL
+      AND latest.rolled_back_at IS NULL
+      AND latest.state <> 'cancelled'
+      AND (path.max_sequence IS NULL OR EXISTS (
+          SELECT 1 FROM conversation_messages AS lineage_message
+          WHERE lineage_message.turn_id = latest.id
+            AND lineage_message.conversation_id = latest.conversation_id
+            AND lineage_message.sequence <= path.max_sequence
+          UNION ALL
+          SELECT 1 FROM conversation_activities AS lineage_activity
+          WHERE lineage_activity.turn_id = latest.id
+            AND lineage_activity.conversation_id = latest.conversation_id
+            AND lineage_activity.sequence <= path.max_sequence
+      ))
+    ORDER BY latest.requested_at DESC, latest.rowid DESC
+    LIMIT 1
+)
+WHERE conversation_turns.state = 'failed'
+`
+
+type ListFailedLatestTurnsRow struct {
+	SessionID    string
+	ErrorMessage string
+}
+
+// Sessions in the batch whose latest Chat turn failed, with the provider's
+// error. The conversation is the one SelectConversationBySession picks, and the
+// latest turn is SelectLatestConversationTurn's: on the active branch lineage,
+// not rolled back or promoted. A withdrawn queued turn never counts, so any
+// newer real turn (completed, working, queued) clears the failure.
+func (q *Queries) ListFailedLatestTurns(ctx context.Context, jsonEach interface{}) ([]ListFailedLatestTurnsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listFailedLatestTurns, jsonEach)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListFailedLatestTurnsRow{}
+	for rows.Next() {
+		var i ListFailedLatestTurnsRow
+		if err := rows.Scan(&i.SessionID, &i.ErrorMessage); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listInterruptedSessions = `-- name: ListInterruptedSessions :many
 WITH wanted_session AS (
     SELECT CAST(j.value AS TEXT) AS session_id
@@ -2495,6 +2585,43 @@ func (q *Queries) ResolveConversationApproval(ctx context.Context, arg ResolveCo
 		arg.RequestID,
 	)
 	return err
+}
+
+const selectAssistantMessageTextsForTurn = `-- name: SelectAssistantMessageTextsForTurn :many
+SELECT text FROM conversation_messages
+WHERE turn_id = ?1
+  AND role = 'assistant'
+  AND text != ''
+ORDER BY sequence DESC
+LIMIT 10
+`
+
+// The texts of a turn's assistant messages, newest first, used as a fallback
+// failure detail when the turn's error_message is empty (e.g. the reviewer
+// settled as completed without submitting a review). Newer messages can be
+// blank or whitespace-only, so the caller picks the first one that is still
+// usable after sanitizing and folding.
+func (q *Queries) SelectAssistantMessageTextsForTurn(ctx context.Context, turnID sql.NullString) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, selectAssistantMessageTextsForTurn, turnID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var text string
+		if err := rows.Scan(&text); err != nil {
+			return nil, err
+		}
+		items = append(items, text)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const selectAutoResumeConversationTurns = `-- name: SelectAutoResumeConversationTurns :many

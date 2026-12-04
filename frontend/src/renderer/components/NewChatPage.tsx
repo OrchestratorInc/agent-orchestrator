@@ -42,7 +42,7 @@ import { ProjectIcon } from "./ProjectIcon";
 import { SessionTabsTopbar } from "./PageTopbar";
 import { useTaskLaunch, type LaunchReplay } from "./TaskComposer";
 import { agentAccountChoiceOption, agentAccountUsable, oneRowPerLogin, useAgentAccounts } from "../hooks/useAgentAccounts";
-import type { AccountChoice } from "./chat/AgentSwitchPicker";
+import { switchEffort, type AccountChoice } from "./chat/AgentSwitchPicker";
 import { accountLetters } from "../lib/account-identity";
 import { Button } from "./ui/button";
 import { cn } from "../lib/utils";
@@ -579,7 +579,7 @@ export function NewChatPage({ projectId, hostId, report }: { projectId: string; 
 								agents: task.agentChoices,
 								disabled: task.agent.disabled,
 								onPendingChange: (next) => {
-									if (next) task.switchAgent(next.harness, { model: next.model, effort: next.effort ?? next.shownEffort });
+									if (next) task.switchAgent(next.harness, { model: next.model, effort: switchEffort(next) });
 								},
 								account: accountChoice,
 								...(offersUltracode ? { ultracode: { on: ultracodeOn, onChange: setUltracodeOn } } : {}),
