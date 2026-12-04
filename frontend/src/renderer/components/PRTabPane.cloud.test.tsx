@@ -251,6 +251,40 @@ describe("a Cloud PR's view", () => {
 		expect(pane.getAllByTestId("pr-tab-side-loading").length).toBeGreaterThan(0);
 	});
 
+	describe("before the control plane's summary arrives", () => {
+		// No summary in the cache, and its read never answers: the session's own facts stand in.
+		const renderFromFacts = (facts: Partial<NonNullable<WorkspaceSession["prs"]>[number]>) => {
+			const session = cloudSession();
+			session.prs = [{ ...session.prs![0]!, ...facts }];
+			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			render(
+				<QueryClientProvider client={client}>
+					<TooltipProvider>
+						<PRTabPane session={session} url={PR_URL} variant="sidebar" />
+					</TooltipProvider>
+				</QueryClientProvider>,
+			);
+			return within(screen.getByTestId("pr-tab-pane"));
+		};
+
+		it("keeps reviewers and checks loading instead of saying there are none", () => {
+			const pane = renderFromFacts({ ci: "passing" });
+			expect(cloudMock.listSessionPullRequests).toHaveBeenCalled();
+			expect(pane.queryByText("No reviewers")).not.toBeInTheDocument();
+			expect(pane.queryByText("No checks reported")).not.toBeInTheDocument();
+			expect(pane.queryByText("Checks passing")).not.toBeInTheDocument();
+			// One skeleton for Reviewers, one for Checks.
+			expect(pane.getAllByTestId("pr-tab-side-loading")).toHaveLength(2);
+		});
+
+		it("names the failing checks the session's facts know, without a passed count", () => {
+			const pane = renderFromFacts({ ci: "failing", failingChecks: [{ name: "unit", status: "failed", conclusion: "failure" }] });
+			expect(within(pane.getByRole("list", { name: "Checks" })).getByText("unit")).toBeInTheDocument();
+			expect(pane.queryByRole("img", { name: /passed/ })).not.toBeInTheDocument();
+			expect(pane.queryByText("No checks reported")).not.toBeInTheDocument();
+		});
+	});
+
 	describe("its action button, by who may merge it", () => {
 		it("merges through the control plane where AO can merge it, with Merge on GitHub in its menu", async () => {
 			const pane = renderCloudPR(cloudPR());

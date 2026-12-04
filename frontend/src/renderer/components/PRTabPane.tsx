@@ -125,12 +125,19 @@ const SideEmpty = ({ children }: { children: string }) => <span className="min-h
 const SideLoading = () => <Skeleton aria-hidden="true" className="my-1 h-4 w-32 max-w-full" data-testid="pr-tab-side-loading" />;
 
 /**
+ * Whether a Cloud PR row is the control plane's read, not the session's own
+ * facts standing in until that read lands (or while it fails): only the read
+ * says checksListed, either way.
+ */
+const cloudPRRead = (pr: SessionPRSummary) => pr.checksListed !== undefined;
+
+/**
  * A Cloud PR's checks for the side column. A control plane that lists every
- * check gives the whole list; an older one only the failing checks, so the
- * list is partial and has no passed count.
+ * check gives the whole list. An older one, or the session's facts before the
+ * read, name only the failing checks: that list is partial and has no passed count.
  */
 function cloudCheckList(pr: SessionPRSummary): { checks: SessionPRSummary["ci"]["checks"]; complete: boolean } {
-	if (pr.checksListed !== false) return { checks: pr.ci.checks ?? [], complete: true };
+	if (pr.checksListed === true) return { checks: pr.ci.checks ?? [], complete: true };
 	return { checks: pr.ci.failingChecks.map(({ name, status, url }) => (url ? { name, status, url } : { name, status })), complete: false };
 }
 
@@ -144,8 +151,9 @@ function CloudChecksEmpty({ pr }: { pr: SessionPRSummary }) {
 	if ((pr.mergeability.reasons ?? []).includes("github_checks_unavailable")) {
 		return <span className={sideRowClass} title={t("pr.merge.checksUnavailableDetail")}><CircleAlert aria-hidden="true" className={cn(markClass, "text-warning")} />{t("pr.card.checksUnavailable")}</span>;
 	}
-	if (pr.ci.state === "unknown") return <SideLoading />;
-	if (pr.checksListed !== false) return <SideEmpty>{t("pr.tab.noChecks")}</SideEmpty>;
+	// Not read from the control plane yet: the session's facts don't list checks.
+	if (pr.ci.state === "unknown" || !cloudPRRead(pr)) return <SideLoading />;
+	if (pr.checksListed === true) return <SideEmpty>{t("pr.tab.noChecks")}</SideEmpty>;
 	const state: Record<Exclude<SessionPRSummary["ci"]["state"], "unknown">, { glyph: PRCheckState; label: "pr.card.checksPassing" | "pr.card.checksPending" | "pr.card.checksFailing" }> = {
 		passing: { glyph: "passed", label: "pr.card.checksPassing" },
 		pending: { glyph: "running", label: "pr.card.checksPending" },
@@ -168,8 +176,9 @@ function PRTabSide({ detailsFailed, hostId, pr, session, sidebar = false }: { de
 	const { t } = useTranslation();
 	const stack = usePRStack(pr, hostId, !session.cloud).data;
 	const stackSection = usePRStackSection(pr, session, stack);
-	// A Cloud PR's reviews and checks come with its summary: read once it is listed.
-	const loaded = Boolean(pr.detailsObservedAt) || Boolean(session.cloud);
+	// A Cloud PR's reviews and checks come with the control plane's summary:
+	// loaded once that read lands, not while the session's facts stand in.
+	const loaded = session.cloud ? cloudPRRead(pr) : Boolean(pr.detailsObservedAt);
 	const reviewers = prReviewers(pr);
 	const cloudChecks = session.cloud ? cloudCheckList(pr) : undefined;
 	const checks = sortedChecks(cloudChecks?.checks ?? pr.ci.checks ?? []);
