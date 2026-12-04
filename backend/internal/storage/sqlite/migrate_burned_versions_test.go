@@ -317,7 +317,8 @@ var shippedMigrations = map[int64]string{
 	20261130152106924: "20261130152106924_bots.sql",
 	20261201214435151: "20261201214435151_add_query_and_fk_indexes.sql",
 	20261202150000000: "20261202150000000_agent_accounts_agy.sql",
-	20261203003411701: "20261203003411701_automation_run_manual.sql",
+	20261203143023430: "20261203143023430_drop_session_provision_error_id.sql",
+	20261204103338141: "20261204103338141_automation_run_manual.sql",
 }
 
 // burnedVersion reports version numbers that must never be (re)used: they
@@ -355,7 +356,10 @@ func burnedVersion(v int64) bool {
 		// 20261101115405806 was the turn lineage indexes' draft number, and
 		// 20261126084920915 its number before main's 20261126154409684 landed
 		// below it.
-		v == 20261101115405806 || v == 20261126084920915
+		v == 20261101115405806 || v == 20261126084920915 ||
+		// 20261203003411701 was the automation Run now column's number before
+		// main's 20261203143023430 landed above it.
+		v == 20261203003411701
 }
 
 // TestMigrationVersionLedger enforces the append-only migration ledger: every

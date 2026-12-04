@@ -232,6 +232,7 @@
 	--duration-moderate: 200ms; /* entries: toasts, rows, accordions */
 	--duration-slow: 250ms; /* larger entries and fades, docks */
 	--duration-panel: 280ms; /* sidebar and shell layout settling */
+	--duration-shell: 200ms; /* Interface v2 sidebars' spring (SHELL_SPRING) and the chrome following it */
 
 	/* State opacity */
 	--opacity-control-disabled: 0.35;
