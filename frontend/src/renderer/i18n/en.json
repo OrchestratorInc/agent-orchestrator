@@ -6460,5 +6460,13 @@
 	"files.closeDirtyBody": "{{path}} has unsaved changes.",
 	"files.discardChanges": "Discard",
 	"files.closeDirtySaveFailed": "Could not save. Your changes are still open. Retry Save, or cancel to return to the file.",
-	"files.saveUnavailable": "The file's editor is not ready to save. Cancel to return to the file."
+	"files.saveUnavailable": "The file's editor is not ready to save. Cancel to return to the file.",
+	"files.leaveDirtyTitle": "Save changes before leaving?",
+	"files.quitDirtyTitle": "Save changes before quitting?",
+	"files.dirtyBodyMany_one": "{{count}} file has unsaved changes.",
+	"files.dirtyBodyMany_other": "{{count}} files have unsaved changes.",
+	"files.saveAll": "Save all",
+	"files.unsavedNativeTitle": "Unsaved file changes",
+	"files.unsavedNativeMessage": "Some edited files have changes that are not saved yet.",
+	"files.unsavedNativeDetail": "Leaving now discards the unsaved changes in your edited Cloud files. Stay to save them first."
 }

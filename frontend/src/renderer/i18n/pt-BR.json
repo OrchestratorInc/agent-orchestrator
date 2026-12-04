@@ -6679,5 +6679,13 @@
 	"files.closeDirtyBody": "{{path}} tem alterações não salvas.",
 	"files.discardChanges": "Descartar",
 	"files.closeDirtySaveFailed": "Não foi possível salvar. As alterações continuam abertas. Tente salvar novamente ou cancele para voltar ao arquivo.",
-	"files.saveUnavailable": "O editor do arquivo ainda não está pronto para salvar. Cancele para voltar ao arquivo."
+	"files.saveUnavailable": "O editor do arquivo ainda não está pronto para salvar. Cancele para voltar ao arquivo.",
+	"files.leaveDirtyTitle": "Salvar as alterações antes de sair?",
+	"files.quitDirtyTitle": "Salvar as alterações antes de encerrar?",
+	"files.dirtyBodyMany_one": "{{count}} arquivo tem alterações não salvas.",
+	"files.dirtyBodyMany_other": "{{count}} arquivos têm alterações não salvas.",
+	"files.saveAll": "Salvar tudo",
+	"files.unsavedNativeTitle": "Alterações de arquivo não salvas",
+	"files.unsavedNativeMessage": "Alguns arquivos editados têm alterações que ainda não foram salvas.",
+	"files.unsavedNativeDetail": "Se você sair agora, as alterações não salvas dos seus arquivos do Cloud editados serão descartadas. Fique para salvá-las primeiro."
 }

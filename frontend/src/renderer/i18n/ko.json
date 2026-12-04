@@ -6480,5 +6480,13 @@
 	"files.closeDirtyBody": "{{path}}에 저장하지 않은 변경 사항이 있습니다.",
 	"files.discardChanges": "버리기",
 	"files.closeDirtySaveFailed": "저장할 수 없습니다. 변경 사항은 열린 상태로 유지됩니다. 다시 저장하거나 취소하여 파일로 돌아가세요.",
-	"files.saveUnavailable": "파일 편집기가 아직 저장할 준비가 되지 않았습니다. 취소하여 파일로 돌아가세요."
+	"files.saveUnavailable": "파일 편집기가 아직 저장할 준비가 되지 않았습니다. 취소하여 파일로 돌아가세요.",
+	"files.leaveDirtyTitle": "나가기 전에 변경 사항을 저장할까요?",
+	"files.quitDirtyTitle": "종료하기 전에 변경 사항을 저장할까요?",
+	"files.dirtyBodyMany_one": "파일 {{count}}개에 저장하지 않은 변경 사항이 있습니다.",
+	"files.dirtyBodyMany_other": "파일 {{count}}개에 저장하지 않은 변경 사항이 있습니다.",
+	"files.saveAll": "모두 저장",
+	"files.unsavedNativeTitle": "저장하지 않은 파일 변경 사항",
+	"files.unsavedNativeMessage": "편집한 파일 중 일부에 아직 저장하지 않은 변경 사항이 있습니다.",
+	"files.unsavedNativeDetail": "지금 나가면 편집한 Cloud 파일의 저장하지 않은 변경 사항이 삭제됩니다. 먼저 저장하려면 머무르세요."
 }

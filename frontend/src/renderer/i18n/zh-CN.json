@@ -6462,5 +6462,13 @@
 	"files.closeDirtyBody": "{{path}} 有未保存的更改。",
 	"files.discardChanges": "放弃",
 	"files.closeDirtySaveFailed": "无法保存。更改仍保持打开。请重试保存，或取消以返回文件。",
-	"files.saveUnavailable": "文件编辑器尚未准备好保存。请取消以返回文件。"
+	"files.saveUnavailable": "文件编辑器尚未准备好保存。请取消以返回文件。",
+	"files.leaveDirtyTitle": "离开前保存更改吗？",
+	"files.quitDirtyTitle": "退出前保存更改吗？",
+	"files.dirtyBodyMany_one": "{{count}} 个文件有未保存的更改。",
+	"files.dirtyBodyMany_other": "{{count}} 个文件有未保存的更改。",
+	"files.saveAll": "全部保存",
+	"files.unsavedNativeTitle": "未保存的文件更改",
+	"files.unsavedNativeMessage": "部分已编辑的文件有尚未保存的更改。",
+	"files.unsavedNativeDetail": "现在离开会丢弃已编辑 Cloud 文件中未保存的更改。请留下先保存。"
 }

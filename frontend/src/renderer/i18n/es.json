@@ -6679,5 +6679,13 @@
 	"files.closeDirtyBody": "{{path}} tiene cambios sin guardar.",
 	"files.discardChanges": "Descartar",
 	"files.closeDirtySaveFailed": "No se pudo guardar. Los cambios siguen abiertos. Intenta guardar de nuevo o cancela para volver al archivo.",
-	"files.saveUnavailable": "El editor del archivo aún no está listo para guardar. Cancela para volver al archivo."
+	"files.saveUnavailable": "El editor del archivo aún no está listo para guardar. Cancela para volver al archivo.",
+	"files.leaveDirtyTitle": "¿Guardar los cambios antes de salir?",
+	"files.quitDirtyTitle": "¿Guardar los cambios antes de cerrar la app?",
+	"files.dirtyBodyMany_one": "{{count}} archivo tiene cambios sin guardar.",
+	"files.dirtyBodyMany_other": "{{count}} archivos tienen cambios sin guardar.",
+	"files.saveAll": "Guardar todo",
+	"files.unsavedNativeTitle": "Cambios de archivo sin guardar",
+	"files.unsavedNativeMessage": "Algunos archivos editados tienen cambios que aún no se han guardado.",
+	"files.unsavedNativeDetail": "Si sales ahora, se descartarán los cambios sin guardar de tus archivos de Cloud editados. Quédate para guardarlos primero."
 }

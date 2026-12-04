@@ -32,6 +32,7 @@ import { CloudCpError } from "../lib/cloud-cp/errors";
 import { useFileAttachments, type FileAttachment } from "../hooks/useFileAttachments";
 import { forgetSharedSessions, rememberSharedSessions } from "../lib/shared-session-memory";
 import { useMainViewVisible } from "../lib/main-view-visibility";
+import { unsavedFileQuitGuard } from "../lib/unsaved-file-guard";
 
 const navigateMock = vi.hoisted(() => vi.fn());
 const annotationOpen = vi.hoisted(() => ({ current: undefined as import("../../shared/chat-file-reference").OpenFileAnnotation | undefined }));
@@ -114,7 +115,9 @@ async function chooseSessionAction(name: string) {
 	const user = userEvent.setup();
 	await user.click(await screen.findByRole("button", { name }));
 }
+type BlockerLocations = { current: { pathname: string }; next: { pathname: string } };
 const routeBlockerState = vi.hoisted(() => ({
+	/** The unsafe chat draft blocker. */
 	options: undefined as
 		| {
 				disabled: boolean;
@@ -122,12 +125,21 @@ const routeBlockerState = vi.hoisted(() => ({
 				shouldBlockFn: () => boolean | Promise<boolean>;
 			}
 		| undefined,
+	/** The edited Cloud files blocker, told apart by its unload check being read late. */
+	files: undefined as
+		| {
+				disabled: boolean;
+				enableBeforeUnload: () => boolean;
+				shouldBlockFn: (locations: BlockerLocations) => boolean | Promise<boolean>;
+			}
+		| undefined,
 }));
 
 vi.mock("@tanstack/react-router", () => ({
 	useNavigate: () => navigateMock,
-	useBlocker: (options: NonNullable<typeof routeBlockerState.options>) => {
-		routeBlockerState.options = options;
+	useBlocker: (options: { disabled: boolean; enableBeforeUnload: boolean | (() => boolean); shouldBlockFn: (locations: BlockerLocations) => boolean | Promise<boolean> }) => {
+		if (typeof options.enableBeforeUnload === "function") routeBlockerState.files = options as NonNullable<typeof routeBlockerState.files>;
+		else routeBlockerState.options = options as NonNullable<typeof routeBlockerState.options>;
 	},
 }));
 
@@ -1109,6 +1121,7 @@ describe("SessionView", () => {
 			setChatDraftBoundary(sessionId, "inline-edit", undefined);
 		}
 		routeBlockerState.options = undefined;
+		routeBlockerState.files = undefined;
 		inspectorVisibilityRenders.length = 0;
 		chatSurfaceRenders.length = 0;
 		artifactFeedbackConsumes.length = 0;
@@ -6994,6 +7007,95 @@ describe("SessionView", () => {
 		expect(await screen.findByRole("alert")).toHaveTextContent("Could not save.");
 		expect(screen.getByTestId("cloud-file-workspace")).toBeInTheDocument();
 		fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+	});
+
+	const editCloudFile = () => {
+		workerSession("sess-1").cloud = { orgId: "cloud-org", sandboxProvider: "docker" };
+		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		const view = render(<SessionView sessionId="sess-1" />);
+		fireEvent.click(screen.getByRole("button", { name: "open files" }));
+		fireEvent.click(screen.getByRole("button", { name: "open cloud file" }));
+		fireEvent.click(screen.getByRole("button", { name: "edit cloud file" }));
+		return view;
+	};
+	const leaving = { current: { pathname: "/sessions/sess-1" }, next: { pathname: "/sessions/sess-2" } };
+
+	it.each([["Cancel", true], ["Discard", false], ["Save", false]] as const)("asks before leaving a session with an edited Cloud file: %s blocks=%s", async (action, blocks) => {
+		cloudFileSave.mockClear();
+		cloudFileSave.mockResolvedValue(true);
+		editCloudFile();
+		expect(routeBlockerState.files).toMatchObject({ disabled: false });
+		expect(routeBlockerState.files!.enableBeforeUnload()).toBe(true);
+		let blocked!: Promise<boolean>;
+		act(() => { blocked = Promise.resolve(routeBlockerState.files!.shouldBlockFn(leaving)); });
+		expect(await screen.findByRole("dialog", { name: "Save changes before leaving?" })).toHaveTextContent("src/cloud.ts has unsaved changes.");
+		fireEvent.click(screen.getByRole("button", { name: action }));
+		await expect(blocked).resolves.toBe(blocks);
+		expect(cloudFileSave).toHaveBeenCalledTimes(action === "Save" ? 1 : 0);
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+	});
+
+	it("keeps the session when saving before leaving fails", async () => {
+		cloudFileSave.mockResolvedValueOnce({ summary: "Could not save. The file changed.", retryable: false });
+		editCloudFile();
+		let blocked!: Promise<boolean>;
+		act(() => { blocked = Promise.resolve(routeBlockerState.files!.shouldBlockFn(leaving)); });
+		fireEvent.click(await screen.findByRole("button", { name: "Save" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("Could not save.");
+		fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+		await expect(blocked).resolves.toBe(true);
+		expect(screen.getByTestId("cloud-file-workspace")).toBeInTheDocument();
+	});
+
+	it("does not ask for navigation that stays on the session, or with no edits", async () => {
+		workerSession("sess-1").cloud = { orgId: "cloud-org", sandboxProvider: "docker" };
+		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		render(<SessionView sessionId="sess-1" />);
+		expect(routeBlockerState.files).toMatchObject({ disabled: true });
+		expect(routeBlockerState.files!.enableBeforeUnload()).toBe(false);
+		fireEvent.click(screen.getByRole("button", { name: "open files" }));
+		fireEvent.click(screen.getByRole("button", { name: "open cloud file" }));
+		fireEvent.click(screen.getByRole("button", { name: "edit cloud file" }));
+		await expect(Promise.resolve(routeBlockerState.files!.shouldBlockFn({ current: leaving.current, next: leaving.current }))).resolves.toBe(false);
+		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+	});
+
+	it("tells the main process about edited Cloud files, so quitting or closing the window asks", async () => {
+		const publishRisk = vi.spyOn(window.ao!.app, "setChatDraftRisk");
+		editCloudFile();
+		await waitFor(() => expect(publishRisk).toHaveBeenLastCalledWith(["unsaved-files"], expect.objectContaining({
+			title: "Unsaved file changes",
+			detail: expect.stringContaining("Stay to save them first"),
+		})));
+		publishRisk.mockRestore();
+	});
+
+	it.each([["Discard", true], ["Cancel", false]] as const)("offers Save, Discard or Cancel on ⌘Q with an edited Cloud file: %s quits=%s", async (action, quits) => {
+		const publishRisk = vi.spyOn(window.ao!.app, "setChatDraftRisk");
+		editCloudFile();
+		const guard = unsavedFileQuitGuard();
+		expect(guard).not.toBeNull();
+		let quit!: Promise<boolean>;
+		act(() => { quit = guard!(); });
+		expect(await screen.findByRole("dialog", { name: "Save changes before quitting?" })).toBeInTheDocument();
+		publishRisk.mockClear();
+		fireEvent.click(screen.getByRole("button", { name: action }));
+		await expect(quit).resolves.toBe(quits);
+		// A discarded file must not make the main process ask a second time.
+		if (quits) {
+			expect(publishRisk).toHaveBeenCalledWith([], expect.anything());
+			expect(routeBlockerState.files!.enableBeforeUnload()).toBe(false);
+		} else {
+			expect(screen.getByTestId("cloud-file-workspace")).toBeInTheDocument();
+		}
+		publishRisk.mockRestore();
+	});
+
+	it("drops the ⌘Q guard once the edits are gone", async () => {
+		const view = editCloudFile();
+		expect(unsavedFileQuitGuard()).not.toBeNull();
+		view.unmount();
+		expect(unsavedFileQuitGuard()).toBeNull();
 	});
 
 	it("keeps each open Cloud file's view mounted behind the others, as local file tabs do", () => {

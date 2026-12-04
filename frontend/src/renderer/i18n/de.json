@@ -6480,5 +6480,13 @@
 	"files.closeDirtyBody": "{{path}} hat ungespeicherte Änderungen.",
 	"files.discardChanges": "Verwerfen",
 	"files.closeDirtySaveFailed": "Speichern fehlgeschlagen. Ihre Änderungen bleiben geöffnet. Erneut speichern oder zum Zurückkehren abbrechen.",
-	"files.saveUnavailable": "Der Dateieditor ist noch nicht zum Speichern bereit. Brechen Sie ab, um zur Datei zurückzukehren."
+	"files.saveUnavailable": "Der Dateieditor ist noch nicht zum Speichern bereit. Brechen Sie ab, um zur Datei zurückzukehren.",
+	"files.leaveDirtyTitle": "Änderungen vor dem Verlassen speichern?",
+	"files.quitDirtyTitle": "Änderungen vor dem Beenden speichern?",
+	"files.dirtyBodyMany_one": "{{count}} Datei hat ungespeicherte Änderungen.",
+	"files.dirtyBodyMany_other": "{{count}} Dateien haben ungespeicherte Änderungen.",
+	"files.saveAll": "Alle speichern",
+	"files.unsavedNativeTitle": "Ungespeicherte Dateiänderungen",
+	"files.unsavedNativeMessage": "Einige bearbeitete Dateien haben noch nicht gespeicherte Änderungen.",
+	"files.unsavedNativeDetail": "Wenn du jetzt gehst, werden die ungespeicherten Änderungen in deinen bearbeiteten Cloud-Dateien verworfen. Bleib, um sie zuerst zu speichern."
 }

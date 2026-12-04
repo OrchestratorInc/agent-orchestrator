@@ -6480,5 +6480,13 @@
 	"files.closeDirtyBody": "{{path}} に未保存の変更があります。",
 	"files.discardChanges": "破棄",
 	"files.closeDirtySaveFailed": "保存できませんでした。変更は開いたままです。保存を再試行するか、キャンセルしてファイルに戻ってください。",
-	"files.saveUnavailable": "ファイルのエディターはまだ保存できません。キャンセルしてファイルに戻ってください。"
+	"files.saveUnavailable": "ファイルのエディターはまだ保存できません。キャンセルしてファイルに戻ってください。",
+	"files.leaveDirtyTitle": "移動する前に変更を保存しますか？",
+	"files.quitDirtyTitle": "終了する前に変更を保存しますか？",
+	"files.dirtyBodyMany_one": "{{count}} 個のファイルに未保存の変更があります。",
+	"files.dirtyBodyMany_other": "{{count}} 個のファイルに未保存の変更があります。",
+	"files.saveAll": "すべて保存",
+	"files.unsavedNativeTitle": "未保存のファイル変更",
+	"files.unsavedNativeMessage": "編集したファイルの一部に、まだ保存されていない変更があります。",
+	"files.unsavedNativeDetail": "今移動すると、編集した Cloud ファイルの未保存の変更は破棄されます。先に保存するには、このまま留まってください。"
 }

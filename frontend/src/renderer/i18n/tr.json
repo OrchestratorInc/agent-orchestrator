@@ -6460,5 +6460,13 @@
 	"files.closeDirtyBody": "{{path}} kaydedilmemiş değişiklikler içeriyor.",
 	"files.discardChanges": "Vazgeç",
 	"files.closeDirtySaveFailed": "Kaydedilemedi. Değişiklikler açık kalıyor. Kaydetmeyi yeniden deneyin veya dosyaya dönmek için iptal edin.",
-	"files.saveUnavailable": "Dosya düzenleyicisi henüz kaydetmeye hazır değil. Dosyaya dönmek için iptal edin."
+	"files.saveUnavailable": "Dosya düzenleyicisi henüz kaydetmeye hazır değil. Dosyaya dönmek için iptal edin.",
+	"files.leaveDirtyTitle": "Ayrılmadan önce değişiklikler kaydedilsin mi?",
+	"files.quitDirtyTitle": "Çıkmadan önce değişiklikler kaydedilsin mi?",
+	"files.dirtyBodyMany_one": "{{count}} dosyada kaydedilmemiş değişiklik var.",
+	"files.dirtyBodyMany_other": "{{count}} dosyada kaydedilmemiş değişiklik var.",
+	"files.saveAll": "Tümünü kaydet",
+	"files.unsavedNativeTitle": "Kaydedilmemiş dosya değişiklikleri",
+	"files.unsavedNativeMessage": "Düzenlenen bazı dosyalarda henüz kaydedilmemiş değişiklikler var.",
+	"files.unsavedNativeDetail": "Şimdi ayrılırsan düzenlediğin Cloud dosyalarındaki kaydedilmemiş değişiklikler silinir. Önce kaydetmek için kal."
 }
