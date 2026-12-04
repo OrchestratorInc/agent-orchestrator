@@ -8676,6 +8676,48 @@ describe("browser view host REPL runner (action: run)", () => {
 		expect(events).toEqual(["s1-start-1", "s2-run", "s1-end-1", "s1-start-2"]);
 	});
 
+	it("keeps the session lock active when the sole queued waiter is canceled before a later caller arrives", async () => {
+		const { createSessionRunSerializer } = await import("./browser-host/repl-sessions");
+		const serialize = createSessionRunSerializer();
+		const events: string[] = [];
+		let releaseFirst!: () => void;
+		let firstDone!: Promise<string>;
+		const firstStarted = new Promise<void>((resolve) => {
+			firstDone = serialize("s-sole", undefined, async () => {
+				events.push("run1-start");
+				resolve();
+				await new Promise<void>((r) => {
+					releaseFirst = r;
+				});
+				events.push("run1-end");
+				return "run1";
+			});
+		});
+		await firstStarted;
+
+		// Queue a sole waiter and cancel it while Run 1 is still active (no Run 3 queued yet).
+		const soleAbort = new AbortController();
+		const soleWaiter = serialize("s-sole", soleAbort.signal, async () => {
+			events.push("run2-should-not-run");
+			return "never";
+		});
+		soleAbort.abort();
+		await expect(soleWaiter).rejects.toMatchObject({ code: "BROWSER_COMMAND_CANCELED" });
+
+		// A later Run 3 arriving while Run 1 is still running MUST wait for Run 1 to finish.
+		const thirdRun = serialize("s-sole", undefined, async () => {
+			events.push("run3-start");
+			return "run3";
+		});
+		await new Promise((r) => setTimeout(r, 20));
+		expect(events).toEqual(["run1-start"]);
+
+		releaseFirst();
+		expect(await firstDone).toBe("run1");
+		expect(await thirdRun).toBe("run3");
+		expect(events).toEqual(["run1-start", "run1-end", "run3-start"]);
+	});
+
 	it("prevents activeRun overlap across a browser.sock disconnect and fast reconnect while Run 1 unwinds", async () => {
 		const net = await import("node:net");
 		const { connectBrowserRuntime } = await import("./browser-runtime-link");

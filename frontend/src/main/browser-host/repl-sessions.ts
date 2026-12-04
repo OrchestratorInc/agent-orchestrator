@@ -700,9 +700,13 @@ export function createSessionRunSerializer() {
     const mine = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const tail = (prev ? prev.catch(() => undefined) : Promise.resolve()).then(
-      () => mine,
-    );
+    const tail = (prev ? prev.catch(() => undefined) : Promise.resolve())
+      .then(() => mine)
+      .finally(() => {
+        if (runLocks.get(sessionId) === tail) {
+          runLocks.delete(sessionId);
+        }
+      });
     runLocks.set(sessionId, tail);
 
     if (prev) {
@@ -710,9 +714,6 @@ export function createSessionRunSerializer() {
         await awaitWithSignal(prev.catch(() => undefined), signal);
       } catch (error) {
         release();
-        if (runLocks.get(sessionId) === tail) {
-          runLocks.delete(sessionId);
-        }
         throw error;
       }
     }
@@ -722,9 +723,6 @@ export function createSessionRunSerializer() {
       return await fn();
     } finally {
       release();
-      if (runLocks.get(sessionId) === tail) {
-        runLocks.delete(sessionId);
-      }
     }
   };
 }
