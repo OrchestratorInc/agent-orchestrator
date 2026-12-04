@@ -1,7 +1,7 @@
 ---
 name: using-ao
-description: "Use the Orchestrator `ao` CLI to manage workers, sessions, projects, Cues, messages, browser previews, and daemon control. Also covers first-time setup and importing existing agent sessions."
-trigger: "Using the `ao` CLI, setting up Orchestrator for a user, importing existing agent sessions, or managing Orchestrator sessions, projects, Cues, messages, and browser previews."
+description: "Use the Orchestrator `ao` CLI to manage workers, sessions, projects, messages, browser previews, and daemon control. Also covers first-time setup and importing existing agent sessions."
+trigger: "Using the `ao` CLI, setting up Orchestrator for a user, importing existing agent sessions, or managing Orchestrator sessions, projects, messages, and browser previews."
 ---
 
 # Orchestrator CLI Catalog
@@ -20,7 +20,6 @@ trigger: "Using the `ao` CLI, setting up Orchestrator for a user, importing exis
 | `pr` | Merge a PR or resolve its review threads | Completing a reviewed change | `ao pr merge` / `ao pr resolve-comments` |
 | `project` | Register, inspect, configure, or remove projects | Setting up or managing repos Orchestrator knows about | [commands/project.md](commands/project.md) |
 | `automation` | Manage durable recurring session automations | Creating, editing, disabling, deleting, and inspecting scheduled runs | [commands/automation.md](commands/automation.md) |
-| `cue` | Create or list reusable project Cues | Saving a repetitive command or agent task at the user's request | [commands/cue.md](commands/cue.md) |
 | `connector` | Add an MCP server once for every agent session, sign in, test, import | The user asks to add, check or remove a connector, or a connector tool answers that it needs sign-in | [commands/connector.md](commands/connector.md) |
 | `whoami`, `actions`, `call` | Show who the daemon takes you to be and your grant, list the action catalog, and run one catalog action | Checking what you may do, or running an action that has no command of its own | [commands/access.md](commands/access.md) |
 | `token` | Make and revoke tokens that hold an agent outside the app to a grant | Only when the user asks for a token for another agent or bot | [commands/access.md](commands/access.md) |
@@ -62,8 +61,7 @@ trigger: "Using the `ao` CLI, setting up Orchestrator for a user, importing exis
   link `ao://sessions/{project-id}/{session-id}`. Read
   [commands/session.md](commands/session.md) for identity, encoding, and safety
   rules before constructing one.
-- When the user asks to save a repeatable task as a Cue, use `ao cue list --json` to check existing definitions, then `ao cue create`. An agent Cue stores a reusable instruction; a command Cue stores an exact shell command. This agent-facing command can create and read Cues, but cannot edit or delete them. Direct the user to project settings for changes to existing Cues.
-- When the user asks to bring a repository's Conductor settings (scripts, run actions, environment variables, prompt) into Orchestrator, read [commands/conductor.md](commands/conductor.md) first.
+- When the user asks to bring a repository's Conductor settings (scripts, environment variables, prompt) into Orchestrator, read [commands/conductor.md](commands/conductor.md) first.
 - `--agent` is an alias for `--harness` on `ao spawn`.
 - Every command accepts `-h / --help` for the full flag list.
 - For frontend launch or preview selection, read

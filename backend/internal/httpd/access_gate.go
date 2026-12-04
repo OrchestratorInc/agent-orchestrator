@@ -31,7 +31,6 @@ var grantOpenRoutes = map[string]bool{
 	"GET /api/v1/access/whoami":                true,
 	"GET /api/v1/access/actions":               true,
 	"GET /api/v1/access/actions/{actionId}":    true,
-	"GET /api/v1/connectors/availability":      true,
 }
 
 func routePath(r *http.Request) string {

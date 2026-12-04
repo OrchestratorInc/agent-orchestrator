@@ -2,7 +2,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { conversationModelsQueryKey, conversationQueryKey } from "../hooks/useConversation";
 import { sessionWorkspaceFilesQueryKey, type WorkspaceFilesResponse } from "../hooks/useSessionWorkspaceFiles";
 import { resetPRTabs, usePRTabs } from "../lib/pr-tabs";
 import { sessionScmSummaryQueryKey, type SessionPRSummary } from "../hooks/useSessionScmSummary";
@@ -118,7 +117,7 @@ beforeEach(() => {
 });
 
 describe("SessionQuickDetailsPanel", () => {
-	it("shows project, diff stats, separate status & agent/model rows, PR, artifact previews, and quick links without Browser", () => {
+	it("shows project, diff stats, PR, artifact previews, and quick links without Browser or an agent/model row", () => {
 		const session = makeSession();
 		const queryClient = makeQueryClient();
 		const filesData: WorkspaceFilesResponse = {
@@ -134,11 +133,6 @@ describe("SessionQuickDetailsPanel", () => {
 			compareBaseRef: "origin/main",
 		};
 		queryClient.setQueryData(sessionWorkspaceFilesQueryKey(session.id), filesData);
-		queryClient.setQueryData(conversationQueryKey(session.id), {
-			pages: [{ settings: { model: "claude-opus-5-5", reasoningEffort: "medium" } }],
-			pageParams: [undefined],
-		});
-
 		renderWithProviders(
 			<SessionQuickDetailsPanel
 				onOpenInspectorView={vi.fn()}
@@ -154,10 +148,9 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(within(diffStats).getByText("+7,026")).toBeInTheDocument();
 		expect(within(diffStats).getByText("-767")).toBeInTheDocument();
 
-		// Agent/model row is rendered with human-readable model + effort, without a separate status row above it.
+		// The agent and model are on the chat's composer already; the card doesn't repeat them.
 		expect(screen.queryByTestId("quick-details-status-row")).not.toBeInTheDocument();
-		expect(screen.getByTestId("quick-details-agent-row")).toHaveTextContent("Claude Code");
-		expect(screen.getByTestId("quick-details-agent")).toHaveTextContent("Opus 5.5Medium");
+		expect(screen.queryByTestId("quick-details-agent-row")).not.toBeInTheDocument();
 		expect(screen.getByText("#42")).toBeInTheDocument();
 
 		// Artifact preview tile is rendered and Browser link is absent.
@@ -362,13 +355,64 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(titled).toHaveTextContent("Fix sidebar shortcuts");
 		// A conventional-commit prefix comes off the row; the hover keeps the whole title.
 		expect(titled).toHaveAttribute("title", "fix(sidebar): fix sidebar shortcuts #141");
-		// A long title wraps once at most.
-		expect(titled.querySelector("[data-quick-row-label]")).toHaveClass("line-clamp-2");
+		// The title keeps to one line, fading (and sliding on hover) instead of wrapping, and the checks sit on the line under it.
+		expect(titled.querySelector("[data-quick-row-label] .session-title .session-title-track")).toHaveTextContent("Fix sidebar shortcuts");
+		expect(titled.querySelector("[data-quick-row-label]")).not.toHaveClass("line-clamp-2");
+		expect(titled.querySelector('[data-quick-row-meta] [data-checks-state="failed"]')).not.toBeNull();
 		expect(within(titled).getByText("1/3 checks failing")).toHaveClass("sr-only");
 		expect(titled.querySelector('[data-checks-state="failed"]')).toHaveTextContent("1/3");
 		const untitled = rows.find((row) => row.textContent?.includes("#142"))!;
 		expect(untitled).toHaveTextContent("2/3 checks passed");
 		expect(untitled.querySelector('[data-checks-state="running"]')).not.toBeNull();
+	});
+
+	it("shows the avatars of people who reviewed or commented on a PR, not those only asked to", () => {
+		const queryClient = makeQueryClient();
+		const review = (reviewerId: string, verdict: string, submittedAt: string, isBot = false) => ({ reviewerId, verdict, submittedAt, isBot });
+		queryClient.setQueryData(sessionScmSummaryQueryKey("sess-1", undefined), {
+			prs: [
+				{
+					url: "https://github.com/org/repo/pull/141",
+					number: 141,
+					author: "me",
+					ci: { state: "passing", autoInjectCI: false, failingChecks: [], checks: [] },
+					review: { reviews: [review("alice", "approved", "2026-11-23T08:00:00Z"), review("bob", "commented", "2026-11-23T09:00:00Z"), review("me", "commented", "2026-11-23T09:30:00Z"), review("rabbit[bot]", "commented", "2026-11-23T10:00:00Z", true)] },
+					// carol hasn't answered; bob and the bot, asked again, already have.
+					requestedReviewers: [{ login: "carol" }, { login: "bob" }, { login: "rabbit[bot]" }],
+				},
+				{ url: "https://github.com/org/repo/pull/142", number: 142, author: "me", ci: { state: "passing", autoInjectCI: false, failingChecks: [], checks: [] }, review: {} },
+			] as unknown as SessionPRSummary[],
+			linkedPrs: [],
+		});
+		const fact = (number: number) => ({
+			url: `https://github.com/org/repo/pull/${number}`,
+			number,
+			state: "open" as const,
+			ci: "passing",
+			review: "none",
+			mergeability: "unknown",
+			reviewComments: false,
+			updatedAt: "2026-11-23T08:15:00Z",
+		});
+		renderWithProviders(
+			<SessionQuickDetailsPanel
+				onOpenInspectorView={vi.fn()}
+				orchestrator={false}
+				session={makeSession({ prs: [fact(141), fact(142)] })}
+				subagentsAvailable={false}
+			/>,
+			queryClient,
+		);
+		const rows = screen.getAllByTestId("quick-details-pr-row");
+		const reviewed = rows.find((row) => row.textContent?.includes("#141"))!;
+		// The author's own comments and an unanswered request don't count.
+		expect(within(reviewed).getByTestId("quick-details-pr-reviewers")).toHaveAttribute("aria-label", "Reviewed by alice, bob, rabbit[bot]");
+		const avatars = within(reviewed).getByTestId("quick-details-pr-reviewers").querySelectorAll("img");
+		expect(avatars).toHaveLength(3);
+		// A re-requested bot keeps its square avatar.
+		expect(avatars[2]).toHaveClass("rounded-sm");
+		const unreviewed = rows.find((row) => row.textContent?.includes("#142"))!;
+		expect(within(unreviewed).queryByTestId("quick-details-pr-reviewers")).toBeNull();
 	});
 
 	it("opens a PR in the browser on Cmd/Ctrl-click instead of the sidebar", () => {
@@ -413,44 +457,6 @@ describe("SessionQuickDetailsPanel", () => {
 		fireEvent.click(screen.getByTestId("quick-details-pr-row"));
 		expect(openExternalMock).toHaveBeenLastCalledWith("https://github.com/org/repo/pull/141");
 		expect(useUiStore.getState().inspectorSessions["sess-1"]?.isOpen).not.toBe(true);
-	});
-
-	it("updates model and effort reactively when conversation cache populates or changes after mount", () => {
-		const session = makeSession();
-		const queryClient = makeQueryClient();
-
-		renderWithProviders(
-			<SessionQuickDetailsPanel
-				onOpenInspectorView={vi.fn()}
-				orchestrator={false}
-				session={session}
-				subagentsAvailable={false}
-			/>,
-			queryClient,
-		);
-
-		expect(screen.queryByTestId("quick-details-agent")).not.toBeInTheDocument();
-
-		act(() => {
-			queryClient.setQueryData(conversationModelsQueryKey(session.id), [
-				{ id: "claude-sonnet-4-5", displayName: "Sonnet 4.5", defaultEffort: "high" },
-			]);
-			queryClient.setQueryData(conversationQueryKey(session.id), {
-				pages: [{ settings: { model: "claude-sonnet-4-5" } }],
-				pageParams: [undefined],
-			});
-		});
-
-		expect(screen.getByTestId("quick-details-agent")).toHaveTextContent("Sonnet 4.5High");
-
-		act(() => {
-			queryClient.setQueryData(conversationQueryKey(session.id), {
-				pages: [{ settings: { model: "claude-opus-5-5", reasoningEffort: "low" } }],
-				pageParams: [undefined],
-			});
-		});
-
-		expect(screen.getByTestId("quick-details-agent")).toHaveTextContent("Opus 5.5Low");
 	});
 
 	it("triggers archive from the actions menu without turning off global quick details", () => {

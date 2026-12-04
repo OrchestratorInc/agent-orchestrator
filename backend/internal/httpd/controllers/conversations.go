@@ -1826,6 +1826,7 @@ func turnPlanPayload(plan *domain.ConversationPlan) *ConversationPlanResponse {
 		out.Steps = append(out.Steps, ConversationPlanStepResponse{
 			Text:   step.Text,
 			Status: string(step.Status),
+			Worked: step.Worked,
 		})
 	}
 	return out

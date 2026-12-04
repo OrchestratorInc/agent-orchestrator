@@ -1163,7 +1163,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		resultErr = RelabelSpawnTimeout(resultErr, requestCtx, budget)
 	}()
 	if isBot, err := m.isBotSpawn(ctx, &cfg); err != nil {
-		return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w", err)
+		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w", err)
 	} else if isBot {
 		return m.spawnBot(ctx, cfg)
 	}
