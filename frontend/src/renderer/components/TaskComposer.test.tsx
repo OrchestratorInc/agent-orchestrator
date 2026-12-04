@@ -38,6 +38,14 @@ const h = vi.hoisted(() => ({
 	cloudUpload: vi.fn(),
 	// Projects the host's already-loaded project list has.
 	listedProjects: [] as string[],
+	// Bring-your-own compute: not offered unless a test says so.
+	computeChoices: { offered: false, byoCompute: false, ready: [], connections: [], providers: [], loading: false } as {
+		offered: boolean; byoCompute: boolean; ready: Array<Record<string, unknown>>; connections: Array<Record<string, unknown>>; providers: Array<Record<string, unknown>>; loading: boolean;
+	},
+}));
+
+vi.mock("../hooks/useCompute", () => ({
+	useComputeChoices: (enabled = true) => enabled ? h.computeChoices : { offered: false, byoCompute: false, ready: [], connections: [], providers: [], loading: false },
 }));
 
 vi.mock("../hooks/useChatPermissionModes", async (importOriginal) => {
@@ -292,6 +300,7 @@ afterEach(() => {
 	h.cloudMaxAttachmentBytes = undefined;
 	h.cloudUpload.mockReset();
 	h.listedProjects.length = 0;
+	h.computeChoices = { offered: false, byoCompute: false, ready: [], connections: [], providers: [], loading: false };
 	resetKeptTaskPreparationsForTests();
 	vi.unstubAllGlobals();
 	h.agentValues.length = 0;
@@ -5134,5 +5143,112 @@ describe("Chat launch permission discovery recovery", () => {
 		expect(delegate).toHaveBeenCalledTimes(2);
 		expect(delegate.mock.calls[0][0].body.mode).toBeUndefined();
 		expect(delegate.mock.calls[1][0].body.mode).toBe("tui");
+	});
+});
+
+describe("useTaskLaunch compute", () => {
+	const daytona = {
+		id: "c-1", provider: "daytona", label: "Team Daytona", config: {}, createdAt: "2026-12-04T00:00:00Z",
+		validation: { state: "valid", checkedAt: null }, prepare: { state: "ready", updatedAt: null }, sessionsActive: 0,
+	};
+	const e2b = { ...daytona, id: "c-2", provider: "e2b", label: "E2B prod" };
+	let task!: ReturnType<typeof useTaskLaunch>;
+	function Launcher() {
+		task = useTaskLaunch({ projectId: "cloud-1" });
+		return <p>{task.canSubmit ? "ready" : "loading"}</p>;
+	}
+	function computeFixture(projectDefault?: string) {
+		const queryClient = cloudFixture("codex");
+		if (projectDefault) Object.assign(h.cloudProjects[0]!.config, { defaultComputeConnectionId: projectDefault });
+		h.cloudOfferingLoaded = true;
+		h.cloudDefaultProvider = "freestyle";
+		h.cloudListUserAgentModels.mockResolvedValue(releaseCatalog([{ id: "gpt-5.6-sol", displayName: "Sol", default: true }]));
+		h.cloudCreateSession.mockResolvedValue({ session: { id: "s-1", harness: "codex" } });
+		h.computeChoices = { offered: true, byoCompute: true, ready: [daytona, e2b], connections: [daytona, e2b], providers: [], loading: false };
+		return queryClient;
+	}
+	const picked = () => h.capture.mock.calls.filter(([event]) => event === "ao.sessions.compute_picked").map(([, properties]) => properties);
+
+	it("offers no compute and sends none without byo_compute", async () => {
+		const queryClient = cloudFixture("codex");
+		h.cloudOfferingLoaded = true;
+		h.cloudListUserAgentModels.mockResolvedValue(releaseCatalog([{ id: "gpt-5.6-sol", displayName: "Sol", default: true }]));
+		h.cloudCreateSession.mockResolvedValue({ session: { id: "s-1", harness: "codex" } });
+		render(<Wrap queryClient={queryClient}><Launcher /></Wrap>);
+		await screen.findByText("ready");
+		expect(task.compute.offered).toBe(false);
+		await act(async () => { await task.launch("Fix the bug", { clientRequestId: "req-1" }); });
+		expect(h.cloudCreateSession.mock.calls[0][1]).not.toHaveProperty("computeConnectionId");
+		expect(picked()).toEqual([]);
+	});
+
+	it("starts on the project's default connection, and reports it as the default", async () => {
+		const queryClient = computeFixture("c-1");
+		render(<Wrap queryClient={queryClient}><Launcher /></Wrap>);
+		await screen.findByText("ready");
+		expect(task.compute.offered).toBe(true);
+		expect(task.compute.value).toBe("c-1");
+		expect(task.compute.options.map((option) => option.label)).toEqual(["Team Daytona", "E2B prod"]);
+		await act(async () => { await task.launch("Fix the bug", { clientRequestId: "req-1" }); });
+		expect(h.cloudCreateSession.mock.calls[0][1]).toMatchObject({ computeConnectionId: "c-1" });
+		expect(picked()).toEqual([{ kind: "byo", provider: "daytona", source: "default" }]);
+	});
+
+	it("starts on AO Cloud when the project has no default, or its default cannot run now", async () => {
+		const queryClient = computeFixture("c-gone");
+		render(<Wrap queryClient={queryClient}><Launcher /></Wrap>);
+		await screen.findByText("ready");
+		expect(task.compute.value).toBe("");
+		await act(async () => { await task.launch("Fix the bug", { clientRequestId: "req-1" }); });
+		// An empty id is AO Cloud; leaving it out would let the control plane pick the project's default.
+		expect(h.cloudCreateSession.mock.calls[0][1]).toMatchObject({ computeConnectionId: "" });
+		expect(picked()).toEqual([{ kind: "ao_cloud", provider: "ao_cloud", source: "default" }]);
+	});
+
+	it("sends the connection picked, and AO Cloud when picked over the default", async () => {
+		const queryClient = computeFixture("c-1");
+		render(<Wrap queryClient={queryClient}><Launcher /></Wrap>);
+		await screen.findByText("ready");
+		act(() => task.compute.choose("c-2"));
+		await waitFor(() => expect(task.compute.value).toBe("c-2"));
+		await act(async () => { await task.launch("Fix the bug", { clientRequestId: "req-1" }); });
+		expect(h.cloudCreateSession.mock.calls[0][1]).toMatchObject({ computeConnectionId: "c-2" });
+		act(() => task.compute.choose(""));
+		await waitFor(() => expect(task.compute.value).toBe(""));
+		await act(async () => { await task.launch("Fix it again", { clientRequestId: "req-2" }); });
+		expect(h.cloudCreateSession.mock.calls[1][1]).toMatchObject({ computeConnectionId: "" });
+		expect(picked()).toEqual([
+			{ kind: "byo", provider: "e2b", source: "chosen" },
+			{ kind: "ao_cloud", provider: "ao_cloud", source: "chosen" },
+		]);
+	});
+
+	it("points a connection the control plane refuses to Settings > Compute", async () => {
+		const queryClient = computeFixture("c-1");
+		h.cloudCreateSession.mockRejectedValue(new CloudCpError("not prepared", { status: 409, code: "COMPUTE_NOT_PREPARED" }));
+		render(<Wrap queryClient={queryClient}><Launcher /></Wrap>);
+		await screen.findByText("ready");
+		let outcome: unknown;
+		await act(async () => { outcome = await task.launch("Fix the bug", { clientRequestId: "req-1" }).catch((error: unknown) => error); });
+		expect(outcome).toMatchObject({ name: "TaskCreateError", code: "COMPUTE_NOT_PREPARED", status: 409 });
+		await waitFor(() => expect(task.error).toBe("Team Daytona isn't prepared yet. Prepare the account in Settings > Compute, or run on AO Cloud."));
+		expect(task.errorAction?.label).toBe("Open Compute settings");
+		act(() => task.errorAction?.onClick());
+		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "compute", focusSetting: "Team Daytona" });
+	});
+
+	it("says a task is out of usage credits, and runs it on AO Cloud on request", async () => {
+		const queryClient = computeFixture("c-1");
+		h.cloudCreateSession.mockRejectedValueOnce(new CloudCpError("credits", { status: 402, code: "CREDITS_REQUIRED" }));
+		render(<Wrap queryClient={queryClient}><Launcher /></Wrap>);
+		await screen.findByText("ready");
+		await act(async () => { await task.launch("Fix the bug", { clientRequestId: "req-1" }).catch(() => undefined); });
+		await waitFor(() => expect(task.error).toBe("Out of usage credits. Tasks on your own compute use credits for orchestration. Ask an admin to add credits, or run on AO Cloud."));
+		expect(task.errorAction?.label).toBe("Run on AO Cloud");
+		act(() => task.errorAction?.onClick());
+		await waitFor(() => expect(task.compute.value).toBe(""));
+		expect(task.error).toBeUndefined();
+		await act(async () => { await task.launch("Fix the bug", { clientRequestId: "req-2" }); });
+		expect(h.cloudCreateSession.mock.calls[1][1]).toMatchObject({ computeConnectionId: "" });
 	});
 });

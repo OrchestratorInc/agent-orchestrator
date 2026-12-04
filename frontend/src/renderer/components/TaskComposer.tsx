@@ -43,7 +43,9 @@ import { CloudTaskFilesNeedChatError, CloudTaskFilesUndeliveredError, createClou
 import { uploadCloudAttachment } from "../lib/cloud-attachments";
 import { readBlobAsBase64, toWireAttachments } from "../lib/attachment-uploads";
 import { MAX_CLOUD_CP_BINARY_BYTES } from "../../shared/cloud-binary";
-import { reportCloudSessionCreateRequested } from "../lib/cloud-telemetry";
+import { reportCloudSessionCreateRequested, reportComputePicked } from "../lib/cloud-telemetry";
+import { useComputeChoices } from "../hooks/useCompute";
+import { COMPUTE_REFUSAL_CODES, computeProviderLabel, computeRefusalFixedInSettings, computeRefusalText, defaultComputeChoice, projectDefaultComputeConnectionId } from "../lib/compute";
 import { rememberStandaloneAgent } from "../lib/cloud-standalone-agents";
 import { cloudDefaultModel, cloudModelLabel, isConcreteModelID, isModelSelectable, modelChoiceLabel, splitClaudeModels, withoutLocalAvailability } from "../lib/agent-model-choices";
 import { collapseModelVariants, findModelVariant, listsModelVariants, pickModelVariant } from "../lib/model-variants";
@@ -102,6 +104,8 @@ type CreateTaskInput = {
 	/** A local Chat task's starting Fast mode and auto-compaction. */
 	fastMode?: boolean;
 	autoCompactWindow?: TurnSettings["autoCompactWindow"];
+	/** A Cloud task's compute: one of the org's own connections; absent runs it on AO Cloud. */
+	computeConnectionId?: string;
 };
 
 const CHAT_PREFLIGHT_CODES = new Set([
@@ -230,6 +234,8 @@ export type LaunchReplay = {
 	accountId?: string;
 	fastMode?: boolean;
 	autoCompactWindow?: TurnSettings["autoCompactWindow"];
+	/** The compute the send asked for; "" is AO Cloud. */
+	computeConnectionId?: string;
 };
 
 /**
@@ -266,7 +272,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const [isSubmitting, setIsSubmitting] = useState(false);
 	const [error, setError] = useState<string | undefined>();
 	const [status, setStatus] = useState<string | undefined>();
-	const [errorAction, setErrorAction] = useState<"install-agent" | "choose-branch" | undefined>();
+	const [errorAction, setErrorAction] = useState<"install-agent" | "choose-branch" | "open-compute" | "use-ao-cloud" | undefined>();
 	const [branchOverride, setBranchOverride] = useState("");
 	const [accountPicks, setAccountPicks] = useState<Partial<Record<AgentAccountProvider, string>>>({});
 	useEffect(() => setAccountPicks({}), [hostId]);
@@ -317,6 +323,21 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// Coder projects keep their own New Task dialog and start-up untouched.
 	const isCoderCloudProject = isCloudProject && !isCloudStandalone && projectSandboxProvider(cloudProject?.config, cloudOffering) === CODER_PROVIDER;
 	const isStandalone = projectId === STANDALONE_WORKSPACE_ID;
+	// Bring-your-own compute: a Cloud task (not a Coder project, which keeps its
+	// own compute) runs on AO Cloud or one of the org's own connections that can
+	// run sessions now. The project's default comes first; a pick lasts until
+	// the project changes.
+	const compute = useComputeChoices(isCloudProject && !isCoderCloudProject);
+	const projectDefaultCompute = defaultComputeChoice(projectDefaultComputeConnectionId(cloudProject?.config), compute.ready, compute.providers);
+	const [computePick, setComputePick] = useState<{ projectId?: string; value: string }>();
+	useEffect(() => setComputePick(undefined), [projectId, hostId]);
+	const pickedCompute = computePick !== undefined && computePick.projectId === projectId
+		&& (computePick.value === "" || compute.ready.some((connection) => connection.id === computePick.value))
+		? computePick.value
+		: undefined;
+	const computeConnectionId = compute.offered ? pickedCompute ?? projectDefaultCompute : "";
+	const computeConnection = compute.ready.find((connection) => connection.id === computeConnectionId);
+	const computeAdmin = cloudOffering.org?.role === undefined || cloudOffering.canManageBilling;
 	const preferenceContext = hostId ? `${hostId}:${projectId ?? ""}` : projectId ?? "";
 	const persistedPreferences = useMemo(
 		() => readTaskComposerPreferences(preferenceContext),
@@ -379,6 +400,10 @@ export function useTaskLaunch({ projectId, hostId }: {
 					// Only a permission the user picked, as for a local task; without
 					// one the worker derives it from the session's mode.
 					...(input.approvalMode ? { approvalMode: input.approvalMode } : {}),
+					// Where the picker said: a connection, or "" for AO Cloud (absent would
+					// let the control plane apply the project's default). Without the picker
+					// nothing is sent, as to a control plane without byo_compute.
+					...(input.computeConnectionId !== undefined ? { computeConnectionId: input.computeConnectionId } : {}),
 				};
 				const createOptions = input.clientRequestId ? { idempotencyKey: input.clientRequestId } : undefined;
 				const orgId = cloudOrg.id;
@@ -1313,6 +1338,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 					accountId: replay.accountId,
 					fastMode: replay.fastMode,
 					autoCompactWindow: replay.autoCompactWindow,
+					// A retry asks for the compute the send asked for.
+					computeConnectionId: replay.computeConnectionId ?? (isCloudProject && compute.offered ? computeConnectionId : undefined),
 				} : {
 					agent: selectedAgent ? (selectedAgent as CreateTaskInput["agent"]) : undefined,
 					model: requestedModel,
@@ -1325,6 +1352,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 					accountId,
 					fastMode: requestedFast,
 					autoCompactWindow: requestedAutoCompact,
+					computeConnectionId: isCloudProject && compute.offered ? computeConnectionId : undefined,
 				}),
 				attachments: attachmentPayloads.length > 0 ? attachmentPayloads : undefined,
 				taskPreparation: submittedPreparation || undefined,
@@ -1357,6 +1385,14 @@ export function useTaskLaunch({ projectId, hostId }: {
 						retryErr.status,
 					);
 				}
+			}
+			if (isCloudProject && compute.offered) {
+				const chosen = createRequest.computeConnectionId ?? "";
+				reportComputePicked({
+					kind: chosen ? "byo" : "ao_cloud",
+					provider: chosen ? compute.ready.find((connection) => connection.id === chosen)?.provider ?? "other" : "ao_cloud",
+					source: chosen === projectDefaultCompute ? "default" : "chosen",
+				});
 			}
 			const preparationAfterSubmit = taskPreparationRef.current;
 			taskPreparationRef.current = "";
@@ -1411,6 +1447,11 @@ export function useTaskLaunch({ projectId, hostId }: {
 				} else if (err.code === "BRANCH_ALREADY_EXISTS") {
 					setErrorAction("choose-branch");
 					message = err.message;
+				} else if (err.code && COMPUTE_REFUSAL_CODES.has(err.code)) {
+					// The picked compute cannot run it: its settings fix the connection
+					// (for an admin, who can open them); AO Cloud runs it either way.
+					message = computeRefusalText(t, err.code, computeConnection?.label) ?? err.message;
+					setErrorAction(computeRefusalFixedInSettings(err.code) && computeAdmin ? "open-compute" : "use-ao-cloud");
 				} else if (err.code === "BRANCH_CHECKED_OUT_ELSEWHERE") {
 					if (!isCloudProject && !isStandalone) {
 						setErrorAction("choose-branch");
@@ -1565,6 +1606,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			accountId,
 			fastMode: requestedFast,
 			autoCompactWindow: requestedAutoCompact,
+			...(isCloudProject && compute.offered ? { computeConnectionId } : {}),
 		}),
 		account: accountProvider && !isCloudProject ? {
 			provider: accountProvider,
@@ -1579,6 +1621,24 @@ export function useTaskLaunch({ projectId, hostId }: {
 		submitMode,
 		isCloudProject,
 		isCoderCloudProject,
+		// Where a Cloud task runs, for the page's compute picker; offered only
+		// with byo_compute and a connection that can run sessions.
+		compute: {
+			offered: isCloudProject && compute.offered,
+			value: computeConnectionId,
+			options: compute.ready.map((connection) => ({
+				value: connection.id,
+				label: connection.label,
+				provider: computeProviderLabel(connection.provider, compute.providers),
+			})),
+			choose: (value: string) => {
+				setComputePick({ projectId, value });
+				if (errorAction === "open-compute" || errorAction === "use-ao-cloud") {
+					setErrorAction(undefined);
+					setError(undefined);
+				}
+			},
+		},
 		canSubmit,
 		isSubmitting,
 		isDirty: modelTouched || effortTouched || attachments.length > 0,
@@ -1587,6 +1647,16 @@ export function useTaskLaunch({ projectId, hostId }: {
 		errorAction: errorAction === "install-agent" ? {
 			label: t("newTask.openHarnessSettings", { defaultValue: "Open Agents settings" }),
 			onClick: () => openGlobalSettings("harness", { focusAgentId: selectedAgent, ...(hostId ? { hostId } : {}), harnessView: "local", preserveProject: true }),
+		} : errorAction === "open-compute" ? {
+			label: t("compute.openSettings"),
+			onClick: () => openGlobalSettings("compute", { preserveProject: true, ...(computeConnection ? { focusSetting: computeConnection.label } : {}) }),
+		} : errorAction === "use-ao-cloud" ? {
+			label: t("compute.useAoCloud"),
+			onClick: () => {
+				setComputePick({ projectId, value: "" });
+				setErrorAction(undefined);
+				setError(undefined);
+			},
 		} : errorAction === "choose-branch" ? {
 			label: t("newTask.chooseNewBranch", { defaultValue: "Choose new branch" }),
 			input: {

@@ -34,6 +34,10 @@ import type {
 	CloudCpChatModelsResponse,
 	CloudCpCoderTemplateParametersResponse,
 	CloudCpCoderTemplatesResponse,
+	CloudCpComputeConnection,
+	CloudCpComputeProvider,
+	CloudCpCreateComputeConnectionRequest,
+	CloudCpUpdateComputeConnectionRequest,
 	CloudCpClientEvent,
 	CloudCpCreateOrganizationRequest,
 	CloudCpCreateOrganizationResponse,
@@ -492,6 +496,20 @@ export interface CloudCpClient {
 	): Promise<CloudCpOrgCoderConfigResponse>;
 	/** Removes the org's bring-your-own-Coder connection. */
 	deleteOrgCoderConfig(orgId: string, options?: CloudCpRequestOptions): Promise<void>;
+	/** The compute providers the org may connect its own account of (offered with byo_compute). */
+	listComputeProviders(orgId: string, options?: CloudCpRequestOptions): Promise<{ providers: CloudCpComputeProvider[] }>;
+	/** The org's own compute connections, without their secrets. */
+	listComputeConnections(orgId: string, options?: CloudCpRequestOptions): Promise<{ connections: CloudCpComputeConnection[] }>;
+	/** Connects a compute account (admins). The secrets are sent once and never returned. */
+	createComputeConnection(orgId: string, body: CloudCpCreateComputeConnectionRequest, options?: CloudCpRequestOptions): Promise<CloudCpComputeConnection>;
+	/** Renames a connection or rotates its secrets (admins); a changed key is validated again. */
+	updateComputeConnection(orgId: string, connectionId: string, body: CloudCpUpdateComputeConnectionRequest, options?: CloudCpRequestOptions): Promise<CloudCpComputeConnection>;
+	/** Removes a connection (admins); refused with connection_in_use while sessions run on it. */
+	deleteComputeConnection(orgId: string, connectionId: string, options?: CloudCpRequestOptions): Promise<void>;
+	/** Checks a connection with one read-only provider call; answers with its validation state. */
+	validateComputeConnection(orgId: string, connectionId: string, options?: CloudCpRequestOptions): Promise<CloudCpComputeConnection>;
+	/** Starts preparing the account (AO's base image in it); the list shows its progress. */
+	prepareComputeConnection(orgId: string, connectionId: string, options?: CloudCpRequestOptions): Promise<CloudCpComputeConnection>;
 	/** Lists the sessions an orchestrator spawned, with each child's pull requests. */
 	listSessionChildren(
 		orgId: string,
@@ -1354,6 +1372,22 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("PUT", `/orgs/${seg(orgId)}/coder-config`, { body, signal: o?.signal }),
 		deleteOrgCoderConfig: (orgId, o) =>
 			requestVoid("DELETE", `/orgs/${seg(orgId)}/coder-config`, { signal: o?.signal }),
+		// A 403 on a compute route is the role's refusal (ORG_ADMIN_REQUIRED),
+		// not a stale org, so it does not re-resolve the org.
+		listComputeProviders: (orgId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/compute/providers`, { signal: o?.signal, resourceForbidden: true }),
+		listComputeConnections: (orgId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/compute/connections`, { signal: o?.signal, resourceForbidden: true }),
+		createComputeConnection: (orgId, body, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/compute/connections`, { body, signal: o?.signal, resourceForbidden: true }),
+		updateComputeConnection: (orgId, connectionId, body, o) =>
+			requestJson("PATCH", `/orgs/${seg(orgId)}/compute/connections/${seg(connectionId)}`, { body, signal: o?.signal, resourceForbidden: true }),
+		deleteComputeConnection: (orgId, connectionId, o) =>
+			requestVoid("DELETE", `/orgs/${seg(orgId)}/compute/connections/${seg(connectionId)}`, { signal: o?.signal, resourceForbidden: true }),
+		validateComputeConnection: (orgId, connectionId, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/compute/connections/${seg(connectionId)}/validate`, { signal: o?.signal, resourceForbidden: true }),
+		prepareComputeConnection: (orgId, connectionId, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/compute/connections/${seg(connectionId)}/prepare`, { signal: o?.signal, resourceForbidden: true }),
 		listSessionChildren: (orgId, sessionId, query, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/children`, {
 				query: { limit: query?.limit, cursor: query?.cursor },

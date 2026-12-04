@@ -27,6 +27,7 @@ import {
 } from "../hooks/useTerminateSession";
 import { OrchestratorReplyIcon, orchestratorReplyLabel } from "./OrchestratorReplyIcon";
 import { CoderWorkspaceTopbarButton } from "./CoderWorkspaceLinkButton";
+import { SessionComputeBadge } from "./SessionCompute";
 import { useSessionMenuAvailable } from "../hooks/useAppMenuCommand";
 import { useSessionShortcut } from "../hooks/useAppShortcut";
 import { noDragStyle, PageTopbarActions } from "./PageTopbar";
@@ -200,6 +201,15 @@ export function SessionTopbarActions({
 				<CoderWorkspaceTopbarButton
 					key={`coder-workspace-${session.id}`}
 					url={session.cloud.coderWorkspaceUrl}
+					style={noDragStyle}
+				/>
+			) : null}
+			{/* A session on the org's own compute names the connection it runs on. */}
+			{session?.cloud?.compute?.kind === "byo" ? (
+				<SessionComputeBadge
+					key={`session-compute-${session.id}`}
+					orgId={session.cloud.orgId}
+					compute={session.cloud.compute}
 					style={noDragStyle}
 				/>
 			) : null}

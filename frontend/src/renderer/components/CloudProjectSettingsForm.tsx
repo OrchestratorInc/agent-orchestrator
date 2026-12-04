@@ -27,6 +27,7 @@ import { AgentSelectMenuItem } from "./settings/AgentSelectMenuItem";
 import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
 import { SettingsInlineInput, SettingsRow } from "./settings/SettingsRow";
 import { Switch } from "./ui/switch";
+import { ProjectComputeRow } from "./ProjectComputeRow";
 import { useUiStore } from "../stores/ui-store";
 
 export const cloudProjectSettingsQueryKey = (baseUrl: string, orgId: string, projectId: string) => ["cloud-project-settings", baseUrl, orgId, projectId] as const;
@@ -74,7 +75,8 @@ function CloudSettingsAdapter({ project, section, onSaveState }: { project: Clou
 	// poller); a project without a repository has no issues.
 	const intakeVisible = !standalone;
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
-	if (section === "sandbox") return <CloudProjectSandboxSettings project={project} showDocker={usesCoder} />;
+	// A Coder project runs on its Coder connection, so it has no compute to pick.
+	if (section === "sandbox") return <CloudProjectSandboxSettings project={project} showDocker={usesCoder} showCompute={!usesCoder} />;
 	const save = async (values: ProjectSettingsDraft) => {
 		const patch = cloudProjectSettingsPatch(saved.current, toCloudDraft(values));
 		let updated: CloudCpProject | undefined;
@@ -150,7 +152,7 @@ type SandboxConfigKey = "sandboxDocker" | "agentsCanUseSudo";
  * the setting keep it); sudo is off unless the project says true. Docker is a
  * Coder sandbox feature, so it shows only on a project that runs on Coder.
  */
-export function CloudProjectSandboxSettings({ project, showDocker }: { project: CloudCpProject; showDocker: boolean }) {
+export function CloudProjectSandboxSettings({ project, showDocker, showCompute = false }: { project: CloudCpProject; showDocker: boolean; showCompute?: boolean }) {
 	const { t } = useTranslation();
 	// The control plane that has these settings always says whether the user
 	// may change them (canEditSandbox); without it the server has none, and its
@@ -174,6 +176,10 @@ export function CloudProjectSandboxSettings({ project, showDocker }: { project: 
 	};
 	const rowProps = { project, serverHasSettings, readOnly: forbidden || project.canEditSandbox === false, onForbidden };
 	return <SettingsGroup title={t("settings.project.sandbox.title")} titleHidden grouped>
+		{showCompute ? <ProjectComputeRow project={project} onSaved={(saved) => {
+			queryClient.setQueryData(cloudProjectSettingsQueryKey(baseUrl, project.orgId, project.id), saved);
+			void queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
+		}} /> : null}
 		{showDocker ? <SandboxSwitchRow {...rowProps} configKey="sandboxDocker" id="project-sandbox-docker"
 			label={t("settings.project.sandbox.docker")} description={t("settings.project.sandbox.dockerDescription")}
 			checkedOf={(config) => config?.sandboxDocker !== false} /> : null}

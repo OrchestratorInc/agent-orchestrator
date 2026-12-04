@@ -827,7 +827,7 @@ heatmap and no session replay.
   `model_picker`, `slash_menu`, `mention_menu`, `split_view`, `terminal`,
   `onboarding`, `toast`, or a settings page: `settings_general`,
   `settings_agents`, `settings_teams`, `settings_billing`, `settings_browser`,
-  `settings_computer_use`, `settings_coder`, `settings_remote_hosts`,
+  `settings_computer_use`, `settings_coder`, `settings_compute`, `settings_remote_hosts`,
   `settings_mobile`, `settings_shortcuts`, `settings_diagnostics`,
   `settings_updates`, `settings_help`, or `settings_project`. A settings page
   added later reports as `settings_general` until it is listed.
@@ -1848,6 +1848,30 @@ machine; this setting does not change remote telemetry retention.
 The upgrade that enables incremental vacuum performs a one-time full database
 rewrite. Large databases can take longer to upgrade and require temporary free
 disk space for the rewrite.
+
+## Bring-your-own compute
+
+When your AO Cloud organization can run sessions on its own compute accounts
+(bring-your-own compute, offered only when the control plane lists
+`byo_compute`), the desktop records how connections are set up and which
+compute new tasks start on. These events carry only the provider's type, a
+closed result or stage, and the control plane's error code. They never include
+a connection's name, its settings, its key or token, the provider's message,
+or anything about the account itself.
+
+| Event | When it is sent | Properties |
+| --- | --- | --- |
+| `ao.compute_connections.added` | An admin connects a compute account in Settings > Compute | `provider` |
+| `ao.compute_connections.validated` | A check of a connection's key finished | `provider`, `result` (`valid` or `invalid`), and `code` when invalid |
+| `ao.compute_connections.prepared` | An account this app started preparing became ready | `provider` |
+| `ao.compute_connections.failed` | Adding, checking, preparing, rotating the key of, or deleting a connection failed | `provider`, `stage` (`add`, `validate`, `prepare`, `rotate` or `delete`), `code` |
+| `ao.sessions.compute_picked` | A new Cloud task started while the compute picker was shown | `kind` (`ao_cloud` or `byo`), `provider`, `source` (`default` when it kept the project's default, `chosen` when it was changed) |
+
+`provider` is one of `freestyle`, `daytona`, `e2b`, `boat`, `coder` or
+`ao_cloud`, and `other` for a type added later. `code` is the control plane's error code (for example
+`unauthorized`, `quota_exceeded` or `COMPUTE_NOT_PREPARED`), or `other` when it
+is not a plain code, and `unknown` when there was none. Visits to the page are
+recorded with `ao.surfaces.viewed` and `surface: settings_compute`.
 
 ## Signing in to AO Cloud
 

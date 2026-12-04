@@ -41,6 +41,7 @@ export type GlobalSettingsSection =
 	| "billing"
 	| "remoteHosts"
 	| "coder"
+	| "compute"
 	| "mobile"
 	| "shortcuts"
 	| "browserProfiles"

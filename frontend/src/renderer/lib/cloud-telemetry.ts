@@ -367,6 +367,39 @@ export function reportCloudSessionCreateRequested(body: Pick<CloudCpCreateSessio
 	});
 }
 
+/** A step of a compute connection's setup, for compute_connections.failed. */
+export type ComputeConnectionStage = "add" | "validate" | "prepare" | "rotate" | "delete";
+
+/**
+ * Bring-your-own compute events. They carry the provider's type, a closed
+ * result or stage, and the control plane's error code: never a connection's
+ * name, config, key or the provider's message.
+ */
+export function reportComputeConnectionAdded(provider: string): void {
+	void captureRendererEvent("ao.compute_connections.added", { provider });
+}
+
+export function reportComputeConnectionValidated(provider: string, valid: boolean, code?: string): void {
+	void captureRendererEvent("ao.compute_connections.validated", valid ? { provider, result: "valid" } : { provider, result: "invalid", code });
+}
+
+/** An account this app started preparing became ready. */
+export function reportComputeConnectionPrepared(provider: string): void {
+	void captureRendererEvent("ao.compute_connections.prepared", { provider });
+}
+
+export function reportComputeConnectionFailed(provider: string, stage: ComputeConnectionStage, code: string | undefined): void {
+	void captureRendererEvent("ao.compute_connections.failed", { provider, stage, code: code || "unknown" });
+}
+
+/**
+ * A new cloud task was started on the compute the picker showed: AO Cloud or
+ * the org's own (byo), and whether that was the project's default or a change.
+ */
+export function reportComputePicked(choice: { kind: "ao_cloud" | "byo"; provider: string; source: "default" | "chosen" }): void {
+	void captureRendererEvent("ao.sessions.compute_picked", choice);
+}
+
 /**
  * Wraps the funnel calls of a control-plane client with telemetry. Results and
  * errors pass through unchanged; telemetry never throws into the caller.

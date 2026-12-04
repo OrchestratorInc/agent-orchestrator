@@ -165,6 +165,7 @@ import {
 	ScanSearch as LucideScanSearch,
 	Sheet as LucideSheet,
 	ShieldQuestion as LucideShieldQuestion,
+	Cpu as LucideCpu,
 	Split as LucideSplit,
 	StickyNote as LucideStickyNote,
 	Strikethrough as LucideStrikethrough,
@@ -299,6 +300,7 @@ export const CircleArrowUp = fromMyna(MynaArrowUpCircle, "circle-arrow-up");
 export const CircleCheck = fromMyna(MynaCheckCircle, "circle-check");
 export const CircleDashed = fromMyna(MynaCircleDashed, "circle-dashed");
 export const CircleHelp = fromEditorial(editorialIcons.CircleHelp, "circle-help");
+export const Cpu = fromLucide(LucideCpu, "cpu");
 export const QuestionMark = fromMyna(MynaQuestion, "question-mark");
 export const CircleMinus = fromMyna(MynaMinusCircle, "circle-minus");
 export const CircleStop = fromEditorial(editorialIcons.CircleStop, "circle-stop");

@@ -14,6 +14,8 @@ import { isWorkspaceFailure, requestCloudWorkspaceCheckout, retryCloudSessionSta
 import { latestScriptRun } from "../lib/cloud-script-runs";
 import { cn } from "../lib/utils";
 import { CoderWorkspaceLinkButton } from "./CoderWorkspaceLinkButton";
+import { SessionComputeFailure, SessionComputeFailureAction } from "./SessionCompute";
+import type { WorkspaceSession } from "../types/workspace";
 import { ScriptRunPanel } from "./ScriptRunPanel";
 import { Button } from "./ui/button";
 
@@ -106,6 +108,8 @@ export function CloudSessionStartupError({
 	sessionId,
 	problem,
 	coderWorkspaceUrl,
+	compute,
+	startupError,
 	ended = false,
 }: {
 	orgId: string;
@@ -113,6 +117,10 @@ export function CloudSessionStartupError({
 	problem: Exclude<CloudStartupProblem, { phase: "retrying" }>;
 	/** Bring-your-own Coder workspace page, so the user can inspect it. */
 	coderWorkspaceUrl?: string;
+	/** Where the session runs; on the org's own compute the card says whose failure it was. */
+	compute?: NonNullable<WorkspaceSession["cloud"]>["compute"];
+	/** The control plane's startup error, with whose failure it was (failureOwner). */
+	startupError?: NonNullable<WorkspaceSession["cloud"]>["startupError"];
 	/**
 	 * The session was deleted (archived): its workspace is gone, so nothing
 	 * can retry it in place. The card says to restore it instead of offering Retry.
@@ -210,6 +218,9 @@ export function CloudSessionStartupError({
 	// The previous failure's output is stale while the workspace is prepared again.
 	const detail = rerunning ? undefined : failureDetail;
 	const retryError = retry.isError ? startupRetryErrorText(t, retry.error) : undefined;
+	// On the org's own compute the card says whose failure it was: the
+	// customer's account (with a way to the connection) or AO.
+	const ownedFailure = failed && !rerunning && compute?.kind === "byo" && Boolean(startupError?.failureOwner);
 	return (
 		<div
 			className={cn("absolute inset-0 z-chrome grid place-items-center bg-background p-4", setupRun && "overflow-y-auto")}
@@ -223,9 +234,13 @@ export function CloudSessionStartupError({
 					<h2 className="text-heading-sm font-semibold text-foreground">
 						{title}
 					</h2>
-					<p className="text-sm leading-relaxed text-muted-foreground">
-						{rerunning ? t(agentStartFailed ? "cloud.startupError.agentRestarting" : "cloud.startupError.workspaceRerunning") : problem.message ?? t("cloud.startupError.unavailableDescription")}
-					</p>
+					{ownedFailure ? (
+						<SessionComputeFailure orgId={orgId} compute={compute} startupError={startupError} fallback={problem.message ?? t("cloud.startupError.unavailableDescription")} />
+					) : (
+						<p className="text-sm leading-relaxed text-muted-foreground">
+							{rerunning ? t(agentStartFailed ? "cloud.startupError.agentRestarting" : "cloud.startupError.workspaceRerunning") : problem.message ?? t("cloud.startupError.unavailableDescription")}
+						</p>
+					)}
 					{failed && ended ? (
 						<p className="text-xs text-muted-foreground">{t("cloud.startupError.restoreToRetry")}</p>
 					) : failed ? (
@@ -242,6 +257,7 @@ export function CloudSessionStartupError({
 							{retry.isPending || rerunning ? t("cloud.startupError.retrying") : t("cloud.startupError.retry")}
 						</Button>
 					) : null}
+					{ownedFailure ? <SessionComputeFailureAction orgId={orgId} compute={compute} startupError={startupError} /> : null}
 					{retryError ? <p className="text-xs text-error">{retryError}</p> : null}
 					{detail || coderWorkspaceUrl ? (
 						<div className="flex w-full flex-col items-center gap-2">
