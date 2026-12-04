@@ -80,6 +80,12 @@ describe("buildQuitEvent", () => {
 		});
 	});
 
+	it("carries the connected daemon's version when known", () => {
+		expect(buildQuitEvent(bootstrap, "k", props, 0, "0.11.0")?.properties).toMatchObject({ daemon_version: "0.11.0" });
+		expect(buildQuitEvent(bootstrap, "k", props, 0, null)?.properties).not.toHaveProperty("daemon_version");
+		expect(buildQuitEvent(bootstrap, "k", props, 0, "/Users/me")?.properties).not.toHaveProperty("daemon_version");
+	});
+
 	it("honours the kill switch", () => {
 		expect(buildQuitEvent({ ...bootstrap, disabledEvents: ["ao.app.*"] }, "k", props, 0)).toBeNull();
 		expect(quitEventDenied(["AO.APP.QUIT_REQUESTED"])).toBe(true);

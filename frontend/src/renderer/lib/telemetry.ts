@@ -603,12 +603,16 @@ async function refreshLifetimeSessions(): Promise<boolean> {
 // time the desktop (re)connects.
 const DAEMON_VERSION_PATTERN = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$/;
 
+// Only the latest read may write: a slow answer from a daemon the desktop has
+// since left must not replace the current one.
+let daemonVersionGeneration = 0;
 async function refreshDaemonVersion(): Promise<boolean> {
+	const generation = ++daemonVersionGeneration;
 	const version = await Promise.resolve()
 		.then(() => aoBridge.telemetry.getDaemonVersion())
 		.catch(() => null);
 	if (typeof version !== "string" || !DAEMON_VERSION_PATTERN.test(version) || analyticsOptedOut) return false;
-	if (telemetryContext.daemon_version !== version) {
+	if (generation === daemonVersionGeneration && telemetryContext.daemon_version !== version) {
 		telemetryContext = { ...telemetryContext, daemon_version: version };
 		if (posthogReady) registerBaseProperties();
 	}
@@ -616,7 +620,8 @@ async function refreshDaemonVersion(): Promise<boolean> {
 }
 
 let daemonVersionWatched = false;
-async function syncDaemonVersion(): Promise<void> {
+/** Watches reconnects, and retries when the launch read (readOk) found no daemon. */
+async function syncDaemonVersion(readOk: boolean): Promise<void> {
 	if (!daemonVersionWatched) {
 		daemonVersionWatched = true;
 		try {
@@ -627,10 +632,26 @@ async function syncDaemonVersion(): Promise<void> {
 			// No status feed (tests, web): the launch-time read stands.
 		}
 	}
+	if (readOk) return;
 	for (const delay of GITHUB_LOGIN_RETRY_MS.slice(0, 3)) {
 		await new Promise((resolve) => setTimeout(resolve, delay));
 		if (analyticsOptedOut) return;
 		if (await refreshDaemonVersion()) return;
+	}
+}
+
+/** The launch read, bounded so a slow daemon never delays the launch events. */
+async function initialDaemonVersion(): Promise<boolean> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		return await Promise.race([
+			refreshDaemonVersion(),
+			new Promise<boolean>((resolve) => {
+				timer = setTimeout(() => resolve(false), 1_000);
+			}),
+		]);
+	} finally {
+		clearTimeout(timer);
 	}
 }
 
@@ -1717,7 +1738,8 @@ export async function initTelemetry(): Promise<boolean> {
 		registerBaseProperties();
 		void syncGithubLogin();
 		if (bootstrap.lifetimeSessions === undefined) void syncLifetimeSessions();
-		void syncDaemonVersion();
+		// Before the launch events (loaded, active), so they carry it too.
+		void syncDaemonVersion(await initialDaemonVersion());
 		// Typed renderer fault intake has its own main-owned policy gate. PostHog
 		// product analytics are intentionally independent of that preference.
 		void initSentry({

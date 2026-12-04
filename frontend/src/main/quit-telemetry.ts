@@ -44,6 +44,7 @@ export function buildQuitEvent(
 	projectKey: string,
 	properties: QuitProperties,
 	nowMs: number,
+	daemonVersion?: string | null,
 ): Record<string, unknown> | null {
 	if (!projectKey || quitEventDenied(bootstrap.disabledEvents)) return null;
 	const version = bootstrap.appVersion.trim() || "unknown";
@@ -62,6 +63,7 @@ export function buildQuitEvent(
 		...(bootstrap.cloudUserId ? {} : { $process_person_profile: false }),
 		...(bootstrap.experimentCohort === undefined ? {} : { experiment_cohort: bootstrap.experimentCohort }),
 		...(bootstrap.firstAppVersion ? { first_app_version: bootstrap.firstAppVersion } : {}),
+		...(daemonVersion && /^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$/.test(daemonVersion) ? { daemon_version: daemonVersion } : {}),
 		...(bootstrap.installTimestampMs === undefined ? {} : { days_since_install: Math.max(0, Math.floor((nowMs - bootstrap.installTimestampMs) / 86_400_000)) }),
 		...(install
 			? {

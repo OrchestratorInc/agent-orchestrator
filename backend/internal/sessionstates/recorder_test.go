@@ -220,3 +220,44 @@ func TestQuitSendsSnapshotAndRollup(t *testing.T) {
 		t.Fatalf("rollup = %+v", rollups)
 	}
 }
+
+func TestRollupDropsTransitionsSeenWhileOptedOut(t *testing.T) {
+	f := newFixture(&memStore{})
+	ctx := context.Background()
+	f.live = []domain.Session{sess("a", domain.KindWorker, domain.StatusWorking), sess("b", domain.KindWorker, domain.StatusWorking)}
+	f.rec.Sample(ctx)
+	f.optOut = true
+	// A read while opted out, and a session leaving the live list during an
+	// opted-out sample, must leave nothing to export.
+	f.rec.Observe(domain.SessionRecord{ID: "a", Kind: domain.KindWorker}, domain.StatusIdle, f.clock)
+	f.live = f.live[:1]
+	f.rec.Sample(ctx)
+	f.optOut = false
+	f.rec.Flush(ctx, TriggerShutdown, "")
+	if n := len(f.sink.named(RollupEvent)); n != 0 {
+		t.Fatalf("opted-out transitions were exported: %+v", f.sink.named(RollupEvent))
+	}
+	// The baseline survives, so the next real change still counts.
+	f.live = []domain.Session{sess("a", domain.KindWorker, domain.StatusNeedsInput)}
+	f.rec.Flush(ctx, TriggerShutdown, "")
+	got := f.sink.named(RollupEvent)
+	if len(got) != 1 || got[0].Payload["needs_input_entered"] != int64(1) {
+		t.Fatalf("after opt-in = %+v", got)
+	}
+}
+
+func TestObservedTransitionAdvancesRecoveryClose(t *testing.T) {
+	store := &memStore{}
+	f := newFixture(store)
+	ctx := context.Background()
+	f.live = []domain.Session{sess("a", domain.KindWorker, domain.StatusWorking)}
+	f.rec.Sample(ctx)
+	f.rec.Observe(domain.SessionRecord{ID: "a", Kind: domain.KindWorker}, domain.StatusIdle, f.clock.Add(30*time.Second))
+	g := newFixture(store)
+	g.clock = f.clock.Add(time.Hour)
+	g.rec.Recover(ctx)
+	got := g.sink.named(RollupEvent)
+	if len(got) != 1 || got[0].Payload["window_ms"] != int64(30_000) || got[0].Payload["working_ms"] != int64(30_000) {
+		t.Fatalf("recovered = %+v", got)
+	}
+}

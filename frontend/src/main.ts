@@ -3994,11 +3994,13 @@ ipcMain.handle("telemetry:getBootstrap", async () => {
 // The bootstrap last handed to the renderer: main's quit event carries the
 // same identity and context. Null until the renderer started telemetry.
 let lastTelemetryBootstrap: TelemetryBootstrap | null = null;
+// The connected daemon's release, as last read for the renderer.
+let connectedDaemonVersion: string | null = null;
 async function sendQuitEvent(properties: QuitProperties): Promise<void> {
 	if (!lastTelemetryBootstrap || !exitFeedbackAnalyticsOn()) return;
 	const projectKey = import.meta.env.VITE_AO_POSTHOG_KEY?.trim() || DEFAULT_POSTHOG_PROJECT_KEY;
 	const host = import.meta.env.VITE_AO_POSTHOG_HOST?.trim() || DEFAULT_POSTHOG_HOST;
-	const event = buildQuitEvent(lastTelemetryBootstrap, projectKey, properties, Date.now());
+	const event = buildQuitEvent(lastTelemetryBootstrap, projectKey, properties, Date.now(), connectedDaemonVersion);
 	if (!event) return;
 	try {
 		const response = await fetch(`${host.replace(/\/+$/, "")}/e/`, {
@@ -4040,10 +4042,13 @@ ipcMain.handle("telemetry:setAnalyticsOptOut", async (event, optedOut: unknown) 
 	}
 	return result;
 });
-ipcMain.handle("telemetry:setCloudUser", (event, userId: unknown) => {
+ipcMain.handle("telemetry:setCloudUser", async (event, userId: unknown) => {
 	const trustedSender = trustedShellWebContents.get(event.sender.id);
 	if (trustedSender !== event.sender || (userId !== null && typeof userId !== "string")) throw new Error("invalid cloud user request");
-	return telemetryIdentity.setCloudUser(userId);
+	const result = await telemetryIdentity.setCloudUser(userId);
+	// The quit event reads the saved bootstrap: keep its account in step.
+	if (result === true && lastTelemetryBootstrap) lastTelemetryBootstrap.cloudUserId = userId ?? undefined;
+	return result;
 });
 // The renderer's AO Cloud plan, from a fixed vocabulary: kept in memory for
 // Sentry tags and sampling here and in the daemon. Nothing is sent from here.
@@ -4062,7 +4067,10 @@ ipcMain.handle("telemetry:getDaemonVersion", async (): Promise<string | null> =>
 	try {
 		const response = await fetch(`http://127.0.0.1:${daemonStatus.port}/api/v1/telemetry/identity`, { signal: AbortSignal.timeout(1500) });
 		const identity = response.ok ? await response.json() as { daemonVersion?: unknown } : {};
-		return typeof identity.daemonVersion === "string" ? identity.daemonVersion : null;
+		const version = typeof identity.daemonVersion === "string" ? identity.daemonVersion : null;
+		// The quit event (built here in main) carries the same daemon_version.
+		if (version) connectedDaemonVersion = version;
+		return version;
 	} catch {
 		return null;
 	}

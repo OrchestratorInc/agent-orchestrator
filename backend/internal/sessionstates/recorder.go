@@ -196,7 +196,22 @@ func (r *Recorder) Observe(rec domain.SessionRecord, status domain.SessionStatus
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.observeLocked(string(rec.ID), SessionKind(rec.Kind), status, at.UTC()) {
+	at = at.UTC()
+	if r.suppressed() {
+		// Opted out: track the status as a baseline but count nothing, so no
+		// transition seen now can be exported after an opt-in.
+		if status == domain.StatusTerminated {
+			delete(r.w.Sessions, string(rec.ID))
+		} else if cur, ok := r.w.Sessions[string(rec.ID)]; !ok || cur.Status != status {
+			r.w.Sessions[string(rec.ID)] = tracked{Status: status, Kind: SessionKind(rec.Kind), Since: at}
+		}
+		return
+	}
+	if r.observeLocked(string(rec.ID), SessionKind(rec.Kind), status, at) {
+		// A crash before the next sample closes the recovered window here.
+		if at.After(r.w.LastSeenAt) {
+			r.w.LastSeenAt = at
+		}
 		r.saveLocked(context.Background())
 	}
 }
@@ -263,15 +278,6 @@ func (r *Recorder) Sample(ctx context.Context) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now := r.now().UTC()
-	if r.suppressed() {
-		// Opted out: keep nothing that could be sent after an opt-in.
-		sessions := r.w.Sessions
-		r.w = newWindow(now)
-		for id, t := range sessions {
-			t.Since = now
-			r.w.Sessions[id] = t
-		}
-	}
 	present := make(map[string]struct{}, len(live))
 	for _, sess := range live {
 		if sess.IsTaskPreparation || !knownStatus(sess.Status) {
@@ -286,6 +292,16 @@ func (r *Recorder) Sample(ctx context.Context) {
 			if _, ok := present[id]; !ok {
 				r.transitionLocked(id, cur, domain.StatusTerminated, now)
 			}
+		}
+	}
+	if r.suppressed() {
+		// Opted out: keep the live baseline, discard every count (including
+		// transitions this sample just recorded) before it is saved.
+		sessions := r.w.Sessions
+		r.w = newWindow(now)
+		for id, t := range sessions {
+			t.Since = now
+			r.w.Sessions[id] = t
 		}
 	}
 	r.w.LastSeenAt = now
@@ -367,12 +383,20 @@ func (r *Recorder) sendLocked(ctx context.Context, trigger string, end time.Time
 	})
 }
 
+// saveTimeout bounds each save: it runs under the recorder lock and inside
+// the 3 s shutdown flush, which saves at most twice.
+const saveTimeout = time.Second
+
 func (r *Recorder) saveLocked(ctx context.Context) {
 	raw, err := json.Marshal(r.w)
 	if err != nil {
 		return
 	}
-	if err := r.store.SaveSessionStateRollup(context.WithoutCancel(ctx), raw); err != nil {
+	// Detached from the caller (a desktop quit request may be abandoned at
+	// 1 s), but never longer than saveTimeout.
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
+	defer cancel()
+	if err := r.store.SaveSessionStateRollup(saveCtx, raw); err != nil {
 		r.log.Warn("session state rollup: save", "err", err)
 	}
 }
