@@ -93,8 +93,9 @@ type sessionDTO struct {
 	WorkspaceCleanup string `json:"workspaceCleanup,omitempty"`
 	// ProvisionState is "failed" when the session never started;
 	// ProvisionError is the reason.
-	ProvisionState string `json:"provisionState,omitempty"`
-	ProvisionError string `json:"provisionError,omitempty"`
+	ProvisionState  string `json:"provisionState,omitempty"`
+	ProvisionError  string `json:"provisionError,omitempty"`
+	StatusReadiness string `json:"statusReadiness,omitempty"`
 	// LastTurnError is the error of the latest Chat turn when it failed, for
 	// example a model the agent's account cannot use. The session then reads
 	// idle although its request was never answered.
@@ -285,6 +286,7 @@ func newSessionCommand(ctx *commandContext) *cobra.Command {
 	cmd.AddCommand(newSessionHistoryCommand(ctx))
 	cmd.AddCommand(newSessionForkCommand(ctx))
 	cmd.AddCommand(newSessionSwitchCommand(ctx))
+	cmd.AddCommand(newSessionWaitCommand(ctx))
 	return cmd
 }
 

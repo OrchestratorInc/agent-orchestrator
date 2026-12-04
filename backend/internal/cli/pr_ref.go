@@ -20,6 +20,9 @@ func (c *commandContext) resolvePRRef(ctx context.Context, ref string, project p
 		if project.Config != nil && project.Config.CanonicalRepoURL != "" {
 			repo = project.Config.CanonicalRepoURL
 		}
+		if repo == "" && c.host != "" {
+			return "", usageError{errors.New("the project on that machine has no saved repository; pass the full PR URL")}
+		}
 		if repo == "" {
 			// The daemon must not shell out to external CLIs from its loopback API;
 			// when the durable project record lacks repo_origin_url, the thin CLI
