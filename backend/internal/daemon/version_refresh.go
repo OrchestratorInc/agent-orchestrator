@@ -25,7 +25,9 @@ type versionRefreshSettings interface {
 // AO_TUI_VERSION_REFRESH idle terminal sessions, still on a replaced harness
 // release to the installed one, and removes Homebrew kegs kept for sessions
 // that have all moved. It runs whether or not idle hibernation is on, and a
-// moved chat is always started again right away on the new release.
+// moved chat is always started again right away on the new release. Each pass
+// also resumes the sessions the last desktop quit stopped mid-turn, so they
+// carry on after a restart without a person asking them to.
 func runVersionRefreshSweep(ctx context.Context, cfg config.Config, settings versionRefreshSettings, sessions sessionLifecycle, installs *systeminstall.Service, log *slog.Logger) {
 	ticker := time.NewTicker(versionRefreshSweepTick)
 	defer ticker.Stop()
@@ -50,6 +52,9 @@ func runVersionRefreshSweep(ctx context.Context, cfg config.Config, settings ver
 		}
 		if err := sessions.RetryVersionMoves(ctx); err != nil && ctx.Err() == nil {
 			log.Warn("resuming sessions after a failed version move failed", "err", err)
+		}
+		if err := sessions.ResumeAfterQuit(ctx); err != nil && ctx.Err() == nil {
+			log.Warn("resuming sessions a desktop quit stopped mid-turn failed", "err", err)
 		}
 		if installs != nil {
 			installs.RunDeferredCleanups(ctx)
