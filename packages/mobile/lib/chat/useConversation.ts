@@ -751,8 +751,8 @@ export function useMobileConversation(
 			let message = text;
 			let nativeAttachments = attachments;
 			let saved: Awaited<ReturnType<typeof reservePendingSend>>;
-			const attachmentsKey = attachmentFingerprint(attachments, resources);
 			try {
+				const attachmentsKey = await attachmentFingerprint(attachments, resources);
 				const delivered = await settleFailedSend(cfg, {
 					kind: "send", draftText: excerptDraftText(text, excerpts), hasAttachments: Boolean(attachments?.length || resources?.length),
 					...(attachmentsKey ? { attachmentsKey } : {}),
