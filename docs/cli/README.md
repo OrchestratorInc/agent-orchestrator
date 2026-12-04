@@ -355,7 +355,7 @@ AO_TOKEN=aoa_... ao call chat.input.resolve --input '{"sessionId":"api-12","requ
 - With remote access on, the same token is accepted by the authenticated listener as a bearer token, held to the same catalog and grant. Token management answers only on the loopback listener.
 - The loopback listener stays open: a caller that presents no token has no limit, as before.
 - Inside a session the caller is always the session: the CLI does not send `AO_TOKEN` there, so a token exported in a shell profile cannot limit or break the sessions the app starts. Outside a session, an `AO_TOKEN` that does not start with `aoa_` is refused with exit 5, never treated as no token.
-- A token limited to projects cannot run an action that reaches every project, such as machine-wide settings, the default account or automations.
+- A token limited to projects cannot run an action that reaches every project, such as adding a project, machine-wide settings, the default account or automations.
 - Exit codes mean the same in every command: `0` done, `1` failed, `2` wrong usage (also an unknown catalog action), `3` a person must act (a session waits for an answer), `4` still going when the wait ended (do not start it again), `5` refused by the grant or the token. `ao session wait` and `ao send --wait` exit `1` for a session that was terminated. A new command uses this table, and a new number needs a new meaning.
 
 An agent outside the app can use the same token over MCP. Its MCP client starts `ao mcp` with the token in the environment:
