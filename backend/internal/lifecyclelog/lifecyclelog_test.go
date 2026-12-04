@@ -56,6 +56,28 @@ func TestScrubRemovesSecretsAndPromptLikeText(t *testing.T) {
 	}
 }
 
+func TestScrubCredentialsKeepsQuotedText(t *testing.T) {
+	cases := map[string]struct{ in, mustNotContain, mustContain string }{
+		"url":        {"dial https://api.example.com/v1?key=abc failed", "api.example.com", "[url]"},
+		"bearer":     {"header Bearer sk-live-123456 rejected", "sk-live-123456", "[credential]"},
+		"assignment": {"config token=ghp_abcdefghijklmnop invalid", "ghp_abcdefghijklmnop", "token=[redacted]"},
+		"json key":   {`{"api_key":"two secret words"}`, "secret words", `"api_key":[redacted]`},
+		"opaque":     {"id 0123456789abcdef0123456789abcdef01 unknown", "0123456789abcdef0123456789abcdef01", "[opaque]"},
+		"quoted text": {
+			`{"code":-32000,"message":"Authentication required: provider returned 401 for this workspace"}`,
+			"[text]", `"message":"Authentication required: provider returned 401 for this workspace"`,
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			got := ScrubCredentials(tc.in)
+			if strings.Contains(got, tc.mustNotContain) || !strings.Contains(got, tc.mustContain) {
+				t.Fatalf("ScrubCredentials(%q) = %q", tc.in, got)
+			}
+		})
+	}
+}
+
 func TestRecordWritesScalarFieldsOnly(t *testing.T) {
 	dir := t.TempDir()
 	l := Open(dir, "1.2.3")

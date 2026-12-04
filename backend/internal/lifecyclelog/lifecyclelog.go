@@ -61,9 +61,7 @@ func Scrub(value, homeDir string, limit int) string {
 	if len(homeDir) > 1 {
 		out = strings.ReplaceAll(out, homeDir, "~")
 	}
-	out = urlPattern.ReplaceAllString(out, "[url]")
-	out = authSchemePattern.ReplaceAllString(out, "[credential]")
-	out = secretPattern.ReplaceAllString(out, "$1$2[redacted]")
+	out = scrubSecrets(out)
 	out = doubleQuoted.ReplaceAllString(out, `"[text]"`)
 	out = singleQuoted.ReplaceAllString(out, `'[text]'`)
 	out = opaquePattern.ReplaceAllString(out, "[opaque]")
@@ -71,6 +69,19 @@ func Scrub(value, homeDir string, limit int) string {
 		out = out[:limit] + "…"
 	}
 	return out
+}
+
+// ScrubCredentials removes URLs, auth headers, secret assignments, and opaque
+// tokens but keeps quoted text, for error logs where a quoted provider message
+// is the useful part.
+func ScrubCredentials(value string) string {
+	return opaquePattern.ReplaceAllString(scrubSecrets(value), "[opaque]")
+}
+
+func scrubSecrets(out string) string {
+	out = urlPattern.ReplaceAllString(out, "[url]")
+	out = authSchemePattern.ReplaceAllString(out, "[credential]")
+	return secretPattern.ReplaceAllString(out, "$1$2[redacted]")
 }
 
 // Log appends lifecycle records. A nil *Log is a valid no-op.

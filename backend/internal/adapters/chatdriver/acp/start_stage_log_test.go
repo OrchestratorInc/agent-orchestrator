@@ -78,6 +78,19 @@ func TestLogStartStageClassifiesAndRedactsErrors(t *testing.T) {
 			unwant: []string{startStageEnvSecret, "abc.def", "plain-token-xyz"},
 		},
 		{
+			name: "provider JSON-RPC message stays readable",
+			err: errors.New(`ACP initialize: {"code":-32000,"message":"Authentication required: ` +
+				`provider returned 401 for this workspace configuration"}`),
+			want:   []string{"level=WARN", "Authentication required: provider returned 401 for this workspace configuration"},
+			unwant: []string{"[text]"},
+		},
+		{
+			name:   "short provider message keeps its redacted env value",
+			err:    errors.New(`ACP initialize: {"code":-32000,"message":"bad key ` + startStageEnvSecret + `"}`),
+			want:   []string{"level=WARN", "bad key [REDACTED]"},
+			unwant: []string{startStageEnvSecret, "[text]"},
+		},
+		{
 			name:   "long cause is truncated",
 			err:    errors.New(long),
 			want:   []string{"level=WARN", "outcome=error", "…"},

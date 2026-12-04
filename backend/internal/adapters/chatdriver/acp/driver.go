@@ -731,7 +731,7 @@ func (d *Driver) logStartStage(cfg LaunchConfig, stage string, started time.Time
 // text are removed first. A long error is cut at a rune boundary so the
 // result, ellipsis included, stays within maxStartStageErrorBytes.
 func startStageError(err error, env map[string]string) string {
-	text := lifecyclelog.Scrub(agentlaunch.RedactValues(err.Error(), env), "", 0)
+	text := lifecyclelog.ScrubCredentials(agentlaunch.RedactValues(err.Error(), env))
 	if len(text) <= maxStartStageErrorBytes {
 		return text
 	}
