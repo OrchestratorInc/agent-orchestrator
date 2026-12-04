@@ -14,9 +14,6 @@ var ErrBackgroundTasksPartial = errors.New("background task reporting is event-d
 // empty native task registry.
 var ErrBackgroundTasksUnsupported = errors.New("provider cannot report background tasks")
 
-// ErrMCPSignInUnsupported reports a provider that cannot sign in to its own tool servers.
-var ErrMCPSignInUnsupported = errors.New("chat driver cannot sign in to MCP servers")
-
 // ErrBackgroundTaskNotStoppable means the provider cannot stop this task now:
 // it has no stop control, or the task is no longer running.
 var ErrBackgroundTaskNotStoppable = errors.New("background task cannot be stopped")

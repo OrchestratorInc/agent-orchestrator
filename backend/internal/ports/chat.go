@@ -86,6 +86,8 @@ var (
 	// no enforced mapping in this provider. Drivers must return it instead of
 	// silently running with a different permission policy.
 	ErrChatPermissionModeUnsupported = errors.New("chat permission mode is unsupported")
+	// ErrMCPSignInUnsupported reports a provider that cannot sign in to its own tool servers.
+	ErrMCPSignInUnsupported = errors.New("chat driver cannot sign in to MCP servers")
 	// ErrChatHistoryUnsettled means the native conversation history is not safe
 	// to project as complete. Only a ChatHistoryRefresher promises that another
 	// provider observation may make progress; rereading a snapshot need not.

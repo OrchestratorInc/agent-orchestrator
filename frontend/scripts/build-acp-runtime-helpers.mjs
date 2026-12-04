@@ -611,13 +611,6 @@ export function patchClaudeBackgroundTasks(adapterPath) {
 	return true;
 }
 
-// Reuse the pinned bridge's native task registry. Ending its process loses the
-// task monitor even when a background shell's process group survives. Claude
-// Code also starts cycles on its own after an AO turn, for example to answer a
-// finished task's notification. AO has no turn for those, and the finished
-// task has already left the registry, so the SDK's last reported state is the
-// only signal that the agent is still working. A query that never reports idle
-// again keeps its host awake, which is the safe side.
 async function aoWatchMcpSignIn(client, sessionId, session, query, server) {
 	const deadline = Date.now() + 600000;
 	while (Date.now() < deadline && !session.queryClosed && session.query === query) {
@@ -663,6 +656,13 @@ export function patchClaudeMcpSignIn(adapterPath) {
 	return true;
 }
 
+// Reuse the pinned bridge's native task registry. Ending its process loses the
+// task monitor even when a background shell's process group survives. Claude
+// Code also starts cycles on its own after an AO turn, for example to answer a
+// finished task's notification. AO has no turn for those, and the finished
+// task has already left the registry, so the SDK's last reported state is the
+// only signal that the agent is still working. A query that never reports idle
+// again keeps its host awake, which is the safe side.
 export function patchClaudeHibernationCheck(adapterPath) {
 	let source = readFileSync(adapterPath, "utf8");
 	const method = '"_ao/session/can_hibernate"';
