@@ -20,7 +20,7 @@ import { cn } from "../../lib/utils";
 import { isSteer, type BatchedDelivery, type ConversationItem } from "../../types/conversation";
 import type { WorkspaceSession } from "../../types/workspace";
 import { ArtifactPathCode, ChatMarkdown, SessionLabelLink, useChatLinkWorkspaces } from "./ChatMarkdown";
-import { formatMessageTimestamp, formatTime, humanVisibleText, QueuedNote, ResponseSpinner, stripSteerSenderPrefix } from "./ChatTimelineItems";
+import { formatMessageTimestamp, formatTime, humanVisibleText, QueuedNote, ResponseSpinner, stripSteerSenderPrefix, withoutBotContext } from "./ChatTimelineItems";
 import { AgentAvatar } from "../AgentAvatar";
 import { AGENT_LABELS, type AgentId } from "../../lib/agent-options";
 import { Pressable } from "../ui/pressable";
@@ -172,9 +172,10 @@ export const piggybackedUpdates = cachedBy((item): WorkerUpdate[] => {
 		? item.role === "user" && item.origin === "human" ? item.text : undefined
 		: isSteer(item) && !item.detail?.senderSessionId?.trim() ? item.detail?.text ?? item.summary : undefined;
 	if (text === undefined) return [];
-	const visible = humanVisibleText(text);
-	if (visible === text) return [];
-	const envelope = text
+	const withReports = withoutBotContext(text);
+	const visible = humanVisibleText(withReports);
+	if (visible === withReports) return [];
+	const envelope = withReports
 		.slice(visible.length)
 		.trim()
 		.replace(/^<ao-worker-reports>/, "")

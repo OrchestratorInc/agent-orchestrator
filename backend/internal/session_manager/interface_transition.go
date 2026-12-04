@@ -186,16 +186,22 @@ func (m *Manager) StartInterfaceTransition(
 	if !historyPolicy.Valid() {
 		return domain.SessionInterfaceTransition{}, fmt.Errorf("transition history policy %q is invalid", historyPolicy)
 	}
-	store, ok := m.store.(interfaceTransitionStore)
-	if !ok {
-		return domain.SessionInterfaceTransition{}, ErrInterfaceHandoffUnsupported
-	}
 	rec, found, err := m.store.GetSession(ctx, id)
 	if err != nil {
 		return domain.SessionInterfaceTransition{}, err
 	}
 	if !found {
 		return domain.SessionInterfaceTransition{}, ErrNotFound
+	}
+	if m.isBotSession(rec) {
+		if target == domain.SessionModeTUI {
+			return domain.SessionInterfaceTransition{}, ErrBotChatOnly
+		}
+		return domain.SessionInterfaceTransition{}, errBotSession("switch", id)
+	}
+	store, ok := m.store.(interfaceTransitionStore)
+	if !ok {
+		return domain.SessionInterfaceTransition{}, ErrInterfaceHandoffUnsupported
 	}
 	if rec.IsTerminated {
 		return domain.SessionInterfaceTransition{}, ErrTerminated

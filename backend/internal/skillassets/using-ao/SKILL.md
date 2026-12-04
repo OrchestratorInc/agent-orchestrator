@@ -8,6 +8,8 @@ trigger: "Using the `ao` CLI, setting up Orchestrator for a user, importing exis
 
 `ao` is a thin CLI over the local Orchestrator daemon. Every command is `ao <command> --help` for the authoritative flag list.
 
+**Start here** when asked to set Orchestrator up or to hand it work: `ao setup --json` (one command to ready: daemon, agent, GitHub, project; exit `10` lists what a person must do in `next_actions`), then `ao task start "<brief>" --wait --json` (hands the task to the project's orchestrator and confirms it started), then `ao task status <task-id> --json` or `ao task wait <task-id>` to follow it. Use `ao spawn` and `ao send` only for what these don't cover.
+
 | Command | What it does | When to use | Details |
 |---|---|---|---|
 | `spawn` | Spawn a project worker, orchestrator, or projectless standalone worker | Starting a new task or issue | [commands/spawn.md](commands/spawn.md) |
