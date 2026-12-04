@@ -1,6 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { createRef } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { resetArtifactFrameLinksForTest } from "../hooks/useArtifactFrameLinks";
+import { aoBridge } from "../lib/bridge";
 import { CloudCpError } from "../lib/cloud-cp";
 import { SharedArtifactFrame } from "./SharedArtifactFrame";
 
@@ -24,6 +27,32 @@ describe("SharedArtifactFrame", () => {
 		expect(frame).toHaveAttribute("src", "https://q3-report.share.test/?vt=token");
 		expect(frame).toHaveAttribute("sandbox", "allow-scripts allow-forms");
 		expect(mocks.view).toHaveBeenCalledWith("q3-report", expect.anything());
+	});
+
+	it("opens a link out of the page in the browser once the person clicked into it, and shows the page again", async () => {
+		resetArtifactFrameLinksForTest();
+		let linkRefused: (link: { url: string; frameUrl: string }) => void = () => undefined;
+		vi.spyOn(aoBridge.cloudArtifact, "onLinkRefused").mockImplementation((listener) => {
+			linkRefused = listener;
+			return () => undefined;
+		});
+		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+		mocks.view.mockResolvedValue({ linkId: "q3-report", name: "q3.html", contentType: "text/html", size: 1, updatedAt: "", contentUrl: "https://q3-report.share.test/?vt=token" });
+		const frameRef = createRef<HTMLIFrameElement>();
+		render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><SharedArtifactFrame frameRef={frameRef} linkId="q3-report" title="q3.html" /></QueryClientProvider>);
+		const frame = await screen.findByTitle("q3.html");
+		expect(frameRef.current).toBe(frame);
+		const link = { url: "https://github.com/o/r/pull/1", frameUrl: "https://q3-report.share.test/?vt=token" };
+		act(() => linkRefused(link));
+		expect(openExternal).not.toHaveBeenCalled();
+		frame.focus();
+		act(() => linkRefused(link));
+		expect(openExternal).toHaveBeenCalledWith("https://github.com/o/r/pull/1");
+		const reloaded = screen.getByTitle("q3.html");
+		expect(reloaded).not.toBe(frame);
+		expect(reloaded).toHaveAttribute("src", "https://q3-report.share.test/?vt=token");
+		expect(frameRef.current).toBe(reloaded);
+		expect(mocks.view).toHaveBeenCalledTimes(1);
 	});
 
 	it("plays a shared video in a video element, not a frame", async () => {

@@ -270,6 +270,7 @@ if (typeof window !== "undefined") {
 			fetch: async () => new Uint8Array(),
 			openFolder: async () => undefined,
 			onFrameNavigated: () => () => undefined,
+			onLinkRefused: () => () => undefined,
 		},
 		artifactSnapshot: {
 			request: async () => false,
