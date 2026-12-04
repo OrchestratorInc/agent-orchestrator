@@ -1101,6 +1101,8 @@
 	"terminal.sessionLoader.label": "Session setup activity",
 	"terminal.sessionLoader.openCoderWorkspace": "Open the workspace in Coder",
 	"terminal.sessionLoader.queuedMessage": "Your message, sent when the workspace is ready",
+	"terminal.sessionLoader.elapsed": "Starting for {{time}}",
+	"terminal.sessionLoader.slow": "This is taking longer than usual. Orchestrator keeps trying; archive the session to stop it.",
 	"createProject.githubAuthFailed": "GitHub authentication failed",
 	"createProject.githubAuthorizationExpired": "GitHub authorization expired.",
 	"createProject.githubReposFailed": "Failed to load repositories.",

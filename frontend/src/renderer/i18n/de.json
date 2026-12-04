@@ -1104,6 +1104,8 @@
 	"terminal.sessionLoader.label": "Aktivität zur Sitzungseinrichtung",
 	"terminal.sessionLoader.openCoderWorkspace": "Workspace in Coder öffnen",
 	"terminal.sessionLoader.queuedMessage": "Deine Nachricht, gesendet, sobald der Arbeitsbereich bereit ist",
+	"terminal.sessionLoader.elapsed": "Startet seit {{time}}",
+	"terminal.sessionLoader.slow": "Das dauert länger als üblich. Orchestrator versucht es weiter; archiviere die Sitzung, um es zu beenden.",
 	"createProject.githubAuthFailed": "GitHub-Authentifizierung fehlgeschlagen",
 	"createProject.githubAuthorizationExpired": "Die GitHub-Autorisierung ist abgelaufen.",
 	"createProject.githubReposFailed": "Repositorys konnten nicht geladen werden.",

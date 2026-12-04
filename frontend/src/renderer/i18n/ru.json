@@ -1119,6 +1119,8 @@
 	"terminal.sessionLoader.label": "Ход подготовки сессии",
 	"terminal.sessionLoader.openCoderWorkspace": "Открыть рабочее пространство в Coder",
 	"terminal.sessionLoader.queuedMessage": "Ваше сообщение отправится, когда рабочее пространство будет готово",
+	"terminal.sessionLoader.elapsed": "Запуск идёт {{time}}",
+	"terminal.sessionLoader.slow": "Это занимает больше времени, чем обычно. Orchestrator продолжает попытки; архивируйте сессию, чтобы остановить запуск.",
 	"createProject.githubAuthFailed": "Ошибка аутентификации GitHub",
 	"createProject.githubAuthorizationExpired": "Срок авторизации GitHub истёк.",
 	"createProject.githubReposFailed": "Не удалось загрузить репозитории.",

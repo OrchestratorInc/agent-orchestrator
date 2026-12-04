@@ -1117,6 +1117,8 @@
 	"terminal.sessionLoader.label": "Actividad de configuración de la sesión",
 	"terminal.sessionLoader.openCoderWorkspace": "Abrir el espacio de trabajo en Coder",
 	"terminal.sessionLoader.queuedMessage": "Tu mensaje, que se enviará cuando el espacio de trabajo esté listo",
+	"terminal.sessionLoader.elapsed": "Iniciando desde hace {{time}}",
+	"terminal.sessionLoader.slow": "Esto está tardando más de lo habitual. Orchestrator sigue intentándolo; archiva la sesión para detenerlo.",
 	"createProject.githubAuthFailed": "Error de autenticación de GitHub",
 	"createProject.githubAuthorizationExpired": "La autorización de GitHub ha caducado.",
 	"createProject.githubReposFailed": "No se pudieron cargar los repositorios.",

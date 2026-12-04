@@ -1101,6 +1101,8 @@
 	"terminal.sessionLoader.label": "Oturum kurulum etkinliği",
 	"terminal.sessionLoader.openCoderWorkspace": "Çalışma alanını Coder'da açın",
 	"terminal.sessionLoader.queuedMessage": "Çalışma alanı hazır olduğunda gönderilecek mesajınız",
+	"terminal.sessionLoader.elapsed": "{{time}} süredir başlatılıyor",
+	"terminal.sessionLoader.slow": "Bu her zamankinden uzun sürüyor. Orchestrator denemeye devam ediyor; durdurmak için oturumu arşivleyin.",
 	"createProject.githubAuthFailed": "GitHub kimlik doğrulaması başarısız oldu",
 	"createProject.githubAuthorizationExpired": "GitHub yetkilendirmesinin süresi doldu.",
 	"createProject.githubReposFailed": "Depolar yüklenemedi.",
