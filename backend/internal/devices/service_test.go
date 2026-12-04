@@ -2163,3 +2163,75 @@ func TestABootDuringRetirementKeepsTheNewRecords(t *testing.T) {
 		t.Fatalf("shutdowns = %v, want none: s-2 is still running", got)
 	}
 }
+
+// A list read that a boot or a newer list overtook answers from its own list
+// but does not keep it; with nothing in between, it is kept.
+func TestADecisionReadKeepsItsListOnlyWhenNothingChangedMeanwhile(t *testing.T) {
+	ctx := context.Background()
+	p := iosFleet()
+	now := time.Unix(100, 0)
+	svc := newAvailable(Config{DataDir: t.TempDir(), Provider: p, Now: func() time.Time { return now }})
+	if _, err := svc.Setup(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.awaitReady(ctx); err != nil {
+		t.Fatal(err)
+	}
+	p.mu.Lock()
+	device := p.devices[0]
+	p.mu.Unlock()
+	during := func(change func()) {
+		t.Helper()
+		now = now.Add(liveListTTL + time.Second) // aged: the read lists again
+		var once sync.Once
+		p.mu.Lock()
+		p.listHook = func() { once.Do(change) }
+		p.mu.Unlock()
+		if _, ok := svc.listedDevice(ctx, device); !ok {
+			t.Fatal("the read did not answer from its own list")
+		}
+		p.mu.Lock()
+		p.listHook = nil
+		p.mu.Unlock()
+	}
+
+	// A boot ends while the list is read: the list may show the device mid-boot.
+	during(func() {
+		svc.mu.Lock()
+		svc.bootGen++
+		svc.dropListLocked()
+		svc.mu.Unlock()
+	})
+	svc.mu.Lock()
+	kept := svc.listed
+	svc.mu.Unlock()
+	if kept != nil {
+		t.Fatalf("kept %v, listed before a boot that ended meanwhile", kept)
+	}
+
+	// A refresh stores a newer list meanwhile: that one stays.
+	newer := []ports.DeviceInfo{{ID: "newer", Platform: ports.DevicePlatformIOS}}
+	during(func() {
+		svc.mu.Lock()
+		svc.keepListLocked(newer)
+		svc.mu.Unlock()
+	})
+	svc.mu.Lock()
+	kept = svc.listed
+	svc.mu.Unlock()
+	if len(kept) != 1 || kept[0].ID != "newer" {
+		t.Fatalf("kept %v over the newer list", kept)
+	}
+
+	// Nothing in between: the read's list is kept.
+	now = now.Add(liveListTTL + time.Second)
+	if _, ok := svc.listedDevice(ctx, device); !ok {
+		t.Fatalf("device %s not listed", device.ID)
+	}
+	svc.mu.Lock()
+	kept = svc.listed
+	svc.mu.Unlock()
+	if len(kept) == 0 || kept[0].ID == "newer" {
+		t.Fatalf("kept %v, want the read's own list", kept)
+	}
+}
