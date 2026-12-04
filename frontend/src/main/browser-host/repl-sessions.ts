@@ -601,6 +601,54 @@ export function resolveExplicitOrAgentTab(
   return liveSession.tabs.size ? agentEntry(liveSession) : undefined;
 }
 
+/**
+ * Per-session FIFO serializer for `browser_run` admission so concurrent calls
+ * on the same session (e.g. across a browser.sock disconnect/reconnect unwind
+ * or direct callers) cannot overwrite `managed.activeRun`, `projectId`,
+ * `requestApproval`, or `artifactDir`.
+ */
+export function createSessionRunSerializer() {
+  const runLocks = new Map<string, Promise<void>>();
+  return async <T>(
+    sessionId: string,
+    signal: AbortSignal | undefined,
+    fn: () => Promise<T>,
+  ): Promise<T> => {
+    throwIfAborted(signal);
+    const prev = runLocks.get(sessionId);
+    let release!: () => void;
+    const mine = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const tail = (prev ? prev.catch(() => undefined) : Promise.resolve()).then(
+      () => mine,
+    );
+    runLocks.set(sessionId, tail);
+
+    if (prev) {
+      try {
+        await awaitWithSignal(prev.catch(() => undefined), signal);
+      } catch (error) {
+        release();
+        if (runLocks.get(sessionId) === tail) {
+          runLocks.delete(sessionId);
+        }
+        throw error;
+      }
+    }
+
+    try {
+      throwIfAborted(signal);
+      return await fn();
+    } finally {
+      release();
+      if (runLocks.get(sessionId) === tail) {
+        runLocks.delete(sessionId);
+      }
+    }
+  };
+}
+
 export type ReplSessionManagerDeps = {
   options: BrowserViewHostOptions;
   agentBrowserTargets: (session: BrowserSessionEntry) => AgentBrowserTargetProvider;
@@ -751,6 +799,7 @@ export function createReplSessionManager(
   } = deps;
   const enableApprovals = (deps.enableApprovals ?? options.enableApprovals) !== false;
   const sessions = new Map<string, ManagedReplSession>();
+  const withSessionRunLock = createSessionRunSerializer();
   const popupGraceMs =
     typeof options.replPopupGraceMs === "number" &&
     Number.isFinite(options.replPopupGraceMs) &&
@@ -1681,164 +1730,166 @@ export function createReplSessionManager(
     }
     const timeoutMs = normalizeRunTimeoutMs(args.timeoutMs);
 
-    const managed = getOrCreateSession(session, runtime);
-    if (reset) {
-      clearManagedDownloads(managed);
-      await managed.repl.reset();
-      clearExplicitViewports(managed, session);
-      managed.queuedNotices.length = 0;
-      managed.queuedPopupAdopted = false;
-      if (!code.trim()) {
-        return {
-          ok: true,
-          reset: true,
-          output: "",
-          logs: [],
-          truncated: false,
-          durationMs: 0,
-          untrustedExternalContent: true,
-        };
-      }
-    }
-
-    const currentRuntimeTarget = runtime.getActiveTargetId(session.sessionId);
-    const entry =
-      (currentRuntimeTarget && !session.agentRetargetPending
-        ? session.tabs.get(currentRuntimeTarget)
-        : undefined) ??
-      (session.tabs.size > 0 ? agentEntry(session) : undefined);
-    if (entry) {
-      await prepareEntryForRepl(session, entry);
-      if (
-        session.agentRetargetPending ||
-        !currentRuntimeTarget ||
-        !session.tabs.has(currentRuntimeTarget)
-      ) {
-        runtime.setActiveTargetId(session.sessionId, entry.tabId);
-      }
-    }
-
-    const runArtifactDir =
-      typeof args._artifactDir === "string" && args._artifactDir.trim()
-        ? args._artifactDir.trim()
-        : undefined;
-    if (runArtifactDir) {
-      managed.lastArtifactDir = runArtifactDir;
-    }
-    const activeRun: ActiveReplRun = {
-      session,
-      projectId: typeof args._projectId === "string" ? args._projectId : undefined,
-      artifactDir: runArtifactDir ?? managed.lastArtifactDir,
-      requestApproval: context?.requestApproval,
-      openedTab: false,
-      popupAdopted: false,
-      popupNotices: [],
-      pendingPopups: new Set(),
-    };
-    managed.activeRun = activeRun;
-
-    const systemNotes: ReplOutputEntry[] = [];
-    if (session.agentRetargetPending && entry) {
-      onRetargetReported();
-      const safeTitle = sanitizeBrowserTitle(
-        entry.view.webContents.getTitle() || entry.state.title || "Untitled",
-      );
-      const safeUrl = sanitizeBrowserURL(
-        entry.view.webContents.getURL() || entry.state.url || "",
-      );
-      systemNotes.push({
-        level: "log",
-        text: `[system] previous active tab was closed; switched to ${safeTitle} (${safeUrl})`,
-      });
-    }
-    if (managed.queuedNotices.length > 0) {
-      systemNotes.push(...managed.queuedNotices.splice(0));
-    }
-    const hadQueuedPopup = managed.queuedPopupAdopted;
-    managed.queuedPopupAdopted = false;
-
-    let result: ReplRunResult;
-    try {
-      result = await managed.repl.run(code, { timeoutMs, signal });
-      // Wait for any popups opened by this script to settle within grace so
-      // their steering notice lands in this run's output.
-      if (activeRun.pendingPopups.size > 0 && !signal?.aborted) {
-        const settleAll = Promise.allSettled([...activeRun.pendingPopups]);
-        if (signal) {
-          await Promise.race([
-            settleAll,
-            new Promise<void>((resolve) => {
-              signal.addEventListener("abort", () => resolve(), { once: true });
-            }),
-          ]);
-        } else {
-          await settleAll;
+    return withSessionRunLock(session.sessionId, signal, async () => {
+      const managed = getOrCreateSession(session, runtime);
+      if (reset) {
+        clearManagedDownloads(managed);
+        await managed.repl.reset();
+        clearExplicitViewports(managed, session);
+        managed.queuedNotices.length = 0;
+        managed.queuedPopupAdopted = false;
+        if (!code.trim()) {
+          return {
+            ok: true,
+            reset: true,
+            output: "",
+            logs: [],
+            truncated: false,
+            durationMs: 0,
+            untrustedExternalContent: true,
+          };
         }
       }
-      if (activeRun.popupNotices.length > 0) {
-        systemNotes.push(...activeRun.popupNotices);
+
+      const currentRuntimeTarget = runtime.getActiveTargetId(session.sessionId);
+      const entry =
+        (currentRuntimeTarget && !session.agentRetargetPending
+          ? session.tabs.get(currentRuntimeTarget)
+          : undefined) ??
+        (session.tabs.size > 0 ? agentEntry(session) : undefined);
+      if (entry) {
+        await prepareEntryForRepl(session, entry);
+        if (
+          session.agentRetargetPending ||
+          !currentRuntimeTarget ||
+          !session.tabs.has(currentRuntimeTarget)
+        ) {
+          runtime.setActiveTargetId(session.sessionId, entry.tabId);
+        }
       }
-      const tabCount = openAgentTabs(session).length;
-      if (
-        (activeRun.openedTab || activeRun.popupAdopted || hadQueuedPopup) &&
-        tabCount >= OPEN_TAB_WARNING_THRESHOLD
-      ) {
+
+      const runArtifactDir =
+        typeof args._artifactDir === "string" && args._artifactDir.trim()
+          ? args._artifactDir.trim()
+          : undefined;
+      if (runArtifactDir) {
+        managed.lastArtifactDir = runArtifactDir;
+      }
+      const activeRun: ActiveReplRun = {
+        session,
+        projectId: typeof args._projectId === "string" ? args._projectId : undefined,
+        artifactDir: runArtifactDir ?? managed.lastArtifactDir,
+        requestApproval: context?.requestApproval,
+        openedTab: false,
+        popupAdopted: false,
+        popupNotices: [],
+        pendingPopups: new Set(),
+      };
+      managed.activeRun = activeRun;
+
+      const systemNotes: ReplOutputEntry[] = [];
+      if (session.agentRetargetPending && entry) {
+        onRetargetReported();
+        const safeTitle = sanitizeBrowserTitle(
+          entry.view.webContents.getTitle() || entry.state.title || "Untitled",
+        );
+        const safeUrl = sanitizeBrowserURL(
+          entry.view.webContents.getURL() || entry.state.url || "",
+        );
         systemNotes.push({
-          level: "warn",
-          text: `[warning] ${tabCount} tabs are open. Close tabs you do not need as you work.`,
+          level: "log",
+          text: `[system] previous active tab was closed; switched to ${safeTitle} (${safeUrl})`,
         });
       }
-    } finally {
-      if (managed.activeRun === activeRun) {
-        managed.activeRun = null;
-        managed.lastRunEndedAt = Date.now();
+      if (managed.queuedNotices.length > 0) {
+        systemNotes.push(...managed.queuedNotices.splice(0));
       }
-    }
+      const hadQueuedPopup = managed.queuedPopupAdopted;
+      managed.queuedPopupAdopted = false;
 
-    const filler = options.credentialFiller;
-    if (result.images && result.images.length > 0) {
-      if (filler) {
-        for (const tab of openAgentTabs(session)) {
-          const blocked = await filler.screenshotBlocked(
-            session.sessionId,
-            vaultDocumentKey(tab),
-            vaultCdp(tab),
-          );
-          if (blocked) {
-            throw browserError("BROWSER_SECRET_FIELD_LOCKED", blocked);
+      let result: ReplRunResult;
+      try {
+        result = await managed.repl.run(code, { timeoutMs, signal });
+        // Wait for any popups opened by this script to settle within grace so
+        // their steering notice lands in this run's output.
+        if (activeRun.pendingPopups.size > 0 && !signal?.aborted) {
+          const settleAll = Promise.allSettled([...activeRun.pendingPopups]);
+          if (signal) {
+            await Promise.race([
+              settleAll,
+              new Promise<void>((resolve) => {
+                signal.addEventListener("abort", () => resolve(), { once: true });
+              }),
+            ]);
+          } else {
+            await settleAll;
           }
         }
+        if (activeRun.popupNotices.length > 0) {
+          systemNotes.push(...activeRun.popupNotices);
+        }
+        const tabCount = openAgentTabs(session).length;
+        if (
+          (activeRun.openedTab || activeRun.popupAdopted || hadQueuedPopup) &&
+          tabCount >= OPEN_TAB_WARNING_THRESHOLD
+        ) {
+          systemNotes.push({
+            level: "warn",
+            text: `[warning] ${tabCount} tabs are open. Close tabs you do not need as you work.`,
+          });
+        }
+      } finally {
+        if (managed.activeRun === activeRun) {
+          managed.activeRun = null;
+          managed.lastRunEndedAt = Date.now();
+        }
       }
-      const processed = processReplOutputImages(result.images);
-      const { images: _discardImages, ...restResult } = result;
-      result = {
-        ...restResult,
-        ...(processed.images.length > 0 ? { images: processed.images } : {}),
+
+      const filler = options.credentialFiller;
+      if (result.images && result.images.length > 0) {
+        if (filler) {
+          for (const tab of openAgentTabs(session)) {
+            const blocked = await filler.screenshotBlocked(
+              session.sessionId,
+              vaultDocumentKey(tab),
+              vaultCdp(tab),
+            );
+            if (blocked) {
+              throw browserError("BROWSER_SECRET_FIELD_LOCKED", blocked);
+            }
+          }
+        }
+        const processed = processReplOutputImages(result.images);
+        const { images: _discardImages, ...restResult } = result;
+        result = {
+          ...restResult,
+          ...(processed.images.length > 0 ? { images: processed.images } : {}),
+        };
+        if (processed.warnings.length > 0) {
+          systemNotes.push(...processed.warnings);
+        }
+      }
+
+      const withNotes = appendSystemNotes(result, systemNotes);
+      let response: ReplRunResponse = {
+        ...withNotes,
+        ...(reset ? { reset: true } : {}),
+        untrustedExternalContent: true,
       };
-      if (processed.warnings.length > 0) {
-        systemNotes.push(...processed.warnings);
+
+      if (filler) {
+        const shown = session.tabs.size ? agentEntry(session) : undefined;
+        response = shown
+          ? await filler.scrubLive(
+              session.sessionId,
+              vaultDocumentKey(shown),
+              vaultCdp(shown),
+              response,
+            )
+          : filler.scrub(session.sessionId, response);
       }
-    }
-
-    const withNotes = appendSystemNotes(result, systemNotes);
-    let response: ReplRunResponse = {
-      ...withNotes,
-      ...(reset ? { reset: true } : {}),
-      untrustedExternalContent: true,
-    };
-
-    if (filler) {
-      const shown = session.tabs.size ? agentEntry(session) : undefined;
-      response = shown
-        ? await filler.scrubLive(
-            session.sessionId,
-            vaultDocumentKey(shown),
-            vaultCdp(shown),
-            response,
-          )
-        : filler.scrub(session.sessionId, response);
-    }
-    return response;
+      return response;
+    });
   };
 
   const dispose = async (sessionId: string): Promise<void> => {

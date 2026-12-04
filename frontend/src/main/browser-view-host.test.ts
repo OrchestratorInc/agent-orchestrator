@@ -8567,6 +8567,144 @@ describe("browser view host REPL runner (action: run)", () => {
 		expect(resolveExplicitOrAgentTab(emptySession, undefined)).toBeUndefined();
 	});
 
+	it("serializes concurrent browser_run admission per session without blocking other sessions or aborted waiters", async () => {
+		const { createSessionRunSerializer } = await import("./browser-host/repl-sessions");
+		const serialize = createSessionRunSerializer();
+		const events: string[] = [];
+		let releaseFirst!: () => void;
+		const firstStarted = new Promise<void>((resolve) => {
+			void serialize("s-1", undefined, async () => {
+				events.push("s1-start-1");
+				resolve();
+				await new Promise<void>((r) => {
+					releaseFirst = r;
+				});
+				events.push("s1-end-1");
+				return "first";
+			});
+		});
+		await firstStarted;
+
+		const abortQueued = new AbortController();
+		const abortedRun = serialize("s-1", abortQueued.signal, async () => {
+			events.push("s1-aborted-should-not-run");
+			return "never";
+		});
+		const secondRun = serialize("s-1", undefined, async () => {
+			events.push("s1-start-2");
+			return "second";
+		});
+		// Different session runs immediately without waiting for s-1.
+		const otherSession = await serialize("s-2", undefined, async () => {
+			events.push("s2-run");
+			return "other";
+		});
+		expect(otherSession).toBe("other");
+
+		abortQueued.abort();
+		await expect(abortedRun).rejects.toMatchObject({ code: "BROWSER_COMMAND_CANCELED" });
+		expect(events).toEqual(["s1-start-1", "s2-run"]);
+
+		releaseFirst();
+		expect(await secondRun).toBe("second");
+		expect(events).toEqual(["s1-start-1", "s2-run", "s1-end-1", "s1-start-2"]);
+	});
+
+	it("prevents activeRun overlap across a browser.sock disconnect and fast reconnect while Run 1 unwinds", async () => {
+		const net = await import("node:net");
+		const { connectBrowserRuntime } = await import("./browser-runtime-link");
+		const { createSessionRunSerializer } = await import("./browser-host/repl-sessions");
+
+		const serialize = createSessionRunSerializer();
+
+		let inFlight = 0;
+		let maxInFlight = 0;
+		let activeRunId: string | null = null;
+		let overwriteDetected = false;
+		let run1StartedResolve!: () => void;
+		const run1Started = new Promise<void>((r) => (run1StartedResolve = r));
+		let run1DoneResolve!: () => void;
+		const run1Done = new Promise<void>((r) => (run1DoneResolve = r));
+		let run2ResultResolve!: () => void;
+		const run2Result = new Promise<void>((r) => (run2ResultResolve = r));
+		const connections: import("node:net").Socket[] = [];
+
+		const server = net.createServer((socket) => {
+			const connIdx = connections.length + 1;
+			connections.push(socket);
+			let buf = "";
+			socket.on("data", (chunk) => {
+				buf += chunk.toString("utf8");
+				let idx: number;
+				while ((idx = buf.indexOf("\n")) >= 0) {
+					const line = buf.slice(0, idx).trim();
+					buf = buf.slice(idx + 1);
+					if (!line) continue;
+					const msg = JSON.parse(line) as { type: string; version?: number; requestId?: string };
+					if (msg.type === "hello") {
+						socket.write(`${JSON.stringify({ type: "hello-ok", version: msg.version })}\n`);
+						if (connIdx === 1) {
+							socket.write(
+								`${JSON.stringify({ type: "command", requestId: "req-1", sessionId: "s-1", action: "run", args: { code: "run1" } })}\n`,
+							);
+						} else if (connIdx === 2) {
+							socket.write(
+								`${JSON.stringify({ type: "command", requestId: "req-2", sessionId: "s-1", action: "run", args: { code: "run2" } })}\n`,
+							);
+						}
+					} else if (msg.type === "result" && msg.requestId === "req-2") {
+						run2ResultResolve();
+					}
+				}
+			});
+		});
+
+		await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+		const addr = server.address() as import("node:net").AddressInfo;
+		const link = connectBrowserRuntime(
+			{ host: addr.address, port: addr.port },
+			{
+				token: "test-token",
+				execute: (command, signal) =>
+					serialize(command.sessionId, signal, async () => {
+						inFlight += 1;
+						maxInFlight = Math.max(maxInFlight, inFlight);
+						if (activeRunId !== null) overwriteDetected = true;
+						activeRunId = command.requestId;
+						try {
+							if (command.requestId === "req-1") {
+								run1StartedResolve();
+								await new Promise<void>((r) => {
+									if (signal.aborted) r();
+									else signal.addEventListener("abort", () => r(), { once: true });
+								});
+								// Outlast connectBrowserRuntime's 200ms reconnect backoff so Run #2 arrives while Run #1 unwinds.
+								await new Promise<void>((r) => setTimeout(r, 320));
+								return { ok: true };
+							}
+							return { ok: true };
+						} finally {
+							if (activeRunId === command.requestId) activeRunId = null;
+							inFlight -= 1;
+							if (command.requestId === "req-1") run1DoneResolve();
+						}
+					}),
+			},
+		);
+
+		try {
+			await run1Started;
+			connections[0]!.destroy();
+			await Promise.all([run1Done, run2Result]);
+			expect(maxInFlight).toBe(1);
+			expect(overwriteDetected).toBe(false);
+		} finally {
+			link.dispose();
+			for (const s of connections) s.destroy();
+			await new Promise<void>((r) => server.close(() => r()));
+		}
+	});
+
 	it.runIf(hasBrowserEngine)("runs stateful JS across calls, supports --reset, and disposes workers on __destroy-session", async () => {
 		const { host } = setupReplHost();
 		try {
