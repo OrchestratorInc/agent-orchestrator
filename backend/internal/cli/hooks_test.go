@@ -16,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/pricing"
 	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
@@ -2529,6 +2530,109 @@ func TestHooks_RetryOnlyUncommittedActivityProjection(t *testing.T) {
 				}
 			} else if logErr != nil || !strings.Contains(string(failure), "hook-request") {
 				t.Fatalf("exhausted retry lost request-correlated evidence: %s %v", failure, logErr)
+			}
+		})
+	}
+}
+
+// TestHooks_ClaudeDeadlineIsUnderClaudeHookTimeout pins the margin: Claude Code
+// kills the hook at the timeout AO installs, so the hook must give up first.
+func TestHooks_ClaudeDeadlineIsUnderClaudeHookTimeout(t *testing.T) {
+	claudeKill := time.Duration(claudecode.HookTimeoutSeconds) * time.Second
+	if claudeHookDeadline <= 0 || claudeHookDeadline > claudeKill-5*time.Second {
+		t.Fatalf("claude hook deadline = %v, want positive and at least 5s under Claude's %v kill", claudeHookDeadline, claudeKill)
+	}
+	if claudeHookDeadline >= commandTimeout {
+		t.Fatalf("claude hook deadline %v must be shorter than the generic CLI timeout %v", claudeHookDeadline, commandTimeout)
+	}
+}
+
+// TestHooks_ClaudePreToolUseFailsOpenWhenDaemonHangs covers #9637: a daemon
+// that never answers used to hold PreToolUse for the 2-minute CLI timeout,
+// past Claude Code's kill. The hook now gives up at its own deadline, exits 0,
+// gives no verdict on stdout, and logs the failure.
+func TestHooks_ClaudePreToolUseFailsOpenWhenDaemonHangs(t *testing.T) {
+	previous := claudeHookDeadline
+	claudeHookDeadline = 200 * time.Millisecond
+	t.Cleanup(func() { claudeHookDeadline = previous })
+	t.Setenv("AO_SESSION_ID", "ao-7")
+	cfg := setConfigEnv(t)
+	var calls atomic.Int32
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(release) })
+	writeRunFileFor(t, cfg, srv)
+
+	start := time.Now()
+	stdout, _, err := executeCLI(t, Deps{
+		In:           strings.NewReader(`{"session_id":"native-1","tool_name":"Bash","tool_use_id":"tool-1"}`),
+		ProcessAlive: func(int) bool { return true },
+	}, "hooks", "claude-code", "pre-tool-use")
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("hook must fail open, got %v", err)
+	}
+	if elapsed > 10*time.Second {
+		t.Fatalf("hook waited %v on a hung daemon; want it bounded by its %v deadline", elapsed, claudeHookDeadline)
+	}
+	if stdout != "" {
+		t.Fatalf("a timed-out PreToolUse must give no verdict, got stdout %q", stdout)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("daemon calls = %d, want 1 (a transport failure is not safe to resend)", calls.Load())
+	}
+	failure, logErr := os.ReadFile(filepath.Join(cfg.dataDir, "hooks.log"))
+	if logErr != nil || !strings.Contains(string(failure), "pre-tool-use") {
+		t.Fatalf("timed-out delivery was not logged: %s %v", failure, logErr)
+	}
+}
+
+// TestHooks_ClaudeBusyRetriesStayInsideDeadline: ACTIVITY_PROJECTION_BUSY
+// resends stop when one more would not fit before the Claude hook deadline,
+// and the busy response stays the logged failure. The injected clock puts the
+// hook near its deadline without waiting for it.
+func TestHooks_ClaudeBusyRetriesStayInsideDeadline(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		remaining time.Duration
+		wantCalls int32
+	}{
+		{"no room for a resend", 2 * time.Second, 1},
+		{"room for one resend", 4 * time.Second, 2},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("AO_SESSION_ID", "ao-7")
+			cfg := setConfigEnv(t)
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_ = json.NewEncoder(w).Encode(map[string]string{"code": "ACTIVITY_PROJECTION_BUSY", "message": "try again", "requestId": "busy-request"})
+			}))
+			t.Cleanup(srv.Close)
+			writeRunFileFor(t, cfg, srv)
+			skew := claudeHookDeadline - tt.remaining
+			stdout, _, err := executeCLI(t, Deps{
+				In:           strings.NewReader(`{"session_id":"native-1","tool_name":"Bash","tool_use_id":"tool-1"}`),
+				ProcessAlive: func(int) bool { return true },
+				Now:          func() time.Time { return time.Now().Add(skew) },
+			}, "hooks", "claude-code", "pre-tool-use")
+			if err != nil || stdout != "" {
+				t.Fatalf("hook must fail open with no verdict, got stdout %q, err %v", stdout, err)
+			}
+			if calls.Load() != tt.wantCalls {
+				t.Fatalf("daemon calls = %d, want %d", calls.Load(), tt.wantCalls)
+			}
+			failure, logErr := os.ReadFile(filepath.Join(cfg.dataDir, "hooks.log"))
+			if logErr != nil || !strings.Contains(string(failure), "busy-request") {
+				t.Fatalf("busy failure lost its request id: %s %v", failure, logErr)
 			}
 		})
 	}

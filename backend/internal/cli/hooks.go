@@ -857,7 +857,27 @@ func newHooksCommand(ctx *commandContext) *cobra.Command {
 	}
 }
 
+// claudeHookDeadline bounds one `ao hooks claude-code` run. Claude Code kills
+// a hook at claudecode.HookTimeoutSeconds and, for PreToolUse, warns that the
+// hook didn't check the tool call. The generic CLI commandTimeout is longer,
+// so without this a slow daemon holds every tool call until that kill (#9637).
+// The margin leaves room for process start and reading stdin.
+var claudeHookDeadline = time.Duration(claudecode.HookTimeoutSeconds)*time.Second - 5*time.Second
+
+// activityBusyRetryDelay is the wait before resending an activity report the
+// daemon refused with ACTIVITY_PROJECTION_BUSY. minActivityAttemptBudget is
+// the time a resend needs left on the hook's deadline to be worth starting.
+const (
+	activityBusyRetryDelay   = time.Second
+	minActivityAttemptBudget = 2 * time.Second
+)
+
 func (c *commandContext) runHook(ctx context.Context, agent, event string) error {
+	if domain.AgentHarness(agent) == domain.HarnessClaudeCode {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, claudeHookDeadline)
+		defer cancel()
+	}
 	observedAt := c.deps.Now()
 	if isAgyModernHookEvent(agent, event) {
 		// AGY requires every modern hook handler to return a JSON object, even
@@ -1079,7 +1099,12 @@ func (c *commandContext) postActivityHook(ctx context.Context, path string, req 
 			response.ErrorBody.Code != "ACTIVITY_PROJECTION_BUSY" {
 			return err
 		}
-		timer := time.NewTimer(time.Second)
+		// Keep the busy error, with its request id, instead of starting a
+		// resend the hook's deadline would cancel.
+		if deadline, ok := ctx.Deadline(); ok && deadline.Sub(c.deps.Now()) < activityBusyRetryDelay+minActivityAttemptBudget {
+			return err
+		}
+		timer := time.NewTimer(activityBusyRetryDelay)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
