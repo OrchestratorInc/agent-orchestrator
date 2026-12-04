@@ -1103,9 +1103,26 @@ func (s *Service) open(ctx context.Context, id domain.SessionID, req OpenRequest
 	}
 	if sl.platform == "" {
 		held := s.leasesOfLocked(id)
-		for _, l := range held {
-			if req.DeviceID != "" && (l.Device.ID == req.DeviceID || l.Device.Name == req.DeviceID) {
-				sl = slotOf(l)
+		if req.DeviceID != "" {
+			// A held device named by id is that one; by name, only if one
+			// held device has it (an iOS simulator and an Android AVD may share
+			// a name).
+			var byName []Lease
+			for _, l := range held {
+				if l.Device.ID == req.DeviceID {
+					sl, byName = slotOf(l), nil
+					break
+				}
+				if l.Device.Name == req.DeviceID {
+					byName = append(byName, l)
+				}
+			}
+			switch {
+			case len(byName) > 1:
+				s.mu.Unlock()
+				return Lease{}, errPlatformRequired(held)
+			case len(byName) == 1:
+				sl = slotOf(byName[0])
 			}
 		}
 		if sl.platform == "" && req.DeviceID == "" {
