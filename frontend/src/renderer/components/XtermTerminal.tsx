@@ -802,7 +802,8 @@ export function XtermTerminal(props: XtermTerminalProps) {
 		if (!termRef.current || !props.supportsCursorColorScheme) return;
 		announcedCursorSchemeRef.current = null;
 		notifyCursorSchemeRef.current(props.theme, true, true);
-	}, [props.theme, props.supportsCursorColorScheme]);
+		// Interface v2 changes the plate, so Cursor hears the new background too.
+	}, [props.theme, props.supportsCursorColorScheme, newDesktopUi]);
 
 	useEffect(() => {
 		const term = termRef.current;
