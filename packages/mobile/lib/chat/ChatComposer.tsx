@@ -78,6 +78,10 @@ const FIELD_WATCH_MS = 500;
 /** The collapsed composer's chips are this tall; their slop makes up the rest of a touch target. */
 const CHIP_HEIGHT = space.xxxl;
 const CHIP_SLOP = (touchTarget - CHIP_HEIGHT) / 2;
+/** The people chip's circles: this much of the capsule is left around them. */
+const CHIP_PEOPLE_INSET = space.xxs;
+/** The circles' faces, so a ring around each still fits the capsule's height. */
+export const CHIP_PERSON_SIZE = CHIP_HEIGHT - 2 * CHIP_PEOPLE_INSET - 4;
 /** The chips and the card's controls fade as the composer opens and closes. */
 const COMPOSER_FADE_MS = 160;
 /** How far above the dock the conversation starts fading out behind it. */
@@ -152,6 +156,7 @@ function Composer({
 	lockedPlaceholder,
 	settingsLocked,
 	notice,
+	presence,
 	onDraftChange,
 	onSend,
 	onAcknowledgeSend,
@@ -231,6 +236,11 @@ function Composer({
 	settingsLocked?: boolean;
 	/** Drawn above the field, attached to the composer: a shared session's who-is-writing strip. */
 	notice?: ReactNode;
+	/**
+	 * Who else has the session open, as a chip of their circles in the row over
+	 * the composer (a shared Cloud session's); a tap lists them.
+	 */
+	presence?: { accessibilityLabel: string; onPress(): void; content: ReactNode };
 	/** The draft and caret as they change, for a shared session's composer lease. */
 	onDraftChange?(text: string, caret: number | undefined): void;
 	onSend(text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[]): Promise<string>;
@@ -947,13 +957,16 @@ function Composer({
 	// The session's state as chips over the composer, open or not: the account's
 	// quota once that matters, its PR, what it changed, the device it holds, and
 	// how full the context is once that matters.
-	const chips = prChip || changes || device || contextMeter || quotaChip ? <Animated.View entering={FadeIn.duration(COMPOSER_FADE_MS)} exiting={FadeOut.duration(COMPOSER_FADE_MS)}>
+	const chips = presence || prChip || changes || device || contextMeter || quotaChip ? <Animated.View entering={FadeIn.duration(COMPOSER_FADE_MS)} exiting={FadeOut.duration(COMPOSER_FADE_MS)}>
 		<ScrollView key={fieldSize.fontScale} horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.chips}>
 			{/* First: the row scrolls with no indicator, and this is the only quota
 			    warning, so it must not start off screen behind the PR and changes chips. */}
 			{quotaChip ? <ComposerChip accessibilityLabel={quotaChip.accessibilityLabel} accessibilityHint="Opens context and usage" onPress={onOpenUsage}>
 				<AppSymbol name="warning" size={iconSize.xs} color={quotaChip.severity === "critical" ? t.red : t.amber} />
 				<Text numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.chrome} style={[styles.contextText, styles.tabular, { color: quotaChip.severity === "critical" ? t.red : t.amber }]}>{quotaChip.label}</Text>
+			</ComposerChip> : null}
+			{presence ? <ComposerChip accessibilityLabel={presence.accessibilityLabel} accessibilityHint="Lists who has this session open" onPress={presence.onPress} compact>
+				{presence.content}
 			</ComposerChip> : null}
 			{prChip ? <ComposerChip accessibilityLabel={prChipAccessibilityLabel(prChip.lead, prChip.leadSummary, prChip.badge, prChip.leadMerging)} accessibilityHint={prChip.rows.length > 1 ? "Lists this worker's pull requests" : "Opens the pull request review"} onPress={openPullRequests}>
 				<PRChipContent pr={prChip.lead} summary={prChip.leadSummary} merging={prChip.leadMerging} more={prChip.badge.more > 0 ? { count: prChip.badge.more, tone: prChip.badge.moreTone } : undefined} />
@@ -1198,7 +1211,7 @@ const dockFadeStyle = { position: "absolute", top: -DOCK_FADE_RISE, left: 0, rig
  * One of the collapsed composer's chips: a compact glass capsule (an elevated
  * one on Android and before iOS 26) that opens what it names.
  */
-function ComposerChip({ accessibilityLabel, accessibilityHint, onPress, children }: { accessibilityLabel: string; accessibilityHint: string; onPress?(): void; children: ReactNode }) {
+function ComposerChip({ accessibilityLabel, accessibilityHint, onPress, compact, children }: { accessibilityLabel: string; accessibilityHint: string; onPress?(): void; compact?: boolean; children: ReactNode }) {
 	const styles = useThemedStyles(makeStyles);
 	const feedback = usePressFeedback("button");
 	return <Pressable
@@ -1210,7 +1223,8 @@ function ComposerChip({ accessibilityLabel, accessibilityHint, onPress, children
 		android_ripple={feedback.android_ripple}
 		disabled={!onPress}
 		onPress={onPress}
-		style={({ pressed }) => [styles.chip, pressed && feedback.pressed]}
+		// Compact: circles fill it nearly edge to edge, so one person's reads as a round chip.
+		style={({ pressed }) => [styles.chip, compact && styles.compactChip, pressed && feedback.pressed]}
 	>
 		<ComposerGlass radius={CHIP_HEIGHT / 2} />
 		{children}
@@ -1243,6 +1257,7 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	chips: { gap: space.xs, paddingVertical: CHIP_SLOP },
 	// A capsule; the glass fills it on iOS 26, so the fill drops out there.
 	chip: { height: CHIP_HEIGHT, flexDirection: "row", alignItems: "center", gap: space.xxs, paddingHorizontal: space.md, borderRadius: radius.pill, borderCurve: "continuous", overflow: "hidden", backgroundColor: composerGlassSupported ? "transparent" : t.bgElevated, borderWidth: composerGlassSupported ? 0 : rowDividerWidth, borderColor: t.borderDefault },
+	compactChip: { paddingHorizontal: CHIP_PEOPLE_INSET },
 	// Never shrunk: the chips scroll sideways, so a count is shown whole rather than cut to "+..".
 	chipText: { fontFamily: "DMSans_600SemiBold", flexShrink: 0, color: t.textSecondary, fontSize: type.footnote.fontSize, fontWeight: "600" },
 	chipCount: { fontFamily: t.fontMono, flexShrink: 0, fontSize: type.footnote.fontSize },

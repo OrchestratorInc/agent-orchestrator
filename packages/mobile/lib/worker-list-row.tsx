@@ -417,7 +417,8 @@ function WorkerRowContents({
 				{/* The machine, its glyph leading, at the line's far end, as the age
 				    ends the title's line. */}
 				{machine ? (
-					<View testID="worker-machine-identity" accessibilityLabel={`Machine ${machine.name}`} style={styles.machineChip}>
+					// On a shared row it is always Cloud, a word: the access tag gives way instead.
+					<View testID="worker-machine-identity" accessibilityLabel={`Machine ${machine.name}`} style={[styles.machineChip, access && styles.machineChipWhole]}>
 						<MachineAvatar testID="machine-identity-symbol" appearance={machine.appearance} size={14} color={t.textTertiary} />
 						<Text testID="machine-identity-name" style={[styles.meta, styles.shrink]} numberOfLines={1}>{machine.name}</Text>
 					</View>
@@ -563,6 +564,7 @@ const makeStyles = (t: Theme) =>
 		// weighs shrinking by flexShrink times width, so the machine's far larger
 		// weight empties it before the project gives up much. The pill never shrinks.
 		machineChip: { flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 1000, minWidth: 0, marginLeft: "auto", paddingLeft: space.sm },
+		machineChipWhole: { flexShrink: 0 },
 		project: { flexShrink: 1, minWidth: 0 },
 		shrink: { flexShrink: 1 },
 		pill: { flexDirection: "row", alignItems: "center", gap: 3, flexShrink: 0, height: 20, paddingHorizontal: 7, borderRadius: 10 },

@@ -57,10 +57,11 @@ describe("the strip above a shared composer", () => {
 		expect(sharedNoticeModel(state, view(state), ME)).toBeUndefined();
 	});
 
-	it("lists who else is here", () => {
+	// Who else is here is the composer's people chip; the strip is only for the turn to write.
+	it("shows nothing while others are here but nobody is writing", () => {
 		const names = ["Ann", "Bo", "Cy", "Di", "Ed"];
 		const state = live([viewer(ME, "Me"), ...names.map((name) => viewer(name.toLowerCase(), name))]);
-		expect(sharedNoticeModel(state, view(state), ME)).toEqual({ status: "Also here: Ann, Bo, Cy +2", actions: [] });
+		expect(sharedNoticeModel(state, view(state), ME)).toBeUndefined();
 	});
 
 	it("offers a turn while someone else writes, and the line's place once in it", () => {

@@ -20,7 +20,12 @@ export function sessionPeopleStackWidth(count: number, size = DEFAULT_SIZE): num
  * the desktop's SessionPeopleStack draws them. A tap lists everyone and what
  * they are doing (the desktop's hover card).
  */
-export function SessionPeopleStack({ people, list = people, me, size = DEFAULT_SIZE, ringColor }: {
+/** Lists everyone in the session and what they are doing (the desktop's hover card). */
+export function showSessionPeople(list: readonly SessionPerson[], me: string | undefined): void {
+	Alert.alert("People in this session", orderSessionPeople(list).map((person) => `${personName(person, me)} · ${personStateLabel(person.state)}`).join("\n"));
+}
+
+export function SessionPeopleStack({ people, list = people, me, size = DEFAULT_SIZE, ringColor, interactive = true }: {
 	/** Who the circles show. */
 	people: readonly SessionPerson[];
 	/** Who the list names; the circles' people by default. */
@@ -29,6 +34,8 @@ export function SessionPeopleStack({ people, list = people, me, size = DEFAULT_S
 	size?: number;
 	/** The ring between overlapping circles, matched to the surface behind them. */
 	ringColor?: string;
+	/** Off inside a control that lists the people itself (the composer's chip). */
+	interactive?: boolean;
 }) {
 	const t = useTheme();
 	const ordered = orderSessionPeople(people);
@@ -39,9 +46,8 @@ export function SessionPeopleStack({ people, list = people, me, size = DEFAULT_S
 	const outer = size + RING * 2;
 	const ring = ringColor ?? t.bgBase;
 	const width = sessionPeopleStackWidth(ordered.length, size);
-	const openList = () => Alert.alert("People in this session", listed.map((person) => `${personName(person, me)} · ${personStateLabel(person.state)}`).join("\n"));
-	return (
-		<Pressable accessibilityRole="button" accessibilityLabel={label} onPress={openList} hitSlop={8} style={[styles.row, { width, height: outer }]} testID="session-people">
+	const circles = (
+		<>
 			{shown.map((person, index) => (
 				<View
 					key={person.userId}
@@ -55,6 +61,12 @@ export function SessionPeopleStack({ people, list = people, me, size = DEFAULT_S
 					<Text allowFontScaling={false} style={[styles.initials, { color: t.textSecondary, fontSize: Math.round(size * 0.42) }]}>+{more}</Text>
 				</View>
 			) : null}
+		</>
+	);
+	if (!interactive) return <View style={[styles.row, { width, height: outer }]} testID="session-people">{circles}</View>;
+	return (
+		<Pressable accessibilityRole="button" accessibilityLabel={label} onPress={() => showSessionPeople(listed, me)} hitSlop={8} style={[styles.row, { width, height: outer }]} testID="session-people">
+			{circles}
 		</Pressable>
 	);
 }
