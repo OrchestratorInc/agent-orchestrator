@@ -1377,6 +1377,14 @@ describe("messages an outside tool relayed", () => {
 		expect(screen.getByTestId("agent-message")).toHaveTextContent("Grok BotStop that.");
 	});
 
+	it("names an agent ao send noted by its harness id, with that agent's logo", () => {
+		renderOrchestrator([automation("t1", 1, "[via codex on Air] Ship it."), reply("t1", 2, "Shipped.")]);
+
+		const message = screen.getByTestId("agent-message");
+		expect(message).toHaveTextContent("Codex on AirShip it.");
+		expect(message.querySelector("img")).not.toBeNull();
+	});
+
 	it("keeps a message an AO session sent as that session's, whatever its text says", () => {
 		renderOrchestrator([{ ...automation("t1", 1, `[via Grok Bot] ${ask}`), senderSessionId: "proj-404" }, reply("t1", 2, "Ok.")], vi.fn(), [], "worker");
 

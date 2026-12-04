@@ -3366,7 +3366,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							sizing.maxPercent,
 							sizing.chatMinWidth,
 						),
-						"--session-inspector-motion-duration": newDesktopUi ? "var(--duration-panel)" : `${INSPECTOR_SPRING_MS}ms`,
+						"--session-inspector-motion-duration": newDesktopUi ? "var(--duration-shell)" : `${INSPECTOR_SPRING_MS}ms`,
 						"--session-inspector-motion-easing": newDesktopUi ? "var(--ease-drawer)" : INSPECTOR_SPRING_EASING,
 					} as CSSProperties
 				}

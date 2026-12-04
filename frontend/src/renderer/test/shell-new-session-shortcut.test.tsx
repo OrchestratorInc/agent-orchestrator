@@ -227,13 +227,16 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	toWorkspaceSession: (session: { id: string }, project: { id: string; name: string }) => ({ ...session, workspaceId: project.id, workspaceName: project.name }),
 }));
 
-vi.mock("../lib/host-clients", () => ({
-	clientForHost: () => ({ DELETE: shellMocks.remoteDelete }),
-	connectHost: vi.fn(),
-	connectedHosts: () => [],
-	disconnectHost: vi.fn(),
-	subscribeConnectedHosts: () => () => undefined,
-}));
+vi.mock("../lib/host-clients", () => {
+	const noHosts: string[] = [];
+	return {
+		clientForHost: () => ({ DELETE: shellMocks.remoteDelete }),
+		connectHost: vi.fn(),
+		connectedHosts: () => noHosts,
+		disconnectHost: vi.fn(),
+		subscribeConnectedHosts: () => () => undefined,
+	};
+});
 
 // Remote-hosts-off (the beforeEach default) looks like listed: false, as the
 // real hook leaves it. When a test leaves remoteHostsState null, the real
@@ -1778,6 +1781,17 @@ describe("shell session deep links", () => {
 	it("navigates to a live session named by an ao-app link", async () => {
 		await renderShellWithReadyDaemon();
 		emitSessionDeepLink("ao-app://sessions/proj-1/sess-1");
+		expect(shellMocks.navigate).toHaveBeenCalledWith({
+			to: "/projects/$projectId/sessions/$sessionId",
+			params: { projectId: "proj-1", sessionId: "sess-1" },
+		});
+	});
+
+	it("closes global settings so the linked session is not left hidden behind it", async () => {
+		await renderShellWithReadyDaemon();
+		act(() => useUiStore.setState({ settingsModal: { scope: "global" } }));
+		emitSessionDeepLink("ao-app://sessions/proj-1/sess-1");
+		expect(useUiStore.getState().settingsModal).toBeNull();
 		expect(shellMocks.navigate).toHaveBeenCalledWith({
 			to: "/projects/$projectId/sessions/$sessionId",
 			params: { projectId: "proj-1", sessionId: "sess-1" },

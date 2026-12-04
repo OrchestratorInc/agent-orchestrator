@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"text/tabwriter"
 	"time"
@@ -30,12 +31,12 @@ type remoteHostDevice struct {
 func printPairingCode(cmd *cobra.Command, pairing remoteHostPairingCode) error {
 	minutes := int(time.Until(pairing.ExpiresAt).Round(time.Minute).Minutes())
 	_, err := fmt.Fprintf(cmd.OutOrStdout(),
-		"Pairing code: %s\nOne device can use it, within %d minutes. Run `ao remote-host pair` for another.\n",
+		"Pairing code: %s\nOne device can use it, within %d minutes. Run `ao remote pair` for another.\n",
 		pairing.Code, max(minutes, 1))
 	return err
 }
 
-func newRemoteHostPairCommand(ctx *commandContext) *cobra.Command {
+func newRemotePairCommand(ctx *commandContext) *cobra.Command {
 	return &cobra.Command{
 		Use: "pair", Args: noArgs,
 		Short: "Print a one-time code to pair a new device with this machine",
@@ -45,7 +46,7 @@ func newRemoteHostPairCommand(ctx *commandContext) *cobra.Command {
 				return remoteHostDaemonError(err)
 			}
 			if !status.Enabled {
-				return errors.New("remote access is off; run `ao remote-host enable` first")
+				return errors.New("remote access is off; run `ao remote on` first")
 			}
 			var pairing remoteHostPairingCode
 			if err := ctx.doJSON(cmd.Context(), http.MethodPost, "mobile/pairing-code", nil, &pairing); err != nil {
@@ -86,7 +87,7 @@ func remoteHostDeviceName(device remoteHostDevice) string {
 	}
 }
 
-func newRemoteHostDevicesCommand(ctx *commandContext) *cobra.Command {
+func newRemoteDevicesCommand(ctx *commandContext) *cobra.Command {
 	cmd := &cobra.Command{
 		Use: "devices", Args: noArgs,
 		Short: "List the devices that can reach this machine",
@@ -137,7 +138,18 @@ func newRemoteHostDevicesCommand(ctx *commandContext) *cobra.Command {
 				if err := ctx.doJSON(cmd.Context(), http.MethodPost, "mobile/regenerate", nil, &status); err != nil {
 					return remoteHostDaemonError(err)
 				}
-				_, err := fmt.Fprintln(cmd.OutOrStdout(), "Revoked every device and unlinked the account. Pair again with `ao remote-host pair`, or `ao remote-host link` for the account.")
+				out := cmd.OutOrStdout()
+				if status.Enabled && !status.NoPublicTunnel {
+					account, err := ctx.savedAccount(cmd.Context())
+					if err == nil && slices.ContainsFunc(account.directory.Hosts, func(h accountHost) bool { return h.HostID == status.HostID }) {
+						if _, err := fmt.Fprintln(out, "Revoked every device. Pair again with `ao remote pair`."); err != nil {
+							return err
+						}
+						_, err := ctx.linkThisMachine(cmd.Context(), out, account, "")
+						return err
+					}
+				}
+				_, err := fmt.Fprintln(out, "Revoked every device and unlinked the account. Pair again with `ao remote pair`, or run `ao remote on` for the account.")
 				return err
 			}
 			devices, err := listRemoteHostDevices(ctx, cmd)
@@ -151,7 +163,7 @@ func newRemoteHostDevicesCommand(ctx *commandContext) *cobra.Command {
 				}
 			}
 			if target == nil {
-				return fmt.Errorf("no device with ID %q; run `ao remote-host devices`", args[0])
+				return fmt.Errorf("no device with ID %q; run `ao remote devices`", args[0])
 			}
 			if err := ctx.doJSON(cmd.Context(), http.MethodDelete, "mobile/devices/"+url.PathEscape(target.ID), nil, nil); err != nil {
 				return remoteHostDaemonError(err)
@@ -159,26 +171,27 @@ func newRemoteHostDevicesCommand(ctx *commandContext) *cobra.Command {
 			message := fmt.Sprintf("Revoked %s.", remoteHostDeviceName(*target))
 			switch target.Kind {
 			case "account":
-				message = "Unlinked the account: its devices can no longer reach this machine. Run `ao remote-host link` to link it again."
+				message = "Unlinked the account: its devices can no longer reach this machine. Run `ao remote on` to link it again."
 			case "password":
-				message = fmt.Sprintf("Removed %s from notifications. It still holds the pairing password; run `ao remote-host require-device-credentials on` to stop accepting that password.", remoteHostDeviceName(*target))
+				message = fmt.Sprintf("Removed %s from notifications. It still holds the pairing password. To shut it out, run `ao remote devices revoke --all`; every device then pairs again.", remoteHostDeviceName(*target))
 			}
 			_, err = fmt.Fprintln(cmd.OutOrStdout(), message)
 			return err
 		},
 	}
-	revoke.Flags().BoolVar(&all, "all", false, "Revoke every device and unlink the account")
+	revoke.Flags().BoolVar(&all, "all", false, "Revoke every device and make a new pairing password")
 	cmd.AddCommand(revoke)
 	return cmd
 }
 
-func newRemoteHostRequireDeviceCredentialsCommand(ctx *commandContext) *cobra.Command {
+func newRemoteHostRequireCredentialsCommand(ctx *commandContext) *cobra.Command {
 	return &cobra.Command{
 		Use:       "require-device-credentials on|off",
 		Short:     "Stop accepting the pairing password, so each device needs its own token",
-		Args:      cobra.MatchAll(cobra.ExactArgs(1), cobra.OnlyValidArgs),
+		Args:      usageArgs(cobra.MatchAll(cobra.ExactArgs(1), cobra.OnlyValidArgs)),
 		ValidArgs: []string{"on", "off"},
 		RunE: func(cmd *cobra.Command, args []string) error {
+			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "`%s` goes away in a later release.\n", cmd.CommandPath())
 			var status remoteHostStatus
 			body := map[string]bool{"enabled": args[0] == "on"}
 			if err := ctx.doJSON(cmd.Context(), http.MethodPost, "mobile/require-device-credentials", body, &status); err != nil {
@@ -186,7 +199,7 @@ func newRemoteHostRequireDeviceCredentialsCommand(ctx *commandContext) *cobra.Co
 			}
 			message := "The pairing password is accepted again."
 			if status.RequireDeviceCredentials {
-				message = "The pairing password is no longer accepted. A device needs its own token or the linked account's. Pair a device with `ao remote-host pair`."
+				message = "The pairing password is no longer accepted. A device needs its own token or the linked account's. Pair a device with `ao remote pair`."
 			}
 			_, err := fmt.Fprintln(cmd.OutOrStdout(), message)
 			return err

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/processalive"
@@ -25,8 +26,35 @@ func NewDaemonClient() Daemon {
 
 type daemonClient struct{ http *http.Client }
 
+const agentTokenEnv = "AO_TOKEN"
+
+func callerSession() string {
+	if os.Getenv(caller.ShellTerminalEnv) != "" {
+		return ""
+	}
+	return strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
+}
+
+func agentToken() string {
+	if callerSession() != "" {
+		return ""
+	}
+	return strings.TrimSpace(os.Getenv(agentTokenEnv))
+}
+
+type daemonStatusError struct {
+	status int
+	text   string
+}
+
+func (e daemonStatusError) Error() string { return e.text }
+
 func (d daemonClient) GetJSON(ctx context.Context, path string, out any) error {
 	return d.do(ctx, http.MethodGet, path, nil, out)
+}
+
+func (d daemonClient) DoJSON(ctx context.Context, method, path string, body, out any) error {
+	return d.do(ctx, method, path, body, out)
 }
 
 func (d daemonClient) PostJSON(ctx context.Context, path string, body, out any) error {
@@ -61,8 +89,13 @@ func (d daemonClient) do(ctx context.Context, method, path string, body, out any
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	if id := strings.TrimSpace(os.Getenv("AO_SESSION_ID")); id != "" && os.Getenv(caller.ShellTerminalEnv) == "" {
+	if id := callerSession(); id != "" {
 		req.Header.Set(caller.Header, id)
+	} else if token := agentToken(); token != "" {
+		if !strings.HasPrefix(token, access.TokenPrefix) {
+			return fmt.Errorf("%s is not an agent token: it must start with %s", agentTokenEnv, access.TokenPrefix)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	if side := os.Getenv("AO_SIDE_CONVERSATION_ID"); side != "" {
 		req.Header.Set("X-AO-Side-Conversation", side)
@@ -76,7 +109,7 @@ func (d daemonClient) do(ctx context.Context, method, path string, body, out any
 		var e struct{ Message, Code, RequestID string }
 		_ = json.NewDecoder(resp.Body).Decode(&e)
 		if e.Message == "" {
-			return fmt.Errorf("daemon returned HTTP %d", resp.StatusCode)
+			return daemonStatusError{resp.StatusCode, fmt.Sprintf("daemon returned HTTP %d", resp.StatusCode)}
 		}
 		msg := e.Message
 		if e.Code != "" {
@@ -85,7 +118,7 @@ func (d daemonClient) do(ctx context.Context, method, path string, body, out any
 		if e.RequestID != "" {
 			msg += " [request " + e.RequestID + "]"
 		}
-		return errors.New(msg)
+		return daemonStatusError{resp.StatusCode, msg}
 	}
 	if out == nil || resp.StatusCode == http.StatusNoContent {
 		return nil
