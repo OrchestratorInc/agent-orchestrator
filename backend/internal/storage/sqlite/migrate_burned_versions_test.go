@@ -320,7 +320,8 @@ var shippedMigrations = map[int64]string{
 	20261202150000000: "20261202150000000_agent_accounts_agy.sql",
 	20261203143023430: "20261203143023430_drop_session_provision_error_id.sql",
 	20261204100000000: "20261204100000000_session_bot_repos.sql",
-	20261204120000000: "20261204120000000_session_state_rollup.sql",
+	20261204164523378: "20261204164523378_remove_cues.sql",
+	20261205090000000: "20261205090000000_session_state_rollup.sql",
 }
 
 // burnedVersion reports version numbers that must never be (re)used: they
