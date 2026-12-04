@@ -600,8 +600,9 @@ func TestRuntimeIntegrationSupervisedExitKeepsInteractiveShell(t *testing.T) {
 		Argv:          []string{os.Args[0], "-test.run=TestSupervisorProcessHelper", "--", "agent-process", "supervise", "--session", id, "--launch", launchID, "--"},
 		// The pane keeps running $SHELL after the helper exits. A developer's
 		// shell can start children of its own from its rc file, which the probe
-		// would count as a workload, so keep the test to a plain sh.
-		Env: map[string]string{"AO_TMUX_SUPERVISOR_HELPER": "1", "SHELL": "/bin/sh"},
+		// would count as a workload, so keep the test to a plain sh that reads
+		// no startup file ($ENV) either.
+		Env: map[string]string{"AO_TMUX_SUPERVISOR_HELPER": "1", "SHELL": "/bin/sh", "ENV": ""},
 	})
 	if err != nil {
 		t.Fatal(err)
