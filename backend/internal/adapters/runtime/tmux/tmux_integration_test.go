@@ -654,6 +654,8 @@ func TestRuntimeIntegrationSupervisedExitKeepsInteractiveShell(t *testing.T) {
 		SessionID:     domain.SessionID(id),
 		WorkspacePath: workspace,
 		Argv:          []string{"sh", "-c", "echo managed-agent-resumed"},
+		// Restart writes a new launch environment, so pin the shell again.
+		Env: map[string]string{"SHELL": "/bin/sh", "ENV": ""},
 	})
 	if err != nil {
 		t.Fatalf("Restart: %v", err)
