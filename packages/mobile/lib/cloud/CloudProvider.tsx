@@ -9,7 +9,7 @@ import { router } from "expo-router";
 import { forgetCloudAccountCaches } from "./accountCaches";
 import { forgetCloudDrafts } from "./drafts";
 import { forgetAccountState } from "../forgetLocalState";
-import { collectPages, createCloudClient, type CloudClient } from "./client";
+import { collectPages, createCloudClient, requestOrgId, type CloudClient } from "./client";
 import { CLOUD_API_BASE_URL } from "./config";
 import { CloudAuthError, cloudErrorMessage } from "./errors";
 import { resolveOrganization } from "./org";
@@ -17,6 +17,7 @@ import { mergeCloudProjectLists, upsertCloudProject } from "./standaloneAgents";
 import { presentPlanRefusal } from "./planRefusal";
 import { registerCloudPush, unregisterCloudPush } from "./push";
 import { loadSharedProjects, type SharedCloudProject, type SharedRead, type SharedSessionAccess } from "./shared";
+import { clearSessionPeople, readSessionPeople, setPeopleViewer } from "./peopleStore";
 import { withDeadline } from "../request";
 import type { CloudMe, CloudOrganization, CloudProject, CloudProviderConnection, CloudSession } from "./types";
 
@@ -134,6 +135,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 	const [projectsLoaded, setProjectsLoaded] = useState(false);
 	const [projectsError, setProjectsError] = useState<string | null>(null);
 	const [sessions, setSessions] = useState<CloudSession[]>([]);
+	const sessionsRef = useRef<CloudSession[]>([]);
 	const [sessionsLoaded, setSessionsLoaded] = useState(false);
 	const [sessionsError, setSessionsError] = useState<string | null>(null);
 	const [connections, setConnections] = useState<CloudProviderConnection[]>([]);
@@ -173,6 +175,14 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 	const projectsRef = useRef<CloudProject[] | null>(null);
 	const projectsReadFor = useRef(new Set<string>());
 
+	// A request addressed to an organization other than the one the phone works in.
+	// A refusal about another organization's session, or a share link (one for
+	// other people answers 403), says nothing about this person's own workspace.
+	const fromOtherOrg = (url: string) => {
+		if (url?.includes("/share-links/")) return true;
+		const requested = requestOrgId(url);
+		return Boolean(requested && orgRef.current && requested !== orgRef.current.id);
+	};
 	const client = useMemo(() => createCloudClient({
 		baseUrl: CLOUD_API_BASE_URL,
 		getToken: getAccountAccessToken,
@@ -180,10 +190,14 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		nativeFetch: expoFetch as unknown as typeof fetch,
 		newKey: () => Crypto.randomUUID(),
 		// Membership changed under us: re-resolve the organization.
-		onForbidden: () => { void resolveRef.current(); },
+		// A refusal from a session someone in another organization shared is that
+		// session's to say: the phone's own organization is not stale, and the
+		// plan that refused is its owner's, which this person can't upgrade.
+		onForbidden: (url) => { if (!fromOtherOrg(url)) void resolveRef.current(); },
 		// Whatever asked (New task, a paused session, a review, a terminal),
 		// one sheet says why the plan refused it, over the plan's usage.
-		onPlanRefused: (refusal) => {
+		onPlanRefused: (refusal, url) => {
+			if (fromOtherOrg(url)) return;
 			presentPlanRefusal(refusal, (params) => router.push({ pathname: "/sheets/cloud-plan", params }));
 		},
 	}), []);
@@ -210,6 +224,8 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		sharedReading.current = null;
 		setShared(null);
 		setSharedError(null);
+		sessionsRef.current = [];
+		clearSessionPeople();
 		setError(null);
 	}, []);
 
@@ -268,6 +284,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		try {
 			const items = await collectPages((cursor) => client.listSessions(current.id, { cursor }), 5);
 			if (own !== generation.current) return;
+			sessionsRef.current = items;
 			setSessions(items);
 			// A session in a project the list doesn't hold (a standalone agent
 			// started elsewhere) reads as its project only once the projects are read.
@@ -338,6 +355,24 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		return reading;
 	}, [client]);
 
+	// Who is in each shared session, for the board's circles: the person's own
+	// sessions someone else is in, and the ones shared with them. Sessions
+	// nobody shared come back empty, so this costs one request per organization.
+	const refreshPeople = useCallback(() => {
+		const current = orgRef.current;
+		if (!current) return Promise.resolve();
+		const byOrg = new Map<string, string[]>();
+		const add = (orgId: string, id: string) => {
+			const ids = byOrg.get(orgId) ?? [];
+			ids.push(id);
+			byOrg.set(orgId, ids);
+		};
+		setPeopleViewer(meRef.current?.user.id);
+		for (const session of sessionsRef.current) if (!session.isTerminated) add(current.id, session.id);
+		for (const project of sharedRef.current?.projects ?? []) for (const session of project.sessions) if (!session.isTerminated) add(project.orgId, session.id);
+		return readSessionPeople(client, byOrg);
+	}, [client]);
+
 	const resolve = useCallback(async () => {
 		let own = generation.current;
 		setStatus((previous) => (previous === "ready" ? previous : "connecting"));
@@ -373,6 +408,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 			setError(null);
 			setStatus("ready");
 			await Promise.all([refreshProjects(), refreshSessions(), refreshConnections(), refreshNotifications(), refreshShared()]);
+			void refreshPeople();
 			if (!signingOut.current) {
 			const sending = { sent: false };
 			pushSent.current = sending;
@@ -383,7 +419,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 			setError(cloudErrorMessage(cause));
 			setStatus("error");
 		}
-	}, [client, refreshConnections, refreshNotifications, refreshProjects, refreshSessions, refreshShared]);
+	}, [client, refreshConnections, refreshNotifications, refreshPeople, refreshProjects, refreshSessions, refreshShared]);
 	resolveRef.current = resolve;
 
 	// The account last adopted. Drafts outlive a restart, so they go only when
@@ -446,6 +482,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 			if (!shouldPoll(AppState.currentState)) return;
 			void refreshSessions();
 			void refreshNotifications();
+			void refreshPeople();
 			if (Date.now() - sharedReadAt.current >= SHARED_POLL_MS) void refreshShared();
 		};
 		const start = () => {
@@ -459,7 +496,7 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 			start();
 		});
 		return () => { if (timer) clearInterval(timer); sub.remove(); };
-	}, [refreshNotifications, refreshSessions, refreshShared, status, watchers]);
+	}, [refreshNotifications, refreshPeople, refreshSessions, refreshShared, status, watchers]);
 
 	const refreshSessionsRef = useRef(refreshSessions);
 	refreshSessionsRef.current = refreshSessions;
@@ -510,7 +547,8 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 			return;
 		}
 		await Promise.all([refreshProjects(), refreshSessions(), refreshConnections(), refreshNotifications(), refreshShared()]);
-	}, [refreshConnections, refreshNotifications, refreshProjects, refreshSessions, refreshShared, resolve]);
+		void refreshPeople();
+	}, [refreshConnections, refreshNotifications, refreshPeople, refreshProjects, refreshSessions, refreshShared, resolve]);
 
 	const upsertSession = useCallback((session: CloudSession) => {
 		setSessions((current) => [session, ...current.filter((item) => item.id !== session.id)]);

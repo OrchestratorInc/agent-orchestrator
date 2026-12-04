@@ -1,0 +1,70 @@
+import { useState } from "react";
+import { Alert, Image, Pressable, StyleSheet, Text, View } from "react-native";
+import { useTheme } from "../ThemeProvider";
+import { orderSessionPeople, personInitials, personName, personStateLabel, SESSION_PEOPLE_SHOWN, sessionPeopleLabel, type SessionPerson } from "./sessionPeople";
+
+const RING = 2;
+
+/**
+ * The people in a shared Cloud session as overlapping circles, at most two
+ * then "+N", whoever is writing to the agent ringed in the working color, as
+ * the desktop's SessionPeopleStack draws them. A tap lists everyone and what
+ * they are doing (the desktop's hover card).
+ */
+export function SessionPeopleStack({ people, list = people, me, size = 22, ringColor }: {
+	/** Who the circles show. */
+	people: readonly SessionPerson[];
+	/** Who the list names; the circles' people by default. */
+	list?: readonly SessionPerson[];
+	me?: string;
+	size?: number;
+	/** The ring between overlapping circles, matched to the surface behind them. */
+	ringColor?: string;
+}) {
+	const t = useTheme();
+	const ordered = orderSessionPeople(people);
+	const shown = ordered.slice(0, SESSION_PEOPLE_SHOWN);
+	const more = ordered.length - shown.length;
+	const listed = orderSessionPeople(list);
+	const label = sessionPeopleLabel(listed, me);
+	const outer = size + RING * 2;
+	const ring = ringColor ?? t.bgBase;
+	const openList = () => Alert.alert("People in this session", listed.map((person) => `${personName(person, me)} · ${personStateLabel(person.state)}`).join("\n"));
+	return (
+		<Pressable accessibilityRole="button" accessibilityLabel={label} onPress={openList} hitSlop={8} style={styles.row} testID="session-people">
+			{shown.map((person, index) => (
+				<View
+					key={person.userId}
+					style={[styles.circle, { width: outer, height: outer, borderRadius: outer / 2, borderWidth: RING, borderColor: person.state === "working" ? t.orange : ring, backgroundColor: t.bgElevated }, index > 0 && { marginLeft: -6 }]}
+				>
+					<PersonFace person={person} size={size} />
+				</View>
+			))}
+			{more > 0 ? (
+				<View style={[styles.circle, { width: outer, height: outer, borderRadius: outer / 2, borderWidth: RING, borderColor: ring, backgroundColor: t.bgElevated, marginLeft: -6 }]}>
+					<Text allowFontScaling={false} style={[styles.initials, { color: t.textSecondary, fontSize: Math.round(size * 0.42) }]}>+{more}</Text>
+				</View>
+			) : null}
+		</Pressable>
+	);
+}
+
+/** The sign-in photo, with initials under it for when it is absent or cannot load. */
+function PersonFace({ person, size }: { person: SessionPerson; size: number }) {
+	const t = useTheme();
+	const [broken, setBroken] = useState(false);
+	const shape = { width: size, height: size, borderRadius: size / 2 };
+	return (
+		<View style={[shape, styles.face]}>
+			<Text allowFontScaling={false} style={[styles.initials, { color: t.textSecondary, fontSize: Math.round(size * 0.42) }]}>{personInitials(person.name)}</Text>
+			{person.avatarUrl && !broken ? <Image source={{ uri: person.avatarUrl }} style={[StyleSheet.absoluteFill, shape]} onError={() => setBroken(true)} /> : null}
+		</View>
+	);
+}
+
+const styles = StyleSheet.create({
+	row: { flexDirection: "row", alignItems: "center" },
+	circle: { alignItems: "center", justifyContent: "center", overflow: "hidden" },
+	face: { alignItems: "center", justifyContent: "center", overflow: "hidden" },
+	initials: { fontFamily: "DMSans_600SemiBold", fontWeight: "600" },
+});
