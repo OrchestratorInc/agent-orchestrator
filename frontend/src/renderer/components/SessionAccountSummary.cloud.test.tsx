@@ -101,6 +101,29 @@ describe("SessionAccountSummary on a Cloud session", () => {
 		await waitFor(() => expect(cloud.switchSessionAgentAccount).toHaveBeenLastCalledWith("org-1", "s-1", { accountId: "a-2" }));
 	});
 
+	it("shows a running move's target and holds the picker until it settles", async () => {
+		cloud.getInterfaceTransition.mockResolvedValue({ supported: true, targetMode: "chat", transition: {
+			id: "t-1", phase: "draining", sourceMode: "chat", targetMode: "chat", sourceAccountId: "a-1", targetAccountId: "a-2",
+			createdAt: "2026-12-01T00:00:00Z", updatedAt: "2026-12-01T00:00:00Z",
+		} });
+		renderSummary(session());
+		expect(await screen.findByRole("status")).toHaveTextContent("Switching to me@example.com…");
+		const picker = screen.getByRole("combobox", { name: "Account" });
+		expect(picker).toHaveTextContent("me@example.com");
+		expect(picker).toBeDisabled();
+	});
+
+	it("says why a move failed", async () => {
+		cloud.getInterfaceTransition.mockResolvedValue({ supported: true, targetMode: "chat", transition: {
+			id: "t-1", phase: "failed", sourceMode: "chat", targetMode: "chat", sourceAccountId: "a-1", targetAccountId: "a-2",
+			errorDetail: "The new account could not start the agent.",
+			createdAt: "2026-12-01T00:00:00Z", updatedAt: "2026-12-01T00:00:00Z",
+		} });
+		renderSummary(session());
+		expect(await screen.findByRole("status")).toHaveTextContent("The new account could not start the agent.");
+		await waitFor(() => expect(screen.getByRole("combobox", { name: "Account" })).toHaveTextContent("work@example.com"));
+	});
+
 	it("stays hidden for anyone but the creator, and without accounts", () => {
 		const { unmount } = renderSummary(session({ cloud: { orgId: "org-1", createdByUserId: "someone-else" } }));
 		expect(screen.queryByTestId("session-account-summary")).toBeNull();
