@@ -5,7 +5,7 @@ import { apiClient, eventStreamBaseUrl, getApiBaseUrl, hasTrustedApiBaseUrl, sub
 import { apiErrorException } from "../lib/api-error-exception";
 import { computeSseRetryDelayMs } from "../lib/sse-backoff";
 import { useUiStore } from "../stores/ui-store";
-import { settingsQueryOptions, useSettings } from "./useSettings";
+import { useSettings } from "./useSettings";
 
 export type SessionCanvas = components["schemas"]["CanvasResponse"];
 export type CanvasFrame = components["schemas"]["CanvasFrame"];
@@ -133,12 +133,14 @@ export function useComposerCanvas(sessionId: string | undefined, wanted: boolean
 	const appClient = useContext(QueryClientContext);
 	const client = appClient ?? detachedQueryClient;
 	const developerMode = useUiStore((state) => state.developerMode);
-	const setting = useQuery({
-		...settingsQueryOptions(),
-		select: (settings) => settings.canvas === true,
-		// The shell polls settings; this only reads them.
+	// The shell polls settings into the cache ("settings", useSettingsPolling);
+	// the composer only reads that entry and never fetches it itself.
+	const setting = useQuery<{ canvas?: boolean } | null, Error, boolean>({
+		queryKey: ["settings"],
+		queryFn: () => null,
+		select: (settings) => settings?.canvas === true,
 		staleTime: Number.POSITIVE_INFINITY,
-		enabled: Boolean(appClient) && developerMode,
+		enabled: false,
 	}, client);
 	const query = useQuery({
 		queryKey: sessionCanvasQueryKey(sessionId ?? ""),
