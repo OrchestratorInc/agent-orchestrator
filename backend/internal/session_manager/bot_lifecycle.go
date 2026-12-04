@@ -404,6 +404,11 @@ func (m *Manager) placeBotSession(ctx context.Context, rec domain.SessionRecord,
 		// A stale copy that cannot be removed cleanly is kept; Ensure then
 		// reports one that is in the way of a current repo.
 		if err := m.botWorkspace().Reconcile(ctx, src.Folder, src.WorkRepos()); err != nil {
+			if strictRefresh {
+				// A copy of a removed repo still in the folder (it has local
+				// changes, say) would let the bot read it as one of its repos.
+				return SessionSource{}, fmt.Errorf("remove stale repo copies: %w", err)
+			}
 			m.logger.Warn("bot home: stale repo copies kept", "sessionID", rec.ID, "error", err)
 		}
 	}

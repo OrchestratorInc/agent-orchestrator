@@ -422,7 +422,7 @@ func (m *Manager) sessionSource(ctx context.Context, rec domain.SessionRecord) (
 	if rec.Kind != domain.KindBot {
 		repos = nil
 		branch := m.botWorkerBranch(rec.ID)
-		for _, repo := range all {
+		for _, repo := range botWorkerCandidates(rec, all) {
 			has, err := m.botWorkspace().HasBranch(ctx, repo.Path, branch)
 			if err != nil {
 				// Unreadable is not "never worked there": refuse, so a
@@ -443,6 +443,26 @@ func (m *Manager) sessionSource(ctx context.Context, rec domain.SessionRecord) (
 	// when none of its repos still has that branch.
 	src.repoWorker = rec.Kind == domain.KindWorker && rec.Metadata.Branch != ""
 	return src, nil
+}
+
+// botWorkerCandidates are the bot repos a worker may have worked in, so
+// restore probes only those: none for a scratch worker (no branch), the
+// stored one for a single-repo worker, and every current repo only for a
+// multi-repo worker, whose repos are not stored. A repo removed from the bot
+// clears a single-repo worker's binding, which then falls back to every repo.
+func botWorkerCandidates(rec domain.SessionRecord, all []domain.BotRepo) []domain.BotRepo {
+	if rec.Metadata.Branch == "" {
+		return nil
+	}
+	if rec.BotRepoID != "" {
+		for _, repo := range all {
+			if repo.ID == rec.BotRepoID {
+				return []domain.BotRepo{repo}
+			}
+		}
+		return nil
+	}
+	return all
 }
 
 func (s SessionSource) promptContext(all []domain.BotRepo) botPromptContext {

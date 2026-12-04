@@ -334,6 +334,53 @@ func TestBotWorkerRestoreRefusesAnUnreadableRepo(t *testing.T) {
 	}
 }
 
+// Restore probes only the repos a worker may have used: a single-repo worker
+// restores while another of the bot's repos cannot be read.
+func TestBotSingleRepoWorkerRestoreIgnoresAnUnrelatedUnreadableRepo(t *testing.T) {
+	f := newBotFixture(t)
+	home := f.spawnHome(t)
+	worker := f.spawnWorker(t, home, "web")
+	if _, err := f.m.Kill(context.Background(), worker.ID); err != nil {
+		t.Fatalf("kill worker: %v", err)
+	}
+	away := f.api + ".away"
+	if err := os.Rename(f.api, away); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Rename(away, f.api) })
+	if _, err := f.m.RestoreWithMode(context.Background(), worker.ID); err != nil {
+		t.Fatalf("restore with an unrelated repo unreadable: %v", err)
+	}
+	if got, want := headOf(t, filepath.Join(f.folder(worker.ID), "web")), f.m.botWorkerBranch(worker.ID); got != want {
+		t.Fatalf("restored web is on %q, want %q", got, want)
+	}
+}
+
+// A strict home sync refuses when the copy of a removed repo cannot be
+// dropped (it has local changes), so the bot never reads it as its own.
+func TestBotHomeSyncRefusesAStaleCopyItCannotRemove(t *testing.T) {
+	f := newBotFixture(t)
+	home := f.spawnHome(t)
+	stale := filepath.Join(f.folder(home.ID), "api")
+	if err := os.WriteFile(filepath.Join(stale, "local.txt"), []byte("edit"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	repos := f.st.repos["bot-1"]
+	var kept []domain.BotRepo
+	for _, repo := range repos {
+		if repo.Name != "api" {
+			kept = append(kept, repo)
+		}
+	}
+	f.st.repos["bot-1"] = kept
+	if err := f.m.SyncBotHome(context.Background(), home.ID); err == nil {
+		t.Fatal("sync succeeded with a removed repo's copy still in the folder")
+	}
+	if _, err := os.Stat(filepath.Join(stale, "local.txt")); err != nil {
+		t.Fatalf("local changes in the stale copy lost: %v", err)
+	}
+}
+
 func TestBotWorkerKillKeepsUncommittedWork(t *testing.T) {
 	f := newBotFixture(t)
 	home := f.spawnHome(t)
