@@ -116,6 +116,11 @@ export interface ChatComposerDelivery {
 	 * team once, on every attempt.
 	 */
 	mentions?: ComposerMention[];
+	/**
+	 * Design canvas comments whose text is in requestText: marked sent once the
+	 * message is accepted, even when a remounted composer recovers the delivery.
+	 */
+	canvasCommentIds?: string[];
 }
 
 export interface ChatDraftExcerptReference {
@@ -202,6 +207,7 @@ export interface PrepareChatComposerDeliveryInput {
 	excerpts?: ChatDraftExcerptReference[];
 	fileReferences?: ChatFileReference[];
 	mentions?: ComposerMention[];
+	canvasCommentIds?: string[];
 	requestText: string;
 	clientMessageId: string;
 }
@@ -807,6 +813,7 @@ function isComposerDelivery(value: unknown): value is ChatComposerDelivery {
 		(delivery.excerpts === undefined ||
 			(Array.isArray(delivery.excerpts) && delivery.excerpts.every(isExcerptReference))) &&
 		(delivery.mentions === undefined || (Array.isArray(delivery.mentions) && delivery.mentions.every(isMention))) &&
+		(delivery.canvasCommentIds === undefined || (Array.isArray(delivery.canvasCommentIds) && delivery.canvasCommentIds.every((id) => typeof id === "string"))) &&
 		(!("nativeImages" in delivery) || typeof delivery.nativeImages === "boolean") &&
 		(delivery.draft === undefined || (delivery.draft !== null &&
 			typeof delivery.draft === "object" &&
@@ -1111,6 +1118,7 @@ export function prepareChatComposerDelivery(
 		excerpts,
 		fileReferences,
 		...(input.mentions?.length ? { mentions: input.mentions } : {}),
+		...(input.canvasCommentIds?.length ? { canvasCommentIds: input.canvasCommentIds } : {}),
 	};
 	const next: ChatSessionDraft = {
 		...loaded.draft,

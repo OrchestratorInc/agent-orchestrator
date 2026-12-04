@@ -612,7 +612,6 @@ export const ChatComposer = memo(function ChatComposer({
 	// Canvas comments a message carries, by its client message id, until the
 	// daemon accepts it: their tiles are hidden meanwhile, recorded as sent only
 	// on acceptance, and shown again when the message is refused or never goes.
-	const canvasCommentsInFlight = useRef(new Map<string, string[]>());
 	const holdCanvasComments = useCallback((ids: readonly string[], held: boolean) => {
 		if (ids.length === 0) return;
 		setCanvas((canvas) => ({ ...canvas, comments: canvas.comments.map((comment) => (ids.includes(comment.id) ? { ...comment, sent: held } : comment)) }));
@@ -2362,6 +2361,7 @@ export const ChatComposer = memo(function ChatComposer({
 			excerpts: capturedReferences,
 			fileReferences: capturedFiles,
 			mentions: sendMentions,
+			canvasCommentIds: sentCanvasIds,
 			requestText,
 			clientMessageId: recoveringDelivery?.clientMessageId ?? crypto.randomUUID(),
 		});
@@ -2372,12 +2372,11 @@ export const ChatComposer = memo(function ChatComposer({
 			return;
 		}
 		const delivery = prepared.mutation;
-		// The prepared delivery carries its comments' text: a retry sends them with it.
-		if (sentCanvasIds.length > 0) canvasCommentsInFlight.current.set(delivery.clientMessageId, sentCanvasIds);
-		const carriedCanvasIds = canvasCommentsInFlight.current.get(delivery.clientMessageId) ?? [];
+		// The saved delivery carries its comments' text and ids: a retry, even
+		// from a remounted composer, sends them with it and marks them sent.
+		const carriedCanvasIds = delivery.canvasCommentIds ?? [];
 		holdCanvasComments(carriedCanvasIds, true);
 		const settleCanvasComments = (accepted: boolean) => {
-			canvasCommentsInFlight.current.delete(delivery.clientMessageId);
 			if (accepted) confirmCanvasComments(carriedCanvasIds);
 			else holdCanvasComments(carriedCanvasIds, false);
 		};
