@@ -89,6 +89,10 @@ type ListFilter struct {
 	// and has the page report how many sessions match. Empty keeps every
 	// session.
 	PRState domain.PRState
+	// BotID keeps the sessions of one bot, its home session included.
+	BotID domain.BotID
+	// ParentSessionID keeps the sessions that session started.
+	ParentSessionID domain.SessionID
 }
 
 // commander is the command-side surface Service delegates to: the
@@ -576,7 +580,10 @@ func (s *Service) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 	if cfg.ClientRequestID != "" && cfg.Kind != domain.KindWorker {
 		return domain.Session{}, 0, 0, apierr.Invalid("CLIENT_REQUEST_WORKER_REQUIRED", "clientRequestId is supported for worker sessions only", nil)
 	}
-	if cfg.ProjectID == "" && cfg.Kind != domain.KindWorker {
+	// A bot's home session is the one project-less non-worker, and only the
+	// daemon names a bot: no API input sets BotID.
+	botHome := cfg.Kind == domain.KindBot && cfg.BotID != ""
+	if cfg.ProjectID == "" && cfg.Kind != domain.KindWorker && !botHome {
 		return domain.Session{}, 0, 0, apierr.Invalid("STANDALONE_WORKER_REQUIRED", "Standalone sessions must be workers", nil)
 	}
 	if cfg.Kind == domain.KindOrchestrator {
@@ -626,7 +633,8 @@ func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 		if cfg.IssueID != "" || strings.TrimSpace(cfg.Branch) != "" {
 			return domain.Session{}, 0, 0, apierr.Invalid("STANDALONE_PROJECT_FEATURE_UNSUPPORTED", "Standalone sessions do not support issues or branches", nil)
 		}
-		if cfg.Harness == "" {
+		// A bot session takes its agent from the bot when none is named.
+		if cfg.Harness == "" && !s.isBotSpawn(ctx, cfg) {
 			return domain.Session{}, 0, 0, apierr.Invalid("HARNESS_REQUIRED", "harness is required for a standalone session", nil)
 		}
 	}
@@ -662,6 +670,24 @@ func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 		return domain.Session{}, 0, 0, err
 	}
 	return sess, promptBytes, systemPromptBytes, nil
+}
+
+// isBotSpawn reports a project-less spawn that runs on the bot path: a bot's
+// home session, a worker naming bot repos, or a worker a bot's session starts.
+// The session manager resolves its bot and agent; this only lifts the
+// standalone harness requirement.
+func (s *Service) isBotSpawn(ctx context.Context, cfg ports.SpawnConfig) bool {
+	if cfg.ProjectID != "" {
+		return false
+	}
+	if cfg.BotID != "" || len(cfg.BotRepoNames) > 0 {
+		return true
+	}
+	if cfg.ParentSessionID == "" || s.store == nil {
+		return false
+	}
+	parent, found, err := s.store.GetSession(ctx, cfg.ParentSessionID)
+	return err == nil && found && parent.ProjectID == "" && parent.BotID != ""
 }
 
 // spawnWithTelemetry is the only path from the service into manager.Spawn, so
@@ -1645,6 +1671,9 @@ func (s *Service) Rename(ctx context.Context, id domain.SessionID, displayName s
 	if rec.Kind == domain.KindOrchestrator {
 		return apierr.Invalid("ORCHESTRATOR_RENAME_UNSUPPORTED", "The project orchestrator cannot be renamed", nil)
 	}
+	if rec.Kind == domain.KindBot {
+		return apierr.Invalid("BOT_RENAME_UNSUPPORTED", "Rename the bot instead of its home session", nil)
+	}
 	renamed, err := s.store.RenameSession(ctx, id, displayName, time.Now().UTC())
 	if err != nil {
 		wrapped := fmt.Errorf("rename %s: %w", id, err)
@@ -1986,7 +2015,7 @@ func matchesSessionFilter(rec domain.SessionRecord, filter ListFilter) bool {
 			return false
 		}
 	case domain.KindWorker:
-		if rec.Kind == domain.KindOrchestrator {
+		if rec.Kind == domain.KindOrchestrator || rec.Kind == domain.KindBot {
 			return false
 		}
 	}
@@ -1994,6 +2023,12 @@ func matchesSessionFilter(rec domain.SessionRecord, filter ListFilter) bool {
 		return false
 	}
 	if filter.Fresh && rec.IsTerminated {
+		return false
+	}
+	if filter.BotID != "" && rec.BotID != filter.BotID {
+		return false
+	}
+	if filter.ParentSessionID != "" && rec.ParentSessionID != filter.ParentSessionID {
 		return false
 	}
 	return true
@@ -2233,6 +2268,27 @@ func mapSessionError(err error) error {
 	case errors.Is(err, sessionmanager.ErrInterfaceProviderHistoryRecoveryUnavailable):
 		return apierr.Conflict("PROVIDER_HISTORY_RECOVERY_UNAVAILABLE",
 			"Provider history can be used only after Orchestrator identifies a legacy text-only mismatch", nil)
+	case errors.Is(err, sessionmanager.ErrBotChatOnly):
+		return apierr.Conflict("BOT_CHAT_ONLY",
+			"A bot's sessions run in Chat only; they cannot switch to a terminal", nil)
+	case errors.Is(err, sessionmanager.ErrBotRepoNotAllowed):
+		return apierr.Invalid("BOT_REPO_NOT_ALLOWED", err.Error(), nil)
+	case errors.Is(err, sessionmanager.ErrBotRepoBroken):
+		return apierr.Conflict("BOT_REPO_BROKEN", err.Error(), nil)
+	case errors.Is(err, sessionmanager.ErrBotRepoOutsideBot):
+		return apierr.Invalid("BOT_REPO_OUTSIDE_BOT", err.Error(), nil)
+	case errors.Is(err, sessionmanager.ErrBotSpawnInvalid):
+		return apierr.Invalid("BOT_SPAWN_INVALID", err.Error(), nil)
+	case errors.Is(err, sessionmanager.ErrBotNeedsAgent):
+		return apierr.Invalid("BOT_AGENT_REQUIRED", err.Error(), nil)
+	case errors.Is(err, sessionmanager.ErrBotSessionUnsupported):
+		return apierr.Conflict("BOT_SESSION_UNSUPPORTED", err.Error(), nil)
+	case errors.Is(err, sessionmanager.ErrBotsUnavailable):
+		return apierr.Unavailable("BOTS_UNAVAILABLE", err.Error())
+	case errors.Is(err, domain.ErrBotNotFound):
+		return apierr.NotFound("BOT_NOT_FOUND", "Bot not found")
+	case errors.Is(err, domain.ErrBotRepoNotOwned):
+		return apierr.Conflict("BOT_REPO_NOT_OWNED", err.Error(), nil)
 	case errors.Is(err, sessionmanager.ErrInterfaceAlreadySelected):
 		return apierr.Conflict("INTERFACE_ALREADY_SELECTED",
 			"The session is already using the requested interface", nil)

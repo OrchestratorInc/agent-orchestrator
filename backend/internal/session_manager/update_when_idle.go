@@ -113,6 +113,9 @@ func (m *Manager) updateBlocker(ctx context.Context, rec domain.SessionRecord) (
 // provider keys and the session's account. It issues no browser capability,
 // for callers that only look the session up through the agent CLI.
 func (m *Manager) SessionRuntimeEnv(ctx context.Context, rec domain.SessionRecord) (map[string]string, error) {
+	if m.isBotSession(rec) {
+		return m.botSessionRuntimeEnv(ctx, rec)
+	}
 	project, err := m.loadProject(ctx, rec.ProjectID)
 	if err != nil {
 		return nil, err
