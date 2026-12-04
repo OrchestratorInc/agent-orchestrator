@@ -37,6 +37,8 @@ jobs:
         run: node --test scripts/build-update-helper.node-test.mjs
       - name: Test wake helper build configuration
         run: node --test scripts/build-wake-helper.node-test.mjs
+      - name: Test packaging Node guard
+        run: node --test scripts/packaging-node-guard.node-test.mjs
       - name: Compile and test wake helper
         run: |
           node scripts/build-wake-helper.mjs --arch x64

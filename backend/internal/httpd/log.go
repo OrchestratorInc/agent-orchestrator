@@ -98,7 +98,7 @@ func requestLoggerWithCapture(log *slog.Logger, sink ports.EventSink, captureHTT
 					if groupCode == "" {
 						groupCode = strconv.Itoa(ww.Status())
 					}
-					sentryFingerprint := telemetrymeta.FingerprintWithID(capErr, "httpd", "http_request", r.Method, path, groupCode)
+					sentryFingerprint := telemetrymeta.Fingerprint("httpd", "http_request", r.Method, path, groupCode, captured.FailureSite.String())
 					posthogFingerprint := telemetrymeta.Fingerprint("httpd", "http_request", r.Method, path, strconv.Itoa(ww.Status()), errorKind, errorCode)
 					if sink != nil {
 						payload := map[string]any{
@@ -229,5 +229,5 @@ func captureFaultCode(r *http.Request, status int, captured envelope.CapturedErr
 		"error_type": errorType,
 		"error_code": errorCode,
 		"area":       sentryobs.Area(captured.Err, errorCode),
-	}, telemetrymeta.FingerprintWithID(captured.Err, "httpd", "http_request", r.Method, path, errorCode), route, captured.FailureSite)
+	}, telemetrymeta.Fingerprint("httpd", "http_request", r.Method, path, errorCode, captured.FailureSite.String()), route, captured.FailureSite)
 }

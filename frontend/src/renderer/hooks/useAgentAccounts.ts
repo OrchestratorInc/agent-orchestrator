@@ -10,8 +10,6 @@ import { sessionInterfaceTransitionQueryKey } from "./useSessionInterfaceTransit
 
 export type AgentAccount = components["schemas"]["AgentAccountResponse"];
 export type AgentAccountProvider = AgentAccount["provider"];
-/** Providers whose CLI supports multiple isolated account folders managed by Orchestrator. */
-export type ManagedAgentAccountProvider = components["schemas"]["StartAgentAccountLoginRequest"]["provider"];
 export type AgentAccountColor = NonNullable<AgentAccount["color"]>;
 /** How an account signs in: a method, its credential, and a new account's name. */
 export type AgentAccountLoginRequest = Omit<components["schemas"]["StartAgentAccountLoginRequest"], "provider">;
@@ -31,11 +29,12 @@ const usageQueryKey = (hostId?: HostId) => [...agentAccountsQueryKeyFor(hostId),
 const sessionAccountsKey = (sessionId: string, hostId?: HostId) => [...agentAccountsQueryKeyFor(hostId), "session", sessionId];
 const client = (hostId?: HostId) => clientForSessionHost(remoteHost(hostId));
 
-/** The managed multi-account provider a harness signs in with, or null when it has none. */
-export function agentAccountProviderFor(harness: string | undefined): ManagedAgentAccountProvider | null {
-	if (harness === "claude-code") return "claude";
-	if (harness === "codex") return "codex";
-	return null;
+/** The harness whose CLI each account provider signs in. */
+export const agentAccountProviderHarness = { claude: "claude-code", codex: "codex", agy: "agy" } as const satisfies Record<AgentAccountProvider, string>;
+
+/** The account a harness signs in with, or null when it has none. */
+export function agentAccountProviderFor(harness: string | undefined): AgentAccountProvider | null {
+	return (Object.keys(agentAccountProviderHarness) as AgentAccountProvider[]).find((provider) => agentAccountProviderHarness[provider] === harness) ?? null;
 }
 
 /** New sessions start on a saved account, so readiness is that account's
@@ -187,7 +186,7 @@ export function useAgentAccountActions(hostId?: HostId) {
 		refresh: async () => setAccounts(await fetchAgentAccounts(true, hostId)),
 		/** Adds an account. With a method the CLI signs in in the background and
 		 * the app follows its authOperationId; without one it runs in a terminal. */
-		startLogin: async (provider: ManagedAgentAccountProvider, request: AgentAccountLoginRequest = {}) =>
+		startLogin: async (provider: AgentAccountProvider, request: AgentAccountLoginRequest = {}) =>
 			unwrap(await client(hostId).POST("/api/v1/agents/accounts/login", { body: { provider, ...request } })),
 		/** Signs a saved account in again in its own folder; verify and cancel are the same as a new sign-in. */
 		signInAgain: async (accountId: string, request: Omit<AgentAccountLoginRequest, "name"> = {}) =>

@@ -73,7 +73,7 @@ function DialogContent({
 }
 
 function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
-	return <div data-slot="dialog-header" className={cn("flex flex-col gap-1.5 p-0", className)} {...props} />;
+	return <div data-slot="dialog-header" data-dialog-header="" className={cn("flex flex-col gap-1.5 p-0", className)} {...props} />;
 }
 
 function DialogFooter({ className, ...props }: React.ComponentProps<"div">) {
@@ -84,6 +84,7 @@ function DialogTitle({ className, ...props }: React.ComponentProps<typeof Dialog
 	return (
 		<DialogPrimitive.Title
 			data-slot="dialog-title"
+			data-dialog-title=""
 			className={cn("font-semibold text-foreground", className)}
 			{...props}
 		/>
