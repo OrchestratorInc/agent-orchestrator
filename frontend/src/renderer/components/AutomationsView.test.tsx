@@ -1369,23 +1369,27 @@ describe("AO Cloud automations", () => {
 		});
 	});
 
-	it("takes a cloud prompt up to AO Cloud's 32,768 UTF-8 bytes, not the local 4,096", async () => {
+	it("takes a cloud prompt up to AO Cloud's 32,768 UTF-8 bytes as sent, not the local 4,096", async () => {
 		const user = userEvent.setup();
 		mocks.cloudAvailable = true;
 		mocks.createCloud.mockResolvedValue({});
 		renderView();
 		await openBlankCreate(user);
 		const dialog = screen.getByRole("dialog", { name: "New automation" });
+		const prompt = within(dialog).getByRole("textbox", { name: "Prompt" });
+		const longPrompt = "界".repeat(1700);
+		fireEvent.change(prompt, { target: { value: longPrompt } });
+		await user.click(within(dialog).getByRole("button", { name: "Create automation" }));
+		expect(within(dialog).getByText("Keep the prompt within 4,096 UTF-8 bytes.")).toBeInTheDocument();
 		await runOnCloud(user, dialog);
+		expect(within(dialog).queryByText("Keep the prompt within 4,096 UTF-8 bytes.")).not.toBeInTheDocument();
 		await chooseProject(user, dialog, "Cloud app");
 		await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "Nightly debt");
 		await setTime(user, dialog, "0700");
-		const prompt = within(dialog).getByRole("textbox", { name: "Prompt" });
-		fireEvent.change(prompt, { target: { value: "界".repeat(10923) } });
+		fireEvent.change(prompt, { target: { value: `${"界".repeat(10922)}   ` } });
 		await user.click(within(dialog).getByRole("button", { name: "Create automation" }));
 		expect(within(dialog).getByText("Keep the prompt within 32,768 UTF-8 bytes.")).toBeInTheDocument();
 		expect(mocks.createCloud).not.toHaveBeenCalled();
-		const longPrompt = "界".repeat(1700);
 		fireEvent.change(prompt, { target: { value: longPrompt } });
 		await user.click(within(dialog).getByRole("button", { name: "Create automation" }));
 		await waitFor(() => expect(mocks.createCloud).toHaveBeenCalled());

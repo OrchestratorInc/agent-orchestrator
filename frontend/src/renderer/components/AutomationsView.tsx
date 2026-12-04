@@ -1343,7 +1343,7 @@ function AutomationFormDialog({
 		if (!editing && !projectId) nextErrors.projectId = t("automations.validation.project");
 		if (!name.trim()) nextErrors.name = t("automations.validation.name");
 		if (!prompt.trim()) nextErrors.prompt = t("automations.validation.prompt");
-		else if (new TextEncoder().encode(prompt.trim()).length > maxPromptBytes) nextErrors.prompt = t("automations.validation.promptBytes", { limit: maxPromptBytes.toLocaleString(i18n.resolvedLanguage) });
+		else if (new TextEncoder().encode(isCloud ? prompt : prompt.trim()).length > maxPromptBytes) nextErrors.prompt = t("automations.validation.promptBytes", { limit: maxPromptBytes.toLocaleString(i18n.resolvedLanguage) });
 		if (!calling && schedule.preset !== "custom") {
 			if (!parseTimeValue(schedule.time)) nextErrors.time = t("automations.validation.time");
 		} else if (!calling) {
@@ -1485,7 +1485,7 @@ function AutomationFormDialog({
 									icon={isCloud ? Cloud : Laptop}
 									label={t("automations.field.runsOn")}
 									value={runsOn}
-									onValueChange={(value) => { setRunsOn(value as RunsOn); setCalling(false); setProjectId(""); setHarness(""); setModel(""); setMode(""); setEffort(""); setModelValid(true); clearValidationError("projectId"); }}
+									onValueChange={(value) => { setRunsOn(value as RunsOn); setCalling(false); setProjectId(""); setHarness(""); setModel(""); setMode(""); setEffort(""); setModelValid(true); clearValidationError("projectId"); clearValidationError("prompt"); }}
 									options={[
 										{ value: "local", label: t("automations.runsOn.local") },
 										{ value: "cloud", label: t("automations.runsOn.cloud") },
