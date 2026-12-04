@@ -122,11 +122,19 @@ run_child() {
 	child=""
 	return "$child_rc"
 }
+# An https URL stays on https, redirects included: the .sha256 comes from the
+# same place as the package, so TLS is what vouches for both. A plain http base
+# (a local mirror or test server) is fetched as given.
+tls_only() { # url
+	case "$1" in https://*) printf '%s' "--proto =https --proto-redir =https --tlsv1.2" ;; esac
+}
 fetch() { # url output
-	run_child curl -fsSL --retry 3 --connect-timeout 20 --speed-limit 1024 --speed-time 60 -o "$2" "$1"
+	# shellcheck disable=SC2046 # tls_only prints separate flags, no spaces in any
+	run_child curl $(tls_only "$1") -fsSL --retry 3 --connect-timeout 20 --speed-limit 1024 --speed-time 60 -o "$2" "$1"
 }
 exists() { # url: a HEAD request, nothing downloaded
-	run_child curl -fsIL --retry 2 --connect-timeout 20 -o /dev/null "$1"
+	# shellcheck disable=SC2046 # as in fetch
+	run_child curl $(tls_only "$1") -fsIL --retry 2 --connect-timeout 20 -o /dev/null "$1"
 }
 # Signals the download and reaps it, so it neither keeps running nor lingers as a
 # zombie (a container without an init). One that ignores TERM is killed after 5 s.
@@ -143,6 +151,15 @@ stop_child() {
 
 # --- lock and staging under ~/.ao/host ------------------------------------
 umask 077
+# The folders this install creates, deepest first: a failed install removes them
+# again when they are still empty.
+made_dirs=""
+d="$HOST_ROOT/releases"
+while [ ! -e "$d" ] && [ "$d" != / ] && [ "$d" != . ]; do
+	made_dirs="$made_dirs$d
+"
+	d="$(dirname "$d")"
+done
 mkdir -p "$HOST_ROOT/releases"
 [ ! -e "$HOST_ROOT/current" ] || [ -L "$HOST_ROOT/current" ] || die "$HOST_ROOT/current exists and is not a link; move it away first"
 
@@ -158,6 +175,12 @@ cleanup() {
 	[ -z "${tmp_link:-}" ] || rm -f "$tmp_link"
 	for l in "$reclaim" "$lock"; do
 		[ "$(readlink "$l" 2>/dev/null || true)" != "$$" ] || rm -f "$l"
+	done
+	# rmdir removes only an empty folder, so a release or another install's
+	# files keep theirs. Only an install that held the lock tidies up.
+	[ -n "$stage" ] || return 0
+	printf '%s' "$made_dirs" | while IFS= read -r d; do
+		[ -n "$d" ] && rmdir "$d" 2>/dev/null || true
 	done
 }
 trap cleanup EXIT
@@ -377,7 +400,11 @@ ao_processes() {
 		readlink "/proc/$$/exe" >/dev/null 2>&1 || return 1
 		for p in /proc/[0-9]*; do
 			exe="$(readlink "$p/exe" 2>/dev/null)" || continue
-			case "${exe##*/}" in ao|ao-*|'ao (deleted)') printf '%s %s\n' "${p#/proc/}" "${exe% (deleted)}" ;; esac
+			case "${exe##*/}" in ao|ao-*|'ao (deleted)') printf '%s %s\n' "${p#/proc/}" "${exe% (deleted)}" ;; *)
+				# The bundled tmux and Node run from a release too, and tmux outlives
+				# the daemon that started it.
+				case "$exe" in "$host_real"/releases/*) printf '%s %s\n' "${p#/proc/}" "${exe% (deleted)}" ;; esac ;;
+			esac
 		done
 	else
 		# macOS keeps lsof in /usr/sbin, which a minimal PATH leaves out.
@@ -388,10 +415,12 @@ ao_processes() {
 		# proves nothing: lsof exits 1 when one process cannot be read, or nothing
 		# matches, though the rest of the scan is complete.
 		scan="$("$lsof_bin" -a -u "$(id -u)" -d txt -Fpcn 2>/dev/null)" || true
-		printf '%s\n' "$scan" | awk -v self="$$" '
+		# Programs named ao, and any other (the bundled tmux and Node) that runs
+		# from a release: tmux outlives the daemon that started it.
+		printf '%s\n' "$scan" | awk -v self="$$" -v releases="$host_real/releases/" '
 			/^p/ { pid = substr($0, 2); if (pid == self) seen = 1 }
 			/^c/ { cmd = substr($0, 2) }
-			/^n\// && (cmd == "ao" || substr(cmd, 1, 3) == "ao-") { print pid " " substr($0, 2) }
+			/^n\// && (cmd == "ao" || substr(cmd, 1, 3) == "ao-" || index($0, "n" releases) == 1) { print pid " " substr($0, 2) }
 			END { exit !seen }
 		'
 	fi
@@ -480,7 +509,7 @@ previous=""
 [ ! -L "$HOST_ROOT/current" ] || previous="$(real_release_of "$HOST_ROOT/current/resources/daemon/ao")"
 previous_link="$(readlink "$HOST_ROOT/current" 2>/dev/null || true)"   # restored as is on rollback
 release="$HOST_ROOT/releases/$(date +%Y%m%d%H%M%S)-$$"
-mkdir "$release"
+mkdir -p "$HOST_ROOT/releases" && mkdir "$release"
 mv "$resources" "$release/resources"
 # Switch `current` with one rename, so nothing starting ao sees it missing. mv must
 # replace the link itself, not move into the folder it names: -T (GNU), -h (BSD).

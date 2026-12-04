@@ -450,4 +450,43 @@ for cut in 400 $((size / 3)) $((size / 2)) $((size - 20)); do
 done
 pass "a truncated script does nothing"
 
+# 24. An https base stays on https, redirects included; a plain http base (a local
+# mirror) is fetched as given. A curl stand-in records its arguments and fails.
+mkdir -p "$root/argcurl"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/curl.args"\nexit 22\n' "$root" > "$root/argcurl/curl"
+chmod +x "$root/argcurl/curl"
+for base in https://example.invalid/rel http://127.0.0.1:9/rel; do
+	rm -f "$root/curl.args"
+	if HOME="$root/tlshome" AO_INSTALL_BASE_URL="$base" PATH="$root/argcurl:$PATH" sh "$installer" >/dev/null 2>&1; then fail "installed through a failing curl"; fi
+	[[ -s "$root/curl.args" ]] || fail "curl was not called for $base"
+	case "$base" in
+		https://*) grep -v -- '--proto =https --proto-redir =https --tlsv1.2' "$root/curl.args" | grep -q . && { cat "$root/curl.args"; fail "an https download without --proto =https"; } ;;
+		*) grep -q -- '--proto' "$root/curl.args" && { cat "$root/curl.args"; fail "an http mirror got --proto =https"; } ;;
+	esac
+done
+pass "https downloads refuse a redirect to http; an http mirror is fetched as given"
+
+# 25. A refused install into a fresh HOME leaves no empty folders behind.
+mkdir -p "$root/emptyhome"
+if HOME="$root/emptyhome" sh "$installer" --bundle "$bundle" --sha256 "$(printf '0%.0s' {1..64})" >/dev/null 2>&1; then fail "accepted a wrong checksum"; fi
+[[ -z "$(ls -A "$root/emptyhome")" ]] || { find "$root/emptyhome"; fail "a refused install left folders behind"; }
+pass "a refused install leaves no empty folders"
+
+# 26. A program other than ao running from a release (the bundled tmux outlives the
+# daemon) keeps that release when it would otherwise be pruned.
+kh="$root/keephome"
+mkdir -p "$kh"
+HOME="$kh" sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "install for the tmux check"
+# shellcheck disable=SC2012 # release folder names are timestamps
+oldest="$(cd "$kh/.ao/host/releases" && pwd -P)/$(ls "$kh/.ao/host/releases" | head -n 1)"
+# The release's own tmux server, as a daemon leaves it, on a socket of its own.
+held_tmux=("$oldest/resources/tmux/bin/tmux" -S "$root/held.sock")
+TERM=xterm "${held_tmux[@]}" new-session -d "sleep 300" || fail "start the release's tmux"
+for _ in 1 2 3; do HOME="$kh" sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "upgrade for the tmux check"; done
+[[ -d "$oldest" ]] || { "${held_tmux[@]}" kill-server; fail "pruned a release its tmux server still runs from"; }
+"${held_tmux[@]}" kill-server 2>/dev/null || true
+HOME="$kh" sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "upgrade after the program ended"
+[[ ! -d "$oldest" ]] || fail "kept a release nothing runs from any more"
+pass "a release its tmux server still runs from is kept until the server ends"
+
 printf 'install.sh: all checks passed\n'
