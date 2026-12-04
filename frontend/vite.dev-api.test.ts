@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer, request, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import { createServer as createNetServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer, preview } from "vite";
@@ -15,6 +15,17 @@ afterEach(async () => {
 
 function portOf(server: { address(): AddressInfo | string | null } | null | undefined): number {
 	return (server?.address() as AddressInfo).port;
+}
+
+// Vite reads `port: 0` as unset and falls back to its default port, so each
+// server gets its own free port instead. Sharing one let fetch reuse the
+// previous server's kept-alive socket and fail with ECONNRESET.
+async function freePort(): Promise<number> {
+	const probe = createNetServer();
+	await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
+	const port = portOf(probe);
+	await new Promise((resolve) => probe.close(resolve));
+	return port;
 }
 
 // A stand-in daemon on an ephemeral port. The real daemon's 3001 is never used.
@@ -44,7 +55,7 @@ async function devServer(env: NodeJS.ProcessEnv, mode = "development"): Promise<
 		root: scratchRoot(),
 		logLevel: "silent",
 		optimizeDeps: { noDiscovery: true, include: [] },
-		server: { host: "127.0.0.1", port: 0, hmr: false, proxy: devApi.proxy },
+		server: { host: "127.0.0.1", port: await freePort(), strictPort: true, hmr: false, proxy: devApi.proxy },
 		plugins: devApi.plugins,
 	});
 	await server.listen();
@@ -133,7 +144,7 @@ describe("renderer dev server /api and /mux", () => {
 			root,
 			logLevel: "silent",
 			build: { outDir: root },
-			preview: { host: "127.0.0.1", port: 0, proxy: devApi.proxy },
+			preview: { host: "127.0.0.1", port: await freePort(), strictPort: true, proxy: devApi.proxy },
 			plugins: devApi.plugins,
 		});
 		cleanups.push(() => server.close());
