@@ -5237,18 +5237,15 @@ describe("useTaskLaunch compute", () => {
 		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "compute", focusSetting: "Team Daytona" });
 	});
 
-	it("says a task is out of usage credits, and runs it on Orchestrator Cloud on request", async () => {
+	it("says a task is out of usage credits, and offers Top up", async () => {
 		const queryClient = computeFixture("c-1");
 		h.cloudCreateSession.mockRejectedValueOnce(new CloudCpError("credits", { status: 402, code: "CREDITS_REQUIRED" }));
 		render(<Wrap queryClient={queryClient}><Launcher /></Wrap>);
 		await screen.findByText("ready");
 		await act(async () => { await task.launch("Fix the bug", { clientRequestId: "req-1" }).catch(() => undefined); });
-		await waitFor(() => expect(task.error).toBe("Out of usage credits. Tasks on your own compute use credits for orchestration. Ask an admin to add credits, or run on Orchestrator Cloud."));
-		expect(task.errorAction?.label).toBe("Run on Orchestrator Cloud");
+		await waitFor(() => expect(task.error).toBe("Not enough usage credits. Top up to run this, or run it on Orchestrator Cloud."));
+		expect(task.errorAction?.label).toBe("Top up");
 		act(() => task.errorAction?.onClick());
-		await waitFor(() => expect(task.compute.value).toBe(""));
-		expect(task.error).toBeUndefined();
-		await act(async () => { await task.launch("Fix the bug", { clientRequestId: "req-2" }); });
-		expect(h.cloudCreateSession.mock.calls[1][1]).toMatchObject({ computeConnectionId: "" });
+		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "billing" });
 	});
 });

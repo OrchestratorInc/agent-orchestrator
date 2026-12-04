@@ -2520,6 +2520,48 @@ export interface CloudCpBillingSummary {
 	usage?: CloudCpBillingUsage;
 	/** Plans available for checkout, cheapest first. */
 	plans?: CloudCpPlanOffer[];
+	/** The account's usage credits; absent from a control plane without them. */
+	credits?: CloudCpCreditSummary;
+}
+
+/** The account's usage credits (one credit is one session-hour; amounts in credit-minutes). */
+export interface CloudCpCreditSummary {
+	enabled: boolean;
+	balance: number;
+	balanceMinutes: number;
+	pendingMinutes: number;
+	/** Runs on credits past the plan's usage limits. */
+	overflowEnabled: boolean;
+	low: boolean;
+	nextExpiry?: string;
+	nextExpiryMinutes?: number;
+	/** What a top-up can buy now; absent when credits cannot be bought. */
+	topUp?: CloudCpCreditTopUpOffer;
+}
+
+/** A top-up: whole credits from minCredits to maxCredits, each at unitAmount (minor units of currency). */
+export interface CloudCpCreditTopUpOffer {
+	minCredits: number;
+	maxCredits: number;
+	unitAmount: number;
+	currency: string;
+}
+
+export interface CloudCpCreditEntry {
+	id: string;
+	kind: "grant" | "purchase" | "debit" | "adjustment" | "expiry";
+	amountMinutes: number;
+	amount: number;
+	balanceAfterMinutes: number;
+	createdAt: string;
+	usageKind?: "byoc" | "overflow";
+	note?: string;
+}
+
+export interface CloudCpCreditLedger {
+	credits: CloudCpCreditSummary;
+	entries: CloudCpCreditEntry[];
+	nextCursor?: string;
 }
 
 /** A plan the org can choose, priced from Stripe. Price fields are absent when Stripe could not be read. */

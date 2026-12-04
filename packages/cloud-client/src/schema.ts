@@ -3484,6 +3484,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/billing/credits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The account's usage credits (balance, what a top-up can buy at the current price) and its ledger, newest first. 404 CREDITS_DISABLED when the control plane does not meter credits. */
+        get: operations["getOrgCredits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/billing/credits/checkout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Starts a top-up: a Stripe Checkout (one payment) of credits whole credits at the current price, within the offer's bounds; the buyer enters their card there. The credits are added once Stripe reports it paid. 400 INVALID_CREDIT_AMOUNT outside the bounds, 503 TOPUP_UNAVAILABLE when credits cannot be bought now. */
+        post: operations["createCreditCheckout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/billing/credits/overflow": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Whether the account runs on credits past its plan's usage limits. */
+        get: operations["getCreditOverflow"];
+        /** @description Turns running on credits past the plan's usage window or week on or off (off by default). On, sessions keep running, and new or resumed ones start, past the limit while credits hold them; the plan's running slots still apply. */
+        put: operations["setCreditOverflow"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/notifications": {
         parameters: {
             query?: never;
@@ -3899,6 +3951,75 @@ export interface components {
             features: string[];
             /** @description Plans the organization can choose, cheapest first; empty unless billingMode is self_serve. */
             plans: components["schemas"]["PlanOffer"][];
+            credits?: components["schemas"]["CreditSummary"];
+        };
+        /** @description The account's usage credits, when the control plane meters them (offering.features lists credits). One credit is one session-hour; amounts are in credit-minutes (60 per credit). */
+        CreditSummary: {
+            enabled: boolean;
+            /** @description balanceMinutes in credits. */
+            balance: number;
+            /**
+             * Format: int64
+             * @description What is left to spend; negative after a refund or dispute took back credits already spent.
+             */
+            balanceMinutes: number;
+            /**
+             * Format: int64
+             * @description Metered usage not written to the ledger yet (already counted in balanceMinutes).
+             */
+            pendingMinutes: number;
+            /** @description Keep sessions running, and start or resume them, on credits past the plan's usage limits. */
+            overflowEnabled: boolean;
+            low: boolean;
+            /** Format: date-time */
+            nextExpiry?: string;
+            /** Format: int64 */
+            nextExpiryMinutes?: number;
+            topUp?: components["schemas"]["CreditTopUpOffer"];
+        };
+        /** @description What a top-up can buy: any whole number of credits from minCredits to maxCredits, each at unitAmount (the current price of one credit, in the currency's smallest unit). Absent when credits cannot be bought now. */
+        CreditTopUpOffer: {
+            minCredits: number;
+            maxCredits: number;
+            /** Format: int64 */
+            unitAmount: number;
+            currency: string;
+        };
+        CreditEntry: {
+            id: string;
+            /** @enum {string} */
+            kind: "grant" | "purchase" | "debit" | "adjustment" | "expiry";
+            /** Format: int64 */
+            amountMinutes: number;
+            amount: number;
+            /** Format: int64 */
+            balanceAfterMinutes: number;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            expiresAt?: string;
+            /** @enum {string} */
+            usageKind?: "byoc" | "overflow";
+            sessionId?: string;
+            provider?: string;
+            /** Format: date-time */
+            usageFrom?: string;
+            /** Format: date-time */
+            usageTo?: string;
+            plan?: string;
+            /** Format: int64 */
+            amountCents?: number;
+            currency?: string;
+            note?: string;
+        };
+        CreditLedger: {
+            credits: components["schemas"]["CreditSummary"];
+            entries: components["schemas"]["CreditEntry"][];
+            /** @description Pass as cursor for older entries; absent on the last page. */
+            nextCursor?: string;
+        };
+        CreditOverflowSetting: {
+            enabled: boolean;
         };
         /** @description A plan's limits, from its Stripe product metadata. */
         PlanLimits: {
@@ -4338,7 +4459,7 @@ export interface components {
              * @enum {string}
              */
             kind: "b2b" | "b2c" | "both" | "none";
-            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), automations when cloud automations can be scheduled (createAutomation), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and freestyle, and the organization may run Coder as its own (customCoder), session.branch and session.transcriptImport for sessions moving here from another machine, and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. Empty when none apply. */
+            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), automations when cloud automations can be scheduled (createAutomation), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and freestyle, and the organization may run Coder as its own (customCoder), session.branch and session.transcriptImport for sessions moving here from another machine, and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. Empty when none apply. */
             features: string[];
             /**
              * Format: int64
@@ -10743,7 +10864,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description CREDITS_REQUIRED. The session would run on the organization's own compute and its usage credits cannot cover it. */
+            /** @description CREDITS_REQUIRED. The session would run on the organization's own compute, or past the plan's usage limit on credits, and its usage credits cannot cover it. details carries balanceMinutes, neededMinutes, usage (byoc or overflow) and, for overflow, limit. */
             402: {
                 headers: {
                     [name: string]: unknown;
@@ -15021,6 +15142,113 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getOrgCredits: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The credits and a page of the ledger. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreditLedger"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createCreditCheckout: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    credits: number;
+                };
+            };
+        };
+        responses: {
+            /** @description The Checkout page to open. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        url: string;
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getCreditOverflow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The setting. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreditOverflowSetting"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    setCreditOverflow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreditOverflowSetting"];
+            };
+        };
+        responses: {
+            /** @description The setting now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreditOverflowSetting"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };

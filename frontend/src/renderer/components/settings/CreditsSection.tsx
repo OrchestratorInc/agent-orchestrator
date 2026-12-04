@@ -1,0 +1,192 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { Loader2 } from "@/components/app-icons";
+import { useId, useState } from "react";
+import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
+import { useCloudCp } from "../../hooks/useCloudCp";
+import { aoBridge } from "../../lib/bridge";
+import { CloudCpError } from "../../lib/cloud-cp/errors";
+import type { CloudCpBillingSummary, CloudCpCreditSummary, CloudCpCreditTopUpOffer } from "../../lib/cloud-cp/types";
+import { Button } from "../ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
+import { Input } from "../ui/input";
+import { Switch } from "../ui/switch";
+import { SettingsRow } from "./SettingsRow";
+import { SettingsSection } from "./SettingsSection";
+import { cloudBillingQueryKey } from "../../hooks/useCloudBilling";
+import { formatMoney } from "./BillingSection";
+
+/**
+ * Usage credits on Settings > Billing: the balance, Top up (any whole number
+ * of credits at the price the control plane reads from Stripe, paid on
+ * Stripe's page) and the switch to keep working on credits past the plan's
+ * usage limits. Nothing shows on a control plane without credits (the
+ * billing summary carries no `credits`).
+ */
+export function CreditsSection({ orgId, summary, onCheckoutOpened }: {
+	orgId: string;
+	summary: CloudCpBillingSummary;
+	/** Called once a Checkout opened, so the page polls for the new balance. */
+	onCheckoutOpened?: () => void;
+}) {
+	const { t } = useTranslation();
+	const { client } = useCloudCp();
+	const queryClient = useQueryClient();
+	const credits = summary.credits;
+	const [topUpOpen, setTopUpOpen] = useState(false);
+	const [saving, setSaving] = useState(false);
+	const [error, setError] = useState<string | null>(null);
+	if (!credits?.enabled) return null;
+	const usage = summary.usage;
+	const limitReached = Boolean(usage && (
+		(usage.windowLimitMinutes > 0 && usage.windowUsedMinutes >= usage.windowLimitMinutes) ||
+		(usage.weeklyLimitMinutes > 0 && usage.weeklyUsedMinutes >= usage.weeklyLimitMinutes)));
+
+	const setOverflow = async (enabled: boolean) => {
+		setSaving(true);
+		setError(null);
+		try {
+			await client.setCreditOverflow(orgId, enabled);
+			queryClient.setQueryData<CloudCpBillingSummary>([...cloudBillingQueryKey, orgId], (current) =>
+				current?.credits ? { ...current, credits: { ...current.credits, overflowEnabled: enabled } } : current);
+			void queryClient.invalidateQueries({ queryKey: cloudBillingQueryKey });
+		} catch (cause) {
+			setError(creditsErrorText(cause, t));
+		} finally {
+			setSaving(false);
+		}
+	};
+
+	return (
+		<SettingsSection title={t("settings.credits.title")} sectionId="credits" grouped>
+			<SettingsRow label={t("settings.credits.balance")} description={balanceDetail(credits, t)}>
+				<div className="flex items-center gap-2">
+					<span className={credits.balanceMinutes < 0 || credits.low ? "text-sm tabular-nums text-warning" : "text-sm tabular-nums"}>
+						{t("settings.credits.amount", { credits: formatCredits(credits.balance) })}
+					</span>
+					{credits.topUp ? (
+						<Button size="sm" onClick={() => setTopUpOpen(true)}>{t("settings.credits.topUp")}</Button>
+					) : null}
+				</div>
+			</SettingsRow>
+			{!credits.topUp ? (
+				<p className="settings-content-row text-control leading-4 text-settings-muted">{t("settings.credits.topUpUnavailable")}</p>
+			) : null}
+			{limitReached && !credits.overflowEnabled ? (
+				<SettingsRow label={t("settings.credits.limitReached")} description={t("settings.credits.limitReachedDetail")}>
+					<Button size="sm" variant="secondary" disabled={saving} onClick={() => void setOverflow(true)}>
+						{saving ? <Loader2 className="size-icon-sm animate-spin" aria-hidden="true" /> : null}
+						{t("settings.credits.continueOnCredits")}
+					</Button>
+				</SettingsRow>
+			) : null}
+			<SettingsRow label={t("settings.credits.overflow")} description={t("settings.credits.overflowDetail")}>
+				<Switch
+					aria-label={t("settings.credits.overflow")}
+					checked={credits.overflowEnabled}
+					disabled={saving}
+					onCheckedChange={(checked) => void setOverflow(checked)}
+				/>
+			</SettingsRow>
+			{error ? <p role="alert" className="px-1 text-xs text-destructive">{error}</p> : null}
+			{credits.topUp ? (
+				<TopUpDialog
+					open={topUpOpen}
+					onOpenChange={setTopUpOpen}
+					offer={credits.topUp}
+					buy={async (amount) => {
+						const { url } = await client.createCreditCheckout(orgId, amount);
+						await aoBridge.app.openExternal(url);
+						onCheckoutOpened?.();
+					}}
+				/>
+			) : null}
+		</SettingsSection>
+	);
+}
+
+/**
+ * The amount dialog: whole credits (one credit is one session-hour), with the
+ * total at the current price shown as it is typed, then Stripe's page.
+ */
+export function TopUpDialog({ open, onOpenChange, offer, buy }: {
+	open: boolean;
+	onOpenChange: (open: boolean) => void;
+	offer: CloudCpCreditTopUpOffer;
+	buy: (credits: number) => Promise<void>;
+}) {
+	const { t } = useTranslation();
+	const inputId = useId();
+	const [draft, setDraft] = useState(String(Math.max(offer.minCredits, Math.min(20, offer.maxCredits))));
+	const [pending, setPending] = useState(false);
+	const [error, setError] = useState<string | null>(null);
+	const credits = /^\d+$/.test(draft.trim()) ? Number(draft.trim()) : NaN;
+	const valid = Number.isInteger(credits) && credits >= offer.minCredits && credits <= offer.maxCredits;
+	const submit = async () => {
+		if (!valid || pending) return;
+		setPending(true);
+		setError(null);
+		try {
+			await buy(credits);
+			onOpenChange(false);
+		} catch (cause) {
+			setError(creditsErrorText(cause, t));
+		} finally {
+			setPending(false);
+		}
+	};
+	return (
+		<Dialog open={open} onOpenChange={(next) => { if (!pending) onOpenChange(next); }}>
+			<DialogContent showCloseButton={false}>
+				<DialogHeader>
+					<DialogTitle>{t("settings.credits.topUpTitle")}</DialogTitle>
+					<DialogDescription>
+						{t("settings.credits.topUpBody", { price: formatMoney(offer.unitAmount, offer.currency) })}
+					</DialogDescription>
+				</DialogHeader>
+				<form className="flex flex-col gap-2" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+					<label htmlFor={inputId} className="text-xs text-settings-muted">{t("settings.credits.creditsToBuy")}</label>
+					<Input
+						id={inputId}
+						inputMode="numeric"
+						autoFocus
+						value={draft}
+						aria-invalid={draft !== "" && !valid}
+						onChange={(event) => setDraft(event.target.value)}
+					/>
+					<p className="text-xs tabular-nums text-settings-muted" aria-live="polite">
+						{valid
+							? t("settings.credits.total", { credits: String(credits), total: formatMoney(credits * offer.unitAmount, offer.currency) })
+							: t("settings.credits.bounds", { min: offer.minCredits, max: offer.maxCredits })}
+					</p>
+					{error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
+					<DialogFooter>
+						<Button type="button" variant="ghost" size="sm" disabled={pending} onClick={() => onOpenChange(false)}>{t("settings.billing.cancel")}</Button>
+						<Button type="submit" size="sm" disabled={!valid || pending}>
+							{pending ? <Loader2 className="size-icon-sm animate-spin" aria-hidden="true" /> : null}
+							{t("settings.credits.continueToPayment")}
+						</Button>
+					</DialogFooter>
+				</form>
+			</DialogContent>
+		</Dialog>
+	);
+}
+
+/** Credits with at most two decimals: 12.5, 3. */
+export function formatCredits(credits: number): string {
+	const rounded = Math.round(credits * 100) / 100;
+	return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2).replace(/0$/, "");
+}
+
+function balanceDetail(credits: CloudCpCreditSummary, t: TFunction): string {
+	if (credits.balanceMinutes < 0) return t("settings.credits.owed");
+	return t("settings.credits.balanceDetail");
+}
+
+function creditsErrorText(cause: unknown, t: TFunction): string {
+	if (cause instanceof CloudCpError && (cause.code === "INVALID_CREDIT_AMOUNT" || cause.code === "TOPUP_UNAVAILABLE")) {
+		return cause.message;
+	}
+	return t("settings.credits.failed");
+}

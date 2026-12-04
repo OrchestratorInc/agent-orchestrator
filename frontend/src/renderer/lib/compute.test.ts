@@ -97,7 +97,7 @@ describe("compute copy", () => {
 	it("words each compute refusal, with the way out", () => {
 		expect(computeRefusalText(t, "COMPUTE_CONNECTION_INVALID", "Team Daytona")).toBe("Team Daytona isn't validated yet. Validate it in Settings > Compute, or run on Orchestrator Cloud.");
 		expect(computeRefusalText(t, "COMPUTE_NOT_PREPARED", "Team Daytona")).toBe("Team Daytona isn't prepared yet. Prepare the account in Settings > Compute, or run on Orchestrator Cloud.");
-		expect(computeRefusalText(t, "CREDITS_REQUIRED")).toBe("Out of usage credits. Tasks on your own compute use credits for orchestration. Ask an admin to add credits, or run on Orchestrator Cloud.");
+		expect(computeRefusalText(t, "CREDITS_REQUIRED")).toBe("Not enough usage credits. Top up to run this, or run it on Orchestrator Cloud.");
 		expect(computeRefusalText(t, "BYO_COMPUTE_DISABLED")).toBe("Your own compute isn't available to this organization. Run it on Orchestrator Cloud.");
 		expect(computeRefusalText(t, "COMPUTE_NOT_PREPARED")).toContain("This connection isn't prepared yet.");
 		expect(computeRefusalText(t, "PLAN_REQUIRED")).toBeUndefined();

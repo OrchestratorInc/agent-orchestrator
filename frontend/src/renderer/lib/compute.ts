@@ -122,8 +122,7 @@ export const COMPUTE_REFUSAL_CODES = new Set(["BYO_COMPUTE_DISABLED", "COMPUTE_C
 
 /**
  * What a refused create says, or undefined for a code that is not a compute
- * refusal. CREDITS_REQUIRED names the way out the app has today: an admin adds
- * credits (the credits page is not in the app yet), or the task runs on AO Cloud.
+ * refusal. CREDITS_REQUIRED is answered with Top up (Settings > Billing).
  */
 export function computeRefusalText(t: TFunction, code: string | undefined, connectionLabel?: string): string | undefined {
 	const label = connectionLabel || t("compute.thisConnection");

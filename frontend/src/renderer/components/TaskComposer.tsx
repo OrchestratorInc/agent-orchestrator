@@ -272,7 +272,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const [isSubmitting, setIsSubmitting] = useState(false);
 	const [error, setError] = useState<string | undefined>();
 	const [status, setStatus] = useState<string | undefined>();
-	const [errorAction, setErrorAction] = useState<"install-agent" | "choose-branch" | "open-compute" | "use-ao-cloud" | undefined>();
+	const [errorAction, setErrorAction] = useState<"install-agent" | "choose-branch" | "open-compute" | "use-ao-cloud" | "top-up" | undefined>();
 	const [branchOverride, setBranchOverride] = useState("");
 	const [accountPicks, setAccountPicks] = useState<Partial<Record<AgentAccountProvider, string>>>({});
 	useEffect(() => setAccountPicks({}), [hostId]);
@@ -1451,7 +1451,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 					// The picked compute cannot run it: its settings fix the connection
 					// (for an admin, who can open them); AO Cloud runs it either way.
 					message = computeRefusalText(t, err.code, computeConnection?.label) ?? err.message;
-					setErrorAction(computeRefusalFixedInSettings(err.code) && computeAdmin ? "open-compute" : "use-ao-cloud");
+					setErrorAction(err.code === "CREDITS_REQUIRED"
+						? "top-up"
+						: computeRefusalFixedInSettings(err.code) && computeAdmin ? "open-compute" : "use-ao-cloud");
 				} else if (err.code === "BRANCH_CHECKED_OUT_ELSEWHERE") {
 					if (!isCloudProject && !isStandalone) {
 						setErrorAction("choose-branch");
@@ -1650,6 +1652,10 @@ export function useTaskLaunch({ projectId, hostId }: {
 		} : errorAction === "open-compute" ? {
 			label: t("compute.openSettings"),
 			onClick: () => openGlobalSettings("compute", { preserveProject: true, ...(computeConnection ? { focusSetting: computeConnection.label } : {}) }),
+		} : errorAction === "top-up" ? {
+			// Not enough credits: Settings > Billing has the balance and Top up.
+			label: t("settings.credits.topUp"),
+			onClick: () => openGlobalSettings("billing", { preserveProject: true }),
 		} : errorAction === "use-ao-cloud" ? {
 			label: t("compute.useAoCloud"),
 			onClick: () => {

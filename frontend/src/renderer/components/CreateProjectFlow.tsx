@@ -28,6 +28,9 @@ import type { components } from "../../api/schema";
 import type { ImportFolderScan } from "../../preload";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOffering } from "../hooks/useCloudOffering";
+import { useComputeChoices } from "../hooks/useCompute";
+import { computeProviderLabel } from "../lib/compute";
+import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
 import { SearchablePicker } from "./SearchablePicker";
 import { CloudAdditionalReposEditor } from "./CloudAdditionalReposEditor";
 import {
@@ -1436,6 +1439,14 @@ function CloudProjectCard({
 	const standaloneNameInvalid = standalone && (standaloneNameTrimmed === "" || [...standaloneNameTrimmed].length > 120);
 	const [extraRepoUrls, setExtraRepoUrls] = useState<string[]>([]);
 	const coderSetup = useCloudCoderSetup(org?.id, usesCoder, offering.hasCoder);
+	// Where the project's sessions run by default: the Orchestrator VM, or one of
+	// the account's own compute connections that can run sessions now
+	// (bring-your-own compute). Offered only with byo_compute and a ready
+	// connection, never for a Coder project; the default is the Orchestrator VM.
+	const compute = useComputeChoices(!usesCoder);
+	const [computeConnectionId, setComputeConnectionId] = useState("");
+	const computeChoice = compute.offered && compute.ready.some((connection) => connection.id === computeConnectionId)
+		? computeConnectionId : "";
 	const coderTemplateMissing = coderSetup.templateMissing;
 	const coderWorkspaceNamePrefixInvalid = coderSetup.workspaceNamePrefixInvalid;
 
@@ -1500,6 +1511,7 @@ function CloudProjectCard({
 				orchestrator: { agent: selection.orchestratorAgent },
 				...(coder ? { coder } : {}),
 				...(offersSandboxChoice && effectiveSandboxProvider ? { sandboxProvider: effectiveSandboxProvider } : {}),
+				...(computeChoice ? { defaultComputeConnectionId: computeChoice } : {}),
 				// Every session clones these beside the main repository.
 				...(additionalRepos.length > 0 ? { repos: additionalRepos.map((url) => ({ url })) } : {}),
 			};
@@ -1707,6 +1719,27 @@ function CloudProjectCard({
 						projectName={standalone ? standaloneNameTrimmed : selectedRepo?.name ?? ""}
 						repositoryUrls={standalone || !mainRepoUrl ? [] : [mainRepoUrl, ...extraRepoUrls]}
 					/>
+				) : null}
+
+				{compute.offered && !usesCoder && (standalone || selectedRepo !== undefined) ? (
+					<div className="flex flex-col gap-2 text-sm">
+						<Label className={onboardingFormLabelClass}>{t("createProject.computeLabel")}</Label>
+						<SettingsOptionMenu<string>
+							aria-label={t("createProject.computeLabel")}
+							value={computeChoice}
+							options={[
+								{ value: "", label: t("createProject.sandboxProvider.freestyle") },
+								...compute.ready.map((connection) => ({
+									value: connection.id,
+									label: `${connection.label} · ${computeProviderLabel(connection.provider, compute.providers)}`,
+								})),
+							]}
+							onChange={setComputeConnectionId}
+							disabled={isCreating}
+							menuAlign="start"
+						/>
+						<p className={onboardingFieldHintClass}>{t("createProject.computeHint")}</p>
+					</div>
 				) : null}
 
 				{/* Agents, once a repository is chosen (a standalone project needs none). */}

@@ -2148,7 +2148,9 @@ paths:
         "402":
           description: >-
             CREDITS_REQUIRED. The session would run on the organization's own
-            compute and its usage credits cannot cover it.
+            compute, or past the plan's usage limit on credits, and its usage
+            credits cannot cover it. details carries balanceMinutes,
+            neededMinutes, usage (byoc or overflow) and, for overflow, limit.
           content:
             application/json:
               schema:
@@ -6601,6 +6603,115 @@ paths:
           $ref: "#/components/responses/BadRequest"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/billing/credits:
+    get:
+      operationId: getOrgCredits
+      tags: [Billing]
+      description: >-
+        The account's usage credits (balance, what a top-up can buy at the
+        current price) and its ledger, newest first. 404 CREDITS_DISABLED
+        when the control plane does not meter credits.
+      parameters:
+        - $ref: "#/components/parameters/OrgId"
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: cursor
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The credits and a page of the ledger.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreditLedger"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/billing/credits/checkout:
+    post:
+      operationId: createCreditCheckout
+      tags: [Billing]
+      description: >-
+        Starts a top-up: a Stripe Checkout (one payment) of credits whole
+        credits at the current price, within the offer's bounds; the buyer
+        enters their card there. The credits are added once Stripe reports
+        it paid. 400 INVALID_CREDIT_AMOUNT outside the bounds, 503
+        TOPUP_UNAVAILABLE when credits cannot be bought now.
+      parameters:
+        - $ref: "#/components/parameters/OrgId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [credits]
+              properties:
+                credits:
+                  type: integer
+                  minimum: 1
+      responses:
+        "200":
+          description: The Checkout page to open.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [url]
+                properties:
+                  url:
+                    type: string
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/billing/credits/overflow:
+    get:
+      operationId: getCreditOverflow
+      tags: [Billing]
+      description: Whether the account runs on credits past its plan's usage limits.
+      parameters:
+        - $ref: "#/components/parameters/OrgId"
+      responses:
+        "200":
+          description: The setting.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreditOverflowSetting"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: setCreditOverflow
+      tags: [Billing]
+      description: >-
+        Turns running on credits past the plan's usage window or week on or
+        off (off by default). On, sessions keep running, and new or resumed
+        ones start, past the limit while credits hold them; the plan's
+        running slots still apply.
+      parameters:
+        - $ref: "#/components/parameters/OrgId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreditOverflowSetting"
+      responses:
+        "200":
+          description: The setting now.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreditOverflowSetting"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/notifications:
     get:
       operationId: listCloudNotifications
@@ -7704,6 +7815,129 @@ components:
           description: Plans the organization can choose, cheapest first; empty unless billingMode is self_serve.
           items:
             $ref: "#/components/schemas/PlanOffer"
+        credits:
+          $ref: "#/components/schemas/CreditSummary"
+    CreditSummary:
+      type: object
+      additionalProperties: false
+      description: >-
+        The account's usage credits, when the control plane meters them
+        (offering.features lists credits). One credit is one session-hour;
+        amounts are in credit-minutes (60 per credit).
+      required: [enabled, balance, balanceMinutes, pendingMinutes, overflowEnabled, low]
+      properties:
+        enabled:
+          type: boolean
+        balance:
+          type: number
+          description: balanceMinutes in credits.
+        balanceMinutes:
+          type: integer
+          format: int64
+          description: What is left to spend; negative after a refund or dispute took back credits already spent.
+        pendingMinutes:
+          type: integer
+          format: int64
+          description: Metered usage not written to the ledger yet (already counted in balanceMinutes).
+        overflowEnabled:
+          type: boolean
+          description: Keep sessions running, and start or resume them, on credits past the plan's usage limits.
+        low:
+          type: boolean
+        nextExpiry:
+          type: string
+          format: date-time
+        nextExpiryMinutes:
+          type: integer
+          format: int64
+        topUp:
+          $ref: "#/components/schemas/CreditTopUpOffer"
+    CreditTopUpOffer:
+      type: object
+      additionalProperties: false
+      description: >-
+        What a top-up can buy: any whole number of credits from minCredits to
+        maxCredits, each at unitAmount (the current price of one credit, in
+        the currency's smallest unit). Absent when credits cannot be bought
+        now.
+      required: [minCredits, maxCredits, unitAmount, currency]
+      properties:
+        minCredits:
+          type: integer
+        maxCredits:
+          type: integer
+        unitAmount:
+          type: integer
+          format: int64
+        currency:
+          type: string
+    CreditEntry:
+      type: object
+      additionalProperties: false
+      required: [id, kind, amountMinutes, amount, balanceAfterMinutes, createdAt]
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+          enum: [grant, purchase, debit, adjustment, expiry]
+        amountMinutes:
+          type: integer
+          format: int64
+        amount:
+          type: number
+        balanceAfterMinutes:
+          type: integer
+          format: int64
+        createdAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+        usageKind:
+          type: string
+          enum: [byoc, overflow]
+        sessionId:
+          type: string
+        provider:
+          type: string
+        usageFrom:
+          type: string
+          format: date-time
+        usageTo:
+          type: string
+          format: date-time
+        plan:
+          type: string
+        amountCents:
+          type: integer
+          format: int64
+        currency:
+          type: string
+        note:
+          type: string
+    CreditLedger:
+      type: object
+      additionalProperties: false
+      required: [credits, entries]
+      properties:
+        credits:
+          $ref: "#/components/schemas/CreditSummary"
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/CreditEntry"
+        nextCursor:
+          type: string
+          description: Pass as cursor for older entries; absent on the last page.
+    CreditOverflowSetting:
+      type: object
+      additionalProperties: false
+      required: [enabled]
+      properties:
+        enabled:
+          type: boolean
     PlanLimits:
       type: object
       additionalProperties: false
@@ -8657,7 +8891,11 @@ components:
             holds the byo-compute capability (or byo-compute:<type> for one
             provider) and usage credits are on for it. Without byo_compute
             the Compute operations answer 404 BYO_COMPUTE_DISABLED and a
-            client shows none of it. Empty when none apply.
+            client shows none of it. credits when the control plane meters
+            usage credits (the credit operations under Billing,
+            BillingSummary.credits, 402 CREDITS_REQUIRED); without it those
+            operations answer 404 CREDITS_DISABLED and a client shows no
+            credits. Empty when none apply.
           items:
             type: string
         maxAttachmentBytes:
