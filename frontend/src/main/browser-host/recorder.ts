@@ -70,6 +70,9 @@ class Recording {
   // When the focus check in flight was started; undefined when none is.
   private probingSince?: number;
   private sensitive = false;
+  // When the agent moved to the current tab: a check of this tab never
+  // reaches back to frames of the one it left.
+  private entrySince = 0;
   private secretFills = 0;
   private secretUntil = 0;
   private generation = 0;
@@ -94,6 +97,8 @@ class Recording {
 
   async start(): Promise<void> {
     await this.attach(this.entry);
+    // Stopped (panel Stop, tab closed) while the tab was being prepared.
+    if (!this.active) return;
     this.tick = setInterval(() => void this.sample(), Math.round(1_000 / this.options.fps));
     this.tick.unref?.();
     this.deadline = setTimeout(() => this.finish("duration"), this.options.maxSeconds * 1_000);
@@ -101,12 +106,17 @@ class Recording {
   }
 
   // The agent moved to another tab of the session: record that one from now on.
+  // Until a focus check of the new tab answers, its frames are hidden. A
+  // failed attach leaves no lease, so the next follow() retries it.
   async follow(entry: BrowserEntry): Promise<void> {
-    if (!this.active || entry === this.entry) return;
+    if (!this.active || (entry === this.entry && this.lease)) return;
     this.detach();
     this.entry = entry;
     this.latest = undefined;
+    this.sensitive = true;
+    this.entrySince = this.now();
     await this.attach(entry);
+    void this.probe(this.now());
   }
 
   noteSecretFill(phase: "start" | "end"): void {
@@ -184,7 +194,12 @@ class Recording {
       this.watched.set(entry, onDestroyed);
       entry.view.webContents.on("destroyed", onDestroyed);
     }
-    await this.lease.ready;
+    try {
+      await this.lease.ready;
+    } catch (error) {
+      this.detach();
+      throw error;
+    }
   }
 
   private detach(): void {
@@ -218,20 +233,28 @@ class Recording {
   }
 
   // One focus probe at a time; its answer covers the frame that started it,
-  // the ones just before it, and every frame until the next answer.
+  // the ones just before it, and every frame until the next answer. A check
+  // that fails counts as sensitive, and an answer about a tab the agent has
+  // since left is dropped and the current tab checked at once.
   private async probe(at: number): Promise<void> {
     if (this.probing) return;
     this.probing = true;
     this.probingSince = at;
+    const entry = this.entry;
+    let sensitive: boolean;
     try {
-      const sensitive = await this.deps.sensitiveFocus(this.entry).catch(() => false);
-      if (!this.active) return;
-      this.sensitive = sensitive;
-      if (sensitive) this.hideSince(at - SENSITIVE_LOOKBACK_MS);
+      sensitive = await this.deps.sensitiveFocus(entry).catch(() => true);
     } finally {
       this.probing = false;
       this.probingSince = undefined;
     }
+    if (!this.active) return;
+    if (this.entry !== entry) {
+      await this.probe(this.now());
+      return;
+    }
+    this.sensitive = sensitive;
+    if (sensitive) this.hideSince(Math.max(at - SENSITIVE_LOOKBACK_MS, this.entrySince));
   }
 
   private hideSince(since: number): void {
@@ -279,7 +302,7 @@ export function createRecorder(deps: RecorderDeps) {
       await recording.start();
     } catch (error) {
       recording.finish("stop");
-      recordings.delete(session);
+      if (recordings.get(session) === recording) recordings.delete(session);
       throw error;
     }
     return recording.status();

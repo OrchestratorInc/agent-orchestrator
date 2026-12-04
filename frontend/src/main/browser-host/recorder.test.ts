@@ -160,6 +160,98 @@ describe("createRecorder", () => {
     ]);
   });
 
+  it("treats a failed focus check as sensitive until a check succeeds", async () => {
+    let fail = true;
+    const { recorder, encoded } = setup({
+      sensitiveFocus: vi.fn(async () => {
+        if (fail) throw new Error("eval failed");
+        return false;
+      }),
+    });
+    const tab = fakeTab("t1");
+    const s = session();
+    await recorder.start(s, tab.entry, { fps: 10 });
+    tab.paint(data(1));
+    await vi.advanceTimersByTimeAsync(100);
+    tab.paint(data(2));
+    await vi.advanceTimersByTimeAsync(100);
+    fail = false;
+    tab.paint(data(3));
+    await vi.advanceTimersByTimeAsync(100);
+    tab.paint(data(4));
+    await vi.advanceTimersByTimeAsync(100);
+    await recorder.stop(s, "/tmp/g.gif");
+    expect(encoded[0].map((frame) => [frame.jpeg[0], frame.hidden])).toEqual([
+      [1, true],
+      [2, true],
+      [3, true],
+      [4, false],
+    ]);
+  });
+
+  it("drops a focus answer about the tab the agent left and checks the new one", async () => {
+    const answers: Array<{ tab: string; resolve: (sensitive: boolean) => void }> = [];
+    const { recorder, encoded } = setup({
+      sensitiveFocus: vi.fn((entry: BrowserEntry) => new Promise<boolean>((resolve) => answers.push({ tab: entry.tabId, resolve }))),
+    });
+    const first = fakeTab("t1");
+    const second = fakeTab("t2");
+    const s = session();
+    await recorder.start(s, first.entry, { fps: 10 });
+    first.paint(data(1));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(answers.map((a) => a.tab)).toEqual(["t1"]);
+    await vi.advanceTimersByTimeAsync(50);
+    await recorder.follow(s, second.entry);
+    second.paint(data(2));
+    await vi.advanceTimersByTimeAsync(100);
+    // The old tab's answer must not clear the new tab's unknown state.
+    answers[0].resolve(false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(answers.map((a) => a.tab)).toEqual(["t1", "t2"]);
+    answers[1].resolve(true);
+    await vi.advanceTimersByTimeAsync(0);
+    await recorder.stop(s, "/tmp/h.gif");
+    expect(encoded[0].map((frame) => [frame.jpeg[0], frame.hidden])).toEqual([
+      [1, false],
+      [2, true],
+    ]);
+  });
+
+  it("installs no timers when stopped while the tab is being prepared", async () => {
+    let ready: (() => void) | undefined;
+    const { recorder } = setup({ prepare: vi.fn(() => new Promise<void>((resolve) => { ready = resolve; })) });
+    const tab = fakeTab("t1");
+    const s = session();
+    const starting = recorder.start(s, tab.entry, {});
+    await vi.advanceTimersByTimeAsync(0);
+    recorder.end(s, "stop");
+    const timers = vi.getTimerCount();
+    ready?.();
+    await starting;
+    expect(vi.getTimerCount()).toBe(timers);
+  });
+
+  it("retries attaching a tab whose first attach failed", async () => {
+    let failNext = false;
+    const prepare = vi.fn(async () => {
+      if (failNext) {
+        failNext = false;
+        throw new Error("not ready");
+      }
+    });
+    const { recorder } = setup({ prepare });
+    const first = fakeTab("t1");
+    const second = fakeTab("t2");
+    const s = session();
+    await recorder.start(s, first.entry, {});
+    failNext = true;
+    await expect(recorder.follow(s, second.entry)).rejects.toThrow("not ready");
+    await recorder.follow(s, second.entry);
+    expect(prepare).toHaveBeenCalledTimes(3);
+    expect(second.commands).toContain("Page.startScreencast");
+  });
+
   it("blanks frames during a saved-login fill and for a moment after", async () => {
     const { recorder, encoded } = setup();
     const tab = fakeTab("t1");

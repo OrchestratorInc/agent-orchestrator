@@ -33,6 +33,8 @@ export class BrowserScreencast {
 	async start(): Promise<void> {
 		try {
 			await this.debug.sendCommand("Page.enable");
+			// Stopped while Page.enable was pending: never take a lease.
+			if (this.stopped) return;
 			this.lease = screencastHub(this.debug).acquire(
 				{ format: "jpeg", quality: 70, maxWidth: 1280, maxHeight: 720, everyNthFrame: 1 },
 				(frame) => {

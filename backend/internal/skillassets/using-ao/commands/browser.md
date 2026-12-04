@@ -341,9 +341,13 @@ failure is reproduced, and `network clear` to discard retained entries.
 flow you just built or fixed (attach it to a PR or a report), not for routine
 browsing. It shows a Recording indicator in the panel, follows the agent to
 another tab, keeps only frames where the page changed (8 per second by
-default), and stops by itself after 30 seconds (maximum 60). Frames are
-blanked while focus is in a password, one-time-code or card field and while a
-saved login is filled, so typed secrets never appear. `record stop` saves the
+default), and stops by itself after 30 seconds (maximum 60). Blanking is
+best-effort: frames are hidden while focus is in a password, one-time-code or
+card field and while a saved login is filled, but a custom or non-standard
+password field, a field inside a cross-origin frame (such as a hosted card
+form), or a page that misleads the focus check is not detected. Check a
+recording before sharing it, and do not record while typing secrets by hand.
+`record stop` saves the
 GIF (at most 8 MB) as a session artifact, prints its path, and with `--out`
 also copies it; it also saves a recording that stopped by itself or that the
 person stopped from the panel. Recording works only in the panel, not in

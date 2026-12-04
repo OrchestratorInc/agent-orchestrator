@@ -95,7 +95,8 @@ func browserCLIServer(t *testing.T, capture *browserRequestCapture) *httptest.Se
 		case "record-start", "record-status":
 			result = `{"recording":true,"elapsedSeconds":3,"maxSeconds":30,"frames":12}`
 		case "record-stop":
-			result = `{"path":"` + capture.recordPath + `","bytes":4,"frames":12,"width":960,"height":540,"redactedFrames":2,"stoppedBy":"duration","artifact":true}`
+			path, _ := json.Marshal(capture.recordPath)
+			result = `{"path":` + string(path) + `,"bytes":4,"frames":12,"width":960,"height":540,"redactedFrames":2,"stoppedBy":"duration","artifact":true}`
 		}
 		_, _ = io.WriteString(w, `{"requestId":"r1","sessionId":"ao-1","action":"`+capture.body.Action+`","result":`+result+`}`)
 	}))
