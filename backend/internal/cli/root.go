@@ -280,9 +280,13 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	ctx := &commandContext{deps: deps}
 
 	root := &cobra.Command{
-		Use:           "ao",
-		Short:         "Agent Orchestrator",
-		Long:          "Agent Orchestrator manages the local daemon that supervises parallel coding-agent sessions.",
+		Use:   "ao",
+		Short: "Agent Orchestrator",
+		Long: "Agent Orchestrator manages the local daemon that supervises parallel coding-agent sessions.\n\n" +
+			"Start here:\n" +
+			"  ao setup --json                  Get this repository ready: daemon, agent, GitHub, project\n" +
+			"  ao task start \"<brief>\" --wait   Hand the project a task and confirm it started\n" +
+			"  ao task status <task-id>         Follow it (or ao task wait <task-id>)",
 		Version:       VersionString(),
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -356,6 +360,7 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	root.AddCommand(newReviewCommand(ctx))
 	root.AddCommand(newAutomationCommand(ctx))
 	root.AddCommand(newCueCommand(ctx))
+	root.AddCommand(newBotCommand(ctx))
 	root.AddCommand(newConnectorCommand(ctx))
 	root.AddCommand(newSearchCommand(ctx))
 	root.AddCommand(newTokenCommand(ctx))
