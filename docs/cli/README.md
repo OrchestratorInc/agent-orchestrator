@@ -142,7 +142,7 @@ the report. Re-running skips rows that already exist.
 | `ao session fork <id> [--check]` | `POST /api/v1/sessions/{id}/fork`             |
 | `ao session switch <id> [agent]` / `--from <agent> [agent]` `[--model <m>] [--effort <e>] [--permission <p>] [--force] [-m <text>]` | `--from` lists via `GET /api/v1/sessions?active=true`; each switch is `POST /api/v1/sessions/{id}/provider-switch`, then `POST /api/v1/sessions/{id}/send` for `-m` |
 | `ao orchestrator ls`                | `GET /api/v1/orchestrators`                    |
-| `ao send`                           | `POST /api/v1/sessions/{id}/send`; `--wait` then polls `GET /api/v1/sessions/{id}` |
+| `ao send`                           | `POST /api/v1/sessions/{id}/send`; `--wait` then polls `GET /api/v1/sessions/{id}`. `--json` prints one object; with `--wait` it also holds the wait outcome and the agent's reply from `GET /api/v1/sessions/{id}/history?limit=1`. |
 | `ao task start "<brief>"`           | `POST /api/v1/agents/{id}/probe`, then `POST /api/v1/orchestrators` and `POST /api/v1/sessions/{id}/conversation/messages` (or `/send` for a TUI orchestrator); `--worker` uses `POST /api/v1/orchestrators/delegate`. The text output's agent, model and effort lines come from `GET /api/v1/sessions/{id}`. Exit 0 started, 1 failed or timed out, 2 usage error, 3 waiting on the user, 4 `--wait` ran out while still queued (do not resend). |
 | `ao task status/wait <task-id>`     | `GET /api/v1/sessions/{id}` and `GET /api/v1/sessions/{id}/conversation` (paged with `beforeSequence`); a sign-in fix comes from `GET /api/v1/agents/auth-plans`. |
 | `ao report ...`                     | `POST /api/v1/reports`                         |
@@ -357,6 +357,7 @@ AO_TOKEN=aoa_... ao call chat.input.resolve --input '{"sessionId":"api-12","requ
 - Inside a session the caller is always the session: the CLI does not send `AO_TOKEN` there, so a token exported in a shell profile cannot limit or break the sessions the app starts. Outside a session, an `AO_TOKEN` that does not start with `aoa_` is refused with exit 5, never treated as no token.
 - A token limited to projects cannot run an action that reaches every project, such as machine-wide settings, the default account or automations.
 - Exit codes mean the same in every command: `0` done, `1` failed, `2` wrong usage (also an unknown catalog action), `3` a person must act (a session waits for an answer), `4` still going when the wait ended (do not start it again), `5` refused by the grant or the token. `ao session wait` and `ao send --wait` exit `1` for a session that was terminated. A new command uses this table, and a new number needs a new meaning.
+- The commands an agent runs to act print their result as one JSON object with `--json`: `ao spawn`, `ao send`, `ao session kill|interrupt|restore|rename|delete|cleanup|fork|history`, `ao pr merge`, `ao pr resolve-comments`, `ao report`, `ao artifact add`, `ao review trigger` and `ao token revoke`. `ao send --wait --json` includes the agent's reply, and prints the object also when the wait ends with exit `3` or `4`. `ao session delete` and `ao session cleanup` ask a question, so `--json` needs `--yes` (or `--dry-run` for cleanup).
 
 An agent outside the app can use the same token over MCP. Its MCP client starts `ao mcp` with the token in the environment:
 
