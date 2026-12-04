@@ -404,6 +404,27 @@ func TestBotMultiRepoWorkerRestoreIgnoresAnUnrelatedUnreadableRepo(t *testing.T)
 	}
 }
 
+// A worker whose repos were all removed from the bot probes none of the
+// bot's other repos: one that cannot be read does not block its restore.
+func TestBotWorkerWithAllReposRemovedRestoresWithoutProbingOthers(t *testing.T) {
+	f := newBotFixture(t)
+	home := f.spawnHome(t)
+	worker := f.spawnWorker(t, home, "web")
+	if _, err := f.m.Kill(context.Background(), worker.ID); err != nil {
+		t.Fatalf("kill worker: %v", err)
+	}
+	f.st.repos["bot-1"] = []domain.BotRepo{
+		{ID: "repo-api", BotID: "bot-1", Name: "api", Path: f.api, DefaultBranch: "main"},
+		{ID: "repo-docs", BotID: "bot-1", Name: "docs", Path: filepath.Join(t.TempDir(), "gone"), DefaultBranch: "main"},
+	}
+	if _, err := f.m.RestoreWithMode(context.Background(), worker.ID); err != nil {
+		t.Fatalf("restore after its repo was removed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(f.folder(worker.ID), "api")); !os.IsNotExist(err) {
+		t.Fatalf("restore placed a repo the worker never used: %v", err)
+	}
+}
+
 // A strict home sync refuses when the copy of a removed repo cannot be
 // dropped (it has local changes), so the bot never reads it as its own.
 func TestBotHomeSyncRefusesAStaleCopyItCannotRemove(t *testing.T) {

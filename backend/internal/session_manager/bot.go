@@ -455,17 +455,12 @@ func (m *Manager) sessionSource(ctx context.Context, rec domain.SessionRecord) (
 // botWorkerCandidates are the bot repos a worker may have worked in, so
 // restore probes only those: none for a scratch worker (no branch), and the
 // repos recorded at spawn otherwise. A repo removed from the bot drops out of
-// that record. A worker spawned before repos were recorded falls back to its
-// single-repo binding, or to every current repo.
+// that record, so a worker whose repos were all removed probes none. Every
+// repo worker records its repos at spawn (bot workers never ran before
+// that), so there is no fallback to the bot's other repos.
 func botWorkerCandidates(rec domain.SessionRecord, all []domain.BotRepo, used []domain.BotRepoID) []domain.BotRepo {
-	if rec.Metadata.Branch == "" {
+	if rec.Metadata.Branch == "" || len(used) == 0 {
 		return nil
-	}
-	if len(used) == 0 && rec.BotRepoID != "" {
-		used = []domain.BotRepoID{rec.BotRepoID}
-	}
-	if len(used) == 0 {
-		return all
 	}
 	var out []domain.BotRepo
 	for _, repo := range all {
