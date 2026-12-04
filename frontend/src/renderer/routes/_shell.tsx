@@ -1769,7 +1769,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				<ArchiveModalHost />
 				<GlobalToast />
 				{daemonStatus.state === "ready" ? <GlobalApprovalCard /> : null}
-				<RestartToUpdateDialog />
+				{firstRunOnboardingOpen ? null : <RestartToUpdateDialog />}
 				<SessionImportDialog />
 				<MoveSessionDialog />
 				<UnfinishedMoves />
