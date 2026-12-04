@@ -270,8 +270,8 @@ describe("optimistic orchestrator topbar", () => {
 		expect(screen.getByRole("button", { name: "New task" })).toBeDisabled();
 		expect(screen.getByRole("button", { name: "Board" })).toBeDisabled();
 		expect(screen.queryByRole("button", { name: "Notifications" })).not.toBeInTheDocument();
-		// The editor control holds its place so nothing slides in when the session lands.
-		expect(screen.getByRole("button", { name: "Choose editor", hidden: true })).toBeDisabled();
+		// Open-in-editor lives in session menus and Cues are removed.
+		expect(screen.queryByRole("button", { name: "Choose editor", hidden: true })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Run a cue" })).not.toBeInTheDocument();
 	});
 
@@ -637,25 +637,92 @@ describe("SessionTopbarActions panel controls", () => {
 	});
 });
 
-describe("SessionTopbarActions open-in-editor control", () => {
-	it("shows the open-in-editor control for a local session", async () => {
+describe("SessionTopbarActions open-in-editor shortcut", () => {
+	it("omits the open-in-editor button from the topbar while keeping ⌘O working for local sessions", async () => {
+		const openMock = vi.fn().mockResolvedValue({ id: "cursor", name: "Cursor", kind: "editor" });
+		const getStateMock = vi.fn().mockResolvedValue({
+			targets: [
+				{ id: "cursor", name: "Cursor", kind: "editor" },
+				{ id: "file-manager", name: "Finder", kind: "file_manager" },
+			],
+			preferredEditorId: "cursor",
+			workspaceAvailable: true,
+		});
+		window.ao!.editorHandoff.getState = getStateMock;
+		window.ao!.editorHandoff.open = openMock;
+
 		renderTopbarSessions([worker], "sess-1");
 
-		expect(await screen.findByRole("button", { name: "Open in Cursor" })).toBeInTheDocument();
+		await waitFor(() => expect(getStateMock).toHaveBeenCalledWith("sess-1"));
+		expect(screen.queryByRole("button", { name: "Open in Cursor" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Choose editor" })).not.toBeInTheDocument();
+
+		act(() => appShortcutBus.emit({ id: "open-in-editor" }));
+		await waitFor(() => expect(openMock).toHaveBeenCalledWith({ sessionId: "sess-1" }));
 	});
 
-	it("hides the open-in-editor control for a cloud session instead of asking the local daemon for it", async () => {
-		// Cloud sessions have no local workspace: the local daemon has never
-		// heard of them, so this control's own "workspace" query would 404 with
-		// "Unknown session" and surface that raw local-daemon error in the
-		// topbar (see issue #4570). Hiding the control for kind === CLOUD_PROJECT_KIND
-		// avoids the query entirely.
+	it("falls back to Finder on ⌘O when no editor is installed", async () => {
+		const openMock = vi.fn().mockResolvedValue({ id: "file-manager", name: "Finder", kind: "file_manager" });
+		const getStateMock = vi.fn().mockResolvedValue({
+			targets: [{ id: "file-manager", name: "Finder", kind: "file_manager" }],
+			preferredEditorId: "cursor",
+			workspaceAvailable: true,
+		});
+		window.ao!.editorHandoff.getState = getStateMock;
+		window.ao!.editorHandoff.open = openMock;
+
+		renderTopbarSessions([worker], "sess-1");
+		await waitFor(() => expect(getStateMock).toHaveBeenCalledWith("sess-1"));
+
+		act(() => appShortcutBus.emit({ id: "open-in-editor" }));
+		await waitFor(() => expect(openMock).toHaveBeenCalledWith({ sessionId: "sess-1", targetId: "file-manager" }));
+	});
+
+	it("ignores ⌘O when the workspace is unavailable and surfaces launch errors via toast", async () => {
+		const openMock = vi.fn().mockRejectedValue(new Error("Could not open Cursor."));
+		const getStateMock = vi.fn().mockResolvedValue({
+			targets: [{ id: "cursor", name: "Cursor", kind: "editor" }],
+			preferredEditorId: "cursor",
+			workspaceAvailable: false,
+			unavailableReason: "Workspace removed",
+		});
+		window.ao!.editorHandoff.getState = getStateMock;
+		window.ao!.editorHandoff.open = openMock;
+
+		const view = renderTopbarSessions([worker], "sess-1");
+		await waitFor(() => expect(getStateMock).toHaveBeenCalledWith("sess-1"));
+
+		act(() => appShortcutBus.emit({ id: "open-in-editor" }));
+		expect(openMock).not.toHaveBeenCalled();
+
+		view.unmount();
+		getStateMock.mockResolvedValue({
+			targets: [{ id: "cursor", name: "Cursor", kind: "editor" }],
+			preferredEditorId: "cursor",
+			workspaceAvailable: true,
+		});
+		renderTopbarSessions([worker], "sess-1");
+		await waitFor(() => expect(getStateMock).toHaveBeenCalledTimes(2));
+
+		act(() => appShortcutBus.emit({ id: "open-in-editor" }));
+		await waitFor(() => expect(useUiStore.getState().globalToast).toMatchObject({
+			title: "Open in Cursor",
+			body: "Could not open Cursor.",
+			tone: "error",
+		}));
+	});
+
+	it("skips local editor handoff lookup for a cloud session", async () => {
+		const getStateMock = vi.fn();
+		window.ao!.editorHandoff.getState = getStateMock;
+
 		renderTopbarSessions([worker], "sess-1", undefined, CLOUD_PROJECT_KIND);
 
 		await waitFor(() => {
 			expect(screen.queryByRole("button", { name: "Open in Cursor" })).not.toBeInTheDocument();
 			expect(screen.queryByRole("button", { name: "Choose editor" })).not.toBeInTheDocument();
 		});
+		expect(getStateMock).not.toHaveBeenCalled();
 	});
 });
 

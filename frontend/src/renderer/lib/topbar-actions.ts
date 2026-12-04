@@ -3,8 +3,6 @@ export const TOPBAR_ACTIONS = [
 	"new_task",
 	"open_board",
 	"open_orchestrator",
-	"open_editor",
-	"editor_menu",
 	"quick_details",
 	"inspector",
 	"notifications",
