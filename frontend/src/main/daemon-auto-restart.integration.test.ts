@@ -18,7 +18,7 @@ const source = ts.createSourceFile("main.ts", readFileSync(new URL("../main.ts",
 const functions = new Set([
 	"startDaemon", "startDaemonInner", "killDaemon", "readRunFileState", "cancelDaemonAutoRestart",
 	"scheduleDaemonAutoRestart", "daemonAutoRestartMarkerMatches", "stopDaemon", "reportDaemonRestartFailure", "startDaemonForRestart", "restartDaemon",
-	"refreshDaemonStatus", "handleBrowserRuntimeRejection",
+	"refreshDaemonStatus", "handleBrowserRuntimeRejection", "flushDaemonUsage", "retireSideChatsOnQuit",
 ]);
 const controllerSource = source.statements.filter((node) => {
 	if (ts.isFunctionDeclaration(node)) return functions.has(node.name?.text ?? "");
@@ -70,8 +70,9 @@ function setup(platform: "linux" | "win32" = "linux") {
 		return child;
 	});
 	const ipc = new Map<string, () => Promise<unknown> | unknown>();
-	const app = new EventEmitter();
-	Object.assign(app, { isPackaged: false, getAppPath: () => "/owned/lab", quit: vi.fn() });
+	const app = Object.assign(new EventEmitter(), { isPackaged: false, getAppPath: () => "/owned/lab", quit: vi.fn() });
+	const shutdown = vi.fn(async () => undefined);
+	const fetch = vi.fn(async (_url: string, _init: RequestInit): Promise<Response> => new Response(null, { status: 204 }));
 	const replace = vi.fn(async () => undefined);
 	const inspect = vi.fn(async (_launch?: unknown, _probe?: DaemonProber): Promise<unknown> => null);
 	const direct = vi.fn(async (_deps?: { expectedPort: number; probe: DaemonProber; identityError: (probe: DaemonProbe) => string | null }): Promise<unknown> => null);
@@ -89,7 +90,7 @@ function setup(platform: "linux" | "win32" = "linux") {
 	const openSync = vi.fn(() => 73);
 	const context = vm.createContext({
 		lifecycleLog, planDaemonSpawnIsolation, applyDaemonOomScoreAdj,
-		console, Date, setTimeout, clearTimeout, setInterval, clearInterval, Buffer, path,
+		console, Date, AbortSignal, fetch, setTimeout, clearTimeout, setInterval, clearInterval, Buffer, path,
 		openSync, closeSync: vi.fn(),
 		process: { env, platform, resourcesPath: "/owned/lab", kill },
 		os: { homedir: () => "/owned/home" }, app, ipcMain: { handle: (name: string, handler: () => unknown) => ipc.set(name, handler) },
@@ -113,13 +114,21 @@ function setup(platform: "linux" | "win32" = "linux") {
 		planDaemonAutoRestart, daemonExitWasUngraceful, disposeBrowserRuntimeLink: vi.fn(), captureSideChatState: async () => undefined,
 		desktopQuit: { handleBeforeQuit: () => false }, exitFeedbackGate: { intercept: () => false }, chatDraftRisks: [], browserCleanupComplete: true,
 		disposeBrowserStreamLink: vi.fn(), trayLifecycle: { dispose: vi.fn() }, launchTiming: { mark: vi.fn() },
-		agentQuitCleanupComplete: false, agentQuitCleanupPromise: null, shutdownDaemonForDesktopQuit: async () => undefined,
+		agentQuitCleanupComplete: false, agentQuitCleanupPromise: null, shutdownDaemonForDesktopQuit: shutdown,
+		browserQuitCleanupPromise: null, sideLaunchState: undefined,
+		isUpdateRestartRequested: () => false, disposeAllBrowserViewHosts: async () => undefined,
+		remoteRegistry: { closeAll: async () => undefined }, cloudAgentProxy: { close: async () => undefined },
+		telemetryPolicyController: null,
 		mainWindow: null, writeWindowState: vi.fn(), captureWindowState: vi.fn(),
 		BaseWindow: { getAllWindows: () => [] }, hideWindowsForQuit: vi.fn(),
 	});
 	vm.runInContext(`${controller}\nfunction setDaemonStatus(status) { daemonStatus = status; }`, context);
 	return {
 		read, unlink, spawn, children, replace, lifecycleLog, planDaemonSpawnIsolation, applyDaemonOomScoreAdj, openSync, inspect, direct, probe, readProcessStartMs, kill, stage, supervisorDisposed, establishSupervisorLink, daemonEnv, env,
+		shutdown, fetch, app,
+		enableQuitCleanup() {
+			vm.runInContext('browserCleanupComplete = false; daemonStatus = { state: "ready", port: 3001 };', context);
+		},
 		setShellEnvReady(promise: Promise<void>) { shellEnvReady = promise; },
 		setMarker(value: string | Error) { marker = value; },
 		start: () => ipc.get("daemon:start")!(), stop: () => ipc.get("daemon:stop")!(), restart: () => ipc.get("daemon:restart")!(),
@@ -156,6 +165,60 @@ describe("main.ts daemon HTTP probe", () => {
 		await expect(probe(3001, "healthz", onTimeout)).resolves.toBeNull();
 		await vi.advanceTimersByTimeAsync(2_000);
 		expect(onTimeout).not.toHaveBeenCalled();
+	});
+});
+
+describe("main.ts desktop quit daemon cleanup", () => {
+	it("retires side chats and flushes usage once before requesting daemon shutdown", async () => {
+		const h = setup();
+		h.enableQuitCleanup();
+		const retired = deferred<Response>();
+		const flushed = deferred<Response>();
+		h.fetch.mockImplementation((url) => {
+			if (url.endsWith("/side-chats/launch/retire")) return retired.promise;
+			if (url.endsWith("/telemetry/usage-flush")) return flushed.promise;
+			throw new Error(`Unexpected quit request: ${url}`);
+		});
+
+		h.quit();
+		h.quit();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(h.shutdown).not.toHaveBeenCalled();
+		expect(h.fetch.mock.calls.map(([url]) => new URL(url).pathname).sort()).toEqual([
+			"/api/v1/side-chats/launch/retire", "/internal/telemetry/usage-flush",
+		]);
+		const retireRequest = h.fetch.mock.calls.find(([url]) => url.endsWith("/retire"))![1];
+		expect(JSON.parse(retireRequest.body as string)).toEqual({ appRunId: "test-app" });
+
+		retired.resolve(new Response(null, { status: 204 }));
+		await vi.advanceTimersByTimeAsync(0);
+		expect(h.shutdown).not.toHaveBeenCalled();
+
+		flushed.resolve(new Response(null, { status: 204 }));
+		await vi.advanceTimersByTimeAsync(0);
+		expect(h.shutdown).toHaveBeenCalledOnce();
+		expect(h.app.quit).toHaveBeenCalledOnce();
+
+		h.quit();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(h.fetch).toHaveBeenCalledTimes(2);
+		expect(h.app.quit).toHaveBeenCalledTimes(2);
+	});
+
+	it("still requests shutdown when both cleanup requests fail", async () => {
+		const h = setup();
+		h.enableQuitCleanup();
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+		try {
+			h.fetch.mockRejectedValue(new Error("connection refused"));
+			h.quit();
+			await vi.advanceTimersByTimeAsync(0);
+			expect(h.fetch).toHaveBeenCalledTimes(2);
+			expect(h.shutdown).toHaveBeenCalledOnce();
+			expect(h.app.quit).toHaveBeenCalledOnce();
+		} finally {
+			warn.mockRestore();
+		}
 	});
 });
 

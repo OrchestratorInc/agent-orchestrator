@@ -3970,6 +3970,18 @@ async function flushDaemonUsage(): Promise<void> {
 	} catch (error) { console.warn("AO: usage telemetry flush failed", error); }
 }
 
+async function retireSideChatsOnQuit(): Promise<void> {
+	if (daemonStatus.state !== "ready" || !daemonStatus.port) return;
+	try {
+		const response = await fetch(`http://127.0.0.1:${daemonStatus.port}/api/v1/side-chats/launch/retire`, {
+			method: "POST", headers: { "content-type": "application/json" },
+			body: JSON.stringify({ appRunId }), signal: AbortSignal.timeout(3000),
+		});
+		if (!response.ok) console.warn("AO: side chat cleanup on quit failed", response.status);
+	} catch (error) { console.warn("AO: side chat cleanup on quit failed", error); }
+	sideLaunchState = undefined;
+}
+
 ipcMain.handle("telemetry:setAnalyticsOptOut", async (event, optedOut: unknown) => {
 	const trustedSender = trustedShellWebContents.get(event.sender.id);
 	if (trustedSender !== event.sender || typeof optedOut !== "boolean") throw new Error("invalid analytics opt-out request");
@@ -5465,7 +5477,10 @@ app.on("before-quit", (event) => {
 			// Fail open: a crashed, hung, or taken-over daemon must never block
 			// quit or an update restart. Dropping the supervisor link and the exit
 			// handler still clean up an app-owned daemon.
-			agentQuitCleanupPromise = shutdownDaemonForDesktopQuit()
+			// Both requests need the live daemon. Give them their existing
+			// parallel, bounded window before requesting daemon shutdown.
+			agentQuitCleanupPromise = Promise.all([retireSideChatsOnQuit(), flushDaemonUsage()])
+				.then(() => shutdownDaemonForDesktopQuit())
 				.catch((error) => {
 					console.error("AO: daemon shutdown on desktop quit failed; quitting anyway", error);
 				})
@@ -5488,24 +5503,11 @@ app.on("before-quit", (event) => {
 	if (!browserCleanupComplete) {
 		event.preventDefault();
 		if (!browserQuitCleanupPromise) {
-			const retireSides = async () => {
-				if (daemonStatus.state !== "ready" || !daemonStatus.port) return;
-				try {
-					const response = await fetch(`http://127.0.0.1:${daemonStatus.port}/api/v1/side-chats/launch/retire`, {
-						method: "POST", headers: { "content-type": "application/json" },
-						body: JSON.stringify({ appRunId }), signal: AbortSignal.timeout(3000),
-					});
-					if (!response.ok) console.warn("AO: side chat cleanup on quit failed", response.status);
-				} catch (error) { console.warn("AO: side chat cleanup on quit failed", error); }
-				sideLaunchState = undefined;
-			};
 			const cleanup = Promise.all([
 				disposeAllBrowserViewHosts(),
 				remoteRegistry.closeAll(),
 				cloudAgentProxy.close(),
 				telemetryPolicyController?.close() ?? Promise.resolve(),
-				retireSides(),
-				flushDaemonUsage(),
 			]);
 			const finishQuit = () => {
 				browserCleanupComplete = true;
