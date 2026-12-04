@@ -8955,7 +8955,7 @@ html[data-new-desktop-ui] [data-dialog-layout="confirm"] {
 
 /* A confirm that carries reading material (release notes) gets more room. */
 html[data-new-desktop-ui] [data-dialog-layout="confirm"][data-dialog-size="wide"] {
-	width: min(520px, calc(100vw - 24px));
+	width: min(700px, calc(100vw - 24px));
 }
 
 html[data-new-desktop-ui] [data-dialog-layout="confirm"] > [data-slot="dialog-header"] {
