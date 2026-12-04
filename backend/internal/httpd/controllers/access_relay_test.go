@@ -11,6 +11,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
 )
 
@@ -71,8 +72,8 @@ func TestATokenMessageIsMarkedAsRelayedThroughThatToken(t *testing.T) {
 		t.Errorf("a token's worker brief: %q", sessions.delegationInput.Brief)
 	}
 	post("/api/v1/sessions/p1-1/conversation/messages", `{"text":"run the tests","clientMessageId":"c-2"}`, secret)
-	if steers.sent.Text != "[via api-bot -1-] run the tests" {
-		t.Errorf("a token's chat message: %q", steers.sent.Text)
+	if steers.sent.Text != "[via api-bot -1-] run the tests" || steers.sent.Origin != domain.MessageOriginAutomation {
+		t.Errorf("a token's chat message: %q, origin %q; it is not the user's own send", steers.sent.Text, steers.sent.Origin)
 	}
 	post("/api/v1/sessions/p1-1/conversation/messages", `{"excerpts":[{"text":"a quoted line"}],"clientMessageId":"c-3"}`, secret)
 	if steers.sent.Text != "[via api-bot -1-] Use the attached 1 chat excerpt(s) as context" {

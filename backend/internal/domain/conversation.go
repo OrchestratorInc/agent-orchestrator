@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"regexp"
 	"time"
 )
 
@@ -748,6 +749,15 @@ type RetryPrompt struct {
 	AuthoredByUser      bool
 	DeliveryContentJSON string
 	ActiveLineage       bool
+}
+
+// RelayHeader matches the "[via <name>]" header on text an access token or an
+// outside tool sent.
+var RelayHeader = regexp.MustCompile(`^\[via [^\]#\n]{1,60}?( #[^\]\n]*)?\]\s*`)
+
+// WithoutRelayHeader returns text without its RelayHeader.
+func WithoutRelayHeader(text string) string {
+	return text[len(RelayHeader.FindString(text)):]
 }
 
 // UserSentMessage reports whether a message is the user's own send rather than an agent's.
