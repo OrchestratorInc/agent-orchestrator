@@ -33,6 +33,7 @@ import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { cloudClientHeaders } from "./cloud-client-headers";
 import type { ControlPlaneUrlResolver } from "./cloud-control-plane-url";
 import { parseCloudBaseUrl } from "./cloud-cp-proxy";
 
@@ -1070,6 +1071,8 @@ export async function pushFolderToRepository(input: unknown, deps: PushFolderDep
 			// empty value first drops any extraHeader the user's own config adds,
 			// which would send a second Authorization header.
 			[`http.${remoteUrl}.extraHeader`, ""],
+			// The app names itself to the control plane, as on every cloud request.
+			...Object.entries(cloudClientHeaders()).map(([name, value]): [string, string] => [`http.${remoteUrl}.extraHeader`, `${name}: ${value}`]),
 			[`http.${remoteUrl}.extraHeader`, `Authorization: Bearer ${token}`],
 			[`http.${remoteUrl}.followRedirects`, "false"],
 			[`http.${remoteUrl}.sslVerify`, "true"],

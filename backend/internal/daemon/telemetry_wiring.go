@@ -12,6 +12,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 )
 
 // aggregatedEventNames are the event names prone to bursts (crash loops,
@@ -69,6 +70,10 @@ func newTelemetrySink(cfg config.Config, store *sqlite.Store, log *slog.Logger) 
 	rateLimited.SkipMinuteWindow("ao.usage.cli_usage_errors")
 	rateLimited.SkipMinuteWindow("ao.usage.messages_sent", "ao.usage.worker_pr_associated", "ao.usage.worker_pr_merged", "ao.prs.closed")
 	rateLimited.UseUsageDailyWindow("ao.usage.messages_sent", "ao.usage.worker_pr_associated", "ao.usage.worker_pr_merged", "ao.prs.closed")
+	// The CLI's cloud events are one per command run: a script's burst of
+	// commands is real usage, so no minute cap, and a daily ceiling instead.
+	rateLimited.SkipMinuteWindow(telemetrymeta.CLICloudEventNames...)
+	rateLimited.UseDailyLimit(cliCloudEventsPerDay, telemetrymeta.CLICloudEventNames...)
 	aggregated := telemetryadapter.NewAggregatingSink(rateLimited, aggregatedEventNames, time.Minute)
 	// Keep the full local error stream. Remote HTTP 5xx carries only a count
 	// per minute; the rate limit is a backstop. CLI usage is one
@@ -84,6 +89,9 @@ func newTelemetrySink(cfg config.Config, store *sqlite.Store, log *slog.Logger) 
 	denied := telemetryadapter.NewDenylistSink(gated, cfg.Telemetry.DisabledEvents)
 	return telemetryadapter.NewOnboardingSink(telemetryadapter.NewFanoutSink(local, denied), remote.Identity()), remote.Identity(), true
 }
+
+// cliCloudEventsPerDay is the daily ceiling of each CLI cloud event name.
+const cliCloudEventsPerDay = 2000
 
 const writeLockHeldEvent = "ao.daemon.write_lock_held"
 

@@ -231,3 +231,25 @@ describe("cloud control-plane requests while unreachable", () => {
 		expect(error).not.toBeInstanceOf(ExpectedIpcError);
 	});
 });
+
+// The control plane counts usage by client: every request names the desktop
+// app, and a renderer cannot claim to be another client.
+describe("client identification", () => {
+	it("sends X-AO-Client: desktop and the app version on every request, over any renderer value", async () => {
+		const { setCloudClientVersion } = await import("./cloud-client-headers");
+		setCloudClientVersion("0.16.0-nightly.3");
+		const seen: Headers[] = [];
+		const fetchImpl = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+			seen.push(new Headers(init?.headers));
+			return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+		});
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: fetchImpl as typeof fetch });
+		await proxy.request({ baseUrl: "https://cp.example.com", path: "/api/cloud/v1/me", method: "GET", headers: { "X-AO-Client": "cli", "X-AO-Client-Version": "9.9.9" } });
+		await proxy.requestBinary({ ...base, body: new Uint8Array([1]) });
+		expect(seen).toHaveLength(2);
+		for (const headers of seen) {
+			expect(headers.get("x-ao-client")).toBe("desktop");
+			expect(headers.get("x-ao-client-version")).toBe("0.16.0-nightly.3");
+		}
+	});
+});

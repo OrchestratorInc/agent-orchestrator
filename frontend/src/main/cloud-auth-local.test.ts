@@ -205,7 +205,7 @@ describe("local-auth register/login/logout", () => {
 			"http://127.0.0.1:8081/api/cloud/v1/auth/local/logout",
 			expect.objectContaining({
 				method: "POST",
-				headers: { Authorization: "Bearer ao_local_login_token" },
+				headers: { Authorization: "Bearer ao_local_login_token", "X-AO-Client": "desktop", "X-AO-Client-Version": "unknown" },
 			}),
 		);
 

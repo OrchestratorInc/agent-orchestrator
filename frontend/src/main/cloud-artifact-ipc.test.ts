@@ -11,7 +11,7 @@ describe("fetchCloudArtifact", () => {
 	it("returns the file's bytes", async () => {
 		const source = session(new Response(new Uint8Array([37, 80, 68, 70]), { headers: { "content-type": "application/pdf" } }));
 		await expect(fetchCloudArtifact(source, FILE_URL)).resolves.toEqual(new Uint8Array([37, 80, 68, 70]));
-		expect(source.fetch).toHaveBeenCalledWith(FILE_URL);
+		expect(source.fetch).toHaveBeenCalledWith(FILE_URL, { headers: { "X-AO-Client": "desktop", "X-AO-Client-Version": "unknown" } });
 	});
 
 	it("reads only the control plane's artifact file route", async () => {

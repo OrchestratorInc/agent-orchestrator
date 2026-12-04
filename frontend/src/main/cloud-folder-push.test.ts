@@ -192,7 +192,7 @@ describe("pushFolderToRepository", () => {
 		const push = d.calls.find((call) => call.args.includes("push"));
 		const entries = Array.from({ length: Number(push?.env.GIT_CONFIG_COUNT) }, (_, i) => [push?.env[`GIT_CONFIG_KEY_${i}`], push?.env[`GIT_CONFIG_VALUE_${i}`]]);
 		const headers = entries.filter(([key]) => key === `http.${CP}${PUSH_PATH}.extraHeader`).map(([, value]) => value);
-		expect(headers).toEqual(["", "Authorization: Bearer token-1"]);
+		expect(headers).toEqual(["", "X-AO-Client: desktop", "X-AO-Client-Version: unknown", "Authorization: Bearer token-1"]);
 	});
 
 	it("refuses to import a folder holding repositories of its own", async () => {

@@ -13,6 +13,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { constants as fsConstants, promises as fs } from "node:fs";
 import path from "node:path";
 import type { CloudShareAccess, CloudShareGrant, CloudShareGrants, CloudShareInvite, CloudShareLink, CloudShareLinks, CloudShareSubjectGrant } from "../shared/cloud-share";
+import { cloudClientHeaders } from "./cloud-client-headers";
 import { parseCloudBaseUrl } from "./cloud-cp-proxy";
 
 const API_PREFIX = "/api/cloud/v1";
@@ -503,7 +504,7 @@ async function callApi<T>(
 		if (!token) throw new CloudShareError("signed_out", "Sign in to share.");
 		const response = await api.fetch(apiUrl(baseUrl, apiPath), {
 			method,
-			headers: { Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
+			headers: { ...cloudClientHeaders(), Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
 			body: body === undefined ? undefined : JSON.stringify(body),
 			signal: limited,
 		});
@@ -530,7 +531,7 @@ export async function shareLinksAvailable(api: CloudShareApi, baseUrl: string): 
 		const token = await untilAborted(api.getToken(), limited);
 		const response = await api.fetch(apiUrl(baseUrl, "/me/artifact-shares"), {
 			method: "GET",
-			headers: token ? { Authorization: `Bearer ${token}` } : {},
+			headers: token ? { ...cloudClientHeaders(), Authorization: `Bearer ${token}` } : cloudClientHeaders(),
 			signal: limited,
 		});
 		await response.body?.cancel().catch(() => undefined);
@@ -686,7 +687,7 @@ export async function readCloudSessionArtifactText(
 	const url = base.origin + base.pathname.replace(/\/+$/, "") + filesPrefix + ref.path.split("/").map(encodeURIComponent).join("/");
 	const bytes = await fetchWithin(SHARE_TIMEOUTS.api, signal, async (limited) => {
 		// The prefix carries its own access: no bearer header.
-		const response = await api.fetch(url, { method: "GET", signal: limited });
+		const response = await api.fetch(url, { method: "GET", headers: cloudClientHeaders(), signal: limited });
 		if (response.status === 404) {
 			await response.body?.cancel().catch(() => undefined);
 			throw new CloudShareError("file_missing", "The file is no longer available.");

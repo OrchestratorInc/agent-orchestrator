@@ -34,6 +34,12 @@ type TelemetryEvent struct {
 	SessionID  *domain.SessionID
 	RequestID  string
 	Payload    map[string]any
+	// DistinctID, when set, attributes the event to this id instead of the
+	// install's identity: the CLI's cloud events name the CLI's own sign-in
+	// (a WorkOS user id) or a hashed service key id.
+	DistinctID string
+	// Groups are the event's PostHog groups, e.g. {"organization": orgID}.
+	Groups map[string]string
 }
 
 // EventSink consumes structured telemetry events. Implementations should be
