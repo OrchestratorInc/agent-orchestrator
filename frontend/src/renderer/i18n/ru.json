@@ -5438,7 +5438,6 @@
 	"files.finishEditingToOpen": "Сохраните или отмените редактирование, прежде чем открывать в центре.",
 	"files.previousVersionAt": "Предыдущая версия: {{revision}}",
 	"chat.capturedSelectionTruncated": "Сохранённый фрагмент обрезан",
-	"chat.draft.annotationLimit": "Можно прикрепить до восьми аннотаций. Удалите одну, прежде чем добавлять другую.",
 	"chat.draft.fileReferencesUnsupported": "Этот чат не поддерживает аннотации к файлам. Подключитесь к обновлённому демону или удалите аннотации к файлам.",
 	"chat.draft.fileReferencesSideUnsupported": "Аннотации к файлам пока нельзя отправлять в дополнительный чат. Удалите их или отправьте сообщение в основном чате.",
 	"chat.draft.fileReferencesCompactUnsupported": "Удалите аннотации к файлам перед выполнением /compact.",

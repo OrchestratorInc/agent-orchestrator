@@ -5445,7 +5445,6 @@
 	"sessionImport.signIn": "Oturum aç",
 	"sessionImport.install": "Yükle",
 	"chat.capturedSelectionTruncated": "Yakalanan seçim kısaltıldı",
-	"chat.draft.annotationLimit": "En fazla sekiz açıklama notu ekleyebilirsiniz. Yenisini eklemeden önce birini kaldırın.",
 	"chat.draft.fileReferencesUnsupported": "Bu sohbet dosya açıklama notlarını desteklemiyor. Güncel bir arka plan hizmetine yeniden bağlanın veya dosya açıklama notlarını kaldırın.",
 	"chat.draft.fileReferencesSideUnsupported": "Dosya açıklama notları henüz yan sohbete gönderilemiyor. Notları kaldırın veya bu mesajı ana sohbette gönderin.",
 	"chat.draft.fileReferencesCompactUnsupported": "/compact çalıştırmadan önce dosya açıklama notlarını kaldırın.",

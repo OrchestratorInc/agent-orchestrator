@@ -39,13 +39,14 @@ var (
 )
 
 const (
-	maxExcerptReferences   = 8
 	maxExcerptTextBytes    = 24 * 1024
 	maxExcerptCommentRunes = 4 * 1024
 	// Each excerpt carries its source turn so a short selection keeps its
-	// meaning. Long turns are truncated so eight excerpts cannot flood the
+	// meaning. Long turns are truncated per role so one turn cannot flood the
 	// provider prompt or the durable delivery row.
 	maxExcerptPairedTextBytes = 16 * 1024
+	// Excerpts have no count cap, so the turns copied into one message share this budget.
+	maxExcerptPairedTotalBytes = 256 * 1024
 )
 
 // SessionReader is the session-fact surface the service needs. It reads the
@@ -1885,6 +1886,7 @@ func hydrateExcerptReferences(ctx context.Context, controller *Controller, msg *
 	if err != nil {
 		return errors.Errorf("read excerpt transcript: %w", err)
 	}
+	pairedTurns, pairedBytes := map[string]bool{}, 0
 	for _, excerpt := range msg.Excerpts {
 		text := strings.TrimSpace(excerpt.Text)
 		var source domain.ConversationMessage
@@ -1931,13 +1933,23 @@ func hydrateExcerptReferences(ctx context.Context, controller *Controller, msg *
 		if source.TurnID != "" && (userText == "" || assistantText == "") {
 			return errors.Errorf("%w: source turn has no complete user and assistant messages", ErrExcerptStale)
 		}
+		userText, assistantText = truncateExcerptContext(userText), truncateExcerptContext(assistantText)
+		turnKey := source.TurnID
+		if turnKey == "" {
+			turnKey = "message:" + source.ID
+		}
+		if size := len(userText) + len(assistantText); pairedTurns[turnKey] || pairedBytes+size > maxExcerptPairedTotalBytes {
+			userText, assistantText = "", ""
+		} else {
+			pairedTurns[turnKey] = true
+			pairedBytes += size
+		}
 		msg.Content = append(msg.Content, ports.ChatContent{
 			Type: "excerpt", URI: ports.ChatExcerptResourceURIPrefix + source.ID,
 			Name: fmt.Sprintf("%s message", source.Role), MIMEType: "text/plain", Text: text,
 			Excerpt: &ports.ChatExcerptContext{
 				Reference: excerpt, SelectedText: text,
-				UserMessage:      truncateExcerptContext(userText),
-				AssistantMessage: truncateExcerptContext(assistantText),
+				UserMessage: userText, AssistantMessage: assistantText,
 			},
 		})
 	}
@@ -1948,9 +1960,6 @@ func hydrateExcerptReferences(ctx context.Context, controller *Controller, msg *
 // validateExcerptReferences checks what can be checked without the transcript,
 // so a send queued before its controller starts is bounded the same way.
 func validateExcerptReferences(excerpts []ports.ChatExcerptReference, conversationID string) error {
-	if len(excerpts) > maxExcerptReferences {
-		return errors.Errorf("%w: at most %d excerpts may be attached", ErrExcerptInvalid, maxExcerptReferences)
-	}
 	total, rawTotal := 0, 0
 	for _, excerpt := range excerpts {
 		text := strings.TrimSpace(excerpt.Text)
