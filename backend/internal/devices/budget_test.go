@@ -1512,3 +1512,63 @@ func TestALiveLeaseSaysWhenItsDeviceIsStarting(t *testing.T) {
 		t.Fatal("still starting after the boot")
 	}
 }
+
+// A device replaced while it is still being put to sleep stays parked until
+// its shutdown succeeds: one that fails is still running, and retireParked
+// must power it off.
+func TestADeviceReplacedMidSleepStaysParkedUntilItIsOff(t *testing.T) {
+	for _, shutdownFails := range []bool{false, true} {
+		name := "shutdown succeeds"
+		if shutdownFails {
+			name = "shutdown fails"
+		}
+		t.Run(name, func(t *testing.T) {
+			p := iosFleet()
+			svc, clock := budgetService(t, p, 3*iosDeviceMemory)
+			ctx := context.Background()
+			openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "A"})
+			clock.advance(time.Hour)
+			gate := make(chan struct{})
+			p.mu.Lock()
+			p.shutdownGate = gate
+			if shutdownFails {
+				p.shutdownErr = errors.New("simctl shutdown failed")
+			}
+			p.mu.Unlock()
+			slept := make(chan struct{})
+			go func() { svc.suspendIdle(ctx); close(slept) }()
+			waitFor(t, func() bool { held, _ := svc.Lease("s-1", ""); return held.Suspended })
+			opened := make(chan error, 1)
+			go func() { _, err := svc.Open(ctx, "s-1", OpenRequest{DeviceID: "C"}); opened <- err }()
+			select {
+			case err := <-opened:
+				if err != nil {
+					t.Fatalf("open C: %v", err)
+				}
+			case <-time.After(time.Second):
+				// The open waits for the sleep: nothing was replaced mid-sleep.
+			}
+			close(gate)
+			<-slept
+			select {
+			case err := <-opened:
+				if err != nil {
+					t.Fatalf("open C: %v", err)
+				}
+			default:
+			}
+			waitFor(t, func() bool { held, _ := svc.Lease("s-1", ""); return held.Device.ID == "C" })
+			svc.mu.Lock()
+			defer svc.mu.Unlock()
+			key := deviceKey(ports.DeviceInfo{ID: "A", Platform: ports.DevicePlatformIOS})
+			_, parked := svc.parked[key]
+			if shutdownFails {
+				if !parked || !svc.owned[key] {
+					t.Fatalf("a replaced device left running after a failed sleep: parked %v, owned %v; want both", parked, svc.owned[key])
+				}
+			} else if parked || svc.owned[key] {
+				t.Fatalf("a replaced device that is off: parked %v, owned %v; want neither", parked, svc.owned[key])
+			}
+		})
+	}
+}
