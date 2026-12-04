@@ -585,6 +585,22 @@ export function isPlaceholderPopupUrl(url: string | undefined): boolean {
   );
 }
 
+/**
+ * Resolve the target tab for a REPL host callback (documentGuard / vaultBridge).
+ * When an explicit targetId is provided, only that exact tab may match — a
+ * closed/stale targetId returns undefined instead of falling back to another
+ * tab. The agent-tab fallback applies only when no targetId was specified.
+ */
+export function resolveExplicitOrAgentTab(
+  liveSession: BrowserSessionEntry,
+  targetId: string | undefined,
+): BrowserEntry | undefined {
+  if (targetId) {
+    return liveSession.tabs.get(targetId);
+  }
+  return liveSession.tabs.size ? agentEntry(liveSession) : undefined;
+}
+
 export type ReplSessionManagerDeps = {
   options: BrowserViewHostOptions;
   agentBrowserTargets: (session: BrowserSessionEntry) => AgentBrowserTargetProvider;
@@ -1179,9 +1195,7 @@ export function createReplSessionManager(
       const filler = options.credentialFiller;
       if (!filler) return;
       const liveSession = currentSession();
-      const targetEntry =
-        (request.targetId ? liveSession.tabs.get(request.targetId) : undefined) ??
-        (liveSession.tabs.size ? agentEntry(liveSession) : undefined);
+      const targetEntry = resolveExplicitOrAgentTab(liveSession, request.targetId);
       if (!targetEntry) return;
       const docKey = vaultDocumentKey(targetEntry);
 
@@ -1253,9 +1267,7 @@ export function createReplSessionManager(
         );
       }
       const liveSession = activeRun.session;
-      const targetEntry =
-        (request.targetId ? liveSession.tabs.get(request.targetId) : undefined) ??
-        (liveSession.tabs.size ? agentEntry(liveSession) : undefined);
+      const targetEntry = resolveExplicitOrAgentTab(liveSession, request.targetId);
       if (!targetEntry) {
         throw browserError(
           "BROWSER_TARGET_UNAVAILABLE",

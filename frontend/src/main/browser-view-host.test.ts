@@ -8536,6 +8536,37 @@ describe("browser view host REPL runner (action: run)", () => {
 		},
 	);
 
+	it("does not fall back to the agent tab when an explicit vault/guard targetId is stale", async () => {
+		const { resolveExplicitOrAgentTab } = await import("./browser-host/repl-sessions");
+		const tabA = { tabId: "tab-a" } as never;
+		const tabB = { tabId: "tab-b" } as never;
+		const liveSession = {
+			sessionId: "s-target",
+			tabs: new Map([
+				["tab-a", tabA],
+				["tab-b", tabB],
+			]),
+			activeTabId: "tab-a",
+			agentTabId: "tab-a",
+		} as never;
+
+		// Explicit live targetId selects that exact tab even when another tab is the agent tab.
+		expect(resolveExplicitOrAgentTab(liveSession, "tab-b")).toBe(tabB);
+		// Stale/closed explicit targetId must return undefined rather than falling back to tab-a.
+		expect(resolveExplicitOrAgentTab(liveSession, "tab-closed")).toBeUndefined();
+		// Omitted or empty targetId keeps the agent-tab fallback when tabs exist.
+		expect(resolveExplicitOrAgentTab(liveSession, undefined)).toBe(tabA);
+		expect(resolveExplicitOrAgentTab(liveSession, "")).toBe(tabA);
+		// Empty session returns undefined when no targetId is given.
+		const emptySession = {
+			sessionId: "s-empty",
+			tabs: new Map(),
+			activeTabId: "",
+			agentTabId: null,
+		} as never;
+		expect(resolveExplicitOrAgentTab(emptySession, undefined)).toBeUndefined();
+	});
+
 	it.runIf(hasBrowserEngine)("runs stateful JS across calls, supports --reset, and disposes workers on __destroy-session", async () => {
 		const { host } = setupReplHost();
 		try {
