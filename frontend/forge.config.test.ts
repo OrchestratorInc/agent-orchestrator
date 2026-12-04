@@ -31,7 +31,13 @@ vi.mock("./scripts/build-mac-dmg.mjs", async (importOriginal) => {
 	return { ...actual, checkMacDmgLayout };
 });
 
-import config, { extraResourcesForPlatform, labelMacBundle, macSignOptionsForFile, WINDOWS_DISPLAY_NAME } from "./forge.config";
+import config, {
+	extraResourcesForPlatform,
+	labelMacBundle,
+	macSignOptionsForFile,
+	verifyPackagedBrowserEngine,
+	WINDOWS_DISPLAY_NAME,
+} from "./forge.config";
 
 // Minimal synthetic Mach-O headers (thin little-endian + fat big-endian), the
 // two on-disk layouts the signing selector must tell apart. Full parser
@@ -532,5 +538,97 @@ describe("macOS bundle display label", () => {
 
 	it("fails when the packaged bundle is missing instead of silently skipping the label", () => {
 		expect(() => labelMacBundle(buildPath, vi.fn())).toThrow();
+	});
+});
+
+describe("verifyPackagedBrowserEngine", () => {
+	let buildPath: string;
+	beforeEach(() => {
+		buildPath = mkdtempSync(join(tmpdir(), "ao-engine-verify-"));
+	});
+	afterEach(() => rmSync(buildPath, { recursive: true, force: true }));
+
+	function seedValidPrivateEngine(root: string, workerFile = "browser-repl-worker.js") {
+		mkdirSync(join(root, "node_modules", "quickjs-emscripten-core"), { recursive: true });
+		writeFileSync(
+			join(root, "node_modules", "quickjs-emscripten-core", "package.json"),
+			JSON.stringify({ name: "quickjs-emscripten-core" }),
+		);
+		mkdirSync(join(root, "node_modules", "@jitl", "quickjs-wasmfile-release-sync", "dist"), {
+			recursive: true,
+		});
+		writeFileSync(
+			join(
+				root,
+				"node_modules",
+				"@jitl",
+				"quickjs-wasmfile-release-sync",
+				"dist",
+				"emscripten-module.wasm",
+			),
+			Buffer.from([0x00, 0x61, 0x73, 0x6d]),
+		);
+		mkdirSync(join(root, ".vite", "build"), { recursive: true });
+		writeFileSync(
+			join(root, ".vite", "build", workerFile),
+			`// real QuickJS worker bundle\n${"x".repeat(25_000)}\n`,
+		);
+	}
+
+	it("is a no-op for OSS builds when private engine is not required", () => {
+		expect(() => verifyPackagedBrowserEngine(buildPath, false)).not.toThrow();
+	});
+
+	it("passes when the private QuickJS runtime and worker bundle are packaged", () => {
+		seedValidPrivateEngine(buildPath);
+		expect(() => verifyPackagedBrowserEngine(buildPath, true)).not.toThrow();
+	});
+
+	it("accepts a .mjs worker bundle as well as .js", () => {
+		seedValidPrivateEngine(buildPath, "browser-repl-worker.mjs");
+		expect(() => verifyPackagedBrowserEngine(buildPath, true)).not.toThrow();
+	});
+
+	it("rejects builds missing the QuickJS WASM module", () => {
+		seedValidPrivateEngine(buildPath);
+		rmSync(
+			join(
+				buildPath,
+				"node_modules",
+				"@jitl",
+				"quickjs-wasmfile-release-sync",
+				"dist",
+				"emscripten-module.wasm",
+			),
+		);
+		expect(() => verifyPackagedBrowserEngine(buildPath, true)).toThrow(/emscripten-module\.wasm/);
+	});
+
+	it("rejects builds missing quickjs-emscripten-core", () => {
+		seedValidPrivateEngine(buildPath);
+		rmSync(join(buildPath, "node_modules", "quickjs-emscripten-core", "package.json"));
+		expect(() => verifyPackagedBrowserEngine(buildPath, true)).toThrow(/quickjs-emscripten-core/);
+	});
+
+	it("rejects builds when umbrella quickjs-emscripten package is present", () => {
+		seedValidPrivateEngine(buildPath);
+		mkdirSync(join(buildPath, "node_modules", "quickjs-emscripten"), { recursive: true });
+		expect(() => verifyPackagedBrowserEngine(buildPath, true)).toThrow(/umbrella package/);
+	});
+
+	it("rejects a stub worker bundle that is too small or contains BROWSER_ENGINE_UNAVAILABLE", () => {
+		seedValidPrivateEngine(buildPath);
+		const worker = join(buildPath, ".vite", "build", "browser-repl-worker.js");
+		writeFileSync(worker, "export {};\n");
+		expect(() => verifyPackagedBrowserEngine(buildPath, true)).toThrow(/too small/);
+
+		writeFileSync(
+			worker,
+			`const code = "BROWSER_ENGINE_UNAVAILABLE";\n${"x".repeat(25_000)}\n`,
+		);
+		expect(() => verifyPackagedBrowserEngine(buildPath, true)).toThrow(/BROWSER_ENGINE_UNAVAILABLE/);
+
+		rmSync(worker);
+		expect(() => verifyPackagedBrowserEngine(buildPath, true)).toThrow(/missing bundled REPL worker/);
 	});
 });

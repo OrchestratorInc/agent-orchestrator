@@ -71,6 +71,56 @@ const QUICKJS_PACKAGE_PREFIXES = [
 const QUICKJS_NON_RUNTIME_FILE_PATTERN =
 	/(?:\.map|\.d\.m?ts|\.md|\.browser\.[^/]+|\.cloudflare\.[^/]+)$/;
 
+const PRIVATE_REPL_WORKER_MIN_BYTES = 20_000;
+
+export function verifyPackagedBrowserEngine(buildPath: string, requirePrivateEngine: boolean): void {
+	if (!requirePrivateEngine) return;
+
+	const umbrellaPackage = path.join(buildPath, "node_modules", "quickjs-emscripten");
+	if (existsSync(umbrellaPackage)) {
+		throw new Error(`Packaged app must not include umbrella package at ${umbrellaPackage}`);
+	}
+
+	const corePackageJson = path.join(buildPath, "node_modules", "quickjs-emscripten-core", "package.json");
+	if (!existsSync(corePackageJson)) {
+		throw new Error(`Packaged app is missing QuickJS runtime package at ${corePackageJson}`);
+	}
+
+	const wasmModule = path.join(
+		buildPath,
+		"node_modules",
+		"@jitl",
+		"quickjs-wasmfile-release-sync",
+		"dist",
+		"emscripten-module.wasm",
+	);
+	if (!existsSync(wasmModule)) {
+		throw new Error(`Packaged app is missing QuickJS WASM module at ${wasmModule}`);
+	}
+
+	const workerCandidates = [
+		path.join(buildPath, ".vite", "build", "browser-repl-worker.js"),
+		path.join(buildPath, ".vite", "build", "browser-repl-worker.mjs"),
+	];
+	const workerPath = workerCandidates.find((candidate) => existsSync(candidate));
+	if (!workerPath) {
+		throw new Error(
+			`Packaged app is missing bundled REPL worker (.vite/build/browser-repl-worker.{js,mjs}) in ${buildPath}`,
+		);
+	}
+
+	const workerSource = readFileSync(workerPath, "utf8");
+	const workerBytes = Buffer.byteLength(workerSource, "utf8");
+	if (workerBytes <= PRIVATE_REPL_WORKER_MIN_BYTES) {
+		throw new Error(
+			`Packaged REPL worker at ${workerPath} is too small (${workerBytes} bytes <= ${PRIVATE_REPL_WORKER_MIN_BYTES})`,
+		);
+	}
+	if (workerSource.includes("BROWSER_ENGINE_UNAVAILABLE")) {
+		throw new Error(`Packaged REPL worker at ${workerPath} contains BROWSER_ENGINE_UNAVAILABLE stub marker`);
+	}
+}
+
 function ignoreFromVitePackage(file: string): boolean {
 	if (!file) return false;
 	// Release source maps are uploaded to Sentry, never shipped (vite.sentry.ts).
@@ -333,6 +383,10 @@ const config: ForgeConfig = {
 			if (!existsSync(nativeModule)) {
 				throw new Error("Packaged app is missing the better-sqlite3 native runtime");
 			}
+			const requirePrivateEngine =
+				existsSync(path.join(process.cwd(), "node_modules", "@orchestratorinc", "browser-engine")) ||
+				process.env.AO_REQUIRE_PRIVATE_BROWSER_ENGINE === "1";
+			verifyPackagedBrowserEngine(buildPath, requirePrivateEngine);
 		},
 		// Assert the native resource survived Electron Packager's copy/asar/sign
 		// pipeline. A source build succeeding is not enough: a missing extraResource
