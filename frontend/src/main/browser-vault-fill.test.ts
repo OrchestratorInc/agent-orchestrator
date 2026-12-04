@@ -506,4 +506,66 @@ describe("credential filler", () => {
     const filler = createCredentialFiller({ store });
     await expect(filler.login(target([{ id: "top", url: "https://nowhere.test/" }]), {})).rejects.toThrow(/no saved credential/i);
   });
+
+  it("tracks the filled document fail-closed if the post-insert check throws after Input.insertText", async () => {
+    const filler = createCredentialFiller({ store });
+    const t = target([
+      {
+        id: "top",
+        url: `${ORIGIN}/login`,
+        focused: { tag: "INPUT", type: "password", role: "password" },
+        focusOnFilled: true,
+        revealedKind: "password",
+      },
+    ]);
+    const origSend = t.cdp.sendCommand;
+    let insertedSeen = false;
+    t.cdp.sendCommand = async (method: string, params?: Record<string, unknown>) => {
+      if (method === "Input.insertText") {
+        insertedSeen = true;
+        return origSend(method, params);
+      }
+      if (insertedSeen && method === "Runtime.evaluate") {
+        throw new Error("Execution context was destroyed");
+      }
+      return origSend(method, params);
+    };
+    await expect(filler.fillSecret(t, { itemId, field: "password" })).rejects.toThrow(/Execution context was destroyed/);
+    expect(t.inserted).toEqual([PASSWORD]);
+    expect(filler.hasFilledSecret("s1", t.documentKey())).toBe(true);
+    expect(filler.selectorProbeBlocked("s1", t.documentKey(), { selector: 'input[value^="T"]' })).toBeTruthy();
+    // Restore CDP sendCommand to verify live guards see the tracked document.
+    t.cdp.sendCommand = origSend;
+    expect(await filler.keyPressBlocked("s1", t.documentKey(), t.cdp)).toMatch(/filled/);
+    expect(await filler.screenshotBlocked("s1", t.documentKey(), t.cdp)).toMatch(/visible on screen/);
+  });
+
+  it("keeps field tracking intact after a TOTP code lock expires when hasFilledSecret is checked", async () => {
+    let clock = 1_000;
+    const filler = createCredentialFiller({ store, now: () => clock });
+    const frames: FakeFrame[] = [
+      {
+        id: "top",
+        url: `${ORIGIN}/2fa`,
+        focused: { tag: "INPUT", type: "text", role: "totp" },
+        focusOnFilled: true,
+        filledValues: ["987654-edited"],
+      },
+    ];
+    const t = target(frames);
+    await filler.fillSecret(t, { itemId, field: "totp" });
+
+    // Before expiry: hasFilledSecret is true.
+    expect(filler.hasFilledSecret("s1", t.documentKey())).toBe(true);
+
+    // Advance past CODE_ON_SCREEN_MS (60s): hasFilledSecret returns false without deleting field tracking.
+    clock += 120_000;
+    expect(filler.hasFilledSecret("s1", t.documentKey())).toBe(false);
+    // selectorProbeBlocked, keyPressBlocked, and scrubLive still consult the tracked document.
+    expect(filler.selectorProbeBlocked("s1", t.documentKey(), { selector: 'input[value^="1"]' })).toBeTruthy();
+    expect(await filler.keyPressBlocked("s1", t.documentKey(), t.cdp)).toMatch(/filled/);
+    expect(await filler.scrubLive("s1", t.documentKey(), t.cdp, { text: "code=987654-edited" })).toEqual({
+      text: `code=${SECRET_MASK}`,
+    });
+  });
 });
