@@ -26,6 +26,8 @@ export const SHARE_LINK_COPY = {
 	label: "Share link",
 	placeholder: "ao-app://share/…",
 	open: "Open",
+	opening: "Opening the shared session",
+	cantOpen: "Can't open this link",
 	invalid: "That isn't a share link.",
 	signInFirst: "Sign in to Orchestrator.inc to open shared sessions.",
 	expired: "This link has expired or was revoked. Ask for a new one.",
