@@ -109,6 +109,24 @@ describe("render-frame helpers", () => {
 		expect(readRenderContentHeight({ method: "ui/notifications/size-changed", params: { height: 412 } })).toBeUndefined();
 		expect(readRenderLinkRequest({ jsonrpc: "2.0", id: 1, method: "ui/open-link", params: { url: "https://x.dev/a" } })).toBe("https://x.dev/a");
 		expect(readRenderLinkRequest({ jsonrpc: "2.0", id: 1, method: "ui/open-link", params: { url: "javascript:alert(1)" } })).toBeUndefined();
+		const link = (url: unknown) => readRenderLinkRequest({ jsonrpc: "2.0", method: "ui/open-link", params: { url } });
+		expect(link("HTTPS://Example.com/a b")).toBe("https://example.com/a%20b");
+		for (const url of [
+			" JavaScript:alert(1)",
+			"data:text/html,<script>alert(1)</script>",
+			"file:///etc/passwd",
+			"blob:https://example.com/0b6e7a3c",
+			"ao-app://shared-artifact?url=x",
+			"vscode://file/etc/passwd",
+			"ms-msdt:/id PCWDiagnostic",
+			"https://user:pass@evil.example/",
+			"https://github.com@evil.example/",
+			"/relative",
+			"//evil.example/",
+			"",
+			`https://example.com/${"a".repeat(9000)}`,
+			{ href: "https://example.com/" },
+		]) expect(link(url), String(url)).toBeUndefined();
 		const selection = (params: unknown) => readRenderSelection({ jsonrpc: "2.0", method: "ao/selection", params });
 		const box = { left: 1, top: 2, width: 3, height: 4 };
 		expect(selection({ text: "" })).toEqual({ text: "" });
