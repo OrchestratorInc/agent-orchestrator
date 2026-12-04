@@ -343,7 +343,7 @@ AO_TOKEN=aoa_... ao send --session api-12 --message "Also update the changelog."
 AO_TOKEN=aoa_... ao call chat.input.resolve --input '{"sessionId":"api-12","requestId":"...","action":"accept","content":{}}'
 ```
 
-- `read` looks. `operate` also runs work: it starts, messages and stops sessions, answers their questions and approvals, merges PRs and runs reviews. `manage` also changes setup and deletes: projects, automations, settings, accounts, deleting sessions.
+- `read` looks. `operate` also runs work: it starts, messages and stops sessions, answers their questions and approvals, merges PRs, runs reviews and runs an automation now. `manage` also changes setup and deletes: projects, automations, settings, accounts, deleting sessions.
 - Only `read` is a hard limit. A token that can start or message a session can have that session run any command as the user, so `operate` and `manage` are for an agent the user trusts with the machine; they differ in what the agent can do by mistake. A grant limits calls to the daemon. It does not confine a process that runs as the same OS user. The provider's permission mode is separate.
 - A session has no limit, whoever started it, and it keeps running when the token that started it is revoked.
 - What a token sends (a message, a steer, the prompt of a session it starts) is marked `[via <token name>]` by the daemon, which the app shows under that name. A token cannot name a session as its sender or as the parent of a session it starts.

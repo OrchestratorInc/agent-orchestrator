@@ -91,6 +91,7 @@ func TestNewGrantRejectsBadInput(t *testing.T) {
 
 func TestGrantCheck(t *testing.T) {
 	read := mustGrant(t, LevelRead, nil, time.Time{})
+	operate := mustGrant(t, LevelOperate, nil, time.Time{})
 	operateAPI := mustGrant(t, LevelOperate, []string{"api"}, time.Time{})
 	manageAPI := mustGrant(t, LevelManage, []string{"api"}, time.Time{})
 	manage := mustGrant(t, LevelManage, nil, time.Time{})
@@ -117,6 +118,7 @@ func TestGrantCheck(t *testing.T) {
 		"operate may start an orchestrator":  {grant: operateAPI, action: "orchestrator.spawn", project: "api", known: true},
 		"operate may not make an automation": {grant: operateAPI, action: "automation.create", want: ReasonLevel},
 		"manage may make an automation":      {grant: manage, action: "automation.create"},
+		"operate may run an automation now":  {grant: operate, action: "automation.run"},
 	} {
 		refusal := tc.grant.Check(mustAction(t, tc.action), tc.project, tc.known)
 		got := ""
