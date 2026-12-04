@@ -116,6 +116,10 @@ func UsageCounterNames() []string {
 		"checks_dom", "checks_dialog", "checks_script", "checks_vault", "prompts",
 		"approvals_allow_once", "approvals_allow_site", "approvals_denied", "approvals_timeout", "approvals_cancelled", "approvals_site_allowed",
 	}
+	names = append(names, "calls_total", "failed_calls_total")
+	for _, group := range usageCallGroupNames {
+		names = append(names, "calls_"+group, "failed_"+group)
+	}
 	seen := map[string]bool{}
 	for _, group := range usageErrorGroups {
 		if !seen[group] {
@@ -124,6 +128,72 @@ func UsageCounterNames() []string {
 		}
 	}
 	return names
+}
+
+// usageCallGroups maps engine API method names (from a run's stats) to the
+// group they are counted under. Any other method counts as other.
+var usageCallGroups = map[string]string{
+	"page.goto": "navigate", "page.goBack": "navigate", "page.goForward": "navigate", "page.reload": "navigate",
+
+	"locator.click": "click", "locator.dblclick": "click", "locator.tap": "click",
+	"mouse.click": "click", "mouse.dblclick": "click", "click": "click", "dblclick": "click", "tap": "click",
+
+	"locator.fill": "type", "locator.type": "type", "keyboard.type": "type", "keyboard.insertText": "type",
+	"fill": "type", "type": "type",
+
+	"locator.press": "press", "keyboard.press": "press", "press": "press",
+
+	"page.evaluate": "evaluate", "page.evaluateInFrame": "evaluate", "frame.evaluate": "evaluate",
+	"locator.evaluate": "evaluate", "locator.evaluateAll": "evaluate", "evaluate": "evaluate",
+
+	"page.setViewportSize": "emulate", "page.emulate": "emulate", "page.emulateMedia": "emulate",
+
+	"page.screenshot": "screenshot", "page.annotatedScreenshot": "screenshot", "locator.screenshot": "screenshot",
+
+	"snapshot": "snapshot",
+
+	"page.waitForSelector": "wait", "page.waitForURL": "wait", "page.waitForLoadState": "wait",
+	"page.waitForFunction": "wait", "locator.waitFor": "wait",
+
+	"page.pdf": "pdf",
+
+	"tab.open": "tab", "tab.close": "tab", "tab.select": "tab", "tab.list": "tab",
+	"tab.listBrowserTabs": "tab", "tab.attachBrowserTab": "tab", "tab.attachActiveBrowserTab": "tab",
+
+	"vault.login": "vault", "vault.fillSecret": "vault",
+}
+
+// usageCallGroupNames is every call group, plus other.
+var usageCallGroupNames = []string{
+	"navigate", "click", "type", "press", "evaluate", "emulate", "screenshot",
+	"snapshot", "wait", "pdf", "tab", "vault", "other",
+}
+
+func usageCallGroup(method string) string {
+	if group, ok := usageCallGroups[method]; ok {
+		return group
+	}
+	return "other"
+}
+
+// addRunStats folds a run's per-method call counts into grouped counters.
+// Bad or negative values are ignored.
+func addRunStats(counters map[string]int64, raw interface{}) {
+	stats, _ := raw.(map[string]interface{})
+	for _, part := range []struct{ field, prefix, total string }{
+		{"calls", "calls_", "calls_total"},
+		{"failedCalls", "failed_", "failed_calls_total"},
+	} {
+		byMethod, _ := stats[part.field].(map[string]interface{})
+		for method, value := range byMethod {
+			n, ok := value.(float64)
+			if !ok || n < 0 || n > 1e9 {
+				continue
+			}
+			counters[part.prefix+usageCallGroup(method)] += int64(n)
+			counters[part.total] += int64(n)
+		}
+	}
 }
 
 func usageErrorGroup(code string) string {
@@ -213,6 +283,7 @@ func (s *Service) recordUsage(ctx context.Context, sessionID domain.SessionID, a
 		if images, _ := value["images"].([]interface{}); len(images) > 0 {
 			counters["images"] = int64(len(images))
 		}
+		addRunStats(counters, value["stats"])
 	}
 	s.writeUsage(sessionID, mode, counters)
 }
@@ -252,6 +323,14 @@ func (s *Service) requestRunApproval(ctx context.Context, req approval.Request) 
 	}
 	s.writeUsage(domain.SessionID(req.SessionID), usageModeRun, counters)
 	return outcome, err
+}
+
+// stripRunStats removes the engine's call counts from a run result, so they
+// reach usage counts only and never the agent's output.
+func stripRunStats(result browserruntime.Result) {
+	if value, ok := result.Value.(map[string]interface{}); ok {
+		delete(value, "stats")
+	}
 }
 
 func (s *Service) writeUsage(sessionID domain.SessionID, mode string, counters map[string]int64) {

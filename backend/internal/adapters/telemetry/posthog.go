@@ -142,6 +142,21 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 		"checks_dom": {}, "checks_dialog": {}, "checks_script": {}, "checks_vault": {}, "prompts": {},
 		"approvals_allow_once": {}, "approvals_allow_site": {}, "approvals_site_allowed": {},
 		"approvals_denied": {}, "approvals_timeout": {}, "approvals_cancelled": {},
+
+		"calls_total": {}, "failed_calls_total": {},
+		"calls_navigate": {}, "failed_navigate": {},
+		"calls_click": {}, "failed_click": {},
+		"calls_type": {}, "failed_type": {},
+		"calls_press": {}, "failed_press": {},
+		"calls_evaluate": {}, "failed_evaluate": {},
+		"calls_emulate": {}, "failed_emulate": {},
+		"calls_screenshot": {}, "failed_screenshot": {},
+		"calls_snapshot": {}, "failed_snapshot": {},
+		"calls_wait": {}, "failed_wait": {},
+		"calls_pdf": {}, "failed_pdf": {},
+		"calls_tab": {}, "failed_tab": {},
+		"calls_vault": {}, "failed_vault": {},
+		"calls_other": {}, "failed_other": {},
 	},
 	// Historical backfill is grouped; new outcomes are one per PR with detail.
 	"ao.usage.worker_pr_associated": {

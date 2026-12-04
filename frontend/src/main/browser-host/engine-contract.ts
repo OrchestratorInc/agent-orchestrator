@@ -297,6 +297,14 @@ export type ReplRunResult = {
 		category?: string;
 	};
 	durationMs: number;
+	/**
+	 * Host API calls the script made, keyed by API method name only. The
+	 * daemon folds these into usage counts and removes them from the result.
+	 */
+	stats?: {
+		calls: Record<string, number>;
+		failedCalls: Record<string, number>;
+	};
 };
 
 export type PageEventName =
