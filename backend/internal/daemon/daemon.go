@@ -1165,6 +1165,9 @@ func Run(buildVersion string) (retErr error) {
 				usagePipeline.NotifyInventoryChanged()
 			}
 		})
+		// Chat switches have no session-start hook. Bind the new transcript
+		// here so Spend follows it without a daemon restart.
+		chatSvc.SetSessionUsageBinder(usageCollector)
 		if usagePricing != nil {
 			usageCollector.OnRouteResolved(usagePricing.RepairLegacyAttribution)
 		}
