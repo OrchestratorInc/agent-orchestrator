@@ -10,7 +10,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
 
@@ -31,7 +30,7 @@ type SessionSpawner interface {
 	// hold the session's operation guard, so Tick and Reconcile never wait on them.
 	// The scheduler has no blocking Kill, so no close path can wait on cleanup.
 	RequestKill(context.Context, domain.SessionID) (sessionmanager.KillResult, error)
-	ResumeAgent(context.Context, domain.SessionID) (sessionsvc.ResumeAgentOutcome, error)
+	ResumeAgent(context.Context, domain.SessionID) error
 	Send(context.Context, domain.SessionID, string, *ports.SpawnAttachment) error
 }
 
@@ -210,7 +209,7 @@ func (s *Service) continueSession(ctx context.Context, store schedulerStore, def
 		return "", false
 	}
 	if session.Activity.State == domain.ActivityExited {
-		if _, err := s.spawner.ResumeAgent(ctx, id); err != nil {
+		if err := s.spawner.ResumeAgent(ctx, id); err != nil {
 			s.logger.Warn("automation run starts a new session: resume failed", "automation", definition.ID, "session", id, "err", err)
 			return "", false
 		}

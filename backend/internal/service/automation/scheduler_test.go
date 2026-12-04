@@ -10,7 +10,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
 
@@ -213,9 +212,9 @@ func (s *recordingSpawner) RequestKill(_ context.Context, id domain.SessionID) (
 	return sessionmanager.KillResult{Freed: s.killFreed}, nil
 }
 
-func (s *recordingSpawner) ResumeAgent(_ context.Context, id domain.SessionID) (sessionsvc.ResumeAgentOutcome, error) {
+func (s *recordingSpawner) ResumeAgent(_ context.Context, id domain.SessionID) error {
 	s.resumed = append(s.resumed, id)
-	return sessionsvc.ResumeAgentOutcome{}, nil
+	return nil
 }
 
 func (s *recordingSpawner) Send(_ context.Context, id domain.SessionID, message string, _ *ports.SpawnAttachment) error {
