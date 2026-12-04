@@ -1139,16 +1139,18 @@ function CanvasFrameDocument({ sessionId, frame, quiet }: { sessionId: string; f
 function CommentChip({ onComment }: { onComment: () => void }) {
 	const { t } = useTranslation();
 	return (
-		<button
-			className="pointer-events-auto flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-sm bg-(--color-brand-logo) px-1.5 py-0.5 text-micro leading-none text-(--color-brand-logo-foreground) outline-none hover:brightness-110 focus-visible:ring-2 focus-visible:ring-ring"
+		<Button
+			className="pointer-events-auto whitespace-nowrap"
 			data-canvas-chrome=""
 			onClick={onComment}
 			onDoubleClick={(event) => event.stopPropagation()}
+			size="xs"
 			type="button"
+			variant="accent"
 		>
 			<MessageSquarePlus aria-hidden="true" className="size-3" />
 			{t("canvas.addComment")}
-		</button>
+		</Button>
 	);
 }
 
@@ -1213,6 +1215,8 @@ function pinStyle(frame: CanvasFrame, x: number, y: number): CSSProperties {
 	return { left: frame.x + x, top: frame.y + y };
 }
 
+/** The pin's teardrop: round with its tip at the bottom-left, on the spot it marks. */
+const PIN_BUTTON_CLASS = "rounded-full rounded-bl-none text-micro font-medium tabular-nums";
 const PIN_CLASS =
 	"flex size-6 items-center justify-center rounded-full rounded-bl-none bg-(--color-brand-logo) text-micro font-medium leading-none text-(--color-brand-logo-foreground) tabular-nums shadow-(--shadow-popover) ring-2 ring-white";
 
@@ -1226,14 +1230,16 @@ function CommentPin({ comment, frame, number, onResolve }: { comment: CanvasComm
 			<div className="absolute bottom-0 left-0 origin-bottom-left" style={counterScale}>
 				<Popover>
 					<PopoverTrigger asChild>
-						<button
+						<Button
 							aria-label={t("canvas.commentNumber", { number })}
-							className={cn(PIN_CLASS, "cursor-pointer outline-none transition-transform hover:scale-110 focus-visible:ring-ring")}
+							className={PIN_BUTTON_CLASS}
 							onDoubleClick={(event) => event.stopPropagation()}
+							size="icon-xs"
 							type="button"
+							variant="accent"
 						>
 							{number}
-						</button>
+						</Button>
 					</PopoverTrigger>
 					<PopoverContent align="start" className="w-64 p-3" side="right" sideOffset={8}>
 						{comment.element ? <p className="mb-1 truncate text-caption text-muted-foreground">{describeElement(comment.element)}</p> : null}

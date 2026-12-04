@@ -170,11 +170,17 @@ func (s *Store) Dir(id domain.SessionID) (string, error) {
 	if s == nil || s.dataDir == "" {
 		return "", errors.New("canvas storage is not configured")
 	}
+	return Dir(s.dataDir, id)
+}
+
+// Dir is the folder under dataDir that holds a session's canvas; the session
+// manager removes it with the session's other folders.
+func Dir(dataDir string, id domain.SessionID) (string, error) {
 	raw := string(id)
-	if raw == "" || raw == "." || raw == ".." || strings.ContainsAny(raw, `/\`) || strings.ContainsRune(raw, 0) {
+	if strings.TrimSpace(dataDir) == "" || raw == "" || raw == "." || raw == ".." || strings.ContainsAny(raw, `/\`) || strings.ContainsRune(raw, 0) {
 		return "", fmt.Errorf("%w: bad session id", ErrInvalid)
 	}
-	return filepath.Join(s.dataDir, "canvas", raw), nil
+	return filepath.Join(strings.TrimSpace(dataDir), "canvas", raw), nil
 }
 
 // Read returns the session's canvas; a session that never drew has an empty one.

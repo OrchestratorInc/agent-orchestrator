@@ -84,7 +84,7 @@ func TestCanvasEditFramePatchesThePageAndScreenshotsIt(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", "aa-47")
 	cfg := setConfigEnv(t)
 	srv, hits := canvasDaemon(t, map[string]string{
-		"GET /api/v1/sessions/aa-47/canvas/frames/home/source": `{"html":"<h1>Hi</h1><p class=a>one</p><p class=a>two</p>"}`,
+		"GET /api/v1/sessions/aa-47/canvas/frames/home/source": `{"html":"<h1>Hi</h1><p class=a>one</p><p class=a>two</p>","revision":5}`,
 		"POST /api/v1/sessions/aa-47/canvas/frames":            `{"canvas":{"revision":2,"frames":[{"id":"home","title":"Home","x":0,"y":0,"width":390,"height":844,"revision":2}]},"ids":["home"]}`,
 		"POST /api/v1/sessions/aa-47/renders/check":            `{"screenshot":{"data":"UE5H","width":390,"height":844},"contentHeight":844,"consoleMessages":[]}`,
 	})
@@ -104,7 +104,8 @@ func TestCanvasEditFramePatchesThePageAndScreenshotsIt(t *testing.T) {
 	if err := json.Unmarshal([]byte(hits()[1].body), &req); err != nil {
 		t.Fatal(err)
 	}
-	if len(req.Frames) != 1 || req.Frames[0].ID != "home" || *req.Frames[0].HTML != "<h1>Hello</h1><p class=b>one</p><p class=b>two</p>" {
+	if len(req.Frames) != 1 || req.Frames[0].ID != "home" || *req.Frames[0].HTML != "<h1>Hello</h1><p class=b>one</p><p class=b>two</p>" ||
+		req.Frames[0].BaseRevision == nil || *req.Frames[0].BaseRevision != 5 {
 		t.Fatalf("posted frames = %s", hits()[1].body)
 	}
 }

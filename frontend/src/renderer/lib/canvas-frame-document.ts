@@ -12,8 +12,21 @@ const DROPPED = new Set(["script", "noscript", "iframe", "frame", "frameset", "o
 const URL_ATTRIBUTES = new Set(["href", "src", "poster", "action", "formaction", "xlink:href", "background", "cite", "data", "ping", "manifest"]);
 /** Controls that would take keyboard focus from the board. */
 const FOCUSABLE = "a[href], area[href], button, input, select, textarea, summary, iframe, [tabindex], [contenteditable]";
-/** Hosts whose stylesheets only declare web fonts: they are loaded into the app's document, where @font-face works. */
-const FONT_HOSTS = new Set(["fonts.googleapis.com", "fonts.bunny.net", "api.fontshare.com", "rsms.me", "use.typekit.net", "fonts.cdnfonts.com", "cdn.jsdelivr.net"]);
+/**
+ * The font services' stylesheet endpoints, which serve only @font-face rules:
+ * a frame's links to them are loaded into the app's document, where
+ * @font-face works. Only these exact paths, never anything else on the host,
+ * since a stylesheet there could restyle the app itself.
+ */
+const FONT_STYLESHEETS: Record<string, RegExp> = {
+	"fonts.googleapis.com": /^\/css2?$/,
+	"fonts.bunny.net": /^\/css2?$/,
+	"api.fontshare.com": /^\/v2\/css$/,
+	"rsms.me": /^\/inter\/inter(?:-[a-z]+)?\.css$/,
+	"use.typekit.net": /^\/[a-z0-9]+\.css$/,
+	"fonts.cdnfonts.com": /^\/css\/[a-z0-9-]+$/,
+	"cdn.jsdelivr.net": /^\/npm\/@fontsource(?:-variable)?\/[a-z0-9-]+(?:@[0-9][\w.-]*)?\/[\w-]+\.css$/,
+};
 /** The 1-based place of an element among its same-tag siblings: `body>main:1>h1:1`, as the comments store it. */
 /** The most of an element's text the canvas reads: comments keep this much. */
 const MAX_TEXT = 600;
@@ -51,9 +64,28 @@ export function safeUrl(value: string, base: string): string | null {
  * width or height media query asks the frame's size, not the window's.
  */
 export function frameCss(css: string): string {
+	// Strings, url()s and comments are kept as written: only the CSS around them is rewritten.
+	return css.split(CSS_LITERALS).map((part, index) => (index % 2 === 1 ? part : frameCssCode(part))).join("");
+}
+
+/** A string, a url() or a comment in CSS; split() keeps each as an odd part. */
+const CSS_LITERALS = /("(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|url\(\s*(?:"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|[^)]*)\s*\)|\/\*[\s\S]*?(?:\*\/|$))/gi;
+
+/** A pseudo-class, its name possibly written with CSS escapes (`:ho\73 t`). */
+const PSEUDO_CLASS = /(?<!:):((?:[\w-]|\\[0-9a-f]{1,6}\s?|\\[^\n0-9a-f])+)/gi;
+
+function unescapeCss(name: string): string {
+	return name.replace(/\\([0-9a-f]{1,6})\s?|\\(.)/gi, (_match, hex: string | undefined, char: string | undefined) => (hex ? String.fromCodePoint(Number.parseInt(hex, 16) || 0xfffd) : char!));
+}
+
+function frameCssCode(css: string): string {
 	return css
+		// The frame's host is the board's, not the page's: a page rule on it could
+		// move the frame over the board, so `:host` and `:host-context` match nothing.
+		.replace(PSEUDO_CLASS, (match, name: string) => (/^host(?:-context)?$/i.test(unescapeCss(name)) ? ":not(*)" : match))
 		.replace(/:root\b/g, "html")
-		.replace(/(-?\d*\.?\d+)(?:d|s|l)?v(h|w|min|max|i|b)\b/g, (_match, number: string, unit: string) => `${number}cq${unit}`)
+		// A length, not part of a name: `.h-100vh` and `#a50vw` stay as written.
+		.replace(/(?<![\w.\\-])(-?(?:\d+\.?\d*|\.\d+))(?:d|s|l)?v(h|w|min|max|i|b)\b/g, (_match, number: string, unit: string) => `${number}cq${unit}`)
 		.replace(/@media\s+([^{]+)\{/g, (match, prelude: string) => {
 			const query = prelude.trim().replace(/^(?:only\s+)?(?:screen|all)\s+and\s+/i, "");
 			const features = [...query.matchAll(/\(\s*([a-z-]+)\s*[:<>=)]/gi)].map((feature) => feature[1]!.toLowerCase());
@@ -140,10 +172,11 @@ function fontImportsOf(css: string, base: string): string[] {
 	return links;
 }
 
-function isFontStylesheet(href: string): boolean {
+export function isFontStylesheet(href: string): boolean {
 	try {
 		const url = new URL(href);
-		return FONT_HOSTS.has(url.hostname) && (url.hostname !== "cdn.jsdelivr.net" || url.pathname.includes("/@fontsource"));
+		const path = FONT_STYLESHEETS[url.hostname];
+		return url.protocol === "https:" && !url.username && !url.password && !url.port && path !== undefined && path.test(url.pathname);
 	} catch {
 		return false;
 	}
@@ -212,7 +245,7 @@ export function buildFrameDocument(html: string, baseUrl: string, doc: Document 
 	return { root, fontLinks: [...new Set(fontLinks)], fontFaces: [...new Set(fonts.faces)] };
 }
 
-const FRAME_HOST_CSS = `:host{all:initial;display:block;position:absolute;inset:0;overflow:clip;contain:strict;container-type:size;background:#fff}
+const FRAME_HOST_CSS = `:host{all:initial;display:block!important;position:absolute!important;inset:0!important;overflow:clip!important;contain:strict!important;container-type:size!important;z-index:auto!important;transform:none!important;background:#fff}
 [data-frame-doc]{position:absolute!important;inset:0!important;overflow:clip!important;display:block!important;margin:0!important;padding:0!important;border:0!important;transform:none!important}
 [data-frame-doc][data-loading]{visibility:hidden!important}
 [data-frame-doc]>html{display:block;min-height:100%}`;

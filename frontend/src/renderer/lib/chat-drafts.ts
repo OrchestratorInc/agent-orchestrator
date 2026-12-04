@@ -1245,11 +1245,6 @@ export function clearUncertainChatComposerDelivery(
 }
 
 /**
- * Move a send that nothing is sending (no live mutation) out of the composer into
- * `unsent`, so the composer is free again. A send prepared without its own copy of
- * the text takes the composer's text, attachments and references with it.
- */
-/**
  * Canvas comments a saved message carries, in the composer's delivery slot or
  * parked in the unsent strip: the composer never offers them for another
  * message, even after a reload forgets which ones it was holding.
@@ -1268,6 +1263,11 @@ export function isParkableChatComposerDelivery(delivery: ChatComposerDelivery | 
 		!delivery.excerpts?.length && !delivery.fileReferences?.length;
 }
 
+/**
+ * Move a send that nothing is sending (no live mutation) out of the composer into
+ * `unsent`, so the composer is free again. A send prepared without its own copy of
+ * the text takes the composer's text, attachments and references with it.
+ */
 export function parkChatComposerDelivery(
 	scope: ChatDraftScopeInput,
 	clientMessageId: string,

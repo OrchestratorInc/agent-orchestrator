@@ -58,6 +58,9 @@ type CanvasFrameInput struct {
 	Width  *int    `json:"width,omitempty"`
 	Height *int    `json:"height,omitempty"`
 	HTML   *string `json:"html,omitempty"`
+	// BaseRevision, when set, is the frame revision the change was made from:
+	// the daemon refuses it if the frame was written since.
+	BaseRevision *int `json:"baseRevision,omitempty"`
 }
 
 const maxCanvasFramesPerCall = 20
@@ -229,7 +232,8 @@ func (s *server) callCanvasEditFrame(ctx context.Context, raw json.RawMessage) m
 		return mcpToolError(errors.New("edits must list at least one change"))
 	}
 	var source struct {
-		HTML string `json:"html"`
+		HTML     string `json:"html"`
+		Revision *int   `json:"revision"`
 	}
 	if err := s.daemon.GetJSON(ctx, base+"/frames/"+url.PathEscape(args.ID)+"/source", &source); err != nil {
 		return mcpToolError(fmt.Errorf("no frame %q to edit (canvas_read lists them): %w", args.ID, err))
@@ -252,7 +256,10 @@ func (s *server) callCanvasEditFrame(ctx context.Context, raw json.RawMessage) m
 		Canvas Canvas   `json:"canvas"`
 		IDs    []string `json:"ids"`
 	}
-	frames := []CanvasFrameInput{{ID: args.ID, HTML: &html}}
+	// The edit was made on the page as read: if the user (the design bar) or
+	// another call wrote the frame since, the daemon refuses it rather than
+	// dropping that change.
+	frames := []CanvasFrameInput{{ID: args.ID, HTML: &html, BaseRevision: source.Revision}}
 	if err := s.daemon.PostJSON(ctx, base+"/frames", map[string]any{"frames": frames}, &resp); err != nil {
 		return mcpToolError(err)
 	}
