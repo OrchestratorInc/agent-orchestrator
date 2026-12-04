@@ -57,6 +57,38 @@ func TestAgentAccountsListNamesTheSameLogin(t *testing.T) {
 	}
 }
 
+// Each account names the harness it runs, so a client can match a session to
+// its accounts without its own list of providers.
+func TestAgentAccountsListNamesTheHarness(t *testing.T) {
+	var views []agentaccounts.AccountView
+	for _, p := range domain.AgentAccountProviders {
+		views = append(views, agentaccounts.AccountView{Account: domain.AgentAccount{ID: domain.DeviceAgentAccountID(p), Provider: p}})
+	}
+	ctrl := &controllers.AgentAccountsController{Svc: listOnlyAgentAccounts{views: views}}
+	r := chi.NewRouter()
+	ctrl.Register(r)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/agents/accounts", nil))
+	var out struct {
+		Accounts []struct {
+			Provider string `json:"provider"`
+			Harness  string `json:"harness"`
+		} `json:"accounts"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Accounts) != len(domain.AgentAccountProviders) {
+		t.Fatalf("accounts = %+v", out.Accounts)
+	}
+	for _, account := range out.Accounts {
+		want, ok := domain.AgentHarnessFor(domain.AgentAccountProvider(account.Provider))
+		if !ok || account.Harness != string(want) {
+			t.Fatalf("%s account harness = %q, want %q", account.Provider, account.Harness, want)
+		}
+	}
+}
+
 // The app words a failed check from its kind; the error text rides along as
 // detail. The identity check's problem comes first, and a limits problem is
 // shown only for a signed-in account.
