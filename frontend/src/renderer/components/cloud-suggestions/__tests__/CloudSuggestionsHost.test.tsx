@@ -155,4 +155,26 @@ describe("CloudSuggestionsHost", () => {
 		await waitFor(() => expect(useUiStore.getState().moveSessionTarget?.id).toBe("w1"));
 		expect(useCloudSuggestionsStore.getState().signingIn).toBeUndefined();
 	});
+
+	it("offers Accept again when the person comes back without finishing the browser sign-in", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		try {
+			env.status = "unauthenticated";
+			renderWithApp(<CloudSuggestionsHost />, [orchestrator, ...workers]);
+			act(() => useCloudSuggestionsStore.getState().setSigningIn({ key: "header:w1", surface: "session_header", startedAt: Date.now(), sessionIds: ["w1"] }));
+			act(() => window.dispatchEvent(new Event("focus")));
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(9_000);
+			});
+			expect(useCloudSuggestionsStore.getState().signingIn).toBeUndefined();
+			// Left without coming back: the wait still ends with its window.
+			act(() => useCloudSuggestionsStore.getState().setSigningIn({ key: "header:w2", surface: "session_header", startedAt: Date.now(), sessionIds: ["w2"] }));
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(5 * 60_000 + 1_000);
+			});
+			expect(useCloudSuggestionsStore.getState().signingIn).toBeUndefined();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 });

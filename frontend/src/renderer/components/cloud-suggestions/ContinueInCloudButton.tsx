@@ -4,10 +4,9 @@ import { Cloud } from "@/components/app-icons";
 import { useCloudGate } from "../../hooks/useCloudGate";
 import { apiClient } from "../../lib/api-client";
 import { apiErrorException } from "../../lib/api-error-exception";
-import { aoBridge } from "../../lib/bridge";
 import { useCloudSession } from "../../lib/cloud-session";
 import { noteSignInSource } from "../../lib/cloud-telemetry";
-import { canMoveToCloud, openMoveFlow, useCloudSuggestion } from "../../lib/cloud-suggestions/hooks";
+import { canMoveToCloud, openMoveFlow, startSignIn, useCloudSuggestion } from "../../lib/cloud-suggestions/hooks";
 import { isGitHubRemote } from "../../lib/cloud-suggestions/signals/projects";
 import { useCloudSuggestionsStore } from "../../lib/cloud-suggestions/store";
 import { useUiStore } from "../../stores/ui-store";
@@ -49,9 +48,10 @@ export function ContinueInCloudButton({ session }: { session: WorkspaceSession }
 
 	const onClick = () => {
 		if (status !== "authenticated") {
-			useCloudSuggestionsStore.getState().setSigningIn({ key: `header:${session.id}`, surface: "session_header", startedAt: Date.now(), sessionIds: [session.id] });
+			const startedAt = Date.now();
+			useCloudSuggestionsStore.getState().setSigningIn({ key: `header:${session.id}`, surface: "session_header", startedAt, sessionIds: [session.id] });
 			noteSignInSource("cloud_suggestion");
-			void aoBridge.cloud.signIn();
+			startSignIn(`header:${session.id}`, startedAt);
 			return;
 		}
 		openMoveFlow(queryClient, [session.id], "session_header");

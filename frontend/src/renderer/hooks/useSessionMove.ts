@@ -39,7 +39,7 @@ export function useSessionMove(session: WorkspaceSession) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const { client: cloudClient, baseUrl: cloudBaseUrl, userId } = useCloudCp();
-	const { org } = useCloudOrg();
+	const { org, isLoading: orgLoading } = useCloudOrg();
 	const offering = useCloudOffering();
 	const cloudProjects = useCloudProjectsQuery();
 	const cloudSessions = useCloudSessionsQuery();
@@ -120,6 +120,10 @@ export function useSessionMove(session: WorkspaceSession) {
 		gcTime: 0,
 	});
 	const signedIn = Boolean(cloudClient && org);
+	// Signed in to Cloud, but its organization is not read yet (or could not
+	// be): no sign-in to offer, only a wait, or a retry.
+	const authenticated = userId !== "";
+	const orgPending = authenticated && !org && Boolean(orgLoading);
 	const connections = useProviderConnections(signedIn);
 	const loading = signedIn && (sourceRepo.isPending || cloudProjects.isPending || cloudSessions.isPending || preview.isPending || connections.isPending);
 	const repo = sourceRepo.data?.key ?? "";
@@ -142,7 +146,7 @@ export function useSessionMove(session: WorkspaceSession) {
 		: undefined;
 	const githubPending = Boolean(newProject) && !finishing && githubRepos.isPending && githubRepos.fetchStatus !== "idle";
 	/** What the person must do before this move can run: sign in, or let Cloud's GitHub App reach the repository. */
-	const access: MoveAccess | undefined = !signedIn ? "sign_in" : newProject && !finishing && githubGranted === false ? "github" : undefined;
+	const access: MoveAccess | undefined = !signedIn ? (authenticated ? undefined : "sign_in") : newProject && !finishing && githubGranted === false ? "github" : undefined;
 	const harness = cloudHarness(session.provider);
 	const branch = preview.data?.branch ?? "";
 	// Cloud refuses a second live session on a branch, but only after the push.
@@ -154,8 +158,10 @@ export function useSessionMove(session: WorkspaceSession) {
 	// Refused here so nothing is pushed: Cloud would start the session on the
 	// project's default branch, and the push would land the work on it.
 	const onCloudDefault = Boolean(project && branch && project.defaultBranch === branch);
-	const unavailable = !signedIn
-		? t("move.signedOut")
+	const unavailable = orgPending
+		? undefined
+		: !signedIn
+		? authenticated ? t("move.orgUnavailable") : t("move.signedOut")
 		: loading || githubPending
 			? undefined
 			: access === "github"
@@ -264,7 +270,7 @@ export function useSessionMove(session: WorkspaceSession) {
 
 
 	return {
-		sourceHost, step, steps, result, error, moving, saved, loading: loading || githubPending, unavailable, access, repo, project, newProject, branch,
+		sourceHost, step, steps, result, error, moving, saved, loading: loading || githubPending || orgPending, unavailable, access, repo, project, newProject, branch,
 		target, changes, withheld, transcript, carriesTranscript, start,
 		/** The Cloud project this move created, once it has. */
 		createdProjectId: () => createdProject.current,

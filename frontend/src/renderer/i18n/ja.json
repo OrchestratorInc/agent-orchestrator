@@ -6461,5 +6461,6 @@
 	"move.addRepository": "リポジトリを追加",
 	"move.githubWaiting": "ブラウザーで完了してから、ここに戻ってください。",
 	"move.githubCheckAgain": "再確認",
-	"move.waitingForAccess": "上の手順を待っています"
+	"move.waitingForAccess": "上の手順を待っています",
+	"move.orgUnavailable": "Orchestrator Cloudから応答がありません。少ししてからもう一度お試しください。"
 }

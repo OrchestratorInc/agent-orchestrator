@@ -81,7 +81,10 @@ export const useCloudSuggestionsStore = create<CloudSuggestionsState>((set, get)
 		// A sign-in started from a suggestion lands as a new scope: it carries on
 		// into the move. Any other switch (sign-out, another account) drops it.
 		const signingIn = previous.scope === LOCAL_SCOPE ? previous.signingIn : undefined;
-		set({ scope, history: loadHistory(scope), visible: [], signingIn, pendingMove: undefined, batchMove: undefined });
+		// An open batch move stays: it may be moving sessions now, or be the
+		// one whose sign-in panel just signed in, and its rows check again by
+		// themselves. Closing it would hide the moves still running.
+		set({ scope, history: loadHistory(scope), visible: [], signingIn, pendingMove: undefined });
 	},
 	setUserEnabled(enabled) {
 		saveUserEnabled(enabled);

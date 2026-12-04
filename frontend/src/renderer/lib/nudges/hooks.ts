@@ -102,8 +102,17 @@ export function useNearLimitNudge(surface: NudgeSurface, options: { shared?: boo
 	if (options.minLevel === "urgent" && nudge.level === "warn") return null;
 	if (nudge.level !== "full" && !mayShow(entry)) return null;
 	return shownNudge(nudge, id, surface, nudge.level === "full" ? undefined : (shown) => {
-		reportNudgeDismissed(shown, surface, "never");
-		useNudgeLedger.getState().dismiss(id);
+		// Its id names its window, so dismissing it holds until that window
+		// resets. Without a reset time every window shares one id: the
+		// dismissal then holds for the window's length (the week's for the week).
+		if (shown.resetsAt) {
+			reportNudgeDismissed(shown, surface, "never");
+			useNudgeLedger.getState().dismiss(id);
+			return;
+		}
+		reportNudgeDismissed(shown, surface, "snooze");
+		const hours = shown.scope === "window" ? shown.windowHours || 6 : 7 * 24;
+		useNudgeLedger.getState().dismiss(id, { snoozeDays: hours / 24 });
 	});
 }
 

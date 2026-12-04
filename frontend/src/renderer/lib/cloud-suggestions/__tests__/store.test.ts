@@ -107,6 +107,12 @@ describe("store", () => {
 		expect(useCloudSuggestionsStore.getState().signingIn).toEqual({ key: "k", surface: "orchestrator_chat", startedAt: 1, sessionIds: ["w1"] });
 	});
 
+	it("keeps an open batch move across a sign-in or account change, so moves under way stay in view", () => {
+		useCloudSuggestionsStore.getState().openBatchMove({ sessionIds: ["w1", "w2"], surface: "session_list" });
+		useCloudSuggestionsStore.getState().setScope("cp|u1");
+		expect(useCloudSuggestionsStore.getState().batchMove?.sessionIds).toEqual(["w1", "w2"]);
+	});
+
 	it("loads another account's history when the scope changes", () => {
 		saveHistory("cp|u2", { ...emptyHistory(), snoozedUntil: 5 });
 		useCloudSuggestionsStore.getState().setScope("cp|u1");

@@ -6461,5 +6461,6 @@
 	"move.addRepository": "저장소 추가",
 	"move.githubWaiting": "브라우저에서 완료한 뒤 여기로 돌아오세요.",
 	"move.githubCheckAgain": "다시 확인",
-	"move.waitingForAccess": "위 단계를 기다리는 중"
+	"move.waitingForAccess": "위 단계를 기다리는 중",
+	"move.orgUnavailable": "Orchestrator Cloud가 응답하지 않았습니다. 잠시 후 다시 시도하세요."
 }

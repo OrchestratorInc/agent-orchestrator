@@ -932,3 +932,10 @@ it("moves into a new Cloud project once the GitHub app reaches the repository", 
 	await user.click(await screen.findByRole("button", { name: "Move to Orchestrator Cloud" }));
 	await waitFor(() => expect(navigate).toHaveBeenCalledWith("cloud-new", "cloud-9"));
 });
+
+it("offers no sign-in to someone signed in whose organization could not be read", async () => {
+	cloud.orgId = null;
+	renderDialog();
+	expect(await screen.findByText("Orchestrator Cloud didn't answer. Try again in a moment.")).toBeTruthy();
+	expect(screen.queryByRole("button", { name: "Sign in to Orchestrator Cloud" })).toBeNull();
+});

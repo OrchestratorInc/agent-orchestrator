@@ -54,4 +54,25 @@ describe("nudge ledger", () => {
 		resetNudgeLedgerForTest();
 		expect(useNudgeLedger.getState()).toMatchObject({ tipsEnabled: true, entries: {} });
 	});
+
+	it("never writes over another window's change", () => {
+		useNudgeLedger.getState().markShown("try_cloud", NOW);
+		// Another window turned tips off and dismissed Try Cloud for good.
+		window.localStorage.setItem("ao.nudges.v1", JSON.stringify({ tipsEnabled: false, entries: { try_cloud: { shows: 1, never: true } } }));
+		useNudgeLedger.getState().dismiss("upgrade:org:starter:pro", { snoozeDays: 14 }, NOW);
+		const stored = JSON.parse(window.localStorage.getItem("ao.nudges.v1") ?? "{}");
+		expect(stored.tipsEnabled).toBe(false);
+		expect(stored.entries.try_cloud.never).toBe(true);
+		expect(stored.entries["upgrade:org:starter:pro"].snoozedUntil).toBe(NOW + 14 * DAY);
+		expect(useNudgeLedger.getState().tipsEnabled).toBe(false);
+	});
+
+	it("forgets a dismissed window's warning once that window is long gone", () => {
+		useNudgeLedger.getState().dismiss("near_limit:org:window:warn:2026-01-01T00:00:00Z", {}, NOW - 61 * DAY);
+		useNudgeLedger.getState().dismiss("try_cloud", {}, NOW - 61 * DAY);
+		resetNudgeLedgerForTest();
+		const entries = useNudgeLedger.getState().entries;
+		expect(entries["near_limit:org:window:warn:2026-01-01T00:00:00Z"]).toBeUndefined();
+		expect(entries.try_cloud?.never).toBe(true);
+	});
 });

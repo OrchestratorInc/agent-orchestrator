@@ -79,6 +79,20 @@ export function openMoveFlow(queryClient: QueryClient, ids: readonly string[], s
 	return sessions.length;
 }
 
+/**
+ * Opens the browser sign-in for a suggestion's Accept. A sign-in that could not
+ * start ends the wait at once, so Accept is offered again; one that started
+ * ends with its session, or with the host's timeout (CloudSuggestionsHost).
+ */
+export function startSignIn(key: string, startedAt: number): void {
+	void Promise.resolve()
+		.then(() => aoBridge.cloud.signIn())
+		.catch(() => {
+			const current = useCloudSuggestionsStore.getState().signingIn;
+			if (current?.key === key && current.startedAt === startedAt) useCloudSuggestionsStore.getState().setSigningIn(undefined);
+		});
+}
+
 export interface SuggestionActions {
 	/** Signs in first when needed, then opens the move flow. */
 	accept(): void;
@@ -110,9 +124,11 @@ export function useSuggestionActions(suggestion: CloudSuggestion | null, surface
 		if (!suggestion) return;
 		const store = useCloudSuggestionsStore.getState();
 		if (needsSignIn(store.signals)) {
-			store.setSigningIn({ key: instanceKey(suggestion), surface, startedAt: Date.now(), sessionIds: [...suggestion.targetSessionIds], suggestion });
+			const startedAt = Date.now();
+			const key = instanceKey(suggestion);
+			store.setSigningIn({ key, surface, startedAt, sessionIds: [...suggestion.targetSessionIds], suggestion });
 			noteSignInSource("cloud_suggestion");
-			void aoBridge.cloud.signIn();
+			startSignIn(key, startedAt);
 			return;
 		}
 		openMoveFlow(queryClient, suggestion.targetSessionIds, surface, suggestion);

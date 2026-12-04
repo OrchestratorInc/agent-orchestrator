@@ -29,6 +29,20 @@ export interface NudgeEntry {
 	never?: boolean;
 	/** Times dismissed. */
 	dismissals?: number;
+	/** When it was last dismissed. */
+	dismissedAt?: number;
+}
+
+/**
+ * A dismissal for good of a nudge whose id is one instance (a near-limit
+ * warning names its window) is forgotten after this long, so the record does
+ * not grow by one entry per window: by then that window is long gone.
+ */
+const PRUNE_INSTANCE_NEVER_AFTER_MS = 60 * DAY_MS;
+
+/** Ids that name one instance of their nudge, which ends by itself. */
+function instanceId(id: string): boolean {
+	return id.startsWith("near_limit:");
 }
 
 interface LedgerData {
@@ -61,14 +75,16 @@ function load(now = Date.now()): LedgerData {
 		const entries: Record<string, NudgeEntry> = {};
 		for (const [id, entry] of Object.entries(parsed.entries ?? {})) {
 			if (!entry || typeof entry !== "object") continue;
-			const touched = Math.max(entry.shownAt ?? 0, entry.snoozedUntil ?? 0);
+			const touched = Math.max(entry.shownAt ?? 0, entry.snoozedUntil ?? 0, entry.dismissedAt ?? 0);
 			if (!entry.never && touched > 0 && now - touched > PRUNE_AFTER_MS) continue;
+			if (entry.never && instanceId(id) && touched > 0 && now - touched > PRUNE_INSTANCE_NEVER_AFTER_MS) continue;
 			entries[id] = {
 				shows: typeof entry.shows === "number" && entry.shows >= 0 ? entry.shows : 0,
 				...(typeof entry.shownAt === "number" ? { shownAt: entry.shownAt } : {}),
 				...(typeof entry.snoozedUntil === "number" ? { snoozedUntil: entry.snoozedUntil } : {}),
 				...(entry.never === true ? { never: true } : {}),
 				...(typeof entry.dismissals === "number" ? { dismissals: entry.dismissals } : {}),
+				...(typeof entry.dismissedAt === "number" ? { dismissedAt: entry.dismissedAt } : {}),
 			};
 		}
 		return { tipsEnabled: parsed.tipsEnabled !== false, entries };
@@ -85,36 +101,52 @@ function save(data: LedgerData): void {
 	}
 }
 
-export const useNudgeLedger = create<LedgerState>((set, get) => ({
+// Every change starts from what storage holds now, so another window's
+// dismissal or switch is never written over with this window's older copy.
+export const useNudgeLedger = create<LedgerState>((set) => ({
 	...load(),
 	markShown(id, now = Date.now()) {
-		const entry = get().entries[id] ?? { shows: 0 };
-		if (entry.shownAt !== undefined && now - entry.shownAt < SHOWING_MS) return false;
-		const entries = { ...get().entries, [id]: { ...entry, shows: entry.shows + 1, shownAt: now } };
-		set({ entries });
-		save({ tipsEnabled: get().tipsEnabled, entries });
+		const current = load(now);
+		const entry = current.entries[id] ?? { shows: 0 };
+		if (entry.shownAt !== undefined && now - entry.shownAt < SHOWING_MS) {
+			set(current);
+			return false;
+		}
+		const entries = { ...current.entries, [id]: { ...entry, shows: entry.shows + 1, shownAt: now } };
+		set({ tipsEnabled: current.tipsEnabled, entries });
+		save({ tipsEnabled: current.tipsEnabled, entries });
 		return true;
 	},
 	dismiss(id, options = {}, now = Date.now()) {
-		const entry = get().entries[id] ?? { shows: 0 };
+		const current = load(now);
+		const entry = current.entries[id] ?? { shows: 0 };
 		const dismissals = (entry.dismissals ?? 0) + 1;
 		const never = options.snoozeDays === undefined || (options.neverAfter !== undefined && dismissals >= options.neverAfter);
 		const next: NudgeEntry = {
 			...entry,
 			dismissals,
+			dismissedAt: now,
 			// A dismissal ends the showing: the next one starts after the snooze.
 			shownAt: undefined,
 			...(never ? { never: true } : { snoozedUntil: now + (options.snoozeDays ?? 0) * DAY_MS }),
 		};
-		const entries = { ...get().entries, [id]: next };
-		set({ entries });
-		save({ tipsEnabled: get().tipsEnabled, entries });
+		const entries = { ...current.entries, [id]: next };
+		set({ tipsEnabled: current.tipsEnabled, entries });
+		save({ tipsEnabled: current.tipsEnabled, entries });
 	},
 	setTipsEnabled(enabled) {
-		set({ tipsEnabled: enabled });
-		save({ tipsEnabled: enabled, entries: get().entries });
+		const current = load();
+		set({ tipsEnabled: enabled, entries: current.entries });
+		save({ tipsEnabled: enabled, entries: current.entries });
 	},
 }));
+
+// Another window's change shows here at once.
+if (typeof window !== "undefined") {
+	window.addEventListener("storage", (event) => {
+		if (event.key === STORAGE_KEY || event.key === null) useNudgeLedger.setState({ ...load() });
+	});
+}
 
 /**
  * Whether id may show now: not dismissed for good or snoozed, and either in

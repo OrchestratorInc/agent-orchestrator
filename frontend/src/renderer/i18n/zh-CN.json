@@ -6443,5 +6443,6 @@
 	"move.addRepository": "添加仓库",
 	"move.githubWaiting": "请在浏览器中完成，然后回到这里。",
 	"move.githubCheckAgain": "重新检查",
-	"move.waitingForAccess": "等待上一步完成"
+	"move.waitingForAccess": "等待上一步完成",
+	"move.orgUnavailable": "Orchestrator Cloud 没有响应。请稍后再试。"
 }

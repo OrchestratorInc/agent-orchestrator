@@ -106,6 +106,18 @@ describe("in-app nudges", () => {
 			expect(screen.queryByTestId("nudge-composer-band")).toBeNull();
 		});
 
+		it("without a reset time, a dismissal holds for the window's length, not for good", async () => {
+			const noReset = billing({}, { window: 270 });
+			delete noReset.usage!.windowResetsAt;
+			mocks.client.getBilling.mockResolvedValue(noReset);
+			renderWith(<CloudChatNudge shared={false} />);
+			fireEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
+			const [entry] = Object.values(useNudgeLedger.getState().entries);
+			expect(entry?.never).toBeUndefined();
+			expect((entry?.snoozedUntil ?? 0) - Date.now()).toBeGreaterThan(5.9 * HOUR);
+			expect((entry?.snoozedUntil ?? 0) - Date.now()).toBeLessThanOrEqual(6 * HOUR);
+		});
+
 		it("urges at 90% with minutes left and Upgrade plan for an admin", async () => {
 			mocks.client.getBilling.mockResolvedValue(billing({}, { window: 330 }));
 			renderWith(<CloudChatNudge shared={false} />);

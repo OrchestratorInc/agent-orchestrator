@@ -6866,5 +6866,6 @@
 	"move.addRepository": "Добавить репозиторий",
 	"move.githubWaiting": "Завершите в браузере и вернитесь сюда.",
 	"move.githubCheckAgain": "Проверить снова",
-	"move.waitingForAccess": "Ожидает шага выше"
+	"move.waitingForAccess": "Ожидает шага выше",
+	"move.orgUnavailable": "Orchestrator Cloud не ответил. Попробуйте ещё раз чуть позже."
 }

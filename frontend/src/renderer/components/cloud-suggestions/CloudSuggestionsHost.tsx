@@ -38,7 +38,13 @@ const REQUEST_IDLE_POLL_MS = 30_000;
 /** A move started from a suggestion counts as accepted once its sessions show as moved within this window. */
 const PENDING_MOVE_TTL_MS = 10 * 60_000;
 /** Sign-in started from a suggestion continues into the move within this window. */
-const SIGN_IN_TTL_MS = 10 * 60_000;
+const SIGN_IN_TTL_MS = 5 * 60_000;
+/**
+ * Back in the app without a session this long after it regained focus, the
+ * browser sign-in was left: Accept is offered again. Long enough for a sign-in
+ * that just finished (its deep link focuses the app) to deliver its session.
+ */
+const SIGN_IN_ABANDONED_AFTER_FOCUS_MS = 8_000;
 
 /**
  * Gates that refuse an agent's request for good (until something the user
@@ -260,6 +266,32 @@ export function CloudSuggestionsHost() {
 
 	// A suggestion accepted while signed out continues into the move once sign-in lands.
 	const signingIn = useCloudSuggestionsStore((state) => state.signingIn);
+	const signedInRef = useRef(signedIn);
+	signedInRef.current = signedIn;
+	// A sign-in nobody finishes must not hold Accept: it ends when its window
+	// runs out, and when the person comes back to the app and no session
+	// follows.
+	useEffect(() => {
+		if (!signingIn || signedIn) return;
+		const clear = () => {
+			const current = useCloudSuggestionsStore.getState().signingIn;
+			if (current?.key === signingIn.key && current.startedAt === signingIn.startedAt && !signedInRef.current) {
+				useCloudSuggestionsStore.getState().setSigningIn(undefined);
+			}
+		};
+		const expiry = window.setTimeout(clear, Math.max(0, signingIn.startedAt + SIGN_IN_TTL_MS - Date.now()));
+		let afterFocus: number | undefined;
+		const onFocus = () => {
+			window.clearTimeout(afterFocus);
+			afterFocus = window.setTimeout(clear, SIGN_IN_ABANDONED_AFTER_FOCUS_MS);
+		};
+		window.addEventListener("focus", onFocus);
+		return () => {
+			window.clearTimeout(expiry);
+			window.clearTimeout(afterFocus);
+			window.removeEventListener("focus", onFocus);
+		};
+	}, [signedIn, signingIn]);
 	useEffect(() => {
 		if (!signingIn) return;
 		if (Date.now() - signingIn.startedAt > SIGN_IN_TTL_MS) {

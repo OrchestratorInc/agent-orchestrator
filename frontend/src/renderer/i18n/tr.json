@@ -6441,5 +6441,6 @@
 	"move.addRepository": "Depo ekle",
 	"move.githubWaiting": "Tarayıcıda tamamlayın, ardından buraya dönün.",
 	"move.githubCheckAgain": "Yeniden denetle",
-	"move.waitingForAccess": "Yukarıdaki adım bekleniyor"
+	"move.waitingForAccess": "Yukarıdaki adım bekleniyor",
+	"move.orgUnavailable": "Orchestrator Cloud yanıt vermedi. Birazdan yeniden deneyin."
 }

@@ -6441,5 +6441,6 @@
 	"move.addRepository": "Add repository",
 	"move.githubWaiting": "Finish in your browser, then come back here.",
 	"move.githubCheckAgain": "Check again",
-	"move.waitingForAccess": "Waiting on the step above"
+	"move.waitingForAccess": "Waiting on the step above",
+	"move.orgUnavailable": "Orchestrator Cloud didn't answer. Try again in a moment."
 }
