@@ -3044,7 +3044,7 @@ const SessionRow = memo(function SessionRow({
 						<Pressable
 							aria-current={active ? "page" : undefined}
 							data-testid={session.hostId ? "remote-session-row" : undefined}
-							data-ph-capture-attribute-ao_action={session.kind === "orchestrator" ? "open_orchestrator" : "open_worker_session"}
+							data-ph-capture-attribute-ao_action={isOrchestratorSession(session) ? "open_orchestrator" : "open_worker_session"}
 							aria-keyshortcuts="F2"
 							data-telemetry-id="sidebar.session_row"
 							aria-label={t("shell.openSession", { title: [session.title, hostLabel, cloud ? t("shell.cloudProjectBadge") : undefined].filter(Boolean).join(" · ") })}
