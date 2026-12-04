@@ -62,7 +62,6 @@ func newGateFixture(t *testing.T) *gateFixture {
 	r.Post("/api/v1/orchestrators", ok)
 	r.Post("/api/v1/sessions/{sessionId}/fork", ok)
 	r.Get("/api/v1/projects/{id}", ok)
-	r.Get("/api/v1/projects/{projectId}/cues", ok)
 	r.Get("/api/v1/sessions/{sessionId}", ok)
 	r.Delete("/api/v1/sessions/{sessionId}", ok)
 	r.Post("/api/v1/sessions/{sessionId}/send", ok)
@@ -170,8 +169,8 @@ func TestGateHoldsATokenToItsGrant(t *testing.T) {
 		"limited: other spelling of key":         {gateCall{method: http.MethodPost, path: "/api/v1/sessions", body: `{"PROJECTID":"api"}`, token: operateAPI}, 400, "GRANT_TARGET_UNREADABLE", ""},
 		"limited: first of two values":           {gateCall{method: http.MethodPost, path: "/api/v1/sessions", body: spawn("api") + spawn("web"), token: operateAPI}, 200, "", ""},
 		"limited: first value elsewhere":         {gateCall{method: http.MethodPost, path: "/api/v1/sessions", body: spawn("web") + spawn("api"), token: operateAPI}, 403, "GRANT_REFUSED", access.ReasonProject},
-		"limited: cues of its project":           {gateCall{method: http.MethodGet, path: "/api/v1/projects/api/cues", token: operateAPI}, 200, "", ""},
-		"limited: escaped slash in an id":        {gateCall{method: http.MethodGet, path: "/api/v1/projects/api%2Fcues", token: operateAPI}, 403, "GRANT_REFUSED", access.ReasonProject},
+		"limited: its own project":               {gateCall{method: http.MethodGet, path: "/api/v1/projects/api", token: operateAPI}, 200, "", ""},
+		"limited: escaped slash in an id":        {gateCall{method: http.MethodGet, path: "/api/v1/projects/api%2Fconfig", token: operateAPI}, 403, "GRANT_REFUSED", access.ReasonProject},
 		"limited: an id that only looks escaped": {gateCall{method: http.MethodGet, path: "/api/v1/projects/%2541", token: operateA}, 403, "GRANT_REFUSED", access.ReasonProject},
 		"limited: a body that is not JSON":       {gateCall{method: http.MethodPost, path: "/api/v1/sessions", body: `{"projectId":"api"`, token: operateAPI}, 400, "GRANT_TARGET_UNREADABLE", ""},
 		"a lower-case scheme is still the token": {gateCall{method: http.MethodDelete, path: "/api/v1/projects/api", authorization: "bearer " + read}, 403, "GRANT_REFUSED", access.ReasonLevel},

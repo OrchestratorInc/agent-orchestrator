@@ -710,30 +710,21 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersShellTerminalEnvelope":                 "ShellTerminalEnvelope",
 	"ControllersOpenCodexAccountLoginTerminalResponse": "OpenCodexAccountLoginTerminalResponse",
 	"ControllersCodexAccountLoginTerminalResponse":     "CodexAccountLoginTerminalResponse",
-	// httpd/controllers — project cue wire envelopes
-	"ControllersCueIDParam":                 "CueIDParam",
-	"ControllersCueProjectIDParam":          "CueProjectIDParam",
-	"ControllersCueDefinitionRequest":       "CueDefinitionRequest",
-	"ControllersCueResponse":                "CueResponse",
-	"ControllersListCuesResponse":           "ListCuesResponse",
-	"ControllersInvokeCueRequest":           "InvokeCueRequest",
-	"ControllersInvokeCueResponse":          "InvokeCueResponse",
-	"ControllersCueEnvelope":                "CueEnvelope",
-	"ControllersAccessGrantResponse":        "AccessGrantResponse",
-	"ControllersWhoamiResponse":             "WhoamiResponse",
-	"ControllersAccessActionResponse":       "AccessActionResponse",
-	"ControllersListAccessActionsResponse":  "ListAccessActionsResponse",
-	"ControllersAccessActionDetailResponse": "AccessActionDetailResponse",
-	"ControllersAccessActionEnvelope":       "AccessActionEnvelope",
-	"ControllersAccessActionIDParam":        "AccessActionIDParam",
-	"ControllersAccessCheckRequest":         "AccessCheckRequest",
-	"ControllersAccessCheckTarget":          "AccessCheckTarget",
-	"ControllersAccessCheckResponse":        "AccessCheckResponse",
-	"ControllersAccessTokenResponse":        "AccessTokenResponse",
-	"ControllersListAccessTokensResponse":   "ListAccessTokensResponse",
-	"ControllersCreateAccessTokenRequest":   "CreateAccessTokenRequest",
-	"ControllersCreateAccessTokenResponse":  "CreateAccessTokenResponse",
-	"ControllersAccessTokenIDParam":         "AccessTokenIDParam",
+	"ControllersAccessGrantResponse":                   "AccessGrantResponse",
+	"ControllersWhoamiResponse":                        "WhoamiResponse",
+	"ControllersAccessActionResponse":                  "AccessActionResponse",
+	"ControllersListAccessActionsResponse":             "ListAccessActionsResponse",
+	"ControllersAccessActionDetailResponse":            "AccessActionDetailResponse",
+	"ControllersAccessActionEnvelope":                  "AccessActionEnvelope",
+	"ControllersAccessActionIDParam":                   "AccessActionIDParam",
+	"ControllersAccessCheckRequest":                    "AccessCheckRequest",
+	"ControllersAccessCheckTarget":                     "AccessCheckTarget",
+	"ControllersAccessCheckResponse":                   "AccessCheckResponse",
+	"ControllersAccessTokenResponse":                   "AccessTokenResponse",
+	"ControllersListAccessTokensResponse":              "ListAccessTokensResponse",
+	"ControllersCreateAccessTokenRequest":              "CreateAccessTokenRequest",
+	"ControllersCreateAccessTokenResponse":             "CreateAccessTokenResponse",
+	"ControllersAccessTokenIDParam":                    "AccessTokenIDParam",
 	// httpd/controllers — connector wire envelopes
 	"ControllersConnectorIDParam":                      "ConnectorIDParam",
 	"ControllersConnectorRequest":                      "ConnectorRequest",
@@ -1016,7 +1007,6 @@ func operations() []operation {
 	ops = append(ops, deviceOperations()...)
 	ops = append(ops, paneOperations()...)
 	ops = append(ops, shellTerminalOperations()...)
-	ops = append(ops, cueOperations()...)
 	ops = append(ops, botOperations()...)
 	ops = append(ops, botFolderOperations()...)
 	ops = append(ops, connectorOperations()...)
@@ -2787,94 +2777,6 @@ func shellTerminalOperations() []operation {
 				{http.StatusNoContent, nil},
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusNotFound, envelope.APIError{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-	}
-}
-
-// cueOperations declares the project cue surface: reusable quick actions a
-// user defines per project and invokes through an agent session or normal shell terminal.
-func cueOperations() []operation {
-	return []operation{
-		{
-			method: http.MethodGet, path: "/api/v1/projects/{projectId}/cues", id: "listProjectCues", tag: "cues",
-			summary:    "List a project's cues in name order",
-			pathParams: []any{controllers.CueProjectIDParam{}},
-			resps: []respUnit{
-				{http.StatusOK, controllers.ListCuesResponse{}},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodPost, path: "/api/v1/projects/{projectId}/cues", id: "createCue", tag: "cues",
-			summary:    "Create a cue for a project",
-			pathParams: []any{controllers.CueProjectIDParam{}},
-			reqBody:    controllers.CueDefinitionRequest{},
-			resps: []respUnit{
-				{http.StatusCreated, controllers.CueEnvelope{}},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusRequestEntityTooLarge, envelope.APIError{}},
-				{http.StatusNotFound, envelope.APIError{}},
-				{http.StatusConflict, envelope.APIError{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodGet, path: "/api/v1/cues/{cueId}", id: "getCue", tag: "cues",
-			summary:    "Get a cue",
-			pathParams: []any{controllers.CueIDParam{}},
-			resps: []respUnit{
-				{http.StatusOK, controllers.CueEnvelope{}},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusNotFound, envelope.APIError{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodPatch, path: "/api/v1/cues/{cueId}", id: "updateCue", tag: "cues",
-			summary:    "Replace a cue's definition",
-			pathParams: []any{controllers.CueIDParam{}},
-			reqBody:    controllers.CueDefinitionRequest{},
-			resps: []respUnit{
-				{http.StatusOK, controllers.CueEnvelope{}},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusRequestEntityTooLarge, envelope.APIError{}},
-				{http.StatusNotFound, envelope.APIError{}},
-				{http.StatusConflict, envelope.APIError{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodDelete, path: "/api/v1/cues/{cueId}", id: "deleteCue", tag: "cues",
-			summary:    "Delete a cue",
-			pathParams: []any{controllers.CueIDParam{}},
-			resps: []respUnit{
-				{http.StatusNoContent, nil},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusNotFound, envelope.APIError{}},
-				{http.StatusInternalServerError, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
-		{
-			method: http.MethodPost, path: "/api/v1/cues/{cueId}/invoke", id: "invokeCue", tag: "cues",
-			summary:    "Dispatch an agent cue to a session or send a command cue to a scoped shell terminal",
-			pathParams: []any{controllers.CueIDParam{}},
-			reqBody:    controllers.InvokeCueRequest{}, optionalReqBody: true,
-			resps: []respUnit{
-				{http.StatusOK, controllers.InvokeCueResponse{}},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusForbidden, envelope.APIError{}},
-				{http.StatusRequestEntityTooLarge, envelope.APIError{}},
-				{http.StatusNotFound, envelope.APIError{}},
-				{http.StatusConflict, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
