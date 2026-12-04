@@ -10,7 +10,8 @@ import { useSuggestionCopy } from "./useSuggestionCopy";
  * (long_task_low_battery), in Chat and in the terminal. An orchestrator in
  * the terminal has no chat to draw its plan card in, so its worker plan
  * (plan_workers_strain, agent_requested) shows here instead, with the card's
- * words and buttons; telemetry tells the two apart by surface.
+ * words and its two main buttons (a banner over the terminal keeps to Run on
+ * this Mac and Run in cloud); telemetry tells the two apart by surface.
  */
 export function CloudSuggestionSessionBanner({ sessionId, terminal = false }: { sessionId: string; terminal?: boolean }) {
 	const own = useCloudSuggestion("session_banner", sessionId);
@@ -24,7 +25,7 @@ function SessionBanner({ suggestion }: { suggestion: CloudSuggestion }) {
 	const { t } = useTranslation();
 	useMarkShown(suggestion, "session_banner");
 	const copy = useSuggestionCopy(suggestion);
-	const { accept, dismiss, snooze, signingIn } = useSuggestionActions(suggestion, "session_banner");
+	const { accept, dismiss, signingIn } = useSuggestionActions(suggestion, "session_banner");
 	const plan = suggestion.surface === "orchestrator_chat";
 	return (
 		// Docked under the top bar like the approval dock: same surface, edge and entry.
@@ -54,10 +55,6 @@ function SessionBanner({ suggestion }: { suggestion: CloudSuggestion }) {
 							<Loader2 className="size-icon-xs animate-spin" aria-hidden="true" />
 							{t("cloudSuggest.signingIn")}
 						</span>
-					) : plan && copy.snooze ? (
-						<Button type="button" variant="quiet" size="sm" onClick={snooze} data-testid="cloud-suggestion-snooze">
-							{copy.snooze}
-						</Button>
 					) : null}
 					<Button type="button" variant={plan ? "secondary" : "quiet"} size="sm" onClick={dismiss} data-testid="cloud-suggestion-dismiss">
 						{copy.dismiss}

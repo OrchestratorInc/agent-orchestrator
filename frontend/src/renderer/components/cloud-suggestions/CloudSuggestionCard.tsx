@@ -20,7 +20,7 @@ function SuggestionCard({ suggestion }: { suggestion: CloudSuggestion }) {
 	const { t } = useTranslation();
 	useMarkShown(suggestion, "orchestrator_chat");
 	const copy = useSuggestionCopy(suggestion);
-	const { accept, dismiss, snooze, signingIn } = useSuggestionActions(suggestion, "orchestrator_chat");
+	const { accept, dismiss, signingIn } = useSuggestionActions(suggestion, "orchestrator_chat");
 	return (
 		<section
 			aria-label={t("cloudSuggest.region")}
@@ -41,11 +41,6 @@ function SuggestionCard({ suggestion }: { suggestion: CloudSuggestion }) {
 						<Loader2 className="size-icon-xs animate-spin" aria-hidden="true" />
 						{t("cloudSuggest.signingIn")}
 					</span>
-				) : copy.snooze ? (
-					// Pulled out by its own padding so its label lines up with the text above.
-					<Button type="button" variant="quiet" size="sm" className="-ms-2.5" onClick={snooze} data-testid="cloud-suggestion-snooze">
-						{copy.snooze}
-					</Button>
 				) : null}
 				<span className="flex-1" />
 				<Button type="button" variant="secondary" size="sm" onClick={dismiss} data-testid="cloud-suggestion-dismiss">

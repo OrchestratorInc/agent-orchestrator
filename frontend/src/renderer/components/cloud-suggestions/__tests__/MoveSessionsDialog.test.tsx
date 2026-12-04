@@ -95,7 +95,7 @@ describe("moving several sessions", () => {
 		expect(screen.getByText("No uncommitted files · Working. Moving stops it first.")).toBeInTheDocument();
 		expect(screen.getByText("branch-w3")).toBeInTheDocument();
 		expect(screen.getByText(/with its uncommitted files as one commit/)).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Move 3 to Orchestrator Cloud" })).toBeEnabled();
+		expect(screen.getByRole("button", { name: "Move to Orchestrator Cloud" })).toBeEnabled();
 	});
 
 	it("warns about untracked and secret files the way the single move does", () => {
@@ -109,7 +109,7 @@ describe("moving several sessions", () => {
 	it("moves them one after another, closes, and records the suggestion accepted", async () => {
 		renderWithApp(<MoveSessionsDialog />, sessions);
 		open();
-		await userEvent.click(screen.getByRole("button", { name: "Move 3 to Orchestrator Cloud" }));
+		await userEvent.click(screen.getByRole("button", { name: "Move to Orchestrator Cloud" }));
 		await waitFor(() => expect(screen.queryByTestId("move-sessions-dialog")).not.toBeInTheDocument());
 		expect(started).toEqual(["w1", "w2", "w3"]);
 		expect(capture).toHaveBeenCalledWith("ao.renderer.cloud_suggestion_accepted", expect.objectContaining({ rule: "plan_workers_strain", result: "moved" }));
@@ -121,7 +121,7 @@ describe("moving several sessions", () => {
 		for (const id of ["w1", "w2", "w3"]) scripts.set(id, { outcome: "moved", newProject: true });
 		renderWithApp(<MoveSessionsDialog />, sessions);
 		open();
-		await userEvent.click(screen.getByRole("button", { name: "Move 3 to Orchestrator Cloud" }));
+		await userEvent.click(screen.getByRole("button", { name: "Move to Orchestrator Cloud" }));
 		await waitFor(() => expect(screen.queryByTestId("move-sessions-dialog")).not.toBeInTheDocument());
 		expect(started).toEqual(["w1", "w2", "w3"]);
 		expect(startedInto).toEqual(["", "created-by-w1", "created-by-w1"]);
@@ -133,17 +133,16 @@ describe("moving several sessions", () => {
 		scripts.set("w3", { outcome: "moved", newProject: true });
 		renderWithApp(<MoveSessionsDialog />, sessions);
 		open();
-		await userEvent.click(screen.getByRole("button", { name: "Move 3 to Orchestrator Cloud" }));
+		await userEvent.click(screen.getByRole("button", { name: "Move to Orchestrator Cloud" }));
 		await screen.findByText(/2 of 3 moved/);
 		expect(startedInto).toEqual(["", "created-by-w1", "created-by-w1"]);
 	});
 
-	it("names no count while nothing can move", () => {
+	it("disables the move while nothing can move", () => {
 		for (const id of ["w1", "w2", "w3"]) scripts.set(id, { unavailable: "Claude Code isn't connected in Orchestrator Cloud.", outcome: "moved" });
 		renderWithApp(<MoveSessionsDialog />, sessions);
 		open();
 		expect(screen.getByRole("button", { name: "Move to Orchestrator Cloud" })).toBeDisabled();
-		expect(screen.queryByRole("button", { name: /Move 0/ })).not.toBeInTheDocument();
 	});
 
 	it("skips a session that cannot move and says why", () => {
@@ -151,14 +150,14 @@ describe("moving several sessions", () => {
 		renderWithApp(<MoveSessionsDialog />, sessions);
 		open();
 		expect(screen.getByText("w3 is on the default branch")).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Move 2 to Orchestrator Cloud" })).toBeEnabled();
+		expect(screen.getByRole("button", { name: "Move to Orchestrator Cloud" })).toBeEnabled();
 	});
 
 	it("shows a failed move's error, keeps the dialog, and offers to try again", async () => {
 		scripts.set("w2", { outcome: "failed" });
 		renderWithApp(<MoveSessionsDialog />, sessions);
 		open();
-		await userEvent.click(screen.getByRole("button", { name: "Move 3 to Orchestrator Cloud" }));
+		await userEvent.click(screen.getByRole("button", { name: "Move to Orchestrator Cloud" }));
 		await screen.findByText("2 of 3 moved. The others stay on this computer; each row says why.");
 		expect(screen.getAllByRole("alert").some((node) => node.textContent?.includes("push refused"))).toBe(true);
 		expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
@@ -175,7 +174,7 @@ describe("moving several sessions", () => {
 		for (const id of ["w1", "w2", "w3"]) scripts.set(id, { outcome: "failed" });
 		renderWithApp(<MoveSessionsDialog />, sessions);
 		open();
-		await userEvent.click(screen.getByRole("button", { name: "Move 3 to Orchestrator Cloud" }));
+		await userEvent.click(screen.getByRole("button", { name: "Move to Orchestrator Cloud" }));
 		await screen.findByText(/0 of 3 moved/);
 		expect(capture).not.toHaveBeenCalledWith("ao.renderer.cloud_suggestion_accepted", expect.anything());
 		expect(Object.keys(useCloudSuggestionsStore.getState().history.open)).toHaveLength(1);

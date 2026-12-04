@@ -159,14 +159,8 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 								{finished ? t("cloudSuggest.batch.close") : t("confirm.cancel")}
 							</Button>
 							<Button type="button" variant="primary" onClick={() => void start()} disabled={running || checking || ready.length === 0} data-testid="move-sessions-submit">
-								{running
-									? t("move.moving")
-									: failedCount > 0
-										? t("move.retry")
-										: ready.length > 0
-											? t("cloudSuggest.batch.submit", { count: ready.length })
-											: // Nothing can move (yet): no count, as the single-session dialog's disabled button.
-												t("move.submit")}
+								{/* The title says how many; the button says what it does, as the single move does. */}
+								{running ? t("move.moving") : failedCount > 0 ? t("move.retry") : t("move.submit")}
 							</Button>
 						</>
 					)}

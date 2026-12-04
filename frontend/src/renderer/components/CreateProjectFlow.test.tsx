@@ -2184,7 +2184,7 @@ describe("CreateProjectFlow project import validation", () => {
 		expect(tile).toHaveAttribute("data-cloud-tile-variant", "benefit");
 		// Signed out, with the public free-hour read unreachable: the plan cloud starts on; never Pro.
 		expect(tile).toHaveAccessibleName("Orchestrator Cloud, Starter");
-		expect(tile).toHaveTextContent("Keeps working when your laptop sleeps");
+		expect(tile).toHaveTextContent("Run agents in sandboxes");
 		expect(within(tile).getByTestId("cloud-offer-badge")).toHaveTextContent("Starter");
 		await waitFor(() => expect(placementEvents.shown).toHaveBeenCalledWith({ variant: "benefit", badge: "starter", signedIn: false }));
 

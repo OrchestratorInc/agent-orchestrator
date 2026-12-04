@@ -23,7 +23,7 @@ export interface CloudSuggestionsConfig {
 	batteryLowPct: number;
 	/** Offer cloud next to the lid-closed setting. */
 	lidClosed: boolean;
-	/** How long "Don't suggest" or "Not now" keeps every suggestion quiet. */
+	/** How long the session list banner's "Not now" keeps every suggestion quiet. */
 	snoozeDays: number;
 	/** The most suggestions one session sees. */
 	maxPerSession: number;

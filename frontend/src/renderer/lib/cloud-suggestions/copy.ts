@@ -18,7 +18,7 @@ export interface SuggestionCopy {
 	accept: string;
 	/** "Run on this Mac" (this computer off macOS) or "Not now"; empty where the surface has no dismiss. */
 	dismiss: string;
-	/** "Don't suggest for N days"; empty where the surface has no snooze or snoozing is off. */
+	/** "Not now" on the session list banner, which quiets every suggestion for snoozeDays; empty elsewhere or when snoozing is off. */
 	snooze: string;
 }
 
@@ -65,7 +65,6 @@ export function suggestionCopy(
 	const { t, snoozeDays, mac } = options;
 	const count = suggestion.workers ?? suggestion.targetSessionIds.length;
 	const price = priceLine(options.entitlement, t);
-	const snooze = snoozeDays > 0 ? t("cloudSuggest.snooze", { count: snoozeDays }) : "";
 	switch (suggestion.ruleId) {
 		case LONG_TASK_LOW_BATTERY:
 			return {
@@ -83,7 +82,7 @@ export function suggestionCopy(
 					: t("cloudSuggest.parallel.title.other", { count: suggestion.reason.runningSessions ?? count }),
 				reason: t("cloudSuggest.parallel.reason", { count }),
 				price,
-				accept: t("cloudSuggest.moveN", { count }),
+				accept: t("cloudSuggest.move"),
 				// The banner's Not now quiets every suggestion for snoozeDays.
 				dismiss: "",
 				snooze: snoozeDays > 0 ? t("cloudSuggest.notNow") : "",
@@ -107,9 +106,11 @@ export function suggestionCopy(
 				title: single ? t("cloudSuggest.plan.titleOne") : t("cloudSuggest.plan.title", { count }),
 				reason: lead ? `${lead} ${benefit}` : benefit,
 				price,
-				accept: single ? t("cloudSuggest.continueInCloud") : t("cloudSuggest.plan.accept", { count }),
+				// The title already says how many.
+				accept: single ? t("cloudSuggest.continueInCloud") : t("cloudSuggest.plan.accept"),
 				dismiss: mac ? t("cloudSuggest.plan.dismiss.mac") : t("cloudSuggest.plan.dismiss.other"),
-				snooze,
+				// Two buttons, as in the terminal banner; snoozing stays with Not now and the settings switch.
+				snooze: "",
 			};
 		}
 	}

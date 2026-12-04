@@ -46,12 +46,11 @@ describe("suggestionCopy", () => {
 			title: "Run these 6 workers in Orchestrator Cloud?",
 			reason: "This Mac is at 86% memory and on battery. In the cloud they keep working when you close the lid.",
 			price: "",
-			accept: "Run 6 in cloud",
+			accept: "Run in cloud",
 			dismiss: "Run on this Mac",
-			snooze: "Don't suggest for 7 days",
+			snooze: "",
 		});
 		expect(suggestionCopy(suggestion({ reason: { onBattery: true } }), base).reason).toBe("This Mac is on battery. In the cloud they keep working when you close the lid.");
-		expect(suggestionCopy(suggestion({ reason: { memoryUsedPct: 91 } }), { ...base, snoozeDays: 1 }).snooze).toBe("Don't suggest for 1 day");
 		expect(suggestionCopy(suggestion(), { ...base, snoozeDays: 0 }).snooze).toBe("");
 	});
 
@@ -72,7 +71,7 @@ describe("suggestionCopy", () => {
 		const copy = suggestionCopy(suggestion({ ruleId: "parallel_sessions", surface: "session_list", subjectSessionId: undefined, targetSessionIds: ["a", "b", "c"], workers: undefined, reason: { runningSessions: 6 } }), base);
 		expect(copy.title).toBe("6 agents running on this Mac");
 		expect(copy.reason).toBe("Move 3 to Orchestrator Cloud so they keep working when you close the lid.");
-		expect(copy.accept).toBe("Move 3");
+		expect(copy.accept).toBe("Move");
 		expect(copy.snooze).toBe("Not now");
 	});
 
