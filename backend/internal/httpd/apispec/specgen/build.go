@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -51,6 +52,7 @@ func Build() ([]byte, error) {
 	r.DefaultOptions = append(r.DefaultOptions,
 		func(rc *jsonschema.ReflectContext) { rc.EnvelopNullability = true },
 		jsonschema.InterceptProp(requiredFromJSONTag),
+		jsonschema.InterceptProp(itemLengthFromTags),
 		jsonschema.InterceptNullability(nonNullableSlices),
 		jsonschema.InterceptNullability(validNullableReferenceUnions),
 		// Clean component schema names (which become the generated TS type names):
@@ -970,6 +972,40 @@ func requiredFromJSONTag(p jsonschema.InterceptPropParams) error {
 		}
 	}
 	p.ParentSchema.Required = append(p.ParentSchema.Required, name)
+	return nil
+}
+
+// itemLengthFromTags publishes the length limits on each string of a []string
+// field from its itemMinLength and itemMaxLength tags. swaggest's own
+// minLength/maxLength tags describe the field itself, which for a slice is the
+// array, so they cannot say this.
+func itemLengthFromTags(p jsonschema.InterceptPropParams) error {
+	if !p.Processed || p.PropertySchema == nil {
+		return nil
+	}
+	minTag, maxTag := p.Field.Tag.Get("itemMinLength"), p.Field.Tag.Get("itemMaxLength")
+	if minTag == "" && maxTag == "" {
+		return nil
+	}
+	items := p.PropertySchema.Items
+	if items == nil || items.SchemaOrBool == nil || items.SchemaOrBool.TypeObject == nil {
+		return fmt.Errorf("%s: itemMinLength and itemMaxLength need a slice of strings", p.Name)
+	}
+	item := items.SchemaOrBool.TypeObject
+	if minTag != "" {
+		n, err := strconv.ParseInt(minTag, 10, 64)
+		if err != nil {
+			return fmt.Errorf("%s: itemMinLength: %w", p.Name, err)
+		}
+		item.WithMinLength(n)
+	}
+	if maxTag != "" {
+		n, err := strconv.ParseInt(maxTag, 10, 64)
+		if err != nil {
+			return fmt.Errorf("%s: itemMaxLength: %w", p.Name, err)
+		}
+		item.WithMaxLength(n)
+	}
 	return nil
 }
 

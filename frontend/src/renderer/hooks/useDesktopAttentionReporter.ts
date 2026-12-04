@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { apiClient } from "../lib/api-client";
 import { aoBridge } from "../lib/bridge";
-import { startAttentionReporter, type AttentionTarget } from "../lib/desktop-attention-reporter";
+import { startAttentionReporter, withAttentionDeadline, type AttentionTarget } from "../lib/desktop-attention-reporter";
 import { baseUrlForHost, clientForHost, connectedHosts, subscribeConnectedHosts } from "../lib/host-clients";
 import type { HostId } from "../lib/hosts";
 
@@ -13,8 +13,8 @@ function targetFor(clientId: string, key: string, client: () => AttentionClient)
 	const params = { path: { clientId } };
 	return {
 		key,
-		report: async (body) => (await client().PUT(path, { params, body })).response.status,
-		forget: () => client().DELETE(path, { params }),
+		report: async (body) => (await withAttentionDeadline((signal) => client().PUT(path, { params, body, signal }))).response.status,
+		forget: () => withAttentionDeadline((signal) => client().DELETE(path, { params, signal })),
 	};
 }
 
