@@ -94,7 +94,6 @@ jobs:
           fi
           "$ao" --help >/dev/null
           "$ao" hosts --help >/dev/null
-      - uses: docker/setup-buildx-action@v3
       - name: Build and test the container image (not pushed)
         run: |
           set -euo pipefail
@@ -103,7 +102,10 @@ jobs:
           mkdir -p "$context/linux_amd64" "$context/linux_arm64"
           tar -xzf "dist/cli/ao_${version}_linux_x64.tar.gz" -C "$context/linux_amd64" ao
           tar -xzf "dist/cli/ao_${version}_linux_arm64.tar.gz" -C "$context/linux_arm64" ao
-          # Both platforms build; with no RUN steps neither needs emulation.
+          # A docker-container builder: the runner's engine alone cannot build
+          # a multi-platform image. Both platforms build; with no RUN steps
+          # neither needs emulation.
+          docker buildx create --name ao-cli --driver docker-container --use
           docker buildx build --platform linux/amd64,linux/arm64 \
             -f scripts/cli-release/Dockerfile --build-arg "VERSION=$version" "$context"
           docker buildx build --platform linux/amd64 --load -t ao-cli:check \
