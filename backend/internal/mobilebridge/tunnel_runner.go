@@ -245,18 +245,28 @@ func (t *TunnelRunner) runOnce(ctx context.Context) error {
 		go t.awaitFixedTunnel(runCtx, t.repair, func(n NamedTunnel) { next.Store(&n); upgraded.Store(true); stopRun() })
 	}
 
+	// lastErr is cloudflared's last ERR message: its own reason for exiting.
+	var lastErr string
 	scanner := bufio.NewScanner(stderr)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	for scanner.Scan() {
 		line := scanner.Text()
 		t.Runtime.Line(line)
 		logCloudflaredLine(t.logger(), line)
+		if msg, ok := cloudflaredError(line); ok {
+			lastErr = msg
+		}
 		if health != nil && health.feed(line, time.Now()) {
 			markUnserved("cloudflare kept refusing the fixed tunnel's connector")
 		}
 	}
 
 	waitErr := cmd.Wait()
+	// The ERR lines are logged at DEBUG, so the exit carries the last one: a
+	// bad token or an unreachable edge otherwise reads as "exit status 1".
+	if waitErr != nil && lastErr != "" {
+		waitErr = fmt.Errorf("%w: %s", waitErr, lastErr)
+	}
 	t.next = next.Load()
 	if t.next != nil && t.next.Repaired {
 		t.repair, t.repairedAt = false, time.Now()
@@ -385,6 +395,14 @@ func logCloudflaredLine(log *slog.Logger, line string) {
 		level = slog.LevelWarn
 	}
 	log.Log(context.Background(), level, "cloudflared", "line", line)
+}
+
+// cloudflaredError returns the message of one of cloudflared's ERR lines,
+// "<time> ERR <message>", and false for any other line.
+func cloudflaredError(line string) (string, bool) {
+	_, msg, ok := strings.Cut(line, " ERR ")
+	msg = strings.TrimSpace(msg)
+	return msg, ok && msg != ""
 }
 
 // feed records one output line and reports whether the edge has refused the

@@ -149,6 +149,31 @@ func TestLogCloudflaredLineKeepsRefusalReasonAtInfo(t *testing.T) {
 	}
 }
 
+// cloudflared's ERR lines are DEBUG records, so a connector that exits by
+// itself carries the last one in its error, which the WARN on restart and the
+// status's LastError show (#9621).
+func TestTunnelRunnerExitCarriesCloudflaredsLastError(t *testing.T) {
+	_, src := newFixedSource(t)
+	stderr := droppedLines + "\n2026-10-28T12:00:00Z ERR Provided Tunnel token is not valid."
+	r := namedRunner(t, exitingCloudflared(t, stderr), src)
+	err := r.runOnce(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "exit status 1: Provided Tunnel token is not valid.") {
+		t.Fatalf("runOnce = %v, want the exit status and cloudflared's last ERR message", err)
+	}
+}
+
+func TestCloudflaredError(t *testing.T) {
+	for line, want := range map[string]string{
+		`2026-12-04T10:00:00Z ERR failed to request quick Tunnel: dial tcp: lookup api.trycloudflare.com: no such host`: "failed to request quick Tunnel: dial tcp: lookup api.trycloudflare.com: no such host",
+		`2026-12-04T10:00:00Z INF Registered tunnel connection connIndex=0`:                                             "",
+		`2026-12-04T10:00:00Z ERR `: "",
+	} {
+		if got, ok := cloudflaredError(line); got != want || ok != (want != "") {
+			t.Errorf("cloudflaredError(%q) = %q, %v; want %q", line, got, ok, want)
+		}
+	}
+}
+
 // runUntilStopped runs one fixed connector and returns why the runner stopped it.
 func runUntilStopped(t *testing.T, stderr string, deadAfter time.Duration) (*TunnelRunner, *fakeAOCloud, error) {
 	t.Helper()
