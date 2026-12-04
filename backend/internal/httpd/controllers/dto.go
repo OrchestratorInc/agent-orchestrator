@@ -3247,17 +3247,6 @@ type ListConnectorsResponse struct {
 	Connectors []ConnectorResponse `json:"connectors"`
 }
 
-// ConnectorAvailabilityRequest turns connectors and the agent session tools on or off; the desktop app
-// sends its Developer mode.
-type ConnectorAvailabilityRequest struct {
-	Enabled *bool `json:"enabled"`
-}
-
-// ConnectorAvailabilityResponse is whether connectors and the agent session tools are on.
-type ConnectorAvailabilityResponse struct {
-	Enabled bool `json:"enabled"`
-}
-
 // ConnectorEnvelope is the { connector } response body for connector reads and changes.
 type ConnectorEnvelope struct {
 	Connector ConnectorResponse `json:"connector"`

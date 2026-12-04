@@ -749,8 +749,6 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersAccessTokenIDParam":         "AccessTokenIDParam",
 	// httpd/controllers — connector wire envelopes
 	"ControllersConnectorIDParam":                      "ConnectorIDParam",
-	"ControllersConnectorAvailabilityRequest":          "ConnectorAvailabilityRequest",
-	"ControllersConnectorAvailabilityResponse":         "ConnectorAvailabilityResponse",
 	"ControllersConnectorRequest":                      "ConnectorRequest",
 	"ControllersConnectorStatusDetail":                 "ConnectorStatusDetail",
 	"ControllersConnectorResponse":                     "ConnectorResponse",
@@ -2920,21 +2918,6 @@ func connectorOperations() []operation {
 	}
 	one := []any{controllers.ConnectorIDParam{}}
 	return []operation{
-		{
-			method: http.MethodGet, path: "/api/v1/connectors/availability", id: "getConnectorAvailability", tag: "connectors",
-			summary: "Report whether connectors and the agent session tools are on (the desktop app's Developer mode)",
-			resps:   []respUnit{{http.StatusOK, controllers.ConnectorAvailabilityResponse{}}, {http.StatusNotImplemented, envelope.APIError{}}},
-		},
-		{
-			method: http.MethodPut, path: "/api/v1/connectors/availability", id: "setConnectorAvailability", tag: "connectors",
-			summary: "Turn connectors and the agent session tools on or off; the desktop app sends its Developer mode, and they start off on every daemon boot",
-			reqBody: controllers.ConnectorAvailabilityRequest{},
-			resps: []respUnit{
-				{http.StatusOK, controllers.ConnectorAvailabilityResponse{}},
-				{http.StatusBadRequest, envelope.APIError{}},
-				{http.StatusNotImplemented, envelope.APIError{}},
-			},
-		},
 		{
 			method: http.MethodGet, path: "/api/v1/connectors", id: "listConnectors", tag: "connectors",
 			summary: "List the connectors in name order",
