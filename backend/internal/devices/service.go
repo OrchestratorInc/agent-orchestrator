@@ -1428,10 +1428,13 @@ func (s *Service) open(ctx context.Context, id domain.SessionID, req OpenRequest
 	if replaced {
 		s.stopWatchLocked(sl)
 		s.holdReleaseLocked(deviceKey(previous.Device))
-		if previous.Suspended {
+		if previous.Suspended && s.suspending[deviceKey(previous.Device)] == nil {
 			// Asleep, so off already: nothing to park.
 			s.disownLocked(deviceKey(previous.Device))
 		} else {
+			// Running, or still being put to sleep (making room for this
+			// boot): parked, so a shutdown that fails leaves it for
+			// retireParked. finishSuspend forgets it once it is off.
 			s.parkLocked(id, previous.Device)
 		}
 	}
