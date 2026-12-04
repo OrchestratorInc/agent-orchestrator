@@ -475,12 +475,7 @@ export function useMobileConversation(
 		if (!pendingKey) return;
 		let active = true;
 		void readPendingSend(pendingKey).then((saved) => {
-			if (active && saved) setPendingSends((old) => upsertPending(old, {
-				...saved, state: "failed", restored: true,
-				error: options?.reviewId && saved.hasAttachments
-					? "Check review history. If the reply is absent, discard it here, then reattach the files and send again."
-					: "Delivery may have succeeded. Retry with the same message or discard it after checking the conversation.",
-			}));
+			if (active && saved) setPendingSends((old) => upsertPending(old, restoredPendingSend(saved, options?.reviewId)));
 		}).catch((cause) => { if (active) setError(conversationActionError(cause)); });
 		return () => { active = false; };
 	}, [pendingKey, options?.reviewId]);
@@ -728,9 +723,9 @@ export function useMobileConversation(
 		return { cfg: found, restore };
 	}, [cfg, connection, pendingKey, setPendingSendsFor]);
 
-	// A send prepares (hashes its files, settles a failed one) before it uploads
-	// or delivers anything: left meanwhile (closed, or another chat, even to
-	// come back), it is not sent.
+	// A send prepares (hashes its files, settles a failed one, uploads them,
+	// reserves its record) before it delivers anything: left meanwhile (closed,
+	// or another chat, even to come back), it is not sent.
 	const sameVisit = useCallback(() => {
 		const key = pendingKeyRef.current;
 		const visit = pendingVisit.current;
@@ -738,6 +733,13 @@ export function useMobileConversation(
 			if (!mounted.current || pendingKeyRef.current !== key || pendingVisit.current !== visit) throw new Error(CONVERSATION_CHANGED_COPY);
 		};
 	}, []);
+
+	// Left after its record was reserved: the record stays, and the chat offers
+	// it with Retry and Discard. A visit that came back may have read storage
+	// before the record was written, so it is added here too.
+	const keepReserved = useCallback((key: string, saved: PendingSendRecord) => {
+		setPendingSendsFor(key, (old) => upsertPending(old, restoredPendingSend(saved, options?.reviewId)));
+	}, [options?.reviewId, setPendingSendsFor]);
 
 	// A failed send that a new one would be refused behind (other text, or new
 	// files) is settled with the machine first, before anything is uploaded:
@@ -788,6 +790,7 @@ export function useMobileConversation(
 					const paths = await stageConversationAttachments(cfg, sessionId, attachments);
 					message = withAttachmentReferences(message, paths);
 					if (!snapshot?.capabilities?.includes("images")) nativeAttachments = undefined;
+					stillHere();
 				}
 				saved = await reservePendingSend(pendingKey, {
 					id, draftText: excerptDraftText(text, excerpts), text: message, excerpts, hasAttachments: Boolean(attachments?.length || resources?.length), kind: "send",
@@ -799,6 +802,13 @@ export function useMobileConversation(
 				restore();
 				throw cause;
 			}
+			try {
+				stillHere();
+			} catch (cause) {
+				restore();
+				keepReserved(pendingKey, saved);
+				throw cause;
+			}
 			await deliver({
 				...saved, text: attachments?.length || resources?.length ? message : saved.text,
 				state: "sending", attachments: nativeAttachments, resources,
@@ -806,7 +816,7 @@ export function useMobileConversation(
 			}, cfg);
 			return saved.id;
 		},
-		[connectionForSend, settleFailedSend, sameVisit, options?.reviewId, sessionId, snapshot?.capabilities, deliver, pendingKey],
+		[connectionForSend, settleFailedSend, sameVisit, keepReserved, options?.reviewId, sessionId, snapshot?.capabilities, deliver, pendingKey],
 	);
 
 	const retrySend = useCallback(
@@ -849,10 +859,17 @@ export function useMobileConversation(
 			restore();
 			throw cause;
 		}
+		try {
+			stillHere();
+		} catch (cause) {
+			restore();
+			keepReserved(pendingKey, saved);
+			throw cause;
+		}
 		await deliver({ ...saved, state: "sending", restored: saved.id !== id }, cfg);
 		setActionCodes((old) => ({ ...old, steer: undefined }));
 		return saved.id;
-	}, [connectionForSend, settleFailedSend, sameVisit, pendingKey, deliver]);
+	}, [connectionForSend, settleFailedSend, sameVisit, keepReserved, pendingKey, deliver]);
 	const cancelQueuedTurn = useCallback(
 		(turnId: string) => runAction("queue", () => withConnection((c) => cancelQueuedConversationTurn(c, sessionId, turnId))),
 		[withConnection, runAction, sessionId],
@@ -989,6 +1006,16 @@ export function useMobileConversation(
 
 export function clientMessageId(): string {
 	return `mobile-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+/** A reserved send that did not go out in this visit, offered with Retry and Discard. */
+function restoredPendingSend(saved: PendingSendRecord, reviewId?: string): PendingSend {
+	return {
+		...saved, state: "failed", restored: true,
+		error: reviewId && saved.hasAttachments
+			? "Check review history. If the reply is absent, discard it here, then reattach the files and send again."
+			: "Delivery may have succeeded. Retry with the same message or discard it after checking the conversation.",
+	};
 }
 
 function upsertPending(items: PendingSend[], next: PendingSend): PendingSend[] {
