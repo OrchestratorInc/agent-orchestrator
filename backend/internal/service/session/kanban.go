@@ -80,8 +80,9 @@ func toContractKanbanPRFacts(prs []domain.PRFacts, runs []domain.CurrentHeadRevi
 			CIChangedAt:  pr.CIChangedAt,
 			Review:       pr.Review,
 			Mergeability: pr.Mergeability,
-			// The same unresolved, non-bot review rows behind the THREADS count.
-			UnresolvedThreads: pr.ReviewComments,
+			// Bots' threads count too; ReviewComments covers legacy rows with
+			// no thread record.
+			UnresolvedThreads: pr.UnresolvedThreads || pr.ReviewComments,
 			UpdatedAt:         pr.UpdatedAt,
 			SettledAt:         prSettledAt(pr),
 			ReviewRun:         byPR[pr.URL],

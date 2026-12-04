@@ -21,10 +21,14 @@ type PRFacts struct {
 	Review         ReviewDecision
 	Mergeability   Mergeability
 	ReviewComments bool // has unresolved review comments (any author) to address
-	SourceBranch   string
-	TargetBranch   string
-	HeadSHA        string
-	UpdatedAt      time.Time
+	// UnresolvedThreads reports any unresolved review thread, bots' included:
+	// ReviewComments leaves out threads only bots wrote, but those still block
+	// a merge and still need someone's decision.
+	UnresolvedThreads bool
+	SourceBranch      string
+	TargetBranch      string
+	HeadSHA           string
+	UpdatedAt         time.Time
 	// StateChangedAt, CIChangedAt and LastReviewAt are when the lifecycle
 	// state, the CI result and the newest review last changed. Unlike
 	// UpdatedAt, none of them advance on an unchanged poll; zero is unknown.
