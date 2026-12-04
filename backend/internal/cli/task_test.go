@@ -2544,3 +2544,27 @@ func TestTaskStartPrintsWhatItPicked(t *testing.T) {
 		}
 	}
 }
+
+func TestTaskStartUnavailableCodexModelNamesTheFix(t *testing.T) {
+	d := newTaskDaemon(t)
+	d.set("POST /api/v1/orchestrators/delegate", 202, `{"ok":true,"workerId":"repo-1"}`)
+	d.set("GET /api/v1/sessions/repo-1", 200, `{"session":{"id":"repo-1","projectId":"repo","harness":"codex","mode":"chat","provisionState":"ready","activity":{"state":"idle"}}}`)
+	// The refusal as Codex sends it, with the daemon's hint appended.
+	refusal := `{\"type\":\"error\",\"status\":400,\"error\":{\"type\":\"invalid_request_error\",\"message\":\"The 'gpt-x' model is not supported when using Codex with a ChatGPT account.\",\"code\":\"model_not_found\"}}\n\nChoose another model.`
+	d.set("GET /api/v1/sessions/repo-1/conversation", 200, `{"turns":[{"id":"t1","state":"failed","errorMessage":"`+refusal+`"}]}`)
+
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "start", "fix calc", "--project", "repo", "--worker", "--wait", "--json")
+	if got := ExitCode(err); got != 1 {
+		t.Fatalf("exit = %d (%v), want 1", got, err)
+	}
+	res := decodeTaskResult(t, out)
+	if res["status"] != "failed" || res["reason"] != `Codex said "gpt-x" is not available on this ChatGPT account; choose another model` {
+		t.Fatalf("result = %v", res)
+	}
+	fix, _ := res["fix"].(string)
+	for _, want := range []string{"ao session switch repo-1 --model <model>", "ao send --session repo-1 --message"} {
+		if !strings.Contains(fix, want) {
+			t.Fatalf("fix %q lacks %q", fix, want)
+		}
+	}
+}

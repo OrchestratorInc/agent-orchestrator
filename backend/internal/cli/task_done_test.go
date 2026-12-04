@@ -1945,3 +1945,56 @@ func TestEffectiveWorkerTurn(t *testing.T) {
 		}
 	}
 }
+
+// A turn that ended while a task it put in the background still runs is not
+// done until that task ends; `ao task status` still reads the turn alone.
+func TestTaskWaitUntilDoneWaitsForBackgroundTasks(t *testing.T) {
+	done := `{"turns":[{"id":"t1","state":"completed"}],"messages":[
+		{"id":"m1","turnId":"t1","sequence":1,"role":"user","text":"run the suite"},
+		{"id":"m2","turnId":"t1","sequence":2,"role":"assistant","text":"The suite runs in the background; I'll report when it finishes."}]}`
+	live := `{"sessionId":"repo-1","availability":"ready","tasks":[{"id":"b1","kind":"shell","description":"Run the test suite","command":"make test","state":"running"}]}`
+	ended := `{"sessionId":"repo-1","availability":"ready","tasks":[{"id":"b1","kind":"shell","description":"Run the test suite","state":"completed"}]}`
+	for _, tc := range []struct {
+		name       string
+		endsAfter  time.Duration // when the background task ends; 0 = never
+		wantExit   int
+		wantStatus string
+		wantReason string
+	}{
+		{name: "ends", endsAfter: 90 * time.Second, wantExit: 0, wantStatus: "done", wantReason: "the agent finished its turn"},
+		{name: "outlives the wait", wantExit: 4, wantStatus: "running", wantReason: `background task "Run the test suite" is still running`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newTaskDaemon(t)
+			deps := fakeClockDeps()
+			start := deps.Now()
+			d.set("GET /api/v1/sessions/repo-1", 200, chatSession("repo-1", "active"))
+			d.set("GET /api/v1/sessions/repo-1/conversation", 200, done)
+			d.setFunc("GET /api/v1/sessions/repo-1/background-tasks", func() (int, string) {
+				if tc.endsAfter > 0 && deps.Now().Sub(start) >= tc.endsAfter {
+					return 200, ended
+				}
+				return 200, live
+			})
+			out, _, err := executeCLI(t, deps, "task", "wait", "repo-1", "--until", "done", "--timeout", "3m", "--json")
+			if got := ExitCode(err); got != tc.wantExit {
+				t.Fatalf("exit = %d (%v), want %d\n%s", got, err, tc.wantExit, out)
+			}
+			res := decodeTaskDoneResult(t, out)
+			if res["status"] != tc.wantStatus || !strings.Contains(res["reason"].(string), tc.wantReason) {
+				t.Fatalf("result = %v", res)
+			}
+			if tc.endsAfter > 0 && deps.Now().Sub(start) < tc.endsAfter {
+				t.Fatalf("returned after %s, before the background task ended", deps.Now().Sub(start))
+			}
+		})
+	}
+	d := newTaskDaemon(t)
+	d.set("GET /api/v1/sessions/repo-1", 200, chatSession("repo-1", "active"))
+	d.set("GET /api/v1/sessions/repo-1/conversation", 200, done)
+	d.set("GET /api/v1/sessions/repo-1/background-tasks", 200, live)
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "status", "repo-1", "--json")
+	if got := ExitCode(err); got != 0 || !strings.Contains(out, `"status": "done"`) {
+		t.Fatalf("status exit = %d, out = %s", got, out)
+	}
+}

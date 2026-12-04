@@ -21,6 +21,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 
+	codexagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
@@ -31,7 +32,8 @@ import (
 //
 // Exit codes: 0 the task started (running or done), 1 it failed,
 // 2 usage error only (the CLI-wide meaning), 3 it is waiting on the user, 4 a
-// wait ran out while the task was still queued (it will run; do not resend).
+// wait ran out while the task was still queued (it will run; do not resend),
+// 5 the daemon refused the request (agent token or grant limit).
 // A task outcome never goes through usageError, so these are not counted as
 // usage errors.
 
@@ -242,9 +244,11 @@ func newTaskCommand(ctx *commandContext) *cobra.Command {
 			"without --wait) also exits 0 while starting or queued, so check status. 1 failed,\n" +
 			"2 usage error, 3 waiting on the user,\n" +
 			"4 the task was submitted but the wait ended before confirming it (timed out or interrupted); do not start it again.\n" +
+			"5 refused by the daemon (agent token or grant limit), with any command.\n" +
 			"--wait and `ao task wait` confirm the task started; add --until done to wait until it finished.\n" +
 			"With --until done: 0 done (the agent's reply is printed), 1 failed, 3 waiting on the user,\n" +
 			"4 still in progress when the wait ended (default 30m); run `ao task wait <id> --until done` again.\n" +
+			"A turn that left a background task running is not done until that task ends.\n" +
 			"With --json, stdout is {status, taskId, sessionIds, reason, fix}; status is one of\n" +
 			"starting, queued, running, done, failed, needs_input. With --until done it also has\n" +
 			"reply (the agent's final reply, \"\" unless done), replyTruncated, and workers\n" +
@@ -400,7 +404,8 @@ type taskID struct {
 	// orchestrator can send a worker follow-up work after its first turn.
 	latest bool
 	// untilDone reads the task as `--until done` does (never printed): the
-	// workers its orchestrator's report-answer turns start count too.
+	// workers its orchestrator's report-answer turns start count too, and a
+	// session whose background tasks still run is not done.
 	untilDone bool
 }
 
@@ -1691,8 +1696,21 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) (obs taskOb
 	case "provider_key_missing":
 		res.Fix = fmt.Sprintf("set up the API key that %s needs in the Orchestrator app's Agent Harnesses settings, then retry", sess.Harness)
 	}
+	if res.Status == taskStatusFailed {
+		if model, ok := codexagent.ParseUnavailableModel(res.Reason); ok {
+			res.Reason, res.Fix = unavailableModelResult(model, id.session)
+		}
+	}
 	if res.Status == taskStatusNeedsInput && res.Fix == "" {
 		res.Fix = answerInSessionFix(id.session, id.String())
+	}
+	// A turn that ended while work it put in the background still runs is not
+	// done yet: that work's result is still to come.
+	if id.untilDone && conv != nil && res.Status == taskStatusDone {
+		if task, ok := c.liveBackgroundTask(ctx, id.session); ok {
+			res.Status = taskStatusRunning
+			res.Reason = fmt.Sprintf("the agent finished its turn, but its background task %s is still running", task)
+		}
 	}
 	// An orchestrator task is only as finished as the workers its turn started.
 	if id.turn != "" && len(eval.spawned) > 0 && (res.Status == taskStatusRunning || res.Status == taskStatusDone) {
@@ -1745,7 +1763,7 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) (obs taskOb
 			current = slices.DeleteFunc(slices.Clone(current), keep)
 		}
 		if len(workers) > 0 {
-			res = c.foldTaskWorkers(ctx, res, workers, current)
+			res = c.foldTaskWorkers(ctx, res, workers, current, id.untilDone)
 		}
 		if len(released) > 0 && res.Status == taskStatusDone {
 			res.Reason = fmt.Sprintf("the orchestrator and its %d worker(s) finished", len(workers)+len(released))
@@ -1831,10 +1849,10 @@ type taskStoppedWorker struct {
 
 // readTaskWorkers reads each worker at its latest turn. Failures of workers
 // from superseded attempts are left out.
-func (c *commandContext) readTaskWorkers(ctx context.Context, workers, current []string) taskWorkerPass {
+func (c *commandContext) readTaskWorkers(ctx context.Context, workers, current []string, untilDone bool) taskWorkerPass {
 	var pass taskWorkerPass
 	for _, worker := range workers {
-		obs := c.observeTask(ctx, taskID{session: worker, latest: true})
+		obs := c.observeTask(ctx, taskID{session: worker, latest: true, untilDone: untilDone})
 		w := obs.result
 		report := taskWorkerReport{SessionID: worker, Status: w.Status, Reason: w.Reason, Reply: w.reply, replyCommand: w.replyCommand, turnSince: w.turnSince}
 		if obs.readFailed {
@@ -1894,13 +1912,13 @@ func (c *commandContext) readTaskWorkers(ctx context.Context, workers, current [
 // attempt: a retry that succeeded supersedes an earlier attempt's failures.
 // Workers that existed before the task started are not tracked, since nothing
 // records which of them the orchestrator messaged for it.
-func (c *commandContext) foldTaskWorkers(ctx context.Context, res taskResult, workers, current []string) taskResult {
-	pass := c.readTaskWorkers(ctx, workers, current)
+func (c *commandContext) foldTaskWorkers(ctx context.Context, res taskResult, workers, current []string, untilDone bool) taskResult {
+	pass := c.readTaskWorkers(ctx, workers, current, untilDone)
 	turnDone := res.Status == taskStatusDone
 	if turnDone && len(pass.needs) == 0 && len(pass.failed) == 0 && len(pass.active) == 0 {
 		// Everything looked finished: confirm with a second pass, judged by
 		// the same rules (needs input, current-attempt failure, still working).
-		pass = c.readTaskWorkers(ctx, workers, current)
+		pass = c.readTaskWorkers(ctx, workers, current, untilDone)
 	}
 	res.workers = pass.reports
 	if turnDone && len(pass.needs) == 0 && len(pass.failed) == 0 && len(pass.gone) > 0 && len(pass.gone) == len(pass.active) {
@@ -2648,4 +2666,50 @@ func (h *taskTerminalHistory) newerTurns(i int) int {
 		return h.offsets[i]
 	}
 	return len(h.turns) - 1 - i
+}
+
+// unavailableModelResult replaces Codex's raw refusal of a model the signed-in
+// ChatGPT account cannot use with a plain reason and the commands that move this
+// session to another model and resend the brief. A new task would start on the
+// same default model, and a project-wide --model would also apply to its other
+// agents, so the fix stays on this session.
+func unavailableModelResult(model, session string) (reason, fix string) {
+	reason = codexagent.UnavailableModelMessage(model, nil)
+	fix = fmt.Sprintf("pick a model this account can use (`codex` lists them under /model), switch this session to it with `ao session switch %s --model <model>`, then send the brief again with `ao send --session %s --message \"<brief>\"`", session, session)
+	return reason, fix
+}
+
+// taskBackgroundTasks is the part of GET /sessions/{id}/background-tasks a
+// task wait reads.
+type taskBackgroundTasks struct {
+	Tasks []struct {
+		ID          string `json:"id"`
+		Description string `json:"description"`
+		Command     string `json:"command"`
+		State       string `json:"state"`
+	} `json:"tasks"`
+}
+
+// liveBackgroundTask names a background task the session's agent started that
+// is still running or paused. A daemon that cannot say (an older one, or a
+// provider that reports none) reads as having none.
+func (c *commandContext) liveBackgroundTask(ctx context.Context, session string) (string, bool) {
+	var got taskBackgroundTasks
+	if err := c.getJSON(ctx, "sessions/"+url.PathEscape(session)+"/background-tasks", &got); err != nil {
+		return "", false
+	}
+	for _, t := range got.Tasks {
+		if t.State != "running" && t.State != "paused" {
+			continue
+		}
+		name := strings.TrimSpace(t.Description)
+		if name == "" {
+			name = strings.TrimSpace(t.Command)
+		}
+		if name == "" {
+			name = t.ID
+		}
+		return strconv.Quote(name), true
+	}
+	return "", false
 }

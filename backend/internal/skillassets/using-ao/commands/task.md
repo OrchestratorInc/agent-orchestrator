@@ -52,6 +52,7 @@ project's orchestrator may have been running before the settings changed.
 | `2` | Usage error: fix the command (for example pass `--project`). Prints no JSON. |
 | `3` | The task is waiting on the user, such as for an approval, or a terminal agent stopped without replying (its turn likely ended on an error such as a usage limit). Ask the user; do not start the task again. |
 | `4` | The task was submitted but the wait ended before it was confirmed: `--timeout` ran out (still queued, still starting, workspace setup unfinished, or running for under 5 seconds), or the wait was interrupted (Ctrl-C, SIGTERM, a calling agent's tool timeout). The JSON still has the `taskId`. Do not start it again; follow it with `ao task wait <task-id>`. If `fix` says the brief was typed into a terminal orchestrator but not submitted, submit it in that session first: waiting does not submit it. |
+| `5` | Refused: the daemon turned the request down because of the caller's agent token or its grant limit (`AGENT_TOKEN_INVALID` or `GRANT_REFUSED`). Retrying won't help; `reason` says which. |
 
 `status` in the JSON is `starting`, `queued` (accepted; the agent runs it after
 its current turn), `running`, `done`, `failed`, or `needs_input`. A task counts
@@ -70,7 +71,9 @@ is done, add `--until done` (see below) instead of polling `ao task status`.
 
 `ao task wait <task-id> --until done` and `ao task start ... --wait --until done`
 keep polling until the task is `done`, `failed` or `needs_input`, or the timeout
-(default `30m`) ends. Exit codes in this mode:
+(default `30m`) ends. A Chat session whose turn ended while a background task it
+started (such as a long shell command) still runs reads `running`, with a reason
+naming that task, until the task ends. Exit codes in this mode:
 
 | Code | Meaning |
 |---|---|
@@ -79,6 +82,7 @@ keep polling until the task is `done`, `failed` or `needs_input`, or the timeout
 | `2` | Usage error (an unknown `--until` value, or `--until` on `start` without `--wait`). |
 | `3` | `needs_input`. When the agent (or one of its workers, or the orchestrator answering their reports) waits for an answer or approval, answer in the session `fix` names, then run the same `ao task wait <task-id> --until done` again. When the task's own terminal turn stopped without replying or recorded no turn, waiting again cannot confirm it: check the session `fix` names and judge its work there. When a tracked worker stopped without replying, follow that worker's recovery in `fix`, then keep waiting on the task. Never start the task again. |
 | `4` | The wait ended while the task was still `queued`, `starting` or `running` (timeout), or it was interrupted. The task is still in progress: do not start it again; run `ao task wait <task-id> --until done` again. |
+| `5` | Refused: the daemon turned the request down because of the caller's agent token or its grant limit (`AGENT_TOKEN_INVALID` or `GRANT_REFUSED`). Retrying won't help; `reason` says which. |
 
 With `--json` the object has three more fields, always present in this mode:
 
