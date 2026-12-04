@@ -415,8 +415,8 @@ describe("CommandPalette workspace file search", () => {
 		ctx.params = { projectId: "proj-1", sessionId: "w-fix" };
 		mockSearch([{ path: "src/components/App.tsx", status: "modified", size: 42, binary: false, fileFingerprint: "v1" }]);
 		renderPalette();
-		act(() => useUiStore.getState().setCommandPaletteOpen(true));
-		const input = await screen.findByPlaceholderText(/search sessions/i);
+		act(() => appShortcutBus.emit({ id: "quick-open-file" }));
+		const input = await screen.findByPlaceholderText("Search files");
 		fireEvent.change(input, { target: { value: "App" } });
 
 		const file = await screen.findByText(rowTitle("App.tsx"), {}, { timeout: 2_000 });
@@ -441,8 +441,8 @@ describe("CommandPalette workspace file search", () => {
 			return { data: {} };
 		});
 		renderPalette();
-		act(() => useUiStore.getState().setCommandPaletteOpen(true));
-		const input = await screen.findByPlaceholderText(/search sessions/i);
+		act(() => appShortcutBus.emit({ id: "quick-open-file" }));
+		const input = await screen.findByPlaceholderText("Search files");
 		fireEvent.change(input, { target: { value: "zqx1" } });
 		await screen.findByText(rowTitle("zqx1.ts"), {}, { timeout: 2_000 });
 
@@ -474,8 +474,8 @@ describe("CommandPalette workspace file search", () => {
 		ctx.params = { projectId: "proj-1", sessionId: "w-fix" };
 		mockSearch([{ path: "src/77.ts" }]);
 		renderPalette();
-		act(() => useUiStore.getState().setCommandPaletteOpen(true));
-		const input = await screen.findByPlaceholderText(/search sessions/i);
+		act(() => appShortcutBus.emit({ id: "quick-open-file" }));
+		const input = await screen.findByPlaceholderText("Search files");
 		fireEvent.change(input, { target: { value: "77" } });
 		await screen.findByText(rowTitle("77.ts"), {}, { timeout: 2_000 });
 
@@ -500,16 +500,20 @@ describe("CommandPalette workspace file search", () => {
 			return { data: {} };
 		});
 		const { rerenderPalette } = renderPalette();
-		act(() => useUiStore.getState().setCommandPaletteOpen(true));
-		const input = await screen.findByPlaceholderText(/search sessions/i);
+		act(() => appShortcutBus.emit({ id: "quick-open-file" }));
+		const input = await screen.findByPlaceholderText("Search files");
 		fireEvent.change(input, { target: { value: "zqx1" } });
 		await screen.findByText(rowTitle("local-only.ts"), {}, { timeout: 2_000 });
 
 		// The same session id, now on a remote host.
+		act(() => appShortcutBus.emit({ id: "quick-open-file" }));
 		ctx.workspaces[0].hostId = "host-a";
 		for (const session of ctx.workspaces[0].sessions) session.hostId = "host-a";
 		ctx.params = { projectId: "proj-1", sessionId: "w-fix", hostId: "host-a" };
 		rerenderPalette();
+		act(() => appShortcutBus.emit({ id: "quick-open-file" }));
+		const remoteInput = await screen.findByPlaceholderText("Search files");
+		fireEvent.change(remoteInput, { target: { value: "zqx1" } });
 		await waitFor(() => expect(fileSearches).toBe(2));
 		expect(screen.queryByText(rowTitle("local-only.ts"))).not.toBeInTheDocument();
 	});
@@ -552,8 +556,8 @@ describe("CommandPalette workspace file search", () => {
 		ctx.params = { projectId: "proj-1", sessionId: "w-fix" };
 		getMock.mockResolvedValue({ data: { query: "", results: [], truncated: false } });
 		renderPalette();
-		act(() => useUiStore.getState().setCommandPaletteOpen(true));
-		const input = await screen.findByPlaceholderText(/search sessions/i);
+		act(() => appShortcutBus.emit({ id: "quick-open-file" }));
+		const input = await screen.findByPlaceholderText("Search files");
 		fireEvent.change(input, { target: { value: "A" } });
 		await new Promise((resolve) => window.setTimeout(resolve, 250));
 		expect(getMock).not.toHaveBeenCalledWith(expect.stringContaining("/workspace/search"), expect.anything());
@@ -575,8 +579,8 @@ describe("CommandPalette workspace file search", () => {
 			truncated: false,
 		});
 		renderPalette();
-		act(() => useUiStore.getState().setCommandPaletteOpen(true));
-		const input = await screen.findByPlaceholderText(/search sessions/i);
+		act(() => appShortcutBus.emit({ id: "quick-open-file" }));
+		const input = await screen.findByPlaceholderText("Search files");
 		fireEvent.change(input, { target: { value: "cloud" } });
 
 		expect(await screen.findByText(rowTitle("cloud.ts"), {}, { timeout: 2_000 })).toBeInTheDocument();
@@ -731,15 +735,20 @@ describe("CommandPalette content search", () => {
 		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 	});
 
-	it("leaves text inside files to Go to file", async () => {
+	it("leaves file name and content search to Go to file", async () => {
 		ctx.params = { projectId: "proj-1", sessionId: "w-fix" };
-		mockSearch([], [{ path: "src/Sidebar.tsx", line: 3, text: "// \x02hide\x03 \x02sidebar\x03" }]);
+		mockSearch(
+			[{ path: "src/components/Sidebar.tsx", status: "clean", size: 42, binary: false, fileFingerprint: "v1" }],
+			[{ path: "src/Sidebar.tsx", line: 3, text: "// \x02hide\x03 \x02sidebar\x03" }],
+		);
 		renderPalette();
 		act(() => useUiStore.getState().setCommandPaletteOpen(true));
 		fireEvent.change(await screen.findByPlaceholderText(/search sessions/i), { target: { value: "hide sidebar" } });
 		expect(await screen.findByText(rowTitle("Toggle sidebar"), {}, { timeout: 2_000 })).toBeInTheDocument();
+		await new Promise((resolve) => window.setTimeout(resolve, 250));
+		expect(screen.queryByText(rowTitle("Sidebar.tsx"))).not.toBeInTheDocument();
 		expect(screen.queryByText(rowTitle("Sidebar.tsx:3"))).not.toBeInTheDocument();
-		expect(getMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/workspace/search/content", expect.anything());
+		expect(getMock).not.toHaveBeenCalledWith(expect.stringContaining("/workspace/search"), expect.anything());
 	});
 });
 
@@ -847,15 +856,31 @@ describe("CommandPalette drill-in + Enter", () => {
 		});
 	});
 
-	it("opens the highest-scoring match, not the first category", async () => {
+	it("places the highest-scoring match at the top of the list and opens it on Enter", async () => {
 		ctx.params = {};
 		renderPalette();
 		act(() => useUiStore.getState().setCommandPaletteOpen(true));
 		const input = await screen.findByPlaceholderText(/search sessions/i);
 
-		// "app" is the exact project title but also a keyword hit on the Needs
-		// attention rows, which render above Projects by default.
+		// "app" is the exact project title and also a weaker hit on sessions/general;
+		// the selected match should be promoted to the very first row.
 		fireEvent.change(input, { target: { value: "app" } });
+		await waitFor(() => {
+			const items = document.querySelectorAll("[cmdk-item]");
+			const selected = document.querySelector('[cmdk-item][data-selected="true"]');
+			expect(selected?.getAttribute("data-value")).toBe("project:proj-1");
+			expect(items[0]?.getAttribute("data-value")).toBe("project:proj-1");
+		});
+		const orderBeforeArrow = Array.from(document.querySelectorAll("[cmdk-item]")).map((el) => el.getAttribute("data-value"));
+		// Moving selection with ArrowDown must not reorder the list.
+		fireEvent.keyDown(input, { key: "ArrowDown" });
+		await waitFor(() => {
+			const selected = document.querySelector('[cmdk-item][data-selected="true"]');
+			expect(selected?.getAttribute("data-value")).toBe(orderBeforeArrow[1]);
+		});
+		expect(Array.from(document.querySelectorAll("[cmdk-item]")).map((el) => el.getAttribute("data-value"))).toEqual(orderBeforeArrow);
+
+		fireEvent.keyDown(input, { key: "ArrowUp" });
 		await waitFor(() => {
 			const selected = document.querySelector('[cmdk-item][data-selected="true"]');
 			expect(selected?.getAttribute("data-value")).toBe("project:proj-1");
@@ -863,6 +888,33 @@ describe("CommandPalette drill-in + Enter", () => {
 		fireEvent.keyDown(input, { key: "Enter" });
 
 		expect(navigateMock).toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" } });
+	});
+
+	it("keeps workspace files out of root Cmd+K and searches them in Cmd+P instead", async () => {
+		ctx.params = { projectId: "proj-1", sessionId: "w-fix" };
+		mockSearch([{ path: "src/components/Sidebar.tsx", status: "clean", size: 42, binary: false, fileFingerprint: "v1" }]);
+		renderPalette();
+		act(() => useUiStore.getState().setCommandPaletteOpen(true));
+		const input = await screen.findByPlaceholderText(/search sessions/i);
+
+		fireEvent.change(input, { target: { value: "sidebar" } });
+		await waitFor(() => {
+			const first = document.querySelector("[cmdk-item]")?.getAttribute("data-value") ?? null;
+			const selected = document.querySelector('[cmdk-item][data-selected="true"]')?.getAttribute("data-value") ?? null;
+			expect(first).toBe("shortcut:toggle-sidebar");
+			expect(selected).toBe("shortcut:toggle-sidebar");
+		});
+		await new Promise((resolve) => window.setTimeout(resolve, 250));
+		expect(screen.queryByText(rowTitle("Sidebar.tsx"))).not.toBeInTheDocument();
+		expect(getMock).not.toHaveBeenCalledWith(expect.stringContaining("/workspace/search"), expect.anything());
+
+		// Cmd+P (quick-open-file) still searches workspace files and selects the match at row 1.
+		act(() => appShortcutBus.emit({ id: "quick-open-file" }));
+		act(() => appShortcutBus.emit({ id: "quick-open-file" }));
+		const fileInput = await screen.findByPlaceholderText("Search files");
+		fireEvent.change(fileInput, { target: { value: "sidebar" } });
+		await screen.findByText(rowTitle("Sidebar.tsx"), {}, { timeout: 2_000 });
+		expect(document.querySelector('[cmdk-item][data-selected="true"]')?.textContent).toContain("Sidebar.tsx");
 	});
 
 	it("jumps to an archived (terminated) session via search + Enter", async () => {

@@ -836,7 +836,7 @@
 	"command.searching": "Suche läuft…",
 	"command.scopeFiles": "Dateien in {{session}}",
 	"command.scopeChats": "Alle Chats",
-	"command.searchEverywherePlaceholder": "Sitzungen, Dateien, Chats und Befehle durchsuchen",
+	"command.searchEverywherePlaceholder": "Sitzungen, Chats und Befehle durchsuchen",
 	"command.goToFile": "Gehe zu Datei",
 	"command.navigate": "Navigieren",
 	"command.back": "Zurück",
