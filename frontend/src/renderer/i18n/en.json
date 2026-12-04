@@ -3790,6 +3790,8 @@
 	"newTask.modelNotice.retrying": "Retrying…",
 	"newTask.modelNotice.details": "Details",
 	"newTask.modelNotice.hideDetails": "Hide details",
+	"newTask.cloudAgentSignedOut": "{{agent}} isn't connected to Orchestrator Cloud. Connect it to start a Cloud task.",
+	"newTask.cloudAgentConnect": "Connect {{agent}}",
 	"newTask.taskRequired": "Task is required.",
 	"settings.models.effort": "Effort",
 	"settings.models.unsupportedTuning": "{{role}}model tuning is no longer supported by the selected model. Choose a supported value before saving.",

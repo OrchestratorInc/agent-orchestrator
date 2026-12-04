@@ -3772,6 +3772,8 @@
 	"newTask.modelNotice.retrying": "다시 시도 중…",
 	"newTask.modelNotice.details": "세부 정보",
 	"newTask.modelNotice.hideDetails": "세부 정보 숨기기",
+	"newTask.cloudAgentSignedOut": "{{agent}}이(가) Orchestrator Cloud에 연결되어 있지 않습니다. Cloud 작업을 시작하려면 연결하세요.",
+	"newTask.cloudAgentConnect": "{{agent}} 연결",
 	"newTask.taskRequired": "Task is required.",
 	"settings.models.effort": "추론 수준",
 	"settings.models.unsupportedTuning": "선택한 모델에서 {{role}}모델 조정을 더 이상 지원하지 않습니다. 저장하기 전에 지원되는 값을 선택하세요.",

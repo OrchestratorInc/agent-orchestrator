@@ -3772,6 +3772,8 @@
 	"newTask.modelNotice.retrying": "再試行中…",
 	"newTask.modelNotice.details": "詳細",
 	"newTask.modelNotice.hideDetails": "詳細を隠す",
+	"newTask.cloudAgentSignedOut": "{{agent}} は Orchestrator Cloud に接続されていません。Cloud タスクを開始するには接続してください。",
+	"newTask.cloudAgentConnect": "{{agent}} を接続",
 	"newTask.taskRequired": "Task is required.",
 	"settings.models.effort": "推論量",
 	"settings.models.unsupportedTuning": "選択したモデルでは{{role}}モデル調整がサポートされなくなりました。保存する前に対応する値を選択してください。",

@@ -3754,6 +3754,8 @@
 	"newTask.modelNotice.retrying": "正在重试…",
 	"newTask.modelNotice.details": "详情",
 	"newTask.modelNotice.hideDetails": "隐藏详情",
+	"newTask.cloudAgentSignedOut": "{{agent}} 未连接到 Orchestrator Cloud。请先连接，才能启动 Cloud 任务。",
+	"newTask.cloudAgentConnect": "连接 {{agent}}",
 	"newTask.taskRequired": "Task is required.",
 	"settings.models.effort": "推理强度",
 	"settings.models.unsupportedTuning": "所选模型不再支持{{role}}模型调优。请在保存前选择受支持的值。",

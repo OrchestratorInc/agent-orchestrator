@@ -3790,6 +3790,8 @@
 	"newTask.modelNotice.retrying": "Yeniden deneniyor…",
 	"newTask.modelNotice.details": "Ayrıntılar",
 	"newTask.modelNotice.hideDetails": "Ayrıntıları gizleyin",
+	"newTask.cloudAgentSignedOut": "{{agent}}, Orchestrator Cloud’a bağlı değil. Bir Cloud görevi başlatmak için bağlayın.",
+	"newTask.cloudAgentConnect": "{{agent}} bağla",
 	"newTask.taskRequired": "Görev gerekli.",
 	"settings.models.effort": "Efor",
 	"settings.models.unsupportedTuning": "{{role}}model ayarı artık seçilen model tarafından desteklenmiyor. Kaydetmeden önce desteklenen bir değer seçin.",

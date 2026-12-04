@@ -3892,6 +3892,8 @@
 	"newTask.modelNotice.retrying": "Повторная попытка…",
 	"newTask.modelNotice.details": "Подробности",
 	"newTask.modelNotice.hideDetails": "Скрыть подробности",
+	"newTask.cloudAgentSignedOut": "{{agent}} не подключён к Orchestrator Cloud. Подключите его, чтобы запустить облачную задачу.",
+	"newTask.cloudAgentConnect": "Подключить {{agent}}",
 	"newTask.taskRequired": "Требуется задача.",
 	"settings.models.effort": "Усилие",
 	"settings.models.unsupportedTuning": "Настройка модели для роли {{role}} больше не поддерживается выбранной моделью. Перед сохранением выберите поддерживаемое значение.",

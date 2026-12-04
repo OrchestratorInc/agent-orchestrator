@@ -3846,6 +3846,8 @@
 	"newTask.modelNotice.retrying": "Tentando novamente…",
 	"newTask.modelNotice.details": "Detalhes",
 	"newTask.modelNotice.hideDetails": "Ocultar detalhes",
+	"newTask.cloudAgentSignedOut": "{{agent}} não está conectado ao Orchestrator Cloud. Conecte-o para iniciar uma tarefa na nuvem.",
+	"newTask.cloudAgentConnect": "Conectar {{agent}}",
 	"newTask.taskRequired": "Task is required.",
 	"settings.models.effort": "Esforço",
 	"settings.models.unsupportedTuning": "O ajuste de modelo de {{role}}não é mais compatível com o modelo selecionado. Escolha um valor compatível antes de salvar.",

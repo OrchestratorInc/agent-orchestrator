@@ -3772,6 +3772,8 @@
 	"newTask.modelNotice.retrying": "Wird wiederholt…",
 	"newTask.modelNotice.details": "Details",
 	"newTask.modelNotice.hideDetails": "Details ausblenden",
+	"newTask.cloudAgentSignedOut": "{{agent}} ist nicht mit Orchestrator Cloud verbunden. Verbinde es, um eine Cloud-Aufgabe zu starten.",
+	"newTask.cloudAgentConnect": "{{agent}} verbinden",
 	"newTask.taskRequired": "Task is required.",
 	"settings.models.effort": "Aufwand",
 	"settings.models.unsupportedTuning": "Die {{role}}Modellabstimmung wird vom ausgewählten Modell nicht mehr unterstützt. Wählen Sie vor dem Speichern einen unterstützten Wert.",
