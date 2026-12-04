@@ -61,10 +61,10 @@ export function activityCommandStep(activity: ConversationActivity): CommandStep
 		// `for s in 1 2; do ao session get app-$s; done` names "app-$s", which no
 		// step acted on. Claude Code sends its own description of the call; that
 		// says what happened, so it names the row instead.
-		if (!step.target || !hasShellExpansion(step.target)) return step;
+		if (!isUnexpanded(step.target, command)) return step;
 		const input = activity.detail?.input;
 		const description = isRecord(input) && typeof input.description === "string" ? input.description.trim() : "";
-		return description ? { done: description, live: description, icon: step.icon } : withoutUnexpandedSession(step);
+		return description ? { done: description, live: description, icon: step.icon } : withoutUnexpandedSession(step, command);
 	}
 
 	const title = activity.summary.trim();
@@ -165,17 +165,26 @@ export function pastTenseHoldsOnFailure(step: Pick<CommandStep, "done">): boolea
 
 /** Name one shell command line. Anything unrecognized becomes "Ran <program>". */
 export function describeCommandStep(command: string): CommandStep {
-	return withoutUnexpandedSession(namedCommandStep(command));
+	return withoutUnexpandedSession(namedCommandStep(command), command);
 }
 
 /**
  * `ao session get app-$s` in a loop checks app-13, app-14 and so on, never a
  * session called "app-$s", so the row does not name one.
  */
-function withoutUnexpandedSession(step: CommandStep): CommandStep {
-	if (!step.target || !SESSION_STEPS.has(step.done) || !hasShellExpansion(step.target)) return step;
+function withoutUnexpandedSession(step: CommandStep, command: string): CommandStep {
+	if (!SESSION_STEPS.has(step.done) || !isUnexpanded(step.target, command)) return step;
 	const { target: _target, targetTitle: _title, ...rest } = step;
 	return rest;
+}
+
+/**
+ * Whether a step's target is text the shell expands when the command runs. Inside
+ * single quotes `$s` is literal, so `ao session get 'app-$s'` names its session.
+ */
+function isUnexpanded(target: string | undefined, command: string): boolean {
+	if (!target || !hasShellExpansion(target)) return false;
+	return hasShellExpansion(command.replace(/"(?:\\.|[^"\\])*"|'[^']*'/g, (quoted) => (quoted.startsWith("'") ? "" : quoted)));
 }
 
 /** A word the shell would still expand: `$s`, `${name}`, `$(cmd)`, `$1`, `$$`, a backtick. */

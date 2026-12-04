@@ -315,6 +315,8 @@ describe("Orchestrator CLI", () => {
 		expect(done('ao send --session "$SESSION" --message "hi"')).toBe("Messaged session");
 		expect(done("ao session get $(cat id.txt)")).toBe("Checked session");
 		expect(done("ao session get app-$$")).toBe("Checked session");
+		// Single quotes keep `$s` literal, so that is the session's name.
+		expect(done("ao session get 'agent-orchestrator-$s'")).toBe("Checked session agent-orchestrator-$s");
 	});
 
 	it("names a spawn for the agent it starts", () => {
@@ -408,9 +410,10 @@ describe("activityCommandStep", () => {
 		expect(text(activityCommandStep(commandActivity({ detail: { command: loop, input: { command: loop, description: "  " } } })), "done")).toBe(
 			"Checked session",
 		);
+		// `$f` is not taken for a file name, so the row names no file and keeps its own label.
 		const read = 'for f in a.ts b.ts; do cat "$f"; done';
 		expect(text(activityCommandStep(commandActivity({ detail: { command: read, input: { description: "Show both files" } } })), "done")).toBe(
-			"Show both files",
+			"Read file",
 		);
 	});
 
