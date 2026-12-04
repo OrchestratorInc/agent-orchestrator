@@ -258,6 +258,9 @@ export function useMobileConversation(
 	// in, restore into or be retried from the next one.
 	const pendingKeyRef = useRef(pendingKey);
 	pendingKeyRef.current = pendingKey;
+	// Counts moves between conversations: leaving one and coming back gives the
+	// same key again, so a send that must not outlive its visit checks this too.
+	const pendingVisit = useRef(0);
 	const cacheKeyRef = useRef(cacheKey);
 	cacheKeyRef.current = cacheKey;
 	const setPendingSendsFor = useCallback((key: string, update: (old: PendingSend[]) => PendingSend[]) => {
@@ -458,6 +461,7 @@ export function useMobileConversation(
 	}, [refresh, refreshQueue]);
 
 	useEffect(() => {
+		pendingVisit.current++;
 		setPendingSends([]);
 		setCompletedRetry(undefined);
 		setDiscardedSend(undefined);
@@ -652,7 +656,9 @@ export function useMobileConversation(
 				// lost signal) goes again by itself, under the same id, over the newest
 				// route. The machine keeps one message per id, so one that did arrive is
 				// not sent twice. Only an answer from the machine, or a connection that
-				// stays gone, fails it.
+				// stays gone, fails it. Leaving the chat ends it, even after coming back.
+				const visit = pendingVisit.current;
+				const here = () => mounted.current && pendingKeyRef.current === pendingKey && pendingVisit.current === visit;
 				for (let tries = 0; ; tries++) {
 					const startedAt = Date.now();
 					try {
@@ -660,7 +666,6 @@ export function useMobileConversation(
 						break;
 					} catch (cause) {
 						const delay = LOST_SEND_RESEND_DELAYS_MS[tries];
-						const here = () => mounted.current && pendingKeyRef.current === pendingKey;
 						// A long upload that ran out its time is not silently redone.
 						if (!isUnreachableError(cause) || delay === undefined || Date.now() - startedAt > LOST_SEND_RESEND_MAX_ATTEMPT_MS || !here()) throw cause;
 						await new Promise((resolve) => setTimeout(resolve, delay));

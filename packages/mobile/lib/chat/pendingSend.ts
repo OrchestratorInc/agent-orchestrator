@@ -106,16 +106,17 @@ function switchTarget(providerSwitch: ProviderSwitchInput | undefined): string {
 /**
  * Identifies a send's files, so a send with the same text but other files is
  * not taken for one the machine already has. A SHA-256 of every image's whole
- * data: a small edit anywhere in a picture changes it. Hashed natively, so
+ * data and every embedded file's contents: a small edit anywhere changes it. Hashed natively, so
  * large photos don't hold up the JS thread.
  */
-export async function attachmentFingerprint(images?: readonly { mimeType: string; data: string }[], resources?: readonly { uri: string; name: string }[]): Promise<string | undefined> {
+export async function attachmentFingerprint(images?: readonly { mimeType: string; data: string }[], resources?: readonly { uri: string; name: string; mimeType?: string; text?: string }[]): Promise<string | undefined> {
 	if (!images?.length && !resources?.length) return undefined;
 	// Loaded only for a send with files (as in sentry.ts).
 	const { CryptoDigestAlgorithm, digestStringAsync } = await import("expo-crypto");
 	const parts: string[] = [];
 	for (const image of images ?? []) parts.push(`image\u0000${image.mimeType}\u0000${image.data.length}\u0000${await digestStringAsync(CryptoDigestAlgorithm.SHA256, image.data)}`);
-	for (const resource of resources ?? []) parts.push(`resource\u0000${resource.uri}\u0000${resource.name}`);
+	// Two files of the same name share a URI: their contents tell them apart.
+	for (const resource of resources ?? []) parts.push(`resource\u0000${resource.uri}\u0000${resource.name}\u0000${resource.mimeType ?? ""}\u0000${resource.text === undefined ? "-" : await digestStringAsync(CryptoDigestAlgorithm.SHA256, resource.text)}`);
 	return digestStringAsync(CryptoDigestAlgorithm.SHA256, parts.join("\n"));
 }
 
