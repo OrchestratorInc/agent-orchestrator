@@ -32,6 +32,7 @@ import type {
 	CloudCpPromptSuggestionRequest,
 	CloudCpPromptSuggestionResponse,
 	CloudCpChatModelsResponse,
+	CloudCpChatSkillsResponse,
 	CloudCpCoderTemplateParametersResponse,
 	CloudCpCoderTemplatesResponse,
 	CloudCpClientEvent,
@@ -594,6 +595,8 @@ export interface CloudCpClient {
 		options?: CloudCpMutationOptions,
 	): Promise<CloudCpSendMessageResponse>;
 	listChatModels(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpChatModelsResponse>;
+	/** The skills the session's agent accepts, for the composer's "/" menu. A control plane without them answers 404. */
+	listChatSkills(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpChatSkillsResponse>;
 	/** The next message the person could send after a settled turn; a worker that cannot suggest fails. */
 	suggestChatPrompt(orgId: string, sessionId: string, body: CloudCpPromptSuggestionRequest, options?: CloudCpRequestOptions): Promise<CloudCpPromptSuggestionResponse>;
 	/** One review conversation's events (a review whose run has interfaceMode chat). */
@@ -1474,6 +1477,8 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			}),
 		listChatModels: (orgId, sessionId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/chat-models`, { signal: o?.signal }),
+		listChatSkills: (orgId, sessionId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/conversation/skills`, { signal: o?.signal }),
 		suggestChatPrompt: (orgId, sessionId, body, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/chat/prompt-suggestion`, { body, signal: o?.signal }),
 		listReviewChatEvents: (orgId, sessionId, reviewRunId, query, o) =>

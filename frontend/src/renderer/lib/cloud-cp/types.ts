@@ -2090,6 +2090,24 @@ export interface CloudCpSteerTurnRequest {
 	mentions?: CloudCpMentionToken[];
 }
 
+/**
+ * GET /orgs/{orgId}/sessions/{sessionId}/conversation/skills: the skills the
+ * session's agent accepts, each in the local daemon's
+ * listSessionConversationSkills shape. `unavailable` set means no list could
+ * be read now (a paused session, which the read never wakes, or a worker that
+ * predates the list): keep the list already shown.
+ */
+export interface CloudCpChatSkillsResponse {
+	skills: Array<{
+		name: string;
+		displayName: string;
+		description?: string;
+		inputHint?: string;
+		source?: string;
+	}>;
+	unavailable?: "paused" | "worker_outdated";
+}
+
 export interface CloudCpChatModelsResponse {
 	modes?: string[];
 	model?: string;

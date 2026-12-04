@@ -16,6 +16,7 @@ import { useCloudSessionStartRequestInFlight, useCloudWorkspaceReady } from "../
 import { WORKER_STARTING_CODE, cloudWorkerReadRetry, cloudWorkerRequest, cloudWorkerStartingRetryDelay, cloudWorkerStartingWaits, recordCloudWorkspaceStartupEvent } from "../../lib/cloud-worker-starting";
 import { useChatMessageFocus, useChatNavigationRequest, type ChatMessageFocusTarget } from "../../hooks/useChatMessageFocus";
 import { useCloudPromptSuggestion } from "../../hooks/useCloudPromptSuggestion";
+import { useCloudChatSkills } from "../../hooks/useCloudChatSkills";
 import { sessionUiKey } from "../../lib/hosts";
 import { useCloudSessionLive } from "../../hooks/useCloudSessionLive";
 import { useSessionBrowserLink } from "../../hooks/useSessionBrowserLink";
@@ -2156,6 +2157,8 @@ export function CloudSessionChatSurface({
 	// A guest's grant is per session, so their chat box opens only once the
 	// server has said which role this session gives them.
 	const readOnly = myRole === "viewer" || (myRole === undefined && cloud?.shared === true);
+	// The "/" menu's skills, as a local chat offers them; a viewer cannot send one.
+	const { skills: composerSkills, loading: composerSkillsLoading } = useCloudChatSkills(session, !readOnly);
 	const lease = useComposerLease({ client, orgId: cloud?.orgId, sessionId: session.id, userId: me, live, canWrite: !readOnly });
 	const leaseRef = useRef(lease);
 	leaseRef.current = lease;
@@ -2988,6 +2991,8 @@ export function CloudSessionChatSurface({
 			onLinkOpen={openLinkInBrowser}
 			onSessionLinkOpen={openSessionLink}
 			agentSwitch={agentSwitch}
+			skills={composerSkills}
+			skillsLoading={composerSkillsLoading}
 			models={models}
 			configOptions={configOptions}
 			onChooseConfigOption={configOptions?.length ? (id, choice) => {
