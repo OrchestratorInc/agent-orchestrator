@@ -22,7 +22,7 @@ vi.mock("@react-native-async-storage/async-storage", () => ({ default: storage }
 vi.mock("./conversationEvents", () => ({ subscribeConversationEvents: () => () => {} }));
 vi.mock("./conversationPoll", () => ({ conversationPollIntervalFor: () => null }));
 vi.mock("./savedConversations", () => ({ conversationSaver: { schedule: () => {}, flush: async () => {} }, loadSavedConversation: async () => null }));
-import { SEND_CONNECTION_LOST_COPY, useMobileConversation, type MobileConversation } from "./useConversation";
+import { LOST_SEND_RESEND_DELAYS_MS, SEND_CONNECTION_LOST_COPY, useMobileConversation, type MobileConversation } from "./useConversation";
 import { pendingSendKey } from "./pendingSend";
 
 const config = {} as ServerConfig;
@@ -58,7 +58,7 @@ beforeEach(() => {
 			: { controller: "ready", capabilities: ["images"], messages: [] } };
 	});
 });
-afterEach(async () => { if (renderer) await act(async () => renderer!.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
+afterEach(async () => { vi.useRealTimers(); if (renderer) await act(async () => renderer!.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
 
 it("resends a restored image message that never reached the machine, under its own id", async () => {
 	await mountWithFailedSend({ id: "lost-1", draftText: "Look at this", text: stagedText, hasAttachments: true, attachmentsStaged: true, kind: "send" });
@@ -119,7 +119,47 @@ it("saves that an image message's files are on the machine, and says a dropped c
 		if (init?.method === "POST") throw new UnreachableError("offline");
 		return { json: async () => ({ controller: "ready", capabilities: ["images"], messages: [] }) };
 	});
-	await act(async () => { await expect(conversation.send("Look at this", images)).rejects.toMatchObject({ deliveryUncertain: true }); });
+	vi.useFakeTimers();
+	let failed: unknown;
+	await act(async () => { void conversation.send("Look at this", images).catch((cause) => { failed = cause; }); });
+	await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+	expect(failed).toMatchObject({ deliveryUncertain: true });
 	expect(JSON.parse(stored.get(key)!)).toMatchObject({ hasAttachments: true, attachmentsStaged: true });
 	expect(conversation.pendingSends).toMatchObject([{ state: "failed", error: SEND_CONNECTION_LOST_COPY }]);
+	// Sent again by itself while the connection stayed gone, then given up on.
+	expect(posts("/messages")).toHaveLength(LOST_SEND_RESEND_DELAYS_MS.length + 1);
+});
+
+/** Each POST /messages answered in turn: a thrown error, or accepted. */
+async function sendWithAnswers(answers: (Error | "ok")[]) {
+	await act(async () => { renderer = create(<Harness />); });
+	request.mockImplementation(async (_cfg, path: string, init?: RequestInit) => {
+		if (init?.method === "POST" && path.endsWith("/messages")) {
+			const answer = answers.shift() ?? "ok";
+			if (answer !== "ok") throw answer;
+			return { json: async () => ({ turnId: "qa-turn", duplicate: false }) };
+		}
+		return { json: async () => ({ controller: "ready", capabilities: ["images"], messages: [] }) };
+	});
+	vi.useFakeTimers();
+	const outcome: { id?: string; failed?: unknown } = {};
+	await act(async () => { void conversation.send("Are you there?").then((id) => { outcome.id = id; }, (cause) => { outcome.failed = cause; }); });
+	await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+	return outcome;
+}
+
+it("sends a text message again by itself when its connection dropped, under the same id", async () => {
+	const outcome = await sendWithAnswers([new UnreachableError("offline"), new UnreachableError("timeout"), "ok"]);
+	expect(outcome.failed).toBeUndefined();
+	const ids = posts("/messages").map((call) => JSON.parse(String(call[2].body)).clientMessageId);
+	expect(ids).toHaveLength(3);
+	expect(new Set(ids)).toEqual(new Set([outcome.id]));
+	expect(conversation.pendingSends).toEqual([]);
+});
+
+it("does not send again when the machine answered with an error", async () => {
+	const outcome = await sendWithAnswers([new ApiError(400, "bad", "CHAT_BAD_REQUEST")]);
+	expect(outcome.failed).toMatchObject({ deliveryUncertain: true });
+	expect(posts("/messages")).toHaveLength(1);
+	expect(conversation.pendingSends).toMatchObject([{ state: "failed" }]);
 });

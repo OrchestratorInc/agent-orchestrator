@@ -52,6 +52,9 @@ import { isUnreachableError, NOT_PAIRED_ACTION_COPY, RECONNECTING_ACTION_COPY } 
 
 /** A send whose connection dropped before the machine answered. */
 export const SEND_CONNECTION_LOST_COPY = "The connection dropped while sending.";
+/** Waits before each automatic resend of a send whose connection dropped. */
+export const LOST_SEND_RESEND_DELAYS_MS = [1_000, 3_000, 6_000, 10_000];
+const LOST_SEND_RESEND_MAX_ATTEMPT_MS = 60_000;
 import { timeConnectionWait, type ConnectionWaitAction } from "../telemetry/connectionWaits";
 import { excerptDraftText } from "./responseQuotes";
 import { clearPendingSend, needsAttachmentRecovery, pendingSendConflict, pendingSendKey, readPendingSend, reservePendingSend, type PendingSendRecord } from "./pendingSend";
@@ -191,6 +194,10 @@ export function useMobileConversation(
 	// connection is reconnecting, not unpaired: the screen stays up through an
 	// app switch and an endpoint race, so actions can be tried in that window.
 	const offline = cfg ? "" : machine ? RECONNECTING_ACTION_COPY : NOT_PAIRED_ACTION_COPY;
+	// The newest route: a resend after a dropped connection takes the one the
+	// app re-raced to (Wi-Fi to cellular), not the one the send was lost on.
+	const cfgRef = useRef(cfg);
+	cfgRef.current = cfg;
 	const waitForConnectionRef = useRef(options?.waitForConnection);
 	waitForConnectionRef.current = options?.waitForConnection;
 	const machineRef = useRef(machine);
@@ -595,7 +602,7 @@ export function useMobileConversation(
 				}
 			}
 			setPendingSendsFor(pendingKey, (old) => upsertPending(old, { ...pending, state: "sending", error: undefined }));
-			try {
+			const attempt = async (route: ServerConfig) => {
 				let recovered = false;
 				if (needsAttachmentRecovery(Boolean(pending.restored), pending.hasAttachments, Boolean(pending.attachments?.length || pending.resources?.length))) {
 					if (options?.reviewId) throw new Error("Check review history first. If the reply is absent, discard it here, then reattach the files and send again.");
@@ -632,6 +639,28 @@ export function useMobileConversation(
 						: undefined;
 					if (providerSwitch) await switchProviderAndSend(route, sessionId, providerSwitch, message);
 					else await (options?.reviewId ? sendReviewerConversationMessage : sendConversationMessage)(route, options?.reviewId ?? sessionId, message);
+				}
+			};
+			try {
+				// A send lost on the way (no answer at all: the phone moved networks or
+				// lost signal) goes again by itself, under the same id, over the newest
+				// route. The machine keeps one message per id, so one that did arrive is
+				// not sent twice. Only an answer from the machine, or a connection that
+				// stays gone, fails it.
+				for (let tries = 0; ; tries++) {
+					const startedAt = Date.now();
+					try {
+						await attempt(route);
+						break;
+					} catch (cause) {
+						const delay = LOST_SEND_RESEND_DELAYS_MS[tries];
+						const here = () => mounted.current && pendingKeyRef.current === pendingKey;
+						// A long upload that ran out its time is not silently redone.
+						if (!isUnreachableError(cause) || delay === undefined || Date.now() - startedAt > LOST_SEND_RESEND_MAX_ATTEMPT_MS || !here()) throw cause;
+						await new Promise((resolve) => setTimeout(resolve, delay));
+						if (!here()) throw cause;
+						route = cfgRef.current ?? await connection(pending.kind === "steer" ? "steer" : "send");
+					}
 				}
 				setPendingSendsFor(pendingKey, (old) => old.filter((item) => item.id !== pending.id));
 				await refresh();
