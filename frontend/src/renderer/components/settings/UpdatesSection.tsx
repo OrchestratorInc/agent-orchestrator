@@ -647,7 +647,7 @@ function UpdateActions({
 					<p className="text-sm font-medium text-settings-label">{t("update.restart.whatsNew")}</p>
 					<DesktopReleaseNotes
 						notes={status.releaseNotes}
-						textClassName="settings-thin-scrollbar max-h-40 overflow-y-auto overscroll-contain text-pretty text-sm leading-5 text-settings-label"
+						textClassName="harness-list-scrollbar max-h-40 overflow-y-auto overscroll-contain pr-2 pb-1 text-pretty text-sm leading-5 text-settings-label"
 					/>
 				</div>
 			) : null}

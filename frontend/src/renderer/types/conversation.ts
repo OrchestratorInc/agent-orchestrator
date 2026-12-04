@@ -92,6 +92,11 @@ export type PlanStepStatus = "pending" | "in_progress" | "completed";
 export interface PlanStep {
 	text: string;
 	status: PlanStepStatus;
+	/**
+	 * A step of a list that spans turns that this turn saw unfinished: added, carried
+	 * in unfinished, or reopened. Unset on a step it only carried along already done.
+	 */
+	worked?: boolean;
 }
 
 /**
@@ -671,6 +676,8 @@ export interface SystemEventDetail {
 	senderSessionId?: string;
 	senderProjectId?: string;
 	senderDisplayName?: string;
+	/** steer: the label an AO Cloud automation steer carries in place of a sender. */
+	senderLabel?: string;
 	/** steer: the pull request event an AO Cloud feedback message it carried reports. */
 	pullRequestEvent?: PullRequestAutomation;
 	clientMessageId?: string;

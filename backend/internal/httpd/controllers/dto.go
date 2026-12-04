@@ -391,6 +391,8 @@ type ListSessionsQuery struct {
 	Limit            int    `query:"limit,omitempty" minimum:"1" maximum:"200" description:"Page size. When set, sessions are ordered pinned first, then most recently updated, and nextCursor resumes the list. When omitted, every match is returned."`
 	Cursor           string `query:"cursor,omitempty" description:"Opaque cursor returned by the previous page. Requires limit."`
 	PRState          string `query:"prState,omitempty" enum:"open,draft,merged,closed" description:"Keep sessions owning a pull request in this state. The list is then ordered by when each session's newest such PR reached the state, and the response echoes prState and carries total."`
+	BotID            string `query:"botId,omitempty" description:"Keep the sessions of this bot, its home session included."`
+	ParentSessionID  string `query:"parentSessionId,omitempty" description:"Keep the sessions this session started."`
 }
 
 // CleanupSessionsQuery is the query string accepted by POST /api/v1/sessions/cleanup.
@@ -730,7 +732,10 @@ type SpawnSessionRequest struct {
 	IssueID   domain.IssueID   `json:"issueId,omitempty"`
 	// ParentSessionID is supplied by `ao spawn` inside an AO session. The daemon
 	// validates it before deriving inherited worker settings.
-	ParentSessionID domain.SessionID       `json:"parentSessionId,omitempty"`
+	ParentSessionID domain.SessionID `json:"parentSessionId,omitempty"`
+	// Repos names the bot repos a bot's worker works in (`ao spawn --repo`).
+	// The bot is the parent session's; every name must be one of its repos.
+	Repos           []string               `json:"repos,omitempty" maxItems:"64" description:"Bot repo names the worker works in. Requires parentSessionId, the bot session that starts the worker."`
 	TrackerProvider domain.TrackerProvider `json:"trackerProvider,omitempty" enum:"github,gitlab"`
 	Kind            domain.SessionKind     `json:"kind,omitempty" enum:"worker,orchestrator"`
 	Harness         domain.AgentHarness    `json:"harness,omitempty" enum:"claude-code,codex,aider,opencode,opencode-v2,grok,droid,amp,agy,crush,cursor,qwen,gemini,copilot,goose,auggie,continue,devin,cline,kimi,muse,kiro,kilocode,vibe,pi,kimchi,omp,fx,prime-agent,autohand,unreal-agent,codewhale,mimo-code,minimax-code,deepseek-harness,openhands,command-code,mastra-code,docker-agent,memcode,hermes,stakpak,open-interpreter,tau"`
@@ -1576,6 +1581,7 @@ type CleanupSessionsResponse struct {
 type SendSessionMessageRequest struct {
 	// SenderSessionID is cooperative loopback attribution, not authentication.
 	SenderSessionID string `json:"senderSessionId,omitempty"`
+	SenderName      string `json:"senderName,omitempty" maxLength:"60"`
 	Message         string `json:"message" minLength:"1" maxLength:"4096"`
 	// UserAuthored marks content written directly by the user but delivered via
 	// AO's automation relay, such as inline document feedback.
@@ -2865,6 +2871,7 @@ type CreateAutomationRequest struct {
 	HookSignatureHeader string   `json:"hookSignatureHeader,omitempty"`
 	HookFilters         []string `json:"hookFilters,omitempty"`
 	HookDedupeKey       string   `json:"hookDedupeKey,omitempty"`
+	ContinueSession     *bool    `json:"continueSession,omitempty"`
 }
 
 // UpdateAutomationRequest is the partial body accepted when updating an automation.
@@ -2886,6 +2893,7 @@ type UpdateAutomationRequest struct {
 	HookSignatureHeader *string   `json:"hookSignatureHeader,omitempty"`
 	HookFilters         *[]string `json:"hookFilters,omitempty"`
 	HookDedupeKey       *string   `json:"hookDedupeKey,omitempty"`
+	ContinueSession     *bool     `json:"continueSession,omitempty"`
 }
 
 // AutomationRunSummaryResponse is the latest-run projection attached to a definition.
@@ -2928,6 +2936,7 @@ type AutomationResponse struct {
 	HookSignatureHeader string   `json:"hookSignatureHeader,omitempty"`
 	HookFilters         []string `json:"hookFilters,omitempty"`
 	HookDedupeKey       string   `json:"hookDedupeKey,omitempty"`
+	ContinueSession     bool     `json:"continueSession" description:"Off (the default), each run starts a new session with only the prompt. On, a run sends its prompt as a new message to the previous run's session when that session still exists, has not ended, runs in Chat and is on the automation's agent, resuming a stopped agent first; otherwise it starts a new session, which later runs continue. A run in a kept session completes when its turn does, and the session stays open for the next run."`
 }
 
 // HookCallResponse reports what happened to one call to /hooks/{hookKey}.
@@ -3131,61 +3140,6 @@ type TerminalShellCheckResponse struct {
 	Message    string `json:"message,omitempty" description:"Why the path cannot launch."`
 }
 
-// CueIDParam is the {cueId} path parameter of the /cues/{cueId} routes.
-type CueIDParam struct {
-	CueID string `path:"cueId" description:"Cue identifier."`
-}
-
-// CueProjectIDParam is the {projectId} path parameter of the project-scoped
-// /projects/{projectId}/cues routes.
-type CueProjectIDParam struct {
-	ProjectID string `path:"projectId" description:"Project whose cues are listed or extended."`
-}
-
-// CueDefinitionRequest is the complete editable definition accepted when
-// creating or replacing a cue.
-type CueDefinitionRequest struct {
-	Name    string `json:"name" maxLength:"64" description:"Short cue name, unique within the project. Trimmed; must be non-empty and at most 64 bytes."`
-	Type    string `json:"type" description:"Cue kind: command sends to a project- or session-scoped shell terminal; agent sends an authored prompt. Definition body limit: 128 KiB."`
-	Command string `json:"command,omitempty" maxLength:"4096" description:"Shell command for a command cue. At most 4096 bytes; cleared when saving agent cues."`
-	Prompt  string `json:"prompt,omitempty" maxLength:"16384" description:"Agent instruction for an agent cue. At most 16384 bytes; cleared when saving command cues."`
-}
-
-// CueResponse is one project-scoped reusable quick action.
-type CueResponse struct {
-	ID        string    `json:"id"`
-	ProjectID string    `json:"projectId"`
-	Name      string    `json:"name"`
-	Type      string    `json:"type"`
-	Command   string    `json:"command,omitempty"`
-	Prompt    string    `json:"prompt,omitempty"`
-	CreatedAt time.Time `json:"createdAt"`
-	UpdatedAt time.Time `json:"updatedAt"`
-}
-
-// ListCuesResponse is the body of GET /api/v1/projects/{projectId}/cues.
-type ListCuesResponse struct {
-	Cues []CueResponse `json:"cues"`
-}
-
-// InvokeCueRequest is the optional body of POST /api/v1/cues/{cueId}/invoke.
-type InvokeCueRequest struct {
-	SessionID string `json:"sessionId,omitempty" description:"Optional exact session target. Agent cues message it; command cues use its worktree. Omit it to spawn an agent worker or run a command in the project root. A supplied id must be non-blank and compatible, and never falls back to a replacement worker. Invocation body limit: 4 KiB."`
-	Shell     string `json:"shell,omitempty" description:"Desktop shell selection used only for command cues."`
-}
-
-// InvokeCueResponse is the body of POST /api/v1/cues/{cueId}/invoke.
-type InvokeCueResponse struct {
-	Kind          string                 `json:"kind" enum:"agent,command" description:"Invocation kind."`
-	SessionID     string                 `json:"sessionId,omitempty" description:"For agent cues, the session that received the prompt or newly spawned worker."`
-	ShellTerminal *ShellTerminalResponse `json:"shellTerminal,omitempty" description:"For command cues, the normal shell terminal that received the command."`
-}
-
-// CueEnvelope is the { cue } response body for cue reads and mutations.
-type CueEnvelope struct {
-	Cue CueResponse `json:"cue"`
-}
-
 // ConnectorIDParam is the {connectorId} path parameter of the /connectors/{connectorId} routes.
 type ConnectorIDParam struct {
 	ConnectorID string `path:"connectorId" description:"Connector ID or key."`
@@ -3240,17 +3194,6 @@ type ConnectorResponse struct {
 // ListConnectorsResponse is the body of GET /api/v1/connectors.
 type ListConnectorsResponse struct {
 	Connectors []ConnectorResponse `json:"connectors"`
-}
-
-// ConnectorAvailabilityRequest turns connectors and the agent session tools on or off; the desktop app
-// sends its Developer mode.
-type ConnectorAvailabilityRequest struct {
-	Enabled *bool `json:"enabled"`
-}
-
-// ConnectorAvailabilityResponse is whether connectors and the agent session tools are on.
-type ConnectorAvailabilityResponse struct {
-	Enabled bool `json:"enabled"`
 }
 
 // ConnectorEnvelope is the { connector } response body for connector reads and changes.
@@ -4020,6 +3963,7 @@ type ProviderSwitchRequest struct {
 type ProviderSwitchResponse struct {
 	Status                  string                           `json:"status"`
 	Message                 *SendConversationMessageResponse `json:"message,omitempty"`
+	State                   *domain.ProviderSwitchState      `json:"state,omitempty"`
 	StoppedTurn             bool                             `json:"stoppedTurn,omitempty"`
 	CancelledQueuedMessages int                              `json:"cancelledQueuedMessages,omitempty"`
 	FailedPendingApprovals  bool                             `json:"failedPendingApprovals,omitempty"`
@@ -4089,6 +4033,7 @@ type SteerConversationRequest struct {
 	// SenderSessionID identifies the AO session that authored an automation steer.
 	// It is optional so older callers and in-app human steering remain unchanged.
 	SenderSessionID string `json:"senderSessionId,omitempty"`
+	SenderName      string `json:"senderName,omitempty" maxLength:"60"`
 	// Attachments are native image prompt blocks delivered with the correction.
 	Attachments []ConversationImageContentRequest `json:"attachments,omitempty"`
 	// ClientMessageID makes a retry idempotent at AO's durable daemon boundary. The
@@ -4390,6 +4335,10 @@ type ConversationPlanResponse struct {
 type ConversationPlanStepResponse struct {
 	Text   string `json:"text"`
 	Status string `json:"status" enum:"pending,in_progress,completed"`
+	// Worked marks a step of a list that spans turns that this turn saw unfinished:
+	// added, carried in unfinished, or reopened. Absent on a step it only carried
+	// along already done, and on lists the daemon recorded before this field.
+	Worked bool `json:"worked,omitempty"`
 }
 
 // ConversationTurnArtifactsResponse lists the session artifacts a turn changed.
@@ -4912,6 +4861,8 @@ type SettingsResponse struct {
 	CommitAttribution bool `json:"commitAttribution" description:"Beta: new sessions add a Co-authored-by: orchestrator-inc[bot] trailer to commits and an Generated by Orchestrator line to PR bodies, unless the project turns them off."`
 	// SkillSharing gives every agent the user's skills it does not load itself.
 	SkillSharing bool `json:"skillSharing" description:"Sessions get the user's skills from ~/.agents, ~/.claude and ~/.codex that their agent does not load itself, inside Orchestrator only. A running session follows at its next resume."`
+	// BotsExperience shows the bot UI in the app.
+	BotsExperience bool `json:"botsExperience" description:"The app shows bots: creating them, their chats and their sessions. Off by default. The bot API and CLI work either way, and bots are kept while it is off."`
 	// SessionRetentionDays is how long an archived session is kept.
 	SessionRetentionDays int `json:"sessionRetentionDays" description:"Days an archived session whose worktree is released is kept before the daemon deletes it permanently; 0 keeps it."`
 	// CloudEnabled reports whether the cloud offering is available: on for
@@ -4970,6 +4921,11 @@ type UpdateCommitAttributionRequest struct {
 
 // UpdateChatHibernationRequest flips the daemon-owned idle Chat gate.
 type UpdateChatHibernationRequest struct {
+	Enabled *bool `json:"enabled"`
+}
+
+// UpdateBotsExperienceRequest switches the Bots Experience setting.
+type UpdateBotsExperienceRequest struct {
 	Enabled *bool `json:"enabled"`
 }
 
@@ -5458,6 +5414,30 @@ type AccessActionIDParam struct {
 	ActionID string `path:"actionId" description:"Catalog action id, for example session.spawn."`
 }
 
+// AccessCheckRequest names a call to judge without running it.
+type AccessCheckRequest struct {
+	Method string         `json:"method" description:"HTTP method of the call."`
+	Path   string         `json:"path" description:"Path of the call, with its query string when it has one."`
+	Body   map[string]any `json:"body,omitempty" description:"JSON body of the call. Only the field that names its project or session is read."`
+}
+
+// AccessCheckTarget is what a checked call would act on.
+type AccessCheckTarget struct {
+	Session string `json:"session,omitempty"`
+	Project string `json:"project,omitempty" description:"Left out when the caller's grant does not reach this project."`
+}
+
+// AccessCheckResponse says whether the caller may run a call. Nothing was run.
+type AccessCheckResponse struct {
+	Action  string             `json:"action,omitempty" description:"Catalog action id. Empty for a route outside the catalog."`
+	Level   string             `json:"level,omitempty" enum:"read,operate,manage" description:"Level the action needs."`
+	Grant   string             `json:"grant,omitempty" enum:"read,operate,manage" description:"Level of the caller's grant. Empty when the caller has no limit."`
+	Target  *AccessCheckTarget `json:"target,omitempty"`
+	Allowed bool               `json:"allowed"`
+	Reason  string             `json:"reason,omitempty" enum:"not_in_catalog,level,project" description:"Why the call is refused."`
+	Message string             `json:"message,omitempty"`
+}
+
 // AccessTokenResponse is one agent token. The secret is never returned after creation.
 type AccessTokenResponse struct {
 	ID         string              `json:"id"`
@@ -5829,4 +5809,75 @@ type PressSessionDeviceButtonRequest struct {
 // CloseSessionDeviceRequest releases the session's device.
 type CloseSessionDeviceRequest struct {
 	Shutdown bool `json:"shutdown,omitempty" description:"Also power the simulator or emulator off."`
+}
+
+// BotIDParam is the {botId} path parameter of the /bots/{botId} routes.
+type BotIDParam struct {
+	BotID string `path:"botId" description:"Bot identifier."`
+}
+
+// BotRepoRequest adds one existing local repo to a bot.
+type BotRepoRequest struct {
+	// Name is what `ao spawn --repo` uses. Empty derives it from the folder.
+	Name  string              `json:"name,omitempty" maxLength:"64" description:"Name workers use with ao spawn --repo. Empty derives it from the folder name."`
+	Path  string              `json:"path" maxLength:"4096" description:"Absolute path of a local git repository."`
+	Setup domain.BotRepoSetup `json:"setup,omitempty"`
+}
+
+// CreateBotRequest is the body of POST /api/v1/bots.
+type CreateBotRequest struct {
+	Name      string              `json:"name" maxLength:"64"`
+	Color     string              `json:"color,omitempty" maxLength:"32" description:"Palette token, such as violet. Defaults to blue."`
+	Objective string              `json:"objective,omitempty" maxLength:"4096"`
+	Settings  *domain.BotSettings `json:"settings,omitempty"`
+	Repos     []BotRepoRequest    `json:"repos,omitempty" maxItems:"64"`
+}
+
+// UpdateBotRequest is the body of PATCH /api/v1/bots/{botId}. Omitted fields
+// are left as they are; settings replace the bot's settings as a whole.
+type UpdateBotRequest struct {
+	Name      *string             `json:"name,omitempty" maxLength:"64"`
+	Color     *string             `json:"color,omitempty" maxLength:"32"`
+	Objective *string             `json:"objective,omitempty" maxLength:"4096"`
+	Settings  *domain.BotSettings `json:"settings,omitempty"`
+}
+
+// ReplaceBotReposRequest is the body of PUT /api/v1/bots/{botId}/repos.
+type ReplaceBotReposRequest struct {
+	Repos []BotRepoRequest `json:"repos" maxItems:"64"`
+}
+
+// BotRepoResponse is one repo of a bot.
+type BotRepoResponse struct {
+	ID            string              `json:"id"`
+	Name          string              `json:"name"`
+	Path          string              `json:"path"`
+	OriginURL     string              `json:"originUrl,omitempty"`
+	DefaultBranch string              `json:"defaultBranch,omitempty"`
+	Setup         domain.BotRepoSetup `json:"setup"`
+	AddedAt       time.Time           `json:"addedAt"`
+}
+
+// BotResponse is a bot with its repos.
+type BotResponse struct {
+	ID            string             `json:"id"`
+	Name          string             `json:"name"`
+	Color         string             `json:"color"`
+	Objective     string             `json:"objective,omitempty"`
+	Settings      domain.BotSettings `json:"settings"`
+	Runtime       string             `json:"runtime"`
+	HomeSessionID string             `json:"homeSessionId,omitempty"`
+	Repos         []BotRepoResponse  `json:"repos"`
+	CreatedAt     time.Time          `json:"createdAt"`
+	UpdatedAt     time.Time          `json:"updatedAt"`
+}
+
+// BotEnvelope wraps one bot.
+type BotEnvelope struct {
+	Bot BotResponse `json:"bot"`
+}
+
+// ListBotsResponse is the body of GET /api/v1/bots.
+type ListBotsResponse struct {
+	Bots []BotResponse `json:"bots"`
 }

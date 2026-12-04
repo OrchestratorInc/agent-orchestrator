@@ -99,13 +99,11 @@ var catalog = []Action{
 
 	everyProject("project.list", LevelRead, http.MethodGet, "/api/v1/projects"),
 	onProject("project.get", LevelRead, http.MethodGet, ""),
-	{ID: "cue.list", Level: LevelRead, Method: http.MethodGet, Path: "/api/v1/projects/{projectId}/cues", Project: ProjectParam, Key: "projectId"},
 
-	everyProject("project.add", LevelManage, http.MethodPost, "/api/v1/projects"),
+	everyProject("project.add", LevelOperate, http.MethodPost, "/api/v1/projects"),
 	onProject("project.update", LevelManage, http.MethodPut, ""),
 	onProject("project.configure", LevelManage, http.MethodPut, "/config"),
 	onProject("project.remove", LevelManage, http.MethodDelete, ""),
-	{ID: "cue.create", Level: LevelManage, Method: http.MethodPost, Path: "/api/v1/projects/{projectId}/cues", Project: ProjectParam, Key: "projectId"},
 
 	everyProject("pr.merge", LevelOperate, http.MethodPost, "/api/v1/prs/{id}/merge"),
 	everyProject("pr.resolve-comments", LevelOperate, http.MethodPost, "/api/v1/prs/{id}/resolve-comments"),
@@ -117,12 +115,15 @@ var catalog = []Action{
 	everyProject("automation.list", LevelRead, http.MethodGet, "/api/v1/automations"),
 	everyProject("automation.get", LevelRead, http.MethodGet, "/api/v1/automations/{automationId}"),
 	everyProject("automation.runs", LevelRead, http.MethodGet, "/api/v1/automations/{automationId}/runs"),
-	everyProject("automation.create", LevelManage, http.MethodPost, "/api/v1/automations"),
-	everyProject("automation.update", LevelManage, http.MethodPatch, "/api/v1/automations/{automationId}"),
+	everyProject("automation.create", LevelOperate, http.MethodPost, "/api/v1/automations"),
+	everyProject("automation.update", LevelOperate, http.MethodPatch, "/api/v1/automations/{automationId}"),
 	everyProject("automation.delete", LevelManage, http.MethodDelete, "/api/v1/automations/{automationId}"),
 
 	machine("agent.list", LevelRead, http.MethodGet, "/api/v1/agents"),
 	machine("agent.models", LevelRead, http.MethodGet, "/api/v1/agents/{agent}/models"),
+	machine("agent.readiness", LevelRead, http.MethodGet, "/api/v1/agents/readiness"),
+	machine("agent.auth-plans", LevelRead, http.MethodGet, "/api/v1/agents/auth-plans"),
+	machine("system.github-auth", LevelRead, http.MethodGet, "/api/v1/system/github-auth"),
 	machine("account.list", LevelRead, http.MethodGet, "/api/v1/agents/accounts"),
 	machine("account.usage", LevelRead, http.MethodGet, "/api/v1/agents/accounts/usage"),
 	{ID: "account.session", Level: LevelRead, Method: http.MethodGet, Path: "/api/v1/agents/accounts/sessions/{sessionId}", Project: ProjectSession, Key: "sessionId"},

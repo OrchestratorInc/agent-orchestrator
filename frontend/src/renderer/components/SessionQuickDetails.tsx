@@ -1,7 +1,7 @@
-import { hashKey, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { branchTopic, limitBoardPullRequests } from "@aoagents/product-ui";
 import { useReducedMotion } from "motion/react";
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	CheckWaves,
@@ -19,26 +19,22 @@ import {
 	Settings2,
 } from "@/components/app-icons";
 import { useCloudCp } from "../hooks/useCloudCp";
-import { conversationModelsQueryKey, conversationQueryKey } from "../hooks/useConversation";
 import {
 	isChangedWorkspaceFile,
 	sessionWorkspaceFilesQueryOptions,
 	type WorkspaceFilesResponse,
 } from "../hooks/useSessionWorkspaceFiles";
-import { agentModelDisplayLabel } from "../lib/agent-model-choices";
-import { agentLabel } from "../lib/agent-options";
 import type { ArtifactRow } from "../lib/artifacts";
 import { aoBridge } from "../lib/bridge";
-import { prDisplayTitle, prQuickStatus, samePRUrl, type PRQuickStatus } from "../lib/pr-display";
+import { prDisplayTitle, prQuickStatus, prReviewers, samePRUrl, type PRQuickStatus } from "../lib/pr-display";
 import { useSessionScmSummary } from "../hooks/useSessionScmSummary";
+import { useTitleMarquee } from "../hooks/useTitleMarquee";
 import { openPR as openPRInSession } from "../lib/pr-tabs";
-import { claudeModelName } from "../lib/cloud-model-catalog";
 import { sessionUiKey } from "../lib/hosts";
 import { isMacPlatform } from "../lib/platform";
 import { sessionBranchPresentation } from "../lib/session-branch";
 import { cn } from "../lib/utils";
 import { useUiStore, type InspectorView } from "../stores/ui-store";
-import { answeringModel, type ChatModel, type ConversationSnapshot } from "../types/conversation";
 import {
 	sessionDeliverables,
 	sessionWorkspaceReady,
@@ -48,14 +44,13 @@ import {
 	type SessionArtifact,
 	type WorkspaceSession,
 } from "../types/workspace";
-import { AgentAvatar } from "./AgentAvatar";
+import { PRAvatar } from "./PRComments";
 import { ArtifactThumbnail } from "./ArtifactThumbnail";
 import { SubagentIcon } from "./icons";
 import { MenuKitContext, dropdownMenuKit } from "./menu-model";
 import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMenuItems";
 import { INSPECTOR_SPRING_MS } from "./SessionInspectorRail";
 import { BOARD_ARTIFACT_EXPANDED_LIMIT, BOARD_ARTIFACT_LIMIT } from "./SessionsBoardAdapters";
-import { formatEffortLabel } from "./settings/EffortPicker";
 import { Button } from "./ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
@@ -139,28 +134,9 @@ function useSessionDiffStats(session: WorkspaceSession, orchestrator: boolean, h
 	};
 }
 
-const EMPTY_CHAT_MODELS: ChatModel[] = [];
-
-/**
- * Subscribe reactively to a TanStack Query cache entry without creating a
- * QueryObserver (safe for keys owned by `useInfiniteQuery`).
- */
-function useCachedQueryData<T>(queryKey: readonly unknown[]): T | undefined {
-	const queryClient = useQueryClient();
-	const keyHash = hashKey(queryKey);
-	const subscribe = useCallback(
-		(onStoreChange: () => void) =>
-			queryClient.getQueryCache().subscribe((event) => {
-				if (event.query.queryHash === keyHash) onStoreChange();
-			}),
-		[keyHash, queryClient],
-	);
-	return useSyncExternalStore(subscribe, () => queryClient.getQueryData<T>(queryKey));
-}
-
 /**
  * Compact floating quick-details card for a session: project & branch header +
- * `...` menu, `Changes +X -Y`, separate status and agent/model rows, PR row,
+ * `...` menu, `Changes +X -Y`, PR rows,
  * artifact thumbnail previews, and quick Inspector links.
  */
 export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
@@ -184,24 +160,6 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	const artifactsUnseen = useUiStore((state) => Boolean(state.inspectorSessions[uiSessionId]?.artifactsUnseen));
 
 	const diff = useSessionDiffStats(session, orchestrator, hostId);
-	const snapshot = useCachedQueryData<InfiniteData<ConversationSnapshot>>(conversationQueryKey(session.id, hostId))?.pages[0];
-	const cachedModels = useCachedQueryData<ChatModel[]>(conversationModelsQueryKey(session.id, hostId)) ?? EMPTY_CHAT_MODELS;
-	const rawModel = snapshot?.settings ? answeringModel(snapshot) : snapshot?.modelReroute?.toModel;
-	const strippedModel = rawModel ? rawModel.slice(rawModel.lastIndexOf("/") + 1).replace(/\[.*$/, "") : undefined;
-	const matchedModel = strippedModel
-		? cachedModels.find((entry) => entry.id === rawModel || entry.id === strippedModel)
-		: undefined;
-	const modelLabel = strippedModel
-		? agentModelDisplayLabel(
-			session.provider,
-			matchedModel?.displayName ?? claudeModelName(strippedModel) ?? strippedModel,
-		)
-		: undefined;
-	const rawEffort = snapshot?.settings?.reasoningEffort || matchedModel?.defaultEffort;
-	const effortLabel = rawEffort ? formatEffortLabel(rawEffort, t) : undefined;
-
-	const providerName = agentLabel(session.provider);
-
 	const { branch } = sessionBranchPresentation(session);
 	const showBranch = !orchestrator && Boolean(branch);
 	const prs = sortedPRs(session);
@@ -334,30 +292,6 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 				</button>
 			) : null}
 
-			{/* Divider */}
-			<div className="mx-2 my-1.5 border-t border-border" data-quick-details-divider="" />
-
-			{/* Session details: agent/model row */}
-			<div
-				className="flex min-w-0 items-center justify-between gap-2 px-2 py-1.5 text-sm text-foreground"
-				data-quick-details-static-row=""
-				data-testid="quick-details-agent-row"
-				title={[providerName, modelLabel ?? rawModel, effortLabel].filter(Boolean).join(" · ")}
-			>
-				<span className="inline-flex min-w-0 items-center gap-2">
-					<span className="inline-flex size-icon-sm shrink-0 items-center justify-center">
-						<AgentAvatar className="size-3.5 shrink-0" decorative provider={session.provider} />
-					</span>
-					<span className="truncate">{providerName}</span>
-				</span>
-				{modelLabel || effortLabel ? (
-					<span className="inline-flex min-w-0 shrink items-baseline gap-1 text-xs" data-testid="quick-details-agent">
-						{modelLabel ? <span className="truncate text-muted-foreground">{modelLabel}</span> : null}
-						{effortLabel ? <span className="shrink-0 text-passive">{effortLabel}</span> : null}
-					</span>
-				) : null}
-			</div>
-
 			{/* Pull Requests */}
 			{prs.length > 0 ? (
 				<>
@@ -370,16 +304,23 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 							const number = t("pr.others.short", { number: pr.number });
 							const fullTitle = summary?.title?.trim();
 							const title = fullTitle ? prDisplayTitle(fullTitle) : undefined;
+							// Everyone who has reviewed or commented, from their submitted reviews: a
+							// request still unanswered isn't shown, and a re-request doesn't hide
+							// someone who already answered.
+							const submitted = new Set((summary?.review?.reviews ?? []).map((review) => review.reviewerId));
+							const reviewers = submitted.size > 0 ? prReviewers(summary!).filter((reviewer) => submitted.has(reviewer.login)) : [];
+							const checksMeta = status.checks ? <QuickChecksMeta checks={status.checks} label={status.label} /> : status.label;
 							return (
 								<QuickRow
 									icon={<PrIcon aria-hidden="true" className={cn("size-icon-sm shrink-0", prIcons[pr.state].className)} />}
 									key={pr.url || pr.number}
 									label={title || number}
 									labelDetail={title ? number : undefined}
-									meta={status.checks ? <QuickChecksMeta checks={status.checks} label={status.label} /> : status.label}
+									meta={checksMeta}
 									metaClassName={status.className}
+									metaEnd={reviewers.length > 0 ? <QuickReviewers reviewers={reviewers} /> : undefined}
+									stacked
 									title={fullTitle ? `${fullTitle} ${number}` : undefined}
-									wrap
 									onClick={(event) => openPR(pr.url, event, summary?.htmlUrl || pr.url)}
 									testId="quick-details-pr-row"
 								/>
@@ -547,6 +488,29 @@ function QuickOverflowToggle({
 	);
 }
 
+/** Reviewers' avatars, overlapping, at most three then "+N". */
+function QuickReviewers({ reviewers }: { reviewers: readonly { login: string; bot?: boolean }[] }) {
+	const { t } = useTranslation();
+	const shown = reviewers.slice(0, QUICK_REVIEWERS_SHOWN);
+	const more = reviewers.length - shown.length;
+	const label = t("quickDetails.reviewedBy", { names: reviewers.map((reviewer) => reviewer.login).join(", ") });
+	return (
+		<span aria-label={label} className="inline-flex items-center" data-testid="quick-details-pr-reviewers" role="img" title={label}>
+			{shown.map((reviewer, index) => (
+				<span
+					className={cn("inline-flex shrink-0 rounded-full ring-1 ring-(--quick-details-fill)", index > 0 && "-ml-1")}
+					key={reviewer.login}
+				>
+					<PRAvatar bot={reviewer.bot} name={reviewer.login} size="sm" />
+				</span>
+			))}
+			{more > 0 ? <span aria-hidden="true" className="ml-1 tabular-nums text-muted-foreground">{t("share.people.more", { count: more })}</span> : null}
+		</span>
+	);
+}
+
+const QUICK_REVIEWERS_SHOWN = 3;
+
 /**
  * A PR's checks in little width: a glyph and "2/32", the full wording ("2/32
  * checks failing") read out and shown on hover. A running run's ring fills as
@@ -598,14 +562,16 @@ function QuickRow({
 	onClick,
 	testId,
 	title,
-	wrap = false,
+	stacked = false,
+	metaEnd,
 }: {
 	icon: ReactNode;
 	label: string;
 	/** Quieter text after the label, such as a PR's number after its title. */
 	labelDetail?: string;
-	/** Let the label wrap onto a second line (never more) instead of truncating on one. */
-	wrap?: boolean;
+	/** The label alone on one line; the meta, and `metaEnd` at its far end, on a second line under it. */
+	stacked?: boolean;
+	metaEnd?: ReactNode;
 	count?: number;
 	meta?: ReactNode;
 	title?: string;
@@ -615,11 +581,12 @@ function QuickRow({
 	onClick: (event: MouseEvent<HTMLButtonElement>) => void;
 	testId: string;
 }) {
+	const marquee = useTitleMarquee();
 	return (
 		<button
 			className={cn(
 				"group flex w-full min-w-0 cursor-pointer justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
-				wrap ? "items-start" : "items-center",
+				"items-center",
 				muted ? "text-muted-foreground hover:text-foreground" : "text-foreground/85 hover:text-foreground",
 			)}
 			data-muted={muted ? "true" : undefined}
@@ -629,13 +596,19 @@ function QuickRow({
 			title={title}
 			type="button"
 		>
-			{wrap ? (
-				// The icon and the meta sit on the first line; the label and its detail wrap together.
-				<span className="flex min-w-0 items-start gap-2">
-					<span className="flex h-5 shrink-0 items-center">{icon}</span>
-					<span className="line-clamp-2 min-w-0 [overflow-wrap:anywhere]" data-quick-row-label="">
-						{label}
-						{labelDetail ? <span className="text-muted-foreground group-hover:text-foreground/85"> {labelDetail}</span> : null}
+			{stacked ? (
+				<span className="grid w-full min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-0.5">
+					{icon}
+					<span className="flex min-w-0 items-baseline gap-1" data-quick-row-label="">
+						{/* No ellipsis: a title that doesn't fit fades out and, while hovered, slides to its end, as the sidebar's session titles do. */}
+						<span className="session-title min-w-0" ref={marquee.boxRef}>
+							<span className="session-title-track" ref={marquee.textRef}>{label}</span>
+						</span>
+						{labelDetail ? <span className="shrink-0 text-muted-foreground group-hover:text-foreground/85">{labelDetail}</span> : null}
+					</span>
+					<span className="col-span-2 flex min-h-4 min-w-0 items-center justify-between gap-2 text-xs" data-quick-row-meta="">
+						{meta ? <span className={cn("min-w-0", metaClassName ?? "text-passive group-hover:text-muted-foreground")}>{meta}</span> : <span />}
+						{metaEnd}
 					</span>
 				</span>
 			) : (
@@ -645,13 +618,13 @@ function QuickRow({
 					{labelDetail ? <span className="shrink-0 text-passive group-hover:text-muted-foreground">{labelDetail}</span> : null}
 				</span>
 			)}
-			<span className={cn("flex shrink-0 items-center gap-1.5", wrap && "h-5")}>
+			{stacked ? null : <span className="flex shrink-0 items-center gap-1.5">
 				{badge ? <span aria-hidden="true" className="size-1.5 rounded-full bg-primary" /> : null}
 				{meta ? <span className={cn("text-xs", metaClassName ?? "text-passive group-hover:text-muted-foreground")}>{meta}</span> : null}
 				{count !== undefined && count > 0 ? (
 					<span className="font-mono text-xs tabular-nums text-passive group-hover:text-muted-foreground">{count}</span>
 				) : null}
-			</span>
+			</span>}
 		</button>
 	);
 }
@@ -828,7 +801,7 @@ export function SessionQuickDetailsFloatingPanel({
 				aria-hidden={hidden}
 				aria-label={t("quickDetails.aria")}
 				className={cn(
-					"board-scrollbar absolute z-[calc(var(--z-chrome)-1)] overflow-x-hidden overflow-y-auto border border-border bg-[color-mix(in_oklch,var(--background)_45%,var(--card))] text-card-foreground shadow-md",
+					"board-scrollbar absolute z-[calc(var(--z-chrome)-1)] overflow-x-hidden overflow-y-auto border border-border bg-(--quick-details-fill) text-card-foreground shadow-md [--quick-details-fill:color-mix(in_oklch,var(--background)_45%,var(--card))]",
 					hidden && "invisible",
 				)}
 				data-embedded={embedded ? "true" : undefined}

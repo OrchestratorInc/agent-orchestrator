@@ -180,6 +180,9 @@ func newTaskStartCommand(ctx *commandContext) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if ctx.dry != nil {
+				return *ctx.dry
+			}
 			// A result already settled as "submitted, not confirmed" (exit 4)
 			// carries its own instructions; a wait would replace them.
 			if opts.wait && !res.waitTimedOut && (res.Status == taskStatusStarting || res.Status == taskStatusQueued || res.Status == taskStatusRunning) {
@@ -521,7 +524,20 @@ func (c *commandContext) createTask(ctx context.Context, project projectDetails,
 			return nil
 		}
 		probed[agent] = true
-		return c.preflightTaskAgent(ctx, agent, unsupportedFix)
+		if !c.dryRun {
+			return c.preflightTaskAgent(ctx, agent, unsupportedFix)
+		}
+		path := "/api/v1/agents/" + url.PathEscape(agent) + "/probe"
+		verdict, err := c.accessVerdict(ctx, http.MethodPost, path, nil, nil)
+		if err != nil {
+			res := failedTask("", nil, fmt.Sprintf("check agent %s: %s", agent, err.Error()), "")
+			return &res
+		}
+		if !verdict.Allowed {
+			_ = c.reportVerdict(http.MethodPost, path, verdict)
+			return &taskResult{}
+		}
+		return nil
 	}
 	preflight := func(agent string) *taskResult { return probe(agent, workerFix) }
 
