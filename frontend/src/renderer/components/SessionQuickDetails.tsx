@@ -29,7 +29,7 @@ import { agentModelDisplayLabel } from "../lib/agent-model-choices";
 import { agentLabel } from "../lib/agent-options";
 import type { ArtifactRow } from "../lib/artifacts";
 import { aoBridge } from "../lib/bridge";
-import { prDisplayTitle, prQuickStatus, samePRUrl, type PRQuickStatus } from "../lib/pr-display";
+import { prDisplayTitle, prQuickStatus, prReviewers, samePRUrl, type PRQuickStatus } from "../lib/pr-display";
 import { useSessionScmSummary } from "../hooks/useSessionScmSummary";
 import { openPR as openPRInSession } from "../lib/pr-tabs";
 import { claudeModelName } from "../lib/cloud-model-catalog";
@@ -49,6 +49,7 @@ import {
 	type WorkspaceSession,
 } from "../types/workspace";
 import { AgentAvatar } from "./AgentAvatar";
+import { PRAvatar } from "./PRComments";
 import { ArtifactThumbnail } from "./ArtifactThumbnail";
 import { SubagentIcon } from "./icons";
 import { MenuKitContext, dropdownMenuKit } from "./menu-model";
@@ -370,13 +371,21 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 							const number = t("pr.others.short", { number: pr.number });
 							const fullTitle = summary?.title?.trim();
 							const title = fullTitle ? prDisplayTitle(fullTitle) : undefined;
+							// Everyone who has reviewed or commented; a request still unanswered isn't shown.
+							const reviewers = summary?.review?.reviews?.length ? prReviewers(summary).filter((reviewer) => reviewer.status !== "pending") : [];
+							const checksMeta = status.checks ? <QuickChecksMeta checks={status.checks} label={status.label} /> : status.label;
 							return (
 								<QuickRow
 									icon={<PrIcon aria-hidden="true" className={cn("size-icon-sm shrink-0", prIcons[pr.state].className)} />}
 									key={pr.url || pr.number}
 									label={title || number}
 									labelDetail={title ? number : undefined}
-									meta={status.checks ? <QuickChecksMeta checks={status.checks} label={status.label} /> : status.label}
+									meta={reviewers.length > 0 ? (
+										<span className="inline-flex items-center gap-2">
+											<QuickReviewers reviewers={reviewers} />
+											{checksMeta}
+										</span>
+									) : checksMeta}
 									metaClassName={status.className}
 									title={fullTitle ? `${fullTitle} ${number}` : undefined}
 									wrap
@@ -552,6 +561,29 @@ function QuickOverflowToggle({
  * checks failing") read out and shown on hover. A running run's ring fills as
  * its checks pass.
  */
+/** Reviewers' avatars, overlapping, at most three then "+N". */
+function QuickReviewers({ reviewers }: { reviewers: readonly { login: string; bot?: boolean }[] }) {
+	const { t } = useTranslation();
+	const shown = reviewers.slice(0, QUICK_REVIEWERS_SHOWN);
+	const more = reviewers.length - shown.length;
+	const label = t("quickDetails.reviewedBy", { names: reviewers.map((reviewer) => reviewer.login).join(", ") });
+	return (
+		<span aria-label={label} className="inline-flex items-center" data-testid="quick-details-pr-reviewers" role="img" title={label}>
+			{shown.map((reviewer, index) => (
+				<span
+					className={cn("inline-flex shrink-0 rounded-full ring-2 ring-[color:var(--quick-details-fill,var(--background))]", index > 0 && "-ml-1")}
+					key={reviewer.login}
+				>
+					<PRAvatar bot={reviewer.bot} name={reviewer.login} size="sm" />
+				</span>
+			))}
+			{more > 0 ? <span aria-hidden="true" className="ml-1 tabular-nums">{t("share.people.more", { count: more })}</span> : null}
+		</span>
+	);
+}
+
+const QUICK_REVIEWERS_SHOWN = 3;
+
 function QuickChecksMeta({ checks, label }: { checks: NonNullable<PRQuickStatus["checks"]>; label: string }) {
 	const { state, count, total } = checks;
 	const glyph =
