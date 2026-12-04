@@ -110,3 +110,80 @@ describe("mergedParams", () => {
 		expect(mergedParams([])).toBeUndefined();
 	});
 });
+
+// Generated interleavings of acquire, release and CDP replies. Whatever the
+// order, the hub must never have two start/stop commands in flight, never
+// send a stop while anyone holds a lease, and once everything settles run the
+// screencast exactly when someone holds a lease, with their merged settings.
+describe("screencastHub interleavings", () => {
+	function prng(seed: number) {
+		let state = seed >>> 0;
+		return () => {
+			state = (state * 1664525 + 1013904223) >>> 0;
+			return state / 2 ** 32;
+		};
+	}
+	const choices = [keepalive, live, recorder];
+
+	it("keeps its invariants across generated runs", async () => {
+		for (let seed = 1; seed <= 300; seed++) {
+			const random = prng(seed);
+			const pending: Array<() => void> = [];
+			let inFlight = 0;
+			let running: Record<string, unknown> | undefined;
+			const holders = new Map<number, (typeof choices)[number]>();
+			const violations: string[] = [];
+			const debug: ScreencastDebugger = {
+				on: () => undefined,
+				removeListener: () => undefined,
+				isAttached: () => true,
+				sendCommand: (method, params) => {
+					if (method === "Page.screencastFrameAck") return Promise.resolve();
+					inFlight++;
+					if (inFlight > 1) violations.push(`seed ${seed}: two commands in flight`);
+					if (method === "Page.stopScreencast" && holders.size > 0) violations.push(`seed ${seed}: stop with holders`);
+					return new Promise<undefined>((resolve) =>
+						pending.push(() => {
+							inFlight--;
+							running = method === "Page.startScreencast" ? params : undefined;
+							resolve(undefined);
+						}),
+					);
+				},
+			};
+			const hub = screencastHub(debug);
+			const leases = new Map<number, { release(): Promise<void> }>();
+			let next = 0;
+			for (let step = 0; step < 40; step++) {
+				const roll = random();
+				if (roll < 0.35) {
+					const id = next++;
+					const params = choices[Math.floor(random() * choices.length)];
+					holders.set(id, params);
+					const lease = hub.acquire(params);
+					lease.ready.catch(() => undefined);
+					leases.set(id, lease);
+				} else if (roll < 0.6 && leases.size) {
+					const ids = [...leases.keys()];
+					const id = ids[Math.floor(random() * ids.length)];
+					holders.delete(id);
+					void leases.get(id)!.release();
+					leases.delete(id);
+				} else if (pending.length) {
+					pending.shift()!();
+				}
+				await Promise.resolve();
+				await Promise.resolve();
+			}
+			// Settle: answer every command, letting queued changes run.
+			for (let guard = 0; guard < 200; guard++) {
+				pending.shift()?.();
+				await new Promise((resolve) => setTimeout(resolve, 0));
+				if (!pending.length && !inFlight) break;
+			}
+			expect(violations).toEqual([]);
+			const expected = mergedParams([...holders.values()]);
+			expect({ seed, running }).toEqual({ seed, running: expected });
+		}
+	});
+});
