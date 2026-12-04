@@ -177,10 +177,14 @@ npm run dev:web        # Web-only (no Electron, for quick UI iteration)
 ```
 
 `dev:web` answers `/api` and `/mux` with a 502 instead of reaching a daemon.
-To point it at one, set `AO_DEV_API_TARGET`, for example
-`AO_DEV_API_TARGET=http://127.0.0.1:3002 npm run dev:web`. Prefer a dev or
-isolated daemon: anything the renderer or tooling beside it sends reaches that
-daemon's data.
+`AO_DEV_API_TARGET` forwards them to one, for example
+`AO_DEV_API_TARGET=http://127.0.0.1:3002 npm run dev:web`. This does not let
+the browser renderer use that daemon: its same-origin requests carry
+`Sec-Fetch-Site`, and the daemon refuses them with `403 ORIGIN_FORBIDDEN`. Only
+tools that call the dev server's `/api` without browser headers (scripts,
+Node `fetch`) get through, and they reach that daemon's data, so use a dev or
+isolated daemon. To run the renderer against a real daemon, launch the
+desktop app (see `.agents/skills/ao-desktop-dev/SKILL.md`).
 
 ### Build
 

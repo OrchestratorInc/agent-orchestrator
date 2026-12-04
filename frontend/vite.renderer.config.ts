@@ -289,9 +289,9 @@ export default defineConfig({
 		},
 	},
 	// Dev proxy for VITE_NO_ELECTRON=1 browser preview — forwards /api and /mux
-	// to the daemon named by AO_DEV_API_TARGET so the renderer can be tested
-	// against a running daemon from a plain browser without an Electron shell.
-	// Unset, nothing is forwarded (vite.dev-api.ts).
+	// to the daemon named by AO_DEV_API_TARGET. The daemon still refuses the
+	// browser's own same-origin requests (cors.go), so only header-less tooling
+	// gets through. Unset, nothing is forwarded (vite.dev-api.ts).
 	server: {
 		proxy: devApi.proxy,
 	},
