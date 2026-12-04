@@ -2957,6 +2957,7 @@ export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 							(step): PlanStep => ({
 								text: step.text,
 								status: step.status as PlanStepStatus,
+								...(step.worked ? { worked: true } : {}),
 							}),
 						),
 						spansTurns: turn.plan.spansTurns || undefined,

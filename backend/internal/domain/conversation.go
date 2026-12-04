@@ -548,6 +548,13 @@ type ConversationPlan struct {
 type ConversationPlanStep struct {
 	Text   string         `json:"text"`
 	Status PlanStepStatus `json:"status"`
+	// Worked marks a step of a list that spans turns which this turn or run saw
+	// unfinished at some revision: it added the step, carried it in unfinished, or
+	// reopened it. A step it only carried along already done is the earlier turn's
+	// work, and a client leaves it to that turn's copy. Final copies cannot tell a
+	// reopened step from an untouched one, so the daemon records it as it sees the
+	// revisions.
+	Worked bool `json:"worked,omitempty"`
 }
 
 // ConversationSettings are the per-turn provider choices AO remembers.
