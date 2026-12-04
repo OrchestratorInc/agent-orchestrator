@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MachOParseError } from "./makers/macho-archs";
@@ -32,6 +32,7 @@ vi.mock("./scripts/build-mac-dmg.mjs", async (importOriginal) => {
 });
 
 import config, {
+	copyPackagedQuickJSRuntime,
 	extraResourcesForPlatform,
 	labelMacBundle,
 	macSignOptionsForFile,
@@ -630,5 +631,140 @@ describe("verifyPackagedBrowserEngine", () => {
 
 		rmSync(worker);
 		expect(() => verifyPackagedBrowserEngine(buildPath, true)).toThrow(/missing bundled REPL worker/);
+	});
+});
+
+describe("copyPackagedQuickJSRuntime", () => {
+	let sourceRoot: string;
+	let buildPath: string;
+	beforeEach(() => {
+		sourceRoot = mkdtempSync(join(tmpdir(), "ao-quickjs-src-"));
+		buildPath = mkdtempSync(join(tmpdir(), "ao-quickjs-build-"));
+	});
+	afterEach(() => {
+		rmSync(sourceRoot, { recursive: true, force: true });
+		rmSync(buildPath, { recursive: true, force: true });
+	});
+
+	function seedStagedSource(root: string) {
+		mkdirSync(join(root, "node_modules", "quickjs-emscripten-core", "dist"), { recursive: true });
+		writeFileSync(
+			join(root, "node_modules", "quickjs-emscripten-core", "package.json"),
+			JSON.stringify({ name: "quickjs-emscripten-core" }),
+		);
+		writeFileSync(
+			join(root, "node_modules", "quickjs-emscripten-core", "dist", "index.cjs"),
+			"module.exports = {};\n",
+		);
+		writeFileSync(
+			join(root, "node_modules", "quickjs-emscripten-core", "dist", "index.d.ts"),
+			"export {};\n",
+		);
+		writeFileSync(
+			join(root, "node_modules", "quickjs-emscripten-core", "dist", "index.cjs.map"),
+			"{}\n",
+		);
+		writeFileSync(
+			join(root, "node_modules", "quickjs-emscripten-core", "README.md"),
+			"# docs\n",
+		);
+		mkdirSync(join(root, "node_modules", "@jitl", "quickjs-wasmfile-release-sync", "dist"), {
+			recursive: true,
+		});
+		writeFileSync(
+			join(root, "node_modules", "@jitl", "quickjs-wasmfile-release-sync", "package.json"),
+			JSON.stringify({ name: "@jitl/quickjs-wasmfile-release-sync" }),
+		);
+		writeFileSync(
+			join(
+				root,
+				"node_modules",
+				"@jitl",
+				"quickjs-wasmfile-release-sync",
+				"dist",
+				"emscripten-module.wasm",
+			),
+			Buffer.from([0x00, 0x61, 0x73, 0x6d]),
+		);
+		writeFileSync(
+			join(
+				root,
+				"node_modules",
+				"@jitl",
+				"quickjs-wasmfile-release-sync",
+				"dist",
+				"index.browser.js",
+			),
+			"export {};\n",
+		);
+		writeFileSync(
+			join(
+				root,
+				"node_modules",
+				"@jitl",
+				"quickjs-wasmfile-release-sync",
+				"dist",
+				"index.cloudflare.js",
+			),
+			"export {};\n",
+		);
+		// Umbrella package and unrelated @jitl package must never be copied.
+		mkdirSync(join(root, "node_modules", "quickjs-emscripten"), { recursive: true });
+		writeFileSync(join(root, "node_modules", "quickjs-emscripten", "package.json"), "{}");
+		mkdirSync(join(root, "node_modules", "@jitl", "unrelated-pkg"), { recursive: true });
+		writeFileSync(join(root, "node_modules", "@jitl", "unrelated-pkg", "package.json"), "{}");
+	}
+
+	it("restores staged QuickJS runtime after Packager pruning, filters non-runtime files, and passes verification", () => {
+		seedStagedSource(sourceRoot);
+		mkdirSync(join(buildPath, ".vite", "build"), { recursive: true });
+		writeFileSync(
+			join(buildPath, ".vite", "build", "browser-repl-worker.js"),
+			`// bundled private worker\n${"x".repeat(25_000)}\n`,
+		);
+
+		// Simulate Electron Packager having pruned node_modules before packageAfterPrune runs.
+		expect(existsSync(join(buildPath, "node_modules", "quickjs-emscripten-core"))).toBe(false);
+
+		copyPackagedQuickJSRuntime(sourceRoot, buildPath, true);
+
+		expect(() => verifyPackagedBrowserEngine(buildPath, true)).not.toThrow();
+		expect(existsSync(join(buildPath, "node_modules", "quickjs-emscripten-core", "dist", "index.cjs"))).toBe(true);
+		expect(existsSync(join(buildPath, "node_modules", "quickjs-emscripten-core", "dist", "index.d.ts"))).toBe(false);
+		expect(existsSync(join(buildPath, "node_modules", "quickjs-emscripten-core", "dist", "index.cjs.map"))).toBe(false);
+		expect(existsSync(join(buildPath, "node_modules", "quickjs-emscripten-core", "README.md"))).toBe(false);
+		expect(
+			existsSync(
+				join(
+					buildPath,
+					"node_modules",
+					"@jitl",
+					"quickjs-wasmfile-release-sync",
+					"dist",
+					"index.browser.js",
+				),
+			),
+		).toBe(false);
+		expect(
+			existsSync(
+				join(
+					buildPath,
+					"node_modules",
+					"@jitl",
+					"quickjs-wasmfile-release-sync",
+					"dist",
+					"index.cloudflare.js",
+				),
+			),
+		).toBe(false);
+		expect(existsSync(join(buildPath, "node_modules", "quickjs-emscripten"))).toBe(false);
+		expect(existsSync(join(buildPath, "node_modules", "@jitl", "unrelated-pkg"))).toBe(false);
+	});
+
+	it("is a no-op for OSS builds when private engine is not required", () => {
+		seedStagedSource(sourceRoot);
+		copyPackagedQuickJSRuntime(sourceRoot, buildPath, false);
+		expect(existsSync(join(buildPath, "node_modules", "quickjs-emscripten-core"))).toBe(false);
+		expect(existsSync(join(buildPath, "node_modules", "@jitl"))).toBe(false);
 	});
 });
