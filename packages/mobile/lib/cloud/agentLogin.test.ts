@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
+import { AGY_OAUTH_CLIENT_ID } from "../../../shared/cloud/agy-sign-in";
 import {
+	agyLoopbackRedirect,
 	claudeLoopbackRedirect,
+	finishAgyLogin,
+	startAgyLogin,
 	CODEX_LOOPBACK_REDIRECT,
 	exchangeClaudeCode,
 	finishCodexBrowserLogin,
@@ -194,5 +198,65 @@ describe("one-tap browser sign-in", () => {
 		expect(() => parseLoopbackCallback("/auth/callback?code=abc&state=other", "s1")).toThrow(/verified/);
 		expect(() => parseLoopbackCallback("/callback?error=access_denied&state=s1", "s1")).toThrow(/cancelled/);
 		expect(() => parseLoopbackCallback("/callback?state=s1", "s1")).toThrow(/did not return a code/);
+	});
+});
+
+// The desktop's own agy sign-in (packages/shared/cloud/agy-sign-in.ts), on the
+// phone's loopback: the control plane gets the same credential from either.
+describe("agy (Google) browser sign-in", () => {
+	const deps = { randomBytes: (count: number) => new Uint8Array(count).fill(250), sha256Base64: async () => "ab+/cd==" };
+
+	it("asks Google for agy's scopes, offline, on a 127.0.0.1 loopback", async () => {
+		const login = await startAgyLogin(deps, agyLoopbackRedirect(51234));
+		const url = new URL(login.authorizeUrl);
+		expect(`${url.origin}${url.pathname}`).toBe("https://accounts.google.com/o/oauth2/v2/auth");
+		expect(Object.fromEntries(url.searchParams)).toMatchObject({
+			client_id: AGY_OAUTH_CLIENT_ID, response_type: "code", redirect_uri: "http://127.0.0.1:51234/oauth-callback",
+			code_challenge: "ab-_cd", code_challenge_method: "S256", access_type: "offline", prompt: "consent", state: login.state,
+		});
+		expect(url.searchParams.get("scope")?.split(" ")).toEqual(expect.arrayContaining(["https://www.googleapis.com/auth/cloud-platform", "https://www.googleapis.com/auth/aicode", "openid"]));
+		expect(login.verifier).toMatch(/^[A-Za-z0-9_-]{43}$/);
+	});
+
+	it("exchanges the code with the client secret and saves the sign-in agy keeps", async () => {
+		const login = await startAgyLogin(deps, agyLoopbackRedirect(51234));
+		const fetch = vi.fn()
+			.mockResolvedValueOnce(json({ access_token: "ya29.a", refresh_token: "1//r", expires_in: 3599, token_type: "Bearer" }))
+			.mockResolvedValueOnce(json({ email: "me@gmail.com" }));
+		const doc = JSON.parse(await finishAgyLogin(login, "the-code", "s3cret", { fetch }, { now: () => new Date("2026-12-04T10:00:00Z") }));
+		expect(doc).toEqual({
+			token: { access_token: "ya29.a", token_type: "Bearer", refresh_token: "1//r", expiry: "2026-12-04T10:59:59.000Z", expires_in: 3599 },
+			auth_method: "consumer",
+			id_token_email: "me@gmail.com",
+		});
+		const [url, init] = fetch.mock.calls[0];
+		expect(url).toBe("https://oauth2.googleapis.com/token");
+		expect(Object.fromEntries(new URLSearchParams(init.body))).toEqual({
+			grant_type: "authorization_code", code: "the-code", redirect_uri: "http://127.0.0.1:51234/oauth-callback",
+			client_id: AGY_OAUTH_CLIENT_ID, client_secret: "s3cret", code_verifier: login.verifier,
+		});
+		expect(fetch.mock.calls[1][1].headers).toEqual({ Authorization: "Bearer ya29.a" });
+	});
+
+	// As on the desktop: a cancelled sign-in ends Google's requests, and the
+	// token expires counting from when Google answered, not from the account lookup.
+	it("ends Google's requests with the sign-in, and dates expiry from the token", async () => {
+		const login = await startAgyLogin(deps, agyLoopbackRedirect(51234));
+		const times = [new Date("2026-12-04T10:00:00Z"), new Date("2026-12-04T10:00:30Z")];
+		const fetch = vi.fn()
+			.mockResolvedValueOnce(json({ access_token: "ya29.a", refresh_token: "1//r", expires_in: 3600 }))
+			.mockResolvedValueOnce(json({ email: "me@gmail.com" }));
+		const controller = new AbortController();
+		const doc = JSON.parse(await finishAgyLogin(login, "c", "s", { fetch }, { signal: controller.signal, now: () => times.shift()! }));
+		expect(doc.token.expiry).toBe("2026-12-04T11:00:00.000Z");
+		expect(fetch.mock.calls.map(([, init]) => init.signal)).toEqual([controller.signal, controller.signal]);
+	});
+
+	it("refuses a sign-in Google gave no refresh token for", async () => {
+		const login = await startAgyLogin(deps, agyLoopbackRedirect(1));
+		const fetch = vi.fn().mockResolvedValueOnce(json({ access_token: "ya29.a" })).mockResolvedValueOnce(json({ email: "me@gmail.com" }));
+		await expect(finishAgyLogin(login, "c", "s", { fetch })).rejects.toThrow(/refresh token/);
+		const failing = vi.fn().mockResolvedValueOnce(json({ error: "invalid_grant" }, 400));
+		await expect(finishAgyLogin(login, "c", "s", { fetch: failing })).rejects.toThrow(/HTTP 400/);
 	});
 });
