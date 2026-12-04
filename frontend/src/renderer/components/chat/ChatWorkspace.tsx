@@ -6014,7 +6014,7 @@ export function Timeline({
 			loadOlderToFill();
 		});
 		if (scroller.current) observer.observe(scroller.current);
-		if (scrollContent.current) observer.observe(scrollContent.current);
+		if (scrollContent.current) observer.observe(scrollContent.current, { box: "border-box" });
 		return () => observer.disconnect();
 	}, [groups.length, captureViewportResize, virtualizer, loadOlderToFill]);
 
