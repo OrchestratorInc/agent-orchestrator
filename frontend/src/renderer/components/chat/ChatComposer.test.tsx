@@ -3524,7 +3524,8 @@ describe("unavailable states", () => {
 		render(<ChatComposer onSend={vi.fn()} disabled notice={<div data-composer-notice>Another writer</div>} queuedDock={<div>Queued message</div>} approval={<button onClick={approve}>Approve command</button>} />);
 		const notice = screen.getByText("Another writer");
 		expect(notice.previousElementSibling).toHaveAttribute("data-testid", "queued-composer-dock");
-		expect(notice.nextElementSibling?.tagName).toBe("FORM");
+		expect(notice.parentElement).toHaveClass("chat-composer-floating-stack");
+		expect(notice.parentElement?.nextElementSibling?.tagName).toBe("FORM");
 		await userEvent.click(screen.getByRole("button", { name: "Approve command" }));
 		expect(approve).toHaveBeenCalledOnce();
 	});
