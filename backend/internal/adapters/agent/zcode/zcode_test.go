@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
@@ -216,8 +217,11 @@ func TestGetRestoreCommand(t *testing.T) {
 		agentSessionID string
 		workspacePath  string
 		permission     ports.PermissionMode
+		model          string
+		effort         string
 		wantOk         bool
 		want           []string
+		wantErr        string
 	}{
 		{
 			name:           "restore with session id",
@@ -246,17 +250,38 @@ func TestGetRestoreCommand(t *testing.T) {
 			name:   "neither session id nor workspace",
 			wantOk: false,
 		},
+		{
+			name:           "model override is refused on restore",
+			agentSessionID: "sess_example",
+			workspacePath:  "/tmp/workspace",
+			model:          "glm-5.4",
+			wantErr:        "model/effort overrides are unsupported",
+		},
+		{
+			name:           "effort override is refused on restore",
+			agentSessionID: "sess_example",
+			workspacePath:  "/tmp/workspace",
+			effort:         "high",
+			wantErr:        "model/effort overrides are unsupported",
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			cmd, ok, err := plugin.GetRestoreCommand(context.Background(), ports.RestoreConfig{
+				Config: domain.AgentConfig{Model: tt.model, Effort: tt.effort},
 				Session: ports.SessionRef{
 					Metadata:      map[string]string{"agentSessionId": tt.agentSessionID},
 					WorkspacePath: tt.workspacePath,
 				},
 				Permissions: tt.permission,
 			})
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("err = %v, want contains %q", err, tt.wantErr)
+				}
+				return
+			}
 			if err != nil {
 				t.Fatal(err)
 			}

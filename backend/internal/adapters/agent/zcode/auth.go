@@ -41,7 +41,10 @@ func (p *Plugin) AuthStatus(ctx context.Context) (ports.AgentAuthStatus, error) 
 		Source:     sourceLabel(path),
 		Method:     domain.AgentAccountMethodAPIKey,
 	})
-	return ports.AgentAuthStatusAuthorized, nil
+	// Local evidence only: no provider round-trip happened, so the contract
+	// calls this configured, not authorized. An expired or rejected key still
+	// has a nonblank access entry here.
+	return ports.AgentAuthStatusConfigured, nil
 }
 
 // personalProviderConfigPath resolves the personal provider config file the

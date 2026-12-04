@@ -25,7 +25,7 @@ func TestAuthStatusUnknownWithoutConfig(t *testing.T) {
 	}
 }
 
-func TestAuthStatusAuthorizedWithProviderAccess(t *testing.T) {
+func TestAuthStatusConfiguredWithProviderAccess(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("ZCODE_PERSONAL_PROVIDER_CONFIG_FILE", "")
@@ -43,8 +43,8 @@ func TestAuthStatusAuthorizedWithProviderAccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if status != ports.AgentAuthStatusAuthorized {
-		t.Fatalf("status = %q, want authorized", status)
+	if status != ports.AgentAuthStatusConfigured {
+		t.Fatalf("status = %q, want configured", status)
 	}
 }
 

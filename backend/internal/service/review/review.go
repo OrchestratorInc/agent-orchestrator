@@ -668,7 +668,7 @@ func (s *Service) triggerWithOptions(
 ) (reviewcore.TriggerResult, error) {
 	harness, config, source := opts.Harness, opts.Config, opts.Source
 	triggeredPayload := map[string]any{"trigger": string(source), "rerun": opts.Rerun}
-	if err := config.Validate(); err != nil {
+	if err := config.ValidateForHarness(string(harness)); err != nil {
 		err = fmt.Errorf("%w: reviewer config: %w", ErrInvalid, err)
 		s.emit(ctx, "ao.reviews.trigger_failed", workerID, map[string]any{
 			"error_kind": reviewErrorKind(err),

@@ -45,7 +45,7 @@ PRAGMA writable_schema = ON;
 -- +goose StatementEnd
 -- +goose StatementBegin
 UPDATE sqlite_master
-SET sql = replace(sql, '''zcode'', ''fake''))', '''fake''))')
+SET sql = replace(sql, '''zcode'', ', '')
 WHERE type = 'table' AND name = 'sessions';
 -- +goose StatementEnd
 -- +goose StatementBegin

@@ -229,6 +229,9 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	if agentSessionID == "" && cfg.Session.WorkspacePath == "" {
 		return nil, false, nil
 	}
+	if cfg.Config.Model != "" || cfg.Config.Effort != "" {
+		return nil, false, fmt.Errorf("zcode: model/effort overrides are unsupported; the CLI documents no such flags")
+	}
 
 	binary, err := p.zcodeBinary(ctx)
 	if err != nil {
