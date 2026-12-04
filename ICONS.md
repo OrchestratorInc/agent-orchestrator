@@ -4,7 +4,7 @@ Specification for Orchestrator's custom editorial icon set (`frontend/src/render
 
 ## Origin
 
-Inspired by Claude Desktop's quiet, warm monoline chrome icons, fitted to Orchestrator's warm charcoal surfaces (`--sidebar: oklch(0.192 0.002 75)`), Geist Variable typography (weight 500 at 13–14px), and soft control radii (`--radius-md: 8px`, `--radius-topbar-control: 7px`).
+A quiet, warm monoline chrome icon set fitted to Orchestrator's warm charcoal surfaces (`--sidebar: oklch(0.192 0.002 75)`), Geist Variable typography (weight 500 at 13–14px), and soft control radii (`--radius-md: 8px`, `--radius-topbar-control: 7px`).
 
 ## Rules
 
@@ -29,7 +29,7 @@ Inspired by Claude Desktop's quiet, warm monoline chrome icons, fitted to Orches
 ## Decisions
 
 - **Automations (`CalendarClock`):** Uses a clockwise open orbit arc with a tangent chevron and minimal clock hands instead of a calendar+clock compound glyph, which crowds at 14px.
-- **Artifacts (`Package`):** Uses two overlapping rounded cards with the back card tilted slightly counter-clockwise, matching the Claude Artifacts silhouette.
+- **Artifacts (`Package`):** Uses two overlapping rounded cards with the back card tilted slightly counter-clockwise so the silhouette reads cleanly at 14–16px.
 - **Orchestrator (`OrchestratorIcon`):** Replaces rigid 90° org-chart elbows with smooth cubic curves branching from 1 parent node (`r=1.75`) to 3 child nodes (`r=1.45`), preserving the 1-to-3 hierarchy while matching the warm monoline family.
 - **Settings vs. General (`Settings` vs. `Settings2`):** Main Settings uses a 6-lobe soft rounded gear (`r_inner=4.95`, `r_outer=7.05`) for clean silhouette legibility at 14px; General Settings uses two horizontal sliders with open circular knobs.
 - **Long-tail icons:** Icons outside the primary visible chrome continue to fall back to `@mynaui/icons-react` / `lucide-react` at `1.5` stroke inside `app-icons.tsx`, which matches this set's optical weight.

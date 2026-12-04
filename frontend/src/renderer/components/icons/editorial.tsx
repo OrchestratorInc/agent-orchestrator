@@ -1,4 +1,4 @@
-// Claude-inspired editorial chrome icons on a unified 20x20 grid (1.55 stroke).
+// Custom editorial chrome icons on a unified 20x20 grid (cropped to 17x17, 1.35 stroke).
 // Construction rules and decisions live in ICONS.md at the repository root.
 import type { ReactNode } from "react";
 
