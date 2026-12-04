@@ -73,10 +73,11 @@ func CountKeys() []string {
 
 // RollupKeys are the ao.sessions.state_rollup properties.
 func RollupKeys() []string {
-	keys := []string{
+	keys := make([]string, 0, 10+2*len(Statuses))
+	keys = append(keys,
 		"trigger", "quit_method", "window_start", "window_ms", "transitions_total", "sessions_seen",
 		"worker_transitions", "orchestrator_transitions", "worker_sessions_seen", "orchestrator_sessions_seen",
-	}
+	)
 	for _, s := range Statuses {
 		keys = append(keys, string(s)+"_entered", string(s)+"_ms")
 	}
@@ -386,16 +387,11 @@ func (r *Recorder) Counts(ctx context.Context) map[string]any {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now := r.now().UTC()
-	out := map[string]any{}
-	for _, status := range Statuses {
-		if status != domain.StatusTerminated {
-			out["sessions_"+string(status)] = 0
-		}
-	}
+	byStatus := map[domain.SessionStatus]int{}
 	workers, orchestrators := 0, 0
 	var oldest int64 = -1
 	for _, t := range r.w.Sessions {
-		out["sessions_"+string(t.Status)] = out["sessions_"+string(t.Status)].(int) + 1
+		byStatus[t.Status]++
 		if t.Kind == "orchestrator" {
 			orchestrators++
 		} else {
@@ -405,6 +401,12 @@ func (r *Recorder) Counts(ctx context.Context) map[string]any {
 			if age := now.Sub(t.Since).Milliseconds(); age > oldest {
 				oldest = age
 			}
+		}
+	}
+	out := map[string]any{}
+	for _, status := range Statuses {
+		if status != domain.StatusTerminated {
+			out["sessions_"+string(status)] = byStatus[status]
 		}
 	}
 	out["workers_live"] = workers
