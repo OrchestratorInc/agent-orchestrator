@@ -262,3 +262,43 @@ it("does not upload or send when the chat closed while the send hashed its files
 	expect(posts("/attachments")).toEqual([]);
 	expect(posts("/messages")).toEqual([]);
 });
+
+it("does not send or reserve when the chat was left while the files uploaded", async () => {
+	await act(async () => { renderer = create(<RouteHarness cfg={config} wait={vi.fn()} />); });
+	request.mockClear();
+	const base = request.getMockImplementation()!;
+	let finishUpload!: () => void;
+	const uploading = new Promise<void>((resolve) => { finishUpload = resolve; });
+	request.mockImplementation(async (...args: Parameters<typeof base>) => {
+		if (String(args[1]).endsWith("/attachments")) await uploading;
+		return base(...args);
+	});
+	let failed: unknown;
+	await act(async () => { void conversation.send("Look at this", images).catch((cause) => { failed = cause; }); });
+	expect(posts("/attachments")).toHaveLength(1);
+	await act(async () => renderer!.update(<RouteHarness cfg={config} id="other-session" wait={vi.fn()} />));
+	await act(async () => renderer!.update(<RouteHarness cfg={config} wait={vi.fn()} />));
+	await act(async () => { finishUpload(); });
+	expect(failed).toMatchObject({ message: expect.stringContaining("conversation changed") });
+	expect(posts("/messages")).toEqual([]);
+	expect(stored.has(key)).toBe(false);
+	expect(conversation.pendingSends).toEqual([]);
+});
+
+it("keeps a send reserved as the chat was left, to retry, instead of sending it", async () => {
+	await act(async () => { renderer = create(<RouteHarness cfg={config} wait={vi.fn()} />); });
+	request.mockClear();
+	let finishWrite!: () => void;
+	const writing = new Promise<void>((resolve) => { finishWrite = resolve; });
+	storage.setItem.mockImplementationOnce(async (name: string, value: string) => { await writing; stored.set(name, value); });
+	let failed: unknown;
+	await act(async () => { void conversation.send("Hello").catch((cause) => { failed = cause; }); });
+	// Away and back while the record is written: the return reads no record yet.
+	await act(async () => renderer!.update(<RouteHarness cfg={config} id="other-session" wait={vi.fn()} />));
+	await act(async () => renderer!.update(<RouteHarness cfg={config} wait={vi.fn()} />));
+	await act(async () => { finishWrite(); });
+	expect(failed).toMatchObject({ message: expect.stringContaining("conversation changed") });
+	expect(posts("/messages")).toEqual([]);
+	expect(stored.has(key)).toBe(true);
+	expect(conversation.pendingSends).toMatchObject([{ draftText: "Hello", state: "failed", restored: true }]);
+});
