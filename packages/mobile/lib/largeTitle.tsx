@@ -249,9 +249,11 @@ function BarTitle({ title, collapsed, atRest = true }: { title: string; collapse
 	const t = useTheme();
 	// Scaled rather than re-laid out at a new size, from its leading edge so it
 	// stays put against the bar's start. Without a title at rest it keeps the
-	// bar's size and fades in instead.
+	// bar's size and fades in instead. Opacity is set in both: Reanimated keeps
+	// a key the style stops setting, and a title faded out while the page had
+	// none at rest stayed hidden once it did.
 	const scaled = useAnimatedStyle(() => (atRest
-		? { transform: [{ scale: withTiming(1 - collapsed.value * (1 - BAR_TITLE_SIZE / type.title1.fontSize), { duration: SCALE_MS }) }] }
+		? { opacity: 1, transform: [{ scale: withTiming(1 - collapsed.value * (1 - BAR_TITLE_SIZE / type.title1.fontSize), { duration: SCALE_MS }) }] }
 		: { opacity: withTiming(collapsed.value, { duration: SCALE_MS }), transform: [{ scale: BAR_TITLE_SIZE / type.title1.fontSize }] }));
 	return (
 		<Animated.Text accessibilityRole="header" numberOfLines={1} style={[styles.bar, { color: t.textPrimary }, scaled]}>
