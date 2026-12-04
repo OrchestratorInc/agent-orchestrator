@@ -45,6 +45,7 @@ type cloudFixture struct {
 	requests      []*http.Request
 	bodies        []map[string]any
 	sessions      []string // ids listSessions pages through
+	redirectTo    string   // origin /me redirects to, when set
 	pollsToStart  int
 
 	cloud, workos *httptest.Server
@@ -131,6 +132,8 @@ func (f *cloudFixture) serveCloud(w http.ResponseWriter, r *http.Request) {
 	}
 	orgPrefix := "/api/cloud/v1/orgs/" + cloudTestOrgA
 	switch {
+	case f.redirectTo != "" && r.URL.Path == "/api/cloud/v1/me":
+		http.Redirect(w, r, f.redirectTo+r.URL.Path, http.StatusTemporaryRedirect)
 	case r.Method == http.MethodGet && r.URL.Path == "/api/cloud/v1/me":
 		_, _ = fmt.Fprintf(w, `{"user":{"id":"u1","email":"me@example.com","displayName":"Me","authProvider":"workos"},"organizations":[{"id":%q,"slug":"personal","displayName":"Personal","role":"owner"},{"id":%q,"slug":"team-b","displayName":"Team B","role":"member"}]}`, cloudTestOrgA, cloudTestOrgB)
 	case r.Method == http.MethodPost && r.URL.Path == orgPrefix+"/standalone-agents":
@@ -462,6 +465,22 @@ func TestCloudSessionCommands(t *testing.T) {
 	_, _, err = f.run("session", "get", "missing", "--org", "nope")
 	if err == nil || !strings.Contains(err.Error(), `organization "nope"`) {
 		t.Fatalf("unknown org slug: err = %v", err)
+	}
+}
+
+// A redirect off the signed-in origin is refused, so the token never follows
+// it: Go would keep Authorization on a redirect to another port of the host.
+func TestCloudRefusesRedirectsOffTheSignedInOrigin(t *testing.T) {
+	f := newCloudFixture(t)
+	f.login()
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("the redirect was followed to another origin (Authorization %q)", r.Header.Get("Authorization"))
+	}))
+	defer other.Close()
+	f.redirectTo = other.URL
+	_, _, err := f.run("whoami")
+	if err == nil || !strings.Contains(err.Error(), "refused a redirect") {
+		t.Fatalf("err = %v, want a refused redirect", err)
 	}
 }
 

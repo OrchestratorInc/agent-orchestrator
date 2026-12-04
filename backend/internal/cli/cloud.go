@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -66,8 +67,24 @@ type cloudConn struct {
 func (c *commandContext) cloudClientFor(auth *cloudCLIAuth) *cloudapi.Client {
 	return &cloudapi.Client{
 		BaseURL: auth.CloudURL,
-		HTTP:    &http.Client{Timeout: 60 * time.Second},
+		HTTP:    &http.Client{Timeout: 60 * time.Second, CheckRedirect: sameOriginRedirects(auth.CloudURL)},
 		Token:   func(ctx context.Context) (string, error) { return c.cloudAccessToken(ctx, auth) },
+	}
+}
+
+// sameOriginRedirects refuses a redirect that leaves the AO Cloud origin the
+// sign-in is bound to. Go keeps Authorization on a redirect to another scheme
+// or port of the same host, which would send the token elsewhere.
+func sameOriginRedirects(base string) func(*http.Request, []*http.Request) error {
+	origin, _ := url.Parse(base)
+	return func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 10 { // Go's default limit
+			return errors.New("stopped after 10 redirects")
+		}
+		if origin == nil || !strings.EqualFold(req.URL.Scheme, origin.Scheme) || !strings.EqualFold(req.URL.Host, origin.Host) {
+			return fmt.Errorf("refused a redirect from %s to %s://%s", base, req.URL.Scheme, req.URL.Host)
+		}
+		return nil
 	}
 }
 
