@@ -162,6 +162,12 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 		_, err = store.MarkAutomationRunRunning(context.WithoutCancel(ctx), run.ID, id, now)
 		return err
 	}
+	if definition.Kind == domain.KindOrchestrator {
+		if err := s.closeLastRunOrchestrator(ctx, store, definition.ID); err != nil {
+			_, releaseErr := store.ReleaseAutomationRun(context.WithoutCancel(ctx), run.ID, runError(err), now)
+			return errors.Join(err, releaseErr)
+		}
+	}
 	session, _, _, spawnErr := s.spawner.Spawn(ctx, ports.SpawnConfig{
 		ProjectID: definition.ProjectID, Kind: definition.Kind, Harness: definition.Harness,
 		AgentConfig:    ports.AgentConfig{Model: definition.Model, Mode: definition.Mode, Effort: definition.Effort},
@@ -220,6 +226,24 @@ func (s *Service) lastRunSession(ctx context.Context, store schedulerStore, defi
 		}
 	}
 	return id, true
+}
+
+func (s *Service) closeLastRunOrchestrator(ctx context.Context, store schedulerStore, id domain.AutomationID) error {
+	sessionID, found, err := store.LatestAutomationRunSessionID(ctx, id)
+	if err != nil || !found {
+		return err
+	}
+	session, found, err := store.GetSession(ctx, sessionID)
+	if err != nil || !found || session.IsTerminated || session.Kind != domain.KindOrchestrator {
+		return err
+	}
+	if session.Activity.State != domain.ActivityIdle && session.Activity.State != domain.ActivityExited {
+		return nil
+	}
+	if _, err := s.spawner.RequestKill(ctx, sessionID); err != nil {
+		return fmt.Errorf("close automation orchestrator %s: %w", sessionID, err)
+	}
+	return nil
 }
 
 func (s *Service) continuable(ctx context.Context, definition domain.Automation, session domain.SessionRecord) bool {

@@ -769,6 +769,36 @@ func TestContinueSessionStartsNewSessionWhenPreviousCannotTakeIt(t *testing.T) {
 	}
 }
 
+func TestFreshOrchestratorRunClosesTheIdleOrchestratorTheLastRunKept(t *testing.T) {
+	now := time.Date(2026, time.December, 4, 9, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name  string
+		state domain.ActivityState
+		kills int
+	}{
+		{name: "idle", state: domain.ActivityIdle, kills: 1},
+		{name: "stopped", state: domain.ActivityExited, kills: 1},
+		{name: "busy", state: domain.ActivityActive},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			kept := domain.SessionRecord{ID: "session-1", Mode: domain.SessionModeChat, Harness: domain.HarnessClaudeCode, Kind: domain.KindOrchestrator, Activity: domain.Activity{State: tc.state}}
+			store := continuedRunStore(now, kept)
+			a := store.automations["automation-1"]
+			a.Kind, a.ContinueSession = domain.KindOrchestrator, false
+			store.automations["automation-1"] = a
+			spawner := &recordingSpawner{store: store}
+			svc := New(Deps{Store: store, Spawner: spawner, Clock: func() time.Time { return now }})
+
+			if err := svc.Tick(context.Background(), now); err != nil {
+				t.Fatal(err)
+			}
+			if len(spawner.kills) != tc.kills || len(spawner.calls) != 1 {
+				t.Fatalf("kills=%v spawns=%d", spawner.kills, len(spawner.calls))
+			}
+		})
+	}
+}
+
 func TestContinueSessionSendFailureFailsTheRunWithoutASecondSession(t *testing.T) {
 	now := time.Date(2026, time.December, 4, 9, 0, 0, 0, time.UTC)
 	session := domain.SessionRecord{ID: "session-1", Mode: domain.SessionModeChat, Harness: domain.HarnessClaudeCode, Kind: domain.KindWorker, Activity: domain.Activity{State: domain.ActivityIdle}}
