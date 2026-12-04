@@ -73,6 +73,40 @@ func TestUserMessageToBotHomeRefreshesRepoCopiesFirst(t *testing.T) {
 	}
 }
 
+// A retry of a message already recorded is acknowledged before any refresh,
+// so a repo that became unavailable meanwhile cannot report a delivered
+// message as not sent. A retry with a different payload still conflicts.
+func TestRetryOfRecordedBotHomeMessageSkipsRefresh(t *testing.T) {
+	st, id := openBotHomeStore(t, domain.SessionProvisionProvisioning)
+	ctx := context.Background()
+	svc := provisioningService(t, st)
+	sync := &fakeBotHomeSync{err: errors.New("api: repo unavailable")}
+	svc.SetBotHomeSync(sync)
+
+	message := ports.ChatUserMessage{Text: "plan the release", Origin: domain.MessageOriginHuman, ClientMessageID: "client-1"}
+	if _, err := svc.Send(ctx, id, message); err != nil {
+		t.Fatalf("first send: %v", err)
+	}
+	if _, err := st.SetSessionProvisionState(ctx, id, domain.SessionProvisionReady, "", time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := svc.Send(ctx, id, message); err != nil {
+		t.Fatalf("retry of a recorded message: %v", err)
+	}
+	if len(sync.calls) != 0 {
+		t.Fatalf("a retry of a recorded message refreshed the copies: %v", sync.calls)
+	}
+	changed := message
+	changed.Text = "plan something else"
+	if _, err := svc.Send(ctx, id, changed); !errors.Is(err, domain.ErrClientMessageConflict) {
+		t.Fatalf("retry with another payload err = %v, want ErrClientMessageConflict", err)
+	}
+	if len(sync.calls) != 0 {
+		t.Fatalf("a conflicting retry refreshed the copies: %v", sync.calls)
+	}
+}
+
 // A home session still starting places its own copies, so a message queued
 // meanwhile is not held up by a refresh.
 func TestMessageToStartingBotHomeSkipsRefresh(t *testing.T) {

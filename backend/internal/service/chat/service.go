@@ -185,15 +185,17 @@ func (s *Service) SetBotHomeSync(hook BotHomeSync) {
 	s.botHomeSync = hook
 }
 
+// needsBotHomeSync reports a message the user wrote to a running bot home
+// session. A home session still starting places its copies itself.
+func (s *Service) needsBotHomeSync(record domain.SessionRecord, msg ports.ChatUserMessage) bool {
+	return s.botHomeSync != nil && record.Kind == domain.KindBot && !record.ProvisionState.IsProvisioning() &&
+		domain.UserSentMessage(msg.Origin, msg.SenderSessionID, msg.AuthoredByUser)
+}
+
 // syncBotHome refreshes a running bot home session's repo copies before a
-// message the user wrote. A home session still starting places its copies
-// itself. A refresh that fails refuses the message before anything is
-// recorded, so the user can retry it once the repo is fixed.
-func (s *Service) syncBotHome(ctx context.Context, record domain.SessionRecord, msg ports.ChatUserMessage) error {
-	if s.botHomeSync == nil || record.Kind != domain.KindBot || record.ProvisionState.IsProvisioning() ||
-		!domain.UserSentMessage(msg.Origin, msg.SenderSessionID, msg.AuthoredByUser) {
-		return nil
-	}
+// message the user wrote. A refresh that fails refuses the message before
+// anything is recorded, so the user can retry it once the repo is fixed.
+func (s *Service) syncBotHome(ctx context.Context, record domain.SessionRecord) error {
 	if err := s.botHomeSync.SyncBotHome(ctx, record.ID); err != nil {
 		s.log.Warn("chat: refresh bot repo copies", "session", record.ID, "error", err)
 		return apierr.Conflict("BOT_HOME_SYNC_FAILED", "The bot's repo copies could not be updated, so the message was not sent: "+err.Error(), nil)
@@ -1748,8 +1750,17 @@ func (s *Service) Send(
 	if err != nil {
 		return domain.ConversationTurn{}, err
 	}
-	if err := s.syncBotHome(ctx, record, msg); err != nil {
-		return domain.ConversationTurn{}, err
+	if s.needsBotHomeSync(record, msg) {
+		// A retry of a message already recorded (its response was lost) is
+		// acknowledged as it is, with its payload checked, before a refresh
+		// that could fail and report a delivered message as not sent.
+		// A session with no conversation yet has recorded nothing to retry.
+		if found, err := s.sentMessageRetry(ctx, id, msg); found || (err != nil && !errors.Is(err, domain.ErrNoConversation)) {
+			return domain.ConversationTurn{}, err
+		}
+		if err := s.syncBotHome(ctx, record); err != nil {
+			return domain.ConversationTurn{}, err
+		}
 	}
 	var reports reportsvc.PreparedBatch
 	if s.reports != nil && msg.Origin != domain.MessageOriginAutomation {
