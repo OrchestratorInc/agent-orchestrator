@@ -8,16 +8,35 @@ export type DaemonStderrSinks = {
 	error(line: string): void;
 	/** Goes to console.warn, so desktop.log records it as `[warn]`. */
 	warn(line: string): void;
-	/** Terminal only: daemon.log already holds INFO/DEBUG lines. */
+	/**
+	 * Terminal only, so INFO/DEBUG stay out of desktop.log. This assumes
+	 * daemon.log holds them. That is not guaranteed: if the daemon cannot open
+	 * its log file it logs to stderr only, and these lines then reach no file.
+	 * Accepted trade-off; a follow-up can forward INFO once that fallback is seen.
+	 */
 	passthrough(line: string): void;
 };
 
-const SLOG_LEVEL = /(?:^|\s)level=(DEBUG|INFO|WARN|ERROR)(?:\s|$)/;
+// A slog text record starts with `time=<stamp> level=<LEVEL>`, and the level can
+// carry an offset such as `INFO+2`. Only a line with this header is classified
+// by level; anything else stays an error, even if its message contains `level=`.
+const SLOG_HEADER = /^time=\S+ level=(DEBUG|INFO|WARN|ERROR)(?:[+-]\d+)?(?:\s|$)/;
 
-export function forwardDaemonStderr(text: string, sinks: DaemonStderrSinks): void {
-	for (const line of text.split(/\r?\n/)) {
-		if (line.trim() === "") continue;
-		switch (SLOG_LEVEL.exec(line)?.[1]) {
+export type DaemonStderrForwarder = {
+	/** Feed one stderr chunk. Each stream needs its own forwarder. */
+	write(text: string): void;
+	/** Call when the stream ends to emit a final line that had no newline. */
+	flush(): void;
+};
+
+export function createDaemonStderrForwarder(sinks: DaemonStderrSinks): DaemonStderrForwarder {
+	// A chunk can end partway through a line, so keep the unfinished tail until
+	// its newline arrives. Routing it early would split one record into two.
+	let pending = "";
+
+	const route = (line: string) => {
+		if (line.trim() === "") return;
+		switch (SLOG_HEADER.exec(line)?.[1]) {
 			case "DEBUG":
 			case "INFO":
 				sinks.passthrough(line);
@@ -25,10 +44,21 @@ export function forwardDaemonStderr(text: string, sinks: DaemonStderrSinks): voi
 			case "WARN":
 				sinks.warn(line);
 				break;
-			// ERROR, and anything that is not an slog line (panics, stack traces,
-			// startup failures), stays an error so it is never lost.
 			default:
 				sinks.error(line);
 		}
-	}
+	};
+
+	return {
+		write(text) {
+			const lines = (pending + text).split(/\r?\n/);
+			pending = lines.pop() ?? "";
+			for (const line of lines) route(line);
+		},
+		flush() {
+			const rest = pending;
+			pending = "";
+			route(rest);
+		},
+	};
 }
