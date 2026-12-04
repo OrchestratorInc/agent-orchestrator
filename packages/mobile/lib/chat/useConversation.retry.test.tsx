@@ -16,7 +16,8 @@ const { request, storage, stored, ApiError } = vi.hoisted(() => {
 	} };
 });
 vi.mock("../api", () => ({ apiRequest: request, ApiError, ATTACHMENT_REQUEST_TIMEOUT_MS: 1 }));
-vi.mock("expo-crypto", async () => { const { createHash } = await import("node:crypto"); return { CryptoDigestAlgorithm: { SHA256: "SHA-256" }, digestStringAsync: async (_algorithm: string, data: string) => createHash("sha256").update(data).digest("hex") }; });
+const hashing = vi.hoisted(() => ({ hold: null as null | Promise<void> }));
+vi.mock("expo-crypto", async () => { const { createHash } = await import("node:crypto"); return { CryptoDigestAlgorithm: { SHA256: "SHA-256" }, digestStringAsync: async (_algorithm: string, data: string) => { await hashing.hold; return createHash("sha256").update(data).digest("hex"); } }; });
 vi.mock("../config", () => ({ machineIdentity: () => "qa-host", authHeaders: () => ({}), httpBase: () => "http://qa-host" }));
 vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: storage }));
@@ -59,7 +60,7 @@ beforeEach(() => {
 			: { controller: "ready", capabilities: ["images"], messages: [] } };
 	});
 });
-afterEach(async () => { vi.useRealTimers(); if (renderer) await act(async () => renderer!.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
+afterEach(async () => { hashing.hold = null; vi.useRealTimers(); if (renderer) await act(async () => renderer!.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
 
 it("resends a restored image message that never reached the machine, under its own id", async () => {
 	await mountWithFailedSend({ id: "lost-1", draftText: "Look at this", text: stagedText, hasAttachments: true, attachmentsStaged: true, kind: "send" });
@@ -229,4 +230,20 @@ it("does not send again when the chat was left and opened again while the resend
 	await act(async () => renderer!.update(<RouteHarness cfg={null} wait={wait} />));
 	await act(async () => { release(config); await vi.advanceTimersByTimeAsync(30_000); });
 	expect(posts("/messages")).toHaveLength(1);
+});
+
+it("does not upload or send when the chat was left while the send hashed its files", async () => {
+	let finish!: () => void;
+	hashing.hold = new Promise<void>((resolve) => { finish = resolve; });
+	await act(async () => { renderer = create(<RouteHarness cfg={config} wait={vi.fn()} />); });
+	request.mockClear();
+	let failed: unknown;
+	await act(async () => { void conversation.send("Look at this", images).catch((cause) => { failed = cause; }); });
+	// Away and back while the files hash.
+	await act(async () => renderer!.update(<RouteHarness cfg={config} id="other-session" wait={vi.fn()} />));
+	await act(async () => renderer!.update(<RouteHarness cfg={config} wait={vi.fn()} />));
+	await act(async () => { finish(); await Promise.resolve(); });
+	expect(failed).toMatchObject({ message: expect.stringContaining("conversation changed") });
+	expect(posts("/attachments")).toEqual([]);
+	expect(posts("/messages")).toEqual([]);
 });

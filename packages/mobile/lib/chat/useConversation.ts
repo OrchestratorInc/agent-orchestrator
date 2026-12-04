@@ -50,6 +50,8 @@ import { isEmptyTurnOptionCatalog, loadTurnOptionCatalog } from "./turnOptionsCa
 import { rememberedTurnOptions, rememberTurnOptions, type TurnOptions } from "./lastTurnOptions";
 import { isUnreachableError, NOT_PAIRED_ACTION_COPY, RECONNECTING_ACTION_COPY } from "../connectionError";
 
+/** A send stopped because the chat it started in was left while it got ready. */
+const CONVERSATION_CHANGED_COPY = "Not sent: the conversation changed while it waited for the connection.";
 /** A send whose connection dropped before the machine answered. */
 export const SEND_CONNECTION_LOST_COPY = "The connection dropped while sending.";
 /** Waits before each automatic resend of a send whose connection dropped. */
@@ -719,12 +721,22 @@ export function useMobileConversation(
 		}
 		// Moved to another conversation while this waited: it is not that one's
 		// to send, and the composer it came from keeps its draft.
-		if (pendingKeyRef.current !== key) throw new Error("Not sent: the conversation changed while it waited for the connection.");
+		if (pendingKeyRef.current !== key) throw new Error(CONVERSATION_CHANGED_COPY);
 		// A new send's entry goes now; a resend's stays waiting until its delivery
 		// takes it over, or `restore` puts it back.
 		if (!replaced) restore();
 		return { cfg: found, restore };
 	}, [cfg, connection, pendingKey, setPendingSendsFor]);
+
+	// A send prepares (hashes its files, settles a failed one) before it uploads
+	// or delivers anything: left meanwhile, even to come back, it is not sent.
+	const sameVisit = useCallback(() => {
+		const key = pendingKeyRef.current;
+		const visit = pendingVisit.current;
+		return () => {
+			if (pendingKeyRef.current !== key || pendingVisit.current !== visit) throw new Error(CONVERSATION_CHANGED_COPY);
+		};
+	}, []);
 
 	// A failed send that a new one would be refused behind (other text, or new
 	// files) is settled with the machine first, before anything is uploaded:
@@ -747,6 +759,7 @@ export function useMobileConversation(
 		async (text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], providerSwitch?: ProviderSwitchInput, requestedId?: string) => {
 			if (!pendingKey) throw new Error(NOT_PAIRED_ACTION_COPY);
 			const id = requestedId ?? clientMessageId();
+			const stillHere = sameVisit();
 			// Before anything is reserved: a record written here that never reaches
 			// `pendingSends` would block the next send with nothing to resolve.
 			const { cfg, restore } = await connectionForSend({
@@ -767,6 +780,7 @@ export function useMobileConversation(
 					restore();
 					return delivered;
 				}
+				stillHere();
 				if (attachments?.length) {
 					if (options?.reviewId && !sessionId.trim()) throw new Error("Attachments are unavailable until the worker session is linked.");
 					if (excerpts?.length && !options?.reviewId) await requireConversationExcerptSupport(cfg, sessionId);
@@ -791,7 +805,7 @@ export function useMobileConversation(
 			}, cfg);
 			return saved.id;
 		},
-		[connectionForSend, settleFailedSend, options?.reviewId, sessionId, snapshot?.capabilities, deliver, pendingKey],
+		[connectionForSend, settleFailedSend, sameVisit, options?.reviewId, sessionId, snapshot?.capabilities, deliver, pendingKey],
 	);
 
 	const retrySend = useCallback(
@@ -819,6 +833,7 @@ export function useMobileConversation(
 	const steer = useCallback(async (text: string, requestedId?: string) => {
 		if (!pendingKey) throw new Error(NOT_PAIRED_ACTION_COPY);
 		const id = requestedId ?? clientMessageId();
+		const stillHere = sameVisit();
 		const { cfg, restore } = await connectionForSend({ id, draftText: text, text, hasAttachments: false, kind: "steer", state: "waiting" });
 		let saved: Awaited<ReturnType<typeof reservePendingSend>>;
 		try {
@@ -827,6 +842,7 @@ export function useMobileConversation(
 				restore();
 				return delivered;
 			}
+			stillHere();
 			saved = await reservePendingSend(pendingKey, { id, draftText: text, text, hasAttachments: false, kind: "steer" });
 		} catch (cause) {
 			restore();
@@ -835,7 +851,7 @@ export function useMobileConversation(
 		await deliver({ ...saved, state: "sending", restored: saved.id !== id }, cfg);
 		setActionCodes((old) => ({ ...old, steer: undefined }));
 		return saved.id;
-	}, [connectionForSend, settleFailedSend, pendingKey, deliver]);
+	}, [connectionForSend, settleFailedSend, sameVisit, pendingKey, deliver]);
 	const cancelQueuedTurn = useCallback(
 		(turnId: string) => runAction("queue", () => withConnection((c) => cancelQueuedConversationTurn(c, sessionId, turnId))),
 		[withConnection, runAction, sessionId],
