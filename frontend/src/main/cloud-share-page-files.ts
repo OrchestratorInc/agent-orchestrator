@@ -8,15 +8,16 @@
  *
  * Only files inside the page's own folder can be included: one a page
  * reaches with "..", or by an absolute path, would be asked for at another
- * path than the one it has here. Video is not included yet: the share domain
- * goes through a CDN whose terms do not allow serving video. Anything not
- * included is reported, so the person knows the shared page will miss it.
+ * path than the one it has here. A video goes to the control plane, which
+ * serves it from its video CDN, and refuses it while that CDN is off.
+ * Anything not included is reported, so the person knows the shared page
+ * will miss it.
  * External URLs (http:, data: and the like) are left alone: the shared page
  * never loads them.
  */
 
 import path from "node:path";
-import { isUnplayableShareVideo } from "../shared/cloud-share";
+import { type CloudSharePageFileSkipReason, isUnplayableShareVideo } from "../shared/cloud-share";
 import { CloudShareError, resolveShareFile, type ResolvedShareFile } from "./cloud-share";
 
 /** The most files a link serves beside its own (the control plane's limit). */
@@ -29,33 +30,8 @@ export const MAX_PAGE_FILES = 200;
  */
 export const MAX_PAGE_LOOKUPS = 1000;
 
-/** Why a file the page uses is not included. */
-export type PageFileSkipReason =
-	/** A video the control plane refused: it does not serve videos yet. */
-	| "video"
-	/** A video in a format browsers do not play (isUnplayableShareVideo). */
-	| "video_format"
-	/** A video over the control plane's size limit. */
-	| "too_large"
-	/** Outside the page's folder, by "..", or an absolute path. */
-	| "outside"
-	/** Not a file in the session's artifacts. */
-	| "missing"
-	/** A path the share host keeps for itself, or that it cannot serve. */
-	| "unservable"
-	/** Past MAX_PAGE_FILES, or MAX_PAGE_LOOKUPS. */
-	| "limit"
-	/**
-	 * An SVG <use> of another file's symbol: a shared page is sandboxed, so
-	 * its origin is opaque and the browser never loads another file's symbol
-	 * into it.
-	 */
-	| "svg_use"
-	/**
-	 * On a remote host too old to say which file a path resolves to, so it
-	 * cannot be kept to the page's folder. Updating the host includes it.
-	 */
-	| "host_outdated";
+/** Why a file the page uses is not included; "limit" is past MAX_PAGE_FILES or MAX_PAGE_LOOKUPS. */
+export type PageFileSkipReason = CloudSharePageFileSkipReason;
 
 export interface PageFile<T = ResolvedShareFile> {
 	/** Where the link serves it, relative to its root. */

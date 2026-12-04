@@ -14,6 +14,7 @@ import {
 	artifactShareUrl,
 	CLOUD_SHARE_PROGRESS_CHANNEL,
 	isUnplayableShareVideo,
+	MAX_LISTED_PAGE_FILE_SKIPS,
 	sameShareFingerprint,
 	type CloudShareAccess,
 	type CloudShareFile,
@@ -166,8 +167,12 @@ function pageFilesOutcome(page: PageFilesTaken<unknown>, uploaded: PageFilesOutc
 		...(page.skipped.some((skip) => skip.reason === "host_outdated") ? { hostOutdated: page.skipped.filter((skip) => skip.reason === "host_outdated").length } : {}),
 		// Said only when the page had files to include.
 		unsupported: uploaded.unsupported && page.files.length > 0,
+		left: page.skipped.slice(0, MAX_LISTED_PAGE_FILE_SKIPS).map(({ reference, reason }) => ({ reference, reason })),
 	};
 }
+
+/** What publishing a page too large to look in did with its files: none were looked for. */
+const UNSCANNED_PAGE_FILES: CloudSharePageFiles = { included: 0, skipped: 0, videos: 0, unsupported: false, left: [], unscanned: true };
 
 export interface CloudShareIpcDeps extends CloudShareApi {
 	ipcMain: Pick<IpcMain, "handle">;
@@ -185,8 +190,8 @@ export interface CloudShareIpcDeps extends CloudShareApi {
 
 /**
  * Refuses a video browsers cannot play before anything is uploaded. Any other
- * video goes to the control plane, which refuses it (415, shown as coming
- * soon) while it does not serve videos.
+ * video goes to the control plane, which refuses it (415) while its video
+ * CDN is off.
  */
 const UNPLAYABLE_VIDEO_MESSAGE = "This video format can't be played in a browser. Use MP4, MOV or WebM.";
 
@@ -487,7 +492,7 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 				unsupported: !servesFiles,
 				refusedVideos: result.pageFiles?.refusedVideos ?? [],
 				tooLargeVideos: result.pageFiles?.tooLargeVideos ?? [],
-			}, (relativePath) => { pageFiles.fingerprints[relativePath] = ""; }) : undefined;
+			}, (relativePath) => { pageFiles.fingerprints[relativePath] = ""; }) : isSharePage(file.path) ? UNSCANNED_PAGE_FILES : undefined;
 			const key = await cloudRecordKey(deps.records, file.baseUrl, file);
 			// The link serves the page's files only when the control plane took them.
 			await deps.records.set(key, result.share.id, sha256, artifactShareUrl(result.share), shareAccess(result.share), pageFiles && servesFiles ? pageFiles.fingerprints : undefined);
@@ -719,7 +724,7 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 				...(pageFiles ? { page: { files: pageFiles.files } } : {}),
 			}, (sentBytes) => progress(copied + sentBytes, total), controller.signal);
 			// A video refused now is offered again once the control plane takes it.
-			const outcome = pageFiles ? pageFilesOutcome(pageFiles, result.pageFiles, (relativePath) => { pageFiles.fingerprints[relativePath] = ""; }) : undefined;
+			const outcome = pageFiles ? pageFilesOutcome(pageFiles, result.pageFiles, (relativePath) => { pageFiles.fingerprints[relativePath] = ""; }) : isSharePage(located.name) ? UNSCANNED_PAGE_FILES : undefined;
 			// The link serves the page's files only when the control plane took them.
 			const served = pageFiles && result.pageFiles && !result.pageFiles.unsupported ? pageFiles.fingerprints : undefined;
 			await deps.records.set(key, result.share.id, taken.fingerprint, artifactShareUrl(result.share), shareAccess(result.share), served);
@@ -942,7 +947,7 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 				...(pageFiles ? { page: { files: pageFiles.files } } : {}),
 			}, (sentBytes) => progress(copied + sentBytes, total), controller.signal);
 			// A video refused now is offered again once the control plane takes it.
-			const outcome = pageFiles ? pageFilesOutcome(pageFiles, result.pageFiles, (relativePath) => { pageFiles.fingerprints[relativePath] = ""; }) : undefined;
+			const outcome = pageFiles ? pageFilesOutcome(pageFiles, result.pageFiles, (relativePath) => { pageFiles.fingerprints[relativePath] = ""; }) : isSharePage(resolved.name) ? UNSCANNED_PAGE_FILES : undefined;
 			// The link serves the page's files only when the control plane took them.
 			const served = pageFiles && result.pageFiles && !result.pageFiles.unsupported ? pageFiles.fingerprints : undefined;
 			await deps.records.set(key, result.share.id, taken.fingerprint, artifactShareUrl(result.share), shareAccess(result.share), served);
