@@ -69,6 +69,7 @@ import { AgentAvatar } from "./AgentAvatar";
 import { SessionArtifactsView, type ArtifactOpenRequest } from "./SessionArtifactsView";
 import { OrchestratorChildrenSection } from "./OrchestratorChildrenSection";
 import { SessionForksSection } from "./SessionForksSection";
+import { SessionRemindersSection } from "./SessionRemindersSection";
 import { ProductExternalLink } from "./ProductExternalLink";
 import { openPR, prSidebarUrl, prSidebarView, usePRTabs } from "../lib/pr-tabs";
 import { PRTabPane } from "./PRTabPane";
@@ -1045,7 +1046,7 @@ const SummaryView = memo(function SummaryView({
 			)}
 			completion={showSessionControls && !guest ? <SessionControls hostId={hostId} policies={hasPRs} scratchpad={scratchpadSession} session={session} stopTurn={stopTurn} /> : undefined}
 			scripts={session.cloud ? <CloudScriptRunSections cloud={session.cloud} sessionId={session.id} /> : undefined}
-			workers={showWorkers ? <OrchestratorChildrenSection session={session} /> : <SessionForksSection session={session} />}
+			workers={<>{showWorkers ? <OrchestratorChildrenSection session={session} /> : <SessionForksSection session={session} />}<SessionRemindersSection session={session} /></>}
 		/>
 	);
 });

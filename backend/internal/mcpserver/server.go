@@ -194,7 +194,7 @@ func (s *server) handleMCP(ctx context.Context, state *mcpState, line []byte) *m
 	case "ping":
 		resp.Result = map[string]any{}
 	case "tools/list":
-		tools := append([]map[string]any{}, mcpTools...)
+		tools := append(append([]map[string]any{}, mcpTools...), mcpRemindTools...)
 		if state.catalog {
 			tools = append(tools, catalogDefinitions()...)
 		}
@@ -212,6 +212,10 @@ func (s *server) handleMCP(ctx context.Context, state *mcpState, line []byte) *m
 		case "html_render":
 			resp.Result = s.callHTMLRender(ctx, p.Arguments)
 		default:
+			if isMCPRemindTool(p.Name) {
+				resp.Result = s.callRemind(ctx, p.Name, p.Arguments)
+				break
+			}
 			if tool, ok := findCatalogTool(p.Name); ok && state.catalog {
 				resp.Result = s.callCatalog(ctx, tool, p.Arguments)
 				break

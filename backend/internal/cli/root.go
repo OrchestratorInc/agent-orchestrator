@@ -335,6 +335,7 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	root.AddCommand(newTaskCommand(ctx))
 	root.AddCommand(newReportCommand(ctx))
 	root.AddCommand(newArtifactCommand(ctx))
+	root.AddCommand(newRemindCommand(ctx))
 	root.AddCommand(newPreviewCommand(ctx))
 	root.AddCommand(newPaneCommand(ctx))
 	root.AddCommand(newRenderCommand(ctx))

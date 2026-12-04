@@ -6327,5 +6327,9 @@
 	"quickDetails.filesChanged_one": "{{count}} Datei",
 	"quickDetails.filesChanged_other": "{{count}} Dateien",
 	"quickDetails.viewAll": "Alle anzeigen",
-	"quickDetails.actions": "Sitzungsaktionen"
+	"quickDetails.actions": "Sitzungsaktionen",
+	"chat.reminders.label": "Geplante Nachfassaktionen",
+	"chat.reminders.cancel": "Nachfassaktion abbrechen",
+	"chat.reminders.cancelFailed": "Die Nachfassaktion konnte nicht abgebrochen werden.",
+	"chat.reminders.item": "{{time}}: {{label}}"
 }

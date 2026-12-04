@@ -75,7 +75,7 @@ func TestMCPHasNoComputerUseToolsWithoutIt(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			setup(t)
 			replies := runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, mcpCall("click", map[string]any{"element_token": "s1:2"}))
-			if len(replies[0].Result.Tools) != 2+len(catalog) {
+			if len(replies[0].Result.Tools) != 2+len(mcpRemindTools)+len(catalog) {
 				t.Fatalf("tools = %+v", replies[0].Result.Tools)
 			}
 			if replies[1].Error == nil || !strings.Contains(replies[1].Error.Message, `unknown tool "click"`) {

@@ -6327,5 +6327,9 @@
 	"quickDetails.filesChanged_one": "파일 {{count}}개",
 	"quickDetails.filesChanged_other": "파일 {{count}}개",
 	"quickDetails.viewAll": "모두 보기",
-	"quickDetails.actions": "세션 작업"
+	"quickDetails.actions": "세션 작업",
+	"chat.reminders.label": "예약된 후속 작업",
+	"chat.reminders.cancel": "후속 작업 취소",
+	"chat.reminders.cancelFailed": "후속 작업을 취소할 수 없습니다.",
+	"chat.reminders.item": "{{time}}: {{label}}"
 }

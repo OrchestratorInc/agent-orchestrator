@@ -6521,5 +6521,9 @@
 	"quickDetails.filesChanged_many": "{{count}} fichiers",
 	"quickDetails.filesChanged_other": "{{count}} fichiers",
 	"quickDetails.viewAll": "Tout afficher",
-	"quickDetails.actions": "Actions de la session"
+	"quickDetails.actions": "Actions de la session",
+	"chat.reminders.label": "Relances planifiées",
+	"chat.reminders.cancel": "Annuler la relance",
+	"chat.reminders.cancelFailed": "Impossible d'annuler la relance.",
+	"chat.reminders.item": "{{time}} : {{label}}"
 }

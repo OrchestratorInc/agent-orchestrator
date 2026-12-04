@@ -6704,5 +6704,9 @@
 	"quickDetails.filesChanged_many": "{{count}} файлов",
 	"quickDetails.filesChanged_other": "{{count}} файлов",
 	"quickDetails.viewAll": "Показать всё",
-	"quickDetails.actions": "Действия сессии"
+	"quickDetails.actions": "Действия сессии",
+	"chat.reminders.label": "Запланированные напоминания",
+	"chat.reminders.cancel": "Отменить напоминание",
+	"chat.reminders.cancelFailed": "Не удалось отменить напоминание.",
+	"chat.reminders.item": "{{time}}: {{label}}"
 }

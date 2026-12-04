@@ -81,7 +81,8 @@ func TestMCPInitializeNegotiatesTheProtocolVersion(t *testing.T) {
 
 func TestMCPListsBothTools(t *testing.T) {
 	tools := runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)[0].Result.Tools
-	if len(tools) != 2+len(catalog) || tools[0].Name != "html_preview" || tools[1].Name != "html_render" {
+	if len(tools) != 2+len(mcpRemindTools)+len(catalog) || tools[0].Name != "html_preview" || tools[1].Name != "html_render" ||
+		tools[2].Name != "remind" || tools[3].Name != "remind_list" || tools[4].Name != "remind_cancel" {
 		t.Fatalf("tools = %+v", tools)
 	}
 	tools = tools[:2]

@@ -141,6 +141,8 @@ the report. Re-running skips rows that already exist.
 | `ao task start "<brief>"`           | `POST /api/v1/agents/{id}/probe`, then `POST /api/v1/orchestrators` and `POST /api/v1/sessions/{id}/conversation/messages` (or `/send` for a TUI orchestrator); `--worker` uses `POST /api/v1/orchestrators/delegate`. The text output's agent, model and effort lines come from `GET /api/v1/sessions/{id}`. Exit 0 started, 1 failed or timed out, 2 usage error, 3 waiting on the user, 4 `--wait` ran out while still queued (do not resend). |
 | `ao task status/wait <task-id>`     | `GET /api/v1/sessions/{id}` and `GET /api/v1/sessions/{id}/conversation` (paged with `beforeSequence`); a sign-in fix comes from `GET /api/v1/agents/auth-plans`. |
 | `ao report ...`                     | `POST /api/v1/reports`                         |
+| `ao remind --at ... --message ...`  | `POST /api/v1/reminders`                       |
+| `ao remind ls` / `cancel <id>`      | `GET /api/v1/reminders`, `DELETE /api/v1/reminders/{id}` |
 | `ao preview [url]`                  | `POST /api/v1/sessions/{id}/preview`           |
 | `ao preview clear`                  | `DELETE /api/v1/sessions/{id}/preview`         |
 | `ao preview start/status/stop`      | `POST/GET/DELETE /api/v1/sessions/{id}/preview/server` |
@@ -225,6 +227,17 @@ durable semantic message boundary. Supported TUIs acknowledge delivery only
 after their native prompt hook reports acceptance of the exact durable batch
 identity. A successful terminal write is never acknowledgement. Reports remain
 pending for TUI adapters that cannot expose this semantic boundary.
+
+`ao remind` schedules a one-shot follow-up into the session named by
+`AO_SESSION_ID`. One durable `session_reminders` row holds it; the daemon's
+automation scheduler tick delivers it when due through the same semantic
+message boundary reports use, as a user-role turn into that same session.
+Chat queues it behind a running turn and wakes a hibernated session; a TUI
+session waits until its running turn ends. A reminder for an archived or
+killed session is dropped with the reason recorded. `ao remind ls` and
+`ao remind cancel <id>` are scoped to the calling session. The MCP server
+`ao mcp` offers the same set as the `remind`, `remind_list`, and
+`remind_cancel` tools.
 
 `GET /api/v1/reports?projectId=<id>` is the read-only persisted report
 projection. Consumers such as Project Summary can read ordered report facts

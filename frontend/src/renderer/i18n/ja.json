@@ -6327,5 +6327,9 @@
 	"quickDetails.filesChanged_one": "{{count}}件のファイル",
 	"quickDetails.filesChanged_other": "{{count}}件のファイル",
 	"quickDetails.viewAll": "すべて表示",
-	"quickDetails.actions": "セッション操作"
+	"quickDetails.actions": "セッション操作",
+	"chat.reminders.label": "予定されたフォローアップ",
+	"chat.reminders.cancel": "フォローアップをキャンセル",
+	"chat.reminders.cancelFailed": "フォローアップをキャンセルできませんでした。",
+	"chat.reminders.item": "{{time}}: {{label}}"
 }

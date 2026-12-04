@@ -245,6 +245,7 @@ var shippedMigrations = map[int64]string{
 	20261030230920365: "20261030230920365_chat_account_handoff.sql",
 	20261030234657125: "20261030234657125_app_settings_limit_history.sql",
 	20261031021251693: "20261031021251693_session_interface_transitions_degraded_kind.sql",
+	20261031061136207: "20261031061136207_session_reminders.sql",
 	20261031173315209: "20261031173315209_usage_event_provider_message_id.sql",
 	20261031173316629: "20261031173316629_usage_long_context_reprice.sql",
 	20261101055144579: "20261101055144579_conversation_message_authored_by_user.sql",

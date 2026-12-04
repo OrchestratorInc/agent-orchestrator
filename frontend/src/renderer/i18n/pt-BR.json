@@ -6521,5 +6521,9 @@
 	"quickDetails.filesChanged_many": "{{count}} arquivos",
 	"quickDetails.filesChanged_other": "{{count}} arquivos",
 	"quickDetails.viewAll": "Ver tudo",
-	"quickDetails.actions": "Ações da sessão"
+	"quickDetails.actions": "Ações da sessão",
+	"chat.reminders.label": "Acompanhamentos agendados",
+	"chat.reminders.cancel": "Cancelar acompanhamento",
+	"chat.reminders.cancelFailed": "Não foi possível cancelar o acompanhamento.",
+	"chat.reminders.item": "{{time}}: {{label}}"
 }

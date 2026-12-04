@@ -6521,5 +6521,9 @@
 	"quickDetails.filesChanged_many": "{{count}} archivos",
 	"quickDetails.filesChanged_other": "{{count}} archivos",
 	"quickDetails.viewAll": "Ver todo",
-	"quickDetails.actions": "Acciones de la sesión"
+	"quickDetails.actions": "Acciones de la sesión",
+	"chat.reminders.label": "Seguimientos programados",
+	"chat.reminders.cancel": "Cancelar seguimiento",
+	"chat.reminders.cancelFailed": "No se pudo cancelar el seguimiento.",
+	"chat.reminders.item": "{{time}}: {{label}}"
 }

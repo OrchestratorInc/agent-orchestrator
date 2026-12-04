@@ -6309,5 +6309,9 @@
 	"quickDetails.filesChanged_one": "{{count}} 个文件",
 	"quickDetails.filesChanged_other": "{{count}} 个文件",
 	"quickDetails.viewAll": "查看全部",
-	"quickDetails.actions": "会话操作"
+	"quickDetails.actions": "会话操作",
+	"chat.reminders.label": "已安排的跟进",
+	"chat.reminders.cancel": "取消跟进",
+	"chat.reminders.cancelFailed": "无法取消跟进。",
+	"chat.reminders.item": "{{time}}：{{label}}"
 }

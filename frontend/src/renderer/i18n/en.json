@@ -6307,5 +6307,9 @@
 	"quickDetails.filesChanged_one": "{{count}} file",
 	"quickDetails.filesChanged_other": "{{count}} files",
 	"quickDetails.viewAll": "View all",
-	"quickDetails.actions": "Session actions"
+	"quickDetails.actions": "Session actions",
+	"chat.reminders.label": "Scheduled follow-ups",
+	"chat.reminders.cancel": "Cancel follow-up",
+	"chat.reminders.cancelFailed": "Could not cancel the follow-up.",
+	"chat.reminders.item": "{{time}}: {{label}}"
 }
