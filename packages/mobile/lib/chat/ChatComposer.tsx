@@ -606,7 +606,9 @@ function Composer({
 				latestText.current = text;
 				setText(text);
 			}
-			setLocalError(userFacingError(cause));
+			// The failed send's banner says it, with Retry and Discard: saying it
+			// here too showed the same error twice.
+			if (!deliveryUncertain(cause)) setLocalError(userFacingError(cause));
 			haptics.error();
 		} finally {
 			if (clearedAtSend && draftKey && sendsInFlight.get(draftKey) === text) sendsInFlight.delete(draftKey);
