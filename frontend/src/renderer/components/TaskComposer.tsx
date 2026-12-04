@@ -1098,7 +1098,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 		setModel(pickModelVariant(cursorChoice.family, { ...cursorChoice.variant, ...want }).id);
 		setModelTouched(true);
 	};
-	const requestedEffort = isCloudProject
+	const requestedEffort = listsModelVariants(selectedAgent)
+		? undefined
+		: isCloudProject
 		? effectiveEffort || undefined
 		: isStandalone
 		// Standalone sessions have no project role to inherit from. Send the
@@ -1493,7 +1495,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			}
 			setModelTouched(true);
 		}
-		if (pick.effort) {
+		if (pick.effort && !listsModelVariants(harness)) {
 			setEffort(pick.effort);
 			setEffortTouched(true);
 		}
@@ -1525,7 +1527,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	], [catalogModels, catalogUsesModes, isCloudProject, orchestratorModelHint?.id, orchestratorModelHint?.label, pinnedNote, t, unlistedProjectModel]);
 	const turnSettings: TurnSettings = {
 		model: (selectedModel || selectedMode) || undefined,
-		reasoningEffort: showEffort ? effectiveEffort || undefined : undefined,
+		reasoningEffort: showEffort && !listsModelVariants(selectedAgent) ? effectiveEffort || undefined : undefined,
 		// Display the inherited policy even when the daemon applies it at launch.
 		approvalMode: effectiveApproval,
 		...(requestedFast ? { fastMode: true } : {}),

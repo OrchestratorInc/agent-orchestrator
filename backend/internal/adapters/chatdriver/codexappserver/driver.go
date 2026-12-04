@@ -170,6 +170,7 @@ func capabilities() ports.ChatCapabilities {
 		// config/mcpServer/reload plus the status inventory read after it, both
 		// exercised against a live app-server.
 		ports.ChatCapabilityMCPReload: true,
+		ports.ChatCapabilityMCPSignIn: true,
 		// Guidance into a turn already in flight, over turn/steer. Advertised only
 		// after being driven against a live app-server (TestLiveSteerKeepsTheTurnAndItsWork
 		// on codex-cli 0.146.0): the steered turn kept its id, emitted one
@@ -612,8 +613,8 @@ const aoToolTimeoutSec = 150
 // threadConfig is the config override sent with thread/start and
 // thread/resume. Codex layers it above config.toml for this thread only.
 //
-// AO's own "ao" server (html_preview, html_render) is pre-approved. AO answers
-// no mcpServer/elicitation/request, so a prompt could only fail the call.
+// AO's own "ao" server (html_preview, html_render) is pre-approved, so its
+// tools raise no mcpServer/elicitation/request.
 // Verified live on codex-cli 0.160.1: a tool not marked read-only raised that
 // request under on-request and was refused under never/read-only, and
 // default_tools_approval_mode "approve" removed both.
@@ -716,7 +717,7 @@ func (d *Driver) connectSession(
 		DataDir:       dataDir,
 		Workdir:       workdir,
 		Env:           envSlice(env),
-		Argv:          []string{bin, "app-server"},
+		Argv:          append([]string{bin}, appServerArgs(env)...),
 	}
 	if prepareEnv != nil {
 		hostConfig.Prepare = func(prepareCtx context.Context) (persistenthost.PreparedProvider, error) {
@@ -725,7 +726,7 @@ func (d *Driver) connectSession(
 				return persistenthost.PreparedProvider{}, prepareErr
 			}
 			return persistenthost.PreparedProvider{
-				Env: envSlice(preparedEnv), Argv: []string{bin, "app-server"},
+				Env: envSlice(preparedEnv), Argv: append([]string{bin}, appServerArgs(preparedEnv)...),
 			}, nil
 		}
 	}
@@ -864,9 +865,26 @@ func launchApprovalSettings(mode ports.PermissionMode, readOnly bool) (policy, s
 	return policy, sandbox, approvalReviewer(mode)
 }
 
+// appServerArgs are the arguments that start `codex app-server` for env,
+// including the overrides for a custom endpoint the env carries.
+func appServerArgs(env map[string]string) []string {
+	return append(codexagent.EndpointArgs(env), "app-server")
+}
+
+// envFromSlice reads a KEY=VALUE environment list back into a map.
+func envFromSlice(env []string) map[string]string {
+	out := make(map[string]string, len(env))
+	for _, entry := range env {
+		if key, value, ok := strings.Cut(entry, "="); ok {
+			out[key] = value
+		}
+	}
+	return out
+}
+
 // spawnAppServer is the real launcher.
 func spawnAppServer(ctx context.Context, bin, workdir string, env []string) (*process, error) {
-	args := []string{"app-server"}
+	args := appServerArgs(envFromSlice(env))
 	cmd := aoprocess.Command(bin, args...)
 	cmd.Dir = workdir
 	if len(env) > 0 {

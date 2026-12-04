@@ -63,7 +63,7 @@ export function Avatar({ author, name }: { author: ArtifactCommentAuthor | null;
 	return (
 		<span
 			aria-hidden="true"
-			className={cn("inline-flex size-[18px] shrink-0 items-center justify-center rounded-full text-[8px] font-semibold text-white", artifactCommentAvatarColor(author?.id ?? name))}
+			className={cn("inline-flex size-[18px] shrink-0 items-center justify-center rounded-full text-nano font-semibold text-white", artifactCommentAvatarColor(author?.id ?? name))}
 			data-testid="artifact-comment-avatar"
 		>
 			{initials(name)}

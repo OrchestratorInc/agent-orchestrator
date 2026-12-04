@@ -28,6 +28,7 @@ import { IS_DEV } from "../../lib/is-dev";
 import { freshMachineSimActive, setFreshMachineSim } from "../../lib/fresh-machine-sim";
 import { agentReadinessQueryKey } from "../../hooks/useAgentReadinessQuery";
 import { githubAuthRequirementQueryOptions, systemRequirementsQueryKey } from "../../hooks/useSystemRequirementsGate";
+import { BotsExperienceRow } from "./BotsExperienceRow";
 import { useSettings, useUpdateCommitAttribution, useUpdateSessionInterface, useUpdateSessionRetention, useUpdateSkillSharing, useUpdateVersionRefresh } from "../../hooks/useSettings";
 import { useEditorPreference, useSetPreferredEditor } from "../../hooks/useEditorHandoff";
 import { TargetIcon } from "../TopbarOpenEditorButton";
@@ -451,6 +452,7 @@ export function GeneralSettingsSection({
 					</div>
 				</SettingsRow>
 				{isMacPlatform() && <WindowTranslucencyRow />}
+				<NewDesktopUiRow />
 				<SettingsRow label={t("settings.projectAvatars")} description={t("settings.projectAvatars.description")}>
 					<Switch aria-label={t("settings.projectAvatars")} checked={projectAvatars} onCheckedChange={setProjectAvatars} />
 				</SettingsRow>
@@ -551,13 +553,14 @@ export function GeneralSettingsSection({
 					/>
 				</SettingsRow>
 				{developerMode && <DiagnosticsRow />}
-				<CliLinkSettings enabled={developerMode} />
+				<CliLinkSettings />
 				<CliShadowSettingsRow />
 				{developerMode && <SplitPanesRow />}
-				{developerMode && <NewDesktopUiRow />}
 				{developerMode && <PRViewRow />}
+				{developerMode && <ModularSidebarRow />}
 				{developerMode && <ChromeAgentsRow />}
 				{developerMode && <CommitAttributionRow />}
+				{developerMode && <BotsExperienceRow />}
 				{/* Dev builds only: IS_DEV folds to false in production, stripping the row. */}
 				{IS_DEV && developerMode && <SimulateNewMachineRow />}
 				{IS_DEV && developerMode && <ReplayOnboardingRow />}
@@ -676,7 +679,7 @@ function CommitAttributionRow() {
 	);
 }
 
-/** Developer Mode preview, off by default: Interface v2. Off is the current UI. */
+/** Appearance toggle, on by default: Interface v2. Off is the classic UI. */
 function NewDesktopUiRow() {
 	const { t } = useTranslation();
 	const newDesktopUi = useUiStore((state) => state.newDesktopUi);
@@ -708,6 +711,18 @@ function PRViewRow() {
 	return (
 		<SettingsRow label={t("settings.prView")} description={t("settings.prViewHint")}>
 			<Switch aria-label={t("settings.prView")} checked={prView} onCheckedChange={setPRView} />
+		</SettingsRow>
+	);
+}
+
+/** Developer Mode-only switch for the modular sidebar: Quick Details panel and modular inspector tabs. Off by default. */
+function ModularSidebarRow() {
+	const { t } = useTranslation();
+	const modularSidebar = useUiStore((state) => state.modularSidebar);
+	const setModularSidebar = useUiStore((state) => state.setModularSidebar);
+	return (
+		<SettingsRow label={t("settings.modularSidebar")} description={t("settings.modularSidebarHint")}>
+			<Switch aria-label={t("settings.modularSidebar")} checked={modularSidebar} onCheckedChange={setModularSidebar} />
 		</SettingsRow>
 	);
 }

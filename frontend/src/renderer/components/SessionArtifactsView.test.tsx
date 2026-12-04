@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { artifactCommentsKey, artifactCommentsSessionKey, useArtifactCommentsStore } from "../stores/artifact-comments-store";
 import { useArtifactsViewStore } from "../stores/artifacts-view-store";
 import { useUiStore } from "../stores/ui-store";
 import { aoBridge } from "../lib/bridge";
@@ -81,8 +82,8 @@ vi.mock("./ArtifactSnapshotThumbnail", async () => {
 	return { ArtifactSnapshotThumbnail: ArtifactThumbnail };
 });
 vi.mock("./ArtifactFileView", () => ({
-	ArtifactFileView: ({ active = true, cloud, feedbackRequestKey, initialEditing, onEditingChange, path, rawUrl, readOnly, save, sendMessage }: { active?: boolean; cloud?: boolean; feedbackRequestKey?: number; initialEditing?: boolean; onEditingChange?: (editing: boolean) => void; path: string; rawUrl?: string; readOnly?: boolean; save?: typeof capturedSave.current; sendMessage?: (message: string) => Promise<void> }) => (capturedSave.current = save,
-		<div data-active={active ? "true" : "false"} data-editing={initialEditing ? "true" : "false"} data-cloud={cloud ? "true" : ""} data-feedback-key={feedbackRequestKey ?? ""} data-raw-url={rawUrl ?? ""} data-read-only={readOnly ? "true" : "false"} data-saves={save ? "true" : "false"} data-artifact-scroll="" data-testid="artifact-view">
+	ArtifactFileView: ({ active = true, cloud, commentsElsewhere, feedbackRequestKey, initialEditing, onEditingChange, path, published, rawUrl, readOnly, save, sendMessage }: { active?: boolean; cloud?: boolean; commentsElsewhere?: boolean; published?: boolean; feedbackRequestKey?: number; initialEditing?: boolean; onEditingChange?: (editing: boolean) => void; path: string; rawUrl?: string; readOnly?: boolean; save?: typeof capturedSave.current; sendMessage?: (message: string) => Promise<void> }) => (capturedSave.current = save,
+		<div data-active={active ? "true" : "false"} data-editing={initialEditing ? "true" : "false"} data-cloud={cloud ? "true" : ""} data-feedback-key={feedbackRequestKey ?? ""} data-published={published ? "true" : "false"} data-comments-elsewhere={commentsElsewhere ? "true" : "false"} data-raw-url={rawUrl ?? ""} data-read-only={readOnly ? "true" : "false"} data-saves={save ? "true" : "false"} data-artifact-scroll="" data-testid="artifact-view">
 			{`viewer:${path}`}
 			<button type="button" onClick={() => onEditingChange?.(true)}>start editing</button>
 			<button type="button" onClick={() => onEditingChange?.(false)}>stop editing</button>
@@ -211,8 +212,14 @@ describe("SessionArtifactsView for a cloud session", () => {
 		await userEvent.click(screen.getByRole("button", { name: "report.html" }));
 		await userEvent.click(screen.getByRole("menuitem", { name: "Add feedback" }));
 		await userEvent.type(screen.getByRole("textbox"), "make the chart wider");
-		await userEvent.keyboard("{Meta>}{Enter}{/Meta}");
+		// Enter keeps the comment; the file's bar sends its comments, after Send to agent's dialog.
+		await userEvent.keyboard("{Enter}");
+		// The bar sits above the zoom controls, both at the bottom centre, so each stays clickable.
+		expect(screen.getByRole("group", { name: "Zoom" })).toHaveClass("bottom-3");
+		expect(await screen.findByTestId("artifact-comments-bar")).toHaveClass("bottom-14");
+		await userEvent.click(within(await screen.findByTestId("artifact-comments-bar")).getByRole("button", { name: "Send to agent" }));
 
+		await waitFor(() => expect(sendSessionMessageMock).toHaveBeenCalled());
 		expect(sendSessionMessageMock).toHaveBeenCalledWith("org-1", "cloud-1", { text: expect.stringContaining("make the chart wider") });
 		expect(sendSessionMessageMock.mock.calls[0][2].text).toContain("report.html");
 	});
@@ -229,6 +236,51 @@ describe("SessionArtifactsView for a cloud session", () => {
 		await userEvent.click(screen.getByRole("button", { name: "send feedback" }));
 
 		expect(sendSessionMessageMock).toHaveBeenCalledWith("org-1", "cloud-1", { text: "looks good" });
+	});
+
+	it("lists a local html page's comments from its bar's Review, with the hidden file view taking none", async () => {
+		const key = artifactCommentsKey("sess-1", "report.html");
+		useArtifactCommentsStore.getState().add(key, "report.html", { place: { kind: "selection", quote: "Revenue" }, feedback: "Round these" });
+		try {
+			renderView(<SessionArtifactsView request={{ key: 1, path: "report.html" }} session={session()} />);
+			// The file view under the page keeps no second list: two would open and close each other.
+			expect(await screen.findByTestId("artifact-view")).toHaveAttribute("data-comments-elsewhere", "true");
+			const bar = await screen.findByTestId("artifact-comments-bar");
+			await userEvent.click(within(bar).getByRole("button", { name: /Review/ }));
+			const list = await screen.findByRole("list", { name: "Comments not sent yet" });
+			expect(list).toHaveTextContent("Round these");
+			expect(useArtifactCommentsStore.getState().reviewOpenFor).toBe(key);
+		} finally {
+			useArtifactCommentsStore.setState({ pending: {}, sending: {}, pickingFor: null, shown: null, reviewOpenFor: null });
+		}
+	});
+
+	it("keeps an archived session's html page comments off, with no bar or Add feedback", async () => {
+		const key = artifactCommentsKey("cloud-1", "report.html");
+		useArtifactCommentsStore.getState().add(key, "report.html", { place: { kind: "file" }, feedback: "Left over" });
+		try {
+			renderView(<SessionArtifactsView request={{ key: 1, path: "report.html" }} session={{ ...cloudSession(), isTerminated: true }} />);
+			expect(await screen.findByTestId("cloud-frame")).toBeInTheDocument();
+			expect(screen.queryByTestId("artifact-comments-bar")).not.toBeInTheDocument();
+			await userEvent.click(screen.getByRole("button", { name: "report.html" }));
+			expect(screen.queryByRole("menuitem", { name: "Add feedback" })).not.toBeInTheDocument();
+			// The chat carries none of the page's comments either.
+			expect(useArtifactCommentsStore.getState().focused[artifactCommentsSessionKey("cloud-1")]).toBeUndefined();
+		} finally {
+			useArtifactCommentsStore.setState({ pending: {}, sending: {}, focused: {}, focusStack: {}, pickingFor: null, shown: null, reviewOpenFor: null });
+		}
+	});
+
+	it("gives up the chat's focus while its html page is hidden", async () => {
+		try {
+			const view = renderView(<SessionArtifactsView request={{ key: 1, path: "report.html" }} session={cloudSession()} />);
+			await screen.findByTestId("cloud-frame");
+			await waitFor(() => expect(useArtifactCommentsStore.getState().focused[artifactCommentsSessionKey("cloud-1")]?.path).toBe("report.html"));
+			view.rerender(<SessionArtifactsView active={false} request={{ key: 1, path: "report.html" }} session={cloudSession()} />);
+			await waitFor(() => expect(useArtifactCommentsStore.getState().focused[artifactCommentsSessionKey("cloud-1")]).toBeUndefined());
+		} finally {
+			useArtifactCommentsStore.setState({ pending: {}, sending: {}, focused: {}, focusStack: {}, pickingFor: null, shown: null, reviewOpenFor: null });
+		}
 	});
 
 	it("frames an html artifact from its access URL instead of the Browser panel", async () => {
@@ -619,6 +671,15 @@ describe("SessionArtifactsView", () => {
 		expect(screen.queryByRole("button", { name: "View source" })).not.toBeInTheDocument();
 	});
 
+	it("scopes Find to the viewer body, so its floating bar stays below the header", async () => {
+		renderView(<SessionArtifactsView session={session()} />);
+		await userEvent.click(screen.getByRole("button", { name: /^report\.html/ }));
+		const scope = document.querySelector<HTMLElement>("[data-artifact-find-scope]")!;
+		expect(scope).not.toBeNull();
+		expect(scope).toContainElement(document.querySelector("iframe"));
+		expect(scope).not.toContainElement(screen.getByRole("button", { name: "report.html" }));
+	});
+
 	it("offers feedback on a local HTML artifact shown as its page", async () => {
 		renderView(<SessionArtifactsView session={session()} />);
 		await userEvent.click(screen.getByRole("button", { name: /^report\.html/ }));
@@ -971,6 +1032,169 @@ describe("SessionArtifactsView", () => {
 		expect(screen.getByRole("button", { name: "Maximize" })).toBeInTheDocument();
 	});
 
+	it("leaves full screen on Escape pressed inside the framed page, which main reports", async () => {
+		let escape: (() => void) | undefined;
+		const onEscape = vi.spyOn(aoBridge.artifactEscape, "onEscape").mockImplementation((listener) => {
+			escape = listener;
+			return () => undefined;
+		});
+		const setArmed = vi.spyOn(aoBridge.artifactEscape, "setArmed");
+		try {
+			renderView(<SessionArtifactsView request={{ key: 1, path: "report.html" }} session={session()} />);
+			expect(setArmed).not.toHaveBeenCalled();
+			await userEvent.click(screen.getByRole("button", { name: "Maximize" }));
+			const overlay = screen.getByRole("dialog", { name: "report.html" });
+			expect(setArmed).toHaveBeenLastCalledWith(true);
+
+			// A click in the page leaves its cross-origin frame as this document's
+			// activeElement, and its keys never reach this document.
+			const page = overlay.querySelector("iframe")!;
+			Object.defineProperty(document, "activeElement", { configurable: true, get: () => page });
+			act(() => escape?.());
+
+			expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+			expect(screen.getByRole("button", { name: "Maximize" })).toBeInTheDocument();
+			expect(setArmed).toHaveBeenLastCalledWith(false);
+		} finally {
+			delete (document as { activeElement?: Element | null }).activeElement;
+			onEscape.mockRestore();
+			setArmed.mockRestore();
+		}
+	});
+
+	it("closes only a menu opened over the page while focus stayed in it, then leaves full screen", async () => {
+		let escape: (() => void) | undefined;
+		const onEscape = vi.spyOn(aoBridge.artifactEscape, "onEscape").mockImplementation((listener) => {
+			escape = listener;
+			return () => undefined;
+		});
+		try {
+			renderView(<SessionArtifactsView request={{ key: 1, path: "report.html" }} session={session()} />);
+			await userEvent.click(screen.getByRole("button", { name: "Maximize" }));
+			const overlay = screen.getByRole("dialog", { name: "report.html" });
+			await userEvent.click(within(overlay).getByRole("button", { name: /^report\.html/ }));
+			expect(await screen.findByRole("menu")).toBeInTheDocument();
+			// Opening the menu with a click can leave focus in the page, so the
+			// Escape reaches only main, which reports it.
+			const page = overlay.querySelector("iframe")!;
+			Object.defineProperty(document, "activeElement", { configurable: true, get: () => page });
+
+			act(() => escape?.());
+			await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
+			expect(screen.getByRole("dialog", { name: "report.html" })).toBeInTheDocument();
+
+			act(() => escape?.());
+			expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+		} finally {
+			delete (document as { activeElement?: Element | null }).activeElement;
+			onEscape.mockRestore();
+		}
+	});
+
+	describe("Escape from inside the page with Find open", () => {
+		let escape: (() => void) | undefined;
+		beforeEach(() => {
+			vi.spyOn(aoBridge.artifactEscape, "onEscape").mockImplementation((listener) => {
+				escape = listener;
+				return () => { if (escape === listener) escape = undefined; };
+			});
+			// jsdom lays nothing out; Find only takes a visible reader.
+			vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([{}] as unknown as DOMRectList);
+			// Find focuses its input a frame after opening; slow frames, as on a loaded CI
+			// machine, must not let a later click race that focus.
+			vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => setTimeout(() => callback(performance.now()), 60));
+		});
+		afterEach(() => {
+			vi.unstubAllGlobals();
+			delete (document as { activeElement?: Element | null }).activeElement;
+			escape = undefined;
+			vi.restoreAllMocks();
+		});
+		async function openFind(container: HTMLElement) {
+			const page = container.querySelector("iframe")!;
+			fireEvent.pointerDown(page);
+			fireEvent.keyDown(document.body, { key: "f", ctrlKey: true });
+			const input = await screen.findByRole("searchbox", { name: "Find in artifact" });
+			// Let Find finish taking focus, or that late focus would close a menu opened next.
+			await waitFor(() => expect(input).toHaveFocus());
+			// Back in the page: its cross-origin frame is this document's activeElement, and its keys reach only main.
+			Object.defineProperty(document, "activeElement", { configurable: true, get: () => page });
+			return page;
+		}
+		it("closes Find first, then full screen", async () => {
+			renderView(<SessionArtifactsView request={{ key: 1, path: "report.html" }} session={session()} />);
+			await userEvent.click(screen.getByRole("button", { name: "Maximize" }));
+			await openFind(screen.getByRole("dialog", { name: "report.html" }));
+
+			act(() => escape?.());
+			expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
+			expect(screen.getByRole("dialog", { name: "report.html" })).toBeInTheDocument();
+
+			act(() => escape?.());
+			expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+		});
+		it("closes only a menu opened over the page, then Find, then full screen", async () => {
+			renderView(<SessionArtifactsView request={{ key: 1, path: "report.html" }} session={session()} />);
+			await userEvent.click(screen.getByRole("button", { name: "Maximize" }));
+			const overlay = screen.getByRole("dialog", { name: "report.html" });
+			const page = await openFind(overlay);
+			delete (document as { activeElement?: Element | null }).activeElement;
+			await userEvent.click(within(overlay).getByRole("button", { name: /^report\.html/ }));
+			expect(await screen.findByRole("menu")).toBeInTheDocument();
+			Object.defineProperty(document, "activeElement", { configurable: true, get: () => page });
+
+			act(() => escape?.());
+			await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
+			expect(screen.getByRole("searchbox", { name: "Find in artifact" })).toBeInTheDocument();
+			expect(screen.getByRole("dialog", { name: "report.html" })).toBeInTheDocument();
+
+			act(() => escape?.());
+			expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
+			expect(screen.getByRole("dialog", { name: "report.html" })).toBeInTheDocument();
+		});
+		it("leaves an Escape typed in the page's own field to the page, keeping Find and full screen", async () => {
+			renderView(<SessionArtifactsView request={{ key: 1, path: "report.html" }} session={session()} />);
+			await userEvent.click(screen.getByRole("button", { name: "Maximize" }));
+			const page = await openFind(screen.getByRole("dialog", { name: "report.html" })) as HTMLIFrameElement;
+			// The page reports that focus is in one of its own text fields.
+			act(() => { window.dispatchEvent(new MessageEvent("message", { source: page.contentWindow, data: { jsonrpc: "2.0", method: "ao/find-focus", params: { editable: true } } })); });
+			act(() => escape?.());
+			expect(screen.getByRole("searchbox", { name: "Find in artifact" })).toBeInTheDocument();
+			expect(screen.getByRole("dialog", { name: "report.html" })).toBeInTheDocument();
+
+			// Back on the page's text, Escape closes Find again.
+			act(() => { window.dispatchEvent(new MessageEvent("message", { source: page.contentWindow, data: { jsonrpc: "2.0", method: "ao/find-focus", params: { editable: false } } })); });
+			act(() => escape?.());
+			expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
+			expect(screen.getByRole("dialog", { name: "report.html" })).toBeInTheDocument();
+		});
+		it("closes Find in the inline viewer, where Find alone arms main's forwarding", async () => {
+			const setArmed = vi.spyOn(aoBridge.artifactEscape, "setArmed");
+			renderView(<SessionArtifactsView request={{ key: 1, path: "report.html" }} session={session()} />);
+			await waitFor(() => expect(document.querySelector("iframe")).not.toBeNull());
+			expect(setArmed).not.toHaveBeenCalled();
+			await openFind(document.body);
+			expect(setArmed).toHaveBeenLastCalledWith(true);
+
+			act(() => escape?.());
+			expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
+			expect(setArmed).toHaveBeenLastCalledWith(false);
+		});
+	});
+
+	it("keeps full screen when Escape closes a menu open over the artifact", async () => {
+		renderView(<SessionArtifactsView request={{ key: 1, path: "report.html" }} session={session()} />);
+		await userEvent.click(screen.getByRole("button", { name: "Maximize" }));
+		const overlay = screen.getByRole("dialog", { name: "report.html" });
+		await userEvent.click(within(overlay).getByRole("button", { name: /^report\.html/ }));
+		expect(await screen.findByRole("menu")).toBeInTheDocument();
+
+		await userEvent.keyboard("{Escape}");
+
+		expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+		expect(screen.getByRole("dialog", { name: "report.html" })).toBeInTheDocument();
+	});
+
 	it("covers the whole app window without taking the window itself full screen", async () => {
 		const action = vi.spyOn(aoBridge.menu, "action").mockResolvedValue(undefined);
 		renderView(<SessionArtifactsView session={session()} />);
@@ -1273,6 +1497,9 @@ describe("SessionArtifactsView comments", () => {
 		expect(after(comments, screen.getByRole("button", { name: "Maximize" }))).toBe(true);
 		expect(within(comments).getByTestId("artifact-comments-count")).toHaveTextContent("2");
 		expect(client.list).toHaveBeenCalledWith("notes-md", expect.anything());
+		// A published file keeps the published comment flow: no local comments on it.
+		expect(screen.getByTestId("artifact-view")).toHaveAttribute("data-published", "true");
+		expect(screen.queryByRole("button", { name: "Comment on part of this file" })).not.toBeInTheDocument();
 	});
 
 	it.each([
@@ -1285,6 +1512,8 @@ describe("SessionArtifactsView comments", () => {
 		await screen.findByRole("button", { name: path.split("/").pop()! });
 		expect(screen.queryByRole("button", { name: /^Comments/ })).not.toBeInTheDocument();
 		expect(client.list).not.toHaveBeenCalled();
+		// Without the published flow, the file takes local comments.
+		expect(screen.getByTestId("artifact-view")).toHaveAttribute("data-published", "false");
 	});
 
 	it("shows Comments for the owner's published cloud file", async () => {

@@ -32,7 +32,7 @@ export function CapturedFileAnnotation({ reference, index, children, onOpen, ope
 	const location = `L${reference.line}${reference.endLine === reference.line ? "" : `–${reference.endLine}`} · ${side}`;
 	const header = <>
 		<span className="min-w-0 flex-1 truncate font-semibold">{index !== undefined ? `${index}. ` : ""}{filename}</span>
-		<span className="shrink-0 rounded bg-background/60 px-1.5 py-0.5 font-mono text-[10px]">{location}</span>
+		<span className="shrink-0 rounded bg-background/60 px-1.5 py-0.5 font-mono text-micro">{location}</span>
 	</>;
 	const headerClass = "mb-1 flex min-w-0 items-center gap-2 border-b border-border/60 pb-1.5";
 	const open = () => {

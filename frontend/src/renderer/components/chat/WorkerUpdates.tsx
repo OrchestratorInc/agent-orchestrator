@@ -20,8 +20,9 @@ import { cn } from "../../lib/utils";
 import { isSteer, type BatchedDelivery, type ConversationItem } from "../../types/conversation";
 import type { WorkspaceSession } from "../../types/workspace";
 import { ArtifactPathCode, ChatMarkdown, SessionLabelLink, useChatLinkWorkspaces } from "./ChatMarkdown";
-import { formatMessageTimestamp, formatTime, humanVisibleText, QueuedNote, ResponseSpinner, stripSteerSenderPrefix } from "./ChatTimelineItems";
+import { formatMessageTimestamp, formatTime, humanVisibleText, QueuedNote, ResponseSpinner, stripSteerSenderPrefix, withoutBotContext } from "./ChatTimelineItems";
 import { AgentAvatar } from "../AgentAvatar";
+import { AGENT_LABELS, type AgentId } from "../../lib/agent-options";
 import { Pressable } from "../ui/pressable";
 
 export interface WorkerUpdate {
@@ -131,7 +132,7 @@ export const relayedVia = cachedBy((item): { name: string; body: string } | null
 	// A message's piggybacked reports draw as their own rows, as under a human message.
 	const text = item.kind === "message"
 		? item.role === "user" && !item.senderSessionId ? humanVisibleText(item.text) : undefined
-		: isSteer(item) && !item.detail?.senderSessionId?.trim() ? item.detail?.text ?? item.summary : undefined;
+		: isSteer(item) && !item.detail?.senderSessionId?.trim() ? humanVisibleText(item.detail?.text ?? item.summary) : undefined;
 	if (text === undefined) return null;
 	const via = VIA_PREFIX.exec(text);
 	const name = via?.[1]?.trim();
@@ -167,10 +168,14 @@ export function finalReply(items: readonly ConversationItem[]): string {
 
 /** Reports the daemon folded into a human message because the orchestrator was busy. */
 export const piggybackedUpdates = cachedBy((item): WorkerUpdate[] => {
-	if (item.kind !== "message" || item.role !== "user" || item.origin !== "human") return [];
-	const visible = humanVisibleText(item.text);
-	if (visible === item.text) return [];
-	const envelope = item.text
+	const text = item.kind === "message"
+		? item.role === "user" && item.origin === "human" ? item.text : undefined
+		: isSteer(item) && !item.detail?.senderSessionId?.trim() ? item.detail?.text ?? item.summary : undefined;
+	if (text === undefined) return [];
+	const withReports = withoutBotContext(text);
+	const visible = humanVisibleText(withReports);
+	if (visible === withReports) return [];
+	const envelope = withReports
 		.slice(visible.length)
 		.trim()
 		.replace(/^<ao-worker-reports>/, "")
@@ -494,10 +499,11 @@ function pastState(t: TFunction, state: string | undefined): string | undefined 
 	return state && (STATES[state]?.label ?? state.replaceAll("_", " "));
 }
 
-export function BackgroundUpdates({ turns, tally, failed = false, open, onOpenChange, children }: {
+export function BackgroundUpdates({ turns, tally, failed = false, waiting = false, open, onOpenChange, children }: {
 	turns: readonly { at: string; updates: readonly WorkerUpdate[] }[];
 	tally?: BackgroundTally;
 	failed?: boolean;
+	waiting?: boolean;
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 	children: ReactNode;
@@ -505,8 +511,9 @@ export function BackgroundUpdates({ turns, tally, failed = false, open, onOpenCh
 	const { t } = useTranslation();
 	const workers = new Set(turns.flatMap((turn) => turn.updates.map(senderOf))).size;
 	const tallies = TALLY_ORDER.filter((name) => tally?.[name]).map((name) => t(`chat.background.tally.${name}`, { count: tally![name] }));
-	const first = turns[0]?.at ?? "";
-	const last = turns.at(-1)?.at ?? first;
+	const times = turns.map((turn) => turn.at).sort((a, b) => Date.parse(a) - Date.parse(b));
+	const first = times[0] ?? "";
+	const last = times.at(-1) ?? first;
 	const start = formatMessageTimestamp(first);
 	const span = new Date(first).toDateString() !== new Date(last).toDateString()
 		? `${start} – ${formatMessageTimestamp(last)}`
@@ -525,7 +532,7 @@ export function BackgroundUpdates({ turns, tally, failed = false, open, onOpenCh
 					<span className="font-medium text-foreground/85">
 						{failed
 							? t("chat.background.failedEarlier", { count: turns.length })
-							: t("chat.background.count", { count: turns.reduce((sum, turn) => sum + Math.max(1, turn.updates.length), 0) })}
+							: t(waiting ? "chat.background.waiting" : "chat.background.count", { count: turns.reduce((sum, turn) => sum + Math.max(1, turn.updates.length), 0) })}
 					</span>
 					{workers > 0 && !STATE_TALLIES.some((name) => tally?.[name]) ? ` · ${t("chat.background.workers", { count: workers })}` : null}
 					{tallies.map((label) => ` · ${label}`).join("")} · {span}
@@ -654,14 +661,11 @@ export function FromAgent({ item, queued, children }: { item: ConversationItem; 
 	const session = useWorkerSession(update?.sessionId, update?.projectId);
 	const via = relayedVia(item);
 	if (via) {
+		const [agent = "", ...rest] = via.name.split(" ");
+		const harness = Object.hasOwn(AGENT_LABELS, agent) ? (agent as AgentId) : undefined;
 		return (
-			<SenderRow
-				avatar={<Bot aria-hidden="true" className="absolute left-0 top-[3px] size-4 text-muted-foreground" />}
-				createdAt={item.createdAt}
-				body={via.body}
-				queued={queued}
-			>
-				<span className={SENDER_NAME}>{via.name}</span>
+			<SenderRow avatar={<SenderAvatar provider={harness} />} createdAt={item.createdAt} body={via.body} queued={queued}>
+				<span className={SENDER_NAME}>{harness ? [AGENT_LABELS[harness], ...rest].join(" ") : via.name}</span>
 			</SenderRow>
 		);
 	}
@@ -669,7 +673,7 @@ export function FromAgent({ item, queued, children }: { item: ConversationItem; 
 	const name = session.kind === "orchestrator" ? t("shell.orchestrator") : session.title || update.name;
 	const href = sessionHref({ sessionId: update.sessionId, projectId: update.projectId ?? session.workspaceId });
 	return (
-		<SenderRow avatar={<Bot aria-hidden="true" className="absolute left-0 top-[3px] size-4 text-muted-foreground" />} createdAt={update.createdAt} body={update.body}>
+		<SenderRow avatar={<SenderAvatar provider={session.provider} />} createdAt={update.createdAt} body={update.body}>
 			{href ? (
 				<SessionLabelLink href={href} className={cn(SENDER_NAME, "decoration-foreground/40 underline-offset-2 hover:underline")}>
 					{name}
@@ -677,6 +681,12 @@ export function FromAgent({ item, queued, children }: { item: ConversationItem; 
 			) : null}
 		</SenderRow>
 	);
+}
+
+function SenderAvatar({ provider }: { provider?: string }) {
+	return provider
+		? <AgentAvatar provider={provider} decorative className="absolute left-0 top-[3px] size-4" />
+		: <Bot aria-hidden="true" className="absolute left-0 top-[3px] size-4 text-muted-foreground" />;
 }
 
 const SENDER_NAME = "float-left mr-2 text-[length:var(--chat-readable-font-size)] font-medium leading-[1.58] text-foreground";

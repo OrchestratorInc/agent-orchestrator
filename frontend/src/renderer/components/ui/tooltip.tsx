@@ -4,8 +4,10 @@ import { isMacPlatform } from "../../lib/platform";
 import { cn } from "../../lib/utils";
 import { useKeybindingsStore } from "../../stores/keybindings-store";
 
+// The first tooltip waits long enough to skip a passing pointer; moving to a
+// neighbour within skipDelayDuration (Radix default 300ms) then opens at once.
 function TooltipProvider({
-	delayDuration = 400,
+	delayDuration = 300,
 	disableHoverableContent = true,
 	...props
 }: React.ComponentProps<typeof TooltipPrimitive.Provider>) {

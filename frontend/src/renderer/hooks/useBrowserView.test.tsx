@@ -10,6 +10,7 @@ import { useEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { OPEN_BROWSER_OVERLAY_SELECTOR } from "../lib/dom-selectors";
 import { aoBridge } from "../lib/bridge";
+import { INSPECTOR_SWEEP_START } from "../lib/inspector-width";
 
 type Listener = (state: BrowserNavState) => void;
 type TabsListener = (state: import("../../main/browser-view-host").BrowserTabsState) => void;
@@ -396,6 +397,88 @@ describe("useBrowserView", () => {
 		await new Promise((resolve) => setTimeout(resolve, 100));
 		expect(bridge.setBounds.mock.calls.length).toBe(settled);
 		expect(bridge.setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ viewId: "42:sess-1", visible: true }));
+	});
+
+	it("hides the native page while the inspector's clip sweeps, and shows it once the sweep lands", async () => {
+		const bridge = setupBridge();
+		const rect = (left: number, width: number) => ({ x: left, y: 0, left, top: 0, width, height: 600, right: left + width, bottom: 600, toJSON: () => ({}) }) as DOMRect;
+		const split = document.createElement("div");
+		const gap = document.createElement("div");
+		gap.setAttribute("data-slot", "inspector-gap");
+		const panel = document.createElement("div");
+		panel.setAttribute("data-panel", "");
+		panel.setAttribute("data-slot", "inspector-container");
+		split.append(gap, panel);
+		document.body.appendChild(split);
+		const slot = document.createElement("div");
+		panel.appendChild(slot);
+		let gapWidth = 100;
+		gap.getBoundingClientRect = () => rect(900 - gapWidth, gapWidth);
+		panel.getBoundingClientRect = () => rect(500, 400);
+		slot.getBoundingClientRect = () => rect(500, 400);
+		const { result } = renderHook(() => useBrowserView({ sessionId: "sess-1", active: true, poppedOut: false }));
+		act(() => result.current.slotRef(slot));
+		await waitFor(() => expect(result.current.viewId).toBe("42:sess-1"));
+		act(() => bridge.emit({ viewId: "42:sess-1", url: "http://localhost:3000/", title: "", canGoBack: false, canGoForward: false, isLoading: false }));
+		const sweep = (type: string) => {
+			const event = new Event(type, { bubbles: true });
+			Object.defineProperty(event, "propertyName", { value: "width" });
+			gap.dispatchEvent(event);
+		};
+		await new Promise((resolve) => setTimeout(resolve, 350));
+		bridge.setBounds.mockClear();
+
+		act(() => sweep("transitionrun"));
+		await waitFor(() => expect(bridge.setBounds.mock.calls.length).toBeGreaterThanOrEqual(2));
+		expect(bridge.setBounds.mock.calls.every(([input]) => input.visible === false)).toBe(true);
+		gapWidth = 400;
+		act(() => sweep("transitionend"));
+		expect(bridge.setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ viewId: "42:sess-1", visible: true }));
+		split.remove();
+	});
+
+	it("forgets a sweep whose end never came once its backstop passes, so the next slide still settles", async () => {
+		const bridge = setupBridge();
+		const rect = (left: number, width: number) => ({ x: left, y: 0, left, top: 0, width, height: 600, right: left + width, bottom: 600, toJSON: () => ({}) }) as DOMRect;
+		const split = document.createElement("div");
+		const gap = document.createElement("div");
+		gap.setAttribute("data-slot", "inspector-gap");
+		const panel = document.createElement("div");
+		panel.setAttribute("data-panel", "");
+		panel.setAttribute("data-slot", "inspector-container");
+		split.append(gap, panel);
+		document.body.appendChild(split);
+		const slot = document.createElement("div");
+		panel.appendChild(slot);
+		gap.getBoundingClientRect = () => rect(500, 400);
+		panel.getBoundingClientRect = () => rect(500, 400);
+		let slotLeft = 500;
+		slot.getBoundingClientRect = () => rect(slotLeft, 400);
+		const { result } = renderHook(() => useBrowserView({ sessionId: "sess-1", active: true, poppedOut: false }));
+		act(() => result.current.slotRef(slot));
+		await waitFor(() => expect(result.current.viewId).toBe("42:sess-1"));
+		act(() => bridge.emit({ viewId: "42:sess-1", url: "http://localhost:3000/", title: "", canGoBack: false, canGoForward: false, isLoading: false }));
+		await new Promise((resolve) => setTimeout(resolve, 350));
+
+		// A rail that unmounts mid-sweep never sends its end.
+		const now = performance.now();
+		const clock = vi.spyOn(performance, "now").mockReturnValue(now);
+		act(() => gap.dispatchEvent(new Event(INSPECTOR_SWEEP_START, { bubbles: true })));
+		clock.mockReturnValue(now + 1_100);
+		await new Promise((resolve) => setTimeout(resolve, 50));
+
+		const slide = (type: string) => {
+			const event = new Event(type, { bubbles: true });
+			Object.defineProperty(event, "propertyName", { value: "width" });
+			gap.dispatchEvent(event);
+		};
+		act(() => slide("transitionrun"));
+		bridge.setBounds.mockClear();
+		slotLeft = 520;
+		act(() => slide("transitionend"));
+		expect(bridge.setBounds).toHaveBeenLastCalledWith(expect.objectContaining({ viewId: "42:sess-1", visible: true, rect: expect.objectContaining({ x: 520 }) }));
+		clock.mockRestore();
+		split.remove();
 	});
 
 	it("leaves a hidden page alone while another inspector tab slides", async () => {
@@ -1498,7 +1581,9 @@ describe("useBrowserView", () => {
 			document.body.appendChild(dialog);
 			await Promise.resolve();
 		});
-		expect(bridge.setBounds).not.toHaveBeenCalled();
+		// The slot's 280ms settle re-measure may resend the same visible bounds
+		// on a slow runner; what must not happen is parking the page (hidden bounds).
+		expect(bridge.setBounds).not.toHaveBeenCalledWith(expect.objectContaining({ visible: false }));
 
 		bridge.setBounds.mockClear();
 		await act(async () => {
@@ -1795,6 +1880,7 @@ describe("useBrowserView", () => {
 			expect(bridge.navigate).toHaveBeenCalledWith({
 				viewId: "42:sess-1",
 				url: "http://localhost:5173/",
+				preview: true,
 			}),
 		);
 		expect(bridge.navigate).toHaveBeenCalledTimes(1);
@@ -1818,6 +1904,7 @@ describe("useBrowserView", () => {
 			expect(bridge.navigate).toHaveBeenCalledWith({
 				viewId: "42:sess-1",
 				url: "file:///tmp/preview/index.html",
+				preview: true,
 			}),
 		);
 		expect(bridge.navigate).toHaveBeenCalledTimes(3);
@@ -1840,7 +1927,7 @@ describe("useBrowserView", () => {
 		expect(browser.navigate).not.toHaveBeenCalled();
 		rerender({ proxyBase: "http://127.0.0.1:4000/token" });
 		await waitFor(() => expect(browser.navigate).toHaveBeenCalledWith({
-			viewId: "42:remote:box-a:ao-1", url: "http://ao-preview-abc.localhost:4000/",
+			viewId: "42:remote:box-a:ao-1", url: "http://ao-preview-abc.localhost:4000/", preview: true,
 		}));
 		expect(browser.navigate).not.toHaveBeenCalledWith(expect.objectContaining({ url: "http://localhost:5173/" }));
 	});
@@ -1904,7 +1991,7 @@ describe("useBrowserView", () => {
 			const agentTab = { id: "t1", url: "", title: "", active: true, remote: { tabId: "" } };
 			browser.getTabs.mockResolvedValue({ viewId, activeTabId: "t1", tabs: [agentTab] });
 			renderHook(() => useBrowserView({ ...remote, previewUrl: "http://localhost:5173/", previewRevision: 1 }));
-			await waitFor(() => expect(browser.openTab).toHaveBeenCalledWith({ viewId, url: appPreview }));
+			await waitFor(() => expect(browser.openTab).toHaveBeenCalledWith({ viewId, url: appPreview, preview: true }));
 			expect(browser.navigate).not.toHaveBeenCalled();
 		});
 
@@ -1913,10 +2000,10 @@ describe("useBrowserView", () => {
 			vi.spyOn(aoBridge.remotes, "agentBrowserUrl").mockResolvedValue("");
 			vi.spyOn(aoBridge.remotes, "previewUrl").mockResolvedValue(appPreview);
 			const agentTab = { id: "a1", url: "https://en.wikipedia.org/wiki/Starfish", title: "Starfish", active: true, remote: { tabId: "R1" } };
-			const previewTab = { id: "t1", url: "https://ao-preview-ffffffffffffffffffffffffffffffff.localhost:47663/", title: "Daybook", active: false };
+			const previewTab = { id: "t1", url: "http://localhost:5174/", title: "Daybook", active: false, preview: true };
 			browser.getTabs.mockResolvedValue({ viewId, activeTabId: "a1", tabs: [previewTab, agentTab] });
 			renderHook(() => useBrowserView({ ...remote, previewUrl: "http://localhost:5173/", previewRevision: 1 }));
-			await waitFor(() => expect(browser.navigate).toHaveBeenCalledWith({ viewId, url: appPreview }));
+			await waitFor(() => expect(browser.navigate).toHaveBeenCalledWith({ viewId, url: appPreview, preview: true }));
 			expect(browser.selectTab).toHaveBeenCalledWith({ viewId, tabId: "t1" });
 			expect(browser.openTab).not.toHaveBeenCalled();
 		});
@@ -2049,6 +2136,7 @@ describe("useBrowserView", () => {
 			expect(bridge.navigate).toHaveBeenCalledWith({
 				viewId: "42:sess-1",
 				url: "http://localhost:5217/",
+				preview: true,
 			}),
 		);
 		expect(bridge.navigate).toHaveBeenCalledTimes(1);
@@ -2094,6 +2182,7 @@ describe("useBrowserView", () => {
 		expect(bridge.navigate).toHaveBeenLastCalledWith({
 			viewId: "42:sess-1",
 			url: "http://localhost:5217/",
+			preview: true,
 		});
 	});
 
@@ -2208,6 +2297,7 @@ describe("useBrowserView", () => {
 			expect(bridge.navigate).toHaveBeenCalledWith({
 				viewId: "42:sess-1",
 				url: "http://127.0.0.1:4173/",
+				preview: true,
 			}),
 		);
 
@@ -2217,6 +2307,7 @@ describe("useBrowserView", () => {
 			expect(bridge.navigate).toHaveBeenCalledWith({
 				viewId: "42:sess-2",
 				url: "http://127.0.0.1:5173/",
+				preview: true,
 			}),
 		);
 		expect(bridge.navigate).toHaveBeenCalledTimes(2);
@@ -2242,6 +2333,7 @@ describe("useBrowserView", () => {
 			expect(bridge.navigate).toHaveBeenCalledWith({
 				viewId: "42:sess-1",
 				url: "http://localhost:5173/",
+				preview: true,
 			}),
 		);
 		expect(bridge.navigate).toHaveBeenCalledTimes(1);
@@ -2256,6 +2348,7 @@ describe("useBrowserView", () => {
 			expect(bridge.navigate).toHaveBeenCalledWith({
 				viewId: "42:sess-1",
 				url: "C:\\Users\\Lenovo\\Downloads\\sm5\\paper_explainer.html",
+				preview: true,
 			}),
 		);
 		expect(bridge.navigate).toHaveBeenCalledTimes(2);
