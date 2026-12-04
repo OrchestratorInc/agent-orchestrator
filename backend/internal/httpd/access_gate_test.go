@@ -59,6 +59,7 @@ func newGateFixture(t *testing.T) *gateFixture {
 	r.Get("/api/v1/sessions", ok)
 	r.Post("/api/v1/sessions", ok)
 	r.Post("/api/v1/orchestrators", ok)
+	r.Post("/api/v1/orchestrators/delegate", ok)
 	r.Post("/api/v1/sessions/{sessionId}/fork", ok)
 	r.Get("/api/v1/projects/{id}", ok)
 	r.Get("/api/v1/projects/{projectId}/cues", ok)
@@ -176,6 +177,9 @@ func TestGateHoldsATokenToItsGrant(t *testing.T) {
 		"spaces around the token":                {gateCall{method: http.MethodDelete, path: "/api/v1/projects/api", authorization: "Bearer  " + read + " "}, 403, "GRANT_REFUSED", access.ReasonLevel},
 		"operate starts an orchestrator":         {gateCall{method: http.MethodPost, path: "/api/v1/orchestrators", body: spawn("api"), token: operateAPI}, 200, "", ""},
 		"orchestrator elsewhere":                 {gateCall{method: http.MethodPost, path: "/api/v1/orchestrators", body: spawn("web"), token: operateAPI}, 403, "GRANT_REFUSED", access.ReasonProject},
+		"operate starts a worker":                {gateCall{method: http.MethodPost, path: "/api/v1/orchestrators/delegate", body: spawn("api"), token: operateAPI}, 200, "", ""},
+		"worker elsewhere":                       {gateCall{method: http.MethodPost, path: "/api/v1/orchestrators/delegate", body: spawn("web"), token: operateAPI}, 403, "GRANT_REFUSED", access.ReasonProject},
+		"read starts no worker":                  {gateCall{method: http.MethodPost, path: "/api/v1/orchestrators/delegate", body: spawn("api"), token: read}, 403, "GRANT_REFUSED", access.ReasonLevel},
 		"a session's own hook":                   {gateCall{method: http.MethodPost, path: "/api/v1/sessions/api-1/activity", token: manage}, 403, "GRANT_REFUSED", access.ReasonCatalog},
 		"token that names a session":             {gateCall{method: http.MethodDelete, path: "/api/v1/projects/api", token: read, session: "api-1"}, 403, "GRANT_REFUSED", access.ReasonLevel},
 	} {

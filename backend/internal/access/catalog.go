@@ -72,6 +72,7 @@ var catalog = []Action{
 
 	{ID: "session.spawn", Level: LevelOperate, Method: http.MethodPost, Path: "/api/v1/sessions", Project: ProjectBody, Key: "projectId"},
 	{ID: "orchestrator.spawn", Level: LevelOperate, Method: http.MethodPost, Path: "/api/v1/orchestrators", Project: ProjectBody, Key: "projectId"},
+	{ID: "orchestrator.delegate", Level: LevelOperate, Method: http.MethodPost, Path: "/api/v1/orchestrators/delegate", Project: ProjectBody, Key: "projectId"},
 	onSession("session.send", LevelOperate, http.MethodPost, "/send"),
 	onSession("session.steer", LevelOperate, http.MethodPost, "/conversation/steer-or-send"),
 	onSession("session.interrupt", LevelOperate, http.MethodPost, "/stop-turn"),
@@ -87,12 +88,14 @@ var catalog = []Action{
 	{ID: "report.create", Level: LevelOperate, Method: http.MethodPost, Path: "/api/v1/reports", Project: ProjectBodySession, Key: "sessionId"},
 	machine("agent.refresh", LevelOperate, http.MethodPost, "/api/v1/agents/refresh"),
 	machine("agent.ensure-ready", LevelOperate, http.MethodPost, "/api/v1/agents/readiness/ensure"),
+	machine("agent.probe", LevelOperate, http.MethodPost, "/api/v1/agents/{agent}/probe"),
 
 	onSession("session.delete", LevelManage, http.MethodDelete, ""),
 	{ID: "session.cleanup", Level: LevelManage, Method: http.MethodPost, Path: "/api/v1/sessions/cleanup", Project: ProjectQuery, Key: "project"},
 
 	onSession("chat.approval.resolve", LevelOperate, http.MethodPost, "/conversation/approvals/{requestId}/resolve"),
 	onSession("chat.input.resolve", LevelOperate, http.MethodPost, "/conversation/inputs/{requestId}/resolve"),
+	onSession("chat.message.send", LevelOperate, http.MethodPost, "/conversation/messages"),
 
 	everyProject("project.list", LevelRead, http.MethodGet, "/api/v1/projects"),
 	onProject("project.get", LevelRead, http.MethodGet, ""),

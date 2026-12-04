@@ -115,6 +115,11 @@ func TestGrantCheck(t *testing.T) {
 		"unlimited manage on settings":       {grant: manage, action: "settings.session-retention"},
 		"operate may not remove a project":   {grant: operateAPI, action: "project.remove", project: "api", known: true, want: ReasonLevel},
 		"operate may start an orchestrator":  {grant: operateAPI, action: "orchestrator.spawn", project: "api", known: true},
+		"operate may start a worker":         {grant: operateAPI, action: "orchestrator.delegate", project: "api", known: true},
+		"worker in another project":          {grant: operateAPI, action: "orchestrator.delegate", project: "web", known: true, want: ReasonProject},
+		"read may not start a worker":        {grant: read, action: "orchestrator.delegate", project: "api", known: true, want: ReasonLevel},
+		"limited grant may check an agent":   {grant: operateAPI, action: "agent.probe"},
+		"operate may message its chat":       {grant: operateAPI, action: "chat.message.send", project: "api", known: true},
 		"operate may not make an automation": {grant: operateAPI, action: "automation.create", want: ReasonLevel},
 		"manage may make an automation":      {grant: manage, action: "automation.create"},
 	} {

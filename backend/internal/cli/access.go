@@ -350,7 +350,7 @@ func actionRequest(action accessActionDTO, input map[string]any) (path string, b
 
 func callTimeout(action string) time.Duration {
 	switch action {
-	case "session.spawn", "orchestrator.spawn", "session.restore":
+	case "session.spawn", "orchestrator.spawn", "orchestrator.delegate", "session.restore":
 		return 0
 	}
 	return commandTimeout

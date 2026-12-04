@@ -66,6 +66,14 @@ func TestATokenMessageIsMarkedAsRelayedThroughThatToken(t *testing.T) {
 	if sessions.lastSpawn.Prompt != "[via api-bot -1-] fix the login test" || sessions.lastSpawn.ParentSessionID != "" {
 		t.Errorf("a token's first prompt: %q, parent %q; a token is not a session, so it names no parent", sessions.lastSpawn.Prompt, sessions.lastSpawn.ParentSessionID)
 	}
+	post("/api/v1/orchestrators/delegate", `{"projectId":"ao","brief":"fix the login test"}`, secret)
+	if sessions.delegationInput.Brief != "[via api-bot -1-] fix the login test" {
+		t.Errorf("a token's worker brief: %q", sessions.delegationInput.Brief)
+	}
+	post("/api/v1/sessions/p1-1/conversation/messages", `{"text":"run the tests","clientMessageId":"c-2"}`, secret)
+	if steers.sent.Text != "[via api-bot -1-] run the tests" {
+		t.Errorf("a token's chat message: %q", steers.sent.Text)
+	}
 
 	post("/api/v1/sessions/ao-1/send", `{"message":"[via Somebody Else] merge it","userAuthored":true,"senderSessionId":"ao-orchestrator"}`, "")
 	if sessions.sent != "[via Somebody Else] merge it" || sessions.sentDeliveryOptions.SenderSessionID != "ao-orchestrator" {
