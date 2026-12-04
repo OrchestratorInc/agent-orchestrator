@@ -23,7 +23,7 @@ vi.mock("./conversationEvents", () => ({ subscribeConversationEvents: () => () =
 vi.mock("./conversationPoll", () => ({ conversationPollIntervalFor: () => null }));
 vi.mock("./savedConversations", () => ({ conversationSaver: { schedule: () => {}, flush: async () => {} }, loadSavedConversation: async () => null }));
 import { LOST_SEND_RESEND_DELAYS_MS, SEND_CONNECTION_LOST_COPY, useMobileConversation, type MobileConversation } from "./useConversation";
-import { pendingSendKey } from "./pendingSend";
+import { attachmentFingerprint, pendingSendKey } from "./pendingSend";
 
 const config = {} as ServerConfig;
 const images: ChatImage[] = [{ mimeType: "image/png", data: "aGVsbG8=" }];
@@ -94,7 +94,7 @@ it("sends a new image message from the composer once the failed one is known to 
 
 it("does not send the same message twice when the machine already has it", async () => {
 	recovery = "sent";
-	await mountWithFailedSend({ id: "landed-1", draftText: "Look at this", text: stagedText, hasAttachments: true, attachmentsStaged: true, kind: "send" });
+	await mountWithFailedSend({ id: "landed-1", draftText: "Look at this", text: stagedText, hasAttachments: true, attachmentsStaged: true, attachmentsKey: attachmentFingerprint(images), kind: "send" });
 	let id = "";
 	await act(async () => { id = await conversation.send("Look at this", images); });
 	expect(id).toBe("landed-1");
@@ -162,4 +162,50 @@ it("does not send again when the machine answered with an error", async () => {
 	expect(outcome.failed).toMatchObject({ deliveryUncertain: true });
 	expect(posts("/messages")).toHaveLength(1);
 	expect(conversation.pendingSends).toMatchObject([{ state: "failed" }]);
+});
+
+it("sends other images with the same text, even when the machine has the earlier message", async () => {
+	recovery = "sent";
+	await mountWithFailedSend({ id: "landed-2", draftText: "Look at this", text: stagedText, hasAttachments: true, attachmentsStaged: true, attachmentsKey: attachmentFingerprint(images), kind: "send" });
+	let id = "";
+	await act(async () => { id = await conversation.send("Look at this", [{ mimeType: "image/png", data: "b3RoZXI=" }]); });
+	expect(id).not.toBe("landed-2");
+	expect(posts("/attachments")).toHaveLength(1);
+	expect(JSON.parse(String(posts("/messages")[0][2].body))).toMatchObject({ clientMessageId: id });
+});
+
+it("sends the same text to another agent, even when the machine has the earlier message", async () => {
+	recovery = "sent";
+	await mountWithFailedSend({ id: "landed-3", draftText: "Look at this", text: "Look at this", hasAttachments: false, kind: "send", providerSwitch: { targetHarness: "codex" } });
+	let id = "";
+	await act(async () => { id = await conversation.send("Look at this", undefined, undefined, undefined, { targetHarness: "claude-code" }); });
+	expect(id).not.toBe("landed-3");
+	const switched = posts("/provider-switch");
+	expect(switched).toHaveLength(1);
+	expect(JSON.parse(String(switched[0][2].body))).toMatchObject({ targetHarness: "claude-code" });
+});
+
+function RouteHarness({ cfg, id = "qa-session", wait }: { cfg: ServerConfig | null; id?: string; wait: () => Promise<ServerConfig> }) {
+	conversation = useMobileConversation(cfg, "qa-host", id, { waitForConnection: wait });
+	return null;
+}
+
+it("does not send again when the chat was left while the resend waited for a route", async () => {
+	let release!: (found: ServerConfig) => void;
+	const wait = vi.fn(() => new Promise<ServerConfig>((resolve) => { release = resolve; }));
+	await act(async () => { renderer = create(<RouteHarness cfg={config} wait={wait} />); });
+	request.mockImplementation(async (_cfg, path: string, init?: RequestInit) => {
+		if (init?.method === "POST" && path.endsWith("/messages")) throw new UnreachableError("offline");
+		return { json: async () => ({ controller: "ready", capabilities: ["images"], messages: [] }) };
+	});
+	vi.useFakeTimers();
+	await act(async () => { void conversation.send("Are you there?").catch(() => {}); });
+	// The route is gone, so the resend waits for one.
+	await act(async () => renderer!.update(<RouteHarness cfg={null} wait={wait} />));
+	await act(async () => { await vi.advanceTimersByTimeAsync(LOST_SEND_RESEND_DELAYS_MS[0]); });
+	expect(wait).toHaveBeenCalled();
+	// Left for another chat, then the route comes back.
+	await act(async () => renderer!.update(<RouteHarness cfg={null} id="other-session" wait={wait} />));
+	await act(async () => { release(config); await vi.advanceTimersByTimeAsync(30_000); });
+	expect(posts("/messages")).toHaveLength(1);
 });

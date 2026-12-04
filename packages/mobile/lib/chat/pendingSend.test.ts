@@ -9,7 +9,7 @@ vi.mock("@react-native-async-storage/async-storage", () => ({
 	},
 }));
 
-import { afterDraftWrites, clearPendingSend, failedSendBanner, needsAttachmentRecovery, pendingSendKey, readPendingSend, reservePendingSend } from "./pendingSend";
+import { afterDraftWrites, attachmentFingerprint, clearPendingSend, failedSendBanner, needsAttachmentRecovery, pendingSendKey, readPendingSend, receivedAsSameMessage, reservePendingSend } from "./pendingSend";
 
 beforeEach(() => saved.clear());
 
@@ -144,5 +144,24 @@ describe("failedSendBanner", () => {
 		expect(failedSendBanner({ state: "failed", hasAttachments: true, restored: true })).toBe(true);
 		expect(failedSendBanner({ state: "failed", hasAttachments: false })).toBe(true);
 		expect(failedSendBanner({ state: "sending", hasAttachments: false })).toBe(false);
+	});
+});
+
+describe("receivedAsSameMessage", () => {
+	const photo = [{ mimeType: "image/png", data: "aGVsbG8=" }];
+	const base = { kind: "send" as const, draftText: "Look at this", hasAttachments: false };
+	it("matches the same text with no files", () => {
+		expect(receivedAsSameMessage(base, base)).toBe(true);
+	});
+	it("matches the same files by fingerprint, and only those", () => {
+		const withPhoto = { ...base, hasAttachments: true, attachmentsKey: attachmentFingerprint(photo) };
+		expect(receivedAsSameMessage(withPhoto, { ...withPhoto, attachmentsKey: attachmentFingerprint([{ mimeType: "image/png", data: "aGVsbG8=" }]) })).toBe(true);
+		expect(receivedAsSameMessage(withPhoto, { ...withPhoto, attachmentsKey: attachmentFingerprint([{ mimeType: "image/png", data: "b3RoZXI=" }]) })).toBe(false);
+		// An older record with files has no fingerprint: never taken for a send with files.
+		expect(receivedAsSameMessage({ ...withPhoto, attachmentsKey: undefined }, withPhoto)).toBe(false);
+	});
+	it("does not match the same text sent to another agent or model", () => {
+		expect(receivedAsSameMessage({ ...base, providerSwitch: { targetHarness: "codex" } }, { ...base, providerSwitch: { targetHarness: "claude-code" } })).toBe(false);
+		expect(receivedAsSameMessage({ ...base, providerSwitch: { targetHarness: "codex", model: "a" } }, { ...base, providerSwitch: { targetHarness: "codex", model: "b" } })).toBe(false);
 	});
 });

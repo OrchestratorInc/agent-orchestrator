@@ -57,7 +57,7 @@ export const LOST_SEND_RESEND_DELAYS_MS = [1_000, 3_000, 6_000, 10_000];
 const LOST_SEND_RESEND_MAX_ATTEMPT_MS = 60_000;
 import { timeConnectionWait, type ConnectionWaitAction } from "../telemetry/connectionWaits";
 import { excerptDraftText } from "./responseQuotes";
-import { clearPendingSend, needsAttachmentRecovery, pendingSendConflict, pendingSendKey, readPendingSend, reservePendingSend, type PendingSendRecord } from "./pendingSend";
+import { attachmentFingerprint, clearPendingSend, needsAttachmentRecovery, receivedAsSameMessage, pendingSendConflict, pendingSendKey, readPendingSend, reservePendingSend, type PendingSendRecord } from "./pendingSend";
 
 // The base pace lives with the pacing rule; tests read it from here.
 export { REFRESH_INTERVAL_MS };
@@ -80,6 +80,8 @@ export type PendingSend = {
 	hasAttachments: boolean;
 	/** Its images are on the machine and named in `text` (see PendingSendRecord). */
 	attachmentsStaged?: boolean;
+	/** Which files it carried (attachmentFingerprint). */
+	attachmentsKey?: string;
 	restored?: boolean;
 	/** A send that also switches the chat's agent; see switchProviderAndSend. */
 	providerSwitch?: ProviderSwitchInput;
@@ -214,6 +216,10 @@ export function useMobileConversation(
 		if (machineIdentity(found) !== machineRef.current) throw new Error(RECONNECTING_ACTION_COPY);
 		return found;
 	}, [cfg, machine, offline]);
+	// The newest `connection`: a resend waits on the current route, not the one
+	// captured when the send started (which still holds the route it lost).
+	const connectionRef = useRef(connection);
+	connectionRef.current = connection;
 	const withConnection = useCallback(
 		async <T,>(action: (cfg: ServerConfig) => Promise<T>): Promise<T> => action(await connection()),
 		[connection],
@@ -659,7 +665,9 @@ export function useMobileConversation(
 						if (!isUnreachableError(cause) || delay === undefined || Date.now() - startedAt > LOST_SEND_RESEND_MAX_ATTEMPT_MS || !here()) throw cause;
 						await new Promise((resolve) => setTimeout(resolve, delay));
 						if (!here()) throw cause;
-						route = cfgRef.current ?? await connection(pending.kind === "steer" ? "steer" : "send");
+						route = cfgRef.current ?? await connectionRef.current(pending.kind === "steer" ? "steer" : "send");
+						// The wait for a route can outlast the chat: left meanwhile, it is not sent.
+						if (!here()) throw cause;
 					}
 				}
 				setPendingSendsFor(pendingKey, (old) => old.filter((item) => item.id !== pending.id));
@@ -718,7 +726,7 @@ export function useMobileConversation(
 	// received or never arrived, it is cleared and the new send goes; only a
 	// machine that cannot say keeps the refusal. Returns the failed send's id
 	// when the machine has it and the new send is the same message.
-	const settleFailedSend = useCallback(async (route: ServerConfig, candidate: Pick<PendingSendRecord, "kind" | "draftText" | "providerSwitch" | "hasAttachments">): Promise<string | undefined> => {
+	const settleFailedSend = useCallback(async (route: ServerConfig, candidate: Pick<PendingSendRecord, "kind" | "draftText" | "providerSwitch" | "hasAttachments" | "attachmentsKey">): Promise<string | undefined> => {
 		const failed = pendingSendsRef.current.find((item) => item.state === "failed");
 		if (!failed || !pendingKey || options?.reviewId) return undefined;
 		const conflict = pendingSendConflict(failed, candidate);
@@ -727,8 +735,7 @@ export function useMobileConversation(
 		if (status === "unknown") throw new Error(conflict);
 		await clearPendingSend(pendingKey, failed.id);
 		setPendingSendsFor(pendingKey, (old) => old.filter((item) => item.id !== failed.id));
-		const sameMessage = (failed.kind ?? "send") === (candidate.kind ?? "send") && failed.draftText === candidate.draftText;
-		return status === "received" && sameMessage ? failed.id : undefined;
+		return status === "received" && receivedAsSameMessage(failed, candidate) ? failed.id : undefined;
 	}, [options?.reviewId, pendingKey, sessionId, setPendingSendsFor]);
 
 	const send = useCallback(
@@ -744,9 +751,11 @@ export function useMobileConversation(
 			let message = text;
 			let nativeAttachments = attachments;
 			let saved: Awaited<ReturnType<typeof reservePendingSend>>;
+			const attachmentsKey = attachmentFingerprint(attachments, resources);
 			try {
 				const delivered = await settleFailedSend(cfg, {
 					kind: "send", draftText: excerptDraftText(text, excerpts), hasAttachments: Boolean(attachments?.length || resources?.length),
+					...(attachmentsKey ? { attachmentsKey } : {}),
 					...(providerSwitch ? { providerSwitch } : {}),
 				});
 				if (delivered) {
@@ -763,6 +772,7 @@ export function useMobileConversation(
 				saved = await reservePendingSend(pendingKey, {
 					id, draftText: excerptDraftText(text, excerpts), text: message, excerpts, hasAttachments: Boolean(attachments?.length || resources?.length), kind: "send",
 					...(attachments?.length && !resources?.length ? { attachmentsStaged: true } : {}),
+					...(attachmentsKey ? { attachmentsKey } : {}),
 					...(providerSwitch ? { providerSwitch } : {}),
 				});
 			} catch (cause) {
