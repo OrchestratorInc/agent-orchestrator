@@ -291,6 +291,7 @@ html[data-window-translucent="true"]::view-transition-old(root) {
 	--spacing-pr-col-state: var(--size-pr-col-state);
 	--spacing-inspector-min: var(--size-inspector-min);
 	--spacing-textarea-min: var(--size-textarea-min);
+	--spacing-sidebar-project-actions-single: var(--size-sidebar-project-actions-single);
 	--spacing-sidebar-project-actions: var(--size-sidebar-project-actions);
 	--spacing-sidebar-project-actions-pinned: var(--size-sidebar-project-actions-pinned);
 	--spacing-row-md: var(--size-row-md);
@@ -816,6 +817,18 @@ html[data-ao-platform="darwin"] .settings-dialog-body :is(button, a, input, sele
 	padding-inline-start: var(--space-1);
 }
 
+/* Dark: top bar controls hover in the selected tab's hue, a lighter step of
+ * --secondary, so a hovered button previews the selected tab instead of a
+ * neutral tint that drifts from it on coloured themes. Light keeps the
+ * neutral tint: its near-white --secondary would barely show on the bar. */
+html:not([data-theme="light"]) :is(.workspace-topbar-container, .session-inspector__topbar--modular, .browser-popout-overlay--tab-pills) {
+	--color-interactive-hover: color-mix(in oklab, var(--secondary) 60%, transparent);
+	--color-interactive-active: color-mix(in oklab, var(--secondary) 85%, transparent);
+	/* Utilities read the bridge (inlined theme), so it follows too. */
+	--bridge-interactive-hover: var(--color-interactive-hover);
+	--bridge-interactive-active: var(--color-interactive-active);
+}
+
 /* The pill. */
 :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame]::before {
 	content: "";
@@ -891,7 +904,6 @@ html[data-ao-platform="darwin"] .settings-dialog-body :is(button, a, input, sele
 .session-inspector__tab-button[aria-selected="true"],
 :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame][data-active]::before {
 	inset: 0;
-	border-color: color-mix(in oklab, var(--secondary), #000 13%);
 	background-color: var(--secondary);
 	box-shadow: var(--shadow-control-inset);
 }
@@ -901,8 +913,8 @@ html[data-ao-platform="darwin"] .settings-dialog-body :is(button, a, input, sele
 	background-color: color-mix(in oklab, var(--secondary), #000 7%);
 }
 
-/* Light: the selected tab's fill leans toward the panel's surface, keeps the
- * control edge, and does not darken on hover. */
+/* Light: the selected tab's fill leans toward the panel's surface and does
+ * not darken on hover. */
 html[data-theme="light"] :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame][data-active]::before {
 	background-color: color-mix(in oklab, var(--color-bg-primary), var(--secondary));
 }
@@ -2262,8 +2274,18 @@ textarea,
    fade and never slides. Scroll runs purely on the GPU compositor (`translate`). */
 @media (prefers-reduced-motion: no-preference) {
 	.group\/session-row[data-marquee-ready]:hover .session-title[data-overflow] .session-title-track,
-	.group\/session-row:has(:focus-visible) .session-title[data-overflow] .session-title-track {
+	.group\/session-row:has(:focus-visible) .session-title[data-overflow] .session-title-track,
+	[data-quick-details-row]:is(:hover, :focus-visible) .session-title[data-overflow] .session-title-track {
 		animation: session-title-scroll var(--marquee-duration) var(--session-title-ease) var(--marquee-delay) infinite alternate both;
+	}
+
+	/* The fade moves with the slide: the left edge fades in once the start has
+	   gone and the right one clears at the end, so the title's last word reads.
+	   Only the hovered or focused row animates, so the per-frame mask is cheap. */
+	.group\/session-row[data-marquee-ready]:hover .session-title[data-overflow],
+	.group\/session-row:has(:focus-visible) .session-title[data-overflow],
+	[data-quick-details-row]:is(:hover, :focus-visible) .session-title[data-overflow] {
+		animation: session-title-fade var(--marquee-duration) var(--session-title-ease) var(--marquee-delay) infinite alternate both;
 	}
 }
 
@@ -3332,11 +3354,19 @@ html.sidebar-reordering * {
 	color: var(--color-text-primary);
 }
 
-/* A row lights all its text from anywhere on its line: its label, what it acted on,
-   and, for a row titled with its command, past the command over copy and the chevron. */
-.activity-row-toggle:hover :is(.activity-row-label, .activity-row-target),
-.activity-summary-button:hover .activity-row-target,
-.group\/cmdrow:hover :is(.activity-row-label, .activity-row-target) {
+/* A row lights its mark and all its text from anywhere on its line: its label, what it
+   acted on, and, for a row titled with its command or image thumbs, past the button over
+   the rest of the line. Color changes stay instant (no transition duration). */
+.activity-summary-label,
+.activity-row-label,
+.activity-row-target,
+.activity-row-icon {
+	transition: none;
+}
+
+.activity-row-toggle:hover :is(.activity-row-label, .activity-row-target, .activity-row-icon),
+.activity-summary-button:hover :is(.activity-row-target, .activity-row-icon),
+.group\/cmdrow:hover :is(.activity-summary-label, .activity-row-label, .activity-row-target, .activity-row-icon) {
 	color: var(--color-text-primary);
 }
 
@@ -7922,8 +7952,7 @@ html[data-new-desktop-ui] :is(.center-panel-shell--tab-pills, .browser-popout-ov
 }
 
 /* Top-bar tabs: no separators, so tabs sit one gap apart; inactive tabs keep
- * full-strength text, and the selected one keeps its fill and adds a faint
- * edge. */
+ * full-strength text, and the selected one keeps its fill with no edge. */
 html[data-new-desktop-ui] :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame] {
 	--floating-tab-separator: transparent;
 	margin-inline-end: var(--floating-tab-gap);
@@ -7931,10 +7960,6 @@ html[data-new-desktop-ui] :is(.center-panel-shell--tab-pills, .browser-popout-ov
 
 html[data-new-desktop-ui] :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame]:not([data-active]) {
 	color: var(--color-foreground);
-}
-
-html[data-new-desktop-ui] :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame][data-active]::before {
-	border-color: color-mix(in oklch, var(--color-foreground) 3%, transparent);
 }
 
 /* The selected tab is where you already are, so hovering it changes nothing. */
@@ -8345,6 +8370,10 @@ html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light
 html[data-new-desktop-ui]:not([data-window-translucent="true"]):not([data-theme="light"]) {
 	--ao-opaque-frame: var(--background);
 	--ao-opaque-center: var(--sidebar);
+	/* Terminals mount outside the centre panel and read their plate from the
+	 * root, so they take the panel's colour here, not the frame's. */
+	--color-bg-terminal-opaque: var(--ao-opaque-center);
+	--color-bg-terminal: var(--ao-opaque-center);
 }
 
 html[data-new-desktop-ui]:not([data-window-translucent="true"]):not([data-theme="light"]) body {
@@ -8937,7 +8966,7 @@ html[data-new-desktop-ui] [data-dialog-layout="confirm"] {
 
 /* A confirm that carries reading material (release notes) gets more room. */
 html[data-new-desktop-ui] [data-dialog-layout="confirm"][data-dialog-size="wide"] {
-	width: min(520px, calc(100vw - 24px));
+	width: min(700px, calc(100vw - 24px));
 }
 
 html[data-new-desktop-ui] [data-dialog-layout="confirm"] > [data-slot="dialog-header"] {
@@ -8989,7 +9018,8 @@ html[data-new-desktop-ui] [data-slot="quick-details-card"] {
 	border-color: color-mix(in oklab, var(--foreground) 5%, transparent);
 	/* Opaque, the frame is --sidebar (the dark swap sets it on body; the centre
 	 * panel only swaps --background). */
-	background-color: var(--sidebar);
+	--quick-details-fill: var(--sidebar);
+	background-color: var(--quick-details-fill);
 	color: var(--popover-foreground);
 	box-shadow: var(--shadow-popover);
 }
@@ -9004,15 +9034,15 @@ html[data-new-desktop-ui] [data-slot="quick-details-card"][data-mode="docked"] {
  * material (#444, measured from the frame), and the white-pushed sidebar in
  * default light. */
 html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light"]) [data-slot="quick-details-card"] {
-	background-color: color-mix(in srgb, var(--sidebar) 75%, #444);
+	--quick-details-fill: color-mix(in srgb, var(--sidebar) 75%, #444);
 }
 
 html[data-new-desktop-ui][data-window-translucent="true"][data-style-theme]:not([data-theme="light"]) [data-slot="quick-details-card"] {
-	background-color: color-mix(in srgb, var(--background) 75%, #444);
+	--quick-details-fill: color-mix(in srgb, var(--background) 75%, #444);
 }
 
 html[data-new-desktop-ui][data-window-translucent="true"][data-theme="light"]:not([data-style-theme]) [data-slot="quick-details-card"] {
-	background-color: color-mix(in srgb, var(--sidebar), white 75%);
+	--quick-details-fill: color-mix(in srgb, var(--sidebar), white 75%);
 }
 
 html[data-new-desktop-ui] [data-slot="quick-details-card"] [data-quick-details-row] {

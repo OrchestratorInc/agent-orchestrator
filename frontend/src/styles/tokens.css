@@ -465,6 +465,8 @@
 	--size-branch-chip: 13rem;
 	--size-inspector-min: 280px;
 	--size-textarea-min: 112px;
+	/* One 24px action + 4px right inset + 4px label clearance. */
+	--size-sidebar-project-actions-single: 32px;
 	/* Two 24px actions + one 6px gap + 4px right inset + 4px label clearance. */
 	--size-sidebar-project-actions: 58px;
 	/* A pinned row adds a third 24px action and its 2px gap. */

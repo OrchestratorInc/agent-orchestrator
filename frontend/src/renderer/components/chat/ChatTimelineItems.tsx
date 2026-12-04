@@ -1257,7 +1257,7 @@ function ProseWithInlineImages({
 /** An inline image chip, drawn from the composer's copy while the file was just sent. */
 function InlineStagedImage({ path, sessionId, apiBaseUrl, alt }: { path: string; sessionId: string; apiBaseUrl: string; alt: string }) {
 	// A local copy that fails to draw hands the chip to the daemon's copy.
-	const local = useSentAttachmentPreview(path);
+	const local = useSentAttachmentPreview(path, sessionId);
 	return <ChatImage inline src={local.url ?? attachmentURL(apiBaseUrl, sessionId, path)} alt={alt} onError={local.onError} />;
 }
 
@@ -2030,7 +2030,7 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 								<span className="truncate">{label}</span>
 							</span>
 						) : (
-							<span className={failed ? "text-destructive" : stepSettled ? "text-muted-foreground" : "chat-working-shimmer"}>
+							<span className={cn(failed ? "text-destructive" : stepSettled ? "text-muted-foreground" : "chat-working-shimmer", !failed && stepSettled && expandable && "group-hover/live:text-foreground")}>
 								{label}
 							</span>
 						)}
@@ -2044,7 +2044,7 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 					</span>
 				) : null}
 				{startupLabel ? null : (
-					<span className="shrink-0 tabular-nums text-muted-foreground/75" data-testid="live-working-timer">
+					<span className={cn("shrink-0 tabular-nums text-muted-foreground/75", expandable && "group-hover/live:text-foreground")} data-testid="live-working-timer">
 						{formatDuration(elapsedMs)}
 					</span>
 				)}
@@ -2297,7 +2297,7 @@ function AOActionRow({ activity }: { activity: ConversationActivity }) {
 				aria-label={descriptor?.ariaLabel ?? label}
 				className={cn(ACTIVITY_SUMMARY_BUTTON_CLASS, "activity-row-toggle", !hasBody && "cursor-default")}
 			>
-				<Bot aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground/70" />
+				<Bot aria-hidden="true" className="activity-row-icon size-3.5 shrink-0 text-muted-foreground/70" />
 				<span className="activity-row-label min-w-0 truncate text-control font-normal text-muted-foreground">{label}</span>
 				{descriptor?.state === "failed" ? (
 					<span className="text-xs text-destructive">{t("chat.action.status.failed")}</span>
@@ -2430,13 +2430,13 @@ function GenericActivityRow({
 				)}
 			>
 				{compactSummary ? (
-					<StepMark aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground/70" />
+					<StepMark aria-hidden="true" className="activity-row-icon size-3.5 shrink-0 text-muted-foreground/70" />
 				) : (
 					<Icon
 						aria-hidden="true"
 						className={cn(
 							"w-[15px] shrink-0 text-center",
-							activity.status === "failed" ? "text-destructive" : "text-muted-foreground/70",
+							activity.status === "failed" ? "text-destructive" : "activity-row-icon text-muted-foreground/70",
 						)}
 						size={14}
 					/>
@@ -2451,7 +2451,7 @@ function GenericActivityRow({
 								? liveFileChangeVerb(singleEdit.status ?? "modified")
 								: fileChangeVerb(singleEdit.status ?? "modified")}
 						</span>
-						<FileLocationLabel path={singleEdit.path} oldPath={singleEdit.oldPath} />
+						<FileLocationLabel path={singleEdit.path} oldPath={singleEdit.oldPath} className="activity-row-target" />
 						{singleEdit.additions > 0 ? (
 							<span className="shrink-0 font-mono text-xs tabular-nums text-success">
 								+{singleEdit.additions}
@@ -3015,7 +3015,7 @@ function ActivityState({
 		);
 	}
 	// A spawn that failed reads in words, as its run line counts it, not as a process exit.
-	if (isSpawnFailure(activity)) return <span className="shrink-0 text-xs text-muted-foreground">failed</span>;
+	if (isSpawnFailure(activity)) return <span className="activity-row-target shrink-0 text-xs text-muted-foreground">failed</span>;
 	if (status === "failed") {
 		return (
 			<span
@@ -3050,7 +3050,7 @@ function ActivityState({
 			<ChevronRight
 				aria-hidden="true"
 				className={cn(
-					"size-3 shrink-0 self-center text-muted-foreground/50 transition-all",
+					"size-3 shrink-0 self-center text-muted-foreground/50 transition-[transform,opacity]",
 					open ? "rotate-90 opacity-100" : "opacity-0 group-hover/activity:opacity-100",
 				)}
 			/>
@@ -3086,10 +3086,10 @@ function FileChangeRow({ file }: { file: FileChangeFile }) {
 	const line = (
 		<>
 			<span className="sr-only">{status.label}</span>
-			<span className="shrink-0 text-control text-muted-foreground">
+			<span className="activity-row-label shrink-0 text-control text-muted-foreground">
 				{fileChangeVerb(file.status ?? "modified")}
 			</span>
-			<FileLocationLabel path={file.path} oldPath={file.oldPath} />
+			<FileLocationLabel path={file.path} oldPath={file.oldPath} className="activity-row-target" />
 			<span className="shrink-0 font-mono text-xs tabular-nums text-success">
 				+{file.additions}
 			</span>
@@ -3115,13 +3115,13 @@ function FileChangeRow({ file }: { file: FileChangeFile }) {
 				onClick={() => setOpen((prev) => !prev)}
 				aria-expanded={open}
 				aria-label={accessibleName}
-				className="flex min-h-7 items-center gap-1.5 rounded-sm py-0.5 pr-1 text-left"
+				className="activity-row-toggle group/run flex min-h-7 items-center gap-1.5 rounded-sm py-0.5 pr-1 text-left"
 			>
 				{line}
 				<ChevronRight
 					aria-hidden="true"
 					className={cn(
-						"size-3 shrink-0 text-muted-foreground/40 transition-transform",
+						"size-3 shrink-0 text-muted-foreground/40 transition-transform group-hover/run:text-muted-foreground",
 						open && "rotate-90",
 					)}
 				/>
@@ -3329,7 +3329,7 @@ function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 					withThumbs && "w-auto min-w-0",
 				)}
 			>
-				{StepMark ? <StepMark aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground/70" /> : null}
+				{StepMark ? <StepMark aria-hidden="true" className="activity-row-icon size-3.5 shrink-0 text-muted-foreground/70" /> : null}
 				{/* Label and status share a baseline, as in a step row. */}
 				<span className="flex min-w-0 flex-1 items-baseline gap-2">
 				{step?.target ? (
@@ -3378,7 +3378,7 @@ function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 				{hasBody ? (
 					<ChevronRight
 						aria-hidden="true"
-						className={cn("size-3 shrink-0 self-center text-muted-foreground/40 transition-transform group-hover/run:text-muted-foreground", open && "rotate-90")}
+						className={cn("size-3 shrink-0 self-center text-muted-foreground/40 transition-transform group-hover/run:text-muted-foreground group-hover/cmdrow:text-muted-foreground", open && "rotate-90")}
 					/>
 				) : null}
 				</span>
@@ -3464,7 +3464,7 @@ function AOToolRow({ view }: { view: AOToolView }) {
 				aria-expanded={hasBody ? open : undefined}
 				className={cn(ACTIVITY_SUMMARY_BUTTON_CLASS, "activity-row-toggle", !hasBody && "cursor-default")}
 			>
-				<Bot aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground/70" />
+				<Bot aria-hidden="true" className="activity-row-icon size-3.5 shrink-0 text-muted-foreground/70" />
 				<strong
 					className={cn(
 						"activity-row-label min-w-0 truncate text-control font-normal",
@@ -3482,7 +3482,7 @@ function AOToolRow({ view }: { view: AOToolView }) {
 				) : hasBody ? (
 					<ChevronRight
 						aria-hidden="true"
-						className={cn("size-3 shrink-0 text-muted-foreground/40 transition-transform", open && "rotate-90")}
+						className={cn("size-3 shrink-0 text-muted-foreground/40 transition-transform group-hover/run:text-muted-foreground", open && "rotate-90")}
 					/>
 				) : null}
 			</Pressable>
@@ -3732,13 +3732,13 @@ function AutoReviewRow({ activity }: { activity: ConversationActivity }) {
 			>
 				<Icon
 					aria-hidden="true"
-					className={cn("size-3 shrink-0", denied ? "text-destructive" : "text-muted-foreground/70")}
+					className={cn("size-3 shrink-0", denied ? "text-destructive" : "activity-row-icon text-muted-foreground/70")}
 				/>
 				<strong className="shrink-0 text-xs font-medium text-foreground" title={onYourBehalf}>
 					{denied ? "Auto-declined" : "Auto-approved"}
 				</strong>
 				{activity.summary ? (
-					<span className="min-w-0 truncate font-mono text-caption text-muted-foreground" title={activity.summary}>
+					<span className="activity-row-target min-w-0 truncate font-mono text-caption text-muted-foreground" title={activity.summary}>
 						{shortenPaths(activity.summary)}
 					</span>
 				) : null}
@@ -3746,7 +3746,7 @@ function AutoReviewRow({ activity }: { activity: ConversationActivity }) {
 					<span
 						className={cn(
 							"shrink-0 text-xs",
-							ALARMING_RISK.has(risk.toLowerCase()) ? "text-destructive" : "text-muted-foreground",
+							ALARMING_RISK.has(risk.toLowerCase()) ? "text-destructive" : "activity-row-target text-muted-foreground",
 						)}
 						title={`Risk assessed as ${risk}`}
 					>
@@ -4558,7 +4558,7 @@ function ResolvedApprovalRow({
 	return (
 		<div className="group/cmdrow flex min-w-0 items-center">
 			<div className={cn(ACTIVITY_SUMMARY_BUTTON_CLASS, "w-auto min-w-0 flex-initial cursor-default")}>
-				<Mark aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground/70" />
+				<Mark aria-hidden="true" className="activity-row-icon size-3.5 shrink-0 text-muted-foreground/70" />
 				<span className="flex min-w-0 items-baseline gap-2">
 					<span className="activity-row-label shrink-0 text-control text-muted-foreground">{outcome.label}</span>
 					<span className="activity-row-target min-w-0 truncate font-mono text-xs text-muted-foreground" title={title}>{command}</span>

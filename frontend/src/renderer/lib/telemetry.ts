@@ -423,12 +423,17 @@ export async function identifyCloudUser(user: { id: string; email: string }): Pr
 	// Switching accounts without a sign-out: never layer B onto A's person.
 	if (identifiedId !== null && identifiedId !== user.id) posthog.reset();
 	registerBaseProperties();
-	posthog.identify(user.id, {
+	const personProperties = {
 		email: user.email,
 		ao_cloud_user_id: user.id,
 		...(githubLogin ? { github_login: githubLogin } : {}),
 		...cloudPlanPersonProperties(),
-	});
+	};
+	const firstAppVersion = telemetryContext.first_app_version;
+	// Set once and never overwritten, so the person keeps the release the
+	// install started on even after it updates.
+	if (typeof firstAppVersion === "string") posthog.identify(user.id, personProperties, { first_app_version: firstAppVersion });
+	else posthog.identify(user.id, personProperties);
 	identifiedId = user.id;
 	identifyCalledFor = user.id;
 	linkPendingWebVisitor(user.id);
@@ -856,8 +861,8 @@ const AUTOMATION_PROMPT_LENGTH_BUCKET_SET = new Set(["xs", "s", "m", "l", "xl"])
 
 /**
  * Coarse size of an automation prompt, never the prompt itself. Measured in
- * bytes because that is what the daemon's 4096 cap counts; counting UTF-16
- * units instead would compress the bands for non-Latin prompts.
+ * bytes: counting UTF-16 units instead would compress the bands for
+ * non-Latin prompts.
  */
 export function automationPromptLengthBucket(prompt: string): string {
 	const length = new TextEncoder().encode(prompt).length;
@@ -1610,6 +1615,9 @@ export async function initTelemetry(): Promise<boolean> {
 		installTimestampMs = bootstrap.installTimestampMs;
 		if (bootstrap.daysSinceInstall !== undefined) telemetryContext.days_since_install = bootstrap.daysSinceInstall;
 		if (bootstrap.lifetimeSessions !== undefined) telemetryContext.lifetime_sessions = bootstrap.lifetimeSessions;
+		// The release this install started on; unlike app_version it does not
+		// move on update. Same property and value the daemon stamps.
+		if (bootstrap.firstAppVersion) telemetryContext.first_app_version = bootstrap.firstAppVersion;
 		posthog = await loadPostHog();
 		// Loading the SDK is asynchronous; an opt-out in that gap must prevent
 		// both SDK initialization and the unconditional opt-in below.

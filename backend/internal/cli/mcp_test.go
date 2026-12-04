@@ -9,8 +9,12 @@ import (
 	"time"
 )
 
-// `ao mcp` is the fallback for an install without the ao-mcp executable.
+// `ao mcp` is what an outside agent's MCP client starts, and the fallback for
+// an install without the ao-mcp executable.
 func TestMCPCommandServesTheTools(t *testing.T) {
+	if help, _, err := executeCLI(t, Deps{}, "--help"); err != nil || !strings.Contains(help, "\n  mcp ") {
+		t.Fatalf("ao --help does not list mcp: err=%v", err)
+	}
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	var errOut bytes.Buffer
