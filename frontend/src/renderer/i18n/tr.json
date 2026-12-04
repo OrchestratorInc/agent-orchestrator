@@ -6477,6 +6477,7 @@
 	"quickDetails.close": "Oturum ayrıntılarını kapat",
 	"quickDetails.aria": "Oturum hızlı ayrıntıları",
 	"quickDetails.changes": "Değişiklikler",
+	"quickDetails.reviewedBy": "İnceleyenler: {{names}}",
 	"quickDetails.noChanges": "Değişiklik yok",
 	"quickDetails.filesChanged_one": "{{count}} dosya",
 	"quickDetails.filesChanged_other": "{{count}} dosya",

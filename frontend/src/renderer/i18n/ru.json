@@ -6882,6 +6882,7 @@
 	"quickDetails.close": "Закрыть сведения о сессии",
 	"quickDetails.aria": "Краткие сведения о сессии",
 	"quickDetails.changes": "Изменения",
+	"quickDetails.reviewedBy": "Проверили: {{names}}",
 	"quickDetails.noChanges": "Нет изменений",
 	"quickDetails.filesChanged_one": "{{count}} файл",
 	"quickDetails.filesChanged_few": "{{count}} файла",

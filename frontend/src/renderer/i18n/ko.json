@@ -6497,6 +6497,7 @@
 	"quickDetails.close": "세션 세부 정보 닫기",
 	"quickDetails.aria": "세션 빠른 세부 정보",
 	"quickDetails.changes": "변경 사항",
+	"quickDetails.reviewedBy": "리뷰어: {{names}}",
 	"quickDetails.noChanges": "변경 사항 없음",
 	"quickDetails.filesChanged_one": "파일 {{count}}개",
 	"quickDetails.filesChanged_other": "파일 {{count}}개",

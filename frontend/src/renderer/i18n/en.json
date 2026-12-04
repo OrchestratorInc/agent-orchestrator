@@ -6477,6 +6477,7 @@
 	"quickDetails.close": "Close session details",
 	"quickDetails.aria": "Session quick details",
 	"quickDetails.changes": "Changes",
+	"quickDetails.reviewedBy": "Reviewed by {{names}}",
 	"quickDetails.noChanges": "No changes",
 	"quickDetails.filesChanged_one": "{{count}} file",
 	"quickDetails.filesChanged_other": "{{count}} files",

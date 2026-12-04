@@ -6695,6 +6695,7 @@
 	"quickDetails.close": "Cerrar detalles de la sesión",
 	"quickDetails.aria": "Detalles rápidos de la sesión",
 	"quickDetails.changes": "Cambios",
+	"quickDetails.reviewedBy": "Revisado por {{names}}",
 	"quickDetails.noChanges": "Sin cambios",
 	"quickDetails.filesChanged_one": "{{count}} archivo",
 	"quickDetails.filesChanged_many": "{{count}} archivos",

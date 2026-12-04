@@ -6479,6 +6479,7 @@
 	"quickDetails.close": "关闭会话详情",
 	"quickDetails.aria": "会话快速详情",
 	"quickDetails.changes": "更改",
+	"quickDetails.reviewedBy": "审阅者：{{names}}",
 	"quickDetails.noChanges": "无更改",
 	"quickDetails.filesChanged_one": "{{count}} 个文件",
 	"quickDetails.filesChanged_other": "{{count}} 个文件",
