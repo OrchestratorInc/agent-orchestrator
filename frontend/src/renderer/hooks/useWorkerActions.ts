@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { usesPreviewWorkspaceData } from "../lib/preview-mode";
 import type { WorkspaceSession } from "../types/workspace";
 import { useCloudCp } from "./useCloudCp";
@@ -18,7 +19,7 @@ export function useWorkerActions(orchestrator: WorkspaceSession) {
 	const preview = usesPreviewWorkspaceData && orchestrator.cloud === undefined;
 
 	const requireOrg = (): string => {
-		if (!orgId) throw new Error("No cloud organization");
+		if (!orgId) throw new AoError("WORKER_ACTION_NO_CLOUD_ORG", "No cloud organization for this orchestrator");
 		return orgId;
 	};
 
