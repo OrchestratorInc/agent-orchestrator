@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { ATTENTION_HEARTBEAT_MS, ATTENTION_TTL_SECONDS, startAttentionReporter, type AttentionNotifications, type AttentionReport, type AttentionTarget } from "./desktop-attention-reporter";
+import { describe, expect, it, vi } from "vitest";
+import { ATTENTION_HEARTBEAT_MS, ATTENTION_REQUEST_TIMEOUT_MS, ATTENTION_TTL_SECONDS, startAttentionReporter, withAttentionDeadline, type AttentionNotifications, type AttentionReport, type AttentionTarget } from "./desktop-attention-reporter";
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -260,3 +260,41 @@ describe("desktop attention reporter", () => {
 		]);
 	});
 });
+
+describe("withAttentionDeadline", () => {
+	it("aborts a request nobody answers and settles, so the next one can go", async () => {
+		vi.useFakeTimers();
+		try {
+			let aborted = false;
+			const stalled = withAttentionDeadline((signal) => {
+				signal.addEventListener("abort", () => {
+					aborted = true;
+				});
+				return new Promise<number>(() => undefined);
+			});
+			const settled = expect(stalled).rejects.toThrow("timed out");
+			await vi.advanceTimersByTimeAsync(ATTENTION_REQUEST_TIMEOUT_MS);
+			await settled;
+			expect(aborted).toBe(true);
+			expect(ATTENTION_REQUEST_TIMEOUT_MS).toBeLessThan(ATTENTION_TTL_SECONDS * 1000);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("passes a prompt answer through", async () => {
+		await expect(withAttentionDeadline(async () => 204)).resolves.toBe(204);
+	});
+
+	it("lets a report queued behind one that timed out go out", async () => {
+		let calls = 0;
+		const h = harness(false, () => (++calls === 1 ? Promise.reject(new Error("attention request timed out")) : 204));
+		await h.answerInitial(false);
+		await h.change(true);
+		await h.change(false);
+		await flush();
+		expect(h.sent.map((item) => item.attended)).toEqual([true, false]);
+		expect(h.applied).toEqual(["local:false"]);
+	});
+});
+

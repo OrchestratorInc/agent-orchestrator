@@ -18,6 +18,13 @@ export const ATTENTION_HEARTBEAT_MS = 30_000;
 /** How long a lease lasts without renewal; long enough to survive one missed heartbeat. */
 export const ATTENTION_TTL_SECONDS = 75;
 
+/**
+ * How long one report or forget may take. Requests to a daemon go one at a
+ * time, so one that is never answered would hold up every later one; well
+ * under the lease, so a stall cannot outlast it.
+ */
+export const ATTENTION_REQUEST_TIMEOUT_MS = 10_000;
+
 /** Statuses from a daemon too old to have the attention route. */
 const UNSUPPORTED_STATUSES = new Set([404, 405, 501]);
 
@@ -57,6 +64,30 @@ export type AttentionReporterDeps = {
 	setInterval?: (callback: () => void, ms: number) => unknown;
 	clearInterval?: (handle: unknown) => void;
 };
+
+/**
+ * Runs one request with a signal that aborts it after `ms`, and settles by
+ * then whether or not the request honours the signal.
+ */
+export async function withAttentionDeadline<T>(
+	send: (signal: AbortSignal) => Promise<T>,
+	ms = ATTENTION_REQUEST_TIMEOUT_MS,
+): Promise<T> {
+	const controller = new AbortController();
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const expired = new Promise<never>((_, reject) => {
+		timer = setTimeout(() => {
+			// No reason: an AbortError is not reported as a failed request.
+			controller.abort();
+			reject(new Error("attention request timed out"));
+		}, ms);
+	});
+	try {
+		return await Promise.race([send(controller.signal), expired]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
 
 /** Starts reporting; returns a function that stops and ends every lease. */
 export function startAttentionReporter(deps: AttentionReporterDeps): () => void {
