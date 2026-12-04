@@ -4,9 +4,24 @@ Hand a task to Orchestrator and learn from the exit code whether the agent
 really picked it up. Use it from scripts or from a coding agent outside
 Orchestrator, for example when a user says "send this task to Orchestrator".
 
-By default the project's orchestrator receives the task, plans it, and starts
-workers. With `--worker`, a single worker session takes it directly; use that
-for a small, one-off change.
+Who gets the task depends on who runs the command:
+
+- **A coding agent** (detected from `AI_AGENT` or the tags coding agents set in
+  their shells): one worker session takes it directly. It skips the
+  orchestrator's planning turn, so it is much faster. `start` prints a
+  `route:` line saying so. Pass `--orchestrator` when the task needs planning
+  across several workers.
+- **A person**: the project's orchestrator receives the task, plans it, and
+  starts workers. Pass `--worker` for one focused change, such as a bug fix or
+  failing tests.
+
+`--worker` and `--orchestrator` pick the route either way; passing both is a
+usage error (exit `2`).
+
+If Codex refuses the session's model because the signed-in account cannot use
+it, the task fails with the models the account lists and the exact
+`ao session switch` and `ao send` commands that move the session to one and
+resend the brief.
 
 ## Syntax
 
@@ -21,9 +36,10 @@ ao task wait <task-id> [--until started|done] [--timeout <duration>] [--json]
 | Flag | Meaning | Default / Required |
 |---|---|---|
 | `--project string` | Project id | `AO_PROJECT_ID`, then the registered project that contains the current directory |
-| `--worker` | Give the task to one worker instead of the orchestrator | Off |
-| `--agent string` | Agent for the worker (only with `--worker`) | The project's worker agent |
-| `--base string` | Base branch for the worker (only with `--worker`) | The project's default branch |
+| `--worker` | Give the task to one worker | On when a coding agent runs it |
+| `--orchestrator` | Give the task to the project's orchestrator | On when a person runs it |
+| `--agent string` | Agent for the worker (worker tasks only) | The project's worker agent |
+| `--base string` | Base branch for the worker (worker tasks only) | The project's default branch |
 | `--wait` | Wait until the task has started, failed, or needs the user | Off |
 | `--until started\|done` | With `--wait`: `started` returns once the task has started; `done` waits until it is done, failed or needs the user, and prints the agent's reply | `started` |
 | `--timeout duration` | How long `--wait` waits | `120s`; `30m` with `--until done` |
@@ -32,7 +48,7 @@ ao task wait <task-id> [--until started|done] [--timeout <duration>] [--json]
 `ao task wait` takes the same `--until`, `--timeout` and `--json` flags.
 `--until` on `ao task start` without `--wait` is a usage error (exit `2`).
 
-Without `--worker`, `--agent` and `--base` are a usage error (exit `2`): the
+On an orchestrator task, `--agent` and `--base` are a usage error (exit `2`): the
 orchestrator chooses agents and branches for the workers it starts. Set the
 project's defaults with `ao project set-config <id> --worker-agent <agent>
 --default-branch <branch>` instead.
@@ -40,7 +56,7 @@ project's defaults with `ao project set-config <id> --worker-agent <agent>
 Without `--json`, `start` also prints the agent, model and effort the session
 got, and the setting each one came from when it matches one, for example
 `model: opus (project worker model)`. `agent default` means none is set, so the
-agent uses its own. Without `--worker` the values come with no setting: the
+agent uses its own. On an orchestrator task the values come with no setting: the
 project's orchestrator may have been running before the settings changed.
 
 ## Exit codes
@@ -235,13 +251,14 @@ that worker with `ao session get <id>`.
 ## Examples
 
 ```bash
-# Send a task to the project's orchestrator and wait until it has started
+# Send a task and wait until it has started (one worker when a coding agent
+# runs this, the orchestrator when a person does)
 ao task start "Fix the failing login test" --wait --json
 ```
 
 ```bash
 # Wait until the agent is done and print its reply
-ao task start "Add a unit test for parseDate" --worker --wait --until done --json
+ao task start "Add a unit test for parseDate" --wait --until done --json
 # Exit 4 means still in progress: wait again, never start it again
 ao task wait my-app-3 --until done --json
 ```
@@ -249,6 +266,11 @@ ao task wait my-app-3 --until done --json
 ```bash
 # A small one-off change for a single worker on a specific agent
 ao task start "Bump the lodash version" --worker --agent codex --wait --json
+```
+
+```bash
+# A larger task the orchestrator should plan across several workers
+ao task start "Migrate the API client to the new auth flow" --orchestrator --wait --json
 ```
 
 ```bash

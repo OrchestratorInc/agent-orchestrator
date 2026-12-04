@@ -23,6 +23,7 @@ import (
 	"github.com/spf13/cobra"
 
 	codexagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/report"
 )
@@ -226,14 +227,18 @@ type taskExitError struct {
 func (e taskExitError) Error() string { return e.msg }
 
 type taskStartOptions struct {
-	project string
-	agent   string
-	base    string
-	worker  bool
-	wait    bool
-	until   string
-	timeout time.Duration
-	json    bool
+	project      string
+	agent        string
+	base         string
+	worker       bool
+	orchestrator bool
+	// agentRouted: no route flag was given and a coding agent ran the
+	// command, so the task went to one worker (printed, not in --json).
+	agentRouted string
+	wait        bool
+	until       string
+	timeout     time.Duration
+	json        bool
 }
 
 type taskWaitOptions struct {
@@ -247,8 +252,10 @@ func newTaskCommand(ctx *commandContext) *cobra.Command {
 		Use:   "task",
 		Short: "Start a task and check whether it really started",
 		Long: "Start a task on a project and check whether the agent really picked it up.\n\n" +
-			"By default the project's orchestrator receives the task, plans it, and starts workers.\n" +
-			"With --worker a single worker session takes it directly.\n\n" +
+			"Run by a person, the project's orchestrator receives the task, plans it, and starts workers.\n" +
+			"Run by a coding agent (detected from its environment, AI_AGENT first), one worker session\n" +
+			"takes it directly, which skips the orchestrator's planning turn and is much faster.\n" +
+			"--worker and --orchestrator pick the route either way.\n\n" +
 			"Exit codes: 0 started (running or done) when the command waits; a one-shot read (status, or start\n" +
 			"without --wait) also exits 0 while starting or queued, so check status. 1 failed,\n" +
 			"2 usage error, 3 waiting on the user,\n" +
@@ -282,7 +289,7 @@ func newTaskStartCommand(ctx *commandContext) *cobra.Command {
 	opts := taskStartOptions{timeout: defaultTaskTimeout}
 	cmd := &cobra.Command{
 		Use:   "start <brief>",
-		Short: "Send a task to the project's orchestrator (or one worker with --worker)",
+		Short: "Send a task to one worker (coding agents) or the project's orchestrator (people)",
 		Args:  usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			brief := strings.TrimSpace(args[0])
@@ -295,6 +302,11 @@ func newTaskStartCommand(ctx *commandContext) *cobra.Command {
 			if cmd.Flags().Changed("until") && !opts.wait {
 				return usageError{fmt.Errorf("--until applies only with --wait")}
 			}
+			worker, routed, err := taskRoute(opts.worker, opts.orchestrator)
+			if err != nil {
+				return err
+			}
+			opts.worker, opts.agentRouted = worker, routed
 			untilDone, err := parseTaskUntil(cmd, opts.until, &opts.timeout)
 			if err != nil {
 				return err
@@ -330,6 +342,9 @@ func newTaskStartCommand(ctx *commandContext) *cobra.Command {
 			}
 			if !opts.json && res.sess != nil {
 				res.picks = taskPicks(*res.sess, cfg, opts)
+				if opts.agentRouted != "" {
+					res.picks = append([]string{agentRouteLine(opts.agentRouted)}, res.picks...)
+				}
 			}
 			if untilDone {
 				return ctx.writeTaskDoneResult(cmd, res, opts.json)
@@ -339,9 +354,10 @@ func newTaskStartCommand(ctx *commandContext) *cobra.Command {
 	}
 	f := cmd.Flags()
 	f.StringVar(&opts.project, "project", "", "Project id (default: AO_PROJECT_ID or the registered project that contains the current directory)")
-	f.BoolVar(&opts.worker, "worker", false, "Start one worker session on the task instead of sending it to the orchestrator")
-	f.StringVar(&opts.agent, "agent", "", "Agent for the worker (requires --worker; default: the project's worker agent)")
-	f.StringVar(&opts.base, "base", "", "Base branch for the worker (requires --worker; default: the project's default branch)")
+	f.BoolVar(&opts.worker, "worker", false, "Start one worker session on the task instead of sending it to the orchestrator (the default when a coding agent runs this)")
+	f.BoolVar(&opts.orchestrator, "orchestrator", false, "Send the task to the project's orchestrator, which plans it and starts workers (the default when a person runs this)")
+	f.StringVar(&opts.agent, "agent", "", "Agent for the worker (worker tasks only; default: the project's worker agent)")
+	f.StringVar(&opts.base, "base", "", "Base branch for the worker (worker tasks only; default: the project's default branch)")
 	f.BoolVar(&opts.wait, "wait", false, "Wait until the task has started, failed, or needs the user")
 	f.StringVar(&opts.until, "until", taskUntilStarted, "With --wait: \"started\" returns once the task has started; \"done\" waits until it finished and prints the agent's reply")
 	f.DurationVar(&opts.timeout, "timeout", defaultTaskTimeout, "How long --wait waits before failing")
@@ -623,6 +639,32 @@ func taskResultExit(res taskResult) error {
 		return taskExitError{code: taskExitStillQueued, msg: "task wait interrupted: " + msg}
 	}
 	return nil
+}
+
+// taskRoute decides whether a task goes to one worker. A route flag wins;
+// without one, a coding agent running the command (detected from its
+// environment) gets one worker, which skips the orchestrator's planning turn,
+// and a person gets the orchestrator. routed names the detected agent when
+// that default chose the worker.
+func taskRoute(worker, orchestrator bool) (toWorker bool, routed string, err error) {
+	switch {
+	case worker && orchestrator:
+		return false, "", usageError{errors.New("--worker and --orchestrator cannot be used together")}
+	case worker:
+		return true, "", nil
+	case orchestrator:
+		return false, "", nil
+	}
+	if match, ok := registry.DetectCaller(os.Getenv); ok {
+		return true, string(match.Harness), nil
+	}
+	return false, "", nil
+}
+
+// agentRouteLine tells a coding agent why its task went to one worker and how
+// to have the orchestrator plan it instead.
+func agentRouteLine(agent string) string {
+	return "route: one worker (the default when a coding agent, here " + agent + ", runs this; pass --orchestrator to have the orchestrator plan it)"
 }
 
 func failedTask(id string, sessions []string, reason, fix string) taskResult {
@@ -1872,7 +1914,7 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) (obs taskOb
 	}
 	if res.Status == taskStatusFailed {
 		if model, ok := codexagent.ParseUnavailableModel(res.Reason); ok {
-			res.Reason, res.Fix = unavailableModelResult(model, id.session)
+			res.Reason, res.Fix = unavailableModelResult(model, id.session, c.usableModels(ctx, sess, model))
 		}
 	}
 	if res.Status == taskStatusNeedsInput && res.Fix == "" {
@@ -2859,11 +2901,53 @@ func (h *taskTerminalHistory) newerTurns(i int) int {
 // ChatGPT account cannot use with a plain reason and the commands that move this
 // session to another model and resend the brief. A new task would start on the
 // same default model, and a project-wide --model would also apply to its other
-// agents, so the fix stays on this session.
-func unavailableModelResult(model, session string) (reason, fix string) {
-	reason = codexagent.UnavailableModelMessage(model, nil)
-	fix = fmt.Sprintf("pick a model this account can use (`codex` lists them under /model), switch this session to it with `ao session switch %s --model <model>`, then send the brief again with `ao send --session %s --message \"<brief>\"`", session, session)
+// agents, so the fix stays on this session. usable names the models the
+// account lists, best first; with them the fix is a command to run as is.
+func unavailableModelResult(model, session string, usable []string) (reason, fix string) {
+	reason = codexagent.UnavailableModelMessage(model, usable)
+	resend := fmt.Sprintf("then send the brief again with `ao send --session %s --message \"<brief>\"`", session)
+	if len(usable) == 0 {
+		fix = fmt.Sprintf("pick a model this account can use (`codex` lists them under /model), switch this session to it with `ao session switch %s --model <model>`, %s", session, resend)
+		return reason, fix
+	}
+	fix = fmt.Sprintf("switch this session to a model this account can use with `ao session switch %s --model %s`, %s", session, usable[0], resend)
 	return reason, fix
+}
+
+// usableModels reads the models the session's agent lists for this account,
+// leaving out the refused one, the agent's default first. Nil when the list
+// cannot be read: the fix then says where to find them.
+func (c *commandContext) usableModels(ctx context.Context, sess taskSession, refused string) []string {
+	agent := strings.TrimSpace(sess.Harness)
+	if agent == "" {
+		return nil
+	}
+	path := "agents/" + url.PathEscape(agent) + "/models"
+	if project := strings.TrimSpace(sess.ProjectID); project != "" {
+		path += "?projectId=" + url.QueryEscape(project)
+	}
+	var catalog struct {
+		Models []struct {
+			ID        string `json:"id"`
+			IsDefault bool   `json:"isDefault"`
+		} `json:"models"`
+	}
+	if err := c.getJSON(ctx, path, &catalog); err != nil {
+		return nil
+	}
+	var usable []string
+	for _, m := range catalog.Models {
+		id := strings.TrimSpace(m.ID)
+		if id == "" || id == refused || slices.Contains(usable, id) {
+			continue
+		}
+		if m.IsDefault {
+			usable = append([]string{id}, usable...)
+			continue
+		}
+		usable = append(usable, id)
+	}
+	return usable
 }
 
 // taskBackgroundTasks is the part of GET /sessions/{id}/background-tasks a

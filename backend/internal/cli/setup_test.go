@@ -625,6 +625,31 @@ func TestSetupStartWorkerReportsTask(t *testing.T) {
 	}
 }
 
+func TestSetupStartFromACodingAgentGoesToOneWorker(t *testing.T) {
+	d := newSetupDaemon(t) // clears the caller env, so set it after
+	t.Setenv(registry.CallerAIAgentEnv, "codex")
+	repo := gitRepo(t, true)
+	registerOnPost(d, repo, "example/calc")
+	d.set("POST /api/v1/orchestrators/delegate", 202, `{"ok":true,"workerId":"calc-1"}`)
+	d.set("GET /api/v1/sessions/calc-1", 200, `{"session":{"id":"calc-1","harness":"codex","mode":"chat","provisionState":"ready","activity":{"state":"active"}}}`)
+	d.set("GET /api/v1/sessions/calc-1/conversation", 200, `{"turns":[{"id":"t1","state":"running"}]}`)
+
+	out, _, err := executeCLI(t, fakeClockDeps(), "setup", "--path", repo, "--start", "fix the calc bug", "--json")
+	if err != nil {
+		t.Fatalf("err = %v\n%s", err, out)
+	}
+	if d.saw("POST /api/v1/orchestrators") {
+		t.Fatal("an agent-run setup sent the task to the orchestrator")
+	}
+	res := decodeSetup(t, out)
+	if res.Task == nil || res.Task.TaskID != "calc-1" {
+		t.Fatalf("task = %+v", res.Task)
+	}
+	if start := stepNamed(t, res, "start"); !strings.Contains(start.Detail, "here codex") || !strings.Contains(start.Detail, "--orchestrator") {
+		t.Fatalf("start step = %+v", start)
+	}
+}
+
 func TestSetupStartWaitingOnUserExits3(t *testing.T) {
 	d := newSetupDaemon(t)
 	repo := gitRepo(t, true)
@@ -668,6 +693,8 @@ func TestSetupUsageErrors(t *testing.T) {
 	setConfigEnv(t)
 	cases := [][]string{
 		{"setup", "--worker"},
+		{"setup", "--orchestrator"},
+		{"setup", "--start", "x", "--worker", "--orchestrator"},
 		{"setup", "--check", "--dry-run"},
 		{"setup", "--check", "--start", "x"},
 		{"setup", "--start", "  "},
