@@ -534,16 +534,17 @@ func (s *Service) RunNow(ctx context.Context, id domain.AutomationID) (domain.Au
 		})
 	}
 	run, inserted, err := queue()
-	if err == nil && !inserted && !rec.Enabled && !run.Manual && run.Status == domain.AutomationRunPending {
-		if inserted, err = store.MarkAutomationRunManual(ctx, run.ID, now); inserted {
-			run.Manual, run.UpdatedAt = true, now
-		}
-	} else if err == nil && !inserted {
+	if err == nil && !inserted {
 		// The open run may have ended without reporting done; close it, then
 		// queue again. Queueing again even when this call closed nothing covers
 		// a scheduler pass that settled the run in between.
 		if _, err = s.closeEndedManualRun(ctx, run, now); err == nil {
 			run, inserted, err = queue()
+		}
+	}
+	if err == nil && !inserted && !rec.Enabled && !run.Manual && run.Status == domain.AutomationRunPending {
+		if inserted, err = store.MarkAutomationRunManual(ctx, run.ID, now); inserted {
+			run.Manual, run.UpdatedAt = true, now
 		}
 	}
 	if err != nil {

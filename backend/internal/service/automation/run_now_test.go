@@ -519,3 +519,39 @@ func TestARecordedFailureOutlastsAStaleCompletion(t *testing.T) {
 		t.Fatalf("run = %s %q, %v; want failed with the recorded outcome", got.Status, got.ErrorMessage, err)
 	}
 }
+
+func TestRunNowStartsTheOccurrenceWaitingBehindAnExitedRunNow(t *testing.T) {
+	f := newRunNowFixture(t)
+	auto := f.createHourly(t, true)
+	first, err := f.svc.RunNow(f.ctx, auto.ID)
+	if err != nil {
+		t.Fatalf("RunNow: %v", err)
+	}
+	if _, ok, err := f.store.ClaimNextAutomationRun(f.ctx, *f.now, f.now.Add(time.Minute)); err != nil || !ok {
+		t.Fatalf("claim ok=%v err=%v", ok, err)
+	}
+	rec := domain.SessionRecord{ProjectID: "p1", Kind: domain.KindWorker, CreatedAt: *f.now, UpdatedAt: *f.now}
+	rec.Activity.State = domain.ActivityIdle
+	session, err := f.store.CreateSession(f.ctx, rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := f.store.MarkAutomationRunRunning(f.ctx, first.ID, session.ID, *f.now); err != nil || !ok {
+		t.Fatalf("mark running ok=%v err=%v", ok, err)
+	}
+	*f.now = auto.NextRunAt.Add(time.Second)
+	_ = f.svc.Tick(f.ctx, *f.now)
+	disabled := false
+	if _, err := f.svc.Update(f.ctx, auto.ID, UpdateInput{Enabled: &disabled}); err != nil {
+		t.Fatalf("pause: %v", err)
+	}
+	session.Activity.State = domain.ActivityExited
+	if err := f.store.UpdateSession(f.ctx, session); err != nil {
+		t.Fatal(err)
+	}
+
+	next, err := f.svc.RunNow(f.ctx, auto.ID)
+	if err != nil || next.ID == first.ID || !next.Manual || !next.ScheduledFor.Equal(auto.NextRunAt) {
+		t.Fatalf("RunNow = %+v, %v, want the waiting occurrence started on the first call", next, err)
+	}
+}
