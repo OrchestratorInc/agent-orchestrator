@@ -97,6 +97,9 @@ export function deriveRepoHost(remote?: string): string | undefined {
 	}
 }
 
+const INTAKE_INPUT_CLASS =
+	"h-control-form w-full rounded-md border border-input bg-transparent px-2.5 text-control text-foreground placeholder:text-passive focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-weak";
+
 // IntakeFields renders the shared "Tracker intake" controls: an enable checkbox
 // that reveals the eligibility inputs. It is deliberately card-agnostic (no
 // <Card> wrapper) so the create sheet and the settings form can frame it
@@ -191,10 +194,7 @@ export function IntakeFields({
 						<input
 							id="intakeAssignee"
 							data-field="field"
-							className={cn(
-								"h-control-form w-full rounded-md border border-input bg-transparent px-2.5 text-control text-foreground placeholder:text-passive focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-weak",
-								controlClassName,
-							)}
+							className={cn(INTAKE_INPUT_CLASS, controlClassName)}
 							value={form.assignee}
 							onChange={(e) => onChange({ assignee: e.target.value })}
 							placeholder={t("settings.project.intakeAssigneePlaceholder")}
@@ -206,10 +206,7 @@ export function IntakeFields({
 							<input
 								id="intakeLabel"
 								data-field="field"
-								className={cn(
-									"h-control-form w-full rounded-md border border-input bg-transparent px-2.5 text-control text-foreground placeholder:text-passive focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-weak",
-									controlClassName,
-								)}
+								className={cn(INTAKE_INPUT_CLASS, controlClassName)}
 								value={form.label}
 								onChange={(e) => onChange({ label: e.target.value })}
 								placeholder={t("settings.project.intakeLabelPlaceholder")}
