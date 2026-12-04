@@ -220,6 +220,37 @@ describe("accepted conversation sends", () => {
 		await waitFor(() => expect(result.current.localEchos).toEqual([]));
 	});
 
+	it("settles an accepted send when its conversation cache is dropped, keeping unaccepted ones", async () => {
+		const queryClient = new QueryClient({
+			defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+		});
+		const HookWrapper = ({ children }: { children: ReactNode }) => (
+			<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+		);
+		const { result } = renderHook(() => useConversationCommands("ao-dropped"), { wrapper: HookWrapper });
+		const dropHistory = () => {
+			queryClient.setQueryData(conversationQueryKey("ao-dropped"), { pages: [toSnapshot({ ...WIRE, sessionId: "ao-dropped" } as never)], pageParams: [undefined] });
+			act(() => queryClient.removeQueries({ queryKey: conversationQueryKey("ao-dropped"), exact: true }));
+		};
+
+		postMock.mockResolvedValueOnce({ data: { turnId: "turn-dropped" }, error: undefined });
+		await act(async () => {
+			await result.current.send("sent before switching away");
+		});
+		await waitFor(() => expect(result.current.pendingAcceptedTurnId).toBe("turn-dropped"));
+		dropHistory();
+		await waitFor(() => expect(result.current.localEchos).toEqual([]));
+		expect(result.current.pendingAcceptedTurnId).toBeUndefined();
+
+		postMock.mockReturnValueOnce(new Promise(() => {}));
+		act(() => {
+			void result.current.send("still on the way");
+		});
+		await waitFor(() => expect(result.current.localEchos).toHaveLength(1));
+		dropHistory();
+		expect(result.current.localEchos).toMatchObject([{ text: "still on the way" }]);
+	});
+
 	it("does not queue a send to an idle agent because an older page saw its turn running", async () => {
 		postMock.mockReturnValue(new Promise(() => {}));
 		const queryClient = new QueryClient({
