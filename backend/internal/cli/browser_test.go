@@ -1117,8 +1117,12 @@ func TestBrowserRecordCommands(t *testing.T) {
 	if data, err := os.ReadFile(copied); err != nil || string(data) != "GIF8" {
 		t.Fatalf("copy = %q, %v", data, err)
 	}
-	if _, _, err := executeCLI(t, deps, "browser", "record", "stop", "--out", copied); err == nil {
+	_, _, err = executeCLI(t, deps, "browser", "record", "stop", "--out", copied)
+	if err == nil {
 		t.Fatal("record stop overwrote an existing --out file")
+	}
+	if !strings.Contains(err.Error(), "saved "+capture.recordPath) || !strings.Contains(err.Error(), "refusing to overwrite") {
+		t.Fatalf("copy failure should name the saved artifact: %v", err)
 	}
 
 	for _, args := range [][]string{{"--fps", "11"}, {"--max-seconds", "61"}, {"--width", "100"}} {

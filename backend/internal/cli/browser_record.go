@@ -61,7 +61,8 @@ func newBrowserRecordCommand(ctx *commandContext, jsonOutput *bool) *cobra.Comma
 			if out != "" && path != "" {
 				copied, err := copyBrowserRecording(path, out)
 				if err != nil {
-					return err
+					// The GIF is already saved and registered; only the copy failed.
+					return fmt.Errorf("saved %s, but could not copy it to --out: %w", path, err)
 				}
 				resp.Result["copiedTo"] = copied
 			}
