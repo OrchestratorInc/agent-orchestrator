@@ -78,6 +78,7 @@ import {
 	CLOUD_PROJECT_KIND,
 	ownScratchpadWorkspaces,
 	STANDALONE_PROJECT_KIND,
+	CLOUD_STANDALONE_WORKSPACE_ID,
 	STANDALONE_WORKSPACE_ID,
 } from "../types/workspace";
 import {
@@ -1697,6 +1698,7 @@ const ProjectItem = memo(function ProjectItem({
 	// The session tree rail is part of Interface v2; off, the list keeps its indent.
 	const tree = useUiStore(newDesktopUiEnabled);
 	const requestNewTask = useUiStore((state) => state.requestNewTask);
+	const requestStandaloneAgent = useUiStore((state) => state.requestStandaloneAgent);
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const projectIsDragging = isDragged;
 	// Keep completed PR sessions reachable while their runtime still exists.
@@ -2279,7 +2281,7 @@ const ProjectItem = memo(function ProjectItem({
 														aria-label={t("shell.openNewAgent")}
 														className={ROW_ACTION_BUTTON_CLASS}
 														disabled={isProjectRestarting}
-														onClick={() => requestNewTask(workspace.id, workspace.hostId)}
+														onClick={() => workspace.id === STANDALONE_WORKSPACE_ID ? requestStandaloneAgent(workspace.hostId) : requestNewTask(workspace.id, workspace.hostId)}
 														type="button"
 													>
 														<Plus aria-hidden="true" />
@@ -2476,7 +2478,7 @@ function ScratchpadSection({
 	onToggle: () => void;
 }) {
 	const { t } = useTranslation();
-	const requestNewTask = useUiStore((state) => state.requestNewTask);
+	const requestStandaloneAgent = useUiStore((state) => state.requestStandaloneAgent);
 	const visibleSessions = useMemo(
 		() => sortedWorkerSessions(workspace.sessions).filter(scratchpadListsSession),
 		[workspace.sessions],
@@ -2589,7 +2591,7 @@ function ScratchpadSection({
 													data-telemetry-id="sidebar.project_new_session"
 													aria-label={t("shell.openNewAgent")}
 													className={ROW_ACTION_BUTTON_CLASS}
-													onClick={() => requestNewTask(STANDALONE_WORKSPACE_ID)}
+													onClick={() => requestStandaloneAgent()}
 													type="button"
 												>
 													<Plus aria-hidden="true" />
@@ -2604,7 +2606,7 @@ function ScratchpadSection({
 					</div>
 				</ContextMenuTrigger>
 				<ContextMenuContent className="min-w-44">
-					<ContextMenuItem onSelect={() => requestNewTask(STANDALONE_WORKSPACE_ID)}>
+					<ContextMenuItem onSelect={() => requestStandaloneAgent()}>
 						<Plus aria-hidden="true" />
 						{t("shell.openNewAgent")}
 					</ContextMenuItem>
@@ -4088,6 +4090,7 @@ function CreateProjectButton({
 				} else await onCreateProject(input);
 			}}
 			onCreateStandaloneAgent={() => requestNewTask(STANDALONE_WORKSPACE_ID, hostId)}
+			onCreateCloudStandaloneAgent={() => requestNewTask(CLOUD_STANDALONE_WORKSPACE_ID)}
 			onInitializeProject={(path) => hostId ? onInitializeRemoteProject(hostId, path) : onInitializeProject(path)}
 			onOpenExistingProject={onOpenExistingProject}
 			openSignal={createProjectNonce}

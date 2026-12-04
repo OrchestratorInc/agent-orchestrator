@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { Archive, Plus } from "@/components/app-icons";
-import { STANDALONE_WORKSPACE_ID, type WorkspaceSession } from "../types/workspace";
+import type { WorkspaceSession } from "../types/workspace";
 import { archivedStandaloneSessions } from "../lib/standalone-archive";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { useRestoreSession } from "../hooks/useRestoreSession";
@@ -27,7 +27,7 @@ export function StandaloneArchiveView() {
 	const queryClient = useQueryClient();
 	const workspaceQuery = useWorkspaceQuery();
 	const restoreSessionById = useRestoreSession();
-	const requestNewTask = useUiStore((state) => state.requestNewTask);
+	const requestStandaloneAgent = useUiStore((state) => state.requestStandaloneAgent);
 	const [restoringSessionId, setRestoringSessionId] = useState<
 		string | undefined
 	>();
@@ -99,7 +99,7 @@ export function StandaloneArchiveView() {
 				}
 				actions={
 					<Button size="sm"
-						onClick={() => requestNewTask(STANDALONE_WORKSPACE_ID)}
+						onClick={() => requestStandaloneAgent()}
 						type="button"
 						variant="primary"
 					>

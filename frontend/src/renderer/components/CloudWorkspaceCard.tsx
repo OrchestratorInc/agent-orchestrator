@@ -125,6 +125,7 @@ export function CloudWorkspaceCard({
 	onCreated,
 	onKindChange,
 	onBusyChange,
+	offerAgent = false,
 }: {
 	dialog?: boolean;
 	onAuthRequired: () => void;
@@ -133,6 +134,8 @@ export function CloudWorkspaceCard({
 	onCreated: (projectId: string) => void;
 	/** Switches the card back to a single project. */
 	onKindChange?: (kind: CloudCreateKind) => void;
+	/** The kind tabs also offer a standalone agent. */
+	offerAgent?: boolean;
 	/** Whether a create (uploads included) is running; a dialog stays open meanwhile. */
 	onBusyChange?: (busy: boolean) => void;
 }) {
@@ -365,7 +368,7 @@ export function CloudWorkspaceCard({
 			) : null}
 
 			<div className={cn(onboardingPanelBodyClass, "pt-4")}>
-				{onKindChange ? <CloudCreateKindTabs value="workspace" onChange={onKindChange} disabled={isCreating} /> : null}
+				{onKindChange ? <CloudCreateKindTabs value="workspace" onChange={onKindChange} disabled={isCreating} offerAgent={offerAgent} /> : null}
 				<div className="flex flex-col gap-2 text-sm">
 					<Label htmlFor="cloudWorkspaceName" className={onboardingFormLabelClass}>
 						{t("cloudWorkspace.name", { defaultValue: "Workspace name" })}

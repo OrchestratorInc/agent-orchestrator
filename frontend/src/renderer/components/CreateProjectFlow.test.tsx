@@ -108,6 +108,8 @@ const cloudMocks = vi.hoisted(() => ({
 	coderDefault: false,
 	// Overrides the org's providers outright (null = derive from coderAvailable).
 	providers: null as string[] | null,
+	// Features the org's offering lists (standalone_agents starts Cloud standalone agents).
+	features: [] as string[],
 	// Coder templates the picker lists (empty = deployment offers none / unreachable).
 	coderTemplates: [] as { id: string; name: string; displayName?: string; description?: string; parameters?: string[] }[],
 	orgCoderConfig: null as { baseUrl: string } | null,
@@ -136,6 +138,7 @@ vi.mock("../hooks/useCloudOffering", () => ({
 			defaultProvider,
 			hasCoder: providers.includes("coder"),
 			offersProviderChoice: providers.length > 1,
+			features: cloudMocks.features,
 			ready: true,
 			loaded: true,
 			isLoading: false,
@@ -426,6 +429,7 @@ beforeEach(() => {
 	cloudMocks.coderAvailable = false;
 	cloudMocks.coderDefault = false;
 	cloudMocks.providers = null;
+	cloudMocks.features = [];
 	cloudMocks.coderTemplates = [];
 	cloudMocks.orgCoderConfig = null;
 	cloudMocks.sessionStatus = "unauthenticated";
@@ -3372,6 +3376,40 @@ describe("CreateProjectFlow project import validation", () => {
 		expect(cloudMocks.createGitHubProject).not.toHaveBeenCalled();
 		await waitFor(() => expect(openProject).toHaveBeenCalledWith("cp-standalone"));
 		expect(useSidebarOrderStore.getState().projectOrder).toEqual(["cp-standalone", "existing-b", "existing-a"]);
+	});
+
+	it("offers a Cloud standalone agent as a choice beside project and workspace, where the offering starts them", async () => {
+		cloudMocks.cloudEnabled = true;
+		cloudMocks.sessionStatus = "authenticated";
+		cloudMocks.features = ["standalone_agents"];
+		const onCreateStandaloneAgent = vi.fn();
+		const onCreateCloudStandaloneAgent = vi.fn();
+		const user = userEvent.setup();
+		render(
+			<CreateProjectFlow embedded mode="choose" {...noop} onCreateStandaloneAgent={onCreateStandaloneAgent} onCreateCloudStandaloneAgent={onCreateCloudStandaloneAgent} />,
+			{ wrapper: CloudTestProviders },
+		);
+		await user.click(screen.getByRole("button", { name: "Cloud" }));
+		await user.click(await screen.findByRole("tab", { name: "Standalone agent" }));
+		expect(screen.getByRole("heading", { name: "Start a standalone agent" })).toBeInTheDocument();
+		expect(onCreateCloudStandaloneAgent).not.toHaveBeenCalled();
+		await user.click(screen.getByRole("button", { name: "Continue" }));
+		expect(onCreateCloudStandaloneAgent).toHaveBeenCalledOnce();
+		expect(onCreateStandaloneAgent).not.toHaveBeenCalled();
+		expect(cloudMocks.createStandaloneProject).not.toHaveBeenCalled();
+	});
+
+	it("does not offer a Cloud standalone agent when the offering lacks them", async () => {
+		cloudMocks.cloudEnabled = true;
+		cloudMocks.sessionStatus = "authenticated";
+		const user = userEvent.setup();
+		render(
+			<CreateProjectFlow embedded mode="choose" {...noop} onCreateCloudStandaloneAgent={vi.fn()} />,
+			{ wrapper: CloudTestProviders },
+		);
+		await user.click(screen.getByRole("button", { name: "Cloud" }));
+		expect(await screen.findByRole("tab", { name: "Workspace" })).toBeInTheDocument();
+		expect(screen.queryByRole("tab", { name: "Standalone agent" })).not.toBeInTheDocument();
 	});
 
 	it("does not offer additional coder session repositories in the Coder dev-kit rows", async () => {

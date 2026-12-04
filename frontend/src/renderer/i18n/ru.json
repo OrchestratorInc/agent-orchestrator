@@ -6847,5 +6847,13 @@
 	"quickDetails.filesChanged_many": "{{count}} файлов",
 	"quickDetails.filesChanged_other": "{{count}} файлов",
 	"quickDetails.viewAll": "Показать всё",
-	"quickDetails.actions": "Действия сессии"
+	"quickDetails.actions": "Действия сессии",
+	"standalone.placement.question": "Где запустить этого агента?",
+	"standalone.placement.localDesc": "Здесь, в вашем блокноте",
+	"standalone.placement.cloudDesc": "Размещённая песочница, репозиторий не нужен",
+	"newTask.cloudStandaloneSignedOut": "Войдите в AO Cloud, чтобы запустить отдельного облачного агента.",
+	"newTask.cloudStandaloneUnavailable": "AO Cloud пока не предлагает отдельных агентов для вашей организации.",
+	"createProject.cloudKindAgent": "Отдельный агент",
+	"createProject.cloudStandaloneAgentHint": "Один агент в размещённой песочнице, без проекта и репозитория. Затем вы выберете агента и модель и напишете первый запрос.",
+	"createProject.cloudStandaloneAgentStart": "Продолжить"
 }

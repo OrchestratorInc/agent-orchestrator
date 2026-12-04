@@ -17,12 +17,14 @@ vi.mock("../stores/ui-store", () => ({
 vi.mock("../lib/onboarding-telemetry", () => ({ useOnboardingStep: () => mocks.completeWelcome }));
 vi.mock("./WelcomePanel", () => ({ WelcomePanel: ({ children }: { children: ReactNode }) => <>{children}</> }));
 vi.mock("./CreateProjectFlow", () => ({
-	CreateProjectFlow: ({ onInitializeProject, onCreateStandaloneAgent }: {
+	CreateProjectFlow: ({ onInitializeProject, onCreateStandaloneAgent, onCreateCloudStandaloneAgent }: {
 		onInitializeProject: (path: string) => Promise<void>;
 		onCreateStandaloneAgent: () => void;
+		onCreateCloudStandaloneAgent: () => void;
 	}) => <>
 		<button onClick={() => { void onInitializeProject("/tmp/project").catch(() => undefined); }}>Initialize project</button>
 		<button onClick={onCreateStandaloneAgent}>Standalone agent</button>
+		<button onClick={onCreateCloudStandaloneAgent}>Cloud standalone agent</button>
 	</>,
 }));
 
@@ -53,5 +55,12 @@ describe("BoardWelcome onboarding completion", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Standalone agent" }));
 		expect(mocks.completeWelcome).toHaveBeenCalledOnce();
 		expect(mocks.requestNewTask).toHaveBeenCalledWith("__standalone__");
+	});
+
+	it("completes welcome when starting a Cloud standalone agent from the Cloud card", () => {
+		render(<BoardWelcome />);
+		fireEvent.click(screen.getByRole("button", { name: "Cloud standalone agent" }));
+		expect(mocks.completeWelcome).toHaveBeenCalledOnce();
+		expect(mocks.requestNewTask).toHaveBeenCalledWith("__cloud_standalone__");
 	});
 });

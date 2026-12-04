@@ -27,6 +27,8 @@ const h = vi.hoisted(() => ({
 	cloudSendSessionMessage: vi.fn(),
 	cloudGetSession: vi.fn(),
 	cloudOfferingLoaded: false,
+	cloudReady: true,
+	cloudFeatures: ["standalone_agents"] as string[],
 	cloudDefaultProvider: "",
 	cloudListUserAgentModels: vi.fn(),
 	cloudListProviderConnections: vi.fn(),
@@ -127,6 +129,7 @@ vi.mock("../hooks/useCloudCp", () => ({
 	useCloudCp: () => ({
 		baseUrl: h.cloudBaseUrl,
 		userId: h.cloudUserId,
+		ready: h.cloudReady,
 		client: {
 			createSession: h.cloudCreateSession, createStandaloneAgent: h.cloudCreateStandaloneAgent,
 			listUserAgentModels: h.cloudListUserAgentModels, listUserProviderConnections: h.cloudListProviderConnections,
@@ -136,7 +139,7 @@ vi.mock("../hooks/useCloudCp", () => ({
 }));
 
 vi.mock("../hooks/useCloudOffering", () => ({
-	useCloudOffering: () => ({ chatHarnesses: h.cloudChatHarnesses, loaded: h.cloudOfferingLoaded, defaultProvider: h.cloudDefaultProvider, maxAttachmentBytes: h.cloudMaxAttachmentBytes }),
+	useCloudOffering: () => ({ chatHarnesses: h.cloudChatHarnesses, loaded: h.cloudOfferingLoaded, features: h.cloudFeatures, defaultProvider: h.cloudDefaultProvider, maxAttachmentBytes: h.cloudMaxAttachmentBytes }),
 }));
 
 // A Cloud task's files upload to its session through the main process's binary channel.
@@ -281,6 +284,8 @@ afterEach(() => {
 	h.cloudSendSessionMessage.mockReset();
 	h.cloudGetSession.mockReset();
 	h.cloudOfferingLoaded = false;
+	h.cloudReady = true;
+	h.cloudFeatures = ["standalone_agents"];
 	h.cloudDefaultProvider = "";
 	window.localStorage.removeItem("ao.cloudPreparedSessions.v1");
 	h.cloudListUserAgentModels.mockReset();
@@ -4596,6 +4601,30 @@ describe("useTaskLaunch Cloud start on send", () => {
 		expect(outcome).not.toMatchObject({ name: "TaskCreateError" });
 		expect((outcome as { code?: string }).code).toBeUndefined();
 		expect((outcome as { status?: number }).status).toBeUndefined();
+	});
+
+	// Signed out, or on an organization whose offering lacks standalone agents,
+	// a Cloud standalone agent is refused before any request, saying why.
+	it.each([
+		["signed out of Cloud", () => { h.cloudReady = false; }, "Sign in to AO Cloud to start a Cloud standalone agent.", "CLOUD_SIGNED_OUT"],
+		["the offering lacks standalone agents", () => { h.cloudOfferingLoaded = true; h.cloudFeatures = []; }, "AO Cloud doesn't offer standalone agents for your organization yet.", "STANDALONE_AGENTS_UNAVAILABLE"],
+	])("refuses a Cloud standalone agent when %s", async (_case, arrange, message, code) => {
+		arrange();
+		const queryClient = freestyleFixture();
+		let standalone!: ReturnType<typeof useTaskLaunch>;
+		function StandaloneLauncher() {
+			standalone = useTaskLaunch({ projectId: CLOUD_STANDALONE_WORKSPACE_ID });
+			return <p>{standalone.canSubmit ? "ready" : "loading"}</p>;
+		}
+		render(<Wrap queryClient={queryClient}><StandaloneLauncher /></Wrap>);
+		await screen.findByText("ready");
+		let failure: unknown;
+		await act(async () => {
+			failure = await standalone.launch("Do the work", { clientRequestId: "req-refused" }).catch((error: unknown) => error);
+		});
+		expect(failure).toMatchObject({ message, code });
+		expect(h.cloudCreateStandaloneAgent).not.toHaveBeenCalled();
+		expect(h.cloudCreateSession).not.toHaveBeenCalled();
 	});
 
 	// A Cloud session of its own starts with files as a project's task does:

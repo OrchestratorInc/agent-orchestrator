@@ -61,7 +61,8 @@ export function NewTaskNavigator() {
 		// that runs out lets the request go as it is: the new chat page still
 		// moves off an agent once it knows one.
 		const localProject = !hostId && Boolean(queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKey)?.some((workspace) => workspace.id === projectId));
-		if (!hostId && projectId !== STANDALONE_WORKSPACE_ID && !cloudProject && !localProject && classifying) {
+		// Neither scratchpad (local, or Cloud's standalone agents) is a project to place.
+		if (!hostId && projectId !== STANDALONE_WORKSPACE_ID && projectId !== CLOUD_STANDALONE_WORKSPACE_ID && !cloudProject && !localProject && classifying) {
 			const nonce = newTaskRequest.nonce;
 			if (waiting.current?.nonce !== nonce) {
 				clearTimeout(waiting.current?.timer);

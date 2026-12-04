@@ -577,6 +577,7 @@ beforeEach(() => {
 		prView: false,
 		isCommandPaletteOpen: false,
 		newTaskRequest: null,
+		standaloneAgentRequest: null,
 		settingsModal: null,
 		provisioningProjectIds: new Set(),
 		restartingProjectIds: new Set(),
@@ -1259,13 +1260,14 @@ describe("Sidebar", () => {
 				},
 			],
 		});
-		const before = useUiStore.getState().newTaskRequest?.nonce ?? 0;
+		const before = useUiStore.getState().standaloneAgentRequest?.nonce ?? 0;
 
 		expect(screen.queryByLabelText("Project actions for Scratchpad")).not.toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Open a new agent" }));
 
-		const request = useUiStore.getState().newTaskRequest;
-		expect(request?.projectId).toBe(STANDALONE_WORKSPACE_ID);
+		// The standalone chooser (Local or Cloud) takes it from here.
+		const request = useUiStore.getState().standaloneAgentRequest;
+		expect(request?.hostId).toBeUndefined();
 		expect(request?.nonce ?? 0).toBeGreaterThan(before);
 	});
 
@@ -1282,7 +1284,7 @@ describe("Sidebar", () => {
 		expect(within(row).queryByLabelText("Project actions for Scratchpad · Host A")).not.toBeInTheDocument();
 		await user.click(within(row).getByRole("button", { name: "Open a new agent" }));
 
-		expect(useUiStore.getState().newTaskRequest).toMatchObject({ projectId: STANDALONE_WORKSPACE_ID, hostId: "box-a" });
+		expect(useUiStore.getState().standaloneAgentRequest).toMatchObject({ hostId: "box-a" });
 	});
 
 	it("lists ad hoc agents in their own Scratchpad section, not under a project row", () => {
@@ -1540,7 +1542,8 @@ describe("Sidebar", () => {
 		expect(within(section).queryByText("Refused start")).toBeNull();
 		expect(document.querySelector('li[data-project-id="agent-refused"]')).toBeNull();
 		await user.click(within(section).getByRole("button", { name: "Open a new agent" }));
-		expect(useUiStore.getState().newTaskRequest?.projectId).toBe(STANDALONE_WORKSPACE_ID);
+		// The standalone chooser (Local or Cloud) takes it from here.
+		expect(useUiStore.getState().standaloneAgentRequest).toMatchObject({ hostId: undefined });
 	});
 
 	it("collapses the Scratchpad section from its header", async () => {

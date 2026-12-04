@@ -396,6 +396,22 @@ vi.mock("../components/NewTaskNavigator", async () => {
 	};
 });
 
+// The standalone agent chooser reads the Cloud offering (a query this harness has
+// no provider for); here it starts a local standalone agent as signed-out Cloud does.
+vi.mock("../components/StandaloneAgentPlacement", async () => {
+	const { useEffect } = await vi.importActual<typeof import("react")>("react");
+	const { useUiStore: useStore } = await vi.importActual<typeof import("../stores/ui-store")>("../stores/ui-store");
+	return {
+		StandaloneAgentPlacement: () => {
+			const request = useStore((state) => state.standaloneAgentRequest);
+			useEffect(() => {
+				if (request) useStore.getState().requestNewTask("__standalone__", request.hostId);
+			}, [request]);
+			return null;
+		},
+	};
+});
+
 vi.mock("../components/GlobalToast", async () => {
 	const { useUiStore: useStore } = await vi.importActual<typeof import("../stores/ui-store")>("../stores/ui-store");
 	return {

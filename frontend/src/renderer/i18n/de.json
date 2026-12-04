@@ -6460,5 +6460,13 @@
 	"quickDetails.filesChanged_one": "{{count}} Datei",
 	"quickDetails.filesChanged_other": "{{count}} Dateien",
 	"quickDetails.viewAll": "Alle anzeigen",
-	"quickDetails.actions": "Sitzungsaktionen"
+	"quickDetails.actions": "Sitzungsaktionen",
+	"standalone.placement.question": "Wo soll dieser Agent laufen?",
+	"standalone.placement.localDesc": "Läuft hier, in deinem Notizblock",
+	"standalone.placement.cloudDesc": "Eine gehostete Sandbox, kein Repository nötig",
+	"newTask.cloudStandaloneSignedOut": "Melde dich bei AO Cloud an, um einen eigenständigen Cloud-Agenten zu starten.",
+	"newTask.cloudStandaloneUnavailable": "AO Cloud bietet für deine Organisation noch keine eigenständigen Agenten an.",
+	"createProject.cloudKindAgent": "Eigenständiger Agent",
+	"createProject.cloudStandaloneAgentHint": "Ein Agent in einer gehosteten Sandbox, ohne Projekt oder Repository. Als Nächstes wählst du Agent und Modell und schreibst den ersten Prompt.",
+	"createProject.cloudStandaloneAgentStart": "Weiter"
 }

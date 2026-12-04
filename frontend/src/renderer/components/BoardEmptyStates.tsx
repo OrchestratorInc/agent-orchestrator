@@ -5,7 +5,7 @@ import { useShell } from "../lib/shell-context";
 import { CreateProjectFlow } from "./CreateProjectFlow";
 import { WelcomePanel } from "./WelcomePanel";
 import { useUiStore } from "../stores/ui-store";
-import { STANDALONE_WORKSPACE_ID } from "../types/workspace";
+import { CLOUD_STANDALONE_WORKSPACE_ID, STANDALONE_WORKSPACE_ID } from "../types/workspace";
 
 // Board empty states: first-launch welcome (`BoardWelcome`) and project board
 // with no worker sessions yet (`ProjectBoardEmpty`).
@@ -35,6 +35,10 @@ export function BoardWelcome() {
 						onCreateStandaloneAgent={() => {
 							completeWelcome();
 							requestNewTask(STANDALONE_WORKSPACE_ID);
+						}}
+						onCreateCloudStandaloneAgent={() => {
+							completeWelcome();
+							requestNewTask(CLOUD_STANDALONE_WORKSPACE_ID);
 						}}
 					/>
 				</div>

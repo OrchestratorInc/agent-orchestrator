@@ -93,6 +93,7 @@ import {
 	findProjectOrchestrator,
 	isOrchestratorSession,
 	openPRs,
+	CLOUD_STANDALONE_WORKSPACE_ID,
 	STANDALONE_WORKSPACE_ID,
 	workerSessions,
 	type WorkspaceSession,
@@ -1583,6 +1584,7 @@ export const CommandPalette = memo(function CommandPalette() {
 					onCloneProject={cloneProject}
 					onCreateProject={createProject}
 					onCreateStandaloneAgent={() => useUiStore.getState().requestNewTask(STANDALONE_WORKSPACE_ID)}
+					onCreateCloudStandaloneAgent={() => useUiStore.getState().requestNewTask(CLOUD_STANDALONE_WORKSPACE_ID)}
 					onInitializeProject={initializeProjectRepository}
 					onOpenExistingProject={openExistingProject}
 					existingProjectPaths={workspaces.map((workspace) => workspace.path)}

@@ -56,7 +56,7 @@ import { cloudProjectsQueryKey } from "../hooks/useWorkspaceQuery";
 import { apiClient, apiErrorCode, apiErrorMessage } from "../lib/api-client";
 import { aoBridge } from "../lib/bridge";
 import { CloudCpError } from "../lib/cloud-cp";
-import { CODER_PROVIDER } from "../lib/cloud-offering";
+import { CODER_PROVIDER, STANDALONE_AGENTS_FEATURE } from "../lib/cloud-offering";
 import { useCloudSession } from "../lib/cloud-session";
 import { useUiStore } from "../stores/ui-store";
 import { useShellMaybe } from "../lib/shell-context";
@@ -160,6 +160,7 @@ export function CreateProjectFlow({
 	onCreateProject,
 	onInitializeProject,
 	onCreateStandaloneAgent,
+	onCreateCloudStandaloneAgent,
 	firstRunClone = false,
 	onFirstRunDismiss,
 	onFirstRunProgress,
@@ -190,6 +191,9 @@ export function CreateProjectFlow({
 	onCreateProject: (input: CreateProjectInput) => Promise<void>;
 	onInitializeProject: (path: string) => Promise<void>;
 	onCreateStandaloneAgent?: () => void;
+	// Starts a Cloud standalone agent (no project, no repo); offered from the
+	// Cloud card where the organization's offering starts them.
+	onCreateCloudStandaloneAgent?: () => void;
 	firstRunClone?: boolean;
 	onFirstRunDismiss?: (action: Exclude<FirstRunPromptAction, "clone">) => void;
 	onFirstRunProgress?: () => void;
@@ -835,7 +839,7 @@ export function CreateProjectFlow({
 				<div className="flex w-full flex-col items-center gap-3">
 					{!hostId && cloudEnabled && offering === "cloud" ? (
 						cloudAvailable ? (
-							<CloudCreateCard onAuthRequired={cloudSignIn} onBack={() => setOffering("local")} onCreated={onCloudProjectCreated} />
+							<CloudCreateCard onAuthRequired={cloudSignIn} onBack={() => setOffering("local")} onCreated={onCloudProjectCreated} onCreateStandaloneAgent={onCreateCloudStandaloneAgent} />
 						) : (
 							<CloudSignInPanel disabled={isBusy} onBack={() => setOffering("local")} onSignIn={cloudSignIn} />
 						)
@@ -870,6 +874,7 @@ export function CreateProjectFlow({
 						onCloudBack={() => setOffering("local")}
 						onSignIn={cloudSignIn}
 						onCreateStandaloneAgent={onCreateStandaloneAgent}
+						onCreateCloudStandaloneAgent={onCreateCloudStandaloneAgent}
 						open={modePickerOpen && !settingsOpen}
 						onOpenChange={(open) => {
 							// Escape or an outside click while a cloud create runs: the
@@ -1277,6 +1282,7 @@ function CreateProjectSourceDialog({
 	onSignIn,
 	onOpenChange,
 	onCreateStandaloneAgent,
+	onCreateCloudStandaloneAgent,
 	onSelect,
 	onSelectHost,
 	open,
@@ -1301,6 +1307,7 @@ function CreateProjectSourceDialog({
 	onCloudBack: () => void;
 	onOpenChange: (open: boolean) => void;
 	onCreateStandaloneAgent?: () => void;
+	onCreateCloudStandaloneAgent?: () => void;
 	onSelect: (source: ProjectSource) => void;
 	onSelectHost?: (hostId?: string) => void;
 	open: boolean;
@@ -1323,7 +1330,7 @@ function CreateProjectSourceDialog({
 					<div className="flex w-full flex-col items-center gap-3">
 						{!hostId && cloudEnabled && offering === "cloud" ? (
 							cloudAvailable ? (
-								<CloudCreateCard dialog onAuthRequired={onSignIn} onBack={onCloudBack} onClose={() => onOpenChange(false)} onCreated={onCloudCreated} onBusyChange={onCloudBusyChange} />
+								<CloudCreateCard dialog onAuthRequired={onSignIn} onBack={onCloudBack} onClose={() => onOpenChange(false)} onCreated={onCloudCreated} onBusyChange={onCloudBusyChange} onCreateStandaloneAgent={onCreateCloudStandaloneAgent} />
 							) : (
 								<CloudSignInPanel dialog disabled={disabled} onBack={onCloudBack} onSignIn={onSignIn} />
 							)
@@ -1383,11 +1390,77 @@ function CloudCreateCard(props: {
 	onClose?: () => void;
 	onCreated: (projectId: string) => void;
 	onBusyChange?: (busy: boolean) => void;
+	/** Starts a Cloud standalone agent instead of a project. */
+	onCreateStandaloneAgent?: () => void;
 }) {
 	const [kind, setKind] = useState<CloudCreateKind>("project");
+	const { onCreateStandaloneAgent, ...cardProps } = props;
+	const offering = useCloudOffering();
+	// A standalone agent is a third choice beside a project and a workspace,
+	// where the organization's offering starts them.
+	const offerAgent = Boolean(onCreateStandaloneAgent) && offering.features.includes(STANDALONE_AGENTS_FEATURE);
+	if (kind === "agent" && offerAgent && onCreateStandaloneAgent) {
+		return <CloudStandaloneAgentCard {...cardProps} onKindChange={setKind} onStart={onCreateStandaloneAgent} />;
+	}
 	return kind === "workspace"
-		? <CloudWorkspaceCard {...props} onKindChange={setKind} />
-		: <CloudProjectCard {...props} onKindChange={setKind} />;
+		? <CloudWorkspaceCard {...cardProps} onKindChange={setKind} offerAgent={offerAgent} />
+		: <CloudProjectCard {...cardProps} onKindChange={setKind} offerAgent={offerAgent} />;
+}
+
+/**
+ * The Cloud card's standalone agent choice: one agent in a hosted sandbox,
+ * with no project or repository. Continuing closes the flow and opens the new
+ * chat composer on Cloud, where the agent, model and first prompt are chosen.
+ */
+function CloudStandaloneAgentCard({
+	dialog = false,
+	onBack,
+	onClose,
+	onKindChange,
+	onStart,
+}: {
+	dialog?: boolean;
+	onBack: () => void;
+	onClose?: () => void;
+	onKindChange: (kind: CloudCreateKind) => void;
+	onStart: () => void;
+}) {
+	const { t } = useTranslation();
+	const title = t("home.newStandaloneAgent");
+	return (
+		<div className={onboardingPanelClass}>
+			{dialog ? (
+				<>
+					<Dialog.Title className={cn(onboardingPanelTitleClass, onClose && "pr-12")}>{title}</Dialog.Title>
+					<Dialog.Description className="sr-only">{t("createProject.cloudStandaloneAgentHint")}</Dialog.Description>
+				</>
+			) : (
+				<h2 className={onboardingPanelTitleClass}>{title}</h2>
+			)}
+			{dialog && onClose ? (
+				<CloseButton className="absolute right-3 top-3 z-10" aria-label={t("createProject.closeDialog")} onClick={onClose} />
+			) : null}
+			<div className={cn(onboardingPanelBodyClass, "pt-4")}>
+				<CloudCreateKindTabs value="agent" onChange={onKindChange} offerAgent />
+				<p className={onboardingFieldHintClass}>{t("createProject.cloudStandaloneAgentHint")}</p>
+				<div className={onboardingFooterActionsClass}>
+					<Button type="button" variant="secondary" onClick={onBack}>
+						{t("createProject.back", { defaultValue: "Back" })}
+					</Button>
+					<Button
+						type="button"
+						variant="primary"
+						onClick={() => {
+							onClose?.();
+							onStart();
+						}}
+					>
+						{t("createProject.cloudStandaloneAgentStart")}
+					</Button>
+				</div>
+			</div>
+		</div>
+	);
 }
 
 function CloudProjectCard({
@@ -1398,6 +1471,7 @@ function CloudProjectCard({
 	onCreated,
 	onKindChange,
 	onBusyChange,
+	offerAgent = false,
 }: {
 	dialog?: boolean;
 	onAuthRequired: () => void;
@@ -1407,6 +1481,8 @@ function CloudProjectCard({
 	/** Switches the card to a cloud workspace. */
 	onKindChange?: (kind: CloudCreateKind) => void;
 	onBusyChange?: (busy: boolean) => void;
+	/** The kind tabs also offer a standalone agent. */
+	offerAgent?: boolean;
 }) {
 	const { t } = useTranslation();
 	const { client } = useCloudCp();
@@ -1586,7 +1662,7 @@ function CloudProjectCard({
 			) : null}
 
 			<div className={cn(onboardingPanelBodyClass, "pt-4")}>
-				{onKindChange ? <CloudCreateKindTabs value="project" onChange={onKindChange} disabled={isCreating} /> : null}
+				{onKindChange ? <CloudCreateKindTabs value="project" onChange={onKindChange} disabled={isCreating} offerAgent={offerAgent} /> : null}
 				{standalone ? (
 					<div className="flex flex-col gap-2 text-sm">
 						<Label htmlFor="cloudStandaloneName" className={onboardingFormLabelClass}>

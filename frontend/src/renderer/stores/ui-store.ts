@@ -383,6 +383,10 @@ export type UiState = {
 	// the always-mounted NewTaskNavigator consumes it by opening the new chat
 	// page. Selection still lives in the URL — this is a one-shot action.
 	newTaskRequest: { projectId: string; hostId?: string; report?: boolean; nonce: number } | null;
+	// Transient "start a standalone agent" signal. The always-mounted
+	// StandaloneAgentPlacement consumes it: it asks Local or Cloud when this
+	// machine's Cloud workspace starts standalone agents, else starts a local one.
+	standaloneAgentRequest: { hostId?: string; nonce: number } | null;
 	// Bumped after writing the new chat draft from outside the page, so an open
 	// composer reloads it.
 	newChatDraftRevision: number;
@@ -521,6 +525,7 @@ export type UiState = {
 	dismissGlobalToast: (nonce: number) => void;
 	clearGlobalToast: () => void;
 	requestNewTask: (projectId: string, hostId?: string, options?: { report?: boolean }) => void;
+	requestStandaloneAgent: (hostId?: string) => void;
 	openArchive: (request: Omit<ArchiveModalRequest, "nonce">) => void;
 	closeArchive: () => void;
 	requestWorkspaceFileOpen: (sessionId: string, path: string, hostId?: string, source?: "artifact", line?: number) => void;
@@ -769,6 +774,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	globalToast: null,
 	globalToastSequence: 0,
 	newTaskRequest: null,
+	standaloneAgentRequest: null,
 	archiveModal: null,
 	newChatDraftRevision: 0,
 	workspaceFileOpenRequest: null,
@@ -1457,6 +1463,8 @@ export const useUiStore = create<UiState>((set, get) => ({
 		}
 		set((state) => ({ newTaskRequest: { projectId, hostId, report: options?.report, nonce: (state.newTaskRequest?.nonce ?? 0) + 1 } }));
 	},
+	requestStandaloneAgent: (hostId) =>
+		set((state) => ({ standaloneAgentRequest: { hostId, nonce: (state.standaloneAgentRequest?.nonce ?? 0) + 1 } })),
 	openArchive: (request) =>
 		set(() => {
 			archiveModalNonce += 1;

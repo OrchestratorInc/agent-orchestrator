@@ -6440,5 +6440,13 @@
 	"quickDetails.filesChanged_one": "{{count}} file",
 	"quickDetails.filesChanged_other": "{{count}} files",
 	"quickDetails.viewAll": "View all",
-	"quickDetails.actions": "Session actions"
+	"quickDetails.actions": "Session actions",
+	"standalone.placement.question": "Where should this agent run?",
+	"standalone.placement.localDesc": "Runs here, in your Scratchpad",
+	"standalone.placement.cloudDesc": "A hosted sandbox, no repo needed",
+	"newTask.cloudStandaloneSignedOut": "Sign in to AO Cloud to start a Cloud standalone agent.",
+	"newTask.cloudStandaloneUnavailable": "AO Cloud doesn't offer standalone agents for your organization yet.",
+	"createProject.cloudKindAgent": "Standalone agent",
+	"createProject.cloudStandaloneAgentHint": "One agent in a hosted sandbox, with no project or repo. Next you pick its agent and model and write its first prompt.",
+	"createProject.cloudStandaloneAgentStart": "Continue"
 }
