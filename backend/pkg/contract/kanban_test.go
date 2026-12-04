@@ -865,6 +865,39 @@ func TestDeriveKanbanPresentationSinglePR(t *testing.T) {
 			want:       contract.DisplayMergeConflicts,
 		},
 		{
+			name:    "a conflict the agent was told about moments ago stays validating",
+			session: contract.KanbanSessionFacts{AutoInjectCI: true},
+			pr: contract.KanbanPRFacts{
+				URL: "pr/1", CI: contract.CIPassing, Mergeability: contract.MergeConflicting,
+				ConflictNudgedAt: time.Unix(3600-5*60, 0),
+			},
+			wantColumn: contract.KanbanValidating,
+			want:       contract.DisplayMergeConflicts,
+		},
+		{
+			name:    "a conflict the agent was told about a while ago and left needs attention",
+			session: contract.KanbanSessionFacts{AutoInjectCI: true},
+			pr: contract.KanbanPRFacts{
+				URL: "pr/1", CI: contract.CIPassing, Mergeability: contract.MergeConflicting,
+				ConflictNudgedAt: time.Unix(3600-20*60, 0),
+			},
+			wantColumn: contract.KanbanNeedsAttention,
+			want:       contract.DisplayMergeConflicts,
+		},
+		{
+			name: "an agent working on a conflict it was told about long ago is working",
+			session: contract.KanbanSessionFacts{
+				SessionFacts: contract.SessionFacts{Activity: contract.ActivityActive},
+				AutoInjectCI: true,
+			},
+			pr: contract.KanbanPRFacts{
+				URL: "pr/1", CI: contract.CIPassing, Mergeability: contract.MergeConflicting,
+				ConflictNudgedAt: time.Unix(3600-60*60, 0),
+			},
+			wantColumn: contract.KanbanBuilding,
+			want:       contract.DisplayWorking,
+		},
+		{
 			name: "an approved pr with green ci is ready to merge and approved",
 			pr: contract.KanbanPRFacts{
 				URL: "pr/1", CI: contract.CIPassing, Review: contract.ReviewApproved,

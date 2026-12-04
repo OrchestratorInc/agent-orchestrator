@@ -29,6 +29,9 @@ type reactionState struct {
 	mu       sync.Mutex
 	seen     map[string]string
 	attempts map[string]int
+	// sentAt is when each key's nudge was last sent, so the board can tell a
+	// conflict the agent was told about a while ago from a fresh one.
+	sentAt map[string]time.Time
 	// loaded tracks PR URLs whose persisted dedup payload has been merged into
 	// seen/attempts during this process. Lazy: we only pay the DB read on the
 	// first reaction touching each PR after startup.
@@ -52,7 +55,7 @@ type reactionState struct {
 }
 
 func newReactionState() reactionState {
-	return reactionState{seen: map[string]string{}, attempts: map[string]int{}, loaded: map[string]bool{}, pendingRearm: map[string]bool{}, sending: map[string]*sync.Mutex{}, resolvedThreads: map[string]map[string]bool{}}
+	return reactionState{seen: map[string]string{}, attempts: map[string]int{}, sentAt: map[string]time.Time{}, loaded: map[string]bool{}, pendingRearm: map[string]bool{}, sending: map[string]*sync.Mutex{}, resolvedThreads: map[string]map[string]bool{}}
 }
 
 // lockKey takes key's send lock and returns its unlock.
@@ -71,10 +74,7 @@ func (r *reactionState) lockKey(key string) func() {
 // reactionPayload is the JSON document persisted in pr.last_nudge_signature.
 // Keeping the schema explicit (and stable) lets the daemon restart and resume
 // the existing dedup state without re-nudging an agent.
-type reactionPayload struct {
-	Seen     map[string]string `json:"seen,omitempty"`
-	Attempts map[string]int    `json:"attempts,omitempty"`
-}
+type reactionPayload = domain.NudgeLog
 
 // pendingNudge is one actionable PR nudge queued by ApplyPRObservation. Queuing
 // each condition's nudge (instead of sending inline and returning) keeps the
@@ -328,11 +328,7 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 		case err != nil:
 			blockedCheckErr = err
 		case !skip:
-			msg := "There are merge conflicts on " + ident + ". Rebase onto the base branch and resolve them."
-			if o.URL != "" {
-				msg += "\nPR: " + domain.SanitizeControlChars(o.URL)
-			}
-			nudges = append(nudges, pendingNudge{key: mergeConflictKey(o.URL), sig: mergeConflictSignature(o.Mergeability, pr.HeadSHA), msg: msg, maxAttempts: 0, urgent: true})
+			nudges = append(nudges, pendingNudge{key: mergeConflictKey(o.URL), sig: mergeConflictSignature(o.Mergeability, pr.HeadSHA), msg: mergeConflictMessage(ident, o.URL), maxAttempts: 0, urgent: true})
 		}
 	}
 	// The definitively-cleared re-arm (#4528) runs above the dead-session gate,
@@ -483,21 +479,26 @@ func commentNudgeKey(prURL string, comment ports.PRCommentObservation) string {
 }
 
 // mergeConflictKey is the reaction-dedup key for a PR's merge-conflict nudge.
-// The send path and the re-arm path share it so the two cannot drift.
-func mergeConflictKey(prURL string) string { return "merge-conflict:" + prURL }
+// The send path, the re-arm path and the board's reading of the record share
+// it (domain.MergeConflictNudgeKey) so they cannot drift.
+func mergeConflictKey(prURL string) string { return domain.MergeConflictNudgeKey(prURL) }
 
-// mergeConflictSignature is what the merge-conflict nudge dedups on: the
-// conflict on the PR's current head. A conflict on a head the agent was never
-// told about is nudged even if the PR was never seen mergeable in between,
-// which re-arming alone needs: in a repository that requires a review, a clean
-// PR waiting on approval reads blocked, so a rebased PR the base then moved
-// under again stayed conflicting with its agent idle. An unchanged conflict on
-// the same head still nudges once. With no known head it is the state alone.
-func mergeConflictSignature(state domain.Mergeability, headSHA string) string {
-	if headSHA == "" {
-		return string(state)
+// mergeConflictMessage asks the agent to rebase the PR named ident.
+func mergeConflictMessage(ident, prURL string) string {
+	msg := "There are merge conflicts on " + ident + ". Rebase onto the base branch and resolve them."
+	if prURL != "" {
+		msg += "\nPR: " + domain.SanitizeControlChars(prURL)
 	}
-	return string(state) + ":" + headSHA
+	return msg
+}
+
+// mergeConflictSignature is the conflict on the PR's current head: a conflict
+// on a head the agent was never told about is nudged even if the PR was never
+// seen mergeable in between, which re-arming alone needs. In a repository that
+// requires a review, a clean PR waiting on approval reads blocked, so a rebased
+// PR the base then moved under again stayed conflicting with its agent idle.
+func mergeConflictSignature(state domain.Mergeability, headSHA string) string {
+	return domain.MergeConflictNudgeSignature(state, headSHA)
 }
 
 // mergeabilityClearsConflict reports whether an observation positively
@@ -555,6 +556,7 @@ func (m *Manager) rearmMergeConflict(ctx context.Context, prURL string) error {
 	}
 	delete(m.react.seen, key)
 	delete(m.react.attempts, key)
+	delete(m.react.sentAt, key)
 	if err := m.persistPRSignaturesLocked(ctx, prURL); err != nil {
 		// The in-memory delete deliberately stands: a conflict returning later
 		// in this process must still nudge. But disk still holds the stale
@@ -1231,6 +1233,7 @@ func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key,
 	defer m.react.mu.Unlock()
 	m.react.seen[key] = sig
 	m.react.attempts[key] = attempts + 1
+	m.react.sentAt[key] = m.clock().UTC()
 	if prURL != "" {
 		if err := m.persistPRSignaturesLocked(ctx, prURL); err != nil {
 			return sendOnceAccounted, err
@@ -1279,6 +1282,11 @@ func (m *Manager) loadPRSignaturesLocked(ctx context.Context, prURL string) erro
 			m.react.attempts[k] = v
 		}
 	}
+	for k, v := range p.SentAt {
+		if cur, ok := m.react.sentAt[k]; !ok || v.After(cur) {
+			m.react.sentAt[k] = v
+		}
+	}
 	return nil
 }
 
@@ -1287,7 +1295,7 @@ func (m *Manager) loadPRSignaturesLocked(ctx context.Context, prURL string) erro
 // hold m.react.mu. A failed persist surfaces upward so the in-memory mutation
 // (which the messenger already acted on) is not silently divergent from disk.
 func (m *Manager) persistPRSignaturesLocked(ctx context.Context, prURL string) error {
-	payload := reactionPayload{Seen: map[string]string{}, Attempts: map[string]int{}}
+	payload := reactionPayload{Seen: map[string]string{}, Attempts: map[string]int{}, SentAt: map[string]time.Time{}}
 	for k, v := range m.react.seen {
 		if reactionKeyTargetsPR(k, prURL) {
 			payload.Seen[k] = v
@@ -1296,6 +1304,11 @@ func (m *Manager) persistPRSignaturesLocked(ctx context.Context, prURL string) e
 	for k, v := range m.react.attempts {
 		if reactionKeyTargetsPR(k, prURL) {
 			payload.Attempts[k] = v
+		}
+	}
+	for k, v := range m.react.sentAt {
+		if reactionKeyTargetsPR(k, prURL) {
+			payload.SentAt[k] = v
 		}
 	}
 	raw, err := json.Marshal(payload)
