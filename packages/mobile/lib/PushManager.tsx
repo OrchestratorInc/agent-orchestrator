@@ -2,7 +2,6 @@
 // side of push notifications: register after pairing (+ refresh on foreground),
 // and route notification taps
 // (warm + cold start). See docs/adr/0001-mobile-push-notifications.md (D6, D7, D9).
-import { CryptoDigestAlgorithm, digestStringAsync } from "expo-crypto";
 import * as Device from "expo-device";
 import * as Notifications from "expo-notifications";
 import { useRootNavigationState, useRouter, type Href } from "expo-router";
@@ -226,7 +225,11 @@ export function PushManager(): null {
 		// Hashed off the navigation path: the tap opens at once.
 		void notificationOpenedProperties(
 			{ type: data.type, notificationId: data.notificationId, deliveredAt, nowMs: Date.now() },
-			(value) => digestStringAsync(CryptoDigestAlgorithm.SHA256, value),
+			// Loaded lazily, as in sentry.ts: the native module is only needed on a tap.
+			async (value) => {
+				const { CryptoDigestAlgorithm, digestStringAsync } = await import("expo-crypto");
+				return digestStringAsync(CryptoDigestAlgorithm.SHA256, value);
+			},
 		).then((joinKeys) => mobileTelemetry()?.capture(MOBILE_EVENTS.notificationOpened, { target, cold_start: coldStart, ...joinKeys }));
 		// Best-effort mark-read so unread counts stay consistent with the dashboard.
 		if (source?.config && source.connection === "open" && data.notificationId) {
