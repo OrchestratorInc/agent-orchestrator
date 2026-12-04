@@ -1,4 +1,5 @@
 import type { components } from "../../api/schema";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { apiClient, apiErrorMessage } from "./api-client";
 
 export type ReminderDTO = components["schemas"]["ReminderResponse"];
@@ -10,7 +11,7 @@ export async function fetchSessionReminders(sessionId: string): Promise<Reminder
 	const { data, error } = await apiClient.GET("/api/v1/reminders", {
 		params: { query: { sessionId } },
 	});
-	if (error) throw new Error(apiErrorMessage(error, "Could not load follow-ups"));
+	if (error) throw new AoError("REMINDERS_LOAD_FAILED", apiErrorMessage(error, "Could not load follow-ups"));
 	return data?.reminders ?? [];
 }
 
@@ -18,6 +19,6 @@ export async function cancelReminder(reminderId: string): Promise<ReminderDTO> {
 	const { data, error } = await apiClient.DELETE("/api/v1/reminders/{reminderId}", {
 		params: { path: { reminderId } },
 	});
-	if (error) throw new Error(apiErrorMessage(error, "Could not cancel the follow-up"));
+	if (error) throw new AoError("REMINDER_CANCEL_FAILED", apiErrorMessage(error, "Could not cancel the follow-up"));
 	return data.reminder;
 }
