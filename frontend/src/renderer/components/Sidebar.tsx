@@ -23,7 +23,9 @@ import { CSS } from "@dnd-kit/utilities";
 import {
 	Archive,
 	CalendarClock,
+	ChartGantt,
 	ChevronRight,
+	Columns2,
 	Copy,
 	GitFork,
 	LayoutGrid,
@@ -166,7 +168,7 @@ import { Input } from "./ui/input";
 import { useUiStore } from "../stores/ui-store";
 import { useLeaveShareSupported } from "../lib/leave-share";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
-import { useViewPreferencesStore } from "../stores/view-preferences-store";
+import { useViewPreferencesStore, type BoardView } from "../stores/view-preferences-store";
 import { nestInOrder } from "../lib/session-graph";
 import { useSessionImportStore } from "../stores/session-import-store";
 import { isSessionUnread, sessionReadKey, useSessionReadStore, useSessionUnread } from "../stores/session-read-store";
@@ -2077,12 +2079,33 @@ const ProjectItem = memo(function ProjectItem({
 			selection.goProject(workspace.id);
 		}
 	};
-	// The row's graph button opens the board on its Graph view.
-	const graphActive = useViewPreferencesStore((state) => state.boardView === "graph") && dashboardActive;
-	const openGraph = () => {
-		useViewPreferencesStore.getState().setBoardView("graph");
+	// The row's graph button opens the board on its Graph view, and the buttons
+	// either side of it the lanes and the Gantt.
+	const boardView = useViewPreferencesStore((state) => state.boardView);
+	const graphActive = boardView === "graph" && dashboardActive;
+	const openBoardView = (view: BoardView) => {
+		useViewPreferencesStore.getState().setBoardView(view);
 		selection.goProject(workspace.id);
 	};
+	const boardViewButton = (view: "lanes" | "gantt", Icon: typeof Columns2, label: string, tooltip: string) => (
+		<Tooltip>
+			<TooltipTrigger asChild>
+				<Button
+					size="icon-xs"
+					variant="quiet"
+					data-telemetry-id={`sidebar.project_${view}`}
+					aria-current={dashboardActive && boardView === view ? "page" : undefined}
+					aria-label={label}
+					className={cn(HOVER_ACTION_CLASS, dashboardActive && boardView === view && "text-foreground")}
+					onClick={() => openBoardView(view)}
+					type="button"
+				>
+					<Icon aria-hidden="true" />
+				</Button>
+			</TooltipTrigger>
+			<TooltipContent>{tooltip}</TooltipContent>
+		</Tooltip>
+	);
 
 	// Folder icon always toggles disclosure, even when another project is
 	// selected — without this, collapsing a non-active project required a
@@ -2250,15 +2273,18 @@ const ProjectItem = memo(function ProjectItem({
 		Number(showPinAction) +
 		Number(showNewAgentAction) +
 		Number(showOrchestratorAction) +
+		// The graph button brings the lanes and Gantt buttons.
+		2 * Number(clickOpensOrchestrator) +
 		Number(showMenuAction);
-	const projectActionsPaddingClass =
-		actionCount >= 3
-			? "pr-sidebar-project-actions-pinned"
-			: actionCount === 2
-				? "pr-sidebar-project-actions"
-				: actionCount === 1
-					? "pr-sidebar-project-actions-single"
-					: undefined;
+	// At most five: pin, lanes, graph, Gantt and the menu.
+	const projectActionsPaddingClass = [
+		undefined,
+		"pr-sidebar-project-actions-single",
+		"pr-sidebar-project-actions",
+		"pr-sidebar-project-actions-pinned",
+		"pr-sidebar-project-actions-four",
+		"pr-sidebar-project-actions-five",
+	][actionCount];
 
 	return (
 		<ContextMenu>
@@ -2467,6 +2493,8 @@ const ProjectItem = memo(function ProjectItem({
 									    Otherwise it stays the Orchestrator button (for guests, only when an
 									    orchestrator already exists). */}
 									{clickOpensOrchestrator ? (
+										<>
+										{boardViewButton("lanes", Columns2, t("shell.openProjectLanes", { name: nameWithHost }), t("board.view.lanes"))}
 										<Tooltip>
 											<TooltipTrigger asChild>
 												<span className="inline-flex">
@@ -2477,7 +2505,7 @@ const ProjectItem = memo(function ProjectItem({
 														aria-current={graphActive ? "page" : undefined}
 														aria-label={t("shell.openProjectGraph", { name: nameWithHost })}
 														className={cn(HOVER_ACTION_CLASS, graphActive && "text-foreground")}
-														onClick={openGraph}
+														onClick={() => openBoardView("graph")}
 														type="button"
 													>
 														<GitFork
@@ -2489,6 +2517,8 @@ const ProjectItem = memo(function ProjectItem({
 											</TooltipTrigger>
 											<TooltipContent>{t("board.view.graph")}</TooltipContent>
 										</Tooltip>
+										{boardViewButton("gantt", ChartGantt, t("shell.openProjectGantt", { name: nameWithHost }), t("board.view.gantt"))}
+										</>
 									) : showOrchestratorAction ? (
 										<>
 											<Tooltip>

@@ -18,11 +18,14 @@ const clampZoom = (zoom: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom))
  * The board's graph view: each session's board card above the sessions it
  * started. Cmd/Ctrl + scroll or a pinch zooms around the pointer, and the
  * controls step, reset or fit the whole graph. CSS zoom changes layout, so the
- * scroll area follows the zoomed size.
+ * scroll area follows the zoomed size. A search passes its matches as
+ * `sessions` and every session as `context`: the ancestors that keep a match
+ * in its tree are dimmed.
  */
-export function SessionsGraph({ sessions, renderSessionCard }: { sessions: WorkspaceSession[]; renderSessionCard: RenderCard }) {
+export function SessionsGraph({ sessions, context = sessions, renderSessionCard }: { sessions: WorkspaceSession[]; context?: WorkspaceSession[]; renderSessionCard: RenderCard }) {
 	const { t } = useTranslation();
-	const { roots, links } = sessionForest(sessions);
+	const { roots, links } = sessionForest(sessions, context);
+	const listed = new Set(sessions.map((session) => session.id));
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const contentRef = useRef<HTMLUListElement>(null);
 	const [zoom, setZoom] = useState(1);
@@ -93,9 +96,9 @@ export function SessionsGraph({ sessions, renderSessionCard }: { sessions: Works
 	return (
 		<div className="relative h-full min-h-0" data-testid="session-graph">
 			<div className="h-full overflow-auto p-4" ref={scrollRef}>
-				{links === 0 ? <p className="mb-3 text-xs text-muted-foreground" role="status">{t("board.graph.noLinks")}</p> : null}
+				{links === 0 && context === sessions ? <p className="mb-3 text-xs text-muted-foreground" role="status">{t("board.graph.noLinks")}</p> : null}
 				<ul aria-label={t("board.view.graph")} className="flex flex-wrap items-start gap-8" ref={contentRef} style={{ zoom }}>
-					{roots.map((node) => <GraphBranch key={node.session.id} node={node} renderSessionCard={renderSessionCard} />)}
+					{roots.map((node) => <GraphBranch key={node.session.id} listed={listed} node={node} renderSessionCard={renderSessionCard} />)}
 				</ul>
 			</div>
 			<div
@@ -124,7 +127,8 @@ export function SessionsGraph({ sessions, renderSessionCard }: { sessions: Works
 // its half of the bar across their tops plus its own drop to its card. Each
 // card is centred over its children, so the stem meets the bar whatever the
 // cards' heights.
-function GraphBranch({ node, renderSessionCard, child = false }: { node: SessionTreeNode; renderSessionCard: RenderCard; child?: boolean }) {
+function GraphBranch({ node, listed, renderSessionCard, child = false }: { node: SessionTreeNode; listed: ReadonlySet<string>; renderSessionCard: RenderCard; child?: boolean }) {
+	const context = !listed.has(node.session.id);
 	return (
 		<li
 			className={cn(
@@ -133,10 +137,10 @@ function GraphBranch({ node, renderSessionCard, child = false }: { node: Session
 					"relative px-2 pt-6 before:absolute before:top-0 before:right-1/2 before:h-6 before:w-1/2 before:border-t before:border-passive after:absolute after:top-0 after:left-1/2 after:h-6 after:w-1/2 after:border-s after:border-t after:border-passive first:before:border-t-0 last:after:border-t-0",
 			)}
 		>
-			<div className="w-72 shrink-0">{renderSessionCard(node.session)}</div>
+			<div className={cn("w-72 shrink-0", context && "opacity-60")} data-search-context={context ? "" : undefined}>{renderSessionCard(node.session)}</div>
 			{node.children.length > 0 ? (
 				<ul className="relative flex items-start pt-6 before:absolute before:top-0 before:left-1/2 before:h-6 before:border-s before:border-passive">
-					{node.children.map((kid) => <GraphBranch child key={kid.session.id} node={kid} renderSessionCard={renderSessionCard} />)}
+					{node.children.map((kid) => <GraphBranch child key={kid.session.id} listed={listed} node={kid} renderSessionCard={renderSessionCard} />)}
 				</ul>
 			) : null}
 		</li>

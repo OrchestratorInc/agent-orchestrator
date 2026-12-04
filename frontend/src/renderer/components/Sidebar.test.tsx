@@ -2242,6 +2242,25 @@ describe("Sidebar", () => {
 		expect(screen.getByText("Project One").closest("button")).toHaveAttribute("aria-expanded", "true");
 	});
 
+	it("opens the board on the lanes or the Gantt from the buttons beside the graph glyph", async () => {
+		const user = userEvent.setup();
+		const orchestrator: WorkspaceSession = { ...session, id: "proj-1-orc", title: "Orchestrator", kind: "orchestrator" };
+		// On the project's board, so the button for the view showing is the current page.
+		mockParams.projectId = "proj-1";
+		mockParams.sessionId = undefined;
+		renderSidebar({ workspaces: [{ ...workspace, sessions: [orchestrator, session] }] });
+
+		await user.click(screen.getByRole("button", { name: "Open the Project One Gantt" }));
+		expect(navigateMock).toHaveBeenLastCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" } });
+		expect(useViewPreferencesStore.getState().boardView).toBe("gantt");
+		expect(screen.getByRole("button", { name: "Open the Project One Gantt" })).toHaveAttribute("aria-current", "page");
+		expect(screen.getByRole("button", { name: "Open the Project One lanes" })).not.toHaveAttribute("aria-current");
+
+		await user.click(screen.getByRole("button", { name: "Open the Project One lanes" }));
+		expect(useViewPreferencesStore.getState().boardView).toBe("lanes");
+		expect(screen.getByRole("button", { name: "Open the Project One lanes" })).toHaveAttribute("aria-current", "page");
+	});
+
 	it("collapses an expanded project when its board is already active", async () => {
 		const user = userEvent.setup();
 		useUiStore.setState({ openOrchestratorOnProjectClick: false });
@@ -3289,10 +3308,11 @@ describe("Sidebar", () => {
 		const actionCluster = screen.getByLabelText("Project actions for Project One").parentElement;
 
 		if (!projectRow) throw new Error("Project row button not found");
-		expect(projectRow).toHaveClass("pr-sidebar-project-actions");
+		expect(projectRow).toHaveClass("pr-sidebar-project-actions-four");
 		expect(actionCluster).toHaveAttribute("data-project-actions");
 		expect(actionCluster).toHaveClass("right-1", "gap-0.5");
-		expect(within(actionCluster as HTMLElement).getAllByRole("button")).toHaveLength(2);
+		// Lanes, graph, Gantt and the menu.
+		expect(within(actionCluster as HTMLElement).getAllByRole("button")).toHaveLength(4);
 		expect(screen.getByLabelText("Project actions for Project One")).not.toHaveClass("opacity-0");
 	});
 
@@ -3325,13 +3345,14 @@ describe("Sidebar", () => {
 		expect(noActionRow).not.toHaveClass("pr-sidebar-project-actions-pinned");
 		expect(noActionItem.querySelector("[data-project-actions]")).toBeNull();
 
-		const oneActionItem = document.querySelector('li[data-project-id="shared-with-orc"]') as HTMLElement;
-		const oneActionRow = within(oneActionItem).getByText("Shared Project").closest('button, [role="button"]');
-		expect(oneActionRow).toHaveClass("pr-sidebar-project-actions-single");
-		expect(oneActionRow).not.toHaveClass("pr-sidebar-project-actions");
-		const actionCluster = oneActionItem.querySelector("[data-project-actions]") as HTMLElement;
+		// A guest has no menu, but keeps the lanes, graph and Gantt buttons.
+		const viewsItem = document.querySelector('li[data-project-id="shared-with-orc"]') as HTMLElement;
+		const viewsRow = within(viewsItem).getByText("Shared Project").closest('button, [role="button"]');
+		expect(viewsRow).toHaveClass("pr-sidebar-project-actions-pinned");
+		expect(viewsRow).not.toHaveClass("pr-sidebar-project-actions");
+		const actionCluster = viewsItem.querySelector("[data-project-actions]") as HTMLElement;
 		expect(actionCluster).not.toBeNull();
-		expect(within(actionCluster).getAllByRole("button")).toHaveLength(1);
+		expect(within(actionCluster).getAllByRole("button")).toHaveLength(3);
 	});
 
 	it("optically aligns the project folder and label with its action icons", () => {

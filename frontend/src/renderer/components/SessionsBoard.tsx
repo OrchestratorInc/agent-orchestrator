@@ -234,7 +234,18 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 	const searchInputRef = useRef<HTMLInputElement>(null);
 	const searching = boardSearchTokens(deferredSearchQuery).length > 0;
 	const visibleBoardSessions = filterBoardSessions(boardSessions, deferredSearchQuery);
-	const searchMissed = searching && boardSessions.length > 0 && visibleBoardSessions.length === 0;
+	const boardView: BoardView = useViewPreferencesStore((state) => state.boardView);
+	const setBoardView = useViewPreferencesStore((state) => state.setBoardView);
+	// Graph and Gantt show orchestrators and archived parents too, but never a
+	// bot's sessions, which stay in the Bots section as in the lanes. Searching
+	// them keeps each match's ancestors, which the views dim, so a match stays
+	// in its tree.
+	const hierarchySessions = workspaces.flatMap((candidate) => withoutBotSessions(candidate.sessions));
+	const hierarchyEmpty = !hierarchySessions.some((session) => !isArchivedSession(session));
+	const hierarchyMatches = searching ? filterBoardSessions(hierarchySessions.filter((session) => !isArchivedSession(session)), deferredSearchQuery) : hierarchySessions;
+	const searchMissed = searching && (boardView === "lanes"
+		? boardSessions.length > 0 && visibleBoardSessions.length === 0
+		: !hierarchyEmpty && hierarchyMatches.length === 0);
 	const clearSearch = () => {
 		setSearchQuery("");
 		// The button that cleared it goes away with the empty state.
@@ -259,12 +270,6 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 		searchInputRef.current?.select();
 	}, true, canFocusSearch);
 	const boardLabels = sessionsBoardLabels(t);
-	const boardView: BoardView = useViewPreferencesStore((state) => state.boardView);
-	const setBoardView = useViewPreferencesStore((state) => state.setBoardView);
-	// Graph and Gantt show orchestrators and archived parents too, but never a
-	// bot's sessions, which stay in the Bots section as in the lanes.
-	const hierarchySessions = workspaces.flatMap((candidate) => withoutBotSessions(candidate.sessions));
-	const hierarchyEmpty = !hierarchySessions.some((session) => !isArchivedSession(session));
 	const presentation = useBoardPresentation({
 		projectId,
 		isSuccess: localWorkspaceQuery.isSuccess,
@@ -344,8 +349,6 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 		});
 	};
 
-	// The graph and Gantt views show every session's links, so the board's
-	// search, which narrows the lanes, steps aside while either is open.
 	const viewSwitch = (
 		<div aria-label={t("board.view.label")} className="flex items-center gap-0.5" role="group">
 			{([["lanes", Columns2, t("board.view.lanes")], ["graph", GitFork, t("board.view.graph")], ["gantt", ChartGantt, t("board.view.gantt")]] as const).map(([value, Icon, label]) => (
@@ -383,7 +386,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 	const search = (
 		<>
 			{viewSwitch}
-			{boardView === "lanes" ? <ToolbarSearch persistent inputRef={searchInputRef} label={t("board.search")} query={searchQuery} onQueryChange={setSearchQuery} shortcut="find-in-chat" /> : null}
+			<ToolbarSearch persistent inputRef={searchInputRef} label={t("board.search")} query={searchQuery} onQueryChange={setSearchQuery} shortcut="find-in-chat" />
 		</>
 	);
 	const actions = projectId && (!hostId || connected) ? (
@@ -484,10 +487,6 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 						actions={guest ? null : <ProjectBoardActions actions={projectActions} placement="empty" />}
 						offer={projectId && !hostId ? <ProjectImportOffer className="mt-8 w-full text-left" projectId={projectId} /> : null}
 					/>
-				) : boardView === "graph" ? (
-					<SessionsGraph renderSessionCard={renderSessionCard} sessions={hierarchySessions} />
-				) : boardView === "gantt" ? (
-					<SessionsGantt renderSessionCard={renderSessionCard} sessions={hierarchySessions} />
 				) : searchMissed ? (
 					<div className="flex h-full min-h-0 flex-col items-center justify-center gap-1 px-4 pb-empty-offset-y text-center" data-testid="board-search-empty" data-telemetry-zone="board.empty">
 						<p className="text-control font-medium text-foreground" role="status">
@@ -497,6 +496,11 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 							{t("board.searchClear")}
 						</Button>
 					</div>
+				) : boardView === "graph" ? (
+					// Orchestrators and terminated sessions are nodes here too: they started the others.
+					<SessionsGraph context={searching ? hierarchySessions : undefined} renderSessionCard={renderSessionCard} sessions={hierarchyMatches} />
+				) : boardView === "gantt" ? (
+					<SessionsGantt context={searching ? hierarchySessions : undefined} renderSessionCard={renderSessionCard} sessions={hierarchyMatches} />
 				) : (
 					<SessionsBoardGridView
 						columns={columns}

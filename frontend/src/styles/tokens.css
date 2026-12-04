@@ -488,6 +488,9 @@
 	/* A detailed row's top line stops short of its activity label ("Changes requested"). */
 	--size-sidebar-session-activity: 116px;
 	--size-sidebar-project-header-actions-pinned: 72px;
+	/* The lanes and Gantt buttons beside the graph add a fourth and a fifth. */
+	--size-sidebar-project-actions-four: 110px;
+	--size-sidebar-project-actions-five: 136px;
 
 	/* Shared inset-panel geometry (welcome board + settings page) */
 	--size-center-panel-inset: 24px;

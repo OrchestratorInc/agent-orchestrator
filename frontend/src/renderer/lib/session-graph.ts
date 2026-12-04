@@ -38,10 +38,11 @@ function loopCuts<T>(items: Iterable<T>, parentOf: (item: T) => T | undefined, s
  * Which session started which, as trees. Every live session is included; a
  * terminated one only when it links a live session to its ancestors. A session
  * whose parent is not included is a root. Trees come before sessions with no
- * links, and siblings are in the order they started.
+ * links, and siblings are in the order they started. Ancestors are looked up
+ * in `context`, so a narrowed list (a search's matches) keeps its trees.
  */
-export function sessionForest(sessions: WorkspaceSession[]): { roots: SessionTreeNode[]; links: number } {
-	const byId = new Map(sessions.map((session) => [session.id, session]));
+export function sessionForest(sessions: WorkspaceSession[], context: WorkspaceSession[] = sessions): { roots: SessionTreeNode[]; links: number } {
+	const byId = new Map(context.map((session) => [session.id, session]));
 	const nodes = new Map<string, SessionTreeNode>();
 	for (const session of sessions) {
 		if (isArchivedSession(session)) continue;
