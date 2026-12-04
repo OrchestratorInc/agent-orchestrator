@@ -792,7 +792,6 @@ export const Sidebar = memo(function Sidebar({
 	const { state, setOpen, toggleSidebar } = useSidebar();
 	const isCollapsed = state === "collapsed";
 	// Interface v2 collapses to a rail of the nav buttons; the lists fade away.
-	// Interface v2 needs Developer mode too; the saved switch alone is not enough.
 	const newDesktopUi = useUiStore(newDesktopUiEnabled);
 	const collapsible = newDesktopUi ? "rail" : SIDEBAR_COLLAPSIBLE;
 	// List behavior (force-open sections, lifted Show more caps) belongs to the
