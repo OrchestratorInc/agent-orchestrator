@@ -317,6 +317,9 @@ describe("Orchestrator CLI", () => {
 		expect(done("ao session get app-$$")).toBe("Checked session");
 		// Single quotes keep `$s` literal, so that is the session's name.
 		expect(done("ao session get 'agent-orchestrator-$s'")).toBe("Checked session agent-orchestrator-$s");
+		// A `bash -c` script is shell code, so its `$s` expands even inside the outer quotes.
+		expect(done("bash -lc 'ao session get agent-orchestrator-$s'")).toBe("Checked session");
+		expect(done("bash -lc \"ao session get 'agent-orchestrator-\\$s'\"")).toBe("Checked session agent-orchestrator-$s");
 	});
 
 	it("names a spawn for the agent it starts", () => {

@@ -184,6 +184,10 @@ function withoutUnexpandedSession(step: CommandStep, command: string): CommandSt
  */
 function isUnexpanded(target: string | undefined, command: string): boolean {
 	if (!target || !hasShellExpansion(target)) return false;
+	// `bash -c 'ao session get app-$s'` runs its quoted script as shell code, where `$s` expands.
+	const segment = mainSegment(command);
+	const inline = segment && SHELLS.has(segment.binary) ? flagValue(segment.args, ["-c", "-lc", "-ic"]) : undefined;
+	if (inline !== undefined && inline !== command) return isUnexpanded(target, inline);
 	return hasShellExpansion(command.replace(/"(?:\\.|[^"\\])*"|'[^']*'/g, (quoted) => (quoted.startsWith("'") ? "" : quoted)));
 }
 
