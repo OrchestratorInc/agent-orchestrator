@@ -6488,5 +6488,7 @@
 	"files.saveAll": "すべて保存",
 	"files.unsavedNativeTitle": "未保存のファイル変更",
 	"files.unsavedNativeMessage": "編集したファイルの一部に、まだ保存されていない変更があります。",
-	"files.unsavedNativeDetail": "今移動すると、編集した Cloud ファイルの未保存の変更は破棄されます。先に保存するには、このまま留まってください。"
+	"files.unsavedNativeDetail": "今移動すると、編集した Cloud ファイルの未保存の変更は破棄されます。先に保存するには、このまま留まってください。",
+	"shell.titlebarNavLabel": "ウィンドウのナビゲーション",
+	"titlebar.menuBar": "メニューバー"
 }

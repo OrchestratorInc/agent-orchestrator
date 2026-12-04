@@ -6470,5 +6470,7 @@
 	"files.saveAll": "全部保存",
 	"files.unsavedNativeTitle": "未保存的文件更改",
 	"files.unsavedNativeMessage": "部分已编辑的文件有尚未保存的更改。",
-	"files.unsavedNativeDetail": "现在离开会丢弃已编辑 Cloud 文件中未保存的更改。请留下先保存。"
+	"files.unsavedNativeDetail": "现在离开会丢弃已编辑 Cloud 文件中未保存的更改。请留下先保存。",
+	"shell.titlebarNavLabel": "窗口导航",
+	"titlebar.menuBar": "菜单栏"
 }

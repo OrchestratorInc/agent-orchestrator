@@ -6468,5 +6468,7 @@
 	"files.saveAll": "Save all",
 	"files.unsavedNativeTitle": "Unsaved file changes",
 	"files.unsavedNativeMessage": "Some edited files have changes that are not saved yet.",
-	"files.unsavedNativeDetail": "Leaving now discards the unsaved changes in your edited Cloud files. Stay to save them first."
+	"files.unsavedNativeDetail": "Leaving now discards the unsaved changes in your edited Cloud files. Stay to save them first.",
+	"shell.titlebarNavLabel": "Window navigation",
+	"titlebar.menuBar": "Menu bar"
 }

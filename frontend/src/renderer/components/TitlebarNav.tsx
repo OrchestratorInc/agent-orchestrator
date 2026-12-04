@@ -147,6 +147,7 @@ export function TitlebarNav({
 
   return (
     <nav
+      aria-label={t("shell.titlebarNavLabel")}
       className={`fixed ${topClass} ${leftClass} z-titlebar flex ${heightClass} items-center gap-1`}
       data-slot="titlebar-nav"
     >

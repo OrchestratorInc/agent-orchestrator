@@ -6687,5 +6687,7 @@
 	"files.saveAll": "Tout enregistrer",
 	"files.unsavedNativeTitle": "Modifications de fichiers non enregistrées",
 	"files.unsavedNativeMessage": "Certains fichiers modifiés ont des modifications qui ne sont pas encore enregistrées.",
-	"files.unsavedNativeDetail": "Si vous partez maintenant, les modifications non enregistrées de vos fichiers Cloud modifiés seront perdues. Restez pour les enregistrer d'abord."
+	"files.unsavedNativeDetail": "Si vous partez maintenant, les modifications non enregistrées de vos fichiers Cloud modifiés seront perdues. Restez pour les enregistrer d'abord.",
+	"shell.titlebarNavLabel": "Navigation de la fenêtre",
+	"titlebar.menuBar": "Barre de menus"
 }

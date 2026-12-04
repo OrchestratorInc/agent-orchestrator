@@ -37,7 +37,7 @@ describe("TitlebarNav", () => {
 	it.each([false, true])("keeps the same header row with sidebar open=%s", (open) => {
 		useUiStore.setState({ isSidebarOpen: open });
 		const { container, rerender } = render(<TitlebarNav />);
-		const nav = screen.getByRole("navigation");
+		const nav = screen.getByRole("navigation", { name: "Window navigation" });
 		expect(nav).toHaveAttribute("data-slot", "titlebar-nav");
 		if (open) expect(nav).toContainElement(container.querySelector("[data-brand-label]"));
 		expect(nav).toHaveClass("top-0", "h-traffic-light-clearance", "left-titlebar-cluster-left");
