@@ -332,7 +332,7 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 			if o.URL != "" {
 				msg += "\nPR: " + domain.SanitizeControlChars(o.URL)
 			}
-			nudges = append(nudges, pendingNudge{key: mergeConflictKey(o.URL), sig: string(o.Mergeability), msg: msg, maxAttempts: 0, urgent: true})
+			nudges = append(nudges, pendingNudge{key: mergeConflictKey(o.URL), sig: mergeConflictSignature(o.Mergeability, pr.HeadSHA), msg: msg, maxAttempts: 0, urgent: true})
 		}
 	}
 	// The definitively-cleared re-arm (#4528) runs above the dead-session gate,
@@ -485,6 +485,20 @@ func commentNudgeKey(prURL string, comment ports.PRCommentObservation) string {
 // mergeConflictKey is the reaction-dedup key for a PR's merge-conflict nudge.
 // The send path and the re-arm path share it so the two cannot drift.
 func mergeConflictKey(prURL string) string { return "merge-conflict:" + prURL }
+
+// mergeConflictSignature is what the merge-conflict nudge dedups on: the
+// conflict on the PR's current head. A conflict on a head the agent was never
+// told about is nudged even if the PR was never seen mergeable in between,
+// which re-arming alone needs: in a repository that requires a review, a clean
+// PR waiting on approval reads blocked, so a rebased PR the base then moved
+// under again stayed conflicting with its agent idle. An unchanged conflict on
+// the same head still nudges once. With no known head it is the state alone.
+func mergeConflictSignature(state domain.Mergeability, headSHA string) string {
+	if headSHA == "" {
+		return string(state)
+	}
+	return string(state) + ":" + headSHA
+}
 
 // mergeabilityClearsConflict reports whether an observation positively
 // establishes that a PR is no longer conflicting, which is what re-arms its

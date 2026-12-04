@@ -2947,6 +2947,38 @@ func TestPRObservation_MergeConflictReArmsAfterConflictClears(t *testing.T) {
 	}
 }
 
+// A conflict on a new head is nudged even though the PR was never seen
+// mergeable in between: in a repository that requires a review, a rebased PR
+// waiting on approval reads blocked, which cannot re-arm the nudge, so the next
+// conflict left the agent idle (immybot#11484). The same head stays quiet.
+func TestPRObservation_MergeConflictOnANewHeadNudgesAgain(t *testing.T) {
+	m, st, msg := newManager()
+	st.sessions["mer-1"] = working("mer-1")
+	at := func(head string, state domain.Mergeability) {
+		t.Helper()
+		st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", SessionID: "mer-1", HeadSHA: head}}
+		if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: state}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	at("head-1", domain.MergeConflicting)
+	if len(msg.msgs) != 1 {
+		t.Fatalf("first conflict should nudge once, got %v", msg.msgs)
+	}
+	// The agent rebased; the PR is clean but waits on a required review.
+	at("head-2", domain.MergeBlocked)
+	// The base moved under the rebased head.
+	at("head-2", domain.MergeConflicting)
+	if len(msg.msgs) != 2 || !strings.Contains(msg.msgs[1], "merge conflicts") {
+		t.Fatalf("a conflict on the new head should nudge again, got %d: %v", len(msg.msgs), msg.msgs)
+	}
+	at("head-2", domain.MergeConflicting)
+	if len(msg.msgs) != 2 {
+		t.Fatalf("the same conflict on the same head should not nudge again, got %d: %v", len(msg.msgs), msg.msgs)
+	}
+}
+
 // TestPRObservation_ConsecutiveMergeConflictsStayDeduplicated pins the other
 // half of #4528: the re-arm must not weaken the dedup that stops an unchanged
 // conflict from re-nudging on every poll.
