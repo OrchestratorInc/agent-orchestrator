@@ -743,7 +743,7 @@ func (s *telemetrySink) Close(context.Context) error { return nil }
 
 func TestDispatchEmitsMobilePushSentOncePerNotification(t *testing.T) {
 	store := &fakeDeviceStore{devices: []mobilebridge.PushDevice{{Token: "ExponentPushToken[a]"}, {Token: "ExponentPushToken[b]"}}}
-	sender := newFakeSender([]Ticket{{Status: "ok"}, {Status: "ok"}})
+	sender := newFakeSender([]Ticket{{Status: "ok", ID: "t1"}, {Status: "ok", ID: "t2"}})
 	d := NewDispatcher(&fakeSubscriber{}, store, sender, "h_machine_a", nil)
 	sink := &telemetrySink{}
 	d.SetTelemetry(notifytelemetry.New(sink, 50, true))
@@ -764,5 +764,16 @@ func TestDispatchWithoutDevicesEmitsNothing(t *testing.T) {
 	d.dispatch(context.Background(), domain.NotificationRecord{ID: "ntf_1", Type: domain.NotificationPRMerged})
 	if len(sink.events) != 0 {
 		t.Fatalf("events = %+v", sink.events)
+	}
+}
+
+func TestDispatchErrorOnlyBatchEmitsNoSent(t *testing.T) {
+	store := &fakeDeviceStore{devices: []mobilebridge.PushDevice{{Token: "ExponentPushToken[a]"}}}
+	d := NewDispatcher(&fakeSubscriber{}, store, newFakeSender([]Ticket{{Status: "error"}}), "h", nil)
+	sink := &telemetrySink{}
+	d.SetTelemetry(notifytelemetry.New(sink, 0, true))
+	d.dispatch(context.Background(), domain.NotificationRecord{ID: "ntf_1", Type: domain.NotificationPRMerged})
+	if len(sink.events) != 0 {
+		t.Fatalf("an error-only batch sent %+v", sink.events)
 	}
 }

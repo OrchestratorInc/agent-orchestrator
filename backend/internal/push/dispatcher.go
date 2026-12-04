@@ -154,9 +154,6 @@ func (d *Dispatcher) dispatch(ctx context.Context, rec domain.NotificationRecord
 		return
 	}
 	tickets, err := d.sender.Send(ctx, messages)
-	if len(tickets) > 0 {
-		d.telemetry.Sent(ctx, rec, notifytelemetry.ChannelMobilePush, false)
-	}
 	if err != nil {
 		d.log.Warn("push send failed", "err", err, "notification", rec.ID, "devices", len(messages))
 	}
@@ -178,6 +175,10 @@ func (d *Dispatcher) dispatch(ctx context.Context, rec domain.NotificationRecord
 		}
 	}
 	d.trackAccepted(accepted)
+	// Sent only when Expo accepted the push for at least one phone.
+	if len(accepted) > 0 {
+		d.telemetry.Sent(ctx, rec, notifytelemetry.ChannelMobilePush, false)
+	}
 }
 
 // prune removes a dead token from the registry, logging the outcome.
