@@ -1,10 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { SessionReminders } from "./SessionReminders";
+import type { WorkspaceSession } from "../types/workspace";
+import { SessionRemindersSection } from "./SessionRemindersSection";
 
 const api = vi.hoisted(() => ({ GET: vi.fn(), DELETE: vi.fn() }));
-vi.mock("../../lib/api-client", () => ({
+vi.mock("../lib/api-client", () => ({
 	apiClient: api,
 	apiErrorMessage: (_error: unknown, fallback: string) => fallback,
 }));
@@ -21,15 +22,17 @@ const pending = {
 	createdAt: "2026-10-30T20:00:00Z",
 };
 
-function renderReminders() {
+const local = { id: "s1" } as WorkspaceSession;
+
+function renderReminders(session: WorkspaceSession = local) {
 	return render(
 		<QueryClientProvider client={new QueryClient()}>
-			<SessionReminders sessionId="s1" />
+			<SessionRemindersSection session={session} />
 		</QueryClientProvider>,
 	);
 }
 
-describe("SessionReminders", () => {
+describe("SessionRemindersSection", () => {
 	beforeEach(() => {
 		api.GET.mockReset();
 		api.DELETE.mockReset();
@@ -69,11 +72,14 @@ describe("SessionReminders", () => {
 	});
 });
 
-describe("SessionReminders without a query client", () => {
-	it("renders nothing instead of throwing", () => {
+describe("SessionRemindersSection for sessions on another daemon", () => {
+	it("asks for nothing and renders nothing for remote and Cloud sessions", () => {
 		api.GET.mockReset();
-		const { container } = render(<SessionReminders sessionId="s1" />);
-		expect(container).toBeEmptyDOMElement();
+		for (const session of [{ id: "s1", hostId: "h1" }, { id: "s1", cloud: { orgId: "o" } }] as WorkspaceSession[]) {
+			const { container, unmount } = renderReminders(session);
+			expect(container).toBeEmptyDOMElement();
+			unmount();
+		}
 		expect(api.GET).not.toHaveBeenCalled();
 	});
 });
