@@ -786,6 +786,103 @@ func TestManager_DefaultsWhenUnconfigured(t *testing.T) {
 	}
 }
 
+// Project IDs that share their first 12 characters must not display the same
+// session prefix; the first project keeps its derived prefix untouched.
+func TestManager_AddGivesSharedPrefixProjectsUniqueSessionPrefixes(t *testing.T) {
+	ctx := context.Background()
+	m := newManager(t)
+
+	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("orch-setup-test")}); err != nil {
+		t.Fatalf("Add first: %v", err)
+	}
+	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("orch-setup-test2")}); err != nil {
+		t.Fatalf("Add second: %v", err)
+	}
+	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("other")}); err != nil {
+		t.Fatalf("Add third: %v", err)
+	}
+
+	list, err := m.List(ctx)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	got := map[string]string{}
+	for _, p := range list {
+		got[string(p.ID)] = p.SessionPrefix
+	}
+	want := map[string]string{"orch-setup-test": "orch-setup-t", "orch-setup-test2": "orch-setup-test2", "other": "other"}
+	for id, prefix := range want {
+		if got[id] != prefix {
+			t.Fatalf("session prefix for %s = %q, want %q (all: %v)", id, got[id], prefix, got)
+		}
+	}
+	// A project without a collision keeps an empty explicit prefix.
+	other, err := m.Get(ctx, "other")
+	if err != nil || other.Project == nil || other.Project.Config == nil {
+		t.Fatalf("Get other = %#v, %v", other, err)
+	}
+	if other.Project.Config.SessionPrefix != "" {
+		t.Fatalf("non-colliding project stored explicit prefix %q", other.Project.Config.SessionPrefix)
+	}
+}
+
+// An archived project's branches and worktrees still carry its prefix, so a
+// new project must not reuse it.
+func TestManager_AddAvoidsAnArchivedProjectsSessionPrefix(t *testing.T) {
+	ctx := context.Background()
+	m := newManager(t)
+
+	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("orch-setup-test")}); err != nil {
+		t.Fatalf("Add first: %v", err)
+	}
+	if _, err := m.Remove(ctx, "orch-setup-test"); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("orch-setup-test2")}); err != nil {
+		t.Fatalf("Add second: %v", err)
+	}
+	got, err := m.Get(ctx, "orch-setup-test2")
+	if err != nil || got.Project == nil || got.Project.Config == nil {
+		t.Fatalf("Get = %#v, %v", got, err)
+	}
+	if got.Project.Config.SessionPrefix != "orch-setup-test2" {
+		t.Fatalf("prefix = %q, want orch-setup-test2 (orch-setup-t belongs to the archived project)", got.Project.Config.SessionPrefix)
+	}
+}
+
+// Re-registering an archived project keeps the prefix it had, even when an
+// active project now uses the same one: its branches carry that prefix.
+func TestManager_ReAddingAnArchivedProjectKeepsItsPrefix(t *testing.T) {
+	ctx := context.Background()
+	m := newManager(t)
+	repo := gitRepo(t)
+
+	// A legacy project with no explicit prefix: it derives orch-setup-t.
+	if _, err := m.Add(ctx, project.AddInput{Path: repo, ProjectID: ptr("orch-setup-test2")}); err != nil {
+		t.Fatalf("Add legacy: %v", err)
+	}
+	if _, err := m.Remove(ctx, "orch-setup-test2"); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	// Another project explicitly took the same prefix meanwhile.
+	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("other")}); err != nil {
+		t.Fatalf("Add other: %v", err)
+	}
+	if _, err := m.SetConfig(ctx, "other", project.SetConfigInput{Config: domain.ProjectConfig{SessionPrefix: "orch-setup-t"}}); err != nil {
+		t.Fatalf("SetConfig other: %v", err)
+	}
+	if _, err := m.Add(ctx, project.AddInput{Path: repo, ProjectID: ptr("orch-setup-test2")}); err != nil {
+		t.Fatalf("re-Add: %v", err)
+	}
+	got, err := m.Get(ctx, "orch-setup-test2")
+	if err != nil || got.Project == nil || got.Project.Config == nil {
+		t.Fatalf("Get = %#v, %v", got, err)
+	}
+	if got.Project.Config.SessionPrefix != "" {
+		t.Fatalf("re-added project was given prefix %q; it should keep its derived orch-setup-t", got.Project.Config.SessionPrefix)
+	}
+}
+
 func TestManager_GetUsesConfiguredDefaultHarness(t *testing.T) {
 	ctx := context.Background()
 	store, err := sqlitetest.Open(t.TempDir())

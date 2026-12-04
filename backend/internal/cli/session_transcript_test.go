@@ -794,3 +794,16 @@ func transcriptFixtureServer(t *testing.T) *httptest.Server {
 	t.Cleanup(srv.Close)
 	return srv
 }
+
+func TestSplitWorkerReportFieldDropsBotContext(t *testing.T) {
+	entry := map[string]any{"text": "add docs\n\n<ao-worker-reports>\nbody\n</ao-worker-reports>\n\n<ao-bot-context>\nsettings\n</ao-bot-context>"}
+	splitWorkerReportField(entry)
+	if entry["text"] != "add docs" || entry["workerReports"] != "body" {
+		t.Fatalf("entry = %#v", entry)
+	}
+	only := map[string]any{"text": "add docs\n\n<ao-bot-context>\nsettings\n</ao-bot-context>"}
+	splitWorkerReportField(only)
+	if only["text"] != "add docs" || only["workerReports"] != nil {
+		t.Fatalf("entry = %#v", only)
+	}
+}

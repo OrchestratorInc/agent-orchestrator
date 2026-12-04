@@ -3,13 +3,13 @@ package session
 import (
 	"bytes"
 	"context"
-	"errors"
 	"os/exec"
 	"sort"
 	"strings"
 	"sync"
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 )
 
 // maxConflictFiles caps the files named for one PR; the view lists a few and

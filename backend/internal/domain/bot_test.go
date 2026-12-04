@@ -66,3 +66,43 @@ func TestBotSettingsNormalizeStampsVersion(t *testing.T) {
 		t.Fatalf("Normalize().Version = %d, want %d", got, BotSettingsVersion)
 	}
 }
+
+func TestBotSettingsRole(t *testing.T) {
+	cases := []struct {
+		name string
+		s    BotSettings
+		ok   bool
+	}{
+		{"unset", BotSettings{}, true},
+		{"orchestrator", BotSettings{Role: BotRoleOrchestrator}, true},
+		{"specialist was removed", BotSettings{Role: "specialist"}, false},
+		{"quick was removed", BotSettings{Role: "quick"}, false},
+		{"custom was removed", BotSettings{Role: "custom"}, false},
+		{"unknown", BotSettings{Role: "manager"}, false},
+	}
+	for _, tc := range cases {
+		err := tc.s.Validate()
+		if (err == nil) != tc.ok || (err != nil && !errors.Is(err, ErrInvalidBotSettings)) {
+			t.Errorf("%s: err = %v, want ok=%v", tc.name, err, tc.ok)
+		}
+	}
+	for _, in := range []BotRole{"", " ", " orchestrator "} {
+		if got := (BotSettings{Role: in}).Normalize(); got.Role != BotRoleOrchestrator {
+			t.Errorf("Normalize(%q).Role = %q, want orchestrator", in, got.Role)
+		}
+	}
+}
+
+// A role an earlier daemon stored that this one no longer accepts becomes
+// the orchestrator, so the settings validate again.
+func TestBotSettingsWithoutRetired(t *testing.T) {
+	for _, in := range []BotRole{"specialist", "quick", "custom", BotRoleOrchestrator} {
+		got := BotSettings{Role: in}.WithoutRetired()
+		if got.Role != BotRoleOrchestrator || got.Validate() != nil {
+			t.Errorf("WithoutRetired(%q) = %+v (valid: %v), want orchestrator", in, got, got.Validate())
+		}
+	}
+	if got := (BotSettings{}).WithoutRetired(); got.Role != "" {
+		t.Errorf("WithoutRetired of an unset role = %q, want it left unset", got.Role)
+	}
+}

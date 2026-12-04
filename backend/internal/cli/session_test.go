@@ -156,7 +156,7 @@ func TestSessionList_ProjectFilterAndDefaultFiltering(t *testing.T) {
 	if !strings.Contains(out, "1 terminated session hidden") {
 		t.Fatalf("hidden terminated hint missing:\n%s", out)
 	}
-	if !strings.Contains(out, "2 orchestrator sessions hidden. Use --all or `ao orchestrator ls` to show.") {
+	if !strings.Contains(out, "2 orchestrator sessions hidden (1 terminated). Use --all or `ao orchestrator ls` to show, and add --include-terminated for the terminated ones.") {
 		t.Fatalf("hidden orchestrator hint missing:\n%s", out)
 	}
 	want := []string{
@@ -191,11 +191,46 @@ func TestSessionList_HintsWhenOnlyTerminatedOrchestratorIsHidden(t *testing.T) {
 	if err != nil {
 		t.Fatalf("session ls failed: %v\nstderr=%s", err, errOut)
 	}
-	if !strings.Contains(out, "1 orchestrator session hidden. Use --all or `ao orchestrator ls` to show.") {
+	// --all alone requests active sessions only, so the hint must name
+	// --include-terminated too.
+	if !strings.Contains(out, "1 terminated orchestrator session hidden. Use --all --include-terminated to show.") {
 		t.Fatalf("terminated orchestrator hint missing:\n%s", out)
+	}
+	// Nothing is active, so "no active worker sessions" would wrongly suggest
+	// an orchestrator is still running.
+	if !strings.Contains(out, "(no active sessions)") {
+		t.Fatalf("empty list with only a terminated orchestrator should say no active sessions:\n%s", out)
 	}
 	if strings.Contains(out, "terminated session hidden") {
 		t.Fatalf("terminated orchestrator should not be reported as visible via --include-terminated alone:\n%s", out)
+	}
+}
+
+func TestSessionList_SaysNoWorkerSessionsWhenALiveOrchestratorIsHidden(t *testing.T) {
+	cfg := setConfigEnv(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method != http.MethodGet || r.URL.Path != "/api/v1/sessions" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.URL.Query().Get("active") == "true" {
+			_, _ = io.WriteString(w, `{"sessions":[`+sessionJSON("demo-orch", "demo", "orchestrator", "working", false)+`]}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"sessions":[]}`)
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+
+	out, errOut, err := executeCLI(t, Deps{
+		ProcessAlive: func(int) bool { return true },
+	}, "session", "ls", "--project", "demo")
+	if err != nil {
+		t.Fatalf("session ls failed: %v\nstderr=%s", err, errOut)
+	}
+	if !strings.Contains(out, "(no active worker sessions)") || !strings.Contains(out, "1 orchestrator session hidden. Use --all") {
+		t.Fatalf("a just-spawned orchestrator should read as hidden, not as a failed spawn:\n%s", out)
 	}
 }
 
@@ -219,6 +254,11 @@ func TestSessionList_JSONOutputDecodes(t *testing.T) {
 	}
 	if got.Meta.HiddenOrchestratorCount != 2 {
 		t.Fatalf("hiddenOrchestratorCount = %d, want 2", got.Meta.HiddenOrchestratorCount)
+	}
+	// Agents often read only --json; the hidden footer must reach them too.
+	if !strings.Contains(got.Meta.Hint, "2 orchestrator sessions hidden (1 terminated). Use --all or `ao orchestrator ls` to show, and add --include-terminated for the terminated ones.") ||
+		!strings.Contains(got.Meta.Hint, "1 terminated session hidden.") {
+		t.Fatalf("meta.hint = %q, want the hidden-session footer", got.Meta.Hint)
 	}
 	if len(got.Data) != 1 {
 		t.Fatalf("len(data) = %d, want 1; data=%#v", len(got.Data), got.Data)
@@ -689,6 +729,42 @@ func TestSessionList_ShowsFailedStart(t *testing.T) {
 	out, errOut, err = executeCLI(t, deps, "session", "ls", "--json")
 	if err != nil || !strings.Contains(out, `"provisionState": "failed"`) || !strings.Contains(out, `"provisionError": "default branch is unresolved"`) {
 		t.Fatalf("session ls --json: err=%v stderr=%s out:\n%s", err, errOut, out)
+	}
+}
+
+// A worker whose agent rejected its prompt reads idle; `session ls` says
+// "turn failed" and `session get` / --json carry the provider's error.
+func TestSessionListAndGet_ShowFailedLatestTurn(t *testing.T) {
+	cfg := setConfigEnv(t)
+	const sess = `{"id":"demo-1","projectId":"demo","kind":"worker","activity":{"state":"idle"},"isTerminated":false,"status":"idle","lastTurnError":"model_not_found: 'model-x' is not supported","prs":[]}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/api/v1/sessions" && r.URL.Query().Get("active") == "true":
+			_, _ = io.WriteString(w, `{"sessions":[`+sess+`]}`)
+		case r.URL.Path == "/api/v1/sessions":
+			_, _ = io.WriteString(w, `{"sessions":[]}`)
+		case r.URL.Path == "/api/v1/sessions/demo-1":
+			_, _ = io.WriteString(w, `{"session":`+sess+`}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+	deps := Deps{ProcessAlive: func(int) bool { return true }}
+
+	out, errOut, err := executeCLI(t, deps, "session", "ls")
+	if err != nil || !strings.Contains(out, "turn failed") {
+		t.Fatalf("session ls: err=%v stderr=%s out:\n%s", err, errOut, out)
+	}
+	out, _, err = executeCLI(t, deps, "session", "ls", "--json")
+	if err != nil || !strings.Contains(out, `"lastTurnError": "model_not_found: 'model-x' is not supported"`) {
+		t.Fatalf("session ls --json: err=%v out:\n%s", err, out)
+	}
+	out, _, err = executeCLI(t, deps, "session", "get", "demo-1")
+	if err != nil || !strings.Contains(out, "last turn failed: model_not_found: 'model-x' is not supported") {
+		t.Fatalf("session get: err=%v out:\n%s", err, out)
 	}
 }
 
@@ -1529,5 +1605,77 @@ func TestSessionClaimPRReview_RestoresSwitchesWhenTheClaimIsRefused(t *testing.T
 	}
 	if got := requests(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("requests=%#v want %#v", got, want)
+	}
+}
+
+// "turn failed" replaces only the idle label: a working, exited or unknown
+// ("-") agent keeps its state, and `session get` shows the error.
+func TestSessionActivityLabelShowsTurnFailedOnlyInPlaceOfIdle(t *testing.T) {
+	for _, tc := range []struct {
+		state, lastTurnError, provision, want string
+	}{
+		{state: "idle", lastTurnError: "boom", want: "turn failed"},
+		{state: "", lastTurnError: "boom", want: "-"},
+		{state: "working", lastTurnError: "boom", want: "working"},
+		{state: "exited", lastTurnError: "boom", want: "exited"},
+		{state: "idle", want: "idle"},
+		{state: "idle", lastTurnError: "boom", provision: "failed", want: "start failed"},
+	} {
+		sess := sessionDTO{LastTurnError: tc.lastTurnError, ProvisionState: tc.provision}
+		sess.Activity.State = tc.state
+		if got := sessionActivityLabel(sess); got != tc.want {
+			t.Errorf("state=%q error=%q provision=%q: label %q, want %q", tc.state, tc.lastTurnError, tc.provision, got, tc.want)
+		}
+	}
+}
+
+// A provider error that arrived as a JSON body reads as its message in the
+// text view; anything that is not such a body is shown unchanged.
+func TestReadableTurnError(t *testing.T) {
+	for _, tc := range []struct{ raw, want string }{
+		{`{"type":"error","status":400,"error":{"type":"invalid_request_error","message":"The 'model-x' model is not supported.","code":"model_not_found"}}`, "The 'model-x' model is not supported. (model_not_found)"},
+		{"{\"error\":{\"message\":\"The 'model-x' model is not supported.\",\"code\":\"model_not_found\"}}\n\nChoose another model.", "The 'model-x' model is not supported. (model_not_found) Choose another model."},
+		{`{"message":"rate limited"}`, "rate limited"},
+		{`{"error":{"message":"model_not_found: bad model","code":"model_not_found"}}`, "model_not_found: bad model"},
+		{"model_not_found: 'model-x' is not supported", "model_not_found: 'model-x' is not supported"},
+		{`{"unexpected":true}`, `{"unexpected":true}`},
+		{`{not json`, `{not json`},
+		{"  spaced  ", "spaced"},
+		{"", ""},
+	} {
+		if got := readableTurnError(tc.raw); got != tc.want {
+			t.Errorf("readableTurnError(%q) = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+}
+
+// With --include-terminated the list request already returns terminated
+// sessions (no separate count). A project whose only orchestrator is
+// terminated must still read "(no active sessions)", not as if a live
+// orchestrator were hidden.
+func TestSessionList_IncludeTerminatedCountsTerminatedOrchestratorAsNotLive(t *testing.T) {
+	cfg := setConfigEnv(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method != http.MethodGet || r.URL.Path != "/api/v1/sessions" || r.URL.Query().Has("active") {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, `{"sessions":[`+sessionJSON("demo-orch-old", "demo", "orchestrator", "terminated", true)+`]}`)
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+
+	out, errOut, err := executeCLI(t, Deps{
+		ProcessAlive: func(int) bool { return true },
+	}, "session", "ls", "--project", "demo", "--include-terminated")
+	if err != nil {
+		t.Fatalf("session ls failed: %v\nstderr=%s", err, errOut)
+	}
+	if !strings.Contains(out, "(no active sessions)") || strings.Contains(out, "worker sessions") {
+		t.Fatalf("a terminated orchestrator read as a live hidden one:\n%s", out)
+	}
+	if !strings.Contains(out, "1 terminated orchestrator session hidden. Use --all --include-terminated to show.") {
+		t.Fatalf("hint for the terminated orchestrator missing:\n%s", out)
 	}
 }

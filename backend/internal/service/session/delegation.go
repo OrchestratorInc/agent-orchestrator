@@ -2,8 +2,6 @@ package session
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
@@ -11,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 )
@@ -163,7 +162,7 @@ func (s *Service) requireUnusedTaskBranch(ctx context.Context, project domain.Pr
 	for _, path := range paths {
 		refs, err := gitWorkspaceOutput(ctx, path, "for-each-ref", "--format=%(refname)", "refs/heads/", "refs/remotes/")
 		if err != nil {
-			return fmt.Errorf("check task branch in %q: %w", path, err)
+			return errors.Errorf("check task branch in %q: %w", path, err)
 		}
 		for _, ref := range strings.Fields(refs) {
 			if ref == "refs/heads/"+branch || strings.HasPrefix(ref, "refs/remotes/") && strings.HasSuffix(ref, "/"+branch) {
@@ -225,7 +224,7 @@ func (s *Service) refineDelegatedTaskTitleInBackground(workerID domain.SessionID
 func (s *Service) refineDelegatedTaskTitle(ctx context.Context, workerID domain.SessionID, in DelegateTaskInput) error {
 	raw, err := s.manager.RunBackgroundTask(ctx, workerID, delegatedTaskTitleSystemPrompt, in.Brief)
 	if err != nil {
-		return fmt.Errorf("generate title with worker harness: %w", err)
+		return errors.Errorf("generate title with worker harness: %w", err)
 	}
 	title := generatedTaskTitle(raw)
 	if title == "" {
@@ -235,7 +234,7 @@ func (s *Service) refineDelegatedTaskTitle(ctx context.Context, workerID domain.
 		ctx, workerID, delegatedTaskDisplayName(in.Brief), title, s.now(),
 	)
 	if err != nil {
-		return fmt.Errorf("apply generated title to %s: %w", workerID, err)
+		return errors.Errorf("apply generated title to %s: %w", workerID, err)
 	}
 	return nil
 }

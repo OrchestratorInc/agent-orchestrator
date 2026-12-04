@@ -41,6 +41,25 @@ func TestRootHelpDoesNotShowDaemon(t *testing.T) {
 	}
 }
 
+// `ao --help` leads with the one-command flow so a coding agent reading it
+// finds setup and task before the long command list.
+func TestRootHelpStartsWithSetupAndTask(t *testing.T) {
+	out, _, err := executeCLI(t, Deps{}, "--help")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := strings.Index(out, "Start here:")
+	commands := strings.Index(out, "Available Commands:")
+	if start < 0 || commands < 0 || start > commands {
+		t.Fatalf("help should show a Start here block before the command list:\n%s", out)
+	}
+	for _, want := range []string{"ao setup --json", `ao task start "<brief>" --wait`, "ao task status <task-id>"} {
+		if !strings.Contains(out[start:commands], want) {
+			t.Fatalf("Start here block missing %q:\n%s", want, out)
+		}
+	}
+}
+
 // A daemon refused because another AO process owns its data dir exits 75
 // (EX_TEMPFAIL), so supervisors can tell it apart from a crash (1).
 func TestExitCodeDataDirLocked(t *testing.T) {

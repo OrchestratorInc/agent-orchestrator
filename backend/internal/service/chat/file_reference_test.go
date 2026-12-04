@@ -16,9 +16,9 @@ func TestSwitchRejectsFileReferenceBeforeAnyLifecycleWork(t *testing.T) {
 	// An uninitialized service panics if lifecycle/storage work is reached.
 	ref := testFileReference()
 	var svc Service
-	_, switched, err := svc.SwitchProviderAndSend(context.Background(), domain.SessionID("other"), domain.ProviderSwitchRequest{}, ports.ChatUserMessage{Content: []ports.ChatContent{{Type: "file_reference", FileReference: &ref}}})
-	if switched || !errors.Is(err, ErrFileReferenceInvalid) {
-		t.Fatalf("switched=%v err=%v", switched, err)
+	result, err := svc.SwitchProviderAndSend(context.Background(), domain.SessionID("other"), domain.ProviderSwitchRequest{}, ports.ChatUserMessage{Content: []ports.ChatContent{{Type: "file_reference", FileReference: &ref}}})
+	if result.Switched || !errors.Is(err, ErrFileReferenceInvalid) {
+		t.Fatalf("switched=%v err=%v", result.Switched, err)
 	}
 }
 

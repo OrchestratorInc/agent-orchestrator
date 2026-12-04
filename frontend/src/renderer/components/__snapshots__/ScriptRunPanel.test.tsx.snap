@@ -451,27 +451,26 @@ exports[`ScriptRunPanel > opens a failed step with its hint, who ran it and wher
           >
             <svg
               aria-hidden="true"
-              class="lucide lucide-copy icon icon-copy size-3.5"
+              class="icon icon-copy size-3.5"
               fill="none"
-              height="24"
+              height="20"
               stroke="currentColor"
               stroke-linecap="round"
               stroke-linejoin="round"
-              stroke-width="1.5"
-              viewBox="0 0 24 24"
-              width="24"
+              stroke-width="1.35"
+              viewBox="1.5 1.5 17 17"
+              width="20"
               xmlns="http://www.w3.org/2000/svg"
             >
               <rect
-                height="14"
-                rx="2"
-                ry="2"
-                width="14"
-                x="8"
-                y="8"
+                height="9.6"
+                rx="2.3"
+                width="9.6"
+                x="7.1"
+                y="7.1"
               />
               <path
-                d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"
+                d="M7.1 12.9H5.6C4.35 12.9 3.3 11.85 3.3 10.6V5.6C3.3 4.35 4.35 3.3 5.6 3.3H10.6C11.85 3.3 12.9 4.35 12.9 5.6V7.1"
               />
             </svg>
           </button>
@@ -777,27 +776,26 @@ Pulling cache
           >
             <svg
               aria-hidden="true"
-              class="lucide lucide-copy icon icon-copy size-3.5"
+              class="icon icon-copy size-3.5"
               fill="none"
-              height="24"
+              height="20"
               stroke="currentColor"
               stroke-linecap="round"
               stroke-linejoin="round"
-              stroke-width="1.5"
-              viewBox="0 0 24 24"
-              width="24"
+              stroke-width="1.35"
+              viewBox="1.5 1.5 17 17"
+              width="20"
               xmlns="http://www.w3.org/2000/svg"
             >
               <rect
-                height="14"
-                rx="2"
-                ry="2"
-                width="14"
-                x="8"
-                y="8"
+                height="9.6"
+                rx="2.3"
+                width="9.6"
+                x="7.1"
+                y="7.1"
               />
               <path
-                d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"
+                d="M7.1 12.9H5.6C4.35 12.9 3.3 11.85 3.3 10.6V5.6C3.3 4.35 4.35 3.3 5.6 3.3H10.6C11.85 3.3 12.9 4.35 12.9 5.6V7.1"
               />
             </svg>
           </button>
