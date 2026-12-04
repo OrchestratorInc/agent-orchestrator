@@ -16,6 +16,7 @@ import { TooltipProvider } from "./ui/tooltip";
 import { appShortcutBus } from "../test/app-shortcut-bus";
 import { ProjectBoardActions } from "./ProjectBoardActions";
 import { useProjectOrchestratorAction } from "../hooks/useProjectOrchestratorAction";
+import { editorHandoffQueryKey } from "../hooks/useEditorHandoff";
 import { sessionInterfaceTransitionQueryKey } from "../hooks/useSessionInterfaceTransition";
 import { sessionInterfaceTransitionStatus } from "../test/interface-transition-fixtures";
 import { OrchestratorSpawnError } from "../lib/spawn-orchestrator";
@@ -638,6 +639,13 @@ describe("SessionTopbarActions panel controls", () => {
 });
 
 describe("SessionTopbarActions open-in-editor shortcut", () => {
+	async function waitForHandoffReady(queryClient: QueryClient, sessionId = "sess-1") {
+		await waitFor(() =>
+			expect(queryClient.getQueryState(editorHandoffQueryKey(sessionId))?.status).toBe("success"),
+		);
+		await act(async () => {});
+	}
+
 	it("omits the open-in-editor button from the topbar while keeping ⌘O working for local sessions", async () => {
 		const openMock = vi.fn().mockResolvedValue({ id: "cursor", name: "Cursor", kind: "editor" });
 		const getStateMock = vi.fn().mockResolvedValue({
@@ -651,9 +659,10 @@ describe("SessionTopbarActions open-in-editor shortcut", () => {
 		window.ao!.editorHandoff.getState = getStateMock;
 		window.ao!.editorHandoff.open = openMock;
 
-		renderTopbarSessions([worker], "sess-1");
+		const view = renderTopbarSessions([worker], "sess-1");
 
-		await waitFor(() => expect(getStateMock).toHaveBeenCalledWith("sess-1"));
+		await waitForHandoffReady(view.queryClient);
+		expect(getStateMock).toHaveBeenCalledWith("sess-1");
 		expect(screen.queryByRole("button", { name: "Open in Cursor" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Choose editor" })).not.toBeInTheDocument();
 
@@ -671,8 +680,8 @@ describe("SessionTopbarActions open-in-editor shortcut", () => {
 		window.ao!.editorHandoff.getState = getStateMock;
 		window.ao!.editorHandoff.open = openMock;
 
-		renderTopbarSessions([worker], "sess-1");
-		await waitFor(() => expect(getStateMock).toHaveBeenCalledWith("sess-1"));
+		const view = renderTopbarSessions([worker], "sess-1");
+		await waitForHandoffReady(view.queryClient);
 
 		act(() => appShortcutBus.emit({ id: "open-in-editor" }));
 		await waitFor(() => expect(openMock).toHaveBeenCalledWith({ sessionId: "sess-1", targetId: "file-manager" }));
@@ -690,7 +699,7 @@ describe("SessionTopbarActions open-in-editor shortcut", () => {
 		window.ao!.editorHandoff.open = openMock;
 
 		const view = renderTopbarSessions([worker], "sess-1");
-		await waitFor(() => expect(getStateMock).toHaveBeenCalledWith("sess-1"));
+		await waitForHandoffReady(view.queryClient);
 
 		act(() => appShortcutBus.emit({ id: "open-in-editor" }));
 		expect(openMock).not.toHaveBeenCalled();
@@ -701,8 +710,8 @@ describe("SessionTopbarActions open-in-editor shortcut", () => {
 			preferredEditorId: "cursor",
 			workspaceAvailable: true,
 		});
-		renderTopbarSessions([worker], "sess-1");
-		await waitFor(() => expect(getStateMock).toHaveBeenCalledTimes(2));
+		const nextView = renderTopbarSessions([worker], "sess-1");
+		await waitForHandoffReady(nextView.queryClient);
 
 		act(() => appShortcutBus.emit({ id: "open-in-editor" }));
 		await waitFor(() => expect(useUiStore.getState().globalToast).toMatchObject({
