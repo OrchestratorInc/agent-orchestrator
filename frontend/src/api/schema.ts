@@ -7279,6 +7279,8 @@ export interface components {
         };
         AutomationResponse: {
             activeRun?: components["schemas"]["AutomationRunSummaryResponse"];
+            /** @description Off (the default), each run starts a new session with only the prompt. On, a run sends its prompt as a new message to the previous run's session when that session still exists, has not ended, runs in Chat and is on the automation's agent, resuming a stopped agent first; otherwise it starts a new session, which later runs continue. A run in a kept session completes when its turn does, and the session stays open for the next run. */
+            continueSession: boolean;
             /** Format: date-time */
             createdAt: string;
             displayName: string;
@@ -9189,6 +9191,7 @@ export interface components {
             token: components["schemas"]["AccessTokenResponse"];
         };
         CreateAutomationRequest: {
+            continueSession?: null | boolean;
             cron?: string;
             displayName: string;
             effort?: string;
@@ -11936,6 +11939,7 @@ export interface components {
             path: string;
         };
         UpdateAutomationRequest: {
+            continueSession?: null | boolean;
             cron?: null | string;
             displayName?: null | string;
             effort?: null | string;

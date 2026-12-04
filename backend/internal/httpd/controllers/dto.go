@@ -2871,6 +2871,7 @@ type CreateAutomationRequest struct {
 	HookSignatureHeader string   `json:"hookSignatureHeader,omitempty"`
 	HookFilters         []string `json:"hookFilters,omitempty"`
 	HookDedupeKey       string   `json:"hookDedupeKey,omitempty"`
+	ContinueSession     *bool    `json:"continueSession,omitempty"`
 }
 
 // UpdateAutomationRequest is the partial body accepted when updating an automation.
@@ -2892,6 +2893,7 @@ type UpdateAutomationRequest struct {
 	HookSignatureHeader *string   `json:"hookSignatureHeader,omitempty"`
 	HookFilters         *[]string `json:"hookFilters,omitempty"`
 	HookDedupeKey       *string   `json:"hookDedupeKey,omitempty"`
+	ContinueSession     *bool     `json:"continueSession,omitempty"`
 }
 
 // AutomationRunSummaryResponse is the latest-run projection attached to a definition.
@@ -2934,6 +2936,7 @@ type AutomationResponse struct {
 	HookSignatureHeader string   `json:"hookSignatureHeader,omitempty"`
 	HookFilters         []string `json:"hookFilters,omitempty"`
 	HookDedupeKey       string   `json:"hookDedupeKey,omitempty"`
+	ContinueSession     bool     `json:"continueSession" description:"Off (the default), each run starts a new session with only the prompt. On, a run sends its prompt as a new message to the previous run's session when that session still exists, has not ended, runs in Chat and is on the automation's agent, resuming a stopped agent first; otherwise it starts a new session, which later runs continue. A run in a kept session completes when its turn does, and the session stays open for the next run."`
 }
 
 // HookCallResponse reports what happened to one call to /hooks/{hookKey}.
