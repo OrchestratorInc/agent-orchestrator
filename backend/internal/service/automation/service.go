@@ -16,7 +16,7 @@ import (
 
 const (
 	maxDisplayNameRunes = 120
-	maxPromptBytes      = 4096
+	maxPromptBytes      = 100 << 10
 )
 
 // Store is the persistence surface needed for definition management.
@@ -146,7 +146,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 	}
 	prompt := strings.TrimSpace(input.Prompt)
 	if prompt == "" || len(prompt) > maxPromptBytes {
-		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_PROMPT", "Automation prompt must be between 1 and 4096 bytes", nil)
+		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_PROMPT", "Automation prompt must be between 1 byte and 100 KiB", nil)
 	}
 	if input.Kind != domain.KindWorker && input.Kind != domain.KindOrchestrator {
 		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_KIND", "Automation kind must be worker or orchestrator", nil)
@@ -179,6 +179,9 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 		input.HookSignatureHeader = strings.TrimSpace(input.HookSignatureHeader)
 		if err := validateHook(input.HookSecret, input.HookSignatureHeader, input.HookFilters, input.HookDedupeKey); err != nil {
 			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_HOOK", err.Error(), nil)
+		}
+		if len(prompt) > maxHookPromptBytes {
+			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_PROMPT", "A prompt for an automation that runs when called must be 64 KiB or fewer", nil)
 		}
 		hookKey = newHookKey()
 	default:
@@ -329,7 +332,7 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 	if input.Prompt != nil {
 		rec.Prompt = strings.TrimSpace(*input.Prompt)
 		if rec.Prompt == "" || len(rec.Prompt) > maxPromptBytes {
-			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_PROMPT", "Automation prompt must be between 1 and 4096 bytes", nil)
+			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_PROMPT", "Automation prompt must be between 1 byte and 100 KiB", nil)
 		}
 	}
 	if input.Kind != nil {
@@ -372,6 +375,9 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 	scheduleChanged := input.RRule != nil || input.Cron != nil || input.Timezone != nil
 	hookChanged := input.HookSecret != nil || input.HookSignatureHeader != nil || input.HookFilters != nil || input.HookDedupeKey != nil
 	called := rec.Trigger == domain.AutomationTriggerCall
+	if called && len(rec.Prompt) > maxHookPromptBytes {
+		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_PROMPT", "A prompt for an automation that runs when called must be 64 KiB or fewer", nil)
+	}
 	if called && scheduleChanged {
 		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_SCHEDULE", "An automation that runs when called has no schedule", nil)
 	}

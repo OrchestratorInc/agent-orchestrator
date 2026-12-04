@@ -5240,7 +5240,6 @@
 	"automations.template.daily_pr_review_v1": "PR 검토 받은 편지함",
 	"automations.template.daily_issue_triage_v1": "일일 이슈 분류",
 	"automations.template.weekly_release_notes_v1": "주간 릴리스 노트",
-	"automations.validation.promptBytes": "프롬프트는 UTF-8 기준 4,096바이트 이내여야 합니다.",
 	"automations.customFrequency.weekdays": "평일 (월–금)",
 	"automations.search": "자동화 검색",
 	"automations.template.daily_pr_review_v1.description": "주의가 필요한 풀 리퀘스트를 찾아 검토 우선순위와 다음 단계를 정리합니다.",
