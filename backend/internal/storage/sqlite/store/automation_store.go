@@ -138,6 +138,7 @@ func (s *Store) UpdateAutomation(ctx context.Context, rec domain.Automation) (bo
 			HookSignatureHeader: rec.HookSignatureHeader,
 			HookFilters:         strings.Join(rec.HookFilters, "\n"),
 			HookDedupeKey:       rec.HookDedupeKey,
+			ContinueSession:     rec.ContinueSession,
 		})
 		if err != nil || rows == 0 || rec.Enabled || rec.Trigger != domain.AutomationTriggerCall {
 			return err
@@ -287,6 +288,7 @@ func automationToInsert(rec domain.Automation) gen.InsertAutomationParams {
 		HookSignatureHeader: rec.HookSignatureHeader,
 		HookFilters:         strings.Join(rec.HookFilters, "\n"),
 		HookDedupeKey:       rec.HookDedupeKey,
+		ContinueSession:     rec.ContinueSession,
 	}
 }
 
@@ -317,6 +319,7 @@ func automationFromGen(row gen.Automation) domain.Automation {
 		HookSignatureHeader: row.HookSignatureHeader,
 		HookFilters:         splitLines(row.HookFilters),
 		HookDedupeKey:       row.HookDedupeKey,
+		ContinueSession:     row.ContinueSession,
 	}
 }
 
@@ -613,10 +616,24 @@ func (s *Store) ListAutomationRuns(ctx context.Context, filter domain.Automation
 
 // AutomationSessionReadyToComplete reads durable completion evidence. Idle
 // workers with no successful outcome, unsettled turns, or open PRs stay active.
-func (s *Store) AutomationSessionReadyToComplete(ctx context.Context, id domain.SessionID, now time.Time) (bool, error) {
-	ready, err := s.qr.AutomationSessionReadyToComplete(ctx, gen.AutomationSessionReadyToCompleteParams{SessionID: id, Now: timePtrToNullTime(&now)})
+// A Chat run that sent its prompt under its own id is judged by that turn.
+// turnOnly asks only whether the turn finished.
+func (s *Store) AutomationSessionReadyToComplete(ctx context.Context, id domain.SessionID, runID domain.AutomationRunID, turnOnly bool, now time.Time) (bool, error) {
+	ready, err := s.qr.AutomationSessionReadyToComplete(ctx, gen.AutomationSessionReadyToCompleteParams{SessionID: id, RunID: string(runID), TurnOnly: turnOnly, Now: timePtrToNullTime(&now)})
 	if err != nil {
 		return false, fmt.Errorf("read automation session completion: %w", err)
 	}
 	return ready, nil
+}
+
+// LatestAutomationRunSessionID returns the session of the newest run that has one.
+func (s *Store) LatestAutomationRunSessionID(ctx context.Context, id domain.AutomationID) (domain.SessionID, bool, error) {
+	sessionID, err := s.qr.GetLatestAutomationRunSessionID(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && sessionID == nil) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("latest automation run session %s: %w", id, err)
+	}
+	return *sessionID, true, nil
 }

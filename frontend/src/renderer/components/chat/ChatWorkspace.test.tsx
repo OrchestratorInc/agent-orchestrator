@@ -5856,7 +5856,7 @@ describe("automation reports", () => {
 		const steered: ConversationActivity = {
 			kind: "activity", id: "steered-feedback", turnId: "turn-1", sequence: 17, revision: 1, activityKind: "system", status: "completed",
 			summary: "Steered: Cloud's own wording", createdAt: "2026-09-28T12:00:02Z",
-			detail: { event: "steer", text: "Cloud's own wording", origin: "automation", senderDisplayName: "GitHub", pullRequestEvent: event },
+			detail: { event: "steer", text: "Cloud's own wording", origin: "automation", senderDisplayName: "GitHub", senderLabel: "GitHub", pullRequestEvent: event },
 		};
 		const snapshot: ConversationSnapshot = {
 			...chatFixture,

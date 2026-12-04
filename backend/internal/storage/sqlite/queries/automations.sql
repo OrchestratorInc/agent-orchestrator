@@ -2,20 +2,20 @@
 INSERT INTO automations (
     id, project_id, display_name, prompt, kind, harness, rrule_text,
     timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case,
-    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key, continue_session
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: GetAutomation :one
 SELECT id, project_id, display_name, prompt, kind, harness, rrule_text,
     timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case,
-    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key
+    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key, continue_session
 FROM automations
 WHERE id = ?;
 
 -- name: ListAutomations :many
 SELECT id, project_id, display_name, prompt, kind, harness, rrule_text,
     timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case,
-    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key
+    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key, continue_session
 FROM automations
 WHERE (sqlc.arg(project_id) = '' OR project_id = sqlc.arg(project_id))
   AND (sqlc.arg(enabled_filter) < 0 OR enabled = sqlc.arg(enabled_filter))
@@ -25,7 +25,7 @@ LIMIT sqlc.arg(page_limit) OFFSET sqlc.arg(page_offset);
 -- name: GetAutomationByHookKey :one
 SELECT id, project_id, display_name, prompt, kind, harness, rrule_text,
     timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case,
-    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key
+    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key, continue_session
 FROM automations
 WHERE hook_key = ?;
 
@@ -39,7 +39,7 @@ WHERE (sqlc.arg(project_id) = '' OR project_id = sqlc.arg(project_id))
 UPDATE automations
 SET display_name = ?, prompt = ?, kind = ?, harness = ?, model = ?, mode = ?, effort = ?, rrule_text = ?,
     timezone = ?, enabled = ?, next_run_at = ?, last_run_at = ?, updated_at = ?, use_case = ?,
-    hook_secret = ?, hook_signature_header = ?, hook_filters = ?, hook_dedupe_key = ?
+    hook_secret = ?, hook_signature_header = ?, hook_filters = ?, hook_dedupe_key = ?, continue_session = ?
 WHERE id = ?;
 
 -- name: DeleteAutomation :execrows
@@ -53,7 +53,7 @@ WHERE id = ? AND enabled = 1 AND next_run_at = ?;
 -- name: ListDueAutomations :many
 SELECT id, project_id, display_name, prompt, kind, harness, rrule_text,
     timezone, enabled, next_run_at, last_run_at, created_at, updated_at, model, mode, effort, template_id, use_case,
-    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key
+    trigger_kind, hook_key, hook_secret, hook_signature_header, hook_filters, hook_dedupe_key, continue_session
 FROM automations
 WHERE enabled = 1 AND trigger_kind = 'schedule' AND next_run_at <= ?
   AND project_id IN (SELECT id FROM projects WHERE archived_at IS NULL)
@@ -106,6 +106,12 @@ LIMIT 1;
 UPDATE automation_runs
 SET manual = 1, updated_at = ?
 WHERE id = ? AND status = 'pending' AND manual = 0;
+
+-- name: GetLatestAutomationRunSessionID :one
+SELECT session_id FROM automation_runs
+WHERE automation_id = ? AND session_id IS NOT NULL
+ORDER BY scheduled_for DESC, id DESC
+LIMIT 1;
 
 -- name: GetAutomationRunByOccurrence :one
 SELECT id, automation_id, scheduled_for, session_id, status, attempt_count,
@@ -228,18 +234,20 @@ WHERE status = 'pending' AND manual = 0 AND scheduled_for <= sqlc.arg(now)
   );
 
 -- Idle alone is not completion: a successful durable turn (Chat) or a settled
--- done report (TUI) is required, with no outstanding work or open PR.
+-- done report (TUI) is required, with no outstanding work or open PR. With
+-- turn_only, a kept session's run completes when its own turn does; the run
+-- that started the session owns its first turn.
 -- name: AutomationSessionReadyToComplete :one
 SELECT EXISTS (
     SELECT 1 FROM sessions s
     WHERE s.id = sqlc.arg(session_id)
       AND s.is_terminated = 0 AND s.activity_state = 'idle'
-      AND NOT EXISTS (
+      AND (CAST(sqlc.arg(turn_only) AS BOOLEAN) OR (NOT EXISTS (
           SELECT 1 FROM reports r
           WHERE r.id = (SELECT id FROM reports WHERE session_id = s.id ORDER BY created_at DESC, rowid DESC LIMIT 1)
             AND r.state IN ('needs_input', 'stuck')
       )
-      AND NOT EXISTS (SELECT 1 FROM pr WHERE session_id = s.id AND pr_state IN ('open', 'draft'))
+      AND NOT EXISTS (SELECT 1 FROM pr WHERE session_id = s.id AND pr_state IN ('open', 'draft'))))
       AND NOT EXISTS (
           SELECT 1 FROM conversation_turns t
           JOIN conversations c ON c.id = t.conversation_id
@@ -247,14 +255,27 @@ SELECT EXISTS (
             AND t.state IN ('queued', 'running')
       )
       AND (
-          (s.session_mode = 'chat' AND (
+          (s.session_mode = 'chat' AND COALESCE((
+              SELECT t.state FROM conversations c
+              JOIN conversation_messages m ON m.conversation_id = c.id AND m.client_message_id = sqlc.arg(run_id)
+              JOIN conversation_turns t ON t.id = m.turn_id
+              WHERE (c.session_id = s.id OR c.current_session_id = s.id) AND t.handled_by_session_id = s.id AND m.client_message_id <> ''
+              LIMIT 1
+          ), CASE WHEN CAST(sqlc.arg(turn_only) AS BOOLEAN) THEN (
+              SELECT t.state FROM conversation_turns t
+              JOIN conversations c ON c.id = t.conversation_id
+              WHERE t.handled_by_session_id = s.id AND c.scope IN ('session', 'project')
+                AND t.rolled_back_at IS NULL AND t.promoted_to_turn_id IS NULL
+                AND t.branch_id = c.active_branch_id
+              ORDER BY t.requested_at, t.rowid LIMIT 1
+          ) ELSE (
               SELECT t.state FROM conversation_turns t
               JOIN conversations c ON c.id = t.conversation_id
               WHERE t.handled_by_session_id = s.id AND c.scope IN ('session', 'project')
                 AND t.rolled_back_at IS NULL AND t.promoted_to_turn_id IS NULL
                 AND t.branch_id = c.active_branch_id
               ORDER BY t.requested_at DESC, t.rowid DESC LIMIT 1
-          ) = 'completed')
+          ) END) = 'completed')
           OR (s.session_mode = 'tui' AND EXISTS (
               SELECT 1 FROM reports r
               WHERE r.id = (SELECT id FROM reports WHERE session_id = s.id ORDER BY created_at DESC, rowid DESC LIMIT 1)

@@ -2,6 +2,7 @@ package automation
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -39,6 +40,7 @@ type Deps struct {
 	// Spawner is the existing daemon session service; automations do not add a
 	// second launch path.
 	Spawner SessionSpawner
+	Logger  *slog.Logger
 	Clock   func() time.Time
 	NewID   func() string
 }
@@ -48,6 +50,7 @@ type Service struct {
 	store     Store
 	telemetry ports.EventSink
 	spawner   SessionSpawner
+	logger    *slog.Logger
 	clock     func() time.Time
 	newID     func() string
 	kick      chan struct{}
@@ -61,7 +64,10 @@ func New(deps Deps) *Service {
 	if deps.NewID == nil {
 		deps.NewID = uuid.NewString
 	}
-	return &Service{store: deps.Store, telemetry: deps.Telemetry, spawner: deps.Spawner, clock: deps.Clock, newID: deps.NewID, kick: make(chan struct{}, 1)}
+	if deps.Logger == nil {
+		deps.Logger = slog.Default()
+	}
+	return &Service{store: deps.Store, telemetry: deps.Telemetry, spawner: deps.Spawner, logger: deps.Logger, clock: deps.Clock, newID: deps.NewID, kick: make(chan struct{}, 1)}
 }
 
 // CreateInput is the validated user intent for one recurring definition.
@@ -86,6 +92,7 @@ type CreateInput struct {
 	HookSignatureHeader string
 	HookFilters         []string
 	HookDedupeKey       string
+	ContinueSession     *bool
 }
 
 // UpdateInput distinguishes omitted fields from explicit false/empty values.
@@ -108,6 +115,7 @@ type UpdateInput struct {
 	HookSignatureHeader *string
 	HookFilters         *[]string
 	HookDedupeKey       *string
+	ContinueSession     *bool
 }
 
 // Create validates, canonicalizes, and persists an automation definition.
@@ -216,6 +224,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 		HookSignatureHeader: input.HookSignatureHeader,
 		HookFilters:         input.HookFilters,
 		HookDedupeKey:       input.HookDedupeKey,
+		ContinueSession:     input.ContinueSession != nil && *input.ContinueSession,
 	}
 	created, err := s.store.CreateAutomation(ctx, rec)
 	if err != nil {
@@ -422,6 +431,9 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 		}
 		rec.RRuleText, rec.Timezone, rec.NextRunAt = schedule.RRuleText, schedule.Timezone, schedule.NextRunAt
 	}
+	if input.ContinueSession != nil {
+		rec.ContinueSession = *input.ContinueSession
+	}
 	if input.Enabled != nil {
 		wasEnabled := rec.Enabled
 		rec.Enabled = *input.Enabled
@@ -571,7 +583,7 @@ func (s *Service) closeEndedManualRun(ctx context.Context, run domain.Automation
 	case session.IsTerminated:
 		return store.FailAutomationRun(ctx, run.ID, run.ErrorMessage, now)
 	case session.Activity.State == domain.ActivityExited:
-		return s.failExitedManualRun(ctx, store, run, session, now)
+		return store.FailAutomationRun(ctx, run.ID, exitedBeforeDoneMessage, now)
 	default:
 		return false, nil
 	}

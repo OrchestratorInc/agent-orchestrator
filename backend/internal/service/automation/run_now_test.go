@@ -37,6 +37,12 @@ func (s *configSpawner) RequestKill(_ context.Context, id domain.SessionID) (ses
 	return sessionmanager.KillResult{}, nil
 }
 
+func (s *configSpawner) ResumeAgent(context.Context, domain.SessionID) error { return nil }
+
+func (s *configSpawner) SendWithClientMessageID(context.Context, domain.SessionID, string, string) error {
+	return nil
+}
+
 type runNowFixture struct {
 	ctx     context.Context
 	store   *sqlite.Store
@@ -333,6 +339,9 @@ func TestAnEndedManualRunIsClosed(t *testing.T) {
 			t.Run(tc.name+" via "+via, func(t *testing.T) {
 				f := newRunNowFixture(t)
 				auto := f.createHourly(t, false)
+				if _, err := f.svc.Update(f.ctx, auto.ID, UpdateInput{Kind: &tc.kind}); err != nil {
+					t.Fatalf("Update kind: %v", err)
+				}
 				first, err := f.svc.RunNow(f.ctx, auto.ID)
 				if err != nil {
 					t.Fatalf("RunNow: %v", err)
@@ -368,8 +377,17 @@ func TestAnEndedManualRunIsClosed(t *testing.T) {
 				if got.Status != tc.wantStatus || got.ErrorMessage != tc.wantError {
 					t.Fatalf("first run = %s %q, want %s %q", got.Status, got.ErrorMessage, tc.wantStatus, tc.wantError)
 				}
+				if len(f.spawner.kills) != 0 {
+					t.Fatalf("kills = %v, want the ended run's session left open", f.spawner.kills)
+				}
+				if via == "scheduler" || !tc.wantQueued {
+					return
+				}
+				if err := f.svc.Tick(f.ctx, *f.now); err != nil && len(f.spawner.calls) != 1 {
+					t.Fatalf("Tick: %v, launches=%d", err, len(f.spawner.calls))
+				}
 				if killed := len(f.spawner.kills) == 1 && f.spawner.kills[0] == session.ID; killed != tc.wantKill || len(f.spawner.kills) > 1 {
-					t.Fatalf("kills = %v, want kill of %s: %v", f.spawner.kills, session.ID, tc.wantKill)
+					t.Fatalf("kills before the next launch = %v, want kill of %s: %v", f.spawner.kills, session.ID, tc.wantKill)
 				}
 			})
 		}

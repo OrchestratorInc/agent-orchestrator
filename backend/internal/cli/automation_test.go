@@ -495,6 +495,37 @@ func TestAutomationUpdateModelAndEffort(t *testing.T) {
 	}
 }
 
+func TestAutomationContinueSessionFlag(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+		want any
+	}{
+		{name: "create fresh by default", args: []string{"create", "--project", "demo", "--name", "Morning", "--prompt", "Review", "--cron", "0 9 * * *", "--timezone", "UTC"}},
+		{name: "create continuing", args: []string{"create", "--project", "demo", "--name", "Morning", "--prompt", "Review", "--cron", "0 9 * * *", "--timezone", "UTC", "--continue-session"}, want: true},
+		{name: "update keeps when omitted", args: []string{"update", "automation-1", "--name", "Renamed"}},
+		{name: "update continuing", args: []string{"update", "automation-1", "--continue-session"}, want: true},
+		{name: "update fresh", args: []string{"update", "automation-1", "--continue-session=false"}, want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := setConfigEnv(t)
+			server, capture := automationServer(t, http.StatusOK, `{"automation":{"id":"automation-1","displayName":"Morning"}}`)
+			writeRunFileFor(t, cfg, server)
+			if _, stderr, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }, Now: func() time.Time { return time.Now() }}, append([]string{"automation"}, tc.args...)...); err != nil {
+				t.Fatalf("%v: %v stderr=%s", tc.args, err, stderr)
+			}
+			var body map[string]any
+			if err := json.Unmarshal(capture.body, &body); err != nil {
+				t.Fatal(err)
+			}
+			if got, ok := body["continueSession"]; got != tc.want || (tc.want == nil && ok) {
+				t.Fatalf("continueSession=%v (present=%t), want %v: body=%s", got, ok, tc.want, capture.body)
+			}
+		})
+	}
+}
+
 // The daemon owns effort checks: create and update print its refusal as-is.
 func TestAutomationEffortSurfacesDaemonRefusal(t *testing.T) {
 	const refusal = `{"error":"invalid","code":"UNSUPPORTED_EFFORT","message":"unsupported model effort for harness \"aider\": effort is only supported for codex","requestId":"req-1"}`
@@ -522,9 +553,10 @@ func TestAutomationGetPrintsModelAndEffort(t *testing.T) {
 		name, response string
 		want, absent   []string
 	}{
-		{name: "scheduled with both", response: `{"automation":{"id":"automation-1","displayName":"Morning","rrule":"FREQ=DAILY","timezone":"UTC","model":"gpt-5.6-sol","effort":"high"}}`, want: []string{"Model: gpt-5.6-sol\n", "Effort: high\n", "Prompt: "}},
+		{name: "scheduled with both", response: `{"automation":{"id":"automation-1","displayName":"Morning","rrule":"FREQ=DAILY","timezone":"UTC","model":"gpt-5.6-sol","effort":"high"}}`, want: []string{"Model: gpt-5.6-sol\n", "Effort: high\n", "Each run: Starts fresh\n", "Prompt: "}},
 		{name: "called with model only", response: `{"automation":{"id":"automation-1","displayName":"Triage","trigger":"call","hookKey":"k1","model":"sonnet"}}`, want: []string{"Model: sonnet\n"}, absent: []string{"Effort:"}},
 		{name: "unset", response: `{"automation":{"id":"automation-1","displayName":"Morning","rrule":"FREQ=DAILY","timezone":"UTC"}}`, absent: []string{"Model:", "Effort:"}},
+		{name: "called continuing", response: `{"automation":{"id":"automation-1","displayName":"Triage","trigger":"call","hookKey":"k1","continueSession":true}}`, want: []string{"Each run: Continues the last run\n"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
