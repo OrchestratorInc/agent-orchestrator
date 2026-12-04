@@ -22,7 +22,7 @@ func (s *Store) InsertReminder(ctx context.Context, r domain.Reminder, limit int
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	q := s.qw.WithTx(tx)
+	q := s.txQueries(tx)
 	pending, err := q.CountPendingSessionReminders(ctx, r.SessionID)
 	if err != nil {
 		return fmt.Errorf("count reminders for %s: %w", r.SessionID, err)

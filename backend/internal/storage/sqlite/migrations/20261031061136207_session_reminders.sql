@@ -24,10 +24,13 @@ CREATE INDEX idx_session_reminders_due
     ON session_reminders(status, due_at, id);
 CREATE INDEX idx_session_reminders_session
     ON session_reminders(session_id, status, due_at);
+CREATE INDEX idx_session_reminders_project
+    ON session_reminders(project_id);
 -- +goose StatementEnd
 
 -- +goose Down
 -- +goose StatementBegin
+DROP INDEX IF EXISTS idx_session_reminders_project;
 DROP INDEX IF EXISTS idx_session_reminders_session;
 DROP INDEX IF EXISTS idx_session_reminders_due;
 DROP TABLE IF EXISTS session_reminders;

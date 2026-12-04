@@ -28,7 +28,7 @@ var timestampFenceTables = map[string]bool{
 	"sessions": true, "conversation_turns": true, "session_agent_accounts": true,
 	"session_cleanup_facts": true, "usage_sources": true, "usage_bindings": true,
 	"model_usage_events": true, "session_interface_transitions": true,
-	"codex_account_switches": true,
+	"codex_account_switches": true, "session_reminders": true,
 
 	"review": true, "review_run": true,
 	"conversations": true, "conversation_branches": true, "conversation_messages": true, "conversation_activities": true,
