@@ -242,6 +242,25 @@ func TestSessionKanbanExternalChangesAreValidating(t *testing.T) {
 	}
 }
 
+// An open thread only bots wrote (here Copilot, answered by a GitHub App
+// account) still holds a PR out of ready to merge.
+func TestSessionKanbanBotOnlyUnresolvedThreadHoldsPROutOfReady(t *testing.T) {
+	st := newFakeStore()
+	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer"}
+	st.pr["mer-1"] = domain.PRFacts{
+		URL: "pr1", HeadSHA: "head1", CI: domain.CIPassing, Mergeability: domain.MergeBlocked,
+		Review: domain.ReviewNone, UnresolvedThreads: true,
+	}
+
+	got, err := (&Service{store: st}).Get(context.Background(), "mer-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.KanbanColumn != domain.KanbanValidating || got.DisplayStatus != contract.DisplayCommented {
+		t.Fatalf("presentation = %q/%q, want %q/%q", got.KanbanColumn, got.DisplayStatus, domain.KanbanValidating, contract.DisplayCommented)
+	}
+}
+
 // Unresolved review threads (the THREADS count, AO's own included) hold a PR
 // out of review until someone resolves them.
 func TestSessionKanbanUnresolvedThreadsHoldPROutOfReview(t *testing.T) {
