@@ -135,15 +135,19 @@ func FuzzMigrateFromAnyReachableHistory(f *testing.F) {
 // build can apply early.
 const migrationHistoryWindow = 6
 
-// knownHistoryBreaks are reachable histories main does not migrate yet, keyed
-// by the migration applied early, for prefixes before the named version.
+// knownHistoryBreaks are reachable histories main does not migrate and will
+// not fix, keyed by the migration applied early, for prefixes before the named
+// version.
 var knownHistoryBreaks = map[string]struct {
 	before int64
 	why    string
 }{
-	"0121_session_reviewer_agent_config.sql": {before: 118, why: "prepareSessionReviewerAgentConfigMigration records 0118 whenever " +
-		"sessions.reviewer_agent_config exists, but that column now comes from 0121 and 0118 is the cancelled-turns rebuild, " +
-		"so 0118 never runs: conversation_turns keeps rejecting 'cancelled' and a UNIQUE retry-source index. Fixed by #9423."},
+	// prepareSessionReviewerAgentConfigMigration records 0118 whenever
+	// sessions.reviewer_agent_config exists, but that column now comes from 0121
+	// and 0118 is the cancelled-turns rebuild, so 0118 never runs:
+	// conversation_turns keeps rejecting 'cancelled' and a UNIQUE retry-source
+	// index. Main, nightly and stable builds apply 0118 before 0121.
+	"0121_session_reviewer_agent_config.sql": {before: 118, why: "dev databases from #4568's pre-merge branch only; won't fix (#9423 closed)"},
 }
 
 func shippedMigrationList(t testing.TB) goose.Migrations {
