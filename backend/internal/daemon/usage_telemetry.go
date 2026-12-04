@@ -70,6 +70,9 @@ func (f *usageTelemetryFlusher) flush(ctx context.Context, terminatedOnly bool) 
 		if err := f.store.DiscardPendingWorkerPRUsage(ctx); err != nil {
 			f.log.Warn("discard usage prs", "error", err)
 		}
+		if err := f.store.DiscardUsageBrowserTools(ctx); err != nil {
+			f.log.Warn("discard usage browser tools", "error", err)
+		}
 		return
 	}
 	if f.identity.ExportSuppressed() {
@@ -113,8 +116,42 @@ func (f *usageTelemetryFlusher) flush(ctx context.Context, terminatedOnly bool) 
 			break
 		}
 	}
+	f.flushBrowserTools(ctx, terminatedOnly, installID)
 	if !terminatedOnly {
 		f.flushPRs(ctx, installID)
+	}
+}
+
+// flushBrowserTools sends one ao.usage.browser_tool_switch per session and
+// browser tool family the agent used. Families come from a fixed list.
+func (f *usageTelemetryFlusher) flushBrowserTools(ctx context.Context, terminatedOnly bool, installID string) {
+	for {
+		batches, err := f.store.DrainUsageBrowserTools(ctx, 1000, terminatedOnly, installID)
+		if err != nil {
+			f.log.Warn("drain usage browser tools", "error", err)
+			return
+		}
+		for _, b := range batches {
+			if f.identity.ExportSuppressed() {
+				return
+			}
+			f.sink.Emit(ctx, ports.TelemetryEvent{
+				Name: "ao.usage.browser_tool_switch", Source: "daemon", OccurredAt: time.Now().UTC(),
+				Level: ports.TelemetryLevelInfo,
+				Payload: map[string]any{
+					"project_telemetry_id": b.ProjectTelemetryID,
+					"session_telemetry_id": deliverytelemetry.SessionTelemetryID(b.ProjectTelemetryID, b.SessionID),
+					"kind":                 telemetrymeta.SessionKind(domain.SessionKind(b.Kind), domain.ProjectID(b.ProjectID)),
+					"harness":              b.Harness,
+					"family":               b.Family,
+					"count":                b.Count,
+					"after_ao_browser":     b.AfterAOBrowser,
+				},
+			})
+		}
+		if len(batches) < 1000 {
+			break
+		}
 	}
 }
 

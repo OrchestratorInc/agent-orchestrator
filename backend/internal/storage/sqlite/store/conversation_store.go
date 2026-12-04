@@ -3731,6 +3731,9 @@ func (s *Store) UpsertActivity(
 		if err := s.recordSteerInteraction(ctx, q, db, conversationID, activity, now); err != nil {
 			return err
 		}
+		if err := s.recordUsageBrowserTool(ctx, db, conversationID, activity, now); err != nil {
+			return err
+		}
 		return q.InsertConversationActivity(ctx, gen.InsertConversationActivityParams{
 			ID:             activity.ID,
 			ConversationID: conversationID,

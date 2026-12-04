@@ -1,0 +1,51 @@
+package telemetrymeta
+
+import (
+	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+)
+
+func TestBrowserToolFamily(t *testing.T) {
+	mcp, cmd := domain.ActivityKindMCPTool, domain.ActivityKindCommand
+	tests := []struct {
+		name    string
+		kind    domain.ActivityKind
+		summary string
+		detail  string
+		want    string
+	}{
+		// Claude Code over ACP: the title is the raw MCP name.
+		{"claude playwright", mcp, "mcp__playwright__browser_navigate", `{"protocol":"acp"}`, BrowserToolPlaywrightMCP},
+		{"claude devtools", mcp, "mcp__chrome-devtools__take_screenshot", `{}`, BrowserToolChromeDevToolsMCP},
+		{"claude in chrome", mcp, "mcp__claude-in-chrome__navigate", `{}`, BrowserToolClaudeInChrome},
+		{"claude ao computer use", mcp, "mcp__ao__click", `{}`, BrowserToolComputerUse},
+		{"claude computer-use mcp", mcp, "mcp__computer-use__screenshot", `{}`, BrowserToolComputerUse},
+		{"claude ao browser_run", mcp, "mcp__ao__browser_run", `{}`, BrowserToolAO},
+		{"claude other ao tool", mcp, "mcp__ao__html_render", `{}`, ""},
+		{"claude docs tool", mcp, "mcp__claude_ai_Claude_Docs__update", `{}`, ""},
+		{"claude browserbase", mcp, "mcp__browserbase__stagehand_act", `{}`, BrowserToolOtherMCP},
+		{"plain title", mcp, "Read frontend/src/main/browser-view-host.ts", `{}`, ""},
+		// Codex: explicit server and tool.
+		{"codex playwright", mcp, "Called playwright/browser_click", `{"server":"playwright","toolName":"browser_click"}`, BrowserToolPlaywrightMCP},
+		{"codex cua", mcp, "Called cua_repl/js", `{"server":"cua_repl","toolName":"js"}`, BrowserToolComputerUse},
+		{"codex ao click", mcp, "Called ao/click", `{"server":"ao","toolName":"click"}`, BrowserToolComputerUse},
+		{"codex github", mcp, "Called codex_apps/github.search_prs", `{"server":"codex_apps","toolName":"github.search_prs"}`, ""},
+		// OpenCode: bare names, no server.
+		{"opencode webfetch", mcp, "webfetch", `{"protocol":"acp"}`, ""},
+		// Shell commands.
+		{"npx playwright", cmd, "", `{"command":"npx playwright test --project=chromium"}`, BrowserToolPlaywrightScript},
+		{"python playwright", cmd, "python3 -m playwright install", `{}`, BrowserToolPlaywrightScript},
+		{"headless chrome", cmd, "", `{"command":"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --headless --screenshot https://x"}`, BrowserToolHeadlessChrome},
+		{"ao browser", cmd, "", `{"command":"ao browser open https://example.com"}`, BrowserToolAO},
+		{"grep mentioning playwright", cmd, "", `{"command":"grep -rn playwright src"}`, ""},
+		{"not a tool", domain.ActivityKindReasoning, "mcp__playwright__browser_click", `{}`, ""},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := BrowserToolFamily(test.kind, test.summary, []byte(test.detail)); got != test.want {
+				t.Fatalf("got %q, want %q", got, test.want)
+			}
+		})
+	}
+}
