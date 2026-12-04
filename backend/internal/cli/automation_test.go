@@ -151,6 +151,28 @@ func TestAutomationListEmptyJSON(t *testing.T) {
 	}
 }
 
+// A Run now run stays marked manual when the CLI re-prints the list as JSON.
+func TestAutomationListJSONKeepsManualLatestRun(t *testing.T) {
+	cfg := setConfigEnv(t)
+	server, _ := automationServer(t, http.StatusOK, `{"automations":[{"id":"automation-1","latestRun":{"id":"run-1","status":"running","scheduledFor":"2026-12-04T10:00:00Z","manual":true}}]}`)
+	writeRunFileFor(t, cfg, server)
+	out, stderr, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "automation", "list", "--json")
+	if err != nil {
+		t.Fatalf("err=%v stderr=%s", err, stderr)
+	}
+	var got struct {
+		Automations []struct {
+			LatestRun map[string]any `json:"latestRun"`
+		} `json:"automations"`
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Automations) != 1 || got.Automations[0].LatestRun["manual"] != true {
+		t.Fatalf("manual lost from latestRun: %s", out)
+	}
+}
+
 type automationCapture struct {
 	method, path string
 	body         []byte

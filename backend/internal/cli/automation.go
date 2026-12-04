@@ -45,6 +45,7 @@ type automationRunSummaryDTO struct {
 	SessionID    string    `json:"sessionId,omitempty"`
 	ErrorMessage string    `json:"errorMessage,omitempty"`
 	ScheduledFor time.Time `json:"scheduledFor"`
+	Manual       bool      `json:"manual,omitempty"`
 }
 type automationRunDTO struct {
 	ID           string     `json:"id"`
