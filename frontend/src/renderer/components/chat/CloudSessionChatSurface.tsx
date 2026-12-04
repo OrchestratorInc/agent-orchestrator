@@ -11,7 +11,7 @@ import { useCloudOffering } from "../../hooks/useCloudOffering";
 import { MENTIONS_FEATURE, QUEUED_DELETE_FEATURE, QUEUED_EDIT_FEATURE, QUEUED_STEER_FEATURE } from "../../lib/cloud-offering";
 import type { ShellTerminal } from "../../hooks/useShellTerminals";
 import { useRestoreSession } from "../../hooks/useRestoreSession";
-import { SessionRestoreComposerRow } from "../SessionRestoreComposerRow";
+import { SessionRestoreComposerRow, useSessionRestoreInFlight } from "../SessionRestoreComposerRow";
 import { useCloudSessionStartRequestInFlight, useCloudWorkspaceReady } from "../../hooks/useCloudWorkspaceReady";
 import { WORKER_STARTING_CODE, cloudWorkerReadRetry, cloudWorkerRequest, cloudWorkerStartingRetryDelay, cloudWorkerStartingWaits, recordCloudWorkspaceStartupEvent } from "../../lib/cloud-worker-starting";
 import { useChatMessageFocus, useChatNavigationRequest, type ChatMessageFocusTarget } from "../../hooks/useChatMessageFocus";
@@ -2423,6 +2423,7 @@ export function CloudSessionChatSurface({
 	// one from here; a teammate in a shared session sees the failure as it is.
 	const ownSession = session.cloud?.shared !== true && (!session.cloud?.createdByUserId || session.cloud.createdByUserId === me);
 	const providerConnections = useProviderConnections(ownSession && (CLOUD_AGENT_PROVIDERS as readonly string[]).includes(session.provider));
+	const restoreInFlight = useSessionRestoreInFlight(session);
 	const agentSignedOut = ownSession && providerConnections.isSuccess &&
 		(CLOUD_AGENT_PROVIDERS as readonly string[]).includes(session.provider) &&
 		!isCloudHarnessConnected(providerConnections.data, session.provider);
@@ -3106,6 +3107,8 @@ export function CloudSessionChatSurface({
 			// session would wait unanswered, so a guest cannot send one whatever their role.
 			composerLockedPlaceholder={session.isTerminated === true && cloud?.shared
 				? appI18n.t("chat.shared.archived")
+				: session.isTerminated === true && restoreInFlight
+				? appI18n.t("shell.restoringSession")
 				: readOnly
 				? appI18n.t(myRole === "viewer" ? "chat.shared.viewOnly" : "chat.shared.checkingAccess")
 				// The attached notice already names the writer and the place in line.
