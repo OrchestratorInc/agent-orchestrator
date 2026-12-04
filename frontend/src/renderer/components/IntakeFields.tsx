@@ -328,16 +328,22 @@ function IntakeInlineEditRow({
 		input.select();
 	}, [editing]);
 
+	const commit = (next: string) => {
+		if (next !== value) onChange(next);
+		setEditing(false);
+	};
+
 	const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
 		if (event.nativeEvent.isComposing || event.keyCode === 229) return;
 		if (event.key === "Enter") {
 			event.preventDefault();
-			setEditing(false);
+			commit(event.currentTarget.value);
 			return;
 		}
 		if (event.key === "Escape") {
 			event.preventDefault();
 			event.stopPropagation();
+			event.currentTarget.value = value;
 			setEditing(false);
 		}
 	};
@@ -350,9 +356,8 @@ function IntakeInlineEditRow({
 					id={id}
 					aria-label={label}
 					className="settings-inline-edit-input w-80 max-w-full"
-					value={value}
-					onChange={(event) => onChange(event.target.value)}
-					onBlur={() => setEditing(false)}
+					defaultValue={value}
+					onBlur={(event) => commit(event.currentTarget.value)}
 					onKeyDown={onKeyDown}
 					placeholder={placeholder}
 				/>
