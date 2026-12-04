@@ -626,6 +626,7 @@ export function toCloudWorkspaceSession(
 			...(session.requestedBy ? { requestedBy: session.requestedBy } : {}),
 			...(session.createdByUserId ? { createdByUserId: session.createdByUserId } : {}),
 			...(session.automationRunId ? { automationRunId: session.automationRunId } : {}),
+			...(session.run ? { run: { id: session.run.id, itemKey: session.run.itemKey } } : {}),
 		},
 		outputType: session.outputType,
 		requestedOutput: session.requestedOutput,

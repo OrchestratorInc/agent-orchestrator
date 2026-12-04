@@ -563,7 +563,7 @@ export interface CloudCpProjectListQuery extends CloudCpListQuery {
 
 import type { ChatFileReference, FileAnnotationResolution } from "../../../shared/chat-file-reference";
 import type { AddAgentAccountInput, CloudAgentAccount, SessionAgentAccount } from "../../../../../packages/cloud-client/src/types";
-import type { Project as CloudProjectSchema, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectRoleConfig, ProjectReviewer, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput } from "../../../../../packages/cloud-client/src/types";
+import type { Project as CloudProjectSchema, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectRoleConfig, ProjectReviewer, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput, Run, RunList, RunItem, RunStatus, RunItemStatus, ResumeRunInput, SessionRun } from "../../../../../packages/cloud-client/src/types";
 
 export type CloudCpProjectAgentConfig = ProjectAgentConfig;
 /** A project's environment variables; `value` only for an owner or admin (`editable`). */
@@ -578,6 +578,15 @@ export type CloudCpAutomationList = AutomationList;
 export type CloudCpAutomationRunList = AutomationRunList;
 export type CloudCpCreateAutomationRequest = CreateAutomationInput;
 export type CloudCpUpdateAutomationRequest = UpdateAutomationInput;
+/** One run of an orchestrator file's recipe in AO Cloud: its items, each a session, started at most maxParallel at a time. */
+export type CloudCpRun = Run;
+export type CloudCpRunList = RunList;
+export type CloudCpRunItem = RunItem;
+export type CloudCpRunStatus = RunStatus;
+export type CloudCpRunItemStatus = RunItemStatus;
+export type CloudCpResumeRunRequest = ResumeRunInput;
+/** The run and item a session was started for (session.run). */
+export type CloudCpSessionRun = SessionRun;
 export type CloudCpProjectRoleConfig = ProjectRoleConfig;
 /**
  * Where a Coder project's orchestrator runs (config.orchestratorSandboxProvider):
@@ -1064,6 +1073,8 @@ export interface CloudCpSession {
 	createdByUserId?: string;
 	/** The automation run the session was started for; such a session is shared only to watch, with teams and by link. */
 	automationRunId?: string;
+	/** The orchestrator-file run and item the session was started for; absent from a control plane without runs. */
+	run?: CloudCpSessionRun;
 	/** What the session owns. Absent from older control planes. */
 	outputType?: "none" | "pr" | "artifact" | "pr_artifact";
 	/** How many committed artifact files the session has, while the deployment keeps artifacts. */

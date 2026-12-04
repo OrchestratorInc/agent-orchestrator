@@ -37,6 +37,8 @@ export const QUEUED_DELETE_FEATURE = "queued-delete";
 export const QUEUED_STEER_FEATURE = "queued-steer";
 /** Offering feature of a control plane that schedules cloud automations (/orgs/{orgId}/automations). */
 export const AUTOMATIONS_FEATURE = "automations";
+/** Offering feature of a control plane that runs orchestrator-file recipes (/orgs/{orgId}/runs); its sessions carry run. */
+export const RUNS_FEATURE = "runs";
 /**
  * Offering feature the control plane sends when a project whose sessions run on
  * Coder may run its orchestrator on Coder too (config.orchestratorSandboxProvider

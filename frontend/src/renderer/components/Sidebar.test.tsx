@@ -2010,6 +2010,67 @@ describe("Sidebar", () => {
 		expect(screen.getByRole("button", { name: "Spawn Project One orchestrator" })).toBeTruthy();
 	});
 
+	describe("cloud runs", () => {
+		const runSession = (id: string, title: string, itemKey: string, createdAt: string): WorkspaceSession => ({
+			...session,
+			id,
+			title,
+			createdAt,
+			cloud: { orgId: "org-mine", run: { id: "run-1", itemKey } },
+		});
+		const cloudProject: WorkspaceSummary = {
+			...workspace,
+			kind: "cloud",
+			cloudOrgId: "org-mine",
+			sessions: [
+				session,
+				runSession("run-b", "services/b", "services/b", "2026-12-05T10:05:00Z"),
+				runSession("run-a", "services/a", "services/a", "2026-12-05T10:01:00Z"),
+			],
+		};
+
+		it("shows a run's sessions under one group row while the offering lists runs", async () => {
+			const user = userEvent.setup();
+			cloudMove.features = ["session.branch", "runs"];
+			try {
+				renderSidebar({ workspaces: [cloudProject], expandedProjectIds: ["proj-1"] });
+				const groups = screen.getByTestId("run-groups-proj-1");
+				// The run is not read while signed out, so its row stands in as "Run".
+				const toggle = within(groups).getByRole("button", { name: "Toggle Run run sessions" });
+				expect(toggle).toHaveAttribute("aria-expanded", "true");
+				const members = groups.querySelector('[data-run-group-sessions="run-1"]') as HTMLElement;
+				// In the order the run started them, not the project's own order.
+				expect(within(members).getAllByRole("button", { name: /^Open services/ }).map((row) => row.getAttribute("aria-label"))).toEqual([
+					"Open services/a",
+					"Open services/b",
+				]);
+				// The project's own session stays in its own list.
+				const own = screen.getByTestId("session-list-proj-1");
+				expect(within(own).getByRole("button", { name: "Open fix login" })).toBeInTheDocument();
+				expect(within(own).queryByRole("button", { name: /^Open services/ })).toBeNull();
+				// Keyboard navigation follows what is shown: the run's sessions, then the project's.
+				expect(useSidebarOrderStore.getState().sessionOrders[sessionUiKey("proj-1")]).toEqual(["run-a", "run-b", "proj-1-1"]);
+
+				await user.click(toggle);
+				expect(toggle).toHaveAttribute("aria-expanded", "false");
+				expect(groups.querySelector('[data-run-group-sessions="run-1"]')).toBeNull();
+				expect(useSidebarOrderStore.getState().sessionOrders[sessionUiKey("proj-1")]).toEqual(["proj-1-1"]);
+			} finally {
+				cloudMove.features = ["session.branch"];
+			}
+		});
+
+		it("lists every session as before when the offering has no runs", () => {
+			renderSidebar({ workspaces: [cloudProject], expandedProjectIds: ["proj-1"] });
+			expect(screen.queryByTestId("run-groups-proj-1")).toBeNull();
+			expect(document.querySelector("[data-run-group]")).toBeNull();
+			const own = screen.getByTestId("session-list-proj-1");
+			expect(within(own).getByRole("button", { name: "Open services/a" })).toBeInTheDocument();
+			expect(within(own).getByRole("button", { name: "Open services/b" })).toBeInTheDocument();
+			expect(within(own).getByRole("button", { name: "Open fix login" })).toBeInTheDocument();
+		});
+	});
+
 	it("returns to the project board from an orchestrator session without collapsing", async () => {
 		const user = userEvent.setup();
 		const orchestrator: WorkspaceSession = {
