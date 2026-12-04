@@ -396,7 +396,7 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 	const linkIfSignedIn = async (
 		password: string,
 		hostId: string,
-		options?: { ifListed?: boolean },
+		options?: { ifListed?: boolean; url?: string },
 	): Promise<{ linked: string; added: string; failed: boolean }> => {
 		setLinkError("");
 		// A development build must not publish its temporary ~/.ao/dev identity
@@ -430,6 +430,10 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 		}
 		return started.data;
 	};
+	const relinkAtTailnet = (data: { useTailscale?: boolean; securePairing?: { host: string }; password?: string; hostId?: string }) =>
+		data.useTailscale && data.securePairing?.host
+			? linkIfSignedIn(data.password ?? "", data.hostId ?? "", { ifListed: true, url: `https://${data.securePairing.host}` })
+			: undefined;
 
 	// Opened from the sidebar's Connect mobile, the user asked to pair a phone.
 	const settingsModal = useUiStore((state) => state.settingsModal);
@@ -485,7 +489,10 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 			// link usually lands before the quick tunnel's address is advertised.
 			const { data, error } = await apiClient.POST("/api/v1/mobile/enable");
 			if (error) throw apiErrorException(error);
-			if (!signedIn || data?.useTailscale) return data;
+			if (!signedIn || data?.useTailscale) {
+				if (data) await relinkAtTailnet(data);
+				return data;
+			}
 			invalidate(); // the code shows while the computer is linked
 			return linkAndStartRemoteAccess(data?.password ?? "", data?.hostId ?? "");
 		},
@@ -529,6 +536,8 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 						.then((ready) => ready && linkThisComputer(cloudBaseUrl, accountId, data.hostId ?? "", data.password ?? "", { ifListed: true, url: ready.url }))
 						.catch(reportLinkError);
 				}
+			} else if (data) {
+				await relinkAtTailnet(data);
 			}
 			return data;
 		},
