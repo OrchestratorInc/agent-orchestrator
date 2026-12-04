@@ -378,3 +378,27 @@ func TestCloudTLSKeepsPostQuantumKeyExchange(t *testing.T) {
 		t.Fatalf("negotiated key exchange = %v, want X25519MLKEM768", negotiated)
 	}
 }
+
+// An unknown --org keeps the sign-in just approved and exits 2 naming the
+// organizations to choose from.
+func TestCloudLoginWithAnUnknownOrgKeepsTheSignIn(t *testing.T) {
+	f, _ := cloudEnv(t)
+	fakeWorkOS(t)
+	out, _, err := runCloud(t, "cloud", "login", "--org", "nope")
+	if ExitCode(err) != 2 || !strings.Contains(err.Error(), `"nope"`) || !strings.Contains(err.Error(), "acme ("+fakeOrgID+")") || !strings.Contains(err.Error(), "mine ("+fakeOrg2ID+")") {
+		t.Fatalf("login --org nope: exit %d, err %v", ExitCode(err), err)
+	}
+	auth, _ := readSavedCloudAuth(t)
+	if !auth.cliTokens() || auth.ActiveOrgID != fakeOrgID {
+		t.Fatalf("saved sign-in = %+v, want it kept with the first organization", auth)
+	}
+	wantOutput(t, out, "Active organization: Acme")
+	// The sign-in works afterwards without signing in again.
+	f.json("GET "+orgBase+"/limits", 200, map[string]any{"maxActiveSessions": nil, "maxSessionMinutesPerDay": nil})
+	if _, _, err := runCloud(t, "cloud", "limits", "get"); err != nil {
+		t.Fatal(err)
+	}
+	if f.count("POST", "/api/cloud/v1/auth/cli/token") != 1 {
+		t.Fatal("signed in twice")
+	}
+}

@@ -24,13 +24,13 @@ func (c *commandContext) spawnCloud(cmd *cobra.Command, opts spawnOptions) (err 
 	defer func() { c.emitCloudCommand(cmd.Context(), "spawn", started, err) }()
 	for flag, set := range map[string]bool{
 		"--issue": opts.issue != "", "--claim-pr": opts.claimPR != "", "--no-takeover": opts.noTakeover,
-		"--review": opts.review, "--base": opts.baseBranch != "",
+		"--review": opts.review, "--base": opts.baseBranch != "", "--repo": len(opts.repos) > 0,
 	} {
 		if set {
 			return usageError{fmt.Errorf("%s is not available with --cloud", flag)}
 		}
 	}
-	flags := &cloudFlags{org: opts.org}
+	flags := &cloudFlags{org: opts.org, json: opts.json}
 	if opts.standalone {
 		if strings.TrimSpace(opts.harness) == "" {
 			return usageError{errors.New("--agent is required with --standalone")}

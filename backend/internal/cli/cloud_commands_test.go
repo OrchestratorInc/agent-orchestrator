@@ -722,3 +722,17 @@ func TestCloudCreatesSendAnIdempotencyKey(t *testing.T) {
 		t.Fatal("createStandaloneProject sent no Idempotency-Key")
 	}
 }
+
+// `ao spawn --cloud` refuses the local-only --repo and honours --json.
+func TestSpawnCloudRefusesRepoAndPrintsJSON(t *testing.T) {
+	f := signedIn(t)
+	f.json("POST "+orgBase+"/sessions", 201, map[string]any{"session": cloudSessionJSON(nil)})
+	if _, _, err := runCloud(t, "spawn", "--cloud", "--project", fakeProjectID, "--repo", "acme/api", "--name", "x", "--prompt", "x"); ExitCode(err) != 2 {
+		t.Fatalf("spawn --cloud --repo: exit %d (%v)", ExitCode(err), err)
+	}
+	out, _, err := runCloud(t, "spawn", "--cloud", "--project", fakeProjectID, "--agent", "codex", "--name", "x", "--prompt", "x", "--json")
+	var res cloudWaitResult
+	if err != nil || json.Unmarshal([]byte(out), &res) != nil || res.Session["id"] != fakeSessionID {
+		t.Fatalf("spawn --cloud --json = %q (%v)", out, err)
+	}
+}

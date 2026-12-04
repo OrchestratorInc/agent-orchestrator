@@ -323,14 +323,18 @@ func (c *commandContext) runCloudLogin(ctx context.Context, out io.Writer, flags
 	if account.User.Email != "" {
 		auth.UserEmail = account.User.Email
 	}
-	switch {
-	case strings.TrimSpace(flags.org) != "":
-		org, err := findCloudOrg(account.Organizations, strings.TrimSpace(flags.org))
-		if err != nil {
-			return err
+	// An unknown --org must not throw away the sign-in just approved: it is
+	// saved with the usual organization, and the command then exits 2 naming
+	// the organizations to choose from.
+	var unknownOrg error
+	if want := strings.TrimSpace(flags.org); want != "" {
+		if org, err := findCloudOrg(account.Organizations, want); err == nil {
+			auth.ActiveOrgID = org.ID
+		} else {
+			unknownOrg = usageError{fmt.Errorf("signed in, but you are not a member of organization %q; yours: %s. Pick one with `ao cloud org use <org>`", want, orgChoices(account.Organizations))}
 		}
-		auth.ActiveOrgID = org.ID
-	default:
+	}
+	if auth.ActiveOrgID == "" {
 		// Keep the organization chosen at the last sign-in, if still a member.
 		if previous, err := loadCloudAuth(); err == nil && previous.CloudURL == cloudURL {
 			if _, err := findCloudOrg(account.Organizations, previous.ActiveOrgID); err == nil {
@@ -350,16 +354,34 @@ func (c *commandContext) runCloudLogin(ctx context.Context, out io.Writer, flags
 		return fmt.Errorf("save your Orchestrator Cloud sign-in: %w", err)
 	}
 	if flags.json {
-		return writeJSON(out, cloudWhoami(auth, account))
+		if err := writeJSON(out, cloudWhoami(auth, account)); err != nil {
+			return err
+		}
+		return unknownOrg
 	}
 	_, err = fmt.Fprintf(out, "Orchestrator Cloud: %s\nActive organization: %s\n", cloudURL, orgLabel(account.Organizations, auth.ActiveOrgID))
-	if err == nil && len(account.Organizations) > 1 {
+	if err == nil && len(account.Organizations) > 1 && unknownOrg == nil {
 		_, err = fmt.Fprintln(out, "Switch with `ao cloud org use <org>`; list them with `ao cloud org ls`.")
 	}
 	if err == nil && !auth.cliTokens() && session.RefreshToken == "" {
 		_, err = fmt.Fprintln(out, "Note: this sign-in cannot be renewed; run `ao cloud login` again when it expires.")
 	}
+	if err == nil {
+		err = unknownOrg
+	}
 	return err
+}
+
+// orgChoices lists organizations as "slug (id)" for an error message.
+func orgChoices(orgs []cloudapi.Organization) string {
+	if len(orgs) == 0 {
+		return "none"
+	}
+	parts := make([]string, 0, len(orgs))
+	for _, org := range orgs {
+		parts = append(parts, fmt.Sprintf("%s (%s)", or(org.Slug, org.DisplayName), org.ID))
+	}
+	return strings.Join(parts, ", ")
 }
 
 func newCloudLogoutCommand(ctx *commandContext, flags *cloudFlags) *cobra.Command {
