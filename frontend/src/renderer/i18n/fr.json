@@ -709,6 +709,7 @@
 	"browser.annotate": "Annoter la page",
 	"browser.annotateAgentTab": "L’annotation fonctionne dans vos onglets, pas dans ceux de l’agent",
 	"browser.agentPageOnHost": "Cette page s’exécute sur l’hôte distant",
+	"browser.localhostOnThisComputer": "Ouvert sur cet ordinateur",
 	"browser.annotationActive": "Annotation en cours",
 	"browser.annotationCount_one": "{{count}} annotation",
 	"browser.annotationCount_other": "{{count}} annotations",

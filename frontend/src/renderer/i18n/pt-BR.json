@@ -709,6 +709,7 @@
 	"browser.annotate": "Anotar página",
 	"browser.annotateAgentTab": "Anotar funciona nas suas abas, não nas do agente",
 	"browser.agentPageOnHost": "Esta página é executada na máquina remota",
+	"browser.localhostOnThisComputer": "Aberto neste computador",
 	"browser.annotationActive": "Anotando",
 	"browser.annotationCount_one": "{{count}} anotação",
 	"browser.annotationCount_other": "{{count}} anotações",

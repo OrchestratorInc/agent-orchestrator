@@ -670,6 +670,7 @@
 	"browser.annotate": "Добавить аннотации на страницу",
 	"browser.annotateAgentTab": "Аннотации доступны в ваших вкладках, а не во вкладках агента",
 	"browser.agentPageOnHost": "Эта страница работает на удалённом хосте",
+	"browser.localhostOnThisComputer": "Открыто на этом компьютере",
 	"browser.annotationActive": "Режим аннотаций",
 	"browser.annotationCount_one": "{{count}} аннотация",
 	"browser.annotationCount_few": "{{count}} аннотации",
