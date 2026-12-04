@@ -340,4 +340,16 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao project orchestration set": {},
 	"ao smoke list":                {},
 	"ao smoke set":                 {},
+
+	// Orchestrator file commands (docs/orchestrator-file.md).
+	"ao export":     {},
+	"ao init":       {},
+	"ao plan":       {},
+	"ao run":        {},
+	"ao run cancel": {},
+	"ao run ls":     {},
+	"ao run resume": {},
+	"ao run status": {},
+	"ao up":         {},
+	"ao validate":   {},
 }

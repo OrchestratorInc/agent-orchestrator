@@ -15,10 +15,14 @@ const (
 	CLICloudCommandEvent        = "ao.cli.cloud_command"
 	CLICloudSessionCreatedEvent = "ao.cli.cloud_session_created"
 	CLILoginEvent               = "ao.cli.login"
+	// CLIOACCommandEvent counts the orchestrator file commands (ao init,
+	// validate, export, plan, up and run): counts and codes, never the
+	// file's contents, names, prompts or paths.
+	CLIOACCommandEvent = "ao.cli.oac_command"
 )
 
-// CLICloudEventNames lists the three events.
-var CLICloudEventNames = []string{CLICloudCommandEvent, CLICloudSessionCreatedEvent, CLILoginEvent}
+// CLICloudEventNames lists the CLI's usage events.
+var CLICloudEventNames = []string{CLICloudCommandEvent, CLICloudSessionCreatedEvent, CLILoginEvent, CLIOACCommandEvent}
 
 var (
 	cliCommandPattern  = regexp.MustCompile(`^[a-z][a-z-]{0,23}( [a-z][a-z-]{0,23}){0,3}$`)
@@ -41,13 +45,27 @@ var cliCloudEnums = map[string]map[string]bool{
 	"interface":      set("tui", "chat", "unknown"),
 	"entry":          set("cloud_session_create", "cloud_agent_spawn", "spawn_cloud", "task_cloud"),
 	"method":         set("device", "service_key"),
+	"on":             set("cloud", "local"),
 }
 
 var cliCloudKeys = map[string][]string{
 	CLICloudCommandEvent:        {"command", "outcome", "error_code", "duration_ms", "auth_kind", "client_context", "org_kind", "client_version", "os", "arch"},
 	CLICloudSessionCreatedEvent: {"kind", "harness", "interface", "entry", "client_context", "auth_kind", "client_version", "os", "arch"},
 	CLILoginEvent:               {"method", "outcome", "error_code", "auth_kind", "client_context", "client_version", "os", "arch"},
+	CLIOACCommandEvent:          {"command", "outcome", "error_code", "projects", "automations", "recipes", "items", "on", "duration_ms", "auth_kind", "client_context", "client_version", "os", "arch"},
 }
+
+// cliNumericKeys are the whole-number properties, each below its bound.
+var cliNumericKeys = map[string]int64{
+	"duration_ms": 7 * 24 * 3600 * 1000,
+	"projects":    100_000,
+	"automations": 100_000,
+	"recipes":     100_000,
+	"items":       100_000,
+}
+
+// oacCommands are the commands ao.cli.oac_command names.
+var oacCommands = set("init", "validate", "export", "plan", "up", "run", "run_status", "run_resume", "run_cancel")
 
 func set(values ...string) map[string]bool {
 	m := make(map[string]bool, len(values))
@@ -79,8 +97,8 @@ func SanitizeCLICloudEvent(name string, props map[string]any) map[string]any {
 		if !present {
 			continue
 		}
-		if key == "duration_ms" {
-			if n, ok := wholeNumber(value); ok && n >= 0 && n < 7*24*3600*1000 {
+		if limit, numeric := cliNumericKeys[key]; numeric {
+			if n, ok := wholeNumber(value); ok && n >= 0 && n < limit {
 				out[key] = n
 			}
 			continue
@@ -90,6 +108,12 @@ func SanitizeCLICloudEvent(name string, props map[string]any) map[string]any {
 			continue
 		}
 		text = strings.TrimSpace(text)
+		if name == CLIOACCommandEvent && key == "command" {
+			if oacCommands[text] {
+				out[key] = text
+			}
+			continue
+		}
 		if validCLICloudValue(key, text) {
 			out[key] = text
 		}

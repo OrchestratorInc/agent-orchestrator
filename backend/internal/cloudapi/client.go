@@ -96,6 +96,15 @@ var Operations = []Operation{
 	{"createBillingCheckout", http.MethodPost, "/api/cloud/v1/orgs/{orgId}/billing/checkout"},
 	{"createBillingPortal", http.MethodPost, "/api/cloud/v1/orgs/{orgId}/billing/portal"},
 	{"resetBillingUsage", http.MethodPost, "/api/cloud/v1/orgs/{orgId}/billing/usage/reset"},
+
+	// Orchestrator file: model checks and runs (ao validate, ao run).
+	{"listUserAgentModels", http.MethodGet, "/api/cloud/v1/orgs/{orgId}/providers/{agent}/models"},
+	{"estimateRun", http.MethodPost, "/api/cloud/v1/orgs/{orgId}/runs/estimate"},
+	{"listRuns", http.MethodGet, "/api/cloud/v1/orgs/{orgId}/runs"},
+	{"createRun", http.MethodPost, "/api/cloud/v1/orgs/{orgId}/runs"},
+	{"getRun", http.MethodGet, "/api/cloud/v1/orgs/{orgId}/runs/{runId}"},
+	{"resumeRun", http.MethodPost, "/api/cloud/v1/orgs/{orgId}/runs/{runId}/resume"},
+	{"cancelRun", http.MethodPost, "/api/cloud/v1/orgs/{orgId}/runs/{runId}/cancel"},
 }
 
 // TokenSource returns the bearer token for the next request.
