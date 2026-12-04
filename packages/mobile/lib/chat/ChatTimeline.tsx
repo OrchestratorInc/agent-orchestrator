@@ -66,8 +66,8 @@ import { ImageViewer } from "../ImageViewer";
 import { attachmentName, attachmentTileSize, editableMessageText, isImageAttachment, isSameAttachmentLoad, stagedAttachmentParts, type AttachmentImageSource } from "./messageAttachments";
 import { isDrawnImageFile, MessageFileGoneError, MessageFileSourceContext } from "./messageFiles";
 import { InlineMessageEditor, type MessageEditDraft } from "./InlineMessageEditor";
-import { JumpToLatest } from "./JumpToLatest";
 import { useFlagValue, type Flag } from "./flag";
+import { JumpToLatest } from "./JumpToLatest";
 import { KeyboardMotionScope, useKeyboardMotion } from "./keyboardMotion";
 import { atTail, followsAfterRest, matchesSend, newestSequence, sentItemId, openingRow, optimisticSentItem, RESUME_SLOP, SENT_ROOM_SHARE, sentTurnRoom, type Release, type SendAnchor, visibleContentAnchor } from "./timelineScroll";
 import { createNativeFollow, watchedRef } from "./nativeFollow";
@@ -213,6 +213,7 @@ function Timeline({
 	keyboardOffset,
 	dragDismissesKeyboard = false,
 	composerGrowth,
+	composerDeficit,
 	jumpHidden,
 	sendAnchor,
 	liveReplies,
@@ -272,6 +273,12 @@ function Timeline({
 	dragDismissesKeyboard?: boolean;
 	/** How much the floating composer has grown past one line; the conversation rises by it. */
 	composerGrowth?: SharedValue<number>;
+	/**
+	 * How much shorter the composer is drawn than `bottomInset` allows for
+	 * (the pill closed, without its controls row). The jump to the newest
+	 * message drops by it, to sit just above the pill as drawn.
+	 */
+	composerDeficit?: SharedValue<number>;
 	/** Hides the jump to the newest message (while the composer is open); a flag, so only the jump re-renders. */
 	jumpHidden?: Flag;
 	/**
@@ -989,7 +996,7 @@ function Timeline({
 						</View> : null}
 						{/* Floating above whatever sits over the list's end, so it never moves
 						    the composer or the conversation; it fades rather than pops. */}
-						{showJump ? <JumpOverlay hidden={jumpHidden} bottom={bottomInset} onPress={jumpToLatest} /> : null}
+						{showJump ? <JumpOverlay hidden={jumpHidden} bottom={bottomInset} drop={composerDeficit} onPress={jumpToLatest} /> : null}
 						{renderScrollComponent ? <Animated.View pointerEvents="none" style={[glideStyles.commit, glide.commitStyle]} /> : null}
 					</Animated.View>
 				</LiveRepliesContext.Provider>
@@ -1126,10 +1133,23 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, sessi
 	</View>;
 });
 
-/** The jump back to the newest message, stepping aside while `hidden` is set. */
-function JumpOverlay({ hidden, bottom, onPress }: { hidden?: Flag; bottom: number; onPress(): void }) {
+/**
+ * The jump back to the newest message, stepping aside while `hidden` is set.
+ * It shows only while the composer is closed, so it drops by `drop` from the
+ * open composer's height that `bottom` holds, following the pill as it closes.
+ * The drop moves the overlay's own edge, not a transform: Android passes a tap
+ * only to a view inside its parent's bounds, and a button shifted past them
+ * stopped answering.
+ *
+ * It fades as one picture (`needsOffscreenAlphaCompositing`). Android's views
+ * otherwise apply the fade to each thing they draw, and the Compose button's
+ * shadow and icon layer faded apart from it: an empty box lingered over the
+ * conversation as it scrolled to the end.
+ */
+function JumpOverlay({ hidden, bottom, drop, onPress }: { hidden?: Flag; bottom: number; drop?: SharedValue<number>; onPress(): void }) {
 	const composerOpen = useFlagValue(hidden);
-	return composerOpen ? null : <Animated.View entering={FadeIn.duration(JUMP_FADE_MS)} exiting={FadeOut.duration(JUMP_FADE_MS)} pointerEvents="box-none" style={[StyleSheet.absoluteFill, { bottom }]}>
+	const edge = useAnimatedStyle(() => ({ bottom: Math.max(0, bottom - (drop ? drop.value : 0)) }), [bottom, drop]);
+	return composerOpen ? null : <Animated.View entering={FadeIn.duration(JUMP_FADE_MS)} exiting={FadeOut.duration(JUMP_FADE_MS)} needsOffscreenAlphaCompositing pointerEvents="box-none" style={[StyleSheet.absoluteFill, edge]}>
 		<JumpToLatest onPress={onPress} />
 	</Animated.View>;
 }

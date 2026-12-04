@@ -2,7 +2,7 @@ import { deliverableArtifacts } from "../../../shared/artifacts/deliverables";
 import { Stack, useIsFocused, useNavigation, useRouter } from "expo-router";
 import { useHeaderHeight } from "expo-router/react-navigation";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
-import { Alert, Keyboard, Platform, StyleSheet, View, type LayoutChangeEvent } from "react-native";
+import { Alert, Keyboard, Platform, StyleSheet, View } from "react-native";
 import { KeyboardGestureArea } from "react-native-keyboard-controller";
 import { useSharedValue } from "react-native-reanimated";
 import { mobileReachablePreviewURL, restoreSession, resumeSessionAgent, type DashboardSession, type OrchestratorLink } from "../api";
@@ -46,6 +46,7 @@ import { KeyboardMotionScope } from "./keyboardMotion";
 import { ChatLinkProvider } from "./ChatMarkdown";
 import { ChatTimeline } from "./ChatTimeline";
 import { useFlag } from "./flag";
+import { useComposerPadding } from "./useComposerPadding";
 import { McpServerNotice } from "./McpServerNotice";
 import { ProviderSwitchLine } from "./ProviderSwitchMarker";
 import { useChatKeyboard } from "./useChatKeyboard";
@@ -203,8 +204,6 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// The composer springs open and closed, and its height changes every frame
 	// of that. The timeline takes the height once it settles, rather than
 	// re-rendering the conversation for each frame.
-	const composerSettle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-	useEffect(() => () => clearTimeout(composerSettle.current), []);
 	// The conversation is padded for the pill fully open and one line tall;
 	// the pill opening and lines typed move it on the UI thread instead
 	// (ChatTimeline's `composerGrowth`), so neither waits on React.
@@ -213,14 +212,10 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// The composer's height as drawn, lines typed and all: where a drag down the
 	// conversation takes hold of the keyboard (`dragOffset`).
 	const [composerDrawnHeight, setComposerDrawnHeight] = useState(0);
-	const measureComposer = useCallback((event: LayoutChangeEvent) => {
-		const height = event.nativeEvent.layout.height;
-		clearTimeout(composerSettle.current);
-		composerSettle.current = setTimeout(() => {
-			setComposerHeight(Math.round(height + composerDeficit.value - composerFieldGrowth.value));
-			setComposerDrawnHeight(Math.round(height));
-		}, COMPOSER_SETTLE_MS);
-	}, [composerDeficit, composerFieldGrowth]);
+	const measureComposer = useComposerPadding(composerDeficit, composerFieldGrowth, COMPOSER_SETTLE_MS, (padding, drawn) => {
+		setComposerHeight(padding);
+		setComposerDrawnHeight(drawn);
+	});
 	const keyboardVisible = chatKeyboard.keyboardVisible;
 	// A drag down the conversation that reaches the composer pulls the keyboard
 	// down with the finger; a scroll above it leaves the keyboard open.
@@ -1128,6 +1123,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 					keyboardOffset={chatKeyboard.listKeyboardOffset}
 					dragDismissesKeyboard
 					composerGrowth={composerFieldGrowth}
+					composerDeficit={composerDeficit}
 					jumpHidden={composerOpen}
 					sendAnchor={sendAnchor}
 				/> : null}

@@ -5,7 +5,7 @@ import type { ApprovalCard, ApprovalDecision } from "../approvals/types";
 import { Stack, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { useHeaderHeight, useIsFocused } from "expo-router/react-navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Alert, Keyboard, Platform, StyleSheet, View, type LayoutChangeEvent } from "react-native";
+import { Alert, Keyboard, Platform, StyleSheet, View } from "react-native";
 import { useSharedValue } from "react-native-reanimated";
 import { backOr } from "../backNavigation";
 import { ChatComposer } from "../chat/ChatComposer";
@@ -13,6 +13,7 @@ import { sessionLink } from "../chat/automationMessages";
 import { ChatLinkProvider } from "../chat/ChatMarkdown";
 import { ChatTimeline, type TimelineStartup } from "../chat/ChatTimeline";
 import { useFlag } from "../chat/flag";
+import { useComposerPadding } from "../chat/useComposerPadding";
 import { chatSheetRoute } from "../chat/chatSheetRegistry";
 import type { ConversationMenuAction, ConversationMenuGroup } from "../chat/conversationMenuModel";
 import { ConversationTitle } from "../chat/ConversationTitle";
@@ -130,8 +131,6 @@ export function CloudSessionScreen({ sessionId }: { sessionId: string }) {
 	const [composerHeight, setComposerHeight] = useState(0);
 	// The composer's open state, for the jump to the newest message alone (see Flag).
 	const composerOpen = useFlag();
-	const composerSettle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-	useEffect(() => () => clearTimeout(composerSettle.current), []);
 	// Padded for the composer fully open, as a local chat's is.
 	const composerDeficit = useSharedValue(0);
 	// Lines typed (and quotes or attachments over the field) move the
@@ -140,11 +139,7 @@ export function CloudSessionScreen({ sessionId }: { sessionId: string }) {
 	// React state of the conversation's: padding that followed the field put a
 	// new line over the last message for a quarter second, then jumped.
 	const composerFieldGrowth = useSharedValue(0);
-	const measureComposer = useCallback((event: LayoutChangeEvent) => {
-		const height = event.nativeEvent.layout.height;
-		clearTimeout(composerSettle.current);
-		composerSettle.current = setTimeout(() => setComposerHeight(Math.round(height + composerDeficit.value - composerFieldGrowth.value)), COMPOSER_SETTLE_MS);
-	}, [composerDeficit, composerFieldGrowth]);
+	const measureComposer = useComposerPadding(composerDeficit, composerFieldGrowth, COMPOSER_SETTLE_MS, setComposerHeight);
 
 	const tui = session?.interfaceMode === "tui";
 	const current: SessionView = view ?? (tui ? "agent" : "chat");
@@ -721,6 +716,7 @@ export function CloudSessionScreen({ sessionId }: { sessionId: string }) {
 								bottomInset={composerHeight}
 								keyboardOffset={chatKeyboard.listKeyboardOffset}
 								composerGrowth={composerFieldGrowth}
+								composerDeficit={composerDeficit}
 								jumpHidden={composerOpen}
 							/>
 						</MessageFileSourceContext.Provider>
