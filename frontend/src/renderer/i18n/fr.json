@@ -6683,6 +6683,7 @@
 	"files.leaveDirtyTitle": "Enregistrer les modifications avant de partir ?",
 	"files.quitDirtyTitle": "Enregistrer les modifications avant de quitter ?",
 	"files.dirtyBodyMany_one": "{{count}} fichier a des modifications non enregistrées.",
+	"files.dirtyBodyMany_many": "{{count}} fichiers ont des modifications non enregistrées.",
 	"files.dirtyBodyMany_other": "{{count}} fichiers ont des modifications non enregistrées.",
 	"files.saveAll": "Tout enregistrer",
 	"files.unsavedNativeTitle": "Modifications de fichiers non enregistrées",

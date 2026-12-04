@@ -6683,6 +6683,7 @@
 	"files.leaveDirtyTitle": "Salvar as alterações antes de sair?",
 	"files.quitDirtyTitle": "Salvar as alterações antes de encerrar?",
 	"files.dirtyBodyMany_one": "{{count}} arquivo tem alterações não salvas.",
+	"files.dirtyBodyMany_many": "{{count}} arquivos têm alterações não salvas.",
 	"files.dirtyBodyMany_other": "{{count}} arquivos têm alterações não salvas.",
 	"files.saveAll": "Salvar tudo",
 	"files.unsavedNativeTitle": "Alterações de arquivo não salvas",

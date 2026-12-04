@@ -6683,6 +6683,7 @@
 	"files.leaveDirtyTitle": "¿Guardar los cambios antes de salir?",
 	"files.quitDirtyTitle": "¿Guardar los cambios antes de cerrar la app?",
 	"files.dirtyBodyMany_one": "{{count}} archivo tiene cambios sin guardar.",
+	"files.dirtyBodyMany_many": "{{count}} archivos tienen cambios sin guardar.",
 	"files.dirtyBodyMany_other": "{{count}} archivos tienen cambios sin guardar.",
 	"files.saveAll": "Guardar todo",
 	"files.unsavedNativeTitle": "Cambios de archivo sin guardar",
