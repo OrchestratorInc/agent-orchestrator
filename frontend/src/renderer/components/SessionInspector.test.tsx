@@ -6256,7 +6256,9 @@ describe("SessionInspector Cloud reviews", () => {
     expect(picker).not.toHaveTextContent("Needs setup");
     await userEvent.click(picker);
     expect(await screen.findByRole("menuitemradio", { name: /^Claude Code/ })).not.toHaveTextContent("Needs setup");
-    expect(screen.getByRole("menuitemradio", { name: /^Codex/ })).toHaveTextContent("Needs setup");
+    // Only the agents the owner is signed in to are offered.
+    expect(screen.queryByRole("menuitemradio", { name: /^Codex/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("menuitemradio", { name: /^Cursor/ })).not.toBeInTheDocument();
   });
   it("installs a missing cloud reviewer harness before selecting it", async () => {
     cloudCpMock.listSessionPullRequests.mockResolvedValue({
@@ -6301,9 +6303,9 @@ describe("SessionInspector Cloud reviews", () => {
     await userEvent.click(
       await screen.findByRole("button", { name: /Select reviewer agent/ }),
     );
-    // Each agent says what it still needs: a credential, or its binary on the runtime.
-    expect(await screen.findByRole("menuitemradio", { name: /^Codex/ })).toHaveTextContent("Needs setup");
-    expect(screen.getByRole("menuitemradio", { name: /^Cursor/ })).toHaveTextContent("Not installed");
+    // Only signed-in agents are offered; one not on the runtime yet says so.
+    expect(await screen.findByRole("menuitemradio", { name: /^Cursor/ })).toHaveTextContent("Not installed");
+    expect(screen.queryByRole("menuitemradio", { name: /^Codex/ })).not.toBeInTheDocument();
     await userEvent.click(
       await screen.findByRole("menuitemradio", {
         name: /^Cursor/,

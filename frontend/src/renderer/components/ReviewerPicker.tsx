@@ -285,8 +285,9 @@ const CLOUD_REVIEWER_HARNESSES = ["claude-code", "codex", "cursor"];
 
 /**
  * A Cloud session's reviewer in the same pill and menu as ReviewerPicker. The
- * control plane only takes the reviewer agent, so the menu lists the agents
- * (with what each still needs) and has no Model or Effort rows.
+ * control plane only takes the reviewer agent, so the menu lists the agents the
+ * owner is signed in to (marking one not installed yet) and has no Model or
+ * Effort rows.
  */
 export function CloudReviewerPicker({
 	value,
@@ -316,10 +317,13 @@ export function CloudReviewerPicker({
 	useEffect(() => {
 		if (disabled) setOpen(false);
 	}, [disabled]);
+	const credentialed = (harness: string) => credentialHarnesses.includes(harness) ||
+		(credentialHarnesses.length === 0 && harness === workerHarness);
+	// Only agents the owner is signed in to are offered.
+	const offered = CLOUD_REVIEWER_HARNESSES.filter(credentialed);
 	const statusFor = (harness: string) => {
-		const credentialed = credentialHarnesses.includes(harness) ||
-			(credentialHarnesses.length === 0 && harness === workerHarness);
-		if (!credentialed) return t("agentSelector.needsSetup");
+		// The saved reviewer can still lack a credential, such as one removed since.
+		if (!credentialed(harness)) return t("agentSelector.needsSetup");
 		const installed = harnessStatuses.find((entry) => entry.harness === harness);
 		return installed && installed.status !== "ready" ? t("agentSwitch.notInstalled") : "";
 	};
@@ -342,7 +346,10 @@ export function CloudReviewerPicker({
 				{status ? <span className="shrink-0 text-muted-foreground">{status}</span> : null}
 			</OptionMenuTrigger>
 			<OptionMenuContent align="end" steady className="chat-settings-menu w-64 text-[12px]!">
-				{CLOUD_REVIEWER_HARNESSES.map((harness) => {
+				{offered.length === 0 ? (
+					<OptionMenuItem disabled className="text-xs text-muted-foreground">{t("agentSelector.noneReady")}</OptionMenuItem>
+				) : null}
+				{offered.map((harness) => {
 					const itemStatus = statusFor(harness);
 					return (
 						<OptionMenuItem
