@@ -845,10 +845,25 @@ function applyLiveConversationPage(queryClient: QueryClient, key: QueryKey, late
  * above its floor and merge them into the live page, instead of refetching every
  * loaded page on each event of a streaming turn. Answers false, having written
  * nothing, when the tail cannot replace those rows (a turn started or settled, an
- * undo, a branch switch, compaction, a read that failed) or when anything wrote
- * the live page during the read; the caller then refetches the chat as before.
+ * undo, a branch switch, compaction, a read that failed) or when a full reload
+ * wrote the live page during the read; the caller then refetches the chat as before.
  */
 export async function refreshLocalConversationTail(queryClient: QueryClient, sessionId: string): Promise<boolean> {
+	// Another tail merged during the read (a send's own refresh racing the event it
+	// caused) leaves a newer live page with its own floor: read again from there.
+	// Falling back to a full reload instead re-pages the chat, dropping and
+	// remounting its oldest turn while the prompt glides up.
+	for (let attempt = 0; attempt < LOCAL_TAIL_ATTEMPTS; attempt += 1) {
+		const outcome = await readLocalConversationTail(queryClient, sessionId);
+		if (outcome !== "raced") return outcome;
+	}
+	return false;
+}
+
+const LOCAL_TAIL_ATTEMPTS = 3;
+const CONVERSATION_SETTINGS_MUTATION_KEY = ["conversation-settings"];
+
+async function readLocalConversationTail(queryClient: QueryClient, sessionId: string): Promise<boolean | "raced"> {
 	// The open read of a chat that changed while it was closed writes a whole live
 	// page when it lands, possibly one read before this event. A tail merged first
 	// would be overwritten by it, while a full reload started now lands after it.
@@ -871,15 +886,21 @@ export async function refreshLocalConversationTail(queryClient: QueryClient, ses
 		return false;
 	}
 	const current = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key);
+	// A chat marked stale during the read (it closed and an event arrived) keeps the
+	// mark: writing data would clear it, and its next open would skip the read that
+	// catches it up.
+	if (wire.afterSequence !== floor || !current || queryClient.getQueryState(key)?.isInvalidated) return false;
 	// A refetch or an optimistic edit that landed during the read is newer than
-	// this tail's view of the page, so the tail must not overwrite it. A chat
-	// marked stale during the read (it closed and an event arrived) keeps the
-	// mark: writing data would clear it, and its next open would skip the read
-	// that catches it up.
-	if (wire.afterSequence !== floor || current?.pages[0] !== prior || queryClient.getQueryState(key)?.isInvalidated) return false;
+	// this tail's view of the page, so the tail must not overwrite it. A full reload
+	// still running owns the page; anything else is read again.
+	if (current.pages[0] !== prior) return queryClient.isFetching({ queryKey: key }) > 0 ? false : "raced";
 	const merged = mergeRemoteConversationTail(prior, toSnapshot(wire), floor);
 	if (!merged) return false;
-	queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, { ...current, pages: [merged, ...current.pages.slice(1)] });
+	// A settings pick whose write is still pending is newer than the daemon's answer.
+	const picking = queryClient.getMutationCache().findAll({ mutationKey: CONVERSATION_SETTINGS_MUTATION_KEY, status: "pending" })
+		.some((mutation) => (mutation.state.variables as { targetSessionId?: string } | undefined)?.targetSessionId === sessionId);
+	const live = picking ? { ...merged, settings: current.pages[0].settings } : merged;
+	queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, { ...current, pages: [live, ...current.pages.slice(1)] });
 	return true;
 }
 
@@ -1252,9 +1273,21 @@ export function useConversationCommands(
 	const trackedDispatch = stateSessionId ? trackedDispatches[stateSessionId] : undefined;
 	const hasActiveTurn = turnActive || trackedDispatch !== undefined;
 	const invalidateSession = useCallback(
-		async (targetSessionId: string) => {
-			if (hostId) await refreshRemoteConversation(queryClient, targetSessionId, hostId);
-			else await queryClient.invalidateQueries({ queryKey: conversationQueryKey(targetSessionId) });
+		async (targetSessionId: string, { tail = false }: { tail?: boolean } = {}) => {
+			if (hostId) {
+				await refreshRemoteConversation(queryClient, targetSessionId, hostId);
+				return;
+			}
+			// After a send, read only the rows that can still change, as a conversation
+			// event does: a full refetch re-pages the live page, dropping its oldest turn
+			// and remounting it while the prompt glides up. Other commands can change
+			// rows below the tail's floor (an older turn's auto-resume), so they reload.
+			// A fetch in flight before or during the tail read (an older page the user
+			// scrolled to) copied the pages before the merge and writes them back when it
+			// lands, so it is replaced by a full reload, as before.
+			const queryKey = conversationQueryKey(targetSessionId);
+			if (tail && queryClient.isFetching({ queryKey }) === 0 && (await refreshLocalConversationTail(queryClient, targetSessionId)) && queryClient.isFetching({ queryKey }) === 0) return;
+			await queryClient.invalidateQueries({ queryKey });
 		},
 		[hostId, queryClient],
 	);
@@ -1267,8 +1300,8 @@ export function useConversationCommands(
 		}
 	}, [invalidateSession, sessionId]);
 	const refreshSessionInBackground = useCallback(
-		(targetSessionId: string) => {
-			void invalidateSession(targetSessionId).catch(() => {});
+		(targetSessionId: string, options?: { tail?: boolean }) => {
+			void invalidateSession(targetSessionId, options).catch(() => {});
 		},
 		[invalidateSession],
 	);
@@ -1394,7 +1427,7 @@ export function useConversationCommands(
 			// background so a slow conversation refetch cannot keep send.isPending
 			// true and leave the composer disabled or spinning after the daemon
 			// accepted the message.
-			void refreshSessionInBackground(variables.targetSessionId);
+			void refreshSessionInBackground(variables.targetSessionId, { tail: true });
 		},
 		onError: (_error, variables) => {
 			releaseConversationDispatch(
@@ -1515,6 +1548,14 @@ export function useConversationCommands(
 			void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
 		},
 	});
+	const restartAgent = async () => {
+		const { error } = await clientForSessionHost(hostId).POST(
+			"/api/v1/sessions/{sessionId}/exit-agent",
+			{ params: { path: { sessionId: sessionId as string } } },
+		);
+		if (error && apiErrorCode(error) !== "AGENT_EXITED") throw apiErrorException(error);
+		await resume.mutateAsync();
+	};
 
 	/**
 	 * Summarize earlier history to reclaim context.
@@ -1555,6 +1596,8 @@ export function useConversationCommands(
 			} : current,
 		);
 	const chooseSettings = useMutation({
+		// A tail refresh keeps a pick on screen while its write is pending (refreshLocalConversationTail).
+		mutationKey: CONVERSATION_SETTINGS_MUTATION_KEY,
 		// Shown at once, so the next pick builds on this one rather than on the saved settings.
 		onMutate: async ({ targetSessionId, settings }: { targetSessionId: string; settings: TurnSettings }) => {
 			await queryClient.cancelQueries({ queryKey: conversationQueryKey(targetSessionId, hostId) });
@@ -2005,13 +2048,9 @@ export function useConversationCommands(
 		/** Saves settings the agent only reads when it starts, then restarts it. The conversation is resumed, not replaced. */
 		chooseStartSettings: async (settings: TurnSettings) => {
 			await chooseSettings.mutateAsync({ targetSessionId: sessionId as string, settings });
-			const { error } = await clientForSessionHost(hostId).POST(
-				"/api/v1/sessions/{sessionId}/exit-agent",
-				{ params: { path: { sessionId: sessionId as string } } },
-			);
-			if (error) throw apiErrorException(error);
-			await resume.mutateAsync();
+			await restartAgent();
 		},
+		restartAgent,
 		/** A compaction is in flight provider-side and takes seconds, so it reads as
 		 *  its own state rather than folding into the generic busy flag, which also
 		 *  gates the composer. */
@@ -2852,6 +2891,7 @@ export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 							deletions: file.deletions,
 							status: file.status as DiffStatus,
 							oldPath: file.oldPath || undefined,
+							outsideWorkspace: file.outsideWorkspace || undefined,
 						})),
 						truncated: turn.diff.truncated,
 					}

@@ -176,6 +176,9 @@ import { useCloudSession } from "../lib/cloud-session";
 import type { RemoteHost } from "../hooks/useRemoteHosts";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { sessionUiKey } from "../lib/hosts";
+import { openPR } from "../lib/pr-tabs";
+import { modularSidebarEnabled } from "../lib/modular-sidebar";
+import { prViewEnabled } from "../lib/pr-view";
 import { RemoteHostsSection } from "./RemoteHostsSection";
 
 // macOS paints framed chrome: the fixed TitlebarNav cluster carries the
@@ -789,7 +792,6 @@ export const Sidebar = memo(function Sidebar({
 	const { state, setOpen, toggleSidebar } = useSidebar();
 	const isCollapsed = state === "collapsed";
 	// Interface v2 collapses to a rail of the nav buttons; the lists fade away.
-	// Interface v2 needs Developer mode too; the saved switch alone is not enough.
 	const newDesktopUi = useUiStore(newDesktopUiEnabled);
 	const collapsible = newDesktopUi ? "rail" : SIDEBAR_COLLAPSIBLE;
 	// List behavior (force-open sections, lifted Show more caps) belongs to the
@@ -2853,6 +2855,8 @@ const SessionRow = memo(function SessionRow({
 	// the shimmer.
 	const indicator = getSessionRowIndicator(session);
 	const working = indicator === "working";
+	// The hover card's PRs open in the app only where a PR view will show them.
+	const prsOpenInApp = useUiStore((state) => prViewEnabled(state) || modularSidebarEnabled(state));
 	// Having the session open reads it, including anything that lands while it is open.
 	const markRead = useSessionReadStore((state) => state.markRead);
 	useEffect(() => {
@@ -3145,7 +3149,16 @@ const SessionRow = memo(function SessionRow({
 					sideOffset={12}
 					{...preview.contentProps}
 				>
-					<SessionPreviewCardAdapter session={session} />
+					<SessionPreviewCardAdapter
+						// A cloud session's PRs open on the web, as in its quick details, and so
+						// does every PR while no PR view (tab or right-sidebar tab) is on.
+						onOpenPR={session.cloud || !prsOpenInApp ? undefined : (url, section) => {
+							openPR(sessionUiKey(session.id, session.hostId), url, section);
+							preview.hide();
+							onOpen();
+						}}
+						session={session}
+					/>
 				</HoverCardContent>
 			) : null}
 			</HoverCard>

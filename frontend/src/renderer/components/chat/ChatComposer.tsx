@@ -73,8 +73,6 @@ import { UnsentMessageStrip } from "./UnsentMessageStrip";
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
 import { apiErrorCode, apiErrorMessage, getApiBaseUrl } from "../../lib/api-client";
-import { errorIdOf } from "../../../../../packages/shared/telemetry/error-id";
-import { ErrorIdNote } from "../ErrorIdNote";
 import { AGENT_SWITCH_FAILED, SEND_REJECTION_CODES, sendRejectionCode, type ComposerErrorCode } from "../../lib/composer-send-failure";
 import { ComposerSuggestMenu } from "./ComposerSuggestMenu";
 import {
@@ -651,8 +649,7 @@ export const ChatComposer = memo(function ChatComposer({
 	const enterSends = chatSendKeyMode === "enter";
 	const [dragging, setDragging] = useState(false);
 	// The code says why, for telemetry; the message is what the composer shows.
-	// errorId is the daemon's error ID for a refused start, shown under the message.
-	const [sendError, setSendError] = useState<{ message: string; code: ComposerErrorCode; errorId?: string } | null>(null);
+	const [sendError, setSendError] = useState<{ message: string; code: ComposerErrorCode } | null>(null);
 	const [steerOutcomeNotice, setSteerOutcomeNotice] = useState<string | null>(null);
 	const [deliveryRecoveryNotice, setDeliveryRecoveryNotice] = useState<string | null>(null);
 	const [deliveryUncertain, setDeliveryUncertain] = useState(
@@ -2502,8 +2499,6 @@ export const ChatComposer = memo(function ChatComposer({
 				setSendError(code === AGENT_SWITCH_FAILED ? null : {
 					message: code === "CHAT_OPEN_ELSEWHERE" ? "chat.draft.openElsewhere" : apiErrorMessage(error),
 					code: sendRejectionCode(code),
-					// A refused start from the new chat page carries the daemon's error ID.
-					errorId: code === "TASK_CREATE_FAILED" ? errorIdOf(error) : undefined,
 				});
 				return;
 			}
@@ -3090,8 +3085,6 @@ export const ChatComposer = memo(function ChatComposer({
 						{translateDraft(attachmentError)}
 					</p>
 				) : null}
-				{/* Only under the refusal it belongs to, not under another notice shown in its place. */}
-				{sendError && attachmentError === sendError.message ? <ErrorIdNote errorId={sendError.errorId} className="px-1.5" /> : null}
 				{canAbandonUncertainSteer ? (
 					<div className="px-1.5">
 						<Button

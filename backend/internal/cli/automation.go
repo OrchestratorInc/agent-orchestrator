@@ -216,6 +216,9 @@ func automationWhen(a automationDTO) string {
 	if a.Trigger == "call" {
 		return "when called"
 	}
+	if !a.Enabled {
+		return "Paused"
+	}
 	return formatAutomationTime(a.NextRunAt)
 }
 
@@ -299,7 +302,7 @@ func newAutomationGetCommand(ctx *commandContext) *cobra.Command {
 			_, err := fmt.Fprint(cmd.OutOrStdout(), out+"Prompt: "+a.Prompt+"\n")
 			return err
 		}
-		_, err := fmt.Fprintf(cmd.OutOrStdout(), "%s\nProject: %s\nSchedule: %s (%s)\nEnabled: %t\nNext run: %s\n%sPrompt: %s\n", a.DisplayName, a.ProjectID, a.RRule, a.Timezone, a.Enabled, formatAutomationTime(a.NextRunAt), automationModelLines(a), a.Prompt)
+		_, err := fmt.Fprintf(cmd.OutOrStdout(), "%s\nProject: %s\nSchedule: %s (%s)\nEnabled: %t\nNext run: %s\n%sPrompt: %s\n", a.DisplayName, a.ProjectID, a.RRule, a.Timezone, a.Enabled, automationWhen(a), automationModelLines(a), a.Prompt)
 		return err
 	}}
 	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")

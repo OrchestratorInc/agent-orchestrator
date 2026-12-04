@@ -6,9 +6,13 @@ import { GitHubIcon } from "./GitHubIcon";
 import { artifactFileIcon } from "./artifact-file-icon";
 import { ArtifactShareMark } from "./ArtifactShareMark";
 import { useReconciledShareLinks, type ShareAccessByUrl } from "./ShareArtifactPopover";
-import { Chat, CheckWaves, Folder, Frame, List, Package, Smartphone, SquareTerminal } from "@/components/app-icons";
+import { Chat, CheckWaves, Folder, Frame, List, MousePointerClick, Package, Smartphone, SquareTerminal } from "@/components/app-icons";
 import { SessionCanvasView } from "./SessionCanvasView";
 import { useCanvasEnabled, useSessionCanvas } from "../hooks/useSessionCanvas";
+import { ComputerUsePanel } from "./ComputerUsePanel";
+import { localComputerUseSessionId, pollsComputerUseTimeline, useComputerUseTimeline } from "../hooks/useComputerUseTimeline";
+import { useComputerUseRunsElsewhere } from "../hooks/useComputerUseRunsElsewhere";
+import { useSettings } from "../hooks/useSettings";
 import { DevicePanel } from "./DevicePanel";
 import { useDevicesEnabled } from "../lib/devices-enabled";
 import { AppLink } from "./AppLink";
@@ -112,6 +116,9 @@ import type { BrowserViewModel } from "../hooks/useBrowserView";
 import { useTabScrollEdges } from "../hooks/useTabScrollEdges";
 import { FilesActionsHostContext, FilesTopbarHostContext } from "./files-topbar-host";
 import { mergeVisibleInspectorTabOrder, normalizeInspectorOpenTabs, useUiStore } from "../stores/ui-store";
+import { aoBridge } from "../lib/bridge";
+import { isSettingsPageOpen, onDedicatedShortcut, useSessionShortcut } from "../hooks/useAppShortcut";
+import { leaveInspectorShortcutScope, tabShortcutsTargetInspector, useTabShortcutsTargetInspector } from "../lib/inspector-shortcut-scope";
 import { isMacPlatform } from "../lib/platform";
 import { useModularSidebarEnabled } from "../lib/modular-sidebar";
 import { effectiveShortcutBindings, shortcutBindingLabel } from "../../shared/shortcuts";
@@ -155,6 +162,7 @@ const INSPECTOR_SURFACES: Record<InspectorPanel, UiSurface> = {
 	artifacts: "inspector_artifacts",
 	canvas: "inspector_canvas",
 	task: "inspector_background_tasks",
+	computerUse: "inspector_computer_use",
 	pr: "pr_tab",
 };
 
@@ -164,11 +172,12 @@ type ReviewerSurface = components["schemas"]["DomainReviewerSurface"];
 
 export type { InspectorView } from "@aoagents/product-ui";
 
-const LAUNCHER_ORDER: readonly InspectorPanel[] = ["browser", "files", "reviews", "pr", "device", "artifacts", "canvas", "sideChat", "subagents", "task"];
+// Computer use is listed only once the session has made a call (availableViewDefs).
+const LAUNCHER_ORDER: readonly InspectorPanel[] = ["summary", "browser", "files", "reviews", "pr", "device", "computerUse", "artifacts", "canvas", "sideChat", "subagents", "task"];
 
 const VIEW_DEFS: {
 	id: InspectorPanel;
-	labelKey: "inspector.summary" | "inspector.reviewTab" | "inspector.browser" | "inspector.device" | "inspector.sideChat" | "inspector.subagents" | "inspector.files" | "artifacts.title" | "inspector.canvas" | "backgroundTasks.title" | "inspector.pullRequest";
+	labelKey: "inspector.summary" | "inspector.reviewTab" | "inspector.browser" | "inspector.device" | "inspector.computerUse" | "inspector.sideChat" | "inspector.subagents" | "inspector.files" | "artifacts.title" | "inspector.canvas" | "backgroundTasks.title" | "inspector.pullRequest";
 	icon: ReactNode;
 }[] = [
 	{ id: "summary", labelKey: "inspector.summary", icon: <List /> },
@@ -176,6 +185,7 @@ const VIEW_DEFS: {
 	{ id: "reviews", labelKey: "inspector.reviewTab", icon: <CheckWaves /> },
 	{ id: "browser", labelKey: "inspector.browser", icon: <BrowserIcon aria-hidden="true" /> },
 	{ id: "device", labelKey: "inspector.device", icon: <Smartphone aria-hidden="true" /> },
+	{ id: "computerUse", labelKey: "inspector.computerUse", icon: <MousePointerClick aria-hidden="true" /> },
 	{ id: "sideChat", labelKey: "inspector.sideChat", icon: <Chat /> },
 	{ id: "subagents", labelKey: "inspector.subagents", icon: <SubagentIcon aria-hidden="true" /> },
 	{ id: "artifacts", labelKey: "artifacts.title", icon: <Package /> },
@@ -199,7 +209,7 @@ const prStateLabelKeys: Record<SessionPRSummary["state"], MessageKey> = {
 export const InspectorPanelVisibleContext = createContext(true);
 
 /**
- * Tabbed inspector rail beside the terminal (Summary · Files · Reviews · Browser · Side chat · Artifacts).
+ * Tabbed inspector rail beside the terminal (Summary · Files · Reviews · Browser · Computer use · Side chat · Artifacts).
  */
 export const SessionInspector = memo(function SessionInspector({
 	orchestrator = false,
@@ -272,6 +282,15 @@ export const SessionInspector = memo(function SessionInspector({
 	const [internalView, setInternalView] = useState<InspectorView>("summary");
 	const [internalOpenTabs, setInternalOpenTabs] = useState<InspectorView[]>(["summary"]);
 	const [newTabOpen, setNewTabOpen] = useState(false);
+	// The last tab was closed and the New tab page stands in for it, alone.
+	const [tabsCleared, setTabsClearedState] = useState(false);
+	// Mirrored in a ref: a pick from the page closes the New tab right after
+	// opening its tab, in the same event, before state has re-rendered.
+	const tabsClearedRef = useRef(false);
+	const setTabsCleared = useCallback((next: boolean) => {
+		tabsClearedRef.current = next;
+		setTabsClearedState(next);
+	}, []);
 	const [launcherOpen, setLauncherOpen] = useState(false);
 	const [browserTopbarHost, setBrowserTopbarHost] = useState<HTMLDivElement | null>(null);
 	const [filesTopbarHost, setFilesTopbarHost] = useState<HTMLDivElement | null>(null);
@@ -291,13 +310,16 @@ export const SessionInspector = memo(function SessionInspector({
 		uiSessionId ? Boolean(state.inspectorSessions[uiSessionId]?.artifactsUnseen) : false,
 	);
 	// The design canvas is served by this computer's daemon, so only local sessions have one.
-	const canvasEnabled = useCanvasEnabled();
+	const canvasEnabled = useCanvasEnabled(!hostId);
 	const canvasAvailable = canvasEnabled && session !== undefined && !session.cloud && !hostId;
 	const canvasQuery = useSessionCanvas(session?.id, canvasAvailable);
 	const canvas = canvasAvailable ? canvasQuery.data : undefined;
 	const canvasFrameCount = canvas?.frames.length ?? 0;
 	const canvasUnseen = useUiStore((state) =>
 		session ? Boolean(state.inspectorSessions[sessionUiKey(session.id, hostId)]?.canvasUnseen) : false,
+	);
+	const computerUseUnseen = useUiStore((state) =>
+		session ? Boolean(state.inspectorSessions[sessionUiKey(session.id, hostId)]?.computerUseUnseen) : false,
 	);
 	// The Background tasks tab: every task this chat ran, and one at a time when opened.
 	const uiKey = session ? sessionUiKey(session.id, hostId) : "";
@@ -327,14 +349,16 @@ export const SessionInspector = memo(function SessionInspector({
 	}, [onLauncherOpenChange]);
 	useEffect(() => {
 		setNewTabOpen(false);
+		setTabsCleared(false);
 		updateLauncherOpen(false);
-	}, [modularSidebar, uiSessionId, updateLauncherOpen]);
+	}, [modularSidebar, setTabsCleared, uiSessionId, updateLauncherOpen]);
 	useEffect(() => {
 		if (!isInspectorVisible) {
 			setNewTabOpen(false);
+			setTabsCleared(false);
 			updateLauncherOpen(false);
 		}
-	}, [isInspectorVisible, updateLauncherOpen]);
+	}, [isInspectorVisible, setTabsCleared, updateLauncherOpen]);
 	// An explicit reveal closes the launcher: a newly requested view, each new
 	// artifact link (its key covers the already-selected panel), or a shortcut.
 	// Data refreshes leave it open, including the availability fallback below,
@@ -353,9 +377,23 @@ export const SessionInspector = memo(function SessionInspector({
 		const explicitView = last.view !== viewProp && viewProp !== fallbackView;
 		if (!explicitView && last.signal === revealSignalKey) return;
 		setNewTabOpen(false);
+		setTabsCleared(false);
 		updateLauncherOpen(false);
-	}, [revealSignalKey, updateLauncherOpen, viewProp]);
+	}, [revealSignalKey, setTabsCleared, updateLauncherOpen, viewProp]);
 	const inspectorQueryClient = useQueryClient();
+	// Computer use runs on this machine only, so only a local session has a
+	// timeline. The tab appears once the session has made a call.
+	const computerUseSessionId = localComputerUseSessionId(session, hostId);
+	const { settings: localSettings } = useSettings(undefined, computerUseSessionId !== undefined);
+	// Calls also come while computer use runs on another computer, even with it
+	// off here or no Cua Driver on this one; the tab then holds the Runs on picker.
+	const computerUseRunsElsewhere = useComputerUseRunsElsewhere(computerUseSessionId !== undefined);
+	const computerUseTimeline = useComputerUseTimeline(computerUseSessionId, {
+		live: pollsComputerUseTimeline(session, localSettings?.computerUse === true || computerUseRunsElsewhere),
+		open: requestedView === "computerUse" && isInspectorVisible,
+	});
+	const computerUseEntries = computerUseTimeline.data ?? [];
+	const hasComputerUse = computerUseEntries.length > 0;
 	// An imported chat has no AO workspace until it is opened and resumes.
 	const localFilesChangedCount = useSessionWorkspaceFilesChangedCount(
 		orchestrator || session?.cloud || session?.needsResume || (session && !sessionWorkspaceReady(session)) ? undefined : session?.id,
@@ -389,13 +427,14 @@ export const SessionInspector = memo(function SessionInspector({
 	}, [artifactRequest, session?.artifactFiles]);
 	const setView = useCallback((next: InspectorView) => {
 		updateLauncherOpen(false);
+		setTabsCleared(false);
 		setInternalView(next);
 		setInternalOpenTabs((prev) => normalizeInspectorOpenTabs(prev, next));
 		if (uiSessionId) openInspectorTab(uiSessionId, next);
 		onViewChange?.(next);
 		if (next === "files") onOpenFiles?.();
 		if (next !== "artifacts" && artifactRequest) setSettledArtifactRequestKey(artifactRequest.key);
-	}, [artifactRequest, onOpenFiles, onViewChange, openInspectorTab, uiSessionId, updateLauncherOpen]);
+	}, [artifactRequest, onOpenFiles, onViewChange, openInspectorTab, setTabsCleared, uiSessionId, updateLauncherOpen]);
 	const openReviews = useCallback(() => setView("reviews"), [setView]);
 	const openFilesView = useCallback(() => setView("files"), [setView]);
 	const openArtifactsView = useCallback(() => setView("artifacts"), [setView]);
@@ -472,6 +511,7 @@ export const SessionInspector = memo(function SessionInspector({
 	// opened one. Its chat accepts /btw, so Side chat must be able to open here.
 	const availableViewDefs = orchestrator ? VIEW_DEFS.filter((entry) =>
 		entry.id === "summary" || entry.id === "browser"
+		|| (entry.id === "computerUse" && hasComputerUse)
 		|| (entry.id === "sideChat" && sideChatView !== undefined)
 		|| (entry.id === "subagents" && subagentsView !== undefined)
 		|| (entry.id === "task" && Boolean(taskTabs?.length))
@@ -482,6 +522,7 @@ export const SessionInspector = memo(function SessionInspector({
 			&& (entry.id !== "sideChat" || sideChatView !== undefined)
 			&& (entry.id !== "subagents" || subagentsView !== undefined)
 			&& (entry.id !== "device" || deviceAvailable)
+			&& (entry.id !== "computerUse" || hasComputerUse)
 			&& (entry.id !== "pr" || sidebarPRs.length > 0)
 			// Artifacts shows whenever the session lists files, or while an artifact
 			// link waits for the list to refresh.
@@ -515,21 +556,49 @@ export const SessionInspector = memo(function SessionInspector({
 	const awaitingSubagents = (requestedView === "subagents" && subagentsView === undefined) || awaitingPR;
 	// Likewise the Canvas tab is missing until its first reading arrives.
 	const awaitingCanvas = requestedView === "canvas" && canvasAvailable && canvasQuery.isPending;
+	// Likewise keep a Computer Use selection while the session's timeline loads.
+	const awaitingComputerUse = requestedView === "computerUse" && computerUseSessionId !== undefined && computerUseTimeline.isPending;
 	useEffect(() => {
 		// Until the session loads, its tabs are unknown: keep the requested view.
-		if (view === requestedView || (!sessionLoaded && !orchestrator) || awaitingSubagents || awaitingCanvas) return;
+		if (view === requestedView || (!sessionLoaded && !orchestrator) || awaitingSubagents || awaitingCanvas || awaitingComputerUse) return;
 		fallbackViewRef.current = view;
 		setInternalView(view);
 		onViewChange?.(view);
-	}, [awaitingCanvas, awaitingSubagents, onViewChange, orchestrator, requestedView, sessionLoaded, view]);
+	}, [awaitingCanvas, awaitingComputerUse, awaitingSubagents, onViewChange, orchestrator, requestedView, sessionLoaded, view]);
 	const availableById = new Map(availableViewDefs.map((entry) => [entry.id, entry]));
-	const openTabIds = normalizeInspectorOpenTabs(storedTabIds, view)
+	const openTabIds = tabsCleared ? [] : normalizeInspectorOpenTabs(storedTabIds, view)
 		.filter((id) => (prSidebarUrl(id) !== undefined ? sidebarPRFor(id) !== undefined : id !== "pr" && availableById.has(id as InspectorPanel)));
 	const openTabSet = new Set(openTabIds);
+	// Closed tabs, newest last, for Reopen closed tab while working in the sidebar.
+	const closedTabsRef = useRef<InspectorView[]>([]);
 	const handleCloseTab = useCallback((target: InspectorView) => {
-		if (target === "summary") return;
 		const index = openTabIds.indexOf(target);
+		if (index === -1) return;
 		const nextTabIds = openTabIds.filter((id) => id !== target);
+		closedTabsRef.current = [...closedTabsRef.current.filter((id) => id !== target), target].slice(-20);
+		// Every tab can close, Summary too. Closing the last one leaves the New
+		// tab page in its place (closing that too closes the sidebar); the
+		// classic layout closes the sidebar at once. Either way the sidebar
+		// opens on Summary next time.
+		if (nextTabIds.length === 0) {
+			// Empty in the modular layout, so a pick from the New tab page opens alone.
+			setInternalOpenTabs(modularSidebar ? [] : ["summary"]);
+			setInternalView("summary");
+			if (uiSessionId) {
+				closeInspectorTab(uiSessionId, target);
+				if (!modularSidebar) useUiStore.getState().setInspectorOpen(uiSessionId, false);
+			}
+			// A controlled parent hands "summary" back as viewProp; mark it ours so
+			// the reveal effect doesn't take it for a reveal and drop the New tab page.
+			if (modularSidebar && viewProp !== undefined && viewProp !== "summary") fallbackViewRef.current = "summary";
+			onViewChange?.("summary");
+			if (modularSidebar) {
+				setTabsCleared(true);
+				setNewTabOpen(true);
+				updateLauncherOpen(true);
+			}
+			return;
+		}
 		const nextView = target === view
 			? (nextTabIds[Math.min(Math.max(index - 1, 0), nextTabIds.length - 1)] ?? "summary")
 			: view;
@@ -539,7 +608,15 @@ export const SessionInspector = memo(function SessionInspector({
 			setInternalView(nextView);
 			onViewChange?.(nextView);
 		}
-	}, [closeInspectorTab, onViewChange, openTabIds, uiSessionId, view]);
+	}, [closeInspectorTab, modularSidebar, onViewChange, openTabIds, setTabsCleared, uiSessionId, updateLauncherOpen, view, viewProp]);
+	// The New tab page standing alone is the last tab: closing it closes the sidebar.
+	const handleNewTabOpenChange = useCallback((open: boolean) => {
+		setNewTabOpen(open);
+		if (open || !tabsClearedRef.current) return;
+		setTabsCleared(false);
+		updateLauncherOpen(false);
+		if (uiSessionId) useUiStore.getState().setInspectorOpen(uiSessionId, false);
+	}, [setTabsCleared, uiSessionId, updateLauncherOpen]);
 	const handleReorderTabs = useCallback((orderedVisible: InspectorView[]) => {
 		setInternalOpenTabs((prev) => mergeVisibleInspectorTabOrder(prev, orderedVisible));
 		if (uiSessionId) reorderInspectorTabs(uiSessionId, orderedVisible);
@@ -548,8 +625,8 @@ export const SessionInspector = memo(function SessionInspector({
 		const label = t(entry.labelKey);
 		return {
 			...entry,
-			badge: (entry.id === "browser" && browserUnseen) || (entry.id === "artifacts" && artifactsUnseen) || (entry.id === "canvas" && canvasUnseen),
-			closable: modularSidebar && entry.id !== "summary",
+			badge: (entry.id === "browser" && browserUnseen) || (entry.id === "artifacts" && artifactsUnseen) || (entry.id === "canvas" && canvasUnseen) || (entry.id === "computerUse" && computerUseUnseen),
+			closable: modularSidebar,
 			count: entry.id === "files" ? filesChangedCount : undefined,
 			displayLabel:
 				entry.id === "files" && filesChangedCount !== undefined && (filesChangedCount > 0 || hasWorkspaceInventory)
@@ -566,7 +643,7 @@ export const SessionInspector = memo(function SessionInspector({
 		const facts = session ? sortedPRs(session).find((candidate) => samePRUrl(candidate.url, pr.url)) : undefined;
 		// The shown summary's state wins: just after a merge the session's facts can
 		// still say open and mergeable. The facts add checks, review and conflicts.
-		const status = prQuickStatus({ ...facts, state: pr.state });
+		const status = prQuickStatus({ ...facts, state: pr.state }, pr.ci.checks);
 		const state = prStateIcon[pr.state];
 		const Icon = state.icon;
 		return {
@@ -586,6 +663,58 @@ export const SessionInspector = memo(function SessionInspector({
 			return entry ? [buildTab(entry)] : [];
 		})
 		: availableViewDefs.filter((entry) => entry.id !== "pr").map(buildTab);
+	// The tab shortcuts act on these tabs while the person works in the sidebar
+	// (lib/inspector-shortcut-scope); the centre pane's own handlers stand aside.
+	const tabShortcutsLive = modularSidebar && Boolean(isInspectorVisible) && session !== undefined;
+	const inspectorScoped = useTabShortcutsTargetInspector();
+	const tabShortcuts = useRef({ cycle: (_step: number) => {}, close: () => {}, reopen: () => {} });
+	tabShortcuts.current = {
+		cycle: (step) => {
+			const ids = tabs.map((tab) => tab.id);
+			if (ids.length < 2) return;
+			const index = ids.indexOf(view);
+			setView(ids[(Math.max(index, 0) + step + ids.length) % ids.length]!);
+		},
+		close: () => {
+			if (activeNewTabOpen) {
+				updateLauncherOpen(false);
+				handleNewTabOpenChange(false);
+			} else handleCloseTab(view);
+		},
+		reopen: () => {
+			const id = closedTabsRef.current.pop();
+			if (id) setView(id);
+		},
+	};
+	useEffect(() => {
+		if (!tabShortcutsLive) return;
+		const when = (run: () => void) => () => {
+			if (!isSettingsPageOpen() && tabShortcutsTargetInspector()) run();
+		};
+		const disposers = [
+			onDedicatedShortcut("previous-tab", (handler) => aoBridge.app.onPreviousTabShortcut(handler), when(() => tabShortcuts.current.cycle(-1))),
+			onDedicatedShortcut("next-tab", (handler) => aoBridge.app.onNextTabShortcut(handler), when(() => tabShortcuts.current.cycle(1))),
+			onDedicatedShortcut("close-shell-terminal", (handler) => aoBridge.app.onCloseShellTerminalShortcut(handler), when(() => tabShortcuts.current.close())),
+		];
+		return () => {
+			for (const dispose of disposers) dispose();
+		};
+	}, [tabShortcutsLive]);
+	useSessionShortcut("reopen-closed-tab", () => {
+		if (tabShortcutsTargetInspector()) tabShortcuts.current.reopen();
+	}, tabShortcutsLive);
+	// A closed sidebar hands the tab shortcuts straight back to the centre pane.
+	const wasVisibleRef = useRef(isInspectorVisible);
+	useEffect(() => {
+		if (wasVisibleRef.current && !isInspectorVisible) leaveInspectorShortcutScope();
+		wasVisibleRef.current = isInspectorVisible;
+	}, [isInspectorVisible]);
+	// Working in the sidebar, Close tab is ours to handle (every tab can close).
+	useEffect(() => {
+		if (!tabShortcutsLive || !inspectorScoped) return;
+		aoBridge.app.setCloseShellTerminalShortcutEnabled(true);
+		return () => aoBridge.app.setCloseShellTerminalShortcutEnabled(false);
+	}, [inspectorScoped, tabShortcutsLive]);
 	const totalModularTabs = modularSidebar ? tabs.length + (activeNewTabOpen ? 1 : 0) : 0;
 	const {
 		scrollRef: modularTabScrollRef,
@@ -615,7 +744,7 @@ export const SessionInspector = memo(function SessionInspector({
 		.map((id) => availableById.get(id))
 		.filter((entry): entry is (typeof VIEW_DEFS)[number] => entry !== undefined)
 		.map((entry) => ({
-			badge: (entry.id === "browser" && browserUnseen) || (entry.id === "artifacts" && artifactsUnseen),
+			badge: (entry.id === "browser" && browserUnseen) || (entry.id === "artifacts" && artifactsUnseen) || (entry.id === "computerUse" && computerUseUnseen),
 			count:
 				entry.id === "files"
 					? filesChangedCount
@@ -677,6 +806,11 @@ export const SessionInspector = memo(function SessionInspector({
 					) : undefined
 				}
 				deviceView={session && deviceAvailable ? <DevicePanel isActive={isInspectorVisible && !activeLauncherOpen} key={session.id} sessionId={session.id} /> : undefined}
+				computerUseView={
+					computerUseSessionId && hasComputerUse ? (
+						<ComputerUsePanel entries={computerUseEntries} key={computerUseSessionId} sessionId={computerUseSessionId} />
+					) : undefined
+				}
 				browserView={
 					session && (!hostId || browserView) ? (
 						<BrowserView
@@ -710,7 +844,7 @@ export const SessionInspector = memo(function SessionInspector({
 				newTabOpen={activeNewTabOpen}
 				onCloseTab={modularSidebar ? handleCloseTab : undefined}
 				onLauncherOpenChange={modularSidebar ? updateLauncherOpen : undefined}
-				onNewTabOpenChange={modularSidebar ? setNewTabOpen : undefined}
+				onNewTabOpenChange={modularSidebar ? handleNewTabOpenChange : undefined}
 				onOpenLauncherTab={modularSidebar ? (next) => {
 					setNewTabOpen(false);
 					setView(next === "pr" && launcherPRView ? launcherPRView : next);

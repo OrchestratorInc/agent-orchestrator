@@ -18,10 +18,11 @@ const EVENTSOURCE_CLOSED = 2;
  * Whether the design canvas is on: a Developer mode switch (Settings, General)
  * the daemon owns, since it decides which sessions get the canvas tools.
  */
-export function useCanvasEnabled(): boolean {
+export function useCanvasEnabled(local = true): boolean {
 	const developerMode = useUiStore((state) => state.developerMode);
-	const { settings } = useSettings();
-	return developerMode && settings?.canvas === true;
+	// The setting is this computer's: a session on another host never reads it.
+	const { settings } = useSettings(undefined, developerMode && local);
+	return developerMode && local && settings?.canvas === true;
 }
 
 export const sessionCanvasQueryKey = (sessionId: string) => ["session-canvas", sessionId] as const;

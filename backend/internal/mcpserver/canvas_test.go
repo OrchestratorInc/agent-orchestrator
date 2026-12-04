@@ -19,9 +19,13 @@ func canvasDaemon(t *testing.T, replies map[string]string) (*httptest.Server, fu
 	var hits []canvasHit
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		mu.Lock()
-		hits = append(hits, canvasHit{r.Method, r.URL.Path, string(body)})
-		mu.Unlock()
+		// The tool server asks which connectors it offers as it starts; the
+		// canvas calls are the ones these tests look at.
+		if r.URL.Path != "/api/v1/connectors/availability" {
+			mu.Lock()
+			hits = append(hits, canvasHit{r.Method, r.URL.Path, string(body)})
+			mu.Unlock()
+		}
 		reply, ok := replies[r.Method+" "+r.URL.Path]
 		if !ok {
 			http.NotFound(w, r)
