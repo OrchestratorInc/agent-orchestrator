@@ -314,6 +314,7 @@ describe("Orchestrator CLI", () => {
 		expect(live('ao session get "agent-orchestrator-${s}"')).toBe("Checking session");
 		expect(done('ao send --session "$SESSION" --message "hi"')).toBe("Messaged session");
 		expect(done("ao session get $(cat id.txt)")).toBe("Checked session");
+		expect(done("ao session get app-$$")).toBe("Checked session");
 	});
 
 	it("names a spawn for the agent it starts", () => {

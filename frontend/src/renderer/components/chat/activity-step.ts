@@ -178,9 +178,9 @@ function withoutUnexpandedSession(step: CommandStep): CommandStep {
 	return rest;
 }
 
-/** A word the shell would still expand: `$s`, `${name}`, `$(cmd)`, `$1`, a backtick. */
+/** A word the shell would still expand: `$s`, `${name}`, `$(cmd)`, `$1`, `$$`, a backtick. */
 function hasShellExpansion(value: string): boolean {
-	return /\$[A-Za-z_{(0-9@*#?!]|`/.test(value);
+	return /\$[A-Za-z_{(0-9@*#?!$-]|`/.test(value);
 }
 
 function namedCommandStep(command: string): CommandStep {
