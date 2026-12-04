@@ -190,6 +190,8 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao pane send":                  {},
 	"ao pane split":                 {},
 	"ao pane ungroup":               {},
+	"ao app":                        {},
+	"ao app highlight":              {},
 	"ao preview":                    {},
 	"ao preview clear":              {},
 	"ao preview start":              {},

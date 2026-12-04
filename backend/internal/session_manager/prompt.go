@@ -37,8 +37,11 @@ type taskPromptConfig struct {
 }
 
 type systemPromptConfig struct {
-	Role                  sessionPromptRole
-	Standalone            bool
+	Role       sessionPromptRole
+	Standalone bool
+	// Onboarding replaces the standalone worker role with the first-run
+	// chat's guide (onboarding_prompt.go). Only meaningful with Standalone.
+	Onboarding            bool
 	Project               promptProject
 	OrchestratorSessionID string
 	ProjectRules          string
@@ -104,6 +107,10 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 			sections = append(sections, "## Project-Specific Orchestrator Rules\n"+rules)
 		}
 	case sessionPromptRoleWorker:
+		if cfg.Standalone && cfg.Onboarding {
+			sections = append(sections, onboardingSystemPrompt())
+			break
+		}
 		if cfg.Standalone {
 			sections = append(sections, standaloneWorkerSystemPrompt(), workerContainerLabelPrompt())
 			break
