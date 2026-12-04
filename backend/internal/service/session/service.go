@@ -862,6 +862,11 @@ func (s *Service) emitSpawned(rec domain.SessionRecord, durationMs, spawnDuratio
 	if facts.createdBy.Valid() {
 		payload["created_by"] = string(facts.createdBy)
 	}
+	// onboarding marks the first-run chat's own agent, which the chat-first
+	// test must not count as a session the person started.
+	if rec.RequestedOutput != "" {
+		payload["requested_output"] = string(rec.RequestedOutput)
+	}
 	// Absent for spawns that no client request started (schedules, intake).
 	if facts.surface != "" {
 		payload["surface"] = string(facts.surface)

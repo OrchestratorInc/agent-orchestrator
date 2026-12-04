@@ -1517,6 +1517,7 @@ export const Sidebar = memo(function Sidebar({
 							<TooltipTrigger asChild>
 								<Pressable
 									data-telemetry-id="sidebar.connect_mobile"
+									data-ao-target="mobile-pair"
 									aria-label={t("settings.connectMobile")}
 									className={FOOTER_RAIL_BUTTON_CLASS}
 									onClick={() => selection.goConnectMobile()}
@@ -3328,6 +3329,7 @@ function CloudSignInRow({ tabIndex }: { tabIndex: number }) {
 	return (
 		<Pressable
 			aria-label={t("shell.signIn")}
+			data-ao-target="cloud-sign-in"
 			className={FOOTER_NAV_BUTTON_CLASS}
 			onClick={onSignIn}
 			tabIndex={tabIndex}
@@ -3357,6 +3359,7 @@ function CloudSignInRailButton({ tabIndex }: { tabIndex: number }) {
 			<TooltipTrigger asChild>
 				<Pressable
 					aria-label={t("shell.signIn")}
+					data-ao-target="cloud-sign-in"
 					className={FOOTER_RAIL_BUTTON_CLASS}
 					onClick={onSignIn}
 					tabIndex={tabIndex}
@@ -3981,7 +3984,7 @@ export function SettingsSidebarNav({ layer }: { layer: NonNullable<ReturnType<ty
 				<SidebarGroupContent>
 					<SidebarMenu aria-label={t("settings.navSectionsAria")} className="gap-0.5" role="navigation">
 						{layer.navItems.map(({ id, label, icon: Icon, active, disabled, onSelect }) => (
-							<SidebarMenuItem key={id}>
+							<SidebarMenuItem key={id} data-ao-target={id === "harness" ? "settings-agents" : id === "mobile" ? "mobile-pair" : undefined}>
 								<SidebarTopNavRow active={active} disabled={disabled} icon={<Icon aria-hidden="true" />} label={label} onClick={onSelect} tooltip={label} />
 							</SidebarMenuItem>
 						))}
@@ -4080,6 +4083,7 @@ function CreateProjectButton({
 								size="icon-xs"
 								variant="quiet"
 								data-telemetry-id="sidebar.new_project"
+								data-ao-target="add-project"
 								aria-label={t("shell.newProject")}
 								className={ROW_ACTION_BUTTON_CLASS}
 								disabled={disabled}
@@ -4106,6 +4110,7 @@ function CreateProjectListItem() {
 				<TooltipTrigger asChild>
 					<Button
 						data-telemetry-id="sidebar.new_project"
+								data-ao-target="add-project"
 						aria-label={t("shell.newProject")}
 						className="h-control-board w-full rounded-lg"
 						onClick={() => requestCreateProject()}

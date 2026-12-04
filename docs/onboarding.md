@@ -1,0 +1,96 @@
+# Chat-first onboarding
+
+After first-run setup (Welcome, Sign in, Your tools, the defaults page), a new
+desktop install lands on one of two things:
+
+- `chat`: a short chat on Home. One opening question, four answer buttons, a
+  text box, and "Skip, set up a project myself". Every reply ends with "Open a
+  folder" and "Clone a repo", the same folder picker and clone dialog as the
+  Add Project tiles.
+- `control`: Home with the Add Project dialog open (the old landing).
+
+Skip in the chat lands exactly where control does. The chat shows once per
+install: quitting mid-chat lands the next launch on Home with Add Project.
+Replays (Developer Mode), installs that already have a project, and Skip
+setup are not in the test.
+
+## Changing the split
+
+The split is one constant, `CHAT_FIRST_ONBOARDING_PERCENT` in
+`frontend/src/renderer/lib/onboarding-experiment.ts`:
+
+```ts
+export const CHAT_FIRST_ONBOARDING_PERCENT = 100;
+```
+
+Installs whose `experiment_cohort` (0 to 99, fixed per install, stored in
+`~/.ao/data/telemetry_experiment_cohort`) is below it get `chat`; the rest get
+`control`. **100 today: every new install gets the chat.** Set `50` for the
+50/50 test (cohorts 0 to 49 chat, 50 to 99 control); nothing else changes.
+At 100 an install with no cohort (telemetry never started) also gets the
+chat; below 100 it gets control.
+
+The PostHog flag `onboarding-chat-first` is an off switch: when it loads as
+off, everyone gets control (`assigned_by: kill_switch`). A missing flag, or
+flags not loaded yet, leaves it to the cohort.
+
+Analytics are recorded the same way at any split, so data collected at 100
+stays comparable after a split: `ao.onboarding.experiment_exposed` (once per
+install, with `variant` and `assigned_by`), `onboarding_variant` on every
+onboarding event and on `ao.projects.added`, and `onboarding_problem` on every
+desktop event for 30 days. Full list: `docs/telemetry.md`, "Chat-first
+onboarding test".
+
+## How the chat answers
+
+- **A tapped answer** gets a fixed reply from the app (`introChat.*` in
+  `frontend/src/renderer/i18n/en.json`). No agent, no tokens.
+- **Typed text** starts a standalone chat session on the default agent picked
+  during setup, with `requestedOutput: "onboarding"`. Follow-ups go to the
+  same session, which stays in the sidebar like any standalone chat. If the
+  agent does not start or reply within 15 seconds, the fixed "Not sure yet"
+  reply shows (`ao.onboarding.chat_reply_failed`); a later reply still shows.
+
+## What the agent reads
+
+The agent's instructions are
+`backend/internal/session_manager/onboarding_guide.md`: how to answer, what
+Orchestrator is, its words, features, supported agents, common questions,
+what not to say, how to add a first project, and the `ao app highlight`
+targets. It is embedded in the daemon (`onboarding_prompt.go`) and, for a
+standalone worker spawned with `requestedOutput: "onboarding"`, replaces the
+standalone worker role in the system prompt (`buildSystemPrompt` in
+`session_manager/manager.go`). The value is stored on the session, so a
+restore or agent switch rebuilds the same prompt. The daemon refuses
+`onboarding` for project or orchestrator spawns.
+
+To change what the agent says, edit the Markdown and rebuild the daemon.
+`onboarding_prompt_test.go` checks the guide reaches the prompt.
+
+The agent may run only `ao project add`, `git clone` into `~/code`, and
+`ao app highlight`, after the person confirms the folder. A project it adds
+ends the chat, and the app starts that project's orchestrator and opens it.
+
+## `ao app highlight`
+
+`ao app highlight <target> [--note "..."]` outlines a named part of the app
+for 10 seconds or until clicked, and prints `shown` or `not_visible`. Any
+session can use it. Targets are `data-ao-target` attributes in the renderer:
+`add-project`, `new-chat`, `board`, `settings-agents`, `mobile-pair`,
+`cloud-sign-in`. The path is CLI, `POST /api/v1/browser/commands` (action
+`app-highlight`, validated in `service/browser`), the desktop's browser
+runtime, then `main/browser-host/app-highlight.ts`, which calls the window
+entry point registered by `renderer/lib/app-highlight.ts`. Adding a target
+means adding it to the three lists (`shared/app-highlight.ts`, the daemon,
+the CLI), marking the element, and updating the guide and
+`skillassets/using-ao/commands/app.md`.
+
+## Files
+
+| What | Where |
+| --- | --- |
+| Split, assignment, stored variant and problem | `frontend/src/renderer/lib/onboarding-experiment.ts` |
+| Landing after setup, `entry` | `frontend/src/renderer/components/onboarding/FirstTaskFunnel.tsx` |
+| The chat | `frontend/src/renderer/components/onboarding/IntroChat.tsx`, `lib/intro-chat.ts` |
+| Event allowlist | `frontend/src/renderer/lib/onboarding-telemetry-schema.ts` |
+| Agent guide | `backend/internal/session_manager/onboarding_guide.md` |

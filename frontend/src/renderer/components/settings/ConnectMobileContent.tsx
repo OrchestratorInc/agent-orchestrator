@@ -800,6 +800,7 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 					<Button
 						type="button"
 						variant="primary"
+						data-ao-target="mobile-pair"
 						onClick={startBridge}
 						disabled={busy || enabled}
 					>

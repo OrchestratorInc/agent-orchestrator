@@ -242,6 +242,7 @@ export function SessionTopbarActions({
 						<TooltipTrigger asChild>
 							<Button type="button" size="sm"
 								data-telemetry-id="topbar.open_board"
+								data-ao-target="board"
 								aria-label={t("shell.board")}
 								data-priority="secondary"
 								disabled={startingOrchestrator}
@@ -260,6 +261,7 @@ export function SessionTopbarActions({
 							<span className="inline-flex" style={noDragStyle}>
 								<Button type="button" size="sm"
 									data-telemetry-id="topbar.new_task"
+									data-ao-target="new-chat"
 									aria-label={t("shell.newTask")}
 									data-priority="primary"
 									disabled={startingOrchestrator || isProjectRestarting || isProvisioning}
