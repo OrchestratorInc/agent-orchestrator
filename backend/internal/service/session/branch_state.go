@@ -2,9 +2,7 @@ package session
 
 import (
 	"context"
-	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -531,12 +529,12 @@ func gitPRBaseCommitExists(ctx context.Context, root, snapshot string) (exists, 
 // gitIsAncestor, a failed query is unanswered rather than a "no": git answers
 // "no" with exit status 1 and nothing else.
 func gitAncestry(ctx context.Context, root, ancestor, descendant string) (isAncestor, answered bool) {
-	err := workspaceGitCommand(ctx, root, "merge-base", "--is-ancestor", ancestor, descendant).Run()
-	var exitErr *exec.ExitError
+	cmd := workspaceGitCommand(ctx, root, "merge-base", "--is-ancestor", ancestor, descendant)
+	err := cmd.Run()
 	switch {
 	case err == nil:
 		return true, true
-	case errors.As(err, &exitErr) && exitErr.ExitCode() == 1:
+	case cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 1:
 		return false, true
 	default:
 		return false, false
