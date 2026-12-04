@@ -62,6 +62,7 @@ import {
 import { buildTerminalThemes } from "../lib/terminal-themes";
 import { leaseWebglRenderer, type WebglLease } from "../lib/terminal-webgl-pool";
 import { useUiStore, type Theme, type ThemeStyle } from "../stores/ui-store";
+import { applyNewDesktopUi, newDesktopUiEnabled } from "../lib/new-desktop-ui";
 import { TerminalSearch } from "./TerminalSearch";
 import { useLinkPreview } from "../hooks/useLinkPreview";
 import { LinkPreviewHoverCard } from "./LinkPreviewCard";
@@ -557,6 +558,8 @@ export function XtermTerminal(props: XtermTerminalProps) {
 	const { t } = useTranslation();
 	const themeStyle = useUiStore((state) => state.themeStyle);
 	const windowTranslucency = useUiStore((state) => state.windowTranslucency);
+	// Interface v2 sets the terminal plate (the centre panel's colour in opaque dark).
+	const newDesktopUi = useUiStore(newDesktopUiEnabled);
 	const macPlatform = isMacPlatform();
 	const translucent = macPlatform && windowTranslucency;
 	const shellRef = useRef<HTMLDivElement | null>(null);
@@ -778,6 +781,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 		// A theme preview owns data-style-theme while it lasts: re-applying the
 		// saved theme here would end it, so the palette is rebuilt once it ends.
 		applyDocumentTheme(props.theme);
+		applyNewDesktopUi(newDesktopUi);
 		const previewing = isThemeStylePreviewActive();
 		if (!previewing) applyDocumentThemeStyle(themeStyle);
 		const syncPalette = () => {
@@ -792,7 +796,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 			colorSchemeReporterRef.current?.(props.theme, themeStyle);
 		}
 		return previewing ? onThemeStylePreviewEnd(syncPalette) : undefined;
-	}, [props.theme, themeStyle, translucent]);
+	}, [props.theme, themeStyle, translucent, newDesktopUi]);
 
 	useEffect(() => {
 		if (!termRef.current || !props.supportsCursorColorScheme) return;
