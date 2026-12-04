@@ -3903,7 +3903,7 @@ type RegisterPushDeviceRequest struct {
 // PushDeviceNotifications is which of a daemon's notifications a phone wants pushed.
 type PushDeviceNotifications struct {
 	Enabled    bool     `json:"enabled" description:"False when the phone has muted this machine: none of its notifications are pushed."`
-	MutedKinds []string `json:"mutedKinds,omitempty" description:"Notification kinds the phone does not want pushed, such as pr_merged or other. Unknown kinds are ignored. At most 32, each at most 64 characters."`
+	MutedKinds []string `json:"mutedKinds,omitempty" maxItems:"32" itemMinLength:"1" itemMaxLength:"64" description:"Notification kinds the phone does not want pushed, such as pr_merged or other. Unknown kinds are ignored. At most 32, each at most 64 characters."`
 
 	enabledPresent bool
 }

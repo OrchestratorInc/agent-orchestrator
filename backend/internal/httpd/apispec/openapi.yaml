@@ -29934,7 +29934,10 @@ components:
             pr_merged or other. Unknown kinds are ignored. At most 32, each at most
             64 characters.
           items:
+            maxLength: 64
+            minLength: 1
             type: string
+          maxItems: 32
           type: array
       required:
       - enabled
