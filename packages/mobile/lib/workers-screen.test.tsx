@@ -89,6 +89,7 @@ vi.mock("./store", () => ({ useApp: () => ({
 	phoneNetwork: { connected: true, internet: true },
 }) }));
 vi.mock("./FreshnessLine", () => ({ FreshnessLine: "FreshnessLine" }));
+vi.mock("./backgroundTasks/board", () => ({ useBoardBackgroundTasks: () => {} }));
 vi.mock("./useMachineFreshness", () => ({ useMachineFreshness: () => new Map() }));
 vi.mock("./useBoardFailure", () => ({ useBoardFailure: () => ({ icon: "wifi-off", title: "Can't connect", hint: "Try again" }), useBoardFailureKind: () => "unreachable" }));
 vi.mock("./UnpairedState", () => ({ UnpairedState: "UnpairedState" }));
