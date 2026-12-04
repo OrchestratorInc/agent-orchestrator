@@ -56,21 +56,32 @@ func TestNewLoggerLevelFollowsEnv(t *testing.T) {
 	} {
 		t.Run("AO_LOG_LEVEL="+tc.env, func(t *testing.T) {
 			t.Setenv(daemonLogLevelEnv, tc.env)
-			dataDir := t.TempDir()
+			// Read the records from a stderr file this test closes itself:
+			// Windows cannot remove a TempDir holding an open daemon.log.
+			dir := t.TempDir()
+			stderr, err := os.Create(filepath.Join(dir, "stderr"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = stderr.Close() })
+			realStderr := os.Stderr
+			os.Stderr = stderr
 			log, openFile := newDaemonLogger()
-			openFile(dataDir)
+			os.Stderr = realStderr
+			// A data dir that is a file leaves daemon.log unopened.
+			openFile(stderr.Name())
 			log.Debug("worktree scan tick")
 			log.Info("daemon listening")
 
-			got := readLog(t, filepath.Join(dataDir, daemonLogName))
+			got := readLog(t, stderr.Name())
 			if !strings.Contains(got, "daemon listening") {
-				t.Fatalf("daemon.log = %q, want the INFO record", got)
+				t.Fatalf("stderr = %q, want the INFO record", got)
 			}
 			if strings.Contains(got, "invalid AO_LOG_LEVEL") != tc.wantWarn {
-				t.Fatalf("daemon.log = %q, want invalid-level warning logged = %v", got, tc.wantWarn)
+				t.Fatalf("stderr = %q, want invalid-level warning logged = %v", got, tc.wantWarn)
 			}
 			if strings.Contains(got, "worktree scan tick") != tc.wantDebug {
-				t.Fatalf("daemon.log = %q, want DEBUG record logged = %v", got, tc.wantDebug)
+				t.Fatalf("stderr = %q, want DEBUG record logged = %v", got, tc.wantDebug)
 			}
 		})
 	}
