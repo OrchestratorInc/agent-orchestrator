@@ -1,5 +1,6 @@
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import type { ReactNode } from "react";
+const View = "View" as unknown as (props: { children?: ReactNode }) => ReactNode;
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const fixtures = vi.hoisted(() => ({
@@ -40,7 +41,7 @@ vi.mock("@expo/ui/jetpack-compose", async () => {
 		Text: host("ComposeText"),
 	};
 });
-vi.mock("@expo/ui/jetpack-compose/modifiers", () => ({}));
+vi.mock("@expo/ui/jetpack-compose/modifiers", () => ({ fillMaxSize: () => "fillMaxSize" }));
 vi.mock("../AppSymbol", () => ({ AppSymbol: "AppSymbol" }));
 vi.mock("../harnessLogoAssets", () => ({ logoFor: () => undefined }));
 vi.mock("../toolbarIcon.android", () => ({ materialDrawable: (name: string) => `drawable:${name}` }));
@@ -50,7 +51,7 @@ vi.mock("../ThemeProvider", () => ({
 }));
 
 import { KEEP_KEYBOARD } from "../composeMenu.android";
-import { ChatAttachmentMenu } from "./ChatAttachmentMenu";
+import { ChatAttachmentMenu, COMPOSER_MENU_GAP, ComposerMenuAnchor } from "./ChatAttachmentMenu";
 import { ChatAttachmentMenu as IOSChatAttachmentMenu } from "./ChatAttachmentMenu.ios";
 
 let renderer: ReactTestRenderer | undefined;
@@ -104,9 +105,28 @@ describe("ChatAttachmentMenu on Android", () => {
 
 	it("offers a photo and, when supported, a file", () => {
 		render(ChatAttachmentMenu);
+		open();
 		expect(rows()).toHaveLength(2);
-		act(() => renderer!.update(<ChatAttachmentMenu disabled={false} canAttachFile={false} onChoosePhoto={vi.fn()} onChooseFile={vi.fn()} />));
+		act(() => renderer!.unmount());
+		render(ChatAttachmentMenu, { canAttachFile: false });
+		open();
 		expect(rows()).toHaveLength(1);
+	});
+
+	// Anchored to the plus, which sits inside the panel, the menu opened over
+	// the composer's top edge (keyboard down) or its field (keyboard up).
+	it("opens from the composer's panel, a gap above its top edge", () => {
+		const handlers = { onChoosePhoto: vi.fn(), onChooseFile: vi.fn() };
+		act(() => { renderer = create(<View><ComposerMenuAnchor><View><ChatAttachmentMenu disabled={false} canAttachFile {...handlers} /></View></ComposerMenuAnchor></View>); });
+		// One anchor: the panel's, not a second one of the plus's own.
+		expect(renderer!.root.findAllByType("DropdownMenu" as never)).toHaveLength(1);
+		const anchor = renderer!.root.findByProps({ testID: "composer-menu-anchor" });
+		expect(anchor.props.pointerEvents).toBe("none");
+		expect(anchor.props.style).toMatchObject({ position: "absolute", top: -COMPOSER_MENU_GAP, left: 0, right: 0, bottom: 0 });
+		expect(COMPOSER_MENU_GAP).toBeGreaterThan(0);
+		open();
+		expect(dropdown().props.expanded).toBe(true);
+		expect(rows()).toHaveLength(2);
 	});
 
 	it("closes the menu and opens the chosen picker", () => {
@@ -130,9 +150,9 @@ describe("ChatAttachmentMenu on Android", () => {
 		expect(fixtures.backHandlers).toHaveLength(0);
 	});
 
-	it("shows a disabled button and no menu while attachments are off", () => {
+	it("shows a disabled button that opens nothing while attachments are off", () => {
 		render(ChatAttachmentMenu, { disabled: true });
-		expect(renderer!.root.findAllByType("DropdownMenu" as never)).toHaveLength(0);
+		expect(renderer!.root.findByProps({ accessibilityLabel: "Attach" }).props.onPress).toBeUndefined();
 		expect(renderer!.root.findByProps({ accessibilityLabel: "Attach" }).props.accessibilityState).toEqual({ disabled: true });
 	});
 });
