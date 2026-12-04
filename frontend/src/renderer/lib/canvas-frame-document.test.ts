@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildFrameDocument, fontFacesOf, frameCss, frameElementAt, framePathOf, safeUrl } from "./canvas-frame-document";
+import { buildFrameDocument, fontFacesOf, frameCss, frameElementAt, framePathOf, pageFontFamily, safeUrl } from "./canvas-frame-document";
 
 const BASE = "http://127.0.0.1:3501/api/v1/sessions/s/canvas/frames/f?v=1";
 
@@ -34,6 +34,21 @@ describe("buildFrameDocument", () => {
 		expect(fontLinks).toEqual(["https://fonts.googleapis.com/css2?family=Inter"]);
 		expect(fontFaces).toHaveLength(1);
 		expect(root.querySelector('link[rel="preload"]')).toBeNull();
+	});
+
+	it("names a frame's own font families after their files, so frames never swap fonts", () => {
+		const page = (file: string) =>
+			`<html><head><style>@font-face{font-family:"Heading";src:url(https://example.com/${file})} h1{font:700 20px Heading, serif}</style></head>` +
+			`<body><p style="font-family: 'Heading'">x</p></body></html>`;
+		const a = buildFrameDocument(page("a.woff2"), BASE);
+		const b = buildFrameDocument(page("b.woff2"), BASE);
+		const again = buildFrameDocument(page("a.woff2"), BASE);
+		const family = (faces: string[]) => /font-family:"([^"]+)"/.exec(faces[0]!)?.[1];
+		expect(family(a.fontFaces)).not.toBe(family(b.fontFaces));
+		expect(again.fontFaces).toEqual(a.fontFaces);
+		expect(pageFontFamily(family(a.fontFaces)!)).toBe("Heading");
+		expect(a.root.querySelector("style")!.textContent).toContain(`h1{font:700 20px "${family(a.fontFaces)}", serif}`);
+		expect(a.root.querySelector("p")!.getAttribute("style")).toBe(`font-family: "${family(a.fontFaces)}"`);
 	});
 });
 

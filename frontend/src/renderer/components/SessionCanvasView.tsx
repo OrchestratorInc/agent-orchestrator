@@ -17,7 +17,7 @@ import {
 	resolveCanvasComments,
 	saveCanvasFrameHtml,
 	type SessionCanvas,
-	sessionCanvasQueryKey,
+	storeCanvas,
 } from "../hooks/useSessionCanvas";
 import { CanvasDesignBar, type DesignChange } from "./CanvasDesignBar";
 import { applyDesignEdit, type DesignEdit, mergeDesignEdits } from "../lib/canvas-design";
@@ -328,7 +328,32 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 	const selectedMarkRef = useRef(selectedMark);
 	selectedMarkRef.current = selectedMark;
 	const [designError, setDesignError] = useState<string | null>(null);
-	const pendingDesign = useRef<{ frameId: string; edit: DesignEdit } | null>(null);
+	// The frame revision an edit was made on: the save is refused when the
+	// frame was rewritten since, so the edit never lands on another element.
+	const pendingDesign = useRef<{ frameId: string; revision: number; edit: DesignEdit } | null>(null);
+	// The canvas's own saves, "frame:revision saved from" → revision saved:
+	// an edit made before one of them returned still belongs to the page it wrote.
+	const ownSaves = useRef(new Map<string, number>());
+	// Puts a frame back to its saved page after a save did not go through,
+	// keeping a newer edit still waiting to be saved on top of it.
+	const restoreFrame = useCallback(async (frameId: string, html?: string) => {
+		const frame = framesRef.current.find((entry) => entry.id === frameId);
+		const host = viewportRef.current?.querySelector<HTMLElement>(`[data-canvas-frame="${CSS.escape(frameId)}"] [data-canvas-frame-host]`);
+		if (!frame || !host) return;
+		try {
+			const source = html ?? (await readCanvasFramePage(sessionId, frameId)).html;
+			if (!(await renderFrameDocument(host, source, canvasFrameUrl(sessionId, frame)))) return;
+		} catch {
+			return;
+		}
+		const pending = pendingDesign.current;
+		if (pending?.frameId === frameId) previewDesign(frameId, pending.edit);
+		const mark = selectedMarkRef.current;
+		const parts = mark?.frameId === frameId ? frameParts(frameId) : null;
+		const element = mark && parts ? frameElementAt(parts.body, mark.element.selector) : null;
+		const picked = element && parts ? readPickedElement(describeFrameElement(element, parts.body, parts.host, parts.width)) : null;
+		setSelectedMark((current) => (picked && current?.frameId === frameId && current.element.selector === picked.selector ? { frameId, element: picked } : current));
+	}, [frameParts, previewDesign, sessionId]);
 	const designTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	const designSaving = useRef<Promise<void>>(Promise.resolve());
 	const flushDesign = useCallback(() => {
@@ -337,27 +362,42 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 		pendingDesign.current = null;
 		if (!next) return;
 		designSaving.current = designSaving.current.then(async () => {
+			let page: { html: string; revision: number } | undefined;
 			try {
-				// The save names the revision it was made from, so an agent rewrite in
-				// between is refused rather than overwritten.
-				const page = await readCanvasFramePage(sessionId, next.frameId);
+				// The edit was made on one revision of the page; a rewrite since may
+				// have moved its element, so the edit is refused, never re-aimed.
+				// The save then names the revision it read, so an agent rewrite
+				// while it is in flight is refused too, not overwritten.
+				page = await readCanvasFramePage(sessionId, next.frameId);
+				let base = next.revision;
+				for (let saved = ownSaves.current.get(`${next.frameId}:${base}`); saved !== undefined; saved = ownSaves.current.get(`${next.frameId}:${base}`)) base = saved;
+				if (page.revision !== base) {
+					setDesignError(t("canvas.design.errorChanged"));
+					void restoreFrame(next.frameId, page.html);
+					return;
+				}
 				const result = applyDesignEdit(page.html, next.edit);
 				if ("error" in result) {
 					setDesignError(t(result.error === "markup" ? "canvas.design.errorMarkup" : "canvas.design.errorMissing"));
+					void restoreFrame(next.frameId, page.html);
 					return;
 				}
 				keepMarks.current.add(next.frameId);
 				const saved = await saveCanvasFrameHtml(sessionId, next.frameId, result.html, page.revision);
 				const savedFrame = saved.frames.find((frame) => frame.id === next.frameId);
-				if (savedFrame) quietRevisions.current.add(`${savedFrame.id}:${savedFrame.revision}`);
-				queryClient.setQueryData(sessionCanvasQueryKey(sessionId), saved);
+				if (savedFrame) {
+					quietRevisions.current.add(`${savedFrame.id}:${savedFrame.revision}`);
+					ownSaves.current.set(`${savedFrame.id}:${page.revision}`, savedFrame.revision);
+				}
+				storeCanvas(queryClient, sessionId, saved);
 				setDesignError(null);
 			} catch (cause) {
 				keepMarks.current.delete(next.frameId);
 				setDesignError(t(apiErrorCode(cause instanceof Error ? cause.cause : cause) === "CANVAS_FRAME_CHANGED" ? "canvas.design.errorChanged" : "canvas.design.errorSave"));
+				void restoreFrame(next.frameId, page?.html);
 			}
 		});
-	}, [queryClient, sessionId, t]);
+	}, [queryClient, restoreFrame, sessionId, t]);
 	useEffect(() => flushDesign, [flushDesign]);
 	const selectedPath = selectedMark ? `${selectedMark.frameId} ${selectedMark.element.selector}` : null;
 	useEffect(() => setDesignError(null), [selectedPath]);
@@ -365,6 +405,8 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 		const mark = selectedMarkRef.current;
 		if (!mark) return;
 		const edit: DesignEdit = { path: mark.element.selector, tag: mark.element.tag, style: change.style ?? {}, text: change.text };
+		const revision = framesRef.current.find((frame) => frame.id === mark.frameId)?.revision;
+		if (revision === undefined) return;
 		const element = previewDesign(mark.frameId, edit);
 		if (element) {
 			setSelectedMark((current) => (current && current.frameId === mark.frameId && current.element.selector === element.selector ? { frameId: mark.frameId, element } : current));
@@ -372,7 +414,9 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 		// Another element's edit is saved first, then this one waits for the next pause.
 		const pending = pendingDesign.current;
 		if (pending && (pending.frameId !== mark.frameId || pending.edit.path !== edit.path)) flushDesign();
-		pendingDesign.current = { frameId: mark.frameId, edit: mergeDesignEdits(pendingDesign.current?.edit ?? null, edit) };
+		// A merged edit keeps the revision its first change was made on.
+		const merged = pendingDesign.current;
+		pendingDesign.current = { frameId: mark.frameId, revision: merged?.revision ?? revision, edit: mergeDesignEdits(merged?.edit ?? null, edit) };
 		clearTimeout(designTimer.current);
 		designTimer.current = setTimeout(flushDesign, DESIGN_SAVE_MS);
 	}, [flushDesign, previewDesign]);
@@ -484,7 +528,7 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 				text,
 				...(current.element ? { element: { selector: current.element.selector, tag: current.element.tag, text: current.element.text } } : {}),
 			});
-			queryClient.setQueryData(sessionCanvasQueryKey(sessionId), next);
+			storeCanvas(queryClient, sessionId, next);
 			setDraft(null);
 			viewportRef.current?.focus({ preventScroll: true });
 			return true;
@@ -495,7 +539,7 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 	}, [draft, queryClient, sessionId, t]);
 	const resolveComment = useCallback(async (commentId: string) => {
 		try {
-			queryClient.setQueryData(sessionCanvasQueryKey(sessionId), await resolveCanvasComments(sessionId, [commentId]));
+			storeCanvas(queryClient, sessionId, await resolveCanvasComments(sessionId, [commentId]));
 		} catch (cause) {
 			useUiStore.getState().showGlobalToast(t("canvas.resolveFailed"), cause instanceof Error ? cause.message : undefined, "error");
 		}
@@ -652,6 +696,7 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 			if (!next) return;
 			event.preventDefault();
 			setSelectedId(next.id);
+			setSelectedMark(null);
 			followRef.current = false;
 			fitTo([next], 1, true);
 			return;

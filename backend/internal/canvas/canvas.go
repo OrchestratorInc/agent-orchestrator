@@ -408,6 +408,9 @@ func apply(doc *Doc, in FrameInput, now time.Time) (Frame, *string, error) {
 			frame.ID = uniqueID(doc.Frames, slug(frame.Title))
 		}
 		frame.X, frame.Y = nextPlace(doc.Frames)
+		// The canvas's count only grows, so a frame made again under a
+		// deleted one's id never reuses a revision a save was based on.
+		frame.Revision = doc.Revision
 	}
 	if in.X != nil {
 		frame.X = *in.X

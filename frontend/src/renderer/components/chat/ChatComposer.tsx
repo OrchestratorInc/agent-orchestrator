@@ -139,7 +139,7 @@ import {
 import { attachmentPreviewKind, attachmentURL, IMAGE_ATTACHMENT_PATH, isInlineImagePath, proseBesideImages, removeInlineImagePath, withAttachmentReferences } from "./messageAttachments";
 import { CanvasCommentTile, ComposerAttachmentTile, ComposerPendingTile } from "./ComposerAttachmentTile";
 import { canvasCommentTile, formatCanvasCommentsWithMessage } from "../../lib/canvas-comments";
-import { markCanvasCommentsSent, resolveCanvasComments, sessionCanvasQueryKey, useComposerCanvas, type SessionCanvas } from "../../hooks/useSessionCanvas";
+import { markCanvasCommentsSent, resolveCanvasComments, sessionCanvasQueryKey, storeCanvas, useComposerCanvas, type SessionCanvas } from "../../hooks/useSessionCanvas";
 import { AttachmentStrip } from "./StagedAttachmentItems";
 import { rememberAttachmentName } from "../../lib/chat-attachment-names";
 import { noteComposerDropTargetFocus, registerComposerDropTarget, type ComposerDropTarget } from "../../lib/composer-drop-targets";
@@ -620,7 +620,7 @@ export const ChatComposer = memo(function ChatComposer({
 	const confirmCanvasComments = useCallback((ids: readonly string[]) => {
 		if (ids.length === 0 || !canvasSessionId) return;
 		void markCanvasCommentsSent(canvasSessionId, [...ids]).then(
-			(canvas) => queryClient.setQueryData(sessionCanvasQueryKey(canvasSessionId), canvas),
+			(canvas) => storeCanvas(queryClient, canvasSessionId, canvas),
 			() => undefined,
 		);
 	}, [canvasSessionId, queryClient]);
@@ -3008,7 +3008,7 @@ export const ChatComposer = memo(function ChatComposer({
 												// Removing it here deletes the comment from the canvas too.
 												setCanvas((canvas) => ({ ...canvas, comments: canvas.comments.filter((item) => item.id !== comment.id) }));
 												void resolveCanvasComments(canvasSessionId, [comment.id]).then(
-													(canvas) => queryClient.setQueryData(sessionCanvasQueryKey(canvasSessionId), canvas),
+													(canvas) => storeCanvas(queryClient, canvasSessionId, canvas),
 													() => void queryClient.invalidateQueries({ queryKey: sessionCanvasQueryKey(canvasSessionId) }),
 												);
 												editor.current?.focus();

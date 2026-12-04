@@ -75,6 +75,49 @@ export function fontFacesOf(css: string): string[] {
 	return faces;
 }
 
+/** What a frame adds to the font families it declares itself (see namespaceFonts). */
+const FONT_SUFFIX = / _aof[0-9a-z]+/g;
+
+/** A font family as the page wrote it: without the suffix namespaceFonts gave it. */
+export function pageFontFamily(value: string): string {
+	return value.replace(FONT_SUFFIX, "");
+}
+
+function hashOf(text: string): string {
+	let hash = 0x811c9dc5;
+	for (let i = 0; i < text.length; i += 1) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
+	return (hash >>> 0).toString(36);
+}
+
+function escapeRegExp(text: string): string {
+	return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * A frame's @font-face rules are declared in the app's document, which every
+ * frame shares. Each family a frame declares is renamed after what its rules
+ * load (`Heading _aof1x2y3z`), here and wherever the frame's CSS names it, so
+ * two frames declaring `Heading` from different files never swap fonts, and
+ * frames declaring the same files share one declaration.
+ */
+export function namespaceFonts(faces: string[]): { faces: string[]; rename: (css: string) => string } {
+	// Family names match without case; the first spelling is the one kept.
+	const byFamily = new Map<string, { name: string; rules: string[] }>();
+	for (const face of faces) {
+		const family = /font-family\s*:\s*(["']?)([^;"'}]+)\1/i.exec(face)?.[2]?.trim();
+		if (!family) continue;
+		const entry = byFamily.get(family.toLowerCase()) ?? { name: family, rules: [] };
+		entry.rules.push(face);
+		byFamily.set(family.toLowerCase(), entry);
+	}
+	if (byFamily.size === 0) return { faces, rename: (css) => css };
+	const names = new Map([...byFamily].map(([family, { name, rules }]) => [family, `${name} _aof${hashOf(rules.join("\n"))}`]));
+	const families = new RegExp(`(["'])(${[...byFamily.keys()].map(escapeRegExp).join("|")})\\1|(?<![\\w-])(${[...byFamily.keys()].map(escapeRegExp).join("|")})(?![\\w-])`, "gi");
+	const renameValue = (value: string) => value.replace(families, (_match, _quote, quoted: string | undefined, bare: string | undefined) => `"${names.get((quoted ?? bare ?? "").toLowerCase())}"`);
+	const rename = (css: string) => css.replace(/(\bfont(?:-family)?\s*:\s*)([^;{}]+)/gi, (_match, prop: string, value: string) => prop + renameValue(value));
+	return { faces: faces.map(rename), rename };
+}
+
 /** Font stylesheets a stylesheet imports. */
 function fontImportsOf(css: string, base: string): string[] {
 	const links: string[] = [];
@@ -142,10 +185,16 @@ export function buildFrameDocument(html: string, baseUrl: string, doc: Document 
 			element.textContent = frameCss(css);
 		}
 	}
+	// The frame's own font families get names no other frame shares.
+	const fonts = namespaceFonts(fontFaces);
+	if (fonts.faces !== fontFaces) {
+		for (const element of parsed.documentElement.querySelectorAll("style")) element.textContent = fonts.rename(element.textContent ?? "");
+		for (const element of parsed.documentElement.querySelectorAll("[style]")) element.setAttribute("style", fonts.rename(element.getAttribute("style") ?? ""));
+	}
 	// Out of the keyboard's reach; the pointer never reaches a frame (the board owns it).
 	for (const element of parsed.documentElement.querySelectorAll(FOCUSABLE)) element.setAttribute("tabindex", "-1");
 	const root = doc.importNode(parsed.documentElement, true) as HTMLElement;
-	return { root, fontLinks: [...new Set(fontLinks)], fontFaces: [...new Set(fontFaces)] };
+	return { root, fontLinks: [...new Set(fontLinks)], fontFaces: [...new Set(fonts.faces)] };
 }
 
 const FRAME_HOST_CSS = `:host{all:initial;display:block;position:absolute;inset:0;overflow:clip;contain:strict;container-type:size;background:#fff}
@@ -297,6 +346,8 @@ export function describeFrameElement(element: Element, body: Element, host: Elem
 	const computed = view.getComputedStyle(element);
 	const style: Record<string, string> = {};
 	for (const prop of DESIGN_PROPS) style[prop] = computed.getPropertyValue(prop);
+	// The design bar shows, and saves, the family the page names.
+	style["font-family"] = pageFontFamily(style["font-family"] ?? "");
 	const { rect: hostRect, scale } = frameScale(host, frameWidth);
 	const box = element.getBoundingClientRect();
 	// Text is editable only when it is read whole: an edit replaces all of it.

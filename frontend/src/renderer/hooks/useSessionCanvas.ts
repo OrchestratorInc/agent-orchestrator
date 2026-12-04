@@ -27,6 +27,21 @@ export function useCanvasEnabled(local = true): boolean {
 
 export const sessionCanvasQueryKey = (sessionId: string) => ["session-canvas", sessionId] as const;
 
+/**
+ * Puts a canvas a change answered with into the cache, unless the cache
+ * already holds a newer one (a change event read it first): then the older
+ * answer is dropped and the canvas is read again, so it never steps back.
+ */
+export function storeCanvas(queryClient: QueryClient, sessionId: string, next: SessionCanvas): void {
+	const key = sessionCanvasQueryKey(sessionId);
+	const current = queryClient.getQueryData<SessionCanvas>(key);
+	if (current && current.revision > next.revision) {
+		void queryClient.invalidateQueries({ queryKey: key });
+		return;
+	}
+	queryClient.setQueryData(key, next);
+}
+
 async function fetchCanvas(sessionId: string, signal?: AbortSignal): Promise<SessionCanvas> {
 	const { data, error } = await apiClient.GET("/api/v1/sessions/{sessionId}/canvas", { params: { path: { sessionId } }, signal });
 	if (error || !data) throw apiErrorException(error, "canvas unavailable");

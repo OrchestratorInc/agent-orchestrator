@@ -387,6 +387,34 @@ func TestPutReadsAndReplacesAnUnversionedPage(t *testing.T) {
 	}
 }
 
+func TestARecreatedFrameNeverReusesARevision(t *testing.T) {
+	store := NewStore(t.TempDir())
+	if _, _, err := store.Put(session, []FrameInput{newFrame("Card", 300, 200, "<p>old</p>")}); err != nil {
+		t.Fatal(err)
+	}
+	_, read, err := store.FrameSource(session, "card")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Delete(session, []string{"card"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.Put(session, []FrameInput{func() FrameInput { f := newFrame("Card", 300, 200, "<p>new</p>"); f.ID = "card"; return f }()}); err != nil {
+		t.Fatal(err)
+	}
+	// A save made from the deleted frame is refused, not written over the new one.
+	if _, _, err := store.Put(session, []FrameInput{{ID: "card", HTML: ptr("<p>old edited</p>"), BaseRevision: ptr(read)}}); !errors.Is(err, ErrFrameChanged) {
+		t.Fatalf("save from the deleted frame: err = %v", err)
+	}
+	_, fresh, err := store.FrameSource(session, "card")
+	if err != nil || fresh <= read {
+		t.Fatalf("recreated frame revision = %d (was %d), %v", fresh, read, err)
+	}
+	if _, _, err := store.Put(session, []FrameInput{{ID: "card", HTML: ptr("<p>new edited</p>"), BaseRevision: ptr(fresh)}}); err != nil {
+		t.Fatalf("save from the new frame: %v", err)
+	}
+}
+
 func TestPutRefusesAChangeMadeFromAStaleRevision(t *testing.T) {
 	store := NewStore(t.TempDir())
 	if _, _, err := store.Put(session, []FrameInput{newFrame("Card", 300, 200, "<p>v1</p>")}); err != nil {
