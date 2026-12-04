@@ -3332,11 +3332,19 @@ html.sidebar-reordering * {
 	color: var(--color-text-primary);
 }
 
-/* A row lights all its text from anywhere on its line: its label, what it acted on,
-   and, for a row titled with its command, past the command over copy and the chevron. */
-.activity-row-toggle:hover :is(.activity-row-label, .activity-row-target),
-.activity-summary-button:hover .activity-row-target,
-.group\/cmdrow:hover :is(.activity-row-label, .activity-row-target) {
+/* A row lights its mark and all its text from anywhere on its line: its label, what it
+   acted on, and, for a row titled with its command or image thumbs, past the button over
+   the rest of the line. Color changes stay instant (no transition duration). */
+.activity-summary-label,
+.activity-row-label,
+.activity-row-target,
+.activity-row-icon {
+	transition: none;
+}
+
+.activity-row-toggle:hover :is(.activity-row-label, .activity-row-target, .activity-row-icon),
+.activity-summary-button:hover :is(.activity-row-target, .activity-row-icon),
+.group\/cmdrow:hover :is(.activity-summary-label, .activity-row-label, .activity-row-target, .activity-row-icon) {
 	color: var(--color-text-primary);
 }
 
