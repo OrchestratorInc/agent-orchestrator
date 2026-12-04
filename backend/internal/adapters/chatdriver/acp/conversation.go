@@ -121,7 +121,7 @@ type conversation struct {
 	mu                sync.Mutex
 	sessionID         string
 	reportedSessionID string
-	reportedServers   map[string]string
+	reportedServers   map[string]ports.ChatMCPServer
 	capabilities      ports.ChatCapabilities
 	prepared          *preparedTurn
 	activeTurn        string

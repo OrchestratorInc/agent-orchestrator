@@ -667,8 +667,7 @@ type claudeToolServer struct {
 }
 
 func (c *conversation) reportClaudeToolServers(reported []claudeToolServer) {
-	now := make(map[string]string, len(reported))
-	errs := make(map[string]string, len(reported))
+	now := make(map[string]ports.ChatMCPServer, len(reported))
 	order := make([]string, 0, len(reported))
 	for _, server := range reported {
 		if server.Name == "" || server.Name == claudeAdapterToolServer {
@@ -684,8 +683,7 @@ func (c *conversation) reportClaudeToolServers(reported []claudeToolServer) {
 		if _, twice := now[server.Name]; !twice {
 			order = append(order, server.Name)
 		}
-		now[server.Name] = status
-		errs[server.Name] = server.Error
+		now[server.Name] = claudeToolServerReport(server.Name, status, server.Error)
 	}
 	c.mu.Lock()
 	before := c.reportedServers
@@ -693,12 +691,12 @@ func (c *conversation) reportClaudeToolServers(reported []claudeToolServer) {
 	c.mu.Unlock()
 	var changed []ports.ChatMCPServer
 	for _, name := range order {
-		if before[name] != now[name] {
-			changed = append(changed, claudeToolServerReport(name, now[name], errs[name]))
+		if prev, ok := before[name]; !ok || prev != now[name] {
+			changed = append(changed, now[name])
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(before)) {
-		if _, still := now[name]; !still && before[name] != "disabled" {
+		if _, still := now[name]; !still && before[name].Status != "disabled" {
 			changed = append(changed, ports.ChatMCPServer{Name: name, Status: "disabled"})
 		}
 	}
