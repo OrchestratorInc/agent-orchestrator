@@ -321,6 +321,7 @@ var shippedMigrations = map[int64]string{
 	20261203143023430: "20261203143023430_drop_session_provision_error_id.sql",
 	20261204100000000: "20261204100000000_session_bot_repos.sql",
 	20261204164523378: "20261204164523378_remove_cues.sql",
+	20261204194446022: "20261204194446022_automation_prompt_any_length.sql",
 	20261205130000000: "20261205130000000_usage_browser_tool_switch.sql",
 }
 

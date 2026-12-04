@@ -1260,17 +1260,17 @@ describe("automation starters", () => {
 		expect(screen.getByText("Morning triage")).toBeInTheDocument();
 	});
 
-	it("validates prompt byte length before creating", async () => {
+	it("sends a long prompt as written", async () => {
 		const user = userEvent.setup();
 		renderView();
 		await user.click(screen.getByRole("button", { name: "PR review inbox" }));
 		const dialog = screen.getByRole("dialog");
 		await user.click(within(dialog).getByRole("button", { name: /^Project:/ }));
 		await user.click(screen.getByRole("menuitem", { name: "Demo" }));
-		fireEvent.change(within(dialog).getByRole("textbox", { name: "Prompt" }), { target: { value: "界".repeat(1366) } });
+		const prompt = "界".repeat(20000);
+		fireEvent.change(within(dialog).getByRole("textbox", { name: "Prompt" }), { target: { value: prompt } });
 		await user.click(within(dialog).getByRole("button", { name: "Create automation" }));
-		expect(mocks.create).not.toHaveBeenCalled();
-		expect(within(dialog).getByText("Keep the prompt within 4,096 UTF-8 bytes.")).toBeInTheDocument();
+		expect(mocks.create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ prompt }));
 	});
 });
 
