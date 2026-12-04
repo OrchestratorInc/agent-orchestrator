@@ -584,7 +584,7 @@ describe("following the newest message", () => {
 	// conversation showed and then jumped there.
 	it("is shown only resting at the end it opens to", () => {
 		const reveal = source.slice(source.indexOf("const reveal = () => {"), source.indexOf("const settleOpening = () => {"));
-		expect(reveal).toContain("if (followsTail.current && Math.abs(end - scrollOffset.current) > 1 && Math.abs(end - (scrolledToEnd.current ?? Number.NaN)) > 1) {\n\t\t\topeningSettle.current = setTimeout(reveal, OPENING_SETTLE_MS);\n\t\t\treturn;\n\t\t}\n\t\tsetOpened(true);");
+		expect(reveal).toContain("if (followsTail.current && Math.abs(end - scrollOffset.current) > 1 && (scrolledToEnd.current === undefined || Math.abs(end - scrolledToEnd.current) > 1)) {\n\t\t\topeningSettle.current = setTimeout(reveal, OPENING_SETTLE_MS);\n\t\t\treturn;\n\t\t}\n\t\tsetOpened(true);");
 		// Android often reports no event for our own scroll there: waiting on one held every opening to the cap.
 		expect(source).toContain("\t\tscrolledToEnd.current = endOffset();\n\t};");
 	});

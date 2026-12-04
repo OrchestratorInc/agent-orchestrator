@@ -409,10 +409,10 @@ function Timeline({
 	// end: shown then, the conversation jumped there in the frames after it
 	// appeared. One still short of its end waits again. Our own scroll there
 	// counts as arrived: Android often reports no event for it, and waiting on
-	// one held the opening hidden to its cap.
+	// one held the opening hidden to its cap. No scroll of ours yet is not arrived.
 	const reveal = () => {
 		const end = endOffset();
-		if (followsTail.current && Math.abs(end - scrollOffset.current) > 1 && Math.abs(end - (scrolledToEnd.current ?? Number.NaN)) > 1) {
+		if (followsTail.current && Math.abs(end - scrollOffset.current) > 1 && (scrolledToEnd.current === undefined || Math.abs(end - scrolledToEnd.current) > 1)) {
 			openingSettle.current = setTimeout(reveal, OPENING_SETTLE_MS);
 			return;
 		}
