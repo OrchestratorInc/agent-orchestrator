@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/botrepos"
@@ -51,6 +52,8 @@ type botStore interface {
 	GetBot(ctx context.Context, id domain.BotID) (domain.Bot, bool, error)
 	ListBotRepos(ctx context.Context, botID domain.BotID) ([]domain.BotRepo, error)
 	GetBotRepoByName(ctx context.Context, botID domain.BotID, name string) (domain.BotRepo, bool, error)
+	SetSessionBotRepos(ctx context.Context, sessionID domain.SessionID, repos []domain.BotRepoID) error
+	ListSessionBotRepoIDs(ctx context.Context, sessionID domain.SessionID) ([]domain.BotRepoID, error)
 }
 
 func (m *Manager) botStore() (botStore, bool) {
@@ -422,7 +425,11 @@ func (m *Manager) sessionSource(ctx context.Context, rec domain.SessionRecord) (
 	if rec.Kind != domain.KindBot {
 		repos = nil
 		branch := m.botWorkerBranch(rec.ID)
-		for _, repo := range botWorkerCandidates(rec, all) {
+		used, err := bots.ListSessionBotRepoIDs(ctx, rec.ID)
+		if err != nil {
+			return SessionSource{}, err
+		}
+		for _, repo := range botWorkerCandidates(rec, all, used) {
 			has, err := m.botWorkspace().HasBranch(ctx, repo.Path, branch)
 			if err != nil {
 				// Unreadable is not "never worked there": refuse, so a
@@ -446,23 +453,27 @@ func (m *Manager) sessionSource(ctx context.Context, rec domain.SessionRecord) (
 }
 
 // botWorkerCandidates are the bot repos a worker may have worked in, so
-// restore probes only those: none for a scratch worker (no branch), the
-// stored one for a single-repo worker, and every current repo only for a
-// multi-repo worker, whose repos are not stored. A repo removed from the bot
-// clears a single-repo worker's binding, which then falls back to every repo.
-func botWorkerCandidates(rec domain.SessionRecord, all []domain.BotRepo) []domain.BotRepo {
+// restore probes only those: none for a scratch worker (no branch), and the
+// repos recorded at spawn otherwise. A repo removed from the bot drops out of
+// that record. A worker spawned before repos were recorded falls back to its
+// single-repo binding, or to every current repo.
+func botWorkerCandidates(rec domain.SessionRecord, all []domain.BotRepo, used []domain.BotRepoID) []domain.BotRepo {
 	if rec.Metadata.Branch == "" {
 		return nil
 	}
-	if rec.BotRepoID != "" {
-		for _, repo := range all {
-			if repo.ID == rec.BotRepoID {
-				return []domain.BotRepo{repo}
-			}
-		}
-		return nil
+	if len(used) == 0 && rec.BotRepoID != "" {
+		used = []domain.BotRepoID{rec.BotRepoID}
 	}
-	return all
+	if len(used) == 0 {
+		return all
+	}
+	var out []domain.BotRepo
+	for _, repo := range all {
+		if slices.Contains(used, repo.ID) {
+			out = append(out, repo)
+		}
+	}
+	return out
 }
 
 func (s SessionSource) promptContext(all []domain.BotRepo) botPromptContext {

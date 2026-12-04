@@ -152,6 +152,24 @@ func (m *Manager) spawnBot(ctx context.Context, cfg ports.SpawnConfig) (domain.S
 		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnArtifactDir, err)
 	}
 
+	if cfg.Kind == domain.KindWorker && len(resolved.repos) > 0 {
+		// Restore reads these to probe only the repos this worker uses.
+		used := make([]domain.BotRepoID, 0, len(resolved.repos))
+		for _, repo := range resolved.repos {
+			used = append(used, repo.ID)
+		}
+		bots, ok := m.botStore()
+		if !ok {
+			err = ErrBotsUnavailable
+		} else {
+			err = bots.SetSessionBotRepos(ctx, id, used)
+		}
+		if err != nil {
+			m.cleanupArtifactDir(id)
+			m.rollbackSpawnSeedRow(ctx, id)
+			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnCreate, err)
+		}
+	}
 	src, err := m.newSessionSource(bot, cfg.Kind, id, resolved.repos, strings.TrimSpace(cfg.BaseBranch))
 	if err != nil {
 		m.cleanupArtifactDir(id)

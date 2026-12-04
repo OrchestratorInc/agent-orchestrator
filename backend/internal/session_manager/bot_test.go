@@ -18,9 +18,34 @@ import (
 // botFakeStore adds bot reads to the shared fakeStore.
 type botFakeStore struct {
 	*fakeStore
-	bots      map[domain.BotID]domain.Bot
-	repos     map[domain.BotID][]domain.BotRepo
-	getBotErr error
+	bots         map[domain.BotID]domain.Bot
+	repos        map[domain.BotID][]domain.BotRepo
+	sessionRepos map[domain.SessionID][]domain.BotRepoID
+	getBotErr    error
+}
+
+func (s *botFakeStore) SetSessionBotRepos(_ context.Context, id domain.SessionID, repos []domain.BotRepoID) error {
+	if s.sessionRepos == nil {
+		s.sessionRepos = map[domain.SessionID][]domain.BotRepoID{}
+	}
+	s.sessionRepos[id] = append(s.sessionRepos[id], repos...)
+	return nil
+}
+
+// ListSessionBotRepoIDs keeps only repos the bot still has, as the real
+// store's cascade does.
+func (s *botFakeStore) ListSessionBotRepoIDs(_ context.Context, id domain.SessionID) ([]domain.BotRepoID, error) {
+	var out []domain.BotRepoID
+	for _, repoID := range s.sessionRepos[id] {
+		for _, repos := range s.repos {
+			for _, repo := range repos {
+				if repo.ID == repoID {
+					out = append(out, repoID)
+				}
+			}
+		}
+	}
+	return out, nil
 }
 
 func (s *botFakeStore) GetBot(_ context.Context, id domain.BotID) (domain.Bot, bool, error) {
@@ -353,6 +378,29 @@ func TestBotSingleRepoWorkerRestoreIgnoresAnUnrelatedUnreadableRepo(t *testing.T
 	}
 	if got, want := headOf(t, filepath.Join(f.folder(worker.ID), "web")), f.m.botWorkerBranch(worker.ID); got != want {
 		t.Fatalf("restored web is on %q, want %q", got, want)
+	}
+}
+
+// A multi-repo worker probes only the repos it was started on: a third repo
+// of the bot that cannot be read does not block its restore.
+func TestBotMultiRepoWorkerRestoreIgnoresAnUnrelatedUnreadableRepo(t *testing.T) {
+	f := newBotFixture(t)
+	home := f.spawnHome(t)
+	worker := f.spawnWorker(t, home, "web", "api")
+	if _, err := f.m.Kill(context.Background(), worker.ID); err != nil {
+		t.Fatalf("kill worker: %v", err)
+	}
+	f.st.repos["bot-1"] = append(f.st.repos["bot-1"], domain.BotRepo{
+		ID: "repo-docs", BotID: "bot-1", Name: "docs", Path: filepath.Join(t.TempDir(), "gone"), DefaultBranch: "main",
+	})
+	if _, err := f.m.RestoreWithMode(context.Background(), worker.ID); err != nil {
+		t.Fatalf("restore with an unrelated repo unreadable: %v", err)
+	}
+	branch := f.m.botWorkerBranch(worker.ID)
+	for _, name := range []string{"web", "api"} {
+		if got := headOf(t, filepath.Join(f.folder(worker.ID), name)); got != branch {
+			t.Fatalf("restored %s is on %q, want %q", name, got, branch)
+		}
 	}
 }
 

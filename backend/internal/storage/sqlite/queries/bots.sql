@@ -53,3 +53,9 @@ SELECT bot_id FROM bot_repos WHERE id = ?;
 
 -- name: GetSessionBot :one
 SELECT bot_id FROM sessions WHERE id = ?;
+
+-- name: InsertSessionBotRepo :exec
+INSERT INTO session_bot_repos (session_id, bot_repo_id) VALUES (?, ?);
+
+-- name: ListSessionBotRepoIDs :many
+SELECT bot_repo_id FROM session_bot_repos WHERE session_id = ? ORDER BY bot_repo_id;

@@ -181,6 +181,20 @@ func (q *Queries) InsertBotRepo(ctx context.Context, arg InsertBotRepoParams) er
 	return err
 }
 
+const insertSessionBotRepo = `-- name: InsertSessionBotRepo :exec
+INSERT INTO session_bot_repos (session_id, bot_repo_id) VALUES (?, ?)
+`
+
+type InsertSessionBotRepoParams struct {
+	SessionID domain.SessionID
+	BotRepoID domain.BotRepoID
+}
+
+func (q *Queries) InsertSessionBotRepo(ctx context.Context, arg InsertSessionBotRepoParams) error {
+	_, err := q.db.ExecContext(ctx, insertSessionBotRepo, arg.SessionID, arg.BotRepoID)
+	return err
+}
+
 const listBotRepos = `-- name: ListBotRepos :many
 SELECT id, bot_id, name, path, origin_url, default_branch, setup, added_at FROM bot_repos WHERE bot_id = ? ORDER BY added_at, name
 `
@@ -247,6 +261,33 @@ func (q *Queries) ListBotsByOwner(ctx context.Context, ownerID string) ([]Bot, e
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSessionBotRepoIDs = `-- name: ListSessionBotRepoIDs :many
+SELECT bot_repo_id FROM session_bot_repos WHERE session_id = ? ORDER BY bot_repo_id
+`
+
+func (q *Queries) ListSessionBotRepoIDs(ctx context.Context, sessionID domain.SessionID) ([]domain.BotRepoID, error) {
+	rows, err := q.db.QueryContext(ctx, listSessionBotRepoIDs, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []domain.BotRepoID{}
+	for rows.Next() {
+		var bot_repo_id domain.BotRepoID
+		if err := rows.Scan(&bot_repo_id); err != nil {
+			return nil, err
+		}
+		items = append(items, bot_repo_id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
