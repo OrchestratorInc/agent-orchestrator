@@ -6,6 +6,9 @@ import { hostedProjectKey } from "./hostedRows";
 const state = vi.hoisted(() => ({
 	storage: new Map<string, string>(),
 	files: new Set<string>(),
+	/** A file's bytes, as its MD5 stands in for them; a download gets the URL's. */
+	contents: new Map<string, string>(),
+	remote: new Map<string, string>(),
 	downloads: [] as string[],
 	details: new Map<string, Record<string, string>>(),
 	getProject: [] as string[],
@@ -31,15 +34,20 @@ vi.mock("expo-file-system", () => {
 		}
 		get exists() { return state.files.has(this.uri); }
 		get size() { return 10; }
-		delete() { state.files.delete(this.uri); }
+		get md5() { return state.contents.get(this.uri) ?? "same"; }
+		delete() { state.files.delete(this.uri); state.contents.delete(this.uri); }
 		move(target: { uri: string }) {
 			state.files.delete(this.uri);
 			state.files.add(target.uri);
+			const bytes = state.contents.get(this.uri);
+			state.contents.delete(this.uri);
+			if (bytes !== undefined) state.contents.set(target.uri, bytes);
 			this.uri = target.uri;
 		}
 		static async downloadFileAsync(url: string, destination: File) {
 			state.downloads.push(url);
 			state.files.add(destination.uri);
+			state.contents.set(destination.uri, state.remote.get(url) ?? "same");
 			return destination;
 		}
 	}
@@ -59,6 +67,8 @@ let hook: Hook;
 beforeEach(async () => {
 	state.storage.clear();
 	state.files.clear();
+	state.contents.clear();
+	state.remote.clear();
 	state.downloads.length = 0;
 	state.details.clear();
 	state.getProject.length = 0;
@@ -120,5 +130,25 @@ describe("useProjectAvatars", () => {
 		expect(state.getProject).toEqual([]);
 		expect(state.downloads).toEqual(["https://avatars.githubusercontent.com/vercel?s=156"]);
 		expect(seen.current.get(hostedProjectKey({ id: "web", hostId: "cloud" }))).toMatch(/^file:\/\/\/cache\/project-avatars\//);
+	});
+
+	it("replaces a kept picture with an owner's new one of the same size", async () => {
+		const url = "https://avatars.githubusercontent.com/acme?s=156";
+		const kept = `file:///cache/project-avatars/${hook.avatarFileName(url)}`;
+		state.files.add(kept);
+		state.contents.set(kept, "old picture");
+		state.remote.set(url, "new picture");
+		await render([project("web", { hostId: "cloud", repo: "https://github.com/acme/web.git" })]);
+		expect(state.contents.get(kept)).toBe("new picture");
+	});
+
+	it("keeps the other projects' remembered URLs when a Cloud project answers before they are read", async () => {
+		const other = hostedProjectKey({ id: "api", hostId: "mac" });
+		state.storage.set("ao.projectAvatarUrls", JSON.stringify({ [other]: "https://avatars.githubusercontent.com/u/9?v=4&s=156" }));
+		await render([project("web", { hostId: "cloud", repo: "https://github.com/acme/web.git" })]);
+		expect(JSON.parse(state.storage.get("ao.projectAvatarUrls") ?? "{}")).toEqual({
+			[other]: "https://avatars.githubusercontent.com/u/9?v=4&s=156",
+			[hostedProjectKey({ id: "web", hostId: "cloud" })]: "https://avatars.githubusercontent.com/acme?s=156",
+		});
 	});
 });

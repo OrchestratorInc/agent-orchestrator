@@ -299,8 +299,10 @@ export default function FleetScreen() {
 	}, [headerOverlap]);
 	const onBoardScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
 		if (Platform.OS !== "ios" || !stripShown || stripEnd === 0) return;
-		// iOS insets the list by the bar it runs under, so its top is at -headerOverlap.
-		const past = event.nativeEvent.contentOffset.y + headerOverlap > stripEnd;
+		// Under the clear glass bar (iOS 26) the list is inset by the bar, so its
+		// top is at -headerOverlap; under an opaque one it starts below the bar, at 0.
+		const listTop = SYSTEM_GLASS_HEADER ? headerOverlap : 0;
+		const past = event.nativeEvent.contentOffset.y + listTop > stripEnd;
 		setPastStrip((previous) => (previous === past ? previous : past));
 	}, [headerOverlap, stripEnd, stripShown]);
 	useLayoutEffect(() => {

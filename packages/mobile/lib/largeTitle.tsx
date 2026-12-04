@@ -114,6 +114,8 @@ export function useLargeTitle(title: string, onScroll?: ScrollHandler, { accesso
 	}, []);
 	const collapsed = useSharedValue(0);
 	const last = useRef(0);
+	/** The list's latest offset, so a moved `collapseAt` is weighed without waiting for a scroll. */
+	const lastOffset = useRef(0);
 	// A solid bar's seam, or a lifted frost's tail: up while the list is off the top.
 	const scrolled = useSharedValue(0);
 	const lastScrolled = useRef(0);
@@ -126,7 +128,16 @@ export function useLargeTitle(title: string, onScroll?: ScrollHandler, { accesso
 		if (lastScrolled.current !== 0) scrolled.value = 0;
 		last.current = 0;
 		lastScrolled.current = 0;
+		lastOffset.current = 0;
 	}, [android, collapsed, resetKey, scrolled]);
+	// A page whose content above the list changes height (a banner going) moves
+	// `collapseAt` with the list at rest: the title follows without a scroll.
+	useLayoutEffect(() => {
+		if (!android) return;
+		const next = lastOffset.current > collapseAt ? 1 : 0;
+		if (next !== last.current) collapsed.value = next;
+		last.current = next;
+	}, [android, collapseAt, collapsed]);
 	useLayoutEffect(() => {
 		if (!android) return;
 		// Set once: the title reads the shared value, so collapsing never
@@ -138,7 +149,8 @@ export function useLargeTitle(title: string, onScroll?: ScrollHandler, { accesso
 		});
 	}, [android, collapsed, navigation, title, titleAtRest]);
 	const handle = useCallback<ScrollHandler>((event) => {
-		const next = event.nativeEvent.contentOffset.y > collapseAt ? 1 : 0;
+		lastOffset.current = event.nativeEvent.contentOffset.y;
+		const next = lastOffset.current > collapseAt ? 1 : 0;
 		if (next !== last.current) collapsed.value = next;
 		last.current = next;
 		if (solid || lift) {

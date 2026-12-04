@@ -14,7 +14,7 @@ import { Dot } from "./ui";
 import { rowDividerWidth } from "./divider";
 import { forgetProjectAvatar, useProjectAvatars } from "./useProjectAvatars";
 import { haptics } from "./haptics";
-import { preloadStripOrder, useStripOrder } from "./stripOrder";
+import { preloadStripOrder, reconcileDrop, useStripOrder } from "./stripOrder";
 
 /** Two-letter monogram from a project name: "docs-site" → "DS", "ao" → "AO". */
 export function projectMonogram(name: string): string {
@@ -158,6 +158,16 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 	})), [rows]);
 	const { keys, loaded, save } = useStripOrder(items);
 	const rowsByKey = useMemo(() => new Map(rows.map((row) => [hostedProjectKey(row.project), row])), [rows]);
+	// Projects shown more than once under one name (the same repo on two
+	// machines): those squares also name their machine.
+	const twinNames = useMemo(() => {
+		const counts = new Map<string, number>();
+		for (const row of rows) {
+			const name = `${isCloudHost(row.project.hostId)}\n${row.project.name}`;
+			counts.set(name, (counts.get(name) ?? 0) + 1);
+		}
+		return new Set([...counts].filter(([, count]) => count > 1).map(([name]) => name));
+	}, [rows]);
 	const order = keys.join("\n");
 
 	const scrollRef = useAnimatedRef<Animated.ScrollView>();
@@ -235,12 +245,21 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 		edgeScroll.setActive(true);
 	}, [edgeScroll]);
 	const droppedAt = useRef(0);
-	const drop = useCallback((next: string[]) => {
+	// The order as drawn now, for a drop: read through a ref, so a poll changing
+	// it mid-drag doesn't rebuild the drag under the finger.
+	const shownOrder = useRef(order);
+	useLayoutEffect(() => { shownOrder.current = order; }, [order]);
+	const drop = useCallback((dropped: string[]) => {
 		droppedAt.current = Date.now();
 		edgeScroll.setActive(false);
 		setDragging(false);
-		if (next.join("\n") !== order) save(next);
-	}, [edgeScroll, order, save]);
+		// The projects may have changed under the drag (a poll): keep the dropped
+		// order for those still here, add new ones at the end, and slot them all
+		// again, as the slots' effect skipped them while the drag held them.
+		const next = reconcileDrop(dropped, shownOrder.current.split("\n").filter(Boolean));
+		positions.value = Object.fromEntries(next.map((key, index) => [key, index]));
+		if (next.join("\n") !== shownOrder.current) save(next);
+	}, [edgeScroll, positions, save]);
 
 	const drag: Drag = useMemo(() => ({
 		key: dragKey, positions, x: dragX, startX, startScroll, scroll: scrollX, translation, finger, follow, lift, drop,
@@ -279,6 +298,7 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 			<SortableSquare key={key} id={key} index={index} drag={drag} fade={drawn.current && !rescoped && !seenSquares.has(key)}>
 				<OrchestratorSquare
 					row={row}
+					machine={twinNames.has(`${isCloudHost(row.project.hostId)}\n${row.project.name}`) ? row.project.hostName : undefined}
 					picture={pictures.get(key)}
 					busy={busyProjects.has(key)}
 					selected={key === selectedProjectKey}
@@ -319,6 +339,9 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 				onLayout={(event) => { viewWidth.value = event.nativeEvent.layout.width; }}
 				onContentSizeChange={(width) => { contentWidth.value = width; }}
 				contentContainerStyle={styles.content}
+				// The board under it keeps the status bar's scroll to top: iOS gives
+				// it to no list when two on screen want it.
+				scrollsToTop={false}
 			>
 				<View>
 					{/* The last scope's row over the new one, fading out where it
@@ -529,8 +552,10 @@ function SortableSquare({ id, index, drag, fade, children }: {
 	);
 }
 
-function OrchestratorSquare({ row, picture, busy, selected, onOpen, onMove, canMove }: {
+function OrchestratorSquare({ row, machine, picture, busy, selected, onOpen, onMove, canMove }: {
 	row: HostedProjectRow;
+	/** The machine's name, when another square shown has this project's name: it tells the two apart. */
+	machine?: string;
 	/** The owner picture's file once kept on disk, else its URL. */
 	picture?: string;
 	busy: boolean;
@@ -553,7 +578,7 @@ function OrchestratorSquare({ row, picture, busy, selected, onOpen, onMove, canM
 	return (
 		<Pressable
 			accessibilityRole="button"
-			accessibilityLabel={`${row.project.name} orchestrator${cloud ? ", Cloud" : ""}, ${status.label}`}
+			accessibilityLabel={`${row.project.name} orchestrator${machine ? ` on ${machine}` : cloud ? ", Cloud" : ""}, ${status.label}`}
 			accessibilityHint={running ? "Opens the orchestrator" : "Starts the orchestrator"}
 			accessibilityState={{ busy, disabled: busy, selected }}
 			accessibilityActions={[
@@ -621,6 +646,11 @@ function OrchestratorSquare({ row, picture, busy, selected, onOpen, onMove, canM
 					>
 						{row.project.name}
 					</Text>
+					{machine ? (
+						<Text maxFontSizeMultiplier={fontScaleCap.chrome} numberOfLines={1} style={styles.machine}>
+							{machine}
+						</Text>
+					) : null}
 				</>
 			)}
 		</Pressable>
@@ -667,5 +697,7 @@ const makeStyles = (t: Theme) =>
 		},
 		hollowDot: { width: 8, height: 8, borderRadius: radius.pill, borderWidth: 1.25, borderColor: t.textFaint },
 		name: { ...type.caption2, color: t.textSecondary },
+		// Under the name, closer than the tile's gap: one label in two lines.
+		machine: { ...type.caption2, color: t.textTertiary, marginTop: -space.xs },
 		nameSelected: { color: t.textPrimary },
 	});

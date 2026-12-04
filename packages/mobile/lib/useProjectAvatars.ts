@@ -41,12 +41,15 @@ function loadStored(): Promise<void> {
 	return storedLoad;
 }
 
+/** Saves a project's URL over the remembered ones, once those are read: before, it would save over them all. */
 function remember(key: string, url: string | null) {
-	const next = { ...stored };
-	if (url) next[key] = url;
-	else delete next[key];
-	stored = next;
-	void AsyncStorage.setItem(URLS_KEY, JSON.stringify(next)).catch(() => {});
+	void loadStored().then(() => {
+		const next = { ...stored };
+		if (url) next[key] = url;
+		else delete next[key];
+		stored = next;
+		return AsyncStorage.setItem(URLS_KEY, JSON.stringify(next));
+	}).catch(() => {});
 }
 
 /** The picture's file name: a hash of its URL, so a new picture gets a new file. */
@@ -88,9 +91,9 @@ function fetchPicture(url: string) {
 		if (!((downloaded.size ?? 0) > 0)) return downloaded.delete();
 		const target = new File(dir, avatarFileName(url));
 		// The same picture as the kept one stays put: replacing it would pull the
-		// file from under a square drawing it. An owner's new picture is another
-		// size almost always.
-		if (target.exists && target.size === downloaded.size) {
+		// file from under a square drawing it. Same bytes, not same size: an
+		// owner's new picture can be the old one's size.
+		if (target.exists && target.size === downloaded.size && target.md5 != null && target.md5 === downloaded.md5) {
 			downloaded.delete();
 			return;
 		}
