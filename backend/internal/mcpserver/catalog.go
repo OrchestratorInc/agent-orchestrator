@@ -56,16 +56,6 @@ func (t catalogTool) definition() *mcp.Tool {
 	}
 }
 
-func (s *server) catalogOn(ctx context.Context) bool {
-	var out struct {
-		Enabled *bool `json:"enabled"`
-	}
-	if s.daemon.GetJSON(ctx, "connectors/availability", &out) != nil || out.Enabled == nil {
-		return true
-	}
-	return *out.Enabled
-}
-
 // addCatalogTools lists the catalog tools. The SDK passes their arguments
 // through unchecked; callCatalog validates them against props itself.
 func (s *server) addCatalogTools() {
