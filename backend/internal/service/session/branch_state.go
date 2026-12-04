@@ -204,7 +204,10 @@ func (s *Service) reconcileBranchTarget(ctx context.Context, writer branchStateW
 		// refs/ao/pr. Only that one object is rechecked; a snapshot already
 		// resolved keeps the idle pass free of git processes.
 		missing := s.branchMissingBases[rec.ID]
-		if missing == "" || !gitCommitExists(ctx, root, missing) {
+		if missing == "" {
+			return nil
+		}
+		if exists, _ := gitPRBaseCommitExists(ctx, root, missing); !exists {
 			return nil
 		}
 	}
@@ -213,8 +216,7 @@ func (s *Service) reconcileBranchTarget(ctx context.Context, writer branchStateW
 	if target.hasPR {
 		sha, ref, ok, snapshotMissing, known := prBranchBase(ctx, root, target.pr, target.prRef, prTip)
 		if !known {
-			// Which tip is further along is unknown: write nothing and keep the
-			// fingerprint, so the next pass decides again.
+			// Git could not determine the base. Keep the last facts and retry.
 			return nil
 		}
 		if ok {
@@ -475,7 +477,7 @@ func readRemoteURLs(ctx context.Context, root string) (urls map[string]string, f
 // target branch. ok is false when neither commit is available locally, which
 // leaves the session's recorded base in place. snapshotMissing reports a
 // provider snapshot whose commit is not local yet, so it can be rechecked.
-// known is false when git could not say which tip is further along.
+// known is false when a lookup or ancestry check could not answer.
 func prBranchBase(ctx context.Context, root string, pr domain.PullRequest, prRef, prTip string) (sha, ref string, ok, snapshotMissing, known bool) {
 	ref = prRef
 	if ref == "" {
@@ -483,8 +485,11 @@ func prBranchBase(ctx context.Context, root string, pr domain.PullRequest, prRef
 	}
 	sha = prTip
 	if snapshot := strings.TrimSpace(pr.BaseSHA); snapshot != "" && snapshot != sha {
+		exists, answered := gitPRBaseCommitExists(ctx, root, snapshot)
 		switch {
-		case !gitCommitExists(ctx, root, snapshot):
+		case !answered:
+			return "", "", false, false, false
+		case !exists:
 			snapshotMissing = true
 		case sha == "":
 			sha = snapshot
@@ -499,6 +504,27 @@ func prBranchBase(ctx context.Context, root string, pr domain.PullRequest, prRef
 		}
 	}
 	return sha, ref, sha != "", snapshotMissing, true
+}
+
+// gitPRBaseCommitExists uses the batch protocol, where a missing commit is
+// reported on stdout without a command failure. Diagnostics or any other
+// unexpected response leave the lookup unanswered.
+func gitPRBaseCommitExists(ctx context.Context, root, snapshot string) (exists, answered bool) {
+	revision := snapshot + "^{commit}"
+	cmd := workspaceGitCommand(ctx, root, "cat-file", "--batch-check=%(objecttype)")
+	cmd.Stdin = strings.NewReader(revision + "\n")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return false, false
+	}
+	switch string(out) {
+	case "commit\n":
+		return true, true
+	case revision + " missing\n":
+		return false, true
+	default:
+		return false, false
+	}
 }
 
 // gitAncestry reports whether ancestor is reachable from descendant. Unlike

@@ -836,3 +836,31 @@ func TestRepoRemoteURLsFollowsOnBranchInclude(t *testing.T) {
 	runGit(t, repo, "checkout", "--detach")
 	read("")
 }
+
+func TestReconcileBranchStateKeepsFactsWhenSnapshotLookupFails(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fails git through a shell wrapper")
+	}
+	repo, trackingTip := newStaleForkRepo(t, 2)
+	snapshot := advanceUpstream(t, repo, trackingTip)
+	st := &branchStateStore{fakeStore: newFakeStore()}
+	st.sessions["ao-1"] = domain.SessionRecord{ID: "ao-1", Metadata: domain.SessionMetadata{
+		WorkspacePath: repo, DiffBaseRef: "origin/main",
+	}}
+	svc := &Service{store: st}
+	before := reconcileWith(t, svc, st, "ao-1")
+	if before == nil {
+		t.Fatal("expected branch facts before the snapshot lookup")
+	}
+	writes := st.writes
+	st.prs["ao-1"] = []domain.PullRequest{acmePR(snapshot)}
+
+	restore := failGitWhenArg(t, "cat-file")
+	if got := reconcileWith(t, svc, st, "ao-1"); got != before || st.writes != writes {
+		t.Fatalf("after snapshot lookup fails: branch state = %+v (%d writes), want %+v (%d writes)", got, st.writes, before, writes)
+	}
+	restore()
+	if got := reconcileWith(t, svc, st, "ao-1"); got == nil || got.BaseRef != "upstream/main" || got.Behind != 1 || !got.Conflicts {
+		t.Fatalf("after snapshot lookup recovers: branch state = %+v, want 1 behind upstream/main with conflicts", got)
+	}
+}
