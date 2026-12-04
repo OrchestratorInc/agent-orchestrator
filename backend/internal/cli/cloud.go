@@ -8,7 +8,10 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"text/tabwriter"
 	"time"
 	"unicode/utf8"
@@ -37,11 +40,15 @@ func newCloudCommand(ctx *commandContext) *cobra.Command {
 	flags := &cloudFlags{}
 	cmd := &cobra.Command{
 		Use:   "cloud",
-		Short: "Work with Orchestrator Cloud agents and sessions from the terminal",
-		Long: "Work with Orchestrator Cloud agents and sessions from the terminal.\n\n" +
-			"Sign in once with `ao cloud login`, then start standalone agents with\n" +
-			"`ao cloud agent spawn` and manage cloud sessions with `ao cloud session`.\n" +
-			"The sign-in is this CLI's own and does not affect the desktop app's.",
+		Short: "Work with Orchestrator Cloud from the terminal: sessions, projects, automations and more",
+		Long: "Work with Orchestrator Cloud from the terminal: everything the app does with it.\n\n" +
+			"Sign in once with `ao cloud login`, or set AO_API_KEY to a service key for scripts and\n" +
+			"CI (`ao cloud key create`). Start standalone agents with `ao cloud agent spawn` and\n" +
+			"project sessions with `ao cloud session create`. The sign-in is this CLI's own and does\n" +
+			"not affect the desktop app's.\n\n" +
+			"Exit codes: 0 done, 1 failed, 2 usage error, 3 a person must act (sign in, connect\n" +
+			"GitHub, pick a plan, answer the agent), 4 accepted but a wait ended before it was\n" +
+			"confirmed (do not repeat it).",
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
@@ -49,11 +56,14 @@ func newCloudCommand(ctx *commandContext) *cobra.Command {
 	cmd.PersistentFlags().StringVar(&flags.org, "org", "", "Organization id or slug to use instead of the active one")
 	cmd.PersistentFlags().BoolVar(&flags.json, "json", false, "Print JSON")
 	cmd.AddCommand(newCloudLoginCommand(ctx, flags))
-	cmd.AddCommand(newCloudLogoutCommand(flags))
+	cmd.AddCommand(newCloudLogoutCommand(ctx, flags))
 	cmd.AddCommand(newCloudWhoamiCommand(ctx, flags))
 	cmd.AddCommand(newCloudOrgCommand(ctx, flags))
 	cmd.AddCommand(newCloudAgentCommand(ctx, flags))
 	cmd.AddCommand(newCloudSessionCommand(ctx, flags))
+	cc := &cloudCLI{ctx: ctx, flags: flags}
+	cmd.AddCommand(cc.projectCommand(), cc.automationCommand(), cc.githubCommand(), cc.accountCommand(),
+		cc.keyCommand(), cc.limitsCommand(), cc.usageCommand(), cc.artifactCommand(), cc.signinsCommand())
 	return cmd
 }
 
@@ -62,14 +72,74 @@ type cloudConn struct {
 	client *cloudapi.Client
 	auth   *cloudCLIAuth
 	orgID  string
+	// orgKind is the organization's kind when known (personal, team,
+	// enterprise), for usage counts.
+	orgKind string
+	// serviceKey is set when AO_API_KEY authenticates the command; keyID is
+	// the key's id once AO Cloud named it.
+	serviceKey bool
+	keyID      string
+	// account is GET /me, once read.
+	account *cloudapi.CurrentAccount
 }
 
 func (c *commandContext) cloudClientFor(auth *cloudCLIAuth) *cloudapi.Client {
-	return &cloudapi.Client{
-		BaseURL: auth.CloudURL,
-		HTTP:    &http.Client{Timeout: 60 * time.Second, CheckRedirect: sameOriginRedirects(auth.CloudURL)},
-		Token:   func(ctx context.Context) (string, error) { return c.cloudAccessToken(ctx, auth) },
+	client := c.cloudAPIClient(auth.CloudURL, func(ctx context.Context) (string, error) { return c.cloudAccessToken(ctx, auth) })
+	// A token AO Cloud refuses before its expiry (rotated by another copy,
+	// revoked) is renewed once and the request sent again.
+	client.Refresh = func(ctx context.Context, rejected string) (string, error) {
+		return c.renewCloudAccessToken(ctx, auth, rejected)
 	}
+	return client
+}
+
+// cloudAccount reads GET /me once per command.
+func (conn *cloudConn) cloudAccount(ctx context.Context) (cloudapi.CurrentAccount, error) {
+	if conn.account != nil {
+		return *conn.account, nil
+	}
+	account, err := conn.client.CurrentAccount(ctx)
+	if err != nil {
+		return cloudapi.CurrentAccount{}, cloudCallError(err)
+	}
+	conn.account = &account
+	return account, nil
+}
+
+// connectServiceKey connects with AO_API_KEY: AO Cloud as for `ao cloud
+// login` (--cloud-url, AO_CLOUD_URL, the daemon's, then production), in the
+// key's own organization unless --org names another it may use.
+func (c *commandContext) connectServiceKey(ctx context.Context, flags *cloudFlags, key string) (*cloudConn, error) {
+	base, err := c.loginCloudURL(ctx, flags.cloudURL)
+	if err != nil {
+		return nil, err
+	}
+	auth := &cloudCLIAuth{CloudURL: base, AccessToken: key}
+	conn := &cloudConn{auth: auth, serviceKey: true}
+	conn.client = c.cloudAPIClient(base, func(context.Context) (string, error) { return key, nil })
+	account, err := conn.cloudAccount(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if account.ServiceKey != nil {
+		conn.keyID, conn.orgID = account.ServiceKey.ID, account.ServiceKey.OrgID
+	}
+	if org := strings.TrimSpace(flags.org); org != "" {
+		found, err := findCloudOrg(account.Organizations, org)
+		if err != nil {
+			return nil, err
+		}
+		conn.orgID = found.ID
+	}
+	if conn.orgID == "" && len(account.Organizations) > 0 {
+		conn.orgID = account.Organizations[0].ID
+	}
+	for _, o := range account.Organizations {
+		if o.ID == conn.orgID {
+			conn.orgKind = o.Kind
+		}
+	}
+	return conn, nil
 }
 
 // sameOriginRedirects refuses a redirect that leaves the AO Cloud origin the
@@ -91,36 +161,67 @@ func sameOriginRedirects(base string) func(*http.Request, []*http.Request) error
 // connectCloud loads the sign-in and resolves the organization; needOrg
 // refuses to go on without one.
 func (c *commandContext) connectCloud(ctx context.Context, flags *cloudFlags, needOrg bool) (*cloudConn, error) {
-	auth, err := signedInCloud(flags.cloudURL)
+	if c.cloud != nil {
+		if needOrg && c.cloud.orgID == "" {
+			return nil, errors.New("no active organization; run `ao cloud org ls` and `ao cloud org use <org>`")
+		}
+		return c.cloud, nil
+	}
+	key, err := cloudAPIKey()
 	if err != nil {
 		return nil, err
 	}
-	conn := &cloudConn{auth: &auth, orgID: auth.ActiveOrgID}
+	if key != "" {
+		conn, err := c.connectServiceKey(ctx, flags, key)
+		if err != nil {
+			return nil, err
+		}
+		c.cloud = conn
+		return conn, nil
+	}
+	auth, err := signedInCloud(flags.cloudURL)
+	if errors.Is(err, errCloudSignedOut) {
+		return nil, needsUser(fmt.Errorf("%w, or set %s to a service key", err, cloudAPIKeyEnv))
+	}
+	if err != nil {
+		return nil, err
+	}
+	conn := &cloudConn{auth: &auth, orgID: auth.ActiveOrgID, orgKind: auth.ActiveOrgKind}
 	conn.client = c.cloudClientFor(conn.auth)
 	if org := strings.TrimSpace(flags.org); org != "" {
 		// Ids and slugs both resolve through the membership list: a slug may
 		// look like an id.
-		account, err := conn.client.CurrentAccount(ctx)
+		account, err := conn.cloudAccount(ctx)
 		if err != nil {
-			return nil, cloudCallError(err)
+			return nil, err
 		}
 		found, err := findCloudOrg(account.Organizations, org)
 		if err != nil {
 			return nil, err
 		}
-		conn.orgID = found.ID
+		conn.orgID, conn.orgKind = found.ID, found.Kind
 	}
 	if needOrg && conn.orgID == "" {
 		return nil, errors.New("no active organization; run `ao cloud org ls` and `ao cloud org use <org>`")
 	}
+	c.cloud = conn
 	return conn, nil
 }
 
-// cloudCallError points a refused sign-in at `ao cloud login`.
+// cloudCallError points a refused sign-in at `ao cloud login`. Answers a
+// person must act on (sign in, pick a plan) exit 3.
 func cloudCallError(err error) error {
 	var apiErr *cloudapi.Error
-	if errors.As(err, &apiErr) && apiErr.Status == http.StatusUnauthorized {
-		return fmt.Errorf("%w; run `ao cloud login`", err)
+	switch {
+	case errors.As(err, &apiErr) && apiErr.Status == http.StatusUnauthorized:
+		if strings.TrimSpace(os.Getenv(cloudAPIKeyEnv)) != "" {
+			return needsUser(fmt.Errorf("%w; %s is unknown, expired or revoked", err, cloudAPIKeyEnv))
+		}
+		return needsUser(fmt.Errorf("%w; run `ao cloud login`", err))
+	case errors.As(err, &apiErr) && apiErr.Status == http.StatusPaymentRequired:
+		return needsUser(fmt.Errorf("%w; choose a plan with `ao cloud usage upgrade`", err))
+	case errors.Is(err, errCloudSignedOut):
+		return needsUser(err)
 	}
 	return err
 }
@@ -166,7 +267,18 @@ func newCloudLoginCommand(ctx *commandContext, flags *cloudFlags) *cobra.Command
 	return cmd
 }
 
-func (c *commandContext) runCloudLogin(ctx context.Context, out io.Writer, flags *cloudFlags, showQR bool) error {
+func (c *commandContext) runCloudLogin(ctx context.Context, out io.Writer, flags *cloudFlags, showQR bool) (err error) {
+	method := "device"
+	defer func() { c.emitCloudLogin(ctx, method, err) }()
+	key, err := cloudAPIKey()
+	if err != nil {
+		return err
+	}
+	if key != "" {
+		// AO_API_KEY wins over any sign-in: check it instead of signing in.
+		method = "service_key"
+		return c.checkServiceKeyLogin(ctx, out, flags)
+	}
 	cloudURL, err := c.loginCloudURL(ctx, flags.cloudURL)
 	if err != nil {
 		return err
@@ -191,10 +303,19 @@ func (c *commandContext) runCloudLogin(ctx context.Context, out io.Writer, flags
 		UserID:       session.User.ID,
 		UserEmail:    session.User.Email,
 	}
+	// Trade the WorkOS session for AO's own CLI tokens and keep only those.
+	// An AO Cloud without them (404 CLI_AUTH_DISABLED) keeps the WorkOS
+	// sign-in; any other failure does too, and a later command tries again.
+	pair, exchangeErr := c.exchangeCLIToken(ctx, cloudURL, session.AccessToken)
+	switch {
+	case exchangeErr == nil:
+		applyCLITokens(&auth, pair)
+	case cliAuthUnavailable(exchangeErr):
+		auth.CLIAuthCheckedAt = c.now()
+	}
 	// The new token as-is: it is not saved yet, so it must not be swapped for
 	// a saved sign-in, however near its expiry.
-	client := c.cloudClientFor(&auth)
-	client.Token = func(context.Context) (string, error) { return session.AccessToken, nil }
+	client := c.cloudAPIClient(cloudURL, func(context.Context) (string, error) { return auth.AccessToken, nil })
 	account, err := client.CurrentAccount(ctx)
 	if err != nil {
 		return fmt.Errorf("read your Orchestrator Cloud account at %s: %w", cloudURL, err)
@@ -220,6 +341,11 @@ func (c *commandContext) runCloudLogin(ctx context.Context, out io.Writer, flags
 			auth.ActiveOrgID = account.Organizations[0].ID
 		}
 	}
+	for _, org := range account.Organizations {
+		if org.ID == auth.ActiveOrgID {
+			auth.ActiveOrgKind = org.Kind
+		}
+	}
 	if err := withCloudAuthLock(ctx, func() error { return saveCloudAuth(auth) }); err != nil {
 		return fmt.Errorf("save your Orchestrator Cloud sign-in: %w", err)
 	}
@@ -230,26 +356,33 @@ func (c *commandContext) runCloudLogin(ctx context.Context, out io.Writer, flags
 	if err == nil && len(account.Organizations) > 1 {
 		_, err = fmt.Fprintln(out, "Switch with `ao cloud org use <org>`; list them with `ao cloud org ls`.")
 	}
-	if err == nil && session.RefreshToken == "" {
+	if err == nil && !auth.cliTokens() && session.RefreshToken == "" {
 		_, err = fmt.Fprintln(out, "Note: this sign-in cannot be renewed; run `ao cloud login` again when it expires.")
 	}
 	return err
 }
 
-func newCloudLogoutCommand(flags *cloudFlags) *cobra.Command {
+func newCloudLogoutCommand(ctx *commandContext, flags *cloudFlags) *cobra.Command {
 	return &cobra.Command{
 		Use:   "logout",
-		Short: "Forget this CLI's Orchestrator Cloud sign-in",
-		Args:  noArgs,
+		Short: "Sign this CLI out of Orchestrator Cloud",
+		Long: "Sign this CLI out of Orchestrator Cloud: revoke its CLI sign-in there and forget it\n" +
+			"here. AO_API_KEY is not affected; unset it yourself.",
+		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			explicit, err := explicitCloudURL(flags.cloudURL)
 			if err != nil {
 				return err
 			}
 			removed := false
+			var revokeErr error
 			err = withCloudAuthLock(cmd.Context(), func() error {
-				if saved, err := loadCloudAuth(); err == nil && explicit != "" && saved.CloudURL != explicit {
+				saved, loadErr := loadCloudAuth()
+				if loadErr == nil && explicit != "" && saved.CloudURL != explicit {
 					return fmt.Errorf("signed in to %s, not %s; nothing was signed out", saved.CloudURL, explicit)
+				}
+				if loadErr == nil && saved.cliTokens() {
+					revokeErr = ctx.revokeCLITokens(cmd.Context(), saved)
 				}
 				var err error
 				removed, err = deleteCloudAuth()
@@ -257,6 +390,10 @@ func newCloudLogoutCommand(flags *cloudFlags) *cobra.Command {
 			})
 			if err != nil {
 				return err
+			}
+			if revokeErr != nil && !cliAuthUnavailable(revokeErr) {
+				// Forgotten here either way; unused, it stops working in 30 days.
+				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Could not revoke the sign-in on Orchestrator Cloud (%v); unused, it stops working within 30 days.\n", revokeErr)
 			}
 			if flags.json {
 				return writeJSON(cmd.OutOrStdout(), map[string]bool{"signedOut": removed})
@@ -277,10 +414,22 @@ type cloudWhoamiOutput struct {
 	ActiveOrgID string                  `json:"activeOrgId"`
 	ActiveOrg   *cloudapi.Organization  `json:"activeOrg,omitempty"`
 	Orgs        []cloudapi.Organization `json:"organizations"`
+	// AuthKind is how this CLI authenticates: cli_token (AO's CLI tokens),
+	// workos (an AO Cloud without CLI tokens), or service_key (AO_API_KEY).
+	AuthKind   string                       `json:"authKind"`
+	ServiceKey *cloudapi.ServiceKeyIdentity `json:"serviceKey,omitempty"`
+	// SignInExpiresAt is when an unused CLI sign-in stops working.
+	SignInExpiresAt string `json:"signInExpiresAt,omitempty"`
 }
 
 func cloudWhoami(auth cloudCLIAuth, account cloudapi.CurrentAccount) cloudWhoamiOutput {
-	out := cloudWhoamiOutput{CloudURL: auth.CloudURL, User: account.User, ActiveOrgID: auth.ActiveOrgID, Orgs: account.Organizations}
+	out := cloudWhoamiOutput{CloudURL: auth.CloudURL, User: account.User, ActiveOrgID: auth.ActiveOrgID, Orgs: account.Organizations, AuthKind: auth.authKind(), ServiceKey: account.ServiceKey}
+	if strings.HasPrefix(auth.AccessToken, serviceKeyPrefix) {
+		out.AuthKind = authKindServiceKey
+	}
+	if auth.cliTokens() && !auth.RefreshTokenExpiresAt.IsZero() {
+		out.SignInExpiresAt = auth.RefreshTokenExpiresAt.UTC().Format(time.RFC3339)
+	}
 	if out.Orgs == nil {
 		out.Orgs = []cloudapi.Organization{}
 	}
@@ -311,8 +460,9 @@ func newCloudWhoamiCommand(ctx *commandContext, flags *cloudFlags) *cobra.Comman
 			if flags.json {
 				return writeJSON(cmd.OutOrStdout(), cloudWhoami(auth, account))
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "User: %s\nOrganization: %s\nOrchestrator Cloud: %s\n",
-				account.User.Email, orgLabel(account.Organizations, auth.ActiveOrgID), auth.CloudURL)
+			who := cloudWhoami(auth, account)
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "User: %s\nOrganization: %s\nOrchestrator Cloud: %s\nSigned in with: %s\n",
+				account.User.Email, orgLabel(account.Organizations, auth.ActiveOrgID), auth.CloudURL, whoamiAuthLabel(who))
 			return err
 		},
 	}
@@ -369,6 +519,9 @@ func newCloudOrgCommand(ctx *commandContext, flags *cloudFlags) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if conn.serviceKey {
+				return usageError{errors.New("a service key works in its own organization; `ao cloud org use` applies to `ao cloud login`")}
+			}
 			account, err := conn.client.CurrentAccount(cmd.Context())
 			if err != nil {
 				return cloudCallError(err)
@@ -385,7 +538,7 @@ func newCloudOrgCommand(ctx *commandContext, flags *cloudFlags) *cobra.Command {
 				if current.UserID != conn.auth.UserID || current.CloudURL != conn.auth.CloudURL {
 					return errors.New("you signed in again while this ran; run `ao cloud org use` again")
 				}
-				current.ActiveOrgID = org.ID
+				current.ActiveOrgID, current.ActiveOrgKind = org.ID, org.Kind
 				return saveCloudAuth(current)
 			})
 			if err != nil {
@@ -436,7 +589,7 @@ func newCloudAgentCommand(ctx *commandContext, flags *cloudFlags) *cobra.Command
   ao cloud agent spawn --harness codex --model gpt-5 --effort high --wait "Draft a migration plan"`,
 		Args: usageArgs(cobra.MinimumNArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return ctx.runCloudAgentSpawn(cmd.Context(), cmd.OutOrStdout(), flags, opts, strings.Join(args, " "))
+			return ctx.runCloudAgentSpawn(cmd.Context(), cmd.OutOrStdout(), flags, opts, strings.Join(args, " "), "cloud_agent_spawn")
 		},
 	}
 	spawn.Flags().StringVar(&opts.harness, "harness", "", "Coding agent to run, e.g. claude-code or codex (required)")
@@ -468,7 +621,7 @@ func defaultCloudDisplayName(prompt string) string {
 	return "Standalone agent"
 }
 
-func (c *commandContext) runCloudAgentSpawn(ctx context.Context, out io.Writer, flags *cloudFlags, opts *cloudSpawnOptions, prompt string) error {
+func (c *commandContext) runCloudAgentSpawn(ctx context.Context, out io.Writer, flags *cloudFlags, opts *cloudSpawnOptions, prompt, entry string) error {
 	if strings.TrimSpace(prompt) == "" {
 		return usageError{errors.New("a prompt is required")}
 	}
@@ -493,6 +646,7 @@ func (c *commandContext) runCloudAgentSpawn(ctx context.Context, out io.Writer, 
 	if err != nil {
 		return cloudCallError(err)
 	}
+	c.emitCloudSessionCreated(ctx, created.Session.Kind, created.Session.Harness, created.Session.InterfaceMode, entry)
 	if !flags.json {
 		if _, err := fmt.Fprintf(out, "Started standalone agent %q.\n  project: %s\n  session: %s\n", name, created.Project.ID, created.Session.ID); err != nil {
 			return err
@@ -538,6 +692,10 @@ func (c *commandContext) waitForCloudSession(ctx context.Context, conn *cloudCon
 		}
 		if session.IsTerminated {
 			return session, fmt.Errorf("session %s ended before it started (status: %s)", sessionID, session.Status)
+		}
+		if session.StartupError != nil {
+			// It will not start without a retry: waiting on would only time out.
+			return session, fmt.Errorf("session %s could not start (%s): %s", sessionID, session.StartupError.Code, session.StartupError.Message)
 		}
 		if session.RuntimeConnected {
 			return session, nil
@@ -622,16 +780,40 @@ func newCloudSessionCommand(ctx *commandContext, flags *cloudFlags) *cobra.Comma
 		},
 	})
 
-	var sendKey string
+	var sendKey, sendFile string
+	var sendWait bool
+	var sendTimeout time.Duration
 	send := &cobra.Command{
 		Use:   "send <sessionId> <message>",
 		Short: "Send a message to a cloud session",
-		Long:  "Send a message to a cloud session. The message is the rest of the command line.",
-		Args:  usageArgs(cobra.MinimumNArgs(2)),
+		Long: "Send a message to a cloud session. The message is the rest of the command line;\n" +
+			"a lone - reads it from stdin, and --file reads it from a file.\n\n" +
+			"With --wait it exits once the agent has answered (0), failed (1), needs you (3),\n" +
+			"or the wait ended first (4; the message was sent, do not send it again).",
+		Args: usageArgs(cobra.MinimumNArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			text := strings.Join(args[1:], " ")
+			switch {
+			case sendFile != "" && len(args) > 1:
+				return usageError{errors.New("pass the message or --file, not both")}
+			case sendFile != "":
+				read, err := readFileArg(cmd, sendFile)
+				if err != nil {
+					return err
+				}
+				text = read
+			case len(args) == 2 && args[1] == "-":
+				read, err := readTextArg(cmd, "-")
+				if err != nil {
+					return err
+				}
+				text = read
+			}
 			if strings.TrimSpace(text) == "" {
 				return usageError{errors.New("a message is required")}
+			}
+			if sendTimeout <= 0 {
+				return usageError{errors.New("--timeout must be positive")}
 			}
 			conn, err := ctx.connectCloud(cmd.Context(), flags, true)
 			if err != nil {
@@ -642,6 +824,15 @@ func newCloudSessionCommand(ctx *commandContext, flags *cloudFlags) *cobra.Comma
 			if err != nil {
 				return cloudCallError(err)
 			}
+			if sendWait {
+				// Give the agent a moment to pick the message up before an
+				// idle session counts as answered.
+				ctx.deps.Sleep(cloudPollInterval)
+				cc := &cloudCLI{ctx: ctx, flags: flags}
+				runCtx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+				defer stop()
+				return cc.writeWaitResult(cmd, cc.waitSession(runCtx, sessionID, "idle", sendTimeout), "Session")
+			}
 			if flags.json {
 				return writeJSON(cmd.OutOrStdout(), map[string]json.RawMessage{"event": event})
 			}
@@ -650,18 +841,30 @@ func newCloudSessionCommand(ctx *commandContext, flags *cloudFlags) *cobra.Comma
 		},
 	}
 	send.Flags().StringVar(&sendKey, "idempotency-key", "", idempotencyKeyHelp)
+	send.Flags().StringVar(&sendFile, "file", "", "Read the message from a file (\"-\" reads stdin)")
+	send.Flags().BoolVar(&sendWait, "wait", false, "Wait until the agent has answered")
+	send.Flags().DurationVar(&sendTimeout, "timeout", defaultCloudWaitTimeout, "How long --wait waits")
 	cmd.AddCommand(send)
 
-	cmd.AddCommand(&cobra.Command{
-		Use:   "kill <sessionId>",
-		Short: "Stop a cloud session and delete its sandbox; its history is kept",
-		Args:  usageArgs(cobra.ExactArgs(1)),
+	var deleteArtifacts bool
+	kill := &cobra.Command{
+		Use:     "kill <sessionId>",
+		Aliases: []string{"end"},
+		Short:   "Stop a cloud session and delete its sandbox; its history is kept",
+		Long: "Stop a cloud session and delete its sandbox; its history is kept, and\n" +
+			"`ao cloud session resume` brings it back.",
+		Args: usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			conn, err := ctx.connectCloud(cmd.Context(), flags, true)
 			if err != nil {
 				return err
 			}
-			deleted, err := conn.client.DeleteSession(cmd.Context(), conn.orgID, strings.TrimSpace(args[0]))
+			var deleted cloudapi.DeletedSession
+			if deleteArtifacts {
+				err = conn.client.Do(cmd.Context(), http.MethodDelete, orgSessionPath(conn.orgID, strings.TrimSpace(args[0])), url.Values{"deleteArtifacts": {"true"}}, "", nil, &deleted)
+			} else {
+				deleted, err = conn.client.DeleteSession(cmd.Context(), conn.orgID, strings.TrimSpace(args[0]))
+			}
 			if err != nil {
 				return cloudCallError(err)
 			}
@@ -671,8 +874,15 @@ func newCloudSessionCommand(ctx *commandContext, flags *cloudFlags) *cobra.Comma
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Stopping session %s.\n", strings.TrimSpace(args[0]))
 			return err
 		},
-	})
+	}
+	kill.Flags().BoolVar(&deleteArtifacts, "delete-artifacts", false, "Also delete the session's artifact files")
+	cmd.AddCommand(kill)
+	(&cloudCLI{ctx: ctx, flags: flags}).addSessionCommands(cmd)
 	return cmd
+}
+
+func orgSessionPath(orgID, sessionID string) string {
+	return "/api/cloud/v1/orgs/" + url.PathEscape(orgID) + "/sessions/" + url.PathEscape(sessionID)
 }
 
 // listCloudSessions follows cursors until limit sessions (0: all) are read.

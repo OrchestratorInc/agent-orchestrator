@@ -116,6 +116,9 @@ type taskStartOptions struct {
 	wait    bool
 	timeout time.Duration
 	json    bool
+	// cloud sends the task to Orchestrator Cloud; org is its --org.
+	cloud bool
+	org   string
 }
 
 type taskWaitOptions struct {
@@ -172,6 +175,9 @@ func newTaskStartCommand(ctx *commandContext) *cobra.Command {
 			if !opts.worker && (strings.TrimSpace(opts.agent) != "" || strings.TrimSpace(opts.base) != "") {
 				return usageError{fmt.Errorf("--agent and --base apply only with --worker; the orchestrator chooses agents and branches for its workers (set project defaults with `ao project set-config <id> --worker-agent <agent> --default-branch <branch>`)")}
 			}
+			if opts.cloud {
+				return ctx.startCloudTask(cmd, brief, opts)
+			}
 			// A signal (Ctrl-C, or a calling agent's tool timeout) cancels the
 			// work cleanly, so the task id is still printed once a brief was sent.
 			runCtx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
@@ -199,6 +205,8 @@ func newTaskStartCommand(ctx *commandContext) *cobra.Command {
 	f.BoolVar(&opts.wait, "wait", false, "Wait until the task has started, failed, or needs the user")
 	f.DurationVar(&opts.timeout, "timeout", defaultTaskTimeout, "How long --wait waits before failing")
 	f.BoolVar(&opts.json, "json", false, "Print the result as JSON")
+	f.BoolVar(&opts.cloud, "cloud", false, "Start the task in Orchestrator Cloud: --project names a cloud project (see `ao cloud session create`)")
+	f.StringVar(&opts.org, "org", "", "With --cloud: organization id or slug")
 	return cmd
 }
 

@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -31,6 +32,70 @@ var Operations = []Operation{
 	{"deleteSession", http.MethodDelete, "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}"},
 	{"sendMessage", http.MethodPost, "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/messages"},
 	{"createStandaloneAgent", http.MethodPost, "/api/cloud/v1/orgs/{orgId}/standalone-agents"},
+
+	// CLI sign-in (exchangeCliToken trades a WorkOS token for AO's own).
+	{"exchangeCliToken", http.MethodPost, "/api/cloud/v1/auth/cli/token"},
+	{"refreshCliToken", http.MethodPost, "/api/cloud/v1/auth/cli/refresh"},
+	{"revokeCliToken", http.MethodPost, "/api/cloud/v1/auth/cli/revoke"},
+	{"listCliSessions", http.MethodGet, "/api/cloud/v1/me/cli-sessions"},
+	{"revokeCliSession", http.MethodDelete, "/api/cloud/v1/me/cli-sessions/{cliSessionId}"},
+
+	// Sessions.
+	{"createSession", http.MethodPost, "/api/cloud/v1/orgs/{orgId}/sessions"},
+	{"updateSession", http.MethodPatch, "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}"},
+	{"restoreSession", http.MethodPost, "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/restore"},
+	{"resumeSession", http.MethodPost, "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/resume"},
+	{"cancelTurn", http.MethodPost, "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/turns/{turnId}/cancel"},
+	{"replayClientEvents", http.MethodGet, "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/chat-events"},
+	{"listSessionArtifacts", http.MethodGet, "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/artifacts"},
+	{"createSessionArtifactAccess", http.MethodPost, "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/artifacts/access"},
+
+	// Projects and their setup.
+	{"listProjects", http.MethodGet, "/api/cloud/v1/orgs/{orgId}/projects"},
+	{"getProject", http.MethodGet, "/api/cloud/v1/orgs/{orgId}/projects/{projectId}"},
+	{"deleteProject", http.MethodDelete, "/api/cloud/v1/orgs/{orgId}/projects/{projectId}"},
+	{"updateProjectSettings", http.MethodPatch, "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/settings"},
+	{"getProjectEnvironment", http.MethodGet, "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/environment"},
+	{"putProjectEnvironment", http.MethodPut, "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/environment"},
+	{"createProjectFromGitHub", http.MethodPost, "/api/cloud/v1/orgs/{orgId}/github/projects"},
+	{"createStandaloneProject", http.MethodPost, "/api/cloud/v1/orgs/{orgId}/projects/standalone"},
+
+	// GitHub.
+	{"listGitHubInstallations", http.MethodGet, "/api/cloud/v1/orgs/{orgId}/github/installations"},
+	{"startGitHubInstallation", http.MethodPost, "/api/cloud/v1/orgs/{orgId}/github/installations/start"},
+	{"syncGitHubInstallation", http.MethodPost, "/api/cloud/v1/orgs/{orgId}/github/installations/{installationId}/sync"},
+	{"listGitHubRepositories", http.MethodGet, "/api/cloud/v1/orgs/{orgId}/github/repositories"},
+
+	// Automations.
+	{"listAutomations", http.MethodGet, "/api/cloud/v1/orgs/{orgId}/automations"},
+	{"createAutomation", http.MethodPost, "/api/cloud/v1/orgs/{orgId}/automations"},
+	{"getAutomation", http.MethodGet, "/api/cloud/v1/orgs/{orgId}/automations/{automationId}"},
+	{"updateAutomation", http.MethodPatch, "/api/cloud/v1/orgs/{orgId}/automations/{automationId}"},
+	{"deleteAutomation", http.MethodDelete, "/api/cloud/v1/orgs/{orgId}/automations/{automationId}"},
+	{"listAutomationRuns", http.MethodGet, "/api/cloud/v1/orgs/{orgId}/automations/{automationId}/runs"},
+	{"runAutomationNow", http.MethodPost, "/api/cloud/v1/orgs/{orgId}/automations/{automationId}/runs"},
+
+	// Agent accounts.
+	{"listAgentAccounts", http.MethodGet, "/api/cloud/v1/me/agent-accounts"},
+	{"addAgentAccount", http.MethodPost, "/api/cloud/v1/me/agent-accounts"},
+	{"renameAgentAccount", http.MethodPatch, "/api/cloud/v1/me/agent-accounts/{accountId}"},
+	{"removeAgentAccount", http.MethodDelete, "/api/cloud/v1/me/agent-accounts/{accountId}"},
+	{"makeAgentAccountDefault", http.MethodPost, "/api/cloud/v1/me/agent-accounts/{accountId}/default"},
+	{"replaceAgentAccountCredential", http.MethodPut, "/api/cloud/v1/me/agent-accounts/{accountId}/credential"},
+	{"listUserProviderConnections", http.MethodGet, "/api/cloud/v1/me/providers"},
+	{"putUserAgentConnection", http.MethodPut, "/api/cloud/v1/me/providers/{agent}"},
+	{"deleteUserAgentConnection", http.MethodDelete, "/api/cloud/v1/me/providers/{agent}"},
+
+	// Service keys, limits, billing.
+	{"listServiceKeys", http.MethodGet, "/api/cloud/v1/orgs/{orgId}/service-keys"},
+	{"createServiceKey", http.MethodPost, "/api/cloud/v1/orgs/{orgId}/service-keys"},
+	{"revokeServiceKey", http.MethodDelete, "/api/cloud/v1/orgs/{orgId}/service-keys/{keyId}"},
+	{"getOrgLimits", http.MethodGet, "/api/cloud/v1/orgs/{orgId}/limits"},
+	{"putOrgLimits", http.MethodPut, "/api/cloud/v1/orgs/{orgId}/limits"},
+	{"getOrgBilling", http.MethodGet, "/api/cloud/v1/orgs/{orgId}/billing"},
+	{"createBillingCheckout", http.MethodPost, "/api/cloud/v1/orgs/{orgId}/billing/checkout"},
+	{"createBillingPortal", http.MethodPost, "/api/cloud/v1/orgs/{orgId}/billing/portal"},
+	{"resetBillingUsage", http.MethodPost, "/api/cloud/v1/orgs/{orgId}/billing/usage/reset"},
 }
 
 // TokenSource returns the bearer token for the next request.
@@ -42,6 +107,145 @@ type Client struct {
 	BaseURL string
 	HTTP    *http.Client
 	Token   TokenSource
+	// Header is sent on every request: the caller names itself (X-AO-Client
+	// and the like) so AO Cloud can count usage by client.
+	Header http.Header
+	// Refresh, when set, is asked once for a new token after AO Cloud
+	// refuses one (401); the request is then sent again with it.
+	Refresh func(ctx context.Context, rejected string) (string, error)
+}
+
+// Call calls the contract operation id, filling its path parameters in order
+// from params. Only operations listed in Operations can be called, so every
+// call is one the contract test checks.
+func (c *Client) Call(ctx context.Context, id string, params []string, query url.Values, idempotencyKey string, body, out any) error {
+	for _, op := range Operations {
+		if op.ID != id {
+			continue
+		}
+		path, err := fillPath(op.Path, params)
+		if err != nil {
+			return fmt.Errorf("%s: %w", id, err)
+		}
+		return c.do(ctx, op.Method, path, query, idempotencyKey, body, out)
+	}
+	return fmt.Errorf("cloudapi: %s is not a known operation", id)
+}
+
+// Do calls the operation at method and path, a path with its parameters
+// filled in and an optional ?query. The pair must match an operation in
+// Operations, so every call is one the contract test checks.
+func (c *Client) Do(ctx context.Context, method, path string, query url.Values, idempotencyKey string, body, out any) error {
+	if base, raw, ok := strings.Cut(path, "?"); ok {
+		parsed, err := url.ParseQuery(raw)
+		if err != nil {
+			return err
+		}
+		if query == nil {
+			query = url.Values{}
+		}
+		for k, v := range parsed {
+			query[k] = append(query[k], v...)
+		}
+		path = base
+	}
+	if _, ok := MatchOperation(method, path); !ok {
+		return fmt.Errorf("cloudapi: %s %s is not a known operation", method, path)
+	}
+	return c.do(ctx, method, path, query, idempotencyKey, body, out)
+}
+
+// MatchOperation finds the operation a concrete method and path call: each
+// {param} of an operation's path matches one non-empty path segment.
+func MatchOperation(method, path string) (Operation, bool) {
+	segments := strings.Split(path, "/")
+	for _, op := range Operations {
+		if op.Method != method {
+			continue
+		}
+		template := strings.Split(op.Path, "/")
+		if len(template) != len(segments) {
+			continue
+		}
+		match := true
+		for i, part := range template {
+			if strings.HasPrefix(part, "{") && strings.HasSuffix(part, "}") {
+				match = segments[i] != ""
+			} else {
+				match = part == segments[i]
+			}
+			if !match {
+				break
+			}
+		}
+		if match {
+			return op, true
+		}
+	}
+	return Operation{}, false
+}
+
+// fillPath replaces each {param} of template, in order, with a path-escaped
+// value.
+func fillPath(template string, params []string) (string, error) {
+	var b strings.Builder
+	rest := template
+	used := 0
+	for {
+		open := strings.IndexByte(rest, '{')
+		if open < 0 {
+			b.WriteString(rest)
+			break
+		}
+		closing := strings.IndexByte(rest[open:], '}')
+		if closing < 0 {
+			return "", fmt.Errorf("bad path template %q", template)
+		}
+		name := rest[open : open+closing+1]
+		if used == len(params) {
+			return "", fmt.Errorf("missing path parameter %s", name)
+		}
+		if strings.TrimSpace(params[used]) == "" {
+			return "", fmt.Errorf("empty path parameter %s", name)
+		}
+		b.WriteString(rest[:open])
+		b.WriteString(url.PathEscape(params[used]))
+		used++
+		rest = rest[open+closing+1:]
+	}
+	if used != len(params) {
+		return "", fmt.Errorf("%d path parameters for %q", len(params), template)
+	}
+	return b.String(), nil
+}
+
+// Download reads a file AO Cloud serves under a capability path (such as an
+// artifact file's short-lived prefix) into w. The path is the credential, so
+// no bearer token is sent.
+func (c *Client) Download(ctx context.Context, path string, w io.Writer) (int64, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(c.BaseURL, "/")+path, nil)
+	if err != nil {
+		return 0, err
+	}
+	for name, values := range c.Header {
+		req.Header[name] = values
+	}
+	res, err := c.httpClient().Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusOK {
+		return 0, &Error{Status: res.StatusCode, RequestID: res.Header.Get("X-Request-Id")}
+	}
+	return io.Copy(w, res.Body)
+}
+
+func (c *Client) httpClient() *http.Client {
+	if c.HTTP != nil {
+		return c.HTTP
+	}
+	return http.DefaultClient
 }
 
 // Error is AO Cloud's error envelope with the HTTP status.
@@ -88,6 +292,22 @@ type Organization struct {
 type CurrentAccount struct {
 	User          CurrentUser    `json:"user"`
 	Organizations []Organization `json:"organizations"`
+	// AgentAccounts says the control plane keeps several accounts per coding
+	// agent (listAgentAccounts).
+	AgentAccounts bool `json:"agentAccounts,omitempty"`
+	// AuthKind is what the request authenticated with: workos, cli_token or
+	// service_key. Older control planes leave it out.
+	AuthKind string `json:"authKind,omitempty"`
+	// ServiceKey is the key a service_key request used.
+	ServiceKey *ServiceKeyIdentity `json:"serviceKey,omitempty"`
+}
+
+// ServiceKeyIdentity names the service key a request authenticated with.
+type ServiceKeyIdentity struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	OrgID     string `json:"orgId"`
+	ExpiresAt string `json:"expiresAt,omitempty"`
 }
 
 // Session is a cloud session. Fields the CLI does not show are kept in Raw so
@@ -106,8 +326,29 @@ type Session struct {
 	IsTerminated     bool   `json:"isTerminated"`
 	CreatedAt        string `json:"createdAt"`
 	UpdatedAt        string `json:"updatedAt"`
+	Branch           string `json:"branch,omitempty"`
+	CurrentModel     string `json:"currentModel,omitempty"`
+	InterfaceMode    string `json:"interfaceMode,omitempty"`
+	ArtifactCount    int    `json:"artifactCount,omitempty"`
+	// StartupError is why the session could not start; set, it will not
+	// start without a retry.
+	StartupError *StartupError `json:"startupError,omitempty"`
+	ActiveTurn   *Turn         `json:"activeTurn,omitempty"`
 
 	Raw json.RawMessage `json:"-"`
+}
+
+// StartupError is a session's start failure.
+type StartupError struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// Turn is a session's current agent turn.
+type Turn struct {
+	ID           string `json:"id"`
+	State        string `json:"state"`
+	ErrorMessage string `json:"errorMessage,omitempty"`
 }
 
 // UnmarshalJSON keeps the whole object in Raw.
@@ -273,39 +514,61 @@ func orgPath(orgID string, segments ...string) string {
 }
 
 func (c *Client) do(ctx context.Context, method, path string, query url.Values, idempotencyKey string, body, out any) error {
-	token, err := c.Token(ctx)
-	if err != nil {
-		return err
+	token := ""
+	if c.Token != nil {
+		var err error
+		if token, err = c.Token(ctx); err != nil {
+			return err
+		}
 	}
 	target := strings.TrimRight(c.BaseURL, "/") + path
 	if len(query) > 0 {
 		target += "?" + query.Encode()
 	}
-	var reader io.Reader = http.NoBody
+	var payload []byte
 	if body != nil {
-		data, err := json.Marshal(body)
-		if err != nil {
+		var err error
+		if payload, err = json.Marshal(body); err != nil {
 			return err
 		}
-		reader = bytes.NewReader(data)
+	}
+	err := c.send(ctx, method, target, token, idempotencyKey, payload, out)
+	var apiErr *Error
+	if token == "" || c.Refresh == nil || !errors.As(err, &apiErr) || apiErr.Status != http.StatusUnauthorized {
+		return err
+	}
+	// The token was refused (revoked, or rotated elsewhere): renew it once.
+	fresh, refreshErr := c.Refresh(ctx, token)
+	if refreshErr != nil {
+		return refreshErr
+	}
+	return c.send(ctx, method, target, fresh, idempotencyKey, payload, out)
+}
+
+// send makes one request; an empty token sends no Authorization header.
+func (c *Client) send(ctx context.Context, method, target, token, idempotencyKey string, payload []byte, out any) error {
+	var reader io.Reader = http.NoBody
+	if payload != nil {
+		reader = bytes.NewReader(payload)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, target, reader)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	for name, values := range c.Header {
+		req.Header[name] = values
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 	req.Header.Set("Accept", "application/json")
-	if body != nil {
+	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	if idempotencyKey != "" {
 		req.Header.Set("Idempotency-Key", idempotencyKey)
 	}
-	client := c.HTTP
-	if client == nil {
-		client = http.DefaultClient
-	}
-	res, err := client.Do(req)
+	res, err := c.httpClient().Do(req)
 	if err != nil {
 		return err
 	}

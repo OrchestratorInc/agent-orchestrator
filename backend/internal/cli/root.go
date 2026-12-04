@@ -49,6 +49,10 @@ func executeWithDeps(deps Deps, args []string) error {
 	var ue usageError
 	if err != nil && errors.As(err, &ue) {
 		(&commandContext{deps: deps}).emitCLIUsageError(context.Background(), args, err)
+		var reported cloudReportedError
+		if _, path := usageErrorCommand(args); strings.HasPrefix(path, "ao cloud") && !errors.As(err, &reported) {
+			(&commandContext{deps: deps}).emitCloudCommand(context.Background(), strings.TrimPrefix(path, "ao "), deps.Now(), err)
+		}
 	}
 	return err
 }
@@ -322,7 +326,9 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	root.AddCommand(newHostsCommand(ctx))
 	root.AddCommand(newRemoteCommand(ctx))
 	root.AddCommand(newRemoteHostAliasCommand(ctx))
-	root.AddCommand(newCloudCommand(ctx))
+	cloud := newCloudCommand(ctx)
+	ctx.instrumentCloudCommands(cloud)
+	root.AddCommand(cloud)
 	root.AddCommand(newDoctorCommand(ctx))
 	root.AddCommand(newTriageCommand(ctx))
 	root.AddCommand(newAgentCommand(ctx))
@@ -381,6 +387,8 @@ type commandContext struct {
 	hostMu      sync.Mutex
 	hostID      string
 	fromSession string
+	// cloud is this command's Orchestrator Cloud connection, made once.
+	cloud *cloudConn
 	// browserResultObserver, when set, receives each successful browser
 	// command's structured result; `ao browser batch` uses it to judge steps.
 	browserResultObserver func(action string, result map[string]any)
