@@ -1840,6 +1840,15 @@ describe("SessionInspector PR section", () => {
     expect(side.queryByRole("img", { name: /passed/ })).not.toBeInTheDocument();
   });
 
+  // A cancelled run with no replacement leaves CI "unknown", with the run among the failures.
+  it("names a cancelled run when CI is unknown and only the failures are listed", async () => {
+    servePRTab({ ...conversationPR(), ci: { autoInjectCI: true, state: "unknown", failingChecks: [{ name: "e2e", status: "cancelled", conclusion: "cancelled", url: "https://github.com/acme/repo/runs/9" }], checks: [] } });
+    const side = within(await screen.findByTestId("pr-tab-side"));
+    expect(within(side.getByRole("list", { name: "Checks" })).getByRole("link", { name: "e2e" })).toHaveAttribute("href", "https://github.com/acme/repo/runs/9");
+    expect(side.getByTestId("pr-tab-checks-failing-only")).toBeInTheDocument();
+    expect(side.queryByText("No checks reported")).not.toBeInTheDocument();
+  });
+
   it("stays quiet until a PR's merge state is known, and shows a shape while its details load", async () => {
     servePRTab({ ...conversationPR(), requestedReviewers: [], review: { ...conversationPR().review, reviews: [] }, detailsObservedAt: undefined, ci: { autoInjectCI: true, state: "unknown", failingChecks: [], checks: [] }, mergeability: { ...conversationPR().mergeability, state: "unknown" } });
     const side = within(await screen.findByTestId("pr-tab-side"));

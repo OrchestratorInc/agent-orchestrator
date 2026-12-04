@@ -42,12 +42,14 @@ export function sortedChecks(checks: Check[]): Check[] {
 /**
  * The checks a PR can name: every check when the daemon lists them, otherwise
  * the failures the summary carries. A cloud PR's summary lists only its
- * failures, so `complete` is false there and the list says so.
+ * failures, so `complete` is false there and the list says so. The failures
+ * count whatever CI's state: a cancelled run with no replacement leaves CI
+ * "unknown" and is listed there.
  */
 export function listedChecks(pr: SessionPRSummary): { checks: Check[]; complete: boolean } {
 	const all = pr.ci.checks ?? [];
 	if (all.length > 0) return { checks: all, complete: true };
-	const failing = pr.ci.state === "failing" ? pr.ci.failingChecks : [];
+	const failing = pr.ci.failingChecks;
 	return { checks: failing.map((check) => ({ name: check.name, status: check.status, url: check.url })), complete: failing.length === 0 };
 }
 
