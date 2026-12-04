@@ -258,6 +258,12 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao task status":          {},
 	"ao task wait":            {},
 	"ao version":              {},
+	// Never reported (see shouldEmitCLIInvocation); classified for completeness.
+	"ao telemetry":        {},
+	"ao telemetry log":    {},
+	"ao telemetry off":    {},
+	"ao telemetry on":     {},
+	"ao telemetry status": {},
 
 	// Legacy commands observed in PostHog's current billing-period data.
 	"ao handoff":                   {},

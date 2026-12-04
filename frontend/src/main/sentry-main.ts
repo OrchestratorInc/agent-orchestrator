@@ -10,13 +10,15 @@ import { safeRendererErrorClass } from "../shared/renderer-error-class";
 import { DEFAULT_ELECTRON_SENTRY_DSN, NIGHTLY_ELECTRON_SENTRY_DSN, isPublishedSentryBuild, SAFE_APP_ASSET, SAFE_FUNCTION, safeSentryExceptionType, safeSentryFunctionName, sentryEnvironment } from "../shared/sentry-config";
 import { AoError, safeSentryCode, sentryErrorCode } from "../../../packages/shared/telemetry/ao-error";
 import { sentryIdentityTitle, sentryMessageIdentity, sentryExceptionValue } from "../../../packages/shared/telemetry/sentry-message";
-import { loadOrCreateTelemetryInstallId } from "../shared/telemetry";
+import { doNotTrack, loadOrCreateTelemetryInstallId } from "../shared/telemetry";
 import type { DesktopTelemetryTransport } from "./desktop-telemetry-controller";
 import { isSafeMainErrorDetail, MAIN_ERROR_CATEGORIES, MAIN_ERROR_REASONS, sanitizeMainErrorCapture, type MainErrorCapture } from "./main-error-capture";
 import { onboardingFailureCause, onboardingInstallMethod, onboardingSentryTarget, parseOnboardingFailureCode } from "../shared/onboarding-failures";
 import { cloudPlan, isPaidCloudPlan, type CloudPlan } from "../shared/cloud-plan";
 
 export function electronMainSentryDsn(version: string, isDev: boolean): string {
+	// DO_NOT_TRACK wins over AO_ELECTRON_SENTRY_DSN: no Electron Sentry client.
+	if (doNotTrack(process.env)) return "";
 	const override = process.env.AO_ELECTRON_SENTRY_DSN;
 	if (override !== undefined) return override;
 	if (!isPublishedSentryBuild(version, isDev)) return "";
