@@ -232,6 +232,12 @@ export interface DiffFile {
 	status: DiffStatus;
 	/** Set only for a rename. */
 	oldPath?: string;
+	/**
+	 * The daemon placed this path in neither the session worktree nor its
+	 * artifact directory (an agent's own memory file, say), so the Files panel
+	 * cannot open it.
+	 */
+	outsideWorkspace?: boolean;
 }
 
 /** One session artifact a turn changed, by its path in the artifact directory. */
@@ -429,10 +435,17 @@ export interface CommandDetail {
 	processId?: number;
 	/** ACP transcript hierarchy and richer provider terminal metadata. */
 	parentProviderItemId?: string;
+	/**
+	 * A subagent's step recorded on the subagent's own provider turn (Codex), not the
+	 * parent's. That turn is the child's: the subagent row shows how it is going.
+	 */
+	childTurn?: boolean;
 	nestedAgent?: boolean;
 	providerToolName?: string;
 	providerTitle?: string;
 	subagentType?: string;
+	/** A subagent launch that settles as soon as the child starts; its hand-back says when it finished. */
+	background?: boolean;
 	subagentRetry?: unknown;
 	terminalId?: string;
 	signal?: string;
@@ -635,6 +648,8 @@ export interface SystemEventDetail {
 	chatPermissionMode?: ApprovalMode;
 	/** provider_switch: drawn before the daemon has switched, so the line shows it is still in progress. Never stored. */
 	switching?: boolean;
+	/** provider_switch: recorded on an untouched chat so the newest marker tracks the current agent's permission mode; never drawn in the transcript. */
+	silent?: boolean;
 	/** workspace.setup: a failed step's command, the user and groups it ran as, where, and its full log. */
 	setupFailure?: { command?: string; user?: string; groups?: string[]; dir?: string; logPath?: string };
 	/** workspace.setup: why a failed step likely failed (no Docker, no sudo, a refused path). */

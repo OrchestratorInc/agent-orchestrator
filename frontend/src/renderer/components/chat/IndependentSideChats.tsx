@@ -195,7 +195,7 @@ export function SideComposer({
 									{draft.attachments.map((file, index) => (
 										<li
 											key={file.id}
-											className="flex items-center gap-1.5 rounded border border-border px-2 py-1 text-[11px]"
+											className="flex items-center gap-1.5 rounded border border-border px-2 py-1 text-caption"
 										>
 											{file.name}
 											<Button
@@ -217,7 +217,7 @@ export function SideComposer({
 									{files.map((file, index) => (
 										<li
 											key={`${file.name}-${index}`}
-											className="flex items-center gap-1.5 rounded border border-border bg-background px-2 py-1 text-[11px]"
+											className="flex items-center gap-1.5 rounded border border-border bg-background px-2 py-1 text-caption"
 										>
 											<span className="max-w-[120px] truncate" title={file.name}>
 												{file.name}
@@ -864,8 +864,24 @@ export function useIndependentSideChats(
 		});
 		void refreshCloseState();
 		void refreshList();
-		const timer = window.setInterval(() => { void refreshCloseState(); void refreshList(); }, 2000);
-		return () => { unsubscribe(); window.clearInterval(timer); };
+		const poll = () => {
+			if (typeof document !== "undefined" && document.hidden) return;
+			void refreshCloseState();
+			void refreshList();
+		};
+		const onVisibilityChange = () => {
+			if (!document.hidden) {
+				void refreshCloseState();
+				void refreshList();
+			}
+		};
+		const timer = window.setInterval(poll, 2000);
+		if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibilityChange);
+		return () => {
+			unsubscribe();
+			window.clearInterval(timer);
+			if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibilityChange);
+		};
 	}, [enabled, sessionId, creationScope, refreshCloseState, refreshList, reconcileCloseSummary]);
 
 	useEffect(() => {
@@ -939,10 +955,19 @@ export function useIndependentSideChats(
 			stream.addEventListener("changed", refreshSafely);
 			stream.addEventListener("snapshot", refreshSafely);
 		}
-		const timer = window.setInterval(refreshSafely, stream ? 3000 : 500);
+		const pollSnapshot = () => {
+			if (typeof document !== "undefined" && document.hidden) return;
+			refreshSafely();
+		};
+		const onVisibilityChange = () => {
+			if (!document.hidden) refreshSafely();
+		};
+		const timer = window.setInterval(pollSnapshot, stream ? 3000 : 500);
+		if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibilityChange);
 		return () => {
 			alive = false;
 			window.clearInterval(timer);
+			if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibilityChange);
 			stream?.close();
 		};
 	}, [sessionId, activeId, baseUrl, snapshotRefreshKey, enabled, closeRevision, operationCurrent, creationScope]);

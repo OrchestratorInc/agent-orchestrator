@@ -2,7 +2,7 @@ import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ReactNode } from "react";
+import type { ReactElement, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatConfigOption, ChatModel, ConversationMessage, ConversationSnapshot } from "../../types/conversation";
 import type { WorkspaceSession } from "../../types/workspace";
@@ -10,6 +10,7 @@ import { useUiStore } from "../../stores/ui-store";
 import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
 import { agentReadinessQueryKey } from "../../hooks/useAgentReadinessQuery";
 import type { AgentSwitchProps } from "./AgentSwitchPicker";
+import type { ConnectorRestart } from "./ConnectorProposalDock";
 import { useConversationConfigOptions, useConversationModels, useConversationSkills } from "../../hooks/useConversation";
 
 // Background-task queries have their own hook/component and browser coverage.
@@ -61,6 +62,7 @@ const {
 		busy: false,
 		resumingAgent: false,
 		send: vi.fn(),
+		restartAgent: vi.fn(),
 		chooseSettings: vi.fn(),
 		pendingAcceptedTurnId: undefined as string | undefined,
 		acknowledgeAcceptedTurn: vi.fn(),
@@ -103,8 +105,10 @@ const sideMocks = vi.hoisted(() => ({
 	activeId: "existing-side" as string | undefined,
 	attach: undefined as undefined | ((excerpt: ChatDraftExcerptReference) => Promise<void>),
 	agentSwitch: undefined as AgentSwitchProps | undefined,
+	retryControl: undefined as { resumeOnPick?: (turnId: string) => Promise<unknown>; retry: (turnId: string) => unknown } | undefined,
 	stageAttachments: undefined as unknown,
 	settingsReady: undefined as boolean | undefined,
+	connectorRestart: undefined as ConnectorRestart | undefined,
 	workspaceSend: undefined as
 		| undefined
 		| ((text: string, attachments: undefined, clientMessageId: string) => Promise<unknown>),
@@ -176,6 +180,7 @@ vi.mock("./ChatWorkspace", async () => {
 		continuableTurnId: (snapshot: ConversationSnapshot) => snapshot.continueTurnId ?? "",
 		ChatWorkspace: ({
 			agentSwitch,
+			retryControl,
 			agentInputDisabled,
 			annotationNavigationRequest,
 			headerActions,
@@ -195,12 +200,14 @@ vi.mock("./ChatWorkspace", async () => {
 			onSend,
 			onStageAttachments,
 			settingsReady,
+			connectorDock,
 			composerNotice,
 			importBlock,
 			findRequest,
 			onFindRequestHandled,
 			welcomeHeading,
 		}: {
+			connectorDock?: ReactElement<{ restart?: ConnectorRestart }>;
 			welcomeHeading?: string;
 			importBlock?: string;
 			onSend: typeof sideMocks.workspaceSend;
@@ -211,6 +218,7 @@ vi.mock("./ChatWorkspace", async () => {
 			findRequest?: { id: string; query: string; messageId?: string };
 			onFindRequestHandled?: (id: string) => void;
 			agentSwitch?: AgentSwitchProps;
+			retryControl?: typeof sideMocks.retryControl;
 			annotationNavigationRequest?: { id: string; text: string; messageId?: string };
 			agentInputDisabled?: boolean;
 			headerActions?: ReactNode;
@@ -230,8 +238,10 @@ vi.mock("./ChatWorkspace", async () => {
 			sideMocks.workspaceSend = onSend;
 			sideMocks.stageAttachments = onStageAttachments;
 			sideMocks.settingsReady = settingsReady;
+			sideMocks.connectorRestart = connectorDock?.props.restart;
 			sideMocks.attach = onAddToSideChat;
 			sideMocks.agentSwitch = agentSwitch;
+			sideMocks.retryControl = retryControl;
 			const [mountedSessionId] = useState(snapshot.sessionId);
 			return (
 				<div>
@@ -320,6 +330,7 @@ beforeEach(() => {
 	postMock.mockReset().mockResolvedValue({ data: {}, error: undefined });
 	providerSwitchMock.mockReset().mockResolvedValue({});
 	sideMocks.agentSwitch = undefined;
+	sideMocks.retryControl = undefined;
 	sideMocks.activeId = "existing-side";
 	sideMocks.attach = undefined;
 	sideMocks.stageAttachments = undefined;
@@ -334,6 +345,7 @@ beforeEach(() => {
 	conversationState.isLoadingOlder = false;
 	conversationState.loadOlder = vi.fn();
 	conversationCommandState.send = vi.fn().mockResolvedValue({});
+	conversationCommandState.restartAgent = vi.fn().mockResolvedValue(undefined);
 	conversationCommandState.busy = false;
 	conversationCommandState.resumingAgent = false;
 	conversationCommandState.pendingAcceptedTurnId = undefined;
@@ -392,6 +404,56 @@ describe("SessionChatSurface recovery", () => {
 		};
 		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
 		expect(conversationCommandArgs.at(-1)).toEqual([session.id, undefined, false, true, "turn-1"]);
+	});
+});
+
+describe("SessionChatSurface connector restart", () => {
+	beforeEach(() => useUiStore.setState({ developerMode: true }));
+
+	it("shows no connector menu or card while Developer mode is off", () => {
+		useUiStore.setState({ developerMode: false });
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		expect(sideMocks.connectorRestart).toBeUndefined();
+	});
+
+	it("restarts the agent, tells it the connector is ready, and drops the notice once the agent has the connector", async () => {
+		const client = new QueryClient();
+		const view = render(<Wrapper client={client}><SessionChatSurface session={session} /></Wrapper>);
+		expect(sideMocks.connectorRestart?.ready).toBeUndefined();
+		act(() => sideMocks.connectorRestart?.offer({ key: "hf", name: "Hugging Face" }));
+		expect(sideMocks.connectorRestart?.ready).toBe("Hugging Face");
+		view.unmount();
+		const again = render(<Wrapper client={client}><SessionChatSurface session={session} /></Wrapper>);
+		expect(sideMocks.connectorRestart?.ready).toBe("Hugging Face");
+		await act(async () => { await sideMocks.connectorRestart?.restart(); });
+		expect(conversationCommandState.send).toHaveBeenCalledWith("The hf connector is ready. Continue.");
+		expect(conversationCommandState.restartAgent.mock.invocationCallOrder[0]).toBeLessThan(conversationCommandState.send.mock.invocationCallOrder[0] as number);
+		expect(sideMocks.connectorRestart?.ready).toBeUndefined();
+		act(() => sideMocks.connectorRestart?.offer({ key: "hf", name: "Hugging Face" }));
+		expect(sideMocks.connectorRestart?.ready).toBe("Hugging Face");
+		conversationState.snapshot = { capabilities: [], mcpServers: [{ name: "hf", status: "ready" }] };
+		again.rerender(<Wrapper client={client}><SessionChatSurface session={{ ...session }} /></Wrapper>);
+		expect(sideMocks.connectorRestart?.ready).toBeUndefined();
+		act(() => sideMocks.connectorRestart?.offer());
+	});
+
+	it("ends the offer after the restart also when the message is refused, so the button cannot restart the agent again", async () => {
+		conversationCommandState.send = vi.fn().mockRejectedValue(new Error("The agent is still starting."));
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		act(() => sideMocks.connectorRestart?.offer({ key: "hf", name: "hf" }));
+		await act(async () => { await sideMocks.connectorRestart?.restart(); });
+		expect(conversationCommandState.restartAgent).toHaveBeenCalledTimes(1);
+		expect(sideMocks.connectorRestart?.ready).toBeUndefined();
+		expect(useUiStore.getState().globalToast).toMatchObject({ title: "The message was not sent after the restart", tone: "error" });
+	});
+
+	it("sends nothing when the restart fails", async () => {
+		conversationCommandState.restartAgent = vi.fn().mockRejectedValue(new Error("Another app still has this chat open."));
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		act(() => sideMocks.connectorRestart?.offer({ key: "hf", name: "hf" }));
+		await expect(sideMocks.connectorRestart?.restart()).rejects.toThrow("Another app still has this chat open.");
+		expect(conversationCommandState.send).not.toHaveBeenCalled();
+		act(() => sideMocks.connectorRestart?.offer());
 	});
 });
 
@@ -552,6 +614,206 @@ describe("SessionChatSurface pending switch effort", () => {
 		}));
 		expect(providerSwitchMock).not.toHaveBeenCalled();
 		expect(conversationCommandState.echoBeforeSend).not.toHaveBeenCalled();
+	});
+
+	it("omits switchDisplay when switching before any message has been sent", async () => {
+		conversationState.snapshot = { ...snapshotFor(session.id), harness: "claude-code", turns: [], items: [] };
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "antigravity", model: "gemini-4-neon", effort: "high" });
+		});
+		await act(async () => {
+			await sideMocks.workspaceSend?.("hello", undefined, "first-message");
+		});
+		expect(conversationCommandState.send).toHaveBeenCalledWith(expect.objectContaining({
+			text: "hello",
+			clientMessageId: "first-message",
+			providerSwitch: expect.objectContaining({ targetHarness: "antigravity", model: "gemini-4-neon", effort: "high" }),
+			switchDisplay: undefined,
+		}));
+	});
+
+	it("includes switchDisplay when switching after prior conversation exists", async () => {
+		conversationState.snapshot = {
+			...snapshotFor(session.id),
+			harness: "claude-code",
+			items: [{
+				kind: "message",
+				id: "msg-1",
+				sequence: 1,
+				revision: 1,
+				role: "user",
+				origin: "human",
+				text: "earlier question",
+				streaming: false,
+				createdAt: "2026-08-08T00:00:00Z",
+			}],
+		};
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "antigravity", model: "gemini-4-neon", effort: "high" });
+		});
+		await act(async () => {
+			await sideMocks.workspaceSend?.("follow up", undefined, "second-message");
+		});
+		expect(conversationCommandState.send).toHaveBeenCalledWith(expect.objectContaining({
+			text: "follow up",
+			clientMessageId: "second-message",
+			providerSwitch: expect.objectContaining({ targetHarness: "antigravity" }),
+			switchDisplay: expect.objectContaining({ sourceHarness: "claude-code", targetModel: "gemini-4-neon", targetEffort: "high" }),
+		}));
+	});
+
+	it("includes switchDisplay when earlier history exists on previous pages (hasMoreBefore)", async () => {
+		conversationState.snapshot = {
+			...snapshotFor(session.id),
+			harness: "claude-code",
+			turns: [],
+			items: [],
+			hasMoreBefore: true,
+		};
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "antigravity", model: "gemini-4-neon", effort: "high" });
+		});
+		await act(async () => {
+			await sideMocks.workspaceSend?.("follow up", undefined, "paged-message");
+		});
+		expect(conversationCommandState.send).toHaveBeenCalledWith(expect.objectContaining({
+			text: "follow up",
+			clientMessageId: "paged-message",
+			providerSwitch: expect.objectContaining({ targetHarness: "antigravity" }),
+			switchDisplay: expect.objectContaining({ sourceHarness: "claude-code", targetModel: "gemini-4-neon", targetEffort: "high" }),
+		}));
+	});
+});
+
+describe("SessionChatSurface usage-limited chat", () => {
+	const limited = { id: "turn-limited", state: "failed", requestedAt: "2026-08-25T09:00:00Z", usageLimit: { autoResume: false } } as const;
+	const queued = { id: "turn-queued", state: "queued", requestedAt: "2026-08-25T09:00:01Z" } as const;
+	const withTurns = (turns: unknown[]) => {
+		conversationState.snapshot = { ...snapshotFor(session.id), harness: "claude-code", turns } as typeof conversationState.snapshot;
+	};
+
+	it("lets the user pick another agent while messages only wait behind the failed turn", () => {
+		withTurns([limited, queued]);
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		expect(sideMocks.agentSwitch?.disabled).toBe(false);
+	});
+
+	it.each([
+		["a turn is running", [{ id: "turn-running", state: "running", requestedAt: "2026-08-25T09:00:00Z" }, queued]],
+		["the queue follows a completed turn", [{ id: "turn-done", state: "completed", requestedAt: "2026-08-25T09:00:00Z" }, queued]],
+	])("still blocks the picker when %s", (_name, turns) => {
+		withTurns(turns);
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		expect(sideMocks.agentSwitch?.disabled).toBe(true);
+	});
+
+	it("resumes on the picked agent, switching in the same request", async () => {
+		withTurns([limited]);
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		expect(sideMocks.retryControl?.resumeOnPick).toBeUndefined();
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex", model: "chosen-model" });
+		});
+		await act(async () => {
+			await sideMocks.retryControl?.resumeOnPick?.("turn-limited");
+		});
+		// A plain message: the daemon refuses to continue a task that failed instead of stopping.
+		const sent = conversationCommandState.send.mock.calls[0]![0];
+		expect(sent).toEqual(expect.objectContaining({
+			text: expect.stringContaining("usage limit"),
+			// The limited turn is named, so the daemon hands its request to the new agent: a
+			// failed turn is left out of the handoff, and the message itself only says "carry on".
+			providerSwitch: expect.objectContaining({ targetHarness: "codex", model: "chosen-model", resumeTurnId: "turn-limited" }),
+		}));
+		expect(sent.continuation).toBeUndefined();
+	});
+
+	it("names the limited turn for each Resume, and no turn for an ordinary message with a pick", async () => {
+		withTurns([limited]);
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex" });
+		});
+		await act(async () => {
+			await sideMocks.workspaceSend?.("Use the other agent", undefined, "plain-message");
+		});
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex" });
+		});
+		await act(async () => {
+			await sideMocks.retryControl?.resumeOnPick?.("turn-limited-2");
+		});
+		const [plain, resumed] = conversationCommandState.send.mock.calls.map(([input]) => input as { providerSwitch?: { resumeTurnId?: string } });
+		expect(plain?.providerSwitch?.resumeTurnId).toBeUndefined();
+		expect(resumed?.providerSwitch?.resumeTurnId).toBe("turn-limited-2");
+	});
+
+	it.each([
+		{ name: "asks for Ultracode when Claude Code is picked with it on", harness: "claude-code", ultracode: true, ultra: true },
+		{ name: "sends the plain prompt when Ultracode is off", harness: "claude-code", ultracode: false, ultra: false },
+		{ name: "sends the plain prompt to another agent even with Ultracode on", harness: "opencode", ultracode: true, ultra: false },
+	])("Resume $name", async ({ harness, ultracode, ultra }) => {
+		conversationState.snapshot = { ...snapshotFor(session.id), harness: "codex", turns: [limited] } as typeof conversationState.snapshot;
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness, ultracode });
+		});
+		await act(async () => {
+			await sideMocks.retryControl?.resumeOnPick?.("turn-limited");
+		});
+		const text = (conversationCommandState.send.mock.calls[0]![0] as { text: string }).text;
+		expect(text.startsWith("Ultracode:\n")).toBe(ultra);
+	});
+
+	it("clears an earlier switch failure when a later Resume goes through", async () => {
+		withTurns([limited]);
+		conversationCommandState.send = vi.fn()
+			.mockRejectedValueOnce(new switchFailure.ProviderSwitchFailed({ message: "the provider is still working" }))
+			.mockResolvedValue(undefined);
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex" });
+		});
+		await act(async () => {
+			await sideMocks.retryControl?.resumeOnPick?.("turn-limited").catch(() => undefined);
+		});
+		expect(await screen.findByText("Couldn't switch agent")).toBeInTheDocument();
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex" });
+		});
+		await act(async () => {
+			await sideMocks.retryControl?.resumeOnPick?.("turn-limited");
+		});
+		expect(screen.queryByText("Couldn't switch agent")).toBeNull();
+	});
+
+	it("reuses one message id for a Resume whose request got no answer, and a new one for the next", async () => {
+		withTurns([limited]);
+		conversationCommandState.send = vi.fn().mockRejectedValueOnce(new Error("no answer")).mockResolvedValue(undefined);
+		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex" });
+		});
+		await act(async () => {
+			await sideMocks.retryControl?.resumeOnPick?.("turn-limited").catch(() => undefined);
+		});
+		await act(async () => {
+			await sideMocks.retryControl?.resumeOnPick?.("turn-limited");
+		});
+		const [first, second] = conversationCommandState.send.mock.calls.map(([input]) => (input as { clientMessageId: string }).clientMessageId);
+		expect(first).toBeTruthy();
+		expect(second).toBe(first);
+		// Resolved: the next Resume, for another turn, is a new message.
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex" });
+		});
+		await act(async () => {
+			await sideMocks.retryControl?.resumeOnPick?.("turn-limited-2");
+		});
+		expect((conversationCommandState.send.mock.calls[2]![0] as { clientMessageId: string }).clientMessageId).not.toBe(first);
 	});
 });
 

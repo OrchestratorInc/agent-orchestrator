@@ -74,6 +74,7 @@ const shellMocks = vi.hoisted(() => {
 		}),
 		resolveQuitConfirm: vi.fn(),
 		reportSessionsShown: vi.fn(),
+		shellShown: vi.fn(),
 		onNewShellTerminalShortcut: vi.fn((listener: () => void) => {
 			state.newShellTerminalListener = listener;
 			return vi.fn();
@@ -204,6 +205,7 @@ vi.mock("../lib/bridge", () => ({
 			onOpenSession: () => () => undefined,
 		},
 		remotes: { list: shellMocks.listRemoteHosts },
+		updates: { shellShown: shellMocks.shellShown },
 	},
 }));
 
@@ -225,13 +227,16 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	toWorkspaceSession: (session: { id: string }, project: { id: string; name: string }) => ({ ...session, workspaceId: project.id, workspaceName: project.name }),
 }));
 
-vi.mock("../lib/host-clients", () => ({
-	clientForHost: () => ({ DELETE: shellMocks.remoteDelete }),
-	connectHost: vi.fn(),
-	connectedHosts: () => [],
-	disconnectHost: vi.fn(),
-	subscribeConnectedHosts: () => () => undefined,
-}));
+vi.mock("../lib/host-clients", () => {
+	const noHosts: string[] = [];
+	return {
+		clientForHost: () => ({ DELETE: shellMocks.remoteDelete }),
+		connectHost: vi.fn(),
+		connectedHosts: () => noHosts,
+		disconnectHost: vi.fn(),
+		subscribeConnectedHosts: () => () => undefined,
+	};
+});
 
 // Remote-hosts-off (the beforeEach default) looks like listed: false, as the
 // real hook leaves it. When a test leaves remoteHostsState null, the real
@@ -585,6 +590,14 @@ describe("shell workspace startup", () => {
 		expect(screen.getByTestId("daemon-startup-loader")).toBeInTheDocument();
 		await new Promise((resolve) => setTimeout(resolve, 100));
 		expect(shellMocks.reportSessionsShown).not.toHaveBeenCalled();
+	});
+
+	it("acknowledges an update restart while the startup loader is up", async () => {
+		shellMocks.shellShown.mockClear();
+		shellMocks.state.daemonStatus = { state: "starting", port: 4777 };
+		await renderShell();
+		expect(screen.getByTestId("daemon-startup-loader")).toBeInTheDocument();
+		expect(shellMocks.shellShown).toHaveBeenCalledTimes(1);
 	});
 
 	it("opens the shared Project settings dialog for the selected remote host", async () => {

@@ -39,39 +39,45 @@ Product commands use daemon HTTP routes. The offline `ao triage` and `ao import`
 | `ao completion <shell>`       | Generate completions for `bash`, `zsh`, `fish`, or `powershell`.                                                                  |
 | `ao version` / `ao --version` | Print build metadata.                                                                                                             |
 | `ao daemon`                   | Run the daemon in the foreground (normally supervised by the desktop app or an OS service manager).                               |
-| `ao remote-host status/enable/disable` | Inspect or toggle this machine's authenticated remote listener through the local daemon. |
-| `ao remote-host link` | Add this machine to your AO account by signing in from another device; it then gets a fixed address. |
+| `ao login` / `ao logout` | Sign in to your Orchestrator account from this machine, or forget that sign-in. |
+| `ao hosts` | List your account's machines and whether each is online; `--host NAME` runs `task`, `session`, `project`, `send`, `orchestrator`, `pr`, `review`, `automation`, `cue` or `search` on one of them. |
+| `ao remote`, `ao remote on\|off` | Show, turn on, or turn off this machine's authenticated remote access through the local daemon. |
 
 For a self-hosted machine, use the [host setup command](../self-hosted-remote.md)
 to install the daemon with its Claude Chat runtime and start the OS user
-service. With `cloudflared` installed, setup `--tunnel` calls `ao remote-host
-enable --tunnel-only`: its authenticated listener binds only to loopback. At a
-terminal it then runs `ao remote-host link`; otherwise, or when the sign-in
-does not finish, it prints the host ID, address, and a one-time pairing code for
-**Settings → Remote hosts** on another desktop. Direct
-`ao remote-host enable --tunnel` keeps both LAN and Cloudflare access for users
-who deliberately want both. Check `ao remote-host status` when the HTTPS
-address is ready.
-Running `enable` again prints the current details and a new pairing code
-without rotating the password. `ao remote-host pair` prints another code,
-`ao remote-host devices` lists and revokes paired devices, and
-`ao remote-host require-device-credentials on` stops accepting the password. The LAN
-listener uses plain HTTP; do not publish its port directly to the internet.
-Cloudflare terminates tunnel TLS and can see its traffic. Until the machine is
-linked to an account, by `ao remote-host link` or a signed-in desktop adding
-it, it uses a quick tunnel whose address changes on restart; once linked, it
-moves to a fixed address.
+service. With `cloudflared` installed, setup `--tunnel` turns on tunnel-only
+access: its authenticated listener binds only to loopback. At a terminal it
+then runs `ao remote on`; otherwise, or when the sign-in does not finish, it
+prints the host ID, address, and a one-time pairing code for
+**Settings → Remote hosts** on another desktop. Until the machine is linked to
+an account, it uses a quick tunnel whose address changes on restart.
 
-`ao remote-host link` prints a sign-in link and a QR code, then waits up to 5
+`ao remote on` serves this machine through a Cloudflare tunnel and adds it to
+your account, signing in first when needed. Once linked, it moves to a fixed
+address, and every device signed in to the account lists it within about 30
+seconds. `--lan` keeps the LAN listener too; `--lan-only` serves only the LAN
+and needs no account. `--label` sets the name devices show (default: the name
+the account already has for the machine, else the hostname). Running it again
+prints the current details and a new pairing code without rotating the
+password. `ao remote pair` prints another code, and `ao remote devices` lists
+and revokes paired devices. The LAN listener uses plain HTTP; do not publish
+its port directly to the internet. Cloudflare terminates tunnel TLS and can see
+its traffic.
+
+`ao login` prints a sign-in link and a QR code, then waits up to 5
 minutes. Open the link on any device, check that it shows the same code, and
-sign in: the machine joins that AO account, every device signed in to it lists
-the machine within about 30 seconds, and the machine keeps none of the sign-in.
-`--label` sets the name devices show (default: the name the account already
-has for the machine, else the hostname); `--no-qr` prints only the link. On a
-LAN-only listener it adds a Cloudflare tunnel, as `enable --tunnel` does. Run
-it again to move the machine to another account. An agent
-without a terminal runs it in the background and reads its output; see
-[Set up a VM as an agent](../self-hosted-remote.md#set-up-a-vm-as-an-agent).
+sign in. The CLI keeps the sign-in in `cli-login.json` in the data directory
+(mode 0600), so `ao hosts` and `--host` can reach the account's machines; `ao
+logout` deletes it. `login` does not add this machine to the account; `ao
+remote on` does. To move the machine to another account, sign in to that one
+with `ao login`, then run `ao remote on`. `--no-qr` prints only the link. An
+agent without a terminal runs these in the background and reads their output;
+see [Set up a VM as an agent](../self-hosted-remote.md#set-up-a-vm-as-an-agent).
+
+Releases before these commands name them `ao remote-host status`, `enable`,
+`disable`, `link`, `pair`, `devices` and `require-device-credentials`, and have
+no `ao login` or `ao hosts`. Newer releases still accept `ao remote-host` for
+now and print the new name.
 
 ### Report a problem
 
@@ -106,6 +112,14 @@ the report. Re-running skips rows that already exist.
 | `ao account switch <session-id> <account-id>` | `PUT /api/v1/agents/accounts/sessions/{id}`; `--wait` polls `GET /api/v1/sessions/{id}/interface-transition` |
 | `ao automation create/list/get/update/delete/runs` | `POST/GET/PATCH/DELETE /api/v1/automations` |
 | `ao cue create/list`                | `POST/GET /api/v1/projects/{id}/cues`         |
+| `ao connector add/list/remove/enable/disable` | `POST/GET/PATCH/DELETE /api/v1/connectors` |
+| `ao connector connect/test/disconnect` | `POST /api/v1/connectors/{id}/connect`, `/connect/finish`, `/test`, `/disconnect` |
+| `ao connector import`               | `GET/POST /api/v1/connectors/import`          |
+| `ao whoami`                         | `GET /api/v1/access/whoami`                    |
+| `ao token create/ls/revoke`         | `POST/GET/DELETE /api/v1/access/tokens` (loopback only) |
+| `ao actions ls` / `ao actions show <action>` | `GET /api/v1/access/actions[/{id}]`   |
+| `ao call <action> [--input <json>]` | The catalog action's own route, after `GET /api/v1/access/actions/{id}` |
+| `ao session wait <id>...`           | Polls `GET /api/v1/sessions/{id}` until a session stops working |
 | `ao spawn`                          | Targeted launch ensure, then `POST /api/v1/sessions` |
 | `ao session ls`                     | `GET /api/v1/sessions` plus per-session PR summaries; shows branch, PR, CI, review, unresolved threads, activity, and age. |
 | `ao session get <id>`               | `GET /api/v1/sessions/{id}`. `--transcript N` also reads `GET /api/v1/sessions/{id}/conversation` for chat sessions on the local daemon. |
@@ -123,8 +137,8 @@ the report. Re-running skips rows that already exist.
 | `ao session fork <id> [--check]` | `POST /api/v1/sessions/{id}/fork`             |
 | `ao session switch <id> [agent]` / `--from <agent> [agent]` `[--model <m>] [--effort <e>] [--permission <p>] [--force] [-m <text>]` | `--from` lists via `GET /api/v1/sessions?active=true`; each switch is `POST /api/v1/sessions/{id}/provider-switch`, then `POST /api/v1/sessions/{id}/send` for `-m` |
 | `ao orchestrator ls`                | `GET /api/v1/orchestrators`                    |
-| `ao send`                           | `POST /api/v1/sessions/{id}/send`              |
-| `ao task start "<brief>"`           | `POST /api/v1/agents/{id}/probe`, then `POST /api/v1/orchestrators` and `POST /api/v1/sessions/{id}/conversation/messages` (or `/send` for a TUI orchestrator); `--worker` uses `POST /api/v1/orchestrators/delegate`. Exit 0 started, 1 failed or timed out, 2 usage error, 3 waiting on the user, 4 `--wait` ran out while still queued (do not resend). |
+| `ao send`                           | `POST /api/v1/sessions/{id}/send`; `--wait` then polls `GET /api/v1/sessions/{id}` |
+| `ao task start "<brief>"`           | `POST /api/v1/agents/{id}/probe`, then `POST /api/v1/orchestrators` and `POST /api/v1/sessions/{id}/conversation/messages` (or `/send` for a TUI orchestrator); `--worker` uses `POST /api/v1/orchestrators/delegate`. The text output's agent, model and effort lines come from `GET /api/v1/sessions/{id}`. Exit 0 started, 1 failed or timed out, 2 usage error, 3 waiting on the user, 4 `--wait` ran out while still queued (do not resend). |
 | `ao task status/wait <task-id>`     | `GET /api/v1/sessions/{id}` and `GET /api/v1/sessions/{id}/conversation` (paged with `beforeSequence`); a sign-in fix comes from `GET /api/v1/agents/auth-plans`. |
 | `ao report ...`                     | `POST /api/v1/reports`                         |
 | `ao preview [url]`                  | `POST /api/v1/sessions/{id}/preview`           |
@@ -311,6 +325,44 @@ PR actions are available through `ao pr merge` and
 `ao review trigger` (also `execute` and `restart`), `ao review cancel` (also
 `stop`), and `ao review submit`.
 
+## Agent callers: identity, grants and the action catalog
+
+The CLI's main caller is an agent. Three parts decide what a call does:
+
+| Part | What it answers | Where |
+| --- | --- | --- |
+| Authentication | Who calls. A caller with no token on this machine is the user. `AO_TOKEN=aoa_...` makes the caller a named agent token. A session is named by `AO_SESSION_ID`, which locates it but proves nothing. | `ao whoami`, `ao token` |
+| Authorization | What that caller may do. A token carries a grant: a level (`read`, `operate` or `manage`, each including the one before), optionally limited to project ids, with an expiry (30 days unless `--expires` sets another span; `--expires never` for none). The daemon checks it before the route runs. | `backend/internal/access`, `httpd/access_gate.go` |
+| Execution | Which actions exist. A caller with a grant can reach only the routes in the action catalog; every other route answers `403 GRANT_REFUSED`. | `ao actions ls`, `ao call` |
+
+```bash
+ao token create ci-bot --level operate --project api --expires 30d
+AO_TOKEN=aoa_... ao spawn --project api --agent claude-code --name "Fix login test" --prompt "..."
+AO_TOKEN=aoa_... ao session wait api-12 --timeout 20m     # exit 0 done, 3 needs an answer, 4 still working
+AO_TOKEN=aoa_... ao send --session api-12 --message "Also update the changelog." --wait
+AO_TOKEN=aoa_... ao call chat.input.resolve --input '{"sessionId":"api-12","requestId":"...","action":"accept","content":{}}'
+```
+
+- `read` looks. `operate` also runs work: it starts, messages and stops sessions, answers their questions and approvals, merges PRs and runs reviews. `manage` also changes setup and deletes: projects, automations, settings, accounts, deleting sessions.
+- Only `read` is a hard limit. A token that can start or message a session can have that session run any command as the user, so `operate` and `manage` are for an agent the user trusts with the machine; they differ in what the agent can do by mistake. A grant limits calls to the daemon. It does not confine a process that runs as the same OS user. The provider's permission mode is separate.
+- A session has no limit, whoever started it, and it keeps running when the token that started it is revoked.
+- What a token sends (a message, a steer, the prompt of a session it starts) is marked `[via <token name>]` by the daemon, which the app shows under that name. A token cannot name a session as its sender or as the parent of a session it starts.
+- With remote access on, the same token is accepted by the authenticated listener as a bearer token, held to the same catalog and grant. Token management answers only on the loopback listener.
+- The loopback listener stays open: a caller that presents no token has no limit, as before.
+- Inside a session the caller is always the session: the CLI does not send `AO_TOKEN` there, so a token exported in a shell profile cannot limit or break the sessions the app starts. Outside a session, an `AO_TOKEN` that does not start with `aoa_` is refused with exit 5, never treated as no token.
+- A token limited to projects cannot run an action that reaches every project, such as machine-wide settings, the default account or automations.
+- Exit codes mean the same in every command: `0` done, `1` failed, `2` wrong usage (also an unknown catalog action), `3` a person must act (a session waits for an answer), `4` still going when the wait ended (do not start it again), `5` refused by the grant or the token. `ao session wait` and `ao send --wait` exit `1` for a session that was terminated. A new command uses this table, and a new number needs a new meaning.
+
+An agent outside the app can use the same token over MCP. Its MCP client starts `ao mcp` with the token in the environment:
+
+```json
+{ "mcpServers": { "orchestrator": { "command": "ao", "args": ["mcp"], "env": { "AO_TOKEN": "aoa_..." } } } }
+```
+
+The named tools (`session_spawn`, `session_wait`, `session_read` and the others) and the two generic tools, `actions` and `call`, go through the same catalog and the same grant check as `ao call`. A tool whose route is not in the catalog answers `GRANT_REFUSED` to a token.
+
+Add an action to the catalog (`backend/internal/access/catalog.go`) only with its level and the place its project comes from. `TestRealRouterHoldsEveryActionToItsLevel` runs every action at every level through the real router, and `TestRealRouterGatesTokensAndServesWhoami` fails for an action whose route is not in the API spec.
+
 ## Configuration
 
 The CLI and daemon share the same environment-driven config:
@@ -323,6 +375,7 @@ The CLI and daemon share the same environment-driven config:
 | `AO_REQUEST_TIMEOUT`  | `60s`                | REST request timeout.                                                                          |
 | `AO_SHUTDOWN_TIMEOUT` | `10s`                | Graceful shutdown cap. Also scales how long a new daemon waits for the data dir (8x + 18s, plus the installer wait). |
 | `AO_INSTALLER_SHUTDOWN_TIMEOUT` | about `285s` | How long the daemon waits at shutdown for an agent CLI install or update it started to stop and clean up. Never less than `AO_SHUTDOWN_TIMEOUT`. A new daemon on the same data directory waits for this too. Tests set it low. |
+| `AO_TOKEN`            | unset                | Agent token the CLI presents. The caller is then held to that token's grant.                   |
 | `AO_KEEP_DAEMON`      | unset (off)          | Keep the desktop app's daemon running after the window closes; stop only via `ao stop`. (fork) |
 | `AO_DISABLE_GPU`      | unset (off)          | Skip Chromium hardware acceleration; escape hatch for broken Linux GPU drivers.                |
 

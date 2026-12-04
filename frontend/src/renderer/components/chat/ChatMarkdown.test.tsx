@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render as rtlRender, screen, waitFor, type RenderOptions } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,6 +10,16 @@ import { findBlocks, findRange, findTextOccurrences, renderedFindBlocks } from "
 import { setApiBaseUrl } from "../../lib/api-client";
 import { renderMermaidDiagram } from "../../lib/mermaid-diagram";
 import { useUiStore } from "../../stores/ui-store";
+import { TooltipProvider } from "../ui/tooltip";
+
+/** Code blocks carry icon buttons, whose tooltips need the app's provider. */
+function render(ui: ReactElement, options?: RenderOptions) {
+	const Outer = options?.wrapper;
+	return rtlRender(ui, {
+		...options,
+		wrapper: ({ children }) => <TooltipProvider>{Outer ? <Outer>{children}</Outer> : children}</TooltipProvider>,
+	});
+}
 import { ActivityTitle, ArtifactPathCode, ChatLinkProvider, ChatMarkdown } from "./ChatMarkdown";
 import { ChatEntrance, createChatEntranceGate, STREAM_OPEN_QUIET_MS } from "./chat-entrance";
 import { WorkerUpdateRows } from "./WorkerUpdates";
@@ -227,6 +237,25 @@ describe("ChatMarkdown", () => {
 
 		expect(onFileOpen).toHaveBeenCalledWith("backend/service.go", 42);
 		expect(screen.getByText("--resume").closest("button")).toBeNull();
+	});
+
+	it("keeps shell commands mentioning workspace files as plain wrapping inline code", () => {
+		const command = "vitest run src/renderer/components/chat/SessionChatSurface.test.tsx src/renderer/components/chat/ChatWorkspace.test.tsx";
+		renderWithLinkHandler(
+			`- \`${command}\``,
+			vi.fn(),
+			[
+				"frontend/src/renderer/components/chat/SessionChatSurface.test.tsx",
+				"frontend/src/renderer/components/chat/ChatWorkspace.test.tsx",
+			],
+			vi.fn(),
+		);
+
+		const code = screen.getByText(command);
+		expect(code.tagName).toBe("CODE");
+		expect(code.closest("button")).toBeNull();
+		expect(code).toHaveClass("text-markdown-code", "[overflow-wrap:anywhere]");
+		expect(document.querySelector("[data-file-icon]")).toBeNull();
 	});
 
 	it("shows an openable file with its Files-tree icon and leaves code names plain", () => {

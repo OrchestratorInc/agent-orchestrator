@@ -2,9 +2,14 @@ import type posthogModule from "posthog-js/dist/module.full.no-external";
 import { setAnalyticsOptedOut } from "./analytics-opt-out";
 import { aoBridge } from "./bridge";
 import {
+	ARTIFACT_LINK_ACCESSES,
 	ARTIFACT_LINK_COPY_SURFACES,
 	ARTIFACT_PUBLISH_BLOCKS,
 	ARTIFACT_PUBLISH_FAILURES,
+	ARTIFACT_RECENT_OPEN_FAILURES,
+	ARTIFACT_RECENT_OWNERS,
+	ARTIFACT_RECENT_REMOVE_ACTIONS,
+	ARTIFACT_RECENT_SOURCES,
 	ARTIFACT_SESSION_SCOPES,
 	ARTIFACT_SIGN_IN_PROMPT_REASONS,
 } from "./artifact-telemetry";
@@ -1099,6 +1104,27 @@ function sanitizeArtifactProperties(event: string, properties?: TelemetryPropert
 		case "ao.artifacts.link_copied":
 			candidates = { surface: oneOf(properties?.surface, ARTIFACT_LINK_COPY_SURFACES) };
 			break;
+		case "ao.artifacts.recent_recorded":
+			candidates = {
+				source: oneOf(properties?.source, ARTIFACT_RECENT_SOURCES),
+				access: oneOf(properties?.access, ARTIFACT_LINK_ACCESSES),
+				evicted: flag(properties?.evicted),
+			};
+			break;
+		case "ao.artifacts.recent_opened":
+			candidates = { owner: oneOf(properties?.owner, ARTIFACT_RECENT_OWNERS) };
+			break;
+		case "ao.artifacts.recent_open_failed":
+			candidates = { reason: oneOf(properties?.reason, ARTIFACT_RECENT_OPEN_FAILURES) };
+			break;
+		case "ao.artifacts.recent_removed": {
+			const count = properties?.count;
+			candidates = {
+				action: oneOf(properties?.action, ARTIFACT_RECENT_REMOVE_ACTIONS),
+				count: typeof count === "number" && Number.isInteger(count) && count >= 0 && count <= 100 ? count : undefined,
+			};
+			break;
+		}
 		// sign_in_clicked and unpublished carry no properties.
 	}
 	const safe: TelemetryProperties = {};
@@ -1229,6 +1255,10 @@ export async function sanitizeRendererProperties(
 		case "ao.artifacts.publish_blocked":
 		case "ao.artifacts.link_copied":
 		case "ao.artifacts.unpublished":
+		case "ao.artifacts.recent_recorded":
+		case "ao.artifacts.recent_opened":
+		case "ao.artifacts.recent_open_failed":
+		case "ao.artifacts.recent_removed":
 			Object.assign(safe, sanitizeArtifactProperties(event, properties));
 			break;
 		case "ao.session_imports.offer_shown":

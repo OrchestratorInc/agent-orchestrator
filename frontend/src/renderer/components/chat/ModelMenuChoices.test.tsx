@@ -323,4 +323,80 @@ describe("ModelMenuChoices", () => {
 		act(() => notify());
 		expect(root.style.getPropertyValue("--model-menu-held")).toBe("276px");
 	});
+
+	it("calls onBrowseStep on ArrowLeft and ArrowRight while browsing the list, and ignores them while searching", async () => {
+		const user = userEvent.setup();
+		const onBrowseStep = vi.fn(() => true);
+		render(
+			<ModelMenuChoices models={generateModels(5)} searchable onBrowseStep={onBrowseStep}>
+				{(matches) => matches.map((model) => (
+					<button key={model.id} type="button" role="menuitemradio">{model.label}</button>
+				))}
+			</ModelMenuChoices>,
+		);
+		const first = screen.getByRole("menuitemradio", { name: "Model 0" });
+		fireEvent.keyDown(first, { key: "ArrowRight" });
+		fireEvent.keyDown(first, { key: "ArrowLeft" });
+		expect(onBrowseStep).toHaveBeenNthCalledWith(1, 1);
+		expect(onBrowseStep).toHaveBeenNthCalledWith(2, -1);
+
+		// Modified arrow keys are ignored.
+		fireEvent.keyDown(first, { key: "ArrowRight", metaKey: true });
+		expect(onBrowseStep).toHaveBeenCalledTimes(2);
+
+		// While searching, ArrowLeft/ArrowRight do not trigger onBrowseStep.
+		await user.type(screen.getByRole("searchbox"), "Model 0");
+		fireEvent.keyDown(screen.getByRole("menuitemradio", { name: "Model 0" }), { key: "ArrowRight" });
+		expect(onBrowseStep).toHaveBeenCalledTimes(2);
+	});
+
+	it("restores focus to the list when an async catalog replaces the focused placeholder row", () => {
+		const placeholder = [{ id: "codex ", label: "Default" }];
+		const loaded = [{ id: "codex gpt-x", label: "GPT X" }, { id: "codex gpt-y", label: "GPT Y" }];
+		const renderList = (models: { id: string; label: string }[]) => (
+			<ModelMenuChoices models={models} browse={models} browseKey="codex" searchable onBrowseStep={() => true}>
+				{(matches) => matches.map((model) => (
+					<button key={model.id} type="button" role="menuitemradio" aria-checked={model.id === "codex gpt-x"}>
+						{model.label}
+					</button>
+				))}
+			</ModelMenuChoices>
+		);
+		const { rerender } = render(renderList(placeholder));
+		const defaultRow = screen.getByRole("menuitemradio", { name: "Default" });
+		act(() => defaultRow.focus());
+		expect(defaultRow).toHaveFocus();
+
+		// Replacing the placeholder with loaded models unmounts the focused row; focus moves to the checked model.
+		rerender(renderList(loaded));
+		expect(screen.getByRole("menuitemradio", { name: "GPT X" })).toHaveFocus();
+	});
+
+	it("falls back focus to the header when an async catalog replaces the focused row with only disabled models", () => {
+		const placeholder = [{ id: "agy ", label: "Default", disabled: false }];
+		const unavailableOnly = [{ id: "agy old", label: "Old Model", disabled: true }];
+		const renderList = (models: { id: string; label: string; disabled: boolean }[]) => (
+			<ModelMenuChoices
+				models={models}
+				browse={models}
+				browseKey="agy"
+				searchable
+				header={<button type="button" tabIndex={0}>AGY</button>}
+				onBrowseStep={() => true}
+			>
+				{(matches) => matches.map((model) => (
+					<button key={model.id} type="button" role="menuitemradio" data-disabled={model.disabled ? "" : undefined}>
+						{model.label}
+					</button>
+				))}
+			</ModelMenuChoices>
+		);
+		const { rerender } = render(renderList(placeholder));
+		const defaultRow = screen.getByRole("menuitemradio", { name: "Default" });
+		act(() => defaultRow.focus());
+		expect(defaultRow).toHaveFocus();
+
+		rerender(renderList(unavailableOnly));
+		expect(screen.getByRole("button", { name: "AGY" })).toHaveFocus();
+	});
 });

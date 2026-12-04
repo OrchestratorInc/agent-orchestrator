@@ -126,6 +126,10 @@ if (typeof window !== "undefined") {
 		});
 	};
 	installLocalStorage();
+	// Interface v2 is on by default in Developer mode. Tests that turn Developer
+	// mode on expect the current UI, so start with it off; a test that wants it
+	// sets `newDesktopUi: true` on the store.
+	localStorageStub.setItem("ao.newDesktopUi", "false");
 	// A test can spy on the getter and return a Storage that has no clear().
 	// The next file's beforeEach calls clear(). Put the stub back first.
 	beforeEach(() => {
@@ -147,7 +151,7 @@ if (typeof window !== "undefined") {
 			onState: () => () => undefined,
 		},
 		dictation: {
-			start: async () => undefined,
+			start: async () => true,
 			stop: async () => undefined,
 			cancel: async () => undefined,
 			onEvent: () => () => undefined,
@@ -480,6 +484,7 @@ if (typeof window !== "undefined") {
 		notifications: {
 			show: async () => undefined,
 			setBadge: async () => undefined,
+			keepAlertingInBackground: async () => undefined,
 			devBounce: async () => undefined,
 			onClick: () => () => undefined,
 			onPlaySound: () => () => undefined,
@@ -498,10 +503,10 @@ if (typeof window !== "undefined") {
 			markFirstRunProjectPromptSeen: async () => undefined,
 		},
 		cliLink: {
-			setEnabled: async () => undefined,
 			inspect: async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" }),
 			link: async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" }),
 			unlink: async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" }),
+			addToPath: async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" }),
 		},
 		cliShadow: {
 			inspect: async () => ({ kind: "unknown" as const }),
@@ -530,6 +535,7 @@ if (typeof window !== "undefined") {
 			install: async () => undefined,
 			isPostUpdateRelaunch: async () => false,
 			relaunch: async () => undefined,
+			shellShown: () => undefined,
 			onStatus: () => () => undefined,
 		onTelemetry: () => () => undefined,
 		},
@@ -550,6 +556,7 @@ if (typeof window !== "undefined") {
 			checkHostUpdate: async () => { throw new Error("no remote hosts in test bridge"); },
 			startHostUpdate: async () => { throw new Error("no remote hosts in test bridge"); },
 			computerName: async () => "Test computer",
+			setComputerUseTarget: async () => ({}),
 			previewUrl: async (_hostId: string, _sessionId: string, sourceUrl: string) => sourceUrl,
 			resolvePreviewUrl: async (_hostId: string, _sessionId: string, viewedUrl: string) => viewedUrl,
 		agentBrowserUrl: async () => "",

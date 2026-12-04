@@ -56,6 +56,29 @@ function fileBasename(path: string): string {
 	return slash >= 0 ? path.slice(slash + 1) : path;
 }
 
+function isValidPathPrefix(normalized: string, prefix: string): boolean {
+	// Reject shell commands such as `vitest run src/a.tsx src/b.tsx`,
+	// `vitest run ./src/a.ts`, `cat /repo/src/a.ts`, or space-separated
+	// absolute paths while still allowing absolute paths whose parent
+	// directories contain spaces.
+	if (isAbsoluteFileReference(normalized)) {
+		return !/\s(?:\/|\.{1,2}(?:\/|$)|~\/|[A-Za-z]:\/)/.test(prefix);
+	}
+	return !/\s/.test(prefix);
+}
+
+function matchesPathSuffix(normalized: string, candidate: string): boolean {
+	if (candidate.endsWith(`/${normalized}`)) return true;
+	if (!normalized.endsWith(`/${candidate}`)) return false;
+	const prefix = normalized.slice(0, normalized.length - candidate.length);
+	return isValidPathPrefix(normalized, prefix);
+}
+
+function allowsBasenameFallback(normalized: string): boolean {
+	const slash = normalized.lastIndexOf("/");
+	return slash < 0 || isValidPathPrefix(normalized, normalized.slice(0, slash + 1));
+}
+
 /** Resolve a file reference only when it identifies a known workspace file. */
 export function findWorkspaceFilePath(
 	rawPath: string,
@@ -68,11 +91,10 @@ export function findWorkspaceFilePath(
 	const exact = paths.find((path) => normalizeWorkspacePath(path) === normalized);
 	if (exact) return exact;
 
-	const suffixes = paths.filter((path) => {
-		const candidate = normalizeWorkspacePath(path);
-		return normalized.endsWith(`/${candidate}`) || candidate.endsWith(`/${normalized}`);
-	});
+	const suffixes = paths.filter((path) => matchesPathSuffix(normalized, normalizeWorkspacePath(path)));
 	if (suffixes.length === 1) return suffixes[0];
+
+	if (!allowsBasenameFallback(normalized)) return undefined;
 
 	const base = fileBasename(normalized);
 	const byBase = paths.filter((path) => fileBasename(normalizeWorkspacePath(path)) === base);
@@ -108,10 +130,9 @@ export function createWorkspaceFileLookup(paths: readonly string[]): (reference:
 		// Every suffix match shares the final path segment. Keep duplicates in
 		// the bucket: they must remain ambiguous, just as in the linear lookup.
 		const candidates = index.byBasename.get(fileBasename(normalized)) ?? [];
-		const suffixes = candidates.filter(({ normalized: candidate }) =>
-			normalized.endsWith(`/${candidate}`) || candidate.endsWith(`/${normalized}`),
-		);
+		const suffixes = candidates.filter(({ normalized: candidate }) => matchesPathSuffix(normalized, candidate));
 		if (suffixes.length === 1) return suffixes[0]?.path;
+		if (!allowsBasenameFallback(normalized)) return undefined;
 		return candidates.length === 1 ? candidates[0]?.path : undefined;
 	};
 	return (reference) => {

@@ -11,7 +11,7 @@ vi.mock("motion/react", async (importOriginal) => {
 		AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
 	};
 });
-import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, createEvent, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useSyncExternalStore } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -44,6 +44,7 @@ import { useRemoteWorkspaces } from "../hooks/useWorkspaceQuery";
 import { clearOptimisticSessionKill, trackOptimisticSessionKill } from "../hooks/optimistic-session-kills";
 import { useRemoteUnpinStore } from "../stores/remote-unpin-store";
 import { sessionUiKey } from "../lib/hosts";
+import { resetPRTabs, usePRTabs } from "../lib/pr-tabs";
 
 type DragOverTestEvent = {
 	active: {
@@ -573,6 +574,7 @@ beforeEach(() => {
 	useUiStore.setState({
 		developerMode: false,
 		newDesktopUi: false,
+		prView: false,
 		isCommandPaletteOpen: false,
 		newTaskRequest: null,
 		settingsModal: null,
@@ -580,6 +582,7 @@ beforeEach(() => {
 		restartingProjectIds: new Set(),
 		updateInstallPromptOpen: false,
 	});
+	resetPRTabs();
 	getMock.mockReset();
 	getMock.mockResolvedValue({
 		data: {
@@ -1728,7 +1731,7 @@ describe("Sidebar", () => {
 		expect(screen.getByLabelText("Archive session")).toHaveProperty("tabIndex", 0);
 	});
 
-	it("fades the message age out in favor of the overlaid hover actions", () => {
+	it("fades the message age out and narrows the title for the hover actions", () => {
 		const lastUserMessageAt = "2026-06-29T23:55:00Z";
 		renderSidebar({
 			workspaces: [{ ...workspace, sessions: [{ ...session, lastUserMessageAt }] }],
@@ -1755,9 +1758,7 @@ describe("Sidebar", () => {
 			"right-1",
 			"gap-0.5",
 			"opacity-0",
-			"scale-[0.8]",
 			"focus-visible-in-session-row:pointer-events-auto",
-			"focus-visible-in-session-row:scale-100",
 			"focus-visible-in-session-row:opacity-100",
 		);
 		// Hover shows them at once, with no transition.
@@ -3685,8 +3686,8 @@ describe("Sidebar", () => {
 		resetSessionPreviewWarmth();
 		expect(screen.queryByTestId("board-session-card")).not.toBeInTheDocument();
 		await user.hover(screen.getByLabelText("Open preview task"));
-		// The preview opens on hover, with no wait.
-		const card = screen.getByTestId("board-session-card");
+		// The preview opens after the brief hover-intent delay.
+		const card = await screen.findByTestId("board-session-card");
 		expect(card).toHaveTextContent("preview task");
 		expect(within(card).getByTestId("session-status")).toHaveTextContent("Blocked");
 		// Static: attention styling without the pulse, and no card-level click target.
@@ -3760,6 +3761,48 @@ describe("Sidebar", () => {
 		await waitFor(() => expect(screen.queryByTestId("board-session-card")).not.toBeInTheDocument());
 	});
 
+	it("opens a PR from the preview card in the session's PR view, not the browser", async () => {
+		const user = userEvent.setup();
+		useUiStore.setState({ developerMode: true, prView: true });
+		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+		renderSidebar({
+			workspaces: [
+				{ ...workspace, sessions: [{ ...session, id: "proj-1-pr", title: "pr task", status: "working", prs: [sidebarPR()] }] },
+			],
+		});
+
+		resetSessionPreviewWarmth();
+		await user.hover(screen.getByLabelText("Open pr task"));
+		const card = await screen.findByTestId("board-session-card");
+		const tabs = renderHook(() => usePRTabs("proj-1-pr"));
+		await user.click(within(card).getByRole("link", { name: /PR #7/ }));
+
+		expect(tabs.result.current).toMatchObject({ active: sidebarPR().url, open: [sidebarPR().url] });
+		expect(navigateMock).toHaveBeenCalledWith(expect.objectContaining({ params: expect.objectContaining({ sessionId: "proj-1-pr" }) }));
+		expect(openExternal).not.toHaveBeenCalled();
+		await waitFor(() => expect(screen.queryByTestId("board-session-card")).not.toBeInTheDocument());
+	});
+
+	it("still opens a PR from the preview card in the browser on a modified click", async () => {
+		const user = userEvent.setup();
+		useUiStore.setState({ developerMode: true, prView: true });
+		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+		renderSidebar({
+			workspaces: [
+				{ ...workspace, sessions: [{ ...session, id: "proj-1-pr", title: "pr task", status: "working", prs: [sidebarPR()] }] },
+			],
+		});
+
+		resetSessionPreviewWarmth();
+		await user.hover(screen.getByLabelText("Open pr task"));
+		const card = await screen.findByTestId("board-session-card");
+		const tabs = renderHook(() => usePRTabs("proj-1-pr"));
+		fireEvent.click(within(card).getByRole("link", { name: /PR #7/ }), { metaKey: true });
+
+		await waitFor(() => expect(openExternal).toHaveBeenCalledWith(sidebarPR().url));
+		expect(tabs.result.current.open).toEqual([]);
+	});
+
 	it("shows only the last row's preview after a quick sweep across cold rows", async () => {
 		const user = userEvent.setup();
 		renderSidebar({
@@ -3807,7 +3850,7 @@ describe("Sidebar", () => {
 
 		await new Promise((resolve) => setTimeout(resolve, 400));
 		await user.hover(row);
-		const card = screen.getByTestId("board-session-card");
+		const card = await screen.findByTestId("board-session-card");
 		expect(card.closest('[data-slot="hover-card-content"]')?.className).not.toMatch(/animate-in/);
 	});
 
@@ -3824,7 +3867,7 @@ describe("Sidebar", () => {
 		const dialog = await screen.findByRole("dialog", { name: "Are you sure you want to archive this session?" });
 		await waitFor(() => expect(screen.queryByTestId("board-session-card")).not.toBeInTheDocument());
 
-		await user.click(within(dialog).getByRole("button", { name: "No" }));
+		await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
 		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 		await waitFor(() => expect(within(row).getByLabelText("Archive session")).toHaveFocus());
 		await new Promise((resolve) => setTimeout(resolve, 300));
@@ -3858,7 +3901,7 @@ describe("Sidebar", () => {
 		await new Promise((resolve) => setTimeout(resolve, 300));
 		expect(screen.queryByTestId("board-session-card")).not.toBeInTheDocument();
 
-		await user.click(within(dialog).getByRole("button", { name: "No" }));
+		await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
 		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 		await new Promise((resolve) => setTimeout(resolve, 300));
 		expect(screen.queryByTestId("board-session-card")).not.toBeInTheDocument();
@@ -4124,7 +4167,7 @@ describe("Sidebar", () => {
 			name: "Are you sure you want to archive this session?",
 		});
 		expect(dialog).toHaveTextContent("You can always restore it from the Archive section later.");
-		fireEvent.click(within(dialog).getByRole("button", { name: "No" }));
+		fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
 		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 		expect(postMock).not.toHaveBeenCalled();
 

@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -643,6 +645,8 @@ func (c *conversation) handleNotification(method string, params json.RawMessage)
 		_, err = c.HandleExtensionMethod(context.Background(), method, params)
 	case claudeSDKMessageMethod:
 		err = c.handleClaudeSDKMessage(params)
+	case openCodeChildUpdateMethod:
+		err = c.handleOpenCodeChildUpdate(params)
 	default:
 		return false
 	}
@@ -650,6 +654,52 @@ func (c *conversation) handleNotification(method string, params json.RawMessage)
 		c.log.Error("failed to handle ACP notification", "method", method, "err", err)
 	}
 	return true
+}
+
+const claudeAdapterToolServer = "claude_agent_acp"
+
+type claudeToolServer struct {
+	Name   string `json:"name"`
+	Status string `json:"status"`
+}
+
+func (c *conversation) reportClaudeToolServers(reported []claudeToolServer) {
+	now := make(map[string]string, len(reported))
+	order := make([]string, 0, len(reported))
+	for _, server := range reported {
+		if server.Name == "" || server.Name == claudeAdapterToolServer {
+			continue
+		}
+		status := server.Status
+		switch status {
+		case "connected":
+			status = "ready"
+		case "pending":
+			status = "starting"
+		}
+		if _, twice := now[server.Name]; !twice {
+			order = append(order, server.Name)
+		}
+		now[server.Name] = status
+	}
+	c.mu.Lock()
+	before := c.reportedServers
+	c.reportedServers = now
+	c.mu.Unlock()
+	var changed []ports.ChatMCPServer
+	for _, name := range order {
+		if before[name] != now[name] {
+			changed = append(changed, ports.ChatMCPServer{Name: name, Status: now[name]})
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(before)) {
+		if _, still := now[name]; !still && before[name] != "disabled" {
+			changed = append(changed, ports.ChatMCPServer{Name: name, Status: "disabled"})
+		}
+	}
+	if len(changed) > 0 {
+		c.emit(ports.ChatEvent{Kind: ports.ChatEventMCPServers, MCPServers: changed})
+	}
 }
 
 // claudeSDKMessageMethod carries the raw Claude Agent SDK messages a session
@@ -663,26 +713,17 @@ func (c *conversation) handleClaudeSDKMessage(params json.RawMessage) error {
 	var payload struct {
 		SessionID string `json:"sessionId"`
 		Message   struct {
-			Type    string `json:"type"`
-			Subtype string `json:"subtype"`
-			State   string `json:"state"`
+			Type       string             `json:"type"`
+			Subtype    string             `json:"subtype"`
+			State      string             `json:"state"`
+			MCPServers []claudeToolServer `json:"mcp_servers"`
 		} `json:"message"`
 		Meta map[string]any `json:"_meta"`
 	}
 	if err := json.Unmarshal(params, &payload); err != nil {
 		return err
 	}
-	if payload.Message.Type != "system" || payload.Message.Subtype != "session_state_changed" {
-		return nil
-	}
-	var status domain.ThreadStatus
-	switch payload.Message.State {
-	case "running":
-		status = domain.ThreadStatusActive
-	case "idle":
-		status = domain.ThreadStatusIdle
-	default:
-		// requires_action: the approval or input request already reports it.
+	if payload.Message.Type != "system" || (payload.Message.Subtype != "session_state_changed" && payload.Message.Subtype != "init") {
 		return nil
 	}
 	c.mu.Lock()
@@ -696,6 +737,20 @@ func (c *conversation) handleClaudeSDKMessage(params json.RawMessage) error {
 	loadingHistory := c.history != nil
 	c.historyMu.Unlock()
 	if loadingHistory {
+		return nil
+	}
+	if payload.Message.Subtype == "init" {
+		c.reportClaudeToolServers(payload.Message.MCPServers)
+		return nil
+	}
+	var status domain.ThreadStatus
+	switch payload.Message.State {
+	case "running":
+		status = domain.ThreadStatusActive
+	case "idle":
+		status = domain.ThreadStatusIdle
+	default:
+		// requires_action: the approval or input request already reports it.
 		return nil
 	}
 	c.mu.Lock()
@@ -762,14 +817,7 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 		defer c.armProviderCycle(cycle, update)
 	}
 	sourceID := stableACPEventID(params.Meta)
-	sourceIndex := 0
-	emit := func(event ports.ChatEvent) {
-		if sourceID != "" {
-			event.ProviderEventID = fmt.Sprintf("%s:%d", sourceID, sourceIndex)
-			sourceIndex++
-		}
-		c.emit(event)
-	}
+	emit := c.sourceEmitter(sourceID)
 
 	providerOutputResumed := update.AgentMessageChunk != nil ||
 		update.AgentThoughtChunk != nil ||
@@ -854,19 +902,14 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 		if parentToolUseID(update.ToolCall.Meta) == "" {
 			c.sealUnnamed(cycle, turnID, true, true, emit)
 		}
-		tool := &toolState{
-			id: string(update.ToolCall.ToolCallId), title: update.ToolCall.Title,
-			kind: update.ToolCall.Kind, status: update.ToolCall.Status,
-			locations: update.ToolCall.Locations, content: update.ToolCall.Content,
-			rawInput: update.ToolCall.RawInput, rawOutput: update.ToolCall.RawOutput,
-			meta: cloneMeta(update.ToolCall.Meta),
-		}
+		tool := newToolState(update.ToolCall)
 		c.mu.Lock()
 		c.tools[tool.id] = tool
 		c.mu.Unlock()
 		c.observeBackgroundTool(tool)
 		emit(c.toolEvent(turnID, tool, toolTerminal(tool.status)))
 		c.emitDiffs(turnID, tool.id, tool.content, emit)
+		c.observeSubagentLaunch(turnID, tool, emit)
 	case update.ToolCallUpdate != nil:
 		c.mu.Lock()
 		_, knownTool := c.tools[string(update.ToolCallUpdate.ToolCallId)]
@@ -882,6 +925,7 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 		c.observeBackgroundTool(tool)
 		emit(c.toolEvent(turnID, tool, toolTerminal(tool.status)))
 		c.emitDiffs(turnID, tool.id, tool.content, emit)
+		c.observeSubagentLaunch(turnID, tool, emit)
 	case update.Plan != nil:
 		plan := normalizePlan(update.Plan.Entries)
 		plan.SpansTurns = c.plansSpanTurns
@@ -936,6 +980,20 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 		c.trackClaudeRateLimit(update.UsageUpdate.Meta, time.Now())
 	}
 	return nil
+}
+
+// sourceEmitter emits the events one provider notification produces. A
+// notification the persistent host journaled carries a stable id, and each of
+// its events is numbered under it so a replay of the same frame is recognised.
+func (c *conversation) sourceEmitter(sourceID string) func(ports.ChatEvent) {
+	sourceIndex := 0
+	return func(event ports.ChatEvent) {
+		if sourceID != "" {
+			event.ProviderEventID = fmt.Sprintf("%s:%d", sourceID, sourceIndex)
+			sourceIndex++
+		}
+		c.emit(event)
+	}
 }
 
 func stableACPEventID(meta map[string]any) string {
@@ -1130,14 +1188,30 @@ func segmentedMessageID(id *string, prefix, turnID string, segment int) string {
 	return prefix + "-" + turnID
 }
 
+func newToolState(call *acpsdk.SessionUpdateToolCall) *toolState {
+	return &toolState{
+		id: string(call.ToolCallId), title: call.Title,
+		kind: call.Kind, status: call.Status,
+		locations: call.Locations, content: call.Content,
+		rawInput: call.RawInput, rawOutput: call.RawOutput,
+		meta: cloneMeta(call.Meta),
+	}
+}
+
 func (c *conversation) mergeToolUpdate(update *acpsdk.SessionToolCallUpdate) *toolState {
-	id := string(update.ToolCallId)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	tool := c.tools[id]
+	return mergeToolState(c.tools, update)
+}
+
+// mergeToolState applies one update to the tool it names in tools and returns a
+// snapshot. The caller holds c.mu.
+func mergeToolState(tools map[string]*toolState, update *acpsdk.SessionToolCallUpdate) *toolState {
+	id := string(update.ToolCallId)
+	tool := tools[id]
 	if tool == nil {
 		tool = &toolState{id: id}
-		c.tools[id] = tool
+		tools[id] = tool
 	}
 	if update.Title != nil {
 		tool.title = *update.Title
@@ -1251,6 +1325,10 @@ func (c *conversation) toolEvent(turnID string, tool *toolState, completed bool)
 			detailMap["providerTitle"] = title
 		}
 	}
+	if tool.parentID != "" {
+		detailMap["parentProviderItemId"] = c.providerItemID(tool.parentID)
+	}
+	openCodeLaunchDetail(c.harness, tool, detailMap)
 	if terminal := nestedMap(tool.meta, "terminal_info"); terminal != nil {
 		copyDetail(detailMap, terminal, "terminal_id", "terminalId")
 	}
