@@ -1,4 +1,6 @@
+import { useLocalSearchParams } from "expo-router";
 import { useMemo } from "react";
+import { useCloudSessionOrg } from "./cloud/sessionOrg";
 import {
 	cancelSessionReview,
 	getAgentModels,
@@ -216,9 +218,11 @@ export function cloudReviewBackend(client: CloudClient, orgId: string): ReviewBa
  */
 export function useReviewBackend(): { backend: ReviewBackend | null; signedOut: boolean } {
 	const { config, currentHostId } = useApp();
-	const { client, org, status } = useCloud();
+	const { client, status } = useCloud();
 	const cloud = isCloudHost(currentHostId);
-	const orgId = org?.id;
+	// The session's own organization: one shared from another lives there.
+	const { sessionId } = useLocalSearchParams<{ sessionId?: string }>();
+	const orgId = useCloudSessionOrg(typeof sessionId === "string" ? sessionId : undefined).orgId;
 	// Apart, so a machine's backend never changes with the Cloud account's state.
 	const daemon = useMemo(() => !cloud && config ? daemonReviewBackend(config) : null, [cloud, config]);
 	const remote = useMemo(() => cloud && orgId ? cloudReviewBackend(client, orgId) : null, [client, cloud, orgId]);

@@ -39,9 +39,12 @@ import type {
 	CloudWorkspaceTree,
 	CreateCloudSessionInput,
 	CreateCloudStandaloneAgentInput,
+	CloudSharedProject,
+	CloudSharedSessionParticipants,
 } from "./types";
 
-type Query = Record<string, string | number | boolean | undefined>;
+/** A list value repeats its key once per item (`sessionId=a&sessionId=b`). */
+type Query = Record<string, string | number | boolean | readonly string[] | undefined>;
 
 type SendOptions = {
 	query?: Query;
@@ -98,7 +101,10 @@ function seg(value: string): string {
 
 function buildUrl(baseUrl: string, path: string, query?: Query): string {
 	let url = `${baseUrl}${CLOUD_API_PREFIX}${path}`;
-	const params = Object.entries(query ?? {}).filter((entry): entry is [string, string | number | boolean] => entry[1] !== undefined && entry[1] !== "");
+	const params = Object.entries(query ?? {}).flatMap(([key, value]): Array<[string, string | number | boolean]> =>
+		value === undefined || value === "" ? []
+			: Array.isArray(value) ? value.map((item): [string, string] => [key, item])
+				: [[key, value as string | number | boolean]]);
 	if (params.length) url += `?${params.map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`).join("&")}`;
 	return url;
 }
@@ -273,6 +279,21 @@ export function createCloudClient(options: CloudClientOptions) {
 			json<CloudPage<CloudSession>>("GET", `${org(orgId)}/sessions`, { query: { projectId: list.projectId, cursor: list.cursor, limit: list.limit ?? 100 }, signal: list.signal }),
 		getSession: (orgId: string, sessionId: string, signal?: AbortSignal) =>
 			json<{ session: CloudSession }>("GET", session(orgId, sessionId), { signal }),
+
+		// ---- Shared with the caller
+		/** Every project or session people in other organizations shared with the caller, by link, directly, or through a team. */
+		listSharedProjects: (signal?: AbortSignal) =>
+			json<{ shared: CloudSharedProject[] }>("GET", "/shared/projects", { signal }),
+		/** The sessions of a project shared with the caller that their grants reach. */
+		listSharedProjectSessions: (orgId: string, projectId: string, signal?: AbortSignal) =>
+			json<{ sessions: CloudSession[] }>("GET", `${org(orgId)}/shared/projects/${seg(projectId)}/sessions`, { signal }),
+		/**
+		 * The people in each of these shared sessions, each with the role the
+		 * control plane enforces for them; a session nobody shared is left out.
+		 * At most MAX_PARTICIPANT_SESSIONS ids per call.
+		 */
+		listSessionParticipants: (orgId: string, sessionIds: readonly string[], signal?: AbortSignal) =>
+			json<{ sessions: CloudSharedSessionParticipants[] }>("GET", `${org(orgId)}/session-participants`, { query: { sessionId: sessionIds }, signal }),
 		createSession: (orgId: string, input: CreateCloudSessionInput, idempotencyKey = options.newKey()) =>
 			json<{ session: CloudSession }>("POST", `${org(orgId)}/sessions`, { body: input, idempotencyKey }),
 		/** One worker with no repository and no orchestrator; its own project comes back with it. */
