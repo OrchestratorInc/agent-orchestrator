@@ -46,7 +46,7 @@ func TestChangesRequestedPushReviewAndRestart(t *testing.T) {
 	active.Activity.State = domain.ActivityActive
 	st.sessions[id] = active
 	working, err := (&Service{store: st, clock: func() time.Time { return statusNow }}).Get(context.Background(), id)
-	if err != nil || working.KanbanColumn != "validating" || string(working.DisplayStatus) != "Addressing comments" {
+	if err != nil || working.KanbanColumn != "building" || string(working.DisplayStatus) != "Addressing comments" {
 		t.Fatalf("active worker with requested changes = column %q, display %q, err %v", working.KanbanColumn, working.DisplayStatus, err)
 	}
 	st.sessions[id] = rec
