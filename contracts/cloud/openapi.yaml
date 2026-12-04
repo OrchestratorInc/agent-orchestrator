@@ -34,6 +34,7 @@ tags:
   - name: Push Devices
   - name: Billing
   - name: Automations
+  - name: Compute
 paths:
   /api/cloud/v1/me:
     get:
@@ -2144,6 +2145,14 @@ paths:
                 properties:
                   session:
                     $ref: "#/components/schemas/Session"
+        "402":
+          description: >-
+            CREDITS_REQUIRED. The session would run on the organization's own
+            compute and its usage credits cannot cover it.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/wake:
@@ -5392,6 +5401,245 @@ paths:
                       $ref: "#/components/schemas/CoderTemplateParameter"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/compute/providers:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+    get:
+      operationId: listComputeProviders
+      tags: [Compute]
+      description: >-
+        The compute providers the organization may connect its own account
+        of (bring-your-own compute), with what each can do and the fields its
+        connection takes. Offered only when /me offering.features lists
+        byo_compute; the list is offering.computeProviders. Any member may
+        read it. 404 BYO_COMPUTE_DISABLED when the deployment or the
+        organization does not offer bring-your-own compute.
+      responses:
+        "200":
+          description: The providers, in the order a client offers them.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ComputeProviderList"
+        "404":
+          $ref: "#/components/responses/ByoComputeDisabled"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/compute/connections:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+    get:
+      operationId: listComputeConnections
+      tags: [Compute]
+      description: >-
+        The organization's own compute accounts (any member), newest first,
+        each with its validation and prepare state and how many of its
+        sessions are active. A connection's secrets are never returned. A
+        Coder connection is not listed here; it keeps its own route
+        (coder-config). 404 BYO_COMPUTE_DISABLED as for listComputeProviders.
+      responses:
+        "200":
+          description: The connections.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ComputeConnectionList"
+        "404":
+          $ref: "#/components/responses/ByoComputeDisabled"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createComputeConnection
+      tags: [Compute]
+      description: >-
+        Connect a compute account (organization owners and admins; 403
+        ORG_ADMIN_REQUIRED otherwise). config holds the provider's non-secret
+        fields and secrets its secret fields, by field key, as
+        listComputeProviders lists them. Secrets are encrypted at rest and
+        never returned or logged; only the control plane calls the provider
+        with them, and they never enter a sandbox. The connection starts
+        unvalidated with nothing prepared: validate it, then prepare the
+        account when its provider needs preparing (prepareRequired). 422
+        validation_error for an unknown provider, a missing required field or
+        a field the provider does not take; 404 BYO_COMPUTE_DISABLED as for
+        listComputeProviders, or for a provider the organization is not
+        offered.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateComputeConnectionInput"
+      responses:
+        "201":
+          description: The connection, without its secrets.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ComputeConnection"
+        "403":
+          description: ORG_ADMIN_REQUIRED. Only organization owners and admins connect compute.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          $ref: "#/components/responses/ByoComputeDisabled"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/compute/connections/{connectionId}:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ComputeConnectionId"
+    patch:
+      operationId: updateComputeConnection
+      tags: [Compute]
+      description: >-
+        Rename a connection, change its non-secret config, or rotate its
+        secrets (organization owners and admins). config and secrets merge by
+        field key: a key left out keeps its stored value. A change to config
+        or secrets returns the connection to unvalidated (and a config change
+        that moves it to another account or region to prepare state none),
+        so it is validated again before new sessions run on it. Sessions
+        already running keep running.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateComputeConnectionInput"
+      responses:
+        "200":
+          description: The connection, without its secrets.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ComputeConnection"
+        "403":
+          description: ORG_ADMIN_REQUIRED.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: BYO_COMPUTE_DISABLED, or not_found for a connection the organization does not have.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteComputeConnection
+      tags: [Compute]
+      description: >-
+        Remove a connection and its stored secrets (organization owners and
+        admins). Refused with 409 connection_in_use while sessions not yet
+        ended still run on it; force=true removes it once they have ended
+        (their sandboxes are deleted in the customer's account). Projects
+        whose default was this connection go back to AO Cloud.
+      parameters:
+        - name: force
+          in: query
+          required: false
+          description: Remove it even though ended sessions still reference it.
+          schema:
+            type: boolean
+      responses:
+        "204":
+          description: The connection was removed.
+        "403":
+          description: ORG_ADMIN_REQUIRED.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: connection_in_use. Sessions still run on the connection; end them first.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/compute/connections/{connectionId}/validate:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ComputeConnectionId"
+    post:
+      operationId: validateComputeConnection
+      tags: [Compute]
+      description: >-
+        Check the connection with one cheap read-only call to the provider
+        (organization owners and admins). The answer is the connection with
+        its new validation state: valid, or invalid with the provider's
+        errorCode (unauthorized, forbidden, not_found, quota_exceeded,
+        rate_limited, region_unavailable, unreachable, or another code a
+        client shows as its message). A provider that cannot be reached is a
+        200 with state invalid, not a 5xx.
+      responses:
+        "200":
+          description: The connection with its validation result.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ComputeConnection"
+        "403":
+          description: ORG_ADMIN_REQUIRED.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/compute/connections/{connectionId}/prepare:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ComputeConnectionId"
+    post:
+      operationId: prepareComputeConnection
+      tags: [Compute]
+      description: >-
+        Start preparing the account (organization owners and admins): AO
+        builds its base image, template or snapshot in the customer's
+        account, so sessions start from it. It runs in the background; the
+        answer is the connection with prepare state running, and the
+        connection list shows its progress until it is ready or failed.
+        Preparing again replaces the earlier build. 409
+        COMPUTE_CONNECTION_INVALID unless the connection validated; a
+        provider that needs no preparation (prepareRequired false) answers
+        with state ready at once.
+      responses:
+        "202":
+          description: Preparing started; the connection with prepare state running.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ComputeConnection"
+        "200":
+          description: The provider needs no preparation; the connection with prepare state ready.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ComputeConnection"
+        "403":
+          description: ORG_ADMIN_REQUIRED.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: COMPUTE_CONNECTION_INVALID. Validate the connection first.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/worker/bootstrap:
     post:
       operationId: bootstrapWorker
@@ -6924,6 +7172,14 @@ components:
         `worker:transport` for workspace and terminal transport, and
         `worker:notification` for durable agent notification intake.
   parameters:
+    ComputeConnectionId:
+      name: connectionId
+      in: path
+      required: true
+      description: The compute connection's ID.
+      schema:
+        type: string
+        format: uuid
     ArtifactShareLinkId:
       name: linkId
       in: path
@@ -7194,6 +7450,15 @@ components:
             $ref: "#/components/schemas/ErrorEnvelope"
     BadRequest:
       description: The JSON body, path value, query value, or required header is invalid.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+    ByoComputeDisabled:
+      description: >-
+        BYO_COMPUTE_DISABLED. Bring-your-own compute is off for the
+        deployment or not offered to the organization (offering.features
+        lacks byo_compute).
       content:
         application/json:
           schema:
@@ -8362,7 +8627,14 @@ components:
             Without mentions, those operations answer 501 not_implemented and
             a message's or steer's mentions are ignored (it goes to the agent
             as plain text and notifies nobody); a client shows none of the
-            feature. Empty when none apply.
+            feature. byo_compute when the organization may run sessions on
+            its own compute accounts (the Compute operations, a session's
+            computeConnectionId and a project's defaultComputeConnectionId):
+            the deployment has bring-your-own compute on, the organization
+            holds the byo-compute capability (or byo-compute:<type> for one
+            provider) and usage credits are on for it. Without byo_compute
+            the Compute operations answer 404 BYO_COMPUTE_DISABLED and a
+            client shows none of it. Empty when none apply.
           items:
             type: string
         maxAttachmentBytes:
@@ -8394,6 +8666,294 @@ components:
             (AO_CLOUD_CODER_WORKER_WORKING_FOLDER). When false, a project's
             working folder applies only with the workspace user. Absent from
             older control planes; clients treat absent as false.
+        computeProviders:
+          type: array
+          description: >-
+            The compute provider types the organization may connect its own
+            account of (listComputeProviders), sent with byo_compute in
+            features and omitted without it. Clients must tolerate types
+            added later.
+          items:
+            type: string
+    ComputeProviderList:
+      type: object
+      additionalProperties: false
+      required: [providers]
+      properties:
+        providers:
+          type: array
+          items:
+            $ref: "#/components/schemas/ComputeProvider"
+    ComputeProvider:
+      type: object
+      additionalProperties: false
+      description: >-
+        A compute provider an organization may connect its own account of.
+        type is a stable key: freestyle (Freestyle, the customer's own
+        account), daytona, e2b or boat (boat.dev). Clients must tolerate types
+        added later and show them by label.
+      required: [type, label, capabilities, fields]
+      properties:
+        type:
+          type: string
+          pattern: "^[a-z][a-z0-9-]{0,31}$"
+        label:
+          type: string
+          description: The provider's display name, e.g. "Daytona".
+        capabilities:
+          $ref: "#/components/schemas/ComputeProviderCapabilities"
+        fields:
+          type: array
+          description: >-
+            What a connection of this provider takes, in the order a form
+            shows them. A secret field goes in a create's or update's
+            secrets, every other kind in its config.
+          items:
+            $ref: "#/components/schemas/ComputeProviderField"
+    ComputeProviderCapabilities:
+      type: object
+      additionalProperties: false
+      required: [pause, snapshot, maxLifetimeMinutes, regions, sizes, gpu]
+      properties:
+        pause:
+          type: boolean
+          description: The provider pauses a sandbox natively, keeping memory and disk.
+        snapshot:
+          type: boolean
+          description: The provider snapshots a sandbox and restores it.
+        maxLifetimeMinutes:
+          type: [integer, "null"]
+          minimum: 1
+          description: >-
+            The longest a sandbox may run before the provider stops it; AO
+            pauses or snapshots it before then. Null when there is no limit.
+        regions:
+          type: array
+          description: Region keys a connection may pick; empty when the provider has one region or none to pick.
+          items:
+            type: string
+        sizes:
+          type: array
+          items:
+            $ref: "#/components/schemas/ComputeProviderSize"
+        gpu:
+          type: boolean
+          description: The provider offers GPU sandboxes.
+        prepareRequired:
+          type: boolean
+          description: >-
+            Sessions need the account prepared first (prepareComputeConnection
+            builds AO's base image, template or snapshot in it). Absent means
+            true.
+    ComputeProviderSize:
+      type: object
+      additionalProperties: false
+      required: [key, label, vcpus, memoryGiB]
+      properties:
+        key:
+          type: string
+        label:
+          type: string
+        vcpus:
+          type: number
+          minimum: 0
+        memoryGiB:
+          type: number
+          minimum: 0
+    ComputeProviderField:
+      type: object
+      additionalProperties: false
+      required: [key, label, kind, required]
+      properties:
+        key:
+          type: string
+          pattern: "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+        label:
+          type: string
+        kind:
+          type: string
+          enum: [secret, string, url, select, text]
+          description: >-
+            secret is write-only (an API key or token): sent in secrets,
+            never returned, shown masked. text is multi-line (a CA
+            certificate). select takes one of options.
+        required:
+          type: boolean
+        options:
+          type: array
+          description: The choices of a select field.
+          items:
+            $ref: "#/components/schemas/ComputeProviderFieldOption"
+        help:
+          type: string
+          description: One short line on where to find the value.
+        placeholder:
+          type: string
+          description: An example value, never a default.
+    ComputeProviderFieldOption:
+      type: object
+      additionalProperties: false
+      required: [value, label]
+      properties:
+        value:
+          type: string
+        label:
+          type: string
+    ComputeConnectionList:
+      type: object
+      additionalProperties: false
+      required: [connections]
+      properties:
+        connections:
+          type: array
+          items:
+            $ref: "#/components/schemas/ComputeConnection"
+    ComputeConnection:
+      type: object
+      additionalProperties: false
+      description: >-
+        One of the organization's own compute accounts. Sessions may run on
+        it once validation is valid and, for a provider that needs it
+        (prepareRequired), prepare is ready; otherwise a create that picks it
+        is refused with COMPUTE_CONNECTION_INVALID or COMPUTE_NOT_PREPARED.
+      required: [id, provider, label, config, createdAt, validation, prepare, sessionsActive]
+      properties:
+        id:
+          type: string
+          format: uuid
+        provider:
+          type: string
+          description: The provider's type (ComputeProvider.type).
+        label:
+          type: string
+          minLength: 1
+          maxLength: 80
+        config:
+          type: object
+          description: The connection's non-secret field values, by field key.
+          additionalProperties:
+            type: string
+        createdAt:
+          type: string
+          format: date-time
+        validation:
+          $ref: "#/components/schemas/ComputeConnectionValidation"
+        prepare:
+          $ref: "#/components/schemas/ComputeConnectionPrepare"
+        sessionsActive:
+          type: integer
+          minimum: 0
+          description: Sessions on the connection that have not ended (running or paused).
+    ComputeConnectionValidation:
+      type: object
+      additionalProperties: false
+      required: [state, checkedAt]
+      properties:
+        state:
+          type: string
+          enum: [unvalidated, valid, invalid]
+        checkedAt:
+          type: [string, "null"]
+          format: date-time
+          description: When the provider was last checked; null while unvalidated.
+        errorCode:
+          type: string
+          description: >-
+            Why the provider refused: unauthorized, forbidden, not_found,
+            quota_exceeded, rate_limited, region_unavailable, unreachable, or
+            a code added later. Present only while invalid.
+        message:
+          type: string
+          description: The provider's answer, redacted, for display as-is.
+    ComputeConnectionPrepare:
+      type: object
+      additionalProperties: false
+      required: [state, updatedAt]
+      properties:
+        state:
+          type: string
+          enum: [none, running, ready, failed]
+        updatedAt:
+          type: [string, "null"]
+          format: date-time
+          description: When the state last changed; null while none.
+        percent:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: How far a running prepare is, when the provider reports it.
+        errorCode:
+          type: string
+          description: Why preparing failed (a provider error code as in validation, or build_failed). Present only while failed.
+        message:
+          type: string
+          description: The failure, redacted, for display as-is.
+    CreateComputeConnectionInput:
+      type: object
+      additionalProperties: false
+      required: [provider, label, config, secrets]
+      properties:
+        provider:
+          type: string
+        label:
+          type: string
+          minLength: 1
+          maxLength: 80
+        config:
+          type: object
+          additionalProperties:
+            type: string
+        secrets:
+          type: object
+          description: The provider's secret fields, by field key. Write-only.
+          additionalProperties:
+            type: string
+            minLength: 1
+    UpdateComputeConnectionInput:
+      type: object
+      additionalProperties: false
+      properties:
+        label:
+          type: string
+          minLength: 1
+          maxLength: 80
+        config:
+          type: object
+          description: Non-secret fields to change, by field key; others keep their value.
+          additionalProperties:
+            type: string
+        secrets:
+          type: object
+          description: Secret fields to rotate, by field key; others keep their stored value. Write-only.
+          additionalProperties:
+            type: string
+            minLength: 1
+    SessionCompute:
+      type: object
+      additionalProperties: false
+      description: >-
+        Where the session runs: ao_cloud is AO's own compute; byo is one of
+        the organization's own compute accounts (connectionId). provider is
+        the sandbox provider's type either way.
+      required: [kind, provider]
+      properties:
+        kind:
+          type: string
+          enum: [ao_cloud, byo]
+        provider:
+          type: string
+        connectionId:
+          type: string
+          format: uuid
+          description: The organization's compute connection; present only for byo.
+    SessionFailureOwner:
+      type: string
+      enum: [provider, worker, control_plane]
+      description: >-
+        Whose failure it was: provider is the compute provider (on byo
+        compute, the customer's own account, which providerErrorCode then
+        names), worker is AO's worker in the sandbox, control_plane is AO
+        Cloud itself. Clients must tolerate values added later.
     SandboxProviders:
       type: object
       additionalProperties: false
@@ -8622,6 +9182,8 @@ components:
           description: '"standalone" for a project created without a repository; "scratch" for one whose repository AO created.'
         layout:
           $ref: "#/components/schemas/ProjectLayout"
+        defaultComputeConnectionId:
+          $ref: "#/components/schemas/ProjectDefaultComputeConnectionId"
     ProjectLayout:
       type: string
       enum: [workspace]
@@ -9066,6 +9628,22 @@ components:
           $ref: "#/components/schemas/ProjectAgentsCanUseSudo"
         trackerIntake:
           $ref: "#/components/schemas/ProjectTrackerIntake"
+        defaultComputeConnectionId:
+          $ref: "#/components/schemas/ProjectDefaultComputeConnectionId"
+    ProjectDefaultComputeConnectionId:
+      oneOf:
+        - type: string
+          format: uuid
+        - type: "null"
+      description: >-
+        The compute connection the project's new sessions run on when the
+        client picks none: the desktop offers it first in its compute picker
+        and sends it as the create's computeConnectionId, and an orchestrator
+        is created on it. Null or absent is AO Cloud. Written only when
+        offering.features lists byo_compute (422 validation_error
+        otherwise); a write that names a connection the organization does
+        not have is 422 validation_error. Removing the connection sets it
+        back to null.
     ProjectOrchestratorSandboxProvider:
       type: string
       enum: [freestyle, coder]
@@ -12567,6 +13145,8 @@ components:
             a bring-your-own Coder connection, from the session's creation
             (the workspace may not exist yet); never set for AO's managed
             Coder or other providers.
+        compute:
+          $ref: "#/components/schemas/SessionCompute"
         activeTurn:
           $ref: "#/components/schemas/Turn"
         isTerminated:
@@ -13990,6 +14570,16 @@ components:
             each of the session's repositories' state: branch, an operation
             left in progress, lock files, commits not on origin, uncommitted
             changes), agent_start_failed and conversation_restore_failed.
+        failureOwner:
+          $ref: "#/components/schemas/SessionFailureOwner"
+        providerErrorCode:
+          type: string
+          description: >-
+            The compute provider's own reason, with failureOwner provider:
+            unauthorized, forbidden, not_found, quota_exceeded, rate_limited,
+            region_unavailable, unreachable, lifetime_exceeded, or a code
+            added later. Recorded on every start, wake and resume failure on
+            byo compute.
     CreateSessionInput:
       type: object
       additionalProperties: false
@@ -14055,6 +14645,21 @@ components:
         sandboxProviderConnectionId:
           type: string
           format: uuid
+        computeConnectionId:
+          type: string
+          format: uuid
+          description: >-
+            One of the organization's own compute connections to run the
+            session on (bring-your-own compute); absent runs it on AO Cloud.
+            Send it only when /me offering.features lists byo_compute. A
+            worker an orchestrator spawns runs where its orchestrator runs
+            unless it names its own. Refused with 404 BYO_COMPUTE_DISABLED
+            without the feature, 409 COMPUTE_CONNECTION_INVALID for a
+            connection that has not validated, 409 COMPUTE_NOT_PREPARED for
+            one whose provider needs preparing and is not prepared, and 402
+            CREDITS_REQUIRED when the organization's usage credits cannot
+            cover it. A failure the provider reports later is the session's
+            startupError with failureOwner provider.
         requestedOutput:
           $ref: "#/components/schemas/RequestedOutput"
         interfaceMode:
@@ -14156,6 +14761,21 @@ components:
         sandboxProviderConnectionId:
           type: string
           format: uuid
+        computeConnectionId:
+          type: string
+          format: uuid
+          description: >-
+            One of the organization's own compute connections to run the
+            session on (bring-your-own compute); absent runs it on AO Cloud.
+            Send it only when /me offering.features lists byo_compute. A
+            worker an orchestrator spawns runs where its orchestrator runs
+            unless it names its own. Refused with 404 BYO_COMPUTE_DISABLED
+            without the feature, 409 COMPUTE_CONNECTION_INVALID for a
+            connection that has not validated, 409 COMPUTE_NOT_PREPARED for
+            one whose provider needs preparing and is not prepared, and 402
+            CREDITS_REQUIRED when the organization's usage credits cannot
+            cover it. A failure the provider reports later is the session's
+            startupError with failureOwner provider.
         requestedOutput:
           $ref: "#/components/schemas/RequestedOutput"
         interfaceMode:
