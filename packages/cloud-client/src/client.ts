@@ -1212,6 +1212,18 @@ export class CloudClient {
     return response.connections;
   }
 
+  /** One of the organization's compute connections, without its secrets. */
+  getComputeConnection(
+    orgId: string,
+    connectionId: string,
+    options: RequestOptions = {},
+  ): Promise<ComputeConnection> {
+    return this.request(
+      this.orgPath(orgId, `/compute/connections/${encodeURIComponent(connectionId)}`),
+      options,
+    );
+  }
+
   /** Connects a compute account. The secrets are sent once and never returned. */
   createComputeConnection(
     orgId: string,

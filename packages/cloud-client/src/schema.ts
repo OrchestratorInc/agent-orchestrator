@@ -2850,10 +2850,10 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** @description The organization's own compute accounts (any member), newest first, each with its validation and prepare state and how many of its sessions are active. A connection's secrets are never returned. A Coder connection is not listed here; it keeps its own route (coder-config). 404 BYO_COMPUTE_DISABLED as for listComputeProviders. */
+        /** @description The organization's own compute accounts (any member), newest first, each with its validation and prepare state and how many of its sessions are active. A connection's secrets are never returned. The organization's own Coder connection is listed with readOnly true; it keeps its own route (coder-config). 404 BYO_COMPUTE_DISABLED as for listComputeProviders. */
         get: operations["listComputeConnections"];
         put?: never;
-        /** @description Connect a compute account (organization owners and admins; 403 ORG_ADMIN_REQUIRED otherwise). config holds the provider's non-secret fields and secrets its secret fields, by field key, as listComputeProviders lists them. Secrets are encrypted at rest and never returned or logged; only the control plane calls the provider with them, and they never enter a sandbox. The connection starts unvalidated with nothing prepared: validate it, then prepare the account when its provider needs preparing (prepareRequired). 422 validation_error for an unknown provider, a missing required field or a field the provider does not take; 404 BYO_COMPUTE_DISABLED as for listComputeProviders, or for a provider the organization is not offered. */
+        /** @description Connect a compute account (organization owners and admins; 403 ORG_ADMIN_REQUIRED otherwise). config holds the provider's non-secret fields and secrets its secret fields, by field key, as listComputeProviders lists them. Secrets are encrypted at rest and never returned or logged; only the control plane calls the provider with them, and they never enter a sandbox. The connection starts unvalidated with nothing prepared: validate it, then prepare the account when its provider needs preparing (requiresPrepare). 422 validation_error for an unknown provider, a missing required field or a field the provider does not take; 404 BYO_COMPUTE_DISABLED as for listComputeProviders, or for a provider the organization is not offered. */
         post: operations["createComputeConnection"];
         delete?: never;
         options?: never;
@@ -2872,10 +2872,11 @@ export interface paths {
             };
             cookie?: never;
         };
-        get?: never;
+        /** @description One of the organization's compute connections, without its secrets (any member). */
+        get: operations["getComputeConnection"];
         put?: never;
         post?: never;
-        /** @description Remove a connection and its stored secrets (organization owners and admins). Refused with 409 connection_in_use while sessions not yet ended still run on it; force=true removes it once they have ended (their sandboxes are deleted in the customer's account). Projects whose default was this connection go back to AO Cloud. */
+        /** @description Remove a connection and its stored secrets (organization owners and admins). Refused with 409 COMPUTE_CONNECTION_IN_USE while a session that has not ended runs on it, and without force also while an ended session's sandbox is not deleted yet; force=true removes it then, leaving such sandboxes in the customer's account. Projects whose default was this connection go back to AO Cloud. */
         delete: operations["deleteComputeConnection"];
         options?: never;
         head?: never;
@@ -2896,7 +2897,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Check the connection with one cheap read-only call to the provider (organization owners and admins). The answer is the connection with its new validation state: valid, or invalid with the provider's errorCode (unauthorized, forbidden, not_found, quota_exceeded, rate_limited, region_unavailable, unreachable, or another code a client shows as its message). A provider that cannot be reached is a 200 with state invalid, not a 5xx. */
+        /** @description Check the connection with one cheap read-only call to the provider (organization owners and admins). The answer is the connection with its new validation state: valid, or invalid with the provider's errorCode (invalid_credentials, permission_denied, invalid_config, not_found, quota_exceeded, rate_limited, region_unavailable, unreachable, or a code added later). A provider that cannot be reached is a 200 with state invalid, not a 5xx. */
         post: operations["validateComputeConnection"];
         delete?: never;
         options?: never;
@@ -2917,7 +2918,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Start preparing the account (organization owners and admins): AO builds its base image, template or snapshot in the customer's account, so sessions start from it. It runs in the background; the answer is the connection with prepare state running, and the connection list shows its progress until it is ready or failed. Preparing again replaces the earlier build. 409 COMPUTE_CONNECTION_INVALID unless the connection validated; a provider that needs no preparation (prepareRequired false) answers with state ready at once. */
+        /** @description Start preparing the account (organization owners and admins): AO builds its base image, template or snapshot in the customer's account, so sessions start from it. It runs in the background; the answer is the connection with prepare state running, and the connection list shows its progress until it is ready or failed. Preparing again replaces the earlier build. 409 COMPUTE_CONNECTION_INVALID unless the connection validated; a provider that needs no preparation (requiresPrepare false) answers with state ready at once. */
         post: operations["prepareComputeConnection"];
         delete?: never;
         options?: never;
@@ -4378,7 +4379,7 @@ export interface components {
             /** @description The provider offers GPU sandboxes. */
             gpu: boolean;
             /** @description Sessions need the account prepared first (prepareComputeConnection builds AO's base image, template or snapshot in it). Absent means true. */
-            prepareRequired?: boolean;
+            requiresPrepare?: boolean;
         };
         ComputeProviderSize: {
             key: string;
@@ -4409,7 +4410,7 @@ export interface components {
         ComputeConnectionList: {
             connections: components["schemas"]["ComputeConnection"][];
         };
-        /** @description One of the organization's own compute accounts. Sessions may run on it once validation is valid and, for a provider that needs it (prepareRequired), prepare is ready; otherwise a create that picks it is refused with COMPUTE_CONNECTION_INVALID or COMPUTE_NOT_PREPARED. */
+        /** @description One of the organization's own compute accounts. Sessions may run on it once validation is valid and, for a provider that needs it (requiresPrepare), prepare is ready; otherwise a create that picks it is refused with COMPUTE_CONNECTION_INVALID or COMPUTE_NOT_PREPARED. */
         ComputeConnection: {
             /** Format: uuid */
             id: string;
@@ -4426,6 +4427,10 @@ export interface components {
             prepare: components["schemas"]["ComputeConnectionPrepare"];
             /** @description Sessions on the connection that have not ended (running or paused). */
             sessionsActive: number;
+            /** @description Sessions may start on it now (valid, and prepared when its provider needs it). */
+            usable?: boolean;
+            /** @description The organization's own Coder connection, listed here and managed in its own settings (coder-config); it takes none of the Compute changes. Absent for every other connection. */
+            readOnly?: boolean;
         };
         ComputeConnectionValidation: {
             /** @enum {string} */
@@ -4435,7 +4440,7 @@ export interface components {
              * @description When the provider was last checked; null while unvalidated.
              */
             checkedAt: string | null;
-            /** @description Why the provider refused: unauthorized, forbidden, not_found, quota_exceeded, rate_limited, region_unavailable, unreachable, or a code added later. Present only while invalid. */
+            /** @description Why the provider refused: invalid_credentials, permission_denied, invalid_config, not_found, quota_exceeded, rate_limited, region_unavailable, unreachable, or a code added later. Present only while invalid. */
             errorCode?: string;
             /** @description The provider's answer, redacted, for display as-is. */
             message?: string;
@@ -4448,9 +4453,11 @@ export interface components {
              * @description When the state last changed; null while none.
              */
             updatedAt: string | null;
+            /** @description Sessions on the connection need it ready (the provider's requiresPrepare). */
+            required?: boolean;
             /** @description How far a running prepare is, when the provider reports it. */
             percent?: number;
-            /** @description Why preparing failed (a provider error code as in validation, or build_failed). Present only while failed. */
+            /** @description Why preparing failed (a provider error code as in validation, build_failed, or interrupted when its control plane stopped). Present only while failed. */
             errorCode?: string;
             /** @description The failure, redacted, for display as-is. */
             message?: string;
@@ -7138,10 +7145,7 @@ export interface components {
             deniedCommands: string[];
             /** Format: uuid */
             sandboxProviderConnectionId?: string;
-            /**
-             * Format: uuid
-             * @description One of the organization's own compute connections to run the session on (bring-your-own compute); absent runs it on AO Cloud. Send it only when /me offering.features lists byo_compute. A worker an orchestrator spawns runs where its orchestrator runs unless it names its own. Refused with 404 BYO_COMPUTE_DISABLED without the feature, 409 COMPUTE_CONNECTION_INVALID for a connection that has not validated, 409 COMPUTE_NOT_PREPARED for one whose provider needs preparing and is not prepared, and 402 CREDITS_REQUIRED when the organization's usage credits cannot cover it. A failure the provider reports later is the session's startupError with failureOwner provider.
-             */
+            /** @description One of the organization's own compute connections to run the session on (bring-your-own compute), or an empty string for AO Cloud. Absent, a worker of a project with an active orchestrator runs on the orchestrator's compute, any other session on the project's config.defaultComputeConnectionId while bring-your-own compute is on, else AO Cloud. Send it only when /me offering.features lists byo_compute. A child an orchestrator spawns runs on its orchestrator's compute unless the spawn names another. Refused with 404 BYO_COMPUTE_DISABLED without the feature, 409 COMPUTE_CONNECTION_INVALID for a connection that has not validated, 409 COMPUTE_NOT_PREPARED for one whose provider needs preparing and is not prepared, and 402 CREDITS_REQUIRED when the organization's usage credits cannot cover it. A failure the provider reports later is the session's startupError with failureOwner provider. */
             computeConnectionId?: string;
             requestedOutput?: components["schemas"]["RequestedOutput"];
             /** @description Interface the session starts in. Optional; omitted resolves it from defaultInterfaceMode, else starts in the terminal (tui). chat needs a harness listed in the current account's chatHarnesses, else the request is refused with SESSION_MODE_UNSUPPORTED. A session that starts in chat queues its prompt as its first turn and launches its terminal without it. */
@@ -7181,10 +7185,7 @@ export interface components {
             deniedCommands: string[];
             /** Format: uuid */
             sandboxProviderConnectionId?: string;
-            /**
-             * Format: uuid
-             * @description One of the organization's own compute connections to run the session on (bring-your-own compute); absent runs it on AO Cloud. Send it only when /me offering.features lists byo_compute. A worker an orchestrator spawns runs where its orchestrator runs unless it names its own. Refused with 404 BYO_COMPUTE_DISABLED without the feature, 409 COMPUTE_CONNECTION_INVALID for a connection that has not validated, 409 COMPUTE_NOT_PREPARED for one whose provider needs preparing and is not prepared, and 402 CREDITS_REQUIRED when the organization's usage credits cannot cover it. A failure the provider reports later is the session's startupError with failureOwner provider.
-             */
+            /** @description One of the organization's own compute connections to run the session on (bring-your-own compute), or an empty string for AO Cloud. Absent, a worker of a project with an active orchestrator runs on the orchestrator's compute, any other session on the project's config.defaultComputeConnectionId while bring-your-own compute is on, else AO Cloud. Send it only when /me offering.features lists byo_compute. A child an orchestrator spawns runs on its orchestrator's compute unless the spawn names another. Refused with 404 BYO_COMPUTE_DISABLED without the feature, 409 COMPUTE_CONNECTION_INVALID for a connection that has not validated, 409 COMPUTE_NOT_PREPARED for one whose provider needs preparing and is not prepared, and 402 CREDITS_REQUIRED when the organization's usage credits cannot cover it. A failure the provider reports later is the session's startupError with failureOwner provider. */
             computeConnectionId?: string;
             requestedOutput?: components["schemas"]["RequestedOutput"];
             /** @description Interface the session starts in. Optional; omitted resolves it from defaultInterfaceMode, else starts in the terminal (tui). chat needs a harness listed in the current account's chatHarnesses, else the request is refused with SESSION_MODE_UNSUPPORTED. A session that starts in chat queues its prompt as its first turn and launches its terminal without it. */
@@ -13983,6 +13984,40 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getComputeConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The compute connection's ID. */
+                connectionId: components["parameters"]["ComputeConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The connection. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputeConnection"];
+                };
+            };
+            /** @description BYO_COMPUTE_DISABLED, or not_found for a connection the organization does not have. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     deleteComputeConnection: {
         parameters: {
             query?: {
@@ -14015,7 +14050,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description connection_in_use. Sessions still run on the connection; end them first. */
+            /** @description COMPUTE_CONNECTION_IN_USE. Sessions still run on the connection; end them first. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -14149,7 +14184,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description COMPUTE_CONNECTION_INVALID. Validate the connection first. */
+            /** @description COMPUTE_CONNECTION_INVALID (validate the connection first) or COMPUTE_PREPARE_RUNNING (one prepare runs at a time). */
             409: {
                 headers: {
                     [name: string]: unknown;

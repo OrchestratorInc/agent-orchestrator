@@ -5434,9 +5434,10 @@ paths:
       description: >-
         The organization's own compute accounts (any member), newest first,
         each with its validation and prepare state and how many of its
-        sessions are active. A connection's secrets are never returned. A
-        Coder connection is not listed here; it keeps its own route
-        (coder-config). 404 BYO_COMPUTE_DISABLED as for listComputeProviders.
+        sessions are active. A connection's secrets are never returned. The
+        organization's own Coder connection is listed with readOnly true; it
+        keeps its own route (coder-config). 404 BYO_COMPUTE_DISABLED as for
+        listComputeProviders.
       responses:
         "200":
           description: The connections.
@@ -5459,7 +5460,7 @@ paths:
         never returned or logged; only the control plane calls the provider
         with them, and they never enter a sandbox. The connection starts
         unvalidated with nothing prepared: validate it, then prepare the
-        account when its provider needs preparing (prepareRequired). 422
+        account when its provider needs preparing (requiresPrepare). 422
         validation_error for an unknown provider, a missing required field or
         a field the provider does not take; 404 BYO_COMPUTE_DISABLED as for
         listComputeProviders, or for a provider the organization is not
@@ -5493,6 +5494,25 @@ paths:
     parameters:
       - $ref: "#/components/parameters/OrgId"
       - $ref: "#/components/parameters/ComputeConnectionId"
+    get:
+      operationId: getComputeConnection
+      tags: [Compute]
+      description: One of the organization's compute connections, without its secrets (any member).
+      responses:
+        "200":
+          description: The connection.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ComputeConnection"
+        "404":
+          description: BYO_COMPUTE_DISABLED, or not_found for a connection the organization does not have.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
     patch:
       operationId: updateComputeConnection
       tags: [Compute]
@@ -5538,10 +5558,11 @@ paths:
       tags: [Compute]
       description: >-
         Remove a connection and its stored secrets (organization owners and
-        admins). Refused with 409 connection_in_use while sessions not yet
-        ended still run on it; force=true removes it once they have ended
-        (their sandboxes are deleted in the customer's account). Projects
-        whose default was this connection go back to AO Cloud.
+        admins). Refused with 409 COMPUTE_CONNECTION_IN_USE while a session
+        that has not ended runs on it, and without force also while an ended
+        session's sandbox is not deleted yet; force=true removes it then,
+        leaving such sandboxes in the customer's account. Projects whose
+        default was this connection go back to AO Cloud.
       parameters:
         - name: force
           in: query
@@ -5559,7 +5580,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "409":
-          description: connection_in_use. Sessions still run on the connection; end them first.
+          description: COMPUTE_CONNECTION_IN_USE. Sessions still run on the connection; end them first.
           content:
             application/json:
               schema:
@@ -5577,10 +5598,10 @@ paths:
         Check the connection with one cheap read-only call to the provider
         (organization owners and admins). The answer is the connection with
         its new validation state: valid, or invalid with the provider's
-        errorCode (unauthorized, forbidden, not_found, quota_exceeded,
-        rate_limited, region_unavailable, unreachable, or another code a
-        client shows as its message). A provider that cannot be reached is a
-        200 with state invalid, not a 5xx.
+        errorCode (invalid_credentials, permission_denied, invalid_config,
+        not_found, quota_exceeded, rate_limited, region_unavailable,
+        unreachable, or a code added later). A provider that cannot be reached
+        is a 200 with state invalid, not a 5xx.
       responses:
         "200":
           description: The connection with its validation result.
@@ -5611,7 +5632,7 @@ paths:
         connection list shows its progress until it is ready or failed.
         Preparing again replaces the earlier build. 409
         COMPUTE_CONNECTION_INVALID unless the connection validated; a
-        provider that needs no preparation (prepareRequired false) answers
+        provider that needs no preparation (requiresPrepare false) answers
         with state ready at once.
       responses:
         "202":
@@ -5633,7 +5654,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
         "409":
-          description: COMPUTE_CONNECTION_INVALID. Validate the connection first.
+          description: >-
+            COMPUTE_CONNECTION_INVALID (validate the connection first) or
+            COMPUTE_PREPARE_RUNNING (one prepare runs at a time).
           content:
             application/json:
               schema:
@@ -8739,7 +8762,7 @@ components:
         gpu:
           type: boolean
           description: The provider offers GPU sandboxes.
-        prepareRequired:
+        requiresPrepare:
           type: boolean
           description: >-
             Sessions need the account prepared first (prepareComputeConnection
@@ -8814,7 +8837,7 @@ components:
       description: >-
         One of the organization's own compute accounts. Sessions may run on
         it once validation is valid and, for a provider that needs it
-        (prepareRequired), prepare is ready; otherwise a create that picks it
+        (requiresPrepare), prepare is ready; otherwise a create that picks it
         is refused with COMPUTE_CONNECTION_INVALID or COMPUTE_NOT_PREPARED.
       required: [id, provider, label, config, createdAt, validation, prepare, sessionsActive]
       properties:
@@ -8844,6 +8867,15 @@ components:
           type: integer
           minimum: 0
           description: Sessions on the connection that have not ended (running or paused).
+        usable:
+          type: boolean
+          description: Sessions may start on it now (valid, and prepared when its provider needs it).
+        readOnly:
+          type: boolean
+          description: >-
+            The organization's own Coder connection, listed here and managed in
+            its own settings (coder-config); it takes none of the Compute
+            changes. Absent for every other connection.
     ComputeConnectionValidation:
       type: object
       additionalProperties: false
@@ -8859,9 +8891,10 @@ components:
         errorCode:
           type: string
           description: >-
-            Why the provider refused: unauthorized, forbidden, not_found,
-            quota_exceeded, rate_limited, region_unavailable, unreachable, or
-            a code added later. Present only while invalid.
+            Why the provider refused: invalid_credentials, permission_denied,
+            invalid_config, not_found, quota_exceeded, rate_limited,
+            region_unavailable, unreachable, or a code added later. Present
+            only while invalid.
         message:
           type: string
           description: The provider's answer, redacted, for display as-is.
@@ -8877,6 +8910,9 @@ components:
           type: [string, "null"]
           format: date-time
           description: When the state last changed; null while none.
+        required:
+          type: boolean
+          description: Sessions on the connection need it ready (the provider's requiresPrepare).
         percent:
           type: integer
           minimum: 0
@@ -8884,7 +8920,7 @@ components:
           description: How far a running prepare is, when the provider reports it.
         errorCode:
           type: string
-          description: Why preparing failed (a provider error code as in validation, or build_failed). Present only while failed.
+          description: Why preparing failed (a provider error code as in validation, build_failed, or interrupted when its control plane stopped). Present only while failed.
         message:
           type: string
           description: The failure, redacted, for display as-is.
@@ -14647,13 +14683,17 @@ components:
           format: uuid
         computeConnectionId:
           type: string
-          format: uuid
+          pattern: "^(|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
           description: >-
             One of the organization's own compute connections to run the
-            session on (bring-your-own compute); absent runs it on AO Cloud.
-            Send it only when /me offering.features lists byo_compute. A
-            worker an orchestrator spawns runs where its orchestrator runs
-            unless it names its own. Refused with 404 BYO_COMPUTE_DISABLED
+            session on (bring-your-own compute), or an empty string for AO
+            Cloud. Absent, a worker of a project with an active orchestrator
+            runs on the orchestrator's compute, any other session on the
+            project's config.defaultComputeConnectionId while bring-your-own
+            compute is on, else AO Cloud. Send it only when /me
+            offering.features lists byo_compute. A child an orchestrator
+            spawns runs on its orchestrator's compute unless the spawn names
+            another. Refused with 404 BYO_COMPUTE_DISABLED
             without the feature, 409 COMPUTE_CONNECTION_INVALID for a
             connection that has not validated, 409 COMPUTE_NOT_PREPARED for
             one whose provider needs preparing and is not prepared, and 402
@@ -14763,13 +14803,17 @@ components:
           format: uuid
         computeConnectionId:
           type: string
-          format: uuid
+          pattern: "^(|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
           description: >-
             One of the organization's own compute connections to run the
-            session on (bring-your-own compute); absent runs it on AO Cloud.
-            Send it only when /me offering.features lists byo_compute. A
-            worker an orchestrator spawns runs where its orchestrator runs
-            unless it names its own. Refused with 404 BYO_COMPUTE_DISABLED
+            session on (bring-your-own compute), or an empty string for AO
+            Cloud. Absent, a worker of a project with an active orchestrator
+            runs on the orchestrator's compute, any other session on the
+            project's config.defaultComputeConnectionId while bring-your-own
+            compute is on, else AO Cloud. Send it only when /me
+            offering.features lists byo_compute. A child an orchestrator
+            spawns runs on its orchestrator's compute unless the spawn names
+            another. Refused with 404 BYO_COMPUTE_DISABLED
             without the feature, 409 COMPUTE_CONNECTION_INVALID for a
             connection that has not validated, 409 COMPUTE_NOT_PREPARED for
             one whose provider needs preparing and is not prepared, and 402

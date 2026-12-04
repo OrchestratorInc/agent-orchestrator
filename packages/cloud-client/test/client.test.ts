@@ -607,6 +607,7 @@ describe("CloudClient", () => {
       .mockResolvedValueOnce(jsonResponse({ connections: [connection] }))
       .mockResolvedValueOnce(jsonResponse(connection, 201))
       .mockResolvedValueOnce(jsonResponse(connection))
+      .mockResolvedValueOnce(jsonResponse(connection))
       .mockResolvedValueOnce(jsonResponse({ ...connection, validation: { state: "valid", checkedAt: "2026-12-04T00:01:00Z" } }))
       .mockResolvedValueOnce(jsonResponse({ ...connection, prepare: { state: "running", updatedAt: "2026-12-04T00:02:00Z" } }, 202))
       .mockResolvedValueOnce(new Response(null, { status: 204 }));
@@ -622,6 +623,7 @@ describe("CloudClient", () => {
     await expect(client.createComputeConnection("tenant", {
       provider: "daytona", label: "Team Daytona", config: { region: "us" }, secrets: { apiKey: "key-value" },
     })).resolves.toEqual(connection);
+    await expect(client.getComputeConnection("tenant", id)).resolves.toEqual(connection);
     await client.updateComputeConnection("tenant", id, { secrets: { apiKey: "rotated" } });
     await expect(client.validateComputeConnection("tenant", id)).resolves.toMatchObject({ validation: { state: "valid" } });
     await expect(client.prepareComputeConnection("tenant", id)).resolves.toMatchObject({ prepare: { state: "running" } });
@@ -633,6 +635,7 @@ describe("CloudClient", () => {
       `GET ${base}/providers`,
       `GET ${base}/connections`,
       `POST ${base}/connections`,
+      `GET ${base}/connections/${id}`,
       `PATCH ${base}/connections/${id}`,
       `POST ${base}/connections/${id}/validate`,
       `POST ${base}/connections/${id}/prepare`,
@@ -640,7 +643,7 @@ describe("CloudClient", () => {
     ]);
     // Requests that carry secrets are never cached.
     expect(calls[2]?.[1]).toMatchObject({ cache: "no-store" });
-    expect(calls[3]?.[1]).toMatchObject({ cache: "no-store", body: JSON.stringify({ secrets: { apiKey: "rotated" } }) });
+    expect(calls[4]?.[1]).toMatchObject({ cache: "no-store", body: JSON.stringify({ secrets: { apiKey: "rotated" } }) });
     expect(calls[0]?.[1].cache).toBeUndefined();
   });
 
