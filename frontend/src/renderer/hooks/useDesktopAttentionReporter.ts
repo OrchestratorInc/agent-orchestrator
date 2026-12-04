@@ -5,15 +5,12 @@ import { startAttentionReporter, type AttentionTarget } from "../lib/desktop-att
 import { baseUrlForHost, clientForHost, connectedHosts, subscribeConnectedHosts } from "../lib/host-clients";
 import type { HostId } from "../lib/hosts";
 
-// One per app load: a reload starts a new lease, and the old one ends when the
-// page goes away (or runs out).
-const clientId = crypto.randomUUID();
 const path = "/api/v1/attention/{clientId}" as const;
-const params = { path: { clientId } };
 
 type AttentionClient = Pick<typeof apiClient, "PUT" | "DELETE">;
 
-function targetFor(key: string, client: () => AttentionClient): AttentionTarget {
+function targetFor(clientId: string, key: string, client: () => AttentionClient): AttentionTarget {
+	const params = { path: { clientId } };
 	return {
 		key,
 		report: async (body) => (await client().PUT(path, { params, body })).response.status,
@@ -21,10 +18,10 @@ function targetFor(key: string, client: () => AttentionClient): AttentionTarget 
 	};
 }
 
-function attentionTargets(): AttentionTarget[] {
-	const targets = [targetFor("local", () => apiClient)];
+function attentionTargets(clientId: string): AttentionTarget[] {
+	const targets = [targetFor(clientId, "local", () => apiClient)];
 	for (const hostId of connectedHosts()) {
-		targets.push(targetFor(`${hostId}|${baseUrlForHost(hostId) ?? ""}`, () => clientForHost(hostId as HostId)));
+		targets.push(targetFor(clientId, `${hostId}|${baseUrlForHost(hostId) ?? ""}`, () => clientForHost(hostId as HostId)));
 	}
 	return targets;
 }
@@ -35,10 +32,13 @@ function attentionTargets(): AttentionTarget[] {
  */
 export function useDesktopAttentionReporter(): void {
 	useEffect(() => {
+		// Each reporter holds its own lease, so a stopped one's DELETE can never
+		// end the lease of the one that replaced it (a remount, a reload).
+		const clientId = crypto.randomUUID();
 		const stop = startAttentionReporter({
 			getAttended: () => aoBridge.attention.get(),
 			onAttendedChange: (listener) => aoBridge.attention.onChange(listener),
-			targets: attentionTargets,
+			targets: () => attentionTargets(clientId),
 			onTargetsChange: subscribeConnectedHosts,
 		});
 		window.addEventListener("pagehide", stop);

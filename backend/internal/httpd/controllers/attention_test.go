@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/attention"
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
@@ -114,9 +115,11 @@ func TestAttentionRefusesPhonesAndAgents(t *testing.T) {
 
 func TestReportAttentionRejectsBadInput(t *testing.T) {
 	cases := map[string]struct{ path, body string }{
-		"bad json":     {"/attention/desk-1", `{`},
-		"negative ttl": {"/attention/desk-1", `{"attended":true,"ttlSeconds":-1}`},
-		"long id":      {"/attention/" + strings.Repeat("x", 129), `{"attended":true}`},
+		"bad json":      {"/attention/desk-1", `{`},
+		"negative ttl":  {"/attention/desk-1", `{"attended":true,"ttlSeconds":-1}`},
+		"long id":       {"/attention/" + strings.Repeat("x", 129), `{"attended":true}`},
+		"no attended":   {"/attention/desk-1", `{}`},
+		"null attended": {"/attention/desk-1", `{"attended":null}`},
 	}
 	for name, tc := range cases {
 		tracker := &fakeAttention{}
@@ -131,5 +134,14 @@ func TestAttentionWithoutTrackerIsNotImplemented(t *testing.T) {
 	rec := serveAttention(t, nil, requestscope.Credential{}, http.MethodPut, "/attention/desk-1", `{"attended":true}`, nil)
 	if rec.Code != http.StatusNotImplemented {
 		t.Fatalf("status = %d, want 501", rec.Code)
+	}
+}
+
+// A huge ttlSeconds must not overflow into a short lease past the cap.
+func TestReportAttentionClampsTTLBeforeConverting(t *testing.T) {
+	tracker := &fakeAttention{}
+	rec := serveAttention(t, tracker, requestscope.Credential{}, http.MethodPut, "/attention/desk-1", `{"attended":true,"ttlSeconds":18446744074}`, nil)
+	if rec.Code != http.StatusNoContent || len(tracker.reports) != 1 || tracker.reports[0].ttl != attention.MaxTTL {
+		t.Fatalf("status = %d, reports = %+v, want ttl %v", rec.Code, tracker.reports, attention.MaxTTL)
 	}
 }

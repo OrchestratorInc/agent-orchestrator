@@ -87,11 +87,11 @@ describe("desktop attention", () => {
 		expect(t.changes).toEqual([true, false, true]);
 	});
 
-	it("counts unknown idle state as active, so focus alone decides", () => {
+	it("is not attended when idle time cannot be read, so the phone keeps its push", () => {
 		const t = setup();
 		t.setIdle("unknown");
 		t.tick();
-		expect(t.attention.attended()).toBe(true);
+		expect(t.attention.attended()).toBe(false);
 	});
 
 	it("ends at once on screen lock and sleep", () => {

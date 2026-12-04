@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/attention"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
@@ -88,11 +89,18 @@ func (c *AttentionController) report(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
+	if !req.attendedPresent {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_ATTENDED", "attended must be true or false", nil)
+		return
+	}
 	if req.TTLSeconds < 0 {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_TTL", "ttlSeconds must not be negative", nil)
 		return
 	}
-	c.Tracker.Report(id, req.Attended, time.Duration(req.TTLSeconds)*time.Second)
+	// Clamp before converting: a huge value would overflow time.Duration into a
+	// short positive lease that slips past the tracker's own cap.
+	ttlSeconds := min(req.TTLSeconds, int(attention.MaxTTL/time.Second))
+	c.Tracker.Report(id, req.Attended, time.Duration(ttlSeconds)*time.Second)
 	w.WriteHeader(http.StatusNoContent)
 }
 

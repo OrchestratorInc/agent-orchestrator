@@ -55,10 +55,10 @@ export function createDesktopAttention(deps: DesktopAttentionDeps): DesktopAtten
 		if (locked || asleep) return false;
 		const window = deps.getWindow();
 		if (!window || window.isDestroyed() || !window.isVisible() || window.isMinimized() || !window.isFocused()) return false;
-		// "unknown" (some Linux desktops cannot report idle time) counts as active,
-		// so focus alone decides there.
-		const idle = deps.powerMonitor.getSystemIdleState(IDLE_THRESHOLD_SECONDS);
-		return idle === "active" || idle === "unknown";
+		// Only proof of recent input counts. Where idle time cannot be read
+		// ("unknown", on some Linux desktops) a focused window on an empty desk
+		// would otherwise keep the phone quiet, so the phone gets its push there.
+		return deps.powerMonitor.getSystemIdleState(IDLE_THRESHOLD_SECONDS) === "active";
 	};
 
 	const refresh = () => {

@@ -43,16 +43,30 @@ export function startAttentionReporter(deps: AttentionReporterDeps): () => void 
 	// Daemons that answered as too old. Skipped until they reconnect, so an old
 	// remote host is not sent (and does not report) a failed request every heartbeat.
 	const unsupported = new Set<string>();
+	// Each connection to a daemon is one generation of its key. A key that goes
+	// away and comes back is a new connection: answers from the old one must not
+	// mark it unsupported, and its requests must not wait behind the old ones.
+	const generations = new Map<string, number>();
+	// The last request queued for each key's current connection. Requests to one
+	// daemon go out one at a time, in order, so a late "attended" can never land
+	// after the "not attended" that followed it and revive the lease.
+	const tails = new Map<string, Promise<void>>();
 	let known = new Set(deps.targets().map((target) => target.key));
 
+	const enqueue = (key: string, send: (generation: number) => Promise<void>) => {
+		const generation = generations.get(key) ?? 0;
+		const next = (tails.get(key) ?? Promise.resolve()).then(() => send(generation)).catch(() => undefined);
+		tails.set(key, next);
+	};
 	const reportTo = (target: AttentionTarget) => {
 		if (stopped || unsupported.has(target.key)) return;
-		void target.report({ attended, ttlSeconds: ATTENTION_TTL_SECONDS }).then(
-			(status) => {
-				if (status !== undefined && UNSUPPORTED_STATUSES.has(status)) unsupported.add(target.key);
-			},
-			() => undefined,
-		);
+		// The body is fixed now, in the order the changes happened.
+		const body = { attended, ttlSeconds: ATTENTION_TTL_SECONDS };
+		enqueue(target.key, async (generation) => {
+			const status = await target.report(body);
+			const current = (generations.get(target.key) ?? 0) === generation;
+			if (current && status !== undefined && UNSUPPORTED_STATUSES.has(status)) unsupported.add(target.key);
+		});
 	};
 	const reportToAll = () => {
 		for (const target of deps.targets()) reportTo(target);
@@ -78,7 +92,13 @@ export function startAttentionReporter(deps: AttentionReporterDeps): () => void 
 	const offTargets = deps.onTargetsChange(() => {
 		const targets = deps.targets();
 		const next = new Set(targets.map((target) => target.key));
-		for (const key of unsupported) if (!next.has(key)) unsupported.delete(key);
+		for (const key of known) {
+			if (next.has(key)) continue;
+			// Gone: whatever comes back under this key is a new connection.
+			unsupported.delete(key);
+			tails.delete(key);
+			generations.set(key, (generations.get(key) ?? 0) + 1);
+		}
 		// A daemon newly connected learns at once; one that was attended-reported
 		// before is renewed on the next heartbeat.
 		if (attended) for (const target of targets) if (!known.has(target.key)) reportTo(target);
@@ -97,8 +117,9 @@ export function startAttentionReporter(deps: AttentionReporterDeps): () => void 
 		offChange();
 		offTargets();
 		if (attended) {
+			// Queued behind any report still in flight, so the lease ends last.
 			for (const target of deps.targets()) {
-				if (!unsupported.has(target.key)) void target.forget().catch(() => undefined);
+				if (!unsupported.has(target.key)) enqueue(target.key, async () => void (await target.forget()));
 			}
 		}
 		stopped = true;

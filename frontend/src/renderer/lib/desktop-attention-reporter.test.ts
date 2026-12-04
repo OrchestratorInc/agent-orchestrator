@@ -3,18 +3,25 @@ import { ATTENTION_HEARTBEAT_MS, ATTENTION_TTL_SECONDS, startAttentionReporter, 
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-function harness(initial = false, statusFor: (key: string) => number | undefined = () => 204) {
+type Respond = (key: string, body: { attended: boolean }) => number | undefined | Promise<number | undefined>;
+
+function harness(initial = false, respond: Respond = () => 204) {
 	const sent: { key: string; attended: boolean; ttlSeconds: number }[] = [];
 	const forgot: string[] = [];
+	// What each daemon has applied, in arrival order.
+	const applied: string[] = [];
 	let targets: AttentionTarget[] = [];
 	const target = (key: string): AttentionTarget => ({
 		key,
 		report: async (body) => {
 			sent.push({ key, ...body });
-			return statusFor(key);
+			const status = await respond(key, body);
+			applied.push(`${key}:${body.attended}`);
+			return status;
 		},
 		forget: async () => {
 			forgot.push(key);
+			applied.push(`${key}:forget`);
 		},
 	});
 	let changeListener: ((attended: boolean) => void) | undefined;
@@ -53,6 +60,7 @@ function harness(initial = false, statusFor: (key: string) => number | undefined
 	return {
 		sent,
 		forgot,
+		applied,
 		stop,
 		answerInitial: async (value = initial) => {
 			resolveInitial(value);
@@ -144,9 +152,11 @@ describe("desktop attention reporter", () => {
 		await h.answerInitial(true);
 		await h.setTargets(["local", "remote-a"]);
 		h.stop();
+		await flush();
 		expect(h.forgot).toEqual(["local", "remote-a"]);
 		expect(h.listening()).toBe(false);
 		h.stop();
+		await flush();
 		expect(h.forgot).toHaveLength(2);
 	});
 
@@ -155,5 +165,58 @@ describe("desktop attention reporter", () => {
 		await h.answerInitial(false);
 		h.stop();
 		expect(h.forgot).toEqual([]);
+	});
+
+	it("sends one daemon's reports in order, so a late attended cannot revive the lease", async () => {
+		let release: (status: number) => void = () => undefined;
+		const slowFirst = new Promise<number>((resolve) => {
+			release = resolve;
+		});
+		let calls = 0;
+		const h = harness(false, () => (++calls === 1 ? slowFirst : 204));
+		await h.answerInitial(false);
+		await h.change(true);
+		await h.change(false);
+		// The "not attended" waits until the slow "attended" is answered.
+		expect(h.sent.map((item) => item.attended)).toEqual([true]);
+		release(204);
+		await flush();
+		await flush();
+		expect(h.applied).toEqual(["local:true", "local:false"]);
+	});
+
+	it("ends the lease after any report still in flight", async () => {
+		let release: (status: number) => void = () => undefined;
+		const slow = new Promise<number>((resolve) => {
+			release = resolve;
+		});
+		const h = harness(true, () => slow);
+		await h.answerInitial(true);
+		h.stop();
+		await flush();
+		expect(h.forgot).toEqual([]);
+		release(204);
+		await flush();
+		await flush();
+		expect(h.applied).toEqual(["local:true", "local:forget"]);
+	});
+
+	it("ignores a 404 from a connection that has since been replaced", async () => {
+		let releaseOld: (status: number) => void = () => undefined;
+		const oldAnswer = new Promise<number>((resolve) => {
+			releaseOld = resolve;
+		});
+		let remoteCalls = 0;
+		const h = harness(true, (key) => (key === "remote" && ++remoteCalls === 1 ? oldAnswer : 204));
+		await h.answerInitial(true);
+		await h.setTargets(["local", "remote"]);
+		// The host drops and reconnects (now up to date) while the old request hangs.
+		await h.setTargets(["local"]);
+		await h.setTargets(["local", "remote"]);
+		expect(h.sent.filter((item) => item.key === "remote")).toHaveLength(2);
+		releaseOld(404);
+		await flush();
+		await h.beat();
+		expect(h.sent.filter((item) => item.key === "remote")).toHaveLength(3);
 	});
 });
