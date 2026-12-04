@@ -496,7 +496,9 @@ window open. A change is recorded only when the derived status differs from
 the last one seen for that session; the first sighting after a daemon start
 is not a change, and a session that leaves the live list counts as entering
 `terminated`. The open window is kept in the daemon's SQLite database
-(`telemetry_session_state_rollup`), so a crash or force quit loses nothing.
+(`telemetry_session_state_rollup`), so a crash or force quit keeps it: the
+next start sends it, closed at the last minute sample or status change that
+run saved. Time after that point, up to the crash, is not counted.
 
 | Property | Meaning |
 | --- | --- |
@@ -545,8 +547,9 @@ a quit attempt.
 ### `ao.notifications.sent`
 
 One per notification per channel. The daemon sends `in_app` when a
-notification is stored and `mobile_push` when a push goes to at least one
-paired phone; the desktop sends `desktop_os` when it shows the OS
+notification is stored and `mobile_push` when Expo accepts a push ticket for
+at least one paired phone (acceptance does not confirm delivery); the desktop
+sends `desktop_os` when it shows the OS
 notification (local machine notifications only).
 
 | Property | Values |
@@ -575,9 +578,11 @@ Cloud notifications keep their existing properties.
 
 ### `daemon_version` (desktop)
 
-Every desktop event carries the version of the daemon the desktop is
-connected to, read from the daemon's telemetry identity route at launch and
-again each time the desktop reconnects to a daemon.
+Desktop events carry the version of the daemon the desktop is connected to,
+read from the daemon's telemetry identity route at launch (waiting at most
+1 s) and again each time the desktop reconnects to a daemon. Events captured
+before the first successful read, for example while the daemon is still
+starting, omit `daemon_version`.
 
 ## Usage counts by project
 
