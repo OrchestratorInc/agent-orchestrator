@@ -121,9 +121,9 @@ type KanbanPRFacts struct {
 	CIChangedAt  time.Time
 	Review       ReviewDecision
 	Mergeability Mergeability
-	// UnresolvedThreads reports unresolved review threads from people (not
-	// bots) on the PR, AO's own included: the THREADS count `ao session ls`
-	// shows is above zero.
+	// UnresolvedThreads reports any unresolved review thread on the PR,
+	// whoever wrote it, AO's and bots' included. (The THREADS count in `ao
+	// session ls` leaves out threads only bots wrote.)
 	UnresolvedThreads bool
 	UpdatedAt         time.Time
 	// SettledAt is when the PR merged or closed: the time its current
