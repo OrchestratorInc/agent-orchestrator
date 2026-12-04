@@ -318,8 +318,6 @@ func (f *fakeProjectRootLocator) ProjectEnv(_ context.Context, id domain.Project
 type fakeSessionWorkspace struct {
 	workspacePath string
 	projectID     domain.ProjectID
-	activity      domain.ActivityState
-	terminated    bool
 }
 
 type fakeSessionWorkspaceLocator struct {
