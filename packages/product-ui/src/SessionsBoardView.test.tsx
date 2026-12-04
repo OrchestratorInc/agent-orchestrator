@@ -126,6 +126,11 @@ describe("SessionsBoardView", () => {
 		expect(screen.getByRole("region", { name: "Validating sessions" })).toBeInTheDocument();
 		expect(screen.queryByRole("region", { name: "In review sessions" })).not.toBeInTheDocument();
 		expect(screen.getByTestId("board-horizontal-scroll")).toHaveClass("board-horizontal-scrollbar");
+		// Every lane sits in one row, however many there are: a fixed column
+		// count wrapped the fifth lane onto a second row and halved every lane.
+		const grid = screen.getByRole("region", { name: "Working sessions" }).parentElement!;
+		expect(grid).toHaveClass("grid-flow-col", "auto-cols-fr");
+		expect(grid.className).not.toMatch(/\bgrid-cols-\d/);
 	});
 
 	it("pins attention-required sessions first inside every lane without changing lanes", () => {
