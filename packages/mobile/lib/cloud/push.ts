@@ -1,11 +1,13 @@
 import * as Device from "expo-device";
 import { Platform } from "react-native";
 import { getInstallId } from "../installId";
+import { loadNotificationPreferences, notificationPreferences } from "../notificationPreferences";
 import { expoPushToken } from "../push";
 import type { CloudClient } from "./client";
 import { CloudError } from "./errors";
+import { CLOUD_HOST_ID } from "./mapping";
 
-export type CloudPushResult = { ok: true } | { ok: false; reason: "unavailable" | "unsupported-server" | "failed" };
+export type CloudPushResult = { ok: true } | { ok: false; reason: "unavailable" | "unsupported-server" | "failed" | "muted" };
 
 /**
  * Hand this phone's Expo push token to Orchestrator Cloud, so the control plane can
@@ -14,13 +16,22 @@ export type CloudPushResult = { ok: true } | { ok: false; reason: "unavailable" 
  * place. A control plane that predates push devices answers 404; that is not
  * an error the person can act on, so it is reported and otherwise ignored.
  */
-export async function registerCloudPush(client: Pick<CloudClient, "putPushDevice">, { ask, cancelled, sending }: {
+export async function registerCloudPush(client: Pick<CloudClient, "putPushDevice" | "deletePushDevice">, { ask, cancelled, sending }: {
 	ask: boolean;
 	/** Signing out: a token that arrives now is not sent. */
 	cancelled?: () => boolean;
 	/** Called as the registration goes to the control plane, past the point `cancelled` can stop it. */
 	sending?: () => void;
 }): Promise<CloudPushResult> {
+	// Orchestrator Cloud muted in the phone's settings: the control plane sends
+	// every notification it has for a registered phone, so the phone is removed.
+	await loadNotificationPreferences();
+	if (notificationPreferences().mutedHosts.includes(CLOUD_HOST_ID)) {
+		if (cancelled?.()) return { ok: false, reason: "unavailable" };
+		sending?.();
+		await unregisterCloudPush(client);
+		return { ok: false, reason: "muted" };
+	}
 	const token = await expoPushToken({ ask });
 	if (!token) return { ok: false, reason: "unavailable" };
 	// Signing out while the token was on its way: registering now would undo it.

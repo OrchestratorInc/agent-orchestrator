@@ -1,6 +1,10 @@
 import { beforeEach, expect, it, vi } from "vitest";
 
-const fixtures = vi.hoisted(() => ({ installId: undefined as undefined | (() => Promise<string>) }));
+const fixtures = vi.hoisted(() => ({ installId: undefined as undefined | (() => Promise<string>), mutedHosts: [] as string[] }));
+vi.mock("../notificationPreferences", () => ({
+	loadNotificationPreferences: async () => {},
+	notificationPreferences: () => ({ mutedKinds: [], mutedHosts: fixtures.mutedHosts }),
+}));
 vi.mock("expo-device", () => ({ deviceName: "Lab phone" }));
 vi.mock("react-native", () => ({ Platform: { OS: "android" } }));
 vi.mock("../push", () => ({ expoPushToken: async () => "ExponentPushToken[lab]" }));
@@ -10,7 +14,7 @@ import { registerCloudPush } from "./push";
 
 const flush = async () => { for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0)); };
 
-beforeEach(() => { fixtures.installId = async () => "install-1"; });
+beforeEach(() => { fixtures.installId = async () => "install-1"; fixtures.mutedHosts = []; });
 
 it("says the registration is sent just before the PUT goes", async () => {
 	const order: string[] = [];
@@ -35,4 +39,15 @@ it("is not sent while its install id is on the way, and a sign-out meanwhile sto
 	await expect(result).resolves.toEqual({ ok: false, reason: "unavailable" });
 	expect(putPushDevice).not.toHaveBeenCalled();
 	expect(sending).not.toHaveBeenCalled();
+});
+
+// Orchestrator Cloud muted in the phone's settings: the control plane pushes
+// everything to a registered phone, so the phone is removed instead.
+it("removes the phone from Orchestrator Cloud while Cloud is muted", async () => {
+	fixtures.mutedHosts = ["orchestrator-cloud"];
+	const putPushDevice = vi.fn(async () => {});
+	const deletePushDevice = vi.fn(async () => {});
+	await expect(registerCloudPush({ putPushDevice, deletePushDevice } as never, { ask: false })).resolves.toEqual({ ok: false, reason: "muted" });
+	expect(putPushDevice).not.toHaveBeenCalled();
+	expect(deletePushDevice).toHaveBeenCalledWith("install-1");
 });
