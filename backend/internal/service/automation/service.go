@@ -550,12 +550,9 @@ func (s *Service) RunNow(ctx context.Context, id domain.AutomationID) (domain.Au
 // reporting done.
 const exitedBeforeDoneMessage = "The agent exited before reporting done"
 
-// closeEndedManualRun ends an earlier Run now that is still running although
-// its session has ended, so it no longer holds the one-run-at-a-time slot. On
-// a paused automation no scheduled occurrence comes due to release it. A
-// terminated session settles the run as the scheduler would; an exited agent
-// fails it, as a newer occurrence fails a run whose agent exited. Scheduled
-// runs, and runs whose agent is still alive, are left alone.
+// closeEndedManualRun settles an earlier Run now whose session has ended, as
+// the scheduler's next pass would, so it no longer holds the one-run-at-a-time
+// slot. Scheduled runs, and runs whose agent is still alive, are left alone.
 func (s *Service) closeEndedManualRun(ctx context.Context, run domain.AutomationRun, now time.Time) (bool, error) {
 	if !run.Manual || run.Status != domain.AutomationRunRunning || run.SessionID == nil {
 		return false, nil
@@ -574,7 +571,7 @@ func (s *Service) closeEndedManualRun(ctx context.Context, run domain.Automation
 	case session.IsTerminated:
 		return store.FailAutomationRun(ctx, run.ID, run.ErrorMessage, now)
 	case session.Activity.State == domain.ActivityExited:
-		return store.FailAutomationRun(ctx, run.ID, exitedBeforeDoneMessage, now)
+		return s.failExitedManualRun(ctx, store, run, session, now)
 	default:
 		return false, nil
 	}

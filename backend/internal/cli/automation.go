@@ -58,6 +58,8 @@ type automationRunDTO struct {
 	StartedAt    *time.Time `json:"startedAt,omitempty"`
 	FinishedAt   *time.Time `json:"finishedAt,omitempty"`
 	Manual       bool       `json:"manual,omitempty"`
+	CreatedAt    time.Time  `json:"createdAt"`
+	UpdatedAt    time.Time  `json:"updatedAt"`
 }
 type automationRunEnvelopeDTO struct {
 	Run automationRunDTO `json:"run"`

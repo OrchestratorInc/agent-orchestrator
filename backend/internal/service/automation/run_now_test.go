@@ -20,6 +20,7 @@ import (
 // released back to pending and a manual run fails.
 type configSpawner struct {
 	calls []ports.SpawnConfig
+	kills []domain.SessionID
 	err   error
 }
 
@@ -31,7 +32,8 @@ func (s *configSpawner) Spawn(_ context.Context, cfg ports.SpawnConfig) (domain.
 	return domain.Session{}, 0, 0, errors.New("stop after recording the launch")
 }
 
-func (s *configSpawner) RequestKill(context.Context, domain.SessionID) (sessionmanager.KillResult, error) {
+func (s *configSpawner) RequestKill(_ context.Context, id domain.SessionID) (sessionmanager.KillResult, error) {
+	s.kills = append(s.kills, id)
 	return sessionmanager.KillResult{}, nil
 }
 
@@ -311,54 +313,65 @@ func TestRunNowFailsOnFirstRetryableLaunchError(t *testing.T) {
 // An earlier Run now whose agent exited, or whose session ended, no longer
 // holds the one-run slot on a paused automation, where no scheduled occurrence
 // comes due to release it. A run whose agent is still alive keeps it.
-func TestRunNowClosesAnEndedManualRun(t *testing.T) {
+func TestAnEndedManualRunIsClosed(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
+		kind       domain.SessionKind
 		activity   domain.ActivityState
 		terminated bool
 		wantStatus domain.AutomationRunStatus
 		wantError  string
 		wantQueued bool
+		wantKill   bool
 	}{
-		{"agent exited", domain.ActivityExited, false, domain.AutomationRunFailed, exitedBeforeDoneMessage, true},
-		{"session ended", domain.ActivityExited, true, domain.AutomationRunCompleted, "", true},
-		{"agent still idle", domain.ActivityIdle, false, domain.AutomationRunRunning, "", false},
+		{"agent exited", domain.KindWorker, domain.ActivityExited, false, domain.AutomationRunFailed, exitedBeforeDoneMessage, true, false},
+		{"orchestrator exited", domain.KindOrchestrator, domain.ActivityExited, false, domain.AutomationRunFailed, exitedBeforeDoneMessage, true, true},
+		{"session ended", domain.KindWorker, domain.ActivityExited, true, domain.AutomationRunCompleted, "", true, false},
+		{"agent still idle", domain.KindWorker, domain.ActivityIdle, false, domain.AutomationRunRunning, "", false, false},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newRunNowFixture(t)
-			auto := f.createHourly(t, false)
-			first, err := f.svc.RunNow(f.ctx, auto.ID)
-			if err != nil {
-				t.Fatalf("RunNow: %v", err)
-			}
-			if _, ok, err := f.store.ClaimNextAutomationRun(f.ctx, *f.now, f.now.Add(time.Minute)); err != nil || !ok {
-				t.Fatalf("claim ok=%v err=%v", ok, err)
-			}
-			rec := domain.SessionRecord{ProjectID: "p1", Kind: domain.KindWorker, IsTerminated: tc.terminated, CreatedAt: *f.now, UpdatedAt: *f.now}
-			rec.Activity.State = tc.activity
-			session, err := f.store.CreateSession(f.ctx, rec)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if ok, err := f.store.MarkAutomationRunRunning(f.ctx, first.ID, session.ID, *f.now); err != nil || !ok {
-				t.Fatalf("mark running ok=%v err=%v", ok, err)
-			}
-
-			next, err := f.svc.RunNow(f.ctx, auto.ID)
-			if tc.wantQueued {
-				if err != nil || next.ID == first.ID || next.Status != domain.AutomationRunPending {
-					t.Fatalf("RunNow = %+v, %v, want a new pending run", next, err)
+		for _, via := range []string{"run now", "scheduler"} {
+			t.Run(tc.name+" via "+via, func(t *testing.T) {
+				f := newRunNowFixture(t)
+				auto := f.createHourly(t, false)
+				first, err := f.svc.RunNow(f.ctx, auto.ID)
+				if err != nil {
+					t.Fatalf("RunNow: %v", err)
 				}
-			} else if apiErrorCode(err) != "AUTOMATION_RUN_IN_PROGRESS" {
-				t.Fatalf("RunNow = %v, want AUTOMATION_RUN_IN_PROGRESS while the agent is alive", err)
-			}
-			got, ok, err := f.store.GetAutomationRun(f.ctx, first.ID)
-			if err != nil || !ok {
-				t.Fatalf("first run ok=%v err=%v", ok, err)
-			}
-			if got.Status != tc.wantStatus || got.ErrorMessage != tc.wantError {
-				t.Fatalf("first run = %s %q, want %s %q", got.Status, got.ErrorMessage, tc.wantStatus, tc.wantError)
-			}
-		})
+				if _, ok, err := f.store.ClaimNextAutomationRun(f.ctx, *f.now, f.now.Add(time.Minute)); err != nil || !ok {
+					t.Fatalf("claim ok=%v err=%v", ok, err)
+				}
+				rec := domain.SessionRecord{ProjectID: "p1", Kind: tc.kind, IsTerminated: tc.terminated, CreatedAt: *f.now, UpdatedAt: *f.now}
+				rec.Activity.State = tc.activity
+				session, err := f.store.CreateSession(f.ctx, rec)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if ok, err := f.store.MarkAutomationRunRunning(f.ctx, first.ID, session.ID, *f.now); err != nil || !ok {
+					t.Fatalf("mark running ok=%v err=%v", ok, err)
+				}
+
+				if via == "scheduler" {
+					if err := f.svc.Tick(f.ctx, *f.now); err != nil {
+						t.Fatalf("Tick: %v", err)
+					}
+				} else if next, err := f.svc.RunNow(f.ctx, auto.ID); tc.wantQueued {
+					if err != nil || next.ID == first.ID || next.Status != domain.AutomationRunPending {
+						t.Fatalf("RunNow = %+v, %v, want a new pending run", next, err)
+					}
+				} else if apiErrorCode(err) != "AUTOMATION_RUN_IN_PROGRESS" {
+					t.Fatalf("RunNow = %v, want AUTOMATION_RUN_IN_PROGRESS while the agent is alive", err)
+				}
+				got, ok, err := f.store.GetAutomationRun(f.ctx, first.ID)
+				if err != nil || !ok {
+					t.Fatalf("first run ok=%v err=%v", ok, err)
+				}
+				if got.Status != tc.wantStatus || got.ErrorMessage != tc.wantError {
+					t.Fatalf("first run = %s %q, want %s %q", got.Status, got.ErrorMessage, tc.wantStatus, tc.wantError)
+				}
+				if killed := len(f.spawner.kills) == 1 && f.spawner.kills[0] == session.ID; killed != tc.wantKill || len(f.spawner.kills) > 1 {
+					t.Fatalf("kills = %v, want kill of %s: %v", f.spawner.kills, session.ID, tc.wantKill)
+				}
+			})
+		}
 	}
 }

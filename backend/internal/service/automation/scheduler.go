@@ -308,6 +308,12 @@ func (s *Service) completeAndAdoptActive(ctx context.Context, store schedulerSto
 			}
 			continue
 		}
+		if run.Manual && session.Activity.State == domain.ActivityExited {
+			if _, err := s.failExitedManualRun(ctx, store, run, session, now); err != nil {
+				problems = append(problems, err)
+			}
+			continue
+		}
 		if session.Activity.State != domain.ActivityIdle && session.Activity.State != domain.ActivityExited {
 			continue
 		}
@@ -357,6 +363,24 @@ func (s *Service) completeAndAdoptActive(ctx context.Context, store schedulerSto
 		}
 	}
 	return errors.Join(problems...)
+}
+
+// failExitedManualRun fails a Run now whose agent exited before reporting
+// done. An exited orchestrator is closed first, because the project's next
+// orchestrator cannot start while it lives.
+func (s *Service) failExitedManualRun(ctx context.Context, store schedulerStore, run domain.AutomationRun, session domain.SessionRecord, now time.Time) (bool, error) {
+	if session.Kind == domain.KindOrchestrator {
+		if s.spawner == nil {
+			return false, fmt.Errorf("close exited automation orchestrator %s: session spawner is unavailable", session.ID)
+		}
+		if recorded, err := store.RecordAutomationRunOutcome(ctx, run.ID, exitedBeforeDoneMessage, now); err != nil || !recorded {
+			return false, err
+		}
+		if _, err := s.spawner.RequestKill(ctx, session.ID); err != nil {
+			return false, fmt.Errorf("close exited automation orchestrator %s: %w", session.ID, err)
+		}
+	}
+	return store.FailAutomationRun(ctx, run.ID, exitedBeforeDoneMessage, now)
 }
 
 func (s *Service) rollbackIncompleteLaunch(ctx context.Context, store schedulerStore, run domain.AutomationRun, session domain.SessionRecord, now time.Time) error {

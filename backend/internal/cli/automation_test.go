@@ -362,7 +362,7 @@ func TestAutomationRunPrintsNewRunID(t *testing.T) {
 		exit   int
 	}{
 		{"text", nil, http.StatusAccepted, `{"run":{"id":"automation-run-1","automationId":"automation / 1","status":"pending","scheduledFor":"2026-12-02T09:00:00Z","attemptCount":0,"manual":true}}`, "queued run automation-run-1 for automation automation / 1\n", 0},
-		{"json", []string{"--json"}, http.StatusAccepted, `{"run":{"id":"automation-run-1","automationId":"automation / 1","status":"pending","scheduledFor":"2026-12-02T09:00:00Z","attemptCount":0,"manual":true}}`, `"id": "automation-run-1"`, 0},
+		{"json", []string{"--json"}, http.StatusAccepted, `{"run":{"id":"automation-run-1","automationId":"automation / 1","status":"pending","scheduledFor":"2026-12-02T09:00:00Z","attemptCount":0,"manual":true,"createdAt":"2026-12-02T09:00:01Z","updatedAt":"2026-12-02T13:30:00Z"}}`, `"id": "automation-run-1"`, 0},
 		{"in progress", nil, http.StatusConflict, `{"error":"conflict","code":"AUTOMATION_RUN_IN_PROGRESS","message":"This automation already has a run in progress (automation-run-0)","requestId":"request-1"}`, "AUTOMATION_RUN_IN_PROGRESS", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -398,6 +398,9 @@ func TestAutomationRunPrintsNewRunID(t *testing.T) {
 			}
 			if tc.name == "text" && out != tc.want {
 				t.Fatalf("out=%q want %q", out, tc.want)
+			}
+			if tc.name == "json" && (!strings.Contains(out, `"createdAt": "2026-12-02T09:00:01Z"`) || !strings.Contains(out, `"updatedAt": "2026-12-02T13:30:00Z"`)) {
+				t.Fatalf("out=%q, want the run's createdAt and updatedAt", out)
 			}
 		})
 	}
