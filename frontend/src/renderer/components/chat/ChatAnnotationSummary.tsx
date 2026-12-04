@@ -224,7 +224,7 @@ export function SentAnnotations({ annotations, onSelect, className }: {
 						<span aria-hidden="true" className="inline-flex size-5 shrink-0 items-center justify-center rounded-full rounded-bl-none bg-primary text-caption font-medium tabular-nums text-primary-foreground">{index + 1}</span>
 					) : null}
 					<div className="flex min-w-0 flex-1 flex-col gap-1">
-						{annotation.fileReference ? <FileAnnotationPreview reference={annotation.fileReference} /> : (
+						{annotation.fileReference ? <FileAnnotationPreview lazy reference={annotation.fileReference} /> : (
 							<Pressable
 								disabled={!onSelect}
 								onClick={(event) => {
