@@ -94,10 +94,11 @@ func TestRemindDeliversIntoTheSchedulingSessionOnly(t *testing.T) {
 		}
 		time.Sleep(time.Second)
 	}
+	// "No pending" is also what a delivered reminder looks like, so read the
+	// killed session's conversation and fail if it cannot be read.
 	var otherConversation snapshot
-	if status, _ := d.call("GET", "/sessions/"+other+"/conversation", nil, &otherConversation); status == http.StatusOK {
-		if leaked := userMessagesContaining(otherConversation, otherNote); len(leaked) != 0 {
-			t.Fatalf("follow-up delivered into a killed session: %+v", leaked)
-		}
+	d.mustCall("GET", "/sessions/"+other+"/conversation", http.StatusOK, nil, &otherConversation)
+	if leaked := userMessagesContaining(otherConversation, otherNote); len(leaked) != 0 {
+		t.Fatalf("follow-up delivered into a killed session: %+v", leaked)
 	}
 }
