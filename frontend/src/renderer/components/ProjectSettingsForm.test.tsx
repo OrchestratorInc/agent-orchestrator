@@ -2387,6 +2387,8 @@ describe("ProjectSettingsForm", () => {
 		await userEvent.type(screen.getByLabelText("Assignee"), "octocat");
 		await userEvent.click(screen.getByRole("button", { name: "Add label" }));
 		await userEvent.type(screen.getByLabelText("Label"), "self-merge-candidate");
+		fireEvent.keyDown(screen.getByLabelText("Label"), { key: "Enter", isComposing: true });
+		expect(screen.getByRole("textbox", { name: "Label" })).toBeInTheDocument();
 
 		submitSettings();
 
