@@ -47,9 +47,10 @@ const (
 var serviceGOOS = runtime.GOOS
 
 // serviceEnvKeys are carried from the installing shell into the service, so
-// the daemon finds the same agents, state and analytics choice it would when
-// started by hand. launchd and systemd start services with a minimal PATH.
-var serviceEnvKeys = []string{"HOME", "PATH", "AO_DATA_DIR", "AO_RUN_FILE", "AO_PORT", "DO_NOT_TRACK"}
+// the daemon finds the same agents, state, analytics choice and log level it
+// would when started by hand. launchd and systemd start services with a
+// minimal PATH.
+var serviceEnvKeys = []string{"HOME", "PATH", "AO_DATA_DIR", "AO_RUN_FILE", "AO_PORT", "AO_LOG_LEVEL", "DO_NOT_TRACK"}
 
 var errServiceUnsupported = errors.New("`ao service` is not supported on this platform yet; run `ao serve` from a startup task instead")
 
