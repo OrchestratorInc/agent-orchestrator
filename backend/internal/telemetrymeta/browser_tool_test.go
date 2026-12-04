@@ -18,6 +18,7 @@ func TestBrowserToolFamily(t *testing.T) {
 		// Claude Code over ACP: the title is the raw MCP name.
 		{"claude playwright", mcp, "mcp__playwright__browser_navigate", `{"protocol":"acp"}`, BrowserToolPlaywrightMCP},
 		{"claude devtools", mcp, "mcp__chrome-devtools__take_screenshot", `{}`, BrowserToolChromeDevToolsMCP},
+		{"claude friendly title, raw name in detail", mcp, "Navigate browser", `{"providerToolName":"mcp__playwright__browser_navigate"}`, BrowserToolPlaywrightMCP},
 		{"claude in chrome", mcp, "mcp__claude-in-chrome__navigate", `{}`, BrowserToolClaudeInChrome},
 		{"claude ao computer use", mcp, "mcp__ao__click", `{}`, BrowserToolComputerUse},
 		{"claude computer-use mcp", mcp, "mcp__computer-use__screenshot", `{}`, BrowserToolComputerUse},
@@ -48,6 +49,7 @@ func TestBrowserToolFamily(t *testing.T) {
 		{"hash inside a word", cmd, "", `{"command":"echo a#b; ao browser snapshot"}`, BrowserToolAO},
 		{"ao browser after cd", cmd, "", `{"command":"cd app && ao browser snapshot"}`, BrowserToolAO},
 		{"npx -y playwright with env", cmd, "", `{"command":"CI=1 npx -y playwright test"}`, BrowserToolPlaywrightScript},
+		{"npx --yes playwright", cmd, "", `{"command":"npx --yes playwright test"}`, BrowserToolPlaywrightScript},
 		{"playwright cli by path", cmd, "", `{"command":"./node_modules/.bin/playwright test"}`, BrowserToolPlaywrightScript},
 		{"escaped chrome path", cmd, "", `{"command":"/Applications/Google\\ Chrome.app/Contents/MacOS/Google\\ Chrome --headless https://x"}`, BrowserToolHeadlessChrome},
 		{"chromium headless", cmd, "", `{"command":"chromium --headless=new --dump-dom https://x"}`, BrowserToolHeadlessChrome},

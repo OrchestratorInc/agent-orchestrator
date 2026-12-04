@@ -146,7 +146,7 @@ func shellBrowserFamily(command string) string {
 			// Orchestrator's own browser is checked first: it decides
 			// after_ao_browser for anything else in the same command.
 			return BrowserToolAO
-		case exe == "npx" && (arg(1) == "playwright" || (arg(1) == "-y" && arg(2) == "playwright")):
+		case exe == "npx" && (arg(1) == "playwright" || ((arg(1) == "-y" || arg(1) == "--yes") && arg(2) == "playwright")):
 			found = BrowserToolPlaywrightScript
 		case (exe == "python" || exe == "python3") && arg(1) == "-m" && arg(2) == "playwright":
 			found = BrowserToolPlaywrightScript
@@ -169,13 +169,16 @@ func shellBrowserFamily(command string) string {
 
 // BrowserToolFamily classifies one chat activity into a browser tool family,
 // or "" when it is not browser use. It reads the tool's server and name (from
-// the detail, or Claude Code's mcp__server__tool title) and, for shell
+// the detail, or Claude Code's mcp__server__tool name or title) and, for shell
 // commands, the command text. Nothing it reads is kept; only the family is.
 func BrowserToolFamily(kind domain.ActivityKind, summary string, detail []byte) string {
 	var d struct {
 		Server   string `json:"server"`
 		ToolName string `json:"toolName"`
 		Command  string `json:"command"`
+		// ProviderToolName is Claude Code's raw mcp__server__tool name, kept
+		// when the ACP title is a friendly one.
+		ProviderToolName string `json:"providerToolName"`
 	}
 	if len(detail) > 0 {
 		_ = json.Unmarshal(detail, &d)
@@ -189,6 +192,11 @@ func BrowserToolFamily(kind domain.ActivityKind, summary string, detail []byte) 
 		return shellBrowserFamily(command)
 	case domain.ActivityKindMCPTool:
 		server, tool := strings.TrimSpace(d.Server), strings.TrimSpace(d.ToolName)
+		if server == "" && tool == "" {
+			if m := claudeMCPName.FindStringSubmatch(strings.TrimSpace(d.ProviderToolName)); m != nil {
+				server, tool = m[1], m[2]
+			}
+		}
 		if server == "" {
 			if m := claudeMCPName.FindStringSubmatch(strings.TrimSpace(summary)); m != nil {
 				server, tool = m[1], m[2]
