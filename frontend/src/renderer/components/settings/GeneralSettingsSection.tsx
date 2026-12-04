@@ -552,7 +552,7 @@ export function GeneralSettingsSection({
 					/>
 				</SettingsRow>
 				{developerMode && <DiagnosticsRow />}
-				<CliLinkSettings enabled={developerMode} />
+				<CliLinkSettings />
 				<CliShadowSettingsRow />
 				{developerMode && <SplitPanesRow />}
 				{developerMode && <NewDesktopUiRow />}
@@ -679,7 +679,7 @@ function CommitAttributionRow() {
 	);
 }
 
-/** Developer Mode preview, off by default: Interface v2. Off is the current UI. */
+/** Developer Mode preview, on by default: Interface v2. Off is the current UI. */
 function NewDesktopUiRow() {
 	const { t } = useTranslation();
 	const newDesktopUi = useUiStore((state) => state.newDesktopUi);

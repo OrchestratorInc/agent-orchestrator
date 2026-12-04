@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-func TestRemoteHostCLIUsesLocalControlAPI(t *testing.T) {
+func TestRemoteCLIUsesLocalControlAPI(t *testing.T) {
 	cfg := setConfigEnv(t)
 	var requests []string
 	enabled := false
@@ -44,14 +44,14 @@ func TestRemoteHostCLIUsesLocalControlAPI(t *testing.T) {
 		want       []string
 		absent     string
 	}{
-		{"enable", "enable", []string{"POST /api/v1/mobile/enable-lan-only", "POST /api/v1/mobile/pairing-code"}, []string{"host-a", "http://192.168.1.10:3011", "pairing-secret"}, ""},
-		{"status", "status", []string{"GET /api/v1/mobile/status"}, []string{"host-a", "http://192.168.1.10:3011", "--show-password"}, "pairing-secret"},
-		{"status --show-password", "status --show-password", []string{"GET /api/v1/mobile/status"}, []string{"Password: pairing-secret"}, ""},
-		{"disable", "disable", []string{"POST /api/v1/mobile/disable"}, []string{"disabled"}, "pairing-secret"},
+		{"on --lan-only", "on --lan-only", []string{"POST /api/v1/mobile/enable-lan-only", "POST /api/v1/mobile/pairing-code"}, []string{"host-a", "http://192.168.1.10:3011", "pairing-secret"}, ""},
+		{"status", "", []string{"GET /api/v1/mobile/status"}, []string{"host-a", "http://192.168.1.10:3011", "--show-password"}, "pairing-secret"},
+		{"--show-password", "--show-password", []string{"GET /api/v1/mobile/status"}, []string{"Password: pairing-secret"}, ""},
+		{"off", "off", []string{"POST /api/v1/mobile/disable"}, []string{"Remote access is off."}, "pairing-secret"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			requests = nil
-			out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, append([]string{"remote-host"}, strings.Fields(tc.verb)...)...)
+			out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, append([]string{"remote"}, strings.Fields(tc.verb)...)...)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -70,7 +70,7 @@ func TestRemoteHostCLIUsesLocalControlAPI(t *testing.T) {
 	}
 }
 
-func TestRemoteHostCLITunnelFromDisabledAndStatus(t *testing.T) {
+func TestRemoteCLITunnelFromDisabledAndStatus(t *testing.T) {
 	cfg := setConfigEnv(t)
 	var requests []string
 	enabled, ready, failed := false, false, false
@@ -119,18 +119,18 @@ func TestRemoteHostCLITunnelFromDisabledAndStatus(t *testing.T) {
 	}
 
 	ready = true
-	out, _, err = executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "remote-host", "status")
+	out, _, err = executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "remote")
 	if err != nil || !strings.Contains(out, "https://live.trycloudflare.com:443") || !strings.Contains(out, "Quick tunnel: the address changes on restart") {
 		t.Fatalf("ready tunnel status = %q, %v", out, err)
 	}
 	failed = true
-	out, _, err = executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "remote-host", "status")
+	out, _, err = executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "remote")
 	if err != nil || !strings.Contains(out, "Tunnel unavailable: connector exited") || strings.Contains(out, "stale.trycloudflare.com") {
 		t.Fatalf("failed tunnel status = %q, %v", out, err)
 	}
 }
 
-func TestRemoteHostCLITunnelOnlyUsesLoopbackRoute(t *testing.T) {
+func TestRemoteCLITunnelOnlyUsesLoopbackRoute(t *testing.T) {
 	cfg := setConfigEnv(t)
 	var requests []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -151,7 +151,7 @@ func TestRemoteHostCLITunnelOnlyUsesLoopbackRoute(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(requests, ","); got != "POST /api/v1/mobile/enable-tunnel-only,POST /api/v1/mobile/pairing-code" {
+	if got := strings.Join(requests, ","); got != "GET /api/v1/mobile/status,POST /api/v1/mobile/enable-tunnel-only,POST /api/v1/mobile/pairing-code" {
 		t.Fatalf("tunnel-only requests = %s", got)
 	}
 	if !strings.Contains(out, "Tunnel: starting") || !strings.Contains(out, "pairing-secret") || strings.Contains(out, "http://") {
@@ -159,7 +159,7 @@ func TestRemoteHostCLITunnelOnlyUsesLoopbackRoute(t *testing.T) {
 	}
 }
 
-func TestRemoteHostCLITunnelRefusesLoopbackOnlyListener(t *testing.T) {
+func TestRemoteCLITunnelRefusesLoopbackOnlyListener(t *testing.T) {
 	cfg := setConfigEnv(t)
 	var requests []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -171,8 +171,8 @@ func TestRemoteHostCLITunnelRefusesLoopbackOnlyListener(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	writeRunFileFor(t, cfg, srv)
-	_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "remote-host", "enable", "--tunnel")
-	if err == nil || !strings.Contains(err.Error(), "disable") {
+	_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "remote", "on", "--lan")
+	if err == nil || !strings.Contains(err.Error(), "ao remote off") {
 		t.Fatalf("wrong-mode CLI error = %v, want disable-first guidance", err)
 	}
 	if got := strings.Join(requests, ","); got != "GET /api/v1/mobile/status" {
@@ -180,12 +180,12 @@ func TestRemoteHostCLITunnelRefusesLoopbackOnlyListener(t *testing.T) {
 	}
 }
 
-func TestRemoteHostCLITunnelExistingListenerKeepsPassword(t *testing.T) {
+func TestRemoteCLITunnelExistingListenerKeepsPassword(t *testing.T) {
 	// The connector line follows the daemon's own cloudflared download: only
 	// one in progress is reported as on its way.
 	for installing, want := range map[bool]string{
 		true:  "Tunnel: downloading cloudflared",
-		false: "Tunnel unavailable: install cloudflared, then rerun `ao remote-host enable --tunnel`",
+		false: "Tunnel unavailable: install cloudflared, then rerun `ao remote on`",
 	} {
 		t.Run(fmt.Sprint(installing), func(t *testing.T) {
 			cfg := setConfigEnv(t)
@@ -219,7 +219,7 @@ func TestRemoteHostCLITunnelExistingListenerKeepsPassword(t *testing.T) {
 	}
 }
 
-func TestRemoteHostCLIRejectsArgsAndPreservesDaemonError(t *testing.T) {
+func TestRemoteCLIRejectsArgsAndPreservesDaemonError(t *testing.T) {
 	cfg := setConfigEnv(t)
 	var requests []string
 	statusError := false
@@ -247,11 +247,11 @@ func TestRemoteHostCLIRejectsArgsAndPreservesDaemonError(t *testing.T) {
 	t.Cleanup(srv.Close)
 	writeRunFileFor(t, cfg, srv)
 
-	_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "remote-host", "enable", "extra")
+	_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "remote", "on", "extra")
 	if ExitCode(err) != 2 {
 		t.Fatalf("extra argument exit code = %d, want 2: %v", ExitCode(err), err)
 	}
-	_, _, err = executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "remote-host", "enable")
+	_, _, err = executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "remote", "on", "--lan-only")
 	if err == nil || !strings.Contains(err.Error(), "listener failed (MOBILE_ENABLE) [request req-123]") {
 		t.Fatalf("daemon error = %v, want request ID and code", err)
 	}
@@ -260,7 +260,7 @@ func TestRemoteHostCLIRejectsArgsAndPreservesDaemonError(t *testing.T) {
 	}
 	requests = nil
 	statusError = true
-	_, _, err = executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "remote-host", "status")
+	_, _, err = executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "remote")
 	if err == nil || !strings.Contains(err.Error(), "status failed (MOBILE_STATUS) [request req-456]") {
 		t.Fatalf("status error = %v, want request ID and code", err)
 	}
@@ -279,15 +279,15 @@ func TestRemoteHostCLIRejectsArgsAndPreservesDaemonError(t *testing.T) {
 	}
 }
 
-func TestRemoteHostCLIHeadlessStartupHint(t *testing.T) {
+func TestRemoteCLIHeadlessStartupHint(t *testing.T) {
 	setConfigEnv(t)
-	_, _, err := executeCLI(t, Deps{}, "remote-host", "enable")
+	_, _, err := executeCLI(t, Deps{}, "remote", "on")
 	if err == nil || !strings.Contains(err.Error(), "ao daemon") {
 		t.Fatalf("missing daemon error = %v, want headless startup hint", err)
 	}
 }
 
-func TestRemoteHostCLISaysALinkedMachinesAddressIsFixed(t *testing.T) {
+func TestRemoteCLISaysALinkedMachinesAddressIsFixed(t *testing.T) {
 	cfg := setConfigEnv(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -295,7 +295,7 @@ func TestRemoteHostCLISaysALinkedMachinesAddressIsFixed(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	writeRunFileFor(t, cfg, srv)
-	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "remote-host", "status")
+	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "remote")
 	if err != nil || !strings.Contains(out, "https://h-0d483066194a12a5dc17.useao.dev:443") ||
 		!strings.Contains(out, "Fixed address: it stays the same after restarts.") || strings.Contains(out, "Quick tunnel") ||
 		!strings.Contains(out, "Linked to an Orchestrator account") {
@@ -305,7 +305,7 @@ func TestRemoteHostCLISaysALinkedMachinesAddressIsFixed(t *testing.T) {
 
 // A machine whose account link AO Cloud refuses must not claim the
 // account's devices list it (#7976).
-func TestRemoteHostCLISaysARefusedLinkMayNotBeListed(t *testing.T) {
+func TestRemoteCLISaysARefusedLinkMayNotBeListed(t *testing.T) {
 	cfg := setConfigEnv(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -313,9 +313,23 @@ func TestRemoteHostCLISaysARefusedLinkMayNotBeListed(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	writeRunFileFor(t, cfg, srv)
-	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "remote-host", "status")
+	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "remote")
 	if err != nil || strings.Contains(out, "devices list this machine") ||
-		!strings.Contains(out, "Orchestrator Cloud refuses this machine's account link") || !strings.Contains(out, "ao remote-host link") {
+		!strings.Contains(out, "Orchestrator Cloud refuses this machine's account link") || !strings.Contains(out, "ao remote on") {
 		t.Fatalf("refused link status = %q, %v", out, err)
+	}
+}
+
+func TestRemoteHostAliasSaysTheNewName(t *testing.T) {
+	cfg := setConfigEnv(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"enabled":false,"hostId":"host-a"}`)
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+	out, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "remote-host", "status")
+	if err != nil || !strings.Contains(out, "Remote access is off.") || !strings.Contains(errOut, "`ao remote-host status` is now `ao remote`") {
+		t.Fatalf("alias = %q / %q, %v", out, errOut, err)
 	}
 }

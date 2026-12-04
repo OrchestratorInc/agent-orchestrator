@@ -86,7 +86,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					launch: async () => ({ ok: true }),
 				},
 					dictation: {
-						start: async () => undefined,
+						start: async () => true,
 						stop: async () => undefined,
 						cancel: async () => undefined,
 						onEvent: unsubscribe,
@@ -451,10 +451,10 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					markFirstRunProjectPromptSeen: async () => undefined,
 				},
 				cliLink: {
-					setEnabled: async () => undefined,
 					inspect: async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" }),
 					link: async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" }),
 					unlink: async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" }),
+					addToPath: async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" }),
 				},
 				cliShadow: {
 					inspect: async () => ({ kind: "unknown" as const }),
@@ -649,6 +649,8 @@ export type FakeAgentController = {
 	setSnapshotFailures: (count: number) => void;
 	snapshotCallCount: () => number;
 	notify: (n: { id: string; type: string; title: string; body?: string; sessionId?: string }) => void;
+	/** Pushes the CDC frame a conversation write sends, so an open chat reads its tail. */
+	emitConversationEvent: (sessionId: string, conversationId: string) => void;
 };
 
 /** The current (or last) CDC gap replay: `remaining` frames are still queued,
@@ -1127,6 +1129,16 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					});
 					emit("/api/v1/notifications/stream", "notification_created", payload);
 				},
+				emitConversationEvent: (sessionId, conversationId) => {
+					emit("/api/v1/events", "session_updated", JSON.stringify({
+						seq: (state.cdcSeq += 1),
+						projectId,
+						sessionId,
+						type: "session_updated",
+						payload: { id: sessionId, conversationId },
+						createdAt: new Date().toISOString(),
+					}));
+				},
 			};
 			(window as unknown as { __aoFakeAgent: unknown }).__aoFakeAgent = controller;
 
@@ -1150,7 +1162,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					launch: async () => ({ ok: true }),
 				},
 					dictation: {
-						start: async () => undefined,
+						start: async () => true,
 						stop: async () => undefined,
 						cancel: async () => undefined,
 						onEvent: unsubscribe,
@@ -1502,10 +1514,10 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 				tray: { setAttentionState: () => undefined, onOpenSession: unsubscribe },
 				appState: { getMigration: async () => ({ status: "completed" }), setMigration: async () => undefined, getExperimentCohort: async () => null, claimFirstRunExperimentExposure: async () => false, getFirstRunProjectPrompt: async () => "seen", markFirstRunProjectPromptSeen: async () => undefined },
 				cliLink: {
-					setEnabled: async () => undefined,
 					inspect: async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" }),
 					link: async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" }),
 					unlink: async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" }),
+					addToPath: async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" }),
 				},
 				cliShadow: {
 					inspect: async () => ({ kind: "unknown" as const }),

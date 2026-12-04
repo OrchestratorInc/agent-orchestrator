@@ -93,8 +93,9 @@ type sessionDTO struct {
 	WorkspaceCleanup string `json:"workspaceCleanup,omitempty"`
 	// ProvisionState is "failed" when the session never started;
 	// ProvisionError is the reason.
-	ProvisionState string `json:"provisionState,omitempty"`
-	ProvisionError string `json:"provisionError,omitempty"`
+	ProvisionState  string `json:"provisionState,omitempty"`
+	ProvisionError  string `json:"provisionError,omitempty"`
+	StatusReadiness string `json:"statusReadiness,omitempty"`
 	// BotID and ParentSessionID are set on a bot's sessions.
 	BotID           string `json:"botId,omitempty"`
 	ParentSessionID string `json:"parentSessionId,omitempty"`
@@ -279,6 +280,7 @@ func newSessionCommand(ctx *commandContext) *cobra.Command {
 	cmd.AddCommand(newSessionHistoryCommand(ctx))
 	cmd.AddCommand(newSessionForkCommand(ctx))
 	cmd.AddCommand(newSessionSwitchCommand(ctx))
+	cmd.AddCommand(newSessionWaitCommand(ctx))
 	return cmd
 }
 
